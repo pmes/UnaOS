@@ -1,0 +1,11 @@
+63 | const MAX_STORED: usize = 65535;
+
+
+running 1 test
+test the_relaxed_enclosure_against_a_finer_one_that_needs_no_relax has been running for over 60 seconds
+relaxed (h 4 quarter 2): 132610 T10, 11 rounds, 195.8 s; moved 8 (at most 0.00152 mm, 0.152 %); peak 22.308 MPa at (36.260, 2.036, 2.735), patch gap 13.18 %; on the fillet 22.308 MPa at (36.260, 2.036, 2.735); moved nodes in the peak's patch 0
+fillet at 0.5 r (h 4 quarter 2): 178914 T10, 4 rounds, 194.5 s; moved 0 (at most 0.00000 mm, 0.000 %); peak 22.803 MPa at (40.373, 2.040, 2.720), patch gap 6.78 %; on the fillet 22.803 MPa at (40.373, 2.040, 2.720); moved nodes in the peak's patch 0
+test the_relaxed_enclosure_against_a_finer_one_that_needs_no_relax ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 390.41s
+

@@ -1,0 +1,87 @@
+== the probe applied to handlers/stria/src/media_open.rs (reverted, sha256 identical to HEAD f4fbd3e1…)
+diff --git a/handlers/stria/src/media_open.rs b/handlers/stria/src/media_open.rs
+index 893ebcb6a..fc8362017 100644
+--- a/handlers/stria/src/media_open.rs
++++ b/handlers/stria/src/media_open.rs
+@@ -98,7 +98,9 @@ impl Opened {
+     /// A file through its source, never whole: `Demuxer::open_at`, else the bare door over the same source.
+     pub fn from_source(src: Arc<dyn ReadAt>) -> Result<Opened, OpenError> {
+         let file_bytes = src.len();
+-        match Demuxer::open_at(src.clone(), OpenOptions::default()) {
++        let mut head = [0u8; 8]; let n = src.read_at(0, &mut head).unwrap_or(0); let mkv = gneiss_pal::dsp::demux::probe(&head[..n]) == Some(gneiss_pal::dsp::demux::Format::Matroska);
++        let opened = if mkv { Demuxer::open_indexed_at(src.clone(), OpenOptions { cueless_lazy: true, ..OpenOptions::default() }) } else { Demuxer::open_at(src.clone(), OpenOptions::default()) };
++        match opened {
+             Ok(mut demux) => {
+                 demux.derive_dts(reorder_depth);
+                 demux.try_fill_colour(colour_of).map_err(OpenError::Container)?;
+
+== the Player suites with the probe
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.84s
+thread 'playerface_one_open_one_parse_by_the_reads' (998) panicked at handlers/stria/tests/playerface.rs:411:9:
+assertion `left == right` failed: pattern+pcm mkv: the Player's open parsed 606317 B after the open, its own work alone 0 B
+  left: 606317
+ right: 0
+test result: FAILED. 8 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.06s
+
+== where the walk comes from (a source that panics on a read past 60,000 B after from_source)
+FAR READ at 116397
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: <zz_probe::Trip as demux_core::at::ReadAt>::read_at
+   3: demux_core::at::read_exact
+   4: <demux_core::at::Fetch>::region
+   5: demux_core::mkv::resync
+   6: demux_core::mkv::probe_find
+   7: <demux_core::Demuxer>::load_at_probed
+   8: <demux_core::Demuxer>::load_at
+   9: <stria::nle::Media>::from_demux
+  10: <stria::nle::Sources>::add_opened
+  11: <stria::nle::Sources>::from_opened
+  12: <stria::media::Player>::open_from
+  13: <stria::media::Player>::open_opened
+  14: zz_probe::probe
+  15: zz_probe::probe::{closure#0}
+  16: <zz_probe::probe::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+
+== the road's picture times, lazy vs whole
+PICTURE TIMES lazy Some(10) whole Some(50)
+
+== the throwaway probe test (not committed)
+// throwaway probe (tablefollow SR1528 measurement; not committed)
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use gneiss_pal::dsp::avsync::ManualTime;
+use gneiss_pal::dsp::demux::{ReadAt, ReadFault};
+use stria::media::Player;
+mod common;
+use common::*;
+struct Trip { b: Vec<u8>, armed: AtomicBool }
+impl ReadAt for Trip {
+    fn len(&self) -> u64 { self.b.len() as u64 }
+    fn read_at(&self, o: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        if self.armed.load(Relaxed) && o > 60_000 { panic!("FAR READ at {o}"); }
+        let n = buf.len().min(32768).min(self.b.len() - o as usize);
+        buf[..n].copy_from_slice(&self.b[o as usize..o as usize + n]);
+        Ok(n)
+    }
+}
+#[test]
+fn probe() {
+    let pcm: Vec<i16> = (0..96_000).map(|i| (i % 300) as i16).collect();
+    let f = Fixture::pattern(320, 240, 25, 50, 25).pcm16(48_000, 1, &pcm).mkv();
+    eprintln!("len {}", f.len());
+    let t = Arc::new(Trip { b: f, armed: AtomicBool::new(false) });
+    let o = stria::media_open::Opened::from_source(t.clone()).unwrap();
+    let p = Player::open_opened(o, Arc::new(ManualTime::new()), None, 60).unwrap();
+    use timeline_core::SourceIndex;
+    let (_, srcs) = p.host().unwrap();
+    let lazy = srcs.picture_times(timeline_core::SourceId(0), i64::MIN / 4, i64::MAX / 4).map(|v| v.len());
+    let w = Arc::new(Trip { b: t.b.clone(), armed: AtomicBool::new(false) });
+    let d = gneiss_pal::dsp::demux::Demuxer::open_at(w, Default::default()).unwrap();
+    let o2 = stria::media_open::Opened::Demux { demux: d, file_bytes: t.b.len() as u64 };
+    let p2 = Player::open_opened(o2, Arc::new(ManualTime::new()), None, 60).unwrap();
+    let (_, s2) = p2.host().unwrap();
+    let whole = s2.picture_times(timeline_core::SourceId(0), i64::MIN / 4, i64::MAX / 4).map(|v| v.len());
+    eprintln!("PICTURE TIMES lazy {lazy:?} whole {whole:?}");
+}

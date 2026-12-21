@@ -1,0 +1,38 @@
+ok apply
+ok revert
+== sr1407-gored-cost-off.txt
+test ic0_on_the_sr1349_lug_retries_with_a_shift_and_says_so ... ok
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree has been running for over 60 seconds
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree ... FAILED
+
+--
+thread 'auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree' (12881) panicked at unaos/libs/cad/fea_core/tests/road_cost.rs:64:5:
+assertion `left == right` failed: Auto past the cost never starts the factor
+--
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 63.09s
+
+ok apply
+ok revert
+== sr1407-gored-shift-off.txt
+test ic0_on_the_sr1349_lug_retries_with_a_shift_and_says_so ... FAILED
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree has been running for over 60 seconds
+test auto_takes_the_envelope_just_under_the_cost_and_pcg_just_over_and_they_agree ... ok
+
+--
+thread 'ic0_on_the_sr1349_lug_retries_with_a_shift_and_says_so' (19877) panicked at unaos/libs/cad/fea_core/tests/road_cost.rs:96:66:
+called `Result::unwrap()` on an `Err` value: Solve(IcBreakdown { pivot: 1472, value: -1647614.5787972456 })
+--
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 74.18s
+
+ok apply
+ok revert
+== sr1407-gored-stop-off.txt
+test a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing ... FAILED
+
+--
+thread 'a_watched_study_reports_its_stages_and_stops_promptly_inside_each_holding_nothing' (26022) panicked at unaos/libs/cad/fea_core/tests/stop.rs:105:9:
+Factoring: Some(Stopped { stage: Recovering })
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.10s
+
+GORED-DONE

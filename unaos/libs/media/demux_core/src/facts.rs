@@ -63,3 +63,31 @@ pub fn chapters_of(bytes: &[u8]) -> alloc::vec::Vec<(i64, alloc::string::String,
         None => alloc::vec::Vec::new(),
     }
 }
+
+/// CHAPTERS-AT-SCAN (LEDGER SR1546): what a source's chapters answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chapters {
+    /// Read where the file can hold them (empty: it holds none there): (start ns, title, end ns).
+    Read(alloc::vec::Vec<(i64, alloc::string::String, Option<i64>)>),
+    /// Not yet: a Matroska whose head names no Chapters and whose Clusters are not walked (no SeekHead entry, no Cues, no
+    /// walk record past them): Chapters written after the Clusters are read only once the walk says where they end.
+    /// `from` is the first Cluster's offset.
+    NotYet { from: u64 },
+}
+
+/// NLE-FROM-MEDIA-AT (LEDGER SR1529): [`chapters_of`] over a source, never the file whole, through a window (`head_max`
+/// the default open's), the Chapters element / moov read as one region. A read fault is the answer (`Error::Read`, a
+/// `Busy` the caller's to ask again), never "no chapters"; any other refusal answers what it found.
+/// CHAPTERS-AT-SCAN (LEDGER SR1546): only what can hold chapters is read. Matroska: the Segment's head up to the first
+/// Cluster (Chapters there, or where a SeekHead names them); past the Clusters only from where `clusters_end` (the walk
+/// record's, [`crate::Demuxer::walked_past`]) or the Cues' last Cluster say they end; else [`Chapters::NotYet`]. MP4: the
+/// top level up to the `moov`, its `udta/chpl`, else the chapter track it names (its samples, the `moof`s walked for them).
+pub fn chapters_at(src: &dyn crate::ReadAt, clusters_end: Option<u64>) -> Result<Chapters, crate::Error> {
+    let mut f = crate::at::Fetch::source(src, crate::OpenOptions::default().head_max)?;
+    let kind = crate::probe(f.get(0, f.len().min(8))?);
+    match kind {
+        Some(crate::Format::Mp4) => crate::mp4::chapters_in(&mut f).map(Chapters::Read),
+        Some(_) => crate::mkv::chapters_in(&mut f, clusters_end.map(|x| x.min(usize::MAX as u64) as usize)),
+        None => Ok(Chapters::Read(alloc::vec::Vec::new())),
+    }
+}

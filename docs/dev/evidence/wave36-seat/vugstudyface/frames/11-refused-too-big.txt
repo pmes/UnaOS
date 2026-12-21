@@ -1,0 +1,20 @@
+11-refused-too-big: 960x600
+keys: x, r under limits of 100 elements (a small machine, for the frame)
+
+[panel] STUDY T1 OF LUG: ELEMENT SIZE H 5 MM, 4
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED)
+[panel] SUPPORT ROOT: FIXED ON [SWEPT EXTRUDE
+[panel] S1L2] (PLANE, 40.00 MM²)
+[panel] LOAD PIN: BEARING [-2000 0 0] N ON
+[panel] [SWEPT EXTRUDE H1] (CYLINDER, 62.70
+[panel] MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] CANNOT RUN: TOOLARGE: STUDY T1 (LINE
+[panel] 15) NEEDS 1221 ELEMENTS, PAST THIS
+[panel] MACHINE'S LIMIT OF 100; A COARSER H
+[panel] ASKS FOR LESS (ENTER ON THE STUDY ROW
+[panel] EDITS H)

@@ -1,0 +1,30 @@
+  EXTENT stub L 10 h 5: top 90 % of the energy in 854.2 mm3 = 0.854 of the part; its cube root 9.49 mm
+stub L 10 h 5: 615 DOF, factor 303.7879 (0.0 s), product share 1.000 local true
+  EXTENT stub L 10 h 3.5: top 90 % of the energy in 788.5 mm3 = 0.788 of the part; its cube root 9.24 mm
+stub L 10 h 3.5: 1701 DOF, factor 287.6405 (0.2 s), product share 0.933 local true
+  EXTENT stub L 10 h 2.5: top 90 % of the energy in 760.6 mm3 = 0.761 of the part; its cube root 9.13 mm
+stub L 10 h 2.5: 4131 DOF, factor 282.3212 (1.0 s), product share 1.000 local true
+  EXTENT stub L 20 h 5: top 90 % of the energy in 1552.1 mm3 = 0.776 of the part; its cube root 11.58 mm
+stub L 20 h 5: 1107 DOF, factor 445.0050 (0.1 s), product share 0.487 local false
+  EXTENT stub L 20 h 3.5: top 90 % of the energy in 1493.5 mm3 = 0.747 of the part; its cube root 11.43 mm
+stub L 20 h 3.5: 3159 DOF, factor 436.2500 (0.6 s), product share 0.421 local false
+  EXTENT stub L 20 h 2.5: top 90 % of the energy in 1451.6 mm3 = 0.726 of the part; its cube root 11.32 mm
+stub L 20 h 2.5: 7803 DOF, factor 433.4878 (1.8 s), product share 0.490 local false
+  EXTENT flange h 4: top 90 % of the energy in 2526.3 mm3 = 0.451 of the part; its cube root 13.62 mm
+flange h 4: 6804 DOF, factor 17.7740 (3.0 s), product share 0.352 local false
+  EXTENT flange h 3: top 90 % of the energy in 2449.8 mm3 = 0.437 of the part; its cube root 13.48 mm
+flange h 3: 17400 DOF, factor 17.3137 (4.7 s), product share 0.348 local false
+  EXTENT flange h 2: top 90 % of the energy in 2369.7 mm3 = 0.423 of the part; its cube root 13.33 mm
+flange h 2: 40098 DOF, factor 17.1100 (14.9 s), product share 0.326 local false
+  EXTENT tee h 4: top 90 % of the energy in 3045.3 mm3 = 0.091 of the part; its cube root 14.49 mm
+tee h 4: 32178 DOF, factor 13.5625 (25.5 s), product share 0.705 local true
+  EXTENT tee h 3: top 90 % of the energy in 3045.7 mm3 = 0.091 of the part; its cube root 14.50 mm
+tee h 3: 78720 DOF, factor 13.4599 (54.6 s), product share 0.729 local true
+  EXTENT tee h 2: top 90 % of the energy in 2890.7 mm3 = 0.086 of the part; its cube root 14.25 mm
+tee h 2: 232776 DOF, factor 13.3677 (148.8 s), product share 0.736 local true
+  EXTENT column h 10: top 90 % of the energy in 11250.0 mm3 = 0.563 of the part; its cube root 22.41 mm
+column h 10: 1599 DOF, factor 10.8486 (0.2 s), product share 0.036 local false
+  EXTENT column h 7: top 90 % of the energy in 10574.7 mm3 = 0.529 of the part; its cube root 21.95 mm
+column h 7: 4425 DOF, factor 10.8210 (0.5 s), product share 0.043 local false
+  EXTENT column h 5: top 90 % of the energy in 8760.4 mm3 = 0.438 of the part; its cube root 20.61 mm
+column h 5: 9963 DOF, factor 10.8110 (1.3 s), product share 0.046 local false

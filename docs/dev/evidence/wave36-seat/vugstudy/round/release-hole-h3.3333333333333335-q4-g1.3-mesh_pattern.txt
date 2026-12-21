@@ -1,0 +1,23 @@
+load-gate: load 5.24 at 21:58:05 (release)
+
+running 1 test
+test probe ... [release] hole: grade 1.3
+[release] hole h 3.3333333333333335 q 4: general stats: mesh: 81184 nodes (10433 corners), 58540 T10, dihedral 5.71 .. 172.63 deg, min face angle 21.64 deg, volume 9874.337840 mm3 (body 9874.336294); 5 round(s), 449 quality insertions, 157 relocations, 0 peeled, 3 untangling moves, 171 bad left
+[release] hole: restart log: [("tiling", 2, 1.6129777890157773), ("tiling", 4, 0.41302662160367387), ("tiling", 2, 0.3771894342108964), ("tiling", 4, 0.3791462169944052)]
+[release] hole h 3.3333333333333335 q 4: MESH 11.463 s, 58540 tets, 81184 nodes, heap peak 43 MB
+[release] hole: region 0..4 mm from a hole axis: 27379 tets, mean edge 0.499 mm
+[release] hole: region 4..8 mm from a hole axis: 13222 tets, mean edge 0.868 mm
+[release] hole: region 8..15 mm from a hole axis: 3268 tets, mean edge 1.646 mm
+[release] hole: region 15..30 mm from a hole axis: 6617 tets, mean edge 1.654 mm
+[release] hole: region 30..inf mm from a hole axis: 8054 tets, mean edge 1.707 mm
+[release] hole: segments round the hole's y = 0 rim: 38
+[release] hole: K pattern DOF 243552, nnz upper 10396293, RCM envelope profile 1448211216 (11585.7 MB as f64), max row width 26021, factor flops sum w^2/2 = 1.171e13 (0.84 s to compute)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.32s
+
+
+real	0m12.332s
+user	0m11.392s
+sys	0m0.258s
+exit=0

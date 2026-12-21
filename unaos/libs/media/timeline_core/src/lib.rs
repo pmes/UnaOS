@@ -640,6 +640,25 @@ pub trait SourceIndex {
     /// The presentation time (ns from the source's start) of the last keyframe of the source's `kind` stream at or
     /// before `t_ns` — where a decoder must seek to show `t_ns`. `None` if the source has no such stream.
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64>;
+    /// SOURCECADENCE (LEDGER SR1417): the presentation times of the source's video pictures inside `from_ns..to_ns`, on the
+    /// SAME clock as [`SourceIndex::keyframe_ns`] (ns from the source's start: source tick 0 is 0), ascending. `None`: the
+    /// source states none (a still, a title, an index that cannot say), so the schedule steps it on the grid. Asked per clip
+    /// and per render range, so an indexed source answers for that stretch only (SOURCECADENCE-WINDOWED will ask by window
+    /// with the same signature). The schedule sorts, dedupes and drops what lies outside the range (RENDERGUARD's rule).
+    fn picture_times(&self, _src: SourceId, _from_ns: i64, _to_ns: i64) -> Option<alloc::vec::Vec<i64>> {
+        None
+    }
+    /// LIVEGROW-CADENCE (LEDGER SR1480): the end (ns from the source's start, exclusive) of the stretch of the SOURCE that
+    /// is buffered from `at_ns` on; `None`: `at_ns` is not buffered (a gap, or past what has arrived). It answers for the
+    /// source, every track at once: the stretch where ALL of its tracks are buffered (their minimum). THE MINIMUM IS TAKEN
+    /// BY THE SOURCE, once, for both answers: this one, and its runs' "not yet" (a growing source's video and audio runs
+    /// answer `Ok(None)` at this same end, not at their own track's), so the picture and the sound park together whichever
+    /// track arrived further. Read only while the source answers `Growing` (render::Source::growth): a growing source
+    /// not buffered at a time WAITS there (HTML's stall at a gap; a growing source has no end, its end is `Ended`); a
+    /// Fixed or Ended source is never asked (its hole plays through by today's rule). Default: everything is buffered.
+    fn buffered(&self, _src: SourceId, _at_ns: i64) -> Option<i64> {
+        Some(i64::MAX)
+    }
 }
 
 impl Timeline {

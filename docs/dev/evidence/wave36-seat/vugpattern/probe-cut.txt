@@ -1,0 +1,24 @@
+probe-cut.log:SEQ n=6 wall=0.068s first=0.0038s last=0.0203s faces=12 V=399246.01776313904 want=399246.01776313846 rel=1.4579396743789287e-15
+probe-cut.log:SEQ n=24 wall=0.925s first=0.0045s last=0.0822s faces=30 V=396984.07105255633 want=396984.0710525538 rel=6.4514857571036296e-15
+probe-cut.log:SEQ n=96 wall=16.014s first=0.0047s last=0.2797s faces=102 V=387936.2842102138 want=387936.2842102152 rel=3.60106522329378e-15
+probe-cut.log:HOLES touch d=6: refused Contact { what: "tangent faces", a: Id(32), b: Id(8) }
+probe-cut.log:BOSSES touch d=6: refused Contact { what: "tangent faces", a: Id(33), b: Id(8) }
+probe-cut.log:HOLES overlap d=4: refused Unsupported("partial cut across a curved face")
+probe-cut.log:BOSSES overlap d=4: V=100251.76851802203 want=100251.76851802197 rel=5.806148038476108e-16 faces=10 solids=1
+probe-cut.log:OLDER READ pattern circular: line 16 col 1 UnknownVerb("pattern")
+probe-cut.log:OLDER READ pattern linear: line 16 col 1 UnknownVerb("pattern")
+probe-cut.log:OLDER READ mirror: line 16 col 1 UnknownVerb("mirror")
+probe-cut.log:OLDER READ control: reads, 14 statements
+probe-cut2.log:SEQ n=6 wall=0.062s first=0.0036s last=0.0189s faces=12 V=399246.01776313904 want=399246.01776313846 rel=1.4579396743789287e-15
+probe-cut2.log:SEQ n=24 wall=0.958s first=0.0041s last=0.0815s faces=30 V=396984.07105255633 want=396984.0710525538 rel=6.4514857571036296e-15
+probe-cut2.log:SEQ n=96 wall=16.910s first=0.0041s last=0.3134s faces=102 V=387936.2842102138 want=387936.2842102152 rel=3.60106522329378e-15
+probe-cut2.log:HOLES touch d=6: refused Contact { what: "tangent faces", a: Id(32), b: Id(8) }
+probe-cut2.log:BOSSES touch d=6: refused Contact { what: "tangent faces", a: Id(33), b: Id(8) }
+probe-cut2.log:HOLES overlap d=4: refused Unsupported("partial cut across a curved face")
+probe-cut2.log:BOSSES overlap d=4: V=100251.76851802203 want=100251.76851802197 rel=5.806148038476108e-16 faces=10 solids=1
+probe-cut2.log:FLUSH HOLES d=4: V=99496.46296395628 want=99496.46296395607 rel=2.0475784477980757e-15 faces=9 solids=1
+probe-cut2.log:FLUSH HOLES d=6: refused Contact { what: "tangent faces", a: Id(32), b: Id(8) }
+probe-cut2.log:OLDER READ pattern circular: line 16 col 1 UnknownVerb("pattern")
+probe-cut2.log:OLDER READ pattern linear: line 16 col 1 UnknownVerb("pattern")
+probe-cut2.log:OLDER READ mirror: line 16 col 1 UnknownVerb("mirror")
+probe-cut2.log:OLDER READ control: reads, 14 statements

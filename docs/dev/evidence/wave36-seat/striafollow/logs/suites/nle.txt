@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized] target(s) in 15.96s
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/nle/06cde776c148abbf/out/nle-06cde776c148abbf)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/nle/e31f9dc7c377d605/out/cli-e31f9dc7c377d605)
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.36s
+     Running tests/export_words_corpus.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/nle/a9dce6248aa559b8/out/export_words_corpus-a9dce6248aa559b8)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.01s
+     Running tests/media_edl.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/nle/0210fd5f3f5b247f/out/media_edl-0210fd5f3f5b247f)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+     Running tests/schedule_walk.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/nle/a3808ac66572b875/out/schedule_walk-a3808ac66572b875)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

@@ -1,0 +1,162 @@
+/dev/vda            252G   46G       23G  67% /
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling export_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/export_core)
+    Finished `release` profile [optimized] target(s) in 2.89s
+     Running tests/fitmeasure.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/release/build/export_core/8e8a83b85f77c4a0/out/fitmeasure-8e8a83b85f77c4a0)
+
+running 1 test
+test fitmeasure_margin_matrix has been running for over 60 seconds
+| size | length | kb/s | bframes | sound | estimate (B) | written (B) | miss (B) | miss |
+|---|---|---|---|---|---|---|---|---|
+| 320x240 | 0.2 s | 1000 | 0 | none | 25000 | 41185 | +16185 | +64.74% |
+| 320x240 | 0.2 s | 1000 | 0 | aac | 28200 | 45173 | +16973 | +60.19% |
+| 320x240 | 0.2 s | 1000 | 1 | none | 25000 | 42370 | +17370 | +69.48% |
+| 320x240 | 0.2 s | 1000 | 1 | aac | 28200 | 46358 | +18158 | +64.39% |
+| 320x240 | 0.2 s | 1000 | 2 | none | 25000 | 54737 | +29737 | +118.95% |
+| 320x240 | 0.2 s | 1000 | 2 | aac | 28200 | 58725 | +30525 | +108.24% |
+| 320x240 | 0.2 s | 1000 | 3 | none | 25000 | 55433 | +30433 | +121.73% |
+| 320x240 | 0.2 s | 1000 | 3 | aac | 28200 | 59421 | +31221 | +110.71% |
+| 320x240 | 1.0 s | 1000 | 0 | none | 125000 | 123636 | -1364 | -1.09% |
+| 320x240 | 1.0 s | 1000 | 0 | aac | 141000 | 140781 | -219 | -0.16% |
+| 320x240 | 1.0 s | 1000 | 1 | none | 125000 | 120987 | -4013 | -3.21% |
+| 320x240 | 1.0 s | 1000 | 1 | aac | 141000 | 138132 | -2868 | -2.03% |
+| 320x240 | 1.0 s | 1000 | 2 | none | 125000 | 139174 | +14174 | +11.34% |
+| 320x240 | 1.0 s | 1000 | 2 | aac | 141000 | 156319 | +15319 | +10.86% |
+| 320x240 | 1.0 s | 1000 | 3 | none | 125000 | 140697 | +15697 | +12.56% |
+| 320x240 | 1.0 s | 1000 | 3 | aac | 141000 | 157842 | +16842 | +11.94% |
+| 320x240 | 10.0 s | 1000 | 0 | none | 1250000 | 1249982 | -18 | -0.00% |
+| 320x240 | 10.0 s | 1000 | 0 | aac | 1410000 | 1414432 | +4432 | +0.31% |
+| 320x240 | 10.0 s | 1000 | 1 | none | 1250000 | 1253500 | +3500 | +0.28% |
+| 320x240 | 10.0 s | 1000 | 1 | aac | 1410000 | 1417950 | +7950 | +0.56% |
+| 320x240 | 10.0 s | 1000 | 2 | none | 1250000 | 1251140 | +1140 | +0.09% |
+| 320x240 | 10.0 s | 1000 | 2 | aac | 1410000 | 1415590 | +5590 | +0.40% |
+| 320x240 | 10.0 s | 1000 | 3 | none | 1250000 | 1253098 | +3098 | +0.25% |
+| 320x240 | 10.0 s | 1000 | 3 | aac | 1410000 | 1417548 | +7548 | +0.54% |
+| 320x240 | 60.0 s | 1000 | 0 | none | 7500000 | 7517420 | +17420 | +0.23% |
+| 320x240 | 60.0 s | 1000 | 0 | aac | 8460000 | 8500717 | +40717 | +0.48% |
+| 320x240 | 60.0 s | 1000 | 1 | none | 7500000 | 7530657 | +30657 | +0.41% |
+| 320x240 | 60.0 s | 1000 | 1 | aac | 8460000 | 8513954 | +53954 | +0.64% |
+| 320x240 | 60.0 s | 1000 | 2 | none | 7500000 | 7525137 | +25137 | +0.34% |
+| 320x240 | 60.0 s | 1000 | 2 | aac | 8460000 | 8508434 | +48434 | +0.57% |
+| 320x240 | 60.0 s | 1000 | 3 | none | 7500000 | 7526338 | +26338 | +0.35% |
+| 320x240 | 60.0 s | 1000 | 3 | aac | 8460000 | 8509635 | +49635 | +0.59% |
+| 1280x720 | 0.2 s | 4000 | 0 | none | 100000 | 293428 | +193428 | +193.43% |
+| 1280x720 | 0.2 s | 4000 | 0 | aac | 103200 | 297416 | +194216 | +188.19% |
+| 1280x720 | 0.2 s | 4000 | 1 | none | 100000 | 285613 | +185613 | +185.61% |
+| 1280x720 | 0.2 s | 4000 | 1 | aac | 103200 | 289601 | +186401 | +180.62% |
+| 1280x720 | 0.2 s | 4000 | 2 | none | 100000 | 468926 | +368926 | +368.93% |
+| 1280x720 | 0.2 s | 4000 | 2 | aac | 103200 | 472914 | +369714 | +358.25% |
+| 1280x720 | 0.2 s | 4000 | 3 | none | 100000 | 478704 | +378704 | +378.70% |
+| 1280x720 | 0.2 s | 4000 | 3 | aac | 103200 | 482692 | +379492 | +367.72% |
+| 1280x720 | 1.0 s | 4000 | 0 | none | 500000 | 472222 | -27778 | -5.56% |
+| 1280x720 | 1.0 s | 4000 | 0 | aac | 516000 | 489367 | -26633 | -5.16% |
+| 1280x720 | 1.0 s | 4000 | 1 | none | 500000 | 410202 | -89798 | -17.96% |
+| 1280x720 | 1.0 s | 4000 | 1 | aac | 516000 | 427347 | -88653 | -17.18% |
+| 1280x720 | 1.0 s | 4000 | 2 | none | 500000 | 670019 | +170019 | +34.00% |
+| 1280x720 | 1.0 s | 4000 | 2 | aac | 516000 | 687164 | +171164 | +33.17% |
+| 1280x720 | 1.0 s | 4000 | 3 | none | 500000 | 676876 | +176876 | +35.38% |
+| 1280x720 | 1.0 s | 4000 | 3 | aac | 516000 | 694021 | +178021 | +34.50% |
+| 1280x720 | 10.0 s | 4000 | 0 | none | 5000000 | 5015400 | +15400 | +0.31% |
+| 1280x720 | 10.0 s | 4000 | 0 | aac | 5160000 | 5179850 | +19850 | +0.38% |
+| 1280x720 | 10.0 s | 4000 | 1 | none | 5000000 | 4979205 | -20795 | -0.42% |
+| 1280x720 | 10.0 s | 4000 | 1 | aac | 5160000 | 5143655 | -16345 | -0.32% |
+| 1280x720 | 10.0 s | 4000 | 2 | none | 5000000 | 4991345 | -8655 | -0.17% |
+| 1280x720 | 10.0 s | 4000 | 2 | aac | 5160000 | 5155795 | -4205 | -0.08% |
+| 1280x720 | 10.0 s | 4000 | 3 | none | 5000000 | 4986819 | -13181 | -0.26% |
+| 1280x720 | 10.0 s | 4000 | 3 | aac | 5160000 | 5151269 | -8731 | -0.17% |
+worst over: 379492 B, +378.70%
+test fitmeasure_margin_matrix ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1083.90s
+
+exit=0

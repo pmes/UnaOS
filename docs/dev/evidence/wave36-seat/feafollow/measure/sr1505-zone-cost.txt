@@ -1,0 +1,2 @@
+T h 3: 78720 DOF, 15780 elements, 2091 zone nodes, 13820 zone elements; study 64.03 s (factor Some(13.459945573193211), share Some(0.7294564402461625)); zone search 0.177 s = 0.28 % of the study
+T h 2: 232776 DOF, 51390 elements, 5429 zone nodes, 47220 zone elements; study 161.55 s (factor Some(13.367726600842554), share Some(0.7356935236474056)); zone search 1.133 s = 0.70 % of the study

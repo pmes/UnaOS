@@ -1,0 +1,111 @@
++ 2026-12-16T23:41:21Z load=2.45 cargo check -p demux_core
+    Checking demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+5 - //! CHARTER: Stria — shared-core. DEMUX-READ-TABLE (LEDGER SR1476 / SR1477): a progressive MP4's sample table read where
+5 + // CHARTER: Stria — shared-core. DEMUX-READ-TABLE (LEDGER SR1476 / SR1477): a progressive MP4's sample table read where
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+6 - //! it lies in the file, never expanded whole.
+6 + // it lies in the file, never expanded whole.
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+7 - //!
+7 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+8 - //! A 2-hour progressive film at 25 fps with AAC has 517,500 samples. The whole table is 56 B a sample (29 MB) and its
+8 + // A 2-hour progressive film at 25 fps with AAC has 517,500 samples. The whole table is 56 B a sample (29 MB) and its
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+9 - //! open reads the whole `moov` (6.2 MB). With [`crate::OpenOptions::paged_table`] (opt-in; the default is the whole
+9 + // open reads the whole `moov` (6.2 MB). With [`crate::OpenOptions::paged_table`] (opt-in; the default is the whole
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+10 - //! table, exactly as before) an `_at` open of a progressive MP4 holds per track a [`TableAt`]:
+10 + // table, exactly as before) an `_at` open of a progressive MP4 holds per track a [`TableAt`]:
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+11 - //!
+11 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+12 - //! - in memory, as on disk: the `stts` runs, the `stsc` runs, the `stss` list (and each keyframe's pts, found at open);
+12 + // - in memory, as on disk: the `stts` runs, the `stsc` runs, the `stss` list (and each keyframe's pts, found at open);
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+13 - //! - checkpoints every [`CHECK`] samples, computed at open from the runs alone (dts, the `stts` run, the chunk and the
+13 + // - checkpoints every [`CHECK`] samples, computed at open from the runs alone (dts, the `stts` run, the chunk and the
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+14 - //!   first sample of that chunk), and a `ctts` checkpoint every [`CTTS_CHECK`] samples (an entry index cannot come from
+14 + //   first sample of that chunk), and a `ctts` checkpoint every [`CTTS_CHECK`] samples (an entry index cannot come from
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+15 - //!   the runs);
+15 + //   the runs);
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+16 - //! - for `stsz` / `stz2` (or one constant size), `stco` / `co64`, `sdtp` and a `ctts` above [`CTTS_WHOLE`]: only where
+16 + // - for `stsz` / `stz2` (or one constant size), `stco` / `co64`, `sdtp` and a `ctts` above [`CTTS_WHOLE`]: only where
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+17 - //!   the entries lie and how many there are. Entries are read on demand as [`PAGE`] (32 KiB) pages through the face's
+17 + //   the entries lie and how many there are. Entries are read on demand as [`PAGE`] (32 KiB) pages through the face's
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+18 - //!   [`ReadAt`], a few pages kept per list per track ([`crate::OpenOptions::page_cache`]).
+18 + //   [`ReadAt`], a few pages kept per list per track ([`crate::OpenOptions::page_cache`]).
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+19 - //!
+19 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+20 - //! The open reads the `moov` box by box ([`skeleton`]): every header, the bodies of the small boxes, and only the headers
+20 + // The open reads the `moov` box by box ([`skeleton`]): every header, the bodies of the small boxes, and only the headers
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+21 - //! of the big lists, each count checked against its box's size. The tables are shared by [`crate::Demuxer::share`]
+21 + // of the big lists, each count checked against its box's size. The tables are shared by [`crate::Demuxer::share`]
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+22 - //! through an `Arc`, never copied.
+22 + // through an `Arc`, never copied.
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+23 - //!
+23 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+24 - //! Playback is a k-way merge with [`crate::Demuxer`]'s own comparator (the decode time in ns, ties to the lower track
+24 + // Playback is a k-way merge with [`crate::Demuxer`]'s own comparator (the decode time in ns, ties to the lower track
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+25 - //! index) over the tracks' next samples: the comparator needs only the decode times, which are in memory, so the order is
+25 + // index) over the tracks' next samples: the comparator needs only the decode times, which are in memory, so the order is
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+26 - //! never materialised and only the sample picked is expanded through its pages.
+26 + // never materialised and only the sample picked is expanded through its pages.
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+27 - //!
+27 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+28 - //! A table that lies is refused by SR1422's rules: at open, counts not backed by their boxes, an `stsc` whose
+28 + // A table that lies is refused by SR1422's rules: at open, counts not backed by their boxes, an `stsc` whose
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+29 - //! first_chunk does not increase, `stsc` + `stco` describing fewer samples than `stsz`, checked arithmetic; at use, a
+29 + // first_chunk does not increase, `stsc` + `stco` describing fewer samples than `stsz`, checked arithmetic; at use, a
+error[E0753]: expected outer doc comment
+help: to annotate the `use` import, change the doc comment from inner to outer style
+30 - //! chunk or a sample past the end of the file is [`PAST`] by name and [`crate::Demuxer::index_trusted`] turns false.
+30 + /// chunk or a sample past the end of the file is [`PAST`] by name and [`crate::Demuxer::index_trusted`] turns false.
+error[E0433]: cannot find module or crate `std` in this scope
+Some errors have detailed explanations: E0433, E0753.
+For more information about an error, try `rustc --explain E0433`.
+error: could not compile `demux_core` (lib) due to 27 previous errors
+rc=101

@@ -1,0 +1,36 @@
+load-gate: load 2.89 avail 15381 MB at 20:47:57
+    Finished `test` profile [unoptimized] target(s) in 2.09s
+
+running 1 test
+test every_key_the_screen_takes_is_checked_against_shortcuts ... FAILED
+
+failures:
+
+---- every_key_the_screen_takes_is_checked_against_shortcuts stdout ----
+| key (screen open) | shadows | base meaning |
+| x | no | nothing |
+| Up / Down | yes | the tree panel's rows (the panel is not drawn while the screen is open) |
+| Left / Right | no | nothing |
+| Enter | yes | the tree panel's edit; a photo proposal's apply |
+| Delete / BackSpace | yes | the tree panel's delete |
+| r | no | nothing |
+| v | no | nothing |
+| k / Shift+k | no | nothing |
+| PageDown / PageUp | yes | a photo proposal card's pages |
+| click | no | nothing |
+| pointer | no | nothing |
+| Esc | yes | back to select (no sketch is open while the screen takes keys) |
+| h 1 3 7 u U ? | no | nothing |
+
+thread 'every_key_the_screen_takes_is_checked_against_shortcuts' (16744) panicked at unaos/libs/cad/vugface_core/tests/study_setup.rs:253:9:
+r shadows a base key and is not declared
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_key_the_screen_takes_is_checked_against_shortcuts
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p vugface_core --test study_setup`
+RC 101

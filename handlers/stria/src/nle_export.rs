@@ -16,8 +16,8 @@
 //!   (`timeline_core::render::to_i16`), kept by name for the host's callers.
 //! * [`ExportError`] (the host's errors, `std::io::Error` among them) and the doors: [`export`], [`export_as`],
 //!   [`export_as_with`] (progress and stop), [`export_png`], [`pass1_stats`], [`export_total`].
-//! * The CLI and face words: [`audio_named`], [`audio_word`], [`qcomp_of`], [`qblur_of`], [`qpstep_of`], [`pass2_cli_of`],
-//!   [`knob_what`], [`rate_word_into`] (owed STRIAEXPORT-WORDS: into the core when the ring-3 face reads them).
+//! * The CLI and face words are export_core's ONE table (`export_core::words`, STRIAEXPORT-WORDS SR1418 / SR1419): both
+//!   roads call `words::parse`; the names other crates import from here are re-exported.
 //! * What a stopped export leaves is the core's ONE rule (`export_core::Export::stop`, by WHY it stopped), the same as on
 //!   UnaOS: a cancel or a refusal leaves the whole files (the finished frames, the WAV) and removes the unfinished movie;
 //!   a failed write removes everything and says `nothing was left`.
@@ -123,6 +123,84 @@ impl export_core::Files for HostFiles {
     fn remove(&mut self, name: &str) -> Result<(), std::io::Error> {
         std::fs::remove_file(self.0.join(name))
     }
+    fn len(&mut self, name: &str) -> Option<u64> {
+        std::fs::metadata(self.0.join(name)).ok().map(|m| m.len()) // STRIAEXPORT-FIT (SR1460): what a full volume's stop removed, said in its refusal
+    }
+}
+
+// ---- STRIAEXPORT-FIT (LEDGER SR1460): the host's volume facts for the one check before the first byte (named tail block) ----
+/// The destination volume as the host reads it ([`export_core::fit::Room`]): rustix's safe `statvfs` on the nearest
+/// EXISTING ancestor of the destination, found by `metadata` (which follows a symlink: a destination under a link to
+/// another volume is read on the volume the bytes land on) without creating anything. The free space is `f_bavail x
+/// f_frsize` (what an unprivileged person may still write); the place is that ancestor, a path a person can paste after
+/// `amber usage`. A destination that resolves to nothing (no ancestor, a permission refused on the way) is free space
+/// not read: never a refusal. A quota and a file system's per-file limit are not seen (owed EXPORT-FIT-QUOTA,
+/// EXPORT-FIT-FILE-LIMIT).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostRoom {
+    place: String,
+    free: Option<u64>,
+    unit: u64,
+}
+
+impl HostRoom {
+    /// The volume `dest` (a directory that may not exist yet) lands on.
+    pub fn of(dest: &Path) -> HostRoom {
+        let abs = std::path::absolute(dest).unwrap_or_else(|_| dest.to_path_buf());
+        let mut at = Some(abs.as_path());
+        while let Some(p) = at {
+            match std::fs::metadata(p) {
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => at = p.parent(),
+                Err(_) => return HostRoom { place: p.display().to_string(), free: None, unit: 1 },
+            }
+        }
+        let Some(p) = at else { return HostRoom { place: abs.display().to_string(), free: None, unit: 1 } };
+        match rustix::fs::statvfs(p) {
+            Ok(v) => HostRoom { place: p.display().to_string(), free: Some(v.f_bavail.saturating_mul(v.f_frsize)), unit: v.f_frsize.max(1) },
+            Err(_) => HostRoom { place: p.display().to_string(), free: None, unit: 1 },
+        }
+    }
+}
+
+impl export_core::fit::Room for HostRoom {
+    fn free(&self) -> Option<u64> {
+        self.free
+    }
+    fn costs(&self) -> fit_core::Costs {
+        // A file's last block is partly empty: one block a file, the file system's own blocks beyond that unread.
+        fit_core::Costs { unit: self.unit, per_file_blocks: 1, write_margin: 0 }
+    }
+    fn place(&self) -> String {
+        self.place.clone()
+    }
+}
+
+/// The host's [`export_core::fit::Room`] of `dest` (the faces' default; a test hands its own through the library).
+pub fn host_room(dest: &Path) -> Box<dyn export_core::fit::Room> {
+    Box::new(HostRoom::of(dest))
+}
+
+/// What an export of `range` of `tl` through `video` / `h264` / `audio` at `scale` will write
+/// ([`export_core::fit::Size::of`] over the render's own raster and mix, read before any frame). `None`: the render
+/// cannot be opened here (the job names that error itself, as before).
+#[allow(clippy::too_many_arguments)]
+pub fn export_size(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, video: &str, h264: &H264Opts, audio: AudioOut, scale: u8) -> Option<export_core::fit::Size> {
+    let frames = export_total(tl, &range);
+    let ticks = (range.end - range.start).max(0) as u64;
+    let on = tl.playing();
+    let (_, r) = crate::nle::core_render(&on, sources, range, false).ok()?;
+    Some(export_core::fit::Size::of(video, h264, audio, scale, frames, r.size(), ticks, tl.tb, r.format()))
+}
+
+/// THE check on the host: `size` against `room`, refused by its sentence (the face's `export: ` / the CLI's `nle: ` go
+/// before it), else the line to say (tight, may not fit, skipped) or nothing. `skip`: the person typed
+/// `skip-space-check` (`skip_word`: its road's spelling).
+pub fn room_check(size: Option<export_core::fit::Size>, room: &dyn export_core::fit::Room, skip: bool, skip_word: &str) -> Result<Option<String>, String> {
+    let Some(size) = size else { return Ok(None) };
+    let a = export_core::fit::check(&size, room);
+    let line = export_core::fit::words(a, &room.place(), size.likely.is_some(), skip, skip_word);
+    if export_core::fit::refuses(a, skip) { Err(line.unwrap_or_default()) } else { Ok(line) }
 }
 
 /// Render output ticks `range` of `tl` into the existing directory `dir` through `video` and `audio`.
@@ -166,9 +244,23 @@ pub fn export_png(
     audio: AudioOut,
     container: build::Container,
 ) -> Result<(ExportReport, Vec<(PathBuf, u32, u32)>), ExportError> {
+    export_png_layout(tl, range, sources, dir, audio, container, false)
+}
+
+/// STRIAEXPORT-WORDS (SR1419): [`export_png`] with the `crash-safe` word (the movie of an `mp4` / `aac` sound written
+/// fragmented), as `nle export --png --crash-safe` asks.
+pub fn export_png_layout(
+    tl: &Timeline,
+    range: std::ops::Range<i64>,
+    sources: &Sources,
+    dir: &Path,
+    audio: AudioOut,
+    container: build::Container,
+    fragmented: bool,
+) -> Result<(ExportReport, Vec<(PathBuf, u32, u32)>), ExportError> {
     let named = |e: std::io::Error| ExportError::Io(std::io::Error::new(e.kind(), format!("{}: {e}", dir.display())));
     std::fs::create_dir_all(dir).map_err(named)?;
-    let r = export_as(tl, range, sources, dir, Box::new(PngSequence), audio, container).map_err(|e| match e {
+    let r = export_as_with_layout(tl, range, sources, dir, Box::new(PngSequence), audio, container, fragmented, &mut |_, _| Ok(())).map_err(|e| match e {
         ExportError::Io(e) => named(e),
         e => e,
     })?;
@@ -206,14 +298,33 @@ pub fn export_as_with(
     container: Container,
     progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>,
 ) -> Result<ExportReport, ExportError> {
+    export_as_with_layout(tl, range, sources, dir, video, audio, container, false, progress)
+}
+
+/// STREAM-FMP4 (SR1406): [`export_as_with`] with export_core's one face-neutral layout option: `fragmented` writes the MP4
+/// fragmented (`export_core::Options::fragmented`: playable while written, whole up to its last fragment if stopped or
+/// interrupted). The face offers it later (STRIAEXPORT-WORDS); the host tests drive it here.
+#[allow(clippy::too_many_arguments)]
+pub fn export_as_with_layout(
+    tl: &Timeline,
+    range: std::ops::Range<i64>,
+    sources: &Sources,
+    dir: &Path,
+    video: Box<dyn VideoEncoder>,
+    audio: AudioOut,
+    container: Container,
+    fragmented: bool,
+    progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>,
+) -> Result<ExportReport, ExportError> {
     use export_core::DriveFail;
     let reels = tl.reels_colour(|id| sources.open_report(id).and_then(|r| r.colour)); // EXPORTCOLOURPRIM (rmbp-ledger B979): the reels' one primaries / transfer pair, the file's
-    let chapters = tl.chapter_starts(range.clone()); // STRIACHAPTERSMP4 (SR9076): the range's markers, the one in-range rule (timeline_core)
     let total = export_total(tl, &range); // NLE5DEXPORTMESSAGEETATOTAL (SR820): the one frame-count rule, the face's seed too (file tail)
     let on = tl.playing(); // STRIACLIPOFFMORE (SR9219): ONE playing view per render, `render`'s rule
     let playing: &Timeline = &on;
+    walk_first(playing, &range, sources, total, progress)?; // NOCUES-EDITOR (SR1536): the range's cue-less reels walked before frame 0 and before any file
+    let chapters = walked_chapter_starts(tl, sources, &range).map_err(ExportError::Render)?; // STRIACHAPTERSMP4 (SR9076): the range's markers, the one in-range rule (timeline_core); CHAPTERS-AFTER-WALK (SR1556): taken after the walk, a reel's late chapters laid (file tail)
     let (mut host, mut r) = crate::nle::core_render(playing, sources, range, false).map_err(ExportError::Render)?; // an export never decodes a proxy
-    let mut x = export_core::Export::new(HostFiles(dir.to_path_buf()), export_core::Options { container, chapters, reels, ..export_core::Options::new(video, audio) }, tl.tb);
+    let mut x = export_core::Export::new(HostFiles(dir.to_path_buf()), export_core::Options { container, chapters, reels, fragmented, ..export_core::Options::new(video, audio) }, tl.tb);
     let mut cancel: Option<ExportError> = None;
     let run = export_core::drive(&mut r, &mut host, &mut x, &mut |done, _| match progress(done, total) {
         Ok(()) => true,
@@ -240,137 +351,20 @@ pub fn export_as_with(
     })
 }
 
-/// The video names [`video_named`] takes (`nle export --video`'s words).
-pub const VIDEO_NAMES: [&str; 5] = ["h264", "png", "i420", "y4m", "raw"];
+/// STRIAEXPORT-WORDS (SR1419): the export words are export_core's ONE table (`export_core::words`); these names are
+/// re-exported for the crates that import them from here.
+pub use export_core::words; // the table itself, for tools/nle
+pub use export_core::fit; // STRIAEXPORT-FIT (SR1460): the one check's Room / Size / Answer, for tools/nle
+pub use export_core::words::{AUDIO_NAMES, DEFAULT_AAC_KBPS, PASS2_KEYS, QBLUR_MAX, VIDEO_NAMES, audio_named, audio_word, knob_what, qblur_of, qcomp_of, qpstep_of};
 
 // ---- H264ENCTWOPASS (LEDGER SR698): the two-pass option of the H.264 export (named tail block) ----
 /// h264enc_core's per-picture first-pass record (`rc::PicStat`), named here so a face needs no h264enc_core dependency.
 pub use h264enc_core::rc::{Pass2Opts, PicStat, StatsError, StatsFile, read_stats, rescale_stats, write_stats}; // H264ENCTWOPASSFILE (SR719): the records' text form too; H264ENCTWOPASSBLUR (SR736): the plan's options
 
-// ---- H264ENCTWOPASSQCOMPCLI (LEDGER SR753): the two-pass plan's options from the table and the CLI (named tail block) ----
-
-/// `nle export --qcomp F`'s parse: a finite fraction within 0.0..=1.0 as (round(F x 100), 100); None for anything else
-/// (the CLI refuses it by name).
-pub fn qcomp_of(s: &str) -> Option<(i64, i64)> {
-    let f: f64 = s.trim().parse().ok()?;
-    if !f.is_finite() || !(0.0..=1.0).contains(&f) {
-        return None;
-    }
-    Some(((f * 100.0).round() as i64, 100))
-}
-
-// ---- NLE5DEXPORTAUDIOOPTIONS (LEDGER SR722): the one audio table, the video table's twin (named tail block) ----
-/// AAC-LC's kb/s when the word names none (`nle export --audio aac` / `--aac`, NLE6EXPORTAAC rmbp-ledger B960's 128).
-pub const DEFAULT_AAC_KBPS: u32 = timeline_core::export_presets::AAC_KBPS; // STRIAEXPORTPRESETSTHREE (SR9021): the shared core's, the kernel export's `aac` too
-
-/// The audio words [`audio_named`] takes (`nle export --audio`'s, the editor face's `export` audio word); `aac` also as
-/// `aac:KBPS`.
-pub const AUDIO_NAMES: [&str; 4] = ["wav", "aac", "mp4", "none"];
-
-/// THE audio table by name (NLE5D-EXPORT-AUDIO-OPTIONS): `wav` [`AudioOut::Wav`], `mp4` [`AudioOut::Mp4`], `none`
-/// [`AudioOut::None`], `aac` [`AudioOut::Aac`] at [`DEFAULT_AAC_KBPS`], `aac:K` at K kb/s (K in digits, > 0; a sign is refused). None for any other word
-/// (the encoder's own `Encoder::new` stays the authority on a rate it cannot code).
-pub fn audio_named(word: &str) -> Option<AudioOut> {
-    Some(match word.split_once(':') {
-        None => match word {
-            "wav" => AudioOut::Wav,
-            "mp4" => AudioOut::Mp4,
-            "aac" => AudioOut::Aac(DEFAULT_AAC_KBPS),
-            "none" => AudioOut::None,
-            _ => return None,
-        },
-        Some(("aac", k)) => AudioOut::Aac(timeline_core::aac_kbps_word(k)?), // STRIAAACRATEPLUS (SR9876): the core's one digits-only rule (`aac:+96` refused)
-        Some(_) => return None,
-    })
-}
-
-// ---- NLE5DEXPORTMESSAGEAUDIO (LEDGER SR756): the audio table's inverse (named tail block) ----
-/// The word [`audio_named`] takes for `audio`, the table's inverse (`audio_named(&audio_word(&a)) == Some(a)`): `wav`,
-/// `mp4`, `none`, `aac` at [`DEFAULT_AAC_KBPS`], `aac:K` at any other rate. The editor face's export line names its audio by it.
-pub fn audio_word(audio: &AudioOut) -> String {
-    match *audio {
-        AudioOut::Wav => "wav".to_string(),
-        AudioOut::Mp4 => "mp4".to_string(),
-        AudioOut::None => "none".to_string(),
-        AudioOut::Aac(DEFAULT_AAC_KBPS) => "aac".to_string(),
-        AudioOut::Aac(k) => format!("aac:{k}"),
-    }
-}
-
-// ---- H264ENCTWOPASSQBLURCLI (LEDGER SR766): `nle export --qblur F`'s parse (named tail block) ----
-/// The largest `--qblur` taken: x264 accepts any non-negative qblur; 16 keeps `rc::blur_qscale`'s window ((qblur x 4) | 1
-/// pictures) at 65.
-pub const QBLUR_MAX: f64 = 16.0;
-
-/// `nle export --qblur F`'s parse: a finite number within 0.0..=[`QBLUR_MAX`] as Q8 (round(F x 256); 0.5 = 128, x264's
-/// default; 0 = no QP blur); None for anything else (the CLI refuses it by name).
-pub fn qblur_of(s: &str) -> Option<u32> {
-    let f: f64 = s.trim().parse().ok()?;
-    if !f.is_finite() || !(0.0..=QBLUR_MAX).contains(&f) {
-        return None;
-    }
-    Some((f * 256.0).round() as u32)
-}
-
-// ---- H264ENCTWOPASSQPSTEPCLI (LEDGER SR773): `nle export --qpstep N`'s parse (named tail block) ----
-/// `nle export --qpstep N`'s parse: an integer within 0..=`rc::QP_MAX` (51; a step past the QP range is meaningless), 4
-/// x264's default, 0 = no clamp; None for anything else (the CLI refuses it by name).
-pub fn qpstep_of(s: &str) -> Option<u8> {
-    s.trim().parse::<u8>().ok().filter(|&q| i32::from(q) <= h264enc_core::rc::QP_MAX)
-}
-
-// ---- H264ENCTWOPASSCLITABLE (LEDGER SR790): the two-pass plan's four CLI knobs as one value and one word (named tail block) ----
-/// The planned pass's four CLI knobs gathered (`nle export --qcomp F --cplxblur N --qblur F --qpstep N` and `--pass2 k=v,...`):
-/// each None = x264's default, as [`H264Opts`]'s four fields; [`Pass2Cli::into_opts`] puts them on the table's options.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Pass2Cli {
-    /// [`H264Opts::qcomp`] ([`qcomp_of`]'s (num, den)).
-    pub qcomp: Option<(i64, i64)>,
-    /// [`H264Opts::cplxblur`] in pictures.
-    pub cplxblur: Option<u32>,
-    /// [`H264Opts::qblur_q8`] ([`qblur_of`]'s Q8).
-    pub qblur_q8: Option<u32>,
-    /// [`H264Opts::qpstep`] ([`qpstep_of`]'s QP).
-    pub qpstep: Option<u8>,
-}
-
-impl Pass2Cli {
-    /// `base` with the knobs this value sets in place (a None keeps `base`'s field); every other field is `base`'s.
-    pub fn into_opts(self, base: H264Opts) -> H264Opts {
-        H264Opts { qcomp: self.qcomp.or(base.qcomp), cplxblur: self.cplxblur.or(base.cplxblur), qblur_q8: self.qblur_q8.or(base.qblur_q8), qpstep: self.qpstep.or(base.qpstep), ..base }
-    }
-
-    /// The last-wins merge of argv order: each knob this (later) value sets wins over `base`'s; a None keeps `base`'s.
-    pub fn over(self, base: Pass2Cli) -> Pass2Cli {
-        Pass2Cli { qcomp: self.qcomp.or(base.qcomp), cplxblur: self.cplxblur.or(base.cplxblur), qblur_q8: self.qblur_q8.or(base.qblur_q8), qpstep: self.qpstep.or(base.qpstep) }
-    }
-}
-
-/// The keys [`pass2_cli_of`] takes, x264's flag names (`qblur` is F, held as Q8).
-pub const PASS2_KEYS: [&str; 4] = ["qcomp", "cplxblur", "qblur", "qpstep"];
-
-/// `nle export --pass2 k=v,...`'s parse: comma-separated `k=v` items over [`PASS2_KEYS`], each value through the knob's own
-/// parse ([`qcomp_of`], `cplxblur` as an integer, [`qblur_of`], [`qpstep_of`]) and refused with that knob's message; an unknown
-/// key refused by name; a key written twice: the later wins.
-pub fn pass2_cli_of(s: &str) -> Result<Pass2Cli, String> {
-    let mut p = Pass2Cli::default();
-    for item in s.split(',') {
-        let (k, v) = item.split_once('=').ok_or_else(|| format!("{item}: not k=v"))?;
-        match k.trim() {
-            "qcomp" => p.qcomp = Some(qcomp_of(v).ok_or_else(|| format!("qcomp {v}: not a fraction within 0..=1"))?),
-            "cplxblur" => p.cplxblur = Some(v.trim().parse().map_err(|_| format!("cplxblur {v}: not an integer"))?),
-            "qblur" => p.qblur_q8 = Some(qblur_of(v).ok_or_else(|| format!("qblur {v}: not a number within 0..={QBLUR_MAX}"))?),
-            "qpstep" => p.qpstep = Some(qpstep_of(v).ok_or_else(|| format!("qpstep {v}: not an integer within 0..={}", h264enc_core::rc::QP_MAX))?),
-            k => return Err(format!("unknown pass2 key {k} ({})", PASS2_KEYS.join("|"))),
-        }
-    }
-    Ok(p)
-}
-
 /// The effective four of the planned pass (through [`pass2_of`], x264's defaults for a None) as `qcomp=0.6 cplxblur=20 qblur=0.5
-/// qpstep=4`: `nle: two-pass plan <words>` on stderr when a plan runs.
-pub fn pass2_words(cli: &Pass2Cli) -> String {
-    let p = pass2_of(cli.qcomp, cli.cplxblur, cli.qblur_q8, cli.qpstep);
+/// qpstep=4`: `nle: two-pass plan <words>` on stderr when a plan runs (STRIAEXPORT-WORDS SR1419: read from the options).
+pub fn pass2_words(o: &H264Opts) -> String {
+    let p = pass2_of(o.qcomp, o.cplxblur, o.qblur_q8, o.qpstep);
     format!("qcomp={} cplxblur={} qblur={} qpstep={}", p.qcomp.0 as f64 / p.qcomp.1 as f64, p.cplxblur, f64::from(p.qblur_q8) / 256.0, p.qpstep)
 }
 
@@ -406,62 +400,87 @@ impl PresetOpts for ExportPreset {
 // STRIAEXPORT (SR1375): the cap (`aac_max_bitrate`, `aac_ceiling`, the check) is export_core's; the face's check reads it.
 
 /// The sink's check at each audio step: `aac:<k>` above the mix's cap ([`aac_max_bitrate`]) is [`ExportError::AacCap`];
-/// every other audio word, and a mix the encoder refuses on its own (rate, channels), passes.
-pub(crate) fn striaaacratecap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), ExportError> {
+/// every other audio word, and a mix the encoder refuses on its own (rate, channels), passes. STRIAEXPORT-WORDS (SR1419): public, so
+/// `nle export` refuses it before any file as the face does.
+pub fn striaaacratecap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), ExportError> {
     export_core::aac_cap_check(audio, rate, ch).map_err(|c| ExportError::from(export_core::Fail::<std::io::Error>::Codec(c)))
 }
 
 // ---- H264ENCTWOPASSQCOMPFACE (LEDGER SR1076): the first pass in the lib, the CLI's and the editor face's one (named tail block) ----
 /// H264ENCTWOPASS (SR698)'s first pass, moved from tools/nle by H264ENCTWOPASSQCOMPFACE (SR1076) so `nle export --two-pass` and the
-/// editor face's `export .. two-pass` run ONE first pass: the same timeline exported once more through [`export_as`] as a CBR H.264
-/// stream at `kbps` into `<dir>/pass1/` (no audio), its per-picture records read through [`H264Encoder::stats`], the directory
-/// removed. A refusal is the text tools/nle prints (`<dir>/pass1: <io>`, or the export's own). `progress` is [`export_as_with`]'s (H264ENCTWOPASSFACEPROGRESS SR1093).
+/// editor face's `export .. two-pass` run ONE first pass: the same timeline driven once more as a CBR H.264 stream at `kbps` (no
+/// audio), its per-picture records read through [`H264Encoder::stats`]. STRIAEXPORT-FIT (SR1461): the pass is driven into
+/// `export_core::Discard`, which writes nothing (SR1365's H: the records equal a pass that wrote its whole film): no `<dir>/pass1`
+/// folder is ever made, so a two-pass export needs no more room than its output (`_dir` is kept for the callers' shape). The
+/// render, the reels' colour pair and the chapters are [`export_as_with_layout`]'s, so the encoder sees the same pictures. A
+/// refusal is the export's own text; `progress` is the export's one progress road (H264ENCTWOPASSFACEPROGRESS SR1093): a closure's
+/// refusal (the face's cancel) is returned as its own text.
 #[allow(clippy::too_many_arguments)]
-pub fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir: &Path, qp: u8, gop: u32, kbps: u32, scenecut: Option<u8>, aq: Option<u8>, container: Container, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<Vec<PicStat>, String> {
-    let pass1 = dir.join("pass1");
-    std::fs::create_dir_all(&pass1).map_err(|e| format!("{}: {e}", pass1.display()))?;
+pub fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, _dir: &Path, qp: u8, gop: u32, kbps: u32, scenecut: Option<u8>, aq: Option<u8>, container: Container, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<Vec<PicStat>, String> {
     let enc = h264_with(tl.tb, H264Opts { qp, gop: Some(gop), bitrate: Some(kbps), scenecut, aq, ..H264Opts::default() }); // NLE5DCLITABLEPASS1 (SR10146): the ONE table's h264 arm, concrete for the stats() handle
     let stats = enc.stats();
-    export_as_with(tl, range, sources, &pass1, Box::new(enc), AudioOut::None, container, progress).map_err(|e| e.to_string())?; // H264ENCTWOPASSFACEPROGRESS (SR1093): the export's one progress road (`Ticked`), the face's band and cancel through pass 1
-    std::fs::remove_dir_all(&pass1).map_err(|e| format!("{}: {e}", pass1.display()))?;
+    let reels = tl.reels_colour(|id| sources.open_report(id).and_then(|r| r.colour)); // export_as_with_layout's own options, so the pictures are the second pass's
+    let total = export_total(tl, &range);
+    let on = tl.playing();
+    walk_first(&on, &range, sources, total, progress).map_err(|e| e.to_string())?; // NOCUES-EDITOR (SR1536): walked first, as the export
+    let chapters = walked_chapter_starts(tl, sources, &range).map_err(|e| ExportError::Render(e).to_string())?; // CHAPTERS-AFTER-WALK (SR1556): as the export
+    let (mut host, mut r) = crate::nle::core_render(&on, sources, range, false).map_err(|e| ExportError::Render(e).to_string())?;
+    let mut x = export_core::Export::new(export_core::Discard, export_core::Options { container, chapters, reels, ..export_core::Options::new(Box::new(enc), AudioOut::None) }, tl.tb);
+    let mut held: Option<ExportError> = None;
+    let run = export_core::drive(&mut r, &mut host, &mut x, &mut |done, _| match progress(done, total) { // H264ENCTWOPASSFACEPROGRESS (SR1093): the face's band and cancel through pass 1
+        Ok(()) => true,
+        Err(e) => {
+            held = Some(e);
+            false
+        }
+    });
+    match run {
+        Ok(()) => {
+            x.finish().map_err(|e| e.to_string())?;
+        }
+        Err(export_core::DriveFail::Stopped) => return Err(held.map_or_else(|| String::from("stopped"), |e| e.to_string())),
+        Err(e) => return Err(e.to_string()),
+    }
     let v = stats.borrow().clone();
     Ok(v)
 }
 
-// ---- NLEFACEEXPORTQPWORDS (LEDGER SR1091): the H.264 rate knobs' ONE parse, moved from tools/nle (named tail block) ----
-// `nle export`'s rate knobs (`--qp` `--gop` `--crf` `--scenecut [K]` `--min-keyint` `--aq [K]`, SR218 / SR680 / SR693 / SR757)
-// were parsed inline in tools/nle; the editor face's `export` words read the same values, so the text of a bad whole number and
-// the optional value of `scenecut` / `aq` live here and both call them. Owed: NLE-FACE-EXPORT-WORDS-ONE-TABLE.
+// ---- NOCUES-EDITOR (LEDGER SR1536): an export walks its cue-less reels first (named tail block) ----
 
-/// What a rate knob's whole number takes (tools/nle `what`'s numeric arms, moved): `qp` / `crf` (with or without the `--`) a
-/// u8, every other knob a u32. The refusal reads `<flag> <s>: <knob_what(flag)>`.
-pub fn knob_what(flag: &str) -> String {
-    match flag.trim_start_matches('-') {
-        "qp" | "crf" => format!("not a whole number within 0..={}", u8::MAX),
-        _ => format!("not a whole number within 0..={}", u32::MAX),
+/// SR1536: before frame 0 and before any file is made, every cue-less reel the range lays is walked as far as its clips
+/// need (`Sources::walk_range`); what it is doing is named on the log (`export: walking <reel> <t> s of <d> s`) and the
+/// progress reads 0 of `total` between steps, so the face's Esc (`progress`'s refusal) stops it there: nothing is written.
+/// A walk that cannot go on refuses the export by name.
+fn walk_first(tl: &Timeline, range: &std::ops::Range<i64>, sources: &Sources, total: u64, progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>) -> Result<(), ExportError> {
+    let mut held: Option<ExportError> = None;
+    let mut said = String::new();
+    let walked = sources.walk_range(tl, range, &mut |w| {
+        let words = w.words(tl);
+        if words.split(' ').take(2).ne(said.split(' ').take(2)) {
+            log::info!("[STRIA] :: export: {words}");
+            said = words;
+        }
+        match progress(0, total) {
+            Ok(()) => false,
+            Err(e) => {
+                held = Some(e);
+                true
+            }
+        }
+    });
+    match walked {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(held.unwrap_or_else(|| ExportError::Io(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled")))),
+        Err(e) => Err(ExportError::Render(e)),
     }
 }
 
-/// `--scenecut [K]` / `--aq [K]`'s optional value (tools/nle's arms, moved): `next` when it parses as a u8 (`true`: the caller
-/// takes it), else x264's default (scenecut 40, aq 10) and `next` left unread (`false`).
-pub fn knob_or_default(flag: &str, next: Option<&str>) -> (u8, bool) {
-    match next.and_then(|s| s.parse().ok()) {
-        Some(k) => (k, true),
-        None => (if flag.trim_start_matches('-') == "aq" { 10 } else { 40 }, false),
-    }
-}
+// ---- CHAPTERS-AFTER-WALK (LEDGER SR1556): the range's chapters taken after the walk (named tail block) ----
 
-/// One rate word's value onto `opts`: `qp` / `crf` / `scenecut` / `aq` a u8, `gop` / `min-keyint` a u32 (the CLI's field types);
-/// a bad value refused `<key> <s>: <knob_what(key)>` (tools/nle's `bad` grammar). None: `key` is no rate word.
-pub fn rate_word_into(key: &str, s: &str, opts: &mut H264Opts) -> Option<Result<(), String>> {
-    let r = match key {
-        "qp" => s.parse().map(|v| opts.qp = v),
-        "crf" => s.parse().map(|v| opts.crf = Some(v)),
-        "gop" => s.parse().map(|v| opts.gop = Some(v)),
-        "min-keyint" => s.parse().map(|v| opts.min_keyint = Some(v)),
-        "scenecut" => s.parse().map(|v| opts.scenecut = Some(v)),
-        "aq" => s.parse().map(|v| opts.aq = Some(v)),
-        _ => return None,
-    };
-    Some(r.map_err(|_| format!("{key} {s}: {}", knob_what(key))))
+/// SR1556: the range's chapter starts (`Timeline::chapter_starts`, the one in-range rule) of `tl` with every reel's
+/// chapters read after its walk laid (`Sources::with_walked_chapters`): asked after `walk_first`, so a cue-less reel
+/// whose Chapters lie after its Clusters carries them into the file as an open that could read them at once does. The
+/// ask's read fault refuses the export by its words, before any file.
+fn walked_chapter_starts(tl: &Timeline, sources: &Sources, range: &std::ops::Range<i64>) -> Result<Vec<(i64, String, Option<i64>)>, RenderError> {
+    Ok(sources.with_walked_chapters(tl)?.chapter_starts(range.clone()))
 }

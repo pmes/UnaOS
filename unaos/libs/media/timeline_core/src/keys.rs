@@ -1575,7 +1575,7 @@ mod keynamecore_tests {
         assert_eq!(TypeId::of::<super::Named>(), TypeId::of::<keyname_core::Named>());
         let to_key: fn(u8) -> Option<(keyname_core::Key, u8)> = super::ring_key;
         let to_byte: fn(keyname_core::Key, u8) -> Option<u8> = super::ring_byte;
-        let named: &[(keyname_core::Named, &str, Option<char>, Option<u8>); 15] = &super::NAMED;
+        let named: &[(keyname_core::Named, &str, Option<char>, Option<u8>); 16] = &super::NAMED;
         let (their_key, their_byte): (fn(u8) -> Option<(keyname_core::Key, u8)>, fn(keyname_core::Key, u8) -> Option<u8>) = (keyname_core::ring_key, keyname_core::ring_byte);
         assert_eq!(to_key as usize, their_key as usize, "one fn, not a copy");
         assert_eq!(to_byte as usize, their_byte as usize, "one fn, not a copy");

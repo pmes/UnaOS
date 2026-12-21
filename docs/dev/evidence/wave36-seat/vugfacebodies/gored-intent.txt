@@ -1,0 +1,19 @@
+GO-RED intent
+file unaos/libs/cad/vugface_core/src/journal.rs
+sha256 before eead7baae72a20e99b20e3e9207d14a31f856480585288527dd7ae672de3d8d8
+mutation:
+--- let j = doc.stmts.iter().rposition(|s| matches!(bare(s), Stmt::Sketch { .. }))?;
+    let id = doc.stmts[j].id()?;
+    let used = doc.stmts.iter().any(|s| matches!(bare(s), Stmt::Extrude
++++ let j = doc.stmts.iter().rposition(|s| matches!(s, Stmt::Sketch { .. }))?;
+    let id = doc.stmts[j].id()?;
+    let used = doc.stmts.iter().any(|s| matches!(s, Stmt::Extrude
+command: cargo test --offline --locked -p vugface_core --test bodies -- a_new_sketch_line
+
+test a_new_sketch_line_on_the_param_plate_keeps_every_param_driven_and_cut_line ... FAILED
+thread 'a_new_sketch_line_on_the_param_plate_keeps_every_param_driven_and_cut_line' (13645) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:467:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.24s
+error: test failed, to rerun pass `-p vugface_core --test bodies`
+EXIT 101
+
+sha256 after restore eead7baae72a20e99b20e3e9207d14a31f856480585288527dd7ae672de3d8d8 (byte-identical)

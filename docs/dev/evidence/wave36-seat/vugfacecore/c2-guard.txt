@@ -1,0 +1,27 @@
+VUGFACECORE2 commit 2 guard (tree = commit 1 796b96256 + this commit, after the DROPLOG fix). cargo test --offline -p vug-view --no-fail-fast:
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 264.39s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 225.43s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+ca3c101ed7c4857bbc9e1456254d372ef06ecd11c63955bbf1d6d1f6f37fa1b2  /root/unaos-bench/scratch/cloud/wave36/tgt-vugD/tmp/vug-cube-front.png
+png sha256 baseline ca3c101ed7c4857bbc9e1456254d372ef06ecd11c63955bbf1d6d1f6f37fa1b2 (equal)
+test name set (144) identical to the cut's; git diff 796b96256 -- vessels/vug-view/tests: empty
+cargo test --offline -p vugface_core:
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+cargo check --offline -p vugface_core --no-default-features: rc=0
+
+first build of this commit linked log (for two moved log::warn! lines): ./arroyo gates' deps row named 'vugface_core (unaos/libs/cad/vugface_core/Cargo.toml): lock resolved 0.4.34 < 0.4.35'; fixed before the commit by the DROPLOG class of t2.py (the core takes no log dependency); the guard above is the re-run after the fix.
+
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+deps lines naming Vug crates now:     vug-view (vessels/vug-view/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+ledger-check: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3736 rows:

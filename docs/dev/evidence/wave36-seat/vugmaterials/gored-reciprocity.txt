@@ -1,0 +1,26 @@
+GO-RED reciprocity
+file: unaos/libs/cad/material_core/src/matrix.rs
+mutation: 'sym(&mut s, 0, 2, -nxz / exy);' -> 's[0][2] = -nxz / exy; s[2][0] = -nxz / ez;'
+command: cargo test --offline -p material_core --test matrix
+rc=101
+test isotropic_stiffness_is_the_closed_form_and_inverts_the_compliance ... ok
+test isotropic_eigenvalues_are_the_bulk_and_shear_moduli ... ok
+test bond_rotation ... FAILED
+test positive_definiteness_matches_the_closed_form_condition ... FAILED
+test compliance_and_stiffness_are_symmetric_bitwise ... FAILED
+test transverse_compliance_and_stiffness ... FAILED
+thread 'bond_rotation' (21952) panicked at unaos/libs/cad/material_core/tests/matrix.rs:235:62:
+called `Result::unwrap()` on an `Err` value: NotReciprocal { id: "ti-fixture", i: 0, j: 2 }
+   3: core::result::unwrap_failed::<material_core::MaterialError>
+thread 'positive_definiteness_matches_the_closed_form_condition' (21956) panicked at unaos/libs/cad/material_core/tests/matrix.rs:190:13:
+  left: Err(NotReciprocal { id: "ti-fixture", i: 0, j: 2 })
+   3: core::panicking::assert_failed::<core::result::Result<(), material_core::MaterialError>, core::result::Result<(), material_core::MaterialError>>
+thread 'compliance_and_stiffness_are_symmetric_bitwise' (21953) panicked at unaos/libs/cad/material_core/tests/matrix.rs:207:34:
+called `Result::unwrap()` on an `Err` value: NotReciprocal { id: "ti-fixture", i: 0, j: 2 }
+   3: core::result::unwrap_failed::<material_core::MaterialError>
+thread 'transverse_compliance_and_stiffness' (21957) panicked at unaos/libs/cad/material_core/tests/matrix.rs:137:29:
+called `Result::unwrap()` on an `Err` value: NotReciprocal { id: "ti-fixture", i: 0, j: 2 }
+   3: core::result::unwrap_failed::<material_core::MaterialError>
+test result: FAILED. 2 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+error: test failed, to rerun pass `-p material_core --test matrix`
+restored sha256 before=3c7ab5ca024357e06f7255c2784979b93098ab4750c523f3ac59d10cb9cae358 after=3c7ab5ca024357e06f7255c2784979b93098ab4750c523f3ac59d10cb9cae358 identical=True

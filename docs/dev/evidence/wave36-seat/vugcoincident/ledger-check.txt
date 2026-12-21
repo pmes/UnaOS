@@ -1,0 +1,6 @@
+bash unaos/scripts/ledger-check.sh, before the SR1337 row and after it (rc 1 both: the pre-repair ledger)
+before: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3736 rows:
+after:  GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3737 rows:
+findings naming SR1337 after: 0
+2/2 (2026-12-14): GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3737 rows:
+findings naming SR1337 after 2/2: 0

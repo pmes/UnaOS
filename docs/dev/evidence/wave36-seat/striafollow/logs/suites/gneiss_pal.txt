@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized] target(s) in 2.68s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/gneiss_pal/558d7571f7449938/out/gneiss_pal-558d7571f7449938)
+test result: ok. 109 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+     Running tests/audio_track.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/gneiss_pal/a63bbbf7c96cfda4/out/audio_track-a63bbbf7c96cfda4)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.35s
+     Running tests/heif_avif.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/gneiss_pal/9c613f1ac51691ef/out/heif_avif-9c613f1ac51691ef)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/local_embed_golden.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/gneiss_pal/7f362fb24e59dbc4/out/local_embed_golden-7f362fb24e59dbc4)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/paged_timing.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/gneiss_pal/08ee1e214d9cd163/out/paged_timing-08ee1e214d9cd163)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -1,0 +1,21 @@
+non-blank lines: original 19717 new 19717
+multiset equal after taking the visibility tokens out: True
+visibility tokens: original 6 new 499 -> added 493
+  exportaacbitrate.rs: 1080 lines, tokens 46
+  exportagain.rs: 1078 lines, tokens 28
+  exportpresets.rs: 1090 lines, tokens 35
+  gestures.rs: 1037 lines, tokens 12
+  gotomore.rs: 1072 lines, tokens 38
+  helpmore.rs: 1073 lines, tokens 49
+  jklmore.rs: 1078 lines, tokens 33
+  keymapstore.rs: 805 lines, tokens 18
+  markselectionnote.rs: 1086 lines, tokens 19
+  mod.rs: 5577 lines, tokens 0
+  nletransitionface.rs: 1089 lines, tokens 33
+  ripplethree.rs: 1089 lines, tokens 34
+  seqholes.rs: 1002 lines, tokens 20
+  surfaceid.rs: 966 lines, tokens 69
+  titlestyleface.rs: 1045 lines, tokens 32
+  tracklockall.rs: 1087 lines, tokens 33
+lines that differ from the original (the widened lines): 466
+`pub` items: original 325 new 325 equal: True

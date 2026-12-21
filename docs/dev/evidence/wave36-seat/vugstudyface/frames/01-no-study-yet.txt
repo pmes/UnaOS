@@ -1,0 +1,5 @@
+01-no-study-yet: 960x600
+keys: x (the study screen opens on a body with no study)
+
+[panel] NO STUDY OF THE BODY YET: ENTER MAKES
+[panel] ONE (IT ASKS FOR THE MATERIAL FIRST)

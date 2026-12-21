@@ -262,8 +262,8 @@ fn a_48k_source_on_a_44k1_project_is_resampled() {
 }
 
 /// STRIA-CHANNEL-MAP (LEDGER SR1394; was `only_a_channel_mismatch_is_refused`): a mono reel and a stereo reel play
-/// together in stereo: the mono on both sides at unity, each side summed and clamped once. A 4-channel reel (no map) is
-/// still refused by name.
+/// together in stereo: the mono on both sides at unity, each side summed and clamped once. A 9-channel reel (no map) is
+/// still refused by name (RENDER-CHANNEL-MAP-ALL, SR1463: was a 4-channel reel; 3 to 8 now map).
 #[test]
 fn a_mono_and_a_stereo_reel_play_stereo() {
     let pcm_reel = |ch: u16| {
@@ -291,10 +291,10 @@ fn a_mono_and_a_stereo_reel_play_stereo() {
     }
     let mut src = Sources::new(&tl);
     src.add(a, synth_source(0, 50, 25)).unwrap();
-    src.add(st, pcm_reel(4)).unwrap();
+    src.add(st, pcm_reel(9)).unwrap();
     let e = render(&tl, 0..10, &src, &mut StriaImportWavSink::default()).unwrap_err();
-    assert!(matches!(e, stria::nle::RenderError::Format { src: s, channels: 4, .. } if s == st), "{e:?}");
-    assert_eq!(e.to_string(), format!("source {} audio {SYNTH_RATE} Hz x4: no downmix for that many channels (mono, stereo and 5.1 play in any project)", st.0));
+    assert!(matches!(e, stria::nle::RenderError::Format { src: s, channels: 9, .. } if s == st), "{e:?}");
+    assert_eq!(e.to_string(), format!("source {} audio {SYNTH_RATE} Hz x9: no downmix for 9 channels (1 to 8 play in any project)", st.0));
 }
 
 // ---- NLE3b / NLE3c (SR209): the audio crossfade under a dissolve; the W041 / W101 / W201 wipes; a fade from black.
@@ -883,7 +883,7 @@ impl RenderSink for NleSizeSwitchSink {
 fn nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size() {
     use gneiss_pal::dsp::demux::Demuxer;
     use gneiss_pal::dsp::video::{chroma_of, decoder_for};
-    use timeline_core::view::{Canvas, FIELD, Order, Still};
+    use timeline_core::view::FIELD;
     let _ = nlesizeswitch_lines("");
     let Some(file) = nlesizeswitch_reel() else { return };
     let (tl, src) = Sources::from_media("two", &file, 25).unwrap().expect("an MP4");
@@ -894,7 +894,7 @@ fn nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size() {
     assert_eq!((r.width, r.height, r.frames), (768, 512, 4));
     assert!(sink.frames.iter().all(|(w, h, px)| (*w, *h, px.len()) == (768, 512, 768 * 512 * 4)), "one size reaches the sink");
 
-    // The expected pictures: the decoder's own frames converted by the reel's colour, the switched ones fitted by Canvas::blit_fit.
+    // The expected pictures: the decoder's own frames converted by the reel's colour, the switched ones letterboxed by the hand area (RESAMPLE-AREA SR1412).
     let colour = src.open_report(SourceId(0)).and_then(|o| o.colour);
     let mut d = Demuxer::open(file.clone()).unwrap();
     let track = d.tracks()[0].clone();
@@ -910,10 +910,7 @@ fn nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size() {
         let want = if i < 2 {
             native
         } else {
-            let mut c = Canvas::new(768, 512, Order::Rgba);
-            c.rect(0, 0, 768, 512, FIELD);
-            c.blit_fit(&Still { width: 1280, height: 720, rgba: native }, 0, 0, 768, 512);
-            c.px
+            resamplearea_letterboxed(&native) // RESAMPLE-AREA (SR1412; was Canvas::blit_fit, nearest: the aliased picture)
         };
         assert!(sink.frames[i].2 == want, "frame {i}: the run's picture is the reel's conversion (fitted when switched)");
     }
@@ -965,16 +962,38 @@ fn nlesizepolicy_native(file: &[u8], src: &Sources) -> Vec<(u32, u32, Vec<u8>)> 
     out.iter().map(|f| (f.width, f.height, f.to_rgba_colour(colour.as_ref(), chroma_of(&track)))).collect()
 }
 
-/// A hand nearest sample: the 768x512 picture whose pixel (x, y) is the 1280x720 `native`'s
-/// (`sx0 + x * sw / 768`, `y * 720 / 512`) — the source rect `sw` wide from column `sx0`.
-fn nlesizepolicy_hand(native: &[u8], sx0: usize, sw: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(768 * 512 * 4);
-    for y in 0..512 {
-        for x in 0..768 {
-            let si = ((y * 720 / 512) * 1280 + sx0 + x * sw / 768) * 4;
-            out.extend_from_slice(&native[si..si + 4]);
+/// RESAMPLE-AREA (LEDGER SR1412; was the hand NEAREST sample, the aliased picture): THE HAND AREA REFERENCE by the closed
+/// form, never the code under test: output (c, r) of the `sw x sh` rect at (`sx0`, `sy0`) of the `nw`-wide RGBA `native`,
+/// box-averaged to `dw x dh` = the sum over the covered source pixels of ox * oy * v, where ox is the overlap of
+/// [x * dw, (x + 1) * dw) with [c * sw, (c + 1) * sw) (rows likewise), over sw * sh, rounded half up.
+#[allow(clippy::too_many_arguments)]
+fn resamplearea_hand(native: &[u8], nw: usize, sx0: usize, sy0: usize, sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
+    let ov = |x: usize, c: usize, s: usize, d: usize| ((x + 1) * d).min((c + 1) * s).saturating_sub((x * d).max(c * s)) as u64;
+    let den = (sw * sh) as u64;
+    let mut out = Vec::with_capacity(dw * dh * 4);
+    for r in 0..dh {
+        let (y0, y1) = (r * sh / dh, ((r + 1) * sh).div_ceil(dh));
+        for c in 0..dw {
+            let (x0, x1) = (c * sw / dw, ((c + 1) * sw).div_ceil(dw));
+            for k in 0..4 {
+                let mut s = 0u64;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        s += ov(y, r, sh, dh) * ov(x, c, sw, dw) * native[((sy0 + y) * nw + sx0 + x) * 4 + k] as u64;
+                    }
+                }
+                out.push(((s + den / 2) / den) as u8);
+            }
         }
     }
+    out
+}
+
+/// RESAMPLE-AREA (SR1412): a 1280x720 frame letterboxed into 768x512 by the hand area: the picture 768x432 at y 40, FIELD
+/// bars above and below (Letterbox's placed rect).
+fn resamplearea_letterboxed(native: &[u8]) -> Vec<u8> {
+    let mut out = timeline_core::view::FIELD.repeat(768 * 512);
+    out[40 * 768 * 4..472 * 768 * 4].copy_from_slice(&resamplearea_hand(native, 1280, 0, 0, 1280, 720, 768, 432));
     out
 }
 
@@ -1001,13 +1020,19 @@ fn nlesizepolicy_two_size_reel_under_each_policy() {
         assert!(sink.frames.iter().all(|(w, h, p)| (*w, *h, p.len()) == (768, 512, 768 * 512 * 4)), "{fit:?}: one size reaches the sink");
         assert!(sink.frames[0].2 == native[0].2 && sink.frames[1].2 == native[1].2, "{fit:?}: first-size frames pass as decoded");
         for i in 2..4 {
-            assert!(sink.frames[i].2 == nlesizepolicy_hand(&native[i].2, sx0, sw), "{fit:?} frame {i}: the hand nearest sample of the placed rect");
+            assert!(sink.frames[i].2 == resamplearea_hand(&native[i].2, 1280, sx0, 0, sw, 720, 768, 512), "{fit:?} frame {i}: the hand area average of the placed rect"); // RESAMPLE-AREA (SR1412)
         }
-        // Named pins: the corners map to the placed source rect's corners (no bars: every pixel is the picture's).
+        // Named pin (RESAMPLE-AREA SR1412; was: the corner IS the source corner, nearest's): the top-left output averages
+        // the placed rect's 2x2 corner by coverage: x weights (768, sw - 768) of sw, y weights (512, 208) of 720.
         let (f, n) = (&sink.frames[2].2, &native[2].2);
-        assert_eq!(px(f, 768, 0, 0), px(n, 1280, sx0, 0));
-        assert_eq!(px(f, 768, 767, 511), px(n, 1280, sx0 + 767 * sw / 768, 718));
-        assert_eq!(px(f, 768, 384, 256), px(n, 1280, sx0 + 384 * sw / 768, 360));
+        let (a, b, den) = ([768u64, sw as u64 - 768], [512u64, 208], sw as u64 * 720);
+        let corner: Vec<u8> = (0..4)
+            .map(|k| {
+                let s: u64 = (0..2).flat_map(|y| (0..2).map(move |x| (x, y))).map(|(x, y)| a[x] * b[y] * px(n, 1280, sx0 + x, y)[k] as u64).sum();
+                ((s + den / 2) / den) as u8
+            })
+            .collect();
+        assert_eq!(px(f, 768, 0, 0), corner);
         let lines = nlesizeswitch_lines(&format!("fit={}", fit.name()));
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains(&format!("nle size switch reel=0 1280x720->768x512 scaled fit={}", fit.name())), "{}", lines[0]);
@@ -5203,7 +5228,7 @@ fn striaexportpresets_proxy_is_the_tables_encoder() {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     assert!(face.wait_export());
     let line = face.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:64 in "), "{line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let p = preset_named("proxy").unwrap();
     let (tl, src) = synth_fixture();
     std::fs::create_dir_all(&direct).unwrap();
@@ -5220,16 +5245,16 @@ fn striaexportpresets_refused_by_name() {
     let mut face = nlefaceexport_face(tl, src);
     let d = root.display().to_string();
     for (v, want) in [
-        (format!("export {d} --preset"), "export: --preset needs one of web|archive|proxy".to_string()),
-        (format!("export {d} --preset gif"), "export: unknown preset gif (web|archive|proxy)".to_string()),
-        (format!("export {d} png --preset web"), "export: --preset web takes only [<dir>]".to_string()),
+        (format!("export {d} --preset"), "export: --preset: a value is required".to_string()), // STRIAEXPORTWORDS (SR1419, F3): the table's one sentence
+        (format!("export {d} --preset gif"), "export: --preset gif: one of web|archive|proxy".to_string()), // F3: the table's one sentence
+        // F4: `export <d> png --preset web` left this list: the preset written last wins (export_words_corpus pins it)
     ] {
         assert!(face.verb(&v), "{v}");
         assert_eq!(face.notes.error.take(), Some(want), "{v}");
         assert!(!face.exporting() && !root.exists(), "{v}: a refused preset makes nothing");
     }
     assert!(face.verb(&format!("export {d} png wav extra")));
-    assert!(face.notes.error.take().is_some_and(|u| u.starts_with("export: usage: export [--all] [<dir>] [") && u.contains(" [--preset web|archive|proxy | [qp N]")), "the usage names the presets, one alternation with the rate words (keeperfix SR10234)"); // fold3-trunk: SR1076 / SR1091's rate words follow the preset words
+    assert!(face.notes.error.take().is_some_and(|u| u.starts_with("export: usage: export [--all] [<dir>] [") && u.contains(" [--preset web|archive|proxy] [mkv]")), "the usage names the presets, then THE table's words (STRIAEXPORTWORDS SR1419)"); // fold3-trunk: SR1076 / SR1091's rate words follow the preset words
 }
 
 // ---- STRIASLIPVIEW (LEDGER SR858): the slip drag previews the clip's new first and last frame (named tail block) ----
@@ -10047,10 +10072,10 @@ fn striaexportpresetsmore_bare_export_takes_the_pick() {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     assert!(face.wait_export());
     let line = face.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:64 in "), "{line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     assert!(face.verb(&format!("export {} --preset proxy", named.display())));
     assert!(face.wait_export());
-    assert!(face.notes.error.take().is_some_and(|l| l.contains(" h264 + aac:64 in ")));
+    assert!(face.notes.error.take().is_some_and(|l| l.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "))); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     assert_eq!(std::fs::read(picked.join("movie.mp4")).unwrap(), std::fs::read(named.join("movie.mp4")).unwrap(), "the pick is SR871's --preset, byte-exact");
     println!("striaexportpresetsmore: picked proxy {line}");
 }
@@ -10198,7 +10223,7 @@ fn striagrademore_note_without_a_summary() {
 fn striagrademore_size_switch_bars_stay_black() {
     use gneiss_pal::dsp::demux::Demuxer;
     use gneiss_pal::dsp::video::{chroma_of, decoder_for};
-    use timeline_core::view::{Canvas, FIELD, Order, Still};
+    use timeline_core::view::FIELD;
     let Some(file) = nlesizeswitch_reel() else { return };
     let (tl, src) = Sources::from_media("two", &file, 25).unwrap().expect("an MP4");
     let g = timeline_core::Grade { brightness: 300, ..timeline_core::Grade::IDENTITY };
@@ -10224,10 +10249,7 @@ fn striagrademore_size_switch_bars_stay_black() {
         let want = if i < 2 {
             native
         } else {
-            let mut c = Canvas::new(768, 512, Order::Rgba);
-            c.rect(0, 0, 768, 512, FIELD);
-            c.blit_fit(&Still { width: 1280, height: 720, rgba: native }, 0, 0, 768, 512);
-            c.px
+            resamplearea_letterboxed(&native) // RESAMPLE-AREA (SR1412; was Canvas::blit_fit, nearest: the aliased picture)
         };
         assert!(sink.frames[i].2 == want, "frame {i}: graded before the fit");
     }
@@ -11951,7 +11973,7 @@ fn striaexportpresetsnext_face_proxy_is_the_scaled_table_encoder() {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     assert!(face.wait_export());
     let line = face.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:64 in "), "{line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let p = preset_named("proxy").unwrap();
     let (tl, src) = synth_fixture();
     std::fs::create_dir_all(&direct).unwrap();
@@ -12633,8 +12655,8 @@ fn striaproxythree_busy_waits_unreadable_and_pointer() {
     assert!(line.starts_with("watch: B: "), "{line}");
     assert_eq!(face.notes.note, None);
     face.state.seek(12);
-    let _ = face.paint();
-    assert!(face.still().is_some(), "the old media stays after a refused reload");
+    let _ = face.paint(); // DEMUX-READ-SPANS (SR1427): B was rewritten IN PLACE, so its old bytes exist nowhere: the reel refuses its reads by name
+    assert!(face.still().is_none() && face.notes.error.take().is_some_and(|e| e.contains("the file changed since it was opened")), "after a refused reload of a file rewritten in place the old reel refuses its reads by name");
     face.on(&striaproxythree_input("zoom-"));
     assert!(face.notes.error.is_none(), "a refused stamp is recorded: no repeat");
     assert!(!face.dirty());
@@ -32799,7 +32821,7 @@ fn striaexportagainopts_replays_the_preset_settings() {
     assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
     assert_eq!(f.wait_exports(), 1);
     let first = f.notes.error.take().expect("the first line");
-    assert!(first.starts_with("export: 35 frames, ") && first.contains(" h264 + aac:64 in "), "{first}");
+    assert!(first.starts_with("export: 35 frames, ") && first.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{first}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let bytes = std::fs::read(a.join("movie.mp4")).unwrap();
     let _ = std::fs::remove_dir_all(&a);
     assert!(f.verb("export-again"));
@@ -32824,7 +32846,7 @@ fn striaexportagainopts_queued_preset_replays_its_settings() {
     assert!(f.export_skip());
     assert_eq!(f.wait_exports(), 2);
     let line = f.notes.error.take().expect("the queued job's line");
-    assert!(line.contains(" h264 + aac:64 in "), "{line}");
+    assert!(line.contains(" preset proxy: h264 + aac:64 crf=32 scale=1/2 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let bytes = std::fs::read(b.join("movie.mp4")).unwrap();
     let _ = std::fs::remove_dir_all(&b);
     assert!(f.verb("export-again"));
@@ -32966,7 +32988,7 @@ fn striaexportpresetuser_export_takes_user_row() {
     assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     assert!(face.wait_export());
     let line = face.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:48 in "), "{line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" preset tiny: h264 + aac:48 crf=40 scale=1/4 in "), "{line}"); // STRIAEXPORTWORDS (SR1419): the result line names the effective choice
     let p = *face.preset_table().iter().find(|p| p.name == "tiny").unwrap();
     let (tl, src) = synth_fixture();
     std::fs::create_dir_all(&direct).unwrap();
@@ -32997,9 +33019,9 @@ fn striaexportpresetuser_unknown_names_every_row() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src).with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4\nlossless: png + wav");
     assert!(face.verb(&format!("export {} --preset gif", nlefaceexport_dir("user-gif").display())));
-    assert_eq!(face.notes.error.take().as_deref().map(|l| l.contains("unknown preset gif (web|archive|proxy|tiny|lossless)")), Some(true));
+    assert_eq!(face.notes.error.take().as_deref().map(|l| l.contains("--preset gif: one of web|archive|proxy|tiny|lossless")), Some(true)); // STRIAEXPORTWORDS (SR1419, F3)
     assert!(face.verb(&format!("export {} --preset", nlefaceexport_dir("user-none").display())));
-    assert_eq!(face.notes.error.take().as_deref().map(|l| l.contains("--preset needs one of web|archive|proxy|tiny|lossless")), Some(true));
+    assert_eq!(face.notes.error.take().as_deref().map(|l| l.contains("--preset: a value is required")), Some(true)); // STRIAEXPORTWORDS (SR1419, F3): a missing value's one sentence
 }
 
 // ---- STRIAEXPORTQUEUEREORDER (LEDGER SR9922): the waiting entries in order (named tail block) ----
@@ -33437,8 +33459,9 @@ fn striaexportloneaudio_lone_words_no_doc() {
     println!("striaexportloneaudio: 5 lone audio words ask for the directory, 2 bad rates refused by name");
 }
 
-/// A picked preset leaves a lone audio word as the audio; `--preset` beside a lone audio or format word is refused by
-/// SR871's own text (both made a directory of that word before).
+/// A picked preset leaves a lone audio word as the audio. STRIAEXPORTWORDS (SR1419, F4; was SR871's `--preset <p> takes only
+/// [<dir>]`): `--preset` after a lone audio or format word is taken, the preset written last wins, and with no document the
+/// next word the verb reads is the directory's (neither ever makes a directory of that word).
 #[test]
 fn striaexportloneaudio_preset_keeps_lone_audio() {
     let (tl, src) = synth_fixture();
@@ -33451,10 +33474,10 @@ fn striaexportloneaudio_preset_keeps_lone_audio() {
     assert!(face.notes.error.take().is_some_and(|e| e.starts_with("export: aac rate \"0\": ")), "a bad rate under a picked preset");
     for w in ["aac", "none", "png", "h264"] {
         assert!(face.verb(&format!("export {w} --preset web")));
-        assert_eq!(face.notes.error.take().as_deref(), Some("export: --preset web takes only [<dir>]"), "{w}");
+        assert_eq!(face.notes.error.take().as_deref(), Some("export: no directory (no document path)"), "{w}: taken (F4), the directory next");
         assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
     }
-    println!("striaexportloneaudio: the picked preset keeps the lone audio; --preset beside a lone audio / format word refused");
+    println!("striaexportloneaudio: the picked preset keeps the lone audio; --preset after a lone audio / format word wins (F4)");
 }
 
 /// `export marker <audio>` reads the lone word as the audio too (the one `export_audio_word`): no document asks for
@@ -35726,8 +35749,8 @@ fn striafaceusageexact_export_usage_is_the_tables() {
     assert!(face.verb("export a b c d"));
     let u = face.notes.error.take().expect("the usage refusal");
     let audio: Vec<String> = AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]".to_string() } else { w.to_string() }).collect();
-    let plan = " | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]"; // keeper fold SR10233: trunk's rate and plan words (SR1076 / SR1091) follow the tables; keeperfix SR10234: in the preset's group, the other side of its `|`
-    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}{plan}", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
+    let plan = " [mkv] [crash-safe] [bitrate KBPS] [crf N] [qp N] [gop N] [scenecut [K]] [min-keyint N] [aq [K]] [bframes N] [hrd] [two-pass] [qcomp F] [cplxblur N] [qblur F] [qpstep N] [pass2 k=v,...] [scale N] [skip-space-check] [range IN..OUT]"; // STRIAEXPORTWORDS (SR1419): THE table's face words, in table order; STRIAEXPORT-FIT (SR1460): + [skip-space-check]
+    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]{plan}", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
     assert_eq!(u, want, "the usage is the tables, exactly");
     let groups: Vec<&str> = u.strip_suffix(plan).unwrap_or(&u).split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();
     assert_eq!(groups.len(), 5, "{u}");
@@ -36172,7 +36195,7 @@ fn redreview_save_keeps_an_unrelated_error() {
 
 #[test]
 fn face_export_twopass_words_parse_as_the_cli() {
-    use stria::nle_export::{Pass2Cli, pass2_cli_of, qblur_of, qcomp_of, qpstep_of};
+    use stria::nle_export::{H264Opts, qblur_of, qcomp_of, qpstep_of, words};
     use stria::nle_face::export_plan_of;
     let p = export_plan_of("out/ h264 bitrate 400 two-pass qcomp 0.6 qblur 1 cplxblur 10 qpstep 2").expect("the plan words");
     assert!(p.two_pass);
@@ -36182,8 +36205,9 @@ fn face_export_twopass_words_parse_as_the_cli() {
     assert_eq!((p.opts.qblur_q8, qblur_of("1")), (Some(256), Some(256)));
     assert_eq!(p.opts.cplxblur, Some(10));
     assert_eq!((p.opts.qpstep, qpstep_of("2")), (Some(2), Some(2)));
-    let cli = pass2_cli_of("qcomp=0.6,qblur=1,cplxblur=10,qpstep=2").expect("the CLI's --pass2 of the same four");
-    assert_eq!(Pass2Cli { qcomp: p.opts.qcomp, cplxblur: p.opts.cplxblur, qblur_q8: p.opts.qblur_q8, qpstep: p.opts.qpstep }, cli);
+    let mut cli = H264Opts::default();
+    words::pass2_into("qcomp=0.6,qblur=1,cplxblur=10,qpstep=2", &mut cli).expect("the CLI's --pass2 of the same four"); // STRIAEXPORTWORDS (SR1419): THE table's pass2 parse
+    assert_eq!((p.opts.qcomp, p.opts.cplxblur, p.opts.qblur_q8, p.opts.qpstep), (cli.qcomp, cli.cplxblur, cli.qblur_q8, cli.qpstep));
     assert_eq!(export_plan_of("bitrate 400 two-pass qcomp 0.2 qcomp 0.7").expect("last wins").opts.qcomp, Some((70, 100)));
     let d = export_plan_of("out/ png").expect("no plan words");
     assert!(!d.two_pass && d.opts.bitrate.is_none() && d.opts.qcomp.is_none() && d.opts.qpstep.is_none());
@@ -36193,7 +36217,7 @@ fn face_export_twopass_words_parse_as_the_cli() {
     assert_eq!(export_plan_of("h264 qcomp 0.6").unwrap_err(), "qcomp needs two-pass");
     assert_eq!(export_plan_of("two-pass qcomp 0.6").unwrap_err(), "two-pass needs bitrate");
     assert_eq!(export_plan_of("bitrate x").unwrap_err(), "bitrate x: not a positive integer");
-    println!("face_export_twopass: words parse as the CLI's pass2_cli_of, qcomp 0.6 = {:?}", p.opts.qcomp);
+    println!("face_export_twopass: words parse as the CLI's --pass2, qcomp 0.6 = {:?}", p.opts.qcomp);
 }
 
 #[test]
@@ -36214,7 +36238,7 @@ fn face_export_twopass_refused_by_name_exports_nothing() {
     }
     assert!(face.verb(&format!("export {} h264 x y z", root.display())));
     let usage = face.notes.error.take().expect("the usage refusal");
-    for w in ["bitrate <kbps>", "two-pass", "qcomp F", "cplxblur N", "qblur F", "qpstep N"] {
+    for w in ["bitrate KBPS", "two-pass", "qcomp F", "cplxblur N", "qblur F", "qpstep N"] { // STRIAEXPORTWORDS (SR1419): THE table's usage words
         assert!(usage.starts_with("export: usage: ") && usage.contains(w), "{w}: {usage}");
     }
     println!("face_export_twopass: refused by name, nothing exported; {usage}");
@@ -36240,8 +36264,9 @@ fn face_export_twopass_plans_from_a_first_pass() {
 
 #[test]
 fn face_export_qp_words_parse_as_the_lib() {
-    use stria::nle_export::{H264Opts, knob_or_default, rate_word_into};
+    use stria::nle_export::{PRESETS, words};
     use stria::nle_face::export_plan_of;
+    let cli = |w: &str| { let v: Vec<&str> = w.split_whitespace().collect(); words::parse(&v, &PRESETS, words::Road::Cli, None).expect(w).h264 }; // STRIAEXPORTWORDS (SR1419): the CLI's road through THE table
     let p = export_plan_of("out/ h264 crf 23").expect("crf");
     assert_eq!(p.opts.crf, Some(23));
     assert_eq!(p.opts.qp, 26, "qp stays the Default's under crf (the CLI's rule)");
@@ -36254,19 +36279,19 @@ fn face_export_qp_words_parse_as_the_lib() {
     assert!(h.opts.hrd && h.opts.bitrate == Some(400));
     let bare = export_plan_of("scenecut aq").expect("bare scenecut / aq");
     assert_eq!((bare.opts.scenecut, bare.opts.aq), (Some(40), Some(10)), "x264's defaults");
-    assert_eq!(knob_or_default("aq", Some("h264")), (10, false), "a non-number next word is left unread");
-    // Each face word equals the lib's parse of the same word (the CLI's `num` / `what` and its optional arms are these fns).
+    assert_eq!(export_plan_of("aq h264").expect("aq h264").opts.aq, Some(10), "a non-number next word is left unread");
+    // Each face word equals the CLI's `--` word of the same row (THE table, one parse).
     for (k, v) in [("qp", "30"), ("crf", "23"), ("gop", "48"), ("min-keyint", "12"), ("scenecut", "55"), ("aq", "2")] {
-        let mut want = H264Opts { scenecut: Some(40), ..H264Opts::default() };
-        rate_word_into(k, v, &mut want).expect("a rate word").expect("a good value");
+        let want = cli(&format!("--scenecut 40 --{k} {v}"));
         let face = export_plan_of(&format!("scenecut 40 {k} {v}")).expect(k).opts;
         assert_eq!((face.qp, face.crf, face.gop, face.min_keyint, face.scenecut, face.aq), (want.qp, want.crf, want.gop, want.min_keyint, want.scenecut, want.aq), "{k} {v}");
     }
     for k in ["scenecut", "aq"] {
-        assert_eq!(knob_or_default(k, Some("7")), (7, true));
-        assert_eq!(knob_or_default(&format!("--{k}"), None), knob_or_default(k, None), "the CLI's flag and the face's word");
+        let (a, b) = (cli(&format!("--{k} 7")), export_plan_of(&format!("{k} 7")).expect(k).opts);
+        assert_eq!((a.scenecut, a.aq), (b.scenecut, b.aq), "the CLI's flag and the face's word, with K");
+        let (a, b) = (cli(&format!("--{k}")), export_plan_of(k).expect(k).opts);
+        assert_eq!((a.scenecut, a.aq), (b.scenecut, b.aq), "the CLI's flag and the face's word, bare");
     }
-    assert!(rate_word_into("bitrate", "400", &mut H264Opts::default()).is_none(), "bitrate is not a rate knob of the lib's");
     assert_eq!(export_plan_of("crf bogus").unwrap_err(), "crf bogus: not a whole number within 0..=255");
     assert_eq!(export_plan_of("gop x").unwrap_err(), "gop x: not a whole number within 0..=4294967295");
     assert_eq!(export_plan_of("crf").unwrap_err(), "crf: a value is required");
@@ -36295,7 +36320,7 @@ fn face_export_qp_words_refused_by_name_exports_nothing() {
     }
     assert!(face.verb(&format!("export {} h264 x y z", root.display())));
     let usage = face.notes.error.take().expect("the usage refusal");
-    for w in ["qp N", "gop N", "crf N", "scenecut [K]", "min-keyint N", "aq [K]", "[hrd]", "bitrate <kbps>", "two-pass"] {
+    for w in ["qp N", "gop N", "crf N", "scenecut [K]", "min-keyint N", "aq [K]", "[hrd]", "bitrate KBPS", "two-pass"] { // STRIAEXPORTWORDS (SR1419): THE table's usage words
         assert!(usage.starts_with("export: usage: ") && usage.contains(w), "{w}: {usage}");
     }
     println!("face_export_qp_words: refused by name, nothing exported; {usage}");
@@ -36546,7 +36571,8 @@ fn keeperexportagain_two_pass_replays_the_plan() {
 /// With `web` picked, `export <dir> bitrate 400` (three words: the picked preset is not in force) is taken with the typed
 /// words: no refusal, the result names the face's default audio (`wav`, not web's `aac`), the video is byte-equal to the same
 /// words on a face with no preset picked, and `export-preset save` notes settings no knob preset names (web's would be kept as
-/// its word). A bare `export aq` with `web` picked (the preset in force) is refused naming `aq`, and nothing starts.
+/// its word). A bare `export aq` with `web` picked (the preset in force) is taken (STRIAEXPORTWORDS SR1419, F4: aq over web's
+/// aq; was refused naming `aq`); with no document the directory is the next word read, and nothing starts.
 #[test]
 fn keeperfix_picked_preset_plan_words_follow_the_preset_rule() {
     let (a, b) = (nlefaceexport_dir("keeperfix-picked"), nlefaceexport_dir("keeperfix-none"));
@@ -36554,13 +36580,13 @@ fn keeperfix_picked_preset_plan_words_follow_the_preset_rule() {
     let mut f = nlefaceexport_face(tl, src);
     assert!(f.verb("preset web"));
     assert!(f.verb("export aq"));
-    assert_eq!(f.notes.error.take().as_deref(), Some("export: aq cannot go with the picked preset web: the preset sets the H.264 options (pick preset none to use aq)"));
-    assert!(!f.exporting(), "a refused export starts nothing");
+    assert_eq!(f.notes.error.take().as_deref(), Some("export: no directory (no document path)"), "F4: taken, the directory next");
+    assert!(!f.exporting(), "no directory: nothing starts");
     assert!(f.verb(&format!("export {} bitrate 400", a.display())));
     assert!(f.notes.error.is_none(), "taken: {:?}", f.notes.error);
     assert!(f.wait_export());
     let line = f.notes.error.take().expect("the result line");
-    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + wav in "), "the typed words, not web's h264 + aac: {line}");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + wav bitrate=400 in "), "the typed words, not web's h264 + aac: {line}"); // STRIAEXPORTWORDS (SR1419): the result line names the bitrate
     assert!(f.verb("export-preset save P"));
     assert_eq!(f.notes.note.take().as_deref(), Some("export-preset: saved P (encoder settings not kept: a run uses the defaults)"), "the bitrate settings, not web's (web's are kept as its word)");
     assert_eq!(f.export_preset().map(|p| p.name), Some("web"), "the pick stays for the next bare export");
@@ -36569,7 +36595,7 @@ fn keeperfix_picked_preset_plan_words_follow_the_preset_rule() {
     assert!(g.verb(&format!("export {} bitrate 400", b.display())));
     assert!(g.wait_export());
     let reference = g.notes.error.take().expect("the reference line");
-    assert!(reference.contains(" h264 + wav in "), "{reference}");
+    assert!(reference.contains(" h264 + wav bitrate=400 in "), "{reference}");
     assert_eq!(std::fs::read(a.join("video.mp4")).unwrap(), std::fs::read(b.join("video.mp4")).unwrap(), "byte-equal to the same words with no preset picked");
     let _ = std::fs::remove_dir_all(&a);
     let _ = std::fs::remove_dir_all(&b);

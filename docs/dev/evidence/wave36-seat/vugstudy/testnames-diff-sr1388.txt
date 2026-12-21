@@ -1,0 +1,17 @@
+52a53,59
+> unaos/libs/cad/brep_core/tests/lift.rs::a_piece_word_never_names_the_other_piece
+> unaos/libs/cad/brep_core/tests/lift.rs::a_source_word_written_before_a_boolean_names_its_face_through_later_booleans
+> unaos/libs/cad/brep_core/tests/lift.rs::a_split_or_removed_source_still_refuses_by_name
+> unaos/libs/cad/brep_core/tests/lift.rs::an_index_word_a_tool_shares_is_the_bodys_face_and_a_split_one_refuses
+> unaos/libs/cad/brep_core/tests/lift.rs::each_piece_of_a_split_face_has_its_own_word
+> unaos/libs/cad/brep_core/tests/lift.rs::operand_zero_is_peeled_and_operand_one_never_is
+> unaos/libs/cad/brep_core/tests/lift.rs::two_pieces_with_one_source_and_one_ring_are_not_named
+258a266
+> unaos/libs/cad/doc_core/tests/study.rs::a_mesh_refusal_names_the_bodys_entity_by_its_word
+269a278,283
+> unaos/libs/cad/doc_core/tests/study_lift.rs::a_cut_that_removes_the_loaded_face_refuses_at_that_line_only
+> unaos/libs/cad/doc_core/tests/study_lift.rs::a_groove_splitting_the_supported_face_offers_two_distinct_words_and_either_solves
+> unaos/libs/cad/doc_core/tests/study_lift.rs::a_hole_through_the_web_keeps_every_word_and_raises_the_stress_past_the_net_section
+> unaos/libs/cad/doc_core/tests/study_lift.rs::a_joined_boss_keeps_every_word_and_stiffens_the_bar
+> unaos/libs/cad/doc_core/tests/study_lift.rs::a_patterned_hole_keeps_every_word_and_softens_more_than_one_hole
+> unaos/libs/cad/doc_core/tests/study_lift.rs::an_operand_word_resolves_with_its_boolean_and_after_it_is_removed

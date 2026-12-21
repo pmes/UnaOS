@@ -1,0 +1,56 @@
+load-gate: load 1.75 avail 15415 MB disk 19 GB at 14:51:11
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugnext/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 0.44s
+     Running tests/quadric.rs (<target>/debug/build/volmesh_core/fc0ebe4c16cc19c5/out/quadric-fc0ebe4c16cc19c5)
+
+running 5 tests
+test plane_and_cylinder_meshes_are_unchanged ... bar: digest 0xce155c14d5292a6d (2697 tetrahedra)
+plate minus r5: digest 0x222f2b44337b4b26 (10101 tetrahedra)
+Kirsch quarter t5: digest 0x67705d2bf4fb7375 (2390 tetrahedra)
+L bracket: digest 0x96ddd196243d4842 (5978 tetrahedra)
+boss r5: digest 0x30c9960ffc5f3f89 (10037 tetrahedra)
+fillet r3: digest 0x3a031e3524b9c01d (5645 tetrahedra)
+round pocket r5: digest 0x25ae5ba36d63d153 (10623 tetrahedra)
+square pocket: digest 0x201c151e4b9561e2 (1705 tetrahedra)
+thin 20x10x1: digest 0xd509a47f8fc02760 (1133 tetrahedra)
+plate minus r5 q2: digest 0x3fed363995f32b79 (2894 tetrahedra)
+plate minus r5 q8: digest 0x541f534169acf6ce (33648 tetrahedra)
+pins: [
+    0xce155c14d5292a6d,
+    0x222f2b44337b4b26,
+    0x67705d2bf4fb7375,
+    0x96ddd196243d4842,
+    0x30c9960ffc5f3f89,
+    0x3a031e3524b9c01d,
+    0x25ae5ba36d63d153,
+    0x201c151e4b9561e2,
+    0xd509a47f8fc02760,
+    0x3fed363995f32b79,
+    0x541f534169acf6ce,
+]
+ok
+test spheres_and_sharp_rims_are_refused_by_name ... hemisphere: UnsupportedSurface: face Id(6) is a Sphere; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them (a sphere is not taken)
+sphere zone: UnsupportedSurface: face Id(12) is a Sphere; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them (a sphere is not taken)
+cone frustum: Err(SharpEdge { edge: Id(4), degrees: 78.69006752597979 })
+ok
+test the_ring_torus_and_a_chamfered_rim_mesh_on_their_true_surfaces ... | body | nodes | T10 | dihedral min | curved nodes | worst off surface | brep volume rel | mesh volume rel | rounds | ms |
+| ring torus R 10 r 2 | 3783 | 2144 | 10.07 | 5268 | 2.7e-15 | 4.9e-15 | 7.1e-4 | 1 | 503 | curved area rel 3.7e-4
+| ring torus R 10 r 2 at 4 per quarter | 30785 | 20447 | 10.04 | 21216 | 2.7e-15 | 4.9e-15 | 4.0e-5 | 1 | 3163 | curved area rel 2.1e-5
+| boss r 5, its rim chamfered 1 x 1 (was refused) | 15430 | 10042 | 10.09 | 204 | 1.9e-15 | 4.3e-16 | 3.5e-6 | 1 | 1749 | curved area rel 1.1e-4
+ok
+test the_shafts_curved_faces_converge ... ignored, release: two shaft meshes, 2 and 4 pieces per quarter turn (sr1522 evidence pins the figures)
+test the_stepped_shaft_meshes_on_its_true_surfaces ... | body | nodes | T10 | dihedral min | curved nodes | worst off surface | brep volume rel | mesh volume rel | rounds | ms |
+| stepped shaft (cone chamfer, torus fillet) | 77681 | 55781 | 5.00 | 5484 | 2.8e-15 | 1.6e-15 | 3.5e-7 | 6 | 44403 | curved area rel 8.0e-5
+ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 75.57s
+

@@ -1,0 +1,24 @@
+63 | const MAX_STORED: usize = 65535;
+
+    Finished `test` profile [unoptimized] target(s) in 2.18s
+     Running tests/shell.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugshell/debug/build/brep_core/ce73bba01f5969d7/out/shell-ce73bba01f5969d7)
+
+running 4 tests
+test a_shell_is_the_body_minus_its_inside_by_closed_form ... box 40x30x20 t 2, top open: body 24000.000000000 mm3, inside 16848.000000000, shell 7152.000000000 (closed form 7152.000000000, rel 0.0e0), faces 6 -> 11, genus [0]
+rounded box 80x50x30 R 5 t 2, top open: body 119356.194490192 mm3, inside 97671.681348705, shell 21684.513141488 (closed form 21684.513141488, rel 2.0e-15), faces 10 -> 19, genus [0]
+cylinder r 10 h 20 t 2, top open: body 6283.185307180 mm3, inside 3619.114736935, shell 2664.070570244 (closed form 2664.070570244, rel 3.8e-15), faces 3 -> 5, genus [0]
+box with a round pocket r 5 depth 5 t 2, bottom open: body 23607.300918301 mm3, inside 16078.309799871, shell 7528.991118431 (closed form 7528.991118431, rel 7.2e-16), faces 8 -> 15, genus [0]
+box with a boss r 5 h 10 t 2, bottom open: body 24785.398163397 mm3, inside 17130.743338823, shell 7654.654824574 (closed form 7654.654824574, rel 2.4e-16), faces 8 -> 15, genus [0]
+SR1524 rounded block, base chain r 2, t 1, top open: body 11674.999251067 mm3, inside 9425.836811586, shell 2249.162439482 (closed form 2249.162439482, rel 2.0e-15), faces 18 -> 35, genus [0]
+ok
+test every_outside_face_keeps_its_word_and_the_inside_faces_say_inner ... ok
+test the_words_say_what_to_do ... ok
+test what_a_shell_cannot_make_is_refused_by_name ... R 5 box, t 5: Err(ShellBlend { face: Id(44), r: 5.0, t: 5.0 })
+3 mm rib, t 2: Err(ShellNarrow { a: Id(49), b: Id(50), wall: 3.0, t: 2.0, at: Vec3 { x: 21.5, y: 15.0, z: 10.0 } })
+ridge with a 1 mm top, t 2: Err(ShellCollapse { a: Id(35), b: Id(49), length: -0.5464274989274003, t: 2.0 })
+pocket 3 mm from the wall, t 2: Err(ShellNarrow { a: Id(28), b: Id(33), wall: 3.404008028338178, t: 2.0, at: Vec3 { x: 2.0, y: 17.0, z: 17.0 } })
+hemisphere: Err(ShellFace { face: Id(6), kind: Sphere })
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+

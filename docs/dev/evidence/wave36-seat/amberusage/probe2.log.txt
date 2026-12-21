@@ -1,0 +1,11 @@
+171 |         use crypto_core::Digest as _;
+c versions=[VersionInfo { n: 0, seq: 2, mtime: 1797262643, size: 16384, kept_blocks: 1 }, VersionInfo { n: 1, seq: 1, mtime: 1797262643, size: 16384, kept_blocks: 2 }]
+filled free=0 versions=[VersionInfo { n: 0, seq: 2, mtime: 1797262643, size: 16384, kept_blocks: 1 }, VersionInfo { n: 1, seq: 1, mtime: 1797262643, size: 16384, kept_blocks: 2 }]
+create new on full: Ok(())
+write r=Ok(()) again=Some(OpAgain { drop: true, chunk: None }) free_now=1
+flip=Ok(())
+after drop: delta=1 versions=[VersionInfo { n: 0, seq: 2, mtime: 1797262643, size: 16384, kept_blocks: 1 }]
+snapshot cost=4
+[UNAFS] Broadcasting event to 'system/fs/change': FileEvent { path: "inode:5", event: "Unlinked:a" }
+unlink pinned file delta=-5
+snapshot drop delta=13

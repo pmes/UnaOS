@@ -1,0 +1,70 @@
+# LIVEGROW go-reds, by name, each mutation restored and cmp-checked (restored True). First pass:
+== SR1431
+  load=3.14 avail=15410
+A1 pull: None while growing is the end: rc=0 ['test render::growtests::livegrow_split_equivalence_while_the_duration_grows ... ok'] []
+  restored True
+  load=3.15 avail=15205
+A2 fill: no growing branch: rc=101 ['test render::growtests::livegrow_split_equivalence_at_a_fixed_range ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:347:13:']
+  restored True
+  load=3.63 avail=15325
+A3 phase 1 skipped: rc=0 ['test render::growtests::livegrow_split_equivalence_at_a_fixed_range ... ok'] []
+  restored True
+  load=3.84 avail=15336
+A4 handed twice: rc=0 ['test render::growtests::livegrow_a_retried_step_pulls_nothing_twice ... ok'] []
+  restored True
+  load=4.12 avail=15277
+A5 served picture not reused: rc=0 ['test render::growtests::livegrow_a_retried_step_pulls_nothing_twice ... ok'] []
+  restored True
+  load=4.79 avail=15348
+A6 growth going back honoured: rc=101 ['test render::growtests::livegrow_growth_is_read_once_a_call_and_only_moves_forward ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:393:5:']
+  restored True
+  load=4.9 avail=15413
+A7 export of a growing source: rc=101 ['test render::growtests::livegrow_an_export_needs_the_end ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:406:5:']
+  restored True
+== SR1432
+  load=4.89 avail=15240
+B1 seam seek kept: rc=0 ['test render::growtests::livegrow_split_equivalence_while_the_duration_grows ... ok'] []
+  restored True
+  load=5.13 avail=15287
+B2 runs not merged: rc=0 ['test render::growtests::livegrow_split_equivalence_while_the_duration_grows ... ok'] []
+  restored True
+  load=5.57 avail=14921
+B3 live inferred from geometry: rc=101 ['test render::growtests::livegrow_the_live_clip_is_declared_not_inferred ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:535:5:']
+  restored True
+  load=5.55 avail=15196
+B4 shrunk duration admitted: rc=101 ['test render::growtests::livegrow_a_refused_grow_changes_nothing ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:579:9:']
+  restored True
+  load=5.94 avail=15271
+B5 format change admitted: rc=101 ['test render::growtests::livegrow_a_changed_format_is_refused ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:600:5:']
+  restored True
+  load=5.04 avail=15459
+B6 source length not grown: rc=101 ['test render::growtests::livegrow_the_source_length_grows_with_it ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:524:5:']
+  restored True
+== SR1433
+  load=4.66 avail=15393
+C1 pull: None while growing is the end (stria session): rc=0 ['test livegrow_a_media_source_session_renders_while_it_grows ... ok'] []
+  restored True
+  load=4.56 avail=15343
+C2 source length not grown (stria session): rc=101 ['test livegrow_a_media_source_session_renders_while_it_grows ... FAILED'] ['handlers/stria/tests/livegrow.rs:240:64:']
+  restored True
+
+# The six that stayed green, and why: A1 and C1 ran a test where no step outruns the data (the duration follows what arrived); A3's crossfade had its FIRST layer short (nothing taken before the wait); A4 / A5 (the handed / served belts) cannot go red: vmix's handoff converges (a run already in its slot does not move: take_outgoing_rule) and show holds its last picture, so a retried step re-hands and re-pulls nothing without them. Both belts were REMOVED; C1's pull-count pin is the proof. B1 / B2 (the seam seek, the merge) cost a reopen, not a byte: the duration-grows test now counts opens against the whole render's. Second pass, stronger pins:
+== rerun (stronger pins; the handed / served belts removed: no test can tell them, hand and show converge)
+  load=2.59 avail=15257
+A1 pull: None while growing is the end: rc=101 ['test render::growtests::livegrow_split_equivalence_at_a_fixed_range ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:351:13:']
+  restored True
+  load=2.79 avail=15017
+A3 phase 1 skipped: rc=101 ['test render::growtests::livegrow_a_retried_step_pulls_nothing_twice ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:372:9:']
+  restored True
+  load=2.91 avail=15201
+A8 a retried step reopens its run: rc=101 ['test render::growtests::livegrow_a_retried_step_pulls_nothing_twice ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:376:13:']
+  restored True
+  load=2.93 avail=15293
+B1 seam seek kept: rc=101 ['test render::growtests::livegrow_split_equivalence_while_the_duration_grows ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:520:9:']
+  restored True
+  load=2.8 avail=15079
+B2 runs not merged: rc=101 ['test render::growtests::livegrow_split_equivalence_while_the_duration_grows ... FAILED'] ['unaos/libs/media/timeline_core/src/render/growtests.rs:520:9:']
+  restored True
+  load=2.69 avail=15435
+C3 the range end is the end (stria session): rc=101 ['test livegrow_a_media_source_session_renders_while_it_grows ... FAILED'] ['handlers/stria/tests/livegrow.rs:248:5:']
+  restored True

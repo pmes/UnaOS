@@ -139,7 +139,7 @@ fn cli_export_refuses_by_name() {
         (&["--two-pass", "--pass", "1"], "nle: --two-pass and --pass are exclusive"),
         (&["--pass", "3", "--stats", st, "--bitrate", "40", "--video", "h264"], "nle: --pass takes 1 or 2"),
         (&["--pass", "1", "--stats", st], "nle: --pass needs --bitrate"),
-        (&["--pass", "1", "--stats", st, "--bitrate", "40"], "nle: --pass needs --video h264"),
+        (&["--pass", "1", "--stats", st, "--bitrate", "40", "--video", "png"], "nle: --pass needs --video h264"), // STRIAEXPORTWORDS (SR1419, F1): the picture defaults to h264 now, so the refusal names png
         (&["--stats", st], "nle: --stats needs --pass 1|2"),
         (&["--pass", "1", "--bitrate", "40", "--video", "h264"], "nle: --pass needs --stats <file>"),
         (&["--video", "bogus"], video_want.as_str()),
@@ -167,13 +167,23 @@ fn cli_export_refuses_by_name() {
     assert_eq!((code, err.as_str()), (1, "nle: no --src for reel B\n"));
 }
 
+/// STRIAEXPORT-FIT (SR1460): `--skip-space-check` is a word of the table; with room to spare the pre-run line only names it
+/// (the check is silent when it fits, C4).
+#[test]
+fn striaexportfit_cli_skip_word_is_taken() {
+    let (dir, edl, srcs) = fixture("skipspace");
+    let (code, _, err) = export(&edl, &srcs, &dir.join("out"), &["--video", "raw", "--skip-space-check"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err, "nle: export raw + wav skip-space-check\n");
+}
+
 #[test]
 fn cli_export_raw_writes_the_frames() {
     let (dir, edl, srcs) = fixture("raw");
     let out = dir.join("out");
     let (code, stdout, err) = export(&edl, &srcs, &out, &["--video", "raw", "--fps", "25"]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(err, "", "the raw arm prints nothing on stderr");
+    assert_eq!(err, "nle: export raw + wav\n", "the raw arm prints nothing on stderr but the pre-run line (STRIAEXPORTWORDS SR1419)");
     let rgba = std::fs::read(out.join("video.rgba")).unwrap();
     assert_eq!(rgba.len(), TICKS * W * H * 4);
     let json = std::fs::read_to_string(out.join("video.json")).unwrap();
@@ -221,13 +231,14 @@ fn cli_usage_lists_every_flag() {
             scanned.push(&rest[..end]);
         }
     }
+    let table = stria::nle_export::words::cli_flags(); // STRIAEXPORTWORDS (SR1419): an export word is a table row, not an arm
     for a in ARMS {
-        assert!(scanned.contains(&a), "{a}: an arm of main's option loop");
+        assert!(scanned.contains(&a) || table.contains(&a), "{a}: an arm of main's option loop or a word of THE export table");
     }
-    for a in &scanned {
+    for a in scanned.iter().chain(table.iter()) {
         assert!(has_word(&usage, a), "{a}: an arm with no word in the usage");
     }
-    let flags: Vec<&str> = src.split_once("const FLAGS: ").and_then(|(_, r)| r.split_once("];")).map(|(b, _)| b.split('"').skip(1).step_by(2).collect()).unwrap_or_default(); let (mut f, mut sc) = (flags.clone(), scanned.clone()); f.sort(); sc.sort(); sc.retain(|w| !const_words("COMPLETIONS_FLAGS").contains(w)); /* SR1011 */ assert_eq!(f, sc, "NLECLIDIDYOUMEAN (SR816): main.rs FLAGS is the option loop's arms"); // NLECLIDIDYOUMEAN (SR816): the did-you-mean list cannot drift from the arms
+    let (mut f, mut sc) = (table_flags(), scanned.clone()); sc.retain(|w| !const_words("COMPLETIONS_FLAGS").contains(w)); /* SR1011 */ sc.extend(stria::nle_export::words::cli_flags()); f.sort(); sc.sort(); sc.dedup(); /* `what`'s "--crf" / "--pass" arms are not the loop's */ assert_eq!(f, sc, "NLECLIDIDYOUMEAN (SR816): main.rs flags() is the option loop's arms plus THE export table's words (STRIAEXPORTWORDS SR1419)");
     for w in ["--make-src", "nle schedule", "nle render", "nle export", "nle size"] {
         assert!(usage.contains(w), "{w} in the usage");
     }
@@ -316,8 +327,20 @@ fn cli_unknown_word_did_you_mean() {
 }
 
 // ---- NLECLIPASS2VALUE (LEDGER SR821): `nle completions bash|zsh|fish` from main.rs FLAGS / VERBS (named tail block) ----
+/// STRIAEXPORTWORDS (SR1419): main.rs `flags()`: its own arms `--fps` `--out`, THE export table's `--` words in table order,
+/// then `--src` `--all` `--range`.
+fn table_flags() -> Vec<&'static str> {
+    let mut v = vec!["--fps", "--out"];
+    v.extend(stria::nle_export::words::cli_flags());
+    v.extend(["--src", "--all", "--range"]);
+    v
+}
+
 /// The words of main.rs `const <name>: [...]` (FLAGS / VERBS), read from the source as SR816's FLAGS pin reads them.
 fn const_words(name: &str) -> Vec<&'static str> {
+    if name == "FLAGS" {
+        return table_flags(); // STRIAEXPORTWORDS (SR1419): main.rs `flags()` is the tool's arms around THE export table's words
+    }
     let src: &'static str = include_str!("../src/main.rs");
     src.split_once(&format!("const {name}: ")).and_then(|(_, r)| r.split_once("];")).map(|(b, _)| b.split('"').skip(1).step_by(2).collect()).unwrap_or_default()
 }
@@ -1062,12 +1085,18 @@ fn cli_completions_values() {
 // ---- NLECLICOMPLETIONSFREE (LEDGER SR1005): FLAG_ARG pinned to the arms' reads, and what each shell offers after a flag (named tail block) ----
 /// NLECLICOMPLETIONSFREE (SR1005): main.rs `const FLAG_ARG: [Arg; N] = [..]`'s kinds, read from the source (`Arg::` stripped).
 fn flag_arg_src() -> Vec<&'static str> {
-    let src: &'static str = include_str!("../src/main.rs");
-    src.split_once("const FLAG_ARG: ")
-        .and_then(|(_, r)| r.split_once("= ["))
-        .and_then(|(_, r)| r.split_once("];"))
-        .map(|(b, _)| b.split(',').map(str::trim).filter(|t| !t.is_empty()).map(|t| t.trim_start_matches("Arg::")).collect())
-        .unwrap_or_default()
+    // STRIAEXPORTWORDS (SR1419): FLAG_ARG is gone; main.rs `arg_of` reads each word's kind from its arm or its table row,
+    // which `arm_kinds` reads the same way, so the kind is derived here as `arg_of` derives it.
+    let valued: Vec<&str> = completion_values().iter().map(|(f, _)| *f).collect();
+    arm_kinds()
+        .into_iter()
+        .map(|(f, k)| match k {
+            "Required" if valued.contains(&f) => "Words",
+            "Required" if const_words("PATH_FLAGS").contains(&f) => "Path",
+            "Required" => "Free",
+            k => k,
+        })
+        .collect()
 }
 
 /// NLECLICOMPLETIONSFREE (SR1005): each [`const_words`]`("FLAGS")` word with what its arm reads — the arm's body is the span
@@ -1075,23 +1104,32 @@ fn flag_arg_src() -> Vec<&'static str> {
 /// so this rides SR799's scan rather than walking the source again. `Opt` a peek (`it.clone().next()`), `Required` a
 /// `value(&mut it, "--x")` / `num(&mut it, "--x")`, else `Bare`.
 fn arm_kinds() -> Vec<(&'static str, &'static str)> {
+    use stria::nle_export::words::{Arg, Road, row};
     let src: &'static str = include_str!("../src/main.rs");
-    let flags = const_words("FLAGS");
-    let at: Vec<usize> = flags.iter().map(|f| src.find(&format!("\"{f}\" =>")).unwrap_or_else(|| panic!("{f}: an arm of the option loop"))).collect();
-    let end = src[at[at.len() - 1]..].find("_ => die(unknown_flag").map(|e| at[at.len() - 1] + e).expect("the loop's unknown-flag arm");
+    let end = src.find("_ => die(unknown_flag").expect("the loop's unknown-flag arm");
     let mut kinds = Vec::new();
-    for (i, f) in flags.iter().enumerate() {
-        let stop = at.get(i + 1).copied().unwrap_or(end);
-        assert!(at[i] < stop, "{f}: FLAGS is in arm order");
-        let body = &src[at[i]..stop];
-        let kind = if body.contains("it.clone().next()") {
-            "Opt"
-        } else if body.contains(&format!("value(&mut it, \"{f}\")")) || body.contains(&format!("num(&mut it, \"{f}\")")) {
-            "Required"
-        } else {
-            "Bare"
+    for f in const_words("FLAGS") {
+        let kind = match row(f, Road::Cli).map(|r| r.arg) {
+            // STRIAEXPORTWORDS (SR1419): an export word reads what its table row takes (main.rs `table_word`)
+            Some(Arg::None) => "Bare",
+            Some(Arg::Opt(_)) => "Opt",
+            Some(_) => "Required",
+            None => {
+                let at = src.find(&format!("\"{f}\" =>")).unwrap_or_else(|| panic!("{f}: an arm of the option loop"));
+                assert!(at < end, "{f}: an arm of main's option loop");
+                let from = at + f.len() + 4;
+                let stop = src[from..].find("\" =>").map_or(end, |e| (from + e).min(end));
+                let body = &src[at..stop];
+                if body.contains("it.clone().next()") {
+                    "Opt"
+                } else if body.contains(&format!("value(&mut it, \"{f}\")")) || body.contains(&format!("num(&mut it, \"{f}\")")) {
+                    "Required"
+                } else {
+                    "Bare"
+                }
+            }
         };
-        kinds.push((*f, kind));
+        kinds.push((f, kind));
     }
     kinds
 }
@@ -1116,7 +1154,7 @@ fn cli_completions_free() {
     let (free, opt, bare) = (of("Free"), of("Opt"), of("Bare"));
     assert_eq!(
         free,
-        ["--fps", "--qp", "--gop", "--bitrate", "--crf", "--min-keyint", "--qcomp", "--cplxblur", "--qblur", "--qpstep", "--preset", "--scale", "--range"], /* SR1019 */ /* fold3-trunk: FOLD3's three value flags */
+        ["--fps", "--preset", "--bitrate", "--crf", "--qp", "--gop", "--min-keyint", "--bframes", "--qcomp", "--cplxblur", "--qblur", "--qpstep", "--scale", "--range"], /* SR1019 */ /* fold3-trunk: FOLD3's three value flags */ /* STRIAEXPORTWORDS (SR1419): THE table's order, + --bframes */
         "the free-value flags"
     );
     assert_eq!(opt, ["--scenecut", "--aq"], "the optional-K flags");
@@ -1520,15 +1558,17 @@ fn cli_verbs_pinned_to_dispatch() {
 /// words, a `&NAME` list through [`const_words`] (FLAGS / COMPLETIONS_FLAGS).
 fn verb_flags() -> Vec<(&'static str, Vec<&'static str>)> {
     let src: &'static str = include_str!("../src/main.rs");
-    let body = src.split_once("const VERB_FLAGS: ").and_then(|(_, r)| r.split_once("= [")).and_then(|(_, r)| r.split_once("\n];")).map(|(b, _)| b).expect("main.rs VERB_FLAGS");
+    let body = src.split_once("fn verb_flags() -> ").and_then(|(_, r)| r.split_once("vec![\n")).and_then(|(_, r)| r.split_once("\n    ]\n}")).map(|(b, _)| b).expect("main.rs verb_flags");
     body.split("(\"")
         .skip(1)
         .map(|e| {
             let (verb, rest) = e.split_once('"').expect("a verb word");
-            let rest = rest.trim_start_matches(", ").trim_end().trim_end_matches(',').trim_end_matches(')');
-            let words = match rest.strip_prefix("&[") {
+            let rest = rest.trim_start_matches(", ");
+            let rest = &rest[..rest.find("),").expect("a row's end")];
+            let words = match rest.strip_prefix("vec![") {
                 Some(l) => l.split('"').skip(1).step_by(2).collect(),
-                None => const_words(rest.trim_start_matches('&')),
+                None if rest == "flags()" => const_words("FLAGS"), // STRIAEXPORTWORDS (SR1419)
+                None => const_words(rest.trim_end_matches(".to_vec()")),
             };
             (verb, words)
         })
@@ -1602,7 +1642,8 @@ fn measured_verb_flags() -> Vec<(&'static str, Vec<&'static str>)> {
     let ident_end = |s: &str| s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len());
     // The option loop's arms and the variable each sets.
     let lp = span("let mut it = args[2..].iter();", "_ => die(unknown_flag(a))");
-    let mut at: Vec<(usize, &str)> = flags.iter().map(|f| (lp.find(&format!("\"{f}\" =>")).unwrap_or_else(|| panic!("{f}: an arm of the option loop")), *f)).collect();
+    let table = |f: &str| stria::nle_export::words::row(f, stria::nle_export::words::Road::Cli).is_some(); // STRIAEXPORTWORDS (SR1419): a table word goes to `ew`, read by export alone (`export_choice`)
+    let mut at: Vec<(usize, &str)> = flags.iter().filter(|f| !table(f)).map(|f| (lp.find(&format!("\"{f}\" =>")).unwrap_or_else(|| panic!("{f}: an arm of the option loop")), *f)).collect();
     at.sort();
     let var_of = |f: &str| -> &'static str {
         let i = at.iter().position(|(_, g)| *g == f).unwrap();
@@ -1625,7 +1666,7 @@ fn measured_verb_flags() -> Vec<(&'static str, Vec<&'static str>)> {
     let mut out: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
     for v in ["schedule", "render", "export"] {
         let code = arm(v);
-        out.push((v, flags.iter().copied().filter(|f| { let x = var_of(*f); reads_var(&common, x) || reads_var(&code, x) }).collect()));
+        out.push((v, flags.iter().copied().filter(|f| if table(f) { v == "export" && src.contains("let choice = (verb == \"export\").then(|| export_choice(&ew));") } else { let x = var_of(*f); reads_var(&common, x) || reads_var(&code, x) }).collect()));
     }
     out.push(("size", literals(span("fn size_verb(", "\n}\n"), "== ", "")));
     out.push(("stats", literals(span("fn stats_verb(", "\n}\n"), "== ", ""))); // keeper fold SR10233: the keeper line's three verbs, measured as size is
@@ -1745,7 +1786,7 @@ fn cli_completions_verb_flags_text() {
 const USAGE_FROZEN: [&str; 9] = [ // fold3-trunk: the composed USAGE_LINES (FOLD3's eight lines, trunk's completions line); keeper fold SR10233: + the frame line (STRIAEXPORTFRAMEUSAGE SR10160)
     "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n",
     "       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n",
-    "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {video}] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio {audio}|aac:KBPS] [--aac] [--mkv] [--png] [--preset {preset}] [--scale N] [--all] [--range IN..OUT]\n",
+    "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {video}] [--png] [--audio wav|aac|mp4|none|aac:KBPS] [--aac] [--mkv] [--crash-safe] [--fragmented] [--preset {preset}] [--bitrate KBPS] [--crf N] [--qp N] [--gop N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--bframes N] [--hrd] [--two-pass] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--pass 1|2] [--stats <file>] [--scale N] [--skip-space-check] [--all] [--range IN..OUT]\n", // STRIAEXPORT-FIT (SR1460): + [--skip-space-check]; STRIAEXPORTWORDS (SR1419): THE table's words, in table order (the line before: sr1419-moved-cli-usage.txt)
     "       nle --make-src <out.mp4> <base> [frames] [fps]\n",
     "       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n",
     "       nle stats <edl> [--fps N]\n",

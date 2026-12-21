@@ -1,0 +1,11 @@
+non-blank lines: original 19717 new 19717
+multiset equal after taking the visibility tokens out: True
+visibility tokens: original 6 new 195 -> added 189
+  exportaacbitrate.rs: 1080 lines, tokens 46
+  exportpresets.rs: 1090 lines, tokens 35
+  gestures.rs: 1037 lines, tokens 12
+  mod.rs: 15982 lines, tokens 0
+  nletransitionface.rs: 1089 lines, tokens 33
+  surfaceid.rs: 966 lines, tokens 69
+lines that differ from the original (the widened lines): 168
+`pub` items: original 325 new 325 equal: True

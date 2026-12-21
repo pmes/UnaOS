@@ -1,0 +1,33 @@
+mutation in unaos/libs/cad/doc_core/src/lib.rs:
+  - ("cut", brep_core::Op::Difference)
+  + ("cut", brep_core::Op::Intersection)
+command: cargo test --offline --locked --no-fail-fast -p doc_core --test flush -p vugface_core --test bodies
+test a_cutter_short_of_the_far_face_by_one_and_a_half_tol_leaves_a_real_skin ... FAILED
+test the_through_hole_a_person_writes_reads_replays_and_round_trips ... FAILED
+thread 'a_cutter_short_of_the_far_face_by_one_and_a_half_tol_leaves_a_real_skin' (9047) panicked at unaos/libs/cad/doc_core/tests/flush.rs:186:5:
+thread 'the_through_hole_a_person_writes_reads_replays_and_round_trips' (9049) panicked at unaos/libs/cad/doc_core/tests/flush.rs:158:5:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+error: test failed, to rerun pass `-p doc_core --test flush`
+test a_new_sketch_line_on_the_param_plate_keeps_every_param_driven_and_cut_line ... FAILED
+test a_pull_on_the_cut_plate_adds_a_new_body_only ... FAILED
+test an_empty_or_split_cut_refuses_its_open_by_line_and_name ... FAILED
+test a_flush_cut_commits_one_line_and_draws_the_same_through_hole ... FAILED
+test an_expression_typed_into_a_driven_row_is_kept_and_a_number_makes_it_literal ... FAILED
+test editing_param_w_previews_then_commits_one_line_and_undo_restores ... FAILED
+test the_flush_through_hole_a_person_writes_draws_the_hole ... FAILED
+test the_param_plate_draws_and_its_rows_name_params_and_values ... FAILED
+test the_plate_with_a_hole_draws_the_cut ... FAILED
+thread 'a_new_sketch_line_on_the_param_plate_keeps_every_param_driven_and_cut_line' (9055) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:471:5:
+thread 'a_pull_on_the_cut_plate_adds_a_new_body_only' (9056) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:543:5:
+thread 'an_empty_or_split_cut_refuses_its_open_by_line_and_name' (9058) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:571:71:
+thread 'a_flush_cut_commits_one_line_and_draws_the_same_through_hole' (9053) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:563:5:
+thread 'an_expression_typed_into_a_driven_row_is_kept_and_a_number_makes_it_literal' (9059) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:351:5:
+thread 'editing_param_w_previews_then_commits_one_line_and_undo_restores' (9061) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:307:5:
+thread 'the_flush_through_hole_a_person_writes_draws_the_hole' (9063) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:607:5:
+thread 'the_param_plate_draws_and_its_rows_name_params_and_values' (9064) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:268:5:
+thread 'the_plate_with_a_hole_draws_the_cut' (9065) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:221:5:
+test result: FAILED. 6 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+error: test failed, to rerun pass `-p vugface_core --test bodies`
+error: 2 targets failed:
+EXIT 101 2026-12-14T11:53:19Z
+restored sha256 8160503ba87afd267c8df31362de398194d2952e5ac32bf9b1e8bc55eaf834f9 == 8160503ba87afd267c8df31362de398194d2952e5ac32bf9b1e8bc55eaf834f9: true

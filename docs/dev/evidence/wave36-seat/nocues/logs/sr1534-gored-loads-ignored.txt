@@ -1,0 +1,42 @@
+== the change (diff of walk.rs, applied alone, then restored: cmp identical)
+106c106
+<         for _ in 0..loads {
+---
+>         for _ in 0..loads.max(1_000_000) {
+
+load-gate: load 2.47 avail 15133 MB disk 18G at 16:02:32
+   Compiling demux_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/nocues/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 5.36s
+     Running tests/spans_walk.rs (<target>/debug/build/demux_core/cf650920fdc94fe4/out/spans_walk-cf650920fdc94fe4)
+
+running 5 tests
+test a_walk_step_reads_one_cluster ... FAILED
+test a_read_fault_is_the_answer_and_the_walk_goes_on ... ok
+test an_invalid_cluster_stops_the_walk_by_name ... ok
+test walks_resume_between_seeks_and_plays_on_the_same_open ... ok
+test a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet ... FAILED
+
+failures:
+
+---- a_walk_step_reads_one_cluster stdout ----
+
+thread 'a_walk_step_reads_one_cluster' (13971) panicked at unaos/libs/media/demux_core/tests/spans_walk.rs:153:5:
+assertion `left == right` failed: calls and bytes of the first four steps
+  left: [(145, 1658144), (0, 0), (0, 0), (0, 0)]
+ right: [(2, 65536), (6, 67584), (6, 67584), (6, 67584)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet stdout ----
+
+thread 'a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet' (13972) panicked at unaos/libs/media/demux_core/tests/spans_walk.rs:82:9:
+plain: one Cluster a call at most
+
+
+failures:
+    a_walk_step_reads_one_cluster
+    a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+error: test failed, to rerun pass `-p demux_core --test spans_walk`

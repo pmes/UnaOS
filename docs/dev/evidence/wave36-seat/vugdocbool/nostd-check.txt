@@ -1,0 +1,21 @@
+    Checking yuv_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/media/yuv_core)
+    Checking libm v0.2.16
+    Checking vp8_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/media/vp8_core)
+    Checking raw_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/media/raw_core)
+    Checking pixel_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/media/pixel_core)
+    Checking crypto_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/sys/crypto_core)
+    Checking geom_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/geom_core)
+    Checking font_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/text/font_core)
+    Checking git_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/vcs/git_core)
+    Checking zip_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/fs/zip_core)
+    Checking sketch_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/sketch_core)
+    Checking svg_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/media/svg_core)
+    Checking probe_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/media/probe_core)
+    Checking palette_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/sys/palette_core)
+    Checking mesh_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/mesh_core)
+    Checking brep_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/brep_core)
+    Checking scan_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/scan_core)
+    Checking make_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/make_core)
+    Checking doc_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/doc_core)
+    Finished `dev` profile [unoptimized] target(s) in 14.07s
+nostd rc=0

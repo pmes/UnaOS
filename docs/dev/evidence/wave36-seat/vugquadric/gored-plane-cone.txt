@@ -1,0 +1,24 @@
+GO-RED plane-cone (VUGQUADRIC SR1325)
+file: unaos/libs/cad/geom_core/src/intersect.rs
+mutation: 'let centre = foot + e1 * (q * s * h * c / e);'
+      -> 'let centre = foot - e1 * (q * s * h * c / e);'
+command: cargo test --offline --locked -p geom_core --test quadric
+rc=101 (expected non-zero)
+sha256 before: 46034e969f8b17e0836f8fea9df53bc849ddef885a78d604c6abab41c2f155ae
+sha256 after restore: 46034e969f8b17e0836f8fea9df53bc849ddef885a78d604c6abab41c2f155ae
+restored byte-identical: True
+--- output (filtered) ---
+test constructors_refuse_by_name ... ok
+test coaxial_pairs_meet_in_circles ... ok
+test coaxial_point_tangent_coincident_and_refusals ... ok
+test moved_closed_forms_answer_as_before ... ok
+test plane_cone_circle_on_either_nappe ... ok
+test parabola_band_and_its_neighbours ... ok
+test plane_through_the_apex_lines_point_or_tangent ... ok
+test plane_torus_with_the_normal_on_the_axis ... ok
+test sphere_sphere_radical_circle_tangent_and_empty ... ok
+test plane_cone_ellipse_parabola_hyperbola_by_dandelin ... FAILED
+---- plane_cone_ellipse_parabola_hyperbola_by_dandelin stdout ----
+thread 'plane_cone_ellipse_parabola_hyperbola_by_dandelin' (3203) panicked at unaos/libs/cad/geom_core/tests/quadric.rs:65:5:
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+error: test failed, to rerun pass `-p geom_core --test quadric`

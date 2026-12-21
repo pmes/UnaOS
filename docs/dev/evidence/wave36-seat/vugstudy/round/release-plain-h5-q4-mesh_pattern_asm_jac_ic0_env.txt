@@ -1,0 +1,20 @@
+load-gate: load 4.08 at 21:31:09 (release)
+
+running 1 test
+test probe ... [release] plain h 5 q 4: general stats: mesh: 4428 nodes (668 corners), 2697 T10, dihedral 10.19 .. 163.42 deg, min face angle 28.00 deg, volume 10000.000000 mm3 (body 10000.000000); 1 round(s), 24 quality insertions, 1 relocations, 0 peeled, 0 untangling moves, 0 bad left
+[release] plain: restart log: []
+[release] plain h 5 q 4: MESH 0.308 s, 2697 tets, 4428 nodes, heap peak 4 MB
+[release] plain: K pattern DOF 13284, nnz upper 513567, RCM envelope profile 3439836 (27.5 MB as f64), max row width 704, factor flops sum w^2/2 = 7.307e8 (0.02 s to compute)
+[release] plain h 5 q 4: RUN asm: 0.036 s, heap peak 18 MB: refused Solve: NotConverged { iterations: 1, residual: 1.1283475816299025 }
+[release] plain h 5 q 4: RUN jac: 1.524 s, heap peak 18 MB, Cost.bytes 18 MB, DOF 13284, road Pcg, iterations 1486, residual 7.11e-10, energy 9.515938, peak vm 53.935
+[release] plain h 5 q 4: RUN ic0: 0.848 s, heap peak 22 MB, Cost.bytes 22 MB, DOF 13284, road Pcg, iterations 346, residual 8.79e-10, energy 9.515938, peak vm 53.935
+[release] plain h 5 q 4: RUN env: 0.463 s, heap peak 45 MB, Cost.bytes 45 MB, DOF 13284, road Envelope, iterations 0, residual 4.39e-10, energy 9.515938, peak vm 53.935
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.21s
+
+
+real	0m3.212s
+user	0m2.986s
+sys	0m0.055s
+exit=0

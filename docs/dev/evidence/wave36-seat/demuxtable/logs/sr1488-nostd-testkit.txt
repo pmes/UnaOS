@@ -1,0 +1,4 @@
++ 2026-12-17T00:00:59Z cargo check -p demux_core --features testkit (the kit inside the #![no_std] lib)
+    Checking demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+    Finished `dev` profile [unoptimized] target(s) in 2.91s
+rc=0

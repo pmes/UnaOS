@@ -1,0 +1,8 @@
+GO-RED 5 (no_std): a std:: path appended to doc_core src/lib.rs; cargo check --offline --locked -p doc_core --no-default-features
+sha256 before: 7a1919e67e9eb9354e7bb8a0acd15bb7d73a13f95236fa6f9eb45a766142d829  -
+error[E0433]: cannot find module or crate `std` in this scope
+error[E0433]: cannot find module or crate `std` in this scope
+error: could not compile `doc_core` (lib) due to 2 previous errors
+rc=101
+sha256 after restore: 7a1919e67e9eb9354e7bb8a0acd15bb7d73a13f95236fa6f9eb45a766142d829  -
+RESTORED-IDENTICAL

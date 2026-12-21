@@ -1,0 +1,42 @@
+START 2026-12-14T14:31:21Z load 5.67 cmd: cargo test --offline -p volmesh_core --lib del3
+   Compiling geom_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/geom_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/mesh_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/sketch_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/brep_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 3.94s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/volmesh_core/6e942b72dd962a74/out/volmesh_core-6e942b72dd962a74)
+
+running 3 tests
+test del3::tests::coplanar_points_and_the_cap ... FAILED
+test del3::tests::random_points_give_a_delaunay_tetrahedralization ... FAILED
+test del3::tests::a_cubic_lattice_ties_everywhere_and_stays_valid_and_deterministic ... FAILED
+
+failures:
+
+---- del3::tests::coplanar_points_and_the_cap stdout ----
+
+thread 'del3::tests::coplanar_points_and_the_cap' (19647) panicked at unaos/libs/cad/volmesh_core/src/del3.rs:449:48:
+called `Result::unwrap()` on an `Err` value: Undecidable
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- del3::tests::random_points_give_a_delaunay_tetrahedralization stdout ----
+
+thread 'del3::tests::random_points_give_a_delaunay_tetrahedralization' (19648) panicked at unaos/libs/cad/volmesh_core/src/del3.rs:401:42:
+called `Result::unwrap()` on an `Err` value: Undecidable
+
+---- del3::tests::a_cubic_lattice_ties_everywhere_and_stays_valid_and_deterministic stdout ----
+
+thread 'del3::tests::a_cubic_lattice_ties_everywhere_and_stays_valid_and_deterministic' (19646) panicked at unaos/libs/cad/volmesh_core/src/del3.rs:416:75:
+called `Result::unwrap()` on an `Err` value: Undecidable
+
+
+failures:
+    del3::tests::a_cubic_lattice_ties_everywhere_and_stays_valid_and_deterministic
+    del3::tests::coplanar_points_and_the_cap
+    del3::tests::random_points_give_a_delaunay_tetrahedralization
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p volmesh_core --lib`
+EXIT 101 WALL 4 s

@@ -1,0 +1,192 @@
+handlers/stria/src/nle_face/exportaacbitrate.rs:186: struct Autosave {
+handlers/stria/src/nle_face/exportaacbitrate.rs:346: use timeline_core::face::info::track_info_count;
+handlers/stria/src/nle_face/exportaacbitrate.rs:348: use timeline_core::face::info::view_info_more; // STRIAVIEWINFOMORE's inline KAT reads it
+handlers/stria/src/nle_face/exportaacbitrate.rs:349: use timeline_core::face::Said;
+handlers/stria/src/nle_face/exportaacbitrate.rs:351: use timeline_core::face::notes::{audio_line, move_note};
+handlers/stria/src/nle_face/exportaacbitrate.rs:353: use timeline_core::face::notes::{marker_move_refusal, preset_name_refusal, recover_refusal, straddle_refusal};
+handlers/stria/src/nle_face/exportaacbitrate.rs:356: use timeline_core::face::notes::{changed_label, goto_mark_note, marker_line, marks_note, placement_note, seq_offer_text, straddle_note, sync_markers_note, tick_
+handlers/stria/src/nle_face/exportaacbitrate.rs:358: use timeline_core::face::notes::{transition_len_phrase, SEQ_OFFER_AGAIN}; // the inline KATs read them
+handlers/stria/src/nle_face/exportaacbitrate.rs:360: use timeline_core::face::notes::{fades_words, range_words, set_words}; // the gain / fade line KATs read them // STRIAFACECORE (LEDGER SR1304): the overlay, its
+handlers/stria/src/nle_face/exportaacbitrate.rs:597: fn lost_text(sources: &Sources, tl: &Timeline, i: usize) -> Option<String> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:845: fn track_word(tl: &Timeline, ti: usize) -> String {
+handlers/stria/src/nle_face/exportaacbitrate.rs:891: struct PreviewCache {
+handlers/stria/src/nle_face/exportpresets.rs:16: fn scrubbing(drag: &Option<Drag>) -> bool {
+handlers/stria/src/nle_face/exportpresets.rs:149: struct SlipView {
+handlers/stria/src/nle_face/exportpresets.rs:228: fn slip_clip_timeline(tl: &Timeline, track: usize, idx: usize) -> Option<(Timeline, Clip)> {
+handlers/stria/src/nle_face/exportpresets.rs:308: struct LoudnessJob {
+handlers/stria/src/nle_face/exportpresets.rs:389: fn paint_meter_clips(px: Vec<u8>, l: Layout, order: PixelOrder, clipped: &[Option<usize>]) -> Vec<u8> {
+handlers/stria/src/nle_face/exportpresets.rs:530: const SHUTTLE_HEARD: i64 = gneiss_pal::dsp::audio::stretch::MAX_RATE as i64;
+handlers/stria/src/nle_face/exportpresets.rs:548: fn shuttle_pcm(w: Option<&mut ShuttleStretch>, stereo: Vec<f32>) -> Vec<f32> {
+handlers/stria/src/nle_face/exportpresets.rs:750: struct SourceInfo {
+handlers/stria/src/nle_face/gestures.rs:26: fn mods_in(bits: u8) -> timeline_core::face::Mods {
+handlers/stria/src/nle_face/gestures.rs:973: fn paint_meters(px: Vec<u8>, l: Layout, order: PixelOrder, levels: &[MeterLevel]) -> Vec<u8> {
+handlers/stria/src/nle_face/nletransitionface.rs:166: use timeline_core::face::slipslide_word; // STRIAFACECORE (LEDGER SR1304): the face's slip / slide / nudge / roll words (timeline_core::face)
+handlers/stria/src/nle_face/nletransitionface.rs:182: const HELP_PAD: f32 = 4.0;
+handlers/stria/src/nle_face/nletransitionface.rs:188: use timeline_core::keys::help_rows as help_rows_in; // ONEKEYS (LEDGER SR1301): the help's label rule and row builder are timeline_core's, moved whole (keys.rs)
+handlers/stria/src/nle_face/nletransitionface.rs:268: fn export_words(video: &str, audio: AudioOut, said: &str, wall: Duration, frames: u64, fps: (u64, u64)) -> String {
+handlers/stria/src/nle_face/nletransitionface.rs:280: fn export_usage() -> String {
+handlers/stria/src/nle_face/nletransitionface.rs:458: fn job_line(j: &ExportJob) -> String {
+handlers/stria/src/nle_face/nletransitionface.rs:502: fn eta_sample(j: &mut ExportJob, now: std::time::Instant) {
+handlers/stria/src/nle_face/nletransitionface.rs:519: fn job_eta(j: &ExportJob, d: u64, t: u64) -> Option<Duration> {
+handlers/stria/src/nle_face/surfaceid.rs:346: struct PlayAudio {
+handlers/stria/src/nle_face/surfaceid.rs:388: struct PlaySink<'a> {
+handlers/stria/src/nle_face/surfaceid.rs:710: use std::sync::Arc;
+handlers/stria/src/nle_face/surfaceid.rs:711: use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+handlers/stria/src/nle_face/surfaceid.rs:713: use crate::nle_export::{AudioOut, Container, ExportError, ExportReport, H264Opts, PresetOpts, VIDEO_NAMES, VideoEncoder, export_as_with, pass1_stats, video_name
+handlers/stria/src/nle_face/surfaceid.rs:714: use export_core::words::{Road, TwoPass}; // STRIAEXPORTWORDS (SR1419): THE export word table's road and two-pass mode
+handlers/stria/src/nle_face/surfaceid.rs:919: fn ticks_note(range: &Option<std::ops::Range<i64>>) -> String {
+handlers/stria/src/nle_face/exportaacbitrate.rs:25: fn loudness_progress(&mut self) -> bool {
+handlers/stria/src/nle_face/exportaacbitrate.rs:50: fn opacity_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:121: fn normalize_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:241: fn doc_text(&self, doc: &std::path::Path) -> Result<String, String> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:262: fn drop_autosave(&mut self) {
+handlers/stria/src/nle_face/exportaacbitrate.rs:270: fn offer_autosave(&mut self) {
+handlers/stria/src/nle_face/exportaacbitrate.rs:280: fn autosave_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:381: fn pan_face_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:455: fn proxy_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:477: fn proxy_start(&mut self, src: timeline_core::SourceId, reel: &str) -> Result<String, String> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:622: fn bin_input(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:672: fn paint_bin(&self) -> Vec<u8> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:678: fn bin_blit(&mut self, mut v: Vec<SMessage>) -> Vec<SMessage> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:831: fn track_gain_face_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:855: fn gaps_note_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:901: fn taken(&mut self, taken: bool) -> bool {
+handlers/stria/src/nle_face/exportaacbitrate.rs:909: fn hit(&mut self, tl: &Timeline, t: i64) -> bool {
+handlers/stria/src/nle_face/exportaacbitrate.rs:918: fn miss(&mut self) {
+handlers/stria/src/nle_face/exportaacbitrate.rs:922: fn summary(&self, src: &Sources, id: SourceId) -> Option<String> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:934: fn drop_summary(&mut self, id: SourceId) {
+handlers/stria/src/nle_face/exportaacbitrate.rs:1056: fn start_request(&mut self, r: &mut ExportRequest) -> Result<(), String> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:1064: fn export_queue_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportpresets.rs:27: fn scrub_burst(&mut self, prev: i64) {
+handlers/stria/src/nle_face/exportpresets.rs:171: fn slip_refresh(&mut self, role: Role, shown: Option<&EditorState>) {
+handlers/stria/src/nle_face/exportpresets.rs:291: fn track_remove_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportpresets.rs:318: fn loudness_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportpresets.rs:395: fn meter_hold_tick(&mut self) {
+handlers/stria/src/nle_face/exportpresets.rs:409: fn meter_clip_at(&self, x: f64, y: f64) -> Option<Option<usize>> {
+handlers/stria/src/nle_face/exportpresets.rs:536: fn shuttle_stretch(&mut self) {
+handlers/stria/src/nle_face/exportpresets.rs:766: fn info_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/exportpresets.rs:783: fn info_tick(&mut self) -> bool { self.info_tick_at(std::time::Instant::now()) } // STRIASOURCEINFOKEY (SR942): the wall read on the clock path, as export_tick'
+handlers/stria/src/nle_face/exportpresets.rs:845: fn export_or_queue(&mut self, dir: &std::path::Path, fmt: &str, range: Option<std::ops::Range<i64>>, audio: AudioOut, opts: (H264Opts, u8), plan: ExportPlan) ->
+handlers/stria/src/nle_face/exportpresets.rs:861: fn start_queued(&mut self) {
+handlers/stria/src/nle_face/exportpresets.rs:899: fn meter_reset_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gestures.rs:49: fn press(&mut self, x: f64, y: f64, mods: u8) -> bool {
+handlers/stria/src/nle_face/gestures.rs:71: fn release(&mut self, x: f64, y: f64) -> bool {
+handlers/stria/src/nle_face/gestures.rs:78: fn released(&mut self, r: Option<timeline_core::face::Released>) -> bool {
+handlers/stria/src/nle_face/gestures.rs:99: fn hover(&mut self, x: f64, y: f64) -> bool {
+handlers/stria/src/nle_face/gestures.rs:107: fn moved(&mut self, hc: (Option<u8>, u8), m: Option<timeline_core::face::Moved>) -> bool {
+handlers/stria/src/nle_face/gestures.rs:127: fn scroll(&mut self, dy: f64) -> bool {
+handlers/stria/src/nle_face/gestures.rs:139: fn key(&mut self, k: &str, text: bool) -> bool {
+handlers/stria/src/nle_face/gestures.rs:189: fn transition_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gestures.rs:205: fn paint_transition_still(&mut self, px: Vec<u8>, l: Layout) -> Vec<u8> {
+handlers/stria/src/nle_face/gestures.rs:965: fn meter_levels(&self) -> Vec<MeterLevel> {
+handlers/stria/src/nle_face/nletransitionface.rs:18: fn look_verb(&mut self, v: &str) -> Result<(), EditError> {
+handlers/stria/src/nle_face/nletransitionface.rs:202: fn help_input(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/nletransitionface.rs:214: fn paint_help(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
+handlers/stria/src/nle_face/nletransitionface.rs:321: fn hover_dwell_tick(&mut self) -> bool {
+handlers/stria/src/nle_face/nletransitionface.rs:662: fn frame_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/nletransitionface.rs:735: fn wave_fill(&mut self) {
+handlers/stria/src/nle_face/nletransitionface.rs:769: fn clip_audio_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/nletransitionface.rs:874: fn get(&self, src: timeline_core::SourceId, src_in: i64) -> Option<&Still> {
+handlers/stria/src/nle_face/nletransitionface.rs:880: fn fill(&mut self, tl: &Timeline, sources: &Sources, l: Layout) {
+handlers/stria/src/nle_face/nletransitionface.rs:903: fn thumb_for(&mut self, tl: &Timeline, sources: &Sources, src: timeline_core::SourceId, src_in: i64) -> Option<&Still> {
+handlers/stria/src/nle_face/nletransitionface.rs:927: fn insert(&mut self, k: (timeline_core::SourceId, i64), v: Option<Still>) {
+handlers/stria/src/nle_face/nletransitionface.rs:984: fn marker_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/nletransitionface.rs:1038: fn tc_split(&self, l: Layout) -> u32 {
+handlers/stria/src/nle_face/nletransitionface.rs:1042: fn paint_tc(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
+handlers/stria/src/nle_face/nletransitionface.rs:1078: fn nudge_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/surfaceid.rs:29: fn event<'m>(&self, msg: &'m SMessage) -> timeline_core::face::Event<'m> {
+handlers/stria/src/nle_face/surfaceid.rs:143: fn pointer_role(&self) -> Role {
+handlers/stria/src/nle_face/surfaceid.rs:156: fn on_preview_resize(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/surfaceid.rs:318: fn save_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/surfaceid.rs:366: fn take_still(&mut self, into: &mut Option<Still>, playhead: i64, live: bool) -> bool {
+handlers/stria/src/nle_face/surfaceid.rs:437: fn sync_audio(&mut self) {
+handlers/stria/src/nle_face/surfaceid.rs:463: fn play_tick(&mut self, ph: i64) -> bool {
+handlers/stria/src/nle_face/surfaceid.rs:533: fn note_no_picture(&mut self, src: Option<timeline_core::SourceId>) {
+handlers/stria/src/nle_face/surfaceid.rs:743: fn export_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/surfaceid.rs:775: fn start_export(&mut self, dir: &std::path::Path, fmt: &str, pause_at: Option<u64>, range: Option<std::ops::Range<i64>>, audio: AudioOut, (opts, scale): (H264Op
+handlers/stria/src/nle_face/surfaceid.rs:913: fn range_check(&self, range: &Option<std::ops::Range<i64>>) -> Result<(), String> {
+handlers/stria/src/nle_face/exportaacbitrate.rs:187: written: Option<Timeline>,
+handlers/stria/src/nle_face/exportaacbitrate.rs:190: failed: Option<String>, // SR10230: the message the save or autosave path last put on `last_error`; a successful save clears that message only (`save_noted`)
+handlers/stria/src/nle_face/exportaacbitrate.rs:408: src: timeline_core::SourceId,
+handlers/stria/src/nle_face/exportaacbitrate.rs:409: reel: String,
+handlers/stria/src/nle_face/exportaacbitrate.rs:413: handle: Option<std::thread::JoinHandle<Result<u64, String>>>,
+handlers/stria/src/nle_face/exportaacbitrate.rs:414: cancel: Arc<AtomicBool>, // STRIAPROXYOFF (SR915): Esc's ask to stop (`Face::cancel_proxy`)
+handlers/stria/src/nle_face/exportaacbitrate.rs:415: sgen: u64, // STRIAPROXYWATCH (SR9079): the sources generation the job cloned (file tail)
+handlers/stria/src/nle_face/exportaacbitrate.rs:892: key: Option<(Timeline, i64)>,
+handlers/stria/src/nle_face/exportaacbitrate.rs:894: played: Option<(Timeline, i64)>, // STRIAPERFMORE (SR974): the last played render's (timeline, playhead) when it rendered one tick (file tail)
+handlers/stria/src/nle_face/exportaacbitrate.rs:895: band: std::sync::Mutex<Option<BandPx>>, // STRIAPERFTHREE (SR9037): the painted preview band kept by still (file tail)
+handlers/stria/src/nle_face/exportpresets.rs:151: still: Option<Still>,
+handlers/stria/src/nle_face/exportpresets.rs:155: tcs: Vec<Option<String>>, // STRIASLIPVIEWTHREE (SR9036): each cell's source timecode, a FIELD cell None (file tail)
+handlers/stria/src/nle_face/exportpresets.rs:832: dir: std::path::PathBuf,
+handlers/stria/src/nle_face/exportpresets.rs:833: fmt: String,
+handlers/stria/src/nle_face/exportpresets.rs:834: range: Option<std::ops::Range<i64>>,
+handlers/stria/src/nle_face/exportpresets.rs:835: audio: AudioOut,
+handlers/stria/src/nle_face/exportpresets.rs:836: opts: (H264Opts, u8), // STRIAEXPORTPRESETS (SR871) at the fold: a queued request carries its preset's H.264 options
+handlers/stria/src/nle_face/exportpresets.rs:837: plan: ExportPlan, // fold3-trunk: a queued request carries its H264ENCTWOPASSQCOMPFACE (SR1076) plan
+handlers/stria/src/nle_face/exportpresets.rs:838: timeline: Timeline, marker: Option<String>, // STRIAEXPORTNAMES (SR9124): the marker entry's real name (file tail); STRIAEXPORTQUEUESKIP (SR914): the timeline a
+handlers/stria/src/nle_face/nletransitionface.rs:713: map: std::collections::BTreeMap<timeline_core::SourceId, Option<view::Peaks>>,
+handlers/stria/src/nle_face/nletransitionface.rs:714: scans: u32,
+handlers/stria/src/nle_face/nletransitionface.rs:715: swept: u64, // STRIAPROXYSCAN (SR9116): the sources generation of the last cache sweep (file tail)
+handlers/stria/src/nle_face/nletransitionface.rs:716: thumbs: Thumbs, // STRIATHUMBNAILS (SR839): each video clip head's still, decoded once per (source, src_in) (file tail)
+handlers/stria/src/nle_face/nletransitionface.rs:865: map: std::collections::BTreeMap<(timeline_core::SourceId, i64), (u64, Option<Still>)>,
+handlers/stria/src/nle_face/nletransitionface.rs:867: decodes: u32,
+handlers/stria/src/nle_face/nletransitionface.rs:869: bg: Option<Bg>, // STRIATHUMBNAILSNEXT (SR997): the served face's decode worker (None: decode on the face's thread) (file tail)
+handlers/stria/src/nle_face/nletransitionface.rs:870: wanted: std::collections::BTreeSet<(timeline_core::SourceId, i64)>, kept: std::collections::BTreeSet<(timeline_core::SourceId, i64)>, // STRIATHUMBNAILSTHREE (S
+handlers/stria/src/nle_face/surfaceid.rs:347: out: Option<Box<dyn crate::media::AudioOut>>,
+handlers/stria/src/nle_face/surfaceid.rs:348: live: bool,
+handlers/stria/src/nle_face/surfaceid.rs:349: next: Option<i64>,
+handlers/stria/src/nle_face/surfaceid.rs:350: shown: Option<i64>,
+handlers/stria/src/nle_face/surfaceid.rs:351: pending: Option<(i64, Option<Still>)>,
+handlers/stria/src/nle_face/surfaceid.rs:352: source_mem: PlayMemory, // STRIASOURCEMEMORY (SR9129): the source playhead's play memory, swapped in with the reel (file tail)
+handlers/stria/src/nle_face/surfaceid.rs:353: no_picture: Option<timeline_core::SourceId>, // SR10230: the picture-less reel this run already said (`Face::note_no_picture`)
+handlers/stria/src/nle_face/surfaceid.rs:354: renders: u64,
+handlers/stria/src/nle_face/surfaceid.rs:355: pushed: u64,
+handlers/stria/src/nle_face/surfaceid.rs:358: rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Option<(u64, Timeline)>, views: u64, video: Option<(u64
+handlers/stria/src/nle_face/surfaceid.rs:359: scrub: Option<(u64, u64)>, // STRIAAUDIOSCRUBMORE (SR947): the last scrub burst (device consumed before it, frames it pushed)
+handlers/stria/src/nle_face/surfaceid.rs:360: scrub_retry: Option<(i64, ScrubHead)>, // STRIASOURCESCRUBORDER (SR9162): ONE record tagged with its playhead, the newest step's (file tail); STRIAAUDIOSCRUBNEX
+handlers/stria/src/nle_face/surfaceid.rs:391: still: Option<Still>,
+handlers/stria/src/nle_face/surfaceid.rs:392: blind: bool, // SR10226: a gap tick's second pass: no frame wanted, the sound still played
+handlers/stria/src/nle_face/surfaceid.rs:724: dir: std::path::PathBuf,
+handlers/stria/src/nle_face/surfaceid.rs:725: done: Arc<AtomicU64>,
+handlers/stria/src/nle_face/surfaceid.rs:726: total: Arc<AtomicU64>,
+handlers/stria/src/nle_face/surfaceid.rs:727: cancel: Arc<AtomicBool>,
+handlers/stria/src/nle_face/surfaceid.rs:732: range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f64, rate_at: (std::time::Instant, u64), passes: u8,
+handlers/stria/src/nle_face/surfaceid.rs:733: sgen: u64, used: Option<Vec<timeline_core::SourceId>>, timeline: Timeline, // STRIAEXPORTAGAINSNAPSHOT (SR9887): the timeline this job renders, kept for `export
+handlers/stria/src/nle_face/surfaceid.rs:734: opts: (H264Opts, u8), // STRIAEXPORTAGAINOPTS (SR9908): the H.264 options and scale the job started with, kept for export-again (file tail)
+handlers/stria/src/nle_face/surfaceid.rs:735: layout: (Container, bool), said: String, // STRIAEXPORTWORDS (SR1419): the container and crash-safe word (export-again keeps them); the choice in words, the res
+handlers/stria/src/nle_face/nletransitionface.rs:868: pending: bool,
+handlers/stria/src/nle_face/exportpresets.rs:311: (field used) range: Option<std::ops::Range<i64>>, watch: crate::nle::LoudnessWatch, total: u64, shown: String, sgen: u64, used: Optio
+handlers/stria/src/nle_face/exportpresets.rs:311: (field sgen) range: Option<std::ops::Range<i64>>, watch: crate::nle::LoudnessWatch, total: u64, shown: String, sgen: u64, pub(super) 
+handlers/stria/src/nle_face/exportpresets.rs:311: (field shown) range: Option<std::ops::Range<i64>>, watch: crate::nle::LoudnessWatch, total: u64, shown: String, pub(super) sgen: u64, 
+handlers/stria/src/nle_face/exportpresets.rs:311: (field total) range: Option<std::ops::Range<i64>>, watch: crate::nle::LoudnessWatch, total: u64, pub(super) shown: String, pub(super) 
+handlers/stria/src/nle_face/exportpresets.rs:311: (field watch) range: Option<std::ops::Range<i64>>, watch: crate::nle::LoudnessWatch, pub(super) total: u64, pub(super) shown: String, 
+handlers/stria/src/nle_face/exportpresets.rs:838: (field marker) pub(super) timeline: Timeline, marker: Option<String>, // STRIAEXPORTNAMES (SR9124): the marker entry's real name (file 
+handlers/stria/src/nle_face/nletransitionface.rs:870: (field kept) pub(super) wanted: std::collections::BTreeSet<(timeline_core::SourceId, i64)>, kept: std::collections::BTreeSet<(timelin
+handlers/stria/src/nle_face/surfaceid.rs:358: (field video_views) pub(super) rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Opti
+handlers/stria/src/nle_face/surfaceid.rs:358: (field views) pub(super) rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Opti
+handlers/stria/src/nle_face/surfaceid.rs:358: (field view) pub(super) rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, view: Opti
+handlers/stria/src/nle_face/surfaceid.rs:358: (field pace) pub(super) rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pace: PlayPace, pub(super)
+handlers/stria/src/nle_face/surfaceid.rs:358: (field sync) pub(super) rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, sync: PlaySync, pub(super) pace: PlayPace,
+handlers/stria/src/nle_face/surfaceid.rs:358: (field rev_next) pub(super) rate: u32, stretch: Option<ShuttleStretch>, rev_next: Option<i64>, pub(super) sync: PlaySync, pub(super) pace
+handlers/stria/src/nle_face/surfaceid.rs:358: (field stretch) pub(super) rate: u32, stretch: Option<ShuttleStretch>, pub(super) rev_next: Option<i64>, pub(super) sync: PlaySync, pub(
+handlers/stria/src/nle_face/surfaceid.rs:393: (field rev) pushed: u64, stretch: Option<&'a mut ShuttleStretch>, rev: Option<Vec<f32>>, // STRIAJKLTRANSPORT (SR873): the shuttle's
+handlers/stria/src/nle_face/surfaceid.rs:732: (field marker) pub(super) range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f
+handlers/stria/src/nle_face/surfaceid.rs:732: (field named) pub(super) range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f
+handlers/stria/src/nle_face/surfaceid.rs:732: (field passes) pub(super) range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f
+handlers/stria/src/nle_face/surfaceid.rs:732: (field rate_at) pub(super) range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f
+handlers/stria/src/nle_face/surfaceid.rs:732: (field rate_ema) pub(super) range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f
+handlers/stria/src/nle_face/surfaceid.rs:732: (field started) pub(super) range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, pub(super) 
+handlers/stria/src/nle_face/surfaceid.rs:732: (field audio) pub(super) range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, pub(super) started: std::time::Instant, 
+handlers/stria/src/nle_face/surfaceid.rs:732: (field video) pub(super) range: Option<std::ops::Range<i64>>, video: String, pub(super) audio: AudioOut, pub(super) started: std::time
+handlers/stria/src/nle_face/surfaceid.rs:733: (field timeline) pub(super) sgen: u64, used: Option<Vec<timeline_core::SourceId>>, timeline: Timeline, // STRIAEXPORTAGAINSNAPSHOT (SR988
+handlers/stria/src/nle_face/surfaceid.rs:733: (field used) pub(super) sgen: u64, used: Option<Vec<timeline_core::SourceId>>, pub(super) timeline: Timeline, // STRIAEXPORTAGAINSNAP
+handlers/stria/src/nle_face/exportaacbitrate.rs:581: struct BinSrc<'a>(&'a Sources); (the struct and its field: 2)
+handlers/stria/src/nle_face/surfaceid.rs:547: mod playaudio_tests {
+handlers/stria/src/nle_face/surfaceid.rs:389: (field meters)
+handlers/stria/src/nle_face/surfaceid.rs:390: (field out)
+handlers/stria/src/nle_face/surfaceid.rs:393: (fields pushed, stretch: 2)
+handlers/stria/src/nle_face/surfaceid.rs:556: (pub(super) -> pub(in crate::nle_face): the reach it had before the move) pub(super) enum Ev {
+handlers/stria/src/nle_face/surfaceid.rs:563: (pub(super) -> pub(in crate::nle_face): the reach it had before the move) pub(super) struct RecordingOut(pub(super) Arc<Mutex<Vec<Ev>>
+handlers/stria/src/nle_face/surfaceid.rs:581: (pub(super) -> pub(in crate::nle_face): the reach it had before the move) pub(super) fn face() -> (Face, Arc<Mutex<Vec<Ev>>>) {
+handlers/stria/src/nle_face/surfaceid.rs:588: (pub(super) -> pub(in crate::nle_face): the reach it had before the move) pub(super) fn pushes(log: &Arc<Mutex<Vec<Ev>>>) -> Vec<Vec<f
+handlers/stria/src/nle_face/surfaceid.rs:592: (pub(super) -> pub(in crate::nle_face): the reach it had before the move) pub(super) fn still_at(t: i64) -> Option<Still> {

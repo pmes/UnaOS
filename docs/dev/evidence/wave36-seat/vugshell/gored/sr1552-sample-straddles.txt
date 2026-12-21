@@ -1,0 +1,31 @@
+63 | const MAX_STORED: usize = 65535;
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+    Finished `test` profile [unoptimized] target(s) in 2.29s
+     Running tests/shell.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugshell/debug/build/brep_core/ce73bba01f5969d7/out/shell-ce73bba01f5969d7)
+
+running 4 tests
+test a_shell_is_the_body_minus_its_inside_by_closed_form ... ok
+test every_outside_face_keeps_its_word_and_the_inside_faces_say_inner ... ok
+test the_words_say_what_to_do ... ok
+test what_a_shell_cannot_make_is_refused_by_name ... FAILED
+
+failures:
+
+---- what_a_shell_cannot_make_is_refused_by_name stdout ----
+R 5 box, t 5: Err(ShellBlend { face: Id(44), r: 5.0, t: 5.0 })
+3 mm rib, t 2: Err(ShellNarrow { a: Id(49), b: Id(50), wall: 3.0, t: 2.0, at: Vec3 { x: 21.5, y: 15.0, z: 10.0 } })
+ridge with a 1 mm top, t 2: Err(ShellCollapse { a: Id(35), b: Id(49), length: -0.5464274989274003, t: 2.0 })
+pocket 3 mm from the wall, t 2: Ok(Brep { vertices: [Vertex { id: Id(1), name: Name { op: Extrude, role: CapStart, a: 0, b: 3 }, p: Vec3 { x: 0.0, y: 30.0, z: 0.0 } }, Vertex { id: Id(2), name: Name { op: Extrude, role: CapStart, a: 0, b: 0 }, p: Vec3 { x: 0.0, y: 0.0, z: 0.0 } }, Vertex { id: Id(3), name: Name { op: Extrude, role: CapStart, a: 0, b: 2 }, p: Vec3 { x: 40.0, y: 30.0, z: 0.0 } }, Ve ...(cut)
+
+thread 'what_a_shell_cannot_make_is_refused_by_name' (14888) panicked at unaos/libs/cad/brep_core/tests/shell.rs:146:18:
+sampled narrow: Ok(Brep { vertices: [Vertex { id: Id(1), name: Name { op: Extrude, role: CapStart, a: 0, b: 3 }, p: Vec3 { x: 0.0, y: 30.0, z: 0.0 } }, Vertex { id: Id(2), name: Name { op: Extrude, role: CapStart, a: 0, b: 0 }, p: Vec3 { x: 0.0, y: 0.0, z: 0.0 } }, Vertex { id: Id(3), name: Name { op: Extrude, role: CapStart, a: 0, b: 2 }, p: Vec3 { x: 40.0, y: 30.0, z: 0.0 } }, Vertex { id: Id(4) ...(cut)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    what_a_shell_cannot_make_is_refused_by_name
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p brep_core --test shell`

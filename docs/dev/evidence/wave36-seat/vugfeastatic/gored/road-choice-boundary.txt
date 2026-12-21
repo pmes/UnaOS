@@ -1,0 +1,38 @@
+GO-RED road-choice-boundary
+file src/solve.rs
+mutation: '            Some(b) if b <= left => Road::Envelope,' -> '            Some(b) if b < left => Road::Envelope,'
+command: timeout 3000 cargo test --offline -p fea_core --lib -- --nocapture --test-threads=1
+rc=101
+sha256 before 16e5fa5c43a85f66071f6fc5306d532a99549655234fec8b5c3ecd287db8190c
+sha256 after restore 16e5fa5c43a85f66071f6fc5306d532a99549655234fec8b5c3ecd287db8190c
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not ... FAILED
+
+failures:
+
+failures:
+    solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 0.78s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/79c530260205d0af/out/fea_core-79c530260205d0af)
+
+thread 'solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not' (9630) panicked at unaos/libs/cad/fea_core/src/solve.rs:241:9:
+assertion `left == right` failed: the boundary fits
+  left: Pcg
+ right: Envelope
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<fea_core::study::Road, fea_core::study::Road>
+   4: fea_core::solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not
+   5: fea_core::solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not::{closure#0}
+   6: <fea_core::solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --lib`

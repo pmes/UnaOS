@@ -1,0 +1,19 @@
+lines: 1001 before, 1001 after, aligned one to one
+  kind '(blank)': 1 lines, 0 changed
+  kind '#': 2 lines, 0 changed
+  kind '==': 19 lines, 0 changed
+  kind 'f': 412 lines, 0 changed
+  kind 'frames': 19 lines, 0 changed
+  kind 'heard': 14 lines, 0 changed
+  kind 'info': 19 lines, 0 changed
+  kind 'l': 450 lines, 124 changed
+  kind 'levels': 19 lines, 0 changed
+  kind 'p': 27 lines, 0 changed
+  kind 'ticks': 19 lines, 0 changed
+meter lines changed: 124; their times all unchanged; 15 of them also changed a peak, every one bounded by the adjacent windows' peaks (a boundary frame now counted in the window its time is in)
+  == wav stereo 44.1k: 38
+  == aiff mono 22.05k (bare): 13
+  == ogg vorbis v01 (bare): 58
+  == adts aac a01 (bare): 15
+largest RMS change: 0.480079 dB at ('== ogg vorbis v01 (bare)', '2250000000')
+every frame line, heard-PCM md5 line, open line, count line and tick sequence: byte-identical

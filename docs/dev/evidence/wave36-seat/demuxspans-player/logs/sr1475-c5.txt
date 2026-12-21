@@ -1,0 +1,11 @@
++ 2026-12-16T22:15:06Z load=3.05 3.46 tree=6f9181fb6 de cargo test --offline --release -p demux_core --test spans_heap two_hour_webm_without_cues_opens -- --nocapture
+WebM no Cues  1 Mb/s window   32 KiB | open 2 calls 33280 B | cold seek mean 47 calls 677376 B, worst 50 calls | 1 s of play 9 calls 294912 B
+WebM no Cues  1 Mb/s window  256 KiB | open 2 calls 33280 B | cold seek mean 119 calls 3028480 B, worst 121 calls | 1 s of play 9 calls 294912 B
+WebM no Cues  1 Mb/s window 1024 KiB | open 2 calls 33280 B | cold seek mean 356 calls 10791657 B, worst 362 calls | 1 s of play 9 calls 294912 B
+WebM no Cues  8 Mb/s window   32 KiB | open 2 calls 33280 B | cold seek mean 144 calls 3807744 B, worst 185 calls | 1 s of play 75 calls 1719200 B
+WebM no Cues  8 Mb/s window  256 KiB | open 2 calls 33280 B | cold seek mean 185 calls 5126656 B, worst 206 calls | 1 s of play 75 calls 1719200 B
+WebM no Cues  8 Mb/s window 1024 KiB | open 2 calls 33280 B | cold seek mean 407 calls 12401152 B, worst 409 calls | 1 s of play 75 calls 1719200 B
+WebM no Cues 32 Mb/s window   32 KiB | open 2 calls 33280 B | cold seek mean 435 calls 11714048 B, worst 602 calls | 1 s of play 150 calls 4419200 B
+WebM no Cues 32 Mb/s window  256 KiB | open 2 calls 33280 B | cold seek mean 486 calls 13377024 B, worst 639 calls | 1 s of play 150 calls 4419200 B
+WebM no Cues 32 Mb/s window 1024 KiB | open 2 calls 33280 B | cold seek mean 624 calls 17899008 B, worst 711 calls | 1 s of play 150 calls 4419200 B
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.87s

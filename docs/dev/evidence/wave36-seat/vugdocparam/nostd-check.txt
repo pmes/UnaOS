@@ -1,0 +1,3 @@
+    Checking doc_core v0.1.0 (/home/user/exec/vugdocparam/unaos/libs/cad/doc_core)
+    Finished `dev` profile [unoptimized] target(s) in 1.28s
+nostd rc=0

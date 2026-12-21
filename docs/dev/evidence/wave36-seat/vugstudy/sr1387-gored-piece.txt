@@ -1,0 +1,4 @@
+load-gate: load 0.50 avail 15043 MB at 20:57:01
+test what_an_edit_does_to_a_study_face_is_a_fix_card ... FAILED
+two distinct piece words: [FaceChoice { word: None, area: 800.0, touches: ["operand 0 [swept extrude s1l4]", "operand 1 [swept extrude s3l4]"] }, FaceChoice { word: None, area: 800.0, touches: ["operand 0 [swept extrude s1l2]", "operand 1 [swept extrude s3l2]"] }]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s

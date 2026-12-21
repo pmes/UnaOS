@@ -88,7 +88,12 @@ impl Timing {
     /// The gapless facts of `track` in `demux` (see the module docs).
     pub fn of(demux: &Demuxer, track: &Track) -> Timing {
         let idx = demux.track_index(track.id).unwrap_or(0);
-        let first = demux.track_samples(idx).map(|s| track.to_ns(s.pts)).min().unwrap_or(0);
+        // TABLE-CALLERS (SR1487): the track's first pts from memory on a whole or paged table (TABLE-FIRST-PTS SR1486); an
+        // index open holds a window and keeps today's answer, the min over its loaded window
+        let first = match demux.first_pts(idx) {
+            Ok(p) => p.map_or(0, |p| track.to_ns(p)),
+            Err(_) => if demux.indexed() { demux.track_samples(idx).map(|s| track.to_ns(s.pts)).min().unwrap_or(0) } else { 0 }, // TABLE-DEFAULT (SR1509): the window arm, guarded
+        };
         match demux.format() {
             Format::Mp4 => {
                 if first < 0 {

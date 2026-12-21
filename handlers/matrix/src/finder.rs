@@ -430,7 +430,8 @@ pub const FACET_RECEIPT_TAG: u64 = (b'M' as u64) << 56;
 /// The "open image" association (SR29): a successful `FsVerb::Open` of a file Facet claims
 /// ([`bandy::FacetCommand::image_mime_for`]) is DELEGATED to Facet — Matrix answers the Finder
 /// with its `FsOpResult` as always, and asks Facet to open the absolute path for the same
-/// principal. Matrix never decodes an image itself. `None` for every other event.
+/// principal: Matrix never OPENS an image for viewing itself (the by-size view's small pictures are thumb_core's,
+/// made in Matrix's own worker: AMBERTHUMBS SR1485, `crate::thumbs`). `None` for every other event.
 pub fn facet_delegation(root: &Path, event: &MatrixEvent, receipt_id: u64) -> Option<bandy::FacetCommand> {
     match event {
         MatrixEvent::FsOpResult { principal, verb: FsVerb::Open, outcome: FsOutcome::Ok { path }, .. }

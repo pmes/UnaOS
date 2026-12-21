@@ -13,7 +13,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use super::guard::{self, Dims, MAX_RASTER_SIDE};
-use super::{Budget, Error, Event, Picture, Refusal, Report, Source, VideoRun};
+use super::{not_yet, Budget, Error, Event, Picture, Refusal, Report, Source, VideoRun};
 use crate::schedule::{self, back_keep, back_pick, back_step, BackStep, Step, BACK_CACHE, STACK_UNDER};
 use crate::view::{Canvas, Order, Still, FIELD};
 use crate::{vmix, Grade, Kind, SizePolicy, SourceId, Timeline};
@@ -31,6 +31,12 @@ pub(crate) struct Run<V: VideoRun> {
     fit: Option<(SizePolicy, u32, u32)>,
     /// The size of the last frame this run showed (the size event's one line per change).
     size: Option<(u32, u32)>,
+    /// RESAMPLE-AREA (SR1412): a clock drives the render that opened this run (the fit's live rule, [`AREA_LIVE_MAX_PIXELS`]).
+    live: bool,
+    /// LIVEGROW (SR1431): its source grows this call (`Ok(None)` is "not yet"); the step that opened it (a retried step does
+    /// not reopen it; a retried step's picture is the one `show` holds, never another pull).
+    growing: bool,
+    opened_at: Option<i64>,
     track: (u32, u32),
     done: bool,
 }
@@ -76,11 +82,24 @@ impl<P: Picture> Held<P> {
     }
 }
 
+/// RESAMPLE-AREA (LEDGER SR1412): the live rule's bound, view's (SR1413: the host face's preview band reads it too).
+pub use crate::view::AREA_LIVE_MAX_PIXELS;
+
+/// RESAMPLE-AREA (SR1412): `s` into the `bw x bh` box by `fit`: an exact area average where it shrinks
+/// ([`Canvas::blit_policy_area`]) offline, or live up to [`AREA_LIVE_MAX_PIXELS`]; else nearest ([`Canvas::blit_policy`]).
+fn fit_blit(c: &mut Canvas, s: &Still, bw: u32, bh: u32, fit: SizePolicy, live: bool) {
+    if !live || s.width as u64 * s.height as u64 <= AREA_LIVE_MAX_PIXELS {
+        c.blit_policy_area(s, 0, 0, bw, bh, fit);
+    } else {
+        c.blit_policy(s, 0, 0, bw, bh, fit);
+    }
+}
+
 /// STRIARENDER C5: source picture `p` fitted into a `w x h` box by `fit` NOW, through the same road `reel_rgba` fits a
 /// frame by at show time (`Canvas::blit_policy`: `SizePolicy::place` + yuv_core::scale's ONE `nearest_rows`, bars
 /// `FIELD`); one transient full-size conversion, dropped on return. A picture of the box's size is converted only.
 /// RENDERGUARD (SR1400): `d` is the picture's checked size; its conversion through `guard::rgba_buf` (`budget`).
-fn fit_pic<P: Picture>(p: &P, d: Dims, fit: SizePolicy, w: u32, h: u32, budget: &Budget) -> Result<Fitted, Error> {
+fn fit_pic<P: Picture>(p: &P, d: Dims, fit: SizePolicy, w: u32, h: u32, budget: &Budget, live: bool) -> Result<Fitted, Error> {
     let (sw, sh) = (d.w, d.h);
     let mut full = guard::rgba_buf(d, "picture", budget, 0)?;
     p.rgba_into(&mut full);
@@ -91,7 +110,7 @@ fn fit_pic<P: Picture>(p: &P, d: Dims, fit: SizePolicy, w: u32, h: u32, budget: 
     let dst = fit.place(sw as usize, sh as usize, w as usize, h as usize).dst;
     let mut c = Canvas::new(w, h, Order::Rgba);
     c.rect(0, 0, w as i64, h as i64, FIELD);
-    c.blit_policy(&Still { width: sw, height: sh, rgba: full }, 0, 0, w, h, fit);
+    fit_blit(&mut c, &Still { width: sw, height: sh, rgba: full }, w, h, fit, live); // RESAMPLE-AREA (SR1412)
     Ok(Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: c.px, dst })
 }
 
@@ -138,10 +157,21 @@ impl<P: Picture> Shot<P> {
         }
     }
     /// RENDERGUARD (SR1400): a source picture's conversion through `guard::rgba_buf` (`budget`), never an abort.
-    fn rgba(&self, budget: &Budget) -> Result<Vec<u8>, Error> {
+    fn rgba(&self, budget: &Budget, id: SourceId) -> Result<Vec<u8>, Error> {
         Ok(match self {
             Shot::Pic(Held::Fit(f)) => f.rgba.clone(),
             Shot::Pic(Held::Src(p, d)) => {
+                // RENDER-PASSTHROUGH (LEDGER SR1465, measured: the zeroed buffer plus the copy into it were a term of the
+                // road's extra cost): the picture's own conversion, its room asked first (`rgba_room`) and its length
+                // checked exactly (the host's own initialised buffer: no uninitialised byte, never a previous frame's);
+                // else the zeroed buffer as before
+                let need = guard::rgba_room(*d, "picture", budget, 0)?; // the budget, then the allocator, as `rgba_buf` asks
+                if let Some(px) = p.rgba_owned() {
+                    if px.len() != need {
+                        return Err(Error::Count { src: id, what: "picture", said: px.len(), room: need });
+                    }
+                    return Ok(px);
+                }
                 let mut out = guard::rgba_buf(*d, "picture", budget, 0)?;
                 p.rgba_into(&mut out);
                 out
@@ -180,6 +210,8 @@ pub(crate) struct Cx<'a> {
     pub fixed: bool,
     /// Under `fixed`, runs fit each picture at pull (the default; false only for the test's show-time reference road).
     pub fit_pull: bool,
+    /// LIVEGROW (SR1431): the sources growing this call.
+    pub growing: &'a [SourceId],
 }
 
 impl Cx<'_> {
@@ -313,21 +345,30 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         *slot = None;
         return super::seq::frame(tl, src, id, q, src_t);
     }
+    let growing = cx.growing.contains(&id);
+    if let Some(r) = slot.as_mut().filter(|r| r.src == id) {
+        r.growing = growing; // LIVEGROW (SR1431): this call's answer
+    }
     if let Some(p) = back(cx, slot, src, id, src_t, seek)? {
         return Ok(Shot::Pic(p));
     }
     let target = tl.tb.to_ns(src_t);
-    if seek.is_some() || slot.as_ref().map(|r| r.src) != Some(id) {
-        let key = match seek {
+    let retried = slot.as_ref().is_some_and(|r| r.src == id && r.opened_at == Some(cx.out_t)); // LIVEGROW: opened for this step
+    if !retried && (seek.is_some() || slot.as_ref().map(|r| r.src) != Some(id)) {
+        let key = match seek.filter(|&k| k != super::PENDING_KEY) {
             Some(k) => k,
-            None => src.keyframe_ns(id, Kind::Video, target).ok_or(Error::NoStream(id, Kind::Video))?,
+            None => match src.keyframe_ns(id, Kind::Video, target) {
+                Some(k) => k,
+                None if growing => return Err(not_yet(id)), // LIVEGROW: the keyframe is not buffered yet
+                None => return Err(Error::NoStream(id, Kind::Video)),
+            },
         };
         *slot = None;
         let v = src.open_video(id, key, proxy)?;
         let track = v.track_size();
         let size = v.proxied().then_some(track);
         let fit = run_fit(cx, id);
-        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false });
+        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false, live: cx.live, growing, opened_at: Some(cx.out_t) });
         cx.report.seeks += 1;
     }
     let r = slot.as_mut().expect("opened above");
@@ -352,12 +393,15 @@ fn pull<V: VideoRun>(r: &mut Run<V>, budget: &Budget) -> Result<Option<Held<V::P
         return Ok(None);
     }
     let p = r.v.pull()?;
+    if p.is_none() && r.growing {
+        return Err(not_yet(r.src)); // LIVEGROW (SR1431): not the end: nothing consumed, the next pull continues
+    }
     r.done = p.is_none();
     let Some(p) = p else { return Ok(None) };
     let (w, h) = p.size();
     let d = Dims::source(Some(r.src), w, h)?;
     Ok(Some(match r.fit {
-        Some((fit, w, h)) => Held::Fit(fit_pic(&p, d, fit, w, h, budget)?),
+        Some((fit, w, h)) => Held::Fit(fit_pic(&p, d, fit, w, h, budget, r.live)?),
         None => Held::Src(p, d),
     }))
 }
@@ -416,6 +460,10 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
         }
         BackStep::Refill => {}
     }
+    // LIVEGROW (SR1431): a backward refill reads from a keyframe up to the target: on a growing source refused by name
+    if cx.growing.contains(&id) {
+        return Err(Error::Growing { src: id, what: "reverse" });
+    }
     // The cache's depth is what the budget holds beside the other runs (never a pixel changed: a shallower cache refills
     // more often); not one picture is `Error::Room`.
     let per = pic_bytes(cx, src, id).max(1);
@@ -428,7 +476,7 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
     let v = src.open_video(id, key, false)?;
     let track = v.track_size();
     let fit = run_fit(cx, id);
-    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false });
+    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false, live: cx.live, growing: false, opened_at: Some(cx.out_t) });
     cx.report.seeks += 1;
     let r = slot.as_mut().expect("opened above");
     loop {
@@ -490,7 +538,7 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
         }
         return Ok((rgba, w, h));
     }
-    let mut rgba = f.rgba(cx.budget)?;
+    let mut rgba = f.rgba(cx.budget, id)?;
     if g != Grade::IDENTITY {
         g.apply(&mut rgba);
     }
@@ -511,7 +559,7 @@ fn reel_rgba<S: Source>(cx: &mut Cx, src: &mut S, id: SourceId, f: &Shot<<S::V a
     }
     let mut c = Canvas::new(bx.0, bx.1, Order::Rgba);
     c.rect(0, 0, bx.0 as i64, bx.1 as i64, FIELD);
-    c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, bx.0, bx.1, fit);
+    fit_blit(&mut c, &Still { width: now.0, height: now.1, rgba }, bx.0, bx.1, fit, cx.live); // RESAMPLE-AREA (SR1412)
     Ok((c.px, bx.0, bx.1))
 }
 
@@ -544,12 +592,22 @@ pub(crate) fn own_planes<S: Source>(cx: &mut Cx, runs: &mut Runs<S::V>, src: &mu
     // STRIARENDER C5 (SR1385): under a caller's raster a run holds fitted RGBA (`Held::Fit`), never the source picture:
     // planes are offered only for a source picture the run really holds (`Held::Src`), at the raster's size.
     if let Shot::Pic(Held::Src(p, d)) = &f {
-        if g == Grade::IDENTITY && uncropped && (d.w, d.h) == (cx.w, cx.h) {
+        // RENDER-SIZE-FOLLOW (LEDGER SR1464): a picture at another size than the programme's is offered as planes AT ITS OWN
+        // size exactly where `reel_rgba` would adopt it (the reel's fit Adopt for a lone clip, no caller raster, under
+        // MAX_RASTER_SIDE, the run's track the reel's), with the same Size event once per change; every other road unchanged
+        let now = (d.w, d.h);
+        let reel = src.facts(tl, id).and_then(|x| x.video).map(|v| (v.w, v.h)).filter(|&(rw, rh)| rw > 0 && rh > 0).unwrap_or(now);
+        let rt = runs.live.as_ref().map(|r| r.track);
+        let over = now.0 > MAX_RASTER_SIDE || now.1 > MAX_RASTER_SIDE;
+        let follows = now != (cx.w, cx.h) && tl.reel_fit(id, shows_alone(tl, s)) == SizePolicy::Adopt && !(cx.fixed || over || rt.is_some_and(|t| t != reel));
+        if g == Grade::IDENTITY && uncropped && (now == (cx.w, cx.h) || follows) {
             if let Some(pl) = p.planes() {
                 guard::planes_cover(id, *d, &pl)?; // RENDERGUARD (SR1400): planes that do not cover their size are refused
                 if sink.present_planes(cx.out_t, &pl) {
-                    if let Some(r) = runs.live.as_mut() {
-                        r.size = Some((d.w, d.h));
+                    let last = runs.live.as_mut().and_then(|r| r.size.replace(now));
+                    if follows && last != Some(now) {
+                        let bx = crate::reel_box(reel, (cx.w, cx.h));
+                        src.event(Event::Size { src: id, from: now, to: now, fit: SizePolicy::Adopt, adopted: true, switch: reel == bx });
                     }
                     return Ok(());
                 }

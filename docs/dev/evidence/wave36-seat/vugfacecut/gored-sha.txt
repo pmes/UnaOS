@@ -1,0 +1,8 @@
+66ad60fb5321ae1880b9e6ea213ecb75d4a61922ade249c79d98c0d090c48b80  unaos/libs/cad/vugface_core/src/cut.rs
+e28fdce2ffa90b9816675e572c3e10149f324fd733c1e24c86d9051be72ecf74  unaos/libs/cad/vugface_core/src/fillet.rs
+bed2903694e050902ce65a26b71e9326a9c548d613d6caea01b52e0ef709d0fe  unaos/libs/cad/vugface_core/src/journal.rs
+702698f03b5bceed07307211a8207fc59f14b00edae07dab2d74f96d1de9691f  unaos/libs/cad/doc_core/tests/bool.rs
+66ad60fb5321ae1880b9e6ea213ecb75d4a61922ade249c79d98c0d090c48b80  unaos/libs/cad/vugface_core/src/cut.rs
+e28fdce2ffa90b9816675e572c3e10149f324fd733c1e24c86d9051be72ecf74  unaos/libs/cad/vugface_core/src/fillet.rs
+bed2903694e050902ce65a26b71e9326a9c548d613d6caea01b52e0ef709d0fe  unaos/libs/cad/vugface_core/src/journal.rs
+702698f03b5bceed07307211a8207fc59f14b00edae07dab2d74f96d1de9691f  unaos/libs/cad/doc_core/tests/bool.rs

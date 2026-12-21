@@ -1,0 +1,7 @@
+VOID (SR1504): both sides of this 'old vs new' measure built and ran the WORKTREE (the seat runner cd'd into it; one target dir hid the switch); kept, never used; the corrected measure is playerface/sr1504-budget.md.
+old (tree b45e86cab ): 41,971,192,556 (100.0%)  PROGRAM TOTALS
+old (tree b45e86cab ): 20,987,869,879 (50.01%)  ???:playerface::road 
+old (tree b45e86cab ): 20,981,048,398 (49.99%)  ???:playerface::old_player 
+new (tree SR1455 ): 41,971,192,064 (100.0%)  PROGRAM TOTALS
+new (tree SR1455 ): 20,987,869,879 (50.01%)  ???:playerface::road 
+new (tree SR1455 ): 20,981,048,398 (49.99%)  ???:playerface::old_player 

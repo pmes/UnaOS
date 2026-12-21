@@ -1,0 +1,18 @@
+== old 72,079,435,769 (100.0%)  PROGRAM TOTALS
+69,661,656,447 (96.65%)  ???:<stria::media::Player>::pump 
+11,804,338,345 (16.38%)  ???:<stria::media::Player>::queue_audio 
+ 6,014,638,017 ( 8.34%)  ???:<audio_core::meter::Meter>::push 
+ 3,223,116,731 ( 4.47%)  ???:<audio_core::Decoder as audio_core::AudioDecoder>::next 
+ 1,978,364,079 ( 2.74%)  ???:stria::media::to_stereo 
+== new 76,637,674,630 (100.0%)  PROGRAM TOTALS
+21,115,602,642 (27.55%)  ???:<stria::media::Player>::pump 
+21,115,578,594 (27.55%)  ???:<stria::media::Player>::pump_road 
+11,081,918,304 (14.46%)  ???:<timeline_core::render::Renderer<stria::nle::OwnedHost>>::sound 
+11,024,545,502 (14.39%)  ???:<timeline_core::render::Renderer<stria::nle::OwnedHost>>::sound_chunk 
+10,380,059,717 (13.54%)  ???:timeline_core::render::sound::mix_chunk::<stria::nle::OwnedHost> 
+10,020,440,903 (13.08%)  ???:<stria::media::Player>::queue_audio 
+ 6,014,638,017 ( 7.85%)  ???:<audio_core::meter::Meter>::push 
+ 4,877,441,826 ( 6.36%)  ???:timeline_core::render::sound::mix_into_f 
+ 4,865,555,963 ( 6.35%)  ???:<stria::nle::HostAud as timeline_core::render::AudioRun>::read 
+ 3,245,839,270 ( 4.24%)  ???:<stria::nle::BareRun>::next_block 
+ 3,223,116,087 ( 4.21%)  ???:<audio_core::Decoder as audio_core::AudioDecoder>::next 

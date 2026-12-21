@@ -1,0 +1,36 @@
+load-gate: load 1.53 avail 15328 MB disk 16744 MB at 17:44:08
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugthin/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.65s
+     Running tests/thin.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugthin/debug/build/volmesh_core/a37302579338387e/out/thin-a37302579338387e)
+
+running 3 tests
+test one_round_is_not_enough_for_a_rib ... ok
+test thin_walls_settle_in_a_few_rounds ... ok
+test a_rib_is_sized_by_its_width_not_its_plane has been running for over 60 seconds
+test a_rib_is_sized_by_its_width_not_its_plane ... FAILED
+
+failures:
+
+---- a_rib_is_sized_by_its_width_not_its_plane stdout ----
+rib 1: 3928 T10, least protection size 1.500 mm, [("protection vertex", 5, 1.5), ("tiling", 2, 0.6677666846494711), ("tiling", 2, 0.7172249409730573)]
+
+thread 'a_rib_is_sized_by_its_width_not_its_plane' (18506) panicked at unaos/libs/cad/volmesh_core/tests/thin.rs:52:117:
+called `Result::unwrap()` on an `Err` value: NotConforming { rounds: 8, at: Vec3 { x: 3.0523181138411264, y: 9.566814648655772, z: 0.8000000000000002 } }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_rib_is_sized_by_its_width_not_its_plane
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 274.52s
+
+error: test failed, to rerun pass `-p volmesh_core --test thin`

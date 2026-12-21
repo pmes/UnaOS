@@ -1,0 +1,8 @@
+load-gate: load 5.96 at 17:51:43
+
+running 1 test
+[release] kirsch h 20 q 2: DOF 2484 peak 253.16902 at (0.00,10.00,1.00) on_support false | peak_gap +1.0851e-1 patch_gap 1.1248e-1 local +1.7655e-1 | solve 0.12 s local 0.10 s | energy 511.947613 rho 0.0199
+[release] kirsch h 10 q 4: DOF 8361 peak 291.85169 at (1.95,9.81,1.00) on_support false | peak_gap +4.7735e-2 patch_gap 4.9667e-2 local +6.1350e-2 | solve 0.57 s local 0.52 s | energy 512.098468 rho 0.0070
+test peak has been running for over 60 seconds
+[release] kirsch h 5 q 8: DOF 31941 peak 306.76839 at (0.98,9.95,0.00) on_support false | peak_gap +1.1109e-2 patch_gap 1.8527e-2 local +6.0088e-3 | solve 2.06 s local 623.21 s | energy 512.117455 rho 0.0026
+exit=137

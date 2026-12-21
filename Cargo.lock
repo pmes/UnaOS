@@ -167,13 +167,16 @@ dependencies = [
  "clap",
  "hex",
  "indicatif",
+ "matrix",
  "memchr",
  "memmap2",
+ "pixel_core",
  "rand 0.10.3",
  "serde",
  "serde_json",
  "sha2",
  "unafs",
+ "usage_core",
 ]
 
 [[package]]
@@ -1226,6 +1229,7 @@ version = "0.1.0"
 dependencies = [
  "audio_core",
  "av1_core",
+ "demux_core",
  "h264_core",
  "vp8_core",
 ]
@@ -1312,9 +1316,12 @@ name = "doc_core"
 version = "0.1.0"
 dependencies = [
  "brep_core",
+ "fea_core",
  "libm",
  "make_core",
+ "material_core",
  "sketch_core",
+ "volmesh_core",
 ]
 
 [[package]]
@@ -1517,6 +1524,7 @@ version = "0.1.0"
 dependencies = [
  "audio_core",
  "demux_core",
+ "fit_core",
  "h264enc_core",
  "pixel_core",
  "timeline_core",
@@ -1599,6 +1607,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fea_core"
+version = "0.1.0"
+dependencies = [
+ "geom_core",
+ "libm",
+ "material_core",
+ "sketch_core",
+ "volmesh_core",
+]
+
+[[package]]
 name = "ff"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1629,6 +1648,10 @@ name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+
+[[package]]
+name = "fit_core"
+version = "0.1.0"
 
 [[package]]
 name = "flate2"
@@ -2908,6 +2931,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "material_core"
+version = "0.1.0"
+dependencies = [
+ "geom_core",
+]
+
+[[package]]
 name = "matrix"
 version = "0.1.0"
 dependencies = [
@@ -2915,17 +2945,21 @@ dependencies = [
  "async-channel",
  "bandy",
  "elessar",
+ "font_core",
  "glib",
  "gneiss_pal",
  "gtk4",
  "log",
  "matrix_core",
+ "rustix",
  "serde",
  "tempfile",
+ "thumb_core",
  "tokio",
  "trash_core",
  "una-abi",
  "unafs",
+ "usage_core",
 ]
 
 [[package]]
@@ -3120,6 +3154,8 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "nle"
 version = "0.1.0"
 dependencies = [
+ "demux_core",
+ "fit_core",
  "stria",
  "timeline_core",
 ]
@@ -4764,10 +4800,12 @@ dependencies = [
  "bandy",
  "demux_core",
  "export_core",
+ "fit_core",
  "gneiss_pal",
  "h264enc_core",
  "log",
  "resonance",
+ "rustix",
  "text_host",
  "timeline_core",
  "tokio",
@@ -4993,6 +5031,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "thumb_core"
+version = "0.1.0"
+dependencies = [
+ "audio_core",
+ "demux_core",
+ "gneiss_pal",
+ "pixel_core",
+ "timeline_core",
+ "yuv_core",
+]
+
+[[package]]
 name = "tiff"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5015,6 +5065,7 @@ dependencies = [
  "keyname_core",
  "libm",
  "pixel_core",
+ "timeline_core",
  "yuv_core",
 ]
 
@@ -5347,6 +5398,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "usage_core"
+version = "0.1.0"
+dependencies = [
+ "crypto_core",
+ "fit_core",
+ "font_core",
+ "matrix_core",
+ "palette_core",
+ "pixel_core",
+ "trash_core",
+ "type_core",
+ "una-abi",
+ "unafs",
+ "usage_core",
+]
+
+[[package]]
 name = "usbnet_core"
 version = "0.1.0"
 
@@ -5477,6 +5545,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "volmesh_core"
+version = "0.1.0"
+dependencies = [
+ "brep_core",
+ "geom_core",
+ "libm",
+ "sketch_core",
+]
+
+[[package]]
 name = "vp8_core"
 version = "0.1.0"
 dependencies = [
@@ -5498,7 +5576,6 @@ dependencies = [
  "brep_core",
  "doc_core",
  "doc_host",
- "euclase",
  "geom_core",
  "gneiss_pal",
  "log",
@@ -5510,7 +5587,27 @@ dependencies = [
  "quartzite",
  "scan_core",
  "sketch_core",
+ "step_core",
  "tokio",
+ "vugface_core",
+]
+
+[[package]]
+name = "vugface_core"
+version = "0.1.0"
+dependencies = [
+ "brep_core",
+ "doc_core",
+ "fea_core",
+ "geom_core",
+ "keyname_core",
+ "libm",
+ "material_core",
+ "mesh_core",
+ "palette_core",
+ "sketch_core",
+ "step_core",
+ "volmesh_core",
 ]
 
 [[package]]

@@ -1,0 +1,7 @@
+GO-RED clone-in-share (applied alone, run, reverted; sha256 of table_at.rs after the revert 77232d52139bf227...)
+test a_share_copies_no_table ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+thread 'a_share_copies_no_table' (26058) panicked at unaos/libs/media/demux_core/tests/spans_table.rs:595:5:
+a share held 55284 B, its biggest allocation 24000 B
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+

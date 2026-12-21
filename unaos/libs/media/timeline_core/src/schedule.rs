@@ -108,6 +108,8 @@ pub enum ScheduleError {
     Opacity(SourceId),
     /// STRIAPOSITIONSCALE (SR879): a placed (picture-in-picture) clip of this source over a transition, or placed under another layer (two layers only).
     Xform(SourceId),
+    /// SOURCECADENCE (SR1417): a timeline the source cadence does not cover, named ([`CadenceRefusal`]).
+    Cadence(CadenceRefusal),
 }
 
 impl core::fmt::Display for ScheduleError {
@@ -117,6 +119,7 @@ impl core::fmt::Display for ScheduleError {
             ScheduleError::Invalid(e) => write!(f, "invalid timeline: {e}"),
             ScheduleError::OutOfSource(s) => write!(f, "clip past the end of source {}", s.0),
             ScheduleError::NoKeyframe(s) => write!(f, "source {} has no stream to seek", s.0),
+            ScheduleError::Cadence(r) => write!(f, "source cadence: {r}"), // SOURCECADENCE (SR1417)
             ScheduleError::Opacity(s) => write!(f, "source {} is not opaque over a transition, or tops a stack of more than four layers", s.0),
             ScheduleError::Xform(s) => write!(f, "source {} is placed (pip / scale) over a transition or under another layer (two layers only)", s.0),
         }
@@ -135,51 +138,9 @@ pub fn top_in(tl: &Timeline, kind: Kind, t: i64, on: impl Fn(usize) -> bool) -> 
 
 /// The schedule for output ticks `range` (see the module docs).
 pub fn schedule(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<Step>, ScheduleError> {
-    let on = tl.playing(); let tl: &Timeline = &on; check(tl, &range, idx)?; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
-    handles_fit(tl, idx)?;
-    let has = |k: Kind| tl.tracks.iter().any(|t| t.kind == k);
-    let (video, audio) = (has(Kind::Video), has(Kind::Audio));
-    let mut out: Vec<Step> = Vec::new(); // fold: typed (STRIASTACKINDEX's hand_on_prev reads it before the first push)
-    let mut m_next: Option<(SourceId, i64)> = None; let mut s_next: [Option<(SourceId, i64)>; STACK_UNDER] = [None; STACK_UNDER]; // STRIASTACK (SR9066): each stack index's continuation. NLE3: the transition's outgoing run
-    // The previous video step's (source, the source tick it would continue at).
-    let mut v_next: Option<(SourceId, i64)> = None;
-    // STRIAREPAIRTIMELINE (seat rule B): the picture the previous top-layer step showed (a repeat of it needs no seek).
-    let mut v_shown: Option<(SourceId, i64)> = None;
-    // NLE4: the audio steps are the mix runs' headers, one per run.
-    let runs = if audio { audio_runs(tl, range.clone(), idx)? } else { Vec::new() };
-    let mut run = runs.iter().peekable();
-    for t in range.clone() {
-        if video {
-            let hp = (v_next, m_next, s_next); let win = top(tl, Kind::Video, t); // STRIASTACKKERNEL (SR9092): the previous tick's continuations, every slot (file tail)
-            let step = match (black_over(tl, t, win.map(|w| w.0)), win) {
-                (Some((ti, x)), _) => {
-                    v_shown = None; // STRIAREPAIRTIMELINE: black breaks the shown picture
-                    hand_on_prev(out.iter().rev().find(|p| p.kind == Kind::Video), black_step(tl, idx, ti, &x, t, &mut v_next, &mut m_next)?) // STRIAKSTACKJOB (SR9207): a to-black step after a stack hands its outgoing on too (STRIASTACKINDEX's tail fn)
-                }
-                (None, Some((ti, ci))) => {
-                    let c = tl.tracks[ti].clips[ci];
-                    let src_t = c.src_at(t); // STRIACLIPSPEED (SR829): the clip's rate (1x: src_in + (t - at))
-                    let m0 = m_next; let vmix = vmix_for(tl, idx, ti, ci, t, v_next, &mut m_next)?; let vmix = opacity_mix(tl, idx, ti, ci, t, vmix, (v_next, m0), &mut m_next)?; let stack = stack_under(tl, idx, ti, ci, t, &mut s_next)?; // STRIASTACK (SR9066): the layers under the mixed one (file tail). STRIAOPACITY (SR868): a non-opaque winner mixes the track below (file tail)
-                    let next = hand_back_prev(vmix.is_some(), m0, v_next, (c.src, src_t));
-                    let next = if v_shown == Some((c.src, src_t)) { v_shown } else { next }; // STRIAREPAIRTIMELINE (seat rule B): a step repeating the previous top-layer picture is seek-free (a hold's tail, whose first tick shows the held frame again); v_next unchanged
-                    v_shown = Some((c.src, src_t));
-                    let seek = seek_for(tl, idx, Kind::Video, c.src, src_t, next)?; // STRIAOPACITYNEXT (SR993): the lower run positioned by the overlay continues without a seek (file tail)
-                    v_next = Some((c.src, c.src_at(t + 1))); // STRIACLIPSPEED (SR829): a rated clip continues its run (1x: src_t + 1)
-                    hand_on_prev(out.iter().rev().find(|p| p.kind == Kind::Video), Step { kind: Kind::Video, track: Some(ti), src: Some(c.src), src_t, out_t: t, len: 1, seek, vmix, stack }) // STRIASTACKINDEX (SR9173): a layer the previous step's slot continues carries no seek (file tail)
-                }
-                (None, None) => {
-                    (v_next, m_next) = (None, None);
-                    v_shown = None; // STRIAREPAIRTIMELINE: an empty tick breaks the shown picture
-                    Step { kind: Kind::Video, track: None, src: None, src_t: 0, out_t: t, len: 1, seek: None, vmix: None, stack: NO_STACK }
-                }
-            };
-            let step = stack_handoff(step, hp); if step.stack == NO_STACK { s_next = [None; STACK_UNDER]; } out.push(step); // STRIASTACKKERNEL (SR9092): a layer that changes slot continues its run (file tail)
-        }
-        if let Some(r) = run.next_if(|r| r.out_t == t) {
-            out.push(r.header());
-        }
-    }
-    Ok(out)
+    let on = tl.playing(); let tl: &Timeline = &on; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
+    let mut w = Walk::new(tl, range.clone(), idx, Cadence::Grid, usize::MAX, None)?; // LONGPLAY (SR1448): the walk run to the end
+    Ok(w.advance(tl, idx, range.end)?.0)
 }
 
 /// The range, invariant and media-length checks [`schedule`] and [`audio_runs`] share.
@@ -237,41 +198,103 @@ impl AudioRun {
     }
 }
 
-/// NLE4: the audio mix runs for output ticks `range` (see the module docs).
+/// NLE4: the audio mix runs for output ticks `range` (see the module docs). AUDIO-RUNS-BY-EDGE (LEDGER SR1449): each run's
+/// end is found by edge, not by tick (see the named tail block); the per-tick walk is the oracle under `test` / `oracle`.
 pub fn audio_runs(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<AudioRun>, ScheduleError> {
-    let on = tl.playing(); let tl: &Timeline = &on; check(tl, &range, idx)?; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
-    let tracks: Vec<usize> = tl.active_tracks().filter(|&i| tl.tracks[i].kind == Kind::Audio).collect(); // STRIATRACKMUTESOLO (SR837): only the active audio tracks mix
-    if !tl.tracks.iter().any(|t| t.kind == Kind::Audio) { // STRIATRACKMUTESOLO (SR837): every audio track muted is silent runs, not none
-        return Ok(Vec::new());
+    let runs = runs_of(tl, range.clone(), idx, true)?;
+    #[cfg(any(test, feature = "oracle"))]
+    if range.end.saturating_sub(range.start) <= ORACLE_MAX_TICKS {
+        assert_eq!(runs, audio_runs_ticked(tl, range, idx)?, "AUDIO-RUNS-BY-EDGE (SR1449): the edge walk differs from the tick walk");
     }
-    // NLE3b: the crossfade on clip `ci` of track `ti` covering tick `t`, if any.
-    let xfade = |ti: usize, ci: usize, t: i64| tl.crossfade_at(ti, ci).filter(|x| t < x.at + x.dur);
-    // What each audio track shows at `t`: (clip index, envelope segment 0 fade-in / 1 body / 2 fade-out, in a
-    // crossfade).
-    let key = |t: i64| -> Vec<Option<(usize, u8, i64)>> {
-        tracks
-            .iter()
-            .map(|&ti| {
-                tl.clip_at(ti, t).map(|ci| {
-                    let c = &tl.tracks[ti].clips[ci];
-                    let seg = if t < c.at + c.fade_in { 0 } else if t >= c.end() - c.fade_out { 2 } else { 1 };
-                    (ci, seg, under_piece(tl, ti, ci, t, env_piece(c, t, xpiece(xfade(ti, ci, t), t)))) // STRIAGAINENVCURVE (SR9083): the outgoing's envelope breaks the run too (file tail)
-                }).or_else(|| black_key(tl, ti, t))
-            })
-            .collect()
-    };
-    // Per track: (source, the source tick its previous layer would continue at).
-    let mut next: Vec<Option<(SourceId, i64)>> = alloc::vec![None; tl.tracks.len()];
-    // NLE3b: the same for each track's UNDER layer (the outgoing's handle inside a crossfade).
-    let mut xnext: Vec<Option<(SourceId, i64)>> = alloc::vec![None; tl.tracks.len()];
+    Ok(runs)
+}
+
+/// NLE4's run walk; `by_edge` (SR1449) finds a run's end by edge, else tick by tick (the oracle). LONGPLAY (SR1448): the
+/// walk is [`RunWalk`], resumable; this is it run to the end.
+fn runs_of(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, by_edge: bool) -> Result<Vec<AudioRun>, ScheduleError> {
+    let on = tl.playing(); let tl: &Timeline = &on; check(tl, &range, idx)?; // STRIACLIPDISABLE (SR9199): an off clip is not there (lib.rs tail `Timeline::playing`)
+    let mut w = RunWalk::new(tl, range, by_edge);
     let mut out = Vec::new();
-    let mut t = range.start;
-    while t < range.end {
-        let here = key(t); let phere = pan_piece(tl, &tracks, t); let uhere = under_pan_piece(tl, &tracks, t); // STRIAPANAUTOWRITE (SR9084): a keyed outgoing clip's pan splits the under layer's runs (file tail); STRIAPANAUTOMATION (SR9050): an automated clip's pan splits runs too (file tail)
-        let mut end = t + 1;
-        while end < range.end && key(end) == here && pan_piece(tl, &tracks, end) == phere && under_pan_piece(tl, &tracks, end) == uhere {
-            end += 1;
+    while let Some(r) = w.next_run(tl, idx)? {
+        out.push(r);
+    }
+    Ok(out)
+}
+
+/// LONGPLAY (LEDGER SR1448): NLE4's audio run walk as a value: the next run's first tick, the range's end, the active audio
+/// tracks, each track's (and its under layer's) continuation, and SR1449's edges. [`RunWalk::next_run`] is one turn of the
+/// old loop, so the runs of a walk resumed at any point are the runs of the walk run whole. `tl` is the playing timeline.
+#[derive(Debug, Clone)]
+pub(crate) struct RunWalk {
+    t: i64,
+    end: i64,
+    tracks: Vec<usize>,
+    audio: bool,
+    next: Vec<Option<(SourceId, i64)>>,
+    xnext: Vec<Option<(SourceId, i64)>>,
+    edges: Edges,
+    by_edge: bool,
+}
+
+impl RunWalk {
+    pub(crate) fn new(tl: &Timeline, range: Range<i64>, by_edge: bool) -> RunWalk {
+        let tracks: Vec<usize> = tl.active_tracks().filter(|&i| tl.tracks[i].kind == Kind::Audio).collect(); // STRIATRACKMUTESOLO (SR837): only the active audio tracks mix
+        let audio = tl.tracks.iter().any(|t| t.kind == Kind::Audio); // STRIATRACKMUTESOLO (SR837): every audio track muted is silent runs, not none
+        let edges = if by_edge && audio { Edges::of(tl, &tracks, &range) } else { Edges::default() }; // SR1449
+        RunWalk { t: range.start, end: range.end, tracks, audio, next: alloc::vec![None; tl.tracks.len()], xnext: alloc::vec![None; tl.tracks.len()], edges, by_edge }
+    }
+
+    /// The first tick of the next run (the range's end when none is left).
+    pub(crate) fn at(&self) -> i64 {
+        if self.audio { self.t.min(self.end) } else { self.end }
+    }
+
+    /// LIVEGROW on the walk: the range now ends at `end` (`tl` the timeline whose live clip grew); the edges from here again.
+    pub(crate) fn regrow(&mut self, tl: &Timeline, end: i64) {
+        self.end = end;
+        if self.by_edge && self.audio {
+            self.edges = Edges::of(tl, &self.tracks, &(self.t..end));
         }
+    }
+
+    /// The next run, `None` at the range's end.
+    pub(crate) fn next_run(&mut self, tl: &Timeline, idx: &dyn SourceIndex) -> Result<Option<AudioRun>, ScheduleError> {
+        if !self.audio || self.t >= self.end {
+            return Ok(None);
+        }
+        let range = self.t..self.end;
+        let t = self.t;
+        let q = curve_q(tl.tb); // AUDIO-RUNS-CURVE-FINE (SR1481): 1 at every real timebase
+        let RunWalk { tracks, next, xnext, edges, by_edge, .. } = self;
+        let tracks: &Vec<usize> = tracks;
+        let by_edge = *by_edge;
+        // NLE3b: the crossfade on clip `ci` of track `ti` covering tick `t`, if any.
+        let xfade = |ti: usize, ci: usize, t: i64| tl.crossfade_at(ti, ci).filter(|x| t < x.at + x.dur);
+        // What each audio track shows at `t`: (clip index, envelope segment 0 fade-in / 1 body / 2 fade-out, in a
+        // crossfade).
+        let key = |t: i64| -> Vec<Option<(usize, u8, i64)>> {
+            tracks
+                .iter()
+                .map(|&ti| {
+                    tl.clip_at(ti, t).map(|ci| {
+                        let c = &tl.tracks[ti].clips[ci];
+                        let seg = if t < c.at + c.fade_in { 0 } else if t >= c.end() - c.fade_out { 2 } else { 1 };
+                        (ci, seg, under_piece(tl, ti, ci, t, env_piece(c, t, xpiece(xfade(ti, ci, t), t, q), q), q)) // STRIAGAINENVCURVE (SR9083): the outgoing's envelope breaks the run too (file tail)
+                    }).or_else(|| black_key(tl, ti, t, q))
+                })
+                .collect()
+        };
+        let here = key(t); let phere = pan_piece(tl, &tracks, t); let uhere = under_pan_piece(tl, &tracks, t); // STRIAPANAUTOWRITE (SR9084): a keyed outgoing clip's pan splits the under layer's runs (file tail); STRIAPANAUTOMATION (SR9050): an automated clip's pan splits runs too (file tail)
+        let same = |m: i64| key(m) == here && pan_piece(tl, &tracks, m) == phere && under_pan_piece(tl, &tracks, m) == uhere;
+        let end = if by_edge {
+            edges.run_end(t, range.end, &same) // SR1449: by edge
+        } else {
+            let mut end = t + 1;
+            while end < range.end && same(end) {
+                end += 1;
+            }
+            end
+        };
         let mut layers = Vec::new();
         for (k, &ti) in tracks.iter().enumerate() {
             match here[k] {
@@ -300,10 +323,9 @@ pub fn audio_runs(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Re
                 None => (next[ti], xnext[ti]) = (None, None),
             }
         }
-        out.push(AudioRun { out_t: t, len: end - t, layers });
-        t = end;
+        self.t = end;
+        Ok(Some(AudioRun { out_t: t, len: end - t, layers }))
     }
-    Ok(out)
 }
 
 fn seek_for(
@@ -502,20 +524,20 @@ fn rise(x: &crate::Crossfade, e: i64) -> u32 {
 
 /// The run key's fade word for a tick inside fade `x` (or none): -1 outside, 0 a linear fade (one run per span), and
 /// `t + 1` an equal-power one (one run per tick, so every edge carries its own weight).
-fn xpiece(x: Option<crate::Crossfade>, t: i64) -> i64 {
+fn xpiece(x: Option<crate::Crossfade>, t: i64, q: i64) -> i64 {
     match x {
         None => -1,
-        Some(x) if x.curve == crate::Curve::EqualPower => t + 1,
+        Some(x) if x.curve == crate::Curve::EqualPower => word(t, q), // AUDIO-RUNS-CURVE-FINE (SR1481): `t + 1` at q = 1
         Some(_) => 0,
     }
 }
 
 /// A gap tick `t` of audio track `ti` inside a fade to silence: keyed as the outgoing clip (segment 3, past its end).
-fn black_key(tl: &Timeline, ti: usize, t: i64) -> Option<(usize, u8, i64)> {
+fn black_key(tl: &Timeline, ti: usize, t: i64, q: i64) -> Option<(usize, u8, i64)> {
     let tr = &tl.tracks[ti];
     let ci = tr.clips.iter().rposition(|c| c.end() <= t)?;
     let x = tl.fade_to_silence(ti, ci).filter(|x| x.at <= t && t < x.at + x.dur)?;
-    Some((ci, 3, env_piece(&tr.clips[ci], t, xpiece(Some(x), t)))) // STRIAGAINENVCURVE (SR9083): the tail breaks per tick in a ramp
+    Some((ci, 3, env_piece(&tr.clips[ci], t, xpiece(Some(x), t, q), q))) // STRIAGAINENVCURVE (SR9083): the tail breaks per tick in a ramp
 }
 
 /// A run `t..end` of clip `ci` on track `ti` lying past the clip's end (a fade to silence): its envelope `env` scaled down
@@ -688,8 +710,8 @@ fn pan_piece(tl: &Timeline, tracks: &[usize], t: i64) -> Vec<Option<i8>> {
 // and a fade-to-silence tail follow the envelope per tick through the same piece rule and scaling (SR9083).
 
 /// The run key's fade word with clip `c`'s envelope: `t + 1` (one run per tick) inside a ramping segment, else `xp`.
-fn env_piece(c: &crate::Clip, t: i64, xp: i64) -> i64 {
-    if c.gain_env.ramps_over(c.key_tick(t), c.key_tick(t + 1)) { t + 1 } else { xp } // STRIAGAINENVRATE (SR10009): a ramp met anywhere in the source span the tick plays (lib.rs tail)
+fn env_piece(c: &crate::Clip, t: i64, xp: i64, q: i64) -> i64 {
+    if c.gain_env.ramps_over(c.key_tick(t), c.key_tick(t + 1)) { word(t, q) } else { xp } // SR1481: `t + 1` at q = 1 // STRIAGAINENVRATE (SR10009): a ramp met anywhere in the source span the tick plays (lib.rs tail)
 }
 
 /// Run `t..end` of clip `c`: its edge envelope `env` scaled by the gain points relative to their peak.
@@ -867,10 +889,10 @@ impl AudioRun {
 
 /// The run key's fade word `xp` at tick `t` of clip `ci` on track `ti`: `t + 1` inside a crossfade whose outgoing clip's
 /// envelope ramps at that tick, else `xp`.
-fn under_piece(tl: &Timeline, ti: usize, ci: usize, t: i64, xp: i64) -> i64 {
+fn under_piece(tl: &Timeline, ti: usize, ci: usize, t: i64, xp: i64, q: i64) -> i64 {
     let x = tl.crossfade_at(ti, ci).filter(|x| x.partner == crate::Partner::Clip && t < x.at + x.dur);
     match x {
-        Some(_) if tl.tracks[ti].clips[ci - 1].gain_env.ramps_over(tl.tracks[ti].clips[ci - 1].key_tick(t), tl.tracks[ti].clips[ci - 1].key_tick(t + 1)) => t + 1, // STRIAGAINENVRATE (SR10009): the outgoing's span (lib.rs tail)
+        Some(_) if tl.tracks[ti].clips[ci - 1].gain_env.ramps_over(tl.tracks[ti].clips[ci - 1].key_tick(t), tl.tracks[ti].clips[ci - 1].key_tick(t + 1)) => word(t, q), // SR1481: `t + 1` at q = 1. STRIAGAINENVRATE (SR10009): the outgoing's span (lib.rs tail)
         _ => xp,
     }
 }
@@ -1563,3 +1585,863 @@ mod striagainenvrate_tests {
 // track whose clip at `t` is on. `Timeline::clips_at` stays a listing (video from the top, audio from A1, nothing
 // filtered) for the words that name every clip under the playhead. The kernel's own copies (vplay.rs `shown_clip`'s
 // second line L2778, `top_clip`) are owed NLE-CLIPS-AT-TOP-KERNEL.
+
+// ---- SOURCECADENCE (LEDGER SR1417): the video steps at the source's own picture times (named tail block) ----
+// THE RULE. GRID cadence (the default, [`schedule`]): one video step per output tick. SOURCE cadence ([`schedule_cadence`]):
+// for a video clip whose source states its picture times ([`SourceIndex::picture_times`], ns from the source's start), ONE
+// video step per source picture inside the clip's played source range, at `out_t` = the clip's `at` plus the picture's source
+// tick less `src_in` (the clip's 1x map), `len` = until the next step (the clip's or the range's end for the last); the clip's
+// first tick (and the range's first tick) always opens a step, which shows the picture covering it, as the grid's would. A
+// source that states none is stepped on the grid (so a constant-rate source gives the grid's steps either way). A gap is ONE
+// step of its length. The audio run headers are the grid's, each after the video step that covers its first tick. The list
+// the source hands is sorted and deduped, what lies outside the clip's range dropped, the arithmetic saturating (RENDERGUARD).
+// SCOPE: one video track, no video transition, and clips the 1x map covers: a second video track, a transition, a speed, a
+// reverse, an opacity below opaque or its keys, a placement or its keys are REFUSED BY NAME ([`CadenceRefusal`]), never
+// silently gridded (each needs a mix or a rate rule of its own: a later arc, on a measurement). More steps than the caller's
+// cap is refused naming both figures. Owed SOURCECADENCE-WINDOWED: the list built by window as the clock advances (the
+// signature already asks by range); AUDIO-RUNS-BY-EDGE: [`audio_runs`] still walks every output tick.
+
+/// SR1417: how a render's video steps fall (see the rule above).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cadence {
+    /// One video step per output tick (the editor's and the export's; byte-identical to before SR1417).
+    #[default]
+    Grid,
+    /// One video step per source picture (a file player's one-clip timeline).
+    Source,
+}
+
+/// SR1417: the default cap on the steps one source-cadence render range may hold (a caller sets its own,
+/// `render::Options::max_source_steps`): about 4 hours at 60 pictures a second, 64 MiB of steps at 64 bytes each.
+pub const MAX_SOURCE_STEPS: usize = 1 << 20;
+
+/// SR1417: why a timeline was refused source cadence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CadenceRefusal {
+    /// More than one video track (the count).
+    Tracks(usize),
+    /// A transition on video track `track` at tick `at`.
+    Transition { track: usize, at: i64 },
+    /// A clip of this source plays at a speed other than 1x.
+    Speed(SourceId),
+    /// A clip of this source plays reversed.
+    Reverse(SourceId),
+    /// A clip of this source is below opaque or has opacity keys (a mix with what is under it).
+    Opacity(SourceId),
+    /// A clip of this source is placed (picture-in-picture) or has placement keys.
+    Placed(SourceId),
+    /// The range would hold at least `steps` steps (those made and the rest of the clip being stepped), more than the
+    /// caller's `max`.
+    Steps { steps: u64, max: usize },
+}
+
+impl core::fmt::Display for CadenceRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            CadenceRefusal::Tracks(n) => write!(f, "{n} video tracks (one is covered)"),
+            CadenceRefusal::Transition { track, at } => write!(f, "a transition on video track {track} at tick {at}"),
+            CadenceRefusal::Speed(s) => write!(f, "source {} plays at a speed other than 1x", s.0),
+            CadenceRefusal::Reverse(s) => write!(f, "source {} plays reversed", s.0),
+            CadenceRefusal::Opacity(s) => write!(f, "source {} is below opaque or keyed", s.0),
+            CadenceRefusal::Placed(s) => write!(f, "source {} is placed", s.0),
+            CadenceRefusal::Steps { steps, max } => write!(f, "at least {steps} steps, more than the cap of {max}"),
+        }
+    }
+}
+
+/// SR1417: [`schedule`] under `cadence`; `max_steps` caps a source-cadence range ([`MAX_SOURCE_STEPS`] by default).
+pub fn schedule_cadence(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, cadence: Cadence, max_steps: usize) -> Result<Vec<Step>, ScheduleError> {
+    if cadence == Cadence::Grid {
+        return schedule(tl, range, idx);
+    }
+    let on = tl.playing();
+    let tl: &Timeline = &on;
+    let mut w = Walk::new(tl, range.clone(), idx, Cadence::Source, max_steps, None)?; // LONGPLAY (SR1448): the walk run to the end
+    Ok(w.advance(tl, idx, range.end)?.0)
+}
+
+/// SR1417's scope (one video track, no transition, 1x forward opaque unplaced clips): the video tracks, or the refusal.
+fn cadence_scope(tl: &Timeline) -> Result<Vec<usize>, ScheduleError> {
+    let refuse = |r: CadenceRefusal| Err(ScheduleError::Cadence(r));
+    let vt: Vec<usize> = (0..tl.tracks.len()).filter(|&i| tl.tracks[i].kind == Kind::Video).collect();
+    if vt.len() > 1 {
+        return refuse(CadenceRefusal::Tracks(vt.len()));
+    }
+    for &ti in &vt {
+        if let Some(x) = tl.tracks[ti].transitions.first() {
+            return refuse(CadenceRefusal::Transition { track: ti, at: x.at });
+        }
+        for c in &tl.tracks[ti].clips {
+            if c.rate_q16 != 0x1_0000 {
+                return refuse(CadenceRefusal::Speed(c.src));
+            }
+            if c.reverse {
+                return refuse(CadenceRefusal::Reverse(c.src));
+            }
+            if c.opacity != crate::OPAQUE || c.opacity_keys.len() > 0 {
+                return refuse(CadenceRefusal::Opacity(c.src));
+            }
+            if c.xform != crate::Xform::NONE || !c.xkeys.is_empty() {
+                return refuse(CadenceRefusal::Placed(c.src));
+            }
+        }
+    }
+    Ok(vt)
+}
+
+/// SR1417: the source ticks of `src`'s pictures the source states inside ns `from..to` (a window of the clip's source ticks
+/// `first..last`; LONGPLAY SR1448: the whole clip is the window `to_ns(first)..to_ns(last)`, today's one call): mapped by
+/// the timeline's time base and clamped to the clip, sorted, deduped, what lies outside the window dropped (saturating:
+/// RENDERGUARD). `None`: the source states none.
+fn picture_ticks(tl: &Timeline, idx: &dyn SourceIndex, src: SourceId, first: i64, last: i64, from: i64, to: i64) -> Option<Vec<i64>> {
+    let mut ticks: Vec<i64> = idx.picture_times(src, from, to)?.into_iter().filter(|&p| p >= from && p < to).map(|p| tl.tb.from_ns(p).clamp(first, last.saturating_sub(1))).collect();
+    ticks.sort_unstable();
+    ticks.dedup();
+    Some(ticks)
+}
+
+// ---- AUDIO-RUNS-BY-EDGE (LEDGER SR1449): a run's end found by edge, not by tick (named tail block) ----
+// THE RULE. A run is the longest stretch from `t` over which the run key (each audio track's clip, fade segment and fade
+// word), the pan pieces and the under pan pieces equal their value at `t`. Bisection finds the first change of a stretch
+// exactly when NO COMPONENT RETURNS to an earlier value inside it. [`Edges`] holds the STRUCTURAL edges that cut the range
+// into such stretches: each audio clip's start and end (between them the clip index is fixed; "no clip" can return, so
+// those edges are needed), and, for every gain-envelope and pan point (source ticks), EVERY timeline tick whose span
+// `src_at(t)..src_at(t + 1)` touches the point (and one either side), mapped through the clip's monotone clock by binary
+// search (a ramp test and a pan can flip back across a point; between points a ramp test is fixed and a pan is one
+// segment's rounded line through a monotone clock). What needs no edge, because it never returns: the fade segment (0, 1,
+// 2 in order), a linear fade's word (0 then -1, once), an equal-power or ramping word (`t + 1`, never repeated), a fade to
+// silence (after its clip's end, then none). So "equal at both ends" means "equal throughout", and the first change in a
+// stretch is found by bisection. A structural edge where nothing changes continues the run. A
+// run costs O(edges + log ticks) evaluations of the key, whatever the tick: a 2-hour flat clip is one run on an ns
+// timeline. The per-tick walk ([`audio_runs_ticked`], private unless `test` or the `oracle` feature) is the oracle:
+// [`audio_runs`] is compared with it under that cfg when the range is at most [`ORACLE_MAX_TICKS`]; a kernel or face build
+// carries neither the walk nor the compare.
+
+/// SR1449: the longest range the oracle re-walks tick by tick (2^20 ticks).
+#[cfg(any(test, feature = "oracle"))]
+pub const ORACLE_MAX_TICKS: i64 = 1 << 20;
+
+/// SR1449: the per-tick run walk (the oracle).
+#[cfg(any(test, feature = "oracle"))]
+pub fn audio_runs_ticked(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex) -> Result<Vec<AudioRun>, ScheduleError> {
+    runs_of(tl, range, idx, false)
+}
+
+/// SR1449: the structural edges of a range: single ticks (`at`, sorted) and stretches where every tick is one (`dense`,
+/// inclusive, sorted and merged).
+#[derive(Debug, Default, Clone)]
+struct Edges {
+    at: Vec<i64>,
+    dense: Vec<(i64, i64)>,
+}
+
+impl Edges {
+    fn of(tl: &Timeline, tracks: &[usize], range: &Range<i64>) -> Edges {
+        let mut e = Edges::default();
+        let (lo, hi) = (range.start, range.end);
+        for &ti in tracks {
+            for c in &tl.tracks[ti].clips {
+                e.at.extend([c.at, c.end()]);
+                let pts = c.gain_env.points().iter().map(|p| p.0).chain(c.pan_keys.points().iter().map(|p| p.0));
+                for p in pts {
+                    if let Some(d) = touching(c, p, lo, hi) {
+                        e.dense.push(d);
+                    }
+                }
+            }
+        }
+        e.at.retain(|&x| x > lo && x < hi);
+        e.at.sort_unstable();
+        e.at.dedup();
+        e.dense.sort_unstable();
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (a, b) in e.dense.drain(..) {
+            match merged.last_mut() {
+                Some(m) if a <= m.1.saturating_add(1) => m.1 = m.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        e.dense = merged;
+        e
+    }
+
+    /// The first structural edge after `lo` (`i64::MAX`: none).
+    fn next(&self, lo: i64) -> i64 {
+        let p = self.at.get(self.at.partition_point(|&x| x <= lo)).copied().unwrap_or(i64::MAX);
+        let k = self.dense.partition_point(|d| d.1 < lo.saturating_add(1));
+        let d = match self.dense.get(k) {
+            Some(&(a, _)) if a <= lo.saturating_add(1) => lo.saturating_add(1),
+            Some(&(a, _)) => a,
+            None => i64::MAX,
+        };
+        p.min(d)
+    }
+
+    /// The end of the run starting at `t` (`same(t)` holds): the first tick in `t + 1..end` where `same` fails, else `end`.
+    fn run_end(&self, t: i64, end: i64, same: &dyn Fn(i64) -> bool) -> i64 {
+        let mut lo = t;
+        loop {
+            let e = self.next(lo).min(end).max(lo + 1);
+            if !same(e - 1) {
+                // monotone over lo..e: bisect for the first change (same(a), !same(b))
+                let (mut a, mut b) = (lo, e - 1);
+                while b - a > 1 {
+                    let m = a + (b - a) / 2;
+                    if same(m) {
+                        a = m;
+                    } else {
+                        b = m;
+                    }
+                }
+                return b;
+            }
+            if e >= end || !same(e) {
+                return e;
+            }
+            lo = e;
+        }
+    }
+}
+
+/// SR1449: the timeline ticks of `lo - 1..=hi` whose source span touches point `p` of clip `c` (its clock `src_at` is
+/// monotone: rising, or falling when reversed), widened by one tick each side; `None` when no tick does.
+fn touching(c: &crate::Clip, p: i64, lo: i64, hi: i64) -> Option<(i64, i64)> {
+    let kt = |t: i64| c.src_at(t);
+    let span = |t: i64| {
+        let (a, b) = (kt(t), kt(t.saturating_add(1)));
+        let (l, h) = (a.min(b), a.max(b));
+        (l, h.max(l.saturating_add(1)))
+    };
+    // the first tick in lo-1..=hi where a monotone predicate turns true (hi + 1: never)
+    let first = |pred: &dyn Fn(i64) -> bool| {
+        let (mut a, mut b) = (lo.saturating_sub(1), hi.saturating_add(1));
+        while a < b {
+            let m = a + (b - a) / 2;
+            if pred(m) {
+                b = m;
+            } else {
+                a = m + 1;
+            }
+        }
+        a
+    };
+    // touching: span.0 <= p <= span.1. Forward: span rises, so "span.1 >= p" turns true and "span.0 > p" turns true later.
+    let (a, b) = if c.reverse {
+        (first(&|t| span(t).0 <= p), first(&|t| span(t).1 < p).saturating_sub(1))
+    } else {
+        (first(&|t| span(t).1 >= p), first(&|t| span(t).0 > p).saturating_sub(1))
+    };
+    let (a, b) = (a.max(lo.saturating_sub(1)), b.min(hi));
+    (a <= b).then(|| (a.saturating_sub(1), b.saturating_add(1)))
+}
+
+// ---- LONGPLAY (LEDGER SR1448): the schedule as a resumable walk (named tail block) ----
+// THE RULE. [`schedule`] and [`schedule_cadence`] are [`Walk`] run to the range's end; a render that windows its schedule
+// (`render::Options::window`) runs the SAME walk to a horizon and resumes it, so its steps and runs, concatenated, ARE the
+// whole build's: the state each step carries to the next (the video continuation, a transition's outgoing run, each stack
+// index's run, the shown picture, the previous video step, each audio track's and under layer's continuation) lives in
+// the walk, not in a list. GRID: the per-tick loop, its body unchanged; a timeline with no video track jumps from run to
+// run (one turn a run, not a tick). SOURCE CADENCE: a picture's step needs the NEXT picture (its length), so the walk
+// fetches its clip's picture times ahead by window (`fetch`, ns; `None`: the whole clip at once, today's one call) and
+// emits a step only once its successor (or the clip's end) is known: a window edge never forces a step. Each fetch keeps
+// what lies inside its own window (an answer outside it, a picture repeated at a seam, an earlier time: dropped), and the
+// windows are disjoint and rising, so the concatenation is the whole answer sorted and deduped. A window answering nothing
+// holds the picture and DOUBLES the next fetch's span (ceiling: the clip's end in the range), so an empty stretch costs
+// O(log) asks. A source that answered `None` to a clip's first fetch is stepped on the grid there (SR1417) and not asked
+// again; `None` after a list is an empty window. The cap (`max_steps`) is the caller's: in the whole build, more steps
+// than it are refused naming the clip's whole count (today's figure); a fetched window holding more than it is refused at
+// once (a count that explodes). The audio run headers follow the grid's order: each after the video step covering its
+// first tick. A WHOLE build (`advance` to the range's end at once) walks every audio run first, as before, so the first
+// refusal is the same refusal.
+
+/// LONGPLAY (SR1448): the clip a source-cadence walk is stepping.
+#[derive(Debug, Clone)]
+struct Cur {
+    src: SourceId,
+    /// LIVEGROW-CADENCE (SR1480): the clip's index on the video track (grow lengthens it in place).
+    ci: usize,
+    /// SR1480: the fetch stopped at a growing source's frontier this turn; the front was emitted PROVISIONALLY (its length
+    /// to the frontier, its successor unknown).
+    parked: bool,
+    prov: bool,
+    /// SR1480: the clip is LIVE (the last on its track, ending at its source's end): only its end grows.
+    live: bool,
+    /// The clip's `at` and `src_in` (the 1x map), its end in the range, its source ticks `first..last`.
+    at: i64,
+    src_in: i64,
+    end: i64,
+    first: i64,
+    last: i64,
+    /// Source ticks of the steps not yet emitted (the front is the next).
+    pend: VecDeque<i64>,
+    /// `None` before the first fetch; `Some(true)` stepped on the grid (no stated times); `Some(false)` stated times.
+    grid: Option<bool>,
+    /// The next fetch's start (ns), the clip's end (ns), the span of the next fetch, the base span.
+    from: i64,
+    end_ns: i64,
+    span: i64,
+    base: i64,
+    /// The last source tick queued (the global dedup across windows).
+    last_q: i64,
+    /// Nothing more to fetch.
+    spent: bool,
+}
+
+/// LONGPLAY (LEDGER SR1448): the schedule of a range as a value, advanced to a horizon and resumed (see the rule above).
+#[derive(Debug, Clone)]
+pub(crate) struct Walk {
+    range: Range<i64>,
+    cadence: Cadence,
+    max_steps: usize,
+    fetch: Option<i64>,
+    video: bool,
+    vt: Option<usize>,
+    t: i64,
+    m_next: Option<(SourceId, i64)>,
+    s_next: [Option<(SourceId, i64)>; STACK_UNDER],
+    v_next: Option<(SourceId, i64)>,
+    v_shown: Option<(SourceId, i64)>,
+    prev_video: Option<Step>,
+    audio: RunWalk,
+    runq: VecDeque<AudioRun>,
+    cur: Option<Cur>,
+    made: u64,
+    started: bool,
+    /// LIVEGROW-CADENCE (SR1480): the sources growing this turn (the renderer's snapshot), a provisional step's fix
+    /// waiting to be handed back (its out_t, its length), and the park point (an output tick) while parked.
+    growing: Vec<SourceId>,
+    fix: Option<(i64, i64)>,
+    park: Option<i64>,
+}
+
+impl Walk {
+    /// The walk of `range` of the playing timeline `tl`: today's checks (the range, the invariants, the media lengths, the
+    /// handles; under source cadence its scope) are made here. `fetch`: a source-cadence fetch's span in ns (`None`: whole).
+    pub(crate) fn new(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, cadence: Cadence, max_steps: usize, fetch: Option<i64>) -> Result<Walk, ScheduleError> {
+        check(tl, &range, idx)?;
+        handles_fit(tl, idx)?;
+        let vt = if cadence == Cadence::Source { cadence_scope(tl)?.first().copied() } else { None };
+        let video = tl.tracks.iter().any(|t| t.kind == Kind::Video);
+        let audio = RunWalk::new(tl, range.clone(), true);
+        Ok(Walk { t: range.start, range, cadence, max_steps, fetch, video, vt, m_next: None, s_next: [None; STACK_UNDER], v_next: None, v_shown: None, prev_video: None, audio, runq: VecDeque::new(), cur: None, made: 0, started: false, growing: Vec::new(), fix: None, park: None })
+    }
+
+    /// The first tick not yet walked (the range's end when done).
+    pub(crate) fn at(&self) -> i64 {
+        self.t.min(self.range.end)
+    }
+
+    /// Every step and run of the range has been emitted.
+    pub(crate) fn done(&self) -> bool {
+        self.t >= self.range.end && self.cur.is_none() && self.runq.is_empty() && self.audio.at() >= self.range.end
+    }
+
+    /// The range's end.
+    pub(crate) fn end(&self) -> i64 {
+        self.range.end
+    }
+
+    /// LIVEGROW on the walk: the range now ends at `end` (`tl`: the timeline whose live clip grew).
+    pub(crate) fn regrow(&mut self, tl: &Timeline, end: i64) {
+        self.range.end = end;
+        self.audio.regrow(tl, end);
+        // SR1480: the clip being stepped (a growing source's live clip, never spent) runs to its new end
+        if let (Some(cur), Some(ti)) = (self.cur.as_mut(), self.vt) {
+            if let Some(c) = tl.tracks[ti].clips.get(cur.ci) {
+                cur.end = c.end().min(end);
+                cur.last = c.src_at(cur.end);
+                cur.end_ns = tl.tb.to_ns(cur.last);
+            }
+        }
+    }
+
+    /// LIVEGROW-CADENCE (SR1480): the sources growing this turn (read by the next `advance`).
+    pub(crate) fn set_growing(&mut self, g: &[SourceId]) {
+        self.growing.clear();
+        self.growing.extend_from_slice(g);
+    }
+
+    /// SR1480: the provisional step's fix, once its successor is known: (its out_t, its length).
+    pub(crate) fn take_fix(&mut self) -> Option<(i64, i64)> {
+        self.fix.take()
+    }
+
+    /// SR1480: the output tick the walk is parked at (a growing source's frontier), if parked.
+    pub(crate) fn park(&self) -> Option<i64> {
+        self.park
+    }
+
+    /// SR1480: the out_t of the provisional step held (emitted, its length not final).
+    pub(crate) fn provisional(&self) -> Option<i64> {
+        self.cur.as_ref().filter(|c| c.prov).and_then(|c| c.pend.front().map(|&x| c.at.saturating_add(x.saturating_sub(c.src_in))))
+    }
+
+    /// The output tick of the next step to emit (a source-cadence clip's next queued picture, else the next tick).
+    pub(crate) fn next_at(&self) -> i64 {
+        match &self.cur {
+            Some(c) => c.pend.front().map_or(self.t, |&x| c.at.saturating_add(x.saturating_sub(c.src_in))),
+            None => self.t.min(self.range.end),
+        }
+    }
+
+    /// The cadence walked.
+    pub(crate) fn cadence(&self) -> Cadence {
+        self.cadence
+    }
+
+    /// The video steps the cap counts from here (LIVEGROW-TRIM: the held ones).
+    pub(crate) fn set_made(&mut self, n: u64) {
+        self.made = n;
+    }
+
+    /// LIVEGROW-TRIM (SR1450): `n` video steps were dropped: the cap counts the held ones.
+    pub(crate) fn forget(&mut self, n: u64) {
+        self.made = self.made.saturating_sub(n);
+    }
+
+    /// The next audio run, from the queue a whole build filled first, else from the walk.
+    fn next_run(&mut self, tl: &Timeline, idx: &dyn SourceIndex) -> Result<Option<AudioRun>, ScheduleError> {
+        match self.runq.pop_front() {
+            Some(r) => Ok(Some(r)),
+            None => self.audio.next_run(tl, idx),
+        }
+    }
+
+    /// The first tick of the next audio run (the range's end when none is left).
+    fn run_at(&self) -> i64 {
+        self.runq.front().map_or(self.audio.at(), |r| r.out_t)
+    }
+
+    /// Walk on to `to` (at most the range's end): the steps (video and the run headers, in the schedule's order) and the
+    /// runs emitted. A source-cadence step is emitted when its `out_t` is before `to`, its successor fetched first.
+    pub(crate) fn advance(&mut self, tl: &Timeline, idx: &dyn SourceIndex, to: i64) -> Result<(Vec<Step>, Vec<AudioRun>), ScheduleError> {
+        let to = to.min(self.range.end);
+        if !self.started {
+            self.started = true;
+            if to >= self.range.end {
+                // a whole build: every run first (as `audio_runs` was), so the first refusal is today's
+                while let Some(r) = self.audio.next_run(tl, idx)? {
+                    self.runq.push_back(r);
+                }
+            }
+        }
+        let mut out: Vec<Step> = Vec::new();
+        let mut runs: Vec<AudioRun> = Vec::new();
+        match self.cadence {
+            Cadence::Grid => self.grid(tl, idx, to, &mut out, &mut runs)?,
+            Cadence::Source => self.source(tl, idx, to, &mut out, &mut runs)?,
+        }
+        Ok((out, runs))
+    }
+
+    /// The headers (and runs) of every run starting before `until`.
+    fn headers(&mut self, tl: &Timeline, idx: &dyn SourceIndex, until: i64, out: &mut Vec<Step>, runs: &mut Vec<AudioRun>) -> Result<(), ScheduleError> {
+        while self.run_at() < until && self.run_at() < self.range.end {
+            let Some(r) = self.next_run(tl, idx)? else { break };
+            out.push(r.header());
+            runs.push(r);
+        }
+        Ok(())
+    }
+
+    fn grid(&mut self, tl: &Timeline, idx: &dyn SourceIndex, to: i64, out: &mut Vec<Step>, runs: &mut Vec<AudioRun>) -> Result<(), ScheduleError> {
+        let video = self.video;
+        let (mut m_next, mut s_next, mut v_next, mut v_shown, mut prev_video) = (self.m_next, self.s_next, self.v_next, self.v_shown, self.prev_video);
+        while self.t < to {
+            let t = self.t;
+            if video {
+                let hp = (v_next, m_next, s_next); let win = top(tl, Kind::Video, t); // STRIASTACKKERNEL (SR9092): the previous tick's continuations, every slot (file tail)
+                let step = match (black_over(tl, t, win.map(|w| w.0)), win) {
+                    (Some((ti, x)), _) => {
+                        v_shown = None; // STRIAREPAIRTIMELINE: black breaks the shown picture
+                        hand_on_prev(prev_video.as_ref(), black_step(tl, idx, ti, &x, t, &mut v_next, &mut m_next)?) // STRIAKSTACKJOB (SR9207): a to-black step after a stack hands its outgoing on too (STRIASTACKINDEX's tail fn)
+                    }
+                    (None, Some((ti, ci))) => {
+                        let c = tl.tracks[ti].clips[ci];
+                        let src_t = c.src_at(t); // STRIACLIPSPEED (SR829): the clip's rate (1x: src_in + (t - at))
+                        let m0 = m_next; let vmix = vmix_for(tl, idx, ti, ci, t, v_next, &mut m_next)?; let vmix = opacity_mix(tl, idx, ti, ci, t, vmix, (v_next, m0), &mut m_next)?; let stack = stack_under(tl, idx, ti, ci, t, &mut s_next)?; // STRIASTACK (SR9066): the layers under the mixed one (file tail). STRIAOPACITY (SR868): a non-opaque winner mixes the track below (file tail)
+                        let next = hand_back_prev(vmix.is_some(), m0, v_next, (c.src, src_t));
+                        let next = if v_shown == Some((c.src, src_t)) { v_shown } else { next }; // STRIAREPAIRTIMELINE (seat rule B): a step repeating the previous top-layer picture is seek-free (a hold's tail, whose first tick shows the held frame again); v_next unchanged
+                        v_shown = Some((c.src, src_t));
+                        let seek = seek_for(tl, idx, Kind::Video, c.src, src_t, next)?; // STRIAOPACITYNEXT (SR993): the lower run positioned by the overlay continues without a seek (file tail)
+                        v_next = Some((c.src, c.src_at(t + 1))); // STRIACLIPSPEED (SR829): a rated clip continues its run (1x: src_t + 1)
+                        hand_on_prev(prev_video.as_ref(), Step { kind: Kind::Video, track: Some(ti), src: Some(c.src), src_t, out_t: t, len: 1, seek, vmix, stack }) // STRIASTACKINDEX (SR9173): a layer the previous step's slot continues carries no seek (file tail)
+                    }
+                    (None, None) => {
+                        (v_next, m_next) = (None, None);
+                        v_shown = None; // STRIAREPAIRTIMELINE: an empty tick breaks the shown picture
+                        Step { kind: Kind::Video, track: None, src: None, src_t: 0, out_t: t, len: 1, seek: None, vmix: None, stack: NO_STACK }
+                    }
+                };
+                let step = stack_handoff(step, hp); if step.stack == NO_STACK { s_next = [None; STACK_UNDER]; } out.push(step); prev_video = Some(step); // LONGPLAY: the previous video step (was `out`'s last). STRIASTACKKERNEL (SR9092): a layer that changes slot continues its run (file tail)
+            }
+            if self.run_at() == t {
+                if let Some(r) = self.next_run(tl, idx)? {
+                    out.push(r.header());
+                    runs.push(r);
+                }
+            }
+            self.t = if video { t + 1 } else { self.run_at().max(t + 1) }; // no video track: from run to run
+        }
+        (self.m_next, self.s_next, self.v_next, self.v_shown, self.prev_video) = (m_next, s_next, v_next, v_shown, prev_video);
+        Ok(())
+    }
+
+    fn source(&mut self, tl: &Timeline, idx: &dyn SourceIndex, to: i64, out: &mut Vec<Step>, runs: &mut Vec<AudioRun>) -> Result<(), ScheduleError> {
+        let Some(ti) = self.vt else {
+            // no video track: the run headers only
+            self.headers(tl, idx, to, out, runs)?;
+            self.t = self.run_at();
+            return Ok(());
+        };
+        let range_end = self.range.end;
+        let clips = &tl.tracks[ti].clips;
+        loop {
+            if self.cur.is_none() {
+                let t = self.t;
+                if t >= range_end || t >= to {
+                    break;
+                }
+                match clips.iter().find(|c| c.end() > t).filter(|c| c.at <= t) {
+                    None => {
+                        // a gap: one step to the next clip's start (or the range's end)
+                        let end = clips.iter().find(|c| c.end() > t).map_or(range_end, |c| c.at.min(range_end));
+                        out.push(Step { kind: Kind::Video, track: None, src: None, src_t: 0, out_t: t, len: end - t, seek: None, vmix: None, stack: NO_STACK });
+                        self.v_next = None;
+                        self.headers(tl, idx, if end < range_end { end } else { i64::MAX }, out, runs)?;
+                        self.t = end;
+                        continue;
+                    }
+                    Some(c) => {
+                        let end = c.end().min(range_end);
+                        let (first, last) = (c.src_at(t), c.src_at(end));
+                        let (from, end_ns) = (tl.tb.to_ns(first), tl.tb.to_ns(last));
+                        let base = self.fetch.map_or(i64::MAX, |f| f.max(1));
+                        let mut pend = VecDeque::new();
+                        pend.push_back(first); // the clip's (or the range's) first tick always opens a step
+                        let ci = clips.iter().position(|x| x.end() > t).expect("the clip");
+                        let live = ci + 1 == clips.len() && idx.duration(c.src) == Some(c.src_out);
+                        self.cur = Some(Cur { src: c.src, ci, parked: false, prov: false, live, at: c.at, src_in: c.src_in, end, first, last, pend, grid: None, from, end_ns, span: base, base, last_q: first, spent: false });
+                    }
+                }
+            }
+            let mut cur = self.cur.take().expect("a clip");
+            cur.parked = false;
+            self.fill(tl, idx, &mut cur, 2)?;
+            let s = *cur.pend.front().expect("the next step");
+            let out_t = cur.at.saturating_add(s.saturating_sub(cur.src_in));
+            if out_t >= to && !cur.prov {
+                self.cur = Some(cur);
+                break;
+            }
+            if cur.pend.len() < 2 && !cur.spent {
+                // LIVEGROW-CADENCE (SR1480): parked at a growing source's frontier, the successor unknown. The front is
+                // emitted ONCE, provisionally (its length to the frontier: the picture shows, as HTML's does), then the walk
+                // waits; its fix comes when the successor does.
+                let ft = tl.tb.from_ns(cur.from).clamp(s.saturating_add(1), cur.last.max(s.saturating_add(1)));
+                if !cur.prov {
+                    let seek = seek_for(tl, idx, Kind::Video, cur.src, s, self.v_next)?;
+                    out.push(Step { kind: Kind::Video, track: Some(ti), src: Some(cur.src), src_t: s, out_t, len: ft - s, seek, vmix: None, stack: NO_STACK });
+                    self.v_next = Some((cur.src, ft));
+                    self.made += 1;
+                    if self.made > self.max_steps as u64 {
+                        return Err(ScheduleError::Cadence(CadenceRefusal::Steps { steps: self.made, max: self.max_steps }));
+                    }
+                    cur.prov = true;
+                    self.headers(tl, idx, cur.at.saturating_add(ft.saturating_sub(cur.src_in)), out, runs)?;
+                }
+                self.park = Some(cur.at.saturating_add(ft.saturating_sub(cur.src_in)));
+                self.cur = Some(cur);
+                break;
+            }
+            let next_s = cur.pend.get(1).copied().unwrap_or(cur.last);
+            if cur.prov {
+                // SR1480: resumed: the provisional step's length is now known; nothing is emitted again
+                self.fix = Some((out_t, next_s.saturating_sub(s)));
+                self.v_next = Some((cur.src, next_s));
+                self.park = None;
+                cur.prov = false;
+                cur.pend.pop_front();
+                let more = !cur.pend.is_empty();
+                let until = if more { cur.at.saturating_add(next_s.saturating_sub(cur.src_in)) } else if cur.end < range_end { cur.end } else { i64::MAX };
+                self.headers(tl, idx, until, out, runs)?;
+                if more {
+                    self.cur = Some(cur);
+                } else {
+                    self.t = cur.end;
+                }
+                continue;
+            }
+            let seek = seek_for(tl, idx, Kind::Video, cur.src, s, self.v_next)?;
+            out.push(Step { kind: Kind::Video, track: Some(ti), src: Some(cur.src), src_t: s, out_t, len: next_s.saturating_sub(s), seek, vmix: None, stack: NO_STACK });
+            self.v_next = Some((cur.src, next_s));
+            self.made += 1;
+            if self.made > self.max_steps as u64 {
+                // today's figure: those made and the rest of the clip being stepped
+                let rest = (cur.pend.len() as u64 - 1).saturating_add(if cur.grid == Some(true) { (cur.last - 1 - cur.last_q).max(0) as u64 } else { 0 });
+                return Err(ScheduleError::Cadence(CadenceRefusal::Steps { steps: self.made.saturating_add(rest), max: self.max_steps }));
+            }
+            cur.pend.pop_front();
+            let more = !cur.pend.is_empty();
+            let until = if more { cur.at.saturating_add(next_s.saturating_sub(cur.src_in)) } else if cur.end < range_end { cur.end } else { i64::MAX };
+            self.headers(tl, idx, until, out, runs)?;
+            if more {
+                self.cur = Some(cur);
+            } else {
+                self.t = cur.end;
+            }
+        }
+        if self.t >= range_end && self.cur.is_none() {
+            self.headers(tl, idx, i64::MAX, out, runs)?; // what is left (no video step after them)
+        }
+        Ok(())
+    }
+
+    /// Queue `cur`'s steps until `need` are queued or nothing is left to fetch (see the rule above).
+    fn fill(&mut self, tl: &Timeline, idx: &dyn SourceIndex, cur: &mut Cur, need: usize) -> Result<(), ScheduleError> {
+        let growing = self.growing.contains(&cur.src); // SR1480: a growing source's frontier bounds the fetch
+        while cur.pend.len() < need && !cur.spent && !cur.parked {
+            if cur.grid == Some(true) {
+                let nx = cur.last_q.saturating_add(1);
+                if growing && (nx >= cur.last && cur.live || nx < cur.last && idx.buffered(cur.src, tl.tb.to_ns(nx)).is_none()) {
+                    cur.parked = true; // SR1480: not buffered yet, or the LIVE clip at its end (it grows)
+                    continue;
+                }
+                if nx < cur.last {
+                    cur.pend.push_back(nx);
+                    cur.last_q = nx;
+                } else {
+                    cur.spent = true;
+                }
+                continue;
+            }
+            let from = cur.from;
+            let mut to = from.saturating_add(cur.span).min(cur.end_ns);
+            let mut clamped = false;
+            if growing {
+                // SR1480: never past the frontier (the SOURCE's buffered end from here; none: a gap or the end); a fetch the
+                // frontier cuts short reaches what is buffered: the walk parks for this turn (one ask a turn, whatever the
+                // source answers: a frontier that creeps cannot make a turn long)
+                let f = idx.buffered(cur.src, from).unwrap_or(from).min(cur.end_ns);
+                if f <= from {
+                    cur.parked = true;
+                    continue;
+                }
+                clamped = f < to;
+                to = to.min(f);
+            }
+            match (cur.grid, picture_ticks(tl, idx, cur.src, cur.first, cur.last, from, to)) {
+                (None, None) => {
+                    cur.grid = Some(true); // states none: the grid (SR1417)
+                    continue;
+                }
+                (_, got) => {
+                    cur.grid = Some(false);
+                    let ticks: Vec<i64> = got.unwrap_or_default().into_iter().filter(|&x| x > cur.last_q && x > cur.first && x < cur.last).collect();
+                    if self.fetch.is_some() && ticks.len() > self.max_steps {
+                        return Err(ScheduleError::Cadence(CadenceRefusal::Steps { steps: self.made.saturating_add((cur.pend.len() + ticks.len()) as u64), max: self.max_steps }));
+                    }
+                    cur.span = if ticks.is_empty() { cur.span.saturating_mul(2) } else { cur.base };
+                    if let Some(&l) = ticks.last() {
+                        cur.last_q = l;
+                    }
+                    cur.pend.extend(ticks);
+                }
+            }
+            cur.from = to;
+            if clamped {
+                cur.parked = true;
+            }
+            if to >= cur.end_ns {
+                if growing && cur.live {
+                    cur.parked = true; // SR1480: a growing source's LIVE clip grows past its end: park, never spent
+                } else {
+                    cur.spent = true;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// LONGPLAY (SR1448): what the raster, the sound format, RENDERGUARD's admit and the title rule read of a WHOLE range, for a
+/// render that builds it by window: the first step (video, or a run's header) of every distinct reel combination (its
+/// source, its mix's, its stack's), in the schedule's order, and the first run of every distinct set of layer reels. Each
+/// of those readers decides on a step's kind and reels alone, at the first step that decides, so the summary decides
+/// exactly as the whole list would. GRID: the walk streamed a window at a time (nothing held but the summary). SOURCE
+/// CADENCE: one step per clip or gap of its one video track (its steps carry nothing else, SR1417's scope), with no picture
+/// time fetched, and the runs streamed.
+pub(crate) fn summary(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, cadence: Cadence) -> Result<(Vec<Step>, Vec<AudioRun>), ScheduleError> {
+    let mut seen: Vec<(Kind, Option<SourceId>, Option<SourceId>, Vec<Option<SourceId>>)> = Vec::new();
+    let mut steps: Vec<Step> = Vec::new();
+    let mut layers_seen: Vec<Vec<SourceId>> = Vec::new();
+    let mut runs: Vec<AudioRun> = Vec::new();
+    let mut keep = |s: &Step, steps: &mut Vec<Step>| {
+        let k = (s.kind, s.src, s.vmix.and_then(|m| m.src), s.stack.iter().map(|m| m.and_then(|x| x.src)).collect::<Vec<_>>());
+        if !seen.contains(&k) {
+            seen.push(k);
+            steps.push(*s);
+        }
+    };
+    let mut keep_run = |r: AudioRun, runs: &mut Vec<AudioRun>| {
+        let k: Vec<SourceId> = r.layers.iter().map(|l| l.src).collect();
+        if !layers_seen.contains(&k) {
+            layers_seen.push(k);
+            runs.push(r);
+        }
+    };
+    match cadence {
+        Cadence::Grid => {
+            let mut w = Walk::new(tl, range.clone(), idx, Cadence::Grid, usize::MAX, Some(1))?;
+            w.started = true; // a stream, not a whole build
+            while !w.done() {
+                let to = w.at().saturating_add(4096);
+                let (s, r) = w.advance(tl, idx, to)?;
+                for x in &s {
+                    keep(x, &mut steps);
+                }
+                for x in r {
+                    keep_run(x, &mut runs);
+                }
+            }
+        }
+        Cadence::Source => {
+            check(tl, &range, idx)?;
+            if let Some(ti) = cadence_scope(tl)?.first().copied() {
+                let mut t = range.start;
+                for c in tl.tracks[ti].clips.iter().filter(|c| c.end() > range.start && c.at < range.end) {
+                    if c.at > t {
+                        keep(&Step { kind: Kind::Video, track: None, src: None, src_t: 0, out_t: t, len: c.at - t, seek: None, vmix: None, stack: NO_STACK }, &mut steps);
+                    }
+                    keep(&Step { kind: Kind::Video, track: Some(ti), src: Some(c.src), src_t: c.src_at(t.max(c.at)), out_t: t.max(c.at), len: 1, seek: None, vmix: None, stack: NO_STACK }, &mut steps);
+                    t = c.end();
+                }
+                if t < range.end {
+                    keep(&Step { kind: Kind::Video, track: None, src: None, src_t: 0, out_t: t, len: range.end - t, seek: None, vmix: None, stack: NO_STACK }, &mut steps);
+                }
+            }
+            let mut a = RunWalk::new(tl, range, true);
+            while let Some(r) = a.next_run(tl, idx)? {
+                keep(&r.header(), &mut steps);
+                keep_run(r, &mut runs);
+            }
+        }
+    }
+    Ok((steps, runs))
+}
+
+// ---- AUDIO-RUNS-CURVE-FINE (LEDGER SR1481): a curved stretch cut at a bounded step on a fine tick (named tail block) ----
+// THE RULE, two tiers. A run inside an equal-power crossfade or a RAMPING gain-envelope segment (on the clip, on a
+// crossfade's outgoing handle, or on a fade to silence) carries the curve's exact value at its two edges and is linear
+// between them (the mixer's own interpolation, sound.rs untouched). Today such a stretch is one run a TICK (the key's word
+// `t + 1`). EXACT TIER: where the tick is [`CURVE_EXACT_TICK_NS`] or coarser (every timebase a project uses: 1/90000 is
+// 11.1 us, 1/96000 10.4 us) the word stays `t + 1`, byte for byte, so no existing project's runs or PCM move. FINE TIER:
+// where the tick is finer (the nanosecond timelines, which exist only since SOURCECADENCE and have no project behind them)
+// the stretch is cut every [`CURVE_FINE_STEP_NS`]: the word is the step's index. One run a tick there was one run a
+// nanosecond (a 1 s equal-power crossfade: 1e9 runs, 152 GB). The fine step is the longest whose linear segments ADD at
+// most half a 16-bit LSB at full scale to the gap between today's values and the continuous curve, for every measured
+// shape (the table in the tests and the evidence). That gap, today's floor, is the envelope's own precision at every
+// timebase: a gain point's value is truncated to 0.01 dB (up to about 37.7 LSB at full scale) and the equal-power sine is
+// Q16 (about 1 LSB); no step can go under it, so the step is chosen against it. The word only rises inside a stretch, so SR1449's edge walk needs no new edge; the per-tick oracle uses the
+// same key.
+
+/// SR1481: a tick of this length (ns) or longer keeps one run a tick in a curved stretch (today's runs, byte for byte).
+pub const CURVE_EXACT_TICK_NS: i64 = 10_000;
+
+/// SR1481: on a finer tick, a curved stretch is cut every this many ns: 100 us, the longest step whose linear segments add
+/// at most half a 16-bit LSB at full scale beyond today's own precision (a centi-dB envelope, a Q16 sine) for every measured
+/// shape (an equal-power crossfade and dB ramps of 6 / 24 / 60 dB, over 10 ms, 1 s and 2 h): 0.318 LSB at worst; 1 ms
+/// added 1,370 (the 60 dB ramp over 10 ms). On an ns timeline: a 1 s crossfade is 10,000 runs, a 2-hour ramp 7.2e7.
+pub const CURVE_FINE_STEP_NS: i64 = 100_000;
+
+/// SR1481: the curved stretch's step in ticks of `tb`: 1 at the exact tier, else the fine step in ticks.
+pub(crate) fn curve_q(tb: crate::Timebase) -> i64 {
+    let tick = tb.to_ns(1);
+    if tick >= CURVE_EXACT_TICK_NS {
+        return 1;
+    }
+    let tick = tick.max(1); // a sub-nanosecond tick counts as 1 ns (its step is then shorter in time, never longer)
+    ((CURVE_FINE_STEP_NS + tick - 1) / tick).max(1)
+}
+
+/// SR1481: the curved word of tick `t` at step `q` (`t + 1` at q = 1).
+fn word(t: i64, q: i64) -> i64 {
+    if q == 1 { t + 1 } else { t.div_euclid(q) + 1 }
+}
+
+
+#[cfg(test)]
+mod audiorunscurvefine_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Crossfade, Curve, GainEnv, Partner};
+
+    /// The largest gap between the linear segments of `step` ns over `0..dur` (ns) whose edges are `f` (the run's edge
+    /// values, Q16, as the schedule computes them) and the CONTINUOUS curve `r` (Q16 as f64): the first and last 2,000
+    /// segments and 2,000 spread between (the curvature is largest at the ends), 64 points a segment. Returns the gap in
+    /// Q16 and in dB (where the curve is at least -60 dBFS; below that a ratio says nothing), and the FLOOR: the schedule's
+    /// own value at the same points against the curve (today's precision: a centi-dB envelope, a Q16 sine), in Q16.
+    fn worst(f: &dyn Fn(i64) -> u32, r: &dyn Fn(i64) -> f64, dur: i64, step: i64) -> (f64, f64, f64) {
+        let n = (dur + step - 1) / step;
+        let mut ks: Vec<i64> = (0..n.min(2000)).chain((n - 2000).max(0)..n).collect();
+        ks.extend((0..2000).map(|i| i * n / 2000));
+        let floor = ENV_ONE as f64 * 1e-3;
+        let (mut q16, mut db, mut fl) = (0f64, 0f64, 0f64);
+        for k in ks {
+            let (a, b) = (k * step, ((k + 1) * step).min(dur));
+            let (e0, e1) = (f(a) as f64, f(b) as f64);
+            for m in 0..=64 {
+                let t = a + (b - a) * m / 64;
+                let lin = e0 + (e1 - e0) * (t - a) as f64 / (b - a).max(1) as f64;
+                let ex = r(t);
+                q16 = q16.max((lin - ex).abs());
+                fl = fl.max((f(t) as f64 - ex).abs());
+                if ex >= floor && lin > 0.0 {
+                    db = db.max((20.0 * libm::log10(lin / ex)).abs());
+                }
+            }
+        }
+        (q16, db, fl)
+    }
+
+    /// The shapes of the ruling: an equal-power crossfade and dB ramps of 6, 24 and 60 dB, each over 10 ms, 1 s and 2 h:
+    /// (name, length, the schedule's edge value, the continuous curve).
+    #[allow(clippy::type_complexity)]
+    fn shapes() -> Vec<(std::string::String, i64, std::boxed::Box<dyn Fn(i64) -> u32>, std::boxed::Box<dyn Fn(i64) -> f64>)> {
+        let one = ENV_ONE as f64;
+        let mut v: Vec<(std::string::String, i64, std::boxed::Box<dyn Fn(i64) -> u32>, std::boxed::Box<dyn Fn(i64) -> f64>)> = Vec::new();
+        for (dn, d) in [("10 ms", 10_000_000i64), ("1 s", 1_000_000_000), ("2 h", 7_200 * 1_000_000_000)] {
+            let x = Crossfade { at: 0, dur: d, curve: Curve::EqualPower, partner: Partner::Clip };
+            v.push((std::format!("equal-power crossfade over {dn}"), d, std::boxed::Box::new(move |t| rise(&x, t)), std::boxed::Box::new(move |t| one * libm::sin(core::f64::consts::FRAC_PI_2 * t as f64 / d as f64))));
+            for db in [6i32, 24, 60] {
+                let g = GainEnv::EMPTY.with(0, -100 * db).unwrap().with(d, 0).unwrap();
+                v.push((std::format!("{db} dB ramp over {dn}"), d, std::boxed::Box::new(move |t| cdb_q16(g.at(t) - g.peak())), std::boxed::Box::new(move |t| one * libm::pow(10.0, -(db as f64) * (1.0 - t as f64 / d as f64) / 20.0))));
+            }
+        }
+        v
+    }
+
+    /// SR1481, the ruling's measurement: the gain error of linear segments against the exact curve, in dB and in 16-bit
+    /// LSB at full scale (Q16 / 2), for each shape at a series of steps; the fine step must keep every shape within half
+    /// an LSB. Printed (the evidence's table) and asserted at [`CURVE_FINE_STEP_NS`].
+    #[test]
+    fn audiorunscurvefine_gain_error_of_the_fine_step() {
+        let steps = [1_000_000i64, 500_000, 200_000, 100_000, 50_000, 20_000, 10_000];
+        let mut fits = Vec::new();
+        for &step in &steps {
+            let mut over = 0f64;
+            for (name, d, f, r) in shapes() {
+                let (q16, db, fl) = worst(&*f, &*r, d, step);
+                std::println!("[sr1481] step {:>7} ns  {name:<34} {:>9.3} LSB16  {:>9.5} dB  (today's floor {:>7.3} LSB16; added {:>8.3})", step, q16 / 2.0, db, fl / 2.0, (q16 - fl).max(0.0) / 2.0);
+                over = over.max((q16 - fl).max(0.0) / 2.0);
+            }
+            std::println!("[sr1481] step {step} ns: the most any shape adds beyond today's precision: {over:.3} LSB16");
+            if over <= 0.5 {
+                fits.push(step);
+            }
+        }
+        std::println!("[sr1481] the longest step adding at most half an LSB to every shape: {:?}", fits.first());
+        let at = shapes().into_iter().map(|(_, d, f, r)| { let (q, _, fl) = worst(&*f, &*r, d, CURVE_FINE_STEP_NS); (q - fl).max(0.0) / 2.0 }).fold(0f64, f64::max);
+        assert!(at <= 0.5, "CURVE_FINE_STEP_NS {CURVE_FINE_STEP_NS}: {at} LSB16");
+    }
+}

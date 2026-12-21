@@ -13,6 +13,16 @@
 //! frames only), the WAV (its `data` size 0 reads to the end of the file: demux_core `wav.rs`, STRIAIMPORTWAVWIDE SR920)
 //! — and every file that is not is removed (a muxed movie with no moov / no Tracks). A write failed ([`Why::WriteFailed`],
 //! the volume full): everything this export created is removed (R139: a failed job does not leave the volume full).
+//!
+//! STREAM-FMP4 (SR1406): a FRAGMENTED movie ([`crate::Options::fragmented`]) is whole from its first written fragment:
+//! - Cancelled / Failed: it is KEPT, whole up to its last complete fragment. The fragment held in memory is dropped, so
+//!   no stop leaves a torn one. [`Left::movie`] names it and the time it holds.
+//! - Before its first fragment: removed, as a progressive movie is.
+//! - WriteFailed: removed with everything else.
+//!
+//! A crash or power cut (no stop at all) leaves the fragmented file whole up to its last complete fragment too:
+//! demux_core's reader opens every whole fragment before a torn last one (DEMUX-TORN-MOOF, SR1405). A progressive movie
+//! cut that way has no moov and does not open.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -72,17 +82,34 @@ impl Why {
 pub struct Left {
     pub kept: Vec<String>,
     pub removed: Vec<String>,
+    /// STREAM-FMP4 (SR1406): a kept fragmented movie and the time it holds (ns): whole up to its last fragment.
+    pub movie: Option<(String, u64)>,
+    /// STRIAEXPORT-FIT (SR1459, R139): a full volume's stop (WriteFailed): the bytes it had written and removed, when
+    /// the face's files say their sizes.
+    pub written_removed: Option<u64>,
 }
 
 impl Left {
-    /// The words a face adds to the refusal: `nothing was left` or `<n> partial file(s) left`.
+    /// The words a face adds to the refusal: `nothing was left` or `<n> partial file(s) left`; with a kept fragmented
+    /// movie (STREAM-FMP4 SR1406), its name and the time it holds: `1 partial file left (movie.mp4: the first 1:23)`.
     pub fn words(&self) -> String {
-        match self.kept.len() {
+        let n = match self.kept.len() {
+            0 if self.written_removed.is_some_and(|b| b > 0) => format!("{} had been written and was removed; nothing was left", fit_core::size(self.written_removed.unwrap_or(0))), // STRIAEXPORT-FIT (SR1459): a full volume's stop says how much it removed
             0 => String::from("nothing was left"),
             1 => String::from("1 partial file left"),
             n => format!("{n} partial files left"),
+        };
+        match &self.movie {
+            Some((name, ns)) => format!("{n} ({name}: the first {})", clock(*ns)),
+            None => n,
         }
     }
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour, of `ns` (whole seconds, rounded down).
+fn clock(ns: u64) -> String {
+    let s = ns / 1_000_000_000;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
 /// A face's file as the muxer's sink, its error the export's.
@@ -154,9 +181,15 @@ pub struct Export<F: Files> {
     err: Option<Fail<F::Error>>,
     colour: Option<Colour>,
     colour_fixed: bool,
+    /// RENDER-SIZE-FOLLOW (SR1464): the first planes frame's size; planes at another size are declined (the RGBA road fits
+    /// them into the latched size, as before SR1464): an mp4 track holds one size.
+    planes_size: Option<(u32, u32)>,
     planes: u64,
     /// Every file this export created and whether it is whole and usable as it stands ([`Export::stop`]).
     created: Vec<(String, bool)>,
+    /// STREAM-FMP4 (SR1406): the MP4 written fragmented, and the extras its moov carries (set at the stream's begin).
+    fragmented: bool,
+    fx: Option<build::Mp4Extras>,
 }
 
 impl<F: Files> Export<F> {
@@ -182,8 +215,11 @@ impl<F: Files> Export<F> {
             err: None,
             colour: None,
             colour_fixed: false,
+            planes_size: None,
             planes: 0,
             created: Vec::new(),
+            fragmented: o.fragmented,
+            fx: None,
         }
     }
 
@@ -300,12 +336,38 @@ impl<F: Files> Export<F> {
         }
         let name = format!("{}.{}", self.stem(), self.container.ext());
         let file = self.create(name, false)?;
-        let mut mux = MuxStream::begin(self.container, Out(file))?;
+        let frag = self.fragmented && self.container == build::Container::Mp4;
+        let mut mux = if frag { MuxStream::begin_fragmented(Out(file), build::FragRule::default())? } else { MuxStream::begin(self.container, Out(file))? };
         if let MuxStream::Mkv(m) = &mut mux {
             m.chapters(&self.chapters)?;
         }
+        if frag {
+            // STREAM-FMP4 (SR1406): the moov is written at the first fragment, so what it carries is stated now: the colour
+            // (fixed at the first frame, before its unit), the btrt from the encoder's hint with the asked rate as its
+            // average, the chapters, the AAC priming edit (its duration 0: the length is not known yet).
+            let x = self.moov_first_extras();
+            mux.extras_first(&x)?;
+            self.fx = Some(x);
+        }
         self.stream = Some(Streamed { mux, video: None, audio: None, video_units: 0, audio_samples: 0, biggest: 0, carry: Vec::new(), aac: None });
         Ok(())
+    }
+
+    /// STREAM-FMP4 (SR1406): the extras a fragmented moov carries, known before its first fragment.
+    fn moov_first_extras(&self) -> build::Mp4Extras {
+        let mut x = build::Mp4Extras::default();
+        if self.video.layout() == Layout::Mp4 {
+            x.colour.extend(self.colour.map(|c| (1, c)));
+            if let (Some((buffer, max)), Some(kbps)) = (self.video.bitrate_hint(), self.video.bitrate_kbps()) {
+                let avg = kbps.saturating_mul(1000);
+                x.btrt.push((1, (buffer, if max == 0 { avg } else { max }, avg)));
+            }
+        }
+        x.chapters = self.chapters.clone();
+        if let AudioOut::Aac(_) = self.audio {
+            x.edit_lists.push(build::mp4a_edit_list(self.audio_id(), 1, audio_core::aac::enc::PRIMING, 0));
+        }
+        x
     }
 
     /// `movie` (a video track and an audio track asked), `video`, or `audio`: the muxed file's stem (the host's names).
@@ -330,6 +392,9 @@ impl<F: Files> Export<F> {
         }
         self.stream_begin()?;
         let audio = self.audio;
+        // STREAM-FMP4 (SR1406): a fragmented moov states the AAC entry before any unit: its biggest unit the ISO frame
+        // bound (6144 bits a channel), so its maxBitrate is the bound too; the progressive file restates it at finish.
+        let bound = if self.fx.is_some() { 768 * ch.max(1) as u32 } else { 0 };
         let st = self.stream.as_mut().expect("begun above");
         let chn = ch.max(1) as usize;
         let push = |st: &mut Streamed<F::File>, spec: &dyn Fn() -> build::TrackSpec, s: build::SampleSpec| -> Result<(), Fail<F::Error>> {
@@ -356,7 +421,7 @@ impl<F: Files> Export<F> {
                 let asc = enc.asc();
                 for u in units {
                     let i = st.audio_samples;
-                    push(st, &|| build::mp4a_spec(id, rate, ch, &asc, 0, bps), build::mp4a_sample(i, u.data))?;
+                    push(st, &|| build::mp4a_spec(id, rate, ch, &asc, bound, bps), build::mp4a_sample(i, u.data))?;
                 }
             }
             _ => {
@@ -476,6 +541,16 @@ impl<F: Files> Export<F> {
             self.stream_pcm(rate, ch, &held, true)?;
         }
         let Some(st) = self.stream.as_ref() else { return Ok(()) };
+        if let Some(x) = self.fx.take() {
+            // STREAM-FMP4 (SR1406): the moov is out; finish writes the last fragment and the mfra with the same extras.
+            let Streamed { mux, .. } = self.stream.take().expect("seen above");
+            let (_, len) = mux.finish(&build::Mp4Options::default(), &x)?;
+            let name = format!("{}.{}", self.stem(), self.container.ext());
+            self.mark(&name, true);
+            self.report.files += 1;
+            self.report.bytes += len;
+            return Ok(());
+        }
         let (vb, vn) = (st.mux.video_bytes(), st.video_units);
         let mut x = build::Mp4Extras::default();
         if self.video.layout() == Layout::Mp4 {
@@ -516,18 +591,29 @@ impl<F: Files> Export<F> {
     /// whole as it stands and remove the rest; WriteFailed removes everything this export created. The first removal
     /// refused is returned.
     pub fn stop(mut self, why: Why) -> Result<Left, F::Error> {
+        // STREAM-FMP4 (SR1406): a fragmented movie with a fragment written is whole up to it (the held one is dropped).
+        let mut movie = None;
+        if let Some(st) = self.stream.as_ref().filter(|s| s.mux.fragments() > 0) {
+            let name = format!("{}.{}", self.stem(), self.container.ext());
+            movie = Some((name.clone(), st.mux.written_ns()));
+            self.mark(&name, true);
+        }
         self.stream = None;
         self.one = None;
         self.wav = None;
         let mut left = Left::default();
+        let mut removed_bytes = Some(0u64);
         for (name, whole) in core::mem::take(&mut self.created) {
             if whole && why != Why::WriteFailed {
                 left.kept.push(name);
             } else {
+                removed_bytes = removed_bytes.zip(self.files.len(&name)).map(|(a, b)| a + b);
                 self.files.remove(&name)?;
                 left.removed.push(name);
             }
         }
+        left.movie = movie.filter(|(n, _)| left.kept.contains(n));
+        left.written_removed = removed_bytes.filter(|_| why == Why::WriteFailed && !left.removed.is_empty());
         Ok(left)
     }
 }
@@ -549,6 +635,9 @@ impl<F: Files> FrameSink for Export<F> {
     fn present_planes(&mut self, _out_t: i64, p: &Planes) -> bool {
         if self.err.is_some() {
             return true;
+        }
+        if *self.planes_size.get_or_insert((p.w, p.h)) != (p.w, p.h) {
+            return false; // RENDER-SIZE-FOLLOW (SR1464): another size than the track's: the RGBA road (fitted), never misread
         }
         if !self.colour_fixed {
             self.colour = self.video.colour_planes(self.reels, p);

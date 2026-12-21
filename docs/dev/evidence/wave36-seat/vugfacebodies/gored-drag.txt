@@ -1,0 +1,15 @@
+GO-RED drag
+file unaos/libs/cad/vugface_core/src/sketch.rs
+sha256 before 12e21f8f9eb1097365b4dfa7dad0e9702d12fe9d08f0a0cc04967a011da446f8
+mutation:
+--- if let Some(n) = self.journal.driven_by(id) {
++++ if let Some(n) = self.journal.driven_by(id).filter(|_| false) {
+command: cargo test --offline --locked -p vugface_core --test bodies -- a_driven_point
+
+test a_driven_point_is_refused_by_the_drag_and_does_not_move ... FAILED
+thread 'a_driven_point_is_refused_by_the_drag_and_does_not_move' (13824) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:506:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.11s
+error: test failed, to rerun pass `-p vugface_core --test bodies`
+EXIT 101
+
+sha256 after restore 12e21f8f9eb1097365b4dfa7dad0e9702d12fe9d08f0a0cc04967a011da446f8 (byte-identical)

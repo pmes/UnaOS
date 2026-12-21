@@ -1,0 +1,79 @@
+== hanging bar (s235), sample: mid-height sigma_zz vs rho g 50
+  run hanging h 10.000: nodes 273 elements 120 DOF 819 road Envelope accounted bytes 8692448 MEASURED heap peak 6131376 time 30 ms
+  h 10.000: mid sigma_zz err avg +4.511e-8 SPR -2.553e-7 L2 +1.067e-6 SprStats { rings: [55, 0, 0, 0], deg1: 2 }
+  h 10.000: eta SPR 1.7489e-6 L2 8.6560e-7 TRUE 2.1805e-6 theta SPR 0.8021 L2 0.3970 | energy identity int sh:S:sh 9.413141456262e-7 vs u'Ku 9.413141456262e-7 rel 1.61e-14
+  h 10.000: true top-3 ["(3.8,1.2,97.5) 8.41e-7", "(1.2,3.8,97.5) 8.22e-7", "(8.8,3.8,97.5) 8.10e-7"]
+  run hanging h 5.000: nodes 1681 elements 960 DOF 5043 road Envelope accounted bytes 69442784 MEASURED heap peak 48955824 time 284 ms
+  h 5.000: mid sigma_zz err avg +3.261e-12 SPR -5.110e-13 L2 +3.789e-11 SprStats { rings: [273, 0, 0, 0], deg1: 3 }
+  h 5.000: eta SPR 6.9739e-7 L2 4.4137e-7 TRUE 1.6230e-6 theta SPR 0.4297 L2 0.2720 | energy identity int sh:S:sh 9.413162663112e-7 vs u'Ku 9.413162663112e-7 rel 3.53e-14
+  h 5.000: true top-3 ["(9.4,1.9,98.8) 3.51e-7", "(8.1,9.4,97.5) 3.09e-7", "(0.6,8.1,97.5) 3.08e-7"]
+  run hanging h 3.333: nodes 5856 elements 3330 DOF 17568 road Envelope accounted bytes 240884384 MEASURED heap peak 169826272 time 1583 ms
+  h 3.333: mid sigma_zz err avg -7.205e-14 SPR -1.257e-13 L2 -3.932e-13 SprStats { rings: [930, 0, 0, 0], deg1: 13 }
+  h 3.333: eta SPR 3.7739e-7 L2 2.7050e-7 TRUE 1.5198e-6 theta SPR 0.2483 L2 0.1780 | energy identity int sh:S:sh 9.413165904676e-7 vs u'Ku 9.413165904676e-7 rel 4.22e-14
+  h 3.333: true top-3 ["(9.4,1.3,97.5) 2.30e-7", "(9.4,2.1,98.3) 2.00e-7", "(0.4,0.8,99.2) 1.95e-7"]
+== Lame (iso fixture), samples: hoop / radial at r_i, r_o (face node means)
+  run lame h 10: nodes 105 elements 36 DOF 315 road Envelope accounted bytes 2612192 MEASURED heap peak 1851840 time 2 ms
+  h 10: avg hoop_i -4.6047 % hoop_o -1.6754 % sr_i -103.291 sr_o -0.204
+  h 10: SPR hoop_i -8.9653 % hoop_o -1.4031 % sr_i -110.000 sr_o -0.199
+  h 10: L2 hoop_i -1.7170 % hoop_o -0.9518 % sr_i -98.988 sr_o -1.031
+  h 10: max nodal |err|/peak avg 1.4588e-1 SPR 2.2329e-1 L2 1.6479e-1; SPR SprStats { rings: [24, 0, 0, 0], deg1: 0 }
+  h 10: eta SPR 9.223660e-1 L2 5.645028e-1 TRUE 8.936888e-1 theta SPR 1.0321 L2 0.6317 |u|_E^2 1.53491662e2 rel SPR 7.4244e-2 rel TRUE 7.1948e-2
+  peaks lame h 10: h_rep 4.0302 | avg vM 243.290635 at Vec3 { x: 10.0, y: 0.0, z: 10.0 } on_support false | SPR vM 259.579883 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 10.0 } | |u| 1.00311280e-2 at Vec3 { x: 7.0710678118654755, y: 7.071067811865475, z: 0.0 } | FoS Some(0.9659229163621604) at Some(Vec3 { x: 10.0, y: 0.0, z: 10.0 })
+  run lame h 5: nodes 490 elements 234 DOF 1470 road Envelope accounted bytes 16942112 MEASURED heap peak 11949056 time 32 ms
+  h 5: avg hoop_i -1.0912 % hoop_o -0.3705 % sr_i -98.913 sr_o 0.325
+  h 5: SPR hoop_i -1.0452 % hoop_o +0.3595 % sr_i -98.285 sr_o 0.171
+  h 5: L2 hoop_i -0.3472 % hoop_o -0.0905 % sr_i -98.497 sr_o 0.267
+  h 5: max nodal |err|/peak avg 5.6393e-2 SPR 6.0039e-2 L2 5.2011e-2; SPR SprStats { rings: [90, 0, 0, 0], deg1: 3 }
+  h 5: eta SPR 2.904667e-1 L2 1.979526e-1 TRUE 2.849104e-1 theta SPR 1.0195 L2 0.6948 |u|_E^2 1.54369689e2 rel SPR 2.3372e-2 rel TRUE 2.2925e-2
+  peaks lame h 5: h_rep 2.1594 | avg vM 237.221991 at Vec3 { x: 10.0, y: 0.0, z: 10.0 } on_support false | SPR vM 238.971653 at Vec3 { x: 10.0, y: 0.0, z: 10.0 } | |u| 9.89873540e-3 at Vec3 { x: 5.555702330196023, y: 8.314696123025453, z: 10.0 } | FoS Some(0.9906332858828651) at Some(Vec3 { x: 10.0, y: 0.0, z: 10.0 })
+  run lame h 2.5: nodes 3267 elements 1944 DOF 9801 road Envelope accounted bytes 140595296 MEASURED heap peak 99111376 time 1558 ms
+  h 2.5: avg hoop_i -0.4374 % hoop_o -0.0528 % sr_i -99.299 sr_o 0.051
+  h 2.5: SPR hoop_i -0.0533 % hoop_o +0.0785 % sr_i -99.624 sr_o 0.050
+  h 2.5: L2 hoop_i -0.1950 % hoop_o -0.0005 % sr_i -99.401 sr_o 0.037
+  h 2.5: max nodal |err|/peak avg 1.4480e-2 SPR 1.9095e-2 L2 1.7388e-2; SPR SprStats { rings: [505, 0, 0, 0], deg1: 9 }
+  h 2.5: eta SPR 8.741964e-2 L2 6.574663e-2 TRUE 8.913630e-2 theta SPR 0.9807 L2 0.7376 |u|_E^2 1.54452841e2 rel SPR 7.0340e-3 rel TRUE 7.1721e-3
+  peaks lame h 2.5: h_rep 1.0662 | avg vM 234.580617 at Vec3 { x: 4.3388373911755815, y: 9.009688679024192, z: 10.0 } on_support false | SPR vM 235.097136 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 10.0 } | |u| 9.88682343e-3 at Vec3 { x: 3.3027906195516716, y: 9.438833303083676, z: 10.0 } | FoS Some(1.001787798166438) at Some(Vec3 { x: 4.3388373911755815, y: 9.009688679024192, z: 10.0 })
+  lame rate h 10 -> 5: eta 1.667 true 1.649
+  lame rate h 5 -> 2.5: eta 1.732 true 1.676
+  lame hoop_i values [158.9921560828456, 164.84805101985367, 165.937603957554] exact 166.66666666666669
+== cantilever (iso fixture), sample: mid-span sigma_zz on y = 10 (30 MPa), tip mean (Timoshenko 0.20156)
+  run cantilever h 10.000: nodes 273 elements 120 DOF 819 road Envelope accounted bytes 8692448 MEASURED heap peak 6131408 time 12 ms
+  h 10.000: mid-span err avg +2.4591 % SPR -5.2861 % L2 +2.7318 % | tip 0.197403 (-2.0625 %) | SPR SprStats { rings: [55, 0, 0, 0], deg1: 2 } 2 ms extra heap 48233
+  h 10.000: eta SPR 5.961924e-1 L2 2.976469e-1 |u|_E^2 1.9740274619e1 rel SPR 1.3299e-1
+  h 10.000: top-5 eta_e centroids ["(6.2,1.2,5.0)", "(2.5,5.0,5.0)", "(5.0,2.5,2.5)", "(1.2,6.2,2.5)", "(3.8,1.2,7.5)"]
+  peaks cantilever h 10.000: h_rep 4.3679 | avg vM 56.005307 at Vec3 { x: 0.0, y: 10.0, z: 10.0 } on_support true | SPR vM 62.998765 at Vec3 { x: 0.0, y: 0.0, z: 0.0 } | |u| 1.97978783e-1 at Vec3 { x: 5.0, y: 10.0, z: 100.0 } | FoS Some(4.196030890478834) at Some(Vec3 { x: 0.0, y: 10.0, z: 10.0 })
+  run cantilever h 5.000: nodes 1681 elements 960 DOF 5043 road Envelope accounted bytes 69442784 MEASURED heap peak 48955952 time 186 ms
+  h 5.000: mid-span err avg +0.2248 % SPR -0.4917 % L2 +0.2892 % | tip 0.199380 (-1.0813 %) | SPR SprStats { rings: [273, 0, 0, 0], deg1: 3 } 13 ms extra heap 277129
+  h 5.000: eta SPR 2.256721e-1 L2 1.488575e-1 |u|_E^2 1.9938048806e1 rel SPR 5.0476e-2
+  h 5.000: top-5 eta_e centroids ["(0.6,8.1,2.5)", "(8.8,2.5,2.5)", "(8.1,0.6,2.5)", "(9.4,1.9,3.8)", "(8.1,9.4,2.5)"]
+  peaks cantilever h 5.000: h_rep 2.1840 | avg vM 60.898832 at Vec3 { x: 0.0, y: 0.0, z: 5.0 } on_support true | SPR vM 60.448349 at Vec3 { x: 0.0, y: 0.0, z: 5.0 } | |u| 1.99948483e-1 at Vec3 { x: 7.5, y: 10.0, z: 100.0 } | FoS Some(3.8588589013213075) at Some(Vec3 { x: 0.0, y: 0.0, z: 5.0 })
+  run cantilever h 3.333: nodes 5856 elements 3330 DOF 17568 road Envelope accounted bytes 240884384 MEASURED heap peak 169826784 time 1615 ms
+  h 3.333: mid-span err avg +0.1132 % SPR -0.1215 % L2 +0.1098 % | tip 0.199782 (-0.8821 %) | SPR SprStats { rings: [930, 0, 0, 0], deg1: 13 } 39 ms extra heap 953400
+  h 3.333: eta SPR 1.287157e-1 L2 9.144157e-2 |u|_E^2 1.9978212900e1 rel SPR 2.8785e-2
+  h 3.333: top-5 eta_e centroids ["(1.6,1.1,1.7)", "(4.6,8.5,1.7)", "(1.6,8.9,1.7)", "(2.7,1.5,1.7)", "(2.7,8.5,1.7)"]
+  peaks cantilever h 3.333: h_rep 1.4427 | avg vM 61.881891 at Vec3 { x: 10.0, y: 0.0, z: 3.3333333333333335 } on_support true | SPR vM 60.592804 at Vec3 { x: 10.0, y: 0.0, z: 3.3333333333333335 } | |u| 2.00351891e-1 at Vec3 { x: 5.0, y: 0.0, z: 100.0 } | FoS Some(3.797556850577452) at Some(Vec3 { x: 10.0, y: 0.0, z: 3.3333333333333335 })
+  cantilever ref-finest h 10.000: true~ 4.8779e-1 theta SPR 1.2222 L2 0.6102
+  cantilever ref-finest h 5.000: true~ 2.0041e-1 theta SPR 1.1261 L2 0.7428
+== gravity cantilever (s235): mid-span sigma_zz on y = 10 vs beam w(L-z)^2/2 c / I
+  run gravity cantilever h 10.000: nodes 273 elements 120 DOF 819 road Envelope accounted bytes 8692448 MEASURED heap peak 6131376 time 13 ms
+  h 10.000: mid sigma_zz err avg +5.1568 % SPR -10.0005 % L2 +6.1363 %
+  run gravity cantilever h 5.000: nodes 1681 elements 960 DOF 5043 road Envelope accounted bytes 69442784 MEASURED heap peak 48955824 time 160 ms
+  h 5.000: mid sigma_zz err avg +0.1979 % SPR -1.2993 % L2 +0.3804 %
+  run gravity cantilever h 3.333: nodes 5856 elements 3330 DOF 17568 road Envelope accounted bytes 240884384 MEASURED heap peak 169826272 time 1641 ms
+  h 3.333: mid sigma_zz err avg -0.0406 % SPR -0.6061 % L2 -0.0473 %
+== Kirsch (iso fixture), sample: sigma_xx at (0,10,z) / 100
+  run kirsch h 7.86: nodes 4122 elements 1959 DOF 12366 road Pcg accounted bytes 141839456 MEASURED heap peak 100046752 time 1442 ms
+  h 7.86: Kt avg 2.6269 (-13.368 %) SPR 2.7888 (-8.027 %) L2 2.7069 (-10.727 %) SprStats { rings: [722, 0, 0, 0], deg1: 80 }
+  h 7.86: eta SPR 5.7190e-1 L2 3.6057e-1 |u|_E^2 1.02396877e3 rel SPR 1.7869e-2; top-5 ["(1.4,12.8,0.5) r=12.9", "(5.0,9.5,1.0) r=10.7", "(9.5,5.0,0.5) r=10.7", "(4.6,11.1,1.5) r=12.1", "(3.2,10.2,0.5) r=10.7"]
+  peaks kirsch h 7.86: h_rep 2.1637 | avg vM 265.175210 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 0.0 } on_support false | SPR vM 290.961873 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 0.0 } | |u| 5.25557485e-2 at Vec3 { x: 100.0, y: 0.0, z: 2.0 } | FoS Some(0.8862065197638003) at Some(Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 0.0 })
+  run kirsch h 5.24: nodes 9147 elements 4428 DOF 27441 road Pcg accounted bytes 320572256 MEASURED heap peak 226107088 time 4049 ms
+  h 5.24: Kt avg 2.8351 (-6.499 %) SPR 2.9294 (-3.391 %) L2 2.8696 (-5.362 %) SprStats { rings: [1574, 0, 0, 0], deg1: 157 }
+  h 5.24: eta SPR 2.4881e-1 L2 1.4818e-1 |u|_E^2 1.02418662e3 rel SPR 7.7745e-3; top-5 ["(0.8,11.9,1.5) r=11.9", "(3.3,10.0,1.0) r=10.5", "(2.9,10.9,0.5) r=11.3", "(2.1,10.3,1.5) r=10.5", "(5.3,10.0,1.5) r=11.3"]
+  peaks kirsch h 5.24: h_rep 1.6487 | avg vM 284.918538 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 1.0 } on_support false | SPR vM 303.674711 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 0.0 } | |u| 5.25821143e-2 at Vec3 { x: 100.0, y: 0.0, z: 2.0 } | FoS Some(0.8247971575850634) at Some(Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 1.0 })
+  run kirsch h 3.93: nodes 16389 elements 7992 DOF 49167 road Pcg accounted bytes 578570720 MEASURED heap peak 408073456 time 9158 ms
+  h 3.93: Kt avg 2.9239 (-3.571 %) SPR 2.9982 (-1.123 %) L2 2.9420 (-2.975 %) SprStats { rings: [2800, 0, 0, 0], deg1: 282 }
+  h 3.93: eta SPR 1.5824e-1 L2 1.0118e-1 |u|_E^2 1.02421977e3 rel SPR 4.9445e-3; top-5 ["(9.1,5.5,1.0) r=10.6", "(0.6,11.5,0.5) r=11.5", "(6.2,8.4,1.5) r=10.4", "(5.4,8.9,1.0) r=10.4", "(2.5,10.1,0.5) r=10.4"]
+  peaks kirsch h 3.93: h_rep 1.3541 | avg vM 302.189941 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 0.0 } on_support false | SPR vM 312.966037 at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 0.0 } | |u| 5.25860449e-2 at Vec3 { x: 100.0, y: 0.0, z: 2.0 } | FoS Some(0.7776565919515565) at Some(Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 0.0 })
+  kirsch ref-finest h 7.86: true~ 5.0100e-1 theta SPR 1.1415 L2 0.7197
+  kirsch ref-finest h 5.24: true~ 1.8209e-1 theta SPR 1.3665 L2 0.8138
+probe wall 27.0 s

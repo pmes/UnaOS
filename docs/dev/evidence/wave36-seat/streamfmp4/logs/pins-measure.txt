@@ -1,0 +1,33 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 0.42s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 1 test
+("frag_b_pcm", 0x65416d5fd5530e9e),
+("frag_no_b_aac", 0x0563cd1086abddb4),
+("frag_aac_edit", 0x2ae5e1d97691a410),
+("frag_colour_btrt", 0xe59a70576a45d9f9),
+("frag_chapters", 0xccee5867a8db23bd),
+("frag_sdtp", 0xd6f48f815c158a32),
+("frag_sidx", 0x6ce3e2d6163d9492),
+("frag_mfra", 0xdf8bf361185f3f82),
+("frag_movie_ts", 0x28431a6ce627039b),
+("frag_video_only", 0x57644f4cbf4cd209),
+("frag_1", 0xa406ebfced674214),
+("frag_7", 0x4aa95c2060e91f74),
+
+thread 'streamfmp4_one_shot_fragmented_bytes_unchanged' (21744) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:369:5:
+assertion `left == right` failed: a fragmented one-shot file moved
+  left: [("frag_b_pcm", 7296233129685225118), ("frag_no_b_aac", 388379463746575796), ("frag_aac_edit", 3091125043373122576), ("frag_colour_btrt", 16544659701846366713), ("frag_chapters", 14766837430432244669), ("frag_sdtp", 15489162804192447026), ("frag_sidx", 7846364384933549202), ("frag_mfra", 16108236090566983554), ("frag_movie_ts", 2901191639976838043), ("frag_video_only", 6297245370016387593), ("frag_1", 11819393743627698708), ("frag_7", 5379932524005367668)]
+ right: [("frag_b_pcm", 0), ("frag_no_b_aac", 0), ("frag_aac_edit", 0), ("frag_colour_btrt", 0), ("frag_chapters", 0), ("frag_sdtp", 0), ("frag_sidx", 0), ("frag_mfra", 0), ("frag_movie_ts", 0), ("frag_video_only", 0), ("frag_1", 0), ("frag_7", 0)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test streamfmp4_one_shot_fragmented_bytes_unchanged ... FAILED
+
+failures:
+
+failures:
+    streamfmp4_one_shot_fragmented_bytes_unchanged
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p demux_core --test moov_bytes`

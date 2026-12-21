@@ -1,0 +1,28 @@
+load-gate: load 2.46 avail 15488 MB at 18:50:38
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.47s
+
+running 1 test
+test the_sharp_inside_corner_is_said_in_words_with_no_number ... FAILED
+
+failures:
+
+---- the_sharp_inside_corner_is_said_in_words_with_no_number stdout ----
+  bracket h 5: 6900 DOF, size 2.110582 mm, peak 40.4522 MPa, 2.75 s
+  bracket h 10: 1017 DOF, size 4.367902 mm, peak 34.2557 MPa, 0.10 s
+  None
+    ["the recovered and reported peaks agree within 29.2 % on the elements around the peak", "the peak was not checked on a coarser mesh: the automatic check is off; ask for the check"]
+
+thread 'the_sharp_inside_corner_is_said_in_words_with_no_number' (25530) panicked at unaos/libs/cad/fea_core/tests/peak_trust.rs:266:9:
+assertion failed: matches!(pt.singular, Some(Singular::InsideCorner { degrees, .. }) if
+    (degrees - 270.0).abs() <= 1e-6)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_sharp_inside_corner_is_said_in_words_with_no_number
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 2.90s
+
+error: test failed, to rerun pass `-p fea_core --test peak_trust`
+RC 101

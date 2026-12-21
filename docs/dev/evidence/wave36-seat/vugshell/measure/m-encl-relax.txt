@@ -1,0 +1,2 @@
+valid Ok(())
+enclosure r 1 h 4 q Some(2): OK 123.2s off-surface 0.02299 | 132682 T10, rounds 15, dihedral 5.00..175.47, volume rel 3.18e-6 | 1:protection(1.5s) 2:protection(5.0s) 3:protection(4.7s) 4:protection(5.4s) 5:protection(5.4s) 6:tiling(7.7s) 7:protection(6.2s) 8:tiling(8.4s) 9:inverted(12.9s) 10:protection(6.9s) 11:protection(8.7s) 12:protection(8.7s) 13:inverted(14.6s) 14:sliver(13.2s) 15:inverted(13.7s)

@@ -37,6 +37,8 @@ fn err(e: demux_core::Error) -> Error {
         demux_core::Error::Unsupported(m) => Error::Unsupported(m),
         demux_core::Error::Truncated => Error::Invalid("mp4: truncated container"),
         demux_core::Error::UnknownFormat => Error::Invalid("mp4: not an ISOBMFF file"),
+        demux_core::Error::Read(_) => Error::Io, // DEMUX-READ-SPANS (SR1423): the byte source failed
+        demux_core::Error::TooBig { .. } => Error::Unsupported("container: an element above the open's cap"),
     }
 }
 
@@ -76,12 +78,11 @@ fn open_mp4(d: Demuxer) -> Result<Box<dyn Source>> {
             None => Error::Unsupported("mp4: no audio track"),
         })?;
     let t = d.tracks()[idx].clone();
-    let units: Vec<(usize, usize)> = d.track_samples(idx).map(|s| (s.offset as usize, s.size as usize)).collect();
+    let units: Vec<(usize, usize)> = units_of(&d, idx)?.iter().map(|s| (s.offset as usize, s.size as usize)).collect(); // TABLE-CALLERS (SR1487)
     if units.is_empty() {
         return Err(Error::Invalid("mp4: no samples"));
     }
-    let data = d.bytes();
-    drop(d);
+    let data = Bytes::of(d); // DEMUX-READ-SPANS (SR1426): the shared bytes of a memory open, else the demuxer's source
     if t.codec == DCodec::Mp3 {
         // the access units, end to end, read in place (the MP3 frame walk sees one elementary stream)
         let bs = ByteStream::new(Box::new(UnitReader::new(data, units)));
@@ -113,7 +114,7 @@ fn open_mp4(d: Demuxer) -> Result<Box<dyn Source>> {
             if tot > 0 { total = Some(tot); }
         }
     }
-    Ok(crate::aac::AacSource::new(data, units, &asc, skip, total)?.boxed())
+    Ok(crate::aac::AacSource::with_bytes(data, units, &asc, skip, total)?.boxed())
 }
 
 // ---------------------------------------------------------------- VPLAYAUDIO (rmbp B475): MP3 units in place
@@ -121,7 +122,7 @@ fn open_mp4(d: Demuxer) -> Result<Box<dyn Source>> {
 /// An MP4's MP3 access units as one byte stream, read from the shared file bytes (no concatenated copy). A seek is
 /// in the stream's own offsets (the units end to end), as the MP3 frame walk asks.
 struct UnitReader {
-    data: Arc<Vec<u8>>,
+    data: Bytes,
     units: Vec<(usize, usize)>,
     /// `ends[i]`: the stream offset after unit `i`.
     ends: Vec<u64>,
@@ -129,8 +130,9 @@ struct UnitReader {
 }
 
 impl UnitReader {
-    fn new(data: Arc<Vec<u8>>, units: Vec<(usize, usize)>) -> UnitReader {
-        let units: Vec<(usize, usize)> = units.into_iter().map(|(o, n)| (o, n.min(data.len().saturating_sub(o)))).collect();
+    fn new(data: Bytes, units: Vec<(usize, usize)>) -> UnitReader {
+        let len = data.len() as usize;
+        let units: Vec<(usize, usize)> = units.into_iter().map(|(o, n)| (o, n.min(len.saturating_sub(o)))).collect();
         let mut e = 0u64;
         let ends = units.iter().map(|&(_, n)| { e += n as u64; e }).collect();
         UnitReader { data, units, ends, pos: 0 }
@@ -144,7 +146,7 @@ impl Read for UnitReader {
         let begin = self.ends[i] - n as u64;
         let at = (self.pos - begin) as usize;
         let k = (n - at).min(buf.len());
-        buf[..k].copy_from_slice(&self.data[o + at..o + at + k]);
+        self.data.read((o + at) as u64, &mut buf[..k])?; // DEMUX-READ-SPANS (SR1426): a fault keeps the position
         self.pos += k as u64;
         Ok(k)
     }
@@ -161,6 +163,9 @@ impl Read for UnitReader {
 /// themselves), the cursor, and each packet's `DiscardPadding` in samples.
 struct MkvTrack {
     d: Demuxer,
+    /// DEMUX-READ-SPANS (SR1426): the packet read over a face's source, and whether the last read failed.
+    buf: Vec<u8>,
+    failed: bool,
     samples: Vec<Sample>,
     /// `starts[i]`: decoded samples before packet `i` (codec units, pre-skip included); `starts[len]` = the total.
     starts: Vec<u64>,
@@ -170,27 +175,44 @@ struct MkvTrack {
 }
 
 impl MkvTrack {
-    fn new(d: Demuxer, idx: usize, rate: u32, len_of: impl Fn(&[u8], Option<&[u8]>) -> u64) -> MkvTrack {
-        let samples: Vec<Sample> = d.track_samples(idx).copied().collect();
+    fn new(d: Demuxer, idx: usize, rate: u32, len_of: impl Fn(&[u8], Option<&[u8]>) -> u64) -> Result<MkvTrack> {
+        let samples: Vec<Sample> = units_of(&d, idx)?; // TABLE-CALLERS (SR1487)
         let mut starts = Vec::with_capacity(samples.len() + 1);
         let mut acc = 0u64;
-        let mut prev: Option<&[u8]> = None;
-        for s in &samples {
-            starts.push(acc);
-            let p = d.sample_data(s);
-            acc += len_of(p, prev);
-            prev = Some(p);
+        if d.in_memory() {
+            let mut prev: Option<&[u8]> = None;
+            for s in &samples {
+                starts.push(acc);
+                let p = d.sample_data(s);
+                acc += len_of(p, prev);
+                prev = Some(p);
+            }
+        } else {
+            // DEMUX-READ-SPANS (SR1426): over a face's source every packet read once, the previous one kept
+            let (mut cur, mut prev): (Vec<u8>, Option<Vec<u8>>) = (Vec::new(), None);
+            for s in &samples {
+                starts.push(acc);
+                d.read_sample(s, &mut cur).map_err(err)?;
+                acc += len_of(&cur, prev.as_deref());
+                prev = Some(core::mem::take(&mut cur));
+            }
         }
         // the end padding (the last packet's DiscardPadding) is not part of the stream's length
         let pad = samples.last().map(|s| ns_to(s.discard_ns, rate as u64)).unwrap_or(0);
         starts.push(acc.saturating_sub(pad));
-        MkvTrack { d, samples, starts, next: 0, rate: rate as u64, last_discard: 0 }
+        Ok(MkvTrack { d, buf: Vec::new(), failed: false, samples, starts, next: 0, rate: rate as u64, last_discard: 0 })
     }
+    /// The next packet; over a face's source a read fault answers `None` with `failed` set and the cursor kept.
     fn packet(&mut self) -> Option<&[u8]> {
-        let s = self.samples.get(self.next)?;
+        let s = *self.samples.get(self.next)?;
+        self.failed = false;
+        if !self.d.in_memory() && self.d.read_sample(&s, &mut self.buf).is_err() {
+            self.failed = true;
+            return None;
+        }
         self.next += 1;
         self.last_discard = ns_to(s.discard_ns, self.rate);
-        Some(self.d.sample_data(s))
+        Some(if self.d.in_memory() { self.d.sample_data(&s) } else { &self.buf })
     }
     /// The last packet `k ≥ min` whose start is ≤ `at`; the cursor moves there.
     fn seek_to(&mut self, at: u64, min: usize) -> Option<(u64, u64)> {
@@ -208,6 +230,7 @@ fn ns_to(ns: u64, rate: u64) -> u64 { ((ns as u128 * rate as u128 + 500_000_000)
 
 impl crate::opus::Packets for MkvTrack {
     fn next_packet(&mut self) -> Option<Vec<u8>> { self.packet().map(|p| p.to_vec()) }
+    fn fault(&self) -> bool { self.failed } // DEMUX-READ-SPANS (SR1426)
     fn discard(&self) -> u64 { self.last_discard }
     fn seek_packet(&mut self, at: u64) -> Option<(u64, u64)> { self.seek_to(at, 0) }
     fn total(&self) -> Option<u64> { Some(MkvTrack::total(self)) }
@@ -230,7 +253,7 @@ fn open_mkv(d: Demuxer) -> Result<Box<dyn Source>> {
             Ok((toc, _, sizes)) => sizes.len() as u64 * crate::opus::decoder::packet_samples_per_frame(toc, 48_000) as u64,
             Err(_) => 960, // a corrupt packet is concealed as one 20 ms frame (OpusPackets' rule)
         };
-        let tr = MkvTrack::new(d, idx, 48_000, len);
+        let tr = MkvTrack::new(d, idx, 48_000, len)?;
         return Ok(Box::new(crate::opus::OpusPackets::new(&t.config, t.codec_delay_ns, Box::new(tr))?));
     }
     let h = xiph_split(&t.config).filter(|h| h.len() == 3).ok_or(Error::Invalid("matroska: Vorbis CodecPrivate (Xiph lacing)"))?;
@@ -242,7 +265,7 @@ fn open_mkv(d: Demuxer) -> Result<Box<dyn Source>> {
             _ => 0, // the first packet primes the overlap (Vorbis I §4.3.8); a non-audio packet decodes to nothing
         }
     };
-    let tr = MkvTrack::new(d, idx, setup.rate, len);
+    let tr = MkvTrack::new(d, idx, setup.rate, len)?;
     Ok(Box::new(MkvVorbis { tr, dec: crate::vorbis::VorbisDecoder::new(setup), out: Vec::new() }))
 }
 
@@ -285,7 +308,7 @@ impl Source for MkvVorbis {
     }
     fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
         loop {
-            let Some(p) = self.tr.packet() else { return Ok(false) };
+            let Some(p) = self.tr.packet() else { return if self.tr.failed { Err(Error::Io) } else { Ok(false) } }; // DEMUX-READ-SPANS (SR1426)
             let n = self.dec.decode(p, &mut self.out).unwrap_or(0); // a corrupt packet decodes to nothing (OggVorbis's rule)
             let n = n.saturating_sub(self.tr.last_discard as usize); // DiscardPadding: the tail is padding
             if n == 0 { continue; }
@@ -378,7 +401,7 @@ impl PcmSource {
         if !pcm_ok(bits, float) || t.channels == 0 || t.sample_rate == 0 {
             return Err(Error::Unsupported("pcm: sample layout (8/16/24/32-bit integer or 32/64-bit float)"));
         }
-        let units: Vec<Sample> = d.track_samples(idx).copied().collect();
+        let units: Vec<Sample> = units_of(&d, idx)?; // TABLE-CALLERS (SR1487)
         if units.is_empty() {
             return Err(Error::Invalid("pcm: no samples"));
         }
@@ -401,8 +424,8 @@ impl Source for PcmSource {
     }
     fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
         let Some(u) = self.units.get(self.next) else { return Ok(false) };
+        let data = self.d.try_packet_at(u).map_err(err)?.data; // DEMUX-READ-SPANS (SR1426): a fault keeps the cursor
         self.next += 1;
-        let data = self.d.packet_at(u).data;
         let (bps, ch) = ((self.bits / 8) as usize, self.ch as usize);
         let n = data.len() / (bps * ch);
         pcm.set_float(ch, n);
@@ -419,4 +442,50 @@ impl Source for PcmSource {
         self.next = k;
         Ok(Some(SeekPoint { byte: self.units[k].offset, sample: self.starts[k], exact: true, table: "pcm", landed: 0 }))
     }
+}
+
+// ---- DEMUX-READ-SPANS (LEDGER SR1426): the door's bytes without the whole file (named tail block) ----
+
+/// The bytes the MP4 doors read their access units from: a memory open's shared file (no copy, as before), or the
+/// demuxer itself over a face's source (each unit read when it is decoded).
+pub(crate) enum Bytes {
+    Mem(Arc<Vec<u8>>),
+    At(Demuxer),
+}
+
+impl Bytes {
+    pub(crate) fn of(d: Demuxer) -> Bytes {
+        if d.in_memory() { Bytes::Mem(d.bytes()) } else { Bytes::At(d) }
+    }
+    pub(crate) fn len(&self) -> u64 {
+        match self {
+            Bytes::Mem(v) => v.len() as u64,
+            Bytes::At(d) => d.file_len(),
+        }
+    }
+    /// `buf.len()` bytes at `off` (the caller clamped them to the length); a fault is `Error::Io`.
+    pub(crate) fn read(&self, off: u64, buf: &mut [u8]) -> Result<()> {
+        match self {
+            Bytes::Mem(v) => {
+                let o = off as usize;
+                buf.copy_from_slice(&v[o..o + buf.len()]);
+                Ok(())
+            }
+            Bytes::At(d) => d.read_range(off, buf).map_err(err),
+        }
+    }
+}
+
+// ---- TABLE-CALLERS (LEDGER SR1487): the door's units on either kind of table (named tail block) ----
+
+/// Track `idx`'s samples in decode order for the door: on a paged open (demux_core's `OpenOptions::paged_table`, whose
+/// `track_samples` is EMPTY) read whole through `try_track_samples` (a read fault is [`Error::Io`], the face keeping its
+/// words, as SR1426 left it; a table that lies is its named refusal); on any other open the table in hand exactly as
+/// before (an index open: its loaded window). 16 B a unit are then held by the MP4 door, as over a whole table.
+///
+/// TABLE-DEFAULT (LEDGER SR1509): every whole table (paged, a source's, a memory open's) through the fallible twin; an
+/// index open's loaded window as before.
+fn units_of(d: &Demuxer, idx: usize) -> Result<Vec<Sample>> {
+    if d.indexed() { return Ok(d.track_samples(idx).copied().collect()); } // an index open: its loaded window
+    d.try_track_samples(idx).collect::<core::result::Result<Vec<Sample>, demux_core::Error>>().map_err(err)
 }

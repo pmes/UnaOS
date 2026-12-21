@@ -30,3 +30,10 @@ std = []
 # STRIARENDER (LEDGER SR1359): `render`, THE EDL render engine (`src/render.rs`) both faces drive; default on. The kernel's
 # `default-features = false` (unaos/crates/kernel/Cargo.toml:4036) leaves it off, so the kernel build is unchanged.
 render = ["dep:audio_core"]
+# AUDIO-RUNS-BY-EDGE (LEDGER SR1449): `oracle` compiles the per-tick run walk and compares `schedule::audio_runs` with it (ranges up
+# to 2^20 ticks). TEST ONLY: export_core, nle and stria turn it on in their dev-dependencies; no face's or the kernel's build does.
+oracle = []
+
+[dev-dependencies]
+# AUDIO-RUNS-BY-EDGE (LEDGER SR1449): the per-tick oracle compare, in this crate's tests only (never in a normal build).
+timeline_core = { path = ".", features = ["oracle"] }

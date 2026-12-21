@@ -1,0 +1,8 @@
+release pattern-720p   old median    1.907 min    1.847 | new median    1.984 min    1.850 | median 1.040x min 1.002x
+release pattern-1080p  old median    4.429 min    4.018 | new median    4.425 min    4.145 | median 0.999x min 1.032x
+release h264-720p      old median   13.359 min   12.513 | new median   13.926 min   13.600 | median 1.042x min 1.087x
+release h264-1080p     old median   29.582 min   28.810 | new median   31.520 min   30.634 | median 1.066x min 1.063x
+dev     pattern-720p   old median   26.193 min   25.929 | new median   26.100 min   25.901 | median 0.996x min 0.999x
+dev     pattern-1080p  old median   60.808 min   59.278 | new median   60.814 min   58.903 | median 1.000x min 0.994x
+dev     h264-720p      old median  107.616 min  105.589 | new median  117.591 min  116.964 | median 1.093x min 1.108x
+dev     h264-1080p     old median  256.831 min  250.870 | new median  265.266 min  259.717 | median 1.033x min 1.035x

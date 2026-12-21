@@ -1,0 +1,55 @@
+MUTATION m2-into-on-new in /home/user/exec/vugdocbool/unaos/libs/cad/doc_core/src/lex.rs
+--- old
+(None, Some(iv)) => return Err(Refusal { line, col: iv.col - 5, what: What::IntoOnNew }),
++++ new
+(None, Some(_iv)) => None,
+sha256 before e9b8eb52a7f1426b308f4024c6b23939d7605d9b265150baf019132f7d8d25a0
+command: cargo test --offline --locked -p doc_core --test bool
+   Compiling doc_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.23s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/doc_core/67297c67b438b21b/out/bool-67297c67b438b21b)
+
+running 15 tests
+test a_blind_pocket_is_the_plate_less_the_pocket ... ok
+test a_combined_statement_built_in_code_around_a_point_refuses_not_sweep ... ok
+test a_common_with_a_through_cylinder_is_the_cylinder_in_the_plate ... ok
+test a_cut_brep_core_does_not_support_refuses_with_its_own_name ... ok
+test a_boss_joined_to_the_plate_is_the_sum_less_the_overlap ... ok
+test an_edit_on_a_feature_stands_in_its_body ... ok
+test diff_names_as_into_and_the_boolean_operands ... ok
+test a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder ... ok
+test a_plate_with_a_through_hole_replays_to_the_closed_form ... ok
+test every_body_refusal_names_its_line ... ok
+test every_existing_fixture_draws_the_bodies_the_face_draws_today ... ok
+test a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source ... ok
+test every_read_refusal_of_the_body_keys_names_line_and_column ... FAILED
+test the_boolean_statement_gives_the_same_bodies ... ok
+test the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies ... ok
+
+failures:
+
+---- every_read_refusal_of_the_body_keys_names_line_and_column stdout ----
+
+thread 'every_read_refusal_of_the_body_keys_names_line_and_column' (12372) panicked at unaos/libs/cad/doc_core/tests/bool.rs:284:24:
+refused: Doc { tol: Tol { lin: 1e-6, ang: 1e-9 }, stmts: [Sketch { id: "s1", o: [0.0, 0.0, 0.0], z: [0.0, 0.0, 1.0], x: [1.0, 0.0, 0.0] }, Point { id: "s1a", sketch: "s1", at: [0.0, 0.0] }, Point { id: "s1b", sketch: "s1", at: [40.0, 0.0] }, Point { id: "s1c", sketch: "s1", at: [40.0, 30.0] }, Point { id: "s1d", sketch: "s1", at: [0.0, 30.0] }, Line { id: "s1l1", sketch: "s1", a: "s1a", b: "s1b" }, Line { id: "s1l2", sketch: "s1", a: "s1b", b: "s1c" }, Line { id: "s1l3", sketch: "s1", a: "s1c", b: "s1d" }, Line { id: "s1l4", sketch: "s1", a: "s1d", b: "s1a" }, Extrude { id: "plate", sketch: "s1", outer: "s1l1", dir: [0.0, 0.0, 1.0], length: 10.0 }, Sketch { id: "s2", o: [0.0, 0.0, -1.0], z: [0.0, 0.0, 1.0], x: [1.0, 0.0, 0.0] }, Point { id: "s2p", sketch: "s2", at: [20.0, 15.0] }, Circle { id: "s2o", sketch: "s2", centre: "s2p", r: 5.0 }, Extrude { id: "hole", sketch: "s2", outer: "s2o", dir: [0.0, 0.0, 1.0], length: 12.0 }], lines: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::result::unwrap_failed::unwrap_failed_inner
+   3: core::result::unwrap_failed::<doc_core::Doc>
+   4: <core::result::Result<doc_core::Doc, doc_core::Refusal>>::expect_err
+   5: bool::refused
+   6: bool::every_read_refusal_of_the_body_keys_names_line_and_column
+   7: bool::every_read_refusal_of_the_body_keys_names_line_and_column::{closure#0}
+   8: <bool::every_read_refusal_of_the_body_keys_names_line_and_column::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    every_read_refusal_of_the_body_keys_names_line_and_column
+
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+error: test failed, to rerun pass `-p doc_core --test bool`
+rc=101
+sha256 restored e9b8eb52a7f1426b308f4024c6b23939d7605d9b265150baf019132f7d8d25a0 IDENTICAL

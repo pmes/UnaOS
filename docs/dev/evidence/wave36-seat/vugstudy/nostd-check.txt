@@ -1,0 +1,16 @@
+cargo check --offline --locked -p volmesh_core --no-default-features
+start 17:58:51 load=5.97 avail=15012
+    Finished `dev` profile [unoptimized] target(s) in 0.18s
+rc=0 end 17:58:51
+
+cargo check --offline --locked -p fea_core --no-default-features
+start 17:58:51 load=5.97 avail=15015
+    Finished `dev` profile [unoptimized] target(s) in 0.17s
+rc=0 end 17:58:52
+
+cargo check --offline --locked -p doc_core --no-default-features
+start 17:58:52 load=5.97 avail=15018
+    Checking doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `dev` profile [unoptimized] target(s) in 1.38s
+rc=0 end 17:58:53
+

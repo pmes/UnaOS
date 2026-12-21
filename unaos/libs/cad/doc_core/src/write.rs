@@ -14,6 +14,10 @@ use crate::{
     AXES, Cons, Doc, FACE_DIRS, FORMAT, KINEMATICS, MACHINE_KINDS, POWER_KINDS, PRef, Pose, SIDES, Stmt, TOOL_KINDS, UNITS, VERSION, YESNO,
     word_of,
 };
+use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
+use crate::{Expr, Slot}; // VUGDOCPARAM (SR1334)
+use crate::PatternKind; // VUGPATTERN (SR1351)
+use alloc::collections::BTreeMap;
 
 /// The shortest text that parses back to the same bits: core::fmt's shortest round-trip digits (no ryu in the tree),
 /// plain for 1e-5 <= |x| < 1e16 and exponent form otherwise; `0` / `-0`; `nan` / `inf` / `-inf` (written so the
@@ -56,7 +60,7 @@ pub fn escape(s: &str) -> String {
 
 /// The document as text: the header, then one line per statement, each ended by LF.
 pub fn write(doc: &Doc) -> String {
-    let mut w = W { out: String::new() };
+    let mut w = W::new();
     w.out.push_str(FORMAT);
     w.u("version", VERSION as u64);
     w.f("lin", doc.tol.lin);
@@ -69,11 +73,32 @@ pub fn write(doc: &Doc) -> String {
     w.out
 }
 
-struct W {
+/// VUGDOCPARAM (SR1334): `slots` are the expressions of the statement being written (a `Driven`'s), `key` / `at` the
+/// key last opened and the index of the next number in it: [`W::num`] writes `(<expr>)` where a slot names that place.
+struct W<'a> {
     out: String,
+    slots: Option<&'a BTreeMap<Slot, Expr>>,
+    key: String,
+    at: u32,
 }
 
-impl W {
+impl<'a> W<'a> {
+    fn new() -> W<'a> {
+        W { out: String::new(), slots: None, key: String::new(), at: 0 }
+    }
+    /// VUGDOCPARAM (SR1334): THE number writer — the slot's expression in its canonical text, else [`f64_text`].
+    fn num(&mut self, x: f64) {
+        let slot = self.slots.and_then(|m| m.get(&Slot { key: self.key.clone(), at: self.at }));
+        match slot {
+            Some(e) => {
+                self.out.push('(');
+                self.out.push_str(&e.text());
+                self.out.push(')');
+            }
+            None => self.out.push_str(&f64_text(x)),
+        }
+        self.at += 1;
+    }
     fn head(&mut self, verb: &str, id: &str) {
         self.out.push_str(verb);
         self.out.push(' ');
@@ -83,14 +108,30 @@ impl W {
         self.out.push(' ');
         self.out.push_str(k);
         self.out.push('=');
+        self.key.clear();
+        self.key.push_str(k);
+        self.at = 0;
     }
     fn f(&mut self, k: &str, x: f64) {
         self.key(k);
-        self.out.push_str(&f64_text(x));
+        self.num(x);
     }
+    /// VUGPATTERN (SR1351, VUG-DOC-PARAM-INT): an integer through THE slot table too — a driven integer writes its
+    /// `(<expr>)` back; with no slot (every document before) the integer, byte for byte as before.
     fn u(&mut self, k: &str, n: u64) {
         self.key(k);
-        let _ = write!(self.out, "{}", n);
+        let slot = self.slots.and_then(|m| m.get(&Slot { key: self.key.clone(), at: 0 }));
+        match slot {
+            Some(e) => {
+                self.out.push('(');
+                self.out.push_str(&e.text());
+                self.out.push(')');
+            }
+            None => {
+                let _ = write!(self.out, "{}", n);
+            }
+        }
+        self.at += 1;
     }
     fn s(&mut self, k: &str, v: &str) {
         self.key(k);
@@ -125,7 +166,7 @@ impl W {
             if i > 0 {
                 self.out.push(' ');
             }
-            self.out.push_str(&f64_text(*x));
+            self.num(*x);
         }
         self.out.push(']');
     }
@@ -173,7 +214,7 @@ impl W {
     }
 }
 
-fn stmt(w: &mut W, s: &Stmt) {
+fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
     match s {
         Stmt::Sketch { id, o, z, x } => {
             w.head("sketch", id);
@@ -309,8 +350,16 @@ fn stmt(w: &mut W, s: &Stmt) {
         }
         Stmt::Op { id, on, op } => write_op(w, id, on, op),
         // VUGFACEFILLET (SR511): the edge edits.
-        Stmt::Fillet { id, on, edges, r } => write_edit(w, "fillet", id, on, edges, &[("r", *r)]),
-        Stmt::Chamfer { id, on, edges, d1, d2 } => write_edit(w, "chamfer", id, on, edges, &[("d1", *d1), ("d2", *d2)]),
+        Stmt::Fillet { id, on, edges, r } => write_edit(w, "fillet", id, on, &index_words(edges), &[("r", *r)]),
+        Stmt::Chamfer { id, on, edges, d1, d2 } => {
+            write_edit(w, "chamfer", id, on, &index_words(edges), &[("d1", *d1), ("d2", *d2)])
+        }
+        // VUGDOCNAMES (SR1339): the edit's own line, its edges the stored canonical words.
+        Stmt::Referenced { edit, edges } => match &**edit {
+            Stmt::Fillet { id, on, r, .. } => write_edit(w, "fillet", id, on, edges, &[("r", *r)]),
+            Stmt::Chamfer { id, on, d1, d2, .. } => write_edit(w, "chamfer", id, on, edges, &[("d1", *d1), ("d2", *d2)]),
+            other => stmt(w, other),
+        },
         Stmt::Scan { id, path, pose, confidence } => {
             w.head("scan", id);
             w.s("path", path);
@@ -333,6 +382,156 @@ fn stmt(w: &mut W, s: &Stmt) {
             if let Some(h) = h {
                 w.arr("h", h); // VUGDOCPHOTOREFCROP (SR660): the frame, only when the document carries one
             }
+        }
+        // VUGDOCBOOL (SR1332): the feature's own line, then `as=` and `into=` (`as=new` is never written).
+        Stmt::Combined { feature, op, into } => {
+            stmt(w, feature);
+            w.w("as", word_of(&COMBINES, *op));
+            w.w("into", into);
+        }
+        Stmt::Boolean { id, op, a, b } => {
+            w.head("boolean", id);
+            w.w("op", word_of(&BOOL_OPS, *op));
+            w.w("a", a);
+            w.w("b", b);
+        }
+        // VUGDOCPARAM (SR1334): a param keeps its expression; a driven statement writes each slot's expression.
+        Stmt::Param { id, value, expr } => {
+            w.head("param", id);
+            w.key("value");
+            match expr {
+                Some(e) => {
+                    w.out.push('(');
+                    w.out.push_str(&e.text());
+                    w.out.push(')');
+                }
+                None => w.out.push_str(&f64_text(*value)),
+            }
+        }
+        // VUGPATTERN (SR1351): the module doc's table; `as=new` never written, `angle=full` as the word.
+        Stmt::Pattern { id, of, kind, count } => {
+            w.head("pattern", id);
+            w.w("of", of);
+            match kind {
+                PatternKind::Linear { dir, spacing } => {
+                    w.w("kind", "linear");
+                    w.arr("dir", dir);
+                    w.f("spacing", *spacing);
+                }
+                PatternKind::Circular { axis_o, axis_d, angle } => {
+                    w.w("kind", "circular");
+                    w.arr("axis_o", axis_o);
+                    w.arr("axis_d", axis_d);
+                    match angle {
+                        Some(a) => w.f("angle", *a),
+                        None => w.w("angle", "full"),
+                    }
+                }
+            }
+            w.u("count", *count as u64);
+        }
+        // SHELL (SR1552)
+        Stmt::Shell { id, on, t, open } => {
+            w.head("shell", id);
+            w.w("on", on);
+            w.f("t", *t);
+            w.w("open", open);
+        }
+        Stmt::Mirror { id, of, plane_o, plane_n, join } => {
+            w.head("mirror", id);
+            w.w("of", of);
+            w.arr("plane_o", plane_o);
+            w.arr("plane_n", plane_n);
+            if *join {
+                w.w("as", "join");
+            }
+        }
+        // VUGSTUDY (SR1370): the study statements, keys in the reader's order; the optional caps written only when set.
+        Stmt::Material { id, of, lib } => {
+            w.head("material", id);
+            w.w("of", of);
+            w.w("lib", lib);
+        }
+        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes } => {
+            w.head("study", id);
+            w.w("of", of);
+            w.f("h", *h);
+            if let Some(n) = elements {
+                w.u("elements", *n);
+            }
+            if let Some(n) = budget {
+                w.u("budget", *n);
+            }
+            if let Some(n) = quarter {
+                w.u("quarter", *n as u64);
+            }
+            // FEA-KINDS (SR1494): written only when set, so a static study's line is byte-identical.
+            if let Some(k) = kind {
+                w.w("kind", k.word());
+            }
+            if let Some(n) = modes {
+                w.u("modes", *n as u64);
+            }
+        }
+        Stmt::Support { id, study, kind, face } => {
+            use crate::SupportKind as K;
+            w.head("support", id);
+            w.w("study", study);
+            w.w("kind", kind.word());
+            if let Some(f) = face {
+                w.w("face", f);
+            }
+            let yes = |b: bool| word_of(&YESNO, b);
+            match kind {
+                K::Fixed | K::Roller => {}
+                K::Cylinder { radial, axial, tangential } => {
+                    w.w("radial", yes(*radial));
+                    w.w("axial", yes(*axial));
+                    w.w("tangential", yes(*tangential));
+                }
+                K::Moved { by } => w.arr("by", by),
+                K::CylinderMoved { radial, tangential, by } => {
+                    w.w("radial", yes(*radial));
+                    w.w("tangential", yes(*tangential));
+                    w.arr("by", by);
+                }
+                K::Point { at, axes } | K::PointMoved { at, axes, .. } => {
+                    w.arr("at", at);
+                    let names: alloc::vec::Vec<&str> = ["x", "y", "z"].iter().zip(axes).filter(|(_, on)| **on).map(|(n, _)| *n).collect();
+                    w.key("axes");
+                    w.out.push('[');
+                    w.out.push_str(&names.join(" "));
+                    w.out.push(']');
+                    if let K::PointMoved { by, .. } = kind {
+                        w.arr("by", by);
+                    }
+                }
+            }
+        }
+        Stmt::Load { id, study, kind, face } => {
+            use crate::LoadKind as K;
+            w.head("load", id);
+            w.w("study", study);
+            if let Some(f) = face {
+                w.w("face", f);
+            }
+            match kind {
+                K::Force(v) => w.arr("force", v),
+                K::Pressure(p) => w.f("pressure", *p),
+                K::Bearing(v) => w.arr("bearing", v),
+                K::Remote { force, at } => {
+                    w.arr("remote", force);
+                    w.arr("at", at);
+                }
+                K::Moment(v) => w.arr("moment", v),
+                K::Gravity(v) => w.arr("gravity", v),
+                K::Temperature(t) => w.f("temperature", *t),
+            }
+        }
+        Stmt::Driven { stmt: inner, exprs } => {
+            let outer = w.slots.replace(exprs);
+            stmt(w, inner);
+            w.slots = outer;
         }
     }
 }
@@ -503,7 +702,7 @@ fn write_op(w: &mut W, id: &str, on: &str, op: &Op) {
                     w.out.push(' ');
                 }
                 w.out.push('[');
-                w.out.push_str(&f64_text(*z));
+                w.num(*z); // VUGDOCPARAM (SR1334): through THE number writer
                 w.out.push(' ');
                 w.bare_polys(polys);
                 w.out.push(']');
@@ -539,24 +738,28 @@ fn write_op(w: &mut W, id: &str, on: &str, op: &Op) {
 /// VUGDOCDIFF (SR501): one statement as the writer's text, no header and no LF — the canonical `key=value` form
 /// (a fixed key order per verb) that `diff` reads field by field, so the field diff needs no per-variant code.
 pub(crate) fn stmt_text(s: &Stmt) -> String {
-    let mut w = W { out: String::new() };
+    let mut w = W::new();
     stmt(&mut w, s);
     w.out
 }
 
-/// VUGFACEFILLET (SR511): `<verb> <id> on=<feature> edges=[[op role a b] ...]` then the values in the given order.
-fn write_edit(w: &mut W, verb: &str, id: &str, on: &str, edges: &[brep_core::Name], vals: &[(&str, f64)]) {
+/// VUGDOCNAMES (SR1339): index `Name`s as their bracketed words, brep_core's `Name::to_word` (the one table).
+fn index_words(edges: &[brep_core::Name]) -> alloc::vec::Vec<String> {
+    edges.iter().map(|n| format!("[{}]", n.to_word())).collect()
+}
+
+/// VUGFACEFILLET (SR511): `<verb> <id> on=<feature> edges=[<word> ...]` then the values in the given order; each word
+/// bracketed (an index word `[op role a b]`, a source word as stored, VUGDOCNAMES SR1339).
+fn write_edit(w: &mut W, verb: &str, id: &str, on: &str, edges: &[String], vals: &[(&str, f64)]) {
     w.head(verb, id);
     w.w("on", on);
     w.key("edges");
     w.out.push('[');
-    for (i, n) in edges.iter().enumerate() {
+    for (i, e) in edges.iter().enumerate() {
         if i > 0 {
             w.out.push(' ');
         }
-        w.out.push('[');
-        w.out.push_str(&crate::name_words(n));
-        w.out.push(']');
+        w.out.push_str(e);
     }
     w.out.push(']');
     for (k, x) in vals {

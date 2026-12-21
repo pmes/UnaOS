@@ -1,0 +1,19 @@
+./libs/gneiss_pal/src/dsp/image.rs:221:        demux_core::Error::Truncated => Error::Truncated,
+./libs/gneiss_pal/src/dsp/image.rs:222:        demux_core::Error::UnknownFormat => Error::UnknownFormat,
+./libs/gneiss_pal/src/dsp/image.rs:223:        demux_core::Error::Invalid(s) => Error::Malformed(s),
+./libs/gneiss_pal/src/dsp/image.rs:224:        demux_core::Error::Unsupported(s) => Error::Unsupported(s),
+./handlers/stria/tests/nle.rs:31970:    assert!(matches!(refusal(b"not a wave file at all".to_vec()), gneiss_pal::dsp::demux::Error::UnknownFormat));
+./unaos/libs/media/audio_core/src/container.rs:36:        demux_core::Error::Invalid(m) => Error::Invalid(m),
+./unaos/libs/media/audio_core/src/container.rs:37:        demux_core::Error::Unsupported(m) => Error::Unsupported(m),
+./unaos/libs/media/audio_core/src/container.rs:38:        demux_core::Error::Truncated => Error::Invalid("mp4: truncated container"),
+./unaos/libs/media/audio_core/src/container.rs:39:        demux_core::Error::UnknownFormat => Error::Invalid("mp4: not an ISOBMFF file"),
+./unaos/libs/media/demux_core/tests/nle_kats.rs:8:use demux_core::{Codec, Demuxer, Error, Format, Timebase, TrackKind};
+./unaos/libs/media/demux_core/tests/kats.rs:7:use demux_core::{Codec, Demuxer, Error, Format, Packet, TrackKind};
+--- kernel at a764e87ca
+a764e87ca:unaos/libs/media/audio_core/src/container.rs:34:fn err(e: demux_core::Error) -> Error {
+a764e87ca:unaos/libs/media/audio_core/src/container.rs:36:        demux_core::Error::Invalid(m) => Error::Invalid(m),
+a764e87ca:unaos/libs/media/audio_core/src/container.rs:37:        demux_core::Error::Unsupported(m) => Error::Unsupported(m),
+a764e87ca:unaos/libs/media/audio_core/src/container.rs:38:        demux_core::Error::Truncated => Error::Invalid("mp4: truncated container"),
+a764e87ca:unaos/libs/media/audio_core/src/container.rs:39:        demux_core::Error::UnknownFormat => Error::Invalid("mp4: not an ISOBMFF file"),
+a764e87ca:unaos/libs/media/demux_core/tests/kats.rs:7:use demux_core::{Codec, Demuxer, Error, Format, Packet, TrackKind};
+a764e87ca:unaos/libs/media/demux_core/tests/nle_kats.rs:8:use demux_core::{Codec, Demuxer, Error, Format, Timebase, TrackKind};

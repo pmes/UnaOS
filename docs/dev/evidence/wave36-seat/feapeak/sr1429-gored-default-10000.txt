@@ -1,0 +1,29 @@
+load-gate: load 4.75 avail 15191 MB at 19:13:20
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.37s
+
+running 1 test
+test a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh ... FAILED
+
+failures:
+
+---- a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh stdout ----
+round hole r 2 (h 5, quarter 4): 11823 tets, 53580 DOF, road Pcg Some(Ic0) (303 iterations, shift 0), energy 9.738658 N mm (+2.947 % over the plain bar), peak von Mises near the hole 87.688 MPa (the net-section floor 50 MPa; a recalled plate-bending bracket 90..150 MPa: recalled, does not match, not used)
+dev-profile wall time, the plain bar and the round hole together: 50.7 s (load at start: 4.77 4.83 3.95 14/194 8893)
+the peak: Unchecked(Larger { dofs: None, limit: 10000 })
+  the recovered and reported peaks agree within 4.67 % on the elements around the peak
+  the peak was not checked on a coarser mesh: that mesh would be past the automatic limit of 10000 degrees of freedom; ask for the check
+
+thread 'a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh' (8893) panicked at unaos/libs/cad/doc_core/tests/study_round.rs:107:5:
+the round hole checks its own peak
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_round_hole_through_the_document_solves_on_pcg_in_a_coarser_true_mesh
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.68s
+
+error: test failed, to rerun pass `-p doc_core --test study_round`
+RC 101

@@ -1,0 +1,21 @@
+load-gate: load 1.75 avail 15270 MB disk 16G at 19:08:45
+   Compiling demux_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 3.97s
+     Running tests/spans_walk.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/cf650920fdc94fe4/out/spans_walk-cf650920fdc94fe4)
+
+running 1 test
+
+thread 'a_walk_call_passes_its_byte_budget_by_at_most_one_cluster' (9401) panicked at unaos/libs/media/demux_core/tests/spans_walk.rs:309:9:
+call 0: 39512660 B, under the budget before its last Cluster (500211 B)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test a_walk_call_passes_its_byte_budget_by_at_most_one_cluster ... FAILED
+
+failures:
+
+failures:
+    a_walk_call_passes_its_byte_budget_by_at_most_one_cluster
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.36s
+
+error: test failed, to rerun pass `-p demux_core --test spans_walk`

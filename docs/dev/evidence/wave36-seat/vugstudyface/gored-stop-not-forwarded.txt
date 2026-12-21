@@ -1,0 +1,23 @@
+load-gate: load 2.89 avail 15311 MB at 20:47:59
+    Finished `test` profile [unoptimized] target(s) in 1.89s
+
+running 1 test
+test escape_stops_a_run_and_closing_the_screen_asks_the_same_stop ... FAILED
+
+failures:
+
+---- escape_stops_a_run_and_closing_the_screen_asks_the_same_stop stdout ----
+["Stopped: study t1 (line 15) was stopped while assembling the stiffness; it holds no result"]
+
+thread 'escape_stops_a_run_and_closing_the_screen_asks_the_same_stop' (16827) panicked at unaos/libs/cad/vugface_core/tests/study_run.rs:73:5:
+[]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    escape_stops_a_run_and_closing_the_screen_asks_the_same_stop
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 3.08s
+
+error: test failed, to rerun pass `-p vugface_core --test study_run`
+RC 101

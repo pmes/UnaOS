@@ -1,0 +1,37 @@
+diff --git a/handlers/stria/src/media/walkgate.rs b/handlers/stria/src/media/walkgate.rs
+index c98d52dd1..70e560a01 100644
+--- a/handlers/stria/src/media/walkgate.rs
++++ b/handlers/stria/src/media/walkgate.rs
+@@ -149,9 +149,12 @@ impl Player {
+         let covered = g.covered;
+         let Ok(road) = self.road.as_ref() else { return false };
+         let s = &road.parts().1;
++        let p0 = sr1557_probe();
+         let t0 = std::time::Instant::now();
+         let got = s.walk_source_bytes(SourceId(0), to, loads, budget);
+         let took = t0.elapsed().as_nanos() as u64;
++        let p1 = sr1557_probe();
++        if let Ok((_, n, b)) = &got { if *n > 0 { eprintln!("[WALKCALL] wall_ns={took} cpu_ns={} runq_ns={} minflt={} majflt={} nvcsw={} vcsw={} bytes={b} clusters={n} budget={budget} loads={loads}", p1.0 - p0.0, p1.1 - p0.1, p1.2 - p0.2, p1.3 - p0.3, p1.4 - p0.4, p1.5 - p0.5); } }
+         let more = s.walked_pictures(SourceId(0), covered);
+         let g = self.walk.as_mut().expect("the gate");
+         let w = match got {
+@@ -229,3 +232,19 @@ impl Player {
+         self.walk.as_ref().map(|g| (g.over_bytes, g.most_bytes, g.all_bytes, g.all_ns))
+     }
+ }
++
++// SR1557 TEMPORARY MEASURE (reverted): (on-CPU ns, run-queue wait ns, minflt, majflt, nonvoluntary, voluntary switches)
++fn sr1557_probe() -> (u64, u64, u64, u64, u64, u64) {
++    #[repr(C)]
++    struct Ts { s: i64, ns: i64 }
++    unsafe extern "C" { fn clock_gettime(clk: i32, ts: *mut Ts) -> i32; }
++    let mut ts = Ts { s: 0, ns: 0 };
++    unsafe { clock_gettime(3, &mut ts) }; // CLOCK_THREAD_CPUTIME_ID
++    let (cpu, rq) = (ts.s as u64 * 1_000_000_000 + ts.ns as u64, 0u64);
++    let st = std::fs::read_to_string("/proc/thread-self/stat").unwrap_or_default();
++    let f: Vec<u64> = st.rsplit_once(") ").map(|x| x.1).unwrap_or("").split_whitespace().map(|x| x.parse::<u64>().unwrap_or(0)).collect();
++    let (minflt, majflt) = (f.get(7).copied().unwrap_or(0), f.get(9).copied().unwrap_or(0));
++    let status = std::fs::read_to_string("/proc/thread-self/status").unwrap_or_default();
++    let g = |k: &str| status.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|x| x.parse().ok()).unwrap_or(0u64);
++    (cpu, rq, minflt, majflt, g("nonvoluntary_ctxt_switches:"), g("voluntary_ctxt_switches:"))
++}

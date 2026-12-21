@@ -1,0 +1,10 @@
+== go-red: src/media/road.rs gains: fn zz_plant(d: &mut Demuxer) { let _ = d.try_next_packet(); }
+rc=101
+thread 'playerface_r104_one_engine_no_player_decode_schedule_or_mix_path' (3457) panicked at handlers/stria/tests/playerface.rs:733:9:
+assertion `left == right` failed: R104: the Player keeps a path of its own: `try_next_packet`
+reverted, sha256 identical
+== go-red: src/nle/road.rs gains: fn zz_plant(d: &Demuxer) { let _ = d.first_sample(0); }
+rc=101
+thread 'the_host_readers_of_a_source_reel_use_the_fallible_forms' (3644) panicked at handlers/stria/tests/spans_host.rs:227:5:
+assertion `left == right` failed
+reverted, sha256 identical

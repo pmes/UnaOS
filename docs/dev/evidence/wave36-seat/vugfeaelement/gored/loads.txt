@@ -1,0 +1,48 @@
+GO-RED loads: src/load.rs
+mutation: '(-p * w * 0.5)' -> '(p * w * 0.5)'
+command: cargo test --offline --locked -p fea_core --test loads
+rc=101
+sha256 before f6b3f0fdb28cc243d8c35a6b02e719190322074dd1d61c740e5c95e7e7e4d399
+sha256 after restore f6b3f0fdb28cc243d8c35a6b02e719190322074dd1d61c740e5c95e7e7e4d399
+restored byte-identical: True
+--- output (tail) ---
+
+---- face_tractions_distribute_as_the_closed_form stdout ----
+flat face loads: worst relative error 2.00e0
+
+thread 'face_tractions_distribute_as_the_closed_form' (18860) panicked at unaos/libs/cad/fea_core/tests/loads.rs:106:5:
+assertion failed: worst <= 1e-15
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: loads::face_tractions_distribute_as_the_closed_form
+   4: loads::face_tractions_distribute_as_the_closed_form::{closure#0}
+   5: <loads::face_tractions_distribute_as_the_closed_form::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- follower_pressure_on_curved_faces stdout ----
+curved face: z total error 2.00e0; closed curved T10: |net| / sum |face| = 3.41e-17
+
+thread 'follower_pressure_on_curved_faces' (18861) panicked at unaos/libs/cad/fea_core/tests/loads.rs:141:5:
+assertion failed: ez <= 1e-15
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: loads::follower_pressure_on_curved_faces
+   4: loads::follower_pressure_on_curved_faces::{closure#0}
+   5: <loads::follower_pressure_on_curved_faces::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    face_tractions_distribute_as_the_closed_form
+    follower_pressure_on_curved_faces
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.01s
+     Running tests/loads.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/c7fa48a5ce5b9ae0/out/loads-c7fa48a5ce5b9ae0)
+error: test failed, to rerun pass `-p fea_core --test loads`

@@ -1,0 +1,2 @@
+ledger-check after commit 2: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3746 rows:
+before the arc (102fff888): 2960, 3743 rows; SR1343 findings: 0

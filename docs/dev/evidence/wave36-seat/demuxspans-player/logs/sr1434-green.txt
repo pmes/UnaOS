@@ -1,0 +1,7 @@
++ 2026-12-16T20:52:29Z load=1.31 1.51 tree=8dba0283b me cargo test --offline -p gneiss_pal --test audio_track
+test flac_in_mp4_and_matroska_is_exact ... ok
+test mp3_in_mp4_with_the_lame_edit_equals_the_file_decode ... ok
+test aac_mp4_gapless_equals_the_file_decode ... ok
+test vorbis_in_webm_equals_the_ogg_decode ... ok
+test opus_through_both_containers_is_libopus_exact_and_pre_skip_trimmed ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.58s

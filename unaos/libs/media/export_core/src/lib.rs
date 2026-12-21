@@ -24,8 +24,10 @@ extern crate alloc;
 pub mod colour;
 mod drive;
 mod enc;
+pub mod fit; // STRIAEXPORT-FIT (SR1459): THE one question before the first byte: will it fit where it is going
 mod options;
 mod sink;
+pub mod words; // STRIAEXPORT-WORDS (SR1418): THE export word table and its one parse
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -202,6 +204,11 @@ pub trait Files {
     fn create(&mut self, name: &str) -> Result<Self::File, Self::Error>;
     /// Remove `name` ([`Export::stop`]).
     fn remove(&mut self, name: &str) -> Result<(), Self::Error>;
+    /// STRIAEXPORT-FIT (SR1459): `name`'s bytes as they stand (what a full volume's stop says it removed); `None`: not
+    /// known here.
+    fn len(&mut self, _name: &str) -> Option<u64> {
+        None
+    }
 }
 
 /// Files that are never written (a two-pass export's first pass): every write accepted and dropped.
@@ -238,12 +245,17 @@ pub struct Options {
     /// The PCM's (rate, channels) when the face knows it before the first audio (`Renderer::format`): [`estimate`] and
     /// the `PcmSink` road read it; the host's road names it per call.
     pub audio_fmt: Option<(u32, u16)>,
+    /// STREAM-FMP4 (SR1406): the MP4 written FRAGMENTED (`build::MuxStream::begin_fragmented`, the default rule: 1 s
+    /// fragments at video keyframes, the `mfra` at the end): it can be played while it is written, and a stopped or
+    /// interrupted export leaves it whole up to its last fragment. False (the default): the progressive MP4, its moov
+    /// at the end. Matroska ignores it.
+    pub fragmented: bool,
 }
 
 impl Options {
     /// `video` and `audio` into an MP4, no chapters, reels (2, 2).
     pub fn new(video: alloc::boxed::Box<dyn Encoder>, audio: AudioOut) -> Options {
-        Options { video, audio, container: Container::Mp4, chapters: Vec::new(), reels: (2, 2), audio_fmt: None }
+        Options { video, audio, container: Container::Mp4, chapters: Vec::new(), reels: (2, 2), audio_fmt: None, fragmented: false }
     }
 }
 

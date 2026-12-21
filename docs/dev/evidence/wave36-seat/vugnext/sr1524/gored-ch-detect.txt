@@ -1,0 +1,4 @@
+thread 'what_the_chain_road_cannot_do_is_refused_by_name' (3262) panicked at unaos/libs/cad/brep_core/tests/fillet_chain.rs:115:5:
+assertion failed: matches!(r, Err(Refusal::RadiusTooLarge { max, .. }) if (max - R).abs() <
+thread 'a_tangent_chain_is_filleted_to_the_closed_form' (3261) panicked at unaos/libs/cad/brep_core/tests/fillet_chain.rs:96:71:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

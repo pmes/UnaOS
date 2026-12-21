@@ -1,0 +1,303 @@
+load-gate: load 0.86 avail 15251 MB disk 17G at 17:29:33
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling stria v0.1.0 (/home/user/exec/nocues2/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8314:124
+     |
+8314 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8314 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8314 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1378:9
+     |
+1378 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2746:8
+     |
+2723 | impl Face {
+     | --------- method in this implementation
+...
+2746 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:5988:8
+     |
+5971 | impl Face {
+     | --------- method in this implementation
+...
+5988 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9013:8
+     |
+9011 | impl Thumbs {
+     | ----------- method in this implementation
+9012 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9013 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13701:7
+      |
+13701 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 7 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 6.35s
+     Running tests/audio.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-nocues2/debug/build/stria/618d62ed2e70fcd2/out/audio-618d62ed2e70fcd2)
+
+running 7 tests
+test bare_wav_is_an_audio_only_session_exact_in_stereo ... ok
+test nle6utp1_shared_feed_is_the_one_copy ... ok
+test mute_zeroes_the_device_while_the_clock_runs_on ... ok
+test pause_silences_the_device_and_resume_continues ... ok
+test seek_flushes_the_ring_so_the_target_sample_plays_next ... ok
+test audio_only_opus_webm_plays_stereo_exact_with_meters_and_ends ... ok
+test bus_audio_only_session_opens_without_a_picture_meters_and_ends ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+     Running tests/audio_swap_name.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-nocues2/debug/build/stria/cb07a509d7f8d717/out/audio_swap_name-cb07a509d7f8d717)
+
+running 1 test
+test the_players_audio_decoder_names_the_stand_in_while_it_plays ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running tests/media.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-nocues2/debug/build/stria/0620192359913f55/out/media-0620192359913f55)
+
+running 55 tests
+test av1_vectors::sha256_kat ... ok
+test av1_vectors::fetch_into_write_then_rename ... ok
+test av1inband_720p_in_band_bt601_wins_over_the_size_default ... ok
+test av1playercolour_sd_reel_colr_709_wins_and_untagged_is_bt601 ... ok
+test bus_verbs_poster_play_end ... ok
+test codec_without_decoder_plays_the_labelled_stand_in ... ok
+test coded_frame_processing_offset_sequence_and_remove ... ok
+test colourone_player_main10_converts_from_ten_bits_and_by_its_colour ... ok
+test hevcdepthcore_12bit_mid_stream_swaps_to_the_stand_in_once ... ok
+test hevclevelline_open_reads_profile_tier_level ... ok
+test hevcpal_editor_derives_hevc_dts ... ok
+test hevcpal_intra_mp4_decodes_flat_through_the_registry ... ok
+test media_source_feed_plays_appended_fmp4_waits_at_the_buffered_end_and_ends_at_end_of_stream ... ok
+test meterplayer_rms_of_a_stereo_sine_through_the_players_sink ... ok
+test nle6utp1_media_fixtures_pin ... ok
+test nlestandinaudio_refused_packet_plays_silence_then_swaps_back ... ok
+test nlestandinaudio_unknown_audio_codec_opens_on_the_silent_stand_in ... ok
+test oneface_framesink_player_presents_through_the_render_sink ... ok
+test playback_rate_scales_the_clock_and_the_frames ... ok
+test poster_is_frame_zero_while_paused ... ok
+test seek_inside_a_frame_shows_the_covering_frame ... ok
+test seek_lands_on_the_frame_and_ordinal ... ok
+test av1inbandsize_player_presents_the_new_size_once ... ok
+test striainfoaudiobitrate_audio_less_keeps_the_summary ... ok
+test striainfoaudiobitrate_pcm_forms ... ok
+test striainfoaudiobitrate_pcm_track_mp4_and_mkv ... ok
+test striainfoaudiobitrate_wav_is_exact_from_its_header ... ok
+test striainfobitrate_cbr_hrd_and_wav ... ok
+test striainfobitrate_cqp ... ok
+test striainfobitrate_forms ... ok
+test striainfoaudiobitrate_aac_esds ... ok
+test striainfobitrateface_bus_cbr_hrd_and_wav ... ok
+test av1playercolour_untagged_720p_converts_bt709_by_the_size_default ... ok
+test swapback_editor_renders_the_stand_in_span_and_reports_it ... ok
+test swapback_player_returns_to_the_real_decoder_at_the_8bit_keyframe ... ok
+test swapbacknlecache_depth_one_cache_evicts ... ok
+test striainfobitrateface_summary_drops_empty_parts ... ok
+test swapbacknlecache_setids_equal_states_in_different_blobs_hit ... ok
+test swapbacknlecache_editor_run_reopened_at_the_same_span_hits ... ok
+test swapbackseek_editor_run_opened_inside_the_span_draws_the_stand_in ... ok
+test swapbackseek_player_seek_into_the_refused_span_starts_on_the_stand_in ... ok
+test swapbackseek_player_seek_out_of_the_span_decodes_the_8bit_keyframe_at_once ... ok
+test swapbackseekindexed_editor_run_primes_from_an_earlier_cluster ... ok
+test swapbacksetidsavc_equal_avc_states_in_different_blobs_hit ... ok
+test swapbacksetidsavc_same_reel_seek_step_in_one_render_hits ... ok
+test swapbackseekids_player_seek_replays_every_set_id_in_effect ... ok
+test swapbackspancache_decode_swap_builds_one_decoder_per_span ... ok
+test swapbackspancache_player_seek_back_into_a_parked_span_hits_the_cache ... ok
+test vp9inbandcolour_webm_bt709_fills_track_colour ... ok
+test vp9inbandswitch_player_repicks_and_reports_size ... ok
+test webm_appended_in_chunks_parses_into_the_file_frames ... ok
+test utp1_with_pcm_audio_plays_through_resonance_on_the_audio_clock ... ok
+test wsola_time_stretch_keeps_the_pitch ... ok
+test striainforeelaudio_aac_reel_line_is_the_players ... ok
+test av1inbandswitch_player_repicks_bt601_after_the_header_switch ... ok
+
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.18s
+
+     Running tests/playerface.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-nocues2/debug/build/stria/38b254be5147c695/out/playerface-38b254be5147c695)
+
+running 12 tests
+test playerface_a_file_the_engine_refuses_is_refused_at_open_by_name ... ok
+test playerface_a_sample_past_full_scale_reaches_the_device_unclamped ... ok
+test playerface_early_is_the_only_time_bend ... ok
+test playerface_host_sources_over_the_one_open ... ok
+test playerface_edit_list_plays_whole_and_falls_back_to_the_grid ... ok
+test playerface_profile ... ignored
+test playerface_profile_one_each ... ignored
+test playerface_r104_one_engine_no_player_decode_schedule_or_mix_path ... ok
+test playerface_reports_the_source_duration_not_the_whole_ticks ... ok
+test playerface_one_open_one_parse_by_the_reads ... ok
+test playerface_golden_old_player ... ok
+test playerface_golden_through_the_file_door ... ok
+
+test result: ok. 10 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.10s
+
+     Running tests/playerface_live.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-nocues2/debug/build/stria/34b9983a23624235/out/playerface_live-34b9983a23624235)
+
+running 3 tests
+test playerface_live_a_gap_stalls_until_it_is_filled ... ok
+test playerface_live_golden_old_player ... ok
+test playerface_live_the_bus_says_waiting_then_playing ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+
+     Running tests/spans_player.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-nocues2/debug/build/stria/746c27e78a6da770/out/spans_player-746c27e78a6da770)
+
+running 11 tests
+test a_bare_audio_file_that_shrinks_under_the_session_stops_it_by_name ... ok
+test a_busy_read_is_asked_again_and_the_stream_resumes_exactly ... ok
+test a_file_rewritten_in_place_under_the_session_stops_it_by_name ... ok
+test a_bare_seek_is_sample_exact_for_every_format_and_states_its_route ... ok
+test a_file_replaced_by_a_rename_keeps_playing_the_file_that_was_opened ... ok
+test a_file_that_shrinks_under_the_session_stops_it_by_name ... ok
+test a_late_bare_seek_reads_what_the_restart_needs_not_the_file_up_to_it ... ok
+test a_file_played_from_its_path_plays_as_the_same_file_handed_over_as_bytes ... ok
+test the_player_seeks_a_bare_file_from_its_path_to_the_same_sound_as_bytes ... ok
+test the_bus_answers_a_file_failing_under_its_session_with_one_media_error_by_name ... ok
+test playerface_a_busy_read_anywhere_is_not_yet_on_the_road ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.03s
+

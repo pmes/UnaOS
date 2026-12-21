@@ -1,0 +1,13 @@
+vugface_core tests/pattern.rs a_patterned_plate_draws_its_six_holes, run BEFORE any vugface_core/src line of this arc:
+git diff --stat -- unaos/libs/cad/vugface_core/src (empty = unmodified): []
+command: cargo test --offline -p vugface_core --test pattern -- --nocapture a_patterned_plate_draws
+six holes: V 98303.53996706169 want 98303.53996706152 rel 1.7763651522510073e-15
+hole 0 of 6 at (65.5, 50.5): 34 of 49 background
+hole 1 of 6 at (57.5, 62.5): 46 of 49 background
+hole 2 of 6 at (42.5, 62.5): 46 of 49 background
+hole 3 of 6 at (35.5, 50.5): 34 of 49 background
+hole 4 of 6 at (42.5, 37.5): 47 of 49 background
+hole 5 of 6 at (57.5, 37.5): 47 of 49 background
+test a_patterned_plate_draws_its_six_holes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.08s
+rc=0 end 14:57:03

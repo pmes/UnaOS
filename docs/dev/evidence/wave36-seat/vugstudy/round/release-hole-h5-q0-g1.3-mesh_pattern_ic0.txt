@@ -1,0 +1,22 @@
+load-gate: load 4.01 at 21:57:18 (release)
+
+running 1 test
+test probe ... [release] hole: grade 1.3
+
+thread 'probe' (10811) panicked at unaos/libs/cad/doc_core/tests/zz_probe.rs:179:120:
+mesh: MeshTooCoarse { entity: Edge { id: Id(22) }, h: 5.0, max_h: 1.5707963267948966 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    probe
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+real	0m0.004s
+user	0m0.004s
+sys	0m0.000s
+exit=101

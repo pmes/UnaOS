@@ -1,0 +1,25 @@
+# SR1366: by name while building (R143)
+## hc5
+     Running tests/card.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/1915502c21696e2d/out/card-1915502c21696e2d)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.39s
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/b254671f7e6d7044/out/face-b254671f7e6d7044)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.04s
+     Running tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/74c1cc027cc16a68/out/fit-74c1cc027cc16a68)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/narrow.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/ab35d7ebb11bcd82/out/narrow-ab35d7ebb11bcd82)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+## hc6
+     Running tests/card.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/1915502c21696e2d/out/card-1915502c21696e2d)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.52s
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/amberusage/tgt-ws/debug/build/usage_core/b254671f7e6d7044/out/face-b254671f7e6d7044)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.66s
+
+## no_std: cargo build -p usage_core --features unafs --target unaos/x86_64-unknown-none.json -Z build-std=core,compiler_builtins,alloc: rc=0
+
+## pre-commit
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 34 failing
+GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3738 rows:
+findings naming SR1366: 0
+
+## frames: label-free changed only frame-07-candidates.png (the 0-bytes row no longer offered); frame-01's pin held

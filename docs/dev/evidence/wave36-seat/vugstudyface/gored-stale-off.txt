@@ -1,0 +1,22 @@
+load-gate: load 2.72 avail 15389 MB at 20:48:31
+    Finished `test` profile [unoptimized] target(s) in 2.59s
+
+running 1 test
+test a_result_is_never_shown_stale_nor_under_another_study ... FAILED
+
+failures:
+
+---- a_result_is_never_shown_stale_nor_under_another_study stdout ----
+
+thread 'a_result_is_never_shown_stale_nor_under_another_study' (17987) panicked at unaos/libs/cad/vugface_core/tests/study_result.rs:122:5:
+assertion failed: !study::is_current(&f.v)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_result_is_never_shown_stale_nor_under_another_study
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 3.84s
+
+error: test failed, to rerun pass `-p vugface_core --test study_result`
+RC 101

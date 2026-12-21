@@ -1,0 +1,9 @@
+Go-red, one per table, applied together (independent code paths) in one run, every file restored byte-identical (gored-sha.txt):
+RULE cut.rs Combine::op sign flipped -> rule_1_and_2, the_override_cycles, a_cut_past_the_far_face red
+EDGE-REF fillet.rs word forced Err -> the_edge_tool_records_the_source_word red
+SOURCEGONE journal.rs root_kind without SourceGone -> a_gone_source_is_held red
+SAVE journal.rs save_text without upgrade -> the_save_writes_the_upgraded_document red
+ANGLE journal.rs angle_keys Arc -> [] -> arc_rows_show_degrees red
+D2 journal.rs combined_head None -> a_combining_row_reads_operation_first, the_param_plate_draws (PLATE_ROWS) red
+D3 journal.rs op_words None -> the_row_edit_takes_the_operation_and_the_target, an_operation_or_target_the_reader_refuses red
+BOOL doc_core bool.rs a stated at flipped -> every_existing_fixture_replays_the_bodies_stated_here red

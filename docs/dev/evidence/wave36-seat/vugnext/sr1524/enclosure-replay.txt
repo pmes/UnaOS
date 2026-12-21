@@ -1,0 +1,3 @@
+BODY box at ff: valid; volume 22461.442955 mm3 area 23536.331953 mm2 centroid (40.000000, 25.000000, 11.155895)
+STEP box wrote 45080 bytes, read 1 body; volume Some(22461.44295503022) -> Some(22461.44295503022)
+TESS box triangles 1076 closed-loops Ok(0) mesh volume Ok(22452.153385700094) euler 2

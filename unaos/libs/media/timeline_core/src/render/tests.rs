@@ -438,6 +438,7 @@ fn striarender_sound_reverse_and_r2_underrun_and_chunks() {
                 Sound::End => break,
                 Sound::Full => fulls += 1,
                 Sound::Wrote(_) => {}
+                Sound::Waiting { .. } => unreachable!("a fixed source never waits"),
             }
             assert!(fulls < 100_000);
         }
@@ -554,11 +555,15 @@ fn striarender_raster_split_at_half() {
     for (c, p) in row.iter().enumerate() {
         assert_eq!(*p, if c < 16 { &a[..] } else { &b[..] }, "32x24 column {c}");
     }
-    // 33x25: the fit is 33x24 at y 0; column c reads floor(c * 64 / 33): column 16 reads 31 (left), 17 reads 32 (right)
+    // 33x25: the fit is 33x24 at y 0. RESAMPLE-AREA (LEDGER SR1412; was: column 16 reads source column 31, all left, nearest's
+    // pick, the aliased picture): column c covers [c * 64, (c + 1) * 64) in units of 1 / (64 * 33); column 16's
+    // [1024, 1088) takes 32 units of source column 31 (left) and 32 of column 32 (right): the exact mid, half up; every
+    // other column lies wholly on one side.
     let (f, _) = at_raster(&tl, Synth { split: true, ..big() }, Some((33, 25)), false);
     let row: Vec<&[u8]> = f.0[0].1.chunks(4).take(33).collect();
+    let mid: Vec<u8> = a.iter().zip(b.iter()).map(|(&x, &y)| ((x as u32 * 32 + y as u32 * 32 + 32) / 64) as u8).collect();
     for (c, p) in row.iter().enumerate() {
-        assert_eq!(*p, if c <= 16 { &a[..] } else { &b[..] }, "33x25 column {c}");
+        assert_eq!(*p, if c < 16 { &a[..] } else if c == 16 { &mid[..] } else { &b[..] }, "33x25 column {c}");
     }
     // 33x24: the letterbox fit is 32x24 at x 0 (fit's floor and centring); column 32 is FIELD
     let (f, _) = at_raster(&tl, Synth { split: true, ..big() }, Some((33, 24)), false);
@@ -776,16 +781,58 @@ fn chmap_five_one_downmixes_by_bs775() {
     }
 }
 
+/// RENDER-CHANNEL-MAP-ALL (LEDGER SR1463): every count 3..=8 against its closed form, written out here independently of
+/// `sides_q16` (WAVE order, the default layout per count, c = 46341 in Q16, LFE dropped, 6.1's back centre at c c = 1/2),
+/// to stereo and to mono; each channel carries its own signal, so every coefficient is pinned. Was
+/// `chmap_four_channels_are_refused_by_name` (SR1393): a 4-channel reel is now mapped, and the refusal is 9 channels.
 #[test]
-fn chmap_four_channels_are_refused_by_name() {
+fn chmap_three_to_eight_channels_downmix_by_bs775() {
     let (tl, ids) = atl(&[(0, 20, 30, 0)]);
-    match mapped(&tl, chans(&[(ids[0].0, 4)]), stereo()) {
-        Err(Error::Format { src, channels: 4, .. }) => assert_eq!(src, ids[0]),
-        other => panic!("a 4-channel reel in a stereo project must be refused by name: {:?}", other.map(|x| x.1)),
+    let c = 46341i128;
+    for n in 3..=8usize {
+        let (got, fmt) = mapped(&tl, chans(&[(ids[0].0, n as u16)]), stereo()).unwrap();
+        assert_eq!(fmt.1, 2, "{n} channels");
+        let (mono, _) = mapped(&tl, chans(&[(ids[0].0, n as u16)]), Options { channels: Some(1), ..Options::default() }).unwrap();
+        for j in 0..400 {
+            let x = |ch: usize| i16_of(smp(ids[0].0, 800 + j as i64, ch)) as i128;
+            let (l, r) = match n {
+                3 => ((x(0) << 16) + c * x(2), (x(1) << 16) + c * x(2)),
+                4 => ((x(0) << 16) + c * x(2), (x(1) << 16) + c * x(3)),
+                5 => ((x(0) << 16) + c * x(2) + c * x(3), (x(1) << 16) + c * x(2) + c * x(4)),
+                6 => ((x(0) << 16) + c * x(2) + c * x(4), (x(1) << 16) + c * x(2) + c * x(5)),
+                7 => ((x(0) << 16) + c * x(2) + c * x(5) + 32768 * x(4), (x(1) << 16) + c * x(2) + c * x(6) + 32768 * x(4)),
+                _ => ((x(0) << 16) + c * (x(2) + x(4) + x(6)), (x(1) << 16) + c * (x(2) + x(5) + x(7))),
+            };
+            let k = 65536i128 * 65536;
+            assert_eq!((got[j * 2] as i128, got[j * 2 + 1] as i128), ((l * k >> 48).clamp(-32768, 32767), (r * k >> 48).clamp(-32768, 32767)), "{n} channels, frame {j}");
+            assert_eq!(mono[j] as i128, ((l + r) * k >> 49).clamp(-32768, 32767), "{n} channels, frame {j}, mono");
+        }
     }
-    // a project of only 4-channel reels keeps them (today's rule, no map)
+}
+
+#[test]
+fn chmap_nine_channels_are_refused_by_name() {
+    let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+    match mapped(&tl, chans(&[(ids[0].0, 9)]), stereo()) {
+        Err(Error::Format { src, channels: 9, .. }) => assert_eq!(src, ids[0]),
+        other => panic!("a 9-channel reel in a stereo project must be refused by name: {:?}", other.map(|x| x.1)),
+    }
+    // a project of only 4-channel reels keeps them (today's rule: the same count needs no map)
     let (got, fmt) = mapped(&tl, chans(&[(ids[0].0, 4)]), Options::default()).unwrap();
     assert_eq!((fmt.1, got.len()), (4, 400 * 4));
+}
+
+/// RENDER-CHANNEL-MAP-ALL (SR1463), condition (c): a full-scale frame on every channel exceeds full scale after the
+/// unnormalised downmix (as 5.1's always did): the i16 road clamps; the count of clamped samples is printed per layout.
+#[test]
+fn chmap_full_scale_clamp_count_per_layout() {
+    for n in 3..=8usize {
+        let w = |_: usize| 32767i128;
+        let (l, r) = super::sound::sides_q16(n, &w);
+        let (ls, rs) = (l * 65536 * 65536 >> 48, r * 65536 * 65536 >> 48);
+        // every layout's full-scale frame exceeds full scale on both sides: the i16 road clamps 2 of 2 (the figures: evidence)
+        assert!(ls > 32767 && rs > 32767, "{n} channels: L {ls} R {rs}");
+    }
 }
 
 #[test]
@@ -849,4 +896,169 @@ fn chmap_terms_do_not_overflow_at_the_extremes() {
     let worst = (((32768i128 << 16) + 46341 * 2 * 32768) * 2) * k * 65536;
     assert!(worst < i128::MAX >> 8, "the 6 -> 1 product has room: {worst}");
     assert!((65536i128 * k * 65536) < i64::MAX as i128, "the 2 -> 1 product fits i64");
+}
+
+/// RESAMPLE-AREA (LEDGER SR1412): THE LIVE RULE. A split picture (left half colour `a`, right half `b`) fitted to 1 x 1:
+/// offline always area (the mean by the closed form); live (a clock) area up to AREA_LIVE_MAX_PIXELS source pixels, nearest
+/// above (the top-left pixel, `a`): a fixed rule, so the same road gives the same bytes and a 4K preview never stalls.
+#[test]
+fn resamplearea_the_live_rule() {
+    assert_eq!(AREA_LIVE_MAX_PIXELS, 2048 * 2048);
+    let (tl, ids) = tl_of(&[(0, 0, 1, 0)], 1);
+    let (a, b) = (px(ids[0].0, 0), px(ids[0].0 + 3, 0));
+    let mean = |w: u64| -> Vec<u8> {
+        let (na, nb) = (w / 2, w - w / 2); // Pic's split: columns >= w / 2 are `b`
+        a.iter().zip(b.iter()).map(|(&x, &y)| ((x as u64 * na + y as u64 * nb + w / 2) / w) as u8).collect()
+    };
+    let one = |w: u32, live: bool| -> Vec<u8> {
+        let mut src = Synth { size: Some((w, 2048)), split: true, ..Default::default() };
+        let mut r = Renderer::new(&tl, 0..1, &src, &Synth::default(), Budget::UNBOUNDED, Options { raster: Some((1, 1)), ..Options::default() }).unwrap();
+        let mut f = Frames::default();
+        if live {
+            assert_eq!(r.video(&mut src, Some(0), &mut f).unwrap(), Video::Shown(0));
+        } else {
+            r.render_video_all(&mut src, &mut f).unwrap();
+        }
+        f.0[0].1.clone()
+    };
+    assert_eq!(one(2049, false), mean(2049), "offline: area at any size");
+    assert_eq!(one(2049, true), a.to_vec(), "live, one column past 2^22 pixels: nearest (the top-left source pixel)");
+    assert_eq!(one(2048, true), mean(2048), "live at 2^22 pixels: area");
+}
+
+// ---- RENDER-PCM-FLOAT (LEDGER SR1466): the live mix before the one quantisation (named tail block) ----
+mod pcmfloat {
+    extern crate std;
+    use super::*;
+
+    /// A float-taking sink: what it took (frame-addressed, irregular takes), and whether the i16 road ever reached it.
+    struct F {
+        ch: usize,
+        got: Vec<f32>,
+        i16_frames: usize,
+        sizes: Vec<usize>,
+        i: usize,
+    }
+    impl PcmSink for F {
+        fn write(&mut self, _: u64, pcm: &[i16]) -> usize {
+            self.i16_frames += pcm.len() / self.ch;
+            pcm.len() / self.ch
+        }
+        fn takes_float(&self) -> bool {
+            true
+        }
+        fn write_float(&mut self, at: u64, pcm: &[f32]) -> usize {
+            assert_eq!(at as usize, self.got.len() / self.ch, "the float stream continues at the next unsent frame");
+            let n = if self.sizes.is_empty() { pcm.len() / self.ch } else { self.sizes[self.i % self.sizes.len()].min(pcm.len() / self.ch) };
+            self.i += 1;
+            self.got.extend_from_slice(&pcm[..n * self.ch]);
+            n
+        }
+    }
+
+    fn live_i16(tl: &Timeline, mut src: Synth, ch: usize) -> Vec<i16> {
+        let mut r = Renderer::new(tl, 0..tl.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options { channels: Some(ch as u16), ..Options::default() }).unwrap();
+        let mut p = Pcm { ch, got: Vec::new(), sizes: Vec::new(), i: 0 };
+        while r.sound(&mut src, &mut p).unwrap() != Sound::End {}
+        p.got
+    }
+    fn live_f(tl: &Timeline, mut src: Synth, ch: usize, sizes: Vec<usize>) -> F {
+        let mut r = Renderer::new(tl, 0..tl.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options { channels: Some(ch as u16), ..Options::default() }).unwrap();
+        let mut f = F { ch, got: Vec::new(), i16_frames: 0, sizes, i: 0 };
+        while r.sound(&mut src, &mut f).unwrap() != Sound::End {}
+        f
+    }
+    /// The i16 road's quantisation of one float sample (to_i16, then the one clamp).
+    fn q(x: f32) -> i16 {
+        libm::round(x as f64 * 32768.0).clamp(-32768.0, 32767.0) as i16
+    }
+
+    /// (i) At unity (0 dB, centred, no fade: k e = 2^32) every term is the source sample itself: to_i16 of the float mix
+    /// IS the i16 road, byte for byte, stereo and mono -> stereo, through irregular takes; (c) a float-taking sink gets only
+    /// float (no i16 frame ever reaches it).
+    #[test]
+    fn pcmfloat_unity_is_the_i16_road_byte_for_byte() {
+        let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+        for src in [Synth::default(), chans(&[(ids[0].0, 1)])] {
+            let i = live_i16(&tl, Synth { chans: src.chans.clone(), ..Default::default() }, 2);
+            let f = live_f(&tl, src, 2, alloc::vec![0, 7, 1024, 0, 1]);
+            assert_eq!(f.i16_frames, 0, "a float sink is written only float");
+            assert_eq!(f.got.len(), i.len());
+            for (j, (&a, &b)) in f.got.iter().zip(&i).enumerate() {
+                assert_eq!(q(a), b, "sample {j}");
+            }
+        }
+    }
+
+    /// (ii) Editor mixes: the i16 road floors each term and rounds each source sample first; the float road does neither.
+    /// The bound, derived: one LSB per layer (the floor of `x16 * k * e >> 32`, plus the input's own rounding: within one
+    /// LSB of `x * k * e` together) plus one for a mapped downmix (`sides_q16`'s single floor of the summed side). MEASURED
+    /// per case and asserted at that bound.
+    #[test]
+    fn pcmfloat_editor_mixes_within_the_measured_bound() {
+        let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+        let cross = {
+            let (mut tl, ids) = tl_of(&[(0, 5, 15, 0), (1, 20, 30, 10)], 1);
+            tl.add_track(Kind::Audio);
+            tl.tracks[1].clips = alloc::vec![Clip::new(ids[0], 5, 15, 0), Clip::new(ids[1], 20, 30, 10)];
+            tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap()
+        };
+        let cases: Vec<(&str, Timeline, Synth, usize, i32)> = alloc::vec![
+            ("gain -6 dB", tl.set_gain(1, 0, -600).unwrap(), Synth::default(), 2, 1),
+            ("pan hard left", tl.set_pan(1, 0, -127).unwrap(), Synth::default(), 2, 1),
+            ("5.1 -> stereo", tl.clone(), chans(&[(ids[0].0, 6)]), 2, 2),
+            ("7.1 -> mono", tl.clone(), chans(&[(ids[0].0, 8)]), 1, 2),
+            ("crossfade", cross, Synth::default(), 2, 2),
+        ];
+        for (name, t, src, ch, bound) in cases {
+            let i = live_i16(&t, Synth { chans: src.chans.clone(), ..Default::default() }, ch);
+            let f = live_f(&t, src, ch, Vec::new());
+            assert_eq!(f.got.len(), i.len(), "{name}");
+            let max = f.got.iter().zip(&i).map(|(&a, &b)| (q(a) as i32 - b as i32).abs()).max().unwrap_or(0);
+            std::println!("SR1466 {name}: max |to_i16(float) - i16| = {max} LSB (bound {bound})");
+            assert!(max <= bound, "{name}: {max} LSB over the bound {bound}");
+        }
+    }
+
+    /// (b) The float road never clamps: a hot mix (7.1 -> stereo at +24 dB) carries samples past full scale where the
+    /// i16 road clamps them; clipping is the Player's device stage's (today: none in Stria; the OS's f32 stream clips).
+    #[test]
+    fn pcmfloat_never_clamps() {
+        let (tl, ids) = atl(&[(0, 20, 30, 0)]);
+        let hot = tl.set_gain(1, 0, crate::GAIN_MAX_CDB).unwrap();
+        let i = live_i16(&hot, chans(&[(ids[0].0, 8)]), 2);
+        let f = live_f(&hot, chans(&[(ids[0].0, 8)]), 2, Vec::new());
+        let over: Vec<usize> = f.got.iter().enumerate().filter(|(_, x)| x.abs() > 1.0).map(|(j, _)| j).collect();
+        assert!(!over.is_empty(), "the hot mix exceeds full scale");
+        for j in over {
+            assert_eq!(i[j].unsigned_abs(), if f.got[j] > 0.0 { 32767 } else { 32768 }, "sample {j}: the i16 road clamps, the float road does not");
+        }
+    }
+
+    /// The offline road (`render_all`, the export's) stays i16 for any sink.
+    #[test]
+    fn pcmfloat_offline_stays_i16() {
+        let (tl, _) = atl(&[(0, 20, 30, 0)]);
+        let mut src = Synth::default();
+        let mut r = Renderer::new(&tl, 0..tl.end_playing(), &src, &Synth::default(), Budget::UNBOUNDED, Options::default()).unwrap();
+        let mut f = F { ch: 2, got: Vec::new(), i16_frames: 0, sizes: Vec::new(), i: 0 };
+        r.render_all(&mut src, &mut Frames::default(), Some(&mut f)).unwrap();
+        assert_eq!((f.got.len(), f.i16_frames), (0, 400));
+    }
+
+    /// (d) The second accumulator runs only when taken: the live float road's cost against the i16 road's, printed.
+    #[test]
+    fn pcmfloat_cost() {
+        let (tl, ids) = atl(&[(0, 0, 100, 0)]);
+        let tl = tl.set_gain(1, 0, -300).unwrap();
+        let time = |float: bool| {
+            let t0 = std::time::Instant::now();
+            for _ in 0..20 {
+                if float { live_f(&tl, chans(&[(ids[0].0, 6)]), 2, Vec::new()); } else { live_i16(&tl, chans(&[(ids[0].0, 6)]), 2); }
+            }
+            t0.elapsed().as_secs_f64()
+        };
+        let (i, f) = (time(false), time(true));
+        std::println!("SR1466 cost: 20 x 100 ticks of 5.1 -> stereo, i16 road {:.3} ms, float road {:.3} ms ({:.2}x)", i * 1e3, f * 1e3, f / i);
+    }
 }

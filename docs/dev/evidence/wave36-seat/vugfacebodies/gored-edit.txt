@@ -1,0 +1,15 @@
+GO-RED edit
+file unaos/libs/cad/vugface_core/src/journal.rs
+sha256 before eead7baae72a20e99b20e3e9207d14a31f856480585288527dd7ae672de3d8d8
+mutation:
+--- vec![format!("({})", e.text()); keys.len()]
++++ vec![slot_token(&stmt_text(bare(s)), &Slot { key: keys[0].to_string(), at: 0 }).unwrap_or_default(); keys.len()]
+command: cargo test --offline --locked -p vugface_core --test bodies -- an_expression_typed
+
+test an_expression_typed_into_a_driven_row_is_kept_and_a_number_makes_it_literal ... FAILED
+thread 'an_expression_typed_into_a_driven_row_is_kept_and_a_number_makes_it_literal' (13705) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:347:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.18s
+error: test failed, to rerun pass `-p vugface_core --test bodies`
+EXIT 101
+
+sha256 after restore eead7baae72a20e99b20e3e9207d14a31f856480585288527dd7ae672de3d8d8 (byte-identical)

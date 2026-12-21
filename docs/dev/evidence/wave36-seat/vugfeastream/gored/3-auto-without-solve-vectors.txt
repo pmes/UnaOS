@@ -1,0 +1,14 @@
+GO-RED 3-auto-without-solve-vectors
+file: unaos/libs/cad/fea_core/src/solve.rs
+mutation: replace
+  OLD: fac.as_ref().map(|x| x.bytes().saturating_add(solve_vectors))
+  NEW: fac.as_ref().map(|x| x.bytes().saturating_add(0 * solve_vectors))
+command: cargo test --offline --locked -p fea_core --test auto_road auto_takes_pcg
+rc=101
+test auto_takes_pcg_when_the_envelope_solve_vectors_do_not_fit ... FAILED
+thread 'auto_takes_pcg_when_the_envelope_solve_vectors_do_not_fit' (16175) panicked at unaos/libs/cad/fea_core/tests/auto_road.rs:57:83:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 4.89s
+error: test failed, to rerun pass `-p fea_core --test auto_road`
+sha256 before e8bd902b9412b0c1b131f66504b3dedb6b460f9bd2cd37abea1277ebc33356d6
+sha256 after  e8bd902b9412b0c1b131f66504b3dedb6b460f9bd2cd37abea1277ebc33356d6
+restored byte-identical

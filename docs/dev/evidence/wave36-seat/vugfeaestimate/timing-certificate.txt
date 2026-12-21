@@ -1,0 +1,7 @@
+featiming (dev profile, Kirsch h 5.24 PCG) before and after the conditioning certificate:
+--- before
+run (with estimate) 28.25 s; patches Patches { full: 1417, degree_one: 157, grown: 0 }
+estimate checksum 228bd1d750f4f9ae eta 2.48814415423685875e-1 patches Patches { full: 1417, degree_one: 157, grown: 0 }
+--- after
+run (with estimate) 19.73 s; patches Patches { full: 1417, degree_one: 157, grown: 0 }
+estimate checksum 228bd1d750f4f9ae eta 2.48814415423685875e-1 patches Patches { full: 1417, degree_one: 157, grown: 0 }

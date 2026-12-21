@@ -1,0 +1,7 @@
+load-gate: load 5.70 avail 15159 MB at 23:09:58
+     Running tests/mesh_stop.rs 
+test a_mesh_stops_inside_a_round_promptly_and_holds_nothing ... FAILED
+the steps of a round: ["starting a round", "the surface", "inserting points", "quality", "quadratic nodes"]
+thread 'a_mesh_stops_inside_a_round_promptly_and_holds_nothing' (21690) panicked at unaos/libs/cad/volmesh_core/tests/mesh_stop.rs:76:19:
+stopped
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.63s

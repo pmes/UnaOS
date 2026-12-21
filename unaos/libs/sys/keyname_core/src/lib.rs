@@ -43,6 +43,9 @@ pub enum Named {
     PageUp,
     PageDown,
     F3,
+    /// VUGFACE-KEYNAMES: Tab, named so a face reads one spelling; last, so every earlier variant keeps its discriminant (the
+    /// kernel Player ties `Named as u8`). No ring byte: Ctrl+i is Tab's byte 0x09 and the fold suppresses it ([`CTRL_SHARED`]).
+    Tab,
 }
 
 /// A physical key: the character it types (as delivered: `Z` is Shift+z's text) or a named key.
@@ -56,8 +59,10 @@ pub enum Key {
 /// The ring bytes are the kernel keyboard fold's (`drivers/xhci/mod.rs` `hid_key_ascii`; una_abi's `KEY_LEFT` 0x1D,
 /// `KEY_RIGHT` 0x1C, `KEY_DOWN` 0x1E, `KEY_UP` 0x1F, `KEY_ESC` 0x1B, `KEY_PGUP` 0x8F, `KEY_PGDN` 0x90; this crate does not link
 /// una_abi), Delete 0x7F, BackSpace 0x08 and Return 0x0A (the fold sends LF for Return and keypad Enter). `None`: the fold
-/// sends no byte for it: Home and End (owed NLE-JUMP-ENDS-KERNEL-BYTES, the bench's fold change), Insert, F3, keypad Delete.
-pub const NAMED: [(Named, &str, Option<char>, Option<u8>); 15] = [
+/// sends no byte for it: Home and End (owed NLE-JUMP-ENDS-KERNEL-BYTES, the bench's fold change), Insert, F3, keypad Delete,
+/// Tab. The AppKit column is NSEvent's function-key character (`NSPageUpFunctionKey` U+F72C, `NSPageDownFunctionKey` U+F72D:
+/// VUGFACE-KEYNAMES); `None` where AppKit sends a control character (BackSpace, Escape, Return, Tab) or no such key.
+pub const NAMED: [(Named, &str, Option<char>, Option<u8>); 16] = [
     (Named::Delete, "Delete", Some('\u{f728}'), Some(0x7F)),
     (Named::KpDelete, "KP_Delete", None, None),
     (Named::BackSpace, "BackSpace", None, Some(0x08)),
@@ -70,9 +75,10 @@ pub const NAMED: [(Named, &str, Option<char>, Option<u8>); 15] = [
     (Named::Right, "Right", Some('\u{f703}'), Some(0x1C)),
     (Named::Up, "Up", Some('\u{f700}'), Some(0x1F)),
     (Named::Down, "Down", Some('\u{f701}'), Some(0x1E)),
-    (Named::PageUp, "Page_Up", None, Some(0x8F)),
-    (Named::PageDown, "Page_Down", None, Some(0x90)),
+    (Named::PageUp, "Page_Up", Some('\u{f72c}'), Some(0x8F)),
+    (Named::PageDown, "Page_Down", Some('\u{f72d}'), Some(0x90)),
     (Named::F3, "F3", None, None),
+    (Named::Tab, "Tab", None, None),
 ];
 
 /// The letters whose Ctrl fold lands on a dedicated key's byte (Ctrl+h BackSpace 0x08, Ctrl+i Tab 0x09, Ctrl+j LF 0x0A =

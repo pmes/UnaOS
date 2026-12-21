@@ -1,0 +1,115 @@
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 0.53s
+     Running tests/general_kirsch.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/0b541bb63d7aee97/out/general_kirsch-0b541bb63d7aee97)
+
+running 1 test
+Kirsch 3, Heywood gross 3.0322; thickness 5 (mid-plane roller)
+| mesh | DOF | bytes | Kt | Kt / Heywood - 1 | ZZ relative eta | worst point, on_support | ms |
+  n 4: swept 1302 T10 dihedral 17.60 .. 143.74; general 2443 T10 dihedral 10.08 .. 164.79
+  cost swept n 4: nodes 2787 elements 1302 DOF 8361 held 1079 bytes 11134417 road Pcg iterations 115 residual 7.79e-10 balance force 5.44e-11 moment 3.18e-11 time 1604 ms
+| swept n 4 | 8361 | 11134417 | 2.9281 | -3.434 % | 0.0072 | (0.00, 10.00, 0.00) false | 1604 |
+  cost general n 4: nodes 4851 elements 2443 DOF 14553 held 1704 bytes 20328729 road Pcg iterations 140 residual 8.28e-10 balance force 5.35e-11 moment 2.32e-11 time 3320 ms
+| general n 4 | 14553 | 20328729 | 3.0741 | +1.381 % | 0.0073 | (0.00, 10.00, 2.50) false | 3320 |
+  n 8: swept 1590 T10 dihedral 9.96 .. 145.11; general 4218 T10 dihedral 10.01 .. 171.41
+  cost swept n 8: nodes 3399 elements 1590 DOF 10197 held 1319 bytes 13585189 road Pcg iterations 125 residual 9.02e-10 balance force 1.19e-10 moment 3.22e-11 time 2648 ms
+| swept n 8 | 10197 | 13585189 | 3.1009 | +2.264 % | 0.0035 | (0.00, 10.00, 0.00) false | 2648 |
+  cost general n 8: nodes 7490 elements 4218 DOF 22470 held 2007 bytes 34149566 road Pcg iterations 157 residual 9.05e-10 balance force 1.20e-10 moment 6.18e-12 time 6224 ms
+| general n 8 | 22470 | 34149566 | 3.0874 | +1.821 % | 0.0023 | (-0.00, 10.00, 0.00) false | 6224 |
+TARGET n 4: swept -3.434 % MISS, general +1.381 % MET (3 % of Heywood); DOF ratio general / swept 1.74, bytes ratio 1.83
+TARGET n 8: swept +2.264 % MET, general +1.821 % MET (3 % of Heywood); DOF ratio general / swept 2.20, bytes ratio 2.51
+test kirsch_on_both_roads_meets_heywood ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.06s
+
+     Running tests/kirsch_graded.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/baa7e427db935201/out/kirsch_graded-baa7e427db935201)
+
+running 2 tests
+  far field 25 at 16 per quarter circle: Aspect: element 142 at (87.500, 96.875, 1.000) has a 4.52 degree dihedral angle, outside [5, 175]; use a finer far field (a smaller h) where a thin layer lies under coarse elements, or more layers (a smaller size at that column) where the elements are taller than wide
+plate with a hole, graded: far field used 10; the largest the Aspect bound admitted at 16 per quarter circle (of 10, 12.5, 15, 20, 25, 30, 40): 20
+Kirsch 3, Heywood gross 3.0322
+| h far | edges per quarter circle | nodes | elements | DOF | bytes | road | iterations | residual | balance force / moment | ms | Kt | Kt / Heywood - 1 | Kt / 3 - 1 |
+  graded n 4: hole-face nodes (corners and mid-edge) largest |r - 10| = 0.00e0 mm
+  cost lame graded (pcg): nodes 4203 elements 2520 DOF 12609 held 701 bytes 20455753 road Pcg iterations 117 residual 8.93e-10 balance force 6.95e-11 moment 1.21e-11 time 3428 ms
+| mesh | hoop r_i | hoop r_o | u_r r_i | u_r r_o | DOF | bytes | ms |
+| graded n 8, bore 0.98, far 5 | -0.0738 % | -0.1292 % | -0.0016 % | -0.0008 % | 12609 | 20455753 | 3428 |
+| uniform h 2.5 (lame.rs, SR1333) | -0.4374 % | -0.0528 % | -0.0065 % | -0.0040 % | 9801 | 140600000 | 17564 |
+  target 1 % (plan §3.3) at r_i: MET
+WALL graded_lame_toward_the_bore 3.6 s
+test graded_lame_toward_the_bore ... ok
+  cost graded n 4 envelope: nodes 2787 elements 1302 DOF 8361 held 1079 bytes 25484537 road Envelope iterations 0 residual 1.28e-12 balance force 3.72e-13 moment 4.70e-14 time 7233 ms
+  cost graded n 4 pcg: nodes 2787 elements 1302 DOF 8361 held 1079 bytes 11134417 road Pcg iterations 195 residual 8.19e-10 balance force 5.39e-11 moment 2.21e-11 time 2143 ms
+  roads graded n 4: max |u_pcg - u_env| / max |u_env| = 6.18e-11
+  graded n 4: worst point (1.951, 9.808, 1.000) von Mises 291.85 MPa, on_support false
+| 10 | 5 | 2787 | 1302 | 8361 | 11134417 | Pcg | 195 | 8.19e-10 | 5.4e-11 / 2.2e-11 | 2227 | 2.9143 | -3.888 % | -2.856 % |
+  graded n 8: hole-face nodes (corners and mid-edge) largest |r - 10| = 0.00e0 mm
+  cost graded n 8 (pcg): nodes 3399 elements 1590 DOF 10197 held 1319 bytes 13585189 road Pcg iterations 207 residual 9.58e-10 balance force 1.61e-10 moment 3.50e-11 time 2607 ms
+  graded n 8: worst point (0.000, 10.000, 0.000) von Mises 309.76 MPa, on_support false
+| 10 | 9 | 3399 | 1590 | 10197 | 13585189 | Pcg | 207 | 9.58e-10 | 1.6e-10 / 3.5e-11 | 2601 | 3.0811 | +1.613 % | +2.705 % |
+  graded n 16: hole-face nodes (corners and mid-edge) largest |r - 10| = 1.78e-15 mm
+  cost graded n 16 (pcg): nodes 4140 elements 1941 DOF 12420 held 1614 bytes 16566764 road Pcg iterations 214 residual 8.82e-10 balance force 4.83e-11 moment 2.18e-11 time 3283 ms
+  graded n 16: worst point (0.000, 10.000, 0.000) von Mises 308.87 MPa, on_support false
+| 10 | 18 | 4140 | 1941 | 12420 | 16566764 | Pcg | 214 | 8.82e-10 | 4.8e-11 / 2.2e-11 | 3307 | 3.0846 | +1.728 % | +2.821 % |
+  graded n 4: -3.888 % with 8361 DOF, 25.5 MB, 9376 ms; uniform h 3.93 (4 per quarter circle): -3.571 % with 49167 DOF, 578.6 MB, 37244 ms; DOF ratio 0.170, bytes ratio 0.044
+  graded n 8: +1.613 % with 10197 DOF, 13.6 MB, 2607 ms; uniform h 3.93 (4 per quarter circle): -3.571 % with 49167 DOF, 578.6 MB, 37244 ms; DOF ratio 0.207, bytes ratio 0.023
+  graded n 16: +1.728 % with 12420 DOF, 16.6 MB, 3283 ms; uniform h 3.93 (4 per quarter circle): -3.571 % with 49167 DOF, 578.6 MB, 37244 ms; DOF ratio 0.253, bytes ratio 0.029
+TARGET 3 % of Heywood with 16 per quarter circle: MET (+1.728 %)
+WALL graded_hole_in_a_plate_meets_heywood 23.9 s
+test graded_hole_in_a_plate_meets_heywood ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.85s
+
+     Running tests/result_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/f9e723aa53dba3ef/out/result_bytes-f9e723aa53dba3ef)
+
+running 1 test
+| study | road | DOF | heap peak (bytes) | Cost.bytes | (Cost.bytes - heap) / Cost.bytes |
+| cantilever h 10 T10 envelope | Envelope | 819 | 1307683 | 1327339 | +1.48 % |
+| cantilever h 10 T10 PCG IC(0) | Pcg | 819 | 1143611 | 1143611 | +0.00 % |
+| cantilever h 10 T10 PCG block-Jacobi | Pcg | 819 | 953339 | 953339 | +0.00 % |
+| cantilever h 10 T4 envelope | Envelope | 165 | 130101 | 141630 | +8.14 % |
+| cantilever h 5 envelope | Envelope | 5043 | 12022515 | 12103203 | +0.67 % |
+| cantilever h 5 PCG IC(0) | Pcg | 5043 | 8199211 | 8199211 | +0.00 % |
+| transversely isotropic cantilever h 10 | Envelope | 819 | 1307683 | 1327339 | +1.48 % |
+| hanging bar h 10 | Envelope | 819 | 1307651 | 1327307 | +1.48 % |
+| Lame h 5 envelope | Envelope | 1470 | 2831406 | 2854926 | +0.82 % |
+| Lame h 5 PCG IC(0) | Pcg | 1470 | 1996654 | 1996654 | +0.00 % |
+| Kirsch h 7.86 PCG IC(0) | Pcg | 12366 | 16667382 | 16667382 | +0.00 % |
+| bore-held Lame h 5 envelope | Envelope | 5850 | 16239234 | 16332834 | +0.57 % |
+| bore-held Lame h 5 PCG IC(0) | Pcg | 5850 | 8379714 | 8379714 | +0.00 % |
+| quarter, roller on the bore h 5 | Envelope | 1470 | 2717366 | 2740886 | +0.86 % |
+| torsion h 5 PCG IC(0) | Pcg | 8568 | 14331232 | 14331232 | +0.00 % |
+| bar moved 0.1 envelope | Envelope | 5043 | 11885827 | 11966515 | +0.67 % |
+| bar moved 0.1 PCG IC(0) | Pcg | 5043 | 8149355 | 8149355 | +0.00 % |
+| guided cantilever h 5 PCG IC(0) | Pcg | 5043 | 8149355 | 8149355 | +0.00 % |
+| two pins h 5 PCG IC(0) | Pcg | 12609 | 18528993 | 18528993 | +0.00 % |
+| hole slid 0.01, no load, PCG IC(0) | Pcg | 12609 | 18506609 | 18506609 | +0.00 % |
+| lug h 10 envelope | Envelope | 2115 | 4073987 | 4107827 | +0.82 % |
+| lug h 10 PCG block-Jacobi | Pcg | 2115 | 2439507 | 2439507 | +0.00 % |
+| lug h 5 PCG block-Jacobi | Pcg | 6246 | 7567590 | 7567590 | +0.00 % |
+| remote h 5 PCG IC(0) | Pcg | 5043 | 8199211 | 8199211 | +0.00 % |
+| moment h 5 PCG IC(0) | Pcg | 5043 | 8199211 | 8199211 | +0.00 % |
+25 studies: the heap never above Cost.bytes; the largest gap 8.14 % (cantilever h 10 T4 envelope), the smallest 0.00 % (cantilever h 10 T10 PCG IC(0))
+  boundary cantilever h 5 envelope: runs at 12103203, refuses at 12103202 (TooLarge: 960 elements, 5043 DOF need 12103203 bytes, past the budget of 12103202); the refusal's heap 11982171
+  boundary Lame h 5 PCG IC(0): runs at 1996654, refuses at 1996653 (TooLarge: 234 elements, 1470 DOF need 1996654 bytes, past the budget of 1996653); the refusal's heap 1757638
+  boundary bar moved 0.1 PCG IC(0): runs at 8149355, refuses at 8149354 (TooLarge: 960 elements, 5043 DOF need 8149355 bytes, past the budget of 8149354); the refusal's heap 6670427
+  boundary lug h 10 PCG block-Jacobi: runs at 2439507, refuses at 2439506 (TooLarge: 291 elements, 2115 DOF need 2439507 bytes, past the budget of 2439506); the refusal's heap 2326347
+test the_figure_a_face_shows_bounds_the_heap_result_included ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 52.18s
+
+     Running tests/stream_peak.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/e303d2964e79c31d/out/stream_peak-e303d2964e79c31d)
+
+running 1 test
+| mesh | DOF | stored entries | matrix bytes | assemble heap peak | Assembled.bytes | bytes / matrix | time s |
+| cantilever h 3.333 T10 | 17568 | 653706 | 10599848 | 10607048 | 10607048 | 1.0007 | 0.638 |
+| cantilever h 3.333 T4 | 2790 | 49914 | 820952 | 822104 | 822104 | 1.0014 | 0.047 |
+| Kirsch uniform h 3.93 | 49167 | 1695249 | 27517328 | 27524528 | 27524528 | 1.0003 | 1.524 |
+| Kirsch graded n 16 | 12420 | 418365 | 6793208 | 6800408 | 6800408 | 1.0011 | 0.387 |
+| Lame h 2.5 | 9801 | 373572 | 6055568 | 6062768 | 6062768 | 1.0012 | 0.457 |
+| study | heap peak at the cut | heap peak now | Cost.bytes now | run s |
+| cantilever h 5 envelope | 48955952 | 12022515 | 12103203 | 1.44 |
+| Lame h 5 envelope | 11949056 | 2831406 | 2854926 | 0.31 |
+| Kirsch h 7.86 PCG (IC(0)) | 100046752 | 16667382 | 16667382 | 3.50 |
+test the_assembly_peak_is_the_matrix_and_refusals_allocate_nothing_past_the_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.98s
+

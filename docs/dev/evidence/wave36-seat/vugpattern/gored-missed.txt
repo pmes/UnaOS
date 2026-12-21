@@ -1,0 +1,9 @@
+go-red missed: unaos/libs/cad/brep_core/src/pattern.rs
+mutation: '            return Err(fault(InstanceFault::Missed));' -> '            let _ = fault(InstanceFault::Missed);'
+command: cargo test --offline -p brep_core --test pattern
+rc=101
+failed tests: ['an_instance_that_misses_splits_or_empties_refuses_with_its_index']
+errors: ['']
+sha256 before c96d5bc67abeb6250c6a5cd0a6099815cf274ec0e067c99b7cc5234d6ec8af74
+sha256 after  c96d5bc67abeb6250c6a5cd0a6099815cf274ec0e067c99b7cc5234d6ec8af74
+restored byte-identical: True

@@ -1,0 +1,581 @@
++ 2026-12-16T19:18:50Z load=5.89 cargo test -p audio_core --no-fail-fast
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 6.92s
+     Running unittests src/lib.rs (<scratch>/tgt-demuxS/debug/build/audio_core/0e084edf8c5b6ade/out/audio_core-0e084edf8c5b6ade)
+
+running 65 tests
+test aac::enc::tests::aac_enc_asc_bytes ... ok
+test aac::enc::tests::aac_enc_mdct_matches_direct ... ok
+test aac::enc::tests::aac_enc_adts_round_trip ... ok
+test aac::enc::tests::aac_enc_ms_correlated ... ok
+test aac::enc::tests::aac_enc_cpe_budget ... ok
+test aac::enc::tests::aac_enc_reservoir ... ok
+test aac::enc::tests::aac_enc_res_pe ... ok
+test aac::enc::tests::aac_enc_short_mdct_matches_direct ... ok
+test aac::enc::tests::aac_enc_short_pre_echo ... ok
+test aac::enc::tests::aac_enc_silence_tiny ... ok
+test aac::enc::tests::aac_enc_short_click_sequence ... ok
+test aac::enc::tests::aac_enc_tns_burst ... ok
+test aac::enc::tests::aac_enc_psy_flat ... ok
+test aac::enc::tests::aac_enc_tns_multi ... ok
+test aac::enc::tests::aac_enc_sine_snr ... ok
+test aac::sbr::ps_tests::identity_is_passthrough ... ok
+test aac::sbr::ps_tests::mixing_matches_iid_icc ... ok
+test aac::sbr::ps_tests::stage_iid ... ok
+test aac::sbr::tests::codebooks_are_complete_prefix_codes ... ok
+test aac::enc::tests::aac_enc_tns_norm ... ok
+test aac::sbr::tests::qmf_matches_the_definition ... ok
+test aac::sbr::tests::qmf_round_trip ... ok
+test aiff::tests::ext80 ... ok
+test bits::tests::msb_and_lsb ... ok
+test crc::tests::check_values ... ok
+test math::tests::against_std ... ok
+test math::tests::bessel_i0_is_the_series ... ok
+test aac::sbr::tests::frequency_tables_hold_their_invariants ... ok
+test md5::tests::rfc1321_suite ... ok
+test math::tests::mathone_equals_libm ... ok
+test meter::strialoudnessnext_tests::strialoudnessnext_true_peak_finds_the_intersample_peak ... ok
+test aac::enc::tests::aac_enc_psy_pred ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_k_weighting_is_the_standards_48k_table ... ok
+test aac::enc::tests::aac_enc_tns_down ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_silence_reads_the_floor ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_streaming_equals_one_push ... ok
+test meter::tests::meter_peak_holds_then_decays ... ok
+test meter::tests::meter_silence_is_the_floor ... ok
+test meter::tests::meter_sine_peak_and_rms ... ok
+test mp3::tests::huff24_code ... ok
+test ramp::tests::at_is_linear_and_truncates ... ok
+test ramp::tests::gain_q16_matches_std ... ok
+test ramp::tests::kernel_fixture_envelope ... ok
+test resample::kernel_i16::i16_bt_periods_count ... ok
+test resample::kernel_i16::i16_equal_rates_are_bit_exact ... ok
+test resample::kernel_i16::i16_frame_calls_equal_the_whole_f32_stream ... ok
+test resample::kernel_i16::i16_saturates_never_wraps ... ok
+test resample::kernel_i16::q_cost_per_frame ... ok
+test resample::kernel_i16::q_keeps_15k_going_up ... ok
+test resample::kernel_i16::q_rejects_images_going_down ... ok
+test resample::kernel_i16::q_sines_within_one_lsb ... ok
+test resample::tests::doubling_the_rate_puts_midpoints_between ... ok
+test resample::tests::equal_rates_are_bit_exact ... ok
+test resample::tests::forty_eight_k_to_forty_four_one_k ... ok
+test resample::tests::sinc_blocks_join_bit_exact ... ok
+test resample::tests::sinc_counts_like_linear_and_holds_the_anchor ... ok
+test resample::tests::sinc_equal_rates_are_bit_exact ... ok
+test resample::tests::sinc_keeps_15k_going_up ... ok
+test resample::tests::sinc_rejects_the_images_going_down ... ok
+test vorbis::tests::float32_unpack_known ... ok
+test vorbis::tests::imdct_matches_the_definition ... ok
+test wav::tests::g711_tables ... ok
+test meter::strialoudnessnext_tests::strialoudnessnext_range_reads_the_step ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_997hz_sine_reads_its_level has been running for over 60 seconds
+test meter::strialoudnessreadout_tests::strialoudnessreadout_relative_gate_drops_the_quiet_parts has been running for over 60 seconds
+test meter::strialoudnessreadout_tests::strialoudnessreadout_997hz_sine_reads_its_level ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_relative_gate_drops_the_quiet_parts ... ok
+
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 75.71s
+
+     Running tests/aac_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/201a22ca85bca9e8/out/aac_kat-201a22ca85bca9e8)
+
+running 3 tests
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test heaac_vs_ffmpeg ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test aac_fetched_streams ... ok
+test aac_vectors_vs_faad2 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+
+     Running tests/facts_testf.rs (<scratch>/tgt-demuxS/debug/build/audio_core/aff2414f8d80decb/out/facts_testf-aff2414f8d80decb)
+
+running 2 tests
+test id3_title_and_bad_input ... ok
+test testf_audio_facts_match_the_decoder ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/flac_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/4ab3ff0279b4a63a/out/flac_kat-4ab3ff0279b4a63a)
+
+running 2 tests
+nonet: curl refused (no test may leave loopback)
+test flac_subset_big ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test flac_subset ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/lossy_oracle.rs (<scratch>/tgt-demuxS/debug/build/audio_core/e60bc1f5c196b58d/out/lossy_oracle-e60bc1f5c196b58d)
+
+running 3 tests
+test probe_chromium_frames ... ignored
+test vs_reference_library ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test lossy_vs_chromium ... FAILED
+
+failures:
+
+---- lossy_vs_chromium stdout ----
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-opus.ogg
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx-opus.ogg
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/opus-trimming-test.ogg
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.ogg
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/9ch.ogg
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.mp3
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-10s-CBR-has-TOC.mp3
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/id3_png_test.mp3
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/icy_sfx.mp3
+SKIP (offline?) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/midstream_config_change.mp3
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t01.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t02.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t03.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t04.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t05.opus ch=2 frames=288067 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t06.opus ch=2 frames=287707 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t07.opus ch=2 frames=287707 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t08.opus ch=2 frames=289147 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t09.opus ch=2 frames=144547 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t10.opus ch=2 frames=145507 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t11.opus ch=2 frames=287707 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/vectors/gen/opus-t12.opus ch=2 frames=288547 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v01.ogg ch=2 frames=132300 rate=44100
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v02.ogg ch=1 frames=132300 rate=44100
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v03.ogg ch=2 frames=96000 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v04.ogg ch=2 frames=66150 rate=22050
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v05.ogg ch=1 frames=32000 rate=8000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v06.ogg ch=2 frames=144000 rate=96000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v07.ogg ch=6 frames=96000 rate=48000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v08.ogg ch=2 frames=96000 rate=32000
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v09.ogg ch=1 frames=33075 rate=11025
+OK /home/user/exec/demuxspans/unaos/libs/media/audio_core/tests/data/vorbis/v10.ogg ch=3 frames=88200 rate=44100
+opus-t01.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=inf dB max|d|=0.00e0 -> OK
+opus-t02.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=inf dB max|d|=0.00e0 -> OK
+opus-t03.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=inf dB max|d|=0.00e0 -> OK
+opus-t04.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=70.8 dB max|d|=8.14e-5 -> OK
+opus-t05.opus                            Opus 2ch 48000Hz frames ours=288067 chromium=288067 SNR=69.2 dB max|d|=1.17e-4 -> OK
+opus-t06.opus                            Opus 2ch 48000Hz frames ours=287707 chromium=287707 SNR=67.9 dB max|d|=1.24e-4 -> OK
+opus-t07.opus                            Opus 2ch 48000Hz frames ours=287707 chromium=287707 SNR=68.1 dB max|d|=1.60e-4 -> OK
+opus-t08.opus                            Opus 2ch 48000Hz frames ours=289147 chromium=289147 SNR=67.8 dB max|d|=3.39e-4 -> OK
+opus-t09.opus                            Opus 2ch 48000Hz frames ours=144547 chromium=144547 SNR=70.2 dB max|d|=2.26e-4 -> OK
+opus-t10.opus                            Opus 2ch 48000Hz frames ours=145507 chromium=145507 SNR=55.5 dB max|d|=6.83e-3 -> OK
+opus-t11.opus                            Opus 2ch 48000Hz frames ours=287707 chromium=287707 SNR=68.5 dB max|d|=1.28e-4 -> OK
+opus-t12.opus                            Opus 2ch 48000Hz frames ours=288547 chromium=288547 SNR=95.2 dB max|d|=4.37e-5 -> OK
+v01.ogg                                  Vorbis 2ch 44100Hz frames ours=132300 chromium=132300 SNR=136.5 dB max|d|=1.19e-7 -> OK
+v02.ogg                                  Vorbis 1ch 44100Hz frames ours=132300 chromium=132300 SNR=136.1 dB max|d|=8.94e-8 -> OK
+v03.ogg                                  Vorbis 2ch 48000Hz frames ours=96000 chromium=96000 SNR=136.3 dB max|d|=1.19e-7 -> OK
+v04.ogg                                  Vorbis 2ch 22050Hz frames ours=66150 chromium=66150 SNR=136.6 dB max|d|=8.94e-8 -> OK
+v05.ogg                                  Vorbis 1ch 8000Hz frames ours=32000 chromium=32000 SNR=137.0 dB max|d|=7.45e-8 -> OK
+v06.ogg                                  Vorbis 2ch 96000Hz frames ours=144000 chromium=144000 SNR=136.6 dB max|d|=8.94e-8 -> OK
+v07.ogg                                  Vorbis 6ch 48000Hz frames ours=96000 chromium=96000 SNR=0.8 dB max|d|=1.15e0 -> FAIL
+v08.ogg                                  Vorbis 2ch 32000Hz frames ours=96000 chromium=96000 SNR=136.6 dB max|d|=1.19e-7 -> OK
+v09.ogg                                  Vorbis 1ch 11025Hz frames ours=33075 chromium=33075 SNR=136.7 dB max|d|=5.96e-8 -> OK
+v10.ogg                                  Vorbis 3ch 44100Hz frames ours=88200 chromium=88200 SNR=136.4 dB max|d|=1.19e-7 -> OK
+lossy vs Chromium: 21/22 within the SNR floor; worst 0.8 dB
+
+thread 'lossy_vs_chromium' (4771) panicked at unaos/libs/media/audio_core/tests/lossy_oracle.rs:102:5:
+assertion `left == right` failed
+  left: 21
+ right: 22
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    lossy_vs_chromium
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.54s
+
+error: test failed, to rerun pass `-p audio_core --test lossy_oracle`
+     Running tests/mime_testf.rs (<scratch>/tgt-demuxS/debug/build/audio_core/0997e363d89f6cc3/out/mime_testf-0997e363d89f6cc3)
+
+running 3 tests
+test testf_m4a_decodes_aac ... ok
+test text_is_not_audio ... ok
+test testf_audio_typed ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mp3_iso.rs (<scratch>/tgt-demuxS/debug/build/audio_core/d1f136f8658aac9f/out/mp3_iso-d1f136f8658aac9f)
+
+running 1 test
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test mp3_iso_compliance ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/mp4one_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/c46ffc622180f10d/out/mp4one_kat-c46ffc622180f10d)
+
+running 3 tests
+test aac_beside_video ... ok
+test mp3_beside_video ... ok
+test mp4_byte_identical ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+
+     Running tests/ogg_container.rs (<scratch>/tgt-demuxS/debug/build/audio_core/63a8019fd18078c3/out/ogg_container-63a8019fd18078c3)
+
+running 2 tests
+test crc_drop_and_resync ... ok
+test reassembly_exact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/opus_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/8b232e64d0e3f78e/out/opus_kat-8b232e64d0e3f78e)
+
+running 2 tests
+test opus_packet_loss_bit_exact ... ok
+test opus_vectors_bit_exact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+
+     Running tests/oracle.rs (<scratch>/tgt-demuxS/debug/build/audio_core/e5efe85f832a5565/out/oracle-e5efe85f832a5565)
+
+running 2 tests
+nonet: curl refused (no test may leave loopback)
+test aiff_exact_against_generator ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test lossless_vs_chromium ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+
+     Running tests/robust.rs (<scratch>/tgt-demuxS/debug/build/audio_core/9de1e586aa6062a9/out/robust-9de1e586aa6062a9)
+
+running 6 tests
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test lossless_mutations_never_panic ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test mp3_mutations_never_panic ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test flac_mutations_never_panic ... ok
+test vorbis_mutations_never_panic ... ok
+test opus_mutations_never_panic ... ok
+test aac_mutations_never_panic ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.32s
+
+     Running tests/route.rs (<scratch>/tgt-demuxS/debug/build/audio_core/ea116b4a10ac0cdb/out/route-ea116b4a10ac0cdb)
+
+running 1 test
+test routes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/seek_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/909834ce1cd395dc/out/seek_kat-909834ce1cd395dc)
+
+running 8 tests
+nonet: curl refused (no test may leave loopback)
+test testf_m4a ... ok
+nonet: curl refused (no test may leave loopback)
+test testf_mp3 ... ok
+test testf_ogg_adts ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test testf_flac ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test ogg_adts_long_streams ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test testf_wav_aiff_pcm ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test vorbis_granule_trims ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test flac_subset_seek ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running tests/spans_door.rs (<scratch>/tgt-demuxS/debug/build/audio_core/5418787ed7f2be6f/out/spans_door-5418787ed7f2be6f)
+
+running 2 tests
+test every_door_decodes_alike_over_bytes_and_over_a_source ... ok
+test a_fault_mid_stream_is_io_and_the_same_block_asked_again_continues_sample_exact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.02s
+
+     Running tests/vplayaudio_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/85c2f22951b2dc3f/out/vplayaudio_kat-85c2f22951b2dc3f)
+
+running 3 tests
+test webm_vorbis_index_seek ... ok
+test webm_opus_discard_padding_and_seek ... ok
+test mp4_aac_mp3_beside_video ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests audio_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p audio_core --test lossy_oracle`
+rc=101

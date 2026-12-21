@@ -78,6 +78,7 @@ pub async fn ignite(synapse: Synapse) -> Result<()> {
                     ref m @ (SMessage::MediaOpened { .. }
                     | SMessage::MediaFrame { .. }
                     | SMessage::MediaEnded { .. }
+                    | SMessage::MediaWaiting { .. }
                     | SMessage::MediaError { .. }) => {
                         engine.on_media_message(m);
                     }

@@ -1,0 +1,15 @@
+GO-RED heap
+file unaos/libs/cad/vugface_core/tests/heap.rs
+sha256 before 34235814026e3651d4fc1d1bd7872945b668f80a62ee2cb8c6bfbd194ea37be9
+mutation:
+--- const PLATE_CEILING: usize = 7274496;
++++ const PLATE_CEILING: usize = 5794014;
+command: cargo test --offline --locked -p vugface_core --test heap
+
+test peak_heap_for_the_cube_mesh_and_the_cube_document ... FAILED
+thread 'peak_heap_for_the_cube_mesh_and_the_cube_document' (13904) panicked at unaos/libs/cad/vugface_core/tests/heap.rs:173:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+error: test failed, to rerun pass `-p vugface_core --test heap`
+EXIT 101
+
+sha256 after restore 34235814026e3651d4fc1d1bd7872945b668f80a62ee2cb8c6bfbd194ea37be9 (byte-identical)

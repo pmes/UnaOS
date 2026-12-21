@@ -36,6 +36,7 @@
 
 ### The Sources
 * **The FreeType Project (David Turner, Robert Wilhelm, Werner Lemberg) and Adobe Systems:** font_core's light auto-hinter and CFF hinting engine (`unaos/libs/text/font_core/src/hint/`) are reimplemented from FreeType 2.13.2 (`src/autofit`, `src/psaux`), taken under FreeType's GPL option and carried under this tree's GPL-3.0-or-later (RULINGS R87).
+* **The Independent JPEG Group:** pixel_core's JPEG decoder (`unaos/libs/media/pixel_core/src/jpeg.rs`, `src/jpeg/scaled.rs`) follows the IJG's libjpeg: the "islow" integer IDCT and the reduced-size IDCTs of `jidctred.c` (4x4, 2x2, 1x1; JPEG-DCT-SCALE SR1489), reimplemented in Rust. This software is based in part on the work of the Independent JPEG Group.
 * **The xdiff authors (Davide Libenzi; LibXDiff, Git):** GITCORE's diff (`unaos/libs/vcs/git_core`) carries xdiff's translation under this tree's GPL (RULINGS R85, R87).
 
 ## System Ratification

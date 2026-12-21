@@ -40,10 +40,10 @@ use std::time::{Duration, Instant};
 
 use bandy::{SMessage, Synapse};
 use gneiss_pal::dsp::avsync::SystemTime;
-use gneiss_pal::dsp::video::Frame;
 use tokio::sync::broadcast::error::TryRecvError;
 
-use crate::media::{AudioOut, FrameSink, Player, Tick, resonance_out};
+use crate::media::{AudioOut, Player, Tick, resonance_out};
+use timeline_core::render::FrameSink;
 use crate::media_source::{self, MediaSourceFeed};
 
 struct Session {
@@ -54,6 +54,8 @@ struct Session {
     levels: Vec<[f32; 2]>,
     /// AETHERMEDIA2 (SR134): the MediaSource feed of a `mediasource:` session.
     feed: Option<MediaSourceFeed>,
+    /// PLAYERFACE (SR1457): what the last `MediaWaiting` said (the session holds at its buffered end or a gap).
+    waiting: bool,
 }
 
 /// AETHERMEDIA2 (SR134): a `mediasource:` session not yet open (no initialization segment on every
@@ -63,31 +65,38 @@ struct PendingFeed {
     play: bool,
 }
 
-struct BusSink<'a> {
-    synapse: &'a Synapse,
-    url: &'a str,
-    audio_only: bool,
-    /// Meters waiting for the next video frame.
-    levels: &'a mut Vec<[f32; 2]>,
-    /// COLOURONE (SR328): the Player's video colour (`Player::colour`), what the frame converts by.
-    colour: Option<gneiss_pal::dsp::demux::colour::Colour>, chroma: gneiss_pal::dsp::video::Chroma, // AV1PLAYERCOLOUR (SR347): and its upsampling, `chroma_of` the video track
+/// ONEFACE-FRAMESINK step 1 (LEDGER SR1415): the bus's picture sink is THE picture sink (`render::FrameSink`). The Player
+/// hands it the RGBA the bus has always sent (its rule, `media::Player`); the frame is held until the tick returns, then
+/// the meters that came due in that tick ([`Player::take_levels`]) are applied as before (an audio-only session fires them
+/// as 0x0 frames, a video's ride its next frame, at most the last second's worth) and the frame fires carrying them: the
+/// same messages in the same order as when the meters were sink callbacks.
+#[derive(Default)]
+struct BusSink {
+    frame: Option<(i64, u32, u32, Vec<u8>)>,
 }
-impl FrameSink for BusSink<'_> {
-    fn present(&mut self, f: &Frame, _ordinal: u64) {
-        let levels = std::mem::take(self.levels);
-        self.synapse.fire(SMessage::MediaFrame { url: self.url.to_string(), pts_ns: f.pts_ns, width: f.width, height: f.height, rgba: f.to_rgba_colour(self.colour.as_ref(), self.chroma), levels });
+impl FrameSink for BusSink {
+    fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.frame = Some((out_t, w, h, rgba.to_vec()));
     }
-    fn levels(&mut self, pts_ns: i64, peaks: &[[f32; 2]]) {
-        if self.audio_only {
-            self.synapse.fire(SMessage::MediaFrame { url: self.url.to_string(), pts_ns, width: 0, height: 0, rgba: Vec::new(), levels: peaks.to_vec() });
+}
+
+/// SR1415: one tick's meters and frame on the bus (see [`BusSink`]).
+fn fire_tick(synapse: &Synapse, url: &str, audio_only: bool, levels: &mut Vec<[f32; 2]>, due: Vec<crate::media::Levels>, frame: Option<(i64, u32, u32, Vec<u8>)>) {
+    for (pts_ns, peaks, _) in due {
+        if audio_only {
+            synapse.fire(SMessage::MediaFrame { url: url.to_string(), pts_ns, width: 0, height: 0, rgba: Vec::new(), levels: peaks });
         } else {
-            self.levels.extend_from_slice(peaks);
+            levels.extend_from_slice(&peaks);
             // a video's meters ride its frames; keep at most the last second's worth
-            let n = self.levels.len();
+            let n = levels.len();
             if n > 20 {
-                self.levels.drain(..n - 20);
+                levels.drain(..n - 20);
             }
         }
+    }
+    if let Some((pts_ns, width, height, rgba)) = frame {
+        let levels = std::mem::take(levels);
+        synapse.fire(SMessage::MediaFrame { url: url.to_string(), pts_ns, width, height, rgba, levels });
     }
 }
 
@@ -139,8 +148,22 @@ impl MediaService {
                             continue;
                         }
                         let audio_only = !s.player.info().has_video;
-                        let mut sink = BusSink { synapse: &synapse, url, audio_only, levels: &mut s.levels, colour: s.player.colour().copied(), chroma: s.player.video_track().map_or(gneiss_pal::dsp::video::Chroma::Nearest, gneiss_pal::dsp::video::chroma_of) };
-                        if s.player.tick(&mut sink) == Tick::Ended && s.playing {
+                        let mut sink = BusSink::default();
+                        let ticked = s.player.tick(&mut sink);
+                        fire_tick(&synapse, url, audio_only, &mut s.levels, s.player.take_levels(), sink.frame); // SR1415: the tick's meters, then its frame
+                        if s.player.waiting() != s.waiting {
+                            // PLAYERFACE (SR1457): the live session's stall, once at each change (HTML `waiting` / `playing`)
+                            s.waiting = s.player.waiting();
+                            synapse.fire(SMessage::MediaWaiting { url: url.clone(), waiting: s.waiting });
+                        }
+                        if ticked == Tick::Stopped {
+                            // DEMUX-READ-SPANS-PLAYER (SR1436): the file failed under the session: the one MediaError with the
+                            // editor's sentence, nothing after it (no frame: the face keeps the last one up beside the words)
+                            s.ended = true;
+                            synapse.fire(SMessage::MediaError { url: url.clone(), error: s.player.stopped().unwrap_or("stopped").to_string() });
+                            continue;
+                        }
+                        if ticked == Tick::Ended && s.playing {
                             s.ended = true;
                             let st = s.player.stats();
                             synapse.fire(SMessage::MediaEnded { url: url.clone(), presented: st.presented, dropped: st.dropped });
@@ -175,12 +198,17 @@ fn open(synapse: &Synapse, url: &str, display_hz: u32, with_audio: bool) -> Opti
         None
     };
     let Some(path) = local_path(url) else { return err("only local files (file://) are opened by Stria".into()) };
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
+    // DEMUX-READ-SPANS-PLAYER (LEDGER SR1436): the file through its source, never read whole, and opened ONCE: the
+    // rate the resonance stream opens with is asked of the open the Player then plays (no second parse).
+    let src = match crate::file_at::open(&path) {
+        Ok(f) => f,
         Err(e) => return err(format!("{}: {e}", path.display())),
     };
-    // Peek the audio rate to open a matching resonance stream.
-    let rate = Player::probe_audio_rate(&bytes);
+    let opened = match crate::media_open::Opened::from_source(src) {
+        Ok(o) => o,
+        Err(e) => return err(e.to_string()),
+    };
+    let rate = opened.audio_rate();
     let (engine, out): (Option<resonance::AudioEngine>, Option<Box<dyn AudioOut>>) = if with_audio && rate > 0 {
         match resonance_out(rate) {
             Some((e, f)) => (Some(e), Some(Box::new(f))),
@@ -189,7 +217,7 @@ fn open(synapse: &Synapse, url: &str, display_hz: u32, with_audio: bool) -> Opti
     } else {
         (None, None)
     };
-    match Player::open(bytes, Arc::new(SystemTime::new()), out, display_hz) {
+    match Player::open_opened(opened, Arc::new(SystemTime::new()), out, display_hz) {
         Ok(player) => {
             let i = player.info().clone(); let info = crate::media::summary_line(&i); // STRIAINFOBITRATEFACE (SR734): the one-line summary, taken before the literal moves i.video
             synapse.fire(SMessage::MediaOpened {
@@ -202,7 +230,7 @@ fn open(synapse: &Synapse, url: &str, display_hz: u32, with_audio: bool) -> Opti
                 real_video: i.real_video,
                 audio_clock: i.audio_clock, info,
             });
-            Some(Session { player, _engine: engine, playing: false, ended: false, levels: Vec::new(), feed: None })
+            Some(Session { player, _engine: engine, playing: false, ended: false, levels: Vec::new(), feed: None, waiting: false })
         }
         Err(e) => err(e.to_string()),
     }
@@ -289,7 +317,7 @@ fn poll_feeds(synapse: &Synapse, sessions: &mut HashMap<String, Session>, feeds:
                 if p.play {
                     player.play();
                 }
-                sessions.insert(url, Session { player, _engine: engine, playing: p.play, ended: false, levels: Vec::new(), feed: Some(p.feed) });
+                sessions.insert(url, Session { player, _engine: engine, playing: p.play, ended: false, levels: Vec::new(), feed: Some(p.feed), waiting: false });
             }
             Err(e) => synapse.fire(SMessage::MediaError { url, error: e.to_string() }),
         }

@@ -1,0 +1,24 @@
+bar: 2697 T10, rounds 1 [], dihedral 10.19, nodes+tets hash c04cd9ef3a498af5, 0.24s
+plate minus r5: 10101 T10, rounds 2 [tiling x2 min 1.008], dihedral 10.17, nodes+tets hash 42e481850c5b250d, 0.29s
+Kirsch quarter t5: 3280 T10, rounds 3 [protection vertex x2 min 7.500; tiling x10 min 2.732], dihedral 10.05, nodes+tets hash a7e7b8c5e3d5607a, 0.32s
+L bracket: 6362 T10, rounds 2 [protection wall x4 min 3.021], dihedral 10.01, nodes+tets hash 6ad83c99144b4610, 0.20s
+boss r5: 10037 T10, rounds 1 [], dihedral 10.09, nodes+tets hash 7ec0f2dfdb4d00cb, 0.20s
+fillet r3: 5645 T10, rounds 1 [], dihedral 10.05, nodes+tets hash fc50a9ef97e5c211, 0.13s
+round pocket r5: 10623 T10, rounds 2 [tiling x2 min 0.868], dihedral 10.01, nodes+tets hash fcaeedfd2bab9783, 0.34s
+square pocket: 1705 T10, rounds 1 [], dihedral 10.92, nodes+tets hash 95f18586a18273a3, 0.09s
+thin 20x10x1: 1379 T10, rounds 2 [protection vertex x2 min 1.500], dihedral 10.23, nodes+tets hash fc788980dd97dca7, 0.07s
+plate minus r5 q2: 2894 T10, rounds 1 [], dihedral 5.07, nodes+tets hash cc8b53ffd89ca44d, 0.10s
+plate minus r5 q8: 33648 T10, rounds 3 [tiling x2 min 0.531; tiling x2 min 0.515], dihedral 10.03, nodes+tets hash 2879f8346fff6dff, 1.19s
+thin 20x10x1 h5: 1379 T10, min dihedral 10.23; tip 1.379530e-2 mm vs strip + shear 1.389638e-2: -0.727 %; energy 6.897629e-3
+L bracket h5: 6362 T10, min dihedral 10.01; energy 62.320533 N mm; y 40 face mean z -1.246397e-1 mm; peak gauss 295.846 MPa
+/home/user/exec/vugthin/docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/bracket-full.vug study t1: SOLVED 13.8s; min dihedral 5.02; 35032 T10 53508 nodes; peak 59.189966 MPa at (5.093, 17.314, 8.140); safety Some(Some(3.97026755756286)); bytes 262013708; iterations 77
+
+thread 'main' (10451) panicked at /rustc/76456a688bc0ed897fa23a677d4ddb5b3fdb575a/library/std/src/io/stdio.rs:1162:9:
+failed printing to stdout: Broken pipe (os error 32)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+/home/user/exec/vugthin/docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/encl-study.vug study t1: SOLVED 110.7s; min dihedral 5.00; 69461 T10 115651 nodes; peak 50.260431 MPa at (77.699, 3.691, 22.803); safety Some(Some(5.491397360415455)); bytes 537693977; iterations 240
+
+thread 'main' (10592) panicked at /rustc/76456a688bc0ed897fa23a677d4ddb5b3fdb575a/library/std/src/io/stdio.rs:1162:9:
+failed printing to stdout: Broken pipe (os error 32)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+/home/user/exec/vugthin/docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/shaft-study.vug study t1: FAULT 0.0s study t1 (line 19) did not mesh: MeshTooCoarse: at h 3 the edge [edge [blend fillet [edge [swept revolve l3] [swept revolve l4]]] [blend fillet [edge [swept revolve l3] [swept revolve l4]]]] spans more than 45 degrees of its circle per element edge; h=0.785398 or quarter=<n> meshes it

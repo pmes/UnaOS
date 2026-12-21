@@ -73,7 +73,13 @@ pub fn survey_of(bytes: &[u8]) -> Result<Survey, Error> {
 
 impl Demuxer {
     /// NLEPROBE (SR195): the editor's probe of this file — one [`StreamSurvey`] per track, from the sample table.
+    /// DEMUX-READ-TABLE (SR1477): on a paged open ([`Demuxer::paged`]) every stream WHOLE through
+    /// [`Demuxer::try_survey`]; a read fault there cannot be named here and answers NO streams (never a partial one):
+    /// read [`Demuxer::try_survey`] to name it.
     pub fn survey(&self) -> Survey {
+        if self.paged() {
+            return self.try_survey().unwrap_or_else(|_| Survey { format: self.format(), duration_ns: self.duration_ns(), streams: Vec::new() });
+        }
         let streams = self
             .tracks()
             .iter()
@@ -88,7 +94,7 @@ impl Demuxer {
                     if s.keyframe {
                         keyframes.push(s.pts);
                     }
-                    let off = s.pts - s.dts;
+                    let off = s.pts.saturating_sub(s.dts); // DEMUX-LYING (SR1422): a lying table cannot panic the probe
                     composition_offsets.push(off);
                     if off != 0 || prev_pts.is_some_and(|p| s.pts < p) {
                         reordered = true;

@@ -1,0 +1,14 @@
+demux_core rc=0 15:04:58
+thumb_core rc=0 15:07:59
+audio_core rc=0 15:11:34
+gneiss_pal rc=0 15:11:45
+nle rc=0 15:12:14
+matrix rc=0 15:19:17
+stria rc=101 15:22:16
+timeline_core --no-run rc=0 15:22:42
+export_core --no-run rc=0 15:22:55
+play-check --no-run rc=0 15:23:02
+aether --no-run rc=0 15:31:34
+DONE
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 0.00s

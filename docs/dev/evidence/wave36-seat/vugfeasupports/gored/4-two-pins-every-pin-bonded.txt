@@ -1,0 +1,15 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/support.rs
+--- old
+                        if on {
+                            push(&mut nodes, node, d, 0.0, si, hard)?;
+--- new
+                        if on || true {
+                            push(&mut nodes, node, d, 0.0, si, hard)?;
+command: cargo test --offline --locked -p fea_core --test two_pins
+rc=101
+thread 'two_pins_carry_the_statics_and_nothing_depends_on_the_axes' (24237) panicked at unaos/libs/cad/fea_core/tests/two_pins.rs:70:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.42s
+error: test failed, to rerun pass `-p fea_core --test two_pins`
+sha256 before b93c6c19523087c56d39e45e805c75444ca03c8d780015d080a227406829a9f8
+sha256 after  b93c6c19523087c56d39e45e805c75444ca03c8d780015d080a227406829a9f8
+restored byte-identical: True

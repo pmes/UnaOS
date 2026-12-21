@@ -36,7 +36,7 @@ impl<E: fmt::Display> fmt::Display for DriveFail<E> {
             DriveFail::Render(R::NoStream(s, k)) => write!(f, "source {} has no {} stream", s.0, if *k == Kind::Video { "video" } else { "audio" }),
             DriveFail::Render(R::Demux(m)) => write!(f, "a reel could not be read: {m}"),
             DriveFail::Render(R::Decode(m)) => write!(f, "a picture could not be decoded: {m}"),
-            DriveFail::Render(R::Format { src, rate, channels }) => write!(f, "source {} has {channels} channels at {rate} Hz: no downmix for that many channels (mono, stereo and 5.1 play in any project)", src.0),
+            DriveFail::Render(R::Format { src, rate, channels }) => write!(f, "source {} has {channels} channels at {rate} Hz: no downmix for {channels} channels (1 to 8 play in any project)", src.0), // RENDER-CHANNEL-MAP-ALL (SR1463)
             DriveFail::Render(R::Short(s)) => write!(f, "source {} ended before the timeline did", s.0),
             DriveFail::Render(R::NoSize) => f.write_str("the timeline has no picture size to export"),
             DriveFail::Render(R::Schedule(e)) => write!(f, "the timeline could not be scheduled: {e:?}"),
@@ -44,6 +44,7 @@ impl<E: fmt::Display> fmt::Display for DriveFail<E> {
             DriveFail::Render(R::Size { src: Some(s), w, h, max }) => write!(f, "source {} states a {w}x{h} picture; a side is 1 to {max} pixels", s.0),
             DriveFail::Render(R::Size { src: None, w, h, max }) => write!(f, "the export size {w}x{h} is refused; a side is 1 to {max} pixels"),
             DriveFail::Render(R::Count { src, what, said, room }) => write!(f, "source {}'s {what} claims {said} where {room} fit", src.0),
+            DriveFail::Render(R::Growing { src, what }) => write!(f, "source {} is still growing: {what}", src.0), // LIVEGROW (SR1431)
         }
     }
 }
@@ -94,7 +95,7 @@ impl<F: Files> Export<F> {
 pub fn drive<S: Source, F: Files>(r: &mut Renderer<S>, src: &mut S, x: &mut Export<F>, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<(), DriveFail<F::Error>> {
     let fmt = r.format();
     x.set_audio_fmt(fmt);
-    let total = r.steps().iter().filter(|s| s.kind == Kind::Video).count() as u64;
+    let total = r.video_total(src).map_err(DriveFail::Render)?; // LONGPLAY (SR1448): the range's video steps, whole or windowed
     let tb = r.timeline().tb;
     let mut done = 0u64;
     loop {
@@ -113,6 +114,7 @@ pub fn drive<S: Source, F: Files>(r: &mut Renderer<S>, src: &mut S, x: &mut Expo
                 }
             }
             Video::NotDue => unreachable!("offline: every step is due"),
+            Video::Waiting { .. } => unreachable!("offline: a growing source is refused before any step (LIVEGROW SR1431)"),
             Video::End => break,
         }
     }

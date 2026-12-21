@@ -1,0 +1,12 @@
+GO-RED 6 fea_core: a std:: path inserted before '    let nn = nodes.len();' in unaos/libs/cad/fea_core/src/assemble.rs
+command: cargo check --offline --locked -p fea_core --no-default-features
+rc=101
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/fea_core/src/assemble.rs:84:26
+   |
+84 |         let _std_probe = std::vec::Vec::<u8>::new();
+--
+error: could not compile `fea_core` (lib) due to 1 previous error
+sha256 before 48abedd44faa57dc7aeb4fc515429dc37e00a592efc61471479363e3a31be07f
+sha256 after  48abedd44faa57dc7aeb4fc515429dc37e00a592efc61471479363e3a31be07f
+restored byte-identical

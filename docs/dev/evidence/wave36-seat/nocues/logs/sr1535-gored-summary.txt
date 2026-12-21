@@ -1,0 +1,20 @@
+gate-removed rc=101
+test a_far_seek_waits_while_it_walks_then_shows_the_whole_walks_picture ... FAILED
+thread 'a_far_seek_waits_while_it_walks_then_shows_the_whole_walks_picture' (26351) panicked at handlers/stria/tests/nocues_player.rs:136:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.12s
+gate-removed restored identical
+stop-unnamed rc=101
+test an_invalid_cluster_stops_the_wait_by_name ... FAILED
+thread 'an_invalid_cluster_stops_the_wait_by_name' (26424) panicked at handlers/stria/tests/nocues_player.rs:179:27:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.02s
+stop-unnamed restored identical
+note-dropped rc=101
+test a_cueless_reel_answers_not_yet_until_walked_then_the_whole_walks_pictures ... FAILED
+thread 'a_cueless_reel_answers_not_yet_until_walked_then_the_whole_walks_pictures' (26497) panicked at handlers/stria/tests/nocues_player.rs:102:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.01s
+note-dropped restored identical
+pin-second-load rc=101
+test playerface_one_open_one_parse_by_the_reads ... FAILED
+thread 'playerface_one_open_one_parse_by_the_reads' (26578) panicked at handlers/stria/tests/playerface.rs:521:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.04s
+pin-second-load restored identical

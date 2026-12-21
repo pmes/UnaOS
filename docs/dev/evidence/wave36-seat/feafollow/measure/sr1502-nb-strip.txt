@@ -1,0 +1,6 @@
+strip: lateral-torsional 4.013 sqrt(E I G J) / L^2 = 3.373 times 100 N
+cantilever strip h 2: 62109 DOF; static 6.15 s; envelope profile 19457808 flops 5.42e9 bytes 158146832; K + 1e6 Kg: pivot -1.543e8 at row 22958: a factor in (0, 1e6] (0.12 s)
+  with the 1e-8 diagonal margin: refused
+  sweep: ["1e0 pd", "1e1 NOT", "1e2 NOT", "1e3 NOT", "1e4 NOT", "1e5 NOT", "1e6 NOT"]
+  the first factor bracketed in [3.561663, 3.561666] by 25 factors
+  product LOBPCG: 90 iterations 29.10 s; factors [3.5616629180631727] local [false] reversed false

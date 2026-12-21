@@ -1,0 +1,6 @@
++ 2026-12-16T20:52:05Z load=1.06 1.47 tree=8dba0283b me cargo test --offline -p gneiss_pal --test audio_track
+test mp3_in_mp4_with_the_lame_edit_equals_the_file_decode ... FAILED
+test flac_in_mp4_and_matroska_is_exact ... FAILED
+thread 'mp3_in_mp4_with_the_lame_edit_equals_the_file_decode' (26449) panicked at libs/gneiss_pal/tests/audio_track.rs:78:17:
+thread 'flac_in_mp4_and_matroska_is_exact' (26448) panicked at libs/gneiss_pal/tests/audio_track.rs:78:17:
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.27s

@@ -1,0 +1,3 @@
+AMBERTHUMBS SR1483: thumb_core and its whole dependency closure built for x86_64-unknown-none (core + alloc only, no std)
+$ cargo check -p thumb_core --lib --target x86_64-unknown-none -Z build-std=core,alloc
+    Finished `dev` profile [unoptimized] target(s) in 0.18s

@@ -1,0 +1,87 @@
+VUGFACECUT (SR1343) commit 2 suites (after merging c83fa0188): the same command as suites.txt
+== at the tree: EXIT 0, 564 passed / 0 failed
+unittests 3 0
+tests/bool.rs 7 0
+tests/coincident.rs 18 0
+tests/curves.rs 5 0
+tests/fillet.rs 19 0
+tests/names.rs 12 0
+tests/primitives.rs 9 0
+tests/ssi.rs 6 0
+tests/sweep.rs 7 0
+tests/validate.rs 5 0
+unittests 0 0
+tests/bool.rs 15 0
+tests/diff.rs 10 0
+tests/doc.rs 24 0
+tests/flush.rs 3 0
+tests/from_sketch.rs 4 0
+tests/intent.rs 14 0
+tests/intent_scan.rs 25 0
+tests/names.rs 12 0
+tests/param.rs 13 0
+unittests 3 0
+tests/kat.rs 14 0
+tests/linalg.rs 5 0
+tests/prop.rs 6 0
+tests/quadric.rs 10 0
+unittests 0 0
+tests/make.rs 15 0
+tests/pocket.rs 13 0
+tests/rest.rs 6 0
+tests/sim.rs 7 0
+tests/slice.rs 9 0
+unittests 0 0
+tests/formats.rs 11 0
+tests/mesh.rs 10 0
+tests/threemf.rs 9 0
+unittests 0 0
+unittests 0 0
+tests/drag.rs 3 0
+tests/erase.rs 4 0
+tests/profile.rs 3 0
+tests/solve.rs 10 0
+unittests 0 0
+unittests 0 0
+tests/deviation.rs 43 0
+tests/fillet.rs 9 0
+tests/journal.rs 22 0
+tests/photo.rs 46 0
+tests/sketch.rs 12 0
+tests/view.rs 12 0
+unittests 0 0
+tests/bodies.rs 15 0
+tests/cut.rs 8 0
+tests/edgeref.rs 9 0
+tests/face.rs 14 0
+tests/heap.rs 1 0
+tests/leaves.rs 8 0
+tests/pull.rs 16 0
+tests/pull.rs 0 0
+tests/pull.rs 0 0
+tests/pull.rs 0 0
+tests/pull.rs 0 0
+tests/pull.rs 0 0
+tests/pull.rs 0 0
+tests/pull.rs 0 0
+tests/pull.rs 0 0
+tests/pull.rs 0 0
+
+== base names (509 at 102fff888) missing at the tree (3):
+test a_flush_cut_is_refused_by_name_with_its_hint_and_nothing_changes ... ok
+test coplanar_union_refuses_by_name ... ok
+test every_existing_fixture_draws_the_bodies_the_face_draws_today ... ok
+   a_flush_cut_is_refused_by_name_with_its_hint_and_nothing_changes and coplanar_union_refuses_by_name: removed / renamed by the fold (absent at c83fa0188, SR1337 / SR1344); every_existing_fixture_draws_the_bodies_the_face_draws_today: retired by SR1343 commit 1 (its successor every_existing_fixture_replays_the_bodies_stated_here)
+== vugface_core 71 = the fold's 38 + SR1343's 33 (cut 8, edgeref 9, pull 16); vug-view 144; cube PNG sha256 ca3c101ed7c4857bbc9e1456254d372ef06ecd11c63955bbf1d6d1f6f37fa1b2 equal
+== measured (tests/pull.rs, --nocapture, run5 / run4):
+PREVIEW (this profile): one candidate replay + tessellation 5.28 ms; one 800x600 frame 215.69 ms
+VUGFACE HEAP: face-made pocket 800x600 + one regenerate peak=5854165 B
+behind: rel 6.339929627703777e-16
+boss: rel 2.917094954902225e-16
+boss: rel 8.751284864706674e-16
+common: rel 5.428146656092994e-16
+partly on: rel 1.5938193556931188e-16
+pocket: rel 7.78287777855882e-16
+pocket: rel 9.339453334270583e-16
+through: rel 1.297586436009064e-15
+== no_std: cargo check -p vugface_core --no-default-features rc 0

@@ -1,0 +1,136 @@
+== condition (a): struct literal / destructuring of brep_core Face/Edge/Vertex outside brep_core/src
+-- this tree (1094b8238), every .rs outside unaos/libs/cad/brep_core/src, files that use brep_core:
+tools/scan/src/main.rs:134:    Deviation(DeviationError), GdtFace { face: String }, GdtKind { face: String, kind: &'static str }, GdtWithoutAgainst, GdtDatumFace { label: char, face: String }, GdtDatum { face: String, error: scan_core::gdt::DatumError }, // VUGSCANGDT (SR542): the `--gdt` road's refusals; VUGSCANGDTDATUMS (SR552) the `--datum` ones
+tools/scan/src/main.rs:940:        let Some(i) = names.iter().position(|n| n == face) else { return Err(Refusal::GdtFace { face: face.clone() }) };
+tools/scan/src/main.rs:1020:        let Some(i) = names.iter().position(|n| n == face) else { return Err(Refusal::GdtDatumFace { label, face: face.clone() }) };
+unaos/libs/cad/doc_core/src/intent.rs:200:        Fault::NoSuchEdge { name: n, .. } => format!("no-such-edge({})", n),
+unaos/libs/cad/doc_core/src/intent.rs:201:        Fault::AmbiguousEdge { name: n, .. } => format!("ambiguous-edge({})", n),
+unaos/libs/cad/doc_core/src/replay.rs:56:    NoSuchEdge { name: String, edges: Vec<String> },
+unaos/libs/cad/doc_core/src/replay.rs:58:    AmbiguousEdge { name: String, edges: Vec<String> },
+unaos/libs/cad/doc_core/src/replay.rs:388:                fail(r, line, id, Fault::NoSuchEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+unaos/libs/cad/doc_core/src/replay.rs:392:                fail(r, line, id, Fault::AmbiguousEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+unaos/libs/cad/doc_core/src/replay.rs:501:            Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
+unaos/libs/cad/doc_core/src/replay.rs:502:            Fault::AmbiguousEdge { name, .. } => write!(f, "AmbiguousEdge({:?})", name),
+unaos/libs/cad/doc_core/tests/doc.rs:511:    let Fault::NoSuchEdge { name, edges } = &r.failures[0].fault else { panic!("{:?}", r.failures) };
+unaos/libs/cad/scan_core/tests/gdt.rs:362:    assert_eq!(at([top, d.faces + 3, my]), Err(DatumError::NoFace { label: 'B', face: d.faces + 3 }));
+unaos/libs/cad/step_core/tests/step.rs:388:fn the_face<'a>(b: &'a Brep, pick: impl Fn(&Surface) -> bool, what: &str) -> &'a brep_core::Face {
+vessels/vug-view/src/deviation.rs:453:    let i = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtFace {face}"))? as u32;
+vessels/vug-view/src/deviation.rs:585:                    lost.get_or_insert(format!("GdtDatumFace {} {}", scan_core::gdt::DATUM_LABELS[k], name(d[k]).unwrap_or_default()));
+vessels/vug-view/src/deviation.rs:633:        faces[k] = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtDatumFace {} {face}", scan_core::gdt::DATUM_LABELS[k]))? as u32;
+vessels/vug-view/src/journal.rs:886:            Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } if held_roots(&self.faults).iter().take_while(|r| r.as_str() != id).all(|r| !self.fixable(r)) => self.solid_fixes(i, &f.fault, line), // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the loops / the edge names; VUGFACEJOURNALHOLDMANY (SR609): the first held root's card only; VUGFACEJOURNALHOLDREST (SR611): the first held root WITH a fix (no earlier held root has one)
+vessels/vug-view/src/journal.rs:1201:            Fault::NoSuchEdge { name, edges } | Fault::AmbiguousEdge { name, edges } => {
+vessels/vug-view/src/journal.rs:1237:    matches!(f, Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. })
+vessels/vug-view/src/sketch.rs:134:pub struct SketchFace {
+vessels/vug-view/src/sketch.rs:251:impl SketchFace {
+vessels/vug-view/src/sketch.rs:253:    pub fn new(plane: Frame) -> SketchFace {
+vessels/vug-view/src/sketch.rs:258:        let mut f = SketchFace {
+vessels/vug-view/src/sketch.rs:1245:impl SketchFace {
+vessels/vug-view/src/sketch.rs:1555:impl SketchFace {
+vessels/vug-view/src/sketch.rs:1559:    pub fn over(plane: Frame, mut sketch: Sketch) -> SketchFace {
+vessels/vug-view/tests/journal.rs:31:fn face(vw: &Viewer) -> &SketchFace {
+vessels/vug-view/tests/journal.rs:893:    assert!(matches!(vw.view.design.journal.faults[0].fault, doc_core::Fault::NoSuchEdge { .. }), "{:?}", vw.view.design.journal.faults);
+vessels/vug-view/tests/sketch.rs:30:fn face(vw: &Viewer) -> &SketchFace {
+-- origin/exec-rmbp-vugvolmesh @ 066553e9e:
+origin/exec-rmbp-vugvolmesh:tools/scan/src/main.rs:134:    Deviation(DeviationError), GdtFace { face: String }, GdtKind { face: String, kind: &'static str }, GdtWithoutAgainst, GdtDatumFace { label: char, face: String }, GdtDatum { face: String, error: scan_core::gdt::DatumError }, // VUGSCANGDT (SR542): the `--gdt` road's refusals; VUGSCANGDTDATUMS (SR552) the `--datum` ones
+origin/exec-rmbp-vugvolmesh:tools/scan/src/main.rs:940:        let Some(i) = names.iter().position(|n| n == face) else { return Err(Refusal::GdtFace { face: face.clone() }) };
+origin/exec-rmbp-vugvolmesh:tools/scan/src/main.rs:1020:        let Some(i) = names.iter().position(|n| n == face) else { return Err(Refusal::GdtDatumFace { label, face: face.clone() }) };
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/src/intent.rs:200:        Fault::NoSuchEdge { name: n, .. } => format!("no-such-edge({})", n),
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/src/intent.rs:201:        Fault::AmbiguousEdge { name: n, .. } => format!("ambiguous-edge({})", n),
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/src/replay.rs:56:    NoSuchEdge { name: String, edges: Vec<String> },
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/src/replay.rs:58:    AmbiguousEdge { name: String, edges: Vec<String> },
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/src/replay.rs:388:                fail(r, line, id, Fault::NoSuchEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/src/replay.rs:392:                fail(r, line, id, Fault::AmbiguousEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/src/replay.rs:501:            Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/src/replay.rs:502:            Fault::AmbiguousEdge { name, .. } => write!(f, "AmbiguousEdge({:?})", name),
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/doc_core/tests/doc.rs:511:    let Fault::NoSuchEdge { name, edges } = &r.failures[0].fault else { panic!("{:?}", r.failures) };
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/scan_core/tests/gdt.rs:362:    assert_eq!(at([top, d.faces + 3, my]), Err(DatumError::NoFace { label: 'B', face: d.faces + 3 }));
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/step_core/tests/step.rs:388:fn the_face<'a>(b: &'a Brep, pick: impl Fn(&Surface) -> bool, what: &str) -> &'a brep_core::Face {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/deviation.rs:453:    let i = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtFace {face}"))? as u32;
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/deviation.rs:585:                    lost.get_or_insert(format!("GdtDatumFace {} {}", scan_core::gdt::DATUM_LABELS[k], name(d[k]).unwrap_or_default()));
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/deviation.rs:633:        faces[k] = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtDatumFace {} {face}", scan_core::gdt::DATUM_LABELS[k]))? as u32;
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/journal.rs:886:            Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } if held_roots(&self.faults).iter().take_while(|r| r.as_str() != id).all(|r| !self.fixable(r)) => self.solid_fixes(i, &f.fault, line), // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the loops / the edge names; VUGFACEJOURNALHOLDMANY (SR609): the first held root's card only; VUGFACEJOURNALHOLDREST (SR611): the first held root WITH a fix (no earlier held root has one)
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/journal.rs:1201:            Fault::NoSuchEdge { name, edges } | Fault::AmbiguousEdge { name, edges } => {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/journal.rs:1237:    matches!(f, Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. })
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/sketch.rs:134:pub struct SketchFace {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/sketch.rs:251:impl SketchFace {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/sketch.rs:253:    pub fn new(plane: Frame) -> SketchFace {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/sketch.rs:258:        let mut f = SketchFace {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/sketch.rs:1245:impl SketchFace {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/sketch.rs:1555:impl SketchFace {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/src/sketch.rs:1559:    pub fn over(plane: Frame, mut sketch: Sketch) -> SketchFace {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/tests/journal.rs:31:fn face(vw: &Viewer) -> &SketchFace {
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/tests/journal.rs:893:    assert!(matches!(vw.view.design.journal.faults[0].fault, doc_core::Fault::NoSuchEdge { .. }), "{:?}", vw.view.design.journal.faults);
+origin/exec-rmbp-vugvolmesh:vessels/vug-view/tests/sketch.rs:30:fn face(vw: &Viewer) -> &SketchFace {
+-- origin/exec-rmbp-vugfeaelement @ 310c05946:
+origin/exec-rmbp-vugfeaelement:tools/scan/src/main.rs:134:    Deviation(DeviationError), GdtFace { face: String }, GdtKind { face: String, kind: &'static str }, GdtWithoutAgainst, GdtDatumFace { label: char, face: String }, GdtDatum { face: String, error: scan_core::gdt::DatumError }, // VUGSCANGDT (SR542): the `--gdt` road's refusals; VUGSCANGDTDATUMS (SR552) the `--datum` ones
+origin/exec-rmbp-vugfeaelement:tools/scan/src/main.rs:940:        let Some(i) = names.iter().position(|n| n == face) else { return Err(Refusal::GdtFace { face: face.clone() }) };
+origin/exec-rmbp-vugfeaelement:tools/scan/src/main.rs:1020:        let Some(i) = names.iter().position(|n| n == face) else { return Err(Refusal::GdtDatumFace { label, face: face.clone() }) };
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/src/intent.rs:200:        Fault::NoSuchEdge { name: n, .. } => format!("no-such-edge({})", n),
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/src/intent.rs:201:        Fault::AmbiguousEdge { name: n, .. } => format!("ambiguous-edge({})", n),
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/src/replay.rs:56:    NoSuchEdge { name: String, edges: Vec<String> },
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/src/replay.rs:58:    AmbiguousEdge { name: String, edges: Vec<String> },
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/src/replay.rs:388:                fail(r, line, id, Fault::NoSuchEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/src/replay.rs:392:                fail(r, line, id, Fault::AmbiguousEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/src/replay.rs:501:            Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/src/replay.rs:502:            Fault::AmbiguousEdge { name, .. } => write!(f, "AmbiguousEdge({:?})", name),
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/doc_core/tests/doc.rs:511:    let Fault::NoSuchEdge { name, edges } = &r.failures[0].fault else { panic!("{:?}", r.failures) };
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/scan_core/tests/gdt.rs:362:    assert_eq!(at([top, d.faces + 3, my]), Err(DatumError::NoFace { label: 'B', face: d.faces + 3 }));
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/step_core/tests/step.rs:388:fn the_face<'a>(b: &'a Brep, pick: impl Fn(&Surface) -> bool, what: &str) -> &'a brep_core::Face {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/deviation.rs:453:    let i = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtFace {face}"))? as u32;
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/deviation.rs:585:                    lost.get_or_insert(format!("GdtDatumFace {} {}", scan_core::gdt::DATUM_LABELS[k], name(d[k]).unwrap_or_default()));
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/deviation.rs:633:        faces[k] = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtDatumFace {} {face}", scan_core::gdt::DATUM_LABELS[k]))? as u32;
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/journal.rs:886:            Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } if held_roots(&self.faults).iter().take_while(|r| r.as_str() != id).all(|r| !self.fixable(r)) => self.solid_fixes(i, &f.fault, line), // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the loops / the edge names; VUGFACEJOURNALHOLDMANY (SR609): the first held root's card only; VUGFACEJOURNALHOLDREST (SR611): the first held root WITH a fix (no earlier held root has one)
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/journal.rs:1201:            Fault::NoSuchEdge { name, edges } | Fault::AmbiguousEdge { name, edges } => {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/journal.rs:1237:    matches!(f, Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. })
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/sketch.rs:134:pub struct SketchFace {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/sketch.rs:251:impl SketchFace {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/sketch.rs:253:    pub fn new(plane: Frame) -> SketchFace {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/sketch.rs:258:        let mut f = SketchFace {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/sketch.rs:1245:impl SketchFace {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/sketch.rs:1555:impl SketchFace {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/src/sketch.rs:1559:    pub fn over(plane: Frame, mut sketch: Sketch) -> SketchFace {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/tests/journal.rs:31:fn face(vw: &Viewer) -> &SketchFace {
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/tests/journal.rs:893:    assert!(matches!(vw.view.design.journal.faults[0].fault, doc_core::Fault::NoSuchEdge { .. }), "{:?}", vw.view.design.journal.faults);
+origin/exec-rmbp-vugfeaelement:vessels/vug-view/tests/sketch.rs:30:fn face(vw: &Viewer) -> &SketchFace {
+-- origin/exec-rmbp-vuganalysis @ c4b912f58:
+origin/exec-rmbp-vuganalysis:tools/scan/src/main.rs:134:    Deviation(DeviationError), GdtFace { face: String }, GdtKind { face: String, kind: &'static str }, GdtWithoutAgainst, GdtDatumFace { label: char, face: String }, GdtDatum { face: String, error: scan_core::gdt::DatumError }, // VUGSCANGDT (SR542): the `--gdt` road's refusals; VUGSCANGDTDATUMS (SR552) the `--datum` ones
+origin/exec-rmbp-vuganalysis:tools/scan/src/main.rs:940:        let Some(i) = names.iter().position(|n| n == face) else { return Err(Refusal::GdtFace { face: face.clone() }) };
+origin/exec-rmbp-vuganalysis:tools/scan/src/main.rs:1020:        let Some(i) = names.iter().position(|n| n == face) else { return Err(Refusal::GdtDatumFace { label, face: face.clone() }) };
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/src/intent.rs:200:        Fault::NoSuchEdge { name: n, .. } => format!("no-such-edge({})", n),
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/src/intent.rs:201:        Fault::AmbiguousEdge { name: n, .. } => format!("ambiguous-edge({})", n),
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/src/replay.rs:56:    NoSuchEdge { name: String, edges: Vec<String> },
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/src/replay.rs:58:    AmbiguousEdge { name: String, edges: Vec<String> },
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/src/replay.rs:388:                fail(r, line, id, Fault::NoSuchEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/src/replay.rs:392:                fail(r, line, id, Fault::AmbiguousEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/src/replay.rs:501:            Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/src/replay.rs:502:            Fault::AmbiguousEdge { name, .. } => write!(f, "AmbiguousEdge({:?})", name),
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/doc_core/tests/doc.rs:511:    let Fault::NoSuchEdge { name, edges } = &r.failures[0].fault else { panic!("{:?}", r.failures) };
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/scan_core/tests/gdt.rs:362:    assert_eq!(at([top, d.faces + 3, my]), Err(DatumError::NoFace { label: 'B', face: d.faces + 3 }));
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/step_core/tests/step.rs:388:fn the_face<'a>(b: &'a Brep, pick: impl Fn(&Surface) -> bool, what: &str) -> &'a brep_core::Face {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/deviation.rs:453:    let i = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtFace {face}"))? as u32;
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/deviation.rs:585:                    lost.get_or_insert(format!("GdtDatumFace {} {}", scan_core::gdt::DATUM_LABELS[k], name(d[k]).unwrap_or_default()));
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/deviation.rs:633:        faces[k] = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtDatumFace {} {face}", scan_core::gdt::DATUM_LABELS[k]))? as u32;
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/journal.rs:886:            Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } if held_roots(&self.faults).iter().take_while(|r| r.as_str() != id).all(|r| !self.fixable(r)) => self.solid_fixes(i, &f.fault, line), // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the loops / the edge names; VUGFACEJOURNALHOLDMANY (SR609): the first held root's card only; VUGFACEJOURNALHOLDREST (SR611): the first held root WITH a fix (no earlier held root has one)
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/journal.rs:1201:            Fault::NoSuchEdge { name, edges } | Fault::AmbiguousEdge { name, edges } => {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/journal.rs:1237:    matches!(f, Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. })
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/sketch.rs:134:pub struct SketchFace {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/sketch.rs:251:impl SketchFace {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/sketch.rs:253:    pub fn new(plane: Frame) -> SketchFace {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/sketch.rs:258:        let mut f = SketchFace {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/sketch.rs:1245:impl SketchFace {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/sketch.rs:1555:impl SketchFace {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/src/sketch.rs:1559:    pub fn over(plane: Frame, mut sketch: Sketch) -> SketchFace {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/tests/journal.rs:31:fn face(vw: &Viewer) -> &SketchFace {
+origin/exec-rmbp-vuganalysis:vessels/vug-view/tests/journal.rs:893:    assert!(matches!(vw.view.design.journal.faults[0].fault, doc_core::Fault::NoSuchEdge { .. }), "{:?}", vw.view.design.journal.faults);
+origin/exec-rmbp-vuganalysis:vessels/vug-view/tests/sketch.rs:30:fn face(vw: &Viewer) -> &SketchFace {
+
+== exact pattern '(^|[^A-Za-z0-9_:])(brep_core::)?(Face|Edge|Vertex) *\{' (a struct literal or a destructuring pattern of a type named Face / Edge / Vertex)
+-- this tree 1094b8238, files naming brep_core, outside unaos/libs/cad/brep_core/src:
+unaos/libs/cad/step_core/tests/step.rs:388:fn the_face<'a>(b: &'a Brep, pick: impl Fn(&Surface) -> bool, what: &str) -> &'a brep_core::Face {
+-- origin/exec-rmbp-vugvolmesh @ 066553e9e:
+origin/exec-rmbp-vugvolmesh:unaos/libs/cad/step_core/tests/step.rs:388:fn the_face<'a>(b: &'a Brep, pick: impl Fn(&Surface) -> bool, what: &str) -> &'a brep_core::Face {
+-- origin/exec-rmbp-vugfeaelement @ 310c05946:
+origin/exec-rmbp-vugfeaelement:unaos/libs/cad/step_core/tests/step.rs:388:fn the_face<'a>(b: &'a Brep, pick: impl Fn(&Surface) -> bool, what: &str) -> &'a brep_core::Face {
+-- origin/exec-rmbp-vuganalysis @ c4b912f58:
+origin/exec-rmbp-vuganalysis:unaos/libs/cad/step_core/tests/step.rs:388:fn the_face<'a>(b: &'a Brep, pick: impl Fn(&Surface) -> bool, what: &str) -> &'a brep_core::Face {
+-- end of census

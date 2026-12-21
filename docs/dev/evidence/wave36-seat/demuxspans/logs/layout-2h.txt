@@ -1,0 +1,26 @@
+mp4 progressive (co64): file 7274861 B, 3 top-level boxes
+  ftyp x1 bytes=32 biggest=32
+  moov x1 bytes=6239821 biggest=6239821
+  mdat x1 bytes=1035008 biggest=1035008
+mp4 fragmented 1 s + sidx: file 11234925 B, 27003 top-level boxes
+  ftyp x1 bytes=32 biggest=32
+  moov x1 bytes=1053 biggest=1053
+  sidx x1 bytes=162040 biggest=162040
+  moof x13500 bytes=9928800 biggest=952
+  mdat x13500 bytes=1143000 biggest=110
+mp4 fragmented 1 s + mfra: file 11466257 B, 27003 top-level boxes
+  ftyp x1 bytes=32 biggest=32
+  moov x1 bytes=1053 biggest=1053
+  moof x13500 bytes=9928800 biggest=952
+  mdat x13500 bytes=1143000 biggest=110
+  mfra x1 bytes=393372 biggest=393372
+webm, ~1 s Clusters, no Cues: file 4219234 B
+  0x1549A966 x1 bytes=61 biggest=61 children=0
+  0x1654AE6B x1 bytes=128 biggest=128 children=0
+  0x1F43B675 x7188 bytes=4219001 biggest=589 children=524688
+webm, ~1 s Clusters, Cues: file 4341486 B
+  0x114D9B74 x1 bytes=26 biggest=26 children=0
+  0x1549A966 x1 bytes=61 biggest=61 children=0
+  0x1654AE6B x1 bytes=128 biggest=128 children=0
+  0x1F43B675 x7188 bytes=4219001 biggest=589 children=524688
+  0x1C53BB6B x1 bytes=122226 biggest=122226 children=0

@@ -1,0 +1,5 @@
+strip h = t / 1: 1986 T10; tip -0.451 %; sigma_xx +0.195 %
+strip h = t / 2: 24003 T10; tip -0.237 %; sigma_xx +0.118 %
+strip h = t / 3: 36815 T10; tip -0.206 %; sigma_xx +0.021 %
+test a_thin_strip_converges_toward_plate_theory ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 27.82s

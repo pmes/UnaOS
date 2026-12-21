@@ -1,0 +1,22 @@
+23c-buckling-with-a-temperature-refused: 960x600
+keys: x, r on the fixed-free column with temperature=100 added: refused by name
+
+[panel] STUDY T1 OF BAR: BUCKLING, 1 MODE;
+[panel] ELEMENT SIZE H 5 MM, CURVES AT THE
+[panel] MESHER'S OWN COUNT
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED)
+[panel] SUPPORT ROOT: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] (PLANE, 100.0 MM²)
+[panel] LOAD HEAT: A UNIFORM TEMPERATURE CHANGE
+[panel] OF 100 K
+[panel] LOAD TOP: FORCE [0 0 -1000] N ON
+[panel] [EXTRUDE CAP_END 0 0] (PLANE, 100.0
+[panel] MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] CANNOT RUN: T1 (LINE 13):
+[panel] TEMPERATUREINKIND: A TEMPERATURE DOES
+[panel] NOT ENTER A BUCKLING STUDY HERE; IT IS
+[panel] A LOAD OF A STRESS STUDY ONLY

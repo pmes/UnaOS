@@ -1,0 +1,3 @@
++ 2026-12-16T22:13:50Z load=3.33 3.65 tree=6f9181fb6 de cargo test --offline -p demux_core --test spans_nocues planted
+test a_cluster_id_planted_in_a_payload_is_never_taken_for_a_cluster ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 5.24s

@@ -1,0 +1,38 @@
+mutation budget-check-after-alloc on unaos/libs/cad/geom_core/src/linalg.rs
+sha256 before 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6
+sha256 after restore 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6 IDENTICAL
+command cargo test -p geom_core --test sparse_budget -- budget_refuses_before_allocating --exact
+rc 101
+--- output ---
+
+running 1 test
+test budget_refuses_before_allocating ... FAILED
+
+failures:
+
+---- budget_refuses_before_allocating stdout ----
+from_triplets: bound 262672 measured peak 169352
+from_full_triplets: bound 739616 measured peak 438920
+rcm: bound 131336 measured peak 131336
+envelope factor: bound 1204064 measured peak 1204064 profile 141867
+
+thread 'budget_refuses_before_allocating' (6272) panicked at unaos/libs/cad/geom_core/tests/sparse_budget.rs:135:5:
+refused factor allocated 1204064
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: sparse_budget::budget_refuses_before_allocating
+   3: sparse_budget::budget_refuses_before_allocating::{closure#0}
+   4: <sparse_budget::budget_refuses_before_allocating::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    budget_refuses_before_allocating
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.63s
+     Running tests/sparse_budget.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugB/debug/build/geom_core/98fb2c913b67817d/out/sparse_budget-98fb2c913b67817d)
+error: test failed, to rerun pass `-p geom_core --test sparse_budget`

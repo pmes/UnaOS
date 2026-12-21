@@ -1,0 +1,26 @@
++ 2026-12-16T19:03:49Z load=1.65 cargo test -p audio_core --test spans_door a_fault_mid_stream
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 3.33s
+     Running tests/spans_door.rs (<scratch>/tgt-demuxS/debug/build/audio_core/5418787ed7f2be6f/out/spans_door-5418787ed7f2be6f)
+
+running 1 test
+test a_fault_mid_stream_is_io_and_the_same_block_asked_again_continues_sample_exact ... FAILED
+
+failures:
+
+---- a_fault_mid_stream_is_io_and_the_same_block_asked_again_continues_sample_exact stdout ----
+
+thread 'a_fault_mid_stream_is_io_and_the_same_block_asked_again_continues_sample_exact' (30170) panicked at unaos/libs/media/audio_core/tests/spans_door.rs:221:17:
+assertion `left == right` failed: opus-t01-in-webm: the fault at call 201 (busy=false) is Error::Io once
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_fault_mid_stream_is_io_and_the_same_block_asked_again_continues_sample_exact
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 5.04s
+
+error: test failed, to rerun pass `-p audio_core --test spans_door`
+rc=101

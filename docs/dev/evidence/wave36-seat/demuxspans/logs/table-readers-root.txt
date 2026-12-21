@@ -1,0 +1,52 @@
+handlers/stria/src/nle.rs:175:                demux.track_samples(i).map(|s| tb.to_ns(s.pts)).min().unwrap_or(0)
+handlers/stria/src/decode_swap.rs:137:        let &s = demux.samples().get(key)?;
+handlers/stria/src/decode_swap.rs:249:    (Arc::as_ptr(&demux.bytes()) as usize, if demux.indexed() { usize::MAX } else { demux.samples().len() })
+handlers/stria/src/decode_swap.rs:272:            let Some(first) = c.samples().first().map(|s| s.offset) else { continue };
+handlers/stria/src/decode_swap.rs:273:            covered = c.samples().iter().map(|s| c.tracks()[s.track_index].to_ns(s.pts)).max().unwrap_or(covered);
+handlers/stria/src/decode_swap.rs:285:        for s in demux.samples().iter().filter(|s| s.track_index == ti && s.keyframe) {
+handlers/stria/src/media.rs:348:                                let first = demux.track_samples(idx).map(|s| t.to_ns(s.pts)).min().unwrap_or(0) - timing.shift_ns;
+handlers/stria/src/media.rs:363:                    demux.track_samples(vi).map(|s| vt.to_ns(s.pts)).min()
+handlers/stria/src/media.rs:641:                d.track_samples(vi).filter(|s| vt.to_ns(s.pts) < ns).count() as u64
+handlers/stria/src/media.rs:931:        let exhausted = self.demux.as_ref().is_none_or(|d| d.position() >= d.samples().len());
+handlers/stria/src/media.rs:971:                .samples()
+handlers/stria/src/media.rs:980:                .unwrap_or(demux.samples().len());
+handlers/stria/src/media.rs:983:        if demux.position() < demux.samples().len() || ended {
+handlers/stria/src/media.rs:1053:    let origin = d.track_samples(i).map(|s| t.to_ns(s.pts)).min().unwrap_or(0);
+handlers/stria/src/media.rs:1315:    let bytes = demux.and_then(|d| Some(d.track_samples(d.track_index(track.id)?).map(|s| s.size as u64).sum::<u64>())).unwrap_or(0);
+handlers/stria/tests/nle_export.rs:152:    let data: Vec<u8> = d.track_samples(0).flat_map(|s| d.packet_at(s).data).collect();
+handlers/stria/tests/nle_export.rs:182:    let units: Vec<Vec<u8>> = d.track_samples(0).map(|s| d.packet_at(s).data).collect();
+handlers/stria/tests/nle_export.rs:249:    for (i, s) in d.track_samples(0).copied().collect::<Vec<_>>().iter().enumerate() {
+handlers/stria/tests/nle_export.rs:269:    let data: Vec<u8> = d.track_samples(1).flat_map(|s| d.packet_at(s).data).collect();
+handlers/stria/tests/nle_export.rs:309:    for (i, s) in d.track_samples(0).copied().collect::<Vec<_>>().iter().enumerate() {
+handlers/stria/tests/nle_export.rs:337:    for (i, s) in d.track_samples(0).copied().collect::<Vec<_>>().iter().enumerate() {
+handlers/stria/tests/nle_export.rs:379:    for (i, s) in d.track_samples(0).copied().collect::<Vec<_>>().iter().enumerate() {
+handlers/stria/tests/nle_export.rs:434:    for (i, s) in d.track_samples(0).copied().collect::<Vec<_>>().iter().enumerate() {
+handlers/stria/tests/nle_export.rs:545:    let samples: Vec<_> = d.track_samples(0).copied().collect();
+handlers/stria/tests/nle_export.rs:556:    let data: Vec<u8> = d.track_samples(1).flat_map(|s| d.packet_at(s).data).collect();
+handlers/stria/tests/nle_export.rs:863:    let bytes: u64 = d.track_samples(0).map(|s| d.packet_at(s).data.len() as u64).sum();
+handlers/stria/tests/nle_export.rs:864:    let frames = d.track_samples(0).count() as u64;
+handlers/stria/tests/nle_export.rs:884:    let coded: u64 = d.track_samples(0).map(|s| d.packet_at(s).data.len() as u64 * 8).sum(); assert!(coded.abs_diff(400_000 * frames / 25) <= 400_000, "coded {coded} bits (avgBitrate {avg}) within one CpbSize of 400000 x {frames} / 25 (the HRD bound; 258360 measured on this 1.4 s clip)");
+handlers/stria/tests/nle_export.rs:1180:        let a: Vec<_> = dp.track_samples(t).map(|s| (dp.packet_at(s).data, s.pts, s.dts, s.keyframe)).collect();
+handlers/stria/tests/nle_export.rs:1181:        let b: Vec<_> = df.track_samples(t).map(|s| (df.packet_at(s).data, s.pts, s.dts, s.keyframe)).collect();
+handlers/stria/tests/nle.rs:937:    for s in out.track_samples(0).copied().collect::<Vec<_>>() {
+handlers/stria/tests/nle.rs:7621:    assert_eq!((d.tracks()[v].width, d.tracks()[v].height, d.track_samples(v).count()), (32, 24, 50));
+handlers/stria/tests/nle.rs:9595:        assert_eq!(d.samples().iter().map(|s| s.duration).sum::<u64>(), 96_000, "{magic:?}");
+handlers/stria/tests/nle.rs:11517:        assert_eq!(d.samples().iter().map(|s| s.duration).sum::<u64>(), 96_000, "{magic:?}");
+handlers/stria/tests/nle.rs:31915:    d.samples().iter().map(|s| (s.offset, s.size, s.pts, s.duration)).collect()
+handlers/stria/tests/nle.rs:31962:        assert_eq!(d.samples().iter().map(|s| s.duration).sum::<u64>(), 2400, "{magic:?}");
+handlers/stria/tests/media.rs:1228:    let s9 = d.packet_at(&d.samples()[9]);
+handlers/stria/tests/media.rs:1286:    for (spec, s) in t.samples.iter_mut().zip(mp4.samples()) {
+handlers/stria/tests/media.rs:1491:    let s6 = d.packet_at(&d.samples()[6]);
+handlers/stria/tests/media.rs:2030:    let bytes: u64 = d.track_samples(d.track_index(t.id).unwrap()).map(|s| s.size as u64).sum();
+libs/gneiss_pal/src/dsp/video.rs:394:        let pk = d.packet_at(d.track_samples(0).nth(1).unwrap());
+libs/gneiss_pal/src/dsp/audio_track.rs:91:        let first = demux.track_samples(idx).map(|s| track.to_ns(s.pts)).min().unwrap_or(0);
+unaos/libs/media/export_core/tests/common/mod.rs:344:    d.track_samples(i).map(|s| (d.sample_data(s).to_vec(), s.pts, s.dts, s.duration, s.keyframe, s.offset)).collect()
+unaos/libs/media/export_core/tests/stop.rs:75:                let frames: u64 = d.track_samples(0).map(|s| d.sample_data(s).len() as u64 / 4).sum();
+unaos/libs/media/h264enc_core/tests/mux.rs:69:    let samples: Vec<_> = d.track_samples(0).copied().collect();
+unaos/libs/media/audio_core/src/container.rs:79:    let units: Vec<(usize, usize)> = d.track_samples(idx).map(|s| (s.offset as usize, s.size as usize)).collect();
+unaos/libs/media/audio_core/src/container.rs:174:        let samples: Vec<Sample> = d.track_samples(idx).copied().collect();
+unaos/libs/media/audio_core/src/container.rs:381:        let units: Vec<Sample> = d.track_samples(idx).copied().collect();
+unaos/libs/media/audio_core/tests/mp4one_kat.rs:147:    let units: Vec<_> = d.track_samples(ai).map(|s| (d.packet_at(s).data, s.duration as u32)).collect();
+unaos/libs/media/audio_core/tests/vplayaudio_kat.rs:99:        let units: Vec<_> = d.track_samples(ai).map(|s| (d.packet_at(s).data, s.duration as u32)).collect();
+unaos/libs/media/audio_core/tests/vplayaudio_kat.rs:194:    let last = dm.samples().last().unwrap().discard_ns;
+unaos/crates/user-stria/src/main.rs:329:                    s.vpts0 = d.track_index(v.id).and_then(|i| d.track_samples(i).map(|x| x.pts).min()).unwrap_or(0);

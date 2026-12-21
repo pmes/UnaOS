@@ -1,0 +1,22 @@
+cantilever h 5: 19803 DOF; assembly (K, M) 0.06 s; SA 0.19 s; LOBPCG 86 iterations (850 V-cycles), 12.80 s; peak heap 72 MB; residuals ["4e-5", "7e-6", "1e-5", "4e-6", "2e-7", "1e-6"]
+  mode 1: 51.0260 Hz  [x 55% y 6% ry 34% ]
+  mode 2: 51.0281 Hz  [x 6% y 55% rx 34% ]
+  mode 3: 318.8556 Hz  [x 17% ry 17% ]
+  mode 4: 318.8652 Hz  [y 17% rx 17% ]
+  mode 5: 888.7286 Hz  [x 6% ry 9% ]
+  mode 6: 888.7471 Hz  [y 6% rx 9% ]
+  CLOSED cantilever h 5 | cantilever 1 (pair) | 50.9613 Hz | FE 51.0260 Hz | +0.127 %
+  CLOSED cantilever h 5 | cantilever 2 (pair) | 319.3690 Hz | FE 318.8652 Hz | -0.158 %
+  CLOSED cantilever h 5 | cantilever 3 (pair) | 894.2424 Hz | FE 888.7471 Hz | -0.615 %
+cantilever h 3.3333333: 73629 DOF; assembly (K, M) 0.26 s; SA 0.74 s; LOBPCG 47 iterations (460 V-cycles), 35.13 s; peak heap 275 MB; residuals ["3e-5", "2e-5", "6e-6", "4e-6", "2e-6", "2e-6"]
+  mode 1: 51.0099 Hz  [x 55% y 7% ry 34% ]
+  mode 2: 51.0107 Hz  [x 7% y 55% rx 34% ]
+  mode 3: 318.7475 Hz  [x 17% ry 17% ]
+  mode 4: 318.7523 Hz  [y 17% rx 17% ]
+  mode 5: 888.3906 Hz  [x 6% ry 10% ]
+  mode 6: 888.4034 Hz  [y 6% rx 10% ]
+  CLOSED cantilever h 3.3333333 | cantilever 1 (pair) | 50.9613 Hz | FE 51.0099 Hz | +0.095 %
+  CLOSED cantilever h 3.3333333 | cantilever 2 (pair) | 319.3690 Hz | FE 318.7523 Hz | -0.193 %
+  CLOSED cantilever h 3.3333333 | cantilever 3 (pair) | 894.2424 Hz | FE 888.4034 Hz | -0.653 %
+test sr1491_kinds ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.33s

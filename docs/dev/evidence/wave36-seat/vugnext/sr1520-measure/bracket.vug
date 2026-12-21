@@ -1,0 +1,22 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point a sketch=s1 x=0 y=0
+point b sketch=s1 x=60 y=0
+point c sketch=s1 x=60 y=5
+point d sketch=s1 x=5 y=5
+point e sketch=s1 x=5 y=50
+point f sketch=s1 x=0 y=50
+line l1 sketch=s1 a=a b=b
+line l2 sketch=s1 a=b b=c
+line l3 sketch=s1 a=c b=d
+line l4 sketch=s1 a=d b=e
+line l5 sketch=s1 a=e b=f
+line l6 sketch=s1 a=f b=a
+extrude br sketch=s1 outer=l1 dir=[0 1 0] length=40
+sketch s2 o=[0 0 5] z=[0 0 1] x=[1 0 0]
+point h1p sketch=s2 x=40 y=12
+circle h1 sketch=s2 centre=h1p r=3.3
+point h2p sketch=s2 x=40 y=28
+circle h2 sketch=s2 centre=h2p r=3.3
+extrude c1 sketch=s2 outer=h1 dir=[0 0 -1] length=5 as=cut into=br
+extrude c2 sketch=s2 outer=h2 dir=[0 0 -1] length=5 as=cut into=br

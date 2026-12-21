@@ -1,0 +1,12 @@
+plate minus r5 q4 [scoped (today)]: 10101 T10, 14790 nodes, rounds 2 [tiling x2 min 1.008], dihedral 10.17 .. 163.63, bad left 10, volume rel 8.367e-7, 0.30s
+   plate minus r5 q4 solve: energy 349.873722 N mm, end ux 2.319329e-2 mm, peak nodal von Mises 345.156 MPa at (20.00,10.00,8.65), peak gauss 343.697, 1.9s
+plate minus r5 q8 [scoped (today)]: 33648 T10, 47657 nodes, rounds 3 [tiling x2 min 0.531; tiling x2 min 0.515], dihedral 10.03 .. 165.61, bad left 38, volume rel 5.599e-8, 1.15s
+   plate minus r5 q8 solve: energy 349.948785 N mm, end ux 2.320320e-2 mm, peak nodal von Mises 343.806 MPa at (20.07,10.00,7.58), peak gauss 342.452, 9.2s
+round pocket r5 q4 [scoped (today)]: 10623 T10, 15402 nodes, rounds 2 [tiling x2 min 0.868], dihedral 10.01 .. 165.03, bad left 36, volume rel 4.387e-7, 0.36s
+   round pocket r5 q4 solve: energy 313.203443 N mm, end ux 2.083538e-2 mm, peak nodal von Mises 262.493 MPa at (15.32,14.78,3.94), peak gauss 329.968, 2.4s
+plate minus r5 q4 [near tie everywhere]: 9290 T10, 13648 nodes, rounds 1 [], dihedral 5.02 .. 170.17, bad left 14, volume rel 8.345e-7, 0.21s
+   plate minus r5 q4 solve: energy 349.869890 N mm, end ux 2.317977e-2 mm, peak nodal von Mises 341.270 MPa at (20.04,20.00,5.99), peak gauss 343.236, 1.9s
+plate minus r5 q8 [near tie everywhere]: 32274 T10, 45712 nodes, rounds 1 [], dihedral 10.01 .. 168.34, bad left 60, volume rel 5.788e-8, 0.64s
+   plate minus r5 q8 solve: energy 349.948406 N mm, end ux 2.319794e-2 mm, peak nodal von Mises 344.154 MPa at (20.13,20.00,5.65), peak gauss 343.475, 9.5s
+round pocket r5 q4 [near tie everywhere]: 9681 T10, 14066 nodes, rounds 1 [], dihedral 10.00 .. 166.63, bad left 38, volume rel 5.060e-7, 0.20s
+   round pocket r5 q4 solve: energy 313.195091 N mm, end ux 2.083425e-2 mm, peak nodal von Mises 283.576 MPa at (15.02,15.49,4.00), peak gauss 341.127, 1.9s

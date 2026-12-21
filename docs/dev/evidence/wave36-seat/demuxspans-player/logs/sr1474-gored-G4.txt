@@ -1,0 +1,10 @@
++ 2026-12-16T22:11:38Z load=4.08 3.69 tree=6f9181fb6 de cargo test --offline -p demux_core --test spans_nocues
+test a_file_with_cues_opens_exactly_as_before ... ok
+test a_cueless_open_reads_its_head_only ... ok
+test a_cluster_id_planted_in_a_payload_is_never_taken_for_a_cluster ... FAILED
+test a_lying_duration_is_declared_but_seeks_and_playback_end_at_the_last_cluster ... FAILED
+test a_cueless_file_opened_by_its_head_plays_and_seeks_as_the_whole_walk ... FAILED
+assertion `left == right` failed: known-size claim: seek to 513000000 lands on the walk's keyframe
+assertion `left == right` failed: a seek past the real end clamps to the last keyframe
+assertion `left == right` failed: plain: seek to 513000000 lands on the walk's keyframe
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s

@@ -1,0 +1,136 @@
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:310:63
+    |
+310 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6910:9
+     |
+6910 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6910 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6916:9
+     |
+6916 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6916 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling export_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/export_core)
+warning: field `fragmented` is never read
+   --> unaos/libs/media/export_core/src/sink.rs:184:5
+    |
+159 | pub struct Export<F: Files> {
+    |            ------ field in this struct
+...
+184 |     fragmented: bool,
+    |     ^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `export_core` (lib) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 1.02s
+     Running tests/fmp4.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/b5f037719c54c8e9/out/fmp4-b5f037719c54c8e9)
+
+running 3 tests
+test streamfmp4_export_takes_an_append_only_volume ... FAILED
+test streamfmp4_failed_write_leaves_nothing ... ok
+test streamfmp4_export_holds_the_progressive_samples ... FAILED
+
+failures:
+
+---- streamfmp4_export_takes_an_append_only_volume stdout ----
+
+thread 'streamfmp4_export_takes_an_append_only_volume' (3274) panicked at unaos/libs/media/export_core/tests/fmp4.rs:113:9:
+assertion `left == right` failed: fragmented true: Some("the export could not write its file: write at 40 below the end 74662")
+  left: false
+ right: true
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- streamfmp4_export_holds_the_progressive_samples stdout ----
+h264-aac: progressive 74662 B, fragmented 74662 B, 0 fragments
+
+thread 'streamfmp4_export_holds_the_progressive_samples' (3273) panicked at unaos/libs/media/export_core/tests/fmp4.rs:60:9:
+h264-aac: 4 s in 1 s fragments
+
+
+failures:
+    streamfmp4_export_holds_the_progressive_samples
+    streamfmp4_export_takes_an_append_only_volume
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7.74s
+
+error: test failed, to rerun pass `-p export_core --test fmp4`

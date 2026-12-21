@@ -1,0 +1,9 @@
+go-red nostd-doc: unaos/libs/cad/doc_core/src/replay.rs
+mutation: 'fn mirror_step(' -> 'fn _x() { std::println!("x"); }\nfn mirror_step('
+command: cargo check --offline -p doc_core --no-default-features
+rc=101
+failed tests: []
+errors: ['', '[E0433]']
+sha256 before 3ae4080f781f1f1438acf2c4a1ff118c6bc83727a0abf63f98f4a3fab09a9ecc
+sha256 after  3ae4080f781f1f1438acf2c4a1ff118c6bc83727a0abf63f98f4a3fab09a9ecc
+restored byte-identical: True

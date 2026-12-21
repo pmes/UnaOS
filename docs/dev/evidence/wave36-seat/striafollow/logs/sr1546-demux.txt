@@ -1,0 +1,97 @@
+load-gate: load 3.39 avail 15463 MB disk 17G at 18:43:53
+   Compiling demux_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/audio_core)
+warning: unused import: `std::sync::Arc`
+  --> unaos/libs/media/demux_core/tests/spans_nocues.rs:10:5
+   |
+10 | use std::sync::Arc;
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `demux_core` (test "spans_nocues") generated 1 warning (run `cargo fix --test "spans_nocues" -p demux_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 6.45s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/1995a38ebfd43e7e/out/demux_core-1995a38ebfd43e7e)
+
+running 29 tests
+test build::btrt_kats::btrt_is_the_last_child_in_both_writers ... ok
+test build::btrt_kats::btrt_is_written_only_when_given_and_reads_back ... ok
+test build::chapters_mkv_kats::striachaptersmkv_mkv_chapters_bytes ... ok
+test build::mkv_stream_kats::mkv_refuses_by_name_and_the_rule ... ok
+test build::mkv_stream_kats::mkv_aac_track_and_its_edit_list ... ok
+test build::stream_kats::coded_video_track_is_the_retired_literal ... ok
+test build::chapters_mkv_kats::striachaptersmkv_chapters_read_back ... ok
+test build::stream_kats::streamed_moov_is_the_one_shot_moov ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_encd_titles ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_moof_samples ... ok
+test build::striachaptersqtmore_kats::striachaptersqtmore_utf16_bom_titles ... ok
+test build::striachaptersqtprobe_kats::striachaptersqtprobe_chap_track_read_back ... ok
+test build::stream_kats::streamed_interleave_is_the_one_shot ... ok
+test build::striachaptersqtprobe_kats::striachaptersqtprobe_chpl_first_and_misses ... ok
+test build::chpl_kats::striachaptersmp4_chpl_bytes ... ok
+test build::mkv_stream_kats::mkv_round_trip ... ok
+test build::synth_reel_kats::synth_reel_pin ... ok
+test build::table::kats::demuxstreamtable_offset_escape_boundary ... ok
+test build::table::kats::demuxstreamtable_runs_and_keys ... ok
+test build::tests::mp4a_track_round_trip ... ok
+test heif::tests::a_2x2_grid_names_its_tiles_in_order ... ok
+test heif::tests::an_av01_item_reads_back_with_av1c_and_pixi ... ok
+test heif::tests::clap_rect_rounds_and_bounds ... ok
+test heif::tests::heic_brands_are_told_from_avif_and_sequences ... ok
+test heif::tests::one_hvc1_item_reads_back ... ok
+test build::tests::stand_in_kat ... ok
+test heif::tests::refusals_are_named ... ok
+test build::synth_reel_kats::synth_reel_decodes ... ok
+test build::striachaptersrange_kats::striachaptersrange_mkv_end_read_back ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/seek_index.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/6bd7792788f607bd/out/seek_index-6bd7792788f607bd)
+
+running 18 tests
+test av1inband_no_config_obus_fills_from_the_first_sample ... ok
+test cues_seek_jumps_to_the_cluster ... ok
+test hdr_av1_metadata_obus_fill_mastering_and_light ... ok
+test hdr_bt2020_pq_mdcv_clli_round_trip ... ok
+test cues_open_reads_the_index_only ... ok
+test hdr_nclc_says_no_range ... ok
+test edits_every_elst_entry_is_a_segment ... ok
+test hdr_bt709_limited_reaches_the_track_and_the_survey ... ok
+test hdr_no_colr_falls_back_to_the_sps_vui_and_the_container_wins ... ok
+test index_open_falls_back_to_the_whole_file ... ok
+test mkvdts_presentation_order_durations ... ok
+test mkvdts_derived_from_the_sps ... ok
+test mkvdts_reorder_depth_accessors ... ok
+test mkvdts_refuses_a_depth_the_samples_contradict ... ok
+test sdtp_and_trun_flags_reach_the_samples ... ok
+test leadskip_marks_the_leading_pictures_of_an_open_gop ... ok
+test sidx_and_mfra_open_reads_the_index_only ... ok
+test cues_open_time_on_ten_thousand_clusters ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/spans_nocues.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/b5c5e7aa3ea9c68e/out/spans_nocues-b5c5e7aa3ea9c68e)
+
+running 6 tests
+test a_file_with_cues_opens_exactly_as_before ... ok
+test a_cueless_open_reads_its_head_only ... ok
+test a_lying_duration_is_declared_but_seeks_and_playback_end_at_the_last_cluster ... ok
+test a_load_before_the_first_cluster_reads_the_first_cluster_with_no_probe ... ok
+test a_cueless_file_opened_by_its_head_plays_and_seeks_as_the_whole_walk ... ok
+test a_cluster_id_planted_in_a_payload_is_never_taken_for_a_cluster ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.34s
+
+     Running tests/spans_walk.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/demux_core/cf650920fdc94fe4/out/spans_walk-cf650920fdc94fe4)
+
+running 7 tests
+test a_read_fault_is_the_answer_and_the_walk_goes_on ... ok
+test measure_a_seek_to_the_end_of_the_two_hour_8_mbps_film ... ignored
+test an_invalid_cluster_stops_the_walk_by_name ... ok
+test a_walk_step_reads_one_cluster ... ok
+test walks_resume_between_seeks_and_plays_on_the_same_open ... ok
+test a_walked_stretch_is_the_whole_walk_and_an_unwalked_one_is_not_yet ... ok
+test the_two_hour_films_record_is_its_pictures_not_its_bytes ... ok
+
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.47s
+

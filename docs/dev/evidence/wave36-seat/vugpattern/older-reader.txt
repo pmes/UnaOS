@@ -1,0 +1,6 @@
+The reader at the cut 3bc91107a (doc_core unmodified in the worktree; a scratch probe with path deps on it), run for real:
+OLDER READ pattern circular: line 16 col 1 UnknownVerb("pattern")
+OLDER READ pattern linear: line 16 col 1 UnknownVerb("pattern")
+OLDER READ mirror: line 16 col 1 UnknownVerb("mirror")
+OLDER READ control: reads, 14 statements
+Version 1 kept (the SR652 / SR1332 / SR1334 precedent).

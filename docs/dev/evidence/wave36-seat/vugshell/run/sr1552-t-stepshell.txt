@@ -1,0 +1,11 @@
+63 | const MAX_STORED: usize = 65535;
+
+    Finished `test` profile [unoptimized] target(s) in 0.62s
+     Running tests/shell.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugshell/debug/build/step_core/e9ed455c5f146c10/out/shell-e9ed455c5f146c10)
+
+running 1 test
+shelled R 5 box: 21684.513141487667 (0x40d52d20d74f64f0) -> STEP -> 21684.513141487667 (0x40d52d20d74f64f0), 19 faces
+test a_shelled_box_goes_through_step_to_the_bit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

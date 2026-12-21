@@ -1,0 +1,24 @@
+START 2026-12-14T14:31:25Z load 5.70 cmd: cargo test --offline -p volmesh_core --test general hole_walls
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 2.45s
+     Running tests/general.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/volmesh_core/bcf1ff0e6df050ae/out/general-bcf1ff0e6df050ae)
+
+running 1 test
+test hole_walls_are_on_their_circles_and_meshes_are_deterministic ... FAILED
+
+failures:
+
+---- hole_walls_are_on_their_circles_and_meshes_are_deterministic stdout ----
+
+thread 'hole_walls_are_on_their_circles_and_meshes_are_deterministic' (19727) panicked at unaos/libs/cad/volmesh_core/tests/general.rs:30:98:
+plate: Untagged: boundary triangle 16 resolves to no single face
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    hole_walls_are_on_their_circles_and_meshes_are_deterministic
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 4.23s
+
+error: test failed, to rerun pass `-p volmesh_core --test general`
+EXIT 101 WALL 7 s

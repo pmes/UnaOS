@@ -1,0 +1,95 @@
+handlers/stria/src/nle_face/bindrag.rs:414: fn bin_lost_row(&self, i: usize) -> Option<String> {
+handlers/stria/src/nle_face/bindrag.rs:435: fn track_moved_say(&mut self, from: usize, to: usize, names: &(String, String), mark: (usize, usize), r: Result<(), EditError>) -> bool {
+handlers/stria/src/nle_face/bindrag.rs:451: fn drop_track_grab(&mut self) -> bool {
+handlers/stria/src/nle_face/bindrag.rs:470: fn drop_stale_grab(&mut self, msg: &SMessage) {
+handlers/stria/src/nle_face/bindrag.rs:477: fn help_cancel_grab(&mut self, act: &str) {
+handlers/stria/src/nle_face/bindrag.rs:516: fn track_drop_note(&mut self, was: Option<(usize, usize)>, now: Option<(usize, usize)>) -> bool {
+handlers/stria/src/nle_face/bindrag.rs:521: fn paint_track_drop(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
+handlers/stria/src/nle_face/bindrag.rs:546: fn job_say(&mut self, ok: bool) {
+handlers/stria/src/nle_face/bindrag.rs:554: fn proxy_line_take(&mut self) -> (Option<String>, bool) {
+handlers/stria/src/nle_face/bindrag.rs:580: fn undo_jump_say(&mut self, v: &str) -> Option<()> {
+handlers/stria/src/nle_face/bindrag.rs:1019: fn seq_edit_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:29: fn marker_at_marks_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:61: fn marker_clear_marks_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:96: fn select_here_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:132: fn around_no_tc(v: &str) -> String {
+handlers/stria/src/nle_face/gapsnotelen.rs:241: fn marker_every_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:404: fn razor_note_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:441: fn marker_keep_marks_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:490: fn marker_snap_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:521: fn select_same_note(&self, v: &str) -> Option<String> {
+handlers/stria/src/nle_face/gapsnotelen.rs:658: fn select_here_kind_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:685: fn marker_renumber_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:732: fn drag_live(&mut self) {
+handlers/stria/src/nle_face/gapsnotelen.rs:799: fn playhead_snap_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:912: fn save_noted(&mut self) -> Result<usize, String> {
+handlers/stria/src/nle_face/gapsnotelen.rs:930: fn save_failed(&mut self, line: String) {
+handlers/stria/src/nle_face/gapsnotelen.rs:989: fn marker_trim_marks_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/gapsnotelen.rs:1038: fn select_kind_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:31: fn seq_scan_offer(&self, dir: &std::path::Path, reel: &str) -> Option<(String, usize, usize, u64)> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:74: fn seq_offer_keep(&mut self, at: Option<(usize, usize, u64)>) {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:132: fn grade_slider_live(&mut self, g: Option<timeline_core::Grade>) -> bool {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:139: fn grade_slider_note(&mut self, g: timeline_core::Grade, r: Result<(), EditError>) -> bool {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:169: fn crop_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::CropDrag> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:174: fn hover_key(&self) -> (Option<u8>, u8) {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:285: fn src_rate_amount(&self, w: &[&str], d: i64) -> i64 {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:311: fn note_unreachable_presets(&mut self) {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:325: fn gaps_keep_all_note_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:361: fn link_split_text(&self, v: &str, e: EditError) -> Option<String> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:405: fn binsort_kept_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:478: fn open_recent_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:531: fn reopen(&mut self, path: &std::path::Path, tl: Timeline, sources: Sources) {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:688: fn relink_edit_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:742: fn pointer_leave(&mut self, msg: &SMessage) -> Option<bool> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:763: use timeline_core::face::edits::mark_arg; // STRIADROPFRAMEFACE's inline KAT reads it (moved to timeline_core::face::edits, SR1354)
+handlers/stria/src/nle_face/seqfacedialogscan.rs:764: use timeline_core::face::says::{gaps_at, gaps_len};
+handlers/stria/src/nle_face/seqfacedialogscan.rs:832: fn keep_through_marks(&mut self) {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:836: fn through_marks_opened(mut self) -> Face {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:899: const SOURCEMON_REFUSED: &str = "sourcemon: ";
+handlers/stria/src/nle_face/seqfacedialogscan.rs:903: fn doc_timeline(&self) -> Timeline {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:911: fn view_state_recovered(&mut self) {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:974: fn doc_reel_paths(&self, mut paths: Vec<(String, std::path::PathBuf)>) -> Vec<(String, std::path::PathBuf)> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:994: const SNAPSHOT_LOAD: &str = "snapshots";
+handlers/stria/src/nle_face/seqfacedialogscan.rs:998: fn snapshot_doc(&self, path: &std::path::Path) -> Vec<(String, Timeline)> {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:1002: fn load_snapshots(&mut self) {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:1041: fn watch_length(&self, lengths: Vec<(String, Option<i64>, Option<i64>)>, parts: &mut [String]) {
+handlers/stria/src/nle_face/seqfacedialogscan.rs:1058: fn reel_length_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:20: fn seqrelink_docrel(&self, pat: &str) -> String {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:41: fn seq_count_fill(cache: &mut SeqHoleCache, sources: &Sources, tl: &Timeline, shown: Option<timeline_core::SourceId>) {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:51: fn reel_line_clip(&self) -> Option<Clip> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:56: fn seq_count_src(&self) -> Option<timeline_core::SourceId> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:94: fn seq_owe(&mut self, moved: &[timeline_core::Source]) {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:104: fn seq_follow_owed(&mut self) {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:150: fn export_again_snapshot_verb(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:198: fn stale_reels(&self, sgen: u64, used: Option<&[timeline_core::SourceId]>) -> Vec<String> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:263: fn opts_not_kept(o: &(H264Opts, u8)) -> &'static str {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:282: fn knob_word(o: &(H264Opts, u8)) -> Option<&'static str> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:290: fn knob_opts(w: Option<&str>) -> (H264Opts, u8) {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:374: fn striaaacratecapface_span(&self, range: &Option<std::ops::Range<i64>>) -> std::ops::Range<i64> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:383: fn striaaacratecapface_check(&self, range: &Option<std::ops::Range<i64>>, audio: AudioOut) -> Result<(), String> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:406: fn aac_rate_words(tl: &Timeline) -> Vec<String> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:535: fn gap_sync_error(&self, v: &str, e: &EditError, mk: &Result<usize, (timeline_core::Marker, timeline_core::Marker, i64)>) -> String {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:559: fn extract_markers_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:592: fn marks_lock_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:629: fn marks_decor_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:673: fn duration_before(&self) -> (Vec<(usize, usize)>, Vec<i64>, Option<String>) {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:680: fn duration_after(&mut self, v: &str, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:711: fn select_here_kind_alone_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:740: fn track_gain_note(&mut self, line: Option<String>) {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:771: fn end_paint(&mut self, tl: &Timeline, l: &Layout) {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:793: fn bg_skip(job: BgJob, gone: &std::sync::Mutex<std::collections::BTreeSet<(timeline_core::SourceId, i64)>>) -> Result<BgJob, BgDone> {
+handlers/stria/src/nle_face/seqrelinkdocrel.rs:809: fn bg_dropped(&mut self, k: (timeline_core::SourceId, i64)) {
+handlers/stria/src/nle_face/undostatusjump.rs:17: fn depths_text(&self) -> String {
+handlers/stria/src/nle_face/undostatusjump.rs:23: fn undo_jump_status(&mut self, v: &str) -> Option<String> {
+handlers/stria/src/nle_face/undostatusjump.rs:41: fn amount_reader(word: &str) -> fn(&str, &Timeline) -> Result<i64, String> {
+handlers/stria/src/nle_face/undostatusjump.rs:80: fn marker_tc_verb(&mut self, x: &str) -> bool {
+handlers/stria/src/nle_face/undostatusjump.rs:173: fn meters_follow(&mut self, mark: (usize, usize)) {
+handlers/stria/src/nle_face/undostatusjump.rs:308: fn install_snapshots(&mut self, text: &str, path: &std::path::Path) {
+handlers/stria/src/nle_face/undostatusjump.rs:338: fn frame_in(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<Option<Still>, RenderError> {
+handlers/stria/src/nle_face/undostatusjump.rs:616: fn face_video(fmt: &str, tl: &Timeline, span: std::ops::Range<i64>, sources: &Sources, dir: &std::path::Path, plan: ExportPlan, progress: &mut dyn FnMut(u64, u6
+handlers/stria/src/nle_face/undostatusjump.rs:813: fn facts(&self) -> HostFacts<'_> {
+handlers/stria/src/nle_face/undostatusjump.rs:848: fn note_input<'m>(&self, msg: &'m SMessage) -> Option<timeline_core::face::Input<'m>> {
+handlers/stria/src/nle_face/undostatusjump.rs:855: fn acting(&self, msg: &SMessage) -> bool {
+handlers/stria/src/nle_face/undostatusjump.rs:872: fn core_word(&mut self, v: &str) -> Option<bool> {
+handlers/stria/src/nle_face/undostatusjump.rs:891: fn transport(&mut self, p: timeline_core::face::Plat) -> bool {
+handlers/stria/src/nle_face/undostatusjump.rs:789: struct HostFacts<'a> { (a type in a sibling's signature)

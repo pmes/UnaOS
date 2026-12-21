@@ -1,0 +1,11 @@
+# SR1520 measure: doc_core solve_study (dev profile, harness Limits 400,000 elements / 1 GiB) at fe42b7052
+bracket-full.vug (L bracket, two holes r 3.3, inside fillet r 4, s235, base fixed, 200 N on the leg top):
+  h 4   -> study t1 (line 25) did not mesh: MeshTooCoarse: at h 4 the edge [edge [operand 0 [operand 0 [swept extrude l3]]] [operand 0 [operand 1 [swept extrude h1]]]] spans more than 45 degrees of its circle per element edge; h=2.591814 or quarter=<n> meshes it
+  h 2.5 -> solved: peak 59.18996556097449 MPa at (5.093, 17.314, 8.140) (the fillet root), patch_gap 0.0845, singular None; 106.7 s
+encl-study.vug (enclosure, 2 mm walls, rounded corners, lip, al-6061-t6, base fixed, 50 N on the lip):
+  h 2.5 -> MeshTooCoarse ... h=2.356194 or quarter=<n> meshes it
+  h 2.3 -> study t1 (line 89) did not mesh: NotConforming: the mesh did not conform to the body within 32 rounds; last at (80.000, 30.926, 1.118); 470.9 s
+shaft (stepped r 12 / r 8, s235, x=0 end fixed, 500 N across the x=60 end), h 3:
+  plain (b.vug)         -> solved: peak 45.40992292085079 MPa at (30.75, 0, -8.0), singular Some(InsideCorner { at (30.0, -0.96, -7.94), degrees: 270.0 }); 59.6 s
+  shoulder fillet r 1   -> did not mesh: UnsupportedSurface: the face [blend fillet [edge [swept revolve l3] [swept revolve l4]]] is a Torus; the general mesher takes planes and cylinders
+  + end chamfer 1 x 1   -> did not mesh: UnsupportedSurface: the face [blend chamfer [edge [swept revolve l2] [swept revolve l3]]] is a Cone; the general mesher takes planes and cylinders

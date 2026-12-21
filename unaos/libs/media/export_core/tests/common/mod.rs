@@ -67,6 +67,9 @@ impl Files for MemFiles {
     fn remove(&mut self, name: &str) -> Result<(), String> {
         self.0.borrow_mut().remove(name).map(|_| ()).ok_or_else(|| format!("{name}: not there"))
     }
+    fn len(&mut self, name: &str) -> Option<u64> {
+        self.0.borrow().get(name).map(|v| v.len() as u64) // STRIAEXPORT-FIT (SR1459): what a full volume's stop removed
+    }
 }
 
 impl MemFiles {
@@ -291,7 +294,7 @@ impl timeline_core::render::PcmSink for Collect {
 
 pub fn renderer(tl: &Timeline, src: &Synth) -> timeline_core::render::Renderer<Synth> {
     let end = tl.end_playing();
-    timeline_core::render::Renderer::new(tl, 0..end, src, src, timeline_core::render::Budget::UNBOUNDED, timeline_core::render::Options { rate: Some(RATE), proxy: false, raster: None, channels: None }).unwrap()
+    timeline_core::render::Renderer::new(tl, 0..end, src, src, timeline_core::render::Budget::UNBOUNDED, timeline_core::render::Options { rate: Some(RATE), proxy: false, raster: None, channels: None, window: std::env::var("LONGPLAY_WINDOW").ok().and_then(|w| w.parse().ok()), ..Default::default() }).unwrap() // LONGPLAY (SR1448): unset = whole (today); the export pins run windowed with it set
 }
 
 /// `tl` exported through [`export_core::drive`] into `MemFiles` with `o` (its fields), its tb `1/25`.

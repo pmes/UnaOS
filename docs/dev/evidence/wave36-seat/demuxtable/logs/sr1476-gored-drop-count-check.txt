@@ -1,0 +1,7 @@
+GO-RED drop-count-check (applied alone, run, reverted; sha256 of table_at.rs after the revert 77232d52139bf227...)
+test every_lying_table_is_answered_by_name_in_bounded_time ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+thread 'every_lying_table_is_answered_by_name_in_bounded_time' (25874) panicked at unaos/libs/media/demux_core/tests/spans_table.rs:547:13:
+assertion `left == right` failed: stsz count past its box max=32768
+  left: Err("invalid container: stsc/stco describe fewer samples than stsz")
+ right: Err("truncated container")

@@ -1,0 +1,21 @@
+# SR1450 go-reds, by name, each restored and cmp-checked. First pass:
+  load=4.34 avail=15090
+T1 no trim: rc=101 ['test render::windowtests::longplay_memory_is_flat_over_a_long_session ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:826:28:']
+  restored True
+  load=4.22 avail=15006
+T2 runs trimmed behind the picture, not the sound: rc=0 ['test render::windowtests::longplay_trim_equivalence ... ok'] []
+  restored True
+  load=4.24 avail=14098
+T3 the run base off by one: rc=101 ['test render::windowtests::longplay_trim_equivalence ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:742:21:']
+  restored True
+  load=4.2 avail=15011
+T4 steps trimmed past the play point (unplayed): rc=0 ['test render::windowtests::longplay_trim_equivalence ... ok'] []
+  restored True
+# T2 as first written pointed the cut at a run that does not exist (trim returned early: no trim at all) and T4 moved the play point under the real guard: both mutations, not the tests, were wrong. Redone:
+  load=4.17 avail=15028
+T2 (redone) runs trimmed by the picture's play point: rc=101 ['test render::windowtests::longplay_trim_equivalence ... FAILED'] ['unaos/libs/media/timeline_core/src/render/windowtests.rs:742:21:']
+  restored True
+  load=4.44 avail=14960
+T4 (redone) the step trim not confined to played steps: rc=0 ['test render::windowtests::longplay_trim_equivalence ... ok'] []
+  restored True
+# T4 stays green BY THE SCHEDULE'S ORDER: the step at or just behind next ends after the trim limit, and every audio header follows the video step covering its first tick, so take_while stops before anything unplayed. The [..next] slice is kept as the structural guard that makes next -= k unable to underflow.

@@ -1,0 +1,13 @@
+MUTATION roller-edge-convexity-flipped: src/support.rs
+  - let convex = (x(third) - mid).dot(nr) < 0.0;
+  + let convex = (x(third) - mid).dot(nr) > 0.0;
+command: cargo test --offline --locked -p fea_core --test roller_edge -- angle --test-threads=1
+sha256 before: 038fa3c23a70a2d2dc5178b92a74436c969ba54fd6577471efeddcb642f97c7b
+test the_angle_decides_and_the_threshold_is_the_callers ... FAILED
+thread 'the_angle_decides_and_the_threshold_is_the_callers' (11549) panicked at unaos/libs/cad/fea_core/tests/roller_edge.rs:43:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+error: test failed, to rerun pass `-p fea_core --test roller_edge`
+assertion `left == right` failed: trapezoid, side 65
+rc=101
+sha256 after restore: 038fa3c23a70a2d2dc5178b92a74436c969ba54fd6577471efeddcb642f97c7b
+restored byte-identical

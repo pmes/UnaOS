@@ -1,0 +1,37 @@
+load-gate: load 2.91 avail 14858 MB at 19:04:59
+   Compiling doc_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/doc_core)
+warning: unused variable: `third`
+   --> unaos/libs/cad/doc_core/src/study.rs:367:5
+    |
+367 |     third: bool,
+    |     ^^^^^ help: if this is intentional, prefix it with an underscore: `_third`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `doc_core` (lib) generated 1 warning (run `cargo fix --lib -p doc_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 2.24s
+
+running 1 test
+test the_third_level_is_on_request_and_under_the_same_limits ... FAILED
+
+failures:
+
+---- the_third_level_is_on_request_and_under_the_same_limits stdout ----
+  lame h 5 quarter 8: 3375 DOF, 1.81 s, peak 233.8958 MPa, Done { coarse_peak: 234.39573063720078, ratio: 1.727799336591708, changed: 0.002137206161813613, richardson: 0.00107652059517239, p: 2.0, estimate: 0.011173998327903634, rate: None }
+    the recovered and reported peaks agree within 1.12 % on the elements around the peak
+    the peak changed by 0.21 % from a coarser mesh whose elements are on average 1.73 times as large
+    the peak is estimated to be within 1.12 % of the converged value
+  third level on request (0.24 s): Done { coarse_peak: 234.39573063720078, ratio: 1.727799336591708, changed: 0.002137206161813613, richardson: 0.00107652059517239, p: 2.0, estimate: 0.011173998327903634, rate: None }
+
+thread 'the_third_level_is_on_request_and_under_the_same_limits' (31152) panicked at unaos/libs/cad/doc_core/tests/study_peak.rs:165:64:
+Done { coarse_peak: 234.39573063720078, ratio: 1.727799336591708, changed: 0.002137206161813613, richardson: 0.00107652059517239, p: 2.0, estimate: 0.011173998327903634, rate: None }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_third_level_is_on_request_and_under_the_same_limits
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.06s
+
+error: test failed, to rerun pass `-p doc_core --test study_peak`
+RC 101

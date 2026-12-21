@@ -1,0 +1,3 @@
+SR1466 suites (on 5c84928be + SR1466), behind the load wait
+- by name: timeline_core pcmfloat (5) with chmap and size_follow; go-red: the float road clamping -> pcmfloat_never_clamps red; restored
+- cargo test -p timeline_core -p export_core -p stria -p nle --no-fail-fast (proxies dead, offline): rc 101, the known container-font red only; 43 binaries green

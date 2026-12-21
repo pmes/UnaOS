@@ -1,0 +1,6 @@
+JPEG-DCT-SCALE C1: the full decode's time at 7fa9d676a, BEFORE the parse split (release, median of 7; load average 3.7)
+TIME noise-420-base.jpg 17630405 B: median 575.02818ms (min 562.845629ms, max 608.683946ms)
+TIME noise-420-prog.jpg 19214225 B: median 965.136283ms (min 946.663125ms, max 986.108972ms)
+TIME mandel-420-base.jpg 1370817 B: median 418.091811ms (min 409.215548ms, max 425.951627ms)
+TIME mandel-420-prog.jpg 1312972 B: median 486.610076ms (min 479.649101ms, max 495.374898ms)
+TIME mandel-444-base.jpg 2429093 B: median 364.517816ms (min 359.70474ms, max 385.442141ms)

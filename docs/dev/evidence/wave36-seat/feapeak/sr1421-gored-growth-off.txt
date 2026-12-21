@@ -1,0 +1,26 @@
+load-gate: load 2.43 avail 15506 MB at 18:50:43
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.43s
+
+running 1 test
+test the_growth_rule_fires_on_the_bracket_and_on_no_convergent_fixture ... FAILED
+
+failures:
+
+---- the_growth_rule_fires_on_the_bracket_and_on_no_convergent_fixture stdout ----
+| bracket | observed p -1.500 | None |
+
+thread 'the_growth_rule_fires_on_the_bracket_and_on_no_convergent_fixture' (25595) panicked at unaos/libs/cad/fea_core/tests/peak_trust.rs:303:9:
+assertion `left == right` failed: bracket: p -1.5002361855132667 against 0.5
+  left: false
+ right: true
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_growth_rule_fires_on_the_bracket_and_on_no_convergent_fixture
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p fea_core --test peak_trust`
+RC 101

@@ -1,0 +1,7 @@
++ 2026-12-16T23:49:53Z load=5.07 cargo check -p audio_core
+    Checking libm v0.2.16
+    Checking crypto_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/sys/crypto_core)
+    Checking demux_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/demux_core)
+    Checking audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `dev` profile [unoptimized] target(s) in 4.23s
+rc=0

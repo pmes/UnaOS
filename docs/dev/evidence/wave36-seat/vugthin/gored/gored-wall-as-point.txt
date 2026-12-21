@@ -1,0 +1,61 @@
+load-gate: load 1.27 avail 15299 MB disk 16744 MB at 17:43:59
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugthin/unaos/libs/cad/volmesh_core)
+warning: field `face` is never read
+   --> unaos/libs/cad/volmesh_core/src/general.rs:325:9
+    |
+324 | pub(crate) struct Wall {
+    |                   ---- field in this struct
+325 |     pub face: u32,
+    |         ^^^^
+    |
+    = note: `Wall` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `add_wall` is never used
+   --> unaos/libs/cad/volmesh_core/src/surface.rs:262:12
+    |
+215 | impl Field3 {
+    | ----------- method in this implementation
+...
+262 |     pub fn add_wall(&mut self, surface: Surface, lo: Vec3, hi: Vec3, h: f64) {
+    |            ^^^^^^^^
+
+warning: `volmesh_core` (lib) generated 2 warnings
+    Finished `test` profile [unoptimized] target(s) in 2.18s
+     Running tests/thin.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugthin/debug/build/volmesh_core/a37302579338387e/out/thin-a37302579338387e)
+
+running 3 tests
+test one_round_is_not_enough_for_a_rib ... ok
+test thin_walls_settle_in_a_few_rounds ... FAILED
+test a_rib_is_sized_by_its_width_not_its_plane ... FAILED
+
+failures:
+
+---- thin_walls_settle_in_a_few_rounds stdout ----
+
+thread 'thin_walls_settle_in_a_few_rounds' (18425) panicked at unaos/libs/cad/volmesh_core/tests/thin.rs:35:131:
+tee 20 x 20, rib 1 x 8, h 2.3: NotConforming: the mesh did not conform to the body within 4 rounds; last at (10.000, 10.000, 0.000)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_rib_is_sized_by_its_width_not_its_plane stdout ----
+
+thread 'a_rib_is_sized_by_its_width_not_its_plane' (18423) panicked at unaos/libs/cad/volmesh_core/tests/thin.rs:52:117:
+called `Result::unwrap()` on an `Err` value: NotConforming { rounds: 8, at: Vec3 { x: 10.0, y: 10.0, z: 0.0 } }
+
+
+failures:
+    a_rib_is_sized_by_its_width_not_its_plane
+    thin_walls_settle_in_a_few_rounds
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s
+
+error: test failed, to rerun pass `-p volmesh_core --test thin`

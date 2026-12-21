@@ -663,6 +663,11 @@ kat!(
     r#"{"MediaEnded":{"url":"u","presented":10,"dropped":0}}"#
 );
 kat!(
+    kat_media_waiting,
+    SMessage::MediaWaiting { url: "u".to_string(), waiting: true },
+    r#"{"MediaWaiting":{"url":"u","waiting":true}}"#
+);
+kat!(
     kat_media_error,
     SMessage::MediaError { url: "u".to_string(), error: "no such file".to_string() },
     r#"{"MediaError":{"url":"u","error":"no such file"}}"#
@@ -1527,6 +1532,7 @@ fn smessage_variant_name(m: &SMessage) -> &'static str {
         SMessage::MediaFrame { .. } => "MediaFrame",
         SMessage::MediaEnded { .. } => "MediaEnded",
         SMessage::MediaError { .. } => "MediaError",
+        SMessage::MediaWaiting { .. } => "MediaWaiting", // PLAYERFACE (SR1457)
         SMessage::ProbeList { .. } => "ProbeList", // REALSENSE (SR92): the four probe verbs
         SMessage::ProbeOpen { .. } => "ProbeOpen",
         SMessage::ProbeFrame { .. } => "ProbeFrame",

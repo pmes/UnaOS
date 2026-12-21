@@ -1,0 +1,182 @@
+# AUDIO-VECTORS-IN-TREE (owed): every test that prints SKIP offline, measured by one run at 07fc7d8d6+golden:
+# cargo test -p audio_core --no-fail-fast -- --nocapture --test-threads=1, every proxy dead, AUDIO_CORE_NO_ORACLE=1 (rc 0).
+# A printed SKIP is a test that proved nothing here. Per binary: the number of SKIP lines, then each line (with its test when the harness printed it).
+count aac_kat.rs 10
+count facts_testf.rs 7
+count lossy_oracle.rs 7
+count mime_testf.rs 9
+count mp3_iso.rs 22
+count mp4one_kat.rs 3
+count oracle.rs 45
+count robust.rs 48
+count seek_kat.rs 11
+count vplayaudio_kat.rs 4
+aac_kat.rs :: test aac_fetched_streams ... SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.adts
+aac_kat.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-lc-aac.aac
+aac_kat.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.m4a
+aac_kat.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-640x360-a_frag.mp4
+aac_kat.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-mpeg2-aac-only_frag.mp4
+aac_kat.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-implicit-he-aac-v1.aac
+aac_kat.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-implicit-he-aac-v2.aac
+aac_kat.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-main-aac.aac
+aac_kat.rs :: test heaac_vs_ffmpeg ... SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-implicit-he-aac-v1.aac
+aac_kat.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-implicit-he-aac-v2.aac
+facts_testf.rs :: test testf_audio_facts_match_the_decoder ... SKIP TEST.WAV: not fetched
+facts_testf.rs :: SKIP TEST.FLAC: not fetched
+facts_testf.rs :: SKIP TEST.OPUS: not fetched
+facts_testf.rs :: SKIP TEST.OGG: not fetched
+facts_testf.rs :: SKIP TEST.MP3: not fetched
+facts_testf.rs :: SKIP TEST.AAC: not fetched
+facts_testf.rs :: SKIP TEST.AIF: not fetched
+lossy_oracle.rs :: test lossy_vs_chromium ... SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx-opus.ogg
+lossy_oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.ogg
+lossy_oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.mp3
+lossy_oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-10s-CBR-has-TOC.mp3
+lossy_oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/id3_png_test.mp3
+lossy_oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/icy_sfx.mp3
+lossy_oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/midstream_config_change.mp3
+mime_testf.rs :: test testf_audio_typed ... SKIP TEST.WAV: not fetched (unaos/target/testf)
+mime_testf.rs :: SKIP TEST.FLAC: not fetched (unaos/target/testf)
+mime_testf.rs :: SKIP TEST.OPUS: not fetched (unaos/target/testf)
+mime_testf.rs :: SKIP TEST.OGG: not fetched (unaos/target/testf)
+mime_testf.rs :: SKIP TEST.MP3: not fetched (unaos/target/testf)
+mime_testf.rs :: SKIP TEST.AAC: not fetched (unaos/target/testf)
+mime_testf.rs :: SKIP TEST.AIF: not fetched (unaos/target/testf)
+mime_testf.rs :: SKIP TEST.M4A: not fetched (unaos/target/testf)
+mime_testf.rs :: test testf_m4a_decodes_aac ... SKIP TEST.M4A: not fetched (unaos/target/testf)
+mp3_iso.rs :: test mp3_iso_compliance ... SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-compl.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_32khz.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_44khz.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_48khz.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_free.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_mode.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-hecommon.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-si.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-si_block.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-si_huff.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-test45.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-test46.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_bitrate_16_all.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_bitrate_22_all.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_bitrate_24_all.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_compl24.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_noise.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-id3v2.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-id3v1.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-id3v1-apetag.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-apetag.bit
+mp3_iso.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-sin1k0db_lame_vbrtag.bit
+mp4one_kat.rs :: test aac_beside_video ... SKIP TEST.M4A: not staged
+mp4one_kat.rs :: test mp3_beside_video ... SKIP TEST.MP3: not staged
+mp4one_kat.rs :: SKIP TEST.M4A: not staged
+oracle.rs :: test lossless_vs_chromium ... SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_s16le.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_f32le.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_s24le.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_u8.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/4ch.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.flac
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear.flac
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_u8.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_s16.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_alaw.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_ulaw.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_s24.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_float.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/r11025_u8_c1.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/r11025_s16_c1.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/16bit_wave_extrametadata.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/audio.wav
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/small-shot.flac
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/flac-s24.flac
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/flac-noheader-s16.flac
+oracle.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/sin-441-1s-44100.flac
+oracle.rs :: SKIP u8-mono-8000.wav                             (no Chromium reference)
+oracle.rs :: SKIP s16-stereo-44100.wav                         (no Chromium reference)
+oracle.rs :: SKIP s24-stereo-48000.wav                         (no Chromium reference)
+oracle.rs :: SKIP s32-stereo-96000.wav                         (no Chromium reference)
+oracle.rs :: SKIP f32-stereo-44100.wav                         (no Chromium reference)
+oracle.rs :: SKIP f64-mono-22050.wav                           (no Chromium reference)
+oracle.rs :: SKIP ext-s24in32-stereo-48000.wav                 (no Chromium reference)
+oracle.rs :: SKIP ext-s16-6ch-48000.wav                        (no Chromium reference)
+oracle.rs :: SKIP ext-s20in24-mono-44100.wav                   (no Chromium reference)
+oracle.rs :: SKIP chromium-bear-flac.ogg                       (no Chromium reference)
+oracle.rs :: SKIP subset-03.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-11.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-14.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-16.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-17.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-22.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-23.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-26.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-37.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-38.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-43.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-60.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-63.flac                               (no Chromium reference)
+oracle.rs :: SKIP subset-64.flac                               (no Chromium reference)
+robust.rs :: test lossless_mutations_never_panic ... SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_s16le.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_f32le.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_s24le.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_u8.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/4ch.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.flac
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear.flac
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_u8.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_s16.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_alaw.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_ulaw.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_s24.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/wavedata_float.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/r11025_u8_c1.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/r11025_s16_c1.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/16bit_wave_extrametadata.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/audio.wav
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/small-shot.flac
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/flac-s24.flac
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/flac-noheader-s16.flac
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/media/test/sin-441-1s-44100.flac
+robust.rs :: test mp3_mutations_never_panic ... SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-compl.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_32khz.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_44khz.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_48khz.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_free.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-he_mode.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-hecommon.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-si.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-si_block.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-si_huff.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-test45.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-test46.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_bitrate_16_all.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_bitrate_22_all.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_bitrate_24_all.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_compl24.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/M2L3_noise.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-id3v2.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-id3v1.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-id3v1-apetag.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-apetag.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-nonstandard-sin1k0db_lame_vbrtag.bit
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.mp3
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-10s-CBR-has-TOC.mp3
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/id3_png_test.mp3
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/icy_sfx.mp3
+robust.rs :: SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/midstream_config_change.mp3
+seek_kat.rs :: test ogg_adts_long_streams ... SKIP TEST.OGG: not staged (unaos/builder/testf.list)
+seek_kat.rs :: SKIP TEST.OPUS: not staged (unaos/builder/testf.list)
+seek_kat.rs :: SKIP TEST.AAC: not staged (unaos/builder/testf.list)
+seek_kat.rs :: test testf_flac ... SKIP TEST.FLAC: not staged (unaos/builder/testf.list)
+seek_kat.rs :: test testf_m4a ... SKIP TEST.M4A: not staged (unaos/builder/testf.list)
+seek_kat.rs :: test testf_mp3 ... SKIP TEST.MP3: not staged (unaos/builder/testf.list)
+seek_kat.rs :: test testf_ogg_adts ... SKIP TEST.OGG: not staged (unaos/builder/testf.list)
+seek_kat.rs :: SKIP TEST.OPUS: not staged (unaos/builder/testf.list)
+seek_kat.rs :: SKIP TEST.AAC: not staged (unaos/builder/testf.list)
+seek_kat.rs :: test testf_wav_aiff_pcm ... SKIP TEST.WAV: not staged (unaos/builder/testf.list)
+seek_kat.rs :: SKIP TEST.AIF: not staged (unaos/builder/testf.list)
+vplayaudio_kat.rs :: test mp4_aac_mp3_beside_video ... SKIP TEST.M4A: not staged
+vplayaudio_kat.rs :: SKIP TEST.MP3: not staged
+vplayaudio_kat.rs :: test webm_opus_discard_padding_and_seek ... SKIP TEST.OPUS: not staged
+vplayaudio_kat.rs :: test webm_vorbis_index_seek ... SKIP TEST.WEBM: not staged
+
+# Elsewhere (by reading, not run here): libs/gneiss_pal/tests/audio_track.rs:73 runs curl to a non-loopback host itself and FAILS offline
+# ("there was no network, so nothing was tested"): not a skip, a test contacting a host. Owed with AUDIO-VECTORS-IN-TREE (not this arc's file).

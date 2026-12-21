@@ -1,0 +1,145 @@
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 5.39s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/464402754fe16cfa/out/fea_core-464402754fe16cfa)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/assembly.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/82dab5dffa9dc2f9/out/assembly-82dab5dffa9dc2f9)
+
+running 3 tests
+test one_element_lands_node_major_bit_for_bit ... ok
+test recalled_is_carried_to_the_assembled_model ... ok
+test refusals_by_name_before_any_answer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/bar.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/75f7be95f1aeedf2/out/bar-75f7be95f1aeedf2)
+
+running 1 test
+T4 bar (30 elements, 72 DOF): tip u_x 5.000000e-3 mm (exact 5.000000e-3), displacement error 1.61e-14, stress error 1.58e-14
+T10 bar (30 elements, 297 DOF): tip u_x 5.000000e-3 mm (exact 5.000000e-3), displacement error 1.69e-12, stress error 2.73e-13
+test uniaxial_bar_is_exact_for_t4_and_t10 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/cantilever.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/a6631460d7b14918/out/cantilever-a6631460d7b14918)
+
+running 1 test
+cantilever L 100 b 10 h 10, E 200000 nu 0.3, P 100: Euler-Bernoulli 0.20000 mm, Timoshenko 0.20156 mm
+mesh 10x1x2 cubes (120 tets, 2 through h): T4 0.07347 mm = 0.367 x EB (198 DOF); T10 0.19788 mm = 0.9818 x Timoshenko, -1.82 % (945 DOF)
+mesh 20x2x4 cubes (960 tets, 4 through h): T4 0.13582 mm = 0.679 x EB (945 DOF); T10 0.19949 mm = 0.9897 x Timoshenko, -1.03 % (5535 DOF)
+test t4_locks_in_bending_and_t10_converges_to_timoshenko ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.73s
+
+     Running tests/convention.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/84b745e89c904204/out/convention-84b745e89c904204)
+
+running 2 tests
+general linear field: worst relative error 9.26e-16
+pure shear: worst relative error 1.78e-15 (G = 80769.23076923077 MPa)
+test a_general_linear_field_gives_its_engineering_strain_everywhere ... ok
+test pure_shear_gives_the_engineering_strain_and_g_gamma ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/determinism.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/9912647fa98a8000/out/determinism-9912647fa98a8000)
+
+running 1 test
+determinism: 27816 words compared
+test same_input_same_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/loads.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/c7fa48a5ce5b9ae0/out/loads-c7fa48a5ce5b9ae0)
+
+running 3 tests
+flat face loads: worst relative error 8.24e-17
+curved face: z total error 0.00e0; closed curved T10: |net| / sum |face| = 3.41e-17
+test face_tractions_distribute_as_the_closed_form ... ok
+test follower_pressure_on_curved_faces ... ok
+T4: V = 0.1840833333333333 mm^3, rho g V = Vec3 { x: 0.0, y: 0.0, z: -1.4175981374999994e-5 } N
+T10: V = 0.18408333333333324 mm^3, rho g V = Vec3 { x: 0.0, y: 0.0, z: -1.4175981374999991e-5 } N
+body force: worst relative error 2.39e-16
+test body_force_pattern_and_gravity_total ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/order.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/96c4cd25f5860124/out/order-96c4cd25f5860124)
+
+running 1 test
+test c3d10_node_and_face_order_are_the_literals ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/orthotropic.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/44ef65453dbc8a89/out/orthotropic-44ef65453dbc8a89)
+
+running 1 test
+quarter turn (x and an oblique axis): |Ke(R x, R D) - P Ke Pt| / |Ke| = 1.16e-15
+test rotated_material_on_the_rotated_element_is_the_rotated_stiffness ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/patch.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/2a3b82b3194f5d2e/out/patch-2a3b82b3194f5d2e)
+
+running 1 test
+T4: 162 elements, 64 nodes (8 interior), 192 DOF: interior u error 5.97e-16, stress error 6.25e-15, PCG vs envelope 1.03e-14
+T10: 162 elements, 343 nodes (125 interior), 1029 DOF: interior u error 4.09e-15, stress error 2.96e-14, PCG vs envelope 1.71e-14
+T10: 162 elements, 343 nodes (125 interior), 1029 DOF: interior u error 3.36e-15, stress error 5.95e-14, PCG vs envelope 1.31e-14
+test patch_test_t4_and_t10_on_a_distorted_cube ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+     Running tests/quadrature.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/b7a42610c1c8fbd6/out/quadrature-b7a42610c1c8fbd6)
+
+running 2 tests
+TET1 degree 1: within 0.00e0, beyond 3.75e-1 (the centroid rule (Zienkiewicz, Taylor & Zhu, The Finite Element Method: Its Basis and Fundamentals, 6th ed., Table 5.4))
+TET4 degree 2: within 2.78e-16, beyond 8.54e-2 (Hammer, Marlowe & Stroud, Math. Tables Aids Comput. 10 (1956) 130-137; Zienkiewicz, Taylor & Zhu 6th ed. Table 5.4)
+TET5 degree 3: within 2.78e-16, beyond 1.98e-1 (Hammer, Marlowe & Stroud 1956; Zienkiewicz, Taylor & Zhu 6th ed. Table 5.4)
+TET11 degree 4: within 3.64e-16, beyond 4.76e-2 (Keast, Comput. Methods Appl. Mech. Eng. 55 (1986) 339-348, rule 4 (weights normalised to volume 1))
+TRI1 degree 1: within 0.00e0, beyond 3.33e-1 (the centroid rule (Strang & Fix, An Analysis of the Finite Element Method, 1973, Table 4.1))
+TRI3 degree 2: within 1.67e-16, beyond 1.11e-1 (Strang & Fix 1973, Table 4.1)
+TRI6 degree 4: within 2.78e-16, beyond 4.22e-2 (Dunavant, IJNME 21 (1985) 1129-1148, the 6-point degree-4 rule)
+test tetrahedron_rules_integrate_their_degree_exactly_and_no_more ... ok
+test triangle_rules_integrate_their_degree_exactly_and_no_more ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/shape.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/0e071942b437aa1a/out/shape-0e071942b437aa1a)
+
+running 2 tests
+linear completeness 4.58e-16 mm, central difference 2.00e-10
+test linear_completeness_and_derivatives ... ok
+partition of unity / derivative sum worst 2.22e-16
+test partition_of_unity_and_kronecker ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stiffness.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/08445d22b724672a/out/stiffness-08445d22b724672a)
+
+running 3 tests
+T4 TET1 (4): zero eigenvalues 6 (largest |zero| / max 2.97e-17), smallest positive / max 1.55e-1, |Ke u_rigid| / (|Ke| |u|) 2.33e-17
+rule switch: |K(0.5 Tol, TET4) - K(2 Tol, TET11)| / |K| = 2.51e-6; straight vs 2 Tol 3.40e-6
+test refusals_by_name ... ok
+test the_rule_switch_is_continuous_at_the_tolerance ... ok
+T10 TET4 (10): zero eigenvalues 6 (largest |zero| / max 6.55e-17), smallest positive / max 5.41e-3, |Ke u_rigid| / (|Ke| |u|) 3.14e-17
+T10 TET11 (10): zero eigenvalues 6 (largest |zero| / max 3.95e-17), smallest positive / max 5.59e-3, |Ke u_rigid| / (|Ke| |u|) 2.30e-17
+test six_rigid_modes_and_symmetry ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/stress.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/78efec5106f6bbbf/out/stress-78efec5106f6bbbf)
+
+running 1 test
+principal / von Mises: worst relative error 1.15e-15
+test principal_recovers_the_eigenpairs_and_von_mises_its_forms ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fea_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

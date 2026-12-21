@@ -199,6 +199,24 @@ fn fault_name(f: &Fault) -> String {
         // VUGFACEFILLET (SR511): an edge name that no longer resolves, or resolves twice.
         Fault::NoSuchEdge { name: n, .. } => format!("no-such-edge({})", n),
         Fault::AmbiguousEdge { name: n, .. } => format!("ambiguous-edge({})", n),
+        // VUGDOCBOOL (SR1332): a combine / boolean whose result is no one body.
+        Fault::EmptyBody => String::from("empty-body"),
+        Fault::MultipleSolids { solids } => format!("multiple-solids({})", solids),
+        Fault::NotSweep => String::from("not-sweep"),
+        // VUGDOCNAMES (SR1339): an edge word's named refusals.
+        Fault::SourceGone { source, .. } => format!("source-gone({})", source),
+        Fault::WrongKind { name: n, .. } => format!("wrong-kind({})", n),
+        Fault::NotManifold { name: n, .. } => format!("not-manifold({})", n),
+        Fault::BadEdgeWord { name: n, what } => format!("bad-edge-word({}: {})", n, what),
+        // VUGPATTERN (SR1351): a pattern's instance (its inner fault's word) and a step past a full turn.
+        Fault::Instance { k, fault } => format!("instance({} {})", k, fault_name(fault)),
+        Fault::Missed => String::from("missed"),
+        Fault::FullTurn { max } => format!("full-turn(max {})", max),
+        // VUGSTUDY (SR1370): a study's material and face words.
+        Fault::Material(e) => format!("material {:?}", e),
+        Fault::NoSuchFace { name: n, .. } => format!("no-such-face({})", n),
+        Fault::AmbiguousFace { name: n, .. } => format!("ambiguous-face({})", n),
+        Fault::BadFaceWord { name: n, what } => format!("bad-face-word({}: {})", n, what),
     }
 }
 

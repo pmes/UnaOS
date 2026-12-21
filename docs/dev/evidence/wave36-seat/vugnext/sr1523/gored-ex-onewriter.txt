@@ -1,0 +1,2 @@
+thread 'a_write_that_fails_leaves_nothing' (12267) panicked at vessels/vug-view/tests/export.rs:117:46:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s

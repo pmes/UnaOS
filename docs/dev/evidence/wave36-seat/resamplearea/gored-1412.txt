@@ -1,0 +1,22 @@
+# SR1412 go-reds (one mutant each, by name, restored and cmp-checked; load < 6 before each)
+```
+  load=3.31 avail=15120
+B1 the fit at pull nearest: rc=101 ['test render::tests::striarender_raster_split_at_half ... FAILED'] ['unaos/libs/media/timeline_core/src/render/tests.rs:565:9:']
+  restored True
+  load=3.26 avail=14940
+B2 the reel fit nearest: rc=101 ['test nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size ... FAILED'] ['handlers/stria/tests/nle.rs:915:9:']
+  restored True
+  load=3.8 avail=14281
+B3 the boundary exclusive: rc=101 [] []
+  restored True
+  load=3.98 avail=14194
+B4 live ignored: rc=101 ['test render::tests::resamplearea_the_live_rule ... FAILED'] ['unaos/libs/media/timeline_core/src/render/tests.rs:882:5:']
+  restored True
+(4.23, 14904)
+rc 101 ['error: `<` is interpreted as a start of generic arguments for `u64`, not a comparison', 'error: could not compile `timeline_core` (lib test) due to 1 previous error; 5 warnings emitted']
+restored True
+  load=4.66 avail=14983
+B3 the boundary exclusive (parenthesised): rc=101 ['test render::tests::resamplearea_the_live_rule ... FAILED'] ['unaos/libs/media/timeline_core/src/render/tests.rs:883:5:']
+  restored True
+```
+B3's first form (`as u64 < X`) was a parse error, not a go-red; rerun parenthesised: red at the 2048x2048 assertion.

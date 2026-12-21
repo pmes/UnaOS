@@ -1,0 +1,17 @@
+GO-RED 3b-envelope-refusal-names-only-the-vectors
+file: unaos/libs/cad/fea_core/src/solve.rs
+mutation: replace
+  OLD: SolveRefusal::TooLarge { n, bytes: fac.bytes().saturating_add(bytes), budget }
+  NEW: SolveRefusal::TooLarge { n, bytes: 0 * fac.bytes() + bytes, budget }
+command: cargo test --offline --locked -p fea_core --test auto_road the_auto_boundary
+rc=101
+test the_auto_boundary_is_exact_and_pcg_refuses_one_byte_short ... FAILED
+thread 'the_auto_boundary_is_exact_and_pcg_refuses_one_byte_short' (29317) panicked at unaos/libs/cad/fea_core/tests/auto_road.rs:77:53:
+assertion `left == right` failed
+  left: (6105400, 11624951)
+ right: (11624952, 11624951)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 8.62s
+error: test failed, to rerun pass `-p fea_core --test auto_road`
+sha256 before ecdf0932a61e8961d3d7f44770aee1c6d871f0c0f85ad79397aac25de51ace8d
+sha256 after  ecdf0932a61e8961d3d7f44770aee1c6d871f0c0f85ad79397aac25de51ace8d
+restored byte-identical

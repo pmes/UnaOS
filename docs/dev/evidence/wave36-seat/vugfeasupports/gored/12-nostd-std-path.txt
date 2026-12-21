@@ -1,0 +1,8 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/cylinder.rs: 'use alloc::vec::Vec;' -> 'use std::vec::Vec;'
+command: cargo check --offline --locked -p fea_core --no-default-features
+rc=101
+error[E0433]: cannot find module or crate `std` in this scope
+error: could not compile `fea_core` (lib) due to 1 previous error
+sha256 before 3c35f085e2fe6aea35e842e59acc709b67fb5efad9f5d5b8902366e71dafc3fd
+sha256 after  3c35f085e2fe6aea35e842e59acc709b67fb5efad9f5d5b8902366e71dafc3fd
+restored byte-identical: True

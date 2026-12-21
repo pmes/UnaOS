@@ -1,0 +1,38 @@
+    Finished `test` profile [unoptimized] target(s) in 3.71s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/0e084edf8c5b6ade/out/audio_core-0e084edf8c5b6ade)
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.89s
+     Running tests/aac_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/201a22ca85bca9e8/out/aac_kat-201a22ca85bca9e8)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+     Running tests/facts_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/aff2414f8d80decb/out/facts_testf-aff2414f8d80decb)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/flac_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/4ab3ff0279b4a63a/out/flac_kat-4ab3ff0279b4a63a)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.72s
+     Running tests/lossy_oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/e60bc1f5c196b58d/out/lossy_oracle-e60bc1f5c196b58d)
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.26s
+     Running tests/mime_testf.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/0997e363d89f6cc3/out/mime_testf-0997e363d89f6cc3)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mp3_fast.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/1ef2ec82bdb4f4ff/out/mp3_fast-1ef2ec82bdb4f4ff)
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 37.44s
+     Running tests/mp3_iso.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/d1f136f8658aac9f/out/mp3_iso-d1f136f8658aac9f)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mp4one_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/c46ffc622180f10d/out/mp4one_kat-c46ffc622180f10d)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+     Running tests/ogg_container.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/63a8019fd18078c3/out/ogg_container-63a8019fd18078c3)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/opus_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/8b232e64d0e3f78e/out/opus_kat-8b232e64d0e3f78e)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+     Running tests/oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/e5efe85f832a5565/out/oracle-e5efe85f832a5565)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.81s
+     Running tests/paged_door.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/891fc0c47c7cb28b/out/paged_door-891fc0c47c7cb28b)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.36s
+     Running tests/robust.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/9de1e586aa6062a9/out/robust-9de1e586aa6062a9)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.69s
+     Running tests/route.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/ea116b4a10ac0cdb/out/route-ea116b4a10ac0cdb)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/seek_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/909834ce1cd395dc/out/seek_kat-909834ce1cd395dc)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.94s
+     Running tests/spans_door.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/5418787ed7f2be6f/out/spans_door-5418787ed7f2be6f)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.43s
+     Running tests/vplayaudio_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/debug/build/audio_core/85c2f22951b2dc3f/out/vplayaudio_kat-85c2f22951b2dc3f)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

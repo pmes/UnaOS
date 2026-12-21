@@ -17,7 +17,7 @@ fn striaexport_drive_is_render_all() {
     for rate in [48_000u32, 44_100, 32_000] {
         let mk = |src: &Synth| {
             let end = tl.end_playing();
-            timeline_core::render::Renderer::new(&tl, 0..end, src, src, timeline_core::render::Budget::UNBOUNDED, timeline_core::render::Options { rate: Some(rate), proxy: false, raster: None, channels: None }).unwrap()
+            timeline_core::render::Renderer::new(&tl, 0..end, src, src, timeline_core::render::Budget::UNBOUNDED, timeline_core::render::Options { rate: Some(rate), proxy: false, raster: None, channels: None, ..Default::default() }).unwrap()
         };
         let mut src = Synth::default();
         let mut c = Collect::default();

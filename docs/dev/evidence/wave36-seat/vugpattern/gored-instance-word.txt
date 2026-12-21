@@ -1,0 +1,9 @@
+go-red instance-word: unaos/libs/cad/brep_core/src/names.rs
+mutation: '"swept" | "operand" | "blend" | "corner" | "instance" | "mirror" => Ok' -> '"swept" | "operand" | "blend" | "corner" | "mirror" => Ok'
+command: cargo test --offline -p brep_core --test pattern
+rc=101
+failed tests: ['the_instance_and_mirror_words_round_trip_and_refuse_by_name']
+errors: ['']
+sha256 before fc96e585b206d9b369c064d573fd688a56959d7b9faa178d916485857bfe10cc
+sha256 after  fc96e585b206d9b369c064d573fd688a56959d7b9faa178d916485857bfe10cc
+restored byte-identical: True

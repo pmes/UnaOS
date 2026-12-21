@@ -1,0 +1,19 @@
+MEDIA-AT chapters mp4 with chpl chapters: 2 chapters in 8 calls; each call faulted: named; each call Busy: asked again
+MEDIA-AT chapters matroska with Cues: 0 chapters in 41 calls; each call faulted: named; each call Busy: asked again
+MEDIA-AT chapters matroska without Cues, with Chapters: 2 chapters in 8 calls; each call faulted: named; each call Busy: asked again
+MEDIA-AT mp4 with chpl chapters: 194871 B, 51 steps, 3 files exported, equal through both doors; markers 2
+MEDIA-AT chapters matroska without Cues (pattern video): 0 chapters in 40 calls; each call faulted: named; each call Busy: asked again
+MEDIA-AT matroska with Cues: 193965 B, 51 steps, 3 files exported, equal through both doors; markers 0
+MEDIA-AT matroska without Cues, with Chapters: 193964 B, 1 steps, 1 files exported, equal through both doors; markers 2
+MEDIA-AT matroska without Cues (pattern video): 193858 B, 51 steps, 3 files exported, equal through both doors; markers 0
+MEDIA-AT wav stereo 44.1k: 176444 B, 1 steps, 1 files exported, equal through both doors; markers 0
+MEDIA-AT bare adts a01.aac: 13292 B, 1 steps, 1 files exported, equal through both doors; markers 0
+MEDIA-AT 2-hour film 66021308 B: before (read whole, from_media) held 95006980 B peak 256025370 B; after (from_media_at) held 113032 B peak 4379947 B, 281 calls 8743438 B read
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+MEDIA-AT chapters mp4 with chpl chapters: 2 chapters in 8 calls; each call faulted: named; each call Busy: asked again
+MEDIA-AT chapters matroska with Cues: 0 chapters in 41 calls; each call faulted: named; each call Busy: asked again
+MEDIA-AT chapters matroska without Cues, with Chapters: 2 chapters in 8 calls; each call faulted: named; each call Busy: asked again
+MEDIA-AT chapters matroska without Cues (pattern video): 0 chapters in 40 calls; each call faulted: named; each call Busy: asked again
+MEDIA-AT chapters mp4 with chpl, its moov past one window: 2 chapters in 34 calls; each call faulted: named; each call Busy: asked again
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.12s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s

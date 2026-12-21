@@ -1,0 +1,12 @@
+GORED pixel-cap-off: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.02s)
+GORED byte-cap-off: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.03s)
+GORED cancel-ignored: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.09s)
+GORED poster-tries-nine: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s)
+GORED mp3-walk-uncapped: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.08s)
+GORED cache-uncapped: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s)
+GORED cache-pin-ignored: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s)
+GORED cache-keeps-old-path: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s)
+GORED file-cap-off: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s)
+GORED stretch-allowed: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.33s)
+GORED peak-bound-low: RED as required (test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.48s)
+DONE

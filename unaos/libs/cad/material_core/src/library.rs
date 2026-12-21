@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! The library: the starting set (plain data, each figure as its source publishes it) and the entries a person adds.
+//!
+//! EVERY builtin figure is [`Provenance::Recalled`]: entered from memory of the named document and NOT yet read
+//! against it (MEASURE condition (a), SR1323). A figure becomes `Checked { by, date }` by a data edit once a person
+//! reads it against the document. A figure that could not be recalled to its printed precision is ABSENT and reading
+//! it refuses `MaterialField` by name; the absent fields are listed per entry below.
+
+use alloc::borrow::Cow;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::MaterialError;
+use crate::field::{Basis, Provenance, Sourced};
+use crate::material::{Isotropic, Material, Model};
+use crate::unit::Unit;
+
+/// A recalled figure; the starting set's literals are finite with non-empty sources, so `ok()` never drops one (the
+/// library tests assert every expected field is present).
+fn r(published: f64, unit: Unit, basis: Basis, source: &'static str) -> Option<Sourced> {
+    Sourced::new(published, unit, basis, source, Provenance::Recalled).ok()
+}
+
+fn iso(id: &'static str, m: Isotropic) -> Material {
+    Material { id: Cow::Borrowed(id), model: Model::Isotropic(m) }
+}
+
+const EN1993: &str = "EN 1993-1-1 §3.2.6 (design values of material coefficients)";
+const EN1993_T31: &str = "EN 1993-1-1 Table 3.1 (S235, t <= 40 mm)";
+const ASM_6061: &str = "ASM Handbook Vol. 2 (typical properties, 6061-T6)";
+const A240: &str = "ASTM A240/A240M (304, annealed)";
+const SS_HB: &str = "ASM Specialty Handbook: Stainless Steels (304, annealed)";
+
+/// The starting set, in display order.
+///
+/// | id | absent (refuses `MaterialField`) |
+/// |---|---|
+/// | steel-s235 | none |
+/// | steel-a36 | poisson |
+/// | al-6061-t6 | none |
+/// | ss-304 | poisson, expansion |
+/// | brass-c360 | poisson, yield, ultimate, expansion |
+/// | pla, petg, abs, pa6 | young, poisson, yield, ultimate, expansion |
+pub fn builtin_materials() -> Vec<Material> {
+    use Basis::{Minimum as Min, Typical as Typ};
+    vec![
+        iso(
+            "steel-s235",
+            Isotropic {
+                density: r(7850.0, Unit::KgPerM3, Typ, "EN 1991-1-1 Table A.4 (steel)"),
+                young: r(210000.0, Unit::MPa, Typ, EN1993),
+                poisson: r(0.3, Unit::One, Typ, EN1993),
+                yield_strength: r(235.0, Unit::MPa, Min, EN1993_T31),
+                ultimate: r(360.0, Unit::MPa, Min, EN1993_T31),
+                expansion: r(12.0, Unit::MicroPerK, Typ, EN1993),
+            },
+        ),
+        iso(
+            "steel-a36",
+            Isotropic {
+                density: r(490.0, Unit::LbPerFt3, Typ, "AISC Steel Construction Manual (weight of steel)"),
+                young: r(29000.0, Unit::Ksi, Typ, "AISC 360-16 (E = 29,000 ksi)"),
+                poisson: None,
+                yield_strength: r(36.0, Unit::Ksi, Min, "ASTM A36/A36M (specified minimum yield)"),
+                ultimate: r(58.0, Unit::Ksi, Min, "ASTM A36/A36M (tensile 58-80 ksi, the minimum)"),
+                expansion: r(6.5e-6, Unit::PerDegF, Typ, "AISC Steel Construction Manual (coefficient of expansion)"),
+            },
+        ),
+        iso(
+            "al-6061-t6",
+            Isotropic {
+                density: r(2.70, Unit::GPerCm3, Typ, ASM_6061),
+                young: r(68.9, Unit::GPa, Typ, ASM_6061),
+                poisson: r(0.33, Unit::One, Typ, ASM_6061),
+                yield_strength: r(276.0, Unit::MPa, Typ, ASM_6061),
+                ultimate: r(310.0, Unit::MPa, Typ, ASM_6061),
+                expansion: r(23.6, Unit::MicroPerK, Typ, "ASM Handbook Vol. 2 (6061-T6, mean 20-100 C)"),
+            },
+        ),
+        iso(
+            "ss-304",
+            Isotropic {
+                density: r(8.00, Unit::GPerCm3, Typ, SS_HB),
+                young: r(193.0, Unit::GPa, Typ, SS_HB),
+                poisson: None,
+                yield_strength: r(205.0, Unit::MPa, Min, A240),
+                ultimate: r(515.0, Unit::MPa, Min, A240),
+                expansion: None,
+            },
+        ),
+        iso(
+            "brass-c360",
+            Isotropic {
+                density: r(0.307, Unit::LbPerIn3, Typ, "Copper Development Association, C36000 data"),
+                young: r(14000.0, Unit::Ksi, Typ, "Copper Development Association, C36000 data"),
+                ..Isotropic::default()
+            },
+        ),
+        iso(
+            "pla",
+            Isotropic {
+                density: r(1.24, Unit::GPerCm3, Typ, "NatureWorks Ingeo 4043D technical data sheet (specific gravity)"),
+                ..Isotropic::default()
+            },
+        ),
+        iso(
+            "petg",
+            Isotropic {
+                density: r(1.27, Unit::GPerCm3, Typ, "Eastman Eastar Copolyester 6763 data sheet (specific gravity)"),
+                ..Isotropic::default()
+            },
+        ),
+        iso(
+            "abs",
+            Isotropic {
+                density: r(1.04, Unit::GPerCm3, Typ, "INEOS Styrolution Terluran GP-35 data sheet (ISO 1183)"),
+                ..Isotropic::default()
+            },
+        ),
+        iso(
+            "pa6",
+            Isotropic {
+                density: r(1.13, Unit::GPerCm3, Typ, "BASF Ultramid B3S data sheet (ISO 1183)"),
+                ..Isotropic::default()
+            },
+        ),
+    ]
+}
+
+/// The materials a study can pick from: the starting set and the entries a person adds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Library {
+    entries: Vec<Material>,
+}
+
+impl Library {
+    /// An empty library.
+    pub fn new() -> Library {
+        Library { entries: Vec::new() }
+    }
+
+    /// The starting set ([`builtin_materials`]).
+    pub fn builtin() -> Library {
+        Library { entries: builtin_materials() }
+    }
+
+    /// The entries, in order.
+    pub fn iter(&self) -> core::slice::Iter<'_, Material> {
+        self.entries.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The entry `id`; refuses `UnknownMaterial { id }`.
+    pub fn get(&self, id: &str) -> Result<&Material, MaterialError> {
+        self.entries.iter().find(|m| m.id == id).ok_or_else(|| MaterialError::UnknownMaterial { id: id.to_string() })
+    }
+
+    /// Add an entry: it passes [`Material::check`] first; an id already held refuses `Duplicate { id }`.
+    pub fn add(&mut self, m: Material) -> Result<(), MaterialError> {
+        if self.entries.iter().any(|e| e.id == m.id) {
+            return Err(MaterialError::Duplicate { id: m.id.to_string() });
+        }
+        m.check()?;
+        self.entries.push(m);
+        Ok(())
+    }
+}

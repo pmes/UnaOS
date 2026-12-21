@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! VUGMATERIALS (LEDGER SR1323): the starting set — every entry passes its checks, carries exactly the fields it can
+//! source (each absent field refuses `MaterialField` by name), claims no figure as checked, and the library refuses
+//! bad entries by name.
+
+use material_core::{
+    Basis, Field, Isotropic, Library, Material, MaterialError, Model, Provenance, Sourced, Unit, builtin_materials,
+};
+
+use Basis::{Minimum as Min, Typical as Typ};
+
+/// (id, the present fields with (published figure, unit, basis)). Every isotropic field not listed must be absent.
+/// The figures are the ones the source names (src/library.rs); this table is the independent copy a typo in either
+/// would break.
+fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
+    vec![
+        (
+            "steel-s235",
+            vec![
+                (Field::Density, 7850.0, Unit::KgPerM3, Typ),
+                (Field::Young, 210000.0, Unit::MPa, Typ),
+                (Field::Poisson, 0.3, Unit::One, Typ),
+                (Field::Yield, 235.0, Unit::MPa, Min),
+                (Field::Ultimate, 360.0, Unit::MPa, Min),
+                (Field::Expansion, 12.0, Unit::MicroPerK, Typ),
+            ],
+        ),
+        (
+            "steel-a36",
+            vec![
+                (Field::Density, 490.0, Unit::LbPerFt3, Typ),
+                (Field::Young, 29000.0, Unit::Ksi, Typ),
+                (Field::Yield, 36.0, Unit::Ksi, Min),
+                (Field::Ultimate, 58.0, Unit::Ksi, Min),
+                (Field::Expansion, 6.5e-6, Unit::PerDegF, Typ),
+            ],
+        ),
+        (
+            "al-6061-t6",
+            vec![
+                (Field::Density, 2.70, Unit::GPerCm3, Typ),
+                (Field::Young, 68.9, Unit::GPa, Typ),
+                (Field::Poisson, 0.33, Unit::One, Typ),
+                (Field::Yield, 276.0, Unit::MPa, Typ),
+                (Field::Ultimate, 310.0, Unit::MPa, Typ),
+                (Field::Expansion, 23.6, Unit::MicroPerK, Typ),
+            ],
+        ),
+        (
+            "ss-304",
+            vec![
+                (Field::Density, 8.00, Unit::GPerCm3, Typ),
+                (Field::Young, 193.0, Unit::GPa, Typ),
+                (Field::Yield, 205.0, Unit::MPa, Min),
+                (Field::Ultimate, 515.0, Unit::MPa, Min),
+            ],
+        ),
+        ("brass-c360", vec![(Field::Density, 0.307, Unit::LbPerIn3, Typ), (Field::Young, 14000.0, Unit::Ksi, Typ)]),
+        ("pla", vec![(Field::Density, 1.24, Unit::GPerCm3, Typ)]),
+        ("petg", vec![(Field::Density, 1.27, Unit::GPerCm3, Typ)]),
+        ("abs", vec![(Field::Density, 1.04, Unit::GPerCm3, Typ)]),
+        ("pa6", vec![(Field::Density, 1.13, Unit::GPerCm3, Typ)]),
+    ]
+}
+
+#[test]
+fn the_starting_set_carries_exactly_its_sourced_fields() {
+    let lib = Library::builtin();
+    let want = expected();
+    assert_eq!(lib.len(), want.len());
+    for (m, (id, present)) in lib.iter().zip(want.iter()) {
+        assert_eq!(m.id, *id);
+        assert_eq!(m.check(), Ok(()), "{} fails its checks", id);
+        for &f in m.model.fields() {
+            match present.iter().find(|p| p.0 == f) {
+                Some(&(_, v, u, b)) => {
+                    let s = m.field(f).unwrap_or_else(|e| panic!("{} {}: {:?}", id, f.name(), e));
+                    assert_eq!((s.published(), s.unit(), s.basis()), (v, u, b), "{} {}", id, f.name());
+                    assert!(!s.source().trim().is_empty());
+                }
+                None => assert_eq!(
+                    m.field(f),
+                    Err(MaterialError::MaterialField { id: id.to_string(), field: f }),
+                    "{} {} should be absent",
+                    id,
+                    f.name()
+                ),
+            }
+        }
+    }
+}
+
+/// MEASURE condition (a): no starting-set figure claims to have been checked against its document; every source line
+/// says so; every result built from them reports `recalled`.
+#[test]
+fn no_builtin_figure_claims_checked() {
+    let mut n = 0;
+    for m in builtin_materials() {
+        for &f in m.model.fields() {
+            if let Ok(s) = m.field(f) {
+                assert_eq!(s.provenance(), &Provenance::Recalled, "{} {}", m.id, f.name());
+                assert!(s.is_recalled());
+                assert!(s.line().ends_with("(recalled, not yet checked against the document)"), "{}", s.line());
+                n += 1;
+            }
+        }
+    }
+    assert_eq!(n, 27);
+    let s235 = Library::builtin().get("steel-s235").unwrap().clone();
+    assert!(s235.stiffness().unwrap().recalled);
+    assert!(s235.density().unwrap().recalled);
+    assert_eq!(
+        s235.field(Field::Yield).unwrap().line(),
+        "235 MPa minimum — EN 1993-1-1 Table 3.1 (S235, t <= 40 mm) (recalled, not yet checked against the document)"
+    );
+}
+
+/// A figure checked against its document: the line names who and when, and a result built only from checked figures
+/// is not `recalled`.
+#[test]
+fn a_checked_figure_is_reported_checked() {
+    let chk = || Provenance::Checked { by: "test fixture".into(), date: "2026-12-03".into() };
+    let s = |v: f64, u: Unit| Sourced::new(v, u, Typ, "test fixture", chk()).ok();
+    let m = Material {
+        id: "checked".into(),
+        model: Model::Isotropic(Isotropic {
+            young: s(200.0, Unit::GPa),
+            poisson: s(0.3, Unit::One),
+            ..Isotropic::default()
+        }),
+    };
+    assert!(!m.stiffness().unwrap().recalled);
+    assert_eq!(
+        m.field(Field::Young).unwrap().line(),
+        "200 GPa typical — test fixture (checked against the document by test fixture on 2026-12-03)"
+    );
+    assert_eq!(
+        Sourced::new(1.0, Unit::MPa, Typ, "x", Provenance::Checked { by: "".into(), date: "d".into() }),
+        Err(MaterialError::EmptySource { what: "checked by" })
+    );
+    assert_eq!(
+        Sourced::new(1.0, Unit::MPa, Typ, "x", Provenance::Checked { by: "b".into(), date: " ".into() }),
+        Err(MaterialError::EmptySource { what: "checked date" })
+    );
+}
+
+/// Shear modulus: derived G = E / (2 (1 + nu)) against the figure the same source family publishes.
+/// EN 1993-1-1 §3.2.6 prints "G = E / 2(1 + nu) ≈ 81 000 N/mm²": derived 80 769.2 MPa, rel 0.285 % (the print's
+/// rounding to two figures). ASM Handbook Vol. 2 prints 26 GPa for 6061-T6: derived 25 902.3 MPa, rel 0.376 %.
+/// Measured, pinned at 0.4 %.
+#[test]
+fn derived_shear_modulus_agrees_with_the_published_figure() {
+    let lib = Library::builtin();
+    for (id, published) in [("steel-s235", 81000.0), ("al-6061-t6", 26000.0)] {
+        let g = lib.get(id).unwrap().shear_modulus().unwrap();
+        let e = ((g.value - published) / published).abs();
+        eprintln!("library: {} G derived {} MPa vs published {} rel {:e}", id, g.value, published, e);
+        assert!(e < 0.004, "{}: {} vs {}", id, g.value, published);
+        assert!(g.recalled);
+    }
+    // Absent nu: the derivation refuses by name.
+    assert_eq!(
+        lib.get("steel-a36").unwrap().shear_modulus(),
+        Err(MaterialError::MaterialField { id: "steel-a36".into(), field: Field::Poisson })
+    );
+}
+
+#[test]
+fn library_lookup_and_add_refuse_by_name() {
+    let mut lib = Library::builtin();
+    assert_eq!(lib.get("unobtainium"), Err(MaterialError::UnknownMaterial { id: "unobtainium".into() }));
+    let s235 = lib.get("steel-s235").unwrap().clone();
+    assert_eq!(lib.add(s235.clone()), Err(MaterialError::Duplicate { id: "steel-s235".into() }));
+    assert_eq!(
+        s235.field(Field::YoungZ),
+        Err(MaterialError::FieldNotInModel { id: "steel-s235".into(), field: Field::YoungZ })
+    );
+    // Peter's own material is data: added, then found.
+    let mut mine = s235;
+    mine.id = "my-bar-stock".into();
+    assert_eq!(lib.add(mine), Ok(()));
+    assert_eq!(lib.get("my-bar-stock").unwrap().id, "my-bar-stock");
+    assert_eq!(lib.len(), 10);
+}
+
+/// Every out-of-range user entry is refused by name, never stored.
+#[test]
+fn bad_entries_are_refused_by_name() {
+    let s = |v: f64, u: Unit| Sourced::new(v, u, Typ, "test fixture", Provenance::Recalled).ok();
+    let mk = |m: Isotropic| Material { id: "bad".into(), model: Model::Isotropic(m) };
+    let id = || String::from("bad");
+    let mut lib = Library::new();
+
+    let nu_half = mk(Isotropic { young: s(200.0, Unit::GPa), poisson: s(0.5, Unit::One), ..Isotropic::default() });
+    assert_eq!(lib.add(nu_half), Err(MaterialError::PoissonBounds { id: id(), field: Field::Poisson, value: 0.5 }));
+    let nu_low = mk(Isotropic { poisson: s(-1.0, Unit::One), ..Isotropic::default() });
+    assert_eq!(nu_low.check(), Err(MaterialError::PoissonBounds { id: id(), field: Field::Poisson, value: -1.0 }));
+
+    let e_neg = mk(Isotropic { young: s(-1.0, Unit::GPa), ..Isotropic::default() });
+    assert_eq!(e_neg.check(), Err(MaterialError::NonPhysical { id: id(), field: Field::Young, value: -1000.0 }));
+
+    let weak = mk(Isotropic { yield_strength: s(300.0, Unit::MPa), ultimate: s(250.0, Unit::MPa), ..Isotropic::default() });
+    assert_eq!(weak.check(), Err(MaterialError::UltimateBelowYield { id: id(), yield_mpa: 300.0, ultimate_mpa: 250.0 }));
+
+    // Negative expansion: refused, and the refusal says the library does not model it (MEASURE condition (d)).
+    let cte = mk(Isotropic { expansion: s(-1.0, Unit::MicroPerK), ..Isotropic::default() });
+    let err = cte.check().unwrap_err();
+    assert_eq!(err, MaterialError::NonPhysical { id: id(), field: Field::Expansion, value: -1e-6 });
+    let text = format!("{}", err);
+    assert!(text.contains("this library does not model a thermal expansion at or below zero"), "{}", text);
+
+    assert!(matches!(
+        Sourced::new(f64::NAN, Unit::MPa, Typ, "test fixture", Provenance::Recalled),
+        Err(MaterialError::NonFinite { .. })
+    ));
+    assert!(matches!(
+        Sourced::new(1e308, Unit::Msi, Typ, "test fixture", Provenance::Recalled),
+        Err(MaterialError::NonFinite { .. })
+    ));
+    assert_eq!(
+        Sourced::new(1.0, Unit::MPa, Typ, "  ", Provenance::Recalled),
+        Err(MaterialError::EmptySource { what: "source" })
+    );
+    assert!(lib.is_empty());
+}

@@ -1,0 +1,9 @@
+go-red writer-int-slot: unaos/libs/cad/doc_core/src/write.rs
+mutation: '        let slot = self.slots.and_then(|m| m.get(&Slot { key: self.key.clone(), at: 0 }));\n        match slot {\n            Some(e) => {\n                self.out.push' -> '        let slot: Option<&Expr> = None;\n        match slot {\n            Some(e) => {\n                self.out.push'
+command: cargo test --offline -p doc_core --test pattern
+rc=101
+failed tests: ['an_integer_slot_takes_an_expression_within_lin_of_a_whole_number_and_refuses_the_rest_by_name', 'fillets_on_instances_0_2_and_5_follow_their_holes_through_counts_8_4_and_6', 'replay_names_the_instance_that_touches_misses_or_reaches_a_full_turn', 'six_holes_on_a_bolt_circle_and_eight_by_override_with_the_text_untouched', 'the_statements_round_trip_byte_for_byte']
+errors: ['']
+sha256 before 1b13fb7b7a6c58734525f62d75226366860f4ca6f8dc1c243ac7c781e1e30897
+sha256 after  1b13fb7b7a6c58734525f62d75226366860f4ca6f8dc1c243ac7c781e1e30897
+restored byte-identical: True

@@ -1,0 +1,39 @@
+GO-RED bar: src/load.rs
+mutation: 'if quadratic { &TRI6 } else { &TRI3 }' -> 'if quadratic { &crate::quad::TRI1 } else { &TRI3 }'
+command: cargo test --offline --locked -p fea_core --test bar
+rc=101
+sha256 before f6b3f0fdb28cc243d8c35a6b02e719190322074dd1d61c740e5c95e7e7e4d399
+sha256 after restore f6b3f0fdb28cc243d8c35a6b02e719190322074dd1d61c740e5c95e7e7e4d399
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test uniaxial_bar_is_exact_for_t4_and_t10 ... FAILED
+
+failures:
+
+---- uniaxial_bar_is_exact_for_t4_and_t10 stdout ----
+T4 bar (30 elements, 72 DOF): tip u_x 5.000000e-3 mm (exact 5.000000e-3), displacement error 1.61e-14, stress error 1.58e-14
+T10 bar (30 elements, 297 DOF): tip u_x 4.739290e-3 mm (exact 5.000000e-3), displacement error 5.21e-2, stress error 2.79e-1
+
+thread 'uniaxial_bar_is_exact_for_t4_and_t10' (19075) panicked at unaos/libs/cad/fea_core/tests/bar.rs:76:5:
+assertion failed: worst.0 <= 1e-11 && worst.1 <= 1e-11
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: bar::uniaxial_bar_is_exact_for_t4_and_t10
+   4: bar::uniaxial_bar_is_exact_for_t4_and_t10::{closure#0}
+   5: <bar::uniaxial_bar_is_exact_for_t4_and_t10::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    uniaxial_bar_is_exact_for_t4_and_t10
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.20s
+     Running tests/bar.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/75f7be95f1aeedf2/out/bar-75f7be95f1aeedf2)
+error: test failed, to rerun pass `-p fea_core --test bar`

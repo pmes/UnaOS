@@ -1,0 +1,16 @@
+MUTATION nostd-gored in unaos/libs/cad/doc_core/src/expr.rs
+--- appended
+pub fn _std_probe(x: f64) -> f64 { x.sqrt() } // std maths, absent under no_std (the core uses libm)
+sha256 before 78458b76921c1c52a14cd87414acde27fdcf483f334b472ef3042480ba1f4793
+command: cargo check --offline --locked -p doc_core --no-default-features
+    Checking doc_core v0.1.0 (/home/user/exec/vugdocparam/unaos/libs/cad/doc_core)
+error[E0599]: no method named `sqrt` found for type `f64` in the current scope
+   --> unaos/libs/cad/doc_core/src/expr.rs:462:38
+    |
+462 | pub fn _std_probe(x: f64) -> f64 { x.sqrt() }
+    |                                      ^^^^ method not found in `f64`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `doc_core` (lib) due to 1 previous error
+rc=101
+sha256 restored 78458b76921c1c52a14cd87414acde27fdcf483f334b472ef3042480ba1f4793 IDENTICAL

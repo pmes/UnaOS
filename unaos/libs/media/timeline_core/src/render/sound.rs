@@ -11,7 +11,7 @@
 
 use alloc::vec::Vec;
 
-use super::{AudioRun, Error, Source};
+use super::{not_yet, AudioRun, Error, Source};
 use crate::schedule::{self, AudioRun as Run, Layer};
 use crate::{Kind, SourceId, Timeline};
 use audio_core::resample::{self, Sinc};
@@ -77,6 +77,10 @@ pub(crate) struct Aud<A: AudioRun> {
     /// RENDERGUARD-PTS (SR1402): a block read whose first frame (`at`, source sample) lies past the sample asked for,
     /// waiting in `block` (`frames` of it): the hole before it is laid only as far as asked.
     pend: Option<(i64, usize)>,
+    /// LIVEGROW (SR1431): its source grows this call (a read's `Ok(None)` is "not yet"); the run index that opened it (a
+    /// first chunk retried after a wait does not reopen it).
+    growing: bool,
+    tag: usize,
 }
 
 impl<A: AudioRun> Aud<A> {
@@ -132,6 +136,7 @@ impl<A: AudioRun> Aud<A> {
                 self.block.resize(CHUNK * ch, 0.0);
             }
             match self.a.read(&mut self.block)? {
+                None if self.growing => return Err(not_yet(self.src)), // LIVEGROW (SR1431): not the end, `soft` included
                 None => self.done = true,
                 Some((_, 0)) => {}
                 // RENDERGUARD (SR1400): a read claiming more frames than `block` holds is refused, never sliced
@@ -180,6 +185,23 @@ impl<A: AudioRun> Aud<A> {
         self.buf_at += n.max(0);
         Ok(out)
     }
+    /// LIVEGROW (SR1431): the fills [`Aud::take_at`] of the same arguments makes, and nothing drained: the two-phase
+    /// chunk's first phase (a wait here loses no sample; the take that follows cannot wait).
+    fn prepare(&mut self, out_start: i64, n: i64, out_rate: u32) -> Result<(), Error> {
+        if self.rate == out_rate {
+            return self.fill(out_start + n, false);
+        }
+        if n <= 0 {
+            return Ok(());
+        }
+        if self.rs.as_ref().map(|s| s.rates()) != Some((self.rate, out_rate)) {
+            self.rs = Some(Sinc::new(self.rate, out_rate, self.ch));
+        }
+        let h = self.rs.as_ref().expect("built above").delay() as i64;
+        let (i1, _, _) = resample::linear_pos(out_start + n - 1, self.rate, out_rate);
+        self.fill(i1 + 1, false)?;
+        self.fill(i1 + h + 1, true)
+    }
     /// Output samples `out_start..out_start + n` at `out_rate`: the source's own when the rates agree, else the sinc.
     fn take_at(&mut self, out_start: i64, n: i64, out_rate: u32) -> Result<Vec<f32>, Error> {
         if self.rate == out_rate {
@@ -209,21 +231,32 @@ pub(crate) struct Mix<'a> {
     pub seeks: &'a mut u64,
     /// Frames a reversed layer reads per window (`usize::MAX`: the whole run, one read).
     pub rev_chunk: usize,
+    /// LIVEGROW (SR1431): the sources growing this call; the run being mixed (its index).
+    pub growing: &'a [SourceId],
+    pub ri: usize,
+    /// RENDER-PCM-FLOAT (LEDGER SR1466): mix this chunk into `out_f` (f64, full scale 1.0) instead of the i64 acc: the SAME
+    /// layers, order and Q16 coefficients, the source sample never rounded, never clamped. Only when a sink takes float.
+    pub float: bool,
+    pub out_f: Vec<f64>,
 }
 
 /// Source `src`'s audio opened at the keyframe at or before `t_ns - pre-roll` (`seek` when there is no pre-roll).
 fn open<S: Source>(m: &mut Mix, src: &mut S, id: SourceId, t_ns: i64, seek: Option<i64>) -> Result<Aud<S::A>, Error> {
     let f = src.facts(m.tl, id).and_then(|f| f.audio).ok_or(Error::NoStream(id, Kind::Audio))?;
-    let key = match seek {
+    let key = match seek.filter(|&k| k != super::PENDING_KEY) {
         Some(k) if f.preroll == 0 => k,
         _ => {
             let pre = f.preroll as i64 * 1_000_000_000 / f.rate.max(1) as i64; // < 2^32 x 10^9 < 2^63
-            src.keyframe_ns(id, Kind::Audio, t_ns.saturating_sub(pre)).ok_or(Error::NoStream(id, Kind::Audio))?
+            match src.keyframe_ns(id, Kind::Audio, t_ns.saturating_sub(pre)) {
+                Some(k) => k,
+                None if m.growing.contains(&id) => return Err(not_yet(id)), // LIVEGROW (SR1431): not buffered yet
+                None => return Err(Error::NoStream(id, Kind::Audio)),
+            }
         }
     };
     let a = src.open_audio(id, key, m.ch)?;
     *m.seeks += 1;
-    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: a.channels().max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new(), pend: None })
+    Ok(Aud { src: id, origin: a.origin_ns(), rate: a.rate(), ch: a.channels().max(1) as usize, a, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None, block: Vec::new(), pend: None, growing: m.growing.contains(&id), tag: m.ri })
 }
 
 /// The per-layer state a run carries across its chunks: a reversed layer's window.
@@ -251,7 +284,10 @@ pub(crate) fn mix_chunk<S: Source>(
     mut taps: Option<&mut Vec<Vec<i64>>>,
 ) -> Result<Vec<i64>, Error> {
     let chn = m.ch.max(1) as usize;
-    let mut acc = alloc::vec![0i64; k.max(0) as usize * chn];
+    let mut acc = alloc::vec![0i64; if m.float { 0 } else { k.max(0) as usize * chn }];
+    if m.float {
+        m.out_f = alloc::vec![0f64; k.max(0) as usize * chn]; // RENDER-PCM-FLOAT (SR1466): the only accumulator this chunk
+    }
     let tracks = auds.len() / 2;
     if let Some(t) = taps.as_mut() {
         **t = alloc::vec![alloc::vec![0i64; acc.len()]; tracks];
@@ -265,10 +301,49 @@ pub(crate) fn mix_chunk<S: Source>(
         rev.clear();
         rev.resize_with(run.layers.len(), RevWin::default);
     }
+    // LIVEGROW (SR1431): this call's answer on every slot; a first chunk retried after a wait does not reopen a slot
+    // this run opened
+    for a in auds.iter_mut().flatten() {
+        a.growing = m.growing.contains(&a.src);
+    }
+    let opens = |j0: i64, l: &Layer, lo: Option<i64>, a: &Option<Aud<S::A>>, ri: usize| {
+        j0 == 0 && lo.is_none() && (l.seek.is_some() || a.as_ref().map(|a| a.src) != Some(l.src)) && !a.as_ref().is_some_and(|a| a.src == l.src && a.tag == ri)
+    };
+    // LIVEGROW (SR1431): THE TWO-PHASE CHUNK. When a layer's source grows, every layer is first opened and FILLED to
+    // what its take will read (`prepare`; nothing drained), so a wait loses no sample of any layer; the takes below
+    // then cannot wait. A reversed or kept-pitch layer on a growing source is refused by name (it cannot pause).
+    if run.layers.iter().any(|l| m.growing.contains(&l.src)) {
+        for (li, l) in run.layers.iter().enumerate() {
+            let si = if run.under(li) { tracks + l.track } else { l.track };
+            let lo = run.reverse_lo(m.tl, li);
+            let growing = m.growing.contains(&l.src);
+            let q = run.layer_rate(m.tl, li);
+            let kept_layer = run.layer_clip(m.tl, li).is_some_and(|c| c.keep_pitch && q != 0x1_0000 && q != 0);
+            if growing && lo.is_some() {
+                return Err(Error::Growing { src: l.src, what: "reverse" });
+            }
+            if growing && kept_layer {
+                return Err(Error::Growing { src: l.src, what: "kept pitch" });
+            }
+            if lo.is_some() || kept_layer {
+                continue; // a fixed source's reversed / kept layer: it cannot wait
+            }
+            if opens(j0, l, lo, &auds[si], m.ri) {
+                auds[si] = Some(open(m, src, l.src, m.tl.tb.to_ns(l.src_t), l.seek)?);
+            }
+            let a = auds[si].as_mut().expect("opened above");
+            if q == 0x1_0000 || q == 0 {
+                a.prepare(samples(m.tl.tb.to_ns(l.src_t), m.rate) + j0, k, m.rate)?;
+            } else {
+                let eff = schedule::rated_hz(m.rate, q);
+                a.prepare(samples(m.tl.tb.to_ns(l.src_t), eff) + j0, k, eff)?;
+            }
+        }
+    }
     for (li, l) in run.layers.iter().enumerate() {
         let si = if run.under(li) { tracks + l.track } else { l.track };
         let lo = run.reverse_lo(m.tl, li);
-        if j0 == 0 && lo.is_none() && (l.seek.is_some() || auds[si].as_ref().map(|a| a.src) != Some(l.src)) {
+        if opens(j0, l, lo, &auds[si], m.ri) {
             auds[si] = Some(open(m, src, l.src, m.tl.tb.to_ns(l.src_t), l.seek)?);
         }
         let pcm = match kept(m, src, run, li, &mut auds[si], s0 + j0, k)? {
@@ -283,6 +358,10 @@ pub(crate) fn mix_chunk<S: Source>(
         if !maps(from, chn) {
             return Err(Error::Format { src: l.src, rate, channels: from as u16 });
         }
+        if m.float {
+            mix_into_f(&mut m.out_f, &pcm, l, n, j0, from, chn); // RENDER-PCM-FLOAT (SR1466): no taps on the float road
+            continue;
+        }
         mix_into(&mut acc, &pcm, l, n, j0, from, chn);
         if let Some(t) = taps.as_mut() {
             mix_into(&mut t[l.track], &pcm, l, n, j0, from, chn);
@@ -292,9 +371,33 @@ pub(crate) fn mix_chunk<S: Source>(
 }
 
 /// STRIA-CHANNEL-MAP (LEDGER SR1393): a reel of `from` channels plays in a project of `to`: the same count, or one the
-/// map has a layout for (mono -> stereo, stereo -> mono, 5.1 -> stereo or mono).
+/// map has a layout for: mono -> stereo, stereo -> mono, and (RENDER-CHANNEL-MAP-ALL, LEDGER SR1463) 3 to 8 channels ->
+/// stereo or mono by ITU-R BS.775. More than 8 has no layout (refused by name, `Error::Format`).
 pub(crate) fn maps(from: usize, to: usize) -> bool {
-    from == to || matches!((from, to), (1, 2) | (2, 1) | (6, 2) | (6, 1))
+    from == to || matches!((from, to), (1, 2) | (2, 1)) || ((3..=8).contains(&from) && (to == 1 || to == 2))
+}
+
+/// RENDER-CHANNEL-MAP-ALL (LEDGER SR1463): the ONE downmix of a 3-8-channel frame `w` (WAVE order, 16-bit values) to its
+/// left and right sides in Q16, c = [`DOWNMIX_Q16`] (1/sqrt 2), LFE dropped, unnormalised (a full-scale frame on every
+/// channel exceeds full scale, as 5.1's always did: the export clamps once; the float road does not clamp). A count is
+/// AMBIGUOUS (4 = quad or 3.1, 5 = 5.0 or 4.1, 6 = 5.1 or hexagonal, 7 = 6.1 or 7.0): the rule is the DEFAULT layout for
+/// the count below; a container's channel mask is not honoured (owed: CHANNEL-LAYOUT-MASK):
+/// - 3 FL FR FC:                    L = FL + c FC;              R = FR + c FC
+/// - 4 FL FR BL BR (quad):          L = FL + c BL;              R = FR + c BR
+/// - 5 FL FR FC BL BR (5.0):        L = FL + c (FC + BL);       R = FR + c (FC + BR)
+/// - 6 FL FR FC LFE BL BR (5.1):    L = FL + c (FC + BL);       R = FR + c (FC + BR)   (STRIA-CHANNEL-MAP's, byte-identical)
+/// - 7 FL FR FC LFE BC SL SR (6.1): L = FL + c (FC + SL) + BC/2; R = FR + c (FC + SR) + BC/2   (c c = 1/2)
+/// - 8 FL FR FC LFE BL BR SL SR (7.1): L = FL + c (FC + BL + SL); R = FR + c (FC + BR + SR)
+pub(crate) fn sides_q16(from: usize, w: &dyn Fn(usize) -> i128) -> (i128, i128) {
+    let c = DOWNMIX_Q16;
+    match from {
+        3 => ((w(0) << 16) + c * w(2), (w(1) << 16) + c * w(2)),
+        4 => ((w(0) << 16) + c * w(2), (w(1) << 16) + c * w(3)),
+        5 => ((w(0) << 16) + c * (w(2) + w(3)), (w(1) << 16) + c * (w(2) + w(4))),
+        6 => ((w(0) << 16) + c * (w(2) + w(4)), (w(1) << 16) + c * (w(2) + w(5))),
+        7 => ((w(0) << 16) + c * (w(2) + w(5)) + (w(4) << 15), (w(1) << 16) + c * (w(2) + w(6)) + (w(4) << 15)),
+        _ => ((w(0) << 16) + c * (w(2) + w(4) + w(6)), (w(1) << 16) + c * (w(2) + w(5) + w(7))),
+    }
 }
 
 /// ITU-R BS.775's 1 / sqrt 2 in Q16: round(65536 / 1.41421356) (the centre and the surrounds into each front side).
@@ -346,13 +449,61 @@ fn mix_mapped(acc: &mut [i64], pcm: &[f32], l: &Layer, n: i64, j0: i64, from: us
                 1 => (x(0) * k * e) >> 32,
                 2 => ((x(0) + x(1)) * k * e) >> 33,
                 _ => {
+                    // RENDER-CHANNEL-MAP-ALL (SR1463): the one 3-8-channel downmix ([`sides_q16`]); 5.1 as before
                     let w = |i: usize| x(i) as i128;
-                    let side = |s: usize, b: usize| (w(s) << 16) + DOWNMIX_Q16 * (w(2) + w(b));
-                    let (num, sh) = if to == 1 { (side(0, 4) + side(1, 5), 49) } else if c == 0 { (side(0, 4), 48) } else { (side(1, 5), 48) };
+                    let (l, r) = sides_q16(from, &w);
+                    let (num, sh) = if to == 1 { (l + r, 49) } else if c == 0 { (l, 48) } else { (r, 48) };
                     ((num * k as i128 * e as i128) >> sh) as i64
                 }
             };
         }
+    }
+}
+
+/// RENDER-PCM-FLOAT (LEDGER SR1466): [`mix_into`]'s term in f64, full scale 1.0: `x * k * e / 2^32` with THE SAME Q16
+/// gain x pan (`k`) and envelope (`e`) and the same map ([`sides_q16`]'s layout, its c and 1/2 as `/ 65536`), where `x` is
+/// the source sample itself, not `to_i16(x)`. At unity (k e = 2^32: 0 dB, centred, no fade) the term is `x` exactly, so
+/// `to_i16` of the float mix is the i16 road's byte for byte; elsewhere the i16 road's per-term floor and its input
+/// rounding differ from it by at most one LSB per layer (+1 for a mapped downmix), measured in the tests. Never clamped.
+pub(crate) fn mix_into_f(acc: &mut [f64], pcm: &[f32], l: &Layer, n: i64, j0: i64, from: usize, to: usize) {
+    let g = audio_core::ramp::gain_q16(l.gain_cdb);
+    let pw = schedule::pan_edges_q16(l, to);
+    let (e0, e1) = (l.env[0] as i64, l.env[1] as i64);
+    const S32: f64 = 4_294_967_296.0;
+    for (j, f) in pcm.chunks(from).enumerate() {
+        if f.len() < from {
+            break;
+        }
+        let jj = j0 + j as i64;
+        let e = audio_core::ramp::at(e0, e1, jj, n);
+        for c in 0..to {
+            let k = g * audio_core::ramp::at(pw[0][c.min(1)], pw[1][c.min(1)], jj, n) >> 16;
+            let ke = (k * e) as f64 / S32;
+            let x = |i: usize| f[i] as f64;
+            acc[j * to + c] += match (from, to) {
+                (a, b) if a == b => x(c) * ke,
+                (1, _) => x(0) * ke,
+                (2, 1) => (x(0) + x(1)) * ke / 2.0,
+                _ => {
+                    let w = |i: usize| x(i);
+                    let (l, r) = sides_f(from, &w);
+                    (if to == 1 { (l + r) / 2.0 } else if c == 0 { l } else { r }) * ke
+                }
+            };
+        }
+    }
+}
+
+/// RENDER-PCM-FLOAT (SR1466): [`sides_q16`]'s layout in f64 (its c = DOWNMIX_Q16 / 65536, 6.1's back centre 1/2).
+fn sides_f(from: usize, w: &dyn Fn(usize) -> f64) -> (f64, f64) {
+    let c = DOWNMIX_Q16 as f64 / 65536.0;
+    match from {
+        3 => (w(0) + c * w(2), w(1) + c * w(2)),
+        4 => (w(0) + c * w(2), w(1) + c * w(3)),
+        5 => (w(0) + c * (w(2) + w(3)), w(1) + c * (w(2) + w(4))),
+        6 => (w(0) + c * (w(2) + w(4)), w(1) + c * (w(2) + w(5))),
+        7 => (w(0) + c * (w(2) + w(5)) + w(4) / 2.0, w(1) + c * (w(2) + w(6)) + w(4) / 2.0),
+        _ => (w(0) + c * (w(2) + w(4) + w(6)), w(1) + c * (w(2) + w(5) + w(7))),
     }
 }
 

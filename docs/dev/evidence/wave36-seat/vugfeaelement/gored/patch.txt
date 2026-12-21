@@ -1,0 +1,40 @@
+GO-RED patch: src/element.rs
+mutation: 'b[3][w] = g.y;' -> 'b[3][w] = 0.0;'
+command: cargo test --offline --locked -p fea_core --test patch
+rc=101
+sha256 before d45b6696cb3e66cd287c602cba956c34464b8b90787cf38714cac92c08524791
+sha256 after restore d45b6696cb3e66cd287c602cba956c34464b8b90787cf38714cac92c08524791
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test patch_test_t4_and_t10_on_a_distorted_cube ... FAILED
+
+failures:
+
+---- patch_test_t4_and_t10_on_a_distorted_cube stdout ----
+T4: 162 elements, 64 nodes (8 interior), 192 DOF: interior u error 7.96e-16, stress error 7.89e-2, PCG vs envelope 4.58e-15
+T10: 162 elements, 343 nodes (125 interior), 1029 DOF: interior u error 3.35e-15, stress error 7.89e-2, PCG vs envelope 1.80e-14
+T10: 162 elements, 343 nodes (125 interior), 1029 DOF: interior u error 3.73e-15, stress error 7.89e-2, PCG vs envelope 2.29e-14
+
+thread 'patch_test_t4_and_t10_on_a_distorted_cube' (18959) panicked at unaos/libs/cad/fea_core/tests/patch.rs:71:5:
+assertion failed: worst.0 <= 1e-12 && worst.1 <= 1e-12
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: patch::patch_test_t4_and_t10_on_a_distorted_cube
+   4: patch::patch_test_t4_and_t10_on_a_distorted_cube::{closure#0}
+   5: <patch::patch_test_t4_and_t10_on_a_distorted_cube::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    patch_test_t4_and_t10_on_a_distorted_cube
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.31s
+     Running tests/patch.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/2a3b82b3194f5d2e/out/patch-2a3b82b3194f5d2e)
+error: test failed, to rerun pass `-p fea_core --test patch`

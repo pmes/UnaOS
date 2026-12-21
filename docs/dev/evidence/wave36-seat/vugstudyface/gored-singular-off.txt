@@ -1,0 +1,22 @@
+load-gate: load 3.08 avail 15235 MB at 20:48:43
+    Finished `test` profile [unoptimized] target(s) in 2.41s
+
+running 1 test
+test a_singular_peaks_number_appears_nowhere ... FAILED
+
+failures:
+
+---- a_singular_peaks_number_appears_nowhere stdout ----
+
+thread 'a_singular_peaks_number_appears_nowhere' (18729) panicked at unaos/libs/cad/vugface_core/tests/study_result.rs:136:5:
+assertion failed: s.singular
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_singular_peaks_number_appears_nowhere
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.61s
+
+error: test failed, to rerun pass `-p vugface_core --test study_result`
+RC 101

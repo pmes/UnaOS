@@ -1,0 +1,73 @@
+== roller-edge detection
+  kirsch h 7.86: 71 edges; by nearest 5 deg: {90: (71, 89.99999999999997, 90.80611372736097)}
+  kirsch h 3.93: 138 edges; by nearest 5 deg: {90: (138, 89.99999999999999, 90.10638706378677)}
+  lame h 10: 14 edges; by nearest 5 deg: {90: (14, 89.89361293621323, 90.80611372736097)}
+  lame h 5: 27 edges; by nearest 5 deg: {90: (27, 89.97989443735197, 90.10638706378677)}
+  lame h 2.5: 54 edges; by nearest 5 deg: {90: (54, 89.99960534813866, 90.02010556264803)}
+  hanging h 5: 8 edges; by nearest 5 deg: {90: (8, 90.0, 90.0)}
+  trapezoid 65: 28 edges; by nearest 5 deg: {65: (16, 65.0003604121982, 65.00036041219826), 90: (12, 90.0, 90.0)}
+  trapezoid 120: 26 edges; by nearest 5 deg: {90: (10, 90.0, 90.0), 120: (16, 119.99998843242653, 119.99998843242655)}
+  split bottom 180: 22 edges; by nearest 5 deg: {90: (14, 90.0, 90.0), 180: (8, 180.0, 180.0)}
+  run half roller h 5: nodes 369 elements 192 DOF 1107 road Envelope accounted bytes 13894880 MEASURED heap peak 9797680 time 47 ms
+  half roller h 5: worst 1.8002 at Vec3 { x: 3.75, y: 1.25, z: 17.5 } on_support false | max vM on the roller edge line 1.7533
+  run half roller h 2.5: nodes 2601 elements 1584 DOF 7803 road Envelope accounted bytes 114547424 MEASURED heap peak 80745008 time 1439 ms
+  half roller h 2.5: worst 2.9764 at Vec3 { x: 5.0, y: 0.0, z: 18.75 } on_support false | max vM on the roller edge line 2.9764
+  run half roller h 1.25: nodes 19041 elements 12768 DOF 57123 road Envelope accounted bytes 928236352 MEASURED heap peak 932794411 time 224941 ms
+  half roller h 1.25: worst 3.4201 at Vec3 { x: 5.0, y: 0.0, z: 19.375 } on_support false | max vM on the roller edge line 3.4201
+== coarse measures
+  kirsch 7.86 face Extrude CapStart 0: tris 653 planar-dev 0.00e0 width 100.000 along (0.000,1.000,0.000) hops 16 | max edge arc 45.000 deg -> per quarter inf
+  kirsch 7.86 face Extrude Side 0: tris 28 planar-dev 0.00e0 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 7.86 face Extrude Side 1: tris 36 planar-dev 0.00e0 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 7.86 face Extrude Side 3: tris 28 planar-dev 6.12e-16 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 7.86 face Extrude Side 2: tris 38 planar-dev 0.00e0 width 2.000 along (0.000,-0.000,1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 7.86 face Extrude Side 4: tris 4 planar-dev 5.41e0 width 2.000 along (0.000,-0.000,1.000) hops 1 | max edge arc 45.000 deg -> per quarter 2.000
+  kirsch 7.86 face Extrude CapEnd 0: tris 653 planar-dev 0.00e0 width 100.000 along (0.000,1.000,0.000) hops 16 | max edge arc 45.000 deg -> per quarter inf
+  kirsch 5.24 face Extrude CapStart 0: tris 1476 planar-dev 0.00e0 width 100.000 along (0.000,1.000,0.000) hops 23 | max edge arc 30.000 deg -> per quarter inf
+  kirsch 5.24 face Extrude Side 0: tris 48 planar-dev 0.00e0 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 5.24 face Extrude Side 1: tris 46 planar-dev 0.00e0 width 2.000 along (0.000,0.000,1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 5.24 face Extrude Side 3: tris 42 planar-dev 6.12e-16 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 5.24 face Extrude Side 2: tris 48 planar-dev 0.00e0 width 2.000 along (0.000,-0.000,1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 5.24 face Extrude Side 4: tris 8 planar-dev 3.83e0 width 2.000 along (0.000,-0.000,1.000) hops 1 | max edge arc 30.000 deg -> per quarter 3.000
+  kirsch 5.24 face Extrude CapEnd 0: tris 1476 planar-dev 0.00e0 width 100.000 along (0.000,1.000,0.000) hops 23 | max edge arc 30.000 deg -> per quarter inf
+  kirsch 3.93 face Extrude CapStart 0: tris 2664 planar-dev 0.00e0 width 100.000 along (0.000,1.000,0.000) hops 32 | max edge arc 22.500 deg -> per quarter inf
+  kirsch 3.93 face Extrude Side 2: tris 62 planar-dev 0.00e0 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 3.93 face Extrude Side 0: tris 64 planar-dev 0.00e0 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 3.93 face Extrude Side 1: tris 70 planar-dev 0.00e0 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 3.93 face Extrude Side 4: tris 8 planar-dev 4.25e0 width 2.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 22.500 deg -> per quarter 4.000
+  kirsch 3.93 face Extrude Side 3: tris 64 planar-dev 6.12e-16 width 2.000 along (0.000,0.000,1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  kirsch 3.93 face Extrude CapEnd 0: tris 2664 planar-dev 0.00e0 width 100.000 along (0.000,1.000,0.000) hops 32 | max edge arc 22.500 deg -> per quarter inf
+  lame 10 face Extrude CapStart 0: tris 12 planar-dev 0.00e0 width 14.060 along (-0.831,-0.556,0.000) hops 2 | max edge arc 45.000 deg -> per quarter inf
+  lame 10 face Extrude Side 1: tris 8 planar-dev 1.57e1 width 10.000 along (0.000,-0.000,1.000) hops 1 | max edge arc 22.500 deg -> per quarter 4.000
+  lame 10 face Extrude Side 0: tris 4 planar-dev 0.00e0 width 10.000 along (0.000,-0.000,1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  lame 10 face Extrude Side 2: tris 4 planar-dev 6.12e-16 width 10.000 along (0.000,0.000,-1.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  lame 10 face Extrude Side 3: tris 4 planar-dev 5.41e0 width 10.000 along (0.000,-0.000,1.000) hops 1 | max edge arc 45.000 deg -> per quarter 2.000
+  lame 10 face Extrude CapEnd 0: tris 12 planar-dev 0.00e0 width 14.060 along (-0.831,-0.556,0.000) hops 2 | max edge arc 45.000 deg -> per quarter inf
+  lame 5 face Extrude CapStart 0: tris 39 planar-dev 0.00e0 width 12.803 along (0.707,0.707,-0.000) hops 4 | max edge arc 22.500 deg -> per quarter inf
+  lame 5 face Extrude Side 1: tris 28 planar-dev 9.23e0 width 10.000 along (0.000,-0.000,1.000) hops 2 | max edge arc 12.857 deg -> per quarter 7.000
+  lame 5 face Extrude Side 3: tris 16 planar-dev 7.86e0 width 10.000 along (0.000,0.000,-1.000) hops 2 | max edge arc 22.500 deg -> per quarter 4.000
+  lame 5 face Extrude Side 0: tris 16 planar-dev 0.00e0 width 10.000 along (0.000,0.000,-1.000) hops 2 | max edge arc 0.000 deg -> per quarter inf
+  lame 5 face Extrude Side 2: tris 16 planar-dev 6.12e-16 width 10.000 along (0.000,0.000,1.000) hops 2 | max edge arc 0.000 deg -> per quarter inf
+  lame 5 face Extrude CapEnd 0: tris 39 planar-dev 0.00e0 width 12.803 along (0.707,0.707,-0.000) hops 4 | max edge arc 22.500 deg -> per quarter inf
+  lame 2.5 face Extrude CapStart 0: tris 162 planar-dev 0.00e0 width 12.892 along (-0.707,-0.707,0.000) hops 8 | max edge arc 12.857 deg -> per quarter inf
+  lame 2.5 face Extrude Side 1: tris 144 planar-dev 1.18e1 width 10.000 along (0.000,-0.000,1.000) hops 4 | max edge arc 6.923 deg -> per quarter 13.000
+  lame 2.5 face Extrude Side 0: tris 40 planar-dev 0.00e0 width 10.000 along (0.000,-0.000,1.000) hops 4 | max edge arc 0.000 deg -> per quarter inf
+  lame 2.5 face Extrude Side 2: tris 48 planar-dev 1.84e-15 width 10.000 along (0.000,0.000,-1.000) hops 4 | max edge arc 0.000 deg -> per quarter inf
+  lame 2.5 face Extrude Side 3: tris 72 planar-dev 8.82e0 width 10.000 along (0.000,0.000,-1.000) hops 4 | max edge arc 12.857 deg -> per quarter 7.000
+  lame 2.5 face Extrude CapEnd 0: tris 162 planar-dev 0.00e0 width 12.892 along (-0.707,-0.707,0.000) hops 8 | max edge arc 12.857 deg -> per quarter inf
+  bar 10 face Extrude CapStart 0: tris 4 planar-dev 0.00e0 width 10.000 along (0.000,1.000,0.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  bar 10 face Extrude Side 0: tris 20 planar-dev 0.00e0 width 10.000 along (1.000,0.000,0.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  bar 10 face Extrude Side 3: tris 20 planar-dev 0.00e0 width 10.000 along (0.000,-1.000,0.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  bar 10 face Extrude Side 1: tris 20 planar-dev 0.00e0 width 10.000 along (0.000,-1.000,0.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  bar 10 face Extrude Side 2: tris 20 planar-dev 0.00e0 width 10.000 along (1.000,0.000,0.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  bar 10 face Extrude CapEnd 0: tris 4 planar-dev 0.00e0 width 10.000 along (0.000,1.000,0.000) hops 1 | max edge arc 0.000 deg -> per quarter inf
+  bar 5 face Extrude CapStart 0: tris 16 planar-dev 0.00e0 width 10.000 along (0.000,1.000,0.000) hops 2 | max edge arc 0.000 deg -> per quarter inf
+  bar 5 face Extrude Side 0: tris 80 planar-dev 0.00e0 width 10.000 along (1.000,0.000,0.000) hops 2 | max edge arc 0.000 deg -> per quarter inf
+  bar 5 face Extrude Side 1: tris 80 planar-dev 0.00e0 width 10.000 along (0.000,-1.000,0.000) hops 2 | max edge arc 0.000 deg -> per quarter inf
+  bar 5 face Extrude Side 2: tris 80 planar-dev 0.00e0 width 10.000 along (1.000,0.000,0.000) hops 2 | max edge arc 0.000 deg -> per quarter inf
+  bar 5 face Extrude Side 3: tris 80 planar-dev 0.00e0 width 10.000 along (0.000,-1.000,0.000) hops 2 | max edge arc 0.000 deg -> per quarter inf
+  bar 5 face Extrude CapEnd 0: tris 16 planar-dev 0.00e0 width 10.000 along (0.000,1.000,0.000) hops 2 | max edge arc 0.000 deg -> per quarter inf
+== transverse (uniform stress, iso fixture for compliance simplicity) 
+  run transverse: nodes 369 elements 192 DOF 1107 road Envelope accounted bytes 13894880 MEASURED heap peak 9797680 time 34 ms
+  eta SPR 2.0325e-15 L2 7.1468e-16 TRUE 2.0898e-15 |u|_E 1.0000e-1 rel SPR 2.03e-14
+  max nodal |err| avg 1.38e-13 SPR 8.70e-13 L2 1.73e-13
+probe wall 226.8 s

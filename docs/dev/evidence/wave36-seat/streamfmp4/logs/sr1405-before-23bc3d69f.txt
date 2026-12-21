@@ -1,0 +1,24 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+    Finished `test` profile [unoptimized] target(s) in 0.60s
+     Running tests/torn_moof.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/8b6d2e6c59626851/out/torn_moof-8b6d2e6c59626851)
+
+running 3 tests
+test torn_moof_cut_inside_the_moov_refuses ... 
+thread 'torn_moof_cut_inside_the_moov_refuses' (22818) panicked at unaos/libs/media/demux_core/tests/torn_moof.rs:114:17:
+one_shot: cut 148 inside the moov, open #2: Ok(0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test torn_moof_every_cut_opens_the_whole_fragments ... one_shot: 10117 B, cuts 1085..=10117, 8 fragments
+FAILED
+test torn_moof_zero_hole_refused_zero_tail_opens ... FAILED
+
+failures:
+
+failures:
+    torn_moof_cut_inside_the_moov_refuses
+    torn_moof_every_cut_opens_the_whole_fragments
+    torn_moof_zero_hole_refused_zero_tail_opens
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+error: test failed, to rerun pass `-p demux_core --test torn_moof`

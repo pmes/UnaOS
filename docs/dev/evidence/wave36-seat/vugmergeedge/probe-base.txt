@@ -1,0 +1,47 @@
+BITS ("cube minus cube through one face", 16, 24, 11, 0x401c000000000000, 0x403bfffffffffffe, [0x3ff0000000000000, 0x3ff0000000000000, 0x3fedb6db6db6db6a]),
+BITS ("cube union offset cube", 20, 30, 12, 0x402dffffffffffff, 0x4044ffffffffffff, [0x3ff8000000000000, 0x3ff8000000000000, 0x3ff8000000000000]),
+BITS ("cube common offset cube", 8, 12, 6, 0x3ff0000000000001, 0x4017fffffffffffe, [0x3ff8000000000000, 0x3ff8000000000000, 0x3ff8000000000000]),
+BITS ("plate minus through cylinder", 10, 15, 7, 0x4029b7812aeef4b5, 0x4048000000000003, [0x4000000000000000, 0x4000000000000000, 0x3fe0000000000000]),
+BITS ("disjoint union", 16, 24, 12, 0x4000000000000000, 0x4027ffffffffffff, [0x4000000000000000, 0x3fe0000000000000, 0x3fe0000000000000]),
+BITS ("flush hole up", 10, 15, 7, 0x40c5e74d08fb56be, 0x40aeea28c59d5436, [0x4034000000000000, 0x402e000000000000, 0x4014000000000000]),
+BITS ("flush pocket", 10, 15, 8, 0x40c6d2eb9d3155e4, 0x40aeab53d14aa9c5, [0x4034000000000000, 0x402e000000000000, 0x4013ad69c1772b6f]),
+BITS ("box boss", 16, 24, 11, 0x40c837fffffffffe, 0x40af180000000001, [0x4033ad6b5ad6b5ad, 0x402d9ce739ce739d, 0x4014f7bdef7bdef8]),
+BITS ("cylinder boss", 10, 15, 8, 0x40c85b9e9435ff25, 0x40af28fdb9effea4, [0x4034000000000000, 0x402e000000000000, 0x4015358b18e8eadd]),
+BITS ("notch", 14, 21, 9, 0x401bfffffffffffe, 0x4037ffffffffffff, [0x3fedb6db6db6db6d, 0x3fedb6db6db6db6f, 0x3fedb6db6db6db6d]),
+BITS ("stacked seams apart", 4, 6, 4, 0x4055fdbbe9bba77e, 0x405c463abeccb2aa, [0xbcd0000000000000, 0x3cd0000000000000, 0x400c000000000001]),
+RIM cylinder alone: V 2 E 3 F 3 vol 785.3981633974495
+   edge "circle" t 0 .. 6.283185307179586 v [0, 0]
+   edge "circle" t 0 .. 6.283185307179586 v [1, 1]
+   edge "line" t 0 .. 10 v [0, 1]
+RIM cylinder minus a box touching its bottom rim at one corner: V 3 E 4 F 3 vol 785.3981633974481
+   edge "circle" t 0 .. 1.0471975511965976 v [0, 1]
+   edge "circle" t 1.0471975511965976 .. 6.283185307179586 v [1, 0]
+   edge "circle" t 0 .. 6.283185307179586 v [2, 2]
+   edge "line" t 0 .. 10 v [0, 2]
+RIM cylinder pad joined with its own circle extruded 5: V 3 E 4 F 3 vol 785.3981633974495
+   edge "circle" t 0 .. 6.283185307179586 v [0, 0]
+   edge "circle" t 0 .. 6.283185307179586 v [1, 1]
+   edge "line" t 0 .. 5 v [0, 2]
+   edge "line" t 5 .. 10 v [2, 1]
+RIM box minus a diamond prism touching its bottom front edge at one corner: V 9 E 13 F 6 vol 63.99999999999999
+   edge "line" t 0 .. 4 v [0, 1]
+   edge "line" t 0 .. 4 v [2, 0]
+   edge "line" t 0 .. 4 v [3, 2]
+   edge "line" t 2 .. 4 v [4, 3]
+   edge "line" t 0 .. 2 v [1, 4]
+   edge "line" t 0 .. 4 v [5, 6]
+   edge "line" t 0 .. 4 v [6, 7]
+   edge "line" t 0 .. 4 v [7, 8]
+   edge "line" t 0 .. 4 v [8, 5]
+   edge "line" t 0 .. 4 v [3, 6]
+   edge "line" t 0 .. 4 v [1, 5]
+   edge "line" t 0 .. 4 v [2, 7]
+   edge "line" t 0 .. 4 v [0, 8]
+failures []
+e2: V 12000.000000000005 faces 6 edges 16 vertices 12
+FACT 1: vertex 8 at Vec3 { x: 40.0, y: 0.0, z: 5.0 } has 2 incident edges
+  edge 8 Vec3 { x: 40.0, y: 0.0, z: 0.0 } -> Vec3 { x: 40.0, y: 0.0, z: 5.0 } curve Line { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } faces [2, 3] ["Operand { k: 0, of: Swept { op: Extrude, entity: EntityId(7) } }", "Operand { k: 0, of: Swept { op: Extrude, entity: EntityId(8) } }"]
+  edge 9 Vec3 { x: 40.0, y: 0.0, z: 5.0 } -> Vec3 { x: 40.0, y: 0.0, z: 10.0 } curve Line { o: Vec3 { x: 40.0, y: 0.0, z: 0.0 }, dir: Vec3 { x: 0.0, y: 0.0, z: 1.0 } } faces [2, 3] ["Operand { k: 0, of: Swept { op: Extrude, entity: EntityId(7) } }", "Operand { k: 0, of: Swept { op: Extrude, entity: EntityId(8) } }"]
+FACT 2: OP0 fillet -> [Failure { line: 15, id: "f1", fault: AmbiguousEdge("edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]") }]
+FACT 3: lower half fillet -> [Failure { line: 15, id: "f1", fault: Brep(Unsupported("fillet end vertex where more than three faces meet")) }]
+FACT 3: upper half fillet -> [Failure { line: 15, id: "f1", fault: Brep(Unsupported("fillet end vertex where more than three faces meet")) }]

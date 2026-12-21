@@ -750,7 +750,7 @@ fn nle5dclitable_h264_table_is_the_cli_chain() {
         let (qp, gop, bitrate, crf, scenecut, aq, hrd, two_pass) = *s;
         let chain = nle5dclitable_fnv(Box::new(nle5dclitable_chain(*s, stats.clone())), &refr.frames);
         assert_eq!(chain, NLE5DCLITABLE_BEFORE[i], "set {i}: the old match's stream, pinned before SR718");
-        let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: two_pass.then(|| stats.clone()), qcomp: None, cplxblur: None, qblur_q8: None, qpstep: None };
+        let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: two_pass.then(|| stats.clone()), qcomp: None, cplxblur: None, qblur_q8: None, qpstep: None, bframes: None };
         let table = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts).unwrap(), &refr.frames);
         assert_eq!(table, chain, "set {i}: the table is the CLI's chain");
     }
@@ -796,7 +796,7 @@ fn h264enctwopassqcompcli_table_plans_with_the_cli_options() {
     let refr = reference(&tl, &src);
     let stats = nle5dclitable_pass1(&refr.frames);
     let (qp, gop, bitrate, crf, scenecut, aq, hrd, _) = NLE5DCLITABLE_SETS[7];
-    let opts = |qcomp, cplxblur| H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp, cplxblur, qblur_q8: None, qpstep: None };
+    let opts = |qcomp, cplxblur| H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp, cplxblur, qblur_q8: None, qpstep: None, bframes: None };
     let chain = |p: Pass2Opts| H264Encoder::new(qp, gop).with_scenecut(scenecut).with_aq(aq).with_pass2_opts(p).with_two_pass(40, 25, 1, stats.clone());
     let ninth = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts(Some((3, 5)), Some(20))).unwrap(), &refr.frames);
     assert_eq!(ninth, NLE5DCLITABLE_BEFORE[7], "set 9: qcomp 0.6 + cplxblur 20 are x264's defaults, set 8's bytes");
@@ -956,7 +956,7 @@ fn h264enctwopassqblurcli_streams(qblur_q8: u32) -> (u64, u64) {
     let refr = reference(&tl, &src);
     let stats = nle5dclitable_pass1(&refr.frames);
     let (qp, gop, bitrate, crf, scenecut, aq, hrd, _) = NLE5DCLITABLE_SETS[7];
-    let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp: None, cplxblur: None, qblur_q8: Some(qblur_q8), qpstep: None };
+    let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp: None, cplxblur: None, qblur_q8: Some(qblur_q8), qpstep: None, bframes: None };
     let table = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts).unwrap(), &refr.frames);
     let knob = H264Encoder::new(qp, gop).with_scenecut(scenecut).with_aq(aq).with_pass2_opts(Pass2Opts { qblur_q8, ..Pass2Opts::default() }).with_two_pass(40, 25, 1, stats.clone());
     (table, nle5dclitable_fnv(Box::new(knob), &refr.frames))
@@ -1009,7 +1009,7 @@ fn h264enctwopassqpstepcli_streams(qpstep: u8) -> (u64, u64) {
     let refr = reference(&tl, &src);
     let stats = nle5dclitable_pass1(&refr.frames);
     let (qp, gop, bitrate, crf, scenecut, aq, hrd, _) = NLE5DCLITABLE_SETS[7];
-    let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp: None, cplxblur: None, qblur_q8: None, qpstep: Some(qpstep) };
+    let opts = H264Opts { qp, gop: Some(gop), bitrate, crf, scenecut, aq, min_keyint: None, hrd, two_pass_stats: Some(stats.clone()), qcomp: None, cplxblur: None, qblur_q8: None, qpstep: Some(qpstep), bframes: None };
     let table = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts).unwrap(), &refr.frames);
     let knob = H264Encoder::new(qp, gop).with_scenecut(scenecut).with_aq(aq).with_pass2_opts(Pass2Opts { qpstep, ..Pass2Opts::default() }).with_two_pass(40, 25, 1, stats.clone());
     (table, nle5dclitable_fnv(Box::new(knob), &refr.frames))
@@ -1027,43 +1027,53 @@ fn h264enctwopassqpstepcli_qpstep_zero_is_the_default_on_the_table_set() {
 }
 
 // ---- H264ENCTWOPASSCLITABLE (LEDGER SR790): `--pass2 k=v,...` and the four knobs as ONE `Pass2Cli` (named tail block) ----
-use stria::nle_export::{Pass2Cli, pass2_cli_of, pass2_words};
+// STRIAEXPORTWORDS (SR1419): `Pass2Cli` / `pass2_cli_of` are THE export word table's `pass2_into` now (export_core::words), the
+// four knobs written straight onto `H264Opts`; these tests keep their names and pin the same values through it.
+use stria::nle_export::{pass2_words, words::pass2_into};
+
+fn pass2_of_word(s: &str) -> Result<H264Opts, String> {
+    let mut o = H264Opts::default();
+    pass2_into(s, &mut o).map(|()| o)
+}
+
+fn four(o: &H264Opts) -> (Option<(i64, i64)>, Option<u32>, Option<u32>, Option<u8>) {
+    (o.qcomp, o.cplxblur, o.qblur_q8, o.qpstep)
+}
 
 #[test]
 fn h264enctwopassclitable_pass2_cli_of_sets_the_four() {
-    let all = pass2_cli_of("qcomp=0.6,cplxblur=20,qblur=0.5,qpstep=4").unwrap();
-    assert_eq!(all, Pass2Cli { qcomp: Some((60, 100)), cplxblur: Some(20), qblur_q8: Some(128), qpstep: Some(4) });
-    assert_eq!(pass2_cli_of("qblur=2").unwrap(), Pass2Cli { qblur_q8: Some(512), ..Pass2Cli::default() });
-    assert_eq!(pass2_cli_of("qcomp=0.6,qcomp=0.7").unwrap().qcomp, Some((70, 100)), "a key written twice: the later wins");
+    let all = pass2_of_word("qcomp=0.6,cplxblur=20,qblur=0.5,qpstep=4").unwrap();
+    assert_eq!(four(&all), (Some((60, 100)), Some(20), Some(128), Some(4)));
+    assert_eq!(four(&pass2_of_word("qblur=2").unwrap()), (None, None, Some(512), None));
+    assert_eq!(pass2_of_word("qcomp=0.6,qcomp=0.7").unwrap().qcomp, Some((70, 100)), "a key written twice: the later wins");
 }
 
 #[test]
 fn h264enctwopassclitable_pass2_cli_of_refusals() {
     for (word, key) in [("qpstep=52", "qpstep"), ("qcomp=2", "qcomp"), ("cplxblur=x", "cplxblur"), ("qblur=17", "qblur")] {
-        let e = pass2_cli_of(word).unwrap_err();
+        let e = pass2_of_word(word).unwrap_err();
         assert!(e.starts_with(key), "{word}: {e}");
     }
-    assert_eq!(pass2_cli_of("foo=1").unwrap_err(), "unknown pass2 key foo (qcomp|cplxblur|qblur|qpstep)");
-    assert!(pass2_cli_of("qcomp").is_err(), "an item without = is refused");
+    assert_eq!(pass2_of_word("foo=1").unwrap_err(), "unknown pass2 key foo (qcomp|cplxblur|qblur|qpstep)");
+    assert!(pass2_of_word("qcomp").is_err(), "an item without = is refused");
 }
 
 #[test]
 fn h264enctwopassclitable_over_is_last_wins() {
-    let first = Pass2Cli { qcomp: Some((60, 100)), cplxblur: Some(5), ..Pass2Cli::default() };
-    let later = pass2_cli_of("qcomp=0.7,qpstep=2").unwrap();
-    assert_eq!(later.over(first), Pass2Cli { qcomp: Some((70, 100)), cplxblur: Some(5), qblur_q8: None, qpstep: Some(2) });
+    let mut o = H264Opts { qcomp: Some((60, 100)), cplxblur: Some(5), ..H264Opts::default() };
+    pass2_into("qcomp=0.7,qpstep=2", &mut o).unwrap();
+    assert_eq!(four(&o), (Some((70, 100)), Some(5), None, Some(2)));
 }
 
 #[test]
 fn h264enctwopassclitable_into_opts_sets_the_four_fields() {
-    let all = pass2_cli_of("qcomp=0.6,cplxblur=20,qblur=0.5,qpstep=4").unwrap();
-    let o = all.into_opts(H264Opts::default());
-    assert_eq!((o.qcomp, o.cplxblur, o.qblur_q8, o.qpstep), (Some((60, 100)), Some(20), Some(128), Some(4)));
+    let o = pass2_of_word("qcomp=0.6,cplxblur=20,qblur=0.5,qpstep=4").unwrap();
+    assert_eq!(four(&o), (Some((60, 100)), Some(20), Some(128), Some(4)));
     let d = H264Opts::default();
     assert_eq!((o.qp, o.gop, o.bitrate, o.crf, o.scenecut, o.aq, o.min_keyint, o.hrd), (d.qp, d.gop, d.bitrate, d.crf, d.scenecut, d.aq, d.min_keyint, d.hrd));
     assert!(o.two_pass_stats.is_none());
-    let n = Pass2Cli::default().into_opts(H264Opts::default());
-    assert_eq!((n.qcomp, n.cplxblur, n.qblur_q8, n.qpstep), (None, None, None, None), "no knob keeps SR736's Default plan");
+    let n = H264Opts::default();
+    assert_eq!(four(&n), (None, None, None, None), "no knob keeps SR736's Default plan");
     assert_eq!(pass2_of(n.qcomp, n.cplxblur, n.qblur_q8, n.qpstep), Pass2Opts::default());
 }
 
@@ -1071,8 +1081,8 @@ fn h264enctwopassclitable_into_opts_sets_the_four_fields() {
 fn h264enctwopassclitable_pass2_words_reads_the_default_plan() {
     let d = Pass2Opts::default();
     let want = format!("qcomp={} cplxblur={} qblur={} qpstep={}", d.qcomp.0 as f64 / d.qcomp.1 as f64, d.cplxblur, f64::from(d.qblur_q8) / 256.0, d.qpstep);
-    assert_eq!(pass2_words(&Pass2Cli::default()), want);
-    assert_eq!(pass2_words(&pass2_cli_of("qcomp=0.6,cplxblur=20,qblur=0.5,qpstep=4").unwrap()), want, "x264's defaults spelled out");
+    assert_eq!(pass2_words(&H264Opts::default()), want);
+    assert_eq!(pass2_words(&pass2_of_word("qcomp=0.6,cplxblur=20,qblur=0.5,qpstep=4").unwrap()), want, "x264's defaults spelled out");
     println!("h264enctwopassclitable: {want}");
 }
 
@@ -1155,4 +1165,30 @@ fn nlerawsizeone_adopt_places_as_reel_fit_mix() {
     assert_eq!(adopt, tl.reel_fit(a, false).place(8, 4, 4, 4), "fit_into's Adopt places as reel_fit's mix answer");
     assert_eq!((adopt.dst.w, adopt.dst.h, adopt.dst.x, adopt.dst.y), (4, 2, 0, 1), "hand-worked: 4x2 at y 1");
     assert_eq!((adopt.src.w, adopt.src.h, adopt.src.x, adopt.src.y), (8, 4, 0, 0), "the whole source");
+}
+
+/// STREAM-FMP4 (SR1406): the host's `export_as_with_layout` with export_core's one layout option: the fragmented movie holds
+/// the progressive movie's samples (data, times, keyframes on both tracks), in fragments (a `moof` each), and needs no
+/// write below its end; the progressive export (`export_as_with`) is unchanged.
+#[test]
+fn streamfmp4_host_export_fragmented_holds_the_progressive_samples() {
+    use stria::nle_export::{Container, export_as_with, export_as_with_layout};
+    let tl = timeline();
+    let src = sources(&tl);
+    let (pd, fd) = (fresh("fmp4-progressive"), fresh("fmp4-fragmented"));
+    std::fs::create_dir_all(&pd).unwrap();
+    std::fs::create_dir_all(&fd).unwrap();
+    let p = export_as_with(&tl, 0..TICKS, &src, &pd, Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4, &mut |_, _| Ok(())).unwrap();
+    let f = export_as_with_layout(&tl, 0..TICKS, &src, &fd, Box::new(H264Encoder::new(26, 10)), AudioOut::Mp4, Container::Mp4, true, &mut |_, _| Ok(())).unwrap();
+    assert_eq!((p.frames, p.pcm_frames, p.fnv), (f.frames, f.pcm_frames, f.fnv));
+    let (pm, fm) = (std::fs::read(pd.join("movie.mp4")).unwrap(), std::fs::read(fd.join("movie.mp4")).unwrap());
+    assert_eq!(f.bytes, fm.len() as u64);
+    assert!(fm.windows(4).filter(|w| w == b"moof").count() >= 2 && pm.windows(4).all(|w| w != b"moof"), "fragmented, and the progressive file is not");
+    let (dp, df) = (Demuxer::open(pm).unwrap(), Demuxer::open(fm).unwrap());
+    assert_eq!(dp.tracks().len(), 2);
+    for t in 0..2 {
+        let a: Vec<_> = dp.track_samples(t).map(|s| (dp.packet_at(s).data, s.pts, s.dts, s.keyframe)).collect();
+        let b: Vec<_> = df.track_samples(t).map(|s| (df.packet_at(s).data, s.pts, s.dts, s.keyframe)).collect();
+        assert_eq!(a, b, "track {t}");
+    }
 }

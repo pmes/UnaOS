@@ -1,0 +1,51 @@
+load-gate: load 3.72 at 22:09:44 (dev)
+[dev] hole h 5 q 4: general stats: mesh: 17860 nodes (2488 corners), 11823 T10, dihedral 10.09 .. 163.08 deg, min face angle 22.29 deg, volume 9874.337824 mm3 (body 9874.336294); 2 round(s), 116 quality insertions, 16 relocations, 0 peeled, 0 untangling moves, 17 bad left
+[dev] hole: restart log: [("tiling", 10, 2.351205042360362)]
+[dev] hole h 5 q 4: MESH 4.493 s, 11823 tets, 17860 nodes, heap peak 7 MB
+[dev] hole: region 0..4 mm from a hole axis: 7404 tets, mean edge 0.785 mm
+[dev] hole: region 4..8 mm from a hole axis: 1958 tets, mean edge 1.724 mm
+[dev] hole: region 8..15 mm from a hole axis: 404 tets, mean edge 3.466 mm
+[dev] hole: region 15..30 mm from a hole axis: 982 tets, mean edge 3.200 mm
+[dev] hole: region 30..inf mm from a hole axis: 1075 tets, mean edge 3.447 mm
+[dev] hole: segments round the hole's y = 0 rim: 30
+[dev] hole h 5 q 4: RUN ic0: 45.863 s, heap peak 95 MB, Cost.bytes 95 MB, DOF 53580, road Pcg, iterations 518, residual 9.46e-10, energy 9.803855, peak vm 90.236
+real	0m50.367s
+exit=0
+load-gate: load 4.09 at 22:10:34 (release)
+[release] holes3 h 5 q 4: general stats: mesh: 43171 nodes (5895 corners), 29078 T10, dihedral 5.04 .. 173.31 deg, min face angle 20.21 deg, volume 9623.013842 mm3 (body 9623.008882); 8 round(s), 328 quality insertions, 54 relocations, 1 peeled, 5 untangling moves, 62 bad left
+[release] holes3: restart log: [("protection vertex", 2, 0.6007427056936265), ("protection vertex", 2, 0.5852709660483809), ("protection vertex", 2, 0.5711904495603672), ("protection vertex", 4, 0.5808184081914272), ("protection vertex", 2, 0.5868974103023383), ("tiling", 2, 0.36215905148488475), ("tiling", 2, 0.3901555407910797)]
+[release] holes3 h 5 q 4: MESH 3.227 s, 29078 tets, 43171 nodes, heap peak 19 MB
+[release] holes3: region 0..4 mm from a hole axis: 21879 tets, mean edge 0.783 mm
+[release] holes3: region 4..8 mm from a hole axis: 5582 tets, mean edge 1.726 mm
+[release] holes3: region 8..15 mm from a hole axis: 435 tets, mean edge 3.409 mm
+[release] holes3: region 15..30 mm from a hole axis: 548 tets, mean edge 3.491 mm
+[release] holes3: region 30..inf mm from a hole axis: 634 tets, mean edge 3.294 mm
+[release] holes3: segments round the hole's y = 0 rim: 30
+[release] holes3 h 5 q 4: RUN jac: 59.796 s, heap peak 192 MB, Cost.bytes 192 MB, DOF 129513, road Pcg, iterations 3388, residual 9.72e-10, energy 9.995874, peak vm 90.193
+[release] holes3 h 5 q 4: RUN ic0: 1.003 s, heap peak 228 MB: refused Solve: IcBreakdown: the incomplete Cholesky preconditioner met the pivot -136373.317687244 at row 22459 (it can on a sound body); set the study's preconditioner to Jacobi3
+real	1m4.043s
+exit=0
+load-gate: load 3.25 at 22:11:38 (release)
+[release] lug h 5 q 4: general stats: mesh: 4090 nodes (705 corners), 2025 T10, dihedral 10.82 .. 162.64 deg, min face angle 22.98 deg, volume 2242.921977 mm3 (body 2242.920367); 12 round(s), 25 quality insertions, 1 relocations, 0 peeled, 0 untangling moves, 0 bad left
+[release] lug: restart log: [("protection vertex", 1148, 1.4631774151209598), ("protection vertex", 53, 1.3917707040811154), ("protection vertex", 21, 1.4299046847425143), ("protection vertex", 24, 1.5079799336270132), ("protection wall", 10, 2.7717244695971948), ("protection wall", 22, 2.88737650873105), ("protection vertex", 9, 1.349228021678846), ("protection vertex", 16, 1.3965614141368055), ("protection vertex",
+[release] lug h 5 q 4: MESH 1.622 s, 2025 tets, 4090 nodes, heap peak 1 MB
+[release] lug: K pattern DOF 12270, nnz upper 424680, RCM envelope profile 2921844 (23.4 MB as f64), max row width 809, factor flops sum w^2/2 = 6.170e8 (0.02 s to compute)
+[release] lug h 5 q 4: RUN ic0: 1.083 s, heap peak 18 MB, Cost.bytes 18 MB, DOF 12270, road Pcg, iterations 575, residual 7.40e-10, energy 21.632199, peak vm 296.868
+[release] lug h 5 q 4: RUN env: 0.421 s, heap peak 38 MB, Cost.bytes 39 MB, DOF 12270, road Envelope, iterations 0, residual 1.41e-12, energy 21.632199, peak vm 296.868
+real	0m3.154s
+exit=0
+load-gate: load 3.15 at 22:11:42 (release)
+[release] hole h 5 q 4: general stats: mesh: 17860 nodes (2488 corners), 11823 T10, dihedral 10.09 .. 163.08 deg, min face angle 22.29 deg, volume 9874.337824 mm3 (body 9874.336294); 2 round(s), 116 quality insertions, 16 relocations, 0 peeled, 0 untangling moves, 17 bad left
+[release] hole: restart log: [("tiling", 10, 2.351205042360362)]
+[release] hole h 5 q 4: MESH 0.702 s, 11823 tets, 17860 nodes, heap peak 7 MB
+[release] hole: region 0..4 mm from a hole axis: 7404 tets, mean edge 0.785 mm
+[release] hole: region 4..8 mm from a hole axis: 1958 tets, mean edge 1.724 mm
+[release] hole: region 8..15 mm from a hole axis: 404 tets, mean edge 3.466 mm
+[release] hole: region 15..30 mm from a hole axis: 982 tets, mean edge 3.200 mm
+[release] hole: region 30..inf mm from a hole axis: 1075 tets, mean edge 3.447 mm
+[release] hole: segments round the hole's y = 0 rim: 30
+[release] hole: K pattern DOF 53580, nnz upper 2175603, RCM envelope profile 121793250 (974.3 MB as f64), max row width 9113, factor flops sum w^2/2 = 3.587e11 (0.11 s to compute)
+[release] hole h 5 q 4: RUN env: 219.674 s, heap peak 1052 MB: refused Unbalanced: reactions miss the applied loads by 5.600967175004501e-9 (force) and 1.339441944047975e-11 (moment), relative, past 1e-9
+real	3m40.497s
+exit=0
+BATCHB-DONE

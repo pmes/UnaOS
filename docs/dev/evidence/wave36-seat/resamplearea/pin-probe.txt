@@ -1,0 +1,242 @@
+== timeline_core: 14 tests hit the downscale probe; 0 failed otherwise: []
+      5  blit unaos/libs/media/timeline_core/src/render/video.rs:94
+      3  blit unaos/libs/media/timeline_core/src/render/video.rs:514
+      1  blit unaos/libs/media/timeline_core/tests/edl.rs:193
+      1  place unaos/libs/media/timeline_core/src/lib.rs:3984
+      1  place unaos/libs/media/timeline_core/tests/ops.rs:3189
+      1  place unaos/libs/media/timeline_core/tests/ops.rs:4025
+      1  place unaos/libs/media/timeline_core/tests/ops.rs:1685
+      1  place unaos/libs/media/timeline_core/tests/ops.rs:1703
+      render::lies::renderguard_a_picture_other_than_its_facts_is_a_size_switch  blit unaos/libs/media/timeline_core/src/render/video.rs:514:7 8x4->4x2
+      render::lies::renderguard_a_source_past_the_raster_opens_fitted  blit unaos/libs/media/timeline_core/src/render/video.rs:514:7 16385x2->8192x1
+      render::lies::renderguard_adopt_never_hands_on_past_the_raster  blit unaos/libs/media/timeline_core/src/render/video.rs:514:7 16385x2->8192x1
+      render::tests::striarender_raster_adopt_fits  blit unaos/libs/media/timeline_core/src/render/video.rs:94:7 64x48->16x12
+      render::tests::striarender_raster_budget_admits_stack  blit unaos/libs/media/timeline_core/src/render/video.rs:94:7 64x48->16x12
+      render::tests::striarender_raster_constant_colour  blit unaos/libs/media/timeline_core/src/render/video.rs:94:7 64x48->32x24
+      render::tests::striarender_raster_fit_at_pull_equals_fit_at_show  blit unaos/libs/media/timeline_core/src/render/video.rs:94:7 64x48->26x20
+      render::tests::striarender_raster_split_at_half  blit unaos/libs/media/timeline_core/src/render/video.rs:94:7 64x48->32x24
+      nlesizepolicy_blit_policy_samples_by_the_place  blit unaos/libs/media/timeline_core/tests/edl.rs:193:11 4x2->2x1
+      striakxform::striakxform_place_step_adopt_is_letterbox  place unaos/libs/media/timeline_core/src/lib.rs:3984:14 8x4->2x1
+      striakxform::striakxform_place_step_is_xform_frame  place unaos/libs/media/timeline_core/tests/ops.rs:3189:24 8x4->2x1
+      striakxformkeys::striakxformkeys_place_step_follows_keys  place unaos/libs/media/timeline_core/tests/ops.rs:4025:24 16x8->4x2
+      striapositionscale::striapositionscale_place_frame_into_a_rect  place unaos/libs/media/timeline_core/tests/ops.rs:1685:9 4x2->2x2
+      striapositionscale::striapositionscale_xform_frame_outside_is_the_lower_frame  place unaos/libs/media/timeline_core/tests/ops.rs:1703:22 8x4->4x2
+   result lines: ['test result: FAILED. 899 passed; 8 failed; 1 ignored; 0 measured; 0 filtered out; finished in 748.75s', 'test result: FAILED. 68 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s', 'test result: FAILED. 607 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s']
+== export_core: 1 tests hit the downscale probe; 0 failed otherwise: []
+      1  blit unaos/libs/media/timeline_core/src/render/video.rs:94
+      striaexport_raster_takes_no_planes  blit unaos/libs/media/timeline_core/src/render/video.rs:94:7 64x48->32x24
+   result lines: ['test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.47s']
+== nle: 2 tests hit the downscale probe; 0 failed otherwise: []
+      2  blit unaos/libs/media/export_core/src/enc.rs:302
+      cli_export_preset_proxy_is_its_knobs  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportpresetsnext_cli_preset_scale_then_knob_wins  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+   result lines: ['test result: FAILED. 55 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.52s']
+== stria-view: 16 tests hit the downscale probe; 0 failed otherwise: []
+     16  blit unaos/libs/media/timeline_core/src/view.rs:1834
+      scriptwords_tests::nlefacewitnessscriptwordsonetable_optional_keys  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      split_tests::split_witness_two_surfaces  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striabinlostrangepaintwit_tests::striabinlostrangepaintwit_live_row_drag_paints_the_bar  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacropmore_tests::striacropmore_witness_crop_drag  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaexportdurationwit_tests::striaexportdurationwit_wait_export_line_names_its_time  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striafacenotejobs_tests::striafacenotejobs_witness_note  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaperfpaintbudget_tests::striaperfpaintbudget_sixty_clips_paint  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaprojectbin_tests::striaprojectbin_tree_numbers_the_bin_two  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewmore_tests::striaslipviewmore_witness_slip_field  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striawitnesswait_tests::striawitnesswait_wait_joins_loudness  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striawitnesswaitmore_tests::striawitnesswaitmore_bound_names_its_ticks  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striawitnesswaitwatch_tests::striawitnesswaitwatch_unserved_quiet  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striawitnesswaitwatch_tests::striawitnesswaitwatch_served_reloads  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striawitnesswaitwatch_tests::striawitnesswaitwatch_short_wait_quiet  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      tests::nle3d_witness_transition_token  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      witnessdocs_tests::nlefaceexportjsondocos_witness_keys  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+   result lines: ['test result: FAILED. 375 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.49s']
+== stria: 181 tests hit the downscale probe; 0 failed otherwise: []
+    145  blit unaos/libs/media/timeline_core/src/view.rs:1834
+     15  blit unaos/libs/media/export_core/src/enc.rs:343
+      9  blit unaos/libs/media/export_core/src/enc.rs:302
+      5  blit unaos/libs/media/timeline_core/src/render/video.rs:514
+      3  place unaos/libs/media/timeline_core/src/lib.rs:3984
+      2  blit handlers/stria/src/nle_face.rs:10569
+      2  blit unaos/libs/media/export_core/src/enc.rs:229
+      nle_face::audioscrub_tests::striaaudioscrub_refusals  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::audioscrub_tests::striaaudioscrub_step_is_one_render  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::audioscrubmore_tests::striaaudioscrubmore_gate_waits  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::audioscrubnext_tests::striaaudioscrubnext_retry_sounds  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::playaudio_tests::nleplayaudio_played_tick_renders_once  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::playaudio_tests::nleplayaudio_stopped_repaint_is_preview  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::split_tests::split_surfaces_paint_the_one_state  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::split_tests::split_resize_changes_only_its_surface  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaclipthroughmarksave_tests::striaclipthroughmarksave_on_reopens_on  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striameterclipverb_tests::striameterclipverb_reset_clears_latches_and_holds  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striameterclipverb_tests::striameterclipverb_word_sits_before_help  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striameterscliphold_tests::striameterscliphold_clip_latches_and_click_clears  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striapacetail_tests::striapacetail_queue_held_small  blit handlers/stria/src/nle_face.rs:10569:7 64x48->32x24
+      nle_face::striapacetail_tests::striapacetail_small_paints_same  blit handlers/stria/src/nle_face.rs:10569:7 64x48->32x24
+      nle_face::striaperflabelshape_tests::striaperflabelshape_bytes_identical  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperflabelshape_tests::striaperflabelshape_help_shapes_once  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperflabelshape_tests::striaperflabelshape_repaint_shapes_nothing  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfmore_tests::striaperfmore_audio_edit_keeps_still  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfmore_tests::striaperfmore_played_tick_seeds_key  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfmore_tests::striaperfmore_shuttle_and_stale_do_not_seed  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfpreviewcache_tests::striaperfpreviewcache_key_change_renders  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfpreviewcache_tests::striaperfpreviewcache_bytes_identical  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfpreviewcache_tests::striaperfpreviewcache_same_key_decodes_once  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfthree_tests::striaperfthree_band_bytes_identical  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfthree_tests::striaperfthree_band_repaint_copies  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaperfthree_tests::striaperfthree_band_key_and_motion  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaprojectbin_tests::striaprojectbin_resize_and_move_stay_on_the_bin  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaprojectbin_tests::striaprojectbin_frames_carry_the_bin_last  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striascrollfollowat_tests::striascrollfollowat_show_row_fitting_is_noop  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striascrollfollowmore_tests::striascrollfollowmore_fitting_rows_are_identity  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaslipviewthree_tests::striaslipviewthree_timecodes_paint_only_with_labels  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaslipview_tests::striaslipview_same_delta_keeps_the_cache  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourceghost_tests::striasourceghost_split_tracks_surface_carries_the_ghost  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourceghost_tests::striasourceghost_one_surface_ghost_follows_the_drag  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcemarks_tests::striasourcemarks_reload_resets_the_play_memory  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcememory_tests::striasourcememory_timeline_play_after_source_play_skips_nothing  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcememory_tests::striasourcememory_unpainted_source_still_is_not_the_timelines  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcememory_tests::striasourcememory_source_play_after_timeline_play_skips_nothing  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourceplay_tests::striasourceplay_play_steps_the_source_not_the_timeline  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourceplay_tests::striasourceplay_ruler_paints_only_while_loaded  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcescrub_tests::striasourcescrub_step_sounds_through_the_one_scrub_burst  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcescruborder_tests::striasourcescruborder_strip_follows_scrub  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcescrubmore_tests::striasourcescrubmore_retry_sounds  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcescrubmore_tests::striasourcescrubmore_timeline_retry_kept_apart  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourcescrubsnap_tests::striasourcescrubsnap_guide_paints_only_while_snapped  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striasourceviewer_tests::striasourceviewer_preview_shows_the_loaded_source  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striatrackheight_tests::striatrackheight_words_are_view_only  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striatrackscrollfollow_tests::striatrackscrollfollow_fitting_rows_are_identity  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::striaviewinfo_tests::striaviewinfo_note_is_view_only  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::tests::nle2_preview_is_the_one_tick_render  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::tests::nle2c_snap_nearest_within_range  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::tests::nle3d_thumbnail_cache_key  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle_face::transitionface_tests::nletransitionface_right_edge_drag_is_one_set_dur  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle5dexportmessageduration_finished_line_names_its_time  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle5dexportmessageeta_labels_off_paint_is_unmoved  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle5dexportmessageetaband_paused_face_reads_the_export_line  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle5dexportmessagerate_finished_line_names_its_rate  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle5dexportmessageraterealtime_finished_line_names_its_multiple  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle5dexportrange_marks_paint_two_ruler_columns  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle5dkeyshelp_paints_over_the_timeline_band_only_with_labels  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nle5dkeyshelpbutton_paint_toggles_back_byte_identical  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nlefaceexport_band_paints_only_while_running  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size  blit unaos/libs/media/timeline_core/src/render/video.rs:514:7 1280x720->768x432
+      nlerawexport_adopt_reel_letterboxed_raw_planar  blit unaos/libs/media/export_core/src/enc.rs:229:7 1280x720->768x432
+      striacliponkernel_paint_preview_one_view_per_edit  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacropdraghandles_face_hover_repaints  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacropdraghandles_split_preview_hover  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacrophovercursor_face_cursor_names_the_crop_grab  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacropmore_drag_left_edge_commits_once  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacropmore_keys_step_the_crop  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacropmore_press_off_the_edge_and_escape  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacropmore_split_preview_surface_drags  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striacropthree_drag_moves_whole_rect  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striadragpreviewcost_drag_preview_one_view_per_change  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striadragpreviewsource_face_source_change_rebuilds_picture  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striadragshowncost_shown_built_once_per_change  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striadragshownscrub_face_scrub_one_replay  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striadragshownsource_face_unload_key_replays  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striadragshownsqueeze_face_squeeze_replays  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaentryhint_hint_paints_dim_after_the_entry  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaentrymore_closed_entry_takes_nothing  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaentryusage_bare_word_refused_with_usage  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaexportagainopts_queued_preset_replays_its_settings  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportagainopts_replays_the_preset_settings  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportpresetopts_reopened_document_runs_the_knob  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportpresetopts_run_replays_the_knob  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportpresets_proxy_is_the_tables_encoder  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportpresetsmore_bare_export_takes_the_pick  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportpresetsnext_face_proxy_is_the_scaled_table_encoder  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportpresetsnext_scaled_frames_are_halved  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->32x24
+      striaexportpresetuser_export_takes_user_row  blit unaos/libs/media/export_core/src/enc.rs:302:11 64x48->16x12
+      nlesizepolicy_two_size_reel_under_each_policy  blit unaos/libs/media/timeline_core/src/render/video.rs:514:7 1080x720->768x512
+      striaexportrangeband_band_paints_depth_only_while_queued  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striafacenoteproxywords_lines_on_note  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      adoptpng_two_size_reel_exports_png_frames_at_their_own_size  blit unaos/libs/media/timeline_core/src/render/video.rs:514:7 1280x720->768x432
+      striagotomore_entry_paints_on_the_message_row  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striafacenotejobs_job_lines_on_note  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striahelpmore_typed_query_drawn  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striahelpsearch_bare_help_unchanged  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striahelpmore_query_drawn_on_the_band  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striahelpsearchlive_paint_matches_the_word_form  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striainforeel_face_message_is_the_selected_reel_and_an_error_wins  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striainforeelhover_labels_off_is_unchanged  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striainforeelhover_message_names_the_clip_under_the_pointer  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striainforeelhoverdelay_labels_off_is_unchanged  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striainforeelstrip_face_message_has_a_row_of_its_own  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaksnapshow_face_badge_follows_the_snap_word  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striakstackpaint_one_step_serves_note_and_badges  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striakwaveform_wave_fill_scans_through_peaks_want  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      strialoudnessmore_band_follows_the_measure  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striagrademore_size_switch_bars_stay_black  blit unaos/libs/media/timeline_core/src/render/video.rs:514:7 1280x720->768x432
+      striaperfdragshown_paints_replay_once_until_the_pointer_moves  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaperfdragshown_cached_paint_is_byte_identical  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaperfdragshown_split_pays_one_replay_per_repaint  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaplaymarksloopruler_band_between_marks  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaplaymarksloopruler_band_gone_after_stop  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striapositionscale_pip_renders_over_the_track_below  place unaos/libs/media/timeline_core/src/lib.rs:3984:14 64x48->16x12
+      striaproxybuttons_purge_removes_files  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxybuttons_words_alias_the_arguments  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxymedia_verb_builds_reuses_and_rebuilds  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxymore_adopt_reel_proxy_fits_the_reel  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxymore_purge_all_skips_the_running_job  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxymore_purge_all_removes_every_reel  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxyoff_all_builds_in_order_then_reuses  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxyoff_fresh_proxy_attaches_at_open  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxyoff_off_detaches  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxyscan_reload_drops_the_reels_cached_heads_and_table  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaproxythree_busy_waits_unreadable_and_pointer  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxythree_changed_reel_reloads_and_the_proxy_follows  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxywatch_proxy_finished_before_a_reload_is_rebuilt  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      striaproxywatch_worker_in_flight_never_blocks_a_reload  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striarollnext_tool_paints_the_cue_on_the_cut  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaseqholescountall_no_hold_no_count  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipview_other_drags_show_no_pair  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipview_release_and_escape_clear_the_pair  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipview_split_face_pair_on_the_preview_surface_only  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipview_slip_drag_shows_the_new_first_and_last_frame  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewmore_next_action_ends_the_hold  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewmore_refused_and_audio_words_hold_no_pair  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipview_throttle_keeps_the_pair_until_the_window_passes  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewmore_slide_drag_shows_the_moving_cut_frames  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewmore_slide_word_both_neighbours  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewmore_word_slip_holds_its_pair  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewthree_slide_drag_shows_four_cells  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewthree_slide_word_four_twin_frames  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaslipviewthree_slip_word_timecodes  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striasnapdrag_face_drag_snaps_to_the_in_mark_and_alt_does_not  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks  blit unaos/libs/media/timeline_core/src/render/video.rs:514:7 1280x720->768x432
+      striastackindex_note_names_the_refusal  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striastackpaint_badges_paint_the_lower_layers  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striatcmore_readout_off_ntsc_paint_is_unchanged  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striatcset_set_off_paint_is_byte_identical  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbnails_face_head_is_the_src_in_frame_decoded_once  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbnails_ten_clips_fill_over_three_paints  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathroughmark_face_word  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbnails_trim_in_changes_the_head  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbnailsmore_face_filmstrip_and_tail  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbnailsmore_heads_before_tiles  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbnailsnext_peaks_scan_off_the_face_thread  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbnailsnext_heads_decode_off_the_face_thread  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbnailsnext_unserved_face_stays_synchronous  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbsbgcancel_visible_heads_never_cancel  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbsbgwake_tick_lands_heads_without_a_paint  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striathumbsbgwake_quiet_tick_asks_no_repaint  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striatimecodedisplay_readout_left_half_and_off_is_byte_identical  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striatimecodedisplay_readout_follows_the_playhead  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striatrackorderdragescxformtest_xform_escape_drops_the_hold  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striatrackorderdragescmore_crop_escape_drops_the_hold  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striatrackorderdragpaint_drop_line_and_live_note  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striatrackorderdragpaint_escape_paints_rest  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaviewstateautosave_recover_keeps_through_marks  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striawatchrelink_vanished_reel_keeps_frames_and_says_once  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striawaveform_face_scans_once_across_three_paints  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaxformaligned_split_preview_hover  place unaos/libs/media/timeline_core/src/lib.rs:3984:14 64x48->16x12
+      striaxformalignmore_cursor_follows_the_handle  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaxformhandles_face_paints_handles  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaxformhover_face_hover_repaints  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaxformhoverleave_bin_surface_unlights_the_handle  place unaos/libs/media/timeline_core/src/lib.rs:3984:14 64x48->16x12
+      striaxformthree_face_drag_one_undo  blit unaos/libs/media/timeline_core/src/view.rs:1834:7 64x48->48x36
+      striaproxyoff_esc_cancels_the_job  blit unaos/libs/media/export_core/src/enc.rs:343:11 64x48->32x24
+      nlerawexport_second_size_letterboxed  blit unaos/libs/media/export_core/src/enc.rs:229:7 8x4->4x2
+   result lines: ['test result: FAILED. 255 passed; 53 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s', 'test result: FAILED. 1268 passed; 127 failed; 0 ignored; 0 measured; 0 filtered out; finished in 127.13s', 'test result: FAILED. 40 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.76s']

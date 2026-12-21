@@ -1,0 +1,16 @@
+GO-RED library
+file: unaos/libs/cad/material_core/src/library.rs
+mutation: 'yield_strength: r(235.0, Unit::MPa' -> 'yield_strength: r(255.0, Unit::MPa'
+command: cargo test --offline -p material_core --test library
+rc=101
+test a_checked_figure_is_reported_checked ... ok
+test library_lookup_and_add_refuse_by_name ... ok
+test bad_entries_are_refused_by_name ... ok
+test derived_shear_modulus_agrees_with_the_published_figure ... ok
+test no_builtin_figure_claims_checked ... FAILED
+test the_starting_set_carries_exactly_its_sourced_fields ... FAILED
+thread 'no_builtin_figure_claims_checked' (21093) panicked at unaos/libs/cad/material_core/tests/library.rs:114:5:
+thread 'the_starting_set_carries_exactly_its_sourced_fields' (21094) panicked at unaos/libs/cad/material_core/tests/library.rs:80:21:
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+error: test failed, to rerun pass `-p material_core --test library`
+restored sha256 before=59fc9052642d376d694dba126485c9f22ecd014e91c8b4ca73d05f4c07b34063 after=59fc9052642d376d694dba126485c9f22ecd014e91c8b4ca73d05f4c07b34063 identical=True

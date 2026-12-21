@@ -80,13 +80,17 @@ fn striaexport_stop_leaves_the_whole_files() {
     }
 }
 
-/// WriteFailed: everything the export created is removed, and the words say nothing was left.
+/// WriteFailed: everything the export created is removed, and the words say how much had been written and that nothing
+/// was left (STRIAEXPORT-FIT SR1459, ruling (c): was "nothing was left" alone).
 #[test]
 fn striaexport_stop_after_a_failed_write_leaves_nothing() {
     for (name, enc, audio, c) in outputs() {
         let (files, left) = stopped(Why::WriteFailed, enc, audio, c);
         assert!(files.names().is_empty(), "{name}: the volume holds nothing of the export: {:?}", files.names());
         assert!(left.kept.is_empty() && !left.removed.is_empty(), "{name}: {left:?}");
-        assert_eq!(left.words(), "nothing was left");
+        let b = left.written_removed.expect("the bytes the stop removed");
+        assert!(b <= 3000, "{name}: {b} bytes on a 3000-byte volume");
+        let want = if b > 0 { format!("{} had been written and was removed; nothing was left", fit_core::size(b)) } else { String::from("nothing was left") }; // a file the volume refused before its first byte: nothing had been written
+        assert_eq!(left.words(), want, "{name}");
     }
 }

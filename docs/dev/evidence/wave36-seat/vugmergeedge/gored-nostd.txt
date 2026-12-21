@@ -1,0 +1,9 @@
+go-red nostd: src/bool.rs
+mutation: 'fn sgn(reversed: bool) -> f64 {' -> 'fn sgn(reversed: bool) -> f64 {\n    std::println!("x");'
+command: cargo check -p brep_core --no-default-features
+rc=101
+failed tests: []
+errors: ['[E0433]', '']
+sha256 before 068bc9f892bb248727764ec51f44dfe07f5f1909c175de6807ef4212e5aa367f
+sha256 after  068bc9f892bb248727764ec51f44dfe07f5f1909c175de6807ef4212e5aa367f
+restored byte-identical: True

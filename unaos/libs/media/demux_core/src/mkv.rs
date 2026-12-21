@@ -29,6 +29,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::at::Fetch;
 use crate::read::Reader;
 use crate::{Codec, Error, Format, IndexPoint, IndexedOpen, Parsed, Sample, SpanReader, Timebase, Track, TrackKind};
 
@@ -128,7 +129,13 @@ struct El {
 }
 
 fn read_el(data: &[u8], p: usize, limit: usize) -> Result<El, Error> {
-    let mut r = Reader::new(&data[p..limit]);
+    el_head(&data[p..limit.min(p.saturating_add(12))], p, limit)
+}
+
+/// DEMUX-READ-SPANS (SR1424): THE element-header decoder, for a region walk ([`read_el`]) and a file walk ([`el_at`]):
+/// `b` holds the bytes from `p` (an ID of at most 4 and a size of at most 8), `limit` the parent's end.
+fn el_head(b: &[u8], p: usize, limit: usize) -> Result<El, Error> {
+    let mut r = Reader::new(b);
     let id = read_id(&mut r)?;
     let (size, _) = read_vint(&mut r)?;
     let body = p + r.pos();
@@ -189,15 +196,17 @@ struct TrackState {
 }
 
 /// The EBML header's DocType and the Segment element (any Void/CRC between skipped) — the start both opens share.
-fn segment(data: &[u8]) -> Result<(Format, El), Error> {
-    let header = read_el(data, 0, data.len())?;
+fn segment(f: &mut Fetch) -> Result<(Format, El), Error> {
+    let len = f.len();
+    let header = el_at(f, 0, len)?;
     if header.id != ID_EBML {
         return Err(Error::UnknownFormat);
     }
     let mut format = Format::Matroska;
-    for e in kids(data, header.body, header.end)? {
+    let data = f.region(0, header.end, "EBML header")?; // DEMUX-READ-SPANS (SR1424): from the file's first byte, so positions hold
+    for e in kids(&data, header.body, header.end)? {
         if e.id == ID_DOCTYPE {
-            match string(data, &e).as_str() {
+            match string(&data, &e).as_str() {
                 "webm" => format = Format::WebM,
                 "matroska" => format = Format::Matroska,
                 _ => return Err(Error::Unsupported("EBML DocType is neither matroska nor webm")),
@@ -207,10 +216,10 @@ fn segment(data: &[u8]) -> Result<(Format, El), Error> {
     // Find the Segment (skipping any Void/CRC elements between).
     let mut p = header.end;
     let seg = loop {
-        if p >= data.len() {
+        if p >= len {
             return Err(Error::Invalid("no Segment element"));
         }
-        let e = read_el(data, p, data.len())?;
+        let e = el_at(f, p, len)?;
         if e.id == ID_SEGMENT {
             break e;
         }
@@ -241,25 +250,27 @@ fn track_entries(data: &[u8], e: &El, tracks: &mut Vec<TrackState>) -> Result<()
     Ok(())
 }
 
-pub(crate) fn parse(data: &[u8]) -> Result<Parsed, Error> {
-    let (format, seg) = segment(data)?;
+pub(crate) fn parse(f: &mut Fetch) -> Result<Parsed, Error> {
+    let (format, seg) = segment(f)?;
     let mut scale: u64 = 1_000_000;
     let mut duration_ticks: Option<f64> = None;
     let mut tracks: Vec<TrackState> = Vec::new();
     let mut p = seg.body;
     while p < seg.end {
-        let e = read_el(data, p, seg.end)?;
+        let e = el_at(f, p, seg.end)?;
         match e.id {
             ID_INFO => {
-                info(data, &e, &mut scale, &mut duration_ticks)?;
+                let r = f.region(p, e.end - p, "Info")?; // DEMUX-READ-SPANS (SR1424): a header element, one region
+                info(&r, &rel(&e, p), &mut scale, &mut duration_ticks)?;
                 p = e.end;
             }
             ID_TRACKS => {
-                track_entries(data, &e, &mut tracks)?;
+                let r = f.region(p, e.end - p, "Tracks")?;
+                track_entries(&r, &rel(&e, p), &mut tracks)?;
                 p = e.end;
             }
             ID_CLUSTER => {
-                p = parse_cluster(data, &e, seg.end, scale, &mut tracks)?;
+                p = parse_cluster(f, &e, seg.end, scale, &mut tracks, None)?;
             }
             _ => {
                 if e.unknown {
@@ -405,39 +416,43 @@ fn parse_track(data: &[u8], te: &El) -> Result<TrackState, Error> {
 }
 
 /// Parse one Cluster; returns where the next Segment child starts.
-fn parse_cluster(data: &[u8], cl: &El, seg_end: usize, scale: u64, tracks: &mut [TrackState]) -> Result<usize, Error> {
+/// DEMUX-MKV-NOCUES (SR1474): `peek` = each track's sample count before this Cluster: the parse stops once every track
+/// has one more (or after [`PEEK_BLOCKS`] blocks): the next Cluster's first block per track, for the durations.
+fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mut [TrackState], peek: Option<&[usize]>) -> Result<usize, Error> {
     let mut cluster_ts: u64 = 0;
+    let mut blocks = 0usize;
     let mut p = cl.body;
     let end = cl.end;
     while p < end {
         if cl.unknown {
             // An unknown-size Cluster ends at the next Segment-level element.
-            let mut r = Reader::new(&data[p..seg_end]);
+            let mut r = Reader::new(f.get(p, (seg_end - p).min(4))?);
             let id = read_id(&mut r)?;
             if SEGMENT_CHILDREN.contains(&id) {
                 return Ok(p);
             }
         }
-        let e = read_el(data, p, end)?;
+        let e = el_at(f, p, end)?;
         match e.id {
-            ID_CLUSTER_TIMESTAMP => cluster_ts = uint(data, &e)?,
+            ID_CLUSTER_TIMESTAMP => cluster_ts = uint_at(f, &e)?,
             ID_SIMPLE_BLOCK => {
-                block(data, e.body, e.end, cluster_ts, scale, None, None, tracks)?;
+                block_at(f, e.body, e.end, cluster_ts, scale, None, None, tracks)?;
             }
             ID_BLOCK_GROUP => {
                 let mut blk: Option<El> = None;
                 let mut dur: Option<u64> = None;
                 let mut referenced = false;
                 let mut discard = 0u64;
-                for c in kids(data, e.body, e.end)? {
+                for c in kids_at(f, e.body, e.end)? {
                     match c.id {
                         ID_BLOCK => blk = Some(c),
-                        ID_BLOCK_DURATION => dur = Some(uint(data, &c)?),
+                        ID_BLOCK_DURATION => dur = Some(uint_at(f, &c)?),
                         ID_REFERENCE_BLOCK => referenced = true,
                         ID_DISCARD_PADDING => {
                             // a signed integer, big-endian, 1-8 bytes; negative values are not
                             // meaningful for audio padding and are ignored
-                            let b = &data[c.body..c.end];
+                            let n = c.end - c.body;
+                            let b = if (1..=8).contains(&n) { f.get(c.body, n)? } else { &[] };
                             if !b.is_empty() && b.len() <= 8 {
                                 let mut v: i64 = if b[0] & 0x80 != 0 { -1 } else { 0 };
                                 for &x in b {
@@ -451,7 +466,7 @@ fn parse_cluster(data: &[u8], cl: &El, seg_end: usize, scale: u64, tracks: &mut 
                 }
                 if let Some(b) = blk {
                     let first = tracks.iter().map(|t| t.samples.len()).collect::<Vec<_>>();
-                    block(data, b.body, b.end, cluster_ts, scale, Some(!referenced), dur, tracks)?;
+                    block_at(f, b.body, b.end, cluster_ts, scale, Some(!referenced), dur, tracks)?;
                     if discard > 0 {
                         // the padding belongs to the block's last frame
                         for (t, n0) in tracks.iter_mut().zip(first) {
@@ -467,6 +482,14 @@ fn parse_cluster(data: &[u8], cl: &El, seg_end: usize, scale: u64, tracks: &mut 
             _ => {}
         }
         p = e.end;
+        if let Some(base) = peek {
+            if e.id == ID_SIMPLE_BLOCK || e.id == ID_BLOCK_GROUP {
+                blocks += 1;
+                if blocks >= PEEK_BLOCKS || tracks.iter().zip(base).all(|(t, &n)| t.samples.len() > n) {
+                    return Ok(p);
+                }
+            }
+        }
     }
     Ok(end)
 }
@@ -475,16 +498,19 @@ fn parse_cluster(data: &[u8], cl: &El, seg_end: usize, scale: u64, tracks: &mut 
 /// flag byte says), `Some(..)` for a Block inside a BlockGroup.
 #[allow(clippy::too_many_arguments)]
 fn block(
-    data: &[u8],
+    head: &[u8],
     from: usize,
-    to: usize,
+    total: usize,
     cluster_ts: u64,
     scale: u64,
     key: Option<bool>,
     block_duration: Option<u64>,
     tracks: &mut [TrackState],
 ) -> Result<(), Error> {
-    let mut r = Reader::new(&data[from..to]);
+    // DEMUX-READ-SPANS (SR1424): `head` is the block's first bytes (all of it in memory), `total` its true length: frame
+    // sizes come from `total`, never from the head's length.
+    let mut r = Reader::new(head);
+    let rem = |r: &Reader| total - r.pos();
     let (track_no, _) = read_vint(&mut r)?;
     let rel = r.i16()? as i64;
     let flags = r.u8()?;
@@ -492,14 +518,14 @@ fn block(
         return Ok(()); // a block for an undeclared track is skipped
     };
     let keyframe = key.unwrap_or(flags & 0x80 != 0);
-    let pts_ticks = cluster_ts as i64 + rel;
+    let pts_ticks = (cluster_ts as i64).checked_add(rel).ok_or(Error::Invalid(OVER_BLOCK))?; // DEMUX-LYING (SR1422)
     let pts = pts_ticks.saturating_mul(scale as i64);
 
     // Frame sizes per lacing mode.
     let lacing = (flags >> 1) & 3;
     let mut sizes: Vec<usize> = Vec::new();
     if lacing == 0 {
-        sizes.push(r.remaining());
+        sizes.push(rem(&r));
     } else {
         let n = r.u8()? as usize + 1;
         match lacing {
@@ -528,7 +554,7 @@ fn block(
                 for _ in 1..n - 1 {
                     let (raw, len) = read_vint(&mut r)?;
                     let bias = (1i64 << (7 * len - 1)) - 1;
-                    s += raw as i64 - bias;
+                    s = s.checked_add(raw as i64 - bias).ok_or(Error::Invalid(OVER_LACE))?; // DEMUX-LYING (SR1422)
                     if s < 0 {
                         return Err(Error::Invalid("negative EBML lace size"));
                     }
@@ -537,23 +563,24 @@ fn block(
             }
             _ => {
                 // Fixed-size lacing: the rest splits evenly.
-                if !r.remaining().is_multiple_of(n) {
+                if !rem(&r).is_multiple_of(n) {
                     return Err(Error::Invalid("fixed lacing does not divide the block"));
                 }
-                let each = r.remaining() / n;
+                let each = rem(&r) / n;
                 for _ in 0..n - 1 {
                     sizes.push(each);
                 }
             }
         }
-        let used: usize = sizes.iter().sum();
-        if used > r.remaining() {
+        let used = sizes.iter().try_fold(0usize, |a, &b| a.checked_add(b)).ok_or(Error::Invalid(OVER_LACE))?; // DEMUX-LYING (SR1422)
+        if used > rem(&r) {
             return Err(Error::Truncated);
         }
-        sizes.push(r.remaining() - used);
+        sizes.push(rem(&r) - used);
     }
 
     let n = sizes.len() as u64;
+    crate::table_room(ts.samples.len(), sizes.len())?; // DEMUX-LYING (SR1422): empty laced frames are backed by no bytes
     let mut off = from + r.pos();
     let dd = ts.default_duration;
     // BlockDuration covers the whole block; split it across laced frames.
@@ -563,13 +590,13 @@ fn block(
         None => None,
     };
     for (k, &sz) in sizes.iter().enumerate() {
-        let step = explicit.unwrap_or(0) as i64 * k as i64;
+        let at = (explicit.unwrap_or(0) as i64).checked_mul(k as i64).and_then(|step| pts.checked_add(step)).ok_or(Error::Invalid(OVER_BLOCK))?; // DEMUX-LYING (SR1422)
         ts.samples.push(Sample {
             track_index: 0,
             offset: off as u64,
             size: sz as u32,
-            pts: pts + step,
-            dts: pts + step,
+            pts: at,
+            dts: at,
             duration: explicit.unwrap_or(0),
             keyframe: keyframe && k == 0 || (keyframe && ts.track.kind != TrackKind::Video),
             discard_ns: 0,
@@ -599,10 +626,10 @@ fn fill_durations(samples: &mut [Sample], has_duration: &[bool], declared: Optio
         }
         let pts = samples[k].pts;
         let d = if j + 1 < n {
-            (samples[idx[j + 1]].pts - pts).max(0) as u64
+            gap(pts, samples[idx[j + 1]].pts) // DEMUX-LYING (SR1422)
         } else {
             match declared {
-                Some(end) if end as i64 > pts => end - pts as u64,
+                Some(end) if end as i64 > pts => (end as i128 - pts as i128).clamp(0, u64::MAX as i128) as u64, // DEMUX-LYING (SR1422)
                 _ if j > 0 => samples[idx[j - 1]].duration,
                 _ => 0,
             }
@@ -626,7 +653,7 @@ pub(crate) fn derive_dts(samples: &mut [Sample], depth: u32) -> bool {
     sorted.sort_unstable();
     let step = sorted
         .windows(2)
-        .map(|w| w[1] - w[0])
+        .map(|w| w[1].saturating_sub(w[0])) // DEMUX-LYING (SR1422)
         .filter(|&g| g > 0)
         .min()
         .unwrap_or_else(|| (samples[0].duration as i64).max(1));
@@ -650,41 +677,56 @@ pub(crate) struct Spans {
     tracks: Vec<Track>,
     default_durations: Vec<u64>,
     declared: Option<u64>,
+    /// DEMUX-MKV-NOCUES (SR1474): a cue-less open's probe settings; `None` for an open by Cues.
+    pub(crate) probe: Option<Probe>,
+}
+
+impl Spans {
+    /// The Segment's TimestampScale (ns per tick).
+    pub(crate) fn scale(&self) -> u64 {
+        self.scale
+    }
 }
 
 /// DEMUXSEEK (SR200): the open by the file's Cues. The Segment's children up to the first Cluster are read (Info, Tracks,
 /// SeekHead, Cues); Cues the head does not hold are read where the SeekHead points. Every CueClusterPosition (relative to
 /// the Segment's body) must begin a Cluster. `None` when the file has no usable Cues (the caller opens it whole).
-pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
-    let (format, seg) = segment(data)?;
+pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Option<IndexedOpen>, Error> {
+    let (format, seg) = segment(f)?;
+    // DEMUX-READ-SPANS (SR1424): over a face's source (`lazy`) the open reads no header per Cluster: every position is
+    // bounded now, the first and the last read as Clusters, the rest checked by their span's load; over bytes, eager.
+    let lazy = !f.is_mem();
     let mut scale: u64 = 1_000_000;
     let mut duration_ticks: Option<f64> = None;
     let mut tracks: Vec<TrackState> = Vec::new();
     let mut cues: Option<El> = None;
+    let mut cues_start: Option<usize> = None;
     let mut cues_at: Option<usize> = None;
     let mut first_cluster: Option<usize> = None;
     let mut p = seg.body;
     while p < seg.end {
-        let e = read_el(data, p, seg.end)?;
+        let e = el_at(f, p, seg.end)?;
         match e.id {
-            ID_INFO => info(data, &e, &mut scale, &mut duration_ticks)?,
-            ID_TRACKS => track_entries(data, &e, &mut tracks)?,
+            ID_INFO => {
+                let r = f.region(p, e.end - p, "Info")?;
+                info(&r, &rel(&e, p), &mut scale, &mut duration_ticks)?
+            }
+            ID_TRACKS => {
+                let r = f.region(p, e.end - p, "Tracks")?;
+                track_entries(&r, &rel(&e, p), &mut tracks)?
+            }
             ID_SEEK_HEAD => {
-                for sk in kids(data, e.body, e.end)?.iter().filter(|x| x.id == ID_SEEK) {
-                    let (mut id, mut pos) = (0u64, None);
-                    for c in kids(data, sk.body, sk.end)? {
-                        match c.id {
-                            ID_SEEK_ID => id = uint(data, &c)?,
-                            ID_SEEK_POSITION => pos = Some(uint(data, &c)?),
-                            _ => {}
-                        }
-                    }
+                let data = f.region(p, e.end - p, "SeekHead")?;
+                for (id, pos) in seek_entries(&data, &rel(&e, p))? {
                     if id == ID_CUES as u64 {
                         cues_at = pos.and_then(|x| seg.body.checked_add(x as usize));
                     }
                 }
             }
-            ID_CUES => cues = Some(e),
+            ID_CUES => {
+                cues = Some(e);
+                cues_start = Some(p);
+            }
             ID_CLUSTER => {
                 first_cluster = Some(p);
                 break;
@@ -699,37 +741,23 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
     let Some(first_cluster) = first_cluster else { return Ok(None) };
     if cues.is_none() {
         if let Some(at) = cues_at.filter(|&at| at < seg.end) {
-            let e = read_el(data, at, seg.end)?;
+            let e = el_at(f, at, seg.end)?;
             if e.id == ID_CUES && !e.unknown {
                 cues = Some(e);
+                cues_start = Some(at);
             }
         }
     }
-    let Some(cues) = cues else { return Ok(None) };
+    let (Some(cues), Some(cs)) = (cues, cues_start) else {
+        // DEMUX-MKV-NOCUES (SR1474): no Cues: open by the head when the caller opted in, else the whole walk (today's)
+        return if opts.cueless_lazy { probed_open(f, opts, format, seg.end, first_cluster, scale, duration_ticks, tracks) } else { Ok(None) };
+    };
+    let data = f.region(cs, cues.end - cs, "Cues")?;
+    let cues = rel(&cues, cs);
 
     let mut index: Vec<IndexPoint> = Vec::new();
-    for cp in kids(data, cues.body, cues.end)?.iter().filter(|x| x.id == ID_CUE_POINT) {
-        let mut time: Option<u64> = None;
-        let mut at: Vec<(u64, u64)> = Vec::new();
-        for c in kids(data, cp.body, cp.end)? {
-            match c.id {
-                ID_CUE_TIME => time = Some(uint(data, &c)?),
-                ID_CUE_TRACK_POSITIONS => {
-                    let (mut trk, mut pos) = (None, None);
-                    for x in kids(data, c.body, c.end)? {
-                        match x.id {
-                            ID_CUE_TRACK => trk = Some(uint(data, &x)?),
-                            ID_CUE_CLUSTER_POSITION => pos = Some(uint(data, &x)?),
-                            _ => {}
-                        }
-                    }
-                    if let (Some(t), Some(q)) = (trk, pos) {
-                        at.push((t, q));
-                    }
-                }
-                _ => {}
-            }
-        }
+    for cp in kids(&data, cues.body, cues.end)?.iter().filter(|x| x.id == ID_CUE_POINT) {
+        let (time, at) = cue_point(&data, cp)?;
         let Some(time) = time else { continue };
         for (trk, rel) in at {
             let Some(ti) = tracks.iter().position(|t| t.track.id as u64 == trk) else { continue };
@@ -737,8 +765,7 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
             if pos >= seg.end || pos < first_cluster {
                 return Ok(None);
             }
-            let mut r = Reader::new(&data[pos..seg.end]);
-            if read_id(&mut r).ok() != Some(ID_CLUSTER) {
+            if !lazy && !is_cluster(f, pos, seg.end)? {
                 return Ok(None);
             }
             index.push(IndexPoint { track_index: ti, pts_ns: (time as i64).saturating_mul(scale as i64), pos: pos as u64 });
@@ -746,6 +773,14 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
     }
     if index.is_empty() {
         return Ok(None);
+    }
+    if lazy {
+        let (lo, hi) = index.iter().fold((u64::MAX, 0u64), |(lo, hi), x| (lo.min(x.pos), hi.max(x.pos)));
+        for at in [lo, hi] {
+            if !is_cluster(f, at as usize, seg.end)? {
+                return Ok(None);
+            }
+        }
     }
     let mut starts: Vec<u64> = index.iter().map(|x| x.pos).collect();
     starts.sort_unstable();
@@ -763,6 +798,7 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
         tracks: tracks.iter().map(|t| t.track.clone()).collect(),
         default_durations: tracks.iter().map(|t| t.default_duration).collect(),
         declared,
+        probe: None,
     };
     let n = tracks.len();
     let parsed = Parsed {
@@ -772,23 +808,27 @@ pub(crate) fn parse_index(data: &[u8]) -> Result<Option<IndexedOpen>, Error> {
         declared_duration_ns: declared,
         edits: alloc::vec![Vec::new(); n],
     };
-    Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mkv(sp) }))
+    Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mkv(sp), visits: Vec::new(), scanned_ns: None }))
 }
 
 /// DEMUXSEEK (SR200): one span `[from, to)` of an indexed open — its Clusters through [`parse_cluster`] (a Cues, Tags or
 /// Void child skipped), durations by [`fill_durations`] (the declared remainder only in the `last` span).
-pub(crate) fn load_span(data: &[u8], sp: &Spans, from: usize, to: usize, last: bool) -> Result<Vec<Vec<Sample>>, Error> {
+/// DEMUX-READ-SPANS (SR1424): the span must begin a Cluster (the lazy index rule's check), else [`NOT_A_CLUSTER`].
+pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, last: bool) -> Result<Vec<Vec<Sample>>, Error> {
     let mut ts: Vec<TrackState> = sp
         .tracks
         .iter()
         .zip(&sp.default_durations)
         .map(|(t, &dd)| TrackState { track: t.clone(), default_duration: dd, samples: Vec::new(), has_duration: Vec::new() })
         .collect();
+    if from >= sp.seg_end || !is_cluster(f, from, sp.seg_end)? {
+        return Err(Error::Invalid(NOT_A_CLUSTER));
+    }
     let mut p = from;
     while p < to.min(sp.seg_end) {
-        let e = read_el(data, p, sp.seg_end)?;
+        let e = el_at(f, p, sp.seg_end)?;
         if e.id == ID_CLUSTER {
-            p = parse_cluster(data, &e, sp.seg_end, sp.scale, &mut ts)?;
+            p = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None)?;
         } else if e.unknown {
             return Err(Error::Unsupported("unknown-size element other than Segment/Cluster"));
         } else {
@@ -860,42 +900,521 @@ fn colour_master(data: &[u8], e: &El) -> Option<crate::colour::Colour> {
     Some(c)
 }
 
-// ---- STRIACHAPTERSMKV (LEDGER SR9096): the Matroska chapters read back (named tail block) ----
-// NLE-CHAPTERS-PROBE: Chapters 0x1043A770 -> the first EditionEntry 0x45B9 holding a ChapterAtom 0xB6 -> each atom's
-// ChapterTimeStart 0x91 (ns) and its first ChapterDisplay 0x80's ChapString 0x85. The Segment's top level is walked by
-// `read_el` up to an unknown-size element (a live Cluster); nested chapters are not read. STRIACHAPTERSRANGE (SR9121): ChapterTimeEnd 0x92 is read too.
+// STRIACHAPTERSMKV (LEDGER SR9096) / CHAPTERS-AT-SCAN (LEDGER SR1546): the Matroska chapters read back: `chapters.rs`.
+mod chapters;
+pub use chapters::chapters;
+pub(crate) use chapters::chapters_in;
 
-/// STRIACHAPTERSMKV (SR9096): the file's chapters as (start ns, title), sorted by start; empty when it has none.
-pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): a ranged chapter's ChapterTimeEnd (ns) too, None without one
+// ---- DEMUX-LYING (LEDGER SR1422): the times a lying file can overflow (named tail block) ----
+// A block's time (Cluster Timestamp + the block's offset, then each laced frame's step) and a lace's sizes are
+// checked: a file whose numbers do not fit is refused by name. A presentation gap is computed wide and clamped to u64
+// (`gap`), exactly the old value wherever the old arithmetic did not overflow.
+
+const OVER_BLOCK: &str = "block times overflow";
+const OVER_LACE: &str = "EBML lace sizes overflow";
+
+/// The non-negative gap from `a` to `b` in ns, computed in i128 and clamped to u64 (0 when `b` is earlier).
+fn gap(a: i64, b: i64) -> u64 {
+    (b as i128 - a as i128).clamp(0, u64::MAX as i128) as u64
+}
+
+// ---- DEMUX-READ-SPANS (LEDGER SR1424): the file walk through the window (named tail block) ----
+
+/// The element whose header starts at `p` of the file (inside `[.., limit)`), read through the window.
+fn el_at(f: &mut Fetch, p: usize, limit: usize) -> Result<El, Error> {
+    el_head(f.get(p, (limit - p).min(12))?, p, limit)
+}
+
+/// The children of `[from, to)` of the file, their headers read through the window (as [`kids`] in a region).
+fn kids_at(f: &mut Fetch, from: usize, to: usize) -> Result<Vec<El>, Error> {
     let mut out = Vec::new();
-    let Ok((_, seg)) = segment(data) else { return out };
-    let mut p = seg.body;
-    while p < seg.end {
-        let Ok(e) = read_el(data, p, seg.end) else { break };
-        if e.id == 0x1043_A770 {
-            for ed in kids(data, e.body, e.end).unwrap_or_default().iter().filter(|x| x.id == 0x45B9) {
-                for atom in kids(data, ed.body, ed.end).unwrap_or_default().iter().filter(|x| x.id == 0xB6) {
-                    let parts = kids(data, atom.body, atom.end).unwrap_or_default();
-                    let start = parts.iter().find(|x| x.id == 0x91).and_then(|x| uint(data, x).ok()).unwrap_or(0);
-                    let title = parts
-                        .iter()
-                        .find(|x| x.id == 0x80)
-                        .and_then(|d| kids(data, d.body, d.end).ok()?.into_iter().find(|x| x.id == 0x85))
-                        .map(|s| string(data, &s))
-                        .unwrap_or_default();
-                    let end = parts.iter().find(|x| x.id == 0x92).and_then(|x| uint(data, x).ok()).map(|e| e.min(i64::MAX as u64) as i64); out.push((start.min(i64::MAX as u64) as i64, title, end)); // STRIACHAPTERSRANGE (SR9121): the ChapterTimeEnd
+    let mut p = from;
+    while p < to {
+        let e = el_at(f, p, to)?;
+        p = e.end;
+        out.push(e);
+    }
+    Ok(out)
+}
+
+/// An unsigned-integer element's value, its body read through the window (as [`uint`] in a region).
+fn uint_at(f: &mut Fetch, e: &El) -> Result<u64, Error> {
+    let n = e.end - e.body;
+    if n > 8 {
+        return Err(Error::Invalid("integer wider than 8 bytes"));
+    }
+    Reader::new(f.get(e.body, n)?).uint_n(n)
+}
+
+/// `e` (whose header starts at `p`) as the element of its own region.
+fn rel(e: &El, p: usize) -> El {
+    El { id: e.id, body: e.body - p, end: e.end - p, unknown: e.unknown }
+}
+
+/// True when `p` begins a Cluster (its ID read through the window).
+fn is_cluster(f: &mut Fetch, p: usize, end: usize) -> Result<bool, Error> {
+    match read_id(&mut Reader::new(f.get(p, (end - p).min(4))?)) {
+        Ok(id) => Ok(id == ID_CLUSTER),
+        Err(_) => Ok(false),
+    }
+}
+
+/// One (Simple)Block of the file through [`block`]: in memory the whole block; over a source its first [`crate::at::PEEK`]
+/// bytes, then (a lace table longer than that) up to [`LACE_MAX`] as a region (capped by the open's `head_max` too).
+#[allow(clippy::too_many_arguments)]
+fn block_at(f: &mut Fetch, from: usize, to: usize, cluster_ts: u64, scale: u64, key: Option<bool>, dur: Option<u64>, tracks: &mut [TrackState]) -> Result<(), Error> {
+    let total = to - from;
+    if f.is_mem() {
+        let b = f.region(from, total, "block")?;
+        return block(&b, from, total, cluster_ts, scale, key, dur, tracks);
+    }
+    let first = {
+        let h = f.get(from, total.min(crate::at::PEEK))?;
+        block(h, from, total, cluster_ts, scale, key, dur, tracks)
+    };
+    match first {
+        Err(Error::Truncated) if total > crate::at::PEEK => {
+            let n = total.min(LACE_MAX);
+            let h = f.region(from, n, "lace table")?;
+            match block(&h, from, total, cluster_ts, scale, key, dur, tracks) {
+                Err(Error::Truncated) if total > n => Err(Error::Unsupported("Matroska lace table longer than 256 KiB")),
+                r => r,
+            }
+        }
+        r => r,
+    }
+}
+
+/// The most of a block read to find its lace table over a source.
+const LACE_MAX: usize = 256 * 1024;
+
+/// The lazy index rule's refusal: a span the Cues name does not begin a Cluster.
+pub(crate) const NOT_A_CLUSTER: &str = "the index names a position that holds no Cluster";
+
+// ---- DEMUX-MKV-NOCUES (LEDGER SR1474 / SR1475): a Matroska without Cues opens by its head (named tail block) ----
+
+/// SR1474: blocks a duration peek reads of the next Cluster at most.
+const PEEK_BLOCKS: usize = 64;
+/// SR1475: a cue-less open found Clusters whose Timestamps go back: its probe index is not to be trusted.
+pub(crate) const CLUSTERS_OUT_OF_ORDER: &str = "a Cluster's Timestamp goes back: the cue-less probe cannot place it";
+const ID_CRC32: u32 = 0xBF;
+const ID_VOID: u32 = 0xEC;
+const ID_POSITION: u32 = 0xA7;
+const ID_PREV_SIZE: u32 = 0xAB;
+
+/// SR1474: one Cluster a cue-less open has validated: where it starts, its Timestamp (ticks), where it ends (`None`: an
+/// unknown-size Cluster whose end is found by parsing it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Visit {
+    pub pos: u64,
+    pub ts: u64,
+    pub end: Option<u64>,
+}
+
+/// SR1474: a cue-less open's caps (from [`crate::OpenOptions`]) and the track numbers a Block may name.
+#[derive(Clone)]
+pub(crate) struct Probe {
+    pub window: usize,
+    pub max: u64,
+    pub numbers: Vec<u64>,
+}
+
+/// Read errors pass; every other refusal of a candidate is "not a Cluster here".
+fn soft<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e @ Error::Read(_)) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
+/// SR1474 / SR1475 (C4): does `p` begin a Cluster? All of: the Cluster ID; a well-formed size inside the Segment (or
+/// unknown); a Timestamp (1-8 bytes) as the first child after any CRC-32 / Void / Position / PrevSize; the first
+/// SimpleBlock or BlockGroup's Block after it parses and names a track the file declares; and, for a known size ending
+/// before the Segment's end, a Segment-level element right after it. A candidate failing any is not a Cluster.
+pub(crate) fn cluster_at(f: &mut Fetch, p: usize, sp: &Spans) -> Result<Option<Visit>, Error> {
+    let Some(pr) = sp.probe.as_ref() else { return Ok(None) };
+    let seg_end = sp.seg_end;
+    if p.saturating_add(4) > seg_end {
+        return Ok(None);
+    }
+    let Some(cl) = soft(el_at(f, p, seg_end))? else { return Ok(None) };
+    if cl.id != ID_CLUSTER {
+        return Ok(None);
+    }
+    let lim = cl.end;
+    let (mut q, mut ts, mut block) = (cl.body, None, false);
+    for _ in 0..8 {
+        if q >= lim {
+            break;
+        }
+        let Some(c) = soft(el_at(f, q, lim))? else { return Ok(None) };
+        if c.unknown {
+            return Ok(None);
+        }
+        match c.id {
+            ID_CLUSTER_TIMESTAMP if ts.is_none() => {
+                if !(1..=8).contains(&(c.end - c.body)) {
+                    return Ok(None);
                 }
-                if !out.is_empty() {
-                    break;
+                let Some(v) = soft(uint_at(f, &c))? else { return Ok(None) };
+                ts = Some(v);
+            }
+            ID_CRC32 | ID_VOID | ID_POSITION | ID_PREV_SIZE => {}
+            ID_SIMPLE_BLOCK | ID_BLOCK_GROUP if ts.is_some() => {
+                let body = if c.id == ID_SIMPLE_BLOCK {
+                    c.body
+                } else {
+                    let Some(b) = soft(el_at(f, c.body, c.end))? else { return Ok(None) };
+                    if b.id != ID_BLOCK {
+                        return Ok(None);
+                    }
+                    b.body
+                };
+                let n = (c.end - body).min(8);
+                let Some(h) = soft(f.get(body, n).map(|b| b.to_vec()))? else { return Ok(None) };
+                let Ok((trk, _)) = read_vint(&mut Reader::new(&h)) else { return Ok(None) };
+                if !pr.numbers.contains(&trk) {
+                    return Ok(None);
+                }
+                block = true;
+                break;
+            }
+            _ => return Ok(None),
+        }
+        q = c.end;
+    }
+    let (Some(ts), true) = (ts, block) else { return Ok(None) };
+    let end = if cl.unknown {
+        None
+    } else {
+        if cl.end < seg_end {
+            let Some(b) = soft(f.get(cl.end, (seg_end - cl.end).min(4)).map(|b| b.to_vec()))? else { return Ok(None) };
+            if !read_id(&mut Reader::new(&b)).is_ok_and(|id| SEGMENT_CHILDREN.contains(&id)) {
+                return Ok(None);
+            }
+        }
+        Some(cl.end as u64)
+    };
+    Ok(Some(Visit { pos: p as u64, ts, end }))
+}
+
+/// SR1475: the first validated Cluster starting in `[from, to)`, scanned in `window`-byte reads (each candidate ID
+/// validated by [`cluster_at`]); past `max` bytes scanned the load is refused by name.
+pub(crate) fn resync(f: &mut Fetch, from: usize, to: usize, sp: &Spans) -> Result<Option<Visit>, Error> {
+    let Some(pr) = sp.probe.as_ref() else { return Ok(None) };
+    let (window, max) = (pr.window.max(64), pr.max);
+    let to = to.min(sp.seg_end);
+    let mut p = from;
+    while p + 4 <= to {
+        if (p - from) as u64 > max {
+            return Err(Error::Invalid(NOT_A_CLUSTER));
+        }
+        let n = (to - p + 3).min(window).min(sp.seg_end - p);
+        if n < 4 {
+            break;
+        }
+        let buf = f.region(p, n, "resync window")?.into_owned();
+        for i in 0..=n - 4 {
+            if buf[i..i + 4] == [0x1F, 0x43, 0xB6, 0x75] && p + i < to {
+                if let Some(v) = cluster_at(f, p + i, sp)? {
+                    return Ok(Some(v));
                 }
             }
-            break;
+        }
+        p += n - 3;
+    }
+    Ok(None)
+}
+
+/// SR1474: the next Cluster at or after `pos` by the Segment's own sizes (the full walk's rule: a Cluster where an element
+/// ends; Cues, Tags, Void skipped); `None` at the Segment's end or an unknown-size non-Cluster.
+pub(crate) fn next_visit(f: &mut Fetch, sp: &Spans, mut pos: usize) -> Result<Option<Visit>, Error> {
+    while pos + 4 <= sp.seg_end {
+        let Some(e) = soft(el_at(f, pos, sp.seg_end))? else { return Ok(None) };
+        if e.id == ID_CLUSTER {
+            return match cluster_at(f, pos, sp)? {
+                Some(v) => Ok(Some(v)),
+                None => Err(Error::Invalid(NOT_A_CLUSTER)),
+            };
         }
         if e.unknown {
+            return Ok(None);
+        }
+        pos = e.end;
+    }
+    Ok(None)
+}
+
+/// SR1475: the last validated Cluster starting before `before` and at or after `first` (scanned forward from an ever wider
+/// start: one Cluster's size, then doubling).
+pub(crate) fn prev_visit(f: &mut Fetch, sp: &Spans, first: usize, before: usize, size_hint: usize) -> Result<Option<Visit>, Error> {
+    let mut step = size_hint.max(64 * 1024);
+    loop {
+        let start = before.saturating_sub(step).max(first);
+        let mut last = None;
+        let mut p = start;
+        while let Some(v) = resync(f, p, before, sp)? {
+            last = Some(v);
+            p = match v.end {
+                Some(e) if (e as usize) < before => e as usize,
+                _ => v.pos as usize + 4,
+            };
+            if p >= before {
+                break;
+            }
+        }
+        if last.is_some() || start == first {
+            return Ok(last);
+        }
+        step = step.saturating_mul(2);
+    }
+}
+
+/// SR1475: THE cue-less seek: the last Cluster whose Timestamp is at or before `target` (ticks). From the validated
+/// `known` (by position, the first Cluster first): a neighbour is reached by its size (one header read); a far one by an
+/// interpolated probe (the bytes per tick seen so far), then bisection, each probe resynced on a validated Cluster.
+/// Every Cluster validated on the way is pushed to `found`.
+pub(crate) fn probe_find(f: &mut Fetch, sp: &Spans, known: &[Visit], target: u64, found: &mut Vec<Visit>) -> Result<Visit, Error> {
+    let first = known[0];
+    let mut lo = known.iter().copied().filter(|v| v.ts <= target).next_back().unwrap_or(first);
+    let mut hi = known.iter().copied().find(|v| v.pos > lo.pos && v.ts > target);
+    let mut probes = 0u32;
+    loop {
+        let hi_pos = hi.map_or(sp.seg_end as u64, |v| v.pos);
+        let next_pos = match lo.end {
+            Some(e) => e,
+            None => match resync(f, lo.pos as usize + 4, hi_pos as usize, sp)? {
+                Some(v) => {
+                    found.push(v);
+                    if v.ts > target {
+                        return Ok(lo);
+                    }
+                    if v.ts < lo.ts {
+                        return Err(Error::Invalid(CLUSTERS_OUT_OF_ORDER));
+                    }
+                    lo = v;
+                    continue;
+                }
+                None => return Ok(lo),
+            },
+        };
+        if next_pos >= hi_pos {
+            return Ok(lo);
+        }
+        let size = next_pos - lo.pos;
+        if hi_pos - next_pos <= size.saturating_mul(4) {
+            match next_visit(f, sp, next_pos as usize)? {
+                None => return Ok(lo),
+                Some(v) => {
+                    found.push(v);
+                    if v.ts > target {
+                        return Ok(lo);
+                    }
+                    if v.ts < lo.ts {
+                        return Err(Error::Invalid(CLUSTERS_OUT_OF_ORDER));
+                    }
+                    lo = v;
+                    continue;
+                }
+            }
+        }
+        // far: the first probe interpolates by the bytes per tick seen so far, later ones bisect
+        let rate = match hi {
+            Some(h) if h.ts > lo.ts => Some((h.pos - lo.pos) as f64 / (h.ts - lo.ts) as f64),
+            _ if lo.ts > first.ts => Some((lo.pos - first.pos) as f64 / (lo.ts - first.ts) as f64),
+            _ => None,
+        };
+        let mid = next_pos + (hi_pos - next_pos) / 2;
+        let guess = match rate {
+            Some(r) if probes == 0 => next_pos.saturating_add(((target - lo.ts) as f64 * r) as u64).saturating_sub(size / 2),
+            _ => mid,
+        }
+        .clamp(next_pos, hi_pos - 1);
+        probes += 1;
+        match resync(f, guess as usize, hi_pos as usize, sp)? {
+            None => hi = Some(Visit { pos: guess, ts: u64::MAX, end: None }),
+            Some(v) => {
+                found.push(v);
+                if v.ts <= target {
+                    if v.ts < lo.ts {
+                        return Err(Error::Invalid(CLUSTERS_OUT_OF_ORDER));
+                    }
+                    lo = v;
+                } else {
+                    hi = Some(v);
+                }
+            }
+        }
+    }
+}
+
+/// SR1474: one Cluster at `pos` read into its tracks' samples, and where it ends. Each track's last sample takes the
+/// full walk's duration: the next Cluster's first block per track is peeked ([`PEEK_BLOCKS`] at most); the last Cluster's
+/// take the declared Duration's rule, as the full walk's do.
+pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize) -> Result<(Vec<Vec<Sample>>, u64), Error> {
+    let mut ts: Vec<TrackState> = sp
+        .tracks
+        .iter()
+        .zip(&sp.default_durations)
+        .map(|(t, &dd)| TrackState { track: t.clone(), default_duration: dd, samples: Vec::new(), has_duration: Vec::new() })
+        .collect();
+    let e = el_at(f, pos, sp.seg_end)?;
+    if e.id != ID_CLUSTER {
+        return Err(Error::Invalid(NOT_A_CLUSTER));
+    }
+    let end = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None)?;
+    let counts: Vec<usize> = ts.iter().map(|t| t.samples.len()).collect();
+    let mut last = true;
+    let mut q = end;
+    while q + 4 <= sp.seg_end {
+        let Some(n) = soft(el_at(f, q, sp.seg_end))? else { break };
+        if n.id == ID_CLUSTER {
+            parse_cluster(f, &n, sp.seg_end, sp.scale, &mut ts, Some(&counts))?;
+            last = false;
             break;
         }
-        p = e.end;
+        if n.unknown {
+            break;
+        }
+        q = n.end;
     }
-    out.sort_by_key(|c| c.0);
-    out
+    let mut out = Vec::with_capacity(ts.len());
+    for (i, (mut t, n)) in ts.into_iter().zip(counts).enumerate() {
+        fill_durations(&mut t.samples, &t.has_duration, if last { sp.declared } else { None });
+        t.samples.truncate(n);
+        for s in t.samples.iter_mut() {
+            s.track_index = i;
+        }
+        out.push(t.samples);
+    }
+    Ok((out, end as u64))
+}
+
+/// SR1474: the last validated Cluster within `scan` bytes of the Segment's end (scanned backwards in windows).
+fn last_visit(f: &mut Fetch, sp: &Spans, first: usize, scan: u64) -> Result<Option<Visit>, Error> {
+    let window = sp.probe.as_ref().map_or(32 * 1024, |p| p.window.max(64));
+    let stop = sp.seg_end.saturating_sub(usize::try_from(scan).unwrap_or(usize::MAX)).max(first);
+    let mut hi = sp.seg_end;
+    while hi > stop {
+        let lo = hi.saturating_sub(window).max(stop);
+        let n = (hi - lo + 3).min(sp.seg_end - lo);
+        let buf = f.region(lo, n, "last Cluster scan")?.into_owned();
+        for i in (0..n.saturating_sub(3)).rev() {
+            if buf[i..i + 4] == [0x1F, 0x43, 0xB6, 0x75] {
+                if let Some(v) = cluster_at(f, lo + i, sp)? {
+                    return Ok(Some(v));
+                }
+            }
+        }
+        hi = lo;
+    }
+    Ok(None)
+}
+
+/// SR1474: a cue-less Matroska opened by its head: the headers, the first Cluster validated, nothing else read. The
+/// Duration Info states, else the end of the last Cluster: found by a backward scan of `last_scan` bytes, else by the
+/// seek's own search toward the end ([`probe_find`] to the last Timestamp).
+#[allow(clippy::too_many_arguments)]
+fn probed_open(
+    f: &mut Fetch,
+    opts: &crate::OpenOptions,
+    format: Format,
+    seg_end: usize,
+    first_cluster: usize,
+    scale: u64,
+    duration_ticks: Option<f64>,
+    tracks: Vec<TrackState>,
+) -> Result<Option<IndexedOpen>, Error> {
+    let declared = duration_ticks.map(|d| round_f64(d * scale as f64));
+    let sp = Spans {
+        seg_end,
+        scale,
+        tracks: tracks.iter().map(|t| t.track.clone()).collect(),
+        default_durations: tracks.iter().map(|t| t.default_duration).collect(),
+        declared,
+        probe: Some(Probe { window: opts.resync_window as usize, max: opts.resync_max, numbers: tracks.iter().map(|t| t.track.id as u64).collect() }),
+    };
+    let Some(first) = cluster_at(f, first_cluster, &sp)? else { return Ok(None) };
+    let mut visits = alloc::vec![first];
+    let mut scanned_ns = None;
+    if declared.is_none() {
+        let last = match last_visit(f, &sp, first_cluster, opts.last_scan)? {
+            Some(v) => Some(v),
+            None => {
+                let mut found = Vec::new();
+                let v = probe_find(f, &sp, &visits, u64::MAX, &mut found)?;
+                Some(v)
+            }
+        };
+        if let Some(v) = last {
+            let (per, _) = load_cluster(f, &sp, v.pos as usize)?;
+            scanned_ns = per
+                .iter()
+                .zip(&sp.tracks)
+                .flat_map(|(ss, t)| ss.iter().map(move |s| t.timebase.to_ns(s.pts.saturating_add(s.duration as i64))))
+                .max()
+                .map(|x| x.max(0) as u64);
+            if v.pos != first.pos {
+                visits.push(v);
+            }
+        }
+    }
+    let spans = visits.iter().map(|v| (v.pos, v.end.unwrap_or(u64::MAX))).collect();
+    let n = tracks.len();
+    let parsed = Parsed {
+        format,
+        tracks: tracks.into_iter().map(|t| t.track).collect(),
+        samples: alloc::vec![Vec::new(); n],
+        declared_duration_ns: declared,
+        edits: alloc::vec![Vec::new(); n],
+    };
+    Ok(Some(IndexedOpen { parsed, index: Vec::new(), spans, reader: SpanReader::Mkv(sp), visits, scanned_ns }))
+}
+
+// ---- CHAPTERS-AT-SCAN (LEDGER SR1546): the SeekHead and CuePoint parses (named tail block) ----
+// `parse_index`'s own two parses, moved here unchanged so the chapters walk (`chapters.rs`, this module's child) reads by them too.
+
+/// DEMUXSEEK (SR200) / SR1546: a SeekHead's entries (SeekID, SeekPosition relative to the Segment's body), `e` its element
+/// in `data`.
+fn seek_entries(data: &[u8], e: &El) -> Result<Vec<(u64, Option<u64>)>, Error> {
+    let mut out = Vec::new();
+    for sk in kids(data, e.body, e.end)?.iter().filter(|x| x.id == ID_SEEK) {
+        let (mut id, mut pos) = (0u64, None);
+        for c in kids(data, sk.body, sk.end)? {
+            match c.id {
+                ID_SEEK_ID => id = uint(data, &c)?,
+                ID_SEEK_POSITION => pos = Some(uint(data, &c)?),
+                _ => {}
+            }
+        }
+        out.push((id, pos));
+    }
+    Ok(out)
+}
+
+/// DEMUXSEEK (SR200) / SR1546: one CuePoint's CueTime and its (CueTrack, CueClusterPosition) pairs.
+fn cue_point(data: &[u8], cp: &El) -> Result<(Option<u64>, Vec<(u64, u64)>), Error> {
+    let mut time: Option<u64> = None;
+    let mut at: Vec<(u64, u64)> = Vec::new();
+    for c in kids(data, cp.body, cp.end)? {
+        match c.id {
+            ID_CUE_TIME => time = Some(uint(data, &c)?),
+            ID_CUE_TRACK_POSITIONS => {
+                let (mut trk, mut pos) = (None, None);
+                for x in kids(data, c.body, c.end)? {
+                    match x.id {
+                        ID_CUE_TRACK => trk = Some(uint(data, &x)?),
+                        ID_CUE_CLUSTER_POSITION => pos = Some(uint(data, &x)?),
+                        _ => {}
+                    }
+                }
+                if let (Some(t), Some(q)) = (trk, pos) {
+                    at.push((t, q));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((time, at))
 }

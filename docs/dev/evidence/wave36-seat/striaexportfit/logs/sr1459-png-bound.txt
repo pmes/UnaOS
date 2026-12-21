@@ -1,0 +1,54 @@
+   Compiling simd-adler32 v0.3.10
+   Compiling adler2 v2.0.1
+   Compiling crc32fast v1.5.2
+   Compiling num-traits v0.2.19
+   Compiling miniz_oxide v0.9.1
+   Compiling flate2 v1.1.10
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling bytemuck v1.25.2
+   Compiling pxfm v0.1.30
+   Compiling weezl v0.1.12
+   Compiling byteorder-lite v0.1.0
+   Compiling color_quant v1.1.0
+   Compiling quick-error v2.0.1
+   Compiling zune-core v0.5.3
+   Compiling zune-jpeg v0.5.15
+   Compiling moxcms v0.8.1
+   Compiling image-webp v0.2.4
+   Compiling gif v0.14.2
+   Compiling png v0.18.1
+   Compiling qoi v0.4.1
+   Compiling icc_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/icc_core)
+   Compiling image v0.25.10
+   Compiling pixel_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/pixel_core)
+    Finished `test` profile [unoptimized] target(s) in 46.50s
+     Running tests/png_bound.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pixel_core/c8d2dae2b7e073d0/out/png_bound-c8d2dae2b7e073d0)
+
+running 2 tests
+png_bound 1x1 worst: written 70, bound 70, 1.0000 of it
+png_bound 1x1 noise: written 70, bound 70, 1.0000 of it
+png_bound 1x1 flat: written 68, bound 70, 0.9714 of it
+png_bound 2x2 worst: written 85, bound 85, 1.0000 of it
+png_bound 2x2 noise: written 84, bound 85, 0.9882 of it
+png_bound 2x2 flat: written 72, bound 85, 0.8471 of it
+png_bound 63x7 worst: written 2056, bound 2057, 0.9995 of it
+png_bound 63x7 noise: written 1927, bound 2057, 0.9368 of it
+png_bound 63x7 flat: written 92, bound 2057, 0.0447 of it
+png_bound 64x48 worst: written 13924, bound 13943, 0.9986 of it
+png_bound 64x48 noise: written 13075, bound 13943, 0.9377 of it
+png_bound 64x48 flat: written 204, bound 13943, 0.0146 of it
+png_bound 320x240 worst: written 345190, bound 345995, 0.9977 of it
+test striaexportfit_png_stored_size_is_not_a_bound ... ok
+png_bound 320x240 noise: written 324289, bound 345995, 0.9373 of it
+png_bound 320x240 flat: written 2438, bound 345995, 0.0070 of it
+png_bound 513x129 worst: written 297382, bound 298054, 0.9977 of it
+png_bound 513x129 noise: written 279363, bound 298054, 0.9373 of it
+png_bound 513x129 flat: written 1987, bound 298054, 0.0067 of it
+png_bound 1280x72 worst: written 413989, bound 414938, 0.9977 of it
+png_bound 1280x72 noise: written 388936, bound 414938, 0.9373 of it
+png_bound 1280x72 flat: written 2552, bound 414938, 0.0062 of it
+test striaexportfit_png_bound_holds_on_adversarial_pictures ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+

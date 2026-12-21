@@ -1,0 +1,5 @@
+SR1458 suites (behind the load wait; offline)
+- cargo test -p timeline_core -p export_core -p stria -p nle -p bandy --no-fail-fast: rc 101, the known container-font red only (striaentryusage_bare_word_refused_with_usage); 52 binaries green
+- cargo test -p aether --test media2 --test media_element: 8 + 5 green
+- the R104 test green; go-red (one `.decode(` in the Player's own code) red, restored
+- both goldens equal (playerface 1000 lines, playerface_live 217 lines) inside the stria run

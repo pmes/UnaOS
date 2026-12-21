@@ -960,6 +960,7 @@ pub fn on_message(msg: &SMessage) -> Effect {
         SMessage::MediaOpened { url, .. }
         | SMessage::MediaFrame { url, .. }
         | SMessage::MediaEnded { url, .. }
+        | SMessage::MediaWaiting { url, .. }
         | SMessage::MediaError { url, .. } => url,
         _ => return Effect::default(),
     };
@@ -1062,6 +1063,17 @@ pub fn on_message(msg: &SMessage) -> Effect {
                             fire(e, "pause");
                         }
                         fire(e, "ended");
+                    }
+                }
+                SMessage::MediaWaiting { waiting, .. } => {
+                    // PLAYERFACE (SR1457): Stria's player holds at its buffered end or a gap: HTML's `waiting` once, then
+                    // `playing` when it plays on (the same owed `playing` the readiness model keeps: never twice)
+                    if *waiting && e.state == State::Playing && !e.playing_owed {
+                        e.playing_owed = true;
+                        fire(e, "waiting");
+                    } else if !*waiting && e.state == State::Playing && e.playing_owed {
+                        e.playing_owed = false;
+                        fire(e, "playing");
                     }
                 }
                 SMessage::MediaError { error, .. } => {

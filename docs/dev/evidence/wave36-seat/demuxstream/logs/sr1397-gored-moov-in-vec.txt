@@ -1,0 +1,63 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 4.62s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 4 tests
+test demuxstreamtable_one_shot_bytes_unchanged ... ok
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... ok
+test demuxstreamtable_stream_bytes_unchanged ... ok
+test demuxstreamtable_two_hour_finish_writes ... FAILED
+
+failures:
+
+---- demuxstreamtable_two_hour_finish_writes stdout ----
+2 h finish: moov 4169821 B, 1 appends (largest 4169821 B), 0 box sizes written back, the furthest 0 B back; the mdat size at 40
+
+thread 'demuxstreamtable_two_hour_finish_writes' (6923) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:317:5:
+assertion `left == right` failed
+  left: (4169821, 1, 4169821, 0, 0)
+ right: (4169821, 64, 65536, 14, 4128765)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    demuxstreamtable_two_hour_finish_writes
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+error: test failed, to rerun pass `-p demux_core --test moov_bytes`
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 3.55s
+     Running tests/stream_heap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/e362cafcc68482c6/out/stream_heap-e362cafcc68482c6)
+
+running 3 tests
+test demuxstreamtable_finish_writes_no_moov_in_memory ... FAILED
+test demuxstreamtable_held_is_the_closed_form ... ok
+test demuxstreamtable_two_hours ... FAILED
+
+failures:
+
+---- demuxstreamtable_finish_writes_no_moov_in_memory stdout ----
+Heap { n: 997, video: 347, audio: 650, held: 181088, push_peak: 181091, finish_peak: 261504, len: 11095 }
+
+thread 'demuxstreamtable_finish_writes_no_moov_in_memory' (7093) panicked at unaos/libs/media/demux_core/tests/stream_heap.rs:176:9:
+finish adds 80416 B over 181088 held for 997 samples
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- demuxstreamtable_two_hours stdout ----
+2 h: Heap { n: 517500, video: 180000, audio: 337500, held: 4248544, push_peak: 4248547, finish_peak: 15652147, len: 5204871 }
+2 h, B pictures: Heap { n: 517500, video: 180000, audio: 337500, held: 5698432, push_peak: 5698435, finish_peak: 17102035, len: 6644887 }
+
+thread 'demuxstreamtable_two_hours' (7095) panicked at unaos/libs/media/demux_core/tests/stream_heap.rs:190:5:
+2 h finish peak 15652147
+
+
+failures:
+    demuxstreamtable_finish_writes_no_moov_in_memory
+    demuxstreamtable_two_hours
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+error: test failed, to rerun pass `-p demux_core --test stream_heap`

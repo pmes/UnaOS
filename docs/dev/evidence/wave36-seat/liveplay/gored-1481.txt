@@ -1,0 +1,13 @@
+# SR1481 go-reds, by name, each restored and cmp-checked.
+  load=5.2 avail=14723
+R1 the fine step halved (q not the step): rc=101 ['test audiorunscurvefine_the_fine_tier_is_cut_at_the_step ... FAILED'] ['unaos/libs/media/timeline_core/tests/edges.rs:232:9:']
+  restored True
+  load=5.21 avail=14357
+R2 q = 2 on the exact tier: rc=101 ['test audiorunscurvefine_the_exact_tier_is_one_run_a_tick ... FAILED'] ['unaos/libs/media/timeline_core/tests/edges.rs:204:17:']
+  restored True
+# R3 as first targeted (the 5 s fine-tier test) let runs explode toward one a tick (its binary reached 2.1 GB; the first attempt was cut by a Claude Code shutdown and left the mutation applied: schedule.rs was put back from gored's own pre-mutation copy, cmp-checked; the second attempt's binary was stopped by pid): void. Redone against a bounded test (the oracle's 1 ms stretches):
+  load=5.5 avail=15239
+R3 (redone, bounded) a word that returns (t % q): rc=101 ['test audiorunscurvefine_the_oracle_walks_the_fine_tier ... FAILED'] ['unaos/libs/media/timeline_core/src/schedule.rs:207:9:']
+  restored True
+R4 the step past half an LSB (1 ms): rc=101 ['test schedule::audiorunscurvefine_tests::audiorunscurvefine_gain_error_of_the_fine_step ... FAILED'] ['unaos/libs/media/timeline_core/src/schedule.rs:2338:9:']
+  restored True

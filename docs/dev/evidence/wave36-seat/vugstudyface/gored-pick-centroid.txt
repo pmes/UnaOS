@@ -1,0 +1,24 @@
+load-gate: load 3.45 avail 15286 MB at 20:48:51
+    Finished `test` profile [unoptimized] target(s) in 2.43s
+
+running 1 test
+test a_reading_at_a_node_is_that_nodes_own_value_and_a_click_pins_it ... FAILED
+
+failures:
+
+---- a_reading_at_a_node_is_that_nodes_own_value_and_a_click_pins_it stdout ----
+at (46.67, 0, 1.667) mm: von Mises 48.41 MPa, displacement 0.003190 mm [-0.003109 0.000717 -0.000028] mm
+
+thread 'a_reading_at_a_node_is_that_nodes_own_value_and_a_click_pins_it' (19505) panicked at unaos/libs/cad/vugface_core/tests/study_result.rs:83:5:
+at (46.67, 0, 1.667) mm: von Mises 48.41 MPa, displacement 0.003190 mm [-0.003109 0.000717 -0.000028] mm
+at (45.89, 0, 2.000) mm: von Mises 48.61 MPa, displacement 0.003367 mm
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_reading_at_a_node_is_that_nodes_own_value_and_a_click_pins_it
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.78s
+
+error: test failed, to rerun pass `-p vugface_core --test study_result`
+RC 101

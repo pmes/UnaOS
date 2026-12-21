@@ -1,0 +1,6 @@
+| case | nodes | elements | DOF | nnz | K bytes | triplet assemble: heap peak | ratio to K | time s | streamed: heap peak | ratio to K | time s | bit-identical |
+| cantilever h 3.333 T10 | 5856 | 3330 | 17568 | 653706 | 10599848 | 168771752 (accounted 240884384) | 15.922 | 2.375 | 10607048 | 1.001 | 1.115 | true (bad 0) |
+| cantilever h 3.333 T4 | 930 | 3330 | 2790 | 49914 | 820952 | 27195128 (accounted 38540192) | 33.126 | 0.198 | 822104 | 1.001 | 0.075 | true (bad 0) |
+| Kirsch uniform h 3.93 | 16389 | 7992 | 49167 | 1695249 | 27517328 | 405108224 (accounted 578570720) | 14.722 | 5.894 | 27524528 | 1.000 | 2.898 | true (bad 0) |
+| Kirsch graded n 16 | 4140 | 1941 | 12420 | 418365 | 6793208 | 98391608 (accounted 140546912) | 14.484 | 1.208 | 6800408 | 1.001 | 0.621 | true (bad 0) |
+| Lame h 2.5 | 3267 | 1944 | 9801 | 373572 | 6055568 | 98522576 (accounted 140595296) | 16.270 | 1.402 | 6062768 | 1.001 | 1.132 | true (bad 0) |

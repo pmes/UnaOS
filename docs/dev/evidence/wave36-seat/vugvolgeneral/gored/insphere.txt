@@ -1,0 +1,47 @@
+START 2026-12-14T14:31:20Z load 5.67 cmd: cargo test --offline -p geom_core --test insphere
+   Compiling geom_core v0.1.0 (/home/user/exec/vugvolgeneral/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.39s
+     Running tests/insphere.rs (/root/unaos-bench/scratch/cloud/wave36/vugvolgeneral/tgt/debug/build/geom_core/53d61e031a9a6cbd/out/insphere-53d61e031a9a6cbd)
+
+running 6 tests
+test coplanar_input_matches_the_reference ... ok
+test cospherical_points_are_zero_in_every_permutation ... FAILED
+test inside_outside_and_the_sign_follows_orientation ... ok
+test non_finite_and_range_refuse_by_name ... FAILED
+test translation_and_power_of_two_scale_are_invariant ... ok
+test one_ulp_off_the_sphere_matches_the_exact_reference ... FAILED
+
+failures:
+
+---- cospherical_points_are_zero_in_every_permutation stdout ----
+
+thread 'cospherical_points_are_zero_in_every_permutation' (19542) panicked at unaos/libs/cad/geom_core/tests/insphere.rs:187:13:
+assertion `left == right` failed: [Vec3 { x: 0.0, y: -3.0, z: 4.0 }, Vec3 { x: 3.0, y: 4.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 5.0 }, Vec3 { x: 0.0, y: 5.0, z: 0.0 }, Vec3 { x: 5.0, y: 0.0, z: 0.0 }]
+  left: Negative
+ right: Zero
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- non_finite_and_range_refuse_by_name stdout ----
+
+thread 'non_finite_and_range_refuse_by_name' (19544) panicked at unaos/libs/cad/geom_core/tests/insphere.rs:298:5:
+assertion `left == right` failed
+  left: Positive
+ right: Uncertain(Range)
+
+---- one_ulp_off_the_sphere_matches_the_exact_reference stdout ----
+
+thread 'one_ulp_off_the_sphere_matches_the_exact_reference' (19545) panicked at unaos/libs/cad/geom_core/tests/insphere.rs:249:17:
+assertion `left == right` failed: base Vec3 { x: 3.0, y: 4.0, z: 0.0 } axis 0 dir -1
+  left: -1
+ right: 1
+
+
+failures:
+    cospherical_points_are_zero_in_every_permutation
+    non_finite_and_range_refuse_by_name
+    one_ulp_off_the_sphere_matches_the_exact_reference
+
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p geom_core --test insphere`
+EXIT 101 WALL 1 s

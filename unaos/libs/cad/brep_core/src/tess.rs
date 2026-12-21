@@ -7,7 +7,11 @@
 //!   exactly on their boundary edges' samples. A line is one piece.
 //! - Each edge is sampled ONCE, and every face that uses it reads the same nodes, so the mesh is watertight.
 //! - A curved face is its uv grid: boundary nodes snapped to the shared edge samples, poles and apexes collapsing to
-//!   their vertex, index-degenerate triangles dropped.
+//!   their vertex, index-degenerate triangles dropped. VUGCOINCIDENT 2/2 (LEDGER SR1337): a cylinder face whose
+//!   boundary carries a node the uniform u grid does not meet (a side that is a chain of pieces, split by a boolean at
+//!   a vertex off the grid) is instead the strip between its bottom and top node chains, zipped in u, with a fan over
+//!   the nodes of each straight side ([`strip`]); every boundary node is used, so the mesh stays watertight. Where the
+//!   grid meets every node the grid is kept, so every other face tessellates as before.
 //! - A planar face is the ear-clipped polygon of its loops' samples (zero chord: it IS the plane).
 //!
 //! The per-direction sagitta is at most chord/2. THE WITNESS: each curved triangle's centroid and edge midpoints are
@@ -20,10 +24,10 @@ use geom_core::{Tol, Vec2, Vec3};
 use mesh_core::Mesh;
 use crate::earcut::{EarFail, earcut};
 use crate::surface::Surface;
-use crate::topo::{Brep, Id};
+use crate::topo::{Brep, Id, UvBox};
 use alloc::vec;
 use alloc::vec::Vec;
-use core::f64::consts::FRAC_PI_2;
+use core::f64::consts::{FRAC_PI_2, TAU};
 
 /// The mesh, the face Id of each triangle (`face_of[t]` for `mesh.triangles[t]`), and the chord it was made to.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +154,8 @@ fn pass(b: &Brep, step: f64, chord: f64, tol: Tol) -> Result<Tessellation, PassE
                     }
                 }
                 let mut idx = vec![0u32; (nu + 1) * (nv + 1)];
+                let cylinder = matches!(s, Surface::Cylinder { .. });
+                let mut off_grid = false;
                 for j in 0..=nv {
                     for i in 0..=nu {
                         let u = uv.u0 + (uv.u1 - uv.u0) * i as f64 / nu as f64;
@@ -166,6 +172,10 @@ fn pass(b: &Brep, step: f64, chord: f64, tol: Tol) -> Result<Tessellation, PassE
                             }
                             let snap = tol.lin.max(1e-9 * (1.0 + p.mag()));
                             if best.0 > snap {
+                                if cylinder {
+                                    off_grid = true;
+                                    continue;
+                                }
                                 return Err(PassErr::Refuse(Refusal::Triangulation { face: f.id }));
                             }
                             idx[slot] = best.1;
@@ -174,6 +184,13 @@ fn pass(b: &Brep, step: f64, chord: f64, tol: Tol) -> Result<Tessellation, PassE
                             idx[slot] = (pos.len() - 1) as u32;
                         }
                     }
+                }
+                if cylinder && (off_grid || bn.iter().any(|n| !idx.contains(n))) {
+                    for t in strip(&s, &uv, f.reversed, &bn, &pos, f.id, chord, tol)? {
+                        tris.push(t);
+                        face_of.push(f.id);
+                    }
+                    continue;
                 }
                 for j in 0..nv {
                     for i in 0..nu {
@@ -199,6 +216,141 @@ fn pass(b: &Brep, step: f64, chord: f64, tol: Tol) -> Result<Tessellation, PassE
         }
     }
     Ok(Tessellation { mesh: Mesh { positions: pos, triangles: tris }, face_of, chord })
+}
+
+/// VUGCOINCIDENT 2/2 (SR1337): a cylinder uv-rectangle face as the strip between its boundary node chains. In (u, v)
+/// the face's loop is the bottom chain B (v = v0, u rising), the right side R (u = u1), the top chain T (v = v1) and
+/// the left side L (u = u0; the same seam nodes as R on a full cylinder). A fan from B[1] (or T[1]) covers L, one
+/// from the last but one node covers R, and B and T are zipped by u; each triangle is counter-clockwise in (u, v),
+/// i.e. about S_u x S_v, flipped with the face. A node on no side refuses `Triangulation`; too few chain nodes for a
+/// fan, or a triangle past the chord witness, retries at the halved step.
+#[allow(clippy::too_many_arguments)]
+fn strip(s: &Surface, uv: &UvBox, reversed: bool, bn: &[u32], pos: &[Vec3], id: Id, chord: f64, tol: Tol) -> Result<Vec<[u32; 3]>, PassErr> {
+    let bad = || PassErr::Refuse(Refusal::Triangulation { face: id });
+    let Surface::Cylinder { f, r } = *s else { return Err(bad()) };
+    let tu = tol.lin / r;
+    let full = uv.u1 - uv.u0 >= TAU - tu;
+    let snap = |p: Vec3| tol.lin.max(1e-9 * (1.0 + p.mag()));
+    let mut nodes: Vec<u32> = bn.to_vec();
+    nodes.sort_unstable();
+    nodes.dedup();
+    let corner = |u: f64, v: f64| -> Option<u32> {
+        let p = s.point(u, v);
+        nodes.iter().copied().filter(|&n| pos[n as usize].dist(p) <= snap(p)).min_by(|&a, &b| {
+            pos[a as usize].dist(p).partial_cmp(&pos[b as usize].dist(p)).unwrap_or(core::cmp::Ordering::Equal)
+        })
+    };
+    let (Some(bl), Some(br), Some(tl), Some(tr)) =
+        (corner(uv.u0, uv.v0), corner(uv.u1, uv.v0), corner(uv.u0, uv.v1), corner(uv.u1, uv.v1))
+    else {
+        return Err(bad());
+    };
+    let (mut bot, mut top, mut left, mut right): (Vec<(f64, u32)>, Vec<(f64, u32)>, Vec<(f64, u32)>, Vec<(f64, u32)>) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for &n in &nodes {
+        if [bl, br, tl, tr].contains(&n) {
+            continue;
+        }
+        let p = pos[n as usize];
+        let (x, y, z) = f.local(p);
+        let e = snap(p);
+        if libm::fabs(libm::hypot(x, y) - r) > e {
+            return Err(bad());
+        }
+        let mut u = libm::atan2(y, x);
+        while u < uv.u0 - tu {
+            u += TAU;
+        }
+        while u >= uv.u0 + TAU - tu {
+            u -= TAU;
+        }
+        let (on_l, on_r) = (libm::fabs(u - uv.u0) <= tu, libm::fabs(u - uv.u1) <= tu || (full && libm::fabs(u - uv.u0) <= tu));
+        if libm::fabs(z - uv.v0) <= e && u > uv.u0 && u < uv.u1 {
+            bot.push((u, n));
+        } else if libm::fabs(z - uv.v1) <= e && u > uv.u0 && u < uv.u1 {
+            top.push((u, n));
+        } else if (on_l || on_r) && z > uv.v0 && z < uv.v1 {
+            if on_l {
+                left.push((z, n));
+            }
+            if on_r {
+                right.push((z, n));
+            }
+        } else {
+            return Err(bad());
+        }
+    }
+    let by = |a: &(f64, u32), b: &(f64, u32)| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal);
+    for c in [&mut bot, &mut top, &mut left, &mut right] {
+        c.sort_by(by);
+    }
+    let chain = |a: u32, mid: &[(f64, u32)], z: u32| -> Vec<(f64, u32)> {
+        let mut c = vec![(uv.u0, a)];
+        c.extend_from_slice(mid);
+        c.push((uv.u1, z));
+        c
+    };
+    let (bc, tc) = (chain(bl, &bot, br), chain(tl, &top, tr));
+    let mut tri: Vec<[u32; 3]> = Vec::new();
+    let (mut i0, mut j0, mut i1, mut j1) = (0usize, 0usize, bc.len() - 1, tc.len() - 1);
+    if !left.is_empty() {
+        let mut side = vec![bl];
+        side.extend(left.iter().map(|x| x.1));
+        side.push(tl);
+        let apex = if bc.len() > 2 {
+            i0 = 1;
+            bc[1].1
+        } else if tc.len() > 2 {
+            j0 = 1;
+            tc[1].1
+        } else {
+            return Err(PassErr::Retry(id));
+        };
+        for w in side.windows(2) {
+            tri.push([w[0], apex, w[1]]);
+        }
+    }
+    if !right.is_empty() {
+        let mut side = vec![br];
+        side.extend(right.iter().map(|x| x.1));
+        side.push(tr);
+        let apex = if bc.len() > 2 && i1 > i0 {
+            i1 -= 1;
+            bc[i1].1
+        } else if tc.len() > 2 && j1 > j0 {
+            j1 -= 1;
+            tc[j1].1
+        } else {
+            return Err(PassErr::Retry(id));
+        };
+        for w in side.windows(2) {
+            tri.push([w[0], w[1], apex]);
+        }
+    }
+    let (mut i, mut j) = (i0, j0);
+    while i < i1 || j < j1 {
+        if j == j1 || (i < i1 && bc[i + 1].0 <= tc[j + 1].0) {
+            tri.push([bc[i].1, bc[i + 1].1, tc[j].1]);
+            i += 1;
+        } else {
+            tri.push([bc[i].1, tc[j + 1].1, tc[j].1]);
+            j += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for t in tri {
+        if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
+            continue;
+        }
+        let t = if reversed { [t[0], t[2], t[1]] } else { t };
+        let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+        let probes = [(a + b + c) / 3.0, (a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5];
+        if probes.iter().any(|q| s.distance(*q) > chord) {
+            return Err(PassErr::Retry(id));
+        }
+        out.push(t);
+    }
+    Ok(out)
 }
 
 /// Tessellate every face to within `chord` mm of its exact surface (the rule and witness in the module doc).

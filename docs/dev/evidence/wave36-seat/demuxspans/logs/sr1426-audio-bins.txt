@@ -1,0 +1,208 @@
++ 2026-12-16T19:04:16Z load=1.74 cargo test -p audio_core --lib --test spans_door --test mp4one_kat --test vplayaudio_kat --test opus_kat --test ogg_container --test aac_kat --test seek_kat
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 3.46s
+     Running unittests src/lib.rs (<scratch>/tgt-demuxS/debug/build/audio_core/0e084edf8c5b6ade/out/audio_core-0e084edf8c5b6ade)
+
+running 65 tests
+test aac::enc::tests::aac_enc_asc_bytes ... ok
+test aac::enc::tests::aac_enc_mdct_matches_direct ... ok
+test aac::enc::tests::aac_enc_adts_round_trip ... ok
+test aac::enc::tests::aac_enc_ms_correlated ... ok
+test aac::enc::tests::aac_enc_cpe_budget ... ok
+test aac::enc::tests::aac_enc_reservoir ... ok
+test aac::enc::tests::aac_enc_res_pe ... ok
+test aac::enc::tests::aac_enc_short_mdct_matches_direct ... ok
+test aac::enc::tests::aac_enc_short_click_sequence ... ok
+test aac::enc::tests::aac_enc_silence_tiny ... ok
+test aac::enc::tests::aac_enc_psy_flat ... ok
+test aac::enc::tests::aac_enc_short_pre_echo ... ok
+test aac::enc::tests::aac_enc_tns_burst ... ok
+test aac::enc::tests::aac_enc_sine_snr ... ok
+test aac::enc::tests::aac_enc_tns_multi ... ok
+test aac::sbr::ps_tests::identity_is_passthrough ... ok
+test aac::enc::tests::aac_enc_psy_pred ... ok
+test aac::sbr::ps_tests::stage_iid ... ok
+test aac::sbr::tests::codebooks_are_complete_prefix_codes ... ok
+test aac::sbr::tests::frequency_tables_hold_their_invariants ... ok
+test aac::sbr::tests::qmf_matches_the_definition ... ok
+test aac::sbr::tests::qmf_round_trip ... ok
+test aiff::tests::ext80 ... ok
+test bits::tests::msb_and_lsb ... ok
+test crc::tests::check_values ... ok
+test math::tests::against_std ... ok
+test math::tests::bessel_i0_is_the_series ... ok
+test math::tests::mathone_equals_libm ... ok
+test md5::tests::rfc1321_suite ... ok
+test aac::sbr::ps_tests::mixing_matches_iid_icc ... ok
+test meter::strialoudnessnext_tests::strialoudnessnext_true_peak_finds_the_intersample_peak ... ok
+test aac::enc::tests::aac_enc_tns_norm ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_k_weighting_is_the_standards_48k_table ... ok
+test aac::enc::tests::aac_enc_tns_down ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_silence_reads_the_floor ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_streaming_equals_one_push ... ok
+test meter::tests::meter_peak_holds_then_decays ... ok
+test meter::tests::meter_silence_is_the_floor ... ok
+test meter::tests::meter_sine_peak_and_rms ... ok
+test mp3::tests::huff24_code ... ok
+test ramp::tests::at_is_linear_and_truncates ... ok
+test ramp::tests::gain_q16_matches_std ... ok
+test ramp::tests::kernel_fixture_envelope ... ok
+test resample::kernel_i16::i16_bt_periods_count ... ok
+test resample::kernel_i16::i16_equal_rates_are_bit_exact ... ok
+test resample::kernel_i16::i16_frame_calls_equal_the_whole_f32_stream ... ok
+test resample::kernel_i16::i16_saturates_never_wraps ... ok
+test resample::kernel_i16::q_cost_per_frame ... ok
+test resample::kernel_i16::q_keeps_15k_going_up ... ok
+test resample::kernel_i16::q_rejects_images_going_down ... ok
+test resample::kernel_i16::q_sines_within_one_lsb ... ok
+test resample::tests::doubling_the_rate_puts_midpoints_between ... ok
+test resample::tests::equal_rates_are_bit_exact ... ok
+test resample::tests::forty_eight_k_to_forty_four_one_k ... ok
+test resample::tests::sinc_blocks_join_bit_exact ... ok
+test resample::tests::sinc_counts_like_linear_and_holds_the_anchor ... ok
+test resample::tests::sinc_equal_rates_are_bit_exact ... ok
+test resample::tests::sinc_keeps_15k_going_up ... ok
+test resample::tests::sinc_rejects_the_images_going_down ... ok
+test vorbis::tests::float32_unpack_known ... ok
+test vorbis::tests::imdct_matches_the_definition ... ok
+test wav::tests::g711_tables ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_997hz_sine_reads_its_level ... ok
+test meter::strialoudnessnext_tests::strialoudnessnext_range_reads_the_step ... ok
+test meter::strialoudnessreadout_tests::strialoudnessreadout_relative_gate_drops_the_quiet_parts ... ok
+
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.43s
+
+     Running tests/aac_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/201a22ca85bca9e8/out/aac_kat-201a22ca85bca9e8)
+
+running 3 tests
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test heaac_vs_ffmpeg ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test aac_fetched_streams ... ok
+test aac_vectors_vs_faad2 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests/mp4one_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/c46ffc622180f10d/out/mp4one_kat-c46ffc622180f10d)
+
+running 3 tests
+test aac_beside_video ... ok
+test mp3_beside_video ... ok
+test mp4_byte_identical ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests/ogg_container.rs (<scratch>/tgt-demuxS/debug/build/audio_core/63a8019fd18078c3/out/ogg_container-63a8019fd18078c3)
+
+running 2 tests
+test crc_drop_and_resync ... ok
+test reassembly_exact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/opus_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/8b232e64d0e3f78e/out/opus_kat-8b232e64d0e3f78e)
+
+running 2 tests
+test opus_packet_loss_bit_exact ... ok
+test opus_vectors_bit_exact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+
+     Running tests/seek_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/909834ce1cd395dc/out/seek_kat-909834ce1cd395dc)
+
+running 8 tests
+test testf_flac ... ok
+test testf_mp3 ... ok
+test testf_ogg_adts ... ok
+nonet: curl refused (no test may leave loopback)
+test testf_m4a ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test ogg_adts_long_streams ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test testf_wav_aiff_pcm ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test vorbis_granule_trims ... ok
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+nonet: curl refused (no test may leave loopback)
+test flac_subset_seek ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/spans_door.rs (<scratch>/tgt-demuxS/debug/build/audio_core/5418787ed7f2be6f/out/spans_door-5418787ed7f2be6f)
+
+running 2 tests
+test every_door_decodes_alike_over_bytes_and_over_a_source ... ok
+test a_fault_mid_stream_is_io_and_the_same_block_asked_again_continues_sample_exact ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.49s
+
+     Running tests/vplayaudio_kat.rs (<scratch>/tgt-demuxS/debug/build/audio_core/85c2f22951b2dc3f/out/vplayaudio_kat-85c2f22951b2dc3f)
+
+running 3 tests
+test webm_vorbis_index_seek ... ok
+test mp4_aac_mp3_beside_video ... ok
+test webm_opus_discard_padding_and_seek ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+rc=0

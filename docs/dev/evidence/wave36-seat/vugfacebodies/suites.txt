@@ -1,0 +1,136 @@
+VUGFACEBODIES (SR1340) suites: cargo test --offline --locked --no-fail-fast -p geom_core -p sketch_core -p mesh_core -p brep_core -p doc_core -p palette_core -p vugface_core -p vug-view (target outside the tree, EXIT read from the log)
+
+== at the cut f3bf6382e: EXIT 0, 433 passed / 0 failed / 0 ignored over 52 result lines
+unittests 3 0 0
+tests/bool.rs 7 0 0
+tests/curves.rs 5 0 0
+tests/fillet.rs 19 0 0
+tests/names.rs 12 0 0
+tests/primitives.rs 9 0 0
+tests/ssi.rs 6 0 0
+tests/sweep.rs 7 0 0
+tests/validate.rs 5 0 0
+unittests 0 0 0
+tests/bool.rs 15 0 0
+tests/diff.rs 10 0 0
+tests/doc.rs 24 0 0
+tests/from_sketch.rs 4 0 0
+tests/intent.rs 14 0 0
+tests/intent_scan.rs 25 0 0
+tests/param.rs 13 0 0
+unittests 3 0 0
+tests/kat.rs 14 0 0
+tests/linalg.rs 5 0 0
+tests/prop.rs 6 0 0
+tests/quadric.rs 10 0 0
+unittests 0 0 0
+tests/formats.rs 11 0 0
+tests/mesh.rs 10 0 0
+tests/threemf.rs 9 0 0
+unittests 0 0 0
+unittests 0 0 0
+tests/drag.rs 3 0 0
+tests/erase.rs 4 0 0
+tests/profile.rs 3 0 0
+tests/solve.rs 10 0 0
+unittests 0 0 0
+unittests 0 0 0
+tests/deviation.rs 43 0 0
+tests/fillet.rs 9 0 0
+tests/journal.rs 22 0 0
+tests/photo.rs 46 0 0
+tests/sketch.rs 12 0 0
+tests/view.rs 12 0 0
+unittests 0 0 0
+tests/face.rs 14 0 0
+tests/heap.rs 1 0 0
+tests/leaves.rs 8 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+
+== at the tip: EXIT 0, 447 passed / 0 failed / 0 ignored over 53 result lines
+unittests 3 0 0
+tests/bool.rs 7 0 0
+tests/curves.rs 5 0 0
+tests/fillet.rs 19 0 0
+tests/names.rs 12 0 0
+tests/primitives.rs 9 0 0
+tests/ssi.rs 6 0 0
+tests/sweep.rs 7 0 0
+tests/validate.rs 5 0 0
+unittests 0 0 0
+tests/bool.rs 15 0 0
+tests/diff.rs 10 0 0
+tests/doc.rs 24 0 0
+tests/from_sketch.rs 4 0 0
+tests/intent.rs 14 0 0
+tests/intent_scan.rs 25 0 0
+tests/param.rs 13 0 0
+unittests 3 0 0
+tests/kat.rs 14 0 0
+tests/linalg.rs 5 0 0
+tests/prop.rs 6 0 0
+tests/quadric.rs 10 0 0
+unittests 0 0 0
+tests/formats.rs 11 0 0
+tests/mesh.rs 10 0 0
+tests/threemf.rs 9 0 0
+unittests 0 0 0
+unittests 0 0 0
+tests/drag.rs 3 0 0
+tests/erase.rs 4 0 0
+tests/profile.rs 3 0 0
+tests/solve.rs 10 0 0
+unittests 0 0 0
+unittests 0 0 0
+tests/deviation.rs 43 0 0
+tests/fillet.rs 9 0 0
+tests/journal.rs 22 0 0
+tests/photo.rs 46 0 0
+tests/sketch.rs 12 0 0
+tests/view.rs 12 0 0
+unittests 0 0 0
+tests/bodies.rs 14 0 0
+tests/face.rs 14 0 0
+tests/heap.rs 1 0 0
+tests/leaves.rs 8 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+tests/leaves.rs 0 0 0
+
+== passing test names: the cut's 433 all present at the tip; added (14, tests/bodies.rs):
+> test a_bad_expression_or_a_refusing_dependant_changes_nothing ... ok
+> test a_driven_point_is_refused_by_the_drag_and_does_not_move ... ok
+> test a_flush_cut_is_refused_by_name_with_its_hint_and_nothing_changes ... ok
+> test a_held_root_keeps_the_other_bodies_and_names_its_dependants ... ok
+> test a_new_sketch_line_on_the_param_plate_keeps_every_param_driven_and_cut_line ... ok
+> test a_pull_on_the_cut_plate_adds_a_new_body_only ... ok
+> test an_angle_row_takes_degrees_literal_or_expression ... ok
+> test an_empty_or_split_cut_refuses_its_open_by_line_and_name ... ok
+> test an_expression_typed_into_a_driven_row_is_kept_and_a_number_makes_it_literal ... ok
+> test an_open_driven_sketch_keeps_its_driven_line_when_a_line_is_drawn_in_it ... ok
+> test editing_param_w_previews_then_commits_one_line_and_undo_restores ... ok
+> test every_tool_key_types_into_an_open_row_edit ... ok
+> test the_param_plate_draws_and_its_rows_name_params_and_values ... ok
+> test the_plate_with_a_hole_draws_the_cut ... ok
+
+== cube PNG (vug-view tests/view.rs cube_front_view_pixels_and_png) at the tip:
+ca3c101ed7c4857bbc9e1456254d372ef06ecd11c63955bbf1d6d1f6f37fa1b2  <target>/tmp/vug-cube-front.png
+
+== heap (tests/heap.rs, --nocapture):
+VUGFACE HEAP: param plate 800x600 peak=5794015 B (cube document before this arc 5,775,389 B, now 5775485 B)
+VUGFACE HEAP: cube mesh 160x120 peak=231728 B; cube mesh 800x600 peak=5761328 B; cube document 800x600 peak=5775485 B (text 1055 B)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+== no_std proof: cargo check -p vugface_core --no-default-features: EXIT 0 (go-red: gored-nostd.txt)

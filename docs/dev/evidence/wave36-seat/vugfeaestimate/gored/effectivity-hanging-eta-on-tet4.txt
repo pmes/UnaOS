@@ -1,0 +1,13 @@
+MUTATION effectivity-hanging-eta-on-tet4: src/estimate.rs
+  - for (q, (p, w)) in TET11.points.iter().enumerate() {
+  + for (q, (p, w)) in crate::quad::TET4.points.iter().enumerate() {
+command: cargo test --offline --locked -p fea_core --test effectivity -- hanging --test-threads=1
+sha256 before: ba70ae1a78cd8c463af6096498fdb6a501d0f0d47cade2f76ce32c47463cda70
+test hanging_bars_on_their_own_and_on_a_roller_top ... FAILED
+thread 'hanging_bars_on_their_own_and_on_a_roller_top' (20693) panicked at unaos/libs/cad/fea_core/tests/effectivity.rs:210:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 38.55s
+error: test failed, to rerun pass `-p fea_core --test effectivity`
+roller-top theta 0.6663202420677271 vs 0.8021
+rc=101
+sha256 after restore: ba70ae1a78cd8c463af6096498fdb6a501d0f0d47cade2f76ce32c47463cda70
+restored byte-identical

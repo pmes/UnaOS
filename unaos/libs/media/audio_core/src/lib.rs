@@ -204,6 +204,16 @@ pub trait Source: Send {
     /// container's own index; the next `block` starts at the returned point's `sample`. `Ok(None)` = this format
     /// has no table here (the caller decodes from the top instead) — the stream is then unchanged.
     fn seek(&mut self, _target: u64) -> Result<Option<SeekPoint>> { Ok(None) }
+    /// MP3-FAST (LEDGER SR1439): the length a full decode delivers, when the format can learn it without one; at most
+    /// `max_frames` frames (samples per channel, as [`Info::frames`]) are walked (`Ok(None)`: past the cap, or not known
+    /// without a decode). Default: the stated length.
+    fn length(&mut self, _max_frames: u64) -> Result<Option<u64>> { Ok(self.info().frames) }
+    /// MP3-FAST (SR1439): the cap (samples per channel) a walk a seek starts takes.
+    fn set_cap(&mut self, _max_frames: u64) {}
+    /// MP3-FAST (SR1440): the walk this source made (to hand to another decoder of the same bytes), if any.
+    fn walked(&self) -> Option<mp3::Walk> { None }
+    /// MP3-FAST (SR1440): take a walk another decoder made of the SAME bytes (no second walk).
+    fn adopt(&mut self, _w: mp3::Walk) {}
 }
 
 /// SEEKTABLE (rmbp B433): where a seek restarted the decode.
@@ -255,6 +265,17 @@ impl Decoder {
     pub fn open_bytes(bytes: Vec<u8>) -> Result<Decoder> { <Decoder as AudioDecoder>::open(Box::new(VecReader::new(bytes))) }
     /// Wrap an already-built codec source.
     pub fn from_source(src: Box<dyn Source>) -> Decoder { Decoder { src, pcm: Pcm::default(), pos: 0, done: false, drop: 0 } }
+    /// MP3-FAST (LEDGER SR1439): the length a full decode of this stream delivers, learnt without one where the format
+    /// can (MP3: a walk of the frame headers, lazily, once; at most `max_frames` frames, samples per channel as
+    /// [`Info::frames`], `Ok(None)` past them). Other
+    /// formats: the stated length. The decode position is unchanged.
+    pub fn length(&mut self, max_frames: u64) -> Result<Option<u64>> { self.src.length(max_frames) }
+    /// MP3-FAST (SR1439): the cap (samples per channel) a walk started by a seek takes; past it the seek is today's estimate.
+    pub fn set_cap(&mut self, max_frames: u64) { self.src.set_cap(max_frames) }
+    /// MP3-FAST (SR1440): this stream's walk, to hand to another decoder of the same bytes ([`Decoder::adopt`]).
+    pub fn walked(&self) -> Option<mp3::Walk> { self.src.walked() }
+    /// MP3-FAST (SR1440): take another decoder's walk of the same bytes.
+    pub fn adopt(&mut self, w: mp3::Walk) { self.src.adopt(w) }
 
     fn refill(&mut self) -> Result<bool> {
         while self.pos >= self.pcm.frames {
@@ -271,8 +292,13 @@ impl Decoder {
     /// at or before the target and the residual (under one frame) is decoded and dropped, so an `exact` point
     /// lands on the target sample. `Ok(None)`: no table for this format (nothing moved; decode from the top).
     pub fn seek(&mut self, ms: u64) -> Result<Option<SeekPoint>> {
+        let rate = self.src.info().rate as u64;
+        self.seek_sample(ms.saturating_mul(rate) / 1000)
+    }
+    /// MP3-FAST (LEDGER SR1440): [`Decoder::seek`] to output sample `target` (no millisecond rounding).
+    pub fn seek_sample(&mut self, target: u64) -> Result<Option<SeekPoint>> {
         let info = self.src.info();
-        let mut target = ms.saturating_mul(info.rate as u64) / 1000;
+        let mut target = target;
         if let Some(t) = info.frames { target = target.min(t); }
         let Some(mut p) = self.src.seek(target)? else { return Ok(None) };
         // SEEKTABLE2: a source that learns its length while seeking (an Ogg's last granule, ADTS's header walk) says so
@@ -338,6 +364,17 @@ impl AudioDecoder for Decoder {
             n += take;
         }
         Ok(n)
+    }
+}
+
+/// FILEFACTS (LEDGER SR1416): THE answer to "is this a bare audio file", for every face that opens one (the editor's
+/// import; the ring-3 player takes the same door by calling this fn): the format [`sniff`] names when it is one of the five
+/// bare formats no container demuxer opens (AIFF, FLAC, Ogg, MP3, ADTS). `None` for WAV (its own one-track PCM door), MP4 (a
+/// demuxer's) and `Unknown`: unlike [`Decoder`]'s open, unknown bytes are never guessed as MP3 (a text EDL is not audio).
+pub fn bare_format(d: &[u8]) -> Option<Format> {
+    match sniff(d) {
+        f @ (Format::Aiff | Format::Flac | Format::Ogg | Format::Mp3 | Format::Adts) => Some(f),
+        Format::Wav | Format::Mp4 | Format::Unknown => None,
     }
 }
 

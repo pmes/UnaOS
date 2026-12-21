@@ -1,0 +1,15 @@
+bash unaos/scripts/ledger-check.sh after the SR1329 row, rc=1; summary lines; GATE-LEDGER RED 2960 before and 2960 after (rows 3734 -> 3735), SR1329 in no finding:
+GATE-LEDGER: strict=off reason=HEAD 99a98dab on `exec-rmbp-vugvolmesh` is NOT contained in main / origin/main — track content, cross-branch refs deferred (UNAOS_LEDGER_STRICT=1 to require them now)
+GATE-LEDGER: CENSUS — queue files scanned 4/4; conflict-marker scan over 10 file(s); queue ledger-id citations 2855 (1123 distinct), deferred-keepable ids 0, grandfathered ids 11 (+0 registered id(s) not cited in this tree); cross-ref deferrals 0, grandfathered 0
+GATE-LEDGER: FOLD SHAPES — STATE-line uniqueness over 4 queue file(s): 0 finding(s); trailing text over 5 ledger file(s): 0 finding(s); row continuity not armed (HEAD is not a merge and no merge is in progress): 0 finding(s)
+GATE-LEDGER: FIELD COUNT — 1 registered exception(s); NOT findings, and each must reach zero:
+GATE-LEDGER: QUEUE CITATIONS — 11 registered id(s) over 32 citation(s); NOT findings, and each must reach zero:
+GATE-LEDGER: SHALLOW CLONE — 219 cited sha(s) not in this clone: NO VERDICT on them (unshallow to judge them); NOT a pass
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3735 rows:
+GATE-LEDGER: NOTATION — 20 emitted line(s) carried a token from the harness fault-scan family or a markdown cell delimiter, and were printed in the declared escaped form (SR11: ⟨q:X·…⟩ and ¦)
+GATE-BRANCH: refs=908 reached=33 unreached=875 registered=46 (of them reached=1) owed=7 red=2460 strict=off (UNAOS_BRANCH_STRICT=1 arms LOST) wall=0.6s
+GATE-BRANCH: OWED — 7 ref(s) registered LOST; NOT findings, each names the queue that owes the rescue:
+GATE-BRANCH: RED — 2460 finding(s):
+GATE-BRANCH: NOTATION — 441 emitted line(s) carried a token from the harness fault-scan family or a markdown cell delimiter, and were printed in the declared escaped form (SR11: ⟨q:X·…⟩ and ¦)
+FIRMWARE selftest: PASS
+FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS

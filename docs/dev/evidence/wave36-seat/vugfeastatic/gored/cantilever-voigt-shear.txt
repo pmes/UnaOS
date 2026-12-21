@@ -1,0 +1,55 @@
+GO-RED cantilever-voigt-shear
+file src/element.rs
+mutation: '        b[5][u] = g.y;\n        b[5][v] = g.x;' -> '        b[5][u] = 0.5 * g.y;\n        b[5][v] = 0.5 * g.x;'
+command: timeout 3000 cargo test --offline -p fea_core --test cantilever_study -- --nocapture --test-threads=1
+rc=101
+sha256 before d45b6696cb3e66cd287c602cba956c34464b8b90787cf38714cac92c08524791
+sha256 after restore d45b6696cb3e66cd287c602cba956c34464b8b90787cf38714cac92c08524791
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test cantilever_t10_converges_to_timoshenko_and_t4_locks ... cantilever: Euler-Bernoulli 0.20000 mm, Timoshenko (k 5/6) 0.20156 mm, Cowper (k 0.8497) 0.20153 mm, mid-span sigma_zz 30.000 MPa
+| h | order | tip (mm) | tip / Timoshenko - 1 | mid-span sigma_zz / 30 - 1 | root peak von Mises (MPa) | worst point, von Mises | worst on support |
+  cost cantilever h 10.000 T10 envelope: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.89e-11 balance force 9.22e-12 moment 9.67e-13 time 166 ms
+  cost cantilever h 10.000 T10 pcg: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Pcg iterations 510 residual 8.53e-10 balance force 3.69e-10 moment 1.04e-10 time 317 ms
+  roads cantilever h 10.000 T10: max |u_pcg - u_env| / max |u_env| = 2.31e-12
+  cost cantilever determinism: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.89e-11 balance force 9.22e-12 moment 9.67e-13 time 103 ms
+| 10.000 | T10 | 0.19761 | -1.9597 % | +2.4872 % | 47.56 | (0.00, 10.00, 10.00) 56.32 | true |
+  cost cantilever h 10.000 T4: nodes 55 elements 120 DOF 165 held 15 bytes 1392992 road Envelope iterations 0 residual 3.10e-12 balance force 5.34e-12 moment 6.97e-13 time 15 ms
+| 10.000 | T4 | 0.05587 | -72.2824 % | -84.9719 % | 17.16 | (10.00, 10.00, 0.00) 17.16 | true |
+  cost cantilever h 5.000 T10 envelope: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Envelope iterations 0 residual 2.69e-10 balance force 2.11e-11 moment 8.77e-12 time 2035 ms
+  cost cantilever h 5.000 T10 pcg: nodes 1681 elements 960 DOF 5043 held 123 bytes 69442784 road Pcg iterations 1012 residual 7.22e-10 balance force 3.64e-10 moment 2.26e-11 time 4165 ms
+  roads cantilever h 5.000 T10: max |u_pcg - u_env| / max |u_env| = 4.31e-11
+| 5.000 | T10 | 0.19944 | -1.0495 % | +0.2252 % | 49.81 | (0.00, 0.00, 5.00) 60.88 | true |
+  cost cantilever h 5.000 T4: nodes 273 elements 960 DOF 819 held 39 bytes 11111648 road Envelope iterations 0 residual 2.86e-11 balance force 4.01e-11 moment 7.47e-12 time 87 ms
+| 5.000 | T4 | 0.11358 | -43.6474 % | -53.6979 % | 29.58 | (10.00, 10.00, 0.00) 29.58 | true |
+  cost cantilever h 3.333 T10 envelope: nodes 5856 elements 3330 DOF 17568 held 288 bytes 240884384 road Envelope iterations 0 residual 6.64e-10 balance force 3.09e-11 moment 1.44e-11 time 24510 ms
+  cost cantilever h 3.333 T10 pcg: nodes 5856 elements 3330 DOF 17568 held 288 bytes 240884384 road Pcg iterations 1711 residual 7.64e-10 balance force 3.01e-10 moment 9.03e-11 time 21672 ms
+  roads cantilever h 3.333 T10: max |u_pcg - u_env| / max |u_env| = 2.65e-11
+| 3.333 | T10 | 0.19982 | -0.8627 % | +0.1128 % | 57.70 | (10.00, 0.00, 3.33) 61.66 | true |
+  cost cantilever h 3.333 T4: nodes 930 elements 3330 DOF 2790 held 90 bytes 38540192 road Envelope iterations 0 residual 8.53e-11 balance force 5.75e-11 moment 1.07e-11 time 568 ms
+| 3.333 | T4 | 0.14934 | -25.9089 % | -34.5648 % | 38.50 | (0.00, 0.00, 0.00) 38.50 | true |
+FAILED
+
+failures:
+
+failures:
+    cantilever_t10_converges_to_timoshenko_and_t4_locks
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 53.90s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.47s
+     Running tests/cantilever_study.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/22a58541a8ac6d5b/out/cantilever_study-22a58541a8ac6d5b)
+
+thread 'cantilever_t10_converges_to_timoshenko_and_t4_locks' (3449) panicked at unaos/libs/cad/fea_core/tests/cantilever_study.rs:103:9:
+T10 tip ratio 0.9804034421277364 vs pinned 0.979375
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: cantilever_study::cantilever_t10_converges_to_timoshenko_and_t4_locks
+   3: cantilever_study::cantilever_t10_converges_to_timoshenko_and_t4_locks::{closure#0}
+   4: <cantilever_study::cantilever_t10_converges_to_timoshenko_and_t4_locks::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test cantilever_study`

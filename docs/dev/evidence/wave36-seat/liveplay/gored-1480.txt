@@ -1,0 +1,21 @@
+# SR1480 go-reds, by name, each restored and cmp-checked.
+F1 the fix not applied: rc=101 ['test render::livecadtests::livecadence_split_equivalence ... FAILED'] ['unaos/libs/media/timeline_core/src/render/livecadtests.rs:447:21:']
+  restored True
+F3 the frontier clamp ignored: rc=101 ['test render::livecadtests::livecadence_a_gap_waits_then_fills_or_ends ... FAILED'] ['unaos/libs/media/timeline_core/src/render/livecadtests.rs:514:9:']
+  restored True
+F4 v_next not fixed at the resume: rc=101 ['test render::livecadtests::livecadence_split_equivalence ... FAILED'] ['unaos/libs/media/timeline_core/src/render/livecadtests.rs:447:21:']
+  restored True
+F6 no extension while parked under window None: rc=101 ['test render::livecadtests::livecadence_split_equivalence ... FAILED'] ['unaos/libs/media/timeline_core/src/render/livecadtests.rs:352:9:']
+  restored True
+F8 trim drops the provisional step: rc=101 ['test render::livecadtests::livecadence_split_equivalence ... FAILED'] ['unaos/libs/media/timeline_core/src/render/livecadtests.rs:442:17:']
+  restored True
+# F2 (the front emitted again) and F5 (the frontier read on an Ended source) never end: under the 200,000-turn guard their binaries ran 10+ minutes and were stopped by pid (void). Redone on the built test binary under a 120 s timeout: a session that never ends is the red. F7 (sound past the park) stayed GREEN: the renderer's sound limit at the walk's park came too late (the sound runs ahead of the walk) and is unnecessary once the source takes the minimum across its tracks for its runs' 'not yet' as for its buffered answer (the contract, lib.rs): the limit was removed and the contract stated; F7 is replaced by the lenient index dropping buffered:
+  load=3.97 avail=15419
+F2 (redone, timed) no park: the front emitted again at the resume: rc=124 [] [] TIMEOUT (killed after 120s: the session never ends)
+  restored True
+  load=3.36 avail=15311
+F5 (redone, timed) the frontier read on an Ended source: rc=124 [] [] TIMEOUT (killed after 120s: the session never ends)
+  restored True
+  load=3.17 avail=15472
+F7 (replaced) the lenient index drops buffered (the walk loses the frontier): rc=101 ['test render::livecadtests::livecadence_a_gap_in_one_track_parks_both ... FAILED'] ['unaos/libs/media/timeline_core/src/render/livecadtests.rs:635:9:'] 
+  restored True

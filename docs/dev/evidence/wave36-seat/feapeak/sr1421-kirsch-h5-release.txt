@@ -1,0 +1,16 @@
+load-gate: load 2.96 avail 15548 MB at 18:50:02
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `release` profile [optimized] target(s) in 5.55s
+
+running 1 test
+  kirsch h 5 q 8: 31941 DOF, size 1.568524 mm, peak 306.7684 MPa, 1.20 s
+  kirsch h 10 q 4: 8361 DOF, size 2.479314 mm, peak 291.8517 MPa, 0.29 s
+| kirsch | 5 / 8 | 306.7684 | 1.1769 % | A 3.2449 % | C 1.8527 % | D 4.8625 % | E 3.2449 % | r 1.581 | 1.5 s dev-or-release |
+    the recovered and reported peaks agree within 1.86 % on the elements around the peak
+    the peak changed by 4.86 % from a coarser mesh whose elements are on average 1.58 times as large
+    the peak is estimated to be within 3.25 % of the converged value
+test the_estimate_covers_kirsch_at_h5 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 1.51s
+
+RC 0

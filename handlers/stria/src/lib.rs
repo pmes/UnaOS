@@ -60,6 +60,7 @@
 
 pub mod media;
 pub mod media_bus;
+pub mod media_open; // DEMUX-READ-SPANS-PLAYER (LEDGER SR1435): what the Player plays from, opened once, a file through its source
 /// NLE1 (SR194): the editor render — a timeline_core schedule through the dsp decoder registry.
 pub mod nle;
 /// NLE5 (SR204): the editor export — the encoder seam (PNG / raw), WAV and PCM16 MP4 audio.
@@ -70,6 +71,7 @@ pub mod nle_face;
 pub mod media_source;
 /// SWAPBACK (SR329): the one codec-blind mid-stream video decoder swap (to the stand-in and back) the Player and the editor share.
 pub mod decode_swap;
+pub use gneiss_pal::dsp::file_at; // DEMUX-READ-SPANS (LEDGER SR1427): a reel read through its open file, never whole; AMBERTHUMBS (SR1483): moved to gneiss_pal, every item at its old path
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

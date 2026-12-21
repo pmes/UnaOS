@@ -1,0 +1,3 @@
+cantilever L 100 b 10 h 10, E 200000 nu 0.3, P 100: Euler-Bernoulli 0.20000 mm, Timoshenko 0.20156 mm
+mesh 10x1x2 cubes (120 tets, 2 through h): T4 0.07347 mm = 0.367 x EB (198 DOF); T10 0.19788 mm = 0.9818 x Timoshenko, -1.82 % (945 DOF)
+mesh 20x2x4 cubes (960 tets, 4 through h): T4 0.13582 mm = 0.679 x EB (945 DOF); T10 0.19949 mm = 0.9897 x Timoshenko, -1.03 % (5535 DOF)

@@ -1,0 +1,24 @@
++ 2026-12-16T19:04:04Z load=1.87 cargo test -p audio_core --test spans_door every_door
+   Compiling audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 2.50s
+     Running tests/spans_door.rs (<scratch>/tgt-demuxS/debug/build/audio_core/5418787ed7f2be6f/out/spans_door-5418787ed7f2be6f)
+
+running 1 test
+test every_door_decodes_alike_over_bytes_and_over_a_source ... FAILED
+
+failures:
+
+---- every_door_decodes_alike_over_bytes_and_over_a_source stdout ----
+
+thread 'every_door_decodes_alike_over_bytes_and_over_a_source' (30385) panicked at unaos/libs/media/audio_core/tests/spans_door.rs:193:9:
+m01.m4a: the door over a source decodes differently
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_door_decodes_alike_over_bytes_and_over_a_source
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p audio_core --test spans_door`
+rc=101

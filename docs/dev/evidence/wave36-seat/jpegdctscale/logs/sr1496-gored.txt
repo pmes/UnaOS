@@ -1,0 +1,1 @@
+GORED orientation-ignored (THUMB-ORIENTATION SR1496): RED as required: test amberthumbs_jpeg_orientation_upright ... FAILED ---- amberthumbs_jpeg_orientation_upright stdout ---- thread 'amberthumbs_jpeg_orientation_upright' (1472) panicked at unaos/libs/media/thumb_core/tests/jpeg.rs:96:9: 

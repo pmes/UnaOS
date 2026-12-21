@@ -1,0 +1,26 @@
+== go-red 3 (face.rs): CLICK_PX 4 -> 40 in the core's view.rs
+12797b8236ee52e057ef303b969eb88c421d20f54b511330632ab662d4bfdafd  unaos/libs/cad/vugface_core/src/view.rs
+1
+test a_typed_pull_gives_the_box_volume ... FAILED
+test onshape_right_click_does_not_orbit ... FAILED
+test rectangle_by_events_infers_h_v_and_coincident ... FAILED
+test editing_the_width_row_regenerates_the_body ... FAILED
+test the_dimension_tool_makes_the_rectangle_exact ... FAILED
+test undo_and_redo_step_the_snapshots ... FAILED
+thread 'a_typed_pull_gives_the_box_volume' (28149) panicked at unaos/libs/cad/vugface_core/tests/face.rs:73:9:
+thread 'onshape_right_click_does_not_orbit' (28154) panicked at unaos/libs/cad/vugface_core/tests/face.rs:183:5:
+thread 'rectangle_by_events_infers_h_v_and_coincident' (28156) panicked at unaos/libs/cad/vugface_core/tests/face.rs:73:9:
+thread 'editing_the_width_row_regenerates_the_body' (28152) panicked at unaos/libs/cad/vugface_core/tests/face.rs:73:9:
+thread 'the_dimension_tool_makes_the_rectangle_exact' (28159) panicked at unaos/libs/cad/vugface_core/tests/face.rs:73:9:
+thread 'undo_and_redo_step_the_snapshots' (28160) panicked at unaos/libs/cad/vugface_core/tests/face.rs:73:9:
+test result: FAILED. 8 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+rc=101
+12797b8236ee52e057ef303b969eb88c421d20f54b511330632ab662d4bfdafd  unaos/libs/cad/vugface_core/src/view.rs
+== go-red 4 (heap.rs): DOC_CEILING set below the measured peak (5,000,000 B)
+9d8d83075e6a0499644ef22c1b97dddac7f4a812705a125435b851f030c07858  unaos/libs/cad/vugface_core/tests/heap.rs
+1
+thread 'peak_heap_for_the_cube_mesh_and_the_cube_document' (28233) panicked at unaos/libs/cad/vugface_core/tests/heap.rs:137:5:
+cube document at 800x600: 5775389 B over the ceiling 5000000 B
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+rc=101
+9d8d83075e6a0499644ef22c1b97dddac7f4a812705a125435b851f030c07858  unaos/libs/cad/vugface_core/tests/heap.rs

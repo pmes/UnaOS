@@ -1,0 +1,12 @@
+# LONGPLAY: the cost today (release build, a throwaway test, deleted; on the JOIN 8dba0283b)
+start: load=2.25 load5=2.12 avail=15367 20:56:10
+[m] size_of Step 240 AudioRun 40 Layer 56
+[m] audio_runs 1/25: 7200 s sampled -> 1 run(s), 0.010 s; per tick 54.1 ns; 2 h = 1.800e5 ticks -> 0.0 s (0.00 h)
+[m] audio_runs 1/48000: 60 s sampled -> 1 run(s), 0.160 s; per tick 55.7 ns; 2 h = 3.456e8 ticks -> 19.2 s (0.01 h)
+[m] audio_runs 1/90000: 30 s sampled -> 1 run(s), 0.168 s; per tick 62.4 ns; 2 h = 6.480e8 ticks -> 40.4 s (0.01 h)
+[m] audio_runs 1 ns: 1 s sampled -> 1 run(s), 63.716 s; per tick 63.7 ns; 2 h = 7.200e12 ticks -> 458752.5 s (127.43 h)
+[m] source cadence 2 h 1/25: 180000 steps = 43200000 bytes, 0.044 s, picture_times answered 180000 times (1440000 bytes transient)
+[m] source cadence 2 h ns: 180000 steps = 43200000 bytes, 0.041 s, picture_times answered 180000 times (1440000 bytes transient)
+[m] grid 2 h 1/25 + audio: 180001 steps = 43200240 bytes, 0.040 s
+[m] video() index collect over a 2 h grid schedule: mean 0.705 ms a call (90901 indices avg), so 127 s of collect over the 180000 calls of a 2 h play
+rc=0

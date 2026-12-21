@@ -1,0 +1,79 @@
++ 2026-12-16T23:49:58Z load=5.14 cargo check -p audio_core
+    Checking audio_core v0.1.0 (/home/user/exec/demuxspans/unaos/libs/media/audio_core)
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+5 - //! MP4/M4A (ISO/IEC 14496-12, -14) through `demux_core`, the one ISOBMFF parser both rings link — MP4ONE
+5 + // MP4/M4A (ISO/IEC 14496-12, -14) through `demux_core`, the one ISOBMFF parser both rings link — MP4ONE
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+6 - //! (rmbp-ledger B464, R79: a core depending on a core is the seam). `demux_core` builds the sample tables
+6 + // (rmbp-ledger B464, R79: a core depending on a core is the seam). `demux_core` builds the sample tables
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+7 - //! (`stsc`/`stco`/`co64`/`stsz`/`stz2`, fragmented `moof/traf/trun`), reads the `esds`, the edit list and Apple's
+7 + // (`stsc`/`stco`/`co64`/`stsz`/`stz2`, fragmented `moof/traf/trun`), reads the `esds`, the edit list and Apple's
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+8 - //! `iTunSMPB`; this file picks the first AAC or MP3 audio track — a video track beside it is ignored — and hands
+8 + // `iTunSMPB`; this file picks the first AAC or MP3 audio track — a video track beside it is ignored — and hands
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+9 - //! its access units to [`crate::aac::AacSource`] or [`crate::mp3::Mp3Stream`]. The gapless trim is computed here
+9 + // its access units to [`crate::aac::AacSource`] or [`crate::mp3::Mp3Stream`]. The gapless trim is computed here
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+10 - //! in the codec's sample units from the file's raw numbers (`Track::edit`, `Track::smpb`), as the retired
+10 + // in the codec's sample units from the file's raw numbers (`Track::edit`, `Track::smpb`), as the retired
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+11 - //! `audio_core::mp4` reader did, so the decode is byte-identical to it (`tests/mp4one_kat.rs`).
+11 + // `audio_core::mp4` reader did, so the decode is byte-identical to it (`tests/mp4one_kat.rs`).
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+12 - //!
+12 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+13 - //! A file cut short plays to its cut (`Demuxer::open_partial`). The file is read whole (the `moov` may follow
+13 + // A file cut short plays to its cut (`Demuxer::open_partial`). The file is read whole (the `moov` may follow
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+14 - //! the `mdat`).
+14 + // the `mdat`).
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+15 - //!
+15 + //
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+16 - //! VPLAYAUDIO (rmbp-ledger B475): [`open_demuxed`] is the ONE door for a sound inside a demuxed file — the kernel's
+16 + // VPLAYAUDIO (rmbp-ledger B475): [`open_demuxed`] is the ONE door for a sound inside a demuxed file — the kernel's
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+17 - //! video player hands it the picture job's `Demuxer::share` (one parse, no byte copy) — for MP4 (AAC, MP3) and
+17 + // video player hands it the picture job's `Demuxer::share` (one parse, no byte copy) — for MP4 (AAC, MP3) and
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+18 - //! Matroska/WebM (Opus, Vorbis) alike. The Matroska sound is indexed from its own packets (Opus TOC sample counts,
+18 + // Matroska/WebM (Opus, Vorbis) alike. The Matroska sound is indexed from its own packets (Opus TOC sample counts,
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+19 - //! Vorbis block sizes — no decode), so a seek is exact (`table=matroska`), and `DiscardPadding` trims the tail.
+19 + // Vorbis block sizes — no decode), so a seek is exact (`table=matroska`), and `DiscardPadding` trims the tail.
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+20 - //! [`plays`] is the predicate a player's facts ask (`audio_ok`). NLE6MIXAUDIO (rmbp-ledger B953): THE PCM DOOR — an
+20 + // [`plays`] is the predicate a player's facts ask (`audio_ok`). NLE6MIXAUDIO (rmbp-ledger B953): THE PCM DOOR — an
+error[E0753]: expected outer doc comment
+help: you might have meant to write a regular comment
+21 - //! uncompressed track (MP4 `sowt`/`twos`/`ipcm`/`fpcm`, Matroska `A_PCM/*`) that no codec arm claims plays through
+21 + // uncompressed track (MP4 `sowt`/`twos`/`ipcm`/`fpcm`, Matroska `A_PCM/*`) that no codec arm claims plays through
+error[E0753]: expected outer doc comment
+help: to annotate the `use` import, change the doc comment from inner to outer style
+22 - //! [`PcmSource`] (file tail), its bytes read by [`pcm_sample`], the ONE byte layout (gneiss_pal's `PcmDecoder` calls it).
+22 + /// [`PcmSource`] (file tail), its bytes read by [`pcm_sample`], the ONE byte layout (gneiss_pal's `PcmDecoder` calls it).
+error[E0433]: cannot find module or crate `std` in this scope
+Some errors have detailed explanations: E0433, E0753.
+For more information about an error, try `rustc --explain E0433`.
+error: could not compile `audio_core` (lib) due to 19 previous errors
+rc=101

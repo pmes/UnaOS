@@ -1,0 +1,140 @@
+/home/user/exec/vugthin/docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/encl-study.vug study t1: SOLVED 101.8s; min dihedral 5.00; 69461 T10 115651 nodes; peak 50.260431 MPa at (77.699, 3.691, 22.803); safety Some(Some(5.491397360415455)); bytes 537693977; iterations 240
+   sentences: ["the recovered and reported peaks agree within 77.1 % on the elements around the peak", "the peak could not be checked on a coarser mesh: study t1 (line 89) did not mesh: MeshTooCoarse: at h 4.6 the edge [edge [operand 0 [operand 0 [extrude cap_start 0 0]]] [operand 0 [operand 0 [swept extrude oa3]]]] spans more than 45 degrees of its circle per element edge; h=3.926991 or quarter=<n> meshes it"]
+   words: meshing
+   words: meshing: reading the walls
+   words: meshing: about 63649 to 254596 elements, about 498 to 1990 MB, minutes; the thinnest wall 0.993 mm between [operand 1 [swept extrude 58]] and [operand 1 [swept extrude 78]] at (77.804, 4.249, 32.517)
+   words: meshing (round 1: starting a round)
+   words: meshing (round 1: the surface)
+   words: meshing (round 2: starting a round)
+   words: meshing (round 2: the surface)
+   words: meshing (round 3: starting a round)
+   words: meshing (round 3: the surface)
+   words: meshing (round 4: starting a round)
+   words: meshing (round 4: the surface)
+   words: meshing (round 4: inserting points)
+   words: meshing (round 5: starting a round)
+   words: meshing (round 5: the surface)
+   words: meshing (round 5: inserting points)
+   words: meshing (round 6: starting a round)
+   words: meshing (round 6: the surface)
+   words: meshing (round 6: inserting points)
+   words: meshing (round 7: starting a round)
+   words: meshing (round 7: the surface)
+   words: meshing (round 7: inserting points)
+   words: meshing (round 8: starting a round)
+   words: meshing (round 8: the surface)
+   words: meshing (round 8: inserting points)
+   words: meshing (round 8: quality)
+   words: meshing (round 8: quadratic nodes)
+   words: meshing (round 9: starting a round)
+   words: meshing (round 9: the surface)
+   words: meshing (round 9: inserting points)
+   words: meshing (round 9: quality)
+   words: meshing (round 9: quadratic nodes)
+   words: meshed
+   words: assembling the stiffness, 0 %
+   words: assembling the stiffness, 1 %
+   words: assembling the stiffness, 2 %
+   words: assembling the stiffness, 3 %
+   words: assembling the stiffness, 4 %
+   words: assembling the stiffness, 5 %
+   words: assembling the stiffness, 6 %
+   words: assembling the stiffness, 7 %
+   words: assembling the stiffness, 8 %
+   words: assembling the stiffness, 9 %
+   words: assembling the stiffness, 10 %
+   words: assembling the stiffness, 11 %
+   words: assembling the stiffness, 12 %
+   words: assembling the stiffness, 13 %
+   words: assembling the stiffness, 14 %
+   words: assembling the stiffness, 15 %
+   words: assembling the stiffness, 16 %
+   words: assembling the stiffness, 17 %
+   words: assembling the stiffness, 18 %
+   words: assembling the stiffness, 19 %
+   words: assembling the stiffness, 20 %
+   words: assembling the stiffness, 21 %
+   words: assembling the stiffness, 22 %
+   words: assembling the stiffness, 23 %
+   words: assembling the stiffness, 24 %
+   words: assembling the stiffness, 25 %
+   words: assembling the stiffness, 26 %
+   words: assembling the stiffness, 27 %
+   words: assembling the stiffness, 28 %
+   words: assembling the stiffness, 29 %
+   words: assembling the stiffness, 30 %
+   words: assembling the stiffness, 31 %
+   words: assembling the stiffness, 32 %
+   words: assembling the stiffness, 33 %
+   words: assembling the stiffness, 34 %
+   words: assembling the stiffness, 35 %
+   words: assembling the stiffness, 36 %
+   words: assembling the stiffness, 37 %
+   words: assembling the stiffness, 38 %
+   words: assembling the stiffness, 39 %
+   words: assembling the stiffness, 40 %
+   words: assembling the stiffness, 41 %
+   words: assembling the stiffness, 42 %
+   words: assembling the stiffness, 43 %
+   words: assembling the stiffness, 44 %
+   words: assembling the stiffness, 45 %
+   words: assembling the stiffness, 46 %
+   words: assembling the stiffness, 47 %
+   words: assembling the stiffness, 48 %
+   words: assembling the stiffness, 49 %
+   words: assembling the stiffness, 50 %
+   words: assembling the stiffness, 51 %
+   words: assembling the stiffness, 52 %
+   words: assembling the stiffness, 53 %
+   words: assembling the stiffness, 54 %
+   words: assembling the stiffness, 55 %
+   words: assembling the stiffness, 56 %
+   words: assembling the stiffness, 57 %
+   words: assembling the stiffness, 58 %
+   words: assembling the stiffness, 59 %
+   words: assembling the stiffness, 60 %
+   words: assembling the stiffness, 61 %
+   words: assembling the stiffness, 62 %
+   words: assembling the stiffness, 63 %
+   words: assembling the stiffness, 64 %
+   words: assembling the stiffness, 65 %
+   words: assembling the stiffness, 66 %
+   words: assembling the stiffness, 67 %
+   words: assembling the stiffness, 68 %
+   words: assembling the stiffness, 69 %
+   words: assembling the stiffness, 70 %
+   words: assembling the stiffness, 71 %
+   words: assembling the stiffness, 72 %
+   words: assembling the stiffness, 73 %
+   words: assembling the stiffness, 74 %
+   words: assembling the stiffness, 75 %
+   words: assembling the stiffness, 76 %
+   words: assembling the stiffness, 77 %
+   words: assembling the stiffness, 78 %
+   words: assembling the stiffness, 79 %
+   words: assembling the stiffness, 80 %
+   words: assembling the stiffness, 81 %
+   words: assembling the stiffness, 82 %
+   words: assembling the stiffness, 83 %
+   words: assembling the stiffness, 84 %
+   words: assembling the stiffness, 85 %
+   words: assembling the stiffness, 86 %
+   words: assembling the stiffness, 87 %
+   words: assembling the stiffness, 88 %
+   words: assembling the stiffness, 89 %
+   words: assembling the stiffness, 90 %
+   words: assembling the stiffness, 91 %
+   words: assembling the stiffness, 92 %
+   words: assembling the stiffness, 93 %
+   words: assembling the stiffness, 94 %
+   words: assembling the stiffness, 95 %
+   words: assembling the stiffness, 96 %
+   words: assembling the stiffness, 97 %
+   words: assembling the stiffness, 98 %
+   words: assembling the stiffness, 99 %
+   words: assembling the stiffness, 100 %
+   words: recovering the stresses and the error estimate, 0 %
+   words: recovering the stresses and the error estimate, 50 %
+   words: done
+   words: checking the peak on a coarser mesh: starting
+   words: checking the peak on a coarser mesh: meshing: reading the walls

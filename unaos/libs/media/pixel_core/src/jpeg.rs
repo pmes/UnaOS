@@ -22,6 +22,8 @@
 //!     greyscale. 3 components with an Adobe APP14 transform=0, or ids 'R','G','B' = RGB untouched.
 //!     4 components = Adobe CMYK (transform 0) or YCCK (transform 2), stored inverted as Photoshop
 //!     writes it, converted naively `R = C·K/255` (no ICC).
+//!   * A scaled decode (JPEG-DCT-SCALE SR1489, [`decode_scaled`]): the IJG's reduced-size IDCTs (libjpeg 6b
+//!     `jidctred.c`: 4x4, 2x2, 1x1) in `jpeg/scaled.rs`, each component made at the output's resolution.
 //!   * EXIF orientation (APP1 "Exif", TIFF IFD0 tag 0x0112) is READ into `Image::orientation`; it is
 //!     applied only when the caller asks ([`crate::Image::apply_orientation`]).
 //!
@@ -33,6 +35,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::{Error, Image};
+
+/// JPEG-DCT-SCALE (SR1489): the reduced IDCTs and the scaled reconstruction.
+mod scaled;
 
 /// Zig-zag index → natural (row-major) position (Figure A.6).
 const ZIGZAG: [usize; 64] = [
@@ -248,6 +253,29 @@ struct Component {
     dc_pred: i32,
     td: usize,
     ta: usize,
+    /// JPEG-DCT-SCALE (SR1489): a scaled baseline decode stores only the coefficients its reduced IDCT reads (their
+    /// natural indices, in order); empty: all 64 (the full decode, and every progressive decode).
+    keep: Vec<u8>,
+    /// Samples per block side this component's IDCT makes (8: the full IDCT), and the samples per block side each
+    /// axis needs (kx, ky <= k: an axis that needs fewer is box-averaged down after the IDCT).
+    k: usize,
+    kxy: (usize, usize),
+    /// With a compact store: every coefficient of the blocks the picture's edge cuts (the last block column, then the
+    /// last block row), so the edge is made by the full IDCT (scaled.rs).
+    edge: Vec<i16>,
+}
+
+impl Component {
+    /// Where block (bx, by) sits in `edge`, if the picture's edge cuts it.
+    fn edge_slot(&self, bx: usize, by: usize) -> Option<usize> {
+        if self.cw % 8 != 0 && bx + 1 == self.bw && by < self.bh {
+            Some(by)
+        } else if self.ch % 8 != 0 && by + 1 == self.bh && bx < self.bw {
+            Some(self.bh + bx)
+        } else {
+            None
+        }
+    }
 }
 
 struct Frame {
@@ -259,6 +287,42 @@ struct Frame {
     vmax: usize,
     mcux: usize,
     mcuy: usize,
+    /// JPEG-DCT-SCALE (SR1489): the decode is at 1/scale (1: the full decode).
+    scale: usize,
+}
+
+/// What a parse is for: the full decode, or a scaled one within its limits.
+#[derive(Clone, Copy)]
+enum Want {
+    Full,
+    Scaled { at_least: (u32, u32), limits: ScaleLimits },
+}
+
+/// JPEG-DCT-SCALE (SR1489): what a scaled decode may hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScaleLimits {
+    /// The coefficient buffers' bytes at most (refused as `TooLarge` before they are allocated).
+    pub max_coef_bytes: u64,
+    /// The output's pixels at most.
+    pub max_out_pixels: u64,
+}
+
+/// A scaled decode: the picture at 1/`denom` of the file's size.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scaled {
+    pub image: Image,
+    pub denom: u32,
+}
+
+/// THE scale choice: the largest of 8, 4, 2, 1 whose ceil-divided size still covers `at_least` in both axes (1 when
+/// none does).
+pub fn scale_for(width: u32, height: u32, at_least: (u32, u32)) -> u32 {
+    for s in [8u32, 4, 2] {
+        if width.div_ceil(s) >= at_least.0 && height.div_ceil(s) >= at_least.1 {
+            return s;
+        }
+    }
+    1
 }
 
 fn be16(b: &[u8], i: usize) -> Result<usize, Error> {
@@ -270,6 +334,36 @@ fn be16(b: &[u8], i: usize) -> Result<usize, Error> {
 
 /// Decode a JPEG file to RGBA8.
 pub fn decode(data: &[u8]) -> Result<Image, Error> {
+    let p = parse(data, Want::Full)?;
+    let mut img = reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)?;
+    img.orientation = p.orientation; img.icc = icc_join(p.icc); img.text = p.text; // VUGPHOTOCROPMETAITXT (SR614)
+    Ok(img)
+}
+
+/// JPEG-DCT-SCALE (SR1489): decode at 1/2, 1/4 or 1/8 of the file's size, the smallest that still covers `at_least`
+/// ([`scale_for`]), through the reduced IDCTs (`scaled.rs`): the same parse, guards and refusals as [`decode`], the
+/// same orientation, ICC and text facts. At 1/1 it IS [`decode`]. A baseline file keeps only the coefficients the
+/// reduced IDCT reads; a progressive one keeps them all (its refinement scans read their history).
+pub fn decode_scaled(data: &[u8], at_least: (u32, u32), limits: ScaleLimits) -> Result<Scaled, Error> {
+    let p = parse(data, Want::Scaled { at_least, limits })?;
+    let mut img = if p.frame.scale == 1 { reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)? } else { scaled::reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)? };
+    img.orientation = p.orientation; img.icc = icc_join(p.icc); img.text = p.text;
+    Ok(Scaled { image: img, denom: p.frame.scale as u32 })
+}
+
+/// A parsed file: its frame with every scan's coefficients, its tables and its facts.
+struct Parsed {
+    frame: Frame,
+    qt: [[u16; 64]; 4],
+    adobe: Option<u8>,
+    jfif: bool,
+    orientation: u8,
+    icc: Vec<(u8, Vec<u8>)>,
+    text: Vec<(alloc::string::String, alloc::string::String)>,
+}
+
+/// The marker walk both entries share.
+fn parse(data: &[u8], want: Want) -> Result<Parsed, Error> {
     if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
         return Err(Error::Malformed("jpeg SOI"));
     }
@@ -390,7 +484,7 @@ pub fn decode(data: &[u8]) -> Result<Image, Error> {
                 if frame.is_some() {
                     return Err(Error::Malformed("second SOF"));
                 }
-                frame = Some(parse_sof(seg, m == 0xC2)?);
+                frame = Some(parse_sof(seg, m == 0xC2, want)?);
             }
             0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
                 return Err(Error::Unsupported(match m {
@@ -401,20 +495,21 @@ pub fn decode(data: &[u8]) -> Result<Image, Error> {
             }
             0xDA => {
                 let f = frame.as_mut().ok_or(Error::Malformed("SOS before SOF"))?;
-                pos = decode_scan(data, pos, seg, f, &dc_tabs, &ac_tabs, restart)?;
+                pos = match want {
+                    Want::Full => decode_scan::<false>(data, pos, seg, f, &dc_tabs, &ac_tabs, restart)?,
+                    Want::Scaled { .. } => decode_scan::<true>(data, pos, seg, f, &dc_tabs, &ac_tabs, restart)?,
+                };
             }
             0xDC => return Err(Error::Unsupported("jpeg DNL")),
             0xE2 => icc_part(&mut icc, seg), 0xFE => crate::png::text_chunk(&mut text, seg), _ => {} // APPn, JPGn: skipped; VUGPHOTOCROPMETAITXT (SR614): a COM read by the tEXt rule (keyword NUL value), a plain comment dropped.
         }
     }
     let _ = eoi; // a missing EOI is tolerated once every scan has been read.
-    let f = frame.ok_or(Error::Malformed("no SOF"))?;
-    let mut img = reconstruct(&f, &qt, adobe, jfif)?;
-    img.orientation = orientation; img.icc = icc_join(icc); img.text = text; // VUGPHOTOCROPMETAITXT (SR614)
-    Ok(img)
+    let frame = frame.ok_or(Error::Malformed("no SOF"))?;
+    Ok(Parsed { frame, qt, adobe, jfif, orientation, icc, text })
 }
 
-fn parse_sof(seg: &[u8], progressive: bool) -> Result<Frame, Error> {
+fn parse_sof(seg: &[u8], progressive: bool, want: Want) -> Result<Frame, Error> {
     if seg.len() < 6 {
         return Err(Error::Truncated);
     }
@@ -430,7 +525,23 @@ fn parse_sof(seg: &[u8], progressive: bool) -> Result<Frame, Error> {
     if !(nc == 1 || nc == 3 || nc == 4) || seg.len() < 6 + 3 * nc {
         return Err(Error::Malformed("SOF components"));
     }
-    crate::rgba_len(width as u32, height as u32)?;
+    let scale = match want {
+        Want::Full => {
+            crate::rgba_len(width as u32, height as u32)?;
+            1
+        }
+        Want::Scaled { at_least, limits } => {
+            // JPEG-DCT-SCALE (SR1489): the guard is on what is made: the scaled output (MAX_DIM, MAX_PIXELS, the
+            // face's cap), then the coefficients below, before anything is allocated.
+            let s = scale_for(width as u32, height as u32, at_least) as usize;
+            let (ow, oh) = (width.div_ceil(s) as u32, height.div_ceil(s) as u32);
+            crate::rgba_len(ow, oh)?;
+            if ow as u64 * oh as u64 > limits.max_out_pixels {
+                return Err(Error::TooLarge);
+            }
+            s
+        }
+    };
     let mut comps = Vec::new();
     for i in 0..nc {
         let b = &seg[6 + 3 * i..9 + 3 * i];
@@ -444,6 +555,7 @@ fn parse_sof(seg: &[u8], progressive: bool) -> Result<Frame, Error> {
     let vmax = comps.iter().map(|c| c.v).max().unwrap();
     let mcux = width.div_ceil(8 * hmax);
     let mcuy = height.div_ceil(8 * vmax);
+    let mut coef_bytes = 0u64;
     for c in comps.iter_mut() {
         c.cw = (width * c.h).div_ceil(hmax);
         c.ch = (height * c.v).div_ceil(vmax);
@@ -451,18 +563,48 @@ fn parse_sof(seg: &[u8], progressive: bool) -> Result<Frame, Error> {
         c.bh = c.ch.div_ceil(8);
         c.pbw = mcux * c.h;
         c.pbh = mcuy * c.v;
-        let n = c.pbw * c.pbh * 64;
+        c.k = 8;
+        c.kxy = (8, 8);
+        if scale > 1 {
+            c.kxy = scaled::samples_per_block(c.h, c.v, hmax, vmax, scale);
+            c.k = c.kxy.0.max(c.kxy.1);
+            if !progressive {
+                c.keep = scaled::kept(c.k);
+            }
+        }
+        let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
+        coef_bytes += (c.pbw * c.pbh * per) as u64 * 2;
+        if !c.keep.is_empty() && (c.cw % 8 != 0 || c.ch % 8 != 0) {
+            coef_bytes += ((c.bw + c.bh) * 64) as u64 * 2;
+        }
+    }
+    // JPEG-DCT-SCALE (SR1489): every component's coefficients sized, then refused whole before any is allocated.
+    if let Want::Scaled { limits, .. } = want {
+        if coef_bytes > limits.max_coef_bytes {
+            return Err(Error::TooLarge);
+        }
+    }
+    for c in comps.iter_mut() {
+        let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
+        let n = c.pbw * c.pbh * per;
+        if !c.keep.is_empty() && (c.cw % 8 != 0 || c.ch % 8 != 0) {
+            let e = (c.bw + c.bh) * 64;
+            let mut v = Vec::new();
+            v.try_reserve_exact(e).map_err(|_| Error::OutOfMemory)?;
+            v.resize(e, 0i16);
+            c.edge = v;
+        }
         let mut v = Vec::new();
         v.try_reserve_exact(n).map_err(|_| Error::OutOfMemory)?;
         v.resize(n, 0i16);
         c.coefs = v;
     }
-    Ok(Frame { width, height, progressive, comps, hmax, vmax, mcux, mcuy })
+    Ok(Frame { width, height, progressive, comps, hmax, vmax, mcux, mcuy, scale })
 }
 
 /// Decode one scan's entropy-coded data. Returns the byte position of the marker that ends it.
 #[allow(clippy::too_many_arguments)]
-fn decode_scan(
+fn decode_scan<const COMPACT: bool>(
     data: &[u8],
     start: usize,
     seg: &[u8],
@@ -520,135 +662,25 @@ fn decode_scan(
     let total = units_x * units_y;
     let empty = Huffman { fast: Vec::new(), maxcode: [0; 18], valptr: [0; 17], mincode: [0; 17], vals: Vec::new() };
 
+    let progressive = f.progressive;
     let decode_block = |c: &mut Component, br: &mut Bits, eobrun: &mut u32, bx: usize, by: usize| -> Result<(), Error> {
-        let off = (by * c.pbw + bx) * 64;
-        let blk = &mut c.coefs[off..off + 64];
         let dct = dc_tabs[c.td].as_ref().unwrap_or(&empty);
         let act = ac_tabs[c.ta].as_ref().unwrap_or(&empty);
-        if !f.progressive {
-            // F.2.2.1 / F.2.2.2
-            let t = br.decode(dct)? as u32;
-            if t > 11 {
-                return Err(Error::Malformed("DC magnitude"));
+        if COMPACT && !c.keep.is_empty() {
+            // JPEG-DCT-SCALE (SR1489): every coefficient is parsed; only those the reduced IDCT reads are kept.
+            let mut blk = [0i16; 64];
+            block(&mut blk, &mut c.dc_pred, dct, act, br, eobrun, progressive, (ss, se, ah, al))?;
+            let off = (by * c.pbw + bx) * c.keep.len();
+            for (j, &n) in c.keep.iter().enumerate() {
+                c.coefs[off + j] = blk[n as usize];
             }
-            c.dc_pred += br.receive_extend(t);
-            blk[0] = c.dc_pred as i16;
-            let mut k = 1;
-            while k < 64 {
-                let rs = br.decode(act)?;
-                let (r, s) = ((rs >> 4) as usize, (rs & 15) as u32);
-                if s == 0 {
-                    if r == 15 {
-                        k += 16;
-                        continue;
-                    }
-                    break;
-                }
-                k += r;
-                if k > 63 {
-                    return Err(Error::Malformed("AC run past 63"));
-                }
-                blk[ZIGZAG[k]] = br.receive_extend(s) as i16;
-                k += 1;
+            if let Some(e) = c.edge_slot(bx, by) {
+                c.edge[e * 64..e * 64 + 64].copy_from_slice(&blk);
             }
             return Ok(());
         }
-        if ss == 0 {
-            // G.1.2.1 DC
-            if ah == 0 {
-                let t = br.decode(dct)? as u32;
-                if t > 11 {
-                    return Err(Error::Malformed("DC magnitude"));
-                }
-                c.dc_pred += br.receive_extend(t);
-                blk[0] = (c.dc_pred << al) as i16;
-            } else if br.bit() != 0 {
-                blk[0] |= (1 << al) as i16;
-            }
-            return Ok(());
-        }
-        if ah == 0 {
-            // G.1.2.2 AC first
-            if *eobrun > 0 {
-                *eobrun -= 1;
-                return Ok(());
-            }
-            let mut k = ss;
-            while k <= se {
-                let rs = br.decode(act)?;
-                let (r, s) = ((rs >> 4) as usize, (rs & 15) as u32);
-                if s != 0 {
-                    k += r;
-                    if k > 63 {
-                        return Err(Error::Malformed("AC run past 63"));
-                    }
-                    blk[ZIGZAG[k]] = (br.receive_extend(s) * (1 << al)) as i16;
-                } else if r == 15 {
-                    k += 15;
-                } else {
-                    *eobrun = (1u32 << r) - 1;
-                    if r > 0 {
-                        *eobrun += br.bits(r as u32);
-                    }
-                    break;
-                }
-                k += 1;
-            }
-            return Ok(());
-        }
-        // G.1.2.3 AC refinement (the IJG procedure).
-        let p1: i16 = 1 << al;
-        let m1: i16 = -1i16 << al;
-        let mut k = ss;
-        if *eobrun == 0 {
-            while k <= se {
-                let rs = br.decode(act)?;
-                let mut r = (rs >> 4) as i32;
-                let s = (rs & 15) as u32;
-                let mut val: i16 = 0;
-                if s != 0 {
-                    if s != 1 {
-                        return Err(Error::Malformed("AC refine magnitude"));
-                    }
-                    val = if br.bit() != 0 { p1 } else { m1 };
-                } else if r != 15 {
-                    *eobrun = 1u32 << r;
-                    if r > 0 {
-                        *eobrun += br.bits(r as u32);
-                    }
-                    break;
-                }
-                while k <= se {
-                    let z = ZIGZAG[k];
-                    if blk[z] != 0 {
-                        if br.bit() != 0 && (blk[z] & p1) == 0 {
-                            blk[z] += if blk[z] >= 0 { p1 } else { m1 };
-                        }
-                    } else {
-                        r -= 1;
-                        if r < 0 {
-                            break;
-                        }
-                    }
-                    k += 1;
-                }
-                if val != 0 && k <= se {
-                    blk[ZIGZAG[k]] = val;
-                }
-                k += 1;
-            }
-        }
-        if *eobrun > 0 {
-            while k <= se {
-                let z = ZIGZAG[k];
-                if blk[z] != 0 && br.bit() != 0 && (blk[z] & p1) == 0 {
-                    blk[z] += if blk[z] >= 0 { p1 } else { m1 };
-                }
-                k += 1;
-            }
-            *eobrun -= 1;
-        }
-        Ok(())
+        let off = (by * c.pbw + bx) * 64;
+        block(&mut c.coefs[off..off + 64], &mut c.dc_pred, dct, act, br, eobrun, progressive, (ss, se, ah, al))
     };
 
     let mut done = 0usize;
@@ -702,6 +734,137 @@ fn decode_scan(
     Ok(p)
 }
 
+/// One block of one scan (F.2.2 sequential; G.1.2 progressive DC first/refine, AC first/refine): the body of the
+/// scan's per-block decode, a function since JPEG-DCT-SCALE (SR1489) so the compact store calls the SAME code.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn block(blk: &mut [i16], dc_pred: &mut i32, dct: &Huffman, act: &Huffman, br: &mut Bits, eobrun: &mut u32, progressive: bool, (ss, se, ah, al): (usize, usize, u32, u32)) -> Result<(), Error> {
+    if !progressive {
+        // F.2.2.1 / F.2.2.2
+        let t = br.decode(dct)? as u32;
+        if t > 11 {
+            return Err(Error::Malformed("DC magnitude"));
+        }
+        *dc_pred += br.receive_extend(t);
+        blk[0] = *dc_pred as i16;
+        let mut k = 1;
+        while k < 64 {
+            let rs = br.decode(act)?;
+            let (r, s) = ((rs >> 4) as usize, (rs & 15) as u32);
+            if s == 0 {
+                if r == 15 {
+                    k += 16;
+                    continue;
+                }
+                break;
+            }
+            k += r;
+            if k > 63 {
+                return Err(Error::Malformed("AC run past 63"));
+            }
+            blk[ZIGZAG[k]] = br.receive_extend(s) as i16;
+            k += 1;
+        }
+        return Ok(());
+    }
+    if ss == 0 {
+        // G.1.2.1 DC
+        if ah == 0 {
+            let t = br.decode(dct)? as u32;
+            if t > 11 {
+                return Err(Error::Malformed("DC magnitude"));
+            }
+            *dc_pred += br.receive_extend(t);
+            blk[0] = (*dc_pred << al) as i16;
+        } else if br.bit() != 0 {
+            blk[0] |= (1 << al) as i16;
+        }
+        return Ok(());
+    }
+    if ah == 0 {
+        // G.1.2.2 AC first
+        if *eobrun > 0 {
+            *eobrun -= 1;
+            return Ok(());
+        }
+        let mut k = ss;
+        while k <= se {
+            let rs = br.decode(act)?;
+            let (r, s) = ((rs >> 4) as usize, (rs & 15) as u32);
+            if s != 0 {
+                k += r;
+                if k > 63 {
+                    return Err(Error::Malformed("AC run past 63"));
+                }
+                blk[ZIGZAG[k]] = (br.receive_extend(s) * (1 << al)) as i16;
+            } else if r == 15 {
+                k += 15;
+            } else {
+                *eobrun = (1u32 << r) - 1;
+                if r > 0 {
+                    *eobrun += br.bits(r as u32);
+                }
+                break;
+            }
+            k += 1;
+        }
+        return Ok(());
+    }
+    // G.1.2.3 AC refinement (the IJG procedure).
+    let p1: i16 = 1 << al;
+    let m1: i16 = -1i16 << al;
+    let mut k = ss;
+    if *eobrun == 0 {
+        while k <= se {
+            let rs = br.decode(act)?;
+            let mut r = (rs >> 4) as i32;
+            let s = (rs & 15) as u32;
+            let mut val: i16 = 0;
+            if s != 0 {
+                if s != 1 {
+                    return Err(Error::Malformed("AC refine magnitude"));
+                }
+                val = if br.bit() != 0 { p1 } else { m1 };
+            } else if r != 15 {
+                *eobrun = 1u32 << r;
+                if r > 0 {
+                    *eobrun += br.bits(r as u32);
+                }
+                break;
+            }
+            while k <= se {
+                let z = ZIGZAG[k];
+                if blk[z] != 0 {
+                    if br.bit() != 0 && (blk[z] & p1) == 0 {
+                        blk[z] += if blk[z] >= 0 { p1 } else { m1 };
+                    }
+                } else {
+                    r -= 1;
+                    if r < 0 {
+                        break;
+                    }
+                }
+                k += 1;
+            }
+            if val != 0 && k <= se {
+                blk[ZIGZAG[k]] = val;
+            }
+            k += 1;
+        }
+    }
+    if *eobrun > 0 {
+        while k <= se {
+            let z = ZIGZAG[k];
+            if blk[z] != 0 && br.bit() != 0 && (blk[z] & p1) == 0 {
+                blk[z] += if blk[z] >= 0 { p1 } else { m1 };
+            }
+            k += 1;
+        }
+        *eobrun -= 1;
+    }
+    Ok(())
+}
+
 // ── Reconstruction ──────────────────────────────────────────────────────────────────────────────
 
 const CONST_BITS: i32 = 13;
@@ -721,85 +884,94 @@ const FIX_3_072711026: i32 = 25172;
 
 #[inline]
 fn descale(x: i32, n: i32) -> i32 {
-    (x + (1 << (n - 1))) >> n
+    x.wrapping_add(1 << (n - 1)) >> n
+}
+
+/// JPEG-DCT-SCALE (SR1489): every IDCT computes in wrapping i32 (`W`), as libjpeg's C does and as a release build
+/// always did here: a hostile file's huge coefficients wrap instead of panicking a debug build (or a kernel), and a
+/// well-formed file never comes near the edge (its output is the same bytes either way: the digest pin).
+type W = core::num::Wrapping<i32>;
+#[inline]
+fn w(x: i32) -> W {
+    core::num::Wrapping(x)
 }
 
 /// The IJG islow inverse DCT of one dequantized block, writing 8x8 samples at `out[stride]`.
 fn idct_islow(coef: &[i16], q: &[u16; 64], out: &mut [u8], stride: usize) {
     let mut ws = [0i32; 64];
     for col in 0..8 {
-        let dq = |r: usize| coef[r * 8 + col] as i32 * q[r * 8 + col] as i32;
+        let dq = |r: usize| w(coef[r * 8 + col] as i32 * q[r * 8 + col] as i32);
         if (1..8).all(|r| coef[r * 8 + col] == 0) {
-            let dc = dq(0) << PASS1_BITS;
+            let dc = (dq(0) << PASS1_BITS as usize).0;
             for r in 0..8 {
                 ws[r * 8 + col] = dc;
             }
             continue;
         }
         let (z2, z3) = (dq(2), dq(6));
-        let z1 = (z2 + z3) * FIX_0_541196100;
-        let tmp2 = z1 + z3 * -FIX_1_847759065;
-        let tmp3 = z1 + z2 * FIX_0_765366865;
+        let z1 = (z2 + z3) * w(FIX_0_541196100);
+        let tmp2 = z1 + z3 * w(-FIX_1_847759065);
+        let tmp3 = z1 + z2 * w(FIX_0_765366865);
         let (z2, z3) = (dq(0), dq(4));
-        let tmp0 = (z2 + z3) << CONST_BITS;
-        let tmp1 = (z2 - z3) << CONST_BITS;
+        let tmp0 = (z2 + z3) << CONST_BITS as usize;
+        let tmp1 = (z2 - z3) << CONST_BITS as usize;
         let (tmp10, tmp13, tmp11, tmp12) = (tmp0 + tmp3, tmp0 - tmp3, tmp1 + tmp2, tmp1 - tmp2);
         let (t0, t1, t2, t3) = odd(dq(7), dq(5), dq(3), dq(1));
         let n = CONST_BITS - PASS1_BITS;
-        ws[col] = descale(tmp10 + t3, n);
-        ws[7 * 8 + col] = descale(tmp10 - t3, n);
-        ws[8 + col] = descale(tmp11 + t2, n);
-        ws[6 * 8 + col] = descale(tmp11 - t2, n);
-        ws[2 * 8 + col] = descale(tmp12 + t1, n);
-        ws[5 * 8 + col] = descale(tmp12 - t1, n);
-        ws[3 * 8 + col] = descale(tmp13 + t0, n);
-        ws[4 * 8 + col] = descale(tmp13 - t0, n);
+        ws[col] = descale((tmp10 + t3).0, n);
+        ws[7 * 8 + col] = descale((tmp10 - t3).0, n);
+        ws[8 + col] = descale((tmp11 + t2).0, n);
+        ws[6 * 8 + col] = descale((tmp11 - t2).0, n);
+        ws[2 * 8 + col] = descale((tmp12 + t1).0, n);
+        ws[5 * 8 + col] = descale((tmp12 - t1).0, n);
+        ws[3 * 8 + col] = descale((tmp13 + t0).0, n);
+        ws[4 * 8 + col] = descale((tmp13 - t0).0, n);
     }
-    let clamp = |v: i32| -> u8 { (v + 128).clamp(0, 255) as u8 };
+    let clamp = |v: i32| -> u8 { v.wrapping_add(128).clamp(0, 255) as u8 };
     for row in 0..8 {
-        let w = &ws[row * 8..row * 8 + 8];
+        let wr = &ws[row * 8..row * 8 + 8];
         let o = &mut out[row * stride..row * stride + 8];
         let n = CONST_BITS + PASS1_BITS + 3;
-        if w[1..].iter().all(|&v| v == 0) {
-            let v = clamp(descale(w[0], PASS1_BITS + 3));
+        if wr[1..].iter().all(|&v| v == 0) {
+            let v = clamp(descale(wr[0], PASS1_BITS + 3));
             o.fill(v);
             continue;
         }
-        let (z2, z3) = (w[2], w[6]);
-        let z1 = (z2 + z3) * FIX_0_541196100;
-        let tmp2 = z1 + z3 * -FIX_1_847759065;
-        let tmp3 = z1 + z2 * FIX_0_765366865;
-        let tmp0 = (w[0] + w[4]) << CONST_BITS;
-        let tmp1 = (w[0] - w[4]) << CONST_BITS;
+        let (z2, z3) = (w(wr[2]), w(wr[6]));
+        let z1 = (z2 + z3) * w(FIX_0_541196100);
+        let tmp2 = z1 + z3 * w(-FIX_1_847759065);
+        let tmp3 = z1 + z2 * w(FIX_0_765366865);
+        let tmp0 = (w(wr[0]) + w(wr[4])) << CONST_BITS as usize;
+        let tmp1 = (w(wr[0]) - w(wr[4])) << CONST_BITS as usize;
         let (tmp10, tmp13, tmp11, tmp12) = (tmp0 + tmp3, tmp0 - tmp3, tmp1 + tmp2, tmp1 - tmp2);
-        let (t0, t1, t2, t3) = odd(w[7], w[5], w[3], w[1]);
-        o[0] = clamp(descale(tmp10 + t3, n));
-        o[7] = clamp(descale(tmp10 - t3, n));
-        o[1] = clamp(descale(tmp11 + t2, n));
-        o[6] = clamp(descale(tmp11 - t2, n));
-        o[2] = clamp(descale(tmp12 + t1, n));
-        o[5] = clamp(descale(tmp12 - t1, n));
-        o[3] = clamp(descale(tmp13 + t0, n));
-        o[4] = clamp(descale(tmp13 - t0, n));
+        let (t0, t1, t2, t3) = odd(w(wr[7]), w(wr[5]), w(wr[3]), w(wr[1]));
+        o[0] = clamp(descale((tmp10 + t3).0, n));
+        o[7] = clamp(descale((tmp10 - t3).0, n));
+        o[1] = clamp(descale((tmp11 + t2).0, n));
+        o[6] = clamp(descale((tmp11 - t2).0, n));
+        o[2] = clamp(descale((tmp12 + t1).0, n));
+        o[5] = clamp(descale((tmp12 - t1).0, n));
+        o[3] = clamp(descale((tmp13 + t0).0, n));
+        o[4] = clamp(descale((tmp13 - t0).0, n));
     }
 }
 
 /// The islow odd part over inputs (x7, x5, x3, x1).
 #[inline]
-fn odd(t0: i32, t1: i32, t2: i32, t3: i32) -> (i32, i32, i32, i32) {
+fn odd(t0: W, t1: W, t2: W, t3: W) -> (W, W, W, W) {
     let z1 = t0 + t3;
     let z2 = t1 + t2;
     let z3 = t0 + t2;
     let z4 = t1 + t3;
-    let z5 = (z3 + z4) * FIX_1_175875602;
-    let t0 = t0 * FIX_0_298631336;
-    let t1 = t1 * FIX_2_053119869;
-    let t2 = t2 * FIX_3_072711026;
-    let t3 = t3 * FIX_1_501321110;
-    let z1 = z1 * -FIX_0_899976223;
-    let z2 = z2 * -FIX_2_562915447;
-    let z3 = z3 * -FIX_1_961570560 + z5;
-    let z4 = z4 * -FIX_0_390180644 + z5;
+    let z5 = (z3 + z4) * w(FIX_1_175875602);
+    let t0 = t0 * w(FIX_0_298631336);
+    let t1 = t1 * w(FIX_2_053119869);
+    let t2 = t2 * w(FIX_3_072711026);
+    let t3 = t3 * w(FIX_1_501321110);
+    let z1 = z1 * w(-FIX_0_899976223);
+    let z2 = z2 * w(-FIX_2_562915447);
+    let z3 = z3 * w(-FIX_1_961570560) + z5;
+    let z4 = z4 * w(-FIX_0_390180644) + z5;
     (t0 + z1 + z3, t1 + z2 + z4, t2 + z2 + z3, t3 + z1 + z4)
 }
 
@@ -883,7 +1055,13 @@ fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfif: bool) ->
         let p = plane(c, &qt[c.tq])?;
         planes.push(upsample(&p, c, f)?);
     }
-    let n = f.width * f.height;
+    convert(f, &planes, f.width, f.height, adobe, jfif)
+}
+
+/// The colour of `width x height` planes (one a component, every one at that size): YCbCr / YCCK through yuv_core's
+/// ONE conversion, RGB, grey, CMYK as T.871 and Adobe say. The full decode's and the scaled one's (SR1489).
+fn convert(f: &Frame, planes: &[Vec<u8>], width: usize, height: usize, adobe: Option<u8>, jfif: bool) -> Result<Image, Error> {
+    let n = width * height;
     let mut rgba = crate::zeroed(n * 4)?;
     let nc = f.comps.len();
     // JFIF/T.871: three components are YCbCr unless an Adobe marker says transform 0 or the ids
@@ -893,10 +1071,10 @@ fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfif: bool) ->
     let ycck = nc == 4 && adobe == Some(2);
     if ycc || ycck {
         // The ONE conversion (yuv_core): chroma is already at luma resolution, so `Chroma` has nothing to do.
-        let pic = jfif_picture(&planes, f.width, f.height);
+        let pic = jfif_picture(planes, width, height);
         yuv_core::to_rgba(&pic, yuv_core::Matrix::Table(JFIF), yuv_core::Chroma::Nearest, false, &mut rgba);
         if ycc {
-            return Ok(Image::still(f.width as u32, f.height as u32, rgba));
+            return Ok(Image::still(width as u32, height as u32, rgba));
         }
     }
     for i in 0..n {
@@ -936,7 +1114,7 @@ fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfif: bool) ->
             }
         }
     }
-    Ok(Image::still(f.width as u32, f.height as u32, rgba))
+    Ok(Image::still(width as u32, height as u32, rgba))
 }
 
 /// The EXIF orientation tag (0x0112) from IFD0 of a TIFF structure (EXIF 2.3 §4.5.2, §4.6.4).
@@ -1038,9 +1216,9 @@ mod tests {
         let cr: Vec<u8> = (0..cw * ch).map(|i| ((255 + 256 * 4 - (i % cw) * 23 - (i / cw) * 17) % 256) as u8).collect();
         let comp = |id: u8, hs: usize| Component {
             id, h: hs, v: hs, tq: 0, bw: 0, bh: 0, pbw: 2, pbh: 1, cw: if hs == 2 { w } else { cw }, ch: if hs == 2 { h } else { ch },
-            coefs: Vec::new(), dc_pred: 0, td: 0, ta: 0,
+            coefs: Vec::new(), dc_pred: 0, td: 0, ta: 0, keep: Vec::new(), k: 8, kxy: (8, 8), edge: Vec::new(),
         };
-        let f = Frame { width: w, height: h, progressive: false, comps: vec![comp(1, 2), comp(2, 1), comp(3, 1)], hmax: 2, vmax: 2, mcux: 0, mcuy: 0 };
+        let f = Frame { width: w, height: h, progressive: false, comps: vec![comp(1, 2), comp(2, 1), comp(3, 1)], hmax: 2, vmax: 2, mcux: 0, mcuy: 0, scale: 1 };
         // The chroma plane padded to jpeg.rs's block stride (pbw * 8 = 16).
         let pad = |p: &[u8]| -> Vec<u8> {
             let mut o = vec![0u8; 16 * ch];
@@ -1152,7 +1330,7 @@ mod tests {
                         .collect();
                     let luma = Component { id: 1, h: fx, v: fy, pbw: w.div_ceil(8), cw: w, ch: h, ..Default::default() };
                     let chroma = Component { id: 2, h: 1, v: 1, pbw, cw, ch, ..Default::default() };
-                    let f = Frame { width: w, height: h, progressive: false, comps: vec![luma, chroma], hmax: fx, vmax: fy, mcux: 0, mcuy: 0 };
+                    let f = Frame { width: w, height: h, progressive: false, comps: vec![luma, chroma], hmax: fx, vmax: fy, mcux: 0, mcuy: 0, scale: 1 };
                     let got = upsample(&p, &f.comps[1], &f).unwrap();
                     assert_eq!(got, ref_upsample(&p, stride, (cw, ch), (w, h), (fx, fy)), "{fx}x{fy} at {w}x{h}");
                     cases += 1;

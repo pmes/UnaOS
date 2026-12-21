@@ -1,0 +1,37 @@
+Commit 2 go-red, one per table, applied together, one run (rc 101), every file restored byte-identical:
+f9949b88dec7ac5b8034ae1d971bdf1cbdc3483ea58e83d09b613f454c3585e6  unaos/libs/cad/vugface_core/src/sketch.rs
+5317ecf9b1c1734367074b0a716da5c9aae349b0046b56084ad127e3cb76d9b6  unaos/libs/cad/vugface_core/src/journal.rs
+fc226219fd81d8aa232d06f947fc00e9c2753fbf570875a4a948ccd634fc5a29  unaos/libs/cad/vugface_core/src/fillet.rs
+9a5004a1d29175b76e9b1dd85df0cf94a2f3d69fb832f881b4d679af13f7b138  unaos/libs/cad/vugface_core/tests/heap.rs
+f9949b88dec7ac5b8034ae1d971bdf1cbdc3483ea58e83d09b613f454c3585e6  unaos/libs/cad/vugface_core/src/sketch.rs
+5317ecf9b1c1734367074b0a716da5c9aae349b0046b56084ad127e3cb76d9b6  unaos/libs/cad/vugface_core/src/journal.rs
+fc226219fd81d8aa232d06f947fc00e9c2753fbf570875a4a948ccd634fc5a29  unaos/libs/cad/vugface_core/src/fillet.rs
+9a5004a1d29175b76e9b1dd85df0cf94a2f3d69fb832f881b4d679af13f7b138  unaos/libs/cad/vugface_core/tests/heap.rs
+PULL compose writes length + 1 for a combine -> the pocket / through / boss / partly-on / behind / turned tests red
+OVERRIDE the o branch not taken -> o_cycles_the_operation_and_the_record_follows, on_no_body_o_names_why red
+REFUSE a refused commit closes the pull -> cutting_everything, splits, brep_core refusal red
+TREE an extra snapshot per combined pull -> one_pull_is_one_undo_step red
+PREVIEW no preview body -> the_cut_preview_is_the_candidate_replay red
+HEAP POCKET_CEILING 5,000,000 -> peak_heap red
+RULE-A a new body's pull not redrawn from the document -> after_a_commit_the_drawn_bodies_are_the_documents_replay red
+HALF source_word refuses -> the_split_edge_of_a_self_joined_pad red
+test peak_heap_for_the_cube_mesh_and_the_cube_document ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test a_body_behind_the_face_is_not_cut ... FAILED
+test a_brep_core_refusal_is_shown_at_the_pull_by_its_own_name ... FAILED
+test a_typed_depth_past_or_at_the_far_face_is_through ... FAILED
+test a_profile_partly_on_the_face_cuts_the_overlap ... FAILED
+test a_circle_on_the_top_face_pulled_in_4_cuts_a_pocket ... FAILED
+test after_a_commit_the_drawn_bodies_are_the_documents_replay ... FAILED
+test cutting_everything_is_refused_at_the_pull ... FAILED
+test on_no_body_o_names_why_and_the_pull_is_a_new_body ... FAILED
+test a_cut_that_splits_the_plate_is_refused_at_the_pull ... FAILED
+test dragged_past_the_far_face_it_snaps_through ... FAILED
+test one_pull_is_one_undo_step_and_its_row_edits_delete_and_redo ... FAILED
+test o_cycles_the_operation_and_the_record_follows ... FAILED
+test pulled_out_6_it_joins_a_boss ... FAILED
+test the_split_edge_of_a_self_joined_pad_mints_its_half_and_the_fillet_is_refused_by_name ... FAILED
+test the_cut_preview_is_the_candidate_replay ... FAILED
+test the_pocket_through_and_boss_in_a_turned_frame ... FAILED
+test result: FAILED. 0 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+EXIT 101

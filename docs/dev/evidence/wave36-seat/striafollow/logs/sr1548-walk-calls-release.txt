@@ -1,0 +1,427 @@
+load-gate: load 2.03 avail 15424 MB disk 17G at 18:53:34
+   Compiling libc v0.2.190
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.26
+   Compiling quote v1.0.47
+   Compiling yuv_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/yuv_core)
+   Compiling pin-project-lite v0.2.17
+   Compiling crossbeam-utils v0.8.23
+   Compiling syn v3.0.9
+   Compiling crypto_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/sys/crypto_core)
+   Compiling serde_core v1.0.229
+   Compiling autocfg v1.5.1
+   Compiling num-traits v0.2.19
+   Compiling pkg-config v0.3.34
+   Compiling parking v2.2.1
+   Compiling zmij v1.0.23
+   Compiling libm v0.2.16
+   Compiling event-listener v5.4.2
+   Compiling alsa-sys v0.4.0
+   Compiling vp8_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/vp8_core)
+   Compiling errno v0.3.14
+   Compiling futures-core v0.3.34
+   Compiling anyhow v1.0.104
+   Compiling serde v1.0.229
+   Compiling raw_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/raw_core)
+   Compiling serde_json v1.0.154
+   Compiling pixel_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/pixel_core)
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling signal-hook-registry v1.4.8
+   Compiling event-listener-strategy v0.5.4
+   Compiling concurrent-queue v2.5.0
+   Compiling serde_derive v1.0.229
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling tokio-macros v2.7.2
+   Compiling mio v1.2.4
+   Compiling memchr v2.8.3
+   Compiling bitflags v2.13.2
+   Compiling itoa v1.0.18
+   Compiling demux_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/demux_core)
+   Compiling iana-time-zone v0.1.65
+   Compiling bytes v1.12.1
+   Compiling h264_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/h264_core)
+   Compiling elf_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/sys/elf_core)
+   Compiling type_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/sys/type_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/audio_core)
+   Compiling tokio v1.54.1
+   Compiling chrono v0.4.45
+   Compiling async-channel v2.5.0
+   Compiling cpal v0.18.2
+   Compiling log v0.4.34
+   Compiling cfg-if v1.0.5
+   Compiling alsa v0.11.0
+   Compiling bandy v0.1.0 (/home/user/exec/striafollow/libs/bandy)
+   Compiling tls_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/sys/tls_core)
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling html_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/web/html_core)
+warning: `tls_core` (lib) generated 1 warning
+   Compiling futures-task v0.3.34
+   Compiling keyname_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/sys/keyname_core)
+   Compiling psl_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/net/psl_core)
+   Compiling dasp_sample v0.11.0
+   Compiling slab v0.4.12
+   Compiling rustix v1.1.5
+   Compiling futures-util v0.3.34
+   Compiling http_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/net/http_core)
+   Compiling timeline_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+   Compiling h264enc_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/h264enc_core)
+   Compiling hevc_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/hevc_core)
+   Compiling ringbuf v0.5.3
+   Compiling av1_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/av1_core)
+   Compiling linux-raw-sys v0.12.1
+   Compiling font_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/text/font_core)
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+   Compiling fit_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/fs/fit_core)
+   Compiling vp9_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/vp9_core)
+   Compiling export_core v0.1.0 (/home/user/exec/striafollow/unaos/libs/media/export_core)
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/striafollow/libs/gneiss_pal)
+   Compiling text_host v0.1.0 (/home/user/exec/striafollow/libs/text_host)
+   Compiling resonance v0.1.0 (/home/user/exec/striafollow/libs/resonance)
+   Compiling stria v0.1.0 (/home/user/exec/striafollow/handlers/stria)
+warning: unnecessary parentheses around `if` condition
+    --> handlers/stria/src/nle_face.rs:8314:124
+     |
+8314 | ..."{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+     |                                           ^                                               ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+8314 -                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
+8314 +                 self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if if word == "solo" { tr.solo } else { tr.muted } { "on" } else { "off" }))));
+     |
+
+warning: unused variable: `frac`
+    --> handlers/stria/src/nle_face.rs:1378:9
+     |
+1378 |     let frac = |db: f64| view::db_frac(db, METER_VIEW_DB); // STRIACLIPGAINFACE (SR838): the ONE dB map, lifted to timeline_core view
+     |         ^^^^ help: if this is intentional, prefix it with an underscore: `_frac`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `laid` is never read
+   --> handlers/stria/src/nle_face.rs:202:5
+    |
+155 | pub struct Face {
+    |            ---- field in this struct
+...
+202 |     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's...
+    |     ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `hover_moved` is never used
+    --> handlers/stria/src/nle_face.rs:2746:8
+     |
+2723 | impl Face {
+     | --------- method in this implementation
+...
+2746 |     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
+     |        ^^^^^^^^^^^
+
+warning: method `laid_line` is never used
+    --> handlers/stria/src/nle_face.rs:5988:8
+     |
+5971 | impl Face {
+     | --------- method in this implementation
+...
+5988 |     fn laid_line(&self, w: &str) -> Option<String> {
+     |        ^^^^^^^^^
+
+warning: method `want` is never used
+    --> handlers/stria/src/nle_face.rs:9013:8
+     |
+9011 | impl Thumbs {
+     | ----------- method in this implementation
+9012 |     /// STRIATHUMBNAILSTHREE (SR9044): mark `(src, tick)` wanted by this paint; true when it is keyed already.
+9013 |     fn want(&mut self, src: timeline_core::SourceId, tick: i64) -> bool {
+     |        ^^^^
+
+warning: constant `ENTRY_ELLIPSIS` is never used
+     --> handlers/stria/src/nle_face.rs:13701:7
+      |
+13701 | const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
+      |       ^^^^^^^^^^^^^^
+
+warning: `stria` (lib) generated 7 warnings (run `cargo fix --lib -p stria` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 1m 46s
+     Running tests/nocues_player.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striafollow/release/build/stria/2ee4c8ecf88e3c6c/out/nocues_player-2ee4c8ecf88e3c6c)
+
+running 1 test
+OPEN 2 h 8 Mb/s: 829 calls, 23005864 B, 11.2 ms, walk Some((0, 0, 0, 0))
+WALKCALL loads=4 n=4 took_us=906 per_load_before_us=0 waiting=false seeking=true
+WALKCALL loads=44 n=44 took_us=10060 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9792 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9831 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9812 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=10042 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=42 n=42 took_us=9622 per_load_before_us=233 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9891 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9872 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9787 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9815 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9781 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9758 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9893 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9846 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9962 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9836 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9988 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10056 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9784 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9808 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9818 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9842 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9875 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9879 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9836 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9793 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9835 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9783 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9800 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9800 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9775 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9823 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9844 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9796 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9841 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9889 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9878 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9867 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9870 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9988 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9832 per_load_before_us=232 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9873 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9872 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=10197 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=42 n=42 took_us=9810 per_load_before_us=237 waiting=true seeking=true
+WALKCALL loads=42 n=42 took_us=9703 per_load_before_us=233 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9896 per_load_before_us=231 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=10223 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=42 n=42 took_us=9659 per_load_before_us=237 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9942 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9905 per_load_before_us=231 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9924 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9914 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9525 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9866 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=10050 per_load_before_us=219 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9855 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9842 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9831 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9837 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9955 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9917 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10193 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9871 per_load_before_us=231 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9859 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9784 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9895 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9864 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9907 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9672 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9918 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9898 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9641 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=10024 per_load_before_us=219 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9924 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9913 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9832 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9797 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9879 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9911 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10141 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9707 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9940 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9862 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9683 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9921 per_load_before_us=220 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9990 per_load_before_us=220 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9865 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9925 per_load_before_us=219 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9886 per_load_before_us=220 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9919 per_load_before_us=219 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9881 per_load_before_us=220 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9887 per_load_before_us=219 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9995 per_load_before_us=219 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9971 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9900 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9955 per_load_before_us=220 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=10115 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9955 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9961 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9980 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9928 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9921 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9803 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9739 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9915 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9977 per_load_before_us=220 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9985 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9954 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9932 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9972 per_load_before_us=220 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9949 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=9991 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=10544 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=42 n=42 took_us=9707 per_load_before_us=234 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9598 per_load_before_us=231 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9796 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9763 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=10216 per_load_before_us=221 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10266 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=42 n=42 took_us=9593 per_load_before_us=233 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9784 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9687 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10039 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9940 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9800 per_load_before_us=231 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9831 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9748 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9933 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9855 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10017 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9806 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9850 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9800 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9916 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9807 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9849 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9605 per_load_before_us=229 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10059 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9908 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9806 per_load_before_us=230 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9821 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9756 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9815 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9771 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=45 n=45 took_us=10234 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9579 per_load_before_us=227 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9854 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10181 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9632 per_load_before_us=231 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9855 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9944 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=10034 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=43 n=43 took_us=9746 per_load_before_us=228 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9857 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9956 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9835 per_load_before_us=226 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9902 per_load_before_us=223 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9912 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9888 per_load_before_us=225 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9859 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9865 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9800 per_load_before_us=224 waiting=true seeking=true
+WALKCALL loads=44 n=44 took_us=9824 per_load_before_us=222 waiting=true seeking=true
+WALKCALL loads=44 n=27 took_us=6047 per_load_before_us=223 waiting=true seeking=true
+SEEK-TO-END 2 h 8 Mb/s: 167 ticks (at 50 Hz: 3.3 s), 1.65 s CPU, longest tick 16.63 ms, 7190 Clusters walked, most a tick 45, longest walk call 10.54 ms, 230799 calls 6165524060 B, stopped Some("decode: corrupt bitstream: vp9: invalid (frame marker)")
+OPEN 2 h 32 Mb/s: 2406 calls, 50176136 B, 30.9 ms, walk Some((0, 0, 0, 0))
+test measure_the_players_open_and_far_seek_on_the_two_hour_films ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 1.69s
+

@@ -1,0 +1,11 @@
+test fsck_fat_and_mkfs_vfat_agree_with_the_format
+test gpt_4kn_offsets_by_hand
+test gpt_4kn_reads_back_through_the_one_reader
+test gpt_lba_default_and_refusals
+test kat::tests::guid_text
+test kat::tests::kat_passes
+test kat::tests::parse_image_roundtrip
+test kat_write::tests::kat_write_passes
+test partx_and_blkid_read_the_card_table
+test partx_reads_a_legacy_mbr
+test python_fixture_is_byte_identical

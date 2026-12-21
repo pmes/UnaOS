@@ -10,10 +10,18 @@ description = "Stria's container core: ISOBMFF/MP4 (progressive and fragmented) 
 # (Stria links it); the kernel may link it by path.
 [dependencies]
 
+# DEMUX-TEST-KIT (LEDGER SR1488): `testkit` (off by default) is `demux_core::testkit`, the counting source and the generated
+# films a test reads through `ReadAt`. ONLY a dev-dependency turns it on (this crate's own, below; another crate's tests the
+# same way); no normal build and no kernel build enables it (cargo tree -e features: docs/dev/evidence/wave36-seat/demuxtable/).
+[features]
+testkit = []
+
 # VIDEOPLAYER (rmbp-ledger B434): the test-f KAT drives the kernel Player's exact chain on the host — these
 # containers through the picture cores and a WebM's Vorbis track through audio_core. Test-only; the crate itself
 # keeps NO dependencies.
 [dev-dependencies]
+# DEMUX-TEST-KIT (LEDGER SR1488): this crate's own tests take its test kit through itself, the feature on.
+demux_core = { path = ".", features = ["testkit"] }
 vp8_core = { path = "../vp8_core" }
 av1_core = { path = "../av1_core" }
 audio_core = { path = "../audio_core" }

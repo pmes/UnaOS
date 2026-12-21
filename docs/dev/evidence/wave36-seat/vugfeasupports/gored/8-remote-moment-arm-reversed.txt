@@ -1,0 +1,13 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/load.rs
+--- old
+        Err(at) => (at - c).cross(force),
+--- new
+        Err(at) => (c - at).cross(force),
+command: cargo test --offline --locked -p fea_core --test remote
+rc=101
+thread 'a_force_beyond_the_tip_and_a_couple_load_the_cantilever_as_beam_theory_says' (30835) panicked at unaos/libs/cad/fea_core/tests/remote.rs:87:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.27s
+error: test failed, to rerun pass `-p fea_core --test remote`
+sha256 before 50f8ad0f9e6983f825b4a63d14cb04c7437280450718bbef492d47c685777af0
+sha256 after  50f8ad0f9e6983f825b4a63d14cb04c7437280450718bbef492d47c685777af0
+restored byte-identical: True

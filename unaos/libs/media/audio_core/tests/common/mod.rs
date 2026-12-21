@@ -39,7 +39,13 @@ fn sha256(p: &Path) -> Option<String> {
 }
 
 /// The vector's bytes, fetching it if needed; None = unavailable (offline): skip.
+/// ORACLE-CHROMIUM-BUILD (LEDGER SR1452): a test never contacts a host on its own: a vector not staged is fetched only
+/// when `AUDIO_CORE_FETCH=1` says so, else it is a printed SKIP.
 pub fn fetch(v: &Vector) -> Option<Vec<u8>> {
+    if !v.path.exists() && std::env::var("AUDIO_CORE_FETCH").map(|x| x != "1").unwrap_or(true) {
+        eprintln!("SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) {}", v.url);
+        return None;
+    }
     if !v.path.exists() {
         std::fs::create_dir_all(v.path.parent().unwrap()).ok()?;
         let tmp = v.path.with_extension("part");
@@ -76,11 +82,38 @@ fn read_ref(p: &Path) -> Option<Ref> {
     Some(Ref { ch, frames, rate, data })
 }
 
+/// ORACLE-CHROMIUM-BUILD (LEDGER SR1452): the browser build the oracle runs, which its cached references are keyed by:
+/// `CHROME`'s file name when set, else Playwright's Chromium revision (the `NNNN` of `chromium-NNNN` in the path of the
+/// executable it launches, asked of Playwright without launching it). `None`: no node or Playwright here (no reference
+/// can be made, and none cached under another build is read).
+pub fn chromium_build() -> Option<String> {
+    if let Ok(c) = std::env::var("CHROME") {
+        return Some(Path::new(&c).file_name()?.to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
+    }
+    let o = Command::new("node")
+        .arg("-e")
+        .arg("process.stdout.write(require('playwright').chromium.executablePath())")
+        .env("NODE_PATH", std::env::var("NODE_PATH").unwrap_or_else(|_| "/opt/node22/lib/node_modules".into()))
+        .env("PLAYWRIGHT_BROWSERS_PATH", std::env::var("PLAYWRIGHT_BROWSERS_PATH").unwrap_or_else(|_| "/opt/pw-browsers".into()))
+        .output()
+        .ok()?;
+    let p = String::from_utf8(o.stdout).ok()?;
+    p.split('/').find_map(|seg| seg.rsplit_once('-').filter(|(a, b)| a.starts_with("chromium") && !b.is_empty() && b.chars().all(|c| c.is_ascii_digit())).map(|(_, b)| b.to_string()))
+}
+
 /// Reference PCM for each (file, rate), produced by `oracle/chromium-oracle.cjs` in ONE browser session for
 /// every job whose cached reference is missing. None for a job = no reference (no node/Chromium, or
-/// Chromium refused the file): the caller skips it.
+/// Chromium refused the file): the caller skips it, by name.
+/// ORACLE-CHROMIUM-BUILD (SR1452): the cache is keyed by the browser build too (`vectors/oracle/chromium-<build>/`):
+/// two builds' decodes of one file can differ (v07.ogg: build 1194 against 1243), so a reference is only ever compared
+/// under the build that made it. The browser is Playwright's local headless Chromium; its one page load
+/// (`http://localhost/oracle.html`) is fulfilled by Playwright itself, so it runs offline and contacts no host.
 pub fn chromium(jobs: &[(PathBuf, u32)]) -> Vec<Option<Ref>> {
-    let dir = root().join("vectors").join("oracle");
+    let Some(build) = chromium_build() else {
+        eprintln!("SKIP oracle: no node/Playwright here, so no browser build to key a reference by");
+        return jobs.iter().map(|_| None).collect();
+    };
+    let dir = root().join("vectors").join("oracle").join(format!("chromium-{build}"));
     std::fs::create_dir_all(&dir).unwrap();
     let out_of = |p: &Path, r: u32| {
         let rel = p.strip_prefix(root().join("vectors")).unwrap_or(p).to_string_lossy().replace(['/', ' '], "_");

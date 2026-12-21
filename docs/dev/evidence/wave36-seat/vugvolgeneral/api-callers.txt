@@ -1,0 +1,20 @@
+content search at the working tree (base 629f6cd40 + this arc), rg -n 'mesh_body(_sized)?\b' --glob '*.rs' over the whole worktree:
+./unaos/libs/cad/volmesh_core/tests/general.rs:20:    BodyMesh, GeneralMesh, MIN_GENERAL_DIHEDRAL_DEG, MeshParams, Profile, Refusal, SizeField, SurfaceKind, Sweep, mesh_body,
+./unaos/libs/cad/volmesh_core/tests/general.rs:234:/// `mesh_body` chooses: the plain extruded bar takes the swept road, bit for bit `mesh_sweep`'s mesh; the bar with a
+./unaos/libs/cad/volmesh_core/tests/general.rs:242:    let BodyMesh::Swept(sw) = mesh_body(&b, &s, &params, T).unwrap() else { panic!("the plain bar is one sweep") };
+./unaos/libs/cad/volmesh_core/tests/general.rs:246:    let BodyMesh::General(g) = volmesh_core::mesh_body_sized(&f, &s, &MeshParams { h: 5.0, max_elements: 1_000_000 }, &q(4), T).unwrap() else {
+./unaos/libs/cad/volmesh_core/tests/refuse.rs:9:use volmesh_core::{Entity, EntityId, Frame, MeshParams, Profile, Refusal, Sweep, Vec2, Vec3, mesh_body, mesh_sweep, triangulate};
+./unaos/libs/cad/volmesh_core/tests/refuse.rs:147:/// mesh_body: the plain extruded bar takes the swept road; VUGVOLGENERAL (SR1341): the bar with one edge filleted, the
+./unaos/libs/cad/volmesh_core/tests/refuse.rs:154:    use volmesh_core::{BodyMesh, SizeField, mesh_body_sized};
+./unaos/libs/cad/volmesh_core/tests/refuse.rs:158:    assert!(matches!(mesh_body(&b, &s, &params(5.0), T), Ok(BodyMesh::Swept(_))));
+./unaos/libs/cad/volmesh_core/tests/refuse.rs:161:    let Ok(BodyMesh::General(g)) = mesh_body_sized(&filleted, &s, &params(5.0), &q4, T) else { panic!("filleted") };
+./unaos/libs/cad/volmesh_core/tests/refuse.rs:167:    let r = mesh_body_sized(&cut, &s, &params(5.0), &q4, T);
+./unaos/libs/cad/volmesh_core/tests/refuse.rs:170:    let Ok(BodyMesh::General(g)) = mesh_body(&longer, &s, &params(5.0), T) else { panic!("longer") };
+./unaos/libs/cad/volmesh_core/src/lib.rs:29://!    triangle named by the brep face it came from; [`mesh_body`] takes the swept road when the body is the caller's one
+./unaos/libs/cad/volmesh_core/src/lib.rs:32://! 6. VUGVOLGRADED (LEDGER SR1336), [`mesh_sweep_sized`] / [`mesh_body_sized`]: a [`SizeField`] beside
+./unaos/libs/cad/volmesh_core/src/lib.rs:38://!    [`MIN_DIHEDRAL_DEG`]..[`MAX_DIHEDRAL_DEG`] or [`Refusal::Aspect`] names it. [`mesh_sweep`] / [`mesh_body`] are
+./unaos/libs/cad/volmesh_core/src/lib.rs:254:    /// [`mesh_body`]: the body holds an entity (a face, else an edge, else a vertex, first in arena order) that this
+./unaos/libs/cad/volmesh_core/src/lib.rs:602:/// Mesh `body` at one size: [`mesh_body_sized`] with [`SizeField::new`] — ONE road.
+./unaos/libs/cad/volmesh_core/src/lib.rs:603:pub fn mesh_body(body: &Brep, sweep: &Sweep, params: &MeshParams, tol: Tol) -> Result<BodyMesh, Refusal> {
+./unaos/libs/cad/volmesh_core/src/lib.rs:604:    mesh_body_sized(body, sweep, params, &SizeField::new(), tol)
+./unaos/libs/cad/volmesh_core/src/lib.rs:610:pub fn mesh_body_sized(body: &Brep, sweep: &Sweep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<BodyMesh, Refusal> {

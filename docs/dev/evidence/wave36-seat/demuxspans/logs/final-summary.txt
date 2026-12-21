@@ -1,0 +1,5 @@
+demux_core rc=0
+audio_core rc=101
+gneiss_pal rc=101
+stria rc=101
+DONE

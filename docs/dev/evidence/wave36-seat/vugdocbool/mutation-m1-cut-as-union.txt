@@ -1,0 +1,208 @@
+MUTATION m1-cut-as-union in /home/user/exec/vugdocbool/unaos/libs/cad/doc_core/src/lib.rs
+--- old
+("cut", brep_core::Op::Difference)
++++ new
+("cut", brep_core::Op::Union)
+sha256 before c8a6e84f50970957348a1347792daa9ea74fbfcdffdd221b0962bf26c27fc9aa
+command: cargo test --offline --locked -p doc_core --test bool
+   Compiling doc_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.54s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/doc_core/67297c67b438b21b/out/bool-67297c67b438b21b)
+
+running 15 tests
+test a_combined_statement_built_in_code_around_a_point_refuses_not_sweep ... ok
+test a_common_with_a_through_cylinder_is_the_cylinder_in_the_plate ... ok
+test a_boss_joined_to_the_plate_is_the_sum_less_the_overlap ... ok
+test a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder ... FAILED
+test a_cut_brep_core_does_not_support_refuses_with_its_own_name ... FAILED
+test a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source ... FAILED
+test a_plate_with_a_through_hole_replays_to_the_closed_form ... FAILED
+test an_edit_on_a_feature_stands_in_its_body ... ok
+test diff_names_as_into_and_the_boolean_operands ... FAILED
+test a_blind_pocket_is_the_plate_less_the_pocket ... FAILED
+test every_read_refusal_of_the_body_keys_names_line_and_column ... ok
+test the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies ... FAILED
+test every_body_refusal_names_its_line ... FAILED
+test the_boolean_statement_gives_the_same_bodies ... FAILED
+test every_existing_fixture_draws_the_bodies_the_face_draws_today ... ok
+
+failures:
+
+---- a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder stdout ----
+
+thread 'a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder' (12281) panicked at unaos/libs/cad/doc_core/tests/bool.rs:69:5:
+assertion `left == right` failed: write(read(text)) == text
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1p sketch=s1 x=0 y=0\ncircle s1o sketch=s1 centre=s1p r=5\nextrude rod sketch=s1 outer=s1o dir=[0 0 1] length=20\nsketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]\npoint s2a sketch=s2 x=-10 y=-10\npoint s2b sketch=s2 x=10 y=-10\npoint s2c sketch=s2 x=10 y=10\npoint s2d sketch=s2 x=-10 y=10\nline s2l1 sketch=s2 a=s2a b=s2b\nline s2l2 sketch=s2 a=s2b b=s2c\nline s2l3 sketch=s2 a=s2c b=s2d\nline s2l4 sketch=s2 a=s2d b=s2a\nextrude top sketch=s2 outer=s2l1 dir=[0 0 1] length=15 as=join into=rod\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1p sketch=s1 x=0 y=0\ncircle s1o sketch=s1 centre=s1p r=5\nextrude rod sketch=s1 outer=s1o dir=[0 0 1] length=20\nsketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]\npoint s2a sketch=s2 x=-10 y=-10\npoint s2b sketch=s2 x=10 y=-10\npoint s2c sketch=s2 x=10 y=10\npoint s2d sketch=s2 x=-10 y=10\nline s2l1 sketch=s2 a=s2a b=s2b\nline s2l2 sketch=s2 a=s2b b=s2c\nline s2l3 sketch=s2 a=s2c b=s2d\nline s2l4 sketch=s2 a=s2d b=s2a\nextrude top sketch=s2 outer=s2l1 dir=[0 0 1] length=15 as=cut into=rod\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::canonical
+   5: bool::bodies
+   6: bool::one_body_volume
+   7: bool::a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder
+   8: bool::a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder::{closure#0}
+   9: <bool::a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- a_cut_brep_core_does_not_support_refuses_with_its_own_name stdout ----
+
+thread 'a_cut_brep_core_does_not_support_refuses_with_its_own_name' (12280) panicked at unaos/libs/cad/doc_core/tests/bool.rs:69:5:
+assertion `left == right` failed: write(read(text)) == text
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1p sketch=s1 x=0 y=0\ncircle s1o sketch=s1 centre=s1p r=5\nextrude rod sketch=s1 outer=s1o dir=[0 0 1] length=20\nsketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]\npoint s2a sketch=s2 x=0 y=-10\npoint s2b sketch=s2 x=10 y=-10\npoint s2c sketch=s2 x=10 y=10\npoint s2d sketch=s2 x=0 y=10\nline s2l1 sketch=s2 a=s2a b=s2b\nline s2l2 sketch=s2 a=s2b b=s2c\nline s2l3 sketch=s2 a=s2c b=s2d\nline s2l4 sketch=s2 a=s2d b=s2a\nextrude top sketch=s2 outer=s2l1 dir=[0 0 1] length=15 as=join into=rod\nextrude again sketch=s2 outer=s2l1 dir=[0 0 1] length=15 as=join into=rod\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1p sketch=s1 x=0 y=0\ncircle s1o sketch=s1 centre=s1p r=5\nextrude rod sketch=s1 outer=s1o dir=[0 0 1] length=20\nsketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]\npoint s2a sketch=s2 x=0 y=-10\npoint s2b sketch=s2 x=10 y=-10\npoint s2c sketch=s2 x=10 y=10\npoint s2d sketch=s2 x=0 y=10\nline s2l1 sketch=s2 a=s2a b=s2b\nline s2l2 sketch=s2 a=s2b b=s2c\nline s2l3 sketch=s2 a=s2c b=s2d\nline s2l4 sketch=s2 a=s2d b=s2a\nextrude top sketch=s2 outer=s2l1 dir=[0 0 1] length=15 as=cut into=rod\nextrude again sketch=s2 outer=s2l1 dir=[0 0 1] length=15 as=cut into=rod\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::canonical
+   5: bool::a_cut_brep_core_does_not_support_refuses_with_its_own_name
+   6: bool::a_cut_brep_core_does_not_support_refuses_with_its_own_name::{closure#0}
+   7: <bool::a_cut_brep_core_does_not_support_refuses_with_its_own_name::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source stdout ----
+
+thread 'a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source' (12282) panicked at unaos/libs/cad/doc_core/tests/bool.rs:69:5:
+assertion `left == right` failed: write(read(text)) == text
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\nextrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=join into=plate\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\nextrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=cut into=plate\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::canonical
+   5: bool::a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source
+   6: bool::a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source::{closure#0}
+   7: <bool::a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- a_plate_with_a_through_hole_replays_to_the_closed_form stdout ----
+
+thread 'a_plate_with_a_through_hole_replays_to_the_closed_form' (12283) panicked at unaos/libs/cad/doc_core/tests/bool.rs:69:5:
+assertion `left == right` failed: write(read(text)) == text
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\nextrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=join into=plate\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\nextrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=cut into=plate\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::canonical
+   5: bool::bodies
+   6: bool::one_body_volume
+   7: bool::a_plate_with_a_through_hole_replays_to_the_closed_form
+   8: bool::a_plate_with_a_through_hole_replays_to_the_closed_form::{closure#0}
+   9: <bool::a_plate_with_a_through_hole_replays_to_the_closed_form::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- diff_names_as_into_and_the_boolean_operands stdout ----
+
+thread 'diff_names_as_into_and_the_boolean_operands' (12285) panicked at unaos/libs/cad/doc_core/tests/bool.rs:336:5:
+assertion `left == right` failed
+  left: "~ extrude hole as: (none) -> join\n~ extrude hole into: (none) -> plate\n"
+ right: "~ extrude hole as: (none) -> cut\n~ extrude hole into: (none) -> plate\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::diff_names_as_into_and_the_boolean_operands
+   5: bool::diff_names_as_into_and_the_boolean_operands::{closure#0}
+   6: <bool::diff_names_as_into_and_the_boolean_operands::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- a_blind_pocket_is_the_plate_less_the_pocket stdout ----
+
+thread 'a_blind_pocket_is_the_plate_less_the_pocket' (12276) panicked at unaos/libs/cad/doc_core/tests/bool.rs:69:5:
+assertion `left == right` failed: write(read(text)) == text
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 6] z=[0 0 1] x=[1 0 0]\npoint s2a sketch=s2 x=10 y=10\npoint s2b sketch=s2 x=30 y=10\npoint s2c sketch=s2 x=30 y=20\npoint s2d sketch=s2 x=10 y=20\nline s2l1 sketch=s2 a=s2a b=s2b\nline s2l2 sketch=s2 a=s2b b=s2c\nline s2l3 sketch=s2 a=s2c b=s2d\nline s2l4 sketch=s2 a=s2d b=s2a\nextrude pocket sketch=s2 outer=s2l1 dir=[0 0 1] length=5 as=join into=plate\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 6] z=[0 0 1] x=[1 0 0]\npoint s2a sketch=s2 x=10 y=10\npoint s2b sketch=s2 x=30 y=10\npoint s2c sketch=s2 x=30 y=20\npoint s2d sketch=s2 x=10 y=20\nline s2l1 sketch=s2 a=s2a b=s2b\nline s2l2 sketch=s2 a=s2b b=s2c\nline s2l3 sketch=s2 a=s2c b=s2d\nline s2l4 sketch=s2 a=s2d b=s2a\nextrude pocket sketch=s2 outer=s2l1 dir=[0 0 1] length=5 as=cut into=plate\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::canonical
+   5: bool::bodies
+   6: bool::one_body_volume
+   7: bool::a_blind_pocket_is_the_plate_less_the_pocket
+   8: bool::a_blind_pocket_is_the_plate_less_the_pocket::{closure#0}
+   9: <bool::a_blind_pocket_is_the_plate_less_the_pocket::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies stdout ----
+
+thread 'the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies' (12290) panicked at unaos/libs/cad/doc_core/tests/bool.rs:69:5:
+assertion `left == right` failed: write(read(text)) == text
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\nextrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=join into=plate\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\nextrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=cut into=plate\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::canonical
+   5: bool::the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies
+   6: bool::the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies::{closure#0}
+   7: <bool::the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- every_body_refusal_names_its_line stdout ----
+
+thread 'every_body_refusal_names_its_line' (12286) panicked at unaos/libs/cad/doc_core/tests/bool.rs:69:5:
+assertion `left == right` failed: write(read(text)) == text
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2a sketch=s2 x=-5 y=-5\npoint s2b sketch=s2 x=45 y=-5\npoint s2c sketch=s2 x=45 y=35\npoint s2d sketch=s2 x=-5 y=35\nline s2l1 sketch=s2 a=s2a b=s2b\nline s2l2 sketch=s2 a=s2b b=s2c\nline s2l3 sketch=s2 a=s2c b=s2d\nline s2l4 sketch=s2 a=s2d b=s2a\nextrude gone sketch=s2 outer=s2l1 dir=[0 0 1] length=12 as=join into=plate\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2a sketch=s2 x=-5 y=-5\npoint s2b sketch=s2 x=45 y=-5\npoint s2c sketch=s2 x=45 y=35\npoint s2d sketch=s2 x=-5 y=35\nline s2l1 sketch=s2 a=s2a b=s2b\nline s2l2 sketch=s2 a=s2b b=s2c\nline s2l3 sketch=s2 a=s2c b=s2d\nline s2l4 sketch=s2 a=s2d b=s2a\nextrude gone sketch=s2 outer=s2l1 dir=[0 0 1] length=12 as=cut into=plate\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::canonical
+   5: bool::only_failure
+   6: bool::every_body_refusal_names_its_line
+   7: bool::every_body_refusal_names_its_line::{closure#0}
+   8: <bool::every_body_refusal_names_its_line::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- the_boolean_statement_gives_the_same_bodies stdout ----
+
+thread 'the_boolean_statement_gives_the_same_bodies' (12289) panicked at unaos/libs/cad/doc_core/tests/bool.rs:69:5:
+assertion `left == right` failed: write(read(text)) == text
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\nextrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=join into=plate\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\nline s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\nextrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nsketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\nextrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=cut into=plate\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: bool::canonical
+   5: bool::bodies
+   6: bool::the_boolean_statement_gives_the_same_bodies::{closure#0}
+   7: bool::the_boolean_statement_gives_the_same_bodies
+   8: bool::the_boolean_statement_gives_the_same_bodies::{closure#0}
+   9: <bool::the_boolean_statement_gives_the_same_bodies::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_blind_pocket_is_the_plate_less_the_pocket
+    a_cut_brep_core_does_not_support_refuses_with_its_own_name
+    a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder
+    a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source
+    a_plate_with_a_through_hole_replays_to_the_closed_form
+    diff_names_as_into_and_the_boolean_operands
+    every_body_refusal_names_its_line
+    the_boolean_statement_gives_the_same_bodies
+    the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies
+
+test result: FAILED. 6 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `-p doc_core --test bool`
+rc=101
+sha256 restored c8a6e84f50970957348a1347792daa9ea74fbfcdffdd221b0962bf26c27fc9aa IDENTICAL

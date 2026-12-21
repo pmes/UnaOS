@@ -68,13 +68,25 @@ fn side(src: Option<SourceId>, w: u32, h: u32, max: u32) -> Result<Dims, Error> 
 /// `what`), then reserved with `try_reserve_exact` (the allocator refusing is `Error::Room` with `free` 0): never an abort.
 /// Zero-filled before the source writes it, so a short `Picture::rgba_into` leaves zeros, never stale bytes.
 pub(crate) fn rgba_buf(d: Dims, what: &'static str, budget: &Budget, held: usize) -> Result<Vec<u8>, Error> {
+    let mut v = reserved(d, what, budget, held)?;
+    v.resize(d.len_usize(), 0); // `reserved` checked it fits a usize
+    Ok(v)
+}
+
+/// RENDER-PASSTHROUGH (LEDGER SR1465): the room [`rgba_buf`] asks for (the budget, then the allocator), answered and
+/// given back: a host's own conversion (`Picture::rgba_owned`) is made only after both said yes. Returns the length.
+pub(crate) fn rgba_room(d: Dims, what: &'static str, budget: &Budget, held: usize) -> Result<usize, Error> {
+    reserved(d, what, budget, held).map(|_| d.len_usize())
+}
+
+/// An empty buffer with room for `d`'s RGBA exactly, the budget asked first; else `Error::Room` by name.
+fn reserved(d: Dims, what: &'static str, budget: &Budget, held: usize) -> Result<Vec<u8>, Error> {
     let Ok(need) = usize::try_from(d.len()) else { return Err(Error::Room { what, need: usize::MAX, free: budget.free(held) }) };
     budget.fits(held, need).map_err(|(need, free)| Error::Room { what, need, free })?;
     let mut v = Vec::new();
     if refused_by_test(need) || v.try_reserve_exact(need).is_err() {
         return Err(Error::Room { what, need, free: 0 });
     }
-    v.resize(need, 0);
     Ok(v)
 }
 

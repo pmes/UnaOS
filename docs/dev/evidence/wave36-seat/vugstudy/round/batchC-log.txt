@@ -1,0 +1,35 @@
+load-gate: load 5.82 at 22:17:00 (release)
+[release] holes3 h 5 q 4: general stats: mesh: 43171 nodes (5895 corners), 29078 T10, dihedral 5.04 .. 173.31 deg, min face angle 20.21 deg, volume 9623.013842 mm3 (body 9623.008882); 8 round(s), 328 quality insertions, 54 relocations, 1 peeled, 5 untangling moves, 62 bad left
+[release] holes3: restart log: [("protection vertex", 2, 0.6007427056936265), ("protection vertex", 2, 0.5852709660483809), ("protection vertex", 2, 0.5711904495603672), ("protection vertex", 4, 0.5808184081914272), ("protection vertex", 2, 0.5868974103023383), ("tiling", 2, 0.36215905148488475), ("tiling", 2, 0.3901555407910797)]
+[release] holes3 h 5 q 4: MESH 3.285 s, 29078 tets, 43171 nodes, heap peak 19 MB
+[release] holes3: region 0..4 mm from a hole axis: 21879 tets, mean edge 0.783 mm
+[release] holes3: region 4..8 mm from a hole axis: 5582 tets, mean edge 1.726 mm
+[release] holes3: region 8..15 mm from a hole axis: 435 tets, mean edge 3.409 mm
+[release] holes3: region 15..30 mm from a hole axis: 548 tets, mean edge 3.491 mm
+[release] holes3: region 30..inf mm from a hole axis: 634 tets, mean edge 3.294 mm
+[release] holes3: segments round the hole's y = 0 rim: 30
+[release] holes3: PROBE_SHIFT index 3
+[release] holes3 h 5 q 4: RUN ic0: 32.469 s, heap peak 234 MB, Cost.bytes 234 MB, DOF 129513, road Pcg, iterations 868, residual 6.20e-10, energy 9.995874, peak vm 90.193
+real	0m35.780s
+exit=0
+load-gate: load 5.66 at 22:17:36 (release)
+[release] lug h 5 q 4: MESH 0.016 s, 930 tets, 2082 nodes, heap peak 0 MB
+[release] lug: PROBE_SHIFT index 1
+[release] lug h 5 q 4: RUN ic0: 0.588 s, heap peak 9 MB, Cost.bytes 9 MB, DOF 6246, road Pcg, iterations 573, residual 7.37e-10, energy 21.605539, peak vm 289.325
+real	0m0.615s
+exit=0
+load-gate: load 5.66 at 22:17:37 (release)
+[release] hole h 5 q 4: general stats: mesh: 17860 nodes (2488 corners), 11823 T10, dihedral 10.09 .. 163.08 deg, min face angle 22.29 deg, volume 9874.337824 mm3 (body 9874.336294); 2 round(s), 116 quality insertions, 16 relocations, 0 peeled, 0 untangling moves, 17 bad left
+[release] hole: restart log: [("tiling", 10, 2.351205042360362)]
+[release] hole h 5 q 4: MESH 0.695 s, 11823 tets, 17860 nodes, heap peak 7 MB
+[release] hole: region 0..4 mm from a hole axis: 7404 tets, mean edge 0.785 mm
+[release] hole: region 4..8 mm from a hole axis: 1958 tets, mean edge 1.724 mm
+[release] hole: region 8..15 mm from a hole axis: 404 tets, mean edge 3.466 mm
+[release] hole: region 15..30 mm from a hole axis: 982 tets, mean edge 3.200 mm
+[release] hole: region 30..inf mm from a hole axis: 1075 tets, mean edge 3.447 mm
+[release] hole: segments round the hole's y = 0 rim: 30
+[release] hole: PROBE_SHIFT index 0
+[release] hole h 5 q 4: RUN ic0: 5.924 s, heap peak 95 MB, Cost.bytes 95 MB, DOF 53580, road Pcg, iterations 518, residual 9.46e-10, energy 9.803855, peak vm 90.236
+real	0m6.628s
+exit=0
+BATCHC-DONE

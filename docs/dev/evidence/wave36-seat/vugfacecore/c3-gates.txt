@@ -1,0 +1,4 @@
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+deps lines naming Vug crates:     vug-view (vessels/vug-view/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+ledger-check: before the series GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3734 rows:; at the tip GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3737 rows:

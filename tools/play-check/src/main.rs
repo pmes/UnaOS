@@ -47,8 +47,11 @@ use std::sync::Arc;
 
 use gneiss_pal::dsp::avsync::{ManualTime, TimeSource};
 use gneiss_pal::dsp::image::encode_rgba;
-use gneiss_pal::dsp::video::{Chroma, Frame, Pixels, TestPattern, chroma_of};
-use stria::media::{AudioOut, FrameSink, Player, Tick};
+use gneiss_pal::dsp::video::{Frame, Pixels, TestPattern};
+#[cfg(test)]
+use gneiss_pal::dsp::video::Chroma; // SR1415: the conversion is the Player's now; the colour KAT below still names it
+use stria::media::{AudioOut, Player, Tick};
+use stria::media::FrameSink; // ONEFACE-FRAMESINK step 1 (SR1415): THE picture sink, timeline_core::render::FrameSink re-exported
 
 /// A headless audio device: takes stereo frames into a half-second ring and consumes them at
 /// `rate` frames per second of the manual clock while playing; records what it played.
@@ -113,20 +116,38 @@ struct Capture {
     want: Option<u64>,
     shown: Vec<(u64, i64, i64)>,
     clock: i64,
-    frame: Option<Frame>,
+    /// SR1415: the `--frame` picture as the Player handed it (pts, w, h, the bus's RGBA), and the last one handed.
+    frame: Option<(i64, u32, u32, Vec<u8>)>,
+    last: Option<(i64, u32, u32, Vec<u8>)>,
     /// `--i420-oracle` (VP8CORE SR40; I420Hi frames PLAYCHECKHI SR352).
     i420: Option<I420Oracle>,
     /// `--md5` (PLAYCHECKHI SR352): per presented frame, the md5 of its yuv bytes (None: no YUV planes).
     md5: Option<Vec<Option<String>>>,
 }
 impl FrameSink for Capture {
-    fn present(&mut self, f: &Frame, ordinal: u64) {
-        self.shown.push((ordinal, f.pts_ns, self.clock));
-        if self.want == Some(ordinal) {
-            self.frame = Some(f.clone());
-        }
-        self.compare_yuv(f);
+    fn present(&mut self, pts_ns: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.shown.push((u64::MAX, pts_ns, self.clock)); // the ordinal: read from the Player after the tick (SR1415)
+        self.last = Some((pts_ns, w, h, rgba.to_vec()));
     }
+}
+
+/// SR1415 (the seat's decision B): the decoder's own pixels for `--i420-oracle` / `--md5`, by a DIRECT decode of the file
+/// (its demuxer, the Player's decoder-or-stand-in `decode_swap::open` and its `DecodeSwap`), frames in presentation order;
+/// compared at the pts the Player's run presented, so the same frames are measured as when the sink carried the `Frame`.
+fn decoded_frames(bytes: Vec<u8>) -> Vec<Frame> {
+    let Ok(mut demux) = gneiss_pal::dsp::demux::Demuxer::open(bytes) else { return Vec::new() };
+    let Some(track) = demux.tracks().iter().find(|t| t.kind == gneiss_pal::dsp::demux::TrackKind::Video).cloned() else { return Vec::new() };
+    let mut dec = stria::decode_swap::open(&track);
+    let mut swap = stria::decode_swap::DecodeSwap::default();
+    let mut out = Vec::new();
+    while let Some(p) = demux.next_packet() {
+        if p.track == track.id {
+            if let Ok(d) = swap.decode(&mut dec, &track, &p) {
+                out.extend(d.frames);
+            }
+        }
+    }
+    out
 }
 
 /// A planar f32 dump: (channels, rate, planes).
@@ -225,18 +246,24 @@ fn main() {
     };
     let hz: u32 = arg(&args, "--hz").and_then(|s| s.parse().ok()).unwrap_or(60);
     let want: Option<u64> = arg(&args, "--frame").and_then(|s| s.parse().ok());
-    let bytes = std::fs::read(file).unwrap_or_else(|e| {
+    // DEMUX-READ-SPANS-PLAYER (LEDGER SR1438): the file through its source, opened once (the Player's own door, the bus's)
+    let opened = stria::file_at::open(std::path::Path::new(file)).map_err(|e| e.to_string()).and_then(|f| stria::media_open::Opened::from_source(f).map_err(|e| e.to_string())).unwrap_or_else(|e| {
         eprintln!("play-check: {file}: {e}");
         std::process::exit(2)
     });
     let time = ManualTime::new();
     let audio_out = arg(&args, "--audio-out");
     let device = audio_out.as_ref().map(|_| {
-        let rate = Player::probe_audio_rate(&bytes).max(1) as u64;
+        let rate = opened.audio_rate().max(1) as u64;
         std::sync::Arc::new(std::sync::Mutex::new(Device { time: time.clone(), rate, cap: rate / 2, pushed: Vec::new(), base: 0, base_t: 0, playing: false, cuts: Vec::new() }))
     });
     let aout: Option<Box<dyn AudioOut>> = device.as_ref().map(|d| Box::new(SharedDevice(d.clone())) as Box<dyn AudioOut>);
-    let mut p = Player::open(bytes, Arc::new(time.clone()), aout, hz).unwrap_or_else(|e| {
+    // SR1415: decision B; SR1438: those two oracle modes decode the file whole by design, so only they read it whole
+    let direct = (args.iter().any(|a| a == "--md5" || a == "--i420-oracle")).then(|| std::fs::read(file).unwrap_or_else(|e| {
+        eprintln!("play-check: {file}: {e}");
+        std::process::exit(2)
+    }));
+    let mut p = Player::open_opened(opened, Arc::new(time.clone()), aout, hz).unwrap_or_else(|e| {
         eprintln!("play-check: {file}: {e}");
         std::process::exit(2)
     });
@@ -244,15 +271,32 @@ fn main() {
     let name = std::path::Path::new(file).file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
     let i420 = arg(&args, "--i420-oracle").map(|d| I420Oracle::new(d, name));
     let md5 = args.iter().any(|a| a == "--md5").then(Vec::new);
-    let mut cap = Capture { want, shown: Vec::new(), clock: 0, frame: None, i420, md5 };
+    let mut cap = Capture { want, shown: Vec::new(), clock: 0, frame: None, last: None, i420, md5 };
     p.play();
     let max_ticks = (p.info().duration_ns / period + hz as u64 * 3) as usize;
     for _ in 0..max_ticks {
         cap.clock = p.clock_ns();
-        if p.tick(&mut cap) == Tick::Ended {
+        let n = cap.shown.len();
+        let t = p.tick(&mut cap);
+        if cap.shown.len() > n {
+            let ordinal = p.ordinal().expect("presented"); // SR1415: the ordinal from the Player
+            cap.shown.last_mut().unwrap().0 = ordinal;
+            if cap.want == Some(ordinal) {
+                cap.frame = cap.last.take();
+            }
+        }
+        if t == Tick::Ended {
             break;
         }
         time.advance(period);
+    }
+    if let Some(bytes) = direct {
+        let frames = decoded_frames(bytes);
+        for &(_, pts, _) in &cap.shown.clone() {
+            if let Some(f) = frames.iter().find(|f| f.pts_ns == pts) {
+                cap.compare_yuv(f);
+            }
+        }
     }
     let st = p.stats();
     let dr = p.drift();
@@ -262,15 +306,16 @@ fn main() {
     let mut extra = String::new();
     if let Some(n) = want {
         match &cap.frame {
-            Some(f) => {
-                let rgba = f.to_rgba_colour(p.colour(), p.video_track().map_or(Chroma::Nearest, chroma_of)); // AV1INBANDCOLOUR (SR366) PLAYCHECK-COLOUR: BusSink's conversion (`Player::colour`, `chroma_of`)
-                let counter = TestPattern::read_counter(&rgba, f.width, f.height);
-                extra += &format!(",\"frame\":{n},\"frame_pts\":{:.6},\"frame_size\":[{},{}],\"frame_fnv\":\"{:x}\",\"counter\":{}", f.pts_ns as f64 / 1e9, f.width, f.height, fnv1a(&rgba), counter.map(|c| c.to_string()).unwrap_or("null".into()));
+            Some((f_pts, f_w, f_h, rgba)) => {
+                // AV1INBANDCOLOUR (SR366) PLAYCHECK-COLOUR: BusSink's conversion; SR1415: the Player makes it and hands it here
+                let (f_pts, f_w, f_h) = (*f_pts, *f_w, *f_h);
+                let counter = TestPattern::read_counter(rgba, f_w, f_h);
+                extra += &format!(",\"frame\":{n},\"frame_pts\":{:.6},\"frame_size\":[{},{}],\"frame_fnv\":\"{:x}\",\"counter\":{}", f_pts as f64 / 1e9, f_w, f_h, fnv1a(rgba), counter.map(|c| c.to_string()).unwrap_or("null".into()));
                 if counter.is_some() && counter != Some(n as u32) {
                     ok = false;
                 }
                 if let Some(out) = arg(&args, "--out") {
-                    let png = encode_rgba(f.width, f.height, &rgba).unwrap_or_else(|e| {
+                    let png = encode_rgba(f_w, f_h, rgba).unwrap_or_else(|e| {
                         eprintln!("play-check: {out}: png {e:?}");
                         std::process::exit(2)
                     });

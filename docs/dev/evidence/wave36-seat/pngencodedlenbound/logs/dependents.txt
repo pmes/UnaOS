@@ -1,0 +1,670 @@
+/dev/vda            252G   50G       19G  73% /
+   Compiling futures-core v0.3.34
+   Compiling tokio v1.54.1
+   Compiling async-channel v2.5.0
+   Compiling libc v0.2.190
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling hevc_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/hevc_core)
+   Compiling bandy v0.1.0 (/home/user/exec/striaexport/libs/bandy)
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/striaexport/libs/gneiss_pal)
+   Compiling winnow v1.0.4
+   Compiling facet v0.1.0 (/home/user/exec/striaexport/handlers/facet)
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling getrandom v0.3.4
+   Compiling serde_spanned v1.1.2
+   Compiling toml_datetime v1.1.2+spec-1.1.0
+   Compiling toml_writer v1.1.3+spec-1.1.0
+   Compiling tempfile v3.27.0
+   Compiling toml v1.1.8+spec-1.1.0
+    Finished `test` profile [unoptimized] target(s) in 11.33s
+     Running tests/oracles.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/facet/b04acdf5c4b68bf9/out/oracles-b04acdf5c4b68bf9)
+
+running 8 tests
+test edits_are_non_destructive_and_export_png ... ok
+test exif_orientation_is_applied_on_open ... ok
+test pixel_core_agrees_with_the_second_opinion ... ok
+test refusals_name_the_format_and_never_fall_back ... ok
+test exif_orientation_facet_reader_agrees_with_pixel_core ... ok
+test triangle_resize_matches_an_independent_triangle_filter ... ok
+test eyes_suite_goldens ... ok
+test png_writer_round_trips_through_an_independent_decoder ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+   Compiling libm v0.2.16
+   Compiling cfg_aliases v0.2.2
+   Compiling num-traits v0.2.19
+   Compiling foldhash v0.2.0
+   Compiling thiserror v2.0.21
+   Compiling equivalent v1.0.2
+   Compiling hashbrown v0.17.1
+   Compiling libloading v0.8.9
+   Compiling syn v2.0.119
+   Compiling zerocopy v0.8.59
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling indexmap v2.14.2
+   Compiling rustc-hash v1.1.0
+   Compiling naga-types v30.0.1
+   Compiling geom_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/geom_core)
+   Compiling naga v30.0.1
+   Compiling bytemuck_derive v1.12.1
+   Compiling parking_lot_core v0.9.12
+   Compiling bit-vec v0.9.1
+   Compiling ash v0.38.0+1.3.281
+   Compiling once_cell v1.21.4
+   Compiling codespan-reporting v0.13.1
+   Compiling svg_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/svg_core)
+   Compiling bit-set v0.10.0
+   Compiling git_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/vcs/git_core)
+   Compiling wayland-sys v0.31.11
+   Compiling bytemuck v1.25.2
+   Compiling spirv v0.4.0+sdk-1.4.341.0
+   Compiling scopeguard v1.2.0
+   Compiling static_assertions v1.1.0
+   Compiling smallvec v1.16.2
+   Compiling raw-window-handle v0.6.2
+   Compiling allocator-api2 v0.2.21
+   Compiling khronos-egl v6.0.0
+   Compiling arrayvec v0.7.8
+   Compiling zerocopy-derive v0.8.59
+   Compiling hashbrown v0.16.1
+   Compiling wgpu-types v30.0.1
+   Compiling lock_api v0.4.14
+   Compiling zip_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/fs/zip_core)
+   Compiling half v2.7.1
+   Compiling sketch_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/sketch_core)
+   Compiling dlib v0.5.3
+   Compiling wgpu-hal v30.0.1
+   Compiling serde_core v1.0.229
+   Compiling presser v0.3.1
+   Compiling gpu-allocator v0.28.0
+   Compiling mesh_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/mesh_core)
+   Compiling parking_lot v0.12.5
+   Compiling ordered-float v5.5.0
+   Compiling profiling v1.0.18
+   Compiling renderdoc-sys v1.1.0
+   Compiling glow v0.17.0
+   Compiling brep_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/brep_core)
+   Compiling wgpu-core v30.0.1
+   Compiling wgpu-naga-bridge v30.0.1
+   Compiling serde_json v1.0.154
+   Compiling litrs v1.0.0
+   Compiling document-features v0.2.12
+   Compiling scan_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/scan_core)
+   Compiling wgpu-core-deps-windows-linux-android v30.0.1
+   Compiling wgpu v30.0.1
+   Compiling chrono v0.4.45
+   Compiling serde v1.0.229
+   Compiling make_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/make_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/doc_core)
+   Compiling bandy v0.1.0 (/home/user/exec/striaexport/libs/bandy)
+   Compiling pollster v1.0.1
+   Compiling principia v0.1.0 (/home/user/exec/striaexport/handlers/principia)
+   Compiling doc_host v0.1.0 (/home/user/exec/striaexport/libs/doc_host)
+   Compiling euclase v0.1.0 (/home/user/exec/striaexport/libs/euclase)
+   Compiling photo_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/photo_core)
+   Compiling vug-view v0.1.0 (/home/user/exec/striaexport/vessels/vug-view)
+    Finished `test` profile [unoptimized] target(s) in 2m 16s
+     Running tests/photo.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/vug-view/01f8d85fd46ff302/out/photo-01f8d85fd46ff302)
+
+running 46 tests
+test a_click_on_the_more_line_turns_the_page ... ok
+test a_card_taller_than_the_sheet_pages_and_enters_whole ... ok
+test a_document_whose_photo_is_missing_opens_bare_and_names_it ... ok
+test a_glyph_after_a_paged_card_sits_at_the_paged_height ... ok
+test a_glyph_in_a_full_band_stays_at_its_last_free_y_and_the_corner_says_so ... ok
+test a_glyph_not_moved_has_no_leader ... ok
+test a_glyph_pushed_past_the_bottom_lifts_above_its_obstacle ... ok
+test a_glyph_taller_than_the_free_band_is_clipped_and_the_corner_says_so ... ok
+test a_glyph_wider_than_the_sheet_keeps_its_anchor_x_and_the_corner_says_so ... ok
+test a_camera_line_writes_the_store_and_the_next_side_reads_it ... ok
+test a_proposal_enters_through_apply_as_and_a_refused_one_never ... ok
+test a_dragged_crop_saves_beside_the_photo_and_reopens_measured ... ok
+test a_refusal_after_two_withdraws_both ... ok
+test a_refusal_names_its_why ... ok
+test a_camera_flag_line_sets_the_side_and_clear_returns_it_to_the_lattice ... ok
+test a_set_enters_whole_and_undoes_in_one_step ... ok
+test a_set_is_one_card_entered_by_one_enter_and_refused_by_one_escape ... ok
+test a_set_verified_before_a_panel_delete_enters_in_the_journal_names ... ok
+test a_meta_free_crop_carries_the_principal_pref_on_reopen ... ok
+test a_side_photo_with_no_first_photo_refuses_by_name ... ok
+test a_single_extrude_offered_before_a_panel_delete_enters_in_the_journal_names ... ok
+test a_single_verified_before_a_panel_delete_enters_in_the_journal_names ... ok
+test a_side_photo_proposes_the_extrude_and_the_journal_records_it ... ok
+test a_sketched_line_saved_over_a_photo_reopens_with_the_underlay_at_the_same_paper_mm ... ok
+test a_saved_crop_outranks_a_stale_principal_pref_on_reopen ... ok
+test a_stale_request_id_changes_nothing ... ok
+test a_raised_side_photo_reads_its_thickness_and_names_the_camera ... ok
+test a_sketched_line_survives_the_crop_at_the_same_paper_mm ... ok
+test a_wide_anchored_glyph_over_the_column_is_pushed_down_to_its_foot ... ok
+test a_sketched_line_survives_the_crop_and_reopens_from_the_crop_alone_at_the_same_paper_mm ... ok
+test an_anchored_glyph_over_the_listed_column_moves_right_with_a_leader ... ok
+test enter_during_the_stream_is_refused_by_name ... ok
+test a_typed_camera_line_sets_the_pref_and_the_corner_reads_it ... ok
+test escape_cancels_the_crop_and_writes_nothing ... ok
+test intent_sends_one_propose_over_the_bus ... ok
+test hole_proposals_on_the_photo ... ok
+test proposals_for_the_live_request_are_offered ... ok
+test a_stored_camera_height_sets_the_side_camera_with_no_argument ... ok
+test the_more_line_paints_active_under_the_cursor_and_ink_off_it ... ok
+test photo_opens_as_its_measured_sketch ... ok
+test three_streamed_proposals_settle_on_the_terminal ... ok
+test two_anchored_cards_at_one_anchor_stack_without_overlap ... ok
+test a_wrong_side_photo_refuses_the_extrude_by_its_thickness ... ok
+test the_carried_document_saves_beside_the_original_photo ... ok
+test underlay_is_dark_at_the_part_and_light_at_the_paper ... ok
+test the_r_key_arms_the_crop_as_the_crop_line_does ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 107.05s
+
+     Running tests/view.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/vug-view/0d2017631954f100/out/view-0d2017631954f100)
+
+running 12 tests
+test files_open_through_mesh_core ... ok
+test home_sees_the_model_and_the_grid ... ok
+test onshape_right_click_does_not_orbit ... ok
+test orbit_keeps_the_pivot_under_the_cursor ... ok
+test presets_keep_menu_and_orbit_apart ... ok
+test click_picks_and_highlights ... ok
+test viewer_takes_the_real_buttons ... ok
+test viewer_takes_the_surface_wire ... ok
+test cube_front_view_pixels_and_png ... ok
+test zoom_keeps_the_cursor_point_under_the_cursor ... ok
+test the_question_key_lists_the_shortcuts_over_a_live_face ... ok
+test hundred_thousand_triangles_frame_time ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+   Compiling crypto_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/sys/crypto_core)
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling tls_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/sys/tls_core)
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling pdf_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/web/pdf_core)
+    Finished `test` profile [unoptimized] target(s) in 5.55s
+     Running tests/write.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/pdf_core/0471d5fe8274cba5/out/write-0471d5fe8274cba5)
+
+running 13 tests
+test builder_page_renders_to_the_pinned_pixels ... ok
+test builder_images_jpeg_passthrough_and_length_check ... ok
+test crypt_filters_are_stripped_and_length_made_direct ... ok
+test pdf2_page_renders_the_same_after_save ... ok
+test from_rgba_prints_what_you_see ... ok
+test save_drops_the_unreachable_and_object_streams ... ok
+test save_round_trips_every_xref_shape ... ok
+test builder_text_font_shared_and_cff_refused ... ok
+test save_update_adds_a_missing_info_and_refuses_a_rebuilt_xref ... ok
+test save_update_appends_an_edited_info ... ok
+test serializer_syntax_reads_back ... ok
+test pixel_core_deflate_inflates_back ... ok
+test builder_text_round_trips_through_pdf3 ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Compiling pixel_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/pixel_core)
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling svg_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/svg_core)
+    Finished `test` profile [unoptimized] target(s) in 2.22s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/svg_core/40043ffe5058e2e6/out/svg_core-40043ffe5058e2e6)
+
+running 31 tests
+test css::tests::declarations ... ok
+test css::tests::selectors_match ... ok
+test color::tests::colours ... ok
+test fe::tests::morphology_and_tile ... ok
+test fe::tests::composite_and_blend ... ok
+test fe::tests::box_sizes_and_kernel_mass ... ok
+test fe::tests::color_space_round_trip ... ok
+test fe::tests::transfer_tables_and_matrices ... ok
+test fe::tests::turbulence_reference_values ... ok
+test filter::tests::css_filter_api_on_a_layer ... ok
+test fmath::tests::functions ... ok
+test filter::tests::filter_function_lists ... ok
+test fmath::tests::mathone_equals_libm ... ok
+test geom::tests::arc_center_parameterization ... ok
+test geom::tests::mathone_arc_half_turn_is_two_cubics ... ok
+test geom::tests::path_grammar ... ok
+test geom::tests::view_box ... ok
+test geom::tests::transforms ... ok
+test image::tests::data_urls ... ok
+test raster::tests::blending ... ok
+test paint::tests::radial_centered_and_focal ... ok
+test paint::tests::spread_and_linear ... ok
+test stroke::tests::dashes_and_dots ... ok
+test stroke::tests::line_areas ... ok
+test stroke::tests::closed_square_ring_and_joins ... ok
+test style::tests::computed_values ... ok
+test style::tests::cascade_order ... ok
+test xml::tests::elements_attributes_namespaces ... ok
+test xml::tests::entities_cdata_and_normalization ... ok
+test raster::tests::rules_and_clipping ... ok
+test xml::tests::refusals ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/digests.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/svg_core/09d86284354fc2e9/out/digests-09d86284354fc2e9)
+
+running 1 test
+test pinned_digests ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/oracle.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/svg_core/c6fe4920423b2e6e/out/oracle-c6fe4920423b2e6e)
+
+running 1 test
+test chromium_oracle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pixel_face.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/svg_core/6abb626b5eee1cce/out/pixel_face-6abb626b5eee1cce)
+
+running 3 tests
+test decode_at_requested_size ... ok
+test sniff_and_decode_intrinsic ... ok
+test raster_image_inside_svg ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/render_kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/svg_core/651f758e76f6f3ef/out/render_kat-651f758e76f6f3ef)
+
+running 12 tests
+test fill_rules_opacity_and_group_layer ... ok
+test clip_path_mask_and_use ... ok
+test filters_blur_keeps_mass_and_symmetry ... ok
+test filters_color_interpolation_linear_vs_srgb ... ok
+test filters_css_functions_and_invalid_references ... ok
+test intrinsic_sizes_and_refusals ... ok
+test filters_region_flood_offset_morphology ... ok
+test rect_viewbox_and_half_pixel_edges ... ok
+test linear_gradient_midpoint_and_spread ... ok
+test stroke_joins_and_dashes ... ok
+test style_sheet_and_inheritance ... ok
+test text_draws_with_fonts ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests svg_core
+
+running 1 test
+test unaos/libs/media/svg_core/src/lib.rs - (line 24) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.11s; merged doctests compilation took 0.11s
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling timeline_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/timeline_core)
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+   Compiling export_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/export_core)
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 8.56s
+     Running tests/fit.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/7c3d3d9a3466d612/out/fit-7c3d3d9a3466d612)
+
+running 6 tests
+test striaexportfit_closed_form ... ok
+test striaexportfit_margin_covers_the_matrix ... ok
+test striaexportfit_skip_word ... ok
+test striaexportfit_h264_bound_holds_on_noise ... ok
+test striaexportfit_full_volume_says_what_it_removed ... ok
+test striaexportfit_size_against_written ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.67s
+
+     Running tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/0dba65f00621f6ff/out/kat-0dba65f00621f6ff)
+
+running 5 tests
+test striaexport_estimate_is_closed_form ... ok
+test striaexport_refusals_read_as_sentences ... ok
+test striaexport_aac_cap_is_refused ... ok
+test striaexport_host_pcm16_is_to_i16 ... ok
+test striaexport_wav_raw_png_files ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/stop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/export_core/57f83125405f5c54/out/stop-57f83125405f5c54)
+
+running 2 tests
+test striaexport_stop_after_a_failed_write_leaves_nothing ... ok
+test striaexport_stop_leaves_the_whole_files ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling http_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/net/http_core)
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/striaexport/libs/gneiss_pal)
+   Compiling unafs v0.1.0 (/home/user/exec/striaexport/unaos/libs/fs/unafs)
+   Compiling usage_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/fs/usage_core)
+    Finished `test` profile [unoptimized] target(s) in 5.02s
+     Running tests/card.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/fa31da9ee3d58b22/out/card-fa31da9ee3d58b22)
+
+running 8 tests
+test c2_the_card_waits_for_the_pointer_to_rest ... ok
+test c5_the_key_shows_the_card_of_the_selection ... ok
+test c4_the_card_stays_in_the_view ... ok
+test c1_the_words_per_kind ... ok
+test c6_a_list_row_has_the_same_card ... ok
+test c3_the_preview_arrives_without_moving_the_card ... ok
+test c7_the_list_offers_only_what_frees_something ... ok
+test hover_frames ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.79s
+
+     Running tests/face.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/usage_core/762e83984c4c0cef/out/face-762e83984c4c0cef)
+
+running 2 tests
+test versions_panel_and_resize ... ok
+test a_person_explores_the_volume ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.55s
+
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling git_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/vcs/git_core)
+    Finished `test` profile [unoptimized] target(s) in 1.83s
+     Running tests/deflate.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/git_core/8f839810ae8151ef/out/deflate-8f839810ae8151ef)
+
+running 3 tests
+test forced_block_types ... ok
+test reference_zlib_accepts ... ok
+test roundtrip_every_level ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.26s
+
+   Compiling svg_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/svg_core)
+   Compiling pixel_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/pixel_core)
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling photo_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/cad/photo_core)
+    Finished `test` profile [unoptimized] target(s) in 2.35s
+     Running tests/photo.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/photo_core/cf68be2403c90eb0/out/photo-cf68be2403c90eb0)
+
+running 32 tests
+test a_jpeg_com_crop_opens_cropped ... ok
+test a_jpeg_xmp_crop_opens_cropped ... ok
+test a_four_field_crop_reads_as_before ... ok
+test a_cropped_png_carries_its_principal_point ... ok
+test a_thin_side_alongside_the_plate_edge_is_kept ... ok
+test a_thin_side_fits_two_parallel_lines ... ok
+test a_thin_side_gap_does_not_split_it ... ok
+test a_six_field_crop_carries_its_principal_point ... ok
+test a_webp_xmp_crop_opens_cropped ... ok
+test a_thin_side_on_a_lattice_line_is_kept ... ok
+test a_ztxt_crop_opens_cropped ... ok
+test an_itxt_crop_opens_cropped_plain_and_compressed ... ok
+test dlt_kat ... ok
+test dp_kat ... ok
+test a_thin_side_off_the_lattice_is_kept ... ok
+test clipped_refuses ... ok
+test a_thin_side_off_the_axes_is_parallel ... ok
+test good_photo_measures_the_part ... ok
+test flat_photo_is_sr503 ... ok
+test otsu_kat ... ok
+test pratt_kat ... ok
+test lens_photo_recovers_k1 ... ok
+test no_grid_refuses ... ok
+test relations_off_the_paper_axes ... ok
+test lens_term_about_the_principal_point ... ok
+test side_parallax_cropped_photo_takes_principal_point ... ok
+test side_parallax_corrects_raised_photo ... ok
+test side_photo_gives_thickness ... ok
+test the_first_crop_in_the_file_wins_whatever_its_chunk ... ok
+test side_photo_of_another_part_refuses ... ok
+test side_parallax_square_camera_takes_camera_mm ... ok
+test unsquare_refuses ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 59.74s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+   Compiling gneiss_pal v0.1.0 (/home/user/exec/striaexport/libs/gneiss_pal)
+   Compiling unafs v0.1.0 (/home/user/exec/striaexport/unaos/libs/fs/unafs)
+   Compiling elessar v0.1.0 (/home/user/exec/striaexport/libs/elessar)
+   Compiling usage_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/fs/usage_core)
+   Compiling matrix v0.1.0 (/home/user/exec/striaexport/handlers/matrix)
+   Compiling amber_bytes v0.1.0 (/home/user/exec/striaexport/handlers/amber_bytes)
+    Finished `test` profile [unoptimized] target(s) in 5.40s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/8db8566482801c02/out/amber_bytes-8db8566482801c02)
+
+running 8 tests
+test disks::tests::plist_parses_diskutil_shapes ... ok
+test disks::tests::macos_disks_from_plists ... ok
+test layout::tests::sizes_and_refusals ... ok
+test layout::tests::card_layout_is_the_golden_plan ... ok
+test policy::tests::block_devices_need_both_keys ... ok
+test policy::tests::images_yes_everything_else_no ... ok
+test signer::tests::sha256_known_answers ... ok
+test disks::tests::synthetic_sysfs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/amber.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/7c6830ee54c8b40c/out/amber-7c6830ee54c8b40c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/c36bac9095aa905e/out/amber_bytes-c36bac9095aa905e)
+
+running 1 test
+test gpt_tests::gpt_show_reads_the_golden_card ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/amber_cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/cda82962190bc619/out/amber_cli-cda82962190bc619)
+
+running 5 tests
+test dry_run_and_size_bound_signature ... ok
+test python_fixture_verifies_and_is_healthy ... ok
+test bus_wire_end_to_end ... ok
+test card_end_to_end ... ok
+test recover_end_to_end ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.33s
+
+     Running tests/usage_cli.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/amber_bytes/f98e7a5e277f5204/out/usage_cli-f98e7a5e277f5204)
+
+running 4 tests
+test a_host_folder ... ok
+test fit_speaks_plainly ... ok
+test usage_prints_the_parts_the_tree_and_the_outdated_first_list ... ok
+test the_picture_of_the_view ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+   Doc-tests amber_bytes
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

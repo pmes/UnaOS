@@ -1,0 +1,46 @@
+== cargo check -p geom_core --no-default-features
+    Checking libm v0.2.16
+    Checking geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `dev` profile [unoptimized] target(s) in 1.39s
+rc=0
+== go-red: a std::vec::Vec path planted at the tail of linalg.rs
+    Checking geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+error[E0433]: cannot find module or crate `std` in this scope
+   --> unaos/libs/cad/geom_core/src/linalg.rs:968:25
+    |
+968 | pub fn nostd_gored() -> std::vec::Vec<u8> { std::vec::Vec::new() }
+    |                         ^^^ use of unresolved module or unlinked crate `std`
+    |
+    = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+help: consider importing this module
+    |
+ 35 + use alloc::vec;
+    |
+help: if you import `vec`, refer to it directly
+    |
+968 - pub fn nostd_gored() -> std::vec::Vec<u8> { std::vec::Vec::new() }
+968 + pub fn nostd_gored() -> vec::Vec<u8> { std::vec::Vec::new() }
+    |
+
+error[E0433]: cannot find module or crate `std` in this scope
+   --> unaos/libs/cad/geom_core/src/linalg.rs:968:45
+    |
+968 | pub fn nostd_gored() -> std::vec::Vec<u8> { std::vec::Vec::new() }
+    |                                             ^^^ use of unresolved module or unlinked crate `std`
+    |
+    = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+help: consider importing this struct
+    |
+ 35 + use alloc::vec::Vec;
+    |
+help: if you import `Vec`, refer to it directly
+    |
+968 - pub fn nostd_gored() -> std::vec::Vec<u8> { std::vec::Vec::new() }
+968 + pub fn nostd_gored() -> std::vec::Vec<u8> { Vec::new() }
+    |
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `geom_core` (lib) due to 2 previous errors
+rc=101
+restore sha256 before=1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6  - after=1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6  -
+IDENTICAL

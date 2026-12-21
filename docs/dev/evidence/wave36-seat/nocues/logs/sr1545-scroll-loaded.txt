@@ -1,0 +1,9 @@
+
+running 1 test
+test finderthumbs_scroll_5000_photos has been running for over 60 seconds
+FINDERTHUMBS scroll: 5000 rows, longest frame of asks 644.978µs (a measure, not asserted), most asks a frame 30 of 30 rows; asked at the rest 30; runs while scrolling 2; bottom 30 filled in 1.752642786s after stopping; worker runs 32 dropped 1 max_running 1
+test finderthumbs_scroll_5000_photos ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 76.82s
+
+rc=0

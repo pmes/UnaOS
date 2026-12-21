@@ -1,0 +1,2 @@
+valid Ok(())
+enclosure r 1 h 4 q Some(2): REFUSED 95.5s | NotConforming: the mesh did not conform to the body within 17 rounds; it never settled near (57.956, 2.000, 33.000), where the chain reconciliation check failed in 17 of them | 1:protection(1.5s) 2:protection(5.0s) 3:protection(4.7s) 4:protection(5.4s) 5:protection(5.5s) 6:tiling(7.7s) 7:protection(6.1s) 8:tiling(8.5s) 9:inverted(12.8s) 10:protection(6.4s) 11:inverted(11.9s) 12:tiling(10.3s) 13:surface-refused(9.6s)

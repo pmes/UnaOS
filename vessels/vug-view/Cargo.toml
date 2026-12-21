@@ -14,6 +14,9 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+# VUGFACECORE (SR1326): the face core — what the face does that is not the window, the input source, the files or the
+# blit (camera, raster, model seam, extrude road). euclase is no longer linked (the camera's f32 maths is the core's).
+vugface_core = { path = "../../unaos/libs/cad/vugface_core" }
 # The ONE geometry: mesh_core (VUGMESH SR466) — readers, weld, bounds, the f32 buffers, the BVH pick; named only in src/model.rs.
 mesh_core = { path = "../../unaos/libs/cad/mesh_core" }
 # VUGFACE2 (SR485): the sketch face — sketch_core holds the sketch (src/sketch.rs), brep_core the body (src/extrude.rs), geom_core the plane hit.
@@ -32,14 +35,20 @@ doc_host = { path = "../../libs/doc_host" }
 # VUGFACEDEVIATION (SR525): scan_core measures an opened scan against the document (src/deviation.rs): the ONE design
 # builder `design_of`, `measure`, `shade` and the ONE ramp `colour`.
 scan_core = { path = "../../unaos/libs/cad/scan_core" }
-euclase = { path = "../../libs/euclase" }
 palette_core = { path = "../../unaos/libs/sys/palette_core" }
 pixel_core = { path = "../../unaos/libs/media/pixel_core" }
 bandy = { path = "../../libs/bandy" }
 tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
 log = "0.4"
+# EXPORT (SR1523): gneiss_pal's ONE host file writer (`fs::save_bytes`) for an exported part, its network face off (Facet's
+# spelling; no crate the lock does not hold). The macOS table below adds its default features for the window.
+gneiss_pal = { path = "../../libs/gneiss_pal", default-features = false }
 
 # The window: quartzite's AppKit image surface (macOS first; other backends follow quartzite).
 [target.'cfg(target_os = "macos")'.dependencies]
 quartzite = { path = "../../libs/quartzite", default-features = false }
 gneiss_pal = { path = "../../libs/gneiss_pal" }
+
+[dev-dependencies]
+# EXPORT (SR1523): tests/export.rs reads an exported STEP back (in tree).
+step_core = { path = "../../unaos/libs/cad/step_core" }

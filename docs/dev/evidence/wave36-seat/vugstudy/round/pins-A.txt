@@ -1,0 +1,72 @@
+load-gate: load 5.39 avail 14972 MB at 22:18:20
+   Compiling geom_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/geom_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/sketch_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/mesh_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/material_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/brep_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/volmesh_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 8.38s
+     Running tests/durable_names.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/cbba0244c8610229/out/durable_names-cbba0244c8610229)
+
+running 4 tests
+test a_word_that_names_no_face_refuses_with_brep_cores_reason ... ok
+test two_words_of_one_face_are_one_face ... ok
+test the_heap_a_mesh_body_adds_on_the_largest_fixtures ... ok
+test the_general_road_selects_by_durable_words_and_refuses_the_shared_index_word ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.62s
+
+     Running tests/general_kirsch.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/fea_core/02359f66cbbf076e/out/general_kirsch-02359f66cbbf076e)
+
+running 1 test
+test kirsch_on_both_roads_meets_heywood ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.07s
+
+     Running tests/durable.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/215f02194b4cc364/out/durable-215f02194b4cc364)
+
+running 3 tests
+test an_unresolved_size_word_refuses_by_name ... ok
+test every_road_tags_against_the_body_it_was_asked_to_mesh ... ok
+test a_size_field_names_its_face_by_the_durable_word ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.34s
+
+     Running tests/general.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/bcf1ff0e6df050ae/out/general-bcf1ff0e6df050ae)
+
+running 6 tests
+test a_curved_element_its_wall_inverts_is_untangled ... ok
+test curved_volume_converges_at_the_quadratic_rate ... ok
+test every_swept_fixture_on_both_roads ... ok
+test every_fixture_meshes_and_holds_its_closed_forms ... ok
+test mesh_body_chooses_the_road ... ok
+test hole_walls_are_on_their_circles_and_meshes_are_deterministic ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 63.09s
+
+     Running tests/general_budget.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/54c1724b4f6055a9/out/general_budget-54c1724b4f6055a9)
+
+running 1 test
+test past_the_budget_refuses_too_large_before_meshing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.01s
+
+     Running tests/general_cost.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/b3e757bccf69a41c/out/general_cost-b3e757bccf69a41c)
+
+running 1 test
+test wall_time_and_peak_bytes_per_fixture ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.63s
+
+     Running tests/general_refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/846fdfb99047690b/out/general_refuse-846fdfb99047690b)
+
+running 4 tests
+test sharp_corners_and_edges_refuse_by_name ... ok
+test size_field_refusals_name_what ... ok
+test bodies_outside_the_road_refuse_by_name ... ok
+test the_round_bound_refuses_not_conforming ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+
+PINS-DONE
