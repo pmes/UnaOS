@@ -124,7 +124,7 @@ impl TrashFs for Mt {
     /// unreadable index is said and answered `None`; trash_core then finds no row and `restore` refuses before any
     /// write (the trait cannot carry the error: libs/fs/trash_core, owed there).
     fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> { // BUSYJOIN (SR10237): the trait carries the error now (trash_core): `restore` says "trash index unreadable", never "not-in-trash"
-        match self.0.read_whole(path, INDEX_MAX) {
+        match read_index(&self.0, path) {
             Ok(b) => Ok(Some(b)),
             Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => Ok(None),
             Err(e) => {
@@ -495,10 +495,24 @@ pub fn empty_counted() -> Result<(usize, u64, u64), String> {
     Ok((n, bytes, ms))
 }
 
-/// The largest `.Trash/.index` the kernel adopts whole (one line per trashed item): FATREPLACE's one-call read size (1 MiB), so
-/// `MountTable::read_whole` (one stat, ONE read) takes the whole old index or the whole new one against a replace; over it, refused
-/// (`too-big`), never a part. (BUSYKERNEL SR10235 had 4 MiB.)
+/// The largest `.Trash/.index` the kernel adopts whole (one line per trashed item): FATREPLACE's one-call read size (1 MiB; BUSYKERNEL
+/// SR10235 had 4 MiB). Over it the index is refused (`too-big`), never read in part.
 const INDEX_MAX: usize = 1 << 20;
+
+/// The whole index, old or new, against a `MountTable::replace` that lands meanwhile. `read_whole` is one stat, then ONE read of that
+/// size; a replace between the two by a longer index would leave its head only. So the size is asked again: a difference (or a
+/// short read, the shorter index) reads again, at most 3 times, then busy. An equal size is whole: one read crosses no publish.
+fn read_index(mt: &MountTable, path: &str) -> Result<Vec<u8>, crate::fs::vfs::VfsError> {
+    use crate::fs::vfs::VfsError;
+    for _ in 0..3 {
+        match mt.read_whole(path, INDEX_MAX) {
+            Ok(b) if mt.stat(path)?.size == b.len() as u64 => return Ok(b),
+            Ok(_) | Err(VfsError::Backend("short-read")) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(VfsError::Backend("busy"))
+}
 
 // ── FATREPLACE (LEDGER SR10253, BP-storage-14) — TAIL-APPENDED ──────────────────────────────────────────────────────
 
