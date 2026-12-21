@@ -1,0 +1,20 @@
+Pi image at ba1d3f1c2 (UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1 ./arroyo kernel8), booted by hand on raspi4b, 300 s wall,
+with an SD image: make-pi-img.sh over target/pi_baremetal + a 4 MiB unafs volume (no HELLO.BIN / K3PAT.BIN on it)
+[memroom] leg=cap slot=0 refused=true reason=cap held_kb=3152
+[memroom] leg=global slot=0 refused=true reason=global held_kb=7256 want_kb=8192 others_kb=0 k_kb=0
+[memroom] leg=second slot=1 refused=true reason=global held_kb=76
+[memroom] leg=oom launched=1/1 oom_exit_oom=1 oom_exit_1=0
+[memroom] leg=fault launched=1 oom_fault=1
+[memroom] leg=elf slot=0 held_kb=76 drift=0 total_before_kb=0 total_after_kb=0
+[memroom] leg=list off=524288 cap=32768 got=32768 rise_kb=32
+[memroom] leg=query cap=4096 hits=372 more=true rise_kb=41
+[memroom] leg=vol fs=fat dir=/MRG2DIR entries=40 bytes=1260 windows=28 equal=true control=differs
+[memroom] leg=vol fs=unafs dir=/memroom-g2 entries=300 bytes=71691 windows=1183 equal=true control=differs
+[memroom] leg=kill reaped=true pend_mid_kb=1024 before=[0, 0, 0, 0, 0, 0] after=[0, 0, 0, 0, 0, 0] run_held=false run_free=true
+:: MEMROOM: cap=ok global=ok second=ok kdf=- read=- oom=ok elf=ok list=ok vol=fat:ok,unafs:ok query=ok kill=ok leaked_kb=0 drift=0 cards=0 pool=frames -> PASS ::
+:: U4: process model FAIL — witness=0x0 orphan_echild=1 killed=0 done=2 (want nonzero / 1 / 0 / 2) ::
+:: U6: general object table FAIL — witness=0x5 kinds_ok=true killed=0 done=1 (want 0xf / true / 0 / 1) ::
+:: IMG-SIG: code-signing principal = IMAGE_SHA256 (FIPS KATs, image discrimination, name-collision residual closed) FAIL [w=0x3f/0x7f] ::
+:: K3-mount: native unafs volume located (base_lba=245760, 2048 blocks) + superblock v7 mounted + ls/cat byte-verified FAIL [w=0x15f] ::
+[u7stk] at=after:k1_atr task=69:u7-launch sp=0x2adae40 low=0x2ad3000 top=0x2adb000 len=32768 used=448 hw=13200 headroom=19568
+[u7stk] at=after:k1_persist task=69:u7-launch sp=0x2adae40 low=0x2ad3000 top=0x2adb000 len=32768 used=448 hw=32768 headroom=0

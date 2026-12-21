@@ -1,0 +1,3 @@
+vein_ring3 heap::tests::holocron_request_worst_fits with the old REQ_WORST (6 x FRAME_MAX):
+out (65536 B) refused in a heap of 65536 B (REQ_WORST = 24888)
+test result: FAILED. 5 passed; 1 failed
