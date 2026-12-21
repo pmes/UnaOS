@@ -11250,6 +11250,21 @@ pub fn spawn_joinable_stack(name: &'static str, entry: fn(usize), arg: usize, cp
     JoinHandle { done, id }
 }
 
+/// STACKFIX (LEDGER SR10277): the current task's lifetime stack high-water in bytes (the `witness` paint), or `None` in a
+/// build without the paint or outside a task. The caller masks IRQs, as for [`current_stack_bounds`].
+pub fn current_stack_high() -> Option<usize> {
+    #[cfg(feature = "witness")]
+    {
+        let (lo, hi) = current_stack_bounds()?;
+        let len = (hi - lo) as usize;
+        // SAFETY: this core's own current task's usable span, mapped and live; bytes are only read.
+        let free = (0..len).take_while(|&i| unsafe { core::ptr::read_volatile((lo as *const u8).add(i)) } == STACK_POISON).count();
+        Some(len - free)
+    }
+    #[cfg(not(feature = "witness"))]
+    None
+}
+
 // ══ PREEMPTOFFARM (zenbook-ledger Z67) — `preemptoff`, x86's API on the aarch64 count COMPGATE already keeps ══
 // BP-cores-23's preempt-off count exists on this arch: COMPGATE's `NOPREEMPT` (above), honoured by BOTH involuntary switch
 // paths (`timer_preempt`, `ipi_preempt`) through `nopreempt_held`, above `kill_check_current`. This module is x86's
