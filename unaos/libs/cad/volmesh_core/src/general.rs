@@ -1399,11 +1399,17 @@ pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol:
     let elements = estimate(body, &f, lo, hi, tol);
     let walls: Vec<crate::WallNote> = notes
         .iter()
-        .map(|&(gap, pair, at, h)| crate::WallNote { faces: [face_word(body, pair[0]), face_word(body, pair[1])], gap, at, h })
+        .map(|&(gap, pair, at, h)| crate::WallNote {
+            faces: [face_word(body, pair[0]), face_word(body, pair[1])],
+            ids: [body.faces[pair[0] as usize].id, body.faces[pair[1] as usize].id],
+            gap,
+            at,
+            h,
+        })
         .collect();
     if elements > params.max_elements {
         return Err(match walls.first() {
-            Some(w) => Refusal::ThinWall { faces: w.faces.clone(), gap: w.gap, at: w.at, h: w.h, elements, budget: params.max_elements },
+            Some(w) => Refusal::ThinWall { faces: w.faces.clone(), ids: w.ids, gap: w.gap, at: w.at, h: w.h, elements, budget: params.max_elements },
             None => Refusal::TooLarge { elements, budget: params.max_elements },
         });
     }

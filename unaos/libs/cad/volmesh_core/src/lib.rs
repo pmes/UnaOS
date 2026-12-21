@@ -312,8 +312,9 @@ pub enum Refusal {
     NotConforming { rounds: u32, at: Vec3, check: &'static str, times: u32 },
     /// VOLMESH-FORECAST (LEDGER SR1542): before a round, the forecast found a wall (two faces sharing no edge, `faces`
     /// their durable words) `gap` mm thick at `at` that needs elements of at most `h` mm, and with them the mesh needs
-    /// about `elements`, past `budget`.
-    ThinWall { faces: [String; 2], gap: f64, at: Vec3, h: f64, elements: u64, budget: u64 },
+    /// about `elements`, past `budget`. FORECAST-FACE-WORDS (LEDGER SR1564): `ids` the two faces' brep `Id`s, so a caller
+    /// that holds the document spells them in its own words (`faces` spells a swept face's sketch entity by its number).
+    ThinWall { faces: [String; 2], ids: [Id; 2], gap: f64, at: Vec3, h: f64, elements: u64, budget: u64 },
     /// FEAROUNDHOLE (LEDGER SR1408): the caller's watch ([`mesh_general_watched`]) answered false in round `round`; no
     /// mesh, nothing held.
     Stopped { round: u32 },
@@ -394,7 +395,7 @@ impl fmt::Display for Refusal {
                 "NotConforming: the mesh did not conform to the body within {rounds} rounds; it never settled near ({:.3}, {:.3}, {:.3}), where the {check} check failed in {times} of them",
                 at.x, at.y, at.z
             ),
-            Refusal::ThinWall { faces, gap, at, h, elements, budget } => write!(
+            Refusal::ThinWall { faces, gap, at, h, elements, budget, .. } => write!(
                 f,
                 "ThinWall: the wall between {} and {} is {gap:.3} mm thick at ({:.3}, {:.3}, {:.3}); it needs elements of at most {h:.3} mm there, and the mesh then needs about {elements} elements, past the limit of {budget}: raise the limit, thicken the wall, or study a smaller part",
                 faces[0], faces[1], at.x, at.y, at.z
@@ -828,9 +829,12 @@ pub struct Forecast {
 }
 
 /// One wall the forecast read: its two faces by their durable words, how thick, where, the element size it asks.
+/// FORECAST-FACE-WORDS (LEDGER SR1564): `ids` the two faces' brep `Id`s (in `faces`' order), for a caller that spells them
+/// in the document's own words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WallNote {
     pub faces: [String; 2],
+    pub ids: [Id; 2],
     pub gap: f64,
     pub at: Vec3,
     pub h: f64,

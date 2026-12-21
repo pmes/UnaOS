@@ -337,7 +337,7 @@ fn mesh_and_run_with<R>(
             }
             match volmesh_core::general_forecast(&s.body, &params, &general, tol) {
                 Ok(fc) => {
-                    if !tell(StudyStage::Meshing, Some(0.0), forecast_words(&fc)) {
+                    if !tell(StudyStage::Meshing, Some(0.0), forecast_words(&spelled_forecast(s, fc))) {
                         return Err(Level2::Stopped(StudyStage::Meshing));
                     }
                 }
@@ -487,14 +487,13 @@ fn check(
 /// as the document writes it; every other refusal by volmesh_core's own sentence.
 fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
     use volmesh_core::Entity;
-    let spell = |r: &fea_core::Ref| r.to_word_with(&|e: volmesh_core::EntityId| s.entities.get(&e.0).cloned().unwrap_or_else(|| alloc::format!("{}", e.0)));
     let said = match &refusal {
         MeshRefusal::MeshTooCoarse { entity, h, max_h } => {
             let what = match entity {
                 Entity::Segment { src, .. } => alloc::format!("the sketch entity {}", s.entities.get(&src.0).cloned().unwrap_or_else(|| alloc::format!("{}", src.0))),
                 Entity::Sweep => String::from("the revolve's widest circle"),
                 Entity::Edge { id } => match s.body.edges.iter().position(|e| e.id == *id).and_then(|k| s.body.edge_ref(k as u32).ok()) {
-                    Some(r) => alloc::format!("the edge {}", spell(&r)),
+                    Some(r) => alloc::format!("the edge {}", spell(s, &r)),
                     None => String::from("a circular edge of the body"),
                 },
             };
@@ -525,6 +524,12 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             "study {} (line {}) did not mesh: NotSwept: the body holds {}, which the {op:?} did not make",
             s.id, s.line, word_of(s, *id, "entity")
         ),
+        // FORECAST-FACE-WORDS (LEDGER SR1564): the wall's two faces in the document's words, volmesh_core's sentence.
+        MeshRefusal::ThinWall { faces, ids, gap, at, h, elements, budget } => {
+            let faces = [wall_word(s, ids[0], &faces[0]), wall_word(s, ids[1], &faces[1])];
+            let r = MeshRefusal::ThinWall { faces, ids: *ids, gap: *gap, at: *at, h: *h, elements: *elements, budget: *budget };
+            alloc::format!("study {} (line {}) did not mesh: {r}", s.id, s.line)
+        }
         other => alloc::format!("study {} (line {}) did not mesh: {other}", s.id, s.line),
     };
     StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
@@ -535,18 +540,63 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
 /// word names alone (or an Id the body does not carry) is `a <kind> of the body no word names alone`.
 fn word_of(s: &StudyOut, id: volmesh_core::Id, kind: &str) -> String {
     use brep_core::Entity;
-    let spell = |r: &brep_core::Ref| r.to_word_with(&|e: volmesh_core::EntityId| s.entities.get(&e.0).cloned().unwrap_or_else(|| alloc::format!("{}", e.0)));
-    let b = &s.body;
-    let (what, r) = match b.find(id) {
-        Some(Entity::Face(f)) => ("face", b.face_ref(f).or_else(|_| b.piece_ref(f))),
-        Some(Entity::Edge(e)) => ("edge", b.edge_ref(e)),
-        Some(Entity::Vertex(v)) => ("vertex", b.vertex_ref(v)),
-        None => (kind, Err(brep_core::NameRefusal::NoSuch { kind: brep_core::RefKind::Face })),
+    let what = match s.body.find(id) {
+        Some(Entity::Face(_)) => "face",
+        Some(Entity::Edge(_)) => "edge",
+        Some(Entity::Vertex(_)) => "vertex",
+        None => kind,
     };
-    match r {
-        Ok(r) => alloc::format!("the {what} {}", spell(&r)),
-        Err(_) => alloc::format!("a {what} of the body no word names alone"),
+    match spell_id(s, id) {
+        Some(w) => alloc::format!("the {what} {w}"),
+        None => alloc::format!("a {what} of the body no word names alone"),
     }
+}
+
+/// THE spelling of an entity of the study's body by its `Id` ([`word_of`]'s and the walls'): its word with the document's
+/// ids (a face by its source word, else its piece word), or None when no word names it alone.
+fn spell_id(s: &StudyOut, id: volmesh_core::Id) -> Option<String> {
+    use brep_core::Entity;
+    let b = &s.body;
+    let r = match b.find(id) {
+        Some(Entity::Face(f)) => b.face_ref(f).or_else(|_| b.piece_ref(f)),
+        Some(Entity::Edge(e)) => b.edge_ref(e),
+        Some(Entity::Vertex(v)) => b.vertex_ref(v),
+        None => return None,
+    };
+    r.ok().map(|r| spell(s, &r))
+}
+
+/// A reference spelled with the document's ids (an entity the document does not declare by its number).
+fn spell(s: &StudyOut, r: &brep_core::Ref) -> String {
+    r.to_word_with(&|e: volmesh_core::EntityId| s.entities.get(&e.0).cloned().unwrap_or_else(|| alloc::format!("{}", e.0)))
+}
+
+/// FORECAST-FACE-WORDS (LEDGER SR1564): a wall's face as the person can find it: [`spell_id`]'s word (a face a boolean
+/// split by its piece word); a face no word names alone keeps volmesh_core's sentence, its source spelled with the
+/// document's ids. `core` is volmesh_core's word, said when the body does not carry `id`.
+fn wall_word(s: &StudyOut, id: volmesh_core::Id, core: &str) -> String {
+    use brep_core::Entity;
+    if let Some(w) = spell_id(s, id) {
+        return w;
+    }
+    match s.body.find(id) {
+        Some(Entity::Face(f)) => {
+            let src = spell(s, &brep_core::Ref::Face(s.body.faces[f as usize].src.clone()));
+            match s.body.face_ref(f) {
+                Err(brep_core::NameRefusal::Ambiguous { count, .. }) => alloc::format!("{src} (one of the {count} faces that word names)"),
+                _ => src,
+            }
+        }
+        _ => String::from(core),
+    }
+}
+
+/// FORECAST-FACE-WORDS (LEDGER SR1564): the forecast with each wall's faces in the document's words ([`wall_word`]).
+fn spelled_forecast(s: &StudyOut, mut fc: volmesh_core::Forecast) -> volmesh_core::Forecast {
+    for w in &mut fc.walls {
+        w.faces = [wall_word(s, w.ids[0], &w.faces[0]), wall_word(s, w.ids[1], &w.faces[1])];
+    }
+    fc
 }
 
 /// fea_core's refusal at the statement it names: the support or load by its index, else the study; the sentence with
@@ -882,12 +932,12 @@ pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
 
 /// VOLMESH-FORECAST (LEDGER SR1542): the forecast of a study's mesh with no element cap ([`forecast_words`] says it), as
 /// the study road takes it before meshing; None when the body still is one sweep (the swept road refuses by its own
-/// estimate before it allocates).
+/// estimate before it allocates). FORECAST-FACE-WORDS (LEDGER SR1564): the walls' faces in the document's words.
 pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::Forecast, MeshRefusal>> {
     if s.sweep.is_some() {
         return None;
     }
     let params = MeshParams { h: s.h, max_elements: u64::MAX };
     let field = SizeField { per_quarter_turn: s.quarter, faces: Vec::new(), grade: STUDY_GENERAL_GRADE };
-    Some(volmesh_core::general_forecast(&s.body, &params, &field, tol))
+    Some(volmesh_core::general_forecast(&s.body, &params, &field, tol).map(|fc| spelled_forecast(s, fc)))
 }
