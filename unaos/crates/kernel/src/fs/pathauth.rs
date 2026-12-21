@@ -671,14 +671,33 @@ pub fn home_gate(v: pathauth_core::Verdict, principal: &str) -> pathauth_core::V
 pub const DOUBT_TITLE: &str = "Permissions could not be checked";
 pub const DOUBT_TEXT: &str = "UnaOS could not work out who this file belongs to, so it was not opened or changed. It may have been made by an older version of UnaOS. Ask the person who looks after this computer to check it.";
 
+/// Listings and searches in flight (each asks every entry): a Doubt met there hides the entry and is not said.
+static DOUBT_QUIET: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Held by a listing or search filter while it asks about its entries.
+pub struct QuietDoubts;
+
+impl QuietDoubts {
+    pub fn hold() -> Self {
+        DOUBT_QUIET.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        QuietDoubts
+    }
+}
+
+impl Drop for QuietDoubts {
+    fn drop(&mut self) {
+        DOUBT_QUIET.fetch_sub(1, core::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 /// The last few objects a Doubt was said for (each said once per boot; a program retrying does not flood the glass).
 static DOUBT_SAID: crate::sync::Mutex<[u64; 16]> = crate::sync::Mutex::new([0; 16]);
 
 /// A non-kernel principal was refused object `id` because its row could not be decided: one serial line and one
 /// notice on the glass, once per object per boot (the last 16 objects remembered).
 pub fn say_doubt(id: u64, principal: &str) {
-    if principal == crate::fs::vfs::KERNEL_PRINCIPAL {
-        return;
+    if principal == crate::fs::vfs::KERNEL_PRINCIPAL || DOUBT_QUIET.load(core::sync::atomic::Ordering::Acquire) != 0 {
+        return; // a listing or a search only asks what may be shown: nobody tried to open the file
     }
     let first = crate::arch::without_interrupts(|| {
         let mut g = DOUBT_SAID.lock();

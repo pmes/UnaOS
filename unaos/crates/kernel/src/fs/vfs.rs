@@ -2265,7 +2265,7 @@ impl VfsBackend for NativeBackend {
             })?;
             // F3F4: the crate returns `QueryHit { inode_id, path, score }` — the path comes from its
             // parent pointers, so the v1 kernel reverse walk (`native_query_paths`) is gone (merge9 fold).
-            let mut out = Vec::new();
+            let mut out = Vec::new(); let _quiet = crate::fs::pathauth::QuietDoubts::hold();
             for h in hits {
                 // ACL on results: a hit the principal may not read is DROPPED, never shown.
                 if native_read_gate(fs, h.inode_id, principal, Some(&h.path)).is_ok() {
@@ -4568,7 +4568,7 @@ impl MountTable {
         if principal == KERNEL_PRINCIPAL {
             return ents;
         }
-        let before = ents.len();
+        let before = ents.len(); let _quiet = crate::fs::pathauth::QuietDoubts::hold();
         let base = path.trim_end_matches('/');
         let kept: Vec<DirEnt> = ents
             .into_iter()

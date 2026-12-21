@@ -875,7 +875,7 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     // M2: `/home/<name>` exists from the first login on — created here, on the EL0 FAT volume. A volume
     // that cannot take the write (read-only, vetoed) still opens the session: the home is owed, not the
     // login, and the witness line names the refusal.
-    crate::fs::pathauth::home_unverified_set(None); if let Err(e) = ensure_home(name) {
+    let mut home_unset: Option<UsersError> = None; crate::fs::pathauth::home_unverified_set(Some(alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id))); if ensure_home(name).map_err(|e| home_unset = Some(e)).is_ok() { crate::fs::pathauth::home_unverified_set(None); } if let Some(e) = home_unset {
         serial_println!("[users] home=/home/{} NOT created reason={} volume={}", core::str::from_utf8(name).unwrap_or("?"), users_reason(e), store_mount().map(|f| f.volume_fingerprint().0).unwrap_or(0)); home_unverified_begin(name, id); // SECLOGIN M6: the serial, 0 when the volume itself could not be mounted. Review B2 (SR10269): the home is not granted by name this session
     }
     {
@@ -4629,7 +4629,8 @@ fn linux_begin_for(principal: &str) {
 
 /// Review c10cdcc19 C8 (SR10269): `HOME/<uid 8 hex>.<NNN>` of THIS uid exists (a rollback that could not put a home
 /// back, or a home held for this uid): no fresh home is made beside it. Uids are never reissued in one store, so a
-/// parked home of a live uid is that user's own data. `Err(Volume)` with one serial line.
+/// parked home of a live uid is normally that user's own data; a home held from ANOTHER store with the same uid number
+/// parks under the same name and is refused too (the leaf does not name its store). `Err(Volume)`, one serial line.
 fn parked_home_refuse(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<(), UsersError> {
     let stem = alloc::format!("{:08X}.", uid);
     let ents = fs.read_dir(home_fc).map_err(map_fat)?;
