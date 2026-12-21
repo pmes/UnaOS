@@ -298,7 +298,7 @@ fn reason(e: FatError) -> &'static str {
         FatError::BadChain => "corrupt FAT chain",
         FatError::NoSpace => "no free space",
         FatError::OutOfVolume => "derived LBA outside the volume extent",
-        FatError::Busy => "storage driver busy (controller loan held)", FatError::NoMemory => "no memory to hold it", // BUSYACCOUNTS (SR10241)
+        FatError::Busy => "storage driver busy (controller loan held)", FatError::NoMemory => "no memory to hold it", FatError::Stale => "entry names another chain (replaced)", // BUSYACCOUNTS (SR10241); FATREPLACE (SR10253)
     }
 }
 

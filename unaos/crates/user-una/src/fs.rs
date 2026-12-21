@@ -122,7 +122,32 @@ pub fn list(path: &str) -> Result<Vec<String>, i64> {
 /// The whole file, at most `max` bytes (`vein_ring3::files`, BUSYAPPS LEDGER SR10236). `strict`: the WHOLE file or the
 /// refusal (`-E2BIG` over `max`), never a part. Not `strict`: a declared PREFIX read — the first `max` bytes (fewer
 /// only at the end of the file), for callers that show or sniff a head (console `cat`, git's HEAD / refs / config).
+/// FATREPLACE (LEDGER SR10253): the Trash index (`trash_core::INDEX`), which the kernel replaces whole, is re-read when
+/// its `stat` (size, id, mtime) differs before and after the chunked read (at most 3 tries, then -EAGAIN), so ring 3
+/// never takes an old prefix with a new suffix. On FAT the stat compares size and mtime only (no id; a 2 s mtime;
+/// none while the clock is unset): enough for the index, whose size changes on every kernel trash op.
 pub fn read_file(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
+    if trash_core::leaf(path) != trash_core::INDEX {
+        return read_file_once(path, max, strict);
+    }
+    for _ in 0..3 {
+        let before = stat_mark(path)?;
+        let out = read_file_once(path, max, strict)?;
+        if stat_mark(path)? == before {
+            return Ok(out);
+        }
+    }
+    Err(una_abi::EAGAIN)
+}
+
+/// `(size, id, mtime)` from `SYS_STAT` (`vein_ring3::files::stat`), for [`read_file`]'s re-read rule.
+fn stat_mark(path: &str) -> Result<(u64, u64, u64), i64> {
+    let st = files::stat(path.as_bytes())?;
+    Ok((st.size, st.id, st.mtime))
+}
+
+/// One read: `strict` is `vein_ring3::files::read_whole`, else the declared prefix.
+fn read_file_once(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
     if strict {
         return files::read_whole(path.as_bytes(), max);
     }
@@ -371,9 +396,15 @@ impl trash_core::TrashFs for PathTrash {
         }
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {} (the index may be cut)", errno_word(e), e)) // READSIDE (SR10244): never "kept"
+        if trash_core::leaf(path) == trash_core::INDEX {
+            return Err(alloc::format!("write {}: the kernel owns the Trash index (one writer, FATREPLACE SR10253)", path));
+        }
+        write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {} (the file may be cut)", errno_word(e), e)) // READSIDE (SR10244): never "kept"
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if trash_core::leaf(path) == trash_core::INDEX {
+            return Err(alloc::format!("append {}: the kernel owns the Trash index (one writer, FATREPLACE SR10253)", path));
+        }
         // BUSYAPPS (SR10236): only an ABSENT index starts empty; any other refusal writes nothing (before, a busy read
         // emptied the Trash index on the next append).
         let mut all = match read_file(path, CAT_MAX, true) {

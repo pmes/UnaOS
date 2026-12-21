@@ -1,0 +1,11 @@
+# R16 lane at f54755190: UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300 (rc=1; 3 other seats' qemu-system running at start); awk excerpts
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+# red lines:
+:: S5DRAIN: FAIL — filled=64 lines=65 bytes=4369 want_bytes=4288 residue=12 dropped=0 ::
+:: SERWIRE: FAIL — filled=8 capped_drains=1 capped_b=0 want_b=201 bound_b=259 uncapped_drains=1 uncapped_b=251 residue=6 want_residue=5 dropped=0 ::
+:: VERDICTS: before_deferred=41 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+:: HELPVERB: verbs=105 documented=103 missing=[nle,vid] groups=8 -> FAIL ::
+:: TSTE: vfsroute.refuse -> FAIL (got fat_remove_attr=Err(NoSuchVolume) root_remove_dir=Err(NoSuchVolume) root_vol=?) ::
+:: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=1 layout=false -> FAIL ::
+:: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cleared=false killed=0 done=0 ::
+:: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::

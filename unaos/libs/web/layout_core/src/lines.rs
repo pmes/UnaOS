@@ -66,7 +66,7 @@ pub fn break_lines_from<F: Fonts + ?Sized>(f: &F, adv: &Adv, text: &str, mode: &
         line: Line { text: String::new(), width: 0.0 },
         offset: start_x,
         prior,
-        glued: prior && !mode.lead && !(starts_space && !collapses(mode)),
+        glued: prior && !mode.lead && !mode.break_before && !(starts_space && !collapses(mode)), // AETHERLINEBREAKFACTS (SR1281): no glue after a soft wrap opportunity
         float: (start_x, first_n.saturating_sub(1)),
     };
     for (pi, para) in paragraphs.into_iter().enumerate() {
@@ -204,7 +204,7 @@ fn place_unit<F: Fonts + ?Sized>(f: &F, adv: &Adv, word: &str, mode: &TextMode, 
         cur.line.text.push(' ');
         cur.line.width += gap;
     }
-    if cur.offset + cur.line.width + w > max && mode.overflow_wrap == 1 && max < f32::MAX && !glued {
+    if cur.offset + cur.line.width + w > max && mode.overflow_wrap != 0 && max < f32::MAX && !glued { // AETHERLINEBREAKFACTS (SR1281): break-word 1 / anywhere 2
         // overflow-wrap: the word cannot fit even on its own line.
         for c in word.chars() {
             let cw = ch(f, adv, c);

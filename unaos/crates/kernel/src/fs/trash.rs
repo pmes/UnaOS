@@ -134,11 +134,7 @@ impl TrashFs for Mt {
         }
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        match self.0.put_file_said(path, bytes, P) { // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer
-            Ok(_) => Ok(()),
-            Err(f) if f.cut => Err(alloc::format!("{} (the old {} was already removed: it may be lost or cut)", err_s(f.err), path)), // READSIDE (SR10244): never "kept"; put_file is still unlink-then-create
-            Err(f) => Err(err_s(f.err)),
-        }
+        write_whole(&self.0, path, bytes).map(|_| ()) // FATREPLACE (SR10253): the index by the whole-file replace where the volume has it (file tail); VFSPUTONE (B964) `put_file` otherwise. READSIDE (SR10244): a failure says what became of the old index
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let off = match self.0.stat(path) {
@@ -499,5 +495,30 @@ pub fn empty_counted() -> Result<(usize, u64, u64), String> {
     Ok((n, bytes, ms))
 }
 
-/// BUSYKERNEL (SR10235): the largest `.Trash/.index` the kernel adopts whole (one line per trashed item).
-const INDEX_MAX: usize = 4 << 20;
+/// The largest `.Trash/.index` the kernel adopts whole (one line per trashed item): FATREPLACE's one-call read size (1 MiB), so
+/// `MountTable::read_whole` (one stat, ONE read) takes the whole old index or the whole new one against a replace; over it, refused
+/// (`too-big`), never a part. (BUSYKERNEL SR10235 had 4 MiB.)
+const INDEX_MAX: usize = 1 << 20;
+
+// ── FATREPLACE (LEDGER SR10253, BP-storage-14) — TAIL-APPENDED ──────────────────────────────────────────────────────
+
+/// `bytes` as the whole of `path` by `MountTable::replace`: on FAT an existing file by the chain swap, an absent
+/// 8.3 name by the core's create (the next reader gets the old index or the new one, or no index or the new one,
+/// whole). A long name absent (the `.index` itself), a volume without the verb (UnaFS today, a removable stick)
+/// or a file past the swap's cap answers Kept(Unsupported) / Kept(NoSuchPath) and goes to `put_file`
+/// (create-then-write, as before: NOT atomic, a cut can leave it empty or cut).
+/// `Ok("replace")` / `Ok("put")` names which road ran. Kept for another reason → that error (nothing changed);
+/// Unsure → the error `unsure:<why>` and NEVER a fallback write (a late publish could revert one).
+pub(crate) fn write_whole(mt: &MountTable, path: &str, bytes: &[u8]) -> Result<&'static str, String> {
+    use crate::fs::vfs::{ReplaceOpts, ReplaceOutcome, VfsError};
+    match mt.replace(path, bytes, P, ReplaceOpts::default()).outcome {
+        ReplaceOutcome::Replaced => Ok("replace"),
+        ReplaceOutcome::Kept(VfsError::Unsupported) | ReplaceOutcome::Kept(VfsError::NoSuchPath) => match mt.put_file_said(path, bytes, P) {
+            Ok(_) => Ok("put"),
+            Err(f) if f.cut => Err(alloc::format!("{} (the old {} was already removed: it may be lost or cut)", err_s(f.err), path)), // READSIDE (SR10244): never "kept"
+            Err(f) => Err(err_s(f.err)),
+        },
+        ReplaceOutcome::Kept(e) => Err(err_s(e)),
+        ReplaceOutcome::Unsure(w) => Err(alloc::format!("unsure:{} ({} holds the old bytes or the new ones, whole)", w, path)),
+    }
+}

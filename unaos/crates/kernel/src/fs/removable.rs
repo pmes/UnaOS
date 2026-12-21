@@ -478,25 +478,43 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
     if source_of_ix(ix).write_veto().is_some() {
         return Err(());
     }
-    let mut n = 0u32;
-    for c in 0..f.copies as u64 {
-        let lba = f.lba0 + c * f.stride;
-        let mut sec = [0u8; 512];
-        crate::drivers::block::read_block_usb_ix(ix, lba, &mut sec).map_err(|_| ())?;
-        let w = fat1_word(&sec, f);
-        let nw = if clean { w | f.mask } else { w & !f.mask };
-        if nw == w {
-            continue;
+    // FATREPLACE R14: the per-copy RMW of FAT sector 0 runs under the FAT-table lock (it shares that sector with
+    // cluster claims of clusters 2.., which take the same lock), and a failed copy puts every copy written so far,
+    // and the failed one (it may have landed), back to its sector as read. A driver Busy is Err(()) here, no retry.
+    // R15 (review item 3): EVERY copy is read before ANY is written, so a read failure leaves all copies as they were.
+    fat::with_fat_table_lock(|| {
+        let mut n = 0u32;
+        let mut done: alloc::vec::Vec<(u64, [u8; 512])> = alloc::vec::Vec::new();
+        let mut read: alloc::vec::Vec<(u64, [u8; 512])> = alloc::vec::Vec::new();
+        for c in 0..f.copies as u64 {
+            let lba = f.lba0 + c * f.stride;
+            let mut sec = [0u8; 512];
+            crate::drivers::block::read_block_usb_ix(ix, lba, &mut sec).map_err(|_| ())?;
+            read.push((lba, sec));
         }
-        if f.wide {
-            sec[f.off..f.off + 4].copy_from_slice(&nw.to_le_bytes());
-        } else {
-            sec[f.off..f.off + 2].copy_from_slice(&(nw as u16).to_le_bytes());
+        for (lba, mut sec) in read.into_iter() {
+            let w = fat1_word(&sec, f);
+            let nw = if clean { w | f.mask } else { w & !f.mask };
+            if nw == w {
+                continue;
+            }
+            let orig = sec;
+            if f.wide {
+                sec[f.off..f.off + 4].copy_from_slice(&nw.to_le_bytes());
+            } else {
+                sec[f.off..f.off + 2].copy_from_slice(&(nw as u16).to_le_bytes());
+            }
+            done.push((lba, orig));
+            if crate::drivers::block::write_block_usb_ix(ix, lba, &sec).is_err() {
+                for (l, o) in done.iter() {
+                    let _ = crate::drivers::block::write_block_usb_ix(ix, *l, o);
+                }
+                return Err(());
+            }
+            n += 1;
         }
-        crate::drivers::block::write_block_usb_ix(ix, lba, &sec).map_err(|_| ())?;
-        n += 1;
-    }
-    Ok(n)
+        Ok(n)
+    })
 }
 
 /// Eject's flush: `(sectors written, safe)`. Safe = everything this mount wrote is on the medium and, when this
@@ -583,7 +601,7 @@ impl crate::fs::vfs::VfsBackend for RemFat {
     fn query(&self, expr: &str, p: &str) -> Result<Vec<(u64, String)>, crate::fs::vfs::VfsError> { self.inner.query(expr, p) }
     fn volume_bytes(&self) -> Option<u64> { self.inner.volume_bytes() }
     fn describe(&self) -> Option<String> { self.inner.describe() }
-    fn volume_id(&self) -> Option<u64> { self.inner.volume_id() }
+    fn volume_id(&self) -> Option<u64> { self.inner.volume_id() } fn fat_source(&self) -> Option<crate::fs::fat::BlockSource> { self.inner.fat_source() } // FATREPLACE (SR10253): forwarded so a stick's composite holds the FAT volume lock; `replace` is NOT forwarded (a stick answers Kept(Unsupported))
 }
 
 /// Names that left (a pull, or an Eject) and have not come back: `(leaf, FAT fingerprint)`. Bounded (the oldest

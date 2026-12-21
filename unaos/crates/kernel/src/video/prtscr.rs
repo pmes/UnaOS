@@ -804,7 +804,7 @@ fn fat_errno(e: FatError) -> &'static str {
         FatError::BadChain => "-EIO",
         FatError::NoSpace => "-ENOSPC",
         FatError::OutOfVolume => "-EIO",
-        FatError::Busy => "-EAGAIN", FatError::NoMemory => "-ENOMEM", // BUSYACCOUNTS (SR10241)
+        FatError::Busy => "-EAGAIN", FatError::NoMemory => "-ENOMEM", FatError::Stale => "-EIO", // BUSYACCOUNTS (SR10241); FATREPLACE (SR10253): a refused stale publish
     }
 }
 

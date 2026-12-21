@@ -1,0 +1,3 @@
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0x79b000 pg=1947
+[fatreplace] stale publish refused lba=19751 (the entry names another chain: a replace landed; nothing published)
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=102 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=54 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=bad xclaim_claims=800 xclaim_dup=50 spacer=true barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> FAIL ::

@@ -83,7 +83,7 @@ fn attach_shadow(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         return throw_dom(vm, "NotSupportedError", &format!("{fail}Shadow root cannot be created on a host which already hosts a shadow tree."));
     }
     let a = arena();
-    let root = sh::attach(&a, NodeId(el), ShadowInit { mode, delegates_focus, slot_assignment, clonable, serializable }).0;
+    let root = sh::attach(&a, NodeId(el), ShadowInit { mode, delegates_focus, slot_assignment, clonable, serializable }).0; super::touch(); // AETHERSHADOWRENDER (SR1262): the host's box tree changes (relayout)
     drop(a);
     set_node_doc(root, node_document(el));
     let w = wrap(vm, root);
@@ -340,7 +340,7 @@ fn slot_assign(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     with_doc(|d| {
         sh::assign_manual(d, NodeId(slot), &nodes);
         let r = sh::root(d, NodeId(slot));
-        sh::refresh(d, r);
+        sh::refresh(d, r); super::touch(); // AETHERSHADOWRENDER (SR1262): a manual assignment moves boxes (relayout)
     });
     super::mutation::settle(vm);
     Ok(Value::Undefined)

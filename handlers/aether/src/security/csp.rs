@@ -535,7 +535,7 @@ pub fn send_reports(v: &Violation, document_url: &str, endpoints: &[(String, Str
                     "type": "csp-violation",
                     "age": 0,
                     "url": document_url,
-                    "user_agent": "UnaOS Aether/0.1.0",
+                    "user_agent": crate::js::window::USER_AGENT,
                     "body": {
                         "documentURL": document_url,
                         "blockedURL": blocked,
@@ -577,7 +577,7 @@ pub fn send_reports(v: &Violation, document_url: &str, endpoints: &[(String, Str
         }
         std::thread::spawn(move || {
             let c = gneiss_pal::api::http::blocking::ClientBuilder::new()
-                .user_agent("UnaOS Aether/0.1.0")
+                .user_agent(crate::js::window::USER_AGENT)
                 .timeout(std::time::Duration::from_secs(10))
                 .max_redirects(0)
                 .build();

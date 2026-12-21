@@ -1,0 +1,7 @@
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0x768100 pg=1897
+:: KELFHASH: slot=A hash=ok sha=f2eec354 why=ok bad=0 -> PASS ::
+:: KELFHASH: slot=A hash=ok sha=f2eec354 why=ok bad=0 -> PASS ::
+[fatreplace] stale publish refused lba=19751 (the entry names another chain: a replace landed; nothing published)
+:: FATRACE: SECOND CONCURRENT x86 FAT-table MUTATOR DETECTED — the caller-side single-writer roster (see fs/fat.rs `with_fat_lock`) has been violated; expect cross-linked chains ::
+[fatreplace] old chain kept: publish-lost lba=19751 off=192 first=82770
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=bad xclaim_claims=800 xclaim_dup=90 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> FAIL ::

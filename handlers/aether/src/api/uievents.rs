@@ -245,3 +245,48 @@ mod tests {
         assert!(key_init("NoSuchKey").is_none());
     }
 }
+
+// ---- AETHERINPUTKEYPATH (LEDGER SR1296): the keypress code and the per-event members of one key (named tail block) ----
+
+impl KeyInit {
+    /// AETHERINPUTKEYPATH (SR1296): the `keypress` charCode / keyCode / which (UI Events §7.3 legacy, as Chromium 158 fires
+    /// it): 13 for Enter, the code point of a one-character non-control key value, None (no keypress) for a named key and
+    /// for any Ctrl / Alt / Meta chord (Chromium 158: `Control+a` and `Alt+a` fire none).
+    pub fn char_code(&self) -> Option<u32> {
+        if self.ctrl || self.alt || self.meta {
+            return None;
+        }
+        if self.key == "Enter" {
+            return Some(13);
+        }
+        let mut it = self.key.chars();
+        match (it.next(), it.next()) {
+            (Some(c), None) if !c.is_control() => Some(c as u32),
+            _ => None,
+        }
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): these members as event `ty` carries them: a `keypress` carries [`Self::char_code`] as
+    /// keyCode / which (and charCode, `js::events::user_key`); a `keyup` of a modifier key reports that modifier released
+    /// (Chromium 158: Shift alone, keyup shiftKey false).
+    pub fn for_event(mut self, ty: &str) -> Self {
+        match ty {
+            "keypress" => self.key_code = self.char_code().unwrap_or(self.key_code),
+            "keyup" => match self.key.as_str() {
+                "Shift" => self.shift = false,
+                "Control" => self.ctrl = false,
+                "Alt" => self.alt = false,
+                "Meta" => self.meta = false,
+                _ => {}
+            },
+            _ => {}
+        }
+        self
+    }
+}
+
+/// AETHERINPUTKEYPATH (SR1296): whether the shell's `Text` follows key string `shell`: the key makes a keypress and is not
+/// Enter (the GTK shell's rule: an unmodified key whose keyval is a non-control character).
+pub fn text_follows(shell: &str) -> bool {
+    key_init(shell).and_then(|k| k.char_code()).is_some_and(|c| c != 13)
+}

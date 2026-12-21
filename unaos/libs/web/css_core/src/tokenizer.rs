@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// A numeric value as the tokenizer produced it (§4.3.12 "consume a number").
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Num {
     /// The value. CSS numbers are IEEE doubles here (Chromium's representation).
     pub value: f64,
@@ -16,6 +16,8 @@ pub struct Num {
     pub is_integer: bool,
     /// `true` when the source began with an explicit `+` or `-` (An+B and `<urange>` need it).
     pub has_sign: bool,
+    /// AETHERFONTFACEURANGESHAPING (SR1260): the source text when an exponent was consumed (the value cannot reproduce it: `<urange>` `+0E00`).
+    pub src: Option<alloc::boxed::Box<str>>,
 }
 
 impl Num {
@@ -243,7 +245,7 @@ impl Tokenizer {
         // §4.3.13 "convert a string to a number": the exact decimal value, correctly rounded.
         let repr: String = self.s[start..self.pos].iter().collect();
         let value = repr.parse::<f64>().unwrap_or(0.0);
-        Num { value, is_integer, has_sign }
+        Num { value, is_integer, has_sign, src: repr.contains(['e', 'E']).then(|| repr.into()) }
     }
 
     /// §4.3.3: consume a numeric token.
@@ -507,4 +509,42 @@ pub fn tokenize(input: &str) -> Vec<Token> {
         out.push(tok);
     }
     out
+}
+
+// ---- AETHERFONTFACEURANGESHAPING (LEDGER SR1260): a number's equality ignores its kept source text (named tail block) ----
+
+impl PartialEq for Num {
+    fn eq(&self, o: &Self) -> bool {
+        self.value == o.value && self.is_integer == o.is_integer && self.has_sign == o.has_sign
+    }
+}
+
+#[cfg(test)]
+mod num_source_tests {
+    use super::{tokenize, Token};
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): an exponent-shaped number keeps its source; any other keeps none.
+    #[test]
+    fn num_source_kept_for_exponent_only() {
+        let t = tokenize("U+0E00-0E7F");
+        let Token::Number(n) = &t[1] else { panic!("{t:?}") };
+        assert_eq!((n.value, n.src.as_deref()), (0.0, Some("+0E00")));
+        let Token::Dimension(d, u) = &t[2] else { panic!("{t:?}") };
+        assert_eq!((d.src.as_deref(), u.as_str()), (Some("-0E7"), "F"));
+        for s in ["12", "+3.5", "-0", "4px", "50%", "1F600"] {
+            for tok in tokenize(s) {
+                if let Token::Number(n) | Token::Percentage(n) | Token::Dimension(n, _) = tok {
+                    assert_eq!(n.src, None, "{s}");
+                }
+            }
+        }
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): token equality is the value's, not the spelling's.
+    #[test]
+    fn num_source_equality_ignores_text() {
+        assert_eq!(tokenize("1e0"), tokenize("1.0e0"));
+        assert_eq!(tokenize("1e0"), tokenize("1.0"));
+        assert_ne!(tokenize("1e0"), tokenize("1"));
+    }
 }

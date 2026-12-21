@@ -56,9 +56,9 @@ pub struct PaintStyle<H: Host> {
     pub bg_repeat: Option<u8>, pub bg_repeat_more: Option<Vec<u8>>,
     /// The image-replacement idiom (text-indent:-9999px): the fallback TEXT
     /// is hidden, but the box and its background image still paint.
-    pub text_hidden: Option<bool>,
+    pub text_hidden: Option<bool>, pub text_indent: Option<(f32, bool, bool)>, pub list_inside: Option<bool>, pub first_line_color: Option<(u8, u8, u8)>, // AETHERTEXTINDENTFIRSTLINE (SR1282): text-indent (value, %, hanging; css::text_indent_of), list-style-position inside, the ::first-line colour (aether generated.rs sets it on the block's box)
     /// mask-image url — an alpha stencil for this box's background paint.
-    pub mask_image: Option<String>,
+    pub mask_image: Option<String>, pub cursor_urls: Option<Vec<(String, f32, f32)>>, // AETHERCSSIMAGESETCURSOR (SR1259): the cursor url candidates + hotspots (Some(empty) = a keyword-only cursor)
     /// mask-size / mask-position / mask-repeat, same grammar as their
     /// background-* counterparts.
     pub mask_size: Option<String>,
@@ -96,8 +96,8 @@ pub struct PaintStyle<H: Host> {
     pub ws_wrap: Option<u8>,
     /// word-break: 0 normal, 1 break-all, 2 keep-all. Inherited.
     pub word_break: Option<u8>,
-    /// overflow-wrap: 0 normal, 1 break-word/anywhere. Inherited.
-    pub overflow_wrap: Option<u8>,
+    /// overflow-wrap: 0 normal, 1 break-word, 2 anywhere (AETHERLINEBREAKFACTS SR1281). Inherited.
+    pub overflow_wrap: Option<u8>, pub hyphens: Option<u8>, pub tab_size: Option<f32>, pub line_break: Option<u8>, // AETHERLINEBREAKFACTS (SR1281): hyphens / tab-size / line-break, the TextMode codes; inherited
     /// letter-spacing in px. Inherited.
     pub letter_spacing: Option<f32>,
     /// text-decoration: line-through.
@@ -153,7 +153,7 @@ pub struct PaintStyle<H: Host> {
     /// list-style-type: 0 none, 1 disc, 2 circle, 3 square, 4 decimal,
     /// 5 lower-alpha, 6 upper-alpha, 7 lower-roman, 8 upper-roman,
     /// 9 decimal-leading-zero. Inherited.
-    pub list_style: Option<u8>,
+    pub list_style: Option<u8>, pub list_image: Option<Option<String>>, // AETHERLISTSTYLECONTENTIMAGE (SR1258): list-style-image url (Some(None) = none); inherited through the painter's box road
     /// A linear-gradient background layer (Some(None) = `none` cleared it).
     pub bg_gradient: Option<Option<H::Gradient>>,
     /// Outer box shadows (empty = none).
@@ -164,8 +164,10 @@ pub struct PaintStyle<H: Host> {
     pub vertical_align: Option<(u8, f32)>,
     /// float: 0 none, 1 left, 2 right, 3 inline-start, 4 inline-end (SR1157: resolved by `css::float_side`).
     pub float: Option<u8>,
+    /// AETHERFLOATBFC (SR1292): `display: flow-root` (css-display-3 §2.3): a block box that establishes a block formatting context (`inline::is_bfc_root`).
+    pub flow_root: Option<bool>,
     /// opacity in [0, 1] (0 also sets `hidden`).
-    pub opacity: Option<f32>,
+    pub opacity: Option<f32>, /** AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): `display: contents` (css-display-3 §2.5) was the winning display keyword (Some(false): another keyword won): the element generates no box; the host splices its children into its parent's (handlers/aether layout `contents_children`). */ pub contents: Option<bool>,
     /// table-layout: fixed (true) / auto (false). On tables.
     pub table_fixed: Option<bool>,
     /// Alpha of the background colour (css-color-4; absent = opaque).
@@ -186,7 +188,7 @@ pub struct PaintStyle<H: Host> {
     /// font-stretch in percent (css-fonts-4 §2.3).
     pub stretch: Option<u16>,
     /// AETHERFONTSYNTHESISPROPERTY (SR750): css-fonts-4 §6 font-synthesis-weight / -style / -small-caps (SR772) / -position (SR1080: nothing paints it), Some(true) = auto.
-    pub synth_weight: Option<bool>, pub synth_style: Option<bool>, pub synth_small_caps: Option<bool>, pub synth_position: Option<bool>, pub small_caps: Option<Caps>, pub inherit: u32, pub revert: u32, // fold seam SR806/SR815
+    pub synth_weight: Option<bool>, pub synth_style: Option<bool>, pub synth_small_caps: Option<bool>, pub synth_position: Option<bool>, pub small_caps: Option<Caps>, pub inherit: u32, pub revert: u32, pub has_height: Option<bool>, // fold seam SR806/SR815
     /// word-spacing in px (css-text-3 §7.1).
     pub word_spacing: Option<f32>,
     /// direction: rtl (true) / ltr (false) (css-writing-modes-4 §2.1; `dir` maps onto it).
@@ -259,7 +261,7 @@ pub struct PaintStyle<H: Host> {
     /// AETHERSTYLE3B (SR115): `column-span` (css-multicol-1 §6.1): true = `all`.
     pub col_span: Option<bool>,
     /// AETHERSTYLE3C (SR122): `box-decoration-break` (css-break-3 §5.4): true = `clone`, false = `slice`.
-    pub deco_clone: Option<bool>,
+    pub deco_clone: Option<bool>, /** AETHERLAYOUTGAPBREAKFIXES (SR1277): `break-inside` (css-break-3 §3.2, and the legacy `page-break-inside` / `-webkit-column-break-inside`): true = `avoid` / `avoid-column`, the multicol balancer keeps the box whole. */ pub break_avoid: Option<bool>,
     /// AETHERSTYLE3C (SR122): `text-combine-upright` (css-writing-modes-4 §9.1), inherited: true = `all`.
     pub text_combine: Option<bool>,
     /// AETHERSTYLE3C (SR122): `scroll-margin` (css-scroll-snap-1 §6.3) in px: [top, right, bottom, left] — the
@@ -278,15 +280,23 @@ pub struct PaintStyle<H: Host> {
     pub outline_color: Option<Option<(u8, u8, u8, u8)>>,
     /// AETHERCSSCARETCOLOR (SR1040): `caret-color` (css-ui-4 §4.1, inherited) as RGBA: `Some(Some(c))` a colour (alpha 0 =
     /// `transparent`: no caret), `Some(None)` `auto` / `currentcolor` (the control's ink), None unspecified (inherit).
-    pub caret_color: Option<Option<(u8, u8, u8, u8)>>,
+    pub caret_color: Option<Option<(u8, u8, u8, u8)>>, pub accent_color: Option<Option<(u8, u8, u8)>>, pub isolate: Option<bool>, // SR1268: accent-color (inherited; Some(None) auto), isolation (Some(true) isolate: a stacking context)
     /// `outline-offset` in px (§4.5; a negative offset draws the outline inside the border box).
     pub outline_offset: Option<f32>,
     /// AETHERCSSCURRENTCOLORREST (SR849): bits 0-3 = border side [top, right, bottom, left] colour is `currentColor`, [`CC_BG`] = background-color is; the RGB in `border` / `background` is then a carrier the paint reads replace.
     pub currentcolor: u8,
     /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): css-color-adjust-1 §2.1 `color-scheme` (inherited): None unspecified (the parent's), Some(bits) bit 0 light, bit 1 dark, Some(0) `normal`; read through `tree::ua_colours`.
     pub color_scheme: Option<u8>, pub sys_color: Option<u8>, pub sys_background: Option<u8>, pub sys_border: Option<(u8, u8)>, // SR1046: system colour keyword slots (index into SYSTEM_COLORS; border = (index, side mask)), resolved by tree::system_color_pass
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): `text-overflow` (css-overflow-3 §5, not inherited): 0 clip, 1 ellipsis.
+    pub text_overflow: Option<u8>,
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): `line-clamp` / `-webkit-line-clamp` (css-overflow-4): low bits N (0 = none), bit 31 [`crate::css::CLAMP_WEBKIT_BOX`] = `display` is `-webkit-box` / `-webkit-inline-box`; read through [`crate::inline::clamp_of`].
+    pub line_clamp: Option<u32>,
     /// AETHERCSSBORDERCOLORSTORED (SR1058): a border colour declared on a side with no entry (style none here), kept per side [top, right, bottom, left] as (colour or the grey carrier, currentcolor) for the road that creates the side later (`border-width`, a style longhand, the merge onto an earlier rule's sides).
-    pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>,
+    pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>, pub collapse_grid: Option<Rc<crate::table::CollapseGrid>>, // AETHERTABLECOLLAPSEBORDERS (SR1274): a collapsed table's border grid (`table::layout_table` writes it after the cascade; the painter reads it)
+    /// AETHERLAYOUTREMAINDERS (SR1299): `will-change` bits (1 a stacking context, 2 a fixed / absolute containing block), layout or
+    /// paint containment (a containing block and a stacking context), `mix-blend-mode` other than normal (a stacking context;
+    /// blending not painted), `aspect-ratio: auto && <ratio>` (a replaced box's natural ratio wins).
+    pub will_change: Option<u8>, pub contain_cb: Option<bool>, pub blend: Option<bool>, pub aspect_auto: Option<bool>,
 }
 
 
@@ -314,8 +324,8 @@ impl<H: Host> Default for PaintStyle<H> {
             bg_size: None, bg_size_more: None,
             bg_position: None, bg_position_more: None,
             bg_repeat: None, bg_repeat_more: None,
-            text_hidden: None,
-            mask_image: None,
+            text_hidden: None, text_indent: None, list_inside: None, first_line_color: None,
+            mask_image: None, cursor_urls: None,
             mask_size: None,
             mask_position: None,
             mask_repeat: None,
@@ -327,7 +337,7 @@ impl<H: Host> Default for PaintStyle<H> {
             radius: None, radius_v: None,
             white_space: None, ws_collapse: None, ws_wrap: None,
             word_break: None,
-            overflow_wrap: None,
+            overflow_wrap: None, hyphens: None, tab_size: None, line_break: None,
             letter_spacing: None,
             line_through: None, overline: None,
             decoration_color: None, decoration_style: None, decoration_thickness: None, underline_offset: None, underline_position: None, deco_alpha: None,
@@ -343,12 +353,12 @@ impl<H: Host> Default for PaintStyle<H> {
             position_kind: None,
             z_index: None,
             list_item: None,
-            list_style: None,
+            list_style: None, list_image: None,
             bg_gradient: None,
             shadows: None,
             vertical_align: None,
-            float: None,
-            opacity: None,
+            float: None, flow_root: None,
+            opacity: None, contents: None, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
             table_fixed: None,
             bg_alpha: None,
             color_alpha: None,
@@ -356,7 +366,7 @@ impl<H: Host> Default for PaintStyle<H> {
             font_size_rel: None,
             used_font_size: None,
             font_rel: None,
-            stretch: None, synth_weight: None, synth_style: None, synth_small_caps: None, synth_position: None, small_caps: None, inherit: 0, revert: 0,
+            stretch: None, synth_weight: None, synth_style: None, synth_small_caps: None, synth_position: None, small_caps: None, inherit: 0, revert: 0, has_height: None,
             word_spacing: None,
             rtl: None, unicode_bidi: None,
             text_shadows: None,
@@ -391,17 +401,20 @@ impl<H: Host> Default for PaintStyle<H> {
             snap_stop: None,
             scroll_padding: None,
             col_span: None,
-            deco_clone: None,
+            deco_clone: None, break_avoid: None,
             text_combine: None,
             scroll_margin: None,
             container_scroll: None,
             outline_style: None,
+            text_overflow: None,
+            line_clamp: None,
             outline_width: None,
-            outline_color: None, caret_color: None,
+            outline_color: None, caret_color: None, accent_color: None, isolate: None,
             outline_offset: None,
             currentcolor: 0,
             color_scheme: None, sys_color: None, sys_background: None, sys_border: None,
-            border_pending: None,
+            border_pending: None, collapse_grid: None,
+            will_change: None, contain_cb: None, blend: None, aspect_auto: None, // AETHERLAYOUTREMAINDERS (SR1299)
         }
     }
 }
@@ -1257,3 +1270,36 @@ pub const INHERIT_TEXT_ALIGN_LAST: u32 = 32768;
 /// value for a None field), so `inherit` / `unset` / `revert` clear an earlier value through css.rs `css_wide` and
 /// `set_inherit` / `set_revert` in SR1168's [`INHERIT_TEXT_ALIGN_LAST`] shape (the next free bit after its 32768).
 pub const INHERIT_TEXT_JUSTIFY: u32 = 65536;
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): the one reader of an image-set layer's canonical string (named tail block) ----
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): the options of a canonical `image-set(` layer string (css.rs `image_set_url` writes it):
+/// (resolution in dppx, the `type()` when given, the url); None for a plain url.
+pub fn image_set_options(url: &str) -> Option<Vec<(f32, Option<&str>, &str)>> {
+    let body = url.strip_prefix("image-set(")?.strip_suffix(')')?;
+    body.split('\n')
+        .map(|o| {
+            let mut it = o.splitn(3, ' ');
+            let d = it.next()?.parse::<f32>().ok()?;
+            let t = it.next()?;
+            Some((d, (t != "*").then_some(t), it.next()?))
+        })
+        .collect()
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): the will-change / containment / blend stacking and containing-block facts (named tail block) ----
+
+impl<H: Host> PaintStyle<H> {
+    /// AETHERLAYOUTREMAINDERS (SR1299): the box makes a stacking context through `will-change` (css-will-change-1 §2), layout /
+    /// paint containment (css-contain-2 §3.3, §3.5) or `mix-blend-mode` other than normal (css-compositing-1 §3.2): read by the
+    /// painter's ONE stacking predicate beside opacity / isolation.
+    pub fn stacking_hint(&self) -> bool {
+        self.will_change.is_some_and(|b| b & 1 != 0) || self.blend == Some(true) || self.contain_cb == Some(true)
+    }
+
+    /// AETHERLAYOUTREMAINDERS (SR1299): the box contains fixed descendants through `will-change: transform | filter | perspective`
+    /// or layout / paint containment (css-transforms-1 §2, css-contain-2 §3.3).
+    pub fn cb_hint(&self) -> bool {
+        self.will_change.is_some_and(|b| b & 2 != 0) || self.contain_cb == Some(true)
+    }
+}

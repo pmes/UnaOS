@@ -1,0 +1,10 @@
+════════════ MBENCH VERDICT — x86-fat.spec vs ../docs/dev/evidence/wave36-local/fatreplace/fatreplace-testfat-sf-serial.log ════════════
+  ✅ REQUIRE    U2-0c: self-NMI taken on IST -> PASS
+--
+  ✅ REQUIRE    :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* con
+       1 hit(s), first @ line 1959
+--
+  ✅ FORBID     FATREPLACE:.*-> FAIL
+       0 hits
+  ✅ FORBID     FATREPLACE:.*-> SKIP
+       0 hits

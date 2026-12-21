@@ -345,3 +345,15 @@ REQUIRE \[vfs\] volume mounted /volumes/.+ source=[a-z-]+ rw=(yes|no) ::
 # data set to mount (layout §1.6.7's table: `mounts=4` on the image as built, `mounts=5` on the same
 # image with `DATA/` added by hand). A REQUIRE here would pin a fact about a DIFFERENT image.
 OPTIONAL \[vfs\] data mount /volumes/data = fat boot volume source=
+
+# --- FATREPLACE (LEDGER SR10253, BP-storage-29): `tests replace` — a whole-file replace of /FRPL.TXT by the FAT chain
+# --- swap with a fault at EACH device write index (err / err-after / cut / busy), readers and a held descriptor at
+# --- every index, a stale and a concurrent descriptor-style grow, then the trash index writer. Registered on
+# --- `fat::probe_once` (the pass with a live FAT volume), run there under tests-at-boot. REQUIRE the PASS with its
+# --- zero counters; FORBID its FAIL and its SKIP (a skip on this lane would be an unexercised replace).
+REQUIRE :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* contended=blocked nametie=true fence=true .* xclaim=ok .* xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst barrier=issue-order-only .* -> PASS ::
+FORBID FATREPLACE:.*-> FAIL
+FORBID FATREPLACE:.*-> SKIP
+# R14 (D1): the x86 directory lock is real and the tripwire counts inside it at depth 0, so a roster overlap
+# report on this lane is a second directory or FAT writer outside the lock.
+FORBID :: FATRACE:

@@ -399,13 +399,17 @@ mod tests {
 
     /// VP8CORE (SR40): the WPT VP8 WebM through the registry. Every frame's I420 was byte-identical
     /// to the planes Chromium's own decoder presented (play-check --i420-oracle, 60/60); the FNV-1a over
-    /// all 60 frames pins that answer here. Fetched at test time (sha256 as in demux_core's
-    /// tests/data/vectors.txt); offline = SKIP.
+    /// all 60 frames pins that answer here. Read from demux_core's vector cache (`$UNAOS_MEDIA_VECTORS`,
+    /// else `target/media-vectors`; the same file and sha256 as demux_core's tests/data/vectors.txt),
+    /// fetched at test time when absent; offline = SKIP, except under `UNAOS_VECTORS_OFFLINE=1`
+    /// (GATE-HOSTTESTS): nothing is downloaded and an absent vector fails closed, since a skip is a pass there.
     #[test]
     fn vp8_webm_decodes_to_chromiums_frames() {
         const NAME: &str = "test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm";
         const SHA: &str = "032d3fd8d1a0301820f5531d58477f9d54c42e2c43d4738fef97035b43ca5df0";
-        let dir = std::env::temp_dir().join("gneiss-vp8-vectors");
+        let dir = std::env::var_os("UNAOS_MEDIA_VECTORS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/media-vectors"));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(NAME);
         let sha = |p: &std::path::Path| {
@@ -413,6 +417,15 @@ mod tests {
         };
         if sha(&path).as_deref() != Some(SHA) {
             let url = format!("https://raw.githubusercontent.com/web-platform-tests/wpt/master/media/{NAME}");
+            if std::env::var_os("UNAOS_VECTORS_OFFLINE").is_some_and(|v| v == "1") {
+                panic!(
+                    "{NAME}: not cached with sha256 {SHA} in {} and UNAOS_VECTORS_OFFLINE=1 (GATE-HOSTTESTS downloads nothing), so \
+                     nothing was tested. Fill the cache once: run `cargo test -p gneiss_pal --lib vp8_webm` without \
+                     UNAOS_VECTORS_OFFLINE (or demux_core's tests), or put {NAME} from {url} in that directory or in a directory \
+                     named by UNAOS_MEDIA_VECTORS",
+                    dir.display()
+                );
+            }
             let ok = std::process::Command::new("curl").args(["-sSfL", "-o"]).arg(&path).arg(&url).status().map(|s| s.success()).unwrap_or(false);
             if !ok || sha(&path).as_deref() != Some(SHA) {
                 eprintln!("SKIP {NAME}: not fetched (offline?)");

@@ -91,6 +91,7 @@ pub mod mse;
 pub mod ports;
 pub mod range;
 pub mod reflect;
+pub mod svg_dom; // AETHERSVGDOMGEOMETRY (SR1297): the SVG DOM: per-tag interfaces, geometry, reflectors, the svg hit descent
 mod reflect_table;
 pub mod shadow;
 /// AETHERWPT3 (SR138): constructable stylesheets and adoptedStyleSheets (CSSOM §6.1).
@@ -288,6 +289,7 @@ pub(crate) struct PageState {
     pub layout: Option<(u64, crate::layout::LayoutTree)>,
     /// `document.activeElement`.
     pub focused: Option<usize>,
+    pub change_base: Option<(usize, String, String)>, // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the focused text control, its value at focus / the last `change`, its value after the last USER write
     /// Navigation a script staged (`location.href = …`, `location.assign`).
     pub pending_nav: Option<String>,
     /// A POST form submission a script started (`submit()`, `requestSubmit()`), for the shell.
@@ -552,9 +554,9 @@ pub fn option_selectedness(node: &NodeRef) -> Option<bool> {
 pub fn set_control_value(node: &NodeRef, value: String) {
     page(|p| {
         if is_page_node(p, node) {
-            p.values.insert(node.id().0, value); cssom::reset(); // AETHERDIRAUTOINPUTVALUE (SR1199): a keystroke drops the per-version layout snapshot (getComputedStyle direction)
+            if let Some(b) = p.change_base.as_mut().filter(|b| b.0 == node.id().0) { b.2 = value.clone(); } p.values.insert(node.id().0, value); cssom::reset(); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the user's write is what a commit compares; AETHERDIRAUTOINPUTVALUE (SR1199): a keystroke drops the per-version layout snapshot (getComputedStyle direction)
         }
-    });
+    }); if page(|p| is_page_node(p, node)) { touch(); crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: node.id().0, name: "value".into(), old: None, new: None }); } // AETHERAUDITJSSMALLFIXES (SR1263): a keystroke takes the road a script value write takes (controls.rs store_value): the restyle reaches `:placeholder-shown` / `[value]` scoped, a validity state whole
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1180,10 +1182,11 @@ struct Realm {
     file_names: HashMap<usize, Vec<String>>,
     selection: HashMap<usize, controls::Sel>,
     custom: HashMap<usize, String>,
-    indeterminate: HashSet<usize>,
+    indeterminate: HashSet<usize>, user_edited: HashSet<usize>, // AETHERINPUTTYPINGFACTS (SR1279): controls.rs USER_EDITED (tooLong / tooShort follow a user edit)
     ranges: Vec<range::Live>,
     iters: Vec<traversal::Iter>,
     mutation_state: crate::dom::mutation::State, // AETHERJSREALMSTORESREST (SR1214): the rest of the stores, one line per store file
+    anim: crate::css::anim::RealmStores, anim_canceled: Vec<(u64, f64)>, // AETHERANIMPERDOCUMENT (SR1237): the CSS / Web Animations timeline stores and the queued cancels, per engine
     ce_registry: crate::dom::custom::Registry,
     net: net::NetState,
     parser: Option<Box<loader::ParserCtx>>, scripts: HashMap<usize, loader::ScriptRec>, opened: HashMap<usize, String>, external_async_running: u32, parsed_upto: usize,
@@ -1195,6 +1198,14 @@ struct Realm {
     activation_last: Option<f64>, activation_sticky: bool, activation_history: bool,
     surfaces: HashMap<u32, crate::canvas::context::Canvas2D>, canvas_elements: HashMap<usize, u32>, gl: HashMap<u32, crate::canvas::GlSurface>,
     import_map: importmap::ImportMap, resolved: Vec<(String, String, Option<String>)>,
+    js_frames: HashMap<crate::frames::ContextId, window::frames::JsCtx>, navs: Vec<window::frames::NavRequest>, last_scan: (u64, usize), frames_helpers: Option<(Obj, Obj)>, aux: HashMap<crate::frames::ContextId, window::frames::Aux>, closes: Vec<crate::frames::ContextId>, frame_tree: crate::frames::Tree, // AETHERJSREALMSTORESREST2 (SR1232): the frame tree, selection, media and the small stores, one line per store file
+    sel: Option<crate::selection::Selection>, sel_order: Option<((u64, usize, usize), std::rc::Rc<crate::selection::Order>)>, marks: Vec<(crate::selection::Point, crate::selection::Point)>,
+    media: crate::media::Registry,
+    clipboard_written: Option<String>,
+    internals: HashMap<usize, internals::Internals>, faces: std::collections::BTreeMap<usize, (Option<usize>, bool)>,
+    td_queue: Vec<testdriver::Pending>, permissions: HashMap<String, String>,
+    dommatrix: Option<usize>,
+    webgl: webgl::GlState,
 }
 
 /// Exchanges every realm store's thread-local with `r` (one line per store file).
@@ -1206,6 +1217,7 @@ fn realm_swap(r: &mut Realm) {
     range::realm_swap(r);
     traversal::realm_swap(r);
     crate::dom::mutation::realm_swap(&mut r.mutation_state);
+    crate::css::anim::realm_swap(&mut r.anim); animations::realm_swap(r); // AETHERANIMPERDOCUMENT (SR1237)
     crate::dom::custom::realm_swap(&mut r.ce_registry);
     net::realm_swap(r);
     loader::realm_swap(r);
@@ -1217,6 +1229,14 @@ fn realm_swap(r: &mut Realm) {
     activation::realm_swap(r);
     crate::canvas::realm_swap(&mut r.surfaces, &mut r.canvas_elements, &mut r.gl);
     importmap::realm_swap(r);
+    window::frames::realm_swap(r);
+    crate::selection::realm_swap(&mut r.sel, &mut r.sel_order, &mut r.marks);
+    crate::media::realm_swap(&mut r.media);
+    clipboard::realm_swap(r);
+    internals::realm_swap(r);
+    testdriver::realm_swap(r);
+    canvas::realm_swap(r);
+    webgl::realm_swap(r);
 }
 
 /// A `RefCell` store's value and `v`, exchanged.
@@ -1230,4 +1250,36 @@ pub(crate) fn swap_cell<T: Default + 'static>(k: &'static std::thread::LocalKey<
         let cur = c.take();
         c.set(std::mem::replace(v, cur));
     });
+}
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): a load with no engine yet resets an empty realm, not the resident engine's (named tail block) ----
+
+/// AETHERJSREALMSTORESREST2 (SR1232): the guard [`vacate`] returns. A drop guard: its drop runs on every exit of its
+/// holder, early returns and unwinding included.
+pub struct Vacated {
+    prev: Option<std::rc::Weak<RefCell<PageState>>>,
+}
+
+impl Drop for Vacated {
+    /// No engine installed meanwhile (an early return, or a panic before the load built its engine): the parked engine
+    /// comes back. A load's new engine installed meanwhile stays resident (trunk's residency after a load) and the
+    /// parked engine stays in its own slot, so its state is never lost.
+    fn drop(&mut self) {
+        if let Some(prev) = self.prev.take() {
+            if owner_is(None) {
+                install_page(prev.upgrade().as_ref());
+            }
+        }
+    }
+}
+
+/// AETHERJSREALMSTORESREST2 (SR1232): parks the resident engine's page and realm in its own slot (nothing resident: an
+/// inactive guard, no swap), so a load that has no engine yet resets the empty realm and not another engine's.
+pub fn vacate() -> Vacated {
+    if owner_is(None) {
+        return Vacated { prev: None };
+    }
+    let prev = OWNER.with(|o| o.borrow().clone());
+    install_page(None);
+    Vacated { prev: Some(prev) }
 }

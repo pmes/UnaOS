@@ -253,3 +253,169 @@ every target WHOLE:
   - GATE-FAMILY: `+current`, `+release`, `+sample`.
   - GATE-ROOTS: crates/user-linux-rust named by no leg.
   - gates 23 of 25: status (`rows=417 ... -> FAIL`) and deps (`90 crates, 24 failing`).
+
+## 2026-12-02 — KEEPER + TRUNK (SR10248): trunk merged into the keeper line, the UnaOS browser app on both arches, the whole check
+
+Branch `exec-keeper-trunk`, cut at `d63dae472` (exec-keeper). Worktree exec/keepertrunk; a detached copy exec/keepertrunk-check
+at 73cfee17c held the whole `./arroyo check`. Trunk = origin/claude/optimistic-ramanujan-r3qyu5 at `95fa1f0ac` (262 commits past
+the merge base `6dd74a67a`). Written by the keeper+trunk executor. No push, no QEMU, no metal, no card, no arroyo test verbs.
+
+### Outcome
+
+- The whole OS type-checks with trunk in: `./arroyo check` at 73cfee17c, 98 of 98 kernel cfg legs rc=0, GATE-BRACES, userspace both arches, GATE-HOSTTESTS, GATE-FAMILY and GATE-ROOTS green; rc=1 from `./arroyo gates` alone (23 of 25: `status` and `deps`, the trunk seat's). Keeper had 23 of 25 with GATE-HOSTTESTS, GATE-FAMILY and GATE-ROOTS also red; those three are fixed here.
+- The UnaOS browser app builds on both arches with arroyo's own cargo lines (build_user_aether_x86, build_user_aether_aarch64 =
+  build_user_xwin_aarch64 with aarch64-base.json): x86 rc=0 (ELF x86-64, 4578200 B unstripped), aarch64 rc=0 (ELF aarch64,
+  4647400 B unstripped), at the merge commit a4290c731, from an empty crate target (font_core, css_core, taffy, layout_core,
+  user-aether all compiled). Nothing in the app or the shared cores needed a change after the merge.
+- taffy: the version used for user-aether on both arches is 0.15.0, the lock crates/user-aether/Cargo.lock already pins
+  (unchanged; the smallest lock that builds it, per the trunk seat's word). 0.15.0 has `Style::direction` (style/mod.rs),
+  `FLEX_START` / `FLEX_END` (style/alignment.rs:170,172) and `Layout::margin` (tree/layout.rs:611). The host resolves 0.15.1
+  (root Cargo.lock); moving host and ring 3 together to the latest stable taffy is the trunk seat's separate dependency arc
+  after this merge. No lockfile is touched on this branch.
+- Host suites (`--no-fail-fast`, every target WHOLE): the Stria set 3996 passed, 0 failed (base 3996 / 0). The browser and
+  library set 4691 passed, 50 failed; every failure is trunk's own or the base's (below), none is the merge's.
+
+### The merge (a4290c731, two parents d63dae472 95fa1f0ac)
+
+`git merge-tree` predicted 6 conflicts and the merge met exactly those 6; 9 files were changed on both sides since the base.
+
+Files both sides changed since the base: 9. git merge (diff3): 6 unmerged, 3 auto-merged.
+
+| file | how git met it | resolution |
+|---|---|---|
+| unaos/crates/kernel/src/drivers/hidboot.rs | conflict, 1 line (CHARTER header) | keeper's text (both sides fixed the charter gate with the same change in different words; trunk changed only that line) |
+| unaos/crates/kernel/src/drivers/nvme.rs | conflict, 1 line (CHARTER header) | keeper's text (same) |
+| unaos/scripts/charter.registry | conflict, 1 added line (`.prb` dotfile row) | keeper's text (same row, keeper's words) |
+| docs/dev/blueprint/handlers.md | conflict, L90 (the one long line; trunk changed only L90, keeper L21-29, L87-107) | keeper's other lines; L90 = trunk's line with keeper's two edits applied at their unique 6-token context (SR9679 AETHER-BORDER-RADIUS-KERNEL-TWIN clause; the SR9682 / SR10083 justify-twin clause). 4016 clauses: none more frequent than on both parents; the 32 parent clauses absent are all base clauses one side rewrote (trunk's owed -> BUILT, keeper's `road))` -> `road);`). Parens +2 as on all three. 119 lines. |
+| docs/dev/LEDGER.md | conflict, 1 region (keeper 25 rows, trunk 75 rows, no blank line inside) | union (exec/scratch/union.py: ours then theirs' lines not in ours). Rows: keeper 2120, trunk 1185, base 1110, merged 2195 = 2120 + trunk's 75 new. 0 row lines lost, 0 ids newly doubled (26 doubled ids, keeper 25, trunk 28, all inherited). ledger-check with MERGE_HEAD: FOLD SHAPES 0, row continuity 0; rows read 3733 = keeper 3658 + 75 (trunk alone reads 2341: its blank-line hazard is not in the merged file's read path). |
+| docs/dev/QUEUE.md | conflict, 1 region | union; every line of both parents present (236 lines = keeper 234 + trunk's 2 new), none more frequent than on a parent |
+| docs/dev/exec-branches.txt | auto | taken as merged |
+| unaos/libs/web/layout_core/src/lib.rs | auto (keeper: `pub mod boxpaint`; trunk: TextMode fields) | taken as merged; no fn / const / mod / struct / field more frequent than on both parents |
+| unaos/libs/cad/doc_core/tests/doc.rs | auto (identical rename) | taken as merged |
+
+Doubled-definition scan (scratch dupscan.py) over the 9 files: 0 findings (the one hit, handlers.md L90 "line more frequent", is the composed line itself).
+Protected files (player.rs, keymap.rs, una-abi, xhci/mod.rs, quartzite, bandy, text.rs, audio_core): trunk changed none of them since the base; none is in the both-touched set.
+
+### Host suites against the base
+
+Runners: scratch/keepertrunk/t/kt.t1.sh and kt.trunk.sh = keeper's k.t1.sh / k.trunk.sh with this worktree and
+CARGO_TARGET_DIR=target-keeper; kt.trunk.sh adds font_core (trunk changed font_core shape.rs). Run on the merge commit's source;
+the commits after it change only gneiss_pal / vein test code, arroyo and a gate ledger, none compiled into these packages' tests.
+
+| target | base (keeper, kt1 / f2) | merged |
+|---|---|---|
+| Stria set: timeline_core, stria nle / lib / nle_export / media / audio / doc, stria-view, nle cli, demux_core, av1_core | 3996 / 0 | 3996 / 0 (1613, 1394, 391, 308, 60, 41, 78, 54, 7, 0, 50) |
+| layout_core | 445 / 0 | 445 / 0 |
+| css_core | 17 / 0 | 22 / 0 (trunk's 5 new) |
+| h264enc_core | 144 / 0 | 144 / 0 |
+| hevc_core | 182 / 0 | 182 / 0 (vectors fetched by the suite, no network failure) |
+| text_host | 85 / 1 | 85 / 1 |
+| doc_core | 77 / 0 | 77 / 0 |
+| midden_core | 42 / 0 | 42 / 0 |
+| palette_core | 0 / 0 | 0 / 0 |
+| aether | 1390 / 7 | 3631 / 48 (3680 test lines; trunk added 2290 tests) |
+| font_core | (not in the base set) | 63 / 1 |
+
+Failing names against the base list:
+- The base's 8 are all still red, same names: text_host `db::tests::resolution_and_fallback_vs_fontconfig`; aether
+  `aethersee_text_is_measured_with_the_face_it_is_painted_with`, `color_scheme_light_twins`, `color_scheme_meta_author_root_wins`,
+  `color_scheme_normal_resets_under_dark`, `cssom_minmax_used_shrink_parent_kept`, `submit_caption_paints`,
+  `text_widths_vs_chromium_frozen`.
+- New: 41 aether names and font_core `coverage_integrates_to_the_outline_area`. Each is trunk's own: a detached worktree at
+  95fa1f0ac (own target dir, the same toolchain), `cargo test -j6 -p aether --no-fail-fast` 3631 / 48 (3680 test lines, WHOLE),
+  failing names IDENTICAL to the merged tree's 48; `-p font_core` 63 / 1, the same name. The copy and its target are removed.
+  The 41: engine_tests `audit_gfx_svg_text_ink`, `audit_gfx_svgimg_text_ink`, `audit_layout_abs_in_relative_inline_known_defect`,
+  `audit_text_cjk_breaks_between_ideographs`, `audit_text_first_letter_size_known_defect`, `audit_text_font_family_serif_differs`,
+  `audit_text_font_family_system_ui`, `audit_text_font_weight_bold_wider`, `audit_text_line_height_normal`, `audit_text_tab_size_zero`,
+  `audit_text_unit_ch`, `audit_text_valign_text_top`, `audit_text_ws_nowrap_scroll_width`, `flex_order_rtl_abs_in_inline_root`,
+  `layout_remainders_abs_static_after_text_in_paragraph`, `line_break_facts_hyphen_and_cjk_across_boundary`,
+  `line_break_facts_link_wraps_whole`, `line_clamp_ignored_on_a_flex_container`, `line_clamp_none_is_natural`, `overline_paints_above`,
+  `overline_underline_both`, `small_fixes_three_decoration_rows`, `small_fixes_three_decoration_thickness_rows`,
+  `small_fixes_three_decoration_underline_offset_rows`, `svg_dom_geometry_get_bbox_text`, `svg_dom_geometry_hit_text`,
+  `svg_inline_baseline_place`, `svg_inline_display_block_override`, `svg_inline_is_inline_level_in_text`, `svg_inline_text_paints`,
+  `table_cell_facts_baseline_known_defect`, `text_indent_first_offset_wrapped_link`, `text_underline_offset_from_baseline`,
+  `textarea_wrap_affinity_click_row_start`, `textarea_wrap_affinity_end_row1`, `underline_offset_inherit_paints_lower`; and
+  `enter_activates_links_and_summaries`, `focus_ring_paints_from_the_theme`, `space_activates_a_tabbed_button`,
+  `tab_order_follows_tabindex`, `twenty_keystrokes`. Most read text metrics; this bench has none of the Arial / Times / Liberation
+  / Arimo / Tinos faces (`[fonts] generics os=linux sans=none serif=none mono=DejaVu Sans Mono ui=none`), the condition the base's
+  8 already record; font_core's raster test SKIPs the DejaVu files (`sha256 differs from the KAT source`) and then counts 19 of
+  213 glyphs with overlapping contours from the variable Inter / Noto faces against its 1-in-20 bound. Not classified further here:
+  they are trunk's and the trunk seat owns them.
+- No network-fetch failure in either set.
+
+### The four standing reds assigned here
+
+| gate | what it checks | why it was red | fix | commit |
+|---|---|---|---|---|
+| GATE-FAMILY | arch-families.sh: no platform-split symbol family grows without a ledger line | +current (pi_current), +release (pi_release), +sample (sample_x86) | none is a platform split: `pi_` in sched.rs is priority inheritance (rtpi), and sample_x86's twin is sample_arm, which the gate does not pair (`arm` is not an affix); the ledger rewritten with --update as the gate asks, the three answers in the body | ba513290b |
+| GATE-ROOTS | check-roots.sh: every binary crate is named by a leg of check_both | crates/user-linux-rust (SELFBUILD4's RUST.LNX probe) was built only by build_selfbuild4_x86, a media build | a `cargo check --release` host leg beside user-linux-hello's (plain std; the musl rustflags apply only to the musl target) | 1db53c81f |
+| GATE-HOSTTESTS (1) | gneiss_pal `a_refused_credential_does_not_wait_out_the_cli_retries`: Text file busy | the fixture wrote its fake `claude` with std::fs::write while other test threads fork; a fork inherits the write fd until its exec, and exec of a file open for writing is ETXTBSY | the script is written by a child shell (`cat > "$1" && chmod 755 "$1"`), so the test process never holds a write fd; vein's fake `claude` the same. Go-red: old write path 1 of 200 whole-suite runs ETXTBSY, new 0 of 200 | b0dc424f8 |
+| GATE-HOSTTESTS (2) | gneiss_pal audio_track (sfx.mp3, sfx.flac) and the vp8 WebM test downloaded on an empty cache: HTTP 429 / curl 22 | every fresh tree's cache is empty | both read `$UNAOS_MEDIA_VECTORS` (demux_core's variable) else target/; GATE-HOSTTESTS sets UNAOS_VECTORS_OFFLINE=1, under which nothing is downloaded and an absent vector fails closed naming the file, sha256, url and how to fill the cache. Measured both ways (empty: 2 fail with the message, vp8 fails with its message; filled: 5 / 0) | 73cfee17c |
+
+What GATE-HOSTTESTS now asks of a bench: the vector cache filled once per tree, or once for every tree through UNAOS_MEDIA_VECTORS.
+For this run the two sfx files were copied from exec/keeper-check's cache (sha256 as listed) into the check copy's target/.
+
+### `cd unaos && CARGO_BUILD_JOBS=6 ./arroyo check`
+
+At 73cfee17c in exec/keepertrunk-check (worktree clean before and after: 0 lines of `git status --short`),
+2026-12-02T16:15:49Z to 17:57:12Z, rc=1, ran to its final line (`check FAILED — a host gate is red or missing (./arroyo gates rc=1
+…)`).
+- 98 kernel cfg legs listed, 98 leg results, 98 rc=0. GATE-BRACES: 516 .rs files balance. x86_64 OK, aarch64 OK, bootloader OK,
+  knob→leg coverage OK, userspace x86_64 OK (15 crates), userspace aarch64 OK (11 crates; user-aether among both), midden_core,
+  foreman, GATE-APPEND, verb alias closure, fixture reachability, GATE-SPECROOTS OK.
+- GATE-HOSTTESTS green: root workspace (20 crates) and kernel workspace (net, rast, una-abi), 1237 passed 0 failed across the
+  check's test results, mbench self-test 55/55. Red on keeper (ETXTBSY; network).
+- GATE-FAMILY OK (7 families, none grown). Red on keeper.
+- GATE-ROOTS OK (23 binary targets, every one named; user-linux-rust (host) checks). Red on keeper.
+- The one red: `./arroyo gates` 25 run, 23 green, `status` and `deps` (below), both the trunk seat's.
+
+### Gates (`./arroyo gates`, at 73cfee17c)
+
+25 run, 23 green. Red: `status` and `deps`, both the trunk seat's, named and not touched (no lockfile, no CAPTURES.pin edit).
+status's own lines: `docs/dev/evidence/rmbp-0915/flight39/f39-boot1.log: capture log NOT PINNED`, the same for f39-boot2.log and
+f39-boot3.log, then `rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL` (the
+captures were taken on narino; their bridge logs are not on this machine, so they are not pinned here). deps:
+`90 crates, 25 failing` (the separate dependency arc). deps against keeper's 24: the lock files are the same on both trees; the 25th is rustls 0.23.46 against a 0.23.47 the
+audit reported on this tree's run and not on keeper's (exec/keeper re-run the same hour: 24), a difference in what the audit saw
+as latest, not in the merge. charter, arch (the unafs.rs ELF magic), appearance (crystal.rs) and verbs (`nle vid`) are green: the
+merge kept keeper's fixes. blueprint green (findings=0) with the composed handlers.md line 90. The ledger gate (`ledger-check.sh`)
+is the trunk seat's: red before and after (2821 findings at the merge, keeper 4287, trunk 2920), its FOLD SHAPES and row continuity
+0 at the merge with MERGE_HEAD set.
+
+### For the trunk seat: host-only paint behaviour trunk added that the UnaOS app lacks (NOT ported)
+
+The trunk seat is designing one paint core and asked that no painter code be built until the lines are united; nothing below was
+ported. The layout half of each item is in layout_core and reaches both faces already; what the UnaOS app (crates/user-aether
+paint.rs) lacks is the painting, which today lives only in handlers/aether/src/render/mod.rs. No trunk painter change touched the
+shared box painter (`layout_core::boxpaint`; handlers/aether/src/render/boxpaint.rs is still its one `pub(crate) use`).
+
+1. SR1274 AETHERTABLECOLLAPSEBORDERS: a collapsed table's grid lines painted once per segment from `PaintStyle::collapse_grid`
+   (layout_core::table writes the grid; only the host reads it at paint).
+2. SR1267 AETHERTEXTELLIPSISCLAMP: text-overflow: ellipsis and line-clamp cut at text paint (`text_overflow_cut`, reads
+   layout_core::inline::text_cut / clamp_of).
+3. SR1292 AETHERFLOATBFC: a block flow paints its floats after its in-flow blocks (CSS 2.2 Appendix E step 5 after step 4,
+   `floats_last`).
+4. SR1258 AETHERLISTSTYLECONTENTIMAGE: the outside / inside marker paints `list-style-image` in the marker slot.
+5. SR1282 AETHERTEXTINDENTFIRSTLINE: the inside bullet's place (`marker_inside_dx`) and the `::first-line` colour.
+6. SR1269 AETHERPSEUDOPLACEHOLDERSELECTION: `::placeholder` ink / font / alpha and `::selection` colours; display: contents
+   children promoted at paint (`inherit_element`).
+7. SR1287 AETHERSVGINLINEPAINT and SR1297 AETHERSVGDOMGEOMETRY: an inline `<svg>` rasterized (resvg via images::decode_svg) at
+   its content box, and its geometry / hit walk.
+8. SR1265 AETHERIMGOBJECTFITGRADIENTGEOM: `<img>` object-fit through media::object_fit_rect; gradient layers sized,
+   positioned and tiled by resolve_bg_geometry.
+9. SR1259 AETHERCSSIMAGESETCURSOR: an image-set layer picks the option for the device pixel ratio (`image_set_options`, a
+   layout_core fn only the host painter calls).
+10. SR1257 AETHERCSSIMAGELATEFETCH: a background / mask image the painter misses is asked once of the lazy image road.
+11. SR1268 / SR1299: the stacking predicate reads `isolate` and `PaintStyle::stacking_hint()` (will-change, contain, blend);
+    accent-color paints controls. user-aether reads neither.
+12. SR1271 AETHERCONTENTEDITABLEBLOB: a horizontal editing host's caret over its glyphs; SR1284 the span Range rects read;
+    SR1231 the paint index per engine (host engine state, no ring-3 counterpart needed until the app has scripting).
+
+### Files both sides touched that the brief protects
+
+None: trunk changed none of player.rs, keymap.rs, una-abi, xhci/mod.rs, quartzite, bandy, text.rs or audio_core since the base.
+
+### Not run
+
+No QEMU, no metal, no card, no serial, no `./arroyo test` / `test-arm` / `kernel8-test` / `foldleg` / `twoboot`. No
+tegra-polarity or strict check. The UnaOS browser app is built, not booted. No push.

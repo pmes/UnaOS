@@ -1,0 +1,17 @@
+k8 start 12:52:04 others=2
+⚡ banner-cert: artifact=/home/pmes/src/github.com/pmes/exec/fatreplace/unaos/target/pi_baremetal/kernel8.img
+⚡ banner-cert: banner=baremetal,skip_xhci,witness,tests-at-boot,census
+⚡ banner-cert: arch=aarch64  (FLAT image (no ELF header); the caller named this arch in argument 3)
+feature=baremetal witness=:: UnaOS bare-metal — Pi 4 microSD-slot boot, serial console (no framebuffer) :: hits=1 -> OK
+feature=skip_xhci witness=:: xHCI bring-up SKIPPED (skip_xhci feature): video only, no USB :: hits=1 -> OK
+feature=witness witness=:: U1a: no application processors online — ring-3 demo SKIPPED :: hits=- -> UNVERIFIABLE (its literal needs 'NOT baremetal', and this build carries 'baremetal' — that configuration makes the code the literal lives in UNREACHABLE, so its absence proves nothing about the feature)
+feature=tests-at-boot witness=:: TESTS: deferred= hits=0 -> MISSING
+feature=census witness=:: CENSUS: armed=all hits=1 -> OK
+control=instgui witness=[wc-x] instgui install-go with NO committed target hits=0 -> OK
+control=selfhost witness=:: SELFHOST: src payload holds no regular files -> FAIL :: hits=0 -> OK
+control=holocron witness=:: [hcron] framing fixture leg=roundtrip -> FAIL hits=0 -> OK
+control=videobench witness=:: vperf: fbmem no framebuffer registered :: hits=0 -> OK
+control=irqstorage witness=irqstorage::submit called off a scheduled task hits=0 -> OK
+⚡ banner-cert: ok=3 missing/leak=1 registered-divergences=0 unverifiable=1 nowitness=0 noverdict=0  (table: 95 measured, 17 unmeasured-here)
+❌ banner-cert: the banner and the artifact DISAGREE — this media is red.
+rc=1

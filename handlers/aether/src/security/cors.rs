@@ -85,7 +85,7 @@ pub fn is_safelisted_request_header(name: &str, value: &str) -> bool {
 pub fn unsafe_header_names(h: &[(String, String)]) -> Vec<String> {
     let mut unsafe_names = Vec::new();
     let mut safelisted_size = 0usize;
-    for (k, v) in h {
+    for (k, v) in h.iter().filter(|(k, _)| !k.starts_with(':')) { // AETHERCORSPLATFORMFIXES (SR1283): an engine pseudo-field (`:cache-mode`, `:top-level-site`; a page cannot name one) is never an author header
         if is_safelisted_request_header(k, v) {
             safelisted_size += v.len();
         } else {

@@ -101,13 +101,22 @@ pub fn scroll_size<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> (f32, f32) {
     // extents in the border-box space of `id`
     let mut maxx = 0.0f32;
     let mut maxy = 0.0f32;
-    fn extend<H: Host>(tree: &LayoutTree<H>, id: NodeId, ox: f32, oy: f32, maxx: &mut f32, maxy: &mut f32) {
+    fn extend<H: Host>(tree: &LayoutTree<H>, id: NodeId, ox: f32, oy: f32, maxx: &mut f32, maxy: &mut f32, cb: bool) { // AETHERCSSOMSCROLLEXTENT (SR1275): `cb` = a positioned box (an abspos box's containing block) at or below the scroller on this path
         let Ok(l) = tree.taffy.layout(id) else { return };
         if let Some(il) = tree.inline.get(&id) {
             let (cx, cy) = (ox + l.border.left + l.padding.left, oy + l.border.top + l.padding.top);
             for f in &il.frags {
                 match f {
-                    Frag::Text { x, width, .. } => *maxx = maxx.max(cx + x + width),
+                    Frag::Text { x, width, text, .. } => {
+                        // AETHERLINEBREAKFACTS (SR1281) at its fold onto SR1275: spaces hanging at a line end (css-text-3 §4.1.3) are
+                        // not scrollable overflow. A fragment ending in spaces counts up to the content edge, or its text share when
+                        // the text itself overflows (share by characters: AETHER-CSSOM-SCROLL-EXTENT-HANG-EXACT owed).
+                        let end = cx + x + width;
+                        let kept = text.trim_end_matches([' ', '\t']).chars().count();
+                        let all = text.chars().count();
+                        let end = if kept < all { end.min((ox + l.size.width - l.border.right - l.padding.right).max(cx + x + width * kept as f32 / all.max(1) as f32)) } else { end };
+                        *maxx = maxx.max(end);
+                    }
                     Frag::Box { x, y, w, h, .. } => {
                         *maxx = maxx.max(cx + x + w);
                         *maxy = maxy.max(cy + y + h);
@@ -118,7 +127,7 @@ pub fn scroll_size<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> (f32, f32) {
                             *maxx = maxx.max(ax + al.size.width + al.margin.right);
                             *maxy = maxy.max(ay + al.size.height + al.margin.bottom);
                             if !clips(tree, *node) {
-                                extend(tree, *node, ax, ay, maxx, maxy);
+                                extend(tree, *node, ax, ay, maxx, maxy, cb);
                             }
                         }
                     }
@@ -137,19 +146,20 @@ pub fn scroll_size<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> (f32, f32) {
             if tree.paint_map.get(&k).and_then(|p| p.position_kind) == Some(3) {
                 continue;
             }
+            if !cb && tree.paint_map.get(&k).and_then(|p| p.position_kind) == Some(2) { continue; } // AETHERCSSOMSCROLLEXTENT (SR1275): an abspos box whose containing block is outside this box is not its overflow (css-overflow-3 §2.2)
             let Ok(kl) = tree.taffy.layout(k) else { continue };
             let (kx, ky) = (ox + kl.location.x, oy + kl.location.y);
             *maxx = maxx.max(kx + kl.size.width + kl.margin.right.max(0.0));
             *maxy = maxy.max(ky + kl.size.height + kl.margin.bottom.max(0.0));
             if !clips(tree, k) {
-                extend(tree, k, kx, ky, maxx, maxy);
+                extend(tree, k, kx, ky, maxx, maxy, cb || matches!(tree.paint_map.get(&k).and_then(|p| p.position_kind), Some(1..=4)));
             }
         }
     }
     fn clips<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> bool {
         tree.paint_map.get(&id).and_then(|p| p.clip).unwrap_or(false)
     }
-    extend(tree, id, 0.0, 0.0, &mut maxx, &mut maxy);
+    extend(tree, id, 0.0, 0.0, &mut maxx, &mut maxy, matches!(tree.paint_map.get(&id).and_then(|p| p.position_kind), Some(1..=4))); // AETHERCSSOMSCROLLEXTENT (SR1275): a positioned scroller is its abspos descendants' containing block
     // the end padding belongs to the scrollable overflow (css-overflow-3 §2.2)
     let w = (maxx - bl + l.padding.right).max(cw);
     let h = (maxy - bt + l.padding.bottom).max(ch);
@@ -747,7 +757,7 @@ pub fn sticky_scroller<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> Option<Node
 /// scroller's scrollable overflow minus its end padding (Chromium / WebKit), so a direct-child header stays stuck
 /// through the whole scroll. [`sticky_stuck`] reads it as is; the painter translates it into its walk space.
 pub fn sticky_scrollport<H: Host>(tree: &LayoutTree<H>, id: NodeId, vs: (f32, f32), viewport: (f32, f32)) -> (f32, f32, f32, f32, f32, f32, f32, f32) {
-    let parent = tree.taffy.parent(id).and_then(|q| Some((q, box_origin(tree, q, vs)?, tree.taffy.layout(q).ok()?)));
+    let parent = sticky_cb_box(tree, id).and_then(|q| Some((q, box_origin(tree, q, vs)?, tree.taffy.layout(q).ok()?)));
     let (cb_l, cb_t, mut cb_r, mut cb_b) = match parent {
         Some((q, (px, py), ql)) => {
             let (shx, shy) = content_shift(tree, q);
@@ -879,4 +889,27 @@ pub fn box_origin_painted<H: Host>(tree: &LayoutTree<H>, id: NodeId, vs: (f32, f
     let (x, y) = box_origin(tree, id, vs)?;
     let (dx, dy) = sticky_shift(tree, id, vs, viewport);
     Some((x + dx, y + dy))
+}
+
+// ---- AETHERTABLECELLFACTS (LEDGER SR1294): the sticky containing block of a table cell or row (named tail block) ----
+
+/// AETHERTABLECELLFACTS (SR1294): the box whose content box bounds a `position: sticky` box's hold in
+/// [`sticky_scrollport`]: its parent, except that a box whose parent is a table row or row group (`tr`, `thead`, `tbody`,
+/// `tfoot`: a cell, a row) takes its nearest `table` ancestor (CSS 2.2 §17.4: the table is a cell's and a row's
+/// containing block). Without it a sticky `th` was bounded by its own `tr`, exactly as tall as the cell, and never moved.
+fn sticky_cb_box<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> Option<NodeId> {
+    use crate::DomNode;
+    let tag_of = |n: NodeId| tree.node_map.get(&n).and_then(|d| d.tag()).map(|t| t.to_ascii_lowercase());
+    let parent = tree.taffy.parent(id)?;
+    if !matches!(tag_of(parent).as_deref(), Some("tr" | "thead" | "tbody" | "tfoot")) {
+        return Some(parent);
+    }
+    let mut cur = Some(parent);
+    while let Some(a) = cur {
+        if tag_of(a).as_deref() == Some("table") {
+            return Some(a);
+        }
+        cur = tree.taffy.parent(a);
+    }
+    Some(parent)
 }

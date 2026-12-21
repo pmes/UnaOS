@@ -259,7 +259,7 @@ pub fn interface_name(id: usize) -> &'static str {
                     if e.local == "svg" {
                         "SVGSVGElement"
                     } else {
-                        "SVGElement"
+                        super::svg_dom::iface_for_tag(&e.local) // AETHERSVGDOMGEOMETRY (SR1297): SVGRectElement ... else SVGElement
                     }
                 }
                 Namespace::MathMl => "MathMLElement",
@@ -743,7 +743,7 @@ fn ensure_validity(vm: &mut Vm, node: usize, parent: usize, child: Option<usize>
 pub fn detach_node(node: usize) {
     let Some(parent) = parent_of(node) else { return };
     let index = super::range::index_of(node);
-    super::traversal::removing(node);
+    super::cssom::style_detaching(node); super::traversal::removing(node);
     super::range::removing(node, parent, index);
     let removal = with_doc(|d| crate::dom::removing_steps(d, NodeId(node), NodeId(parent)));
     with_doc_mut(|d| d.detach(NodeId(node)));
@@ -769,7 +769,7 @@ pub fn ensure_pre_insert_validity(vm: &mut Vm, node: usize, parent: usize, child
 /// that `touch()` bumped to (the engine's scoped restyle turns the changes into dirty roots and cascades the whole
 /// document when a version carries none: css/mod.rs `restyle_plan`).
 fn restyle_root(change: crate::css::Change) {
-    crate::css::note_change(page(|p| p.version), change);
+    super::cssom::style_change(&change); crate::css::note_change(page(|p| p.version), change);
 }
 
 /// DOM "insert" (§4.2.3): `node` (or a fragment's children) into `parent` before `child`.
@@ -798,7 +798,7 @@ pub fn insert(vm: &mut Vm, node: usize, parent: usize, child: Option<usize>) {
     restyle_root(crate::css::Change::Children { parent, added: nodes.clone() });
     // Post-insertion steps: scripts that became connected are prepared (HTML §4.12.1).
     for &n in &nodes {
-        super::loader::node_inserted(vm, n);
+        super::loader::node_inserted(vm, n); crate::css::script_link_inserted(n); // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a connected link's sheet (or preload) is fetched off-thread
     }
     super::loader::children_changed(vm, parent);
     super::mutation::settle(vm);
@@ -1905,7 +1905,7 @@ fn attribute_changed(vm: &mut Vm, el: usize, local: &str, ns: Namespace, old: Op
     if ns == Namespace::None && matches!(local, "width" | "height") && with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.is_html("canvas"))) {
         super::canvas::dimension_attribute_changed(vm, el);
     }
-    if ns == Namespace::None { super::html::img_relevant_mutation(el, local, new.is_some()); } // AETHERIMGLOADEVENT (SR1217): HTML §4.8.4.3 relevant mutation: an img's src set (even to its old value) queues its load / error; AETHERIMGCOMPLETEPENDING (SR1220): and its srcset / sizes, and a picture source's
+    if ns == Namespace::None { super::html::img_relevant_mutation(el, local, new.is_some()); crate::css::script_link_mutation(el, local); } // AETHERIMGLOADEVENT (SR1217): HTML §4.8.4.3 relevant mutation: an img's src set (even to its old value) queues its load / error; AETHERIMGCOMPLETEPENDING (SR1220): and its srcset / sizes, and a picture source's
     // HTML §4.11.1 details attribute change steps (AETHERDEBT SR93): `open` added or removed — by
     // script or by the summary's activation — queues the toggle task with the old state.
     if ns == Namespace::None && local == "open" && old.is_some() != new.is_some() && with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.is_html("details"))) {
