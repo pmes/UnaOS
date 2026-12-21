@@ -4,9 +4,12 @@
 // STRIAHOME (LEDGER SR10270; DEMUX-READ-SPANS SR1423): ring 3's arm of demux_core's `ReadAt` — a media file is read
 // through `SYS_STAT` (its length, once) and `SYS_PATH_READ` at an offset, never held whole. The host's arm is
 // `libs/gneiss_pal/src/dsp/file_at.rs`; the contract kept is the same:
-//   * `len()` is the length at open. Every read first asks SYS_STAT: a file whose length, id or mtime moved since the
+//   * `len()` is the length at open. Every block read first asks SYS_STAT: a file whose length, id or mtime moved since the
 //     open is refused as `Gone` (`changed`), never read as mixed bytes. (FAT's mtime moves in 2 s steps: a rewrite of the same
 //     length inside one step is not seen.)
+//   * the kernel's cost is per CALL, not per byte (each one builds the mount table and walks the path: x86 run18 in
+//     runs-cut1.txt, whose live leg timed out on demux_core's 512 B peeks), so the file is read in blocks of
+//     PATH_IO_MAX, the last BLOCKS of them kept, and every small read and every cursor is answered from those.
 //   * a transient refusal is asked again HERE, by sys.rs's ONE rule (READ_RETRIES), and then is `Gone` with its code:
 //     audio_core's decoders do not promise to resume after a failed read, so `Busy` never leaves this file.
 //   * the first fault is kept (`FileAt::fault`) and said on the wire, so a sound decoder's wordless `Io` is still named.
@@ -17,15 +20,26 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicI64, Ordering};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use demux_core::{Demuxer, OpenOptions, ReadAt, ReadFault};
-use una_abi::ENOSYS;
+use una_abi::{ENOSYS, PATH_IO_MAX};
 
 use crate::{budget, sys, Line, FILE_CAP};
 
 /// `FileAt::fault`: the file changed under the open (no errno is positive).
 pub const CHANGED: i64 = 1;
+
+/// The blocks one file keeps: a picture's cursors (at most four runs) and the sound's, each in its own place.
+const BLOCKS: usize = 8;
+
+/// The kept blocks, the one read last at the end, and what reading them cost (the closing wire line).
+struct Kept {
+    blocks: Vec<(u64, Vec<u8>)>,
+    reads: u64,
+    ms: u64,
+}
 
 /// One media file, read by path at an offset.
 pub struct FileAt {
@@ -33,6 +47,20 @@ pub struct FileAt {
     at_open: sys::Stat,
     /// The first fault: 0 none, [`CHANGED`], or the errno.
     fault: AtomicI64,
+    busy: AtomicBool,
+    kept: UnsafeCell<Kept>,
+}
+
+// SAFETY: `kept` is reached only in `read_at` while `busy` is held, and in `drop`, which has the only reference.
+unsafe impl Sync for FileAt {}
+
+impl Drop for FileAt {
+    fn drop(&mut self) {
+        let k = self.kept.get_mut();
+        let mut l = Line::new(b":: STRIA: reader path=");
+        l.put(&self.path).put(b" blocks=").dec(k.reads as i64).put(b" ms=").dec(k.ms as i64).put(b" ::");
+        l.wire();
+    }
 }
 
 impl FileAt {
@@ -58,17 +86,55 @@ impl ReadAt for FileAt {
         if offset >= self.at_open.size || buf.is_empty() {
             return Ok(0);
         }
+        // one thread runs this program, so the flag is never found held; it is what makes `Sync` true
+        while self.busy.swap(true, Ordering::Acquire) {
+            core::hint::spin_loop();
+        }
+        let r = self.from_kept(unsafe { &mut *self.kept.get() }, offset, buf);
+        self.busy.store(false, Ordering::Release);
+        r
+    }
+}
+
+impl FileAt {
+    /// The bytes at `offset` (inside the file) out of its block, read first when it is not kept.
+    fn from_kept(&self, kept: &mut Kept, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let base = offset - offset % PATH_IO_MAX as u64;
+        let b = match kept.blocks.iter().position(|b| b.0 == base) {
+            Some(i) => kept.blocks.remove(i),
+            None => {
+                let t = sys::now_ms();
+                let mut b = if kept.blocks.len() >= BLOCKS { kept.blocks.remove(0).1 } else { Vec::new() };
+                b.resize((self.at_open.size - base).min(PATH_IO_MAX as u64) as usize, 0);
+                self.fill(base, &mut b)?;
+                kept.reads += 1;
+                kept.ms += sys::now_ms().saturating_sub(t);
+                (base, b)
+            }
+        };
+        let from = (offset - base) as usize;
+        let n = buf.len().min(b.1.len() - from);
+        buf[..n].copy_from_slice(&b.1[from..from + n]);
+        kept.blocks.push(b);
+        Ok(n)
+    }
+    /// One whole block of the file as it was at open, or the fault.
+    fn fill(&self, base: u64, b: &mut [u8]) -> Result<(), ReadFault> {
         match sys::stat(&self.path) {
             Ok(now) if now == self.at_open => {}
-            Ok(_) => return Err(self.gone(offset, CHANGED)),
-            Err(e) => return Err(self.gone(offset, e)),
+            Ok(_) => return Err(self.gone(base, CHANGED)),
+            Err(e) => return Err(self.gone(base, e)),
         }
-        let n = buf.len().min((self.at_open.size - offset) as usize);
-        match sys::read_chunk(&self.path, offset, &mut buf[..n]) {
-            k if k > 0 => Ok(k as usize),
-            0 => Err(self.gone(offset, una_abi::EIO)), // no bytes inside the length: never a shorter file
-            e => Err(self.gone(offset, e)),
+        let mut n = 0;
+        while n < b.len() {
+            let at = base + n as u64;
+            match sys::read_chunk(&self.path, at, &mut b[n..]) {
+                k if k > 0 => n += k as usize,
+                0 => return Err(self.gone(at, una_abi::EIO)), // no bytes inside the length: never a shorter file
+                e => return Err(self.gone(at, e)),
+            }
         }
+        Ok(())
     }
 }
 
@@ -103,9 +169,9 @@ impl Found {
         };
         Ok(Found { path, stat, whole })
     }
-    /// The heap an open takes before any decoder: the sound's cursor and, when the bytes are held, their class.
+    /// The heap an open takes before any decoder: the sound's cursor, and the kept blocks or the held bytes' class.
     pub fn cost(&self) -> usize {
-        let held = if self.whole { budget::class(self.stat.map_or(FILE_CAP, |s| s.size as usize)) } else { 0 };
+        let held = if self.whole { budget::class(self.stat.map_or(FILE_CAP, |s| s.size as usize)) } else { BLOCKS * PATH_IO_MAX };
         held.saturating_add(budget::CURSOR)
     }
     /// A file SYS_STAT says holds nothing.
@@ -115,7 +181,7 @@ impl Found {
     pub fn open(self) -> Result<Src, i64> {
         match self.stat {
             Some(at_open) if !self.whole => {
-                let f = Arc::new(FileAt { path: self.path, at_open, fault: AtomicI64::new(0) });
+                let f = Arc::new(FileAt { path: self.path, at_open, fault: AtomicI64::new(0), busy: AtomicBool::new(false), kept: UnsafeCell::new(Kept { blocks: Vec::new(), reads: 0, ms: 0 }) });
                 Ok(Src { at: f.clone(), file: Some(f) })
             }
             _ => Ok(Src { at: Arc::new(sys::read_file(&self.path, FILE_CAP)?), file: None }),

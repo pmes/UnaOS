@@ -71,7 +71,7 @@ const A_CUT: i64 = RUN_TICKS + DISSOLVE;
 const A_RUNS: [(i64, i64); 2] = [(CUT_SRC, A_CUT), (IN_SRC + DISSOLVE, STEPS as i64 - A_CUT)];
 /// The sound mutation's shift (1 ms at 44.1 kHz): each reference span must differ from itself shifted by it (R2.7).
 const SHIFT: usize = 44;
-/// The room leg's override (review B4): over the reel's cost (its cursor, 64 KiB, and its table), under the edit's need (~6.5 MiB measured).
+/// The room leg's override (review B4): over the reel's cost (its cursor and kept blocks, 320 KiB, and its table), under the edit's need (~6.5 MiB measured).
 const ROOM_EDIT: usize = 1 << 20;
 /// The reel leg's override: under the reel's cursor, so `Reels::load` refuses it by name before reading it.
 const ROOM_REEL: usize = 4096;

@@ -128,7 +128,7 @@ fn preroll(d: &Demuxer, t: &Track) -> u32 {
 impl Reels {
     /// The reels of `tl`, beside the EDL at `dir`; `given` is a reel file already read and demuxed by the caller
     /// (`(path, demuxer)`: the self-test's one read of its reel), shared rather than read twice.
-    /// `room`: the open's room (budget.rs). STRIAHOME review condition 4: what each reel takes (`Found::cost`: a cursor;
+    /// `room`: the open's room (budget.rs). STRIAHOME review condition 4: what each reel takes (`Found::cost`: a cursor and the kept blocks;
     /// its class too where the kernel makes it be held whole) is admitted against it, summed, BEFORE the reel is read, so a multi-reel EDL is refused by name (`over-room`) rather than met
     /// by x86's APPFAULT kill or an oom. A stated size is the core's to judge (RENDERGUARD SR1400, `play::guard_probe`);
     /// `media::pic_cost` here is checked (an overflow is `usize::MAX`, over any room).
