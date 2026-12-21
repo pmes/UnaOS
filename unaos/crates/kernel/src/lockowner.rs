@@ -118,7 +118,7 @@ pub fn release_dead(tid: u64) -> u32 {
             clear(UNAFS);
             let poisoned = crate::fs::unafs::lockowner_release(); // POISON2 (B846): the mount is MARKED before its force-unlock
             out |= (1 << UNAFS) | ((poisoned as u32) << (8 + UNAFS)); // POISON2 (B846): bit `8 + i` = lock `i` released POISONED
-        } #[cfg(all(feature = "unafs", feature = "wc"))] if crate::fs::unafs::splitwrite::release_dead(tid) { out |= 1 << UNAFS_TICKET; } #[cfg(feature = "unafs")] if crate::fs::unafs::bind_release_dead(tid) { out |= 1 << UNAFS_BIND; } // BINDLIVE (B873): a dead bind task gives BIND_LIVE back. TICKETOWNER (B844): the commit ticket dies with its holder — AFTER the UNAFS case (a holder dead inside a MOUNT hold has had MOUNT force-released and leaked already). LINE-NEUTRAL fold
+        } #[cfg(all(feature = "unafs", feature = "wc"))] if crate::fs::unafs::splitwrite::release_dead(tid) { out |= 1 << UNAFS_TICKET; } #[cfg(feature = "unafs")] if crate::fs::unafs::bind_release_dead(tid) { out |= 1 << UNAFS_BIND; } crate::fs::fat::replace::release_dead(tid); /* FATREPLACE R12 (SR10253): a FAT volume lock the dead task held goes back */ // BINDLIVE (B873): a dead bind task gives BIND_LIVE back. TICKETOWNER (B844): the commit ticket dies with its holder — AFTER the UNAFS case (a holder dead inside a MOUNT hold has had MOUNT force-released and leaked already). LINE-NEUTRAL fold
         out
     }
     #[cfg(not(target_arch = "x86_64"))]

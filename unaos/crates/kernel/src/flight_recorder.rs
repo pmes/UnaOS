@@ -153,7 +153,7 @@ const RESERVE_BYTES: usize = RING_CAP + 512;
 static RESERVED: AtomicU8 = AtomicU8::new(0);
 /// The reserved file's chain head + on-disk size, published by the bootstrap and read by every flush.
 /// Both are stable for the boot: `write_at` never changes either.
-static LOG_FIRST: AtomicU32 = AtomicU32::new(0);
+static LOG_FIRST: AtomicU32 = AtomicU32::new(0); pub fn log_first() -> u32 { LOG_FIRST.load(Ordering::Acquire) } // FATREPLACE (SR10253): the log's remembered chain head, so a whole-file replace refuses to swap it (LINE-NEUTRAL fold)
 static LOG_SIZE: AtomicU32 = AtomicU32::new(0);
 /// Whether the next flush is the FIRST one over the reservation AND that reservation REUSED a file
 /// from a previous boot, so the first flush must pad out to `RESERVE_BYTES` to clear the stale tail.

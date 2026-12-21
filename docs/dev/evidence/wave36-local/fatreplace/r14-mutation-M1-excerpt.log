@@ -1,0 +1,13 @@
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0x767200 pg=1896
+:: KELFHASH: slot=A hash=ok sha=010c4a8f why=ok bad=0 -> PASS ::
+:: KELFHASH: slot=A hash=ok sha=010c4a8f why=ok bad=0 -> PASS ::
+[fatreplace] old chain kept: publish-lost lba=19751 off=192 first=81430
+[fatreplace] old chain kept: publish-lost lba=19751 off=192 first=81642
+[fatreplace] old chain kept: publish-lost lba=19751 off=192 first=81672
+[fatreplace] old chain kept: publish-lost lba=19751 off=192 first=81692
+[fatreplace] old chain kept: publish-lost lba=19751 off=192 first=82445
+[fatreplace] old chain kept: publish-lost lba=19751 off=192 first=82456
+[fatreplace] old chain kept: publish-lost lba=19751 off=288 first=82467
+[fatreplace] old chain kept: publish-lost lba=19751 off=288 first=81536
+:: FATREPLACE: writes=4 publish_at=4 cases=16 replaced=0 kept=16 unsure=0 mixed=1 reader_mixed=0 desc_mixed=1 desc_reverts=0 stale_refused=0 clobbered=0 lost_clusters=18 lost_max=6 reader_leg_lost=4 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=unfinished nametie=true fence=false fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=lost-answer lostpub=nocb stalewriters=ok,setup,ok claimfault=ok alias=same barrier=issue-order-only order=issue-order-only src=global caller=trash:bad -> FAIL ::
+[fatreplace] first bad case: reader leg: replace

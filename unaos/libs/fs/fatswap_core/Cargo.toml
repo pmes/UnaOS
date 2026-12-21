@@ -1,0 +1,20 @@
+[package]
+name = "fatswap_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "FAT whole-file replace by chain swap: claim a free chain, write and read back the new contents, barrier, rewrite the one directory entry only if it still names the old chain, barrier, free the old chain. No format change, no reserved names, no sibling files."
+
+# FATCHAINSWAP (LEDGER SR1300, SAFE-SAVE-PLAN S4). CHARTER: Matrix owns what a file is to a person — a save never
+# leaves half a file (docs/CODEX.md §2); seam `shared-core` — the exfat_core / trash_core shape: `#![no_std]`,
+# `#![forbid(unsafe_code)]`, no alloc, a member of the ROOT host workspace (the host tests cut it at every sector
+# write and every cache landing). The kernel's FAT backend implements `ChainVolume` and links this crate by path
+# (owed: the bench's S4 kernel step). The core owns the ORDER and the ANSWER; it holds no allocator and parses no
+# boot sector or directory.
+#
+# Dependencies: none. Dev-dependency: amber_core (in-tree), whose `fat32_format::writes` lays the test volume —
+# no second formatter.
+[dependencies]
+
+[dev-dependencies]
+amber_core = { path = "../../sys/amber_core" }

@@ -20,6 +20,7 @@ members = [
     "unaos/libs/fs/kvstore_core", # AETHERSTORAGE (SR94): the no_std ordered KV store (one log file per database, undoable txns, IDB key encoding) Aether storage links
     "unaos/libs/fs/trash_core", # TRASHCORE (B449): the one Trash core Matrix's VaultTrash and the kernel's fs/trash.rs share
     "unaos/libs/fs/geode_core", # GEODEMOD (SR157): the one .geode v1 encoder/decoder handlers/geode and the kernel's fs/geodew.rs share
+    "unaos/libs/fs/fatswap_core", # FATCHAINSWAP (SR1300): the no_std FAT chain-swap replace (claim, write, read back, barrier, conditional one-sector publish, barrier, free) the kernel's FAT backend will link
     "unaos/libs/fs/matrix_core", # MATRIXCORE (SR99): the no_std Map core (tree model, ignore rules, Finder listing, token indexer, query) handlers/matrix and UNA.ELF link
     "unaos/libs/fs/fit_core", # STRIAEXPORT-FIT (SR1459): the fit check's O(1) rule and unit words, a zero-dependency leaf (usage_core re-exports it; export_core links it alone)
     "unaos/libs/fs/usage_core", # AMBERUSAGE (SR1357): the no_std usage core (blocks held, hidden parts, outdated-first plan, full-save answer, fit check, treemap, by-size view) Amber Bytes and Matrix's Finder link

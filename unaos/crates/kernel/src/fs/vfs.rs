@@ -293,7 +293,7 @@ pub trait VfsBackend {
     /// Implementors authorize the write FIRST.
     fn unlink(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
         Err(VfsError::Unsupported)
-    }
+    } fn replace(&self, _rel: &str, _data: &[u8], _principal: &str, _opts: ReplaceOpts) -> ReplaceAnswer { ReplaceAnswer::kept(VfsError::Unsupported, Order::IssueOrderOnly) } fn fat_source(&self) -> Option<crate::fs::fat::BlockSource> { None } // FATREPLACE (SR10253): the whole-file replace (default: Kept(Unsupported), nothing touched) and the FAT source key of the composite hold — EVERY wrapper of a FAT backend must forward `fat_source` (RemFat does). LINE-NEUTRAL fold
 
     // --- VFSROUTE (orin 17) ----------------------------------------------------
     //
@@ -1223,7 +1223,7 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
     use crate::fs::fat::FatError;
     match e {
         FatError::NotFound => VfsError::NoSuchPath,
-        FatError::IsDirectory => VfsError::IsADirectory,
+        FatError::IsDirectory => VfsError::IsADirectory, FatError::Busy => VfsError::Backend("busy"), // FATREPLACE: Busy is busy (retryable, nothing written), never "mount failed"
         _ => VfsError::Backend(crate::fs::fat::fat_reason(e)),
     }
 }
@@ -1269,7 +1269,7 @@ fn fat_create_err(e: crate::fs::fat::FatError) -> VfsError {
 impl VfsBackend for FatBackend {
     fn volume_name(&self) -> &str {
         &self.volume
-    }
+    } fn replace(&self, rel: &str, data: &[u8], principal: &str, opts: ReplaceOpts) -> ReplaceAnswer { self.replace_whole(rel, data, principal, opts) } fn fat_source(&self) -> Option<crate::fs::fat::BlockSource> { Some(self.source) } // FATREPLACE (SR10253): the chain swap (file tail). LINE-NEUTRAL fold
 
     /// VOLID (orin 18): identity = `(vfs:fat:, BLOCK SOURCE, VOLUME FINGERPRINT)` — the
     /// FILESYSTEM tag, the device this adapter reads through, and **the mounted volume's own**
@@ -1394,7 +1394,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn read(&self, rel: &str, offset: u64, len: usize) -> Result<Vec<u8>, VfsError> {
-        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        crate::fs::fat::replace::seq_read(|| { let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?; // FATREPLACE (SR10253): resolve + read re-run if a replace published under it (the reader fence)
         let entry = self.entry(&fs, rel)?.ok_or(VfsError::IsADirectory)?;
         if entry.is_dir {
             return Err(VfsError::IsADirectory);
@@ -1408,7 +1408,7 @@ impl VfsBackend for FatBackend {
             len,
         )
         .map_err(fat_err)?;
-        Ok(out)
+        Ok(out) })
     }
 
     fn authorize_read(&self, _rel: &str, principal: &str) -> Result<(), VfsError> {
@@ -1450,8 +1450,9 @@ impl VfsBackend for FatBackend {
     }
 
     fn create(&self, rel: &str, kind: NodeKind, principal: &str) -> Result<Stat, VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("create", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) from the locate to the directory write, after mount; a directory create also claims and zeroes its one cluster inside it
         let (parent, leaf) = self.parent(&fs, rel)?;
         // Reject an existing name (create is not idempotent-overwrite).
         match fs.locate_in_dir(parent, &leaf) {
@@ -1474,8 +1475,9 @@ impl VfsBackend for FatBackend {
     }
 
     fn write(&self, rel: &str, offset: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        self.authorize_write(rel, principal)?;
-        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("write", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        fs.ns_pub = true; // R16: NAMESPACE (aarch64 EL0 volume) only around write_grow's publish, which compares the slot
         let (parent, leaf) = self.parent(&fs, rel)?;
         let off32: u32 = offset.try_into().map_err(|_| VfsError::Unsupported)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1496,8 +1498,9 @@ impl VfsBackend for FatBackend {
     }
 
     fn truncate(&self, rel: &str, size: u64, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
-        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("truncate", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        fs.ns_pub = true; // R16: a zero-extend's publish takes NAMESPACE (aarch64 EL0 volume) only around itself
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
         if de.is_dir {
@@ -1512,8 +1515,12 @@ impl VfsBackend for FatBackend {
             // only shrink fat.rs's PUBLIC surface expresses; there is no in-place
             // shrink primitive). delete_located marks the slot 0xE5 FIRST, THEN
             // frees the chain (crash-safe), then a fresh entry reclaims the name.
-            fs.delete_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
-            fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?;
+            if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
+            let held = { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, None, first).map_err(fat_err)?; crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true) }; /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE only over the compared 0xE5 write. R17 (1a): an EL0 descriptor still open on the file keeps its chain to its last close (the replace's defer), never written after a free
+            if first != 0 && !held { fs.free_chain(first).map_err(fat_err)?; } // R16: the chain is freed after NAMESPACE drops (its own rule: never across a chain-free)
+            // R17 (2): the create re-locates under NAMESPACE and creates only on NotFound, so an EL0 O_CREAT that landed in the window
+            // cannot give the directory two live entries of one name. A failure between the free and the create leaves the file absent.
+            { let _ns = crate::fs::fat::replace::ns_hold(self.source); match fs.locate_in_dir(parent, &leaf) { Err(crate::fs::fat::FatError::NotFound) => { fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?; } Ok(_) => return Err(VfsError::Backend("exists")), Err(e) => return Err(fat_err(e)) } }
             return Ok(());
         }
         if size > cur {
@@ -1530,14 +1537,17 @@ impl VfsBackend for FatBackend {
     }
 
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("unlink", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
         if de.is_dir {
             return Err(VfsError::IsADirectory); // directory removal is a separate verb
         }
-        fs.delete_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
+        let name = match crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off) { Ok(Some((n, _))) => n, Ok(None) => return Err(VfsError::NoSuchPath), Err(e) => return Err(fat_err(e)) }; // R14: the located 11 bytes, compared under DIR by the delete
+        if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
+        let held = { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true) }; /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first). R17 (1a): an EL0 descriptor still open on the file keeps the chain to its last close
+        if first != 0 && !held { fs.free_chain(first).map_err(fat_err)?; } // R16: freed after NAMESPACE drops (never across a chain-free)
         Ok(())
     }
 
@@ -1553,7 +1563,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(from_rel, principal)?;
+        self.authorize_write(from_rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (sparent, sleaf) = self.parent(&fs, from_rel)?;
         let (dparent, dleaf) = self.parent(&fs, to_rel)?;
@@ -1569,12 +1579,12 @@ impl VfsBackend for FatBackend {
         }
         // Same parent -> rename in place (files AND dirs); across parents -> move (the seam refuses
         // a DIRECTORY source with IsDirectory, because its `..` would need rewriting).
-        let r = if sparent == dparent {
+        let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(_, l, o)| (l, o)) } else { None }; if sparent != dparent { if let Some((l, o)) = acl { if !crate::fs::fat::replace::acl_clear(self.source, l, o) { return Err(VfsError::Backend("acl")); } } } let r = { let _ns = crate::fs::fat::replace::ns_hold(self.source); if sparent == dparent { // FATREPLACE: a move clears an owned row first, an in-place rename refreshes its name (aarch64 EL0 volume only). R16: NAMESPACE (aarch64 EL0 volume) only over the rename's locate and directory writes; the owner-row I/O runs outside it
             fs.rename_entry(sparent, &sleaf, &dleaf)
         } else {
             fs.move_entry(sparent, &sleaf, dparent, &dleaf)
-        };
-        r.map(|_| ()).map_err(fat_create_err)
+        } };
+        if r.is_ok() && sparent == dparent { if let Some((l, o)) = acl { crate::fs::fat::replace::acl_rename(self.source, l, o, &dleaf); } } r.map(|_| ()).map_err(fat_create_err)
     }
 
     fn volume_bytes(&self) -> Option<u64> {
@@ -1589,14 +1599,27 @@ impl VfsBackend for FatBackend {
     }
 
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("remove_dir", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
-        let (de, _, _) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
-        if !de.is_dir {
-            return Err(VfsError::NotADirectory);
-        }
-        match fs.remove_dir(parent, &leaf) {
+        let child = {
+            let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) from the locate to the compared 0xE5 write; the chain is freed after it drops
+            let (de, lba, off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
+            if !de.is_dir {
+                return Err(VfsError::NotADirectory);
+            }
+            let child = de.first_cluster();
+            if child == 0 {
+                return Err(fat_err(crate::fs::fat::FatError::Unsupported)); // the root-like 0-cluster entry is never removed (fs.remove_dir's refusal)
+            }
+            if fs.read_dir(child).map_err(fat_err)?.iter().any(|e| { let n = e.name(); n != "." && n != ".." }) {
+                return Err(VfsError::Backend("not-empty"));
+            }
+            fs.chain_clusters(child).map_err(fat_err)?;
+            fs.mark_dir_deleted_if(lba, off, None, child).map_err(fat_err)?;
+            child
+        };
+        match fs.free_chain(child) {
             Ok(_) => Ok(()),
             // The fat.rs seam spells a NON-EMPTY directory `IsDirectory`; the VFS spells it
             // `Backend("not-empty")` so a caller can tell it from "you aimed a file verb at a
@@ -4001,7 +4024,7 @@ impl MountTable {
     /// `data` as the whole of `path`: a directory is refused, an existing file unlinked (FAT has no shrink), the file created
     /// and written from offset 0 (selfdiag's `put_file` semantics). The bytes written.
     pub fn put_file(&self, path: &str, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        match self.stat(path) {
+        let _fl = self.fat_hold(path)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ match self.stat(path) {
             Ok(st) if st.kind == NodeKind::Dir => return Err(VfsError::IsADirectory),
             Ok(_) => self.unlink(path, principal)?,
             Err(_) => {}
@@ -4013,7 +4036,7 @@ impl MountTable {
     /// All of `data` at `off` of the existing file `path`, in 64 KiB writes (the export's chunk: one backend call stays
     /// short); a write that makes no progress is `Backend("short-write")`. An append is `off` = the file's end.
     pub fn write_all_at(&self, path: &str, off: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        let mut done = 0usize;
+        let _fl = self.fat_hold(path)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ let mut done = 0usize;
         while done < data.len() {
             match self.write(path, off + done as u64, &data[done..(done + 64 * 1024).min(data.len())], principal)? {
                 0 => return Err(VfsError::Backend("short-write")),
@@ -4036,7 +4059,7 @@ impl MountTable {
     /// temp and leaves `path` as it was; a rename failure after it leaves the temp (it is then the only copy). A volume with
     /// no rename (`Unsupported`) gets `data` written to `path` directly and the temp dropped: `Ok(false)`; the swap is `Ok(true)`.
     pub fn put_file_atomic(&self, path: &str, data: &[u8], principal: &str) -> Result<bool, VfsError> {
-        let tmp = alloc::format!("{}.new", path);
+        let _fl = self.fat_hold(path)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ let tmp = alloc::format!("{}.new", path);
         if let Err(e) = self.put_file(&tmp, data, principal).and_then(|_| self.read_back(&tmp, data)) {
             let _ = self.unlink(&tmp, principal);
             return Err(e);
@@ -4112,5 +4135,248 @@ impl MountTable {
             serial_println!("[vfs] machine store refused path={} principal={} (B1174: the kernel and the administrator write the machine store, on every volume kind)", vol, principal);
         }
         Err(VfsError::Denied)
+    }
+}
+
+// ── FATREPLACE (LEDGER SR10253, BP-storage-29) — TAIL-APPENDED ────────────────────────────────────────────────────────
+// THE one whole-file replace through the mount table. A caller gets EXACTLY ONE of three answers, each with what the
+// device promised about ordering; the type has no conversion to `VfsError`, so `Unsure` can never be folded into a
+// plain failure or into "kept" by a `?` (the syscall step gives it its own errno). On FAT the rule is
+// `fatswap_core::replace` (the chain swap; `fs/fat/replace.rs` is its device); the native UnaFS backend will answer
+// the same type from the crate's replace verbs (Landed -> Replaced, NotLanded -> Kept, Unknown that its own resolve
+// cannot settle -> Unsure).
+
+/// What the device promised about ordering for this answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// After a successful barrier every earlier write was on the medium: the answer holds across a power cut.
+    Durable,
+    /// The device has no flush: the writes were answered in issue order and the answer describes what the next
+    /// reader gets while power stays on; a power cut on a volatile-cache device may lose any unsettled write.
+    IssueOrderOnly,
+}
+
+/// The three answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplaceOutcome {
+    /// The next reader gets the new bytes.
+    Replaced,
+    /// Nothing changed (the old file is untouched, or the name is still absent — `Backend("exists")` alone means
+    /// someone else's file now holds the name, untouched); retrying the identical request is safe.
+    Kept(VfsError),
+    /// One of the two, each whole (the commit's sector write failed in a way that does not say whether it landed).
+    Unsure(&'static str),
+}
+
+/// [`MountTable::replace`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaceAnswer {
+    pub outcome: ReplaceOutcome,
+    pub order: Order,
+    /// Clusters may have been left allocated and named by nothing (lost clusters, for a checker). May be true when
+    /// nothing was lost (a refusal reported as an I/O error); never false when something was.
+    pub leaked: bool,
+}
+
+impl ReplaceAnswer {
+    pub fn kept(why: VfsError, order: Order) -> Self {
+        ReplaceAnswer { outcome: ReplaceOutcome::Kept(why), order, leaked: false }
+    }
+}
+
+/// Options for [`MountTable::replace`]. Empty today. An absent name: on FAT an 8.3 name is created by the core's
+/// `create` (SR1307; Replaced = the name now names exactly the new bytes); a long name, or a backend without a
+/// create rule, answers Kept(Unsupported) / Kept(NoSuchPath) — the name is still absent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReplaceOpts {}
+
+/// The FAT replace's size bounds (the volume lock's hold stays inside its waiters' budget): the new bytes, and the
+/// old chain's length in clusters.
+pub const FAT_REPLACE_MAX_BYTES: usize = 32 * 1024;
+pub const FAT_REPLACE_MAX_OLD_CLUSTERS: usize = 64;
+
+impl MountTable {
+    /// `data` as the whole of the existing file `path`, by the backend's replace: exactly one of Replaced / Kept /
+    /// Unsure (see [`ReplaceOutcome`]), with the device's [`Order`]. A refusal before any I/O (no volume, the
+    /// machine store's wall, the backend's ACL, a backend without the verb) is Kept.
+    pub fn replace(&self, path: &str, data: &[u8], principal: &str, opts: ReplaceOpts) -> ReplaceAnswer {
+        let (b, rel) = match self.resolve(path) {
+            Ok(x) => x,
+            Err(e) => return ReplaceAnswer::kept(e, Order::IssueOrderOnly),
+        };
+        if let Err(e) = self.machine_store_wall(b, rel, principal) {
+            return ReplaceAnswer::kept(e, Order::IssueOrderOnly);
+        }
+        let a = b.replace(rel, data, principal, opts);
+        if !matches!(a.outcome, ReplaceOutcome::Kept(_)) {
+            let _ = crate::fs::ns_bump(Ok::<(), ()>(())); // NSGEN: the size a listing prints may have changed
+        }
+        a
+    }
+
+    /// The composite hold: on a FAT-backed path, the FAT volume lock for the composite's whole span (re-entrant, so
+    /// its own steps never meet it); `Err(busy)` before the first step; `None` off FAT.
+    pub(crate) fn fat_hold(&self, path: &str) -> Result<Option<crate::fs::fat::replace::VolGuard>, VfsError> {
+        match self.resolve(path) {
+            Ok((b, _)) => match b.fat_source() {
+                Some(src) => crate::fs::fat::replace::vol_lock("composite", src).map(Some).ok_or(VfsError::Backend("busy")),
+                None => Ok(None),
+            },
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+impl FatBackend {
+    /// FATREPLACE: the chain swap of `rel`'s existing file, under the FAT volume lock from the locate to the old
+    /// chain's free; the owner row (aarch64 EL0 volume) zeroed before and re-keyed after, inside the lock.
+    fn replace_whole(&self, rel: &str, data: &[u8], principal: &str, _opts: ReplaceOpts) -> ReplaceAnswer {
+        use crate::fs::fat::replace as fr;
+        use fatswap_core::{BarrierKind, Freed, KeptWhy, Outcome, UnsureWhy};
+        let order = match fr::barrier_kind_of(self.source) {
+            BarrierKind::Durable => Order::Durable,
+            BarrierKind::IssueOrderOnly => Order::IssueOrderOnly,
+        };
+        let kept = |e: VfsError| ReplaceAnswer::kept(e, order);
+        if let Err(e) = self.authorize_write(rel, principal) {
+            return kept(e);
+        }
+        if data.len() > FAT_REPLACE_MAX_BYTES {
+            return kept(VfsError::Unsupported);
+        }
+        let Some(_vl) = fr::vol_lock("replace", self.source) else { return kept(VfsError::Backend("busy")) };
+        let fs = match crate::fs::fat::mount_source(self.source) {
+            Ok(f) => f,
+            Err(e) => return kept(fat_err(e)),
+        };
+        let (parent, leaf) = match self.parent(&fs, rel) {
+            Ok(x) => x,
+            Err(e) => return kept(e),
+        };
+        let (de, lba, off) = match fs.locate_in_dir(parent, &leaf) {
+            Ok(x) => x,
+            Err(crate::fs::fat::FatError::NotFound) => return self.create_whole(&fs, parent, &leaf, data, order),
+            Err(e) => return kept(fat_err(e)),
+        };
+        if de.is_dir {
+            return kept(VfsError::IsADirectory);
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            let held = crate::flight_recorder::log_first();
+            if held != 0 && de.first_cluster() == held && self.source == crate::fs::fat::BlockSource::Default {
+                return kept(VfsError::Backend("held")); // the flight recorder writes this chain by its remembered head
+            }
+        }
+        match fs.chain_clusters(de.first_cluster()) {
+            Ok(c) if c.len() <= FAT_REPLACE_MAX_OLD_CLUSTERS => {}
+            Ok(_) => return kept(VfsError::Unsupported),
+            Err(e) => return kept(fat_err(e)),
+        }
+        if fr::slot_attr(&fs, lba, off).is_some_and(|a| a & 0x05 != 0) {
+            return kept(VfsError::Backend("read-only")); // the read-only or system bit: the file is not ours to replace
+        }
+        let name = match fr::slot_read(&fs, lba, off) {
+            Ok(Some((n, _))) => n,
+            Ok(None) => return kept(VfsError::NoSuchPath),
+            Err(e) => return kept(fat_err(e)),
+        };
+        if !fr::acl_zero(self.source, lba, off) {
+            return kept(VfsError::Backend("acl"));
+        }
+        let at = fr::SlotAt { lba, off, name };
+        let (a, impl_leaked, lost) = {
+            let mut vol = fr::FatSwapVol::new(&fs);
+            let a = fatswap_core::replace(&mut vol, at, data);
+            let (lost, _) = vol.lost(); // R15: the empty-file read-back runs inside, under the volume's NAMESPACE hold
+            (a, vol.finish().0, lost)
+        }; // the volume (and its NAMESPACE hold, aarch64) is dropped here, before the rekey
+        let order = match a.order {
+            BarrierKind::Durable => Order::Durable,
+            BarrierKind::IssueOrderOnly => Order::IssueOrderOnly,
+        };
+        let leaked_of = |f: &Freed<crate::fs::fat::FatError>| matches!(f, Freed::Leaked(_));
+        match a.outcome {
+            Outcome::Replaced { first, old, .. } => {
+                // R14: the read-back before the free found the slot naming the old chain again, or could not read it:
+                // the old chain was NOT freed, and the answer is Unsure, never Replaced, never a rekey. A swap from an
+                // EMPTY file has no free and so no read-back in the core: `FatSwapVol::lost` runs it (R17.2, R15).
+                if let Some(w) = lost {
+                    return ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true };
+                }
+                if order == Order::Durable && !fr::acl_rekey(self.source, lba, off, first) {
+                    serial_println!("[fatreplace] owner row left at 0 (rekey refused) lba={} off={}", lba, off);
+                }
+                ReplaceAnswer { outcome: ReplaceOutcome::Replaced, order, leaked: impl_leaked || leaked_of(&old) }
+            }
+            Outcome::Kept { why, new } => {
+                if !fr::acl_rekey(self.source, lba, off, de.first_cluster()) {
+                    serial_println!("[fatreplace] owner row left at 0 (rekey refused) lba={} off={}", lba, off);
+                }
+                let e = match why {
+                    KeptWhy::TooLarge => VfsError::Unsupported,
+                    KeptWhy::NotAFile | KeptWhy::Changed(_) => VfsError::Backend("changed"),
+                    KeptWhy::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
+                    KeptWhy::Claim(fatswap_core::Fault::Busy) | KeptWhy::Publish(fatswap_core::Fault::Busy) | KeptWhy::ReadEntry(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    KeptWhy::Mismatch { .. } => VfsError::Backend("read-back"),
+                    KeptWhy::Barrier(_) => VfsError::Backend("barrier"),
+                    _ => VfsError::Backend("io"),
+                };
+                ReplaceAnswer { outcome: ReplaceOutcome::Kept(e), order, leaked: impl_leaked || leaked_of(&new) }
+            }
+            Outcome::Unsure { why } => {
+                let w = match why {
+                    UnsureWhy::Publish(_) => "publish-unknown",
+                    UnsureWhy::Barrier(_) => "barrier-after-publish",
+                };
+                ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true }
+            }
+        }
+    }
+}
+
+impl FatBackend {
+    /// FATREPLACE Revision 10: a first save of an ABSENT 8.3 name by `fatswap_core::create` (SR1307), under the
+    /// caller's FAT volume lock. A long name (or the internal SD card with `sdw`, whose PEND exclusion the create
+    /// path does not carry) answers Kept(Unsupported) with nothing written: the caller keeps `put_file`.
+    fn create_whole(&self, fs: &crate::fs::fat::FatFs, parent: u32, leaf: &str, data: &[u8], order: Order) -> ReplaceAnswer {
+        use crate::fs::fat::replace as fr;
+        use fatswap_core::{BarrierKind, CreateKept, CreateOutcome, Freed, UnsureWhy};
+        if crate::fs::fat::is_long_name(leaf) || fr::create_refused(self.source) {
+            return ReplaceAnswer::kept(VfsError::Unsupported, order);
+        }
+        let (a, impl_leaked) = {
+            let mut vol = fr::FatSwapVol::new(fs);
+            let a = fatswap_core::create(&mut vol, parent, leaf, data);
+            (a, vol.finish().0)
+        };
+        let order = match a.order {
+            BarrierKind::Durable => Order::Durable,
+            BarrierKind::IssueOrderOnly => Order::IssueOrderOnly,
+        };
+        let leaked_of = |f: &Freed<crate::fs::fat::FatError>| matches!(f, Freed::Leaked(_));
+        match a.outcome {
+            CreateOutcome::Created { .. } => ReplaceAnswer { outcome: ReplaceOutcome::Replaced, order, leaked: impl_leaked },
+            CreateOutcome::Kept { why, new } => {
+                let e = match why {
+                    CreateKept::Present { .. } => VfsError::Backend("exists"),
+                    CreateKept::TooLarge => VfsError::Unsupported,
+                    CreateKept::DirFull | CreateKept::NoRoom => VfsError::Backend("dir-full"),
+                    CreateKept::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
+                    CreateKept::Claim(fatswap_core::Fault::Busy) | CreateKept::Publish(fatswap_core::Fault::Busy) | CreateKept::Lookup(fatswap_core::Fault::Busy) | CreateKept::Stage(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    CreateKept::Disturbed => VfsError::Backend("changed"),
+                    CreateKept::Mismatch { .. } | CreateKept::ZeroMismatch { .. } => VfsError::Backend("read-back"),
+                    _ => VfsError::Backend("io"),
+                };
+                ReplaceAnswer { outcome: ReplaceOutcome::Kept(e), order, leaked: impl_leaked || leaked_of(&new) }
+            }
+            CreateOutcome::Unsure { why } => {
+                let w = match why {
+                    UnsureWhy::Publish(_) => "create-publish-unknown",
+                    UnsureWhy::Barrier(_) => "create-barrier-after-publish",
+                };
+                ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true }
+            }
+        }
     }
 }

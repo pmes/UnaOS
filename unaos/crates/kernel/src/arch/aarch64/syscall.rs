@@ -4865,7 +4865,7 @@ fn clear_files_row(asid: u64) {
                 serial_println!(
                     "U11-defer: teardown last-close of an unlinked file — chain @cluster {} left allocated (queue full; leak)",
                     orphan
-                );
+                ); free_work_done(); // R17b: unreachable under admission (see FREE_WORK); the unit is returned
             }
         }
     }
@@ -4920,6 +4920,7 @@ struct OpenFileRow {
     refcount: u32,        // live open descriptors across ALL processes; 0 == free row
     unlink_pending: bool, // the name has been 0xE5'd; free `first_cluster` at the last close
     first_cluster: u32,   // chain head to free at the last close — captured at UNLINK (authoritative there)
+    name_gone: bool,      // R18 (UNLINKRECYCLED): the NAME these descriptors opened was deleted (not only its chain replaced)
 }
 
 impl OpenFileRow {
@@ -4929,6 +4930,7 @@ impl OpenFileRow {
         refcount: 0,
         unlink_pending: false,
         first_cluster: 0,
+        name_gone: false,
     };
 }
 
@@ -4961,7 +4963,7 @@ fn openfile_incref(dir_lba: u64, dir_off: u32) -> Option<usize> {
     }
     for (i, row) in table.iter_mut().enumerate() {
         if row.refcount == 0 {
-            *row = OpenFileRow { dir_lba, dir_off, refcount: 1, unlink_pending: false, first_cluster: 0 };
+            *row = OpenFileRow { dir_lba, dir_off, refcount: 1, unlink_pending: false, first_cluster: 0, name_gone: false };
             return Some(i);
         }
     }
@@ -5029,8 +5031,17 @@ fn openfile_mark_unlink_pending_at(row: u32, first_cluster: u32) {
 /// NAMESPACE hold (the same serialization `sys_unlink` and `openfile_incref` take), so no open can
 /// race in between the caller's `0xE5` and this mark. A pending row sharing the key is a DIFFERENT
 /// file on a FAT-recycled slot (`openfile_incref`'s load-bearing exclusion) — skip it, free now.
-fn openfile_mark_pending_or_none_by_dir(dir_lba: u64, dir_off: u32, first_cluster: u32) -> bool {
+fn openfile_mark_pending_or_none_by_dir(dir_lba: u64, dir_off: u32, first_cluster: u32, gone: bool) -> bool {
     let mut table = OPEN_FILES.lock();
+    // R18 (UNLINKRECYCLED): a name delete marks EVERY live row of the slot name-gone (a row a replace left pending
+    // included), so a descriptor on it can never delete whatever file recycles the slot later.
+    if gone {
+        for row in table.iter_mut() {
+            if row.refcount > 0 && row.dir_lba == dir_lba && row.dir_off == dir_off {
+                row.name_gone = true;
+            }
+        }
+    }
     for row in table.iter_mut() {
         if row.refcount > 0 && !row.unlink_pending && row.dir_lba == dir_lba && row.dir_off == dir_off {
             row.unlink_pending = true;
@@ -5046,7 +5057,7 @@ fn openfile_mark_pending_or_none_by_dir(dir_lba: u64, dir_off: u32, first_cluste
 /// `sys_unlink`, the `sys_open` unwind), where block I/O is legal; NEVER from teardown (IRQ-masked — that path
 /// logs a leak instead). The name is already `0xE5`'d, so freeing here can never alias; a mount/free error only
 /// orphans clusters (lost clusters — benign, chkdsk-reclaimable), never aliases. Holds no lock across the I/O.
-fn free_orphan_chain(first_cluster: u32) -> bool {
+fn free_orphan_chain(first_cluster: u32) -> Reap { // R18: Freed / Requeued / Orphaned (the reaper acts on it)
     let fs = match crate::fs::fat::mount() {
         Ok(fs) => fs,
         // REAPFIX (2026-08-18, metal capture `pi4-pi1-b1`): `mount()` is the FIRST block read of the whole
@@ -5069,29 +5080,30 @@ fn free_orphan_chain(first_cluster: u32) -> bool {
         // Every OTHER mount error (`NoDisk`, `Unsupported`, a structural `BadFs`) describes a condition a retry
         // cannot fix, and keeps the historical orphan path.
         Err(crate::fs::fat::FatError::Busy) => {
-            if deferred_free_push(first_cluster) {
+            if deferred_free_push_tail(first_cluster, true) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
                     "U11-defer: deferred free of chain @cluster {} — storage busy at mount, requeued for the next reaper pass",
                     first_cluster
                 );
+                return Reap::Requeued;
             } else {
                 serial_println!(
                     "U11-defer: deferred free of chain @cluster {} — storage busy at mount but queue full, orphaned (leak)",
                     first_cluster
                 );
             }
-            return false;
+            return Reap::Orphaned;
         }
         Err(_) => {
             serial_println!(
                 "U11-defer: deferred free of chain @cluster {} — mount failed, orphaned (leak)",
                 first_cluster
             );
-            return false;
+            return Reap::Orphaned;
         }
     };
     match fs.free_chain(first_cluster) {
-        Ok(_) => true,
+        Ok(_) => Reap::Freed,
         // WEDGE-10 (F2): `Busy` is the ONE retryable error here, and it must not orphan the chain.
         // It does not mean the free failed — it means the storage device was momentarily loaned to
         // another context, so the FAT RMW refused (masked) or exhausted (unmasked) its bounded wait
@@ -5102,11 +5114,12 @@ fn free_orphan_chain(first_cluster: u32) -> bool {
         // `REAPER_SEM`, so the retry is scheduled, not spun on). Before this arm a `Busy` here leaked
         // the chain outright — the regression that surfaced when the SD card became a claimed loan.
         Err(crate::fs::fat::FatError::Busy) => {
-            if deferred_free_push(first_cluster) {
+            if deferred_free_push_tail(first_cluster, true) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
                     "U11-defer: deferred free of chain @cluster {} — storage busy, requeued for the next reaper pass",
                     first_cluster
                 );
+                return Reap::Requeued;
             } else {
                 // Queue full: nothing left to retry with, so fall back to the honest leak log.
                 serial_println!(
@@ -5114,14 +5127,14 @@ fn free_orphan_chain(first_cluster: u32) -> bool {
                     first_cluster
                 );
             }
-            false
+            Reap::Orphaned
         }
         Err(_) => {
             serial_println!(
                 "U11-defer: deferred free of chain @cluster {} — free_chain error, orphaned (leak)",
                 first_cluster
             );
-            false
+            Reap::Orphaned
         }
     }
 }
@@ -5161,7 +5174,7 @@ fn free_orphan_chain(first_cluster: u32) -> bool {
 /// U11-M2b: capacity of the deferred-free ring. A teardown queues at most ONE chain per exiting task (its
 /// single last-`unlink_pending` open), so 16 pending chains is generous headroom before the honest full-queue
 /// degrade (log + leave allocated) ever fires.
-const NDEFERFREE: usize = 16;
+const NDEFERFREE: usize = 32; // FATREPLACE R17b: every EL0 chain free on the volume rides this queue; the admission bound (FREE_WORK, file tail) keeps queued <= 32
 
 /// U11-M2b: the bounded deferred-free queue — chain heads awaiting the reaper. Guarded by its OWN `SpinMutex`
 /// (NOT `OPEN_FILES` — a separate lock keeps the IRQ-masked teardown push off the refcount table's hot lock).
@@ -5296,6 +5309,7 @@ pub fn orphan_reaper(_: usize) {
     // once before its first `wait()`; a producer `post()` that races this init hits the count path (no push,
     // no realloc), so the enqueue is never lost.
     REAPER_SEM.init();
+    REAPER_LIVE.store(true, Ordering::Release); // R18
     loop {
         match deferred_free_pop() {
             Some(fc) => {
@@ -5304,7 +5318,35 @@ pub fn orphan_reaper(_: usize) {
                 // is the gate's witness, and `free_orphan_chain` logs its own error/leak line on failure, so
                 // the two can never both appear for one chain. (Freeing succeeds in the QEMU gate: the line
                 // still prints, byte-identically, after the silent successful free.)
-                if free_orphan_chain(fc) {
+                // FATREPLACE R17 (1b): the reaper's chain free takes the FAT volume lock, so a `FatBackend` writer that
+                // located this file before its 0xE5 finishes on a chain nobody can reuse yet, and its publish compare
+                // refuses cleanly. Lock order: the reaper holds NO NAMESPACE here (it never takes it), and the volume
+                // lock is taken AFTER any NAMESPACE hold of the unlink/close that queued the head has dropped — never
+                // nested the other way (FatBackend: volume slot -> NAMESPACE; here: volume slot -> FAT_MUTATION only).
+                // The reaper runs at EL1 with IRQs enabled, so the lock is never held masked. A busy lock requeues the
+                // head for the next pass and cedes the core, the same backoff as a `Busy` mount.
+                // R18: a ZERO-wait try-lock (no bounded spin); busy -> the head goes to the queue's TAIL and the core is ceded.
+                let vol = crate::fs::fat::replace::vol_try_lock(crate::fs::fat::BlockSource::Default);
+                if vol.is_none() {
+                    // R18 closing: requeue WITHOUT a post (the permit count cannot grow), ask for the volume-released
+                    // event, re-try once (a release between the failed try and the ask is not missed), then PARK on
+                    // REAPER_SEM: the release or the next push wakes it. No spin even when this head is the only one.
+                    if !deferred_free_push_tail(fc, false) {
+                        serial_println!("U11-defer: chain @cluster {} — volume lock busy and requeue refused, orphaned (leak)", fc);
+                        free_work_done();
+                    }
+                    crate::fs::fat::replace::vol_release_wanted(crate::fs::fat::BlockSource::Default);
+                    if crate::fs::fat::replace::vol_try_lock(crate::fs::fat::BlockSource::Default).is_none() {
+                        let _ = REAPER_SEM.wait();
+                    }
+                    continue;
+                }
+                let reap = free_orphan_chain(fc);
+                drop(vol);
+                if reap != Reap::Requeued {
+                    free_work_done(); // R17b: this head is finished (freed, or orphaned with its own log line)
+                }
+                if reap == Reap::Freed {
                     serial_println!("U11-defer: reaper freed teardown-orphaned chain @cluster {}", fc);
                 } else {
                     // REAPFIX: a failed pass either requeued the head (a `Busy` mount / `Busy` free — the
@@ -8969,7 +9011,7 @@ fn sys_cap_revoke(asid: u64, idx: u64) -> i64 {
     // CAPREVOKE/U11-M2: if the descriptor free above was the LAST close of an `unlink_pending` file, free its
     // chain now — AFTER dropping the handle, never under a lock; block I/O is legal here (syscall context).
     if let Some(fc) = orphan {
-        free_orphan_chain(fc);
+        queue_chain_free(fc); // R17b: the reaper frees it under the volume lock, never here (IRQ-masked SVC)
     }
     0
 }
@@ -9088,7 +9130,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
         // and its ASID_GEN never bumps, so it cannot be a gen-fenced private owner — an ASID-0 create is always
         // PUBLIC (no owner row). Untrusted EL0 runs under ASID 1..8; ASID 0 is EL1/boot only.
         if asid != 0 && mode & O_PUBLIC == 0 && !owned_set_owner(dir_lba, dir_off as u32, asid, asid_gen, caller_ppid) {
-            let _ = fs.mark_dir_deleted(dir_lba, dir_off);
+            let _ = fs.mark_dir_deleted_if(dir_lba, dir_off, None, de.first_cluster());
             return ENOSPC;
         }
     } else if !owned_access_ok(dir_lba, dir_off as u32, asid, asid_gen, requested, caller_ppid) {
@@ -9111,7 +9153,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
         let orphan = openfile_decref_at(open_row as u32);
         drop(ns);
         if let Some(fc) = orphan {
-            free_orphan_chain(fc);
+            queue_chain_free(fc); // R17b
         }
         return EMFILE; // this task's open-file table is full
     };
@@ -9131,7 +9173,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
         // No handle slot — release the descriptor we just claimed; its `files_free` also decrements the refcount
         // (balanced against the incref above). The orphan-free only fires if a concurrent unlink raced this open.
         if let Some(fc) = files_free(asid, fid) {
-            free_orphan_chain(fc);
+            queue_chain_free(fc); // R17b
         }
         return EAGAIN;
     };
@@ -9262,6 +9304,8 @@ fn sys_seek(handle: u64, offset: u64) -> i64 {
 /// yield a `File` (an RO-opened File, a non-File kind, no handle, or a revoked cap all give `-EACCES`) — deletion
 /// is a mutation, gated by the SAME single write CHECK, so it can never be reached without `CAP_WRITE`. A scaffold
 /// descriptor with no recorded directory location (`dir_lba == 0`) is refused (`-EACCES`).
+/// `-ENOENT` (R18): the handle's file was deleted or overwritten; re-open by name. `-EAGAIN` (R17b): no room on
+/// the reaper's queue for one more chain free; nothing was changed, retry.
 ///
 /// U11-M2 — POSIX unlink-defers-free. The NAME disappears immediately (`mark_dir_deleted` -> a re-open is
 /// `-ENOENT`), but the cluster CHAIN is freed only at the file's LAST close across ALL processes:
@@ -9307,6 +9351,8 @@ fn sys_unlink(handle: u64) -> i64 {
     if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, asid_gen, caller_ppid) {
         return EACCES;
     }
+    if openfile_row_name_gone(open_row) { return ENOENT; } // R18: before the ACL clear too (name_gone only ever turns true; re-checked under NAMESPACE)
+    let Some(adm) = FreeAdmit::take() else { return EAGAIN }; // R17b: no room for one more chain free -> refused before any mutation
     let fs = match crate::fs::fat::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
@@ -9342,10 +9388,13 @@ fn sys_unlink(handle: u64) -> i64 {
     // `0xE5`-before-mark-pending window (a cross-core last-close can no longer land between them and miss the
     // pending flag) and the owned_clear-vs-owned_set_owner recycled-slot window. Taken AFTER mount(); the
     // orphan chain frees (which mount) happen after the guard drops.
-    let ns = ns_lock();
+    let ns = ns_lock(); let cur = crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off).ok().flatten().map(|(_, f)| f).unwrap_or(cluster); let mut extra_orphan = 0u32; // FATREPLACE (SR10253): the chain the NAME names now (a replace may have swapped it under this handle)
     // (1) Make the NAME disappear FIRST — a re-open is `-ENOENT` immediately. A failure here leaves the row +
     // descriptors + refcount untouched (nothing to unwind) -> `-EIO`.
-    if fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
+    if openfile_row_name_gone(open_row) {
+        return ENOENT; // R18 (UNLINKRECYCLED): this descriptor's name was already deleted; the slot may be another file's
+    }
+    if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
         return EIO;
     }
     // U6: the name is gone — drop its owner/grants row. FAT may recycle this directory slot for a DIFFERENT
@@ -9356,7 +9405,7 @@ fn sys_unlink(handle: u64) -> i64 {
     // recyclable key) `unlink_pending` and stash the chain head. This process holds the file open (refcount >= 1),
     // so the row exists. MUST precede the drops below so the drop that reaches 0 (sole-opener case) sees the
     // pending flag and returns the chain head.
-    openfile_mark_unlink_pending_at(open_row, cluster);
+    let unit = match fat_unlink_mark_own2(open_row, cur) { 1 => cur != 0, 2 if cur != 0 && cur != cluster => { if !openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur, true) { extra_orphan = cur; } true } _ => false }; if unit { adm.keep(); } // R17b: exactly one new chain unit (own row, another row, or an immediate free) or none; the admission is kept only for it. FATREPLACE (SR10253): own row already pending on a replace's old chain -> `cur` goes to another live row or is freed now
     // (3) Drop EVERY descriptor in this process's row that names the file (each decrements the refcount and bumps
     // its slot generation — U11 stale-sibling protection), COLLECTING each chain head that reaches its last close.
     // A sole-opener drops to 0 and frees immediately below (the U10 behaviour, deferred); a cross-process opener
@@ -9368,9 +9417,9 @@ fn sys_unlink(handle: u64) -> i64 {
     // mounts + walks chains; the lock is never held across that).
     drop(ns);
     for &fc in &orphans[..norphans] {
-        free_orphan_chain(fc);
+        queue_chain_free(fc); // R17b: the reaper frees it under the volume lock; this SVC path runs IRQ-masked
     }
-    handle_clear(asid, handle as usize);
+    if extra_orphan != 0 { queue_chain_free(extra_orphan); } handle_clear(asid, handle as usize);
     0
 }
 
@@ -9410,7 +9459,7 @@ fn sys_close(handle: u64) -> i64 {
     // U11-M2: if this was the LAST close of an `unlink_pending` file, free its chain now (all FAT copies). Done
     // AFTER dropping the handle + the table lock — never under a lock; block I/O is legal here (syscall context).
     if let Some(fc) = orphan {
-        free_orphan_chain(fc);
+        queue_chain_free(fc); // R17b: the reaper frees it under the volume lock, never here (IRQ-masked SVC)
     }
     0
 }
@@ -21212,6 +21261,7 @@ fn u10d_launcher(demo_cpu: usize) {
 
     let _ = wait_while_secs(2, || !(files_row_is_clear(fix.asid) && handle_row_is_clear(fix.asid)));
     let cleared = files_row_is_clear(fix.asid) && handle_row_is_clear(fix.asid);
+    let _ = wait_while_secs(2, || !free_work_idle()); // R17b: the unlink's chain is freed by the reaper, not inline
 
     // Kernel-side "the delete actually hit the disk" checks: re-mount, and verify DELME.BIN is GONE, its data
     // cluster `f0` is free in ALL FAT copies, and the first-free cluster is again `f0` (re-allocatable).
@@ -21651,6 +21701,7 @@ fn u11defer_run(demo_cpu: usize) {
     // when something below the head was already free, and `f0` itself when the volume was packed below it (the
     // original assertion, recovered exactly).
     let want_ff = if ff_busy < f0 { ff_busy } else { f0 };
+    let _ = wait_while_secs(2, || !free_work_idle()); // R17b: A's last close queues the chain; the reaper frees it
     let (freed_c3, reusable_c3) = match crate::fs::fat::mount() {
         Ok(fs) => {
             let nf = fs.num_fats();
@@ -21738,7 +21789,7 @@ fn u11defer_check_double_orphan() -> bool {
         Ok((_, _, first)) => first,
         Err(_) => return false,
     };
-    if fs.mark_dir_deleted(lba_f, off_f).is_err() {
+    if fs.mark_dir_deleted_if(lba_f, off_f, None, c_f).is_err() {
         return false;
     }
     // 2. Create file G — `create_in_root` reuses the FIRST free slot, which is F's just-`0xE5`'d slot (nothing
@@ -21764,19 +21815,25 @@ fn u11defer_check_double_orphan() -> bool {
     let Some(row_f) = openfile_incref(lba_f, off_f as u32) else {
         return false;
     };
-    openfile_mark_unlink_pending_at(row_f as u32, c_f);
     let Some(fid_f) = files_alloc(A, c_f, 16, lba_f, off_f as u32) else {
         return false;
     };
     FILE_OPENROW[A as usize][fid_f].store(row_f as u32, Ordering::Release);
+    // R18 closing: admitted only once its descriptor exists, so every admitted row reaches a push (this fixture's
+    // sweep, or A's next row clear) and the count cannot drift on an early return.
+    let Some(af) = FreeAdmit::take() else { return false };
+    af.keep();
+    openfile_mark_unlink_pending_at(row_f as u32, c_f);
     let Some(row_g) = openfile_incref(lba_f, off_f as u32) else {
         return false;
     };
-    openfile_mark_unlink_pending_at(row_g as u32, c_g);
     let Some(fid_g) = files_alloc(A, c_g, 16, lba_f, off_f as u32) else {
         return false;
     };
     FILE_OPENROW[A as usize][fid_g].store(row_g as u32, Ordering::Release);
+    let Some(ag) = FreeAdmit::take() else { return false }; // R18 closing: after its descriptor exists
+    ag.keep();
+    openfile_mark_unlink_pending_at(row_g as u32, c_g);
     if row_f == row_g {
         return false; // the skip-pending join must place the two files on DIFFERENT rows
     }
@@ -21784,8 +21841,9 @@ fn u11defer_check_double_orphan() -> bool {
     //    heads (F3-M3: the sweep collects; the caller frees — here exactly as sys_unlink does after its guard).
     let (orphans, norphans) = files_free_by_dir(A, lba_f, off_f as u32);
     for &fc in &orphans[..norphans] {
-        free_orphan_chain(fc);
+        queue_chain_free(fc); // R18: through the reaper, as every EL0 free now is
     }
+    let _ = wait_while_secs(2, || !free_work_idle()); // R18: the reaper frees both before the check
     // 5. Fresh mount: BOTH cF and cG must be free in ALL FAT copies (re-allocatable). Before the fix the earlier
     //    head (cF) leaks -> its entry stays nonzero -> `false`.
     let fs2 = match crate::fs::fat::mount() {
@@ -21803,7 +21861,7 @@ fn u11defer_check_double_orphan() -> bool {
     // 6. Cleanup: the scratch descriptors are already freed by the sweep; clear the row defensively, and `0xE5`
     //    G's (== F's) slot so no live directory entry lingers pointing at the now-freed cG.
     clear_files_row(A);
-    let _ = fs2.mark_dir_deleted(lba_f, off_f);
+    let _ = fs2.mark_dir_deleted_if(lba_f, off_f, None, c_g);
     ok
 }
 
@@ -22734,14 +22792,14 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
             Err(_) => {
                 // Undo the fresh entry (leak-not-dangle: a failed grow may leave allocated
                 // clusters to the reaper, but never a live name over a torn copy).
-                let _ = fs.mark_dir_deleted(d_lba, d_off);
+                let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, crate::fs::fat::replace::slot_read(&fs, d_lba, d_off).ok().flatten().map(|(_, f)| f).unwrap_or(0));
                 return EIO;
             }
         }
     }
     // Ownership: mirror sys_open's O_CREAT-private policy under the invoker's identity.
     if asid != 0 && !owned_set_owner(d_lba, d_off as u32, asid, agen, ppid) {
-        let _ = fs.mark_dir_deleted(d_lba, d_off);
+        let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, new_fc);
         return ENOSPC; // fail CLOSED — never a silently-public "private" copy
     }
     drop(ns);
@@ -22821,6 +22879,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         // Snapshot the FULL grant rows BEFORE the destroy half (lens-2 fix) — restored onto the
         // recreated file below, then re-persisted. In-RAM read (an inner lock), like owner_ppid.
         grant_snap = owned_snapshot_grants_full(dir_lba, dir_off as u32);
+        let Some(adm) = FreeAdmit::take() else { return EAGAIN }; let mut queue_after = 0u32; // R17b: room for the old chain's free, before any mutation
         // Clear the PERSISTED ACL row DURABLE-FIRST — BEFORE the 0xE5 (K1-F2); ns-free (atr_clear_row
         // re-takes ns, so it can never nest under the hold). A named-owner only; a public file skips
         // this with zero disk I/O. -EIO aborts if the durable clear did not land (nothing stranded).
@@ -22831,23 +22890,23 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
             return EIO;
         }
         // The 0xE5 + owner-row drop + deferred-free arm, atomic against concurrent name ops (ns).
-        let ns = ns_lock();
+        let ns = ns_lock(); let mut cur = cluster; // FATREPLACE (SR10253): the chain to free is the one the slot names under THIS hold
         match fs.find_located(name) {
             // The name must still resolve to the SAME slot (no concurrent rename/recycle). A same-slot
             // hit of the same name is our file (delete-by-name is content-agnostic — fine).
-            Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => {}
+            Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => { cur = d2.first_cluster(); }
             Ok(_) => return EIO,                                   // slot moved/recycled — refuse (already public)
             Err(crate::fs::fat::FatError::NotFound) => return EIO, // raced-deleted between clear and hold
             Err(_) => return EIO,
         }
-        if fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
+        if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
             return EIO;
         }
         owned_clear(dir_lba, dir_off as u32);
-        let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cluster);
+        let _ = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur, true) || { if cur != 0 { queue_after = cur; } false }; if cur != 0 { adm.keep(); }
         drop(ns);
-        if !deferred && cluster != 0 {
-            free_orphan_chain(cluster);
+        if queue_after != 0 {
+            queue_chain_free(queue_after); // R17b: the reaper frees it under the volume lock
         }
         // fall through to CREATE (the recreate half)
     }
@@ -22869,13 +22928,13 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         match fs.write_grow(dde.first_cluster(), 0, d_lba, d_off, 0, content) {
             Ok((_, _, fc)) => new_fc = fc,
             Err(_) => {
-                let _ = fs.mark_dir_deleted(d_lba, d_off); // leak-not-dangle
+                let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, crate::fs::fat::replace::slot_read(&fs, d_lba, d_off).ok().flatten().map(|(_, f)| f).unwrap_or(0)); // leak-not-dangle
                 return EIO;
             }
         }
     }
     if asid != 0 && !owned_set_owner(d_lba, d_off as u32, asid, agen, ppid) {
-        let _ = fs.mark_dir_deleted(d_lba, d_off);
+        let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, new_fc);
         return ENOSPC; // fail CLOSED — never a silently-public "private" file
     }
     // Lens-2 fix: re-install the truncated file's grant snapshot onto the recreated row (the new
@@ -22936,6 +22995,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         drop(ns);
         (de.first_cluster(), dir_lba, dir_off, owner_ppid)
     };
+    let Some(adm) = FreeAdmit::take() else { return EAGAIN }; // R17b: room for the chain's free, before any mutation
     // K1-F2: clear the PERSISTED row DURABLE-FIRST — ns-free (atr_clear_row re-takes ns). -EIO
     // aborts (nothing stranded) if the durable clear did not land. A public file skips it (0 I/O).
     if owner_ppid.kind != PRIN_NONE
@@ -22944,23 +23004,23 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
     {
         return EIO;
     }
-    let ns = ns_lock();
+    let ns = ns_lock(); let mut cur = cluster; // FATREPLACE (SR10253): the chain to free is the one the slot names under THIS hold
     // TOCTOU re-verify: the name must still map to the SAME slot (no concurrent rename/recycle
     // landed while ns was released for the clear). A same-name same-slot hit is our file.
     match fs.find_located(name) {
-        Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => {}
+        Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => { cur = d2.first_cluster(); }
         Ok(_) => return EIO,
         Err(crate::fs::fat::FatError::NotFound) => return ENOENT,
         Err(_) => return EIO,
     }
-    if fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
+    if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
         return EIO;
     }
     owned_clear(dir_lba, dir_off as u32);
-    let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cluster);
+    let mut queue_after = 0u32; let _ = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur, true) || { if cur != 0 { queue_after = cur; } false }; if cur != 0 { adm.keep(); }
     drop(ns);
-    if !deferred && cluster != 0 {
-        free_orphan_chain(cluster);
+    if queue_after != 0 {
+        queue_chain_free(queue_after); // R17b: the reaper frees it under the volume lock
     }
     0
 }
@@ -27856,4 +27916,229 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < ASID_GEN.len() { ASID_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+// ── FATREPLACE (LEDGER SR10253) — TAIL-APPENDED: the EL0 FAT volume's half of a whole-file replace ──────────────
+// `fs::fat::replace` (the kernel's `fatswap_core` device) asks these for the things only this file owns: the
+// NAMESPACE hold, the open-file table's deferred free, and the owner rows. Used only when the replace's volume is
+// `BlockSource::Default` (the EL0 FAT, whose `(dir_lba, dir_off)` these tables are keyed by).
+
+/// The NAMESPACE hold a swap keeps from its publish to its old chain's free decision (never across free I/O).
+pub(crate) struct FatSwapNs(#[allow(dead_code)] NsGuard);
+
+pub(crate) fn fat_swap_ns() -> FatSwapNs {
+    FatSwapNs(ns_lock())
+}
+
+/// The old chain's free decision, under the hold: a live open row for the slot is marked pending with the old
+/// head (its last close frees it) and `true`; `false` = no live opener, the caller frees now.
+/// R17b: `adm` is the room `fat_swap_admit` reserved under the same hold; it is kept only when a row is marked.
+pub(crate) fn fat_swap_defer_old(_ns: &FatSwapNs, adm: Option<FatSwapAdmit>, dir_lba: u64, dir_off: u32, first: u32, gone: bool) -> bool {
+    let marked = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off, first, gone);
+    if marked && first != 0 {
+        match adm {
+            Some(a) => a.0.keep(),
+            // Not reachable while the hold is continuous (opens take NAMESPACE); counted anyway so the reaper's
+            // decrement balances, and said once.
+            None => {
+                FREE_WORK.fetch_add(1, Ordering::AcqRel);
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Ordering::Relaxed) {
+                    serial_println!("[fatreplace] deferred an old chain without an admission (an opener appeared under the hold)");
+                }
+            }
+        }
+    }
+    marked
+}
+
+/// `sys_unlink`'s own row: marked pending with `cur` (the chain the name names now) unless a replace already left
+/// it pending on the old chain (`false`: the caller sends `cur` elsewhere). A row the handle does not hold (a
+/// scaffold) answers `true`, the old no-op.
+fn fat_unlink_mark_own2(row: u32, cur: u32) -> u8 {
+    let row = row as usize;
+    if row >= NOPENFILE {
+        return 0; // R17b: 0 = no row (a scaffold), 1 = marked pending with `cur`, 2 = already pending
+    }
+    let mut table = OPEN_FILES.lock();
+    let r = &mut table[row];
+    if r.refcount == 0 {
+        return 0;
+    }
+    r.name_gone = true; // R18: this unlink deletes the name the row's descriptors opened
+    if r.unlink_pending {
+        return 2;
+    }
+    r.unlink_pending = true;
+    r.first_cluster = cur;
+    1
+}
+
+/// R18 (UNLINKRECYCLED): has the name this descriptor's row opened already been deleted? Then the slot may name
+/// another file now, and `sys_unlink` through the descriptor must not delete it.
+fn openfile_row_name_gone(row: u32) -> bool {
+    let row = row as usize;
+    row < NOPENFILE && {
+        let table = OPEN_FILES.lock();
+        table[row].refcount > 0 && table[row].name_gone
+    }
+}
+
+/// The owner row's cluster corroboration to `first` — `native_persist_grow`'s body inside its one `with_unafs`
+/// hold, with ONE added condition when `only_if_zero`: rewrite only while the row still holds the 0 the swap's
+/// zero step wrote (a file recreated in the slot meanwhile keeps its own row). No row / anonymous: no-op true.
+pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_zero: bool) -> bool {
+    if owned_owner_ppid(dir_lba, dir_off).kind == PRIN_NONE {
+        return true;
+    }
+    crate::fs::unafs::with_unafs(|fs| {
+        let Some((owner_ppid, grants)) = owned_snapshot_row(dir_lba, dir_off) else {
+            return true;
+        };
+        if owner_ppid.kind == PRIN_NONE {
+            return true;
+        }
+        let Some(existing) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
+            return false; // FATREPLACE R12: a named owner's row that cannot be read fails CLOSED (the replace answers Kept("acl"))
+        };
+        if only_if_zero && existing.first_cluster != 0 {
+            return true;
+        }
+        let Some((owner_bytes, gv)) = native_project_owner_grants(&owner_ppid, &grants) else {
+            return false;
+        };
+        let grefs: alloc::vec::Vec<(&[u8], &[u8])> = gv.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+        crate::fs::unafs::native_acl_write_on(fs, dir_lba, dir_off, &existing.name, first, &owner_bytes, &grefs)
+    })
+    .unwrap_or(false) // FATREPLACE R12: no UnaFS volume bound for a named owner's row: fail CLOSED
+}
+
+/// A mount-table delete of an owned file: its durable row cleared first (K1-F2's order). Public file: zero I/O.
+pub(crate) fn fat_acl_clear(dir_lba: u64, dir_off: u32) -> bool {
+    if owned_owner_ppid(dir_lba, dir_off).kind == PRIN_NONE {
+        return true;
+    }
+    crate::fs::unafs::native_acl_clear(dir_lba, dir_off)
+}
+
+/// A mount-table in-place rename of an owned file: the row's name refreshed (BANDY-2's `native_persist_rename`).
+pub(crate) fn fat_acl_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool {
+    native_persist_rename(dir_lba, dir_off, new_name)
+}
+
+// ── FATREPLACE R17b (SR10253) — TAIL-APPENDED: every EL0 chain free on the volume goes through the reaper ─────
+// The SVC handler runs IRQ-masked from exception entry to its epilogue, so no syscall may take the FAT volume lock
+// (its rule: never held masked). Every chain free an EL0 path used to run inline (sys_unlink, sys_close,
+// sys_revoke, sys_open's unwinds, bus_write's truncate, bus_rm) is pushed onto `DEFERRED_FREE` instead, and the
+// orphan reaper frees it holding the volume lock (lock order there: volume slot, then FAT_MUTATION; it never
+// holds NAMESPACE). Teardown already pushed.
+//
+// The queue must never be full at a push, so admission is counted, not hoped for. FREE_WORK counts chain units
+// that exist and are not yet finished by the reaper: a row marked `unlink_pending` with a nonzero head, a head in
+// the queue, or the reaper's head in hand. A unit is ADMITTED (FreeAdmit::take, a compare-and-swap below
+// NDEFERFREE) by the operation that creates it, before that operation's first mutation, and refused there with
+// EAGAIN (EL0) or Busy (the kernel's FAT backend and replace). A row turning into a queued head is the same unit,
+// so every queued head is counted: queued <= FREE_WORK <= NDEFERFREE, and a push of an admitted unit cannot find
+// the queue full. A process teardown pushes only rows that were admitted when they were marked, so no number of
+// open-unlinked files at teardown can overflow it.
+static FREE_WORK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// R18: what one reaper pass did with a head. `Requeued` = a Busy mount or free put it back at the queue's tail (the
+/// unit is not finished); `Orphaned` = a real error, logged, clusters left allocated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reap {
+    Freed,
+    Requeued,
+    Orphaned,
+}
+
+/// R18: set once the reaper task runs; an admission with no reaper is said loudly (once).
+static REAPER_LIVE: AtomicBool = AtomicBool::new(false);
+
+/// R18: requeue at the TAIL (index 0; the pop takes the last), so a busy head does not come straight back.
+fn deferred_free_push_tail(first_cluster: u32, post: bool) -> bool {
+    let _irq = IrqGuard::mask_save();
+    {
+        let mut q = DEFERRED_FREE.lock();
+        if q.len >= NDEFERFREE {
+            return false;
+        }
+        let n = q.len;
+        let mut k = n;
+        while k > 0 {
+            q.heads[k] = q.heads[k - 1];
+            k -= 1;
+        }
+        q.heads[0] = first_cluster;
+        q.len = n + 1;
+    }
+    if post {
+        REAPER_SEM.post();
+    }
+    true
+}
+
+/// R18 closing: the FAT volume's released event, from `VolGuard::drop` when the reaper asked for it.
+pub(crate) fn reaper_kick() {
+    REAPER_SEM.post();
+}
+
+/// One admitted chain unit. Dropped without `keep()`, the admission is returned.
+struct FreeAdmit(bool);
+impl FreeAdmit {
+    fn take() -> Option<Self> {
+        if !REAPER_LIVE.load(Ordering::Acquire) {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                serial_println!("U11-defer: WARNING — an EL0 FAT chain free was admitted but no orphan-reaper task runs on this boot; queued chains stay allocated until one does (QUEUE REAPEREVERYWHERE)");
+            }
+        }
+        FREE_WORK
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |w| if w < NDEFERFREE { Some(w + 1) } else { None })
+            .ok()
+            .map(|_| FreeAdmit(true))
+    }
+    fn keep(mut self) {
+        self.0 = false;
+    }
+}
+impl Drop for FreeAdmit {
+    fn drop(&mut self) {
+        if self.0 {
+            free_work_done();
+        }
+    }
+}
+
+fn free_work_done() {
+    let _ = FREE_WORK.fetch_update(Ordering::AcqRel, Ordering::Acquire, |w| w.checked_sub(1));
+}
+
+/// Fixtures: no admitted chain is waiting for the reaper.
+fn free_work_idle() -> bool {
+    FREE_WORK.load(Ordering::Acquire) == 0
+}
+
+/// Hand an admitted unit's chain to the reaper. A full queue here means the admission bound was broken: said
+/// loudly, the chain left allocated (lost clusters, never a second owner), and the unit returned.
+fn queue_chain_free(fc: u32) {
+    if fc == 0 {
+        return;
+    }
+    if !deferred_free_push(fc) {
+        serial_println!("U11-defer: chain @cluster {} — deferred-free queue full despite admission; left allocated (leak)", fc);
+        free_work_done();
+    }
+}
+
+/// The kernel's FAT backend and replace, under their NAMESPACE hold, before the mutation that may later defer a
+/// chain to an EL0 opener: `Ok(None)` = no live opener (the caller frees the chain itself, in kernel context under
+/// the volume lock); `Ok(Some)` = one unit reserved for that defer; `Err(())` = an opener holds the slot and there
+/// is no room: refuse Busy before writing.
+pub(crate) struct FatSwapAdmit(FreeAdmit);
+pub(crate) fn fat_swap_admit(_ns: &FatSwapNs, dir_lba: u64, dir_off: u32) -> Result<Option<FatSwapAdmit>, ()> {
+    let open = OPEN_FILES.lock().iter().any(|r| r.refcount > 0 && !r.unlink_pending && r.dir_lba == dir_lba && r.dir_off == dir_off);
+    if !open {
+        return Ok(None);
+    }
+    FreeAdmit::take().map(|a| Some(FatSwapAdmit(a))).ok_or(())
 }

@@ -1,0 +1,183 @@
+  ❌ FORBID hit @ line 1095: :: VERDICTS: before_deferred=42 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+  ❌ FORBID hit @ line 1095: :: VERDICTS: before_deferred=42 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+  ❌ FORBID hit @ line 1490: :: DMG-REFUSE: fewer than 3 free window rows once the owner has its own — the prober's two plus a free row to probe -EBADF with do not fit (occupied=0x01) — refusal witness NOT RUN ::
+  ❌ FORBID hit @ line 1540: :: [fatverb] storage settle: waited=30000ms settled=ceiling handles=global=absent sdhc=present :: on=worker
+  ❌ FORBID hit @ line 1550: :: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=1 layout=false -> FAIL ::
+════════════ MBENCH VERDICT — x86-fat.spec vs ../docs/dev/evidence/wave36-local/fatreplace/r14-testfat-sf-serial.log ════════════
+  ✅ REQUIRE    U2-0c: self-NMI taken on IST -> PASS
+       1 hit(s), first @ line 210
+  ✅ REQUIRE    U2-0c: canonical-rcx guard refuses
+       1 hit(s), first @ line 211
+  ✅ REQUIRE    U1a: user exited ok
+       1 hit(s), first @ line 279
+  ✅ REQUIRE    U1b: fault isolation.*-> PASS
+       1 hit(s), first @ line 284
+  ✅ REQUIRE    U2-0a: TF\+SYSCALL survived -> PASS
+       1 hit(s), first @ line 286
+  ✅ REQUIRE    U3: per-process CR3 isolation
+       1 hit(s), first @ line 288
+  ✅ REQUIRE    U3.5: ring-3 preemption.*-> PASS
+       1 hit(s), first @ line 294
+  ✅ REQUIRE    U2: loaded program exited ok -> PASS
+       1 hit(s), first @ line 2030
+  ✅ REQUIRE    U4x: x86 process model.*-> PASS
+       1 hit(s), first @ line 2047
+  ✅ REQUIRE    U5x: x86 capabilities.*-> PASS
+       1 hit(s), first @ line 1170
+  ✅ REQUIRE    U6x: x86 general object table.*-> PASS
+       1 hit(s), first @ line 2043
+  ✅ REQUIRE    U6bx: x86 real File handles.*-> PASS
+       1 hit(s), first @ line 2048
+  ✅ REQUIRE    U7x: cross-process transfer.*-> PASS
+       1 hit(s), first @ line 1164
+  ✅ REQUIRE    U8x: revocation trees.*-> PASS
+       1 hit(s), first @ line 1175
+  ❌ REQUIRE    U9x: real File writes.*-> PASS
+       0 hits — MISSING (pinned at x86-fat.spec:31)
+  ❌ REQUIRE    U10: file growth.*-> PASS
+       0 hits — MISSING (pinned at x86-fat.spec:32)
+  ❌ REQUIRE    U10c: file create.*-> PASS
+       0 hits — MISSING (pinned at x86-fat.spec:33)
+  ❌ REQUIRE    U10d: file delete.*-> PASS
+       0 hits — MISSING (pinned at x86-fat.spec:34)
+  ❌ REQUIRE    U11x: open-file lifecycle.*-> PASS
+       0 hits — MISSING (pinned at x86-fat.spec:35)
+  ❌ REQUIRE    U11m2:.*-> PASS
+       0 hits — MISSING (pinned at x86-fat.spec:36)
+  ❌ REQUIRE    U6gx: UnaFS owner/grants.*-> PASS
+       0 hits — MISSING (pinned at x86-fat.spec:37)
+  ❌ REQUIRE    DMG-REFUSE:.*19/19 probes.*witness OK
+       0 hits — MISSING (pinned at x86-fat.spec:90)
+  ✅ REQUIRE    :: WXN-x86: ehdr=0x[0-9A-F]+ img=\[0x[0-9A-F]+,0x[0-9A-F]+\) .*pdpt_seen=[0-9]+ nx_set=[0-9]+ .*residue_leaves=[0-9]+ .*wp=[0-9]+ -> SWEPT ::
+       1 hit(s), first @ line 125
+  ✅ REQUIRE    :: WXAUDIT x86: leaves=[0-9]+ user=[0-9]+ user_WX=[0-9]+ kern_WX=[0-9]+ \([0-9]+ MiB\) tables=[0-9]+ nxe=[0-9]+ walk=[0-9]+kcyc l1=[0-9]+ l2=[0-9]+ l3=[0-9]+
+       1 hit(s), first @ line 131
+  ✅ REQUIRE    :: WXAUDIT-NXE: cores=[0-9]+ nxe=[0-9]+ nxe_mask=0x[0-9A-F]+ wp=[0-9]+ wp_mask=0x[0-9A-F]+ -> PASS ::
+       1 hit(s), first @ line 197
+  ✅ REQUIRE    :: WXN-FBWC: fb=0x[0-9A-F]+ lvl=[0-9]+ e=0x[0-9A-F]{16} pat=[0-9]+ pcd=[0-9]+ pwt=[0-9]+ w=[0-9]+ fx=[0-9]+ -> LEAF BIT-IDENTICAL ::
+       1 hit(s), first @ line 126
+  ✅ REQUIRE    :: TSTE: fatverb\.readvol -> PASS ::
+       1 hit(s), first @ line 1535
+  ✅ REQUIRE    :: TSTE: fatverb\.writegate -> PASS ::
+       1 hit(s), first @ line 1537
+  ✅ REQUIRE    :: \[fatverb\] storage witness: exec=[a-z-]+ read=[a-z-]+ gate=[a-z-]+ waited=[0-9]+ms handles=global=(present|absent) sdhc=(present|absent|unbuilt) ::
+       1 hit(s), first @ line 1539
+  ✅ REQUIRE    :: SOCK-4: transferable sockets — grantee received \+ round-tripped the moved socket, grantor's migrated-away handle -EACCES, gen-rebind rejected, teardown clean -> PASS ::
+       1 hit(s), first @ line 1667
+  ❌ REQUIRE    :: WINX-8: VUG\.ELF end-to-end — loaded \(entry 0x[0-9a-fA-F]+\) \+ windowed \+ [0-9]+ presents with 2 ring-3 thread\(s\), killed \+ row reaped by the kill \(free [0-9]+->[0-9]+/[0-9]+, exited [0-9]+->[0-9]+\), teardown clean -> PASS ::
+       0 hits — MISSING (pinned at x86-fat.spec:231)
+  ❌ REQUIRE    :: \[fatverb\] storage settle: waited=[0-9]+ms settled=found handles=global=(present|absent) sdhc=(present|absent|unbuilt) ::
+       0 hits — MISSING (pinned at x86-fat.spec:309)
+  ✅ REQUIRE    :: STORSLOT: claim slot=[0-9]+ ix=[0-9]+ devices=[0-9]+ — mass-storage record taken; SCSI bring-up deferred to the main loop ::
+       1 hit(s), first @ line 1859
+  ✅ REQUIRE    :: USBREG: publish slot=[0-9]+ lun=[0-9]+ ix=[0-9]+ block_size=[0-9]+ num_blocks=[0-9]+ disks=[1-9][0-9]* ::
+       1 hit(s), first @ line 1925
+  ❌ REQUIRE    :: X86BIND: root=global:/KERNEL\.ELF serial=0x[0-9a-f]+ by=[a-z]+ bootinfo=0x[0-9a-f]+ agrees=(yes|no) mounts=[0-9]+ layout=true -> PASS ::
+       0 hits — MISSING (pinned at x86-fat.spec:312)
+  ❌ REQUIRE    \[vfs\] root mount / = fat boot volume source=[a-z-]+ rw=(yes|no) ::
+       0 hits — MISSING (pinned at x86-fat.spec:339)
+  ❌ REQUIRE    \[vfs\] boot mount /boot = fat boot volume source=[a-z-]+ rw=(yes|no) ::
+       0 hits — MISSING (pinned at x86-fat.spec:340)
+  ❌ REQUIRE    \[vfs\] apps mount /apps = fat boot volume source=[a-z-]+ rooted=[A-Z0-9]+ ::
+       0 hits — MISSING (pinned at x86-fat.spec:341)
+  ❌ REQUIRE    \[vfs\] volume mounted /volumes/.+ source=[a-z-]+ rw=(yes|no) ::
+       0 hits — MISSING (pinned at x86-fat.spec:342)
+  ✅ REQUIRE    :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* contended=blocked nametie=true fence=true .* xclaim=ok .* xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same barrier=issue-order-only .* -> PASS ::
+       1 hit(s), first @ line 1963
+  ✅ COUNT>=22  -> PASS
+       311 hit(s), first @ line 130
+  ◦ OPTIONAL   bx-blockreq: PASS
+       0 hits (informational)
+  ◦ OPTIONAL   S3: synchronous write-through.*-> PASS
+       0 hits (informational)
+  ◦ OPTIONAL   S5: cross-process read serves LIVE shared backing
+       0 hits (informational)
+  ◦ OPTIONAL   S4-mf2: RW open of staged code
+       0 hits (informational)
+  ◦ OPTIONAL   S4-race
+       0 hits (informational)
+  ◦ OPTIONAL   S6-witness: NAMESPACE cross-core RMW
+       0 hits (informational)
+  ◦ OPTIONAL   S7-openany: a non-staged on-disk file
+       0 hits (informational)
+  ◦ OPTIONAL   S8-write: a non-staged on-disk file
+       0 hits (informational)
+  ◦ OPTIONAL   S9-grow: a dynamic on-disk file
+       0 hits (informational)
+  ◦ OPTIONAL   :: \[hcron\] framing fixture: [0-9]+/[0-9]+ legs .*-> PASS ::
+       0 hits (informational)
+  ◦ OPTIONAL   :: \[btbond\] codec fixture: [0-9]+/[0-9]+ legs .*-> PASS ::
+       0 hits (informational)
+  ◦ OPTIONAL   :: \[hcron\] store round-trip: .*-> PASS ::
+       0 hits (informational)
+  ◦ OPTIONAL   :: \[btbond\] store round-trip: .*-> PASS ::
+       0 hits (informational)
+  ◦ OPTIONAL   :: \[hcron\] deferral bound: .*-> PASS ::
+       0 hits (informational)
+  ◦ OPTIONAL   \[vfs\] data mount /volumes/data = fat boot volume source=
+       0 hits (informational)
+  ❌ FORBID*    -> FAIL
+       5 hit(s), first @ line 1095: :: VERDICTS: before_deferred=42 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+  ❌ FORBID*    FAIL ::
+       4 hit(s), first @ line 1095: :: VERDICTS: before_deferred=42 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+  ✅ FORBID*    PANIC
+       0 hits
+  ✅ FORBID*    -> FLICKER
+       0 hits
+  ✅ FORBID     EXCEPTION:
+       0 hits
+  ✅ FORBID     S4-mf2 FAIL
+       0 hits
+  ✅ FORBID     S4-race FAIL
+       0 hits
+  ✅ FORBID     S6-witness FAIL
+       0 hits
+  ✅ FORBID     S7-openany FAIL
+       0 hits
+  ✅ FORBID     S8-write FAIL
+       0 hits
+  ✅ FORBID     S9-grow FAIL
+       0 hits
+  ✅ FORBID     DMG-REFUSE FAIL
+       0 hits
+  ❌ FORBID     DMG-REFUSE:.*NOT RUN
+       1 hit(s), first @ line 1490: :: DMG-REFUSE: fewer than 3 free window rows once the owner has its own — the prober's two plus a free row to probe -EBADF with do not fit (occupied=0x01) — refusal witness NOT RUN ::
+  ✅ FORBID     :: WXN-x86: .*-> VACUOUS ::
+       0 hits
+  ✅ FORBID     :: WXN-x86: .*-> REFUSED
+       0 hits
+  ✅ FORBID     :: WXAUDIT x86: .* TRUNCATED ::
+       0 hits
+  ✅ FORBID     :: WXN-FBWC: .*-> SKIPPED ::
+       0 hits
+  ✅ FORBID     \[hcron\] framing fixture: .*-> FAIL ::
+       0 hits
+  ✅ FORBID     \[btbond\] codec fixture: .*-> FAIL ::
+       0 hits
+  ✅ FORBID     \[hcron\] store round-trip: .*-> FAIL ::
+       0 hits
+  ✅ FORBID     \[btbond\] store round-trip: .*-> FAIL ::
+       0 hits
+  ✅ FORBID     \[hcron\] deferral bound: .*-> FAIL ::
+       0 hits
+  ✅ FORBID     \[hcron\] flush -> .* GIVING UP
+       0 hits
+  ✅ FORBID     :: RING-3 FAULT: task '(?:u1b[^-'][^']*|u1[^b'][^']*|u[^1'][^']*|[^u'][^']*|u1b|u1|u|)' KILLED
+       0 hits
+  ❌ FORBID     :: \[fatverb\] storage settle: .* settled=ceiling
+       1 hit(s), first @ line 1540: :: [fatverb] storage settle: waited=30000ms settled=ceiling handles=global=absent sdhc=present :: on=worker
+  ✅ FORBID     :: STORSLOT: storage records FULL
+       0 hits
+  ❌ FORBID     :: X86BIND: root=-
+       1 hit(s), first @ line 1550: :: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=1 layout=false -> FAIL ::
+  ✅ FORBID     FATREPLACE:.*-> FAIL
+       0 hits
+  ✅ FORBID     FATREPLACE:.*-> SKIP
+       0 hits
+  ✅ FORBID     :: FATRACE:
+       0 hits
+  ─────
+  ❌ MBENCH FAIL — 26/41 required witnesses, 12 forbidden hit(s), 2747 lines scanned [mode unknown: no run sidecar]
+       FIRST-SHORTFALL x86-fat.spec:31 REQUIRE U9x: real File writes.*-> PASS
+       (14 further pinned line(s) also short — full table above)
+  (* = default FORBID, always on)
