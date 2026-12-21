@@ -7022,7 +7022,7 @@ impl FatFs {
             }
             if run.is_empty() { return Err(FatError::NoSpace); }
             let lk = if link_now { tail } else { None };
-            let started = core::cell::Cell::new(false); // BUSYKERNEL (SR10235): set before the first FAT write — a re-run after it finishes this claim
+            let undone = core::cell::Cell::new(false); // BUSYKERNEL (SR10235) + FATREPLACE R14: a busy AFTER a write, every copy rolled back: answered busy, never re-run
             self.fsinfo_unknown(); let ok = with_fat_lock_src(self.source, "claim_run", || -> Result<bool, FatError> {
                 let sec_of = |cl: u32| cl as u64 * eb / SECTOR_SIZE as u64;
                 let lo = sec_of(run[0]);
@@ -7032,12 +7032,10 @@ impl FatFs {
                 let mut sb = alloc::vec![0u8; n * SECTOR_SIZE];
                 self.rd_sectors(self.fat_start + lo, &mut sb)?;
                 let at = |cl: u32| ((cl as u64 * eb) - lo * SECTOR_SIZE as u64) as usize;
-                for (i, &cl) in run.iter().enumerate() {
+                for &cl in run.iter() {
                     let w = at(cl);
                     let cur = match self.kind { FatKind::Fat16 => u16le(&sb, w) as u32, FatKind::Fat32 => u32le(&sb, w) & 0x0FFF_FFFF };
-                    let ours = if i + 1 < run.len() { run[i + 1] } else { self.eoc_value() & 0x0FFF_FFFF };
-                    let ours = if self.kind == FatKind::Fat16 { ours & 0xFFFF } else { ours };
-                    if cur != 0 && !(started.get() && cur == ours) { return Ok(false); } // lost the race. BUSYKERNEL (SR10235): on a re-run after a busy mid-write, an entry already holding THIS claim's value is ours (rewriting the same bytes is idempotent), so the mirror is finished, never orphaned
+                    if cur != 0 { return Ok(false); } // lost the race (a re-run after busy finds this claim's entries free again: nothing of it was written)
                 }
                 let orig = sb.clone(); let put = |sb: &mut [u8], cl: u32, v: u32| { // R14 (B): `orig` = the span before, for the rollback
                     let w = at(cl);
@@ -7054,14 +7052,20 @@ impl FatFs {
                 if let Some(t) = lk {
                     if self.valid_cluster(t) && sec_of(t) >= lo && sec_of(t) <= hi { put(&mut sb, t, run[0]); } else { tail_sep = Some(t); }
                 }
-                started.set(true);
+                // THE CHECK that tells "nothing was written" from "something was": a `Busy` from `wr_sectors` for copy 0. `write_sectors`
+                // answers Busy only when its FIRST chunk's claim was refused, and copy 0 is this claim's first write: `with_fat_lock_src`
+                // re-runs the closure. Any later failure (busy included) is rolled back and NOT re-run: busy when every copy reads as before, else Io.
+                let undo = |copies: u32, e: FatError| -> Result<bool, FatError> {
+                    match self.fat_span_rollback(lo, &orig, copies, e) { FatError::Busy => { undone.set(true); Ok(false) } e => Err(e) }
+                };
                 for f in 0..self.num_fats as u64 {
-                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) { return Err(self.fat_span_rollback(lo, &orig, f as u32 + 1, e)); } // R14 (B)
+                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) { if f == 0 && e == FatError::Busy { return Err(e); } return undo(f as u32 + 1, e); } // R14 (B)
                     FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 }
-                if let Some(t) = tail_sep { if let Err(e) = self.set_fat_entry_inner(t, run[0]) { return Err(self.fat_span_rollback(lo, &orig, self.num_fats as u32, e)); } } // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
+                if let Some(t) = tail_sep { if let Err(e) = self.set_fat_entry_inner(t, run[0]) { return undo(self.num_fats as u32, e); } } // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
                 Ok(true)
             })?;
+            if undone.get() { return Err(FatError::Busy); }
             if ok {
                 let l = *run.last().unwrap();
                 ALLOC_HINT.store(if l + 1 >= last { 2 } else { l + 1 }, Ordering::Relaxed);
