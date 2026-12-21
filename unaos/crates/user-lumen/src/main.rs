@@ -1524,11 +1524,18 @@ fn hist_init() {
     if !listed {
         let (mut k, mut miss) = (1u32, 0);
         while k <= history::SEQ_MAX && miss < 8 {
-            if hist_exists(k) {
+            // BLKBUSY (SR10274): the errno, not `hist_exists`: a disk that refuses the read (-EIO, -EAGAIN) ends the scan at
+            // once; it is neither a conversation nor a miss.
+            let mut pb = [0u8; 300];
+            let pn = hist_path(k, &mut pb);
+            let r = files::read(a.hist.f, &pb[..pn], 0, &mut [0u8; 1]);
+            if r >= 0 {
                 ix.insert(k as u16);
                 miss = 0;
-            } else {
+            } else if r == una_abi::ENOENT || r == una_abi::ENOTDIR {
                 miss += 1;
+            } else {
+                break;
             }
             k += 1;
         }
