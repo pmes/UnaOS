@@ -1579,12 +1579,38 @@ impl VfsBackend for FatBackend {
         }
         // Same parent -> rename in place (files AND dirs); across parents -> move (the seam refuses
         // a DIRECTORY source with IsDirectory, because its `..` would need rewriting).
-        let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(_, l, o)| (l, o)) } else { None }; if sparent != dparent { if let Some((l, o)) = acl { if !crate::fs::fat::replace::acl_clear(self.source, l, o) { return Err(VfsError::Backend("acl")); } } } let r = { let _ns = crate::fs::fat::replace::ns_hold(self.source); if sparent == dparent { // FATREPLACE: a move clears an owned row first, an in-place rename refreshes its name (aarch64 EL0 volume only). R16: NAMESPACE (aarch64 EL0 volume) only over the rename's locate and directory writes; the owner-row I/O runs outside it
-            fs.rename_entry(sparent, &sleaf, &dleaf)
-        } else {
-            fs.move_entry(sparent, &sleaf, dparent, &dleaf)
-        } };
-        if r.is_ok() && sparent == dparent { if let Some((l, o)) = acl { crate::fs::fat::replace::acl_rename(self.source, l, o, &dleaf); } } r.map(|_| ()).map_err(fat_create_err)
+        // MOVEWIN R2 (SR10271), aarch64 EL0 volume only: the owner row FOLLOWS a relocated entry. It is copied to the new
+        // slot between W1 and W2 (`move_entry_at`), or before a relocating long-name rename's R1 (`rename_entry_at`), under
+        // the same NAMESPACE hold; the old slot's row is cleared only after the old name is retired. A refused copy
+        // withdraws the stub and answers `acl` with nothing named. After an error the live names decide (M9): the source
+        // not live -> the destination's row is cleared (whatever the source reads); the destination alone -> the source's
+        // (the move landed); both -> both rows stay (stricter; the next resolve keeps one name). An in-place rename refreshes the row's name.
+        let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(d, l, o)| (l, o, d.first_cluster())) } else { None };
+        let durable: Option<&str> = if dparent == 0 { Some(&dleaf) } else { None }; // the owner rebuild resolves root names only (LEDGER SO35)
+        let (mut moved, mut refused): (Option<(u64, usize, u64, usize)>, bool) = (None, false);
+        let r = {
+            let mut step = |sl: u64, so: usize, dl: u64, dof: usize| -> bool {
+                let Some((_, _, first)) = acl else { return true };
+                if crate::fs::fat::replace::acl_move(self.source, sl, so, dl, dof, durable, first) { moved = Some((sl, so, dl, dof)); true } else { refused = true; false }
+            };
+            let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) over the rename's locate and directory writes. MOVEWIN R2 (M10) EXCEPTION to K5B (unafs.rs): the hold now also spans the owner-store disk writes of the row copy (one journaled `native_acl_write`, and `native_acl_clear` on a failed RAM row); worst span: the directory writes plus that one write and one clear
+            if sparent == dparent { fs.rename_entry_at(sparent, &sleaf, &dleaf, &mut step) } else { fs.move_entry_at(sparent, &sleaf, dparent, &dleaf, &mut step) }
+        };
+        if refused {
+            return Err(VfsError::Backend("acl"));
+        }
+        if let (Some((sl, so, dl, dof)), Some((_, _, first))) = (moved, acl) {
+            let dst = crate::fs::fat::replace::slot_names(&fs, dl, dof, first).unwrap_or(true);
+            let src = crate::fs::fat::replace::slot_names(&fs, sl, so, first).unwrap_or(true);
+            if !dst {
+                // M9 (REVIEW-R1 condition 1): the destination does not name the chain (the stub was withdrawn, or the
+                // source was swapped by a replace so neither slot names it): its copied row goes, whatever the source reads.
+                let _ = crate::fs::fat::replace::acl_clear(self.source, dl, dof);
+            } else if !src {
+                if !crate::fs::fat::replace::acl_clear(self.source, sl, so) { serial_println!("[fat] move: old owner row not cleared {}:{} (the cut-table state: a row on the free source slot)", sl, so); }
+            }
+        } else if r.is_ok() && sparent == dparent { if let Some((l, o, _)) = acl { crate::fs::fat::replace::acl_rename(self.source, l, o, &dleaf); } }
+        r.map(|_| ()).map_err(fat_create_err)
     }
 
     fn volume_bytes(&self) -> Option<u64> {

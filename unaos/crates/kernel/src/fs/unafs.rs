@@ -1045,7 +1045,12 @@ pub fn force_remount() {
 // (anti-resurrection) orderings are PRESERVED by the callers in `syscall.rs` fusing on THIS mount lock —
 // each persist site takes its OWNED_FILES snapshot, performs the journaled write (`native_acl_write_on`),
 // and commits in-RAM all inside ONE `with_unafs` hold, so MOUNT itself serializes the persisters (the
-// K5B invariant); the FAT `NAMESPACE` lock is no longer held across any ACL disk write. Lock order:
+// K5B invariant); the FAT `NAMESPACE` lock is no longer held across any ACL disk write, with ONE exception since
+// MOVEWIN R2 (SR10271, M10): `FatBackend::rename` (fs/vfs.rs) and `FatFs::resolve_duplicates`' per-pair retire
+// (fs/fat.rs `resolve_pair`) hold NAMESPACE (IRQ-masked) across the owner row's move and clear, so no EL0 path sees a
+// relocated name without its row. Worst span per move or resolved pair: one journaled `native_acl_write` (owner and
+// grants; plus one `native_acl_clear` if the RAM row then fails) and one `native_acl_clear` of the old slot, on top of
+// the directory writes. Lock order:
 // `NAMESPACE ⊃ MOUNT ⊃ OWNED_FILES` (no path ever takes MOUNT then NAMESPACE, nor OWNED_FILES then
 // MOUNT; OWNED_FILES stays a take-and-release leaf).
 

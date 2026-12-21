@@ -16309,6 +16309,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // ZERO rows and the battery stays byte-identical; its live effect is on metal (a real power-cycle where a prior
     // boot left a real row). The mechanism is proven by the M3 kernel-side proof + the K2 real-program launcher.
     atr_maybe_boot_rebuild();
+    #[cfg(feature = "witness")] let mvplant = movewin_plant(); crate::fs::fat::resolve_boot_once(); #[cfg(feature = "witness")] movewin_plant_check(mvplant); // MOVEWIN R2 (M2, SR10271): the EL0 volume's resolve runs HERE, after the owner rows are rebuilt (above) and before the fixture chain below; witness builds plant an owned pair first and read the owner on the kept slot after (M11, owed to kernel8-test)
     u7stk!("after:atr_boot_rebuild");
     u7_run(demo_cpu);
     u7stk!("after:u7_run");
@@ -28142,3 +28143,132 @@ pub(crate) fn fat_swap_admit(_ns: &FatSwapNs, dir_lba: u64, dir_off: u32) -> Res
     }
     FreeAdmit::take().map(|a| Some(FatSwapAdmit(a))).ok_or(())
 }
+
+// ── MOVEWIN R2 (SR10271) — TAIL-APPENDED: the owner row follows a relocated FAT entry on the EL0 volume ─────────
+// `fs::fat::replace::{acl_move, acl_rows, slot_open}` call these for `BlockSource::Default` only. The order a caller
+// keeps is the move's own: the row is written at the new slot BEFORE the new name is published, and the old slot's
+// row is cleared (`fat_acl_clear`) only after the old name is retired. A cut in between leaves rows on both slots,
+// which is stricter, never looser.
+
+/// The whole RAM row at a slot, `None` for a public file.
+fn owned_row_at(dir_lba: u64, dir_off: u32) -> Option<OwnedFile> {
+    let _irq = IrqGuard::mask_save();
+    let t = OWNED_FILES.lock();
+    t.iter().find(|r| r.dir_lba != 0 && r.dir_lba == dir_lba && r.dir_off == dir_off).copied()
+}
+
+/// Copy the owner row at `(old_lba, old_off)` to `(new_lba, new_off)`. A public file has no row: `true`, no I/O. A
+/// named owner's durable row is written at the new slot first (owner and grants in one `native_acl_write`, keyed by
+/// `durable_name`, the rebuild's root-name key; `None` = a destination the rebuild cannot resolve by name, so the
+/// row lives for this boot only, LEDGER SO35's class), then the RAM row (owner, then grants). The old row is NOT
+/// cleared here. `false` = nothing changed (a durable row written before a full RAM table is cleared again).
+pub(crate) fn fat_acl_move(old_lba: u64, old_off: u32, new_lba: u64, new_off: u32, durable_name: Option<&str>, first: u32) -> bool {
+    let Some(row) = owned_row_at(old_lba, old_off) else {
+        return true;
+    };
+    let mut wrote = false;
+    if row.owner_ppid.kind != PRIN_NONE {
+        if let Some(name) = durable_name {
+            let mut g = [(PrincipalRecord::NONE, 0u32); NFGRANT];
+            for (j, x) in row.grants.iter().enumerate() {
+                if x.rights != 0 {
+                    g[j] = (x.ppid, x.rights);
+                }
+            }
+            let Some((owner_bytes, gv)) = native_project_owner_grants(&row.owner_ppid, &g) else {
+                return false;
+            };
+            let grefs: alloc::vec::Vec<(&[u8], &[u8])> = gv.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+            if !crate::fs::unafs::native_acl_write(new_lba, new_off, name, first, &owner_bytes, &grefs) {
+                return false;
+            }
+            wrote = true;
+        }
+    }
+    if !owned_set_owner(new_lba, new_off, row.owner_asid, row.owner_gen, row.owner_ppid) {
+        if wrote {
+            let _ = crate::fs::unafs::native_acl_clear(new_lba, new_off);
+        }
+        return false;
+    }
+    owned_restore_grants(new_lba, new_off, &row.grants);
+    #[cfg(feature = "witness")]
+    serial_println!("[fat] move: owner row moved {}:{} -> {}:{}", old_lba, old_off, new_lba, new_off);
+    true
+}
+
+/// MOVEWIN R2 (M4): how the owner rows of two slots compare: 0 neither has a row, 1 only `a`, 2 only `b`, 3 both and
+/// equal (owner, its incarnation, its principal, every grant), 4 both and different.
+pub(crate) fn fat_acl_rows(a_lba: u64, a_off: u32, b_lba: u64, b_off: u32) -> u8 {
+    let ra = owned_row_at(a_lba, a_off);
+    let rb = owned_row_at(b_lba, b_off);
+    match (ra, rb) {
+        (None, None) => 0,
+        (Some(_), None) => 1,
+        (None, Some(_)) => 2,
+        (Some(x), Some(y)) => {
+            let same = x.owner_asid == y.owner_asid
+                && x.owner_gen == y.owner_gen
+                && x.owner_ppid == y.owner_ppid
+                && x.grants.iter().zip(y.grants.iter()).all(|(p, q)| p.asid == q.asid && p.asid_gen == q.asid_gen && p.rights == q.rights && p.ppid == q.ppid);
+            if same { 3 } else { 4 }
+        }
+    }
+}
+
+/// MOVEWIN R2: does any live descriptor hold the slot? The resolve leaves such a pair alone (a retire would lose that
+/// descriptor's later size publish). Asked under the caller's NAMESPACE hold, which every open takes.
+pub(crate) fn fat_slot_open(dir_lba: u64, dir_off: u32) -> bool {
+    OPEN_FILES.lock().iter().any(|r| r.refcount > 0 && r.dir_lba == dir_lba && r.dir_off == dir_off)
+}
+
+/// MOVEWIN R2 (M11): plant a two-name pair in the EL0 volume's root whose RETIRED slot (the higher one) is owned, so the
+/// boot resolve must copy the row to the kept slot. `(kept_lba, kept_off, retired_lba, retired_off)`; `None` = the plant
+/// failed (the check says SKIP).
+#[cfg(feature = "witness")]
+#[inline(never)]
+fn movewin_plant() -> Option<(u64, u32, u64, u32)> {
+    let fs = crate::fs::fat::mount().ok()?;
+    let (la, oa, lb, ob, _first) = fs.fx_plant_pair("MVPLNTA.TXT", "MVPLNTB.TXT", b"movewin planted pair\n")?;
+    if (lb, ob) < (la, oa) {
+        return None; // the planted name must be the higher slot (the one the resolve retires)
+    }
+    if !owned_set_owner(lb, ob as u32, MOVEWIN_OWNER, 1, PrincipalRecord::NONE) {
+        return None;
+    }
+    Some((la, oa as u32, lb, ob as u32))
+}
+
+#[cfg(feature = "witness")]
+const MOVEWIN_OWNER: u64 = 0x00F0_0D0D;
+
+/// MOVEWIN R2 (M11): after the boot resolve, the owner must read on the kept slot and the retired name must be gone.
+/// Cleans the plant (rows, the kept file and its chain) whatever the verdict.
+#[cfg(feature = "witness")]
+#[inline(never)]
+fn movewin_plant_check(p: Option<(u64, u32, u64, u32)>) {
+    let Some((la, oa, lb, ob)) = p else {
+        serial_println!(":: MOVEWIN-OWN: plant failed -> SKIP ::");
+        return;
+    };
+    let kept_owner = owned_row_at(la, oa).map_or(false, |r| r.owner_asid == MOVEWIN_OWNER);
+    let mut gone = false;
+    if let Ok(fs) = crate::fs::fat::mount() {
+        gone = fs.find_located("MVPLNTB.TXT").is_err();
+        if !gone {
+            let _ = fs.mark_dir_deleted(lb, ob as usize);
+        }
+        if let Ok((d, l, o)) = fs.find_located("MVPLNTA.TXT") {
+            let _ = fs.delete_located(l, o, d.first_cluster());
+        }
+    }
+    owned_clear(la, oa);
+    owned_clear(lb, ob);
+    serial_println!(
+        ":: MOVEWIN-OWN: kept_owner={} retired={} -> {} ::",
+        if kept_owner { "yes" } else { "no" },
+        if gone { "gone" } else { "live" },
+        if kept_owner && gone { "PASS" } else { "FAIL" }
+    );
+}
+

@@ -1,0 +1,12 @@
+diff --git a/unaos/crates/kernel/src/fs/fat.rs b/unaos/crates/kernel/src/fs/fat.rs
+index d80f34efa..e14ec9acf 100644
+--- a/unaos/crates/kernel/src/fs/fat.rs
++++ b/unaos/crates/kernel/src/fs/fat.rs
+@@ -7631,6 +7631,7 @@ impl FatFs {
+         self.resolve_retire_if(&kept, &ret).map_err(|_| "stale")?;
+         replace::rtrace::step(b'c');
+         let _ = replace::acl_clear(src, ret.lba, ret.off);
++        let _ = self.free_chain(ret.first); // M-R1 go-red
+         Ok((kept, ret))
+     }
+ 

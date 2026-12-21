@@ -1584,6 +1584,173 @@ pub mod fixture {
         (same, stub, cross, samefail, retirefail, sameafter)
     }
 
+    /// MOVEWIN R2 (SR10271): the resolve's legs and W2's whole-entry copy. Answers
+    /// `[resolve, rorder, rskip, rcross, fields, rowmismatch, rdir]`.
+    /// - `resolve`: a cross-directory move cut at write 2 (W3) leaves two names on one chain; after `resolve_duplicates`,
+    ///   `one` = exactly one names it, and `nofree` = every FAT entry of the chain reads as before (`freed` otherwise).
+    /// - `rorder`: every retired pair's steps ran row copy, 0xE5, row clear (M1; `bad` = another order).
+    /// - `rskip`: two empty files (first 0), a folder (its `.`/`..`) all still listed, and no record below cluster 2.
+    /// - `rcross`: a second entry on a live file's head with another size: both names stand (`left`).
+    /// - `fields`: a source with attr 0x22, NTRes 0x08 and nonzero create fields, moved across folders: the destination's
+    ///   bytes 11..32 equal the source's (`same`; `attr-only` = only attr, head and size carried).
+    /// - `rowmismatch`: a cut pair whose owner rows differ (armed by `fx_rows_differ`): both names stand (`left`).
+    /// - `rdir`: a same-parent folder pair from a relocating long-name rename cut after R1: one name left (`one`).
+    fn movewin_r2(src: BlockSource, mt: &MountTable) -> [&'static str; 7] {
+        let Ok(fs) = crate::fs::fat::mount_source(src) else { return ["mount"; 7] };
+        let holds = |dc: u32, name: &str, head: u32| fs.locate_in_dir(dc, name).ok().is_some_and(|(d, _, _)| head != 0 && d.first_cluster() == head);
+        let dir = |name: &str| -> Option<u32> {
+            let _ = fs.create_dir(0, name);
+            fs.locate_in_dir(0, name).ok().map(|(d, _, _)| d.first_cluster())
+        };
+        let body: &[u8] = b"move window r2\n";
+        // Clean a leftover pair (FRMWA/s, FRMWB/d) without freeing a shared chain twice.
+        let clean = |ac: u32, bc: u32, s: &str, d: &str| {
+            if fs.locate_in_dir(ac, s).is_err() {
+                let _ = mt.unlink(&alloc::format!("/FRMWB/{}", d), K);
+                return;
+            }
+            if let Ok((_, l, o)) = fs.locate_in_dir(bc, d) {
+                let _ = fs.mark_dir_deleted(l, o);
+            }
+            let _ = mt.unlink(&alloc::format!("/FRMWA/{}", s), K);
+        };
+        // A cut pair: FRMWA/s moved to FRMWB/d with every write from index 2 (W3) refused.
+        let cut_pair = |ac: u32, bc: u32, s: &str, d: &str| -> Option<(u32, u64, usize)> {
+            clean(ac, bc, s, d);
+            mt.put_file(&alloc::format!("/FRMWA/{}", s), body, K).ok()?;
+            let (de, sl, so) = fs.locate_in_dir(ac, s).ok()?;
+            let head = de.first_cluster();
+            fx::arm(src, fx::CUT, 2, None);
+            let _ = fs.move_entry(ac, s, bc, d);
+            fx::disarm();
+            if holds(ac, s, head) && holds(bc, d, head) { Some((head, sl, so)) } else { None }
+        };
+        let mut out = ["setup"; 7];
+        if let (Some(ac), Some(bc)) = (dir("FRMWA"), dir("FRMWB")) {
+            // resolve + rorder
+            if let Some((head, _, _)) = cut_pair(ac, bc, "R2S.TXT", "R2D.TXT") {
+                let chain = fs.chain_clusters(head).unwrap_or_default();
+                let snap: Vec<u32> = chain.iter().map(|&c| fs.fat_entry_copy(c, 0).unwrap_or(u32::MAX)).collect();
+                let _ = super::rtrace::take();
+                let _ = fs.resolve_duplicates("fixture");
+                let tr = super::rtrace::take();
+                let n = holds(ac, "R2S.TXT", head) as u32 + holds(bc, "R2D.TXT", head) as u32;
+                let nofree = !chain.is_empty() && chain.iter().zip(snap.iter()).all(|(&c, &v)| fs.fat_entry_copy(c, 0).ok() == Some(v));
+                out[0] = match (n, nofree) {
+                    (1, true) => "one,nofree",
+                    (1, false) => "one,freed",
+                    (2, true) => "two,nofree",
+                    (2, false) => "two,freed",
+                    (_, true) => "none,nofree",
+                    _ => "none,freed",
+                };
+                out[1] = if !tr.is_empty() && tr.len() % 3 == 0 && tr.chunks(3).all(|c| c == b"mec") { "ok" } else { "bad" };
+            }
+            clean(ac, bc, "R2S.TXT", "R2D.TXT");
+            // fields
+            let _ = mt.unlink("/FRMWB/FLD.TXT", K);
+            let _ = mt.unlink("/FRMWA/FLD.TXT", K);
+            if mt.put_file("/FRMWA/FLD.TXT", body, K).is_ok() {
+                if let Ok((_, l, o)) = fs.locate_in_dir(ac, "FLD.TXT") {
+                    let mut b = [0u8; SECTOR_SIZE];
+                    if fs.rd_sector(l, &mut b).is_ok() {
+                        b[o + 11] = 0x22; // hidden + archive
+                        b[o + 12] = 0x08; // NTRes: lower-case base
+                        b[o + 13] = 0x2A; // create tenths
+                        b[o + 14..o + 16].copy_from_slice(&0x5A5Au16.to_le_bytes()); // create time
+                        b[o + 16..o + 18].copy_from_slice(&0x4B21u16.to_le_bytes()); // create date
+                        if fs.wr_sector(l, &b).is_ok() {
+                            let mut want = [0u8; 21];
+                            want.copy_from_slice(&b[o + 11..o + 32]);
+                            out[4] = "moved";
+                            if let Ok((_, dl, dof)) = fs.move_entry(ac, "FLD.TXT", bc, "FLD.TXT") {
+                                let mut d = [0u8; SECTOR_SIZE];
+                                if fs.rd_sector(dl, &mut d).is_ok() {
+                                    out[4] = if d[dof + 11..dof + 32] == want[..] {
+                                        "same"
+                                    } else if d[dof + 11] == want[0] && d[dof + 20..dof + 22] == want[9..11] && d[dof + 26..dof + 32] == want[15..21] {
+                                        "attr-only"
+                                    } else {
+                                        "diff"
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = mt.unlink("/FRMWB/FLD.TXT", K);
+            let _ = mt.unlink("/FRMWA/FLD.TXT", K);
+            // rowmismatch
+            if let Some((head, sl, so)) = cut_pair(ac, bc, "RMS.TXT", "RMD.TXT") {
+                super::fx_rows_differ(Some((sl, so)));
+                let res = fs.resolve_duplicates("fixture");
+                super::fx_rows_differ(None);
+                out[5] = if holds(ac, "RMS.TXT", head) && holds(bc, "RMD.TXT", head) && res.left >= 1 { "left" } else { "bad" };
+            }
+            clean(ac, bc, "RMS.TXT", "RMD.TXT");
+        }
+        // rskip + rcross
+        if let Some(sc) = dir("FRMWS") {
+            let _ = fs.create_in_dir(sc, "E1.TXT", 0x20);
+            let _ = fs.create_in_dir(sc, "E2.TXT", 0x20);
+            let _ = fs.create_dir(sc, "SD");
+            let res = fs.resolve_duplicates("fixture");
+            let listed = ["E1.TXT", "E2.TXT", "SD"].iter().all(|n| fs.locate_in_dir(sc, n).is_ok());
+            out[2] = if listed && !res.skipped && res.min_first >= 2 { "ok" } else { "bad" };
+            let _ = mt.unlink("/FRMWS/CX.TXT", K);
+            if mt.put_file("/FRMWS/CX.TXT", body, K).is_ok() {
+                if let Ok((de, _, _)) = fs.locate_in_dir(sc, "CX.TXT") {
+                    let head = de.first_cluster();
+                    if let Ok((_, yl, yo)) = fs.create_in_dir(sc, "CY.TXT", 0x20) {
+                        let yn = super::super::format_83("CY.TXT");
+                        if fs.write_dir_entry_fields_if(yl, yo, yn.as_ref(), 0, head, de.size + 1).is_ok() {
+                            let res = fs.resolve_duplicates("fixture");
+                            out[3] = if holds(sc, "CX.TXT", head) && holds(sc, "CY.TXT", head) && res.left >= 1 { "left" } else { "bad" };
+                        }
+                        let _ = fs.mark_dir_deleted(yl, yo);
+                    }
+                }
+                let _ = mt.unlink("/FRMWS/CX.TXT", K);
+            }
+        }
+        // rdir: FRMWD holds `.`, `..`, SUB and 13 fillers in its first sector (16 slots), and 0xE5 slots in its second, so
+        // the relocating rename's run lands in another sector (no fold) and no growth write precedes R1.
+        if let Some(dc) = dir("FRMWD") {
+            let _ = fs.create_dir(dc, "SUB");
+            for k in 0..13u32 {
+                let _ = fs.create_in_dir(dc, &alloc::format!("F{:02}.TXT", k), 0x20);
+            }
+            let mut tmp: Vec<(u64, usize)> = Vec::new();
+            for k in 13..21u32 {
+                if let Ok((_, l, o)) = fs.create_in_dir(dc, &alloc::format!("F{:02}.TXT", k), 0x20) {
+                    tmp.push((l, o));
+                }
+            }
+            for (l, o) in tmp {
+                let _ = fs.mark_dir_deleted(l, o);
+            }
+            if let Ok((sde, sl, _)) = fs.locate_in_dir(dc, "SUB") {
+                let head = sde.first_cluster();
+                fx::arm(src, fx::CUT, 1, None);
+                let _ = fs.rename_entry(dc, "SUB", "LongerSubName");
+                fx::disarm();
+                let two = holds(dc, "SUB", head) && fs.locate_in_dir(dc, "LongerSubName").ok().is_some_and(|(d, l, _)| d.first_cluster() == head && l != sl);
+                out[6] = if !two {
+                    "nocut"
+                } else {
+                    let _ = fs.resolve_duplicates("fixture");
+                    match holds(dc, "SUB", head) as u32 + holds(dc, "LongerSubName", head) as u32 {
+                        1 => "one",
+                        2 => "two",
+                        _ => "none",
+                    }
+                };
+            }
+        }
+        out
+    }
+
     /// claimfault: a claim whose copy-1 write fails, and a claim whose tail link's copy-1 write fails, must leave both
     /// FAT copies byte-identical to before (no copy-0 claim, no diverged copy). The allocator's hint is pinned.
     fn claimfault(src: BlockSource) -> &'static str {
@@ -2235,6 +2402,7 @@ pub mod fixture {
 
         // R15 — MOVEWIN: see `movewin`.
         let (mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail, mw_sameafter) = movewin(src, &mt);
+        let r2 = movewin_r2(src, &mt); // MOVEWIN R2 (SR10271): the resolve and W2's whole-entry copy
 
         // R14 — alias (D2): `Default` and `Usb` name one card on this lane: one volume slot.
         let alias = if crate::fs::fat::source_unit(BlockSource::Default) == Some(0) {
@@ -2289,10 +2457,11 @@ pub mod fixture {
             && mw_cross == "dup"
             && mw_samefail == "withdrawn"
             && mw_retirefail == "withdrawn"
-            && mw_sameafter == "dst"; // MOVEWIN: today's cross-sector state, asserted plainly until its design lands (QUEUE MOVEWIN)
+            && mw_sameafter == "dst"
+            && r2 == ["one,nofree", "ok", "ok", "left", "same", "left", "one"]; // MOVEWIN R2: resolve, rorder, rskip, rcross, fields, rowmismatch, rdir. MOVEWIN: today's cross-sector state, asserted plainly until its design lands (QUEUE MOVEWIN)
         serial_println!(
-            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} movewin={},{},{},{},{},{} barrier={} order={} src={} caller=trash:{} -> {} ::",
-            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, dirrace, lostpub, stale_a, stale_b, stale_c, claimf, alias, mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail, mw_sameafter, barrier, order, src.name(),
+            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} movewin={},{},{},{},{},{} resolve={} rorder={} rskip={} rcross={} fields={} rowmismatch={} rdir={} barrier={} order={} src={} caller=trash:{} -> {} ::",
+            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, dirrace, lostpub, stale_a, stale_b, stale_c, claimf, alias, mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail, mw_sameafter, r2[0], r2[1], r2[2], r2[3], r2[4], r2[5], r2[6], barrier, order, src.name(),
             if caller_ok { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
         );
         if let Some(b) = t.first_bad.or(c.first_bad) {
@@ -2452,5 +2621,88 @@ pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &s
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
     if acl_on(source) {
         let _ = crate::arch::syscall::fat_acl_rename(lba, off as u32, new_name);
+    }
+}
+
+// ───────────────────────────── MOVEWIN R2 (SR10271): the owner row follows a relocated entry ─────────────────────────────
+
+/// Copy the owner row from the old slot to the new one (aarch64 EL0 volume only; everywhere else `true`, no I/O).
+/// `durable_name` = the rebuild's key for the new slot (`None` = this boot only). The old row is the caller's to clear.
+#[allow(unused_variables)]
+pub(crate) fn acl_move(source: BlockSource, old_lba: u64, old_off: usize, new_lba: u64, new_off: usize, durable_name: Option<&str>, first: u32) -> bool {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_acl_move(old_lba, old_off as u32, new_lba, new_off as u32, durable_name, first);
+    }
+    true
+}
+
+/// MOVEWIN R2 (M4): the two slots' owner rows: 0 none, 1 only `a`, 2 only `b`, 3 equal, 4 different. Witness builds:
+/// a pair armed by `fx_rows_differ` answers 4 (the x86 `rowmismatch` leg, which has no owner table).
+#[allow(unused_variables)]
+pub(crate) fn acl_rows(source: BlockSource, a: (u64, usize), b: (u64, usize)) -> u8 {
+    #[cfg(feature = "witness")]
+    {
+        let k = ROWS_DIFFER.lock();
+        if let Some(s) = *k {
+            if s == a || s == b {
+                return 4;
+            }
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_acl_rows(a.0, a.1 as u32, b.0, b.1 as u32);
+    }
+    0
+}
+
+/// Witness builds: make `acl_rows` answer "different" for any pair holding `slot` (`None` disarms).
+#[cfg(feature = "witness")]
+static ROWS_DIFFER: crate::sync::Mutex<Option<(u64, usize)>> = crate::sync::Mutex::new(None);
+#[cfg(feature = "witness")]
+pub(crate) fn fx_rows_differ(slot: Option<(u64, usize)>) {
+    *ROWS_DIFFER.lock() = slot;
+}
+
+/// MOVEWIN R2: a live EL0 descriptor holds the slot (aarch64 EL0 volume only; asked under NAMESPACE).
+#[allow(unused_variables)]
+pub(crate) fn slot_open(source: BlockSource, lba: u64, off: usize) -> bool {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_slot_open(lba, off as u32);
+    }
+    false
+}
+
+/// MOVEWIN R2: is the slot a live entry (file or directory) naming `first`? `None` when the sector does not read.
+pub(crate) fn slot_names(fs: &FatFs, lba: u64, off: usize, first: u32) -> Option<bool> {
+    if off + 32 > SECTOR_SIZE {
+        return None;
+    }
+    let mut buf = [0u8; SECTOR_SIZE];
+    fs.rd_sector(lba, &mut buf).ok()?;
+    Some(slot_entry_is(&buf, off, None, Some(first)))
+}
+
+/// MOVEWIN R2: the order of the resolve's steps per pair (`m` row copy, `e` 0xE5, `c` retired row clear), recorded in
+/// witness builds for the x86 `rorder` leg (M-R4's red); nothing elsewhere.
+pub(crate) mod rtrace {
+    #[cfg(feature = "witness")]
+    static STEPS: crate::sync::Mutex<alloc::vec::Vec<u8>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+    #[cfg(feature = "witness")]
+    pub fn step(c: u8) {
+        let mut s = STEPS.lock();
+        if s.len() < 256 {
+            s.push(c);
+        }
+    }
+    #[cfg(not(feature = "witness"))]
+    #[inline(always)]
+    pub fn step(_c: u8) {}
+    /// Take (and clear) the recorded steps.
+    #[cfg(feature = "witness")]
+    pub fn take() -> alloc::vec::Vec<u8> {
+        core::mem::take(&mut *STEPS.lock())
     }
 }
