@@ -15,22 +15,23 @@
 # is in `scripts/fixture-unlink.allow` with a reason.
 #   FIXTURE FUNCTION: a fn whose name ends `selftest`/`_witness`/`witness_once`, or contains `fixture`,
 #   or is the last path segment of a `register("…", path)` / `defer…("…", path)` in the tree; plus any
-#   fn in the SAME FILE that such a fn calls directly (one level), the shape of `tx_clear`, `scrub`.
+#   fn in the SAME FILE that such a fn names bare, called or handed on as a value, at any depth (`tx_clear`, `leg_disk`).
 #   SINKS: `.unlink(`, `.remove_dir(`, `.put_file(`, `delete_tree(`, `op_delete(`, `trash::empty(`,
-#   `empty_counted(`, `empty_trash_now(`, `snapshot_drop(`.
+#   `empty_counted(`, `empty_trash_now(`, `snapshot_drop(`, `delete_located(`, `unstage(`.
 #   `fs/fixture.rs` itself is the helper and is not scanned.
 # THE ALLOW-LIST IS RE-CHECKED EVERY RUN. A row is `file<TAB>function<TAB>sink<TAB>count<TAB>reason`. An empty
 # reason is a finding, and so is any count that differs from the calls found: a new call in an allowed
 # function is not covered by the old row, and a row whose call is gone does not linger.
 #
 # WHAT IT DOES NOT SEE. Token level only: a helper in ANOTHER file, a closure handed to `register`, a rename
-# over a name, a truncate, and a raw `.write(` are outside it, and any mention of `fx` in the call's own
+# over a name, a truncate, a raw `.write(`, and the witness-only ring-3 boot batteries (`*_launcher`, `*_run`,
+# `*_cleanup` in both syscall.rs) are outside it, and any mention of `fx` in the call's own
 # statement counts as the helper's folder. The census (docs/dev/evidence/wave36-local/fixturesafe/CENSUS.md)
 # is the hand reading behind the rows.
 #
 # THE CONTROLS. A scan that matched nothing would read as a clean tree. Seven controls run over an
 # in-memory synthetic file before any verdict: three MUST fire (a bare unlink in a `_selftest`, a
-# `delete_tree` in a `_witness`, `trash::empty()` in a same-file helper a fixture calls) and four MUST
+# `delete_tree` in a `_witness`, `trash::empty()` two same-file calls below a fixture) and four MUST
 # NOT (the sink in a comment, in a string, through `fx.`, in a fn no fixture reaches). A control that
 # misbehaves exits 2: a gate that gave no verdict is not a pass.
 #
@@ -46,7 +47,7 @@ python3 - "$ROOT" "$ALLOW" <<'PY'
 import os, re, sys
 root, allow_path = sys.argv[1], sys.argv[2]
 SINKS = [r'\.unlink\(', r'\.remove_dir\(', r'\.put_file\(', r'\bdelete_tree\(', r'\bop_delete\(',
-         r'\btrash::empty\(', r'\bempty_counted\(', r'\bempty_trash_now\(', r'\bsnapshot_drop\(']
+         r'\btrash::empty\(', r'\bempty_counted\(', r'\bempty_trash_now\(', r'\bsnapshot_drop\(', r'\bdelete_located\(', r'\bunstage\(']
 SINK_RE = re.compile('|'.join(SINKS))
 HELPER = re.compile(r'\bfx\b|\bFx\b|\bfx_prefix\b|\bfixture_file\b|\bfixture_drop\b|\bfx\.|\bfxt\b|\bfxd\b')
 NAME_FIX = re.compile(r'(selftest$|_witness$|witness_once$|fixture)')
@@ -120,15 +121,17 @@ def scan(files, registered):
         fns = functions(text)
         names = {f[0] for f in fns}
         fixture = {f[0] for f in fns if NAME_FIX.search(f[0]) or f[0] in registered}
-        # one level: same-file fns a fixture calls directly
-        called = set()
-        for f in fns:
-            if f[0] in fixture:
-                body = text[f[1]:f[2]]
-                for c in re.finditer(r'\b([a-z_][a-z0-9_]*)\s*\(', body):
-                    if c.group(1) in names and c.group(1) not in fixture:
-                        called.add(c.group(1))
-        fixture |= called
+        # every depth: the same-file fns a fixture reaches by a bare call (`name(…)` or `module::name(…)`, not a method)
+        while True:
+            called = set()
+            for f in fns:
+                if f[0] in fixture:
+                    for c in re.finditer(r'(?:(?<![.:\w])|(?<![\w:])(?:[a-z_][a-z0-9_]*::)+)([a-z_][a-z0-9_]*)\s*[(,)]', text[f[1]:f[2]]):
+                        if c.group(1) in names and c.group(1) not in fixture:
+                            called.add(c.group(1))
+            if not called:
+                break
+            fixture |= called
         for m in SINK_RE.finditer(text):
             f = innermost(fns, m.start())
             if f is None or f[0] not in fixture:
@@ -152,7 +155,8 @@ CTRL = '''
 fn bare_selftest() { let _ = mt.unlink("/A", K); }
 fn tree_witness() { let _ = ops::delete_tree(&p); }
 fn helper_clear() { let _ = crate::fs::trash::empty(); }
-fn calls_selftest() { helper_clear(); }
+fn helper_mid() { helper_clear(); }
+fn calls_selftest() { helper_mid(); }
 fn comment_selftest() { // mt.unlink("/B", K);
 }
 fn string_selftest() { serial_println!("mt.unlink(x)"); }

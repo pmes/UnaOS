@@ -63,8 +63,6 @@ video/quarry/live.rs	stamp_selftest	remove_dir	1	QSTAMP: crate::fs::vfs::nsgen_m
 video/quarry/live.rs	stamp_selftest	unlink	1	QSTAMP: the mock table
 #
 # --- product code a fixture calls (the gate reaches it one level down; the fixture passes its own paths) ---
-fs/vfs.rs	remove_dir	remove_dir	1	MountTable::remove_dir itself (the VFS verb), reached from a same-file witness
-fs/vfs.rs	unlink	unlink	2	MountTable::unlink itself (the VFS verb), reached from a same-file witness
 shell.rs	fs_mv	remove_dir	1	the shell `mv` verb's body, driven by witnesses on their own probes
 shell.rs	fs_mv	unlink	1	the shell `mv` verb's body, driven by witnesses on their own probes
 shell.rs	fs_rm	unlink	1	the shell `rm` verb's body, driven by witnesses on their own probes
@@ -73,7 +71,7 @@ shell.rs	fs_write	put_file	1	the shell `write` verb's body; shell.relics SKIPs w
 video/quarry/ops.rs	op_copy	delete_tree	1	Quarry's copy verb (a failed copy's partial target), reached from QUARRYOPS on its own folder
 video/quarry/ops.rs	op_delete	delete_tree	1	Quarry's Delete verb, reached from fixtures on their own fresh folders
 fs/geodew.rs	backup	unlink	1	GEODEW backup: removes the partial archive this backup itself wrote (product path)
-install/abimage.rs	drop_file	unlink	1	ABIMAGE: the installer's own A/B stage file (abslot::STAGE) on the ESP, the product's own slot name
+install/abimage.rs	drop_file	unlink	1	the A/B slot's own file on the ESP; the fixtures that reach it (ABIMAGE, KELFSTAGE, UPDATEUI) SKIP when any slot file exists
 install/uninstall.rs	uninstall_as	unlink	2	the uninstaller itself; UNINSTALL SKIPs when an app named uninstfx already exists
 prefs.rs	load	unlink	2	prefs' loader (product) removing a stale domain file, reached from the witness-only prefs fixtures
 prefs.rs	write_all	put_file	1	prefs' one store writer (product)
@@ -88,3 +86,45 @@ prefs.rs	unset_bus_legs	unlink	1	LEFT witness-only: restores the person's domain
 prefs.rs	unset_selftest	unlink	2	LEFT witness-only: restores the person's domain files from saved bytes; needs a fixture prefs store (owed)
 video/player.rs	fixture	put_file	2	LEFT GUARDED FILE (player.rs): needs the owner; PLAYER fixture writes its own WAV names
 video/player.rs	fixture	unlink	2	LEFT GUARDED FILE (player.rs): needs the owner
+flight_recorder.rs	reserve_log	delete_located	1	product code a fixture reaches: the boot recorder re-creating its own log file when it is too small
+tests.rs	kelfstage_selftest	unstage	1	KELFSTAGE: SKIPs when any A/B slot file exists (abimage::slot_taken), so it drops only its own stage
+tests.rs	updateui_selftest	unstage	1	UPDATEUI: SKIPs when a stage or a set-aside image exists, so it drops only its own stage
+install/abimage.rs	selftest	unstage	2	ABIMAGE: SKIPs when any A/B slot file exists (slot_taken), so it drops only its own stage
+shell.rs	fs_cp	unlink	1	product code a fixture reaches: the shell's cp; fixtures hand it Fx paths
+shell.rs	rm_tree	unlink	1	product code a fixture reaches: the shell's rm -r; fixtures hand it Fx paths
+shell.rs	rm_tree	remove_dir	1	product code a fixture reaches: the shell's rm -r; fixtures hand it Fx paths
+shell.rs	fs_rm_recursive	unlink	1	product code a fixture reaches: the shell's rm -r; fixtures hand it Fx paths
+shell.rs	fs_rm_recursive	remove_dir	1	product code a fixture reaches: the shell's rm -r; fixtures hand it Fx paths
+shell.rs	unafs_verb_snapdrop	snapshot_drop	1	product code a fixture reaches: the `unafs snapdrop` verb
+shell.rs	shell_fetch	unlink	1	product code a fixture reaches: the `fetch` verb replacing the destination the person named
+shell.rs	storm_fat_writer	delete_located	2	STORM: SKIPs when STORMW.TMP is already on the stick, so it deletes only its own
+arch/aarch64/syscall.rs	home_acl_fixture	delete_located	1	LEFT loginst-only (never on boot media): opens its name O_CREAT, then deletes it; QEMU image only
+arch/aarch64/syscall.rs	session_epoch_fixture	delete_located	1	LEFT loginst-only (never on boot media): as home_acl_fixture
+arch/aarch64/syscall.rs	ident_fixture	delete_located	1	LEFT loginst-only (never on boot media): as home_acl_fixture
+arch/aarch64/syscall.rs	dirns_scrub	delete_located	1	DIRNS: runs only after the run found its names absent and made them
+arch/aarch64/syscall.rs	dirns_witness	delete_located	1	DIRNS: the file this run made inside its own folder
+arch/x86_64/syscall.rs	path_write_as	unlink	1	product code a fixture reaches: SYS_PATH_WRITE's unlink verb
+arch/x86_64/syscall.rs	u10_drain_create_grow_delete	delete_located	1	LEFT witness-only boot battery (never on the `tests` verb): DELME.BIN / DEFER.BIN at the boot FAT root
+arch/x86_64/syscall.rs	u10_drain_delete	delete_located	1	LEFT witness-only boot battery: the deferred unlink of the battery's own runtime names
+arch/x86_64/syscall.rs	u10x_preflight_grow_file	delete_located	1	LEFT witness-only boot battery: re-plants GROW.BIN
+arch/x86_64/syscall.rs	u10_preflight_absent	delete_located	1	LEFT witness-only boot battery: clears its runtime names before each program
+fs/fat.rs	fatgrow_teardown	delete_located	1	FATGROW: SKIPs when /FGROWDIR exists, so this empties only its own folder
+fs/fat.rs	fatgrow_teardown	remove_dir	1	FATGROW: SKIPs when /FGROWDIR exists, so this removes only its own folder
+fs/fat.rs	fatlfn_teardown	delete_located	1	FAT-LFN: SKIPs when /LFNTEST exists, so this empties only its own folder
+fs/fat.rs	fatlfn_teardown	remove_dir	1	FAT-LFN: SKIPs when /LFNTEST exists, so this removes only its own folder
+fs/fat.rs	lfn2_del	delete_located	1	FAT-LFN-DEL: the file it made itself inside /LFNTEST, run only when FAT-LFN made that folder
+fs/holocron.rs	write_store_file	delete_located	1	product code a fixture reaches: the bond store's writer; the round-trip witness SKIPs when its scratch leaf exists
+fs/holocron.rs	unlink_store_file	delete_located	1	HCRON round-trip: its own scratch leaf, and it SKIPs when that leaf already exists
+fs/holocron.rs	publish_store_file	delete_located	1	product code a fixture reaches: the bond store's publish
+fs/users.rs	delete_root_file	delete_located	1	product code a fixture reaches: the users store's save (temp, read back, swap); fixtures reach it only under loginst
+fs/rootacl.rs	machine_store_fat_leg	unlink	1	ROOTACL: removes the name it found absent and made
+install/uninstall.rs	remove_tree	unlink	1	the uninstaller itself; UNINSTALL SKIPs when an app named uninstfx already exists
+install/uninstall.rs	remove_tree	remove_dir	1	the uninstaller itself; UNINSTALL SKIPs when an app named uninstfx already exists
+video/shotmask.rs	write_mask	put_file	1	product code a fixture reaches: the mask beside a screenshot the person asked for, at that shot's own name
+video/quarry/columns.rs	drop	unlink	2	QUARRY2: Scratch releases Q2NOTE.MD, made by this run; the leg SKIPs when the name exists
+video/quarry/columns.rs	leg_disk	put_file	1	QUARRY2: Q2NOTE.MD, written only after stat found no such name
+video/quarry/ops.rs	delete_tree	unlink	1	product code a fixture reaches: Quarry's delete; fixtures hand it Fx paths
+video/quarry/ops.rs	delete_tree	delete_tree	1	product code a fixture reaches: Quarry's delete; fixtures hand it Fx paths
+video/quarry/ops.rs	delete_tree	remove_dir	1	product code a fixture reaches: Quarry's delete; fixtures hand it Fx paths
+prefs.rs	machine_unset_leg	unlink	1	LEFT witness-only: restores the person's domain files from saved bytes, or removes one it created
+prefs.rs	unset_roads_leg	unlink	1	LEFT witness-only: deletes the domain file to test the delete watch; machine_unset_leg restores the saved bytes
