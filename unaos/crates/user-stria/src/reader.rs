@@ -35,7 +35,7 @@ pub const CHANGED: i64 = 1;
 const BLOCKS: usize = 8;
 
 /// The kept blocks, the one read last at the end, and what reading them cost (the closing wire line).
-struct Kept {
+struct BlockCache {
     blocks: Vec<(u64, Vec<u8>)>,
     reads: u64,
     ms: u64,
@@ -48,7 +48,7 @@ pub struct FileAt {
     /// The first fault: 0 none, [`CHANGED`], or the errno.
     fault: AtomicI64,
     busy: AtomicBool,
-    kept: UnsafeCell<Kept>,
+    kept: UnsafeCell<BlockCache>,
 }
 
 // SAFETY: `kept` is reached only in `read_at` while `busy` is held, and in `drop`, which has the only reference.
@@ -98,7 +98,7 @@ impl ReadAt for FileAt {
 
 impl FileAt {
     /// The bytes at `offset` (inside the file) out of its block, read first when it is not kept.
-    fn from_kept(&self, kept: &mut Kept, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+    fn from_kept(&self, kept: &mut BlockCache, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
         let base = offset - offset % PATH_IO_MAX as u64;
         let b = match kept.blocks.iter().position(|b| b.0 == base) {
             Some(i) => kept.blocks.remove(i),
@@ -181,7 +181,7 @@ impl Found {
     pub fn open(self) -> Result<Src, i64> {
         match self.stat {
             Some(at_open) if !self.whole => {
-                let f = Arc::new(FileAt { path: self.path, at_open, fault: AtomicI64::new(0), busy: AtomicBool::new(false), kept: UnsafeCell::new(Kept { blocks: Vec::new(), reads: 0, ms: 0 }) });
+                let f = Arc::new(FileAt { path: self.path, at_open, fault: AtomicI64::new(0), busy: AtomicBool::new(false), kept: UnsafeCell::new(BlockCache { blocks: Vec::new(), reads: 0, ms: 0 }) });
                 Ok(Src { at: f.clone(), file: Some(f) })
             }
             _ => Ok(Src { at: Arc::new(sys::read_file(&self.path, FILE_CAP)?), file: None }),
