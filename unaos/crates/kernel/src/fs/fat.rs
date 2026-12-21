@@ -4122,7 +4122,7 @@ pub fn probe_once() {
             // BPACE: the boot volume is readable. `d=` from `stor-ready` is the BPB + FAT read cost
             // — the first real filesystem I/O of the boot, and the gate every fixture waits on.
             // Inside `probe_once`'s one-shot, so it can only ever record once.
-            crate::bootpace::record("fat-mount");
+            crate::bootpace::record("fat-mount"); #[cfg(target_arch = "x86_64")] crate::tests::memroom_vol_late(); // MEMROOM leg g2: the FAT half the battery ran too early for (nothing unless it skipped)
             match fs.read_root() {
                 Ok(entries) => {
                     serial_println!("FS: root directory ({} entries):", entries.len());

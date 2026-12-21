@@ -8772,8 +8772,8 @@ pub fn root_release(verdict: &str) {
 // =================================================================================================================
 // MEMROOM (SBRKCEIL §S10, CONDITIONS-R3 1/3/4; LEDGER SR10268, BP-ring3-20) — `tests memroom`. FILE TAIL.
 // Legs: (a) cap · (b) global alone · (c) global, a second program · (d) KDF charge (lumen builds) · (f) closed by
-// memory · (g) the listing window · (h) the query bound. Leg (e) (the served short read) is not built here: the
-// QEMU raspi4b lane boots with no SD card, so no FAT-root file exists for it. One line:
+// memory · (g) the listing window · (g2) the volumes' own windows · (h) the query bound. Leg (e) (the served short read)
+// is not built: it needs a 1 MiB file on the Pi lane's SD image (a hand boot without `if=sd` has no volume). One line:
 // `:: MEMROOM: cap=<r> global=<r> second=<r> kdf=<ok|fail|-> read=- oom=<ok|fail> list=<ok|fail> query=<ok|fail>
 //  leaked_kb=<n> cards=<n> -> PASS|FAIL ::`. Registered where the ring-3 boot fixtures register (x86 `u8x_launcher`,
 // aarch64 `u7_launcher`); under `tests-at-boot` it runs there.
@@ -8781,6 +8781,8 @@ pub fn root_release(verdict: &str) {
 
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
 pub use memroom_t::memroom_selftest;
+#[cfg(target_arch = "x86_64")]
+pub use memroom_t::memroom_vol_late;
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
 mod memroom_t {
 use alloc::format;
@@ -9009,6 +9011,9 @@ fn memroom_vol_name(i: usize, base: usize, spread: usize) -> MrString {
 
 fn memroom_vol_clean(mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) {
     let k = crate::fs::vfs::KERNEL_PRINCIPAL;
+    if mt.stat(dir).is_err() {
+        return;
+    }
     for i in 0..n {
         let _ = mt.unlink(&format!("{}/{}", dir, memroom_vol_name(i, base, spread)), k);
     }
@@ -9081,6 +9086,52 @@ fn memroom_vol_leg(fs: &str, mt: &crate::fs::vfs::MountTable, dir: &str, n: usiz
             serial_println!("[memroom] leg=vol fs={} dir={} -> FAIL reason={}", fs, dir, why);
             "FAIL"
         }
+    }
+}
+
+/// (g2) the FAT half: `/MRG2DIR` with 40 names of 11..50 bytes on the Default source, mounted at `/` of its own table —
+/// a run of LFN slots each, so the directory spans several sectors and clusters. `-` = no FAT volume now.
+fn memroom_vol_fat() -> &'static str {
+    if crate::fs::fat::mount().is_err() {
+        serial_println!("[memroom] leg=vol fs=fat -> SKIP reason=no-fat-volume");
+        return "-";
+    }
+    let mut mt = crate::fs::vfs::MountTable::new();
+    mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::FatBackend::new("fat", crate::fs::vfs::KERNEL_PRINCIPAL, true)));
+    memroom_vol_leg("fat", &mt, "/MRG2DIR", 40, 11, 40)
+}
+
+/// (g2) the UnaFS half: `/memroom-g2` with 300 names of 230..246 bytes, so the directory's record passes `ls_visit`'s
+/// 64 KiB piece. `-` = no UnaFS volume, or a build without it.
+fn memroom_vol_una() -> &'static str {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        if crate::fs::unafs::locate().is_err() {
+            serial_println!("[memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-volume");
+            return "-";
+        }
+        let mut mt = crate::fs::vfs::MountTable::new();
+        mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::NativeBackend::new("native")));
+        return memroom_vol_leg("unafs", &mt, "/memroom-g2", 300, 230, 17);
+    }
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    {
+        serial_println!("[memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-build");
+        "-"
+    }
+}
+
+/// (g2) x86: set by a `tests memroom` whose FAT half found no volume; `fat::probe_once` runs it once the volume mounts.
+#[cfg(target_arch = "x86_64")]
+static MR_VOL_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// (g2) the owed FAT half, from `fat::probe_once` (the main loop, no storage lock held). Nothing unless the battery ran
+/// and skipped it, so a boot without the battery writes nothing.
+#[cfg(target_arch = "x86_64")]
+pub fn memroom_vol_late() {
+    if MR_VOL_OWED.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        let v = memroom_vol_fat();
+        serial_println!(":: MEMROOM: vol=fat:{} (after the FAT mount) -> {} ::", v, if v == "ok" { "PASS" } else { "FAIL" });
     }
 }
 
@@ -9280,46 +9331,12 @@ pub fn memroom_selftest() {
     serial_println!("[memroom] leg=query cap={} hits={} more={} rise_kb={}", qcap, q.as_ref().map_or(0, |v| v.0.len()), q.as_ref().map_or(false, |v| v.1), rise_h >> 10);
     drop(q);
     drop(mt);
-    // (g2) REVIEW-4b8110515 condition 11 / REVIEW-1c05f9fb5 condition 5: the kernel's FAT (`visit_dir`) and UnaFS
-    // (`ls_visit`) `list_window` overrides against the old whole-listing body, on a scratch directory the leg makes and
-    // removes on each volume this lane has, mounted here at `/` (the shell's table did not list `/` as the kernel).
-    // FAT: 40 names of 11..50 bytes, a run of LFN slots each, so the directory spans several sectors and clusters.
-    // UnaFS: 300 names of 200..216 bytes, so the directory blob passes ls_visit's 64 KiB piece.
-    let (vol_fat, vol_una) = {
-        let k = crate::fs::vfs::KERNEL_PRINCIPAL;
-        // x86: the lane's FAT is the USB stick, published after xHCI enumerates, which can be after this battery
-        // starts (the first run at 48d8da637 skipped for that). Wait for it, bounded at 20 s; aarch64 does not wait.
-        let t0 = crate::arch::ms();
-        #[cfg(target_arch = "x86_64")]
-        while crate::fs::fat::mount().is_err() && crate::arch::ms() < t0 + 20_000 {
-            crate::arch::sched::sleep_ms(100);
-        }
-        let waited = crate::arch::ms() - t0;
-        let fat = if crate::fs::fat::mount().is_err() {
-            serial_println!("[memroom] leg=vol fs=fat -> SKIP reason=no-fat-volume waited_ms={}", waited);
-            "-"
-        } else {
-            let mut mt = crate::fs::vfs::MountTable::new();
-            mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::FatBackend::new("fat", k, true)));
-            serial_println!("[memroom] leg=vol fs=fat waited_ms={}", waited);
-            memroom_vol_leg("fat", &mt, "/MRG2DIR", 40, 11, 40)
-        };
-        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-        let una = if crate::fs::unafs::locate().is_err() {
-            serial_println!("[memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-volume");
-            "-"
-        } else {
-            let mut mt = crate::fs::vfs::MountTable::new();
-            mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::NativeBackend::new("native")));
-            memroom_vol_leg("unafs", &mt, "/memroom-g2", 300, 200, 17)
-        };
-        #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
-        let una = {
-            serial_println!("[memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-build");
-            "-"
-        };
-        (fat, una)
-    };
+    // (g2) the kernel's FAT and UnaFS `list_window` overrides on this lane's volumes. The x86 lane's FAT is the USB stick,
+    // which the main loop brings up only after this battery: a FAT half skipped here is owed to `memroom_vol_late`.
+    let vol_fat = memroom_vol_fat();
+    #[cfg(target_arch = "x86_64")]
+    MR_VOL_OWED.store(vol_fat == "-", core::sync::atomic::Ordering::Release);
+    let vol_una = memroom_vol_una();
     // (k) REVIEW B1/B2: a task killed while it holds a pending grant on each pool (and, on lumen builds, the KDF run):
     // after its slot ends, held_total, the pending totals and K are back at their values before the leg, and the run
     // is free again.
