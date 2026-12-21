@@ -1,0 +1,90 @@
+# fixture-unlink.allow — GATE-FIXTUREUNLINK (scripts/fixture-unlink-gate.sh, LEDGER SR10275 FIXTURESAFE).
+# One row per (file, function, sink): file<TAB>function<TAB>sink<TAB>count<TAB>reason. Paths are relative to
+# crates/kernel/src. A row with no reason, or whose count is not the calls found, is itself a finding.
+# The census behind every row: docs/dev/evidence/wave36-local/fixturesafe/CENSUS.md.
+#
+# --- the fixture removes only what it made, after an exists-check SKIP (no Fx object in the statement) ---
+arch/aarch64/syscall.rs	dirns_scrub	remove_dir	2	DIRNS closing scrub; dirns_witness SKIPs when /DIRNSD or /DIRNS.TXT exists, so the tree it removes is the run's
+fs/bootdisk.rs	sdwrite_fixture	unlink	5	SDWRITE: /SDWRITE.TXT present SKIPs; every unlink follows the fixture's own exclusive create of that name
+fs/fat/replace.rs	case	put_file	1	FATREPLACE (witness-only module): run() SKIPs when any of OWN_ROOT_NAMES exists; the names it writes are its own
+fs/fat/replace.rs	movewin	put_file	4	FATREPLACE movewin: inside its own folders (OWN_DIRS), made by create_dir that must succeed
+fs/fat/replace.rs	movewin	unlink	4	FATREPLACE movewin: removes DST.TXT/SRC.TXT inside its own folders only
+fs/fat/replace.rs	remove_own_dirs	remove_dir	1	FATREPLACE: removes only OWN_DIRS, which run() made after the name-exists SKIP
+fs/fat/replace.rs	remove_own_dirs	unlink	1	FATREPLACE: removes only names inside OWN_DIRS
+fs/fat/replace.rs	run	put_file	11	FATREPLACE: OWN_ROOT_NAMES only, after the name-exists SKIP
+fs/fat/replace.rs	run	unlink	13	FATREPLACE: OWN_ROOT_NAMES only, after the name-exists SKIP
+fs/nameindex.rs	selftest	unlink	3	NAMEINDEX KAT: /var/NameIndexKat.txt or nikat-moved.txt present SKIPs; the unlinks are of the KAT's own create/rename
+fs/nameindex.rs	tx_clear	remove_dir	2	NAMEINDEXTX: runs only over /var/nixtx made fresh by Fx::open (the fixture SKIPs otherwise)
+fs/nameindex.rs	tx_clear	unlink	1	NAMEINDEXTX: as above, the run's own /var/nixtx tree
+fs/nameindex.rs	tx_selftest	unlink	1	NAMEINDEXTX: a name inside the run's own /var/nixtx
+fs/rootacl.rs	machine_store_leg	remove_dir	2	MACHINESTORE: removes the machine-store folder only when this run made it (made_dir)
+fs/rootacl.rs	machine_store_leg	unlink	4	MACHINESTORE: probe/anon/plant names SKIP when present; each unlink is of a name the run made or an admitted anon create
+fs/rootacl.rs	selftest	unlink	1	ROOTACL: the anon user's unlink attempt, which must be REFUSED (the fixture's own scratch file F, made via Fx)
+fs/rootdisk.rs	rootdisk2	remove_dir	2	ROOTDISK2: removes the RMDIR_PROBE folder only after its own create succeeded, and `made` (the run's new folder)
+fs/unafs.rs	f2_mutations_selftest	unlink	3	F2-mutations: fixture_root_taken SKIPs when F2SRC/F2DST/F2OTHER exist; unlinks are of the run's own names
+fs/unafs.rs	k4_write_selftest	unlink	1	K4-write: K4TEST.TXT present SKIPs; the delete leg removes the run's own file
+fs/unafs.rs	k8a_cow_selftest	unlink	2	K8a-cow: K8CUT.TXT present SKIPs; the run's own file
+fs/unafs.rs	k8b_snap_selftest	snapshot_drop	1	K8b-snap: SKIPs when the volume holds any snapshot; drops only the snapshot it took
+fs/unafs.rs	k8b_snap_selftest	unlink	2	K8b-snap: K8BSNAP.TXT present SKIPs; the run's own file
+fs/unafs.rs	k8c_snapread_selftest	snapshot_drop	1	K8c-snapread: SKIPs when the volume holds any snapshot; drops only the snapshot it took
+fs/unafs.rs	k8c_snapread_selftest	unlink	1	K8c-snapread: K8CSNAP.TXT present SKIPs; the run's own file
+fs/unafs.rs	unafsx86_selftest	unlink	1	UNAFSX86-T: /home/unafsx86.tst present SKIPs; the run's own file
+fs/unafs.rs	write_leg	unlink	1	UNAFSLOCK write leg: /var/unafslock.tmp present SKIPs; the run's own file
+fs/unafsgrow.rs	persist	unlink	1	UNAFSGROW: an existing /var/tmp/unafsgrow.img sends the leg to RAM; the unlink is of the image this run made
+fs/vfs.rs	rmdir_unafs_witness	remove_dir	6	RMDIR-UNAFS: /RMDIRW present SKIPs; the removals are of the run's own folder, as the legs under test
+fs/vfs.rs	rmdir_unafs_witness	unlink	2	RMDIR-UNAFS: the run's own INSIDE.TXT (made_file)
+fs/vfs.rs	vfs1_routing_witness	unlink	1	VFS-1 leg 4: a MockBackend read-only table, nothing on a volume
+fs/vfs.rs	vfs2_fat_write_witness	unlink	3	VFS2-fat: /VFS2TST.TXT present SKIPs; the run's own file
+fs/vfs.rs	vfs2_native_write_witness	unlink	3	VFS2-native: /vfs2ntv.txt present SKIPs; the run's own file
+selfdiag.rs	run_fixture	put_file	5	SELFDIAG: every path is under the folder selftest made fresh with Fx::open
+selfdiag.rs	run_fixture	unlink	1	SELFDIAG: the ~dgn temp under the run's own fresh folder
+shell.rs	layout_mv_witness	unlink	1	TSTE layout.mv: any LAYMV1/2/3.TMP present SKIPs; the scrub removes the run's own probes
+shell.rs	lfnmv_witness	unlink	2	LFNMV: LFNMV.TMP/LongNameViaShellMv.txt present SKIPs; removes those two and the names the run added
+shell.rs	vfsroute_witness	remove_dir	1	vfsroute.refuse: a remove_dir that must be refused; /VFSROUTE.DIR present prints SKIP and is never sent one
+shell.rs	shell_relics_native_witness	unlink	2	shell.relics.mv.xvol: XVOL.TXT present on either side SKIPs the leg; the scrub is of the leg's own probe
+tests.rs	fileversions_face	op_delete	1	FILEVERSIONS face: <home>/VersionsFace.txt present answers skip; the delete is of the run's own file
+tests.rs	fileversions_face	unlink	1	FILEVERSIONS face: the versions copy op_open_version made this run
+tests.rs	undokeys_selftest	op_delete	1	UNDOKEYS: <home>/UndoKeysTest present SKIPs; op_mkdir made it fresh, so the tree is the run's
+tests.rs	undomove_selftest	op_delete	2	UNDOMOVE: <home>/UndoMoveTest present SKIPs; op_mkdir made it fresh, so the tree (and the restored items from it) is the run's
+unaapp.rs	acl_leg	unlink	1	UNAAPP acl: /apps/UNAPROBE.TXT present answers skip; the unlink is of an anon create the wall wrongly admitted
+video/quarry/columns.rs	quarryio_selftest	op_delete	2	QUARRYIO: <home>/QIOTMP present SKIPs; op_mkdir made it fresh, so the tree is the run's
+video/quarry/dragdrop.rs	selftest	op_delete	1	DRAGDROP: <home>/DragDropTest present SKIPs; op_mkdir made it fresh
+video/quarry/dragdrop.rs	selftest2	op_delete	1	DRAGDROP2: <home>/DragDrop2Test present SKIPs; op_mkdir made it fresh
+video/quarry/livedir.rs	selftest	unlink	1	QUARRYLIVE: NEW.TXT inside the QLIVETMP folder Fx::open made fresh
+video/quarry/ops.rs	selftest	op_delete	1	QUARRYOPS delete leg: `scratch` is the QOPSTMP folder Fx::open made fresh (the leg under test is the tree delete)
+video/textedit.rs	selftest	unlink	1	TEXTEDIT: candidates that exist are dropped first; the unlink is of the file this run's save made
+window2.rs	fixed20m	unlink	1	WINDOW2 fixed20m: the image name present answers skip(name-exists); the run's own file
+#
+# --- not on a person's volume ---
+tests.rs	diskfull_selftest	unlink	1	DISKFULL: a UnaFS formatted on a MemDevice (RAM), never a person's volume
+tests.rs	mtpwrite_vfs	remove_dir	1	MTPWRITE: the emulated phone (fixture::Responder), never a real device
+tests.rs	mtpwrite_vfs	unlink	2	MTPWRITE: the emulated phone (fixture::Responder), never a real device
+video/quarry/live.rs	stamp_selftest	remove_dir	1	QSTAMP: crate::fs::vfs::nsgen_mock_table, a mock table
+video/quarry/live.rs	stamp_selftest	unlink	1	QSTAMP: the mock table
+#
+# --- product code a fixture calls (the gate reaches it one level down; the fixture passes its own paths) ---
+fs/vfs.rs	remove_dir	remove_dir	1	MountTable::remove_dir itself (the VFS verb), reached from a same-file witness
+fs/vfs.rs	unlink	unlink	2	MountTable::unlink itself (the VFS verb), reached from a same-file witness
+shell.rs	fs_mv	remove_dir	1	the shell `mv` verb's body, driven by witnesses on their own probes
+shell.rs	fs_mv	unlink	1	the shell `mv` verb's body, driven by witnesses on their own probes
+shell.rs	fs_rm	unlink	1	the shell `rm` verb's body, driven by witnesses on their own probes
+shell.rs	fs_rmdir	remove_dir	1	the shell `rmdir` verb's body, driven by witnesses on their own probes
+shell.rs	fs_write	put_file	1	the shell `write` verb's body; shell.relics SKIPs when RELIC1-3.TXT exist
+video/quarry/ops.rs	op_copy	delete_tree	1	Quarry's copy verb (a failed copy's partial target), reached from QUARRYOPS on its own folder
+video/quarry/ops.rs	op_delete	delete_tree	1	Quarry's Delete verb, reached from fixtures on their own fresh folders
+fs/geodew.rs	backup	unlink	1	GEODEW backup: removes the partial archive this backup itself wrote (product path)
+install/abimage.rs	drop_file	unlink	1	ABIMAGE: the installer's own A/B stage file (abslot::STAGE) on the ESP, the product's own slot name
+install/uninstall.rs	uninstall_as	unlink	2	the uninstaller itself; UNINSTALL SKIPs when an app named uninstfx already exists
+prefs.rs	load	unlink	2	prefs' loader (product) removing a stale domain file, reached from the witness-only prefs fixtures
+prefs.rs	write_all	put_file	1	prefs' one store writer (product)
+sonde.rs	record_selftest	put_file	1	SONDEREC (sonderec feature): put_file on the next FREE name it found (never an existing one)
+video/panicscreen.rs	boot_number	put_file	1	panic screen boot counter (product); the `tests` path calls it with claim=false, which never writes
+#
+# --- left, with the reason (see CENSUS.md) ---
+prefs.rs	prefscap_selftest	unlink	1	LEFT witness-only: removes settings/pcaptest, the fixture's own domain; harmless form needs a fixture prefs store
+prefs.rs	selftest	unlink	2	LEFT witness-only: PREFS-FIXTURE writes and restores the person's `general` prefs file; needs a fixture prefs store (owed)
+prefs.rs	settingsfiles_selftest	unlink	1	LEFT witness-only: removes settings/sftest, the fixture's own domain file
+prefs.rs	unset_bus_legs	unlink	1	LEFT witness-only: restores the person's domain file as it was (saved bytes) or removes the one it created
+prefs.rs	unset_selftest	unlink	2	LEFT witness-only: restores the person's domain files from saved bytes; needs a fixture prefs store (owed)
+video/player.rs	fixture	put_file	2	LEFT GUARDED FILE (player.rs): needs the owner; PLAYER fixture writes its own WAV names
+video/player.rs	fixture	unlink	2	LEFT GUARDED FILE (player.rs): needs the owner

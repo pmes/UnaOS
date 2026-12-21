@@ -9717,6 +9717,17 @@ BRACEPY
     else
         [ "$_lbrc" -eq 2 ] && echo -e "${COLOR_RED}❌ lba32 gate gave NO VERDICT — its control fixture did not behave, which is not a clean tree${COLOR_RESET}"
     fi
+    # GATE-FIXTUREUNLINK (LEDGER SR10275, FIXTURESAFE): every build carries the `tests <name>` verb, so a fixture that
+    # removes a FIXED name removes the person's file. `scripts/fixture-unlink-gate.sh` reads the call shape: an unlink /
+    # remove_dir / put_file / tree delete / Trash empty in a fixture, not through `fs/fixture.rs`'s folder, is a finding
+    # unless `scripts/fixture-unlink.allow` names it with a reason (a row that matches nothing is a finding too).
+    local _furc=0
+    "$WORKSPACE_DIR/scripts/fixture-unlink-gate.sh" || _furc=$?
+    if [ "$_furc" -eq 0 ]; then
+        echo -e "${COLOR_GREEN}  ✅ fixture-unlink (no fixture removes a name it did not make, outside the reasoned allow-list)${COLOR_RESET}"
+    else
+        [ "$_furc" -eq 2 ] && echo -e "${COLOR_RED}❌ fixture-unlink gate gave NO VERDICT — a control did not behave, which is not a clean tree${COLOR_RESET}"
+    fi
 
     if [ "$_urc" -ne 0 ]; then
         echo -e "${COLOR_RED}❌ check FAILED — userspace crates did not compile (see above)${COLOR_RESET}"
@@ -9784,6 +9795,10 @@ BRACEPY
     fi
     if [ "$_lbrc" -ne 0 ]; then
         echo -e "${COLOR_RED}❌ check FAILED — a 64-bit LBA is narrowed to 32 bits with \`as\` outside a registered refusal (see GATE-LBA32 above)${COLOR_RESET}"
+        return 1
+    fi
+    if [ "$_furc" -ne 0 ]; then
+        echo -e "${COLOR_RED}❌ check FAILED — a fixture removes a name it did not make, or the gate gave no verdict (see fixture-unlink above; make it through fs::fixture::Fx, or add a reasoned row to scripts/fixture-unlink.allow)${COLOR_RESET}"
         return 1
     fi
 }
