@@ -439,12 +439,14 @@ impl Session {
             s.v_codec = media::tok(&v.codec);
             s.size = (v.width, v.height);
             // STRIAHOME C3: THE one budget rule (budget.rs): the file's class, the decoder state (raw), SIDE.
-            // Review B1: a side over `budget::DIM_MAX` is refused by name; the sum is checked (an overflow saturates,
-            // over any room).
-            if v.width > budget::DIM_MAX || v.height > budget::DIM_MAX {
+            // Review B1, RENDERGUARD (SR1400): a side the film states over the core's `render::MAX_SOURCE_SIDE` (the one
+            // limit any decoder in the tree can state) is refused by name; the sum is checked (an overflow
+            // saturates, over any room). The film road has no renderer, so the core's limit is read, not its guard.
+            let max = timeline_core::render::MAX_SOURCE_SIDE;
+            if v.width > max || v.height > max {
                 return Err(refuse(
-                    alloc::format!("size-unsupported size={}x{} max={}", v.width, v.height, budget::DIM_MAX),
-                    alloc::format!("{}x{} is larger than {} a side: not played.", v.width, v.height, budget::DIM_MAX),
+                    alloc::format!("size-unsupported size={}x{} max={}", v.width, v.height, max),
+                    alloc::format!("{}x{} is larger than {} a side: not played.", v.width, v.height, max),
                 ));
             }
             let dec = budget::mul(v.width as usize, v.height as usize).and_then(|n| budget::mul(n, media::bytes_per_px(&v.codec)));

@@ -163,16 +163,19 @@ fn pick(rel: &[i64], key: usize, t: i64, tol: i64) -> usize {
     last.unwrap_or(key)
 }
 
-/// STRIAHOME review B1's go-red, a pure leg (no file): a track 2^31 x 3*2^30 of a codec Stria has no decoder for
-/// (bytes_per_px 8, so it stands in grey) in an edit with a dissolve (runs = 4), files at 1 MiB. The arithmetic the
-/// cut shipped at 01e6ca631 (plain `*` / `+` / `next_power_of_two`, release wraps) is redone here with wrapping ops
-/// and its `need` reported (`old_need_kib`: it wraps to a figure an 8 MiB room admits); the checked `sums` must refuse
-/// it by size, and `sums_raw` (no cap) must refuse it as a wrap. `(both refused, old need in KiB)`.
+/// STRIAHOME review B1's go-red, a pure leg (no file): a reel stating 2^31 x 3*2^30, of a codec Stria has no decoder
+/// for (bytes_per_px 8, so it stands in grey), in an edit with a dissolve (runs = 4), files at 1 MiB.
+/// (1) The arithmetic the cut shipped at 01e6ca631 (plain `*` / `+` / `next_power_of_two`, release wraps) is redone
+///     with wrapping ops and its need reported (`old_need_kib`: it wraps to a figure an 8 MiB room admits).
+/// (2) The app's checked `sums` must answer `None` (a wrap), never a figure.
+/// (3) The open's size verdict is the CORE's (RENDERGUARD SR1400): `play::guard_probe` over a one-clip edit of a stub
+///     source stating that size must be refused `size-unsupported` (the core's `Error::Size`).
+/// `(all three, old need in KiB)`.
 fn dims_leg() -> (bool, usize) {
-    use crate::edl::play::{sums, sums_raw, Unfit};
+    use crate::edl::play::{guard_probe, sums};
     let (w, h, bpp, runs, files) = (1u32 << 31, 3u32 << 30, 8usize, 4usize, 1usize << 20);
     let codec = demux_core::Codec::Other(String::from("crafted"));
-    // the shipped arithmetic, wrapping as a release build does
+    // (1) the shipped arithmetic, wrapping as a release build does
     let wclass = |n: usize| n.max(16).checked_next_power_of_two().unwrap_or(0);
     let (wu, hu) = (w as usize, h as usize);
     let (cw, chh) = ((wu + 1) >> 1, (hu + 1) >> 1);
@@ -181,12 +184,70 @@ fn dims_leg() -> (bool, usize) {
     let c = wclass(4usize.wrapping_mul(wu).wrapping_mul(hu));
     let core = 2usize.wrapping_mul(runs).wrapping_mul(old_pic).wrapping_add(4usize.wrapping_mul(c));
     let old_need = files.wrapping_add(runs.wrapping_mul(dec_state)).wrapping_add(budget::SIDE).wrapping_add(core);
-    // the checked arithmetic
+    // (2) the checked arithmetic
     let pic = crate::media::pic_cost(&codec, &[], w, h);
-    let vids = [(w, h, bpp, pic)];
-    let capped = sums(files, &vids, runs, (w, h), None) == Err(Unfit::Size(w, h));
-    let raw = sums_raw(files, &vids, runs, (w, h), None).is_none();
-    (capped && raw, old_need / 1024)
+    let wrapped = sums(files, &[(w, h, bpp, pic)], runs, (w, h), None).is_none();
+    // (3) the core's guard through the open's own probe
+    let edl = "TITLE: CRAFTED\nFCM: NON-DROP FRAME\n* UNA FPS 25\n* UNA SOURCE CRAFTREL 00:00:01:00\n\n\
+001  CRAFTREL V     C        00:00:00:00 00:00:00:10 00:00:00:00 00:00:00:10\n";
+    let guarded = match timeline_core::editor::EditorState::open(edl, 25) {
+        Ok(st) => match guard_probe(&st.timeline, st.timeline.end_playing(), &Crafted { w, h }) {
+            Err(r) => r.reason.starts_with("size-unsupported "),
+            Ok(()) => false,
+        },
+        Err(_) => false,
+    };
+    (wrapped && guarded, old_need / 1024)
+}
+
+/// The dims leg's source: every reel states `w x h` and opens nothing (the core's guard must refuse before any open).
+struct Crafted {
+    w: u32,
+    h: u32,
+}
+
+impl timeline_core::SourceIndex for Crafted {
+    fn duration(&self, _: timeline_core::SourceId) -> Option<i64> {
+        Some(25)
+    }
+    fn keyframe_ns(&self, _: timeline_core::SourceId, _: timeline_core::Kind, _: i64) -> Option<i64> {
+        Some(0)
+    }
+}
+
+impl render::Source for Crafted {
+    type V = crate::edl::source::VRun;
+    type A = crate::edl::source::ARun;
+    fn facts(&self, _: &timeline_core::Timeline, _: timeline_core::SourceId) -> Option<render::Facts> {
+        Some(render::Facts { video: Some(render::VideoFacts { w: self.w, h: self.h, origin_ns: 0, pic_bytes: usize::MAX }), audio: None, seq: None })
+    }
+    fn open_video(&mut self, src: timeline_core::SourceId, _: i64, _: bool) -> Result<Self::V, render::Error> {
+        Err(render::Error::NoSource(src))
+    }
+    fn open_audio(&mut self, src: timeline_core::SourceId, _: i64, _: u16) -> Result<Self::A, render::Error> {
+        Err(render::Error::NoSource(src))
+    }
+    fn title(&mut self, _: &str, _: &timeline_core::TitleStyle, _: u32, _: u32) -> timeline_core::view::Still {
+        timeline_core::view::Still { width: 1, height: 1, rgba: alloc::vec![0; 4] }
+    }
+    fn seq_usable(&self, _: timeline_core::SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_exists(&self, _: timeline_core::SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_skipped(&self, _: timeline_core::SourceId, _: u64) -> bool {
+        false
+    }
+    fn seq_skip(&mut self, _: timeline_core::SourceId, _: u64, _: &render::Error) -> bool {
+        false
+    }
+    fn seq_kept(&mut self, _: timeline_core::SourceId, _: u64, _: usize) -> Option<(u32, u32, Vec<u8>)> {
+        None
+    }
+    fn seq_read(&mut self, src: timeline_core::SourceId, _: u64, _: usize) -> Result<(u32, u32, Vec<u8>), render::Error> {
+        Err(render::Error::NoSource(src))
+    }
 }
 
 /// What the legs found (each `None` until its leg runs: the end line prints `-`).

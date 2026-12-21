@@ -66,10 +66,6 @@ pub fn class(n: usize) -> usize {
     n.max(16).checked_next_power_of_two().unwrap_or(usize::MAX)
 }
 
-/// STRIAHOME review B1: the largest track dimension an open admits (either side); a larger one is refused by name
-/// (`size-unsupported`) before any arithmetic on it.
-pub const DIM_MAX: u32 = 16384;
-
 /// Admission arithmetic that never wraps: `None` on overflow (the caller refuses by name).
 pub fn mul(a: usize, b: usize) -> Option<usize> {
     a.checked_mul(b)

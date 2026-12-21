@@ -125,8 +125,8 @@ impl Reels {
     /// (`(path, demuxer)`: the self-test's one read of its reel), shared rather than read twice.
     /// `room`: the open's room (budget.rs). STRIAHOME review condition 4: each reel's `class(stat size)` is admitted
     /// against it, summed, BEFORE the reel is read, so a multi-reel EDL is refused by name (`over-room`) rather than met
-    /// by x86's APPFAULT kill or an oom. Review B1: a video track larger than `budget::DIM_MAX` either side is refused
-    /// by name (`size-unsupported`) before any arithmetic on its size.
+    /// by x86's APPFAULT kill or an oom. A stated size is the core's to judge (RENDERGUARD SR1400, `play::guard_probe`);
+    /// `media::pic_cost` here is checked (an overflow is `usize::MAX`, over any room).
     pub fn load(tl: &Timeline, dir: &str, given: Option<(&str, &Demuxer)>, room: usize) -> Result<Reels, OpenErr> {
         let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: None };
         let mut files = 0usize; // the reels read so far, by class
@@ -171,12 +171,6 @@ impl Reels {
                     (d.map_err(|e| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e)))?, n)
                 }
             };
-            if let Some(t) = demux.video_track().filter(|t| t.width > crate::budget::DIM_MAX || t.height > crate::budget::DIM_MAX) {
-                return Err(err(
-                    alloc::format!("size-unsupported reel={} size={}x{} max={}", s.reel, t.width, t.height, crate::budget::DIM_MAX),
-                    alloc::format!("Reel {} is {}x{}: larger than {} a side is not played.", s.reel, t.width, t.height, crate::budget::DIM_MAX),
-                ));
-            }
             let video = demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))).map(|(i, t)| {
                 let o = origin(&demux, i);
                 VInfo { pic_bytes: media::pic_cost(&t.codec, &t.config, t.width, t.height), i, track: t, origin: o }
@@ -212,16 +206,13 @@ impl Reels {
     }
 }
 
-// STRIAHOME-SRCINDEX (review condition 6(b); QUEUE STRIASRCINDEX): the FOURTH copy of this index arithmetic, beside
-// handlers/stria/src/nle.rs (`Sources`, :278-299, :1213) and the kernel's video/vplay.rs (:940-953). It has already
-// drifted: the host copy handles `demux.indexed()` (`load_at`), this one does not. Delete when timeline_core (or
-// demux_core) carries the one index over a `Demuxer`.
+// SOURCEINDEX-ONE (LEDGER SR1401): demux_core's ONE answer over a demuxed reel (`key`), which the host's `Sources` calls
+// too; the face keeps its stream map and origins. (STRIAHOME's kept copy of this arithmetic is deleted.)
 impl SourceIndex for Reels {
     fn duration(&self, src: SourceId) -> Option<i64> {
         let r = self.get(src)?;
-        let ns = [r.video.as_ref().map(|v| v.i), r.audio.as_ref().map(|a| a.i)].into_iter().flatten().map(|i| r.demux.tracks()[i].duration_ns).max()?;
-        // whole ticks only (1 µs of slack for a time base's rounding): the host's and the kernel Player's arithmetic
-        Some(((ns as i128 + 1_000) * self.tb.den as i128 / (self.tb.num.max(1) as i128 * 1_000_000_000)) as i64)
+        let tracks: Vec<usize> = [r.video.as_ref().map(|v| v.i), r.audio.as_ref().map(|a| a.i)].into_iter().flatten().collect();
+        Some(demux_core::key::whole_ticks(self.tb, demux_core::key::duration_ns(&r.demux, &tracks)?))
     }
     fn keyframe_ns(&self, src: SourceId, kind: Kind, t_ns: i64) -> Option<i64> {
         let r = self.get(src)?;
@@ -229,7 +220,7 @@ impl SourceIndex for Reels {
             Kind::Video => r.video.as_ref().map(|v| (v.i, v.origin))?,
             Kind::Audio => r.audio.as_ref().map(|a| (a.i, a.origin))?,
         };
-        r.demux.keyframe_before(i, o + t_ns).map(|(_, p)| p - o)
+        demux_core::key::keyframe_ns(&r.demux, i, o + t_ns).map(|p| p - o)
     }
 }
 

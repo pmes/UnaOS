@@ -77,15 +77,6 @@ pub struct Admission {
     pub raster: Option<(u32, u32)>,
 }
 
-/// Why an admission sum was refused before any comparison with the room (review B1).
-#[derive(Debug, PartialEq, Eq)]
-pub enum Unfit {
-    /// A track (or the programme) larger than `budget::DIM_MAX` either side.
-    Size(u32, u32),
-    /// A sum that would not fit a `usize`: over any room.
-    Wrap,
-}
-
 /// The parts the admission counts (R2.5, R4.3, R5.1, condition 4): `need`, the `slack` the core's raw counting leaves
 /// out of the class figures, and the bytes outside the core's budget (`files + runs * dec_state + SIDE`).
 #[derive(Debug, PartialEq, Eq)]
@@ -95,34 +86,13 @@ pub struct Sums {
     pub outside: usize,
 }
 
-/// STRIAHOME-RENDERGUARD: the render core at c14639468 has NO size check of its own (the cloud's lying-source tests:
-/// 8 of 18 panic inside the core, 9 are admitted silently), so THIS is the only guard until the cloud's RENDERGUARD
-/// lands (QUEUE STRIARENDERGUARD): keep it — 16384 either side, checked arithmetic. At that sha the core gains
-/// `render::MAX_SOURCE_SIDE` (65536) / `MAX_RASTER_SIDE` (16384) and `render::Error::{Size, Count}`, which the
-/// `render-refused` maps here must name.
-///
 /// STRIAHOME review B1: THE edit's admission arithmetic, checked throughout (release builds wrap: overflow-checks
 /// off). `vids`: each reel's video `(w, h, bytes_per_px, pic_bytes)`; `files`: the reels' bytes by class; `prog`: the
-/// programme size; `raster`: the caller's fitted raster. A dimension over `budget::DIM_MAX` is `Unfit::Size`, an
-/// overflow `Unfit::Wrap`: both are refused by name, never admitted with a wrapped figure.
-pub fn sums(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, prog: (u32, u32), raster: Option<(u32, u32)>) -> Result<Sums, Unfit> {
-    let big = |(w, h): (u32, u32)| w > budget::DIM_MAX || h > budget::DIM_MAX;
-    for &(w, h, _, _) in vids {
-        if big((w, h)) {
-            return Err(Unfit::Size(w, h));
-        }
-    }
-    if big(prog) {
-        return Err(Unfit::Size(prog.0, prog.1));
-    }
-    if let Some(r) = raster.filter(|&r| big(r)) {
-        return Err(Unfit::Size(r.0, r.1));
-    }
-    sums_raw(files, vids, runs, prog, raster).ok_or(Unfit::Wrap)
-}
-
-/// The sums with no dimension cap: `None` on any overflow (the self-test's `edl_dims` leg calls it with wrapping inputs).
-pub fn sums_raw(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, prog: (u32, u32), raster: Option<(u32, u32)>) -> Option<Sums> {
+/// programme size; `raster`: the caller's fitted raster. `None` on any overflow: refused by name, never admitted with a
+/// wrapped figure. SIZES are not judged here: RENDERGUARD (SR1400) is the core's — `Player::open` asks
+/// `Renderer::new` first, which refuses a stated side over `render::MAX_SOURCE_SIDE` as `Error::Size` (the app's own
+/// 16384 cap and its STRIAHOME-RENDERGUARD note are deleted).
+pub fn sums(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, prog: (u32, u32), raster: Option<(u32, u32)>) -> Option<Sums> {
     use budget::{add, class_checked as class, mul};
     let mut dec_state = 0usize;
     let mut pic = 0usize;
@@ -151,6 +121,29 @@ pub fn sums_raw(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, pr
     let outside = add(add(files, mul(runs, dec_state)?)?, budget::SIDE)?;
     let need = add(outside, core)?;
     Some(Sums { need, slack, outside })
+}
+
+/// The core's size and count verdict on `tl`'s reels (RENDERGUARD SR1400): `Renderer::new` at a 1 x 1 raster and a zero
+/// budget, dropped at once. `Error::Size` / `Error::Count` become the open's named refusals; any other error is
+/// `render-refused`, as the real open says it.
+pub fn guard_probe<S: render::Source>(tl: &Timeline, end: i64, src: &S) -> Result<(), Refusal> {
+    let opt = Options { rate: None, proxy: false, raster: Some((1, 1)), channels: Some(OUT_CH as u16) };
+    Renderer::new(tl, 0..end, src, src, Budget::bytes(0), opt).map(drop).map_err(render_refusal)
+}
+
+/// A render core error as the open's refusal: RENDERGUARD's two by name, the rest `render-refused (..)`.
+pub fn render_refusal(e: render::Error) -> Refusal {
+    match e {
+        render::Error::Size { src, w, h, max } => refuse(
+            alloc::format!("size-unsupported src={:?} size={}x{} max={}", src, w, h, max),
+            alloc::format!("A reel says it is {}x{}: larger than {} a side (or empty) is not played.", w, h, max),
+        ),
+        render::Error::Count { src, what, said, room } => refuse(
+            alloc::format!("count-refused src={:?} what={} said={} room={}", src, what, said, room),
+            alloc::format!("A reel's {} says {} where {} fit: not played.", what, said, room),
+        ),
+        e => refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)),
+    }
 }
 
 pub struct Player {
@@ -222,22 +215,17 @@ impl Player {
             .filter(|&(w, h)| w > 0 && h > 0)
             .unwrap_or((VID_W as u32, VID_H as u32));
         let raster = raster_for(prog);
+        // RENDERGUARD (SR1400): the sizes and counts the reels state are the CORE's to judge. `guard_probe` builds the
+        // renderer at a 1 x 1 raster with no budget (its `admit` reads every scheduled reel's facts before any buffer;
+        // the black frame is 4 bytes), so a crafted size is refused by the core's `Error::Size` before the app's sums.
+        guard_probe(tl, end, &reels)?;
         let vids: Vec<(u32, u32, usize, usize)> = reels.reels.iter().filter_map(|r| r.video.as_ref()).map(|v| (v.track.width, v.track.height, media::bytes_per_px(&v.track.codec), v.pic_bytes)).collect();
-        // review B1: checked sums; a size over the cap or a sum that would wrap is refused by name
-        let sm = match files.ok_or(Unfit::Wrap).and_then(|f| sums(f, &vids, runs, prog, raster)) {
-            Ok(sm) => sm,
-            Err(Unfit::Size(w, h)) => {
-                return Err(refuse(
-                    alloc::format!("size-unsupported size={}x{} max={}", w, h, budget::DIM_MAX),
-                    alloc::format!("The edit is {}x{}: larger than {} a side is not played.", w, h, budget::DIM_MAX),
-                ));
-            }
-            Err(Unfit::Wrap) => {
-                return Err(refuse(
-                    alloc::format!("over-room need_kib=overflow room_kib={}", room / 1024),
-                    alloc::format!("The edit needs more memory than can be counted; the room is {} KiB.", room / 1024),
-                ));
-            }
+        // review B1: checked sums; a sum that would wrap is refused by name
+        let Some(sm) = files.and_then(|f| sums(f, &vids, runs, prog, raster)) else {
+            return Err(refuse(
+                alloc::format!("over-room need_kib=overflow room_kib={}", room / 1024),
+                alloc::format!("The edit needs more memory than can be counted; the room is {} KiB.", room / 1024),
+            ));
         };
         let need = sm.need;
         if let Err((need, room)) = budget::admit(need, room) {
@@ -252,11 +240,11 @@ impl Player {
         // ITU-R BS.775, STRIA-CHANNEL-MAP SR1393); `None` would keep a 5.1-only range at 6 channels. This one value
         // reaches `renderer()`, every restart and the self-test's offline leg.
         let mut opt = Options { rate: None, proxy: false, raster, channels: Some(OUT_CH as u16) };
-        let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)))?;
+        let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(render_refusal)?;
         if let Some((rate, _)) = r.format() {
             if !(AUDIO_RATE_MIN..=AUDIO_RATE_MAX).contains(&rate) {
                 opt.rate = Some(rate.clamp(AUDIO_RATE_MIN, AUDIO_RATE_MAX));
-                r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)))?;
+                r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(render_refusal)?;
             }
         }
         let tb = tl.tb;

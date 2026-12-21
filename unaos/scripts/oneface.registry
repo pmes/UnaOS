@@ -79,6 +79,7 @@ stria | samename | unaos/crates/user-stria/src/bar.rs:Hit          # the ring-3 
 stria | samename | unaos/crates/user-stria/src/main.rs:Line         # a fixed 320-byte console line buffer (`b`, `n`), not face::says::Line's note-write order
 stria | samename | unaos/crates/user-stria/src/main.rs:Refusal      # why a file did not open (`reason`, `say`), not render::Refusal's budget-dropped layer
 stria | samename | unaos/crates/user-stria/src/media.rs:Sound       # the player's sound track (an audio_core Decoder, its codec and PCM shaping), not render::Sound's result
+stria | samename | unaos/crates/user-stria/src/media.rs:Planes      # one decoded picture the EDL source owns (tight u8/u16 planes at its own size, pts, colour; `edl::source::Pic` = Rc<Planes>), not render::Planes<'a>, the lent 8-bit 4:2:0 view an export sink takes (STRIAHOME, re-measured at exec-striahome's merge of c2ea43e05)
 stria | samename | unaos/crates/kernel/src/audio/mixer.rs:Source    # a mixer input stream (`id`, `name`, `gain`), not the timeline's media Source
 stria | samename | unaos/crates/kernel/src/audio/mod.rs:Source      # an open capture source (16-bit PCM from the capture ring, `app`, `ch`, `rate`), not the timeline's media Source
 stria | samename | unaos/crates/kernel/src/video/player.rs:Drag     # what the media player's pointer holds (None, Scrub, Vol), not view::Drag, the editor's drag
