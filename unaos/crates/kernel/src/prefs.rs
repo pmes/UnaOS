@@ -343,7 +343,8 @@ fn reread_wait() {
     }
 }
 
-/// BLKBUSY (SR10274): set when the load could not list `settings/`: every save is held until the next load.
+/// BLKBUSY (SR10274): set when the load could not list `settings/`, or read the legacy file it would migrate: every save is
+/// held until the next load.
 static LIST_HELD: AtomicBool = AtomicBool::new(false);
 
 /// Read every domain file into the tree (or migrate the old single file, once), then the private-store import.
@@ -352,9 +353,12 @@ fn load() {
     let (mut held_v, mut disk) = (Vec::new(), Vec::new());
     // BLKBUSY (SR10274): a refused listing holds every save and skips the legacy migration (and its save): defaults are never
     // written over files this load could not read.
-    let listed = domains_listed();
-    let list_ok = listed.is_ok();
-    LIST_HELD.store(!list_ok, Ordering::Release);
+    // One re-try after the same short wait as a refused domain's: the load runs once per login.
+    let listed = domains_listed().or_else(|()| {
+        reread_wait();
+        domains_listed()
+    });
+    let mut list_ok = listed.is_ok();
     if !list_ok {
         serial_println!("[prefs] settings/ listing refused: saves held");
     }
@@ -378,16 +382,24 @@ fn load() {
     let mut migrate_legacy = false;
     if disk.is_empty() && held_v.is_empty() && list_ok {
         let lp = legacy_path();
-        if let Some(t) = read_all(&lp) {
-            match parse_said(&lp, &t) {
+        match read_all_strict(&lp) {
+            Ok(Some(t)) => match parse_said(&lp, &t) {
                 Ok(tr) => {
                     tree = tr;
                     migrate_legacy = true;
                 }
                 Err(_) => serial_println!("[prefs] {} refused: not migrated, left in place (R98)", lp),
+            },
+            Ok(None) => {}
+            Err(()) => {
+                // BLKBUSY (SR10274): refused is not absent. A save now would make a domain file, and the migration (which
+                // needs none) would never run: hold every save until the next load.
+                list_ok = false;
+                serial_println!("[prefs] {} could not be read: saves held", lp);
             }
         }
     }
+    LIST_HELD.store(!list_ok, Ordering::Release);
     let ok = held_v.is_empty() && list_ok;
     for d in &held_v {
         serial_println!("[prefs] settings/{} refused: its saves are held; fix or delete it", d);
@@ -522,8 +534,8 @@ pub fn save() -> Result<usize, String> {
 /// human-readable, the auto-saved line on top and the schema's description above each key. `Ok(keys)`.
 pub fn save_domain(d: &str) -> Result<usize, String> {
     if LIST_HELD.load(Ordering::Acquire) {
-        serial_println!("[prefs] save held: settings/ could not be listed at load; settings/{} is not written", d); // BLKBUSY (SR10274)
-        return Err(alloc::format!("held: settings/ could not be listed at load"));
+        serial_println!("[prefs] save held: the settings could not be read at load; settings/{} is not written", d); // BLKBUSY (SR10274)
+        return Err(alloc::format!("held: the settings could not be read at load"));
     }
     if held(d) {
         serial_println!("[prefs] save held: settings/{} was refused at load; fix or delete it", d);
