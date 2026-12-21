@@ -750,7 +750,12 @@ pub fn quarryio_selftest() {
     let t = crate::shell::vfs_mount_table();
     let base = super::ops::home_dir();
     let dir = join(&base, "QIOTMP");
-    let _ = super::ops::op_delete(&dir);
+    // FIXTURESAFE (SR10275): QIOTMP is this run's own (op_mkdir, an exclusive create) or the fixture SKIPs and leaves it
+    // as it is; before, an existing <home>/QIOTMP tree was deleted whole first.
+    if t.stat(&dir).is_ok() {
+        serial_println!(":: QUARRYIO: base={} -> SKIP reason=folder-exists path={} ::", base, dir);
+        return;
+    }
     if super::ops::op_mkdir(&dir).is_err() {
         serial_println!(":: QUARRYIO: base={} reason=mkdir -> SKIP ::", base);
         return;

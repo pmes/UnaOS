@@ -193,6 +193,11 @@ fn lay_fixture(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static str> {
 /// UNAMETAL2: the ACL leg — may `anon` create a file under `/apps` through the default kernel's path write?
 /// `refused` is the expected answer; an `open` result is unlinked again with KERNEL authority.
 fn acl_leg(mt: &crate::fs::vfs::MountTable) -> &'static str {
+    // FIXTURESAFE (SR10275): an /apps/UNAPROBE.TXT already there is never sent the anon truncating write (a broken wall
+    // would empty it, and the unlink below would remove it); the leg answers `skip`.
+    if mt.stat(ACL_PROBE).is_ok() {
+        return "skip";
+    }
     let r = sc::path_write_as(ACL_PROBE, una_abi::PATH_W_TRUNC, 0, b"x", "anon");
     if r == una_abi::EACCES {
         "refused"

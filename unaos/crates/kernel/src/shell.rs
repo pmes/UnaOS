@@ -3849,7 +3849,10 @@ pub fn vfsroute_witness() {
     // fall-through this arc exists to delete.
     let fat_attr = mt.remove_attr("/boot/VFSROUTE.TXT", "k", SHELL_PRINCIPAL);
     let fat_refused = fat_attr == Err(VfsError::Unsupported);
-    let native_rmdir = mt.remove_dir("/VFSROUTE.DIR", SHELL_PRINCIPAL);
+    // FIXTURESAFE (SR10275): the probe expects a refusal, but a FAT root implements `remove_dir`, so a /VFSROUTE.DIR the
+    // person keeps is never sent one: the leg prints SKIP (below) and the name is left as it is.
+    let rmdir_taken = mt.stat("/VFSROUTE.DIR").is_ok();
+    let native_rmdir = if rmdir_taken { Err(VfsError::NoSuchPath) } else { mt.remove_dir("/VFSROUTE.DIR", SHELL_PRINCIPAL) };
     // On a board whose root volume IS a FAT mount, `remove_dir` is implemented and answers about the
     // object (`NoSuchPath`) rather than about the capability; on a native root it is the capability
     // refusal. Both are typed errors from the volume that owns the path, which is the property.
@@ -3857,13 +3860,17 @@ pub fn vfsroute_witness() {
         native_rmdir,
         Err(VfsError::Unsupported) | Err(VfsError::NoSuchPath) | Err(VfsError::NotADirectory)
     );
-    verdict(
-        "vfsroute.refuse",
-        fat_refused && native_typed,
-        &alloc::format!(
-            "fat_remove_attr={:?} root_remove_dir={:?} root_vol={}",
-            fat_attr, native_rmdir, root_vol),
-    );
+    if rmdir_taken {
+        serial_println!(":: TSTE: vfsroute.refuse -> SKIP reason=name-exists name=/VFSROUTE.DIR ::");
+    } else {
+        verdict(
+            "vfsroute.refuse",
+            fat_refused && native_typed,
+            &alloc::format!(
+                "fat_remove_attr={:?} root_remove_dir={:?} root_vol={}",
+                fat_attr, native_rmdir, root_vol),
+        );
+    }
 
     // --- leg 6: THE ALIASING SHAPE ITSELF (VOLID, orin 18 — rmbp 15 condition C1) -----------------
     //

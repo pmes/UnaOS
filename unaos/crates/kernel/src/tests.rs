@@ -2111,7 +2111,12 @@ fn undomove_selftest() {
         let _ = t.create(&home, NodeKind::Dir, P);
     }
     let base = format!("{}/UndoMoveTest", home);
-    let _ = ops::op_delete(&base);
+    // FIXTURESAFE (SR10275): the folder is this run's own (made below by op_mkdir, an exclusive create) or the fixture
+    // SKIPs and leaves it as it is; before, an existing <home>/UndoMoveTest tree was deleted whole first.
+    if t.stat(&base).is_ok() {
+        serial_println!(":: UNDOMOVE: -> SKIP reason=folder-exists path={} ::", base);
+        return;
+    }
     let saved = undo::fixture_take();
     let (a, b) = (format!("{}/A", base), format!("{}/B", base));
     let (mv, mv_to) = (format!("{}/MOVE.TXT", a), format!("{}/MOVE.TXT", b));
@@ -4597,7 +4602,7 @@ fn trashtoast_selftest() {
     }
     // FIXTURESAFE (SR10275): the scratch folder is the fixture's own, made fresh by an exclusive create; a taken name
     // SKIPs and is left as it is (before, any folder of this name was deleted, tree and all).
-    let fx = match crate::fs::fixture::Fx::open(&t, &home, "TrashToastTest") {
+    let mut fx = match crate::fs::fixture::Fx::open(&t, &home, "TrashToastTest") {
         Ok(f) => f,
         Err(why) => {
             serial_println!(":: TRASHTOAST: items=0 toasts=0 undone=0 empty=- -> SKIP reason={} ::", why);
@@ -4653,7 +4658,7 @@ fn trashtoast_selftest() {
     for e in crate::fs::trash::entries().into_iter().filter(|e| own(e)) {
         let _ = crate::fs::trash::restore(&e.name);
     }
-    let _ = ops::op_delete(&base);
+    fx.own_tree(&t);
     let _ = fx.close(&t);
     let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| own(e)).count();
     let empty = trashtoast_empty_leg(&home, &before); // TRASHBATCHDOCK (B762): the dock's Empty Trash, at the END (file tail)
@@ -4712,7 +4717,11 @@ fn undokeys_selftest() {
         let _ = t.create(&home, NodeKind::Dir, P);
     }
     let base = format!("{}/UndoKeysTest", home);
-    let _ = ops::op_delete(&base);
+    // FIXTURESAFE (SR10275): as UNDOMOVE — the folder is this run's own or the fixture SKIPs (it was deleted whole first).
+    if t.stat(&base).is_ok() {
+        serial_println!(":: UNDOKEYS: -> SKIP reason=folder-exists path={} ::", base);
+        return;
+    }
     let saved = undo::fixture_take();
     let (old, new) = (format!("{}/OLD.TXT", base), format!("{}/NEW.TXT", base));
     let at = |p: &str| t.stat(p).is_ok();
@@ -5419,7 +5428,7 @@ fn trashtoast_empty_leg(home: &str, before: &[alloc::string::String]) -> bool {
     let toasts = crate::video::dock::emptied_toasts() - t0;
     let after = mine().len();
     let j1 = undo::depth().0;
-    let _ = ops::op_delete(&base);
+    fx.own_tree(&t);
     let _ = fx.close(&t);
     let (n, bytes, ms) = r.as_ref().map(|&(n, b, ms, _)| (n, b, ms)).unwrap_or((0, 0, 0));
     serial_println!("[trashtoast] empty before={} items={} bytes={} ms={} after={} journal={}->{} toasts={}", before_n, n, bytes, ms, after, j0, j1, toasts);

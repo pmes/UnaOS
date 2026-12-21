@@ -1088,7 +1088,9 @@ pub fn selftest() {
     if ns_check("/var/tmp/QOPS.TXT", true).is_err() { // SMALLFIX3 (B416): outside the home, off the sacred boot FAT (R99) — a namespace refusal, never a write
         refused += 1;
     }
-    if op_delete(&base).is_err() {
+    // FIXTURESAFE (SR10275): the home's delete refusal is asked of the same guard `op_delete` runs first (`ns_check`),
+    // never by sending the delete: a guard that regressed would otherwise delete the person's whole home.
+    if ns_check(&base, false).is_err() {
         refused += 1;
     }
     serial_println!("[quarryops] lfn_rename={} copy_bytes={}", rn_ok, cp_ok);
