@@ -15,6 +15,7 @@ dep demux_core path:unaos/libs/media/demux_core APP-DEBT owner=STRIA queue=KWOUT
 dep diag_core path:unaos/libs/sys/diag_core APP-DEBT owner=VEIN queue=KWOUT-VEIN ruled:R142 size=22606 cite=bootwit.rs:65 features=- -- the record formats of the installer's diagnosis program (crates/user-diag); the boot witness names it at counted places
 dep elf_core path:unaos/libs/sys/elf_core KERNEL size=10321 cite=arch/aarch64/xwin.rs:585 features=- -- the ELF reader the ring-3 loader maps programs with
 dep exfat_core path:unaos/libs/fs/exfat_core KERNEL size=24258 cite=fs/exfat.rs:37 features=- -- the exFAT reader the kernel mounts removable volumes with
+dep fatswap_core path:unaos/libs/fs/fatswap_core KERNEL size=60826 ledger=SR1307 cite=fs/fat/replace.rs:35 features=- -- the order and answer rule of the FAT chain swap the kernel replaces a whole file with (FATREPLACE SR10253); ruling owed
 dep fdt crates.io KERNEL cite=arch/aarch64/pci.rs:45 features=- -- the flattened device tree reader
 dep font8x8 crates.io KERNEL cite=pal.rs:177 features=- -- the 8x8 glyphs of the boot and panic console
 dep font_core path:unaos/libs/text/font_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 size=975995 cite=video/dpi.rs:60 features=- -- the outline font rasteriser and shaping beyond the boot console
@@ -61,6 +62,7 @@ via byteorder crates.io parent=hash32 features=- -- byte order of smoltcp (KERNE
 via const_fn crates.io parent=x86_64 build=yes features=- -- a build-time helper of x86_64 (KERNEL)
 via hash32 crates.io parent=heapless features=- -- heapless's hasher (KERNEL)
 via heapless crates.io parent=smoltcp build=yes features=- -- smoltcp's fixed-capacity collections (KERNEL)
+via keyname_core path:unaos/libs/sys/keyname_core parent=timeline_core size=4963 owner=system features=- -- the one key-name and ring-byte table, reached through timeline_core (APP-DEBT through timeline_core; ruling owed) (APP-DEBT)
 via libm crates.io parent=audio_core build=yes features=- -- float maths of unafs, the media cores and rast (KERNEL)
 via lock_api crates.io parent=spin features=atomic_usize,default -- spin's lock traits (KERNEL)
 via managed crates.io parent=smoltcp features=map -- smoltcp's buffers (KERNEL)
@@ -188,6 +190,7 @@ file drivers/xhci/ring.rs KERNEL size=6677 mods=0 mentions=0 tokens=0 -- xHCI tr
 file drivers/xhci/trb.rs KERNEL size=327 mods=0 mentions=0 tokens=0 -- xHCI transfer request blocks (driver)
 file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the serial boot log capture ring (boot path)
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
+file fs/fat/replace.rs KERNEL size=64996 mods=4 mentions=0 tokens=0 ledger=SR10253 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve (filesystem)
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
 file fs/mod.rs KERNEL size=1303 mods=30 mentions=0 tokens=0 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
@@ -607,6 +610,8 @@ mitem drivers/block.rs::BlockHandle kernel -- the block layer: block devices reg
 mitem drivers/block.rs::MAX_BLOCKS_PER_OP kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::default_writable kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::evaluate_boot_medium_once kernel -- the block layer: block devices register and move blocks through it
+mitem drivers/block.rs::flush_ahci_port kernel -- the block layer: the device flush behind a FAT replace
+mitem drivers/block.rs::flush_nvme kernel -- the block layer: the device flush behind a FAT replace
 mitem drivers/block.rs::hold kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::info kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::nvme_info kernel -- the block layer: block devices register and move blocks through it
@@ -665,8 +670,12 @@ mitem fs/fat.rs::FatFs kernel -- the FAT driver: mount, entries, errors
 mitem fs/fat.rs::FatKind kernel -- the FAT driver: mount, entries, errors
 mitem fs/fat.rs::fat_reason kernel -- the FAT driver: mount, entries, errors
 mitem fs/fat.rs::flush_pending_dirent_try kernel -- the FAT driver: mount, entries, errors
+mitem fs/fat.rs::is_long_name kernel -- whether a FAT leaf needs a long-name entry (on-disk format)
 mitem fs/fat.rs::mount kernel -- the FAT driver: mount, entries, errors
 mitem fs/fat.rs::mount_program_source kernel -- the FAT driver: mount, entries, errors
+mitem fs/fat.rs::mount_source kernel -- the FAT driver: mount a volume by its source
+mitem fs/fat.rs::resolve_boot_once kernel -- resolves a torn FAT move on the boot volume before it is used (filesystem repair)
+mitem fs/fat.rs::source_unit kernel -- the FAT driver: which device a source names
 mitem fs/fat.rs::wr_stats_take kernel -- the FAT driver: mount, entries, errors
 mitem fs/removable.rs::exfat_mounts kernel -- removable media service
 mitem fs/removable.rs::service kernel -- removable media service
@@ -681,7 +690,13 @@ mitem fs/unafs.rs::with_unafs kernel -- the unafs filesystem: mount, locate, own
 mitem fs/users.rs::stage_resolved app owner=HOLOCRON -- the login session staging
 mitem fs/vfs.rs::DirEnt kernel -- the VFS: backend trait, nodes, errors, EL0 path resolution
 mitem fs/vfs.rs::El0LocateError kernel -- the VFS: backend trait, nodes, errors, EL0 path resolution
+mitem fs/vfs.rs::FatBackend kernel -- the mount table: the whole-file replace and its answer
+mitem fs/vfs.rs::KERNEL_PRINCIPAL kernel -- the mount table: the whole-file replace and its answer
+mitem fs/vfs.rs::MountTable kernel -- the mount table: the whole-file replace and its answer
 mitem fs/vfs.rs::NodeKind kernel -- the VFS: backend trait, nodes, errors, EL0 path resolution
+mitem fs/vfs.rs::Order kernel -- the mount table: the whole-file replace and its answer
+mitem fs/vfs.rs::ReplaceOpts kernel -- the mount table: the whole-file replace and its answer
+mitem fs/vfs.rs::ReplaceOutcome kernel -- the mount table: the whole-file replace and its answer
 mitem fs/vfs.rs::Stat kernel -- the VFS: backend trait, nodes, errors, EL0 path resolution
 mitem fs/vfs.rs::VOLID_SEED kernel -- the VFS: backend trait, nodes, errors, EL0 path resolution
 mitem fs/vfs.rs::VfsBackend kernel -- the VFS: backend trait, nodes, errors, EL0 path resolution
