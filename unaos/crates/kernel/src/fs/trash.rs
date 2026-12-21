@@ -325,6 +325,7 @@ fn rm_selftest() {
     for p in [&q, &m, &now] {
         let _ = fx.file_at(&t, p, p.as_bytes());
     }
+    let plant = plant_begin(&t, &base); // FIXTURESAFE: before the snapshot, so its Trash item counts as the person's
     let before: Vec<String> = entries().into_iter().map(|e| e.name).collect();
     let mut c = crate::console::Console::new();
     let quarry = trash(&q).is_ok() as u32; // Quarry's Delete: `ops::do_trash` -> `fs::trash::trash(&path)`
@@ -342,10 +343,11 @@ fn rm_selftest() {
         serial_println!("[trash] the fixture's own items left in the Trash: {:?} (the person's items were not touched)", left_in_trash);
     }
     let _ = fx.close(&t);
-    let pass = quarry == 1 && midden == 1 && in_list == 2 && restored == 2 && paths_ok && destroyed;
+    let (planted, item) = plant_end(&t, &base, plant);
+    let pass = quarry == 1 && midden == 1 && in_list == 2 && restored == 2 && paths_ok && destroyed && planted != "LOST" && item != "LOST";
     serial_println!(
-        ":: TRASH: quarry={} midden={} listed={} restored={} paths={} now_flag={} -> {} ::",
-        quarry, midden, in_list, restored, if paths_ok { "ok" } else { "moved" }, if destroyed { "destroyed" } else { "kept" }, if pass { "PASS" } else { "FAIL" }
+        ":: TRASH: quarry={} midden={} listed={} restored={} paths={} now_flag={} -> {} :: planted={} trash_item={} ::",
+        quarry, midden, in_list, restored, if paths_ok { "ok" } else { "moved" }, if destroyed { "destroyed" } else { "kept" }, if pass { "PASS" } else { "FAIL" }, planted, item
     );
 }
 
@@ -559,4 +561,60 @@ pub fn purge_counted(names: &[String]) -> Result<(usize, u64, u64), String> {
     let ms = crate::arch::ms().saturating_sub(t0);
     serial_println!("[trash] emptied items={} bytes={} ms={}", n, bytes, ms);
     Ok((n, bytes, ms))
+}
+
+// ── FIXTURESAFE (LEDGER SR10275) — TRASHRM's planted-file leg — TAIL-APPENDED ────────────────────────────────────────
+// The old fixture unlinked `<home>/QRMFX.TXT` and emptied the person's Trash before it ran. This leg stands in for the
+// person: a file at that old fixed name and an item already in the Trash, both laid before the fixture's legs and read
+// back after them. `planted=` / `trash_item=`: `kept`, `LOST` (the verdict is then FAIL) or `unlaid` (could not be laid).
+// Everything it lays is its own (an exclusive create); a QRMFX.TXT the person has is not touched, and is itself the plant.
+
+const PLANT_LEAF: &str = "QRMFX.TXT";
+const PLANT_BODY: &[u8] = b"FIXTURESAFE: a file of the person's at a fixture's old fixed name\n";
+
+struct Plant {
+    fx: crate::fs::fixture::Fx,              // `<home>/QRMFX.TXT`, recorded only when this run made it
+    body: Option<Vec<u8>>,                   // the bytes there before the legs
+    item: Option<(crate::fs::fixture::Fx, String, String)>, // the folder the Trash item came from, its Trash name, its path
+}
+
+fn plant_begin(t: &MountTable, base: &str) -> Plant {
+    let mut fx = crate::fs::fixture::Fx::names_in(base, KERNEL_PRINCIPAL);
+    let path = fx.at(PLANT_LEAF);
+    if t.stat(&path).is_err() {
+        let _ = fx.file_at(t, &path, PLANT_BODY);
+    }
+    let body = t.read(&path, 0, 4096).ok();
+    let item = crate::fs::fixture::Fx::open(t, base, "RMPLANT").ok().and_then(|mut f| {
+        let p = f.at("KEEP.TXT");
+        let laid = f.file_at(t, &p, PLANT_BODY) && trash(&p).is_ok();
+        match entries().into_iter().find(|e| e.orig == p) {
+            Some(e) if laid => Some((f, e.name, p)),
+            _ => {
+                let _ = f.close(t);
+                None
+            }
+        }
+    });
+    Plant { fx, body, item }
+}
+
+fn plant_end(t: &MountTable, base: &str, plant: Plant) -> (&'static str, &'static str) {
+    let path = crate::fs::fixture::join(base, PLANT_LEAF);
+    let planted = match &plant.body {
+        None => "unlaid",
+        Some(b) if t.read(&path, 0, 4096).is_ok_and(|now| now == *b) => "kept",
+        Some(_) => "LOST",
+    };
+    let _ = plant.fx.close(t);
+    let item = match plant.item {
+        None => "unlaid",
+        Some((f, name, p)) => {
+            let there = entries().iter().any(|e| e.name == name && e.orig == p);
+            let ok = there && restore(&name).is_ok() && t.read(&p, 0, 4096).is_ok_and(|now| now == PLANT_BODY);
+            let _ = f.close(t);
+            if ok { "kept" } else { "LOST" }
+        }
+    };
+    (planted, item)
 }
