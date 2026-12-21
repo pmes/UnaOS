@@ -1,0 +1,30 @@
+$ ./arroyo gates --selftest   (tip 648fadaa9)
+[0;33m⚡ kernel features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite[0m
+plant=charter token=Recents rc=1 -> CAUGHT
+plant=arch token=zzgateplant rc=1 -> CAUGHT
+plant=attrkeys token=zzgateplant rc=1 -> CAUGHT
+plant=status token=ST99999 rc=1 -> CAUGHT
+plant=prefs token=zzgateplant rc=1 -> CAUGHT
+plant=appearance token=zz_gateplant_app rc=1 -> CAUGHT
+plant=deps token=leftpad rc=1 -> CAUGHT
+plant=knob token=zzgateplant rc=1 -> CAUGHT
+plant=verbs token=zzgateplant rc=1 -> CAUGHT
+plant=banner token=zzgateplant rc=1 -> CAUGHT
+plant=k8reach token=ZZGATEPLANT rc=1 -> CAUGHT
+plant=sanity token=zz_gateplant_sanity rc=1 -> CAUGHT
+plant=image-line token=ZZGATEPLANT rc=1 -> CAUGHT
+plant=knob-parity-orin token=ZZGATEPLANT rc=1 -> CAUGHT
+plant=knob-parity-pi token=ZZGATEPLANT rc=1 -> CAUGHT
+plant=mbench-selftest token=SELF-TEST FAIL rc=1 -> CAUGHT
+plant=specscore token=SPECSCORE SELF-TEST FAIL rc=1 -> CAUGHT
+plant=blueprint token=zz_gateplant_nowhere rc=1 -> CAUGHT
+plant=nonet token=zz_gateplant_nonethop rc=1 -> CAUGHT
+plant=nonetreach token=zz_gateplant_reachhop rc=1 -> CAUGHT
+plant=neutral token=zz_gateplant_neutral rc=1 -> CAUGHT
+plant=firmware token=zz_gateplant.bin rc=1 -> CAUGHT
+plant=locktype token=zz_gateplant_locktype rc=1 -> CAUGHT
+plant=kernelwall token=RED [mention.grew] KERNEL file allocator.rs rc=1 -> CAUGHT
+plant=knob-parity-zenbook token=ZZGATEPLANT rc=1 -> CAUGHT
+plant=speccov token=zz_gateplant.spec rc=1 -> CAUGHT
+GATEPATH selftest: plants=26 caught=26 -> PASS
+rc=0

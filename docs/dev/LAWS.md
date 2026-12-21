@@ -36,6 +36,15 @@ seat. Peter's own words are never paraphrased here: they live verbatim in
   Principia): every new kernel file in the app-domain scope declares its owning handler and seam in a
   `CHARTER:` header, a preference lives in Principia's store and never in a new `<home>` dotfile;
   GATE-CHARTER (`unaos/scripts/charter-check.sh`, in `./arroyo check`) enforces both; brief head step 11.
+- **Only kernel stuff goes in the kernel** (R142, Peter 2026-12-14): every dependency, closure crate, build input and file
+  under `unaos/crates/kernel/src` is registered KERNEL with its reason or APP-DEBT with its ring-3 owner; debt only shrinks
+  (the Stria player and editor with no exception; other owners grow only by a `raise` row whose ledger row names the file);
+  a KERNEL or mixed file never names more app code (modules, crates, aliases, leaf names in path position, globs) or a
+  new app name, but for a `repair` row on a mixed file for names it already named; a KERNEL file names an item of a
+  mixed file only when an `mitem` row classifies it kernel; a KERNEL or mixed file grows past the seed headroom, or
+  past a lowered size, only on a ledger row written for it, naming the file and cited by no other row, printed for
+  the merge review against the merge-base registry; a new dependency or new debt cites a later ruling whose text names it; enforcer GATE-KERNELWALL (`unaos/scripts/kernelwall-check.py` with
+  `kernelwall.registry` / `kernelwall.seed`, the `kernelwall` row of `./arroyo gates`, so in `./arroyo check`).
 - **A status word without a flight and a line is a lie the gate refuses** (Peter 2026-10-06, B425): every
   flew / unflown / confirmed / refuted claim is a row of `docs/dev/STATUS.tsv`, cited `ST<n>`; see `docs/dev/STATUS.md`.
 

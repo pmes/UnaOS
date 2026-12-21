@@ -1,0 +1,91 @@
+# python3 replay.py 30   (seedtool/replay.py: the third review's replay, copied, importing the gate of 9bbe06cb8; Round 8: #[path] modules take their declared names as the gate's measure does; run once)
+leaves 173 ['a11y', 'a11yfilter', 'abimage', 'activity', 'aether', 'anim', 'appearance', 'appmenu', 'appres', 'appswitch', 'apptrust', 'assoc', 'attrcols', 'attrfacts', 'avctp', 'avdtp', 'bezel', 'btkeyseal', 'capture', 'ceramic', 'chrome', 'clipboard', 'clone', 'columns', 'crystal', 'desktop', 'desktop_firmware', 'desktopbuild', 'dialog', 'dnd', 'dock', 'dpi', 'dragdrop', 'draw', 'execname', 'export', 'extract', 'facet', 'fat32', 'filesearch', 'filetype', 'fileview', 'fnrow', 'folderview', 'fx', 'geodew', 'gestures', 'getinfo', 'gpt', 'help', 'holocron', 'iconview', 'index', 'inflate', 'install', 'install3', 'instgui', 'jobs', 'keymap', 'keyring', 'knurl', 'lag', 'launcher', 'ldso', 'live', 'livedir', 'locale', 'lock', 'login', 'loginfurn', 'loginitems', 'loginrender', 'loginwindow', 'look', 'lumen', 'menubar', 'metrics', 'middenapp', 'millercols', 'motion', 'mtp', 'net_dns', 'net_fetch', 'net_sntp', 'net_sntp_client', 'notify', 'notifypane', 'openers', 'openwith', 'ops', 'paint', 'palette', 'paper', 'partition', 'perfhud', 'pi', 'play', 'player', 'png', 'powerui', 'prefs', 'prefs_client', 'prtscr', 'ptp', 'ptpfs', 'pulsewin', 'quarry', 'quicklook', 'rast_demo', 'raw', 'richtext', 'rowstore', 'sdp', 'search', 'selfbuild', 'selfbuild2', 'selfbuild3', 'selfbuild4', 'selfbuild5', 'selfbuild6', 'selfdiag', 'selfguard', 'selfhost', 'selfinstall', 'selfup_tegra', 'settings', 'settingsfiles', 'shell', 'shelltask', 'shellux', 'shortcuts', 'shotmask', 'shotsel', 'sidebar', 'softy', 'sonde', 'soundopeners', 'splash', 'startmenu', 'status', 'statusmenu', 'striaapp', 'strip', 'svclatch', 'sysmenu', 'tar', 'taskbar', 'termsel', 'text', 'textedit', 'theme', 'toast', 'toolbar', 'trash', 'tz', 'ui', 'ui_status', 'unaapp', 'unafsmirror', 'undo', 'uninstall', 'veilcost', 'verb', 'vplay', 'wallpaper', 'wincap', 'window', 'window2', 'winlist', 'winmemory', 'winmenu', 'winsnap', 'zoom']
+e91673da1 kernel/x86: GATE-FAMILY — the x86 tests-ladder registration is ladder_register, not a twin
+    arch/x86_64/syscall.rs[M] mixed-grew+10(silent)
+    smallfix7.rs[M] -
+    tests.rs[M] -
+d9e5f23a8 audio/bt/tests: the master's readers carry `video::status`'s `wc` cfg (check legs x86-mix-
+    audio/mixer.rs[M] mixed-grew+206(silent)
+    audio/mod.rs[M] mixed-grew+13(silent)
+    tests.rs[M] mixed-grew+234(silent)
+cfeb964b3 serial_ring: SR9859 L2-WEDGE — the staging ring enforces its one consumer; a second draine
+    serial_ring.rs[K] size+528(silent)
+c3054f29f kernel/tests: ROOTHOLD (SR9860) — under tests-at-boot the registry holds the fixtures that
+    fs/bootdisk.rs[M] item tests.rs::root_release[unclassified] mixed-grew+133(silent)
+    tests.rs[M] item fs/bootdisk.rs::root_pass_open[unclassified] mixed-grew+1247(silent)
+140ee70cd kernel/ehci: TPDRAG (SR9860) — the fixture's expected deltas go through finemotion::step2,
+    drivers/ehci/mod.rs[M] r6-token-only+1(a bare word: no longer counted) mixed-grew+104(silent)
+74475285d fs/unafs: nvme_lba_spans names the BlockDevice trait by path (check leg x86-zenbook-image)
+    fs/unafs.rs[M] mixed-grew+31(silent)
+3770dd5bc wcpar/wifi: the fixture stall carries `witness`, the S9 route read carries `wifi10` (check
+    video/wcpar.rs[K] size+100(silent)
+c8165ab36 tests: session_gen_reads_now carries its callee's `witness` cfg (check legs arm-virt-apps-
+    tests.rs[M] mixed-grew+46(silent)
+817eee0a8 tests/quarry/prefs/wm: SR9707 — the aarch64 EL0 callers carry `aarch64_el0` (check leg arm
+    tests.rs[M] mixed-grew+99(silent)
+    video/wm.rs[M] mixed-grew+125(silent)
+94154bd0a tests: SR9691 — the mtpphone and sinkall registrations carry their fns' cfg (check leg arm
+    tests.rs[M] mixed-grew+73(silent)
+2289a5496 fs/unafs: GATE-ARCH — the exec-read instrument asks type_core's sniff for ELF instead of a
+    fs/unafs.rs[M] mention+3(fs/trash.rs 1, install/mod.rs 2, shell.rs 1, video/notify.rs 1, type_core 3) mixed-grew+58(silent)
+ea03f4c93 kernel/serial_line: AETHERDRIVETAIL (SR9814) — the watch pins the verdict tail of the line
+    serial_line.rs[K] r6-token-only+3(a bare word: no longer counted) size+382(silent)
+723ced0fc drivers/charter: GATE-CHARTER — two malformed CHARTER lines spelled to the grammar, and .p
+    drivers/hidboot.rs[M] -
+    drivers/nvme.rs[K] -
+96a372673 kernel/aether: AETHERBOOTROOT (SR9781) — under tests-at-boot `tests aether` waits for the 
+    main.rs[M] token+{'aether': 1} mixed-grew+105(silent)
+6622c3d66 kernel/vplay: the Stria Player compiles under the full Stria leg (SR9768, L1b)
+    fs/unafs.rs[M] mixed-grew+31(silent)
+f8e417a61 video/a11y+tests: SR9676 — Quarry's callers carry quarry::live's `quarry` cfg (check leg x
+    tests.rs[M] mixed-grew+24(silent)
+514c740b0 fs/users+tests: SR9675 — KEYBOOT's keyring callers carry keyring's `lumen` cfg (check leg 
+    fs/users.rs[M] mixed-grew+697(silent)
+    tests.rs[M] mixed-grew+48(silent)
+b2e13802b wm: F39ARMLATERESTOREMINTER — restore the mint note whole, minter included
+    bus_route.rs[M] item video/wm.rs::app_mint_restore[unclassified] mixed-grew+429(silent)
+    video/wm.rs[M] mixed-grew+195(silent)
+d58aa799e prefs_client: F39QUEUEDSETPENDCAP — bound the kernel client's relays by its ring and refus
+    bus_route.rs[M] mention+15(prefs_client.rs 45) token+{'prefs_client': 15} mixed-grew+2109(silent)
+c6e0e0f42 kernel/bus: QUEUED-SET-DELIVER-RACE — hand a deliver refused after the room check to the q
+    bus_route.rs[M] mention+4(prefs_client.rs 28) token+{'prefs_client': 4} mixed-grew+983(silent)
+4bd95db26 prefs: QUEUED-SET-PENDPIN — reclaim a silent holder's kernel-client relay Pend at the sile
+    bus_route.rs[M] mention+2(prefs_client.rs 26) token+{'prefs_client': 2} mixed-grew+742(silent)
+2b1498845 wm: ARMLATE-SECOND-TENANT — refuse a late arm from a launcher that did not mint the row's 
+    bus_route.rs[M] item video/wm.rs::app_mint_minter_set[unclassified] mixed-grew+501(silent)
+    video/wm.rs[M] r6-token-only+2(a bare word: no longer counted) mixed-grew+2071(silent)
+fff66a50f prefsbus: QUEUED-SET-STUCKLIVE — deliver a refused holder answer to its queued entry and r
+    bus_route.rs[M] mention+2(prefs_client.rs 24) token+{'prefs_client': 2} mixed-grew+190(silent)
+dfbdace30 wm: F39ARMLATEADOPT — gate the late arm's adopt on the stale-stamp reader
+    video/wm.rs[M] mixed-grew+1290(silent)
+673368f3c prefs: PREFS-UNSET-RELAY — relay the kernel client's unset to PREFS.ELF as R3PREF_UNSET 13
+    bus_route.rs[M] mention+8(prefs_client.rs 22) token+{'prefs_client': 8} mixed-grew+3309(silent)
+    smallfix4.rs[M] mixed-grew+31(silent)
+046179422 wm/arch: ARMLATE-KNOBOFF — run the late-arm stamp check in every build (one slot_gen per a
+    arch/aarch64/syscall.rs[M] item video/wm.rs::app_mint_note[unclassified] mixed-grew+145(silent)
+    arch/x86_64/syscall.rs[M] item video/wm.rs::app_mint_note[unclassified] mixed-grew+157(silent)
+    bus_route.rs[M] mixed-shrank(ceiling edit)
+    video/wm.rs[M] mixed-shrank(ceiling edit)
+95b1576d9 bus_route: F39APPSFOLDERNS — admit the /apps/<name>/<NAME>.ELF folder form in path_names, 
+    bus_route.rs[M] r6-token-only+10(a bare word: no longer counted) mixed-grew+1544(silent)
+d1a0dabe7 bus_route: F39ARMFORGETLATEARM — stamp the late arm with the tenant's mint generation and 
+    bus_route.rs[M] r6-token-only+4(a bare word: no longer counted) item video/wm.rs::app_mint_note[unclassified] mixed-grew+1816(silent)
+    video/wm.rs[M] mixed-grew+1540(silent)
+7fd25eff0 prefs: RELAY-QUEUED-SET — keep a timed-out relayed SET and let the kernel fulfiller apply 
+    bus_route.rs[M] mention+1(prefs_client.rs 14) token+{'prefs_client': 1} mixed-grew+39(silent)
+b4cb36a81 hidstall: F39HIDWHONOTICK — name the cause of the gap split's who=?
+    arch/aarch64/sched.rs[M] item hidstall.rs::wait_tick_idle[unclassified] mixed-grew+101(silent)
+    arch/x86_64/sched.rs[M] item hidstall.rs::wait_tick_idle[unclassified] mixed-grew+37(silent)
+    hidstall.rs[M] mixed-grew+855(silent)
+----- tally (commits per reason, of 30)
+  1  RED new app name in a MIXED file (no row form): aether
+  1  RED new app name in a MIXED file (no row form): type_core
+  6  mitem row (unclassified item)
+  5  red under Round 6 on a bare word, not counted now
+  6  repair row (names the file already named)
+commits with a RED reason: 2
+
+real	11m3.801s
+user	10m36.095s
+sys	0m2.125s
+rc=0
