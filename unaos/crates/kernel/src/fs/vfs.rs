@@ -1653,7 +1653,7 @@ impl NativeBackend {
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn unafs_err(e: crate::fs::unafs::MountError) -> VfsError {
     match e {
-        crate::fs::unafs::MountError::Busy => VfsError::Backend("storage busy"), // BUSYKERNEL (SR10235): UnaFS's own restart budget spent — retryable (-EAGAIN), never -EIO
+        crate::fs::unafs::MountError::Busy => STORAGE_BUSY, // BUSYKERNEL (SR10235): UnaFS's own restart budget spent — retryable (-EAGAIN), never -EIO
         _ => VfsError::Backend("unafs-mount"),
     }
 }
@@ -4181,7 +4181,7 @@ impl MountTable {
 
 // ── BUSYKERNEL (LEDGER SR10235) — TAIL-APPENDED: the storage-busy retry in ONE layer, the whole-file read ─────────────
 // A block claim refused as busy (x86: a masked claimant meeting a preemptible xHCI loan holder, WEDGE-8 F3 / Z62; aarch64:
-// any masked claimant) reaches the VFS as `Backend("storage busy")` (fs/fat.rs `fat_reason`, `unafs_err` above). The
+// any masked claimant) reaches the VFS as `Backend("busy")` (`fat_err`, `unafs_err` above). The
 // read side of `MountTable` (`stat`, `read`, `open_read`, `read_dir`, `read_dir_kinds`) asks again here, through
 // `wholefile_core::retry_busy` (the one rule, host-tested): 2000 ms of wall clock or 1000 tries, the deadline read
 // before every re-ask, so an inner bounded wait (the x86 unmasked block wait, UnaFS's `with_unafs` restarts) is spent
@@ -4193,7 +4193,9 @@ impl MountTable {
 // Wire, once per boot: `[vfs] busy -> retried n= ms= ok= op= path=` and `[vfs] busy -> not retried (<term>) op= path=`.
 // This replaces the x86-syscall-only retry of AETHERFONT (SR10231).
 
-const STORAGE_BUSY: VfsError = VfsError::Backend("storage busy");
+/// The ONE word for a busy device (FATREPLACE's, SR10253): the volume lock, the reader fence, `fat_err`, `unafs_err`, `fat_reason`
+/// and `attrsys::errno_of` (-EAGAIN) all spell it so. `tests busyread` prints `:: BUSYWORD:` over it.
+const STORAGE_BUSY: VfsError = VfsError::Backend("busy");
 
 /// READSIDE (SR10244): why [`MountTable::put_file_said`] did not land. `cut = true`: the old file was removed (or a new one
 /// begun) before `err`, so the name may now be absent or hold a cut file; a caller that reports the failure says so and
@@ -4225,7 +4227,7 @@ fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, Vf
     let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), busy_pause, is_busy, || {
         if inject_hit(path) {
             injected.set(true);
-            return Err(STORAGE_BUSY);
+            return Err(fat_err(crate::fs::fat::FatError::Busy)); // as a refused FAT claim arrives, so the fixtures cross the real mapping
         }
         f()
     });
@@ -4520,8 +4522,34 @@ fn inject_clear() {
 /// `:: BUSYREAD: ... -> PASS|FAIL|SKIP ::`.
 #[cfg(feature = "witness")]
 pub fn busyread_selftest() {
+    pausable(busyword_body);
     pausable(busyread_body);
     serial_println!("[vfs] busyread permits_free={} (BUSYACCOUNTS: every permit given back after the span)", permits_free());
+}
+
+/// The word itself, needing no root volume: a `FatError::Busy` (and UnaFS's) through its real mapping is recognised by `is_busy`,
+/// asked again by `vfs_busy` until it clears, and is -EAGAIN to ring 3. `:: BUSYWORD: ... -> PASS|FAIL ::`.
+#[cfg(feature = "witness")]
+fn busyword_body() {
+    const P: &str = "-busyword-";
+    let e = fat_err(crate::fs::fat::FatError::Busy);
+    let fat = is_busy(&e);
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    let native = is_busy(&unafs_err(crate::fs::unafs::MountError::Busy));
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    let native = true;
+    let again = crate::fs::attrsys::errno_of(&e) == una_abi::EAGAIN;
+    let r0 = busy_retries();
+    inject(P, 3);
+    let r = vfs_busy("fixture", P, || Ok(7u8));
+    inject_clear();
+    let n = busy_retries().wrapping_sub(r0);
+    let retried = r == Ok(7) && n >= 3;
+    let pass = fat && native && again && retried;
+    serial_println!(
+        ":: BUSYWORD: word={:?} fat={} native={} eagain={} retried={}:n={} -> {} ::",
+        e, fat as u8, native as u8, again as u8, retried as u8, n, if pass { "PASS" } else { "FAIL" }
+    );
 }
 
 #[cfg(feature = "witness")]

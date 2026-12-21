@@ -27,7 +27,7 @@ pub fn errno_of(e: &VfsError) -> i64 {
         VfsError::Unsupported => una_abi::ENOTSUP,
         VfsError::Backend("no-attr") => una_abi::ENODATA,
         VfsError::Backend("bad-query") | VfsError::Backend("bad-key") | VfsError::Backend("attr-too-big") => una_abi::EINVAL,
-        VfsError::Backend("nospace") => una_abi::ENOSPC, VfsError::Backend("storage busy") => una_abi::EAGAIN, // AETHERFONT (SR10231): fat_reason's FatError::Busy — retryable, never -EIO (LINE-NEUTRAL fold, code first). DISKFULL (B699): a full volume (`fs::unafs::diskfull::NOSPACE`) — the one VFS -> errno point every path syscall reads
+        VfsError::Backend("nospace") => una_abi::ENOSPC, VfsError::Backend("busy") => una_abi::EAGAIN, // AETHERFONT (SR10231): fat_reason's FatError::Busy — retryable, never -EIO (LINE-NEUTRAL fold, code first). DISKFULL (B699): a full volume (`fs::unafs::diskfull::NOSPACE`) — the one VFS -> errno point every path syscall reads
         VfsError::Backend(_) => una_abi::EIO,
     }
 }

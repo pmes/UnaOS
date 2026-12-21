@@ -188,7 +188,7 @@ fn locate_refuses_an_unreadable_partition() {
     impl SectorDevice for Failing {
         fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), unafs::adapter::SectorError> {
             if lba >= 34 && lba < 42 {
-                return Err(unafs::adapter::SectorError::Io("storage busy".into()));
+                return Err(unafs::adapter::SectorError::Io("busy".into()));
             }
             self.0.read_sector(lba, buf)
         }

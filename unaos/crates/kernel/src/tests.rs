@@ -3252,7 +3252,7 @@ struct RamEsp {
     torn: bool,
     dead: bool,
     tore: bool,
-    /// BUSYLEFT (SR10242): a name whose stat / read answers an error (storage busy) instead of its bytes.
+    /// BUSYLEFT (SR10242): a name whose stat / read answers an error (a busy device) instead of its bytes.
     bad: Option<&'static str>,
 }
 

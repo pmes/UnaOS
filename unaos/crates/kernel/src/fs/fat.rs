@@ -4706,7 +4706,7 @@ pub fn fat_reason(e: FatError) -> &'static str {
         FatError::NotFat => "no FAT partition/BPB found",
         FatError::BadChain => "corrupt FAT chain",
         FatError::NotFound => "entry not found",
-        FatError::IsDirectory => "is a directory", FatError::Busy => "storage busy", FatError::NoMemory => "no memory to hold it", // AETHERFONT (SR10231): the retryable refusal named, never "mount failed"; attrsys::errno_of maps it to -EAGAIN (LINE-NEUTRAL fold)
+        FatError::IsDirectory => "is a directory", FatError::Busy => "busy", FatError::NoMemory => "no memory to hold it", // AETHERFONT (SR10231): the retryable refusal named, never "mount failed"; attrsys::errno_of maps it to -EAGAIN (LINE-NEUTRAL fold)
         FatError::Stale => "the entry names another chain (replaced); nothing published", _ => "mount failed", // FATREPLACE (SR10253): Stale its own words
     }
 }

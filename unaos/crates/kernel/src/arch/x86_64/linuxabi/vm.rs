@@ -882,6 +882,6 @@ fn busy_fault(vm: &Vm, va: u64, cr2: u64, err: u64, info: &super::proc::ProcInfo
         return true;
     }
     FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
-    serial_println!("[linuxabi] fault va={:#x} err={:#x} -> Bus (SIGBUS: storage busy past the budget, {} ms)", cr2, err, now.saturating_sub(since));
+    serial_println!("[linuxabi] fault va={:#x} err={:#x} -> Bus (SIGBUS: device busy past the budget, {} ms)", cr2, err, now.saturating_sub(since));
     false
 }

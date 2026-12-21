@@ -5082,13 +5082,13 @@ fn free_orphan_chain(first_cluster: u32) -> Reap { // R18: Freed / Requeued / Or
         Err(crate::fs::fat::FatError::Busy) => {
             if deferred_free_push_tail(first_cluster, true) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
-                    "U11-defer: deferred free of chain @cluster {} — storage busy at mount, requeued for the next reaper pass",
+                    "U11-defer: deferred free of chain @cluster {} — device busy at mount, requeued for the next reaper pass",
                     first_cluster
                 );
                 return Reap::Requeued;
             } else {
                 serial_println!(
-                    "U11-defer: deferred free of chain @cluster {} — storage busy at mount but queue full, orphaned (leak)",
+                    "U11-defer: deferred free of chain @cluster {} — device busy at mount but queue full, orphaned (leak)",
                     first_cluster
                 );
             }
@@ -5116,14 +5116,14 @@ fn free_orphan_chain(first_cluster: u32) -> Reap { // R18: Freed / Requeued / Or
         Err(crate::fs::fat::FatError::Busy) => {
             if deferred_free_push_tail(first_cluster, true) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
-                    "U11-defer: deferred free of chain @cluster {} — storage busy, requeued for the next reaper pass",
+                    "U11-defer: deferred free of chain @cluster {} — device busy, requeued for the next reaper pass",
                     first_cluster
                 );
                 return Reap::Requeued;
             } else {
                 // Queue full: nothing left to retry with, so fall back to the honest leak log.
                 serial_println!(
-                    "U11-defer: deferred free of chain @cluster {} — storage busy but queue full, orphaned (leak)",
+                    "U11-defer: deferred free of chain @cluster {} — device busy but queue full, orphaned (leak)",
                     first_cluster
                 );
             }

@@ -59,7 +59,7 @@ impl Mem {
 impl TrashFs for Mem {
     fn stat(&mut self, p: &str) -> Result<Option<Node>, String> {
         if self.stat_fails.as_deref().is_some_and(|f| self.key(f) == self.key(p)) {
-            return Err("storage busy".into());
+            return Err("busy".into());
         }
         let ids = self.ids;
         Ok(self.nodes.get(&self.key(p)).map(|n| Node { dir: n.dir, id: ids.then_some(n.id) }))
@@ -93,7 +93,7 @@ impl TrashFs for Mem {
     }
     fn get_attr(&mut self, p: &str, k: &str) -> Result<Option<Attr>, String> {
         if self.stat_fails.as_deref().is_some_and(|f| self.key(f) == self.key(p)) {
-            return Err("storage busy".into());
+            return Err("busy".into());
         }
         Ok(self.nodes.get(&self.key(p)).and_then(|n| n.attrs.get(k).cloned()))
     }
@@ -106,7 +106,7 @@ impl TrashFs for Mem {
     fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String> {
         assert_eq!(q, TRASH_QUERY);
         if self.query_fails {
-            return Err("storage busy".into());
+            return Err("busy".into());
         }
         Ok(self.nodes
             .iter()
@@ -136,7 +136,7 @@ impl TrashFs for Mem {
     }
     fn read_file(&mut self, p: &str) -> Result<Option<Vec<u8>>, String> {
         if self.unreadable.as_deref() == Some(p) {
-            return Err("storage busy".into());
+            return Err("busy".into());
         }
         Ok(self.nodes.get(&self.key(p)).map(|n| n.data.clone()))
     }
@@ -299,7 +299,7 @@ fn restore_with_an_unreadable_index_says_so() {
     trash(&mut m, &cx(9), "/home/una/TRASHFX.TXT").unwrap();
     m.unreadable = Some("/home/una/.Trash/.index".into());
     let e = restore(&mut m, H, "TRASHFX.TXT").unwrap_err();
-    assert!(e.contains("trash index unreadable") && e.contains("storage busy"), "{e}");
+    assert!(e.contains("trash index unreadable") && e.contains("busy"), "{e}");
     assert!(entries(&mut m, H).unwrap_err().contains("trash index unreadable"));
     assert!(m.has("/home/una/.Trash/TRASHFX.TXT") && !m.has("/home/una/TRASHFX.TXT"));
     m.unreadable = None;
