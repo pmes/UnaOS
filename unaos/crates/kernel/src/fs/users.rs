@@ -291,6 +291,13 @@ pub fn name_ok(n: &[u8]) -> bool {
     n.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
+/// QUARRYPRINCIPAL C1 (LEDGER SR10295): a name the kernel itself acts under (`pathauth_core::RESERVED_NAMES`, host
+/// tested). Asked wherever a NEW account is made, never by the store's parser: an account that already carries such a
+/// name keeps logging in (its principal is `user:<name>#<uid>`, which matches none of them).
+pub fn reserved_name(n: &[u8]) -> bool {
+    pathauth_core::reserved_name(n)
+}
+
 /// The credential digest for a row, by the row's own `kdf`: the legacy v1 `sha256(salt || password)`
 /// (one compression per guess — the whole of what B157 gap (1) measured) or PBKDF2-HMAC-SHA256 at the
 /// row's own `iters` (`hash::pbkdf2_hmac_sha256`, `2 * iters` compressions). A row's cost is the
@@ -381,6 +388,8 @@ pub enum UsersError {
     Truncated,
     /// The name is not a valid user name (see [`name_ok`]).
     BadName,
+    /// QUARRYPRINCIPAL C1 (SR10295): a new account may not take a name the kernel uses as a principal ([`reserved_name`]).
+    Reserved,
     /// A user of that name already exists.
     Exists,
     /// The table is full.
@@ -405,6 +414,7 @@ pub fn users_reason(e: UsersError) -> &'static str {
         UsersError::TooMany => "too-many",
         UsersError::Truncated => "truncated",
         UsersError::BadName => "bad-name",
+        UsersError::Reserved => "reserved",
         UsersError::Exists => "exists",
         UsersError::Full => "full",
         UsersError::Refused => "refused",
@@ -769,6 +779,13 @@ fn create_row(name: &[u8], password: Option<&[u8]>) -> Result<u32, UsersError> {
     }
     if !name_ok(name) {
         return Err(UsersError::BadName);
+    }
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    let past = RESERVED_PAST.swap(false, core::sync::atomic::Ordering::AcqRel);
+    #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
+    let past = false;
+    if reserved_name(name) && !past {
+        return Err(UsersError::Reserved);
     }
     let mut t = TABLE.lock();
     if !t.loaded {
@@ -2183,6 +2200,9 @@ fn wire_name(n: &[u8]) -> &str {
 fn adduser_refuse(name: &[u8], reason: &'static str, console: &mut crate::console::Console) {
     *ADDUSER_LAST.lock() = reason;
     serial_println!("[users] adduser REFUSED user={} reason={}", wire_name(name), reason);
+    if reason == "reserved" {
+        return console.println(&alloc::format!("adduser: {}: that name is reserved by the system; choose another", wire_name(name)));
+    }
     console.println(&alloc::format!("adduser: {} not added (reason={})", wire_name(name), reason));
 }
 
@@ -2218,6 +2238,9 @@ fn adduser_begin(args: &[&str], console: &mut crate::console::Console) {
     }
     if !name_ok(nb) {
         return adduser_refuse(nb, "bad-name", console);
+    }
+    if reserved_name(nb) {
+        return adduser_refuse(nb, "reserved", console);
     }
     if id_of(nb).is_some() {
         return adduser_refuse(nb, "exists", console);
@@ -3246,6 +3269,9 @@ pub fn create_user_rules(name: &[u8], password: &[u8]) -> Result<(), &'static st
     }
     if name == ROOT_NAME {
         return Err("root is taken");
+    }
+    if reserved_name(name) {
+        return Err("That name is reserved by the system");
     }
     if password.is_empty() {
         return Err("Type a password");
@@ -4730,4 +4756,16 @@ static HOME_FAIL_ONCE: core::sync::atomic::AtomicBool = core::sync::atomic::Atom
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub fn pathwit_home_fail_once() {
     HOME_FAIL_ONCE.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// QUARRYPRINCIPAL C1 (SR10295), `tests glassauth` (test images only): one account made past [`reserved_name`], as a
+/// machine that had such an account before the rule.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+static RESERVED_PAST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_create_reserved(name: &[u8], password: &[u8]) -> Result<u32, UsersError> {
+    RESERVED_PAST.store(true, core::sync::atomic::Ordering::Release);
+    let r = create_user(name, password);
+    RESERVED_PAST.store(false, core::sync::atomic::Ordering::Release);
+    r
 }

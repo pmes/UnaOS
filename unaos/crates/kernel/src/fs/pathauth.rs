@@ -548,11 +548,13 @@ pub fn forced_latch_leg(mt: &crate::fs::vfs::MountTable) -> (bool, bool, u32, bo
 
 /// PATHAUTH2 (SR10257): the logged-in person's principal, `user:<name>#<uid>` (the never-reissued uid), or `None`
 /// with no session — what the kernel acts AS when it acts for the person at the glass (the panic log viewer, the Trash).
+/// QUARRYPRINCIPAL C1 (SR10295): from the users store's own record of the session, so every build with `login` answers
+/// (it read the arch's copy, which QEMU virt without ring 3 does not have).
 pub fn session_principal() -> Option<alloc::string::String> {
-    #[cfg(all(feature = "login", any(target_arch = "x86_64", feature = "aarch64_el0")))]
+    #[cfg(feature = "login")]
     {
-        let mut b = [0u8; 32];
-        let n = crate::arch::syscall::session_name(&mut b)?;
+        let mut b = [0u8; crate::fs::users::NAME_MAX];
+        let n = crate::fs::users::whoami(&mut b)?;
         let name = core::str::from_utf8(&b[..n]).ok()?;
         let uid = crate::fs::users::id_of(name.as_bytes())?;
         return Some(alloc::format!("user:{}#{}", name, uid));
@@ -719,6 +721,7 @@ pub fn say_doubt(id: u64, principal: &str) {
     });
     if first {
         serial_println!("[pathauth] doubt said id={} principal={} notice=\"{}\"", id, principal, DOUBT.title);
+        #[cfg(feature = "login")]
         crate::fs::users::screen_notice(DOUBT.title.as_bytes(), DOUBT.text.as_bytes());
     }
 }

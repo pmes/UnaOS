@@ -151,6 +151,9 @@ pub fn check(key: Key, volume: &str, principal: &str) -> Option<Result<(), VfsEr
         return Some(Ok(()));
     }
     serial_println!("[volbind] refused vol={} inst={} who={} bind={}", volume, inst, principal, other);
+    #[cfg(not(feature = "login"))]
+    let _ = say;
+    #[cfg(feature = "login")]
     if say {
         crate::fs::users::screen_notice(pathauth_core::CARD_IN_USE.title.as_bytes(), pathauth_core::CARD_IN_USE.text.as_bytes());
     }

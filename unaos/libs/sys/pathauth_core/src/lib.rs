@@ -176,6 +176,14 @@ pub fn user_name_of(principal: &str) -> Option<&str> {
     if name.is_empty() { None } else { Some(name) }
 }
 
+/// QUARRYPRINCIPAL C1 (LEDGER SR10295): the names the kernel acts or stamps rows under. No new account may take one.
+pub const RESERVED_NAMES: [&str; 5] = ["kernel", "anon", MACHINE_OWNER, SYSTEM_OWNER, SCRATCH_OWNER];
+
+/// Is `n` (an account name as typed) one of [`RESERVED_NAMES`], whatever its case?
+pub fn reserved_name(n: &[u8]) -> bool {
+    RESERVED_NAMES.iter().any(|r| r.as_bytes().eq_ignore_ascii_case(n))
+}
+
 /// The boot FAT's read posture (see the module note). `vol_path` is the volume path (`/`-led), `is_dir` whether it
 /// names a directory, `principal` the asking principal (never the kernel's: the caller short-circuits that), `row` the
 /// file's descriptor owner row as the descriptor surface answered it for that principal.
@@ -970,6 +978,20 @@ mod tests {
         }
         let cut = Notice { title: "x", text: "Your home folder could not be checked, so it is not opened this session.", surface: Surface::Dialog, fill: ("", 0) };
         assert!(!notice_fits(&cut));
+    }
+
+    /// QUARRYPRINCIPAL C1 (SR10295): every bare principal of the kernel is refused as a new account's name.
+    #[test]
+    fn no_new_account_takes_a_principals_name() {
+        for n in ["kernel", "anon", "machine", "system", "scratch", "Kernel", "SYSTEM"] {
+            assert!(reserved_name(n.as_bytes()), "{n}");
+        }
+        for n in ["una", "kernel1", "kerne", "root", "systems", ""] {
+            assert!(!reserved_name(n.as_bytes()), "{n}");
+        }
+        for n in [MACHINE_OWNER, SYSTEM_OWNER, SCRATCH_OWNER] {
+            assert!(reserved_name(n.as_bytes()));
+        }
     }
 
     const ANON: &str = "anon";

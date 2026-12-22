@@ -909,12 +909,25 @@ fn do_info() {
 
 // ── keyboard ────────────────────────────────────────────────────────────────────────────────────
 
+/// QUARRYPRINCIPAL C1 (SR10295): who an attribute edit is made as; `None` with accounts and nobody logged in.
+pub(crate) fn attr_editor() -> Option<String> {
+    #[cfg(feature = "login")]
+    return crate::fs::pathauth::session_principal();
+    #[cfg(not(feature = "login"))]
+    Some(String::from(P))
+}
+
 fn commit_edit() {
     let Some(e) = EDIT.lock().take() else { return };
     match e.target {
         Target::Attr(path, key, int) => {
-            let who = session_user();
-            let r = super::attrcols::commit(&path, &key, &e.buf, int, who.as_deref().unwrap_or(P));
+            // QUARRYPRINCIPAL C1 (SR10295): as the person's full principal. The bare name went to the volume before, and
+            // an account named `kernel` wrote with the kernel's authority. A build with no accounts keeps `P`.
+            let Some(who) = attr_editor() else {
+                say(String::from("The attribute wasn't changed: no one is logged in."));
+                return;
+            };
+            let r = super::attrcols::commit(&path, &key, &e.buf, int, &who);
             if let Err(why) = r {
                 say(alloc::format!("{} not changed ({})", key, why));
             }
@@ -1091,6 +1104,13 @@ pub fn selftest() {
 /// Open the edit field on an attribute cell (the caller may hold `MODEL`: this takes only the edit leaf).
 pub(super) fn begin_attr_edit(path: String, key: String, buf: String, int: bool) {
     *EDIT.lock() = Some(Edit { buf, target: Target::Attr(path, key, int) });
+}
+
+/// `tests glassauth` (test images only): Return pressed in the attribute edit field of `path`.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_attr_edit(path: &str, key: &str, value: &str) {
+    begin_attr_edit(String::from(path), String::from(key), String::from(value), false);
+    commit_edit();
 }
 
 /// A double-click cancels an attribute edit its first press opened.

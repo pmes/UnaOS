@@ -193,10 +193,8 @@ fn leaf(p: &str) -> &str {
 pub fn copy_principal() -> Result<String, &'static str> {
     #[cfg(not(feature = "login"))] { Err("no-admin-session") } // no session store without `login`
     #[cfg(feature = "login")] {
-    let mut nb = [0u8; crate::fs::users::NAME_MAX];
-    let Some(n) = crate::fs::users::whoami(&mut nb) else { return Err("no-admin-session") };
-    let name = core::str::from_utf8(&nb[..n]).map_err(|_| "no-admin-session")?;
-    let p = alloc::format!("user:{}", name);
+    // QUARRYPRINCIPAL C1 (SR10295): the full principal, `user:<name>#<uid>`.
+    let p = crate::fs::pathauth::session_principal().ok_or("no-admin-session")?;
     if crate::fs::rootacl::admin_principal(&p) { Ok(p) } else { Err("not-admin") }
     }
 }

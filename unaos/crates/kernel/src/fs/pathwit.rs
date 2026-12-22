@@ -504,6 +504,8 @@ pub fn selftest() {
         ":: PATHAUTH: root={} holes={} refused={} public_ok={} public_bad={} absent={} served=[{}] -> {} ::",
         root, t.holes, t.refused, t.public_ok, t.public_bad, t.absent, t.names, if pass { "PASS" } else { "FAIL" }
     );
+    #[cfg(feature = "login")]
+    crate::fs::glasswit::selftest(); // QUARRYPRINCIPAL (SR10295): after this one, on this task (both open real sessions)
 }
 
 // =====================================================================================================================
