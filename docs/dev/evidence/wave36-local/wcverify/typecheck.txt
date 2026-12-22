@@ -1,6 +1,5 @@
-# cargo check rc at 9db465637
+# cargo check rc at fefe0ca65
 x86 ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite: rc=0
 x86 wc,witness,tests-at-boot,nvidia-kepler,nvidia-kepler-takeover,quarry,ftdirx,linuxabi,facet: rc=0
-aarch64 Pi baremetal,skip_xhci,witness,tests-at-boot,census: rc=0
-# at badb3f59d only
 x86 wc,witness,tests-at-boot,wcg-paygo,facet,linuxabi: rc=0
+aarch64 Pi baremetal,skip_xhci,witness,tests-at-boot,census: rc=0

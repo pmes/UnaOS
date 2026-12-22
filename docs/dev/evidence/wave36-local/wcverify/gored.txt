@@ -1,25 +1,57 @@
-# Same lane, tree badb3f59d + the diff below (not committed), whole wall. PASS 41, FAIL 3, RACED 2, SKIP 4.
-# FAIL 1, 2: the planted pixel. FAIL 3: 40x40 of desktop colour painted over a window still in place (440x168).
-# RACED 1: the same paint with the row raised in the table between the two walks (920x560), then its re-read, PASS.
-# RACED 2: a CREATE2 window that closed under the read, WITH the planted pixel in it: that should be a FAIL. Fixed in 9db465637, which no run has executed.
+# Same lane, tree fefe0ca65 + the diff below (not committed), whole wall. PASS 42, FAIL 5, RACED 1, SKIP 4.
+# FAIL 1-4: the planted pixel in the four BIG windows, two of which closed under the read (desk=53->54, 57->58). FAIL 5: 40x40 of desktop colour over a window still in place (440x168).
+# RACED: the same paint with the row raised in the table between the two walks (920x560), then its re-read, PASS.
+# [surf] PLANT: a heap window closed while a pass guard is held on the closing core, interrupts masked; the drain gives up, the owner frees at once.
+# The same plants at 4a552510f printed RACED row-gone for two BIG windows (looked up after the whole first walk): fixed in fefe0ca65.
+[surf] heap-hold check kept=1 whole=1 after=0 -> PASS
+[wc-d] verify win=30 -> SKIP (no memory for 8x8 source snapshot)
+[wc-d] verify win=31 -> SKIP (no memory for 8x8 source snapshot)
+[wc-d] verify win=30 -> SKIP (no memory for 8x8 source snapshot)
+[wc-d] verify win=31 -> SKIP (no memory for 8x8 source snapshot)
 [wc-d] verify win=4 surf=920x560 band=none scale=1x at (114,97) panel=1280x800 checked=515200 bad_cache=0 bad_ram=1600 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 first=(214,157) got=0x2d2b55 want=0x84868a fills=22->22 fact=0/0 desk=4->4 dact=0/0 cause=row-changed reread=yes -> RACED
 [wc-d] verify win=4 surf=920x560 band=none scale=1x at (114,97) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0x1a624cc0edcf3ec9 first=none fills=22->22 fact=0/0 desk=5->5 dact=0/0 stable=yes -> PASS
-[wc-d] verify win=2 surf=1280x690 band=none scale=1x at (0,34) panel=1280x800 checked=883200 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2658 nonzero=883200 occluded=0 occ=0/0 cksum=0x1103f2484f14cb25 first=(1,35) got=0xff00ff want=0x306091 fills=561->561 fact=0/0 desk=72->72 dact=0/0 -> FAIL
-[wc-d] verify win=2 surf=1200x603 band=none scale=1x at (12,87) panel=1280x800 checked=723600 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2404 nonzero=723600 occluded=0 occ=0/0 cksum=0xcd1d57a7f4201fa5 first=(13,88) got=0xff00ff want=0x906031 fills=565->565 fact=0/0 desk=74->75 dact=0/0 -> FAIL
-[wc-d] verify win=2 surf=1280x690 band=none scale=1x at (0,34) panel=1280x800 checked=883200 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2658 nonzero=883200 occluded=0 occ=0/0 first=(1,35) got=0xff00ff want=0x306091 fills=578->578 fact=0/0 desk=78->78 dact=0/0 cause=row-gone reread=no -> RACED
-[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=663->663 fact=0/0 desk=98->98 dact=0/0 stable=yes -> PASS
-[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=666->666 fact=0/0 desk=99->99 dact=0/0 stable=yes -> PASS
-[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=683->683 fact=0/0 desk=107->107 dact=0/0 stable=yes -> PASS
-[wc-d] verify win=4 surf=440x168 band=none scale=1x at (428,207) panel=1280x800 checked=73920 bad_cache=0 bad_ram=1600 ram_indep=no moved=0 sprite_px=0 edge=774 nonzero=73920 occluded=0 occ=0/0 cksum=0x51c5a385b998823c first=(528,267) got=0x2d2b55 want=0xf5f7fb fills=716->716 fact=0/0 desk=116->117 dact=0/0 -> FAIL
-[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=731->731 fact=0/0 desk=125->125 dact=0/0 stable=yes -> PASS
-[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xf76f70ad18635ace first=none fills=821->821 fact=0/0 desk=150->150 dact=0/0 stable=yes -> PASS
-[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xf76f70ad18635ace first=none fills=824->824 fact=0/0 desk=152->152 dact=0/0 stable=yes -> PASS
+:: [wedge1] DRAIN SAME-CORE core=4 blit_active=1 pending=1 spins=2097152 interactive=false == futile-skip ::
+[surf] PLANT gave-up close=true kept=(1, 262144) freed_after=true
+[wc-d] verify win=2 surf=1280x690 band=none scale=1x at (0,34) panel=1280x800 checked=883200 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2658 nonzero=883200 occluded=0 occ=0/0 cksum=0x1103f2484f14cb25 first=(1,35) got=0xff00ff want=0x306091 fills=347->347 fact=0/0 desk=42->42 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=1200x603 band=none scale=1x at (12,87) panel=1280x800 checked=723600 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2404 nonzero=723600 occluded=0 occ=0/0 cksum=0xcd1d57a7f4201fa5 first=(13,88) got=0xff00ff want=0x906031 fills=351->351 fact=0/0 desk=46->46 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=1280x690 band=none scale=1x at (0,34) panel=1280x800 checked=883200 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2658 nonzero=883200 occluded=0 occ=0/0 cksum=0x1103f2484f14cb25 first=(1,35) got=0xff00ff want=0x306091 fills=364->364 fact=0/0 desk=53->54 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=1200x603 band=none scale=1x at (12,87) panel=1280x800 checked=723600 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2404 nonzero=723600 occluded=0 occ=0/0 cksum=0xcd1d57a7f4201fa5 first=(13,88) got=0xff00ff want=0x906031 fills=368->368 fact=0/0 desk=57->58 dact=0/0 -> FAIL
+:: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=1 refuse=ok guard=ok quiet=ok inflight=ok edge=ok leaked_kb=0 -> PASS ::
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=446->446 fact=0/0 desk=74->74 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=448->448 fact=0/0 desk=74->74 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=463->463 fact=0/0 desk=81->81 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=4 surf=440x168 band=none scale=1x at (428,207) panel=1280x800 checked=73920 bad_cache=0 bad_ram=1600 ram_indep=no moved=0 sprite_px=0 edge=774 nonzero=73920 occluded=0 occ=0/0 cksum=0x51c5a385b998823c first=(528,267) got=0x2d2b55 want=0xf5f7fb fills=491->491 fact=0/0 desk=91->91 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=506->506 fact=0/0 desk=100->101 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xf76f70ad18635ace first=none fills=602->602 fact=0/0 desk=125->126 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xf76f70ad18635ace first=none fills=605->605 fact=0/0 desk=128->129 dact=0/0 stable=yes -> PASS
 
+diff --git a/unaos/crates/kernel/src/arch/x86_64/syscall.rs b/unaos/crates/kernel/src/arch/x86_64/syscall.rs
+index e739dba34..25824cf02 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/syscall.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/syscall.rs
+@@ -32959,6 +32959,17 @@ fn bigwin_kernel_legs() -> (&'static str, &'static str, &'static str) {
+     } else {
+         "fail(kept)"
+     };
++    {
++        let v = alloc::vec![0x0012_3456u32; 256 * 256];
++        let hid = wm::create_at_native(0, v.as_ptr() as usize, v.len() * 4, 256, 256, 1024, b"heapwin", 40, 80);
++        let g = surface::test_pass();
++        let ok = crate::arch::without_interrupts(|| wm::close(hid));
++        drop(v);
++        let k1 = crate::allocator::surfhold::kept();
++        drop(g);
++        let gone = bigwin_until(500, || { surface::reap(); wm::composite(); crate::allocator::surfhold::kept().0 == 0 });
++        serial_println!("[surf] PLANT gave-up close={} kept={:?} freed_after={}", ok, k1, gone);
++    }
+     wm::close(id);
+     surface::free_run(c);
+     let inflight = if freed(sc) { inflight } else { "fail(close)" };
 diff --git a/unaos/crates/kernel/src/video/wm.rs b/unaos/crates/kernel/src/video/wm.rs
-index b7e34666d..e29be80e6 100644
+index 60e4907d1..4b196a0cb 100644
 --- a/unaos/crates/kernel/src/video/wm.rs
 +++ b/unaos/crates/kernel/src/video/wm.rs
-@@ -7072,6 +7072,14 @@ fn verify_window(
+@@ -7085,6 +7085,14 @@ fn verify_window(
          }
      }
      let ram_indep = cfg!(target_arch = "aarch64");
@@ -34,7 +66,7 @@ index b7e34666d..e29be80e6 100644
  
      let (_, _, bad_ram, moved_ram, _, first_ram, firstmv_ram, occ_ram, spr_ram, edge_ram) =
          pass(fb, row1, false);
-@@ -21060,7 +21068,7 @@ fn paint_window(
+@@ -21097,7 +21105,7 @@ fn paint_window(
              dst.blit((y * dw + cx) * dbpp, line);
          }
      }

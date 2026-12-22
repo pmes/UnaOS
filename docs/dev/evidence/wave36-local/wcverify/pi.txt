@@ -1,0 +1,39 @@
+# Pi 4 image, tree fefe0ca65, banner baremetal,skip_xhci,witness,tests-at-boot,census, QEMU raspi4b 640x480, no SD card, 300 s wall. `./arroyo kernel8-test 300` built kernel8.img and
+# stopped at banner-cert (tests-at-boot and census literals MISSING) before any boot; this is that kernel8.img, booted directly. Seconds are host time since QEMU start. PASS 16, FAIL 1, RACED 0.
+win=1 surf=128x128 created=1.21s verdict=1.25s after=40ms PASS
+win=2 surf=64x64 created=1.25s verdict=1.29s after=40ms FAIL
+win=3 surf=320x200 created=1.33s verdict=1.36s after=30ms PASS
+win=1 surf=8x8 created=1.42s verdict=1.43s after=10ms PASS
+win=2 surf=8x8 created=1.42s verdict=1.44s after=20ms PASS
+win=1 surf=8x8 created=1.46s verdict=1.49s after=30ms PASS
+win=2 surf=8x8 created=1.46s verdict=1.49s after=30ms PASS
+win=1 surf=8x8 created=1.49s verdict=1.50s after=10ms PASS
+win=1 surf=8x8 created=1.50s verdict=1.50s after=0ms PASS
+win=1 surf=8x8 created=1.51s verdict=1.51s after=0ms PASS
+win=1 surf=8x8 created=1.51s verdict=1.52s after=10ms PASS
+win=2 surf=8x8 created=1.51s verdict=1.52s after=10ms PASS
+win=1 surf=160x8 created=1.52s verdict=1.53s after=10ms PASS
+win=2 surf=8x8 created=1.53s verdict=1.53s after=0ms PASS
+win=3 surf=8x8 created=1.53s verdict=1.54s after=10ms PASS
+win=2 surf=8x8 created=1.55s verdict=1.55s after=0ms PASS
+win=1 surf=8x8 created=1.56s verdict=1.56s after=0ms PASS
+no verdict, closed: 14 still open without: []
+    1.19 [surf] heap-hold check kept=1 whole=1 after=0 -> PASS
+    1.25 [wc-d] verify win=1 surf=128x128 band=none scale=1x at (12,46) panel=640x480 checked=16384 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=16384 occluded=0 occ=0/0 cksum=0xfabe809492cf2325 first=none fills=2->2 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.29 [wc-d] verify win=2 surf=64x64 band=none scale=3x at (152,46) panel=640x480 checked=36864 bad_cache=361 bad_ram=361 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=36864 occluded=0 occ=0/0 cksum=0x591f6cbe80502325 first=(153,234) got=0xc0c0c0 want=0x5a5a5a fills=3->3 fact=0/0 desk=0->0 dact=0/0 -> FAIL
+    1.36 [wc-d] verify win=3 surf=320x200 band=none scale=1x at (216,46) panel=640x480 checked=64000 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=64000 occluded=0 occ=0/0 cksum=0x978ab28d977d8325 first=none fills=7->7 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.43 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (213,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=12544 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=15->15 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.44 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (213,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=15->15 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.49 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=25->25 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.49 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (320,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=25->25 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.50 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=28->28 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.50 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=32->32 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.51 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=35->35 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.52 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (12,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=38->38 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.52 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (136,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=38->38 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.53 [wc-d] verify win=1 surf=160x8 band=none scale=2x at (12,46) panel=640x480 checked=5120 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=5120 occluded=0 occ=2/2 cksum=0x022db71c54b1b325 first=none fills=44->44 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.53 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (344,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=44->44 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.54 [wc-d] verify win=3 surf=8x8 band=none scale=14x at (468,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=44->44 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.55 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (12,34) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=50->50 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+    1.56 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=57->57 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+[wedge1] dwell drains=33 spun=0 spin_max=0 note=65536 in_spin=0 tripwire=silent bound=1073741824 abandoned=0 mvbound=33554432 mvgiveup=0 mvskip=0 ywait=0 ydrain=0 scskip=0 rescued=0 grace=2097152 latched=false span=1448ms -> QUIET
