@@ -438,7 +438,6 @@ pub fn login_selftest() {
     let denied = |r: &Option<alloc::string::String>| r.as_deref() == Some("vfs-eacces");
     let stored = put && own.is_some() && !denied(&own) && nobody && denied(&others);
     facet::close();
-    pb::strays(false);
     let w = |b: bool| if b { "ok" } else { "fail" };
     let pass = slow == "ok" && first && start && cards && late && out && order && dialogs && shot && second && again && !kept && stored;
     serial_println!(
@@ -451,4 +450,5 @@ pub fn login_selftest() {
     // The dock's fixtures, on a desktop: before a login they have none (`dock::no_desktop`).
     crate::video::dock::dockgone_selftest();
     crate::video::dock::dockrun_selftest();
+    pb::strays(false); // after them: a card that opens takes a freed window's number under DOCKRUN's eyes
 }
