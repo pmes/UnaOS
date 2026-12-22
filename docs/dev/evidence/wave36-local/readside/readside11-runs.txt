@@ -1,0 +1,61 @@
+READSIDE11 (LEDGER SR10256 round 11): the confirm review of 92dd07eea.
+Commits: 0fda5fbc3 (C1), e8e498c50 (C2), 593f6e825 (card), b94a65884 (Trash; the last code commit).
+
+TYPE-CHECKS (cargo check, rc=0 each): at b94a65884's content x86 plain, lane, metal, aarch64 with and without witness, and the run's knob
+set plus quarry; at 0fda5fbc3 x86 lane. e8e498c50 and 593f6e825 were not checked by themselves (they differ from the tip by one string and
+by fs/trash.rs).
+
+RUN LATE11, once, at b94a65884, tree clean: UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300. rc=1. Sidecar:
+mode=full
+completion_at=-
+grace=20
+wall=301.2
+cap=300
+spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+sha=b94a6588
+label=test
+completion=complete
+complete_line=2929
+artifact=/home/pmes/src/github.com/pmes/exec/readside/unaos/target/x86_64_esp
+log_bytes=393878
+log_sha256=d4927d8119f966cf212b9edbd3ec90f0a9462b345a647666e97e613390db0402
+
+WHAT IT SHOWS: the first load came before any root and was refused; changes made then were kept, not saved; the root bound at line 2979.
+WHAT IT DOES NOT SHOW: no `[prefs] re-read` line and no `:: PREFSLATE:` line exist in the capture. prefs::service is called from Quarry's
+service pass (video/quarry/live.rs -> video/settings.rs) and this lane builds without the quarry feature. The three image lines have it.
+
+SERIAL LINES (line number: text), verbatim:
+769: [prefs] /settings unreadable (NoSuchVolume): its saves are held
+770: [prefs] the settings could not be read: every save is held until they are (asked again, paced)
+771: [prefs] load clamped=0
+772: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+1711: :: PREFSUI: slider_drag=ok login_items=0 modes=1 -> PASS ::
+1742: :: PREFS-CODEC: kats=9/9 -> PASS ::
+1753: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+1759: :: PREFS-FIXTURE: codec=1 types=0 file=0 temp_gone=1 malformed_refused=1 save_held=0 restored=1 loadclamp=0 clamp=0 wire=diverged schema_rows=86 -> FAIL ::
+1766: :: SETTINGSFILES: domains=0 files=0 migrated=0 readable=0 reset_on_delete=fail app_ns=ok alone=1 dir=/settings -> FAIL ::
+1786: :: PREFS-UNSET: removed=0 again=wrote consumer=unset static=0 name=refused restored=1 -> FAIL ::
+1817: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+1821: :: PREFS-UNSET-BUS: unset=0 body=frozen again=FAIL foreign=refused outside=refused name=einval restored=1 -> FAIL ::
+1822: :: PREFSCAP-PATH: SKIP (no busreg path record on this build) ::
+1891: :: PREFSCAP: own=ok foreign=refused system=28-settable declare_cap=64 declare_own=1 declare_foreign=refused deputy=skip -> PASS ::
+1970: [prefs] kept app.winx3.window.frame (settings/winx3 is not read yet)
+1971: [prefs] set app.winx3.window.frame="512,217,256,290" ok=1
+2309: [decision] persist n=4 ok=1
+2310: [prefs] /settings unreadable (NoSuchVolume): its saves are held
+2313: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+2333: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+2353: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+2568: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+2574: [prefs] kept system.display.idle_min (settings/display is not read yet)
+2575: [prefs] set system.display.idle_min=15 ok=1
+2580: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+2589: :: PREFS: path=/settings domains=0 loaded=0 saved=0 ns=system -> refused ::
+2661: [vfs] root-pass NONE reason=kernel-not-found-on-any-volume waited=30608ms threshold=30000ms pass=2 held=witness-fixture,tests-root disks=global=absent usb=absent sdhc=present tegra-sd=unbuilt :: BOOTSLOW: settled without a root; the held probes are released and a disk that arrives later still roots the OS through the ordinary survey ::
+2979: [vfs] root mount / = fat boot volume source=global rw=yes ::
+3039: :: BLKBUSY-FX: A=ok(errno=-11 prefs=novolume run_read=busy run_write=busy loan=true) R=FAIL(res=-9223372036854775808 waited_ms=0 scope=false) W=FAIL(res=40960 waited_ms=0 swaps=0) K=ok(res=-11 old_kept=true) P=ok(res=-11 publish_at=3 old_kept=true) X1=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=true old_kept=true) X2=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=false old_kept=true) -> FAIL ::
+3040: :: BLKBUSY: waits=5 max_ms=434 refused=0 forced=2 killed=1 released=2 declined=0 leaked=0 -> PASS ::
+
+Spec replay (x86-default.spec): MBENCH FAIL, 18/31 required, 82 forbidden hits. This lane was red in earlier rounds too. FAIL here and not in
+round 4's L1b of the same command: BLKBUSY-FX (not in that build), DESKTOPCRAFT, STARFIELD, TESTF. The last three are also FAIL in round 7's
+RING2 (the same lane on another stick).

@@ -24,7 +24,8 @@ preference decision (LAWS §Handler manifest)"). Nothing below decides a prefere
   `prefs_core::wire::fulfil` — one body for the kernel, the host and the reference tree. A load clamps out-of-range
   file values once (`[prefs] load clamped=<n>`).
 - **Loaded once per login**, and again, paced, while a file the volume refused to read is held (READSIDE10, SR10256; a change made
-  meanwhile is kept in RAM and saved over the file once it is read). `get` never does I/O (prefs.rs header). On the wire, before and after login:
+  meanwhile is kept in RAM and saved over the file once it is read; a file that does not parse is read again once it is fixed
+  or deleted). A tree is saved only as the person it was loaded for (READSIDE11). `get` never does I/O (prefs.rs header). On the wire, before and after login:
 
 ```
 f33-boot2.log:125  [05:59:57Z] [prefs] load clamped=0
