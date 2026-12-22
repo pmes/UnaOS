@@ -3582,6 +3582,11 @@ impl<D: BlockDevice> UnaFS<D> {
         self.gate_hits
     }
 
+    /// UNWINDPOISON (SR10338): the disk said that the last commit is out of its cache.
+    pub fn flush_settled(&self) -> bool {
+        !self.flush_owed
+    }
+
     /// UNWINDPOISON (SR10338): this mount's identity (a remount has another).
     pub fn mount_instance(&self) -> u64 {
         self.instance

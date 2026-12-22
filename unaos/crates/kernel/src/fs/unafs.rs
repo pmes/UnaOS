@@ -6824,8 +6824,36 @@ pub mod writeheal {
         }
         FAILS.store(0, Ordering::Relaxed);
         serial_println!("[unafs] writes open again");
+        // The person who was told of it hears "works again" when a write has LANDED, not when the disk reads again.
         let told = TOLD.load(Ordering::Relaxed);
-        OWED.store(if told == PAUSED || told == READ_ONLY { WORKS } else { NONE }, Ordering::Relaxed);
+        PROVE.store(told == PAUSED || told == READ_ONLY, Ordering::Relaxed);
+        PROVE_AT.store(0, Ordering::Relaxed);
+        OWED.store(NONE, Ordering::Relaxed);
+    }
+
+    /// "Saving works again" is owed once a write landed and the disk said so.
+    static PROVE: AtomicBool = AtomicBool::new(false);
+    static PROVE_AT: AtomicU64 = AtomicU64::new(0);
+
+    fn landed(fs: &KernelUnaFS) {
+        if fs.flush_settled() && PROVE.swap(false, Ordering::Relaxed) {
+            OWED.store(WORKS, Ordering::Relaxed);
+        }
+    }
+
+    /// The volume is open and the notice still says it is not: save (an empty commit is a whole save), at most every
+    /// [`STEP_MIN_MS`], so the notice goes without waiting for a person's own save. Never with work of another's staged.
+    fn prove(fs: &mut KernelUnaFS) {
+        let now = crate::arch::ms();
+        if !PROVE.load(Ordering::Relaxed) || !fs.ram_clean() || now < PROVE_AT.load(Ordering::Relaxed) {
+            return;
+        }
+        PROVE_AT.store(now + STEP_MIN_MS, Ordering::Relaxed);
+        if fs.commit().is_ok() {
+            landed(fs);
+        }
+        TXN_BUSY.store(false, Ordering::Relaxed); // this save's own, not the caller's
+        unsure_take();
     }
 
     /// Inside the hold, before the call runs: a paused mount asks the disk again when its time has come.
@@ -6834,14 +6862,17 @@ pub mod writeheal {
         fs.set_auto_reopen(false); // this mount is asked here, at this pace, and nowhere else
         if !fs.writes_closed() {
             opened(); // a remount
-            return;
+            return prove(fs);
         }
         let now = crate::arch::ms();
         if STATE.load(Ordering::Relaxed) != PAUSED || now < NEXT_AT.load(Ordering::Relaxed) {
             return;
         }
         match fs.reopen_writes() {
-            Ok(()) => opened(),
+            Ok(()) => {
+                opened();
+                prove(fs);
+            }
             Err(e) => {
                 let busy = TXN_BUSY.swap(false, Ordering::Relaxed);
                 if !busy && ERRS.fetch_add(1, Ordering::Relaxed) + 1 >= ERR_ASKS {
@@ -6863,6 +6894,7 @@ pub mod writeheal {
         let bad = WRITE_ERR.swap(false, Ordering::Relaxed);
         if durable {
             FAILS.store(0, Ordering::Relaxed);
+            landed(fs);
         } else if bad && !busy && FAILS.fetch_add(1, Ordering::Relaxed) + 1 >= FAIL_MAX && !fs.writes_closed() {
             fs.close_writes();
             read_only("the disk refused several writes in a row");
@@ -6903,8 +6935,8 @@ pub mod writeheal {
 
     fn words(owed: u8) -> (&'static [u8], super::String) {
         match owed {
-            PAUSED => (PAUSE_TITLE, alloc::format!("The disk of {} is busy and takes no changes right now.\nFiles on it can still be opened.\nThis message goes away when saving works again.", NAME)),
-            READ_ONLY => (RO_TITLE, alloc::format!("The disk of {} reported an error. Nothing more can be saved\nto it until this computer is restarted.\nFiles that can still be read can be copied to another disk.", NAME)),
+            PAUSED => (PAUSE_TITLE, alloc::format!("Nothing can be saved to the disk of {} right now.\nFiles already saved on it can still be opened.\nThis message goes away when saving works again.", NAME)),
+            READ_ONLY => (RO_TITLE, alloc::format!("The disk of {} reported an error. Nothing more can be saved\nto it until it is checked. Restarting this computer checks it.\nFiles that can still be read can be copied to another disk.", NAME)),
             _ => (b"Storage", alloc::format!("Saving works again on {}.", NAME)),
         }
     }
