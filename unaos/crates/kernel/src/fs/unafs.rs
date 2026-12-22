@@ -6731,9 +6731,9 @@ fn fixture_root_taken(names: &[&str], need_no_snapshots: bool) -> Option<String>
 // busy under the render task, or really failed) the mount refused every later write until the machine was restarted.
 // Now such a mount is CLOSED to writes and reads go on from the last saved state. What happens next is decided here,
 // inside the MOUNT hold, before and after each call:
-//   PAUSED     the disk was only busy: it is asked again after 1 s, 2 s, 4 s … 60 s; a write meanwhile is a busy disk.
-//   READ-ONLY  the disk answered an error to that read, or refused FAIL_MAX writes in a row: not asked again; only a
-//              remount (a restart) opens it.
+//   PAUSED     the disk is asked again after 1 s, 2 s, 4 s … 60 s while it is busy; an error (a disk that is being set up
+//              again answers one too) ends the asking at the ERR_ASKS-th. A write meanwhile is answered as busy.
+//   READ-ONLY  those errors, or FAIL_MAX refused writes in a row: not asked again; only a remount (a restart) opens it.
 // The person is told which, and told when saving works again.
 
 pub mod writeheal {
@@ -6751,6 +6751,9 @@ pub mod writeheal {
     static SINCE: AtomicU64 = AtomicU64::new(0);
     const STEP_MIN_MS: u64 = 1_000;
     const STEP_MAX_MS: u64 = 60_000;
+    /// How many of those asks may answer an error (not busy) before the volume is read-only.
+    const ERR_ASKS: u8 = 3;
+    static ERRS: AtomicU8 = AtomicU8::new(0);
     /// A shorter pause is not worth a notice.
     const SAY_AFTER_MS: u64 = 5_000;
     /// Calls in a row whose write the disk refused (not busy), and the most of them before the volume is read-only.
@@ -6804,14 +6807,15 @@ pub mod writeheal {
         }
     }
 
-    fn paused(now: u64) {
+    fn paused(now: u64, busy: bool) {
         if STATE.swap(PAUSED, Ordering::Relaxed) == PAUSED {
             return;
         }
         SINCE.store(now, Ordering::Relaxed);
         STEP_MS.store(STEP_MIN_MS, Ordering::Relaxed);
         NEXT_AT.store(now + STEP_MIN_MS, Ordering::Relaxed);
-        serial_println!("[unafs] writes paused: the disk was busy when a failed write was undone; reads go on from the last saved state");
+        ERRS.store(0, Ordering::Relaxed);
+        serial_println!("[unafs] writes paused: the disk {} when a failed write was undone; reads go on from the last saved state", if busy { "was busy" } else { "answered an error" });
     }
 
     fn opened() {
@@ -6838,15 +6842,18 @@ pub mod writeheal {
         }
         match fs.reopen_writes() {
             Ok(()) => opened(),
-            Err(_) if TXN_BUSY.swap(false, Ordering::Relaxed) => {
-                let step = STEP_MS.load(Ordering::Relaxed);
-                STEP_MS.store((step * 2).min(STEP_MAX_MS), Ordering::Relaxed);
-                NEXT_AT.store(now + STEP_MS.load(Ordering::Relaxed), Ordering::Relaxed);
+            Err(e) => {
+                let busy = TXN_BUSY.swap(false, Ordering::Relaxed);
+                if !busy && ERRS.fetch_add(1, Ordering::Relaxed) + 1 >= ERR_ASKS {
+                    return read_only(&alloc::format!("the last saved state could not be read ({:?})", e));
+                }
+                let step = (STEP_MS.load(Ordering::Relaxed) * 2).min(STEP_MAX_MS);
+                STEP_MS.store(step, Ordering::Relaxed);
+                NEXT_AT.store(now + step, Ordering::Relaxed);
                 if now.saturating_sub(SINCE.load(Ordering::Relaxed)) >= SAY_AFTER_MS && TOLD.load(Ordering::Relaxed) != PAUSED {
                     OWED.store(PAUSED, Ordering::Relaxed);
                 }
             }
-            Err(e) => read_only(&alloc::format!("the last saved state could not be read ({:?})", e)),
         }
     }
 
@@ -6864,7 +6871,7 @@ pub mod writeheal {
             return (false, false);
         }
         if STATE.load(Ordering::Relaxed) == OPEN {
-            if busy { paused(crate::arch::ms()) } else { read_only("the last saved state could not be read") }
+            paused(crate::arch::ms(), busy);
         }
         (true, refused && STATE.load(Ordering::Relaxed) == PAUSED)
     }
@@ -6953,10 +6960,10 @@ pub mod writeheal {
             Err(SectorError::Io(String::from("refused by tests writeheal")))
         }
 
-        /// A write and its clean-up fail, twice. Busy: the volume is paused, the file reads as last saved, and it takes
-        /// writes again by itself once the disk answers. A disk error: the same reads, but no write until a remount, and
-        /// the person is told both ends.
-        /// `:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved latched=1 remount_write=ok told=ro+works -> PASS ::`
+        /// A write and its clean-up fail, three times. Busy: the volume is paused, the file reads as last saved, and it takes
+        /// writes again by itself once the disk answers. A disk error that passes: the same. A disk error that stays: the
+        /// same reads, but no write until a remount, and the person is told both ends.
+        /// `:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved later_write=ok | errors latched=1 remount_write=ok told=ro+works -> PASS ::`
         pub fn selftest() {
             const LEAF: &str = "writeheal.tmp";
             let skip = |why: &str| serial_println!(":: WRITEHEAL: SKIP ({}) ::", why);
@@ -6994,12 +7001,18 @@ pub mod writeheal {
             let c1 = closed();
             let r1 = reads(b"first");
             WHO.store(0, Ordering::Release);
-            let t0 = crate::arch::ms();
-            let mut l1 = write(b"later");
-            while l1 == "busy" && crate::arch::ms().saturating_sub(t0) < 10_000 {
-                crate::arch::sched::sleep_ticks(50);
-                l1 = write(b"later");
-            }
+            // Ask again until the volume says something else than "busy".
+            let until = |d: &[u8]| {
+                let t0 = crate::arch::ms();
+                loop {
+                    let r = write(d);
+                    if r != "busy" || crate::arch::ms().saturating_sub(t0) >= 15_000 {
+                        return r;
+                    }
+                    crate::arch::sched::sleep_ticks(50);
+                }
+            };
+            let l1 = until(b"later");
 
             AS_BUSY.store(false, Ordering::Relaxed);
             WHO.store(me, Ordering::Release);
@@ -7007,7 +7020,13 @@ pub mod writeheal {
             let c2 = closed();
             let r2 = reads(b"later");
             WHO.store(0, Ordering::Release);
-            let latched = write(b"lost!") == "refused" && reads(b"later");
+            let l3 = until(b"again");
+
+            WHO.store(me, Ordering::Release);
+            let _ = write(b"lost!");
+            let gone = until(b"lost!") == "refused"; // the last ask was answered with an error too
+            WHO.store(0, Ordering::Release);
+            let latched = gone && write(b"lost!") == "refused" && reads(b"again");
             super::super::force_remount();
             let l2 = write(b"final");
             let r3 = reads(b"final");
@@ -7015,10 +7034,10 @@ pub mod writeheal {
             let _ = with_unafs(|fs| fs.unlink(var, LEAF));
             ON.store(false, Ordering::Release);
             let said = told & (1 << super::READ_ONLY | 1 << super::WORKS) == (1 << super::READ_ONLY | 1 << super::WORKS);
-            let ok = w1 == "busy" && c1 && r1 && l1 == "ok" && w2 == "refused" && c2 && r2 && latched && l2 == "ok" && r3 && said;
+            let ok = w1 == "busy" && c1 && r1 && l1 == "ok" && w2 == "refused" && c2 && r2 && l3 == "ok" && latched && l2 == "ok" && r3 && said;
             serial_println!(
-                ":: WRITEHEAL: busy write={} closed={} read={} later_write={} | error write={} closed={} read={} latched={} remount_write={} told={} -> {} ::",
-                w1, c1 as u8, word(r1), l1, w2, c2 as u8, word(r2), latched as u8, l2, if said { "ro+works" } else { "FAIL" }, if ok { "PASS" } else { "FAIL" }
+                ":: WRITEHEAL: busy write={} closed={} read={} later_write={} | error write={} closed={} read={} later_write={} | errors latched={} remount_write={} told={} -> {} ::",
+                w1, c1 as u8, word(r1), l1, w2, c2 as u8, word(r2), l3, latched as u8, l2, if said { "ro+works" } else { "FAIL" }, if ok { "PASS" } else { "FAIL" }
             );
         }
 
