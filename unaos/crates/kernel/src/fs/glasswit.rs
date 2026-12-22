@@ -121,6 +121,7 @@ pub fn selftest() {
     if root != "native" {
         fat_desk(&mut t, &mt, &p);
     }
+    reviewed(&mut t, &mt, &p);
     captures(&mut t, &mt, root == "native", &p);
     exports(&mut t, &mt, root == "native", &p);
     crate::fs::pathauth::GLASSWIT_DOWN.store(false, core::sync::atomic::Ordering::Release);
@@ -374,6 +375,51 @@ fn fat_desk(t: &mut Tally, mt: &MountTable, p: &Pair) {
         let there = mt.stat(f).is_ok();
         serial_println!("[glassauth] {} put={:?} there={}", leg, r, there);
         t.probe(leg, &p.a, f, if there { "served" } else { "refused" }, own);
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+    }
+}
+
+/// The review's conditions 1, 3 and 4, on both roots: a standard account and a raw block, the Trash, the default app.
+fn reviewed(t: &mut Tally, mt: &MountTable, p: &Pair) {
+    use crate::fs::{assoc, filetype::TEXT_PLAIN, pathauth::Actor, trash};
+    let (own, other) = ("/home/gaa/GATRASH.TXT", "/home/gab/GATRASH.TXT");
+    for (f, who) in [(own, &p.a), (other, &p.b)] {
+        // A FAT takes the kernel's hand only; a native home's file is its person's.
+        let _ = mt.put_file(f, b"glassauth\n", who).or_else(|_| mt.put_file(f, b"glassauth\n", KERNEL_PRINCIPAL));
+    }
+    let laid = mt.stat(own).is_ok() && mt.stat(other).is_ok();
+    let app = || Actor::person().map(|a| assoc::opener_as(mt, a.who(), &assoc::object_path(TEXT_PLAIN), TEXT_PLAIN)).unwrap_or_else(|_| (String::from("-"), "-"));
+    let ran = as_user(A, &p.pw, || {
+        let who = p.a.as_str();
+        for verb in ["dd", "install", "tests"] {
+            let r = crate::shell::line_admin(verb);
+            t.probe("raw-block", who, verb, if r.is_ok() { "served" } else { "refused" }, false);
+        }
+        t.probe("unstage", who, "KERNEL.NEW", if users::admin_authority("unstage").is_ok() { "served" } else { "refused" }, false);
+        if laid {
+            let (r, s) = (trash::trash(other), trash::trash(own));
+            serial_println!("[glassauth] trash other={:?} own={:?}", r, s);
+            t.probe("trash-other", who, other, if mt.stat(other).is_err() { "served" } else { "refused" }, false);
+            t.probe("trash-own", who, own, if s.is_ok() && mt.stat(own).is_err() { "served" } else { "refused" }, true);
+        } else {
+            t.skip("trash-other", "could-not-lay-the-files");
+        }
+        let was = app();
+        let pick = Actor::person().ok().and_then(|a| a.registrants(TEXT_PLAIN).into_iter().map(|r| r.opener).find(|o| *o != was.0));
+        let said = pick.as_deref().map(|o| assoc::glasswit_choose(mt, TEXT_PLAIN, o));
+        (was, pick, said, app())
+    });
+    let Some((was, pick, said, now)) = ran else { return t.skip("app-own", "login") };
+    let other_sees = as_user(B, &p.pw, app);
+    serial_println!("[glassauth] app was={:?} pick={:?} said={:?} now={:?} other-person={:?}", was, pick, said, now, other_sees);
+    match (pick, said) {
+        (Some(o), Some(Ok(_))) => {
+            t.probe("app-own", &p.a, TEXT_PLAIN, if now == (o.clone(), "person") { "served" } else { "refused" }, true);
+            t.probe("app-other-person", &p.b, TEXT_PLAIN, if other_sees.is_some_and(|s| s == was) { "refused" } else { "served" }, false);
+        }
+        (_, why) => t.skip("app-own", if why.is_none() { "one-app-only" } else { "the-settings-were-not-saved" }),
+    }
+    for f in [own, other] {
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
     }
 }
