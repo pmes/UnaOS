@@ -257,6 +257,11 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, Error> {
                 if idat_done {
                     return Err(Error::Malformed("IDAT chunks not consecutive"));
                 }
+                if !seen_idat {
+                    // THUMB-FIRST-SCREEN (SR1608): once, at most what the file still holds: growing it a chunk at a time
+                    // held up to three times the stream while it was copied over.
+                    idat.try_reserve_exact(len + (bytes.len() - pos)).map_err(|_| Error::OutOfMemory)?;
+                }
                 seen_idat = true;
                 idat.extend_from_slice(data);
             }
@@ -573,6 +578,17 @@ fn s16(v: u16) -> u8 {
 
 /// Convert one unfiltered scanline of `w` pixels to RGBA8.
 fn expand_row(h: &Header, pal: &[[u8; 4]], trns: &Trns, line: &[u8], w: usize, out: &mut [u8]) {
+    // THUMB-FIRST-SCREEN (SR1616): the two everyday shapes, 8-bit colour with no key colour and with alpha, as they lie.
+    match (h.ctype, h.depth, trns) {
+        (2, 8, Trns::None) => {
+            for (o, p) in out[..w * 4].as_chunks_mut::<4>().0.iter_mut().zip(line[..w * 3].as_chunks::<3>().0) {
+                *o = [p[0], p[1], p[2], 255];
+            }
+            return;
+        }
+        (6, 8, _) => return out[..w * 4].copy_from_slice(&line[..w * 4]),
+        _ => {}
+    }
     let d = h.depth as usize;
     // The `i`-th sample of the line at the image's bit depth (packed MSB-first, §7.2).
     let sample = |i: usize| -> u16 {

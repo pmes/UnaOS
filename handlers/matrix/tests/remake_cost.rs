@@ -8,10 +8,15 @@
 //!
 //! Cold: the file is synced and its pages dropped (`posix_fadvise` DONTNEED, this file's only) before every run. The
 //! peak is a counting allocator's, above what was held before the call. Bytes and reads are the worker's own source's.
+//! `thumbfast_*` (LEDGER SR1608, SR1609, SR1611): folders of one kind, the screens left and come back to at each cache
+//! size, and how long a making nobody wants any more still runs.
 
 #[path = "../../../unaos/libs/media/pixel_core/tests/common/jpeg_synth.rs"]
 #[allow(dead_code)]
 mod jpeg_synth;
+#[path = "../../../unaos/libs/media/thumb_core/tests/common/embed.rs"]
+#[allow(dead_code)]
+mod embed;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
@@ -278,4 +283,176 @@ fn thumbremakecost_folder_of_5000() {
     let before = svc.stats().cache_hits;
     let (first, all, _) = fill(&mut c, &asks);
     println!("REMAKE back to the first screen: first {first:?}, all {all:?}, {} of {} from the memory cache", svc.stats().cache_hits - before, asks.len());
+}
+
+// ---- THUMBFAST: one kind a folder, the cache, and what a dropped making still costs ----
+
+fn load() -> String {
+    std::fs::read_to_string("/proc/loadavg").unwrap().split(' ').next().unwrap().into()
+}
+
+/// A folder of `n` names over `copies` separate copies of `bytes`, and the copies.
+fn folder_of(home: &Path, ext: &str, bytes: &[u8], copies: usize, n: usize) -> (PathBuf, Vec<Row>, Vec<PathBuf>) {
+    let (store, folder) = (home.join(format!("store-{ext}")), home.join(format!("folder-{ext}")));
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    let ext = ext.rsplit('-').next().unwrap();
+    let copies: Vec<PathBuf> = (0..copies)
+        .map(|i| {
+            let p = store.join(format!("{i:03}.{ext}"));
+            std::fs::write(&p, bytes).unwrap();
+            p
+        })
+        .collect();
+    let rows = (0..n)
+        .map(|i| {
+            let name = format!("IMG_{i:04}.{ext}");
+            std::fs::hard_link(&copies[i % copies.len()], folder.join(&name)).unwrap();
+            Row { path: format!("/{name}"), name, kind: matrix_core::Kind::File, depth: 0 }
+        })
+        .collect();
+    (folder, rows, copies)
+}
+
+/// Ask until every answer is final: when the first picture showed, when every cell showed one, when every one was the
+/// real one.
+fn screen(c: &mut ThumbClient, asks: &[Ask]) -> [f64; 3] {
+    let t = Instant::now();
+    let mut at = [None; 3];
+    loop {
+        c.pass();
+        let (mut pending, mut first, mut any) = (0, 0, false);
+        for a in asks {
+            match c.preview(a) {
+                Preview::Pending => pending += 1,
+                Preview::Still { .. } => any = true,
+                _ => {}
+            }
+            first += c.more(a) as u32;
+        }
+        let now = t.elapsed().as_secs_f64();
+        for (k, done) in [any, pending == 0, pending == 0 && first == 0].into_iter().enumerate() {
+            if done && at[k].is_none() {
+                at[k] = Some(now);
+            }
+        }
+        if let [Some(a), Some(b), Some(c)] = at {
+            return [a, b, c];
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+const SCREENS: [(&str, Mode, View); 3] = [
+    ("list 280x600", Mode::List, View { w: 280, h: 600, scroll: 0 }),
+    ("grid 960x600", Mode::Grid, View { w: 960, h: 600, scroll: 0 }),
+    ("grid 1920x1000", Mode::Grid, View { w: 1920, h: 1000, scroll: 0 }),
+];
+
+#[test]
+#[ignore]
+fn thumbfast_first_screens() {
+    let d = dir();
+    made_here(&d);
+    let home = tempfile::tempdir_in(&d).unwrap();
+    // REMAKE_ONLY: some of the folders (a-jpg,png); REMAKE_RUNS: how many times each screen (5).
+    let only = std::env::var("REMAKE_ONLY").unwrap_or_default();
+    let times: usize = std::env::var("REMAKE_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(5);
+    let read = |f: &str| std::fs::read(d.join(f)).unwrap();
+    let small = jpeg_synth::write(&jpeg_synth::Spec::new(160, 120, jpeg_synth::S420, jpeg_synth::photo));
+    let with_exif = embed::exif(&read("jpg-12mp.jpg"), 1, Some(&small));
+    println!("REMAKE | a folder of 5,000 | screen | asks | first picture | every cell shows one | every one the real one | load |");
+    for (what, ext, bytes, copies) in [
+        ("12 MP JPEG, no small picture inside", "a-jpg", read("jpg-12mp.jpg"), 153),
+        ("12 MP JPEG with one", "b-jpg", with_exif, 153),
+        ("PNG screenshots", "png", read("png-screenshot.png"), 153),
+        ("24 MP camera RAW", "arw", read("raw-24mp-craw.arw"), 40),
+    ] {
+        if !only.is_empty() && !only.split(',').any(|o| o == ext) {
+            continue;
+        }
+        let (folder, rows, copies) = folder_of(home.path(), ext, &bytes, copies, 5000);
+        for (screen_is, mode, view) in SCREENS {
+            let mut runs: Vec<[f64; 3]> = Vec::new();
+            let asks = browse::asks(&rows, mode, view);
+            let l = load();
+            for _ in 0..times {
+                drop_pages(&copies);
+                let mut c = ThumbService::new(Config::default()).client(folder.clone());
+                runs.push(screen(&mut c, &asks));
+            }
+            let col = |k: usize| {
+                let mut v: Vec<f64> = runs.iter().map(|r| r[k]).collect();
+                v.sort_by(f64::total_cmp);
+                format!("{:.2} s ({:.2}-{:.2})", v[times / 2], v[0], v[times - 1])
+            };
+            println!("REMAKE | {what} | {screen_is} | {} | {} | {} | {} | {l} |", asks.len(), col(0), col(1), col(2));
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+        copies.iter().for_each(|p| std::fs::remove_file(p).unwrap());
+    }
+}
+
+#[test]
+#[ignore]
+fn thumbfast_cache_sweep() {
+    // Going down a folder a screen at a time and back up: how many of a screen's pictures are still in memory, by how
+    // many screens ago it was left. The count depends on the cache and the screen alone, so small photos stand in.
+    let home = tempfile::tempdir().unwrap();
+    let small = jpeg_synth::write(&jpeg_synth::Spec::new(320, 240, jpeg_synth::S420, jpeg_synth::photo));
+    let (folder, rows, _) = folder_of(home.path(), "jpg", &small, 1, 3200);
+    println!("REMAKE | screen | cache | kept, of a screen left 1, 2, 3, ... 12 screens ago |");
+    for (screen_is, w, h) in [("grid 960x600 (48)", 960, 600), ("grid 1920x1000 (153)", 1920, 1000)] {
+        let step = (h + browse::CELL - 1) / browse::CELL * browse::CELL;
+        for mb in [8usize, 16, 32, 64] {
+            let svc = ThumbService::new(Config { cache_bytes: mb << 20, ..Config::default() });
+            let mut c = svc.client(folder.clone());
+            let asks = |k: i32| browse::asks(&rows, Mode::Grid, View { w, h, scroll: k * step });
+            (0..13).for_each(|k| { screen(&mut c, &asks(k)); });
+            let kept: Vec<String> = (1..=12)
+                .map(|ago| {
+                    // Each asked of a fresh walk's end: the walk back itself would refill the cache.
+                    let svc = ThumbService::new(Config { cache_bytes: mb << 20, ..Config::default() });
+                    let mut c = svc.client(folder.clone());
+                    (0..13).for_each(|k| { screen(&mut c, &asks(k)); });
+                    let before = svc.stats().cache_hits;
+                    let a = asks(12 - ago);
+                    screen(&mut c, &a);
+                    format!("{}%", (svc.stats().cache_hits - before) as usize * 100 / a.len())
+                })
+                .collect();
+            println!("REMAKE | {screen_is} | {mb} MB | {} |", kept.join(" "));
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn thumbfast_dropped_making_still_runs() {
+    let d = dir();
+    made_here(&d);
+    println!("REMAKE | file | let go of 12 ms after it began, it still ran (median of 7, least-most) |");
+    for f in ["jpg-12mp.jpg", "jpg-48mp.jpg", "png-screenshot.png", "png-6mp-photo.png", "film-h264-1080p-moov-end.mp4", "film-h264-4k-phone.mp4", "raw-24mp-craw.arw"] {
+        let mut v: Vec<f64> = (0..7)
+            .map(|_| {
+                let svc = ThumbService::new(Config::default());
+                let mut c = svc.client(d.clone());
+                c.pass();
+                c.preview(&Ask { path: format!("/{f}"), kind: kind_of(f).unwrap(), max_w: 96, max_h: 72, max_bytes: 2048, max_lines: 6 });
+                while svc.started().is_empty() {
+                    std::thread::yield_now();
+                }
+                std::thread::sleep(Duration::from_millis(12)); // into its decode
+                c.pass();
+                c.pass();
+                let t = Instant::now();
+                while !svc.idle() {
+                    std::thread::yield_now();
+                }
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        v.sort_by(f64::total_cmp);
+        println!("REMAKE | {f} | {:.0} ms ({:.0}-{:.0}) |", v[3], v[0], v[6]);
+    }
 }

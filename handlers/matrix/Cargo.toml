@@ -30,7 +30,7 @@ usage_core = { path = "../../unaos/libs/fs/usage_core", features = ["unafs"] }
 # AMBERTHUMBS (SR1485): the by-size view's pictures. thumb_core decides what a file shows (no_std, shared); rustix's
 # safe `open` gives the one checked open its O_NOFOLLOW / O_NONBLOCK / O_NOATIME (the same crate and features Stria links).
 thumb_core = { path = "../../unaos/libs/media/thumb_core" }
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["fs", "time"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -39,3 +39,5 @@ font_core = { path = "../../unaos/libs/text/font_core" }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 # THUMB-REMAKE-COST (SR1593): the measure writes its own camera RAW with raw_core's in-tree writer; a dev edge only.
 raw_core = { path = "../../unaos/libs/media/raw_core" }
+# THUMB-EXIF-SMALL (SR1609): the tests write photos with an EXIF block (thumb_core's tests/common/embed.rs); a dev edge only.
+pixel_core = { path = "../../unaos/libs/media/pixel_core" }

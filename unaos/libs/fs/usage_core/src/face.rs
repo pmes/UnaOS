@@ -206,6 +206,9 @@ pub struct Face {
     pub cands: Vec<Candidate>,
     /// Candidates picked for removal, in the order picked.
     pub picked: Vec<usize>,
+    /// USAGE-CANDIDATES-KEYS (SR1615): where the keyboard stands in the outdated list, and whether a key moved it there
+    /// (then it is framed) or a click left it there.
+    cand_at: Option<(usize, bool)>,
     /// The card on screen, if any.
     pub card: Option<Card>,
     /// How long the pointer rests before the card shows (the face's to set).
@@ -240,6 +243,7 @@ impl Face {
             rows: Vec::new(),
             cands,
             picked: Vec::new(),
+            cand_at: None,
             card: None,
             dwell_ms: 500,
             now_ms: 0,
@@ -610,17 +614,30 @@ impl Face {
                         }
                         Panel::Candidates => {
                             if let Some(r) = self.row_at(y) {
-                                match self.picked.iter().position(|&p| p == r) {
-                                    Some(k) => {
-                                        self.picked.remove(k);
-                                    }
-                                    None => self.picked.push(r),
-                                }
+                                self.pick(r);
+                                self.cand_at = Some((r, false));
                             }
                         }
                         Panel::Versions(_) => {}
                     }
                 }
+            }
+            // USAGE-CANDIDATES-KEYS (SR1615): while the outdated list shows, its keys are its own (they moved the hidden
+            // list's selection, and Enter went into a folder nobody saw). Only rows on the screen are reached.
+            Input::Key(k @ (Key::Up | Key::Down | Key::Enter | Key::Char(' ')), _) if self.panel == Panel::Candidates => {
+                let n = self.cands.len().min((self.pane_rect().h.max(0) / ROW) as usize);
+                let at = self.cand_at.map(|c| c.0).filter(|&r| r < n);
+                let to = match (k, at) {
+                    (Key::Down, Some(r)) => Some((r + 1).min(n - 1)),
+                    (Key::Up, Some(r)) => Some(r.saturating_sub(1)),
+                    (Key::Up | Key::Down, None) => (n > 0).then_some(0),
+                    (_, Some(r)) => {
+                        self.pick(r);
+                        Some(r)
+                    }
+                    (_, None) => None,
+                };
+                self.cand_at = to.map(|r| (r, true));
             }
             Input::Key(k, mods) => match k {
                 Key::Enter => {
@@ -686,6 +703,7 @@ impl Face {
                 },
                 Key::Char('c') => {
                     self.panel = if self.panel == Panel::Candidates { Panel::List } else { Panel::Candidates };
+                    self.cand_at = None;
                 }
                 Key::Char('m') => {
                     self.mode = if self.mode == Mode::Kind { Mode::Age } else { Mode::Kind };
@@ -723,6 +741,21 @@ impl Face {
             },
         }
         fx
+    }
+
+    /// Candidate `r` picked, or put back.
+    fn pick(&mut self, r: usize) {
+        match self.picked.iter().position(|&p| p == r) {
+            Some(k) => {
+                self.picked.remove(k);
+            }
+            None => self.picked.push(r),
+        }
+    }
+
+    /// The outdated list's row the keyboard is on (framed), if a key put it there.
+    pub fn candidate_row(&self) -> Option<usize> {
+        self.cand_at.filter(|c| c.1).map(|c| c.0)
     }
 
     /// Show the card for `item` near `anchor`, describing `cell`.
@@ -798,13 +831,17 @@ impl Face {
     fn poll_card(&mut self, previews: &mut dyn Previews) -> bool {
         let Some(c) = self.card.as_mut() else { return false };
         let (Some(kind), Some(path)) = (c.content.kind, c.content.path.clone()) else { return false };
-        if matches!(c.answer, Some(ref a) if *a != Preview::Pending) {
-            return false;
-        }
         let (bw, bh) = if c.layout.boxr.w > 0 { (c.layout.boxr.w as u32, c.layout.boxr.h as u32) } else { (card::BOX_W, card::BOX_H) };
         let ask = Ask { path, kind, max_w: bw, max_h: bh, max_bytes: MAX_BYTES, max_lines: MAX_LINES };
+        let had = matches!(c.answer, Some(ref a) if *a != Preview::Pending);
+        if had && !previews.more(&ask) {
+            return false;
+        }
         c.asks += 1;
         let a = card::accept(&ask, previews.preview(&ask));
+        if had && a == Preview::Pending {
+            return false;
+        }
         let changed = c.answer.as_ref() != Some(&a);
         c.answer = Some(a);
         changed
@@ -1138,6 +1175,13 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
                         fill(&mut px, w, h, Rect::new(pr.x + 1, y, 3, ROW), rgba(p::STATUS_CRITICAL));
                     }
                     fill(&mut px, w, h, Rect::new(pr.x + 6, y + ROW - 1, pr.w - 12, 1), tok(p::LINE_SUBTLE, d));
+                    if f.candidate_row() == Some(k) {
+                        // The keyboard's frame, over the picked band, clear of its red edge.
+                        let (r, ink) = (Rect::new(pr.x + 4, y, pr.w - 4, ROW), rgba(p::ACCENTS[0]));
+                        for e in [Rect::new(r.x, r.y, r.w, 2), Rect::new(r.x, r.y + r.h - 2, r.w, 2), Rect::new(r.x + r.w - 2, r.y, 2, r.h), Rect::new(r.x, r.y, 2, r.h)] {
+                            fill(&mut px, w, h, e, ink);
+                        }
+                    }
                 }
             }
             Panel::Versions(i) => {

@@ -34,8 +34,10 @@ use crate::treemap::Rect;
 pub const SETTLE_MS: u64 = 80;
 /// The host's dwell: a row's card shows once the pointer or the focus has rested on it this long (the usage view's).
 pub const DWELL_MS: u64 = 500;
-/// The most asks one browser makes in a pass.
-pub const MAX_ASKS: usize = 64;
+/// The most asks one browser makes in a pass: every picture a viewport can show. A grid on a 3840 x 2160 screen has 680
+/// cells, on 1920 x 1000 it has 153. THUMB-FIRST-SCREEN (LEDGER SR1608): at 64, taken of ALL the visible items whether
+/// answered or not, a window with more never showed the rest.
+pub const MAX_ASKS: usize = 1024;
 
 /// The list's row, its indent a depth, its picture (at the name's start) and the gap before the name.
 pub const ROW_H: i32 = 27;

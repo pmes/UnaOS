@@ -1,0 +1,29 @@
+This tree, load 6.0 to 6.4 (thumbremakecost_*); the same at 49f614e92 is baseline-49f614e92.txt (load 3.7 to 5.6).
+REMAKE folder: 5000 names, 132 separate files, 25.9 GB as named
+REMAKE first screen, list 280x600: 20 asks, 20 pictures, first 190.983969ms, all 1.162027224s
+REMAKE the same screen again, still held: 7.384µs
+REMAKE first screen, grid 960x600: 41 asks, 41 pictures, first 147.667418ms, all 1.972097778s
+REMAKE the same screen again, still held: 66.208µs
+REMAKE every picture: 4200 asked, 4200 pictures, 175.479846416s (page drops 410.125715ms left out), runs 4200 timed out 0, cache (33547040, 33554432)
+REMAKE back to the first screen: first 170.285256ms, all 2.444291034s, 0 of 41 from the memory cache
+REMAKE | file | bytes | shows | cold ms (median of 5, least-most) | bytes read | reads | peak MB |
+REMAKE | film-av1-1080p.mp4 | 2014954 | Nothing(NoPicture) | 0.1 (0.1-0.4) | 34007 | 6 | 0.0 |
+REMAKE | film-h264-1080p-faststart.mp4 | 31852638 | picture 160x90 | 128.0 (124.9-133.3) | 458402 | 18 | 17.9 |
+REMAKE | film-h264-1080p-moov-end.mp4 | 31852638 | picture 160x90 | 126.5 (111.4-130.9) | 462086 | 21 | 17.9 |
+REMAKE | film-h264-1080p.mkv | 31854743 | picture 160x90 | 96.9 (92.9-170.4) | 7739517 | 256 | 17.9 |
+REMAKE | film-h264-4k-phone.mp4 | 27721471 | picture 160x90 | 497.9 (402.8-638.1) | 2296936 | 78 | 72.1 |
+REMAKE | film-hevc-4k-phone.mp4 | 7910098 | Nothing(NoPicture) | 0.2 (0.1-0.4) | 37009 | 6 | 0.1 |
+REMAKE | film-vp9-1080p.webm | 5756236 | picture 160x90 | 122.6 (107.4-171.2) | 2280580 | 100 | 18.5 |
+REMAKE | jpg-12mp-progressive.jpg | 2319365 | picture 160x120 | 88.0 (81.9-89.9) | 2319365 | 71 | 39.7 |
+REMAKE | jpg-12mp.jpg | 2877855 | picture 160x120 | 53.3 (52.1-55.6) | 2877855 | 88 | 9.4 |
+REMAKE | jpg-48mp.jpg | 10317726 | picture 160x120 | 206.6 (206.3-210.9) | 10317726 | 315 | 36.2 |
+REMAKE | png-6mp-photo.png | 13537204 | picture 160x106 | 211.5 (210.4-222.9) | 13537204 | 414 | 69.1 |
+REMAKE | png-screenshot.png | 2606918 | picture 55x120 | 55.1 (54.0-55.7) | 2606918 | 80 | 26.0 |
+REMAKE | raw-24mp-14bit.arw | 48480962 | picture 160x106 | 8.5 (8.3-12.9) | 613986 | 19 | 2.2 |
+REMAKE | raw-24mp-craw.arw | 24416962 | picture 160x106 | 8.5 (8.4-8.7) | 613986 | 19 | 2.2 |
+REMAKE | sound-10min.wav | 105840078 | strip of 40 | 17.1 (15.6-17.3) | 2686976 | 82 | 0.2 |
+REMAKE | sound-4min.flac | 25653279 | Nothing(OverBudget) | 18.2 (17.9-19.4) | 4194304 | 128 | 0.4 |
+REMAKE | sound-4min.m4a | 5808208 | strip of 40 | 99.4 (97.9-102.3) | 361636 | 521 | 1.4 |
+REMAKE | sound-4min.mp3 | 5761611 | strip of 40 | 77.3 (76.3-79.7) | 1376256 | 42 | 0.3 |
+REMAKE | sound-4min.opus | 2740014 | Nothing(NoPicture) | 0.1 (0.1-0.2) | 65536 | 2 | 0.1 |
+REMAKE | text-300kb.txt | 306893 | 6 lines | 0.0 (0.0-0.1) | 2048 | 1 | 0.0 |

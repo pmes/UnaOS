@@ -51,11 +51,21 @@ pub fn decode_preview(bytes: &[u8]) -> Result<Image, Error> {
 
 fn preview_of(info: &raw_core::RawInfo, bytes: &[u8]) -> Result<Image, Error> {
     let (o, l) = info.preview_in(bytes.len() as u64).ok_or(map_err(raw_core::Error::NoPreview))?;
-    let mut img = crate::jpeg::decode(&bytes[o as usize..(o + l) as usize])?;
+    Ok(upright(info, crate::jpeg::decode(&bytes[o as usize..(o + l) as usize])?))
+}
+
+/// The preview's orientation: its own, else the TIFF's IFD0's.
+fn upright(info: &raw_core::RawInfo, mut img: Image) -> Image {
     if img.orientation == 1 {
         img.orientation = info.orientation;
     }
-    Ok(img)
+    img
+}
+
+/// THUMB-RAW-PREVIEW (SR1610): the preview at 1/2, 1/4 or 1/8 of its size ([`crate::jpeg::decode_scaled`]), from its own
+/// bytes alone (`jpeg`: the span `info.preview` names), so a caller reads the head and that span, never the raw.
+pub fn preview_scaled(info: &raw_core::RawInfo, jpeg: &[u8], at_least: (u32, u32), limits: crate::jpeg::ScaleLimits) -> Result<Image, Error> {
+    Ok(upright(info, crate::jpeg::decode_scaled(jpeg, at_least, limits)?.image))
 }
 
 /// The raw strip of a whole file, developed at full size (bilinear) to RGBA8 sRGB.

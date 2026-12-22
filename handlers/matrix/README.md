@@ -144,9 +144,10 @@ Frames of the view driven by a scripted person: `docs/dev/evidence/wave36-seat/a
 
 **The hover card (AMBERHOVER, SR1366 / SR1380; Peter, R144).** Whatever the pointer rests on (or `i` on the
 selection) gets a card with context, from `usage_core::card`. A picture, a film, a sound or a text asks the face's
-preview hook; on the host `src/thumbs.rs` answers it (SR1485, SR1499): the process's one `ThumbService`, one worker over
-`thumb_core`, one memory-only cache, one checked open. No picture crosses the bus. It never waits: Pending until the
-worker has made it, and a refusal is simply no preview.
+preview hook; on the host `src/thumbs.rs` answers it (SR1485, SR1499): the process's one `ThumbService`: a few
+makers over `thumb_core` within one memory budget, one looker that answers what needs no making (SR1608), one memory-only
+cache, one checked open. A photo's own small picture shows first and the real one always replaces it (SR1609). No picture
+crosses the bus. The face never waits: Pending until it is made, and a refusal is simply no preview.
 
 ## How it plugs into the bus
 

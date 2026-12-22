@@ -61,9 +61,12 @@ fn finderthumbs_asks_are_the_visible_pictures_nearest_the_centre() {
         (browse::item_rect(Mode::List, view.w, i).centre().1 - centre).abs()
     }).collect();
     assert!(d.windows(2).all(|p| p[0] <= p[1]), "nearest the centre first: {d:?}");
-    // A tall viewport is capped.
-    let all: Vec<Row> = (0..500).map(|i| row(i, "p.jpg", Kind::File)).collect();
-    let tall = View { w: 280, h: 400 * browse::ROW_H, scroll: 0 };
+    // A large window asks for everything it shows (SR1608: at a cap of 64 a grid of 153 cells never filled); only a
+    // viewport no screen has is capped.
+    let all: Vec<Row> = (0..1500).map(|i| row(i, "p.jpg", Kind::File)).collect();
+    assert_eq!(browse::asks(&all, Mode::Grid, View { w: 1920, h: 1000, scroll: 0 }).len(), 153);
+    assert_eq!(browse::asks(&all, Mode::Grid, View { w: 3840, h: 2160, scroll: 0 }).len(), 680);
+    let tall = View { w: 280, h: 1200 * browse::ROW_H, scroll: 0 };
     assert_eq!(browse::asks(&all, Mode::List, tall).len(), browse::MAX_ASKS);
     // The grid asks at its cells' picture size, for its visible cells only.
     let g = View { w: 340, h: 3 * browse::CELL, scroll: 4 * browse::CELL };

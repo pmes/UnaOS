@@ -1,0 +1,10 @@
+thumbfast_cache_sweep (SR1611): the share of a screen's pictures still in memory when it is come back to.
+REMAKE | screen | cache | kept, of a screen left 1, 2, 3, ... 12 screens ago |
+REMAKE | grid 960x600 (48) | 8 MB | 100% 25% 0% 0% 0% 0% 0% 0% 0% 0% 0% 0% |
+REMAKE | grid 960x600 (48) | 16 MB | 100% 100% 100% 45% 0% 0% 0% 0% 0% 0% 0% 0% |
+REMAKE | grid 960x600 (48) | 32 MB | 100% 100% 100% 100% 100% 100% 100% 100% 0% 0% 0% 0% |
+REMAKE | grid 960x600 (48) | 64 MB | 100% 100% 100% 100% 100% 100% 100% 100% 100% 100% 100% 100% |
+REMAKE | grid 1920x1000 (153) | 8 MB | 0% 0% 0% 0% 0% 0% 0% 0% 0% 0% 0% 0% |
+REMAKE | grid 1920x1000 (153) | 16 MB | 32% 0% 0% 0% 0% 0% 0% 0% 0% 0% 0% 0% |
+REMAKE | grid 1920x1000 (153) | 32 MB | 100% 64% 0% 0% 0% 0% 0% 0% 0% 0% 0% 0% |
+REMAKE | grid 1920x1000 (153) | 64 MB | 100% 100% 100% 100% 35% 0% 0% 0% 0% 0% 0% 0% |

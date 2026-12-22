@@ -71,6 +71,7 @@ pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &
 }
 
 fn film(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
+    host.hold(caps.film_bytes);
     let opts = OpenOptions { head_max: caps.film_head, ..OpenOptions::default() };
     // NOCUES-CALLERS (LEDGER SR1527): a Matroska head (demux_core's `probe` on the first 8 bytes) opens by its head,
     // `cueless_lazy`: a WebM without Cues is never walked whole for its poster. An MP4 stays a paged `open_at`.
@@ -91,6 +92,8 @@ fn film(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
     if vt.width as u64 * vt.height as u64 > caps.max_pixels {
         return Thumb::Nothing(Why::TooLarge);
     }
+    // The bytes read and the decoder's pictures: 24 B a pixel holds the most measured (HEVC 4K, 22; H.264 9; AV1 16).
+    host.hold(caps.film_bytes.saturating_add(vt.width as u64 * vt.height as u64 * 24));
     let Some(mut pic) = host.video(vt) else { return Thumb::Nothing(Why::NoPicture) };
     let length_ns = Some(d.duration_ns()).filter(|&n| n > 0);
     match rule(&mut d, &mut *pic) {

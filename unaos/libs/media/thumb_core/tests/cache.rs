@@ -7,7 +7,7 @@ use thumb_core::cache::NOTHING_BYTES;
 use thumb_core::{Cache, Key, Rgba, Thumb, Why};
 
 fn key(p: &str, len: u64, t: i128) -> Key {
-    Key { path: p.into(), len, mtime_ns: t }
+    Key { path: p.into(), len, mtime_ns: t, change: 0 }
 }
 fn still(n: usize) -> Thumb {
     Thumb::Still { pic: Rgba { w: n as u32, h: 1, rgba: vec![1; n * 4] }, length_ns: None }
