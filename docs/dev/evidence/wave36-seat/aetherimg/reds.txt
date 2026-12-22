@@ -1,0 +1,13 @@
+AETHER-REDS (SR1696, SR1697): the five tests of Aether that were red on the trunk at 419d3716d. None is the container's.
+
+tests/a11y.rs and tests/perf_paint.rs run alone at load 5.6 to 6.2 give the same five as thumbheic's whole run.
+The commits were found by reading. No old revision was built: each cause was shown by an experiment on this tree (all 30 tests green with
+the a11y expectations below and with the keystroke's touch() taken out, which was then put back).
+
+A (SR1697), old expectations. SR1296 (9116f21cb, 2026-12-01) made Space activate at its keyup and Tab leave the document after its
+last stop before it wraps, both measured in Chromium 158, and changed the tests in src/engine_tests.rs but not these:
+  enter_activates_links_and_summaries   Space on a summary opens it at the keyup, not the keydown
+  space_activates_a_tabbed_button       the same for a button
+  tab_order_follows_tabindex            one step outside the document between the last stop and the first
+  focus_ring_paints_from_the_theme      its page has one stop, so Shift+Tab leaves it and a second one comes back
+The tests now pin the order: nothing opens or clicks while the key goes down, and the step outside.

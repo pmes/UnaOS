@@ -341,11 +341,12 @@ fn tab_order_follows_tabindex() {
 </body>"#,
     );
     let mut seen = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..8 {
         assert!(keyboard::handle_key(&mut e, "Tab"));
-        seen.push(focused_id(&e).unwrap());
+        seen.push(focused_id(&e).unwrap_or_default());
     }
-    assert_eq!(seen, ["p1", "p1b", "p2", "z", "l", "ce", "p1"], "wraps to the first stop");
+    // Past the last stop focus leaves the document (Chromium 158, SR1296), then comes in again at the first.
+    assert_eq!(seen, ["p1", "p1b", "p2", "z", "l", "ce", "", "p1"]);
     assert_eq!(focus::parse_integer(" +1x"), Some(1));
     assert_eq!(focus::parse_integer("x1"), None);
 }
@@ -438,7 +439,9 @@ fn enter_activates_links_and_summaries() {
     assert_eq!(nav.url, "https://a11y.test/next.html");
     keyboard::handle_key(&mut e, "Tab");
     assert_eq!(focused_id(&e).as_deref(), Some("s"));
-    assert!(keyboard::handle_key(&mut e, "space"));
+    // Space activates at its keyup, which goes out with the next event or tick (Chromium 158, SR1296).
+    e.handle_event(Event::KeyDown("space".into()));
+    assert!(attr_of(&e, "d", "open").is_none(), "not while the key goes down");
     e.tick();
     assert!(attr_of(&e, "d", "open").is_some(), "Space on the summary opens the details");
     assert!(!keyboard::handle_key(&mut e, "a"), "a printable key is not a navigation key");
@@ -453,6 +456,8 @@ fn space_activates_a_tabbed_button() {
     assert_eq!(focused_id(&e).as_deref(), Some("b"));
     assert!(!keyboard::handle_key(&mut e, "space"), "native button activation is the engine's");
     e.handle_event(Event::KeyDown("space".into()));
+    assert_eq!(attr_of(&e, "b", "data-hit"), None, "a button activates at the keyup (Chromium 158, SR1296)");
+    e.tick();
     assert_eq!(attr_of(&e, "b", "data-hit").as_deref(), Some("1"));
     e.handle_event(Event::KeyDown("Return".into()));
     assert_eq!(attr_of(&e, "b", "data-hit").as_deref(), Some("2"));
@@ -509,6 +514,9 @@ fn focus_ring_paints_from_the_theme() {
     // More contrast: a 3px black ring.
     let more = A11yPrefs::from_prefs(|k| (k == "accessibility.contrast").then(|| "more".to_string()));
     aether::render::focusring::set_theme(more.focus_ring());
+    // The only stop: the first Shift+Tab leaves the document (SR1296), the second comes back to it.
+    keyboard::handle_key(&mut e, "Shift+Tab");
+    assert_eq!(focused_id(&e), None);
     keyboard::handle_key(&mut e, "Shift+Tab");
     e.render_frame();
     let (x, y, _w, h) = e.box_of(&dom(&e, "b")).unwrap();
