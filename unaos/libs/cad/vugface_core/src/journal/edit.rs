@@ -154,6 +154,7 @@ fn instance_words(k: u32, fault: &doc_core::Fault) -> String {
         doc_core::Fault::EmptyBody => format!("{which} takes away the whole body"),
         doc_core::Fault::Brep(brep_core::Refusal::Contact { .. }) => format!("{which} only just touches another or an edge of the body; change the spacing a little"),
         doc_core::Fault::Brep(brep_core::Refusal::Unsupported(w)) => format!("{which}: {w}"),
+        doc_core::Fault::Brep(r) if r.sentence().is_some() => format!("{which}: {}", r.sentence().unwrap_or_default()),
         f => format!("{which} could not be made ({f:?})"),
     }
 }

@@ -224,10 +224,18 @@ impl Refusal {
                 mm(*radius),
                 libm::ceil(*reach * 1e3 - 1e-6) / 1e3
             )),
+            // CUT-TORUS (LEDGER SR1670): a finger groove across a knob's rounded rim, a hole through a bend's side.
+            Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
+                Some(CYL_TORUS.into())
+            }
             _ => None,
         }
     }
 }
+
+/// CUT-TORUS (SR1670): what a cylinder across a torus says (the edge has an exact curve; a cut torus face is what is not built).
+pub const CYL_TORUS: &str = "a round cut or boss crosses a rounded rim or a bend, which is not built yet; for a grip, draw the outline with its finger \
+                             grooves, extrude it, and round its edge last; for a hole, keep it clear of the rounding";
 
 impl From<geom_core::Degenerate> for Refusal {
     fn from(d: geom_core::Degenerate) -> Self {
