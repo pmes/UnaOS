@@ -77,7 +77,7 @@ fn document(m: &Measured, thickness: Option<f64>) -> Doc {
     if let (Some(t), Some(p)) = (thickness, m.profiles.first()) {
         if let Some(e) = p.outer.edges.first() {
             let outer = PlainNames.entity(e.src());
-            doc.stmts.push(Stmt::Extrude { id: "x0".into(), sketch: PlainNames.sketch(), outer, dir: [0.0, 0.0, 1.0], length: t });
+            doc.stmts.push(Stmt::Extrude { id: "x0".into(), sketch: PlainNames.sketch(), outer, dir: [0.0, 0.0, 1.0], length: t, taper: None });
         }
     }
     doc
