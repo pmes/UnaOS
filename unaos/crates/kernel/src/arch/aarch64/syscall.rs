@@ -16380,8 +16380,8 @@ fn cardladder_selftest() {
     }
     let cpu = CARD_CPU.load(Ordering::Relaxed) as usize;
     crate::arch::sched::spawn_stack("card-ladder", |c| { u7_ladder(c, false, true); STATE.store(2, Ordering::Release); }, cpu, cpu, 32 * 1024);
-    let dl = crate::arch::ms() + 300_000;
-    while STATE.load(Ordering::Acquire) != 2 && crate::arch::ms() < dl { crate::arch::sched::sleep_ticks(10); }
+    // By the counter and `yield_now`, as the legs wait: on QEMU raspi4b a `sleep_ticks` here never came back.
+    wait_while_secs(300, || STATE.load(Ordering::Acquire) != 2);
     serial_println!(":: CARDLADDER: chain_done={} ::", STATE.load(Ordering::Acquire) == 2);
 }
 
