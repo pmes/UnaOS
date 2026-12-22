@@ -3256,7 +3256,7 @@ fn reread() {
 
 /// The two notices, posted from the service pass (queue-only; a full queue is tried again on the next pass).
 fn notices() {
-    if KEPT_SAY.load(Ordering::Acquire) == 1 && notice(b"Settings can't be saved yet", b"Changes are kept until restart. UnaOS keeps trying.") {
+    if KEPT_SAY.load(Ordering::Acquire) == 1 && notice(b"Settings can't be saved yet", b"Changes are lost if you restart before that.") {
         let _ = KEPT_SAY.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Relaxed);
     }
     let Some(d) = NOT_SAVED.try_lock().and_then(|g| g.clone()) else { return };
