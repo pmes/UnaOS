@@ -186,7 +186,7 @@ fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
                 v.push((e.name, matches!(e.kind, NodeKind::Dir)));
             }
         }
-        Err(_) if path == "/" || mount_ancestor(&mt, path) => {}
+        Err(e) if !crate::fs::vfs::is_disk(&e) && (path == "/" || mount_ancestor(&mt, path)) => {} // LNXZEROPAGE (SR10336): a folder the disk did not give is not an empty one
         Err(e) => return Err(acl_errno(e)),
     }
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
@@ -208,7 +208,7 @@ pub fn obj_size(pin: &crate::fs::openobj::Pin) -> Result<u64, i64> {
 }
 
 /// LNXZEROPAGE (SR10336): the errno of a failed read or write of an open object.
-fn obj_errno(e: crate::fs::vfs::VfsError) -> i64 {
+pub(super) fn obj_errno(e: crate::fs::vfs::VfsError) -> i64 {
     match e {
         crate::fs::vfs::VfsError::NoSuchPath => -ENOENT,
         crate::fs::vfs::VfsError::Backend("busy") => -EAGAIN,
@@ -251,7 +251,12 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 Err(e) => return e,
             };
             // PATHAUTH3 R2.14 (SR10269): the directory object, pinned (a mount point's synthetic ancestor keeps its path).
-            let pin = crate::fs::diskwait::run(|| crate::fs::openobj::open_obj(&full, true, false, &who)).unwrap_or_else(|_| crate::fs::openobj::path_pin(&full, &who));
+            let pin = crate::fs::diskwait::run(|| crate::fs::openobj::open_obj(&full, true, false, &who));
+            let pin = match pin {
+                Ok(x) => x,
+                Err(e) if crate::fs::vfs::is_disk(&e) => return acl_errno(e), // LNXZEROPAGE (SR10336)
+                Err(_) => crate::fs::openobj::path_pin(&full, &who),
+            };
             install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0, pin }, fl), 0, cloexec)
         }
         Ok((false, _)) => {

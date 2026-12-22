@@ -587,7 +587,11 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         let rc = {
             let mut p = fd::lk(&lp);
             thread::sleep_in(&me, &mut p);
-            let r = sys::handle(&mut p, &info, ktop, nr, args);
+            p.asp.vm.disk.set(0);
+            let r = match (sys::handle(&mut p, &info, ktop, nr, args), p.asp.vm.disk.get()) {
+                (-14, d) if d != 0 => d, // LNXZEROPAGE (SR10336): the address is good; the disk did not give its page
+                (r, _) => r,
+            };
             thread::sleep_out(&me, &mut p);
             r
         };
@@ -786,7 +790,14 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             return Err(alloc::format!("{}: {} ({})", dynfull, if e == -13 { "refused" } else if e == -2 { "no such file or not readable" } else { "read failed" }, match e { -13 => "-EACCES", -2 => "-ENOENT", _ => "-EIO" }));
         }
     };
-    let (full, plan) = if ldso::wants(&pin) {
+    let dynamic = match ldso::wants(&pin) {
+        Ok(d) => d,
+        Err(e) => {
+            asp.free_frames();
+            return Err(alloc::format!("{}: read failed ({})", dynfull, if e == -11 { "-EAGAIN" } else { "-EIO" }));
+        }
+    };
+    let (full, plan) = if dynamic {
         match ldso::load(&mut asp, &pin, &principal) {
             Ok(plan) => (dynfull, plan),
             Err(e) => {

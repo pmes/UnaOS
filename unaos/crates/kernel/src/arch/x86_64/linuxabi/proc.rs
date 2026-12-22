@@ -329,7 +329,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
             Err(e) => return e,
         }
     };
-    let dynamic = super::ldso::wants(&pin); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
+    let dynamic = match super::ldso::wants(&pin) { Ok(d) => d, Err(e) => return e }; // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     // SELFBUILD4: read the head only; the image pages in through file VMAs (exec.rs).
     let img = if dynamic { None } else { Some(match super::exec::image(&pin) {
         Ok(v) => v,

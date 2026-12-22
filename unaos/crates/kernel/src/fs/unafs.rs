@@ -3088,6 +3088,13 @@ pub mod splitread {
         Mount(MountError),
     }
 
+    impl ReadMiss {
+        /// LNXZEROPAGE (SR10336): a name or a record the disk did not give is a failed read, never an absent file.
+        pub fn of(e: FileSystemError) -> ReadMiss {
+            if matches!(e, FileSystemError::Storage(_)) { ReadMiss::Failed } else { ReadMiss::NoSuchPath }
+        }
+    }
+
     struct Plan {
         root_gen: u64,
         bound: Bound,
@@ -3128,8 +3135,8 @@ pub mod splitread {
         let planned = with_unafs_read(|fs| {
             let h0 = crate::hidstall::now_us(); let pw = super::execread::PlanHold::open(); // F39UNAFSEXECMEASURE (B1138): the two existing counters snapshotted inside the plan hold (LINE-NEUTRAL)
             let r = (|| -> Result<Option<Plan>, ReadMiss> {
-                let id = fs.resolve_path(path).map_err(|_| ReadMiss::NoSuchPath)?;
-                let ino = fs.read_inode(id).map_err(|_| ReadMiss::NoSuchPath)?;
+                let id = fs.resolve_path(path).map_err(ReadMiss::of)?;
+                let ino = fs.read_inode(id).map_err(ReadMiss::of)?;
                 if ino.kind == ::unafs::FileKind::Directory {
                     return Err(ReadMiss::IsADirectory);
                 }
@@ -5348,8 +5355,8 @@ pub mod lockhold {
                     let h0 = crate::hidstall::now_us();
                     let r = (|| -> Result<Option<Vec<u8>>, ReadMiss> {
                         if first {
-                            id = fs.resolve_path(path).map_err(|_| ReadMiss::NoSuchPath)?;
-                            let ino = fs.read_inode(id).map_err(|_| ReadMiss::NoSuchPath)?;
+                            id = fs.resolve_path(path).map_err(ReadMiss::of)?;
+                            let ino = fs.read_inode(id).map_err(ReadMiss::of)?;
                             if ino.kind == ::unafs::FileKind::Directory {
                                 return Err(ReadMiss::IsADirectory);
                             }

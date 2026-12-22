@@ -376,7 +376,7 @@ fn fat_inst(source: crate::fs::fat::BlockSource) -> u32 {
 #[allow(clippy::too_many_arguments)]
 fn fat_bind(vol: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize, raw: [u8; 32], path: &str, write: bool, who: &str) -> Result<ObjRef, VfsError> {
     let mk = MountKey { vol, inst: fat_inst(source) };
-    let fp = crate::fs::fat::mount_source(source).map_err(|_| VfsError::Backend("io"))?.volume_fingerprint();
+    let fp = crate::fs::fat::mount_source(source).map_err(fat_io)?.volume_fingerprint();
     let rec = pathauth_core::FatPinRec::of(&raw);
     let size = u32::from_le_bytes([raw[28], raw[29], raw[30], raw[31]]);
     let serial = open_table(|t| {
@@ -413,7 +413,7 @@ fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
     let Some((state, Some(f))) = ent else { return Err(VfsError::NoSuchPath) };
     // B1 (SR10269): the medium in the slot now is the one the pin was taken on (an instance-0 mount — the boot FAT, the
     // store — has no instance to compare, so the fingerprint is the only check there; asked in every state).
-    if !same_medium(source, f.fp) {
+    if !same_medium(source, f.fp)? {
         serial_println!("[openobj] io refused reason=medium-changed path={}", pin.path);
         return Err(VfsError::Backend("io"));
     }
@@ -568,9 +568,10 @@ pub fn fat_end_unlink(source: crate::fs::fat::BlockSource, lba: u64, off: usize,
     })
 }
 
-/// Is the medium mounted at `source` now the one whose fingerprint is `fp`?
-fn same_medium(source: crate::fs::fat::BlockSource, fp: (u32, u32)) -> bool {
-    crate::fs::fat::mount_source(source).is_ok_and(|fs| fs.volume_fingerprint() == fp)
+/// Is the medium mounted at `source` now the one whose fingerprint is `fp`? A medium that could not be asked is an error
+/// (LNXZEROPAGE SR10336: a busy stick is not another stick).
+fn same_medium(source: crate::fs::fat::BlockSource, fp: (u32, u32)) -> Result<bool, VfsError> {
+    crate::fs::fat::mount_source(source).map(|fs| fs.volume_fingerprint() == fp).map_err(fat_io)
 }
 
 /// Free a FAT orphan's chain (its last pin went) — only on the medium it was pinned on: the same instance (a removable
@@ -582,17 +583,18 @@ fn fat_reap(source: crate::fs::fat::BlockSource, cluster: u32, inst: u32, fp: (u
         return;
     }
     // FATREPLACE (SR10253): the free is a FAT write, so it takes the volume lock; busy = asked again at the next quiet point.
-    let Some(_vl) = crate::fs::fat::replace::vol_lock("orphan-reap", source) else {
+    let later = |cluster: u32| {
         crate::arch::without_interrupts(|| REAP.lock().push(Reap::Fat(source, cluster, inst, fp)));
         REAP_PENDING.store(true, core::sync::atomic::Ordering::Release);
-        return;
     };
+    let Some(_vl) = crate::fs::fat::replace::vol_lock("orphan-reap", source) else { return later(cluster) };
     match crate::fs::fat::mount_source(source) {
         Ok(fs) if fs.volume_fingerprint() != fp => serial_println!("[openobj] fat orphan dropped reason=medium-changed"),
         Ok(fs) => match fs.free_chain(cluster) {
             Ok(c) => serial_println!("[openobj] fat orphan freed clusters={}", c.len()),
-            Err(_) => serial_println!("[openobj] fat orphan dropped reason=chain"),
+            Err(_) => serial_println!("[openobj] fat orphan dropped reason=chain"), // part of the chain may be free already: not asked again
         },
+        Err(crate::fs::fat::FatError::Busy) => later(cluster), // LNXZEROPAGE (SR10336): nothing was freed yet
         Err(_) => serial_println!("[openobj] fat orphan dropped reason=volume-gone"),
     }
 }

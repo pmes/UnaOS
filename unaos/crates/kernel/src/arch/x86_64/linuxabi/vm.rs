@@ -55,6 +55,7 @@ const EEXIST: i64 = 17;
 const EINVAL: i64 = 22;
 const ENODEV: i64 = 19;
 const EIO: i64 = 5;
+const EAGAIN: i64 = 11;
 
 // ---- counters (the `tests selfbuild3` kernel line) ----
 pub static PEAK_RESIDENT: AtomicU64 = AtomicU64::new(0);
@@ -95,6 +96,9 @@ pub struct Vm {
     pub vmas: Vec<Vma>,
     /// The resident-limit refusal line is printed once per address space.
     refused: Cell<bool>,
+    /// LNXZEROPAGE (SR10336): the disk's errno (`-EIO`, `-EAGAIN`) of a page a syscall's copy could not back, 0 = none:
+    /// `dispatch` answers it in place of -EFAULT.
+    pub disk: Cell<i64>,
     /// PATHAUTH3 R1a (SR10269): the captured principal of the process owning this space — a MAP_SHARED writeback writes
     /// as it (copied at fork with the list; empty = no principal: the writeback writes nothing).
     pub who: String,
@@ -474,7 +478,17 @@ impl AddrSpace {
         if self.vm.vmas.is_empty() {
             return None;
         }
-        self.populate_wait(va, write).ok()
+        match self.populate_wait(va, write) {
+            Ok(x) => Some(x),
+            Err(r) => {
+                match r {
+                    Refuse::Io => self.vm.disk.set(-EIO),
+                    Refuse::Busy => self.vm.disk.set(-EAGAIN),
+                    _ => {}
+                }
+                None
+            }
+        }
     }
 
     /// LNXZEROPAGE (SR10336): [`Self::populate`] for a kernel-side caller (a syscall, the loader): a busy disk is waited for.
