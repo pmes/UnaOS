@@ -138,10 +138,14 @@ pub fn open() -> bool {
                         put.push((n, b));
                     }
                 }
+                // The folder is a child of the root, so its `..` stores 0 on the medium, never the root's cluster number
+                // (FATDIRS checked that value while it worked in the root; in here its parent is this folder).
+                let up = fs.read_dir(c).ok().and_then(|v| v.iter().find(|e| e.name() == "..").map(|e| e.first_cluster()));
                 let fs = fs.rooted_in(c);
                 let made = put.iter().filter(|(n, b)| seed(&fs, n, b)).count();
                 TOP.store(c, Ordering::Release);
                 serial_println!(":: BATTERY: folder=/{} reclaimed={} files={}/{} -> open ::", DIR, if again { "yes" } else { "no" }, made, put.len());
+                serial_println!(":: BATTERY-DOTDOT: folder=/{} dotdot={:?} want=Some(0) -> {} ::", DIR, up, if up == Some(0) { "PASS" } else { "FAIL" });
                 OPEN
             }
         },
