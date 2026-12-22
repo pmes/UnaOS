@@ -21,8 +21,9 @@ use super::{stem, Edit};
 use crate::sys::{read_file, stat_size, unlink, write_file};
 use crate::{Line, Play, Win};
 
-/// Where the copy goes, the first that takes it.
-const DIRS: [&str; 2] = ["/home/STRIAFACE", "/STRIAFACE"];
+/// Where the copy goes, the first that takes it. The last is the QEMU lane's: its FAT root belongs to no person, and a kernel
+/// with `selfdiag` (this self-test's kernels) lets a program write under /system.
+const DIRS: [&str; 3] = ["/home/STRIAFACE", "/STRIAFACE", "/system/test-f/STRIAFACE"];
 const EDL: &str = "STRIAEDL.EDL";
 const REEL: &str = "STRIAREL.WEBM";
 const EXPORT: &str = "export out h264 aac";
