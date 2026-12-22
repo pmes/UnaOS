@@ -654,7 +654,32 @@ fn remount_leg(mt: &MountTable) -> Option<bool> {
 fn stage_leg(mt: &MountTable) -> Option<bool> {
     #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "unafs"))]
     if mt.volume_name("/").is_ok_and(|n| n == "native") {
-        return crate::fs::unafs::splitwrite::foreign_leg();
+        // On a task of its own: the boot's caller has no task identity, and a commit is split only for a task.
+        static WORD: AtomicU32 = AtomicU32::new(0);
+        fn run(_: usize) {
+            let word = match crate::fs::unafs::splitwrite::foreign_leg() {
+                Ok(true) => 1,
+                Ok(false) => 2,
+                Err(why) => {
+                    serial_println!("[mountcache] stage skipped: {}", why);
+                    3
+                }
+            };
+            WORD.store(word, Ordering::Release);
+        }
+        WORD.store(0, Ordering::Release);
+        let cpu = crate::arch::smp::worker_cpu(0)?;
+        crate::arch::sched::spawn("stage-fx", run, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+        let start = crate::arch::ms();
+        while WORD.load(Ordering::Acquire) == 0 && crate::arch::ms().saturating_sub(start) < 10_000 {
+            crate::arch::sched::yield_now();
+            core::hint::spin_loop();
+        }
+        return match WORD.load(Ordering::Acquire) {
+            1 => Some(true),
+            3 => None,
+            _ => Some(false),
+        };
     }
     let _ = mt;
     None

@@ -192,7 +192,7 @@ file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the seri
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fat/replace.rs KERNEL size=75897 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
-file fs/mountcache.rs KERNEL size=16268 mods=0 mentions=0 tokens=0 ledger=SR10302 -- the held mount table and its generation: the namespace every path syscall resolves in
+file fs/mountcache.rs KERNEL size=16856 mods=0 mentions=0 tokens=0 ledger=SR10302 -- the held mount table and its generation: the namespace every path syscall resolves in
 file fs/mod.rs KERNEL size=1303 mods=31 mentions=0 tokens=0 ledger=SR10333 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
 file fs/unafsgrow.rs KERNEL size=2666 mods=0 mentions=0 tokens=0 -- the unafs grow path (filesystem)

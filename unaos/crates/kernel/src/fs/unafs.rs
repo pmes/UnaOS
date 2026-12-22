@@ -4350,15 +4350,16 @@ pub mod splitwrite {
 
     /// `tests mountcache`, `stage`: a commit staged by the mount of one disk is not written through another. The stage is
     /// offered under the mount's own disk one publish later, must be refused, and then lands whole through the mount.
-    /// `None` when the root is no USB disk, or the ticket is not to be had.
+    /// `Err` says why it could not be asked.
     #[cfg(feature = "witness")]
-    pub fn foreign_leg() -> Option<bool> {
+    pub fn foreign_leg() -> Result<bool, &'static str> {
         const LEAF: &str = "stage-fx.tmp";
-        let me = crate::arch::sched::current_id()?;
-        with_unafs(|fs| fs.device.sector_device().disk).ok()??;
-        let id = with_unafs_write(|fs| fs.resolve_path("/").and_then(|dir| fs.create_file(dir, String::from(LEAF)))).ok()?.ok()?;
+        let me = crate::arch::sched::current_id().ok_or("no task")?;
+        with_unafs(|fs| fs.device.sector_device().disk).ok().ok_or("no mount")?.ok_or("the root is no USB disk")?;
+        let made = with_unafs_write(|fs| fs.resolve_path("/").and_then(|dir| fs.create_file(dir, String::from(LEAF))));
+        let Ok(Ok(id)) = made else { return Err("no scratch file") };
         if !ticket_take(me) {
-            return None;
+            return Err("ticket busy");
         }
         let ok = {
             let _np = crate::drivers::block::NoPark::hold(); // as `with_unafs_write`
@@ -4383,7 +4384,7 @@ pub mod splitwrite {
         };
         TICKET.store(0, Ordering::Release);
         let _ = with_unafs_write(|fs| fs.resolve_path("/").and_then(|dir| fs.unlink(dir, LEAF)));
-        Some(ok)
+        Ok(ok)
     }
 
     /// `(split, whole, restaged, lost, held_max_us, write_ms_max)` this boot.
