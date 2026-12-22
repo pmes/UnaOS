@@ -21,9 +21,17 @@ use super::{stem, Edit};
 use crate::sys::{read_file, stat_size, unlink, write_file};
 use crate::{Line, Play, Win};
 
-/// Where the copy goes, the first that takes it. A machine whose root is the boot FAT takes neither (R99: no program writes
-/// that volume), and the leg is then not run.
-const DIRS: [&str; 2] = ["/home/STRIAFACE", "/STRIAFACE"];
+/// Where the copy goes: this folder of the person's home (`SYS_WHOAMI`; a create is judged by its parent's owner, and a person
+/// owns `/home/<name>`, not `/home`), else of the root. A machine whose root is the boot FAT takes neither (R99: no program
+/// writes that volume), and the leg is then not run.
+const DIR: &str = "STRIAFACE";
+
+fn dirs() -> Vec<String> {
+    let mut rec = [0u8; una_abi::WHOAMI_MAX];
+    let r = crate::sys::sys(una_abi::SYS_WHOAMI, rec.as_mut_ptr() as u64, rec.len() as u64, 0, 0);
+    let home = if r > 0 { una_abi::whoami_parse(&rec[..r as usize]).and_then(|w| core::str::from_utf8(w.home).ok()) } else { None };
+    home.into_iter().filter(|h| h.len() > 1).chain([""]).map(|h| alloc::format!("{}/{}", h, DIR)).collect()
+}
 /// [`leg`]'s word when no folder took the copy.
 pub const NO_FOLDER: &str = "face-no-folder";
 const EDL: &str = "STRIAEDL.EDL";
@@ -313,7 +321,7 @@ pub fn leg(win: &mut Win, from: &str) -> Result<Found, &'static str> {
             false
         }
     };
-    let dir = DIRS.into_iter().find(|d| put(d, EDL, &edl) && put(d, REEL, &reel)).ok_or(NO_FOLDER)?;
+    let dir = dirs().into_iter().find(|d| put(d, EDL, &edl) && put(d, REEL, &reel)).ok_or(NO_FOLDER)?;
     drop((edl, reel));
     let path = alloc::format!("{}/{}", dir, EDL);
     let mut out = Found { passed: 0, of: 0, save: false, export: false };
