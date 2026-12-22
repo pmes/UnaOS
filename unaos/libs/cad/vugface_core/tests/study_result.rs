@@ -47,6 +47,18 @@ fn colours_come_from_values_in_closed_form() {
     let s = f.v.study.shown.as_ref().unwrap();
     let vm = &s.solved.result.nodal_von_mises;
     assert_eq!(s.top, s.solved.result.worst.von_mises);
+    // SR1589: no place named (the clamp's stress is below the hole's), so every line is as it was, to the byte.
+    assert!(s.solved.away.is_none() && !s.singular);
+    let lines = study::result_lines(&f.v, s);
+    assert_eq!(lines[..6], [
+        "the recovered and reported peaks agree within 5.54 % on the elements around the peak",
+        "the peak changed by 10.1 % from a coarser mesh whose elements are on average 1.48 times as large",
+        "the peak is estimated to be within 8.56 % of the converged value",
+        "factor of safety 0.7855 against yield 235 MPa (steel-s235, recalled): below 1 by more than the estimate 8.56 %: the part yields at the peak",
+        "beyond linear: the stress passes the yield strength 235 MPa; a linear study says nothing past yield",
+        "mesh coarser than asked: 1 element edges across on [swept extrude s1l2], [swept extrude s1l1], [swept extrude s1l3], [swept extrude h1], [swept extrude s1l4] (2 wanted)",
+    ]);
+    assert!(lines.len() == 7 && lines[6].starts_with("6291 degrees of freedom, solved in "));
     for (i, c) in s.colours.iter().enumerate() {
         assert_eq!(*c, study::ramp((vm[i] - s.lo) / (s.top - s.lo)), "node {i}");
     }
@@ -146,7 +158,11 @@ fn a_singular_peaks_number_appears_nowhere() {
     }
     let labels = study::legend_labels(&s);
     assert!(labels[0].starts_with("above ") && labels.iter().all(|x| x.ends_with(" MPa")), "{labels:?}");
-    assert!(l.runs.iter().any(|r| r.text == "PEAK: NOT A RELIABLE NUMBER (BELOW)"), "the marker says no number");
+    // SR1589: the figure away from the corner, marked where it is, never the corner's.
+    let away = s.solved.away.as_ref().expect("the corner is named");
+    let said = format!("PEAK {} MPA AWAY FROM THE PLACES LEFT OUT (BELOW)", study::num(away.settled.worst.von_mises));
+    assert!(l.runs.iter().any(|r| r.text == said), "{said}: {:?}", l.runs.iter().map(|r| &r.text).collect::<Vec<_>>());
+    assert_eq!(s.top, away.settled.worst.von_mises, "the colours' top is the figure read");
     // A reading inside the zone answers the sentence.
     let mesh = s.solved.mesh.mesh();
     let idx = s.surface.indices();
@@ -155,8 +171,27 @@ fn a_singular_peaks_number_appears_nowhere() {
     let p = mesh.nodes[w as usize];
     let r = study::result_reading(&f.v, &s, &s.surface, tri as u32, [p.x, p.y, p.z]);
     assert!(r.words.contains("the highest stress is at a sharp inside corner") && !r.words.contains("von Mises"), "{}", r.words);
-    // The safety line gives no factor there.
-    assert!(study::result_lines(&f.v, &s).iter().any(|x| x.starts_with("factor of safety: not given")));
+    // SR1589: the factor and the verdict carry the corner in their own line, and the next says what to do about it.
+    let lines = study::result_lines(&f.v, &s);
+    lines.iter().for_each(|x| println!("{x}"));
+    let corner = "the sharp inside corner between [swept extrude l2] and [swept extrude l3]";
+    assert!(lines[0].starts_with("the highest stress is at a sharp inside corner"));
+    assert!(lines[1].starts_with(&format!("peak stress {} MPa away from {corner}", study::num(s.top))), "{}", lines[1]);
+    let k = lines.iter().position(|x| x.starts_with("factor of safety ")).unwrap();
+    assert!(lines[k].contains(&format!(" away from {corner} against yield 235 MPa")) && lines[k].ends_with(": the part, away from those places, does not yield"), "{}", lines[k]);
+    assert!(lines[k + 1].contains("round the corner and study again to get the part's figure (it can be higher than this one)"));
+    assert!(lines[k + 2].starts_with("left out: ") && lines[k + 2].contains("of the part's volume"));
+    // THE RULE: no line says of the part whether it yields, or gives a factor or a peak, without naming every place.
+    for x in lines.iter().filter(|x| x.contains(" yield") && !x.starts_with("beyond linear") || x.starts_with("factor of safety ") || x.starts_with("peak stress ")) {
+        assert!(x.contains(corner), "{x}");
+    }
+    // A reading elsewhere among the elements left out says why it has none.
+    let far = |n: u32| !mesh.tets.iter().any(|t| t.contains(&w) && t.contains(&n));
+    let tri = (0..idx.len() / 3).find(|&t| { let n = idx[t * 3]; away.settled.skip[n as usize] && far(n) }).expect("a surface node left out");
+    let p = mesh.nodes[idx[tri * 3] as usize];
+    let r = study::result_reading(&f.v, &s, &s.surface, tri as u32, [p.x, p.y, p.z]);
+    assert!(r.words.contains(&format!("no figure is given here: it is left out with {corner}")) && !r.words.contains("von Mises"), "{}", r.words);
+    assert!(study::legend_notes(&f.v, &s).iter().any(|x| x == "the top colour also marks the places left out (below)"));
     f.key("v");
     assert!(study::legend_notes(&f.v, &s).iter().any(|x| x.starts_with("shape: deformed, displacements drawn ") && x.ends_with(" times their size")), "C6: the scale is said");
 }

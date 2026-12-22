@@ -58,6 +58,7 @@ pub mod study;
 pub mod estimate;
 pub mod richardson;
 pub mod bonded; // FEA-MULTIMATERIAL (SR1586)
+pub mod settled; // SAFETY-OTHER-CORNER (SR1589)
 pub mod coarse;
 pub mod cylinder;
 pub mod peak;
@@ -91,6 +92,7 @@ pub use result::{
 };
 pub use estimate::{Patches, compliance, energy_error};
 pub use richardson::{Extrapolated, Level, MIN_RATIO, Richardson, UNCONVERGED, extrapolate, richardson};
+pub use settled::{Settled, settle}; // SAFETY-OTHER-CORNER (SR1589)
 pub use coarse::{Measure, MeshTooCoarse, coarse};
 pub use support::{FreeMode, RollerEdge};
 pub use cylinder::{Cylinder, cylinder};

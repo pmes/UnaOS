@@ -1,0 +1,5 @@
+GO-RED sr1589-clamp-always-named: settled.rs: `p.kind != Kind::Held || !any ||` -> `true || p.kind != Kind::Held || !any ||`
+test result: FAILED. 4 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 21.84s
+test the_brackets_corner_is_left_out_named_and_never_said_without ... FAILED
+thread 'the_brackets_corner_is_left_out_named_and_never_said_without' (32609) panicked at unaos/libs/cad/fea_core/tests/settled.rs:92:5:
+restored, byte-identical

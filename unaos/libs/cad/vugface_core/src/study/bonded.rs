@@ -42,11 +42,11 @@ pub(super) fn picked_on<X: Face>(view: &View<X>, k: u32) -> Option<String> {
     cache(view)?.bodies.get(k as usize).cloned()
 }
 
-/// `b`: glue the next body that has a material into the study (after the last, back to its first body alone).
+/// `g`: glue the next body that has a material into the study (after the last, back to its first body alone).
 pub(super) fn glue_next<X: Face>(view: &mut View<X>) -> bool {
     let doc = view.design.journal.doc.clone();
     let Some((i, id, of, ..)) = current(view) else {
-        view.study.status = Some(("no study yet: Enter makes one, then b glues a body to it".into(), true));
+        view.study.status = Some(("no study yet: Enter makes one, then g glues a body to it".into(), true));
         return true;
     };
     let Some(bodies) = cache(view).map(|c| c.bodies.clone()) else { return false };
@@ -56,7 +56,7 @@ pub(super) fn glue_next<X: Face>(view: &mut View<X>) -> bool {
         Some(b) => held.push(b.clone()),
         None if held.is_empty() => {
             view.study.status = Some(match free.first() {
-                Some(b) => (format!("body {b} has no material: write `material <id> of={b} lib=<library id>` in the document, then b glues it in"), true),
+                Some(b) => (format!("body {b} has no material: write `material <id> of={b} lib=<library id>` in the document, then g glues it in"), true),
                 None => ("there is no other body to glue in".into(), true),
             });
             return true;
@@ -81,19 +81,21 @@ pub(super) fn glue_next<X: Face>(view: &mut View<X>) -> bool {
     after_commit(view, r)
 }
 
-/// The nodes drawn at the top colour and never read as a figure: every body's nodes left out near a bond's edge, and the
-/// elements round a body's peak where that peak is singular.
+/// The nodes drawn at the top colour and never read as a figure: every body's own (`left_out`).
 pub(super) fn zone(s: &Solved) -> Vec<bool> {
     let mut out = Vec::new();
     for b in &s.bodies {
-        let mut z: Vec<bool> = b.answer.read.iter().map(|r| !r).collect();
-        if b.peak.singular.is_some() {
-            let n = b.answer.result.worst.node as u32;
-            for t in b.mesh.tets.iter().filter(|t| t.contains(&n)) {
-                t.iter().for_each(|&k| z[k as usize] = true);
+        let r = &b.answer.result;
+        match &b.answer.settled {
+            Some(x) => out.extend(left_out(&b.mesh, x, &b.peak)),
+            None if b.peak.singular.is_some() => {
+                let n = r.worst.node as u32;
+                let mut z = vec![false; b.mesh.nodes.len()];
+                b.mesh.tets.iter().filter(|t| t.contains(&n)).for_each(|t| t.iter().for_each(|&k| z[k as usize] = true));
+                out.extend(z);
             }
+            None => out.extend(core::iter::repeat_n(false, b.mesh.nodes.len())),
         }
-        out.extend(z);
     }
     out
 }
@@ -110,12 +112,13 @@ fn at(s: &Solved, mut n: usize) -> Option<(&SolvedBody, usize)> {
 }
 
 /// Why node `n` carries no figure.
-pub(super) fn zone_words(s: &Solved, n: usize) -> String {
-    match at(s, n) {
-        Some((b, k)) if !b.answer.read[k] => format!("{}: {}", b.of, b.answer.edge_words().unwrap_or_default()),
-        Some((b, _)) => format!("{}: {}", b.of, b.peak.sentences().into_iter().next().unwrap_or_default()),
-        None => String::new(),
-    }
+pub(super) fn zone_words<X: Face>(view: &View<X>, s: &Solved, n: usize) -> String {
+    let Some((b, k)) = at(s, n) else { return String::new() };
+    let why = match b.answer.settled.as_ref().filter(|x| x.skip[k]) {
+        Some(x) => no_figure(x, &|id| face_said(view, &b.mesh, id)),
+        None => b.peak.sentences().into_iter().next().unwrap_or_default(),
+    };
+    format!("{}: {why}", b.of)
 }
 
 /// A finished check: each body's trust put on it, the whole's from the body it shows.
@@ -125,14 +128,6 @@ pub(super) fn checked(s: &mut Solved, ts: Vec<PeakTrust>) {
             s.peak = t.clone();
         }
         b.peak = t;
-    }
-}
-
-fn field_word(f: material_core::Field) -> &'static str {
-    match f {
-        material_core::Field::Yield => "yield",
-        material_core::Field::Ultimate => "ultimate strength",
-        _ => "strength",
     }
 }
 
@@ -147,12 +142,14 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     let low = s.solved.bodies.iter().filter_map(|b| figure(b).map(|f| (b, f))).min_by(|a, b| a.1.total_cmp(&b.1));
     let silent: Vec<&str> = s.solved.bodies.iter().filter(|b| figure(b).is_none()).map(|b| b.of.as_str()).collect();
     out.push(match low {
-        Some((b, f)) => format!(
-            "the lowest factor of safety is {} in {}{}",
-            num(f),
-            b.of,
-            if silent.is_empty() { String::new() } else { format!("; none is given for {} (below)", silent.join(", ")) }
-        ),
+        Some((b, f)) => {
+            let f = format!("{} in {}", num(f), b.of);
+            format!(
+                "the lowest factor of safety is {}{}",
+                b.answer.settled.as_ref().map(|x| x.away_words(&f, &|id| face_said(view, &b.mesh, id))).unwrap_or(f),
+                if silent.is_empty() { String::new() } else { format!("; none is given for {} (below)", silent.join(", ")) }
+            )
+        }
         None => "no body has a factor of safety that can be given (below)".to_string(),
     });
     out.push(fea_core::bonded::GLUED.to_string());
@@ -160,32 +157,23 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     for b in &s.solved.bodies {
         let q = &b.answer.result;
         let own = |w: String| format!("{}: {w}", b.of);
-        if !b.answer.has_peak() {
-            out.extend(b.answer.edge_words().map(own));
-            continue;
+        let x = b.answer.settled.as_ref();
+        let silent = x.and_then(|x| x.silent());
+        let singular = b.peak.singular.is_some();
+        let face = |id: Id| face_said(view, &b.mesh, id);
+        let said = Said { who: &b.of, lib: &b.lib, peak: q.worst.von_mises, safety: &q.safety, trust: &b.peak, settled: x, at_singular: singular, face: &face };
+        // A peak too few elements are left for is no figure; one the mesh is too coarse at is said with its gap.
+        if matches!(silent, None | Some(fea_core::settled::Silent::Gap)) {
+            out.extend(said.peak_line().into_iter().chain(b.peak.sentences()).map(own));
         }
-        if b.peak.singular.is_none() {
-            out.push(own(format!("peak stress {} MPa", num(q.worst.von_mises))));
-        }
-        out.extend(b.peak.sentences().into_iter().map(own));
-        let (e, from) = match &b.peak.check {
-            Check::Done { estimate, .. } => (*estimate, EstimateFrom::Check),
-            _ => (b.peak.patch_gap, EstimateFrom::PatchGap),
-        };
-        out.push(own(match &q.safety {
-            Ok(_) if b.peak.singular.is_some() => "factor of safety: not given: it governs at the same point as the peak, which is not a reliable number".to_string(),
-            Ok(sf) => match sf.factor {
-                Some(f) => {
-                    let who = if b.answer.edge_words().is_some() { format!("away from the bond's edge {}", b.of) } else { b.of.clone() };
-                    safety_words_of(&who, f, sf.strength.value, field_word(sf.strength.field), &b.lib, sf.recalled, e, from)
-                }
-                None => "no factor of safety: nothing is in tension".to_string(),
-            },
-            Err(m) => format!("no factor of safety: {} states no strength ({m})", b.lib),
-        }));
-        out.extend(b.answer.edge_words().map(own));
-        if q.outside_linear.as_ref().is_some_and(|o| matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both)) {
-            let at = if b.peak.singular.is_some() { " at the singular point" } else { "" };
+        out.extend(said.safety_lines().into_iter().map(own));
+        if let Some(o) = q.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both)) {
+            // The linear model's test reads the whole field, the places left out with it.
+            let at = match o.strain {
+                Some(e) if e.at != q.worst.point => " at a place left out",
+                _ if singular => " at the singular point",
+                _ => "",
+            };
             out.push(own(format!("beyond linear: the stress passes this body's yield strength{at}; a linear study says nothing past yield")));
         }
         out.extend(coarse_lines(view, &b.mesh, &q.coarse).into_iter().map(own));

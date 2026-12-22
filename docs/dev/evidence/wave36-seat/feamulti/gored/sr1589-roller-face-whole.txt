@@ -1,0 +1,5 @@
+GO-RED sr1589-roller-face-whole: settled.rs: `.filter(|f| held.contains(f))` -> ``
+test a_rollers_singular_rim_is_a_held_place_and_not_its_whole_face ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 6.37s
+thread 'a_rollers_singular_rim_is_a_held_place_and_not_its_whole_face' (475) panicked at unaos/libs/cad/fea_core/tests/settled.rs:149:5:
+restored, byte-identical

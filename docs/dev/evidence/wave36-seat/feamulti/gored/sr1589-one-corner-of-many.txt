@@ -1,0 +1,5 @@
+GO-RED sr1589-one-corner-of-many: settled.rs: `left.retain(|p| !p.contains(&best));` -> `left.clear();`
+test a_slot_is_named_whole_though_the_highest_stress_is_elsewhere ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 11.58s
+thread 'a_slot_is_named_whole_though_the_highest_stress_is_elsewhere' (4190) panicked at unaos/libs/cad/fea_core/tests/settled.rs:130:5:
+restored, byte-identical

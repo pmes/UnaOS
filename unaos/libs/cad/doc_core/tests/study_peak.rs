@@ -159,7 +159,15 @@ fn a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number() 
     let s = bracket(5.0);
     let out = timed("bracket h 5", || solve_study(&s, LIM, TOL).unwrap());
     assert!(matches!(out.peak.check, Check::Done { .. }), "its coarser mesh is small: checked by itself");
-    let third = check_peak(&s, &out, LIM, TOL, true, &mut |_| true);
+    let (third, away) = check_peak(&s, &out, LIM, TOL, true, &mut |_| true);
+    // SR1589: the figure read away from the corner has its own trust, on the same coarser meshes read by the same rule.
+    let a = out.away.as_ref().expect("the corner is named");
+    println!("  away from the corner: {:.3} MPa; {:?}; with a third level {:?}", a.settled.worst.von_mises, a.peak.check, away.as_ref().unwrap().check);
+    assert!(a.settled.has_corner() && a.peak.peak == a.settled.worst.von_mises && a.peak.singular.is_none());
+    let (Check::Done { changed, .. }, Check::Done { changed: raw, .. }) = (&a.peak.check, &out.peak.check) else { panic!("{:?}", a.peak.check) };
+    assert!(*changed < 0.05 && *changed < 0.25 * raw, "it holds where the corner's grows: {changed} / {raw}");
+    let away = away.unwrap();
+    assert!(away.singular.is_none() && matches!(away.check, Check::Done { rate: Some(_), .. }), "a figure that moves by 0.6 % does not grow: {away:?}");
     println!("  on request with a third level: {:?} {:?}", third.singular, third.check);
     for pt in [&out.peak, &third] {
         assert!(matches!(pt.singular, Some(Singular::InsideCorner { degrees, .. }) if (degrees - 270.0).abs() <= 1e-6), "{:?}", pt.singular);
@@ -175,25 +183,25 @@ fn the_third_level_is_on_request_and_under_the_same_limits() {
     let out = timed("lame h 5 quarter 8", || solve_study(&s, LIM, TOL).unwrap());
     let Check::Done { rate: None, .. } = out.peak.check else { panic!("the automatic check has no third level: {:?}", out.peak.check) };
     let t = Instant::now();
-    let three = check_peak(&s, &out, LIM, TOL, true, &mut |_| true);
+    let three = check_peak(&s, &out, LIM, TOL, true, &mut |_| true).0;
     println!("  third level on request ({:.2} s): {:?}", t.elapsed().as_secs_f64(), three.check);
     let Check::Done { rate: Some(p), .. } = three.check else { panic!("{:?}", three.check) };
     assert!(p > fea_core::GROWS_P && three.singular.is_none(), "Lamé converges: p {p}");
     // The same check stopped on request: nothing of it is kept.
-    let stopped = check_peak(&s, &out, LIM, TOL, true, &mut |_| false);
+    let stopped = check_peak(&s, &out, LIM, TOL, true, &mut |_| false).0;
     assert_eq!(stopped.check, Check::Unchecked(Unchecked::Stopped));
     // At quarter 4 the third mesh would have 1 element edge per quarter turn: refused in words, the study untouched.
     let s4 = lame(5.0, 4);
     let out4 = solve_study(&s4, LIM, TOL).unwrap();
     let before = format!("{:?}", out4.result);
-    let refused = check_peak(&s4, &out4, LIM, TOL, true, &mut |_| true);
+    let refused = check_peak(&s4, &out4, LIM, TOL, true, &mut |_| true).0;
     let Check::Unchecked(Unchecked::Refused { said }) = &refused.check else { panic!("{:?}", refused.check) };
     assert!(said.starts_with("the third, still coarser mesh: "), "{said}");
     assert_eq!(format!("{:?}", out4.result), before);
     // Under the same limits: a byte cap the study fits, less what the study holds, leaves the check 1 byte: refused in
     // words, the study untouched.
     let tight = Limits { bytes: out.mesh.mesh().heap_bytes() + out.result.cost.bytes + 1, ..LIM };
-    let squeezed = check_peak(&s, &out, tight, TOL, true, &mut |_| true);
+    let squeezed = check_peak(&s, &out, tight, TOL, true, &mut |_| true).0;
     let Check::Unchecked(Unchecked::Refused { said }) = &squeezed.check else { panic!("{:?}", squeezed.check) };
     assert!(said.contains("bytes, past the 1 left under the limits while the study's own mesh and result are held"), "{said}");
 }

@@ -1,5 +1,5 @@
 01-insert-glued-in: 960x600
-keys: x, b (the insert glued into the plate's study)
+keys: x, g (the insert glued into the plate's study)
 
 [panel] STUDY T1 OF PLATE, INSERT GLUED
 [panel] TOGETHER: ELEMENT SIZE H 2.5 MM, 4

@@ -1,0 +1,5 @@
+GO-RED sr1589-reading-inside: result.rs: `    let mut z = x.skip.clone();` -> `    let mut z = vec![false; x.skip.len()];`
+test a_singular_peaks_number_appears_nowhere ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 3.89s
+thread 'a_singular_peaks_number_appears_nowhere' (2932) panicked at unaos/libs/cad/vugface_core/tests/study_result.rs:148:5:
+restored, byte-identical

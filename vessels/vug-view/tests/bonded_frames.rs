@@ -53,7 +53,7 @@ fn strip(z: &str, study: &str) -> String {
     )
 }
 
-const HEATED: &str = "study t1 of=[steel alu] h=0.8\nsupport root study=t1 kind=fixed face=[swept extrude s1l4]\nload hot study=t1 temperature=60\n";
+const HEATED: &str = "study t1 of=[steel alu] h=0.5\nsupport root study=t1 kind=fixed face=[swept extrude s1l4]\nload hot study=t1 temperature=60\n";
 
 #[test]
 #[ignore = "writes the frames; release"]
@@ -62,15 +62,15 @@ fn the_frames_of_bodies_glued_where_they_touch() {
         "study t1 of=plate h=2.5 quarter=4\nsupport root study=t1 kind=fixed face=[swept extrude s1l4]\nload pull study=t1 face=[swept extrude s1l2] force=[4000 0 0]\n",
     ));
     f.v.study.limits = vug_view::study::STUDY_LIMITS;
-    f.keys(&["x", "b"]);
-    let w = shot(&f, "01-insert-glued-in", "x, b (the insert glued into the plate's study)");
+    f.keys(&["x", "g"]);
+    let w = shot(&f, "01-insert-glued-in", "x, g (the insert glued into the plate's study)");
     assert!(w.contains("GLUED TOGETHER"), "{w}");
     f.key("r");
     let seen = f.run_here();
     let all = seen.iter().map(|p| p.words.as_str()).collect::<Vec<_>>();
     println!("{:?}", all.iter().filter(|w| w.contains("elements")).collect::<Vec<_>>());
     println!("{:?}", f.status());
-    let w = shot(&f, "02-insert-result", "x, b, r");
+    let w = shot(&f, "02-insert-result", "x, g, r");
     assert!(w.contains("GLUED WHERE THEY TOUCH") && w.contains("FACTOR OF SAFETY"), "{w}");
     let s = f.v.study.shown.as_ref().expect("a result");
     study::result_lines(&f.v, s).iter().for_each(|l| println!("{l}"));

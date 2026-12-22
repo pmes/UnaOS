@@ -14,18 +14,14 @@
 //!   node on a bond carries one stress per body. [`BodyResult::result`] is a whole [`StudyResult`], so what reads one
 //!   (`peak_trust`, a face's paint) reads a body; its reactions, balance and cost are the WHOLE study's.
 //! * THE BOND'S EDGE. Where a bond between unlike materials ends at a free surface or turns a corner, linear elasticity's
-//!   stress is singular (Bogy, J. Appl. Mech. 38 (1971) 377-386, recalled): it grows with every refinement. RULE: an
-//!   element holding a node within [`BOND_ZONE`] x the thinnest body's wall (2 V / S, twice its volume over its surface)
-//!   of such an edge is left out of its body's peak, its safety and its recovered peak; the share of the body's volume
-//!   left out is said ([`BodyResult::left_out`]). Bodies of one material (the same stiffness and expansion) have no such
-//!   edge and nothing is left out.
+//!   stress is singular (Bogy, J. Appl. Mech. 38 (1971) 377-386, recalled): it grows with every refinement. It is one of
+//!   the places crate::settled leaves out and names, with each body's own sharp corners; bodies of one material (the same
+//!   stiffness and expansion) have no such edge, and a corner their bond fills is none, but one they make between them is.
 //! * NOT MODELLED, AND SAID ([`GLUED`]): sliding, a gap, a press fit, the strength of the glue.
 
 use alloc::collections::BTreeMap;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use alloc::format;
 
 use geom_core::linalg::{Precond, SymCsr};
 use geom_core::{Mat3, Tol, Vec3};
@@ -36,17 +32,12 @@ use crate::FeaError;
 use crate::assemble::Mats;
 use crate::coarse::{MeshTooCoarse, coarse};
 use crate::reaction::Reactions;
+use crate::settled::{Bonds, Settled};
 use crate::result::{self, Balance, Cost, Peak, StudyResult, Work};
 use crate::solve::Solved;
 use crate::study::{Active, Load, Progress, Road, Study, Support, active};
 use crate::support::{Frames, centre};
 use crate::{Stage, element};
-
-/// How far from a bond's edge a body's stress is left out, as a share of the thinnest body's wall (2 V / S). MEASURED
-/// (tests/bonded_edge.rs, the bimetal strip at 2, 3, 4 and 5 elements a layer): the steel's highest stress next to the edge
-/// 197.6 / 222.1 / 239.2 / 252.7 MPa, never settling; the peak read outside a quarter of the wall still climbs 4.4 % a
-/// step, outside half of it 121.9 / 127.5 / 124.3 / 127.2 (`kinds::LOCAL_ZONE`'s half thickness, the same rule).
-pub const BOND_ZONE: f64 = 0.5;
 
 /// What every bonded result says.
 pub const GLUED: &str = "the bodies are glued where they touch: no sliding and no gap; the strength of the glue itself is not judged";
@@ -131,41 +122,19 @@ pub struct BodyResult {
     /// The body's own field, peak, safety and estimate (on its own mesh's numbering); `reactions`, `balance` and `cost`
     /// are the whole study's.
     pub result: StudyResult,
-    /// The share (0..1) of the body's volume left out of its peak near a bond's edge, and how near (mm); (0, 0) where no
-    /// bond of the study joins unlike materials.
-    pub left_out: f64,
-    pub zone: f64,
-    /// Whether each node is one the peak was read over.
-    pub read: Vec<bool>,
-    /// The highest von Mises stress in the elements left out, and where: never a figure to judge by, kept for the record.
-    pub near_edge: Option<(f64, Vec3)>,
+    /// Its figures away from the places where the stress does not settle (crate::settled): then `result`'s peak, safety and
+    /// recovered peak ARE these. None: no such place, and `result` is read whole.
+    pub settled: Option<Settled>,
 }
 
 impl BodyResult {
-    /// Whether anything of the body was outside the bond's edge zone: false gives no peak and no factor of safety.
-    pub fn has_peak(&self) -> bool {
-        self.read.iter().any(|&r| r)
-    }
-    /// The factor of safety against THIS body's strength (None: nothing left to read it on, no strength figure, no stress).
+    /// The factor of safety against THIS body's strength (None: no verdict can be given, no strength figure, no stress);
+    /// said only through [`Settled::away_words`] where places are named.
     pub fn factor(&self) -> Option<f64> {
-        self.result.safety.as_ref().ok()?.factor.filter(|_| self.has_peak())
-    }
-    /// What was left out and why, in words; None when nothing was.
-    pub fn edge_words(&self) -> Option<String> {
-        if !(self.zone > 0.0) {
+        if self.settled.as_ref().is_some_and(|x| x.silent().is_some()) {
             return None;
         }
-        let z = libm::ceil(self.zone * 100.0) / 100.0;
-        Some(if self.has_peak() {
-            format!(
-                "left out: the elements that reach within {z} mm of the bond's edge ({} of this body), where two different materials meet and the stress grows as the mesh is refined; no figure is reliable there",
-                crate::peak::percent(self.left_out, true)
-            )
-        } else {
-            format!(
-                "no peak stress is given: every element of this body reaches within {z} mm of the bond's edge, where two different materials meet and the stress grows as the mesh is refined; use a finer mesh"
-            )
-        })
+        self.result.safety.as_ref().ok()?.factor
     }
 }
 
@@ -333,7 +302,7 @@ fn results(
     for b in &s.bodies {
         th.push(crate::thermal::strain_of(b.material, b.build.as_ref(), dt)?.0);
     }
-    let (edge, zone) = bond_edges(s, a, d, &th, &views);
+    let bonds = bonds_of(s, d, &th);
     let mut bodies = Vec::with_capacity(studies.len());
     let (mut eta2, mut volume, mut recalled) = (0.0f64, 0.0f64, recalled_in);
     let count = studies.len() as f64;
@@ -346,152 +315,95 @@ fn results(
         let u: Vec<f64> = (0..v.nodes.len()).flat_map(|n| [sv.u[3 * g(n)], sv.u[3 * g(n) + 1], sv.u[3 * g(n) + 2]]).collect();
         let r = result::field(&v, &u, di, &th[i], gauss, s.tol)?;
         let suspect = result::suspect_of(&v, &|n| fr.singular_suspect(g(n)));
-        // The bond's edge: the elements left out, and every node of one.
-        let near: Vec<bool> = v.nodes.iter().map(|&x| edge.iter().any(|&(p, q)| segment_distance(x, p, q) <= zone)).collect();
-        let skip = result::suspect_of(&v, &|n| near[n]);
-        let mut out = 0.0f64;
+        // ½ u_eᵀ K_e u_e: the body's own share of the strain energy.
         let mut energy = 0.0f64;
         for e in 0..v.elements() {
-            let (cell, x) = (v.cell(e), v.coords(e));
-            if cell.iter().any(|&n| near[n]) {
-                out += element::volume(v.order, &x, e, s.tol)?;
-            }
-            // ½ u_eᵀ K_e u_e: the body's own share of the strain energy.
-            let ke = element::stiffness(v.order, &x, di, e, s.tol)?;
-            let ue: Vec<f64> = cell.iter().flat_map(|&n| [u[3 * n], u[3 * n + 1], u[3 * n + 2]]).collect();
+            let ke = element::stiffness(v.order, &v.coords(e), di, e, s.tol)?;
+            let ue: Vec<f64> = v.cell(e).iter().flat_map(|&n| [u[3 * n], u[3 * n + 1], u[3 * n + 2]]).collect();
             energy += 0.5 * (0..ke.n).map(|p| ue[p] * (0..ke.n).map(|q| ke.k[p * ke.n + q] * ue[q]).sum::<f64>()).sum::<f64>();
         }
-        let near_edge = (0..v.nodes.len()).filter(|&n| skip[n]).max_by(|&p, &q| r.nodal_von_mises[p].total_cmp(&r.nodal_von_mises[q])).map(|n| (r.nodal_von_mises[n], v.nodes[n]));
-        let read: Vec<bool> = skip.iter().map(|k| !k).collect();
-        let any = read.iter().any(|&x| x);
-        let worst = result::worst_of(&v, &r.nodal_stress, &r.nodal_von_mises, &suspect, Some(&skip));
+        let worst = result::worst_of(&v, &r.nodal_stress, &r.nodal_von_mises, &suspect, None);
         let rec = d.body(i).recalled || recalled_in;
-        let mut safety = result::safety_of(st, &v, &r.nodal_stress, &r.nodal_von_mises, &suspect, &worst, Some(&skip), rec);
-        if let Ok(x) = &mut safety {
+        let safety = result::safety_of(st, &v, &r.nodal_stress, &r.nodal_von_mises, &suspect, &worst, None, rec);
+        if let Ok(x) = &safety {
             recalled |= x.strength.recalled;
-            x.factor = x.factor.filter(|_| any);
         }
         let (disp, pd) = result::displacement_of(&v, &u);
         let outside_linear = result::outside(st, &worst, &pd, diagonal);
-        let mut estimate = result::estimated(st, &v, &r.gauss, &disp, di, &th[i], energy, &worst, &suspect, Some(&skip), rec)?;
-        if let Ok(x) = &mut estimate.recovered_safety {
-            x.factor = x.factor.filter(|_| any);
-        }
+        let estimate = result::estimated(st, &v, &r.gauss, &disp, di, &th[i], energy, &worst, &suspect, None, rec)?;
         eta2 += estimate.eta * estimate.eta;
         volume += r.volume;
         let elements = v.elements() as f64;
         let body_recalled = rec || safety.as_ref().is_ok_and(|x| x.strength.recalled);
-        bodies.push(BodyResult {
-            left_out: out / r.volume,
-            zone,
-            read,
-            near_edge,
-            result: StudyResult {
-                order: v.order,
-                displacement: disp,
-                gauss: r.gauss,
-                nodal_stress: r.nodal_stress,
-                nodal_von_mises: r.nodal_von_mises,
-                worst,
-                peak_gauss: r.peak_gauss,
-                safety,
-                outside_linear,
-                reactions: m.reactions.clone(),
-                balance: m.balance,
-                energy,
-                work: m.work,
-                cost,
-                recalled: body_recalled,
-                peak_displacement: pd,
-                volume: r.volume,
-                size: libm::cbrt(r.volume / elements),
-                estimate,
-                unbounded: !coarse.is_empty(),
-                coarse,
-            },
-        });
+        let mut result = StudyResult {
+            order: v.order,
+            displacement: disp,
+            gauss: r.gauss,
+            nodal_stress: r.nodal_stress,
+            nodal_von_mises: r.nodal_von_mises,
+            worst,
+            peak_gauss: r.peak_gauss,
+            safety,
+            outside_linear,
+            reactions: m.reactions.clone(),
+            balance: m.balance,
+            energy,
+            work: m.work,
+            cost,
+            recalled: body_recalled,
+            peak_displacement: pd,
+            volume: r.volume,
+            size: libm::cbrt(r.volume / elements),
+            estimate,
+            unbounded: !coarse.is_empty(),
+            coarse,
+        };
+        let settled = crate::settled::settle_in(st, &result, &bonds[i], &|n| fr.singular_suspect(g(n)))?;
+        if let Some(x) = &settled {
+            x.apply(&mut result);
+        }
+        bodies.push(BodyResult { result, settled });
     }
     let reactions = crate::reaction::said(w, &m.reactions, &m.balance)?;
     let relative = libm::sqrt(eta2 / (2.0 * m.energy + eta2));
     Ok(BondedResult { bodies, displacement, peak_displacement, reactions, balance: m.balance, energy: m.energy, work: m.work, cost, relative, recalled, volume })
 }
 
-/// The distance from `x` to the segment p q.
-fn segment_distance(x: Vec3, p: Vec3, q: Vec3) -> f64 {
-    let d = q - p;
-    let l = d.mag_sq();
-    let t = if l > 0.0 { ((x - p).dot(d) / l).clamp(0.0, 1.0) } else { 0.0 };
-    x.dist(p + d * t)
-}
-
-/// The singular edges of the study's bonds as element edges (a corner to its mid node, the mid node to the other corner)
-/// and how far from them a stress is left out: every edge of a glued triangle between UNLIKE bodies (their stiffness or
-/// free thermal strain differs) that is also an edge of a free boundary triangle (the bond ends at a surface), or of a
-/// glued triangle of another body pair, or where the bond itself turns by more than `INSIDE_CORNER_DEG`.
-#[allow(clippy::type_complexity)]
-fn bond_edges(s: &BondedStudy, a: &Active, d: &Mats, th: &[[f64; 6]], views: &[(Active, Vec<MeshTooCoarse>, usize)]) -> (Vec<(Vec3, Vec3)>, f64) {
+/// What each body's bonds are to crate::settled: its glued faces, those glued to an unlike material (another stiffness or
+/// free thermal strain), and the sharp inside corners two bodies of one material make where their bond meets the surface
+/// (their interior angles there added up).
+fn bonds_of(s: &BondedStudy, d: &Mats, th: &[[f64; 6]]) -> Vec<Bonds> {
     let unlike = |i: usize, j: usize| d.body(i).value != d.body(j).value || th[i] != th[j];
-    type E = (usize, usize);
-    let edges = |f: &[usize; 6]| -> [(E, usize); 3] { core::array::from_fn(|k| {
-        let (p, q) = (f[k], f[(k + 1) % 3]);
-        ((p.min(q), p.max(q)), f[3 + k])
-    }) };
-    let normal = |f: &[usize; 6]| {
-        let n = (a.nodes[f[1]] - a.nodes[f[0]]).cross(a.nodes[f[2]] - a.nodes[f[0]]);
-        n * (1.0 / n.mag())
-    };
-    // Every glued triangle once (from its lower body), in the whole's numbering: its edges -> (pair, normal, mid node).
-    let mut on: BTreeMap<E, Vec<((usize, usize), Vec3, usize)>> = BTreeMap::new();
-    for (i, (v, ..)) in views.iter().enumerate() {
-        for (id, f) in &v.faces {
-            let Some(&(_, j)) = s.bodies[i].glued.iter().find(|g| g.0 == *id) else { continue };
-            if j < i {
-                continue;
-            }
-            let g: [usize; 6] = core::array::from_fn(|k| s.bodies[i].nodes[f[k]] as usize);
-            let n = normal(&g);
-            for (e, mid) in edges(&g) {
-                on.entry(e).or_default().push(((i, j), n, mid));
-            }
-        }
-    }
-    let mut free: BTreeMap<E, ()> = BTreeMap::new();
-    for (_, f) in &a.faces {
-        for (e, _) in edges(f) {
-            free.insert(e, ());
-        }
-    }
-    let turn = libm::cos(crate::peak::INSIDE_CORNER_DEG.to_radians());
-    let mut out = Vec::new();
-    for (e, ts) in &on {
-        if !ts.iter().any(|t| unlike(t.0.0, t.0.1)) {
-            continue;
-        }
-        let pair = ts.iter().any(|t| t.0 != ts[0].0);
-        let bent = ts.len() == 2 && ts[0].1.dot(ts[1].1) < turn;
-        if free.contains_key(e) || pair || bent {
-            let (p, q, m) = (a.nodes[e.0], a.nodes[e.1], a.nodes[ts[0].2]);
-            out.push((p, m));
-            out.push((m, q));
-        }
-    }
-    if out.is_empty() {
-        return (out, 0.0);
-    }
-    let wall = views.iter().map(|(v, ..)| wall_of(v)).fold(f64::INFINITY, f64::min);
-    (out, BOND_ZONE * wall)
-}
-
-/// A body's wall: twice its volume over its surface (a plate's thickness, half a long square bar's side), from its corner
-/// tetrahedra.
-fn wall_of(v: &Active) -> f64 {
-    let x = |i: usize| v.nodes[i];
-    let vol: f64 = (0..v.elements())
-        .map(|e| {
-            let c = v.cell(e);
-            libm::fabs((x(c[1]) - x(c[0])).dot((x(c[2]) - x(c[0])).cross(x(c[3]) - x(c[0])))) / 6.0
+    let mut out: Vec<Bonds> = s
+        .bodies
+        .iter()
+        .enumerate()
+        .map(|(i, b)| Bonds {
+            glued: b.glued.iter().map(|g| g.0).collect(),
+            unlike: b.glued.iter().filter(|g| unlike(i, g.1)).map(|g| g.0).collect(),
+            corners: Vec::new(),
         })
-        .sum();
-    let area: f64 = v.faces.iter().map(|(_, f)| 0.5 * (x(f[1]) - x(f[0])).cross(x(f[2]) - x(f[0])).mag()).sum();
-    2.0 * vol / area
+        .collect();
+    // Each edge where a glued face meets a free one, by its nodes in the whole: (body, its nodes there, its angle, the free face).
+    type On = Vec<(usize, [u32; 2], f64, Id)>;
+    let mut at: BTreeMap<(u32, u32), On> = BTreeMap::new();
+    for (i, b) in s.bodies.iter().enumerate() {
+        for e in crate::settled::body_edges(b.mesh) {
+            let [f, g] = e.faces;
+            let (gf, gg) = (out[i].glued.contains(&f), out[i].glued.contains(&g));
+            if gf != gg {
+                let (p, q) = (b.nodes[e.nodes[0] as usize], b.nodes[e.nodes[1] as usize]);
+                at.entry((p.min(q), p.max(q))).or_default().push((i, e.nodes, e.degrees, if gf { g } else { f }));
+            }
+        }
+    }
+    for on in at.values().filter(|on| on.len() > 1) {
+        let degrees: f64 = on.iter().map(|x| x.2).sum();
+        if degrees > 180.0 + crate::peak::INSIDE_CORNER_DEG && on.iter().all(|x| !unlike(on[0].0, x.0)) {
+            for (i, nodes, _, free) in on {
+                out[*i].corners.push((*nodes, degrees, vec![*free]));
+            }
+        }
+    }
+    out
 }

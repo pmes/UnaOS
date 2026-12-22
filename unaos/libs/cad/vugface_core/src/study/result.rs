@@ -7,6 +7,19 @@ use super::*;
 
 // ---- the result ----
 
+/// The nodes with no figure in a body read away from the places that do not settle (SR1589): every one left out, and the
+/// elements round the peak that is read where that is singular too.
+pub(super) fn left_out(m: &volmesh_core::VolMesh, x: &fea_core::Settled, trust: &PeakTrust) -> Vec<bool> {
+    let mut z = x.skip.clone();
+    if trust.singular.is_some() {
+        let n = x.worst.node as u32;
+        for t in m.tets.iter().filter(|t| t.contains(&n)) {
+            t.iter().for_each(|&k| z[k as usize] = true);
+        }
+    }
+    z
+}
+
 /// The nodes of the elements holding `node` (the singular zone: fea_core's "within one element" of the peak node).
 pub fn zone(solved: &Solved) -> Vec<bool> {
     let m = solved.mesh.mesh();
@@ -38,16 +51,18 @@ pub fn shown_of(id: String, text: String, solved: Solved, secs: f64) -> Result<S
     let pos: Vec<[f64; 3]> = m.nodes.iter().map(|p| [p.x, p.y, p.z]).collect();
     let surface = Arc::new(Model::from_triangles(&pos, &tris)?);
     let vm = &solved.result.nodal_von_mises;
-    let singular = solved.peak.singular.is_some();
-    // FEA-MULTIMATERIAL (SR1588): over several bodies the zone is every body's own (its singular peak, a bond's edge).
-    let z = match solved.bodies.is_empty() {
-        false => bonded::zone(&solved),
-        true if singular => zone(&solved),
-        true => vec![false; m.nodes.len()],
+    // The zone: a singular peak's elements; SR1589: the places left out (over several bodies, SR1588, every body's own).
+    let z = match (&solved.away, solved.bodies.is_empty()) {
+        (_, false) => bonded::zone(&solved),
+        (Some(a), _) => left_out(m, &a.settled, &a.peak),
+        (None, _) if solved.peak.singular.is_some() => zone(&solved),
+        _ => vec![false; m.nodes.len()],
     };
-    let singular = singular || z.iter().any(|&x| x);
+    let singular = z.iter().any(|&x| x);
     let lo = vm.iter().cloned().fold(f64::INFINITY, f64::min);
-    let top = if singular { vm.iter().zip(&z).filter(|(_, inz)| !**inz).map(|(v, _)| *v).fold(f64::NEG_INFINITY, f64::max) } else { solved.result.worst.von_mises };
+    let top = if z.iter().all(|&x| x) {
+        lo
+    } else if singular { vm.iter().zip(&z).filter(|(_, inz)| !**inz).map(|(v, _)| *v).fold(f64::NEG_INFINITY, f64::max) } else { solved.result.worst.von_mises };
     let span = (top - lo).max(f64::MIN_POSITIVE);
     let colours = (0..m.nodes.len()).map(|i| if z[i] { ramp(1.0) } else { ramp((vm.get(i).copied().unwrap_or(lo) - lo) / span) }).collect();
     let scale = deformed_scale(&solved);
@@ -217,8 +232,8 @@ pub fn result_reading<X: Face>(view: &View<X>, s: &Shown, m: &Model, tri: u32, p
     let at = format!("at ({}, {}, {}) mm", num(x0[0]), num(x0[1]), num(x0[2]));
     if s.singular && s.zone.get(ns[near] as usize).copied().unwrap_or(false) {
         let sentence = match s.solved.bodies.is_empty() {
-            true => s.solved.peak.sentences().into_iter().next().unwrap_or_default(),
-            false => bonded::zone_words(&s.solved, ns[near] as usize),
+            true => zone_words(view, s, ns[near]),
+            false => bonded::zone_words(view, &s.solved, ns[near] as usize),
         };
         return Reading { at: x0, words: format!("{at}: {sentence}{on}") };
     }
@@ -228,6 +243,24 @@ pub fn result_reading<X: Face>(view: &View<X>, s: &Shown, m: &Model, tri: u32, p
     let d: [f64; 3] = core::array::from_fn(|k| (0..3).map(|j| w[j] * u.get(ns[j] as usize).map(|x| [x.x, x.y, x.z][k]).unwrap_or(0.0)).sum());
     let mag = libm::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     Reading { at: x0, words: format!("{at}: von Mises {} MPa, displacement {} mm {} mm{on}", num(v), num(mag), vec3n(&d)) }
+}
+
+/// Why node `n` of one body's zone carries no figure: at the highest stress of all, why that is no figure; else the places
+/// left out (SR1589).
+fn zone_words<X: Face>(view: &View<X>, s: &Shown, n: u32) -> String {
+    let m = s.solved.mesh.mesh();
+    let w = s.solved.result.worst.node as u32;
+    let away = s.solved.away.as_ref();
+    let highest = s.solved.peak.singular.is_some() && m.tets.iter().any(|t| t.contains(&n) && t.contains(&w));
+    match away.filter(|a| !highest && a.settled.skip[n as usize]) {
+        Some(a) => no_figure(&a.settled, &|id| face_said(view, m, id)),
+        None => away.map(|a| &a.peak).filter(|_| !highest).unwrap_or(&s.solved.peak).sentences().into_iter().next().unwrap_or_default(),
+    }
+}
+
+/// The reading at a node left out.
+pub(super) fn no_figure(x: &fea_core::Settled, face: &dyn Fn(Id) -> String) -> String {
+    format!("no figure is given here: it is left out with {}", x.places_words(face).unwrap_or_default())
 }
 
 pub(super) fn result_statement<X: Face>(view: &View<X>, s: &Shown, fid: Id) -> Option<String> {

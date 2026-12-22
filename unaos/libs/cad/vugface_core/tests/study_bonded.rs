@@ -26,7 +26,7 @@ const HEATED: &str = "study t1 of=[steel alu] h=1\nsupport root study=t1 kind=fi
 fn a_person_glues_a_body_in_and_out() {
     let mut v = open_at(&strip("study t1 of=steel h=1 quarter=4\nsupport root study=t1 kind=fixed face=[swept extrude s1l4]\n"), (900, 600));
     v.key("x");
-    v.key("b");
+    v.key("g");
     assert!(v.text().contains("study t1 of=[steel alu] h=1 quarter=4\n"), "{}", v.text());
     let rows: Vec<String> = v.rows();
     println!("{}\n{}", rows[0], rows[1]);
@@ -51,7 +51,7 @@ fn a_person_glues_a_body_in_and_out() {
     assert!(v.rows().iter().any(|r| r.starts_with("load ") && r.contains("48.00 mm²") && r.contains(" of alu ") && !r.contains('!')), "{:?}", v.rows());
     v.key("u");
     // Nothing further to glue: back to the first body alone.
-    v.key("b");
+    v.key("g");
     assert!(v.text().contains("study t1 of=steel h=1"), "{}", v.text());
 }
 
@@ -75,9 +75,13 @@ fn the_result_says_each_body_by_its_own_strength_and_names_the_lowest() {
     for l in lines.iter().filter(|l| l.contains("factor of safety") && !l.contains("lowest") && !l.contains("no body")) {
         assert!(l.starts_with("steel: ") || l.starts_with("alu: ") || l.starts_with("a uniform temperature"), "{l}");
     }
-    assert!(lines.iter().any(|l| l.starts_with("steel: left out: ") && l.contains("two different materials meet")));
+    assert!(lines.iter().any(|l| l.starts_with("steel: left out: ")));
     assert!(lines.iter().any(|l| l.contains("against yield 235 MPa (steel-s235")) || lines.iter().any(|l| l.starts_with("steel: factor of safety: not given")));
-    assert!(lines.iter().any(|l| l.contains("against yield 276 MPa (al-6061-t6")));
+    // SR1589: a verdict or none, every line of either names every place; here the bond's edge, and the clamp of the steel.
+    for (of, places) in [("steel", &["the edge of the bond on [extrude cap_end 0 0]", "the held face [swept extrude s1l4]"][..]), ("alu", &["the edge of the bond on [extrude cap_start 0 0]"][..])] {
+        let l = lines.iter().find(|l| l.starts_with(&format!("{of}: factor of safety"))).unwrap();
+        assert!(places.iter().all(|p| l.contains(p)), "{l}");
+    }
     assert!(!lines.iter().any(|l| l.contains("the part")), "a body is said by its name");
     assert!(lines.iter().any(|l| l.contains("steel expanding 0.000012 per K") && l.contains("alu expanding 0.0000236 per K")), "each body's own expansion");
     // The drawn field is the bodies side by side: a glued face is not drawn.

@@ -66,7 +66,7 @@ fn two_bars_in_series_carry_one_stress_and_move_by_each_modulus() {
         }
         // Safety against ITS OWN yield: von Mises = sigma_zz - sigma_xx.
         let want = figure(mat, Field::Yield) / (sz - sx);
-        println!("body {b}: safety {:?} against {want}; {:?}", r.bodies[b].factor(), r.bodies[b].edge_words());
+        println!("body {b}: safety {:?} against {want}; {:?}", r.bodies[b].factor(), r.bodies[b].settled.as_ref().and_then(|x| x.left_out_words("the body")));
         assert!((r.bodies[b].factor().unwrap() - want).abs() < 1e-6 * want);
     }
     // A bond node: the axial stress is one, the side stress two (each body's own).
@@ -155,7 +155,7 @@ fn the_bimetal_strip_bends_as_timoshenko_says() {
     let (k, r) = bent(&strip(2, 2, 24.0), 24.0);
     println!("curvature {k:.6e} against {want:.6e} /mm: {:+.2} %", 100.0 * (k / want - 1.0));
     for b in &r.bodies {
-        println!("  peak {:.1} MPa, safety {:?}, left out {:.3}, near the edge {:?}; {:?}", b.result.worst.von_mises, b.factor(), b.left_out, b.near_edge, b.edge_words());
+        println!("  peak {:.1} MPa, safety {:?}; {:?}", b.result.worst.von_mises, b.factor(), b.settled.as_ref().and_then(|x| x.left_out_words("the body")));
     }
     assert!(k > 0.0, "the side that grows more is on the outside: hogging, the middle rises");
     assert!((k / want - 1.0).abs() < 0.03);
@@ -257,9 +257,11 @@ fn one_material_twice_is_one_body() {
     assert!((r.energy - w.energy).abs() < 1e-9 * w.energy && (r.peak_displacement.value - w.peak_displacement.value).abs() < 1e-9 * w.peak_displacement.value);
     let parts: f64 = r.bodies.iter().map(|b| b.result.energy).sum();
     assert!((parts - r.energy).abs() < 1e-9 * r.energy, "the bodies' energies add up");
-    assert!(r.bodies.iter().all(|b| b.left_out == 0.0 && b.edge_words().is_none() && b.has_peak()));
-    assert_eq!(r.bodies[0].result.worst.on_support, w.worst.on_support);
-    assert!((r.bodies[0].result.worst.von_mises - w.worst.von_mises).abs() < 1e-9 * w.worst.von_mises);
+    assert!(r.bodies.iter().all(|b| b.settled.as_ref().is_none_or(|x| !x.places.iter().any(|p| p.kind == fea_core::settled::Kind::Bond))));
+    // The clamp is the highest place of both, and the same figure there (a node on the bond itself is averaged per body).
+    let high = |x: &Option<fea_core::Settled>| x.as_ref().unwrap().places.iter().map(|p| p.highest).fold(0.0, f64::max);
+    let one = fea_core::settle(&o, &w).unwrap();
+    assert!((high(&r.bodies[0].settled) - high(&one)).abs() < 1e-9 * w.worst.von_mises && high(&one) == w.worst.von_mises);
 }
 
 #[test]

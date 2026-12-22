@@ -146,6 +146,17 @@ pub struct Solved {
     /// FEA-MULTIMATERIAL (SR1588): each body of a study over several, its own answer (empty: one body, everything above);
     /// with it `mesh` and `result` are the bodies side by side as a face draws them (crate::study_bonded).
     pub bodies: Vec<SolvedBody>,
+    /// SAFETY-OTHER-CORNER (SR1589): the figures away from the places whose stress does not settle (fea_core `settled`),
+    /// for one body; None when no place is named, and `result` and `peak` are the answer as they stand (they are the raw
+    /// field's either way). A body of several carries its own (`answer.settled`).
+    pub away: Option<Away>,
+}
+
+/// [`Solved::away`]: the settled figures and how far THEIR peak can be trusted.
+#[derive(Clone, Debug)]
+pub struct Away {
+    pub settled: fea_core::Settled,
+    pub peak: PeakTrust,
 }
 
 /// Why a study did not solve, by name, at the statement it is about.
@@ -274,15 +285,18 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
             Err(Level2::Dofs(_)) => unreachable!("the study's own mesh has no degree-of-freedom cap"),
         }
     };
-    let peak = if limits.check_dofs == 0 {
-        fine_only(s, &mesh, &result, tol, Unchecked::Off)
+    let settled = fea_core::settle(&s.study(mesh.mesh(), 0, tol), &result).map_err(|e| fea_fault(s, e))?;
+    let levels = if limits.check_dofs == 0 {
+        Err(Unchecked::Off)
     } else if stopped_at.is_some() {
-        fine_only(s, &mesh, &result, tol, Unchecked::Stopped)
+        Err(Unchecked::Stopped)
     } else {
-        check(s, &mesh, &result, limits, tol, Some(limits.check_dofs), false, watch)
+        levels(s, &mesh, &result, limits, tol, Some(limits.check_dofs), false, watch)
     };
+    let (peak, away) = trusts(s, &mesh, &result, settled.as_ref(), tol, &levels);
     let reactions = fea_core::reaction::reactions(&s.study(mesh.mesh(), 0, tol), &result);
-    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new() })
+    let away = settled.zip(away).map(|(settled, peak)| Away { settled, peak });
+    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away })
 }
 
 /// FEA-PEAK-ESTIMATE (LEDGER SR1428): THE CHECK OF A SOLVED STUDY'S PEAK, on request: the same study on a mesh at twice
@@ -290,14 +304,15 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
 /// and solved under the same `limits` (the element and byte caps, the document's caps, fea_core's road rule) with the
 /// study's own mesh and result held, then fea_core `peak_trust`. The watch is asked as stage `CheckingPeak`; false
 /// stops the check (`Unchecked::Stopped`), holding nothing of it. Never a fault: every refusal is a sentence of the
-/// returned statement. `solved` is not changed.
-pub fn check_peak(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> PeakTrust {
+/// returned statement. `solved` is not changed. SR1589: the second is the same statement of `solved.away`'s peak.
+pub fn check_peak(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> (PeakTrust, Option<PeakTrust>) {
     // FEA-MULTIMATERIAL (SR1588): over several bodies the one the result shows, the lowest factor of safety's.
     if !s.others.is_empty() {
         let mut all = check_bodies(s, solved, limits, tol, third, watch);
-        return all.swap_remove(bonded::shown(&solved.bodies));
+        return (all.swap_remove(bonded::shown(&solved.bodies)), None);
     }
-    check(s, &solved.mesh, &solved.result, limits, tol, None, third, watch)
+    let levels = levels(s, &solved.mesh, &solved.result, limits, tol, None, third, watch);
+    trusts(s, &solved.mesh, &solved.result, solved.away.as_ref().map(|a| &a.settled), tol, &levels)
 }
 
 /// What one mesh-and-solve did not return.
@@ -409,10 +424,36 @@ fn mesh_and_run_with<R>(
     }
 }
 
-/// The study's own statement with no companion: the patch gap and the static rules, and why there is no check.
-fn fine_only(s: &StudyOut, mesh: &BodyMesh, result: &StudyResult, tol: Tol, why: Unchecked) -> PeakTrust {
+/// A level the check solved: its study, mesh and result.
+type Solo = (StudyOut, BodyMesh, StudyResult);
+
+/// fea_core's statement of the study's peak on `levels` (or why there are none): of the raw result, and of the result read
+/// away from `settled`'s places, each level's own by the same rule.
+fn trusts(s: &StudyOut, mesh: &BodyMesh, result: &StudyResult, settled: Option<&fea_core::Settled>, tol: Tol, levels: &Result<(Solo, Option<Solo>), Unchecked>) -> (PeakTrust, Option<PeakTrust>) {
     let study = s.study(mesh.mesh(), 0, tol);
-    peak_trust(Level { study: &study, result }, Companion::Unchecked(why))
+    let raw = Level { study: &study, result };
+    let (c, t) = match levels {
+        Ok((c, t)) => (c, t.as_ref()),
+        Err(why) => {
+            let one = |result: &StudyResult| peak_trust(Level { study: &study, result }, Companion::Unchecked(why.clone()));
+            return (one(result), settled.map(|x| one(&x.result(result))));
+        }
+    };
+    let on = |l: &'_ Solo| -> StudyResult {
+        // A level where no place is named, or whose settled read fails as its own solve would have, is read whole.
+        match fea_core::settle(&l.0.study(l.1.mesh(), 0, tol), &l.2) {
+            Ok(Some(x)) => x.result(&l.2),
+            _ => l.2.clone(),
+        }
+    };
+    let (cs, ts) = (c.0.study(c.1.mesh(), 0, tol), t.map(|t| t.0.study(t.1.mesh(), 0, tol)));
+    let say = |fine: Level, c: &StudyResult, t: Option<&StudyResult>| {
+        let third = ts.as_ref().zip(t).map(|(study, result)| Level { study, result });
+        peak_trust(fine, Companion::Coarse { coarse: Level { study: &cs, result: c }, third })
+    };
+    let plain = say(raw, &c.2, t.map(|t| &t.2));
+    let away = settled.map(|x| x.trusted(say(Level { study: &study, result: &x.result(result) }, &on(c), t.map(&on).as_ref())));
+    (plain, away)
 }
 
 /// The study at `k` times its element size and 1 / `k` of its segments per quarter turn, or why there is none.
@@ -432,9 +473,9 @@ fn coarser(s: &StudyOut, k: u32) -> Result<StudyOut, Unchecked> {
 
 /// THE CHECK: the coarser level (and with `third` the coarser still), each under the caller's caps less what is held
 /// (the study's mesh, its result's byte bound, and the coarser level's mesh and result while the third is made), the
-/// first under `auto`'s degree-of-freedom cap when automatic; fea_core `peak_trust` on what came back.
+/// first under `auto`'s degree-of-freedom cap when automatic; [`trusts`] reads what came back.
 #[allow(clippy::too_many_arguments)]
-fn check(
+fn levels(
     s: &StudyOut,
     mesh: &BodyMesh,
     result: &StudyResult,
@@ -443,14 +484,12 @@ fn check(
     auto: Option<u64>,
     third: bool,
     watch: &mut dyn FnMut(&Progress) -> bool,
-) -> PeakTrust {
+) -> Result<(Solo, Option<Solo>), Unchecked> {
     let mut tell = |_: StudyStage, _: Option<f64>, words: String| -> bool {
         watch(&Progress { stage: StudyStage::CheckingPeak, fraction: 1.0, words: alloc::format!("checking the peak on a coarser mesh: {words}") })
     };
-    let study = s.study(mesh.mesh(), 0, tol);
-    let fine = Level { study: &study, result };
     if !tell(StudyStage::CheckingPeak, None, String::from("starting")) {
-        return peak_trust(fine, Companion::Unchecked(Unchecked::Stopped));
+        return Err(Unchecked::Stopped);
     }
     let ecap = cap(limits.elements, s.elements);
     let bcap = cap(limits.bytes as u64, s.budget);
@@ -476,34 +515,19 @@ fn check(
             Err(Level2::Fault(f)) => Err(Unchecked::Refused { said: alloc::format!("{f}") }),
         }
     };
-    let c = match coarser(s, 2) {
-        Ok(c) => c,
-        Err(u) => return peak_trust(fine, Companion::Unchecked(u)),
-    };
-    let (cmesh, cresult) = match level(&c, auto, held, &mut tell) {
-        Ok(x) => x,
-        Err(u) => return peak_trust(fine, Companion::Unchecked(u)),
-    };
-    let cstudy = c.study(cmesh.mesh(), 0, tol);
-    let coarse = Level { study: &cstudy, result: &cresult };
+    let c = coarser(s, 2)?;
+    let (cmesh, cresult) = level(&c, auto, held, &mut tell)?;
     if !third {
-        return peak_trust(fine, Companion::Coarse { coarse, third: None });
+        return Ok(((c, cmesh, cresult), None));
     }
     held = held.saturating_add(cmesh.mesh().heap_bytes() as u64).saturating_add(cresult.cost.bytes as u64);
     let third_refused = |u: Unchecked| match u {
         Unchecked::Refused { said } => Unchecked::Refused { said: alloc::format!("the third, still coarser mesh: {said}") },
         other => other,
     };
-    let t = match coarser(s, 4) {
-        Ok(t) => t,
-        Err(u) => return peak_trust(fine, Companion::Unchecked(third_refused(u))),
-    };
-    let (tmesh, tresult) = match level(&t, None, held, &mut tell) {
-        Ok(x) => x,
-        Err(u) => return peak_trust(fine, Companion::Unchecked(third_refused(u))),
-    };
-    let tstudy = t.study(tmesh.mesh(), 0, tol);
-    peak_trust(fine, Companion::Coarse { coarse, third: Some(Level { study: &tstudy, result: &tresult }) })
+    let t = coarser(s, 4).map_err(third_refused)?;
+    let (tmesh, tresult) = level(&t, None, held, &mut tell).map_err(third_refused)?;
+    Ok(((c, cmesh, cresult), Some((t, tmesh, tresult))))
 }
 
 /// volmesh_core's refusal at the study: `MeshTooCoarse` names its sketch entity (or the body edge, by its durable word)

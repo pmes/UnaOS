@@ -48,7 +48,11 @@ fn study<'a>(s: &'a StudyOut, m: &'a BondedMesh, budget: usize, tol: Tol) -> Bon
 /// Body `b`'s own study beside its result, for the peak's trust.
 fn trust(s: &StudyOut, m: &BondedMesh, r: &BondedResult, b: usize, tol: Tol, c: Companion) -> PeakTrust {
     let x = study(s, m, 0, tol);
-    peak_trust(Level { study: &x.body(b), result: &r.bodies[b].result }, c)
+    let t = peak_trust(Level { study: &x.body(b), result: &r.bodies[b].result }, c);
+    match &r.bodies[b].settled {
+        Some(z) => z.trusted(t),
+        None => t,
+    }
 }
 
 /// A refusal of the bodies' mesh in the document's words, at the study.
@@ -336,5 +340,5 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, trusts: Vec<PeakTrust>
     out.estimate.eta = libm::sqrt(bodies.iter().map(|b| b.answer.result.estimate.eta * b.answer.result.estimate.eta).sum::<f64>());
     out.unbounded = !out.coarse.is_empty();
     let peak = bodies[at].peak.clone();
-    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies }
+    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None }
 }

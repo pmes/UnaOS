@@ -33,7 +33,10 @@ fn the_peak_at_a_bond_edge_grows_and_the_peak_read_settles() {
         let r = fea_core::bonded::run(&s).unwrap();
         let w = |x: f64| r.bodies[0].result.displacement[p.mesh[0].nodes.iter().position(|q| q.dist(Vec3::new(x, 1.0, 1.0)) < 1e-9).unwrap()].z;
         let k = -(w(6.0) - 2.0 * w(12.0) + w(18.0)) / 36.0;
-        let b = |i: usize| (r.bodies[i].result.worst.von_mises, r.bodies[i].near_edge.unwrap().0, r.bodies[i].left_out);
+        let b = |i: usize| {
+            let x = r.bodies[i].settled.as_ref().unwrap();
+            (r.bodies[i].result.worst.von_mises, x.places.iter().filter(|p| p.kind == fea_core::settled::Kind::Bond).map(|p| p.highest).fold(0.0, f64::max), x.left_out)
+        };
         println!("n {n}: curvature {k:.6e}; steel read {:.2} left out {:.2} ({:.3} of it); aluminium read {:.2} left out {:.2} ({:.3}); {} MB", b(0).0, b(0).1, b(0).2, b(1).0, b(1).1, b(1).2, r.cost.bytes / 1_000_000);
         rows.push((k, b(0), b(1)));
     }

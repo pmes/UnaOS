@@ -194,7 +194,7 @@ pub(super) fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey
         ("k", _) => Some(run(view, Some(false))),
         ("K", _) => Some(run(view, Some(true))),
         ("v", _) => Some(toggle_deformed(view)),
-        ("b", _) => Some(bonded::glue_next(view)), // FEA-MULTIMATERIAL (SR1588)
+        ("g", _) => Some(bonded::glue_next(view)), // FEA-MULTIMATERIAL (SR1588)
         ("n", _) => Some(toggle_forces(view)),
         // FEA-KINDS (SR1495): the previous / next mode of a natural-frequency or buckling result.
         ("[", _) | ("]", _) if kind_current(view) => {

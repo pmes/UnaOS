@@ -100,7 +100,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("v", "the deformed shape on / off (its scale is said in the legend)"),
     ("n", "on a stress result: the force each support carries, in newtons, and their balance (n again: the stress)"),
     ("k / Shift+k", "check the peak on a coarser mesh / with a third level too"),
-    ("b", "glue the next body that has a material into the study (after the last one: its first body alone)"),
+    ("g", "glue the next body that has a material into the study (after the last one: its first body alone)"),
     ("[ / ]", "on a natural-frequency or buckling result: the previous / next mode"),
     ("PageDown / PageUp", "the result's sentences, when they do not all fit (the last line says how many more)"),
     ("click", "pick the face or point asked for; on a result, pin the reading under the pointer"),
@@ -269,7 +269,8 @@ pub enum Work {
 #[derive(Clone, Debug)]
 pub enum Outcome {
     Solved(Result<Solved, StudyFault>),
-    Checked(PeakTrust),
+    /// The trust in the peak, and in the peak read away from the places left out (SR1589).
+    Checked((PeakTrust, Option<PeakTrust>)),
     /// FEA-MULTIMATERIAL (SR1588): each body's, of a study over several.
     CheckedBodies(Vec<PeakTrust>),
     /// FEA-KINDS (SR1495).
