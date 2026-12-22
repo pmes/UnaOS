@@ -12,7 +12,7 @@
 //!   consecutive distinct u values, in each the v-intervals by even-odd over the arcs across it. The cells are disjoint
 //!   rectangles whose union is the region; mass.rs integrates each one exactly as it integrates a box;
 //! - [`Region::Traced`] when a co-edge is a cross section (CUT-CROSS, LEDGER SR1562: cylcyl.rs, a cross hole or a round
-//!   keyway end): the same walk, each such piece carrying its own arc of the exact curve ([`Bow`]). The region is read from
+//!   keyway end) or a sloped flat's ellipse (CUT-SLOPE, LEDGER SR1626; section.rs reads both one way): the same walk, each such piece carrying its own arc of the exact curve ([`Bow`]). The region is read from
 //!   the pieces themselves: mass.rs integrates round them, [`holds`] counts the exact crossings of the line u = constant,
 //!   [`sample`] finds a point inside. Nothing about it is a polyline.
 //!
@@ -22,8 +22,8 @@
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
-use crate::cylcyl::CylCyl;
 use crate::quad::{nodes16, pieces};
+use crate::section::Section;
 use crate::surface::Surface;
 use crate::topo::{Brep, UvBox};
 use alloc::vec::Vec;
@@ -49,7 +49,7 @@ pub enum Region {
 /// CUT-CROSS (SR1562): the arc of a cross section a co-edge runs, from `ta` to `tb` (tb < ta when it runs back).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bow {
-    pub c: CylCyl,
+    pub c: Section,
     pub ta: f64,
     pub tb: f64,
 }
@@ -69,10 +69,11 @@ fn arc_advance(cf_z_dot: f64, ta: f64, tb: f64) -> f64 {
     (tb - ta) * if cf_z_dot > 0.0 { 1.0 } else { -1.0 }
 }
 
-/// Whether a co-edge of face `fi` is a cross section (CUT-CROSS, SR1562).
+/// Whether a co-edge of face `fi` is a section that is neither along the axis nor round it: a cross section (CUT-CROSS, SR1562)
+/// or a sloped flat's ellipse (CUT-SLOPE, SR1626).
 pub fn has_bow(b: &Brep, fi: u32) -> bool {
     b.face_loops(fi).any(|lp| {
-        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_)))
+        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. }))
     })
 }
 
@@ -152,7 +153,7 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
             let ang = libm::atan2(sy, sx);
             match e.curve {
                 Curve::Line { .. } => info.push((false, 0.0, z(ta), z(tb), 0.0, ang, 0.0, None)),
-                Curve::Circle { .. } | Curve::CylCyl(_) => {
+                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } => {
                     let tm = (ta + tb) * 0.5;
                     let (x, y, _) = fr.local(e.curve.point(tm));
                     let mut um = libm::atan2(y, x);
@@ -168,11 +169,11 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
                             let adv = arc_advance(cf.z.dot(fr.z), ta, tb);
                             info.push((true, adv, v, v, um, ang, adv * 0.5, None));
                         }
-                        Curve::CylCyl(c) => {
+                        c => {
+                            let Some(c) = Section::of(c) else { continue };
                             let on = c.on(&fr);
-                            info.push((true, on.du(ta, tb), z(ta), z(tb), um, ang, on.du(ta, tm), Some(Bow { c: **c, ta, tb })));
+                            info.push((true, on.du(ta, tb), z(ta), z(tb), um, ang, on.du(ta, tm), Some(Bow { c, ta, tb })));
                         }
-                        _ => {}
                     }
                 }
                 _ => return Err(Refusal::Unsupported("trimmed curved face")),

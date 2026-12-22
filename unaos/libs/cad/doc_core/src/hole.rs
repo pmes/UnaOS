@@ -185,7 +185,7 @@ impl core::fmt::Display for HoleFault {
                     Fault::Brep(brep_core::Refusal::NotClosedForm { .. }) => {
                         write!(f, "the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it ({fault:?})")
                     }
-                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::cylcyl::THIN_WALL].contains(why) => f.write_str(why),
+                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::boolean::SLOPE_NEAR, brep_core::cylcyl::THIN_WALL].contains(why) => f.write_str(why),
                     other => write!(f, "the hole could not be cut ({other:?}); move it or change its size"),
                 }
             }

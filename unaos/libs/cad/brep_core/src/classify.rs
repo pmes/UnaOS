@@ -17,7 +17,7 @@
 //!   `line_circle2`.
 
 use crate::Refusal;
-use crate::build::Seg2;
+use crate::build::{Oval2, Seg2};
 use crate::curve::{Curve, Frame};
 use geom_core::{
     Arc2, Circle2, Cylinder, Line, Line2, LineCircle, LineCylinder, LineLine2, LinePlane, LineRevolution, Plane, Predicate, Tol, Vec2,
@@ -91,6 +91,11 @@ pub(crate) fn seg2(f: &Frame, c: &Curve, ta: f64, tb: f64) -> Result<Seg2, Refus
             let d = to2(f, c.point(ta)) - centre;
             Ok(Seg2::Arc(Arc2 { centre, radius: *r, start: libm::atan2(d.y, d.x), sweep: (tb - ta) * s }))
         }
+        // CUT-SLOPE (SR1626)
+        Curve::Ellipse { f: cf, a, b } => {
+            let v = |d: Vec3| Vec2::new(d.dot(f.x), d.dot(f.y));
+            Ok(Seg2::Oval(Oval2 { c: to2(f, cf.o), x: v(cf.x) * *a, y: v(cf.y) * *b, start: ta, sweep: tb - ta }))
+        }
         _ => Err(Refusal::Unsupported("ellipse or NURBS edge on a planar face in a boolean")),
     }
 }
@@ -142,7 +147,26 @@ pub(crate) fn seg_dist(s: &Seg2, q: Vec2) -> f64 {
                 (q - s.start()).mag().min((q - s.end()).mag())
             }
         }
+        Seg2::Oval(k) => oval_dist(k, q),
     }
+}
+
+/// CUT-SLOPE (SR1626): the angle of `t` along an ellipse's arc from its start, in its sweep sense, in [0, 2 pi).
+fn oval_rel(k: &Oval2, t: f64) -> f64 {
+    if k.sweep >= 0.0 { wrap(t - k.start) } else { wrap(k.start - t) }
+}
+
+/// CUT-SLOPE (SR1626): the distance to an ellipse's arc: its ends, and its nearest point from the point's own angle, moved along
+/// the tangent until it settles (exact near the curve, which is where it is asked within Tol).
+fn oval_dist(k: &Oval2, q: Vec2) -> f64 {
+    let v = k.unit(q - k.c);
+    let mut t = libm::atan2(v.y, v.x);
+    for _ in 0..4 {
+        let d = k.y * libm::cos(t) - k.x * libm::sin(t);
+        t += (q - k.at(t)).dot(d) / d.dot(d);
+    }
+    let ends = (q - k.at(k.start)).mag().min((q - k.at(k.start + k.sweep)).mag());
+    if oval_rel(k, t) <= libm::fabs(k.sweep) { ends.min((q - k.at(t)).mag()) } else { ends }
 }
 
 fn sign(p: Predicate) -> Option<i8> {
@@ -230,6 +254,47 @@ fn ray_hits(seg: &Seg2, q: Vec2, d: Vec2, tol: Tol, out: &mut Vec<f64>) -> bool 
             }
             clean
         }
+        // CUT-SLOPE (SR1626): the arc's rules on the unit circle of the ellipse's own frame, where the ray keeps its parameter; the
+        // bands are Tol.lin in the plane at least.
+        Seg2::Oval(k) => {
+            let (p, e) = (k.unit(q - k.c), k.unit(d));
+            let (tl, l2) = (tol.lin / k.thin(), e.dot(e));
+            let mid = -p.dot(e) / l2;
+            let h = (p + e * mid).mag();
+            let near = |t: f64| {
+                let (rel, tu) = (oval_rel(k, t), tl);
+                let end = rel <= tu || rel >= TAU - tu || libm::fabs(rel - libm::fabs(k.sweep)) <= tu;
+                (rel <= libm::fabs(k.sweep), end)
+            };
+            let ang = |s: f64| {
+                let x = p + e * s;
+                libm::atan2(x.y, x.x)
+            };
+            if h > 1.0 + tl {
+                return true;
+            }
+            if h >= 1.0 - tl {
+                let (on, end) = near(ang(mid));
+                return !(mid > -tol.lin && (on || end));
+            }
+            let half = libm::sqrt((1.0 - h * h) / l2);
+            let mut clean = true;
+            for s in [mid - half, mid + half] {
+                if s <= -tol.lin {
+                    continue;
+                }
+                let (on, end) = near(ang(s));
+                if s <= tol.lin {
+                    clean &= !(on || end);
+                    continue;
+                }
+                clean &= !end;
+                if on {
+                    out.push(s);
+                }
+            }
+            clean
+        }
     }
 }
 
@@ -260,6 +325,7 @@ pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
     let len = |s: &Seg2| match s {
         Seg2::Line(a, b) => (*b - *a).mag(),
         Seg2::Arc(k) => k.radius * libm::fabs(k.sweep),
+        Seg2::Oval(k) => k.wide() * libm::fabs(k.sweep),
     };
     let mut order: Vec<usize> = (0..segs.len()).filter(|&i| len(&segs[i]) > tol.lin).collect();
     order.sort_by(|&x, &y| len(&segs[y]).partial_cmp(&len(&segs[x])).unwrap_or(core::cmp::Ordering::Equal));
@@ -276,6 +342,11 @@ pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
                     let th = k.start + k.sweep * fr;
                     let e = Vec2::new(libm::cos(th), libm::sin(th));
                     (k.centre + e * k.radius, if k.sweep > 0.0 { -e } else { e })
+                }
+                Seg2::Oval(k) => {
+                    let t = k.start + k.sweep * fr;
+                    let w = k.way(t);
+                    (k.at(t), Vec2::new(-w.y, w.x) * (1.0 / w.mag()))
                 }
             };
             hits.clear();
@@ -315,6 +386,10 @@ pub(crate) fn start_angle(s: &Seg2) -> f64 {
         Seg2::Arc(k) => {
             let th = k.start + if k.sweep > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 };
             libm::atan2(libm::sin(th), libm::cos(th))
+        }
+        Seg2::Oval(k) => {
+            let w = k.way(k.start);
+            libm::atan2(w.y, w.x)
         }
     }
 }

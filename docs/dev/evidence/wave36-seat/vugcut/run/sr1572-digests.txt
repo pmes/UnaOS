@@ -55,3 +55,7 @@ wave36-seat/vugmodel/parts/09-tapered-handle.vug failures 0
   hd mass 49647462d01c76c0 tess 3581d164889a6f39
 wave36-seat/vugmodel/parts/06-pipe-elbow.vug failures 0
   pipe mass 8e2d0f1fb86d20e2 tess b20fd6d731747659
+wave36-seat/vugmodel/parts/01-bearing-housing.vug failures 0
+  flange mass 393bc1261106f62a tess 84bf5bdc69ff84af
+wave36-seat/vugmodel/parts/07-gearbox-cover.vug failures 0
+  cov mass d6d269954a879dbd tess 050fe15549e2cb35

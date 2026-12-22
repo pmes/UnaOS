@@ -2,6 +2,7 @@
 //! (moved unchanged out of src/bool.rs by VUGCUT, LEDGER SR1559: the file was past the 1,500-line cap).
 
 use super::*;
+use crate::section::Section;
 use crate::trim::{Bow, Piece, cycle_holds, signed_area};
 
 /// The sub-faces of operand `k`'s face `fi`, split by its sections and imprints.
@@ -176,7 +177,7 @@ fn split_cylinder(
                 let zb = (e.curve.point(e.t1) - f.o).dot(f.z);
                 libm::fabs(za.min(zb) - uv.v0) > tol.lin || libm::fabs(za.max(zb) - uv.v1) > tol.lin
             }
-            Curve::CylCyl(_) => true,
+            Curve::CylCyl(_) | Curve::Ellipse { .. } => true,
             _ => false,
         }
     };
@@ -409,7 +410,7 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
 /// CUT-CURVED (LEDGER SR1559): a cylinder face cut part way (a keyway, a slot, a flat ending along a shaft), or a face
 /// already cut, split by THE dart arrangement in its unrolled plane (U = r (u - u0), v: millimetres, an isometry).
 /// Every piece lies along the axis (a line, vertical) or around it (a coaxial circle, horizontal), else the cut is
-/// refused `oblique cut on a curved face` as before; CUT-CROSS (SR1562): or it is a cross section (cylcyl.rs), whose tangent,
+/// refused `oblique cut on a curved face` as before; CUT-CROSS (SR1562): or it is a cross section (cylcyl.rs) or a sloped flat's ellipse (section.rs), whose tangent,
 /// area, containment and sample point trim.rs reads on the exact curve. The darts' order at a vertex reads only their start directions, so
 /// the seam's two sides need no special case; each cycle is then placed by walking its pieces' advances from an arc's
 /// midpoint (whose angle is never the seam's): one that does not come back to its start goes round the axis and is
@@ -447,7 +448,7 @@ fn split_cut(
     };
     // Per piece: its u advance (forward), v at its start and end, an arc's midpoint u, the u from its start to there, and a
     // cross section's curve (CUT-CROSS, SR1562).
-    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<CylCyl>)> = Vec::with_capacity(ws.len());
+    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<Section>)> = Vec::with_capacity(ws.len());
     for &w in &ws {
         let e = &we[w as usize];
         let z = |t: f64| (e.curve.point(t) - f.o).dot(f.z);
@@ -458,11 +459,11 @@ fn split_cut(
                 let v = (cf.o - f.o).dot(f.z);
                 info.push((adv, v, v, Some(u_of(e.curve.point((e.t0 + e.t1) * 0.5))), adv * 0.5, None));
             }
-            Curve::CylCyl(c) => {
+            c => {
+                let c = Section::of(c).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
                 let (on, tm) = (c.on(&f), (e.t0 + e.t1) * 0.5);
-                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(**c)));
+                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(c)));
             }
-            _ => return Err(Refusal::Unsupported("oblique cut on a curved face")),
         }
     }
     // The darts' start directions (positions are placed per cycle below).
@@ -498,7 +499,7 @@ fn split_cut(
         let mut pts: Vec<Vec2> = Vec::with_capacity(cyc.len() + 1);
         let mut at = Vec2::new(0.0, match segs[cyc[0]] {
             Seg2::Line(a, _) => a.y,
-            Seg2::Arc(_) => 0.0,
+            _ => 0.0,
         });
         let mut anchor: Option<f64> = None;
         for &d in cyc {

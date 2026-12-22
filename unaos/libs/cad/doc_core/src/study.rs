@@ -511,11 +511,12 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
             "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle{}",
             s.id, s.line, word_of(s, *edge, "edge"),
-            // CUT-CROSS (SR1562): a cross hole's or a round keyway end's edge (owed CROSS-MESH).
-            if s.body.edges.iter().any(|e| e.id == *edge && matches!(e.curve, brep_core::Curve::CylCyl(_))) {
-                "; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied"
-            } else {
-                ""
+            // CUT-CROSS (SR1562): a cross hole's or a round keyway end's edge (owed CROSS-MESH); CUT-SLOPE (SR1626): a sloped
+            // flat's across a round face (owed ELLIPSE-MESH, SR1632).
+            match s.body.edges.iter().find(|e| e.id == *edge).map(|e| &e.curve) {
+                Some(brep_core::Curve::CylCyl(_)) => "; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied",
+                Some(brep_core::Curve::Ellipse { .. }) => "; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied",
+                _ => "",
             }
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(

@@ -118,3 +118,18 @@ fn a_swept_part_comes_back() {
     };
     round_surfaces("bar", &go(&bar), false);
 }
+
+/// CUT-SLOPE (SR1626): a mitred tube (a whole ellipse outside and one inside, each through its seam) and a rod with a flat sloped
+/// part way across it: the edges ELLIPSE in the file, the volume back to the bit.
+#[test]
+fn a_sloped_cut_across_a_round_face_comes_back() {
+    let f = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).unwrap();
+    let tube = |ri: f64| revolve(&poly(&[(ri, 0.0), (12.0, 0.0), (12.0, 80.0), (ri, 80.0)]), &f, Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), TAU, T).unwrap();
+    let slab = |q: &[(f64, f64)]| extrude(&poly(q), &Frame::new(-Vec3::Y * 14.0, -Vec3::Y, Vec3::X).unwrap(), Vec3::Y, 28.0, T).unwrap();
+    for (what, ri, q) in [("mitred tube", 9.0, [(-14.0, 40.0), (14.0, 60.0), (14.0, 90.0), (-14.0, 90.0)]), ("sloped flat", 0.0, [(2.0, -1.0), (14.0, -1.0), (14.0, 50.0), (2.0, 12.0)])] {
+        let b = difference(&tube(ri), &slab(&q), T).unwrap();
+        let h = Header { name: "model", timestamp: "2026-12-22T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "vugmodel" };
+        assert!(write(core::slice::from_ref(&b), &h, T).unwrap().contains("ELLIPSE("), "{what}");
+        round(what, &b);
+    }
+}

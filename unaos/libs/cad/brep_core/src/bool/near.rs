@@ -18,6 +18,10 @@ const BUDGET: usize = 1 << 16;
 pub const CROSS_NEAR: &str = "an edge where two round faces cross runs into, or within the tolerance of, a face of the other \
                               body; that cut is not built yet: move it clear of the edge, or make that cut first";
 
+/// CUT-SLOPE (SR1626): the same of a flat's sloped edge across a round face.
+pub const SLOPE_NEAR: &str = "the edge of a sloped cut across a round face runs into, or within the tolerance of, a round face of the \
+                              other body; that cut is not built yet: move it clear of the edge, or make that cut first";
+
 /// A bound on |dP/dt|; `None` for a NURBS curve.
 fn speed(c: &Curve) -> Option<f64> {
     match c {

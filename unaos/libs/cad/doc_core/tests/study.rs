@@ -288,9 +288,9 @@ fn what_an_edit_does_to_a_study_face_is_a_fix_card() {
 /// to the general road; its 26.57 degree corners are under the mesher's limit), and a box extruded 25 degrees off
 /// the vertical (its 65 degree cap-to-side edges are under the mesher's 90). `UnsupportedSurface` and
 /// `UnsupportedCurve` are mapped the same way and no document reaches them: the general road's bodies are booleans,
-/// and brep_core refuses a boolean that meets a cone, sphere or torus face, or sections a curved face obliquely (the
-/// only road to an ellipse edge), before any mesh (measured: "classification against a cone, sphere or torus face",
-/// "section on a cone, sphere or torus face", "oblique section of a curved face").
+/// and brep_core refuses a boolean that meets a sphere or torus face, before any mesh (measured: "classification against a
+/// cone, sphere or torus face", "section on a cone, sphere or torus face"). Since SR1626 a sloped cut across a cylinder does
+/// reach `UnsupportedCurve` by an ellipse edge: tests/slope.rs reads its word.
 #[test]
 fn a_mesh_refusal_names_the_bodys_entity_by_its_word() {
     let study = "material m1 of=part lib=steel-s235\nstudy t1 of=part h=5\n";

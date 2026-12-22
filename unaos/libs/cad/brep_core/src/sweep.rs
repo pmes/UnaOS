@@ -21,7 +21,7 @@
 //! is, so the boundary's pieces are tried pair by pair).
 
 use crate::Refusal;
-use crate::build::{Seg2, check_loops, extrude_loops, loops_of, reach_along, reverse_loop, revolve_loops};
+use crate::build::{NO_OVAL, Seg2, check_loops, extrude_loops, loops_of, reach_along, reverse_loop, revolve_loops};
 use crate::classify::seg_dist;
 use crate::curve::Frame;
 use crate::names::Source;
@@ -296,7 +296,7 @@ fn touch(a: &Seg2, b: &Seg2, tol: Tol) -> Result<bool, Refusal> {
             CircleCircle::Two(x, y) => on(x) || on(y),
             CircleCircle::Tangent(x) => on(x),
             _ => false,
-        },
+        },        _ => return Err(NO_OVAL),
     })
 }
 

@@ -298,6 +298,7 @@ fn verts(b: &Brep, f: u32) -> Vec<u32> {
 fn mid2(s: &Seg2) -> Vec2 {
     match s {
         Seg2::Line(a, b) => (*a + *b) * 0.5,
+        Seg2::Oval(k) => k.at(k.start + k.sweep * 0.5),
         Seg2::Arc(k) => {
             let a = k.start + 0.5 * k.sweep;
             Vec2::new(k.centre.x + k.radius * libm::cos(a), k.centre.y + k.radius * libm::sin(a))

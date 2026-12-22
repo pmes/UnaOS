@@ -1,0 +1,59 @@
+load-gate: load 3.64 avail 15072 MB disk 22G at 08:14:02
+
+running 6 tests
+test a_chisel_tip_and_a_flat_cross_the_ellipse ... FAILED
+test the_ellipse_is_read_on_its_cylinder_exactly ... ok
+test what_a_sloped_edge_still_refuses ... ok
+test a_mitred_rod_and_tube_are_area_times_mean_height ... FAILED
+test a_rib_runs_up_to_a_boss_and_goes_round_it ... FAILED
+test a_cylindrical_wedge_is_the_ungula ... ok
+
+failures:
+
+---- a_chisel_tip_and_a_flat_cross_the_ellipse stdout ----
+chisel, seam 0: 11499.703947692506 want 11499.703947692507
+
+thread 'a_chisel_tip_and_a_flat_cross_the_ellipse' (27261) panicked at unaos/libs/cad/brep_core/tests/slope.rs:141:88:
+called `Result::unwrap()` on an `Err` value: NotClosed { edge: Id(4) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_mitred_rod_and_tube_are_area_times_mean_height stdout ----
+rod 3, seam 0: 27143.360527015808 want 27143.36052701581
+tube 3, seam 0: 11875.220230569439 want 11875.220230569419
+bored after 3, seam 0: 11875.220230569432 want 11875.220230569419
+rod 3, seam 0.7: 27143.360527015808 want 27143.36052701581
+tube 3, seam 0.7: 11875.220230569425 want 11875.220230569419
+
+thread 'a_mitred_rod_and_tube_are_area_times_mean_height' (27263) panicked at unaos/libs/cad/brep_core/tests/slope.rs:100:140:
+called `Result::unwrap()` on an `Err` value: NotClosed { edge: Id(8) }
+
+---- a_rib_runs_up_to_a_boss_and_goes_round_it stdout ----
+a rib, seam 0: 21270.274429178968 want 21270.274429178975
+a rib, seam 0.7: 21270.274429178946 want 21270.274429178975
+a rib, seam 2: 21270.274429178993 want 21270.274429178975
+a rib, seam 3.141592653589793: 21270.274429179 want 21270.274429178975
+
+thread 'a_rib_runs_up_to_a_boss_and_goes_round_it' (27264) panicked at unaos/libs/cad/brep_core/tests/slope.rs:166:73:
+called `Result::unwrap()` on an `Err` value: Instance { k: 3, why: Boolean(CoEdgeCount { edge: Id(51), uses: 3 }) }
+
+
+failures:
+    a_chisel_tip_and_a_flat_cross_the_ellipse
+    a_mitred_rod_and_tube_are_area_times_mean_height
+    a_rib_runs_up_to_a_boss_and_goes_round_it
+
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.61s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+    Finished `test` profile [unoptimized] target(s) in 3.05s
+     Running tests/slope.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/brep_core/efb7c168027ef8ff/out/slope-efb7c168027ef8ff)
+error: test failed, to rerun pass `-p brep_core --test slope`

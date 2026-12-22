@@ -964,13 +964,13 @@ fn walk(b: &Brep, s: &Surface, lp: &[(u32, bool)], reversed: bool, tol: Tol) -> 
 }
 
 /// The uv box of a curved face: the rectangle its boundary bounds; CUT-CURVED (LEDGER SR1559): for a cylinder whose
-/// every edge lies along its axis or around it (lines and coaxial circles) or is its section with another (CUT-CROSS SR1562) and whose loops close without going round,
+/// every edge lies along its axis or around it (lines and coaxial circles) or is its section with another (CUT-CROSS SR1562) or with a sloped flat (CUT-SLOPE SR1626) and whose loops close without going round,
 /// the bounding box of its loops (a keyway's, a slot's, a part-way flat's cut face; brep_core `trim` reads its region
 /// from the loops). Anything else is refused with the reason as before.
 fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
     match uv_rect(b, s, reversed, loops, tol) {
         Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. }) => {
-            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_)));
+            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. }));
             let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
             if !iso || ws.iter().any(|w| w.wind != 0) {
                 return Err("trimmed curved face");
@@ -1001,7 +1001,7 @@ fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol
             // CUT-CROSS (SR1562): a cross section's own extremes, not its samples'.
             for &(e, _) in loops.iter().flatten() {
                 let e = &b.edges[e as usize];
-                if let Curve::CylCyl(c) = &e.curve {
+                if let Some(c) = brep_core::section::Section::of(&e.curve) {
                     let (lo, hi) = c.on(s.frame()).v_range(e.t0, e.t1);
                     (v0, v1) = (v0.min(lo), v1.max(hi));
                 }

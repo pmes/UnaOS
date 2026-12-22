@@ -73,6 +73,7 @@ pub mod names;
 pub mod primitives;
 mod quad;
 // SHELL (SR1552): a wall thickness from a body.
+pub mod section; // CUT-SLOPE (SR1626): the curved edges of a cut cylinder face, read one way
 pub mod shell;
 pub mod surface;
 pub mod sweep; // SWEEP-PATH (SR1629): a profile carried along a path

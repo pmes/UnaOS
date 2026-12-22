@@ -1,0 +1,37 @@
+load-gate: load 3.67 avail 15219 MB disk 22G at 08:13:37
+
+running 6 tests
+test a_chisel_tip_and_a_flat_cross_the_ellipse ... ok
+test the_ellipse_is_read_on_its_cylinder_exactly ... FAILED
+test what_a_sloped_edge_still_refuses ... ok
+test a_rib_runs_up_to_a_boss_and_goes_round_it ... ok
+test a_cylindrical_wedge_is_the_ungula ... ok
+test a_mitred_rod_and_tube_are_area_times_mean_height ... ok
+
+failures:
+
+---- the_ellipse_is_read_on_its_cylinder_exactly stdout ----
+
+thread 'the_ellipse_is_read_on_its_cylinder_exactly' (27038) panicked at unaos/libs/cad/brep_core/tests/slope.rs:79:9:
+assertion failed: (lo - tip.min(end)).abs() < 1e-12 && (hi - tip.max(end)).abs() < 1e-12
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_ellipse_is_read_on_its_cylinder_exactly
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.72s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+    Finished `test` profile [unoptimized] target(s) in 3.15s
+     Running tests/slope.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/brep_core/efb7c168027ef8ff/out/slope-efb7c168027ef8ff)
+error: test failed, to rerun pass `-p brep_core --test slope`

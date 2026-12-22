@@ -1,0 +1,33 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle fl sketch=s1 centre=s1p1 r=50
+extrude flange sketch=s1 outer=fl dir=[0 0 1] length=10
+sketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point s2p1 sketch=s2 x=0 y=0
+circle bo sketch=s2 centre=s2p1 r=30
+extrude boss sketch=s2 outer=bo dir=[0 0 1] length=25 as=join into=flange
+hole bore on=flange face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=35 depth=thru cbore=[47 14]
+sketch s5 o=[0 3 0] z=[0 -1 0] x=[1 0 0]
+point s5p1 sketch=s5 x=25 y=8
+point s5p2 sketch=s5 x=48 y=8
+point s5p3 sketch=s5 x=48 y=12
+point s5p4 sketch=s5 x=25 y=33
+line r1 sketch=s5 a=s5p1 b=s5p2
+line r2 sketch=s5 a=s5p2 b=s5p3
+line r3 sketch=s5 a=s5p3 b=s5p4
+line r4 sketch=s5 a=s5p4 b=s5p1
+extrude rib sketch=s5 outer=r1 dir=[0 -1 0] length=6 as=join into=flange
+pattern ribs of=rib kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=4
+hole bolt on=flange face=[operand 0 [extrude cap_end 0 0]] at=[28.2842712474619 28.2842712474619] std=M8 fit=medium depth=thru
+pattern bolts of=bolt kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=4
+sketch s3 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s3p1 sketch=s3 x=20 y=31
+point s3p2 sketch=s3 x=24.75 y=31
+point s3p3 sketch=s3 x=24.75 y=32.85
+point s3p4 sketch=s3 x=20 y=32.85
+line g1 sketch=s3 a=s3p1 b=s3p2
+line g2 sketch=s3 a=s3p2 b=s3p3
+line g3 sketch=s3 a=s3p3 b=s3p4
+line g4 sketch=s3 a=s3p4 b=s3p1
+revolve clip sketch=s3 outer=g1 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586 as=cut into=flange

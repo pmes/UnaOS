@@ -20,7 +20,7 @@
 //! in a conic); a direction off the sketch's normal ([`TAPER_OBLIQUE`]); an angle of 90 degrees or more ([`TAPER_ANGLE`]).
 
 use crate::Refusal;
-use crate::build::{Seg2, check_loops, extrude_loops, loops_of};
+use crate::build::{NO_OVAL, Seg2, check_loops, extrude_loops, loops_of};
 use crate::curve::Frame;
 use crate::topo::Brep;
 use alloc::vec::Vec;
@@ -71,6 +71,7 @@ fn heads(s: &Seg2) -> Result<(Vec2, Vec2), Refusal> {
             (d, d)
         }
         Seg2::Arc(k) => (left(at_angle(k.start)) * turn(k), left(at_angle(k.start + k.sweep)) * turn(k)),
+        Seg2::Oval(_) => return Err(NO_OVAL),
     })
 }
 
@@ -122,6 +123,7 @@ pub(crate) fn offset(loops: &[Vec<Seg2>], by: f64, per: f64, length: f64, tol: T
                     match a.s {
                         Seg2::Line(..) => Seg2::Line(a.p + a.w * by, b.p + b.w * by),
                         Seg2::Arc(k) => Seg2::Arc(Arc2 { radius: k.radius - turn(&k) * by, ..k }),
+                        s => s, // an ellipse: `heads` refused it
                     }
                 })
                 .collect()
@@ -220,6 +222,7 @@ fn first_meeting(parts: &[Vec<Part>], sign: f64, tol: Tol) -> (f64, &'static str
                     }
                 }
             }
+            Seg2::Oval(_) => {}
         }
     }
     best
