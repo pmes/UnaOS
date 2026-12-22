@@ -551,7 +551,7 @@ struct BoundMount {
     /// The [`block::BlockHandle`] every sector of `fs` reads and writes — the adapter inside `fs`
     /// was built by [`mount_on`] on exactly this value.
     handle: block::BlockHandle,
-    fs: KernelUnaFS, _edge: crate::fs::mountcache::Edge, // PATHREADCOST (SR10302): made or dropped, the bind is a change the mount table is built from
+    fs: KernelUnaFS, _edge: crate::fs::mountcache::Edge, // PATHREADCOST (SR10302): its drop is a change the mount table is built from; the install into MOUNT declares itself
 }
 
 /// The single, process-wide UnaFS mount — the K4 coherence keystone.
@@ -804,7 +804,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             // UNAFSBIND: the lazy bind DISCOVERS its handle (Global first and unchanged; probes only
             // on proven global absence) instead of assuming `Global` — see [`bind_mount`].
             match bind_in_hold() {
-                Ok(m) => { #[cfg(all(target_arch = "x86_64", feature = "wc"))] splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); } *guard = Some(m) } // HIDSTALL2 (B670): a new bound mount = a new epoch; a split read planned on the old one re-runs under the hold (LINE-NEUTRAL append, before this comment)
+                Ok(m) => { #[cfg(all(target_arch = "x86_64", feature = "wc"))] splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); } *guard = Some(m); crate::fs::mountcache::changed(); } // HIDSTALL2 (B670): a new bound mount = a new epoch; a split read planned on the old one re-runs under the hold (LINE-NEUTRAL append, before this comment)
                 Err(e) => {
                     // UNAFSTXN: the MOUNT itself reads sectors (`locate`, the superblock, the
                     // reclaim drain), so contention can defeat it before the closure ever runs.
@@ -3431,7 +3431,7 @@ pub fn keyboot_probe() -> Option<(block::BlockHandle, bool)> {
         let read = handle_read(h, span.base_lba, &mut b[..512]).is_ok() && handle_read(h, span.base_lba + 1, &mut b[512..]).is_ok();
         let keyed = read && !matches!(::unafs::KeySlot::parse(&b), Ok(None));
         kb_masked(|| *KB_HANDLE.lock() = Some(h)); // crawl B 7: IRQ-masked, as `keyboot_mount` takes it inside the masked MOUNT hold (a holder preempted here would deadlock it)
-        KB_KEYED.store(keyed, Ordering::Release);
+        KB_KEYED.store(keyed, Ordering::Release); crate::fs::mountcache::changed();
         return Some((h, keyed));
     }
     None
@@ -3627,7 +3627,7 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
         if let Some(m) = fs.take() {
             #[cfg(all(target_arch = "x86_64", feature = "wc"))]
             splitread::note_bound(handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(handle); }
-            *g = Some(BoundMount { handle, fs: m, _edge: crate::fs::mountcache::Edge::new() });
+            *g = Some(BoundMount { handle, fs: m, _edge: crate::fs::mountcache::Edge::new() }); crate::fs::mountcache::changed();
         }
         Some(true)
     });
@@ -3638,7 +3638,7 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
         return Err(MountError::Busy);
     };
     drop(prev);
-    KB_UNLOCKED.store(true, Ordering::Release);
+    KB_UNLOCKED.store(true, Ordering::Release); crate::fs::mountcache::changed(); // SR10302: LAST, after the bind above: a build before this line answered for the locked root
     serial_println!(
         "[keyboot] root unlocked handle={} via={} bound={} (the data key lives only with the open root, in RAM, wiped on drop)",
         handle_kind_name(handle),
@@ -3930,7 +3930,7 @@ pub fn keyboot_adopt(handle: block::BlockHandle, key: Option<::unafs::VolumeKey>
         *KB_HANDLE.lock() = Some(handle);
         *KB_KEY.lock() = key;
     });
-    KB_UNLOCKED.store(on, Ordering::Release);
+    KB_UNLOCKED.store(on, Ordering::Release); crate::fs::mountcache::changed();
 }
 
 // =================================================================================================
@@ -4586,7 +4586,7 @@ fn prebind_now() -> Result<(), MountError> {
                 if g.is_none() {
                     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
                     splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); }
-                    *g = Some(m);
+                    *g = Some(m); crate::fs::mountcache::changed();
                     None
                 } else {
                     Some(m)

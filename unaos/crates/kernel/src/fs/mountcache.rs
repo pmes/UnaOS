@@ -80,12 +80,11 @@ pub fn probed(n: u64) {
     PROBED.fetch_add(n, Ordering::Relaxed);
 }
 
-/// Lives inside a bound mount: the bind is a change when it is made and when it is dropped, whoever drops it.
+/// Lives inside a bound mount: its drop is a change, whoever drops it. The bind is declared where it is installed.
 pub struct Edge(());
 
 impl Edge {
-    pub fn new() -> Self {
-        changed();
+    pub const fn new() -> Self {
         Edge(())
     }
 }
