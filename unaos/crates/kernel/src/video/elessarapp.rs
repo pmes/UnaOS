@@ -8,16 +8,23 @@
 //! other app's posts all stay; what the noisy app loses first is its own oldest READ post, then its own oldest.
 //!
 //! `tests elessar` (S8, both arches, a `login` build): the REAL program over the real posts, layers, presses, bell, bezel and
-//! hang watch. With no desktop built (the x86 lane waits at the login screen; QEMU raspi4b's loop has no users service, so
+//! hang watch, the notification rules and the refusals (a locked glass, a post's action with no press). With no session open for it (the x86 lane waits at the login screen; QEMU raspi4b's loop has no users service, so
 //! no stage is ever published there) the fixture opens the program's session itself and ends it after. That road is in
 //! this function only, and the function exists under `witness` only: a shipping kernel has no such code. Not covered here: pixels behind translucent edges, a Log Out (`[elessar] exit cause=logout`
-//! is the login lane's), metal.
+//! is `tests elessar-login`'s), metal.
+//!
+//! `tests elessar-login` (x86, `loginst`): a person signs in at the screen, the program starts, three cards and an unshown post
+//! are on their way, Log Out; nothing of it is left (no layer, no holder, no post), and the next session shows none of it.
+
 /// The fixtures that start a program wait for `/apps`: on a lane with a card in the reader the root pass settles on "none"
-/// before the stick is there.
+/// before the stick is there. Then for `tests pathauth`, whose own sessions would end the one these run in.
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub fn apps_wait() {
     let t0 = crate::arch::ms();
     while crate::shell::vfs_mount_table().stat("/apps").is_err() && crate::arch::ms().saturating_sub(t0) < 60_000 {
+        crate::arch::sched::sleep_ms(500);
+    }
+    while crate::fs::pathwit::on_its_task() && crate::arch::ms().saturating_sub(t0) < 180_000 {
         crate::arch::sched::sleep_ms(500);
     }
 }
@@ -158,12 +165,23 @@ pub fn elessar_selftest() {
     let owner = || wmcap::holder().unwrap_or(0);
     let up = || layers::boxes(owner()).1;
     let say = |leg: &str, ok: bool| serial_println!("[elessar] test leg={} ok={}", leg, ok as u8);
-    let mine = !crate::video::desktopbuild::built();
+    #[cfg(target_arch = "x86_64")]
+    apps_wait();
+    let mine = !wmcap::session_open();
     if mine {
         wmcap::begin();
     }
     let holder = until(60_000, &mut || wmcap::ready() && wmcap::life().0);
     say("holder", holder);
+    // What the program may not do now: read marks, a post's action and input rects while the glass is locked, and an action
+    // nobody pressed for.
+    let asks = [(una_abi::SHELL_OP_LAYER_INPUT, 0), (una_abi::SHELL_OP_POST_READ, notice_core::wire::HOW_CLEAR), (una_abi::SHELL_OP_POST_ACT, 0)];
+    wmcap::TEST_LOCK.store(true, core::sync::atomic::Ordering::Release);
+    let locked = asks.iter().all(|&(op, a)| wmcap::ask(op, 0, a, 0) == una_abi::EACCES);
+    wmcap::TEST_LOCK.store(false, core::sync::atomic::Ordering::Release);
+    layers::press_forget();
+    let nopress = wmcap::ask(una_abi::SHELL_OP_POST_ACT, 1, 0, 0) == una_abi::EACCES;
+    say("locked", locked && nopress);
     // Who else may ask (BIG.ELF, x86; on aarch64 bits b20..b22 of the window-verb fixture ask the same), and the pin.
     let (mut pin, mut flip) = ("fail", "minted");
     let (mut others, mut spawn, mut verb) = ("n/a", "n/a", "n/a");
@@ -234,6 +252,11 @@ pub fn elessar_selftest() {
     let opened = until(3_000, &mut || pb::center_open() && up() == 1 && pb::unread() == 0);
     pb::request_center(false);
     let closed = until(3_000, &mut || !pb::center_open() && up() == 0);
+    // A press beside it closes it and goes nowhere else.
+    pb::request_center(true);
+    let beside = until(3_000, &mut || pb::center_open() && up() == 1) && layers::press(1, 40, 300) && layers::grabbed(0, 40, 300) && until(3_000, &mut || !pb::center_open() && up() == 0)
+        && !layers::press(1, 40, 300);
+    let closed = closed && beside;
     let badge = stack && fourth && opened && closed;
     say("center", opened && closed);
 
@@ -264,6 +287,51 @@ pub fn elessar_selftest() {
     let alert = until(2_000, &mut || pb::tones() == tones0 + 1);
     say("alert", alert);
 
+    // The rules, on the road Settings takes: a choice handed to the program (none is stored). One poster per rule.
+    let _ = until(2_000, &mut || up() == 0);
+    use notice_core::rules::{choice, KEY_DND};
+    use prefs_core::PrefValue as V;
+    let set = |k: &str, v: V| wmcap::event(notice_core::wire::EV_CHOICE, &choice(k, &v));
+    let post = |a: &[u8]| pb::post_full(a, b"Rule", b"a rule's post", b"", pb::ACT_NONE, b"");
+    let has = |a: &[u8]| pb::journal().v.iter().any(|p| p.app() == a);
+    let chosen = set("notify.eloff.allow", V::Bool(false)) & set("notify.elctr.style", V::Str("center".into())) & set("notify.elmute.sound", V::Bool(false));
+    let taken = until(2_000, &mut || crate::video::notifypane::table().is_some_and(|t| t.of(b"elmute").sound == false && t.of(b"elctr").center && !t.of(b"eloff").allow));
+    let t0 = pb::tones();
+    let u0 = pb::unread();
+    let off = post(b"eloff") && until(2_000, &mut || pb::queued() == 0 && !has(b"eloff"));
+    let ctr = post(b"elctr") && until(2_000, &mut || pb::unread() == u0 + 1) && !until(400, &mut || up() != 0) && pb::tones() == t0 + 1;
+    let mute = post(b"elmute") && until(2_000, &mut || up() == 1) && pb::tones() == t0 + 1;
+    // The pointer over that card holds it past its time; it goes soon after the pointer has left.
+    let (b, _) = layers::boxes(owner());
+    let (cx, cy) = ((b[0].0 + b[0].2 / 2) as i32, (b[0].1 + b[0].3 / 2) as i32);
+    let hover = mute && !until(6_500, &mut || {
+        layers::pointer(cx, cy);
+        up() == 0
+    });
+    layers::pointer_stale();
+    layers::pointer(0, 0);
+    let hover = hover && until(3_000, &mut || up() == 0);
+    layers::pointer_stale();
+    let dnd = set(KEY_DND, V::Bool(true)) && until(2_000, &mut || crate::video::notifypane::dnd()) && post(b"eldnd")
+        && until(2_000, &mut || pb::unread() == u0 + 3) && !until(400, &mut || up() != 0) && pb::tones() == t0 + 1;
+    let _ = set(KEY_DND, V::Bool(false));
+    let _ = until(2_000, &mut || !crate::video::notifypane::dnd());
+    let rules = chosen && taken && off && ctr && mute && dnd;
+    say("rules", rules);
+    say("hover", hover);
+    // Settings' own press with a disk that takes nothing: the choice is in use and the person is told.
+    let head = crate::video::dialog::headless(true);
+    let said0 = crate::video::notifypane::said();
+    crate::video::notifypane::FAIL_NEXT.store(true, core::sync::atomic::Ordering::Release);
+    crate::video::notifypane::choose("notify.elsave.allow", V::Bool(false));
+    crate::video::notifypane::service();
+    let unsaved = until(2_000, &mut || crate::video::notifypane::said() == said0 + 1 && crate::video::dialog::pending(b"Choice not saved"))
+        && post(b"elsave") && until(2_000, &mut || pb::queued() == 0 && !has(b"elsave"));
+    crate::video::dialog::drop_pending(b"Choice not saved");
+    crate::video::dialog::headless(head);
+    say("unsaved", unsaved);
+    let legs = locked && nopress && rules && hover && unsaved;
+
     pb::journal_restore(live);
     if mine {
         wmcap::end("fixture");
@@ -273,10 +341,51 @@ pub fn elessar_selftest() {
     let over = !mine || wmcap::holder().is_none();
     let w = |b: bool| if b { "ok" } else { "fail" };
     let pass = holder && pin == "ok" && asked && flip == "refused" && posts == 4 && shown == 3 && waited == 1 && badge && gone && read > 0 && wrong == 0 && words >= 20
-        && flicker == 0 && restack <= 1 && hang && gap && bezel && alert && over;
+        && flicker == 0 && restack <= 1 && hang && gap && bezel && alert && legs && over;
     serial_println!(
-        ":: ELESSAR: holder={} pin={} others={} spawn={} verb30={} flip={} posts={} shown={} waited={} badge={} flicker={} restack={} hang={} gap={} bezel={} alert={} -> {} :: hang_ms={} readback={} wrong={} words={} gone={} end={}",
-        holder as u8, pin, others, spawn, verb, flip, posts, shown, waited, w(badge), flicker, restack, w(hang), w(gap), w(bezel), w(alert),
+        ":: ELESSAR: holder={} pin={} others={} spawn={} verb30={} flip={} posts={} shown={} waited={} badge={} flicker={} restack={} hang={} gap={} bezel={} alert={} locked={} nopress={} rules={} hover={} unsaved={} -> {} :: hang_ms={} readback={} wrong={} words={} gone={} end={}",
+        holder as u8, pin, others, spawn, verb, flip, posts, shown, waited, w(badge), flicker, restack, w(hang), w(gap), w(bezel), w(alert), w(locked), w(nopress), w(rules), w(hover), w(unsaved),
         if pass { "PASS" } else { "FAIL" }, hang_ms, read, wrong, words, w(gone), w(over)
+    );
+}
+
+/// `tests elessar-login`: see the head of this file. It leaves the second session open.
+#[cfg(all(feature = "witness", feature = "loginst", target_arch = "x86_64"))]
+pub fn login_selftest() {
+    use crate::video::{crystal::login, postbox as pb, wm::layers, wmcap};
+    const NAME: &[u8] = b"una";
+    const PW: &[u8] = b"correct-horse";
+    apps_wait();
+    let until = |bound: u64, f: &mut dyn FnMut() -> bool| -> bool {
+        let t0 = crate::arch::ms();
+        while !f() {
+            if crate::arch::ms().saturating_sub(t0) > bound {
+                return false;
+            }
+            crate::video::desktopbuild::service(); // this task may be the one that carries both
+            wmcap::service();
+            crate::arch::sched::sleep_ms(5);
+        }
+        true
+    };
+    let running = || crate::video::desktopbuild::built() && wmcap::session_open() && wmcap::ready() && wmcap::life().0;
+    let post = |t: &[u8]| pb::post_full(b"ellogin", t, b"the first session's", b"", pb::ACT_NONE, b"");
+    let mine = || pb::journal().v.iter().filter(|p| p.app() == b"ellogin").count();
+    login::reopen_after_logout();
+    let first = login::sign_in(NAME, PW);
+    let start = first && until(90_000, &mut || running());
+    let cards = start && [b"One", b"Two", b"Thr", b"Fou"].iter().all(|t| post(&t[..])) && until(5_000, &mut || mine() == 4 && layers::open_rows() == 3);
+    let late = post(b"Late"); // in the queue as the session closes
+    login::reopen_after_logout();
+    let (rows, posts, waiting) = (layers::open_rows(), mine(), pb::queued());
+    let out = rows == 0 && wmcap::holder().is_none() && posts == 0 && waiting == 0 && !wmcap::session_open() && login::is_open();
+    let second = login::sign_in(NAME, PW);
+    let again = second && until(90_000, &mut || running()) && wmcap::life().1 == 1;
+    let kept = until(3_000, &mut || mine() != 0 || layers::open_rows() != 0);
+    let w = |b: bool| if b { "ok" } else { "fail" };
+    let pass = first && start && cards && late && out && second && again && !kept;
+    serial_println!(
+        ":: ELESSAR-LOGIN: login={} start={} cards={} logout={} relogin={} restart={} kept={} -> {} :: rows={} posts={} waiting={}",
+        w(first), w(start), w(cards), w(out), w(second), w(again), kept as u8, if pass { "PASS" } else { "FAIL" }, rows, posts, waiting
     );
 }

@@ -1653,6 +1653,7 @@ fn control_leg(
         Some((x, y)) => press(x, y),
         None => false,
     };
+    settle();
     let mut nb = [0u8; users::NAME_MAX];
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
     // 6 — the way out, and the screen owning the pointer again on the other side of it.
@@ -1688,6 +1689,42 @@ fn control_leg(
     take_down();
     FORM.lock().state = State::Closed;
     ok
+}
+
+/// The fixtures' wait for a submit's answer: its password work runs on another core and the form takes no key meanwhile.
+/// Without it each leg read the form before the answer, and every later login of the lane met a busy form.
+#[cfg(feature = "loginst")]
+pub fn settle() {
+    while submit_busy() {
+        submit_drain(); // its own bound ends the wait
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::sleep_ms(5);
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::yield_now();
+    }
+}
+/// A person signs in at the screen that is up, and again while it says "Could not finish - try again" (another fixture may
+/// hold the password worker's core past the form's 15 s). `true` = `name`'s session is open.
+#[cfg(feature = "loginst")]
+pub fn sign_in(name: &[u8], password: &[u8]) -> bool {
+    for _ in 0..6 {
+        { let mut f = FORM.lock(); f.name_len = 0; f.pw_len = 0; f.focus = Focus::Name; }
+        name.iter().for_each(|&b| { let _ = consume_key(b); });
+        let _ = consume_key(b'\t');
+        password.iter().for_each(|&b| { let _ = consume_key(b); });
+        enter();
+        if FORM.lock().message != "Could not finish - try again" || !is_open() {
+            break;
+        }
+    }
+    let mut nb = [0u8; users::NAME_MAX];
+    !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name)
+}
+/// Return, and its answer.
+#[cfg(feature = "loginst")]
+fn enter() {
+    let _ = consume_key(b'\n');
+    settle();
 }
 
 /// M3 fixture: the screen is driven by keys exactly as a route offers them. Esc must leave the form up;
@@ -1737,11 +1774,11 @@ pub fn screen_fixture(
     feed(name);
     let _ = consume_key(b'\t');
     feed(wrong);
-    let _ = consume_key(b'\n');
+    enter();
     let mut nb = [0u8; users::NAME_MAX];
     let wrong_kept = is_open() && users::whoami(&mut nb).is_none() && FORM.lock().message == "Login failed";
     feed(password);
-    let _ = consume_key(b'\n');
+    enter();
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
     let passes_through = !consume_key(b'x'); // with the screen down, keys reach the console again
     let logout_ok = logout();
@@ -1753,7 +1790,7 @@ pub fn screen_fixture(
     feed(name);
     let _ = consume_key(b'\t');
     feed(password);
-    let _ = consume_key(b'\n');
+    enter();
     let second = !is_open()
         && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name)
         && LOGINS.load(Ordering::Relaxed) >= 2;
@@ -1980,7 +2017,7 @@ pub fn lock_fixture(name: &[u8], password: &[u8], wrong: &[u8]) -> bool {
     let mut ok = users::whoami(&mut nb).is_none() && !is_open();
     if ok {
         open_as(State::Open);
-        feed(name); let _ = consume_key(b'\t'); feed(password); let _ = consume_key(b'\n');
+        feed(name); let _ = consume_key(b'\t'); feed(password); enter();
         ok = users::whoami(&mut nb).is_some();
     }
     let windows_before = wm::live_window_count();
@@ -1988,9 +2025,9 @@ pub fn lock_fixture(name: &[u8], password: &[u8], wrong: &[u8]) -> bool {
     let locked = ok && lock() && is_locked() && { let f = FORM.lock(); f.name_len == name.len() && f.name[..name.len()] == *name && f.focus == Focus::Password };
     feed(b"zz"); let _ = consume_key(b'\t'); let _ = consume_key(8); // typing into / tabbing to the name goes nowhere
     let name_kept = { let f = FORM.lock(); f.name_len == name.len() && f.name[..name.len()] == *name };
-    feed(wrong); let _ = consume_key(b'\n');
+    feed(wrong); enter();
     let refused = is_locked() && FORM.lock().message == "Login failed" && matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == name);
-    feed(password); let _ = consume_key(b'\n');
+    feed(password); enter();
     let unlocked = !is_open() && !is_locked() && matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == name) && UNLOCKS.load(Ordering::Relaxed) >= 1;
     let kept = wm::live_window_count().saturating_sub(windows_before); // no window the lock made survives; none of the session's was closed
     let reignited = LOCK_REIGNITED.load(Ordering::Relaxed) - reignite_before;
@@ -2028,13 +2065,13 @@ pub fn boot2_fixture(name: &[u8], password: &[u8]) {
     let screen_first = users::whoami(&mut nb).is_none() && !users::root_session();
     let r0 = REIGNITED.load(Ordering::Relaxed);
     let feed = |s: &[u8]| { for &b in s { let _ = consume_key(b); } };
-    feed(users::ROOT_NAME); let _ = consume_key(b'\t'); feed(b"wrong-horse-root"); let _ = consume_key(b'\n');
+    feed(users::ROOT_NAME); let _ = consume_key(b'\t'); feed(b"wrong-horse-root"); enter();
     let root_refused = is_open() && !users::root_session() && users::whoami(&mut nb).is_none() && FORM.lock().message == "Login failed";
     // the name field is cleared by hand: Enter on a refusal keeps it, and the form holds the typed root
     { let mut f = FORM.lock(); f.name_len = 0; f.pw_len = 0; f.focus = Focus::Name; }
-    feed(name); let _ = consume_key(b'\t'); feed(b"wrong-horse"); let _ = consume_key(b'\n');
+    feed(name); let _ = consume_key(b'\t'); feed(b"wrong-horse"); enter();
     let wrong_refused = is_open() && users::whoami(&mut nb).is_none();
-    feed(password); let _ = consume_key(b'\n');
+    feed(password); enter();
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name) && !users::root_session();
     let reignited = REIGNITED.load(Ordering::Relaxed).wrapping_sub(r0) == 1 && crate::loginfurn::nothing_posted(); // LOGINFURN (R88): the session opened over the swept desktop BARE
     let ok = screen_first && root_refused && wrong_refused && opened && reignited;
@@ -2067,7 +2104,7 @@ pub fn logout_fixture(name: &[u8], password: &[u8]) {
     reopen_after_logout();
     let screen_back = is_open() && users::whoami(&mut nb).is_none() && SWEPT.load(Ordering::Relaxed);
     let feed = |s: &[u8]| { for &b in s { let _ = consume_key(b); } };
-    feed(name); let _ = consume_key(b'\t'); feed(password); let _ = consume_key(b'\n');
+    feed(name); let _ = consume_key(b'\t'); feed(password); enter();
     let back_in = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
     let furniture = REIGNITED.load(Ordering::Relaxed).wrapping_sub(r0) == 1 && !SWEPT.load(Ordering::Relaxed) && crate::loginfurn::nothing_posted(); // LOGINFURN (R88): relogin is BARE too
     let _ = users::logout();

@@ -125,7 +125,7 @@ pub fn service() {
         if !saved && !FAILING.swap(true, Ordering::AcqRel) {
             SAID.fetch_add(1, Ordering::Relaxed);
             super::wmcap::alert(
-                "Your choice was not saved",
+                "Choice not saved",
                 if taken { "It is in use now, but it could not be written to the disk and will be gone after you log out." } else { "It could not be written to the disk and is not in use." },
             );
         } else if saved {

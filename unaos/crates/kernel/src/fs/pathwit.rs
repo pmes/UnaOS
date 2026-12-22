@@ -163,7 +163,14 @@ fn wait_task(_: usize) {
         crate::arch::sched::sleep_ms(1000);
     }
     selftest();
+    ON_ITS_TASK.store(false, core::sync::atomic::Ordering::Release);
     crate::arch::sched::exit();
+}
+
+/// The witness runs on a task of its own now, opening and closing sessions as it goes: a fixture that needs one waits.
+static ON_ITS_TASK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub fn on_its_task() -> bool {
+    ON_ITS_TASK.load(core::sync::atomic::Ordering::Acquire)
 }
 
 /// `tests pathauth` (see the module note).
@@ -178,6 +185,7 @@ pub fn selftest() {
             static WAITING: AtomicBool = AtomicBool::new(false);
             if !WAITING.swap(true, Ordering::AcqRel) {
                 let cpu = crate::arch::sched::meter_current_cpu();
+                ON_ITS_TASK.store(true, Ordering::Release);
                 crate::arch::sched::spawn("pathauth-wait", wait_task, 0, cpu, crate::arch::sched::PRIO_NORMAL);
                 serial_println!("[pathauth] root=- at release: waiting up to {} s for the root on a task of its own", WAIT_MS / 1000);
                 return;

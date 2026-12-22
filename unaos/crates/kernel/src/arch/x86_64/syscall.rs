@@ -17592,7 +17592,7 @@ fn winx_launcher(demo_cpu: usize) {
     // pinned (no later fixture may inherit a re-tiled panel — moot here, but the rule is the
     // rule), and it MOVES the real pointer, which no earlier fixture may inherit either.
     #[cfg(all(feature = "witness", feature = "wc"))]
-    { crate::tests::register("dmgovlp", crate::video::wm::dmgovlp_selftest); crate::tests::register_root("bigwin", bigwin_selftest); crate::tests::register_root("wmcap", crate::video::elessarapp::wmcap_selftest); #[cfg(feature = "login")] crate::tests::register_root("elessar", crate::video::elessarapp::elessar_selftest); } // BIGWIN: after the overlap leg, whose rows are gone
+    { crate::tests::register("dmgovlp", crate::video::wm::dmgovlp_selftest); crate::tests::register_root("bigwin", bigwin_selftest); crate::tests::register_root("wmcap", crate::video::elessarapp::wmcap_selftest); #[cfg(feature = "login")] crate::tests::register_root("elessar", crate::video::elessarapp::elessar_selftest); #[cfg(all(feature = "witness", feature = "loginst"))] crate::tests::register_root("elessar-login", crate::video::elessarapp::login_selftest); } // BIGWIN: after the overlap leg, whose rows are gone
     #[cfg(all(feature = "wc", feature = "quarry"))]
     crate::tests::register("quarryops", crate::video::quarry::ops_selftest); crate::tests::register("trash", crate::fs::trash::selftest); // TRASH (R75) — trash/restore/trash/empty a scratch file under /home, verified by listing + the `.Trash/.index`; folded here (same cfg) so no line is added. // QUARRYOPS (R75) — mkdir/rename(LFN)/copy/delete on a scratch folder under /home, verified by listing.
     // VUGRES (D-3 RESUMEPAINT) — the pause/resume first-present witness, both arms, and the

@@ -1715,6 +1715,7 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
         let _ = login::consume_key(b);
     }
     let _ = login::consume_key(b'\n');
+    login::settle();
     let logged_in = !login::is_open();
     let after_login = press_route(px, py);
     crate::fs::users::logout();
