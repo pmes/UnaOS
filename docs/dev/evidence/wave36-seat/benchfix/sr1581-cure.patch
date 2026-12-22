@@ -1,0 +1,70 @@
+diff --git a/unaos/libs/media/audio_core/src/container.rs b/unaos/libs/media/audio_core/src/container.rs
+index 1506b372f..b42e33310 100644
+--- a/unaos/libs/media/audio_core/src/container.rs
++++ b/unaos/libs/media/audio_core/src/container.rs
+@@ -260,13 +260,19 @@ fn open_mkv(d: Demuxer) -> Result<Box<dyn Source>> {
+     let setup = crate::vorbis::Setup::parse(h[0], h[2])?;
+     let len = {
+         let s = &setup;
+-        move |p: &[u8], prev: Option<&[u8]>| match (prev.and_then(|q| s.packet_blocksize(q)), s.packet_blocksize(p)) {
+-            (Some(a), Some(b)) => (a / 4 + b / 4) as u64,
+-            _ => 0, // the first packet primes the overlap (Vorbis I §4.3.8); a non-audio packet decodes to nothing
++        let last = core::cell::Cell::new(None);
++        move |p: &[u8], _: Option<&[u8]>| {
++            // VORBIS-BAD-PACKET-TIME (SR1581): a packet that states no block size is timed as the block before it
++            let (a, b) = (last.get(), s.packet_blocksize(p).or(last.get()));
++            last.set(b);
++            match (a, b) {
++                (Some(a), Some(b)) => (a / 4 + b / 4) as u64,
++                _ => 0, // the first packet primes the overlap (Vorbis I §4.3.8)
++            }
+         }
+     };
+     let tr = MkvTrack::new(d, idx, setup.rate, len)?;
+-    Ok(Box::new(MkvVorbis { tr, dec: crate::vorbis::VorbisDecoder::new(setup), out: Vec::new() }))
++    Ok(Box::new(MkvVorbis { tr, dec: crate::vorbis::VorbisDecoder::new(setup), out: Vec::new(), primed: false }))
+ }
+ 
+ /// The Matroska codec mapping's Xiph lacing (CodecPrivate of `A_VORBIS`): count-1, then the sizes of all but the
+@@ -299,6 +305,8 @@ struct MkvVorbis {
+     tr: MkvTrack,
+     dec: crate::vorbis::VorbisDecoder,
+     out: Vec<Vec<f32>>,
++    /// The overlap's first packet after an open or a seek is behind: every later one owes its time (SR1581).
++    primed: bool,
+ }
+ 
+ impl Source for MkvVorbis {
+@@ -309,7 +317,23 @@ impl Source for MkvVorbis {
+     fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
+         loop {
+             let Some(p) = self.tr.packet() else { return if self.tr.failed { Err(Error::Io) } else { Ok(false) } }; // DEMUX-READ-SPANS (SR1426)
+-            let n = self.dec.decode(p, &mut self.out).unwrap_or(0); // a corrupt packet decodes to nothing (OggVorbis's rule)
++            // VORBIS-BAD-PACKET-TIME (SR1581): a corrupt packet is silence for its own time, and so is the overlap the next
++            // one loses with it: what follows stays where the index (and a seek) has it.
++            let mut n = self.dec.decode(p, &mut self.out).unwrap_or_else(|_| {
++                self.dec.reset();
++                0
++            });
++            let k = self.tr.next - 1;
++            let last = k + 1 == self.tr.samples.len();
++            let due = (self.tr.starts[k + 1] - self.tr.starts[k] + if last { self.tr.last_discard } else { 0 }) as usize;
++            if core::mem::replace(&mut self.primed, true) && n < due {
++                self.out.resize_with(self.dec.setup.channels, Vec::new);
++                self.out.iter_mut().for_each(|c| {
++                    c.clear();
++                    c.resize(due, 0.0);
++                });
++                n = due;
++            }
+             let n = n.saturating_sub(self.tr.last_discard as usize); // DiscardPadding: the tail is padding
+             if n == 0 { continue; }
+             let planes: Vec<Vec<f32>> = self.out.iter().map(|c| c[..n.min(c.len())].to_vec()).collect();
+@@ -331,6 +355,7 @@ impl Source for MkvVorbis {
+         let (sample, byte) = (self.tr.starts[k], self.tr.samples[k - 1].offset);
+         self.tr.next = k - 1;
+         self.tr.last_discard = 0;
++        self.primed = false;
+         self.dec.reset();
+         Ok(Some(SeekPoint { byte, sample, exact: true, table: "matroska", landed: sample }))
+     }
