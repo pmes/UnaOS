@@ -1,0 +1,68 @@
+READSIDE9 (LEDGER SR10256 round 9): the join with exec-blockbusy 1904ad637 under the ONE-WAIT rule.
+Commits: bd55e190e (merge), 3cffd5876 (set_fat_entry_inner), 103e574e6 (prefs; the last code commit).
+
+THE ONE-WAIT TABLE (READSIDE9). B = hw_wait_budget (x86: 2 s of TSC). "park" = drivers/block.rs busy_park in a ParkScope, 3 x B = 6 s in total per
+scope, killable. Read from the code, not measured, except where a line below says so.
+
+site | before (67a41dd5b + 1904ad637) | after | arch
+vfs.rs vfs_busy: list, list kinds, stat, read, open, attr, attrs (7 sites) | 2000 ms / 1000 tries asleep under a permit, over the park | asked once, no sleep | x86
+the same 7 sites | 2000 ms / 1000 tries under a permit | unchanged, bounded (mod arm_wait, comment names PARK-ARM) | aarch64
+sys_pathio (selfdiag) | ParkScope + pausable | ParkScope | x86
+sys_pathread | ParkScope + pausable | ParkScope | x86
+sys_pathwrite, sys_spawn_path | ParkScope | ParkScope | x86
+SYS_PATH_* (arch/aarch64/syscall.rs) | pausable | pausable | aarch64
+FAT RMW (with_fat_lock_src, with_dir_lock_src), volume lock, block claim | park, else their own bounded wait | unchanged: these ARE the block-layer wait | x86; aarch64 its own bounded wait only
+vein_ring3 files.rs, every call but a rename | two policies: 1000 ms / 5 ms and 2000 ms / 20 ms | one, retry_busy: 20 ms apart until 2000 ms after the FIRST ask, 100 tries | both
+vein_ring3 SYS_PATH_READ | asked once / re-tried 2 s | x86 retry_busy (once after a full park); aarch64 asked once | per arch
+prefs load | 50 ms sleep before the re-read; two hold lists | one re-read, no sleep; one hold list | x86
+prefs load | 50 ms spin before the re-read | one re-read after a 50 ms spin | aarch64
+linuxabi page fault (vm.rs busy_fault) | 2000 ms deadline of re-faults, no sleep | KEPT: the park does not cover a fault (no scope; process lock held) | x86
+accounts seat | re-ask once a second, no sleep | kept | both
+aarch64 ACL re-ask | paced, no sleep | kept | aarch64
+
+WORST WAIT ONE PROGRAM CALL SEES ON A DEVICE THAT STAYS BUSY (then -EAGAIN)
+call | x86 FAT | x86 UnaFS | aarch64
+SYS_PATH_READ through files.rs | 6 s park; ring 3 adds nothing | ring 3 2 s + the last ask (with_unafs: at most 8 restarts, no new one past 2 s) | kernel 2 s per VFS call, two calls (open, read) = 4 s; ring 3 adds nothing
+SYS_PATH_WRITE through files.rs | 6 s park; ring 3 adds nothing | ring 3 2 s + the last ask | ring 3 2 s + the last ask
+SYS_STAT, SYS_OPEN, SYS_READ through files.rs | ring 3 2 s + the last ask | the same | the same
+a rename (PATH_W_RENAME), never re-asked | 6 s park | one ask | one ask
+SYS_SPAWN_PATH, not re-asked by files.rs | 6 s park | one ask | one ask
+EXCEPTION, two waits on one road: a call refused at once and then, on a re-ask, parked can take 2 s of ring 3 + 6 s of park (a 17th simultaneous
+caller; a refusal at an ineligible site before an eligible one).
+A whole-file read is several calls (probe, stat, read(s)); each has its own bound.
+
+== type-checks at 103e574e6 (cargo check, rc=0 each)
+x86 plain shipping set; x86 lane set; x86 metal desktop set (scripts/image-line.env's feature list, wc + unafs); aarch64 login,desktop_firmware;
+the same with witness,tests-at-boot. user-una, user-lumen, user-midden (x86) at 3cffd5876: 103e574e6 changes kernel files only.
+host, in the merge's tree: vein_ring3 files:: 7 passed; wholefile_core "busy" 8 passed.
+host, release seat:: at 3cffd5876: 13 passed, 0 failed, 2 ignored (103e574e6 changes no file it builds; not run again).
+
+== FAT lane at 3cffd5876 (FAT9): complete, rc=1
+BLKBUSY-FX: A=FAIL(errno=-11 prefs=absent ...), the other legs ok. Cause: prefs read NoSuchVolume as "no file". Fixed in 103e574e6.
+
+== FAT lane at 103e574e6 (FAT10)
+command: env UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300 ; completion=complete ; rc=1
+:: BUSYWORD: word=Backend("busy") fat=1 native=1 eagain=1 wait=block asks=1 ms=0 vollock=once clear=1 -> PASS ::
+:: BUSYREAD: -> SKIP reason=no-root ::
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+[vfs] busy -> answered (asked once) op=read path=/BLKBUSY.TXT
+[blkbusy] park first who=51 waited_ms=297
+[blkbusy] refuse who=55 site=claim waited_ms=50 why=bound suppressed=0
+:: BLKBUSY-FX: A=ok(errno=-11 prefs=novolume run_read=busy run_write=busy loan=true) R=ok(res=40960 waited_ms=297 scope=true) W=ok(res=4096 waited_ms=298 swaps=1) K=ok(res=-11 old_kept=true) P=ok(res=-11 publish_at=3 old_kept=true) X1=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=true old_kept=true) X2=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=false old_kept=true) -> PASS ::
+:: BLKBUSY: waits=6 max_ms=298 refused=0 forced=2 killed=1 released=2 declined=0 leaked=0 -> PASS ::
+FAIL lines: VERDICTS, HELPVERB, TSTE, X86BIND, zeolite, TESTF (the six base reds), SERWIRE and SERIALTX (serial-timing lines; exec-blockbusy's
+README names both on this lane; cause not looked into).
+The verb stops at those before it scores x86-fat.spec. Scored by hand on the capture (mbench --replay): 28/43 required lines,
+12 forbidden hits; BUSYWORD, FATREPLACE and BLKBUSY-FX among the met. FAT8 (round 8) against its own spec: 27/42 and 12, the same short lines.
+
+== accounts lane at 103e574e6 (ACCT10)
+command: env UNAOS_ZENBOOK_ACCT=1 ./arroyo test-zenbook 200 ; completion=truncated ; rc=1
+[04:09:53Z] [login] accounts screen retry via=click -> asked again (key=0 store=1)
+[04:09:58Z] [login] accounts screen restart via=click (the ordinary reboot road: power::reboot)
+[04:10:15Z] [login] accounts screen shutdown via=click (the ordinary clean power-off: power::shutdown)
+FAIL lines: S5DRAIN and USBSTOR, kinds ACCT8 and ACCT9 printed.
+
+NOT RUN: any aarch64 boot (mod arm_wait and the aarch64 fixture legs are type-checked only); BUSYREAD's legs on x86 (rewritten this round; this
+lane binds no root: SKIP) and x86-aether.spec's new BUSYREAD line; a prefs read refused by the busy device itself (leg A met prefs=novolume); the
+prefs re-read and hold paths; ring 3's retry_busy in a boot (host tests only); a busy injected into set_fat_entry_inner or claim_run; anything
+with the metal set beyond its type-check; go-red runs.
