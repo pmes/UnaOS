@@ -8,6 +8,34 @@ drivers/hda_play.rs|fixture_file|table|1|a fixture: its own files, or volume nam
 drivers/hda_play.rs|open_facts|Actor::kernel|1|a fixture's decoder facts, on files it made
 drivers/hda_play.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
 drivers/hda_play.rs|selftest_codecs|table|1|a fixture: its own files, or volume names; no person's file is shown
+fs/assoc.rs|<module>|principal|1|the import
+fs/assoc.rs|build_stamped|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|build_stamped|table|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|create_grouped|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|cycle_preferred_in|principal|1|a comparison: with no accounts in the build the console is the kernel; anyone else without a session asks `admin_authority`
+fs/assoc.rs|ensure_dirs|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|opener_for|table|1|fixtures ask it (`tests quicklook`); the desktop asks `Actor::opener_for`
+fs/assoc.rs|openertrust_selftest|principal|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|openertrust_selftest|table|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|override_refusal|table|1|the words of a refused override, for a file `openers::act` has asked about as the person first
+fs/assoc.rs|owe|table|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|root_takes_attrs|principal|1|asks whether the root keeps typed attributes at all; no file is shown
+fs/assoc.rs|seed_in|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|selftest|principal|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|selftest|table|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|set_preferred_in|principal|3|the machine's default app for a type: reached from `assoc --all` and a wire line (`line_admin`), and the pane with no person (`admin_authority`)
+fs/assoc.rs|shell_verb|table|1|reads the registry; who typed the line is `Actor::for_line`
+fs/assoc.rs|stamp_invalidate_for|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|stamp_selftest|principal|2|a fixture: files it makes itself, and the registry
+fs/assoc.rs|stamp_selftest|table|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|str_attr|principal|1|reads one attribute: a registry object's, or `una:preferred` of a file `Actor::opener_for` has asked about first
+fs/assoc.rs|view_service|table|1|reads the registry for the File Types pane; the change is made as `Actor::person`
+fs/trash.rs|<module>|principal|1|the import
+fs/trash.rs|mt|table|1|the fixtures' table; the Trash itself goes through `Actor`
+fs/trash.rs|rm_selftest|principal|5|a fixture: files it makes itself, and the registry
+fs/trash.rs|selftest|principal|9|a fixture: files it makes itself, and the registry
+fs/trash.rs|trash|principal|1|the name written in the item's record when nobody is logged in; no authority
+fs/trash.rs|watching|Actor::upkeep|1|the Dock's count, as the person logged in, the lock screen up or not
 shell.rs|<module>|table|1|a compile-time message that names the function
 shell.rs|df_report|Actor::kernel|1|K7: how full a volume is counts every file; only the sum is shown
 shell.rs|df_report|table|1|K7: the mounts, their names and sizes

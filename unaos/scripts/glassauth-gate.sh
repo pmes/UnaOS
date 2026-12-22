@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # CHARTER: Kernel — a host gate of `unaos/arroyo` (GATES_SET row `glassauth`); no kernel line.
 # GLASSAUTH gate — QUARRYPRINCIPAL C8 (LEDGER SR10298). What a person does on the desktop or types in a shell reaches files
-# through `fs::pathauth::Actor`, as that person. This gate reads every line of the desktop (`video/**`), the shell and the
-# sound player for a road that carries the KERNEL's authority instead, and holds each one to a row, with a reason, of
+# through `fs::pathauth::Actor`, as that person. This gate reads every line of the desktop (`video/**`), the shell, the
+# sound player, the Trash (`fs/trash.rs`) and the default apps (`fs/assoc.rs`; both since review R7) for a road that carries the KERNEL's authority instead, and holds each one to a row, with a reason, of
 # `scripts/glassauth-allow.txt`:   <path>|<fn>|<token>|<count>|<reason>
 # Red (exit 1): a hit with no row; a row whose count differs, whose reason is empty, or that matches nothing; nothing read.
 #   glassauth-gate.sh            the gate          glassauth-gate.sh --seed    the current hits as rows (reasons kept)
@@ -27,6 +27,15 @@ TOKENS = [
     ('glob', r'^\s*(?:pub(?:\([a-z]+\))?\s+)?use\s+crate::(?:fs|shell)\S*::\*'),
 ]
 TOKENS = [(n, re.compile(p)) for n, p in TOKENS]
+# Under `fs/` every function takes the mount table by its type: there the tokens are the principal, the kernel's handle and a
+# table made in place, and a `let`/`const` that renames the principal counts where it is made.
+FS_FILES = ['fs/trash.rs', 'fs/assoc.rs']
+FS_TOKENS = [(n, re.compile(p)) for n, p in [
+    ('table', r'\bvfs_mount_table\b'),
+    ('principal', r'\b(?:SHELL_PRINCIPAL|KERNEL_PRINCIPAL|KERNEL_RECORDER)\b|"kernel"'),
+    ('Actor::kernel', r'\bActor\s*::\s*kernel\b'),
+    ('Actor::upkeep', r'\bActor\s*::\s*upkeep\b'),
+]]
 BARE_START = re.compile(r'(?<![.\w:])start\(')
 FN = re.compile(r'\bfn\s+(\w+)')
 
@@ -41,7 +50,7 @@ def code(line):
             return line[:i]
     return line
 
-files = [os.path.join(src, 'shell.rs'), os.path.join(src, 'drivers/hda_play.rs')]
+files = [os.path.join(src, f) for f in ['shell.rs', 'drivers/hda_play.rs'] + FS_FILES]
 for d, _, names in os.walk(os.path.join(src, 'video')):
     files += [os.path.join(d, n) for n in names if n.endswith('.rs')]
 hits, where, lines = {}, {}, 0
@@ -49,7 +58,7 @@ for f in sorted(files):
     if not os.path.exists(f):
         continue
     rel, cur = os.path.relpath(f, src), '<module>'
-    toks = TOKENS + ([('bare-start', BARE_START)] if rel == 'video/export.rs' else [])
+    toks = FS_TOKENS if rel in FS_FILES else TOKENS + ([('bare-start', BARE_START)] if rel == 'video/export.rs' else [])
     for n, raw in enumerate(open(f, encoding='utf-8', errors='replace'), 1):
         lines += 1
         if raw.startswith('}'):
