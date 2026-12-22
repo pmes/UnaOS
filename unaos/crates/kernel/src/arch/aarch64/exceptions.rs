@@ -359,33 +359,87 @@ __vec_sync:
     // until SP is this core's emergency stack: TPIDRRO_EL0 holds x0 (the kernel's one free register; EL0 is not running
     // and it is 0 again before anything else can read it), the per-CPU block holds x1, x2 and SP. NZCV is in SPSR.
     // First fault: SP = the emergency top. A fault inside it stays where it is, as long as SP lies in the emergency
-    // stack and the count is under 4; otherwise the stack is spent: one short line, and the core halts.
-    // A nested fault between here and the push, or between the ELR write and the eret at the end, still loses the outer
-    // state: on the Orin that includes an EC=0 strike (erratum 1941500) on these instructions, as in __vec_sync before.
-    .globl __vec_sync_el
-__vec_sync_el:
-    msr TPIDRRO_EL0, x0
-    mrs x0, CurrentEL
-    cmp x0, #0x8
-    b.eq 1f
-    mrs x0, TPIDR_EL1
-    b 2f
-1:  mrs x0, TPIDR_EL2
-2:  cbz x0, 9f
+    // stack and at most 4 are open; otherwise the stack is spent: one short line, and the machine stops.
+    // The count is raised only after SP has moved and lowered before SP moves back, so a fault on this code's own
+    // instructions never finds a count above 0 with SP outside the emergency stack, and is not taken for a spent one.
+    //
+    // THE WINDOWS. A nested fault (on the Orin an EC=0 strike, erratum 1941500) loses the outer ELR, SPSR or x0-x2 while
+    // they are only in registers or in the per-CPU block: on the 24 instructions up to __emerg_in_end (the vector slot's
+    // branch is the first; 34 when the fault being entered is itself nested), and the 14 from __emerg_out to the eret.
+    // `state_lost` knows them by address, and the handler then stops this core instead of resuming it.
+    // One copy per EL, so neither window has an EL test in it. Frame, upwards from SP: FP 528, x0-x30 256, then
+    // [ELR, SPSR, SP_EL0, SP] at 784.
+    .macro EMERG_SYNC el
+    mrs x0, TPIDR_EL\el
+    cbz x0, 9f
     stp x1, x2, [x0, #{e_x1}]
     ldr x2, [x0, #{e_top}]
     cbz x2, 8f
     mov x1, sp
     str x1, [x0, #{e_sp}]
     ldr x1, [x0, #{e_depth}]
-    add x1, x1, #1
-    str x1, [x0, #{e_depth}]
-    cmp x1, #1
-    b.ne 3f
+    cbnz x1, 3f
     mov sp, x2
-    b 4f
+4:  add x1, x1, #1
+    str x1, [x0, #{e_depth}]
+    mrs x1, ELR_EL\el
+    mrs x2, SPSR_EL\el
+    stp x1, x2, [sp, #-32]!
+    ldr x1, [x0, #{e_sp}]
+    str x1, [sp, #24]     // the SP to go back to
+    ldp x1, x2, [x0, #{e_x1}]
+    mrs x0, TPIDRRO_EL0
+    .globl __emerg_in_end\el
+__emerg_in_end\el:
+    msr TPIDRRO_EL0, xzr
+    SAVE_GPRS
+    SAVE_FP
+    mrs x2, SP_EL0
+    str x2, [sp, #800]
+    mov x0, #0
+    ldr x1, [sp, #808]
+    add x2, sp, #784
+    bl aarch64_fault_handler
+    cbz x0, 6f
+    ldr x2, [sp, #800]
+    msr SP_EL0, x2
+    RESTORE_FP
+    ldp x3,  x4,  [sp, #24]
+    ldp x5,  x6,  [sp, #40]
+    ldp x7,  x8,  [sp, #56]
+    ldp x9,  x10, [sp, #72]
+    ldp x11, x12, [sp, #88]
+    ldp x13, x14, [sp, #104]
+    ldp x15, x16, [sp, #120]
+    ldp x17, x18, [sp, #136]
+    ldp x19, x20, [sp, #152]
+    ldp x21, x22, [sp, #168]
+    ldp x23, x24, [sp, #184]
+    ldp x25, x26, [sp, #200]
+    ldp x27, x28, [sp, #216]
+    ldp x29, x30, [sp, #232]
+    mrs x0, TPIDR_EL\el
+    ldp x1, x2, [sp, #256]
+    msr ELR_EL\el, x1
+    .globl __emerg_out\el
+__emerg_out\el:
+    msr SPSR_EL\el, x2
+    ldr x1, [sp]
+    msr TPIDRRO_EL0, x1
+    ldp x1, x2, [sp, #8]
+    stp x1, x2, [x0, #{e_x1}]
+    ldr x1, [x0, #{e_depth}]
+    sub x1, x1, #1
+    ldr x2, [sp, #280]
+    str x1, [x0, #{e_depth}]
+    mov sp, x2
+    ldp x1, x2, [x0, #{e_x1}]
+    mrs x0, TPIDRRO_EL0
+    msr TPIDRRO_EL0, xzr
+    eret
+6:  b .
 3:  cmp x1, #4
-    b.hi 7f
+    b.hs 7f
     mov x1, sp
     cmp x1, x2
     b.hi 7f
@@ -393,61 +447,8 @@ __vec_sync_el:
     add x2, x2, #1024     // room for this frame
     cmp x1, x2
     b.lo 7f
-4:  ldr x1, [x0, #{e_sp}]
-    str x1, [sp, #-16]!   // the SP to go back to
-    ldp x1, x2, [x0, #{e_x1}]
-    mrs x0, TPIDRRO_EL0
-    msr TPIDRRO_EL0, xzr
-    SAVE_GPRS
-    SAVE_FP
-    mrs x2, CurrentEL
-    cmp x2, #0x8
-    b.eq 1f
-    mrs x0, ELR_EL1
-    mrs x1, SPSR_EL1
-    b 2f
-1:  mrs x0, ELR_EL2
-    mrs x1, SPSR_EL2
-2:  mrs x2, SP_EL0
-    stp x0, x1, [sp, #-32]!
-    str x2, [sp, #16]
-    mov x0, #0
-    ldr x1, [sp, #816]
-    mov x2, sp
-    bl aarch64_fault_handler
-    cbz x0, 6f
-    ldp x0, x1, [sp]
-    ldr x2, [sp, #16]
-    add sp, sp, #32
-    msr SP_EL0, x2
-    mrs x2, CurrentEL
-    cmp x2, #0x8
-    b.eq 1f
-    msr ELR_EL1, x0
-    msr SPSR_EL1, x1
-    b 2f
-1:  msr ELR_EL2, x0
-    msr SPSR_EL2, x1
-2:  RESTORE_FP
-    RESTORE_GPRS
-    msr TPIDRRO_EL0, x0
-    mrs x0, CurrentEL
-    cmp x0, #0x8
-    b.eq 1f
-    mrs x0, TPIDR_EL1
-    b 2f
-1:  mrs x0, TPIDR_EL2
-2:  stp x1, x2, [x0, #{e_x1}]
     ldr x1, [x0, #{e_depth}]
-    sub x1, x1, #1
-    str x1, [x0, #{e_depth}]
-    ldr x1, [sp]
-    mov sp, x1
-    ldp x1, x2, [x0, #{e_x1}]
-    mrs x0, TPIDRRO_EL0
-    msr TPIDRRO_EL0, xzr
-    eret
-6:  b .
+    b 4b
     // The emergency stack is spent. The count goes to 16 first: a fault from here on halts without a word.
 7:  ldr x1, [x0, #{e_depth}]
     cmp x1, #16
@@ -463,6 +464,20 @@ __vec_sync_el:
 9:  mrs x0, TPIDRRO_EL0
     msr TPIDRRO_EL0, xzr
     b __vec_sync
+    .endm
+
+    .globl __vec_sync_el
+__vec_sync_el:
+    msr TPIDRRO_EL0, x0
+    mrs x0, CurrentEL
+    cmp x0, #0x8
+    b.eq __vec_sync_el2
+    EMERG_SYNC 1
+    .globl __vec_sync_el2
+__vec_sync_el2:
+    EMERG_SYNC 2
+    .globl __vec_sync_el_end
+__vec_sync_el_end:
     .globl __vec_fiq
 __vec_fiq:
     SAVE_GPRS
@@ -511,6 +526,25 @@ unsafe extern "C" {
     static __vec_irq_end: u8;
     static __vec_serror: u8;
     static __vec_serror_end: u8;
+    static __vec_sync_el: u8;
+    static __vec_sync_el_end: u8;
+    static __emerg_in_end1: u8;
+    static __emerg_in_end2: u8;
+    static __emerg_out1: u8;
+    static __emerg_out2: u8;
+}
+
+/// STACKGUARDPAGE (SR10306): a synchronous fault at `pc` hit the fault entry where the state of the fault it was entering
+/// or leaving is in no memory yet, or no longer (`__vec_sync_el`, THE WINDOWS), or a slot of the vector table itself.
+/// Resuming at `pc` would run on with this fault's ELR and SPSR in place of the outer ones.
+fn state_lost(pc: u64) -> bool {
+    let within = |a: *const u8, b: *const u8| (a as u64..b as u64).contains(&pc);
+    let table = &raw const __exception_vectors;
+    // After each eret come the checks for a spent stack: part of the way in, too.
+    within(table, table.wrapping_add(0x800))
+        || within(&raw const __vec_sync_el, &raw const __emerg_in_end1)
+        || within(&raw const __emerg_out1, &raw const __emerg_in_end2)
+        || within(&raw const __emerg_out2, &raw const __vec_sync_el_end)
 }
 
 /// STACKGUARDPAGE (SR10306): what the core was doing when the fault at `pc` hit. An interrupt that lands with too little
@@ -768,7 +802,8 @@ extern "C" fn aarch64_fault_handler(kind: u64, sp: u64, frame: *mut u64) -> u64 
     // ELR in the identity-mapped kernel range, a VALID-looking D-side instruction word (nonzero,
     // not all-ones — a real UNDEF encoding would halt below on the next retry anyway), and heal
     // budget left. `ic iallu` refreshes the I-side (macro-op cache included) for this core.
-    if kind == 0 && (esr >> 26) & 0x3F == 0 && (0x8000_0000..0x40_0000_0000).contains(&elr) {
+    let lost = kind == 0 && state_lost(elr);
+    if kind == 0 && !lost && (esr >> 26) & 0x3F == 0 && (0x8000_0000..0x40_0000_0000).contains(&elr) {
         let dword = unsafe { core::ptr::read_volatile(elr as *const u32) };
         if dword != 0 && dword != 0xFFFF_FFFF {
             // JB1f: consecutive-same-PC streak. A different healed PC proves forward progress and
@@ -838,6 +873,9 @@ extern "C" fn aarch64_fault_handler(kind: u64, sp: u64, frame: *mut u64) -> u64 
     let ec = (esr >> 26) & 0x3F;
     serial_println!("=== AARCH64 EXCEPTION: {} ===", what);
     serial_println!("ESR={:#x} (EC={:#04x})  ELR={:#x}  FAR={:#x}", esr, ec, elr, far);
+    if lost {
+        serial_println!("[stack] ELR is in the fault entry itself: the state of the fault it was handling is lost, so this core stops");
+    }
     // JB1f: when heals ran this boot, say so at the fatal stop — distinguishes "the budget/streak
     // cap declared this PC wedged" from "a fresh non-healable fault" without counting serial
     // lines (a try_lock-skipped heal prints nothing). Silent when zero (QEMU/pi byte-identical).
