@@ -3737,10 +3737,10 @@ pub fn spawn(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) -> u6
     spawn_inner(name, entry, arg, cpu, PRIO_NORMAL, None, TASK_STACK_SIZE)
 }
 
-/// STACKFIX (LEDGER SR10277) — 24 KiB, for `u6-launch`, `u6b-launch` and `orphan-reaper`: 11456, 13600 and 11408 B off the
+/// STACKFIX (LEDGER SR10277) — 32 KiB, for `u6-launch`, `u6b-launch` and `orphan-reaper`: 11456, 13600 and 11408 B off the
 /// ELF (direct calls; a FAT write and the USB rescue only metal takes), and 5776 B more for one interrupt
-/// (`stacks::FLOOR`), which 16 KiB does not hold. The worst of them leaves 5200 B here.
-pub const DEEP_STACK_SIZE: usize = 24 * 1024;
+/// (`stacks::FLOOR`), which 16 KiB does not hold. The worst of them leaves 13392 B here (24 KiB left 5200, under the floor).
+pub const DEEP_STACK_SIZE: usize = 32 * 1024;
 
 /// U7STK — like `spawn`, but with a caller-sized kernel stack instead of the blanket
 /// [`TASK_STACK_SIZE`]. For the ONE task whose measured high-water does not fit 16 KiB: the fixture
