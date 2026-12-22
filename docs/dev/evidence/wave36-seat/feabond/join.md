@@ -18,3 +18,7 @@ FRAMES. Re-made on the joined tree (release): vugcut/keyed-shaft-study is the tr
 vugcut/plate-hole-tension are the trunk's but for the seconds. So all stay the trunk's. Against ours: keyed shaft 72.49 -> 72.06 MPa,
 factor 3.242 -> 3.261; 08's peak 81.25 -> 81.24, its change from the coarser mesh 9.31 -> 8.40 %: the trunk's mesher (SR1618), whose
 coarser mesh holds no folded element.
+
+FOUND LATER (with SR1659), not done at the join: feamulti/frames/09 and 10 were made on this branch with its old mesher and were stale on the
+joined tree. Re-made: the press fit's sleeve 86.96 -> 86.91 MPa, its factor 3.174 -> 3.176, and the shaft's one folded element is now said.
+Frames 01 to 07 had been re-made by the mesher line when it merged this one; run again, 05 and 06 differ in seconds only and stand.

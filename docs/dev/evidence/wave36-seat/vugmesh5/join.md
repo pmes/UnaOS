@@ -18,3 +18,16 @@ fea_core tests/peak_trust.rs.
 | vugmesh frame 09, the whole ball refused | "clear of the axis (no apex)" | "..., a cone that comes to its point (a drill's)" | SR1675's words |
 
 All eight heavy frame tests ran again in release; every other frame is the same but for seconds, vugmesh 08 and keyed-shaft-study.png among them.
+
+# The joins of 6c21f6daf (rounds that meet at a corner) and f2d01bd29 (frequencies and buckling of glued bodies)
+
+Two merge commits, tested once after the second. A part whose rounds meet at a corner keeps its refusal until ELLIPSE-MESH lands: the mesher
+takes an ellipse but did not settle at such a corner, so volmesh_core's body read names it and doc_core says cadjoin's sentence.
+
+| frame | old | new |
+|---|---|---|
+| cadjoin block-top-not-studied | "is neither a line, a circle nor ..." | "is where two rounded edges meet; the mesher takes ..."; the last sentence is the same |
+| cadjoin pitch-refused | | the picture only, its words are the same |
+| feamulti 09 and 10 (against f2d01bd29's) | one folded element said; the shaft's change 0.84 % | none; 1.77 %, SR1672's points |
+
+All ten heavy frame tests ran again in release; the others are the same but for seconds.

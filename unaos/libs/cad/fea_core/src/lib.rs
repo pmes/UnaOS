@@ -197,6 +197,8 @@ pub enum FeaError {
     EigenNotSettled { iterations: usize, worst: f64 },
     /// FEA-THERMAL (SR1518): a temperature load in a frequency or buckling study (`kind` names it): not modelled there.
     TemperatureInKind { kind: &'static str },
+    /// FEA-BONDED-KINDS (SR1704): a frequency or buckling study whose bodies touch without being glued.
+    ContactInKind { kind: &'static str },
     /// FEA-MULTIMATERIAL (SR1586): support or load `index` (`item`) is on a face glued to body `to` of a bonded study: it
     /// is inside the assembly, so nothing outside can hold or push it.
     GluedFace { face: Ref, item: &'static str, index: usize, to: usize },
@@ -273,6 +275,10 @@ impl fmt::Display for FeaError {
             FeaError::EigenNotSettled { iterations, worst } => write!(
                 f,
                 "EigenNotSettled: the search did not settle in {iterations} steps (its worst residual {worst:.0e}): no frequency or factor is given"
+            ),
+            FeaError::ContactInKind { kind } => write!(
+                f,
+                "ContactInKind: {kind} takes bodies that are glued, not a contact: how much of a contact is pressed changes with the load, so there is no one stiffness"
             ),
             FeaError::TemperatureInKind { kind } => write!(
                 f,

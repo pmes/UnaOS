@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/doc_core/src/study.rs
+- if ratio < fea_core::MIN_RATIO {
++ if ratio < 0.0 {
+cargo test -p doc_core --test study_kinds_bonded rings
+
+test a_layered_bar_rings_by_its_transformed_section_and_names_its_bodies has been running for over 60 seconds
+test a_layered_bar_rings_by_its_transformed_section_and_names_its_bodies ... FAILED
+thread 'a_layered_bar_rings_by_its_transformed_section_and_names_its_bodies' (15893) panicked at unaos/libs/cad/doc_core/tests/study_kinds_bonded.rs:109:32:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 91.88s
+
+called `Option::unwrap()` on a `None` value
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

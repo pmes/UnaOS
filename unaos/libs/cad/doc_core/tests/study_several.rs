@@ -66,8 +66,13 @@ fn a_study_of_two_bodies_reads_writes_and_replays_with_each_material() {
 fn the_words_refuse_by_name() {
     assert!(matches!(refused("study t1 of=[low high] h=5.0\n").what, What::NoMaterial { ref body, .. } if body == "high"));
     assert!(matches!(refused("material m2 of=high lib=al-6061-t6\nstudy t1 of=[low low] h=5.0\n").what, What::SameBody(ref b) if b == "low"));
-    assert!(matches!(refused("material m2 of=high lib=al-6061-t6\nstudy t1 of=[low high] h=5.0 kind=modal\n").what, What::KindOfSeveral { ref kind, .. } if kind == "modal"));
-    assert!(matches!(refused("material m2 of=high lib=al-6061-t6\nstudy t1 of=[low high] h=5.0 kind=buckling\n").what, What::KindOfSeveral { .. }));
+    // FEA-BONDED-KINDS (SR1706), old -> new: `kind=` over several bodies was refused KindOfSeveral -> read; the word is now a contact's
+    // in such a study (tests/study_kinds_bonded.rs).
+    for kind in ["modal", "buckling"] {
+        let t = format!("material m2 of=high lib=al-6061-t6\nstudy t1 of=[low high] h=5.0 kind={kind}\n");
+        read(&doc(&t)).unwrap();
+        assert!(matches!(refused(&format!("{t}contact c1 study=t1 of=[low high]\n")).what, What::KindOfSeveral { .. }));
+    }
     assert!(matches!(refused("study t1 of=[] h=5.0\n").what, What::BadValue { .. }));
     assert!(matches!(refused("study t1 of=[low nobody] h=5.0\n").what, What::UnknownRef(_)));
     // body= says nothing about a load with no face.
@@ -94,13 +99,15 @@ fn a_face_word_on_several_bodies_asks_which() {
 
 #[test]
 fn the_one_body_road_never_answers_an_assembly() {
-    // The reader refuses kind= over several bodies; a study built in code is refused too, never answered for its first.
+    // The stress road refuses a frequency of several bodies, never answering its first; the kinds' own road takes it (SR1706).
     let mut s = study(&read(&doc(TWO)).unwrap());
     s.kind = fea_core::Kind::Modal { modes: 2 };
-    let e = doc_core::solve_kind_watched(&s, Limits::new(100_000, 1 << 30), Tol::DEFAULT, &mut |_| true).unwrap_err();
-    assert!(matches!(solve_study(&s, Limits::new(100_000, 1 << 30), Tol::DEFAULT), Err(StudyFault::Several { .. })));
+    let e = solve_study(&s, Limits::new(100_000, 1 << 30), Tol::DEFAULT).unwrap_err();
     println!("{e}");
     assert!(matches!(e, StudyFault::Several { ref bodies, .. } if bodies.len() == 2));
+    // Its temperature is said as what stands in the way.
+    let e = doc_core::solve_kind_watched(&s, Limits::new(100_000, 1 << 30), Tol::DEFAULT, &mut |_| true).unwrap_err();
+    assert!(e.to_string().contains("TemperatureInKind"), "{e}");
 }
 
 const LIMITS: Limits = Limits::new(60_000, 1 << 30);

@@ -98,7 +98,7 @@ pub(super) fn face_word(v: &V, key: &str, line: u32, st: &State) -> Result<Strin
 
 /// FEA-MULTIMATERIAL (SR1587): the words of an assembly, taken off the statement before its own fields are read: a study's
 /// `of=[a b ...]` leaves `of=a` and returns the rest, each a body with its own material (`NoMaterial`), named once
-/// (`SameBody`), a stress study only (`KindOfSeveral`); `of=[a]` is `of=a`. A support's or face load's `body=<id>` returns
+/// (`SameBody`); `of=[a]` is `of=a`. A support's or face load's `body=<id>` returns
 /// that body (whether it is one of the study's bodies is replay's to say). Nothing for every other statement.
 pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<Item>, line: u32, st: &State) -> Result<Vec<String>, Refusal> {
     let at = |k: &str, items: &[Item]| items.iter().position(|i| i.key == k);
@@ -123,11 +123,6 @@ pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<It
             if of.is_empty() {
                 return Err(bad(v, "of", line));
             }
-            if let (true, Some(k)) = (of.len() > 1, at("kind", items)) {
-                if let Val::Word(w) = &items[k].v.val {
-                    return Err(Refusal { line, col: items[k].v.col, what: What::KindOfSeveral { study: id.map(|i| i.0.clone()).unwrap_or_default(), kind: w.clone() } });
-                }
-            }
             let more = of.split_off(1);
             items[i].v.val = Val::Word(of.remove(0));
             Ok(more)
@@ -151,6 +146,10 @@ pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<It
 pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
     let line = f.line;
     let study = f.target(st, "study", Kind::Study)?;
+    // A frequency or a buckling reads one stiffness (SR1706).
+    if let Some(kind) = st.kinds.get(&study) {
+        return Err(Refusal { line, col: id.1, what: What::KindOfSeveral { study, kind: kind.to_string(), contact: id.0 } });
+    }
     let v = f.req("of")?;
     let Val::List(xs) = &v.val else { return Err(Refusal { line, col: v.col, what: What::ContactBodies { contact: id.0, found: 1 } }) };
     let of = xs.iter().map(|x| st.body(x, "of", line)).collect::<Result<Vec<_>, _>>()?;

@@ -89,7 +89,7 @@ pub(super) fn kind_reading(k: &ShownKind, tri: u32) -> String {
 /// keys, the size.
 pub fn kind_lines<X: Face>(view: &View<X>, k: &ShownKind) -> Vec<String> {
     let a = &k.solved.answer;
-    let mut out = a.lines();
+    let mut out = k.solved.lines();
     if a.count() > 0 {
         out.extend(a.mode_lines(k.at));
         out.extend(doc_core::kind_trust_lines(&k.solved, k.at));

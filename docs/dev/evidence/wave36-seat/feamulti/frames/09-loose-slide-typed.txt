@@ -90,4 +90,4 @@ sleeve: the peak is estimated to be within 4.15 % of the converged value
 sleeve: factor of safety 3.176 away from the rim of the contact on [swept extrude sleevei] against yield 276 MPa (al-6061-t6, recalled): above 1 by more than the estimate 4.15 %: sleeve, away from those places, does not yield
 sleeve: no figure is given at the places named
 sleeve: left out: the elements that reach within 1.44 mm of those places (26.3 % of sleeve's volume, 32.4 % of its strain energy); the stress there grows as the mesh is refined
-26547 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 3.300 s in all
+26547 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 3.436 s in all

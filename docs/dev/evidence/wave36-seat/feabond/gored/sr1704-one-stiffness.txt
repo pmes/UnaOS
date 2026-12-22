@@ -1,0 +1,22 @@
+RED
+unaos/libs/cad/fea_core/src/kinds.rs
+- let d = s.mats()?;
+    // Each
++ let mut d = s.mats()?;
+    d.of.clear();
+    // Each
+cargo test -p fea_core --test kinds_bonded
+
+test what_a_frequency_of_glued_bodies_refuses ... ok
+test two_bars_end_to_end_ring_at_the_least_root_of_their_equation ... FAILED
+test one_material_twice_is_one_body_and_one_body_is_the_plain_road ... ok
+test a_sandwich_rings_by_its_transformed_section ... FAILED
+thread 'two_bars_end_to_end_ring_at_the_least_root_of_their_equation' (14081) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded.rs:93:9:
+thread 'a_sandwich_rings_by_its_transformed_section' (14079) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded.rs:148:9:
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.88s
+
+steel then aluminium: +1.639e-1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_sandwich_rings_by_its_transformed_section stdout ----
+restored byte for byte

@@ -210,13 +210,51 @@ fn the_screen_yields_to_an_open_edit_and_the_help_follows_it() {
     f.key("t");
     // The help: the base table closed, the study's keys open.
     f.key("?");
-    let base = vugface_core::help::Help::rows_for(80, false);
+    let help = |study: bool| vugface_core::help::Help::pages(960, 600, study).concat();
+    let base = help(false);
     assert!(base.iter().any(|r| r.starts_with("X ")), "SHORTCUTS names x");
     f.key("Escape");
     f.key("x");
-    let open_rows = vugface_core::help::Help::rows_for(80, true);
-    assert_eq!(open_rows.len(), study::KEYS.len());
+    let open_rows = help(true);
     assert!(open_rows[0].starts_with("X ") && open_rows[0].contains("CLOSE THE STUDY SCREEN"));
+}
+
+/// FACE-HELP-CLIPPED (SR1659): every row of both tables is whole at every width a window has, no line is longer than the panel holds,
+/// a row is never parted between two pages, and `?` walks them all and closes.
+#[test]
+fn the_key_help_says_every_row_whole() {
+    use vugface_core::help::{Help, SHORTCUTS};
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_uppercase();
+    for (w, h) in [(640, 480), (960, 600), (1920, 1080), (480, 200)] {
+        for (study, table) in [(false, SHORTCUTS), (true, study::KEYS)] {
+            let pages = Help::pages(w, h, study);
+            let cols = ((w as f32 - Help::x0(w) - 8.0) / 8.0) as usize;
+            let mut at = 0;
+            for p in &pages {
+                assert!(p.len() <= vugface_core::journal::panel_fit(h), "{w}x{h}: {} lines", p.len());
+                assert!(p.iter().all(|l| l.trim_end().chars().count() <= cols), "{w}: past {cols}");
+                // The page is whole rows of the table: their keys down one column, their words down the other.
+                let kw = table.iter().map(|(k, _)| k.chars().count()).max().unwrap().min(cols / 2);
+                let col = |f: &dyn Fn(&str) -> String| flat(&p.iter().map(|l| f(l)).collect::<Vec<_>>().join(" "));
+                let (keys, words) = (col(&|l| l.chars().take(kw).collect()), col(&|l| l.chars().skip(kw).collect()));
+                let from = at;
+                while at < table.len() && words.contains(&flat(table[at].1)) {
+                    at += 1;
+                }
+                let rows = &table[from..at];
+                assert_eq!(keys, flat(&rows.iter().map(|r| r.0).collect::<Vec<_>>().join(" ")), "{w}x{h}");
+                assert_eq!(words, flat(&rows.iter().map(|r| r.1).collect::<Vec<_>>().join(" ")), "{w}x{h}");
+            }
+            assert_eq!(at, table.len(), "{w}x{h}: every row is said");
+            let mut open = None;
+            for p in 0..pages.len() {
+                open = Help::next(open, (w, h), study);
+                assert_eq!(open, Some(Help { page: p }));
+            }
+            assert_eq!(Help::next(open, (w, h), study), None);
+            println!("{w}x{h} study {study}: {} rows, {} lines, {} pages", table.len(), pages.iter().map(Vec::len).sum::<usize>(), pages.len());
+        }
+    }
 }
 
 /// MEASURE C4: the open screen's keys against SHORTCUTS. A study key a base row names is shadowed while the screen is

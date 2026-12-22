@@ -1,0 +1,79 @@
+02-layered-column-buckling: 960x600
+keys: x, r, k on parts/layered-column-buckling.vug (the same bar pressed end on with 1 kN)
+
+RELATIVE MOTION (A
+MODE HAS NO SIZE)
+1 THE MOST
+0.8
+0.6
+0.4
+0.2
+0 NONE
+NOT STRESS: THE
+COLOURS ARE THE
+SHOWN MODE'S MOTION
+AGAINST ITS LARGEST
+MODE 1: BUCKLES AT 4.457 TIMES THE LOADS
+MODE 2: BUCKLES AT 7.171 TIMES THE LOADS
+IT BUCKLES AT 4.457 TIMES THE LOADS; WHETHER IT YIELDS FIRST CANNOT BE SAID:
+A STRESS DOES NOT SETTLE SOMEWHERE (A SHARP CORNER, THE EDGE OF A HELD FACE
+OR OF A BOND); AWAY FROM SUCH PLACES THE FIRST TO YIELD IS CORE, AT 15.18
+TIMES THE LOADS
+THE BODIES ARE GLUED WHERE THEY TOUCH: NO SLIDING AND NO GAP; THE STRENGTH
+OF THE GLUE ITSELF IS NOT JUDGED
+A PERFECT PART: A REAL ONE WITH SMALL FLAWS BUCKLES LOWER (A COLUMN A
+LITTLE, A THIN SHELL FAR LOWER)
+LINEAR, SMALL DISPLACEMENT; NOT YET: IMPERFECTIONS, PLASTICITY, CONTACT,
+POST-BUCKLING
+SHOWN: BUCKLING MODE 1 OF 2, 4.457 TIMES THE LOADS
+SOLVER: RESIDUAL 7E-13 OF THE MATRICES
+TRUST: ON THE COARSER MESH (TWICE THE ELEMENT SIZE) THIS FACTOR WAS 0.02 %
+HIGHER
+DRAWN: ITS LARGEST MOTION SHOWN AS 20 MM (A MODE HAS NO SIZE); [ ] THE OTHER
+MODES
+186069 DEGREES OF FREEDOM, SOLVED IN 114.8 S
+[panel] STUDY T1 OF LEFT, CORE, RIGHT GLUED
+[panel] TOGETHER: BUCKLING, 2 MODES; ELEMENT
+[panel] SIZE H 2.5 MM, CURVES AT THE MESHER'S
+[panel] OWN COUNT
+[panel] MATERIAL M1: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE
+[panel] 310 MPA, RECALLED); CORE HAS M2:
+[panel] STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA,
+[panel] RECALLED); RIGHT HAS M3: AL-6061-T6 (E
+[panel] 68.9 GPA, POISSON 0.33, YIELD 276 MPA,
+[panel] ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT FOOT-LEFT: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] OF LEFT (PLANE, 25.00
+[panel] MM²)
+[panel] SUPPORT FOOT-CORE: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] OF CORE (PLANE, 50.00
+[panel] MM²)
+[panel] SUPPORT FOOT-RIGHT: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] OF RIGHT (PLANE, 25.00
+[panel] MM²)
+[panel] LOAD TOP-LEFT: FORCE [0 0 -125] N ON
+[panel] [EXTRUDE CAP_END 0 0] OF LEFT (PLANE,
+[panel] 25.00 MM²)
+[panel] LOAD TOP-CORE: FORCE [0 0 -750] N ON
+[panel] [EXTRUDE CAP_END 0 0] OF CORE (PLANE,
+[panel] 50.00 MM²)
+[panel] LOAD TOP-RIGHT: FORCE [0 0 -125] N ON
+[panel] [EXTRUDE CAP_END 0 0] OF RIGHT (PLANE,
+[panel] 25.00 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+mode 1: buckles at 4.457 times the loads
+mode 2: buckles at 7.171 times the loads
+it buckles at 4.457 times the loads; whether it yields first cannot be said: a stress does not settle somewhere (a sharp corner, the edge of a held face or of a bond); away from such places the first to yield is core, at 15.18 times the loads
+the bodies are glued where they touch: no sliding and no gap; the strength of the glue itself is not judged
+a perfect part: a real one with small flaws buckles lower (a column a little, a thin shell far lower)
+linear, small displacement; not yet: imperfections, plasticity, contact, post-buckling
+shown: buckling mode 1 of 2, 4.457 times the loads
+solver: residual 7e-13 of the matrices
+trust: on the coarser mesh (twice the element size) this factor was 0.02 % higher
+drawn: its largest motion shown as 20 mm (a mode has no size); [ ] the other modes
+186069 degrees of freedom, solved in 114.8 s

@@ -806,8 +806,8 @@ pub enum What {
     ThreadKeys(&'static str),
     /// FEA-KINDS (SR1494): `modes=` on a study with no `kind=` (a static study has no modes).
     ModesOnStatic { study: String },
-    /// FEA-MULTIMATERIAL (SR1587): `kind=` on a study over several bodies: only the stress study takes them.
-    KindOfSeveral { study: String, kind: String },
+    /// FEA-BONDED-KINDS (SR1706): a `contact` in a frequency or buckling study, which takes glued bodies only.
+    KindOfSeveral { study: String, kind: String, contact: String },
     /// FEA-CONTACT (SR1636): `of=` of a contact that is not two bodies.
     ContactBodies { contact: String, found: usize },
     /// FEA-CONTACT (SR1636): an interference and a clearance on one contact.
@@ -893,7 +893,10 @@ impl core::fmt::Display for Refusal {
                 }
                 write!(f, "; write `material <id> of={body} lib=<library id>` before the study")
             }
-            What::KindOfSeveral { study, kind } => write!(f, "KindOfSeveral: study {study} is of several bodies and kind={kind}; a frequency or buckling study takes one body"),
+            What::KindOfSeveral { study, kind, contact } => write!(
+                f,
+                "KindOfSeveral: contact {contact} is in study {study}, which is kind={kind}: how much of a contact is pressed changes with the load, so there is no one stiffness for a frequency or a buckling; without the contact the two bodies are glued, and that is answered"
+            ),
             What::ContactBodies { contact, found } => write!(f, "ContactBodies: contact {contact} is between two bodies, and of= names {found}; write of=[<body> <body>]"),
             What::ContactFit { contact } => write!(f, "ContactFit: contact {contact} has both interference= and clearance=; a fit is tight or loose, so keep one"),
             What::SameBody(b) => write!(f, "SameBody: body {b} is named twice; name each body once"),

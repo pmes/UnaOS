@@ -39,7 +39,7 @@ use geom_core::linalg::{EnvelopeFactor, SolveRefusal, SymCsr, jacobi_sym, norm_i
 use geom_core::{Mat3, Vec3};
 use material_core::Derived;
 
-use crate::assemble::{assemble_watched, constitutive};
+use crate::assemble::assemble_mats;
 use crate::quad::{TET4, TET11};
 use crate::shape::{Order, shape};
 use crate::study::{Active, Progress, Stage, Study};
@@ -120,6 +120,14 @@ pub struct Mode {
     pub mass: [f64; 3],
 }
 
+/// One body's part of a natural-frequency study's mass (FEA-BONDED-KINDS SR1704): its mass (tonnes) and the density it came
+/// from (t/mm³, recalled or checked).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BodyMass {
+    pub mass: f64,
+    pub density: Derived<f64>,
+}
+
 /// A natural-frequency study's answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Modal {
@@ -133,9 +141,9 @@ pub struct Modal {
     /// Computed modes under [`ZERO_REL`] of the scale: free motions the support matrix did not see (removed from
     /// `modes`).
     pub zero: usize,
-    /// The part's mass (tonnes) and the density it came from (t/mm³, recalled or checked).
+    /// The whole's mass (tonnes), and each body's own in the study's order (one, or the bodies glued together).
     pub mass_total: f64,
-    pub density: Derived<f64>,
+    pub masses: Vec<BodyMass>,
     /// No element is curved: every frequency is at or above the true one of this meshed shape, so refinement can only
     /// bring it down (the Rayleigh-Ritz bound: conforming T10, consistent mass, exact quadrature).
     pub straight: bool,
@@ -510,12 +518,13 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
         return Err(FeaError::TemperatureInKind { kind: "a frequency study" });
     }
     let (a, frames) = crate::study::resolved(s)?;
-    let d = constitutive(s.material, s.build.as_ref())?;
-    let rho = s.material.density()?;
+    let d = s.mats()?;
+    // Each body's own density (SR1704): one body, one.
+    let rho = s.materials().iter().map(|m| m.0.density()).collect::<Result<Vec<_>, _>>()?;
     let elements = a.elements();
     let n = a.dofs();
     let too_large = |bytes: usize| FeaError::TooLarge { elements, dofs: n, bytes, budget: s.budget };
-    let base = a.bytes().saturating_add(frames.bytes());
+    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(s.parts.map_or(0, |p| p.bytes));
     if base > s.budget {
         return Err(too_large(base));
     }
@@ -524,7 +533,7 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
         return Err(FeaError::Stopped { stage: Stage::Assembling });
     }
     let mut asm_watch = |x: f64| watch(Progress { stage: Stage::Assembling, fraction: Some(x), work: None });
-    let asm = assemble_watched(a.order, a.nodes, &a.cells, &d, s.tol, s.budget.saturating_sub(base), &mut asm_watch).map_err(|e| match e {
+    let asm = assemble_mats(a.order, a.nodes, &a.cells, &d, s.tol, s.budget.saturating_sub(base), &mut asm_watch).map_err(|e| match e {
         FeaError::Solve(SolveRefusal::TooLarge { bytes, .. }) => too_large(base.saturating_add(bytes)),
         e => e,
     })?;
@@ -543,11 +552,12 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
     }
     let dmean = diag / n as f64;
     // M on K's pattern, beside K.
-    let mut vol = 0.0;
+    let mut vol = vec![0.0; rho.len()];
     let order = a.order;
     let (m_full, m_bytes) = scalar_on(&k, &a, s.budget.saturating_sub(held_k), &|b| too_large(held_k.saturating_add(b)), &mut |e, cell, out| {
         let coords: Vec<Vec3> = cell.iter().map(|&i| a.nodes[i]).collect();
-        vol += mass_element(order, &coords, rho.value, e, out)?;
+        let b = s.body_of(e);
+        vol[b] += mass_element(order, &coords, rho[b].value, e, out)?;
         Ok(())
     })?;
     let held_km = held_k.saturating_add(m_bytes);
@@ -678,7 +688,8 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
     let _ = stopped;
     peak = peak.max(now.saturating_add(eig.bytes).saturating_add(shapes));
     // The results: zero modes said, the rest as frequencies with shapes and effective masses.
-    let mass_total = rho.value * vol;
+    let masses: Vec<BodyMass> = rho.into_iter().zip(&vol).map(|(density, v)| BodyMass { mass: density.value * v, density }).collect();
+    let mass_total = masses.iter().fold(0.0, |m, b| m + b.mass);
     let mut out_modes = Vec::with_capacity(modes);
     let mut zero = 0;
     for j in 0..modes {
@@ -721,7 +732,7 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
         free_count,
         zero,
         mass_total,
-        density: rho,
+        masses,
         straight,
         loads_ignored: !s.loads.is_empty(),
         iterations: eig.iterations,

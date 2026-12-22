@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/doc_core/src/study_bonded.rs
+- b.nodes.iter().map(|&n| shape[n as usize])
++ b.nodes.iter().enumerate().map(|(n, _)| shape[n])
+cargo test -p doc_core --test study_kinds_bonded column
+
+test a_layered_column_buckles_by_its_transformed_section_and_names_the_body_that_yields ... FAILED
+thread 'a_layered_column_buckles_by_its_transformed_section_and_names_the_body_that_yields' (15483) panicked at unaos/libs/cad/doc_core/tests/study_kinds_bonded.rs:79:17:
+assertion `left == right` failed
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 44.50s
+
+assertion `left == right` failed
+  left: Vec3 { x: -6.074603019529393e-5, y: 0.0006464985258638845, z: 0.0010803627707683685 }
+ right: Vec3 { x: -0.996898643319328, y: -5.7658041833264564e-5, z: 0.03915288514222602 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+restored byte for byte
