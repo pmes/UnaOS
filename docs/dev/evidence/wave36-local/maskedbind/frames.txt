@@ -1,0 +1,16 @@
+MASKEDBIND (SR10299): the reload's own frames, off the ELF of commit 2 (llvm-objdump, stack adjustments per function).
+
+aarch64 (UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1 ./arroyo kernel8)
+     128  fs::unafs::mount_refresh
+     448  UnaFS::reload          (read_block0 is called from here and has returned before the maps are read)
+    1408  UnaFS::reload_under
+    1984  together. Limit 3152 (MEASURE-R1 condition 8).
+     944  load_committed, the first shared frame
+
+x86 (UNAOS_UNAFS=1 ./arroyo esp-x86)
+     136  fs::unafs::mount_refresh
+     432  UnaFS::reload
+    1376  UnaFS::reload_under
+    1944  together. Limit about 4096 (condition 9).
+
+Static: direct calls only, no interrupt frames.

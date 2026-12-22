@@ -552,6 +552,9 @@ struct BoundMount {
     /// was built by [`mount_on`] on exactly this value.
     handle: block::BlockHandle,
     fs: KernelUnaFS,
+    /// MASKEDBIND (SR10299): an abandoned transaction is still in `fs`'s RAM. Set in the hold that abandoned it; the next
+    /// attempt brings `fs` back to the committed state ([`mount_refresh`]) before anything reads it.
+    stale: bool,
 }
 
 /// The single, process-wide UnaFS mount — the K4 coherence keystone.
@@ -662,14 +665,14 @@ pub fn mount_bound_handle() -> Option<block::BlockHandle> { #[cfg(all(target_arc
 /// The successful bind prints the `[unafsbind]` witness: `mount=native` (the native volume's VFS
 /// name of record — vfs.rs mounts `NativeBackend::new("native")`), `handle=` the disk it rode.
 fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86_64", feature = "wc"))] debug_assert!(crate::arch::sched::current_id().map_or(true, |t| !crate::lockowner::held_by(crate::lockowner::UNAFS, t)), "MOUNTSTACK (B846): bind_mount under the MOUNT hold"); // POISON2 (B846) MOUNTSTACK: with the ticket the bind runs BEFORE the masked hold (`prebind`, file tail); a bind under it is a bug. LINE-NEUTRAL append
-    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = mount_on(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = mount_on(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = mount_on(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs, stale: false }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = mount_on(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs, stale: false }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
     let global_err = match mount_on(block::BlockHandle::Global) {
         Ok(fs) => {
             serial_println!(
                 ":: [unafsbind] mount=native handle={} ::",
                 handle_kind_name(block::BlockHandle::Global)
             );
-            return Ok(BoundMount { handle: block::BlockHandle::Global, fs });
+            return Ok(BoundMount { handle: block::BlockHandle::Global, fs, stale: false });
         }
         Err(e) => e,
     };
@@ -699,7 +702,7 @@ fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86
                     ":: [unafsbind] mount=native handle={} ::",
                     handle_kind_name(handle)
                 );
-                return Ok(BoundMount { handle, fs });
+                return Ok(BoundMount { handle, fs, stale: false });
             }
             // A probe that hit contention stops the walk untainted-result-first: the latch is set,
             // the enclosing attempt will restart, and the restart re-runs the whole discovery.
@@ -772,7 +775,7 @@ enum Attempt<R> {
     /// The transaction reached an outcome that must be reported as-is.
     Settled(Result<R, MountError>),
     /// The transaction hit a transient `Busy` and left NOTHING durable behind; the cached mount has
-    /// already been discarded inside the hold, so a fresh attempt starts from the committed root.
+    /// already been marked stale inside the hold, so a fresh attempt starts from the committed root.
     Restart,
 }
 
@@ -804,7 +807,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             // UNAFSBIND: the lazy bind DISCOVERS its handle (Global first and unchanged; probes only
             // on proven global absence) instead of assuming `Global` — see [`bind_mount`].
             match bind_in_hold() {
-                Ok(m) => { #[cfg(all(target_arch = "x86_64", feature = "wc"))] splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); } *guard = Some(m) } // HIDSTALL2 (B670): a new bound mount = a new epoch; a split read planned on the old one re-runs under the hold (LINE-NEUTRAL append, before this comment)
+                Ok(m) => { note_install(m.handle); *guard = Some(m) } // HIDSTALL2 (B670): a new bound mount = a new epoch; a split read planned on the old one re-runs under the hold (LINE-NEUTRAL append, before this comment)
                 Err(e) => {
                     // UNAFSTXN: the MOUNT itself reads sectors (`locate`, the superblock, the
                     // reclaim drain), so contention can defeat it before the closure ever runs.
@@ -817,6 +820,13 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
                     };
                 }
             }
+        }
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+        if STALE_ASK.swap(false, Ordering::AcqRel) {
+            mount_mark_stale(&mut guard);
+        }
+        if guard.as_ref().is_some_and(|b| b.stale) && !mount_refresh(&mut guard) {
+            return Attempt::Restart;
         }
         let fs = &mut guard.as_mut().expect("mount just populated").fs;
         // UNAFSTXN: the durable-progress fence. `commits` counts ROOT FLIPS — the single atomic
@@ -831,16 +841,17 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
         // fails partway (`native_acl_write_on` -> `request_mount_discard`) leaves UNCOMMITTED in-flight
         // transaction state on this shared, cached mount — the root never flipped (K3 durable-first: the
         // committed tree is untouched), but a LATER persist's `commit()` would otherwise flush that
-        // orphaned residue alongside its own row. Drop the cached mount HERE, still inside the same
+        // orphaned residue alongside its own row. Mark the cached mount STALE here, still inside the same
         // uninterrupted MOUNT hold that ran the failing op, so the discard is atomic w.r.t. every other
         // persister (no SMP window in which another core could observe or commit the dirty mount — a
         // discard AFTER releasing the hold, e.g. a bare `force_remount`, would race). The next
-        // `with_unafs` re-mounts fresh from the committed root; under CoW the orphaned blocks are a
+        // `with_unafs` reloads it from the committed root (MASKEDBIND, SR10299: it used to be dropped, and the next
+        // syscall bound a new one on its own small stack); under CoW the orphaned blocks are a
         // power-cut-equivalent LEAK (never a dangle), the same residue class a real power cut mid-persist
         // would leave. This is the in-lane closure of the K9 lens-B deferred residual; it touches neither
         // the K5B fusion, the K4 IRQ-mask keystone, nor any committed durable state.
         if MOUNT_DISCARD.swap(false, core::sync::atomic::Ordering::Relaxed) {
-            *guard = None;
+            mount_mark_stale(&mut guard);
         }
         if busy && !durable {
             // UNAFSTXN — CLEAN ABORT. Nothing this transaction touched can be on the medium in a
@@ -856,12 +867,11 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             //     power-cut-equivalent LEAK class the crate's own `txn_unwind` is built around
             //     ("the root never flipped on any failing path, so the on-disk committed tree is
             //     ground truth BY DEFINITION").
-            // Discarding the whole cached mount is the strictly stronger form of that unwind: the
+            // Marking the whole cached mount stale is the strictly stronger form of that unwind: the
             // next attempt re-derives root, inode map and refcount map from the medium and trusts
             // nothing left in RAM. Done HERE, inside the same uninterrupted hold, for the K9 reason
-            // above. `Drop` on the discarded mount only calls `flush()`, a no-op on this device —
-            // it cannot write the residue back out.
-            *guard = None;
+            // above.
+            mount_mark_stale(&mut guard);
             return Attempt::Restart;
         }
         if busy {
@@ -881,7 +891,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
 /// reported upward as a hard failure — a permanent verdict on a temporary condition, and on the
 /// read paths that phrase "the op failed" as `is_err()` it could read as "the object is absent".
 /// Now a `Busy` that left nothing durable behind ABORTS the transaction cleanly (the cached mount is
-/// discarded inside the hold, so the next attempt re-derives everything from the committed root) and
+/// marked stale inside the hold, so the next attempt re-derives everything from the committed root) and
 /// the whole closure is RUN AGAIN — bounded by [`TXN_BUSY_ATTEMPTS`] and by `hw_wait_budget()` of
 /// wall clock, whichever comes first. Exhaustion returns [`MountError::Busy`], which is the honest
 /// answer: nothing was mutated and the caller may retry.
@@ -901,6 +911,10 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             Attempt::Settled(out) => {
                 if restarts > 0 {
                     note_txn_restarts(restarts, true);
+                }
+                let n = RELOADS.load(Ordering::Acquire);
+                if n != RELOADS_SAID.load(Ordering::Relaxed) {
+                    reload_say(n);
                 }
                 return out;
             }
@@ -1005,6 +1019,73 @@ pub(crate) fn request_mount_discard() {
 #[doc(hidden)]
 pub static TEST_FAIL_MIDSTAGE: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+
+/// MASKEDBIND (SR10299): what the bound mount holds in RAM is abandoned. Called with MOUNT held.
+fn mount_mark_stale(g: &mut Option<BoundMount>) {
+    if let Some(b) = g.as_mut() {
+        b.stale = true;
+    }
+}
+
+/// A split write that could not reach its second hold asks for the mark (`splitwrite::run`); consumed inside the next hold.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static STALE_ASK: AtomicBool = AtomicBool::new(false);
+
+/// Reloads of a stale mount, and the last one's time in microseconds.
+static RELOADS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static RELOAD_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// MASKEDBIND (SR10299): bring a stale mount back to the committed state, inside the attempt's own MOUNT hold and on
+/// whatever stack it has: no partition walk, no key, no reclaim drain. `true` = fresh. `false` = restart the attempt: a
+/// busy disk leaves it stale for the next one, a disk that does not answer drops it, so the next bind says why.
+///
+/// STACK: this runs under the deepest hold of a syscall. The limit is 3152 B on aarch64 for this frame and `UnaFS::reload`'s
+/// two, so that it is no new worst case there (LEDGER SR10299). Off the ELF: 128 + 448 + 1408 = 1984 B; x86 136 + 432 + 1376
+/// = 1944 B (limit about 4 KB). Nothing here prints.
+#[inline(never)]
+fn mount_refresh(g: &mut Option<BoundMount>) -> bool {
+    let Some(b) = g.as_mut() else { return false };
+    let t0 = crate::hidstall::now_us();
+    b.fs.device.device_mut().ra.invalidate();
+    let ok = b.fs.reload().is_ok();
+    if TXN_BUSY.swap(false, Ordering::Relaxed) {
+        return false; // still stale
+    }
+    if !ok {
+        *g = None;
+        return false;
+    }
+    b.stale = false;
+    let handle = b.handle;
+    crate::arch::without_interrupts(|| note_install(handle)); // the read arm runs with interrupts on
+    RELOAD_US.store(crate::hidstall::now_us().saturating_sub(t0), Ordering::Relaxed);
+    RELOADS.fetch_add(1, Ordering::Release);
+    true
+}
+
+/// Every install of a mount, and every reload of one, tells the split read (a new epoch: a read planned before it runs
+/// again) and the read arm which disk is bound. MOUNT held.
+fn note_install(handle: block::BlockHandle) {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    splitread::note_bound(handle);
+    #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+    readarm::note_bound(handle);
+    let _ = handle;
+}
+
+/// `[unafs] mount reloaded`: said after the hold by the call that finds a new one, at most once a second.
+#[cold]
+#[inline(never)]
+fn reload_say(n: u32) {
+    static SAID_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    let now = crate::hidstall::now_us() / 1000;
+    let last = SAID_MS.load(Ordering::Relaxed);
+    if (last == 0 || now.saturating_sub(last) >= 1000) && SAID_MS.compare_exchange(last, now.max(1), Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        RELOADS_SAID.store(n, Ordering::Relaxed);
+        serial_println!("[unafs] mount reloaded n={} last_us={} (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)", n, RELOAD_US.load(Ordering::Relaxed));
+    }
+}
+static RELOADS_SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Drop the cached live mount so the next [`with_unafs`] re-reads the volume
 /// from disk with a fresh in-RAM bitmap/journal — a genuine remount, not a
@@ -3635,9 +3716,8 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
             return if b.handle == handle { Some(false) } else { None }; // crawl B 4: this root already bound = moot; ANOTHER volume bound = refused below
         }
         if let Some(m) = fs.take() {
-            #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-            splitread::note_bound(handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(handle); }
-            *g = Some(BoundMount { handle, fs: m });
+            note_install(handle);
+            *g = Some(BoundMount { handle, fs: m, stale: false });
         }
         Some(true)
     });
@@ -4273,7 +4353,9 @@ pub mod splitwrite {
             }) {
                 Ok(v) => v,
                 Err(e) => {
-                    force_remount(); // the staged RAM goes with the mount: a Busy never lands later
+                    // The staged RAM goes: a Busy never lands later. The ticket is still ours, so every other attempt
+                    // restarts until it is given back, and the next one after that sees this first. No take of MOUNT.
+                    super::STALE_ASK.store(true, Ordering::Release);
                     return Err(e);
                 }
             };
@@ -4592,8 +4674,7 @@ fn prebind_now() -> Result<(), MountError> {
                 #[cfg(target_arch = "x86_64")]
                 mount_poison_check(&mut *g);
                 if g.is_none() {
-                    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-                    splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); }
+                    note_install(m.handle);
                     *g = Some(*m);
                     None
                 } else {
