@@ -137,7 +137,7 @@ pub fn fixture() {
         match u {
             0x3A | 0x3B => {
                 bright_ok &= r == Some(FnAct::Bright(u == 0x3B))
-                    && super::bezel::indicator() == super::bezel::K_BRIGHT;
+                    && super::wmcap::level::pending() == super::wmcap::level::K_BRIGHT;
             }
             0x40..=0x42 => {
                 media_ok &= r == Some(FnAct::Media(u - 0x40)) && super::player::media_take() == u - 0x40 + 1;

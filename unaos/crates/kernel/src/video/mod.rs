@@ -1233,9 +1233,9 @@ pub mod loginitems;
 pub mod dialog;
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod notifypane; // NOTIFYPANE (B435): Settings' per-app rules and Do Not Disturb. What a post becomes on the glass is the desktop program's (`crates/user-elessar`), over `postbox`.
-// BEZEL (B405, MACPARITY row 26): the brightness / volume bezel — a compositor draw (the toast's row), armed by the keys. Same gate as brightkeys; at the tail so no line above moves.
+// BEZEL (B405, MACPARITY row 26): the brightness / volume bezel's level (`wmcap::level`), armed by the keys. Same gate as brightkeys; at the tail so no line above moves.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-pub mod bezel;
+pub mod bezel { pub use super::wmcap::level::arm_transport; } // the player's name for its transport key; the bezel itself is the desktop program's
 // PANICSCREEN (B406, MACPARITY row 37, R95): the plain panic screen, the panic log, the restart. At the tail so no line above moves.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 pub mod panicscreen;
