@@ -98,6 +98,12 @@ pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str) -> std::path::PathBu
 
 // --- FAT32 filesystem ---
 
+/// A random volume serial: `fatfs` writes one constant, and the kernel tells two sticks apart by it.
+fn fresh_serial() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish() as u32 | 1
+}
+
 fn format_and_fill_fat(buf: &mut [u8], esp_dir: &Path, git7: &str) {
     {
         let mut cursor = std::io::Cursor::new(&mut buf[..]);
@@ -105,6 +111,7 @@ fn format_and_fill_fat(buf: &mut [u8], esp_dir: &Path, git7: &str) {
             &mut cursor,
             fatfs::FormatVolumeOptions::new()
                 .fat_type(fatfs::FatType::Fat32)
+                .volume_id(fresh_serial())
                 .volume_label(*b"UNAOS      "),
         )
         .expect("FAT32 format failed");

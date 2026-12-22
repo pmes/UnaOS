@@ -64,6 +64,18 @@ pub fn blank_region_sectors(esp_sectors: u64) -> Result<u64, InstallError> {
     core_fat::blank_region_sectors(esp_sectors).map_err(|_| InstallError::TooSmall)
 }
 
+/// A random volume serial. The core's layout carries one constant, and two sticks we formatted could not be told apart.
+fn fresh_serial() -> u32 {
+    loop {
+        let mut b = [0u8; 32];
+        crate::rand::fill(&mut b);
+        let serial = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        if crate::fs::mountcache::serial_counts(serial) {
+            return serial;
+        }
+    }
+}
+
 /// Format the ESP `[esp_first .. esp_first+esp_sectors)` as FAT32 (blank precondition: only the
 /// defining structures are written). Returns the geometry the payload writer + verifier use.
 pub fn format_esp<T: InstallTarget>(
@@ -72,7 +84,8 @@ pub fn format_esp<T: InstallTarget>(
     esp_sectors: u64,
 ) -> Result<FatGeom, InstallError> {
     let l = core_fat::Layout::for_sectors(esp_sectors).map_err(|_| InstallError::TooSmall)?;
-    let bs = l.boot_sector(esp_first);
+    let mut bs = l.boot_sector(esp_first);
+    bs[67..71].copy_from_slice(&fresh_serial().to_le_bytes()); // BS_VolID: each format its own (SR10302)
     let fsi = core_fat::fsinfo();
     let fat0 = core_fat::fat0();
     let geom = FatGeom {

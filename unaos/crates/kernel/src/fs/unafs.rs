@@ -445,7 +445,7 @@ pub fn mount() -> Result<KernelUnaFS, MountError> {
 pub fn mount_on(handle: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
     install_warn_hook();
     crate::fs::unafstime::install_clock_hook(); // UNAFSTIME (B308): the kernel clock stamps inodes
-    let span = locate_on(handle)?;
+    if crate::fs::mountcache::root_refused(handle) { return Err(MountError::NoVolume); } let span = locate_on(handle)?; // SR10302: another stick where the root was is not mounted as the root
     partition_witness(handle, &span); #[cfg(all(target_arch = "x86_64", feature = "wc"))] splitread::note_span(handle, &span); // HIDSTALL2 (B670): the span this handle's volume sits at, for the split read (LINE-NEUTRAL append, before this comment)
     let dev = SdSectorDevice::open_on(handle)?;
     let adapter = BlockAdapter::for_partition(dev, &span);
@@ -6413,4 +6413,25 @@ pub fn carries_volume(handle: block::BlockHandle) -> bool {
         crate::fs::mountcache::changed();
     }
     yes
+}
+
+/// The live mount's handle and the commit generation it holds in RAM (`fs::mountcache::root_here`), `Some(None)` when
+/// there is none; `None` when the mount is contended and could not be looked at.
+pub fn live_generation() -> Option<Option<(block::BlockHandle, u64)>> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
+        return None;
+    }
+    Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.root_generation()))))
+}
+
+/// The commit generation on the disk behind `handle`, read beside any mount; `None` when it carries no UnaFS volume.
+pub fn disk_generation(handle: block::BlockHandle) -> Result<Option<u64>, MountError> {
+    let span = match locate_on(handle) {
+        Ok(span) => span,
+        Err(MountError::NoVolume) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut dev = BlockAdapter::for_partition(SdSectorDevice::open_on(handle)?, &span);
+    ::unafs::root::read_active(&mut dev).map(|r| r.map(|(root, _)| root.generation)).map_err(|_| MountError::Busy)
 }

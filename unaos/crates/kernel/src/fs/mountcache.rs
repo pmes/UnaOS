@@ -233,16 +233,135 @@ impl UsbNow {
 /// Serials that name no volume: unset, the `fatfs` crate's default, and the constants our formatters wrote before each
 /// format drew its own ("UNAS", the builder's "LC4C" card).
 pub fn serial_counts(serial: u32) -> bool {
-    !matches!(serial, 0 | 0x1234_5678 | amber_core::fat32::VOL_ID | 0x4C43_3443)
+    !matches!(serial, 0 | 0x1234_5678 | 0x554E_4153 | 0x4C43_3443)
 }
 
-/// Is the disk the root was found on still there? Another disk in its place is the root only when it carries the root's
-/// own volume serial (the same card, enumerated again); else no root is bound and every path under it answers an error.
-/// An empty place keeps the root's mounts, whose reads answer for themselves.
+/// What is compared when a disk stands where the root's was. `commit` is a native root's commit generation: a copy of the
+/// stick is older than the running system once that has written, and its mount must not carry on over the copy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Medium {
+    blocks: u64,
+    clusters: u32,
+    serial: u32,
+    commit: Option<u64>,
+}
+
+fn same_medium(was: Medium, is: Medium, kernel: bool) -> bool {
+    kernel && serial_counts(was.serial) && was == is
+}
+
+/// The last disk judged in the root's place.
+#[derive(Clone, Copy)]
+struct Swap {
+    now: DiskId,
+    /// The native root's commit generation when its disk left; `None` for a FAT root.
+    commit: Option<u64>,
+    since: u64,
+    /// `None` = not settled: a disk that did not answer, or a no younger than [`SWAP_SETTLE_MS`].
+    same: Option<bool>,
+}
+
+static SWAP: Mutex<Option<Swap>> = Mutex::new(None);
+/// A read that fails looks like a no, so a no is read again for this long.
+const SWAP_SETTLE_MS: u64 = 2000;
+
+/// The disk now in place of the root's, read: does it match what the root was? `None` = it did not answer.
+fn judge(f: &Found, was: DiskId, now: DiskId, commit: Option<u64>) -> Option<bool> {
+    let fs = match fat::mount_source(f.source) {
+        Ok(fs) => fs,
+        Err(FatError::NotFat | FatError::Unsupported) => return Some(false),
+        Err(_) => return None,
+    };
+    let kernel = crate::fs::bootdisk::carries_kernel(&fs, &f.path).ok()?;
+    let (serial, clusters) = fs.volume_fingerprint();
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    let on_disk = match commit {
+        Some(_) => crate::fs::unafs::disk_generation(fat::handle_of(f.source)).ok()?,
+        None => None,
+    };
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    let on_disk = None;
+    let root = Medium { blocks: was.num_blocks, clusters: f.clusters, serial: f.vol_id, commit };
+    let is = Medium { blocks: now.num_blocks, clusters, serial, commit: on_disk };
+    now.here().then(|| same_medium(root, is, kernel))
+}
+
+/// Is the disk the root was found on still there? Another disk in its place is the root only when it is the same medium,
+/// enumerated again: size, cluster count, serial, this kernel in the same file and, for a native root, the commit the
+/// running mount had reached. Else no root is bound on it and every path under it answers an error. The mount that was
+/// live over the old disk is dropped before the new one is read, so its metadata never reaches another medium. An empty
+/// place keeps the root's mounts, whose reads answer for themselves.
 pub fn root_here(f: &Found) -> bool {
     let Some(was) = f.disk else { return true };
     let Some(now) = usb_id(was.ix) else { return true };
-    now == was || matches!(fat::mount_source(f.source), Ok(fs) if fs.volume_fingerprint().0 == f.vol_id)
+    let seen = *SWAP.lock();
+    if now == was && seen.is_none() {
+        return true;
+    }
+    if let Some(Swap { now: n, same: Some(same), .. }) = seen {
+        if n == now {
+            return same;
+        }
+    }
+    let ms = crate::arch::ms() as u64;
+    let mut s = match seen {
+        Some(s) if s.now == now => s,
+        // An unsettled or refused disk had no mount of ours, so what the root was is what it was before.
+        Some(s) if s.same != Some(true) => Swap { now, since: ms, same: None, ..s },
+        _ => Swap { now, commit: None, since: ms, same: None },
+    };
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        let handle = fat::handle_of(f.source);
+        let Some(live) = crate::fs::unafs::live_generation() else {
+            changed(); // contended: asked again
+            return false;
+        };
+        if let Some((_, commit)) = live.filter(|(h, _)| *h == handle) {
+            if s.commit.is_none() {
+                s.commit = Some(commit);
+            }
+            *SWAP.lock() = Some(s); // from here no bind takes this disk (`root_refused`)
+            crate::fs::unafs::force_remount();
+            if crate::fs::unafs::mount_bound_handle() == Some(handle) {
+                changed(); // contended: the next ask drops it
+                return false;
+            }
+        }
+    }
+    s.same = match judge(f, was, now, s.commit) {
+        Some(false) if ms.saturating_sub(s.since) < SWAP_SETTLE_MS => None,
+        v => v,
+    };
+    *SWAP.lock() = Some(s);
+    match s.same {
+        None => changed(), // not held: the next ask reads again
+        Some(same) => serial_println!("[vfs] root disk replaced source={} native={} same_medium={} ::", f.source.name(), s.commit.is_some(), same),
+    }
+    s.same == Some(true)
+}
+
+/// A disk stands where the root's was and is not taken for it: `unafs::mount_on` binds no volume on it. (USB only.)
+pub fn root_refused(handle: crate::drivers::block::BlockHandle) -> bool {
+    use crate::drivers::block::BlockHandle;
+    let Some(s) = *SWAP.lock() else { return false };
+    let source = match handle {
+        BlockHandle::Global => BlockSource::Default,
+        BlockHandle::Usb => BlockSource::Usb,
+        _ => return false,
+    };
+    s.same != Some(true) && fat::source_unit(source).map(|n| n as usize) == Some(s.now.ix) && s.now.here()
+}
+
+/// Does the live UnaFS mount ride another disk than `src` (an SSD's volume under a boot stick)?
+pub fn native_elsewhere(src: BlockSource) -> bool {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    return crate::fs::unafs::mount_bound_handle().is_some_and(|h| h != fat::handle_of(src));
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    {
+        let _ = src;
+        false
+    }
 }
 
 /// The non-root volumes as they were last matched to the disks, with the USB generation of that match.
@@ -358,8 +477,9 @@ fn moves(f: impl FnOnce()) -> bool {
     generation() != g
 }
 
-/// A volume recorded from another disk at the same index, slot and size is dropped and the right one kept; a root whose
-/// disk was replaced stands only by its volume serial. Over the root's own disk; `None` when that is not on USB.
+/// A volume recorded from another disk at the same index, slot and size is dropped and the right one kept. The root's own
+/// disk, read again, is the same medium unless its serial names nothing, and any one difference (size, clusters, serial,
+/// commit, no kernel) makes it another. `None` when the root is not on USB.
 #[cfg(feature = "witness")]
 fn swap_leg(root: &Found) -> Option<bool> {
     let disk = UsbNow::read().of(root.source)?;
@@ -375,8 +495,16 @@ fn swap_leg(root: &Found) -> Option<bool> {
         disk: Some(disk),
     };
     let (keep, gone) = split_here(alloc::vec![home(disk), home(other)]);
-    let stands = |vol_id| root_here(&Found { vol_id, disk: Some(other), ..root.clone() });
-    Some(keep.len() == 1 && keep[0].disk == Some(disk) && gone.len() == 1 && stands(root.vol_id) && !stands(!root.vol_id))
+    let m = Medium { blocks: 9, clusters: 8, serial: 7, commit: Some(6) };
+    let differs = [Medium { blocks: 1, ..m }, Medium { clusters: 1, ..m }, Medium { serial: 1, ..m }, Medium { commit: Some(5), ..m }, Medium { commit: None, ..m }];
+    let rule = same_medium(m, m, true)
+        && !same_medium(m, m, false)
+        && !differs.iter().any(|d| same_medium(m, *d, true))
+        && ![0, 0x1234_5678, 0x554E_4153].iter().any(|s| same_medium(Medium { serial: *s, ..m }, Medium { serial: *s, ..m }, true));
+    // `other` as what the root was found on, the same medium under a new number: read, and judged by its serial's worth.
+    let read = judge(root, other, disk, None) == Some(serial_counts(root.vol_id));
+    let wrong = judge(&Found { clusters: root.clusters ^ 1, ..root.clone() }, other, disk, None) == Some(false);
+    Some(keep.len() == 1 && keep[0].disk == Some(disk) && gone.len() == 1 && rule && read && wrong)
 }
 
 /// Two disks of one slot and size, one after the other, through the registry's own publish and retract: each moves the
