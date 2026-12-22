@@ -41,7 +41,7 @@
 //! bytes=<n> depth_scale=<m>(device|default)`.
 //!
 //! RING 3: `depth0_read` is the reader `SYS_PATH_READ` of `/dev/probe/depth0` calls — from
-//! `selfdiag::path_fulfil` and, SONDE3, from x86 `sys_pathread` on a kernel without `selfdiag` (one line each).
+//! `fs::pathauth::fulfil`, the one path door body on both arches since PATHAUTH (SR10251).
 
 use crate::drivers::realsense_xu as rs;
 use crate::drivers::uvc::depth_tap;
@@ -58,7 +58,7 @@ pub const DEPTH0_PATH: &str = "/dev/probe/depth0";
 static DEPTH0: crate::sync::Mutex<Option<Vec<u8>>> = crate::sync::Mutex::new(None);
 
 /// `SYS_PATH_READ` of [`DEPTH0_PATH`]: up to `cap` bytes from `off` (an empty read at or past the end), or
-/// `-ENOENT` while nothing is published. The shape of `selfdiag::path_fulfil`'s return, so its hook is one
+/// `-ENOENT` while nothing is published. The shape of `fs::pathauth::fulfil`'s return, so its hook is one
 /// line: `if path == crate::sonde::DEPTH0_PATH { return crate::sonde::depth0_read(off, cap); }`.
 pub fn depth0_read(off: u64, cap: usize) -> Result<(Vec<u8>, i64), i64> {
     let g = DEPTH0.lock();

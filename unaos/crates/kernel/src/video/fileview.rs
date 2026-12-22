@@ -212,6 +212,18 @@ fn read_capped(path: &str) -> Result<(Vec<u8>, bool), String> {
     Ok((out, st.size as usize > MAX_BYTES))
 }
 
+/// PATHAUTH2 (SR10257): **open `path` in a viewer AS `principal`** — the read is authorized by the volume's ACL for that
+/// principal first (`MountTable::open_read`), never at the kernel's authority. The panic notice's "Show log" uses it
+/// with the logged-in person.
+pub fn open_as(path: &str, principal: &str) -> Result<(usize, usize, usize, usize), String> {
+    // PATHAUTH3 (SR10257): the bytes shown are the authorized object's (one resolution), never a re-read by path.
+    let (st, raw) = crate::shell::vfs_mount_table().read_as(path, principal, 0, MAX_BYTES, u64::MAX).map_err(|e| alloc::format!("refused: {:?}", e))?;
+    if matches!(st.kind, crate::fs::vfs::NodeKind::Dir) {
+        return Err(String::from("is a directory"));
+    }
+    open_bytes(path, &raw, st.size as usize > MAX_BYTES)
+}
+
 /// **Open `path` in a viewer window.** Returns `(bytes, lines, rows, wrapped)` on success.
 pub fn open(path: &str) -> Result<(usize, usize, usize, usize), String> {
     let (raw, trunc) = read_capped(path)?;

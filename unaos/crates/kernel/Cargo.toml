@@ -2261,6 +2261,11 @@ genet = ["dep:smoltcp"]
 # `genet` build. Enable via `UNAOS_NETTEST=1 UNAOS_PI=1 ./arroyo kernel8-test`.
 nettest = ["genet"]
 
+# PATHAUTH3 R2.7 (LEDGER SR10269): the Pi's HTTP `/fs`, `/fs/<NAME>`, `/fs/usb/...` routes read files with no principal
+# (QUEUE GENETFS). OFF unless this feature is named: neither `genet` nor `nettest` implies it, and no
+# scripts/image-line-*.env may export its knob UNAOS_GENET_FSROUTE (scripts/genetfs-gate.sh, run by `./arroyo check`).
+genet_fsroute = ["genet"]
+
 # NS-SPAN (K7 WATCH rider): instrument the IRQ-masked namespace-lock hold at the three fused K6/K3/K5
 # persist sites (`sys_fgrant_revoke_2phase`, `native_persist_grants`, `native_persist_grow`) — read
 # CNTPCT at ns-take and ns-release, track the per-site WORST-CASE hold in ticks, and emit ONE serial line
@@ -3830,8 +3835,13 @@ una = [] # UNAMETAL (LEDGER SR90, R104): `tests una` (crate::unaapp, x86) — AP
 # AETHERMETAL (LEDGER SR66): UNAOS_AETHER=1 arms `tests aether` (crate::aether) — APPS/AETHER.ELF, the browser as ONE
 # ring-3 program (crates/user-aether: html_core + css_core + font_core, a CSS2 block + inline formatter), validated
 # by the production loader in the ELF-window model, spawned as `bg` spawns it, its page report read at the console
-# seam (`:: AETHERAPP: … painted=<n> lines=<n> -> PASS ::`). Implies `selfdiag`: SYS_PATH_READ is the file surface
-# the program reads /system/doc/welcome.html and the faces through. The program and its staging exist on every
+# seam (`:: AETHERAPP: … painted=<n> lines=<n> -> PASS ::`). It implied `selfdiag` for SYS_PATH_READ, the file surface the
+# program reads /system/doc/welcome.html and the faces through. PATHAUTH (LEDGER SR10251) put that door on every build of
+# both arches, always as the caller, and deleted selfdiag's installer grant, so the implication carries no authority any
+# more. It STAYS for one thing: LUMENFAST's kernel-resident faces (`video/text.rs` `resident_*`, keyed on `selfdiag`; that
+# file is not PATHAUTH's to edit). Dropped, the aether lane measured faces=3/font8x8/font8x8 on its three launches
+# against faces=4/font8x8/faces=2 with it, and justify-paint FAILed (docs/dev/evidence/wave36-local/pathauth/aether-diff.txt).
+# Owed (QUEUE): LUMENFAST on its own feature, then `aether = []`. The program and its staging exist on every
 # build; the knob adds the fixture only. x86 runs it (aarch64 prints SKIP: no AETHER.ELF for that loader yet).
 # Kept in sync with `unaos/arroyo` (the x86 `_feats` arm) and `unaos/builder/src/main.rs`.
 aether = ["selfdiag"]
@@ -3840,8 +3850,9 @@ aether = ["selfdiag"]
 # as ONE ring-3 program (crates/user-stria: demux_core + vp8/vp9/av1/h264_core + audio_core), validated by the
 # production loader in the ELF-window model, spawned with the staged /system/test-f/TEST.WEBM, its lines read at the
 # console seam (`:: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=<n> audio=<ok|none> drift_ms=<n> -> PASS ::`),
-# and STRIA.ELF first in line for the media types it declares (fs/assoc.rs `registrants_in`). Implies `selfdiag`:
-# SYS_PATH_READ is the file surface the program reads the file through. The program and its staging exist on every
+# and STRIA.ELF first in line for the media types it declares (fs/assoc.rs `registrants_in`). It implies `selfdiag`: once
+# for SYS_PATH_READ (on every build since PATHAUTH, LEDGER SR10251, with no authority grant left in `selfdiag`), now only
+# for LUMENFAST's resident faces, as `aether` (owed: LUMENFAST on its own feature). The program and its staging exist on every
 # build; the sound it plays is una-abi STRIAMETAL's (rmbp-ledger B618: x86 over `hda-tone`, aarch64 refused by name).
 # Kept in sync with `unaos/arroyo` (the `_feats` arm and the `K8_FEATS` arm), `unaos/builder/src/main.rs`,
 # `unaos/scripts/banner-cert.sh` and the three image-line env files.
@@ -3850,10 +3861,10 @@ stria = ["selfdiag"]
 # SELFDIAG (rmbp-ledger B324, R82): UNAOS_SELFDIAG=1 arms the smart installer's diagnosis loop's kernel half —
 # the BOOT LOG ON DISK (crate::bootwit: every `:: TAG: ... -> PASS|FAIL|SKIP ::` line and the `:: BOOT:`
 # line of a boot written to /var/log/boot.<n>.witness on a UnaFS root at desktop-ready and at reboot /
-# shutdown, the last 8 boots kept, nothing printed), `SYS_PATH_READ` (59) / `SYS_PATH_WRITE` (60) for ring 3
-# (x86; the VFS fulfils them, the selfhost tree under the kernel's authority) and `tests selfdiag` (the whole
-# pipe with the Echo fixture, no network). The program (APPS/DIAG.ELF, crates/user-diag) links the same
-# diag_core. Off: no tap, no write, the two numbers fall to the unknown-syscall default. Both arches compile
+# shutdown, the last 8 boots kept, nothing printed) and `tests selfdiag` (the whole pipe with the Echo fixture,
+# no network). The program (APPS/DIAG.ELF, crates/user-diag) links the same diag_core and reads and writes through
+# the path door, which PATHAUTH (LEDGER SR10251) put on every build, always as the caller (no installer grant).
+# Off: no tap, no write. Both arches compile
 # it (the syscalls are x86's: the ELF window is x86's). Kept in sync with `unaos/arroyo` (the `_feats` arm
 # and the `K8_FEATS` arm) and `unaos/builder/src/main.rs`.
 selfdiag = ["dep:diag_core"]
@@ -3967,6 +3978,7 @@ notice_core = { path = "../../libs/sys/notice_core" }
 palette_core = { path = "../../libs/sys/palette_core" }
 # TRASHCORE (B449, R79): the one Trash core — fs/trash.rs is only its I/O over the mount table; Matrix's VaultTrash links the same crate.
 trash_core = { path = "../../libs/fs/trash_core" }
+pathauth_core = { path = "../../libs/sys/pathauth_core" } # PATHAUTH (LEDGER SR10251): the pure half of the ring-3 path door's access decision (fs/pathauth.rs, fs/vfs.rs)
 # LUMENAPP (B323): Vein's shared no_std core — `tests lumen` applies the SAME provider/key rule the ring-3
 # LUMEN.ELF applies (vein_core::prefs::plan). Zero deps; only under feature `lumen`.
 vein_core = { path = "../../libs/sys/vein_core", default-features = false, optional = true }

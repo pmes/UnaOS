@@ -104,6 +104,8 @@ pub fn perf_op<T>(_op: &str, _path: &str, f: impl FnOnce() -> T) -> T {
 /// knob-off `fs/mod.rs` line numbering above is untouched.
 #[cfg(feature = "login")]
 pub mod users;
+pub mod volbind;
+pub mod openobj; // PATHAUTH3 R2.5 (SR10269): the open-object table (pins) // PATHAUTH3 R2.2 (SR10269): removable volumes bound to the session present at insert
 
 /// NSGEN (LEDGER SR3): **the VFS NAMESPACE GENERATION — one arch-neutral counter that every
 /// listing-changing mutation the mount table performs advances exactly once.**
@@ -200,5 +202,10 @@ pub mod rootacl;
 pub mod nameindex;
 /// BOOTFATSEAM (B453, R99): the kernel's own stores (USERS.DAT, the holocron store) as kernel-owned leaves of UnaFS `/system`.
 pub mod sysleaf;
+/// PATHAUTH (LEDGER SR10251): `tests pathauth`, the ring-3 path door asked for the machine's private files as a program.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test code, compiled into test images only
+pub mod pathwit;
+/// PATHAUTH (LEDGER SR10251): the ONE body of the ring-3 path door on both arches, always as the caller.
+pub mod pathauth;
 /// APPTRUST (B467): a program sighted on a removable volume is not a registrant until the user says so.
 pub mod apptrust;

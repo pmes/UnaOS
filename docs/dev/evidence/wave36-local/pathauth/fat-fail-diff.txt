@@ -1,0 +1,8 @@
+# -> FAIL lines, before (0451edaf + wait patch) vs after (15cf2fe0), x86 test lane UNAOS_SELFDIAG=1, FAT root
+2,3d1
+< PATHAUTH: root=boot holes=5 refused=0 pu
+< SINKDRAIN: FAIL — staged=8 drained=7 on_
+5c3
+< VERDICTS: before_deferred=46 moved=22 re
+---
+> VERDICTS: before_deferred=43 moved=22 re

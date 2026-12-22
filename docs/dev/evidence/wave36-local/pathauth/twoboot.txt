@@ -1,0 +1,12 @@
+TWOBOOT: line=image-line.env @3e6d45b10 knobs=52 dropped=1(UNAOS_WIFI_FW_PATH) added=UNAOS_LOGIN,UNAOS_USBSERIAL caller_knobs_cleared=1 machine=pc-q35-10.0(builder pin) caps=60/60s grace=5s
+TWOBOOT: boot 1 — build + boot on a fresh volume, cap 60s (output: target/twoboot-1.out; typist: target/twoboot-typist.log, QMP :4470)
+TWOBOOT:   [typist] connected :4470; waiting up to 60s for '[login] installer: first-user form open'
+TWOBOOT:   [typist] form open at +9.3s; settling 4s
+TWOBOOT:   [typist] typed name + Tab + password + Tab + retype + Enter (32 keys) at +17.1s
+TWOBOOT:   [typist] the screen took a key
+TWOBOOT: boot 1 arroyo rc=1 typist rc=0 qemu_wall=23.2 verb_wall=24.2 kernel.elf=d3987c937a280902 ⚡ kernel features: witness,selfhost,wcg-paygo,wcdvalve,logts,ehcihid,kbdwit,smc,sdw,sdhcblk,bt,btc,a2dp,tickless,login,installdemo,smolnet,wifi,wifi2,wifi3,wifi4,wifi9,wifi10,nvidia-kepler,nvidia-kepler-takeover,noaspm,nvidia-kepler-ce,wc,nvidia-kepler-vblank,deadman,linuxabi,busreg,lumen,stria,netring3,selfdiag,lidsleep,videoplayer,intel-ivb,unaos_ivb,gen7,gen7r8,gen7blit,gen7r9,gmux_igd,beam,quarry,facet,sdwrite,ftdirx,usbnet,ahci,ahci-write,unafs,ahciroot,hda,hda-tone,uvc,ioapic
+TWOBOOT: store_on_volume=card (USERS.DAT's directory entry on target/sdcard.img / builder/usb-boot.img after boot 1)
+TWOBOOT: boot 2 — the same image on the same volume (target/twoboot-vol.img), cap 60s (output: target/twoboot-2.out)
+TWOBOOT: boot 2 arroyo rc=1 qemu_wall=60.1 verb_wall=60.9 kernel.elf=d3987c937a280902 image_unchanged=1
+TWOBOOT: build_s=1 total_s=240 logs=target/twoboot-1.log,target/twoboot-2.log volume=target/twoboot-vol.img
+TWOBOOT: boot1=desktop-built boot2=console wall_s=83 -> PASS

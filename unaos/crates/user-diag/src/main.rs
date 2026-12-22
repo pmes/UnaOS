@@ -27,8 +27,8 @@ static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk();
 //   5. The diff is applied with diag_core's applier: EVERY hunk of EVERY file is resolved first (old side
 //      exact, ±3 lines of drift); one mismatch refuses the whole answer. Then each file streams to
 //      `<file>~dgn`, is copied back and the temp is unlinked.
-//   6. `/var/log/diag.<n>.md` records the prompt, the answer and the outcome; the NEXT boot's kernel appends
-//      that boot's verdict on the same tags (`## next boot <m>`).
+//   6. `<home>/.local/state/diag/diag.<n>.md` (PATHAUTH2: its own home; no session -> skipped) records the prompt, the answer and the outcome; the NEXT boot's kernel no longer appends (it never writes a program's file)
+//      (it appended that boot's verdict, `## next boot <m>`, at kernel authority until PATHAUTH2).
 // The rebuild and reboot are SH-5 (no native toolchain): the program prints the bench command. `diag --loop`
 // is OWED until SH-5 (and until a program has an argv).
 //
@@ -533,10 +533,19 @@ pub extern "C" fn _start() -> ! {
         record::rebuild(&mut o);
         o.len()
     };
-    let mut rp = [0u8; 64];
+    // PATHAUTH2 (SR10257): the record is this program's own file in its OWN home (`/var/log` is the kernel's); with no
+    // session there is no place of its own, and the step is skipped, said.
+    let mut hb = [0u8; una_abi::WHOAMI_MAX];
+    let hn = sys(una_abi::SYS_WHOAMI, hb.as_mut_ptr() as u64, hb.len() as u64, 0, 0);
+    let home: &[u8] = if hn < 0 { b"" } else { una_abi::whoami_parse(&hb[..(hn as usize).min(hb.len())]).map(|w| w.home).unwrap_or(b"") };
+    if home.first() != Some(&b'/') || home == b"/" {
+        note(&["no session: no place of its own to write the record (/var/log is the kernel's); record skipped"]);
+        verdict(total, asked, patched, refused, if failed.is_some() { "FAIL" } else { "PASS" }, "record=skipped(no-session)");
+    }
+    let mut rp = [0u8; 320];
     let rpath = {
         let mut o = Out::new(&mut rp[..]);
-        o.s("/var/log/diag.").dec(boot).s(".md");
+        o.s(core::str::from_utf8(home).unwrap_or("/")).s("/.local/state/diag/diag.").dec(boot).s(".md");
         let n = o.len();
         core::str::from_utf8(&rp[..n]).unwrap_or("")
     };

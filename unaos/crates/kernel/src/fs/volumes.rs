@@ -74,7 +74,7 @@ pub fn bind_aliases(mt: &mut MountTable, src: crate::fs::fat::BlockSource, annou
             serial_println!("[vfs] volume alias /volumes/boot NOT bound — the point is another disk's ::");
         }
     } else {
-        mt.mount(BOOT_POINT, alloc::boxed::Box::new(FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src)));
+        mt.mount(BOOT_POINT, alloc::boxed::Box::new(FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).boot_volume()));
         BOOT_ALIAS.store(true, Ordering::Relaxed);
         if say {
             serial_println!("[vfs] volume alias /volumes/boot = fat boot volume source={} (Volumes shows boot/efi only) ::", src.name());

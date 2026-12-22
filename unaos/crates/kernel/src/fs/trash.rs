@@ -37,10 +37,10 @@ fn err_s(e: crate::fs::vfs::VfsError) -> String {
 }
 
 fn session_user() -> Option<String> {
-    #[cfg(all(target_arch = "x86_64", feature = "login"))]
+    #[cfg(all(feature = "login", any(target_arch = "x86_64", feature = "aarch64_el0")))] // PATHAUTH2 (SR10257): both arches
     {
         let mut b = [0u8; 32];
-        let n = crate::arch::x86_64::syscall::session_name(&mut b)?;
+        let n = crate::arch::syscall::session_name(&mut b)?;
         return core::str::from_utf8(&b[..n]).ok().map(String::from);
     }
     #[allow(unreachable_code)]
@@ -84,16 +84,29 @@ impl Mt {
     }
 }
 
+/// PATHAUTH2 (SR10257): who the Trash acts AS — the logged-in person on a native root (their ACL decides where an item
+/// may go back to and what may be emptied); the kernel only with no session (the console's own Trash in `/home`, which
+/// is `machine`, so no program plants into it) and on a FAT root (no ACL there: `pathauth_core::under_home` in
+/// `trash_core::restore` is the guard).
+fn acting(mt: &MountTable) -> String {
+    if matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+        if let Some(p) = crate::fs::pathauth::session_principal() {
+            return p;
+        }
+    }
+    String::from(KERNEL_PRINCIPAL)
+}
+
 impl TrashFs for Mt {
     fn stat(&mut self, path: &str) -> Option<Node> {
         self.0.stat(path).ok().map(|st| Node { dir: matches!(st.kind, NodeKind::Dir), id: st.id })
     }
     fn mkdir(&mut self, path: &str) -> Result<(), String> {
-        self.0.create(path, NodeKind::Dir, P).map(|_| ()).map_err(err_s)
+        self.0.create(path, NodeKind::Dir, &acting(&self.0)).map(|_| ()).map_err(err_s)
     }
     fn rename(&mut self, src: &str, dst: &str) -> Result<(), String> {
         let before = crate::fs::fat::sector_write_count();
-        let r = self.0.rename(src, dst, P);
+        let r = self.0.rename(src, dst, &acting(&self.0));
         if crate::fs::fat::is_long_name(leaf(dst)) {
             serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", src, dst, r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(before));
         }
@@ -104,46 +117,46 @@ impl TrashFs for Mt {
             Attr::Str(s) => AttrValue::Str(s),
             Attr::Int(i) => AttrValue::Int(i),
         };
-        self.0.set_attr(path, key, v, P).map_err(err_s)
+        self.0.set_attr(path, key, v, &acting(&self.0)).map_err(err_s)
     }
     fn get_attr(&mut self, path: &str, key: &str) -> Option<Attr> {
-        match self.0.get_attr(path, key, P) {
+        match self.0.get_attr(path, key, &acting(&self.0)) {
             Ok(AttrValue::Str(s)) => Some(Attr::Str(s)),
             Ok(AttrValue::Int(i)) => Some(Attr::Int(i)),
             _ => None,
         }
     }
     fn remove_attr(&mut self, path: &str, key: &str) {
-        let _ = self.0.remove_attr(path, key, P);
+        let _ = self.0.remove_attr(path, key, &acting(&self.0));
     }
     fn query(&mut self, q: &str) -> Vec<(u64, String)> {
-        self.0.query(q, P).unwrap_or_default()
+        self.0.query(q, &acting(&self.0)).unwrap_or_default()
     }
     fn list(&mut self, dir: &str) -> Result<Vec<String>, String> {
         Ok(self.0.read_dir(dir).map_err(err_s)?.into_iter().map(|e| e.name).collect())
     }
     fn unlink(&mut self, path: &str) -> Result<(), String> {
-        self.0.unlink(path, P).map_err(err_s)
+        self.0.unlink(path, &acting(&self.0)).map_err(err_s)
     }
     fn rmdir(&mut self, path: &str) -> Result<(), String> {
-        self.0.remove_dir(path, P).map_err(err_s)
+        self.0.remove_dir(path, &acting(&self.0)).map_err(err_s)
     }
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
         self.0.stat(path).ok()?;
         Some(self.read_all(path))
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.put_file(path, bytes, P).map(|_| ()).map_err(err_s) // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer
+        self.0.put_file(path, bytes, &acting(&self.0)).map(|_| ()).map_err(err_s) // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let off = match self.0.stat(path) {
             Ok(st) => st.size,
             Err(_) => {
-                self.0.create(path, NodeKind::File, P).map_err(err_s)?;
+                self.0.create(path, NodeKind::File, &acting(&self.0)).map_err(err_s)?;
                 0
             }
         };
-        self.0.write_all_at(path, off, bytes, P).map(|_| ()).map_err(err_s) // VFSPUTREST (rmbp-ledger B969): the append completes or says `short-write`
+        self.0.write_all_at(path, off, bytes, &acting(&self.0)).map(|_| ()).map_err(err_s) // VFSPUTREST (rmbp-ledger B969): the append completes or says `short-write`
     }
     fn case_insensitive(&self) -> bool {
         true // FAT homes fold case; the kernel has always compared Trash names without it

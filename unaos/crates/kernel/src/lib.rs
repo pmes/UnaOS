@@ -281,7 +281,7 @@ pub mod prefs_client;
 #[cfg(not(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware"))))] // KNOBOFF (seat, 2026-10-26): the aarch64 leg with no EL0 and no desktop has no prefs bus — the client's unconditional readers (locale, keyring) see a store that answers nothing
 pub mod prefs_client { use alloc::{string::String, vec::Vec}; pub fn sys_text(_k: &str) -> Option<String> { None } pub fn sys_set(_k: &str, _v: crate::prefs::PrefValue) {} pub fn relay_tag(_tag: u8, _prin: [u8; 32], _body: &[u8], _wait_ms: u64) -> Result<(i32, Vec<u8>), i64> { Err(-38) } }
 // SELFDIAG (rmbp-ledger B324, R82): the boot log on disk (`bootwit`) and the diagnosis program's kernel half —
-// SYS_PATH_READ/WRITE fulfilment and `tests selfdiag` (`selfdiag`). Tail statements, so no existing line moves.
+// `tests selfdiag` (`selfdiag`); the path door itself is `fs::pathauth`, every build (PATHAUTH SR10251). Tail statements.
 #[cfg(feature = "selfdiag")]
 pub mod bootwit;
 #[cfg(feature = "selfdiag")]

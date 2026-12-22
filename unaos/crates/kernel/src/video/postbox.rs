@@ -35,6 +35,8 @@ const TL: usize = 32;
 const LL: usize = 56;
 const BL: usize = 12;
 const XL: usize = 64;
+/// PATHAUTH3 (SR10269): `pathauth_core::notice_fits` checks its notices against these; a post keeps each one whole.
+const _: () = assert!(TL >= pathauth_core::NOTICE_TITLE && LL >= pathauth_core::TOAST_LINE);
 
 #[derive(Clone, Copy)]
 pub struct Note {

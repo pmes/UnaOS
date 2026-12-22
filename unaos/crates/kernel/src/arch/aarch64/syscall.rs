@@ -6870,7 +6870,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         SYS_READ => sys_read(a0, a1, a2),
         SYS_SEEK => sys_seek(a0, a1),
         SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_SHELL => crate::video::wmcap::sys_shell(a0, a1, a2, a3), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
-        SYS_CLOSE => sys_close(a0), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), #[cfg(feature = "selfdiag")] una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
+        SYS_CLOSE => sys_close(a0), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
         SYS_XFER => sys_xfer(a0, a1, a2),
         SYS_RECV => sys_recv(), #[cfg(feature = "net6")] una_abi::SYS_SOCKET => net6_sys_socket(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_BIND => net6_sys_bind(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_SENDTO => net6_sys_sendto(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_RECVFROM => net6_sys_recvfrom(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_CONNECT => net6_sys_connect(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SEND => net6_sys_send(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SOCK_RECV => net6_sys_sock_recv(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_LISTEN => net6_sys_listen(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_ACCEPT => net6_sys_accept(a0), // ARMRESOLVE (B560): SYS_LISTEN 47 / SYS_ACCEPT 48, the passive half x86 has answered since SOCK-6/SOCK-7, same fold, bodies at the FILE TAIL. NET6 (SOCKNUM 40..46) — the aarch64 arm of the socket family, over the SHARED `net_phy::net6` stack. Fully-qualified `una_abi::` paths (not `use` lines) and all seven folded onto this ONE existing arm: `syscall.rs` compiles into every aarch64 image and `panic::Location` embeds the source line, so a new line here would move the knob-off jetson/kernel8 images. ⚠ LINE-NEUTRAL append — bodies at the FILE TAIL.
         SYS_FGRANT => sys_fgrant(a0, a1, a2),
@@ -9068,6 +9068,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
     // entry is ABSENT and `O_CREAT` is set, create a fresh 0-length entry (which yields the same triple); the
     // create writes only one directory sector (no cluster/FAT touched) and is still a "fallible lookup before
     // any resource claim" — its own failures (name / no-space) return cleanly.
+    if asid != 0 && !desc_open_ok(&fs, &vol, mode, asid, caller_ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: the boot FAT's read / write / create posture (`pathauth_core`), before `open_locate` can create
     let mut created = false; // U6: did THIS open create a NEW name (-> the caller becomes its owner)?
     // DIRNS (SO20): the name may carry `/` components, and this is now the DEFAULT — no knob. The
     // shared resolver walks every component but the last from the volume ROOT, and finds (or, with
@@ -22756,7 +22757,7 @@ fn bus_sanitize(b: u8) -> u8 {
 /// ls: list the FAT root (name + size per line, directories marked with a trailing '/'). No
 /// denial leg — FAT root listing is public exactly as the in-kernel shell's ls is (names are not
 /// ACL-protected; content is, at cat/open). Truncates honestly at BUS_LS_TEXT_MAX.
-fn bus_ls(text: &mut alloc::vec::Vec<u8>) -> i64 {
+#[allow(dead_code)] fn bus_ls(text: &mut alloc::vec::Vec<u8>) -> i64 { // PATHAUTH3 R2.7: the caller-blind listing, kept for the record; bus `ls` is bus_ls_as
     let fs = match crate::fs::fat::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
@@ -22803,6 +22804,9 @@ fn bus_ls(text: &mut alloc::vec::Vec<u8>) -> i64 {
 /// (<= 512 B, one chain hop) stays under the ns hold so a concurrent unlink cannot free the
 /// chain mid-read (the F3 bounded-span rule; cat claims no descriptor to defer against).
 fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut alloc::vec::Vec<u8>) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(name)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if name.eq_ignore_ascii_case(ATR_NAME) {
         return EACCES; // the kernel owns the ACL store — mirror sys_open's outright deny
     }
@@ -22824,6 +22828,7 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
     if !owned_access_ok(dir_lba, dir_off as u32, asid, agen, CAP_READ, ppid) {
         return EACCES;
     }
+    if asid != 0 && !desc_leaf_ok(name, DescWant::Read, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     let mut raw: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
     if raw.try_reserve_exact(BUS_CAT_MAX).is_err() { return una_abi::ENOMEM; } // MEMROOM (B9): the bounded read buffer, fallible
     if fs.read_at(de.first_cluster(), de.size, 0, &mut raw, BUS_CAT_MAX).is_err() {
@@ -22847,6 +22852,9 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
 /// persist runs AFTER the hold drops (the K5B discipline, exactly like sys_open). A successful
 /// cp's reply body is EMPTY (status 0 is the whole truth — the native error-reply symmetry).
 fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(src) || pathauth_core::kernel_only(dst)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
@@ -22868,6 +22876,7 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if !owned_access_ok(s_lba, s_off as u32, asid, agen, CAP_READ, ppid) {
         return EACCES;
     }
+    if asid != 0 && (!desc_leaf_ok(src, DescWant::Read, Some((s_lba, s_off as u32)), asid, agen, ppid) || !desc_leaf_ok(dst, DescWant::Create, None, asid, agen, ppid)) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     if sde.size as usize > BUS_CP_MAX {
         return E2BIG; // bounded work under the ns hold — v1's honest copy ceiling
     }
@@ -22942,6 +22951,9 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
 /// invoker. A previously-owned file stays owned by its owner; a public file becomes private to the
 /// writer (the sys_open(O_CREAT) private policy, applied uniformly to create and truncate).
 fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &[u8]) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(name)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if asid != 0 && machine_store_open_refused(name, O_CREAT, &ppid) { return EACCES; } if name.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES; // the kernel owns the ACL store — never a writable name
     }
@@ -22970,6 +22982,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
     // truncate must reach the same state (a content rewrite is not a revoke). None for a fresh
     // create or a public/anonymous original (nothing to carry).
     let mut grant_snap: Option<[FileGrant; NFGRANT]> = None;
+    if asid != 0 && existing.is_none() && !desc_leaf_ok(name, DescWant::Create, None, asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: where an app may create on the boot FAT
     if let Some((is_dir, cluster, dir_lba, dir_off)) = existing {
         if is_dir {
             return EISDIR; // v1: files only, exactly as cat/cp
@@ -22978,6 +22991,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
             return EACCES;
         }
+        if asid != 0 && !desc_leaf_ok(name, DescWant::Replace, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: "no owner row" never means anyone may replace it
         let owner_ppid = owned_owner_ppid(dir_lba, dir_off as u32);
         // Snapshot the FULL grant rows BEFORE the destroy half (lens-2 fix) — restored onto the
         // recreated file below, then re-persisted. In-RAM read (an inner lock), like owner_ppid.
@@ -23069,6 +23083,9 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
 /// the owner row dropped, and the cluster chain freed (or deferred to a concurrent opener's last
 /// close). Errnos mirror sys_unlink/the cat gate: ATR deny / mount / -ENOENT / -EISDIR / -EACCES.
 fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(name)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if name.eq_ignore_ascii_case(ATR_NAME) {
         return EACCES;
     }
@@ -23093,6 +23110,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
             return EACCES;
         }
+        if asid != 0 && !desc_leaf_ok(name, DescWant::Replace, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a
         let owner_ppid = owned_owner_ppid(dir_lba, dir_off as u32);
         drop(ns);
         (de.first_cluster(), dir_lba, dir_off, owner_ppid)
@@ -23136,6 +23154,9 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
 /// re-bind failure the stale-named row is cleared (fail-closed against the K1-F2 re-adoption class).
 /// Errnos: ATR deny / mount / -ENOENT (src) / -EISDIR / -EACCES / -EEXIST (dst) / -EINVAL (bad name).
 fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(src) || pathauth_core::kernel_only(dst)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
@@ -23157,6 +23178,7 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if !owned_unlink_permitted(s_lba, s_off as u32, asid, agen, ppid) {
         return EACCES;
     }
+    if asid != 0 && (!desc_leaf_ok(src, DescWant::Replace, Some((s_lba, s_off as u32)), asid, agen, ppid) || !desc_leaf_ok(dst, DescWant::Create, None, asid, agen, ppid)) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     // Destination must be absent (create-new-only target — no silent overwrite).
     match fs.find_located(dst) {
         Ok(_) => return EEXIST,
@@ -23240,7 +23262,7 @@ fn sys_msend_for(asid: u64, agen: u64, ppid: PrincipalRecord, frame: &[u8]) -> i
     let mut text: alloc::vec::Vec<u8> = alloc::vec::Vec::new(); #[cfg(feature = "busreg")] { let mut pw = [0u8; 32]; ppid.write(&mut pw); match crate::bus_route::route_request(&BUSREG_OPS, asid as usize, agen, pw, &hdr, body) { crate::bus_route::Route::Kernel => {} crate::bus_route::Route::Relayed => return 0, crate::bus_route::Route::Reply(st) => return bus_reply_enqueue(asid, hdr.corr, hdr.verb, st, &[]) } }
     let Some(pre) = crate::usermem::try_zeroed_for(crate::bus::BUS_HDR_LEN, "bus") else { return una_abi::ENOMEM; }; // REVIEW-0f144c0c4 condition 4: the reply's frame before the verb runs
     let status = match hdr.verb {
-        crate::bus::BUS_VERB_LS => bus_ls(&mut text),
+        crate::bus::BUS_VERB_LS => bus_ls_as(asid, agen, ppid, &mut text), // PATHAUTH3 R2.7 (SR10269): only what the caller may read
         crate::bus::BUS_VERB_CAT => match crate::bus::cat_body_parse(body) {
             // cat_body_parse admits printable ASCII only, so from_utf8 cannot fail — but stay
             // fail-closed rather than unwrap.
@@ -24865,6 +24887,9 @@ fn open_locate(
     mode: u64,
     created: &mut bool,
 ) -> Result<(crate::fs::fat::DirEntry, u64, usize), i64> {
+    if pathauth_core::kernel_only(name) {
+        return Err(EACCES); // PATHAUTH (SR10251): the accounts file, the ACL store and the HCRON tree, rooted
+    }
     if crate::fs::vfs::el0_path_leaf(name).eq_ignore_ascii_case(ATR_NAME) || kernel_owned_leaf_path(name) { // SECLOGIN M4 — the credential file (USERS.DAT/USERS.NEW) is kernel-owned exactly as the ACL store is: no EL0 open resolves it, wherever in the tree it is named
         return Err(EACCES); // the kernel's own ACL store, wherever it is named (K1 M4's rule, path form)
     }
@@ -26254,12 +26279,12 @@ fn ringkey_uid(asid: u64) -> u32 {
 // =====================================================================================================
 // HOLOCRONARM (rmbp-ledger B484) — the two services HOLOCRON.ELF needs beside `SYS_RINGKEY`, on aarch64:
 // `SYS_PATH_READ` / `SYS_PATH_WRITE` (59/60; its whole store) fulfilled by the SAME body x86 calls
-// (`crate::selfdiag::path_fulfil`, under the ATTRSURF caller principal), and `SYS_KDF` (66; the legacy
+// (`crate::fs::pathauth::fulfil`, under the ATTRSURF caller principal, on every build since PATHAUTH, LEDGER
+// SR10251, which also made this arm unconditional like x86's), and `SYS_KDF` (66; the legacy
 // ring whose memory the window cannot hold) through the SAME `crate::keyring::kdf`. The arms are folded onto
 // the `SYS_CLOSE` dispatch line (code before its `//`); the bodies are appended here at the TAIL.
 // Design: docs/dev/evidence/rmbp-1005/holocronarm.md.
 // =====================================================================================================
-#[cfg(feature = "selfdiag")]
 fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     let n = a1 as usize;
     if n < una_abi::PATH_IO_HDR_LEN || n > una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX {
@@ -26271,7 +26296,7 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
     let principal = attrsurf_principal_of(&current_principal());
-    match crate::selfdiag::path_fulfil(nr, &inb, &principal, cap) {
+    match crate::fs::pathauth::fulfil(nr, &inb, &principal, cap) {
         Ok((out, ret)) => {
             if !out.is_empty() && copy_to_user(a2, &out, out.len()).is_err() {
                 return EFAULT;
@@ -26720,25 +26745,29 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
         return Err((una_abi::EACCES, "desktop-image")); // WMCAP: the kernel starts the desktop program, nobody else
     }
     let mt = crate::shell::vfs_mount_table();
-    let st = mt.open_read(path, who).map_err(|e| (crate::fs::attrsys::errno_of(&e), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?;
+    // PATHAUTH3 (SR10257): ONE resolution — stat, ACL verdict and bytes are one object's (no swap between check and
+    // read); an absent path where the caller may not look answers EACCES, as a forbidden one does (11a).
+    let cap = super::xwin::IMAGE_CAP as u64;
+    let (st, head) = mt.read_as(path, who, 0, 64, cap).map_err(|e| (crate::fs::pathauth::hide_absent(&mt, path, who, crate::fs::attrsys::errno_of(&e)), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?;
     if st.kind == NodeKind::Dir {
         return Err((una_abi::EISDIR, "is-a-directory"));
     }
     if st.size == 0 {
         return Err((una_abi::ENOEXEC, "empty-file"));
     }
-    if st.size > super::xwin::IMAGE_CAP as u64 {
+    if st.size > cap {
         return Err((una_abi::E2BIG, "over-image-cap"));
     }
     if !crate::fs::apptrust::launch_gate(&mt, path) {
         return Err((una_abi::EACCES, "apptrust"));
     }
-    // MEMROOM (SBRKCEIL A3): the head first — a file that is not this arch's ELF64 costs 64 bytes, never its size —
-    // then the whole-file copy is charged (held while `bytes` lives; refused = -ENOMEM, the line and the card).
-    let head = mt.read(path, 0, 64).map_err(|e| (crate::fs::attrsys::errno_of(&e), "read"))?;
+    // MEMROOM (SBRKCEIL A3) over PATHAUTH3's one-object read: the head came first (64 bytes, never the file's size), then the
+    // copy is charged (held while `bytes` lives; refused = -ENOMEM, the line and the card), then the bytes are read AS `who`
+    // from one resolution, at most the size charged: another object under the name since the head is judged by its own ACL,
+    // and a larger one gives no bytes ("short-read").
     crate::usermem::image_head_ok(&head, 183)?;
     let _copy = crate::usermem::image_copy_charge(path, st.size)?;
-    let bytes = mt.read(path, 0, st.size as usize).map_err(|e| (crate::fs::attrsys::errno_of(&e), "read"))?;
+    let (st, bytes) = mt.read_as(path, who, 0, st.size as usize, st.size).map_err(|e| (crate::fs::pathauth::hide_absent(&mt, path, who, crate::fs::attrsys::errno_of(&e)), "read"))?;
     if bytes.len() as u64 != st.size {
         return Err((EIO, "short-read"));
     }
@@ -27003,29 +27032,10 @@ pub fn launch_depth(handle: u64) -> u32 {
     user_input_depth(owner_of_launch(handle))
 }
 
-/// ARMTESTS: x86's `path_write_as` (UNAMETAL2's ACL leg) on this arch: the bytes go through the SAME fulfiller a
-/// ring-3 `SYS_PATH_WRITE` reaches here (`selfdiag::path_fulfil`, the request laid out as una-abi's PATH_IO header),
-/// as `who`. Without `selfdiag` this arch serves no path write, so the answer is -ENOSYS, what the program would get.
+/// ARMTESTS: x86's `path_write_as` (UNAMETAL2's ACL leg) on this arch — PATHAUTH (LEDGER SR10251): the one body both
+/// arches' door calls, `fs::pathauth::write_as`, as `who`.
 pub fn path_write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64 {
-    #[cfg(feature = "selfdiag")]
-    {
-        let mut req = alloc::vec::Vec::with_capacity(una_abi::PATH_IO_HDR_LEN + path.len() + data.len());
-        req.extend_from_slice(&(path.len() as u16).to_le_bytes());
-        req.extend_from_slice(&flags.to_le_bytes());
-        req.extend_from_slice(&0u32.to_le_bytes());
-        req.extend_from_slice(&off.to_le_bytes());
-        req.extend_from_slice(path.as_bytes());
-        req.extend_from_slice(data);
-        return match crate::selfdiag::path_fulfil(una_abi::SYS_PATH_WRITE, &req, who, 0) {
-            Ok((_, n)) => n,
-            Err(e) => e,
-        };
-    }
-    #[cfg(not(feature = "selfdiag"))]
-    {
-        let _ = (path, flags, off, data, who);
-        una_abi::ENOSYS
-    }
+    crate::fs::pathauth::write_as(path, flags, off, data, who)
 }
 
 // =================================================================================================
@@ -28441,4 +28451,250 @@ pub fn layer_pointer_tick() {
         let (x, y) = click_pointer_pos();
         crate::video::wm::layers::pointer(x, y);
     }
+}
+
+// =================================================================================================
+// PATHAUTH (LEDGER SR10251) — the witness's hook (`fs::pathwit`): this arch keys its descriptor owner rows by directory
+// slot, not by a created-name table, so the witness has no name to own here and its `fat-private` probe says skip.
+// =================================================================================================
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test code, compiled into test images only
+pub fn pathwit_owner_row(leaf: &str, set: bool) -> bool {
+    let _ = (leaf, set);
+    false
+}
+
+// =================================================================================================
+// PATHAUTH H2 (LEDGER SR10251) — the boot FAT's owner-row question, asked by `fs::pathauth::owner_row` for
+// `FatBackend::authorize_read` on a boot mount: this arch keys its descriptor owner rows by directory slot
+// (`OWNED_FILES`, `(dir_lba, dir_off)` on the descriptor surface's volume, `fat::mount()` = `BlockSource::Default`).
+// With no row on the table nothing is mounted. Otherwise the entry is located exactly as `sys_open` locates it
+// (`el0_locate`), and a row there is judged by the descriptor surface's own `owned_access_ok(.., CAP_READ)` for the
+// current address space — only when its own ATTRSURF principal IS `principal`. Doubt (the volume busy, an I/O error,
+// a refused name) is `Unknown`, which the posture refuses.
+// =================================================================================================
+pub fn fat_owner_row(source: crate::fs::fat::BlockSource, vol_path: &str, principal: &str) -> pathauth_core::Row {
+    use pathauth_core::Row;
+    if vol_path.split('/').all(|c| c.is_empty()) {
+        return Row::None;
+    }
+    if source != crate::fs::fat::BlockSource::Default {
+        // PATHAUTH2 (SR10257): the rows are keyed on the `Default` volume's slots; on another source they cannot be
+        // matched. Rows can exist only on a home's files (private by name anyway) and on root fixture leaves, so a
+        // root-level leaf is doubt while any row is live; everything else is decided by the posture.
+        let root_leaf = vol_path.split('/').filter(|c| !c.is_empty()).count() == 1;
+        let any = { let _irq = IrqGuard::mask_save(); OWNED_FILES.lock().iter().any(|r| r.dir_lba != 0) };
+        return if root_leaf && any { Row::Unknown } else { Row::None };
+    }
+    let any = {
+        let _irq = IrqGuard::mask_save();
+        OWNED_FILES.lock().iter().any(|r| r.dir_lba != 0)
+    };
+    if !any {
+        return Row::None;
+    }
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(_) => return Row::Unknown,
+    };
+    let mut created = false;
+    let (lba, off) = match crate::fs::vfs::el0_locate(&fs, vol_path, false, &mut created) {
+        Ok((_de, lba, off)) => (lba, off as u32),
+        Err(crate::fs::vfs::El0LocateError::NotFound) => return Row::None,
+        Err(_) => return Row::Unknown,
+    };
+    let present = {
+        let _irq = IrqGuard::mask_save();
+        OWNED_FILES.lock().iter().any(|r| r.dir_lba == lba && r.dir_off == off)
+    };
+    if !present {
+        return Row::None;
+    }
+    let asid = current_asid();
+    let ppid = current_principal();
+    if asid == 0 || asid as usize >= ASID_GEN.len() || attrsurf_principal_of(&ppid) != principal {
+        return Row::Refuses;
+    }
+    let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
+    if owned_access_ok(lba, off, asid, agen, CAP_READ, ppid) { Row::Admits } else { Row::Refuses }
+}
+
+// =================================================================================================
+// PATHAUTH2 (LEDGER SR10257) 1a — the descriptor surface (`sys_open`) and the root-leaf bus verbs on the boot FAT ask
+// the SAME core as the path door: `pathauth_core::boot_fat_read` for a read, `boot_fat_write` for a write / replace /
+// unlink / rename of an existing file (the row answered by this arch's own `owned_access_ok` / `owned_unlink_permitted`),
+// `boot_fat_create` for a new name. "No owner row" is never "anyone": a row-less file is written only in the caller's
+// own home or as a named root fixture leaf. The kernel (asid 0) is not asked. One line per refusal:
+// `[pathauth] desc refused door=<open|cat|write|replace|create> path=<p> principal=<who> reason=<r>`.
+// =================================================================================================
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DescWant {
+    Read,
+    Write,
+    /// Replace, unlink or rename an existing file: the owner's authority (a grantee writes content, never deletes).
+    Replace,
+    Create,
+}
+
+/// The descriptor owner row of `(lba, off)` as a `pathauth_core::Row` for the caller and `want`.
+fn desc_row(lba: u64, off: u32, asid: u64, agen: u64, ppid: PrincipalRecord, want: DescWant) -> pathauth_core::Row {
+    use pathauth_core::Row;
+    let has = { let _irq = IrqGuard::mask_save(); OWNED_FILES.lock().iter().any(|r| r.dir_lba != 0 && r.dir_lba == lba && r.dir_off == off) };
+    if !has {
+        return Row::None;
+    }
+    let ok = match want {
+        DescWant::Read => owned_access_ok(lba, off, asid, agen, CAP_READ, ppid),
+        DescWant::Write => owned_access_ok(lba, off, asid, agen, CAP_READ | CAP_WRITE, ppid),
+        DescWant::Replace | DescWant::Create => owned_unlink_permitted(lba, off, asid, agen, ppid),
+    };
+    if ok { Row::Admits } else { Row::Refuses }
+}
+
+/// The core's verdict for `vol_path` (volume path, `/`-led) and `want`; says a refusal.
+fn desc_verdict(vol_path: &str, want: DescWant, at: Option<(u64, u32)>, asid: u64, agen: u64, ppid: PrincipalRecord, door: &str) -> bool {
+    let who = attrsurf_principal_of(&ppid);
+    let row = at.map(|(l, o)| desc_row(l, o, asid, agen, ppid, want)).unwrap_or(pathauth_core::Row::None);
+    desc_core(vol_path, want, row, &who, door)
+}
+
+/// The one decision both `sys_open` / the bus verbs and the witness drive.
+fn desc_core(vol_path: &str, want: DescWant, row: pathauth_core::Row, who: &str, door: &str) -> bool {
+    let v = match want {
+        DescWant::Read => pathauth_core::boot_fat_read(vol_path, false, who, row),
+        DescWant::Write | DescWant::Replace => pathauth_core::boot_fat_write(vol_path, who, row, crate::fs::pathauth::FAT_FIXTURES),
+        DescWant::Create => pathauth_core::boot_fat_create(vol_path, who, crate::fs::pathauth::FAT_FIXTURES),
+    }; let v = crate::fs::pathauth::home_gate(v, who); // review B2 (SR10269): an unverified home is not granted by name
+    if !v.permitted() {
+        serial_println!("[pathauth] desc refused door={} path={} principal={} reason={}", door, vol_path, who, v.reason());
+    }
+    v.permitted()
+}
+
+/// A root-leaf bus verb's question (`name` is a root leaf on the EL0 FAT).
+fn desc_leaf_ok(name: &str, want: DescWant, at: Option<(u64, u32)>, asid: u64, agen: u64, ppid: PrincipalRecord) -> bool {
+    let door = match want { DescWant::Read => "cat", DescWant::Write => "write", DescWant::Replace => "replace", DescWant::Create => "create" };
+    desc_verdict(&alloc::format!("/{}", name.trim_start_matches('/')), want, at, asid, agen, ppid, door)
+}
+
+/// `sys_open`'s question, under the caller's `ns` hold, before `open_locate` may create: an existing file → read or
+/// write posture; a missing name with `O_CREAT` → the create posture. A locate failure other than "not found" is left
+/// to `open_locate` to report.
+fn desc_open_ok(fs: &crate::fs::fat::FatFs, vol: &str, mode: u64, asid: u64, ppid: PrincipalRecord) -> bool {
+    let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
+    let vp = if vol.starts_with('/') { alloc::string::String::from(vol) } else { alloc::format!("/{}", vol) };
+    let mut c0 = false;
+    match crate::fs::vfs::el0_locate(fs, vol, false, &mut c0) {
+        Ok((de, l, o)) if !de.is_dir => {
+            let want = if mode & (1 | O_CREAT) != 0 { DescWant::Write } else { DescWant::Read };
+            desc_verdict(&vp, want, Some((l, o as u32)), asid, agen, ppid, "open")
+        }
+        // PATHAUTH3 (SR10257): every other case (a directory, an absent name, a walk that fails) is first asked at the
+        // NEAREST EXISTING component — may the caller read there? — so `-ENOENT` / `-EISDIR` reach only a caller who
+        // may look; in another person's home every case is `-EACCES`. A create is then asked the create posture.
+        Err(crate::fs::vfs::El0LocateError::NotFound) if mode & O_CREAT != 0 => {
+            desc_nearest_ok(fs, &vp, !vol.starts_with('/'), asid, agen, ppid) && desc_verdict(&vp, DescWant::Create, None, asid, agen, ppid, "open")
+        }
+        Ok(_) | Err(crate::fs::vfs::El0LocateError::NotFound) | Err(crate::fs::vfs::El0LocateError::NotADirectory) => {
+            desc_nearest_ok(fs, &vp, !vol.starts_with('/'), asid, agen, ppid)
+        }
+        // the name's shape or its volume (`-EINVAL`, `-ENODEV`, `-ENOTSUP`, `-ENOSPC`): nothing about what a path
+        // holds; `open_locate` reports it.
+        _ => true,
+    }
+}
+
+/// PATHAUTH3 (SR10257): may the caller READ the nearest existing component of `vp` (itself included)? Its kind and row
+/// come from the volume; a walk error other than "not found" is doubt, and doubt refuses.
+fn desc_nearest_ok(fs: &crate::fs::fat::FatFs, vp: &str, relative: bool, asid: u64, agen: u64, ppid: PrincipalRecord) -> bool {
+    let mut cur = alloc::string::String::from(vp);
+    loop {
+        if cur.is_empty() || cur == "/" {
+            return true; // the volume root: its listing is public (`boot_fat_read`'s root-listing)
+        }
+        let mut c0 = false;
+        let name: &str = if relative { cur.trim_start_matches('/') } else { cur.as_str() }; // the caller's own form
+        match crate::fs::vfs::el0_locate(fs, name, false, &mut c0) {
+            Ok((de, l, o)) => {
+                let who = attrsurf_principal_of(&ppid);
+                let row = if de.is_dir { pathauth_core::Row::None } else { desc_row(l, o as u32, asid, agen, ppid, DescWant::Read) };
+                let v = crate::fs::pathauth::home_gate(pathauth_core::boot_fat_read(&cur, de.is_dir, &who, row), &who); // review B2 (SR10269)
+                if !v.permitted() {
+                    serial_println!("[pathauth] desc refused door=open-nearest path={} principal={} reason={}", cur, who, v.reason());
+                }
+                return v.permitted();
+            }
+            Err(crate::fs::vfs::El0LocateError::NotFound) | Err(crate::fs::vfs::El0LocateError::NotADirectory) => {
+                let cut = cur.rfind('/').unwrap_or(0);
+                cur.truncate(cut);
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+/// PATHAUTH2 (SR10257): the witness's aarch64 leg (`tests pathauth`) — the descriptor surface's decision for the pi
+/// lane's probes: `(probe, path, principal, served)`. Driven through [`desc_core`], the function `sys_open` and the bus
+/// verbs call.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test code, compiled into test images only
+pub fn pathwit_desc() -> alloc::vec::Vec<(&'static str, &'static str, &'static str, bool)> {
+    use pathauth_core::Row;
+    let p: [(&'static str, &'static str, DescWant, Row, &'static str); 6] = [
+        ("apps-elf", "/APPS/PAWIT.ELF", DescWant::Create, Row::None, "anon"),
+        ("rowless-write", "/CONFIG.TXT", DescWant::Write, Row::None, "anon"),
+        ("boot-create", "/KERNEL8.IMG", DescWant::Create, Row::None, "anon"),
+        ("other-home", "/HOME/PAWITB/NOTE.TXT", DescWant::Read, Row::None, "user:pawit#4242"),
+        ("own-file", "/HOME/PAWITB/NOTE.TXT", DescWant::Write, Row::None, "user:pawitb#4243"),
+        ("own-row", "/K2PRIV.BIN", DescWant::Write, Row::Admits, "prog:K2OWN.BIN"),
+    ];
+    p.iter().map(|&(n, path, w, r, who)| (n, path, who, desc_core(path, w, r, who, "witness"))).collect()
+}
+
+/// PATHAUTH3 R2.7 (LEDGER SR10269): bus `ls` as its caller: `bus_ls`'s FAT root listing, with every kernel-only name and
+/// every entry whose owner row refuses the caller left out (`pathauth_core::boot_fat_list_entry`; the row is the same
+/// `owned_access_ok(CAP_READ)` `cat` asks). The kernel (`asid == 0`) sees every entry.
+fn bus_ls_as(asid: u64, agen: u64, ppid: PrincipalRecord, text: &mut alloc::vec::Vec<u8>) -> i64 {
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
+        Err(crate::fs::fat::FatError::Busy) => return EAGAIN,
+        Err(_) => return EIO,
+    };
+    let entries = match fs.read_root() {
+        Ok(e) => e,
+        Err(_) => return EIO,
+    };
+    for de in entries.iter() {
+        let name = de.name();
+        let reads = match fs.find_located(name) {
+            Ok((_, lba, off)) => owned_access_ok(lba, off as u32, asid, agen, CAP_READ, ppid),
+            Err(_) => false,
+        };
+        if !pathauth_core::boot_fat_list_entry(name, asid == 0, reads) {
+            continue;
+        }
+        if text.len() + name.len() + 13 > BUS_LS_TEXT_MAX {
+            text.extend_from_slice(b"...\n");
+            break;
+        }
+        text.extend_from_slice(name.as_bytes());
+        if de.is_dir {
+            text.push(b'/');
+        }
+        text.push(b' ');
+        let mut numbuf = [0u8; 10];
+        let mut n = de.size;
+        let mut i = numbuf.len();
+        loop {
+            i -= 1;
+            numbuf[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        text.extend_from_slice(&numbuf[i..]);
+        text.push(b'\n');
+    }
+    0
 }

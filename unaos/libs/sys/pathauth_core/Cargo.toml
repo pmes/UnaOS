@@ -1,0 +1,10 @@
+[package]
+name = "pathauth_core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "PATHAUTH: the pure half of the ring-3 path door's access decision (request parse, the boot FAT's read posture), host-tested."
+
+# PATHAUTH (LEDGER SR10251): the trash_core shape — `#![no_std]`, `#![forbid(unsafe_code)]`, ZERO dependencies, a member
+# of the ROOT host workspace (GATE-HOSTTESTS runs its tests) and a path dep of the kernel (fs/pathauth.rs, fs/vfs.rs).
+[dependencies]

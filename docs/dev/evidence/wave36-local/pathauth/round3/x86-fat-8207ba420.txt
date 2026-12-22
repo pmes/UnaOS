@@ -1,0 +1,60 @@
+# x86 FAT-root lane at 8207ba420 (code tip; the tree carried uncommitted docs only, hence the .run's sha suffix) — excerpt by awk
+# command: UNAOS_QEMU_FULL=1 UNAOS_SELFDIAG=1 UNAOS_LOGIN=1 UNAOS_HOLOCRON=1 ./arroyo test 900
+fat runrc=1
+# rc=1 CAUSE: scan_serial_faults matched 7 lines, none PATHAUTH (listed below); not a truncation: wall=900.8 is the full cap (completion_at=-), completion=complete complete_line=2052
+#   741: :: FIRSTUSER: flow=mac first_user=una role=admin root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+#   1008: :: PWRDRAIN: FAIL — filled=64 lines=65 bytes=4433 want_bytes=4352 residue=4 dropped=0 ::
+#   1082: :: S5DRAIN: FAIL — filled=64 lines=65 bytes=4404 want_bytes=4288 residue=6 dropped=0 ::
+#   1113: :: VERDICTS: before_deferred=46 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,
+#   1137: :: HELPVERB: verbs=112 documented=110 missing=[nle,vid] groups=8 -> FAIL ::
+#   1904: :: SOCK-3: ring-3 tcp round-trip FAIL — witness=0x0 cleared=false killed=0 done=0 (want 0x1f/true/0/1) ::
+#   2051: :: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cle
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,holocron,login,tests-at-boot,census,smolnet,selfdiag,sdwrite[0m
+--- .run
+mode=full
+completion_at=-
+grace=20
+wall=900.8
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/scripts/specs/x86-test.spec
+sha=8207ba42-d14b494
+label=test
+completion=complete
+complete_line=2052
+artifact=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/target/x86_64_esp
+log_bytes=587801
+log_sha256=008738cf85b2a8e803a5259c402e9dcc4f88a3859b53251722f315298770d7e9
+---
+[boot] step=tree-stamp begin at_ms=4169 budget_ms=5000
+[boot] step=tree-stamp end ms=1 budget_ms=5000 over=0 blocks_read=0 blocks_written=0 cmds=0 ok
+[pathauth] store=users made-by=kernel (users::create_user uid=13023869 admin=false)
+[pathauth] store=bond made-by=kernel (holocron::put + flush_if_dirty, dirty=false)
+[pathauth] probe=users path=/system/USERS.DAT absent
+[pathauth] probe=bond path=/system/BTBOND.DAT absent
+[pathauth] probe=leaf-* skip root=boot (the kernel's stores are UnaFS leaves on a native root only)
+[pathauth] probe=sys-create op=c path=/system/pawit-new.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-write op=w path=/system/trust/roots.pem as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-read op=r path=/system/trust/roots.pem as=anon -> rc=32768 bytes=32768 served
+[pathauth] probe=src-write op=c path=/SRC/pawit.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-users path=/USERS.DAT absent
+[pathauth] boot-fat read refused path=/HCRON/BTBOND.DAT principal=anon reason=kernel-only
+[pathauth] probe=fat-bond op=r path=/HCRON/BTBOND.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-bond op=r path=/HCRON/BTBOND.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-hcron op=r path=/HCRON/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-alias op=r path=/volumes/boot/HCRON/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] boot-fat read refused path=/HOME/PAWITB/NOTE.TXT principal=user:pawit#4242 reason=another-home
+[pathauth] probe=fat-home op=r path=/HOME/PAWITB/NOTE.TXT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-home-own op=r path=/HOME/PAWITB/NOTE.TXT as=user:pawitb#4243 -> rc=20 bytes=20 served
+[pathauth] boot-fat read refused path=/OTHER.BIN principal=anon reason=owner-row
+[pathauth] probe=fat-private op=r path=/OTHER.BIN as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=app-read op=r path=/apps/MIDDEN.ELF as=anon -> rc=32768 bytes=32768 served
+[pathauth] foreign-fat read refused volume=UNAOS SDHC4 path=/USERS.DAT principal=anon
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-bond op=r path=/boot/HCRON/BTBOND.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-bond op=r path=/boot/HCRON/BTBOND.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-bond op=r path=/volumes/boot/HCRON/BTBOND.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-bond op=r path=/volumes/boot/HCRON/BTBOND.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-* mounts=5 stores-found=3
+[pathauth] probe=oracle-* path=/USERS.DAT absent
+:: PATHAUTH: root=boot holes=0 refused=15 public_ok=3 public_bad=0 absent=4 served=[] -> PASS ::

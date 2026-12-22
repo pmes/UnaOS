@@ -1,0 +1,15 @@
+mode=fast
+completion_at=156.2
+grace=20
+wall=300.9
+cap=300
+spec=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/scripts/specs/x86-test.spec
+sha=15cf2fe0
+label=test
+forbid_hits_in_grace=0
+qemu_wall=300.1
+completion=complete
+complete_line=5954
+artifact=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/target/x86_64_esp
+log_bytes=649661
+log_sha256=7ad606de3f5179c7c6d9298a61096ecc8093f63b34e02f6575aacb301ec35507

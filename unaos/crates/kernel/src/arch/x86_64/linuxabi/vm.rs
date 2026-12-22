@@ -64,7 +64,8 @@ pub static POOL_PAGES_USED: AtomicU64 = AtomicU64::new(0);
 pub static POOL_PEAK: AtomicU64 = AtomicU64::new(0);
 pub static REFUSALS: AtomicU64 = AtomicU64::new(0);
 
-/// One mapped range `[start, end)` (page-aligned). `file` = the VFS path of a file mapping; `foff` = the file offset of `start`.
+/// One mapped range `[start, end)` (page-aligned). `file` = the open object of a file mapping (PATHAUTH3 R2.5: a pin,
+/// never a name); `foff` = the file offset of `start`.
 #[derive(Clone)]
 pub struct Vma {
     pub start: u64,
@@ -73,7 +74,7 @@ pub struct Vma {
     pub w: bool,
     pub x: bool,
     pub shared: bool,
-    pub file: Option<Arc<String>>,
+    pub file: Option<crate::fs::openobj::ObjRef>,
     pub foff: u64,
 }
 
@@ -92,6 +93,9 @@ pub struct Vm {
     pub vmas: Vec<Vma>,
     /// The resident-limit refusal line is printed once per address space.
     refused: Cell<bool>,
+    /// PATHAUTH3 R1a (SR10269): the captured principal of the process owning this space — a MAP_SHARED writeback writes
+    /// as it (copied at fork with the list; empty = no principal: the writeback writes nothing).
+    pub who: String,
 }
 
 impl Vm {
@@ -346,16 +350,16 @@ impl AddrSpace {
         }
         let bits = Self::prot_bits(v.r, v.w, v.x);
         let file = v.file.clone().map(|p| (p, v.foff + (va - v.start)));
-        if let Some((path, off)) = &file {
+        if let Some((pin, off)) = &file {
             // SELFBUILD4: a page wholly past EOF is SIGBUS (Linux), not zeroes; the page holding EOF reads zero past it.
-            if crate::shell::vfs_mount_table().stat(path).is_ok_and(|s| *off >= s.size) {
+            if crate::fs::openobj::stat_obj(pin).is_ok_and(|s| *off >= s.1) {
                 return Err(Refuse::Bus);
             }
         }
         let f = self.take_frame(va)?;
-        if let Some((path, off)) = file {
+        if let Some((pin, off)) = file {
             // Fill BEFORE the PTE goes live: no other thread of the process can see a half-read page.
-            if let Ok(bytes) = crate::shell::vfs_mount_table().read(&path, off, PAGE as usize) {
+            if let Ok(bytes) = crate::fs::openobj::read_obj(&pin, off, PAGE as usize) {
                 let n = bytes.len().min(PAGE as usize);
                 unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, n) };
             }
@@ -445,16 +449,21 @@ impl AddrSpace {
 
     /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files. `clear` = clear the dirty bits (msync).
     pub fn writeback(&self, lo: u64, hi: u64, clear: bool) -> u64 {
-        use crate::fs::vfs::KERNEL_PRINCIPAL;
+        let who = self.vm.who.clone(); // PATHAUTH3 R1a (SR10269): as the CAPTURED principal, never the live session
         let mut n = 0u64;
+        if who.is_empty() {
+            return 0;
+        }
         let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > lo && v.start < hi).cloned().collect();
         if shared.is_empty() {
             return 0;
         }
-        let mt = crate::shell::vfs_mount_table();
         for v in shared {
-            let Some(path) = v.file.as_ref() else { continue };
-            let Ok(st) = mt.stat(path) else { continue };
+            let Some(pin) = v.file.as_ref() else { continue };
+            // PATHAUTH3 R2.5 (SR10269): the mapped OBJECT, written as the principal that opened it (captured at the
+            // process's start): a logout, a new session or a new file under the name never redirects the bytes.
+            let Ok((_, size, _)) = crate::fs::openobj::stat_obj(pin) else { continue };
+            let st = Sized { size };
             for (va, e) in self.leaf_range(lo.max(v.start), hi.min(v.end)) {
                 if e & DIRTY == 0 {
                     continue;
@@ -465,7 +474,7 @@ impl AddrSpace {
                     let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
                     let mut done = 0usize;
                     while done < len {
-                        match mt.write(path, off + done as u64, &bytes[done..], KERNEL_PRINCIPAL) {
+                        match crate::fs::openobj::write_obj(pin, off + done as u64, &bytes[done..]) {
                             Ok(w) if w > 0 => done += w,
                             _ => break,
                         }
@@ -595,11 +604,11 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         let Some(d) = super::sys::get(p, fd) else { return -EBADF };
         let k = super::fd::lk(&d.k);
         match &*k {
-            Kind::File { path, read, write, .. } => {
+            Kind::File { pin, read, write, .. } => {
                 if !*read || (shared && w && !*write) {
                     return -EACCES;
                 }
-                Some(Arc::new(path.clone()))
+                Some(pin.clone()) // PATHAUTH3 R2.5 (SR10269): the mapping holds the open object
             }
             Kind::Dir { .. } => return -ENODEV,
             _ => return -EACCES,
@@ -784,4 +793,9 @@ pub fn add_stack_vma(asp: &mut AddrSpace) {
 pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
     let total = limit_pages() as u64 * PAGE;
     (total, total.saturating_sub(resident as u64 * PAGE))
+}
+
+/// PATHAUTH3 R2.5: a mapped object's size, as `writeback` reads it.
+struct Sized {
+    size: u64,
 }

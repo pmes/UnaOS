@@ -1,0 +1,144 @@
+# ./arroyo check (CARGO_BUILD_JOBS=4), whole, on exec-pathauth 4737a6676, clean tree; rc line last
+# kernel cfg legs:
+  · x86-all (slot 0) 74.6s rc=0
+  · arm-pi (slot 0) 65.9s rc=0
+  · arm-tegra (slot 0) 37.1s rc=0
+  · x86-vsyncpace (slot 0) 67.9s rc=0
+  · x86-ioapic (slot 0) 54.9s rc=0
+  · x86-netring3 (slot 0) 57.6s rc=0
+  · x86-selfdiag (slot 0) 57.8s rc=0
+  · arm-tegra-el0 (slot 0) 58.7s rc=0
+  · arm-tegra-net6 (slot 0) 67.2s rc=0
+  · arm-tegra-el1ap (slot 0) 59.9s rc=0
+  · arm-tegra-apsrun (slot 0) 64.4s rc=0
+  · arm-tegra-simmer (slot 0) 62.7s rc=0
+  · arm-tegra-xusbfw (slot 0) 47.2s rc=0
+  · arm-tegra-smpmark (slot 0) 51.1s rc=0
+  · arm-tegra-orindesk (slot 0) 50.0s rc=0
+  · arm-tegra-jd1dc (slot 0) 51.6s rc=0
+  · arm-tegra-jd1dc-beam (slot 0) 56.9s rc=0
+  · arm-tegra-desk (slot 0) 80.4s rc=0
+  · arm-tegra-seam (slot 0) 83.5s rc=0
+  · arm-tegra-orinclick (slot 0) 88.5s rc=0
+  · arm-tegra-conwin (slot 0) 82.0s rc=0
+  · arm-tegra-render (slot 0) 79.2s rc=0
+  · arm-tegra-selfup (slot 0) 41.7s rc=0
+  · arm-tegra-orinwdt (slot 0) 46.3s rc=0
+  · arm-tegra-orinrx (slot 0) 42.1s rc=0
+  · arm-tegra-tcuprobe (slot 0) 37.6s rc=0
+  · arm-tegra-tcurx (slot 0) 41.0s rc=0
+  · arm-tegra-bsptick (slot 0) 44.1s rc=0
+  · arm-tegra-conwin-tenant (slot 0) 86.6s rc=0
+  · arm-tegra-tenant (slot 0) 68.3s rc=0
+  · arm-tegra-conwin-tenant-input (slot 0) 80.9s rc=0
+  · arm-tegra-bsprun (slot 0) 40.0s rc=0
+  · arm-tegra-bsprun-el0 (slot 0) 68.5s rc=0
+  · arm-tegra-supstate (slot 0) 38.3s rc=0
+  · arm-tegra-supstate-el0 (slot 0) 61.4s rc=0
+  · arm-tegra-supstate-el0-click (slot 0) 68.0s rc=0
+  · arm-tegra-supstate-el0-desk (slot 0) 68.4s rc=0
+  · arm-tegra-ga10bprobe1 (slot 0) 36.3s rc=0
+  · arm-tegra-ga10bprobe2 (slot 0) 34.9s rc=0
+  · arm-tegra-ga10bprobe3 (slot 0) 35.1s rc=0
+  · arm-tegra-ga10bprobe3b (slot 0) 35.1s rc=0
+  · arm-tegra-ga10bprobe4a (slot 0) 38.4s rc=0
+  · arm-tegra-ga10bprobe4b (slot 0) 38.2s rc=0
+  · arm-tegra-ga10bprobe4c (slot 0) 40.5s rc=0
+  · arm-tegra-ga10bprobe4d (slot 0) 38.9s rc=0
+  · arm-tegra-ga10bprobe4e (slot 0) 49.6s rc=0
+  · arm-tegra-ga10bprobe4f (slot 0) 45.4s rc=0
+  · arm-ga10bprobe5 (slot 0) 37.6s rc=0
+  · arm-tegra-ga10bprobe5a (slot 0) 38.4s rc=0
+  · arm-tegra-ga10bprobe5e (slot 0) 42.9s rc=0
+  · arm-tegra-ga10bprobe5b (slot 0) 50.2s rc=0
+  · arm-tegra-ga10bprobe5d (slot 0) 38.7s rc=0
+  · arm-tegra-ga10bprobe5s (slot 0) 38.8s rc=0
+  · arm-tegra-ga10bprobe5m (slot 0) 36.5s rc=0
+  · arm-tegra-ga10bprobe5g (slot 0) 35.5s rc=0
+  · arm-tegra-ladder (slot 0) 66.5s rc=0
+  · arm-tegra-furn (slot 0) 66.2s rc=0
+  · arm-tegra-fbconpar (slot 0) 39.4s rc=0
+  · arm-tegra-fbconpar-cross (slot 0) 76.5s rc=0
+  · arm-desk-noel0 (slot 0) 90.4s rc=0
+  · arm-virt-el0 (slot 0) 85.1s rc=0
+  · arm-virt-apps-min (slot 0) 84.7s rc=0
+  · arm-virt-apps-nosd (slot 0) 70.5s rc=0
+  · arm-virt-net6 (slot 0) 87.0s rc=0
+  · arm-virt-net6-ring3 (slot 0) 78.3s rc=0
+  · arm-virt-sntp6 (slot 0) 97.6s rc=0
+  · arm-virt-tick (slot 0) 92.9s rc=0
+  · arm-tegra-furn-vpar-smpmark (slot 0) 181.1s rc=0
+  · arm-tegra-supstate-el0-smpmark (slot 0) 80.7s rc=0
+  · arm-tegra-el0-jd1dc (slot 0) 77.9s rc=0
+  · arm-tegra-sdmmcwrite (slot 0) 66.5s rc=0
+  · arm-tegra-sdwrite (slot 0) 45.1s rc=0
+  · arm-tegra-sdwritefx (slot 0) 45.0s rc=0
+  · arm-virt-sdwrite (slot 0) 38.3s rc=0
+  · x86-sdw-ro (slot 0) 63.5s rc=0
+  · arm-tegra-sdw-ro (slot 0) 34.7s rc=0
+  · arm-pi-sdw-ro (slot 0) 68.1s rc=0
+  · arm-tegra-bsprun-nowitness (slot 0) 42.7s rc=0
+  · arm-tegra-bsprun-el0-nowitness (slot 0) 60.2s rc=0
+  · arm-pi-nowitness (slot 0) 73.9s rc=0
+  · arm-net5-virt (slot 0) 32.6s rc=0
+  · x86-nousblun (slot 0) 58.2s rc=0
+  · x86-all-nowitness (slot 0) 66.2s rc=0
+  · arm-tegra-image (slot 0) 62.8s rc=0
+  · arm-pi-image (slot 0) 61.3s rc=0
+  · x86-image (slot 0) 57.7s rc=0
+  · arm-tegra-image-supstate (slot 0) 58.1s rc=0
+  · x86-zenbook-image (slot 0) 68.2s rc=0
+  · x86-mix-0 (slot 0) 67.6s rc=0
+  · x86-mix-1 (slot 0) 67.1s rc=0
+  · x86-mix-2 (slot 0) 70.8s rc=0
+  · x86-mix-3 (slot 0) 66.2s rc=0
+  · x86-mix-4 (slot 0) 60.0s rc=0
+  · x86-mix-5 (slot 0) 65.1s rc=0
+  · x86-mix-6 (slot 0) 59.3s rc=0
+  · x86-mix-7 (slot 0) 65.1s rc=0
+  · x86-mix-8 (slot 0) 59.7s rc=0
+  · x86-mix-9 (slot 0) 55.2s rc=0
+# host gates:
+gate=charter rc=0 ✅ charter (GATE-CHARTER: 445 kernel files, 307 declare an owner or are registered, 138 grandfathered by charter-scope.baseline; every kernel dotfile is on the allowlist)
+gate=arch rc=0 ✅ arch (GATE-ARCH: 445 kernel files; 18 baseline findings, none new)
+gate=attrkeys rc=0 GATE-ATTRKEYS: files=2239 findings=9 baseline=9 new=0 stale=0
+gate=status rc=0 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> PASS
+gate=prefs rc=0 prefs-schema-check: declared=90 referenced=81 undeclared=0 -> PASS
+gate=appearance rc=0 appearance-check: literals_outside_theme=0 files=0 certified=0 allow_rows=21 allowed_hits=24 stale=0 plants=32 painters=9 unlisted=0 ring3=4 core_literals=335
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+gate=knob rc=0 ✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=44
+gate=verbs rc=0 GATE-VERBS: GREEN — both differences empty
+gate=banner rc=0 banner-cert --registry: rows=120 measured=95 unmeasured=17 findings=0 -> PASS
+gate=k8reach rc=0 ✅ k8 reachability (202 knobs: 39 armed, 163 registered unarmed — 99 still TODO; env knobs: 25 option_env!, 17 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and registered ENV)
+gate=sanity rc=0 GATE-SANITY: files=445 const_asserts=17 fixture_asserts=0 findings=0 -> PASS
+gate=image-line rc=0 ✅ image-line OK: 52 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=knob-parity-orin rc=0 ✅ image-line[orin] OK: 19 kernel knobs in arroyo's top-level _feats map (esp_jetson), every feature in Cargo.toml and banner-cert; 14 shared in arroyo's map AND the builder's, 5 BOARD_ONLY_orin; 0 [media]; nothing unknown, in board-map order
+gate=knob-parity-pi rc=0 ✅ image-line[pi] OK: 23 kernel knobs in kernel8()'s K8_FEATS arms, every feature in Cargo.toml and banner-cert; 15 shared in arroyo's map AND the builder's, 8 BOARD_ONLY_pi; 0 [media]; nothing unknown, in board-map order
+gate=mbench-selftest rc=0 ✅ SELF-TEST PASS — 55/55
+gate=specscore rc=0 ✅ SPECSCORE SELF-TEST PASS — 48/48
+gate=blueprint rc=0 BLUEPRINT: sheets=16 ids=308 anchors-checked findings=0 -> PASS
+gate=nonet rc=0 NONET: furniture_fns=1182 edges=14004 walk=paths net=smolnet+net_fetch+net_dns+netring3 allow=1 findings=0 -> PASS
+gate=nonetreach rc=0 NONET-REACH: roots=5586 edges=20986 reach=0 -> PASS
+gate=neutral rc=0 NEUTRAL: files=364 findings=111 allowed=111 new=0 stale=0 -> PASS
+gate=firmware rc=0 FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS
+gate=locktype rc=0 LOCKTYPE: files=445 raw=0 allowed=9 stale=0 -> PASS
+gate=knob-parity-zenbook rc=0 ✅ image-line OK: 28 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=speccov rc=0 SPEC-COVERAGE: lanes=2 unscored=0 -> PASS
+GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+# red lines:
+  ❌ a root-workspace host test suite FAILED
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+# the host-test failure (gneiss_pal, media-vector cache absent in this fresh worktree):
+test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm: not cached with sha256 032d3fd8d1a0301820f5531d58477f9d54c42e2c43d4738fef97035b43ca5df0 in /home/pmes/src/github.com/pmes/exec/pathauth/libs/gneiss_pal/../../target/media-vectors and UNAOS_VECTORS_OFFLINE=1 (GATE-HOSTTESTS downloads nothing), so not
+test result: FAILED. 109 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+rc=1
+
+# GATE-HOSTTESTS' root-workspace cargo line re-run with --no-fail-fast (the check's run stopped at gneiss_pal and never reached pathauth_core):
+# the media-vector caches copied locally from sibling worktrees (no download); the only failing target was
+# gneiss_pal --test audio_track (sfx.* cache dir name), which then passed alone:
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.49s
+error: 1 target failed:
+     Running unittests src/lib.rs (target/debug/build/pathauth_core/62ad409f1ba3009f/out/pathauth_core-62ad409f1ba3009f)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test-result-ok lines: 106; rc=rc=101
+gneiss_pal --test audio_track alone with the cache: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.62s

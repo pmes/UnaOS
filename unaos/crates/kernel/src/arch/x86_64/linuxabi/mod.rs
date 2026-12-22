@@ -427,6 +427,12 @@ pub struct LinuxProc {
     pub sleep_until: Option<u64>,
     /// SELFBUILD1: the image path as the VFS resolved it — what `readlink("/proc/self/exe")` answers.
     pub exe: String,
+    /// PATHAUTH3 R1a (SR10269): the principal this process acts as on every file door, captured ONCE when the session's
+    /// root process is made (the person at the glass then, `anon` with none), copied at fork, kept across execve, never
+    /// re-read: a program started by alice never becomes the next person to log in.
+    pub principal: String,
+    /// PATHAUTH3 R2.4 (SR10269): the image object this process runs (`/proc/self/exe` execs it, not the name).
+    pub exe_obj: Option<crate::fs::openobj::ObjRef>,
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -586,6 +592,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             thread::sleep_out(&me, &mut p);
             r
         };
+        crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): an orphan whose last pin this call dropped (no-op when none)
         if rc != sys::RETRY {
             break rc;
         }
@@ -701,25 +708,6 @@ impl Report {
     }
 }
 
-#[allow(dead_code)] // SELFBUILD4: `linux` and execve load lazily now (exec.rs); the whole-file read stays for the record
-pub(crate) fn read_image(path: &str) -> Result<(String, Vec<u8>), String> {
-    use crate::fs::vfs::NodeKind;
-    let full = crate::shell::vfs_path(path);
-    let mt = crate::shell::vfs_mount_table();
-    let st = mt.stat(&full).map_err(|_| alloc::format!("{}: no such file (-ENOENT)", full))?;
-    if matches!(st.kind, NodeKind::Dir) {
-        return Err(alloc::format!("{}: is a directory (-EISDIR)", full));
-    }
-    if st.size == 0 || st.size > (128 << 20) {
-        return Err(alloc::format!("{}: size {} out of range (-E2BIG)", full, st.size));
-    }
-    let bytes = mt.read(&full, 0, st.size as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
-    if bytes.len() as u64 != st.size {
-        return Err(alloc::format!("{}: short read {} of {} (-EIO)", full, bytes.len(), st.size));
-    }
-    Ok((full, bytes))
-}
-
 /// Load `path` as a static Linux ELF and run its session to completion (or `deadline_ms`). `interactive` pumps the keyboard into
 /// the session's stdin; `out` receives each completed line of the session's stdout/stderr.
 pub fn run_path(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
@@ -788,9 +776,19 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
 
 fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
     let dynfull = crate::shell::vfs_path(path); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
+    let principal = sys::who(); // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
     let mut asp = AddrSpace::new();
-    let (full, plan) = if ldso::wants(&dynfull) {
-        match ldso::load(&mut asp, &dynfull) {
+    asp.vm.who = principal.clone();
+    // PATHAUTH3 R2.4 (SR10269): bind the image object as the captured principal before anything is built from it.
+    let pin = match exec::bind(&dynfull, &principal) {
+        Ok(x) => x,
+        Err(e) => {
+            asp.free_frames();
+            return Err(alloc::format!("{}: {} ({})", dynfull, if e == -13 { "refused" } else if e == -2 { "no such file or not readable" } else { "read failed" }, match e { -13 => "-EACCES", -2 => "-ENOENT", _ => "-EIO" }));
+        }
+    };
+    let (full, plan) = if ldso::wants(&pin) {
+        match ldso::load(&mut asp, &pin, &principal) {
             Ok(plan) => (dynfull, plan),
             Err(e) => {
                 ldso::forget(asp.pml4);
@@ -799,7 +797,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             }
         }
     } else {
-        let img = match exec::image(path) { // SELFBUILD4: the head only; the image pages in through file VMAs (exec.rs)
+        let img = match exec::image(&pin) { // SELFBUILD4: the head only; the image pages in through file VMAs (exec.rs)
             Ok(i) => i,
             Err(e) => {
                 asp.free_frames();
@@ -857,6 +855,8 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         umask: 0o022,
         sleep_until: None,
         exe: full.clone(),
+        principal: principal.clone(),
+        exe_obj: Some(pin.clone()),
     });
     let pml4 = root.pml4;
     proc::register(root.clone());
@@ -943,6 +943,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         }
     }
     proc::reset_session();
+    crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): the session's pins are gone; so are its orphans
     x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().clear());
     x86_64::instructions::interrupts::without_interrupts(|| fd::STDIN.lock().clear());
     Ok(Report { pass: !timed_out && VIA_GROUP.load(Ordering::Acquire) && fault == 0, exit, nsys, enosys, ms, forks, child_ok, blocked })
@@ -1186,7 +1187,7 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
     };
     let (vma, rvma, path) = match i.lp.try_lock() {
         Some(p) => {
-            let path = p.asp.vm.find(cr2).and_then(|v| v.file.as_ref().map(|f| f.as_str().into())).unwrap_or_else(|| p.exe.clone());
+            let path = p.asp.vm.find(cr2).and_then(|v| v.file.as_ref().map(|f| f.path.as_str().into())).unwrap_or_else(|| p.exe.clone());
             (desc(&p, cr2), desc(&p, rip), path)
         }
         None => (String::from("locked"), String::from("locked"), String::from("?")),
@@ -1205,4 +1206,71 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
         if nr == u64::MAX { "-" } else { sys_name(nr) },
         NSYS.load(Ordering::Acquire)
     );
+}
+
+/// PATHAUTH3 R2.12 (SR10269): logout ends the closing session's Linux programs. Every live process whose captured
+/// principal is `closing` is asked to end (the run's own loop frees it, and its MAP_SHARED pages are written back as
+/// that principal through their pins). The count asked.
+///
+/// Review c10cdcc19 C6: the principal is marked ENDED first, so a fork, vfork, clone or clone3 by any of its processes
+/// answers -EAGAIN from then on (no child is made between the walk and the kill); then the walk repeats until no live
+/// process carries it, for at most `END_BOUND_MS`. At the bound, the processes still running stay asked to end, the
+/// mark stays (they can make no child), and the line says how many were left. The mark is lifted when the principal's
+/// next session opens (`session_begin`).
+///
+/// Every pass asks the leader AND every other thread (review dfa26850e C1: each thread has its own kill switch, and a
+/// threaded program's siblings outlive a reaped leader). A process is left while it is live and `thread::proc_reaped`
+/// does not say every task of it is gone. Its `lp` lock is only tried (a syscall may hold it): a miss counts as left.
+/// Returns (distinct processes asked, processes left at the bound).
+pub fn end_for(closing: &str) -> (usize, usize) {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut g = ENDED.lock();
+        if !g.iter().any(|e| e == closing) {
+            g.push(String::from(closing));
+        }
+    });
+    let deadline = crate::arch::ticks() + END_BOUND_MS;
+    let mut asked: Vec<u32> = Vec::new();
+    loop {
+        let mut left = 0usize;
+        for i in proc::snapshot().iter().filter(|i| i.is_live() && !thread::proc_reaped(i)) {
+            if !asked.contains(&i.pid) {
+                match i.lp.try_lock() {
+                    Some(lp) if lp.principal != closing => continue,
+                    Some(_) => asked.push(i.pid),
+                    None => {
+                        left += 1; // whose it is is not known yet: asked again on the next pass
+                        continue;
+                    }
+                }
+            }
+            left += 1;
+            i.kill.request();
+            thread::kill_group(i.pid);
+        }
+        if left == 0 {
+            return (asked.len(), 0);
+        }
+        if crate::arch::ticks() >= deadline {
+            serial_println!("[linuxabi] session-end principal={} asked={} left={} reason=bound ms={} (still asked to end; they can make no child)", closing, asked.len(), left, END_BOUND_MS);
+            return (asked.len(), left);
+        }
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// How long `end_for` waits for the closing principal's processes to go.
+const END_BOUND_MS: u64 = 2_000;
+
+/// Principals whose session ended: their processes may make no child.
+static ENDED: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+
+/// Has `principal`'s session ended (its processes may make no child)?
+pub fn principal_ended(principal: &str) -> bool {
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter().any(|e| e == principal))
+}
+
+/// `principal`'s new session opened: lift its ended mark.
+pub fn session_begin(principal: &str) {
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().retain(|e| e != principal));
 }
