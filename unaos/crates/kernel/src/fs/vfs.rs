@@ -4643,41 +4643,54 @@ impl MountTable {
         self.resolve(path).is_ok_and(|(b, rel)| b.authorize_read(rel, principal).is_ok())
     }
 
-    /// The names and kinds in `path` that `principal` may read. On a native volume in one hold, by inode id: asking by
-    /// path resolves every entry from the root again (63 s for the 4904 names of the lane's volume).
-    pub fn read_dir_as(&self, path: &str, principal: &str) -> Result<Vec<(String, NodeKind)>, VfsError> {
+    /// The names in `path`, each with its inode id on a native volume (0 elsewhere). Nobody was asked: give them to
+    /// [`MountTable::may_read_each`] before anything is shown.
+    pub fn names_in(&self, path: &str) -> Result<Vec<NameId>, VfsError> {
         let (b, rel) = self.resolve(path)?;
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
         if b.volume_name() == "native" {
-            return native_dir_as(&native_abs(rel), principal);
+            let abs = native_abs(rel);
+            let ents = crate::fs::unafs::with_unafs_read(|fs| {
+                let id = fs.resolve_path(&abs).map_err(|_| VfsError::NoSuchPath)?;
+                fs.ls(id).map_err(|_| VfsError::NotADirectory)
+            })
+            .map_err(unafs_err)??;
+            return Ok(ents
+                .into_iter()
+                .filter(|e| e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System)
+                .map(|e| NameId { kind: native_kind(e.kind), id: e.inode_id, name: e.name })
+                .collect());
         }
-        let base = rel.trim_end_matches('/');
-        let mut v = b.read_dir_kinds(rel)?;
-        v.retain(|(n, _)| n != "." && n != ".." && b.authorize_read(&alloc::format!("{}/{}", base, n), principal).is_ok());
-        Ok(v)
+        Ok(b.read_dir_kinds(rel)?.into_iter().filter(|(n, _)| n != "." && n != "..").map(|(name, kind)| NameId { name, kind, id: 0 }).collect())
+    }
+
+    /// May `principal` read each of `ents` in `dir`? By inode id in ONE hold where there is one (keep the slice short):
+    /// asking by path resolves every name from the root again (63 s for the 4904 names of the lane's volume).
+    pub fn may_read_each(&self, dir: &str, ents: &[NameId], principal: &str) -> Vec<bool> {
+        let base = dir.trim_end_matches('/');
+        let full = |e: &NameId| alloc::format!("{}/{}", base, e.name);
+        let mut out = alloc::vec![false; ents.len()];
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        if let Some(rel) = self.resolve(dir).ok().filter(|(b, _)| b.volume_name() == "native").map(|(_, r)| native_abs(r)) {
+            let rel = rel.trim_end_matches('/');
+            let _ = crate::fs::unafs::with_unafs_read(|fs| {
+                for (yes, e) in out.iter_mut().zip(ents).filter(|(_, e)| e.id != 0) {
+                    let p = alloc::format!("{}/{}", rel, e.name);
+                    *yes = matches!(crate::fs::unafs::read_authz_at(fs, e.id, principal, Some(&p)), crate::fs::unafs::ReadAuthz::Permit);
+                }
+            });
+        }
+        for (yes, e) in out.iter_mut().zip(ents).filter(|(_, e)| e.id == 0) {
+            *yes = self.may_read(&full(e), principal);
+        }
+        out
     }
 }
 
-#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn native_dir_as(abs: &str, principal: &str) -> Result<Vec<(String, NodeKind)>, VfsError> {
-    let base = abs.trim_end_matches('/');
-    let ents = crate::fs::unafs::with_unafs_read(|fs| {
-        let id = fs.resolve_path(abs).map_err(|_| VfsError::NoSuchPath)?;
-        fs.ls(id).map_err(|_| VfsError::NotADirectory)
-    })
-    .map_err(unafs_err)??;
-    let mut out = Vec::new();
-    for part in ents.chunks(16) {
-        // a big directory is several short holds, not one long one
-        crate::fs::unafs::with_unafs_read(|fs| {
-            for e in part.iter().filter(|e| e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System) {
-                let p = alloc::format!("{}/{}", base, e.name);
-                if matches!(crate::fs::unafs::read_authz_at(fs, e.inode_id, principal, Some(&p)), crate::fs::unafs::ReadAuthz::Permit) {
-                    out.push((e.name.clone(), native_kind(e.kind)));
-                }
-            }
-        })
-        .map_err(unafs_err)?;
-    }
-    Ok(out)
+/// One name of a folder, as a search walks it.
+pub struct NameId {
+    pub name: String,
+    pub kind: NodeKind,
+    /// The inode on a native volume; 0 = ask by path.
+    pub id: u64,
 }

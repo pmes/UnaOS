@@ -54,6 +54,11 @@ pub fn visible(mt: &crate::fs::vfs::MountTable, path: &str, who: &str) -> bool {
 
 /// Walk the names under the session home, then `/`, breadth-first, at most `budget` entries, as the person logged in.
 pub fn snapshot(budget: usize) -> Snapshot {
+    snapshot_from(&home_then_root(), budget, &asker())
+}
+
+/// Where a search starts: the session home, then `/`.
+pub fn home_then_root() -> Vec<String> {
     let mut roots: Vec<String> = Vec::new();
     if let Some(h) = crate::prefs::home() {
         if !h.is_empty() {
@@ -61,45 +66,142 @@ pub fn snapshot(budget: usize) -> Snapshot {
         }
     }
     roots.push(String::from("/"));
-    snapshot_from(&roots, budget, &asker())
+    roots
 }
 
-/// [`snapshot`] of `roots` as `who`.
+/// [`snapshot`] of `roots` as `who`, to the end. For a task that may wait; a window's pass takes [`Walk::step`]s.
 pub fn snapshot_from(roots: &[String], budget: usize, who: &str) -> Snapshot {
-    let mt = crate::shell::vfs_mount_table();
-    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
-    let mut hits: Vec<Hit> = Vec::new();
-    let mut seen_dirs: Vec<String> = Vec::new();
-    let mut truncated = false;
-    'roots: for r in roots.iter() {
-        let mut q: alloc::collections::VecDeque<(String, usize)> = alloc::collections::VecDeque::new();
-        q.push_back((r.clone(), 0));
-        while let Some((dir, depth)) = q.pop_front() {
-            if seen_dirs.iter().any(|d| *d == dir) {
-                continue;
-            }
-            seen_dirs.push(dir.clone());
-            let Ok(ents) = mt.read_dir_as(&dir, who) else { continue };
-            for (name, kind) in ents {
-                if name.is_empty() {
-                    continue;
-                }
-                if hits.len() >= budget {
-                    truncated = true;
-                    break 'roots;
-                }
-                let p = join(&dir, &name);
-                let is_dir = matches!(kind, crate::fs::vfs::NodeKind::Dir);
-                if is_dir && !skip(&p) && depth + 1 < MAX_DEPTH {
-                    q.push_back((p.clone(), depth + 1));
-                }
-                if !hits.iter().any(|h| h.path == p) {
-                    hits.push(Hit { path: p, dir: is_dir });
-                }
-            }
+    let mut w = Walk::new(roots, budget, who, false);
+    let mut hits = Vec::new();
+    while !w.done() {
+        hits.extend(w.step());
+        crate::arch::sched::yield_now();
+    }
+    Snapshot { hits, truncated: w.truncated }
+}
+
+/// How long one [`Walk::step`] works before it returns (one listing or one batch may run past it).
+pub const STEP_MS: u64 = 8;
+/// Names asked about in one hold.
+const ASK_BATCH: usize = 8;
+
+/// A walk that is done in short steps (HELDHOME SR10305): a window's pass runs one, draws, and comes back.
+pub struct Walk {
+    pub who: String,
+    pub truncated: bool,
+    /// The longest step so far, ms.
+    pub slowest: u64,
+    roots: alloc::collections::VecDeque<String>,
+    queue: alloc::collections::VecDeque<(String, usize)>,
+    seen: alloc::collections::BTreeSet<String>,
+    /// The folder being asked about: its path, its depth, its names, the next one.
+    cur: Option<(String, usize, Vec<crate::fs::vfs::NameId>, usize)>,
+    found: usize,
+    budget: usize,
+    /// Quarry's tree: the places where volumes are mounted count as folders, and the boot volume is shown its way.
+    mounts: bool,
+}
+
+impl Walk {
+    pub fn new(roots: &[String], budget: usize, who: &str, mounts: bool) -> Walk {
+        Walk {
+            who: String::from(who),
+            truncated: false,
+            slowest: 0,
+            roots: roots.iter().cloned().collect(),
+            queue: Default::default(),
+            seen: Default::default(),
+            cur: None,
+            found: 0,
+            budget,
+            mounts,
         }
     }
-    Snapshot { hits, truncated }
+
+    pub fn done(&self) -> bool {
+        self.truncated || (self.cur.is_none() && self.queue.is_empty() && self.roots.is_empty())
+    }
+
+    /// Work for [`STEP_MS`]: the names found, only those `who` may read. A refused folder is not walked into.
+    pub fn step(&mut self) -> Vec<Hit> {
+        let t0 = crate::arch::ms();
+        let mt = crate::shell::vfs_mount_table();
+        let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+        let mut hits = Vec::new();
+        while !self.done() {
+            self.piece(&mt, &mut hits);
+            if crate::arch::ms().saturating_sub(t0) >= STEP_MS {
+                break;
+            }
+        }
+        self.slowest = self.slowest.max(crate::arch::ms().saturating_sub(t0));
+        hits
+    }
+
+    /// One listing, or one batch of names.
+    fn piece(&mut self, mt: &crate::fs::vfs::MountTable, hits: &mut Vec<Hit>) {
+        let Some((dir, depth, ents, at)) = self.cur.as_mut() else {
+            match self.queue.pop_front() {
+                Some((dir, depth)) => {
+                    if self.seen.insert(dir.clone()) {
+                        let ents = names_in(mt, &dir, self.mounts);
+                        self.cur = Some((dir, depth, ents, 0));
+                    }
+                }
+                None => {
+                    if let Some(r) = self.roots.pop_front() {
+                        self.queue.push_back((r, 0));
+                    }
+                }
+            }
+            return;
+        };
+        let end = (*at + ASK_BATCH).min(ents.len());
+        let part = &ents[*at..end];
+        for (e, yes) in part.iter().zip(mt.may_read_each(dir, part, &self.who)) {
+            if !yes || e.name.is_empty() {
+                continue;
+            }
+            if self.found >= self.budget {
+                self.truncated = true;
+                return;
+            }
+            let p = join(dir, &e.name);
+            let is_dir = matches!(e.kind, crate::fs::vfs::NodeKind::Dir);
+            if is_dir && !skip(&p) && *depth + 1 < MAX_DEPTH {
+                self.queue.push_back((p.clone(), *depth + 1));
+            }
+            self.found += 1;
+            hits.push(Hit { path: p, dir: is_dir });
+        }
+        *at = end;
+        if end >= ents.len() {
+            self.cur = None;
+        }
+    }
+}
+
+/// The names in `dir` (none when it cannot be listed). `mounts`: as Quarry lists it.
+fn names_in(mt: &crate::fs::vfs::MountTable, dir: &str, mounts: bool) -> Vec<crate::fs::vfs::NameId> {
+    let mut v = mt.names_in(dir).unwrap_or_default();
+    #[cfg(feature = "quarry")]
+    if mounts {
+        use crate::fs::vfs::{DirEnt, NameId, NodeKind};
+        let base = dir.trim_end_matches('/');
+        for m in mt.prefixes() {
+            let Some(head) = m.strip_prefix(base).and_then(|t| t.strip_prefix('/')).and_then(|t| t.split('/').next()).filter(|h| !h.is_empty()) else { continue };
+            // the mounted volume, not the folder it covers
+            match v.iter_mut().find(|e| e.name == head) {
+                Some(e) => e.id = 0,
+                None => v.push(NameId { name: String::from(head), kind: NodeKind::Dir, id: 0 }),
+            }
+        }
+        let rows = v.iter().map(|e| DirEnt { name: e.name.clone(), kind: e.kind, size: 0, mtime: None }).collect();
+        let shown = crate::fs::volumes::view(dir, rows, crate::fs::volumes::boot_alias_bound());
+        v = shown.into_iter().map(|r| NameId { id: v.iter().find(|e| e.name == r.name).map_or(0, |e| e.id), name: r.name, kind: r.kind }).collect();
+    }
+    let _ = mounts;
+    v
 }
 
 /// The leaf of `path`.

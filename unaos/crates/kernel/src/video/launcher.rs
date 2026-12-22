@@ -451,6 +451,11 @@ static FILES: crate::sync::Mutex<Vec<search::Hit>> = crate::sync::Mutex::new(Vec
 static SNAP_OWED: AtomicBool = AtomicBool::new(false);
 /// Whose names `FILES` holds (HELDHOME SR10305): a session change while the field is open walks again.
 static FILES_FOR: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
+/// The walk of an open Launcher on a root with no name index, a step a pass (HELDHOME SR10305), and when its names were
+/// last ranked.
+static WALK: crate::sync::Mutex<Option<(search::Walk, u64, u64)>> = crate::sync::Mutex::new(None);
+/// The walk found more: rank again and keep the row the person is on.
+static MORE_OWED: AtomicBool = AtomicBool::new(false);
 static RANK_OWED: AtomicBool = AtomicBool::new(false);
 static PAINT_OWED: AtomicBool = AtomicBool::new(false);
 static PICK: crate::sync::Mutex<Option<Item>> = crate::sync::Mutex::new(None); static PICK_POSTED: super::svclatch::Latch = super::svclatch::Latch::new(); // SVCLATCH (B462)
@@ -648,6 +653,7 @@ pub fn close() -> bool {
     wm::close(id);
     *ST.lock() = None; // after the row is gone
     PROGS.lock().clear();
+    *WALK.lock() = None;
     FILES.lock().clear();
     serial_println!("[launcher] close");
     true
@@ -941,7 +947,7 @@ fn open_file(path: &str, _dir: bool) -> String {
 }
 
 /// Re-rank the query and repaint; the query line on the wire.
-fn rerank() {
+fn rerank(keep: bool) {
     let t0 = crate::arch::ms();
     let q = match ST.lock().as_ref() {
         Some(st) => st.query.clone(),
@@ -962,8 +968,10 @@ fn rerank() {
     };
     if let Some(st) = ST.lock().as_mut() {
         if st.query == q {
+            let was = if keep { st.items.get(st.sel).filter(|_| st.sel > 0).cloned() } else { None };
             st.items = items;
-            st.sel = 0;
+            // the row the person moved to stays theirs when names arrive above it
+            st.sel = was.and_then(|w| st.items.iter().position(|i| i.target == w.target && i.token == w.token && i.label == w.label)).unwrap_or(0);
         } else {
             RANK_OWED.store(true, Ordering::Release); // typed again meanwhile: once more next pass
         }
@@ -1000,18 +1008,56 @@ pub fn service() {
         // NAMEINDEX (B432): an indexed root needs no walk — each keystroke asks the index.
         let who = search::asker();
         let idx = search::indexed();
-        let s = if idx { search::Snapshot { hits: Vec::new(), truncated: false } } else { search::snapshot(search::SNAP_BUDGET) };
-        serial_println!("[launcher] snapshot programs={} files={} truncated={} ms={} src={}", p.len(), s.hits.len(), s.truncated as u8, crate::arch::ms().saturating_sub(t0), if idx { search::SRC_INDEX } else { "walk" });
+        if idx {
+            serial_println!("[launcher] snapshot programs={} files=0 truncated=0 ms={} src={}", p.len(), crate::arch::ms().saturating_sub(t0), search::SRC_INDEX);
+        }
         *PROGS.lock() = p;
-        *FILES.lock() = s.hits;
+        FILES.lock().clear();
+        *WALK.lock() = if idx { None } else { Some((search::Walk::new(&search::home_then_root(), search::SNAP_BUDGET, &who, false), t0, t0)) };
         *FILES_FOR.lock() = who;
         RANK_OWED.store(true, Ordering::Release);
     }
-    if RANK_OWED.swap(false, Ordering::AcqRel) {
+    walk_step();
+    let (typed, more) = (RANK_OWED.swap(false, Ordering::AcqRel), MORE_OWED.swap(false, Ordering::AcqRel));
+    if typed || more {
         PAINT_OWED.store(false, Ordering::Release);
-        rerank();
+        rerank(!typed);
     } else if PAINT_OWED.swap(false, Ordering::AcqRel) {
         repaint();
+    }
+}
+
+/// How often a walk's new names are shown.
+const MORE_MS: u64 = 500;
+
+/// One step of the walk, then the pass goes on (the whole walk ran inside one pass: 7 to 12 s on a native root whose
+/// index was still building).
+fn walk_step() {
+    let Some((mut w, t0, shown)) = WALK.lock().take() else { return };
+    if w.who != search::asker() {
+        FILES.lock().clear();
+        SNAP_OWED.store(true, Ordering::Release); // another person: from the start, next pass
+        return;
+    }
+    let new = w.step();
+    let now = crate::arch::ms();
+    let files = {
+        let mut f = FILES.lock();
+        f.extend(new);
+        f.len()
+    };
+    if !is_open() {
+        FILES.lock().clear(); // closed while the step ran
+        return;
+    }
+    let show = w.done() || now.saturating_sub(shown) >= MORE_MS;
+    if show {
+        MORE_OWED.store(true, Ordering::Release);
+    }
+    if w.done() {
+        serial_println!("[launcher] snapshot programs={} files={} truncated={} ms={} src=walk slowest_step_ms={}", PROGS.lock().len(), files, w.truncated as u8, now.saturating_sub(t0), w.slowest);
+    } else {
+        *WALK.lock() = Some((w, t0, if show { now } else { shown }));
     }
 }
 

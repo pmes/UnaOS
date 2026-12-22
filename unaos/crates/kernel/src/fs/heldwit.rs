@@ -321,7 +321,11 @@ fn search_leg(mt: &MountTable, t: &mut Tally) {
         (own, v.iter().filter(|p| kept.as_ref().is_some_and(|k| p.starts_with(k.as_str())) || p.eq_ignore_ascii_case(&theirs)).count())
     };
     let roots = [base.clone()];
-    let walk: Vec<String> = crate::fs::search::snapshot_from(&roots, crate::fs::search::SNAP_BUDGET, &who).hits.into_iter().map(|h| h.path).collect();
+    let mut w = crate::fs::search::Walk::new(&roots, crate::fs::search::SNAP_BUDGET, &who, false);
+    let mut walk: Vec<String> = Vec::new();
+    while !w.done() {
+        walk.extend(w.step().into_iter().map(|h| h.path));
+    }
     let (own1, bad1) = count(&walk);
     #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let quarry = Some(count(&crate::video::quarry::live::toolbar::heldwit_walk(&base, "TXT", &who)));
@@ -335,7 +339,7 @@ fn search_leg(mt: &MountTable, t: &mut Tally) {
     let kms = crate::arch::ms().saturating_sub(t0);
     let ok = laid && kept.is_some() && own1 && bad1 == 0 && quarry.map_or(true, |q| q.0 && q.1 == 0);
     let word = |q: (bool, usize)| alloc::format!("own={} others={}", if q.0 { "shown" } else { "MISSING" }, q.1);
-    t.leg("search", ok, 0, &alloc::format!("laid={} kept={} launcher=[{}] quarry=[{}] whole_names={} whole_ms={} unasked_names={} unasked_ms={}", laid, kept.is_some(), word((own1, bad1)), quarry.map_or(String::from("not in this build"), word), whole.hits.len(), ms, all, kms));
+    t.leg("search", ok, 0, &alloc::format!("laid={} kept={} launcher=[{}] quarry=[{}] step_ms={} whole_names={} whole_ms={} unasked_names={} unasked_ms={}", laid, kept.is_some(), word((own1, bad1)), quarry.map_or(String::from("not in this build"), word), w.slowest, whole.hits.len(), ms, all, kms));
     let _ = mt.unlink(&mine, K);
     let _ = mt.unlink(&theirs, K);
 }
