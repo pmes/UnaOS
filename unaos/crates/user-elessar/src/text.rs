@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// Words: the faces the desktop draws with, read from the volume once, through the one text engine (font_core).
+// Words: the faces the desktop draws with, read from the volume once, through the one text engine (font_core). A volume that
+// carries none (a Pi card) gets the bitmap face the kernel falls back to, so a card is never without its words.
 
 use alloc::vec::Vec;
 use font_core::ui::{Engine, Role, Style};
 use font_core::Font;
+use noto_sans_mono_bitmap::{get_raster, get_raster_width, FontWeight, RasterHeight};
 use vein_ring3::files;
 
 use crate::draw::{argb, over, Surf};
@@ -20,7 +22,8 @@ const CACHE: usize = 256 * 1024;
 const SHRINK: f32 = 0.8;
 
 pub struct Text {
-    eng: Engine<'static>,
+    /// `None`: no face on the volume, the bitmap one draws.
+    eng: Option<Engine<'static>>,
     /// Text size and line height, device px.
     size: f32,
     line: f32,
@@ -47,8 +50,7 @@ fn read(path: &str) -> Option<Vec<u8>> {
 }
 
 impl Text {
-    /// `None`: no face on the volume. The cards then show without words, and the start line says so.
-    pub fn load() -> Option<Text> {
+    pub fn load() -> Text {
         for set in [INTER, DEJAVU] {
             let mut eng = Engine::new(CACHE);
             for &(file, name, bold) in set {
@@ -61,18 +63,28 @@ impl Text {
             }
             if eng.has(Role::Sans) {
                 eng.bold_weight = 600;
-                return Some(Text { eng, size: 13.0, line: 16.0, name: set[0].1 });
+                return Text { eng: Some(eng), size: 13.0, line: 16.0, name: set[0].1 };
             }
         }
-        None
+        Text { eng: None, size: 13.0, line: 16.0, name: "bitmap" }
+    }
+
+    /// The bitmap face's raster for this line height.
+    fn raster(&self) -> RasterHeight {
+        match self.line as usize {
+            24.. => RasterHeight::Size24,
+            20.. => RasterHeight::Size20,
+            _ => RasterHeight::Size16,
+        }
     }
 
     pub fn resize(&mut self, d: &notice_core::wire::Display) {
         self.line = d.ui_line.max(8) as f32;
+        let Some(eng) = self.eng.as_mut() else { return };
         // the size the person chose, held to the line the kernel lays its own text on
-        let fit = self.eng.fit_size(Role::Sans, None, self.line).unwrap_or(12.0);
+        let fit = eng.fit_size(Role::Sans, None, self.line).unwrap_or(12.0);
         self.size = (d.ui_px_x100 as f32 / 100.0).min(fit).max(6.0);
-        self.eng.set_px_per_pt(d.scale_x100 as f32 / 100.0);
+        eng.set_px_per_pt(d.scale_x100 as f32 / 100.0);
     }
 
     /// The line's height, logical px.
@@ -86,27 +98,55 @@ impl Text {
 
     pub fn width(&mut self, s: &[u8], bold: bool, k: f32) -> f32 {
         let st = self.style(bold);
-        self.eng.measure(s, st) / k
+        let cell = get_raster_width(weight(bold), self.raster());
+        self.eng.as_mut().map_or((s.len() * cell) as f32, |e| e.measure(s, st)) / k
     }
 
     /// `s` with its line's top at logical `(x, y)`, ending before `to`. Words that do not fit are set smaller, down to
     /// [`SHRINK`], before any of them is left out: a notice should reach the person whole.
     pub fn draw(&mut self, sf: &mut Surf, (x, y): (f32, f32), to: f32, s: &[u8], ink: u32, bold: bool) {
-        let (mut st, mut size) = (self.style(bold), self.size);
-        let (room, need) = ((to - x) * sf.k, self.eng.measure(s, st));
+        let (mut st, mut size, r) = (self.style(bold), self.size, self.raster());
+        let Some(eng) = self.eng.as_mut() else { return bitmap(sf, (x, y), to, s, argb(ink, 255), weight(bold), r, self.line) };
+        let (room, need) = ((to - x) * sf.k, eng.measure(s, st));
         if need > room && room > 0.0 {
             size *= (room / need * 0.995).max(SHRINK); // a hair under: advances are rounded per size
             st = Style::new(Role::Sans, bold, size);
         }
-        let base = y * sf.k + self.eng.baseline_in_line(Role::Sans, size, self.line);
+        let base = y * sf.k + eng.baseline_in_line(Role::Sans, size, self.line);
         let (w, ink) = (sf.w, argb(ink, 255));
         let px = &mut *sf.px;
-        self.eng.draw_with(s, st, x * sf.k, base, Some(to * sf.k), None, ink & 0xFF_FFFF, &mut |x, y, a| {
+        eng.draw_with(s, st, x * sf.k, base, Some(to * sf.k), None, ink & 0xFF_FFFF, &mut |x, y, a| {
             if x >= 0 && y >= 0 && (x as usize) < w {
                 if let Some(d) = px.get_mut(y as usize * w + x as usize) {
                     *d = over(ink, a as u32, *d);
                 }
             }
         });
+    }
+}
+
+fn weight(bold: bool) -> FontWeight {
+    if bold { FontWeight::Bold } else { FontWeight::Regular }
+}
+
+/// `s` in the bitmap face, one cell a character, centred in its line; the first cell past `to` ends it.
+#[allow(clippy::too_many_arguments)]
+fn bitmap(sf: &mut Surf, (x, y): (f32, f32), to: f32, s: &[u8], ink: u32, w: FontWeight, r: RasterHeight, line: f32) {
+    let cell = get_raster_width(w, r);
+    let (mut at, end) = ((x * sf.k) as usize, (to * sf.k) as usize);
+    let top = (y * sf.k + (line - r.val() as f32).max(0.0) / 2.0) as usize;
+    for &c in s {
+        if at + cell > end.min(sf.w) {
+            return;
+        }
+        let Some(g) = get_raster(c as char, w, r).or_else(|| get_raster('?', w, r)) else { return };
+        for (dy, row) in g.raster().iter().enumerate() {
+            for (dx, &a) in row.iter().enumerate().filter(|(_, &a)| a != 0) {
+                if let Some(d) = sf.px.get_mut((top + dy) * sf.w + at + dx) {
+                    *d = over(ink, a as u32, *d);
+                }
+            }
+        }
+        at += cell;
     }
 }

@@ -23,4 +23,6 @@ notice_core = { path = "../../libs/sys/notice_core" }
 prefs_core = { path = "../../libs/sys/prefs_core" }
 palette_core = { path = "../../libs/sys/palette_core" }
 font_core = { path = "../../libs/text/font_core" }
+# The face a volume without /system/fonts gets (a Pi card has none): the kernel's own fallback, same crate, same faces.
+noto-sans-mono-bitmap = { version = "0.3.2", default-features = false, features = ["regular", "bold", "size_16", "size_20", "size_24", "unicode-basic-latin"] }
 vein_ring3 = { path = "../../libs/sys/vein_ring3", default-features = false }

@@ -335,6 +335,20 @@ pub(super) fn mix(p: u32, u: u32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
+/// `tests elessar`: the fewest pixels, over `owner`'s layers, that differ inside `(x, y, w, h)` from that box's first one: a
+/// card whose words were not drawn answers 0.
+#[cfg(feature = "witness")]
+pub fn ink(owner: u64, (x, y, w, h): (usize, usize, usize, usize)) -> usize {
+    let t = table();
+    let mine = t.rows.iter().filter(|r| live(r) && r.presented && r.owner_asid == owner && x + w <= r.w && y + h <= r.h && (y + h) * r.stride <= r.surf_len);
+    mine.map(|r| {
+        let at = |x: usize, y: usize| unsafe { core::ptr::read_volatile((r.surf + y * r.stride + x * 4) as *const u32) };
+        let ground = at(x, y);
+        (0..w * h).filter(|i| at(x + i % w, y + i / w) != ground).count()
+    })
+    .min()
+    .unwrap_or(0)
+}
 /// `tests elessar`: `owner`'s layers on the glass, `(x, y, w, h)`, and how many.
 #[cfg(feature = "witness")]
 pub fn boxes(owner: u64) -> ([(usize, usize, usize, usize); MAX], usize) {

@@ -181,8 +181,12 @@ pub fn elessar_selftest() {
         let _ = until(25, &mut || false);
     }
     say("readback", read > 0 && wrong == 0);
-    // The person's press, as the router hands it over (the button's middle, on the lowest card).
+    // Every card has its words: ink where the title ("One" at least) and the line go.
     let scale = |v: usize| v * pb::display().scale_x100 as usize / 100;
+    let ink = |at: (usize, usize)| layers::ink(owner(), (scale(at.0), scale(at.1), scale(24), scale(16)));
+    let words = ink(lay::TITLE_AT).min(ink(lay::LINE_AT));
+    say("words", words >= 20);
+    // The person's press, as the router hands it over (the button's middle, on the lowest card).
     let (b, n) = layers::boxes(owner());
     let low = b[..n].iter().max_by_key(|b| b.1).copied().unwrap_or_default();
     let (x, y) = (low.0 + scale(lay::BUTTON.0 + lay::BUTTON.2 / 2), low.1 + scale(lay::BUTTON.1 + lay::BUTTON.3 / 2));
@@ -239,11 +243,11 @@ pub fn elessar_selftest() {
     }
     let over = !mine || wmcap::holder().is_none();
     let w = |b: bool| if b { "ok" } else { "fail" };
-    let pass = holder && pin == "ok" && asked && flip == "refused" && posts == 4 && shown == 3 && waited == 1 && badge && gone && read > 0 && wrong == 0
+    let pass = holder && pin == "ok" && asked && flip == "refused" && posts == 4 && shown == 3 && waited == 1 && badge && gone && read > 0 && wrong == 0 && words >= 20
         && flicker == 0 && restack <= 1 && hang && gap && bezel && alert && over;
     serial_println!(
-        ":: ELESSAR: holder={} pin={} others={} spawn={} verb30={} flip={} posts={} shown={} waited={} badge={} flicker={} restack={} hang={} gap={} bezel={} alert={} -> {} :: hang_ms={} readback={} wrong={} gone={} end={}",
+        ":: ELESSAR: holder={} pin={} others={} spawn={} verb30={} flip={} posts={} shown={} waited={} badge={} flicker={} restack={} hang={} gap={} bezel={} alert={} -> {} :: hang_ms={} readback={} wrong={} words={} gone={} end={}",
         holder as u8, pin, others, spawn, verb, flip, posts, shown, waited, w(badge), flicker, restack, w(hang), w(gap), w(bezel), w(alert),
-        if pass { "PASS" } else { "FAIL" }, hang_ms, read, wrong, w(gone), w(over)
+        if pass { "PASS" } else { "FAIL" }, hang_ms, read, wrong, words, w(gone), w(over)
     );
 }

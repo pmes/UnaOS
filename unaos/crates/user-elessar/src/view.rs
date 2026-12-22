@@ -17,7 +17,7 @@ use crate::text::Text;
 /// The look on the glass now, and what draws words and icons in it.
 pub struct Look {
     pub d: Display,
-    pub text: Option<Text>,
+    pub text: Text,
     icons: Vec<(Vec<u8>, usize, Vec<u32>)>,
 }
 
@@ -39,9 +39,7 @@ impl Look {
         let same = Display { local_min: was.local_min, center_x: was.center_x, center_y: was.center_y, ..d } == was;
         self.d = d;
         if !same {
-            if let Some(t) = self.text.as_mut() {
-                t.resize(&d);
-            }
+            self.text.resize(&d);
         }
         !same
     }
@@ -84,12 +82,10 @@ impl Look {
     /// Words with their line's top at `at`, ending before `to`.
     fn words(&mut self, s: &mut Surf, at: (f32, f32), to: usize, t: &[u8], tok: Tok, bold: bool) {
         let ink = self.tok(tok);
-        if let Some(x) = self.text.as_mut() {
-            x.draw(s, at, to as f32, t, ink, bold);
-        }
+        self.text.draw(s, at, to as f32, t, ink, bold);
     }
     fn line(&self) -> f32 {
-        self.text.as_ref().map_or(16.0, |t| t.line(self.k()))
+        self.text.line(self.k())
     }
 
     fn button(&mut self, s: &mut Surf, q: Rect, label: &[u8]) {
@@ -97,7 +93,7 @@ impl Look {
         s.shadow(R(q.0 as f32, q.1 as f32 + 1.0, q.2 as f32, q.3 as f32), 6.0, 2.0, self.soft());
         s.fill(r(q), 6.0, argb(self.knob(), 255));
         s.edge(r(q), 6.0, argb(self.tok(Tok::LineControl), 255));
-        let w = self.text.as_mut().map_or(0.0, |t| t.width(label, false, k));
+        let w = self.text.width(label, false, k);
         // The knob is the primary ink on Dark, so its words take the window's own ground there.
         let tok = if self.d.has(LOOK_DARK) { Tok::SurfaceWindow } else { Tok::TextPrimary };
         let at = (q.0 as f32 + ((q.2 as f32 - w) / 2.0).max(0.0), q.1 as f32 + (q.3 as f32 - self.line()) / 2.0);

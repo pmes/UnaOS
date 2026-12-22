@@ -14,6 +14,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "noto-sans-mono-bitmap"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f102c477fd4ec864c149803bf606ecc23bc9329602ec0f99073a728abf454abc"
+
+[[package]]
 name = "palette_core"
 version = "0.1.0"
 
@@ -31,6 +37,7 @@ version = "0.1.0"
 dependencies = [
  "font_core",
  "notice_core",
+ "noto-sans-mono-bitmap",
  "palette_core",
  "prefs_core",
  "una-abi",

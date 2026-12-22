@@ -10,7 +10,7 @@
 // One wait: SYS_INPUT_WAIT returns for a pointer event over a layer, for a kernel event in the mailbox and for op WAKE. The
 // program sleeps there whenever nothing on the glass is timed; while a card or the bezel is up it looks every FRAME_MS.
 //
-// Wire: `[elessar] ready font=<name|none>` once per start.
+// Wire: `[elessar] ready font=<inter|dejavu-sans|bitmap>` once per start.
 
 #![no_std]
 #![no_main]
@@ -386,7 +386,7 @@ pub extern "C" fn _start() -> ! {
     }
     let mut d = Desk::new();
     d.display();
-    let font = d.look.text.as_ref().map_or("none", |t| t.name);
+    let font = d.look.text.name;
     write(alloc::format!("[elessar] ready font={}\n", font).as_bytes());
     shell(SHELL_OP_READY, 0, 0, 0);
     let mut rx = alloc::vec![0u8; BUS_FRAME_MAX];
