@@ -560,6 +560,19 @@ pub fn session_principal() -> Option<alloc::string::String> {
     None
 }
 
+/// Who a file opened from the glass is read as (BP-security-19): `Ok(Some)` the logged-in person, `Ok(None)` the kernel (a build
+/// without accounts, or the root session before the first login), `Err` nobody: then nothing may be read.
+pub fn at_glass() -> Result<Option<alloc::string::String>, ()> {
+    if let Some(p) = session_principal() {
+        return Ok(Some(p));
+    }
+    #[cfg(all(feature = "login", any(target_arch = "x86_64", feature = "aarch64_el0")))]
+    if !crate::fs::users::root_session() {
+        return Err(());
+    }
+    Ok(None)
+}
+
 // The core's header length is una-abi's (the core has no dependency to read it from).
 const _: () = assert!(pathauth_core::HDR_LEN == una_abi::PATH_IO_HDR_LEN);
 

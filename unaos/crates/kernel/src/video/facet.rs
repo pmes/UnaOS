@@ -1096,6 +1096,16 @@ pub fn request_open(path: &str) {
     *PENDING.lock() = Some(String::from(path)); PENDING_POSTED.post(); // SVCLATCH (B462)
 }
 
+/// Log Out: a picture asked for and not opened yet, or a key not acted on, is not the next person's.
+pub fn session_end() {
+    *PENDING.lock() = None;
+    CMDS.lock().clear();
+}
+
+/// Why the last open was refused; "" = it opened (a fixture clears it first with `take`).
+#[cfg(feature = "witness")]
+pub static LAST_WHY: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
+
 /// A viewer command, queued by the router-band input hooks and applied by [`service`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Cmd {
@@ -1383,7 +1393,12 @@ pub fn open_path(path: &str) {
         serial_println!("[facet] open SKIP reason=already-shown win={} path={}", id, path);
         return;
     }
-    match open_inner(path) {
+    let r = open_inner(path);
+    #[cfg(feature = "witness")]
+    {
+        *LAST_WHY.lock() = Some(r.as_ref().err().map(|e| e.reason()).unwrap_or_default());
+    }
+    match r {
         Ok(o) => {
             serial_println!(
                 "[facet] present win={} scale=1/{} src={}x{} shown={}x{} title={}",
@@ -2342,36 +2357,39 @@ fn close_hook(_id: wm::WinId, surf: usize) {
 }
 
 /// Whose eyes a picture is read with (BP-security-19): what the viewer opens, it opens AS the person at the glass, and its
-/// Next and Previous list the folder as them; with nobody logged in there is no such person and the reader is the kernel, as
-/// it is for the wallpaper and Quick Look ([`decode_file`]).
+/// Next and Previous list the folder as them; with nobody logged in it opens nothing. The kernel's
+/// eyes are the wallpaper's and Quick Look's ([`decode_file`]).
 pub struct Eye {
     mt: crate::fs::vfs::MountTable,
-    who: Option<String>,
+    who: Result<Option<String>, ()>,
 }
 
 impl Eye {
     fn person() -> Eye {
-        Eye { who: crate::fs::pathauth::session_principal(), ..Eye::kernel() }
+        Eye { who: crate::fs::pathauth::at_glass(), ..Eye::kernel() }
     }
     fn kernel() -> Eye {
-        Eye { mt: crate::shell::vfs_mount_table(), who: None }
+        Eye { mt: crate::shell::vfs_mount_table(), who: Ok(None) }
     }
     fn stat(&self, path: &str) -> Result<crate::fs::vfs::Stat, crate::fs::vfs::VfsError> {
         match &self.who {
-            Some(w) => self.mt.open_read(path, w),
-            None => self.mt.stat(path),
+            Ok(Some(w)) => self.mt.open_read(path, w),
+            Ok(None) => self.mt.stat(path),
+            Err(()) => Err(crate::fs::vfs::VfsError::Denied),
         }
     }
     fn read(&self, path: &str, off: u64, len: usize) -> Result<Vec<u8>, crate::fs::vfs::VfsError> {
         match &self.who {
-            Some(w) => self.mt.read_as(path, w, off, len, u64::MAX).map(|r| r.1),
-            None => self.mt.read(path, off, len),
+            Ok(Some(w)) => self.mt.read_as(path, w, off, len, u64::MAX).map(|r| r.1),
+            Ok(None) => self.mt.read(path, off, len),
+            Err(()) => Err(crate::fs::vfs::VfsError::Denied),
         }
     }
     fn read_dir(&self, path: &str) -> Result<Vec<crate::fs::vfs::DirEnt>, crate::fs::vfs::VfsError> {
         match &self.who {
-            Some(w) => self.mt.list_as(path, w),
-            None => self.mt.read_dir(path),
+            Ok(Some(w)) => self.mt.list_as(path, w),
+            Ok(None) => self.mt.read_dir(path),
+            Err(()) => Err(crate::fs::vfs::VfsError::Denied),
         }
     }
 }

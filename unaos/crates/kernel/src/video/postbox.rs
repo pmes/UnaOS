@@ -453,6 +453,8 @@ pub fn session_end() {
 /// The session's programs are ended. What the person pressed for and no service pass has done yet is dropped with them; from
 /// here on a post is the machine's, but for [`post_for`]'s.
 pub fn session_closed() {
+    #[cfg(feature = "facet")]
+    super::facet::session_end();
     super::dock::session_end();
     super::prtscr::disarm();
     WHO.store(0, Ordering::Release);
@@ -743,7 +745,11 @@ pub fn run_action(n: &Note) -> &'static str {
         }
         ACT_OPEN_DIR => {
             // As the person: a folder that is not theirs to read is not shown to them because the kernel could read it.
-            let theirs = crate::fs::pathauth::session_principal().is_none_or(|who| crate::shell::vfs_mount_table().open_read(s(n.arg()), &who).is_ok());
+            let theirs = match crate::fs::pathauth::at_glass() {
+                Ok(Some(who)) => crate::shell::vfs_mount_table().open_read(s(n.arg()), &who).is_ok(),
+                Ok(None) => true,
+                Err(()) => false,
+            };
             #[cfg(feature = "quarry")]
             let ok = theirs && super::quarry::live::open_at(s(n.arg()));
             #[cfg(not(feature = "quarry"))]
