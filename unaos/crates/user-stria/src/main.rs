@@ -119,7 +119,7 @@ const FLOOR_RATIO: u64 = 4;
 const FLOOR_LATE_MS: u64 = 500;
 /// STRIASLOWWORDS: what the window says, once a film, when an ordinary play misses the ratio or the lateness; for how long
 /// while pictures still come (the last picture keeps it); how many pictures the ratio is judged over while playing; and
-/// how long after a start or a seek lateness is the seek's own (the pictures are decoded up to it).
+/// how long after a start or a seek what is late or passed is the seek's own (the pictures are decoded up to it).
 const SLOW_WORDS: &str = "This computer is too slow to show every picture of this film.";
 const SLOW_SAY_MS: u64 = 6_000;
 const SLOW_MIN: u64 = 60;
@@ -386,9 +386,11 @@ pub struct Session {
     snd_ms: u64,
     decoded: u64,
     by_audio: u64,
-    /// STRIASLOWWORDS: when the pictures last started or were sought, whether one came too late since, when the window said so.
+    /// STRIASLOWWORDS: when the pictures last started or were sought, whether one came too late since, the
+    /// pictures shown and dropped when that start or seek had settled, when the window said so.
     since: u64,
     behind: bool,
+    base: (u64, u64),
     slow_at: Option<u64>,
     /// Packets the decoder refused, and those of them from `skip_until` on: pictures the film owed.
     errs: u64,
@@ -475,6 +477,7 @@ impl Session {
             by_audio: 0,
             since: now_ms(),
             behind: false,
+            base: (0, 0),
             slow_at: None,
             errs: 0,
             lost: 0,
@@ -817,10 +820,15 @@ impl Session {
     }
 
     /// STRIASLOWWORDS: the pictures miss the ratio or the lateness. Damaged pictures are not the computer's slowness, so
-    /// they are not counted here.
-    fn too_slow(&self) -> bool {
-        let n = self.shown + self.dropped;
-        self.behind || (n >= if self.ended { 1 } else { SLOW_MIN } && self.shown * FLOOR_RATIO < n)
+    /// they are not counted here; nor are the pictures passed while catching up with a start or a seek. Asked every pass.
+    fn too_slow(&mut self) -> bool {
+        if now_ms().saturating_sub(self.since) <= SLOW_SETTLE_MS {
+            self.base = (self.shown, self.dropped);
+            return self.behind;
+        }
+        let shown = self.shown - self.base.0;
+        let n = shown + self.dropped - self.base.1;
+        self.behind || (n >= if self.ended { 1 } else { SLOW_MIN } && shown * FLOOR_RATIO < n)
     }
 
     /// Both halves done: the pictures shown or passed, the sound played out (or gone).
@@ -1266,7 +1274,8 @@ pub extern "C" fn _start() -> ! {
             dirty = true;
         }
         // STRIASLOWWORDS: said once a film, while the window can be seen, drawn into each picture before it is presented (so it does not flash)
-        if armed.is_none() && win.visible() && s.slow_at.is_none() && s.too_slow() {
+        let slow = s.too_slow();
+        if slow && armed.is_none() && win.visible() && s.slow_at.is_none() {
             s.slow_at = Some(now);
             dirty = true;
             Line::new(b":: STRIA: slow frames=").dec(s.shown as i64).put(b"/").dec((s.shown + s.dropped) as i64).put(b" late_max_ms=").dec(s.late_max as i64).put(b" ::").wire();
