@@ -552,6 +552,17 @@ pub fn is_linux_task() -> bool {
     ACTIVE.load(Ordering::Acquire) && crate::arch::sched::current_name() == Some(TASK_NAME)
 }
 
+/// LNXZEROPAGE (SR10336): when did the calling syscall first find the disk busy? `now` if this is the first time; `None`
+/// outside a Linux program. A megabyte written in 256 pieces waits [`crate::fs::diskwait::BOUND_MS`] in all, not per piece.
+pub fn wait_clock(now: u64) -> Option<u64> {
+    if !is_linux_task() {
+        return None;
+    }
+    let t = &proc::cur_info()?.wait_t0;
+    let _ = t.compare_exchange(0, now.max(1), Ordering::AcqRel, Ordering::Acquire);
+    Some(t.load(Ordering::Acquire))
+}
+
 /// Called from `record_ring3_kill` when a Linux task faults.
 pub fn note_fault(vec: u8, err: u64, cr2: u64) {
     if let Some(i) = proc::cur_info() {
@@ -588,10 +599,12 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             let mut p = fd::lk(&lp);
             thread::sleep_in(&me, &mut p);
             p.asp.vm.disk.set(0);
+            info.wait_t0.store(0, Ordering::Release);
             let r = match (sys::handle(&mut p, &info, ktop, nr, args), p.asp.vm.disk.get()) {
                 (-14, d) if d != 0 => d, // LNXZEROPAGE (SR10336): the address is good; the disk did not give its page
                 (r, _) => r,
             };
+            info.wait_t0.store(0, Ordering::Release);
             thread::sleep_out(&me, &mut p);
             r
         };

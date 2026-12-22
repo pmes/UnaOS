@@ -43,6 +43,9 @@ pub struct ProcInfo {
     pub lp: Arc<crate::sync::Mutex<LinuxProc>>,
     /// LNXZEROPAGE (SR10336): `LinuxProc::principal`, which never changes, readable while a syscall holds `lp` for the disk.
     pub owner: String,
+    /// LNXZEROPAGE (SR10336): `arch::ms` of the first busy disk answer in the syscall that holds `lp` now, 0 = none: all its
+    /// waits for the disk share one bound (`diskwait::Wait`). Set back at the start and end of each pass (`dispatch`).
+    pub wait_t0: AtomicU64,
 }
 
 impl ProcInfo {
@@ -126,6 +129,7 @@ pub fn make_info(
         freed: AtomicBool::new(false),
         kill,
         owner: lp.principal.clone(),
+        wait_t0: AtomicU64::new(0),
         lp: Arc::new(crate::sync::Mutex::new(lp)),
     })
 }

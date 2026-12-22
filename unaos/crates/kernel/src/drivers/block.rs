@@ -5573,6 +5573,9 @@ static PARK_LAST: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::s
 /// BLKBUSY: `NoPark` depth held by the slot's task.
 #[cfg(target_arch = "x86_64")]
 static PARK_NOPARK: [core::sync::atomic::AtomicU32; PARK_SLOTS] = [const { core::sync::atomic::AtomicU32::new(0) }; PARK_SLOTS];
+/// LNXZEROPAGE (SR10336): the slot's task may hold a lock over its sleep ([`park_keep`]).
+#[cfg(target_arch = "x86_64")]
+static PARK_KEEP: [core::sync::atomic::AtomicBool; PARK_SLOTS] = [const { core::sync::atomic::AtomicBool::new(false) }; PARK_SLOTS];
 
 /// BLKBUSY counters (`busy_census`): scopes that parked, the longest parked span, eligible callers past the bound outside a
 /// forced leg / inside one, kill probes that stopped a parker, slots the reap backstop gave back, 17th callers, leaked swaps,
@@ -5668,6 +5671,7 @@ impl ParkScope {
                     PARK_FIRST[i].store(0, Ordering::Relaxed);
                     PARK_LAST[i].store(0, Ordering::Relaxed);
                     PARK_NOPARK[i].store(0, Ordering::Release);
+                    PARK_KEEP[i].store(false, Ordering::Release);
                     return ParkScope { slot: Some(i) };
                 }
             }
@@ -5722,6 +5726,7 @@ impl Drop for ParkScope {
             PARK_DEADLINE[i].store(0, Ordering::Release);
             PARK_FIRST[i].store(0, Ordering::Relaxed);
             PARK_LAST[i].store(0, Ordering::Relaxed);
+            PARK_KEEP[i].store(false, Ordering::Release);
             PARK_NOPARK[i].store(0, Ordering::Release);
             let _ = PARK_TID[i].compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed);
         }
@@ -6049,4 +6054,44 @@ fn nvme_err(e: crate::drivers::nvme::NvmeErr) -> BlockError {
         crate::drivers::nvme::NvmeErr::Busy => BlockError::Busy,
         crate::drivers::nvme::NvmeErr::Io => BlockError::Io,
     }
+}
+
+/// LNXZEROPAGE (SR10336): the current task's wait goes on past its scope's own bound: the caller has a longer one.
+pub fn park_renew() {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(i) = park_me().and_then(park_slot_of) {
+        PARK_DEADLINE[i].store(0, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// LNXZEROPAGE (SR10336): the current task sleeps for the disk with a lock held (a Linux program's process lock). While its
+/// scope lives the scheduler does not end it where it stands ([`park_keeps`]): its next kill probe stops the wait, the lock
+/// is given back on the way out, and the task ends at its next kill boundary.
+pub fn park_keep() {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(i) = park_me().and_then(park_slot_of) {
+        PARK_KEEP[i].store(true, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Is task `tid` in a [`park_keep`] scope? Asked by the scheduler only of a task whose kill is armed.
+#[cfg(target_arch = "x86_64")]
+pub fn park_keeps(tid: u64) -> bool {
+    park_slot_of(tid).is_some_and(|i| PARK_KEEP[i].load(core::sync::atomic::Ordering::Acquire))
+}
+
+/// LNXZEROPAGE (SR10336): one tick of sleep for a task that found no free scope slot. `false` = it may not sleep here, or it
+/// is being ended.
+pub fn park_plain() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let Some(tid) = park_me() else { return false };
+        if park_slot_of(tid).is_some() || crate::arch::sched::preemptoff::witness().0 || crate::arch::sched::current_kill_armed() {
+            return false;
+        }
+        crate::arch::sched::sleep_ticks(1);
+        true
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
 }

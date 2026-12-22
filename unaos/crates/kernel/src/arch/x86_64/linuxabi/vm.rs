@@ -493,7 +493,7 @@ impl AddrSpace {
 
     /// LNXZEROPAGE (SR10336): [`Self::populate`] for a kernel-side caller (a syscall, the loader): a busy disk is waited for.
     pub(super) fn populate_wait(&self, va: u64, write: bool) -> Result<(u64, u64), Refuse> {
-        let mut w = crate::fs::diskwait::Wait::new();
+        let mut w = Wait::new();
         loop {
             match self.populate(va, write, false) {
                 Err(Refuse::Busy) if w.again() => {}
@@ -663,16 +663,23 @@ enum Ask {
     Answer(bool),
     /// The disk is busy: nothing was mapped and no lock is held.
     Busy,
+    /// Another thread of the process holds its lock; `true` = it is waiting for the disk.
+    Held(bool),
 }
 
 /// A ring-3 page fault of a Linux task (see [`ask`]). A busy disk is waited for HERE, with the process's lock given back
 /// (a task may sleep in its own fault as in its own syscall: its kernel stack, no lock held), bounded and killable; past
 /// the bound the program ends (SIGBUS). A page the disk did not give is never mapped.
 pub fn fault(cr2: u64, err: u64) -> bool {
-    let mut w = crate::fs::diskwait::Wait::new();
+    let mut w = Wait::alone(); // the process's syscall clock belongs to the thread that holds its lock
     loop {
         match ask(cr2, err) {
             Ask::Answer(a) => return a,
+            Ask::Held(disk) => {
+                // Nothing is held here. Taking the same fault again at once would spin a core for as long as the disk is busy.
+                if disk { crate::arch::sched::sleep_ticks(1) } else { crate::arch::sched::yield_now() }
+                return true;
+            }
             Ask::Busy if w.again() => {}
             Ask::Busy => break,
         }
@@ -700,7 +707,7 @@ fn ask(cr2: u64, err: u64) -> Ask {
         return Ask::Answer(false);
     }
     let Some(info) = super::proc::cur_info() else { return Ask::Answer(false) };
-    let Some(p) = info.lp.try_lock() else { return Ask::Answer(true) };
+    let Some(p) = info.lp.try_lock() else { return Ask::Held(info.wait_t0.load(Ordering::Acquire) != 0) };
     let _np = crate::drivers::block::NoPark::hold(); // the wait is in `fault`, after the lock is given back
     let va = cr2 & !(PAGE - 1);
     let (write, fetch) = (err & 2 != 0, err & 16 != 0);
