@@ -208,6 +208,10 @@ fn reconcile() {
     let mut live: Vec<(usize, DiskId)> = Vec::new();
     for ix in 0..crate::drivers::block::MAX_USB_DISKS {
         if let Some(d) = crate::fs::mountcache::usb_id(ix) {
+            #[cfg(feature = "witness")]
+            if crate::drivers::block::usb_info_ix(ix).is_some_and(|i| i.vendor == *b"UNAOS-FX") {
+                continue; // a fixture's disk: there for microseconds, no medium behind it
+            }
             if root_dev.map(|r| r.slot_id != 0 && r.slot_id == d.slot_id && r.num_blocks == d.num_blocks).unwrap_or(false) {
                 continue;
             }
