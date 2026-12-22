@@ -4445,7 +4445,7 @@ pub fn clear_handle_row(asid: u64) {
     // deposit stamped for the dying tenant is dead-on-arrival for the ASID's next tenant even if it lands
     // after the sweep passed its slot (RECV verifies the stamp; the sender's post-check re-reads this word).
     // This closes the U7-documented sys_xfer TOCTOU (exit + recycle + consume inside the deposit window).
-    ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
+    ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); #[cfg(feature = "desktop_firmware")] crate::video::wmcap::forget(asid); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
     for i in 0..NHANDLE {
         // Clear the value first (Empty => `handle_resolve` bails as NoHandle before reading rights/kind), then
         // the rights and kind — so no intermediate state is ever a live handle with wrong rights/kind.
@@ -6869,7 +6869,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         SYS_OPEN => sys_open(a0, a1, a2),
         SYS_READ => sys_read(a0, a1, a2),
         SYS_SEEK => sys_seek(a0, a1),
-        SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
+        SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_SHELL => crate::video::wmcap::sys_shell(a0, a1, a2, a3), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
         SYS_CLOSE => sys_close(a0), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), #[cfg(feature = "selfdiag")] una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
         SYS_XFER => sys_xfer(a0, a1, a2),
         SYS_RECV => sys_recv(), #[cfg(feature = "net6")] una_abi::SYS_SOCKET => net6_sys_socket(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_BIND => net6_sys_bind(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_SENDTO => net6_sys_sendto(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_RECVFROM => net6_sys_recvfrom(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_CONNECT => net6_sys_connect(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SEND => net6_sys_send(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SOCK_RECV => net6_sys_sock_recv(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_LISTEN => net6_sys_listen(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_ACCEPT => net6_sys_accept(a0), // ARMRESOLVE (B560): SYS_LISTEN 47 / SYS_ACCEPT 48, the passive half x86 has answered since SOCK-6/SOCK-7, same fold, bodies at the FILE TAIL. NET6 (SOCKNUM 40..46) — the aarch64 arm of the socket family, over the SHARED `net_phy::net6` stack. Fully-qualified `una_abi::` paths (not `use` lines) and all seven folded onto this ONE existing arm: `syscall.rs` compiles into every aarch64 image and `panic::Location` embeds the source line, so a new line here would move the knob-off jetson/kernel8 images. ⚠ LINE-NEUTRAL append — bodies at the FILE TAIL.
@@ -8320,8 +8320,8 @@ pub enum BgPoll {
 /// (the shell's `bg` verb) records the pid and reaps it later via [`bg_poll`]. Mirrors
 /// `run_user_image`'s front half exactly — same bounds, same console-cap endowment, same EXEC1-M
 /// publish order — and diverges only where the contract block above says it does.
-pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> { spawn_user_image_bg_piped(bytes, argv, None, false, argv.first().copied()) } fn spawn_user_image_bg_piped(bytes: &[u8], argv: &[&str], pipe: Option<usize>, ring3: bool, early: Option<&str>) -> Result<(u64, u64, u64), &'static str> { // ARMPIPE (A108): the bg body with SYS_SPAWN_PATH's two extras — the reserved pipe bound before the task exists, and the caller's principal rule; the shell's `bg` passes neither. ⚠ LINE-NEUTRAL fold.
-    #[cfg(feature = "desktop_firmware")] if oneinstance_gate(argv, pipe.is_some()).is_some() { return Err(ONEINSTANCE_RAISED); } if bytes.len() > super::xwin::IMAGE_CAP { // RING3ABI2 M5: the 4 MiB ELF window. ONEINSTANCE2 (rmbp-ledger B751): a second launch of a running program by the user's verb raises it instead of spawning (file tail), BEFORE anything is claimed; LINE-NEUTRAL fold, code before this line's first `//`.
+pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> { spawn_user_image_bg_piped(bytes, argv, None, false, argv.first().copied(), false) } fn spawn_user_image_bg_piped(bytes: &[u8], argv: &[&str], pipe: Option<usize>, ring3: bool, early: Option<&str>, desk: bool) -> Result<(u64, u64, u64), &'static str> { // ARMPIPE (A108): the bg body with SYS_SPAWN_PATH's two extras — the reserved pipe bound before the task exists, and the caller's principal rule; the shell's `bg` passes neither. ⚠ LINE-NEUTRAL fold.
+    #[cfg(feature = "desktop_firmware")] if !desk && oneinstance_gate(argv, pipe.is_some()).is_some() { return Err(ONEINSTANCE_RAISED); } if bytes.len() > super::xwin::IMAGE_CAP { // RING3ABI2 M5: the 4 MiB ELF window. ONEINSTANCE2 (rmbp-ledger B751): a second launch of a running program by the user's verb raises it instead of spawning (file tail), BEFORE anything is claimed; LINE-NEUTRAL fold, code before this line's first `//`.
         return Err("image larger than the user image cap (USER_WINDOW_BYTES)");
     }
     if !super::xwin::argv_fits(argv) {
@@ -8359,7 +8359,7 @@ pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64
             });
         }
     };
-    let asid = mapped.ttbr0 >> 48; spawn_path_bind(asid, bytes, pipe, ring3); super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_arm(asid); crate::video::wm::app_mint_note(crate::video::wm::owner_of_launch(asid), Some(slot_gen(asid as usize))); /* ARMLATE-KNOBOFF (B1184): every mint, every build, notes the row's generation for the late arm's stamp (file tail) */ #[cfg(all(feature = "busreg", feature = "aarch64_el0"))] crate::bus_route::arm_early(asid as usize, early, ring3); #[cfg(not(all(feature = "busreg", feature = "aarch64_el0")))] let _ = early; /* BUSREG-ARM-EARLY (B1164) + BUSREG-ARM-EARLY-RING3 (B1172): the early path the CALLER chose (a kernel road its own argv[0], SYS_SPAWN_PATH its kernel-opened path, never ring-3 argv) armed for the bus check before the task can run; `ring3` is the road label only (bus_route tail) */ // FOCUSARM64 (SR180): every launch through this funnel arms its first window's focus token before the task can run, x86 `spawn_user_image_bg_inner`'s twin (aarch64 has no desktop-app exemption to make; LINE-NEUTRAL fold). ARMPIPE (A108): the pipe bound and the principal ruled BEFORE the task can run (fn at the FILE TAIL). RING3ABI2 M2
+    let asid = mapped.ttbr0 >> 48; spawn_path_bind(asid, bytes, pipe, ring3); super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] if desk { desktop_restamp(asid); let _ = crate::video::wmcap::bind(asid, slot_gen(asid as usize), desktop_epoch(asid)); } else { crate::video::wm::spawn_focus_arm(asid); } #[cfg(not(feature = "desktop_firmware"))] let _ = desk; crate::video::wm::app_mint_note(crate::video::wm::owner_of_launch(asid), Some(slot_gen(asid as usize))); /* ARMLATE-KNOBOFF (B1184): every mint, every build, notes the row's generation for the late arm's stamp (file tail) */ #[cfg(all(feature = "busreg", feature = "aarch64_el0"))] crate::bus_route::arm_early(asid as usize, early, ring3); #[cfg(not(all(feature = "busreg", feature = "aarch64_el0")))] let _ = early; /* BUSREG-ARM-EARLY (B1164) + BUSREG-ARM-EARLY-RING3 (B1172): the early path the CALLER chose (a kernel road its own argv[0], SYS_SPAWN_PATH its kernel-opened path, never ring-3 argv) armed for the bus check before the task can run; `ring3` is the road label only (bus_route tail) */ // FOCUSARM64 (SR180): every launch through this funnel arms its first window's focus token before the task can run, x86 `spawn_user_image_bg_inner`'s twin (aarch64 has no desktop-app exemption to make; LINE-NEUTRAL fold). ARMPIPE (A108): the pipe bound and the principal ruled BEFORE the task can run (fn at the FILE TAIL). RING3ABI2 M2
     // VUG-BG: mark the address space DETACHED before the task can be dispatched, so the program observes
     // the bit on its very first info-page read rather than racing the launcher. See `set_detached`.
     set_detached(asid, true);
@@ -13467,7 +13467,7 @@ fn user_input_push(asid: u64, packed: u64) -> bool {
     // interleavings are the only two, and both are correct: a waiter that read TAIL before our store fails
     // its compare and never parks; one that parked before our store is on the bucket we are about to take.
     // There is no third case and therefore no lost wakeup.
-    user_input_wake(asid);
+    #[cfg(feature = "desktop_firmware")] crate::video::wmcap::pushed(asid); user_input_wake(asid); // WMCAP: the desktop program waits on its own word, not on this tail (SAME-LINE fold)
     true
 }
 
@@ -14682,6 +14682,14 @@ fn sys_input_wait() -> i64 {
     if head != tail {
         return 0; // already has work — never park on a non-empty ring
     }
+    #[cfg(feature = "desktop_firmware")]
+    let desk = match crate::video::wmcap::wait_word(asid) { // WMCAP: the holder's one wait covers its mailbox too
+        crate::video::wmcap::Wait::Look => return 0,
+        crate::video::wmcap::Wait::Park(a, v) => Some((a, v)),
+        crate::video::wmcap::Wait::Other => None,
+    };
+    #[cfg(not(feature = "desktop_firmware"))]
+    let desk: Option<(u64, u32)> = None;
     // Park on the ring's TAIL word. `futex_wait` re-reads it under the bucket lock and refuses to park if
     // it has moved, which closes the window between the load above and the park below.
     USER_INPUT_PARKED[a].store(true, Ordering::Release);
@@ -14700,7 +14708,7 @@ fn sys_input_wait() -> i64 {
         );
     }
     let key = input_futex_key(asid);
-    let uaddr = core::ptr::addr_of!(USER_INPUT_TAIL[a]) as u64;
+    let (uaddr, tail) = desk.unwrap_or((core::ptr::addr_of!(USER_INPUT_TAIL[a]) as u64, tail));
     let r = super::sched::futex_wait(key, uaddr, tail);
     USER_INPUT_PARKED[a].store(false, Ordering::Release);
     match r {
@@ -15130,7 +15138,9 @@ fn fb_launcher(_demo_cpu: usize) {
 // the ELF-2/ELF-3 accounting (it runs AFTER those verdicts print).
 //
 // Bit ledger (every one must be set; b18 is BIGWIN's: CREATE2(320,200) -> id, its info row, a surface that arrives zero,
-// present 0, close 0, then -EBADF; b19: RESURFACE(400,240) -> 0, zero, present 0):
+// present 0, close 0, then -EBADF; b19: RESURFACE(400,240) -> 0, zero, present 0; WMCAP, a program that is not the desktop
+// program: b20 SYS_SHELL(READY) and SYS_SHELL(0xFF) -> -EACCES, b21 a verb-30 SYS_MSEND frame -> -EINVAL, b22
+// SYS_SPAWN_PATH("/apps/elessar.elf") -> -EACCES, with the kernel's own count of that refusal read by the verdict):
 //   b0  create(128,128) -> id >= 0           b6  create(0,0)        -> -EINVAL
 //   b1  the per-window info entry reads back b7  create(289,10)     -> -EINVAL (over FB_WIN_MAX_W)
 //       magic/128/128 for region slot 0      b8  close(A)           -> 0
@@ -15167,7 +15177,7 @@ static WCB_DONE: AtomicBool = AtomicBool::new(false); // the fixture reached its
 static WCB_WITNESS: AtomicU64 = AtomicU64::new(0); // its reported bitmask
 /// WC-B: every bit of the ledger above (WC-C widened it from 10 to 13 with the side-by-side leg;
 /// FBCON-DMG-PI from 13 to 18 with the banded-present leg).
-const WCB_WITNESS_ALL: u64 = 0xF_FFFF; // BIGWIN: b18, b19
+const WCB_WITNESS_ALL: u64 = 0x7F_FFFF; // BIGWIN: b18, b19; WMCAP: b20..b22
 /// WC-C: the byte the fixture fills its SECOND (64x64) window with — deliberately different from
 /// `WCB_FILL`, so the two `[wc-c]` per-window checksums cannot coincide and a composite that read the
 /// wrong surface for either window is visible in the witness.
@@ -15486,6 +15496,36 @@ __wcb_prog:
     b.ne 9f
     orr  x23, x23, #(1 << 17)
 9:
+    mov  x0, #1                            // (b20) WMCAP: SYS_SHELL(READY) from a program that is not the holder,
+    mov  x8, #80                           // then SYS_SHELL(0xFF): both -EACCES, the op never read.
+    svc  #0
+    cmn  x0, #13
+    b.ne 9f
+    mov  x0, #0xFF
+    mov  x8, #80
+    svc  #0
+    cmn  x0, #13
+    b.ne 9f
+    orr  x23, x23, #(1 << 20)
+9:
+    adr  x0, 5f                            // (b21) WMCAP: a whole, well-formed frame but for its verb (30, the kernel's)
+    mov  x1, #52
+    mov  x8, #{msend}
+    svc  #0
+    cmn  x0, #22
+    b.ne 9f
+    orr  x23, x23, #(1 << 21)
+9:
+    adr  x0, 6f                            // (b22) WMCAP: SYS_SPAWN_PATH("/apps/elessar.elf", argc 0) -> -EACCES
+    mov  x1, #17
+    mov  x2, #0
+    mov  x3, #0
+    mov  x8, #{spawn}
+    svc  #0
+    cmn  x0, #13
+    b.ne 9f
+    orr  x23, x23, #(1 << 22)
+9:
     mov  x0, x23                           // SYS_REPORT(witness bitmask)
     mov  x8, #3
     svc  #0
@@ -15493,11 +15533,22 @@ __wcb_prog:
     mov  x8, #2
     svc  #0
 7:  b 7b
+5:  .byte {m0}, {m1}, {m2}, {m3}, {ver}, {req}, 30, 0, 1, 0, 0, 0
+    .zero 40
+6:  .ascii "/apps/elessar.elf"
 
     .balign 4
     .globl __wcb_blob_end
 __wcb_blob_end:
-"#
+"#,
+    msend = const una_abi::SYS_MSEND,
+    spawn = const una_abi::SYS_SPAWN_PATH,
+    m0 = const una_abi::BUS_MAGIC[0],
+    m1 = const una_abi::BUS_MAGIC[1],
+    m2 = const una_abi::BUS_MAGIC[2],
+    m3 = const una_abi::BUS_MAGIC[3],
+    ver = const una_abi::BUS_VERSION,
+    req = const una_abi::BUS_KIND_REQUEST,
 );
 
 unsafe extern "C" {
@@ -15539,12 +15590,14 @@ fn wcb_launcher(_demo_cpu: usize) {
     install_console_cap(ttbr0 >> 48);
     let entry = base + (&raw const __wcb_prog as usize - bstart) as u64;
     let run_cpu = super::percpu::this_cpu().cpu_index as usize;
+    let refused0 = crate::video::wmcap::spawns_refused();
     super::sched::spawn_user_slot("el0-wcb", entry, sp, ttbr0, run_cpu);
 
     // Verdict: yield (bounded ~2 s) so `el0-wcb` runs to its exit on this core.
     let _ = wait_while_secs(2, || !WCB_DONE.load(Ordering::Acquire));
     let done = WCB_DONE.load(Ordering::Acquire);
-    let w = WCB_WITNESS.load(Ordering::Acquire);
+    // WMCAP b22: -EACCES is also what an absent file may answer, so the bit stands only with the door's own refusal counted.
+    let w = WCB_WITNESS.load(Ordering::Acquire) & if crate::video::wmcap::spawns_refused() == refused0 + 1 { u64::MAX } else { !(1 << 22) };
     let checksum = FB_PRESENT_CHECKSUM.load(Ordering::Acquire);
     let expect = wcb_expected_checksum();
     if done && w == WCB_WITNESS_ALL && checksum == expect {
@@ -17033,7 +17086,7 @@ fn principal_native_string(rec: &PrincipalRecord, out: &mut [u8]) -> Option<usiz
             let w = hex_lower_into(&rec.value, &mut out[PFX.len()..]);
             Some(PFX.len() + w)
         }
-        _ => { #[cfg(feature = "login")] if rec.kind == PRIN_USER { return user_native_string(rec, out); } None } // PRIN_KERNEL_PID (reserved) / unknown -> un-projectable, fail-closed. LOGIN M1: the `user:<name>` kind projects verbatim (file tail). ⚠ LINE-NEUTRAL fold.
+        _ => { #[cfg(feature = "login")] if rec.kind == PRIN_USER { return user_native_string(rec, out); } #[cfg(all(feature = "login", feature = "desktop_firmware"))] if rec.kind == PRIN_DESKTOP { return user_native_string(rec, out); } None } // PRIN_KERNEL_PID (reserved) / unknown -> un-projectable, fail-closed. LOGIN M1: the `user:<name>` kind projects verbatim (file tail). ⚠ LINE-NEUTRAL fold.
     }
 }
 
@@ -24707,7 +24760,7 @@ fn slot_epoch_stamp(asid: u64) {
 /// with any session), which is why a boot with no session is byte-for-byte the pre-SO37 behaviour.
 #[cfg(feature = "login")]
 fn session_epoch_filter(asid: u64, p: PrincipalRecord) -> PrincipalRecord {
-    if p.kind != PRIN_USER {
+    if p.kind != PRIN_USER && !prin_desktop(p.kind) { // WMCAP: the desktop program's claim ends with its session too
         return p;
     }
     let i = asid as usize;
@@ -25281,7 +25334,7 @@ fn session_end_processes(closing: u64) -> (usize, usize) {
         }
         let asid = PROCS[pi].asid.load(Ordering::Acquire);
         let i = asid as usize;
-        if asid == 0 || i >= SLOT_EPOCH.len() || SLOT_EPOCH[i].load(Ordering::Acquire) != closing || slot_ppid_of(asid).kind != PRIN_USER {
+        if asid == 0 || i >= SLOT_EPOCH.len() || SLOT_EPOCH[i].load(Ordering::Acquire) != closing || !matches!(slot_ppid_of(asid).kind, k if k == PRIN_USER || prin_desktop(k)) { // WMCAP: the desktop program of the closing session goes too
             continue;
         }
         let pid = PROCS[pi].pid.load(Ordering::Acquire);
@@ -26656,6 +26709,9 @@ fn sys_spawn_path(path_ptr: u64, path_len: u64, argv_ptr: u64, argc: u64) -> i64
 /// `bg`'s body (with the pipe and the principal rule). `Ok(pid)` once the child is spawned.
 fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, caller: u64, pipe: bool) -> Result<u64, (i64, &'static str)> {
     use crate::fs::vfs::{NodeKind, VfsError};
+    if crate::video::wmcap::spawn_refused(path) {
+        return Err((una_abi::EACCES, "desktop-image")); // WMCAP: the kernel starts the desktop program, nobody else
+    }
     let mt = crate::shell::vfs_mount_table();
     let st = mt.open_read(path, who).map_err(|e| (crate::fs::attrsys::errno_of(&e), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?;
     if st.kind == NodeKind::Dir {
@@ -26695,7 +26751,7 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
     let argv: alloc::vec::Vec<&str> = words.iter().map(|s| s.as_str()).collect();
     let pipe_idx = pipe_reserve(pipe, caller).map_err(|why| (EAGAIN, why))?;
     crate::prof::launching(path);
-    match spawn_user_image_bg_piped(&bytes, &argv, pipe_idx, true, Some(path)) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
+    match spawn_user_image_bg_piped(&bytes, &argv, pipe_idx, true, Some(path), false) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
         Ok((pid, asid, entry)) => {
             crate::video::wm::app_name_arm(crate::video::wm::owner_of_launch(asid), path);
             crate::fs::appres::sight(path);
@@ -27604,7 +27660,7 @@ fn bus_answers_ask(frame: &[u8]) -> bool {
     if frame.len() < crate::bus::BUS_HDR_LEN || frame[5] != crate::bus::BUS_KIND_REPLY {
         return false;
     }
-    let push = frame[8..12] == [0u8; 4] && matches!(frame[6], crate::bus::BUS_VERB_NOTICE | una_abi::BUS_VERB_PREF_CHANGED | una_abi::BUS_VERB_OPEN_ARG);
+    let push = frame[8..12] == [0u8; 4] && matches!(frame[6], crate::bus::BUS_VERB_NOTICE | una_abi::BUS_VERB_PREF_CHANGED | una_abi::BUS_VERB_OPEN_ARG | una_abi::BUS_VERB_SHELL_EVENT);
     !push
 }
 
@@ -27697,7 +27753,7 @@ static ONEINST_NEW: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "desktop_firmware")]
 pub fn spawn_user_image_bg_argv_new(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
     ONEINST_NEW.store(true, Ordering::Release);
-    let r = spawn_user_image_bg_piped(bytes, argv, None, false, argv.first().copied());
+    let r = spawn_user_image_bg_piped(bytes, argv, None, false, argv.first().copied(), false);
     ONEINST_NEW.store(false, Ordering::Release);
     r
 }
@@ -28209,4 +28265,95 @@ impl Drop for Retired {
     fn drop(&mut self) {
         crate::video::wm::surface::free_run(self.1);
     }
+}
+
+// =================================================================================================
+// WMCAP (SHELLPLAT "Elessar", LEDGER SR10297, BP-security-19) — the arch half of `video::wmcap`. TAIL-APPENDED.
+// The desktop program is a principal of its own kind, `desktop:<user>#<uid>`: by VALUE equality it matches no owner row, so
+// it reaches nothing of the user's by name; the epoch it was stamped in ends the claim at Log Out, as it does the user's.
+// =================================================================================================
+
+/// The desktop program's principal kind. Value = the canonical string (at most 8 + 8 + 1 + 10 = 27 of the 30 bytes).
+#[cfg(feature = "desktop_firmware")]
+const PRIN_DESKTOP: u8 = 6;
+
+#[cfg(feature = "login")]
+fn prin_desktop(kind: u8) -> bool {
+    #[cfg(feature = "desktop_firmware")]
+    return kind == PRIN_DESKTOP;
+    #[cfg(not(feature = "desktop_firmware"))]
+    {
+        let _ = kind;
+        false
+    }
+}
+
+/// Replace the loader's stamp with the desktop principal: the open session's user named, or `desktop:system` with none.
+#[cfg(feature = "desktop_firmware")]
+fn desktop_restamp(asid: u64) {
+    const PFX: &[u8] = b"desktop:";
+    let mut value = [0u8; PRIN_VALUE_LEN];
+    value[..PFX.len()].copy_from_slice(PFX);
+    let mut who = [0u8; PRIN_VALUE_LEN];
+    who[..6].copy_from_slice(b"system");
+    #[allow(unused_mut)]
+    let mut n = 6usize;
+    #[cfg(feature = "login")]
+    {
+        let s = { let _irq = IrqGuard::mask_save(); *SESSION.lock() };
+        if s.kind == PRIN_USER && s.len as usize > 5 {
+            n = s.len as usize - 5; // `<name>#<uid>` after `user:`
+            who[..n].copy_from_slice(&s.value[5..5 + n]);
+        }
+    }
+    let n = n.min(PRIN_VALUE_LEN - PFX.len());
+    value[PFX.len()..PFX.len() + n].copy_from_slice(&who[..n]);
+    slot_ppid_stamp(asid, PrincipalRecord { kind: PRIN_DESKTOP, len: (PFX.len() + n) as u8, value });
+    #[cfg(feature = "login")]
+    slot_epoch_stamp(asid);
+}
+
+/// The epoch `asid` was stamped in (0 without `login`).
+#[cfg(feature = "desktop_firmware")]
+fn desktop_epoch(asid: u64) -> u64 {
+    #[cfg(feature = "login")]
+    return SLOT_EPOCH[asid as usize].load(Ordering::Acquire);
+    #[cfg(not(feature = "login"))]
+    {
+        let _ = asid;
+        0
+    }
+}
+
+/// The calling program's (owner key, ASID generation), for the holder check.
+#[cfg(feature = "desktop_firmware")]
+pub fn desk_caller() -> Option<(u64, u64)> {
+    let asid = current_asid();
+    (asid != 0 && asid as usize <= crate::procslot::SLOT_ID_MAX).then(|| (asid, slot_gen(asid as usize)))
+}
+
+/// Wake `owner`'s `SYS_INPUT_WAIT`.
+#[cfg(feature = "desktop_firmware")]
+pub fn desk_wake(owner: u64) {
+    super::sched::futex_wake(input_futex_key(owner), usize::MAX);
+}
+
+/// One verb-30 frame into `owner`'s mailbox: 0, or -EINVAL / -EAGAIN (mailbox full) / -ENOMEM.
+#[cfg(feature = "desktop_firmware")]
+pub fn desk_event(owner: u64, body: &[u8]) -> i64 {
+    if owner == 0 || owner as usize >= BUS_MBOX.len() {
+        return EINVAL;
+    }
+    bus_sem_init_once();
+    if !bus_mbox_has_room(owner) {
+        return EAGAIN;
+    }
+    bus_reply_enqueue(owner, 0, una_abi::BUS_VERB_SHELL_EVENT, 0, body)
+}
+
+/// Start the desktop program from bytes the caller has matched against the pin: `bg`'s body without the one-instance
+/// question, under the desktop principal, the holder record written before the task can run. `(pid, owner)`.
+#[cfg(feature = "desktop_firmware")]
+pub fn spawn_desktop(bytes: &[u8]) -> Result<(u64, u64), &'static str> {
+    spawn_user_image_bg_piped(bytes, &[crate::video::wmcap::PATH], None, false, None, true).map(|(pid, asid, _)| (pid, asid))
 }

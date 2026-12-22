@@ -153,6 +153,9 @@ pub extern "C" fn _start() -> ! {
     if una_abi::args().and_then(|a| a.get(1)) == Some(b"win".as_slice()) {
         win_verb(una_abi::args().and_then(|a| a.get(2)).unwrap_or(b"")); // BIGWIN: never returns
     }
+    if una_abi::args().and_then(|a| a.get(1)) == Some(b"shell".as_slice()) {
+        shell_verb(); // ELESSAR: never returns
+    }
     let mut bits = 0u64;
     // 1. static: the BSS must arrive zeroed, then fill + checksum.
     let arr = unsafe { &mut *core::ptr::addr_of_mut!(ARR) };
@@ -555,3 +558,37 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 #[used]
 #[link_section = ".note.unaos.app"]
 static APP_NOTE: una_abi::AppNote = una_abi::AppNote::new(0);
+
+// --- ELESSAR: `big shell` — a program that is NOT the desktop program asks for its powers (`tests elessar` reads the bits) ---
+//
+// Bits: 0x01 SYS_SHELL(READY) | 0x02 SYS_SHELL(LAYER_OPEN) | 0x04 an unknown op, all -EACCES; 0x08 SYS_SPAWN_PATH of the
+// desktop image in another case -EACCES; 0x10 a kernel-only verb-30 frame -EINVAL; 0x20 the same frame as `ls` is taken.
+fn shell_verb() -> ! {
+    let shell = |op: u64| unsafe { sys4(una_abi::SYS_SHELL, op, una_abi::SHELL_BAND_OVERLAY, 64 << 32 | 64, 0) as i64 };
+    let mut bits = 0u64;
+    for (bit, op) in [(1, una_abi::SHELL_OP_READY), (2, una_abi::SHELL_OP_LAYER_OPEN), (4, 0xFF)] {
+        if shell(op) == una_abi::EACCES {
+            bits |= bit;
+        }
+    }
+    let p = b"/apps/elessar.elf";
+    if unsafe { sys4(una_abi::SYS_SPAWN_PATH, p.as_ptr() as u64, p.len() as u64, 0, 0) as i64 } == una_abi::EACCES {
+        bits |= 8;
+    }
+    let mut f = [0u8; una_abi::BUS_HDR_LEN];
+    f[..4].copy_from_slice(&una_abi::BUS_MAGIC);
+    f[4] = una_abi::BUS_VERSION;
+    f[5] = una_abi::BUS_KIND_REQUEST;
+    f[8] = 1;
+    let mut send = |verb: u8| {
+        f[6] = verb;
+        unsafe { sys3(una_abi::SYS_MSEND, f.as_ptr() as u64, f.len() as u64, 0) as i64 }
+    };
+    if send(una_abi::BUS_VERB_SHELL_EVENT) == una_abi::EINVAL {
+        bits |= 0x10;
+    }
+    if send(una_abi::BUS_VERB_LS) == 0 {
+        bits |= 0x20;
+    }
+    exit(bits)
+}

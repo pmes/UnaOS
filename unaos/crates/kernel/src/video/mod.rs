@@ -1297,3 +1297,9 @@ pub mod zoom;
 pub mod look; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] pub mod softy; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] pub mod perfhud; #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] pub mod lock; // AUTOLOCK (B712): the session lock (video/lock.rs) — the login screen's gate. LINE-NEUTRAL fold, code first. // PERFHUD (B710): the performance overlay (Win+F12, Settings > Accessibility > Show performance); the toggle on both desktop families, the glass half x86 `wc`. LINE-NEUTRAL fold, code first
 
 #[cfg(feature = "dicc")] pub mod colour; // KERNEL-DISPLAY-ICC (LEDGER SR372): the panel's display transform (icc_core `DisplayTransform` from the EDID), the scanout copy filter's LAST stage (BP-video-25). Tail-appended so no line above moves
+
+// WMCAP (SHELLPLAT "Elessar", SR10297): the desktop program's capability — holder record, pin, `SYS_SHELL`, the wake word.
+// Compiled on every image (the spawn door's refusal and the -EACCES answer); the holder half is the desktop builds'.
+pub mod wmcap;
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+pub mod elessarapp;
