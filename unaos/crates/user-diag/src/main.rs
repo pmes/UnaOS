@@ -43,7 +43,7 @@ static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk();
 
 use diag_core::apply::{self, ReadAt, Span};
 use diag_core::{diff, fixture, owners, prompt, record, witness, Out};
-use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, PATH_W_UNLINK, SYS_EXIT, SYS_PATH_WRITE};
+use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, PATH_W_UNLINK, SYS_EXIT};
 use vein_core::claude::{Event, Msg, Params};
 use vein_core::prefs::{KeyState, Plan};
 use vein_ring3::sys::{sys, write};
@@ -129,7 +129,7 @@ fn pwrite1(req: &mut [u8], path: &str, flags: u16, off: u64, data: &[u8]) -> i64
     }
     let n = hdr(req, path, flags, off);
     req[n..n + data.len()].copy_from_slice(data);
-    sys(SYS_PATH_WRITE, req.as_ptr() as u64, (n + data.len()) as u64, 0, 0)
+    vein_ring3::files::path_write1(req, n + data.len())
 }
 
 /// Create-or-truncate `path` (parents made) and write `data`, chunked.

@@ -22,7 +22,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, SYS_PATH_WRITE, SYS_WHOAMI};
+use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, SYS_WHOAMI};
 
 use crate::sys::sys;
 
@@ -84,7 +84,7 @@ pub fn write(path: &str, data: &[u8]) -> i64 {
         req.extend_from_slice(&(off as u64).to_le_bytes());
         req.extend_from_slice(path.as_bytes());
         req.extend_from_slice(chunk);
-        let r = sys(SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+        let r = vein_ring3::files::path_write1(&req, req.len());
         if r < 0 {
             return r;
         }

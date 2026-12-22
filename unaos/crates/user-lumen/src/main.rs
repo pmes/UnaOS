@@ -1475,7 +1475,7 @@ fn path_rename(from: &[u8], to: &[u8]) -> i64 {
     req[2..4].copy_from_slice(&una_abi::PATH_W_RENAME.to_le_bytes());
     req[16..16 + from.len()].copy_from_slice(from);
     req[16 + from.len()..n].copy_from_slice(to);
-    sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0)
+    files::path_write1(req, n)
 }
 
 /// Create `<home>/.Trash` when it is missing: write a placeholder with `PATH_W_MKDIRS`, then unlink it.
@@ -1503,7 +1503,7 @@ fn make_trash_dir(home: &[u8]) -> i64 {
     req[0..2].copy_from_slice(&(n as u16).to_le_bytes());
     req[2..4].copy_from_slice(&una_abi::PATH_W_UNLINK.to_le_bytes());
     req[16..16 + n].copy_from_slice(&p[..n]);
-    sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, (16 + n) as u64, 0, 0)
+    files::path_write1(req, 16 + n)
 }
 
 fn hist_init() {

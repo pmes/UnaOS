@@ -53,7 +53,7 @@ use holocron_core::wire::{self, status, Request, RingState};
 use holocron_core::zero::Key;
 use una_abi::{
     EEXIST, ENOENT, PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_R_LIST, PATH_W_MKDIRS, PATH_W_TRUNC, PATH_W_UNLINK, STAT_HAS_ID, SYS_EXIT,
-    SYS_GETRANDOM, SYS_KDF, SYS_MRECV, SYS_MSEND, SYS_PATH_WRITE, SYS_WHOAMI,
+    SYS_GETRANDOM, SYS_KDF, SYS_MRECV, SYS_MSEND, SYS_WHOAMI,
 };
 use vein_ring3::sys::{sys, write};
 
@@ -253,7 +253,7 @@ fn write_all(path: &str, data: &[u8]) -> Result<(), StoreError> {
         let first = done == 0;
         let flags = if first { PATH_W_TRUNC | PATH_W_MKDIRS } else { 0 };
         let mut req = path_req(path, flags, done as u64, &data[done..done + step]).ok_or(StoreError)?;
-        let r = sys(SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+        let r = vein_ring3::files::path_write1(&req, req.len());
         holocron_core::zero::wipe(&mut req);
         if r < 0 || (r == 0 && step > 0) {
             // READSIDE (SR10244): the first call truncates (the safe replace is a later step), so a refusal at any step
@@ -347,7 +347,7 @@ impl Store for PathStore {
 /// `PATH_W_UNLINK` one path: `Ok(false)` when it did not exist.
 fn unlink(path: &str) -> Result<bool, StoreError> {
     let req = path_req(path, PATH_W_UNLINK, 0, &[]).ok_or(StoreError)?;
-    match sys(SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0) {
+    match vein_ring3::files::path_write1(&req, req.len()) {
         r if r >= 0 => Ok(true),
         ENOENT => Ok(false),
         _ => Err(StoreError),

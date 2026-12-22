@@ -75,7 +75,7 @@ pub fn errno_text(e: i64) -> &'static str {
         una_abi::EACCES => "EACCES (refused by the ownership ACL for this program's principal, or APPTRUST: answer the Open question first)",
         una_abi::E2BIG => "E2BIG (the image exceeds the user window, or the words exceed the args page)",
         una_abi::ENOEXEC => "ENOEXEC (not an ELF64 program for this machine)",
-        una_abi::EAGAIN => "EAGAIN (the loader refused: process table or memory's limit, or the disk stayed busy)",
+        una_abi::EAGAIN => "EAGAIN (busy: the disk, the process table or memory. Try again)",
         una_abi::EIO => "EIO (short read)",
         una_abi::ENOENT => "ENOENT (no such file or directory)",
         una_abi::EISDIR => "EISDIR (a directory: use ls)",
@@ -169,7 +169,7 @@ pub fn write_file(path: &str, data: &[u8]) -> Result<usize, i64> {
         let step = (data.len() - done).min(una_abi::PATH_IO_MAX);
         let flags = if done == 0 { una_abi::PATH_W_TRUNC } else { 0 };
         let req = path_req(path, flags, done as u64, &data[done..done + step]).ok_or(una_abi::EINVAL)?;
-        let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+        let r = files::path_write1(&req, req.len()); // READSIDE10 (SR10256): a busy volume is asked again, 2 s at most
         if r < 0 {
             return Err(r);
         }
@@ -186,7 +186,7 @@ pub fn write_file(path: &str, data: &[u8]) -> Result<usize, i64> {
 /// UNAIDE2 (LEDGER SR111): remove the file at `path` — one SYS_PATH_WRITE with PATH_W_UNLINK (empty data, offset 0).
 pub fn unlink(path: &str) -> Result<(), i64> {
     let req = path_req(path, una_abi::PATH_W_UNLINK, 0, &[]).ok_or(una_abi::EINVAL)?;
-    let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+    let r = files::path_write1(&req, req.len());
     if r < 0 {
         Err(r)
     } else {
@@ -200,7 +200,7 @@ pub fn unlink(path: &str) -> Result<(), i64> {
 pub fn mkdir(dir: &str) -> Result<(), i64> {
     let keep = alloc::format!("{}/.keep", dir.trim_end_matches('/'));
     let req = path_req(&keep, una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS, 0, &[]).ok_or(una_abi::EINVAL)?;
-    let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+    let r = files::path_write1(&req, req.len());
     if r < 0 {
         return Err(r);
     }
@@ -238,7 +238,7 @@ pub fn rename(from: &str, to: &str) -> Result<(), i64> {
         return Err(una_abi::EINVAL);
     }
     let req = path_req(from, una_abi::PATH_W_RENAME, 0, to.as_bytes()).ok_or(una_abi::EINVAL)?;
-    let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+    let r = files::path_write1(&req, req.len());
     if r < 0 {
         Err(r)
     } else {

@@ -490,9 +490,24 @@ pub fn size(f: Files, path: &[u8], scratch: &mut [u8]) -> i64 {
 }
 
 /// One SYS_PATH_WRITE of the built request `req[..n]`, the identical request asked again on `-EAGAIN` (busykernel R7:
-/// the kernel never repeats a write; repeating the identical request is safe). Never used for a rename.
-fn path_write1(req: &[u8], n: usize) -> i64 {
-    retry_busy(|| sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0))
+/// the kernel never repeats a write; repeating the identical request is safe). READSIDE10 (SR10256): THE one road to
+/// SYS_PATH_WRITE for every ring-3 program. Two requests are not plain repeats: a rename is asked once (one that landed and
+/// answered busy would be asked into `-ENOENT`), and an unlink that finds nothing AFTER a busy answer has landed (0).
+pub fn path_write1(req: &[u8], n: usize) -> i64 {
+    write1_on(req, |f| retry_busy(f), &mut || sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0))
+}
+
+fn write1_on(req: &[u8], retry: impl FnOnce(&mut dyn FnMut() -> i64) -> i64, call: &mut dyn FnMut() -> i64) -> i64 {
+    let flags = if req.len() >= 4 { u16::from_le_bytes([req[2], req[3]]) } else { 0 };
+    if flags & una_abi::PATH_W_RENAME != 0 {
+        return call();
+    }
+    let mut asks = 0u32;
+    let r = retry(&mut || {
+        asks += 1;
+        call()
+    });
+    if r == ENOENT && asks > 1 && flags & una_abi::PATH_W_UNLINK != 0 { 0 } else { r }
 }
 
 /// The PATH arm of [`append`], its one write injected (`write1` = one SYS_PATH_WRITE of the request, -EAGAIN asked again
@@ -641,6 +656,23 @@ mod tests {
         assert_eq!(retry_busy_on(&c, || EAGAIN), EAGAIN);
         assert_eq!(t.get(), BUSY_RETRY_MS);
         assert_eq!(retry_busy_on(&c, || EIO), EIO); // any other answer stands
+    }
+
+    #[test]
+    fn a_rename_is_asked_once_and_a_landed_unlink_is_done() {
+        // The kernel's side: busy first, then what a request that HAD landed finds.
+        let run = |flags: u16| {
+            let mut req = [0u8; 16];
+            req[2..4].copy_from_slice(&flags.to_le_bytes());
+            let t = Cell::new(0);
+            let c = Clock { t: &t, pauses: Cell::new(0) };
+            let mut asks = 0;
+            let r = write1_on(&req, |f| retry_busy_on(&c, f), &mut || { asks += 1; if asks == 1 { EAGAIN } else { ENOENT } });
+            (r, asks)
+        };
+        assert_eq!(run(una_abi::PATH_W_RENAME), (EAGAIN, 1));
+        assert_eq!(run(una_abi::PATH_W_UNLINK), (0, 2));
+        assert_eq!(run(una_abi::PATH_W_TRUNC), (ENOENT, 2));
     }
 
     #[test]
