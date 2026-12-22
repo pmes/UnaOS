@@ -1801,24 +1801,29 @@ impl NativeBackend {
     /// `write` / `write_by_program`: `spent` = the program's open, `None` = everybody else.
     fn write_kept(&self, rel: &str, offset: u64, data: &[u8], principal: &str, spent: Option<&AtomicBool>) -> Result<usize, VfsError> {
         let path = native_abs(rel);
-        crate::fs::unafs::with_unafs_write(|fs| {
+        let mut kept = false;
+        let r = crate::fs::unafs::with_unafs_write(|fs| {
+            kept = false; // a rerun of this closure starts over
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
             native_write_authz(fs, id, principal)?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory);
             }
-            kept_by(fs, id, offset < ino.size, spent, |fs| crate::fs::unafs::diskfull::write_root(fs, self.volume_name(), id, offset, data)) // DISKFULL (B699): a full volume -> `Backend("nospace")` (-ENOSPC); any failure discards the failed write's residue
+            kept_by(fs, id, offset < ino.size, spent, &mut kept, |fs| crate::fs::unafs::diskfull::write_root(fs, self.volume_name(), id, offset, data)) // DISKFULL (B699): a full volume -> `Backend("nospace")` (-ENOSPC); any failure discards the failed write's residue
                 ?; // DISKFULL (B699): LINE-NEUTRAL — the old `.map_err(.. "unafs-write")` is `write_root`'s own spelling now
             Ok(data.len())
         })
-        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }) // DISKFULL (B699): the toast, after the hold, at most once a minute
+        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }); // DISKFULL (B699): the toast, after the hold, at most once a minute
+        landed(r, spent, kept)
     }
 
     /// `truncate` / `truncate_by_program`, as [`write_kept`](Self::write_kept).
     fn truncate_kept(&self, rel: &str, size: u64, principal: &str, spent: Option<&AtomicBool>) -> Result<(), VfsError> {
         let path = native_abs(rel);
-        crate::fs::unafs::with_unafs_write(|fs| {
+        let mut kept = false;
+        let r = crate::fs::unafs::with_unafs_write(|fs| {
+            kept = false; // as `write_kept`
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
             native_write_authz(fs, id, principal)?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
@@ -1842,24 +1847,33 @@ impl NativeBackend {
             // shrink (`truncate_data`: same inode, blocks past the end released,
             // the tail block CoW'd zeroed) — flight 23's SYSKAT2 check 19 was a
             // native shrink refused here and EIO'd by the Linux shim's fallback.
-            kept_by(fs, id, true, spent, |fs| fs.truncate_data(id, size)).map_err(|e| match e { ::unafs::fs::FileSystemError::NoSpace => VfsError::Backend(crate::fs::unafs::diskfull::NOSPACE), _ => { crate::fs::unafs::request_mount_discard(); VfsError::Backend("unafs-truncate") } })?; // UNAFSPERMIT (SR10262) K2: a shrink on a full volume (it needs the CoW tail) is NoSpace -> -ENOSPC, the unwound instance kept. crawl B 10: a failed shrink's in-RAM version references and allocations are discarded inside the hold, as `write_root` does
+            kept_by(fs, id, true, spent, &mut kept, |fs| fs.truncate_data(id, size)).map_err(|e| match e { ::unafs::fs::FileSystemError::NoSpace => VfsError::Backend(crate::fs::unafs::diskfull::NOSPACE), _ => { crate::fs::unafs::request_mount_discard(); VfsError::Backend("unafs-truncate") } })?; // UNAFSPERMIT (SR10262) K2: a shrink on a full volume (it needs the CoW tail) is NoSpace -> -ENOSPC, the unwound instance kept. crawl B 10: a failed shrink's in-RAM version references and allocations are discarded inside the hold, as `write_root` does
             Ok(())
         })
-        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }) // crawl B 9: the full-disk toast, after the hold, as `write`
+        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }); // crawl B 9: the full-disk toast, after the hold, as `write`
+        landed(r, spent, kept)
     }
 }
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 /// UNLINKRING-SAVE (SR10262, review N3): run the crate's write `op` on file `id` under THE HISTORY RULE. A program (`spent` =
 /// its open's flag) keeps a version only when the write replaces contents (`replaces`), the file already has versions, and
-/// this open kept none yet. The mount's own versioning is put back before the hold ends, whatever `op` answered.
-fn kept_by<T, E>(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, replaces: bool, spent: Option<&AtomicBool>, op: impl FnOnce(&mut crate::fs::unafs::KernelUnaFS) -> Result<T, E>) -> Result<T, E> {
+/// this open kept none yet. The mount's own versioning is put back before the hold ends, whatever `op` answered. `kept` says
+/// that THIS run kept one: nothing has landed yet, and the hold's closure may run again, so `spent` is not touched here ([`landed`]).
+fn kept_by<T, E>(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, replaces: bool, spent: Option<&AtomicBool>, kept: &mut bool, op: impl FnOnce(&mut crate::fs::unafs::KernelUnaFS) -> Result<T, E>) -> Result<T, E> {
     let (Some(spent), was) = (spent, fs.versioning()) else { return op(fs) };
     let keep = was && replaces && !spent.load(Ordering::Acquire) && fs.versions(id).is_ok_and(|v| !v.is_empty());
     fs.set_versioning(keep);
     let r = op(fs);
     fs.set_versioning(was);
-    if keep && r.is_ok() {
+    *kept = keep && r.is_ok();
+    r
+}
+
+/// The write's last answer, after the commit: only a version that landed spends the open's one.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn landed<T>(r: Result<T, VfsError>, spent: Option<&AtomicBool>, kept: bool) -> Result<T, VfsError> {
+    if let (Ok(_), Some(spent), true) = (&r, spent, kept) {
         spent.store(true, Ordering::Release);
     }
     r
