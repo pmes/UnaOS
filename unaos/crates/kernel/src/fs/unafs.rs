@@ -6675,7 +6675,7 @@ pub fn relabel_move(from: &str, to: Option<&str>, kv: &[(String, Option<Attribut
         let (d, l) = p.rsplit_once('/')?;
         (!l.is_empty()).then_some((if d.is_empty() { "/" } else { d }, l))
     }
-    with_unafs_write(|fs| {
+    batch_write(|fs| {
         let id = fs.resolve_path(from).map_err(|_| "no-such-folder")?;
         let mv = match to {
             None => None,
@@ -6690,25 +6690,42 @@ pub fn relabel_move(from: &str, to: Option<&str>, kv: &[(String, Option<Attribut
             }
         };
         let grants: Vec<String> = fs.read_inode(id).map_err(|_| "read")?.attributes.keys().filter(|k| k.starts_with("grants:")).cloned().collect();
+        for k in &grants {
+            fs.remove_attribute(id, k).map_err(|_| "write")?;
+        }
+        for (k, v) in kv {
+            match v {
+                Some(v) => fs.set_attribute(id, k.clone(), v.clone()).map_err(|_| "write")?,
+                None if matches!(fs.get_attribute(id, k), Ok(None)) => {}
+                None => fs.remove_attribute(id, k).map_err(|_| "write")?,
+            }
+        }
+        if let Some((sp, sl, dp, dl)) = &mv {
+            fs.rename(*sp, sl, *dp, dl).map_err(|_| "write")?;
+        }
+        Ok(())
+    })
+    .unwrap_or(Err("busy"))
+}
+
+/// HELDHOME (SR10305): run `f`'s writes as ONE commit. `None`: the volume did not take it (busy, or the commit failed) and
+/// nothing of it landed. An `Err` from `f` discards what it staged. `f` may run more than once.
+pub fn batch_write<R, E>(mut f: impl FnMut(&mut KernelUnaFS) -> Result<R, E>) -> Option<Result<R, E>> {
+    with_unafs_write(|fs| {
         fs.set_autocommit(false);
-        let mut ok = grants.iter().all(|k| fs.remove_attribute(id, k).is_ok());
-        ok = ok
-            && kv.iter().all(|(k, v)| match v {
-                Some(v) => fs.set_attribute(id, k.clone(), v.clone()).is_ok(),
-                None => matches!(fs.get_attribute(id, k), Ok(None)) || fs.remove_attribute(id, k).is_ok(),
-            });
-        if let (true, Some((sp, sl, dp, dl))) = (ok, &mv) {
-            ok = fs.rename(*sp, sl, *dp, dl).is_ok();
-        }
+        let r = f(fs);
+        #[allow(unused_mut)]
+        let mut landed = true;
         #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] // under `wc` the commit is `with_unafs_write`'s
-        {
-            ok = ok && fs.commit().is_ok();
+        if r.is_ok() {
+            landed = fs.commit().is_ok();
         }
-        if !ok {
+        if r.is_err() || !landed {
             request_mount_discard();
         }
         fs.set_autocommit(true);
-        if ok { Ok(()) } else { Err("write") }
+        landed.then_some(r)
     })
-    .map_err(|_| "busy")?
+    .ok()
+    .flatten()
 }

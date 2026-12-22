@@ -3677,6 +3677,21 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Depth-first walk: does directory `dir_id` live anywhere inside the
     /// subtree rooted at `root_id`?
     fn is_descendant_of(&mut self, dir_id: u64, root_id: u64) -> Result<bool, FileSystemError> {
+        // HELDHOME (SR10305): by the parent ids, up from `dir_id` — a few reads, where the walk below lists the whole tree
+        // under `root_id`. An object with no recorded parent (an earlier volume version) still takes the walk.
+        let mut up = dir_id;
+        for _ in 0..4096 {
+            if up == root_id {
+                return Ok(dir_id != root_id);
+            }
+            if up == self.superblock.root_inode {
+                return Ok(false);
+            }
+            up = self.read_inode(up)?.parent;
+            if up == 0 {
+                break;
+            }
+        }
         let mut stack = alloc::vec![root_id];
         while let Some(id) = stack.pop() {
             for entry in self.ls(id)? {
@@ -4422,6 +4437,15 @@ impl<D: BlockDevice> UnaFS<D> {
         let gone = old.map(|o| self.name_facts(id, &o)).unwrap_or_default();
         let born = self.name_facts(id, name);
         self.index_apply(&gone, &born)
+    }
+
+    /// Record `parent` and `name` on an object of an earlier volume version that has neither, so that it is found by its
+    /// parent like the rest (HELDHOME SR10305). One transaction.
+    pub fn relink(&mut self, id: u64, parent: u64, name: &str) -> Result<(), FileSystemError> {
+        self.txn_guard(|fs| {
+            fs.relink_inode(id, parent, name)?;
+            fs.maybe_commit()
+        })
     }
 
     /// Identity, size, parent link and timestamps of an inode (the kernel's

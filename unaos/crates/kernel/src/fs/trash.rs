@@ -495,3 +495,8 @@ pub fn empty_counted() -> Result<(usize, u64, u64), String> {
     serial_println!("[trash] emptied items={} bytes={} ms={}", n, bytes, ms);
     Ok((n, bytes, ms))
 }
+
+/// HELDHOME (SR10305): something other than these verbs put an item in a Trash (the Dock reads it on this change).
+pub fn changed() {
+    TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
