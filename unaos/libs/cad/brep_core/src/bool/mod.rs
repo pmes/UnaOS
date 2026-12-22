@@ -86,7 +86,7 @@ use crate::Refusal;
 use crate::build::Seg2;
 use crate::classify::{
     Body, Class, FaceGeo, Located, Where, all_faces, area2, axis_cylinder, class_of, face_geo, from2, in_face, inner_point,
-    outward, plane_frame, seg2, start_angle, to2, where2,
+    outward, plane_frame, seg2, start_angle, start_bend, to2, where2,
 };
 use crate::curve::{Curve, Frame};
 use crate::section::Oval;
@@ -677,6 +677,19 @@ fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
     }
 }
 
+/// CORNER-RIB (LEDGER SR1666): whether round face `fi` of operand `k` ends at `m` on an edge past which its own body goes on in a flat
+/// lying on the other operand's flat `fo` (a fillet's tangent line, a gusset drawn down onto the plate). There the two bodies share that
+/// flat and the line is the round's edge printed on `fo`, nothing touches in passing. Any other tangent stays refused: a rod lying on a
+/// plate, a hole that grazes a side, though a seam should stand on the line.
+#[allow(clippy::too_many_arguments)]
+fn flows_on(s: &Brep, k: usize, fi: usize, fo: usize, efaces: &[Vec<u32>], cosurf: &[(usize, usize)], m: Vec3, tol: Tol) -> bool {
+    s.edges.iter().zip(efaces).any(|(e, fs)| {
+        fs.contains(&(fi as u32))
+            && curve_dist(&e.curve, m) <= tol.lin
+            && fs.iter().any(|&g| s.faces[g as usize].surface.kind() == SurfaceKind::Plane && cosurf.contains(&if k == 0 { (g as usize, fo) } else { (fo, g as usize) }))
+    })
+}
+
 /// The boundary pieces (working edges) of a face, from its edges' piece rows.
 fn bound_of(fedges: &[u32], pieces: &[Vec<(u32, bool)>]) -> Vec<u32> {
     fedges.iter().flat_map(|&e| pieces[e as usize].iter().map(|p| p.0)).collect()
@@ -956,7 +969,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             if wa == Where::Outside || wb == Where::Outside || (wa == Where::Boundary && wb == Where::Boundary) {
                 continue;
             }
-            if outward(&a.faces[fa], m)?.cross(outward(&b.faces[fb], m)?).mag() <= tol.ang {
+            let flows = (wa == Where::Boundary && flows_on(a, 0, fa, fb, &efaces[0], &cosurf, m, tol)) || (wb == Where::Boundary && flows_on(b, 1, fb, fa, &efaces[1], &cosurf, m, tol));
+            if !flows && outward(&a.faces[fa], m)?.cross(outward(&b.faces[fb], m)?).mag() <= tol.ang {
                 return Err(contact("tangent faces", 0, ida, idb));
             }
             if wa == Where::Boundary || wb == Where::Boundary {

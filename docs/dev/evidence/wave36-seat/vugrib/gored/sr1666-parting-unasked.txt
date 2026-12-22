@@ -1,0 +1,10 @@
+brep_core/src/bool/split.rs
+- * l * l * 0.5 <= PARTED * tol.lin
++ * l * l * 0.5 <= 0.0 * PARTED
+cargo test -p brep_core --lib: exit 101
+test boolean::split::tests::edges_that_part_by_less_than_the_tolerance_are_not_ordered ... FAILED
+thread 'boolean::split::tests::edges_that_part_by_less_than_the_tolerance_are_not_ordered' (25087) panicked at unaos/libs/cad/brep_core/src/bool/split.rs:717:13:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p brep_core --lib`
+assertion `left == right` failed: a gap of 0.00000099: Ok([[0, 4, 3], [1, 2, 5]])
+restored: sha256 f666a5970706c480a41214860753937f9b5855fef79b6cf47ca0befd31197133
