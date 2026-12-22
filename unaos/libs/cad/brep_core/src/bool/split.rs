@@ -182,7 +182,7 @@ fn split_cylinder(
                 let zb = (e.curve.point(e.t1) - f.o).dot(f.z);
                 libm::fabs(za.min(zb) - uv.v0) > tol.lin || libm::fabs(za.max(zb) - uv.v1) > tol.lin
             }
-            Curve::CylCyl(_) | Curve::Ellipse { .. } => true,
+            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) => true,
             _ => false,
         }
     };
@@ -502,7 +502,7 @@ fn split_cut(
     };
     // Per piece: its u advance (forward), v at its start and end, an arc's midpoint u, the u from its start to there, and a
     // cross section's curve (CUT-CROSS, SR1562).
-    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<Section>)> = Vec::with_capacity(ws.len());
+    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<Bow>)> = Vec::with_capacity(ws.len());
     for &w in &ws {
         let e = &we[w as usize];
         let z = |t: f64| (e.curve.point(t) - f.o).dot(f.z);
@@ -515,8 +515,9 @@ fn split_cut(
             }
             c => {
                 let c = Section::of(c).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
-                let (on, tm) = (c.on(&f), (e.t0 + e.t1) * 0.5);
-                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(c)));
+                let w = c.own(&rd, e.t0, e.t1);
+                let (on, tm) = (w.c.on(&f), (w.ta + w.tb) * 0.5);
+                info.push((on.du(w.ta, w.tb), z(e.t0), z(e.t1), Some(u_of(w.c.point(tm))), on.du(w.ta, tm), Some(w)));
             }
         }
     }
@@ -533,8 +534,8 @@ fn split_cut(
         // The arrangement reads only the direction a dart leaves in: a cross section's is its tangent there.
         heads.push(match bow {
             Some(c) => {
-                let (t, s) = if d % 2 == 0 { (w.t0, 1.0) } else { (w.t1, -1.0) };
-                let (du, dv) = c.on(&f).speed(t);
+                let s = if d % 2 == 0 { 1.0 } else { -1.0 } * (c.tb - c.ta).signum();
+                let (du, dv) = c.c.on(&f).speed(if d % 2 == 0 { c.ta } else { c.tb });
                 Seg2::Line(Vec2::ZERO, Vec2::new(du * r * s, dv * s))
             }
             None => segs[d],
@@ -591,9 +592,8 @@ fn split_cut(
                     .enumerate()
                     .map(|(i, &d)| {
                         let (_, va, vb, _, _, bow) = info[d / 2];
-                        let w = &we[ws[d / 2] as usize];
-                        let ((va, vb), (ta, tb)) = if d % 2 == 0 { ((va, vb), (w.t0, w.t1)) } else { ((vb, va), (w.t1, w.t0)) };
-                        Piece { ua: u(i), va, ub: u(i + 1), vb, bow: bow.map(|c| Bow { c, ta, tb }) }
+                        let (va, vb) = if d % 2 == 0 { (va, vb) } else { (vb, va) };
+                        Piece { ua: u(i), va, ub: u(i + 1), vb, bow: bow.map(|c| if d % 2 == 0 { c } else { Bow { ta: c.tb, tb: c.ta, ..c } }) }
                     })
                     .collect(),
             );

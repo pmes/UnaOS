@@ -912,12 +912,16 @@ impl Brep {
 
     /// MOUTH (SR1633): which mouth of its hole edge `e` is, 1 or 2 along the hole wall's own axis; None for any other edge.
     fn mouth_of(&self, adj: &Adj, e: u32) -> Option<u32> {
-        let Curve::CylCyl(c) = &self.edges.get(e as usize)?.curve else { return None };
+        let (hole, r, far) = match &self.edges.get(e as usize)?.curve {
+            Curve::CylCyl(c) => (c.f, c.r, c.far),
+            Curve::ConeCyl(c) => (c.f, c.r, c.far), // CONE-CYL (SR1665): a round hole's two mouths in a taper
+            _ => return None,
+        };
         let wall = adj.uses.get(e as usize)?.iter().filter_map(|&u| face_of(self, u)).find_map(|f| match self.faces[f as usize].surface {
-            Surface::Cylinder { f, r } if r == c.r && libm::fabs(f.z.dot(c.f.z)) > 0.5 && f.z.cross(c.f.z).mag() < 1e-6 => Some(f),
+            Surface::Cylinder { f, r: w } if w == r && libm::fabs(f.z.dot(hole.z)) > 0.5 && f.z.cross(hole.z).mag() < 1e-6 => Some(f),
             _ => None,
         })?;
-        Some(if c.far == (wall.z.dot(c.f.z) > 0.0) { 2 } else { 1 })
+        Some(if far == (wall.z.dot(hole.z) > 0.0) { 2 } else { 1 })
     }
 
     fn mouth_ref(&self, e: u32) -> Option<Ref> {

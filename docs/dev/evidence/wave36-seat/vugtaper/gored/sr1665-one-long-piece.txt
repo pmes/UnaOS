@@ -1,0 +1,19 @@
+brep_core/src/conecyl.rs
+- FRAC_PI_4.min(1.6 * self.depth())
++ TAU
+cargo test -p brep_core --test cone_cyl: exit 101
+test a_round_hole_across_a_taper ... FAILED
+test the_curve_is_on_both_surfaces_and_read_on_either ... FAILED
+test a_countersink_into_a_plain_hole ... FAILED
+test countersinks_into_each_other_and_into_a_counterbore ... FAILED
+thread 'a_round_hole_across_a_taper' (28925) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:54:5:
+thread 'the_curve_is_on_both_surfaces_and_read_on_either' (28928) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:279:5:
+thread 'a_countersink_into_a_plain_hole' (28924) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:54:5:
+thread 'countersinks_into_each_other_and_into_a_counterbore' (28926) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:54:5:
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+error: test failed, to rerun pass `-p brep_core --test cone_cyl`
+taper 12 -0.05, hole r 2.5 off 0 lean 0, seam 0: 14818.034775610025 vs 14818.03477864128
+assertion failed: (turn(-1.0) - TAU).abs() < 1e-12 && turn(-7.0).abs() < 1e-12
+82 deg, hole r 3 at 5.5, seam 3.141592653589793: 11504.864758437132 vs 11504.864758540372
+sinks 6 3, 4.2 apart, seam 2: 11599.718469874126 vs 11599.718406896194
+restored: sha256 bb1abd2190cf6914ee2b74a5c0d94bfb013fc204167b125628748912e5aa9793

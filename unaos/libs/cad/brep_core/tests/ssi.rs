@@ -136,10 +136,12 @@ fn tangent_pairs_refuse_undecided_and_the_rest_keep_not_closed_form() {
     assert_eq!(intersect(&cyl4, &tor, T), tangent(SurfaceKind::Cylinder, SurfaceKind::Torus));
     let s = |x: f64| Surface::Sphere { f: frame(v(x, 0.0, 0.0), Vec3::Z), r: 1.0 };
     assert_eq!(intersect(&s(0.0), &s(2.0), T), tangent(SurfaceKind::Sphere, SurfaceKind::Sphere));
-    // Still not closed-form: skew axes, an oblique plane on a torus, offset axes.
+    // Still not closed-form: an oblique plane on a torus, offset axes. A cylinder across a cone was one until CONE-CYL (SR1665): the two
+    // mouths of a hole through a taper.
     let skew = Surface::Cylinder { f: frame(Vec3::ZERO, Vec3::X), r: 1.0 };
     let nc = |a, b| Err(Refusal::NotClosedForm { a, b });
-    assert_eq!(intersect(&skew, &narrowing(), T), nc(SurfaceKind::Cylinder, SurfaceKind::Cone));
+    let across = intersect(&skew, &narrowing(), T);
+    assert!(matches!(&across, Ok(Intersection::Curves(c)) if c.len() == 2 && c.iter().all(|c| matches!(c, Curve::ConeCyl(_)))), "{across:?}");
     let g = 30f64.to_radians();
     assert_eq!(intersect(&plane(Vec3::ZERO, v(0.0, g.sin(), g.cos())), &tor, T), nc(SurfaceKind::Plane, SurfaceKind::Torus));
     let off = Surface::Torus { f: frame(v(0.5, 0.0, 0.0), Vec3::Z), major: 3.0, minor: 1.0 };

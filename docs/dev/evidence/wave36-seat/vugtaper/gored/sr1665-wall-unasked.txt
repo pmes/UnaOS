@@ -1,0 +1,10 @@
+brep_core/src/conecyl.rs
+- if wall <= (MIN_OFF * big.2).max(tol.lin) {
++ if wall <= f64::NEG_INFINITY {
+cargo test -p brep_core --test cone_cyl: exit 101
+test what_is_refused_and_what_it_says ... FAILED
+thread 'what_is_refused_and_what_it_says' (28731) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:311:16:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.27s
+error: test failed, to rerun pass `-p brep_core --test cone_cyl`
+Err(Contact { what: "tangent faces", a: Id(7), b: Id(8) })
+restored: sha256 bb1abd2190cf6914ee2b74a5c0d94bfb013fc204167b125628748912e5aa9793

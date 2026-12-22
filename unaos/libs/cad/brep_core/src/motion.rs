@@ -29,6 +29,7 @@
 use crate::Refusal;
 use crate::curve::{Curve, Frame, NurbsCurve};
 use crate::conic::ConeFlat;
+use crate::conecyl::ConeCyl;
 use crate::cylcyl::CylCyl;
 use crate::names::Source;
 use crate::surface::Surface;
@@ -97,6 +98,7 @@ impl Curve {
             Curve::Nurbs(n) => Curve::Nurbs(nurbs_map(n, |c| m.apply_point(c))?),
             Curve::CylCyl(c) => Curve::CylCyl(Box::new(CylCyl { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..**c })),
             Curve::Conic(c) => Curve::Conic(Box::new(ConeFlat { f: moved_frame(&c.f, m), p: moved_frame(&c.p, m), ..**c })),
+            Curve::ConeCyl(c) => Curve::ConeCyl(Box::new(ConeCyl { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..**c })),
         })
     }
 
@@ -110,6 +112,7 @@ impl Curve {
             Curve::CylCyl(c) => Curve::CylCyl(Box::new(CylCyl { f: flip_z(&c.f, r), g: flip_z(&c.g, r), far: !c.far, ..**c })),
             // CUT-CONE (SR1627): as the cone itself is reflected (the slope negated), t the same angle.
             Curve::Conic(c) => Curve::Conic(Box::new(ConeFlat { f: flip_z(&c.f, r), k: -c.k, p: flip_y(&c.p, r), ..**c })),
+            Curve::ConeCyl(c) => Curve::ConeCyl(Box::new(ConeCyl { f: flip_z(&c.f, r), g: flip_z(&c.g, r), k: -c.k, far: !c.far, ..**c })), // CONE-CYL (SR1665): both at once
         })
     }
 

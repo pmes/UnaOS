@@ -63,6 +63,7 @@ pub mod conic; // CUT-CONE (SR1627): a flat's section of a cone
 mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
+pub mod conecyl; // CONE-CYL (SR1665)
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
@@ -91,6 +92,7 @@ pub use classify::{Class, Where, point_in_solid};
 pub use conic::ConeFlat;
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;
+pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)

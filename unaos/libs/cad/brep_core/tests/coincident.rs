@@ -329,7 +329,7 @@ fn moved(b: &Brep, axis: Vec3, ang: f64, t: Vec3) -> Brep {
                 *dir = dv(*dir);
             }
             Curve::Circle { f, .. } | Curve::Ellipse { f, .. } => fr(f),
-            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) => panic!("no NURBS edge here"),
+            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_) => panic!("no NURBS edge here"),
         }
     }
     for f in &mut b.faces {

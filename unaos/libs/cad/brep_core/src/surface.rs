@@ -11,6 +11,7 @@
 //! lies the other way sets `Face::reversed`.
 
 use crate::Refusal;
+use crate::conecyl;
 use crate::conic::ConeFlat;
 use crate::curve::{Curve, Frame};
 use crate::cylcyl::{CylCyl, MIN_WALL_RATIO, THIN_WALL};
@@ -249,6 +250,9 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
             let (g1, g2) = (geom_core::Sphere::new(s1.o, *r1)?, geom_core::Sphere::new(s2.o, *r2)?);
             lift(sphere_sphere(&g1, &g2, tol).map_err(refuse)?, s1, a, b)
         }
+        // CONE-CYL (SR1665): a cylinder and a cone that share no axis.
+        (Surface::Cylinder { f: c, r }, Surface::Cone { f, r0, k }) if !one_axis(c, f, tol) => Ok(Intersection::Curves(conecyl::sections(c, *r, f, *r0, *k, tol)?)),
+        (Surface::Cone { f, r0, k }, Surface::Cone { f: g, r0: s0, k: l }) if !one_axis(f, g, tol) => side_by_side(f, *r0, *k, g, *s0, *l, tol),
         // Every remaining pair has no plane: cylinder, cone, sphere, torus, two at a time, about one axis.
         _ => lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b),
     }
@@ -272,6 +276,28 @@ fn cross_cylinders(c1: &Frame, r1: f64, c2: &Frame, r2: f64, tol: Tol) -> Result
         return Err(Refusal::Unsupported(THIN_WALL));
     }
     Ok(Intersection::Curves(vec![Curve::CylCyl(Box::new(c)), Curve::CylCyl(Box::new(CylCyl { far: true, ..c }))]))
+}
+
+/// Whether two frames' axes are one line.
+fn one_axis(a: &Frame, b: &Frame, tol: Tol) -> bool {
+    let (x, y, _) = a.local(b.o);
+    a.z.cross(b.z).mag() <= tol.ang && libm::hypot(x, y) <= tol.lin
+}
+
+/// CONE-CYL (SR1665): two cones of one slope, side by side, facing one way. With d the way from one axis to the other, rho1^2 - rho2^2 is
+/// linear across them and (r1 + k v)^2 - (r2 + k v)^2 linear along them, so what both hold lies in one flat: its section of either.
+fn side_by_side(f: &Frame, r1: f64, k: f64, g: &Frame, s0: f64, l: f64, tol: Tol) -> Result<Intersection, Refusal> {
+    let l = l * f.z.dot(g.z).signum();
+    if f.z.cross(g.z).mag() > tol.ang || libm::fabs(k - l) > 1e-12 * libm::fabs(k) {
+        return Err(Refusal::Unsupported(conecyl::TWO_SLOPES));
+    }
+    let (x, y, v) = f.local(g.o);
+    let r2 = s0 - k * v; // the other's radius at this one's v = 0
+    let n = f.x * (2.0 * x) + f.y * (2.0 * y) - f.z * (2.0 * k * (r1 - r2));
+    let at = x * x + y * y + (r1 - r2) * (r1 + r2);
+    let hint = if libm::fabs(n.dot(f.z)) < 0.9 * n.mag() { f.z } else { f.x };
+    let c = ConeFlat { f: *f, r0: r1, k, p: Frame::new(f.o + n * (at / n.dot(n)), n, hint)? };
+    Ok(if c.exists() { Intersection::Curves(vec![Curve::Conic(Box::new(c))]) } else { Intersection::Empty })
 }
 
 /// A plane face's frame as geom_core's `n . X = d`.
