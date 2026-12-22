@@ -111,6 +111,12 @@ fn a_swept_part_comes_back() {
     let across = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).unwrap();
     let go = |p: &Profile| brep_core::sweep(p, &across, &path, &Frame::WORLD, &|e, r| EntityId(100 * r.0 + e.0), T).unwrap();
     round_surfaces("elbow", &go(&pipe), true);
+    // SWEEP-MITRE (SR1651): the same legs meeting in a corner, an ellipse for each wall.
+    let square = [l((0.0, 0.0), (0.0, 60.0), 11), l((0.0, 60.0), (60.0, 60.0), 12)];
+    let mitred = brep_core::sweep(&pipe, &across, &square, &Frame::WORLD, &|e, r| EntityId(100 * r.0 + e.0), T).unwrap();
+    let h = Header { name: "model", timestamp: "2026-12-22T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "vugmodel" };
+    assert_eq!(write(core::slice::from_ref(&mitred), &h, T).unwrap().matches("=ELLIPSE(").count(), 2);
+    round_surfaces("mitred elbow", &mitred, true);
     let round_corner = Edge::Arc { arc: Arc2 { centre: Vec2::new(6.0, 4.0), radius: 4.0, start: 0.0, sweep: FRAC_PI_2 }, src: EntityId(3) };
     let bar = Profile {
         outer: Loop { edges: vec![l((-8.0, -5.0), (10.0, -5.0), 1), l((10.0, -5.0), (10.0, 4.0), 2), round_corner, l((6.0, 8.0), (-3.0, 8.0), 4), l((-3.0, 8.0), (-8.0, -5.0), 5)], area: 234.0 - 32.5 - (4.0 - PI) * 4.0 },

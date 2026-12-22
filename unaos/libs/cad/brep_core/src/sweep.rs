@@ -1,5 +1,5 @@
 //! CHARTER: Vug (CODEX §2, 3D) — shared-core: brep_core's sweep (SWEEP-PATH, LEDGER SR1629): a profile carried square along a
-//! flat path of straight runs and arcs that join smoothly: a pipe elbow with its legs, a bail handle, a bent bar.
+//! flat path of straight runs and arcs: a pipe elbow with its legs, a bail handle, a bent bar, a mitred frame.
 //!
 //! A straight run is an extrude and an arc a part turn, each built by its own builder on the profile read in the path's moving
 //! frame (x to the left of travel in the path's plane, y its normal, z the way of travel); a flat path never twists it. The runs
@@ -10,12 +10,16 @@
 //!
 //! b the centroid's distance from the path toward the arc's centre (tests/sweep_path.rs).
 //!
+//! SWEEP-MITRE (LEDGER SR1651): two straight runs may meet in a corner. Both end on the plane that halves it: at x left of the path a
+//! run stops x tan(turn / 2) short, and the next starts that much late ([`mitre`]). A line of the outline stays a line there, an arc
+//! becomes an ellipse at the same parameter, so the walls keep their planes and cylinders and the new edges are exact.
+//!
 //! THE WORDS. The wall that outline entity e sweeps along path entity p carries `Source::Swept { op: Sweep, entity: name(e, p) }`,
 //! `name` the caller's (doc_core spells it `[swept sweep p.e]`), so a wall keeps its word when a run is added before it. The two
 //! ends are `[sweep cap_start 0 0]` and `[sweep cap_end 0 0]`.
 //!
-//! REFUSED, each in a sentence: a path that is not one open chain ([`SWEEP_CHAIN`]) or closes ([`SWEEP_CLOSED`]); a corner in it
-//! ([`SWEEP_CORNER`]; a mitre would cut a round wall in an ellipse); a path that starts off the profile's plane or not square to
+//! REFUSED, each in a sentence: a path that is not one open chain ([`SWEEP_CHAIN`]) or closes ([`SWEEP_CLOSED`]); a corner beside an
+//! arc ([`SWEEP_CORNER`]: a flat across a torus has no exact edge); a run too short for its corners ([`Refusal::SweepRun`]); a path that starts off the profile's plane or not square to
 //! it ([`SWEEP_START`]); a bend no wider than the profile reaches toward its centre ([`Refusal::SweepBend`]); a path that brings
 //! the profile back into itself ([`SWEEP_MEETS`]: the strip it covers in the path's plane is simple exactly when its boundary
 //! is, so the boundary's pieces are tried pair by pair).
@@ -23,8 +27,9 @@
 use crate::Refusal;
 use crate::build::{NO_OVAL, Seg2, check_loops, extrude_loops, loops_of, reach_along, reverse_loop, revolve_loops};
 use crate::classify::seg_dist;
-use crate::curve::Frame;
+use crate::curve::{Curve, Frame};
 use crate::names::Source;
+use crate::surface::Surface;
 use crate::topo::{Brep, Name, OpKind, Role};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -33,7 +38,7 @@ use sketch_core::{Edge, EntityId, Profile};
 
 pub const SWEEP_CHAIN: &str = "the path must be one chain of lines and arcs, each starting where the last one ends, with two free ends";
 pub const SWEEP_CLOSED: &str = "the path closes on itself, which is not built yet; leave a gap, or make it in two sweeps, or use a revolve for a ring";
-pub const SWEEP_CORNER: &str = "the path has a corner; a sweep follows straight runs and arcs that join smoothly: put an arc in the corner, tangent to both sides";
+pub const SWEEP_CORNER: &str = "the path has a corner at the end of an arc; only two straight runs can meet in a corner: make the arc tangent to its neighbour, or put a straight run between";
 pub const SWEEP_START: &str = "the path must start on the profile's plane and leave it squarely: move the profile's sketch to one end of the path, facing along it";
 pub const SWEEP_MEETS: &str = "the path brings the profile back into itself; move the runs apart or make the profile smaller";
 pub const SWEEP_ROUND: &str = "a bend is so tight that its centre passes a rounded side of the profile; make the bend wider";
@@ -115,12 +120,7 @@ pub fn sweep(
     let (loops, srcs) = loops_of(profile);
     check_loops(&loops, tol)?;
     let run = chain(path, tol)?;
-    for w in run.windows(2) {
-        let (a, b) = (heads(&w[0])?.1, heads(&w[1])?.0);
-        if libm::fabs(a.cross(b)) > tol.ang || a.dot(b) <= 0.0 {
-            return Err(Refusal::Unsupported(SWEEP_CORNER));
-        }
-    }
+    corners(&run, tol)?;
     // The end the profile stands at (both: the one nearer its outline).
     let place = |q: Vec2| path_frame.at(q.x, q.y, 0.0);
     let turn3 = |d: Vec2| path_frame.x * d.x + path_frame.y * d.y;
@@ -159,7 +159,15 @@ pub fn sweep(
             return Err(Refusal::Unsupported(SWEEP_ROUND));
         }
     }
-    if strip_meets(&run, b0, b1, tol)? {
+    let slopes = corners(&run, tol)?;
+    for (e, m) in run.iter().zip(&slopes) {
+        let (Edge::Line { from, to, .. }, lean) = (e, m[0] - m[1]) else { continue };
+        let (length, needs) = ((*to - *from).mag(), (lean * b0).max(lean * b1));
+        if lean != 0.0 && length <= needs + tol.lin {
+            return Err(Refusal::SweepRun { length, needs });
+        }
+    }
+    if strip_meets(&run, &slopes, b0, b1, tol)? {
         return Err(Refusal::Unsupported(SWEEP_MEETS));
     }
 
@@ -167,7 +175,10 @@ pub fn sweep(
     for (r, e) in run.iter().enumerate() {
         let f = at(e.start(), heads(e)?.0);
         let part = match e {
-            Edge::Line { from, to, .. } => extrude_loops(&loops, Some(&srcs), &f, f.z, (*to - *from).mag(), None, tol)?,
+            Edge::Line { from, to, .. } => {
+                let b = extrude_loops(&loops, Some(&srcs), &f, f.z, (*to - *from).mag(), None, tol)?;
+                if slopes[r] == [0.0, 0.0] { b } else { mitre(b, &f, slopes[r])? }
+            }
             Edge::Arc { arc: k, .. } => {
                 let s = k.sweep.signum();
                 revolve_loops(&loops, Some(&srcs), &f, Vec2::new(s * k.radius, 0.0), Vec2::new(0.0, s), libm::fabs(k.sweep), tol)?
@@ -181,6 +192,68 @@ pub fn sweep(
     let sh = out.add_shell(faces);
     out.add_solid(vec![sh]);
     Ok(out)
+}
+
+/// Per run, how far its start and its end move along it per unit left of the path (SWEEP-MITRE): 0 where it joins smoothly.
+fn corners(run: &[Edge], tol: Tol) -> Result<Vec<[f64; 2]>, Refusal> {
+    let mut out = vec![[0.0; 2]; run.len()];
+    for (i, w) in run.windows(2).enumerate() {
+        let (a, b) = (heads(&w[0])?.1, heads(&w[1])?.0);
+        let (sin, cos) = (a.cross(b), a.dot(b));
+        if libm::fabs(sin) <= tol.ang && cos > 0.0 {
+            continue;
+        }
+        if !matches!((&w[0], &w[1]), (Edge::Line { .. }, Edge::Line { .. })) {
+            return Err(Refusal::Unsupported(SWEEP_CORNER));
+        }
+        if libm::fabs(sin) <= tol.ang {
+            return Err(Refusal::Unsupported(SWEEP_MEETS)); // straight back over itself
+        }
+        let half = sin / (1.0 + cos); // tan(turn / 2)
+        (out[i][1], out[i + 1][0]) = (-half, half);
+    }
+    Ok(out)
+}
+
+/// SWEEP-MITRE (SR1651): a straight run `b` (an extrude of the outline in `f`) with its two ends moved onto their corners' planes: a
+/// point at x goes m x along the run. The caps are left as they were: a mitred end is never the sweep's own, so [`Join`] drops them.
+fn mitre(mut b: Brep, f: &Frame, m: [f64; 2]) -> Result<Brep, Refusal> {
+    let slope = |r: Role| if r == Role::CapEnd { m[1] } else { m[0] };
+    for v in &mut b.vertices {
+        v.p = v.p + f.z * (slope(v.name.role) * (v.p - f.o).dot(f.x));
+    }
+    for i in 0..b.edges.len() {
+        let e = &b.edges[i];
+        let k = slope(e.name.role);
+        let curve = match &e.curve {
+            // The outline's x is the frame's: r (cos t (x + m z) + sin t y), its long axis up the slope.
+            Curve::Circle { f: c, r } if k != 0.0 => {
+                let long = libm::sqrt(1.0 + k * k);
+                let x = (c.x + f.z * k) * (1.0 / long);
+                let o = c.o + f.z * (k * (c.o - f.o).dot(f.x));
+                Curve::Ellipse { f: Frame { o, x, y: c.y, z: x.cross(c.y) }, a: *r * long, b: *r }
+            }
+            Curve::Line { .. } => {
+                let [p, q] = e.v.map(|v| b.vertices[v as usize].p);
+                let d = q - p;
+                let e = &mut b.edges[i];
+                (e.t0, e.t1) = (0.0, d.mag());
+                Curve::Line { o: p, dir: d.normalize()? }
+            }
+            c => c.clone(),
+        };
+        b.edges[i].curve = curve;
+    }
+    // A round wall's box: the ends' least and greatest over its arc.
+    for g in &mut b.faces {
+        if let (Surface::Cylinder { f: c, r }, Some(uv)) = (g.surface, &mut g.uv) {
+            let arc = Seg2::Arc(Arc2 { centre: Vec2::new((c.o - f.o).dot(f.x), 0.0), radius: r, start: uv.u0, sweep: uv.u1 - uv.u0 });
+            let (x0, x1) = reach_along(&[vec![arc]], Vec2::new(1.0, 0.0));
+            uv.v0 += (m[0] * x0).min(m[0] * x1);
+            uv.v1 += (m[1] * x0).max(m[1] * x1);
+        }
+    }
+    Ok(b)
 }
 
 /// The shell under construction: its vertices and edges on the last run's end (what the next one starts from).
@@ -296,19 +369,22 @@ fn touch(a: &Seg2, b: &Seg2, tol: Tol) -> Result<bool, Refusal> {
             CircleCircle::Two(x, y) => on(x) || on(y),
             CircleCircle::Tangent(x) => on(x),
             _ => false,
-        },        _ => return Err(NO_OVAL),
+        },
+        _ => return Err(NO_OVAL),
     })
 }
 
 /// Whether the strip from b0 to b1 left of the path covers any place twice (module doc).
-fn strip_meets(run: &[Edge], b0: f64, b1: f64, tol: Tol) -> Result<bool, Refusal> {
+fn strip_meets(run: &[Edge], slopes: &[[f64; 2]], b0: f64, b1: f64, tol: Tol) -> Result<bool, Refusal> {
     let side = |b: f64| -> Result<Vec<Seg2>, Refusal> {
         run.iter()
-            .map(|e| {
+            .zip(slopes)
+            .map(|(e, k)| {
                 Ok(match e {
                     Edge::Line { from, to, .. } => {
-                        let m = left(heads(e)?.0) * b;
-                        Seg2::Line(*from + m, *to + m)
+                        let d = heads(e)?.0;
+                        let m = left(d) * b;
+                        Seg2::Line(*from + m + d * (k[0] * b), *to + m + d * (k[1] * b))
                     }
                     Edge::Arc { arc: k, .. } => Seg2::Arc(Arc2 { radius: k.radius - k.sweep.signum() * b, ..*k }),
                 })

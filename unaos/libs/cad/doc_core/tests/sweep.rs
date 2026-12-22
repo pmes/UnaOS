@@ -57,23 +57,24 @@ fn the_elbow_with_its_legs_is_pappus_and_a_parameter_bends_it() {
     assert_eq!(vol(&body(ELBOW)), vol(&replay(&d, d.tol).bodies[0].brep));
 }
 
-/// Flanges joined on both ends: discs 60 x 8 about the pipe, their bores the pipe's. The far flange's sketch has its x where
-/// the pipe's own x arrives (down): two faces of one cylinder must start at one angle, else the boolean refuses them as a
-/// partial overlap (owed VUG-BREP-MERGE-SEAMS; said here, not cured).
+/// Flanges joined on both ends: discs 60 x 8 about the pipe, their bores the pipe's. The far flange's sketch may have its x any
+/// way round: where the pipe's own x arrives (down) or not (SEAM-TURN, SR1652: refused before as a partial overlap).
 #[test]
 fn the_elbow_takes_its_flanges() {
     let flange = |s: &str, o: &str, z: &str, x: &str| {
         format!("sketch {s} o=[{o}] z=[{z}] x=[{x}]\npoint {s}c sketch={s} x=0 y=0\ncircle {s}o sketch={s} centre={s}c r=30\ncircle {s}i sketch={s} centre={s}c r=14\nextrude {s}f sketch={s} outer={s}o dir=[{z}] length=8 as=join into=pipe\n")
     };
     let far = |x: &str| format!("{ELBOW}{}{}", flange("s3", "0 0 0", "0 0 1", "1 0 0"), flange("s4", "80 0 80", "-1 0 0", x));
-    let d = read(&far("0 1 0")).unwrap();
-    let e = replay(&d, d.tol).failures[0].to_string();
-    assert!(e.contains("partial overlap of coincident cylinder faces"), "{e}");
-    let text = far("0 0 -1");
     let want = A * (60.0 + 25.0 * PI) + 2.0 * PI * (900.0 - 289.0) * 8.0;
-    let got = vol(&body(&text));
-    println!("{got} want {want}");
-    assert!((got / want - 1.0).abs() <= 1e-12);
+    let mut faces = Vec::new();
+    for x in ["0 0 -1", "0 1 0", "0 0.6 0.8"] {
+        let b = body(&far(x));
+        let got = vol(&b);
+        println!("x {x}: {got} want {want}");
+        assert!((got / want - 1.0).abs() <= 1e-12);
+        faces.push(b.faces.len());
+    }
+    assert_eq!(faces, [faces[0]; 3], "the same solid, face for face");
 }
 
 /// The word of the outer wall of each run lands on that wall alone, and still does when a leg is put in front.
@@ -108,6 +109,45 @@ fn a_wall_s_word_outlives_a_run_added_before_it() {
     assert!(replay(&cap, cap.tol).failures.is_empty());
     let gone = read(&study(ELBOW, "[swept sweep nowhere.od]")).unwrap();
     assert!(replay(&gone, gone.tol).failures[0].to_string().contains("nowhere.od"));
+}
+
+/// SWEEP-MITRE (SR1651): the bend drawn as a straight line instead of an arc: two corners of 45 degrees, each wall's word as before,
+/// and a flange on the end.
+#[test]
+fn a_path_with_corners_is_mitred() {
+    let text = ELBOW.replace("arc turn sketch=s2 centre=m r=(bend) start=1.5707963267948966 end=3.141592653589793\n", "line turn sketch=s2 a=b b=d\n");
+    let b = body(&text);
+    let want = A * (60.0 + 50.0 * 2f64.sqrt());
+    println!("{} want {want}", vol(&b));
+    assert!((vol(&b) / want - 1.0).abs() <= 1e-12);
+    let d = read(&text).unwrap();
+    for (run, wall) in [("up", "od"), ("turn", "id"), ("on", "od")] {
+        let w = wall_word(run, wall);
+        let t = read(&format!("{text}material m1 of=pipe lib=steel-s235\nstudy t1 of=pipe h=5\nload w1 study=t1 face={w} force=[0 0 -10]\n")).unwrap();
+        let r = replay(&t, t.tol);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        let fea_core::Load::Force { face, .. } = &r.studies[0].loads[0].1 else { panic!() };
+        let k = r.studies[0].body.resolve_face(face).unwrap();
+        assert_eq!(doc_core::face_word(&d, &b.face_ref(k).unwrap()), Some(w));
+    }
+    let flange = "sketch s4 o=[80 0 80] z=[-1 0 0] x=[0 0 -1]\npoint s4c sketch=s4 x=0 y=0\ncircle s4o sketch=s4 centre=s4c r=30\ncircle s4i sketch=s4 centre=s4c r=14\nextrude s4f sketch=s4 outer=s4o dir=[-1 0 0] length=8 as=join into=pipe\n";
+    // The leg's round wall ends on the corner's plane, and a flange over such a wall is refused with what to do. Its last length drawn
+    // as a line of its own is a whole wall, and takes the flange.
+    let d = read(&format!("{text}{flange}")).unwrap();
+    let e = replay(&d, d.tol).failures[0].to_string();
+    assert!(e.contains("a cut cylinder face lies on another body's cylinder face"), "{e}");
+    let text = text.replace("line on sketch=s2 a=d b=e\n", "point n sketch=s2 x=(bend+15) y=(30+bend)\nline on sketch=s2 a=d b=n\nline last sketch=s2 a=n b=e\n");
+    let f = body(&format!("{text}{flange}"));
+    assert!((vol(&f) / (want + PI * (900.0 - 289.0) * 8.0) - 1.0).abs() <= 1e-12);
+}
+
+/// The kept document: a mitred elbow of two 60 mm legs, bolted flanges on both ends, the far one's sketch turned as it came.
+#[test]
+fn the_mitred_elbow_with_its_flanges() {
+    let b = body(include_str!("../../../../../docs/dev/evidence/wave36-seat/vugcone/parts/06-mitred-elbow.vug"));
+    let want = A * 120.0 + 2.0 * PI * (1024.0 - 289.0) * 8.0 - 8.0 * PI * 3.3 * 3.3 * 8.0;
+    println!("{} want {want}", vol(&b));
+    assert!((vol(&b) / want - 1.0).abs() <= 1e-12);
 }
 
 /// A square groove with a round turn, cut into a plate: 4 wide, 3 deep, its path 20 + a quarter of radius 15 + 20.
@@ -158,7 +198,8 @@ fn a_path_a_sweep_does_not_take_is_said_at_its_line() {
         r.failures[0].to_string()
     };
     assert_eq!(said(&ELBOW.replace("value=50", "value=16")), "line 16, pipe: Brep: a bend of radius 16 mm in the path is tighter than the profile, which reaches 17 mm toward its centre; make the bend's radius more than that");
-    assert!(said(&ELBOW.replace("arc turn sketch=s2 centre=m r=(bend) start=1.5707963267948966 end=3.141592653589793\n", "line turn sketch=s2 a=b b=d\n")).contains("the path has a corner"));
+    // SWEEP-MITRE (SR1651): a corner is taken between two straight runs, not beside an arc.
+    assert!(said(&ELBOW.replace("point d sketch=s2 x=(bend) y=(30+bend)", "point d sketch=s2 x=(bend) y=(30+bend)\npoint f sketch=s2 x=(bend+20) y=(60+bend)").replace("line on sketch=s2 a=d b=e", "line on sketch=s2 a=d b=f")).contains("the path has a corner"));
     assert!(said(&ELBOW.replace("point a sketch=s2 x=0 y=0", "point a sketch=s2 x=0 y=2")).contains("must start on the profile's plane"));
     assert!(said(&ELBOW.replace("line on sketch=s2 a=d b=e\n", "line on sketch=s2 a=d b=e\ncircle ring sketch=s2 centre=m r=5\n")).contains("the path has a circle in it"));
     let e = read(&ELBOW.replace("path=s2", "path=od")).unwrap_err();

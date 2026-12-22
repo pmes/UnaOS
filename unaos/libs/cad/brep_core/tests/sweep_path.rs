@@ -6,7 +6,7 @@
 //! watertight at three chords; and every path it does not take, by its sentence.
 
 use brep_core::sweep::*;
-use brep_core::{Arc2, Brep, Frame, Refusal, Source, Surface, Tol, Vec2, Vec3, sweep, tessellate, validate, volume};
+use brep_core::{Arc2, Brep, Curve, Frame, Refusal, Source, Surface, Tol, Vec2, Vec3, sweep, tessellate, validate, volume};
 use sketch_core::{Edge, EntityId, Loop, Profile};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -49,6 +49,8 @@ fn poly(q: &[(f64, f64)]) -> (Loop, (f64, f64)) {
 enum Run {
     L(f64),
     A(f64, f64),
+    /// SWEEP-MITRE (SR1651): a corner of so many degrees, left positive.
+    C(f64),
 }
 
 fn path(runs: &[Run]) -> Vec<Edge> {
@@ -68,6 +70,7 @@ fn path(runs: &[Run]) -> Vec<Edge> {
                 h += th;
                 p = c + v2((k.start + th).cos(), (k.start + th).sin()) * rad;
             }
+            Run::C(deg) => h += deg.to_radians(),
         }
     }
     out
@@ -89,6 +92,8 @@ fn check(what: &str, p: &Profile, x: f64, runs: &[Run]) -> Brep {
     let want = a * runs.iter().map(|r| match *r {
         Run::L(l) => l,
         Run::A(rad, deg) => deg.to_radians().abs() * (rad + deg.signum() * x),
+        // Both runs' centroid lines meet on the mitre plane, x tan(turn / 2) past the corner on the outside.
+        Run::C(deg) => 2.0 * x * (deg.to_radians() / 2.0).tan(),
     }).sum::<f64>();
     let b = go(p, runs).unwrap_or_else(|e| panic!("{what}: {e:?}"));
     validate(&b, T).unwrap_or_else(|e| panic!("{what}: {e:?}"));
@@ -99,7 +104,8 @@ fn check(what: &str, p: &Profile, x: f64, runs: &[Run]) -> Brep {
         assert_eq!(tessellate(&b, chord, T).unwrap().mesh.boundary_loops().unwrap().len(), 0, "{what}: watertight at {chord}");
     }
     let sides = p.outer.edges.len() + p.holes.iter().map(|h| h.edges.len()).sum::<usize>();
-    assert_eq!(b.faces.len(), 2 + runs.len() * sides, "{what}: one wall a run and no cap between");
+    let walls = runs.iter().filter(|r| !matches!(r, Run::C(_))).count();
+    assert_eq!(b.faces.len(), 2 + walls * sides, "{what}: one wall a run and no cap between");
     // The path given backwards and out of order is the same path.
     let mut mixed = path(runs);
     mixed.reverse();
@@ -135,6 +141,41 @@ fn an_outline_of_every_kind_off_the_path_is_pappus() {
     check("half round", &half, 8.0 / PI, &[L(12.0), A(25.0, 90.0), A(20.0, -45.0), L(7.0)]);
 }
 
+/// SWEEP-MITRE (SR1651): two straight runs meeting in a corner, both ending on the plane that halves it.
+#[test]
+fn a_mitred_corner_is_the_centroid_s_path() {
+    use Run::*;
+    for deg in [90.0, -90.0, 30.0, 1.0, -135.0] {
+        let b = check(&format!("mitred pipe {deg}"), &pipe(), 0.0, &[L(60.0), C(deg), L(60.0)]);
+        assert_eq!(b.edges.iter().filter(|e| matches!(e.curve, Curve::Ellipse { .. })).count(), 2, "one ellipse for each wall");
+    }
+    // Off the path, flat, slanted, upright and round sides; a corner at each end of a run; a corner and a bend.
+    let (outer, at) = poly(&[(4.0, -3.0), (16.0, -3.0), (13.0, 5.0), (4.0, 5.0)]);
+    let bar = Profile { outer, holes: vec![] };
+    let half = Profile { outer: Loop { edges: vec![arc((0.0, 0.0), 6.0, -Q, PI, 1), line((0.0, 6.0), (0.0, -6.0), 2)], area: 18.0 * PI }, holes: vec![] };
+    for (what, p, x) in [("trapezium", &bar, at.0), ("half round", &half, 8.0 / PI)] {
+        check(&format!("{what}, U"), p, x, &[L(40.0), C(90.0), L(50.0), C(90.0), L(40.0)]);
+        check(&format!("{what}, Z"), p, x, &[L(40.0), C(-70.0), L(50.0), C(70.0), L(40.0)]);
+        check(&format!("{what}, a corner then a bend"), p, x, &[L(40.0), C(60.0), L(50.0), A(25.0, -45.0), L(9.0)]);
+    }
+    // The pipe 17 out needs 17 of each leg at a square corner; 34 between two corners the same way, none between two opposite ones.
+    let short = |l: f64, runs: [f64; 2]| go(&pipe(), &[L(60.0), C(runs[0]), L(l), C(runs[1]), L(60.0)]);
+    assert!(matches!(short(34.0, [90.0, 90.0]), Err(Refusal::SweepRun { length, needs }) if (length - 34.0).abs() < 1e-12 && (needs - 34.0).abs() < 1e-12));
+    assert!(matches!(go(&pipe(), &[L(17.0), C(-90.0), L(60.0)]), Err(Refusal::SweepRun { .. })));
+    validate(&go(&pipe(), &[L(17.01), C(-90.0), L(60.0)]).unwrap(), T).unwrap();
+    let z = short(1.0, [90.0, -90.0]).unwrap();
+    validate(&z, T).unwrap();
+    assert!((volume(&z).unwrap() / (93.0 * PI * 121.0) - 1.0).abs() < 1e-12);
+    // Three corners the same way and on: the last leg goes through the first.
+    assert_eq!(go(&pipe(), &[L(60.0), C(90.0), L(70.0), C(90.0), L(40.0), C(90.0), L(80.0)]).err(), Some(Refusal::Unsupported(SWEEP_MEETS)));
+    // The last leg comes down on the first corner's outer point alone, which only the mitred strip has; short of it, clear.
+    let tip = |l: f64| go(&pipe(), &[L(60.0), C(90.0), L(100.0), C(-90.0), L(60.0), C(-90.0), L(125.0), C(-90.0), L(l)]);
+    assert_eq!(tip(55.0).err(), Some(Refusal::Unsupported(SWEEP_MEETS)));
+    validate(&tip(42.9).unwrap(), T).unwrap();
+    let s = short(20.0, [90.0, 90.0]).unwrap_err().sentence().unwrap();
+    assert_eq!(s, "a straight run of 20 mm in the path is too short for its corners, which take 34 mm of it on one side of the profile; make the run longer than that, or the corners less sharp");
+}
+
 #[test]
 fn each_wall_and_end_has_its_own_word() {
     let b = go(&pipe(), &[Run::L(30.0), Run::A(50.0, 90.0), Run::L(30.0)]).unwrap();
@@ -154,7 +195,9 @@ fn what_a_sweep_does_not_take_is_said() {
     use Run::*;
     let said = |runs: &[Edge]| sweep(&pipe(), &standing(), runs, &Frame::WORLD, &|e, _| e, T).err();
     let no = |s| Some(Refusal::Unsupported(s));
-    assert_eq!(said(&[line((0.0, 0.0), (0.0, 30.0), 9), line((0.0, 30.0), (30.0, 30.0), 10)]), no(SWEEP_CORNER));
+    // A corner beside an arc: a flat across a torus.
+    assert_eq!(said(&[line((0.0, 0.0), (0.0, 30.0), 9), arc((0.0, 80.0), 50.0, -Q, Q, 10)]), no(SWEEP_CORNER));
+    assert_eq!(said(&[line((0.0, 0.0), (0.0, 30.0), 9), line((0.0, 30.0), (0.0, 5.0), 10)]), no(SWEEP_MEETS));
     assert_eq!(said(&[line((0.0, 0.0), (0.0, 30.0), 9), line((0.0, 40.0), (0.0, 60.0), 10)]), no(SWEEP_CHAIN));
     assert_eq!(said(&[]), no(SWEEP_CHAIN));
     assert_eq!(said(&[arc((-50.0, 0.0), 50.0, 0.0, TAU, 9)]), no(SWEEP_CLOSED));

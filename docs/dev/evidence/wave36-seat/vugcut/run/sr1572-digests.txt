@@ -77,3 +77,5 @@ wave36-seat/vugcone/parts/03-pulley-rounded.vug failures 0
   pul mass 57c97e5ebbf84a32 tess ee0cec5fb5da4cc6
 wave36-seat/vugcone/parts/10-snap-clip-full.vug failures 0
   lid mass e3acb8a135d546b0 tess f46e673bd7083af6
+wave36-seat/vugcone/parts/06-mitred-elbow.vug failures 0
+  pipe mass a2a7576994b72db5 tess 87bd0cbd248acd06

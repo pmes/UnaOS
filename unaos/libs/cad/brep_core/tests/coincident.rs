@@ -583,8 +583,14 @@ fn the_table_is_pinned_and_every_result_is_regularised() {
 
 #[test]
 fn what_the_road_does_not_settle_refuses_by_name() {
-    // Coaxial full cylinders of one radius overlapping with their seams 1 rad apart.
-    let got = union(&cyl(0.0, 0.0, 0.0, 2.0, 10.0, 1.0, 0.0), &cyl(0.0, 0.0, 5.0, 2.0, 10.0, 1.0, 1.0), T);
+    // Coaxial half cylinders of one radius overlapping, one turned 1 rad (whole ones build since SR1652: tests/seam.rs).
+    let half = |z: f64, s: f64| {
+        let at = |a: f64| Vec2::new(2.0 * a.cos(), 2.0 * a.sin());
+        let arc = Arc2 { centre: Vec2::new(0.0, 0.0), radius: 2.0, start: s, sweep: PI };
+        let edges = vec![PEdge::Arc { arc, src: EntityId(7) }, PEdge::Line { from: at(s + PI), to: at(s), src: EntityId(8) }];
+        extrude(&Profile { outer: PLoop { edges, area: 2.0 * PI }, holes: Vec::new() }, &at_z(z), Vec3::Z, 10.0, T).unwrap()
+    };
+    let got = union(&half(0.0, 0.0), &half(5.0, 1.0), T);
     assert!(matches!(got, Err(Refusal::Contact { what: "partial overlap of coincident cylinder faces", .. })), "{got:?}");
     // Two identical spheres.
     let s = sphere(3.0, T).unwrap();
@@ -605,7 +611,7 @@ fn what_the_road_does_not_settle_refuses_by_name() {
 fn a_circle_profile_is_seamed_on_its_sketch_frame_x_axis() {
     // sketch_core's profile of a lone circle starts at angle 0, so its extrude's seam is the generator through
     // centre + r x (the sketch frame's x axis). Two coaxial circles drawn in sketches with the same x axis are seamed on
-    // one generator (supported); a sketch frame turned about the axis turns the seam (refused when they overlap).
+    // one generator; a sketch frame turned about the axis turns the seam, and the boolean turns it back (SR1652; refused before).
     let mut sk = Sketch::new();
     let c = sk.add_point(0.0, 0.0);
     sk.add_circle(c, 2.0).unwrap();
@@ -618,6 +624,7 @@ fn a_circle_profile_is_seamed_on_its_sketch_frame_x_axis() {
     let same = extrude(&p, &at_z(5.0), Vec3::Z, 10.0, T).unwrap();
     let rotated = extrude(&p, &turned, Vec3::Z, 10.0, T).unwrap();
     assert!(union(&a, &same, T).is_ok(), "same sketch x axis: one generator");
-    let got = union(&a, &rotated, T);
-    assert!(matches!(got, Err(Refusal::Contact { what: "partial overlap of coincident cylinder faces", .. })), "{got:?}");
+    let seam = |b: &Brep| b.faces.iter().find_map(|f| matches!(f.surface, Surface::Cylinder { .. }).then(|| f.surface.point(f.uv.unwrap().u0, 0.0))).unwrap();
+    assert!((seam(&rotated) - seam(&same)).mag() > 1.5, "the turned sketch turns the seam");
+    check("turned sketch x axis", &union(&a, &rotated, T).unwrap(), 60.0 * PI, 68.0 * PI, 3);
 }

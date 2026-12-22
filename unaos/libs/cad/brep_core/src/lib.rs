@@ -194,6 +194,8 @@ pub enum Refusal {
     TaperCloses { what: &'static str, depth: f64, max: f64 },
     /// SWEEP-PATH (LEDGER SR1629): a bend of `radius` in the path, and the profile reaches `reach` toward its centre.
     SweepBend { radius: f64, reach: f64 },
+    /// SWEEP-MITRE (SR1651): a straight run of the path of `length` mm whose mitred corners take `needs` mm of it on one side.
+    SweepRun { length: f64, needs: f64 },
     /// The chosen open face cannot be opened: `why` is "not planar", "has a hole", "tangent to a neighbour" or "not a face
     /// of the body".
     ShellOpen { face: Id, why: &'static str },
@@ -209,6 +211,11 @@ impl Refusal {
                 "the taper closes {} mm along, where {what}; make the extrude shorter than that, or the taper less than {} degrees",
                 mm(*depth),
                 mm(max.to_degrees())
+            )),
+            Refusal::SweepRun { length, needs } => Some(alloc::format!(
+                "a straight run of {} mm in the path is too short for its corners, which take {} mm of it on one side of the profile; make the run longer than that, or the corners less sharp",
+                libm::round(length * 1e3) / 1e3,
+                libm::round(needs * 1e3) / 1e3
             )),
             Refusal::SweepBend { radius, reach } => Some(alloc::format!(
                 "a bend of radius {} mm in the path is tighter than the profile, which reaches {} mm toward its centre; make the bend's radius more than that",

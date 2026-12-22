@@ -1,0 +1,13 @@
+brep_core/src/bool/mod.rs
+- let turned_b = seam::turned(b, a, tol);
++ let turned_b: Option<Brep> = None;
+cargo test -p brep_core --test seam: exit 101
+test a_flange_slides_on_a_bent_pipe ... FAILED
+test a_band_between_two_rounded_rims_keeps_its_seam_and_the_pair_is_refused ... FAILED
+thread 'a_flange_slides_on_a_bent_pipe' (8795) panicked at unaos/libs/cad/brep_core/tests/seam.rs:74:41:
+thread 'a_band_between_two_rounded_rims_keeps_its_seam_and_the_pair_is_refused' (8794) panicked at unaos/libs/cad/brep_core/tests/seam.rs:94:64:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+error: test failed, to rerun pass `-p brep_core --test seam`
+called `Result::unwrap()` on an `Err` value: Contact { what: "partial overlap of coincident cylinder faces", a: Id(22), b: Id(14) }
+called `Result::unwrap()` on an `Err` value: Contact { what: "partial overlap of coincident cylinder faces", a: Id(8), b: Id(8) }
+restored: sha256 c15663b8da8172449de4d01b31d92615c744bf811d7ed89135e7d391fc92542e

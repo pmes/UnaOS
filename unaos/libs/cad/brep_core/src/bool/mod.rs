@@ -6,7 +6,7 @@
 //!    within Tol.lin of one of the first IS that vertex (VUGCOINCIDENT, LEDGER SR1337).
 //! 1. Face pairs whose boxes overlap go through THE closed-form table, `surface::intersect` (`NotClosedForm` by pair
 //!    name propagates). A co-surface pair (SR1337) is recorded, not refused: two faces on one plane (either normal),
-//!    or two cylinder uv-rectangles on one cylinder that touch along a circle or share their u-range; another
+//!    or two cylinder uv-rectangles on one cylinder that touch along a circle or share their u-range (a whole band's seam is turned to the other's first: SEAM-TURN, SR1652, seam.rs); another
 //!    co-surface cylinder pair refuses `Contact "partial overlap of coincident cylinder faces"`, a cone / sphere /
 //!    torus pair `Contact "coincident cone, sphere or torus faces"`. A section on a cone / sphere / torus
 //!    face refuses `Unsupported` (an ellipse that reaches neither face is skipped, near.rs), but a ring right across a cone
@@ -96,7 +96,7 @@ use geom_core::{
 };
 use crate::mass::shell_volume;
 use crate::names::Source;
-use crate::surface::{Intersection, Surface, intersect};
+use crate::surface::{Intersection, Surface, SurfaceKind, intersect};
 use crate::topo::{Brep, Face, Id, Name, OpKind, Role, UvBox};
 use crate::validate::validate;
 use alloc::boxed::Box;
@@ -107,6 +107,7 @@ use core::f64::consts::{PI, TAU};
 
 mod near;
 mod regularise;
+mod seam; // SEAM-TURN (SR1652)
 mod split;
 pub use near::{CONE_NEAR, CROSS_NEAR, SLOPE_NEAR};
 use near::{clear_of, face_clear, misses};
@@ -716,6 +717,11 @@ pub struct Regularised {
 pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularised), Refusal> {
     validate(a, tol)?;
     validate(b, tol)?;
+    // SEAM-TURN (SR1652): two overlapping bands of one cylinder start on one generator, where either's seam is free to move.
+    let turned_b = seam::turned(b, a, tol);
+    let b = turned_b.as_ref().unwrap_or(b);
+    let turned_a = seam::turned(a, b, tol);
+    let a = turned_a.as_ref().unwrap_or(a);
     let ops = [a, b];
     let (na, nb) = (a.faces.len(), b.faces.len());
 

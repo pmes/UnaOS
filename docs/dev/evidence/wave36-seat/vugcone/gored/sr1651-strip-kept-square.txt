@@ -1,0 +1,13 @@
+brep_core/src/sweep.rs
+- Seg2::Line(*from + m + d * (k[0] * b), *to + m + d * (k[1] * b))
++ Seg2::Line(*from + m, *to + m)
+cargo test -p brep_core --test sweep_path: exit 101
+test a_mitred_corner_is_the_centroid_s_path ... FAILED
+thread 'a_mitred_corner_is_the_centroid_s_path' (15533) panicked at unaos/libs/cad/brep_core/tests/sweep_path.rs:173:5:
+assertion `left == right` failed
+  left: None
+ right: Some(Unsupported("the path brings the profile back into itself; move the runs apart or make the profile smaller"))
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.23s
+error: test failed, to rerun pass `-p brep_core --test sweep_path`
+assertion `left == right` failed
+restored: sha256 096f7fe29c8cd281b28294a7e7fc9e50cc0e9e75e6ee9e27cdeca78e99c2071e
