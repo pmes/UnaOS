@@ -486,9 +486,17 @@ fn loaded_mark(u: &str) {
     }
 }
 
+/// The settings' step of a logout ([`decide`] registers it before the first decision is queued).
+fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::Notice> {
+    if matches!(s, crate::fs::pathauth::Logout::Save) {
+        session_ending();
+    }
+    None
+}
+
 /// `users::logout`, before the session closes: a decision not yet saved is saved as the person who made it. One that could
 /// not be saved waits for that person's next login ([`Queued`]) and never answers for the next ([`decision_value`]).
-pub fn session_ending() {
+fn session_ending() {
     if DECIDE_OWED.load(Ordering::Acquire) {
         let _ = decisions_flush();
     }
@@ -1781,6 +1789,7 @@ pub fn decide(domain: &str, who: &str, bind: &str, answer: &str) {
     let aw = field_word(answer);
     let v = alloc::format!("{} {} {} {}", aw, at, field_word(bind), subject(who));
     {
+        crate::fs::pathauth::on_logout(at_logout);
         let (user, session) = (session_user(), session_gen());
         let mut q = DECIDE_Q.lock();
         q.retain(|e| e.key != key || e.user != user);

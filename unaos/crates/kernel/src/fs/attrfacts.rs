@@ -478,3 +478,128 @@ fn raw_facts(out: &mut Vec<(&'static str, AttrValue)>, head: &[u8]) {
         out.push((TAKEN, AttrValue::Int(v)));
     }
 }
+
+// =====================================================================================================================
+// QUARRYPRINCIPAL C2 (LEDGER SR10298) — the desktop's half of `pathauth::Actor`: the table it reaches files through, and
+// what the desktop asks about a file. Here because it names app code, and `fs/pathauth.rs` is the kernel's (R142).
+// =====================================================================================================================
+
+impl crate::fs::pathauth::Actor {
+    pub(super) fn mt(&self) -> &crate::fs::vfs::MountTable {
+        self.mt.get_or_init(crate::shell::vfs_mount_table)
+    }
+
+    // ── facts about a file, given only after the principal may read it (what kind it is, what opens it) ──
+
+    pub fn type_of(&self, path: &str) -> Result<(alloc::string::String, crate::fs::filetype::Source), VfsError> {
+        self.stat(path)?;
+        Ok(crate::fs::filetype::type_of_in(self.mt(), path))
+    }
+
+    /// [`type_of`](Self::type_of), a read that failed being an error and never a guess (BUSYLEFT, SR10242).
+    pub fn type_of_checked(&self, path: &str) -> Result<(alloc::string::String, crate::fs::filetype::Source), VfsError> {
+        self.stat(path)?;
+        crate::fs::filetype::type_of_checked(self.mt(), path)
+    }
+
+    pub fn opener_for(&self, path: &str, mime: &str) -> Result<(alloc::string::String, &'static str), VfsError> {
+        self.stat(path)?;
+        Ok(crate::fs::assoc::opener_as(self.mt(), &self.who, path, mime))
+    }
+
+    /// What the registry calls a type (no path).
+    pub fn type_name(&self, mime: &str) -> alloc::string::String {
+        crate::fs::assoc::name_of_in(self.mt(), mime)
+    }
+
+    /// Open the first question a program off the system volume needs (`apptrust::launch_gate`); `false`: not to be run now.
+    pub fn launch_gate(&self, path: &str) -> bool {
+        self.stat(path).is_ok() && crate::fs::apptrust::launch_gate(self.mt(), path)
+    }
+
+    /// Name the type of a file the principal just wrote.
+    pub fn stamp_type(&self, path: &str, mime: &str) -> Result<bool, VfsError> {
+        self.live(path)?;
+        crate::fs::filetype::stamp_as_who(self.mt(), path, mime, &self.who)
+    }
+
+    /// `stat`'s ctime line, for a path this handle may stat.
+    pub fn say_ctime(&self, console: &mut crate::console::Console, path: &str) {
+        if self.stat(path).is_ok() {
+            crate::fs::unafstime::stat_ctime_line(console, self.mt(), path);
+        }
+    }
+
+    /// A copy carries its source's type (and, within one volume, its own opener).
+    pub fn carry_attrs(&self, src: &str, dst: &str) {
+        if !self.ended() {
+            crate::fs::filetype::carry_as(self.mt(), src, dst, &self.who)
+        }
+    }
+
+    /// The programs that open a type (the registry's rows, no file read).
+    pub fn registrants(&self, mime: &str) -> Vec<crate::fs::appres::Registrant> {
+        crate::fs::assoc::registrants_in(self.mt(), mime)
+    }
+
+    /// Programs seen on other volumes that declare the type.
+    pub fn foreign_rows(&self, mime: &str) -> Vec<(crate::fs::appres::Registrant, alloc::string::String)> {
+        crate::fs::apptrust::foreign_rows(self.mt(), mime)
+    }
+
+    /// Get Info's rows for a file the principal may read.
+    pub fn info_rows(&self, path: &str) -> Result<Vec<InfoRow>, VfsError> {
+        self.stat(path)?;
+        info_rows(self.mt(), path)
+    }
+
+    /// Copy to Apps: the source is read, and the copy written, as the administrator's session (`apptrust::copy_to_apps`).
+    pub fn copy_to_apps(&self, src: &str) -> Result<alloc::string::String, &'static str> {
+        crate::fs::apptrust::copy_to_apps(self.mt(), src)
+    }
+
+    /// `play <name>`'s sample, when the principal may read it.
+    pub fn testf_find(&self, name: &str) -> Option<alloc::string::String> {
+        crate::fs::volumes::testf_find(self.mt(), name).filter(|p| self.stat(p).is_ok())
+    }
+
+    /// APPRES's first sight of a program the principal may read.
+    pub fn sight(&self, path: &str) {
+        if self.is_kernel() || self.stat(path).is_ok() {
+            let _ = crate::fs::appres::sight_in(self.mt(), path);
+        }
+    }
+
+    /// The folder's chosen attribute columns.
+    pub fn view_of(&self, dir: &str) -> Vec<alloc::string::String> {
+        if self.is_kernel() || self.stat(dir).is_ok() { view_of(self.mt(), dir) } else { Vec::new() }
+    }
+
+    /// Remember them: the machine's own bookkeeping, for a folder the principal may write.
+    pub fn save_view(&self, dir: &str, cols: &[alloc::string::String]) -> Result<(), VfsError> {
+        if !self.is_kernel() && !self.may_write(dir) {
+            return Err(VfsError::Denied);
+        }
+        save_view(self.mt(), dir, cols)
+    }
+
+    /// Read a file's facts into its attributes: the machine's own bookkeeping, for a file the principal may write.
+    pub fn refresh_facts(&self, path: &str, force: bool) -> Refresh {
+        if !self.is_kernel() && !self.may_write(path) {
+            return Refresh::NoAttrs;
+        }
+        refresh_in(self.mt(), path, force)
+    }
+
+    /// A person's edit of one attribute, with its change time, in one transaction.
+    pub fn edit_attr(&self, path: &str, key: &str, v: crate::fs::vfs::AttrValue) -> Result<(), VfsError> {
+        self.live(path)?;
+        edit_in(self.mt(), path, key, v, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    /// The Trash's whole-file writer (`trash::write_whole`: the replace where the volume has it).
+    pub fn write_whole(&self, path: &str, data: &[u8]) -> Result<&'static str, alloc::string::String> {
+        self.live(path).map_err(|e| alloc::string::String::from(crate::fs::pathauth::Actor::words(&e)))?;
+        crate::fs::trash::write_whole(self.mt(), path, data, self.hand(path))
+    }
+}

@@ -4860,6 +4860,7 @@ static PIN_LANE_SAID: AtomicBool = AtomicBool::new(false);
 static OWED_GEN: AtomicU32 = AtomicU32::new(0);
 
 fn owed_stamp() {
+    crate::fs::pathauth::on_logout(at_logout);
     owed_drop_stale(); // what an ended login left is not carried under this one's stamp
     OWED_GEN.store(crate::fs::pathauth::session_gen(), Ordering::Release);
 }
@@ -4880,7 +4881,14 @@ fn owed_drop_stale() {
 }
 
 /// `users::logout`, once the generation has moved.
-pub fn session_ended() {
+fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::Notice> {
+    if matches!(s, crate::fs::pathauth::Logout::Over) {
+        session_ended();
+    }
+    None
+}
+
+fn session_ended() {
     owed_drop_stale();
     DP_WINDOW_OWED.store(0, Ordering::Release);
 }
@@ -5121,6 +5129,7 @@ fn dp_window_owner(i: usize) -> u64 {
 
 /// POST the kernel-window open of pin `i` (click router: never perform). No shell launch is posted.
 fn dp_window_post(i: usize) -> &'static str {
+    crate::fs::pathauth::on_logout(at_logout);
     DP_WINDOW_OWED.fetch_or(1 << i, Ordering::AcqRel);
     "direct-posted"
 }

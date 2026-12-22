@@ -50,7 +50,7 @@ pub fn routed(line: &str) -> bool {
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-pub use imp::{ensure_tests, interrupt, job_tid, out, pending, service, session_ended, submit, submit_glass, submit_wire};
+pub use imp::{ensure_tests, interrupt, job_tid, out, pending, service, submit, submit_glass, submit_wire};
 #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "witness", feature = "tests-at-boot"))]
 pub use imp::{glasswit_lines, glasswit_queued};
 #[cfg(all(not(all(target_arch = "x86_64", feature = "wc")), feature = "witness", feature = "tests-at-boot"))]
@@ -97,6 +97,7 @@ mod imp {
     }
     impl Entry {
         fn new(line: &str, glass: bool, wire: bool) -> Entry {
+            crate::fs::pathauth::on_logout(at_logout); // before the first line that a logout must drop exists
             Entry { line: String::from(line), glass, wire, typed: (!wire).then(crate::fs::pathauth::session_gen) }
         }
     }
@@ -115,7 +116,13 @@ mod imp {
         }
     }
     /// `users::logout`, once the generation has moved: nothing the closed session left waiting in the shell stays.
-    pub fn session_ended() {
+    fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::Notice> {
+        if matches!(s, crate::fs::pathauth::Logout::Over) {
+            session_ended();
+        }
+        None
+    }
+    fn session_ended() {
         QUEUE.lock().lines.retain(|e| live(e.typed) || { say_dropped(&e.line, "logout"); false });
         POST.lock().retain(|(l, t)| live(*t) || { say_dropped(l, "logout"); false });
     }
@@ -788,10 +795,6 @@ mod imp {
         TID.load(Acquire)
     }
 }
-
-/// Every other build has no queue: nothing waits in the shell at a logout.
-#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
-pub fn session_ended() {}
 
 /// Every other build: the shell stays on the caller (no shell window to hand off from).
 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]

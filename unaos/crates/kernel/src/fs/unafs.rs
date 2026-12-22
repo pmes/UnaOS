@@ -7681,6 +7681,12 @@ pub fn granted_answer_opt(h: block::BlockHandle) -> Option<wholefile_core::prese
     }
 }
 
+/// The SATA root reader's answer, asked here so that the accounts store names no installer module.
+#[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+pub fn ahci_reader_answer() -> Option<wholefile_core::presence::Answer> {
+    crate::install::ahciroot::reader_answer()
+}
+
 /// READSIDE3 (review3 finding 4): the bound native root mounts read-only in this build (a newer ROCOMPAT volume).
 pub fn root_read_only() -> bool {
     with_unafs_read(|fs| fs.read_only()).unwrap_or(false)

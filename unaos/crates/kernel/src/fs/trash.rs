@@ -632,7 +632,7 @@ impl Drop for OneOp {
 
 /// READSIDE13 (SR10256): the death hook, both arches: task `tid` never runs again and its [`OneOp`] is never dropped. One
 /// atomic. Ids are monotonic, so no live holder matches.
-pub fn op_release_dead(tid: u64) {
+fn op_release_dead(tid: u64) {
     if tid != 0 && tid != NO_TASK {
         let _ = ONE_OP.compare_exchange(tid, 0, core::sync::atomic::Ordering::AcqRel, core::sync::atomic::Ordering::Relaxed);
     }
@@ -641,6 +641,7 @@ pub fn op_release_dead(tid: u64) {
 /// The turn, or a refusal that reads as "unreadable" ([`trash_core::is_unreadable`]: nothing was done).
 fn one_op(wait_ms: u64) -> Result<OneOp, String> {
     use core::sync::atomic::Ordering::{AcqRel, Relaxed};
+    crate::fs::on_task_death(op_release_dead);
     let t0 = crate::arch::ms();
     let me = crate::arch::without_interrupts(crate::arch::sched::current_id).filter(|t| *t != 0).unwrap_or(NO_TASK);
     while ONE_OP.compare_exchange(0, me, AcqRel, Relaxed).is_err() {

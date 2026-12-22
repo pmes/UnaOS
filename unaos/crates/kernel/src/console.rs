@@ -99,7 +99,7 @@ impl Console {
             self.line_gen = now;
             if !self.current_input.is_empty() {
                 self.current_input.clear();
-                self.sel = crate::video::termsel::LineSel::new();
+                self.sel.reset();
                 crate::pwwire::note_line("");
             }
         }

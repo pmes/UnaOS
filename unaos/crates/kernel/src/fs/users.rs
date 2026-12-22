@@ -1004,7 +1004,7 @@ fn epoch_proof(name: &[u8]) -> &'static str {
 pub fn logout() -> (usize, usize) {
     // SECLOGIN M3: the session's programs are ENDED first (windows closed, then killed through the close
     // box's own path), THEN the stamps — a program cannot outlive the session that started it.
-    stop_jobs(); crate::prefs::session_ending(); #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
+    stop_jobs(); crate::fs::pathauth::logout_step(crate::fs::pathauth::Logout::Save, &mut |_| ()); /* the settings */ #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
     {
         let mut s = SESSION_LOCAL.lock();
         s.1 = 0;
@@ -1019,9 +1019,7 @@ pub fn logout() -> (usize, usize) {
     crate::fs::openobj::reap(); crate::fs::pathauth::home_unverified_set(None); // PATHAUTH3 R2.5 (SR10269): orphans the ended programs held; review B2: the unverified mark ends with the session
     // Review 844881e79, condition 1 (SR10298): what the closed session left waiting to run goes with it.
     *PROMPT.lock() = PROMPT_IDLE;
-    crate::shelltask::session_ended();
-    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    crate::video::dock::session_ended();
+    crate::fs::pathauth::logout_step(crate::fs::pathauth::Logout::Over, &mut |_| ()); // the shell's queue, the Dock's owed launches
     (ended, windows)
 }
 
@@ -4747,25 +4745,7 @@ fn stop_jobs() {
     let uid = match named { Some(u) => u, None if root_session() => 0, None => return };
     let (g, dl) = (crate::fs::pathauth::session_gen(), crate::arch::ms() + STOP_MS.load(core::sync::atomic::Ordering::Relaxed));
     let mut told: alloc::vec::Vec<&'static pathauth_core::Notice> = alloc::vec::Vec::new();
-    #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))]
-    {
-        use crate::fs::pathauth::Ended;
-        match crate::video::export::end_for_logout(g, dl) {
-            Some(Ended::NoFile) => told.push(&pathauth_core::EXPORT_STOPPED),
-            Some(Ended::Removed) => told.push(&pathauth_core::EXPORT_REMOVED),
-            Some(Ended::Kept) => told.push(&pathauth_core::EXPORT_KEPT),
-            None => {}
-        }
-    }
-    {
-        use crate::fs::pathauth::Ended;
-        match crate::video::prtscr::end_for_logout(g, dl) {
-            Some(Ended::NoFile) => told.push(&pathauth_core::SHOT_STOPPED),
-            Some(Ended::Removed) => told.push(&pathauth_core::SHOT_REMOVED),
-            Some(Ended::Kept) => told.push(&pathauth_core::SHOT_KEPT),
-            None => {}
-        }
-    }
+    crate::fs::pathauth::logout_step(crate::fs::pathauth::Logout::Stop(g, dl), &mut |n| told.push(n)); // the export and the screenshot register themselves
     if !told.is_empty() {
         let mut t = STOPPED.lock();
         for n in told {
@@ -5323,7 +5303,7 @@ fn store_probe() -> seatm::Store {
     let mut readers = [seatm::Probe::Got(Answer::NoDevice); 2];
     #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
     {
-        readers[0] = crate::install::ahciroot::reader_answer().map_or(seatm::Probe::NotAsked, seatm::Probe::Got);
+        readers[0] = crate::fs::unafs::ahci_reader_answer().map_or(seatm::Probe::NotAsked, seatm::Probe::Got);
     }
     #[cfg(all(target_arch = "x86_64", feature = "nvme", feature = "unafs"))]
     {

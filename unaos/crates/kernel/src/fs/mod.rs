@@ -224,3 +224,22 @@ pub mod heldhome;
 /// HELDHOME (LEDGER SR10305): `tests heldhome` — test code, compiled into test images only.
 #[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
 pub mod heldwit;
+
+/// READSIDE13 (SR10256): what the Trash holds is given back when its task dies. The schedulers call [`task_dead`]; the
+/// Trash registers with [`on_task_death`] before it first takes its turn, so the kernel's scheduler names no app (R142).
+static ON_TASK_DEATH: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Register the one hook (idempotent). `f` runs on a dead task's core with interrupts masked: atomics only.
+pub fn on_task_death(f: fn(u64)) {
+    ON_TASK_DEATH.store(f as *mut (), core::sync::atomic::Ordering::Release);
+}
+
+/// Task `tid` never runs again.
+pub fn task_dead(tid: u64) {
+    let p = ON_TASK_DEATH.load(core::sync::atomic::Ordering::Acquire);
+    if !p.is_null() {
+        // SAFETY: the only store is `on_task_death`'s, of an `fn(u64)`.
+        let f: fn(u64) = unsafe { core::mem::transmute(p) };
+        f(tid);
+    }
+}

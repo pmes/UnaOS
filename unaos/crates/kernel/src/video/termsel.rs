@@ -117,6 +117,11 @@ impl Ptr {
 }
 
 impl LineSel {
+    /// As new: no selection, the caret at the end.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
     /// No selection.
     pub const fn new() -> Self {
         Self {

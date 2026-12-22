@@ -633,6 +633,7 @@ static END: JobEnd = JobEnd::new();
 /// [`Job::begin`] with the door named for its holder first, so a logout knows whose capture it waits for.
 fn begin_as(who: Result<Actor, crate::fs::pathauth::Refused>) -> Result<Job, Refusal> {
     let who = who.map_err(|w| Refusal::NoSession(w.word()))?;
+    crate::fs::pathauth::on_logout(at_logout);
     END.hold(&who);
     if END.stops(&who) {
         return Err(Refusal::LoggedOut);
@@ -640,9 +641,19 @@ fn begin_as(who: Result<Actor, crate::fs::pathauth::Refused>) -> Result<Job, Ref
     Job::begin(who)
 }
 
+/// This module's step of a logout.
+fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::Notice> {
+    let crate::fs::pathauth::Logout::Stop(login, dl) = s else { return None };
+    Some(match end_for_logout(login, dl)? {
+        Ended::NoFile => &pathauth_core::SHOT_STOPPED,
+        Ended::Removed => &pathauth_core::SHOT_REMOVED,
+        Ended::Kept => &pathauth_core::SHOT_KEPT,
+    })
+}
+
 /// The logout of generation `login` ends that session's capture, waiting to `dl` (`arch::ms`). `None`: there was none, or it
 /// finished. Past the bound the unfinished file is kept.
-pub fn end_for_logout(login: u32, dl: u64) -> Option<Ended> {
+fn end_for_logout(login: u32, dl: u64) -> Option<Ended> {
     let t0 = crate::arch::ms();
     END.begin(login);
     let end = loop {

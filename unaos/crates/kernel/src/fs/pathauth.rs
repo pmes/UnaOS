@@ -939,8 +939,8 @@ pub use pathauth_core::GlassWhy as Refused;
 pub struct Actor {
     /// Built at the first use ([`mt`](Actor::mt)): building one takes the block registry's lock, and a handle is copied under
     /// other locks (the player's job).
-    mt: core::cell::OnceCell<crate::fs::vfs::MountTable>,
-    who: alloc::string::String,
+    pub(super) mt: core::cell::OnceCell<crate::fs::vfs::MountTable>,
+    pub(super) who: alloc::string::String,
     /// The login generation a PERSON's handle was made in; `None` for the kernel's, which no logout ends.
     born: Option<u32>,
 }
@@ -980,6 +980,8 @@ impl From<Refused> for VfsError {
     }
 }
 
+/// The mount table it reaches files through, and the desktop's questions about a file (type, opener, facts, the Trash's
+/// index), are in `fs/attrfacts.rs`: they ask app code, and this file names none (R142).
 impl Actor {
     /// The person at the glass (`pathauth_core::glass_principal`). It never asks about the serial wire: a latch that a
     /// wire line set drains here as the person, or is refused under the screen.
@@ -1057,10 +1059,6 @@ impl Actor {
         self.born
     }
 
-    fn mt(&self) -> &crate::fs::vfs::MountTable {
-        self.mt.get_or_init(crate::shell::vfs_mount_table)
-    }
-
     /// A second handle of the same person and session, for a job on another task. It is as ended as this one.
     pub fn again(&self) -> Actor {
         Actor { mt: core::cell::OnceCell::new(), who: self.who.clone(), born: self.born }
@@ -1072,7 +1070,7 @@ impl Actor {
     }
 
     /// Asked first by every verb: a person's handle is refused once the session it was made in is over.
-    fn live(&self, path: &str) -> Result<(), VfsError> {
+    pub(super) fn live(&self, path: &str) -> Result<(), VfsError> {
         if self.ended() {
             say_glass_refused("ended", &self.who, path);
             return Err(VfsError::Denied);
@@ -1081,7 +1079,7 @@ impl Actor {
     }
 
     /// An absent name under a folder the person may not list answers as a refusal ([`hide_absent`]).
-    fn hide(&self, path: &str, e: VfsError) -> VfsError {
+    pub(super) fn hide(&self, path: &str, e: VfsError) -> VfsError {
         let no = match e {
             VfsError::NoSuchPath => una_abi::ENOENT,
             VfsError::NotADirectory => una_abi::ENOTDIR,
@@ -1150,7 +1148,7 @@ impl Actor {
     /// The principal a change of `path` is made as. A FAT mount writes as the kernel only, so there the person's right is
     /// asked first (`MountTable::desk_write`: their own home on the system volumes, a medium bound to their session) and
     /// the write then goes out as the kernel; refused, or on any other volume, it is the person and the volume answers.
-    fn hand(&self, path: &str) -> &str {
+    pub(super) fn hand(&self, path: &str) -> &str {
         if !self.is_kernel() && self.mt().desk_write(path, &self.who) {
             return crate::fs::vfs::KERNEL_PRINCIPAL;
         }
@@ -1184,12 +1182,6 @@ impl Actor {
         let (a, b) = (self.hand(path), self.hand(&new));
         let hand = if a == b { a } else { &self.who };
         self.mt().put_file_atomic(path, data, hand)
-    }
-
-    /// The Trash's whole-file writer (`trash::write_whole`: the replace where the volume has it).
-    pub fn write_whole(&self, path: &str, data: &[u8]) -> Result<&'static str, alloc::string::String> {
-        self.live(path).map_err(|e| alloc::string::String::from(Actor::words(&e)))?;
-        crate::fs::trash::write_whole(self.mt(), path, data, self.hand(path))
     }
 
     pub fn truncate(&self, path: &str, size: u64) -> Result<(), VfsError> {
@@ -1287,54 +1279,6 @@ impl Actor {
         self.mt().write_veto(path)
     }
 
-    // ── facts about a file, given only after the principal may read it (what kind it is, what opens it) ──
-
-    pub fn type_of(&self, path: &str) -> Result<(alloc::string::String, crate::fs::filetype::Source), VfsError> {
-        self.stat(path)?;
-        Ok(crate::fs::filetype::type_of_in(self.mt(), path))
-    }
-
-    /// [`type_of`](Self::type_of), a read that failed being an error and never a guess (BUSYLEFT, SR10242).
-    pub fn type_of_checked(&self, path: &str) -> Result<(alloc::string::String, crate::fs::filetype::Source), VfsError> {
-        self.stat(path)?;
-        crate::fs::filetype::type_of_checked(self.mt(), path)
-    }
-
-    pub fn opener_for(&self, path: &str, mime: &str) -> Result<(alloc::string::String, &'static str), VfsError> {
-        self.stat(path)?;
-        Ok(crate::fs::assoc::opener_as(self.mt(), &self.who, path, mime))
-    }
-
-    /// What the registry calls a type (no path).
-    pub fn type_name(&self, mime: &str) -> alloc::string::String {
-        crate::fs::assoc::name_of_in(self.mt(), mime)
-    }
-
-    /// Open the first question a program off the system volume needs (`apptrust::launch_gate`); `false`: not to be run now.
-    pub fn launch_gate(&self, path: &str) -> bool {
-        self.stat(path).is_ok() && crate::fs::apptrust::launch_gate(self.mt(), path)
-    }
-
-    /// Name the type of a file the principal just wrote.
-    pub fn stamp_type(&self, path: &str, mime: &str) -> Result<bool, VfsError> {
-        self.live(path)?;
-        crate::fs::filetype::stamp_as_who(self.mt(), path, mime, &self.who)
-    }
-
-    /// `stat`'s ctime line, for a path this handle may stat.
-    pub fn say_ctime(&self, console: &mut crate::console::Console, path: &str) {
-        if self.stat(path).is_ok() {
-            crate::fs::unafstime::stat_ctime_line(console, self.mt(), path);
-        }
-    }
-
-    /// A copy carries its source's type (and, within one volume, its own opener).
-    pub fn carry_attrs(&self, src: &str, dst: &str) {
-        if !self.ended() {
-            crate::fs::filetype::carry_as(self.mt(), src, dst, &self.who)
-        }
-    }
-
     /// The native volume's own spelling of `path`; `None` on any other volume. Names only.
     pub fn native_path(&self, path: &str) -> Option<alloc::string::String> {
         let (b, rel) = self.mt().resolve(path).ok()?;
@@ -1343,66 +1287,6 @@ impl Actor {
         }
         let v = b.on_volume(rel);
         Some(if v.is_empty() { alloc::string::String::from("/") } else if v.starts_with('/') { v } else { alloc::format!("/{}", v) })
-    }
-
-    /// The programs that open a type (the registry's rows, no file read).
-    pub fn registrants(&self, mime: &str) -> Vec<crate::fs::appres::Registrant> {
-        crate::fs::assoc::registrants_in(self.mt(), mime)
-    }
-
-    /// Programs seen on other volumes that declare the type.
-    pub fn foreign_rows(&self, mime: &str) -> Vec<(crate::fs::appres::Registrant, alloc::string::String)> {
-        crate::fs::apptrust::foreign_rows(self.mt(), mime)
-    }
-
-    /// Get Info's rows for a file the principal may read.
-    pub fn info_rows(&self, path: &str) -> Result<Vec<crate::fs::attrfacts::InfoRow>, VfsError> {
-        self.stat(path)?;
-        crate::fs::attrfacts::info_rows(self.mt(), path)
-    }
-
-    /// Copy to Apps: the source is read, and the copy written, as the administrator's session (`apptrust::copy_to_apps`).
-    pub fn copy_to_apps(&self, src: &str) -> Result<alloc::string::String, &'static str> {
-        crate::fs::apptrust::copy_to_apps(self.mt(), src)
-    }
-
-    /// `play <name>`'s sample, when the principal may read it.
-    pub fn testf_find(&self, name: &str) -> Option<alloc::string::String> {
-        crate::fs::volumes::testf_find(self.mt(), name).filter(|p| self.stat(p).is_ok())
-    }
-
-    /// APPRES's first sight of a program the principal may read.
-    pub fn sight(&self, path: &str) {
-        if self.is_kernel() || self.stat(path).is_ok() {
-            let _ = crate::fs::appres::sight_in(self.mt(), path);
-        }
-    }
-
-    /// The folder's chosen attribute columns.
-    pub fn view_of(&self, dir: &str) -> Vec<alloc::string::String> {
-        if self.is_kernel() || self.stat(dir).is_ok() { crate::fs::attrfacts::view_of(self.mt(), dir) } else { Vec::new() }
-    }
-
-    /// Remember them: the machine's own bookkeeping, for a folder the principal may write.
-    pub fn save_view(&self, dir: &str, cols: &[alloc::string::String]) -> Result<(), VfsError> {
-        if !self.is_kernel() && !self.may_write(dir) {
-            return Err(VfsError::Denied);
-        }
-        crate::fs::attrfacts::save_view(self.mt(), dir, cols)
-    }
-
-    /// Read a file's facts into its attributes: the machine's own bookkeeping, for a file the principal may write.
-    pub fn refresh_facts(&self, path: &str, force: bool) -> crate::fs::attrfacts::Refresh {
-        if !self.is_kernel() && !self.may_write(path) {
-            return crate::fs::attrfacts::Refresh::NoAttrs;
-        }
-        crate::fs::attrfacts::refresh_in(self.mt(), path, force)
-    }
-
-    /// A person's edit of one attribute, with its change time, in one transaction.
-    pub fn edit_attr(&self, path: &str, key: &str, v: crate::fs::vfs::AttrValue) -> Result<(), VfsError> {
-        self.live(path)?;
-        crate::fs::attrfacts::edit_in(self.mt(), path, key, v, &self.who).map_err(|e| self.hide(path, e))
     }
 
     // ── words ──
@@ -1620,6 +1504,58 @@ pub fn glasswit_lift() -> Option<usize> {
     Some(i)
 }
 
+// ── what a logout ends, by registration (JOINHOOK's shape, SR10295): the kernel names no app ──
+
+/// One step of a logout, in this order.
+#[derive(Clone, Copy)]
+pub enum Logout {
+    /// Stop the jobs of login generation `.0`, waiting to uptime `.1` ms.
+    Stop(u32, u64),
+    /// The session still stands: save what is the person's.
+    Save,
+    /// The session is over: drop what it left waiting.
+    Over,
+}
+
+/// What the person is told at their next login, if anything.
+pub type OnLogout = fn(Logout) -> Option<&'static pathauth_core::Notice>;
+/// The login generation whose logout has begun. A job whose module registers after the `Stop` step went round reads it here
+/// ([`JobEnd::stops`]), so none starts unseen.
+static CLOSING: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(NO_SESSION);
+static ON_LOGOUT: [AtomicPtr<()>; 8] = [const { AtomicPtr::new(core::ptr::null_mut()) }; 8];
+
+/// Register `f` (idempotent; atomics only). Asked for BEFORE the caller holds anything a logout must end.
+pub fn on_logout(f: OnLogout) {
+    use core::sync::atomic::Ordering::SeqCst;
+    let p = f as *mut ();
+    for s in &ON_LOGOUT {
+        match s.compare_exchange(core::ptr::null_mut(), p, SeqCst, SeqCst) {
+            Ok(_) => return,
+            Err(q) if q == p => return,
+            Err(_) => {}
+        }
+    }
+    serial_println!("[users] logout hook REFUSED: every slot is taken");
+}
+
+/// `users::logout`: every registered hook, one step.
+#[cfg(feature = "login")]
+pub(super) fn logout_step(step: Logout, told: &mut dyn FnMut(&'static pathauth_core::Notice)) {
+    if let Logout::Stop(login, _) = step {
+        CLOSING.store(login as u64, core::sync::atomic::Ordering::SeqCst);
+    }
+    for s in &ON_LOGOUT {
+        let p = s.load(core::sync::atomic::Ordering::SeqCst);
+        if !p.is_null() {
+            // SAFETY: the only store is `on_logout`'s, of an `OnLogout`.
+            let f: OnLogout = unsafe { core::mem::transmute(p) };
+            if let Some(n) = f(step) {
+                told(n);
+            }
+        }
+    }
+}
+
 // ── sentences ──
 
 /// `<before>"<leaf>"<after>: <why>.`, for a status line or the wire. A long name is shortened in its middle, so the reason
@@ -1667,7 +1603,7 @@ impl JobEnd {
 
     /// Must `a`'s job stop: its session is closing, or over?
     pub fn stops(&self, a: &Actor) -> bool {
-        a.ended() || a.session().is_some_and(|g| self.ending.load(core::sync::atomic::Ordering::Acquire) == g as u64)
+        a.ended() || a.session().is_some_and(|g| self.ending.load(core::sync::atomic::Ordering::Acquire) == g as u64 || CLOSING.load(core::sync::atomic::Ordering::SeqCst) == g as u64)
     }
 
     pub fn hold(&self, a: &Actor) {

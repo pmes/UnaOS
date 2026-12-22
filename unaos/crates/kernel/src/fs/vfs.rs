@@ -4169,7 +4169,7 @@ pub fn el0_resolve(name: &str) -> Result<alloc::borrow::Cow<'_, str>, El0LocateE
     } else {
         name.to_string()
     };
-    let mt = crate::shell::vfs_mount_table();
+    let mt = table_now();
     let el0 = FatBackend::new_source("el0", KERNEL_PRINCIPAL, false, crate::fs::fat::BlockSource::Default);
     let landed = match mt.resolve(&abs) {
         Ok((b, rel)) if same_storage(b, &el0) => return Ok(Cow::Owned(b.on_volume(rel))),
@@ -4825,7 +4825,7 @@ fn busyword_arm(e: VfsError, fat: bool, native: bool, again: bool) {
 
 #[cfg(feature = "witness")]
 fn busyread_body() {
-    let mt = crate::shell::vfs_mount_table();
+    let mt = table_now();
     if mt.stat("/").is_err() {
         serial_println!(":: BUSYREAD: -> SKIP reason=no-root ::");
         return;
@@ -5815,4 +5815,9 @@ impl MountTable {
     pub fn desk_write(&self, path: &str, principal: &str) -> bool {
         self.resolve(path).is_ok_and(|(b, rel)| b.desk_write(rel, principal))
     }
+}
+
+/// The mount table as it is now.
+fn table_now() -> MountTable {
+    crate::shell::vfs_mount_table()
 }

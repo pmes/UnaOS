@@ -141,6 +141,7 @@ pub fn start(edl: &str, out: &str, opts: Opts) -> Result<u32, String> {
 
 /// [`start`] as `a`'s principal: the EDL, its reels and the file written are all reached through this one handle.
 pub fn start_as(a: &Actor, edl: &str, out: &str, opts: Opts) -> Result<u32, String> {
+    crate::fs::pathauth::on_logout(at_logout);
     if END.stops(a) {
         return Err(String::from("the session is closing"));
     }
@@ -376,7 +377,17 @@ fn idle() {
 
 /// The logout of generation `login` ends that session's export, waiting to `dl` (`arch::ms`). `None`: there was none, or it
 /// finished. Past the bound the unfinished file is kept: the worker's own unlink is refused once the session is over.
-pub fn end_for_logout(login: u32, dl: u64) -> Option<Ended> {
+/// This module's step of a logout.
+fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::Notice> {
+    let crate::fs::pathauth::Logout::Stop(login, dl) = s else { return None };
+    Some(match end_for_logout(login, dl)? {
+        Ended::NoFile => &pathauth_core::EXPORT_STOPPED,
+        Ended::Removed => &pathauth_core::EXPORT_REMOVED,
+        Ended::Kept => &pathauth_core::EXPORT_KEPT,
+    })
+}
+
+fn end_for_logout(login: u32, dl: u64) -> Option<Ended> {
     let t0 = crate::arch::ms();
     END.begin(login);
     let mut waited = false;
