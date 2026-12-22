@@ -1566,6 +1566,12 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
             if len(decl) != 1 or not needs_witness(decl[0]) or any(t == f for _, t in M['pathattrs']):
                 R('witness', 'WITNESS file %s is compiled in a build without the witness (its one mod line needs '
                   '#[cfg(all(.., feature = "witness", ..))], and no #[path] may name it)' % f)
+            real = os.path.realpath(os.path.join(repo, KSRC, f))
+            for g, ge in sorted(M['files'].items()):  # F23: `include!` names the file in a string, which `code` blanks
+                gdir = os.path.dirname(os.path.join(repo, KSRC, g))
+                if any(mac in ('include', 'path') and lit is not None and os.path.realpath(os.path.join(gdir, lit)) == real
+                       for mac, _, lit in ge.get('inc', ())):
+                    R('witness', 'WITNESS file %s is included by %s (no include! and no #[path] may name it)' % (f, g))
             leaf = modsegs(f)[-1]
             for g, ge in sorted(M['files'].items()):
                 if g == f or not re.search(r'(?<!\w)%s(?!\w)' % re.escape(leaf), re.sub(r'\bmod\s+%s\s*;' % re.escape(leaf), '', ge.get('code', ''))):
@@ -2301,6 +2307,8 @@ def selftest(scratch_parent):
              dict(F=mod(**dict(witf, **{'@sched.rs': sch + 'pub mod zzwit;\n'})), reg=FIX_REG + witrow)),
             ('witness', 'a WITNESS file whose mod line only accepts the witness (any)',
              dict(F=mod(**dict(witf, **{'@sched.rs': sch + witmod.replace('all(', 'any(')})), reg=FIX_REG + witrow)),
+            ('witness', 'a WITNESS file that a file of every build takes in with include!',
+             dict(F=mod(**dict(witf, **{'@drv.rs': dv + 'mod zzin { include!("sched/zzwit.rs"); }\n'})), reg=FIX_REG + witrow)),
             ('witness', 'a WITNESS file named by a file of every build',
              dict(F=mod(**dict(witf, **{'@drv.rs': dv.replace('pub fn d() {', 'pub fn d() { crate::sched::zzwit::go();')})), reg=FIX_REG + witrow)),
             ('file.class', 'file row with a bad class', dict(reg=rg('file data.rs KERNEL', 'file data.rs KERNAL'))),
