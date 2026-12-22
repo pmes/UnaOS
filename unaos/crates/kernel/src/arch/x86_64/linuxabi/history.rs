@@ -196,7 +196,7 @@ fn image() -> Vec<u8> {
 
 pub fn selftest() {
     const PAGE: usize = 4096;
-    let mt = crate::shell::vfs_mount_table();
+    let mt = crate::fs::bootdisk::live_table();
     let home = super::sys::home_prefix();
     let at = |leaf: &str| alloc::format!("{}{}", home, leaf);
     let skip = |why: &str| serial_println!(":: LINUXHIST: before=- write=- map=- trunc=- cut=- rename=- whole=- owner=- fresh=- direct=- -> SKIP reason={} ::", why);
