@@ -421,7 +421,7 @@ enum Pass {
 
 /// Entries handled in one transaction.
 #[cfg(feature = "unafs")]
-const NATIVE_BATCH: usize = 16;
+const NATIVE_BATCH: usize = 8;
 
 /// Walk the tree under `top` (the top itself is only looked up). `(bytes, items)`.
 #[cfg(feature = "unafs")]

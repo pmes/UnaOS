@@ -7005,6 +7005,11 @@ pub(crate) mod kept {
     pub fn probe(k: &Kept) -> (bool, bool, bool, bool) {
         use crate::video::dialog::Answer;
         let was = dialog::headless(true);
+        for _ in 0..4 {
+            dialog::open_now(); // an earlier fixture's notice is still up or waiting: it would take our first answer
+            if !dialog::is_up() { break; }
+            dialog::answer(Answer::Cancel);
+        }
         let mut r = (true, true, true, true);
         for c in [Choice::Back, Choice::Give(String::from("heldwt")), Choice::New(String::from("heldnw"), None), Choice::Trash] {
             for (a, acts) in [(Answer::Default, false), (Answer::Cancel, false), (Answer::Button(0), true)] {

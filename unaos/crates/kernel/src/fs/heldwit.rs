@@ -278,8 +278,16 @@ fn admin_open(t: &mut Tally) -> Option<Vec<u8>> {
     let pw: Vec<u8> = raw.iter().flat_map(|b| alloc::format!("{:02x}", b).into_bytes()).collect();
     let no = |r: Result<Vec<Kept>, KeptNo>| matches!(r, Err(KeptNo::NotAdmin));
     let none = no(hh::list()) && hh::kept_apply("x", Choice::Trash) == Err(KeptNo::NotAdmin);
-    let plain = users::set_first_password(USER.as_bytes(), &pw).is_ok() && users::login(USER.as_bytes(), &pw).is_ok() && no(hh::list()) && hh::kept_apply("x", Choice::Trash) == Err(KeptNo::NotAdmin);
+    // a third account: one that has logged out gets no home by name until its next login (`principal_ended`), and USER's
+    // reads are asked for below
+    let id = users::create_user(OLD.as_bytes(), &pw).ok();
+    let plain = id.is_some() && users::login(OLD.as_bytes(), &pw).is_ok() && no(hh::list()) && hh::kept_apply("x", Choice::Trash) == Err(KeptNo::NotAdmin);
     let _ = users::logout();
+    let _ = users::delete_user(OLD.as_bytes());
+    sweep(&crate::shell::vfs_mount_table(), &home_path(&crate::shell::vfs_mount_table(), OLD));
+    if let Some(u) = id {
+        let _ = users::pathwit_unpark(u);
+    }
     let made = users::create_user(ADM.as_bytes(), &pw).is_ok() && users::set_role(ADM.as_bytes(), users::Role::Admin).is_ok();
     let open = made && users::login(ADM.as_bytes(), &pw).is_ok();
     let n = hh::list();
@@ -488,7 +496,7 @@ fn fat_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
         dots &= fs.dotdot(top) == Some(if new { mine_fc } else { homes });
         let base = if new { alloc::format!("{}/EARLIER.001", h) } else { alloc::format!("{}/{}", h.rsplit_once('/').map_or("", |x| x.0), k.leaf) };
         kept_all &= files_in(&base).iter().all(|p| mt.read(p, 0, 4).is_ok_and(|b| b.len() == 1));
-        let who = files_in(&base).iter().all(|p| reads(p, &me) == new && !reads(p, STRANGER));
+        let who = files_in(&base).iter().all(|p| reads(p, &me) == new && !reads(p, STRANGER) && !reads(p, "anon"));
         each.push_str(&alloc::format!(" cut{}={}", c, match (stopped && mended && who, old, new) { (true, true, false) => "parked", (true, false, true) => "given", _ => "BROKEN" }));
         if new {
             sweep(mt, &base);
