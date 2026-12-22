@@ -530,3 +530,11 @@ REQUIRE :: SERIAL: lines=[1-9]\d* merged_fixed=\d+ trunc=0 deferred=\d+ defer_lo
 # RTCCLOCK (R75): QEMU has a CMOS RTC; the boot witness prints and passes (consistent reads, a possible date).
 REQUIRE :: RTC: y=
 FORBID :: RTC: .* -> FAIL ::
+#
+# ── STACKFIX (LEDGER SR10277), TAIL-APPENDED ──────────────────────────────────────────────────────
+# The kernel-stack verdict (`stacks.rs`, both arches, once it changes, from `mirror_service`). REQUIRE = it
+# printed with no task past its guard; the FORBIDs red a later FAIL and RENDSTACK's own TRAVERSED report
+# (which panics here). The fixtures that die in their guard page on purpose are not counted.
+REQUIRE :: STACKS: traversed=0 entered=[0-9]+ min_headroom=[0-9]+ of=[0-9]+ task=.* -> PASS ::
+FORBID :: STACKS: .* -> FAIL ::
+FORBID :: STACK: task=.* overflow guard hit .* TRAVERSED ::

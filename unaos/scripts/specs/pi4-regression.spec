@@ -2538,3 +2538,11 @@ FORBID :: OVERLAYS: .* -> FAIL ::
 # --- OPTIONAL reports an armed card's light summary; the FORBID reds a `tests bootlist` probe FAIL wherever it runs.
 OPTIONAL :: BOOTLIST: ran=[0-9]+ pass=[0-9]+ fail=[0-9]+ skip=[0-9]+ heavy=
 FORBID :: BOOTLIST: .* -> FAIL ::
+
+# --- STACKFIX (LEDGER SR10277), TAIL-APPENDED — the kernel-stack verdict (`stacks.rs`, both arches, once it changes, from
+# --- `mirror_service`). REQUIRE = it printed with no task past its absorber; the FORBIDs red a later FAIL and the
+# --- scheduler's own TRAVERSED report. u7-launch ran past 32 KiB for weeks with `[redzone] ... TRAVERSED` on the wire and
+# --- every lane green.
+REQUIRE :: STACKS: traversed=0 entered=[0-9]+ min_headroom=[0-9]+ of=[0-9]+ task=.* -> PASS ::
+FORBID :: STACKS: .* -> FAIL ::
+FORBID \[redzone\] cpu=[0-9]+ LOW-REDZONE TRAVERSED task=
