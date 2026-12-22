@@ -35753,6 +35753,29 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "rt:100x100:true:true", 400), "rt:100x100:true:true");
     }
 
+    /// AETHER-CANVAS-JPEG (SR1682): how the colour is kept, the first quantiser and the size, by quality, against Chromium 158's
+    /// own (the same 160 x 120 drawing): SOF0 with half-size colour to 0.99, full-size at 1; quantisers 80, 3, 1, 1; 1429, 5588,
+    /// 10607 and 20934 bytes. Ours are a little smaller at each: its Huffman tables are the picture's own.
+    #[test]
+    fn canvas_jpeg_as_a_browser_writes_it() {
+        let got = audit_gfx_cv(r##"
+            C.width = 160; C.height = 120; var d = X.createImageData(160, 120);
+            for (var i = 0; i < 19200; i++) { var x = i % 160, y = i / 160 | 0; d.data[i * 4] = (x * 3 + y) & 255; d.data[i * 4 + 1] = 128 + 100 * Math.sin(x / 9) * Math.cos(y / 13); d.data[i * 4 + 2] = (x + y * 2) & 255; d.data[i * 4 + 3] = 255; }
+            X.putImageData(d, 0, 0);
+            return [0.1, 0.92, 0.99, 1].map(function (q) {
+                var b = atob(C.toDataURL('image/jpeg', q).split(',')[1]), at = function (i) { return b.charCodeAt(i); }, dq = 0, sof = '';
+                for (var i = 2; i < b.length;) { var m = at(i + 1); if (m === 0xDB && !dq) dq = at(i + 5); if (m === 0xC0) sof = [at(i + 11), at(i + 14), at(i + 17)].join(); if (m === 0xDA) break; i += 2 + at(i + 2) * 256 + at(i + 3); }
+                return [sof, dq, b.length].join();
+            }).join(';');"##);
+        println!("canvas JPEG: {got}");
+        let rows: Vec<Vec<u32>> = got.split(';').map(|r| r.split(',').map(|n| n.parse().unwrap()).collect()).collect();
+        for (r, (sof, dq, bytes)) in rows.iter().zip([([34, 17, 17], 80, 1429u32), ([34, 17, 17], 3, 5588), ([34, 17, 17], 1, 10607), ([17, 17, 17], 1, 20934)]) {
+            assert_eq!((&r[..3], r[3]), (&sof[..], dq));
+            assert!((bytes - 500..bytes - 300).contains(&r[4]), "{} for Chromium's {bytes}", r[4]);
+        }
+        assert_eq!(rows.len(), 4);
+    }
+
     /// SR1290: toBlob(cb, 'image/jpeg', q) hands real JPEG bytes (SOI ff d8 ff). Chromium 158: `jb:image/jpeg:255,216,255`.
     #[test]
     fn small_fixes_three_jpeg_to_blob_bytes() {

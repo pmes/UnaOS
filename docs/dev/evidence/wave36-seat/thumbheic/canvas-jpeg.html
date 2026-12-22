@@ -1,0 +1,4 @@
+<pre id=o></pre><script>
+function pat(w,h){var c=document.createElement('canvas');c.width=w;c.height=h;var x=c.getContext('2d'),d=x.createImageData(w,h);for(var i=0;i<w*h;i++){var X=i%w,Y=i/w|0;d.data[i*4]=(X*3+Y)&255;d.data[i*4+1]=128+100*Math.sin(X/9)*Math.cos(Y/13);d.data[i*4+2]=(X+Y*2)&255;d.data[i*4+3]=255}x.putImageData(d,0,0);return c}
+var c=pat(160,120),out=[];[0,0.1,0.5,0.8,0.92,0.99,0.994,0.995,1].forEach(function(q){var b=atob(c.toDataURL('image/jpeg',q).split(',')[1]);var s='',dq=0;for(var i=2;i<b.length;){var m=b.charCodeAt(i+1),l=b.charCodeAt(i+2)*256+b.charCodeAt(i+3);if(m==0xC0||m==0xC2){s='SOF'+(m&15)+' '+b.charCodeAt(i+11).toString(16)+','+b.charCodeAt(i+14).toString(16)+','+b.charCodeAt(i+17).toString(16);}if(m==0xDB&&!dq){dq=b.charCodeAt(i+5)}if(m==0xDA)break;i+=2+l}out.push('q'+q+' '+b.length+' B '+s+' dqt0='+dq)});
+document.getElementById('o').textContent=out.join('\n')</script>
