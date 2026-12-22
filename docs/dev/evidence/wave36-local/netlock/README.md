@@ -243,10 +243,42 @@ FAIL names not in the base lanes of `exec-kernelhangs` (which had no sound code)
 - PLAYER, PUMPHDA, OVERLAYS: also red in lanes of `quarryprincipal` with the sound code (qemu-fin4).
 - S5DRAIN, PWRDRAIN: one line more than expected; red in kept lanes of other branches.
 - PLAYCODEC, for Opus only: `reason=stalled written=10080 played=0`. The other seven formats passed. Not seen elsewhere.
-  Not explained. No start had failed, so the wait between tries was not in use.
+  Explained by reading in "5. PLAYCODEC, Opus": the pump waited for a DNS answer, not the mixer.
 - QUARRYHOVER: `sidebar=FAIL toolbar=FAIL`. Red in two flights of September. Not explained.
 
 `tests zeolite` is red as in the base lanes. `tests audiomix` is not in this lane.
+
+## 5. PLAYCODEC, Opus (by reading that lane's log; the change after it is not run)
+
+Not the mixer. `alert_stale` and `OUT_DEAD` are read in `alert_late` only, and it asks for the name "alert" first; the Player's
+source is "player". The log has no `did not start` and no `lost errno` line, so the wait between tries was never in use.
+
+The lines, in order (the last two are cut):
+
+```
+7469: [play] open path=/system/test-f/TEST.OPUS format=ogg codec=Opus rate=48000 ch=1 bits=16 frames=None decim=1 out_ch=1 eff_rate=48000 resampled=0 source=player
+7498: [audio] arm handle=7 eff_rate=48000 resampled=0 -> ok
+7507: [lag] stall at_ms=165878 ... pump=net pump_ms=1003.5
+7521: :: SMOLNET: [dns] pool.ntp.org no answer (via 10.0.2.2) — resolver reachable only where the nameserver replies ::
+7524: :: PLAYCODEC: fmt=opus path=/system/test-f/TEST.OPUS reason=stalled written=10080 played=0 sink=hda -> FAIL ::
+7597: [lag] stall ... pump=net pump_ms=2022.4
+```
+
+`tests sock` had armed the SOCK ladder. On an e1000 its DNS rung ran inside `service_net`, on the `usb-pump` loop, and nobody
+answered: 2022 ms. The same loop feeds the sound output, so nothing was played, and the fixture calls 2000 ms without a frame
+a stall. The other formats did not meet the lookup. The wait is older than this branch (`RECV_MS` = 2 s at 0c22c655d), so the
+same meeting can happen there; no base lane shows it, because none ran an Opus play beside an unanswered lookup.
+
+Changed: the DNS rung runs on `net-tick` (`witness_ladder`, K/drivers/e1000.rs), as the clock's lookup does.
+
+The one boot for it gave no answer. `UNAOS_BUSREG=1` was added so that `tests audiomix` would run; it also registers
+`tests dwi2ctp`, which panics, so the boot restarted again and again and was stopped by hand. No Opus, AUDIOMIX, NETLOCK or
+SOCK line came from it.
+
+```
+panicked at crates/kernel/src/drivers/dwi2c.rs:1426:21:
+range end index 191 out of range for slice of length 160
+```
 
 ## Type-checks, second round (six)
 
@@ -259,4 +291,5 @@ links the sound code) and one field for the USB adapter on aarch64 (K/drivers/xh
 - A program killed inside a receive, a hand-over or a lookup. Two lookups at once. A second DNS question after a lost first one.
 - A sound output that comes back; a USB or Bluetooth sound device arriving during a wait.
 - `tests audiomix` after the `OUT_DEAD` change, which altered the input of its late-alert step.
+- The DNS rung on `net-tick` (03363ad39): built, not run.
 - The desktop and Wi-Fi sets on the final code. aarch64, Wi-Fi and metal: type-checked only.
