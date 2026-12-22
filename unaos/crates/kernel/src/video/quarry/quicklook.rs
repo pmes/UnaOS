@@ -136,7 +136,7 @@ pub fn press_route(x: i32, y: i32) -> bool {
     }
     let (x, y) = (x as usize, y as usize);
     let inside = PANEL.try_lock().and_then(|p| p.as_ref().map(|p| x >= p.x && y >= p.y && x < p.x + p.w && y < p.y + p.h)).unwrap_or(false);
-    if inside {
+    if inside && wm::focus_asid() != super::OWNER {
         wm::focus_changed(super::OWNER);
     }
     inside
@@ -377,6 +377,7 @@ fn show(path: &str) {
     surf.resize(w * h, theme::surface_content());
     render_into(path, &mut surf, w, h, true);
     let (x, y) = (pw.saturating_sub(w) / 2, ph.saturating_sub(h) / 3);
+    wm::focus_changed(super::OWNER); // before the panel's row: this raises Quarry, over a panel already there (STRIACUT, SR10301)
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     let win = wm::overlay_open(surf.as_ptr() as usize, w * h * 4, w, h, x, y);
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
@@ -391,7 +392,6 @@ fn show(path: &str) {
     OPEN.store(true, Ordering::Relaxed);
     SHOWN.fetch_add(1, Ordering::Relaxed);
     let _ = wm::present(win);
-    wm::focus_changed(super::OWNER);
     serial_println!("[quarry3] quicklook open win={} panel={}x{} at=({},{})", win, w, h, x, y);
 }
 

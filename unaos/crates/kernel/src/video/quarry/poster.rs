@@ -35,7 +35,7 @@ const SETTLE_MS: u64 = 250;
 /// How long the program may take: a slow disk and a software decoder included.
 const RUN_MS: u64 = 10_000;
 const KEEP_MS: u64 = 30_000;
-const STEP: usize = 256 * 1024;
+const STEP: usize = 1024 * 1024;
 
 /// A file as it was when it was asked for: its path, size and mtime.
 type Key = (String, u64, i64);
