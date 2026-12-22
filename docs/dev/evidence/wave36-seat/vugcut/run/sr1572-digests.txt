@@ -81,3 +81,13 @@ wave36-seat/vugcone/parts/06-mitred-elbow.vug failures 0
   pipe mass a2a7576994b72db5 tess 87bd0cbd248acd06
 wave36-seat/vugthread/parts/04-hex-bolt.vug failures 0
   head mass 6e304528455dfcb5 tess 7cca25bf9d36b7ec
+wave36-seat/vugten/parts/02-bracket.vug failures 0
+  ang mass 5b3d1cc18ede747e tess ca5ea07e74e43501
+wave36-seat/vugten/parts/06-mitred-elbow.vug failures 0
+  pipe mass 25a6c98632957899 tess cc7a84f02e8bd5f3
+wave36-seat/vugten/parts/09-round-handle.vug failures 0
+  hd mass a941bfce25efcc9b tess 0c9178638ce9c440
+wave36-seat/vugten/parts/09-tapered-handle.vug failures 0
+  hd mass 5f3e492a9e1189c2 tess cc494c4f8220776b
+wave36-seat/vugten/parts/10-snap-clip.vug failures 0
+  lid mass 61f2eb203ac410de tess ee66675c199c3f32

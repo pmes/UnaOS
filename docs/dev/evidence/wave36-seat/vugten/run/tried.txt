@@ -1,0 +1,96 @@
+01-housing-fillet-first.vug: 0 failure(s)
+   body flange at bolts: vol Ok(102403.53265513902) faces 14 valid Ok("ok") step Ok((Ok(102403.53265513902), Ok("ok")))
+      mesh [Ok((0, 2312, 102007.84717223256)), Ok((0, 4986, 102271.67301811953)), Ok((0, 12916, 102363.56897603453))]
+01-housing-fillet.vug: 0 failure(s)
+   body flange at root: vol Ok(102559.56509026725) faces 13 valid Ok("ok") step Ok((Ok(102559.56509026725), Ok("ok")))
+      mesh [Ok((0, 2230, 102163.26958511515)), Ok((0, 4844, 102427.50187254134)), Ok((0, 12658, 102519.53972433576))]
+01-ribs-sloped-to-boss.vug: 0 failure(s)
+   body flange at ribs: vol Ok(154086.34263102015) faces 17 valid Ok("ok") step Ok((Ok(154086.34263102015), Ok("ok")))
+      mesh [Ok((0, 438, 153757.13000630346)), Ok((0, 728, 153973.5912015038)), Ok((0, 1310, 154052.51965573142))]
+01-ribs-square-top.vug: 0 failure(s)
+   body flange at ribs: vol Ok(157889.68717471525) faces 21 valid Ok("ok") step Ok((Ok(157889.68717471525), Ok("ok")))
+      mesh [Ok((0, 394, 157376.4339157711)), Ok((0, 640, 157720.21198370555)), Ok((0, 1100, 157837.68912732464))]
+02-fillet-first-tangent.vug: 0 failure(s)
+   body ang at rib: vol Ok(29942.41156111216) faces 13 valid Ok("ok") step Ok((Ok(29942.41156111216), Ok("ok")))
+      mesh [Ok((0, 64, 29959.43816497934)), Ok((0, 80, 29950.011434988544)), Ok((0, 120, 29944.67813107235))]
+02-full.vug: 0 failure(s)
+   body ang at h4: vol Ok(28935.908918345518) faces 21 valid Ok("ok") step Ok((Ok(28935.908918345518), Ok("ok")))
+      mesh [Ok((0, 384, 28959.429968349043)), Ok((0, 616, 28944.43366439629)), Ok((0, 1056, 28938.54286264072))]
+03-bore-chamfer.vug: 0 failure(s)
+   body pul at kw: vol Ok(48946.80694031858) faces 14 valid Ok("ok") step Ok((Ok(48946.80694031858), Ok("ok")))
+      mesh [Ok((0, 700, 48630.31553613918)), Ok((0, 1194, 48839.50006596168)), Ok((0, 2160, 48914.35765492956))]
+03-pulley-key-setscrew.vug: 0 failure(s)
+   body pul at ss: vol Ok(48861.762059132096) faces 14 valid Ok("ok") step Ok((Ok(48861.762059132096), Ok("ok")))
+      mesh [Ok((0, 780, 48547.12066029374)), Ok((0, 1316, 48754.71167308264)), Ok((0, 2376, 48829.38498891508))]
+03-pulley-rims.vug: 0 failure(s)
+   body pul at rr: vol Ok(49058.66133164108) faces 12 valid Ok("ok") step Ok((Ok(49058.66133164109), Ok("ok")))
+      mesh [Ok((0, 1536, 48742.88987943027)), Ok((0, 3520, 48951.553984313796)), Ok((0, 10000, 49026.24639586357))]
+04-bolt-crown.vug: 0 failure(s)
+   body head at crown: vol Ok(4548.99263530612) faces 11 valid Ok("ok") step Ok((Ok(4548.99263530612), Ok("ok")))
+      mesh [Ok((0, 164, 4484.386180401973)), Ok((0, 290, 4527.160972609117)), Ok((0, 536, 4542.2962969272385))]
+04-bolt-thread.vug: READ line 20, column 14: WrongTarget("shank")
+04-bolt-tip.vug: 0 failure(s)
+   body head at neck: vol Ok(4546.925891794318) faces 12 valid Ok("ok") step Ok((Ok(4546.925891794318), Ok("ok")))
+      mesh [Ok((0, 216, 4443.070349664597)), Ok((0, 452, 4511.3619067924)), Ok((0, 1252, 4536.319474880523))]
+05-knob-scallop-round.vug: 3 failure(s)
+   FAIL line 22, sca: line 22, sca: Brep: a round cut or boss crosses a rounded rim or a bend, which is not built yet; for a grip, draw the outline with its finger grooves, extrude it, and round its edge last; for a hole, keep it clear of the rounding
+   FAIL line 23, grip: line 23, grip: Upstream: waits on sca, which did not replay
+   FAIL line 24, insert: line 24, insert: Upstream: waits on sca, which did not replay
+05-lobed.vug: 0 failure(s)
+   body knob at ins: vol Ok(20335.69180359961) faces 30 valid Ok("ok") step Ok((Ok(20335.69180360051), Ok("ok")))
+      mesh [Ok((0, 1518, 20329.508842923857)), Ok((0, 3614, 20335.503477320763)), Ok((0, 9890, 20334.64000012085))]
+06-elbow-bend.vug: 0 failure(s)
+   body elb at elb: vol Ok(22946.830232533022) faces 4 valid Ok("ok") step Ok((Ok(22946.830232533015), Ok("ok")))
+      mesh [Ok((0, 2444, 22813.261442766856)), Ok((0, 7216, 22903.011258592156)), Ok((0, 23244, 22933.497576832542))]
+06-elbow-legsm.vug: 2 failure(s)
+   FAIL line 13, leg1: line 13, leg1: Brep(NotClosedForm { a: Plane, b: Torus })
+   FAIL line 19, leg2: line 19, leg2: Upstream: waits on leg1, which did not replay
+06-elbow-sweep.vug: READ line 7, column 35: UnknownRef("s2")
+06-mitre.vug: 0 failure(s)
+   body tube at mit: vol Ok(8765.043503515572) faces 4 valid Ok("ok") step Ok((Ok(8765.04350351556), Ok("ok")))
+      mesh [Ok((0, 272, 8715.239630039934)), Ok((0, 464, 8747.909780681131)), Ok((0, 848, 8759.91164664356))]
+07-cover-draft.vug: READ line 24, column 1: UnknownVerb("draft")
+07-cover-order.vug: 0 failure(s)
+   body cov at sb: vol Ok(130228.98172440927) faces 46 valid Ok("ok") step Ok((Ok(130228.98172440776), Ok("ok")))
+      mesh [Ok((0, 1228, 130170.36758319785)), Ok((0, 1988, 130205.79818455338)), Ok((0, 3516, 130221.93577256403))]
+07-cover-pattern-grid-bolts.vug: READ line 26, column 15: NotPatternable("bx")
+07-cover-rib-boss.vug: 0 failure(s)
+   body cov at rib: vol Ok(188715.245382562) faces 19 valid Ok("ok") step Ok((Ok(188715.24538255966), Ok("ok")))
+      mesh [Ok((0, 452, 188670.26668554373)), Ok((0, 736, 188694.49242784936)), Ok((0, 1310, 188710.0871259895))]
+08-hinge.vug: 0 failure(s)
+   body leaf at g2: vol Ok(5187.264297946529) faces 17 valid Ok("ok") step Ok((Ok(5187.2642979465145), Ok("ok")))
+      mesh [Ok((0, 308, 5149.622312358016)), Ok((0, 476, 5171.829704199431)), Ok((0, 836, 5182.45980554984))]
+08-screws.vug: 0 failure(s)
+   body leaf at scs: vol Ok(5071.572006885436) faces 23 valid Ok("ok") step Ok((Ok(5071.572006885421), Ok("ok")))
+      mesh [Ok((0, 536, 5039.144312358016)), Ok((0, 848, 5058.031105850902)), Ok((0, 1514, 5067.322757680163))]
+09-handle-cutsides.vug: 0 failure(s)
+   body hd at cw: vol Ok(54383.64418111201) faces 10 valid Ok("ok") step Ok((Ok(54383.64418111177), Ok("ok")))
+      mesh [Ok((0, 1604, 54383.33242430297)), Ok((0, 2764, 54383.53991856455)), Ok((0, 5016, 54383.61062604155))]
+09-handle-loft.vug: READ line 24, column 1: UnknownVerb("loft")
+09-handle-round.vug: 0 failure(s)
+   body hd at hd: vol Ok(36398.49248449139) faces 3 valid Ok("ok") step Ok((Ok(36398.49248449139), Ok("ok")))
+      mesh [Ok((0, 238, 35765.95675348564)), Ok((0, 698, 36191.76753129594)), Ok((0, 2140, 36334.51180332514))]
+09-handle-taper.vug: 0 failure(s)
+   body hd at hd: vol Ok(73848.55926873419) faces 10 valid Ok("ok") step Ok((Ok(73848.55926873139), Ok("ok")))
+      mesh [Ok((0, 92, 73534.79162914163)), Ok((0, 140, 73725.6245973358)), Ok((0, 236, 73808.36518521603))]
+09-round-lanyard-round.vug: 0 failure(s)
+   body hd at ly: vol Ok(36036.61175250564) faces 4 valid Ok("ok") step Ok((Ok(36036.61175250564), Ok("ok")))
+      mesh [Ok((0, 322, 35468.08918597508)), Ok((0, 842, 35851.629424032966)), Ok((0, 2404, 35979.79402941708))]
+09-round-socket.vug: 0 failure(s)
+   body hd at tang: vol Ok(33342.293471838384) faces 5 valid Ok("ok") step Ok((Ok(33342.293471838384), Ok("ok")))
+      mesh [Ok((0, 320, 32759.782697079816)), Ok((0, 840, 33151.95758431187)), Ok((0, 2394, 33283.376782851214))]
+10-clip-on-lid.vug: 0 failure(s)
+   body lid at two: vol Ok(9100.000000000011) faces 20 valid Ok("ok") step Ok((Ok(9100.000000000011), Ok("ok")))
+      mesh [Ok((0, 60, 9100.0)), Ok((0, 60, 9100.0)), Ok((0, 60, 9100.0))]
+10-clip-root-all.vug: 0 failure(s)
+   body lid at rt: vol Ok(4555.880833307106) faces 21 valid Ok("ok") step Ok((Ok(4555.880833307106), Ok("ok")))
+      mesh [Ok((0, 132, 4556.866025403783)), Ok((0, 196, 4556.438935669474)), Ok((0, 484, 4556.064189028985))]
+10-clip-root.vug: 0 failure(s)
+   body lid at rt: vol Ok(4552.146018366015) faces 14 valid Ok("ok") step Ok((Ok(4552.146018366015), Ok("ok")))
+      mesh [Ok((0, 44, 4552.928932188136)), Ok((0, 48, 4552.5)), Ok((0, 56, 4552.274575140626))]
+a-plate-csink.vug: 0 failure(s)
+   body leaf at sc: vol Ok(4461.435902979631) faces 8 valid Ok("ok") step Ok((Ok(4461.435902979631), Ok("ok")))
+      mesh [Ok((0, 76, 4463.923700498462)), Ok((0, 124, 4462.214298605667)), Ok((0, 208, 4461.683220274314))]
+c-csink-shallow.vug: 0 failure(s)
+   body leaf at sc: vol Ok(4468.808173740055) faces 8 valid Ok("ok") step Ok((Ok(4468.808173740055), Ok("ok")))
+      mesh [Ok((0, 76, 4470.820380792027)), Ok((0, 112, 4469.603710089528)), Ok((0, 190, 4469.051637261392))]

@@ -143,3 +143,16 @@ fn frames_the_threads() {
     f.key("Return");
     shot(&f, &dir.join("frames"), "tapped-hole", "... Enter");
 }
+
+/// SR1666 to SR1671: the ten ordinary parts that were drawn another way round until then, as first drawn (vugten/parts).
+#[test]
+#[ignore = "writes the committed frames"]
+fn frames_the_ten_parts_as_first_drawn() {
+    let dir = evidence().join("../vugten");
+    for part in ["02-bracket", "06-mitred-elbow", "09-round-handle", "09-tapered-handle", "10-snap-clip"] {
+        let text = std::fs::read_to_string(dir.join(format!("parts/{part}.vug"))).expect("the part");
+        let f = host(open_at(&text, (960, 640)));
+        assert!(f.v.design.body.is_some() && f.v.design.journal.faults.is_empty(), "{part}");
+        println!("{}", shot(&f, &dir.join("frames"), part, &format!("vugten/parts/{part}.vug")));
+    }
+}

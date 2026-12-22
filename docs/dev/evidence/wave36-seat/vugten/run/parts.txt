@@ -1,0 +1,63 @@
+02-bracket.vug: 0 failure(s)
+   body ang at h4: vol Ok(28935.908918345518) faces 21 valid Ok("ok") step Ok((Ok(28935.908918345518), Ok("ok")))
+      mesh [Ok((0, 384, 28959.42996834904)), Ok((0, 616, 28944.43366439629)), Ok((0, 1056, 28938.54286264072))]
+06-mitred-elbow.vug: 0 failure(s)
+   body pipe at p6: vol Ok(69815.73920443206) faces 18 valid Ok("ok") step Ok((Ok(69815.73920443209), Ok("ok")))
+      mesh [Ok((0, 1800, 69419.03903511223)), Ok((0, 3048, 69679.2648646838)), Ok((0, 5544, 69774.86269527844))]
+09-round-handle.vug: 0 failure(s)
+   body hd at tang: vol Ok(32913.783134100566) faces 7 valid Ok("ok") step Ok((Ok(32913.783134100566), Ok("ok")))
+      mesh [Ok((0, 644, 32392.437546939178)), Ok((0, 1614, 32743.91440419159)), Ok((0, 4674, 32861.61208022162))]
+09-tapered-handle.vug: 0 failure(s)
+   body hd at ly: vol Ok(42522.03898006674) faces 13 valid Ok("ok") step Ok((Ok(42522.03898006561), Ok("ok")))
+      mesh [Ok((0, 202, 42438.605585763675)), Ok((0, 330, 42497.94675196784)), Ok((0, 570, 42512.71513717561))]
+10-snap-clip.vug: 0 failure(s)
+   body lid at two: vol Ok(9111.761666614202) faces 36 valid Ok("ok") step Ok((Ok(9111.761666614202), Ok("ok")))
+      mesh [Ok((0, 252, 9113.732050807557)), Ok((0, 380, 9112.877871338942)), Ok((0, 956, 9112.128378057963))]
+01-bearing-housing.vug: 0 failure(s)
+   body flange at clip: vol Ok(106272.95418927888) faces 32 valid Ok("ok") step Ok((Ok(106272.95418927888), Ok("ok")))
+      mesh [Ok((0, 1798, 105987.1240411057)), Ok((0, 3038, 106174.3847588417)), Ok((0, 5480, 106242.92348127492))]
+02-bracket.vug: 0 failure(s)
+   body ang at h4: vol Ok(28935.908918345518) faces 21 valid Ok("ok") step Ok((Ok(28935.908918345518), Ok("ok")))
+      mesh [Ok((0, 384, 28959.429968349043)), Ok((0, 616, 28944.43366439629)), Ok((0, 1056, 28938.54286264072))]
+03-pulley.vug: 0 failure(s)
+   body pul at ss: vol Ok(48861.762059132096) faces 14 valid Ok("ok") step Ok((Ok(48861.762059132096), Ok("ok")))
+      mesh [Ok((0, 780, 48547.12066029374)), Ok((0, 1316, 48754.71167308264)), Ok((0, 2376, 48829.38498891508))]
+04-bolt-blank.vug: 0 failure(s)
+   body head at neck: vol Ok(4546.925891794318) faces 12 valid Ok("ok") step Ok((Ok(4546.925891794318), Ok("ok")))
+      mesh [Ok((0, 216, 4443.070349664597)), Ok((0, 452, 4511.3619067924)), Ok((0, 1252, 4536.319474880523))]
+05-knob.vug: 0 failure(s)
+   body knob at ins: vol Ok(20335.69180359961) faces 30 valid Ok("ok") step Ok((Ok(20335.69180360051), Ok("ok")))
+      mesh [Ok((0, 1518, 20329.508842923857)), Ok((0, 3614, 20335.503477320763)), Ok((0, 9890, 20334.64000012085))]
+06-pipe-elbow.vug: 0 failure(s)
+   body pipe at p6: vol Ok(75232.48242993324) faces 20 valid Ok("ok") step Ok((Ok(75232.48242993337), Ok("ok")))
+      mesh [Ok((0, 4732, 74943.31449222057)), Ok((0, 11184, 75137.51461263807)), Ok((0, 30428, 75203.65519220626))]
+07-gearbox-cover.vug: 0 failure(s)
+   body cov at rib2: vol Ok(131385.384913325) faces 52 valid Ok("ok") step Ok((Ok(131385.384913325), Ok("ok")))
+      mesh [Ok((0, 1276, 131348.43754220437)), Ok((0, 2128, 131374.12565372555)), Ok((0, 3742, 131381.95055636755))]
+08-hinge-leaf.vug: 0 failure(s)
+   body leaf at scs: vol Ok(5050.970230571582) faces 25 valid Ok("ok") step Ok((Ok(5050.970230571567), Ok("ok")))
+      mesh [Ok((0, 560, 5015.144312358018)), Ok((0, 888, 5036.195184500923)), Ok((0, 1594, 5046.411300899463))]
+09-tapered-handle.vug: 0 failure(s)
+   body hd at tang: vol Ok(42827.330969259376) faces 12 valid Ok("ok") step Ok((Ok(42827.33096925825), Ok("ok")))
+      mesh [Ok((0, 138, 42735.0478346504)), Ok((0, 226, 42800.03489131451)), Ok((0, 386, 42817.01612211624))]
+10-snap-clip.vug: 0 failure(s)
+   body lid at two: vol Ok(9100.000000000011) faces 20 valid Ok("ok") step Ok((Ok(9100.000000000011), Ok("ok")))
+      mesh [Ok((0, 60, 9100.0)), Ok((0, 60, 9100.0)), Ok((0, 60, 9100.0))]
+03-pulley-full.vug: 0 failure(s)
+   body pul at ss: vol Ok(48854.40725337051) faces 16 valid Ok("ok") step Ok((Ok(48854.40725337051), Ok("ok")))
+      mesh [Ok((0, 900, 48539.82908521747)), Ok((0, 1520, 48747.370645709976)), Ok((0, 2752, 48822.02616968395))]
+03-pulley-rounded.vug: 0 failure(s)
+   body pul at ss: vol Ok(48820.88377336475) faces 18 valid Ok("ok") step Ok((Ok(48820.88377336475), Ok("ok")))
+      mesh [Ok((0, 1796, 48505.36964185393)), Ok((0, 3940, 48713.45152626722)), Ok((0, 10752, 48788.38274135041))]
+04-bolt-blank-full.vug: 0 failure(s)
+   body head at neck: vol Ok(4535.429851950223) faces 13 valid Ok("ok") step Ok((Ok(4535.429851950222), Ok("ok")))
+      mesh [Ok((0, 380, 4471.162321142428)), Ok((0, 848, 4513.716737551913)), Ok((0, 2216, 4528.770452980191))]
+06-mitred-elbow.vug: 0 failure(s)
+   body pipe at p6: vol Ok(69815.73920443209) faces 22 valid Ok("ok") step Ok((Ok(69815.73920443212), Ok("ok")))
+      mesh [Ok((0, 2072, 69419.03903511229)), Ok((0, 3512, 69679.2648646839)), Ok((0, 6392, 69774.8626952783))]
+10-snap-clip-full.vug: 0 failure(s)
+   body lid at two: vol Ok(9108.584073464082) faces 24 valid Ok("ok") step Ok((Ok(9108.584073464082), Ok("ok")))
+      mesh [Ok((0, 92, 9111.71572875254)), Ok((0, 108, 9110.0)), Ok((0, 140, 9109.0983005625))]
+04-hex-bolt.vug: 0 failure(s)
+   body head at neck: vol Ok(4535.429851950223) faces 13 valid Ok("ok") step Ok((Ok(4535.429851950222), Ok("ok")))
+      mesh [Ok((0, 380, 4471.162321142428)), Ok((0, 848, 4513.716737551913)), Ok((0, 2216, 4528.770452980191))]
