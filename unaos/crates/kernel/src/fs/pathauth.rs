@@ -334,7 +334,7 @@ pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static 
 fn hold_tree(mt: &crate::fs::vfs::MountTable, d: &str, tag: &str) -> Result<(), &'static str> {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
     let to = (0..100).map(|k| alloc::format!("/.held-{}-{}", tag, k)).find(|t| mt.stat(t).is_err()).ok_or("hold-full")?;
-    mt.rename(d, &to, K).map_err(|e| { stamp_seen(&e); "hold-full" })?;
+    hold_move(mt, d, &to).map_err(|e| { stamp_seen(&e); "hold-full" })?;
     serial_println!("[pathauth] tree held={} to={} (what was on disk could not be stamped; a fresh one is made)", d, to);
     mt.create(d, NodeKind::Dir, K).map_err(|e| { stamp_seen(&e); "tree-create" })?;
     note_held(d, &to);
@@ -443,7 +443,7 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
                 healed += 1;
                 if d == SCRATCH_LINUX {
                     let to = (0..100).map(|k| alloc::format!("/var/tmp/.held-linux-{}", k)).find(|t| mt.stat(t).is_err()).ok_or("scratch-hold")?;
-                    mt.rename(d, &to, K).map_err(|e| { stamp_seen(&e); "scratch-hold" })?;
+                    hold_move(mt, d, &to).map_err(|e| { stamp_seen(&e); "scratch-hold" })?;
                     serial_println!("[pathauth] tree held={} to={} (a scratch tree under another row; a fresh one is made)", d, to);
                     mt.create(d, crate::fs::vfs::NodeKind::Dir, K).map_err(|e| { stamp_seen(&e); "scratch-create" })?;
                     note_held(d, &to);
@@ -461,6 +461,9 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     if mt.volume_id("/var").ok().flatten() == Some(crate::fs::vfs::NATIVE_VOL) {
         orphans_ready(mt);
+        seal_held_trees(mt); // HELDHOME (SR10305): the ones an earlier kernel held without a seal
+        #[cfg(all(feature = "login", feature = "unafs"))]
+        crate::fs::heldhome::seal_older(mt); // HELDHOME (SR10305)
     }
     // `/var/log`: a listing that fails or overflows is healed by holding the whole directory aside (a fresh one is
     // `machine`); then each direct entry: row-less → `machine`; another row → held as `.held-<k>`; no free held name →
@@ -828,4 +831,53 @@ fn probe_read(path: &str, off: u64, cap: usize) -> Option<Result<(Vec<u8>, i64),
     // SAFETY: the only store is `on_probe`'s, of a `ProbeRead`.
     let f: ProbeRead = unsafe { core::mem::transmute(p) };
     f(path, off, cap)
+}
+
+// HELDHOME (LEDGER SR10305) — a kernel tree held aside (`/.held-<tree>-<k>`, `/var/tmp/.held-linux-<k>`) is sealed like a
+// set-aside home: a file in it with no owner row was judged by `/`'s row and read by every account.
+// =====================================================================================================================
+
+/// Rename the tree `d` to `to` and seal it, in one commit. Where the seal cannot be written (what is on the disk may be
+/// damaged, which is why it is held) the plain rename still happens; the next boot's pass tries the seal again.
+fn hold_move(mt: &crate::fs::vfs::MountTable, d: &str, to: &str) -> Result<(), crate::fs::vfs::VfsError> {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        match crate::fs::unafs::relabel_move(d, Some(to), &sealed_row()) {
+            Ok(()) => return Ok(()),
+            Err(why) => serial_println!("[pathauth] tree {} held WITHOUT a seal reason={} (tried again at the next boot)", d, why),
+        }
+    }
+    mt.rename(d, to, crate::fs::vfs::KERNEL_PRINCIPAL)
+}
+
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn sealed_row() -> [(alloc::string::String, Option<::unafs::inode::AttributeValue>); 1] {
+    [(alloc::string::String::from("owner"), Some(::unafs::inode::AttributeValue::String(alloc::string::String::from(pathauth_core::SEALED_OWNER))))]
+}
+
+/// Seal every held tree that has no seal yet, folder or file. One that cannot be sealed is said and tried again at the
+/// next boot. (`/var/log/.held-<k>` is left as it is: each is one file under the row of the program that made it.)
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn seal_held_trees(mt: &crate::fs::vfs::MountTable) {
+    use crate::fs::vfs::{AttrValue, KERNEL_PRINCIPAL as K};
+    let (mut sealed, mut failed) = (0u32, 0u32);
+    for (dir, base) in [("/", ""), ("/var/tmp", "/var/tmp")] {
+        let Ok(ents) = mt.read_dir(dir) else {
+            failed += 1;
+            continue;
+        };
+        for e in ents.iter().filter(|e| e.name.starts_with(if base.is_empty() { ".held-" } else { ".held-linux-" })) {
+            let p = alloc::format!("{}/{}", base, e.name);
+            if matches!(mt.get_attr(&p, "owner", K), Ok(AttrValue::Str(s)) if s == pathauth_core::SEALED_OWNER) {
+                continue;
+            }
+            match crate::fs::unafs::relabel_move(&p, None, &sealed_row()) {
+                Ok(()) => sealed += 1,
+                Err(_) => failed += 1,
+            }
+        }
+    }
+    if sealed + failed > 0 {
+        serial_println!("[pathauth] held trees sealed={} failed={}", sealed, failed);
+    }
 }

@@ -38,6 +38,7 @@ pub const ROUTED: &[&str] = &[
     "sync", "write", "dd", "fdisk", "lsusb", "setfattr", "getfattr", "query", "file", "assoc", "snap",
     "ifconfig", "ping", "arp", "nc", "curl", "fetch", "dns", "ps", "dmesg", "uptime", "sleep", "burst", "simmer",
     "run", "bg", "jobs", "kill", "storm", // SHELLTASK2 (B474)
+    "homes", // HELDHOME (SR10305): the list walks folders for their sizes; its yes runs on heldhome's own worker, which Ctrl-C does not cut
 ];
 
 /// `true` when `line`'s verb runs on the shell task (a `<verb> --help` / `help` line is answered inline either way).

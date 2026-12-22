@@ -28689,3 +28689,28 @@ fn bus_ls_as(asid: u64, agen: u64, ppid: PrincipalRecord, text: &mut alloc::vec:
     }
     0
 }
+
+// HELDHOME (LEDGER SR10305) — the rows of files inside a home folder that changes hands: they are keyed by the directory
+// slot, which a folder move does not change, so they would go on naming the old owner. `inside(lba)` = the slot's sector
+// belongs to the folder. The stored row goes first (native store and the old sidecar), then the one in RAM. `false`: a
+// stored row could not be cleared (nothing more is done; the folder stays closed).
+#[cfg(feature = "aarch64_el0")]
+pub fn owned_rows_clear(fs: &crate::fs::fat::FatFs, inside: &dyn Fn(u64) -> bool) -> bool {
+    let rows: alloc::vec::Vec<(u64, u32)> = {
+        let mut out = alloc::vec::Vec::with_capacity(NOWNED);
+        let _irq = IrqGuard::mask_save();
+        out.extend(OWNED_FILES.lock().iter().filter(|r| r.dir_lba != 0).map(|r| (r.dir_lba, r.dir_off)));
+        out
+    };
+    let mut n = 0u32;
+    for (lba, off) in rows.into_iter().filter(|r| inside(r.0)) {
+        if !(crate::fs::unafs::native_acl_clear(lba, off) && atr_clear_row(fs, lba, off)) {
+            serial_println!("[heldhome] rows NOT cleared lba={} off={}", lba, off);
+            return false;
+        }
+        owned_clear(lba, off);
+        n += 1;
+    }
+    serial_println!("[heldhome] rows cleared={}", n);
+    true
+}

@@ -796,7 +796,7 @@ pub enum Kind {
 }
 
 /// THE sorting table. An untabled title is INFORMATION (the Trash two-step, Get Info).
-pub const SORTED: [(&[u8], Kind); 12] = [
+pub const SORTED: [(&[u8], Kind); 14] = [
     (crate::fs::mountcache::REFUSED_TITLE.as_bytes(), Kind::Error),
     (b"Quarry", Kind::Error),
     (b"Storage read-only", Kind::Error),
@@ -810,6 +810,9 @@ pub const SORTED: [(&[u8], Kind); 12] = [
     (pathauth_core::FILE_CLOSED.title.as_bytes(), Kind::Error),
     (pathauth_core::HOME_ASIDE.title.as_bytes(), Kind::Error),
     (pathauth_core::CARD_IN_USE.title.as_bytes(), Kind::Error),
+    // HELDHOME (SR10305): two and three lines each
+    (pathauth_core::FILES_ASIDE.title.as_bytes(), Kind::Error),
+    (pathauth_core::FILES_ADDED.title.as_bytes(), Kind::Error),
 ];
 
 /// The sizes `pathauth_core::notice_fits` checks its notices against are this dialog's.

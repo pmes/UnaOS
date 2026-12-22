@@ -94,6 +94,7 @@ pub static DOCS: &[VerbDoc] = &[
     d("deluser", "users", "delete a user (root only; not yourself)", "deluser <name>", &["deluser ann"]),
     d("passwd", "users", "change a password (root or yourself; asked twice, never shown)", "passwd [name]", &["passwd", "passwd ann"]),
     d("users", "users", "list users with uid, home and whether a password is set", "users", &["users"]),
+    d("homes", "users", "list home folders that were set aside, and give them back (administrators; it asks first)", "homes | homes back <n> | homes give <n> <account> | homes new <n> <name> | homes trash <n> | homes log", &["homes", "homes back 1", "homes give 1 ann"]),
     d("whoami", "users", "print the session user, uid and login stage", "whoami", &["whoami"]),
     // ── network ──
     d("ifconfig", "network", "show the network interface: MAC, IP, gateway, lease, clock sync", "ifconfig", &["ifconfig"]),

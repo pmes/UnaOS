@@ -3149,7 +3149,7 @@ pub fn service() {
     let _s = lr::stamp(lr::W_Q_PANES);
     #[cfg(feature = "unafs")]
     jobs_status_service(); // JOBSUI (B511): the counts replace `scanning...` the pass the scan lands
-    quicklook::service(); columns::service(); openwith::service(); livedir::service(); // QUARRY3 (B413): the Quick Look panel renders here (I/O); QUARRY2 (B336): the latched column-width / sort preference write
+    quicklook::service(); toolbar::service(); columns::service(); openwith::service(); livedir::service(); // QUARRY3 (B413): the Quick Look panel renders here (I/O); QUARRY2 (B336): the latched column-width / sort preference write
 }
 
 // ── The witness ─────────────────────────────────────────────────────────────────────────────────

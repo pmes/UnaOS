@@ -1808,7 +1808,7 @@ fn native_write_authz(
     if principal == KERNEL_PRINCIPAL {
         return Ok(());
     }
-    if let Some(v) = crate::fs::rootacl::write_verdict(fs, &ino, principal) { return v; } // ROOTACL (B456): a system-owned object (nearest owner row `system`) is the kernel's and the administrator's
+    if let Some(v) = crate::fs::rootacl::write_verdict(fs, &ino, principal, path) { return v; } // ROOTACL (B456): a system-owned object (nearest owner row `system`) is the kernel's and the administrator's
     let eff = crate::fs::unafs::effective_row(fs, &ino, path); if let crate::fs::unafs::EffRow::Doubt = eff { serial_println!("[pathauth] write refused id={} principal={} reason=doubt", id, principal); return Err(VfsError::Denied); } // PATHAUTH3 R1b (SR10269): Doubt refuses
     let owner = eff.owner(); // the row that governs `id`: its own, else its nearest ancestor's (None: no row anywhere -> public)
     // PATHAUTH3 R2.1 (SR10269): the owner-row half is the core's (`owner_write`: public, owner, the scratch arm)
@@ -4623,7 +4623,7 @@ impl FatBackend {
             return None;
         }
         let vol = self.on_volume(rel);
-        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None).is_some_and(|v| v.reason() == "foreign-home");
+        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None).is_some_and(|v| matches!(v.reason(), "foreign-home" | "set-aside" | "doubt")); // HELDHOME (SR10305): a set-aside home too, or the mount's own posture (everyone reads) answered for it
         if !under_home {
             return None;
         }
@@ -4994,4 +4994,69 @@ impl MountTable {
         }
         let _ = (path, principal);
     }
+}
+
+// HELDHOME (LEDGER SR10305): the read question for a walk that lists as a person.
+impl MountTable {
+    /// May `principal` read `path`? The backend's own `authorize_read`, without the stat [`MountTable::open_read`] adds.
+    pub fn may_read(&self, path: &str, principal: &str) -> bool {
+        self.resolve(path).is_ok_and(|(b, rel)| b.authorize_read(rel, principal).is_ok())
+    }
+
+    /// The names in `path`, each with its inode id on a native volume (0 elsewhere). Nobody was asked: give them to
+    /// [`MountTable::may_read_each`] before anything is shown.
+    pub fn names_in(&self, path: &str) -> Result<Vec<NameId>, VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        if b.volume_name() == "native" {
+            let abs = native_abs(rel);
+            let ents = crate::fs::unafs::with_unafs_read(|fs| {
+                let id = fs.resolve_path(&abs).map_err(|_| VfsError::NoSuchPath)?;
+                fs.ls(id).map_err(|_| VfsError::NotADirectory)
+            })
+            .map_err(unafs_err)??;
+            return Ok(ents
+                .into_iter()
+                .filter(|e| e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System)
+                .map(|e| NameId { kind: native_kind(e.kind), id: e.inode_id, name: e.name })
+                .collect());
+        }
+        Ok(b.read_dir_kinds(rel)?.into_iter().filter(|(n, _)| n != "." && n != "..").map(|(name, kind)| NameId { name, kind, id: 0 }).collect())
+    }
+
+    /// May `principal` read each of `ents` in `dir`? By inode id in ONE hold where there is one (keep the slice short):
+    /// asking by path resolves every name from the root again (63 s for the 4904 names of the lane's volume).
+    /// `None`: the volume did not answer (busy). That is not a refusal: ask again.
+    pub fn may_read_each(&self, dir: &str, ents: &[NameId], principal: &str) -> Option<Vec<bool>> {
+        let base = dir.trim_end_matches('/');
+        let full = |e: &NameId| alloc::format!("{}/{}", base, e.name);
+        let mut out = alloc::vec![false; ents.len()];
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        if let Some(rel) = self.resolve(dir).ok().filter(|(b, _)| b.volume_name() == "native").map(|(_, r)| native_abs(r)) {
+            let rel = rel.trim_end_matches('/');
+            crate::fs::unafs::with_unafs_read(|fs| {
+                for (yes, e) in out.iter_mut().zip(ents).filter(|(_, e)| e.id != 0) {
+                    let p = alloc::format!("{}/{}", rel, e.name);
+                    *yes = matches!(crate::fs::unafs::read_authz_at(fs, e.id, principal, Some(&p)), crate::fs::unafs::ReadAuthz::Permit);
+                }
+            })
+            .ok()?;
+        }
+        for (yes, e) in out.iter_mut().zip(ents).filter(|(_, e)| e.id == 0) {
+            *yes = match self.resolve(&full(e)).and_then(|(b, rel)| b.authorize_read(rel, principal)) {
+                Ok(()) => true,
+                Err(VfsError::Backend(_)) => return None,
+                Err(_) => false,
+            };
+        }
+        Some(out)
+    }
+}
+
+/// One name of a folder, as a search walks it.
+pub struct NameId {
+    pub name: String,
+    pub kind: NodeKind,
+    /// The inode on a native volume; 0 = ask by path.
+    pub id: u64,
 }

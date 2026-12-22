@@ -82,10 +82,6 @@ pub trait TrashFs {
     fn short_names(&self, _leaf: &str) -> bool {
         false
     }
-    /// How deep `empty` descends into a trashed folder (a kernel stack bounds it).
-    fn max_depth(&self) -> usize {
-        32
-    }
 }
 
 /// Where a trashed object's record lives.
@@ -385,21 +381,54 @@ pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, 
     Ok(orig)
 }
 
-fn delete_tree(fs: &mut impl TrashFs, path: &str, depth: usize) -> Result<(), String> {
-    let n = fs.stat(path).ok_or_else(|| format!("no such path: {path}"))?;
-    if !n.dir {
+/// The most child folders of one folder remembered at a time (the rest are found by listing it again).
+const BATCH: usize = 64;
+/// A real tree is never this deep: past it the folders form a loop (a damaged FAT), and the walk stops.
+const LOOP_GUARD: usize = 4096;
+
+/// Remove the tree at `path`, folders of any depth. A loop, not recursion: HELDHOME (SR10305) fault 5 — the kernel stack
+/// used to bound this at 6 levels, and a deeper folder could never be emptied. It keeps the current path and at most
+/// [`BATCH`] names per level.
+fn delete_tree(fs: &mut impl TrashFs, path: &str) -> Result<(), String> {
+    if !fs.stat(path).ok_or_else(|| format!("no such path: {path}"))?.dir {
         return fs.unlink(path);
     }
-    if depth > fs.max_depth() {
-        return Err("too-deep".into());
-    }
-    for c in fs.list(path)? {
-        if c == "." || c == ".." {
+    let mut cur = String::from(path);
+    let mut levels: Vec<Vec<String>> = alloc::vec![Vec::new()]; // child folders still to do, one list per level
+    loop {
+        if let Some(c) = levels.last_mut().and_then(|l| l.pop()) {
+            if levels.len() >= LOOP_GUARD {
+                return Err("folder-loop".into());
+            }
+            cur = join(&cur, &c);
+            levels.push(Vec::new());
             continue;
         }
-        delete_tree(fs, &join(path, &c), depth + 1)?;
+        let mut dirs = Vec::new();
+        for c in fs.list(&cur)? {
+            if c == "." || c == ".." {
+                continue;
+            }
+            let p = join(&cur, &c);
+            if !fs.stat(&p).ok_or_else(|| format!("no such path: {p}"))?.dir {
+                fs.unlink(&p)?;
+            } else if dirs.len() < BATCH {
+                dirs.push(c);
+            }
+        }
+        if !dirs.is_empty() {
+            if let Some(l) = levels.last_mut() {
+                *l = dirs;
+            }
+            continue;
+        }
+        fs.rmdir(&cur)?;
+        levels.pop();
+        if levels.is_empty() {
+            return Ok(());
+        }
+        cur.truncate(parent(&cur).len());
     }
-    fs.rmdir(path)
 }
 
 /// Unlink everything in the Trash of `home`. Returns how many items were emptied.
@@ -419,7 +448,7 @@ pub fn empty(fs: &mut impl TrashFs, home: &str) -> Result<usize, String> {
         if s == Store::Attrs {
             strip(fs, &p); // the keys leave the attribute index with the object
         }
-        delete_tree(fs, &p, 0)?;
+        delete_tree(fs, &p)?;
         n += 1;
     }
     if s == Store::Index {
@@ -444,7 +473,7 @@ pub fn purge(fs: &mut impl TrashFs, home: &str, names: &[String]) -> Result<usiz
         if s == Store::Attrs {
             strip(fs, &p);
         }
-        delete_tree(fs, &p, 0)?;
+        delete_tree(fs, &p)?;
         es.remove(i);
         n += 1;
     }

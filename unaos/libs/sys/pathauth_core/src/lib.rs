@@ -186,6 +186,9 @@ pub fn boot_fat_read(vol_path: &str, is_dir: bool, principal: &str, row: Row) ->
     if kernel_only(vol_path) {
         return Verdict::Deny("kernel-only");
     }
+    if set_aside_fat(vol_path) {
+        return Verdict::Deny("set-aside"); // HELDHOME (SR10305): whatever rows it has
+    }
     match row {
         Row::Refuses => return Verdict::Deny("owner-row"),
         Row::Unknown => return Verdict::Deny("owner-row-unknown"),
@@ -427,7 +430,7 @@ pub fn owner_write(row: Option<&str>, p: &str, want: Want) -> Verdict {
 /// PATHAUTH3 R2.1 (SR10269): `true` when a `grants:<p>` row may permit a write the owner row refused. Never on a
 /// scratch row: a grantee of someone's scratch entry is not its owner.
 pub fn grants_count(row: Option<&str>) -> bool {
-    row != Some(SCRATCH_OWNER)
+    row != Some(SCRATCH_OWNER) && row != Some(SEALED_OWNER)
 }
 
 /// PATHAUTH3 R1b (SR10269): the row that governs an object — its own `owner` row, else its nearest ancestor's. The
@@ -621,8 +624,14 @@ pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>) 
     if principal == "kernel" {
         return Some(Verdict::Permit("kernel"));
     }
+    if vol_path.split('/').any(|c| c == "." || c == "..") {
+        return Some(Verdict::Deny("doubt")); // HELDHOME (SR10305): as [`boot_fat_read`]; `/HOME/./<parked>` is not looked through
+    }
     if kernel_only(vol_path) {
         return Some(Verdict::Deny("kernel-only"));
+    }
+    if set_aside_fat(vol_path) {
+        return Some(Verdict::Deny("set-aside"));
     }
     match comps(vol_path).next() {
         Some(f) if f.eq_ignore_ascii_case(HOME_DIR) => Some(if session_only(principal, session) {
@@ -772,6 +781,9 @@ pub fn boot_fat_write(vol_path: &str, principal: &str, row: Row, fixtures: &[&st
     if kernel_only(vol_path) {
         return Verdict::Deny("kernel-only");
     }
+    if set_aside_fat(vol_path) {
+        return Verdict::Deny("set-aside"); // HELDHOME (SR10305): whatever rows it has
+    }
     match row {
         Row::Admits => Verdict::Permit("owner-row"),
         Row::Refuses => Verdict::Deny("owner-row"),
@@ -792,6 +804,9 @@ pub fn boot_fat_create(vol_path: &str, principal: &str, fixtures: &[&str]) -> Ve
     }
     if kernel_only(vol_path) {
         return Verdict::Deny("kernel-only");
+    }
+    if set_aside_fat(vol_path) {
+        return Verdict::Deny("set-aside"); // HELDHOME (SR10305): whatever rows it has
     }
     if own_fat_home(vol_path, principal) {
         return Verdict::Permit("own-home");
@@ -902,7 +917,7 @@ pub const HOME_CLOSED: Notice = Notice {
     surface: Surface::Dialog,
     fill: ("", 0),
 };
-/// [`HOME_CLOSED`] when another login cannot help: this person's home is parked, or the store takes no writes (C4b).
+/// [`HOME_CLOSED`] when another login cannot help: the store takes no writes (C4b). A parked home: [`HOME_CLOSED_ASIDE`].
 pub const HOME_CLOSED_STANDING: Notice = Notice {
     title: "Home folder not opened",
     text: "Your home folder could not be opened, so it stays closed.\nNothing in it was changed. Logging in again will not help.\nAn administrator of this computer can check it.",
@@ -918,9 +933,30 @@ pub const FILE_CLOSED: Notice = Notice {
 /// `<parked>` is `<uid 8 hex>.<NNN>`.
 pub const HOME_ASIDE: Notice = Notice {
     title: "Home folder set aside",
-    text: "An account was not fully deleted. Its files are safe.\nThey are in HOME/<parked> on the system disk.\nUnaOS cannot put them back by itself yet.",
+    text: "An account was not fully deleted. Its files are safe.\nThey are in HOME/<parked> on the system disk.\nAn administrator can restore them in Settings > Users.",
     surface: Surface::Dialog,
     fill: ("<parked>", 12),
+};
+/// HELDHOME (SR10305): a native home was set aside at login and a fresh one made.
+pub const FILES_ASIDE: Notice = Notice {
+    title: "Files set aside",
+    text: "Your earlier files could not be matched to this account.\nThey were set aside. You have a new home folder.\nAn administrator can restore them in Settings > Users.",
+    surface: Surface::Dialog,
+    fill: ("", 0),
+};
+/// HELDHOME (SR10305): [`HOME_CLOSED`] when this person's own home folder is the one that was set aside.
+pub const HOME_CLOSED_ASIDE: Notice = Notice {
+    title: "Home folder not opened",
+    text: "Your home folder was set aside. Your files are still there.\nLogging in again will not help.\nAn administrator can put it back in Settings > Users.",
+    surface: Surface::Dialog,
+    fill: ("", 0),
+};
+/// HELDHOME (SR10305): at the receiver's next login. `<folder>` is the name the files were put under.
+pub const FILES_ADDED: Notice = Notice {
+    title: "Files added",
+    text: "An administrator gave you files from an earlier account.\nThey are in your home folder, in <folder>.",
+    surface: Surface::Dialog,
+    fill: ("<folder>", 24),
 };
 pub const LINUX_ENDED: Notice = Notice {
     title: "Linux programs ended",
@@ -941,7 +977,7 @@ pub const CARD_IN_USE: Notice = Notice {
     surface: Surface::Dialog,
     fill: ("", 0),
 };
-pub const NOTICES: [&Notice; 7] = [&HOME_CLOSED, &HOME_CLOSED_STANDING, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE];
+pub const NOTICES: [&Notice; 10] = [&HOME_CLOSED, &HOME_CLOSED_STANDING, &HOME_CLOSED_ASIDE, &FILES_ASIDE, &FILES_ADDED, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE];
 
 /// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
 pub fn notice_fits(n: &Notice) -> bool {
@@ -957,9 +993,566 @@ pub fn notice_fits(n: &Notice) -> bool {
         && n.text.split('\n').all(|l| !l.is_empty() && ascii(l) && len(l) <= width)
 }
 
+// ======================================================================================================================
+// HELDHOME (LEDGER SR10305) — a home folder that was set aside is closed to every principal but the kernel.
+// ======================================================================================================================
+
+/// The owner value of a set-aside home's top folder on a native root. No principal is spelled `sealed`, it does not read
+/// publicly, and grants never count under it. Unlike every other row it governs the WHOLE tree below it: an object
+/// inside that carries a row of its own is governed by the seal, not by that row (`unafs::effective_row`).
+pub const SEALED_OWNER: &str = "sealed";
+/// The longest climb that looks for a seal above an object (a longer one, or a cycle, is a doubt).
+pub const SEAL_WALK_MAX: usize = 512;
+
+/// Is `leaf` the name of a set-aside FAT home, `<uid as 8 hex>.<NNN>`? (An account name has no `.`.)
+pub fn parked_leaf(leaf: &str) -> bool {
+    parked_uid(leaf).is_some()
+}
+
+/// The uid a set-aside FAT home's name carries.
+pub fn parked_uid(leaf: &str) -> Option<u32> {
+    let (uid, n) = leaf.split_once('.')?;
+    if uid.len() != 8 || n.len() != 3 || !uid.bytes().all(|b| b.is_ascii_hexdigit()) || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    u32::from_str_radix(uid, 16).ok()
+}
+
+/// Is the volume path a set-aside FAT home, or inside one? Decided before any owner row is looked at.
+pub fn set_aside_fat(vol_path: &str) -> bool {
+    let mut it = comps(vol_path);
+    matches!((it.next(), it.next()), (Some(h), Some(l)) if h.eq_ignore_ascii_case(HOME_DIR) && parked_leaf(l))
+}
+
+/// Why a home was set aside (the record's byte).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldWhy {
+    /// Its account was deleted.
+    Deleted,
+    /// It did not match the account that asked for it.
+    NoMatch,
+    /// The one-time binding found no account of its name.
+    NoAccount,
+}
+
+/// What `HCRON/HELDHOME/<uid 8 hex>.<NNN>` remembers of a FAT home that was set aside. `store` 0 = not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldRec {
+    name: [u8; 16],
+    nlen: u8,
+    pub uid: u32,
+    pub store: u64,
+    pub why: HeldWhy,
+    pub time: u64,
+}
+
+impl HeldRec {
+    /// `None` for a name of more than 16 bytes, or none at all.
+    pub fn new(name: &str, uid: u32, store: u64, why: HeldWhy, time: u64) -> Option<HeldRec> {
+        if name.is_empty() || name.len() > 16 {
+            return None;
+        }
+        let mut b = [0u8; 16];
+        b[..name.len()].copy_from_slice(name.as_bytes());
+        Some(HeldRec { name: b, nlen: name.len() as u8, uid, store, why, time })
+    }
+    pub fn name(&self) -> &str {
+        core::str::from_utf8(&self.name[..self.nlen as usize]).unwrap_or("?")
+    }
+}
+
+/// `version 1 | why | name length | 0 | uid u32 | store u64 | time u64 | name [16] | crc32 of the first 40`, LE.
+pub const HELD_REC_LEN: usize = 44;
+
+pub fn held_encode(r: &HeldRec) -> [u8; HELD_REC_LEN] {
+    let mut b = [0u8; HELD_REC_LEN];
+    b[0] = 1;
+    b[1] = match r.why { HeldWhy::Deleted => 1, HeldWhy::NoMatch => 2, HeldWhy::NoAccount => 3 };
+    b[2] = r.nlen;
+    b[4..8].copy_from_slice(&r.uid.to_le_bytes());
+    b[8..16].copy_from_slice(&r.store.to_le_bytes());
+    b[16..24].copy_from_slice(&r.time.to_le_bytes());
+    b[24..40].copy_from_slice(&r.name);
+    let c = crc32_ieee(&b[..40]);
+    b[40..].copy_from_slice(&c.to_le_bytes());
+    b
+}
+
+/// A record's contents; `None` = torn, or not one this kernel wrote (the folder then counts as one without a record).
+pub fn held_decode(b: &[u8]) -> Option<HeldRec> {
+    let u32_ = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    if b.len() != HELD_REC_LEN || b[0] != 1 || u32_(40) != crc32_ieee(&b[..40]) {
+        return None;
+    }
+    let why = match b[1] { 1 => HeldWhy::Deleted, 2 => HeldWhy::NoMatch, 3 => HeldWhy::NoAccount, _ => return None };
+    let name = core::str::from_utf8(b.get(24..24 + b[2] as usize)?).ok()?;
+    let u64_ = |i: usize| u32_(i) as u64 | (u32_(i + 4) as u64) << 32;
+    HeldRec::new(name, u32_(4), u64_(8), why, u64_(16))
+}
+
+/// Does a set-aside home under a live account's uid keep that account from getting a fresh one? Yes when its record
+/// names this users store, or nothing says which store it is from; no when it is another store's.
+pub fn held_blocks(rec: Option<&HeldRec>, live_store: u64) -> bool {
+    rec.is_none_or(|r| r.store == 0 || r.store == live_store)
+}
+
+/// Said where an account was deleted and its FAT home set aside (`deluser`, Settings > Users).
+pub const HOME_WAS_SET_ASIDE: &str = "The home folder was set aside.";
+
+/// How the question "delete this account?" is answered from the keyboard and the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskInput {
+    /// Return with nothing chosen (the default button).
+    Return,
+    Escape,
+    /// The Delete key pressed again.
+    DeleteKey,
+    PressDelete,
+    PressCancel,
+}
+
+/// `Some(true)` = delete, `Some(false)` = do nothing and close the question, `None` = keep asking. Only choosing the
+/// Delete button deletes; the default never destroys.
+pub fn delete_ask(i: AskInput) -> Option<bool> {
+    match i {
+        AskInput::PressDelete => Some(true),
+        AskInput::Return | AskInput::Escape | AskInput::PressCancel => Some(false),
+        AskInput::DeleteKey => None,
+    }
+}
+
+// ---- giving a set-aside home back: who may be offered what, the words, and the checks of what is inside ----------------
+
+/// Is Put Back offered?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Back {
+    No,
+    /// The folder's record names a live account of this users store that has no home.
+    Yes,
+    /// Nothing says which users store the folder is from; its uid is a live account's that has no home. Offered with a
+    /// question that says it could not be checked (else that person stays locked out).
+    Unchecked,
+}
+
+/// What the kernel knows about one kept folder when it asks what may be offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptFacts {
+    /// On a native root (never Put Back: the login that set the home aside made a fresh one at once).
+    pub native: bool,
+    /// The store id its record names (0 = no record, or none in it).
+    pub store: u64,
+    pub live_store: u64,
+    /// The folder's uid is a live account's.
+    pub uid_live: bool,
+    /// That account has a home standing.
+    pub home_standing: bool,
+    pub accounts: usize,
+    pub max_accounts: usize,
+    /// The administrator's own home is open.
+    pub admin_home_open: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offers {
+    pub back: Back,
+    pub give: bool,
+    pub new: bool,
+    pub trash: bool,
+}
+
+pub fn kept_offers(f: &KeptFacts) -> Offers {
+    let back = if f.native || !f.uid_live || f.home_standing {
+        Back::No
+    } else if f.store == 0 {
+        Back::Unchecked
+    } else if f.store == f.live_store {
+        Back::Yes
+    } else {
+        Back::No
+    };
+    Offers { back, give: f.accounts > 0, new: f.accounts < f.max_accounts, trash: f.admin_home_open }
+}
+
+/// The most numbered names tried for a folder that is given.
+pub const EARLIER_MAX: u32 = 99;
+
+/// The FAT name a given folder takes: `EARLIER.001` and up. Never the old account's name: `settings` is a legal one, and
+/// `<home>/settings` holds the receiver's login items and permissions. One 8.3 slot, so its entry is one sector write.
+pub fn earlier_leaf(n: u32) -> [u8; 11] {
+    let mut b = *b"EARLIER.000";
+    b[8] = b'0' + (n / 100 % 10) as u8;
+    b[9] = b'0' + (n / 10 % 10) as u8;
+    b[10] = b'0' + (n % 10) as u8;
+    b
+}
+
+/// An entry name found inside a kept folder: not empty, not `.` or `..`, no `/`, no control character.
+pub fn inner_name_ok(n: &str) -> bool {
+    !n.is_empty() && n != "." && n != ".." && n.len() <= 1024 && !n.chars().any(|c| c == '/' || c.is_control())
+}
+
+/// Folders deeper than this inside a kept folder are refused (owners are found by a climb of [`WALK_MAX`] levels).
+pub const KEPT_DEPTH: usize = WALK_MAX - 8;
+
+/// One entry of a native kept folder, against the object it names. `parent`/`name` are the object's own (0 / `None` =
+/// not recorded: an object from an earlier volume version, or a name too long for its record).
+pub fn inner_link(dir: u64, entry: &str, child: u64, parent: u64, name: Option<&str>, file_or_folder: bool) -> Result<(), &'static str> {
+    if !inner_name_ok(entry) {
+        Err("bad-name")
+    } else if !file_or_folder {
+        Err("not-a-file-or-folder")
+    } else if child == dir || (parent != 0 && parent != dir) {
+        Err("wrong-parent")
+    } else if name.is_some_and(|n| n != entry) {
+        Err("wrong-name")
+    } else {
+        Ok(())
+    }
+}
+
+/// Must this attribute of an object inside a kept folder go before the folder is anybody's? The rows always; what the
+/// Trash wrote unless the folder goes back to its own person; what was remembered of an earlier setting-aside.
+pub fn inner_strip(key: &str, put_back: bool) -> bool {
+    key == "owner" || key.starts_with("grants:") || key.starts_with("una:held-") || (!put_back && key.starts_with("una:trash-"))
+}
+
+/// Why nothing was done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptNo {
+    NotAdmin,
+    Running,
+    Gone,
+    NotOffered,
+    InUse,
+    Damaged,
+    Full,
+    ReadOnly,
+    Busy,
+    NameTaken,
+    NoRoom,
+    NoSuchAccount,
+    HomeClosed,
+    /// The change was begun and its end is not known: it is finished or undone at the next start.
+    Unfinished,
+    /// New Account: the last write failed after the account was made, and the account was taken away again.
+    Undone,
+    /// The same, but the account could not be taken away: it stands, empty, and Give finishes the restore.
+    AccountOnly,
+}
+
+impl KeptNo {
+    pub const ALL: [KeptNo; 16] = [KeptNo::NotAdmin, KeptNo::Running, KeptNo::Gone, KeptNo::NotOffered, KeptNo::InUse, KeptNo::Damaged, KeptNo::Full, KeptNo::ReadOnly, KeptNo::Busy, KeptNo::NameTaken, KeptNo::NoRoom, KeptNo::NoSuchAccount, KeptNo::HomeClosed, KeptNo::Unfinished, KeptNo::Undone, KeptNo::AccountOnly];
+    pub fn words(self) -> &'static str {
+        match self {
+            KeptNo::NotAdmin => "Only an administrator can do this.",
+            KeptNo::Running => "Another restore is running. Try again when it is done.",
+            KeptNo::Gone => "That folder is no longer in the list.",
+            KeptNo::NotOffered => "That cannot be done with this folder.",
+            KeptNo::InUse => "A file in this folder is in use. Close it and try again.",
+            KeptNo::Damaged => "This folder is damaged. It stays closed and was not moved.",
+            KeptNo::Full => "The disk is full. Nothing was moved.",
+            KeptNo::ReadOnly => "This disk cannot be written. Nothing was moved.",
+            KeptNo::Busy => "The disk is busy. Try again.",
+            KeptNo::NameTaken => "That name is taken.",
+            KeptNo::NoRoom => "There is no room for another account.",
+            KeptNo::NoSuchAccount => "There is no account of that name.",
+            KeptNo::HomeClosed => "The home folder of that account is closed.",
+            KeptNo::Unfinished => "The move was not finished. Restart to finish it.",
+            KeptNo::Undone => "Nothing was moved and no account was made. Try again.",
+            KeptNo::AccountOnly => "The account was made without the files. Use Give for them.",
+        }
+    }
+    pub fn reason(self) -> &'static str {
+        match self {
+            KeptNo::NotAdmin => "not-admin",
+            KeptNo::Running => "running",
+            KeptNo::Gone => "gone",
+            KeptNo::NotOffered => "not-offered",
+            KeptNo::InUse => "in-use",
+            KeptNo::Damaged => "damaged",
+            KeptNo::Full => "full",
+            KeptNo::ReadOnly => "read-only",
+            KeptNo::Busy => "busy",
+            KeptNo::NameTaken => "name-taken",
+            KeptNo::NoRoom => "no-room",
+            KeptNo::NoSuchAccount => "no-such-account",
+            KeptNo::HomeClosed => "home-closed",
+            KeptNo::Unfinished => "unfinished",
+            KeptNo::Undone => "undone",
+            KeptNo::AccountOnly => "account-only",
+        }
+    }
+}
+
+/// What an administrator asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptAsk {
+    Back,
+    BackUnchecked,
+    Give,
+    /// Give, where the receiver is the administrator who gives.
+    GiveSelf,
+    New,
+    Trash,
+}
+
+/// A question: `<name>` in `ask` and `lines` is an account name (at most 8 characters). The last button is Cancel and is
+/// the default; the first does it.
+pub struct Question {
+    pub title: &'static str,
+    pub ask: &'static str,
+    pub lines: &'static str,
+    pub yes: &'static str,
+}
+
+pub const CANCEL: &str = "Cancel";
+
+pub fn kept_question(a: KeptAsk) -> Question {
+    match a {
+        KeptAsk::Back => Question { title: "Put Back", ask: "Put this folder back for <name>?", lines: "It becomes the home folder of <name> again.", yes: "Put Back" },
+        KeptAsk::BackUnchecked => Question {
+            title: "Put Back",
+            ask: "Put this folder back for <name>?",
+            lines: "UnaOS could not check that it belongs to <name>.\nIt becomes their home folder, with everything in it.",
+            yes: "Put Back",
+        },
+        KeptAsk::Give => Question {
+            title: "Give Files",
+            ask: "Give these files to <name>?",
+            lines: "They go in a new folder in the home of <name>.\nNothing already there is changed.",
+            yes: "Give Files",
+        },
+        KeptAsk::GiveSelf => Question {
+            title: "Give Files",
+            ask: "Give these files to yourself?",
+            lines: "They go in a new folder in your own home, and you can read them.\nNothing already there is changed.",
+            yes: "Give Files",
+        },
+        KeptAsk::New => Question {
+            title: "New Account",
+            ask: "Make a new account with these files?",
+            lines: "<name> will be a standard account with a new password.\nOld settings, login items and permissions are set aside.\nSaved passwords need the old password.",
+            yes: "Create Account",
+        },
+        KeptAsk::Trash => Question { title: "Move to Trash", ask: "Move these files to your Trash?", lines: "They stay there until you empty the Trash.", yes: "Move to Trash" },
+    }
+}
+
+/// The FAT folder move's journal `HCRON/HELDHOME/$MOVE`, written before anything changes:
+/// `version 1 | place (0 home, 1 its Trash) | account length | 0 | first cluster u32 | old leaf [12] | account [8] |
+/// new leaf [12] | crc32 of the first 40`, LE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoveRec {
+    pub trash: bool,
+    acct: [u8; 8],
+    alen: u8,
+    pub cluster: u32,
+    old: [u8; 12],
+    new: [u8; 12],
+}
+
+pub const MOVE_REC_LEN: usize = 44;
+
+impl MoveRec {
+    pub fn new(old: &str, acct: &str, trash: bool, new: &str, cluster: u32) -> Option<MoveRec> {
+        if !parked_leaf(old) || acct.is_empty() || acct.len() > 8 || new.len() != 11 || cluster < 2 {
+            return None;
+        }
+        let (mut a, mut o, mut n) = ([0u8; 8], [0u8; 12], [0u8; 12]);
+        a[..acct.len()].copy_from_slice(acct.as_bytes());
+        o.copy_from_slice(old.as_bytes());
+        n[..11].copy_from_slice(new.as_bytes());
+        Some(MoveRec { trash, acct: a, alen: acct.len() as u8, cluster, old: o, new: n })
+    }
+    pub fn acct(&self) -> &str {
+        core::str::from_utf8(&self.acct[..self.alen as usize]).unwrap_or("")
+    }
+    pub fn old(&self) -> &str {
+        core::str::from_utf8(&self.old).unwrap_or("")
+    }
+    pub fn new_leaf(&self) -> &str {
+        core::str::from_utf8(&self.new[..11]).unwrap_or("")
+    }
+    pub fn encode(&self) -> [u8; MOVE_REC_LEN] {
+        let mut b = [0u8; MOVE_REC_LEN];
+        b[0] = 1;
+        b[1] = self.trash as u8;
+        b[2] = self.alen;
+        b[4..8].copy_from_slice(&self.cluster.to_le_bytes());
+        b[8..20].copy_from_slice(&self.old);
+        b[20..28].copy_from_slice(&self.acct);
+        b[28..40].copy_from_slice(&self.new);
+        let c = crc32_ieee(&b[..40]);
+        b[40..].copy_from_slice(&c.to_le_bytes());
+        b
+    }
+    /// `None`: torn, or not a journal. It is written before anything changes, so then nothing moved.
+    pub fn decode(b: &[u8]) -> Option<MoveRec> {
+        if b.len() != MOVE_REC_LEN || b[0] != 1 || u32::from_le_bytes([b[40], b[41], b[42], b[43]]) != crc32_ieee(&b[..40]) {
+            return None;
+        }
+        let acct = core::str::from_utf8(b.get(20..20 + b[2] as usize)?).ok()?;
+        MoveRec::new(core::str::from_utf8(&b[8..20]).ok()?, acct, b[1] == 1, core::str::from_utf8(&b[28..39]).ok()?, u32::from_le_bytes([b[4], b[5], b[6], b[7]]))
+    }
+}
+
+/// What the start does with a journal it finds. `old`/`new` = the first cluster of the folder entry at the old name in
+/// `HOME` and at the new name in the receiver's home (`None` = no such folder); `sound` = the folder's cluster is in use
+/// and its `.` names itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveFix {
+    /// Nothing is half done: remove the journal.
+    Drop,
+    /// Only the old name: point the folder's `..` at `HOME` again, then remove the journal.
+    SetBack,
+    /// Both names on one chain: mark the OLD one deleted (its clusters are never freed), then remove the journal.
+    FinishDelete,
+    /// Touch nothing, keep the journal, refuse new moves and keep the receiver's home closed.
+    Keep,
+}
+
+pub fn move_fix(rec: &MoveRec, old: Option<u32>, new: Option<u32>, sound: bool) -> MoveFix {
+    let (o, n) = (old == Some(rec.cluster), new == Some(rec.cluster));
+    match (o, n) {
+        (true, _) if !sound => MoveFix::Keep,
+        (true, true) => MoveFix::FinishDelete,
+        (true, false) => MoveFix::SetBack,
+        (false, _) => MoveFix::Drop, // the old name is gone (or is another folder by now): no chain has two names
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const KF: KeptFacts = KeptFacts { native: false, store: 7, live_store: 7, uid_live: true, home_standing: false, accounts: 2, max_accounts: 8, admin_home_open: true };
+
+    /// HELDHOME (SR10305) step 1: what is offered. A folder from another users store is never "put back".
+    #[test]
+    fn kept_offers_follow_the_record() {
+        assert_eq!(kept_offers(&KF), Offers { back: Back::Yes, give: true, new: true, trash: true });
+        assert_eq!(kept_offers(&KeptFacts { store: 9, ..KF }).back, Back::No);
+        assert_eq!(kept_offers(&KeptFacts { store: 0, ..KF }).back, Back::Unchecked);
+        assert_eq!(kept_offers(&KeptFacts { store: 0, uid_live: false, ..KF }).back, Back::No);
+        assert_eq!(kept_offers(&KeptFacts { home_standing: true, ..KF }).back, Back::No);
+        assert_eq!(kept_offers(&KeptFacts { native: true, ..KF }).back, Back::No);
+        assert!(!kept_offers(&KeptFacts { accounts: 8, ..KF }).new && !kept_offers(&KeptFacts { admin_home_open: false, ..KF }).trash);
+    }
+
+    /// Step 1: every question fits the dialog, names its account, and its first button is not the default.
+    #[test]
+    fn kept_questions_fit() {
+        for a in [KeptAsk::Back, KeptAsk::BackUnchecked, KeptAsk::Give, KeptAsk::GiveSelf, KeptAsk::New, KeptAsk::Trash] {
+            let q = kept_question(a);
+            let n = Notice { title: q.title, text: q.lines, surface: Surface::Dialog, fill: ("<name>", 8) };
+            assert!(notice_fits(&n), "{a:?}");
+            assert!(q.ask.len() + 2 <= DIALOG_LINE && q.yes.len() <= 16 && q.yes != CANCEL, "{a:?}");
+        }
+        for w in KeptNo::ALL {
+            assert!(w.words().len() <= 60 && w.words().ends_with('.'), "{w:?}");
+        }
+    }
+
+    #[test]
+    fn a_given_folder_never_takes_an_account_name() {
+        for n in 1..=EARLIER_MAX {
+            let l = earlier_leaf(n);
+            let l = core::str::from_utf8(&l).unwrap();
+            assert!(l.starts_with("EARLIER.") && !parked_leaf(l) && !kernel_leaf(l));
+        }
+        assert_eq!(&earlier_leaf(42), b"EARLIER.042");
+    }
+
+    /// Step 4: an entry that names somebody else's object, a wrong kind or a bad name is refused; an object with no
+    /// recorded parent or name passes (measure condition 11).
+    #[test]
+    fn what_is_inside_must_belong_there() {
+        assert!(inner_link(10, "a", 11, 10, Some("a"), true).is_ok());
+        assert!(inner_link(10, "a", 11, 0, None, true).is_ok() && inner_link(10, "a", 11, 10, None, true).is_ok());
+        assert_eq!(inner_link(10, "a", 11, 12, Some("a"), true), Err("wrong-parent"));
+        assert_eq!(inner_link(10, "a", 10, 0, None, true), Err("wrong-parent"));
+        assert_eq!(inner_link(10, "a", 11, 10, Some("b"), true), Err("wrong-name"));
+        assert_eq!(inner_link(10, "a", 11, 10, Some("a"), false), Err("not-a-file-or-folder"));
+        for n in ["", ".", "..", "a/b", "a\0", "a\n", "\u{85}"] {
+            assert_eq!(inner_link(10, n, 11, 10, None, true), Err("bad-name"), "{n:?}");
+        }
+        for k in ["owner", "grants:user:x#1", "una:trash-origin", "una:held-name"] {
+            assert!(inner_strip(k, false), "{k}");
+        }
+        assert!(!inner_strip("una:trash-origin", true) && inner_strip("owner", true) && !inner_strip("una:type", false));
+    }
+
+    /// Step 7: the journal, and what the start makes of it.
+    #[test]
+    fn a_folder_move_is_finished_or_undone() {
+        let r = MoveRec::new("000003EA.000", "una", false, "EARLIER.001", 77).unwrap();
+        let b = r.encode();
+        assert_eq!(MoveRec::decode(&b), Some(r));
+        assert_eq!((r.old(), r.acct(), r.new_leaf()), ("000003EA.000", "una", "EARLIER.001"));
+        for i in 0..b.len() {
+            let mut t = b;
+            t[i] ^= 1;
+            assert_eq!(MoveRec::decode(&t), None, "byte {i}");
+        }
+        assert!(MoveRec::new("UNA", "una", false, "EARLIER.001", 77).is_none() && MoveRec::new("000003EA.000", "una", false, "EARLIER.001", 1).is_none());
+        assert_eq!(move_fix(&r, Some(77), None, true), MoveFix::SetBack);
+        assert_eq!(move_fix(&r, Some(77), Some(77), true), MoveFix::FinishDelete);
+        assert_eq!(move_fix(&r, None, Some(77), true), MoveFix::Drop);
+        assert_eq!(move_fix(&r, Some(80), Some(77), true), MoveFix::Drop);
+        assert_eq!(move_fix(&r, Some(77), None, false), MoveFix::Keep);
+        assert_eq!(move_fix(&r, Some(77), Some(77), false), MoveFix::Keep);
+    }
+
+    /// HELDHOME (SR10305) fault 4: neither Return nor a second press of the Delete key deletes an account.
+    #[test]
+    fn the_default_never_deletes_an_account() {
+        assert_eq!(delete_ask(AskInput::Return), Some(false));
+        assert_eq!(delete_ask(AskInput::Escape), Some(false));
+        assert_eq!(delete_ask(AskInput::PressCancel), Some(false));
+        assert_eq!(delete_ask(AskInput::DeleteKey), None);
+        assert_eq!(delete_ask(AskInput::PressDelete), Some(true));
+    }
+
+    /// HELDHOME (SR10305) fault 2: the record keeps the name, the uid and the store; a torn one is no record.
+    #[test]
+    fn a_held_record_remembers_whose_it_was() {
+        let r = HeldRec::new("una", 1002, 0xdead_beef_0102_0304, HeldWhy::Deleted, 1_800_000_000).unwrap();
+        let b = held_encode(&r);
+        assert_eq!(held_decode(&b), Some(r));
+        assert_eq!(held_decode(&b).unwrap().name(), "una");
+        for i in 0..b.len() {
+            let mut t = b;
+            t[i] ^= 0x40;
+            assert_eq!(held_decode(&t), None, "byte {i}");
+        }
+        assert!(held_decode(&b[..43]).is_none() && held_decode(&[]).is_none());
+        assert!(HeldRec::new("", 1, 1, HeldWhy::Deleted, 0).is_none() && HeldRec::new("12345678901234567", 1, 1, HeldWhy::Deleted, 0).is_none());
+        assert!(held_blocks(None, 7) && held_blocks(Some(&r), r.store) && !held_blocks(Some(&r), 7));
+        assert!(held_blocks(Some(&HeldRec { store: 0, ..r }), 7));
+    }
+
+    /// HELDHOME (SR10305) fault 1: a set-aside home is closed to every principal, whatever rows it has or lacks.
+    #[test]
+    fn a_set_aside_home_is_sealed() {
+        for p in ["/APPS/../HOME/00AB12CD.000/x", "/HOME/./00AB12CD.000/x", "/..", "."] {
+            assert!(!foreign_fat_read(p, "user:una#1002", Some("user:una#1002")).unwrap().permitted(), "{p}");
+        }
+        for p in ["/HOME/000003EA.000", "/HOME/000003EA.000/notes.txt", "/home/000003ea.017/a/b"] {
+            for row in [Row::None, Row::Admits, Row::Refuses, Row::Unknown] {
+                assert!(!boot_fat_read(p, false, "user:una#1002", row).permitted(), "{p} {row:?}");
+                assert!(!boot_fat_write(p, "user:una#1002", row, &[]).permitted(), "{p} {row:?}");
+            }
+            assert!(!boot_fat_create(p, "user:una#1002", &[]).permitted());
+            assert!(!foreign_fat_read(p, "user:una#1002", Some("user:una#1002")).unwrap().permitted());
+        }
+        for l in ["una", "000003EA", "000003EA.00", "000003EA.0000", "00003EA.000", "000003EG.000", "000003EA.0A0", "+00003EA.000"] {
+            assert!(!parked_leaf(l), "{l}");
+        }
+        assert_eq!(parked_uid("000003EA.000"), Some(1002));
+        assert!(!owner_reads_public(Some(SEALED_OWNER)) && !grants_count(Some(SEALED_OWNER)));
+        assert!(!owner_write(Some(SEALED_OWNER), "user:una#1002", Want::Modify).permitted());
+        assert!(owner_write(Some(SEALED_OWNER), "kernel", Want::Modify).permitted());
+    }
 
     /// Review dfa26850e C3: every notice fits the surface that shows it (nothing is cut).
     #[test]

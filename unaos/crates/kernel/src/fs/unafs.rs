@@ -6518,6 +6518,7 @@ impl EffRow {
     /// `principal`'s `grants:` rights on the holder (0 without one).
     pub fn rights(&self, principal: &str) -> u32 {
         match self {
+            EffRow::Row(i) if is_sealed(i) => 0, // HELDHOME (SR10305): nobody holds a right on a set-aside home
             EffRow::Row(i) => match i.attributes.get(&format!("grants:{}", principal)) {
                 Some(AttributeValue::String(r)) => rights_from_native(r.as_bytes()),
                 _ => 0,
@@ -6567,7 +6568,17 @@ fn rowcache_put(fs: &KernelUnaFS, id: u64, holder: u64) {
 
 /// The effective row of `ino` (already read). `path` = the object's absolute path on the volume when the caller has
 /// it: a pre-v6 object (no parent id) is walked by path prefixes; without a path it is a Doubt.
+/// HELDHOME (LEDGER SR10305): a set-aside home above the object decides first, whatever rows the object has or lacks.
 pub fn effective_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> EffRow {
+    match sealed_above(fs, ino, path) {
+        Seal::Sealed(top) => EffRow::Row(top),
+        Seal::Open => unsealed_row(fs, ino, path),
+        Seal::Doubt => EffRow::Doubt,
+    }
+}
+
+/// [`effective_row`] without the seal question: the object's own row, else its nearest ancestor's.
+pub fn unsealed_row(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> EffRow {
     use ::unafs::superblock::ROOT_INODE_ID;
     if ino.attributes.contains_key("owner") {
         return EffRow::Row(ino.clone());
@@ -6817,4 +6828,159 @@ pub fn live_disk() -> Option<Option<(block::BlockHandle, Option<crate::fs::mount
         return None;
     }
     Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.device.sector_device().disk))))
+}
+
+// =====================================================================================================================
+// HELDHOME (LEDGER SR10305) — the seal of a set-aside home. Its top folder's owner row is `pathauth_core::SEALED_OWNER`
+// and it governs everything below it: the climb goes on past an object's own row, up to the volume's root.
+// =====================================================================================================================
+
+enum Seal {
+    Sealed(::unafs::inode::Inode),
+    Open,
+    Doubt,
+}
+
+fn is_sealed(i: &::unafs::inode::Inode) -> bool {
+    matches!(i.attributes.get("owner"), Some(AttributeValue::String(s)) if s == pathauth_core::SEALED_OWNER)
+}
+
+/// For a DIRECTORY id: the sealed folder at or above it (0 = none). The same tag, generation and staged rules as
+/// [`ROWCACHE`], so every committed change empties it.
+static SEALCACHE: Mutex<[(usize, u64, u64, u64); 64]> = Mutex::new([(0, 0, 0, 0); 64]);
+
+fn sealcache_get(fs: &KernelUnaFS, id: u64) -> Option<u64> {
+    let (tag, rgen, staged) = (rowcache_tag(fs), fs.root_generation(), rowcache_staged(fs));
+    let g = SEALCACHE.try_lock()?;
+    let e = g[(id as usize) & 63];
+    (e.0 == tag && e.1 == id && pathauth_core::cache_use(e.3, rgen, staged)).then_some(e.2)
+}
+
+fn sealcache_put(fs: &KernelUnaFS, id: u64, top: u64) {
+    let (tag, rgen, staged) = (rowcache_tag(fs), fs.root_generation(), rowcache_staged(fs));
+    if pathauth_core::cache_use(rgen, rgen, staged) {
+        if let Some(mut g) = SEALCACHE.try_lock() {
+            g[(id as usize) & 63] = (tag, id, top, rgen);
+        }
+    }
+}
+
+/// Is `ino` a set-aside home, or inside one? By parent ids; an object (or an ancestor) from before volume version 6 has
+/// none and is asked by the path's prefixes. No path, an unreadable level, a cycle: a doubt.
+fn sealed_above(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, path: Option<&str>) -> Seal {
+    use ::unafs::superblock::ROOT_INODE_ID;
+    if is_sealed(ino) {
+        return Seal::Sealed(ino.clone());
+    }
+    if ino.id == ROOT_INODE_ID {
+        return Seal::Open;
+    }
+    let first = ino.parent;
+    if first != 0 {
+        match sealcache_get(fs, first) {
+            Some(0) => return Seal::Open,
+            Some(top) => {
+                return match fs.read_inode(top) {
+                    Ok(i) if is_sealed(&i) => Seal::Sealed(i),
+                    _ => Seal::Doubt,
+                }
+            }
+            None => {}
+        }
+        let mut id = first;
+        for _ in 0..pathauth_core::SEAL_WALK_MAX {
+            let Ok(i) = fs.read_inode(id) else { return Seal::Doubt };
+            if is_sealed(&i) {
+                sealcache_put(fs, first, i.id);
+                return Seal::Sealed(i);
+            }
+            if i.id == ROOT_INODE_ID {
+                sealcache_put(fs, first, 0);
+                return Seal::Open;
+            }
+            if i.parent == 0 {
+                return sealed_by_path(fs, path); // a pre-v6 ancestor
+            }
+            id = i.parent;
+        }
+        return Seal::Doubt;
+    }
+    sealed_by_path(fs, path)
+}
+
+fn sealed_by_path(fs: &mut KernelUnaFS, path: Option<&str>) -> Seal {
+    let Some(p) = path else { return Seal::Doubt };
+    let mut t = p.trim_end_matches('/');
+    while let Some(i) = t.rfind('/') {
+        t = &t[..i];
+        let Ok(ino) = fs.resolve_path(if t.is_empty() { "/" } else { t }).map_err(|_| ()).and_then(|id| fs.read_inode(id).map_err(|_| ())) else { return Seal::Doubt };
+        if is_sealed(&ino) {
+            return Seal::Sealed(ino);
+        }
+    }
+    Seal::Open
+}
+
+/// HELDHOME (SR10305, measure condition 4): change the attributes of the folder at `from` (`None` = remove the key) and
+/// move it to `to` (when given) in ONE commit: a power cut leaves both undone or both done. Every `grants:` row of the
+/// folder goes in the same commit. Any failure discards the staged change (`request_mount_discard`), so none of it can
+/// land with a later commit. `from` and `to` are absolute on the native volume; `to` must be free.
+pub fn relabel_move(from: &str, to: Option<&str>, kv: &[(String, Option<AttributeValue>)]) -> Result<(), &'static str> {
+    fn split(p: &str) -> Option<(&str, &str)> {
+        let (d, l) = p.rsplit_once('/')?;
+        (!l.is_empty()).then_some((if d.is_empty() { "/" } else { d }, l))
+    }
+    batch_write(|fs| {
+        let id = fs.resolve_path(from).map_err(|_| "no-such-folder")?;
+        let mv = match to {
+            None => None,
+            Some(t) => {
+                if fs.resolve_path(t).is_ok() {
+                    return Err("exists");
+                }
+                let ((sd, sl), (dd, dl)) = split(from).zip(split(t)).ok_or("bad-path")?;
+                let sp = fs.resolve_path(sd).map_err(|_| "no-such-folder")?;
+                let dp = fs.resolve_path(dd).map_err(|_| "no-such-folder")?;
+                Some((sp, String::from(sl), dp, String::from(dl)))
+            }
+        };
+        let grants: Vec<String> = fs.read_inode(id).map_err(|_| "read")?.attributes.keys().filter(|k| k.starts_with("grants:")).cloned().collect();
+        for k in &grants {
+            fs.remove_attribute(id, k).map_err(|_| "write")?;
+        }
+        for (k, v) in kv {
+            match v {
+                Some(v) => fs.set_attribute(id, k.clone(), v.clone()).map_err(|_| "write")?,
+                None if matches!(fs.get_attribute(id, k), Ok(None)) => {}
+                None => fs.remove_attribute(id, k).map_err(|_| "write")?,
+            }
+        }
+        if let Some((sp, sl, dp, dl)) = &mv {
+            fs.rename(*sp, sl, *dp, dl).map_err(|_| "write")?;
+        }
+        Ok(())
+    })
+    .unwrap_or(Err("busy"))
+}
+
+/// HELDHOME (SR10305): run `f`'s writes as ONE commit. `None`: the volume did not take it (busy, or the commit failed) and
+/// nothing of it landed. An `Err` from `f` discards what it staged. `f` may run more than once.
+pub fn batch_write<R, E>(mut f: impl FnMut(&mut KernelUnaFS) -> Result<R, E>) -> Option<Result<R, E>> {
+    with_unafs_write(|fs| {
+        fs.set_autocommit(false);
+        let r = f(fs);
+        #[allow(unused_mut)]
+        let mut landed = true;
+        #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] // under `wc` the commit is `with_unafs_write`'s
+        if r.is_ok() {
+            landed = fs.commit().is_ok();
+        }
+        if r.is_err() || !landed {
+            request_mount_discard();
+        }
+        fs.set_autocommit(true);
+        landed.then_some(r)
+    })
+    .ok()
+    .flatten()
 }

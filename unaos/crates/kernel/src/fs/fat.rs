@@ -7754,3 +7754,88 @@ impl FatFs {
         Ok(raw)
     }
 }
+
+// =====================================================================================================================
+// HELDHOME (LEDGER SR10305) — a FOLDER moved to another parent, in steps `fs::heldhome::fat_move` journals. `move_entry`
+// still refuses folders. A folder's clusters never move and are never freed here.
+// =====================================================================================================================
+impl FatFs {
+    /// The data cluster the sector `lba` is in (`None`: before the data region or past it).
+    pub fn lba_cluster(&self, lba: u64) -> Option<u32> {
+        let first = self.cluster_lba(2);
+        let c = lba.checked_sub(first)? / self.sec_per_clus as u64 + 2;
+        u32::try_from(c).ok().filter(|&c| self.valid_cluster(c))
+    }
+
+    /// Is `cluster` in use, and does it start a folder whose `.` entry names it?
+    pub fn dir_names_itself(&self, cluster: u32) -> bool {
+        if !self.valid_cluster(cluster) || !matches!(self.fat_entry_copy(cluster, 0), Ok(e) if e != 0) {
+            return false;
+        }
+        let mut b = [0u8; SECTOR_SIZE];
+        self.rd_sector(self.cluster_lba(cluster), &mut b).is_ok()
+            && &b[0..11] == b".          "
+            && b[11] & 0x10 != 0
+            && &b[32..43] == b"..         "
+            && pathauth_core::fat_raw_cluster(b[0..32].try_into().unwrap_or(&[0; 32])) == cluster
+    }
+
+    /// Point an entry at `cluster` with `size` (the witness plants a loop and a shared chain, and mends them).
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub fn heldwit_entry(&self, lba: u64, off: usize, cluster: u32, size: u32) -> bool {
+        self.write_dir_entry_fields(lba, off, cluster, size).is_ok()
+    }
+
+    /// The first cluster the folder's `..` entry names (the witness's question).
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub fn dotdot(&self, cluster: u32) -> Option<u32> {
+        self.entry_raw_at(self.cluster_lba(cluster), 32).ok().map(|r| pathauth_core::fat_raw_cluster(&r))
+    }
+
+    /// Point the `..` entry of the folder at `cluster` at `parent` (0 = the volume's root). One sector write.
+    pub fn set_dotdot(&self, cluster: u32, parent: u32) -> Result<(), FatError> {
+        if !self.dir_names_itself(cluster) {
+            return Err(FatError::BadChain);
+        }
+        let lba = self.cluster_lba(cluster);
+        with_dir_lock_src(self.source, "set_dotdot", || {
+            let mut b = [0u8; SECTOR_SIZE];
+            self.rd_sector(lba, &mut b)?;
+            b[52..54].copy_from_slice(&((parent >> 16) as u16).to_le_bytes());
+            b[58..60].copy_from_slice(&(parent as u16).to_le_bytes());
+            self.wr_sector(lba, &b)
+        })
+    }
+
+    /// Make sure the folder at `dir` has a free slot, growing it when it is full.
+    pub fn reserve_slot(&self, dir: u32) -> Result<(), FatError> {
+        self.free_slot_in_dir_chain(dir).map(|_| ())
+    }
+
+    /// Give the folder whose entry is at (`src_lba`, `src_off`) a second name, `leaf` (8.3), in the folder at `dir`: one
+    /// slot, one sector write, its cluster already in it. The caller marks the first name deleted next.
+    pub fn link_dir(&self, dir: u32, leaf: &str, src_lba: u64, src_off: usize) -> Result<(), FatError> {
+        let name = format_83(leaf).ok_or(FatError::Unsupported)?;
+        let mut raw = self.entry_raw_at(src_lba, src_off)?;
+        if raw[11] & 0x18 != 0x10 || pathauth_core::fat_raw_cluster(&raw) < 2 {
+            return Err(FatError::Unsupported);
+        }
+        raw[..11].copy_from_slice(&name);
+        raw[12] = 0; // the case bits belonged to the old name
+        match self.locate_in_dir(dir, leaf) {
+            Err(FatError::NotFound) => {}
+            Ok(_) => return Err(FatError::Unsupported),
+            Err(e) => return Err(e),
+        }
+        let (lba, off) = self.free_slot_in_dir_chain(dir)?;
+        with_dir_lock_src(self.source, "link_dir", || {
+            let mut b = [0u8; SECTOR_SIZE];
+            self.rd_sector(lba, &mut b)?;
+            if b[off] != 0 && b[off] != 0xE5 {
+                return Err(FatError::Io); // the slot was taken since it was found
+            }
+            b[off..off + 32].copy_from_slice(&raw);
+            self.wr_sector(lba, &b)
+        })
+    }
+}

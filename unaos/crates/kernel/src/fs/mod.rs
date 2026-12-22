@@ -215,3 +215,9 @@ pub mod apptrust;
 pub mod fixture;
 /// FIXTURESAFE (SR10275): the folder the ring-3 boot battery works in, and which mounts and slots see it as the volume root.
 pub mod battery;
+/// HELDHOME (LEDGER SR10305): set-aside home folders — closed, remembered, and given back by an administrator.
+#[cfg(feature = "login")]
+pub mod heldhome;
+/// HELDHOME (LEDGER SR10305): `tests heldhome` — test code, compiled into test images only.
+#[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
+pub mod heldwit;

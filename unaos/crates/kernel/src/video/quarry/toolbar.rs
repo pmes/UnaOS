@@ -14,13 +14,13 @@
 //!   (Miller columns, COLUMNSVIEW B436) is `millercols.rs`.
 //! * **Search** — a field at the right of the toolbar (a press, or `/`, focuses it); every keystroke re-runs a
 //!   NAME match through UnaFS's name index (`fs::search::query` → `UnaFS::find_names`, ONE range scan, NAMEINDEX
-//!   B432 — the launcher's seam too), else a bounded walk of the namespace on a FAT root. The hits replace the list (their paths as
+//!   B432 — the launcher's seam too), else (a FAT root) the names one bounded walk finds, a step a pass ([`service`]). The hits replace the list (their paths as
 //!   names, under `/`), Return keeps them, Esc (or emptying the field) puts the directory back.
 //! * **The path bar** — under the toolbar, the current place as segments `/ > volumes > UnaOS`; a press on a
 //!   segment goes there. The last activation's result (the only feedback a launch has) still rides it.
 //!
 //! Window state, not a preference (no store, R79). Lock order: `MODEL` then `TB`.
-//! Witness: `[quarry3] search q=<q> hits=<n> src=<una-name-index|walk> dirs=<n> ms=<n>` per keystroke.
+//! Witness: `[quarry3] search q=<q> hits=<n> src=<una-name-index|walk|walk-so-far> names=<n> ms=<n>` per keystroke.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -32,9 +32,8 @@ use super::{fill, text, theme, Act, DirEnt, Geom, Model, NodeKind, Pane, Rect, M
 const HIST_MAX: usize = 32;
 /// Characters the search field takes.
 const QUERY_MAX: usize = 48;
-/// Hits a search shows, and directories one keystroke may read.
+/// Hits a search shows.
 const HITS_MAX: usize = 256;
-const DIRS_MAX: usize = 512;
 
 /// The list pane's view.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,6 +111,8 @@ struct Search {
     saved: String,
     hits: usize,
     src: &'static str,
+    /// Whose names the list shows.
+    who: String,
 }
 
 struct Tb {
@@ -123,7 +124,7 @@ struct Tb {
 static TB: crate::sync::Mutex<Tb> = crate::sync::Mutex::new(Tb {
     hist: History { back: Vec::new(), fwd: Vec::new(), cur: String::new() },
     view: View::List,
-    search: Search { focused: false, active: false, q: String::new(), saved: String::new(), hits: 0, src: "-" },
+    search: Search { focused: false, active: false, q: String::new(), saved: String::new(), hits: 0, src: "-", who: String::new() },
 });
 /// What the next `show` records (RELISTREAD B853: a word, not a flag): a visit, the place kept as current (a
 /// search's restore), or a Back / Forward step landing ([`History::arrive`]).
@@ -264,40 +265,180 @@ fn set_view(v: View) {
 
 // ── Search ──────────────────────────────────────────────────────────────────────────────────────
 
-/// Every name containing `q`: `(absolute path, is_dir)`, the source, and the directories read.
+/// Every name containing `q`: `(absolute path, is_dir)`, the source, and the names walked. Waits for the walk: for the
+/// fixtures. A window asks [`names_now`].
 pub(super) fn search_names(q: &str, max: usize) -> (Vec<(String, bool)>, &'static str, usize) {
     // NAMEINDEX (B432): a native root with its name index answers in ONE range scan (`fs::search::query`,
     // the launcher's seam too) — leaf prefix, then word prefix; no directory is read.
     if let Some(hits) = crate::fs::search::query(q, max) {
         return (hits.into_iter().map(|h| (h.path, h.dir)).collect(), crate::fs::search::SRC_INDEX, 0);
     }
-    // A FAT root: a bounded breadth-first walk of the namespace through the one listing seam.
-    let ql = q.to_ascii_lowercase();
-    let mut hits: Vec<(String, bool)> = Vec::new();
-    let mut queue: alloc::collections::VecDeque<String> = alloc::collections::VecDeque::new();
-    queue.push_back(String::from("/"));
-    let mut dirs = 0usize;
-    while let Some(d) = queue.pop_front() {
-        if dirs >= DIRS_MAX || hits.len() >= max || q.is_empty() {
-            break;
-        }
-        dirs += 1;
-        let Ok((true, rows)) = super::collect(&d) else { continue };
-        for e in rows.iter() {
-            let p = super::join(&d, &e.name);
-            let is_dir = matches!(e.kind, NodeKind::Dir);
-            if e.name.to_ascii_lowercase().contains(ql.as_str()) {
-                hits.push((p.clone(), is_dir));
-                if hits.len() >= max {
-                    break;
-                }
-            }
-            if is_dir && !(d == "/" && e.name == "volumes") {
-                queue.push_back(p);
-            }
-        }
+    search_walk("/", q, max, &crate::fs::search::asker())
+}
+
+/// The whole walk from `root` as `who`, then the match.
+fn search_walk(root: &str, q: &str, max: usize, who: &str) -> (Vec<(String, bool)>, &'static str, usize) {
+    let mut w = crate::fs::search::Walk::new(&[String::from(root)], crate::fs::search::SNAP_BUDGET, who, true);
+    let mut names = Vec::new();
+    while !w.done() {
+        names.extend(w.step());
+        crate::arch::sched::yield_now();
     }
-    (hits, "walk", dirs)
+    (matching(&names, q, max), "walk", names.len())
+}
+
+/// Names whose leaf contains `q`, in the walk's order.
+fn matching(names: &[crate::fs::search::Hit], q: &str, max: usize) -> Vec<(String, bool)> {
+    let ql = q.to_ascii_lowercase();
+    if ql.is_empty() {
+        return Vec::new();
+    }
+    names.iter().filter(|h| crate::fs::search::leaf(&h.path).to_ascii_lowercase().contains(ql.as_str())).take(max).map(|h| (h.path.clone(), h.dir)).collect()
+}
+
+/// A root with no ready name index (HELDHOME SR10305): the names are walked ONCE for a search, a step a pass
+/// ([`service`]), and a key only looks through what was found so far. The walk ran inside the key handler, whole, for
+/// every key.
+struct Walked {
+    /// `None`: finished, or none begun.
+    walk: Option<crate::fs::search::Walk>,
+    who: String,
+    names: Vec<crate::fs::search::Hit>,
+    /// Which walk this is: a step that ran while another was begun is thrown away.
+    turn: u64,
+    done: bool,
+    /// Something stayed busy: names may be missing.
+    missed: bool,
+    shown: u64,
+}
+static WALKED: crate::sync::Mutex<Walked> = crate::sync::Mutex::new(Walked { walk: None, who: String::new(), names: Vec::new(), turn: 0, done: false, missed: false, shown: 0 });
+/// A walk or its names are held: the pass has something to do.
+static WALK_ON: AtomicBool = AtomicBool::new(false);
+/// The list shows hits, from the index or a walk: the pass looks whether they are still the right person's.
+static SHOWN_ON: AtomicBool = AtomicBool::new(false);
+/// How often a walk's new names are shown.
+const MORE_MS: u64 = 500;
+
+fn walk_begin(w: &mut Walked, who: String) {
+    w.walk = Some(crate::fs::search::Walk::new(&[String::from("/")], crate::fs::search::SNAP_BUDGET, &who, true));
+    w.who = who;
+    w.names = Vec::new();
+    w.turn += 1;
+    w.done = false;
+    w.missed = false;
+    w.shown = crate::arch::ms();
+    WALK_ON.store(true, Ordering::Release);
+}
+
+/// What a key shows, with no disk walk: the index's answer, or the names walked so far (the first key begins the walk).
+fn names_now(q: &str, max: usize) -> (Vec<(String, bool)>, &'static str, usize) {
+    if let Some(hits) = crate::fs::search::query(q, max) {
+        return (hits.into_iter().map(|h| (h.path, h.dir)).collect(), crate::fs::search::SRC_INDEX, 0);
+    }
+    let who = crate::fs::search::asker();
+    let mut w = WALKED.lock();
+    if !WALK_ON.load(Ordering::Acquire) || w.who != who {
+        walk_begin(&mut w, who);
+    }
+    (matching(&w.names, q, max), if !w.done { LOOKING } else if w.missed { MISSED } else { "walk" }, w.names.len())
+}
+
+/// The source word while the walk is not finished (the path bar shows it).
+const LOOKING: &str = "still looking";
+/// The walk is finished, but the disk stayed busy for a part of it.
+const MISSED: &str = "some folders could not be read";
+
+/// The pass: one step of the walk, and the list filled again when more was found. Idle: one atomic load.
+pub(super) fn service() {
+    if !WALK_ON.load(Ordering::Acquire) && !SHOWN_ON.load(Ordering::Acquire) {
+        return;
+    }
+    let who = crate::fs::search::asker();
+    let (searching, stale) = {
+        let t = TB.lock();
+        (super::is_open() && t.search.active, t.search.who != who)
+    };
+    if searching && stale {
+        refill(); // another person: the last one's names leave the screen now, and a walk begins for this one
+    }
+    let (walk, turn) = {
+        let mut w = WALKED.lock();
+        if !searching {
+            // the search ended, or the window went: the next one walks afresh
+            *w = Walked { walk: None, who: String::new(), names: Vec::new(), turn: w.turn + 1, done: false, missed: false, shown: 0 };
+            SHOWN_ON.store(false, Ordering::Release);
+            WALK_ON.store(false, Ordering::Release);
+            return;
+        }
+        if WALK_ON.load(Ordering::Acquire) && w.who != who {
+            walk_begin(&mut w, who);
+        }
+        (w.walk.take(), w.turn)
+    };
+    let Some(mut walk) = walk else { return };
+    let new = walk.step(); // no lock of Quarry's is held: a key pressed now does not wait
+    let show = {
+        let mut w = WALKED.lock();
+        if w.turn != turn {
+            return;
+        }
+        w.names.extend(new);
+        w.done = walk.done();
+        w.missed = walk.missed > 0;
+        if w.done {
+            serial_println!("[quarry3] walk names={} truncated={} slowest_step_ms={} missed={}", w.names.len(), walk.truncated as u8, walk.slowest, walk.missed);
+        } else {
+            w.walk = Some(walk);
+        }
+        let now = crate::arch::ms();
+        let show = w.done || now.saturating_sub(w.shown) >= MORE_MS;
+        if show {
+            w.shown = now;
+        }
+        show
+    };
+    if show {
+        refill();
+    }
+}
+
+/// The list again from more names, the selected row kept.
+fn refill() {
+    {
+        let mut guard = MODEL.lock();
+        let Some(m) = guard.as_mut() else { return };
+        let who = crate::fs::search::asker();
+        let (active, q, shown, same) = {
+            let t = TB.lock();
+            (t.search.active, t.search.q.clone(), t.search.hits, t.search.who == who)
+        };
+        if !active {
+            return;
+        }
+        let (now, src, _) = names_now(&q, HITS_MAX);
+        if same && now.len() == shown {
+            // nothing new for these letters (one person's walk only adds): the list stays as it is
+            let mut t = TB.lock();
+            if t.search.src == src {
+                return;
+            }
+            t.search.src = src;
+            drop(t);
+            drop(guard);
+            super::repaint();
+            return;
+        }
+        let was = (m.list.get(m.list_sel).map(|e| e.name.clone()), m.list_scroll);
+        SEARCHING.store(true, Ordering::Relaxed);
+        run_search(m);
+        SEARCHING.store(false, Ordering::Relaxed);
+        if let Some(i) = was.0.and_then(|n| m.list.iter().position(|e| e.name == n)) {
+            m.list_sel = i;
+            m.list_scroll = was.1;
+        }
+        m.settle();
+    }
+    super::repaint();
 }
 
 /// Re-run the search for the field's text (a keystroke), or put the directory back when it is empty.
@@ -319,7 +460,8 @@ fn run_search(m: &mut Model) {
     }
     let _ = saved;
     let t0 = crate::arch::ms();
-    let (hits, src, dirs) = search_names(&q, HITS_MAX);
+    let who = crate::fs::search::asker(); // read first: a change after this is seen by the next pass
+    let (hits, src, walked) = names_now(&q, HITS_MAX);
     let n = hits.len();
     m.list = hits
         .into_iter()
@@ -335,8 +477,10 @@ fn run_search(m: &mut Model) {
         let mut t = TB.lock();
         t.search.hits = n;
         t.search.src = src;
+        t.search.who = who;
     }
-    serial_println!("[quarry3] search q={} hits={} src={} dirs={} ms={}", q, n, src, dirs, crate::arch::ms().saturating_sub(t0));
+    SHOWN_ON.store(true, Ordering::Release);
+    serial_println!("[quarry3] search q={} hits={} src={} names={} ms={}", q, n, if src == LOOKING { "walk-so-far" } else if src == MISSED { "walk-missed" } else { src }, walked, crate::arch::ms().saturating_sub(t0));
 }
 
 fn end_search(m: &mut Model) {
@@ -576,4 +720,10 @@ pub(super) fn view_of(mode: &str) -> View {
         "columns" => View::Columns,
         _ => View::List,
     }
+}
+
+/// `tests heldhome`: Quarry's walk from `root` as `who`; the paths it shows.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn heldwit_walk(root: &str, q: &str, who: &str) -> Vec<String> {
+    search_walk(root, q, 64, who).0.into_iter().map(|h| h.0).collect()
 }

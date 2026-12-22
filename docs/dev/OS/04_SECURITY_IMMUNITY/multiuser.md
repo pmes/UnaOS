@@ -465,3 +465,26 @@ screen closed user=root` before line 7 (the alert did not take the keyboard — 
 and `USB-DEBUG: KEY withheld` lines beside it); `[login] denied user=<name>` at line 16 (the row was not unset:
 `adduser` prompted or `passwd` ran); any `-pw`-shaped token or typed word on the wire; `[login] session open
 user=root`. `[login] set-password user=<n> retype mismatch` is a typo, not a failure: the form stays.
+
+## 10. Home folders that were set aside (HELDHOME, LEDGER SR10305)
+
+A home is set aside when it cannot be matched to the account that logs in, or (FAT) when its account is deleted. A deleted
+account's native home stays at `/home/<name>` and is listed with them.
+
+| | UnaFS root | FAT |
+|---|---|---|
+| where | `/home/.held-<name>-<k>` | `HOME/<uid, 8 hex>.<NNN>` |
+| closed by | the owner row `sealed` at its top | its name's shape |
+| old name, uid, store, time | attributes `una:held-*`, same commit as the rename | `HCRON/HELDHOME/<leaf>`, before the rename |
+| Put Back | no: no such folder can be matched | yes; with a warning when there is no record |
+| Give, Trash | one commit | journal `HCRON/HELDHOME/$MOVE`, recovered at the next start before any login |
+
+The road is `fs/heldhome.rs` `kept_apply`: check everything read-only, take the rows off inside while the folder is still
+closed, check again, ask for the authority again, one last write. Its rules and every sentence are in `pathauth_core`.
+It is reached by the shell's `homes` and by Settings > Users > Kept Folders, for a logged-in administrator only; no
+syscall reaches it. A new account made from a folder is a standard account; the old `settings` folder is kept beside it
+as `settings.old` (`SETTINGS.OLD`), because it holds login items, trusted programs and network permissions.
+
+Every choice leaves a dated line first, in a kernel-only file an administrator reads with `homes log`. A New Account whose
+last write fails takes the account away again, so the same thing can be asked again. A deleted account's native home that
+everyone could read is set aside before the account goes.

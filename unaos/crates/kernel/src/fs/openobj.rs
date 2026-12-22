@@ -687,3 +687,17 @@ pub fn pathwit_pretend_other_medium(pin: &Pin) -> Option<u32> {
         Some(f.cluster)
     })
 }
+
+/// HELDHOME (LEDGER SR10305): the open FAT objects on `source`, as (sector of the directory entry, first cluster) — "is a
+/// file inside this folder open?", asked before the folder moves.
+pub fn fat_pinned(source: crate::fs::fat::BlockSource) -> alloc::vec::Vec<(u64, u32)> {
+    let mut out = alloc::vec::Vec::with_capacity(64);
+    open_table(|t| {
+        for f in t.values().filter(|e| e.count > 0 && e.state != State::Gone).filter_map(|e| e.fat) {
+            if f.source == source {
+                out.push((f.lba, f.cluster));
+            }
+        }
+    });
+    out
+}

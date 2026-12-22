@@ -41,9 +41,24 @@ fn join(dir: &str, name: &str) -> String {
     if dir == "/" { alloc::format!("/{}", name) } else { alloc::format!("{}/{}", dir, name) }
 }
 
-/// Walk the names under the session home, then `/`, breadth-first, at most `budget` entries.
+/// Who a search answers: the person logged in, else `anon` (which reads only what everyone may).
+pub fn asker() -> String {
+    crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from("anon"))
+}
+
+/// May `who` see the name at `path` in a search? The path door's own answer (HELDHOME SR10305: a walk listed at kernel
+/// authority, so names inside other people's and set-aside homes were shown). A refused folder is not walked into.
+pub fn visible(mt: &crate::fs::vfs::MountTable, path: &str, who: &str) -> bool {
+    mt.may_read(path, who)
+}
+
+/// Walk the names under the session home, then `/`, breadth-first, at most `budget` entries, as the person logged in.
 pub fn snapshot(budget: usize) -> Snapshot {
-    let mt = crate::shell::vfs_mount_table();
+    snapshot_from(&home_then_root(), budget, &asker())
+}
+
+/// Where a search starts: the session home, then `/`.
+pub fn home_then_root() -> Vec<String> {
     let mut roots: Vec<String> = Vec::new();
     if let Some(h) = crate::prefs::home() {
         if !h.is_empty() {
@@ -51,38 +66,190 @@ pub fn snapshot(budget: usize) -> Snapshot {
         }
     }
     roots.push(String::from("/"));
-    let mut hits: Vec<Hit> = Vec::new();
-    let mut seen_dirs: Vec<String> = Vec::new();
-    let mut truncated = false;
-    'roots: for r in roots.iter() {
-        let mut q: alloc::collections::VecDeque<(String, usize)> = alloc::collections::VecDeque::new();
-        q.push_back((r.clone(), 0));
-        while let Some((dir, depth)) = q.pop_front() {
-            if seen_dirs.iter().any(|d| *d == dir) {
-                continue;
-            }
-            seen_dirs.push(dir.clone());
-            let Ok(ents) = mt.read_dir(&dir) else { continue };
-            for e in ents {
-                if e.name == "." || e.name == ".." || e.name.is_empty() {
-                    continue;
-                }
-                if hits.len() >= budget {
-                    truncated = true;
-                    break 'roots;
-                }
-                let p = join(&dir, &e.name);
-                let is_dir = matches!(e.kind, crate::fs::vfs::NodeKind::Dir);
-                if is_dir && !skip(&p) && depth + 1 < MAX_DEPTH {
-                    q.push_back((p.clone(), depth + 1));
-                }
-                if !hits.iter().any(|h| h.path == p) {
-                    hits.push(Hit { path: p, dir: is_dir });
-                }
-            }
+    roots
+}
+
+/// [`snapshot`] of `roots` as `who`, to the end. For a task that may wait; a window's pass takes [`Walk::step`]s.
+pub fn snapshot_from(roots: &[String], budget: usize, who: &str) -> Snapshot {
+    let mut w = Walk::new(roots, budget, who, false);
+    let mut hits = Vec::new();
+    while !w.done() {
+        hits.extend(w.step());
+        crate::arch::sched::yield_now();
+    }
+    Snapshot { hits, truncated: w.truncated }
+}
+
+/// How long one [`Walk::step`] works before it returns (one listing or one batch may run past it).
+pub const STEP_MS: u64 = 8;
+/// Names asked about in one hold.
+const ASK_BATCH: usize = 8;
+/// Steps a listing or a batch waits for a busy volume before the walk goes on without it.
+const BUSY_TRIES: u32 = 20;
+
+/// A walk that is done in short steps (HELDHOME SR10305): a window's pass runs one, draws, and comes back.
+pub struct Walk {
+    pub who: String,
+    pub truncated: bool,
+    /// The longest step so far, ms.
+    pub slowest: u64,
+    /// Listings and batches the walk had to go on without: the volume stayed busy. Names may be missing.
+    pub missed: usize,
+    /// How often the next piece was tried.
+    tries: u32,
+    roots: alloc::collections::VecDeque<String>,
+    queue: alloc::collections::VecDeque<(String, usize)>,
+    seen: alloc::collections::BTreeSet<String>,
+    /// The folder being asked about: its path, its depth, its names, the next one.
+    cur: Option<(String, usize, Vec<crate::fs::vfs::NameId>, usize)>,
+    found: usize,
+    budget: usize,
+    /// Quarry's tree: the places where volumes are mounted count as folders, and the boot volume is shown its way.
+    mounts: bool,
+}
+
+impl Walk {
+    pub fn new(roots: &[String], budget: usize, who: &str, mounts: bool) -> Walk {
+        Walk {
+            who: String::from(who),
+            truncated: false,
+            slowest: 0,
+            missed: 0,
+            tries: 0,
+            roots: roots.iter().cloned().collect(),
+            queue: Default::default(),
+            seen: Default::default(),
+            cur: None,
+            found: 0,
+            budget,
+            mounts,
         }
     }
-    Snapshot { hits, truncated }
+
+    pub fn done(&self) -> bool {
+        self.truncated || (self.cur.is_none() && self.queue.is_empty() && self.roots.is_empty())
+    }
+
+    /// Work for [`STEP_MS`]: the names found, only those `who` may read. A refused folder is not walked into.
+    pub fn step(&mut self) -> Vec<Hit> {
+        let t0 = crate::arch::ms();
+        let mt = crate::shell::vfs_mount_table();
+        let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+        let mut hits = Vec::new();
+        while !self.done() {
+            if !self.piece(&mt, &mut hits) {
+                break; // busy: the same piece again in the next step
+            }
+            if crate::arch::ms().saturating_sub(t0) >= STEP_MS {
+                break;
+            }
+        }
+        self.slowest = self.slowest.max(crate::arch::ms().saturating_sub(t0));
+        hits
+    }
+
+    /// The volume was busy. `true`: it has been tried often enough, go on without this piece.
+    fn give_up(&mut self) -> bool {
+        self.tries += 1;
+        if self.tries < BUSY_TRIES {
+            return false;
+        }
+        self.tries = 0;
+        self.missed += 1;
+        true
+    }
+
+    /// One listing, or one batch of names. `false`: the volume was busy, and the piece is still to do.
+    fn piece(&mut self, mt: &crate::fs::vfs::MountTable, hits: &mut Vec<Hit>) -> bool {
+        let Some((dir, depth, ents, at)) = self.cur.as_mut() else {
+            match self.queue.pop_front() {
+                Some((dir, depth)) => {
+                    if !self.seen.contains(&dir) {
+                        let ents = match mt.names_in(&dir) {
+                            Ok(v) => v,
+                            Err(crate::fs::vfs::VfsError::Backend(_)) => {
+                                if !self.give_up() {
+                                    self.queue.push_front((dir, depth));
+                                    return false;
+                                }
+                                Vec::new()
+                            }
+                            Err(_) => Vec::new(), // not a folder of this volume, or gone
+                        };
+                        self.tries = 0;
+                        let ents = as_listed(mt, &dir, self.mounts, ents);
+                        self.seen.insert(dir.clone());
+                        self.cur = Some((dir, depth, ents, 0));
+                    }
+                }
+                None => {
+                    if let Some(r) = self.roots.pop_front() {
+                        self.queue.push_back((r, 0));
+                    }
+                }
+            }
+            return true;
+        };
+        let end = (*at + ASK_BATCH).min(ents.len());
+        let part = &ents[*at..end];
+        let Some(answers) = mt.may_read_each(dir, part, &self.who) else {
+            let last = end >= ents.len();
+            if !self.give_up() {
+                return false;
+            }
+            match self.cur.as_mut() {
+                Some(c) if !last => c.3 = end,
+                _ => self.cur = None,
+            }
+            return true;
+        };
+        self.tries = 0;
+        for (e, yes) in part.iter().zip(answers) {
+            if !yes || e.name.is_empty() {
+                continue;
+            }
+            if self.found >= self.budget {
+                self.truncated = true;
+                return true;
+            }
+            let p = join(dir, &e.name);
+            let is_dir = matches!(e.kind, crate::fs::vfs::NodeKind::Dir);
+            if is_dir && !skip(&p) && *depth + 1 < MAX_DEPTH {
+                self.queue.push_back((p.clone(), *depth + 1));
+            }
+            self.found += 1;
+            hits.push(Hit { path: p, dir: is_dir });
+        }
+        *at = end;
+        if end >= ents.len() {
+            self.cur = None;
+        }
+        true
+    }
+}
+
+/// The names `v` of `dir`. `mounts`: as Quarry lists them.
+fn as_listed(mt: &crate::fs::vfs::MountTable, dir: &str, mounts: bool, v: Vec<crate::fs::vfs::NameId>) -> Vec<crate::fs::vfs::NameId> {
+    #[allow(unused_mut)]
+    let mut v = v;
+    #[cfg(feature = "quarry")]
+    if mounts {
+        use crate::fs::vfs::{DirEnt, NameId, NodeKind};
+        let base = dir.trim_end_matches('/');
+        for m in mt.prefixes() {
+            let Some(head) = m.strip_prefix(base).and_then(|t| t.strip_prefix('/')).and_then(|t| t.split('/').next()).filter(|h| !h.is_empty()) else { continue };
+            // the mounted volume, not the folder it covers
+            match v.iter_mut().find(|e| e.name == head) {
+                Some(e) => e.id = 0,
+                None => v.push(NameId { name: String::from(head), kind: NodeKind::Dir, id: 0 }),
+            }
+        }
+        let rows = v.iter().map(|e| DirEnt { name: e.name.clone(), kind: e.kind, size: 0, mtime: None }).collect();
+        let shown = crate::fs::volumes::view(dir, rows, crate::fs::volumes::boot_alias_bound());
+        v = shown.into_iter().map(|r| NameId { id: v.iter().find(|e| e.name == r.name).map_or(0, |e| e.id), name: r.name, kind: r.kind }).collect();
+    }
+    let _ = mounts;
+    v
 }
 
 /// The leaf of `path`.
@@ -135,13 +302,9 @@ pub fn query(prefix: &str, limit: usize) -> Option<Vec<Hit>> {
         if !mt.volume_name("/").map(|n| n == "native").unwrap_or(false) {
             return None;
         }
-        let f = crate::fs::unafs::with_unafs_read(|fs| fs.find_names(prefix, limit + 16)).ok()?.ok()?;
-        if !f.indexed {
-            return None;
-        }
         let hidden = |p: &str| ["/volumes", "/system/types", "/proc", "/dev"].iter().any(|s| p == *s || (p.starts_with(s) && p.as_bytes().get(s.len()) == Some(&b'/')));
-        let who = crate::fs::pathauth::session_principal().unwrap_or_else(|| alloc::string::String::from("anon")); // PATHAUTH3 R2.7 (SR10269): hits the session may read
-        let _quiet = crate::fs::pathauth::QuietDoubts::hold(); return Some(f.hits.into_iter().filter(|h| !hidden(&h.path) && mt.open_read(&h.path, &who).is_ok()).take(limit).map(|h| Hit { path: h.path, dir: h.dir }).collect());
+        let f = find_visible(prefix, limit, &asker(), &hidden)?; // PATHAUTH3 R2.7 (SR10269): hits the session may read
+        return Some(f.hits.into_iter().map(|h| Hit { path: h.path, dir: h.dir }).collect());
     }
     #[allow(unreachable_code)]
     {
@@ -149,6 +312,46 @@ pub fn query(prefix: &str, limit: usize) -> Option<Vec<Hit>> {
         None
     }
 }
+
+/// The index's names for `prefix` that `who` may read and `hidden` does not name, best first, at most `limit`. Asked
+/// BEFORE the cut (HELDHOME SR10305: a cut to 64 first let names a person may not see push out their own), a few names
+/// to a hold, for at most [`FIND_MS`]. `None`: no ready index.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn find_visible(prefix: &str, limit: usize, who: &str, hidden: &dyn Fn(&str) -> bool) -> Option<::unafs::NameFind> {
+    use crate::fs::unafs::{read_authz_at, with_unafs_read, ReadAuthz};
+    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+    let t0 = crate::arch::ms();
+    let (ids, scanned) = with_unafs_read(|fs| fs.name_ids(prefix)).ok()?.ok()??;
+    let mut out = ::unafs::NameFind { indexed: true, scanned, ..Default::default() };
+    for part in ids.chunks(16) {
+        let had = out.hits.len();
+        let mut ask = || with_unafs_read(|fs| {
+            out.hits.truncate(had); // a hold that met a busy disk runs again from its start
+            fs.name_hits(part, prefix, limit, &mut out, &mut |fs, id, p| !hidden(p) && matches!(read_authz_at(fs, id, who, Some(p)), ReadAuthz::Permit))
+        });
+        let mut enough = ask();
+        for _ in 0..2 {
+            if enough.is_ok() {
+                break;
+            }
+            crate::arch::sched::yield_now();
+            enough = ask(); // busy: the same names again, not without them
+        }
+        if !matches!(enough, Ok(Ok(false))) {
+            break;
+        }
+        if crate::arch::ms().saturating_sub(t0) >= FIND_MS {
+            serial_println!("[search] index stopped at {} ms: found {} so far, of {} names", FIND_MS, out.hits.len(), ids.len());
+            break;
+        }
+    }
+    out.cut(limit);
+    Some(out)
+}
+
+/// The longest one keystroke looks through the index's names.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub const FIND_MS: u64 = 250;
 
 /// Is the index the source right now (`/` native, index ready)?
 pub fn indexed() -> bool {

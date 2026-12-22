@@ -187,7 +187,6 @@ fs/trash.rs	remtrash_selftest	unlink	1	REMTRASH: only names in `made` and the tw
 fs/trash.rs	trashwrite_selftest	unlink	1	TRASHWRITE: /FRPLTR.IDX, after the name-exists SKIP
 fs/trash.rs	trashwrite_selftest	write_whole	2	TRASHWRITE: /FRPLTR.IDX, after the name-exists SKIP
 fs/trash.rs	write_whole	put_file	1	product code a fixture reaches: the Trash index's whole-file write
-fs/users.rs	ensure_home_native	rename	1	product code a fixture reaches: a home with another user's rows is renamed aside at login, never deleted
 fs/users.rs	fat_park_home	delete_located	1	product code a fixture reaches: the parked home's own uid record
 fs/users.rs	fat_write_in	delete_located	1	product code a fixture reaches: the accounts store's own records in its system folder
 fs/users.rs	store_id_settle	delete_located	1	product code a fixture reaches: the accounts store's id mirror
@@ -195,3 +194,17 @@ unaapp.rs	trash_leg	remove_dir	1	UNAAPP trash: /home/.Trash, only when it was ab
 fs/pathwit.rs	other	put_file	2	PATHAUTH self-test: pin_race, its own two PAWIT names, skipped when either exists; compiled only with witness and tests-at-boot
 fs/pathwit.rs	pin_race	put_file	1	PATHAUTH self-test: pin_race, its own two PAWIT names, skipped when either exists; compiled only with witness and tests-at-boot
 fs/pathwit.rs	pin_race	unlink	2	PATHAUTH self-test: pin_race, its own two PAWIT names, skipped when either exists; compiled only with witness and tests-at-boot
+fs/heldwit.rs	fat_restore	put_file	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	fat_restore	remove_dir	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	fat_restore	unlink	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	lay_old	put_file	4	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	native_deluser	put_file	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	native_seal	put_file	2	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	native_trees	put_file	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	search_leg	put_file	2	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	search_leg	unlink	2	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	sweep	remove_dir	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	sweep	unlink	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	trash_deep	put_file	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/heldwit.rs	trash_gone	put_file	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/users.rs	held_rec_drop	delete_located	1	product code a fixture reaches: the record of a set-aside home, when the home has gone back or away

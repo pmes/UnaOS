@@ -477,6 +477,8 @@ pub fn request_open() {
 
 /// Drain the open latch and load the store once per login. Chained from `quarry::live::service`.
 pub fn service() {
+    #[cfg(feature = "login")]
+    kept::service(); // HELDHOME (SR10305): two atomic loads when idle
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     { let _s = super::loginrender::stamp(super::loginrender::W_S_LAUNCHER); super::launcher::service(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] super::appswitch::service(); } /* APPSWITCH (B428): the switcher's pass. KVMLAT2 (B579): each part of this fn is a nested `loginrender` stamp */ // LAUNCHER (B417): the launcher's pass (snapshot, ranking, picks, the recency file) — off the input router
     #[cfg(all(target_arch = "aarch64", feature = "login"))] super::lock::service(); /* crawl A 14: AUTOLOCK's pass on aarch64 desktop_firmware (x86 runs it from `login::submit_drain`) */ let av = { let _s = super::loginrender::stamp(super::loginrender::W_S_ASSOC); crate::fs::assoc::view_service() }; if av && is_open() && cur_tab() == FT_TAB { repaint(); } // FILETYPES (B423): the registry's rows / a preferred-app change, applied off the click path
@@ -1325,14 +1327,27 @@ struct UsersUi {
     pw: String,
     pw2: String,
     confirm: Option<String>,
+    /// HELDHOME (SR10305): the delete question opened since the last paint (its Cancel takes the keyboard).
+    ask_fresh: bool,
     msg: String,
     /// FIRSTUSER (R100): the new user's role — the form's Admin toggle (standard by default).
     admin: bool,
+    /// HELDHOME (SR10305): the kept folders' view, while it is open.
+    #[cfg(feature = "login")]
+    kept: Option<kept::View>,
+    /// The form makes an account with this kept folder's files (its leaf).
+    #[cfg(feature = "login")]
+    kept_new: Option<String>,
 }
 
 impl UsersUi {
     fn new() -> Self {
-        UsersUi { sel: 0, form: false, focus: 0, name: String::new(), pw: String::new(), pw2: String::new(), confirm: None, msg: String::new(), admin: false }
+        UsersUi { sel: 0, form: false, focus: 0, name: String::new(), pw: String::new(), pw2: String::new(), confirm: None, ask_fresh: false, msg: String::new(), admin: false,
+            #[cfg(feature = "login")]
+            kept: None,
+            #[cfg(feature = "login")]
+            kept_new: None,
+        }
     }
 }
 
@@ -1405,6 +1420,14 @@ fn users_delete(name: &str) -> Result<(), &'static str> {
     { let _ = name; Err("login-feature-off") }
 }
 
+/// HELDHOME (SR10305): what became of the deleted account's home, in the message line (nothing when it was left in place).
+fn home_words() -> &'static str {
+    #[cfg(feature = "login")]
+    return crate::fs::users::deleted_home_words();
+    #[cfg(not(feature = "login"))]
+    ""
+}
+
 fn users_reset(name: &str) {
     #[cfg(feature = "login")]
     {
@@ -1420,6 +1443,14 @@ fn paint_users(st: &mut State) {
     let list = user_list();
     let root = is_root();
     let me = user_name().unwrap_or_default();
+    #[cfg(feature = "login")]
+    if !root && (st.u.kept.is_some() || st.u.kept_new.is_some()) {
+        st.u = UsersUi::new(); // the session changed under the open window
+    }
+    #[cfg(feature = "login")]
+    if !st.u.form && st.u.kept.is_some() {
+        return kept::paint(st);
+    }
     if st.u.form {
         txt2(st, LABEL_X, 0, "New user");
         groups(st, &[(1, 3)]);
@@ -1438,11 +1469,19 @@ fn paint_users(st: &mut State) {
         // label inside the old button's press span.
         let ax = TRACK_X + 2 * (BTN_W + 10);
         let adm = st.u.admin;
-        check(st, 4, ax, adm);
-        txt(st, ax + draw::DIMS.check + 8, 4, "Admin");
+        #[cfg(feature = "login")]
+        let standard = st.u.kept_new.is_some(); // HELDHOME (SR10305): a kept folder's new account is a standard one
+        #[cfg(not(feature = "login"))]
+        let standard = false;
+        if !standard {
+            check(st, 4, ax, adm);
+            txt(st, ax + draw::DIMS.check + 8, 4, "Admin");
+        }
     } else {
         txt2(st, LABEL_X, 0, &alloc::format!("Users ({})", list.len()));
         if root { btn(st, 0, TRACK_X, "Add user"); } else { txt2(st, TRACK_X, 0, "Only an administrator can change the list."); }
+        #[cfg(feature = "login")]
+        if root { kept::button(st); }
         let shown = list.len().min(8);
         if shown > 0 { groups(st, &[(1, shown)]); }
         let sel = st.u.sel.min(list.len().saturating_sub(1));
@@ -1458,8 +1497,10 @@ fn paint_users(st: &mut State) {
             if !tag.is_empty() { text_at(st, pen, row_top(r) + (ROW_H() - ch) / 2, TRACK_X - 8, tag, theme::ink_secondary(), false, face); }
             if st.u.confirm.as_deref() == Some(nm.as_str()) {
                 txt2(st, TRACK_X + 130, r, "Delete?");
-                btn_f(st, r, TRACK_X + 200, "Yes", true, false);
-                btn(st, r, TRACK_X + 200 + BTN_W + 6, "No");
+                // HELDHOME (SR10305): Cancel is the default, and the keyboard stands on it when the question opens
+                if core::mem::take(&mut st.u.ask_fresh) { st.kf = st.hits.len().saturating_sub(st.pane0) + 1; }
+                btn(st, r, TRACK_X + 200, "Delete");
+                btn_f(st, r, TRACK_X + 200 + BTN_W + 6, "Cancel", true, false);
             } else if root {
                 btn(st, r, TRACK_X, if *nm == me { "Password" } else { "Reset" });
                 btn(st, r, TRACK_X + BTN_W + 10, "Delete");
@@ -1473,6 +1514,8 @@ fn paint_users(st: &mut State) {
 }
 
 fn users_form_submit() {
+    #[cfg(feature = "login")]
+    if kept::form_submit() { return; }
     let (n, p, p2, adm) = { let s = STATE.lock(); match s.as_ref() { Some(s) => (s.u.name.clone(), s.u.pw.clone(), s.u.pw2.clone(), s.u.admin), None => return } };
     let r = users_add(&n, &p, &p2, adm);
     if let Some(s) = STATE.lock().as_mut() {
@@ -1493,12 +1536,19 @@ fn users_row_action(name: &str, which: usize) {
     }
     let armed = STATE.lock().as_ref().map(|s| s.u.confirm.as_deref() == Some(name)).unwrap_or(false);
     if !armed {
-        if let Some(s) = STATE.lock().as_mut() { s.u.confirm = Some(String::from(name)); s.u.msg = alloc::format!("delete {}? Yes / No", name); }
+        if let Some(s) = STATE.lock().as_mut() { s.u.confirm = Some(String::from(name)); s.u.ask_fresh = true; s.u.msg = alloc::format!("Delete the account {}?", name); }
         users_say("delete-arm", name, true, "confirm");
     } else {
-        users_confirm(name, true);
+        users_answer(name, pathauth_core::AskInput::DeleteKey); // the same key again is not a yes
     }
     repaint();
+}
+
+/// HELDHOME (SR10305): the open delete question gets `i`; `pathauth_core::delete_ask` says what that means.
+fn users_answer(name: &str, i: pathauth_core::AskInput) {
+    if let Some(yes) = pathauth_core::delete_ask(i) {
+        users_confirm(name, yes);
+    }
 }
 
 fn users_confirm(name: &str, yes: bool) {
@@ -1510,9 +1560,11 @@ fn users_confirm(name: &str, yes: bool) {
     }
     let r = users_delete(name);
     if let Some(s) = STATE.lock().as_mut() {
-        s.u.msg = match r { Ok(()) => alloc::format!("deleted {}", name), Err(e) => alloc::format!("refused: {}", e) };
+        s.u.msg = match r { Ok(()) => alloc::format!("deleted {}. {}", name, home_words()), Err(e) => alloc::format!("refused: {}", e) };
     }
     users_say("delete", name, r.is_ok(), r.err().unwrap_or("deleted"));
+    #[cfg(feature = "login")]
+    kept::recount();
 }
 
 fn repaint() {
@@ -1763,6 +1815,10 @@ pub fn key_route(ev: crate::pal::Event) -> bool {
                 0x09 if !strip => { if let Some(x) = STATE.lock().as_mut() { x.strip = true; x.pend = None; } repaint(); true } // SETTINGSTABS: Tab, pane -> column
                 una_abi::KEY_DOWN | 0x09 => { walk(tab, true); true } // Tab from the column: the first stop; Down in the pane: the next
                 0x1B if tab == 2 && STATE.lock().as_ref().is_some_and(|x| x.modes_open) => { if let Some(x) = STATE.lock().as_mut() { x.modes_open = false; } repaint(); true } // PICKERKEYS: Escape closes the Resolution popup
+                #[cfg(feature = "login")]
+                0x1B if tab == 1 && kept::is_open() => { kept::close(); true }
+                #[cfg(feature = "login")]
+                b'a' if tab == 1 && kept::is_open() => true,
                 0x1B if tab == 1 => { if let Some(x) = STATE.lock().as_mut() { x.u.confirm = None; } repaint(); true }
                 0x1B if !strip && STATE.lock().as_ref().is_some_and(|x| x.pend.is_some()) => { if let Some(x) = STATE.lock().as_mut() { x.pend = None; } repaint(); true } // PICKERKEYS: Escape drops a pending segment
                 b'a' if tab == 1 && !strip && is_root() => {
@@ -1842,14 +1898,18 @@ fn users_key_name() -> Option<String> {
 }
 
 fn users_key_enter() {
+    #[cfg(feature = "login")]
+    if kept::is_open() { return; }
     let Some(nm) = users_key_name() else { return };
     let armed = STATE.lock().as_ref().map(|s| s.u.confirm.as_deref() == Some(nm.as_str())).unwrap_or(false);
-    if armed { users_confirm(&nm, true); repaint(); return; }
+    if armed { users_answer(&nm, pathauth_core::AskInput::Return); repaint(); return; }
     let me = user_name().unwrap_or_default();
     if is_root() || nm == me { users_reset(&nm); }
 }
 
 fn users_key_delete() {
+    #[cfg(feature = "login")]
+    if kept::is_open() { return; }
     if let Some(nm) = users_key_name() { users_row_action(&nm, 1); }
 }
 
@@ -1861,7 +1921,7 @@ fn users_form_key(c: u8) -> bool {
         let Some(x) = g.as_mut() else { return true };
         let u = &mut x.u;
         match c {
-            0x1B => { u.form = false; }
+            0x1B => { u.form = false; u.pw.clear(); u.pw2.clear(); #[cfg(feature = "login")] { u.kept_new = None; } }
             // F39SETTINGSFORMKEYS (B1139): Tab/Down/Up are key_route's form arm (walk: fields and buttons, u.focus follows via stop_set); this arm was unreachable
             // F39SETTINGSFORMKEYS (B1139): the field-only Up arm retired with it (key_route's form arm takes KEY_UP first)
             0x0A | 0x0D => { if u.focus < 2 { u.focus += 1; } else { submit = true; } }
@@ -1991,13 +2051,15 @@ fn press_users(row: usize, cx: usize) {
             1 | 2 | 3 => { if let Some(s) = STATE.lock().as_mut() { s.u.focus = (row - 1) as u8; } repaint(); }
             4 => {
                 if in_b(TRACK_X) { users_form_submit(); }
-                else if in_b(TRACK_X + BTN_W + 10) { if let Some(s) = STATE.lock().as_mut() { s.u.form = false; } repaint(); }
+                else if in_b(TRACK_X + BTN_W + 10) { if let Some(s) = STATE.lock().as_mut() { s.u.form = false; s.u.pw.clear(); s.u.pw2.clear(); #[cfg(feature = "login")] { s.u.kept_new = None; } } repaint(); }
                 else if in_b(TRACK_X + 2 * (BTN_W + 10)) { if let Some(s) = STATE.lock().as_mut() { s.u.admin = !s.u.admin; } repaint(); } // FIRSTUSER (R100): the role toggle
             }
             _ => {}
         }
         return;
     }
+    #[cfg(feature = "login")]
+    if kept::press(row, cx) { return; }
     if row == 0 {
         if is_root() && in_b(TRACK_X) {
             if let Some(s) = STATE.lock().as_mut() { s.u = UsersUi::new(); s.u.form = true; s.strip = false; s.kf = 0; }
@@ -2011,7 +2073,7 @@ fn press_users(row: usize, cx: usize) {
     let armed = STATE.lock().as_ref().map(|s| s.u.confirm.as_deref() == Some(nm.as_str())).unwrap_or(false);
     let me = user_name().unwrap_or_default();
     if armed {
-        if in_b(TRACK_X + 200) { users_confirm(nm, true); } else if in_b(TRACK_X + 200 + BTN_W + 6) { users_confirm(nm, false); }
+        if in_b(TRACK_X + 200) { users_answer(nm, pathauth_core::AskInput::PressDelete); } else if in_b(TRACK_X + 200 + BTN_W + 6) { users_answer(nm, pathauth_core::AskInput::PressCancel); }
         repaint();
     } else if in_b(TRACK_X) && (is_root() || *nm == me) {
         users_row_action(nm, 0);
@@ -6575,4 +6637,394 @@ fn resetq_leg() {
         ":: SETTINGS-RESET-QUEUED: key={}.{} held={} unset={} resetrepaint={} nonmap={}.{} counted={} -> {} ::",
         NS, dk, held, unset as u8, if follower == 1 { "follower" } else { "none" }, NS, nk, counted, if ok { "PASS" } else { "FAIL" }
     );
+}
+
+// =====================================================================================================================
+// HELDHOME (LEDGER SR10305) — Settings > Users > Kept Folders: the home folders that were set aside, for an administrator.
+// Every walk and every change runs on `fs::heldhome`'s worker task; the painter reads what the last one left. The kernel
+// body asks who is logged in again (`heldhome::kept_apply`): this view is not the guard. Every question is a dialog whose
+// last button, the default, is Cancel; the answer is read by the button's index.
+// =====================================================================================================================
+#[cfg(feature = "login")]
+pub(crate) mod kept {
+    use super::{btn_at, cs, cur_tab, groups, is_root, mid_y, repaint, row_ring, row_top, row_wash, txt, txt2, UsersUi, BOX_W, BOX_X, BTN_H, BTN_W, CTRL_R, GAP, LABEL_X, ROW_H, STATE, State, TRACK_X};
+    use crate::fs::heldhome::{self as hh, Choice, Kept};
+    use crate::video::dialog::{self, Act, Dlg, Icon};
+    use alloc::boxed::Box;
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+    use pathauth_core::{Back, KeptNo};
+
+    pub(super) struct View {
+        /// `None` = not read yet.
+        list: Option<Vec<(Kept, Option<(u64, usize)>)>>,
+        sel: usize,
+        top: usize,
+        give: bool,
+    }
+
+    /// Rows of folders shown at once (rows 1 to 5), and the rows under them.
+    const SHOWN: usize = 5;
+    const R_ACT: usize = 6;
+    const R_GIVE: usize = 7;
+    const R_NOTE: usize = 8;
+    const R_MSG: usize = 9;
+    const ACT_W: usize = 110;
+    const KEPT_X: usize = TRACK_X + BTN_W + 10;
+    const GIVE_X: usize = LABEL_X + 80;
+
+    enum Todo {
+        /// How many are there (the button shows when there are some).
+        Count,
+        /// The rows with their sizes.
+        List,
+        Do(String, Choice),
+    }
+
+    enum Done {
+        Count(usize),
+        List(Vec<(Kept, Option<(u64, usize)>)>),
+        Said(String),
+    }
+
+    static TODO: crate::sync::Mutex<Vec<Todo>> = crate::sync::Mutex::new(Vec::new());
+    static DONE: crate::sync::Mutex<Vec<Done>> = crate::sync::Mutex::new(Vec::new());
+    static ASKED: crate::sync::Mutex<Option<(String, Choice)>> = crate::sync::Mutex::new(None);
+    /// Something is in `TODO` or `DONE`.
+    static STIR: AtomicBool = AtomicBool::new(false);
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    static STAGE_SEEN: AtomicU8 = AtomicU8::new(0);
+    /// The count, and the login generation it was read in (`u32::MAX` = ask).
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    static COUNTED_FOR: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    fn todo(t: Todo) {
+        TODO.lock().push(t);
+        STIR.store(true, Ordering::Release);
+    }
+
+    fn session_uid() -> u32 {
+        crate::fs::users::session_name_text().and_then(|n| crate::fs::users::id_of(n.as_bytes())).unwrap_or(0)
+    }
+
+    pub(super) fn recount() {
+        COUNTED_FOR.store(u32::MAX, Ordering::Release);
+    }
+
+    /// The settings service pass.
+    pub(super) fn service() {
+        let stage = hh::stage();
+        let turned = STAGE_SEEN.swap(stage, Ordering::Relaxed) != stage;
+        let stir = STIR.load(Ordering::Acquire);
+        if !stir && !turned {
+            return;
+        }
+        let mut draw = turned && is_open();
+        if stir {
+            STIR.store(false, Ordering::Release);
+            let done: Vec<Done> = core::mem::take(&mut *DONE.lock());
+            for d in done {
+                draw = true;
+                match d {
+                    Done::Count(n) => COUNT.store(n as u32, Ordering::Release),
+                    Done::List(l) => {
+                        COUNT.store(l.len() as u32, Ordering::Release);
+                        if let Some(v) = STATE.lock().as_mut().and_then(|s| s.u.kept.as_mut()) {
+                            v.sel = v.sel.min(l.len().saturating_sub(1));
+                            v.top = v.top.min(v.sel);
+                            v.list = Some(l);
+                        }
+                    }
+                    Done::Said(w) => {
+                        if let Some(s) = STATE.lock().as_mut() {
+                            s.u.msg = w;
+                        }
+                        todo(Todo::List);
+                    }
+                }
+            }
+            if !BUSY.load(Ordering::Acquire) {
+                let next = { let mut t = TODO.lock(); if t.is_empty() { None } else { Some(t.remove(0)) } };
+                if let Some(t) = next {
+                    BUSY.store(true, Ordering::Release);
+                    if let Err(job) = hh::post(Box::new(move || work(t))) {
+                        job();
+                    }
+                }
+            } else if !TODO.lock().is_empty() {
+                STIR.store(true, Ordering::Release); // asked again at the next pass
+            }
+        }
+        if draw && super::is_open() && cur_tab() == 1 {
+            repaint();
+        }
+    }
+
+    fn work(t: Todo) {
+        let d = match t {
+            Todo::Count => Done::Count(hh::list().map(|l| l.len()).unwrap_or(0)),
+            Todo::List => Done::List(hh::list().unwrap_or_default().into_iter().map(|k| { let s = hh::size_of(&k, hh::SIZE_LIMIT); (k, s) }).collect()),
+            Todo::Do(leaf, mut c) => {
+                let r = hh::kept_apply_ref(&leaf, &c);
+                hh::wipe(&mut c);
+                Done::Said(r.unwrap_or_else(|e| String::from(e.words())))
+            }
+        };
+        DONE.lock().push(d);
+        BUSY.store(false, Ordering::Release);
+        STIR.store(true, Ordering::Release);
+    }
+
+    /// The Users list's `Kept Folders` button (an administrator's, and only when there are some).
+    pub(super) fn button(st: &mut State) {
+        let me = session_uid();
+        if COUNTED_FOR.swap(me, Ordering::AcqRel) != me {
+            COUNT.store(0, Ordering::Release);
+            todo(Todo::Count);
+        }
+        if COUNT.load(Ordering::Acquire) > 0 {
+            btn_at(st, KEPT_X, mid_y(0, BTN_H()), ACT_W, "Kept Folders", false, false);
+        }
+    }
+
+    pub(super) fn is_open() -> bool {
+        STATE.lock().as_ref().is_some_and(|s| s.u.kept.is_some() && !s.u.form)
+    }
+
+    fn open() {
+        if let Some(s) = STATE.lock().as_mut() {
+            s.u = UsersUi::new();
+            s.u.kept = Some(View { list: None, sel: 0, top: 0, give: false });
+            s.strip = false;
+            s.kf = 0;
+        }
+        todo(Todo::List);
+        repaint();
+    }
+
+    pub(super) fn close() {
+        if let Some(s) = STATE.lock().as_mut() {
+            s.u = UsersUi::new();
+            s.kf = 0;
+        }
+        recount();
+        repaint();
+    }
+
+    /// The buttons for a folder, in the order of the question list.
+    fn acts(k: &Kept) -> Vec<&'static str> {
+        let o = k.offers;
+        [(o.back != Back::No, "Put Back"), (o.give, "Give"), (o.new, "New Account"), (o.trash, "Trash")].into_iter().filter(|a| a.0).map(|a| a.1).collect()
+    }
+
+    /// The accounts files can be given to.
+    fn accounts() -> Vec<String> {
+        super::user_list().into_iter().map(|u| u.0).filter(|n| n != "root").collect()
+    }
+
+    fn give_at(i: usize) -> (usize, usize) {
+        (if i < 7 { R_GIVE } else { R_NOTE }, GIVE_X + (i % 7) * (BTN_W + 8))
+    }
+
+    pub(super) fn paint(st: &mut State) {
+        let Some(v) = st.u.kept.as_ref() else { return };
+        let (list, sel, top, give) = (v.list.clone(), v.sel, v.top, v.give);
+        let n = list.as_ref().map_or(0, |l| l.len());
+        txt2(st, LABEL_X, 0, &format!("Kept folders ({})", n));
+        btn_at(st, TRACK_X, mid_y(0, BTN_H()), BTN_W, "Done", false, false);
+        if n > SHOWN {
+            btn_at(st, CTRL_R - BTN_W, mid_y(0, BTN_H()), BTN_W, "More", false, false);
+        }
+        if let Some(l) = list.as_ref() {
+            if l.is_empty() {
+                txt2(st, LABEL_X, 1, "No kept folders.");
+            } else {
+                groups(st, &[(1, (n - top).min(SHOWN))]);
+            }
+            for (i, (k, size)) in l.iter().enumerate().skip(top).take(SHOWN) {
+                let r = 1 + i - top;
+                let c = cs(st, BOX_X + GAP, row_top(r) + GAP, BOX_W - 2 * GAP, ROW_H() - 2 * GAP, false);
+                if i == sel { row_wash(st, r); }
+                if c.focused { row_ring(st, r); }
+                let (name, size, when) = hh::row_text(k, *size);
+                txt(st, LABEL_X, r, &name);
+                txt2(st, LABEL_X + 160, r, &size);
+                txt2(st, TRACK_X, r, &when);
+            }
+            if let Some((k, _)) = l.get(sel) {
+                for (i, a) in acts(k).into_iter().enumerate() {
+                    btn_at(st, LABEL_X + i * (ACT_W + 8), mid_y(R_ACT, BTN_H()), ACT_W, a, false, false);
+                }
+                if give {
+                    txt2(st, LABEL_X, R_GIVE, "Give to:");
+                    for (i, a) in accounts().iter().enumerate() {
+                        let (r, x) = give_at(i);
+                        btn_at(st, x, mid_y(r, BTN_H()), BTN_W, a, false, false);
+                    }
+                } else if !k.offers.trash {
+                    txt2(st, LABEL_X, R_NOTE, hh::NO_TRASH);
+                }
+            }
+        }
+        let m = match hh::stage() { 1 => String::from("Checking files..."), 2 => String::from("Moving files..."), _ => st.u.msg.clone() };
+        txt2(st, LABEL_X, R_MSG, &m);
+    }
+
+    fn say(w: &str) {
+        if let Some(s) = STATE.lock().as_mut() {
+            s.u.msg = String::from(w);
+        }
+    }
+
+    /// A press on the Users tab: `true` = it was this view's (or its button's).
+    pub(super) fn press(row: usize, cx: usize) -> bool {
+        let within = |x: usize, w: usize| cx >= x && cx < x + w;
+        if !is_open() {
+            if row == 0 && within(KEPT_X, ACT_W) && is_root() && COUNT.load(Ordering::Acquire) > 0 {
+                open();
+                return true;
+            }
+            return false;
+        }
+        if row == 0 && within(TRACK_X, BTN_W) {
+            close();
+            return true;
+        }
+        let picked = {
+            let mut g = STATE.lock();
+            let Some(v) = g.as_mut().and_then(|s| s.u.kept.as_mut()) else { return true };
+            let n = v.list.as_ref().map_or(0, |l| l.len());
+            if row == 0 && n > SHOWN && within(CTRL_R - BTN_W, BTN_W) {
+                v.top = if v.top + SHOWN < n { v.top + SHOWN } else { 0 };
+                v.sel = v.top;
+                v.give = false;
+            } else if (1..=SHOWN).contains(&row) && v.top + row - 1 < n {
+                v.sel = v.top + row - 1;
+                v.give = false;
+            }
+            v.list.as_ref().and_then(|l| l.get(v.sel)).map(|(k, _)| (k.clone(), v.give))
+        };
+        let Some((k, give)) = picked else { repaint(); return true };
+        if row == R_ACT {
+            let act = acts(&k).into_iter().enumerate().find(|(i, _)| within(LABEL_X + i * (ACT_W + 8), ACT_W)).map(|a| a.1);
+            if act.is_some() && (hh::stage() != 0 || BUSY.load(Ordering::Acquire)) {
+                say(KeptNo::Running.words());
+            } else {
+                match act {
+                    Some("Put Back") => ask(&k, Choice::Back),
+                    Some("Give") => if let Some(v) = STATE.lock().as_mut().and_then(|s| s.u.kept.as_mut()) { v.give = !v.give; },
+                    Some("New Account") => if let Some(s) = STATE.lock().as_mut() {
+                        let u = &mut s.u;
+                        (u.form, u.focus, u.kept_new) = (true, 0, Some(k.leaf.clone()));
+                        u.name.clear();
+                        u.pw.clear();
+                        u.pw2.clear();
+                        u.msg.clear();
+                        s.kf = 0;
+                    },
+                    Some(_) => ask(&k, Choice::Trash),
+                    None => {}
+                }
+            }
+        } else if give {
+            if let Some(n) = accounts().into_iter().enumerate().find(|(i, _)| { let (r, x) = give_at(*i); r == row && within(x, BTN_W) }).map(|a| a.1) {
+                ask(&k, Choice::Give(n));
+            }
+        }
+        repaint();
+        true
+    }
+
+    /// The form's Create for a kept folder: the present rules, then the question. `false` = the form is not this view's.
+    pub(super) fn form_submit() -> bool {
+        let got = STATE.lock().as_ref().and_then(|s| s.u.kept_new.clone().map(|l| (l, s.u.name.clone(), s.u.pw.clone(), s.u.pw2.clone())));
+        let Some((leaf, name, pw, pw2)) = got else { return false };
+        let bad = if let Err(e) = crate::fs::users::create_user_rules(name.as_bytes(), pw.as_bytes()) {
+            Some(e)
+        } else if pw != pw2 {
+            Some("Passwords do not match")
+        } else if name == "root" || crate::fs::users::id_of(name.as_bytes()).is_some() {
+            Some(KeptNo::NameTaken.words())
+        } else {
+            None
+        };
+        let k = {
+            let mut g = STATE.lock();
+            let Some(s) = g.as_mut() else { return true };
+            s.u.pw.clear();
+            s.u.pw2.clear();
+            if let Some(e) = bad {
+                s.u.msg = String::from(e);
+                None
+            } else {
+                s.u.form = false;
+                s.u.kept_new = None;
+                s.kf = 0;
+                s.u.kept.as_ref().and_then(|v| v.list.as_ref()).and_then(|l| l.iter().find(|(k, _)| k.leaf == leaf)).map(|(k, _)| k.clone())
+            }
+        };
+        if let Some(k) = k {
+            ask(&k, Choice::New(name, Some(pw.into_bytes())));
+        }
+        repaint();
+        true
+    }
+
+    fn ask(k: &Kept, c: Choice) {
+        let (title, ask, lines, yes) = hh::question(k, &c);
+        let mut d = Dlg::new(Icon::Caution, title.as_bytes(), ask.as_bytes(), lines.as_bytes(), &[yes.as_bytes(), pathauth_core::CANCEL.as_bytes()]);
+        d.user = true;
+        d.act = Act::Hook(answered as fn(bool) as usize);
+        let mut g = ASKED.lock();
+        if dialog::post(d) {
+            if let Some((_, c)) = g.as_mut() { hh::wipe(c); }
+            *g = Some((k.leaf.clone(), c));
+        }
+    }
+
+    /// The dialog's answer. `_ok` is true for the DEFAULT button, which is Cancel: only the button's index says yes.
+    fn answered(_ok: bool) {
+        let Some((leaf, mut c)) = ASKED.lock().take() else { return };
+        if dialog::last_button() == 0 {
+            todo(Todo::Do(leaf, c));
+        } else {
+            hh::wipe(&mut c);
+            DONE.lock().push(Done::Said(String::from(hh::NOTHING_CHANGED)));
+            STIR.store(true, Ordering::Release);
+        }
+    }
+
+    /// `tests heldhome`: the four questions as this view posts them: `(the default button is Cancel, Return leaves the
+    /// folder alone, Escape does too, the first button acts)`. Nothing is applied: the queue is emptied.
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub fn probe(k: &Kept) -> (bool, bool, bool, bool) {
+        use crate::video::dialog::Answer;
+        let was = dialog::headless(true);
+        for _ in 0..4 {
+            dialog::open_now(); // an earlier fixture's notice is still up or waiting: it would take our first answer
+            if !dialog::is_up() { break; }
+            dialog::answer(Answer::Cancel);
+        }
+        let mut r = (true, true, true, true);
+        for c in [Choice::Back, Choice::Give(String::from("heldwt")), Choice::New(String::from("heldnw"), None), Choice::Trash] {
+            for (a, acts) in [(Answer::Default, false), (Answer::Cancel, false), (Answer::Button(0), true)] {
+                ask(k, c.clone());
+                dialog::open_now();
+                let up = dialog::is_up();
+                dialog::answer(a);
+                let did = core::mem::take(&mut *TODO.lock()).iter().any(|t| matches!(t, Todo::Do(..)));
+                let ok = up && did == acts;
+                match a {
+                    Answer::Default => { r.0 &= dialog::last_button() == 1; r.1 &= ok; }
+                    Answer::Cancel => r.2 &= ok,
+                    _ => r.3 &= ok,
+                }
+            }
+        }
+        DONE.lock().clear();
+        dialog::headless(was);
+        r
+    }
 }

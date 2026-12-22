@@ -600,6 +600,8 @@ fn try_load() -> Result<(), FatError> {
         },
     }
     t.loaded = true;
+    drop(t);
+    let _ = crate::fs::heldhome::move_recover(&fs); // HELDHOME (SR10305): a folder move that power cut is finished or undone before any login
     Ok(())
 }
 
@@ -919,6 +921,7 @@ pub fn ensure_home(name: &[u8]) -> Result<&'static str, UsersError> {
         Err(e) => return Err(map_fat(e)),
     };
     let leaf = core::str::from_utf8(name).map_err(|_| UsersError::BadName)?;
+    if !crate::fs::heldhome::move_settled(&fs, leaf) { return Err(UsersError::Volume); } // HELDHOME (SR10305): this home is half of an unfinished move
     let uid = id_of(name).ok_or(UsersError::Refused)?; // PATHAUTH3 R1c (SR10269): the home is bound to this uid
     let found = match fs.locate_in_dir(home_fc, leaf) {
         Ok((de, _, _)) if de.is_dir => fat_home_judge(&fs, home_fc, leaf, uid)?, // "exists" (kept / adopted) or "held" (parked)
@@ -1115,7 +1118,7 @@ pub fn shell_verb(verb: &str, args: &[&str], console: &mut crate::console::Conso
             }
         }
         "adduser" => adduser_begin(args, console), // LOGIN13 M2 (R63) — root adds a user; see `adduser_begin`
-        "passwd" => passwd_begin(args, console), "users" | "deluser" | "whoami" => usermgmt_verb(verb, args, console), // USERMGMT (tail) — LOGIN14 (R65) — the prompt: a password, twice, never echoed
+        "passwd" => passwd_begin(args, console), "users" | "deluser" | "whoami" => usermgmt_verb(verb, args, console), "homes" => crate::fs::heldhome::verb(args, console), // USERMGMT (tail) — LOGIN14 (R65) — the prompt: a password, twice, never echoed
         _ => {}
     }
 }
@@ -1589,7 +1592,7 @@ fn rehash_if_legacy(name: &[u8], password: &[u8]) {
 /// name (`Refused`). The row's SLOT is compacted away and reused by the next create; the row's UID is
 /// never reissued (`next_uid` does not move), which is the whole of `multiuser.md` §2. Published
 /// through the same swap; a failed publish restores the RAM table.
-pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
+pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> { delete_user_as(name, None) } pub(super) fn delete_user_as(name: &[u8], only: Option<u32>) -> Result<u32, UsersError> { // HELDHOME (SR10305): `only` = this uid or nobody, asked under TABLE
     let mut nb = [0u8; NAME_MAX];
     if matches!(whoami(&mut nb), Some(n) if &nb[..n] == name) {
         return Err(UsersError::InUse);
@@ -1602,10 +1605,15 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
         return Err(UsersError::Refused);
     };
     let saved = t.rows;
-    let uid = t.rows[i].uid;
+    let uid = t.rows[i].uid; if only.is_some_and(|u| u != uid) { return Err(UsersError::Refused); }
     // PATHAUTH3 R2.10 (SR10269): the FAT home and its record go FIRST (parked in place, under TABLE), so a later user
     // of the same name never inherits them; a failed flush puts both back.
-    let parked = if seat_with(&mut t) == SEAT_UNAFS { None } else { delete_park_home(name, uid)? };
+    let native = seat_with(&mut t) == SEAT_UNAFS;
+    let parked = if native { None } else { delete_park_home(name, uid)? };
+    #[cfg(feature = "unafs")]
+    let sealed = if native { delete_seal_home(name, uid)? } else { None }; // HELDHOME (SR10305): a home everyone could read is closed with its account
+    #[cfg(not(feature = "unafs"))]
+    let sealed: Option<()> = None;
     let n = t.count as usize;
     for j in i..n - 1 {
         t.rows[j] = t.rows[j + 1];
@@ -1615,6 +1623,7 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
     match flush(&mut t) {
         Ok(()) => {
             serial_println!("[users] delete user={} uid={} home={} (slot {} freed; uid never reissued, next_uid={})", core::str::from_utf8(name).unwrap_or("?"), uid, parked.as_ref().map_or("none", |p| p.parked.as_str()), i, t.next_uid);
+            DELETED_HOME.store(if native && sealed.is_none() { 1 } else if sealed.is_some() || parked.is_some() { 2 } else { 0 }, core::sync::atomic::Ordering::Release); // HELDHOME (SR10305)
             Ok(uid)
         }
         Err(e) => {
@@ -1622,6 +1631,10 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
             t.count += 1;
             if let Some(p) = parked.as_ref() {
                 delete_unpark_home(p);
+            }
+            #[cfg(feature = "unafs")]
+            if let Some(held) = sealed.as_ref() {
+                delete_unseal_home(name, &held.0, held.1.as_deref());
             }
             serial_println!("[users] delete rolled-back name={}", core::str::from_utf8(name).unwrap_or("?"));
             Err(e)
@@ -2298,6 +2311,7 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
 /// redraw (a password byte — nothing is echoed, so there is nothing to draw); `2` = consumed and the
 /// console printed a line (the caller redraws it).
 pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
+    if let Some(r) = crate::fs::heldhome::ask_key(c, console) { return r; } // HELDHOME (SR10305): `homes` asked its question
     let mut p = PROMPT.lock();
     if !p.live {
         return 0;
@@ -2308,6 +2322,7 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
             let nl = p.nlen;
             *p = PROMPT_IDLE;
             drop(p);
+            if crate::fs::heldhome::new_password(&n[..nl], Err("cancelled"), console).is_some() { return 2; }
             passwd_refuse(&n[..nl], "cancelled", console);
             2
         }
@@ -2364,8 +2379,11 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
             } else if stage != 2 || a[..al] != b[..bl] {
                 Err("mismatch")
             } else {
-                passwd_commit(name, &a[..al])
+                Ok(())
             };
+            // HELDHOME (SR10305): the password of `homes new`'s account, which does not exist yet
+            let homes = crate::fs::heldhome::new_password(name, verdict.map(|_| &a[..al]), console).is_some();
+            let verdict = if homes { Err("homes") } else { verdict.and_then(|_| passwd_commit(name, &a[..al])) };
             #[cfg(not(feature = "lumen"))]
             let _ = (ol, rekey);
             #[cfg(feature = "lumen")]
@@ -2382,6 +2400,7 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
                 *x = 0;
             }
             match verdict {
+                _ if homes => {}
                 Ok(()) => console.println(&alloc::format!("passwd: password set for {}", wire_name(name))),
                 Err(r) => passwd_refuse(name, r, console),
             }
@@ -2897,7 +2916,11 @@ fn usermgmt_verb(verb: &str, args: &[&str], console: &mut crate::console::Consol
             match delete_user(name) {
                 Ok(uid) => {
                     *USERMGMT_LAST.lock() = "deleted";
-                    console.println(&alloc::format!("deluser: {} (uid {}) removed; the home folder {} is LEFT in place", wire_name(name), uid, homes));
+                    match deleted_home_words() { // HELDHOME (SR10305): what happened to the home, by the seat
+                        "" => console.println(&alloc::format!("deluser: {} (uid {}) removed; the home folder {} is LEFT in place", wire_name(name), uid, homes)),
+                        pathauth_core::HOME_WAS_SET_ASIDE => console.println(&alloc::format!("deluser: {} (uid {}) removed. {} Type homes to see it.", wire_name(name), uid, pathauth_core::HOME_WAS_SET_ASIDE)),
+                        w => console.println(&alloc::format!("deluser: {} (uid {}) removed. {}", wire_name(name), uid, w)),
+                    }
                 }
                 Err(e) => usermgmt_refuse("deluser", name, users_reason(e), console),
             }
@@ -3326,15 +3349,15 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
                         serial_println!("[users] home=/home/{} NOT held reason=no-free-name (refused)", leaf);
                         return Some(Err(UsersError::Volume));
                     };
-                    if mt.rename(&child, &held, KERNEL_PRINCIPAL).is_err() || mt.create(&child, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
+                    // HELDHOME (SR10305): closed, recorded and moved in ONE commit; a failure leaves it where it was, asked again at the next login
+                    let was_uid = row.as_deref().map(home_owner_uid).and_then(|u| u.parse().ok()).or_else(|| id_of(name)).unwrap_or(0);
+                    if crate::fs::heldhome::set_aside(&child, Some(&held), leaf, row.as_deref(), was_uid).is_err() || mt.create(&child, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
                         serial_println!("[users] home=/home/{} NOT held reason=native-rename (refused)", leaf);
                         return Some(Err(UsersError::Volume));
                     }
                     serial_println!("[users] home={} held={} row={} inside_foreign={} -> fresh home", leaf, held, row.as_deref().unwrap_or("none"), overflow || inside.iter().any(|r| r != want && r != pathauth_core::MACHINE_OWNER));
-                    // PATHAUTH3 (SR10257): said on the glass too, once, at the login that held it — not only on serial. No restore road
-                    // exists yet (`/home` is `machine`): the words say so (QUEUE HELDHOME-RESTORE).
-                    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-                    let _ = crate::video::dialog::notice(b"Files set aside", alloc::format!("Your earlier files were set aside and are kept at {}.\nThis version of UnaOS cannot put them back yet.", held).as_bytes());
+                    // HELDHOME (SR10305): said on the glass too, whole (a dialog), at the login that set it aside
+                    screen_notice(pathauth_core::FILES_ASIDE.title.as_bytes(), pathauth_core::FILES_ASIDE.text.as_bytes());
                     verdict = "created";
                 }
             }
@@ -4274,7 +4297,7 @@ fn homeuid_fc(fs: &FatFs, create: bool) -> Result<Option<u32>, UsersError> {
 }
 
 /// The bytes of file `leaf` in directory `fc` (`Ok(None)` = absent; an unreadable one is an error: on doubt, refuse).
-fn fat_read_in(fs: &FatFs, fc: u32, leaf: &str, max: usize) -> Result<Option<alloc::vec::Vec<u8>>, UsersError> {
+pub(super) fn fat_read_in(fs: &FatFs, fc: u32, leaf: &str, max: usize) -> Result<Option<alloc::vec::Vec<u8>>, UsersError> {
     match fs.locate_in_dir(fc, leaf) {
         Ok((de, _, _)) if !de.is_dir && de.size as usize <= max => {
             let mut out = alloc::vec::Vec::new();
@@ -4291,7 +4314,7 @@ fn fat_read_in(fs: &FatFs, fc: u32, leaf: &str, max: usize) -> Result<Option<all
 }
 
 /// File `leaf` in directory `fc`, made fresh (any prior one deleted first) with `data`.
-fn fat_write_in(fs: &FatFs, fc: u32, leaf: &str, data: &[u8]) -> Result<(), UsersError> {
+pub(super) fn fat_write_in(fs: &FatFs, fc: u32, leaf: &str, data: &[u8]) -> Result<(), UsersError> {
     if fs.write_veto().is_some() {
         return Err(UsersError::Volume);
     }
@@ -4343,7 +4366,9 @@ fn homeuid_write_rec(fs: &FatFs, leaf: &str, rec: pathauth_core::HomeRec) -> Res
 
 /// Park home `leaf` (in `HOME`, first cluster `home_fc`) as `<uid 8 hex>.<NNN>`, the first free; its record goes.
 /// The parked leaf, or `UsersError::Volume` (all 1000 taken, or the rename refused): nothing is parked then.
-fn fat_park_home(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<alloc::string::String, UsersError> {
+/// HELDHOME (SR10305): `HCRON/HELDHOME/<parked leaf>` (name, uid, store, why, time) is written BEFORE the rename: a cut
+/// between them leaves the home where it was and a record that names no folder, which is ignored. No record, no park.
+fn fat_park_home(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32, why: pathauth_core::HeldWhy) -> Result<alloc::string::String, UsersError> {
     let to = (0..1000u32)
         .map(|n| alloc::format!("{:08X}.{:03}", uid, n))
         .find(|t| matches!(fs.locate_in_dir(home_fc, t), Err(FatError::NotFound)))
@@ -4352,6 +4377,11 @@ fn fat_park_home(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<alloc
             UsersError::Volume
         })?;
     if fs.write_veto().is_some() {
+        return Err(UsersError::Volume);
+    }
+    let store = homeuid_read(fs, leaf).ok().flatten().map_or(0, |r| r.store); // the store that bound it; 0 = nothing says
+    held_rec_write(fs, &to, &leaf.to_ascii_lowercase(), uid, store, why)?;
+    if crate::fs::heldhome::cut(crate::fs::heldhome::CUT_PARK) {
         return Err(UsersError::Volume);
     }
     fs.rename_entry(home_fc, leaf, &to).map_err(map_fat)?;
@@ -4387,7 +4417,7 @@ fn homeuid_migrate(fs: &FatFs, home_fc: u32) -> Result<bool, UsersError> {
                 bound += 1;
             }
             None => {
-                fat_park_home(fs, home_fc, &name, 0)?;
+                fat_park_home(fs, home_fc, &name, 0, pathauth_core::HeldWhy::NoAccount)?;
                 parked += 1;
             }
         }
@@ -4411,7 +4441,7 @@ fn fat_home_judge(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<&'st
         pathauth_core::FatHome::Adopt => homeuid_write(fs, leaf, uid).map(|_| "exists"),
         pathauth_core::FatHome::Hold => {
             serial_println!("[users] home=HOME/{} held reason={}", leaf, why);
-            fat_park_home(fs, home_fc, leaf, rec.map_or(0, |r| r.uid)).map(|_| "held")
+            fat_park_home(fs, home_fc, leaf, rec.map_or(0, |r| r.uid), pathauth_core::HeldWhy::NoMatch).map(|_| "held")
         }
     }
 }
@@ -4448,7 +4478,7 @@ pub fn pathwit_homeuid_plant(name: &str, uid: u32) -> bool {
 pub fn pathwit_unpark(uid: u32) -> usize {
     let Ok(fs) = store_mount() else { return 0 };
     let Ok(Some(home)) = fat_dir_fc(&fs, 0, "HOME", false) else { return 0 };
-    (0..1000u32).filter(|n| fs.remove_dir(home, &alloc::format!("{:08X}.{:03}", uid, n)).is_ok()).take(4).count()
+    (0..1000u32).map(|n| alloc::format!("{:08X}.{:03}", uid, n)).filter(|l| fs.remove_dir(home, l).is_ok()).inspect(|l| held_rec_drop(&fs, l)).take(4).count()
 }
 
 /// PATHAUTH3 R2.12 (SR10269): end the closing session's Linux programs (x86 with `linuxabi`); say how many on the wire
@@ -4548,8 +4578,11 @@ fn delete_park_home(name: &[u8], uid: u32) -> Result<Option<Parked>, UsersError>
         Ok(_) | Err(FatError::NotFound) => return Ok(None),
         Err(_) => return Err(refuse("home-lookup")),
     }
+    if !crate::fs::heldhome::move_settled(&fs, leaf) {
+        return Err(refuse("unfinished-move")); // HELDHOME (SR10305)
+    }
     let record = homeuid_raw(&fs, leaf);
-    let parked = fat_park_home(&fs, home_fc, leaf, uid).map_err(|e| {
+    let parked = fat_park_home(&fs, home_fc, leaf, uid, pathauth_core::HeldWhy::Deleted).map_err(|e| {
         serial_println!("[users] delete refused reason=homes-full name={}", leaf);
         e
     })?;
@@ -4580,7 +4613,9 @@ fn unpark_home(p: &Parked) -> Result<(), &'static str> {
         let fc = homeuid_fc(&fs, true).ok().flatten().ok_or("record")?;
         fat_write_in(&fs, fc, &homeuid_leaf(&p.leaf), b).map_err(|_| "record")?;
     }
-    fs.rename_entry(de.first_cluster(), &p.parked, &p.leaf).map(|_| ()).map_err(|_| "rename")
+    fs.rename_entry(de.first_cluster(), &p.parked, &p.leaf).map(|_| ()).map_err(|_| "rename")?;
+    held_rec_drop(&fs, &p.parked);
+    Ok(())
 }
 
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
@@ -4627,7 +4662,7 @@ fn home_unverified_begin(name: &[u8], id: u32) {
         return; // review dfa26850e C4a: a native home is governed by its owner rows and is still served
     }
     let standing = home_fault_stands(name, id);
-    let n = if standing { &pathauth_core::HOME_CLOSED_STANDING } else { &pathauth_core::HOME_CLOSED };
+    let n = if standing && home_set_aside(name, id) { &pathauth_core::HOME_CLOSED_ASIDE } else if standing { &pathauth_core::HOME_CLOSED_STANDING } else { &pathauth_core::HOME_CLOSED };
     serial_println!("[users] home notice standing={} title=\"{}\"", standing, n.title);
     screen_notice(n.title.as_bytes(), n.text.as_bytes());
 }
@@ -4643,20 +4678,27 @@ fn home_is_native() -> bool {
 /// Review dfa26850e C4b: would another login fail the same way? The store takes no writes, or this user's home is
 /// parked and no home stands at its name. A store that does not answer is not a standing fault.
 fn home_fault_stands(name: &[u8], uid: u32) -> bool {
-    let (Ok(fs), Ok(leaf)) = (store_mount(), core::str::from_utf8(name)) else { return false };
+    let Ok(fs) = store_mount() else { return false };
     if fs.write_veto().is_some() {
         return true;
     }
+    home_set_aside(name, uid)
+}
+
+/// HELDHOME (SR10305): is this account's own FAT home the one that is set aside?
+fn home_set_aside(name: &[u8], uid: u32) -> bool {
+    let (Ok(fs), Ok(leaf)) = (store_mount(), core::str::from_utf8(name)) else { return false };
     let Ok((de, _, _)) = fs.locate_in_dir(0, "HOME") else { return false };
     let home_fc = de.first_cluster();
     matches!(fs.locate_in_dir(home_fc, leaf), Err(FatError::NotFound)) && parked_home_of(&fs, home_fc, uid).is_ok_and(|p| p.is_some())
 }
 
-/// The name of a parked home of `uid` in `HOME`, if any.
+/// The name of a parked home of `uid` in `HOME` that keeps `uid` from a fresh one, if any. HELDHOME (SR10305): one whose
+/// record names another users store is another person's (uids are reissued by another store) and does not.
 fn parked_home_of(fs: &FatFs, home_fc: u32, uid: u32) -> Result<Option<alloc::string::String>, UsersError> {
     let stem = alloc::format!("{:08X}.", uid);
     let ents = fs.read_dir(home_fc).map_err(map_fat)?;
-    Ok(ents.iter().find(|e| e.is_dir && e.name().len() == 12 && e.name().to_ascii_uppercase().starts_with(&stem)).map(|e| alloc::string::String::from(e.name())))
+    Ok(ents.iter().find(|e| e.is_dir && e.name().len() == 12 && e.name().to_ascii_uppercase().starts_with(&stem) && pathauth_core::held_blocks(held_rec_read(fs, e.name()).as_ref(), store_id())).map(|e| alloc::string::String::from(e.name())))
 }
 
 /// Review B2 witness: plant raw `bytes` as `HCRON/HOMEUID/<NAME>` on the store volume (a record the judge cannot read).
@@ -4681,8 +4723,8 @@ fn linux_begin_for(principal: &str) {
 
 /// Review c10cdcc19 C8 (SR10269): `HOME/<uid 8 hex>.<NNN>` of THIS uid exists (a rollback that could not put a home
 /// back, or a home held for this uid): no fresh home is made beside it. Uids are never reissued in one store, so a
-/// parked home of a live uid is normally that user's own data; a home held from ANOTHER store with the same uid number
-/// parks under the same name and is refused too (the leaf does not name its store). `Err(Volume)`, one serial line.
+/// parked home of a live uid is that user's own data. HELDHOME (SR10305): one from ANOTHER store with the same uid number
+/// does not stand in the way (its record names the store); one with no record does. `Err(Volume)`, one serial line.
 fn parked_home_refuse(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<(), UsersError> {
     if let Some(p) = parked_home_of(fs, home_fc, uid)? {
         serial_println!("[users] home=HOME/{} refused reason=parked-home-of-this-uid parked=HOME/{}", leaf, p);
@@ -4696,7 +4738,7 @@ fn parked_home_refuse(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<
 pub fn pathwit_park(name: &str, uid: u32) -> bool {
     let Ok(fs) = store_mount() else { return false };
     let Ok(Some(home)) = fat_dir_fc(&fs, 0, "HOME", false) else { return false };
-    fat_park_home(&fs, home, name, uid).is_ok()
+    fat_park_home(&fs, home, name, uid, pathauth_core::HeldWhy::Deleted).is_ok()
 }
 
 /// Review dfa26850e C5 (SR10269): `ensure_home` at login, asked once more after [`HOME_RETRY_MS`] when it fails: a
@@ -4707,7 +4749,10 @@ fn login_home(name: &[u8], id: u32) -> Result<&'static str, UsersError> {
     let first = if HOME_FAIL_ONCE.swap(false, core::sync::atomic::Ordering::AcqRel) { Err(UsersError::Volume) } else { ensure_home(name) };
     #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
     let first = ensure_home(name);
-    let Err(e) = first else { return first };
+    let Err(e) = first else {
+        crate::fs::heldhome::given_say(id); // HELDHOME (SR10305)
+        return first;
+    };
     if !home_is_native() && home_fault_stands(name, id) {
         return Err(e);
     }
@@ -4746,4 +4791,206 @@ static SESSION_UID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU3
 
 pub fn session_uid() -> Option<u32> {
     Some(SESSION_UID.load(core::sync::atomic::Ordering::Acquire)).filter(|&u| u != 0)
+}
+
+/// HELDHOME (LEDGER SR10305): this users store's id, for the record of a home that is set aside.
+pub fn store_id_now() -> u64 {
+    store_id()
+}
+
+// HELDHOME (LEDGER SR10305) — what is remembered of a FAT home that was set aside: `HCRON/HELDHOME/<parked leaf>`.
+const HELD_DIR: &str = "HELDHOME";
+
+/// `HCRON/HELDHOME`'s first cluster (made when `create`).
+pub(super) fn held_dir_fc(fs: &FatFs, create: bool) -> Result<Option<u32>, UsersError> {
+    let Some(h) = fat_dir_fc(fs, 0, pathauth_core::HCRON_DIR, create)? else { return Ok(None) };
+    fat_dir_fc(fs, h, HELD_DIR, create)
+}
+
+fn held_rec_write(fs: &FatFs, parked: &str, name: &str, uid: u32, store: u64, why: pathauth_core::HeldWhy) -> Result<(), UsersError> {
+    let mut n = name.len().min(16); // a folder a person made by hand may have a longer name: it is cut, never a reason to refuse
+    while !name.is_char_boundary(n) {
+        n -= 1;
+    }
+    let rec = pathauth_core::HeldRec::new(&name[..n], uid, store, why, crate::clock::unix_now().unwrap_or(0) as u64).ok_or(UsersError::BadName)?;
+    let fc = held_dir_fc(fs, true)?.ok_or(UsersError::Volume)?;
+    fat_write_in(fs, fc, &parked.to_ascii_uppercase(), &pathauth_core::held_encode(&rec))
+}
+
+/// The record of the set-aside home `parked` (`None`: none, torn, or unreadable).
+pub(super) fn held_rec_read(fs: &FatFs, parked: &str) -> Option<pathauth_core::HeldRec> {
+    let fc = held_dir_fc(fs, false).ok()??;
+    pathauth_core::held_decode(&fat_read_in(fs, fc, &parked.to_ascii_uppercase(), 64).ok()??)
+}
+
+/// Remove the record of `parked` (its folder has gone back or away).
+pub(super) fn held_rec_drop(fs: &FatFs, parked: &str) {
+    if let Ok(Some(fc)) = held_dir_fc(fs, false) {
+        if let Ok((de, l, o)) = fs.locate_in_dir(fc, &parked.to_ascii_uppercase()) {
+            let _ = fs.delete_located(l, o, de.first_cluster());
+        }
+    }
+}
+
+/// `tests heldhome`: the record of the first set-aside home of `uid` as `(leaf, name, store is this one)`.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn heldwit_parked(uid: u32) -> Option<(alloc::string::String, alloc::string::String, bool)> {
+    let fs = store_mount().ok()?;
+    let home = fat_dir_fc(&fs, 0, "HOME", false).ok()??;
+    let stem = alloc::format!("{:08X}.", uid);
+    let l = fs.read_dir(home).ok()?.iter().find(|e| e.is_dir && e.name().starts_with(&stem)).map(|e| alloc::string::String::from(e.name()))?;
+    let r = held_rec_read(&fs, &l)?;
+    Some((l, alloc::string::String::from(r.name()), r.store == store_id()))
+}
+
+/// `tests heldhome`: is there a record `<uid>.000` at all?
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn heldwit_rec(uid: u32) -> bool {
+    store_mount().ok().is_some_and(|fs| held_rec_read(&fs, &alloc::format!("{:08X}.000", uid)).is_some())
+}
+
+/// HELDHOME (LEDGER SR10305) fault 3: what the last deleted account's home became: 0 = there was none, 1 = a native
+/// root's `/home/<name>`, left in place, 2 = a FAT home, set aside.
+static DELETED_HOME: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// The sentence for it, where the account was deleted. Empty: the home was left in place (a native root).
+pub fn deleted_home_words() -> &'static str {
+    match DELETED_HOME.load(core::sync::atomic::Ordering::Acquire) {
+        2 => pathauth_core::HOME_WAS_SET_ASIDE,
+        1 => "",
+        _ => "There was no home folder.",
+    }
+}
+
+// HELDHOME (LEDGER SR10305) — what `fs::heldhome` asks the accounts store.
+
+/// The LOGGED-IN administrator's name, asked at the moment of acting. Stricter than [`admin_authority`], which answers
+/// `Ok` for the system principal while no store with an administrator is loaded: a damaged accounts file must not make
+/// everyone at the screen an administrator of other people's files.
+pub fn restore_authority(action: &str) -> Option<alloc::string::String> {
+    let name = session_name_text()?;
+    if admin_authority(action).is_err() || role_of(name.as_bytes()) != Some(Role::Admin) {
+        return None;
+    }
+    Some(name)
+}
+
+/// The open session's account name.
+pub fn session_name_text() -> Option<alloc::string::String> {
+    let mut nb = [0u8; NAME_MAX];
+    let n = whoami(&mut nb)?;
+    core::str::from_utf8(&nb[..n]).ok().map(alloc::string::String::from)
+}
+
+/// Is the open session's own home open to it?
+pub fn session_home_open() -> bool {
+    let Some(p) = session_name_text().and_then(|n| id_of(n.as_bytes()).map(|u| alloc::format!("user:{}#{}", n, u))) else { return false };
+    home_is_native() || !crate::fs::pathauth::home_unverified(&p)
+}
+
+/// The live account with this uid.
+pub fn account_of_uid(uid: u32) -> Option<alloc::string::String> {
+    let t = TABLE.lock();
+    (0..t.count as usize).find(|&i| t.rows[i].uid == uid && t.rows[i].name() != ROOT_NAME).and_then(|i| core::str::from_utf8(t.rows[i].name()).ok().map(alloc::string::String::from))
+}
+
+pub fn home_is_native_now() -> bool {
+    home_is_native()
+}
+
+/// The FAT volume the homes are on.
+pub(super) fn store_volume() -> Result<FatFs, FatError> {
+    store_mount()
+}
+
+/// `HOME`'s first cluster on it.
+pub(super) fn fat_home_dir(fs: &FatFs) -> Option<u32> {
+    fat_dir_fc(fs, 0, "HOME", false).ok().flatten().filter(|&c| c >= 2)
+}
+
+/// Bind home `name` to `uid` of this store (`HCRON/HOMEUID/<NAME>`).
+pub(super) fn homeuid_bind(fs: &FatFs, name: &str, uid: u32) -> Result<(), UsersError> {
+    homeuid_write(fs, name, uid)
+}
+
+/// Drop `name`'s home record (a restore that was undone).
+pub(super) fn homeuid_unbind(fs: &FatFs, name: &str) {
+    if let Ok(Some(fc)) = homeuid_fc(fs, false) {
+        fat_drop_in(fs, fc, &homeuid_leaf(name));
+    }
+}
+
+/// Remove file `leaf` of the kernel's directory `fc`, if it is there.
+pub(super) fn fat_drop_in(fs: &FatFs, fc: u32, leaf: &str) {
+    if let Ok((de, l, o)) = fs.locate_in_dir(fc, leaf) {
+        if !de.is_dir {
+            let _ = fs.delete_located(l, o, de.first_cluster());
+        }
+    }
+}
+
+/// Append `data` to file `leaf` of directory `fc` (made when absent).
+pub(super) fn fat_append(fs: &FatFs, fc: u32, leaf: &str, data: &[u8]) -> Result<(), UsersError> {
+    let (first, size, l, o) = match fs.locate_in_dir(fc, leaf) {
+        Ok((de, l, o)) if !de.is_dir => (de.first_cluster(), de.size, l, o),
+        Ok(_) => return Err(UsersError::Volume),
+        Err(FatError::NotFound) => {
+            let (_, l, o) = fs.create_in_dir(fc, leaf, 0x20).map_err(map_fat)?;
+            (0, 0, l, o)
+        }
+        Err(e) => return Err(map_fat(e)),
+    };
+    let (n, _, _) = fs.write_grow(first, size, l, o, size, data).map_err(map_fat)?;
+    if n == data.len() { Ok(()) } else { Err(UsersError::Volume) }
+}
+
+/// `homes new <n> <name>` after its yes: ask for the new account's password with `passwd`'s prompt; the answer goes to
+/// `heldhome::new_password`, which makes the account.
+pub fn homes_password_begin(name: &str, console: &mut crate::console::Console) {
+    let n = name.len().min(NAME_MAX);
+    {
+        let mut p = PROMPT.lock();
+        *p = PROMPT_IDLE;
+        p.live = true;
+        p.stage = 1;
+        p.name[..n].copy_from_slice(&name.as_bytes()[..n]);
+        p.nlen = n;
+    }
+    console.println(&alloc::format!("passwd: new password for {} (not shown; Enter ends it, Ctrl-C cancels):", name));
+}
+
+/// HELDHOME (SR10305): the native home of an account being deleted. A home with no owner row (or one everyone reads by)
+/// would stay readable by every account: it is set aside, sealed, before the account goes. One under its own person's
+/// row stays where it is (that uid is never issued again). `Err`: it could not be asked or closed, so nothing is deleted.
+#[cfg(feature = "unafs")]
+fn delete_seal_home(name: &[u8], uid: u32) -> Result<Option<(alloc::string::String, Option<alloc::string::String>)>, UsersError> {
+    use crate::fs::vfs::VfsError;
+    let leaf = core::str::from_utf8(name).map_err(|_| UsersError::BadName)?;
+    let refuse = |why: &str| {
+        serial_println!("[users] delete refused reason={} name={}", why, leaf);
+        UsersError::Volume
+    };
+    let mt = crate::shell::vfs_mount_table();
+    let home = alloc::format!("{}/{}", HOME_ROOT, leaf);
+    match mt.stat(&home) {
+        Err(VfsError::NoSuchPath) => return Ok(None),
+        Err(_) => return Err(refuse("home-lookup")),
+        Ok(_) => {}
+    }
+    let row = home_owner_of(&mt, &home).map_err(|_| refuse("home-row"))?;
+    if !pathauth_core::owner_reads_public(row.as_deref()) {
+        return Ok(None);
+    }
+    let held = (0..100).map(|k| alloc::format!("{}/.held-{}-{}", HOME_ROOT, leaf, k)).find(|h| mt.stat(h).is_err()).ok_or_else(|| refuse("homes-full"))?;
+    crate::fs::heldhome::set_aside(&home, Some(&held), leaf, row.as_deref(), uid).map_err(|_| refuse("home-seal"))?;
+    serial_println!("[users] home={} held={} row={} (its account is deleted; everyone could read it)", home, held, row.as_deref().unwrap_or("none"));
+    Ok(Some((held, row)))
+}
+
+/// A delete that failed after [`delete_seal_home`]: the home goes back under its name with the row it had. Where it cannot go back it stays set aside, and `homes` lists it.
+#[cfg(feature = "unafs")]
+fn delete_unseal_home(name: &[u8], held: &str, row: Option<&str>) {
+    let Ok(leaf) = core::str::from_utf8(name) else { return };
+    let r = crate::fs::heldhome::unset_aside(held, &alloc::format!("{}/{}", HOME_ROOT, leaf), row);
+    serial_println!("[users] home={} restored={} reason={}", held, r.is_ok(), r.err().unwrap_or("-"));
 }

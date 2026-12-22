@@ -413,41 +413,66 @@ impl<D: BlockDevice> UnaFS<D> {
     /// `indexed: false` and no hits (the caller names the source).
     pub fn find_names(&mut self, prefix: &str, limit: usize) -> Result<NameFind, FileSystemError> {
         let mut out = NameFind::default();
-        if !self.superblock.indexed() || !self.name_index_ready()? {
-            return Ok(out);
-        }
-        out.indexed = true;
-        let p = prefix.to_ascii_lowercase();
-        if p.is_empty() || limit == 0 {
-            return Ok(out);
-        }
-        let Some(rec) = self.catalog_record()? else {
+        let Some((ids, scanned)) = self.name_ids(prefix)? else {
             return Ok(out);
         };
-        let (lo, hi) = prefix_range(&p);
-        let mut ids: Vec<u64> = Vec::new();
-        let mut seen: BTreeSet<u64> = BTreeSet::new();
-        {
-            let mut store = ReadStore { device: &mut self.device, held: &self.fresh_held };
-            let t = Btree::open(rec.ord_root, LexCmp);
-            let mut c = t.cursor_seek(&mut store, &lo)?;
-            while let Some((k, _)) = c.current() {
-                if k >= hi.as_slice() || out.scanned >= NAME_SCAN_MAX {
-                    break;
-                }
-                out.scanned += 1;
-                if let Some(id) = crate::index::inode_of_key(k)
-                    && seen.insert(id)
-                {
-                    ids.push(id);
-                }
-                t.cursor_next(&mut store, &mut c)?;
-            }
+        out.indexed = true;
+        out.scanned = scanned;
+        self.name_hits(&ids, prefix, limit, &mut out, &mut |_, _, _| true)?;
+        out.cut(limit);
+        Ok(out)
+    }
+
+    /// The first half of [`UnaFS::find_names`]: the inodes the index names for `prefix`, in key order, and the keys
+    /// read. `None`: no ready index. For a caller that asks who may see each one, and does it in several short holds.
+    pub fn name_ids(&mut self, prefix: &str) -> Result<Option<(Vec<u64>, usize)>, FileSystemError> {
+        if !self.superblock.indexed() || !self.name_index_ready()? {
+            return Ok(None);
         }
-        let mut best = 0usize; // rank-2 hits so far: enough of them ends the verify early
-        for id in ids {
-            if best >= limit || out.hits.len() >= limit.saturating_mul(4) {
+        let p = prefix.to_ascii_lowercase();
+        let mut ids: Vec<u64> = Vec::new();
+        let mut scanned = 0usize;
+        if p.is_empty() {
+            return Ok(Some((ids, scanned)));
+        }
+        let Some(rec) = self.catalog_record()? else {
+            return Ok(Some((ids, scanned)));
+        };
+        let (lo, hi) = prefix_range(&p);
+        let mut seen: BTreeSet<u64> = BTreeSet::new();
+        let mut store = ReadStore { device: &mut self.device, held: &self.fresh_held };
+        let t = Btree::open(rec.ord_root, LexCmp);
+        let mut c = t.cursor_seek(&mut store, &lo)?;
+        while let Some((k, _)) = c.current() {
+            if k >= hi.as_slice() || scanned >= NAME_SCAN_MAX {
                 break;
+            }
+            scanned += 1;
+            if let Some(id) = crate::index::inode_of_key(k)
+                && seen.insert(id)
+            {
+                ids.push(id);
+            }
+            t.cursor_next(&mut store, &mut c)?;
+        }
+        Ok(Some((ids, scanned)))
+    }
+
+    /// The second half: verify `ids` and add those `see` lets through to `out`. The limit counts only what was let
+    /// through, so names a person may not see never take the place of their own. `true`: enough.
+    pub fn name_hits(
+        &mut self,
+        ids: &[u64],
+        prefix: &str,
+        limit: usize,
+        out: &mut NameFind,
+        see: &mut dyn FnMut(&mut Self, u64, &str) -> bool,
+    ) -> Result<bool, FileSystemError> {
+        let p = prefix.to_ascii_lowercase();
+        let mut best = out.hits.iter().filter(|h| h.rank == 2).count(); // enough rank-2 hits end the verify early
+        for &id in ids {
+            if best >= limit || out.hits.len() >= limit.saturating_mul(4) {
+                return Ok(true);
             }
             let inode = match self.read_inode(id) {
                 Ok(i) => i,
@@ -457,7 +482,7 @@ impl<D: BlockDevice> UnaFS<D> {
             let Some(leaf) = self.leaf_of(&inode)? else { continue };
             let Some(rank) = name_match(&leaf, &p) else { continue };
             let path = self.path_of(id)?;
-            if path.is_empty() {
+            if path.is_empty() || !see(self, id, &path) {
                 continue;
             }
             if rank == 2 {
@@ -465,14 +490,20 @@ impl<D: BlockDevice> UnaFS<D> {
             }
             out.hits.push(NameHit { path, dir: inode.kind == FileKind::Directory, rank });
         }
-        out.hits.sort_by(|a, b| {
+        Ok(best >= limit || out.hits.len() >= limit.saturating_mul(4))
+    }
+}
+
+impl NameFind {
+    /// Best first, at most `limit`.
+    pub fn cut(&mut self, limit: usize) {
+        self.hits.sort_by(|a, b| {
             b.rank
                 .cmp(&a.rank)
                 .then(a.dir.cmp(&b.dir))
                 .then(a.path.matches('/').count().cmp(&b.path.matches('/').count()))
                 .then(a.path.cmp(&b.path))
         });
-        out.hits.truncate(limit);
-        Ok(out)
+        self.hits.truncate(limit);
     }
 }

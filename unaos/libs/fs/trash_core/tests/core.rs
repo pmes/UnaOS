@@ -146,9 +146,6 @@ impl TrashFs for Mem {
         // FAT-like: a leaf whose stem fits 8 and ext fits 3 can only move to an 8.3 name.
         self.ci && { let (s, e) = leaf.split_once('.').unwrap_or((leaf, "")); s.len() <= 8 && e.len() <= 3 }
     }
-    fn max_depth(&self) -> usize {
-        if self.ci { 6 } else { 32 }
-    }
 }
 
 const H: &str = "/home/una";
@@ -315,5 +312,28 @@ fn purge_deletes_only_the_named_items() {
         assert!(m.has("/home/una/.Trash/MINE.TXT") && !m.has("/home/una/.Trash/FX1.TXT") && !m.has("/home/una/.Trash/FX2.TXT"));
         assert_eq!(restore(&mut m, H, "MINE.TXT").unwrap(), "/home/una/MINE.TXT");
         assert_eq!(m.read_file("/home/una/MINE.TXT").unwrap(), b"person");
+    }
+}
+
+/// HELDHOME (SR10305) fault 5: a folder of any depth leaves the Trash, on both stores, with everything in it.
+#[test]
+fn a_deep_folder_is_emptied() {
+    for (ids, ci) in [(true, false), (false, true)] {
+        let mut m = Mem::new(ids, ci);
+        let mut p = String::from("/home/una/deep");
+        m.put(&p, true);
+        for d in 0..200 {
+            m.file(&format!("{p}/f{d}"), b"x");
+            m.put(&format!("{p}/side{d}"), true);
+            p = format!("{p}/d");
+            m.put(&p, true);
+        }
+        for k in 0..150 {
+            m.put(&format!("/home/una/deep/many{k}"), true);
+        }
+        trash(&mut m, &cx(1), "/home/una/deep").unwrap();
+        assert_eq!(empty(&mut m, H), Ok(1));
+        assert!(m.nodes.keys().all(|k| !k.contains("deep")), "nothing of it is left");
+        assert!(m.has("/home/una/.Trash"));
     }
 }
