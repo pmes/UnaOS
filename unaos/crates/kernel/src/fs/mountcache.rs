@@ -43,7 +43,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::drivers::block::{MAX_USB_DISKS, USB_DISKS};
 use crate::fs::bootdisk::{Found, Home, Survey};
@@ -310,6 +310,21 @@ fn judge(f: &Found, was: DiskId, now: DiskId, commit: Option<u64>) -> Option<boo
     now.here().then(|| same_medium(root, is, kernel))
 }
 
+/// The words for a root disk that is refused. The kernel's text console shows the printed line wherever there is one; a
+/// desktop with a login service also raises them as an alert, once per verdict ([`refused_untold`]).
+pub const REFUSED_TITLE: &str = "This is not the system disk";
+pub const REFUSED_TEXT: [&str; 2] = ["UnaOS started from a different disk.", "Put that disk back, or restart."];
+static REFUSED_UNTOLD: AtomicBool = AtomicBool::new(false);
+
+/// A root was refused and no alert has said so. The desktop's notice pass asks, and answers with [`refused_told`].
+pub fn refused_untold() -> bool {
+    REFUSED_UNTOLD.load(Ordering::Acquire)
+}
+
+pub fn refused_told() {
+    REFUSED_UNTOLD.store(false, Ordering::Release);
+}
+
 /// Is the disk the root was found on still there? Another disk in its place is the root only when it is the same medium,
 /// enumerated again: size, cluster count, serial, this kernel in the same file and, for a native root, the commit the
 /// running mount had reached. Else no root is bound on it and every path under it answers an error. The mount that was
@@ -360,7 +375,13 @@ pub fn root_here(f: &Found) -> bool {
     *SWAP.lock() = Some(s);
     match s.same {
         None => changed(), // not held: the next ask reads again
-        Some(same) => serial_println!("[vfs] root disk replaced source={} native={} same_medium={} ::", f.source.name(), s.commit.is_some(), same),
+        Some(same) => {
+            serial_println!("[vfs] root disk replaced source={} native={} same_medium={} ::", f.source.name(), s.commit.is_some(), same);
+            if !same {
+                serial_println!("{}: {} {}", REFUSED_TITLE, REFUSED_TEXT[0], REFUSED_TEXT[1]);
+            }
+            REFUSED_UNTOLD.store(!same, Ordering::Release);
+        }
     }
     s.same == Some(true)
 }

@@ -540,7 +540,7 @@ pub fn answer(a: Answer) {
 /// The service (the storage pass): open a pending dialog, slide a sheet, count down, expire.
 pub fn service() {
     gone_service(); // VUGF2 condition 1: the teardown's records, acted on here too (window-safe)
-    open_pending();
+    open_pending(); root_refused_notice(); // SR10302 (LINE-NEUTRAL)
     let (cur, win, deadline, shown, slide, at) = {
         let Some(g) = ST.try_lock() else { return };
         (g.cur, g.win, g.deadline, g.shown_s, g.slide, g.at)
@@ -795,7 +795,8 @@ pub enum Kind {
 }
 
 /// THE sorting table. An untabled title is INFORMATION (the Trash two-step, Get Info).
-pub const SORTED: [(&[u8], Kind); 7] = [
+pub const SORTED: [(&[u8], Kind); 8] = [
+    (crate::fs::mountcache::REFUSED_TITLE.as_bytes(), Kind::Error),
     (b"Quarry", Kind::Error),
     (b"Storage read-only", Kind::Error),
     (b"Log Out", Kind::Error),
@@ -943,7 +944,7 @@ pub fn fixture2() -> (u32, u32, u32) {
         open_pending();
         match kind {
             Kind::Error => {
-                let up = matches!(current(), Some((t, n, _, _)) if &t[..n] == *title);
+                let up = matches!(current(), Some((t, n, _, _)) if &t[..n] == &title[..title.len().min(TL)]);
                 if up && TO_DIALOG.load(Ordering::Relaxed) == d0 + 1 {
                     errs += 1;
                 }
@@ -1574,4 +1575,21 @@ pub fn drag_probe() -> Option<(wm::WinId, usize, usize)> {
         return None;
     }
     Some((win, metrics::size(DLG_CAP.load(Ordering::Relaxed)), metrics::size(DLG_H.load(Ordering::Relaxed))))
+}
+
+/// SR10302: the root's place holds another disk and was refused, so every file fails: say why, once per verdict. Waits
+/// while another alert is up, so it is not lost.
+fn root_refused_notice() {
+    use crate::fs::mountcache as mc;
+    if mc::refused_untold() && !is_up() {
+        let mut text = [0u8; 80];
+        let mut n = 0;
+        for part in [mc::REFUSED_TEXT[0], "\n", mc::REFUSED_TEXT[1]] {
+            text[n..n + part.len()].copy_from_slice(part.as_bytes());
+            n += part.len();
+        }
+        if notice(mc::REFUSED_TITLE.as_bytes(), &text[..n]) {
+            mc::refused_told();
+        }
+    }
 }
