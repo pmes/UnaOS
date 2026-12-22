@@ -372,7 +372,7 @@ fn stop_for((name, id, lo, hi): (&'static str, u64, u64, u64), pc: u64, far: u64
     serial_println!("UnaOS stopped.");
     serial_println!("The kernel task \"{}\" ran past the end of its stack.", name);
     serial_println!("Turn the power off and on to start again.");
-    // Last: it takes a lock that a stopped core may hold.
+    // Last, and on serial only (`stacks::out`). It takes a lock the task may have died holding; the screen is up by then.
     crate::stacks::breached(name, id, (hi - lo) as usize, 3);
 }
 

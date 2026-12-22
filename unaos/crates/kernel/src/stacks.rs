@@ -254,6 +254,15 @@ impl core::fmt::Display for Unguarded {
     }
 }
 
+/// One line. On an aarch64 machine that has stopped it goes to serial only: the panel holds the sentences for the person.
+fn out(line: core::fmt::Arguments) {
+    #[cfg(target_arch = "aarch64")]
+    if crate::serial_ring::in_panic_mode() {
+        return crate::arch::serial::wire_line(line);
+    }
+    serial_println!("{}", line);
+}
+
 fn say() {
     let now = state();
     let [t, e, min, _, ug] = now;
@@ -267,17 +276,17 @@ fn say() {
     if min == usize::MAX {
         // No task has a reading: a build without the paint, where only the guard readings can speak.
         let word = if t == 0 && ug == 0 { "UNMEASURED" } else { "FAIL" };
-        serial_println!(":: STACKS: traversed={} entered={} floor={} under=? allowed=? {} min_headroom=? min_task=? of={} task={} -> {} ::", t, e, FLOOR, Unguarded(ug), of, who, word);
+        out(format_args!(":: STACKS: traversed={} entered={} floor={} under=? allowed=? {} min_headroom=? min_task=? of={} task={} -> {} ::", t, e, FLOOR, Unguarded(ug), of, who, word));
         return;
     }
     let word = if t == 0 && u == 0 && ug == 0 { "PASS" } else { "FAIL" };
-    serial_println!(":: STACKS: traversed={} entered={} floor={} under={} allowed={} {} min_headroom={} min_task={} of={} task={} -> {} ::", t, e, FLOOR, u, a, Unguarded(ug), min, low, of, who, word);
+    out(format_args!(":: STACKS: traversed={} entered={} floor={} under={} allowed={} {} min_headroom={} min_task={} of={} task={} -> {} ::", t, e, FLOOR, u, a, Unguarded(ug), min, low, of, who, word));
     for (w, f) in &UNDER {
         let ((name, of), free) = held(|| (w.get(), f.load(Relaxed)));
         if of == 0 {
             break;
         }
-        serial_println!("[stacks] under floor={}: task={} headroom={} of={} allow={}", FLOOR, name, free, of, allow(name).unwrap_or("NO"));
+        out(format_args!("[stacks] under floor={}: task={} headroom={} of={} allow={}", FLOOR, name, free, of, allow(name).unwrap_or("NO")));
     }
 }
 

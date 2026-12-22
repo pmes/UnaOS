@@ -1219,3 +1219,13 @@ pub mod serialrx {
         );
     }
 }
+
+/// STACKGUARDPAGE (SR10306): one line in panic mode to the wire and the boot ring, not to the panel. `_print`'s panic arm
+/// without its fbcon mirror.
+pub fn wire_line(line: fmt::Arguments) {
+    crate::serial_ring::note_submitted();
+    crate::serial_ring::drain(raw_write_str);
+    let _ = SerialPort.write_fmt(format_args!("{}\n", line));
+    crate::serial_ring::note_emitted();
+    crate::boot_ring::capture(format_args!("{}\n", line));
+}
