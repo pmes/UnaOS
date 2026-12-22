@@ -1,0 +1,5 @@
+$ player.rs copy: NLEFXR.MP4 renamed NLEFXQ.MP4 (a name the table does not list)
+fixture-unlink: controls 23/23; 214 fixture sink calls, 214 allow-listed, 2 finding(s)
+fixture-unlink: FINDING video/player.rs names `NLEFXQ.MP4`, which tests.rs WRITES does not list
+fixture-unlink: FINDING tests.rs WRITES lists `NLEFXR.MP4`, which video/player.rs does not name
+rc=1
