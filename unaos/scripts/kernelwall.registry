@@ -192,8 +192,8 @@ file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the seri
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fat/replace.rs KERNEL size=75897 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
-file fs/mountcache.rs KERNEL size=3737 mods=0 mentions=0 tokens=0 ledger=SR10302 -- the held mount table and its generation: the namespace every path syscall resolves in
-file fs/mod.rs KERNEL size=1303 mods=30 mentions=0 tokens=0 -- the filesystem layer root
+file fs/mountcache.rs KERNEL size=10508 mods=0 mentions=0 tokens=0 ledger=SR10302 -- the held mount table and its generation: the namespace every path syscall resolves in
+file fs/mod.rs KERNEL size=1303 mods=31 mentions=0 tokens=0 ledger=SR10333 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
 file fs/unafsgrow.rs KERNEL size=2666 mods=0 mentions=0 tokens=0 -- the unafs grow path (filesystem)
 file gui_watchdog.rs KERNEL size=1985 mods=0 mentions=0 tokens=0 -- the input path watchdog and mode-transition witnesses (kernel instrument)
@@ -533,11 +533,11 @@ file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R14
 file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=12 tokens=25 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
 raise arch/aarch64/syscall.rs ceiling=492546 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown
 raise arch/x86_64/syscall.rs ceiling=591034 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk
-raise drivers/block.rs ceiling=105166 ledger=SR10280 -- exec-blockbusy +11293: the park scope: an x86 ring-3 path syscall sleeps and retries on a busy storage device
+raise drivers/block.rs ceiling=105236 ledger=SR10330 -- 105166 (SR10280) +70: each publish into the USB registry takes a number, so a swapped stick is another disk
 raise fs/fat.rs ceiling=123977 ledger=SR10281 -- exec-fatreplace +10506, exec-fatmove +7618, exec-blockbusy +911, the wrhook rename +16, the volume-fixture call +46 (SR10296): the callers and fences of the chain swap, the cross-sector move by reference, and Busy kept as Busy
-raise fs/removable.rs ceiling=21447 ledger=SR10282 -- exec-fatreplace +422, exec-fatmove +2319, exec-remfat +2288: a torn move on a stick is resolved at mount, and a removable card is known by its mount record
+raise fs/removable.rs ceiling=21553 ledger=SR10331 -- 21447 (SR10282) +106: a removable volume is the disk it was mounted from, and a write to the list rebuilds the mount table
 raise fs/trash.rs ceiling=17273 ledger=SR10283 -- exec-fatreplace +596, exec-remfat +4490: the Trash index is saved by the whole-file replace, and a removable card is refused with a reason
-raise fs/vfs.rs ceiling=79281 ledger=SR10284 -- exec-fatreplace +9890, exec-fatmove +779, exec-blockbusy +863: the mount table replace verb and its three answers, and the busy answer table
+raise fs/vfs.rs ceiling=79366 ledger=SR10332 -- 79281 (SR10284) +85: a mount table can be cloned, its backends shared
 raise prefs.rs ceiling=68760 ledger=SR10285 -- exec-blockbusy +1425: defaults are never saved over a settings file the load could not read
 raise video/dialog.rs ceiling=37333 ledger=SR10286 -- exec-vugf2 +2743: a dialog is bound to the generation of the tenant that posted it and leaves with it
 raise video/dnd.rs ceiling=13971 ledger=SR10287 -- exec-remfat +152: a card item dropped on the Trash is kept and the person is told once per drop
@@ -681,14 +681,29 @@ mitem drivers/xhci/usbnet.rs::raw_rx kernel -- the USB NIC raw rx/tx
 mitem drivers/xhci/usbnet.rs::raw_tx kernel -- the USB NIC raw rx/tx
 mitem fs/bootdisk.rs::UNTITLED kernel -- the boot disk: volume label and AHCI boot self-test
 mitem fs/bootdisk.rs::ahciboot_selftest kernel -- the boot disk: volume label and AHCI boot self-test
+mitem fs/bootfat.rs::arm_if_native kernel -- the boot FAT gate is armed by the table that bound a native root
+mitem fs/bootfat.rs::armed_for kernel -- the boot FAT gate as it stands, for the fixture that must leave it alone
+mitem fs/rootdisk.rs::apps_on_root kernel -- whether a native root carries its own /apps
+mitem drivers/block.rs::MAX_USB_DISKS kernel -- the held mount table (PATHREADCOST SR10302): which disk is behind a USB source
+mitem drivers/block.rs::USB_DISKS kernel -- the held mount table (PATHREADCOST SR10302): which disk is behind a USB source
+mitem drivers/block.rs::publish_usb_geometry_lun kernel -- the held mount table (PATHREADCOST SR10302): its fixture swaps a disk
+mitem drivers/block.rs::unpublish_usb_geometry kernel -- the held mount table (PATHREADCOST SR10302): its fixture swaps a disk
+mitem fs/bootdisk.rs::Found kernel -- the held mount table (PATHREADCOST SR10302): the volumes matched to the disks there now
+mitem fs/bootdisk.rs::Home kernel -- the held mount table (PATHREADCOST SR10302): the volumes matched to the disks there now
+mitem fs/bootdisk.rs::Survey kernel -- the held mount table (PATHREADCOST SR10302): the volumes matched to the disks there now
+mitem fs/bootdisk.rs::VOLUMES kernel -- the held mount table (PATHREADCOST SR10302): the volumes matched to the disks there now
+mitem fs/bootdisk.rs::next_volume_point kernel -- the held mount table (PATHREADCOST SR10302): the volumes matched to the disks there now
+mitem fs/bootdisk.rs::sanitize_label kernel -- the held mount table (PATHREADCOST SR10302): the volumes matched to the disks there now
+mitem fs/unafs.rs::bind_now kernel -- the held mount table (PATHREADCOST SR10302): its fixture drops and rebinds the mount
+mitem fs/unafs.rs::force_remount kernel -- the held mount table (PATHREADCOST SR10302): its fixture drops and rebinds the mount
 mitem fs/bootdisk.rs::Verdict kernel -- the held mount table (PATHREADCOST SR10302): which disk is the root
 mitem fs/bootdisk.rs::bind kernel -- the held mount table (PATHREADCOST SR10302): builds the table
 mitem fs/bootdisk.rs::locate kernel -- the held mount table (PATHREADCOST SR10302): which disk is the root
 mitem fs/bootdisk.rs::survey kernel -- the held mount table (PATHREADCOST SR10302): which disk is the root
 mitem fs/unafs.rs::carries_volume kernel -- the held mount table (PATHREADCOST SR10302): does the root disk carry a UnaFS volume
+mitem sync.rs::Tracked kernel -- a lock that says when its value was written
 mitem hidstall.rs::now_us kernel -- the monotonic microsecond clock, read by the mount table fixture
 mitem fs/unafs.rs::root_locked kernel -- the held mount table (PATHREADCOST SR10302): no table is held while the keyed root is locked
-mitem fs/vfs.rs::hotplug_names kernel -- the held mount table (PATHREADCOST SR10302): the camera volumes attached now
 mitem drivers/block.rs::usb_publish_gen kernel -- the held mount table (PATHREADCOST SR10302): the USB registry generation is half of the key
 mitem fs/bootlog.rs::divert kernel -- the boot log divert
 mitem fs/bootlog.rs::divert_on_worker kernel -- the boot log divert
