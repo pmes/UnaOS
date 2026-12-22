@@ -393,7 +393,7 @@ pub struct Found {
     /// Its path on that volume, e.g. `/KERNEL8.IMG` or `/kernel.elf`.
     pub path: String,
     /// The volume's `BS_VolID` — reported, never used to decide anything.
-    pub vol_id: u32,
+    pub vol_id: u32, pub disk: Option<crate::fs::mountcache::DiskId>, // SR10302: the USB disk it was found on (`None`: not USB)
     /// The file offset at which the window matched.
     pub file_off: u32,
 }
@@ -508,7 +508,7 @@ pub struct Home {
     pub altered: bool,
     /// Does this disk ALSO carry a UnaFS volume? UnaFS has no volume label (checked at
     /// `unafs::superblock::Superblock`), so there is no name to mount it under — it is announced.
-    pub unafs: bool,
+    pub unafs: bool, pub vol_id: u32, pub disk: Option<crate::fs::mountcache::DiskId>, // SR10302: the FAT serial, and the USB disk behind it (`None`: not USB)
 }
 
 /// HOMESOIL: the whole answer — the root (if any) and every OTHER disk with the point it gets.
@@ -554,7 +554,7 @@ fn present_fingerprint() -> String {
             if !out.is_empty() {
                 out.push(',');
             }
-            out.push_str(src.name());
+            out.push_str(src.name()); if let Some(d) = crate::fs::mountcache::UsbNow::read().of(src) { out.push_str(&alloc::format!("#{}", d.attach)); } // SR10302: another stick at the same index is another machine
         }
     }
     if out.is_empty() {
@@ -938,7 +938,7 @@ fn plan(disks: &[Disk], unafs: &[bool]) -> (Option<usize>, Vec<Home>) {
             name: uniq,
             label_raw: d.label,
             altered,
-            unafs: unafs.get(i).copied().unwrap_or(false),
+            unafs: unafs.get(i).copied().unwrap_or(false), vol_id: d.id.vol_id, disk: None,
         });
     }
     (root_ix, others)
@@ -954,7 +954,7 @@ fn walk_and_witness() -> Survey {
     let mut candidates: u32 = 0;
     let mut disks: Vec<Disk> = Vec::new();
     let mut unafs: Vec<bool> = Vec::new();
-    let mut any_disk = false;
+    let mut any_disk = false; let usb = crate::fs::mountcache::UsbNow::read(); // SR10302: BEFORE a sector is read, so a swap during the walk is a mismatch
     let mut cap_hit = false;
 
     // USBREG (SO33): the LIVE source list. `ALL_SOURCES` is the compiled-in source KINDS and cannot
@@ -997,7 +997,7 @@ fn walk_and_witness() -> Survey {
         }
     }
 
-    let (root_ix, others) = plan(&disks, &unafs); root_candidates(&disks, root_ix); // SELFINSTALL M3: name what the root walk chose when both the card and the SSD carry UnaOS
+    let (root_ix, mut others) = plan(&disks, &unafs); others.iter_mut().for_each(|h| h.disk = usb.of(h.source)); root_candidates(&disks, root_ix); // SELFINSTALL M3: name what the root walk chose when both the card and the SSD carry UnaOS
     let matching = disks.iter().filter(|d| !d.hits.is_empty()).count();
     let win = window_addr();
 
@@ -1024,7 +1024,7 @@ fn walk_and_witness() -> Survey {
     if let Some((ix, f)) = root_ix.and_then(|ix| plan_root_hit(&disks, ix).map(|h| (ix, Found { // PLANWALK (X86BIND's STOP, rmbp-queue): `hits[0]` is reached through a GUARD now, never by indexing — `plan` names a hitless disk in no code path that exists today, and that is exactly the kind of fact that stays true until somebody edits one line in another function. `and_then` collapses the broken-invariant case onto the walk's EXISTING no-root road below, which already prints a reason, so a boot that cannot name its root SAYS SO instead of panicking in the boot path. ⚠ LINE-NEUTRAL: this arm is EIGHT source lines, exactly as many as the `if let Some(ix)` / `let d` / `let f = Found { … };` it replaces, because `panic::Location` embeds source lines and this file's tail blocks record what a mid-file insertion costs. See `plan_root_hit` at the tail for the defect and why a `debug_assert!` was rejected.
             source: disks[ix].source,
             path: h.path.clone(),
-            vol_id: disks[ix].id.vol_id,
+            vol_id: disks[ix].id.vol_id, disk: usb.of(disks[ix].source),
             file_off: h.file_off,
         }))) {
         // `d` is re-bound here because the witness below reads `d.hits.len()` and `d.source`.
@@ -1378,7 +1378,7 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
     let announce =
         s.root.is_some() && !MOUNTS_ANNOUNCED.swap(true, core::sync::atomic::Ordering::Relaxed);
 
-    crate::fs::removable::bind(mt); for h in s.others.iter().filter(|h| !crate::fs::removable::owns(h.source)) { // USBSTOR (B384, R95): a USB disk is mounted by `fs::removable` from the LIVE registry (attach and detach), never from this boot-time cache. ⚠ LINE-NEUTRAL fold.
+    crate::fs::removable::bind(mt); for h in crate::fs::mountcache::others(&s).iter().filter(|h| !crate::fs::removable::owns(h.source)) { // USBSTOR (B384, R95): a USB disk is mounted by `fs::removable` from the LIVE registry (attach and detach), never from this boot-time cache. ⚠ LINE-NEUTRAL fold.
         // The backend's volume NAME is the point's unique leaf, so `same_volume` answers about the
         // mount a person can see rather than about a bus the path no longer names.
         //
@@ -1430,7 +1430,7 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
         mt.mount(&h.point, alloc::boxed::Box::new(be));
     }
 
-    let Some(found) = s.root else { return };
+    let Some(found) = s.root.filter(crate::fs::mountcache::root_here) else { return }; // SR10302: another disk where the root was is not the root
     bind_root(mt, found.source, keyheld_unafs(found.source), announce); #[cfg(feature = "sdwritefx")] sdwrite_fixture(mt, found.source); // SDWRITE (A60): the metal fixture, armed by UNAOS_SDWRITE=1, on the root this call just bound.
     // CARDROOT (B123): `/volumes/data`, and it hangs HERE rather than inside [`bind_root`] for a
     // reason leg 6 states in its own words. `unafsroot_selftest` drives `bind_root` FOUR times at
