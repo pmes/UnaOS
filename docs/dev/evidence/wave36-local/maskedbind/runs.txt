@@ -91,3 +91,26 @@ X86, `./arroyo test-zenbook 420` at 9ba7bd3e4, rc=1.
 HAS IT BEEN OVERRUNNING: no run shows it. In every capture of this branch STACKS reads traversed=0 entered=0, and the least a 16 KiB
 aarch64 task had left is 12016 B, on the images before the fix too (desktop with login 12064, capstone; desktop 12064, capstone). In
 those images the console had become a window or livecon held the prints. The one open shape, before livecon arms, has no capture.
+
+
+THE THIRD ROUND (code 7a2d4367f). Type-check rc=0 at that code: pi, virt, orin, x86 with ehcihid,sdhcblk,smolnet,wc,sdwrite; with unafs added;
+with unafs and without wc; and unafs + wc + login + linuxabi. The Orin image line (`esp-jetson`, UNAOS_UNAFS) links again at 184362137; its
+banner check is rc=1: `holocron` and `desktop_firmware` witnesses are not in the ELF. Neither was looked into.
+
+PI, one boot, desktop image (WITNESS TESTS_AT_BOOT CENSUS PIDESK QUARRY), same card layout, ended by its 300 s wall after the verdicts
+printed. kernel8.img sha256 e0e0e80b4014bbeca6e5dabf253921ef1441bd2a10bb54798e9bd56f753eedeb
+    :: SHARD-PRESS: menu=250x171+0+34 panel=640x480 routed=true(open) opened=true painted=true dismissed=true(dismiss) closed=true erased=true paint_ms=22 erase_ms=11 bound_ms=100 :: PASS ::
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12288 min_task=bootlist-probe of=16384 task=bootlist-probe -> PASS ::
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=7 final=0 masked_binds=0 -> PASS ::
+    :: ROWKEEP: bits=0x1fff want=0x1fff rows=64 -> PASS ::
+  mbench pi4-regression.spec 127 of 131, missing the same four as the base image: U11-defer, u11fix, K3-mount, wc-fv.
+  Two boots before it in this round were red. At d1d814372 ROWKEEP read bits=0x179f: the fixture moved a file back under a long name, which a
+  move refuses (f2dbfe394). At f2dbfe394 `[wc-j] retile` read painted=false live=false, which no earlier boot of this branch did. Read as a
+  present that folded into another core's pass; that was not caught in the act. The fixture now looks for up to 250 ms (7a2d4367f), and
+  the boot above read paint_ms=0 live_ms=0, so the wait itself has not been seen to matter.
+
+X86, `./arroyo test-zenbook 420`, rc=1, end marker reached.
+    :: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=6728 min_task=maskbind of=16384 task=maskbind -> PASS ::
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=3 final=0 masked_binds=0 -> PASS ::
+  Missing: I8042, WPA2KAT, both missing on the base lane. FAIL lines: I8042, INPUTSTALL, PTRPRESS, USBSTOR, WCPAR, [wc-d], all on the base's
+  list. SHARD-PRESS and ROWKEEP do not run in this lane.
