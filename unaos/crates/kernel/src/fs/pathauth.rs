@@ -395,7 +395,7 @@ static STAMP_NOANSWER: core::sync::atomic::AtomicBool = core::sync::atomic::Atom
 
 /// Note a mount error seen by a stamp step (then the attempt's failure is "no answer", whatever step it was).
 fn stamp_seen(e: &crate::fs::vfs::VfsError) {
-    if *e == crate::fs::vfs::VfsError::Backend("unafs-mount") {
+    if *e == crate::fs::vfs::VfsError::Backend("unafs-mount") || crate::fs::vfs::is_busy(e) {
         STAMP_MOUNT_ERR.store(true, core::sync::atomic::Ordering::Release);
     }
 }

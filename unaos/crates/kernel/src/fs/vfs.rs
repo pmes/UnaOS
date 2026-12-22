@@ -1757,8 +1757,8 @@ impl NativeBackend {
 
 /// Map a unafs mount error into the VFS error space.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn unafs_err(_e: crate::fs::unafs::MountError) -> VfsError {
-    VfsError::Backend("unafs-mount")
+fn unafs_err(e: crate::fs::unafs::MountError) -> VfsError {
+    VfsError::Backend(if matches!(e, crate::fs::unafs::MountError::Busy) { "busy" } else { "unafs-mount" }) // LNXZEROPAGE (SR10336): busy is busy (ask again), never "no volume"
 }
 
 /// VFS-2: the native WRITE-side ACL evaluator for a resolved live inode `id` —
@@ -4690,11 +4690,17 @@ pub fn native_obj_open(abs: &str, principal: &str, read: bool, write: bool, on_b
     .map_err(unafs_err)?
 }
 
+/// LNXZEROPAGE (SR10336): an open object whose record could not be READ is a disk error, never "no such file".
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_ino_err(e: ::unafs::fs::FileSystemError) -> VfsError {
+    if matches!(e, ::unafs::fs::FileSystemError::Storage(_)) { VfsError::Backend("unafs-read") } else { VfsError::NoSuchPath }
+}
+
 /// Bytes of the bound native object `id` (authorized at open).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
-        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        let ino = fs.read_inode(id).map_err(native_ino_err)?;
         if off >= ino.size || len == 0 {
             return Ok(Vec::new());
         }
@@ -4707,7 +4713,7 @@ pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsErro
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
-        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        let ino = fs.read_inode(id).map_err(native_ino_err)?;
         Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }))
     })
     .map_err(unafs_err)?

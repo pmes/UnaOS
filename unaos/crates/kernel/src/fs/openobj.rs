@@ -397,6 +397,11 @@ fn fat_bind(vol: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize,
     Ok(Arc::new(Pin { mk, key: ObjKey::Fat { serial, source, lba, off, rec }, path: String::from(path), write, who: String::from(who) }))
 }
 
+/// LNXZEROPAGE (SR10336): a busy stick is busy (the caller waits and asks again); anything else is a disk error.
+fn fat_io(e: crate::fs::fat::FatError) -> VfsError {
+    VfsError::Backend(if matches!(e, crate::fs::fat::FatError::Busy) { "busy" } else { "io" })
+}
+
 /// The pinned FAT object now: `(state, first cluster, size, is_dir)`, after the instance and liveness checks.
 fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
     let ObjKey::Fat { serial, source, lba, off, rec } = pin.key else { return Err(VfsError::Unsupported) };
@@ -416,8 +421,8 @@ fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
         State::Gone => Err(VfsError::NoSuchPath),
         State::Orphan => Ok((State::Orphan, f.cluster, f.size, false)),
         s => {
-            let fs = crate::fs::fat::mount_source(source).map_err(|_| VfsError::Backend("io"))?;
-            let raw = fs.entry_raw_at(lba, off).map_err(|_| VfsError::Backend("io"))?;
+            let fs = crate::fs::fat::mount_source(source).map_err(fat_io)?;
+            let raw = fs.entry_raw_at(lba, off).map_err(fat_io)?;
             if !pathauth_core::fat_obj_live(&raw, &rec) {
                 open_table(|t| {
                     if let Some(e) = t.get_mut(&(pin.mk, serial)) {
@@ -453,9 +458,9 @@ fn fat_read(pin: &Pin, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
             return Ok(Vec::new());
         }
         crate::fs::fat::replace::wrhook::race(); // witness: the pin-race leg's replacer runs here
-        let fs = crate::fs::fat::mount_source(fat_source_of(pin)).map_err(|_| VfsError::Backend("io"))?;
+        let fs = crate::fs::fat::mount_source(fat_source_of(pin)).map_err(fat_io)?;
         let mut out = Vec::new();
-        fs.read_at(cluster, size, off as u32, &mut out, len).map_err(|_| VfsError::Backend("io"))?;
+        fs.read_at(cluster, size, off as u32, &mut out, len).map_err(fat_io)?;
         Ok(out)
     })
 }

@@ -213,3 +213,4 @@ pub mod apptrust;
 pub mod fixture;
 /// FIXTURESAFE (SR10275): the folder the ring-3 boot battery works in, and which mounts and slots see it as the volume root.
 pub mod battery;
+pub mod diskwait; // LNXZEROPAGE (SR10336)

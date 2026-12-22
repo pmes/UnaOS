@@ -5559,7 +5559,7 @@ fn park_site_word(site: u8) -> &'static str {
 
 /// BLKBUSY: scope slots (the `LoanPtpMark` shape: task-id keyed, CAS 0 -> tid, tid -> 0).
 #[cfg(target_arch = "x86_64")]
-const PARK_SLOTS: usize = 16;
+const PARK_SLOTS: usize = 64; // LNXZEROPAGE (SR10336): was 16; the threads of one Linux compiler can fault on a busy disk together
 #[cfg(target_arch = "x86_64")]
 static PARK_TID: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
 /// BLKBUSY: the scope's deadline in `arch::ms` (0 = no refusal yet in this scope).

@@ -30844,7 +30844,7 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ro
     // between the check and the read cannot hand the loader another file. APPTRUST's gate asks the PATH's volume (a
     // lexical fact of `path`, which a rename on that volume cannot change), so it judges the volume the bytes came from.
     let cap = user_image_cap() as u64;
-    let (st, bytes) = mt.read_as(path, who, 0, cap as usize, cap).map_err(|e| (crate::fs::pathauth::hide_absent(&mt, path, who, crate::fs::attrsys::errno_of(&e)), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?; // PATHAUTH3 11a: absent where the caller may not look is EACCES too
+    let (st, bytes) = crate::fs::diskwait::run(|| mt.read_as(path, who, 0, cap as usize, cap)).map_err(|e| (crate::fs::pathauth::hide_absent(&mt, path, who, crate::fs::attrsys::errno_of(&e)), if matches!(e, VfsError::Denied) { "acl-read" } else { "open" }))?; // PATHAUTH3 11a: absent where the caller may not look is EACCES too
     if st.kind == NodeKind::Dir {
         return Err((una_abi::EISDIR, "is-a-directory"));
     }

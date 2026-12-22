@@ -323,6 +323,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     let img = if dynamic { None } else { Some(match super::exec::image(&pin) {
         Ok(v) => v,
         Err(e) if e.contains("-ENOENT") || e.contains("-EISDIR") => return -ENOENT,
+        Err(e) if e.contains("-EIO") => return -5, // LNXZEROPAGE (SR10336): the disk's error, not a bad program
         Err(_) => return -ENOEXEC,
     }) };
     // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----

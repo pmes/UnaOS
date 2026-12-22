@@ -53,6 +53,7 @@ pub mod remap; // SELFBUILD5 (B357): mremap, sigaltstack at delivery, getcpu
 pub mod selfbuild5; // SELFBUILD5 (B357): `tests selfbuild5`
 pub mod ldso; // SELFBUILD6 (B360): PT_INTERP programs through the shared loader core (ldso_core)
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
+pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
@@ -932,9 +933,13 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     for i in proc::snapshot() {
         if !i.freed.load(Ordering::Acquire) {
             if safe_to_free {
-                let mut lp = i.lp.lock();
-                lp.fds.clear();
-                lp.asp.free_frames();
+                // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
+                if let Some(mut lp) = i.lp.try_lock() {
+                    lp.fds.clear();
+                    lp.asp.free_frames();
+                } else {
+                    serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
+                }
             } // else: leak the space rather than free tables a still-live task may be running on
             fs_tab_clear(i.pml4);
             fpu::release_slot(i.pml4); // LINUXABI3
