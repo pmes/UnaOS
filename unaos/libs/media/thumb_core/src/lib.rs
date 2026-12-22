@@ -126,9 +126,10 @@ impl Caps {
     pub fn film_peak(&self) -> u64 {
         self.film_bytes.saturating_add(self.max_pixels.saturating_mul(4).saturating_mul(2)).saturating_add(self.boxed())
     }
-    /// A sound's: the bytes read and one window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at 192 kHz).
+    /// A sound's: the bytes read, held (a small one is sought in memory, SR1614) and in the decoder's hands, and one
+    /// window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at 192 kHz).
     pub fn sound_peak(&self) -> u64 {
-        self.sound_bytes.saturating_add(192_000 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
+        self.sound_bytes.saturating_mul(2).saturating_add(192_000 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
     }
     fn boxed(&self) -> u64 {
         self.box_w as u64 * self.box_h as u64 * 4
