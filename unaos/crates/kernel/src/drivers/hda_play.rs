@@ -654,7 +654,13 @@ fn r3_tick() {
     if !pending {
         return;
     }
-    if super::start_off_pump(r3_tick) { return; } let r = start(rate, ch, bits); // PUMPHDA (B1091): on the pump the start is POSTED to the `hda-start` task, which runs this tick itself (hda.rs tail). SINKALL: the Player is a mixer source now, never a second client of this stream
+    if super::start_off_pump(r3_tick) { return; }
+    // One start per stream: the posted task and a caller that ticks off the pump (a fixture's `pump_until`) can both be here
+    // (STRIACUT SR10301: `tests sinkall` counted nine starts for eight opens).
+    static STARTING: AtomicBool = AtomicBool::new(false);
+    if STARTING.swap(true, Ordering::AcqRel) { return; }
+    if !R3S.lock().as_ref().is_some_and(|s| s.handle == handle && s.state == R3_PENDING) { return STARTING.store(false, Ordering::Release); }
+    let r = start(rate, ch, bits); // PUMPHDA (B1091): on the pump the start is POSTED to the `hda-start` task, which runs this tick itself (hda.rs tail). SINKALL: the Player is a mixer source now, never a second client of this stream
     let epoch = EPOCH.load(Ordering::Acquire);
     let mut g = R3S.lock();
     match g.as_mut().filter(|s| s.handle == handle) {
@@ -676,6 +682,7 @@ fn r3_tick() {
             }
         }
     }
+    STARTING.store(false, Ordering::Release);
 }
 
 /// The caller's stream by handle: `(state, epoch, bytes per frame)`, or -EBADF.
