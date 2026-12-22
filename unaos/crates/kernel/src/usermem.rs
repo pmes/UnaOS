@@ -234,6 +234,7 @@ pub fn slot_end(s: usize) {
     }
     if left != 0 {
         LEAKED.fetch_add(left, Relaxed);
+        LEAKED_BY[s].fetch_add(left, Relaxed);
         serial_println!("[mem] leak slot={} held_kb={} (R90)", s, left >> 10);
     }
 }
@@ -754,6 +755,9 @@ pub fn last_why(s: usize) -> &'static str {
 pub fn oom_ends() -> u64 { OOM_ENDS.load(Acquire) }
 /// Bytes found still held at a slot's last teardown since boot (each said as `[mem] leak`).
 pub fn leaked() -> u64 { LEAKED.load(Acquire) }
+/// The part of it slot `s` left, over all its tenants.
+pub fn leaked_by(s: usize) -> u64 { LEAKED_BY.get(s).map_or(0, |v| v.load(Acquire)) }
+static LEAKED_BY: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 
 /// MEMROOM (SBRKCEIL class B): a zeroed byte buffer of `n`, or `None` when the heap cannot give it — a ring-3 path's
 /// bounded per-call buffer answers `-ENOMEM` instead of halting the kernel.

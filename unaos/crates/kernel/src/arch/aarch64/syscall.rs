@@ -27305,8 +27305,7 @@ pub fn arm_winresize_selftest() {
     let (bx1, by1) = wm::info(w).map(|i| br(&i)).unwrap_or((brx, bry));
     let r3 = drag(bx1, by1, pw as i32 + 400, ph as i32 + 400);
     let clamp_ok = match (r3, wm::info(w)) {
-        (Some((w3, h3)), Some(i)) => w3 <= ARZ_CW && h3 <= ARZ_CH && i.x + i.ext.0 + wm::BORDER() <= pw && i.y + i.ext.1 + wm::BORDER() <= ph && wm::RS_CLAMPED.load(Relaxed) > c0
-            /* BIGWIN (B5): this window has a ring-3 owner, so the box passed the surface and the scale is the largest that fits it */ && i.ext.0 > ARZ_CW * sc as usize && i.scale == (i.ext.0 / w3).min(i.ext.1 / h3) && i.scale >= sc as usize,
+        (Some((w3, h3)), Some(i)) => w3 <= ARZ_CW && h3 <= ARZ_CH && i.x + i.ext.0 + wm::BORDER() <= pw && i.y + i.ext.1 + wm::BORDER() <= ph && wm::RS_CLAMPED.load(Relaxed) > c0,
         _ => false,
     };
     // Leg 5 (minstop) — toward the origin: stops at the minimum.
@@ -27336,13 +27335,14 @@ pub fn arm_winresize_selftest() {
     let drags = wm::RS_DRAGS.load(Relaxed);
     let clamped = wm::RS_CLAMPED.load(Relaxed);
     wm::close(w);
+    let past = wm::resize_past_leg(OWNER, s); // BIGWIN (B5): dragged past its surface, its scale steps
     wm::composite();
     user_input_set_active(saved_focus);
     serial_println!("[cursor] winresize press routed={}/2 pointer=({},{}) aimed={}", routed.get(), cx, cy, aimed);
-    let pass = zones == 8 && strip_clear && drag_ok && clamp_ok && min_ok && aspect_ok && keys_ok && drags >= 3 && cursor_ok;
+    let pass = zones == 8 && strip_clear && drag_ok && clamp_ok && min_ok && aspect_ok && keys_ok && drags >= 3 && cursor_ok && past;
     serial_println!(
-        ":: WINRESIZE: zones={} strip={} min={}x{} drags={} clamped={} drag={} clamp={} minstop={} aspect={} keys={} cursor={} cursor_shapes={} -> {} ::",
-        zones, strip_clear, wm::RS_MIN_W, wm::RS_MIN_H, drags, clamped, drag_ok, clamp_ok, min_ok, aspect_ok, keys_ok, if cursor_ok { "ok" } else { "fail" }, cursor_shapes,
+        ":: WINRESIZE: zones={} strip={} min={}x{} drags={} clamped={} drag={} clamp={} minstop={} aspect={} keys={} past={} cursor={} cursor_shapes={} -> {} ::",
+        zones, strip_clear, wm::RS_MIN_W, wm::RS_MIN_H, drags, clamped, drag_ok, clamp_ok, min_ok, aspect_ok, keys_ok, past, if cursor_ok { "ok" } else { "fail" }, cursor_shapes,
         if pass { "PASS" } else { "FAIL" }
     );
 }

@@ -7984,8 +7984,8 @@ fn verify_reference(
     // `stage_window`'s was: [`MAX_STAGE_BYTES`] capped it at 4 MiB whatever the panel, so a pre-size
     // drops no work. This buffer is `(row1 - row0) * cols * 4` bytes, and the extent comes from the
     // ROW's surface — `surf_len / stride` by `stride / 4`, clipped by WCD-BAND to the present's band.
-    // For an EL0 window that is the 64 KiB mapped-slot cap (`FB_WIN_SLOT_SIZE`, a 128x128 ARGB
-    // surface), but a KERNEL-created row carries whatever extent its creator passed:
+    // For a `SYS_WIN_CREATE` window that is its one mapped slot (`FB_WIN_SLOT_SIZE`), for a
+    // `SYS_WIN_CREATE2` one up to the work area (BIGWIN); and a KERNEL-created row carries whatever extent its creator passed:
     // `fbcon::panel_console_window_open` (x86 + `wc`) presents a non-compat console window sized to
     // the panel, i.e. a multi-megabyte whole-box snapshot, and nothing in `wm` bounds a future creator
     // below that. Pre-sizing a static to 64 KiB would turn that window's `[wc-d]` verdict from
@@ -24156,7 +24156,7 @@ fn place(_created: WinId) -> (usize, alloc::vec::Vec<(usize, usize, usize, usize
         // TILEFIT — `ry` IS that clamp (`cy.min(ceiling)`), plus the cascade that keeps two clamped
         // rows off one another's box. When the clamp does not bite, `ry == cy` and this assignment is
         // the pre-TILEFIT assignment unchanged.
-        r.y = ry;
+        r.y = ry; if r.run != 0 { on_panel(r, pw, ph); } // BIGWIN: the flow's margins would push a full-size one off the edge
         r.damage_all();
         let now = outer_box(r);
         if now != before && before.2 != 0 && before.3 != 0 {
@@ -34484,15 +34484,26 @@ pub mod surface {
         id
     }
     fn bind(id: WinId, owner: u64, run: usize, resizable: bool) -> bool {
-        let mut t = table();
-        match row_mut(&mut t, id) {
-            Some(r) if r.owner_asid == owner && r.surf == get(run).pa as usize => {
-                r.run = run;
-                r.resizable = resizable;
-                true
+        let fb = *super::super::WRITER.lock();
+        let (before, after) = {
+            let mut t = table();
+            match row_mut(&mut t, id) {
+                Some(r) if r.owner_asid == owner && r.surf == get(run).pa as usize => {
+                    let before = outer_box(r);
+                    r.run = run;
+                    r.resizable = resizable;
+                    if fb.is_ready() && owner != 0 {
+                        on_panel(r, fb.info().width, fb.info().height); // the create's own layout did not know what it was placing
+                    }
+                    (before, outer_box(r))
+                }
+                _ => return false,
             }
-            _ => false,
+        };
+        if before != after {
+            box_changed(before, after);
         }
+        true
     }
 
     /// A present holds `run` from its TABLE section to its last read of the surface (condition 2).
@@ -34513,6 +34524,8 @@ pub mod surface {
     pub type Boxes = ((usize, usize, usize, usize), (usize, usize, usize, usize), WinId);
     /// Rows a program's present gave a new surface since boot.
     pub static SWAPS: AtomicU64 = AtomicU64::new(0);
+    /// Pacer copy pairs taken for CREATE2 rows since boot (x86 `wc`).
+    pub static PAIRS: AtomicU64 = AtomicU64::new(0);
 
     /// The present-time swap (condition 1): under TABLE, `new` replaces `old` only in a row that is still `owner`'s and
     /// still shows `old`. `None` = nothing was installed; `new` stays whoever's removed the window's. The caller holds
@@ -34538,11 +34551,7 @@ pub mod surface {
         let past = w > n.w as usize || h > n.h as usize;
         frame_set(r, w, h, past);
         if !live && fb.is_ready() {
-            // `move_to`'s clamp: a window that grew by its program's own word stays on the panel.
-            let (i, (cw, ch)) = (fb.info(), content_extent(r));
-            let min_y = work_top(i.width, i.height) + TITLE_H() + BORDER();
-            r.x = r.x.min(i.width.saturating_sub(cw + BORDER())).max(BORDER());
-            r.y = r.y.min(i.height.saturating_sub(ch + BORDER())).max(min_y);
+            on_panel(r, fb.info().width, fb.info().height); // a window that grew by its program's own word stays on the panel
         }
         r.damage_all();
         pace_row_swapped(id);
@@ -35010,6 +35019,7 @@ fn pace_frames_pair(slot: usize, run: usize, surf: usize, len: usize, epoch: u32
         um::commit(g);
         PACE_BY.get(slot).store(owner, Release);
         PACE_HELD.get(slot).store(2 * one, Release);
+        surface::PAIRS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
         Ok(())
     });
     if let Err(no) = got {
@@ -35104,6 +35114,13 @@ fn pace_reap() {
 fn content_extent(r: &Window) -> (usize, usize) {
     if r.frame.0 != 0 { r.frame } else { (r.w.saturating_mul(r.scale), r.h.saturating_mul(r.scale)) }
 }
+/// `move_to`'s clamp for a CREATE2 row, whose box may be the whole work area: right and bottom edge on the panel, then the
+/// title bar below the menu bar.
+fn on_panel(r: &mut Window, pw: usize, ph: usize) {
+    let (cw, ch) = content_extent(r);
+    r.x = r.x.min(pw.saturating_sub(cw + BORDER())).max(BORDER());
+    r.y = r.y.min(ph.saturating_sub(ch + BORDER())).max(work_top(pw, ph) + TITLE_H() + BORDER());
+}
 /// May this row be dragged past its surface?
 ///
 /// A `SYS_WIN_CREATE` window does too (R117): its program keeps the surface it has, and the kernel draws that at the
@@ -35124,6 +35141,18 @@ fn frame_set(r: &mut Window, w: usize, h: usize, past: bool) {
     r.w = w.min(r.stride / 4);
     r.h = h.min(r.surf_len / r.stride.max(1));
     r.scale = if past && magnifies(r) { (r.frame.0 / r.w.max(1)).min(r.frame.1 / r.h.max(1)).max(r.frame_sc) } else { r.frame_sc };
+}
+/// `tests winresize`: a ring-3 row over a 100x60 surface at `surf`, resized past it and back: the frame is the asked size,
+/// the row keeps its surface at the largest whole scale the frame holds, and inside the surface the frame is gone.
+#[cfg(feature = "witness")]
+pub fn resize_past_leg(owner: u64, surf: usize) -> bool {
+    let id = create(owner, surf, 100 * 60 * 4, 100, 60, 400, b"past");
+    let Some(a) = info(id) else { return false };
+    let size = |w, h| resize_to_inner(id, Some(owner), a.x, a.y, w, h).and(info(id));
+    let (big, back) = (size(250, 130), size(90, 50));
+    close(id);
+    let up = big.is_some_and(|i| (i.w, i.h) == (100, 60) && i.ext == (250 * a.scale, 130 * a.scale) && i.scale == 130 * a.scale / 60 && i.scale > a.scale);
+    up && back.is_some_and(|i| (i.w, i.h, i.scale) == (90, 50, a.scale) && i.ext == (90 * a.scale, 50 * a.scale))
 }
 /// What a resize of `r` starts from, in its solver's units: `(w, h, scale, largest w, largest h)`. `edge` =
 /// [`surface::content_edge_max`], read before TABLE.

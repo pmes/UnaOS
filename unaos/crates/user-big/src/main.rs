@@ -498,6 +498,10 @@ fn win_verb(mode: &[u8]) -> ! {
     if s.present() == 0 {
         bits |= 0x20;
     }
+    // One row at a time, faster than the panel: the kernel holds some back and keeps its own copy (x86).
+    for _ in 0..32 {
+        unsafe { sys3(una_abi::SYS_WIN_PRESENT_ROWS, s.id, 0, 1) };
+    }
     if mode == b"guard" {
         let granules = (sw * sh * 4).div_ceil(2 << 20);
         unsafe { ((s.surf() as u64 + granules * (2 << 20)) as *mut u32).write_volatile(1) };
