@@ -135,3 +135,26 @@ x86: timer_interrupt_handler 160 + prof::sample_x86 320 + 40 pushed; one-off wed
 21655: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
 21656: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
 m6g-loader used 16128 B; the direct-call chain without USB is 13680 B, so 2448 B of it came through indirect calls the chain tool does not follow.
+
+== After the review: code 24b36df68 (images built at 983258259, docs only above it) ==
+Type-checks rc=0: Pi baremetal,skip_xhci,witness,tests-at-boot,census; virt tests-at-boot; Orin tegra,ga10bprobe4a;
+x86 ehcihid,sdhcblk,smolnet,wc,sdwrite; x86 ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite; and, because those two do not compile
+fs/unafs.rs, x86 unafs,ehcihid,sdhcblk,smolnet,wc,sdwrite and unafs,ehcihid,sdhcblk,smolnet,sdwrite.
+
+Pi, raspi4b, card, kernel8.img sha256 f25008b6ab2323fd4c11058e0e07c5647858ab4043c541b16d52157e31a3c623, stopped by its own 300 s wall (rc=124):
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12016 min_task=capstone of=16384 task=capstone -> PASS ::
+[flight] ring rolling_kib=1024 pinned_head_kib=64 heap_free_mib=34 captured=40131 (...)
+:: FLIGHTRING: rolling_kib=1024 pinned_kib=64 tail_live=1 prefill_lines=16 wrapped=1 live_wrapped=0 test_lines=14860 -> PASS ::
+[tests] launcher waited 11 ms for the boot battery (STACKFIX)
+:: U11-defer: ... -> PASS ::    :: U11-reap: ... -> PASS ::
+24 of `[unafs] bind on=task ms=<16..42> stack_kib=64 high_kib=23 rule_kib=48 (...)`; 0 `why=masked`, 0 `bind on=caller`, 0 `bind-died`.
+Replayed against pi4-regression.spec: FAIL, 125 of 129 required, 15 forbidden hits. The 659069a59 capture replays 125 of 129 with 16.
+Its STACKS and why=masked rows are green. New here against that capture: `[wc-k] rollup scope=fills` did not print (nor in the a59c3d93d base capture).
+
+x86 `./arroyo test 300`: rc=1, run complete at 129 s:
+:: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=12560 min_task=xhci-poll of=16384 task=xhci-poll -> PASS ::
+:: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=5600 min_task=winx-app of=16384 task=winx-app -> PASS ::
+:: FLIGHTRING: rolling_kib=3606 ... -> PASS ::
+FAIL lines: SERWIT-1B, PWRDRAIN, VERDICTS, HELPVERB, TSTE vfsroute.refuse, X86BIND, zeolite, TESTF. The first two are not in the
+earlier x86 capture of this branch: both read 65 lines for 64, with a `[heap] poison checked` line of lockreg's in between (the
+QUEUE SR9859 class: serial-ring fixtures count another core's line). Not run a second time.
