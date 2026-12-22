@@ -305,7 +305,7 @@ impl SectorDevice for SdSectorDevice {
             )));
         }
         #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
-        if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(e); }
+        if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(self.handle, e); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
             Ok(()) => Ok(()),
@@ -2876,8 +2876,9 @@ pub fn writes_latched() -> bool {
     writeheal::latched()
 }
 
-/// [`map_block_err`] for a write of whole blocks. They are fresh blocks no root reaches yet, so one that stayed busy half-way
-/// is a busy disk like any other: the operation runs again and writes them anew (UNWINDPOISON SR10338).
+/// [`map_block_err`] for a write of whole blocks. They are fresh blocks no root reaches yet (or block 0, whose
+/// second writing is the same bytes), so one that stayed busy half-way is a busy disk like any other: the operation runs
+/// again and writes them anew (UNWINDPOISON SR10338). "Busy" does not mean "nothing written" here.
 fn map_write_err(handle: block::BlockHandle, at: u64, e: BlockError) -> SectorError {
     writeheal::refused(handle, &e);
     map_block_err(at, if e == BlockError::BusyLanded { BlockError::Busy } else { e })
@@ -6804,9 +6805,9 @@ pub mod writeheal {
         }
     }
 
-    /// A single sector's write (only the root record is one) answered `e`.
-    pub(super) fn unsure(e: &BlockError) {
-        if !matches!(e, BlockError::Busy | BlockError::BadLba | BlockError::Denied) {
+    /// A single sector's write (only the root record is one) on `handle` answered `e`.
+    pub(super) fn unsure(handle: BlockHandle, e: &BlockError) {
+        if !matches!(e, BlockError::Busy | BlockError::BadLba | BlockError::Denied) && *MEDIUM.lock() == Some(handle) {
             UNSURE.store(true, Ordering::Relaxed);
         }
     }
@@ -6815,12 +6816,12 @@ pub mod writeheal {
         UNSURE.swap(false, Ordering::Relaxed)
     }
 
-    /// Is the mount closed to writes (either way)?
     /// No write is taken before the volume is mounted anew.
     pub fn latched() -> bool {
         STATE.load(Ordering::Relaxed) == READ_ONLY
     }
 
+    /// Is the mount closed to writes (either way)?
     pub fn shut() -> bool {
         STATE.load(Ordering::Relaxed) != OPEN
     }
@@ -6961,7 +6962,7 @@ pub mod writeheal {
     fn words(owed: u8) -> (&'static [u8], super::String) {
         match owed {
             PAUSED => (PAUSE_TITLE, alloc::format!("Nothing can be saved to the disk of {} right now.\nFiles already saved on it can still be opened.\nThis message goes away when saving works again.", NAME)),
-            READ_ONLY => (RO_TITLE, alloc::format!("The disk of {} reported an error. Nothing more can be\nsaved to it until it is checked. A restart checks it.\nFiles that can still be read can be copied to another disk.", NAME)),
+            READ_ONLY => (RO_TITLE, alloc::format!("The disk of {} reported an error. Nothing more can be\nsaved to it until this computer is restarted.\nFiles that can still be read can be copied to another disk.", NAME)),
             _ => (b"Storage", alloc::format!("Saving works again on {}.", NAME)),
         }
     }
