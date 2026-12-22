@@ -2498,7 +2498,7 @@ pub fn record_ring3_kill(name: &str, vec: u8, err: u64, cr2: u64) { #[cfg(featur
     // SINKHOLE-1 (zeolite): the DNS resolver fixture is well-behaved (register + its own RW data pages —
     // the file/recv/response buffers). A kill is a real zeolite bug — its own counter, never the U1b
     // `killed_unexpected` count. Not in PROCS, so the launcher times out to FAIL on `ZEOLITE_DONE`.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+    #[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
     if name == "zeolite-resolver" {
         ZEOLITE_KILLED.fetch_add(1, Ordering::AcqRel);
         return;
@@ -2880,7 +2880,7 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
                     SOCK3_WITNESS.store(a0 as u32, Ordering::Release);
                     SOCK3_DONE.fetch_add(1, Ordering::AcqRel);
                 }
-                #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+                #[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
                 Some("zeolite-resolver") => {
                     // SINKHOLE-1: the DNS resolver fixture conveys its 8-bit witness bitmask as its exit
                     // STATUS (by name, the same idiom). `ZEOLITE_DONE` gates the launcher's read. Knob-off /
@@ -10982,7 +10982,7 @@ pub fn u2_probe_once() {
     }
     let sp = USER_BASE + USER_WINDOW_PAGES * PAGE_SIZE - 16;
     serial_println!(":: U2: HELLO.BIN loaded from FAT ({} bytes) -> ring 3 ::", bytes.len());
-    crate::arch::sched::spawn_user("u2-hello", USER_BASE, sp, cpu);
+    crate::arch::sched::spawn_user_preemptible("u2-hello", USER_BASE, sp, cpu, 0, alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new())); // ZEOLITEHOG (SR10256): a program read from the disk never runs masked (dispatch installs the kernel CR3 for 0). LINE-NEUTRAL
     // Async verdict on a sibling core if available (else the same AP, FIFO after u2-hello): reports
     // the loaded program's clean exit without blocking the interactive main loop.
     let vcpu = crate::arch::smp::worker_cpu(1).unwrap_or(cpu);
@@ -20729,7 +20729,7 @@ fn sock4_launcher(demo_cpu: usize) {
 // the match (M2) is label-boundary suffix (a blocked base domain sinkholes its subdomains).
 // =============================================================================
 
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 core::arch::global_asm!(
     r#"
     .globl unaos_user_zeolite_blob_start
@@ -21299,7 +21299,7 @@ unaos_user_zeolite_blob_end:
 "#
 );
 
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 unsafe extern "C" {
     static unaos_user_zeolite_blob_start: u8;
     static unaos_user_zeolite_blob_end: u8;
@@ -21307,16 +21307,16 @@ unsafe extern "C" {
 }
 
 /// The zeolite resolver fixture's witness bitmask (its exit status), routed by name in `SYS_EXIT`.
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 static ZEOLITE_WITNESS: AtomicU32 = AtomicU32::new(0);
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 static ZEOLITE_DONE: AtomicU32 = AtomicU32::new(0);
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 static ZEOLITE_KILLED: AtomicU32 = AtomicU32::new(0);
 
 /// Build the zeolite fixture slot (the sock2 shape): allocate a private slot, scrub the whole window,
 /// copy the blob into its RX-RO code page. `None` on slot-alloc failure.
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 fn zeolite_build() -> Option<U7xFix> {
     let slot = crate::arch::memory::alloc_user_space()?;
     let bstart = &raw const unaos_user_zeolite_blob_start as usize;
@@ -21342,7 +21342,7 @@ fn zeolite_build() -> Option<U7xFix> {
 /// on this large-stack task; build + spawn the `zeolite-resolver` fixture; wait (bounded) for its witness
 /// exit + socket teardown; print two verdict lines — the composition/forward leg (proves hermetically)
 /// and the sinkhole-serve leg (OK under the `dns` injector, PENDING under hermetic slirp).
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 fn zeolite_launcher(demo_cpu: usize) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
@@ -21549,8 +21549,8 @@ fn u8x_launcher(demo_cpu: usize) {
     // SINKHOLE-1 (zeolite, knob-on, x86-only): chain the ring-3 DNS resolver / sinkhole demo LAST, so its
     // lines land after every other demo. It gates on a NIC internally, so no-NIC configs skip cleanly.
     // Knob-off / aarch64 never emit its lines.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    zeolite_launcher(demo_cpu);
+    #[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
+    if cfg!(feature = "tests-at-boot") { zeolite_launcher(demo_cpu); } // ZEOLITEHOG (SR10256): the image lines arm `witness`, so the boot run needs the QEMU lanes' knob too
 #[cfg(all(feature = "witness", feature = "wc"))] { crate::video::winmenu::shotmenu_selftest(); } } // SHOTMENU — SO2's TYPEFACE HALF, and this is the LAST STATEMENT OF THE WHOLE DEMO CHAIN, which is the only place on the boot it can work. It opens the app menu through `strip::press_route` and then leaves it DOWN — no dismiss, no close, no focus restore — so `UNAOS_QMP_SHOT`'s screendump at `UNAOS_QMP_WAIT` (arroyo default `secs - 3`) photographs a desktop with the drop-down ON it. The SO2 ledger row has owed "a capture taken with a drop-down open" since render8; every capture since missed it because `winmenu::selftest` cleans up after itself, so by the time the camera fires there is nothing to photograph. WHY HERE AND NOT AT THE WITNESS LADDER'S TAIL, measured rather than reasoned: the first cut folded this call after `dock::apppin_selftest()` at `winx_launcher`'s tail, and the capture came back EMPTY — the wire says `:: SHOTMENU: … aligned=true :: PASS ::` and then, fourteen lines later, `[winmenu] dismiss reason=app-owner-change kind=app owner=1`, because `winx_launcher` is merely the FIRST of ten launchers on this task and the eight ring-3 demos after it (`winx2`/`winx3`/`winx7`/`winx8`/`pulsew`/`sock2-4`/`zeolite`) each spawn windows that take focus. An app-owner change dismisses an open dropdown on the next composite, so the ladder's tail is not late enough — only the chain's tail is. The last focus-moving event on the boot is the final `[dock] tile remove … reason=close` of the ring-3 sweep, which lands BEFORE `zeolite_launcher` prints, so from this statement to the shot the desktop is quiescent. OUTSIDE the `smolnet` cfg above it — folded onto the closing brace rather than onto `zeolite_launcher`'s line — so a no-NIC x86 build still takes the capture; it carries `witness` + `wc` of its own because `video/mod.rs:902` gates `pub mod winmenu` on `wc`. ⚠ SAME-LINE fold, line-NEUTRAL: `syscall.rs` panic `Location`s embed line numbers and this function's brace is the one place a call can be appended without renumbering anything below it.
 
 /// Build the U9x fixture slot — the `u8x_build` shape for the U9x blob (allocate, scrub the WHOLE window, copy

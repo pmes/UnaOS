@@ -683,7 +683,7 @@ fn poll_now(stack: &mut SmolStack) {
 /// `STACK` is held for ONE gated poll plus the check and RELEASED between iterations (M4: every TCP and UDP
 /// pump, not only `stack_recvfrom`), so the main loop's `net_tick` and another core's socket syscall get it
 /// between any two polls. `check` runs on the first pass even when no poll is due (a reply may already be
-/// buffered) and after every poll. Between polls the caller spins (`spin_loop`) — the TSC clock advances
+/// buffered) and after every poll. Between polls a kernel caller spins and a ring-3 one sleeps a tick — the TSC clock advances
 /// with IF clear, so the deadline holds in a masked syscall. `None` = budget spent (or no stack).
 fn pump_until<T>(budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
     let deadline = now_ms() + budget_ms;
@@ -707,7 +707,13 @@ fn pump_until<T>(budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option
             }
             return None;
         }
-        core::hint::spin_loop();
+        // ZEOLITEHOG (SR10256): a ring-3 task's socket call waits up to `RECV_MS` in a masked syscall: it sleeps a tick per
+        // pass, so its CPU runs others. No lock is held here (`STACK` went with the pass). Kernel callers spin as before.
+        if matches!(crate::arch::sched::current_user_cr3(), Some(c) if c != 0) && !crate::arch::sched::preemptoff::witness().0 {
+            crate::arch::sched::sleep_ticks(1);
+        } else {
+            core::hint::spin_loop();
+        }
     }
 }
 

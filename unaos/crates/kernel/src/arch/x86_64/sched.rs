@@ -2685,7 +2685,10 @@ pub fn spawn_user_in_space(
     target_cpu: usize,
     user_cr3: u64,
 ) -> u64 {
-    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, false, None)
+    // ZEOLITEHOG (SR10256): a private space is always preemptible (IF=1 in ring 3): masked was U1a's rule, kept by every later
+    // caller, and one polling program then owned its CPU. Only the shared window (`user_cr3 == 0`, the U1 witness fixtures,
+    // which share one stack and run one after another) is still cooperative.
+    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, user_cr3 != 0, None)
 }
 
 /// U3.5: like `spawn_user_in_space`, but the task drops to ring 3 PREEMPTIBLE (RFLAGS.IF set, so the
@@ -2705,9 +2708,8 @@ pub fn spawn_user_preemptible(
 }
 
 /// Shared ring-3 spawn: build the user task (cooperative or `preemptible`, with an optional external
-/// `kill` handshake), enqueue it on `target_cpu`, and poke that CPU. `spawn_user_in_space` (hence
-/// `spawn_user` and every U1a/U1b/U2/U2.5/U3 caller) passes `preemptible=false, kill=None`, so those
-/// tasks are built byte-identically to before U3.5.
+/// `kill` handshake), enqueue it on `target_cpu`, and poke that CPU. `spawn_user_in_space` passes `kill=None`, and
+/// `preemptible` for a private space; `spawn_user` (the shared window) stays cooperative.
 fn spawn_user_inner(
     name: &'static str,
     user_entry: u64,
