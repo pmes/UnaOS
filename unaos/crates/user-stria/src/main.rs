@@ -54,6 +54,8 @@
 //   `:: STRIA: open path=<p> tracks=v:<codec|none> a:<codec|none> dur_ms=<n> size=<w>x<h> bytes=<n> need_kib=<n> room_kib=<n> ::`
 //   `:: STRIA: open path=<p> -> FAIL reason=<r> ::` (and the window says why)
 //   `:: STRIA: audio handle=<h> rate=<r> underruns=<u> state=<open|refused|end> ::` (h < 0 = the open's errno)
+//   `:: STRIA: slow frames=<shown>/<decoded> late_max_ms=<n> ::` once a film, never under the self-test: the window says
+//   SLOW_WORDS (STRIASLOWWORDS)
 //   `:: STRIA: frame n=<n> pts_ms=<p> late_ms=<l> ::` every 30th picture shown
 //   `:: STRIA: end -> PASS|FAIL|UNSHOWN frames=<n> audio=<ok|gaps|none> drift_ms=<n> film_gap_ms=<n> film_underruns=<n> film_shown=<shown>/<pictures> late_max_ms=<n> dropped=<n> errs=<n> clock=<audio|wall> film_pic_ms=<n>/<frame> film_snd_ms=<n> ::`
 //   (the first 120 bytes after `-> ` are what the kernel's reader keeps: the three judged numbers come before the rest;
@@ -115,6 +117,13 @@ const FLOOR_GAP_MS: u64 = 500;
 const FLOOR_UNDERRUNS: i64 = 10;
 const FLOOR_RATIO: u64 = 4;
 const FLOOR_LATE_MS: u64 = 500;
+/// STRIASLOWWORDS: what the window says, once a film, when an ordinary play misses the ratio or the lateness; for how long
+/// while pictures still come (the last picture keeps it); how many pictures the ratio is judged over while playing; and
+/// how long after a start or a seek lateness is the seek's own (the pictures are decoded up to it).
+const SLOW_WORDS: &str = "This computer is too slow to show every picture of this film.";
+const SLOW_SAY_MS: u64 = 6_000;
+const SLOW_MIN: u64 = 60;
+const SLOW_SETTLE_MS: u64 = 2_000;
 /// A written end of stream that has not played out by then is taken as played.
 const DRAIN_MS: u64 = 4_000;
 /// The default file when none is named (the staged sample, its card twin under a UnaFS root).
@@ -377,6 +386,10 @@ pub struct Session {
     snd_ms: u64,
     decoded: u64,
     by_audio: u64,
+    /// STRIASLOWWORDS: when the pictures last started or were sought, whether one came too late since, when the window said so.
+    since: u64,
+    behind: bool,
+    slow_at: Option<u64>,
     /// Packets the decoder refused, and those of them from `skip_until` on: pictures the film owed.
     errs: u64,
     lost: u64,
@@ -460,6 +473,9 @@ impl Session {
             snd_ms: 0,
             decoded: 0,
             by_audio: 0,
+            since: now_ms(),
+            behind: false,
+            slow_at: None,
             errs: 0,
             lost: 0,
             note: None,
@@ -790,6 +806,7 @@ impl Session {
         self.shown += 1;
         self.sync_sum += late;
         self.late_max = self.late_max.max(late);
+        self.behind |= late > FLOOR_LATE_MS && now_ms().saturating_sub(self.since) > SLOW_SETTLE_MS;
         if self.on_audio {
             self.by_audio += 1;
         }
@@ -797,6 +814,13 @@ impl Session {
             Line::new(b":: STRIA: frame n=").dec(self.shown as i64).put(b" pts_ms=").dec(t as i64).put(b" late_ms=").dec(late as i64).put(b" ::").wire();
         }
         true
+    }
+
+    /// STRIASLOWWORDS: the pictures miss the ratio or the lateness. Damaged pictures are not the computer's slowness, so
+    /// they are not counted here.
+    fn too_slow(&self) -> bool {
+        let n = self.shown + self.dropped;
+        self.behind || (n >= if self.ended { 1 } else { SLOW_MIN } && self.shown * FLOOR_RATIO < n)
     }
 
     /// Both halves done: the pictures shown or passed, the sound played out (or gone).
@@ -915,6 +939,7 @@ impl Session {
             l.wire();
         }
         self.media_ms = ms;
+        self.since = now_ms();
         self.ended = false;
         if self.playing {
             self.audio_restart(ms);
@@ -929,6 +954,7 @@ impl Session {
             return;
         }
         self.last_ms = now_ms();
+        self.since = self.last_ms;
         if on {
             if self.ended {
                 self.playing = true;
@@ -1238,6 +1264,15 @@ pub extern "C" fn _start() -> ! {
             }
             s.audio_stop();
             dirty = true;
+        }
+        // STRIASLOWWORDS: said once a film, while the window can be seen, drawn into each picture before it is presented (so it does not flash)
+        if armed.is_none() && win.visible() && s.slow_at.is_none() && s.too_slow() {
+            s.slow_at = Some(now);
+            dirty = true;
+            Line::new(b":: STRIA: slow frames=").dec(s.shown as i64).put(b"/").dec((s.shown + s.dropped) as i64).put(b" late_max_ms=").dec(s.late_max as i64).put(b" ::").wire();
+        }
+        if dirty && s.slow_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS) {
+            caption(&mut win.fb, SLOW_WORDS);
         }
         // The bar: on every picture, every second of the clock, and every transport act.
         let sec = s.media_ms / 1000 + if s.playing { 0 } else { 1 << 40 };
