@@ -1,10 +1,10 @@
 //! CHARTER: Kernel — kernel-by-ruling (the post journal: drivers, a fault handler and the bus post here with no heap and no lock held; the desktop program reads it)
 //!
-//! POSTBOX (SHELLPLAT "Elessar" S3, LEDGER SR10297): what the kernel keeps of a notification. Moved out of `notify.rs` (B418,
-//! NOTIFYCENTER B622) and `toast.rs` (B395, REFUSALUI B468): the queue every producer posts into, the session's journal, the
+//! POSTBOX (SHELLPLAT "Elessar" S3, LEDGER SR10297): what the kernel keeps of a notification. Out of the former `notify.rs` (B418,
+//! NOTIFYCENTER B622) and `toast.rs` (B395, REFUSALUI B468), whose drawing and rules are ring 3's (`crates/user-elessar`): the queue every producer posts into, the session's journal, the
 //! action a post's button runs, and the glass-launch provenance `Program stopped` reads.
 //!
-//! - **Posting** is QUEUE-ONLY ([`post_full`], [`post_quiet`], [`post`], [`post_answer`], `crate::video::notify`): `try_lock`,
+//! - **Posting** is QUEUE-ONLY ([`post_full`], [`post_quiet`], [`post`], [`post_answer`]): `try_lock`,
 //!   no heap, no `wm` — a bus verb, a driver's hot-plug path and a fault handler may all call it. A contended or full queue
 //!   counts a drop.
 //! - **The journal** is the session's posts in memory, oldest first, each with its poster, words, time and READ flag. Its size
@@ -13,7 +13,9 @@
 //!   Wire: `[postbox] trimmed app=<a> n=<entries dropped so far, this boot>`, said at each power of two.
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
+
+use notice_core::wire;
 
 /// No action (a press dismisses).
 pub const ACT_NONE: u8 = 0;
@@ -53,6 +55,8 @@ pub struct Note {
     pub at: u64,
     /// NOTIFYCENTER (B622): seen in the open Center (a card's timeout never sets it).
     pub read: bool,
+    /// A card showed it (a program started again does not show it twice).
+    pub shown: bool,
 }
 
 fn put(dst: &mut [u8], src: &[u8]) -> u8 {
@@ -65,7 +69,7 @@ fn put(dst: &mut [u8], src: &[u8]) -> u8 {
 }
 
 impl Note {
-    pub const EMPTY: Note = Note { app: [0; AL], al: 0, title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; BL], bl: 0, act: 0, arg: [0; XL], xl: 0, quiet: false, seq: 0, at: 0, read: false };
+    pub const EMPTY: Note = Note { app: [0; AL], al: 0, title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; BL], bl: 0, act: 0, arg: [0; XL], xl: 0, quiet: false, seq: 0, at: 0, read: false, shown: false };
     fn make(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> Note {
         let mut n = Note::EMPTY;
         n.set_app(app);
@@ -162,6 +166,13 @@ pub fn disk_full(vol: &str, free_mb: u64, trash: &str) -> bool {
 
 /// The service pass takes what was posted, oldest first, each with its app filled in.
 pub fn drain() -> Vec<Note> {
+    if HELD.load(Ordering::Acquire) != 0 {
+        return Vec::new(); // a fixture's posts: its own to read
+    }
+    take_queue()
+}
+
+fn take_queue() -> Vec<Note> {
     let mut v: Vec<Note> = {
         let Some(mut g) = INQ.try_lock() else { return Vec::new() };
         let n = core::mem::take(&mut g.n);
@@ -187,8 +198,12 @@ pub fn fixture_drain() {
     INQ.lock().n = 0;
 }
 
-/// A fixture sets the live queue aside; [`fixture_hold_restore`] puts it back.
+/// Fixtures holding the queue.
+static HELD: AtomicU32 = AtomicU32::new(0);
+
+/// A fixture sets the live queue aside (the service leaves it alone meanwhile); [`fixture_hold_restore`] puts it back.
 pub fn fixture_hold() -> Queue {
+    HELD.fetch_add(1, Ordering::AcqRel);
     let mut g = INQ.lock();
     let was = *g;
     g.n = 0;
@@ -197,6 +212,12 @@ pub fn fixture_hold() -> Queue {
 
 pub fn fixture_hold_restore(q: Queue) {
     *INQ.lock() = q;
+    HELD.fetch_sub(1, Ordering::AcqRel);
+}
+
+/// What a fixture posted while it holds the queue.
+pub fn fixture_take() -> Vec<Note> {
+    take_queue()
 }
 
 // ── the journal ──────────────────────────────────────────────────────────────────────────────────────────
@@ -232,7 +253,7 @@ impl Journal {
         self.seq = self.seq.wrapping_add(1).max(1);
         n.seq = self.seq;
         n.at = now;
-        n.read = false;
+        (n.read, n.shown) = (false, false);
         if self.count(n.app()) >= self.share() {
             self.trim(n);
         } else if self.v.len() >= self.cap {
@@ -281,6 +302,244 @@ pub fn journal_restore(j: Journal) {
     let seq = g.seq; // seqs never repeat in a boot: a press on a fixture's row can name no live post
     *g = j;
     g.seq = seq;
+}
+
+// ── the desktop program's side (S6): what it is told, what it reads, what it reports ─────────────────────
+//
+// The program decides (rules, Do Not Disturb, the sound, what is a card) and draws; the journal, the bell's press and a
+// post's action are the kernel's. Presses and alerts are latched here from their routers (atomics only) and sent by
+// [`service`]. With no program running the badge reads 0 and a bell press is dropped with a line; posts are kept.
+// Wire: `[postbox] filed seq=<n> app=<a> title=<t>`, `[postbox] tone -> requested|busy|nopath`, `[notify] bell press …`.
+
+/// The program's own report (`BADGE`): what the bell's badge shows, and whether the Center is open.
+static UNREAD: AtomicU32 = AtomicU32::new(0);
+static CENTER_OPEN: AtomicBool = AtomicBool::new(false);
+static BAR_STALE: AtomicBool = AtomicBool::new(false);
+/// The latest bell event owed to the program (`wire::BELL_*`, 0 = none), and the last one latched (a fixture reads it).
+static BELL: AtomicU8 = AtomicU8::new(0);
+static BELL_LAST: AtomicU8 = AtomicU8::new(0);
+static ALERT_OWED: AtomicBool = AtomicBool::new(false);
+/// The post whose action a press asked for.
+static ACT_OWED: AtomicU32 = AtomicU32::new(0);
+
+/// The unread count the bell's badge shows (lock-free: the bar's painter reads it).
+pub fn unread() -> u32 {
+    UNREAD.load(Ordering::Relaxed)
+}
+/// The Center is open (the bell draws lit).
+pub fn center_open() -> bool {
+    CENTER_OPEN.load(Ordering::Relaxed)
+}
+/// The bar's signature term: the badge and the Center's open state.
+pub fn bar_sig() -> u64 {
+    unread() as u64 | (center_open() as u64) << 32
+}
+/// `BADGE`, and 0 / closed when the program ends.
+pub fn badge(n: u32, open: bool) {
+    if UNREAD.swap(n, Ordering::AcqRel) != n || CENTER_OPEN.swap(open, Ordering::AcqRel) != open {
+        BAR_STALE.store(true, Ordering::Release);
+    }
+    CENTER_OPEN.store(open, Ordering::Release);
+}
+
+fn bell(what: u8) {
+    BELL_LAST.store(what, Ordering::Relaxed);
+    BELL.store(what, Ordering::Release);
+}
+/// The last bell event latched (a fixture).
+pub fn bell_last() -> u8 {
+    BELL_LAST.load(Ordering::Relaxed)
+}
+/// SOFTY3 (B651): the calendar flyout opens the Center with itself and closes it with itself.
+pub fn request_center(open: bool) {
+    bell(if open { wire::BELL_OPEN } else { wire::BELL_CLOCK_CLOSED });
+}
+/// A dialog (an alert) went up: the program decides whether it sounds. Any context.
+pub fn alert() {
+    ALERT_OWED.store(true, Ordering::Release);
+}
+
+/// `strip::press_route`'s arm, ahead of the menus and behind the program's own layers: the bell toggles the Center; a press
+/// outside the open Center closes it and is spent. Atomics only.
+pub fn bell_press_at(x: i32, y: i32) -> bool {
+    use super::{menubar, softy, status, statusmenu};
+    let Some((pw, ph)) = panel().filter(|_| x >= 0 && y >= 0) else { return false };
+    let (px, py) = (x as usize, y as usize);
+    if let Some(b) = menubar::bell_box_abs(pw, ph) {
+        let near = |lo: usize, hi: usize| py >= b.1 && py < b.1 + b.3 && px >= lo && px < hi;
+        let on = near(b.0, b.0 + b.2);
+        if on || near(b.0.saturating_sub(b.2), b.0 + 2 * b.2) {
+            let what = if !on { "miss" } else if center_open() { "center-close" } else { "center-open" };
+            serial_println!("[notify] bell press at=({},{}) box=({},{},{},{}) -> {}", px, py, b.0, b.1, b.2, b.3, what);
+        }
+        if on {
+            // SMALLFIX4: a status menu that is down closes first — one press switches
+            let i = statusmenu::open_item();
+            if i != status::ITEM_NONE {
+                super::crystal::dismiss_for_switch();
+                serial_println!("[notify] switch from={} to=center", status::item_name(i));
+            }
+            bell(wire::BELL_TOGGLE);
+            return true;
+        }
+    }
+    if !center_open() {
+        return false;
+    }
+    if let Some(i) = statusmenu::item_at(pw, ph, px, py) {
+        // SMALLFIX4: the Center closes and the status item opens on this press
+        bell(wire::BELL_CLOSE);
+        serial_println!("[notify] switch from=center to={}", status::item_name(i));
+        return false;
+    }
+    if super::look::is_softy() && softy::startmenu::open_kind() == 2 {
+        return false; // SOFTY3 (B651): the Center is the calendar's while that flyout is open
+    }
+    bell(wire::BELL_CLOSE);
+    true
+}
+
+/// One pass (`wmcap::service`): file what was posted, tell the program, run the action a press asked for.
+pub fn service() {
+    let wake = |kind: u8, p: &[u8]| super::wmcap::event(kind, p);
+    for n in drain() {
+        super::notifypane::seen(n.app());
+        let n = journal().file(n, crate::arch::ms());
+        serial_println!("[postbox] filed seq={} app={} title={}", n.seq, s(n.app()), s(n.title()));
+        let _ = wake(una_abi::SHELL_EV_POST, &n.seq.to_le_bytes());
+    }
+    let b = BELL.swap(0, Ordering::AcqRel);
+    if b != 0 && !wake(una_abi::SHELL_EV_BELL, &[b]) {
+        serial_println!("[notify] bell press dropped (no desktop program took it)");
+    }
+    if ALERT_OWED.swap(false, Ordering::AcqRel) {
+        let _ = wake(una_abi::SHELL_EV_ALERT, &[]);
+    }
+    let seq = ACT_OWED.swap(0, Ordering::AcqRel);
+    if seq != 0 {
+        let n = journal().v.iter().find(|n| n.seq == seq).copied();
+        if let Some(n) = n {
+            run_action(&n);
+        }
+    }
+    if BAR_STALE.swap(false, Ordering::AcqRel) {
+        super::wm::composite(); // the badge is bar chrome
+    }
+}
+
+/// `POST_LIST`: the journal's posts after `after`, oldest first, as many as `cap` bytes hold.
+pub fn list(after: u32, cap: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for n in journal().v.iter().filter(|n| n.seq > after) {
+        let bit = |on: bool, b: u8| if on { b } else { 0 };
+        let flags = bit(n.read, wire::P_READ) | bit(n.quiet, wire::P_QUIET) | bit(n.shown, wire::P_SHOWN) | bit(n.act != ACT_NONE, wire::P_ACT);
+        let p = wire::Post { seq: n.seq, at: n.at, flags, app: n.app(), title: n.title(), line: n.line(), label: n.label() };
+        if !wire::post_put(&mut out, cap, &p) {
+            break;
+        }
+    }
+    out
+}
+
+/// `POST_LIST`'s picture form: post `seq`'s poster's icon, `side` square; empty = no such post or no icon now.
+pub fn icon(seq: u32, side: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let Some(n) = journal().v.iter().find(|n| n.seq == seq).copied() else { return out };
+    crate::fs::appres::key_icon(side, s(n.app()), |argb| {
+        if out.is_empty() && out.try_reserve(argb.len() * 4).is_ok() {
+            argb.iter().for_each(|p| out.extend_from_slice(&p.to_le_bytes()));
+        }
+    });
+    out
+}
+
+/// `POST_READ`: what the person saw or took away. `false` = no such post or no such `how`.
+pub fn mark(seq: u32, how: u64) -> bool {
+    let mut j = journal();
+    if how == wire::HOW_CLEAR {
+        serial_println!("[notify] clear n={}", j.v.len());
+        j.v.clear();
+        return true;
+    }
+    let Some(k) = j.v.iter().position(|n| n.seq == seq) else { return false };
+    match how {
+        wire::HOW_READ => j.v[k].read = true,
+        wire::HOW_SHOWN => j.v[k].shown = true,
+        wire::HOW_DISMISS => {
+            j.v.remove(k);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// `POST_ACT`: the post's own stored action, run by [`service`] (undo writes the disk, Quarry repaints).
+pub fn act(seq: u32) -> bool {
+    let mut j = journal();
+    let Some(n) = j.v.iter_mut().find(|n| n.seq == seq && n.act != ACT_NONE) else { return false };
+    n.read = true;
+    ACT_OWED.store(seq, Ordering::Release);
+    true
+}
+
+/// `TONE`: the alert sound, mixed over what plays; refused only while one sounds.
+pub fn tone() {
+    #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+    let r = crate::drivers::hda::play::request_alert().err().unwrap_or("requested");
+    #[cfg(not(all(target_arch = "x86_64", feature = "hda-tone")))]
+    let r = "nopath";
+    TONES.fetch_add(1, Ordering::Relaxed);
+    serial_println!("[postbox] tone -> {}", r);
+}
+static TONES: AtomicU32 = AtomicU32::new(0);
+/// Tones asked for this boot.
+pub fn tones() -> u32 {
+    TONES.load(Ordering::Relaxed)
+}
+
+fn panel() -> Option<(usize, usize)> {
+    let fb = *super::WRITER.lock();
+    fb.is_ready().then(|| (fb.info().width, fb.info().height))
+}
+
+/// `DISPLAY_GET`: the panel, the scale, the look, the text and where the kernel's bar and taskbar leave the Center.
+pub fn display() -> wire::Display {
+    use super::{metrics, softy, text, theme, wm};
+    let Some((pw, ph)) = panel() else { return wire::Display::default() };
+    let (s2, line) = (metrics::s2().max(1), text::grid_cell().1);
+    let (sw, sh) = (metrics::size(notice_core::lay::CENTER.0), metrics::size(notice_core::lay::CENTER.1));
+    let (cx, cy) = if super::look::is_softy() {
+        // SOFTY3 (B651): above the taskbar; left of the calendar while that is open
+        let gap = softy::palette::px(softy::palette::FLY_GAP);
+        let x = match softy::startmenu::rect() {
+            Some((fx, _, _, _)) if softy::startmenu::open_kind() == 2 && fx >= sw + 2 * gap => fx - gap - sw,
+            _ => pw.saturating_sub(sw + gap),
+        };
+        (x, softy::taskbar::top(pw, ph).saturating_sub(gap + sh))
+    } else {
+        (pw.saturating_sub(sw + metrics::size(8)), wm::TITLE_H() + metrics::size(4))
+    };
+    let locale = crate::clock::locale::current();
+    let local_min = crate::clock::try_unix_now().map_or(u32::MAX, |u| (locale.local(u).0 / 60 % 1440) as u32);
+    let bit = |on: bool, b: u32| if on { b } else { 0 };
+    let look = bit(theme::is_dark(), wire::LOOK_DARK) | bit(theme::contrast(), wire::LOOK_CONTRAST) | bit(super::look::is_softy(), wire::LOOK_SOFTY)
+        | bit(locale.h24(), wire::LOOK_H24) | (theme::accent_index() as u32) << 8 | (theme::highlight_index() as u32) << 16;
+    // The UI text is `font_size` CSS px at the panel's ppi; the cell the size gives is `line`, which is what the kernel keeps.
+    let css = line * 26 / (super::font::CELL_H * s2);
+    wire::Display {
+        panel_w: pw as u32, panel_h: ph as u32, scale_x100: s2 as u32 * 50, ui_px_x100: css as u32 * 100 * super::dpi::face_ppi().max(1) / 96, ui_line: line as u32,
+        work_top: wm::TITLE_H() as u32, center_x: cx as u32, center_y: cy as u32, look, local_min,
+    }
+}
+
+/// The record changed since the last look (the clock aside): the program is told.
+pub fn display_service() {
+    static LAST: crate::sync::Mutex<Option<wire::Display>> = crate::sync::Mutex::new(None);
+    let d = wire::Display { local_min: 0, ..display() };
+    let moved = core::mem::replace(&mut *LAST.lock(), Some(d)).is_some_and(|was| was != d);
+    if moved {
+        let _ = super::wmcap::event(una_abi::SHELL_EV_DISPLAY, &[]);
+    }
 }
 
 // ── what a post's button does ────────────────────────────────────────────────────────────────────────────

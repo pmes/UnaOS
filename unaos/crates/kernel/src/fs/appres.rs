@@ -651,26 +651,30 @@ pub fn selftest() {
 /// `stride`-wide surface of `h` rows — the GENERIC icon when the key names no known program (a notification always
 /// carries an icon). Never waits on a lock; `false` when nothing was drawn (a lock was held: the caller's fallback).
 pub fn blit_key_icon(px: &mut [u32], stride: usize, h: usize, x: usize, y: usize, size: usize, key: &str) -> bool {
-    let blit = |argb: &[u32], px: &mut [u32]| {
+    key_icon(size, key, |argb| {
         for r in 0..size.min(h.saturating_sub(y)) {
             for c in 0..size.min(stride.saturating_sub(x)) {
                 let d = &mut px[(y + r) * stride + x + c];
                 *d = over(argb[r * size + c], *d);
             }
         }
-    };
-    if with_pix(key, size, |argb| blit(argb, px)).is_some() {
+    })
+}
+
+/// The same icon's own pixels (straight-alpha 0xAARRGGBB, `size` square), handed to `blit`.
+pub fn key_icon(size: usize, key: &str, mut blit: impl FnMut(&[u32])) -> bool {
+    if with_pix(key, size, |argb| blit(argb)).is_some() {
         return true;
     }
     if let Some(p) = PIX.try_lock() {
         if let Some(g) = p.iter().find(|p| p.key == "generic" && p.size == size) {
-            blit(&g.argb, px);
+            blit(&g.argb);
             return true;
         }
     }
     let g = app_from_block("generic", "builtin:generic", "builtin", GENERIC, "builtin");
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::APPRES_PIX); let Some(argb) = render(&g, size) else { return false }; // FACELEAK (MEMLINE3 B845): as in `with_pix`. LINE-NEUTRAL fold, code first
-    blit(&argb, px);
+    blit(&argb);
     if let Some(mut p) = PIX.try_lock() {
         if p.len() >= 64 {
             p.remove(0);

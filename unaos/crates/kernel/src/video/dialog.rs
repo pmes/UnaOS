@@ -196,7 +196,7 @@ pub fn post(d: Dlg) -> bool {
         return false;
     }
     g.pend = Some(d);
-    if !HEADLESS.load(Ordering::Relaxed) { super::notifypane::alert(); } // NOTIFYPANE (B435): an alert sounds (latched; NOTIFY's pass decides)
+    if !HEADLESS.load(Ordering::Relaxed) { super::postbox::alert(); } // an alert sounds (latched; the desktop program decides, by the rule of `system`)
     true
 }
 
@@ -1095,7 +1095,9 @@ pub fn refusalui_selftest() {
     if let Some(n) = una_abi::dialog_body(7, b"Saved", b"fixture", &[b"Undo"], &mut b) {
         let (q0, r0) = (super::postbox::queued(), REPLIED.load(Ordering::Relaxed));
         if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::postbox::queued() == q0 + 1 && !is_up() {
-            let pressed = super::notify::answer_leg();
+            // the button's press, as `POST_ACT` runs it: the post's own stored action
+            let n = super::postbox::fixture_take().pop();
+            let pressed = n.is_some_and(|n| n.act == super::postbox::ACT_ANSWER && n.has_button() && { super::postbox::run_action(&n); true });
             if pressed && REPLIED.load(Ordering::Relaxed) == r0 + 1 {
                 toast_action = "answered";
             }
@@ -1170,6 +1172,15 @@ fn view_leg(d: &Dlg, raise: &dyn Fn() -> bool) -> (u32, bool, bool) {
         None => LAST.load(Ordering::Relaxed) == 1,
     };
     (primary, ret, esc)
+}
+
+/// `tests toastcap` (B674): every caller's button row has one primary, Return accepts, Esc dismisses. (Its card half is the
+/// desktop program's: `notice_core`'s host tests and `tests elessar`.)
+pub fn toastcap_selftest() {
+    let (dialogs, primary_max, ret, esc) = toastcap_leg();
+    let ok = dialogs > 0 && primary_max == 1 && ret && esc;
+    let w = |b: bool| if b { "ok" } else { "FAIL" };
+    serial_println!(":: TOASTCAP: dialogs={} primary_max={} return={} esc={} -> {} ::", dialogs, primary_max, w(ret), w(esc), if ok { "PASS" } else { "FAIL" });
 }
 
 /// `tests toastcap`'s dialog half: `(views, primary_max, return_ok, esc_ok)`, primary_max read as 0 when a view

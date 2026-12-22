@@ -379,17 +379,17 @@ pub static SCHEMA: &[Key] = &[
     },
     Key {
         ns: "system", key: "notify.dnd", kind: Kind::Bool, default: Default::Bool(false),
-        writers: &[Writer::Settings, Writer::Program], reader: "kernel NOTIFY (`video/notify.rs`)",
+        writers: &[Writer::Settings, Writer::Program], reader: "the desktop program (`crates/user-elessar`); Settings (`video/notifypane.rs`)",
         doc: "Do Not Disturb: notifications collect silently in the Notification Center (the bell counts them, no card shows, no sound) (NOTIFY, MACPARITY row 24). Edited in Settings > Notifications; stored in settings/notify (NOTIFYPANE B435).",
     },
     Key {
         ns: "system", key: "notify.dnd_from", kind: Kind::Int { min: 0, max: 23 }, default: Default::Int(0),
-        writers: &[Writer::Settings], reader: "kernel NOTIFYPANE (`video/notifypane.rs`)",
+        writers: &[Writer::Settings], reader: "the desktop program (`crates/user-elessar`); Settings (`video/notifypane.rs`)",
         doc: "Do Not Disturb's schedule: the local hour it starts (0..23); equal to `notify.dnd_until` = no schedule (NOTIFYPANE B435).",
     },
     Key {
         ns: "system", key: "notify.dnd_until", kind: Kind::Int { min: 0, max: 23 }, default: Default::Int(0),
-        writers: &[Writer::Settings], reader: "kernel NOTIFYPANE (`video/notifypane.rs`)",
+        writers: &[Writer::Settings], reader: "the desktop program (`crates/user-elessar`); Settings (`video/notifypane.rs`)",
         doc: "Do Not Disturb's schedule: the local hour it ends (0..23, wrapping midnight); equal to `notify.dnd_from` = no schedule (NOTIFYPANE B435).",
     },
     Key {

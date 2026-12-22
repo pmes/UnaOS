@@ -3139,7 +3139,7 @@ fn take_at(tab: usize) -> (usize, bool) {
 }
 
 // ── NOTIFYPANE (rmbp-ledger B435, MACPARITY rows 24/26) — the Notifications tab ─────────────────────────────────────
-// Row 0 Do Not Disturb (NOTIFY's cell, `notify::set_dnd`, moved here from General row 8); row 1 its schedule, from / until
+// Row 0 Do Not Disturb (`notifypane::set_dnd`, moved here from General row 8); row 1 its schedule, from / until
 // a local hour stepped by -/+ (equal = no schedule); row 2 the column heads; rows 3..=8 the apps NOTIFY has seen (its
 // posts) and the stored stanzas: Allow, Banner/Center, Sound; row 9 the `settings/notify` link. Every change applies
 // LIVE in `notifypane`'s cell and latches ONE store write drained on NOTIFY's service pass (never a bus call here).
@@ -3157,7 +3157,7 @@ const NP_STEPS: [usize; 4] = [TRACK_X, TRACK_X + 90, TRACK_X + 150, TRACK_X + 24
 
 fn paint_notifypane(st: &mut State) {
     let np = super::notifypane::window();
-    let dnd = super::notify::dnd();
+    let dnd = super::notifypane::dnd();
     let rows = super::notifypane::rows();
     let shown = rows.len().min(NP_APP_ROWS);
     if shown > 0 { groups(st, &[(0, 1), (NP_ROW0, NP_ROW0 + shown - 1)]); } else { groups(st, &[(0, 1)]); }
@@ -3190,8 +3190,8 @@ fn press_notifypane(row: usize, cx: usize) {
     let on_box = |x: usize| cx >= x && cx < x + 24;
     match row {
         0 if cx >= TOG_X && cx < TOG_X + draw::DIMS.toggle_w => { // SETTINGSCRAFT: the switch, right-aligned
-            let on = !super::notify::dnd();
-            super::notify::set_dnd(on, true);
+            let on = !super::notifypane::dnd();
+            super::notifypane::set_dnd(on);
             say("notify_dnd", if on { "1" } else { "0" }, true);
         }
         1 => {
@@ -4074,7 +4074,7 @@ pub fn selftest_map() {
             || !placed(r)
             || MAP[..i].iter().any(|o| o.tab == r.tab && o.row == r.row)
     }).count();
-    let same = key::LOOK == prefs_core::appearance::LOOK_KEY && key::NOTIFY_DND == super::notify::KEY_DND
+    let same = key::LOOK == prefs_core::appearance::LOOK_KEY && key::NOTIFY_DND == super::notifypane::KEY_DND
         && key::NOTIFY_DND_FROM == super::notifypane::KEY_DND_FROM && key::NOTIFY_DND_UNTIL == super::notifypane::KEY_DND_UNTIL;
     // The search leg: the hardest row (most keys; the first such in table order), or the first row no text reaches.
     let mut hard: Option<(usize, String)> = None;

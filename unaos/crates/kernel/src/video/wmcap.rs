@@ -188,10 +188,22 @@ mod live {
         false
     }
 
+    /// The person pressed on the program's glass within this: it may run a post's action (presence, not consent: R2.6).
+    const PRESENCE_MS: u64 = 2000;
+    /// `POST_LIST`'s most bytes per call, and its largest picture's side.
+    const LIST_MAX: usize = 32 * 1024;
+    const ICON_MAX: usize = 256;
+
+    /// `b` to the caller's `to`: its length.
+    fn out(to: u64, b: &[u8]) -> i64 {
+        if crate::arch::syscall::desk_copy_out(to, b) { b.len() as i64 } else { una_abi::EFAULT }
+    }
+
     /// A holder's op.
     pub(super) fn op_for_holder(op: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         use crate::arch::syscall as sc;
-        use crate::video::wm::layers;
+        use crate::video::{postbox, wm::layers};
+        use notice_core::wire;
         let word = match op {
             una_abi::SHELL_OP_LAYER_INPUT => "layer-input",
             una_abi::SHELL_OP_POST_READ => "post-read",
@@ -236,6 +248,29 @@ mod live {
                 }
                 layers::pointer_stale();
                 layers::set_input(id, owner, &rects[..n])
+            }
+            una_abi::SHELL_OP_DISPLAY_GET => {
+                let b = postbox::display().to_bytes();
+                if a2 < b.len() as u64 { una_abi::EINVAL } else { out(a1, &b) }
+            }
+            una_abi::SHELL_OP_POST_LIST if a3 & wire::POST_ICON != 0 => {
+                let (side, room) = ((a3 >> 32 & 0xFFFF) as usize, (a3 & 0xFFFF_FFFF) as usize);
+                if side == 0 || side > ICON_MAX || room < side * side * 4 { una_abi::EINVAL } else { out(a2, &postbox::icon(a1 as u32, side)) }
+            }
+            una_abi::SHELL_OP_POST_LIST => out(a2, &postbox::list(a1 as u32, (a3 as usize).min(LIST_MAX))),
+            una_abi::SHELL_OP_POST_READ => if postbox::mark(a1 as u32, a2) { 0 } else { una_abi::EINVAL },
+            una_abi::SHELL_OP_POST_ACT if !layers::pressed_within(PRESENCE_MS) => {
+                serial_println!("[elessar] refused op=post-act reason=no-press");
+                una_abi::EACCES
+            }
+            una_abi::SHELL_OP_POST_ACT => if postbox::act(a1 as u32) { 0 } else { una_abi::EINVAL },
+            una_abi::SHELL_OP_BADGE => {
+                postbox::badge(a1.min(u32::MAX as u64) as u32, a2 != 0);
+                0
+            }
+            una_abi::SHELL_OP_TONE => {
+                postbox::tone();
+                0
             }
             una_abi::SHELL_OP_READY => {
                 READY_AT.store(crate::arch::ms().max(1), Relaxed);
@@ -341,6 +376,7 @@ mod live {
     }
 
     fn said_exit(why: &str, born: u64) {
+        crate::video::postbox::badge(0, false);
         serial_println!("[elessar] exit cause={} uptime_ms={}", why, crate::arch::ms().saturating_sub(born));
     }
 
@@ -355,11 +391,13 @@ mod live {
     /// in the desk-start task.
     pub fn service() {
         static LAST: AtomicU64 = AtomicU64::new(0);
+        crate::video::postbox::service();
         let now = crate::arch::ms();
         if now.saturating_sub(LAST.load(Relaxed)) < PASS_MS {
             return;
         }
         LAST.store(now, Relaxed);
+        crate::video::postbox::display_service();
         if RESYNC.swap(false, AcqRel) {
             let _ = event(una_abi::SHELL_EV_RESYNC, &[]);
         }

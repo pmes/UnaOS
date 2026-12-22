@@ -1228,11 +1228,11 @@ pub mod desktopbuild;
 pub mod capture;
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod loginitems;
-// DIALOG (B395, MACPARITY rows 23/34): THE alert widget (app-modal, sheets, the power confirms) and the one-line toast NOTIFY grows from. Same gate as crystal; at the tail so no line above moves.
+// DIALOG (B395, MACPARITY rows 23/34): THE alert widget (app-modal, sheets, the power confirms). Same gate as crystal; at the tail so no line above moves.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod dialog;
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-pub mod toast; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] pub mod notify; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] pub mod notifypane; // NOTIFYPANE (B435): the per-app rules, the DND schedule, the alert sound. NOTIFY (B418, MACPARITY row 24): the stack, the Center, the bell's count — the toast's queue grows into it. Same-line fold, code before comment.
+pub mod notifypane; // NOTIFYPANE (B435): Settings' per-app rules and Do Not Disturb. What a post becomes on the glass is the desktop program's (`crates/user-elessar`), over `postbox`.
 // BEZEL (B405, MACPARITY row 26): the brightness / volume bezel — a compositor draw (the toast's row), armed by the keys. Same gate as brightkeys; at the tail so no line above moves.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod bezel;
@@ -1303,6 +1303,6 @@ pub mod look; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_
 pub mod wmcap;
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod elessarapp;
-// POSTBOX (SHELLPLAT S3): the posts' queue, journal and actions, out of `notify` and `toast`.
+// POSTBOX (SHELLPLAT S3): the posts' queue, journal and actions, and the desktop program's side of them.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod postbox;
