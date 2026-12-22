@@ -57,6 +57,7 @@ members = [
     "unaos/libs/media/sbc_core", # A2DP (B739): the SBC encoder (the A2DP mandatory codec) from the specification; no_std, no alloc, zero deps; the kernel includes src/sbc.rs by #[path]
     "unaos/libs/media/export_core", # STRIAEXPORT (SR1365): Stria's ONE export sink (encoders, colour, AAC, WAV, raw, chapters, the streamed and one-shot mux) both faces link; no_std
     "unaos/libs/media/thumb_core", # AMBERTHUMBS (SR1483): the small picture of a file (a picture, a film's poster, a sound's strip) within a face's caps, cancellable, cached in memory only; shared by every face
+    "unaos/libs/media/trackcolour_core", # COLOUR-OF-ONE-ROAD (SR1583): the colour a track's bitstream states, over the codec cores (gneiss_pal, ring-3 Stria); no_std
     "unaos/libs/media/timeline_core", # NLE1 (SR194): the no_std timeline core (EDL model, pure edit ops, CMX 3600 text, keyframe-aware render schedule) Stria's render links
     "unaos/libs/cad/photo_core", # VUGPHOTOGRID (SR503): Vug's no_std photo core (a flat part on graph paper: grid lines, the lattice homography with its residual as the uncertainty, the silhouette, the contour, lines / arcs / circles, a sketch_core sketch with inferred constraints); deps geom_core + sketch_core + pixel_core + libm; the timeline_core shape
     "tools/photo", # VUGPHOTOGRID (SR503): Vug's headless photo face — a photo in, photo_core's measurement out as a doc_core document (the sketch, an extrude with --thickness) and a residual report

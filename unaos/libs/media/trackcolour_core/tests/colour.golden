@@ -1,0 +1,42 @@
+av1.mp4 track 1 Av1: Some(Colour { primaries: 2, transfer: 2, matrix: 2, full_range: Some(false), mastering: None, light: None }); no sample: Some(Colour { primaries: 2, transfer: 2, matrix: 2, full_range: Some(false), mastering: None, light: None })
+  by sample: 10 of 10 state one
+test-1s.webm track 1 Vp9: None; no sample: None
+  by sample: 0 of 30 state one
+test-1s.webm track 2 Opus: None; no sample: None
+  by sample: 0 of 51 state one
+test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm track 1 Vp8: None; no sample: None
+  by sample: 0 of 60 state one
+test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm track 2 Vorbis: None; no sample: None
+  by sample: 0 of 95 state one
+test-v-128k-320x240-24fps-8kfr.mp4 track 1 Avc: None; no sample: None
+  by sample: 0 of 48 state one
+vp9.mp4 track 1 Vp9: None; no sample: None
+  by sample: 0 of 10 state one
+avcC 9/16/9 limited: Some(Colour { primaries: 9, transfer: 16, matrix: 9, full_range: Some(false), mastering: None, light: None })
+avcC 1/1/1 full, reorder hint: Some(Colour { primaries: 1, transfer: 1, matrix: 1, full_range: Some(true), mastering: None, light: None })
+avcC no video_signal_type: None
+avcC not an avcC: None
+av1C hdr metadata: Some(Colour { primaries: 2, transfer: 2, matrix: 2, full_range: Some(false), mastering: Some(Mastering { primaries: [[35400, 14600], [8500, 39850], [6550, 2300]], white: [15635, 16450], max_lum: 10000000, min_lum: 50 }), light: Some(Light { max_cll: 1000, max_fall: 400 }) })
+av1C the record wins: Some(Colour { primaries: 2, transfer: 2, matrix: 2, full_range: Some(false), mastering: Some(Mastering { primaries: [[35400, 14600], [8500, 39850], [6550, 2300]], white: [15635, 16450], max_lum: 10000000, min_lum: 50 }), light: Some(Light { max_cll: 1000, max_fall: 400 }) })
+av1C in-band: Some(Colour { primaries: 1, transfer: 1, matrix: 6, full_range: Some(true), mastering: None, light: None })
+av1C nothing: None
+vp9 color_space 0 range 0: None
+vp9 color_space 0 range 1: None
+vp9 color_space 1 range 0: Some(Colour { primaries: 2, transfer: 2, matrix: 6, full_range: Some(false), mastering: None, light: None })
+vp9 color_space 1 range 1: Some(Colour { primaries: 2, transfer: 2, matrix: 6, full_range: Some(true), mastering: None, light: None })
+vp9 color_space 2 range 0: Some(Colour { primaries: 2, transfer: 2, matrix: 1, full_range: Some(false), mastering: None, light: None })
+vp9 color_space 2 range 1: Some(Colour { primaries: 2, transfer: 2, matrix: 1, full_range: Some(true), mastering: None, light: None })
+vp9 color_space 3 range 0: Some(Colour { primaries: 2, transfer: 2, matrix: 6, full_range: Some(false), mastering: None, light: None })
+vp9 color_space 3 range 1: Some(Colour { primaries: 2, transfer: 2, matrix: 6, full_range: Some(true), mastering: None, light: None })
+vp9 color_space 4 range 0: Some(Colour { primaries: 2, transfer: 2, matrix: 7, full_range: Some(false), mastering: None, light: None })
+vp9 color_space 4 range 1: Some(Colour { primaries: 2, transfer: 2, matrix: 7, full_range: Some(true), mastering: None, light: None })
+vp9 color_space 5 range 0: Some(Colour { primaries: 2, transfer: 2, matrix: 9, full_range: Some(false), mastering: None, light: None })
+vp9 color_space 5 range 1: Some(Colour { primaries: 2, transfer: 2, matrix: 9, full_range: Some(true), mastering: None, light: None })
+vp9 color_space 6 range 0: None
+vp9 color_space 6 range 1: None
+vp9 color_space 7 range 0: None
+vp9 color_space 7 range 1: None
+Vp8: None
+Hevc: None
+Aac: None
+TestPattern: None
