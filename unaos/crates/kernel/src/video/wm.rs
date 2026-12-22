@@ -23712,7 +23712,12 @@ fn create_inner(
         let max_y = info.height.saturating_sub(ch + BORDER()).max(min_y);
         Some((x.clamp(BORDER(), max_x), y.clamp(min_y, max_y), scale, info.width, info.height))
     });
-    if surface::heap_full() { return WIN_NONE; } // SURFHOLD (SR10304): the held surfaces' bound
+    // SURFHOLD (SR10304): the held surfaces' bound refuses an app's window and says so on the glass. The system's own rows
+    // (owner 0, compat, the kernel-owner band: login, lock, dialogs, the notice itself) are never refused by it.
+    if !compat && owner_asid != 0 && !is_kernel_owner(owner_asid) && surface::heap_full() {
+        super::wincap::note_open_refused(live_window_count(), true);
+        return WIN_NONE;
+    }
     let app_row = !compat && owner_asid != 0; let limit = if app_row { super::wincap::win_limit() } else { usize::MAX }; let mut t = table(); let apps = if app_row { t.rows.iter().filter(|r| r.used && !r.compat && r.owner_asid != 0).count() } else { 0 }; if apps >= limit { drop(t); super::wincap::note_open_refused(apps, false); return WIN_NONE; } // WINDOWCAP (B378, R90) — ⚠ SAME-LINE fold, line-NEUTRAL, CODE FIRST. The ONE dynamic limit (`video::wincap`, derived at boot from memory, the dock on this panel and the id space) counts APP rows only — `dock_addressable`'s predicate (used, not compat, owner ≠ 0), inlined because that fn is dock-gated — and a refusal is SAID: `[wm] REFUSED create reason=limit` on the wire and the notice on the glass (R70). System rows (owner 0: the login screen, the notice itself; compat) are never refused by the limit — that is what lets the notice open. The limit is read BEFORE the table lock (it may take `WRITER` by try_lock and the heap lock once at arming).
     let slot = match alloc_slot(&mut t) { // WINDOWCAP-2: the lowest free row, else the table grows by one
         Some(s) => s,
@@ -34965,13 +34970,13 @@ pub mod surface {
             }
         }
     }
-    /// The kept surfaces passed their bound: no new window until a pass ends. Said once per time it is reached.
+    /// The kept surfaces passed their bound: no new app window until a pass ends. Said once per time it is reached.
     pub(super) fn heap_full() -> bool {
         static SAID_FULL: AtomicBool = AtomicBool::new(false);
         let full = crate::allocator::surfhold::full();
         if full != SAID_FULL.swap(full, Ordering::AcqRel) && full {
             let (n, bytes) = crate::allocator::surfhold::kept();
-            serial_println!("[surf] window refused: heap surfaces kept blocks={} kb={} over bound_kb={}", n, bytes >> 10, crate::allocator::surfhold::BOUND >> 10);
+            serial_println!("[surf] app window refused: heap surfaces kept blocks={} kb={} over bound_kb={}", n, bytes >> 10, crate::allocator::surfhold::BOUND >> 10);
         }
         full
     }
