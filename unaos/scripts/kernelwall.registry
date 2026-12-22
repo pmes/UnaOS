@@ -403,7 +403,7 @@ file fs/users.rs APP-DEBT ceiling=100292 owner=HOLOCRON queue=KWOUT-HOLOCRON rul
 file keyring.rs APP-DEBT ceiling=29208 owner=HOLOCRON queue=KWOUT-HOLOCRON ruled:R142 -- the keyring and its classed-record store
 file arch/aarch64/sdmmc_tegra.rs APP-DEBT ceiling=69163 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=33 tokens=36 -- mixed by the mention rule: names app code (install/mod.rs 22, install/fat32.rs 8, install/gpt.rs 3) (split owed: the kernel part stays)
 file arch/aarch64/selfup_tegra.rs APP-DEBT ceiling=12314 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the OS writing its own boot files: a self-updater
-file fs/battery.rs KERNEL size=4622 mods=0 mentions=0 tokens=0 ledger=SR10275 -- the ring-3 boot battery's own folder on the boot FAT: which task and program has it as directory 0
+file fs/battery.rs KERNEL size=4801 mods=1 mentions=0 tokens=0 ledger=SR10275 -- the ring-3 boot battery's own folder on the boot FAT: which task and program has it as directory 0
 file fs/bootdisk.rs APP-DEBT ceiling=43449 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (install/mod.rs 2) (split owed: the kernel part stays)
 file install/abimage.rs APP-DEBT ceiling=20566 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the A/B update image staging and promotion: an updater
 file install/ahciroot.rs APP-DEBT ceiling=5527 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (install/partition.rs 4, install/selfinstall.rs 3) (split owed: the kernel part stays)

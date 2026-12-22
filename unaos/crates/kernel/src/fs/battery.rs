@@ -22,6 +22,19 @@ use crate::procslot::SlotVec;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+use crate::arch::syscall as sys;
+/// An aarch64 build with no EL0 has no program slot and no owner row.
+#[cfg(not(any(target_arch = "x86_64", feature = "aarch64_el0")))]
+mod sys {
+    pub fn battery_row() -> usize {
+        0
+    }
+    pub fn battery_forget(_: u64, _: u32) -> bool {
+        true
+    }
+    pub fn battery_closed() {}
+}
 
 /// The folder's name in the FAT root.
 pub const DIR: &str = "BOOTTEST";
@@ -58,7 +71,7 @@ fn launcher_in() -> bool {
 }
 
 fn slot_marked() -> bool {
-    SLOT.peek(crate::arch::syscall::battery_row()).is_some_and(|b| b.load(Ordering::Acquire))
+    SLOT.peek(sys::battery_row()).is_some_and(|b| b.load(Ordering::Acquire))
 }
 
 /// Would a slot the caller claims now be the battery's? (Without a volume too: its programs get `NoDisk`, not the root.)
@@ -125,7 +138,7 @@ pub fn open() -> bool {
     let state = match fat::mount() {
         Err(FatError::NoDisk) | Err(FatError::NotFat) => NO_VOLUME,
         Err(e) => refuse(alloc::format!("volume-not-read err={:?}", e)),
-        Ok(fs) => match fixture::marked_open(&fs, DIR, TAG, &mut crate::arch::syscall::battery_forget) {
+        Ok(fs) => match fixture::marked_open(&fs, DIR, TAG, &mut sys::battery_forget) {
             Err(why) => refuse(why),
             Ok((c, again)) => {
                 // Copies of staged files the legs name; read from the root, never written there.
@@ -181,8 +194,8 @@ pub fn ready(leg: &str) -> bool {
 /// and its marker, so the next boot takes it back.
 pub fn close() {
     if STATE.swap(CLOSED, Ordering::AcqRel) == OPEN {
-        crate::arch::syscall::battery_closed();
-        let gone = fat::mount().is_ok_and(|fs| fixture::marked_close(&fs, DIR, TAG, &mut crate::arch::syscall::battery_forget));
+        sys::battery_closed();
+        let gone = fat::mount().is_ok_and(|fs| fixture::marked_close(&fs, DIR, TAG, &mut sys::battery_forget));
         serial_println!(":: BATTERY: folder=/{} removed={} ::", DIR, if gone { "yes" } else { "no (the next boot takes it back by its marker)" });
     }
     TASK.store(0, Ordering::Release);
