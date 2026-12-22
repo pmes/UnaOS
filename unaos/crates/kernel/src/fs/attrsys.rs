@@ -29,6 +29,7 @@ pub fn errno_of(e: &VfsError) -> i64 {
         VfsError::Backend("bad-query") | VfsError::Backend("bad-key") | VfsError::Backend("attr-too-big") => una_abi::EINVAL,
         VfsError::Backend("nospace") => una_abi::ENOSPC, // DISKFULL (B699): a full volume (`fs::unafs::diskfull::NOSPACE`) — the one VFS -> errno point every path syscall reads
         VfsError::Backend(crate::fs::vfs::BUSY) => una_abi::EAGAIN, // MASKEDBIND (SR10299): nothing changed, ask again
+        VfsError::Backend(crate::fs::vfs::IN_USE) => una_abi::EBUSY, // SR10299: a program has the file open
         VfsError::Backend(_) => una_abi::EIO,
     }
 }
@@ -48,6 +49,7 @@ pub fn errno_name(e: i64) -> &'static str {
         una_abi::EFAULT => "-EFAULT",
         una_abi::ENOSPC => "-ENOSPC",
         una_abi::EAGAIN => "-EAGAIN",
+        una_abi::EBUSY => "-EBUSY",
         _ => "-EIO",
     }
 }

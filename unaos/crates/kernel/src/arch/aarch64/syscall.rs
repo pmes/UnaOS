@@ -28526,7 +28526,7 @@ pub fn owned_rename<T>(
         return Ok(go());
     }
     if openfile_is_open(from.0, from.1 as u32) {
-        return Err(EAGAIN);
+        return Err(una_abi::EBUSY);
     }
     let done = go();
     let Ok((_, lba, off)) = &done else { return Ok(done) };

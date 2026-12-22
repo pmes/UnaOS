@@ -110,7 +110,7 @@ pub fn op_rename(src: &str, dst: &str) -> Result<(), String> {
     if crate::fs::fat::is_long_name(&leaf(dst)) {
         serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", src, dst, r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(before));
     }
-    r.map_err(err_s)
+    r.map_err(|e| crate::fs::vfs::in_use_words(&e, src).unwrap_or_else(|| err_s(e)))
 }
 
 fn delete_tree(t: &MountTable, path: &str, depth: usize) -> Result<(), String> {
