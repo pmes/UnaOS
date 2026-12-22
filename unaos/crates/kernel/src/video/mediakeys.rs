@@ -128,6 +128,7 @@ pub fn service() {
 /// `play <file>` / `play stop` at the shell. A film, a sound or an edit opens as a double-click in Quarry opens it; a bare
 /// name the folder lacks is looked up in system/test-f. `stop` is the play / pause key, sent only while the media program
 /// sounds.
+#[cfg(feature = "quarry")]
 pub fn play_verb(args: &[&str], path: &str, console: &mut crate::console::Console) {
     let Some(&arg) = args.first() else {
         console.println("usage: play <film or sound> | play stop");
