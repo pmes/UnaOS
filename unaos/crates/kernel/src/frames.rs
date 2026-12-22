@@ -350,6 +350,34 @@ pub fn alloc_run(bytes: u64) -> Option<Run> {
     Some(Run { pa, granules: 0, pages: n })
 }
 
+/// As [`alloc_run`], from the highest free granules (small runs are taken high already): the kernel's own copies stay
+/// away from the granules the window surfaces come back to.
+pub fn alloc_run_top(bytes: u64) -> Option<Run> {
+    if bytes < GRANULE && bytes.div_ceil(PAGE) <= (PAGES_PER - 1) as u64 {
+        let n = bytes.div_ceil(PAGE) as u32;
+        let pa = if n == 0 { None } else { locked(|st| take_pages(st, n)) }?;
+        return Some(Run { pa, granules: 0, pages: n });
+    }
+    let n = bytes.div_ceil(GRANULE).min(u32::MAX as u64) as u32;
+    let pa = locked(|st| {
+        for &(b, e, f) in ranges().iter().rev() {
+            let (f, end) = (f as usize, f as usize + ((e - b) / GRANULE) as usize);
+            let mut run = 0u32;
+            for g in (f..end).rev() {
+                run = if st.used(g) { 0 } else { run + 1 };
+                if run == n {
+                    (g..g + n as usize).for_each(|x| St::set(st.used, x, true));
+                    FREE_BYTES.fetch_sub(n as u64 * GRANULE, Ordering::Relaxed);
+                    LIVE_PAGES.fetch_add(n as u64 * PAGES_PER as u64, Ordering::Relaxed);
+                    return Some(granule_pa(g));
+                }
+            }
+        }
+        None
+    })?;
+    Some(Run { pa, granules: n, pages: 0 })
+}
+
 /// Zero a run in 1 MiB chunks with no lock held, calling `between()` after each chunk.
 pub fn zero_run(r: &Run, between: fn()) {
     const CHUNK: u64 = 1 << 20;

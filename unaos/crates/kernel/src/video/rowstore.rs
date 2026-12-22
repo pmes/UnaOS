@@ -115,6 +115,10 @@ impl SlotBits {
     pub fn set(&self, slot: usize) -> bool {
         self.0.get(slot).swap(true, Ordering::AcqRel)
     }
+    /// Make the slot's cell now, so a later `set` under a lock allocates nothing.
+    pub fn prime(&self, slot: usize) {
+        let _ = self.0.get(slot);
+    }
     #[inline]
     pub fn clear(&self, slot: usize) -> bool {
         match self.0.peek(slot) {
