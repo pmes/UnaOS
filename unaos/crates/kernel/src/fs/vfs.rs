@@ -164,7 +164,7 @@ pub struct DirEnt {
 /// doc §3 fixes this per backend: FAT is case-insensitive with VFAT long names,
 /// native UnaFS is case-sensitive exact-byte. The VFS does not normalize case;
 /// it forwards `rel` verbatim so each backend applies its own on-disk rule.
-pub trait VfsBackend {
+pub trait VfsBackend: Send + Sync {
     /// The volume's own name (`"native"`, `"usb"`, …) — for tracing/listing.
     fn volume_name(&self) -> &str;
 
@@ -509,9 +509,9 @@ pub const VOLID_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// One mount: a namespace prefix bound to a backend. The prefix is canonical —
 /// it starts with `/`, and (except the root `/`) carries no trailing slash.
-struct Mount {
+#[derive(Clone)] struct Mount {
     prefix: String,
-    backend: Box<dyn VfsBackend>,
+    backend: alloc::sync::Arc<dyn VfsBackend>,
 }
 
 /// The process-wide namespace: an ordered set of mounts, longest-prefix wins.
@@ -520,8 +520,8 @@ struct Mount {
 /// (the USB stick tonight proves the need), [`unmount`](Self::unmount) removes
 /// it on eject. A foreign volume's whole authority is its mount entry, so an
 /// unmount is also the revocation of every capability that volume conferred.
-pub struct MountTable {
-    mounts: Vec<Mount>,
+#[derive(Clone)] pub struct MountTable { // PATHREADCOST (SR10302): a clone is one reference count; `mount` / `unmount` on a clone copy the rows first, so no holder sees another's change
+    mounts: alloc::sync::Arc<Vec<Mount>>,
 }
 
 impl Default for MountTable {
@@ -531,17 +531,17 @@ impl Default for MountTable {
 }
 
 impl MountTable {
-    #[cfg(not(feature = "uvc"))] pub const fn new() -> Self {
-        Self { mounts: Vec::new() }
-    } #[cfg(feature = "uvc")] pub fn new() -> Self { let mut t = Self { mounts: Vec::new() }; hotplug_attach(&mut t); t } // PTPCAM (rmbp-ledger B687): with the camera knob every table is built WITH the hot-plug volumes registered at `register_hotplug` (file tail) — a PTP camera's `/volumes/<model>`; knob-off this is the old `const fn`. LINE-NEUTRAL fold: this file's panic Locations are line-pinned.
+    #[cfg(not(feature = "uvc"))] pub fn new() -> Self {
+        Self { mounts: Default::default() }
+    } #[cfg(feature = "uvc")] pub fn new() -> Self { let mut t = Self { mounts: Default::default() }; hotplug_attach(&mut t); t } // PTPCAM (rmbp-ledger B687): with the camera knob every table is built WITH the hot-plug volumes registered at `register_hotplug` (file tail) — a PTP camera's `/volumes/<model>`; knob-off this is the old `const fn`. LINE-NEUTRAL fold: this file's panic Locations are line-pinned.
 
     /// Bind `backend` at namespace `prefix`. A prefix already present is
     /// replaced (a re-mount). `prefix` is canonicalized: a missing leading `/`
     /// is added and a trailing `/` (other than the bare root) is dropped.
     pub fn mount(&mut self, prefix: &str, backend: Box<dyn VfsBackend>) {
         let prefix = canonical_prefix(prefix);
-        self.mounts.retain(|m| m.prefix != prefix);
-        self.mounts.push(Mount { prefix, backend });
+        let rows = alloc::sync::Arc::make_mut(&mut self.mounts); rows.retain(|m| m.prefix != prefix);
+        rows.push(Mount { prefix, backend: backend.into() });
     }
 
     /// Remove the mount at `prefix` (hot-unmount / eject). Returns whether one
@@ -549,7 +549,7 @@ impl MountTable {
     pub fn unmount(&mut self, prefix: &str) -> bool {
         let prefix = canonical_prefix(prefix);
         let before = self.mounts.len();
-        self.mounts.retain(|m| m.prefix != prefix);
+        alloc::sync::Arc::make_mut(&mut self.mounts).retain(|m| m.prefix != prefix);
         self.mounts.len() != before
     }
 
@@ -567,7 +567,7 @@ impl MountTable {
     pub fn resolve<'a>(&'a self, path: &'a str) -> Result<(&'a dyn VfsBackend, &'a str), VfsError> {
         let path = if path.is_empty() { "/" } else { path }; if let Some(r) = crate::fs::rootdisk::redirect(self, path) { return r; } // ROOTDISK (B390, R94): `/volumes/UnaOS/…` IS `/…` through the whole table; (ROOTDISK2: the one-image `/apps/LIB` compat is deleted). UNPLUG (B703): a path on a removable volume that LEFT (pull or Eject) is NoSuchVolume (-ENODEV) until the same stick is back, never the root's -ENOENT; idle cost one atomic load — asked AFTER the walk (crawl B 23: only when no mount at `/volumes/<name>` or below claims the path, so a live PTP camera or fixed volume at a departed name still answers). Folded: this file's panic Locations are line-pinned.
         let mut best: Option<&Mount> = None;
-        for m in &self.mounts {
+        for m in self.mounts.iter() {
             if prefix_claims(&m.prefix, path) {
                 match best {
                     Some(b) if b.prefix.len() >= m.prefix.len() => {}
@@ -1122,7 +1122,7 @@ impl FatBackend {
 
     /// LAYOUT (orin 18): bind this mount's root at `dir` — a volume-relative directory such as
     /// `/APPS` — instead of the volume root. The directory need not exist at mount time (the
-    /// table is rebuilt per verb and a missing directory answers `NoSuchPath` on first use, which
+    /// path is walked per operation and a missing directory answers `NoSuchPath` on first use, which
     /// is the honest answer for a card staged before this layout). Case-insensitive on the walk,
     /// like every other FAT lookup here, so `/APPS` and `/apps` name the same directory.
     pub fn rooted(mut self, dir: &str) -> Self {
@@ -3923,7 +3923,7 @@ fn hotplug_attach(t: &mut MountTable) {
         if let Some((prefix, backend)) = p() {
             let prefix = canonical_prefix(&prefix);
             if !t.mounts.iter().any(|m| m.prefix == prefix) {
-                t.mounts.push(Mount { prefix, backend });
+                alloc::sync::Arc::make_mut(&mut t.mounts).push(Mount { prefix, backend: backend.into() });
             }
         }
     }
@@ -4437,4 +4437,11 @@ pub fn swap_answer(a: &ReplaceAnswer, path: &str, tag: &str) -> Option<Result<()
             Some(Err(VfsError::Backend("replace-unsure")))
         }
     }
+}
+
+/// PATHREADCOST (SR10302): the prefixes the hot-plug providers answer now, for `fs::mountcache` to compare.
+#[cfg(feature = "uvc")]
+pub fn hotplug_names() -> Vec<String> {
+    let ps: Vec<HotplugProvider> = HOTPLUG.lock().clone();
+    ps.iter().filter_map(|p| p()).map(|(prefix, _)| prefix).collect()
 }

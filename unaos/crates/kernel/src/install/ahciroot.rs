@@ -84,7 +84,7 @@ pub fn ensure_root_grant() -> Option<u8> {
         return None;
     }
     if block::ahci_live_grant().is_some() {
-        return None; // an installer or a test holds the slot; the root is not taken from under it
+        crate::fs::mountcache::changed(); return None; // SR10302: asked again until the slot is free. An installer or a test holds the slot; the root is not taken from under it
     }
     let mut seen = 0usize;
     for ix in 0..block::MAX_AHCI_DISKS {
@@ -93,7 +93,7 @@ pub fn ensure_root_grant() -> Option<u8> {
         let Some((first, last)) = ours_unafs_part(d.port) else { continue };
         let Some(g) = super::partition::mint_root_grant(d.port, first, last) else { continue };
         if block::hold_ahci_grant_for_boot(g) {
-            ROOT_PORT.store(d.port as u16 + 1, Ordering::Release);
+            ROOT_PORT.store(d.port as u16 + 1, Ordering::Release); crate::fs::mountcache::changed();
             return Some(d.port);
         }
     }
@@ -119,7 +119,7 @@ pub fn bind_ssd_root(port: u8) -> bool {
 /// port write path — so the install grant in the slot (held by the caller) is what admits each sector.
 /// Returns the volume's 4 KiB block count.
 pub fn format_fresh(port: u8, first: u64, mib: u64) -> Result<u64, &'static str> {
-    ROOT_NONE.store(false, Ordering::Release); // DONGLEBOOT (B658): a fresh root is being written — walk again next time
+    ROOT_NONE.store(false, Ordering::Release); crate::fs::mountcache::changed(); // DONGLEBOOT (B658): a fresh root is being written — walk again next time
     let dev = crate::fs::unafs::SdSectorDevice::open_on(BlockHandle::Ahci { port }).map_err(|_| "the SSD has no sector device")?;
     let blocks = mib * 256;
     let span = ::unafs::adapter::PartitionSpan { base_lba: first, block_count: blocks };

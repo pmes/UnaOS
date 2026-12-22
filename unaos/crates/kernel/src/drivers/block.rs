@@ -986,7 +986,7 @@ pub fn unpublish_usb_geometry(slot_id: u8, captured_gen: u64) -> bool {
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 pub fn register_sd(dev: BlockDeviceInfo) {
     *BLOCK_DEVICE.lock() = Some(dev);
-    BACKEND.store(BACKEND_SD, Ordering::Release);
+    BACKEND.store(BACKEND_SD, Ordering::Release); crate::fs::mountcache::changed();
     serial_println!(
         ":: SDHCPOST: posture sdw-ro={} driver=emmc2 write-path=live -> sd={} reason={} (the Pi \
          card's write path is behind no feature and never was; R59's opt-out is the only thing \
@@ -1719,7 +1719,7 @@ pub fn register_sdhc(num_blocks: u64, block_addressed: bool) -> bool {
         vendor: *b"SD-SLOT ",
         product: if block_addressed { *b"INTERNAL SDHC/XC" } else { *b"INTERNAL SDSC   " },
     };
-    *SDHC_BLOCK_DEVICE.lock() = Some(dev);
+    *SDHC_BLOCK_DEVICE.lock() = Some(dev); crate::fs::mountcache::changed();
     let mib = num_blocks.saturating_mul(SECTOR_BYTES as u64) / (1024 * 1024);
     crate::bootlog_println!(
         ":: SDHCBLK: registered internal SD card as block handle Sdhc — blocks={} ({} MiB) addressing={} \
@@ -1923,7 +1923,7 @@ pub fn register_tegra_sd(num_blocks: u64, block_addressing: bool) -> bool {
         vendor: *b"TEGRA-SD",
         product: if block_addressing { *b"MICROSD SDHC/XC " } else { *b"MICROSD SDSC    " },
     };
-    *TEGRA_SD_BLOCK_DEVICE.lock() = Some(dev);
+    *TEGRA_SD_BLOCK_DEVICE.lock() = Some(dev); crate::fs::mountcache::changed();
     if !TEGRA_SD_PUBLISHED.swap(true, core::sync::atomic::Ordering::Relaxed) {
         #[cfg(feature = "sdwrite")] serial_println!(":: SDMMC: block backend published — {} sectors (read-write — the block layer admits ordinary writes; SDWRITE) ::", num_blocks); #[cfg(not(feature = "sdwrite"))] serial_println!(
             ":: SDMMC: block backend published — {} sectors (read-only) ::",
@@ -2771,7 +2771,7 @@ pub fn register_ahci(ix: usize, port: u8, num_blocks: u64, model: &[u8; 40]) -> 
         vendor: *b"SATA    ",
         product,
     };
-    AHCI_DISKS.lock()[ix] = Some(AhciDisk { info: dev, port });
+    AHCI_DISKS.lock()[ix] = Some(AhciDisk { info: dev, port }); crate::fs::mountcache::changed();
     let mib = num_blocks.saturating_mul(SECTOR_BYTES as u64) / (1024 * 1024);
     crate::bootlog_println!(
         ":: AHCI: registered port={} as registry index {} — blocks={} ({} MiB) READ-ONLY \
@@ -3011,7 +3011,7 @@ pub fn usbunpub_selftest() {
     let noop_refused = !unpublish_usb_geometry(FX_SLOT, g2);
     let noop_quiet = usb_publish_gen() == g2;
     // Put the two handles back exactly as they were found.
-    *BLOCK_DEVICE.lock() = saved_global;
+    *BLOCK_DEVICE.lock() = saved_global; crate::fs::mountcache::changed();
     USB_STORAGE_READY.store(saved_ready, O::Release);
     let pass = placed
         && publish_step
@@ -3884,7 +3884,7 @@ pub fn register_nvme(num_blocks: u64, block_size: u32, model: &[u8; 40]) -> bool
     let mut product = [b' '; 16];
     product.copy_from_slice(&model[..16]);
     let dev = BlockDeviceInfo { slot_id: 0, block_size, num_blocks, vendor: *b"NVMe    ", product };
-    crate::arch::without_interrupts(|| *NVME_DISK.lock() = Some(dev));
+    crate::arch::without_interrupts(|| *NVME_DISK.lock() = Some(dev)); crate::fs::mountcache::changed();
     true
 }
 

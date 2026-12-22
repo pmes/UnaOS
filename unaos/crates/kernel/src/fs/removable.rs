@@ -24,7 +24,7 @@
 //!
 //! The seam: no second store. The block registry (`drivers::block::USB_DISKS`) stays the one record
 //! of what is attached and `USB_PUBLISH_GEN` its change signal (it moves on every publish AND every
-//! retraction); the mount table stays rebuilt per verb by `fs::bootdisk::bind`, which asks [`bind`]
+//! retraction); the mount table is rebuilt at each change (`fs::mountcache`, SR10302) by `fs::bootdisk::bind`, which asks [`bind`]
 //! here for the removable mounts and no longer takes USB disks from the boot-time cache ([`owns`]);
 //! Quarry's `volume_gen` (publish gen + `fs::NS_GEN`) carries the live update, and [`service`] bumps
 //! `NS_GEN` after each change so a listing taken between the publish and the mount is re-read.
@@ -127,6 +127,10 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
     }
     let vols = MOUNTED.lock().clone();
     for v in vols.iter() {
+        // SR10302: the disk at this index is no longer the one mounted (the registry moves before `reconcile` does; a new
+        // stick may hold the index). The name keeps an entry with no disk behind it, so it answers an error, never the new stick.
+        let here = crate::drivers::block::usb_info_ix(v.ix).is_some_and(|d| d.slot_id == v.slot_id && d.num_blocks == v.num_blocks);
+        let v = &if here { v.clone() } else { RemVol { ix: u8::MAX as usize, fat1: None, ..v.clone() } };
         let point = alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name);
         if v.fs == "exfat" { mt.mount(&point, alloc::boxed::Box::new(crate::fs::exfat::ExfatBackend::new(&v.name, v.source()))); continue; } // EXFAT (B392): the shared core's read-only backend
         let inner = FatBackend::new_source(&v.name, KERNEL_PRINCIPAL, true, v.source());
@@ -224,7 +228,7 @@ fn reconcile() {
         });
         *m = keep;
         gone
-    };
+    }; if !gone.is_empty() { crate::fs::mountcache::changed(); } // SR10302: at once — the names below are gone from the next table
     for v in gone.iter() {
         // UNPLUG (B703): a pull without Eject. `dirty` = a write reached this volume since its mount (or since
         // the last flush) — the FAT's own clean bit was cleared on disk at that first write, so the next OS to
@@ -288,7 +292,7 @@ fn reconcile() {
                     uniq, src.name(), d.slot_id, kind
                 );
                 crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
-                changed = true;
+                changed = true; crate::fs::mountcache::changed();
             }
             Err(e) => {
                 let (kind, ty) = sniff(*ix, d.num_blocks);
@@ -302,7 +306,7 @@ fn reconcile() {
                         uniq, src.name(), d.slot_id
                     );
                     crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418)
-                    changed = true;
+                    changed = true; crate::fs::mountcache::changed();
                     continue;
                 }
                 let reason = match kind {
@@ -399,7 +403,7 @@ pub fn eject(name: &str) -> bool {
         let mut m = MOUNTED.lock();
         let Some(i) = m.iter().position(|v| v.name == name) else { return false };
         m.remove(i)
-    };
+    }; crate::fs::mountcache::changed(); // SR10302: before the flush below, the last writer
     {
         let mut e = EJECTED.lock();
         if e.len() >= 8 {
@@ -753,7 +757,7 @@ fn resolve_task(_: usize) {
         crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", v.name).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name).as_bytes());
         {
             let mut r = RESOLVING.lock();
-            MOUNTED.lock().push(v.clone());
+            MOUNTED.lock().push(v.clone()); crate::fs::mountcache::changed();
             r.retain(|(x, _, _)| !(x.ix == v.ix && x.slot_id == v.slot_id && x.num_blocks == v.num_blocks));
         }
         crate::fs::NS_GEN.fetch_add(1, Ordering::Release);

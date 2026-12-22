@@ -251,7 +251,7 @@
 //!
 //! # Cost
 //!
-//! The mount table is rebuilt per verb, so the RESULT is cached in [`CACHE`] — the answer, not a
+//! The mount table is rebuilt whenever a volume changes, so the RESULT is cached in [`CACHE`] — the answer, not a
 //! verdict state machine — and the witness therefore prints once. Bounded: depth ≤ [`MAX_DEPTH`],
 //! ≤ [`MAX_ENTRIES`] directory entries over the whole walk (a cap that is HIT is a named reason, not
 //! a silent truncation), one short read per candidate to classify it plus one window read per
@@ -1291,14 +1291,14 @@ fn unafs_state(_src: BlockSource) -> &'static str {
     {
         #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { if crate::install::ahciroot::bind_ssd_root(port) { return "present"; } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { if crate::fs::unafs::bind_root_on(crate::drivers::block::BlockHandle::Nvme) { return "present"; } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
         let handle = fat::handle_of(_src);
-        if crate::fs::unafs::locate_on(handle).is_err() {
+        if !crate::fs::unafs::carries_volume(handle) {
             return "absent";
         }
         // The disk HAS a volume. Force the shared bind, then ask which disk it settled on.
         let _ = crate::fs::unafs::bind_now();
         match crate::fs::unafs::mount_bound_handle() {
-            Some(h) if h == handle => "present",
-            _ => "present-on-other-handle",
+            Some(h) if h == handle => "present", None => { crate::fs::mountcache::changed(); "present-on-other-handle" } // PATHREADCOST (SR10302): the bind did not land; this table is not held, the next ask binds again
+            Some(_) => "present-on-other-handle",
         }
     }
     #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
@@ -1351,7 +1351,7 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
     use crate::fs::vfs::{FatBackend, KERNEL_PRINCIPAL};
     let s = survey();
 
-    // The mount table is rebuilt PER VERB, so the per-mount witnesses are latched exactly the way
+    // The table is rebuilt on every change of the volume set (`fs::mountcache`, SR10302), so the per-mount witnesses are latched exactly the way
     // the root witness is (which rides the cached walk): announced once — on the first table that
     // BOUND A ROOT.
     //
@@ -1579,7 +1579,7 @@ pub(crate) fn bind_root(
 ///
 /// # Cost, and why it is a latch
 ///
-/// The mount table is rebuilt PER VERB, and probing the medium for a directory would put a FAT mount
+/// The mount table was rebuilt PER VERB (until SR10302), and probing the medium for a directory would put a FAT mount
 /// and a root-directory walk under every single verb — the cost §5.1 of the layout document already
 /// measured shifting the x86 window-manager battery into two different fixture flakes. The boot
 /// volume does not grow a `DATA/` directory mid-boot, so the answer is asked ONCE and latched.

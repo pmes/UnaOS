@@ -26,7 +26,7 @@
 //! The seam: the on-disk format lives ONCE, in `unaos/libs/fs/exfat_core` (no_std, the shared core
 //! the host KATs also link). This file is only the kernel's half: the [`SectorRead`] adapter over a
 //! USB registry entry, a per-disk mount cache (the up-case table is read once per insert, not once
-//! per verb — the mount table is rebuilt per verb), the [`ExfatBackend`] the VFS mounts, and
+//! per verb — the mount table is shared by every caller (SR10302)), the [`ExfatBackend`] the VFS mounts, and
 //! `tests exfat`. `fs/removable.rs` calls [`probe`] when a disk carries no FAT volume and its boot
 //! sector says `EXFAT`. Read-only: every write verb answers the trait's `Unsupported`, and
 //! [`VfsBackend::write_veto`] names why (exFAT write is owed — docs/dev/evidence/rmbp-1005/exfat.md).

@@ -551,7 +551,7 @@ struct BoundMount {
     /// The [`block::BlockHandle`] every sector of `fs` reads and writes — the adapter inside `fs`
     /// was built by [`mount_on`] on exactly this value.
     handle: block::BlockHandle,
-    fs: KernelUnaFS,
+    fs: KernelUnaFS, _edge: crate::fs::mountcache::Edge, // PATHREADCOST (SR10302): made or dropped, the bind is a change the mount table is built from
 }
 
 /// The single, process-wide UnaFS mount — the K4 coherence keystone.
@@ -662,14 +662,14 @@ pub fn mount_bound_handle() -> Option<block::BlockHandle> { #[cfg(all(target_arc
 /// The successful bind prints the `[unafsbind]` witness: `mount=native` (the native volume's VFS
 /// name of record — vfs.rs mounts `NativeBackend::new("native")`), `handle=` the disk it rode.
 fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86_64", feature = "wc"))] debug_assert!(crate::arch::sched::current_id().map_or(true, |t| !crate::lockowner::held_by(crate::lockowner::UNAFS, t)), "MOUNTSTACK (B846): bind_mount under the MOUNT hold"); // POISON2 (B846) MOUNTSTACK: with the ticket the bind runs BEFORE the masked hold (`prebind`, file tail); a bind under it is a bug. LINE-NEUTRAL append
-    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = mount_on(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = mount_on(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = mount_on(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs, _edge: crate::fs::mountcache::Edge::new() }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = mount_on(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs, _edge: crate::fs::mountcache::Edge::new() }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
     let global_err = match mount_on(block::BlockHandle::Global) {
         Ok(fs) => {
             serial_println!(
                 ":: [unafsbind] mount=native handle={} ::",
                 handle_kind_name(block::BlockHandle::Global)
             );
-            return Ok(BoundMount { handle: block::BlockHandle::Global, fs });
+            return Ok(BoundMount { handle: block::BlockHandle::Global, fs, _edge: crate::fs::mountcache::Edge::new() });
         }
         Err(e) => e,
     };
@@ -699,7 +699,7 @@ fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86
                     ":: [unafsbind] mount=native handle={} ::",
                     handle_kind_name(handle)
                 );
-                return Ok(BoundMount { handle, fs });
+                return Ok(BoundMount { handle, fs, _edge: crate::fs::mountcache::Edge::new() });
             }
             // A probe that hit contention stops the walk untainted-result-first: the latch is set,
             // the enclosing attempt will restart, and the restart re-runs the whole discovery.
@@ -2884,7 +2884,7 @@ pub fn lockowner_release() -> bool { let poisoned = MOUNT.mark_poison(); // POIS
     unsafe { MOUNT.force_unlock() };
     crate::arch::without_interrupts(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return ; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] { lockcensus::death(); } // F39UNAFSLOCKDEATHPATH (rmbp-ledger B1131): the overflow-path take COUNTED (`deaths=` on the holds line; no Take, :2881 untouched; LINE-NEUTRAL, before this comment). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape); past the bound the leak is left to the next `with_unafs` (the lock was force-released above). ⚠ SAME-LINE fold: :2881's `MOUNT.lock()` keeps its line and column
         if let Some(m) = MOUNT.lock().take() {
-            core::mem::forget(m);
+            core::mem::forget(m); crate::fs::mountcache::changed(); // SR10302: forgotten, so its `Edge` never drops
         }
     });
     TXN_BUSY.store(false, Ordering::Relaxed); poisoned
@@ -3627,7 +3627,7 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
         if let Some(m) = fs.take() {
             #[cfg(all(target_arch = "x86_64", feature = "wc"))]
             splitread::note_bound(handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(handle); }
-            *g = Some(BoundMount { handle, fs: m });
+            *g = Some(BoundMount { handle, fs: m, _edge: crate::fs::mountcache::Edge::new() });
         }
         Some(true)
     });
@@ -4108,7 +4108,7 @@ pub mod splitwrite {
         let leaked = crate::arch::without_interrupts(|| loop {
             if let Some(mut g) = MOUNT.try_lock() { tk.took();
                 if let Some(m) = g.take() {
-                    core::mem::forget(m);
+                    core::mem::forget(m); crate::fs::mountcache::changed(); // SR10302: forgotten, so its `Edge` never drops
                 }
                 break true;
             }
@@ -4489,7 +4489,7 @@ static MPOISON_CHECKS: core::sync::atomic::AtomicU64 = core::sync::atomic::Atomi
 #[cfg(target_arch = "x86_64")]
 fn mount_poison_check(g: &mut Option<BoundMount>) {
     if MOUNT.take_poison() {
-        let dropped = g.take().map(core::mem::forget).is_some();
+        let dropped = g.take().map(core::mem::forget).is_some(); crate::fs::mountcache::changed(); // SR10302: forgotten, so its `Edge` never drops
         MPOISON_CHECKS.fetch_add(1, Ordering::AcqRel);
         serial_println!("[unafs] mount poisoned -> rebind dropped={} (POISON2 B846: the dead holder's in-RAM instance leaked, never written back)", dropped as u8);
     }
@@ -5006,13 +5006,13 @@ pub fn ensure_nvme_root_grant() -> bool {
             NVME_ROOT_NONE.store(true, Ordering::Release);
             return false;
         }
-        Err(_) => return false,
+        Err(_) => { crate::fs::mountcache::changed(); return false; } // SR10302: not an answer; the next ask reads again
     };
     // A UnaFS block is 8 view sectors; the grant is in the namespace's OWN LBAs (NVME4KN Z31: `nvme_grant_lbas`, file tail).
     let Some((first, last)) = nvme_grant_lbas(&span) else {
         return false;
     };
-    if !nvme_root_one(&span) { return false; } block::hold_nvme_root_grant(first, last) // NVMEROOTONE (zenbook-ledger Z22): a namespace with a second UnaFS volume gets no grant (body at the file tail; LINE-NEUTRAL fold)
+    let held = nvme_root_one(&span) && block::hold_nvme_root_grant(first, last); crate::fs::mountcache::changed(); held // NVMEROOTONE (zenbook-ledger Z22): a namespace with a second UnaFS volume gets no grant (body at the file tail; LINE-NEUTRAL fold)
 }
 
 /// NVMEBOOT: make the shared UnaFS mount ride `want` — drop a mount bound elsewhere (an earlier lazy bind),
@@ -5024,7 +5024,8 @@ pub fn ensure_nvme_root_grant() -> bool {
         force_remount();
     }
     let _ = bind_now();
-    mount_bound_handle() == Some(want)
+    let on = mount_bound_handle() == Some(want); if !on { crate::fs::mountcache::changed(); } // SR10302: the root disk is granted and not bound: this table is not held
+    on
 }
 
 // =================================================================================================
@@ -6355,4 +6356,61 @@ pub mod execread {
             r.n, bytes, r.first_us, r.last_us, at, r.hold.fills, r.hold.warm
         );
     }
+}
+
+// ── PATHREADCOST (LEDGER SR10302) — "does this disk carry a UnaFS volume", with a failed read told from a "no". ──
+
+/// `locate_unafs`'s view of a device: the same reads, counted, and whether one FAILED. `locate_unafs` skips a partition
+/// whose superblock it cannot read, so without this a busy card and a card without UnaFS give the same answer.
+struct Watched {
+    dev: SdSectorDevice,
+    failed: bool,
+}
+
+impl Watched {
+    fn note(&mut self, sectors: usize, r: Result<(), SectorError>) -> Result<(), SectorError> {
+        crate::fs::mountcache::probed(sectors as u64);
+        self.failed |= matches!(r, Err(SectorError::Io(_)));
+        r
+    }
+}
+
+impl SectorDevice for Watched {
+    fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+        let r = self.dev.read_sector(lba, buf);
+        self.note(1, r)
+    }
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+        let r = self.dev.read_sectors(lba, buf);
+        self.note(buf.len() / 512, r)
+    }
+    fn write_sector(&mut self, _lba: u64, _buf: &[u8]) -> Result<(), SectorError> {
+        Err(SectorError::Io(String::from("read-only view")))
+    }
+    fn sector_count(&self) -> u64 {
+        self.dev.sector_count()
+    }
+}
+
+/// [`locate_on`]'s yes or no for the mount table. A "no" that a failed read may have caused is also declared to
+/// `fs::mountcache`, so the table built from it is not held and the next ask reads the disk again.
+pub fn carries_volume(handle: block::BlockHandle) -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+    if handle == block::BlockHandle::Nvme && block::nvme_sector_shift().unwrap_or(0) > 0 {
+        let yes = locate_on(handle).is_ok();
+        if !yes {
+            crate::fs::mountcache::changed();
+        }
+        return yes;
+    }
+    let Ok(dev) = SdSectorDevice::open_on(handle) else {
+        crate::fs::mountcache::changed();
+        return false;
+    };
+    let mut w = Watched { dev, failed: false };
+    let yes = matches!(locate_unafs(&mut w), Ok(Some(_)));
+    if !yes && w.failed {
+        crate::fs::mountcache::changed();
+    }
+    yes
 }

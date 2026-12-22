@@ -49,6 +49,8 @@ pub mod unafs; #[cfg(any(target_arch = "aarch64", feature = "unafs"))] pub mod g
 /// and doc land alone so the design can be reviewed before consumers move onto
 /// it (shell/syscall adoption is a follow-up).
 pub mod vfs;
+/// PATHREADCOST (SR10302): the built mount table, held until the set of volumes changes.
+pub mod mountcache;
 
 /// HOLOCRON (BT-BOND M1, `holocron` knob): the kernel-side classed-record store — one CRC'd file on
 /// the writable FAT volume, a fixed in-RAM table, and a load/flush pair whose whole reason for
