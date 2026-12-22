@@ -149,7 +149,8 @@ impl Host for OneHost {
 
 /// A 2-hour WebM without Cues (demux_core's testkit, generated, never held) gets its poster from its head and its first
 /// Cluster (one second of film, whatever the length): at every bitrate the bytes to the first picture are within the
-/// open's two reads, that Cluster and two 32 KiB read-aheads; at 8 Mb/s the calls and bytes are pinned. Before SR1527 the poster
+/// open's two reads, that Cluster and two 32 KiB read-aheads; at 8 Mb/s the calls and bytes are pinned: since THUMB-MKV-READ
+/// (SR1644) that Cluster's first block alone, 6 calls and 102,056 B, where it was 32 and 954,024. Before SR1527 the poster
 /// opened it by the whole walk (every Cluster's block headers: 5.9 GB of 7.2 GB at 8 Mb/s), over the film's 16 MiB budget.
 #[test]
 fn amberthumbs_cueless_webm_poster_reads_its_head_and_first_cluster() {
@@ -169,7 +170,7 @@ fn amberthumbs_cueless_webm_poster_reads_its_head_and_first_cluster() {
         let first = src.cluster + 4 * 32 * 1024;
         assert!(bytes <= first, "{mbps} Mb/s: {bytes} B to the first picture, past the open and first Cluster ({first} B)");
         if mbps == 8 {
-            assert_eq!((calls, bytes), (32, 954_024), "8 Mb/s: the calls and bytes to the first picture");
+            assert_eq!((calls, bytes), (6, 102_056), "8 Mb/s: the calls and bytes to the first picture");
         }
     }
 }

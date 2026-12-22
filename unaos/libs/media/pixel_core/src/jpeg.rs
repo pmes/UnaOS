@@ -38,8 +38,10 @@ use crate::{Error, Image};
 
 /// JPEG-DCT-SCALE (SR1489): the reduced IDCTs and the scaled reconstruction.
 mod scaled;
+mod skip;
 mod embedded;
 pub use embedded::{Embedded, embedded};
+use skip::{RUN_BITS, runs};
 
 /// Zig-zag index → natural (row-major) position (Figure A.6).
 const ZIGZAG: [usize; 64] = [
@@ -137,28 +139,6 @@ impl Huffman {
 fn extend(v: i32, s: u32) -> i32 {
     let low = (v - (1 << (s - 1))) >> 31; // all ones when the top bit is clear
     v + (low & (1 - (1 << s)))
-}
-
-/// A step that places a coefficient.
-const COEF: u32 = 1 << 5;
-/// What AC code `rs` (run, size) advances by, in a [`Huffman::steps`] entry without its bits: 16 for sixteen zeros, 128 (past any block)
-/// for the block's end, else the run and its coefficient.
-fn step(rs: u32) -> u32 {
-    match (rs >> 4, rs & 15) {
-        (15, 0) => 16 << 8,
-        (_, 0) => 128 << 8,
-        (r, _) => (r + 1) << 8 | COEF,
-    }
-}
-
-impl Huffman {
-    /// THUMB-FIRST-SCREEN (SR1616): for each lookup prefix the whole step its AC code makes, no value read: bits 0..5
-    /// the code's and its value's bits together, [`COEF`], bits 8.. the advance; 0 when the code is longer.
-    fn steps(&self, out: &mut [u16]) {
-        for (o, &(l, rs)) in out.iter_mut().zip(&self.fast) {
-            *o = if l == 0 { 0 } else { (step(rs as u32) | (l as u32 + (rs as u32 & 15))) as u16 };
-        }
-    }
 }
 
 /// The entropy-coded-segment bit reader: removes 0xFF00 stuffing, stops at a marker and then feeds
@@ -271,35 +251,6 @@ impl<'a> Bits<'a> {
         Err(Error::Malformed("huffman code"))
     }
 
-    /// THUMB-FIRST-SCREEN (SR1616): step over a sequential block's AC codes (F.2.2.2) keeping none: exactly the bits,
-    /// the refills and the refusals of [`block`]'s loop, one table step a code ([`Huffman::steps`]). For a block whose
-    /// reduced IDCT reads its DC alone.
-    #[inline(always)]
-    fn skip_ac(&mut self, h: &Huffman, steps: &[u16; 1 << LOOKUP_BITS]) -> Result<(), Error> {
-        let (mut k, mut e) = (1u32, 0u32);
-        while k < 64 {
-            if self.n < 16 {
-                self.fill();
-            }
-            e = steps[(self.buf >> (64 - LOOKUP_BITS)) as usize] as u32;
-            let mut bits = e & 31;
-            if e == 0 || bits > self.n {
-                // A code longer than the table's index, or its value past the bits in hand: the code, then its value.
-                let rs = self.decode(h)? as u32;
-                bits = rs & 15;
-                e = step(rs);
-                if self.n < bits {
-                    self.fill();
-                }
-            }
-            self.buf <<= bits;
-            self.n -= bits;
-            k += e >> 8;
-        }
-        // A coefficient placed past 63 is refused; a run of sixteen zeros or the block's end may pass it.
-        if k > 64 && e & COEF != 0 { Err(Error::Malformed("AC run past 63")) } else { Ok(()) }
-    }
-
     /// Byte position of the first byte not yet handed to the bit buffer — at a marker, the 0xFF.
     fn reset(&mut self) {
         self.buf = 0;
@@ -363,13 +314,15 @@ struct Frame {
     mcuy: usize,
     /// JPEG-DCT-SCALE (SR1489): the decode is at 1/scale (1: the full decode).
     scale: usize,
+    /// THUMB-DC-ONLY (SR1646): a draft of a progressive file that needs no AC coefficient.
+    dc_only: bool,
 }
 
 /// What a parse is for: the full decode, or a scaled one within its limits.
 #[derive(Clone, Copy)]
 enum Want {
     Full,
-    Scaled { at_least: (u32, u32), limits: ScaleLimits },
+    Scaled { at_least: (u32, u32), limits: ScaleLimits, draft: bool },
 }
 
 /// JPEG-DCT-SCALE (SR1489): what a scaled decode may hold.
@@ -419,7 +372,19 @@ pub fn decode(data: &[u8]) -> Result<Image, Error> {
 /// same orientation, ICC and text facts. At 1/1 it IS [`decode`]. A baseline file keeps only the coefficients the
 /// reduced IDCT reads; a progressive one keeps them all (its refinement scans read their history).
 pub fn decode_scaled(data: &[u8], at_least: (u32, u32), limits: ScaleLimits) -> Result<Scaled, Error> {
-    let p = parse(data, Want::Scaled { at_least, limits })?;
+    scaled_as(data, Want::Scaled { at_least, limits, draft: false })
+}
+
+/// THUMB-DC-ONLY (LEDGER SR1646): [`decode_scaled`] for a thumbnail, which is averaged down again: at 1/8 the colour of a
+/// 4:2:0 file is made at 1/16 (each block's mean) when even that covers `at_least`, and a progressive file that then
+/// needs no AC coefficient has its AC scans stepped over and keeps one number a block. The size, the turning and
+/// the luminance are [`decode_scaled`]'s; the colour is near, not the same, as is a progressive file's cut last row and column.
+pub fn decode_draft(data: &[u8], at_least: (u32, u32), limits: ScaleLimits) -> Result<Scaled, Error> {
+    scaled_as(data, Want::Scaled { at_least, limits, draft: true })
+}
+
+fn scaled_as(data: &[u8], want: Want) -> Result<Scaled, Error> {
+    let p = parse(data, want)?;
     let mut img = if p.frame.scale == 1 { reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)? } else { scaled::reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)? };
     img.orientation = p.orientation; img.icc = icc_join(p.icc); img.text = p.text;
     Ok(Scaled { image: img, denom: p.frame.scale as u32 })
@@ -604,7 +569,7 @@ fn parse_sof(seg: &[u8], progressive: bool, want: Want) -> Result<Frame, Error> 
             crate::rgba_len(width as u32, height as u32)?;
             1
         }
-        Want::Scaled { at_least, limits } => {
+        Want::Scaled { at_least, limits, .. } => {
             // JPEG-DCT-SCALE (SR1489): the guard is on what is made: the scaled output (MAX_DIM, MAX_PIXELS, the
             // face's cap), then the coefficients below, before anything is allocated.
             let s = scale_for(width as u32, height as u32, at_least) as usize;
@@ -641,14 +606,25 @@ fn parse_sof(seg: &[u8], progressive: bool, want: Want) -> Result<Frame, Error> 
         c.kxy = (8, 8);
         if scale > 1 {
             c.kxy = scaled::samples_per_block(c.h, c.v, hmax, vmax, scale);
+            if let (8, Want::Scaled { at_least, draft: true, .. }) = (scale, want) {
+                if c.bw >= at_least.0 as usize && c.bh >= at_least.1 as usize {
+                    c.kxy = (1, 1);
+                }
+            }
             c.k = c.kxy.0.max(c.kxy.1);
             if !progressive {
                 c.keep = scaled::kept(c.k);
             }
         }
+    }
+    let dc_only = progressive && matches!(want, Want::Scaled { draft: true, .. }) && comps.iter().all(|c| c.k == 1);
+    for c in comps.iter_mut() {
+        if dc_only {
+            c.keep = scaled::kept(1);
+        }
         let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
         coef_bytes += (c.pbw * c.pbh * per) as u64 * 2;
-        if !c.keep.is_empty() && (c.cw % 8 != 0 || c.ch % 8 != 0) {
+        if !c.keep.is_empty() && !dc_only && (c.cw % 8 != 0 || c.ch % 8 != 0) {
             coef_bytes += ((c.bw + c.bh) * 64) as u64 * 2;
         }
     }
@@ -661,7 +637,7 @@ fn parse_sof(seg: &[u8], progressive: bool, want: Want) -> Result<Frame, Error> 
     for c in comps.iter_mut() {
         let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
         let n = c.pbw * c.pbh * per;
-        if !c.keep.is_empty() && (c.cw % 8 != 0 || c.ch % 8 != 0) {
+        if !c.keep.is_empty() && !dc_only && (c.cw % 8 != 0 || c.ch % 8 != 0) {
             let e = (c.bw + c.bh) * 64;
             let mut v = Vec::new();
             v.try_reserve_exact(e).map_err(|_| Error::OutOfMemory)?;
@@ -673,7 +649,7 @@ fn parse_sof(seg: &[u8], progressive: bool, want: Want) -> Result<Frame, Error> 
         v.resize(n, 0i16);
         c.coefs = v;
     }
-    Ok(Frame { width, height, progressive, comps, hmax, vmax, mcux, mcuy, scale })
+    Ok(Frame { width, height, progressive, comps, hmax, vmax, mcux, mcuy, scale, dc_only })
 }
 
 /// Decode one scan's entropy-coded data. Returns the byte position of the marker that ends it.
@@ -712,6 +688,11 @@ fn decode_scan<const COMPACT: bool>(
         // Sequential: the parameters are fixed (B.2.3); be lenient about Se as libjpeg is.
     }
     let (ss, se) = if f.progressive { (ss, se) } else { (0, 63) };
+    if f.dc_only && ss > 0 {
+        // A draft reads no AC: on to the scan's end, which a file cut short does not have.
+        let p = next_marker(data, start);
+        return if p + 1 < data.len() { Ok(p) } else { Err(Error::Truncated) };
+    }
     for &ci in &sc {
         let c = &f.comps[ci];
         let need_dc = ss == 0 && ah == 0;
@@ -737,12 +718,16 @@ fn decode_scan<const COMPACT: bool>(
     let empty = Huffman { fast: Vec::new(), maxcode: [0; 18], valptr: [0; 17], mincode: [0; 17], vals: Vec::new() };
 
     let progressive = f.progressive;
-    // 4 KiB, once a scan, on the heap; none for a full or a progressive decode.
-    let mut steps: Vec<u16> = Vec::new();
+    // 36 KiB, once a scan, on the heap; none for a full or a progressive decode.
+    let (mut steps, mut many): (Vec<u16>, Vec<u16>) = (Vec::new(), Vec::new());
     if COMPACT && !progressive {
         steps.resize(4 << LOOKUP_BITS, 0);
-        for (s, t) in steps.chunks_exact_mut(1 << LOOKUP_BITS).zip(ac_tabs) {
-            t.iter().for_each(|t| t.steps(s));
+        many.resize(4 << RUN_BITS, 0);
+        for ((s, m), t) in steps.chunks_exact_mut(1 << LOOKUP_BITS).zip(many.chunks_exact_mut(1 << RUN_BITS)).zip(ac_tabs) {
+            t.iter().for_each(|t| {
+                t.steps(s);
+                runs(s, m);
+            });
         }
     }
     let decode_block = |c: &mut Component, br: &mut Bits, eobrun: &mut u32, bx: usize, by: usize| -> Result<(), Error> {
@@ -751,7 +736,11 @@ fn decode_scan<const COMPACT: bool>(
         if COMPACT && !progressive && c.k == 1 && c.edge_slot(bx, by).is_none() {
             // THUMB-FIRST-SCREEN (SR1616): only the DC is read by a 1x1 IDCT (`keep` is [0]).
             c.coefs[by * c.pbw + bx] = dc_first(&mut c.dc_pred, dct, br)?;
-            return br.skip_ac(act, steps[c.ta << LOOKUP_BITS..].first_chunk().expect("four tables"));
+            return br.skip_ac(act, steps[c.ta << LOOKUP_BITS..].first_chunk().expect("four tables"), many[c.ta << RUN_BITS..].first_chunk().expect("four tables"));
+        }
+        if COMPACT && progressive && !c.keep.is_empty() {
+            let i = by * c.pbw + bx; // a draft's DC scans: first, then their refinements
+            return block(&mut c.coefs[i..i + 1], &mut c.dc_pred, dct, act, br, eobrun, true, (ss, se, ah, al));
         }
         if COMPACT && !c.keep.is_empty() {
             // JPEG-DCT-SCALE (SR1489): every coefficient is parsed; only those the reduced IDCT reads are kept.
@@ -810,19 +799,24 @@ fn decode_scan<const COMPACT: bool>(
         }
         done += 1;
     }
-    // Find the marker that ends the scan (skip any RSTn the last interval left behind).
-    let mut p = br.pos;
+    let p = next_marker(data, br.pos);
+    if p + 1 >= data.len() && br.at_marker && br.pos >= data.len() {
+        // Ran off the end of the file inside the scan.
+        return Err(Error::Truncated);
+    }
+    Ok(p)
+}
+
+/// The marker at or after `p` that ends a scan (any RSTn the last interval left behind is stepped over); the last byte
+/// when there is none.
+fn next_marker(data: &[u8], mut p: usize) -> usize {
     while p + 1 < data.len() {
         if data[p] == 0xFF && data[p + 1] != 0 && data[p + 1] != 0xFF && !(0xD0..=0xD7).contains(&data[p + 1]) {
             break;
         }
         p += 1;
     }
-    if p + 1 >= data.len() && br.at_marker && br.pos >= data.len() {
-        // Ran off the end of the file inside the scan.
-        return Err(Error::Truncated);
-    }
-    Ok(p)
+    p
 }
 
 /// A sequential block's DC (F.2.2.1).
@@ -1329,7 +1323,7 @@ mod tests {
             id, h: hs, v: hs, tq: 0, bw: 0, bh: 0, pbw: 2, pbh: 1, cw: if hs == 2 { w } else { cw }, ch: if hs == 2 { h } else { ch },
             coefs: Vec::new(), dc_pred: 0, td: 0, ta: 0, keep: Vec::new(), k: 8, kxy: (8, 8), edge: Vec::new(),
         };
-        let f = Frame { width: w, height: h, progressive: false, comps: vec![comp(1, 2), comp(2, 1), comp(3, 1)], hmax: 2, vmax: 2, mcux: 0, mcuy: 0, scale: 1 };
+        let f = Frame { width: w, height: h, progressive: false, comps: vec![comp(1, 2), comp(2, 1), comp(3, 1)], hmax: 2, vmax: 2, mcux: 0, mcuy: 0, scale: 1, dc_only: false };
         // The chroma plane padded to jpeg.rs's block stride (pbw * 8 = 16).
         let pad = |p: &[u8]| -> Vec<u8> {
             let mut o = vec![0u8; 16 * ch];
@@ -1441,7 +1435,7 @@ mod tests {
                         .collect();
                     let luma = Component { id: 1, h: fx, v: fy, pbw: w.div_ceil(8), cw: w, ch: h, ..Default::default() };
                     let chroma = Component { id: 2, h: 1, v: 1, pbw, cw, ch, ..Default::default() };
-                    let f = Frame { width: w, height: h, progressive: false, comps: vec![luma, chroma], hmax: fx, vmax: fy, mcux: 0, mcuy: 0, scale: 1 };
+                    let f = Frame { width: w, height: h, progressive: false, comps: vec![luma, chroma], hmax: fx, vmax: fy, mcux: 0, mcuy: 0, scale: 1, dc_only: false };
                     let got = upsample(&p, &f.comps[1], &f).unwrap();
                     assert_eq!(got, ref_upsample(&p, stride, (cw, ch), (w, h), (fx, fy)), "{fx}x{fy} at {w}x{h}");
                     cases += 1;

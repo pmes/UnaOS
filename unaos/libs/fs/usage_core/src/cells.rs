@@ -60,7 +60,7 @@ impl Face {
                 if n.kind != NodeKind::File {
                     return None;
                 }
-                let kind = kind_of(&n.name).filter(|k| matches!(k, PreviewKind::Picture | PreviewKind::Film))?;
+                let kind = kind_of(&n.name).filter(|k| k.pictured())?;
                 let area = picture_area(c.cell.rect)?;
                 let (cx, cy) = c.cell.rect.centre();
                 let d = (cx - px) as i64 * (cx - px) as i64 + (cy - py) as i64 * (cy - py) as i64;

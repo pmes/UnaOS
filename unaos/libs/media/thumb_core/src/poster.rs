@@ -24,20 +24,21 @@ pub const SAMPLES: usize = 8;
 
 /// THE poster rule over an open film: the first picture of the first [`SAMPLES`] samples (None: none decoded). A table
 /// open reads them from its table; an index open (a Matroska opened by its head, SR1527) reads the same samples, the
-/// video track's first in decode order, through its cursor, which visits the first Cluster only.
+/// video track's first in decode order, by its first Cluster's block headers and no further (`Demuxer::lead`, SR1644).
 pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>, Why> {
     let Some(vt) = d.video_track() else { return Ok(None) };
-    let (id, ti) = (vt.id, d.track_index(vt.id).unwrap_or(0));
+    let ti = d.track_index(vt.id).unwrap_or(0);
     if d.indexed() {
-        let mut n = 0;
-        while n < SAMPLES {
-            let Some(pk) = d.try_next_packet().map_err(|_| Why::Unreadable)? else { break };
-            if pk.track != id {
-                continue;
-            }
-            n += 1;
-            if let Some(r) = step(pic, &pk) {
-                return r;
+        // THUMB-MKV-READ (SR1644): one, then all of them: the first sample is a picture in nearly every film, and finding
+        // the eighth reads a block header more for each block before it.
+        let mut tried = 0;
+        for n in [1, SAMPLES] {
+            for s in d.lead(ti, n).map_err(|_| Why::Unreadable)?.into_iter().skip(tried) {
+                tried += 1;
+                let pk = d.try_packet_at(&s).map_err(|_| Why::Unreadable)?;
+                if let Some(r) = step(pic, &pk) {
+                    return r;
+                }
             }
         }
         return Ok(None);

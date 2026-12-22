@@ -1,0 +1,15 @@
+A 160-wide thumbnail as thumb_core makes it, written by jpegenc_core (scratch probe, release). Bytes / dB of RGB against the picture.
+The pictures are make-fixtures.sh's (a saturated fractal with film grain: harder on colour than a photograph).
+picture        PNG    4:2:0 q50    q75          q80          q90          q95        4:4:4 q50    q75          q80          q90           q95
+12 MP photo   46901   2654/23.5   3934/25.0   4479/25.5   6444/26.2   8759/26.5     3938/26.9   6074/29.6   6962/30.9   10165/35.3   13931/40.2
+48 MP photo   39080   2556/23.6   3782/25.3   4290/25.7   6128/26.4   8385/26.7     3758/27.0   5774/29.8   6640/31.1    9680/35.6   13239/40.5
+6 MP PNG      31286   2225/23.9   3204/25.4   3630/25.8   5274/26.5   7211/26.8     3420/27.1   5163/30.0   5897/31.2    8654/35.9   11846/40.7
+screenshot    14321   1352/22.6   1907/24.0   2133/24.4   2998/25.2   4010/25.5     1814/25.8   2699/28.4   3079/29.6    4407/34.3    5908/39.4
+film poster   35865   1628/25.9   2260/27.6   2553/28.1   3603/29.0   4998/29.5     2426/29.2   3487/31.8   3932/33.0    5625/37.1    7860/41.5
+4:2:0 stops at 25 to 30 dB here whatever the quality: the loss is the colour at half size, and these colours are extreme.
+
+Against libjpeg (ImageMagick's, same quality and sampling, its optimised tables): dB equal within 0.1; sizes 0.2 % to 4 % apart.
+Its typical tables (Annex K.3) instead of the picture's own: 330 to 650 bytes more, 6 to 20 %.
+A 12 MP photo at q90 (load 5.6): 4:2:0 614 ms, 2,860,935 bytes, 36.4 dB; 4:4:4 884 ms, 4,139,054 bytes, 40.0 dB; memory held: the file and one row of blocks.
+
+The crate's own test pictures (tests/write.rs, mild colour): photo q80 4:2:0 1,787 bytes 40.5 dB; screen q80 4:4:4 4,932 bytes 34.0 dB; both readers agree to 0.1 dB.

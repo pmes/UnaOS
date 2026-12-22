@@ -188,7 +188,8 @@ fn plane(c: &Component, q: &[u16; 64]) -> Result<Vec<u8>, Error> {
     let stride = c.pbw * kx;
     let mut out = crate::zeroed(stride * c.pbh * ky)?;
     let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
-    let (edge_x, edge_y) = (c.cw % 8 != 0, c.ch % 8 != 0);
+    let whole = c.keep.is_empty() || !c.edge.is_empty(); // a draft has only the means
+    let (edge_x, edge_y) = (whole && c.cw % 8 != 0, whole && c.ch % 8 != 0);
     let mut blk = [0i16; 64];
     let mut tmp = [0u8; 64];
     for by in 0..c.bh {

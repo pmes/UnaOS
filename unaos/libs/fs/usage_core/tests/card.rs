@@ -407,6 +407,7 @@ impl Previews for Synth {
                 Preview::Still { still: Still { w, h, rgba }, length_ns: Some(2_537_000_000_000) }
             }
             PreviewKind::Sound => Preview::Length(203_000_000_000),
+            PreviewKind::Page => Preview::None,
             PreviewKind::Text => Preview::Lines(vec![
                 "Notes for Thursday".into(),
                 "- call the plumber about the kitchen tap".into(),

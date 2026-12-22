@@ -119,6 +119,7 @@ pub fn glyph_of(name: &str, kind: matrix_core::Kind) -> Glyph {
             Some(PreviewKind::Film) => Glyph::Film,
             Some(PreviewKind::Sound) => Glyph::Sound,
             Some(PreviewKind::Text) => Glyph::Text,
+            Some(PreviewKind::Page) => Glyph::File,
             None if type_core::by_extension(name).is_some_and(|m| m.contains("zip") || m.contains("tar") || m.contains("compress") || m.contains("7z")) => Glyph::Archive,
             None => Glyph::File,
         },
@@ -128,7 +129,7 @@ pub fn glyph_of(name: &str, kind: matrix_core::Kind) -> Glyph {
 /// What a row or cell shows in its picture's place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shows {
-    /// A picture (a picture's or a film's file), its glyph until the picture arrives.
+    /// A picture (a picture's, a film's or a document's file), its glyph until the picture arrives.
     Picture(PreviewKind, Glyph),
     /// A glyph only.
     Glyph(Glyph),
@@ -138,7 +139,7 @@ pub enum Shows {
 pub fn shows(name: &str, kind: matrix_core::Kind) -> Shows {
     let g = glyph_of(name, kind);
     match (kind, kind_of(name)) {
-        (matrix_core::Kind::File, Some(k @ (PreviewKind::Picture | PreviewKind::Film))) => Shows::Picture(k, g),
+        (matrix_core::Kind::File, Some(k)) if k.pictured() => Shows::Picture(k, g),
         _ => Shows::Glyph(g),
     }
 }

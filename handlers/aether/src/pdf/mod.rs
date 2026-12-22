@@ -42,7 +42,6 @@ mod tests;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::OnceLock;
 
 use pdf_core::font::{Fallback, GlyphSink, TextSpan, spans_to_string_mapped};
 use pdf_core::render::Pixmap;
@@ -85,26 +84,11 @@ pub fn over_cap(n: u64) -> String {
     msg
 }
 
-/// One installed face's file for a CSS generic family (a collection's first face only: Fallback takes bytes).
-fn face_file(generic: &str) -> Option<Vec<u8>> {
-    let db = text_host::db::db();
-    let i = match db.resolve_family(generic) {
-        Some(fam) => db.select(&fam, text_host::db::Style::default()).map(|(i, _, _)| i),
-        None => None,
-    }
-    .or_else(|| db.fallback_order().first().copied())?;
-    let f = db.faces.get(i)?;
-    if f.index != 0 {
-        return None;
-    }
-    std::fs::read(&f.path).ok()
-}
-
-/// The faces unembedded fonts are drawn with (pdf_core does no I/O; the caller hands it file bytes), read once.
+/// The faces unembedded fonts are drawn with (pdf_core does no I/O; the caller hands it file bytes), read once:
+/// text_host's, the same ones the file browser's thumbnails draw a PDF's first page with (THUMB-PDF SR1642).
 pub fn fallback() -> Fallback<'static> {
-    static FACES: OnceLock<[Option<Vec<u8>>; 3]> = OnceLock::new();
-    let f = FACES.get_or_init(|| [face_file("sans-serif"), face_file("monospace"), face_file("serif")]);
-    Fallback { sans: f[0].as_deref(), mono: f[1].as_deref(), serif: f[2].as_deref() }
+    let f = text_host::generic_faces();
+    Fallback { sans: f.sans.as_deref(), mono: f.mono.as_deref(), serif: f.serif.as_deref() }
 }
 
 /// The cache key of a dpi.

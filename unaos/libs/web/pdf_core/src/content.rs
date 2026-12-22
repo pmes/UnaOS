@@ -20,28 +20,34 @@ pub struct Op {
 
 /// Tokenize a content stream.
 pub fn ops(data: &[u8]) -> Vec<Op> {
+    each(data).collect()
+}
+
+/// THUMB-PDF (LEDGER SR1642): [`ops`] one at a time, so a stream of a million is never held as a million.
+pub fn each(data: &[u8]) -> impl Iterator<Item = Op> + '_ {
     let mut lx = Lexer::new(data);
-    let mut out = Vec::new();
     let mut operands = Vec::new();
-    while let Some(tok) = lx.next() {
-        match tok {
-            Token::Keyword(b"BI") => {
-                operands.clear();
-                if let Some(op) = inline_image(&mut lx) {
-                    out.push(op);
+    core::iter::from_fn(move || {
+        while let Some(tok) = lx.next() {
+            match tok {
+                Token::Keyword(b"BI") => {
+                    operands.clear();
+                    if let Some(op) = inline_image(&mut lx) {
+                        return Some(op);
+                    }
                 }
-            }
-            Token::Keyword(k) if !matches!(k, b"true" | b"false" | b"null") => {
-                out.push(Op { operands: core::mem::take(&mut operands), operator: k.to_vec() });
-            }
-            t => {
-                if let Ok(o) = parse_from(t, &mut lx, 0) {
-                    operands.push(o);
+                Token::Keyword(k) if !matches!(k, b"true" | b"false" | b"null") => {
+                    return Some(Op { operands: core::mem::take(&mut operands), operator: k.to_vec() });
+                }
+                t => {
+                    if let Ok(o) = parse_from(t, &mut lx, 0) {
+                        operands.push(o);
+                    }
                 }
             }
         }
-    }
-    out
+        None
+    })
 }
 
 /// After `BI`: the dictionary up to `ID`, one white-space byte, the data, `EI`.

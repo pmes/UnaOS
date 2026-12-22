@@ -1,0 +1,17 @@
+[package]
+name = "jpegenc_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "JPEG-WRITE (SR1641): THE JPEG writer — baseline JFIF from straight RGBA, 4:2:0 or 4:4:4, the picture's own Huffman tables, integer throughout so the same picture is the same file on every machine; no_std + alloc."
+
+# JPEG-WRITE (LEDGER SR1641). CHARTER: Facet — shared-core. The reading side is pixel_core's; this crate is apart from it
+# because the kernel links pixel_core and has no use for a writer. Colour is yuv_core's ONE R'G'B' -> Y'CbCr.
+[dependencies]
+yuv_core = { path = "../yuv_core" }
+
+# The readers that judge what is written: the tree's own decoder, and (as in pixel_core) the `image` crate, a second
+# opinion whose own encoder is also the second source for Tables K.1 and K.2. Neither is linked into the library.
+[dev-dependencies]
+pixel_core = { path = "../pixel_core" }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }

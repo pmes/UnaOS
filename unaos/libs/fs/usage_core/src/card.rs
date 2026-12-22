@@ -60,6 +60,15 @@ pub enum PreviewKind {
     Film,
     Sound,
     Text,
+    /// THUMB-PDF (LEDGER SR1642): a document whose first page is its picture (a PDF).
+    Page,
+}
+
+impl PreviewKind {
+    /// Its preview is a picture: the card gives it the top, a cell and a row their place for one.
+    pub fn pictured(self) -> bool {
+        matches!(self, PreviewKind::Picture | PreviewKind::Film | PreviewKind::Page)
+    }
 }
 
 /// The ask the face answers.
@@ -123,6 +132,8 @@ pub fn kind_of(name: &str) -> Option<PreviewKind> {
         Some(PreviewKind::Sound)
     } else if m.starts_with("text/") || m == "application/json" || m.contains("markdown") {
         Some(PreviewKind::Text)
+    } else if m == "application/pdf" {
+        Some(PreviewKind::Page)
     } else {
         None
     }
@@ -162,7 +173,7 @@ pub struct Content {
 impl Content {
     /// The preview box sits at the TOP (a picture, a film: the picture is the context).
     pub fn box_top(&self) -> bool {
-        matches!(self.kind, Some(PreviewKind::Picture | PreviewKind::Film))
+        self.kind.is_some_and(PreviewKind::pictured)
     }
     /// AMBERTHUMBS (SR1484): a strip row is reserved under the lines (a sound).
     pub fn strip(&self) -> bool {

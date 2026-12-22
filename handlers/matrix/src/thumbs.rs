@@ -263,7 +263,7 @@ impl FirstPicture for Pic {
     }
 }
 
-/// The host's decoder registry and its ONE bare-audio reader.
+/// The host's decoder registry, its ONE bare-audio reader and its installed faces.
 pub struct HostDecoders;
 impl Host for HostDecoders {
     fn video(&mut self, t: &Track) -> Option<Box<dyn FirstPicture>> {
@@ -271,6 +271,11 @@ impl Host for HostDecoders {
     }
     fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn thumb_core::AudioRead> {
         Box::new(file_at::Reader::new(src, Default::default()))
+    }
+    /// THUMB-PDF (SR1642): this machine's own faces, for a PDF that leaves its fonts out.
+    fn faces(&mut self) -> thumb_core::Faces {
+        let f = text_host::generic_faces();
+        thumb_core::Faces { sans: f.sans.clone(), mono: f.mono.clone(), serif: f.serif.clone() }
     }
 }
 
@@ -290,6 +295,9 @@ impl Host for Maker<'_> {
     }
     fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn thumb_core::AudioRead> {
         self.dec.bare_audio(src)
+    }
+    fn faces(&mut self) -> thumb_core::Faces {
+        self.dec.faces()
     }
 }
 impl Drop for Maker<'_> {
@@ -724,6 +732,7 @@ fn kind_of(k: PreviewKind) -> Option<Kind> {
         PreviewKind::Picture => Some(Kind::Picture),
         PreviewKind::Film => Some(Kind::Film),
         PreviewKind::Sound => Some(Kind::Sound),
+        PreviewKind::Page => Some(Kind::Page),
         PreviewKind::Text => None,
     }
 }

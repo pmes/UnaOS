@@ -39,6 +39,12 @@ pub struct Decoded {
 
 /// Undo a stream's /Filter chain. `resolve` dereferences an indirect /Filter, /DecodeParms or parameter value.
 pub fn decode(stream: &Stream, resolve: &dyn Fn(&Object) -> Object) -> Result<Decoded, Error> {
+    decode_within(stream, resolve, MAX_DECODED)
+}
+
+/// THUMB-PDF (LEDGER SR1642): [`decode`] that never makes more than `most` bytes ([`Error::TooLarge`] as soon as it would).
+pub fn decode_within(stream: &Stream, resolve: &dyn Fn(&Object) -> Object, most: usize) -> Result<Decoded, Error> {
+    let most = most.min(MAX_DECODED);
     let filter = resolve(stream.dict.get(b"Filter").unwrap_or(&Object::Null));
     let parms = resolve(stream.dict.get(b"DecodeParms").unwrap_or(&Object::Null));
     let names: Vec<Vec<u8>> = match &filter {
@@ -60,18 +66,21 @@ pub fn decode(stream: &Stream, resolve: &dyn Fn(&Object) -> Object) -> Result<De
             out
         })
     };
+    if names.is_empty() && most < MAX_DECODED && stream.data.len() > most {
+        return Err(Error::TooLarge); // stored as it is, and already past what a bounded caller allows
+    }
     let mut cur = stream.data.clone();
     for (i, name) in names.iter().enumerate() {
         let parm = parm_of(i);
         cur = match name.as_slice() {
-            b"FlateDecode" | b"Fl" => predict_with(flate(&cur)?, parm.as_ref())?,
+            b"FlateDecode" | b"Fl" => predict_with(flate_within(&cur, most)?, parm.as_ref())?,
             b"LZWDecode" | b"LZW" => {
                 let early = parm.as_ref().and_then(|p| p.int(b"EarlyChange")).unwrap_or(1) != 0;
-                predict_with(lzw(&cur, early)?, parm.as_ref())?
+                predict_with(lzw_within(&cur, early, most)?, parm.as_ref())?
             }
             b"ASCIIHexDecode" | b"AHx" => ascii_hex(&cur)?,
             b"ASCII85Decode" | b"A85" => ascii85(&cur)?,
-            b"RunLengthDecode" | b"RL" => run_length(&cur)?,
+            b"RunLengthDecode" | b"RL" => run_length_within(&cur, most)?,
             b"DCTDecode" | b"DCT" | b"JPXDecode" | b"CCITTFaxDecode" | b"CCF" | b"JBIG2Decode" => {
                 let full: &[u8] = match name.as_slice() {
                     b"DCT" => b"DCTDecode",
@@ -83,7 +92,7 @@ pub fn decode(stream: &Stream, resolve: &dyn Fn(&Object) -> Object) -> Result<De
             b"Crypt" => cur, // PDFCRYPT (SR315): the security handler decrypted this stream on resolve (crypt.rs)
             _ => return Err(Error::Unsupported("stream filter")),
         };
-        if cur.len() > MAX_DECODED {
+        if cur.len() > most {
             return Err(Error::TooLarge);
         }
     }
@@ -107,11 +116,12 @@ impl ByteSource for SliceSrc<'_> {
 
 struct CapSink<'a> {
     out: &'a mut Vec<u8>,
+    most: usize,
 }
 
 impl Sink for CapSink<'_> {
     fn push(&mut self, byte: u8) -> Result<(), ()> {
-        if self.out.len() >= MAX_DECODED {
+        if self.out.len() >= self.most {
             return Err(());
         }
         self.out.push(byte);
@@ -131,11 +141,15 @@ fn settle(r: Result<(), InflateError>, out: Vec<u8>) -> Result<Vec<u8>, Error> {
 
 /// FlateDecode without predictor: zlib (RFC 1950), or a bare DEFLATE stream when the zlib header is refused.
 pub fn flate(data: &[u8]) -> Result<Vec<u8>, Error> {
+    flate_within(data, MAX_DECODED)
+}
+
+fn flate_within(data: &[u8], most: usize) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
-    let r = inflate::zlib_inflate(&mut SliceSrc { b: data, i: 0 }, &mut CapSink { out: &mut out }).map(|_| ());
+    let r = inflate::zlib_inflate(&mut SliceSrc { b: data, i: 0 }, &mut CapSink { out: &mut out, most }).map(|_| ());
     if r == Err(InflateError::BadZlibHeader) {
         let mut raw = Vec::new();
-        let r = inflate::inflate_raw(&mut SliceSrc { b: data, i: 0 }, &mut CapSink { out: &mut raw }).map(|_| ());
+        let r = inflate::inflate_raw(&mut SliceSrc { b: data, i: 0 }, &mut CapSink { out: &mut raw, most }).map(|_| ());
         return settle(r, raw);
     }
     settle(r, out)
@@ -237,6 +251,10 @@ fn png(data: &[u8], row: usize, bpp: usize) -> Result<Vec<u8>, Error> {
 /// §7.4.4.2 LZWDecode: MSB-first codes of 9 to 12 bits, 256 = clear, 257 = end of data. With `early` the code width
 /// grows one code early (the default /EarlyChange 1).
 pub fn lzw(data: &[u8], early: bool) -> Result<Vec<u8>, Error> {
+    lzw_within(data, early, MAX_DECODED)
+}
+
+fn lzw_within(data: &[u8], early: bool, most: usize) -> Result<Vec<u8>, Error> {
     #[derive(Clone, Copy)]
     struct E {
         prefix: u16,
@@ -291,7 +309,7 @@ pub fn lzw(data: &[u8], early: bool) -> Result<Vec<u8>, Error> {
         // Emit the sequence by walking its prefix chain backwards.
         let start = out.len();
         let len = entry.len as usize;
-        if start + len > MAX_DECODED {
+        if start + len > most {
             return Err(Error::TooLarge);
         }
         out.resize(start + len, 0);
@@ -372,6 +390,10 @@ pub fn ascii85(data: &[u8]) -> Result<Vec<u8>, Error> {
 /// §7.4.5 RunLengthDecode: length byte 0-127 copies the next n+1 bytes, 129-255 repeats the next byte 257-n times,
 /// 128 ends the data.
 pub fn run_length(data: &[u8]) -> Result<Vec<u8>, Error> {
+    run_length_within(data, MAX_DECODED)
+}
+
+fn run_length_within(data: &[u8], most: usize) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     let mut i = 0;
     while let Some(&l) = data.get(i) {
@@ -389,7 +411,7 @@ pub fn run_length(data: &[u8]) -> Result<Vec<u8>, Error> {
             i += 1;
             out.extend(core::iter::repeat_n(b, 257 - l as usize));
         }
-        if out.len() > MAX_DECODED {
+        if out.len() > most {
             return Err(Error::TooLarge);
         }
     }

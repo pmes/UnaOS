@@ -117,6 +117,7 @@ impl Previews for Hook {
             PreviewKind::Picture => Preview::Still { still: picture_for(a), length_ns: None },
             PreviewKind::Film => Preview::Still { still: picture_for(a), length_ns: Some(5_423_000_000_000) },
             PreviewKind::Sound => Preview::Strip { peaks: (0..40).map(|i| (128.0 + 110.0 * ((i as f32) * 0.55).sin() * ((i as f32) * 0.13).cos()) as u8).collect(), length_ns: 214_000_000_000 },
+            PreviewKind::Page => Preview::None,
             PreviewKind::Text => Preview::Lines(vec!["Packing list".into(), "- sun cream".into(), "- the camera's spare battery".into(), "- the tickets (printed)".into()]),
         }
     }

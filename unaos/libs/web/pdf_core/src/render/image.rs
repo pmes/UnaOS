@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 
 use svg_core::raster::Pixmap;
 
+use super::bounds::{self, Fit};
 use super::colour::ColourSpace;
 use crate::doc::Document;
 use crate::filters::{self, Decoded};
@@ -47,20 +48,20 @@ fn full_key(k: &[u8]) -> &[u8] {
 }
 
 /// An inline image: its dictionary (abbreviated keys) and its data.
-pub fn inline(d: &Dict, data: &[u8], res: &Dict, doc: &Document) -> Option<Img> {
+pub(super) fn inline(d: &Dict, data: &[u8], res: &Dict, doc: &Document, fit: &mut Option<Fit>) -> Option<Img> {
     let mut dict = Dict::new();
     for (k, v) in d.iter() {
         dict.insert(full_key(k).to_vec(), v.clone());
     }
-    decode(&Stream { dict, data: data.to_vec() }, res, doc, 0)
+    decode(&Stream { dict, data: data.to_vec() }, res, doc, 0, fit)
 }
 
 /// An image XObject.
-pub fn xobject(s: &Stream, res: &Dict, doc: &Document) -> Option<Img> {
-    decode(s, res, doc, 0)
+pub(super) fn xobject(s: &Stream, res: &Dict, doc: &Document, fit: &mut Option<Fit>) -> Option<Img> {
+    decode(s, res, doc, 0, fit)
 }
 
-fn decode(s: &Stream, res: &Dict, doc: &Document, depth: usize) -> Option<Img> {
+fn decode(s: &Stream, res: &Dict, doc: &Document, depth: usize, fit: &mut Option<Fit>) -> Option<Img> {
     let d = &s.dict;
     let get = |k: &[u8]| d.get(k).map(|o| doc.get(o));
     let int = |k: &[u8]| get(k).and_then(|o| o.as_int());
@@ -72,18 +73,33 @@ fn decode(s: &Stream, res: &Dict, doc: &Document, depth: usize) -> Option<Img> {
     let (w, h) = (w as usize, h as usize);
     let smooth = matches!(get(b"Interpolate"), Some(Object::Bool(true)));
     let stencil = matches!(get(b"ImageMask"), Some(Object::Bool(true)));
-    let dec = doc.decode(s).ok()?;
+    let dec = match fit {
+        None => doc.decode(s).ok()?,
+        Some(f) => {
+            if !f.take(bounds::raw_holds(s, w, h, |o| doc.get(o))) {
+                return Some(Img::Refused(bounds::IMAGE));
+            }
+            doc.decode_image(s, w * h * 8 + h + s.data.len()).ok()?
+        }
+    };
     let (dec, bits1) = match bilevel_of(dec, doc, w, h) { Ok(v) => v, Err(why) => return Some(Img::Refused(why)) };
     let mut pix = if let Some(f) = &dec.image_filter {
         match f.as_slice() {
             b"DCTDecode" => {
                 // The JPEG's own size wins over /Width /Height (the dictionary is sometimes stale).
-                let img = pixel_core::jpeg::decode(&dec.data).ok()?;
+                let img = match fit {
+                    None => pixel_core::jpeg::decode(&dec.data).ok()?,
+                    Some(f) => match f.jpeg(&dec.data) {
+                        Ok(i) => i,
+                        Err(why) => return Some(Img::Refused(why)),
+                    },
+                };
                 let mut p = Pixmap::new(img.width as usize, img.height as usize);
                 p.data.copy_from_slice(&img.rgba);
                 p
             }
             // CCITTFax and JBIG2 became 1-bit rows above; JPX decodes through filters::jpx (PDFJPX SR335).
+            b"JPXDecode" if fit.as_mut().is_some_and(|f| !f.jpx(&dec.data)) => return Some(Img::Refused(bounds::IMAGE)),
             b"JPXDecode" => match jpx_pix(&dec.data, d, res, doc) {
                 Ok(p) => p,
                 Err(why) => return Some(Img::Refused(why)),
@@ -118,8 +134,14 @@ fn decode(s: &Stream, res: &Dict, doc: &Document, depth: usize) -> Option<Img> {
         if let Some(Object::Stream(sm)) = get(b"SMask") {
             let mut sd = sm.dict.clone();
             sd.insert(b"ColorSpace".to_vec(), Object::Name(b"DeviceGray".to_vec()));
-            if let Some(Img::Pix { pix: m, .. }) = decode(&Stream { dict: sd, data: sm.data.clone() }, res, doc, depth + 1) {
-                apply_alpha(&mut pix, &m);
+            if let Some(f) = fit {
+                f.beside += pix.data.len() as u64;
+            }
+            match decode(&Stream { dict: sd, data: sm.data.clone() }, res, doc, depth + 1, fit) {
+                Some(Img::Pix { pix: m, .. }) => apply_alpha(&mut pix, &m),
+                // A small picture says so; the full render draws the image opaque, as ever.
+                _ if fit.is_some() => return Some(Img::Refused("soft mask")),
+                _ => {}
             }
         }
     }
