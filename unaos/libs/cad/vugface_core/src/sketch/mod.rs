@@ -177,6 +177,8 @@ pub struct Design {
     /// VUGFACECUT (SR1343): the open pull's operation (cut.rs): what its profile touches, the person's override, the
     /// last refusal of its candidate document; read only while `pull` is Some.
     pub combine: Option<crate::cut::Combine>,
+    /// MODEL-KEYS (SR1649): the outline `v` keeps while its path is drawn (sweep.rs).
+    pub outline: Option<crate::sweep::Outline>,
 }
 
 /// The three world planes as right-handed sketch frames: XY (normal +Z), XZ (the front plane, normal -Y), YZ (the
@@ -494,6 +496,22 @@ impl SketchFace {
     }
 
     /// The hover at (x, y) for a gesture-free placing tool: the snap and its mark.
+    /// The profile under the cursor, else the largest (what `e` pulls and `v` sweeps); None with none closed.
+    pub(crate) fn profile_at<X: Face>(&self, view: &View<X>) -> Option<Profile> {
+        let q = self.unproject(view, view.cursor.0, view.cursor.1);
+        let holds = |p: &Profile| q.is_some_and(|q| inside(&polygon(&p.outer), q) && !p.holes.iter().any(|h| inside(&polygon(h), q)));
+        let big = || {
+            let mut best = 0;
+            for (i, p) in self.profiles.iter().enumerate() {
+                if p.outer.area.abs() > self.profiles[best].outer.area.abs() {
+                    best = i;
+                }
+            }
+            best
+        };
+        self.profiles.get(self.profiles.iter().position(holds).unwrap_or_else(big)).cloned()
+    }
+
     fn hover_at<X: Face>(&self, view: &View<X>, x: f64, y: f64, q: Vec2) -> Hover {
         let snap = self.snap_at(view, x, y, &[], true);
         Hover { at: snap.map_or(q, |(_, p)| p), screen: (x, y), snap: snap.map(|(s, _)| s), marks: snap.map(|(s, _)| snap_mark(s)).into_iter().collect() }
@@ -540,6 +558,7 @@ impl Design {
     fn key<X: Face>(&mut self, view: &View<X>, model: &Model, k: &str) -> Option<bool> {
         if let Some(r) = self.typed_key(k) { return Some(r); } // VUGFACEDIMENSION (SR494): an open edit / pull takes its keys first
         let tool = match k {
+            _ if FieldKey::of(k) == Some(FieldKey::Escape) && self.face.is_none() && self.outline.is_some() => return self.sweep_drop(), // MODEL-KEYS (SR1649)
             _ if FieldKey::of(k) == Some(FieldKey::Escape) => { // VUGFACEFIELDKEYSREST (SR605): the table's Escape
                 if self.pull.take().is_some() {
                     self.combine = None; // VUGFACECUT (SR1343): the pull's operation goes with it
@@ -556,6 +575,7 @@ impl Design {
                 return Some(true);
             }
             "e" | "E" => return self.start_pull(view),
+            "v" | "V" => return self.sweep_key(view), // MODEL-KEYS (SR1649)
             // VUGSKETCHERASE (SR495): Delete / Backspace removes the entity under the cursor.
             _ if matches!(FieldKey::of(k), Some(FieldKey::Backspace | FieldKey::Delete)) => return self.erase_at(view), // VUGFACEFIELDKEYSREST (SR605): the table's names (VUGFACE-KEYNAMES SR1467: the edge names the Cocoa and one-char forms)
             "l" | "L" => Tool::Line,
@@ -580,28 +600,14 @@ impl Design {
     /// `e`: pull the profile under the cursor (else the largest) along the plane's normal.
     fn start_pull<X: Face>(&mut self, view: &View<X>) -> Option<bool> {
         let face = self.face.as_ref()?;
-        if face.profiles.is_empty() {
-            return Some(false);
-        }
+        let Some(profile) = face.profile_at(view) else { return Some(false) };
         let (x, y) = view.cursor;
-        let q = face.unproject(view, x, y);
-        let holds = |p: &Profile| q.is_some_and(|q| inside(&polygon(&p.outer), q) && !p.holes.iter().any(|h| inside(&polygon(h), q)));
-        let pick = face.profiles.iter().position(holds).unwrap_or_else(|| {
-            let mut best = 0;
-            for (i, p) in face.profiles.iter().enumerate() {
-                if p.outer.area.abs() > face.profiles[best].outer.area.abs() {
-                    best = i;
-                }
-            }
-            best
-        });
-        let profile = face.profiles[pick].clone();
         let c = centroid(&polygon(&profile.outer));
         let centroid = face.world(c);
         // VUGFACECUT (SR1343): THE rule (cut.rs `touch`) over the document's bodies decides the pull's operation.
         let bodies = crate::journal::live_bodies(&self.journal.doc, &self.journal.faults, None);
         self.combine = Some(crate::cut::Combine::new(crate::cut::touch(&bodies, &face.plane, &profile, self.journal.doc.tol)));
-        self.pull = Some(Pull { profile, plane: face.plane, centroid, distance: 0.0, start: (x, y), preview: None });
+        self.pull = Some(Pull { profile, plane: face.plane, centroid, distance: 0.0, taper: None, start: (x, y), preview: None });
         self.pull_text.clear(); // VUGFACEDIMENSION (SR494)
         Some(true)
     }

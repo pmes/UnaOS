@@ -741,6 +741,11 @@ pub(crate) struct Ids {
 }
 
 impl Ids {
+    /// The entity an id word names.
+    pub(crate) fn index(&self, word: &str) -> Option<u32> {
+        self.ix.get(word).copied()
+    }
+
     pub(crate) fn of(doc: &Doc) -> Ids {
         let mut ids = Ids { ix: BTreeMap::new(), names: BTreeMap::new() };
         for (i, s) in doc.stmts.iter().enumerate() {

@@ -1,0 +1,17 @@
+vugface_core/src/grid.rs
+- dir: way(of.y, e)
++ dir: way(of.x, e)
+cargo test -p vugface_core --test model_keys: exit 101
+test g_repeats_a_cut_and_says_what_it_cannot ... FAILED
+test g_repeats_a_hole_in_rows ... FAILED
+thread 'g_repeats_a_cut_and_says_what_it_cannot' (18277) panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:163:9:
+assertion `left == right` failed: 3,20,3,40
+  left: "number 1 in row 2 misses the body; have fewer of them, or bring them closer"
+ right: "number 1 in row 3 misses the body; have fewer of them, or bring them closer"
+thread 'g_repeats_a_hole_in_rows' (18278) panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:111:5:
+assertion failed: f.v.grid.is_none()
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+error: test failed, to rerun pass `-p vugface_core --test model_keys`
+assertion `left == right` failed: 3,20,3,40
+assertion failed: f.v.grid.is_none()
+restored: sha256 7d7647a72f3cea1d7b7594c73239244f3ab260da33f0c17618094cfa72d5f341

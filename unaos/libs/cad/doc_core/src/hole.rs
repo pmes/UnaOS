@@ -257,6 +257,24 @@ pub fn at_of(doc: &crate::Doc, on: &str, b: &Brep, f: u32, p: brep_core::Vec3) -
     Some([x, y])
 }
 
+/// MODEL-KEYS (SR1649): the x and y a hole of body `on` is laid out in, for a grid of it: those `at=` is read in on a face parallel to the
+/// body's opening sketch, else the hole's own (`seam` its frame's x, `axis` its bore's, the wall's own surface carries both).
+pub fn layout(doc: &crate::Doc, on: &str, seam: brep_core::Vec3, axis: brep_core::Vec3) -> [brep_core::Vec3; 2] {
+    match opening_sketch(doc, on).filter(|s| s.z.cross(axis).mag() <= doc.tol.ang) {
+        Some(s) => [s.x, s.y],
+        None => [seam, seam.cross(axis)],
+    }
+}
+
+/// MODEL-KEYS (SR1649): whether hole statement `s` stands on a round face of its body (`b`, the body as it is now).
+pub fn on_round(doc: &crate::Doc, s: &Stmt, b: &Brep) -> bool {
+    let Some((_, _, face, _)) = hole_of(s) else { return false };
+    let ids = crate::replay::Ids::of(doc);
+    let look = |x: &str| ids.index(x).map_or(crate::replay::Look::Gone, crate::replay::Look::Entity);
+    let on = crate::replay::read_word(face, &look).ok().and_then(|(r, _)| b.resolve_face(&r).ok());
+    on.is_some_and(|f| matches!(b.faces[f as usize].surface, Surface::Cylinder { .. }))
+}
+
 /// The hole statement at index `stmt` placed on face slot `f` of `body` (`face` the word as written, for sentences;
 /// `sketch` the body's [`opening_sketch`]): the face must be flat, or the outside of a cylinder, and the dimensions make a hole.
 pub(crate) fn place(body: &Brep, f: u32, face: &str, sketch: Option<Frame>, hole: &Hole, stmt: usize, tol: Tol) -> Result<Placed, Fault> {

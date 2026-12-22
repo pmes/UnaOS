@@ -871,7 +871,7 @@ fn extrude_road(d: &crate::sketch::Design, x: (String, [f64; 3], f64)) -> Result
         .ok_or_else(|| format!("outer {outer} names no profile"))?;
     let o = face.plane.o;
     let distance = if along < 0.0 { -length } else { length };
-    let pull = Pull { profile, plane: face.plane, centroid: [o.x, o.y, o.z], distance, start: (0.0, 0.0), preview: None };
+    let pull = Pull { profile, plane: face.plane, centroid: [o.x, o.y, o.z], distance, taper: None, start: (0.0, 0.0), preview: None };
     let mut j = d.journal.clone();
     j.record(Some(face), Some(&pull));
     let r = crate::journal::regenerate(&j.doc)?;

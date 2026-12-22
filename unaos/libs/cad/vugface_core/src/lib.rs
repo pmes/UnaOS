@@ -43,6 +43,9 @@ pub mod fillet;
 pub mod shell;
 // VUG-HOLE-FEATURE (SR1560): the hole tool.
 pub mod hole;
+// MODEL-KEYS (SR1649): a hole or a cut repeated in rows; a sweep's outline kept while its path is drawn.
+pub mod grid;
+pub mod sweep;
 pub mod help;
 pub mod journal;
 pub mod keys; // VUGFACE-KEYNAMES (SR1467): the key names and bits are keyname_core's

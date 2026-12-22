@@ -1,0 +1,10 @@
+vugface_core/src/grid.rs
+- spacing: d.abs(), rows
++ spacing: d, rows
+cargo test -p vugface_core --test model_keys: exit 101
+test g_repeats_a_hole_in_rows ... FAILED
+thread 'g_repeats_a_hole_in_rows' (18425) panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:124:5:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+error: test failed, to rerun pass `-p vugface_core --test model_keys`
+vug-doc version=1 lin=1e-6 ang=1e-9
+restored: sha256 7d7647a72f3cea1d7b7594c73239244f3ab260da33f0c17618094cfa72d5f341

@@ -22,6 +22,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("e", "extrude the profile under the cursor: drag the distance, click to commit"),
     ("o", "while pulling: the operation (new / join / cut / common); a profile on a body's face cuts pulled into it, joins pulled away, a profile on no body is a new body"), // VUGFACECUT (SR1343)
     ("d", "dimension: a line, two points, a point and a line, two lines, a circle (d again: radius / diameter); type the value, Enter; while pulling, type the distance, Enter"), // VUGFACEDIMENSION (SR494)
+    (", (while pulling)", "the taper: the distance, a comma and the degrees the walls lean in, a minus sign out (20,1.5), Enter"), // MODEL-KEYS (SR1649)
+    ("v", "sweep: in a sketch, keep the outline under the cursor; draw its path in a new sketch, starting on the outline; v again sweeps it; Esc before the path gives the outline back"), // MODEL-KEYS (SR1649)
     ("Esc", "back to select (again: clear the selection; cancels a pull)"),
     ("click", "pick a face"),
     ("middle / right drag", "orbit / pan / zoom per the preset"),
@@ -30,6 +32,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("f / Shift+f", "fillet / chamfer the body edge under the cursor (a click re-picks): type r (chamfer d1,d2), Enter; Esc cancels"), // VUGFACEFILLET (SR511)
     ("w", "shell: hollow the body to a wall, opening the face under the cursor (a click re-picks): type the wall, Enter; Esc cancels"), // SHELL (SR1553)
     ("b", "hole: bore into the flat or round face under the cursor, at the nearest half millimetre, on a round face the nearest 5 degrees (a click re-picks): type the diameter or a thread (6.6 or M6), then a comma and the depth (none: through), Enter; Esc cancels"), // VUG-HOLE-FEATURE (SR1560)
+    ("g", "grid: repeat the hole, pocket or boss under the cursor (a click re-picks): type how many and the spacing (4,20), for rows two more (4,20,3,15), Enter; Esc cancels"), // MODEL-KEYS (SR1649)
     // VUGFACEPHOTO (SR506): a photo on graph paper opens as its measured sketch over the dimmed photo.
     ("i", "ask Vein for design intent on the photo's sketch (over the bus; the corner shows the request, then the proposals or the refusal)"), // VUGFACEINTENTSEND (SR514)
     ("Tab", "focus the next proposal; on the panel's fix card, the next choice"),
