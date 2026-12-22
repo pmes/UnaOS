@@ -1029,6 +1029,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
         }
     }
     note_txn_restarts(restarts, false);
+    writeheal::tell(); // SR10443: on a disk nobody else reads, the refused save itself is what tells the person
     Err(MountError::Busy)
 }
 

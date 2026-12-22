@@ -504,6 +504,9 @@ impl crate::fs::pathauth::Actor {
 
     pub fn opener_for(&self, path: &str, mime: &str) -> Result<(alloc::string::String, &'static str), VfsError> {
         self.stat(path)?;
+        if crate::fs::assoc::registry_unread(self.mt(), mime) {
+            return Err(VfsError::Backend(crate::fs::vfs::BUSY)); // F13 (SR10449): not "nothing opens this", and not another app
+        }
         Ok(crate::fs::assoc::opener_as(self.mt(), &self.who, path, mime))
     }
 

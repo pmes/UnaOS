@@ -88,6 +88,8 @@ pub fn ensure(a: &'static Apps) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
         crate::tests::register_root("pathauth", whole);
+        #[cfg(feature = "login")]
+        crate::fs::heldwit::ensure(); // `tests heldhome` (SR10305): a witness file is named by witness files only (SR10434)
     }
 }
 

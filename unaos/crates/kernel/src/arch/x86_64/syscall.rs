@@ -3727,6 +3727,7 @@ fn sys_win_create(w: u64, h: u64) -> i64 {
     if granted {
         crate::video::wm::focus_changed(owner);
     }
+    WIN_EVER.fetch_or(1 << (slot as u64 & 63), Ordering::AcqRel);
     serial_println!(
         ":: wc-x86: SYS_WIN_CREATE slot={} win={} rslot={} {}x{} pages={} wm_id={} ::",
         slot, id, rslot, w32, h32, pages, e.wm_id
@@ -17957,6 +17958,7 @@ fn winx3_launcher(_demo_cpu: usize) {
     );
 
     let presents_before = fb_present_count();
+    WIN_EVER.store(0, Ordering::Release);
     let (pid, slot, entry) = match spawn_user_image_bg(&img) {
         Ok(v) => v,
         Err(why) => {
@@ -17976,6 +17978,9 @@ fn winx3_launcher(_demo_cpu: usize) {
         }
         crate::arch::sched::yield_now();
     }
+    // SR10443: the program ends by itself, perhaps before this task runs again after the spawn: the window it made is read
+    // from the call that made it, not only from the looks above.
+    windowed |= WIN_EVER.load(Ordering::Acquire) >> (slot & 63) & 1 != 0;
     let presents = fb_present_count() - presents_before;
     let status = match bg_poll(pid, true) {
         BgPoll::Exited(s) => s,
@@ -19685,6 +19690,9 @@ fn pulsew_launcher(_demo_cpu: usize) {
 }
 
 /// WINX-1: does address-space slot `s` still own a window table row? The teardown probe.
+/// One bit per slot that made a window since WINX-3 last cleared it.
+static WIN_EVER: AtomicU64 = AtomicU64::new(0);
+
 fn winx_slot_has_window(s: usize) -> bool {
     let _irq = IrqGuard::mask_save();
     let t = WINDOWS.lock();

@@ -824,12 +824,13 @@ pub enum Kind {
 }
 
 /// THE sorting table. An untabled title is INFORMATION (the Trash two-step, Get Info).
-pub const SORTED: [(&[u8], Kind); 16] = [
+pub const SORTED: [(&[u8], Kind); 17] = [
     (crate::fs::mountcache::REFUSED_TITLE.as_bytes(), Kind::Error),
     (b"Quarry", Kind::Error),
     (b"Storage read-only", Kind::Error),
     (b"Saving is paused", Kind::Error), // UNWINDPOISON (SR10338)
     (b"File not saved", Kind::Error), // LNXZEROPAGE (SR10336)
+    (b"Accounts are read-only", Kind::Error), // CARDACCOUNTS (SR10438)
     (b"Log Out", Kind::Error),
     (b"Screenshot saved", Kind::Info),
     (b"USB stick removed", Kind::Info),

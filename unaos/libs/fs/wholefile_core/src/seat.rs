@@ -751,6 +751,31 @@ impl Seat {
         self.root_native_seen && matches!(s.root, RootSeen::Bound { probe, .. } if is_absent(probe))
     }
 
+    /// CARDACCOUNTS (SR10438): the one rung other than `root` that holds accounts, asked before any fresh store is offered. A
+    /// disk that may hold them and cannot be read now, or a damaged accounts file, is doubt: never "no accounts". A volume
+    /// that is damaged or not ours holds no store we could read (as in [`key_of`]).
+    fn elsewhere(&self, s: &Store, root: Option<usize>, mu: u8) -> Result<Option<usize>, Decision> {
+        let mut holder = None;
+        for i in (0..4).filter(|i| Some(*i) != root) {
+            match self.view(i, &s.rungs[i], mu) {
+                View::Absent | View::Doubt(Answer::Damaged | Answer::Foreign) => {}
+                View::Doubt(a) => return Err(doubt_of(a, Why::OtherVolume)),
+                View::Gone => return Err(Decision::Doubt { busy: true, why: Why::StoreGone }),
+                View::Read { file, .. } => match file {
+                    File::Bad(a) => return Err(doubt_of(a, Why::OtherVolume)),
+                    File::Other => return Err(Decision::Doubt { busy: false, why: Why::StoreOther }),
+                    File::Users(n) if n > 0 => {
+                        if holder.replace(i).is_some() {
+                            return Err(Decision::Doubt { busy: false, why: Why::TwoStores });
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+        Ok(holder)
+    }
+
     fn decide(&mut self, s: &Store, mu: u8) -> Decision {
         let wall = self.wall();
         // "no root found" is settled by the KERNEL's root pass (its 30 s from its own first call). The machine's own wall
@@ -772,6 +797,7 @@ impl Seat {
             let pin = Pin::Native;
             let migrate_from = match (s.native.leaf, s.root_rung) {
                 (File::Absent, Some(i)) if (i as usize) < 4 => Some(i as usize),
+                (File::Users(0), Some(i)) if (i as usize) < 4 && mu != 18 => Some(i as usize),
                 _ => None,
             };
             match s.native.leaf {
@@ -792,6 +818,15 @@ impl Seat {
                     View::Doubt(a) => return Self::rung_doubt(a, mu),
                     View::Gone => return Decision::Doubt { busy: true, why: Why::StoreGone },
                     View::Absent => {}
+                }
+            }
+            // CARDACCOUNTS (SR10438): accounts on another disk are used, read-only: with a native root no FAT is written (R99),
+            // and the native volume gets no second store.
+            if mu != 18 {
+                match self.elsewhere(s, s.root_rung.map(|i| i as usize), mu) {
+                    Err(d) => return d,
+                    Ok(Some(i)) => return Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: false, writable: false, pin: Pin::None },
+                    Ok(None) => {}
                 }
             }
             return if s.native.writable {
@@ -868,6 +903,15 @@ impl Seat {
                     }
                 }
                 return match self.view(i, &s.rungs[i], mu) {
+                    // CARDACCOUNTS (SR10438): the root's volume holds no account: another disk's accounts come before a fresh
+                    // store (M18: the root's rung alone decided, and the first-user form opened beside them)
+                    View::Read { file: File::Absent | File::Users(0), .. } if mu != 18 => match self.elsewhere(s, Some(i), mu) {
+                        Err(d) => d,
+                        Ok(j) => {
+                            let j = j.unwrap_or(i);
+                            Self::chosen(j, &s.rungs[j])
+                        }
+                    },
                     View::Read { .. } => Self::chosen(i, &s.rungs[i]),
                     View::Doubt(a) => Self::rung_doubt(a, mu),
                     View::Gone | View::Absent => Decision::Doubt { busy: true, why: Why::StoreGone },

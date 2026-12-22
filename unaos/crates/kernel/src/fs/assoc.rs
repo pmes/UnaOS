@@ -79,6 +79,19 @@ fn reg_attr(mt: &MountTable, mime: &str, key: &str) -> Option<String> {
     str_attr(mt, &object_path(mime), key)
 }
 
+/// F13 (SR10449): could `mime`'s row in the registry not be read just now? Then what the registry answers (no app, not a
+/// registrant) is not an answer.
+pub fn registry_unread(mt: &MountTable, mime: &str) -> bool {
+    use VfsError::{Backend, NoSuchPath, NoSuchVolume, Unsupported};
+    let obj = object_path(mime);
+    [appres::KEY_APPS, PREFERRED_KEY].iter().any(|k| !matches!(mt.get_attr(&obj, k, KERNEL_PRINCIPAL), Ok(_) | Err(NoSuchPath | NoSuchVolume | Unsupported | Backend("no-attr"))))
+}
+
+/// Why `mime` is not opened with the app asked for.
+fn no_app_why(mt: &MountTable, mime: &str) -> &'static str {
+    if registry_unread(mt, mime) { "the disk is busy, try again" } else { "that app does not open this type" }
+}
+
 /// The registrants of `mime` (built-ins by their resources, then APPRES's ring-3 programs).
 pub fn registrants_in(mt: &MountTable, mime: &str) -> Vec<Registrant> {
     let regs = appres::registrants(mt, mime, &object_path(mime)); #[cfg(feature = "stria")] let regs = stria_first(regs); regs // STRIAMETAL (LEDGER SR139): under `stria`, a sighted STRIA.ELF opens the media types it declares ahead of the built-in Player (fn at the file tail). LINE-NEUTRAL fold.
@@ -146,7 +159,7 @@ fn choose_in(mt: &MountTable, mime: &str, app: Option<&str>) -> Result<String, &
     let Some(app) = app else {
         return crate::prefs::unset(crate::prefs::NS, &key).map(|_| String::from("default")).map_err(|_| "your settings could not be saved");
     };
-    let r = registrants_in(mt, mime).into_iter().find(|r| r.opener == app || r.signature == app).ok_or("that app does not open this type")?;
+    let r = registrants_in(mt, mime).into_iter().find(|r| r.opener == app || r.signature == app).ok_or_else(|| no_app_why(mt, mime))?;
     crate::prefs::set(crate::prefs::NS, &key, prefs_core::PrefValue::Str(r.preferred_value())).map_err(|_| "your settings could not be saved")?;
     serial_println!("[filetypes] person type={} app={} key={}", mime, r.opener, key);
     Ok(r.opener)
@@ -610,7 +623,7 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
             }
         }
         [_, "--default"] => console.println("assoc: --default drops a person's choice; the machine's default is an app: assoc --all <type> <app>"),
-        ["--all", mime, app, ..] | [mime, app, ..] if trusted_override_in(&mt, app, mime).is_none() => console.println(&alloc::format!("assoc: {}: {}: that app does not open this type", mime, app)),
+        ["--all", mime, app, ..] | [mime, app, ..] if trusted_override_in(&mt, app, mime).is_none() => console.println(&alloc::format!("assoc: {}: {}: {}", mime, app, no_app_why(&mt, mime))),
         ["--all", mime, app, ..] | [mime, app, ..] => match crate::shell::line_admin("assoc --all").map(|()| set_preferred_in(&mt, mime, app)) {
             Err(m) => console.println(&m),
             Ok(r) => match r {
@@ -1267,6 +1280,7 @@ pub fn override_refusal(path: &str, mime: &str) -> Option<String> {
     let v = str_attr(&mt, path, PREFERRED_KEY)?;
     match trusted_override_in(&mt, &v, mime) {
         Some(_) => None,
+        None if registry_unread(&mt, mime) => None, // F13: the open itself says that the disk is busy
         None => Some(alloc::format!("preferred={} refused=not-a-registrant", v)),
     }
 }

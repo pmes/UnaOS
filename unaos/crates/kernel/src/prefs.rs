@@ -500,6 +500,27 @@ fn session_ending() {
     if DECIDE_OWED.load(Ordering::Acquire) {
         let _ = decisions_flush();
     }
+    // F12 (SR10448): a change kept because another save held the turn is saved while its person's session still stands.
+    let t0 = crate::arch::ms();
+    while kept_here() {
+        kept_flush();
+        if !kept_here() {
+            break;
+        }
+        if crate::arch::ms().saturating_sub(t0) >= 2_000 {
+            serial_println!("[prefs] settings NOT saved at the end of the session: they stay kept for this person's next login of this boot");
+            break;
+        }
+        if crate::arch::sched::current_id().is_some() && !crate::arch::irqs_masked() {
+            crate::arch::sched::sleep_ticks(1);
+        }
+    }
+}
+
+/// Is a change of the open session's kept whose file has been read (one that has not cannot be saved over)?
+fn kept_here() -> bool {
+    let u = session_user();
+    KEPT.lock().iter().any(|e| e.user == u && !unread(&prefs_core::files::domain_of(&e.ns, &e.k)))
 }
 
 /// Load once per login (and once with no session). Cheap when nothing changed.
@@ -3107,6 +3128,7 @@ fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>, turn: bool
     let not_read = unread(d);
     let wait = away || not_read || turn;
     if wait {
+        crate::fs::pathauth::on_logout(at_logout); // F12: saved at the latest when the session ends
         let old = g.iter().position(|e| e.user == who && e.ns == ns && e.k == k);
         if old.is_none() && g.len() >= KEPT_MAX {
             return Keep::No;

@@ -165,6 +165,17 @@ pub enum Choice {
     Trash,
 }
 
+/// What the Trash adds to a folder given to it. The caller brings it: the kernel's part is the move.
+pub trait Bin {
+    /// The rows a trashed object carries, written in the move's own commit (a native root).
+    #[cfg(feature = "unafs")]
+    fn rows(&self, orig: &str, by: &str) -> List<(String, Option<AttributeValue>)>;
+    /// A FAT's Trash folder `place` holds `leaf`, which was `orig`: write that down. `false`: it did not land.
+    fn index(&self, fs: &FatFs, place: u32, orig: &str, leaf: &str) -> bool;
+    /// A Trash holds something new.
+    fn changed(&self);
+}
+
 /// A name from the disk as it may be shown: printable ASCII, `?` for the rest, at most 8 characters.
 fn shown(n: &str) -> Text {
     n.chars().take(8).map(|c| if ('!'..='~').contains(&c) { c } else { '?' }).collect()
@@ -215,19 +226,6 @@ pub fn size_of(k: &Kept, limit: usize) -> Option<(u64, usize)> {
     let fs = users::store_volume().ok()?;
     let top = fs.locate_in_dir(users::fat_home_dir(&fs)?, &k.leaf).ok()?.0.first_cluster();
     fat_walk(&fs, top, limit).ok().map(|w| (w.bytes, w.items))
-}
-
-/// The question for `c` on `k`: `(title, ask, lines, first button)`; the other button is Cancel, the default.
-pub fn question(k: &Kept, c: &Choice) -> (&'static str, Text, Text, &'static str) {
-    let me = users::session_name_text();
-    let (ask, name) = match c {
-        Choice::Back => (if k.offers.back == Back::Unchecked { KeptAsk::BackUnchecked } else { KeptAsk::Back }, k.owner.clone().unwrap_or_default()),
-        Choice::Give(n) => (if me.as_deref() == Some(n.as_str()) { KeptAsk::GiveSelf } else { KeptAsk::Give }, n.clone()),
-        Choice::New(n, _) => (KeptAsk::New, n.clone()),
-        Choice::Trash => (KeptAsk::Trash, Text::new()),
-    };
-    let q = pathauth_core::kept_question(ask);
-    (q.title, q.ask.replace("<name>", &name), q.lines.replace("<name>", &name), q.yes)
 }
 
 /// One restore at a time.
@@ -300,7 +298,7 @@ struct To {
 }
 
 impl To {
-    fn live(name: &str) -> Result<To, KeptNo> {
+    fn account(name: &str) -> Result<To, KeptNo> {
         users::id_of(name.as_bytes()).filter(|_| name.as_bytes() != b"root").map(|uid| To { name: Text::from(name), uid }).ok_or(KeptNo::NoSuchAccount)
     }
     #[cfg(feature = "unafs")]
@@ -319,15 +317,11 @@ impl To {
     }
 }
 
-/// THE one body: give the kept folder `leaf` as `choice` says. `Ok` = the sentence to show.
-pub fn kept_apply(leaf: &str, choice: Choice) -> Result<Text, KeptNo> {
-    kept_apply_ref(leaf, &choice)
-}
-
-/// [`kept_apply`] for a caller that wipes the choice's password afterwards.
-pub fn kept_apply_ref(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
+/// THE one body: give the kept folder `leaf` as `choice` says. `Ok` = the sentence to show. The caller wipes the choice's
+/// password afterwards.
+pub fn kept_apply(leaf: &str, choice: &Choice, bin: &dyn Bin) -> Result<Text, KeptNo> {
     let word = match choice { Choice::Back => "back", Choice::Give(_) => "give", Choice::New(..) => "new", Choice::Trash => "trash" };
-    let r = apply(leaf, choice);
+    let r = apply(leaf, choice, bin);
     let who = users::session_name_text().unwrap_or_default();
     let to = match choice { Choice::Give(n) | Choice::New(n, _) => n.as_str(), _ => "-" };
     serial_println!(
@@ -338,16 +332,16 @@ pub fn kept_apply_ref(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
     r
 }
 
-fn apply(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
+fn apply(leaf: &str, choice: &Choice, bin: &dyn Bin) -> Result<Text, KeptNo> {
     let admin = users::restore_authority("home-restore").ok_or(KeptNo::NotAdmin)?;
     let _turn = Turn::take().ok_or(KeptNo::Running)?;
-    let r = apply_held(leaf, choice, &admin);
+    let r = apply_held(leaf, choice, &admin, bin);
     record_end(&r);
     r
 }
 
 /// The body, with the turn held and `admin` an administrator.
-fn apply_held(leaf: &str, choice: &Choice, admin: &str) -> Result<Text, KeptNo> {
+fn apply_held(leaf: &str, choice: &Choice, admin: &str, bin: &dyn Bin) -> Result<Text, KeptNo> {
     let k = kept_all()?.into_iter().find(|k| k.leaf == leaf).ok_or(KeptNo::Gone)?;
     let offered = match choice {
         Choice::Back => k.offers.back != Back::No,
@@ -368,18 +362,18 @@ fn apply_held(leaf: &str, choice: &Choice, admin: &str) -> Result<Text, KeptNo> 
         return Err(KeptNo::NotOffered);
     }
     let to = match choice {
-        Choice::Back => To::live(k.owner.as_deref().ok_or(KeptNo::NotOffered)?)?,
-        Choice::Give(n) => To::live(n)?,
-        Choice::Trash => To::live(admin)?,
+        Choice::Back => To::account(k.owner.as_deref().ok_or(KeptNo::NotOffered)?)?,
+        Choice::Give(n) => To::account(n)?,
+        Choice::Trash => To::account(admin)?,
         Choice::New(..) => To { name: Text::new(), uid: 0 }, // made just before the last write
     };
     if k.native {
         #[cfg(feature = "unafs")]
-        return native_apply(&k, choice, admin, to);
+        return native_apply(&k, choice, admin, to, bin);
         #[cfg(not(feature = "unafs"))]
         return Err(KeptNo::NotOffered);
     }
-    fat_apply(&k, choice, admin, to)
+    fat_apply(&k, choice, admin, to, bin)
 }
 
 /// Make the account for [`Choice::New`]. Its home's name was found free before this is called.
@@ -424,7 +418,7 @@ fn done(choice: &Choice, to: &To, folder: &str) -> Text {
 
 #[cfg(feature = "unafs")]
 fn native_kept(facts: KeptFacts) -> Result<List<Kept>, KeptNo> {
-    let mt = crate::shell::vfs_mount_table();
+    let mt = crate::fs::bootdisk::live_table();
     let mut out = List::new();
     for (leaf, kind) in mt.read_dir_kinds("/home").map_err(|_| KeptNo::Busy)? {
         if kind != NodeKind::Dir || leaf == "." || leaf == ".." {
@@ -468,7 +462,11 @@ const NATIVE_BATCH: usize = 8;
 fn native_walk(top: &str, pass: Pass, put_back: bool, limit: usize) -> Result<(u64, usize), KeptNo> {
     use crate::fs::unafs::{batch_write, with_unafs_read};
     use ::unafs::FileKind;
-    let id = tries(|| with_unafs_read(|fs| fs.resolve_path(top)).ok())?.map_err(|_| KeptNo::Gone)?;
+    let id = tries(|| with_unafs_read(|fs| fs.resolve_path(top)).ok())?.map_err(|e| match e {
+        ::unafs::fs::FileSystemError::RootMissing | ::unafs::fs::FileSystemError::NotFound => KeptNo::Gone, // not there; everything else is a read that failed
+        ::unafs::fs::FileSystemError::Storage(_) => KeptNo::Busy,
+        _ => KeptNo::Damaged,
+    })?;
     if crate::fs::openobj::native_pins(id).0 != 0 {
         return Err(KeptNo::InUse);
     }
@@ -566,8 +564,8 @@ fn tries<R>(mut f: impl FnMut() -> Option<R>) -> Result<R, KeptNo> {
 }
 
 #[cfg(feature = "unafs")]
-fn native_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text, KeptNo> {
-    let mt = crate::shell::vfs_mount_table();
+fn native_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To, bin: &dyn Bin) -> Result<Text, KeptNo> {
+    let mt = crate::fs::bootdisk::live_table();
     if !matches!(mt.write_veto("/home"), Ok(None)) {
         return Err(KeptNo::ReadOnly);
     }
@@ -598,7 +596,7 @@ fn native_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Te
             users::ensure_home(to.name.as_bytes()).map_err(|_| KeptNo::HomeClosed)?;
             let home = alloc::format!("/home/{}", to.name);
             if matches!(choice, Choice::Trash) {
-                let td = trash_core::trash_dir(&home);
+                let td = alloc::format!("{}/{}", home, una_abi::TRASH_DIR_NAME);
                 match mt.stat(&td) {
                     Ok(s) if s.kind == NodeKind::Dir => {}
                     Err(VfsError::NoSuchPath) => mt.create(&td, NodeKind::Dir, K).map(|_| ()).map_err(|_| KeptNo::Busy)?,
@@ -634,10 +632,7 @@ fn native_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Te
     let mut kv: List<(String, Option<AttributeValue>)> = alloc::vec![(String::from("owner"), Some(AttributeValue::String(to.principal())))];
     kv.extend([KEY_NAME, KEY_ROW, KEY_UID, KEY_STORE, KEY_TIME].map(|k| (String::from(k), None)));
     if let Choice::Trash = choice {
-        use trash_core::{ATTR_KEY_TRASH_BY, ATTR_KEY_TRASH_ORIGIN, ATTR_KEY_TRASH_TIME};
-        kv.push((String::from(ATTR_KEY_TRASH_ORIGIN), Some(AttributeValue::String(alloc::format!("/home/{}/{}", to.name, leaf)))));
-        kv.push((String::from(ATTR_KEY_TRASH_TIME), Some(AttributeValue::Int(crate::clock::unix_now().unwrap_or(0) as i64))));
-        kv.push((String::from(ATTR_KEY_TRASH_BY), Some(AttributeValue::String(to.name.clone()))));
+        kv.extend(bin.rows(&alloc::format!("/home/{}/{}", to.name, leaf), &to.name));
     }
     let last = || -> Result<(), KeptNo> {
         to.still(admin)?;
@@ -656,7 +651,7 @@ fn native_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Te
     }
     serial_println!("[heldhome] moved from={} to={} owner={} items={} bytes={} commits=1", at, dst, to.principal(), items, bytes);
     if let Choice::Trash = choice {
-        crate::fs::trash::changed();
+        bin.changed();
     }
     if let (Choice::Give(_), true) = (choice, to.name != admin) {
         given_note(to.uid, &leaf);
@@ -805,7 +800,7 @@ fn fat_no(e: crate::fs::fat::FatError) -> KeptNo {
     }
 }
 
-fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text, KeptNo> {
+fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To, bin: &dyn Bin) -> Result<Text, KeptNo> {
     let fs = users::store_volume().map_err(|_| KeptNo::Busy)?;
     if fs.write_veto().is_some() {
         return Err(KeptNo::ReadOnly);
@@ -814,7 +809,7 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
         return Err(KeptNo::Unfinished);
     }
     let home = users::fat_home_dir(&fs).ok_or(KeptNo::Gone)?;
-    let top = fs.locate_in_dir(home, &k.leaf).map_err(|_| KeptNo::Gone)?.0.first_cluster();
+    let top = fs.locate_in_dir(home, &k.leaf).map_err(|e| if matches!(e, crate::fs::fat::FatError::NotFound) { KeptNo::Gone } else { fat_no(e) })?.0.first_cluster();
     crate::fs::fat::flush_pending_dirent();
     // 1. everything in it is its own, and nothing is open
     let tree = fat_walk(&fs, top, usize::MAX)?;
@@ -836,9 +831,9 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
             users::ensure_home(to.name.as_bytes()).map_err(|_| KeptNo::HomeClosed)?;
             place = fs.locate_in_dir(home, &to.name).ok().filter(|(d, _, _)| d.is_dir).ok_or(KeptNo::HomeClosed)?.0.first_cluster();
             if trash {
-                place = match fs.locate_in_dir(place, trash_core::TRASH_DIR_NAME) {
+                place = match fs.locate_in_dir(place, una_abi::TRASH_DIR_NAME) {
                     Ok((d, _, _)) if d.is_dir => d.first_cluster(),
-                    Err(crate::fs::fat::FatError::NotFound) => fs.create_dir(place, trash_core::TRASH_DIR_NAME).map_err(fat_no)?.0.first_cluster(),
+                    Err(crate::fs::fat::FatError::NotFound) => fs.create_dir(place, una_abi::TRASH_DIR_NAME).map_err(fat_no)?.0.first_cluster(),
                     _ => return Err(KeptNo::HomeClosed),
                 };
             }
@@ -910,12 +905,10 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
     };
     serial_println!("[heldhome] moved from=HOME/{} to={} account={} uid={} items={} bytes={}", k.leaf, leaf, to.name, to.uid, tree.items, tree.bytes);
     if trash {
-        let h = alloc::format!("/home/{}", to.name);
-        let line = trash_core::render_index(&[trash_core::Entry { orig: alloc::format!("{}/{}", h, leaf), name: leaf.clone(), when: crate::clock::unix_now().unwrap_or(0), by: Text::new(), id: None }]);
-        if users::fat_append(&fs, place, trash_core::INDEX, line.as_bytes()).is_err() {
+        if !bin.index(&fs, place, &alloc::format!("/home/{}/{}", to.name, leaf), &leaf) {
             serial_println!("[heldhome] trash index NOT written name={} (the files are there; the Trash cannot say where they came from)", leaf);
         }
-        crate::fs::trash::changed();
+        bin.changed();
     }
     if let (Choice::Give(_), true) = (choice, to.name != admin) {
         given_note(to.uid, &leaf);
@@ -1063,7 +1056,7 @@ fn recover(fs: &FatFs, say: bool) -> bool {
         let old = find(Some(home), rec.old())?;
         let mut d = find(Some(home), rec.acct())?.map(|e| e.0);
         if rec.trash {
-            d = find(d, trash_core::TRASH_DIR_NAME)?.map(|e| e.0);
+            d = find(d, una_abi::TRASH_DIR_NAME)?.map(|e| e.0);
         }
         Ok((old, find(d, rec.new_leaf())?))
     };
@@ -1109,8 +1102,8 @@ fn given_note(uid: u32, folder: &str) {
     }
 }
 
-/// At `uid`'s login: say once that an administrator gave them files, and where they are.
-pub fn given_say(uid: u32) {
+/// At `uid`'s login: the folder an administrator gave them since the last one, told once.
+pub fn given_take(uid: u32) -> Option<Text> {
     let leaf = given_leaf(uid);
     let got = if home_native() {
         match crate::fs::sysleaf::read(&leaf, 64) {
@@ -1128,182 +1121,21 @@ pub fn given_say(uid: u32) {
             Some(b)
         })
     };
-    let Some(b) = got else { return };
+    let Some(b) = got else { return None };
     let folder: Text = Text::from_utf8_lossy(&b).chars().take(24).map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect();
-    let n = &pathauth_core::FILES_ADDED;
     serial_println!("[heldhome] given said uid={} folder={}", uid, folder);
-    users::screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &folder).as_bytes());
+    Some(folder)
 }
 
-// ---- the shell's `homes` ----------------------------------------------------------------------------------------------
-
-/// Items counted for a size before the list says nothing about it.
-pub const SIZE_LIMIT: usize = 20_000;
-
-/// `12 KB`, `3.4 MB`.
-pub fn size_text(b: u64) -> Text {
-    const K: u64 = 1024;
-    let t = |u: u64, w: &str| alloc::format!("{}.{} {}", b / u, b % u * 10 / u, w);
-    if b < K * K { alloc::format!("{} KB", b.div_ceil(K)) } else if b < K * K * K { t(K * K, "MB") } else { t(K * K * K, "GB") }
-}
-
-/// The three parts of a row: the account it was, its size (empty = not known), when it was set aside (empty = it was
-/// not, or there was no clock).
-pub fn row_text(k: &Kept, size: Option<(u64, usize)>) -> (Text, Text, Text) {
-    let name = if k.name.is_empty() { Text::from("Unknown account") } else { k.name.clone() };
-    let when = if k.aside && k.time > 0 {
-        let (y, m, d, _, _, _) = crate::clock::civil_from_unix(k.time);
-        alloc::format!("set aside {}-{:02}-{:02}", y, m, d)
-    } else {
-        Text::new()
-    };
-    (name, size.map(|s| size_text(s.0)).unwrap_or_default(), when)
-}
-
-/// The shell's open question: who was asked, the folder, the choice, and what has been typed.
-struct Waiting {
-    admin: Text,
-    leaf: Text,
-    choice: Choice,
-    typed: Text,
-}
-
-static ASKED: crate::sync::Mutex<Option<Waiting>> = crate::sync::Mutex::new(None);
-/// `homes new` after its yes: the folder, while the password prompt is up.
-static NEW_LEAF: crate::sync::Mutex<Option<Text>> = crate::sync::Mutex::new(None);
-
-pub const NOTHING_CHANGED: &str = "Nothing was changed.";
-const USAGE: &str = "usage: homes | homes back <n> | homes give <n> <account> | homes new <n> <name> | homes trash <n> | homes log";
-
-fn row_line(i: usize, k: &Kept) -> Text {
-    let (name, size, when) = row_text(k, size_of(k, SIZE_LIMIT));
-    let mut l = alloc::format!("{}  {}", i + 1, name);
-    for p in [size, when] {
-        if !p.is_empty() {
-            l.push_str("  ");
-            l.push_str(&p);
-        }
-    }
-    l
-}
-
-/// `homes`: the kept folders; `homes back|give|new|trash <n> ...` asks its question, and only `yes` goes on.
-pub fn homes(args: &[&str], console: &mut crate::console::Console) {
-    let kept = match list() {
-        Ok(v) => v,
-        Err(e) => return console.println(e.words()),
-    };
-    let Some(word) = args.first() else {
-        if kept.is_empty() {
-            return console.println("No kept folders.");
-        }
-        console.println(&alloc::format!("Kept folders ({})", kept.len()));
-        for (i, k) in kept.iter().enumerate() {
-            console.println(&row_line(i, k));
-        }
-        return;
-    };
-    if *word == "log" && args.len() == 1 {
-        return match record_read() {
-            Ok(b) if b.is_empty() => console.println("Nothing has been given back yet."),
-            Ok(b) => b.lines().rev().take(20).collect::<List<_>>().into_iter().rev().for_each(|l| console.println(l)),
-            Err(e) => console.println(e.words()),
-        };
-    }
-    let who = args.get(2).map(|n| Text::from(*n));
-    let choice = match (*word, who, args.len()) {
-        ("back", None, 2) => Choice::Back,
-        ("give", Some(n), 3) => Choice::Give(n),
-        ("new", Some(n), 3) => Choice::New(n, None),
-        ("trash", None, 2) => Choice::Trash,
-        _ => return console.println(USAGE),
-    };
-    let Some((i, k)) = args[1].parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| kept.get(i).map(|k| (i, k))) else {
-        return console.println(KeptNo::Gone.words());
-    };
-    let no = match &choice {
-        Choice::Back if k.offers.back == Back::No => Some(KeptNo::NotOffered),
-        Choice::Give(n) if To::live(n).is_err() => Some(KeptNo::NoSuchAccount),
-        Choice::New(..) if !k.offers.new => Some(KeptNo::NoRoom),
-        Choice::New(n, _) if users::id_of(n.as_bytes()).is_some() || n == "root" => Some(KeptNo::NameTaken),
-        Choice::New(n, _) if !users::name_ok(n.as_bytes()) => return console.println("Name: a-z 0-9 _ - , letter first, 8 max"),
-        Choice::Trash if !k.offers.trash => return console.println(NO_TRASH),
-        _ => None,
-    };
-    if let Some(no) = no {
-        return console.println(no.words());
-    }
-    let Some(admin) = users::session_name_text() else { return console.println(KeptNo::NotAdmin.words()) };
-    let (_, ask, lines, _) = question(k, &choice);
-    console.println(&row_line(i, k));
-    console.println(&ask);
-    for l in lines.split('\n') {
-        console.println(l);
-    }
-    console.println("Type yes to go on:");
-    *ASKED.lock() = Some(Waiting { admin, leaf: k.leaf.clone(), choice, typed: Text::new() });
-}
-
-pub const NO_TRASH: &str = "Trash is not available while your own home is closed.";
-
-/// A key for the open question (`users::prompt_key`, ahead of the shell's line). Its answers are `prompt_key`'s; `None` =
-/// no question is open.
-pub fn ask_key(c: u8, console: &mut crate::console::Console) -> Option<u8> {
-    let mut g = ASKED.lock();
-    let w = g.as_mut()?;
-    match c {
-        0x20..=0x7e if w.typed.len() < 16 => w.typed.push(c as char),
-        8 | 0x7f => {
-            w.typed.pop();
-        }
-        0x03 | 0x1b | b'\n' | b'\r' => {
-            let w = g.take()?;
-            drop(g);
-            let yes = matches!(c, b'\n' | b'\r') && w.typed.trim() == "yes" && users::session_name_text().as_deref() == Some(w.admin.as_str());
-            if !yes {
-                console.println(NOTHING_CHANGED);
-            } else if let Choice::New(n, _) = &w.choice {
-                *NEW_LEAF.lock() = Some(w.leaf);
-                users::homes_password_begin(n, console);
-            } else {
-                apply_said(&w.leaf, w.choice, console);
-            }
-            return Some(2);
-        }
-        _ => {}
-    }
-    Some(1)
-}
-
-/// Do it off the drawing task where there is a worker and the shell window takes lines from one; else here.
-fn apply_said(leaf: &str, mut choice: Choice, console: &mut crate::console::Console) {
-    fn said(r: Result<Text, KeptNo>) -> Text {
-        r.unwrap_or_else(|e| Text::from(e.words()))
-    }
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    {
-        let l = Text::from(leaf);
-        let job: Job = alloc::boxed::Box::new(move || {
-            let r = kept_apply_ref(&l, &choice);
-            wipe(&mut choice);
-            crate::shelltask::out(&said(r));
-        });
-        if let Err(job) = post(job) {
-            job();
-        }
-        let _ = console;
-    }
-    #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
-    {
-        let r = kept_apply_ref(leaf, &choice);
-        wipe(&mut choice);
-        console.println(&said(r));
-    }
-}
+// ---- the worker ---------------------------------------------------------------------------------------------------------
 
 /// Work for the `kept-homes` task.
 pub type Job = alloc::boxed::Box<dyn FnOnce() + Send>;
 static JOB: crate::sync::Mutex<Option<Job>> = crate::sync::Mutex::new(None);
+
+/// The worker's stack: it walks folders, commits to UnaFS and writes the accounts file, through a pointer the stack census
+/// cannot follow (review F16, SR10445).
+const STACK: usize = 48 * 1024;
 
 /// Run `f` on a worker core (its own task: a program's or the shell's Ctrl-C does not end it). `Err(f)`: there is no such
 /// core, or its last job has not been taken yet; the caller runs it.
@@ -1327,23 +1159,10 @@ pub fn post(f: Job) -> Result<(), Job> {
         }
     }
     #[cfg(target_arch = "x86_64")]
-    crate::arch::sched::spawn("kept-homes", run, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+    let _ = crate::arch::sched::spawn_stack("kept-homes", run, 0, cpu, crate::arch::sched::PRIO_NORMAL, STACK);
     #[cfg(target_arch = "aarch64")]
-    let _ = crate::arch::sched::spawn("kept-homes", run, 0, cpu);
+    let _ = crate::arch::sched::spawn_stack("kept-homes", run, 0, cpu, STACK);
     Ok(())
-}
-
-/// The password prompt ended. `None`: it was not `homes new`'s. The password is `Err` when it was cancelled or did not
-/// match.
-pub fn new_password(name: &[u8], pw: Result<&[u8], &'static str>, console: &mut crate::console::Console) -> Option<()> {
-    let leaf = NEW_LEAF.lock().take()?;
-    match (core::str::from_utf8(name), pw) {
-        (Ok(n), Ok(p)) => {
-            apply_said(&leaf, Choice::New(Text::from(n), Some(p.to_vec())), console);
-        }
-        _ => console.println(NOTHING_CHANGED),
-    }
-    Some(())
 }
 
 /// Zero a choice's password.

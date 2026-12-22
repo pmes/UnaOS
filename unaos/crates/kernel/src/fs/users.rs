@@ -399,6 +399,8 @@ pub enum UsersError {
     Refused,
     /// The volume could not be reached or written; the store did not change.
     Volume,
+    /// CARDACCOUNTS (SR10438): another disk holds accounts, or did not answer whether it does: no first account is made.
+    Elsewhere,
     /// SECLOGIN M1: the calibrated iteration count is below the floor; no credential is written.
     WeakKdf,
     /// SECLOGIN M2: the user is the open session's and cannot be deleted while logged in.
@@ -421,6 +423,7 @@ pub fn users_reason(e: UsersError) -> &'static str {
         UsersError::Full => "full",
         UsersError::Refused => "refused",
         UsersError::Volume => "volume",
+        UsersError::Elsewhere => "accounts-on-another-disk",
         UsersError::WeakKdf => "weak-kdf",
         UsersError::InUse => "in-use",
         UsersError::LastAdmin => "last-admin",
@@ -768,6 +771,9 @@ fn create_row(name: &[u8], password: Option<&[u8]>) -> Result<u32, UsersError> {
     let past = false;
     if reserved_name(name) && !past {
         return Err(UsersError::Reserved);
+    }
+    if user_count() == 0 && accounts_elsewhere() {
+        return Err(UsersError::Elsewhere); // CARDACCOUNTS (SR10438): a disk that came after the form
     }
     let mut t = TABLE.lock();
     if !t.loaded || !acct_known() { // BUSYACCOUNTS (SR10241): no account change while the store is not known
@@ -1119,7 +1125,7 @@ pub fn shell_verb(verb: &str, args: &[&str], console: &mut crate::console::Conso
             }
         }
         "adduser" => adduser_begin(args, console), // LOGIN13 M2 (R63) — root adds a user; see `adduser_begin`
-        "passwd" => passwd_begin(args, console), "users" | "deluser" | "whoami" => usermgmt_verb(verb, args, console), "homes" => crate::fs::heldhome::homes(args, console), // USERMGMT (tail) — LOGIN14 (R65) — the prompt: a password, twice, never echoed
+        "passwd" => passwd_begin(args, console), "users" | "deluser" | "whoami" => usermgmt_verb(verb, args, console), "homes" => crate::shell::homes::homes(args, console), // USERMGMT (tail) — LOGIN14 (R65) — the prompt: a password, twice, never echoed
         _ => {}
     }
 }
@@ -2119,10 +2125,12 @@ struct Prompt {
     rekey: bool,
     /// The login generation the prompt was opened in: it ends with that login (review 844881e79, condition 1; SR10298).
     born: u32,
+    /// `homes new`: the kept folder this password's account is made for; it goes with the prompt.
+    kept: Option<alloc::string::String>,
 }
 
 /// The idle prompt — every exit path writes this back, which is what zeroes both entries.
-const PROMPT_IDLE: Prompt = Prompt { live: false, stage: 0, name: [0; NAME_MAX], nlen: 0, a: [0; PW_MAX], alen: 0, b: [0; PW_MAX], blen: 0, over: false, o: [0; PW_MAX], olen: 0, rekey: false, born: 0 };
+const PROMPT_IDLE: Prompt = Prompt { live: false, stage: 0, name: [0; NAME_MAX], nlen: 0, a: [0; PW_MAX], alen: 0, b: [0; PW_MAX], blen: 0, over: false, o: [0; PW_MAX], olen: 0, rekey: false, born: 0, kept: None };
 
 static PROMPT: Mutex<Prompt> = Mutex::new(PROMPT_IDLE);
 
@@ -2168,6 +2176,7 @@ fn adduser_reason(e: UsersError) -> &'static str {
         UsersError::Full => "full",
         UsersError::WeakKdf => "weak-kdf",
         UsersError::Volume => "volume",
+        UsersError::Elsewhere => "accounts-on-another-disk",
         other => users_reason(other),
     }
 }
@@ -2216,6 +2225,20 @@ fn passwd_refuse(name: &[u8], reason: &'static str, console: &mut crate::console
     console.println(&alloc::format!("passwd: {} not changed (reason={})", wire_name(name), reason));
 }
 
+/// THE opener of every password prompt (F9, SR10444): it starts from the idle one and always carries the login generation, without
+/// which the first key drops it and the password is typed on the shell's line. No caller fills a [`Prompt`] itself.
+fn prompt_open(name: &[u8], stage: u8, kept: Option<alloc::string::String>) {
+    let n = name.len().min(NAME_MAX);
+    let mut p = PROMPT.lock();
+    *p = PROMPT_IDLE;
+    p.live = true;
+    p.born = crate::fs::pathauth::session_gen();
+    p.stage = stage;
+    p.name[..n].copy_from_slice(&name[..n]);
+    p.nlen = n;
+    p.kept = kept;
+}
+
 /// LOGIN14: `passwd` (the session's own password; root's in the root session) or `passwd <name>` (root
 /// only). The password is asked for twice by the prompt `main.rs::handle_key` offers every key to first
 /// — nothing echoed, nothing in `history`, nothing on the wire. `passwd <name> <pw>` is refused.
@@ -2249,21 +2272,7 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
         return passwd_refuse(target, "no-such-user", console);
     }
     let ask_old = is_own && target != ROOT_NAME; // RINGLOGIN2 (B479): your own password — the current one first (it re-keys the ring)
-    {
-        let mut p = PROMPT.lock();
-        *p = PROMPT_IDLE;
-        p.live = true;
-        p.born = crate::fs::pathauth::session_gen();
-        p.stage = if ask_old { 0 } else { 1 };
-        p.name = [0; NAME_MAX];
-        p.name[..target.len()].copy_from_slice(target);
-        p.nlen = target.len();
-        p.a = [0; PW_MAX];
-        p.alen = 0;
-        p.b = [0; PW_MAX];
-        p.blen = 0;
-        p.over = false;
-    }
+    prompt_open(target, if ask_old { 0 } else { 1 }, None);
     if ask_old {
         return console.println(&alloc::format!("passwd: current password for {} (not shown; Enter ends it, Ctrl-C cancels):", wire_name(target)));
     }
@@ -2275,7 +2284,7 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
 /// redraw (a password byte — nothing is echoed, so there is nothing to draw); `2` = consumed and the
 /// console printed a line (the caller redraws it).
 pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
-    if let Some(r) = crate::fs::heldhome::ask_key(c, console) { return r; } // HELDHOME (SR10305): `homes` asked its question
+    if let Some(r) = crate::shell::homes::ask_key(c, console) { return r; } // HELDHOME (SR10305): `homes` asked its question
     let mut p = PROMPT.lock();
     if !p.live {
         return 0;
@@ -2288,9 +2297,10 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
         0x03 => {
             let n = p.name;
             let nl = p.nlen;
+            let kept = p.kept.take();
             *p = PROMPT_IDLE;
             drop(p);
-            if crate::fs::heldhome::new_password(&n[..nl], Err("cancelled"), console).is_some() { return 2; }
+            if let Some(l) = kept { crate::shell::homes::new_password(&l, &n[..nl], Err("cancelled"), console); return 2; }
             passwd_refuse(&n[..nl], "cancelled", console);
             2
         }
@@ -2336,7 +2346,7 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
             // Finished (or refused at the first Enter): copy out, ZERO the prompt, then decide with no
             // lock held — `create_user` runs the calibrated KDF (~250 ms) and takes `TABLE`.
             let (n, nl, a, al, b, bl, over, stage) = (p.name, p.nlen, p.a, p.alen, p.b, p.blen, p.over, p.stage);
-            let (mut o, ol, rekey) = (p.o, p.olen, p.rekey);
+            let (mut o, ol, rekey, kept) = (p.o, p.olen, p.rekey, p.kept.take());
             *p = PROMPT_IDLE;
             drop(p);
             let name = &n[..nl];
@@ -2350,7 +2360,8 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
                 Ok(())
             };
             // HELDHOME (SR10305): the password of `homes new`'s account, which does not exist yet
-            let homes = crate::fs::heldhome::new_password(name, verdict.map(|_| &a[..al]), console).is_some();
+            let homes = kept.is_some();
+            if let Some(l) = kept { crate::shell::homes::new_password(&l, name, verdict.map(|_| &a[..al]), console); }
             let verdict = if homes { Err("homes") } else { verdict.and_then(|_| passwd_commit(name, &a[..al])) };
             #[cfg(not(feature = "lumen"))]
             let _ = (ol, rekey);
@@ -3184,18 +3195,51 @@ pub fn installer_root_password_set() {
 /// the session for THAT user and the desktop. `Err` is a one-line reason for the form; nothing is printed
 /// of the password.
 pub fn installer_create_user(name: &[u8], password: &[u8]) -> Result<(), &'static str> {
-    if !matches!(boot_stage(), BootStage::Installer) || !TABLE.lock().loaded || !acct_known() || user_count() != 0 { // BUSYACCOUNTS (SR10241): the store must be READ
+    if !matches!(boot_stage(), BootStage::Installer) || !TABLE.lock().loaded || !acct_known() { // BUSYACCOUNTS (SR10241): the store must be READ
+        return Err("not the create-user stage");
+    }
+    // F11 (SR10447): what an earlier try on this form left. An account that was finished is simply logged in; half of one goes.
+    let half = FIRST_HALF.load(core::sync::atomic::Ordering::Acquire);
+    if half != 0 && user_count() == 1 {
+        if id_of(name) == Some(half) && password_unset(name) == Some(false) {
+            return if verify(name, password) { Ok(()) } else { Err("The account exists. Type its password.") };
+        }
+        first_undo(half)?;
+    }
+    if user_count() != 0 {
         return Err("not the create-user stage");
     }
     create_user_rules(name, password)?;
-    let made = adduser_commit(name).map_err(|_| "Could not create the user")?;
+    let made = adduser_commit(name).map_err(|e| if e == "accounts-on-another-disk" { "Another disk may hold accounts. Restart." } else { "Could not create the user" })?;
+    FIRST_HALF.store(made.0, core::sync::atomic::Ordering::Release);
     mark_admin(name); // FIRSTUSER (R100): the first user is the ADMINISTRATOR — the role rides the password's flush below
     if set_first_password(name, password).is_err() {
         serial_println!("[login] installer: create-user user={} row made but the password was NOT written (the form stays)", wire_name(name));
+        let _ = first_undo(made.0); // a refusal is asked again at the next submit
         return Err("Could not save the password");
     }
     keyboot_key_root(name, password); serial_println!("[login] installer: create-user user={} id={} home_created={}", wire_name(name), made.0, made.1); // KEYBOOT (B688): the first administrator's password keys the bound native root (LINE-NEUTRAL append, before this comment; body at the tail)
     Ok(())
+}
+
+/// The uid of the account the create-user form made in this boot.
+static FIRST_HALF: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// F11: take away the first account whose password never reached the disk, so that the form can be used again.
+fn first_undo(uid: u32) -> Result<(), &'static str> {
+    let Some(name) = account_of_uid(uid) else { return Ok(()) };
+    if password_unset(name.as_bytes()) != Some(true) {
+        return Err("This computer has an account. Restart.");
+    }
+    {
+        let mut t = TABLE.lock();
+        if let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].uid == uid) {
+            t.rows[i].role = ROLE_STANDARD; // an account that was never finished is nobody's administrator
+        }
+    }
+    let r = delete_user_as(name.as_bytes(), Some(uid));
+    serial_println!("[login] installer: half-made account uid={} removed={}", uid, r.is_ok());
+    r.map(|_| ()).map_err(|_| "Could not save the password")
 }
 
 /// After the create-user form logged the new user in: the desktop ignites for them.
@@ -4688,7 +4732,7 @@ fn login_home(name: &[u8], id: u32) -> Result<&'static str, UsersError> {
     #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
     let first = ensure_home(name);
     let Err(e) = first else {
-        crate::fs::heldhome::given_say(id); // HELDHOME (SR10305)
+        given_say(id); // HELDHOME (SR10305)
         return first;
     };
     if !home_is_native() && home_fault_stands(name, id) {
@@ -4954,18 +4998,18 @@ pub(super) fn fat_append(fs: &FatFs, fc: u32, leaf: &str, data: &[u8]) -> Result
     if n == data.len() { Ok(()) } else { Err(UsersError::Volume) }
 }
 
-/// `homes new <n> <name>` after its yes: ask for the new account's password with `passwd`'s prompt; the answer goes to
-/// `heldhome::new_password`, which makes the account.
-pub fn homes_password_begin(name: &str, console: &mut crate::console::Console) {
-    let n = name.len().min(NAME_MAX);
-    {
-        let mut p = PROMPT.lock();
-        *p = PROMPT_IDLE;
-        p.live = true;
-        p.stage = 1;
-        p.name[..n].copy_from_slice(&name.as_bytes()[..n]);
-        p.nlen = n;
+/// At `uid`'s login: say once that an administrator gave them files, and where they are.
+pub fn given_say(uid: u32) {
+    if let Some(folder) = crate::fs::heldhome::given_take(uid) {
+        let n = &pathauth_core::FILES_ADDED;
+        screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &folder).as_bytes());
     }
+}
+
+/// `homes new <n> <name>` after its yes: ask for the new account's password with `passwd`'s prompt; the answer goes to
+/// `homes::new_password`, which makes the account for the folder `leaf`.
+pub fn homes_password_begin(name: &str, leaf: alloc::string::String, console: &mut crate::console::Console) {
+    prompt_open(name.as_bytes(), 1, Some(leaf));
     console.println(&alloc::format!("passwd: new password for {} (not shown; Enter ends it, Ctrl-C cancels):", name));
 }
 
@@ -5495,6 +5539,8 @@ fn seat_adopt(out: &seatm::Out) {
         seatm::Adopt::Rung(i) => (imgs[i as usize].clone(), matches!(out.pin, seatm::Pin::Native), Some(i as usize)), // READSIDE5 (round 5, item 8): the seat IS `out.pin` (Native -> SEAT_UNAFS, Fat -> SEAT_FAT); no second encoding
         seatm::Adopt::None => (None, matches!(out.pin, seatm::Pin::Native), None),
     };
+    #[cfg(feature = "witness")]
+    cardaccounts_said(&imgs, img.as_deref(), out);
     let mut t = TABLE.lock();
     match img.as_ref().and_then(|b| parse_image(b).ok()) {
         Some(p) => {
@@ -5534,14 +5580,84 @@ fn seat_adopt(out: &seatm::Out) {
         }
     } else {
         SEAT.store(SEAT_FAT, Ordering::Release);
-        serial_println!("[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::");
+        if out.pin == seatm::Pin::None {
+            serial_println!("[users] seat store=fat:/USERS.DAT on another disk, read-only (the UnaFS root holds no accounts) ::");
+        } else {
+            serial_println!("[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::");
+        }
     }
     drop(t);
+    if let Some(i) = rung.filter(|_| !native) {
+        store_place_said(i, matches!(out.pin, seatm::Pin::Fat { .. }) && SEAT_RW.lock()[i]);
+    }
     if let seatm::Pin::Fat { rung: pr, vol } = out.pin {
         store_src_note(rung_source(pr as usize), vol); // PATHAUTH3 R1c (SR10269): the store's volume, from the pin itself
     }
     *STORE_OWED.lock() = Some(img.as_ref().filter(|b| parse_image(b).is_ok()).map(|b| header_store_id(b)));
     store_settle_owed();
+}
+
+/// CARDACCOUNTS (SR10438): the accounts came from rung `i`. Said when that is not the system's own disk, or when the disk
+/// cannot be written: every save then refuses by itself (`store_mount_write`), and nothing makes a second store.
+fn store_place_said(i: usize, writable: bool) {
+    let away = SEAT_ROOT_RUNG.lock().map_or(crate::fs::sysleaf::active(), |r| r != i);
+    if !away && writable {
+        return;
+    }
+    let line = alloc::format!("This computer's accounts are on {}.", disk_words(i));
+    serial_println!("[users] accounts rung={} other_disk={} writable={} ({})", i, away as u8, writable as u8, line);
+    if writable {
+        screen_notice(b"Accounts", line.as_bytes());
+    } else {
+        screen_notice(b"Accounts are read-only", alloc::format!("{}\nChanges to accounts are not saved.", line).as_bytes());
+    }
+}
+
+/// A rung's disk as a person knows it: its label, else what it is.
+fn disk_words(i: usize) -> alloc::string::String {
+    let label = rung_source(i).and_then(|s| crate::fs::fat::mount_source(s).ok()).map(|f| f.label()).unwrap_or_default();
+    if label.is_empty() {
+        alloc::string::String::from(match i { 1 => "the memory card", 2 | 3 => "the internal disk", _ => "another disk" })
+    } else {
+        label
+    }
+}
+
+/// CARDACCOUNTS (SR10438): asked afresh before the first account of an empty store is made, for a disk that came after the
+/// boot's screen: does another disk hold accounts, or not answer whether it does? Then no account is made.
+fn accounts_elsewhere() -> bool {
+    use core::sync::atomic::Ordering::Acquire;
+    use wholefile_core::presence::Answer;
+    let own = STORE_PIN.load(Acquire).checked_sub(1).map(|c| c as usize);
+    for i in (0..4).filter(|i| Some(*i) != own) {
+        let (r, _) = rung_probe(i);
+        let held = match r.mount {
+            Answer::Read => !matches!(r.file, seatm::File::Absent | seatm::File::Users(0)),
+            a => !wholefile_core::presence::is_absent(a) && !matches!(a, Answer::Damaged | Answer::Foreign),
+        };
+        if held {
+            serial_println!("[users] create REFUSED: rung {} answered mount={:?} file={:?} (no account is made beside another store)", i, r.mount, r.file);
+            if matches!(r.file, seatm::File::Users(_)) {
+                screen_notice(b"Accounts", alloc::format!("This computer's accounts are on {}.", disk_words(i)).as_bytes());
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// `:: CARDACCOUNTS: held=<disks whose store has accounts> native=<n> used=<n> screen=<s> -> PASS|FAIL|SKIP ::` when the boot's
+/// screen is published: accounts that were read are used, never passed over for an empty store.
+#[cfg(feature = "witness")]
+fn cardaccounts_said(imgs: &[Option<alloc::vec::Vec<u8>>; 5], used: Option<&[u8]>, out: &seatm::Out) {
+    let users = |b: Option<&[u8]>| b.and_then(|b| parse_image(b).ok()).map_or(0, |p| p.count as usize);
+    let held = imgs[..4].iter().filter(|b| users(b.as_deref()) > 0).count();
+    let (native, used) = (users(imgs[4].as_deref()), users(used));
+    serial_println!(
+        ":: CARDACCOUNTS: held={} native={} used={} screen={:?} -> {} ::",
+        held, native, used, out.screen,
+        if held + native == 0 { "SKIP" } else if used > 0 && out.screen == seatm::Screen::Login { "PASS" } else { "FAIL" }
+    );
 }
 
 /// Pin the store to the rung the machine chose (STOREMOVE: every later mount asks this rung and this volume).

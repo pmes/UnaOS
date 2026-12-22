@@ -117,12 +117,14 @@ pub fn selftest() {
         serial_println!(":: HELDHOME: root={} -> SKIP reason=empty-users-store-or-open-session (a test account is never the first user) ::", root);
         return;
     }
+    // F20 (SR10446): this test deletes the accounts it makes; one a person made under such a name is never touched
+    if let Some(n) = [USER, ADM, OLD, NEW].iter().find(|n| crate::fs::users::id_of(n.as_bytes()).is_some() || mt.stat(&home_path(&mt, n)).is_ok()) {
+        serial_println!(":: HELDHOME: root={} -> SKIP reason=name-in-use name={} (an account or a home of that name is on this machine) ::", root, n);
+        return;
+    }
     let _ = crate::fs::pathauth::glasswit_lift(); // the Trash legs act as real people, never as a fixture ([`the_trash`])
     crate::fs::pathauth::GLASSWIT_DOWN.store(crate::fs::users::screen_up(), core::sync::atomic::Ordering::Release);
     let mut t = Tally { legs: 0, refused: 0, failed: String::new() };
-    for n in [USER, ADM, OLD, NEW] {
-        let _ = crate::fs::users::delete_user(n.as_bytes());
-    }
     match crate::fs::users::create_user_unset(USER.as_bytes()) {
         Ok(uid) => {
             if root == "native" {
@@ -371,7 +373,7 @@ fn new_fail(mt: &MountTable, t: &mut Tally, new: impl Fn() -> Result<String, Kep
 fn log_leg(mt: &MountTable, t: &mut Tally) {
     let own = home_path(mt, ADM);
     let laid = lay_old(mt).is_some();
-    let r = kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::Give(String::from(ADM)))).unwrap_or(Err(KeptNo::Gone));
+    let r = kept_named(OLD).map(|k| kept_apply(&k.leaf, Choice::Give(String::from(ADM)))).unwrap_or(Err(KeptNo::Gone));
     let text = hh::record_read().unwrap_or_default();
     let has = |s: &str| text.lines().any(|l| l.ends_with(s));
     let own_line = has("heldad took the files of heldol for their own account.");
@@ -393,6 +395,78 @@ fn log_leg(mt: &MountTable, t: &mut Tally) {
 use crate::fs::heldhome::{self as hh, Choice, Kept};
 use crate::fs::users;
 use pathauth_core::{Back, KeptNo};
+
+fn kept_apply(leaf: &str, choice: Choice) -> Result<String, KeptNo> {
+    crate::shell::homes::kept_apply(leaf, &choice)
+}
+
+/// [`kept_apply`] on the `kept-homes` task, as Settings and the shell run it, with the task's stack high mark (F16, SR10445).
+fn by_worker(t: &mut Tally, choice: Choice) -> Result<String, KeptNo> {
+    static ANSWER: crate::sync::Mutex<Option<(Result<String, KeptNo>, Option<usize>)>> = crate::sync::Mutex::new(None);
+    let Some(k) = kept_named(OLD) else { return Err(KeptNo::Gone) };
+    *ANSWER.lock() = None;
+    let job: hh::Job = alloc::boxed::Box::new(move || {
+        let r = kept_apply(&k.leaf, choice);
+        #[cfg(target_arch = "x86_64")]
+        let high = crate::arch::sched::current_stack_high().map(|h| h.1);
+        #[cfg(not(target_arch = "x86_64"))]
+        let high = crate::arch::without_interrupts(crate::arch::sched::current_stack_high);
+        *ANSWER.lock() = Some((r, high));
+    });
+    let on = match hh::post(job) {
+        Ok(()) => "kept-homes",
+        Err(job) => {
+            job();
+            "this-task"
+        }
+    };
+    let t0 = crate::arch::ms();
+    let got = loop {
+        if let Some(a) = ANSWER.lock().take() {
+            break Some(a);
+        }
+        if crate::arch::ms().saturating_sub(t0) > 60_000 {
+            break None;
+        }
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::sleep_ms(5);
+        #[cfg(not(target_arch = "x86_64"))]
+        crate::arch::sched::yield_now();
+    };
+    let high = got.as_ref().and_then(|a| a.1).unwrap_or(0);
+    t.leg("worker", got.as_ref().is_some_and(|a| a.0.is_ok()), 0, &alloc::format!("task={} answered={} stack_high={}", on, got.is_some(), high));
+    got.map_or(Err(KeptNo::Busy), |a| a.0)
+}
+
+/// F9 and F10 (SR10444): `homes new` as it is typed. No character of the password comes back to the shell's line
+/// (`prompt_key` answers 0 for a key that is the shell's) or into its history, and a Log Out ends the question and the prompt.
+fn prompt_leg(t: &mut Tally, pw: &[u8]) {
+    const TYPED: &[u8] = b"held-typed-pw";
+    let mut con = crate::console::Console::new();
+    let n = hh::list().ok().and_then(|l| l.iter().position(|k| k.name == OLD)).map_or(String::new(), |i| alloc::format!("{}", i + 1));
+    let ask = |con: &mut crate::console::Console| users::shell_verb("homes", &["new", &n, NEW], con);
+    ask(&mut con);
+    let yes = b"yes\r".iter().all(|&c| users::prompt_key(c, &mut con) != 0);
+    let prompted = users::prompt_live();
+    let to_line = TYPED.iter().filter(|&&c| users::prompt_key(c, &mut con) == 0).count();
+    let still = users::prompt_live();
+    let word = core::str::from_utf8(TYPED).unwrap_or("?");
+    let in_history = crate::shell::history_lines().iter().any(|l| l.contains(word));
+    let _ = users::prompt_key(b'\r', &mut con);
+    let _ = users::prompt_key(b'x', &mut con);
+    // Log Out with the prompt up, then with the question up
+    let _ = users::logout();
+    let gone = !users::prompt_live() && users::prompt_key(b'y', &mut con) == 0;
+    let mut back = users::login(ADM.as_bytes(), pw).is_ok();
+    ask(&mut con);
+    let asked = users::prompt_key(b'y', &mut con) == 1;
+    let _ = users::logout();
+    let over = users::prompt_key(b'e', &mut con) == 0;
+    back &= users::login(ADM.as_bytes(), pw).is_ok();
+    let none = users::id_of(NEW.as_bytes()).is_none() && kept_named(OLD).is_some();
+    let ok = yes && prompted && still && to_line == 0 && !in_history && gone && asked && over && back && none;
+    t.leg("prompt", ok, 0, &alloc::format!("asked={} prompted={} typed={} to_shell_line={} in_history={} logout_ends_prompt={} logout_ends_question={} logged_in_again={} nothing_changed={}", yes && asked, prompted && still, TYPED.len(), to_line, in_history, gone, over, back, none));
+}
 
 /// Where `name`'s home is asked for by path: `/home/<name>` on a native root; on a FAT, `HOME/<name>` on the volume that
 /// holds the accounts (the FAT lane has it on its card, not on the boot volume).
@@ -417,11 +491,11 @@ fn admin_open(t: &mut Tally) -> Option<Vec<u8>> {
     }
     let pw: Vec<u8> = raw.iter().flat_map(|b| alloc::format!("{:02x}", b).into_bytes()).collect();
     let no = |r: Result<Vec<Kept>, KeptNo>| matches!(r, Err(KeptNo::NotAdmin));
-    let none = no(hh::list()) && hh::kept_apply("x", Choice::Trash) == Err(KeptNo::NotAdmin);
+    let none = no(hh::list()) && kept_apply("x", Choice::Trash) == Err(KeptNo::NotAdmin);
     // a third account: one that has logged out gets no home by name until its next login (`principal_ended`), and USER's
     // reads are asked for below
     let id = users::create_user(OLD.as_bytes(), &pw).ok();
-    let plain = id.is_some() && users::login(OLD.as_bytes(), &pw).is_ok() && no(hh::list()) && hh::kept_apply("x", Choice::Trash) == Err(KeptNo::NotAdmin);
+    let plain = id.is_some() && users::login(OLD.as_bytes(), &pw).is_ok() && no(hh::list()) && kept_apply("x", Choice::Trash) == Err(KeptNo::NotAdmin);
     let _ = users::logout();
     let _ = users::delete_user(OLD.as_bytes());
     sweep(&crate::shell::vfs_mount_table(), &home_path(&crate::shell::vfs_mount_table(), OLD));
@@ -489,7 +563,7 @@ fn native_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
     let me = alloc::format!("user:{}#{}", USER, uid);
     let everyone = ["anon", STRANGER, "user:hwg#4302", me.as_str()];
     let held = || kept_named(OLD).map(|k| (k.leaf.clone(), alloc::format!("/home/{}", k.leaf)));
-    let give = || kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::Give(String::from(USER)))).unwrap_or(Err(KeptNo::Gone));
+    let give = || kept_named(OLD).map(|k| kept_apply(&k.leaf, Choice::Give(String::from(USER)))).unwrap_or(Err(KeptNo::Gone));
     let laid = lay_old(mt).is_some();
     // step 4: an entry whose object says it is another folder's, or has another name, refuses the whole folder
     let f = alloc::format!("/home/{}/SUB/F07.TXT", OLD);
@@ -532,20 +606,21 @@ fn native_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
     let owner = matches!(mt.get_attr(&top, "owner", K), Ok(AttrValue::Str(s)) if s == me);
     let ok = closed && said.is_ok() && mine == files.len() && got == 0 && bare && owner && held().is_none();
     t.leg("ufs-give", ok, refused + no, &alloc::format!("cut_each_step={} after={} receiver={}/{} said=\"{}\"", if closed { "closed" } else { "OPEN" }, if got == 0 { "receiver-only" } else { "OTHERS-TOO" }, mine, files.len(), said.unwrap_or_else(|e| String::from(e.words()))));
-    hh::given_say(uid);
+    users::given_say(uid);
     sweep(mt, &top);
     // step 8
     let was = lay_old(mt);
     let _ = mt.create(&alloc::format!("/home/{}", NEW), NodeKind::Dir, K);
-    let new = || kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::New(String::from(NEW), Some(pw.to_vec())))).unwrap_or(Err(KeptNo::Gone));
+    let new = || kept_named(OLD).map(|k| kept_apply(&k.leaf, Choice::New(String::from(NEW), Some(pw.to_vec())))).unwrap_or(Err(KeptNo::Gone));
     let taken = new() == Err(KeptNo::NameTaken) && users::id_of(NEW.as_bytes()).is_none();
     sweep(mt, &alloc::format!("/home/{}", NEW));
+    prompt_leg(t, pw);
     new_fail(mt, t, new);
-    let made = new();
+    let made = by_worker(t, Choice::New(String::from(NEW), Some(pw.to_vec())));
     new_leg(mt, t, was, taken, made);
     // step 9
     let laid = lay_old(mt).is_some();
-    let r = kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::Trash)).unwrap_or(Err(KeptNo::Gone));
+    let r = kept_named(OLD).map(|k| kept_apply(&k.leaf, Choice::Trash)).unwrap_or(Err(KeptNo::Gone));
     trash_leg(mt, t, laid, r);
     log_leg(mt, t);
 }
@@ -590,7 +665,7 @@ fn fat_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
     let f = alloc::format!("{}/MINE.TXT", h);
     let laid = made && mt.put_file(&f, b"mine", K).is_ok() && users::pathwit_park(USER, uid);
     let kept = || hh::list().ok().and_then(|l| l.into_iter().find(|k| k.uid == uid));
-    let back = || kept().map(|k| hh::kept_apply(&k.leaf, Choice::Back)).unwrap_or(Err(KeptNo::Gone));
+    let back = || kept().map(|k| kept_apply(&k.leaf, Choice::Back)).unwrap_or(Err(KeptNo::Gone));
     let offered = kept().is_some_and(|k| k.offers.back == Back::Yes);
     hh::cut_at(hh::CUT_BACK);
     let stopped = back() == Err(KeptNo::Unfinished);
@@ -611,7 +686,7 @@ fn fat_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
     // step 4 on a FAT: a folder that contains itself, two names on one chain
     let homes = users::fat_home_dir(&fs).unwrap_or(0);
     let top_of = |k: &Kept| fs.locate_in_dir(homes, &k.leaf).map(|e| e.0.first_cluster()).unwrap_or(0);
-    let give = || kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::Give(String::from(USER)))).unwrap_or(Err(KeptNo::Gone));
+    let give = || kept_named(OLD).map(|k| kept_apply(&k.leaf, Choice::Give(String::from(USER)))).unwrap_or(Err(KeptNo::Gone));
     let mut laid = lay_old(mt).is_some();
     let (mut looped, mut twice) = (false, false);
     if let Some(top) = kept_named(OLD).map(|k| top_of(&k)).filter(|&c| c >= 2) {
@@ -657,20 +732,21 @@ fn fat_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
     let mine = files.iter().filter(|p| reads(p, &me)).count();
     let ok = laid && each == " cut1=parked cut2=parked cut3=given cut4=given" && dots && kept_all && said.is_ok() && mine == files.len();
     t.leg("fat-give", ok, 0, &alloc::format!("{} files_kept={} dotdot={} receiver={}/{} said={:?}", each.trim_start(), kept_all, if dots { "ok" } else { "WRONG" }, mine, files.len(), said));
-    hh::given_say(uid);
+    users::given_say(uid);
     sweep(mt, &alloc::format!("{}/EARLIER.001", h));
 
     // steps 8 and 9
     let was = lay_old(mt);
-    let new = |n: &str| kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::New(String::from(n), Some(pw.to_vec())))).unwrap_or(Err(KeptNo::Gone));
+    let new = |n: &str| kept_named(OLD).map(|k| kept_apply(&k.leaf, Choice::New(String::from(n), Some(pw.to_vec())))).unwrap_or(Err(KeptNo::Gone));
     let planted = fs.create_dir(homes, NEW).is_ok();
     let taken = planted && new(NEW) == Err(KeptNo::NameTaken) && users::id_of(NEW.as_bytes()).is_none();
     let _ = fs.remove_dir(homes, NEW);
+    prompt_leg(t, pw);
     new_fail(mt, t, || new(NEW));
-    let made = new(NEW);
+    let made = by_worker(t, Choice::New(String::from(NEW), Some(pw.to_vec())));
     new_leg(mt, t, was, taken, made);
     let laid = lay_old(mt).is_some();
-    let r = kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::Trash)).unwrap_or(Err(KeptNo::Gone));
+    let r = kept_named(OLD).map(|k| kept_apply(&k.leaf, Choice::Trash)).unwrap_or(Err(KeptNo::Gone));
     trash_leg(mt, t, laid, r);
     log_leg(mt, t);
 }

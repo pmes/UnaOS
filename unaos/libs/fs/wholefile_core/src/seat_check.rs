@@ -361,14 +361,48 @@ fn fat_want(i: usize, r: &Rung) -> Want {
 /// THE expected outcome (readside4-design.md, the table with ADDENDUM 1-6; first matching row wins). `answered`: the
 /// rungs that answered Read/Failed/Damaged on the path (row 10's history).
 pub fn expected(w: &World, unlocked: bool, answered: u8) -> Want {
-    let mut x = expected_raw(w, unlocked, answered);
+    expected_at(w, unlocked, answered, 0xff)
+}
+
+/// [`expected`] while only the late disks in `here` have arrived (they matter to [`others_want`] alone: a disk that comes
+/// after the first-user form is the kernel's to catch, when the account is made).
+fn expected_at(w: &World, unlocked: bool, answered: u8, here: u8) -> Want {
+    let mut x = expected_raw(w, unlocked, answered, here);
     if w.chain_user && x.screen == Screen::FirstUser {
         x.screen = Screen::Login;
     }
     x
 }
 
-fn expected_raw(w: &World, unlocked: bool, answered: u8) -> Want {
+/// CARDACCOUNTS (SR10438), before any fresh store: what the disks other than the root's say. `None` = no account there.
+fn others_want(w: &World, answered: u8, here: u8, native: bool) -> Option<Want> {
+    let root = w.root.map(|r| r.0 as usize);
+    let mut holders = Vec::new();
+    for i in (0..4).filter(|i| Some(*i) != root && (!w.late[*i] || here & (1 << *i) != 0)) {
+        let r = &w.rungs[i];
+        if hold_answer(r.mount) {
+            return Some(un(Why::OtherVolume(r.mount)));
+        }
+        if is_absent(r.mount) && answered & (1 << i) != 0 {
+            return Some(un(Why::StoreGone));
+        }
+        if r.mount == Answer::Read {
+            match r.file {
+                File::Bad(a) => return Some(un(Why::OtherVolume(a))),
+                File::Other => return Some(un(Why::StoreOther)),
+                File::Users(n) if n > 0 => holders.push(i),
+                _ => {}
+            }
+        }
+    }
+    match holders[..] {
+        [] => None,
+        [i] => Some(Want { write: if native { Write::Refused } else { Write::Fat(i as u8, w.rungs[i].vol) }, screen: Screen::Login, copy: Copy::Rung(i as u8) }),
+        _ => Some(un(Why::TwoStores)),
+    }
+}
+
+fn expected_raw(w: &World, unlocked: bool, answered: u8, here: u8) -> Want {
     let all = Prog { arrived: 0xff, unlocked, now: 0, verdict: true, answered, root_ans: false, flipped: false, asking: false };
     // row 1: a keyed native root not yet unlocked (a reader's unkeyed volume ahead of it passes the key)
     if w.keyed && !unlocked && w.root.is_some() && w.native_capable && !w.readers.contains(&Answer::Read) {
@@ -388,8 +422,8 @@ fn expected_raw(w: &World, unlocked: bool, answered: u8) -> Want {
             // row 4
             File::Bad(a) => return un(Why::Store(a)),
             File::Other => return un(Why::StoreOther),
-            File::Absent => {
-                // rows 5 and 6: the root's FAT copy when the leaf is ABSENT
+            File::Absent | File::Users(_) => {
+                // rows 5 and 6: the root's FAT copy when the leaf holds no account
                 if let Some((ri, _, _)) = w.root {
                     let r = w.rungs[ri as usize];
                     if r.mount == Answer::Read {
@@ -404,7 +438,9 @@ fn expected_raw(w: &World, unlocked: bool, answered: u8) -> Want {
                     }
                 }
             }
-            File::Users(_) => {}
+        }
+        if let Some(x) = others_want(w, answered, here, true) {
+            return x;
         }
         // row 7
         return if w.native_writable { Want { screen: Screen::FirstUser, copy: Copy::Native, write: Write::Native } } else { un(Why::NativeReadOnly) };
@@ -434,6 +470,11 @@ fn expected_raw(w: &World, unlocked: bool, answered: u8) -> Want {
     // row 9: a found root's rung decides
     if let Some((ri, _, _)) = w.root {
         let r = w.rungs[ri as usize];
+        if r.mount == Answer::Read && matches!(r.file, File::Absent | File::Users(0)) {
+            if let Some(x) = others_want(w, answered, here, false) {
+                return x;
+            }
+        }
         return if r.mount == Answer::Read { fat_want(ri as usize, &r) } else { un(Why::Store(r.mount)) };
     }
     // rows 10 and 11, in rung order: doubt, a rung that answered and is now absent, a bad file
@@ -491,7 +532,7 @@ pub fn truth(why: Why, s: &Seen) -> bool {
         Why::SystemDisk(a) => matches!(st.root, RootSeen::Bound { probe, other: Other::No } if probe == a),
         Why::NotOpened => matches!(st.root, RootSeen::Bound { other: Other::Policy, .. }),
         Why::TwoVolumes => matches!(st.root, RootSeen::Bound { other: Other::Rides, .. }),
-        Why::OtherVolume(a) => matches!(st.root, RootSeen::Bound { other: Other::Refused(x), .. } if x == a),
+        Why::OtherVolume(a) => matches!(st.root, RootSeen::Bound { other: Other::Refused(x), .. } if x == a) || st.rungs.iter().any(|r| r.mount == a || (r.mount == Answer::Read && r.file == File::Bad(a))),
         Why::Reader(a) => readers().any(|x| x == a),
         Why::Unasked => st.readers.iter().any(|r| *r == Probe::NotAsked),
         Why::Binding => !st.native.bound && (readers().any(|x| x == Answer::Read) || matches!(st.root, RootSeen::Bound { probe: Answer::Read, .. })),
@@ -653,6 +694,9 @@ fn last_seen(pass: &Pass, out: &Out, prev: Option<Seen>, prog_before: &Prog, key
 
 /// Liveness from a state: the final answers fixed, does the machine reach the expected screen?
 fn live(w: &World, seat: &Seat, prog: &Prog, asks: Asks, mu: u8, cfg: &Cfg, key: Option<[KeyCand; KEY_CANDS]>) -> Result<(), String> {
+    if seat.done && seat.screen().terminal() {
+        return Ok(()); // published, and judged by SAFETY when it was
+    }
     let mut s = *seat;
     let mut p = Prog { arrived: 0xff, verdict: true, ..*prog };
     let mut a = asks;
@@ -831,7 +875,7 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg
                                 };
                                 // SAFETY: the publish, its copy and its write target
                                 if cfg.safety && !was_done && out.screen.terminal() {
-                                    let want = expected(w, p.unlocked, before.answered);
+                                    let want = expected_at(w, p.unlocked, before.answered, p.arrived);
                                     let copy = match out.adopt {
                                         Adopt::None => Copy::None,
                                         Adopt::Native => Copy::Native,
@@ -948,6 +992,13 @@ pub fn defect_world(d: &str) -> World {
             w.a64 = true;
             w
         }
+        "CARD" => {
+            let mut w = base("CARD: FAT root on the global disk without accounts, the accounts on the card");
+            w.rungs[GLOBAL] = fatv(File::Absent, true, Removable, 1);
+            w.rungs[SDHC] = fatv(U1, true, Removable, 2);
+            w.root = Some((0, Answer::NoVolume, Other::No));
+            w
+        }
         "F2" => {
             let mut w = base("F2: unkeyed native root on the card, accounts native, a stale FAT copy (U2) beside it");
             w.rungs[SDHC] = fatv(U2, true, Removable, 2);
@@ -964,9 +1015,20 @@ pub fn worlds() -> Vec<World> {
     use RungKind::*;
     let mut v = Vec::new();
     let rm = Removable;
-    for d in ["D1", "D2", "D3", "D4", "F2"] {
+    for d in ["D1", "D2", "D3", "D4", "F2", "CARD"] {
         v.push(defect_world(d));
     }
+    let mut w = defect_world("CARD");
+    w.name = "CARD read-only: no write path to the card".into();
+    w.rungs[SDHC].writable = false;
+    v.push(w.clone());
+    w.name = "CARD native: a native root without accounts, the accounts on the card".into();
+    w.root = Some((0, Answer::Read, Other::No));
+    v.push(w.clone());
+    w.name = "CARD damaged: the accounts file on the card does not read".into();
+    w.root = Some((0, Answer::NoVolume, Other::No));
+    w.rungs[SDHC].file = File::Bad(Answer::Damaged);
+    v.push(w);
     // x86 FAT-root login lane: the card/stick holds the store
     let mut w = base("fat-root first boot (global FAT, no native)");
     w.rungs[GLOBAL] = fatv(File::Absent, true, rm, 1);
@@ -1062,7 +1124,7 @@ pub fn worlds() -> Vec<World> {
     w.leaf = File::Absent;
     w.rungs[GLOBAL] = fatv(U1, true, rm, 1);
     v.push(w.clone());
-    w.name = "zenbook: native U0 leaf beside a FAT copy with accounts (the native leaf is the seat)".into();
+    w.name = "zenbook: native U0 leaf beside a FAT copy with accounts (the accounts are used)".into();
     w.leaf = U0;
     v.push(w.clone());
     w.name = "zenbook: native damaged".into();
@@ -1415,7 +1477,7 @@ fn enumerate_every_world() {
     assert!(bad.is_empty(), "{} violations", bad.len());
 }
 
-pub const MUTATIONS: [&str; 18] = [
+pub const MUTATIONS: [&str; 19] = [
     "",
     "M1 (retired by READSIDE4: the pace after a publish is never read; the reset and the guard that read it are gone)",
     "M2 NotAsked reader read as Busy",
@@ -1434,13 +1496,14 @@ pub const MUTATIONS: [&str; 18] = [
     "M15 the first-ask root flip publishes the FAT copy (no agreeing re-ask)",
     "M16 Retry forgets the read errors (doubted): one press plus one bad read skips a store (round 5's Retry)",
     "M17 Retry acts on the kept-up screen while the machine asks again (round 6's Retry)",
+    "M18 the root's rung alone decides: a fresh store beside another disk's accounts (exec-readside, SR10438)",
 ];
 
 /// (mutation, the world it is aimed at (each the named world the full named run first caught it on; None: the first named world that catches it), the property that must catch it,
 /// whether it must be caught by that property ONLY (re-run with that property off: nothing else fires), the properties
 /// switched off for the aimed run (M13: the LIVENESS check of the first state fires before any publish; SAFETY is
 /// asked for by name, so LIVENESS is off for that run and the first-fired property is printed from the default run)).
-pub const AIMS: [(u8, Option<&str>, Option<&str>, bool, &[&str]); 13] = [
+pub const AIMS: [(u8, Option<&str>, Option<&str>, bool, &[&str]); 14] = [
     (2, Some("zenbook: NVMe grant reader never askable"), None, false, &[]),
     (3, Some("D2: "), None, false, &[]),
     (4, Some("D1: "), None, false, &[]),
@@ -1454,6 +1517,7 @@ pub const AIMS: [(u8, Option<&str>, Option<&str>, bool, &[&str]); 13] = [
     (12, Some("fat-root boot 2 (accounts on the FAT)"), Some("TRUTH"), true, &[]),
     (13, Some("(M13)"), Some("SAFETY"), false, &["LIVENESS"]),
     (14, Some("D4: "), Some("SAFETY"), false, &[]),
+    (18, Some("CARD: "), None, false, &[]),
 ];
 
 fn cfg_off(off: &[&str]) -> Cfg {

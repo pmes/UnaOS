@@ -6654,6 +6654,7 @@ fn resetq_leg() {
 pub(crate) mod kept {
     use super::{btn_at, cs, cur_tab, groups, is_root, mid_y, repaint, row_ring, row_top, row_wash, txt, txt2, UsersUi, BOX_W, BOX_X, BTN_H, BTN_W, CTRL_R, GAP, LABEL_X, ROW_H, STATE, State, TRACK_X};
     use crate::fs::heldhome::{self as hh, Choice, Kept};
+    use crate::shell::homes;
     use crate::video::dialog::{self, Act, Dlg, Icon};
     use alloc::boxed::Box;
     use alloc::format;
@@ -6770,9 +6771,9 @@ pub(crate) mod kept {
     fn work(t: Todo) {
         let d = match t {
             Todo::Count => Done::Count(hh::list().map(|l| l.len()).unwrap_or(0)),
-            Todo::List => Done::List(hh::list().unwrap_or_default().into_iter().map(|k| { let s = hh::size_of(&k, hh::SIZE_LIMIT); (k, s) }).collect()),
+            Todo::List => Done::List(hh::list().unwrap_or_default().into_iter().map(|k| { let s = hh::size_of(&k, homes::SIZE_LIMIT); (k, s) }).collect()),
             Todo::Do(leaf, mut c) => {
-                let r = hh::kept_apply_ref(&leaf, &c);
+                let r = homes::kept_apply(&leaf, &c);
                 hh::wipe(&mut c);
                 Done::Said(r.unwrap_or_else(|e| String::from(e.words())))
             }
@@ -6853,7 +6854,7 @@ pub(crate) mod kept {
                 let c = cs(st, BOX_X + GAP, row_top(r) + GAP, BOX_W - 2 * GAP, ROW_H() - 2 * GAP, false);
                 if i == sel { row_wash(st, r); }
                 if c.focused { row_ring(st, r); }
-                let (name, size, when) = hh::row_text(k, *size);
+                let (name, size, when) = homes::row_text(k, *size);
                 txt(st, LABEL_X, r, &name);
                 txt2(st, LABEL_X + 160, r, &size);
                 txt2(st, TRACK_X, r, &when);
@@ -6869,7 +6870,7 @@ pub(crate) mod kept {
                         btn_at(st, x, mid_y(r, BTN_H()), BTN_W, a, false, false);
                     }
                 } else if !k.offers.trash {
-                    txt2(st, LABEL_X, R_NOTE, hh::NO_TRASH);
+                    txt2(st, LABEL_X, R_NOTE, homes::NO_TRASH);
                 }
             }
         }
@@ -6978,7 +6979,7 @@ pub(crate) mod kept {
     }
 
     fn ask(k: &Kept, c: Choice) {
-        let (title, ask, lines, yes) = hh::question(k, &c);
+        let (title, ask, lines, yes) = homes::question(k, &c);
         let mut d = Dlg::new(Icon::Caution, title.as_bytes(), ask.as_bytes(), lines.as_bytes(), &[yes.as_bytes(), pathauth_core::CANCEL.as_bytes()]);
         d.user = true;
         d.act = Act::Hook(answered as fn(bool) as usize);
@@ -6996,7 +6997,7 @@ pub(crate) mod kept {
             todo(Todo::Do(leaf, c));
         } else {
             hh::wipe(&mut c);
-            DONE.lock().push(Done::Said(String::from(hh::NOTHING_CHANGED)));
+            DONE.lock().push(Done::Said(String::from(homes::NOTHING_CHANGED)));
             STIR.store(true, Ordering::Release);
         }
     }

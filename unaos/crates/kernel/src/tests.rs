@@ -85,11 +85,47 @@ fn names_now(t: &crate::fs::vfs::MountTable) -> alloc::collections::BTreeSet<all
     WRITES_IN.into_iter().flat_map(list).collect()
 }
 
+/// Fixtures that make the disk refuse, wedge or be mounted anew, and those that fail when it does meanwhile (SR10443). Two boot
+/// tasks run fixtures side by side: these take turns. DONGLEBOOT's wedged port inside WRITEHEAL's last leg was one red.
+const DISK: [&str; 9] = ["writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap"];
+/// The task whose turn it is (0 = nobody's).
+static DISK_TURN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const DISK_WAIT_MS: u64 = 180_000;
+
+struct DiskTurn;
+impl DiskTurn {
+    /// `None`: not one of [`DISK`], a turn this task has already, or none came in time (said; the fixture runs all the same).
+    fn take(name: &str) -> Option<DiskTurn> {
+        if !DISK.contains(&name) {
+            return None;
+        }
+        let me = crate::arch::sched::current_id().unwrap_or(u64::MAX);
+        let t0 = crate::arch::ms();
+        loop {
+            match DISK_TURN.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(DiskTurn),
+                Err(o) if o == me => return None,
+                Err(_) if me == u64::MAX || crate::arch::ms().saturating_sub(t0) >= DISK_WAIT_MS => {
+                    serial_println!("[tests] {} runs beside another disk fixture (waited {} ms)", name, crate::arch::ms().saturating_sub(t0));
+                    return None;
+                }
+                Err(_) => crate::arch::sched::sleep_ticks(20),
+            }
+        }
+    }
+}
+impl Drop for DiskTurn {
+    fn drop(&mut self) {
+        DISK_TURN.store(0, Ordering::Release);
+    }
+}
+
 /// Run one fixture: the one call of every road (`tests <name>`, `tests all`, the boot list, `tests-at-boot`, the held
 /// root fixtures). A fixture in [`WRITES`] runs only when none of its names is there in either folder (a taken name, or a
 /// check that failed, SKIPs with the name and nothing is touched); then every one of those names it left is removed. A
 /// folder on no mounted volume cannot hold a name before the run, and nothing is removed from it after.
 fn call(name: &'static str, f: fn()) {
+    let _turn = DiskTurn::take(name);
     let Some((_, word, leaves)) = WRITES.iter().find(|r| r.0 == name) else { return f() };
     use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
     let t = crate::shell::vfs_mount_table();
@@ -360,8 +396,6 @@ fn ensure_shellux() {
     crate::help::ensure(); #[cfg(all(feature = "busreg", any(feature = "aarch64_el0", target_arch = "x86_64")))] { static B3: AtomicBool = AtomicBool::new(false); if !B3.swap(true, Ordering::AcqRel) { register("bandy3", crate::arch::syscall::bandy3_selftest); } } ensure_attr(); ensure_brightfloor(); ensure_gen7(); ensure_wifi(); #[cfg(target_arch = "x86_64")] register("kelfhash", kelfhash_selftest); #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc"))] register("updateui", updateui_selftest); #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] { static SK: AtomicBool = AtomicBool::new(false); if !SK.swap(true, Ordering::AcqRel) { register("sock", crate::drivers::e1000::sock_selftest); } #[cfg(all(target_arch = "x86_64", feature = "ahci"))] register("smartline", smartline_selftest); #[cfg(all(target_arch = "x86_64", feature = "nvme"))] register("nvme", crate::drivers::nvme::selftest); register("notelemetry", notelemetry_selftest); register("dhcprenew", dhcprenew_selftest); #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] ensure_idlenet(); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] register("pinchzoom", pinchzoom_selftest); } #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] register("bootlist", bootlist::selftest); #[cfg(all(target_arch = "x86_64", feature = "wc"))] register("gopshot", crate::video::desktop_uefi::gopshot_selftest); #[cfg(all(target_arch = "x86_64", feature = "nvidia-kepler-cecopy"))] register("keplerce", crate::drivers::gpu::kepler_gpublit::tests_keplerce); /* BOOTLIST (B817, R132): `tests bootlist`, the list runner's probe (file tail; LINE-NEUTRAL) */ /* GOPIGNITEPIXEL (Z28): `tests gopshot`, the GopBoot ignite read-back re-reported (desktop_uefi.rs tail; LINE-NEUTRAL) */ /* INPUTSTALL2 M4 (B388, R80): `tests sock` arms the SOCK ladder; it never runs at boot */ // HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`.
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
     crate::fs::pathwit::ensure(&PATHWIT_APPS); // PATHAUTH (LEDGER SR10251): `tests pathauth`; PATHAUTH3: test images only
-    #[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
-    crate::fs::heldwit::ensure(); // HELDHOME (SR10305): `tests heldhome`
     #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))]
     {
         static LDONE: AtomicBool = AtomicBool::new(false);

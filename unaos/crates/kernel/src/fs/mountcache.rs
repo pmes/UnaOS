@@ -401,6 +401,12 @@ pub fn root_here(f: &Found) -> bool {
     s.same == Some(true)
 }
 
+/// [`root_here`] said no: is that not the verdict yet (the disk is settling, or the live mount was held)?
+pub fn root_unjudged(f: &Found) -> bool {
+    let now = f.disk.and_then(|d| usb_id(d.ix));
+    !swap().is_some_and(|s| Some(s.now) == now && s.same == Some(false))
+}
+
 /// Another disk stands where the root's was, and is not taken for it (or nobody has judged it yet).
 fn root_replaced() -> bool {
     let own = match swap() {

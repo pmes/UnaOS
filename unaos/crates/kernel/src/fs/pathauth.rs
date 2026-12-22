@@ -1598,6 +1598,12 @@ pub fn on_logout(f: OnLogout) {
     serial_println!("[users] logout hook REFUSED: every slot is taken");
 }
 
+/// Restart and Shut Down (`power::prelude`): the open session's work is saved, as at a Log Out.
+pub fn save_before_power() {
+    #[cfg(feature = "login")]
+    logout_step(Logout::Save, &mut |_| ());
+}
+
 /// `users::logout`: every registered hook, one step.
 #[cfg(feature = "login")]
 pub(super) fn logout_step(step: Logout, told: &mut dyn FnMut(&'static pathauth_core::Notice)) {

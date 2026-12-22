@@ -992,3 +992,27 @@ fn plant_end(t: &MountTable, base: &str, plant: Plant) -> (&'static str, &'stati
 pub fn changed() {
     TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
+
+/// HELDHOME (SR10305): the Trash's records for a kept home folder an administrator puts there (`heldhome::Bin`).
+#[cfg(feature = "login")]
+pub struct KeptBin;
+
+#[cfg(feature = "login")]
+impl crate::fs::heldhome::Bin for KeptBin {
+    #[cfg(feature = "unafs")]
+    fn rows(&self, orig: &str, by: &str) -> Vec<(String, Option<::unafs::inode::AttributeValue>)> {
+        use ::unafs::inode::AttributeValue as V;
+        alloc::vec![
+            (String::from(trash_core::ATTR_KEY_TRASH_ORIGIN), Some(V::String(String::from(orig)))),
+            (String::from(trash_core::ATTR_KEY_TRASH_TIME), Some(V::Int(crate::clock::unix_now().unwrap_or(0) as i64))),
+            (String::from(trash_core::ATTR_KEY_TRASH_BY), Some(V::String(String::from(by)))),
+        ]
+    }
+    fn index(&self, fs: &crate::fs::fat::FatFs, place: u32, orig: &str, leaf: &str) -> bool {
+        let line = trash_core::render_index(&[trash_core::Entry { orig: String::from(orig), name: String::from(leaf), when: crate::clock::unix_now().unwrap_or(0), by: String::new(), id: None }]);
+        crate::fs::users::fat_append(fs, place, trash_core::INDEX, line.as_bytes()).is_ok()
+    }
+    fn changed(&self) {
+        changed();
+    }
+}

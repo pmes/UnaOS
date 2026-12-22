@@ -1469,7 +1469,7 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
         mt.mount(&h.point, alloc::boxed::Box::new(be));
     }
 
-    let Some(found) = s.root else { return }; if !crate::fs::mountcache::root_here(&found) { let word = keyheld_unafs(found.source); if word == "present" && crate::fs::mountcache::native_elsewhere(found.source) { bind_root(mt, found.source, word, announce); mt.unmount("/boot"); } return; } // SR10302: another disk where the root was is not the root; a native root on another disk (an SSD) stays, without this stick's /boot
+    let Some(found) = s.root else { return }; if !crate::fs::mountcache::root_here(&found) { let word = keyheld_unafs(found.source); if word == "present" && crate::fs::mountcache::native_elsewhere(found.source) { bind_root(mt, found.source, word, announce); mt.unmount("/boot"); } else if crate::fs::mountcache::root_unjudged(&found) { mt.root_refused(); } return; } // F15 (SR10449): while nobody has judged the disk, paths answer busy. SR10302: another disk where the root was is not the root; a native root on another disk (an SSD) stays, without this stick's /boot
     bind_root(mt, found.source, keyheld_unafs(found.source), announce); crate::fs::bootfat::arm_if_native(mt, found.source, announce); #[cfg(feature = "sdwritefx")] sdwrite_fixture(mt, found.source); // SDWRITE (A60): the metal fixture, armed by UNAOS_SDWRITE=1, on the root this call just bound.
     // CARDROOT (B123): `/volumes/data`, and it hangs HERE rather than inside [`bind_root`] for a
     // reason leg 6 states in its own words. `unafsroot_selftest` drives `bind_root` FOUR times at
