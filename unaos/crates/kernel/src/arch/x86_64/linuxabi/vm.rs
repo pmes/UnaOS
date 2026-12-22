@@ -34,6 +34,7 @@ use crate::fs::{diskwait::Wait, vfs::is_busy};
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use super::filewait::Miss;
 use super::{memory, AddrSpace, LinuxProc, ADDR, BRK_BASE, CANON_MAX, MMAP_BASE, MMAP_LIMIT, NX, P, PAGE, PS, STACK_PAGES, STACK_TOP, U, W};
 
 /// Second mmap window: above the stack (`STACK_TOP`) and the signal trampoline page, inside PML4[2] (never inherited).
@@ -596,11 +597,11 @@ impl AddrSpace {
     pub fn writeback(&self, lo: u64, hi: u64, mut wait: Option<&mut Wait>) -> Home {
         let who = self.vm.who.clone(); // PATHAUTH3 R1a (SR10269): as the CAPTURED principal, never the live session
         if who.is_empty() {
-            return Home::All;
+            return Home::default();
         }
         let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > lo && v.start < hi).cloned().collect();
         let mut n = 0u64;
-        let (mut lost, mut busy, mut last) = (0u64, false, String::new());
+        let mut home = Home::default();
         for v in shared {
             let Some(pin) = v.file.as_ref() else { continue };
             let mut dirty = self.leaf_range(lo.max(v.start), hi.min(v.end));
@@ -608,9 +609,8 @@ impl AddrSpace {
             if dirty.is_empty() {
                 continue;
             }
-            if busy {
-                lost += dirty.len() as u64;
-                last = pin.path.clone();
+            if home.busy {
+                home.miss(Miss::Busy, dirty.len(), &pin.path);
                 continue;
             }
             // PATHAUTH3 R2.5 (SR10269): the mapped OBJECT, written as the principal that opened it (captured at the
@@ -618,9 +618,7 @@ impl AddrSpace {
             let size = match super::filewait::home_stat(pin, wait.as_deref_mut()) {
                 Ok(s) => s,
                 Err(e) => {
-                    busy |= is_busy(&e);
-                    lost += dirty.len() as u64;
-                    last = pin.path.clone();
+                    home.miss(Miss::of(pin, &e), dirty.len(), &pin.path);
                     continue;
                 }
             };
@@ -631,59 +629,88 @@ impl AddrSpace {
                 unsafe { *self.leaf_slot(*va) &= !DIRTY };
             }
             flush();
+            let mut stop = None; // what the pages after this one are told without an ask
             for (va, e) in dirty {
                 let off = v.foff + (va - v.start);
-                if off < size && busy {
-                    lost += 1;
-                    unsafe { *self.leaf_slot(va) |= DIRTY };
-                } else if off < size {
-                    let len = (size - off).min(PAGE) as usize;
-                    let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
-                    if let Err(b) = super::filewait::home_write(pin, off, bytes, wait.as_deref_mut()) {
-                        busy |= b;
-                        lost += 1;
-                        last = pin.path.clone();
-                        unsafe { *self.leaf_slot(va) |= DIRTY };
-                        continue;
+                if off >= size {
+                    continue;
+                }
+                let len = (size - off).min(PAGE) as usize;
+                let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
+                let r = match stop {
+                    Some(why) => Err(why),
+                    None => super::filewait::home_write(pin, off, bytes, wait.as_deref_mut()),
+                };
+                if let Err(why) = r {
+                    if why != Miss::Disk {
+                        stop = Some(why);
                     }
+                    home.miss(why, 1, &pin.path);
+                    unsafe { *self.leaf_slot(va) |= DIRTY };
+                } else {
                     n += 1;
                 }
             }
         }
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
-        if lost == 0 {
-            return Home::All;
+        if !home.is_all() && (wait.is_some() || !home.busy) {
+            serial_println!("[linuxabi] mapped files not saved: kept={} busy={} gone={} files={:?}", home.kept, home.busy, home.gone, home.files);
         }
-        if busy && wait.is_none() {
-            return Home::Busy(lost, last); // asked once: the caller asks again later
+        home
+    }
+
+    /// Before the pages of `[lo, hi)` go: write them back, waiting for a busy disk. `false` = they must stay, for they are
+    /// the only copy and another try may land. Changes no try can save go with the pages, and the person is told.
+    #[must_use]
+    pub fn may_go(&self, lo: u64, hi: u64) -> bool {
+        let home = self.writeback(lo, hi, Some(&mut Wait::new()));
+        if home.kept != 0 {
+            return false;
         }
-        serial_println!("[linuxabi] mapped file not saved: {} pages did not reach the disk, busy={} last path={}", lost, busy, last);
-        if busy { Home::Busy(lost, last) } else { Home::Lost(lost, last) }
+        home.tell();
+        true
     }
 }
 
-/// LNXZEROPAGE (SR10336): did the changed pages of the mapped files get home? The count and one path of those that did not.
-pub enum Home {
-    All,
-    Busy(u64, String),
-    Lost(u64, String),
+/// LNXZEROPAGE (SR10336): did the changed pages of the mapped files get home?
+#[derive(Default)]
+pub struct Home {
+    /// Pages that did not, and may on another try; `busy` = the disk was busy and the asking stopped there.
+    kept: u64,
+    busy: bool,
+    /// Pages that never can (`Miss::Gone`).
+    gone: u64,
+    /// The files of both, each once.
+    files: Vec<String>,
 }
 
 impl Home {
-    pub fn is_all(&self) -> bool {
-        matches!(self, Home::All)
+    fn miss(&mut self, why: Miss, pages: usize, path: &str) {
+        self.busy |= why == Miss::Busy;
+        if why == Miss::Gone { self.gone += pages as u64 } else { self.kept += pages as u64 }
+        if !self.files.iter().any(|f| f == path) {
+            self.files.push(String::from(path));
+        }
     }
 
-    /// The program is gone and its last changes with it: the person is told.
+    pub fn is_all(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    /// The changes go now, unsaved: the person is told.
     pub fn tell(&self) {
-        let (Home::Busy(n, path) | Home::Lost(n, path)) = self else { return };
+        let Some(path) = self.files.first() else { return };
         let mut p: String = path.chars().filter(|c| (' '..='~').contains(c)).collect();
         if p.len() > 60 {
             p = alloc::format!("...{}", &p[p.len() - 57..]);
         }
-        let text = alloc::format!("A program ended, but its last changes to this file\ncould not be written to the disk:\n{}", p);
+        let text = alloc::format!("The last changes a program made to this file\ncould not be saved and are lost:\n{}", p);
         let shown = crate::fs::pathauth::notice(b"File not saved", text.as_bytes());
-        serial_println!("[linuxabi] program ended with {} changed pages not saved path={} shown={}", n, path, shown);
+        serial_println!("[linuxabi] changes lost: pages={} files={:?} shown={}", self.kept + self.gone, self.files, shown);
     }
 }
 
@@ -881,11 +908,11 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     base as i64
 }
 
-/// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk: NOTHING was
+/// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
 /// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again).
 #[must_use]
 pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> bool {
-    if !p.asp.writeback(lo, hi, Some(&mut Wait::new())).is_all() {
+    if !p.asp.may_go(lo, hi) {
         return false;
     }
     for (va, _) in p.asp.leaf_range(lo, hi) {
@@ -943,7 +970,7 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
     if advice == 4 || advice == 8 {
-        if !p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() {
+        if !p.asp.may_go(addr, end) {
             return -EIO; // LNXZEROPAGE (SR10336): the pages stay
         }
         let vmas: Vec<(u64, u64)> = p.asp.vm.vmas.iter().filter(|v| v.end > addr && v.start < end).map(|v| (v.start.max(addr), v.end.min(end))).collect();

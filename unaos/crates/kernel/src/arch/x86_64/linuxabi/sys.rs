@@ -114,7 +114,7 @@ fn acl_errno(e: crate::fs::vfs::VfsError) -> i64 {
         crate::fs::vfs::VfsError::NoSuchPath => -ENOENT,
         crate::fs::vfs::VfsError::Backend("exists") => -EEXIST,
         crate::fs::vfs::VfsError::Backend("busy") => -EAGAIN, // LNXZEROPAGE (SR10336): the disk stayed busy past the wait
-        crate::fs::vfs::VfsError::Backend("io" | "unafs-read" | "unafs-mount") => -EIO, // the disk's error is not "permission denied"
+        crate::fs::vfs::VfsError::Backend("io" | "gone" | "unafs-read" | "unafs-mount") => -EIO, // the disk's error is not "permission denied"
         _ => -EACCES,
     }
 }

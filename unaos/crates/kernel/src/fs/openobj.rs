@@ -407,7 +407,7 @@ fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
     let ObjKey::Fat { serial, source, lba, off, rec } = pin.key else { return Err(VfsError::Unsupported) };
     if pin.mk.inst != 0 && crate::fs::volbind::instance_of(crate::fs::volbind::Key::Src(source)) != Some(pin.mk.inst) {
         serial_println!("[openobj] io refused reason=instance-gone path={}", pin.path);
-        return Err(VfsError::Backend("io"));
+        return Err(VfsError::Backend("gone"));
     }
     let ent = open_table(|t| t.get(&(pin.mk, serial)).map(|e| (e.state, e.fat)));
     let Some((state, Some(f))) = ent else { return Err(VfsError::NoSuchPath) };
@@ -415,7 +415,7 @@ fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
     // store — has no instance to compare, so the fingerprint is the only check there; asked in every state).
     if !same_medium(source, f.fp)? {
         serial_println!("[openobj] io refused reason=medium-changed path={}", pin.path);
-        return Err(VfsError::Backend("io"));
+        return Err(VfsError::Backend("gone"));
     }
     match state {
         State::Gone => Err(VfsError::NoSuchPath),

@@ -150,7 +150,7 @@ pub fn gc() {
                 // program's syscall, or the verb's loop); a busy disk keeps the zombie's pages for the next pass, up to the
                 // bound every wait for the disk has.
                 match lp.asp.writeback(0, CANON_MAX, None) {
-                    super::vm::Home::Busy(..) if now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => continue,
+                    h if h.is_busy() && now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => continue,
                     h => h.tell(),
                 }
                 lp.asp.free_frames();
@@ -342,7 +342,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
         Err(_) => return -ENOEXEC,
     }) };
     // LNXZEROPAGE (SR10336): the old image's changed mapped pages go home while there is still a program to tell.
-    if !p.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new())).is_all() {
+    if !p.asp.may_go(0, CANON_MAX) {
         return -5;
     }
     // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----

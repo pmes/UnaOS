@@ -179,8 +179,8 @@ pub fn selftest() {
 }
 
 /// `tests maphome` (LNXZEROPAGE SR10336): changed pages of a mapped file (MAP_SHARED) while the disk refuses them: `munmap` and `madvise(DONTNEED)` answer
-/// -EIO and keep the pages; a busy disk is waited for; a process's end asks for one page a pass and keeps them all meanwhile.
-/// `:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true asked=1 kept=3 | busy=25 munmap=0 left=0 saved=true -> PASS ::`
+/// -EIO and keep the pages; a refusal no try can change lets them go; a busy disk is waited for; a process's end asks for one page a pass and keeps them all meanwhile.
+/// `:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true asked=1 kept=3 | busy=25 munmap=0 left=0 saved=true | denied munmap=0 left=0 -> PASS ::`
 #[cfg(feature = "witness")]
 pub fn maphome() {
     use super::{filewait::refuse_homes, selfbuild, AddrSpace, LinuxProc, BRK_BASE, CANON_MAX, MMAP_BASE, PAGE};
@@ -206,15 +206,19 @@ pub fn maphome() {
     let mut asp = AddrSpace::new();
     asp.vm.who = who.clone();
     let end = MMAP_BASE + len as u64;
-    asp.vm.insert(vm::Vma { start: MMAP_BASE, end, r: true, w: true, x: false, shared: true, file: Some(pin.clone()), foff: 0 });
-    let mut backed = 0;
-    for i in 0..N as u64 {
-        if let Ok((f, _)) = asp.populate_wait(MMAP_BASE + i * PAGE, true) {
-            unsafe { core::ptr::write_bytes((f & super::ADDR) as *mut u8, b'b', PAGE as usize) };
-            asp.mark_dirty(MMAP_BASE + i * PAGE);
-            backed += 1;
+    let fill = |asp: &mut AddrSpace, c: u8| {
+        asp.vm.insert(vm::Vma { start: MMAP_BASE, end, r: true, w: true, x: false, shared: true, file: Some(pin.clone()), foff: 0 });
+        let mut backed = 0;
+        for i in 0..N as u64 {
+            if let Ok((f, _)) = asp.populate_wait(MMAP_BASE + i * PAGE, true) {
+                unsafe { core::ptr::write_bytes((f & super::ADDR) as *mut u8, c, PAGE as usize) };
+                asp.mark_dirty(MMAP_BASE + i * PAGE);
+                backed += 1;
+            }
         }
-    }
+        backed
+    };
+    let backed = fill(&mut asp, b'b');
     let mut p = LinuxProc {
         asp,
         brk: BRK_BASE,
@@ -235,20 +239,26 @@ pub fn maphome() {
     let a1 = vm::madvise(&mut p, MMAP_BASE, len as u64, 4);
     let k1 = kept(&p);
     refuse_homes(N as u64, false);
-    let end_busy = matches!(p.asp.writeback(0, CANON_MAX, None), vm::Home::Busy(..));
+    let end_busy = p.asp.writeback(0, CANON_MAX, None).is_busy();
     let k2 = kept(&p);
     let asked = N as u64 - refuse_homes(25, false);
     let m2 = vm::munmap(&mut p, MMAP_BASE, len as u64);
     let left_busy = refuse_homes(0, false);
     let left = kept(&p);
     let saved = crate::fs::diskwait::run(|| crate::fs::openobj::read_obj(&pin, 0, len)).is_ok_and(|b| b.len() == len && b.iter().all(|c| *c == b'b'));
+    // The right to change the file is gone: no try can land, so the pages go.
+    let again = fill(&mut p.asp, b'c');
+    super::filewait::deny_homes(true);
+    let m3 = vm::munmap(&mut p, MMAP_BASE, len as u64);
+    super::filewait::deny_homes(false);
+    let left3 = kept(&p);
     p.asp.free_frames();
     drop(p);
     drop(pin);
     selfbuild::fx_end();
-    let ok = backed == N && m1 == -5 && a1 == -5 && k1 == N && end_busy && asked == 1 && k2 == N && left_busy == 0 && m2 == 0 && left == 0 && saved;
+    let ok = again == N && m3 == 0 && left3 == 0 && backed == N && m1 == -5 && a1 == -5 && k1 == N && end_busy && asked == 1 && k2 == N && left_busy == 0 && m2 == 0 && left == 0 && saved;
     serial_println!(
-        ":: MAPHOME: refused munmap={} madvise={} kept={} | end_busy={} asked={} kept={} | busy={} munmap={} left={} saved={} -> {} ::",
-        m1, a1, k1, end_busy, asked, k2, 25 - left_busy, m2, left, saved, if ok { "PASS" } else { "FAIL" }
+        ":: MAPHOME: refused munmap={} madvise={} kept={} | end_busy={} asked={} kept={} | busy={} munmap={} left={} saved={} | denied munmap={} left={} -> {} ::",
+        m1, a1, k1, end_busy, asked, k2, 25 - left_busy, m2, left, saved, m3, left3, if ok { "PASS" } else { "FAIL" }
     );
 }

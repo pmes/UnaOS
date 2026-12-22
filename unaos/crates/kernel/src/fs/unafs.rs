@@ -2870,6 +2870,12 @@ fn handle_read_multi(handle: block::BlockHandle, lba: u64, buf: &mut [u8]) -> Re
     Ok(())
 }
 
+/// UNWINDPOISON (SR10338): the native volume is read-only until it is mounted anew.
+#[allow(dead_code)] // x86 `linuxabi`
+pub fn writes_latched() -> bool {
+    writeheal::latched()
+}
+
 /// [`map_block_err`] for a write of whole blocks. They are fresh blocks no root reaches yet, so one that stayed busy half-way
 /// is a busy disk like any other: the operation runs again and writes them anew (UNWINDPOISON SR10338).
 fn map_write_err(handle: block::BlockHandle, at: u64, e: BlockError) -> SectorError {
@@ -6796,6 +6802,11 @@ pub mod writeheal {
     }
 
     /// Is the mount closed to writes (either way)?
+    /// No write is taken before the volume is mounted anew.
+    pub fn latched() -> bool {
+        STATE.load(Ordering::Relaxed) == READ_ONLY
+    }
+
     pub fn shut() -> bool {
         STATE.load(Ordering::Relaxed) != OPEN
     }

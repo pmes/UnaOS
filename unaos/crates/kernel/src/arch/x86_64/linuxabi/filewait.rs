@@ -27,13 +27,40 @@ pub fn read_page(pin: &ObjRef, off: u64, len: usize) -> Result<Vec<u8>, VfsError
     openobj::read_obj(pin, off, len)
 }
 
+/// Why a changed page did not reach its file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Miss {
+    Busy,
+    /// The disk's own error, or no room: another try may land.
+    Disk,
+    /// No try can land: the file, its disk or the right to change it is gone, or the volume is read-only until it is
+    /// checked.
+    Gone,
+}
+
+impl Miss {
+    pub fn of(pin: &ObjRef, e: &VfsError) -> Miss {
+        let _ = pin;
+        #[cfg(feature = "unafs")]
+        if matches!(pin.key, openobj::ObjKey::Native(_)) && crate::fs::unafs::writes_latched() {
+            return Miss::Gone;
+        }
+        match e {
+            VfsError::Backend("gone") => Miss::Gone,
+            VfsError::Backend(_) if is_busy(e) => Miss::Busy,
+            VfsError::Backend(_) => Miss::Disk,
+            _ => Miss::Gone,
+        }
+    }
+}
+
 /// A mapped file's size, for the write-back of its changed pages.
 pub fn home_stat(pin: &ObjRef, w: Option<&mut Wait>) -> Result<u64, VfsError> {
     run_in(w, || openobj::stat_obj(pin)).map(|(_, size, _)| size)
 }
 
-/// One changed page to its file, all of it. `Err(true)` = the disk is busy, `Err(false)` = it refused.
-pub fn home_write(pin: &ObjRef, off: u64, bytes: &[u8], mut w: Option<&mut Wait>) -> Result<(), bool> {
+/// One changed page to its file, all of it.
+pub fn home_write(pin: &ObjRef, off: u64, bytes: &[u8], mut w: Option<&mut Wait>) -> Result<(), Miss> {
     let mut done = 0usize;
     while done < bytes.len() {
         let r = run_in(w.as_deref_mut(), || {
@@ -44,16 +71,16 @@ pub fn home_write(pin: &ObjRef, off: u64, bytes: &[u8], mut w: Option<&mut Wait>
             openobj::write_obj(pin, off + done as u64, &bytes[done..])
         });
         match r {
-            Ok(0) => return Err(false),
+            Ok(0) => return Err(Miss::Disk),
             Ok(n) => done += n,
-            Err(e) => return Err(is_busy(&e)),
+            Err(e) => return Err(Miss::of(pin, &e)),
         }
     }
     Ok(())
 }
 
 #[cfg(feature = "witness")]
-pub use wit::{refuse_homes, selftest};
+pub use wit::{deny_homes, refuse_homes, selftest};
 
 #[cfg(feature = "witness")]
 mod wit {
@@ -81,12 +108,21 @@ mod wit {
     /// Page write-backs still to answer busy; whether every one fails.
     static HOME_BUSY: AtomicU64 = AtomicU64::new(0);
     static HOME_BROKEN: AtomicBool = AtomicBool::new(false);
+    static HOME_DENIED: AtomicBool = AtomicBool::new(false);
 
     pub fn refuse_home() -> Option<VfsError> {
+        if HOME_DENIED.load(Ordering::Acquire) {
+            return Some(VfsError::Denied);
+        }
         if HOME_BROKEN.load(Ordering::Acquire) {
             return Some(VfsError::Backend("unafs-write"));
         }
         HOME_BUSY.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)).is_ok().then_some(VfsError::Backend("busy"))
+    }
+
+    /// Every page write-back answers that the right to change the file is gone.
+    pub fn deny_homes(on: bool) {
+        HOME_DENIED.store(on, Ordering::Release);
     }
 
     /// The next `busy` page write-backs answer busy; `broken` = every one fails. Returns the busy answers still to give.

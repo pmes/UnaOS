@@ -4562,7 +4562,7 @@ pub fn is_busy(e: &VfsError) -> bool {
 
 /// LNXZEROPAGE (SR10336): did the DISK not answer (busy, or its own error)? Such an error says nothing about the file.
 pub fn is_disk(e: &VfsError) -> bool {
-    matches!(e, VfsError::Backend("busy" | "io" | "unafs-read" | "unafs-mount"))
+    matches!(e, VfsError::Backend("busy" | "io" | "gone" | "unafs-read" | "unafs-mount"))
 }
 
 /// BLKBUSY: apply the swap answer table to `a` for `path` (`tag` names the caller on the Unsure line). `None` = fall back to
