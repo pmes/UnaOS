@@ -1,0 +1,26 @@
+fit nr 2 nt 4 strain slides: q 10.7579, corners 10.8039..10.8493 mean 10.8272 (+0.644 %), passes 1
+fit nr 2 nt 4 strain sticks: q 10.7579, corners 10.8057..10.8485 mean 10.8273 (+0.645 %), passes 1
+fit nr 2 nt 4 free ends slides: q 9.8653, corners 9.9110..9.9481 mean 9.9291 (+0.647 %), passes 1
+fit nr 2 nt 4 free ends sticks: q 9.8653, corners 8.8052..10.9697 mean 10.0456 (+1.827 %), passes 1
+fit nr 3 nt 6 strain slides: q 10.7579, corners 10.7792..10.7978 mean 10.7886 (+0.285 %), passes 1
+fit nr 3 nt 6 strain sticks: q 10.7579, corners 10.7812..10.7962 mean 10.7887 (+0.286 %), passes 1
+fit nr 3 nt 6 free ends slides: q 9.8653, corners 9.8862..9.9015 mean 9.8935 (+0.286 %), passes 1
+fit nr 3 nt 6 free ends sticks: q 9.8653, corners 8.7911..10.7690 mean 10.0013 (+1.379 %), passes 1
+fit nr 5 nt 8 strain slides: q 10.7579, corners 10.7718..10.7794 mean 10.7752 (+0.160 %), passes 1
+fit nr 5 nt 8 strain sticks: q 10.7579, corners 10.7734..10.7772 mean 10.7752 (+0.160 %), passes 1
+fit nr 5 nt 8 free ends slides: q 9.8653, corners 9.8785..9.8842 mean 9.8811 (+0.160 %), passes 1
+fit nr 5 nt 8 free ends sticks: q 9.8653, corners 8.7769..10.6953 mean 9.9863 (+1.227 %), passes 1
+blocks: 7 MPa, corners 7.000000000000..7.000000000000
+top moves -0.001349298500 want -0.001349298500
+hertz 3 per half width (13950 DOF, pcg false): peak 285.21 of 289.58 (-1.51 %), last pressed x 1.000 of 1 (cell 0.333), total 1.0000, passes 9, 2.4 s
+hertz 6 per half width (22842 DOF, pcg false): peak 287.68 of 289.58 (-0.66 %), last pressed x 1.000 of 1 (cell 0.167), total 1.0000, passes 11, 7.7 s
+hertz 8 per half width (28710 DOF, pcg false): peak 287.47 of 289.58 (-0.73 %), last pressed x 1.000 of 1 (cell 0.125), total 1.0000, passes 12, 13.2 s
+hertz 12 per half width (40734 DOF, pcg false): peak 287.76 of 289.58 (-0.63 %), last pressed x 1.000 of 1 (cell 0.083), total 1.0000, passes 12, 25.1 s
+pin clearance 0: load 1020, passes 3
+ 0:25.7/0.0000 22:23.9/0.0000 45:21.1/-0.0000 68:17.0/0.0000 90:8.6/0.0000 112:-0.0/0.0012 135:0.0/0.0057 158:0.0/0.0101 180:0.0/0.0119
+pin clearance 0: load 1500, passes 4
+ 0:37.5/0.0000 15:36.2/0.0000 30:34.0/0.0000 45:31.4/0.0000 60:28.1/-0.0000 75:23.4/0.0000 90:13.7/0.0000 105:0.0/0.0004 120:0.0/0.0038 135:-0.0/0.0084 150:-0.0/0.0130 165:0.0/0.0163 180:0.0/0.0175
+pin clearance 0.01: load 1020, passes 3
+ 0:25.2/0.0000 22:24.7/0.0000 45:22.7/-0.0000 68:11.9/0.0000 90:0.0/0.0032 112:0.0/0.0134 135:-0.0/0.0261 158:-0.0/0.0367 180:0.0/0.0407
+pin clearance 0.01: load 1500, passes 4
+ 0:36.4/0.0000 15:35.8/-0.0000 30:35.1/0.0000 45:33.8/0.0000 60:29.1/0.0000 75:14.0/0.0000 90:0.0/0.0021 105:0.0/0.0090 120:0.0/0.0185 135:-0.0/0.0289 150:-0.0/0.0383 165:0.0/0.0448 180:0.0/0.0470

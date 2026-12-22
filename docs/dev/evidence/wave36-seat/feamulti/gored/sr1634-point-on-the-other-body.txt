@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/fea_core/src/support.rs
+- if d < best.0 || d == best.0 && s.parts.is_some_and(|p| p.owns("support", si, i)) {
++ if d < best.0 {
+cargo test -p fea_core --test contact -- pulled_off
+
+test a_body_that_is_loose_or_pulled_off_is_named ... FAILED
+thread 'a_body_that_is_loose_or_pulled_off_is_named' (21399) panicked at unaos/libs/cad/fea_core/tests/contact.rs:156:5:
+assertion failed: put(1) == 0.0 && put(0) < 0.0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 2.65s
+
+assertion failed: put(1) == 0.0 && put(0) < 0.0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

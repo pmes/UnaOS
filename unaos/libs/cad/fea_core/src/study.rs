@@ -318,6 +318,8 @@ pub struct Study<'a> {
     pub linear_displacement: f64,
     /// FEA-MULTIMATERIAL (LEDGER SR1586): the bodies of a bonded study's whole ([`crate::bonded`] builds it); None: one body.
     pub(crate) parts: Option<&'a crate::bonded::Parts<'a>>,
+    /// FEA-CONTACT (SR1634): the pairs of a study whose bodies touch without being glued; None: no contact.
+    pub(crate) contacts: Option<&'a crate::contact::Contacts>,
 }
 
 impl<'a> Study<'a> {
@@ -349,6 +351,7 @@ impl<'a> Study<'a> {
             linear_strain: LINEAR_STRAIN,
             linear_displacement: LINEAR_DISPLACEMENT,
             parts: None,
+            contacts: None,
         }
     }
 
@@ -626,7 +629,9 @@ pub(crate) fn resolved<'a>(s: &Study<'a>) -> Result<(Active<'a>, support::Frames
     }
     let a = active(s)?;
     let frames = support::frames(s, &a)?;
-    support::connected(&a)?;
+    if s.contacts.is_none() {
+        support::connected(&a)?;
+    }
     Ok((a, frames))
 }
 
@@ -662,14 +667,16 @@ pub(crate) fn run_with<R>(
     // capacities (with the load lists, the fits, the prescribed values and the load vector) are the BASE every later
     // stage counts beside what it adds (crate::solve, crate::result).
     let (a, frames) = resolved(s)?;
-    let modes = support::rigid_modes(&a, &frames, s.tol);
+    // With contacts each body is checked on its own, in every state (crate::contact).
+    let modes = if s.contacts.is_none() { support::rigid_modes(&a, &frames, s.tol) } else { Vec::new() };
     if !modes.is_empty() {
         return Err(FeaError::Unconstrained { modes });
     }
     let d = s.mats()?;
     // NoLoad (VUGFEASUPPORTS): no load AND no prescribed motion. A study held at a moved face and loaded by nothing
     // else is legal: the motion is its load.
-    let moving = frames.moved.is_some();
+    // A press fit is a load too (SR1634).
+    let moving = frames.moved.is_some() || s.contacts.is_some_and(|c| c.presses());
     if s.loads.is_empty() && !moving {
         return Err(FeaError::NoLoad);
     }

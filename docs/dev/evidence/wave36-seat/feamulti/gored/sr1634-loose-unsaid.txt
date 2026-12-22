@@ -1,0 +1,17 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- if !modes.is_empty() {
+                return Some(FeaError::ContactLoose
++ if false && !modes.is_empty() {
+                return Some(FeaError::ContactLoose
+cargo test -p fea_core --test contact -- pulled_off
+
+test a_body_that_is_loose_or_pulled_off_is_named ... FAILED
+thread 'a_body_that_is_loose_or_pulled_off_is_named' (27315) panicked at unaos/libs/cad/fea_core/tests/contact.rs:145:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.31s
+
+ContactLifts: the loads pull body 1 off the faces it rests on and nothing else holds it; add a support, or turn the load
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

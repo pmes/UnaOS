@@ -1,0 +1,19 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- if self.moves(k) && !closed[k] {
+                *f = 0.0;
++ if false && self.moves(k) && !closed[k] {
+                *f = 0.0;
+cargo test -p fea_core --test contact -- either_start hertz_line
+
+test a_pin_pushed_sideways_settles_to_one_answer_from_either_start ... ok
+test a_hertz_line_reads_its_peak_and_its_width ... FAILED
+thread 'a_hertz_line_reads_its_peak_and_its_width' (19970) panicked at unaos/libs/cad/fea_core/tests/contact.rs:312:5:
+assertion failed: (c.force - load / 2.0 * t).abs() < 1e-6 * load
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 47.57s
+
+assertion failed: (c.force - load / 2.0 * t).abs() < 1e-6 * load
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

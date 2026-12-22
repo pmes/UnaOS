@@ -1,0 +1,65 @@
+== hertz_as_the_mesh_is_refined (release)
+running 1 test
+2 bodies, 11439 DOF
+3 cells a half width, 12.9 s
+  contact [0, 1]: 0.3888888888888888 of 13.333333333333332 mm2 pressed, 75.8111 N, 10 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Pcg Some(Sa), 228 iterations, fell back false, balance 1.0e-10
+  peak 284.47 against 289.58 MPa (-1.76 %), pressed to x 1.000 against 1
+2 bodies, 11439 DOF
+3 cells a half width, 3.6 s
+  contact [0, 1]: 0.3888888888888888 of 13.333333333333332 mm2 pressed, 75.8111 N, 10 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 5.1e-15
+  peak 284.47 against 289.58 MPa (-1.76 %), pressed to x 1.000 against 1
+2 bodies, 20727 DOF
+test hertz_as_the_mesh_is_refined has been running for over 60 seconds
+6 cells a half width, 51.5 s
+  contact [0, 1]: 0.18055555555555555 of 6.666666666666667 mm2 pressed, 37.9055 N, 11 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Pcg Some(Sa), 446 iterations, fell back false, balance 4.0e-10
+  peak 287.52 against 289.58 MPa (-0.71 %), pressed to x 1.000 against 1
+2 bodies, 20727 DOF
+6 cells a half width, 12.9 s
+  contact [0, 1]: 0.18055555555555555 of 6.666666666666667 mm2 pressed, 37.9055 N, 11 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 4.4e-14
+  peak 287.52 against 289.58 MPa (-0.71 %), pressed to x 1.000 against 1
+2 bodies, 34821 DOF
+12 cells a half width, 285.8 s
+  contact [0, 1]: 0.08680555555555557 of 3.333333333333333 mm2 pressed, 18.9528 N, 13 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Pcg Some(Sa), 835 iterations, fell back false, balance 1.1e-10
+  peak 287.72 against 289.58 MPa (-0.64 %), pressed to x 1.000 against 1
+2 bodies, 34821 DOF
+12 cells a half width, 35.3 s
+  contact [0, 1]: 0.08680555555555557 of 3.333333333333333 mm2 pressed, 18.9528 N, 13 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.0e-14
+  peak 287.72 against 289.58 MPa (-0.64 %), pressed to x 1.000 against 1
+test hertz_as_the_mesh_is_refined ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 402.91s
+
+== smoothed_aggregation_beside_the_same_bodies_glued (release)
+stretched, 3 cells a half width, glued: 11439 DOF, 224 iterations in the last of 1 passes, Some(Sa), fell back false, 1.1 s, 16 MB
+stretched, 3 cells a half width, touching: 11718 DOF, 240 iterations in the last of 13 passes, Some(Sa), fell back false, 18.7 s, 23 MB
+stretched, 6 cells a half width, glued: 20727 DOF, 377 iterations in the last of 1 passes, Some(Sa), fell back false, 4.9 s, 33 MB
+stretched, 6 cells a half width, touching: 21150 DOF, 460 iterations in the last of 14 passes, Some(Sa), fell back false, 74.6 s, 45 MB
+even blocks, 6 cells a side, glued: 12675 DOF, 39 iterations in the last of 1 passes, Some(Sa), fell back false, 0.4 s, 19 MB
+even blocks, 6 cells a side, touching: 13182 DOF, 53 iterations in the last of 1 passes, Some(Sa), fell back false, 0.7 s, 29 MB
+even blocks, 9 cells a side, glued: 40071 DOF, 41 iterations in the last of 1 passes, Some(Sa), fell back false, 1.9 s, 64 MB
+even blocks, 9 cells a side, touching: 41154 DOF, 69 iterations in the last of 1 passes, Some(Sa), fell back false, 3.4 s, 94 MB
+even blocks, 14 cells a side, glued: 143811 DOF, 41 iterations in the last of 1 passes, Some(Sa), fell back false, 8.6 s, 238 MB
+even blocks, 14 cells a side, touching: 146334 DOF, 85 iterations in the last of 1 passes, Some(Sa), fell back false, 16.3 s, 345 MB
+press fit 5 x 8, slides false, glued: 3213 DOF, 52 iterations in the last of 1 passes, Some(Sa), fell back false, 0.1 s, 3 MB
+press fit 5 x 8, slides false, touching: 3366 DOF, 45 iterations in the last of 1 passes, Some(Sa), fell back false, 0.1 s, 6 MB
+press fit 5 x 8, slides true, glued: 3213 DOF, 52 iterations in the last of 1 passes, Some(Sa), fell back false, 0.1 s, 3 MB
+press fit 5 x 8, slides true, touching: 3366 DOF, 54 iterations in the last of 1 passes, Some(Sa), fell back false, 0.1 s, 6 MB
+press fit 10 x 16, slides false, glued: 12177 DOF, 65 iterations in the last of 1 passes, Some(Sa), fell back false, 0.6 s, 15 MB
+press fit 10 x 16, slides false, touching: 12474 DOF, 56 iterations in the last of 1 passes, Some(Sa), fell back false, 0.7 s, 22 MB
+press fit 10 x 16, slides true, glued: 12177 DOF, 65 iterations in the last of 1 passes, Some(Sa), fell back false, 0.7 s, 15 MB
+press fit 10 x 16, slides true, touching: 12474 DOF, 70 iterations in the last of 1 passes, Some(Sa), fell back false, 0.7 s, 22 MB
+
+== the_direct_road_on_a_solid_contact (release)
+6 a side, Pcg: work 0.0e0, 0.6 s, 13182 DOF, 29 MB, 1 passes
+6 a side, Envelope: work 2.3e9, 1.6 s, 13182 DOF, 69 MB, 1 passes
+9 a side, Pcg: work 0.0e0, 2.8 s, 41154 DOF, 94 MB, 1 passes
+9 a side, Envelope: work 3.5e10, 20.8 s, 41154 DOF, 372 MB, 1 passes
+14 a side, Pcg: work 0.0e0, 14.5 s, 146334 DOF, 345 MB, 1 passes
+14 a side, Envelope: work 6.9e11, 1.5 s, Stopped: the study was stopped while factoring the stiffness (the direct solve); it holds no result
+
+== the_work_of_a_hertz_pass (release): 3 cells 2.785e8, 6 cells 9.651e8, 12 cells 2.481e9 multiply-adds a pass

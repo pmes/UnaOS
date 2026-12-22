@@ -561,6 +561,15 @@ pub(crate) struct Mechanics {
 pub(crate) fn mechanics(s: &Study, a: &Active, fr: &Frames, f: &[f64], sv: &Solved) -> Result<Mechanics, FeaError> {
     let nn = a.nodes.len();
     let u = &sv.u;
+    // FEA-CONTACT (SR1634): what the bodies push each other with is a load on each of them (it adds to zero).
+    let pushed: Vec<f64>;
+    let f = match &sv.contact {
+        None => f,
+        Some(c) => {
+            pushed = f.iter().zip(&c.push).map(|(a, b)| a + b).collect();
+            &pushed
+        }
+    };
     // Reactions, projected onto each node's held directions, and the balance.
     let mut ku = vec![0.0f64; u.len()];
     sv.k.mul(u, &mut ku)?;
