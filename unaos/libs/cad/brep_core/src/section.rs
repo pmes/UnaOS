@@ -10,7 +10,9 @@
 //! where the major axis points, and the height is a cosine: u = u0 +- t, v = v0 + a (f.x . axis) cos t. Every answer is closed form.
 
 use crate::curve::{Curve, Frame};
+use crate::conic::ConeFlat;
 use crate::cylcyl::{self, CylCyl};
+use crate::quad;
 use alloc::vec::Vec;
 use core::f64::consts::{FRAC_PI_4, PI, TAU};
 use geom_core::{Tol, Vec3};
@@ -76,11 +78,13 @@ impl Oval {
     }
 }
 
-/// A curved edge of a cut cylinder face (module doc).
+/// A curved edge of a cut cylinder or cone face (module doc). CUT-CONE (LEDGER SR1627): a flat across a cone, again a graph over the
+/// angle about the axis, whichever conic it is (conic.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
     Cross(CylCyl),
     Flat(Oval),
+    Cone(ConeFlat),
 }
 
 impl Section {
@@ -89,6 +93,7 @@ impl Section {
         match c {
             Curve::CylCyl(c) => Some(Section::Cross(**c)),
             Curve::Ellipse { f, a, b } => Some(Section::Flat(Oval { f: *f, a: *a, b: *b })),
+            Curve::Conic(c) => Some(Section::Cone(**c)),
             _ => None,
         }
     }
@@ -96,32 +101,43 @@ impl Section {
         match self {
             Section::Cross(c) => c.point(t),
             Section::Flat(c) => c.point(t),
+            Section::Cone(c) => c.point(t),
         }
     }
     pub fn param(&self, p: Vec3) -> f64 {
         match self {
             Section::Cross(c) => c.param(p),
             Section::Flat(c) => c.param(p),
+            Section::Cone(c) => c.param(p),
         }
     }
     pub fn arc_dist(&self, t0: f64, t1: f64, p: Vec3) -> f64 {
         match self {
             Section::Cross(c) => c.arc_dist(t0, t1, p),
             Section::Flat(c) => c.arc_dist(t0, t1, p),
+            Section::Cone(c) => c.arc_dist(t0, t1, p),
         }
     }
-    /// The longest piece of t a 16-point Gauss rule takes (an ellipse's integrands are cosines: an eighth of a turn).
-    pub fn piece(&self) -> f64 {
+    /// [ta, tb] (either order) in pieces a 16-point Gauss rule takes (an ellipse's integrands on a cylinder are cosines: an eighth of
+    /// a turn).
+    pub(crate) fn pieces(&self, ta: f64, tb: f64) -> Vec<(f64, f64)> {
         match self {
-            Section::Cross(c) => c.piece(),
-            Section::Flat(_) => FRAC_PI_4,
+            Section::Cross(c) => quad::pieces(ta, tb, c.piece()).collect(),
+            Section::Flat(_) => quad::pieces(ta, tb, FRAC_PI_4).collect(),
+            Section::Cone(c) => c.pieces(ta, tb),
         }
     }
-    /// The curve in a cylinder face it lies on, `fr` that face's own frame.
+    /// The curve in a cylinder or cone face it lies on, `fr` that face's own frame.
     pub fn on(&self, fr: &Frame) -> On {
         match self {
             Section::Cross(c) => On::Cross(c.on(fr)),
             Section::Flat(c) => On::Flat(FlatOn {
+                c: *c,
+                fr: *fr,
+                sigma: if c.f.z.dot(fr.z) > 0.0 { 1.0 } else { -1.0 },
+                u0: libm::atan2(c.f.x.dot(fr.y), c.f.x.dot(fr.x)),
+            }),
+            Section::Cone(c) => On::Cone(ConeOn {
                 c: *c,
                 fr: *fr,
                 sigma: if c.f.z.dot(fr.z) > 0.0 { 1.0 } else { -1.0 },
@@ -140,11 +156,21 @@ pub struct FlatOn {
     u0: f64,
 }
 
+/// CUT-CONE (SR1627): a [`ConeFlat`] read in the (u, v) of its cone, whose frame may start elsewhere on the axis or run back.
+#[derive(Clone, Copy, Debug)]
+pub struct ConeOn {
+    c: ConeFlat,
+    fr: Frame,
+    sigma: f64,
+    u0: f64,
+}
+
 /// A [`Section`] read in the (u, v) of a face it lies on.
 #[derive(Clone, Copy, Debug)]
 pub enum On {
     Cross(cylcyl::On),
     Flat(FlatOn),
+    Cone(ConeOn),
 }
 
 impl On {
@@ -153,12 +179,14 @@ impl On {
         match self {
             On::Cross(o) => o.du(ta, t),
             On::Flat(o) => o.sigma * (t - ta),
+            On::Cone(o) => o.sigma * (t - ta),
         }
     }
     pub fn v(&self, t: f64) -> f64 {
         match self {
             On::Cross(o) => o.v(t),
             On::Flat(o) => o.fr.local(o.c.point(t)).2,
+            On::Cone(o) => o.fr.local(o.c.point(t)).2,
         }
     }
     /// du/dt and dv/dt.
@@ -166,22 +194,23 @@ impl On {
         match self {
             On::Cross(o) => o.speed(t),
             On::Flat(o) => (o.sigma, o.c.tangent(t).dot(o.fr.z)),
+            On::Cone(o) => (o.sigma, o.c.tangent(t).dot(o.fr.z)),
         }
     }
     /// The parameters where u turns back (an ellipse never does).
     pub fn turns(&self) -> Vec<f64> {
         match self {
             On::Cross(o) => o.turns(),
-            On::Flat(_) => Vec::new(),
+            On::Flat(_) | On::Cone(_) => Vec::new(),
         }
     }
     /// Every crossing (t, v) of the arc between `ta` and `tb` (either order) with the line of absolute angle `u`.
     pub fn cross_u(&self, ta: f64, tb: f64, u: f64) -> Vec<(f64, f64)> {
         match self {
             On::Cross(o) => o.cross_u(ta, tb, u),
-            On::Flat(o) => {
+            On::Flat(FlatOn { sigma, u0, .. }) | On::Cone(ConeOn { sigma, u0, .. }) => {
                 let (lo, hi) = (ta.min(tb), ta.max(tb));
-                let t = lo + wrap(o.sigma * (u - o.u0) - lo);
+                let t = lo + wrap(sigma * (u - u0) - lo);
                 if t < hi { alloc::vec![(t, self.v(t))] } else { Vec::new() }
             }
         }
@@ -194,14 +223,17 @@ impl On {
                 let (x, y, _) = o.fr.local(o.c.point(t));
                 (o.fr.x * x + o.fr.y * y) * (1.0 / libm::hypot(x, y))
             }
+            // From the angle itself: exact however near the axis the curve runs.
+            On::Cone(o) => o.c.f.x * libm::cos(t) + o.c.f.y * libm::sin(t),
         }
     }
-    /// The least and greatest v on [t0, t1] (an ellipse's: its ends, and its two tips when they lie between).
+    /// The least and greatest v on [t0, t1] (a flat's section's: its ends, and its two tips when they lie between).
     pub fn v_range(&self, t0: f64, t1: f64) -> (f64, f64) {
         match self {
             On::Cross(o) => o.v_range(t0, t1),
-            On::Flat(_) => {
-                let tips = [0.0, PI].into_iter().map(|t| t0 + wrap(t - t0)).filter(|t| *t < t1);
+            On::Flat(_) | On::Cone(_) => {
+                let at = if let On::Cone(o) = self { o.c.tips() } else { [0.0, PI] };
+                let tips = at.into_iter().map(|t| t0 + wrap(t - t0)).filter(|t| *t < t1);
                 tips.chain([t0, t1]).map(|t| self.v(t)).fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(v), m.1.max(v)))
             }
         }

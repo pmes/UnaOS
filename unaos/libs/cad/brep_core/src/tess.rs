@@ -5,6 +5,8 @@
 //! |r| on its face; a sphere's r; a torus's major + minor around the axis and its minor across), capped at π/2.
 //! - Every arc of sweep σ is cut into ceil(σ/Δ) equal pieces, so a revolve's u-grid and an extrude's arc sides fall
 //!   exactly on their boundary edges' samples. A line is one piece.
+//! - CUT-CONE (SR1627): a flat's section of a cone takes its own pieces (conic.rs `chords`: at most Δ, and halved to the same
+//!   sagitta), not the whole Brep's: near the cone's tip it bends sharply over a hair of angle.
 //! - Each edge is sampled ONCE, and every face that uses it reads the same nodes, so the mesh is watertight.
 //! - A curved face is its uv grid: boundary nodes snapped to the shared edge samples, poles and apexes collapsing to
 //!   their vertex, index-degenerate triangles dropped. VUGCOINCIDENT 2/2 (LEDGER SR1337): a cylinder face whose
@@ -49,7 +51,10 @@ fn base_step(b: &Brep, chord: f64) -> Result<f64, Refusal> {
         if let Curve::Nurbs(_) = e.curve {
             return Err(Refusal::Unsupported("NURBS edge tessellation"));
         }
-        if let Some(r) = e.curve.max_radius() {
+        if let Curve::Conic(_) = e.curve {
+            continue;
+        }
+        if let Some(r) = e.curve.max_radius(e.t0, e.t1) {
             d = d.min(step_for(r, chord));
         }
     }
@@ -96,7 +101,8 @@ fn coedge_nodes(b: &Brep, es: &[Vec<u32>], ce: u32) -> Vec<u32> {
     if c.reversed { s.iter().rev().copied().collect() } else { s.clone() }
 }
 
-fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<UvBox>>], tol: Tol) -> Result<Tessellation, PassErr> {
+#[allow(clippy::too_many_arguments)]
+fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<UvBox>>], tol: Tol) -> Result<Tessellation, PassErr> {
     let mut pos: Vec<Vec3> = b.vertices.iter().map(|v| v.p).collect();
     let mut es: Vec<Vec<u32>> = Vec::with_capacity(b.edges.len());
     for (ei, e) in b.edges.iter().enumerate() {
@@ -105,7 +111,13 @@ fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<
             _ => pieces(e.t1 - e.t0, step)?,
         };
         let mut s = vec![e.v[0]];
-        if extra[ei].is_empty() {
+        if let Curve::Conic(c) = &e.curve {
+            let ts = c.chords(e.t0, e.t1, step, chord * 0.5 * fine);
+            for &t in &ts[1..ts.len() - 1] {
+                pos.push(e.curve.point(t));
+                s.push((pos.len() - 1) as u32);
+            }
+        } else if extra[ei].is_empty() {
             for k in 1..n {
                 pos.push(e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / n as f64));
                 s.push((pos.len() - 1) as u32);
@@ -113,7 +125,7 @@ fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<
         } else {
             // CUT-CURVED (SR1559): a cut face's cell corners on this arc join its samples (one list, read by both faces).
             let mut ts: Vec<f64> = (1..n).map(|k| e.t0 + (e.t1 - e.t0) * k as f64 / n as f64).collect();
-            let gap = e.curve.max_radius().map_or(tol.lin, |r| tol.lin / r);
+            let gap = e.curve.max_radius(e.t0, e.t1).map_or(tol.lin, |r| tol.lin / r);
             for &t in &extra[ei] {
                 if libm::fabs(t - e.t0) > gap && libm::fabs(e.t1 - t) > gap && ts.iter().all(|x| libm::fabs(x - t) > gap) {
                     ts.push(t);
@@ -158,7 +170,7 @@ fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<
                     face_of.push(f.id);
                 }
             }
-            (s, Some(_)) if crate::trim::has_bow(b, fi) => {
+            (s, Some(_)) if cuts[fi as usize].is_none() && crate::trim::is_cut(b, fi) => {
                 for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord)? {
                     tris.push(t);
                     face_of.push(f.id);
@@ -181,6 +193,15 @@ fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<
                         tris.push(t);
                         face_of.push(f.id);
                     }
+                }
+            }
+            // CUT-CONE (SR1627): a whole cone face whose rim carries nodes its grid does not meet (a cut that ends on the rim).
+            (s @ Surface::Cone { .. }, Some(uv)) if !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
+                let clear = crate::trim::Round::of(&s).is_some_and(|r| r.at(uv.v0).min(r.at(uv.v1)) > tol.lin);
+                let ts = if clear { unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord)? } else { fan(b, fi, &s, &es, &pos, chord, tol)? };
+                for t in ts {
+                    tris.push(t);
+                    face_of.push(f.id);
                 }
             }
             (s, Some(uv)) => {
@@ -234,6 +255,10 @@ fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<
                     }
                     continue;
                 }
+                // A sphere or torus face has no other road: a node it cannot use would be a hole in the mesh.
+                if bn.iter().any(|n| !idx.contains(n)) {
+                    return Err(PassErr::Refuse(Refusal::Triangulation { face: f.id }));
+                }
                 for j in 0..nv {
                     for i in 0..nu {
                         let at = |ii: usize, jj: usize| idx[jj * (nu + 1) + ii];
@@ -260,6 +285,50 @@ fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<
     Ok(Tessellation { mesh: Mesh { positions: pos, triangles: tris }, face_of, chord })
 }
 
+/// CUT-CONE (SR1627): whether every boundary node of a whole cone face lies on the uniform grid [`pass`] lays over it.
+#[allow(clippy::too_many_arguments)]
+fn on_grid(b: &Brep, fi: u32, s: &Surface, uv: &UvBox, es: &[Vec<u32>], pos: &[Vec3], step: f64, tol: Tol) -> Result<bool, Refusal> {
+    let nu = pieces(uv.u1 - uv.u0, step)?;
+    let grid: Vec<Vec3> = (0..=nu).flat_map(|i| [uv.v0, uv.v1].map(|v| s.point(uv.u0 + (uv.u1 - uv.u0) * i as f64 / nu as f64, v))).collect();
+    let mut bn: Vec<u32> = b.face_loops(fi).flat_map(|lp| b.loops[lp as usize].coedges.iter()).flat_map(|&ce| es[b.coedges[ce as usize].edge as usize].iter().copied()).collect();
+    bn.sort_unstable();
+    bn.dedup();
+    let near = |a: Vec3, c: Vec3| a.dist(c) <= tol.lin.max(1e-9 * (1.0 + c.mag()));
+    Ok(bn.iter().all(|&n| grid.iter().any(|g| near(pos[n as usize], *g))) && grid.iter().all(|g| bn.iter().any(|&n| near(pos[n as usize], *g))))
+}
+
+/// CUT-CONE (SR1627): the same face when it comes to its tip: a fan from the tip over its loop's nodes, in the loop's order.
+fn fan(b: &Brep, fi: u32, s: &Surface, es: &[Vec<u32>], pos: &[Vec3], chord: f64, tol: Tol) -> Result<Vec<[u32; 3]>, PassErr> {
+    let id = b.faces[fi as usize].id;
+    let bad = || PassErr::Refuse(Refusal::Triangulation { face: id });
+    let mut ring: Vec<u32> = Vec::new();
+    for &ce in &b.loops[b.faces[fi as usize].outer as usize].coedges {
+        let n = coedge_nodes(b, es, ce);
+        ring.extend(&n[..n.len() - 1]);
+    }
+    let axis = |n: u32| {
+        let (x, y, _) = s.frame().local(pos[n as usize]);
+        libm::hypot(x, y)
+    };
+    let tip = ring.iter().copied().find(|&n| axis(n) <= tol.lin).ok_or_else(bad)?;
+    let mut out = Vec::new();
+    for (i, &a) in ring.iter().enumerate() {
+        let c = ring[(i + 1) % ring.len()];
+        if a == tip || c == tip || a == c {
+            continue;
+        }
+        let (p, q, t) = (pos[a as usize], pos[c as usize], pos[tip as usize]);
+        if (p - t).cross(q - t).mag() <= tol.lin * tol.lin {
+            return Err(bad()); // two nodes on one ruling: a vertex part way up a side
+        }
+        if [(p + q) * 0.5, (p + q + t) / 3.0].iter().any(|x| s.distance(*x) > chord) {
+            return Err(PassErr::Retry(id));
+        }
+        out.push([a, c, tip]);
+    }
+    Ok(out)
+}
+
 /// CUT-CROSS (SR1562): an ear-cut's triangles reach right round the face, and halving such edges multiplies them (224,518
 /// triangles for a drilled shaft at 0.02 mm). Lawson's flips to the Delaunay triangulation, in the
 /// plane squeezed along the axis until the face is one step high, join nodes that are close in u. A squeeze is affine, so
@@ -276,7 +345,8 @@ fn narrow(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>
     let angle = |a: u32, b: u32, c: u32| ((p(a) - p(c)).cross(p(b) - p(c)), (p(a) - p(c)).dot(p(b) - p(c)));
     // Each pass flips edges of triangles no other flip of the pass has touched; the passes are bounded, and a face left
     // short of Delaunay is only a face with more triangles.
-    for _ in 0..256 {
+    // CUT-CONE (SR1627): as many as the face has triangles; 256 left a chamfer's thin band of 400 nodes a fan (404,146 triangles for 470).
+    for _ in 0..tri.len().max(256) {
         let mut side: BTreeMap<(u32, u32), usize> = BTreeMap::new();
         let mut done = vec![false; tri.len()];
         let mut flips = 0;
@@ -313,7 +383,8 @@ fn narrow(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>
     }
 }
 
-/// CUT-CROSS (SR1562): a cylinder face with cross-section edges: its loops' nodes laid out in the unrolled plane (side r u, so
+/// CUT-CROSS (SR1562): a cylinder face with cross-section edges, or a cut cone face (CUT-CONE SR1627, its plane at the face's largest
+/// radius: a map of (u, v), not an isometry, which the cut and the flips do not need): its loops' nodes laid out in the unrolled plane (side r u, so
 /// the loops run counter-clockwise whichever way the face looks), ear-cut there, its interior edges flipped until the
 /// triangles are narrow about the axis ([`narrow`]), then every INTERIOR edge wider in u than the
 /// step halved, its middle lifted to the cylinder, until none is. Both triangles at an edge see the same edge, and no
@@ -321,7 +392,8 @@ fn narrow(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>
 #[allow(clippy::too_many_arguments)]
 fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, chord: f64) -> Result<Vec<[u32; 3]>, PassErr> {
     let id = b.faces[fi as usize].id;
-    let Surface::Cylinder { f, r } = *s else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
+    let (Some(rd), Some(uv)) = (crate::trim::Round::of(s), b.faces[fi as usize].uv) else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
+    let (f, r) = (rd.f, rd.wide(&uv));
     let w = if reversed { -r } else { r };
     // Local nodes: a seam's node stands at two places of the plane.
     let mut at: Vec<(u32, Vec2)> = Vec::new();
@@ -555,13 +627,15 @@ pub fn tessellate(b: &Brep, chord: f64, tol: Tol) -> Result<Tessellation, Refusa
     let mut step = base_step(b, chord)?;
     let (extra, cuts) = cut_cells(b, tol)?;
     let mut last = None;
+    let mut fine = 1.0;
     for _ in 0..7 {
-        match pass(b, step, chord, &extra, &cuts, tol) {
+        match pass(b, step, fine, chord, &extra, &cuts, tol) {
             Ok(t) => return Ok(t),
             Err(PassErr::Refuse(r)) => return Err(r),
             Err(PassErr::Retry(id)) => {
                 last = Some(id);
                 step *= 0.5;
+                fine *= 0.25;
             }
         }
     }
@@ -576,7 +650,13 @@ fn cut_cells(b: &Brep, tol: Tol) -> Result<(Vec<Vec<f64>>, Vec<Option<Vec<UvBox>
     let mut extra: Vec<Vec<f64>> = vec![Vec::new(); b.edges.len()];
     let mut cuts: Vec<Option<Vec<UvBox>>> = vec![None; b.faces.len()];
     for fi in 0..b.faces.len() as u32 {
-        if !crate::trim::is_cut(b, fi) || crate::trim::has_bow(b, fi) {
+        if !crate::trim::is_cut(b, fi) || crate::trim::is_traced(b, fi) {
+            continue;
+        }
+        // CUT-CONE (SR1627): cells add nodes to the face's arcs, which a sphere or torus beyond one cannot take: such a face is cut
+        // in its unrolled plane instead, from the arcs' own nodes (a flat milled under a rounded rim leaked there).
+        let arcs: Vec<u32> = b.face_loops(fi).flat_map(|lp| b.loops[lp as usize].coedges.iter()).map(|&ce| b.coedges[ce as usize].edge).filter(|&e| matches!(b.edges[e as usize].curve, Curve::Circle { .. })).collect();
+        if b.coedges.iter().any(|c| arcs.contains(&c.edge) && matches!(b.faces[b.loops[c.loop_ as usize].face as usize].surface, Surface::Sphere { .. } | Surface::Torus { .. })) {
             continue;
         }
         let Surface::Cylinder { r, .. } = b.faces[fi as usize].surface else { continue };

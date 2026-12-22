@@ -22,15 +22,25 @@ pub const CROSS_NEAR: &str = "an edge where two round faces cross runs into, or 
 pub const SLOPE_NEAR: &str = "the edge of a sloped cut across a round face runs into, or within the tolerance of, a round face of the \
                               other body; that cut is not built yet: move it clear of the edge, or make that cut first";
 
-/// A bound on |dP/dt|; `None` for a NURBS curve.
-fn speed(c: &Curve) -> Option<f64> {
+/// CUT-CONE (SR1627): the same of a flat's edge across a cone.
+pub const CONE_NEAR: &str = "the edge of a flat cut across a cone runs into, or within the tolerance of, a round face of the other body; \
+                             that cut is not built yet: move it clear of the edge, or make that cut first";
+
+/// A bound on |dP/dt| over [t0, t1]; `None` for a NURBS curve.
+fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
     match c {
         Curve::Line { .. } => Some(1.0),
         Curve::Circle { r, .. } => Some(*r),
         Curve::Ellipse { a, b, .. } => Some(a.max(*b)),
         Curve::CylCyl(c) => Some(c.speed()),
+        Curve::Conic(c) => Some(c.speed(t0, t1)),
         Curve::Nurbs(_) => None,
     }
+}
+
+/// A conic's bound falls with the interval (its speed grows without end along the curve); every other curve's is one figure.
+fn tighter(c: &Curve, t0: f64, t1: f64, l: f64) -> f64 {
+    if let Curve::Conic(c) = c { c.speed(t0, t1) } else { l }
 }
 
 fn outside(bx: &Bx, p: Vec3) -> f64 {
@@ -41,10 +51,25 @@ fn outside(bx: &Bx, p: Vec3) -> f64 {
 
 /// Whether a whole section curve provably misses one of the two faces' boxes at every point (they are not both reached).
 pub(super) fn misses(c: &Curve, a: &Bx, b: &Bx, tol: Tol) -> bool {
-    let Some(l) = speed(c) else { return false };
-    let mut todo = vec![(0.0, TAU)];
+    // CUT-CONE (SR1627): a parabola or hyperbola runs to infinity; only its arc no farther from the axis than a box reaches is asked.
+    let whole = match c {
+        Curve::Conic(k) => {
+            let far = |x: &Bx| (0..8).map(|i| Vec3::new([x.0.x, x.1.x][i & 1], [x.0.y, x.1.y][i >> 1 & 1], [x.0.z, x.1.z][i >> 2])).map(|p| {
+                let (x, y, _) = k.f.local(p);
+                libm::hypot(x, y)
+            }).fold(0.0, f64::max);
+            match k.within(far(a).min(far(b)) + tol.lin) {
+                Some(w) => w,
+                None => return true,
+            }
+        }
+        _ => (0.0, TAU),
+    };
+    let Some(mut l) = speed(c, whole.0, whole.1) else { return false };
+    let mut todo = vec![whole];
     for _ in 0..BUDGET {
         let Some((x, y)) = todo.pop() else { return true };
+        l = tighter(c, x, y, l);
         let (m, reach) = ((x + y) * 0.5, l * (y - x) * 0.5);
         let p = c.point(m);
         if outside(a, p) > reach + tol.lin || outside(b, p) > reach + tol.lin {
@@ -113,10 +138,11 @@ pub(super) fn face_clear(f: &Face, s: &Surface, within: &Bx, tol: Tol) -> bool {
 
 /// Whether the curve over [t0, t1] provably misses the part of `s` inside the box `within` (module doc).
 pub(super) fn clear_of(c: &Curve, t0: f64, t1: f64, s: &Surface, within: &Bx, tol: Tol) -> bool {
-    let Some(l) = speed(c) else { return false };
+    let Some(mut l) = speed(c, t0, t1) else { return false };
     let mut todo = vec![(t0, t1)];
     for _ in 0..BUDGET {
         let Some((a, b)) = todo.pop() else { return true };
+        l = tighter(c, a, b, l);
         let (m, reach) = ((a + b) * 0.5, l * (b - a) * 0.5);
         let p = c.point(m);
         if s.distance(p) > reach + tol.lin || outside(within, p) > reach + tol.lin {

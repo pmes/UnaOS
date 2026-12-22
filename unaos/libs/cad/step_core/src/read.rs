@@ -483,13 +483,48 @@ impl<'a> Rd<'a> {
                     }
                     s.push(self.surface(si, u)?);
                 }
-                match self.curve(self.rf(i, n, ps, 1)?, u, depth + 1)? {
-                    Curve::Nurbs(c) => crate::cross::exact(&c, &[s[0], s[1]], self.tol).map_err(no),
+                let along = self.rf(i, n, ps, 1)?;
+                let of = [s[0], s[1]];
+                // CUT-CONE (SR1627): a flat and a cone, along a conic of the file's or a spline.
+                if matches!(of, [Surface::Plane { .. }, Surface::Cone { .. }] | [Surface::Cone { .. }, Surface::Plane { .. }]) {
+                    let pts = match self.carrier(along, u)? {
+                        Some(k) => k.guide(),
+                        None => match self.curve(along, u, depth + 1)? {
+                            Curve::Nurbs(c) => crate::cross::guide(&c),
+                            _ => return Err(no(format!("{n} whose curve is neither a conic nor a B-spline"))),
+                        },
+                    };
+                    return crate::conic::exact(&pts, &of, self.tol).map_err(no);
+                }
+                match self.curve(along, u, depth + 1)? {
+                    Curve::Nurbs(c) => crate::cross::exact(&crate::cross::guide(&c), &of, self.tol).map_err(no),
                     _ => Err(no(format!("{n} whose curve is not a B-spline"))),
                 }
             }
             _ => Err(self.refuse(i)),
         }
+    }
+
+    /// CUT-CONE (SR1627): an ELLIPSE, PARABOLA or HYPERBOLA as the guide of a section (conic.rs); `None` for another entity.
+    fn carrier(&self, id: u64, u: Units) -> Result<Option<crate::conic::Carrier>, Refusal> {
+        use crate::conic::Carrier;
+        let i = self.inst(id)?;
+        let Body::Simple(r) = &i.body else { return Ok(None) };
+        let n = r.name.as_str();
+        let size = |ps: &[Param], k: usize| self.positive(id, self.real(i, n, ps, k)? * u.len, "conic axis or focal distance");
+        Ok(Some(match n {
+            "ELLIPSE" | "HYPERBOLA" => {
+                let ps = self.rec(i, n, 4)?;
+                let f = self.placement(self.rf(i, n, ps, 1)?, u)?;
+                let (a, b) = (size(ps, 2)?, size(ps, 3)?);
+                if n == "ELLIPSE" { Carrier::Ellipse { f, a, b } } else { Carrier::Hyperbola { f, a, b } }
+            }
+            "PARABOLA" => {
+                let ps = self.rec(i, n, 3)?;
+                Carrier::Parabola { f: self.placement(self.rf(i, n, ps, 1)?, u)?, focal: size(ps, 2)? }
+            }
+            _ => return Ok(None),
+        }))
     }
 
     /// B_SPLINE_CURVE_WITH_KNOTS, simple (name, degree, control_points_list, curve_form, closed_curve,
@@ -774,6 +809,7 @@ impl<'a> Rd<'a> {
             Curve::Circle { f, r } => angles(f, *r, *r),
             Curve::Ellipse { f, a, b } => angles(f, *a, *b),
             Curve::CylCyl(c) => c.range(pa, pz, closed, self.tol),
+            Curve::Conic(c) => c.range(pa, pz, closed, self.tol),
             Curve::Nurbs(n) => {
                 let (lo, hi) = n.range();
                 if closed { (lo, hi) } else { (self.project(n, pa, false), self.project(n, pz, true)) }
@@ -963,14 +999,15 @@ fn walk(b: &Brep, s: &Surface, lp: &[(u32, bool)], reversed: bool, tol: Tol) -> 
     Ok(Walk { u, v, rho, wind })
 }
 
-/// The uv box of a curved face: the rectangle its boundary bounds; CUT-CURVED (LEDGER SR1559): for a cylinder whose
+/// The uv box of a curved face: the rectangle its boundary bounds; CUT-CURVED (LEDGER SR1559): for a cylinder (or a cone, CUT-CONE
+/// SR1627: rulings, rings and flats' sections) whose
 /// every edge lies along its axis or around it (lines and coaxial circles) or is its section with another (CUT-CROSS SR1562) or with a sloped flat (CUT-SLOPE SR1626) and whose loops close without going round,
 /// the bounding box of its loops (a keyway's, a slot's, a part-way flat's cut face; brep_core `trim` reads its region
 /// from the loops). Anything else is refused with the reason as before.
 fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
     match uv_rect(b, s, reversed, loops, tol) {
-        Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. }) => {
-            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. }));
+        Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. } | Surface::Cone { .. }) => {
+            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_)));
             let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
             if !iso || ws.iter().any(|w| w.wind != 0) {
                 return Err("trimmed curved face");

@@ -154,6 +154,27 @@ fn curve(o: &mut Out, c: &Curve, t0: f64, t1: f64, tol: Tol) -> Result<u64, Refu
             let (a, b) = (surface(o, &a)?, surface(o, &b)?);
             Ok(o.add(&format!("INTERSECTION_CURVE({},#{n},(#{a},#{b}),.CURVE_3D.)", string(&crate::cross::label(off)))))
         }
+        // CUT-CONE (SR1627): conic.rs's.
+        Curve::Conic(c) => {
+            let (n, off) = match crate::conic::carrier(c, t0, t1, tol) {
+                Some((k, off)) => {
+                    let pl = placement(o, k.frame())?;
+                    let body = match k {
+                        crate::conic::Carrier::Ellipse { a, b, .. } => format!("ELLIPSE('',#{pl},{},{})", r(a)?, r(b)?),
+                        crate::conic::Carrier::Parabola { focal, .. } => format!("PARABOLA('',#{pl},{})", r(focal)?),
+                        crate::conic::Carrier::Hyperbola { a, b, .. } => format!("HYPERBOLA('',#{pl},{},{})", r(a)?, r(b)?),
+                    };
+                    (o.add(&body), off)
+                }
+                None => {
+                    let (s, off) = crate::conic::spline(c, t0, t1, tol)?;
+                    (nurbs(o, &s)?, off)
+                }
+            };
+            let [a, b] = c.surfaces();
+            let (a, b) = (surface(o, &a)?, surface(o, &b)?);
+            Ok(o.add(&format!("INTERSECTION_CURVE({},#{n},(#{a},#{b}),.CURVE_3D.)", string(&crate::conic::label(off)))))
+        }
     }
 }
 

@@ -41,6 +41,11 @@ fn on_both(case: &str, a: &Surface, b: &Surface, want: usize) -> Vec<Curve> {
         for k in 0..64 {
             let t = match c {
                 Curve::Line { .. } => -10.0 + 20.0 * k as f64 / 63.0,
+                // CUT-CONE (SR1627): a parabola or hyperbola over the arc no farther than that from the axis.
+                Curve::Conic(c) => {
+                    let (lo, hi) = c.within(10.0).unwrap();
+                    lo + (hi - lo) * k as f64 / 64.0
+                }
                 _ => 2.0 * PI * k as f64 / 64.0,
             };
             let p = c.point(t);
@@ -71,7 +76,8 @@ fn plane_cone_circle_ellipse_and_lines_through_brep() {
     assert!(matches!(cs[0], Curve::Circle { r, .. } if (r - 1.5).abs() < 1e-12), "{cs:?}");
     let g = 10f64.to_radians();
     let cs = on_both("plane/cone ellipse", &plane(v(0.0, 0.0, 1.0), v(0.0, g.sin(), g.cos())), &k, 1);
-    assert!(matches!(cs[0], Curve::Ellipse { .. }), "{cs:?}");
+    // CUT-CONE (SR1627), old -> new: Curve::Ellipse -> Curve::Conic, whose parameter is the angle about the cone's axis.
+    assert!(matches!(&cs[0], Curve::Conic(c) if c.closed()), "{cs:?}");
     // The plane y = 0 through the apex: two generators.
     let cs = on_both("plane/cone lines", &plane(v(0.0, 0.0, 4.0), Vec3::Y), &k, 2);
     assert!(cs.iter().all(|c| matches!(c, Curve::Line { .. })));
@@ -91,15 +97,19 @@ fn a_plane_cutting_only_the_far_nappe_is_empty() {
     assert!(matches!(cs[0], Curve::Circle { f, .. } if (f.o.z - 2.0).abs() < 1e-12), "{cs:?}");
 }
 
-/// The two refusal strings stand until brep `Curve` carries parabola and hyperbola edges (VUG-BREP-CONIC-EDGES, owed:
-/// the variants plus step_core's read and write arms); the day they exist this test must change.
+/// CUT-CONE (SR1627), old -> new: "parabola section (no parabola edge curve)" and "hyperbola section (no hyperbola edge curve)" -> the
+/// sections themselves, the day this test named.
 #[test]
-fn parabola_and_hyperbola_sections_refuse_by_name() {
+fn parabola_and_hyperbola_sections_are_one_curve_each_on_the_face_s_nappe() {
     let k = Surface::Cone { f: Frame::WORLD, r0: 0.0, k: 1.0 }; // apex at the origin, 45 degrees
     let par = plane(v(0.0, 0.0, 3.0), v(0.0, 1.0, 1.0)); // y + z = 3: on the upper (face) nappe
-    assert_eq!(intersect(&par, &k, T), Err(Refusal::Unsupported("parabola section (no parabola edge curve)")));
+    for c in on_both("plane/cone parabola", &par, &k, 1) {
+        assert!(matches!(c, Curve::Conic(c) if !c.closed() && c.domain().1 - c.domain().0 > 6.28));
+    }
     let hyp = plane(v(2.0, 0.0, 0.0), Vec3::X);
-    assert_eq!(intersect(&hyp, &k, T), Err(Refusal::Unsupported("hyperbola section (no hyperbola edge curve)")));
+    for c in on_both("plane/cone hyperbola", &hyp, &k, 1) {
+        assert!(matches!(c, Curve::Conic(c) if (c.domain().1 - c.domain().0 - core::f64::consts::PI).abs() < 1e-15));
+    }
 }
 
 #[test]

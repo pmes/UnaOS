@@ -59,6 +59,8 @@ pub mod build;
 #[path = "bool/mod.rs"]
 pub mod boolean;
 pub mod classify;
+pub mod conic; // CUT-CONE (SR1627): a flat's section of a cone
+mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 mod earcut;
@@ -86,6 +88,7 @@ pub mod validate;
 pub use boolean::{Op, Regularised, combine, difference, faces_named, intersection, select, union};
 pub use build::{extrude, revolve};
 pub use classify::{Class, Where, point_in_solid};
+pub use conic::ConeFlat;
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;
 pub use fillet::{chamfer, fillet};

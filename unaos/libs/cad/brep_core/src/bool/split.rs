@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::section::Section;
-use crate::trim::{Bow, Piece, cycle_holds, signed_area};
+use crate::trim::{Bow, Piece, Round, cycle_holds, signed_area};
 
 /// The sub-faces of operand `k`'s face `fi`, split by its sections and imprints.
 #[allow(clippy::too_many_arguments)]
@@ -45,8 +45,9 @@ pub(super) fn face_subs(
             }
             FaceGeo::Other => return Err(Refusal::Unsupported("trimmed curved face")),
             // CUT-CROSS (SR1562): one with a cross section, sampled inside its pieces.
-            FaceGeo::Trimmed { surface: surface @ Surface::Cylinder { f, r }, pieces, cells } if cells.is_empty() => {
-                let (um, vm) = crate::trim::sample(pieces, f, *r, tol)?;
+            FaceGeo::Trimmed { surface, pieces, cells } if cells.is_empty() => {
+                let rd = Round::of(surface).ok_or(Refusal::BadRef { what: "cut face on another surface" })?;
+                let (um, vm) = crate::trim::sample(pieces, &rd, tol)?;
                 let sgn = if face.reversed { -1.0 } else { 1.0 };
                 (surface.point(um, vm), surface.normal(um, vm)? * sgn)
             }
@@ -70,6 +71,10 @@ pub(super) fn face_subs(
     match (face.surface, face.uv) {
         (Surface::Plane { .. }, _) => split_planar(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
         (Surface::Cylinder { .. }, Some(_)) => split_cylinder(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
+        // CUT-CONE (SR1627): whole rings keep the band road; any other section, or a face already cut, takes the cut road.
+        (Surface::Cone { f, .. }, Some(uv)) if matches!(g, FaceGeo::Trimmed { .. }) || !extra.iter().all(|&w| spans(&we[w as usize], &f, uv, tol)) => {
+            split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?
+        }
         (Surface::Cone { .. }, Some(uv)) => split_cone(face, k, fi, uv, &bound, &extra, we, tol, &mut subs)?,
         _ => return Err(Refusal::Unsupported("split of a cone, sphere or torus face")),
     }
@@ -244,6 +249,11 @@ fn split_cylinder(
     Ok(())
 }
 
+/// CSINK-TIP (SR1625): whether an edge is a ring about a cone's axis right across the face's turn.
+fn spans(e: &WEdge, f: &Frame, uv: UvBox, tol: Tol) -> bool {
+    matches!(&e.curve, Curve::Circle { f: cf, .. } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(libm::fabs(e.t1 - e.t0) - (uv.u1 - uv.u0)) <= tol.lin / e.curve.point(e.t0).dist(cf.o))
+}
+
 /// CSINK-TIP (SR1625): a cone face split by rings right across it into bands, each its own uv box (the rings are circles about
 /// the axis: bool/mod.rs `whole_ring`), its loop by [`cell_loop`].
 #[allow(clippy::too_many_arguments)]
@@ -254,7 +264,7 @@ fn split_cone(face: &Face, k: usize, fi: usize, uv: UvBox, bound: &[u32], secs: 
     for &w in secs {
         let e = &we[w as usize];
         match &e.curve {
-            Curve::Circle { f: cf, .. } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(libm::fabs(e.t1 - e.t0) - (uv.u1 - uv.u0)) <= tol.lin / e.curve.point(e.t0).dist(cf.o) => vs.push(f.local(cf.o).2),
+            Curve::Circle { f: cf, .. } if spans(e, &f, uv, tol) => vs.push(f.local(cf.o).2),
             _ => return Err(Refusal::Unsupported(ON_CONE)),
         }
     }
@@ -292,10 +302,16 @@ pub(super) fn cell_loop(s: Surface, uv: UvBox, cell: UvBox, reversed: bool, cand
         Surface::Cone { f, r0, k } => (f, r0, k),
         _ => return Err(Refusal::BadRef { what: "cylinder cell of another surface" }),
     };
-    let tu = tol.lin / if slope == 0.0 { r0 } else { (r0 + slope * cell.v0).min(r0 + slope * cell.v1) };
+    // CUT-CONE (SR1627): a cell that comes to the tip has no angle there to be within Tol of (the quotient was infinite, and the
+    // turns below never ended): its rim's is used, and its side at the tip is no piece at all.
+    let (ra, rb) = (r0 + slope * cell.v0, r0 + slope * cell.v1);
+    let tu = tol.lin / if slope == 0.0 { r0 } else if ra.min(rb) > tol.lin { ra.min(rb) } else { ra.max(rb) };
     let side = |ua: f64, va: f64, ub: f64, vb: f64| -> Result<Vec<(u32, bool)>, Refusal> {
         let along_u = libm::fabs(vb - va) <= tol.lin;
         let r = r0 + slope * va;
+        if along_u && r <= tol.lin {
+            return Ok(Vec::new());
+        }
         let mut hits: Vec<(f64, u32, bool)> = Vec::new();
         let mut total = 0.0;
         for &w in cand {
@@ -416,6 +432,9 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
 /// midpoint (whose angle is never the seam's): one that does not come back to its start goes round the axis and is
 /// refused [`crate::trim::WINDS`]. Holes join the smallest positive cycle holding them (tried at U and U -+ 2 pi r).
 /// Each kept sub-face is cut (`trim`), its uv the bounding box of its cycle.
+/// CUT-CONE (SR1627): a cone face takes the same road, a ruling where a cylinder has a line along its axis, a flat's section
+/// (conic.rs) beside the others, U = r (u - u0) at the face's largest radius r: no isometry now, but one stretch of the plane for
+/// every dart at a vertex, which keeps their order; areas are compared, never quoted. Refused where it reaches the tip.
 #[allow(clippy::too_many_arguments)]
 fn split_cut(
     src: &Brep,
@@ -429,9 +448,13 @@ fn split_cut(
     subs: &mut Vec<Sub>,
 ) -> Result<(), Refusal> {
     let face = &src.faces[fi];
-    let (Surface::Cylinder { f, r }, Some(uv)) = (face.surface, face.uv) else {
+    let (Some(rd), Some(uv)) = (Round::of(&face.surface), face.uv) else {
         return Err(Refusal::BadRef { what: "cylinder split of another face" });
     };
+    if rd.at(uv.v0).min(rd.at(uv.v1)) <= tol.lin {
+        return Err(Refusal::Unsupported(crate::trim::ON_TIP));
+    }
+    let (f, r) = (rd.f, rd.wide(&uv));
     let s = face.surface;
     let ws: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
     let nd = ws.len() * 2;
@@ -453,8 +476,8 @@ fn split_cut(
         let e = &we[w as usize];
         let z = |t: f64| (e.curve.point(t) - f.o).dot(f.z);
         match &e.curve {
-            Curve::Line { dir, .. } if dir.cross(f.z).mag() <= tol.ang => info.push((0.0, z(e.t0), z(e.t1), None, 0.0, None)),
-            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - r) <= tol.lin => {
+            Curve::Line { dir, .. } if if rd.k == 0.0 { dir.cross(f.z).mag() <= tol.ang } else { [e.t0, e.t1].iter().all(|&t| s.distance(e.curve.point(t)) <= tol.lin) } => info.push((0.0, z(e.t0), z(e.t1), None, 0.0, None)),
+            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - rd.at((cf.o - f.o).dot(f.z))) <= tol.lin => {
                 let adv = (e.t1 - e.t0) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 };
                 let v = (cf.o - f.o).dot(f.z);
                 info.push((adv, v, v, Some(u_of(e.curve.point((e.t0 + e.t1) * 0.5))), adv * 0.5, None));
@@ -487,7 +510,8 @@ fn split_cut(
         });
         from.push(if d % 2 == 0 { w.v[0] } else { w.v[1] });
     }
-    let bowed = info.iter().any(|x| x.5.is_some());
+    // A cone's cycles are always read as trim.rs's pieces.
+    let bowed = rd.k != 0.0 || info.iter().any(|x| x.5.is_some());
     let cycles = arrange(&heads, &from, k, face.id, tol)?;
     // Each cycle placed in the unrolled plane.
     let period = TAU * r;
@@ -561,7 +585,7 @@ fn split_cut(
             let mut inside = false;
             for sh in [0.0, period, -period] {
                 let q = q + Vec2::new(sh, 0.0);
-                let there = if bowed { cycle_holds(&rows[p], &f, r, uv.u0 + q.x / r, q.y, tol)? } else { where2(&placed[p], q, tol)? == Where::Inside };
+                let there = if bowed { cycle_holds(&rows[p], &rd, uv.u0 + q.x / r, q.y, tol)? } else { where2(&placed[p], q, tol)? == Where::Inside };
                 if there {
                     inside = true;
                 }
@@ -592,7 +616,7 @@ fn split_cut(
             }
         }
         let (us, vs) = if bowed {
-            crate::trim::sample(&row, &f, r, tol)?
+            crate::trim::sample(&row, &rd, tol)?
         } else {
             let q = inner_point(&region, tol)?;
             (uv.u0 + q.x / r, q.y)

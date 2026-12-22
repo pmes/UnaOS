@@ -173,11 +173,11 @@ impl core::fmt::Display for HoleFault {
                     Fault::MultipleSolids { solids } => write!(f, "the hole cuts the body into {solids} pieces, and a body is one piece; move it or make it smaller"),
                     _ if sink => write!(
                         f,
-                        "the countersink runs over the edge of its face or into another hole, which is not built yet; keep it whole on the face, or use a counterbore ({fault:?})"
+                        "the countersink runs into another hole or a rounded edge, which is not built yet; keep it clear of them, or use a counterbore ({fault:?})"
                     ),
-                    // SR1603: a cone across a face (a circle or a hyperbola of it) is not built.
+                    // SR1603: a cone across a face up to its point is not built (CUT-CONE SR1627: brep_core `trim::ON_TIP`).
                     Fault::Brep(brep_core::Refusal::Unsupported(_)) if *pointed => f.write_str(
-                        "the drill's point comes out through a face of the body or into another hole, which is not built yet; make the hole shallower, drill through (depth=thru), or leave tip= out",
+                        "the drill's point runs out through the side of the body or into another hole, which is not built yet; move the hole, drill through (depth=thru), or leave tip= out",
                     ),
                     Fault::Brep(brep_core::Refusal::Contact { what, .. }) => {
                         write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")

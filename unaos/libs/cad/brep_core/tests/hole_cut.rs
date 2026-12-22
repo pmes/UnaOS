@@ -6,7 +6,7 @@
 //! section of the cone); a blind hole cut part way into a through hole's WALL (a cylinder face seen from inside), at every
 //! turn of the two seams and in both orders; and a countersink over the plate's edge, still refused by name.
 
-use brep_core::{Brep, Frame, Refusal, Tol, Vec2, Vec3, difference, extrude, revolve, tessellate, validate, volume};
+use brep_core::{Brep, Frame, Tol, Vec2, Vec3, difference, extrude, revolve, tessellate, validate, volume};
 use sketch_core::{Edge, EntityId, Loop, Profile};
 use std::f64::consts::{PI, TAU};
 
@@ -57,7 +57,11 @@ fn a_flush_countersink_is_the_frustum_and_the_bore() {
         check(&format!("two countersinks {deg}"), &difference(&b, &c(60.0), T).unwrap(), 2.0 * one);
     }
     let over = cutter(4.0, 30.0, 0.7, &[(0.0, 0.0), (big, 0.0), (r, 2.7), (r, 12.0), (0.0, 12.0)]);
-    assert!(matches!(difference(&plate(), &over, T), Err(Refusal::Unsupported(_))), "a countersink over the edge meets the side in a hyperbola");
+    // CUT-CONE (SR1627), old -> new: refused (the side meets the cone in a hyperbola) -> built. What lies past the edge, 4 mm off, is
+    // the segment's area over the countersink's depth.
+    let f = |q: f64| q.powi(3) / 3.0 * (4.0 / q).acos() - 8.0 / 3.0 * q * (q * q - 16.0).sqrt() + 64.0 / 3.0 * ((q + (q * q - 16.0).sqrt()) / 4.0).ln();
+    let whole = PI * 2.7 * (big * big + big * r + r * r) / 3.0 + PI * r * r * 7.3;
+    check("countersink over the edge", &difference(&plate(), &over, T).unwrap(), whole - f(big));
 }
 
 #[test]

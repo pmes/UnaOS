@@ -17,12 +17,16 @@
 //!   [`sample`] finds a point inside. Nothing about it is a polyline.
 //!
 //! Refused by name: a loop that advances about the axis without closing (`WINDS`); a loop with no arc; an odd crossing
-//! count (loops that do not bound a region). A cone, sphere or torus face is always its box (cut faces of those kinds
+//! count (loops that do not bound a region). A sphere or torus face is always its box (cut faces of those kinds
 //! are not built: the boolean refuses them).
+//!
+//! CUT-CONE (LEDGER SR1627): a CONE face is walked the same way, its rulings where a cylinder's lines are, a flat's section a
+//! [`Bow`] like the others. [`Round`] is what the walk reads of either surface: the radius r0 + k v, k = 0 on a cylinder, where it is
+//! r to the bit. A cut cone face is always `Traced`. One that reaches the cone's tip is refused ([`ON_TIP`]).
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
-use crate::quad::{nodes16, pieces};
+use crate::quad::nodes16;
 use crate::section::Section;
 use crate::surface::Surface;
 use crate::topo::{Brep, UvBox};
@@ -35,6 +39,41 @@ use geom_core::Tol;
 pub const WINDS: &str = "a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; \
                          cut it in two steps, or make the ring a separate revolve";
 
+/// CUT-CONE (SR1627): the sentence for a cut of a cone face that runs to the cone's tip.
+pub const ON_TIP: &str = "a cut across a cone that comes to its point: that is not built yet; blunt the point by a small flat, or make the \
+                          cut before the point";
+
+/// CUT-CONE (SR1627): a cylinder or cone surface as the walk reads it (module doc).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Round {
+    pub f: Frame,
+    pub r0: f64,
+    /// The radius gained per unit of v (0 on a cylinder).
+    pub k: f64,
+}
+
+impl Round {
+    /// `None` for a plane, a sphere or a torus.
+    pub fn of(s: &Surface) -> Option<Round> {
+        match *s {
+            Surface::Cylinder { f, r } => Some(Round { f, r0: r, k: 0.0 }),
+            Surface::Cone { f, r0, k } => Some(Round { f, r0, k }),
+            _ => None,
+        }
+    }
+    pub fn at(&self, v: f64) -> f64 {
+        self.r0 + self.k * v
+    }
+    /// The length along a ruling per unit of v.
+    pub fn slant(&self) -> f64 {
+        libm::sqrt(1.0 + self.k * self.k)
+    }
+    /// The largest radius on a face's box: the scale of its unrolled plane.
+    pub fn wide(&self, uv: &UvBox) -> f64 {
+        self.at(uv.v0).max(self.at(uv.v1))
+    }
+}
+
 /// A curved face's region in its surface's (u, v).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Region {
@@ -42,7 +81,7 @@ pub enum Region {
     Box(UvBox),
     /// A cut cylinder face: disjoint uv rectangles whose union is the face.
     Cells(Vec<UvBox>),
-    /// CUT-CROSS (SR1562): a cylinder face some of whose pieces are cross sections: its loops, unrolled.
+    /// CUT-CROSS (SR1562): a cylinder face some of whose pieces are cross sections, or a cut cone face (SR1627): its loops, unrolled.
     Traced(Vec<Vec<Piece>>),
 }
 
@@ -73,14 +112,19 @@ fn arc_advance(cf_z_dot: f64, ta: f64, tb: f64) -> f64 {
 /// or a sloped flat's ellipse (CUT-SLOPE, SR1626).
 pub fn has_bow(b: &Brep, fi: u32) -> bool {
     b.face_loops(fi).any(|lp| {
-        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. }))
+        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_)))
     })
 }
 
-/// Whether face `fi` is a cylinder face cut by SR1559's road (its region is not its uv box).
+/// CUT-CONE (SR1627): whether face `fi`'s region is read from its pieces rather than cells: one with a section, or a cut cone.
+pub fn is_traced(b: &Brep, fi: u32) -> bool {
+    has_bow(b, fi) || matches!(b.faces[fi as usize].surface, Surface::Cone { .. }) && is_cut(b, fi)
+}
+
+/// Whether face `fi` is a cylinder or cone face cut by SR1559's road (its region is not its uv box).
 pub fn is_cut(b: &Brep, fi: u32) -> bool {
     let f = &b.faces[fi as usize];
-    let (Surface::Cylinder { f: fr, .. }, Some(_)) = (f.surface, f.uv) else { return false };
+    let (Some(Round { f: fr, .. }), Some(_)) = (Round::of(&f.surface), f.uv) else { return false };
     if has_bow(b, fi) {
         return true;
     }
@@ -132,10 +176,10 @@ pub fn is_cut(b: &Brep, fi: u32) -> bool {
     left && right
 }
 
-/// The loops of a cut cylinder face unrolled into its (u, v), u in its box's frame (module doc).
+/// The loops of a cut cylinder or cone face unrolled into its (u, v), u in its box's frame (module doc).
 pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
     let f = &b.faces[fi as usize];
-    let (Surface::Cylinder { f: fr, .. }, Some(uv)) = (f.surface, f.uv) else {
+    let (Some(Round { f: fr, .. }), Some(uv)) = (Round::of(&f.surface), f.uv) else {
         return Err(Refusal::Unsupported("trimmed curved face"));
     };
     let mut out = Vec::new();
@@ -153,7 +197,7 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
             let ang = libm::atan2(sy, sx);
             match e.curve {
                 Curve::Line { .. } => info.push((false, 0.0, z(ta), z(tb), 0.0, ang, 0.0, None)),
-                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } => {
+                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) => {
                     let tm = (ta + tb) * 0.5;
                     let (x, y, _) = fr.local(e.curve.point(tm));
                     let mut um = libm::atan2(y, x);
@@ -251,7 +295,7 @@ pub fn uv_region(b: &Brep, fi: u32) -> Result<Region, Refusal> {
         return Ok(Region::Box(uv));
     }
     let loops = unrolled(b, fi)?;
-    Ok(if loops.iter().flatten().any(|p| p.bow.is_some()) { Region::Traced(loops) } else { Region::Cells(cells_of(&loops)?) })
+    Ok(if is_traced(b, fi) { Region::Traced(loops) } else { Region::Cells(cells_of(&loops)?) })
 }
 
 /// The bounding box of unrolled loops on a face of frame `fr`.
@@ -320,17 +364,17 @@ fn clear_u(loops: &[Vec<Piece>], fr: &Frame, u: f64, reach: f64) -> Option<f64> 
 
 /// CUT-CROSS (SR1562): whether (u, v), a point farther than `tol.lin` from every piece, lies in the region the loops bound:
 /// the exact crossings above it, counted. `None` when no line near it is clear of the joints.
-pub fn holds(loops: &[Vec<Piece>], fr: &Frame, r: f64, u: f64, v: f64, tol: Tol) -> Option<bool> {
-    let x = clear_u(loops, fr, u, tol.lin / r * 0.5)?;
-    Some(crossings(loops, fr, x).iter().filter(|&&c| c > v).count() % 2 == 1)
+pub fn holds(loops: &[Vec<Piece>], s: &Round, u: f64, v: f64, tol: Tol) -> Option<bool> {
+    let x = clear_u(loops, &s.f, u, tol.lin / s.at(v) * 0.5)?;
+    Some(crossings(loops, &s.f, x).iter().filter(|&&c| c > v).count() % 2 == 1)
 }
 
 /// CUT-CROSS (SR1562): whether one placed cycle holds (u, v); a point on it (within Tol) is not inside.
-pub fn cycle_holds(cycle: &[Piece], fr: &Frame, r: f64, u: f64, v: f64, tol: Tol) -> Result<bool, Refusal> {
-    if cycle.iter().any(|p| piece_dist(p, fr, r, u, v) <= tol.lin) {
+pub fn cycle_holds(cycle: &[Piece], s: &Round, u: f64, v: f64, tol: Tol) -> Result<bool, Refusal> {
+    if cycle.iter().any(|p| piece_dist(p, s, u, v) <= tol.lin) {
         return Ok(false);
     }
-    holds(&[cycle.to_vec()], fr, r, u, v, tol).ok_or(Refusal::Undecidable)
+    holds(&[cycle.to_vec()], s, u, v, tol).ok_or(Refusal::Undecidable)
 }
 
 /// CUT-CROSS (SR1562): the signed area of a cycle in (u, v), positive when it runs with the region on its left.
@@ -340,7 +384,7 @@ pub fn signed_area(cycle: &[Piece], fr: &Frame) -> f64 {
         match p.bow {
             Some(w) => {
                 let on = w.c.on(fr);
-                for (t0, t1) in pieces(w.ta, w.tb, w.c.piece()) {
+                for (t0, t1) in w.c.pieces(w.ta, w.tb) {
                     for (t, wt) in nodes16(t0, t1) {
                         a -= wt * on.v(t) * on.speed(t).0;
                     }
@@ -354,8 +398,10 @@ pub fn signed_area(cycle: &[Piece], fr: &Frame) -> f64 {
 
 /// CUT-CROSS (SR1562): a point inside the region: the middle of the longest inside stretch over 31 lines of constant u
 /// across its bounding box, clear of the joints.
-pub fn sample(loops: &[Vec<Piece>], fr: &Frame, r: f64, tol: Tol) -> Result<(f64, f64), Refusal> {
+pub fn sample(loops: &[Vec<Piece>], s: &Round, tol: Tol) -> Result<(f64, f64), Refusal> {
+    let fr = &s.f;
     let bx = bounds(loops, fr);
+    let r = s.at(bx.v0).min(s.at(bx.v1));
     let mut best: Option<(f64, f64, f64)> = None;
     for i in 1..32 {
         let Some(u) = clear_u(loops, fr, bx.u0 + (bx.u1 - bx.u0) * i as f64 / 32.0, tol.lin / r) else { continue };
@@ -375,8 +421,10 @@ pub fn sample(loops: &[Vec<Piece>], fr: &Frame, r: f64, tol: Tol) -> Result<(f64
     }
 }
 
-/// The distance, in millimetres on a cylinder of radius `r`, from (u, v) to an unrolled piece.
-pub fn piece_dist(p: &Piece, fr: &Frame, r: f64, u: f64, v: f64) -> f64 {
+/// The distance, in millimetres on the surface, from (u, v) to an unrolled piece (on a cone exact to second order in it, and it is
+/// asked within Tol).
+pub fn piece_dist(p: &Piece, s: &Round, u: f64, v: f64) -> f64 {
+    let (fr, r, slant) = (&s.f, s.at(v), s.slant());
     if let Some(w) = p.bow {
         // In space, on the exact curve: the turn does not matter.
         let q = fr.o + (fr.x * libm::cos(u) + fr.y * libm::sin(u)) * r + fr.z * v;
@@ -385,10 +433,10 @@ pub fn piece_dist(p: &Piece, fr: &Frame, r: f64, u: f64, v: f64) -> f64 {
     if p.ua == p.ub {
         let (lo, hi) = (p.va.min(p.vb), p.va.max(p.vb));
         let dv = if v < lo { lo - v } else if v > hi { v - hi } else { 0.0 };
-        libm::hypot((u - p.ua) * r, dv)
+        libm::hypot((u - p.ua) * r, dv * slant)
     } else {
         let (lo, hi) = (p.ua.min(p.ub), p.ua.max(p.ub));
         let du = if u < lo { lo - u } else if u > hi { u - hi } else { 0.0 };
-        libm::hypot(du * r, v - p.va)
+        libm::hypot(du * r, (v - p.va) * slant)
     }
 }

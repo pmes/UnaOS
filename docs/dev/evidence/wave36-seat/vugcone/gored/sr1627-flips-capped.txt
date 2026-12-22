@@ -1,0 +1,16 @@
+brep_core/src/tess.rs
+- for _ in 0..tri.len().max(256)
++ for _ in 0..40
+cargo test -p brep_core --test cone_cut: exit 101
+test a_keyway_through_a_chamfered_bore ... FAILED
+test a_flat_almost_through_the_tip_is_refused_and_the_margin_is_measured ... FAILED
+test a_flat_along_the_axis_cuts_the_cap_off ... FAILED
+thread 'a_keyway_through_a_chamfered_bore' (13293) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:60:9:
+thread 'a_flat_almost_through_the_tip_is_refused_and_the_margin_is_measured' (13281) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:60:9:
+thread 'a_flat_along_the_axis_cuts_the_cap_off' (13282) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:60:9:
+test result: FAILED. 8 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.12s
+error: test failed, to rerun pass `-p brep_core --test cone_cut`
+keyed hub: 23900 triangles at 0.03
+a flat milled under a chamfer: 25600 triangles at 0.03
+r 6 to 10, flat at 9: 28588 triangles at 0.03
+restored: sha256 94238827f1f847cce827912f707edb6675a7d763e1c34ce2b408c41df32046c9

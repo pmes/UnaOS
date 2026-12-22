@@ -13,24 +13,24 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use brep_core::{Curve, CylCyl, Frame, Intersection, NurbsCurve, Surface, Tol, intersect};
+use brep_core::{Curve, CylCyl, Frame, Intersection, NurbsCurve, Surface, Tol, Vec3, intersect};
 
 /// The spline's points per cubic at which its deviation is measured.
 const PROBES: usize = 8;
 
-fn hermite(c: &CylCyl, t0: f64, t1: f64, n: usize) -> Result<NurbsCurve, brep_core::Refusal> {
+fn hermite(c: &dyn Fn(f64) -> (Vec3, Vec3, Vec3), t0: f64, t1: f64, n: usize) -> Result<NurbsCurve, brep_core::Refusal> {
     let at = |i: usize| if i == n { t1 } else { t0 + (t1 - t0) * i as f64 / n as f64 };
-    let (mut ctrl, mut knots) = (alloc::vec![c.point(t0)], alloc::vec![t0; 4]);
+    let (mut ctrl, mut knots) = (alloc::vec![c(t0).0], alloc::vec![t0; 4]);
     for i in 0..n {
         let (a, b) = (at(i), at(i + 1));
-        let ((p, dp, _), (q, dq, _)) = (c.eval(a), c.eval(b));
+        let ((p, dp, _), (q, dq, _)) = (c(a), c(b));
         let h = (b - a) / 3.0;
         ctrl.extend([p + dp * h, q - dq * h]);
         if i + 1 < n {
             knots.extend([b; 2]);
         }
     }
-    ctrl.push(c.point(t1));
+    ctrl.push(c(t1).0);
     knots.extend([t1; 4]);
     let w = alloc::vec![1.0; ctrl.len()];
     NurbsCurve::new(3, knots, ctrl, w)
@@ -38,16 +38,21 @@ fn hermite(c: &CylCyl, t0: f64, t1: f64, n: usize) -> Result<NurbsCurve, brep_co
 
 /// The spline over [t0, t1] and the largest distance measured from it to the exact curve at the same parameter.
 pub(crate) fn spline(c: &CylCyl, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
-    let mut n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    let n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    follow(&|t| c.eval(t), t0, t1, n, tol).map_err(|what| Refusal::Unwritable { what })
+}
+
+/// THE spline through a curve given by its point and tangent: `n` cubics, doubled until they follow it (module doc).
+pub(crate) fn follow(c: &dyn Fn(f64) -> (Vec3, Vec3, Vec3), t0: f64, t1: f64, mut n: usize, tol: Tol) -> Result<(NurbsCurve, f64), &'static str> {
     loop {
-        let s = hermite(c, t0, t1, n).map_err(|_| Refusal::Unwritable { what: "a cylinder / cylinder section edge" })?;
+        let s = hermite(c, t0, t1, n).map_err(|_| "a section edge")?;
         let m = n * PROBES;
-        let off = (1..m).map(|i| t0 + (t1 - t0) * i as f64 / m as f64).map(|t| s.point(t).dist(c.point(t))).fold(0.0, f64::max);
+        let off = (1..m).map(|i| t0 + (t1 - t0) * i as f64 / m as f64).map(|t| s.point(t).dist(c(t).0)).fold(0.0, f64::max);
         if off <= tol.lin * 0.1 {
             return Ok((s, off));
         }
         if n > 1 << 12 {
-            return Err(Refusal::Unwritable { what: "a cylinder / cylinder section edge no spline of 4096 cubics follows to a tenth of the tolerance" });
+            return Err("a section edge no spline of 4096 cubics follows to a tenth of the tolerance");
         }
         n *= 2;
     }
@@ -63,8 +68,15 @@ pub(crate) fn cylinders(c: &CylCyl) -> [Surface; 2] {
     [Surface::Cylinder { f: c.f, r: c.r }, Surface::Cylinder { f: c.g, r: c.big }]
 }
 
-/// The exact section the surfaces have along `spline` (module doc), or what is wrong with it.
-pub(crate) fn exact(spline: &NurbsCurve, s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
+/// Points of a spline in order, eight a control point.
+pub(crate) fn guide(spline: &NurbsCurve) -> Vec<Vec3> {
+    let (lo, hi) = spline.range();
+    let n = 8 * spline.ctrl().len();
+    (0..=n).map(|i| spline.point(lo + (hi - lo) * i as f64 / n as f64)).collect()
+}
+
+/// The exact section the surfaces have along `pts`, the file's own curve in order (module doc), or what is wrong with it.
+pub(crate) fn exact(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
     if !s.iter().all(|x| matches!(x, Surface::Cylinder { .. })) {
         return Err(format!("INTERSECTION_CURVE of a {:?} and a {:?}", s[0].kind(), s[1].kind()));
     }
@@ -73,9 +85,6 @@ pub(crate) fn exact(spline: &NurbsCurve, s: &[Surface; 2], tol: Tol) -> Result<C
         Ok(_) => return Err(String::from("INTERSECTION_CURVE of two cylinders that do not cross")),
         Err(e) => return Err(format!("INTERSECTION_CURVE of two cylinders: {e:?}")),
     };
-    let (lo, hi) = spline.range();
-    let n = 8 * spline.ctrl().len();
-    let pts: Vec<_> = (0..=n).map(|i| spline.point(lo + (hi - lo) * i as f64 / n as f64)).collect();
     let mut best: Option<(f64, CylCyl)> = None;
     for c in cs {
         let Curve::CylCyl(c) = c else { return Err(String::from("INTERSECTION_CURVE of two parallel cylinders")) };

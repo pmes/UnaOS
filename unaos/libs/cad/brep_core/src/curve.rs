@@ -2,6 +2,7 @@
 //! VUG-BREP-NURBS-SURF, owed) and `Frame`, the orthonormal placement every curve and surface is written in.
 
 use crate::Refusal;
+use crate::conic::ConeFlat;
 use crate::cylcyl::CylCyl;
 use geom_core::{Degenerate, Vec3};
 use alloc::boxed::Box;
@@ -59,6 +60,8 @@ pub enum Curve {
     /// CUT-CROSS (SR1562): one branch of two cylinders' section (cylcyl.rs), t the angle about the smaller one's axis.
     /// Boxed: it holds two frames, and unboxed every edge of every body would be 96 bytes larger.
     CylCyl(Box<CylCyl>),
+    /// CUT-CONE (SR1627): a flat's section of a cone (conic.rs), t the angle about the cone's axis. Boxed for the same reason.
+    Conic(Box<ConeFlat>),
 }
 
 impl Curve {
@@ -69,6 +72,7 @@ impl Curve {
             Curve::Ellipse { f, a, b } => f.o + f.x * (*a * libm::cos(t)) + f.y * (*b * libm::sin(t)),
             Curve::Nurbs(n) => n.point(t),
             Curve::CylCyl(c) => c.point(t),
+            Curve::Conic(c) => c.point(t),
         }
     }
 
@@ -80,11 +84,12 @@ impl Curve {
             Curve::Ellipse { f, a, b } => Some(f.y * (*b * libm::cos(t)) - f.x * (*a * libm::sin(t))),
             Curve::Nurbs(_) => None,
             Curve::CylCyl(c) => Some(c.eval(t).1),
+            Curve::Conic(c) => Some(c.tangent(t)),
         }
     }
 
-    /// The largest radius of curvature, which sets the chord step (lines: none).
-    pub(crate) fn max_radius(&self) -> Option<f64> {
+    /// The largest radius of curvature, which sets the chord step (lines: none); on [t0, t1] where the whole curve has no largest.
+    pub(crate) fn max_radius(&self, t0: f64, t1: f64) -> Option<f64> {
         match self {
             Curve::Line { .. } | Curve::Nurbs(_) => None,
             Curve::Circle { r, .. } => Some(*r),
@@ -93,6 +98,7 @@ impl Curve {
                 Some(hi * hi / lo)
             }
             Curve::CylCyl(c) => Some(c.bend()),
+            Curve::Conic(c) => Some(c.bend(t0, t1)),
         }
     }
 }

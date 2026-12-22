@@ -1,0 +1,10 @@
+brep_core/src/conic.rs
+- const NEAR: f64 = 1e-12;
++ const NEAR: f64 = 1e-3;
+cargo test -p brep_core --test cone_cut: exit 101
+test a_flat_parallel_to_a_ruling_is_the_parabola_from_both_sides ... FAILED
+thread 'a_flat_parallel_to_a_ruling_is_the_parabola_from_both_sides' (12980) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:233:9:
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+error: test failed, to rerun pass `-p brep_core --test cone_cut`
+ellipses on one side only: [2, 0]
+restored: sha256 05ff3c15c6a1223de953daf9e2833352aeac1daa0847d7b7fccde3f04e146df9

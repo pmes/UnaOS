@@ -69,3 +69,7 @@ wave36-seat/vugmodel/parts/05-knob.vug failures 0
   knob mass ca34b3568e62939a tess 42be77e6a22582be
 wave36-seat/vugmodel/parts/10-snap-clip.vug failures 0
   lid mass 5ecb3ce8bd7fe425 tess 490fbb009388834a
+wave36-seat/vugcone/parts/03-pulley-full.vug failures 0
+  pul mass 8664c37fbc688c5c tess 0ff0d4287158ba63
+wave36-seat/vugcone/parts/04-bolt-blank-full.vug failures 0
+  head mass 6e304528455dfcb5 tess 7cca25bf9d36b7ec
