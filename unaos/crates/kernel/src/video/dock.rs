@@ -4487,6 +4487,11 @@ fn empty_trash_answer(ok: bool) {
     if ok { EMPTY_OWED.store(true, Ordering::Release); } else { serial_println!("[dock] menu empty-trash answer=cancel removed=0"); }
 }
 
+/// Log Out: an answer no pass has acted on yet would empty the next person's Trash.
+pub fn session_end() {
+    EMPTY_OWED.store(false, Ordering::Release);
+}
+
 /// The service pass's Empty Trash (a directory walk; never in the router). Called from [`dockpin_service`].
 fn empty_trash_service() {
     if !EMPTY_OWED.swap(false, Ordering::AcqRel) { return; }
@@ -4503,6 +4508,7 @@ static EMPTIED_TOASTS: AtomicU64 = AtomicU64::new(0);
 /// entries that reach into the Trash (nothing there can be undone), zero the tile's state, and post ONE toast
 /// `Trash emptied` with no action. Returns `(items, bytes, ms, journal entries dropped)`.
 pub(crate) fn empty_trash_now() -> Result<(usize, u64, u64, usize), alloc::string::String> {
+    let who = crate::video::postbox::person();
     let (n, bytes, ms) = crate::fs::trash::empty_counted()?;
     #[cfg(feature = "quarry")]
     let dropped = crate::video::quarry::undo::drop_trash_entries();
@@ -4514,7 +4520,7 @@ pub(crate) fn empty_trash_now() -> Result<(usize, u64, u64, usize), alloc::strin
     PASS_OWED.store(true, Ordering::Release);
     let line = alloc::format!("{} {}, {} erased", n, if n == 1 { "item" } else { "items" }, size_words(bytes));
     EMPTIED_TOASTS.fetch_add(1, Ordering::Relaxed);
-    let _ = crate::video::postbox::post_full(b"Trash", b"Trash emptied", line.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
+    let _ = crate::video::postbox::post_for(who, b"Trash", b"Trash emptied", line.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
     Ok((n, bytes, ms, dropped))
 }
 

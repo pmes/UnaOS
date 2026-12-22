@@ -160,8 +160,16 @@ static DROPPED: AtomicU32 = AtomicU32::new(0);
 /// The person whose session it is, as [`session_open`] was told; 0 = nobody.
 static WHO: AtomicU32 = AtomicU32::new(0);
 
+/// Whose session it is, for a post made later than it was asked for: the asker takes it now and posts with [`post_for`].
+pub fn person() -> u32 {
+    WHO.load(Ordering::Acquire)
+}
+
 fn enqueue(mut n: Note) -> bool {
-    n.who = WHO.load(Ordering::Acquire);
+    n.who = person();
+    requeue(n)
+}
+fn requeue(n: Note) -> bool {
     if let Some(mut g) = INQ.try_lock() {
         if g.n < if n.program { IQ_PROGRAMS } else { IQ } {
             let i = g.n;
@@ -183,6 +191,14 @@ pub fn dropped() -> u32 {
 /// `act` + `arg` the optional action button ([`ACT_NONE`] = none). `false` when contended or full (counted).
 pub fn post_full(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> bool {
     enqueue(Note::make(if app.is_empty() { b"system" } else { app }, title, line, label, act, arg))
+}
+
+/// [`post_full`] for work that outlives the press: `who` is [`person`] as it was when it was asked for. When that person has
+/// left, nobody else is shown it. An empty `app` is read from the title, as [`post`]'s is.
+pub fn post_for(who: u32, app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> bool {
+    let mut n = Note::make(app, title, line, label, act, arg);
+    n.who = who;
+    requeue(n)
 }
 
 /// Post into the Center only (no card): the event already has its own surface on the glass (a dialog).
@@ -258,7 +274,7 @@ static STRAYS: crate::sync::Mutex<Option<Vec<Note>>> = crate::sync::Mutex::new(N
 pub fn strays(hold: bool) {
     let was = core::mem::replace(&mut *STRAYS.lock(), hold.then(Vec::new));
     was.into_iter().flatten().for_each(|n| {
-        let _ = enqueue(n);
+        let _ = requeue(n);
     });
 }
 
@@ -282,6 +298,25 @@ fn take_queue() -> Vec<Note> {
 #[cfg(feature = "witness")]
 pub fn fixture_other_tenant(n: &mut Note) {
     n.arg[8] ^= 1;
+}
+
+/// Whose the post `title` is that waits, in the queue or aside.
+#[cfg(feature = "witness")]
+pub fn waiting_for(title: &[u8]) -> Option<u32> {
+    let find = |v: &[Note]| v.iter().find(|n| n.title() == title).map(|n| n.who);
+    let q = {
+        let g = INQ.lock();
+        find(&g.q[..g.n])
+    };
+    q.or_else(|| STRAYS.lock().as_ref().and_then(|v| find(v)))
+}
+
+/// A fixture's post of `who`, filed as if it had crossed the end of their session.
+#[cfg(feature = "witness")]
+pub fn fixture_crossed(who: u32, app: &[u8], title: &[u8]) {
+    let mut n = Note::make(app, title, b"another person's", b"", ACT_NONE, b"");
+    n.who = who;
+    journal().file(n, 0);
 }
 
 /// Posts waiting (a fixture counts its own).
@@ -415,8 +450,11 @@ pub fn session_open(who: u32) {
 pub fn session_end() {
     forget_all_but(None);
 }
-/// The session's programs are ended: from here on a post is the machine's.
+/// The session's programs are ended. What the person pressed for and no service pass has done yet is dropped with them; from
+/// here on a post is the machine's, but for [`post_for`]'s.
 pub fn session_closed() {
+    super::dock::session_end();
+    super::prtscr::disarm();
     WHO.store(0, Ordering::Release);
 }
 

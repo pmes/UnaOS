@@ -429,6 +429,7 @@ pub fn set_rect(kind: u32, x: u32, y: u32, w: u32, h: u32) {
 
 /// SHOTREGION — the selection's key hook: arm a capture of one rectangle. Same cost as [`request`] (stores only); the slice machine in [`service`] does the work.
 pub fn request_rect(kind: u32, x: u32, y: u32, w: u32, h: u32) {
+    ASKED_BY.store(person(), Ordering::Relaxed);
     set_rect(kind, x, y, w, h);
     REQUESTS.fetch_add(1, Ordering::Relaxed);
     PENDING.store(true, Ordering::Relaxed); owe(); // QUEUESLEEP2 (B557): the pump's one-load door opens AFTER the request is visible (same-line fold)
@@ -508,6 +509,7 @@ pub fn census() -> (u32, u32, u32) {
 /// increment: no allocation, no lock, no I/O, no print beyond the single witness line the caller
 /// emits. Everything a screenshot actually costs happens later, in [`service`].
 pub fn request() {
+    ASKED_BY.store(person(), Ordering::Relaxed);
     RECT_KIND.store(0, Ordering::Relaxed); // SHOTREGION: a plain Print Screen is the whole panel
     REQUESTS.fetch_add(1, Ordering::Relaxed);
     PENDING.store(true, Ordering::Relaxed); owe(); // QUEUESLEEP2 (B557): the pump's one-load door opens AFTER the request is visible (same-line fold)
@@ -576,7 +578,7 @@ pub fn service() { if !OWED.load(Ordering::Relaxed) { return; } if capture_post(
         }
         return;
     }
-    match Job::begin() {
+    match Job::begin(ASKED_BY.load(Ordering::Relaxed)) {
         Ok(job) => {
             *JOB.lock() = Some(job);
             SLICING.store(true, Ordering::Release);
@@ -619,6 +621,8 @@ fn finish(verdict: Result<Shot, Refusal>) {
 
 /// A capture that landed: what was written, where, and how big.
 pub struct Shot {
+    /// Who asked for it (`postbox::person` at the press), for [`announce`].
+    pub who: u32,
     pub name: String,
     pub width: u32,
     pub height: u32,
@@ -1072,7 +1076,7 @@ pub fn capture() -> Result<Shot, Refusal> {
 /// [`selftest_once`] (which reads the file back and scores it). What they lose is nothing: the wire
 /// is identical, and the slice boundaries they run through are the same ones the key path parks at.
 fn capture_inner() -> Result<Shot, Refusal> {
-    let mut job = Job::begin()?;
+    let mut job = Job::begin(person())?;
     loop {
         if let Some(shot) = job.slice()? {
             return Ok(shot);
@@ -1096,6 +1100,7 @@ fn slice_budget() -> u64 {
 /// between passes introduces no new sharing claim: the panel is read exactly as the one-shot capture
 /// read it — without the panel lock, through the handle, tearing accepted (see the module note).
 struct Job {
+    who: u32, // whose press it was: Log Out does not end a capture, and its post is theirs alone
     fs: Option<FatFs>, vol: VolId, owner: Option<String>, // SCREENSHOTFAT (B556): `fs` is `None` when the capture writes the native home (rung 0, no FAT mounted); `vol` is the target's identity either way; `owner` the HOMEPRIV row stamped on the file
     panel: FrameBuffer,
     /// `SCREEN<n>.PNG`. Moved out into the [`Shot`] at the verdict.
@@ -1181,7 +1186,7 @@ impl Job {
     /// Everything that can refuse, and nothing that takes time — the order [`capture_inner`] used
     /// to run inline. The panel and the volume are settled, the name is chosen and announced, and
     /// the output buffer is reserved, all before a single pixel is read.
-    fn begin() -> Result<Job, Refusal> {
+    fn begin(who: u32) -> Result<Job, Refusal> {
         // 0. PRTSCR-HOME — **WHOSE capture is this?** First of all the refusals, ahead of the panel
         //    and ahead of the volume, because a capture that can belong to nobody must not spin up
         //    the PRTSCR-VOL ladder, must not choose a name, and must not create a directory entry.
@@ -1242,6 +1247,7 @@ impl Job {
 
         let vpath = alloc::format!("{}/{}/{}", plan.home_str(), cur_leaf().0, name);
         Ok(Job {
+            who,
             fs, vol, owner,
             panel,
             name,
@@ -1480,6 +1486,7 @@ impl Job {
                     if via_vfs { "PASS" } else { "FAIL" }
                 );
                 Ok(Step::Done(Shot {
+                    who: self.who,
                     name: core::mem::take(&mut self.name),
                     width: self.width,
                     height: self.height,
@@ -2537,11 +2544,25 @@ pub fn announce(shot: &Shot) {
         // A toast is ONE line under a 24-char title (`toast::TL`/`LL`; `Screenshot saved to Desktop` is 27), so the title
         // says what and the line says WHERE — the file home-relative (`~/Desktop/Screenshot 2026-10-06 at 14.57.18.png`,
         // 46 of 52); the wire keeps the whole path.
-        if crate::video::postbox::post_full(b"system", b"Screenshot saved", home_rel(&shot.path).as_bytes(), b"Open", crate::video::postbox::ACT_OPEN_FILE, shot.path.as_bytes()) { "toast" } else { "toast-dropped" } /* NOTIFYCENTER (B622): the post carries an open-file action */ // DIALOG2 (B404): THE router — information -> toast
+        if crate::video::postbox::post_for(shot.who, b"system", b"Screenshot saved", home_rel(&shot.path).as_bytes(), b"Open", crate::video::postbox::ACT_OPEN_FILE, shot.path.as_bytes()) { "toast" } else { "toast-dropped" } /* NOTIFYCENTER (B622): the post carries an open-file action */ // DIALOG2 (B404): THE router — information -> toast
     };
     #[cfg(not(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     let to = "no-glass";
     serial_println!("[prtscr] saved path={} bytes={} -> {}", shot.path, shot.bytes, to);
+}
+
+/// Who asked for the pending capture.
+static ASKED_BY: AtomicU32 = AtomicU32::new(0);
+fn person() -> u32 {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    return crate::video::postbox::person();
+    #[allow(unreachable_code)]
+    0
+}
+/// A capture is open (a fixture waits on it).
+#[cfg(feature = "witness")]
+pub fn capturing() -> bool {
+    SLICING.load(Ordering::Acquire)
 }
 
 /// PRTSCR4 — `/home/<u>/rest` -> `~/rest` (the toast's line); any other path as it is.

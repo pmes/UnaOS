@@ -4887,6 +4887,7 @@ fn hw_report_write(c: &crate::hw::Census) -> Result<(String, usize), String> {
 /// HWTAB2 (B759): save the report for census `c`, toast the outcome (the path, or the refusal) and set the note.
 /// Returns `(the write's outcome, toast posted)`.
 fn hw_report_save(c: &crate::hw::Census) -> (Result<(String, usize), String>, bool) {
+    let who = super::postbox::person();
     let r = hw_report_write(c);
     let (title, body, note): (&str, String, String) = match &r {
         Ok((p, n)) => {
@@ -4898,7 +4899,7 @@ fn hw_report_save(c: &crate::hw::Census) -> (Result<(String, usize), String>, bo
             ("Hardware report failed", w.clone(), alloc::format!("The report was not saved ({})", w))
         }
     };
-    let toasted = super::postbox::post(title.as_bytes(), body.as_bytes());
+    let toasted = super::postbox::post_for(who, b"", title.as_bytes(), body.as_bytes(), b"", super::postbox::ACT_NONE, b"");
     if let Some(mut g) = HW_NOTE.try_lock() {
         *g = note;
     }
