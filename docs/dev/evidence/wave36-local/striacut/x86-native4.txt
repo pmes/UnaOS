@@ -1,0 +1,20 @@
+[login] session open user=una role=admin (R100: the first user is the administrator; root is locked)
+:: [midden] cmd="tests stria" -> Host verb=tests ::
+:: STRIAAPP: reason=STRIA.ELF-not-on-the-volume ::
+:: STRIAAPP: image=/apps/STRIA.ELF window=bad frames=0 audio=none drift_ms=0 -> SKIP ::
+:: [midden] cmd="tests sinkall" -> Host verb=tests ::
+[sinkall] leg source=alert sink=hda sources=0->1->0 frames=8640 want=8640 -> ok
+[sinkall] leg source=alert sink=usb -> absent
+[sinkall] leg source=alert sink=bt -> absent
+[sinkall] bt synthetic frames_in=8640 frames_out=7938 want=7938 peak_in=8366 peak_out=4182 -> ok
+[sinkall] leg source=player sink=hda fed=1 done=1 frames=9600 -> ok
+[sinkall] leg source=video sink=hda fed=1 done=1 frames=9600 -> ok
+[sinkall] leg player src=48000 sink=hda position_ms=999 monotone=ok backsteps=0 gap_ms=8 moves=239 closed=1 frames=48000 -> ok
+[sinkall] leg overlap sink=hda two=1 alert_closed=1 player_survived=1 closed=1 -> ok
+[sinkall] leg pause sink=hda steady=1 stopped=1 pause_ms=203 closed=1
+[sinkall] leg start sink=hda done=1 epoch_moved=1 start_gap_ms=-1 refill_ms=203 reattach=1 walk=0 crst=0 replayed=11
+[sinkall] leg slider sink=hda by=amp level=12->13 slider_ms=30 closed=1
+:: SINKALL: sources=3 direct_writes=0 usb_volume=not-built -> FAIL :: hda=ok usb=absent bt=synthetic overlap=ok pause_ms=203 slider_ms=30 start_gap_ms=-1 ::
+:: TESTS: ran=1 pass=11 fail=1 failed=[sinkall] skipped=[] ::
+:: [midden] cmd="bg /apps/STRIA.ELF export /system/test-f/STRIAEDL.EDL /home/una/cut.mp4" -> Host verb=bg ::
+[wm] overlay open id=1 at=304,80 passes=1

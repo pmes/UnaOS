@@ -1,0 +1,108 @@
+:: UNAFSX86: root=unafs src=nvme blocks=1048576 gen=41 home=/home boot=nvme -> PASS ::
+[login] session open user=una role=admin (R100: the first user is the administrator; root is locked)
+:: [midden] cmd="tests stria" -> Host verb=tests ::
+:: STRIA: ahead pictures=3 of=960x492 ::
+:: STRIA: open path=/system/test-f/TEST.WEBM tracks=v:vp8 a:vorbis dur_ms=2744 size=320x240 bytes=219229 need_kib=1922 room_kib=61503 ::
+:: STRIA: audio handle=1 rate=44100 underruns=0 state=open ::
+:: STRIA: frame n=30 pts_ms=1368 late_ms=79 ::
+:: STRIA: reader path=/system/test-f/TEST.WEBM blocks=7 ms=35 ::
+:: STRIA: edl reel STRIAREL path=/system/test-f/STRIAREL.WEBM v=vp8 a=vorbis ::
+:: STRIA: open path=/system/test-f/STRIAEDL.EDL edl=1 tracks=v1a1 reels=1 dur_ms=800 size=320x240 rate=44100 need_kib=11914 room_kib=60971 ::
+:: STRIA: edl audio handle=2 rate=44100 state=open ::
+:: STRIA: edl end shown=5 dropped=15 refusals=0 damaged=0 clock=audio ::
+:: STRIA: reader path=/system/test-f/STRIAREL.WEBM blocks=7 ms=31 ::
+:: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=2050 -> refused ::
+:: STRIA: edl reel STRIAREL path=/system/test-f/STRIAREL.WEBM v=vp8 a=vorbis ::
+:: STRIA: reader path=/system/test-f/STRIAREL.WEBM blocks=7 ms=24 ::
+:: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room need_kib=12250 room_kib=1024 ::
+:: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=320 room_kib=4 ::
+:: STRIA: reader path=/system/test-f/TEST.WAV blocks=1 ms=4 ::
+:: STRIA: sound leg WAV frames=12719 from_middle=6369 ::
+:: STRIA: reader path=/system/test-f/TEST.FLAC blocks=1 ms=4 ::
+:: STRIA: sound leg FLAC frames=12719 from_middle=6369 ::
+:: STRIA: reader path=/system/test-f/TEST.OPUS blocks=1 ms=3 ::
+:: STRIA: sound leg OPUS frames=13844 from_middle=6932 ::
+:: STRIA: reader path=/system/test-f/TEST.OGG blocks=1 ms=3 ::
+:: STRIA: sound leg OGG frames=15435 from_middle=7718 ::
+:: STRIA: reader path=/system/test-f/TEST.MP3 blocks=1 ms=2 ::
+:: STRIA: sound leg MP3 frames=11025 from_middle=5513 ::
+:: STRIA: reader path=/system/test-f/TEST.AAC blocks=1 ms=3 ::
+:: STRIA: sound leg AAC frames=14336 from_middle=7192 ::
+:: STRIA: reader path=/system/test-f/TEST.M4A blocks=1 ms=2 ::
+:: STRIA: sound leg M4A frames=12701 from_middle=6351 ::
+:: STRIA: reader path=/system/test-f/TEST.AIF blocks=6 ms=27 ::
+:: STRIA: sound leg AIF frames=45632 from_middle=22833 ::
+:: STRIA: edl reel STRIAREL path=/home/una/STRIAFACE/STRIAREL.WEBM v=vp8 a=vorbis ::
+:: STRIA: open path=/home/una/STRIAFACE/STRIAEDL.EDL edl=1 tracks=v1a1 reels=1 dur_ms=800 size=320x240 rate=44100 need_kib=12250 room_kib=60225 ::
+:: STRIA: face leg help=1 ::
+:: STRIA: edit mark at=1 clips=4 undo=1 saved=ok ::
+:: STRIA: face leg seek=1 ::
+:: STRIA: edit shuttle shuttle+ rate=1 playing=1 ::
+:: STRIA: edit shuttle shuttle+ rate=2 playing=1 ::
+:: STRIA: edit shuttle shuttle+ rate=4 playing=1 ::
+:: STRIA: edit shuttle shuttle+ rate=8 playing=1 ::
+:: STRIA: edit shuttle stop rate=1 playing=0 ::
+:: STRIA: face leg shuttle=1 ::
+:: STRIA: face leg scrub=1 ::
+:: STRIA: edit drag at=3 clips=4 undo=3 saved=ok ::
+:: STRIA: face leg envelope=1 ::
+:: STRIA: face line split ::
+:: STRIA: edit split at=5 clips=5 undo=4 saved=ok ::
+:: STRIA: face line qz ::
+:: STRIA: face line help sp ::
+:: STRIA: face leg entry=1 ::
+:: STRIA: edit shuttle shuttle+ rate=1 playing=1 ::
+:: STRIA: face line history 0 ::
+:: STRIA: face leg history=1 ::
+:: STRIA: edit gain- at=3 clips=5 undo=5 saved=ok ::
+:: STRIA: edit shuttle shuttle+ rate=1 playing=1 ::
+:: STRIA: face leg notes=1 ::
+:: STRIA: edit split at=7 clips=7 undo=6 saved=ok ::
+:: STRIA: edit gain- at=7 clips=7 undo=7 saved=ok ::
+:: STRIA: face leg nosel=1 ::
+:: STRIA: face leg badge=1 ::
+:: STRIA: edl title_font=dejavu-sans ::
+:: STRIA: face stack at=7 layers=1 ::
+:: STRIA: export dir=/home/una/STRIAFACE/out h264 + aac ticks=20 ::
+:: STRIA: export done frames=20 files=1 bytes=127667 ms=7022 ::
+:: STRIA: edit mute at=10 clips=2 undo=1 saved=ok ::
+:: STRIA: face leg mute=1 ::
+:: STRIA: reader path=/home/una/STRIAFACE/STRIAREL.WEBM blocks=7 ms=31 ::
+:: STRIA: end -> PASS film=PASS edl=PASS frames=57 audio=ok drift_ms=63 film_gap_ms=133 film_underruns=0 film_shown=57/82 late_max_ms=100 dropped=25 errs=0 clock=audio film_pic_ms=37/33 film_snd_ms=7 film_read_us=60 film_dec_us=17597 film_draw_us=23912 film_show_us=3947 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=5/5 live_pcm=35280/35280 live_hash=same live_late_ms=-17/204 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused sound=8/8 face=11/11 save=ok export=ok edl_clock=audio window=960x540 edl_heap_peak_kib=8391 brk_kib=8616/11392/13544/13544/13544 live_kib=0/438/493/192/192 c_ms=14 ::
+:: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=57 audio=ok drift_ms=63 -> PASS ::
+:: [midden] cmd="tests sinkall" -> Host verb=tests ::
+[sinkall] leg source=alert sink=hda sources=0->1->0 frames=8640 want=8640 -> ok
+[sinkall] leg source=alert sink=usb -> absent
+[sinkall] leg source=alert sink=bt -> absent
+[sinkall] bt synthetic frames_in=8640 frames_out=7938 want=7938 peak_in=8366 peak_out=4182 -> ok
+[sinkall] leg source=player sink=hda fed=1 done=1 frames=9600 -> ok
+[sinkall] leg source=video sink=hda fed=1 done=1 frames=9600 -> ok
+[sinkall] leg player src=48000 sink=hda position_ms=999 monotone=ok backsteps=0 gap_ms=8 moves=237 closed=1 frames=48000 -> ok
+[sinkall] leg overlap sink=hda two=1 alert_closed=1 player_survived=1 closed=1 -> ok
+[sinkall] leg pause sink=hda steady=1 stopped=1 pause_ms=231 closed=1
+[sinkall] leg start sink=hda done=1 epoch_moved=1 start_gap_ms=2 refill_ms=203 reattach=1 walk=0 crst=0 replayed=11
+[sinkall] leg slider sink=hda by=amp level=12->13 slider_ms=1 closed=1
+:: SINKALL: sources=3 direct_writes=0 usb_volume=not-built -> PASS :: hda=ok usb=absent bt=synthetic overlap=ok pause_ms=231 slider_ms=1 start_gap_ms=2 ::
+:: [midden] cmd="bg /apps/STRIA.ELF export /system/test-f/STRIAEDL.EDL /home/una/cut.mp4" -> Host verb=bg ::
+:: STRIA: edl reel STRIAREL path=/system/test-f/STRIAREL.WEBM v=vp8 a=vorbis ::
+:: STRIA: open path=/system/test-f/STRIAEDL.EDL edl=1 tracks=v1a1 reels=1 dur_ms=800 size=320x240 rate=44100 need_kib=12250 room_kib=61503 ::
+:: STRIA: export dir=/home/una/cut.mp4 h264 + mp4 ticks=20 ::
+[wm] overlay open id=2 at=304,80 passes=2
+:: STRIA: export done frames=20 files=1 bytes=255458 ms=6801 ::
+:: STRIA: reader path=/system/test-f/STRIAREL.WEBM blocks=7 ms=17 ::
+[search] reveal path=/system/test-f/TEST.WEBM folder=/system/test-f -> shown=1 selected=1
+[quarry] quicklook path=/system/test-f/TEST.WEBM type=video/webm via=stria ms=33
+[wm] overlay open id=2 at=352,120 passes=1
+[quarry3] quicklook open win=2 panel=576x440 at=(352,120)
+:: STRIA: reader path=/system/test-f/TEST.WEBM blocks=5 ms=23 ::
+:: STRIA: poster path=/system/test-f/TEST.WEBM picture=421x316 lines=2 ms=106 ::
+[quarry] poster path=/system/test-f/TEST.WEBM picture=421x316 lines=2 ms=1647
+[quarry] quicklook path=/system/test-f/TEST.WEBM type=video/webm via=stria ms=18
+[quarry3] quicklook closed by=key path=/system/test-f/TEST.WEBM shown=1
+[quarry] open PROGRAM prog=/apps/STRIA.ELF file=/system/test-f/TEST.WEBM type=video/webm -> launched with the file as its argument
+:: STRIA: ahead pictures=3 of=960x492 ::
+:: STRIA: open path=/system/test-f/TEST.WEBM tracks=v:vp8 a:vorbis dur_ms=2744 size=320x240 bytes=219229 need_kib=1922 room_kib=61503 ::
+:: STRIA: audio handle=12 rate=44100 underruns=0 state=open ::
+:: STRIA: frame n=30 pts_ms=1301 late_ms=73 ::
+:: STRIA: frame n=60 pts_ms=2402 late_ms=44 ::
+:: STRIA: end -> PASS frames=69 audio=ok drift_ms=54 film_gap_ms=100 film_underruns=0 film_shown=69/82 late_max_ms=86 dropped=13 errs=0 clock=audio film_pic_ms=36/33 film_snd_ms=6 film_read_us=12 film_dec_us=15817 film_draw_us=21492 film_show_us=3188
