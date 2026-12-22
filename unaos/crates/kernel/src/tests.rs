@@ -139,8 +139,34 @@ pub fn run(name: Option<&str>) -> usize {
     ran
 }
 
+/// May this line start a fixture (review 844881e79, condition 2; SR10298)? A fixture runs as the kernel, and some write raw
+/// blocks: an administrator's, or the machine console's. With nobody logged in the answer is `admin_authority`'s: yes only
+/// on a machine that has no administrator yet.
+pub(crate) fn may_start() -> Result<(), alloc::string::String> {
+    use crate::fs::pathauth::{Actor, Refused};
+    match Actor::for_line() {
+        Ok(_) => crate::shell::line_admin("tests"),
+        Err(Refused::Ended) => Err(format!("tests: {}; type it again (-EACCES)", Refused::Ended.clause())),
+        #[cfg(feature = "login")]
+        Err(_) => crate::fs::users::admin_authority("tests").map_err(|w| format!("tests: refused ({}): an administrator can do this (-EACCES)", w)),
+        #[cfg(not(feature = "login"))]
+        Err(w) => Err(format!("tests: refused ({}) (-EACCES)", w.word())),
+    }
+}
+
 /// The `tests` shell verb: `tests` (all) · `tests <name>` · `tests list`.
 pub fn shell_verb(args: &[&str], console: &mut Console) {
+    if args.first().copied() != Some("list") {
+        if let Err(m) = may_start() {
+            return console.println(&m);
+        }
+    }
+    run_verb(args, console);
+}
+
+/// [`shell_verb`] once the right is asked, and the machine's own list (`/boot/TESTS.LIST`, which only the kernel and an
+/// administrator can write), which is no person's line.
+fn run_verb(args: &[&str], console: &mut Console) {
     #[cfg(feature = "login")]
     if !crate::fs::users::desktop_allowed() {
         console.println("tests: refused — finish first-boot setup (root password, then create a user) before the desktop suite runs");
@@ -156,12 +182,6 @@ pub fn shell_verb(args: &[&str], console: &mut Console) {
         let t = TABLE.lock();
         for e in t.iter().flatten() { console.println(&format!("{:<14} {}", e.0, crate::smallfix3::arc_of(e.0))); serial_println!("[tests] list {:<14} {}", e.0, crate::smallfix3::arc_of(e.0)); } // SMALLFIX3 (B416): each fixture with its arc. QEMUSKIP (B558/B613): and on the wire — the serial door never sees a routed verb's console (LINE-NEUTRAL append, before this comment)
         console.println(&format!("{} deferred, {} ran at boot", deferred_count(), AT_BOOT.load(Ordering::Relaxed))); serial_println!(":: TESTS: list n={} deferred={} at_boot={} ::", t.iter().flatten().count(), deferred_count(), AT_BOOT.load(Ordering::Relaxed)); // QEMUSKIP (B558/B613): the list's tail on the wire (LINE-NEUTRAL append, before this comment)
-        return;
-    }
-    // QUARRYPRINCIPAL review R1 (SR10298): a fixture runs as the kernel, and some write raw blocks: an administrator's.
-    #[cfg(feature = "login")]
-    if crate::fs::pathauth::Actor::for_line().is_ok_and(|a| !a.is_kernel()) && crate::fs::users::admin_authority("tests").is_err() {
-        console.println("tests: refused (not-admin): an administrator can do this (-EACCES)");
         return;
     }
     let name = args.first().copied(); *ARG.lock() = args.get(1).map(|a| alloc::string::String::from(*a)); #[cfg(feature = "wifi")] arg2_set(args.get(2).copied()); // AUDIOCODEC (SR30): `tests play <fmt>` reads its <fmt> via `arg()`
@@ -6824,7 +6844,7 @@ pub mod bootlist {
     fn exec_tests(words: &[String]) {
         let args: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
         let mut con = crate::console::Console::new();
-        super::shell_verb(&args, &mut con);
+        super::run_verb(&args, &mut con);
     }
 
     /// What holds the list before its next fixture: the lock, the login screen, a `tests` the seat typed.
@@ -8405,7 +8425,8 @@ mod typed_child {
     /// The child's stack, `bootlist-fx`'s size.
     const STACK: usize = 64 * 1024;
     /// The words the child runs; written by [`hand`] before the spawn, taken once by [`child`].
-    static WORDS: crate::sync::Mutex<Option<Vec<String>>> = crate::sync::Mutex::new(None);
+    /// With them, the login generation the line was typed in (SR10298): the run is that login's.
+    static WORDS: crate::sync::Mutex<Option<(Vec<String>, Option<u32>)>> = crate::sync::Mutex::new(None);
     /// A typed run is live on `tests-fx`.
     static LIVE: AtomicBool = AtomicBool::new(false);
 
@@ -8418,7 +8439,7 @@ mod typed_child {
             console.println("tests: a typed run is already on its own task (tests-fx)");
             return true;
         }
-        *WORDS.lock() = Some(args.iter().map(|a| String::from(*a)).collect());
+        *WORDS.lock() = Some((args.iter().map(|a| String::from(*a)).collect(), crate::fs::pathauth::line_session()));
         serial_println!("[tests] typed run handed to task=tests-fx words={}", args.join(" "));
         console.println("tests: running on its own task (tests-fx); the verdicts are on the wire");
         super::bootlist_arm::go("tests-fx", child, 0, Some(STACK));
@@ -8427,10 +8448,15 @@ mod typed_child {
 
     /// The `tests-fx` child: the typed words through `shell_verb` on a scratch console.
     fn child(_arg: usize) {
-        let words = WORDS.lock().take().unwrap_or_default();
+        let (words, typed) = WORDS.lock().take().unwrap_or_default();
         let args: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
         let mut con = crate::console::Console::new();
-        super::shell_verb(&args, &mut con);
+        let line = crate::fs::pathauth::LineMark::enter(typed);
+        if line.is_err() || crate::fs::pathauth::line_ended() {
+            serial_println!("[tests] typed run dropped reason=session-ended");
+        } else {
+            super::run_verb(&args, &mut con);
+        }
         LIVE.store(false, Release);
     }
 }

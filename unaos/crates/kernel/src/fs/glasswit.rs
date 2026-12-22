@@ -412,6 +412,12 @@ fn reviewed(t: &mut Tally, mt: &MountTable, p: &Pair) {
         let _ = mt.put_file(f, b"glassauth\n", who).or_else(|_| mt.put_file(f, b"glassauth\n", KERNEL_PRINCIPAL));
     }
     let laid = mt.stat(own).is_ok() && mt.stat(other).is_ok();
+    // Review 844881e79, condition 2: nobody is logged in here, and an administrator exists.
+    if users::admin_name(&mut [0u8; users::NAME_MAX]).is_none() {
+        t.skip("tests-nobody", "no-administrator-on-this-store");
+    } else {
+        t.probe("tests-nobody", "nobody", "tests", if crate::tests::may_start().is_ok() { "served" } else { "refused" }, false);
+    }
     let app = || Actor::person().map(|a| assoc::opener_as(mt, a.who(), &assoc::object_path(TEXT_PLAIN), TEXT_PLAIN)).unwrap_or_else(|_| (String::from("-"), "-"));
     let ran = as_user(A, &p.pw, || {
         let who = p.a.as_str();
