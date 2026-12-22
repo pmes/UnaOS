@@ -364,7 +364,7 @@ fn fix_resolve(x: i32, _y: i32, _p: &Payload) -> Option<Target> {
 }
 
 fn exists(p: &str) -> bool {
-    crate::shell::vfs_mount_table().stat(p).is_ok()
+    crate::fs::pathauth::Actor::person().is_ok_and(|a| a.stat(p).is_ok()) // QUARRYPRINCIPAL C7 (SR10298): as the person
 }
 
 fn fix_payload(path: &str) -> Payload {

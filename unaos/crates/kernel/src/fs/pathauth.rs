@@ -1075,6 +1075,20 @@ impl Actor {
         crate::fs::filetype::stamp_as_who(&self.mt, path, mime, &self.who)
     }
 
+    /// `stat`'s ctime line, for a path this handle may stat.
+    pub fn say_ctime(&self, console: &mut crate::console::Console, path: &str) {
+        if self.stat(path).is_ok() {
+            crate::fs::unafstime::stat_ctime_line(console, &self.mt, path);
+        }
+    }
+
+    /// A copy carries its source's type (and, within one volume, its own opener).
+    pub fn carry_attrs(&self, src: &str, dst: &str) {
+        if !self.ended() {
+            crate::fs::filetype::carry_as(&self.mt, src, dst, &self.who)
+        }
+    }
+
     /// The native volume's own spelling of `path`; `None` on any other volume. Names only.
     pub fn native_path(&self, path: &str) -> Option<alloc::string::String> {
         let (b, rel) = self.mt.resolve(path).ok()?;
