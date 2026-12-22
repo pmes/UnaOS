@@ -30,23 +30,24 @@ fn bodies_outside_the_road_refuse_by_name() {
     println!("{e}");
 }
 
-/// Face corners are read before edge dihedrals, so each is reached on its own body: a prism whose profile has a 50
-/// degree corner refuses SharpFaceCorner at its cap; a square extruded obliquely (dir (0.3, 0, 1): every face corner at
-/// least 73 degrees) refuses SharpEdge where a cap meets a side at 73.3 degrees.
+/// Face corners are read before edge dihedrals, so each is reached on its own body: a prism whose profile has a 30
+/// degree corner refuses SharpFaceCorner at its cap; a square extruded obliquely (dir (0.7, 0, 1): every face corner at
+/// least 55 degrees) refuses SharpEdge where a cap meets a side at 55.0 degrees. VOLMESH-SHARP-KEYWAY (SR1570), old ->
+/// new: 50 -> 30 degrees and 73.3 -> 55.0 degrees (the general road now takes corners from 36 and edges from 60).
 #[test]
 fn sharp_corners_and_edges_refuse_by_name() {
-    let t = (50.0f64).to_radians();
+    let t = (30.0f64).to_radians();
     let wedge = volmesh_core::Profile { outer: common::lines(&[(0.0, 0.0), (10.0, 0.0), (10.0 * t.cos(), 10.0 * t.sin())]), holes: vec![] };
     let b = extrude(&wedge, 0.0, 5.0);
     let r = mesh_general(&b, &params(2.0), &SizeField::new(), T);
     let Err(e @ Refusal::SharpFaceCorner { degrees, .. }) = r else { panic!("{r:?}") };
-    assert!((degrees - 50.0).abs() < 1e-6, "{degrees}");
+    assert!((degrees - 30.0).abs() < 1e-6, "{degrees}");
     println!("{e}");
     let sq = rect(0.0, 0.0, 10.0, 10.0);
-    let ob = brep_core::extrude(&sq, &volmesh_core::Frame::WORLD, volmesh_core::Vec3::new(0.3, 0.0, 1.0), 10.0, T).unwrap();
+    let ob = brep_core::extrude(&sq, &volmesh_core::Frame::WORLD, volmesh_core::Vec3::new(0.7, 0.0, 1.0), 10.0, T).unwrap();
     let r = mesh_general(&ob, &params(2.0), &SizeField::new(), T);
     let Err(e @ Refusal::SharpEdge { edge, degrees }) = r else { panic!("{r:?}") };
-    let want = (1.0f64 / 0.3).atan().to_degrees();
+    let want = (1.0f64 / 0.7).atan().to_degrees();
     assert!((degrees - want).abs() < 1e-6, "{degrees} vs {want}");
     assert!(ob.edges.iter().any(|x| x.id == edge));
     println!("{e}");

@@ -1,0 +1,1 @@
+wedge 45: valid Ok(()), 6 faces

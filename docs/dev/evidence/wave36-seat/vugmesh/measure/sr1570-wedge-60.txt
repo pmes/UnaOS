@@ -1,0 +1,6 @@
+wedge 60: valid Ok(()), 6 faces
+wedge 60 h 5 q None grade 1.6: OK 0.1s | 1793 T10, rounds 1, dihedral 10.71..164.15, reconcile 4 | 1:inverted(0.0s) | log 
+  stats: surface nodes 305 interior points 142 quality inserted 12 relocated 0 bad 10 -> 0 peeled 0 untangled 0
+  elements under 6 / 9 / 10 degrees: 0 / 0 / 0
+  10.713 deg at (24.587,2.345,17.261): (24.597,4.381,17.728)[interior] (22.500,2.500,17.500)[interior] (23.750,0.000,16.315)[plane2] (27.500,2.500,17.500)[interior]
+  10.908 deg at (4.365,2.877,14.254): (4.758,0.000,15.242)[plane2] (7.500,2.500,12.500)[interior] (3.369,5.836,13.023)[plane5] (1.831,3.172,16.250)[plane5]

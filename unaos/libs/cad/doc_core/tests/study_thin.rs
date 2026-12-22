@@ -75,3 +75,69 @@ fn a_thin_wall_past_the_limit_is_refused_before_meshing() {
     assert_eq!(rounds, 0, "refused before any round");
     assert!(e.contains("ThinWall: the wall between [operand 0 [extrude cap_start 0 0]] and [") && e.contains("is 1.000 mm thick at (") && e.contains("past the limit of 500"), "{e}");
 }
+
+/// FORECAST-FACE-WORDS (LEDGER SR1564): the SR1520 enclosure (2 mm walls, its 1 mm lip). The forecast named the lip's faces
+/// by sketch entity number (`[operand 1 [swept extrude 58]]`); it names them in the document's own words, and each word is
+/// one a person can type: a load on it replays onto exactly that face.
+const ENCLOSURE: &str = include_str!("../../../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/encl-study.vug");
+
+/// Every `swept <op> <entity>` in `w` names its entity by a statement id the document declares, never a number.
+fn entities_by_id(w: &str, doc: &str) -> bool {
+    let ids: Vec<&str> = doc.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
+    w.split("[swept ").skip(1).all(|t| {
+        let e = t.split_whitespace().nth(1).unwrap_or("").trim_end_matches(']');
+        !e.is_empty() && !e.chars().all(|c| c.is_ascii_digit()) && ids.contains(&e)
+    })
+}
+
+/// The document with one load on each word, replayed: the brep `Id` of the face each load's word resolves to.
+fn typed(words: &[String]) -> Vec<u64> {
+    let mut text = String::from(ENCLOSURE);
+    for (k, w) in words.iter().enumerate() {
+        text.push_str(&format!("load find{k} study=t1 face={w} force=[0 1 0]\n"));
+    }
+    let r = replay(&read(&text).unwrap(), Tol::default());
+    assert!(r.failures.is_empty(), "every word the forecast says is one the document reads: {:?}", r.failures.iter().map(|f| f.to_string()).collect::<Vec<_>>());
+    let s = &r.studies[0];
+    s.loads.iter().skip(1).map(|(_, l)| s.body.faces[s.body.resolve_face(l.face().unwrap()).unwrap() as usize].id.0).collect()
+}
+
+#[test]
+fn the_enclosure_names_its_thinnest_wall_in_its_own_words() {
+    let doc = read(ENCLOSURE).unwrap();
+    let st = replay(&doc, Tol::default()).studies[0].clone();
+    let fc = doc_core::forecast_study(&st, Tol::default()).expect("the general road").expect("a forecast");
+    let said = doc_core::forecast_words(&fc);
+    println!("{said}");
+    let w = &fc.walls[0];
+    assert!((w.gap - 0.993).abs() < 5e-4, "the lip's wall: {}", w.gap);
+    assert!(said.contains(&format!("between {} and {}", w.faces[0], w.faces[1])), "{said}");
+    for f in &w.faces {
+        assert!(entities_by_id(f, ENCLOSURE), "a face named by an entity number: {f}");
+    }
+    assert_eq!(typed(&w.faces.to_vec()), w.ids.iter().map(|i| i.0).collect::<Vec<_>>(), "each word replays onto its own face");
+}
+
+/// Past a cap of 100,000 (its forecast is about 127,000) the enclosure is refused before any round, the wall's faces in
+/// the document's words.
+#[test]
+fn the_enclosures_thin_wall_refusal_names_its_faces_in_its_own_words() {
+    let doc = read(ENCLOSURE).unwrap();
+    let st = replay(&doc, Tol::default()).studies[0].clone();
+    let mut rounds = 0;
+    let mut w = |p: &Progress| {
+        if p.words.starts_with("meshing (round") {
+            rounds += 1;
+        }
+        true
+    };
+    let e = solve_study_watched(&st, Limits::new(100_000, 1 << 30), Tol::default(), &mut w).map(|_| ()).unwrap_err().to_string();
+    println!("{e}");
+    assert_eq!(rounds, 0, "refused before any round");
+    let between = e.split("ThinWall: the wall between ").nth(1).expect("the ThinWall sentence");
+    let (a, rest) = between.split_once(" and ").unwrap();
+    let b = rest.split(" is ").next().unwrap();
+    for f in [a, b] {
+        assert!(f.starts_with('[') && entities_by_id(f, ENCLOSURE), "a face named by an entity number: {f}");
+    }
+}

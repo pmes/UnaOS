@@ -1,0 +1,5 @@
+part-way flat 38: valid Ok(()), 8 faces
+part-way flat 38 h 5 q None grade 1.6: OK 0.1s | 2124 T10, rounds 1, dihedral 10.14..164.35, reconcile 5 | 1:inverted(0.1s) | log 
+  stats: surface nodes 348 interior points 162 quality inserted 26 relocated 1 bad 24 -> 2 peeled 0 untangled 0
+  elements under 6 / 9 / 10 degrees: 0 / 0 / 0
+  10.139 deg at (33.650,14.856,16.426): (36.250,14.399,17.169)[plane7] (32.500,13.962,17.728)[plane7] (33.788,16.094,15.000)[plane7] (32.061,14.969,15.807)[interior]

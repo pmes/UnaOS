@@ -7,11 +7,14 @@ You can cut the keyway in the middle of the shaft or run it out through the end.
 The keyed shaft also leaves as STEP and comes back with the same volume, bit for bit. Everything the program could already build comes out bit for bit the same as before.
 
 **What it cannot do yet.**
-- A keyed shaft cannot be stress-tested yet. A keyway's walls meet the round surface at about 80 degrees, and the mesher only takes edges of 90 degrees or more. If you ask for the study, the program says so in plain words: "this part can be modelled and exported but not yet studied". The mesher fix has been handed to the mesher's own work.
+- A flat that stops part way along a shaft cannot be stress-tested yet. It leaves a corner of about 34 degrees, and the mesher takes 36 or more. The program says so in plain words. A cut wider than half the shaft is refused the same way.
 - A slot with walls pointing at the shaft's centre already meshes and studies, about 22 seconds for 27,000 elements. Its highest stress is at the shoulder fillet, not at the slot.
 - A cross hole through the shaft, and a keyway with round ends, are still refused. The way to build them exactly is worked out and written down. They come next, after the mesher work.
 - A real keyway has a small radius at its bottom corners. That radius cannot be added yet, and it is on the list.
 
 **Also new (SR1561).** You can chamfer the whole outline of a rounded pocket, block or boss in one go. Before, you could only round it. The volumes match the formulas. Stress-testing a part chamfered this way has not been tried yet.
 
-**Pictures.** `frames/keyway-closed.png`, `frames/keyway-runout.png`, `frames/radial-slot-study.png`. None of them shows a keyed shaft studied, because it is not.
+**New (SR1571): a keyed shaft can now be stress-tested.** The mesher's own work now takes the 80 degree edges of a keyway. The SR1520 shaft with its keyway meshes and solves in about 20 seconds. Pulled with 1 kN, the stress away from the keyway is 4.973 MPa, and force over area by hand gives 4.974.
+The highest stress is at the shoulder. The stress in the sharp bottom corner of the keyway is not a number to trust: it keeps growing as the mesh gets finer, as it does in any perfectly sharp corner. A real keyway has a small radius there, and that is still to come. For now the screen does not warn about the keyway corner when the peak is somewhere else.
+
+**Pictures.** `frames/keyway-closed.png`, `frames/keyway-runout.png`, `frames/radial-slot-study.png`, and the keyed shaft studied: `frames/keyed-shaft-study.png`.

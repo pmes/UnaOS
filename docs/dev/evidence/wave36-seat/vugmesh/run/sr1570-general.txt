@@ -1,0 +1,75 @@
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 2.58s
+     Running tests/general.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugmesh/debug/build/volmesh_core/bcf1ff0e6df050ae/out/general-bcf1ff0e6df050ae)
+
+running 6 tests
+| fixture | nodes | T10 | dihedral min .. max | worst det J / 6V | flat area rel | curved area rel | volume rel | rounds (why) | quality ins / relocated / bad before -> after | ms |
+| fixture | h | swept T10 | general T10 | swept volume rel | general volume rel | swept dihedral | general dihedral |
+n 2: 2894 T10, volume rel 1.1011972967390606e-5, wall area rel 7.733275873885001e-5, 1588 ms
+| (a) bar 10x10x100 | 4428 | 2697 | 10.19 .. 163.42 | 1.0000 | 6.8e-16 | 0.0e0 | 5.1e-15 | 1 [] | 24 / 1 / 30 -> 0 | 2651 |
+| bar x100 | 5 | 960 | 2697 | 9.1e-16 | 5.3e-15 | 26.57 .. 129.23 | 10.19 .. 163.42 |
+n 4: 10101 T10, volume rel 8.366562555965526e-7, wall area rel 5.947176549074352e-6, 4872 ms
+| (b) plate 40x30x10 minus r5 | 14790 | 10101 | 10.17 .. 163.63 | 0.0054 | 1.0e-6 | 5.9e-6 | 8.4e-7 | 2 ["tiling"] | 91 / 18 / 93 -> 10 | 5097 |
+| (b) Kirsch quarter t5 | 6392 | 3280 | 10.05 .. 164.13 | 0.6373 | 1.4e-7 | 4.0e-6 | 6.0e-8 | 3 ["protection vertex", "tiling"] | 42 / 1 / 37 -> 0 | 4503 |
+| (c) L bracket | 9639 | 6362 | 10.01 .. 165.32 | 1.0000 | 1.2e-15 | 0.0e0 | 1.4e-15 | 2 ["protection wall"] | 47 / 9 / 50 -> 13 | 2213 |
+bar minus r 2: mesh: 71666 nodes (9221 corners), 50923 T10, dihedral 5.01 .. 166.67 deg, min face angle 22.72 deg, volume 2623.013654 mm3 (body 2623.008882); 1 round(s), 477 quality insertions, 157 relocations, 0 peeled, 6 untangling moves, 95 bad left; log []
+| (d) boss r5 | 14615 | 10037 | 10.09 .. 166.91 | 0.7323 | 6.0e-6 | 6.3e-6 | 7.8e-7 | 1 [] | 76 / 9 / 92 -> 10 | 2587 |
+Report { jac_min: 0.004796424999171656, flat_area_worst: 8.597695939671863e-7, curved_area_worst: 6.3004849094712005e-6, volume_rel: 1.8193741876281115e-6, edges_checked: 15 }
+test a_curved_element_its_wall_inverts_is_untangled ... ok
+| (e) fillet r3 | 8680 | 5645 | 10.05 .. 163.97 | 0.8643 | 1.2e-7 | 6.5e-6 | 7.7e-8 | 1 [] | 46 / 8 / 41 -> 2 | 1643 |
+| quarter plate x2 | 5 | 4935 | 15706 | 3.9e-7 | 2.1e-8 | 17.78 .. 130.92 | 10.17 .. 164.78 |
+n 8: 33648 T10, volume rel 5.599002231189635e-8, wall area rel 3.9928133228913345e-7, 15829 ms
+  n 2 -> 4: observed rate: volume 3.718, wall area 3.701 (theory 4)
+  n 4 -> 8: observed rate: volume 3.901, wall area 3.897 (theory 4)
+test curved_volume_converges_at_the_quadratic_rate ... ok
+plate minus r5: hole-wall nodes largest |r - 5| = 2.6645352591003757e-15 mm
+| (f) round pocket r5 | 15402 | 10623 | 10.01 .. 165.03 | 0.3519 | 3.1e-6 | 5.3e-6 | 4.4e-7 | 2 ["tiling"] | 134 / 47 / 155 -> 36 | 4084 |
+| annulus x10 | 5 | 930 | 3868 | 2.7e-5 | 5.2e-6 | 16.23 .. 146.57 | 10.02 .. 165.15 |
+| (f) square pocket | 3018 | 1705 | 10.92 .. 160.69 | 1.0000 | 5.7e-16 | 0.0e0 | 5.0e-16 | 1 [] | 25 / 0 / 24 -> 0 | 893 |
+| wall revolved | 5 | 2886 | 2625 | 7.1e-6 | 7.8e-6 | 19.14 .. 140.62 | 10.07 .. 163.59 |
+| (h) thin 20x10x1 at h5 | 2784 | 1379 | 10.23 .. 164.18 | 1.0000 | 2.8e-16 | 0.0e0 | 2.8e-16 | 2 ["protection vertex"] | 23 / 0 / 27 -> 4 | 746 |
+Kirsch quarter: hole-wall nodes largest |r - 10| = 1.7763568394002505e-15 mm
+| (k) wedge edge 80 | 3465 | 2065 | 10.00 .. 163.32 | 1.0000 | 6.2e-16 | 0.0e0 | 7.3e-15 | 1 [] | 18 / 0 / 14 -> 0 | 716 |
+| (k) wedge edge 70 | 3258 | 1946 | 10.16 .. 160.74 | 1.0000 | 4.7e-16 | 0.0e0 | 6.0e-15 | 1 [] | 16 / 0 / 16 -> 0 | 709 |
+| shaft revolved | 4.5 | 3094 | 3266 | 8.4e-5 | 6.0e-5 | 15.07 .. 146.90 | 10.05 .. 163.52 |
+kite: Err(Brep(Euler { shell: 0, chi: 1 }))
+hemisphere: UnsupportedSurface: face Id(6) is a Sphere; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them (a sphere is not taken)
+cone frustum: SharpEdge: the faces at edge Id(4) meet at 26.57 degrees; the general mesher takes edges of at least 60 degrees
+test every_swept_fixture_on_both_roads ... ok
+| (k) wedge edge 60 | 3013 | 1793 | 10.71 .. 164.15 | 1.0000 | 5.0e-16 | 0.0e0 | 6.5e-15 | 1 [] | 12 / 0 / 10 -> 0 | 672 |
+| (k) flat corner 40 | 3450 | 2046 | 11.05 .. 162.23 | 1.0000 | 3.6e-15 | 0.0e0 | 6.7e-15 | 1 [] | 13 / 0 / 14 -> 0 | 885 |
+| (k) flat corner 36 | 3425 | 2032 | 10.33 .. 161.55 | 1.0000 | 1.1e-15 | 0.0e0 | 7.3e-15 | 1 [] | 13 / 0 / 13 -> 0 | 881 |
+band over the fixtures: dihedral 10.002 .. 166.912; flat area worst 5.98205944775122e-6; curved area worst 6.46214538981608e-6; curved volume worst 8.366562555965526e-7
+test every_fixture_meshes_and_holds_its_closed_forms ... ok
+plain bar: swept, mesh: 533 nodes (91 corners), 288 T10, min 2D angle 45.00 deg, min dihedral 26.57 deg, volume 3000.000000 mm3 (body 3000.000000); filleted bar: general, mesh: 38833 nodes (5040 corners), 27644 T10, dihedral 10.01 .. 165.10 deg, min face angle 22.89 deg, volume 2974.246628 mm3 (body 2974.247780); 3 round(s), 143 quality insertions, 41 relocations, 6 peeled, 0 untangling moves, 52 bad left
+test mesh_body_chooses_the_road ... ok
+plate: digest 0x222f2b44337b4b26 twice
+bracket: digest 0x735b774cef5c5804 twice
+test hole_walls_are_on_their_circles_and_meshes_are_deterministic ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.54s
+
+     Running tests/general_refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugmesh/debug/build/volmesh_core/846fdfb99047690b/out/general_refuse-846fdfb99047690b)
+
+running 4 tests
+SharpFaceCorner: face Id(16) has a 30.00 degree corner at vertex Id(1); the general mesher takes face corners of at least 36 degrees
+SharpEdge: the faces at edge Id(12) meet at 55.01 degrees; the general mesher takes edges of at least 60 degrees
+MultipleSolids: the body is 2 separate solids; a mesh for analysis is one solid
+test sharp_corners_and_edges_refuse_by_name ... ok
+MeshTooCoarse: Edge { id: Id(10) } at h 5 spans more than 45 degrees per element edge; h 3.926991 passes
+UnsupportedSurface: face Id(4) is a Sphere; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them (a sphere is not taken)
+test bodies_outside_the_road_refuse_by_name ... ok
+test size_field_refusals_name_what ... ok
+NotConforming: the mesh did not conform to the body within 1 rounds; it never settled near (16.250, 6.250, 0.000), where the protection vertex check failed in 1 of them
+test the_round_bound_refuses_not_conforming ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+

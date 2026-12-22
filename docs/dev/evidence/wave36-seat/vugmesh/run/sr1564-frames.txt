@@ -1,0 +1,21 @@
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 3m 23s
+     Running tests/vugmesh_frames.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugmesh/release/build/vug-view/ae8436d491232c51/out/vugmesh_frames-ae8436d491232c51)
+
+running 1 test
+01-enclosure-forecast: meshing: about 63649 to 254596 elements, about 498 to 1990 MB, minutes; the thinnest wall 0.993 mm between [operand 1 [swept extrude ma0]] and [operand 1 [swept extrude na0]] at (77.804, 4.249, 32.517)
+03-filleted-enclosure-forecast: meshing: about 534139 to 2136558 elements, about 4173 to 16692 MB, tens of minutes or more; the thinnest wall 0.435 mm between [operand 0 [operand 1 [swept extrude ia0]]] and [blend fillet [edge [operand 0 [operand 1 [extrude cap_end 0 0]]] [operand 0 [operand 1 [swept extrude il1]]]]] at (78.000, 5.000, 3.000)
+05-shelled-enclosure-forecast: meshing: about 72839 to 291358 elements, about 570 to 2277 MB, minutes; the thinnest wall 0.949 mm between [operand 0 [inner [swept extrude oa0]]] and [operand 1 [swept extrude ma0]] at (77.503, 3.347, 30.935)
+cannot run: study t1 (line 90) did not mesh: ThinWall: the wall between [operand 0 [operand 1 [swept extrude ia0]]] and [blend fillet [edge [operand 0 [operand 1 [extrude cap_end 0 0]]] [operand 0 [operand 1 [swept extrude il1]]]]] is 0.435 mm thick at (78.000, 5.000, 3.000); it needs elements of at most 0.652 mm there, and the mesh then needs about 1068279 elements, past the limit of 400000: raise the limit, thicken the wall, or study a smaller part
+test frames_the_walls_in_the_documents_words ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.22s
+

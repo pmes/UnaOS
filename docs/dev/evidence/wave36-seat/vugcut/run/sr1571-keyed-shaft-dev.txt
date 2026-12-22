@@ -1,0 +1,27 @@
+load-gate: load 1.48 avail 15442 MB disk 16G at 02:17:18
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 0.36s
+     Running tests/keyway.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut2/debug/build/doc_core/e9821151d9803114/out/keyway-e9821151d9803114)
+
+running 2 tests
+test a_cut_the_mesher_refuses_says_it_is_not_yet_studied ... ok
+meshing: about 409 to 1636 elements, about 4 to 13 MB, seconds; the thinnest wall 3.426 mm between [operand 0 [swept revolve l5]] and [operand 1 [extrude cap_end 0 0]] at (24.375, -2.000, 8.500)
+h 10: 1451 T10, 3.1 s; peak 3.059 MPa at (0.000, -2.000, 11.832), patch gap 0.068
+  7062 DOF; meshed at 0.8 s; general mesh: 2354 nodes (351 corners), 1451 T10, dihedral 10.18 .. 163.62 deg, min face angle 21.59 deg, volume 13157.529569 mm3 (body 13158.374987); 4 round(s), 18 quality insertions, 6 relocations, 0 peeled, 0 untangling moves, 6 bad left
+  the highest stress is where a held face or point meets the free part, where the stress does not settle as the mesh is refined; it is not a reliable number: read the stress a little away from it
+floor edge 2.295 at [15.107, -2.000, 8.500], patch gap there 0.0035
+meshing: about 18962 to 75848 elements, about 149 to 593 MB, minutes
+meshing: about 18955 to 75820 elements, about 149 to 593 MB, minutes
+test a_keyed_shaft_studies ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 5.07s
+

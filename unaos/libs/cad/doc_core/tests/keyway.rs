@@ -3,8 +3,9 @@
 
 //! CUT-CURVED (LEDGER SR1559): the SR1520 shaft's keyways replay (they refused `partial cut across a curved face`): a
 //! closed keyway and a run-out keyway against the prism-minus-segment formula; the shaft's cylinder stays ONE face, so
-//! the word written before the cut still names it after; the keyed shaft meshes by the general road and studies, its
-//! peak at the keyway's floor edge said as a sharp inside corner, never as a strength figure.
+//! the word written before the cut still names it after; the keyed shaft meshes by the general road (SR1570's edge
+//! limit) and STUDIES through the document (SR1571): F / A away from the keyway, the stress at the keyway's floor edge
+//! read with its patch gap and never called a strength figure. A cut the mesher still refuses says so.
 
 use doc_core::{Limits, Progress, Tol, read, replay, solve_study_watched};
 
@@ -138,19 +139,122 @@ fn fault(text: &str) -> String {
     }
 }
 
-/// VOLMESH-SHARP-KEYWAY (owed): the keyed shaft is modelled and exported, and its study says why it is not studied.
+/// SR1571: a part-way flat's 33.56 degree corner (under the mesher's 36), and a cut wider than half the shaft (14 wide in
+/// r 12: its wall meets the shaft at 54.31 degrees, under 60), are modelled and exported, and the study says so.
 #[test]
-fn a_keyed_shaft_says_it_is_not_yet_studied() {
-    let said = fault(&study_text(4.0));
-    assert!(
-        said.ends_with("; a keyway's wall meets the shaft at 80.41 degrees; the mesher takes convex edges of 90 degrees or more: this part can be modelled and exported but not yet studied"),
-        "{said}"
-    );
+fn a_cut_the_mesher_refuses_says_it_is_not_yet_studied() {
     let said = fault(&with_cut(FLAT));
     assert!(
-        said.ends_with("; the cut into the shaft leaves a 33.56 degree corner; the mesher takes face corners of 60 degrees or more: this part can be modelled and exported but not yet studied"),
+        said.ends_with("; the cut into the shaft leaves a 33.56 degree corner; the mesher takes face corners of 36 degrees or more: this part can be modelled and exported but not yet studied"),
         "{said}"
     );
+    let said = fault(&study_text(4.0).replace("y=-2\n", "y=-7\n").replace("y=2\n", "y=7\n"));
+    assert!(
+        said.ends_with("; the cut's wall meets the shaft at 54.31 degrees; the mesher takes convex edges of 60 degrees or more: this part can be modelled and exported but not yet studied"),
+        "{said}"
+    );
+}
+
+/// The shaft (its shoulder and end filleted / chamfered when `dressed`), its keyway from x0 to x1, fixed at x 0 and
+/// PULLED by 1 kN along the axis at x 60: F / A is the hand value away from the keyway, the shoulder and the ends.
+fn pulled_text(dressed: bool, x0: f64, x1: f64, h: f64, quarter: u32) -> String {
+    let dress = if dressed {
+        "chamfer ch on=sh edges=[[edge [swept revolve l2] [swept revolve l3]]] d1=1 d2=1
+fillet fs on=ch edges=[[edge [swept revolve l3] [swept revolve l4]]] r=1
+"
+    } else {
+        ""
+    };
+    format!(
+        "{SHAFT}{dress}{}material m1 of=sh lib=steel-s235
+study t1 of=sh h={h} quarter={quarter}
+support root study=t1 kind=fixed face=[swept revolve l6]
+load tip study=t1 face=[swept revolve l2] force=[1000 0 0]
+",
+        keyway("sh", x0, x1)
+    )
+}
+
+/// The mesher's own reproduction (fea_core tests/sharp_keyway.rs) as a document: r 12 x 60, the keyway 4 wide, its floor
+/// at z 8.5, the full length (`len`, 60 there), fixed at one end, 1 kN along the axis.
+fn plain_text(len: f64, h: f64, quarter: u32) -> String {
+    let shaft = SHAFT.replace("point c sketch=s1 x=60 y=8\npoint d sketch=s1 x=30 y=8\npoint e sketch=s1 x=30 y=12\n", "point c sketch=s1 x=60 y=12\n");
+    let shaft = shaft.replace("line l3 sketch=s1 a=c b=d\nline l4 sketch=s1 a=d b=e\nline l5 sketch=s1 a=e b=f\n", "line l5 sketch=s1 a=c b=f\n").replace("x=60", &format!("x={len}"));
+    format!(
+        "{shaft}{}material m1 of=sh lib=steel-s235
+study t1 of=sh h={h} quarter={quarter}
+support root study=t1 kind=fixed face=[swept revolve l6]
+load tip study=t1 face=[swept revolve l2] force=[1000 0 0]
+",
+        keyway("sh", -1.0, len + 1.0).replace("length=3.5", "length=4.5")
+    )
+}
+
+/// A studied keyed shaft's figures: the mean axial stress of the nodes within `half` of a section x, against F / A there.
+fn mean_sxx(s: &doc_core::Solved, x: f64, half: f64) -> f64 {
+    let m = s.mesh.mesh();
+    let at: Vec<usize> = (0..m.nodes.len()).filter(|&i| (m.nodes[i].x - x).abs() < half).collect();
+    assert!(!at.is_empty(), "nodes at x {x}");
+    at.iter().map(|&i| s.result.nodal_stress[i][0]).sum::<f64>() / at.len() as f64
+}
+
+/// The highest von Mises on the keyway's two floor edges (y -+ 2, z `zf`), where, and the patch gap THERE (the largest
+/// |recovered - reported| on the elements holding that node over its value: fea_core `patch_gap`'s rule at this node).
+fn keyway_root(s: &doc_core::Solved, zf: f64) -> (f64, [f64; 3], f64) {
+    let m = s.mesh.mesh();
+    let r = &s.result;
+    let on = |i: usize| (m.nodes[i].z - zf).abs() < 1e-6 && (m.nodes[i].y.abs() - 2.0).abs() < 1e-6;
+    let n = (0..m.nodes.len()).filter(|&i| on(i)).max_by(|&a, &b| r.nodal_von_mises[a].total_cmp(&r.nodal_von_mises[b])).expect("a node on a floor edge");
+    let v = r.nodal_von_mises[n];
+    let gap = m.tets.iter().filter(|t| t.contains(&(n as u32))).flat_map(|t| t.iter().map(|&j| j as usize)).map(|j| (r.estimate.recovered_von_mises[j] - r.nodal_von_mises[j]).abs()).fold(0.0, f64::max);
+    (v, [m.nodes[n].x, m.nodes[n].y, m.nodes[n].z], gap / v)
+}
+
+/// SR1571: a keyed shaft STUDIED through the document (r 12, 30 long, the keyway its full length; 7,062 DOF): the mean
+/// axial stress at mid length is F / A of the keyed section (measured 0.37 % under it at this coarse mesh), and the
+/// SR1520 shaft itself, dressed and keyed, is forecast instead of refused.
+#[test]
+fn a_keyed_shaft_studies() {
+    let s = solve(&plain_text(30.0, 10.0, 2), 10.0, Limits { elements: 20_000, bytes: 1 << 29, check_dofs: 0 });
+    let (a, r, zb) = (2.0f64, 12.0f64, 8.5f64);
+    let area = std::f64::consts::PI * 144.0 - (a * (r * r - a * a).sqrt() + r * r * (a / r).asin() - 2.0 * a * zb);
+    let (m, want) = (mean_sxx(&s, 15.0, 3.0), 1000.0 / area);
+    assert!(((m - want) / want).abs() < 0.005, "{m} vs {want}");
+    let (v, at, gap) = keyway_root(&s, zb);
+    println!("floor edge {v:.3} at {at:.3?}, patch gap there {gap:.4}");
+    assert!((at[1].abs() - 2.0).abs() < 1e-6 && gap < 0.05, "the root reads with its patch gap: {gap}");
+    for (x0, x1) in [(5.0, 25.0), (-1.0, 25.0)] {
+        let r = replay(&read(&pulled_text(true, x0, x1, 4.0, 2)).unwrap(), Tol::default());
+        assert!(r.failures.is_empty());
+        let fc = doc_core::forecast_study(&r.studies[0], Tol::default()).expect("the general road").expect("a forecast, not a refusal");
+        println!("{}", doc_core::forecast_words(&fc));
+    }
+}
+
+/// SR1571 the measure (release, one size at a time): the SR1520 / SR1559 keyed shafts through the document.
+#[test]
+#[ignore = "release: the keyed shaft documents studied, h 4 to 2"]
+fn the_keyed_shafts_study() {
+    let a8 = 1000.0 / (std::f64::consts::PI * 64.0);
+    for (name, text) in [
+        ("bent, closed keyway, dressed, h 4 q2", study_text(4.0)),
+        ("pulled, closed keyway, plain shoulder, h 4 q2", pulled_text(false, 5.0, 25.0, 4.0, 2)),
+        ("pulled, closed keyway, dressed, h 4 q2", pulled_text(true, 5.0, 25.0, 4.0, 2)),
+        ("pulled, run-out keyway, dressed, h 4 q2", pulled_text(true, -1.0, 25.0, 4.0, 2)),
+        ("pulled, closed keyway, dressed, h 2 q4", pulled_text(true, 5.0, 25.0, 2.0, 4)),
+    ] {
+        println!("== {name}");
+        let h: f64 = name.split(" h ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+        let s = solve(&text, h, Limits::new(400_000, 1 << 31));
+        let (v, at, gap) = keyway_root(&s, 9.5);
+        println!("  keyway floor edge: von Mises {v:.3} at {at:.3?}, patch gap there {gap:.3}; r 8 at x 45: mean sxx {:.4} against F / A {a8:.4}", mean_sxx(&s, 45.0, 2.0));
+    }
+    println!("== the mesher's reproduction as a document, h 2 q4");
+    let s = solve(&plain_text(60.0, 2.0, 4), 2.0, Limits::new(400_000, 1 << 31));
+    let (a, r, zb) = (2.0f64, 12.0f64, 8.5f64);
+    let area = std::f64::consts::PI * 144.0 - (a * (r * r - a * a).sqrt() + r * r * (a / r).asin() - 2.0 * a * zb);
+    let (v, at, gap) = keyway_root(&s, 8.5);
+    println!("  mean sxx at mid length {:.4} against F / A {:.4}; floor edge {v:.3} at {at:.3?}, patch gap {gap:.3}", mean_sxx(&s, 30.0, 1.0), 1000.0 / area);
 }
 
 /// The uncut shaft's refusals keep their words (the sentence is added only at a cut face).
@@ -183,16 +287,20 @@ fn the_radial_slot_studies() {
     solve(&with_cut(&wedge()), 4.0, Limits::new(400_000, 1 << 30));
 }
 
-fn solve(text: &str, h: f64, limits: Limits) {
+fn solve(text: &str, h: f64, limits: Limits) -> doc_core::Solved {
     let tol = Tol::default();
     let r = replay(&read(text).unwrap(), tol);
     assert!(r.failures.is_empty(), "{:?}", r.failures.iter().map(|f| f.to_string()).collect::<Vec<_>>());
     let mut words: Vec<String> = Vec::new();
+    let t0 = std::time::Instant::now();
+    let mut meshed = None;
     let mut w = |p: &Progress| {
         words.push(p.words.clone());
+        if p.stage != doc_core::StudyStage::Meshing && meshed.is_none() {
+            meshed = Some(t0.elapsed().as_secs_f64());
+        }
         true
     };
-    let t0 = std::time::Instant::now();
     let s = solve_study_watched(&r.studies[0], limits, tol, &mut w).unwrap_or_else(|e| panic!("h {h}: {e}"));
     if let Some(first) = words.iter().find(|x| x.starts_with("meshing: about ")) {
         println!("{first}");
@@ -207,7 +315,10 @@ fn solve(text: &str, h: f64, limits: Limits) {
         s.peak.at.z,
         s.peak.patch_gap
     );
+    let n = s.mesh.mesh().nodes.len();
+    println!("  {} DOF; meshed at {:.1} s; {}", 3 * n, meshed.unwrap_or(0.0), s.mesh);
     for x in s.peak.sentences() {
         println!("  {x}");
     }
+    s
 }
