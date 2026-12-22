@@ -29,7 +29,8 @@ const TAG: &str = "ring-3 boot battery";
 
 const IDLE: u32 = 0;
 const OPEN: u32 = 1;
-/// No FAT volume at all: the legs run and make their own no-volume decision.
+/// No FAT volume when the battery started: the legs run and answer "no volume" themselves. One that appears later (a
+/// stick, a slow card) is not theirs: [`top`] keeps answering `NoDisk`, so no leg writes a fixed name in its root.
 const NO_VOLUME: u32 = 2;
 const REFUSED: u32 = 3;
 const CLOSED: u32 = 4;
@@ -53,9 +54,9 @@ fn slot_marked() -> bool {
     SLOT.peek(crate::arch::syscall::battery_row()).is_some_and(|b| b.load(Ordering::Acquire))
 }
 
-/// Would a slot the caller claims now be the battery's?
+/// Would a slot the caller claims now be the battery's? (Without a volume too: its programs get `NoDisk`, not the root.)
 pub fn is_caller() -> bool {
-    STATE.load(Ordering::Acquire) == OPEN && (launcher() || slot_marked())
+    matches!(STATE.load(Ordering::Acquire), OPEN | NO_VOLUME) && (launcher() || slot_marked())
 }
 
 /// A row a battery program had (its mark stays until the slot is claimed again), for BATTERY-SCOPE.
@@ -80,6 +81,7 @@ pub fn top() -> Result<u32, FatError> {
         IDLE => Ok(0),
         OPEN if launcher() || slot_marked() => Ok(TOP.load(Ordering::Acquire)),
         OPEN => Ok(0),
+        NO_VOLUME if launcher() || slot_marked() => Err(FatError::NoDisk),
         REFUSED if launcher() => Err(FatError::NoDisk),
         CLOSED if slot_marked() => Err(FatError::NoDisk),
         _ => Ok(0),
