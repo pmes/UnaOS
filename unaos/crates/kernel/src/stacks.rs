@@ -4,12 +4,15 @@
 //! can never pass as a printed remark again.
 //!
 //! ```text
-//! :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=9312 min_task=shell-run of=16384 task=shell-run -> PASS ::
+//! :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=9312 min_task=shell-run of=16384 task=shell-run -> PASS ::
 //! [stacks] under floor=6144: task=<name> headroom=<bytes> of=<bytes> allow=<NO or the QUEUE row>
 //! ```
 //!
-//! FAIL = `traversed` or `under` is not 0. `traversed` = tasks that used up the whole absorber below their stack (aarch64
-//! `STACK_REDZONE`, 1 KiB; x86 `STACK_GUARD`'s mapped part, or a guard-page death); `task=` then names the first of them.
+//! FAIL = `traversed`, `under` or `unguarded_peak` is not 0. `unguarded_now` / `unguarded_peak` = tasks whose stack has no
+//! guard page's place below it, now and the most at once (aarch64: the static pool was full and the stack is a heap slab,
+//! `arch/aarch64/kstack.rs`; x86 prints `-`: its stacks are guarded one by one and a refusal is in `[stack] guards armed`).
+//! `traversed` = tasks that used up the whole absorber below their stack (aarch64
+//! `STACK_REDZONE`, 3584 B; x86 `STACK_GUARD`'s mapped part, or a guard-page death); `task=` then names the first of them.
 //! `under` = task names whose fewest never-touched bytes fell below [`FLOOR`] with no [`ALLOW`] entry, `allowed` = those
 //! with one; each has its own `[stacks]` line. `entered` = tasks that crossed their floor and were absorbed (in a build
 //! with the paint they are `under` too). `min_headroom` = the lowest of any task, read off the `witness` paint (`?`
@@ -33,7 +36,8 @@ const ON_PURPOSE: [&str; 5] = ["sg-scratch", "lockreg-guard", "lockreg-bind", "u
 /// aarch64, 6144: `__vec_irq` saves 816 B (GPRs 256, FP/SIMD 528, ELR/SPSR/SP_EL0 32) and the handler runs on the same
 /// stack; its deepest path that returns to the task is the load heartbeat, `handle_irq` -> `timer_preempt` ->
 /// `load_witness_emit` -> `pulse5_witness` -> a serial and console print, 4960 B (frames off the Pi ELF by llvm-objdump,
-/// direct calls only). 5776 in all, 368 B margin. There is no guard page here, so the whole path counts. QEMU raspi4b
+/// direct calls only). 5776 in all, 368 B margin. The whole path counts: past the absorber an interrupt's frames would
+/// leave the stack. QEMU raspi4b
 /// delivers no timer interrupt: a reading taken there holds none of it.
 ///
 /// x86, 1024: the CPU pushes 40 B, `timer_interrupt_handler` takes 160 B and its deepest routine callee
@@ -221,16 +225,38 @@ fn read(s: &[u8], i: usize) -> u8 {
 
 static NEXT_MS: AtomicU64 = AtomicU64::new(0);
 static REPEAT_MS: AtomicU64 = AtomicU64::new(0);
-/// What the last line said: `(traversed, entered, min, UNDER_GEN)`.
-static SAID: [AtomicUsize; 4] = [const { AtomicUsize::new(usize::MAX) }; 4];
+/// What the last line said: `(traversed, entered, min, UNDER_GEN, unguarded peak)`.
+static SAID: [AtomicUsize; 5] = [const { AtomicUsize::new(usize::MAX) }; 5];
 
-fn state() -> [usize; 4] {
-    [TRAVERSED.load(Acquire) as usize, ENTERED.load(Acquire) as usize, MIN.load(Relaxed), UNDER_GEN.load(Acquire)]
+fn state() -> [usize; 5] {
+    [TRAVERSED.load(Acquire) as usize, ENTERED.load(Acquire) as usize, MIN.load(Relaxed), UNDER_GEN.load(Acquire), unguarded().1]
+}
+
+/// `(now, peak)` tasks on a stack with no guard page's place below it.
+#[cfg(target_arch = "aarch64")]
+fn unguarded() -> (usize, usize) {
+    crate::arch::kstack::unguarded()
+}
+#[cfg(not(target_arch = "aarch64"))]
+fn unguarded() -> (usize, usize) {
+    (0, 0)
+}
+
+/// `unguarded_now=<n> unguarded_peak=<n>`, or `-` where this file has no count to print.
+struct Unguarded(usize);
+impl core::fmt::Display for Unguarded {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        if cfg!(target_arch = "aarch64") {
+            write!(f, "unguarded_now={} unguarded_peak={}", unguarded().0, self.0)
+        } else {
+            f.write_str("unguarded_now=- unguarded_peak=-")
+        }
+    }
 }
 
 fn say() {
     let now = state();
-    let [t, e, min, _] = now;
+    let [t, e, min, _, ug] = now;
     let (u, a) = under_counts();
     let (who, of) = held(|| if t > 0 { FIRST_WHO.get() } else { MIN_WHO.get() });
     let low = held(|| MIN_WHO.get().0);
@@ -240,12 +266,12 @@ fn say() {
     REPEAT_MS.store(crate::arch::ms().saturating_add(30_000), Relaxed);
     if min == usize::MAX {
         // No task has a reading: a build without the paint, where only the guard readings can speak.
-        let word = if t == 0 { "UNMEASURED" } else { "FAIL" };
-        serial_println!(":: STACKS: traversed={} entered={} floor={} under=? allowed=? min_headroom=? min_task=? of={} task={} -> {} ::", t, e, FLOOR, of, who, word);
+        let word = if t == 0 && ug == 0 { "UNMEASURED" } else { "FAIL" };
+        serial_println!(":: STACKS: traversed={} entered={} floor={} under=? allowed=? {} min_headroom=? min_task=? of={} task={} -> {} ::", t, e, FLOOR, Unguarded(ug), of, who, word);
         return;
     }
-    let word = if t == 0 && u == 0 { "PASS" } else { "FAIL" };
-    serial_println!(":: STACKS: traversed={} entered={} floor={} under={} allowed={} min_headroom={} min_task={} of={} task={} -> {} ::", t, e, FLOOR, u, a, min, low, of, who, word);
+    let word = if t == 0 && u == 0 && ug == 0 { "PASS" } else { "FAIL" };
+    serial_println!(":: STACKS: traversed={} entered={} floor={} under={} allowed={} {} min_headroom={} min_task={} of={} task={} -> {} ::", t, e, FLOOR, u, a, Unguarded(ug), min, low, of, who, word);
     for (w, f) in &UNDER {
         let ((name, of), free) = held(|| (w.get(), f.load(Relaxed)));
         if of == 0 {
@@ -263,7 +289,7 @@ pub fn poll() {
     }
     NEXT_MS.store(ms.saturating_add(1000), Relaxed);
     let now = state();
-    let red = now[0] > 0 || under_counts().0 > 0;
+    let red = now[0] > 0 || now[4] > 0 || under_counts().0 > 0;
     let paint = cfg!(feature = "witness");
     if !red && ((!paint && !crate::census::on(crate::census::SERIAL)) || (paint && now[2] == usize::MAX)) {
         return;

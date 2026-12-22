@@ -31,11 +31,17 @@ SECTIONS
     . = ALIGN(16);
     __bss_end = .;
 
+    /* STACKGUARDPAGE (LEDGER SR10306): the kernel-stack pool (arch/aarch64/kstack.rs). After __bss_end, so the entry's
+       clear, which runs with the caches off, skips its 3.7 MiB: a slot is filled when it is handed out. */
+    .kstacks (NOLOAD) : ALIGN(4096) { *(.kstacks) }
+
     /* Initial stack: reserved ABOVE __bss_end so the BSS clear (which covers only
        __bss_start..__bss_end) never wipes the stack we set SP to. 512 KiB, grows down. */
     . = ALIGN(4096);
     . = . + 0x80000;
     __stack_top = .;
+    /* The kernel heap starts at 32 MiB (boot.rs MEM_REGIONS). */
+    ASSERT(__stack_top <= 0x2000000, "the kernel image and its stacks reach the heap at 32 MiB")
 
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.eh_frame_hdr) *(.interp) *(.dynamic) *(.dynsym) *(.dynstr) *(.hash) *(.gnu.hash) }
 }

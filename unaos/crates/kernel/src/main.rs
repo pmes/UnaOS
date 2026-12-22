@@ -758,7 +758,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             //
             //   * 32 KiB (the old size) OVERRAN with a card present. `[u7stk] at=after:k1_persist` read hw=32768
             //     headroom=0 in every carded capture from 2026-12-14 on, with `[redzone] LOW-REDZONE TRAVERSED
-            //     task=69:u7-launch`. There is no guard page here: past the 1 KiB absorber the overrun writes into the
+            //     task=69:u7-launch`. There was no guard page then: past the 1 KiB absorber the overrun wrote into the
             //     heap block below, without a fault.
             //   * The chain is the UnaFS bind on the launcher's own stack, frame sizes read off the aarch64 ELF
             //     (llvm-objdump): k1_persist_launcher 1392 + native_rebuild_into_owned 1488 + native_acl_list 3616

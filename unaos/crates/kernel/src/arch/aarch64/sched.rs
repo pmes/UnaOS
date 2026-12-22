@@ -21,6 +21,7 @@
 //     Like the SGI IPIs, timer delivery is metal-only (QEMU won't deliver it), so on QEMU the APs
 //     run their demo tasks to completion sequentially and on the Pi they interleave (preemption).
 
+use super::kstack::KStack;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -38,7 +39,7 @@ use super::percpu::{self, NUM_CPUS};
 use super::timer;
 
 /// Per-thread kernel stack. 16 KiB matches the x86 scheduler.
-const TASK_STACK_SIZE: usize = 16 * 1024; const STACK_REDZONE: usize = 1024; const STACK_HIGHGUARD: usize = 512; const GUARD_FILL: u8 = 0x5A; static GUARD_LO_REPORTS: AtomicU32 = AtomicU32::new(0); static GUARD_HI_REPORTS: AtomicU32 = AtomicU32::new(0); static GUARD_LO_LAST: AtomicU64 = AtomicU64::new(u64::MAX); static GUARD_HI_LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+const TASK_STACK_SIZE: usize = 16 * 1024; const STACK_REDZONE: usize = super::kstack::ABSORBER; const STACK_HIGHGUARD: usize = super::kstack::HIGH_GUARD; const GUARD_FILL: u8 = 0x5A; static GUARD_LO_REPORTS: AtomicU32 = AtomicU32::new(0); static GUARD_HI_REPORTS: AtomicU32 = AtomicU32::new(0); static GUARD_LO_LAST: AtomicU64 = AtomicU64::new(u64::MAX); static GUARD_HI_LAST: AtomicU64 = AtomicU64::new(u64::MAX);
 
 // =============================================================================================
 // U7STK — the kernel-stack HIGH-WATER instrument (PARITY §6.1b).
@@ -332,9 +333,8 @@ pub struct Task {
     state: AtomicU8,
     /// Saved stack pointer — the whole callee-saved context `switch_context` built lives on the stack.
     ctx_sp: u64,
-    /// Owns the stack memory; freed when the Box is dropped on the Finished path.
-    #[allow(dead_code)]
-    stack: Box<[u8]>,
+    /// Owns the stack memory: a pool slot, or a heap slab when the pool is full. Given back when the Box is dropped.
+    stack: KStack,
     entry: fn(usize),
     arg: usize,
     /// Logical CPU this task is pinned to. Tasks never migrate, so a woken task always returns to
@@ -3660,13 +3660,11 @@ fn spawn_inner(
 ) -> u64 {
     let cpu = pick_cpu(requested_cpu);
     assert!(cpu < NUM_CPUS, "spawn: cpu out of range");
-    let mut stack: Box<[u8]> = alloc::vec![0u8; stack_bytes + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
-    // U7STK: paint before the initial frame is laid down, so `stk_probe`'s low-end scan measures
-    // real touched depth rather than the allocator's zero fill. Witness-gated (see STACK_POISON).
-    #[cfg(feature = "witness")]
-    stack.fill(STACK_POISON);
+    // U7STK: painted by `KStack::new` before the initial frame is laid down (witness; zeroed without it), so
+    // `stk_probe`'s low-end scan measures real touched depth. See STACK_POISON.
+    let mut stack = KStack::new(name, stack_bytes);
     let ctx_sp = build_initial_frame(&mut stack, task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_task(id, name);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id); crate::prof::note_task(id, name);
     let task = Box::new(Task {
         id,
         name,
@@ -3888,14 +3886,11 @@ fn spawn_user_inner(
     assert!(cpu < NUM_CPUS, "spawn_user: cpu out of range");
     // BG-SPREAD witness aid — record the decision so the caller can read back where its task landed.
     LAST_USER_PLACEMENT.store(cpu, Ordering::Release);
-    let mut stack: Box<[u8]> = alloc::vec![0u8; stack_bytes + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
-    // EL0STK: paint before the initial frame is laid down — the same U7STK instrument `spawn_inner`
-    // carries, extended to EL0 tasks so their kernel stacks stop being the unpainted gauge (see the
-    // SCOPE note on STACK_POISON). Read back at retirement by `el0_stk_report`.
-    #[cfg(feature = "witness")]
-    stack.fill(STACK_POISON);
+    // EL0STK: painted like a kernel task's (`KStack::new`), so an EL0 task's kernel stack is a gauge too (see the SCOPE
+    // note on STACK_POISON). Read back at retirement by `el0_stk_report`.
+    let mut stack = KStack::new(name, stack_bytes);
     let ctx_sp = build_initial_frame(&mut stack, user_task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_user_task(id, name);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id); crate::prof::note_user_task(id, name);
     let task = Box::new(Task {
         id,
         name,
@@ -4015,13 +4010,11 @@ pub fn spawn_user_thread(
     assert!(cpu < NUM_CPUS, "spawn_user_thread: cpu out of range");
     let done = Arc::new(Semaphore::new(0));
     done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
-    let mut stack: Box<[u8]> = alloc::vec![0u8; EL0_KSTACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
-    // EL0STK: paint — see `spawn_user_inner`. Threads retire through the same `exit()` funnel, so
-    // `el0_stk_report` reads their stacks too; an unpainted one would report zero fill as depth.
-    #[cfg(feature = "witness")]
-    stack.fill(STACK_POISON);
+    // EL0STK: painted — see `spawn_user_inner`. Threads retire through the same `exit()` funnel, so
+    // `el0_stk_report` reads their stacks too.
+    let mut stack = KStack::new(name, EL0_KSTACK_SIZE);
     let ctx_sp = build_initial_frame(&mut stack, user_task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_thread(id, name);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id); crate::prof::note_thread(id, name);
     let task = Box::new(Task {
         id,
         name,
@@ -9945,9 +9938,9 @@ fn smpbal_worker(_: usize) {
 /// loaded core". Mirrors `spawn_inner` minus the placement policy/log; used solely by `smpbal_steal_witness`.
 #[cfg(all(feature = "pi", feature = "witness"))]
 fn spawn_stealable_on(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) {
-    let mut stack: Box<[u8]> = alloc::vec![STACK_POISON; TASK_STACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice(); // STACKFIX (SR10277): painted like every other stack (`stacks.rs` reads zero fill as depth)
+    let mut stack = KStack::new(name, TASK_STACK_SIZE);
     let ctx_sp = build_initial_frame(&mut stack, task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id);
     let task = Box::new(Task {
         id,
         name,

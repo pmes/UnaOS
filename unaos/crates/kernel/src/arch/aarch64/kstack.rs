@@ -5,13 +5,21 @@
 //! The emergency stack: one per core, 16 KiB with 4 KiB below it. A synchronous fault taken in the kernel runs on it
 //! (`exceptions::__vec_sync_el`), so a fault caused by a stack that ran out has a stack to be reported on.
 //!
+//! The pool: every task's kernel stack comes from [`KSTACKS`], a static area of 90 slots in four sizes. It is static so
+//! that the page below each stack can be left out of the map before the map is live (the guards; not armed yet), which a
+//! heap slab cannot have. When no slot is left the stack is a heap slab as before: the spawn is not refused, the task is
+//! named, and `:: STACKS:` counts it (`unguarded_now`, `unguarded_peak`; not 0 = FAIL).
+//!
 //! ```text
+//! [stack] UNGUARDED task=<name> size=<bytes> now=<n> peak=<n>
+//! [stack] pool slots=90 used=<n> peak=<n> unguarded=<n> returned=1       tests stackpool
 //! [stack] emerg cpu=<n> on_emerg=1 nested=1 regs=1 resumed=1            tests stackemerg, one line per core
 //! [stack] EMERGENCY SPENT cpu=<n> sp=<sp> stack=<lo>..<hi> pc=<elr> fault=<far> esr=<esr> stopped=<n>/<n> -> core halted
 //! ```
 
 use super::percpu::{self, NUM_CPUS};
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use alloc::boxed::Box;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 
 const PAGE: usize = 4096;
 
@@ -60,6 +68,186 @@ extern "C" fn aarch64_emergency_spent(sp: u64) -> ! {
     serial_println!("The kernel failed again while it was reporting a failure.");
     serial_println!("Turn the power off and on to start again.");
     halt()
+}
+
+// ── The pool ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// A slot: [guard 4096][absorber 3584][usable N][high guard 512]. The stack a task gets is all but the guard page. A task
+// that asked for less than its slot's size has its stack at the low end, against the guard.
+
+/// Painted bytes below the usable stack, read at every switch-out: a small overrun is reported and does no damage.
+pub const ABSORBER: usize = 3584;
+/// Painted bytes above it: what a neighbour's overrun would cross.
+pub const HIGH_GUARD: usize = 512;
+const EDGES: usize = ABSORBER + HIGH_GUARD;
+
+/// `(usable bytes, slots)`, smallest first; 64 slots a class at most (one bitmap word each).
+const CLASSES: [(usize, usize); 4] = [(16 << 10, 32), (32 << 10, 48), (64 << 10, 8), (256 << 10, 2)];
+const SLOTS: usize = CLASSES[0].1 + CLASSES[1].1 + CLASSES[2].1 + CLASSES[3].1;
+const fn stride(c: usize) -> usize {
+    PAGE + CLASSES[c].0 + EDGES
+}
+/// Bytes and slots before class `c`.
+const fn before(c: usize) -> (usize, usize) {
+    let (mut b, mut n, mut i) = (0, 0, 0);
+    while i < c {
+        b += stride(i) * CLASSES[i].1;
+        n += CLASSES[i].1;
+        i += 1;
+    }
+    (b, n)
+}
+const POOL_BYTES: usize = before(CLASSES.len()).0;
+const _: () = assert!(EDGES == PAGE && POOL_BYTES == 3792 << 10 && SLOTS == 90);
+
+/// On the Pi it is a section of its own after `__bss_end` (pi-baremetal.ld): `_start` clears .bss with the caches off, and
+/// a slot is filled when it is handed out.
+#[repr(C, align(4096))]
+struct Pool([u8; POOL_BYTES]);
+#[cfg_attr(feature = "baremetal", unsafe(link_section = ".kstacks"))]
+static mut KSTACKS: Pool = Pool([0; POOL_BYTES]);
+
+/// Taken slots, one word per class.
+static TAKEN: [AtomicU64; CLASSES.len()] = [const { AtomicU64::new(0) }; CLASSES.len()];
+static USED: AtomicU32 = AtomicU32::new(0);
+static USED_PEAK: AtomicU32 = AtomicU32::new(0);
+static UNGUARDED: AtomicUsize = AtomicUsize::new(0);
+static UNGUARDED_PEAK: AtomicUsize = AtomicUsize::new(0);
+
+/// Whose stack a slot is. Written by the task that spawns, before the new task can run.
+struct Owner {
+    ptr: AtomicUsize,
+    len: AtomicUsize,
+    id: AtomicU64,
+    usable: AtomicUsize,
+}
+static OWNER: [Owner; SLOTS] = [const { Owner { ptr: AtomicUsize::new(0), len: AtomicUsize::new(0), id: AtomicU64::new(0), usable: AtomicUsize::new(0) } }; SLOTS];
+
+/// The address of slot `i` of class `c`: its guard page.
+fn slot_at(c: usize, i: usize) -> usize {
+    (&raw const KSTACKS) as usize + before(c).0 + i * stride(c)
+}
+
+/// `(tasks on a stack with no guard page below it now, the most at once)`.
+pub fn unguarded() -> (usize, usize) {
+    (UNGUARDED.load(Relaxed), UNGUARDED_PEAK.load(Relaxed))
+}
+
+const HEAP: usize = usize::MAX;
+
+/// One task's kernel stack: absorber, usable bytes, high guard. Derefs to all of it; dropping it gives it back.
+pub struct KStack {
+    ptr: *mut u8,
+    len: usize,
+    /// Class and index in it, or `(HEAP, _)`.
+    class: usize,
+    index: usize,
+}
+// SAFETY: the memory is this value's alone, wherever the task that owns it goes.
+unsafe impl Send for KStack {}
+
+impl KStack {
+    /// A stack with `bytes` usable, painted (`witness`) or zeroed, for the task `name`. Never refused.
+    pub fn new(name: &'static str, bytes: usize) -> KStack {
+        let len = bytes + EDGES;
+        let slot = (0..CLASSES.len()).filter(|&c| bytes <= CLASSES[c].0).find_map(|c| take(c).map(|i| (c, i)));
+        let mut s = match slot {
+            Some((class, index)) => {
+                let o = &OWNER[before(class).1 + index];
+                o.ptr.store(name.as_ptr() as usize, Relaxed);
+                o.len.store(name.len(), Relaxed);
+                o.id.store(0, Relaxed);
+                o.usable.store(bytes, Release);
+                USED_PEAK.fetch_max(USED.fetch_add(1, Relaxed) + 1, Relaxed);
+                KStack { ptr: (slot_at(class, index) + PAGE) as *mut u8, len, class, index }
+            }
+            None => {
+                let ptr = Box::into_raw(alloc::vec![0u8; len].into_boxed_slice()) as *mut u8;
+                let now = UNGUARDED.fetch_add(1, Relaxed) + 1;
+                let peak = UNGUARDED_PEAK.fetch_max(now, Relaxed).max(now);
+                serial_println!("[stack] UNGUARDED task={} size={} now={} peak={}", name, bytes, now, peak);
+                KStack { ptr, len, class: HEAP, index: 0 }
+            }
+        };
+        #[cfg(feature = "witness")]
+        s.fill(super::sched::STACK_POISON);
+        #[cfg(not(feature = "witness"))]
+        s.fill(0);
+        s
+    }
+
+    /// The task's id, once it has one.
+    pub fn own(&self, id: u64) {
+        if self.class != HEAP {
+            OWNER[before(self.class).1 + self.index].id.store(id, Relaxed);
+        }
+    }
+}
+
+/// Claim a free slot of class `c`.
+fn take(c: usize) -> Option<usize> {
+    let all = u64::MAX >> (64 - CLASSES[c].1);
+    let mut was = TAKEN[c].load(Relaxed);
+    loop {
+        let free = !was & all;
+        if free == 0 {
+            return None;
+        }
+        let i = free.trailing_zeros() as usize;
+        match TAKEN[c].compare_exchange_weak(was, was | 1 << i, Acquire, Relaxed) {
+            Ok(_) => return Some(i),
+            Err(now) => was = now,
+        }
+    }
+}
+
+impl core::ops::Deref for KStack {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        // SAFETY: `len` initialised bytes (filled by `new`) that this value owns.
+        unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+impl core::ops::DerefMut for KStack {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        // SAFETY: as above, and `&mut self` is the only reference.
+        unsafe { core::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+impl Drop for KStack {
+    fn drop(&mut self) {
+        if self.class == HEAP {
+            // SAFETY: `new` leaked exactly this box.
+            drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(self.ptr, self.len)) });
+            UNGUARDED.fetch_sub(1, Relaxed);
+            return;
+        }
+        OWNER[before(self.class).1 + self.index].usable.store(0, Relaxed);
+        USED.fetch_sub(1, Relaxed);
+        TAKEN[self.class].fetch_and(!(1 << self.index), Release);
+    }
+}
+
+/// `tests stackpool`: one stack of each size, taken and given back; each lies in its own slot, page-aligned.
+fn pool_fixture() {
+    const ID: u64 = u64::MAX;
+    let (mut placed, mut back) = (0, 0);
+    for (c, (size, _)) in CLASSES.iter().enumerate() {
+        let s = KStack::new("stackpool", *size);
+        s.own(ID);
+        let (class, index, at) = (s.class, s.index, s.as_ptr() as usize);
+        placed += (class >= c && class != HEAP && at % PAGE == 0 && at == slot_at(class, index) + PAGE) as usize;
+        drop(s);
+        if class != HEAP {
+            // Free, or already someone else's.
+            let o = &OWNER[before(class).1 + index];
+            back += (TAKEN[class].load(Acquire) >> index & 1 == 0 || o.id.load(Relaxed) != ID) as usize;
+        }
+    }
+    let n = CLASSES.len();
+    let (_, peak) = unguarded();
+    serial_println!("[stack] pool slots={} used={} peak={} unguarded={} returned={}", SLOTS, USED.load(Relaxed), USED_PEAK.load(Relaxed), peak, (back == n) as u32);
+    serial_println!(":: STACKPOOL: placed={}/{} returned={}/{} unguarded_peak={} -> {} ::", placed, n, back, n, peak, if placed == n && back == n && peak == 0 { "PASS" } else { "FAIL" });
 }
 
 // ── Stopping the machine ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -273,6 +461,7 @@ pub fn ensure() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, AcqRel) {
         crate::tests::register("stackemerg", emerg_fixture);
+        crate::tests::register("stackpool", pool_fixture);
         crate::tests::register("stackspent", spent_fixture);
     }
 }
