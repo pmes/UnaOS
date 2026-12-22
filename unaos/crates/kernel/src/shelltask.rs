@@ -49,11 +49,15 @@ pub fn routed(line: &str) -> bool {
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-pub use imp::{ensure_tests, interrupt, job_tid, out, pending, service, submit, submit_glass, submit_wire};
+pub use imp::{ensure_tests, interrupt, job_tid, out, pending, service, session_ended, submit, submit_glass, submit_wire};
 #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "witness", feature = "tests-at-boot"))]
-pub use imp::glasswit_lines;
+pub use imp::{glasswit_lines, glasswit_queued};
 #[cfg(all(not(all(target_arch = "x86_64", feature = "wc")), feature = "witness", feature = "tests-at-boot"))]
 pub fn glasswit_lines() -> Result<[alloc::string::String; 4], &'static str> {
+    Err("no-shell-task-in-this-build")
+}
+#[cfg(all(not(all(target_arch = "x86_64", feature = "wc")), feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_queued(_next: &dyn Fn() -> bool) -> Result<[alloc::string::String; 3], &'static str> {
     Err("no-shell-task-in-this-build")
 }
 
@@ -86,6 +90,33 @@ mod imp {
         glass: bool,
         /// QUARRYPRINCIPAL C2 (SR10298): the line came over the serial wire ([`submit_wire`]) and acts as the kernel.
         wire: bool,
+        /// Review 844881e79, condition 1 (SR10298): the login generation it was typed in (`None`: the wire's). Once that
+        /// login is over the line is dropped: by the logout ([`session_ended`]), and again when its turn comes.
+        typed: Option<u32>,
+    }
+    impl Entry {
+        fn new(line: &str, glass: bool, wire: bool) -> Entry {
+            Entry { line: String::from(line), glass, wire, typed: (!wire).then(crate::fs::pathauth::session_gen) }
+        }
+    }
+    fn live(typed: Option<u32>) -> bool {
+        pathauth_core::line_live(typed, crate::fs::pathauth::session_gen())
+    }
+    fn say_dropped(line: &str, at: &str) {
+        serial_println!("[shelltask] drop verb={} at={} reason=session-ended", verb(line), at);
+    }
+    /// Drop the lines at the head of the queue whose login is over.
+    fn drop_stale(q: &mut Queue) {
+        while q.lines.front().is_some_and(|e| !live(e.typed)) {
+            if let Some(e) = q.lines.pop_front() {
+                say_dropped(&e.line, "run");
+            }
+        }
+    }
+    /// `users::logout`, once the generation has moved: nothing the closed session left waiting in the shell stays.
+    pub fn session_ended() {
+        QUEUE.lock().lines.retain(|e| live(e.typed) || { say_dropped(&e.line, "logout"); false });
+        POST.lock().retain(|(l, t)| live(*t) || { say_dropped(l, "logout"); false });
     }
     struct Queue {
         busy: bool,
@@ -95,8 +126,9 @@ mod imp {
     }
     static QUEUE: crate::sync::Mutex<Queue> =
         crate::sync::Mutex::new(Queue { busy: false, lines: VecDeque::new(), user: String::new(), hist: Vec::new() });
-    /// The transcript: the task writes, the render pass paints.
-    static OUT: crate::sync::Mutex<VecDeque<String>> = crate::sync::Mutex::new(VecDeque::new());
+    /// The transcript: the task writes, the render pass paints. Each line carries the login of the command that wrote it,
+    /// so a command that outlives a logout writes nothing into the next person's window.
+    static OUT: crate::sync::Mutex<VecDeque<(String, Option<u32>)>> = crate::sync::Mutex::new(VecDeque::new());
     /// Anything for the render pass to look at (a job live, a line queued, transcript waiting) — the idle pass is
     /// this one relaxed load.
     static PENDING: AtomicBool = AtomicBool::new(false);
@@ -125,7 +157,7 @@ mod imp {
     static ABORT_GEN: AtomicU32 = AtomicU32::new(0);
     static ABORT_VERB: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
     /// Window work a glass line posted back to the render pass.
-    static POST: crate::sync::Mutex<VecDeque<String>> = crate::sync::Mutex::new(VecDeque::new());
+    static POST: crate::sync::Mutex<VecDeque<(String, Option<u32>)>> = crate::sync::Mutex::new(VecDeque::new());
     static DOCK_LINES: AtomicU32 = AtomicU32::new(0);
     static ABORTS: AtomicU32 = AtomicU32::new(0);
     /// How long the render pass waits for the scheduler to reap an aborted job before it abandons it.
@@ -194,7 +226,7 @@ mod imp {
             q.busy = true;
             q.user = console.session.username.clone();
             q.hist = console.session.history.clone();
-            q.lines.push_back(Entry { line: String::from(line), glass: false, wire });
+            q.lines.push_back(Entry::new(line, false, wire));
             drop(q);
             PENDING.store(true, Release);
             let key_us = now_us().saturating_sub(t0);
@@ -207,7 +239,7 @@ mod imp {
             console.println("shell: busy — the running command holds the shell; line not queued");
             return true;
         }
-        q.lines.push_back(Entry { line: String::from(line), glass: false, wire });
+        q.lines.push_back(Entry::new(line, false, wire));
         let n = q.lines.len();
         drop(q);
         PENDING.store(true, Release);
@@ -221,6 +253,9 @@ mod imp {
     /// it may wait — bounded by [`OUT_WAIT_MS`] — for the render pass to make room; past that the oldest line goes,
     /// counted (`dropped=` on the `done` line).
     pub fn out(text: &str) {
+        if crate::fs::pathauth::line_ended() {
+            return;
+        }
         let t0 = crate::arch::ms();
         loop {
             {
@@ -230,7 +265,7 @@ mod imp {
                         o.pop_front();
                         DROPPED.fetch_add(1, Relaxed);
                     }
-                    o.push_back(String::from(text));
+                    o.push_back((String::from(text), crate::fs::pathauth::line_session()));
                     JOB_LINES.fetch_add(1, Relaxed); crate::tests_watch::stamp(); // TESTWATCH (B532): a transcript line is the watched job's progress (LINE-NEUTRAL fold)
                     PENDING.store(true, Release);
                     return;
@@ -269,6 +304,7 @@ mod imp {
                 if GEN.load(Acquire) != my_gen {
                     None // SHELLTASK2: this job was aborted and abandoned — the shell is someone else's now
                 } else {
+                    drop_stale(&mut q);
                     match q.lines.front() {
                         Some(e) if e.glass || routed(&e.line) => q.lines.pop_front(),
                         _ => {
@@ -278,10 +314,10 @@ mod imp {
                     }
                 }
             };
-            let Some(Entry { line, glass, wire }) = entry else { break };
+            let Some(Entry { line, glass, wire, typed }) = entry else { break };
             if glass && !routed(&line) {
                 // SHELLTASK2 (B474): a dock launch that opens a kernel window — the window is the render pass's.
-                POST.lock().push_back(line.clone());
+                POST.lock().push_back((line.clone(), typed));
                 PENDING.store(true, Release);
                 serial_println!("[shelltask] post verb={} -> render (window)", verb(&line));
                 continue;
@@ -292,7 +328,7 @@ mod imp {
             }
             let (t0, l0, d0) = (crate::arch::ms(), JOB_LINES.load(Relaxed), DROPPED.load(Relaxed));
             let origin = if glass { crate::origin::Origin::Glass } else { crate::origin::Origin::Door };
-            #[cfg(any(all(feature = "smolnet", target_arch = "x86_64"), all(feature = "sntp6", feature = "net6", target_arch = "aarch64")))] let _idl = crate::net_tick::scope(if verb(&line) == "fetch" { crate::net_tick::Who::Fetch } else { crate::net_tick::Who::Shell }); /* IDLENET (B672): a routed verb's sends carry its name */ let watched = verb(&line) == "tests"; if watched { crate::tests_watch::arm(&line); } { let _wire = wire.then(crate::fs::pathauth::WireMark::enter); let _ = crate::origin::with(origin, || { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] if glasswit_line(&line) { return; } let _ = crate::shell::dispatch_command(&line, &mut con, &mut pal); }); } if watched { crate::tests_watch::disarm(); } // TESTWATCH (B532 QUEUEWEDGE): a `tests` line is watched from a sibling core while it runs (LINE-NEUTRAL fold)
+            #[cfg(any(all(feature = "smolnet", target_arch = "x86_64"), all(feature = "sntp6", feature = "net6", target_arch = "aarch64")))] let _idl = crate::net_tick::scope(if verb(&line) == "fetch" { crate::net_tick::Who::Fetch } else { crate::net_tick::Who::Shell }); /* IDLENET (B672): a routed verb's sends carry its name */ let watched = verb(&line) == "tests"; if watched { crate::tests_watch::arm(&line); } { let mark = crate::fs::pathauth::LineMark::enter(typed); let _wire = wire.then(crate::fs::pathauth::WireMark::enter); if let Err(why) = &mark { con.println(&alloc::format!("shell: {}: {}", verb(&line), why)); } else { let _ = crate::origin::with(origin, || { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] if glasswit_line(&line) { return; } let _ = crate::shell::dispatch_command(&line, &mut con, &mut pal); }); } } if watched { crate::tests_watch::disarm(); } // TESTWATCH (B532 QUEUEWEDGE): a `tests` line is watched from a sibling core while it runs (LINE-NEUTRAL fold)
             serial_println!("[shelltask] done verb={} tid={} ms={} lines={} dropped={}", verb(&line), tid,
                 crate::arch::ms().saturating_sub(t0), JOB_LINES.load(Relaxed).wrapping_sub(l0), DROPPED.load(Relaxed).wrapping_sub(d0));
         }
@@ -315,7 +351,7 @@ mod imp {
             placed += abort_poll(console); // SHELLTASK2 (B474): an abort in flight — reaped? free its locks, free the shell
         }
         let post = POST.try_lock().and_then(|mut p| p.pop_front());
-        if let Some(l) = post {
+        if let Some((l, _)) = post.filter(|(l, t)| live(*t) || { say_dropped(l, "run"); false }) {
             serial_println!("[shelltask] render verb={} (posted window work)", verb(&l));
             let _ = crate::origin::with(crate::origin::Origin::Glass, || crate::shell::dispatch_command(&l, console, pal));
             console.drain_output();
@@ -325,8 +361,10 @@ mod imp {
         if let Some(mut o) = OUT.try_lock() {
             while placed < DRAIN_PER_PASS {
                 match o.pop_front() {
-                    Some(l) => {
-                        console.place_from_task(&l);
+                    Some((l, typed)) => {
+                        if live(typed) {
+                            console.place_from_task(&l);
+                        }
                         placed += 1;
                     }
                     None => break,
@@ -337,31 +375,37 @@ mod imp {
             out_left = true;
         }
         let mut idle = false;
-        let mut next: Option<(String, bool, bool)> = None;
+        let mut next: Option<(String, bool, bool, Option<u32>)> = None;
         if let Some(mut q) = QUEUE.try_lock() {
             if !q.busy {
+                drop_stale(&mut q);
                 match q.lines.pop_front() {
                     Some(e) => {
                         let r = e.glass || routed(&e.line);
-                        let (l, w) = (e.line.clone(), e.wire);
+                        let (l, w, t) = (e.line.clone(), e.wire, e.typed);
                         if r {
                             q.busy = true;
                             q.user = console.session.username.clone();
                             q.hist = console.session.history.clone();
                             q.lines.push_front(e);
                         }
-                        next = Some((l, r, w));
+                        next = Some((l, r, w, t));
                     }
                     None => idle = true,
                 }
             }
         }
         match next {
-            Some((l, true, _)) => spawn(&l, 0, 0),
-            Some((l, false, wire)) => {
+            Some((l, true, _, _)) => spawn(&l, 0, 0),
+            Some((l, false, wire, typed)) => {
                 serial_println!("[shelltask] render verb={} (render-bound, after the job)", verb(&l));
-                let _wire = wire.then(crate::fs::pathauth::WireMark::enter);
-                let _ = crate::origin::with(crate::origin::Origin::Door, || crate::shell::dispatch_command(&l, console, pal));
+                match crate::fs::pathauth::LineMark::enter(typed) {
+                    Err(why) => console.println(&alloc::format!("shell: {}: {}", verb(&l), why)),
+                    Ok(_line) => {
+                        let _wire = wire.then(crate::fs::pathauth::WireMark::enter);
+                        let _ = crate::origin::with(crate::origin::Origin::Door, || crate::shell::dispatch_command(&l, console, pal));
+                    }
+                }
                 console.drain_output();
                 placed += 1;
             }
@@ -488,13 +532,15 @@ mod imp {
         }
         let mut placed = 0usize;
         if let Some(mut o) = OUT.try_lock() {
-            while let Some(l) = o.pop_front() {
-                console.place_from_task(&l);
+            while let Some((l, typed)) = o.pop_front() {
+                if live(typed) {
+                    console.place_from_task(&l);
+                }
                 placed += 1;
             }
         }
         let v = ABORT_VERB.try_lock().map(|v| v.clone()).unwrap_or_default();
-        ABORT_TID.store(0, Release); if reaped { crate::tests_watch::disarm_task(tid); crate::fs::pathauth::wire_clear(tid); /* QUARRYPRINCIPAL C2 (SR10298): the dead task's wire mark (its guard never drops) */ } // TESTWATCH (B532): a reaped job's watch ends with it; an abandoned one stays watched (LINE-NEUTRAL fold)
+        ABORT_TID.store(0, Release); if reaped { crate::tests_watch::disarm_task(tid); crate::fs::pathauth::job_reaped(tid); /* QUARRYPRINCIPAL C2 (SR10298): the dead task's marks (their guards never drop) */ } // TESTWATCH (B532): a reaped job's watch ends with it; an abandoned one stays watched (LINE-NEUTRAL fold)
         ABORTS.fetch_add(1, Relaxed);
         serial_println!("[shelltask] abort verb={} tid={} after_ms={} locks_released={} queued_kept={} how={}", v, tid, after, released, kept, how);
         PENDING.store(true, Release);
@@ -513,7 +559,7 @@ mod imp {
             return false;
         }
         let idle = !q.busy && q.lines.is_empty();
-        q.lines.push_back(Entry { line: String::from(line), glass: true, wire: false });
+        q.lines.push_back(Entry::new(line, true, false));
         let n = q.lines.len();
         if idle {
             q.busy = true;
@@ -665,6 +711,72 @@ mod imp {
         Ok([g[0].clone(), g[1].clone(), g[2].clone(), g[3].clone()])
     }
 
+    /// Review 844881e79, condition 1. The person logged in types a line that holds the shell, then another behind it;
+    /// `next` logs them out and someone else in; only then does the first line go on. Whom each line acted as (`-`: it did
+    /// not run): `[the running line, the queued one, one that reached the queue past the logout's own sweep]`.
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub fn glasswit_queued(next: &dyn Fn() -> bool) -> Result<[String; 3], &'static str> {
+        let wait = |f: &dyn Fn() -> bool| {
+            let t0 = crate::arch::ms();
+            while !f() && crate::arch::ms().saturating_sub(t0) < 25_000 {
+                crate::arch::sched::sleep_ms(2);
+            }
+            f()
+        };
+        if !wait(&|| LIVE.load(Acquire) == 0 && QUEUE.lock().lines.is_empty()) {
+            return Err("the-shell-is-busy");
+        }
+        let mut con = Console::new();
+        con.mark_in_window();
+        GA_SAID.lock().clear();
+        GA_AT.store(false, Release);
+        GA_GO.store(false, Release);
+        if !submit("sleep glass-hold", &mut con) || !wait(&|| GA_AT.load(Acquire)) {
+            GA_GO.store(true, Release);
+            return Err("the-typed-line-did-not-reach-the-shell-task");
+        }
+        submit("sleep glass-line", &mut con);
+        let late = Entry::new("sleep glass-line", false, false);
+        let queued = QUEUE.lock().lines.len();
+        let changed = next();
+        let kept = QUEUE.lock().lines.len();
+        serial_println!("[glassauth] queued before={} after-logout={} changed={}", queued, kept, changed);
+        GA_GO.store(true, Release);
+        if queued != 1 || !changed || !wait(&|| LIVE.load(Acquire) == 0 && QUEUE.lock().lines.is_empty()) {
+            return Err("the-lines-were-not-staged");
+        }
+        let said = core::mem::take(&mut *GA_SAID.lock());
+        let mut at = said.into_iter();
+        let (ran, behind) = (at.next().unwrap_or_else(|| String::from("-")), at.next().unwrap_or_else(|| String::from("-")));
+        // The run-time half on its own: a line of the closed login is put in the queue after the logout.
+        QUEUE.lock().lines.push_back(late);
+        submit("sleep glass-live", &mut con);
+        PENDING.store(true, Release);
+        let t0 = crate::arch::ms();
+        while !(LIVE.load(Acquire) == 0 && QUEUE.lock().lines.is_empty()) && crate::arch::ms().saturating_sub(t0) < 25_000 {
+            if LIVE.load(Acquire) == 0 {
+                glasswit_start(&con); // what the render pass does, where there is none
+            }
+            crate::arch::sched::sleep_ms(2);
+        }
+        let past = GA_SAID.lock().first().cloned().unwrap_or_else(|| String::from("-"));
+        Ok([ran, behind, past])
+    }
+
+    /// `service`'s start of the next queued line, without the console it paints.
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    fn glasswit_start(console: &Console) {
+        let mut q = QUEUE.lock();
+        if q.busy {
+            return;
+        }
+        let Some(line) = q.lines.front().map(|e| e.line.clone()) else { return };
+        q.busy = true;
+        q.user = console.session.username.clone();
+        drop(q);
+        spawn(&line, 0, 0);
+    }
+
     // ── DOORHEADLESS (B487) — the door's headless console reads the seam ──
     /// Anything for a render pass to place or start (the idle pass is this load).
     pub fn pending() -> bool {
@@ -675,6 +787,10 @@ mod imp {
         TID.load(Acquire)
     }
 }
+
+/// Every other build has no queue: nothing waits in the shell at a logout.
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+pub fn session_ended() {}
 
 /// Every other build: the shell stays on the caller (no shell window to hand off from).
 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]

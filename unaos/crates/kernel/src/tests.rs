@@ -127,7 +127,7 @@ pub fn run(name: Option<&str>) -> usize {
         if let Some(want) = name { if want != n { continue; } }
         serial_println!(":: TESTS: run {} ::", n);
         *CUR.lock() = n;
-        crate::serial_line::tail_arm(); let vb = verdicts(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _fx = crate::allocator::census::fx_enter(n); /* FIXTURERETAIN (B1017): the fixture's >= 64 KiB blocks are `fx:<n>` in the census (LINE-NEUTRAL) */ { let _k = crate::fs::pathauth::FixtureMark::typed(); /* QUARRYPRINCIPAL C2 (SR10298) */ f(); } skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
+        crate::serial_line::tail_arm(); let vb = verdicts(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _fx = crate::allocator::census::fx_enter(n); /* FIXTURERETAIN (B1017): the fixture's >= 64 KiB blocks are `fx:<n>` in the census (LINE-NEUTRAL) */ { let _l = crate::fs::pathauth::LineLift::enter(); let _k = crate::fs::pathauth::FixtureMark::typed(); /* QUARRYPRINCIPAL C2 (SR10298) */ f(); } skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
         if RUN_GEN.load(Ordering::Acquire) == my_gen { *CUR.lock() = ""; } // BOOTLIST (B817): a superseded run leaves CUR to the run that replaced it (LINE-NEUTRAL)
         ran += 1;
     }

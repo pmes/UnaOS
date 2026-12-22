@@ -432,6 +432,7 @@ fn line_actor(verb: &str, path: &str) -> Result<Actor, String> {
         let next = match w {
             pathauth_core::GlassWhy::Screen => "unlock it first",
             pathauth_core::GlassWhy::NoSession => "log in first",
+            pathauth_core::GlassWhy::Ended => "type it again",
         };
         alloc::format!("{}: {}: {}; {} (-EACCES)", verb, path, w.clause(), next)
     })
@@ -5099,6 +5100,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
     // what the operator typed — including the line the shell is about to refuse. A record taken
     // after `plan` would hold only the commands that worked, which is the opposite of what anyone
     // reads a history for.
+    let _line = match crate::fs::pathauth::LineMark::enter((!crate::fs::pathauth::wire_now()).then(crate::fs::pathauth::session_gen)) { Ok(m) => m, Err(why) => { console.println(&alloc::format!("shell: {}", why)); return false; } }; // SR10298: a queued line's own mark (shelltask.rs) stands
     history_record(cmd_line); if crate::help::intercept(cmd_line, console) { return false; } // HELPVERB (R75): `help [verb]`, `man <verb>`, `<verb> --help` — help.rs; LINE-NEUTRAL fold.
     let facts = midden_facts();
     let mut vol = FatVolume;

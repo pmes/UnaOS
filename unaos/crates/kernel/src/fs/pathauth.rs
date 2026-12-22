@@ -797,6 +797,10 @@ impl Actor {
         if fixture_now() {
             return Ok(Actor::kernel()); // a fixture's own body, on its own task ([`FixtureMark`])
         }
+        if line_ended() {
+            say_glass_refused(Refused::Ended.word(), "-", "-");
+            return Err(Refused::Ended); // this task runs a line of a login that is over ([`LineMark`])
+        }
         let born = session_gen(); // read first: a login or logout between this and the name ends the handle at its first use
         #[cfg(feature = "login")]
         let (up, session, root) = (screen_now(), session_principal(), crate::fs::users::root_session());
@@ -1238,8 +1242,8 @@ impl Drop for WireMark {
     }
 }
 
-/// Task `tid` is no longer running a wire line. Also called for a job the scheduler reaped: its guard never drops.
-pub fn wire_clear(tid: u64) {
+/// Task `tid` is no longer running a wire line.
+fn wire_clear(tid: u64) {
     use core::sync::atomic::Ordering::{AcqRel, Acquire};
     let _ = WIRE_TID.compare_exchange(tid, pathauth_core::WIRE_NONE, AcqRel, Acquire);
 }
@@ -1248,6 +1252,88 @@ pub fn wire_clear(tid: u64) {
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub fn glasswit_wire(v: u64) -> u64 {
     WIRE_TID.swap(v, core::sync::atomic::Ordering::AcqRel)
+}
+
+// ── the login a shell line was typed in ──
+
+/// The tasks running a shell line now, and the login generation each line was typed in ([`ANY_SESSION`]: the serial
+/// wire's). Only the task that owns a slot reads or writes its generation.
+static LINE_TIDS: [core::sync::atomic::AtomicU64; 8] = [const { core::sync::atomic::AtomicU64::new(pathauth_core::WIRE_NONE) }; 8];
+static LINE_GENS: [core::sync::atomic::AtomicU64; 8] = [const { core::sync::atomic::AtomicU64::new(ANY_SESSION) }; 8];
+const ANY_SESSION: u64 = u64::MAX;
+
+fn line_slot() -> Option<usize> {
+    let t = crate::arch::sched::current_id()?;
+    LINE_TIDS.iter().position(|s| s.load(core::sync::atomic::Ordering::Acquire) == t)
+}
+
+/// The login generation of the line this task runs; `None`: no line, or the serial wire's.
+pub fn line_session() -> Option<u32> {
+    let g = LINE_GENS[line_slot()?].load(core::sync::atomic::Ordering::Acquire);
+    (g != ANY_SESSION).then_some(g as u32)
+}
+
+/// Is this task running a line whose login is over? Asked by [`Actor::person`], so by every right the line asks for.
+pub fn line_ended() -> bool {
+    !pathauth_core::line_live(line_session(), session_gen())
+}
+
+/// Review 844881e79, condition 1 (SR10298): held around ONE dispatched shell line, so a line that waited in the shell's
+/// queue, or that is still running, never acts as the person who logs in after it was typed.
+pub struct LineMark(Option<u64>);
+
+impl LineMark {
+    /// `typed`: the generation the line was typed in, `None` for the serial wire's. A line dispatched inside another keeps
+    /// the outer one's mark. `Err`: every slot is taken, and the line is not to be run.
+    pub fn enter(typed: Option<u32>) -> Result<LineMark, &'static str> {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+        let Some(t) = crate::arch::sched::current_id().filter(|&t| t != 0 && t != pathauth_core::WIRE_NONE) else { return Ok(LineMark(None)) };
+        if line_slot().is_some() {
+            return Ok(LineMark(None));
+        }
+        let i = LINE_TIDS.iter().position(|s| s.compare_exchange(pathauth_core::WIRE_NONE, t, AcqRel, Acquire).is_ok()).ok_or("too many commands are running")?;
+        LINE_GENS[i].store(typed.map_or(ANY_SESSION, u64::from), Release);
+        Ok(LineMark(Some(t)))
+    }
+}
+
+impl Drop for LineMark {
+    fn drop(&mut self) {
+        if let Some(t) = self.0 {
+            line_clear(t);
+        }
+    }
+}
+
+fn line_clear(tid: u64) {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire};
+    for s in &LINE_TIDS {
+        let _ = s.compare_exchange(tid, pathauth_core::WIRE_NONE, AcqRel, Acquire);
+    }
+}
+
+/// The scheduler reaped `tid`, a shell job that was aborted: the marks its guards would have dropped.
+pub fn job_reaped(tid: u64) {
+    wire_clear(tid);
+    line_clear(tid);
+}
+
+/// Held around a fixture's body (`tests.rs`), whose right was asked when the line was read: it logs people in and out
+/// itself, so its steps are not the typed line's.
+pub struct LineLift(Option<(usize, u64)>);
+
+impl LineLift {
+    pub fn enter() -> LineLift {
+        LineLift(line_slot().map(|i| (i, LINE_GENS[i].swap(ANY_SESSION, core::sync::atomic::Ordering::AcqRel))))
+    }
+}
+
+impl Drop for LineLift {
+    fn drop(&mut self) {
+        if let Some((i, g)) = self.0 {
+            LINE_GENS[i].store(g, core::sync::atomic::Ordering::Release);
+        }
+    }
 }
 
 // ── the machine's own fixtures ──

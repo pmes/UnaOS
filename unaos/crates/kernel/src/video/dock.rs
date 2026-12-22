@@ -3373,6 +3373,7 @@ fn dp_launch(i: usize) -> &'static str {
             None => "editor-no-home",
         },
         _ if dp_is_direct(i) => dp_direct_post(i), _ if dp_is_window(i) => dp_window_post(i), _ => { // DOCKSHELL2 (rmbp-ledger B621): a word-verb pin whose verb opens a KERNEL window (activity, settings) posts that window's open, drained on the render pass (`dp_window_service`), never a shell window; the verb arm below is left for a console program only. DOCKSHELL (rmbp-ledger B555): a ring-3 pin whose verb is a PROGRAM PATH spawns it directly (the service pass, `dp_direct_service`), never a shell window; only a word verb (activity, settings) still rides the shell seam below
+            owed_stamp();
             DP_VERB_OWED.fetch_or(1 << i, Ordering::AcqRel);
             post_launch(PinnedApp::Shell); // the verb needs a shell window to run in; a live one just raises
             "verb-posted"
@@ -3383,6 +3384,7 @@ fn dp_launch(i: usize) -> &'static str {
 /// Drained by the render body that owns the shell `Console` AFTER its shell launch arm: the verb line of
 /// the next owed ring-3 table app, or `None`.
 pub fn take_verb_launch() -> Option<&'static str> {
+    owed_drop_stale();
     if let Some(l) = take_line_launch() { crate::video::toast::note_glass(l); return Some(l); } // DIALOG (B395): a glass launch, armed for the spawn's provenance. RING3ABI2 M6 (B333): a posted shell line (Quarry's `run <path>`) first
     let m = DP_VERB_OWED.load(Ordering::Acquire);
     let i = (DP_FIRST_EXTRA..DP_PINS.len()).find(|&i| m & (1 << i) != 0)?;
@@ -3605,6 +3607,7 @@ pub fn post_line_launch(line: &str) -> bool { if let Some(r) = line_direct(line)
             }
         }
     };
+    owed_stamp();
     *LINE_SLOT.lock() = Some(interned);
     LINE_OWED.store(true, Ordering::Release);
     post_launch(PinnedApp::Shell);
@@ -4822,6 +4825,36 @@ static PIN_LANE_SAID: AtomicBool = AtomicBool::new(false);
 // verb_posted=<n> -> PASS|FAIL|SKIP ::`.
 // =================================================================================================
 
+/// QUARRYPRINCIPAL, review 844881e79 condition 1 (SR10298): the login generation of the last launch posted here. A press
+/// posts and a later pass performs; a press never starts a program in the next person's session.
+static OWED_GEN: AtomicU32 = AtomicU32::new(0);
+
+fn owed_stamp() {
+    owed_drop_stale(); // what an ended login left is not carried under this one's stamp
+    OWED_GEN.store(crate::fs::pathauth::session_gen(), Ordering::Release);
+}
+
+/// Drop every owed launch when the login that posted them is over.
+fn owed_drop_stale() {
+    if OWED_GEN.load(Ordering::Acquire) == crate::fs::pathauth::session_gen() {
+        return;
+    }
+    let bits = DP_VERB_OWED.swap(0, Ordering::AcqRel) | DP_DIRECT_OWED.swap(0, Ordering::AcqRel);
+    let line = LINE_OWED.swap(false, Ordering::AcqRel);
+    let path = DP_PATH_FLAG.swap(false, Ordering::AcqRel);
+    *LINE_SLOT.lock() = None;
+    *DP_PATH_OWED.lock() = None;
+    if bits != 0 || line || path {
+        serial_println!("[dock] owed launches dropped pins={:#x} line={} path={} reason=session-ended", bits, line as u8, path as u8);
+    }
+}
+
+/// `users::logout`, once the generation has moved.
+pub fn session_ended() {
+    owed_drop_stale();
+    DP_WINDOW_OWED.store(0, Ordering::Release);
+}
+
 /// Path pins owed a direct launch (bit = table index); set by the press, taken by the service pass.
 static DP_DIRECT_OWED: AtomicU32 = AtomicU32::new(0);
 /// Path pins whose last launch was direct (read once by DOCK2's first-window line).
@@ -4840,6 +4873,7 @@ fn dp_is_direct(i: usize) -> bool {
 
 /// POST a direct launch of path pin `i` (click router: never perform). No shell launch is posted.
 fn dp_direct_post(i: usize) -> &'static str {
+    owed_stamp();
     DP_DIRECT_OWED.fetch_or(1 << i, Ordering::AcqRel);
     "direct-posted"
 }
@@ -4861,6 +4895,7 @@ fn dp_direct_take() -> Option<usize> {
 
 /// Every owed direct launch, in table order.
 fn dp_direct_drain(on: &str) {
+    owed_drop_stale();
     while let Some(i) = dp_direct_take() {
         let _ = dp_path_launch(Some(i), DP_PINS[i].verb, on);
     }
@@ -5104,6 +5139,7 @@ fn line_direct(line: &str) -> Option<bool> {
     let how = match (DP_FIRST_EXTRA..DP_PINS.len()).find(|&i| dp_is_direct(i) && DP_PINS[i].verb.eq_ignore_ascii_case(l)) {
         Some(i) => dp_direct_post(i),
         None => {
+            owed_stamp();
             *DP_PATH_OWED.lock() = Some(alloc::string::String::from(l));
             DP_PATH_FLAG.store(true, Ordering::Release);
             "direct-posted"

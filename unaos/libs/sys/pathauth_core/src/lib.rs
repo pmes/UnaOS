@@ -1110,6 +1110,8 @@ pub enum GlassWhy {
     Screen,
     /// Nobody is logged in.
     NoSession,
+    /// The shell line was typed in a login that is over ([`line_live`]).
+    Ended,
 }
 
 impl GlassWhy {
@@ -1118,6 +1120,7 @@ impl GlassWhy {
         match self {
             GlassWhy::Screen => "screen",
             GlassWhy::NoSession => "no-session",
+            GlassWhy::Ended => "ended",
         }
     }
     /// The words a person reads.
@@ -1125,6 +1128,7 @@ impl GlassWhy {
         match self {
             GlassWhy::Screen => "the screen is locked",
             GlassWhy::NoSession => "no one is logged in",
+            GlassWhy::Ended => "it was typed before a logout",
         }
     }
 }
@@ -1146,6 +1150,12 @@ pub fn glass_principal(login_built: bool, screen_built: bool, screen_up: bool, s
     }
 }
 
+/// May a shell line typed in login generation `typed` still act, now that the generation is `now`? `None`: a line of the
+/// serial wire, which is the machine's console and no person's, so no logout ends it (review 844881e79, condition 1).
+pub fn line_live(typed: Option<u32>, now: u32) -> bool {
+    typed.is_none_or(|t| t == now)
+}
+
 /// The wire mark's rest value: no line of the serial wire is running.
 pub const WIRE_NONE: u64 = u64::MAX;
 
@@ -1165,7 +1175,7 @@ mod tests {
         for s in SAYS {
             assert!(s.room() >= 24, "{}...{}", s.before, s.after);
         }
-        for w in WHYS.iter().copied().chain([GlassWhy::Screen.clause(), GlassWhy::NoSession.clause()]) {
+        for w in WHYS.iter().copied().chain([GlassWhy::Screen.clause(), GlassWhy::NoSession.clause(), GlassWhy::Ended.clause()]) {
             assert!(w.is_ascii() && w.len() < TOAST_LINE, "{}", w);
         }
         for l in LEADS {
@@ -1196,6 +1206,13 @@ mod tests {
         assert_eq!(why_word("unafs-rename"), None);
         assert_eq!(why_code(-5), "it failed (code 5)");
         assert_eq!(why_code(-9999), WHY_FAILED);
+    }
+
+    /// Review 844881e79, condition 1. Go-red: answer `true`.
+    #[test]
+    fn a_line_ends_with_the_login_it_was_typed_in() {
+        assert!(line_live(Some(7), 7) && !line_live(Some(7), 8) && !line_live(Some(7), 9));
+        assert!(line_live(None, 7) && line_live(None, 8), "the serial wire's");
     }
 
     /// Review R8. Go-red: cut at the end.

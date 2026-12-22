@@ -1033,6 +1033,11 @@ pub fn logout() -> (usize, usize) {
     // deliberately prints nothing on the SYS_OPEN path, which is hot.
     if root { serial_println!("[users] root session closed ended={} windows={} (R63: root's programs are ended; the next session is a user's, from the login screen)", ended, windows); } serial_println!("[users] logout epoch={} ended={} windows={} (SO37: stamps from the closed session are refused; M3: its programs are ended first)", arch_session_epoch(), ended, windows);
     crate::fs::openobj::reap(); crate::fs::pathauth::home_unverified_set(None); // PATHAUTH3 R2.5 (SR10269): orphans the ended programs held; review B2: the unverified mark ends with the session
+    // Review 844881e79, condition 1 (SR10298): what the closed session left waiting to run goes with it.
+    *PROMPT.lock() = PROMPT_IDLE;
+    crate::shelltask::session_ended();
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    crate::video::dock::session_ended();
     (ended, windows)
 }
 
@@ -2165,10 +2170,12 @@ struct Prompt {
     olen: usize,
     /// The current password verified: the commit re-keys the ring.
     rekey: bool,
+    /// The login generation the prompt was opened in: it ends with that login (review 844881e79, condition 1; SR10298).
+    born: u32,
 }
 
 /// The idle prompt — every exit path writes this back, which is what zeroes both entries.
-const PROMPT_IDLE: Prompt = Prompt { live: false, stage: 0, name: [0; NAME_MAX], nlen: 0, a: [0; PW_MAX], alen: 0, b: [0; PW_MAX], blen: 0, over: false, o: [0; PW_MAX], olen: 0, rekey: false };
+const PROMPT_IDLE: Prompt = Prompt { live: false, stage: 0, name: [0; NAME_MAX], nlen: 0, a: [0; PW_MAX], alen: 0, b: [0; PW_MAX], blen: 0, over: false, o: [0; PW_MAX], olen: 0, rekey: false, born: 0 };
 
 static PROMPT: Mutex<Prompt> = Mutex::new(PROMPT_IDLE);
 
@@ -2299,6 +2306,7 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
         let mut p = PROMPT.lock();
         *p = PROMPT_IDLE;
         p.live = true;
+        p.born = crate::fs::pathauth::session_gen();
         p.stage = if ask_old { 0 } else { 1 };
         p.name = [0; NAME_MAX];
         p.name[..target.len()].copy_from_slice(target);
@@ -2322,6 +2330,10 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
 pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
     let mut p = PROMPT.lock();
     if !p.live {
+        return 0;
+    }
+    if p.born != crate::fs::pathauth::session_gen() {
+        *p = PROMPT_IDLE;
         return 0;
     }
     match c {

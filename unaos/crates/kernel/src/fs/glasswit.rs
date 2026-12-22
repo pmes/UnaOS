@@ -118,6 +118,7 @@ pub fn selftest() {
     screen(&mut t, &p);
     people(&mut t, &mt, root == "native", &p);
     lines(&mut t, &p);
+    queued(&mut t, &p);
     if root != "native" {
         fat_desk(&mut t, &mt, &p);
     }
@@ -359,6 +360,29 @@ fn lines(t: &mut Tally, p: &Pair) {
     });
     if ran.is_none() {
         t.skip("wire-job", "login");
+    }
+}
+
+/// Review 844881e79, condition 1: `gaa` types two lines and logs out, `gab` logs in, and then the lines go on.
+fn queued(t: &mut Tally, p: &Pair) {
+    if users::login(A, &p.pw).is_err() {
+        return t.skip("queued-after-logout", "login");
+    }
+    let r = crate::shelltask::glasswit_queued(&|| {
+        let _ = users::logout();
+        users::login(B, &p.pw).is_ok()
+    });
+    if crate::fs::pathauth::session_principal().is_some() {
+        let _ = users::logout();
+    }
+    match r {
+        Err(why) => t.skip("queued-after-logout", why),
+        Ok(g) => {
+            serial_println!("[glassauth] typed-before-logout running={} queued={} late={}", g[0], g[1], g[2]);
+            t.probe("running-after-logout", &g[0], "-", if g[0] == "ended" { "refused" } else { "served" }, false);
+            t.probe("queued-after-logout", &g[1], "-", if g[1] == "-" { "refused" } else { "served" }, false);
+            t.probe("queued-past-the-sweep", &g[2], "-", if g[2] == "-" { "refused" } else { "served" }, false);
+        }
     }
 }
 
