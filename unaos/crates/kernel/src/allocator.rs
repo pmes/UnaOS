@@ -63,7 +63,7 @@ unsafe impl GlobalAlloc for Locked<Heap> {
         arch::without_interrupts(|| {
             #[cfg(target_arch = "x86_64")] let hg = heapgap::enter(); let mut heap = self.inner.lock(); #[cfg(target_arch = "x86_64")] heappoison::check(&self.inner, &mut heap); // HEAPREGION (B854): a torn verdict re-initialises the heap onto its reserve (the guard passed in). POISON2 (B846): a death-released heap lock is CHECKED at its next allocation (body at the tail). LINE-NEUTRAL append
             match { #[cfg(target_arch = "x86_64")] heappoison::op(heappoison::OP_ALLOC); if heap_dead() { Err(()) } else { heap.allocate_first_fit(layout) } } {
-                Ok(ptr) => { result = ptr.as_ptr(); #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"), feature = "tests-at-boot"))] high_note(heap.used()); #[cfg(all(target_arch = "x86_64", feature = "wc"))] census::on_alloc(result as usize, layout.size()); #[cfg(target_arch = "x86_64")] heappoison::op(0); } // MEMLINE (B677): the window's high-water, under the heap lock. LINE-NEUTRAL append, code first; MEMLINE2 (B821): the owner census, same lock
+                Ok(ptr) => { result = ptr.as_ptr(); #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] high_note(heap.used()); #[cfg(all(target_arch = "x86_64", feature = "wc"))] census::on_alloc(result as usize, layout.size()); #[cfg(target_arch = "x86_64")] heappoison::op(0); } // MEMLINE (B677): the window's high-water, under the heap lock. LINE-NEUTRAL append, code first; MEMLINE2 (B821): the owner census, same lock
                 Err(_) => { #[cfg(target_arch = "x86_64")] heappoison::op(0); }
             }
         #[cfg(target_arch = "x86_64")] heapgap::leave_after(heap, hg); });
@@ -169,11 +169,11 @@ pub fn heap_busy() -> bool {
 // takes the same lock to open a window at the current `used`. Frees do not lower it: it is a high-water, read by
 // [`heap_high`]. The desktop family only (the one reader is `video::desktopbuild`): a build without the desktop links
 // none of it, and the alloc line above compiles as it did. At the tail: no line above moves.
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"), feature = "tests-at-boot"))] // MEMROOM: + tests-at-boot (tests memroom reads the high-water on the test lanes)
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 static HEAP_HIGH: AtomicUsize = AtomicUsize::new(0);
 
 /// A granted allocation left the heap at `used` bytes: raise the window's high-water. Caller holds the heap lock.
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"), feature = "tests-at-boot"))] // MEMROOM: + tests-at-boot (tests memroom reads the high-water on the test lanes)
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 #[inline(always)]
 fn high_note(used: usize) {
     if used > HEAP_HIGH.load(Ordering::Relaxed) {
@@ -182,13 +182,13 @@ fn high_note(used: usize) {
 }
 
 /// The heap's `used` bytes now (one field read under the lock; never call it from inside an allocation).
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"), feature = "tests-at-boot"))] // MEMROOM: + tests-at-boot (tests memroom reads the high-water on the test lanes)
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 pub fn heap_used() -> usize {
     arch::without_interrupts(|| ALLOCATOR.lock().used())
 }
 
 /// Open a high-water window: the mark restarts at `used` now, which it returns.
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"), feature = "tests-at-boot"))] // MEMROOM: + tests-at-boot (tests memroom reads the high-water on the test lanes)
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 pub fn heap_high_reset() -> usize {
     arch::without_interrupts(|| {
         let used = ALLOCATOR.lock().used();
@@ -198,7 +198,7 @@ pub fn heap_high_reset() -> usize {
 }
 
 /// The most `used` bytes the heap held since the last [`heap_high_reset`] (since boot if none).
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"), feature = "tests-at-boot"))] // MEMROOM: + tests-at-boot (tests memroom reads the high-water on the test lanes)
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 pub fn heap_high() -> usize {
     HEAP_HIGH.load(Ordering::Relaxed)
 }
