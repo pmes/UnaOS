@@ -3402,8 +3402,8 @@ fn shell_relics_native_witness() {
     const C: &str = "/RELIC3.TXT";
     // FIXTURESAFE (SR10275): the legs write, move over and remove these names, so one already there (the person's)
     // SKIPs the witness and is left as it is.
-    if let Some(n) = [A, B, C].iter().find(|p| vfs_mount_table().stat(p).is_ok()) {
-        serial_println!(":: TSTE: shell.relics.write -> SKIP reason=name-exists name={} ::", n);
+    if let Some(n) = [A, B, C].iter().find(|p| crate::fs::fixture::taken(&vfs_mount_table(), p)) {
+        serial_println!(":: TSTE: shell.relics.write -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", n);
         return;
     }
 
@@ -3508,8 +3508,8 @@ fn shell_relics_native_witness() {
                 ":: relics: / or {} refuses writes — shell.relics.mv.xvol skipped ::", far_prefix),
             // FIXTURESAFE (SR10275): a probe already on either side (the person's, or a red earlier run's) SKIPs the
             // leg and is left as it is; before, both were unlinked first. Each scrub below is of what the leg wrote.
-            Some(far_prefix) if mt.stat(&vfs_join("/", XV)).is_ok() || mt.stat(&vfs_join(&far_prefix, XV)).is_ok() => serial_println!(
-                ":: TSTE: shell.relics.mv.xvol -> SKIP reason=name-exists name={} (/ or {}) ::", XV, far_prefix),
+            Some(far_prefix) if crate::fs::fixture::taken(&mt, &vfs_join("/", XV)) || crate::fs::fixture::taken(&mt, &vfs_join(&far_prefix, XV)) => serial_println!(
+                ":: TSTE: shell.relics.mv.xvol -> SKIP reason=name-exists name={} (/ or {}) (yours, or left by a stopped run: remove it to run this test) ::", XV, far_prefix),
             Some(far_prefix) => {
                 let native = vfs_join("/", XV);
                 let far = vfs_join(&far_prefix, XV);
@@ -3851,7 +3851,7 @@ pub fn vfsroute_witness() {
     let fat_refused = fat_attr == Err(VfsError::Unsupported);
     // FIXTURESAFE (SR10275): the probe expects a refusal, but a FAT root implements `remove_dir`, so a /VFSROUTE.DIR the
     // person keeps is never sent one: the leg prints SKIP (below) and the name is left as it is.
-    let rmdir_taken = mt.stat("/VFSROUTE.DIR").is_ok();
+    let rmdir_taken = crate::fs::fixture::taken(&mt, "/VFSROUTE.DIR");
     let native_rmdir = if rmdir_taken { Err(VfsError::NoSuchPath) } else { mt.remove_dir("/VFSROUTE.DIR", SHELL_PRINCIPAL) };
     // On a board whose root volume IS a FAT mount, `remove_dir` is implemented and answers about the
     // object (`NoSuchPath`) rather than about the capability; on a native root it is the capability
@@ -3861,7 +3861,7 @@ pub fn vfsroute_witness() {
         Err(VfsError::Unsupported) | Err(VfsError::NoSuchPath) | Err(VfsError::NotADirectory)
     );
     if rmdir_taken {
-        serial_println!(":: TSTE: vfsroute.refuse -> SKIP reason=name-exists name=/VFSROUTE.DIR ::");
+        serial_println!(":: TSTE: vfsroute.refuse -> SKIP reason=name-exists name=/VFSROUTE.DIR (yours, or left by a stopped run: remove it to run this test) ::");
     } else {
         verdict(
             "vfsroute.refuse",
@@ -4317,8 +4317,8 @@ pub fn layout_mv_witness() {
     // before, all six were unlinked first. Every unlink below is then of a name this run made.
     for dir in [BOOT, APPS] {
         for leaf in [N1, N2, N3] {
-            if mt.stat(&vfs_join(dir, leaf)).is_ok() {
-                return serial_println!(":: TSTE: layout.mv -> SKIP reason=name-exists name={} ::", vfs_join(dir, leaf));
+            if crate::fs::fixture::taken(&mt, &vfs_join(dir, leaf)) {
+                return serial_println!(":: TSTE: layout.mv -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", vfs_join(dir, leaf));
             }
         }
     }
@@ -4637,8 +4637,8 @@ fn vfsroute_native_witness() {
     let say = |f: &dyn Fn(&mut Console)| -> String { witness_capture(|c| f(c)).join(" | ") };
     const F: &str = "/VFSR1.TXT";
     // FIXTURESAFE (SR10275): leg 4 `rm`s the name, so a /VFSR1.TXT already there (the person's) SKIPs and is left as it is.
-    if listed("VFSR1.TXT") {
-        serial_println!(":: TSTE: vfsroute.touch -> SKIP reason=name-exists name={} ::", F);
+    if listed("VFSR1.TXT") || crate::fs::fixture::taken(&vfs_mount_table(), F) {
+        serial_println!(":: TSTE: vfsroute.touch -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", F);
         return;
     }
 
@@ -6855,7 +6855,7 @@ fn storm_fat_writer(_: usize) {
             // FIXTURESAFE (SR10275): the scratch file is this run's own or the leg SKIPs; one already on the stick is left
             // as it is (it was written over and deleted).
             if !matches!(fs.find_located(NAME), Err(crate::fs::fat::FatError::NotFound)) {
-                serial_println!(":: STORM: fatw -> SKIP reason=name-exists name={} ::", NAME);
+                serial_println!(":: STORM: fatw -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", NAME);
                 return;
             }
             // (de-fields we carry between rounds: dir slot + chain head + size)
@@ -8607,7 +8607,7 @@ pub(crate) fn lfnmv_witness(arch: &str, sys_rc: i64, sys_want: i64) {
     // names were unlinked first. A LONGNA* name present now still reds `sys_untouched` (it may be the SYS_RENAME leg's
     // residue), and is left as it is; the shell leg's two names are this run's own or the witness SKIPs.
     if let Some(n) = before.iter().find(|n| [LFNMV_SRC, LFNMV_LONG].iter().any(|l| n.eq_ignore_ascii_case(l))) {
-        return serial_println!(":: LFNMV: -> SKIP reason=name-exists name={}/{} ({}) ::", LFNMV_DIR, n, arch);
+        return serial_println!(":: LFNMV: -> SKIP reason=name-exists name={}/{} ({}) (yours, or left by a stopped run: remove it to run this test) ::", LFNMV_DIR, n, arch);
     }
     // (2) THE SHELL LEG: stage an 8.3 file with known bytes, then the operator's `mv` to a long name.
     let src = vfs_join(LFNMV_DIR, LFNMV_SRC);

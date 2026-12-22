@@ -195,7 +195,7 @@ fn lay_fixture(mt: &crate::fs::vfs::MountTable) -> Result<(), &'static str> {
 fn acl_leg(mt: &crate::fs::vfs::MountTable) -> &'static str {
     // FIXTURESAFE (SR10275): an /apps/UNAPROBE.TXT already there is never sent the anon truncating write (a broken wall
     // would empty it, and the unlink below would remove it); the leg answers `skip`.
-    if mt.stat(ACL_PROBE).is_ok() {
+    if crate::fs::fixture::taken(&mt, ACL_PROBE) {
         return "skip";
     }
     let r = sc::path_write_as(ACL_PROBE, una_abi::PATH_W_TRUNC, 0, b"x", "anon");
@@ -256,8 +256,8 @@ fn trash_leg(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'st
             return ("lay-dir", "n/a");
         }
     }
-    if mt.stat(&trashed).is_ok() {
-        serial_println!("[unaapp] trash -> SKIP reason=name-exists name={}", trashed);
+    if crate::fs::fixture::taken(&mt, &trashed) {
+        serial_println!("[unaapp] trash -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test)", trashed);
         return ("skip", "n/a");
     }
     let mut fx = match crate::fs::fixture::Fx::open(mt, &home, TRASH_FIX_DIR) {

@@ -24834,18 +24834,23 @@ const DIRNS_ESCAPE: &str = "/DIRNSD/SUB/../../DIRNS.TXT";
 #[cfg(feature = "witness")]
 const DIRNS_BODY: &[u8] = b"DIRNS-NESTED-PAYLOAD";
 
-/// DIRNS: drop the fixture's tree. Idempotent and best-effort — it runs BEFORE the fixture too, so a
-/// card that kept the tree from a previous boot (QEMU `if=sd` writes back into the image) starts
-/// clean instead of failing `created=true` on the second run. Returns nothing: a cleanup that can
-/// fail the run is a cleanup that makes the run about itself.
+/// DIRNS: drop the fixture's tree, at the END only and only what this run made (FIXTURESAFE SR10275): the root file
+/// when its own open created it (`file`), the folder when its own mkdir made it (`dir`). Best-effort, returns
+/// nothing: a cleanup that can fail the run is a cleanup that makes the run about itself.
 #[cfg(feature = "witness")]
-fn dirns_scrub(fs: &crate::fs::fat::FatFs) {
-    for p in [DIRNS_NESTED, DIRNS_ROOTFILE] {
+fn dirns_scrub(fs: &crate::fs::fat::FatFs, file: bool, dir: bool) {
+    for (p, mine) in [(DIRNS_NESTED, dir), (DIRNS_ROOTFILE, file)] {
+        if !mine {
+            continue;
+        }
         let mut c = false;
         if let Ok((de, lba, off)) = crate::fs::vfs::el0_locate(fs, p, false, &mut c) {
             owned_clear(lba, off as u32);
             let _ = fs.delete_located(lba, off, de.first_cluster());
         }
+    }
+    if !dir {
+        return;
     }
     if let Ok((de, _, _)) = fs.locate_in_dir(0, DIRNS_DIR) {
         let _ = fs.remove_dir(de.first_cluster(), DIRNS_SUB);
@@ -24896,8 +24901,8 @@ pub fn dirns_witness() {
     };
     // FIXTURESAFE (SR10275): a card that holds /DIRNS.TXT or /DIRNSD (the person's, or a prior boot's) SKIPs the witness
     // and keeps them; before, they were deleted first. The closing scrub then removes only the tree this run made.
-    if fs.locate_in_dir(0, DIRNS_DIR).is_ok() || fs.locate_in_dir(0, DIRNS_ROOTFILE.trim_start_matches('/')).is_ok() {
-        serial_println!(":: DIRNS: -> SKIP reason=name-exists name=/{} or {} ::", DIRNS_DIR, DIRNS_ROOTFILE);
+    if crate::fs::fixture::taken_fat(&fs, 0, DIRNS_DIR) || crate::fs::fixture::taken_fat(&fs, 0, DIRNS_ROOTFILE.trim_start_matches('/')) {
+        serial_println!(":: DIRNS: -> SKIP reason=name-exists name=/{} or {} (yours, or left by a stopped run: remove it to run this test) ::", DIRNS_DIR, DIRNS_ROOTFILE);
         return;
     }
 
@@ -24986,12 +24991,12 @@ pub fn dirns_witness() {
         _ => false,
     };
     let mut c7 = false;
-    if let Ok((de, lba, off)) = crate::fs::vfs::el0_locate(&fs, "/DIRNSD/SUB/REL.TXT", false, &mut c7) {
+    if let (true, Ok((de, lba, off))) = (matches!(md1, Ok(true)), crate::fs::vfs::el0_locate(&fs, "/DIRNSD/SUB/REL.TXT", false, &mut c7)) {
         owned_clear(lba, off as u32);
         let _ = fs.delete_located(lba, off, de.first_cluster()); // must go before the scrub, or SUB is non-empty and stays
     }
 
-    dirns_scrub(&fs);
+    dirns_scrub(&fs, created_abs, matches!(md1, Ok(true)));
     let pass = abs_ok && nested_ok && escape_refused && acl_ok && root_ok && relhome_ok;
     serial_println!(
         ":: DIRNS: abs={} nested={} escape={} acl={} root={} relhome={} (wrote={} read={} root_alias={} esc={}->{}) -> {} ::",

@@ -164,7 +164,7 @@ fn fixed20m() -> String {
         let mt = crate::shell::vfs_mount_table();
         // FIXTURESAFE (SR10275): the image name is this run's or the leg skips; one already in the home is left as it is
         // (it was unlinked first). The unlink below is of the file this run made.
-        if mt.stat(&full).is_ok() {
+        if crate::fs::fixture::taken(&mt, &full) {
             return String::from("skip(name-exists)");
         }
         if mt.create(&full, crate::fs::vfs::NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL).is_err()

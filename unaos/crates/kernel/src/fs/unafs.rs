@@ -1708,7 +1708,7 @@ pub fn k4_write_selftest() {
     // bit0: create + write through the coherent mount. Clear any stale scratch
     // from a prior interrupted run first (idempotent).
     if let Some(n) = fixture_root_taken(&[K4_NAME], false) {
-        serial_println!(":: K4-write: -> SKIP reason=name-exists name={} (FIXTURESAFE: the root's own file is left as it is) ::", n);
+        serial_println!(":: K4-write: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", n);
         return;
     }
     let created = with_unafs(|fs| {
@@ -1848,7 +1848,7 @@ pub fn k8a_cow_selftest() {
 
     // bit0: generation advances on a committed mutation.
     if let Some(n) = fixture_root_taken(&[K8_NAME], false) {
-        serial_println!(":: K8a-cow: -> SKIP reason=name-exists name={} (FIXTURESAFE: the root's own file is left as it is) ::", n);
+        serial_println!(":: K8a-cow: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", n);
         return;
     }
     let gen_adv = with_unafs(|fs| {
@@ -2025,7 +2025,7 @@ pub fn k8b_snap_selftest() {
 
     // Start clean: drop any stray snapshots and scratch from a prior run.
     if let Some(n) = fixture_root_taken(&[K8B_NAME], true) {
-        serial_println!(":: K8b-snap: -> SKIP reason=name-exists name={} (FIXTURESAFE: the volume's own snapshots and files are left as they are) ::", n);
+        serial_println!(":: K8b-snap: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: this test needs a volume with no snapshot and no such file) ::", n);
         return;
     }
 
@@ -2258,7 +2258,7 @@ pub fn k8c_snapread_selftest() {
 
     // Start clean: drop stray snapshots + scratch from a prior run.
     if let Some(n) = fixture_root_taken(&[K8C_NAME], true) {
-        serial_println!(":: K8c-snapread: -> SKIP reason=name-exists name={} (FIXTURESAFE: the volume's own snapshots and files are left as they are) ::", n);
+        serial_println!(":: K8c-snapread: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: this test needs a volume with no snapshot and no such file) ::", n);
         return;
     }
 
@@ -2465,7 +2465,7 @@ pub fn f2_mutations_selftest() {
 
     // bit0: stage. Clear any stale scratch from an interrupted run first.
     if let Some(n) = fixture_root_taken(&[F2_SRC, F2_DST, F2_OTHER], false) {
-        serial_println!(":: F2-mutations: -> SKIP reason=name-exists name={} (FIXTURESAFE: the root's own files are left as they are) ::", n);
+        serial_println!(":: F2-mutations: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", n);
         return;
     }
     let staged = with_unafs(|fs| {
@@ -2752,8 +2752,8 @@ pub fn unafsx86_selftest() {
         return;
     }
     let _ = mt.stat(DIR).or_else(|_| mt.create(DIR, NodeKind::Dir, KERNEL_PRINCIPAL));
-    if mt.stat(PATH).is_ok() {
-        serial_println!(":: UNAFSX86-T: root={} -> SKIP reason=name-exists name={} (FIXTURESAFE) ::", root, PATH);
+    if crate::fs::fixture::taken(&mt, PATH) {
+        serial_println!(":: UNAFSX86-T: root={} -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", root, PATH);
         return;
     }
     let create = mt.create(PATH, NodeKind::File, KERNEL_PRINCIPAL).is_ok();
@@ -6357,7 +6357,7 @@ pub mod execread {
 fn fixture_root_taken(names: &[&str], need_no_snapshots: bool) -> Option<String> {
     let r = with_unafs(|fs| {
         for n in names {
-            if fs.resolve_path(&alloc::format!("/{}", n)).is_ok() {
+            if !matches!(fs.resolve_path(&alloc::format!("/{}", n)), Err(::unafs::fs::FileSystemError::RootMissing)) { // a failed check is not "absent"
                 return Some(String::from(*n));
             }
         }

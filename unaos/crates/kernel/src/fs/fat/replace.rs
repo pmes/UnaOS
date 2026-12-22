@@ -1469,9 +1469,13 @@ pub mod fixture {
     fn movewin(src: BlockSource, mt: &MountTable) -> (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str) {
         let Ok(fs) = crate::fs::fat::mount_source(src) else { return ("mount", "mount", "mount", "mount", "mount", "mount") };
         let holds = |dc: u32, name: &str, head: u32| fs.locate_in_dir(dc, name).ok().is_some_and(|(d, _, _)| head != 0 && d.first_cluster() == head);
-        // FIXTURESAFE (SR10275): the folder is the fixture's own: made here (an existing one is refused, `run` SKIPs
-        // before any leg when one is there), so the leftovers `clean` removes are names this fixture made.
+        // FIXTURESAFE (SR10275): the folder is the fixture's own. `create_dir` does not refuse an existing name (it would
+        // add a second entry), so the guards are `run`'s check of every name before any leg and the one here; the
+        // leftovers `clean` removes are then names this fixture made.
         let dir = |name: &str| -> Option<u32> {
+            if crate::fs::fixture::taken_fat(&fs, 0, name) {
+                return None;
+            }
             fs.create_dir(0, name).ok()?;
             fs.locate_in_dir(0, name).ok().map(|(d, _, _)| d.first_cluster())
         };
@@ -1692,7 +1696,10 @@ pub mod fixture {
     /// slot 14 (F12) made a live long-name component, slot 15 the 0x00 terminator (512-byte clusters).
     /// The directory's first cluster, the first sector's lba, and whether every setup write went through.
     fn spacer_dir(fs: &FatFs, name: &str) -> Option<(u32, u64, bool)> {
-        let _ = fs.create_dir(0, name);
+        if crate::fs::fixture::taken_fat(fs, 0, name) {
+            return None; // create_dir would add a second entry of the name
+        }
+        fs.create_dir(0, name).ok()?;
         let (d, _, _) = fs.locate_in_dir(0, name).ok()?;
         let dc = d.first_cluster();
         let mut ok = true;
@@ -1863,8 +1870,8 @@ pub mod fixture {
         // left) SKIPs before any leg and the volume is not touched. Every unlink and rewrite below is then of a name
         // this run made. Its folders are removed at the end. (The fault legs themselves are this file's purpose and
         // stay `witness`-only: they cut and fail writes on the volume they test.)
-        if let Some(n) = OWN_ROOT_NAMES.iter().find(|n| mt.stat(&alloc::format!("/{}", n)).is_ok()) {
-            serial_println!(":: FATREPLACE: -> SKIP reason=name-exists name=/{} (the fixture writes only names it makes) ::", n);
+        if let Some(n) = OWN_ROOT_NAMES.iter().find(|n| crate::fs::fixture::taken(&mt, &alloc::format!("/{}", n))) {
+            serial_println!(":: FATREPLACE: -> SKIP reason=name-exists name=/{} (yours, or left by a stopped run: remove it to run this test) ::", n);
             return;
         }
         *SRC_TAG.lock() = Some(src);
@@ -2207,8 +2214,8 @@ pub mod fixture {
         let mut stale_c = "setup";
         if let Ok(fs) = crate::fs::fat::mount_source(src) {
             // (a) the create slot write into a slot taken since the scan.
-            let _ = fs.create_dir(0, "FRSTW");
-            if let Ok((d, _, _)) = fs.locate_in_dir(0, "FRSTW") {
+            let made = !crate::fs::fixture::taken_fat(&fs, 0, "FRSTW") && fs.create_dir(0, "FRSTW").is_ok();
+            if let (true, Ok((d, _, _))) = (made, fs.locate_in_dir(0, "FRSTW")) {
                 let dc = d.first_cluster();
                 if let Ok((_, l, o)) = fs.create_in_dir(dc, "OCC.TXT", 0x20) {
                     let r = fs.create_slot_at(l, o, "NEW.TXT");
@@ -2245,8 +2252,8 @@ pub mod fixture {
             let _ = mt.unlink(PATH, K);
             // (c) move_entry whose source changed (raw) after its destination create: Stale, destination absent.
             let _ = mt.put_file("/FRMV.TXT", &old, K);
-            let _ = fs.create_dir(0, "FRSTM");
-            if let (Ok((d, _, _)), Ok((_, sl, so))) = (fs.locate_in_dir(0, "FRSTM"), fs.locate_in_dir(0, "FRMV.TXT")) {
+            let made = !crate::fs::fixture::taken_fat(&fs, 0, "FRSTM") && fs.create_dir(0, "FRSTM").is_ok();
+            if let (true, Ok((d, _, _)), Ok((_, sl, so))) = (made, fs.locate_in_dir(0, "FRSTM"), fs.locate_in_dir(0, "FRMV.TXT")) {
                 let dc = d.first_cluster();
                 MV_DST.store(fs.cluster_lba(dc), Ordering::SeqCst);
                 MV_LBA.store(sl, Ordering::SeqCst);

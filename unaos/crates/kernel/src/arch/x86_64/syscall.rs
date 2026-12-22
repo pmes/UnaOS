@@ -24151,8 +24151,9 @@ fn dirns_witness() {
     };
     // FIXTURESAFE (SR10275): a card that holds /DIRNSD (the person's, or a prior boot's) SKIPs the witness and keeps it;
     // before, its DEEP.TXT and NEW.TXT were deleted and the folders removed first. The closing scrub is of this run's tree.
-    if crate::fs::fat::mount().map(|fs| fs.locate_in_dir(0, "DIRNSD").is_ok()).unwrap_or(false) {
-        serial_println!(":: DIRNS: -> SKIP reason=name-exists name={} ::", DIR1);
+    // A mount or a check that failed is not "absent": it SKIPs too.
+    if crate::fs::fat::mount().map(|fs| crate::fs::fixture::taken_fat(&fs, 0, "DIRNSD")).unwrap_or(true) {
+        serial_println!(":: DIRNS: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", DIR1);
         return;
     }
     let md1 = unsafe { st::submit_mkdir(DIR1.as_bytes()) };
@@ -24163,6 +24164,9 @@ fn dirns_witness() {
     let setup_ok = md1 == 0 && md2 == 0 && cr == 0 && gr == BODY.len() as i32;
 
     let Some(r) = crate::arch::memory::alloc_user_space() else {
+        if md1 == 0 {
+            scrub(); // this run's tree: /DIRNSD was absent above, and the mkdir answered 0
+        }
         return; // no scratch address space — silent skip (the S7 idiom)
     };
 
@@ -24228,7 +24232,9 @@ fn dirns_witness() {
 
     // Teardown: the scratch row through the real funnel, then the tree.
     crate::arch::memory::free_user_space_by_cr3(crate::arch::memory::slot_cr3(r));
-    scrub();
+    if md1 == 0 {
+        scrub(); // this run's tree: /DIRNSD was absent above, and the mkdir answered 0 (it also does for an existing folder)
+    }
     let gone = unsafe { st::submit_stat(NESTED.as_bytes()) } < 0;
 
     let pass = abs_ok && nested_ok && ocreat_ok && escape_refused && collapse_ok && gone;

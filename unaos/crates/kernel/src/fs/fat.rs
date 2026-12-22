@@ -4918,13 +4918,13 @@ fn fatgrow_teardown(fs: &FatFs) -> Result<(), FatError> {
 ///  7. **the grown chain frees cleanly** — teardown removes the directory and both its clusters, so
 ///     the witness leaves the volume exactly as it found it and a leak cannot accumulate per boot.
 #[cfg(all(target_arch = "aarch64", feature = "witness"))]
-fn fatgrow_run() -> Result<String, FatError> {
-    let fs = mount()?;
+fn fatgrow_run(fs: FatFs) -> Result<String, FatError> {
     let slots = (fs.cluster_size() as usize) / 32;
     if slots < 4 || slots > FATGROW_MAX_SLOTS {
         return Err(FatError::Unsupported); // reported as SKIPPED by the caller, with the bound
     }
-    // FIXTURESAFE (SR10275): no teardown here; `fatgrow_witness_once` SKIPs when /FGROWDIR exists, and create_dir refuses.
+    // FIXTURESAFE (SR10275): no teardown here. `fatgrow_witness_once` found /FGROWDIR absent on this very mount; that
+    // check is the only guard, because `create_dir` does not look for an existing name (it would add a second entry).
 
     // A fresh subdirectory: one cluster, `.` and `..` in slots 0 and 1.
     let (de, _, _) = fs.create_dir(0, FATGROW_DIR)?;
@@ -5037,11 +5037,13 @@ pub fn fatgrow_witness_once() {
     }
     // FIXTURESAFE (SR10275): /FGROWDIR is this run's own or the witness SKIPs; a folder of that name already there (the
     // person's, or a stopped run's) is left as it is. Before, it was emptied and removed first.
-    if mount().is_ok_and(|fs| fs.locate_in_dir(0, FATGROW_DIR).is_ok()) {
-        serial_println!(":: FATGROW: -> SKIP reason=folder-exists path=/{} ::", FATGROW_DIR);
+    // A check that failed is not "absent": it SKIPs too, and a mount that failed runs nothing.
+    let vol = mount();
+    if vol.as_ref().is_ok_and(|fs| crate::fs::fixture::taken_fat(fs, 0, FATGROW_DIR)) {
+        serial_println!(":: FATGROW: -> SKIP reason=folder-exists path=/{} (yours, or left by a stopped run: remove it to run this test) ::", FATGROW_DIR);
         return;
     }
-    match fatgrow_run() {
+    match vol.and_then(fatgrow_run) {
         Ok(detail) => serial_println!(
             ":: FATGROW: directory chain grew on slot exhaustion — {} PASS ::",
             detail
@@ -6126,7 +6128,7 @@ fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
 
     // (8) TEARDOWN — the directory, its entry, its cluster and the orphan run all go.
     fatlfn_teardown(&fs3)?;
-    if fs3.locate_in_dir(0, FATLFN_DIR).is_ok() {
+    if crate::fs::fixture::taken_fat(&fs3, 0, FATLFN_DIR) {
         return Err(FatError::BadChain);
     }
 
@@ -6190,8 +6192,8 @@ pub fn fatlfn_witness_once() {
     }
     // FIXTURESAFE (SR10275): as FATGROW. Leg 9 leaves /LFNTEST for a host to read, so on a card that keeps it every later
     // boot SKIPs here (LFN2 works in the same folder, and is not run either); before, the folder was emptied first.
-    if fs.locate_in_dir(0, FATLFN_DIR).is_ok() {
-        serial_println!(":: FAT-LFN: -> SKIP reason=folder-exists path=/{} ::", FATLFN_DIR);
+    if crate::fs::fixture::taken_fat(&fs, 0, FATLFN_DIR) {
+        serial_println!(":: FAT-LFN: -> SKIP reason=folder-exists path=/{} (yours, or left by a stopped run: remove it to run this test) ::", FATLFN_DIR);
         return;
     }
     match fatlfn_run(&fs) {

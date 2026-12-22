@@ -3133,7 +3133,7 @@ fn fileversions_face() -> (bool, alloc::string::String) {
         }
         // FIXTURESAFE (SR10275): a VersionsFace.txt already in the home (the person's, with its versions) SKIPs the face
         // and is left as it is; before, it was deleted first. The one removed at the end is the one this run made.
-        if t.stat(&path).is_ok() {
+        if crate::fs::fixture::taken(&t, &path) {
             return (menu, format!("menu={} listed=skip restored_via_face=skip refused=skip reason=name-exists", okf(menu)));
         }
         let body = |k: u8| -> alloc::vec::Vec<u8> { (0..3000u32).map(|i| k.wrapping_mul(37).wrapping_add(i as u8)).collect() };
@@ -4723,14 +4723,15 @@ fn undokeys_selftest() {
     }
     let base = format!("{}/UndoKeysTest", home);
     // FIXTURESAFE (SR10275): as UNDOMOVE — the folder is this run's own or the fixture SKIPs (it was deleted whole first).
-    if t.stat(&base).is_ok() {
-        serial_println!(":: UNDOKEYS: -> SKIP reason=folder-exists path={} ::", base);
+    if crate::fs::fixture::taken(&t, &base) {
+        serial_println!(":: UNDOKEYS: -> SKIP reason=folder-exists path={} {} ::", base, crate::fs::fixture::LEFTOVER);
         return;
     }
     let saved = undo::fixture_take();
     let (old, new) = (format!("{}/OLD.TXT", base), format!("{}/NEW.TXT", base));
     let at = |p: &str| t.stat(p).is_ok();
-    let made = ops::op_mkdir(&base).is_ok() && t.create(&old, NodeKind::File, P).is_ok();
+    let made_base = ops::op_mkdir(&base).is_ok(); // only then is the folder this run's to delete
+    let made = made_base && t.create(&old, NodeKind::File, P).is_ok();
     let renamed = made && undo::rename(&old, &new).is_ok() && at(&new) && !at(&old);
     let z = press(0x1D, table.cmd_role);
     let z_act = z.map(|(a, _)| a);
@@ -4738,7 +4739,9 @@ fn undokeys_selftest() {
     let sz = press(0x1D, table.cmd_role | HID_MOD_SHIFT);
     let sz_act = sz.map(|(a, _)| a);
     let redo_ok = undo_ok && sz_act == Some(Action::Redo) && ops::action(Action::Redo) && at(&new) && !at(&old);
-    let _ = ops::op_delete(&base);
+    if made_base {
+        let _ = ops::op_delete(&base);
+    }
     let leftovers = at(&base) as u32;
     undo::fixture_put(saved);
     // M2 — the zoom chord reaches the magnifier and never the focused window.

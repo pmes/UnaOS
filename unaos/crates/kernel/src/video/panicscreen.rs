@@ -581,7 +581,7 @@ pub fn test() {
         // /var/log/panic.probe already there is left as it is and answers writable=false (it was put_file'd over).
         let probe = "/var/log/panic.probe";
         let mut fx = crate::fs::fixture::Fx::names_in(DIR, crate::fs::vfs::KERNEL_PRINCIPAL);
-        let ok = mt.stat(probe).is_err() && fx.file_at(&mt, probe, b"probe\n");
+        let ok = !crate::fs::fixture::taken(&mt, probe) && fx.file_at(&mt, probe, b"probe\n");
         let _ = fx.close(&mt);
         ok
     };

@@ -543,14 +543,14 @@ fn copy_probe(mt: &MountTable) -> (&'static str, String) {
     const G: &str = "/apps/APTANON.TMP";
     // FIXTURESAFE (SR10275): the location (/apps's ACL) is what this tests, so its two names are made there by
     // exclusive creates (fs::fixture::Fx::names_in) and removed only if made; a taken name SKIPs the leg untouched.
-    if let Some(n) = [F, G].iter().find(|n| mt.stat(n).is_ok()) {
+    if let Some(n) = [F, G].iter().find(|n| crate::fs::fixture::taken(&mt, n)) {
         return ("skip", alloc::format!("{} reason=name-exists name={}", p, n));
     }
     let mut fx = crate::fs::fixture::Fx::names_in("/apps", KERNEL_PRINCIPAL);
     let created = mt.create(F, NodeKind::File, &p).is_ok() && fx.own(F, false);
     let made = created && mt.write(F, 0, b"apptrust2", &p).is_ok();
     let anon = matches!(mt.create(G, NodeKind::File, "anon"), Err(crate::fs::vfs::VfsError::Denied));
-    if !anon && mt.stat(G).is_ok() {
+    if !anon && crate::fs::fixture::taken(&mt, G) {
         fx.own(G, false);
     }
     let _ = fx.close(mt);

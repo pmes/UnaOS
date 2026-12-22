@@ -5055,7 +5055,7 @@ pub fn hwtab2_probe() -> (String, String) {
     }
     let report = if let Some(k) = crate::fs::vfs::home_unwritable(&mt, &path) {
         alloc::format!("skip(home-not-writable:{})", k)
-    } else if mt.stat(&path).is_ok() {
+    } else if crate::fs::fixture::taken(&mt, &path) {
         // FIXTURESAFE (SR10275): the person's saved report is left as it is (the probe used to save over it).
         String::from("skip(name-exists)")
     } else {

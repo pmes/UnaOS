@@ -310,7 +310,7 @@ pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
 /// that stage and unstage (`tests abimage`, `tests kelfstage`) run only on `None`.
 pub fn slot_taken() -> Option<&'static str> {
     let mt = crate::shell::vfs_mount_table();
-    [abslot::STAGE, abslot::NEW, SIDECAR, abslot::SHUTDOWN].into_iter().find(|n| exists(&mt, n))
+    [abslot::STAGE, abslot::NEW, SIDECAR, abslot::SHUTDOWN].into_iter().find(|n| crate::fs::fixture::taken(&mt, &esp(n)))
 }
 
 /// Remove a stage (`tests abimage`'s cleanup; also an operator's "never mind").

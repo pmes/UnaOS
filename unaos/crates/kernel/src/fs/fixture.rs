@@ -18,7 +18,8 @@
 //! * it never empties the Trash: a Trash fixture trashes and restores, or removes, only its own items.
 //!
 //! The creates are exclusive because both writable backends refuse an existing name (`FAT`'s create and UnaFS's
-//! create answer an error for a taken name); the fixture never asks for anything else.
+//! create answer an error for a taken name); the fixture never asks for anything else. That holds for the MOUNT TABLE's
+//! create only: a fixture on a raw `FatFs` checks with [`taken_fat`] first.
 
 use crate::fs::vfs::{MountTable, NodeKind, VfsError, KERNEL_PRINCIPAL};
 use alloc::string::String;
@@ -33,6 +34,38 @@ pub fn join(parent: &str, leaf: &str) -> String {
     }
 }
 
+/// Is `path` taken? Only the volume's own "no such name" (`NoSuchPath`) is free. A check that failed for any other reason
+/// (a read error, no volume) is NOT "absent": it answers taken, so the fixture SKIPs, and the error is on the wire.
+/// (UnaFS's `stat` itself folds a failed resolve into `NoSuchPath`; there the exclusive create is what refuses.)
+pub fn taken(t: &MountTable, path: &str) -> bool {
+    match t.stat(path) {
+        Err(VfsError::NoSuchPath) => false,
+        Ok(_) => true,
+        Err(e) => {
+            serial_println!("[fixture] check failed path={} err={:?}: counted as taken", path, e);
+            true
+        }
+    }
+}
+
+/// [`taken`] for a fixture that works below the mount table, on a mounted `FatFs`: `name` in the directory whose first
+/// cluster is `dir` (0 = the root). Needed all the more there: `FatFs::create_dir` and `create_in_dir` do NOT refuse an
+/// existing name, they add a second entry of the same name; the caller's check is the only guard.
+#[cfg(feature = "witness")]
+pub fn taken_fat(fs: &crate::fs::fat::FatFs, dir: u32, name: &str) -> bool {
+    match fs.locate_in_dir(dir, name) {
+        Err(crate::fs::fat::FatError::NotFound) => false,
+        Ok(_) => true,
+        Err(e) => {
+            serial_println!("[fixture] check failed fat name={} err={:?}: counted as taken", name, e);
+            true
+        }
+    }
+}
+
+/// What a SKIP for a taken name tells the person: whose it may be, and that this fixture SKIPs until it is gone.
+pub const LEFTOVER: &str = "(yours, or left by a stopped run: remove it to run this test)";
+
 /// A fixture's own folder and the names it made in it.
 pub struct Fx {
     dir: String,
@@ -46,7 +79,7 @@ pub struct Fx {
 impl Fx {
     /// Make `parent/name` with an exclusive create, as the kernel principal. `Err(reason)` is the SKIP's reason and
     /// nothing was touched: `folder-exists` when the name is taken (a folder or a file of the person's, or one a
-    /// stopped run left), `folder-not-made` when the create refused for another reason (read-only, no such parent).
+    /// stopped run left), `folder-check-failed` when the check itself failed (never read as absent), `folder-not-made` when the create refused for another reason (read-only, no such parent).
     pub fn open(t: &MountTable, parent: &str, name: &str) -> Result<Fx, String> {
         Self::open_as(t, parent, name, KERNEL_PRINCIPAL)
     }
@@ -54,12 +87,14 @@ impl Fx {
     /// [`Fx::open`] as `who`; every create and remove this folder does is done as `who`.
     pub fn open_as(t: &MountTable, parent: &str, name: &str, who: &str) -> Result<Fx, String> {
         let dir = join(parent, name);
-        if t.stat(&dir).is_ok() {
-            return Err(alloc::format!("folder-exists path={}", dir));
+        match t.stat(&dir) {
+            Err(VfsError::NoSuchPath) => {}
+            Ok(_) => return Err(alloc::format!("folder-exists path={} {}", dir, LEFTOVER)),
+            Err(e) => return Err(alloc::format!("folder-check-failed path={} err={:?}", dir, e)),
         }
         match t.create(&dir, NodeKind::Dir, who) {
             Ok(_) => Ok(Fx { dir, who: String::from(who), made: Vec::new(), own_dir: true }),
-            Err(e) if t.stat(&dir).is_ok() => Err(alloc::format!("folder-exists path={} err={:?}", dir, e)),
+            Err(e) if t.stat(&dir).is_ok() => Err(alloc::format!("folder-exists path={} err={:?} {}", dir, e, LEFTOVER)),
             Err(e) => Err(alloc::format!("folder-not-made path={} err={:?}", dir, e)),
         }
     }
@@ -189,7 +224,7 @@ impl Fx {
     pub fn close(mut self, t: &MountTable) -> Vec<String> {
         let mut left = Vec::new();
         while let Some((p, is_dir)) = self.made.pop() {
-            if t.stat(&p).is_err() {
+            if matches!(t.stat(&p), Err(VfsError::NoSuchPath)) {
                 continue;
             }
             let r = if is_dir { t.remove_dir(&p, &self.who) } else { t.unlink(&p, &self.who) };
@@ -197,7 +232,7 @@ impl Fx {
                 left.push(p);
             }
         }
-        if self.own_dir && t.remove_dir(&self.dir, &self.who).is_err() && t.stat(&self.dir).is_ok() {
+        if self.own_dir && t.remove_dir(&self.dir, &self.who).is_err() && !matches!(t.stat(&self.dir), Err(VfsError::NoSuchPath)) {
             left.push(self.dir.clone());
         }
         if !left.is_empty() {

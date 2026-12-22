@@ -4,11 +4,11 @@
 # The census behind every row: docs/dev/evidence/wave36-local/fixturesafe/CENSUS.md.
 #
 # --- the fixture removes only what it made, after an exists-check SKIP (no Fx object in the statement) ---
-arch/aarch64/syscall.rs	dirns_scrub	remove_dir	2	DIRNS closing scrub; dirns_witness SKIPs when /DIRNSD or /DIRNS.TXT exists, so the tree it removes is the run's
+arch/aarch64/syscall.rs	dirns_scrub	remove_dir	2	DIRNS: a taken /DIRNS.TXT or /DIRNSD (or a failed check) SKIPs; each delete runs only when this run's own open or mkdir made the name
 fs/bootdisk.rs	sdwrite_fixture	unlink	5	SDWRITE: /SDWRITE.TXT present SKIPs; every unlink follows the fixture's own exclusive create of that name
 fs/fat/replace.rs	case	put_file	1	FATREPLACE (witness-only module): run() SKIPs when any of OWN_ROOT_NAMES exists; the names it writes are its own
-fs/fat/replace.rs	movewin	put_file	4	FATREPLACE movewin: inside its own folders (OWN_DIRS), made by create_dir that must succeed
-fs/fat/replace.rs	movewin	unlink	4	FATREPLACE movewin: removes DST.TXT/SRC.TXT inside its own folders only
+fs/fat/replace.rs	movewin	put_file	4	FATREPLACE movewin: DST.TXT / SRC.TXT inside FRMW1 / FRMWA / FRMWB, folders checked absent by run() and again just before this fixture makes them (raw create_dir refuses nothing)
+fs/fat/replace.rs	movewin	unlink	4	FATREPLACE movewin: DST.TXT / SRC.TXT inside FRMW1 / FRMWA / FRMWB, folders checked absent by run() and again just before this fixture makes them (raw create_dir refuses nothing)
 fs/fat/replace.rs	remove_own_dirs	remove_dir	1	FATREPLACE: removes only OWN_DIRS, which run() made after the name-exists SKIP
 fs/fat/replace.rs	remove_own_dirs	unlink	1	FATREPLACE: removes only names inside OWN_DIRS
 fs/fat/replace.rs	run	put_file	11	FATREPLACE: OWN_ROOT_NAMES only, after the name-exists SKIP
@@ -44,7 +44,7 @@ shell.rs	vfsroute_witness	remove_dir	1	vfsroute.refuse: a remove_dir that must b
 shell.rs	shell_relics_native_witness	unlink	2	shell.relics.mv.xvol: XVOL.TXT present on either side SKIPs the leg; the scrub is of the leg's own probe
 tests.rs	fileversions_face	op_delete	1	FILEVERSIONS face: <home>/VersionsFace.txt present answers skip; the delete is of the run's own file
 tests.rs	fileversions_face	unlink	1	FILEVERSIONS face: the versions copy op_open_version made this run
-tests.rs	undokeys_selftest	op_delete	1	UNDOKEYS: <home>/UndoKeysTest present SKIPs; op_mkdir made it fresh, so the tree is the run's
+tests.rs	undokeys_selftest	op_delete	1	UNDOKEYS: <home>/UndoKeysTest taken (or a failed check) SKIPs; the delete runs only when this run's own op_mkdir made the folder
 tests.rs	undomove_selftest	op_delete	2	UNDOMOVE: <home>/UndoMoveTest present SKIPs; op_mkdir made it fresh, so the tree (and the restored items from it) is the run's
 unaapp.rs	acl_leg	unlink	1	UNAAPP acl: /apps/UNAPROBE.TXT present answers skip; the unlink is of an anon create the wall wrongly admitted
 video/quarry/columns.rs	quarryio_selftest	op_delete	2	QUARRYIO: <home>/QIOTMP present SKIPs; op_mkdir made it fresh, so the tree is the run's
@@ -101,8 +101,8 @@ shell.rs	storm_fat_writer	delete_located	2	STORM: SKIPs when STORMW.TMP is alrea
 arch/aarch64/syscall.rs	home_acl_fixture	delete_located	1	LEFT loginst-only (never on boot media): opens its name O_CREAT, then deletes it; QEMU image only
 arch/aarch64/syscall.rs	session_epoch_fixture	delete_located	1	LEFT loginst-only (never on boot media): as home_acl_fixture
 arch/aarch64/syscall.rs	ident_fixture	delete_located	1	LEFT loginst-only (never on boot media): as home_acl_fixture
-arch/aarch64/syscall.rs	dirns_scrub	delete_located	1	DIRNS: runs only after the run found its names absent and made them
-arch/aarch64/syscall.rs	dirns_witness	delete_located	1	DIRNS: the file this run made inside its own folder
+arch/aarch64/syscall.rs	dirns_scrub	delete_located	1	DIRNS: a taken /DIRNS.TXT or /DIRNSD (or a failed check) SKIPs; each delete runs only when this run's own open or mkdir made the name
+arch/aarch64/syscall.rs	dirns_witness	delete_located	1	DIRNS: a taken /DIRNS.TXT or /DIRNSD (or a failed check) SKIPs; each delete runs only when this run's own open or mkdir made the name
 arch/x86_64/syscall.rs	path_write_as	unlink	1	product code a fixture reaches: SYS_PATH_WRITE's unlink verb
 arch/x86_64/syscall.rs	u10_drain_create_grow_delete	delete_located	1	LEFT witness-only boot battery (never on the `tests` verb): DELME.BIN / DEFER.BIN at the boot FAT root
 arch/x86_64/syscall.rs	u10_drain_delete	delete_located	1	LEFT witness-only boot battery: the deferred unlink of the battery's own runtime names

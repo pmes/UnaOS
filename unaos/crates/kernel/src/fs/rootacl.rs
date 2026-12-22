@@ -127,8 +127,8 @@ pub fn selftest() {
     // FIXTURESAFE (SR10275): the location (/system/types's ACL) is what this tests, so its two names are fixed; when
     // either is already there the fixture SKIPs and touches nothing. F is an exclusive create (fs::fixture::Fx::names_in);
     // G is removed at the end only if the anon create (which must be refused) made it.
-    if let Some(n) = [F, G].iter().find(|n| mt.stat(n).is_ok()) {
-        serial_println!(":: ROOTACL: owner={} trees={} anon_write=- admin_write=- -> SKIP reason=name-exists name={} ::", owner, trees, n);
+    if let Some(n) = [F, G].iter().find(|n| crate::fs::fixture::taken(&mt, n)) {
+        serial_println!(":: ROOTACL: owner={} trees={} anon_write=- admin_write=- -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", owner, trees, n);
         return;
     }
     let mut fx = crate::fs::fixture::Fx::names_in("/system/types", KERNEL_PRINCIPAL);
@@ -150,7 +150,7 @@ pub fn selftest() {
         }
         None => "no-admin",
     };
-    if !c && mt.stat(G).is_ok() {
+    if !c && crate::fs::fixture::taken(&mt, G) {
         fx.own(G, false);
     }
     let _ = fx.close(&mt);
@@ -223,11 +223,11 @@ fn machine_store_leg(mt: &MountTable) -> bool {
     // is already there the leg SKIPs and touches nothing. The write probe targets the fixture's own scratch file, never
     // the person's `general` store (before, `general` itself took the anon write and a truncate back).
     let plant = alloc::format!("{}/machinestore-plant", dir);
-    if let Some(n) = [&scratch, &anon_new, &plant].iter().find(|n| mt.stat(n).is_ok()) {
+    if let Some(n) = [&scratch, &anon_new, &plant].iter().find(|n| crate::fs::fixture::taken(&mt, n)) {
         if made_dir {
             let _ = mt.remove_dir(&dir, KERNEL_PRINCIPAL);
         }
-        serial_println!(":: MACHINESTORE: owner={} write=- create=- read=- plant=- boot=- fat-create=- fat-rename=- -> SKIP reason=name-exists name={} ::", if owned { SYSTEM_OWNER } else { "none" }, n);
+        serial_println!(":: MACHINESTORE: owner={} write=- create=- read=- plant=- boot=- fat-create=- fat-rename=- -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", if owned { SYSTEM_OWNER } else { "none" }, n);
         return false;
     }
     let _ = general;
@@ -399,7 +399,7 @@ fn machine_store_fat_leg() -> (bool, bool, bool) {
     let fat_create = matches!(c, Err(VfsError::Denied));
     // FIXTURESAFE (SR10275): the rename's source is a name no one keeps; if one is there the probe is not sent (a broken
     // wall would then move it over the machine's prefs.toml), and the leg answers false.
-    let fat_rename = t.stat("/machinestore-fat.toml").is_err() && matches!(t.rename("/machinestore-fat.toml", "/settings/prefs.toml", "anon"), Err(VfsError::Denied));
+    let fat_rename = !crate::fs::fixture::taken(&t, "/machinestore-fat.toml") && matches!(t.rename("/machinestore-fat.toml", "/settings/prefs.toml", "anon"), Err(VfsError::Denied));
     let fat_near = match t.resolve("/") {
         Ok((root, _)) => t.machine_store_wall(root, "settingsx/a", "anon").is_ok() && t.machine_store_wall(root, "settings/x", KERNEL_PRINCIPAL).is_ok(),
         Err(_) => false,
