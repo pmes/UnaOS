@@ -521,7 +521,7 @@ struct Mount {
 /// it on eject. A foreign volume's whole authority is its mount entry, so an
 /// unmount is also the revocation of every capability that volume conferred.
 pub struct MountTable {
-    mounts: Vec<Mount>,
+    mounts: Vec<Mount>, root_busy: bool, // MASKEDBIND (SR10299): no `/` in this table because its volume could not be bound for now
 }
 
 impl Default for MountTable {
@@ -532,8 +532,8 @@ impl Default for MountTable {
 
 impl MountTable {
     #[cfg(not(feature = "uvc"))] pub const fn new() -> Self {
-        Self { mounts: Vec::new() }
-    } #[cfg(feature = "uvc")] pub fn new() -> Self { let mut t = Self { mounts: Vec::new() }; hotplug_attach(&mut t); t } // PTPCAM (rmbp-ledger B687): with the camera knob every table is built WITH the hot-plug volumes registered at `register_hotplug` (file tail) — a PTP camera's `/volumes/<model>`; knob-off this is the old `const fn`. LINE-NEUTRAL fold: this file's panic Locations are line-pinned.
+        Self { mounts: Vec::new(), root_busy: false }
+    } #[cfg(feature = "uvc")] pub fn new() -> Self { let mut t = Self { mounts: Vec::new(), root_busy: false }; hotplug_attach(&mut t); t } // PTPCAM (rmbp-ledger B687): with the camera knob every table is built WITH the hot-plug volumes registered at `register_hotplug` (file tail) — a PTP camera's `/volumes/<model>`; knob-off this is the old `const fn`. LINE-NEUTRAL fold: this file's panic Locations are line-pinned.
 
     /// Bind `backend` at namespace `prefix`. A prefix already present is
     /// replaced (a re-mount). `prefix` is canonicalized: a missing leading `/`
@@ -575,7 +575,7 @@ impl MountTable {
                 }
             }
         }
-        if crate::fs::removable::departed(path) && !best.is_some_and(|b| b.prefix.len() > crate::fs::bootdisk::VOLUMES.len() && b.prefix.starts_with(crate::fs::bootdisk::VOLUMES)) { return Err(VfsError::NoSuchVolume); } let m = best.ok_or(VfsError::NoSuchVolume)?; // crawl B 23: UNPLUG's departed answer, after the walk (LINE-NEUTRAL fold, code first)
+        if crate::fs::removable::departed(path) && !best.is_some_and(|b| b.prefix.len() > crate::fs::bootdisk::VOLUMES.len() && b.prefix.starts_with(crate::fs::bootdisk::VOLUMES)) { return Err(VfsError::NoSuchVolume); } let m = best.ok_or(if self.root_busy { VfsError::Backend(BUSY) } else { VfsError::NoSuchVolume })?; // crawl B 23: UNPLUG's departed answer, after the walk (LINE-NEUTRAL fold, code first)
         // The volume-relative remainder: strip the prefix. Root ("/") keeps the
         // whole path; a named prefix strips it, leaving "" for the mount point
         // itself or "/rest" below it.
@@ -1628,8 +1628,8 @@ impl NativeBackend {
 
 /// Map a unafs mount error into the VFS error space.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn unafs_err(_e: crate::fs::unafs::MountError) -> VfsError {
-    VfsError::Backend("unafs-mount")
+fn unafs_err(e: crate::fs::unafs::MountError) -> VfsError {
+    if matches!(e, crate::fs::unafs::MountError::Busy) { VfsError::Backend(BUSY) } else { VfsError::Backend("unafs-mount") }
 }
 
 /// VFS-2: the native WRITE-side ACL evaluator for a resolved live inode `id` —
@@ -3949,7 +3949,7 @@ pub fn el0_resolve(name: &str) -> Result<alloc::borrow::Cow<'_, str>, El0LocateE
     let landed = match mt.resolve(&abs) {
         Ok((b, rel)) if same_storage(b, &el0) => return Ok(Cow::Owned(b.on_volume(rel))),
         Ok((b, _)) => Some(b.volume_name().to_string()),
-        Err(VfsError::NoSuchVolume) => None,
+        Err(VfsError::NoSuchVolume) => None, Err(VfsError::Backend(BUSY)) => if relative { None } else { return Err(El0LocateError::Busy) }, // MASKEDBIND (SR10299): a relative name lands on the EL0 volume whether `/` is native or absent
         Err(_) => return Err(El0LocateError::Io),
     };
     if relative {
@@ -4112,5 +4112,19 @@ impl MountTable {
             serial_println!("[vfs] machine store refused path={} principal={} (B1174: the kernel and the administrator write the machine store, on every volume kind)", vol, principal);
         }
         Err(VfsError::Denied)
+    }
+}
+
+// ── MASKEDBIND (LEDGER SR10299): the UnaFS volume refused for now. At the tail: no line above moves. ──
+
+/// The [`VfsError::Backend`] word of a disk that is busy for now: nothing changed, ask again (`attrsys::errno_of` -> `-EAGAIN`).
+pub const BUSY: &str = "unafs-busy";
+/// What a person is told.
+pub const BUSY_WORDS: &str = "The disk is busy. Try again.";
+
+impl MountTable {
+    /// This table has no `/` because the root's volume could not be bound for now: a path no mount claims answers [`BUSY`].
+    pub fn root_refused(&mut self) {
+        self.root_busy = true;
     }
 }

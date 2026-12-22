@@ -3812,9 +3812,8 @@ pub fn spawn_user(name: &'static str, user_entry: u64, user_sp: u64, cpu: usize)
 /// STACKFIX (LEDGER SR10277) — the KERNEL stack of an EL0 task (its syscalls and exceptions run on it): 32 KiB, the size
 /// `run`'s programs already had (`RUN_IMAGE_KSTACK_SIZE`), not the kernel tasks' 16. The syscall handler's deepest chain
 /// off the ELF WITHOUT a UnaFS bind (direct calls) is 21488 B; a syscall runs masked, so no interrupt lands on top of it:
-/// about 11 KB left, 8.8 KB with the indirect calls counted (2448 B on `m6g-loader`'s same image-load path). A syscall that
-/// has to BIND the volume does not fit the rule at `fs::unafs::BIND_STACK`: it binds here, `why=masked`. An unkeyed bind
-/// leaves about 1 to 3 KB; a passphrase-keyed one needs about 41.8 KB and overruns into the heap (QUEUE MASKEDBINDSTACK). On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
+/// with the trait calls and the vector counted 25552 B, so 7216 B left. A syscall never BINDS the volume
+/// (`fs::unafs::BIND_STACK`, MASKEDBIND SR10299); the reload it may run instead needs 22400 B and its own two frames. On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
 #[cfg(feature = "aarch64_el0")]
 const EL0_KSTACK_SIZE: usize = 32 * 1024;
 

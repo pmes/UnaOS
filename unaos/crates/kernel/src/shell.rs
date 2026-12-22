@@ -7487,6 +7487,7 @@ fn vfs_err(e: crate::fs::vfs::VfsError) -> String {
         IsADirectory => String::from("is a directory (-EISDIR)"),
         Denied => String::from("permission denied (-EACCES)"),
         Unsupported => String::from("operation not supported on this volume (-ENOTSUP)"),
+        Backend(crate::fs::vfs::BUSY) => alloc::format!("{} (-EAGAIN)", crate::fs::vfs::BUSY_WORDS),
         Backend(s) => alloc::format!("backend error: {}", s),
     }
 }
