@@ -1371,7 +1371,7 @@ pub fn map_mmio_window(pa: u64, size: usize) -> MmioMap {
     // OFF the output ceiling is 64 GiB, so a `pcie2`-only build refuses exactly what NET-2 refused.
     if g_hi >= PS_OUTPUT_CEILING_GIB || g_hi >= L1_GIB_EXTENT {
         return MmioMap::BeyondPsCeiling;
-    }
+    } #[cfg(any(feature = "tegra_el0", feature = "virt_el0"))] if (g_lo..=g_hi).any(|g| g == super::mmu_tegra_el0::USER_GIB as u64 || g == super::xwin::EXT_L1 as u64 || g == super::xwin::SURF_L1 as u64) { return MmioMap::BeyondPsCeiling; } // BIGWIN (R2.8): a program's own three GiB (window, extension, surfaces) never become a device's
     let el = current_el();
     let l1 = &raw mut L1 as *mut u64;
     // The EL1 twin only exists on the EL2-primary path; on the EL1 fallback `L1` doubles as both.

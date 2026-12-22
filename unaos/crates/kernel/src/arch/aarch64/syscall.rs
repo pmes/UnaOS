@@ -6870,7 +6870,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         SYS_OPEN => sys_open(a0, a1, a2),
         SYS_READ => sys_read(a0, a1, a2),
         SYS_SEEK => sys_seek(a0, a1),
-        SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
+        SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
         SYS_CLOSE => sys_close(a0), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), #[cfg(feature = "selfdiag")] una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
         SYS_XFER => sys_xfer(a0, a1, a2),
         SYS_RECV => sys_recv(), #[cfg(feature = "net6")] una_abi::SYS_SOCKET => net6_sys_socket(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_BIND => net6_sys_bind(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_SENDTO => net6_sys_sendto(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_RECVFROM => net6_sys_recvfrom(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_CONNECT => net6_sys_connect(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SEND => net6_sys_send(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SOCK_RECV => net6_sys_sock_recv(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_LISTEN => net6_sys_listen(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_ACCEPT => net6_sys_accept(a0), // ARMRESOLVE (B560): SYS_LISTEN 47 / SYS_ACCEPT 48, the passive half x86 has answered since SOCK-6/SOCK-7, same fold, bodies at the FILE TAIL. NET6 (SOCKNUM 40..46) — the aarch64 arm of the socket family, over the SHARED `net_phy::net6` stack. Fully-qualified `una_abi::` paths (not `use` lines) and all seven folded onto this ONE existing arm: `syscall.rs` compiles into every aarch64 image and `panic::Location` embeds the source line, so a new line here would move the knob-off jetson/kernel8 images. ⚠ LINE-NEUTRAL append — bodies at the FILE TAIL.
@@ -12270,7 +12270,7 @@ struct WinEntry {
     /// here is the whole binding — every later `wm` call goes through this field, never through a
     /// coincidence of the two indices lining up (they do NOT: wm ids are `1..=MAX_WINDOWS`, and wm's
     /// compat row can occupy a slot no WC-B row corresponds to).
-    wm_id: crate::video::wm::WinId,
+    wm_id: crate::video::wm::WinId, /* BIGWIN: what backs the surface (`WIN_KIND_*`; x86's 1, the heap band, does not exist here), and for a frames window its `wm::surface` runs, shown and pending (0 = none). A frames row's `rslot` is an info-page row ONLY, never a region slot; a run pointer is used under `WINDOWS` or by whoever took it out of the row. */ kind: u8, run: usize, pend: usize,
 }
 
 impl WinEntry {
@@ -12282,7 +12282,7 @@ impl WinEntry {
         h: 0,
         x: 0,
         y: 0,
-        wm_id: crate::video::wm::WIN_NONE,
+        wm_id: crate::video::wm::WIN_NONE, kind: WIN_KIND_RECORD, run: 0, pend: 0,
     };
 }
 
@@ -12346,7 +12346,7 @@ fn win_bind_compat(asid: u64, _slot: usize) -> Option<usize> {
         x: 0,
         y: 0,
         // WC-INT: see the doc comment — the compat window belongs to `wm::compat_present`, not to us.
-        wm_id: crate::video::wm::WIN_NONE,
+        wm_id: crate::video::wm::WIN_NONE, kind: WIN_KIND_RECORD, run: 0, pend: 0,
     };
     Some(id)
 }
@@ -12465,7 +12465,7 @@ fn sys_win_create(w: u64, h: u64) -> i64 {
         h: h32 as u16,
         x: 0,
         y: 0,
-        wm_id: crate::video::wm::WIN_NONE,
+        wm_id: crate::video::wm::WIN_NONE, kind: WIN_KIND_RECORD, run: 0, pend: 0,
     };
     // Map the info page (idempotent) and exactly the negotiated pages of this window's surface slot.
     // Under the table lock, so no concurrent close on another core can break-before-make the same leaves.
@@ -12559,20 +12559,19 @@ fn sys_win_present(win: u64) -> i64 {
     let e = t[id];
     drop(t);
     drop(_irq);
-    let surf = super::uslots::slot_fb_win_surface_ptr(slot, e.rslot as usize);
-    let sum = fb_checksum(surf, e.pages as usize * 0x1000);
+    let (surf, len, sum) = win_surface_summed(slot, &e); // BIGWIN: a frames window is not summed and not read here (condition 2)
     let _irq = IrqGuard::mask_save();
     let t = WINDOWS.lock();
-    if t[id].owner != asid || t[id].rslot != e.rslot || t[id].wm_id != e.wm_id {
+    if t[id].owner != asid || t[id].rslot != e.rslot || t[id].wm_id != e.wm_id || t[id].kind != e.kind {
         return EBADF;
-    }
+    } let Some((surf, len)) = win_surface_held(&t[id], surf, len) else { return 0 };
     present_surface_common(
         asid,
         surf,
         e.w as u32,
         e.h as u32,
         e.w as u32 * 4,
-        e.pages as usize * 0x1000,
+        len,
         e.wm_id,
         sum,
         None,
@@ -12651,25 +12650,24 @@ fn sys_win_present_rows(win: u64, y0: u64, y1: u64) -> i64 {
     let e = t[id];
     drop(t);
     drop(_irq);
-    let surf = super::uslots::slot_fb_win_surface_ptr(slot, e.rslot as usize);
-    let sum = fb_checksum(surf, e.pages as usize * 0x1000);
+    let (surf, len, sum) = win_surface_summed(slot, &e); // BIGWIN: a frames window is not summed and not read here (condition 2)
     let _irq = IrqGuard::mask_save();
     let t = WINDOWS.lock();
     if t[id].owner != asid
         || t[id].rslot != e.rslot
         || t[id].wm_id != e.wm_id
         || t[id].w != e.w
-        || t[id].h != e.h
+        || t[id].h != e.h || t[id].kind != e.kind
     {
         return EBADF;
-    }
+    } let Some((surf, len)) = win_surface_held(&t[id], surf, len) else { return 0 };
     present_surface_common(
         asid,
         surf,
         e.w as u32,
         e.h as u32,
         e.w as u32 * 4,
-        e.pages as usize * 0x1000,
+        len,
         e.wm_id,
         sum,
         Some((y0 as usize, y1 as usize)),
@@ -12727,7 +12725,7 @@ fn sys_win_close(win: u64) -> i64 {
         Ok(v) => v,
         Err(err) => return err,
     };
-    let slot = (asid - 1) as usize;
+    let slot = (asid - 1) as usize; let mut runs = (0usize, 0usize);
     let wm_id = {
         let _irq = IrqGuard::mask_save();
         let mut t = WINDOWS.lock();
@@ -12735,15 +12733,15 @@ fn sys_win_close(win: u64) -> i64 {
             return EBADF; // freed under us by a racing teardown — already closed, nothing to do
         }
         let e = t[id];
-        unsafe { super::uslots::unmap_slot_fb_win(slot, e.rslot as usize, e.pages as usize) };
+        if e.kind != WIN_KIND_FRAMES { unsafe { super::uslots::unmap_slot_fb_win(slot, e.rslot as usize, e.pages as usize) } }; // BIGWIN (condition 6): a frames row's number is no region slot; its leaves go with its run
         fb_info_clear_win(slot, e.rslot as usize);
-        t[id] = WinEntry::FREE;
+        t[id] = WinEntry::FREE; (runs.0, runs.1) = (e.run, e.pend);
         e.wm_id
     };
     // WC-INT: `video::wm::close`. Deliberately OUTSIDE the `WINDOWS` hold — `wm::close` runs a drain barrier
     // that spins until in-flight composites finish, and the surface it is draining has just been unmapped
     // above, so the drain must not be nested inside the lock a racing presenter may be waiting on.
-    wc_shim::destroy(wm_id);
+    wc_shim::destroy(wm_id); crate::video::wm::surface::free_run(runs.0); crate::video::wm::surface::free_run(runs.1); // BIGWIN (condition 1): the entry is out, the wm row is clear, only now the runs
     { #[cfg(feature = "orintenant")] super::display_tegra::orin_tenant_note_close(asid, win); 0 } // ORIN-TENANT: the owner-close wire witness, after the WINDOWS release and the wm drain above. Line-NEUTRAL per this file's PANIC-Location rule.
 }
 
@@ -12766,7 +12764,7 @@ pub fn win_close_asid(asid: u64) {
                 continue;
             }
             let e = t[id];
-            unsafe { super::uslots::unmap_slot_fb_win(slot, e.rslot as usize, e.pages as usize) };
+            if e.kind != WIN_KIND_FRAMES { unsafe { super::uslots::unmap_slot_fb_win(slot, e.rslot as usize, e.pages as usize) } };
             fb_info_clear_win(slot, e.rslot as usize);
             t[id] = WinEntry::FREE;
             closed[id] = e.wm_id; #[cfg(feature = "orintenant")] super::display_tegra::orin_tenant_note_reap_row(asid); // ORIN-TENANT: bump only — inside the WINDOWS hold a print would be a gratuitous hold extension; note_reap_done prints the total past the lock. Line-NEUTRAL.
@@ -12775,7 +12773,7 @@ pub fn win_close_asid(asid: u64) {
     // WC-INT: outside the `WINDOWS` hold, for the drain-barrier reason spelled out in `sys_win_close`.
     for &wm_id in closed.iter() {
         wc_shim::destroy(wm_id);
-    }
+    } crate::video::wm::surface::sweep(slot); // BIGWIN (condition 1): entries out, wm rows clear: every surface run the slot still names goes back, before `slot_end` reads its books
 }
 
 /// WC-B ↔ WC-A INTEGRATION SEAM — **wired** (WC-INT). This module was a stand-in while the two units were
@@ -15130,7 +15128,8 @@ fn fb_launcher(_demo_cpu: usize) {
 // self-verifies. Single-threaded and register-only apart from its own surface, so it can never perturb
 // the ELF-2/ELF-3 accounting (it runs AFTER those verdicts print).
 //
-// Bit ledger (all eighteen must be set):
+// Bit ledger (every one must be set; b18 is BIGWIN's: CREATE2(320,200) -> id, its info row, a surface that arrives zero,
+// present 0, close 0, then -EBADF):
 //   b0  create(128,128) -> id >= 0           b6  create(0,0)        -> -EINVAL
 //   b1  the per-window info entry reads back b7  create(289,10)     -> -EINVAL (over FB_WIN_MAX_W)
 //       magic/128/128 for region slot 0      b8  close(A)           -> 0
@@ -15167,7 +15166,7 @@ static WCB_DONE: AtomicBool = AtomicBool::new(false); // the fixture reached its
 static WCB_WITNESS: AtomicU64 = AtomicU64::new(0); // its reported bitmask
 /// WC-B: every bit of the ledger above (WC-C widened it from 10 to 13 with the side-by-side leg;
 /// FBCON-DMG-PI from 13 to 18 with the banded-present leg).
-const WCB_WITNESS_ALL: u64 = 0x3_FFFF;
+const WCB_WITNESS_ALL: u64 = 0x7_FFFF; // BIGWIN: b18
 /// WC-C: the byte the fixture fills its SECOND (64x64) window with — deliberately different from
 /// `WCB_FILL`, so the two `[wc-c]` per-window checksums cannot coincide and a composite that read the
 /// wrong surface for either window is visible in the witness.
@@ -15372,6 +15371,57 @@ __wcb_prog:
     cmn  x0, #9
     b.ne 9f
     orr  x23, x23, #(1 << 16)
+9:
+    mov  x0, #320                          // (b18) BIGWIN: SYS_WIN_CREATE2(320, 200, 0), wider than verb 29 allows.
+    mov  x1, #200
+    mov  x2, #0
+    mov  x8, #77
+    svc  #0
+    mov  x20, x0                           // x20 = window C's id
+    cmp  x0, #0
+    b.lt 9f
+    add  x10, x9, #0x4000
+    add  x10, x10, #0xFE0                  // the info page's last row (125): the highest free one
+    ldr  w11, [x10, #0x04]
+    cmp  w11, w20
+    b.ne 9f
+    ldr  w11, [x10, #0x08]
+    cmp  w11, #320
+    b.ne 9f
+    ldr  w11, [x10, #0x0c]
+    cmp  w11, #200
+    b.ne 9f
+    ldr  w11, [x10, #0x1c]                 // word 7: pages from the info page to the surface
+    cbz  w11, 9f
+    add  x12, x9, #0x4000
+    add  x12, x12, x11, lsl #12
+    mov  w14, #0x5A
+    orr  w14, w14, w14, lsl #8
+    orr  w14, w14, w14, lsl #16
+    mov  x15, #0
+    movz x16, #0xE800
+    movk x16, #3, lsl #16                  // 320*200*4 = 256000 bytes: each arrives zero, then is written
+8:  ldr  w13, [x12, x15]
+    cbnz w13, 9f
+    str  w14, [x12, x15]
+    add  x15, x15, #4
+    cmp  x15, x16
+    b.lt 8b
+    dmb  ish
+    mov  x0, x20
+    mov  x8, #30                           // SYS_WIN_PRESENT(C) -> 0
+    svc  #0
+    cbnz x0, 9f
+    mov  x0, x20
+    mov  x8, #32                           // SYS_WIN_CLOSE(C) -> 0
+    svc  #0
+    cbnz x0, 9f
+    mov  x0, x20
+    mov  x8, #30                           // and the closed id presents no more: -EBADF
+    svc  #0
+    cmn  x0, #9
+    b.ne 9f
+    orr  x23, x23, #(1 << 18)
 9:
     mov  x0, x22                           // WC-C: re-present A so the LAST present the kernel checksums
     mov  x8, #30                           // is A's 128x128 0xC3 surface again — the verdict's expected
@@ -27697,7 +27747,7 @@ pub fn scroll_ring3_probe() -> Result<usize, &'static str> {
             None => win_table_grow(&mut t),
         };
         if let Some(i) = i {
-            t[i] = WinEntry { owner: asid, rslot: 0, pages: 0, w: W as u16, h: W as u16, x: 0, y: 0, wm_id: win };
+            t[i] = WinEntry { owner: asid, rslot: 0, pages: 0, w: W as u16, h: W as u16, x: 0, y: 0, wm_id: win, ..WinEntry::FREE };
         }
         i
     };
@@ -27924,4 +27974,106 @@ fn staging_ask(asid: u64, want: usize, what: crate::usermem::What<'static>) -> (
             (una_abi::PATH_IO_MAX, None)
         }
     }
+}
+
+// =================================================================================================
+// BIGWIN (BP-ring3-9; DESIGN round 3 part two, conditions 1, 2, 6, 7) — `SYS_WIN_CREATE2` (77) on aarch64: x86's body, with
+// this table's owner (the ASID) and this page's word 5 (the format). FILE TAIL.
+// =================================================================================================
+/// What backs a window's surface: a region slot of the address space's own record, or a run of frames.
+const WIN_KIND_RECORD: u8 = 0;
+const WIN_KIND_FRAMES: u8 = 2;
+
+/// A present's surface, mapped length and checksum, between its two holds. A frames window's surface may be replaced
+/// or freed there, so it is neither read nor named: its sum is 0 ("not summed") and `win_surface_held` finds it.
+fn win_surface_summed(slot: usize, e: &WinEntry) -> (*mut u8, usize, u64) {
+    if e.kind == WIN_KIND_FRAMES {
+        return (core::ptr::null_mut(), 0, 0);
+    }
+    let (surf, len) = (super::uslots::slot_fb_win_surface_ptr(slot, e.rslot as usize), e.pages as usize * 0x1000);
+    (surf, len, fb_checksum(surf, len))
+}
+/// Under hold #2: a frames window's surface is its run's. `None` = one the compositor has no row for: the present is
+/// accepted and dropped (the compat hook takes only region slots).
+fn win_surface_held(e: &WinEntry, surf: *mut u8, len: usize) -> Option<(*mut u8, usize)> {
+    if e.kind != WIN_KIND_FRAMES {
+        return Some((surf, len));
+    }
+    if e.wm_id == crate::video::wm::WIN_NONE {
+        return None;
+    }
+    Some((crate::video::wm::surface::pa_of(e.run) as *mut u8, crate::video::wm::surface::mapped_bytes(e.run) as usize))
+}
+
+/// `SYS_WIN_CREATE2(w, h, flags)` -> window id, or a negative errno.
+fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
+    use super::{uslots, xwin};
+    use crate::usermem::{self as um, Pool, What, Why};
+    use crate::video::wm::surface;
+    let asid = match win_caller_slot() {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let slot = (asid - 1) as usize;
+    if w == 0 || h == 0 || flags & !una_abi::WIN_F_ALL != 0 {
+        return EINVAL;
+    }
+    let gen0 = slot_gen(asid as usize);
+    if !xwin::surf_ensure(slot) {
+        return um::refused(slot, Pool::Heap, 4096, Why::Heap, What::Surface { w: w.min(0xFFFF) as u32, h: h.min(0xFFFF) as u32 });
+    }
+    let m = surface::negotiate(slot, w, h);
+    remask_irq(); // the mint yields between its zeroing steps
+    let m = match m {
+        Ok(m) => m,
+        Err(e) => return e,
+    };
+    let (w32, h32) = (m.w, m.h);
+    // The row, or why not. `m` is spent only by the arm that inserts it.
+    let mut m = Some(m);
+    let (r, wm_id, rslot) = {
+        let _irq = IrqGuard::mask_save();
+        let mut t = WINDOWS.lock();
+        let rslot = (uslots::FB_WIN_SLOTS..uslots::FB_WIN_ROWS).rev().find(|&r| !t.iter().any(|e| e.owner == asid && e.rslot as usize == r));
+        let id = if slot_gen(asid as usize) != gen0 {
+            Err(EBADF)
+        } else if rslot.is_none() {
+            Err(EMFILE)
+        } else {
+            t.iter().position(|e| e.owner == 0).or_else(|| win_table_grow(&mut t)).ok_or(ENFILE)
+        };
+        let rslot = rslot.unwrap_or(0);
+        match id {
+            Err(e) => (Err(e), crate::video::wm::WIN_NONE, rslot),
+            Ok(_) if !m.as_ref().is_some_and(|m| m.map()) => (Err(una_abi::ENOMEM), crate::video::wm::WIN_NONE, rslot),
+            Ok(id) => {
+                let run = m.take().map_or(0, |m| m.commit());
+                unsafe {
+                    uslots::map_slot_fb_info(slot);
+                    let info = uslots::slot_fb_info_ptr(slot) as *mut u32;
+                    surface::info_write(info, rslot, FB_MAGIC, id, run, FB_FORMAT_ARGB8888, xwin::surf_page_off(surface::granule(run)));
+                    info.add(FB_INFO_FLAGS).write_volatile(fb_info_flags(slot));
+                }
+                let title = [b'e', b'l', b'0', b' ', b'w', b'i', b'n', b' ', b'0' + (id as u8 % 10)];
+                let wm_id = surface::create(asid, run, &title);
+                t[id] = WinEntry { owner: asid, rslot: rslot as u8, w: w32 as u16, h: h32 as u16, wm_id, kind: WIN_KIND_FRAMES, run, ..WinEntry::FREE };
+                (Ok(id), wm_id, rslot)
+            }
+        }
+    };
+    if let Some(m) = m {
+        return match r {
+            Err(e) if e == una_abi::ENOMEM => m.refuse(Why::Window),
+            Err(e) => {
+                m.abandon();
+                e
+            }
+            Ok(id) => id as i64,
+        };
+    }
+    let Ok(id) = r else { return EBADF };
+    #[cfg(feature = "desktop_firmware")]
+    spawn_focus_grant(asid);
+    serial_println!(":: wc-arm: SYS_WIN_CREATE2 asid={} win={} rslot={} {}x{} flags={:#x} wm_id={} ::", asid, id, rslot, w32, h32, flags, wm_id);
+    id as i64
 }

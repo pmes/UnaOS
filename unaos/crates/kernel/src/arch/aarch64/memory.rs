@@ -78,10 +78,17 @@ pub fn dma_settle(va: u64, len: usize) {
     super::cache::clean_invalidate_range(va as usize, len);
 }
 
-// BIGWIN: the surface region's doors, as `arch::x86_64::memory` names them. B3 gives them bodies; until then no surface
-// is ever mapped here (`surf_room` 0 refuses the ask before a frame is taken).
-pub fn surf_room(_s: usize) -> u64 { 0 }
-pub fn surf_map(_s: usize, _pa: u64, _pages: u64, _pt: usize) -> Option<(u16, u16)> { None }
-pub fn surf_unmap(_s: usize, _g: u16, _n: u16) -> (bool, u64, u32) { (true, 0, 0) }
-pub fn surf_va_free(_s: usize, _g: u16, _n: u16) {}
-pub fn surf_behind(_missing: u32, _g: u64) -> bool { false }
+// BIGWIN: the surface region's doors, as `arch::x86_64::memory` names them. The bodies are `xwin`'s; without an EL0 layer
+// no surface is ever mapped (`surf_room` 0 refuses the ask before a frame is taken).
+#[cfg(feature = "aarch64_el0")]
+pub use super::xwin::{surf_behind, surf_ensure, surf_map, surf_page_off, surf_room, surf_unmap, surf_va_free};
+#[cfg(not(feature = "aarch64_el0"))]
+pub use no_el0::*;
+#[cfg(not(feature = "aarch64_el0"))]
+mod no_el0 {
+    pub fn surf_room(_s: usize) -> u64 { 0 }
+    pub fn surf_map(_s: usize, _pa: u64, _pages: u64, _pt: usize) -> Option<(u16, u16)> { None }
+    pub fn surf_unmap(_s: usize, _g: u16, _n: u16) -> (bool, u64, u32) { (true, 0, 0) }
+    pub fn surf_va_free(_s: usize, _g: u16, _n: u16) {}
+    pub fn surf_behind(_missing: u32, _g: u64) -> bool { false }
+}

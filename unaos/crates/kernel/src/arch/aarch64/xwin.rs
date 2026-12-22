@@ -41,7 +41,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 
 /// The L1 index of the extension GiB (481).
-pub const EXT_L1: usize = (una_abi::USER_EXT_BASE_ARM >> 30) as usize;
+pub const EXT_L1: usize = (una_abi::USER_EXT_BASE_ARM >> 30) as usize; /// BIGWIN: the L1 index of the surface region's GiB (482).
+pub const SURF_L1: usize = EXT_L1 + 1;
 const EXT_BASE: u64 = una_abi::USER_EXT_BASE_ARM;
 const ARGS_OFF: usize = una_abi::USER_ARGS_OFF as usize;
 /// The ELF window's offset from the extension base and its size (una-abi's numbers — x86's too).
@@ -52,7 +53,7 @@ const XWIN_PTS: usize = XWIN_BYTES / (512 * 4096);
 /// kernel heap (WINDOW2: the launcher reads the whole file into the heap and the window's frames come from
 /// it too, so on aarch64's 48 MiB heap the 64 MiB window's file cap is 12 MiB — the VA span stays 64 MiB).
 pub const IMAGE_CAP: usize = if XWIN_BYTES < crate::allocator::HEAP_SIZE / 4 { XWIN_BYTES } else { crate::allocator::HEAP_SIZE / 4 };
-const _: () = assert!(EXT_L1 < 512 && EXT_L1 != 480); // 480 is the Orin's classic window
+const _: () = assert!(SURF_L1 < 512 && EXT_L1 != 480 && SURF_L1 != 480); // 480 is the Orin's classic window
 const _: () = assert!(ARGS_OFF / (512 * 4096) == 0 && XWIN_OFF % (512 * 4096) == 0);
 const _: () = assert!(XWIN_OFF / (512 * 4096) + XWIN_PTS < 512);
 
@@ -788,4 +789,125 @@ pub fn slot_tables_warm(s: usize) -> bool {
         t.warm(s);
     }
     true
+}
+
+// =================================================================================================
+// BIGWIN (BP-ring3-9; DESIGN §B5, R2.3) — the surface region: `L1[SURF_L1]` of a slot's own table, 512 granules of 2 MiB.
+// The slot's L2 is one zeroed heap page, taken at its first CREATE2 and kept with the slot; a slot rebuild copies the boot
+// L1 over the entry, so `surf_ensure` puts it back. A run is mapped nG, EL0+EL1 RW, never executable, a 2 MiB block per
+// whole granule and one L3 (the run's own page) for the tail, then one granule left invalid: the guard. Taking it out is
+// `tlbi vae1is` per entry and `dsb ish`: when that returns no core holds a translation, so nothing here is ever "behind".
+// =================================================================================================
+use crate::video::wm::surface::Granules;
+const SURF_GRANULE: u64 = 2 << 20;
+const SURF_BASE: u64 = (SURF_L1 as u64) << 30;
+struct SurfVa {
+    l2: usize,
+    used: Granules,
+}
+static SURF_VA: crate::procslot::SlotVec<crate::sync::Mutex<SurfVa>> = crate::procslot::SlotVec::new(
+    || crate::sync::Mutex::new(SurfVa { l2: 0, used: Granules::NEW }),
+    crate::sync::Mutex::new(SurfVa { l2: 0, used: Granules::NEW }),
+);
+fn surf_va<R>(s: usize, f: impl FnOnce(&mut SurfVa) -> R) -> Option<R> {
+    let m = SURF_VA.peek(s)?;
+    Some(crate::arch::without_interrupts(|| f(&mut m.lock())))
+}
+
+/// The slot's surface region is installed (process context: it may allocate). `false` = no heap for its L2, or the L1
+/// entry is somebody else's.
+pub fn surf_ensure(s: usize) -> bool {
+    if !known(s) {
+        return false;
+    }
+    SURF_VA.warm(s);
+    surf_va(s, |v| unsafe {
+        if v.l2 == 0 {
+            v.l2 = alloc_zeroed(Layout::from_size_align_unchecked(4096, 4096)) as usize;
+            if v.l2 == 0 {
+                return false;
+            }
+        }
+        let (e, mine) = (slot_l1(s).add(SURF_L1), table_desc(v.l2 as u64));
+        let cur = e.read_volatile();
+        if cur != 0 && cur != mine {
+            serial_println!("[surf] L1 busy gib={}", SURF_L1);
+            return false;
+        }
+        if cur == 0 {
+            publish();
+            e.write_volatile(mine);
+            publish();
+        }
+        true
+    })
+    .unwrap_or(false)
+}
+/// The largest surface the slot's region has a hole for now, in bytes (its guard granule already taken off).
+pub fn surf_room(s: usize) -> u64 {
+    surf_va(s, |v| if v.l2 == 0 { 0 } else { v.used.room() }).unwrap_or(0)
+}
+/// Map `pages` pages at `pa` into slot `s`: `(first granule, granules taken, the guard included)`. `pt` = a zeroed page for
+/// the tail's leaves, needed when `pages` is not a multiple of 512. Invalid -> valid entries: nothing to flush.
+pub fn surf_map(s: usize, pa: u64, pages: u64, pt: usize) -> Option<(u16, u16)> {
+    let (blocks, tail) = ((pages / 512) as usize, (pages % 512) as usize);
+    let n = blocks + (tail != 0) as usize + 1;
+    if tail != 0 && pt == 0 {
+        return None;
+    }
+    surf_va(s, |v| unsafe {
+        if v.l2 == 0 {
+            return None;
+        }
+        let g = v.used.take(n)?;
+        let l2 = v.l2 as *mut u64;
+        if tail != 0 {
+            for k in 0..tail {
+                (pt as *mut u64).add(k).write_volatile(page_desc(pa + blocks as u64 * SURF_GRANULE + k as u64 * 4096, true, false));
+            }
+            publish(); // the leaves are visible to the walker before the entry that names them
+            l2.add(g + blocks).write_volatile(table_desc(pt as u64));
+        }
+        for k in 0..blocks {
+            // A block descriptor is the page's bits with the type field 0b01.
+            l2.add(g + k).write_volatile(page_desc(pa + k as u64 * SURF_GRANULE, true, false) & !0b10);
+        }
+        publish();
+        Some((g as u16, n as u16))
+    })?
+}
+/// Clear the `n` granules from `g` and drop them from every core: `(true, 0, 0)`, since `dsb ish` waits for all of them.
+/// The granules stay taken until [`surf_va_free`].
+pub fn surf_unmap(s: usize, g: u16, n: u16) -> (bool, u64, u32) {
+    let _ = surf_va(s, |v| unsafe {
+        let asid = asid_of(s) << 48;
+        let tlbi = |va: u64| core::arch::asm!("tlbi vae1is, {}", in(reg) ((va >> 12) & 0xFFF_FFFF_FFFF) | asid, options(nostack, preserves_flags));
+        for k in g as usize..(g + n) as usize {
+            let e = (v.l2 as *mut u64).add(k);
+            let old = e.read_volatile();
+            if old == 0 {
+                continue;
+            }
+            e.write_volatile(0);
+            core::arch::asm!("dsb ishst", options(nostack, preserves_flags));
+            let va = SURF_BASE + k as u64 * SURF_GRANULE;
+            if old & 0b11 == 0b01 {
+                tlbi(va);
+            } else {
+                (0..512u64).for_each(|p| tlbi(va + p * 4096));
+            }
+        }
+        core::arch::asm!("dsb ish", "isb", options(nostack, preserves_flags));
+    });
+    (true, 0, 0)
+}
+pub fn surf_va_free(s: usize, g: u16, n: u16) {
+    let _ = surf_va(s, |v| v.used.give(g as usize, n as usize));
+}
+pub fn surf_behind(_missing: u32, _g: u64) -> bool {
+    false
+}
+/// Pages from the info page to granule `g` of the surface region: a CREATE2 row's word 7.
+pub fn surf_page_off(g: u64) -> u64 {
+    (SURF_BASE + g * SURF_GRANULE - super::uslots::fb_info_va()) / 4096
 }

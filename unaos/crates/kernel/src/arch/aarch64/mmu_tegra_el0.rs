@@ -190,7 +190,7 @@ pub const USER_CODE_SIZE: usize = 0x1000;
 // cross-checks the parity at compile time against whichever module `uslots` selects (its WC-B const
 // asserts: `FB_WIN_SLOTS <= WIN_MAX`, `FB_WIN_MAX_W * FB_WIN_MAX_H * 4 == FB_WIN_SLOT_SIZE`), and
 // the asserts below hold the local arithmetic.
-pub const FB_INFO_SIZE: usize = 0x1000;
+pub const FB_INFO_SIZE: usize = 0x1000; /* the read-only geometry page (1 page) */ pub const FB_WIN_ROWS: usize = (FB_INFO_SIZE - 0x40) / 0x20; /* BIGWIN: its per-window rows, 126 */ const _: () = assert!(0x40 + FB_WIN_ROWS * 0x20 <= FB_INFO_SIZE && FB_WIN_SLOTS <= FB_WIN_ROWS);
 pub const FB_SURFACE_W: u32 = 32;
 pub const FB_SURFACE_H: u32 = 32;
 pub const FB_SURFACE_STRIDE: u32 = FB_SURFACE_W * 4;
