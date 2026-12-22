@@ -23,6 +23,11 @@ pub const SIDE: usize = 1 << 20;
 /// (`at::READ_AHEAD`) for each of a film's two tracks. The file itself is not held, so it is no part of an admission.
 pub const CURSOR: usize = 2 * demux_core::at::READ_AHEAD;
 
+/// STRIACUT (SR10301): the editor's share of an edit's admission: the face's font (DejaVu Sans, a 1 MiB class) and its glyph
+/// cache, the tracks' canvas and the copies its painters pass on (2 MiB), the clips' first pictures and the waveforms
+/// (face/scan.rs `THUMB_BYTES`, `PEAK_BYTES`). An ESTIMATE, as SIDE is.
+pub const FACE: usize = 5 << 20;
+
 static BRK0: AtomicUsize = AtomicUsize::new(0);
 
 /// The break before any allocation: `_start`'s FIRST statement.

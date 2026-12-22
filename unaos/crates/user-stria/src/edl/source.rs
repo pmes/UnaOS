@@ -111,7 +111,7 @@ pub struct Reel {
 pub struct Reels {
     pub tb: Timebase,
     pub reels: Vec<Reel>,
-    titles: Option<Titles>,
+    pub titles: Option<Titles>,
     pub damaged: Damaged,
 }
 
@@ -261,6 +261,11 @@ impl Reels {
             }
         }
         Ok(reels)
+    }
+
+    /// The program's glyphs, read on the first ask.
+    pub fn titles(&mut self) -> &mut Titles {
+        self.titles.get_or_insert_with(Titles::load)
     }
 
     pub fn get(&self, id: SourceId) -> Option<&Reel> {
@@ -514,8 +519,7 @@ impl Source for Reels {
         Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 })
     }
     fn title(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
-        let t = self.titles.get_or_insert_with(Titles::load);
-        t.card(text, style, w, h)
+        self.titles().card(text, style, w, h)
     }
     fn seq_usable(&self, _: SourceId, _: u64) -> bool {
         false
@@ -559,12 +563,36 @@ const FACE_MAX: usize = 4 << 20;
 /// The glyph cache bound.
 const CACHE: usize = 256 * 1024;
 
-/// The title cards' glyphs: font_core over DejaVu read on the FIRST card, else the font8x8 grid.
-struct Titles {
+/// The title cards' glyphs and the editor's (face/band.rs): font_core over DejaVu, read on the first use, else the font8x8 grid.
+pub struct Titles {
     eng: Option<font_core::ui::Engine<'static>>,
 }
 
 impl Titles {
+    /// The width of `s` at `p` px.
+    pub fn width(&mut self, s: &str, p: f32) -> f32 {
+        match self.eng.as_mut() {
+            Some(e) => e.measure(s.as_bytes(), font_core::ui::Style::new(font_core::ui::Role::Sans, false, p)),
+            None => s.chars().count() as f32 * 8.0,
+        }
+    }
+
+    /// `s` at `p` px with its pen at `(x, base)`: `put(x, y, coverage)` for each covered pixel.
+    pub fn ink(&mut self, s: &str, p: f32, x: f32, base: f32, rgb: u32, put: &mut dyn FnMut(i32, i32, u8)) {
+        if let Some(e) = self.eng.as_mut() {
+            e.draw_with(s.as_bytes(), font_core::ui::Style::new(font_core::ui::Role::Sans, false, p), x, base, None, None, rgb, put);
+            return;
+        }
+        for (i, ch) in s.chars().enumerate() {
+            let g = if (' '..='~').contains(&ch) { ch as usize } else { b'?' as usize };
+            for (ry, row) in font8x8::legacy::BASIC_LEGACY[g].iter().enumerate() {
+                for cx in (0..8).filter(|cx| row & (1 << cx) != 0) {
+                    put(x as i32 + i as i32 * 8 + cx, base as i32 - 7 + ry as i32, 255);
+                }
+            }
+        }
+    }
+
     fn load() -> Titles {
         let mut why = String::from("absent");
         for d in FONT_DIRS {

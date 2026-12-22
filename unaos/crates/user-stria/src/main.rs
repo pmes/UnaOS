@@ -71,22 +71,25 @@ extern crate alloc;
 mod bar;
 mod budget;
 mod edl;
+mod face;
 mod media;
 mod reader;
 mod selftest;
 mod sys;
 mod ui;
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use demux_core::Demuxer;
 use media::{Out, Sound, VDec};
 use reader::{Found, Src};
+use face::keys::Took;
 use ui::Surf;
 use sys::{exit, now_ms, sleep_ms, sys, write};
 use una_abi::{
     input_ev_payload, input_ev_type, input_ev_xy, win_info_surface_va, AUDIO_POS_PLAYED, AUDIO_POS_UNDERRUNS, AUDIO_WRITE_MAX, BUS_FRAME_MAX, BUS_HDR_LEN, BUS_KIND_REPLY,
-    BUS_MAGIC, BUS_VERB_NOTICE, CURSOR_ARROW, CURSOR_HAND, EAGAIN, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, INPUT_EV_WIN_RESIZE, KEY_DOWN,
+    BUS_MAGIC, BUS_VERB_NOTICE, CURSOR_ARROW, CURSOR_HAND, EAGAIN, INPUT_EV_ACTION, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, INPUT_EV_WIN_RESIZE, KEY_DOWN,
     KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP, MRECV_NOWAIT, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE, SYS_CURSOR_SHAPE, SYS_INPUT_POLL,
     SYS_WIN_CREATE, SYS_WIN_CREATE2, SYS_WIN_PRESENT, SYS_WIN_PRESENT_ROWS, SYS_WIN_RESURFACE, WIN_F_RESIZABLE,
 };
@@ -99,6 +102,9 @@ const WIN_W: u32 = 960;
 const WIN_H: u32 = 540;
 /// The window on a kernel without SYS_WIN_CREATE2 (or with no room for the larger surface): the old verb's ceiling.
 const SMALL: u32 = 288;
+/// INPUT_EV_ACTION's cursor-line-start and cursor-line-end (una-abi's list: Home and End).
+const ACTION_LINE_START: u64 = 15;
+const ACTION_LINE_END: u64 = 16;
 /// The largest file held whole: an EDL's text, and a media file on a kernel that cannot read at an offset (reader.rs; the
 /// heap's top size class is 32 MiB).
 pub const FILE_CAP: usize = 24 << 20;
@@ -358,6 +364,15 @@ impl Win {
         media::Dst { px: s.px, stride: s.stride, w: s.w as usize, h }
     }
 
+    /// The picture's rect black.
+    pub fn black(&mut self) {
+        let h = self.pic_h();
+        let mut fb = self.surf();
+        let w = fb.w;
+        ui::fill(&mut fb, 0, 0, w, h as i32, 0);
+        self.present_rows(0, h);
+    }
+
     /// Composite the whole window.
     pub fn present(&mut self) {
         sys(SYS_WIN_PRESENT, self.id as u64, 0, 0, 0);
@@ -393,26 +408,32 @@ pub trait Play {
 /// What is open.
 enum Cur {
     Film(Session),
-    Edl(edl::play::Player),
+    Edl(Box<face::Edit>),
 }
 
 impl Cur {
     fn play(&mut self) -> &mut dyn Play {
         match self {
             Cur::Film(s) => s,
-            Cur::Edl(p) => p,
+            Cur::Edl(e) => &mut **e,
         }
     }
     fn pos(&self) -> bar::Pos {
         match self {
             Cur::Film(s) => Play::pos(s),
-            Cur::Edl(p) => p.pos(),
+            Cur::Edl(e) => e.pos(),
+        }
+    }
+    fn edit(&mut self) -> Option<&mut face::Edit> {
+        match self {
+            Cur::Edl(e) => Some(e),
+            Cur::Film(_) => None,
         }
     }
     fn stop(&mut self) {
         match self {
             Cur::Film(s) => s.audio_stop(),
-            Cur::Edl(p) => p.audio_stop(),
+            Cur::Edl(e) => e.p.audio_stop(),
         }
     }
 }
@@ -1162,7 +1183,7 @@ fn paint_sound_only(win: &mut Win, s: &Session) {
 }
 
 /// The Player opens `path` as an edit when its name ends `.edl`, any case (vplay's `is_edl` rule).
-fn is_edl(path: &str) -> bool {
+pub fn is_edl(path: &str) -> bool {
     let n = path.len();
     n > 4 && path.is_char_boundary(n - 4) && path[n - 4..].eq_ignore_ascii_case(".edl")
 }
@@ -1201,7 +1222,7 @@ fn clear(win: &mut Win) {
 fn open(win: &mut Win, path: &str) -> Option<Cur> {
     win.band = 0;
     if is_edl(path) {
-        return open_edl(win, path, None, None).ok().map(Cur::Edl);
+        return open_edl(win, path, None, None).ok().map(|p| Cur::Edl(Box::new(face::Edit::new(p))));
     }
     open_film(win, path).map(Cur::Film)
 }
@@ -1328,12 +1349,31 @@ pub extern "C" fn _start() -> ! {
             match input_ev_type(ev) {
                 INPUT_EV_CLOSE_REQ => exit(0),
                 INPUT_EV_WIN_RESIZE => size = Some(((p >> 16) as u32 & 0xFFFF, p as u32 & 0xFFFF)),
-                INPUT_EV_KEY_DOWN if p as u8 == KEY_ESC => exit(0),
-                INPUT_EV_KEY_DOWN => {
-                    if let Some(c) = cur.as_mut() {
-                        dirty |= t.key(c.play(), p as u8);
+                // an edit takes the face's keys (Space, Left and Right are the transport's), a film the transport's
+                INPUT_EV_KEY_DOWN => match cur.as_mut() {
+                    Some(Cur::Edl(e)) => match e.key(p as u8) {
+                        Took::Quit => exit(0),
+                        Took::Transport => dirty |= t.key(&mut **e, p as u8),
+                        Took::Face => dirty = true,
+                    },
+                    _ if p as u8 == KEY_ESC => exit(0),
+                    Some(c) => dirty |= t.key(c.play(), p as u8),
+                    None => {}
+                },
+                // Home and End, and the keyboard's previous and next track keys (the kernel's video/mediakeys.rs)
+                INPUT_EV_ACTION if p == ACTION_LINE_START || p == ACTION_LINE_END => match cur.as_mut() {
+                    Some(Cur::Edl(e)) => {
+                        e.home_end(p == ACTION_LINE_END);
+                        dirty = true;
                     }
-                }
+                    Some(c) => {
+                        let to = if p == ACTION_LINE_END { c.pos().dur_ms } else { 0 };
+                        c.play().seek(to);
+                        t.said(c.play(), b"key", b"seek");
+                        dirty = true;
+                    }
+                    None => {}
+                },
                 INPUT_EV_MOUSE_ABS => {
                     // AETHERPTR (B543): the system pointer in this window's px; CURSORSHAPE (B550): the hand over a
                     // control, asked of the compositor on every pointer event (the kernel compares, no ring-3 cache).
@@ -1344,8 +1384,10 @@ pub extern "C" fn _start() -> ! {
                         film || bar::over_control(&win.geo(), x, y, &c.pos())
                     });
                     let _ = sys(SYS_CURSOR_SHAPE, if over { CURSOR_HAND } else { CURSOR_ARROW }, 0, 0, 0);
-                    if let Some(c) = cur.as_mut() {
-                        dirty |= t.moved(c.play(), &win.geo(), x);
+                    match cur.as_mut() {
+                        Some(Cur::Edl(e)) if e.f.held => e.drag(&win, x, y),
+                        Some(c) => dirty |= t.moved(c.play(), &win.geo(), x),
+                        None => {}
                     }
                 }
                 INPUT_EV_BUTTON => {
@@ -1354,7 +1396,9 @@ pub extern "C" fn _start() -> ! {
                     if m & 1 != 0 && was & 1 == 0 {
                         if let (Some(c), Some((x, y))) = (cur.as_mut(), t.ptr) {
                             let film = matches!(c, Cur::Film(s) if s.has_video());
-                            if film && y >= 0 && (y as usize) < win.pic_h() {
+                            if let Some(e) = c.edit().filter(|e| e.on_band(&win, y)) {
+                                e.press(&win, x, y, una_abi::input_ev_mods(p));
+                            } else if film && y >= 0 && (y as usize) < win.pic_h() {
                                 dirty |= t.key(c.play(), b' '); // a click on the picture plays / pauses
                             } else {
                                 dirty |= t.click(c.play(), &win.geo(), x, y);
@@ -1362,8 +1406,11 @@ pub extern "C" fn _start() -> ! {
                         }
                     }
                     if m & 1 == 0 && was & 1 != 0 {
-                        if let Some(c) = cur.as_mut() {
-                            dirty |= t.released(c.play());
+                        let (x, y) = t.ptr.unwrap_or((0, 0));
+                        match cur.as_mut() {
+                            Some(Cur::Edl(e)) if e.f.held => e.release(&win, x, y, una_abi::input_ev_mods(p)),
+                            Some(c) => dirty |= t.released(c.play()),
+                            None => {}
                         }
                     }
                 }
@@ -1390,7 +1437,10 @@ pub extern "C" fn _start() -> ! {
                 }
                 Some(Cur::Film(s)) if s.has_video() => s.resized(),
                 Some(Cur::Film(s)) => paint_sound_only(&mut win, s),
-                Some(Cur::Edl(p)) => p.resized((win.w as u32, win.pic_h() as u32)),
+                Some(Cur::Edl(e)) => {
+                    e.f.dirty = true;
+                    e.p.resized((win.w as u32, win.pic_h() as u32));
+                }
             }
         }
         let s = match cur.as_mut() {
@@ -1398,9 +1448,10 @@ pub extern "C" fn _start() -> ! {
                 sleep_ms(50);
                 continue;
             }
-            Some(Cur::Edl(p)) => {
-                // STRIAHOME C4: the edit's pass (sound, clock, the picture due), then the bar as the film's
-                dirty |= p.tick(now, &mut win);
+            Some(Cur::Edl(e)) => {
+                // STRIAHOME C4: the edit's pass (sound, clock, the picture due, the tracks), then the bar as the film's
+                dirty |= e.pass(now, &mut win);
+                let p = &mut e.p;
                 // an edit that cannot go on says why over its last picture
                 let said = p.say.take();
                 if let Some(w) = &said {

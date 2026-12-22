@@ -23,6 +23,7 @@ use una_abi::{AUDIO_POS_PLAYED, AUDIO_RATE_MAX, AUDIO_RATE_MIN, AUDIO_WRITE_MAX,
 
 use super::source::Reels;
 use crate::sys::{now_ms, sys};
+use crate::face::meters::Meters;
 use crate::{bar, budget, media, ui, Line, Refusal, Win, AUDIO_WAIT_MS, DRAIN_MS};
 
 /// The most decode runs the core holds at once: `live`, `mix` and `STACK_UNDER` (2) stack slots
@@ -64,6 +65,31 @@ fn ms_of(t: i64, tb: Timebase) -> u64 {
 /// else `None`, the programme's own size.
 pub fn raster_for(prog: (u32, u32), pic: (u32, u32)) -> Option<(u32, u32)> {
     (pic.0 > 0 && pic.1 > 0 && pic.0 < prog.0 && pic.1 < prog.1).then_some(pic)
+}
+
+/// What the admission counts of `tl` over its open reels: the decode runs at once (R4.3: 4 whenever a mix or a stack is
+/// scheduled, else the video tracks, at most 4), the bytes outside the core (every reel's cost, what the runs hold of the
+/// largest table, the face's own share; `None` on overflow), and the steps.
+fn weigh(tl: &Timeline, end: i64, reels: &Reels) -> Result<(Vec<timeline_core::schedule::Step>, usize, Option<usize>), timeline_core::schedule::ScheduleError> {
+    let steps = timeline_core::schedule::schedule(&tl.playing(), 0..end, reels)?;
+    let mixed = steps.iter().any(|s| s.kind == Kind::Video && (s.vmix.is_some() || s.stack != timeline_core::schedule::NO_STACK));
+    let vtracks = tl.tracks.iter().filter(|t| t.kind == Kind::Video).count();
+    let runs = if mixed { RUNS_MAX } else { vtracks.clamp(1, RUNS_MAX) };
+    // every run is a share of its reel's demuxer (the largest counted), and the core opens at most two sounds a track (a
+    // layer and a crossfade's under layer, render.rs `SoundState`)
+    let sounds = 2 * tl.tracks.iter().filter(|t| t.kind == Kind::Audio).count();
+    let held = reels.reels.iter().map(|r| crate::reader::table_cost(&r.demux, runs + sounds, sounds)).max().unwrap_or(0);
+    let files = reels.reels.iter().try_fold(budget::add(held, budget::FACE).unwrap_or(usize::MAX), |t, r| t.checked_add(r.cost));
+    Ok((steps, runs, files))
+}
+
+/// `tl` with what no picture or sound comes from taken out: two edits equal here play the same.
+fn played(tl: &Timeline) -> Timeline {
+    let mut t = tl.clone();
+    t.markers.clear();
+    t.export_presets.clear();
+    (t.marks, t.source_mon, t.through_marks) = ((None, None), None, false);
+    t
 }
 
 /// What [`sums`] is asked with, kept so a resize can ask again.
@@ -196,6 +222,12 @@ pub struct Player {
     parts: Parts,
     /// One picture is owed while paused: a seek, a resize or an edit changed what stands under the playhead.
     still: bool,
+    /// The shuttle's rate (1, or 2 / 4 / 8 forward, which has no sound).
+    pub rate: i64,
+    /// The timeline the renderers are built over, as [`played`] reads it.
+    built: Timeline,
+    /// The editor's meters: each audio track's own sum, as it is mixed. `None`: no editor.
+    pub meters: Option<Meters>,
     refusals_said: usize,
     // the counts
     pub shown: u64,
@@ -219,23 +251,14 @@ impl Player {
     /// read and demuxed (`reader::Given`), shared, not read again and not counted again. `pic`: the window's picture area.
     pub fn open(path: &str, room: Option<usize>, given: Option<crate::reader::Given>, pic: (u32, u32)) -> Result<Player, Refusal> {
         let room = room.unwrap_or_else(budget::room);
-        let text = crate::sys::read_file(path.as_bytes(), crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e)))?;
+        let text = crate::face::save::read(path, crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e)))?;
         let text = core::str::from_utf8(&text).map_err(|_| refuse(String::from("edl-not-utf8"), String::from("The EDL is not UTF-8 text.")))?;
         let st = EditorState::open(text, 25).map_err(|e| refuse(alloc::format!("edl-refused ({:?})", e), alloc::format!("edl: {:?}", e)))?;
         let tl: &Timeline = &st.timeline;
         let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
         let reels = Reels::load(tl, dir, given, room).map_err(|e| refuse(e.reason, e.say))?;
         let end = tl.end_playing();
-        let steps = timeline_core::schedule::schedule(&tl.playing(), 0..end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), alloc::format!("schedule: {:?}", e)))?;
-        // R4.3: R = 4 whenever a mix or a stack is scheduled, else the video tracks (at most 4)
-        let mixed = steps.iter().any(|s| s.kind == Kind::Video && (s.vmix.is_some() || s.stack != timeline_core::schedule::NO_STACK));
-        let vtracks = tl.tracks.iter().filter(|t| t.kind == Kind::Video).count();
-        let runs = if mixed { RUNS_MAX } else { vtracks.clamp(1, RUNS_MAX) };
-        // the reels, and what the runs over them hold: every run is a share of its reel's demuxer (the largest counted),
-        // and the core opens at most two sounds a track (a layer and a crossfade's under layer, render.rs `SoundState`)
-        let sounds = 2 * tl.tracks.iter().filter(|t| t.kind == Kind::Audio).count();
-        let held = reels.reels.iter().map(|r| crate::reader::table_cost(&r.demux, runs + sounds, sounds)).max().unwrap_or(0);
-        let files = reels.reels.iter().try_fold(held, |t, r| t.checked_add(r.cost));
+        let (steps, runs, files) = weigh(tl, end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), alloc::format!("schedule: {:?}", e)))?;
         // the programme size: the first scheduled video reel's (the core's rule, render.rs `Renderer::new`)
         let prog = steps
             .iter()
@@ -278,6 +301,7 @@ impl Player {
             }
         }
         let tb = tl.tb;
+        let built = played(tl);
         let adm = Admission { need, room, budget_b, runs, raster };
         Ok(Player {
             path: String::from(path),
@@ -305,6 +329,9 @@ impl Player {
             gain: 256,
             parts: Parts { files: files.unwrap_or(0), vids, prog },
             still: false,
+            rate: 1,
+            built,
+            meters: None,
             refusals_said: 0,
             shown: 0,
             dropped: 0,
@@ -362,8 +389,76 @@ impl Player {
         }
     }
 
+    /// The programme's size (the open's first scheduled picture).
+    pub fn prog(&self) -> (u32, u32) {
+        self.parts.prog
+    }
+
+    /// The timeline (`st`) was edited: what the admission counts is counted again (a budget the edit no longer leaves is 0
+    /// and the core names what it leaves out), then the playhead's picture is owed, or play goes on from it. An edit that
+    /// changes no picture and no sound (a marker, a mark) touches nothing.
+    pub fn edited(&mut self) {
+        let now = played(&self.st.timeline);
+        if now == self.built {
+            return self.go(self.st.playhead);
+        }
+        self.built = now;
+        self.end = self.st.timeline.end_playing();
+        if let Ok((_, runs, Some(files))) = weigh(&self.st.timeline, self.end, &self.reels) {
+            (self.adm.runs, self.parts.files) = (runs, files);
+            if let Some(sm) = sums(files, &self.parts.vids, runs, self.parts.prog, self.opt.raster) {
+                self.adm.need = sm.need;
+                self.adm.budget_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack);
+            }
+        }
+        (self.stopped, self.still) = (None, true);
+        let t = self.st.playhead;
+        if self.playing {
+            self.restart(t, now_ms());
+        } else {
+            (self.now_t, self.ended) = (t.clamp(0, self.end), false);
+        }
+    }
+
+    /// The playhead goes to tick `t`: its picture while paused, play from there while playing. Where it already is: nothing.
+    pub fn go(&mut self, t: i64) {
+        self.st.seek(t);
+        if t == self.now_t && !self.ended {
+            return;
+        }
+        if self.playing {
+            self.restart(t, now_ms());
+        } else {
+            (self.now_t, self.ended, self.still) = (t.clamp(0, self.end), false, true);
+        }
+    }
+
+    /// Play forward at `rate` (the shuttle). Between two rates above 1 only the clock changes: the sound is already off.
+    pub fn run(&mut self, rate: i64) {
+        let was = core::mem::replace(&mut self.rate, rate.max(1));
+        if self.playing && was > 1 && self.rate > 1 {
+            (self.t0, self.wall0) = (self.now_t, now_ms());
+            return;
+        }
+        if self.playing && was == self.rate {
+            return;
+        }
+        let t = if self.ended { 0 } else { self.now_t };
+        self.playing = true;
+        self.restart(t, now_ms());
+    }
+
+    /// A picture is due on this pass or the next: the editor's scans wait.
+    pub fn busy(&self) -> bool {
+        self.still || self.playing
+    }
+
     /// The picture under a playhead that stands still, by a renderer of its own. `true` = the window's picture changed.
     fn draw_still(&mut self, win: &mut Win) -> bool {
+        if self.end <= 0 {
+            win.black(); // every clip is gone
+            return true;
+        }
         let t = self.now_t.clamp(0, (self.end - 1).max(0));
         let mut r = match self.renderer(t..self.end) {
             Ok(r) => r,
@@ -400,7 +495,10 @@ impl Player {
             Err(e) => self.stop_on(t, &e),
         }
         (self.t0, self.now_t, self.wall0) = (t, t, now);
-        (self.first_at, self.fed, self.taken, self.finished, self.sound_end, self.opened) = (None, 0, 0, None, false, false);
+        (self.first_at, self.fed, self.taken, self.finished, self.sound_end, self.opened) = (None, 0, 0, None, self.rate != 1, false);
+        if let Some(m) = self.meters.as_mut() {
+            m.open();
+        }
         self.refusals_said = 0;
         self.ended = false;
     }
@@ -439,7 +537,7 @@ impl Player {
                 self.dead = true;
             }
         }
-        (self.t0 + ticks(now.saturating_sub(self.wall0) as u128 * 1_000_000, self.tb)).max(self.now_t)
+        (self.t0 + ticks(now.saturating_sub(self.wall0) as u128 * self.rate.max(1) as u128 * 1_000_000, self.tb)).max(self.now_t)
     }
 
     /// One pass of the program's loop. `true` = the window's picture changed.
@@ -450,7 +548,7 @@ impl Player {
         self.still = false;
         // 1. the stream, once per renderer
         if let Some((rate, ch)) = self.r.format() {
-            if !self.opened && !self.dead && self.handle <= 0 {
+            if self.rate == 1 && !self.opened && !self.dead && self.handle <= 0 {
                 self.opened = true;
                 // the device is opened stereo always (`OUT_CH`); the core hands 1 or 2 (Options.channels). Any other
                 // count is refused by name (review B3), never written with channels dropped.
@@ -475,7 +573,7 @@ impl Player {
             let rate = self.r.format().map_or(48_000, |f| f.0);
             loop {
                 let res = if self.handle > 0 {
-                    let mut out = AudioOut { h: self.handle, gain: self.gain, ch, first_at: &mut self.first_at, fed: &mut self.fed, taken: &mut self.taken, dead: false, tap: self.tap.as_mut() };
+                    let mut out = AudioOut { h: self.handle, gain: self.gain, ch, first_at: &mut self.first_at, fed: &mut self.fed, taken: &mut self.taken, dead: false, tap: self.tap.as_mut(), rate, meters: self.meters.as_mut() };
                     let r = self.r.sound(&mut self.reels, &mut out);
                     if out.dead {
                         self.audio_stop();
@@ -484,7 +582,7 @@ impl Player {
                     r
                 } else {
                     let due = render::samples(now.saturating_sub(self.wall0) as i64 * 1_000_000, rate).max(0) as u64;
-                    let mut out = CountOut { gain: self.gain, ch, due, taken: &mut self.taken, tap: self.tap.as_mut() };
+                    let mut out = CountOut { gain: self.gain, ch, due, taken: &mut self.taken, tap: self.tap.as_mut(), rate, meters: self.meters.as_mut() };
                     self.r.sound(&mut self.reels, &mut out)
                 };
                 match res {
@@ -508,6 +606,7 @@ impl Player {
         }
         // 3. the clock, 4. the picture due
         self.now_t = self.clock(now);
+        self.st.seek(self.now_t);
         let before = self.r.report().dropped;
         let mut sink = WinOut { win, tap: self.tap.as_mut(), shown: false };
         let v = self.r.video(&mut self.reels, Some(self.now_t), &mut sink);
@@ -543,6 +642,7 @@ impl Player {
             if drained {
                 self.ended = true;
                 self.playing = false;
+                self.rate = 1;
                 self.audio_stop();
                 self.now_t = self.end;
                 if self.reels.damaged.count() > 0 {
@@ -572,8 +672,9 @@ impl crate::Play for Player {
         if on == self.playing {
             return;
         }
+        self.rate = 1;
         if on {
-            let t = if self.ended { 0 } else { self.now_t };
+            let t = if self.ended || self.now_t >= self.end { 0 } else { self.now_t };
             self.playing = true;
             self.restart(t, now_ms());
         } else {
@@ -582,14 +683,7 @@ impl crate::Play for Player {
         }
     }
     fn seek(&mut self, ms: u64) {
-        let t = ticks(ms as u128 * 1_000_000, self.tb);
-        if self.playing {
-            self.restart(t, now_ms());
-        } else {
-            self.now_t = t.clamp(0, self.end);
-            self.ended = false;
-            self.still = true;
-        }
+        self.go(ticks(ms as u128 * 1_000_000, self.tb).min(self.end));
     }
     fn set_gain(&mut self, g: i32) {
         self.gain = g;
@@ -628,9 +722,19 @@ struct AudioOut<'a> {
     taken: &'a mut u64,
     dead: bool,
     tap: Option<&'a mut Tap>,
+    rate: u32,
+    meters: Option<&'a mut Meters>,
 }
 
 impl PcmSink for AudioOut<'_> {
+    fn taps(&self) -> bool {
+        self.meters.is_some()
+    }
+    fn track(&mut self, _at: u64, track: usize, pcm: &[i16]) {
+        if let Some(m) = self.meters.as_mut() {
+            m.push(track, self.rate, self.ch, pcm);
+        }
+    }
     fn write(&mut self, at: u64, pcm: &[i16]) -> usize {
         if self.dead {
             return 0;
@@ -690,9 +794,19 @@ struct CountOut<'a> {
     due: u64,
     taken: &'a mut u64,
     tap: Option<&'a mut Tap>,
+    rate: u32,
+    meters: Option<&'a mut Meters>,
 }
 
 impl PcmSink for CountOut<'_> {
+    fn taps(&self) -> bool {
+        self.meters.is_some()
+    }
+    fn track(&mut self, _at: u64, track: usize, pcm: &[i16]) {
+        if let Some(m) = self.meters.as_mut() {
+            m.push(track, self.rate, self.ch, pcm);
+        }
+    }
     fn write(&mut self, _at: u64, pcm: &[i16]) -> usize {
         let k = ((pcm.len() / self.ch) as u64).min(self.due.saturating_sub(*self.taken)) as usize;
         if k == 0 {

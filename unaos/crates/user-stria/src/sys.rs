@@ -176,6 +176,44 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     Ok(v)
 }
 
+/// `SYS_PATH_WRITE` with no data to write: `path` under `flags`, `to` the rename's other end. 0 or -errno.
+fn path_act(path: &[u8], flags: u16, to: &[u8]) -> i64 {
+    if path.is_empty() || path.len() > PATH_IO_PATH_MAX || to.len() > PATH_IO_PATH_MAX {
+        return una_abi::EINVAL;
+    }
+    let mut req = [0u8; PATH_IO_HDR_LEN + 2 * PATH_IO_PATH_MAX];
+    let (a, b) = (PATH_IO_HDR_LEN + path.len(), PATH_IO_HDR_LEN + path.len() + to.len());
+    req[0..2].copy_from_slice(&(path.len() as u16).to_le_bytes());
+    req[2..4].copy_from_slice(&flags.to_le_bytes());
+    req[PATH_IO_HDR_LEN..a].copy_from_slice(path);
+    req[a..b].copy_from_slice(to);
+    sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, b as u64, 0, 0)
+}
+
+/// Remove the file at `path`.
+pub fn unlink(path: &[u8]) -> i64 {
+    path_act(path, una_abi::PATH_W_UNLINK, &[])
+}
+
+/// Rename `from` to `to` (one native UnaFS volume, `to` absent: una-abi's `PATH_W_RENAME`; FAT answers -ENOTSUP).
+pub fn rename(from: &[u8], to: &[u8]) -> i64 {
+    path_act(from, una_abi::PATH_W_RENAME, to)
+}
+
+/// `path` made (or emptied) and given `data`, whole.
+pub fn write_file(path: &[u8], data: &[u8]) -> Result<(), i64> {
+    let mut req = Vec::new();
+    if req.try_reserve_exact(PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX).is_err() {
+        return Err(una_abi::ENOMEM);
+    }
+    req.resize(PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX, 0u8);
+    match vein_ring3::files::append(vein_ring3::files::Files::Path, path, 0, true, data, &mut req) {
+        n if n < 0 => Err(n),
+        n if n as usize != data.len() => Err(una_abi::EIO),
+        _ => Ok(()),
+    }
+}
+
 /// The classic handle verbs: SYS_OPEN (read-only) + SYS_READ until short.
 fn read_open(path: &[u8], max: usize, exact: Option<usize>) -> Result<Vec<u8>, i64> {
     let h = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0, 0);
