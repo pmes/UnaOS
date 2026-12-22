@@ -44,6 +44,10 @@
 #             registry row. APP-DEBT: ceiling=, a ratchet (a shrink is red until the ceiling is lowered); a MIXED file
 #             grows with no row up to headroom(seed) while its ceiling is the seed ceiling; STRIA is hard (no raise
 #             row); otherwise growth is a `raise` row naming such a ledger row.
+#             WITNESS (SR10433): a self-test that drives app code and is compiled into test images only: `file <f> WITNESS
+#             ledger=<id naming it>`. Its one `mod` line must carry a cfg that needs feature "witness" (bare, or a member of
+#             a top-level all(..)), no #[path] may reach it, and no file outside such modules may name it; else RED. It has
+#             no size and no call counts, for it is in no kernel that ships. No file of the seed can be made one.
 #             A new APP-DEBT file cites a ruling naming it. `group` rows and `total` are the sums, never above the seed.
 #   CALLS     in each KERNEL file and each MIXED file (APP-DEBT, split owed): mentions of pure-app kernel modules
 #             (`video::vplay`, `video::{vplay}`, `vplay::` once imported, a child named by its parent), of APP-DEBT
@@ -126,7 +130,7 @@ TAGS = ('seed', 'reason', 'rename', 'source', 'dep.new', 'dep.class', 'dep.owner
         'appfile.shrank', 'appfile.ceiling', 'appfile.owner', 'file.stale', 'raise.hard', 'raise.target', 'raise.ledger',
         'raise.low', 'group', 'total', 'strict', 'include.code', 'include.codesize', 'include.data', 'include.nonlit',
         'include.stale', 'symlink', 'manifest', 'config', 'targetspec', 'buildsites', 'flag.hard', 'flag.new',
-        'flag.stale', 'flag.var', 'buildvar', 'buildenv', 'buildenv.stale', 'seat')
+        'flag.stale', 'flag.var', 'buildvar', 'buildenv', 'buildenv.stale', 'seat', 'witness')
 
 
 class NoVerdict(Exception):
@@ -1046,12 +1050,13 @@ def measure(repo, meta=None, tree=None, min_files=200, min_pkgs=40, min_edges=40
     if len(files) < min_files or 'main.rs' not in files or dirs < min_dirs:
         raise NoVerdict('the kernel scan found %d files in %d directories under %s (control: >= %d files, main.rs, >= %d '
                         'directories)' % (len(files), dirs, KSRC, min_files, min_dirs))
-    fl, pathdecl, pathattrs = {}, {}, []
+    fl, pathdecl, pathattrs, modattrs = {}, {}, [], {}
     for f in files:
         t = read_text(os.path.join(ksrc, f))
         if f.endswith('.rs'):
             ws, co = lex2(t)
             fl[f] = {'size': size_of(ws), 'inc': scan_includes(ws, co), 'code': co, 'mods': count_mods(co)}
+            modattrs[f] = [(m.group(2), m.group(1)) for m in MODDECL.finditer(ws)]
             for lit, name in path_decls(ws, co):
                 tgt = os.path.relpath(os.path.realpath(os.path.join(ksrc, os.path.dirname(f), lit)), rk)
                 pathattrs.append((f, tgt))
@@ -1079,10 +1084,44 @@ def measure(repo, meta=None, tree=None, min_files=200, min_pkgs=40, min_edges=40
     shape, tables = manifest_shape(repo)
     if tables < 3:
         raise NoVerdict('parsed %d manifest tables (control: >= 3)' % tables)
-    return {'cl': cl, 'files': fl, 'links': links, 'plinks': plinks, 'dirs': dirs, 'pathdecl': pathdecl, 'pathattrs': pathattrs,
+    return {'cl': cl, 'files': fl, 'links': links, 'plinks': plinks, 'dirs': dirs, 'pathdecl': pathdecl, 'pathattrs': pathattrs, 'modattrs': modattrs,
             'pathcrates': pc, 'sites': sites, 'words': words, 'refs': refs, 'bvars': bvars, 'env': env,
             'configs': {c: sha256_file(os.path.join(repo, c)) for c in CARGO_CONFIGS},
             'specs': target_specs(repo), 'shape': shape, 'tables': tables}
+
+
+MODDECL = re.compile(r'((?:#\[(?:[^\[\]]|\[[^\]]*\])*\]\s*)*)(?:pub\s*(?:\([^)]*\)\s*)?)?mod\s+(\w+)\s*;')
+
+
+def split_top(s):
+    out, d, cur = [], 0, ''
+    for ch in s:
+        d += (ch == '(') - (ch == ')')
+        if ch == ',' and d == 0:
+            out.append(cur); cur = ''
+        else:
+            cur += ch
+    return [x.strip() for x in out + [cur] if x.strip()]
+
+
+def needs_witness(attrs):
+    """Do a mod line's attributes keep it out of every build without feature "witness"?"""
+    for a in re.findall(r'#\[\s*cfg\s*\((.*?)\)\s*\]', attrs, re.S):
+        a = a.strip()
+        m = re.fullmatch(r'all\s*\((.*)\)', a, re.S)
+        if any(re.fullmatch(r'feature\s*=\s*"witness"', p) for p in (split_top(m.group(1)) if m else [a])):
+            return True
+    return False
+
+
+def mod_lines(f, modattrs):
+    """The attributes of every `mod` line that declares kernel source file f."""
+    d, b = os.path.split(f)
+    if b == 'mod.rs':
+        d, b = os.path.split(d)
+    name = b[:-3] if b.endswith('.rs') else b
+    parents = [os.path.join(d, 'mod.rs'), d + '.rs'] if d else ['main.rs', 'lib.rs']
+    return [a for p in parents for (n, a) in modattrs.get(p, []) if n == name]
 
 
 def classes_of(cl, direct_class):
@@ -1392,9 +1431,9 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
     named = {}
     for f, ent in sorted(M['files'].items()):
         code = ent.get('code', '')
-        for c in STRIA_CRATES:
-            stria_items[c] |= crate_items(code, c)
         r = filerow.get(f)
+        for c in STRIA_CRATES if not r or r['pos'][1:2] != ['WITNESS'] else ():
+            stria_items[c] |= crate_items(code, c)
         if not r:
             R('file.new', 'unregistered file %s/%s: every kernel source file is a `file` row (KERNEL with its reason '
               'and a ledger id naming it, or APP-DEBT with its owner and a ruling naming it)' % (KSRC, f))
@@ -1403,7 +1442,7 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
         n = ent['size']
         owner = r['kw'].get('owner', '') if c == 'APP-DEBT' else None
         fc = file_calls(code, f, ctx) if f.endswith('.rs') else None
-        if fc and owner != 'STRIA' and fc['stria'] > s_stria.get(f, 0):
+        if fc and owner != 'STRIA' and c != 'WITNESS' and fc['stria'] > s_stria.get(f, 0):
             R('stria.mention', '%s names a Stria crate %d times, seeded %d (no row form: a non-Stria file never names '
               'more of the editor and player crates)' % (f, fc['stria'], s_stria.get(f, 0)))
         if fc and (c == 'KERNEL' or f in mixed):
@@ -1518,6 +1557,22 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
             elif n < eff:
                 R('appfile.shrank', 'APP-DEBT file %s shrank: size %d, ceiling %d — write %s=%d (the ratchet)' % (
                     f, n, eff, 'the raise ceiling' if rz else 'ceiling', n))
+        elif c == 'WITNESS':
+            if f in s_appfile or f in s_kfile:
+                R('witness', 'WITNESS file %s was a file of the seed (a new self-test only)' % f)
+            ledger_ok(r['kw'].get('ledger'), f, 'witness', 'WITNESS file %s' % f)
+            rv(r, 'WITNESS %s size=%d ledger=%s' % (f, n, r['kw'].get('ledger', '<none>')))
+            decl = mod_lines(f, M['modattrs'])
+            if len(decl) != 1 or not needs_witness(decl[0]) or any(t == f for _, t in M['pathattrs']):
+                R('witness', 'WITNESS file %s is compiled in a build without the witness (its one mod line needs '
+                  '#[cfg(all(.., feature = "witness", ..))], and no #[path] may name it)' % f)
+            leaf = modsegs(f)[-1]
+            for g, ge in sorted(M['files'].items()):
+                if g == f or not re.search(r'(?<!\w)%s(?!\w)' % re.escape(leaf), re.sub(r'\bmod\s+%s\s*;' % re.escape(leaf), '', ge.get('code', ''))):
+                    continue
+                gd = mod_lines(g, M['modattrs'])
+                if not gd or not all(needs_witness(a) for a in gd):
+                    R('witness', 'WITNESS file %s is named in %s, which is compiled without the witness' % (f, g))
         else:
             R('file.class', 'file row %s has class %r' % (f, c))
     for f in sorted(set(filerow) - set(M['files'])):
@@ -1975,7 +2030,8 @@ def fixture():
                                '| SR65 | a repair of the window table in video/wm.rs |\n| SR66 | a second fix in video/wm.rs |\n'
                                '| SR70 | the seat: zzpad: KERNEL because it pads the frames of the driver; zzapp_core: '
                                'APP-DEBT ceiling=100 cure: it moves to ring 3 with the shell |\n'
-                               '| SR71 | zzpad and zzapp_core are named here and not classified |\n')
+                               '| SR71 | zzpad and zzapp_core are named here and not classified |\n'
+                               '| SR72 | a self-test in sched/zzwit.rs |\n')
     F['unaos/Cargo.toml'] = '[workspace]\nmembers = ["crates/kernel"]\nexclude = ["libs"]\n'
     F['unaos/crates/kernel/Cargo.toml'] = ('[package]\nname = "unaos-kernel"\nversion = "0.1.0"\n\n[features]\nvp = '
                                            '["dep:timeline_core"]\n\n[dependencies]\nspin = "0.12"\n')
@@ -2185,6 +2241,9 @@ def selftest(scratch_parent):
         newapp = 'file zzapp.rs APP-DEBT ceiling=7 owner=DESKTOP queue=KWOUT-DESKTOP ruled:%s -- new debt\n'
         zzdep = 'dep zzpad crates.io KERNEL %s cite=unaos/crates/kernel/Cargo.toml features=- -- pads\n'
         zzvia = 'via %s crates.io parent=timeline_core size=%d seat:%s features=- -- app code\n'
+        witmod = '#[cfg(all(feature = "login", feature = "witness"))]\npub mod zzwit;\n'
+        witf = {'@sched.rs': sch + witmod, '@sched/zzwit.rs': 'pub fn go() { crate::video::wm::w1(); }\n'}
+        witrow = 'file sched/zzwit.rs WITNESS ledger=SR72 -- a self-test of the scheduler\n'
         cases = [
             ('seed', 'tampered seed', dict(seed=FIX_SEED + 'total 99\n')),
             ('reason', 'a row with no reason', dict(reg=rg(' -- the lock', ''))),
@@ -2238,6 +2297,12 @@ def selftest(scratch_parent):
             ('crate.names', 'KERNEL path crate names an APP-DEBT crate', dict(F=mod(**{'unaos/crates/net/src/lib.rs': 'pub fn n() { prefs_core::x(); }\n'}))),
             ('file.new', 'new file', dict(F=mod(**{'@zznew.rs': 'fn z() {}\n'}))),
             ('file.new', 'a src/target directory is walked (case O)', dict(F=mod(**{'@target/mod.rs': 'pub fn cut() {}\n' * 50}))),
+            ('witness', 'a WITNESS file whose mod line is compiled in every build',
+             dict(F=mod(**dict(witf, **{'@sched.rs': sch + 'pub mod zzwit;\n'})), reg=FIX_REG + witrow)),
+            ('witness', 'a WITNESS file whose mod line only accepts the witness (any)',
+             dict(F=mod(**dict(witf, **{'@sched.rs': sch + witmod.replace('all(', 'any(')})), reg=FIX_REG + witrow)),
+            ('witness', 'a WITNESS file named by a file of every build',
+             dict(F=mod(**dict(witf, **{'@drv.rs': dv.replace('pub fn d() {', 'pub fn d() { crate::sched::zzwit::go();')})), reg=FIX_REG + witrow)),
             ('file.class', 'file row with a bad class', dict(reg=rg('file data.rs KERNEL', 'file data.rs KERNAL'))),
             ('kfile.reg', 'new KERNEL file registered with a reason, no ledger id (case B)',
              dict(F=mod(**{'@video/colorgrade.rs': 'pub fn grade(px: &mut [u32]) { for p in px { *p ^= 0x00ff00; } }\n'}),
@@ -2418,6 +2483,8 @@ def selftest(scratch_parent):
         ]
         rows, ok = [], True
         controls = [
+            ('a WITNESS file that names the window table and the player, its mod line under the witness', dict(F=mod(**witf), reg=FIX_REG + witrow),
+             lambda o: 'REVIEW WITNESS sched/zzwit.rs' in o),
             ('unmutated fixture', dict(), lambda o: 'DEBT: 2 APP-DEBT dependencies' in o and 'red=0' in o),
             ('DESKTOP growth under a raise row naming SR61, whose ledger row names video/wm.rs',
              dict(F=mod(**{'@video/wm.rs': wm2}), reg=FIX_REG + raise_wm), lambda o: 'DEBT GREW — %d raised' % (wm2size - wmceil) in o),
