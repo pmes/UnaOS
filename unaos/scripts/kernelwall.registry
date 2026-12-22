@@ -193,7 +193,7 @@ file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the seri
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fat/replace.rs KERNEL size=75885 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=16018 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
-file fs/pathauth.rs KERNEL size=21575 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
+file fs/pathauth.rs KERNEL size=21566 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
 file fs/pathwit.rs KERNEL size=50426 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=4218 mods=0 mentions=0 tokens=0 ledger=SR10312 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=5281 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
@@ -558,7 +558,7 @@ raise fs/appres.rs ceiling=20655 ledger=SR10316 -- exec-pathauth +251: the progr
 raise fs/geodew.rs ceiling=13111 ledger=SR10317 -- exec-pathauth +55: a restored archive never sets an owner row
 raise fs/ptpfs.rs ceiling=7649 ledger=SR10318 -- exec-pathauth +384: a camera card is bound to the session present when it was connected
 raise fs/search.rs ceiling=3616 ledger=SR10319 -- exec-pathauth +189: a search hit is returned only when the session may read it
-raise fs/users.rs ceiling=119093 ledger=SR10320 -- exec-pathauth +18801: a home is bound to its user id and store, parked before a user is deleted, and an ended session takes its programs with it
+raise fs/users.rs ceiling=119468 ledger=SR10320 -- exec-pathauth +19176: a home is bound to its user id and store, parked before a user is deleted, and an ended session takes its programs with it
 raise unaapp.rs ceiling=17705 ledger=SR10321 -- exec-pathauth +1448: the witness drives its own Trash, never a real one
 raise video/filesearch.rs ceiling=11506 ledger=SR10322 -- exec-pathauth +234: a search row is shown only when the session may read it
 raise video/fileview.rs ceiling=13849 ledger=SR10323 -- exec-pathauth +354: the panic log is read as the logged-in person
@@ -925,6 +925,7 @@ mitem fs/users.rs::role_of kernel -- who a session is and whose home a folder is
 mitem fs/users.rs::user_count kernel -- who a session is and whose home a folder is, as the path door and its self-test ask (PATHAUTH SR10257, SR10269)
 mitem fs/users.rs::users_reason kernel -- who a session is and whose home a folder is, as the path door and its self-test ask (PATHAUTH SR10257, SR10269)
 mitem tests.rs::register_root kernel -- registers a self-test (PATHAUTH SR10251)
+mitem fs/users.rs::session_uid kernel -- who a session is and whose home a folder is, as the path door and its self-test ask (PATHAUTH SR10257, SR10269)
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
