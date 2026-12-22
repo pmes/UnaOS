@@ -3330,8 +3330,8 @@ pub fn rmdir_unafs_witness() {
     // --- leg 3: the verb aimed at a FILE.
     let notdir_ok = mt.remove_dir(F, OWNER) == Err(VfsError::NotADirectory);
 
-    // --- leg 4: the volume root.
-    let root_ok = mt.remove_dir("/", OWNER) == Err(VfsError::IsADirectory);
+    // --- leg 4: the volume root, asked as the kernel: anyone else is refused for not owning it.
+    let root_ok = mt.remove_dir("/", KERNEL_PRINCIPAL) == Err(VfsError::IsADirectory);
 
     // --- leg 5: empty it, then the WRONG PRINCIPAL.
     let emptied = mt.unlink(F, OWNER).is_ok();

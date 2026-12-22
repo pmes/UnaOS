@@ -179,11 +179,12 @@ pub fn selftest() {
 
 static FX: crate::sync::Mutex<Option<(crate::fs::fixture::Fx, String)>> = crate::sync::Mutex::new(None);
 
-/// Open the run's folder `<home>/<name>`. `Err` is the SKIP reason; nothing was touched.
+/// Open the run's folder `<home>/<name>`, the program's own: a folder the kernel makes in the scratch tree is the machine's,
+/// and the program may write nothing in it (STAMPLATCHKATS). `Err` is the SKIP reason; nothing was touched.
 pub(crate) fn fx_begin(name: &str) -> Result<(), String> {
     let home = super::sys::home_prefix();
     let t = crate::shell::vfs_mount_table();
-    let fx = crate::fs::fixture::Fx::open(&t, &crate::shell::vfs_path(home.trim_end_matches('/')), name)?;
+    let fx = crate::fs::fixture::Fx::open_as(&t, &crate::shell::vfs_path(home.trim_end_matches('/')), name, &super::sys::who())?;
     *FX.lock() = Some((fx, alloc::format!("{}{}/", home, name)));
     Ok(())
 }
