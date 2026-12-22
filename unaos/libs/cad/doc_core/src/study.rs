@@ -972,9 +972,9 @@ pub const FORECAST_BYTES_PER_ELEMENT: f64 = 8192.0;
 /// VOLMESH-FORECAST (LEDGER SR1542): seconds per element to mesh and solve, the slowest measured in release (the enclosure:
 /// 89 s for 68,991 T10; the bracket 0.41 ms, the shaft 0.45 ms); an unoptimised build is about ten times slower.
 pub const FORECAST_SECONDS_PER_ELEMENT: f64 = 1.3e-3;
-/// VOLMESH-FORECAST (LEDGER SR1542): how far the real count may lie from the forecast, either way: measured, the forecast
-/// is 0.489 .. 0.881 of the real count over volmesh_core's eleven pinned meshes (tests/forecast.rs) and 1.16 (the stepped
-/// shaft), 1.85 (the enclosure), 1.94 (the bracket) on the SR1520 parts: the real count lies in N / 2 .. 2 N.
+/// VOLMESH-FORECAST (LEDGER SR1542): how far the count made may lie from the forecast, either way: N / 2 to 2 N. FORECAST-LOW-
+/// BOUND (LEDGER SR1617): the range holds on every pinned mesh (volmesh_core tests/forecast.rs, sphere.rs, thin_fillet.rs and
+/// bonded.rs) and every studied document of the evidence (tests/study_thin.rs): made / forecast 0.51 .. 1.77 there.
 pub const FORECAST_SPREAD: u64 = 2;
 
 /// The words a finished mesh is said in: "meshed", and what the mesher had to do that a person should know. VOLMESH-THIN-

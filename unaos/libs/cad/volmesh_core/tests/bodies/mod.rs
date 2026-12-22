@@ -318,3 +318,10 @@ pub fn lip_wall(l: f64) -> Brep {
 pub fn bar_hole() -> Brep {
     brep_core::difference(&boxb(0.0, 0.0, 0.0, 10.0, 10.0, 30.0), &cyl(5.0, 5.0, 2.0, -5.0, 35.0), T).unwrap()
 }
+
+/// FORECAST-LOW-BOUND (LEDGER SR1617): `made` tetrahedra lie inside the range the forecast says, N / 2 to 2 N.
+pub fn inside_the_range_said(name: &str, b: &Brep, p: &volmesh_core::MeshParams, f: &volmesh_core::SizeField, made: u32) {
+    let n = volmesh_core::general_forecast(b, p, f, T).unwrap_or_else(|e| panic!("{name}: {e}")).elements;
+    println!("{name}: made {made} / forecast {n} = {:.3}", made as f64 / n as f64);
+    assert!((n / 2..=2 * n).contains(&(made as u64)), "{name}: {made} made, {} to {} said", n / 2, 2 * n);
+}

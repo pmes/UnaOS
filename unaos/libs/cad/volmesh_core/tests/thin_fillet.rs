@@ -198,6 +198,7 @@ fn the_lift_keeps_every_heavy_mesh() {
     for (name, b, h, f, (t10, rounds, least), pin) in cases {
         let g = mesh(&b, h, &f, volmesh_core::MAX_ROUNDS, true).unwrap_or_else(|e| panic!("{name}: {e}"));
         println!("{name}: {} T10, {} rounds, least dihedral {least:.4} -> {:.4}, digest {:016x}", g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, bodies::digest(&g.mesh));
+        bodies::inside_the_range_said(name, &b, &MeshParams { h, max_elements: 2_000_000 }, &f, g.stats.elements);
         assert_eq!((g.stats.elements, g.stats.rounds), (t10, rounds), "{name}: the counts before the lift");
         assert!(g.stats.min_dihedral_deg >= least - 1e-6, "{name}: {} under {least}", g.stats.min_dihedral_deg);
         assert_eq!(bodies::digest(&g.mesh), pin, "{name}: the lifted mesh, pinned");

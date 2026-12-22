@@ -116,6 +116,7 @@ fn ball_ends_domes_and_bands_mesh_on_their_true_spheres() {
         assert!(((v - exact) / exact).abs() < 1e-9, "{name}: brep {v} against {exact}");
         let f = SizeField { per_quarter_turn: Some(q), faces: vec![], grade: 1.6 };
         let g = mesh_general(&b, &MeshParams { h, max_elements: 400_000 }, &f, T).unwrap_or_else(|e| panic!("{name}: {e}"));
+        inside_the_range_said(name, &b, &MeshParams { h, max_elements: 400_000 }, &f, g.stats.elements);
         let r = verify(name, &b, &g);
         let (n, off) = sphere_nodes_off(&b, &g);
         let vr = ((g.stats.volume - exact) / exact).abs();

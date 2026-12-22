@@ -50,7 +50,7 @@ use crate::rule::tet_points;
 use crate::stats::dihedrals;
 use crate::surface::{self, Field3, SurfMesh};
 use crate::{
-    BoundaryTri, ESTIMATE_SLACK, GeneralMesh, GeneralStats, MIN_GENERAL_DIHEDRAL_DEG, MeshParams, QUALITY_DIHEDRAL_DEG,
+    BoundaryTri, GeneralMesh, GeneralStats, MIN_GENERAL_DIHEDRAL_DEG, MeshParams, QUALITY_DIHEDRAL_DEG,
     RADIUS_EDGE, Refusal, SizeField, VolMesh,
 };
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -61,8 +61,6 @@ use brep_core::{Brep, Surface, Where};
 use core::f64::consts::{PI, TAU};
 use geom_core::{Predicate, Tol, Vec3, insphere, orient3d};
 
-/// The estimate grid: GRID^3 cells over the body's box.
-const GRID: usize = 24;
 /// MESH-QUADRIC (SR1522): how near the unit ratio |d^2 / r^2| a node on another triangle's equatorial ball counts as on
 /// it (rounding: measured 4e-15 .. 3e-14 on the stepped shaft; a seat's band well above it and far below any real gap).
 const NEAR_TIE: f64 = 1e-9;
@@ -182,27 +180,20 @@ fn quality(p: [Vec3; 4]) -> (f64, f64, f64) {
     (r / lmin, dmin, dmax)
 }
 
-/// The a-priori element estimate: ESTIMATE_SLACK x the sum over the GRID^3 cells whose centre is not Outside of the
-/// cell volume over a regular tetrahedron of edge h_lo (h_lo the field's Lipschitz lower bound on the cell).
-fn estimate(b: &Brep, glue: Option<&Glue>, f: &Field3, lo: Vec3, hi: Vec3, tol: Tol) -> u64 {
-    let d = (hi - lo) / GRID as f64;
-    let half = 0.5 * d.mag();
-    let reg = 1.0 / (6.0 * libm::sqrt(2.0));
-    let mut sum = 0.0;
-    for i in 0..GRID {
-        for j in 0..GRID {
-            for k in 0..GRID {
-                let c = lo + Vec3::new(d.x * (i as f64 + 0.5), d.y * (j as f64 + 0.5), d.z * (k as f64 + 0.5));
-                if matches!(where_in(b, glue, c, tol), Ok(Where::Outside)) {
-                    continue;
-                }
-                let h = (f.at(c) - f.beta * half).max(f.min);
-                sum += d.x * d.y * d.z / (reg * h * h * h);
-            }
-        }
+/// The high corner of the box that holds the solid, or every glued body (`surface::solid_hi`).
+fn solid_top(b: &Brep, glue: Option<&Glue>, lo: Vec3, tol: Tol) -> Vec3 {
+    match glue {
+        None => surface::solid_hi(b, tol),
+        Some(g) => g.parts.iter().map(|p| surface::solid_hi(p, tol)).fold(lo, |t, p| Vec3::new(t.x.max(p.x), t.y.max(p.y), t.z.max(p.z))),
     }
-    let est = libm::ceil(ESTIMATE_SLACK * sum);
-    if !(est < 1.8e19) { u64::MAX } else { est as u64 }
+}
+
+/// The volume of the body, or of the glued bodies together.
+fn volume_of(b: &Brep, glue: Option<&Glue>, tol: Tol) -> Result<f64, Refusal> {
+    Ok(match glue {
+        None => brep_core::properties(b, tol)?.volume,
+        Some(g) => g.volume,
+    })
 }
 
 /// The interior points (module doc step 3), in the octree's depth-first order. Positions are integers in units of
@@ -222,10 +213,7 @@ fn interior(b: &Brep, glue: Option<&Glue>, f: &Field3, grid: &BallGrid, lo: Vec3
     let at = |k: [u64; 3]| lo + Vec3::new(k[0] as f64 * unit, k[1] as f64 * unit, k[2] as f64 * unit);
     let mut leaves: Vec<([u64; 3], u64)> = Vec::new();
     let mut stack: Vec<([u64; 3], u64)> = vec![([0, 0, 0], 1u64 << DEPTH)];
-    let top = match glue {
-        None => surface::solid_hi(b, tol),
-        Some(g) => g.parts.iter().map(|p| surface::solid_hi(p, tol)).fold(lo, |t, p| Vec3::new(t.x.max(p.x), t.y.max(p.y), t.z.max(p.z))),
-    };
+    let top = solid_top(b, glue, lo, tol);
     while let Some((o, s)) = stack.pop() {
         let low = at(o);
         if low.x > top.x || low.y > top.y || low.z > top.z {
@@ -448,14 +436,11 @@ pub(crate) fn road(
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<(GeneralMesh, Vec<u32>), Refusal> {
     let max_rounds = opts.max_rounds;
-    let est = estimate(body, glue, &f, lo, hi, tol);
+    let body_volume = volume_of(body, glue, tol)?;
+    let est = estimate(body, glue, &f, lo, hi, body_volume, tol);
     if est > params.max_elements {
         return Err(Refusal::TooLarge { elements: est, budget: params.max_elements });
     }
-    let body_volume = match glue {
-        None => brep_core::properties(body, tol)?.volume,
-        Some(g) => g.volume,
-    };
     let mut log: Vec<(&'static str, u32, f64)> = Vec::new();
     // VOLMESH-FORECAST (SR1542): where the rounds restart, by cell of the far field's size: (rounds, first point, last
     // check, last round). The refusal names the cell the most rounds restarted at.
@@ -1394,78 +1379,12 @@ fn peel(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, region: &mut [u
 // VOLMESH-THIN-FILLET (SR1555): the curved half lives in general_curved.rs (a pure move under the file cap).
 #[path = "general_curved.rs"]
 mod curved;
+// FORECAST-LOW-BOUND (LEDGER SR1617): the estimate and the forecast live in forecast.rs (moved under the file cap).
+#[path = "forecast.rs"]
+mod forecast_mod;
+pub(crate) use forecast_mod::{estimate_of, forecast, forecast_on};
+use forecast_mod::estimate;
 use curved::{local_radius, mid_node, relax, t10_score, untangle};
-
-/// The estimate (for the caller's print and the budget test).
-pub(crate) fn estimate_of(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
-    let (f, _, lo, hi) = setup(body, params, field, tol)?;
-    Ok(estimate(body, None, &f, lo, hi, tol))
-}
-
-/// A face's durable word (brep_core `face_ref`); a face a boolean split shares its source's word with the other piece,
-/// so it is that word and how many faces it names (a person finds it by the word and the place).
-fn face_word(body: &Brep, slot: u32) -> alloc::string::String {
-    let src = || crate::Ref::Face(body.faces[slot as usize].src.clone()).to_word();
-    match body.face_ref(slot) {
-        Ok(r) => r.to_word(),
-        Err(crate::NameRefusal::Ambiguous { count, .. }) => alloc::format!("{} (one of the {count} faces that word names)", src()),
-        Err(_) => src(),
-    }
-}
-
-/// VOLMESH-FORECAST (LEDGER SR1542): `crate::general_forecast`. One surface mesh and the protection check (the round's
-/// own [`protection`]) put the walls the first round would find in the field, then the a-priori [`estimate`]; the walls are
-/// listed thinnest first, one per pair of faces.
-pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<crate::Forecast, Refusal> {
-    forecast_on(body, None, params, setup(body, params, field, tol)?, tol)
-}
-
-/// [`forecast`] after its set-up, of one body or the arena of glued ones (VOLMESH-BONDED, SR1585).
-pub(crate) fn forecast_on(body: &Brep, glue: Option<&Glue>, params: &MeshParams, (mut f, doms, lo, hi): Start, tol: Tol) -> Result<crate::Forecast, Refusal> {
-    let s = surface::mesh_surface(body, &doms, &f, params.max_elements, crate::MAX_RECONCILE, 1, tol)?;
-    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
-    let grid = BallGrid::new(balls.clone(), lo, hi);
-    let prot = protection(body, &s, &balls, &grid, lo, hi, tol)?;
-    let ws = prot.wall_sources();
-    let mut notes: Vec<(f64, [u32; 2], Vec3, f64)> = Vec::new();
-    for (w, (&face, hit)) in ws.iter().zip(prot.walls.iter()) {
-        let pair = [face.min(hit.other), face.max(hit.other)];
-        match notes.iter_mut().find(|n| n.1 == pair) {
-            Some(n) if hit.gap < n.0 => *n = (hit.gap, pair, hit.at, n.3.min(w.h)),
-            Some(n) => n.3 = n.3.min(w.h),
-            None => notes.push((hit.gap, pair, hit.at, w.h)),
-        }
-    }
-    notes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    for &(p, h) in &prot.again {
-        if h > tol.lin {
-            f.add_point(p, h);
-        }
-    }
-    for w in &ws {
-        if w.h > tol.lin {
-            f.add_wall(body.faces[w.face as usize].surface, w.lo, w.hi, w.h);
-        }
-    }
-    let elements = estimate(body, glue, &f, lo, hi, tol);
-    let walls: Vec<crate::WallNote> = notes
-        .iter()
-        .map(|&(gap, pair, at, h)| crate::WallNote {
-            faces: [face_word(body, pair[0]), face_word(body, pair[1])],
-            ids: [body.faces[pair[0] as usize].id, body.faces[pair[1] as usize].id],
-            gap,
-            at,
-            h,
-        })
-        .collect();
-    if elements > params.max_elements {
-        return Err(match walls.first() {
-            Some(w) => Refusal::ThinWall { faces: w.faces.clone(), ids: w.ids, gap: w.gap, at: w.at, h: w.h, elements, budget: params.max_elements },
-            None => Refusal::TooLarge { elements, budget: params.max_elements },
-        });
-    }
-    Ok(crate::Forecast { elements, walls })
-}
 
 /// VOLMESH-THIN-FILLET (SR1555): the cell of the far field's size a point is in.
 fn cell_of(p: Vec3, cell: f64) -> [i64; 3] {
