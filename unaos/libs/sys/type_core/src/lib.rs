@@ -88,6 +88,9 @@ pub const EXT_TABLE: &[(&str, &str)] = &[
     ("dib", IMAGE_BMP),
     ("webp", IMAGE_WEBP),
     ("qoi", IMAGE_QOI),
+    ("heic", "image/heic"), // THUMB-HEIC (LEDGER SR1680): IANA's HEIF image types
+    ("heif", "image/heif"),
+    ("avif", "image/avif"),
     ("arw", IMAGE_ARW), // RAWCORE (B444)
     ("cr2", IMAGE_CR2), ("nef", IMAGE_NEF), // RAWCOLOR (B724)
     ("tif", IMAGE_TIFF),

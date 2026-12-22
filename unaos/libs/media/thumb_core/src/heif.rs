@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! A phone's photo (HEIC, HEIF, AVIF) as a thumbnail (THUMB-HEIC, LEDGER SR1680), over demux_core's ONE reader of its
+//! boxes, read where they lie: a few KB of boxes and the bytes of the pictures wanted, never the file.
+//!
+//! 1. **The small picture the phone stored** (an item that refers to the photo by `thmb`), when it covers the box as the
+//!    photo is shown there and has the photo's shape within 2 %, turned as the photo is. It is the FINAL answer, said by
+//!    its own name ([`Thumb::Stored`]): it can be older than an edited photo, and the photo itself costs a hundred times
+//!    as much (the seat's ruling).
+//! 2. Else **the photo**, a tile at a time: each is decoded ([`Host::still`]), added into the small canvas and dropped, so
+//!    one tile and the canvas are held, never the picture; the bytes are those of the whole made small. What its `clap` leaves out is not decoded.
+//!
+//! A photo turned by `clap` and `irot` is shown as they say; one mirrored by `imir` shows no picture, as Facet refuses it.
+
+use alloc::sync::Arc;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use demux_core::heif::{self, Heif, Item, ItemKind, Nclx, Transform};
+
+use crate::picture::{BESIDE, boxed, same_shape};
+use crate::read::Counted;
+use crate::{Caps, Host, Rgba, Thumb, Why, scale};
+
+/// The first bytes that say what a file is: every `ftyp` a phone writes fits.
+pub(crate) const FTYP: u64 = 64;
+
+/// What a decoder holds a pixel at most, its picture as RGBA included (the film's measured figure, `poster.rs`).
+const PIXEL: u64 = 24;
+
+pub(crate) fn is(head: &[u8]) -> bool {
+    heif::is_heic(head) || heif::is_avif(head)
+}
+
+fn why(e: demux_core::Error) -> Why {
+    if matches!(e, demux_core::Error::TooBig { .. }) { Why::TooLarge } else { Why::Unreadable }
+}
+
+/// What of the stored picture is shown, and how many quarter turns anticlockwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct View {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    turn: u8,
+}
+
+impl View {
+    /// The `w x h` picture after `t`, each applied in its turn to what the ones before it show (HEIF 6.5.1).
+    fn of(w: u32, h: u32, t: &[Transform]) -> Result<View, Why> {
+        let mut v = View { x: 0, y: 0, w, h, turn: 0 };
+        for t in t {
+            match t {
+                Transform::Irot(a) => v.turn = (v.turn + a) & 3,
+                Transform::Clap(c) => {
+                    let (sw, sh) = v.shown();
+                    let (x, y, w, h) = c.rect(sw, sh).ok_or(Why::Unreadable)?;
+                    let (dx, dy) = match v.turn {
+                        0 => (x, y),
+                        1 => (v.w - y - h, x),
+                        2 => (v.w - x - w, v.h - y - h),
+                        _ => (y, v.h - x - w),
+                    };
+                    let (w, h) = if v.turn & 1 == 1 { (h, w) } else { (w, h) };
+                    v = View { x: v.x + dx, y: v.y + dy, w, h, turn: v.turn };
+                }
+                Transform::Imir(_) => return Err(Why::NoPicture),
+            }
+        }
+        if v.w == 0 || v.h == 0 { Err(Why::Unreadable) } else { Ok(v) }
+    }
+    /// `(a, b)` of the stored picture as it is shown, and back.
+    fn turned(&self, (a, b): (u32, u32)) -> (u32, u32) {
+        if self.turn & 1 == 1 { (b, a) } else { (a, b) }
+    }
+    fn shown(&self) -> (u32, u32) {
+        self.turned((self.w, self.h))
+    }
+    /// The size it has in the box, as stored.
+    fn fit(&self, caps: &Caps) -> (u32, u32) {
+        let (w, h) = self.shown();
+        self.turned(scale::fitted(w, h, caps.box_w, caps.box_h))
+    }
+    /// `p`, the whole view at any size and as stored, made into the box upright.
+    fn boxed(&self, p: Rgba, caps: &Caps) -> Result<Rgba, Why> {
+        let img = pixel_core::Image {
+            width: p.w,
+            height: p.h,
+            rgba: p.rgba,
+            frames: None,
+            loop_count: None,
+            orientation: [1, 8, 3, 6][self.turn as usize & 3],
+            icc: None,
+            text: Vec::new(),
+        };
+        match boxed(&img, (self.w, self.h), caps)? {
+            Thumb::Still { pic, .. } => Ok(pic),
+            _ => Err(Why::Unreadable),
+        }
+    }
+}
+
+/// The view made small as its pieces come, in any order: the exact area average of yuv_core's `box_rows` (the same sum of
+/// overlaps, divided and rounded once), which wants its picture whole. Output column `c` of `dw` covers `[c * w, (c + 1) *
+/// w)` and source column `x` covers `[x * dw, (x + 1) * dw)`; rows likewise.
+struct Canvas {
+    v: View,
+    dw: u64,
+    dh: u64,
+    sum: Vec<[u64; 4]>,
+}
+
+/// The output columns (or rows) of `n` that source ones `from..to` of `len` fall in: `(source, how many, output, weight of
+/// each)`, a run of whole ones or one's share of the two it lies across.
+fn overlaps(from: u64, to: u64, len: u64, n: u64, mut f: impl FnMut(u64, u64, u64, u64)) {
+    let (mut x, mut c) = (from, from * n / len);
+    while x < to {
+        let edge = (c + 1) * len;
+        let whole = (edge / n).min(to);
+        if whole > x {
+            f(x, whole - x, c, n);
+            x = whole;
+        }
+        if x < to && x * n < edge {
+            f(x, 1, c, edge - x * n);
+            f(x, 1, c + 1, (x + 1) * n - edge);
+            x += 1;
+        }
+        c += 1;
+    }
+}
+
+impl Canvas {
+    fn new(v: View, caps: &Caps) -> Result<Canvas, Why> {
+        if v.w > 65536 || v.h > 65536 {
+            return Err(Why::TooLarge); // `box_rows`' own bound: 255 x w x h stays far below 2^64
+        }
+        let (dw, dh) = v.fit(caps);
+        if dw == 0 || dh == 0 {
+            return Err(Why::Unreadable);
+        }
+        Ok(Canvas { v, dw: dw as u64, dh: dh as u64, sum: vec![[0; 4]; dw as usize * dh as usize] })
+    }
+    /// The part of the view that `w x h` at `(x, y)` of the stored picture covers, in its own coordinates.
+    fn part(&self, x: u64, y: u64, w: u32, h: u32) -> Option<[u64; 4]> {
+        let cut = |at: u64, n: u32, from: u32, len: u32| {
+            let (a, b) = (at.max(from as u64), (at + n as u64).min(from as u64 + len as u64));
+            (a < b).then(|| (a - at, b - at))
+        };
+        let ((x0, x1), (y0, y1)) = (cut(x, w, self.v.x, self.v.w)?, cut(y, h, self.v.y, self.v.h)?);
+        Some([x0, x1, y0, y1])
+    }
+    fn add(&mut self, p: &Rgba, x: u64, y: u64) {
+        let Some([x0, x1, y0, y1]) = self.part(x, y, p.w, p.h) else { return };
+        // From the piece's own places to the view's.
+        let (vx, vy) = (x + x0 - self.v.x as u64, y + y0 - self.v.y as u64);
+        let (px, _) = p.rgba.as_chunks::<4>();
+        let mut row = vec![[0u64; 4]; self.dw as usize];
+        let (sum, dw) = (&mut self.sum, self.dw);
+        overlaps(vy, vy + y1 - y0, self.v.h as u64, self.dh, |at, n, out, wy| {
+            row.fill([0; 4]);
+            for r in at..at + n {
+                let line = &px[((r - vy + y0) * p.w as u64) as usize..][x0 as usize..x1 as usize];
+                overlaps(vx, vx + x1 - x0, self.v.w as u64, dw, |at, n, out, wx| {
+                    let mut t = [0u32; 4]; // at most 65536 of 255: under 2^24
+                    for q in &line[(at - vx) as usize..(at - vx + n) as usize] {
+                        for k in 0..4 {
+                            t[k] += q[k] as u32;
+                        }
+                    }
+                    for k in 0..4 {
+                        row[out as usize][k] += t[k] as u64 * wx;
+                    }
+                });
+            }
+            for (o, r) in sum[(out * dw) as usize..].iter_mut().zip(&row) {
+                for k in 0..4 {
+                    o[k] += r[k] * wy;
+                }
+            }
+        });
+    }
+    fn done(self) -> Rgba {
+        let d = self.v.w as u64 * self.v.h as u64;
+        let rgba = self.sum.iter().flatten().map(|&t| ((t + d / 2) / d) as u8).collect();
+        Rgba { w: self.dw as u32, h: self.dh as u32, rgba }
+    }
+}
+
+/// The photo `src` shows.
+pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Result<Thumb, Why> {
+    let h = heif::parse_heif_at(&**src, caps.head).map_err(why)?;
+    let of = h.item(h.primary).ok_or(Why::Unreadable)?;
+    let grid = match of.kind {
+        ItemKind::Grid => Some(heif::parse_grid(&h.data_at(&**src, of, 64).map_err(why)?).map_err(why)?),
+        ItemKind::Hvc1 | ItemKind::Av01 => None,
+        _ => return Err(Why::NoPicture),
+    };
+    if let Some((w, ht)) = grid.map(|g| (g.width, g.height)).or(of.ispe) {
+        let v = View::of(w, ht, &of.transforms)?;
+        if let Some(pic) = stored(src, &h, v, caps, host) {
+            return Ok(Thumb::Stored(pic));
+        }
+    }
+    if src.cancelled() {
+        return Err(Why::Cancelled);
+    }
+    let pic = match grid {
+        Some(g) => tiles(src, &h, of, g, caps, host)?,
+        None => {
+            let (w, ht) = of.ispe.ok_or(Why::Unreadable)?;
+            room(caps, 0, w, ht, bytes_of(of), host)?;
+            let p = decode(src, &h, of, None, caps, host)?;
+            let v = View::of(p.w, p.h, &of.transforms)?;
+            let mut c = Canvas::new(v, caps)?;
+            c.add(&p, 0, 0);
+            v.boxed(c.done(), caps)?
+        }
+    };
+    Ok(Thumb::Still { pic, length_ns: None })
+}
+
+/// The photo's own small picture, if one will do for `v`: the least of them.
+fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Host) -> Option<Rgba> {
+    let fit = v.fit(caps);
+    let does = |s: (u32, u32)| s.0 >= fit.0 && s.1 >= fit.1 && same_shape(s, (v.w, v.h));
+    let small = h.refs.iter().filter(|r| &r.kind == b"thmb" && r.to.contains(&h.primary)).filter_map(|r| h.item(r.from));
+    let small = small.filter(|i| i.id != h.primary && matches!(i.kind, ItemKind::Hvc1 | ItemKind::Av01) && i.ispe.is_some_and(does));
+    let small = small.min_by_key(|i| i.ispe.map(|s| s.0 as u64 * s.1 as u64))?;
+    let (w, ht) = small.ispe?;
+    room(caps, 0, w, ht, bytes_of(small), host).ok()?;
+    let p = decode(src, h, small, None, caps, host).ok()?;
+    if does((p.w, p.h)) { v.boxed(p, caps).ok() } else { None }
+}
+
+/// The grid `g` of `of`, tile by tile.
+fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, host: &mut dyn Host) -> Result<Rgba, Why> {
+    let v = View::of(g.width, g.height, &of.transforms)?;
+    if of.dimg.len() as u64 != g.rows as u64 * g.columns as u64 {
+        return Err(Why::Unreadable);
+    }
+    let all: Vec<&Item> = of.dimg.iter().map(|&i| h.item(i)).collect::<Option<_>>().ok_or(Why::Unreadable)?;
+    // HEIF 6.6.2.3.1: every tile of one size, and together they cover the picture.
+    let (w, ht) = all[0].ispe.ok_or(Why::Unreadable)?;
+    if (w as u64 * g.columns as u64) < g.width as u64 || (ht as u64 * g.rows as u64) < g.height as u64 {
+        return Err(Why::Unreadable);
+    }
+    let mut c = Canvas::new(v, caps)?;
+    room(caps, c.sum.len() as u64 * 32, w, ht, all.iter().map(|i| bytes_of(i)).max().unwrap_or(0), host)?;
+    for (i, tile) in all.into_iter().enumerate() {
+        let (x, y) = ((i as u64 % g.columns as u64) * w as u64, (i as u64 / g.columns as u64) * ht as u64);
+        if c.part(x, y, w, ht).is_none() {
+            continue;
+        }
+        let p = decode(src, h, tile, of.nclx, caps, host)?;
+        if (p.w, p.h) != (w, ht) {
+            return Err(Why::Unreadable);
+        }
+        c.add(&p, x, y);
+    }
+    v.boxed(c.done(), caps)
+}
+
+fn bytes_of(i: &Item) -> u64 {
+    i.extents.iter().flatten().map(|e| e.1 as u64).sum()
+}
+
+/// Say what decoding `w x h` from `len` bytes will hold beside `more`; refused past what any picture may.
+fn room(caps: &Caps, more: u64, w: u32, h: u32, len: u64, host: &mut dyn Host) -> Result<(), Why> {
+    let n = (w as u64 * h as u64).saturating_mul(PIXEL).saturating_add(len).saturating_add(more + BESIDE);
+    if n > caps.picture_peak() {
+        return Err(Why::TooLarge);
+    }
+    host.hold(n);
+    Ok(())
+}
+
+/// One coded picture: its bytes read (stopping if the face said so), then the face's decoder.
+fn decode(src: &Arc<Counted>, h: &Heif, item: &Item, colour: Option<Nclx>, caps: &Caps, host: &mut dyn Host) -> Result<Rgba, Why> {
+    if src.cancelled() {
+        return Err(Why::Cancelled);
+    }
+    let data = h.data_at(&**src, item, caps.max_file).map_err(why)?;
+    let p = host.still(item, colour, &data).ok_or(Why::NoPicture)?;
+    if src.cancelled() {
+        return Err(Why::Cancelled);
+    }
+    if p.w == 0 || p.h == 0 || p.rgba.len() as u64 != p.w as u64 * p.h as u64 * 4 { Err(Why::Unreadable) } else { Ok(p) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use demux_core::heif::Clap;
+
+    /// A clap before or after a turn cuts what a person sees, whichever way the stored picture lies: checked against the
+    /// same steps on the pixels themselves.
+    #[test]
+    fn thumbheic_views() {
+        let (w, h) = (24u32, 16u32);
+        let px: Vec<u8> = (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8, 0, 255]).collect();
+        let clap = |cw, ch, ho| Transform::Clap(Clap { width: (cw, 1), height: (ch, 1), horiz_off: (ho, 1), vert_off: (1, 1) });
+        for a in 0..4u8 {
+            for t in [vec![Transform::Irot(a), clap(8, 6, 2)], vec![clap(20, 10, -1), Transform::Irot(a), clap(6, 4, 1), Transform::Irot(1)]] {
+                let mut want = (w, h, px.clone());
+                for s in &t {
+                    match s {
+                        Transform::Irot(a) => want = pixel_core::orient_rgba(want.0, want.1, &want.2, [1, 8, 3, 6][*a as usize]),
+                        Transform::Clap(c) => {
+                            let (x, y, cw, ch) = c.rect(want.0, want.1).unwrap();
+                            let row = |r: u32| ((r * want.0 + x) * 4) as usize..((r * want.0 + x + cw) * 4) as usize;
+                            want = (cw, ch, (y..y + ch).flat_map(|r| want.2[row(r)].to_vec()).collect());
+                        }
+                        Transform::Imir(_) => unreachable!(),
+                    }
+                }
+                let v = View::of(w, h, &t).unwrap();
+                let mut c = Canvas::new(v, &Caps::HOST).unwrap();
+                // In four pieces, the last first.
+                for (x, y) in [(12, 8), (0, 8), (12, 0), (0, 0)] {
+                    let rgba = (y..y + 8).flat_map(|r| px[((r * w + x) * 4) as usize..((r * w + x + 12) * 4) as usize].to_vec()).collect();
+                    c.add(&Rgba { w: 12, h: 8, rgba }, x as u64, y as u64);
+                }
+                let got = v.boxed(c.done(), &Caps::HOST).unwrap();
+                assert_eq!((got.w, got.h, got.rgba), want, "{t:?}");
+            }
+        }
+        assert_eq!(View::of(w, h, &[Transform::Imir(0)]), Err(Why::NoPicture));
+    }
+
+    /// Whatever the pieces and the ratio, the bytes are those of THE box scaler over the whole picture.
+    #[test]
+    fn thumbheic_pieces_are_the_one_scaler() {
+        let (w, h) = (692u32, 520u32);
+        let px: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, (i / w % 256) as u8, (i * 7 % 253) as u8, 255]).collect();
+        let cut = |x: u32, y: u32, cw: u32, ch: u32| -> Vec<u8> { (y..y + ch).flat_map(|r| px[((r * w + x) * 4) as usize..((r * w + x + cw) * 4) as usize].to_vec()).collect() };
+        for (v, tw, th) in [
+            (View { x: 0, y: 0, w, h, turn: 0 }, 173, 130),
+            (View { x: 3, y: 2, w: 640, h: 490, turn: 0 }, 173, 130),
+            (View { x: 101, y: 57, w: 331, h: 333, turn: 0 }, 346, 104),
+            (View { x: 5, y: 9, w: 77, h: 500, turn: 0 }, 4, 5),
+            (View { x: 200, y: 200, w: 30, h: 20, turn: 0 }, 692, 520),
+        ] {
+            let mut c = Canvas::new(v, &Caps::HOST).unwrap();
+            for ty in 0..h / th {
+                for tx in 0..w / tw {
+                    c.add(&Rgba { w: tw, h: th, rgba: cut(tx * tw, ty * th, tw, th) }, (tx * tw) as u64, (ty * th) as u64);
+                }
+            }
+            let want = scale::into_box(v.w, v.h, &cut(v.x, v.y, v.w, v.h), 160, 120).unwrap();
+            assert!(c.done() == want, "{v:?}");
+        }
+    }
+}

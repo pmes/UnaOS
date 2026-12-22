@@ -47,7 +47,7 @@ use std::time::{Duration, Instant};
 
 use gneiss_pal::dsp::file_at;
 use gneiss_pal::dsp::video::{VideoDecoder, decoder_for};
-use thumb_core::{Cache, Caps, FirstPicture, Host, Key, Kind, Packet, ReadAt, ReadFault, Rgba, Thumb, Track, Why};
+use thumb_core::{Cache, Caps, FirstPicture, HeifItem, Host, Key, Kind, Nclx, Packet, ReadAt, ReadFault, Rgba, Thumb, Track, Why};
 use usage_core::card::{Ask, Preview, PreviewKind, Previews, Still};
 
 /// How the host's threads run.
@@ -263,11 +263,15 @@ impl FirstPicture for Pic {
     }
 }
 
-/// The host's decoder registry, its ONE bare-audio reader and its installed faces.
+/// The host's decoder registry, its still pictures' codecs, its ONE bare-audio reader and its installed faces.
 pub struct HostDecoders;
 impl Host for HostDecoders {
     fn video(&mut self, t: &Track) -> Option<Box<dyn FirstPicture>> {
         decoder_for(t).ok().filter(|d| d.is_real()).map(|d| Box::new(Pic(d)) as Box<dyn FirstPicture>)
+    }
+    /// THUMB-HEIC (SR1680): what Facet decodes the whole photo with, one coded picture of it.
+    fn still(&mut self, item: &HeifItem, colour: Option<Nclx>, data: &[u8]) -> Option<Rgba> {
+        gneiss_pal::dsp::image::decode_heif_item(item, data, colour).ok().map(|(w, h, rgba)| Rgba { w, h, rgba })
     }
     fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn thumb_core::AudioRead> {
         Box::new(file_at::Reader::new(src, Default::default()))
@@ -289,6 +293,9 @@ struct Maker<'a> {
 impl Host for Maker<'_> {
     fn video(&mut self, t: &Track) -> Option<Box<dyn FirstPicture>> {
         self.dec.video(t)
+    }
+    fn still(&mut self, item: &HeifItem, colour: Option<Nclx>, data: &[u8]) -> Option<Rgba> {
+        self.dec.still(item, colour, data)
     }
     fn hold(&mut self, bytes: u64) {
         self.gate.take(&mut self.held, bytes, &self.flag);
@@ -740,6 +747,10 @@ fn kind_of(k: PreviewKind) -> Option<Kind> {
 /// A made thumbnail as the ask wants it: a picture scaled into the ask's box by thumb_core (never enlarged).
 fn answer_of(t: &Thumb, ask: &Ask) -> Preview {
     match t {
+        Thumb::Stored(pic) => match thumb_core::scale::into_box(pic.w, pic.h, &pic.rgba, ask.max_w, ask.max_h) {
+            Some(p) => Preview::Stored(Still { w: p.w, h: p.h, rgba: p.rgba }),
+            None => Preview::None,
+        },
         Thumb::Still { pic, length_ns } => match thumb_core::scale::into_box(pic.w, pic.h, &pic.rgba, ask.max_w, ask.max_h) {
             Some(p) => Preview::Still { still: Still { w: p.w, h: p.h, rgba: p.rgba }, length_ns: *length_ns },
             None => Preview::None,

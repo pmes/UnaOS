@@ -20,12 +20,34 @@
 //! v1.1): an `av01` item ([`ItemKind::Av01`]) with its `av1C` property kept raw and `pixi` (bits per channel); grids of
 //! `av01` tiles read as grids of `hvc1` tiles do. [`is_avif`] tells an AVIF still from HEIC.
 //!
+//! THUMB-HEIC (LEDGER SR1680): the boxes are read from a source ([`parse_heif_at`]: every top-level header, then `ftyp` and
+//! `meta` whole) and an item's bytes on their own ([`Heif::data_at`]), so a picture is found and read without its file;
+//! [`parse_heif`] and [`Heif::data`] are the same over bytes in hand.
+//!
 //! [`build`] is the minimal writer the KATs (here, in gneiss_pal's `dsp::image` and in Facet) make HEIF files with.
 
 use alloc::vec::Vec;
 
+use crate::at::{Fetch, OpenOptions, ReadAt, ReadFault, read_exact};
+use crate::mp4::{BoxHeader, body, boxes, child, children, full, head_at};
 use crate::Error;
-use crate::mp4::{BoxHeader, body, boxes, child, children, full};
+
+/// Bytes in hand as a source: one slice, so nothing is copied to parse it.
+struct Hand<'a>(&'a [u8]);
+impl ReadAt for Hand<'_> {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let rest = usize::try_from(offset).ok().and_then(|o| self.0.get(o..)).unwrap_or(&[]);
+        let n = buf.len().min(rest.len());
+        buf[..n].copy_from_slice(&rest[..n]);
+        Ok(n)
+    }
+    fn as_slice(&self) -> Option<&[u8]> {
+        Some(self.0)
+    }
+}
 
 /// What an item is (`infe` item_type).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,10 +164,28 @@ impl Heif {
 
     /// The item's bytes: its extents concatenated.
     pub fn data(&self, bytes: &[u8], item: &Item) -> Result<Vec<u8>, Error> {
+        self.data_at(&Hand(bytes), item, u64::MAX)
+    }
+
+    /// THUMB-HEIC (SR1680): [`Heif::data`] from a source, reading the item's extents alone. More than `most` bytes in all
+    /// (extents may name one range many times) is refused as [`Error::TooBig`] before anything is read.
+    pub fn data_at(&self, src: &dyn ReadAt, item: &Item, most: u64) -> Result<Vec<u8>, Error> {
         let ext = item.extents.as_ref().map_err(|e| e.clone())?;
+        let mut len = 0u64;
+        for &(o, n) in ext {
+            if o.checked_add(n).is_none_or(|e| e as u64 > src.len()) {
+                return Err(Error::Truncated);
+            }
+            len = len.saturating_add(n as u64);
+        }
+        if len > most {
+            return Err(Error::TooBig { what: "heif item", asked: len, cap: most });
+        }
         let mut out = Vec::new();
         for &(o, n) in ext {
-            out.extend_from_slice(bytes.get(o..o.checked_add(n).ok_or(Error::Truncated)?).ok_or(Error::Truncated)?);
+            let k = out.len();
+            out.resize(k + n, 0);
+            read_exact(src, o as u64, &mut out[k..])?;
         }
         Ok(out)
     }
@@ -203,18 +243,37 @@ fn usize_of(v: u64) -> Result<usize, Error> {
     usize::try_from(v).map_err(|_| Error::Invalid("heif: offset does not fit"))
 }
 
-/// Parse the `meta` box of an HEIF file.
+/// Parse the `meta` box of an HEIF file in hand ([`parse_heif_at`] over it).
 pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
-    let top = boxes(bytes, 0, bytes.len())?;
-    if top.first().map(|b| &b.kind) != Some(b"ftyp") {
-        return Err(Error::UnknownFormat);
+    parse_heif_at(&Hand(bytes), u64::MAX)
+}
+
+/// THUMB-HEIC (SR1680): parse the `meta` box of an HEIF file from a source: the headers of the top level, then `ftyp` and
+/// `meta` read whole, each at most `head_max` bytes ([`Error::TooBig`]). No item's bytes are read.
+pub fn parse_heif_at(src: &dyn ReadAt, head_max: u64) -> Result<Heif, Error> {
+    let mut f = Fetch::source(src, &OpenOptions { head_max, ..OpenOptions::default() }, 0)?;
+    let (len, mut p, mut first, mut meta) = (f.len(), 0usize, None, None);
+    while len - p >= 8 {
+        let b = head_at(&mut f, p, len)?;
+        p = b.end;
+        first.get_or_insert(b);
+        if &b.kind == b"meta" {
+            meta.get_or_insert(b);
+        }
     }
-    let brands = brands(bytes).ok_or(Error::Invalid("heif: ftyp"))?;
-    let meta = child(&top, b"meta").ok_or(Error::Invalid("heif: no meta box"))?;
+    let ftyp = first.filter(|b| &b.kind == b"ftyp").ok_or(Error::UnknownFormat)?;
+    let brands = brands(&f.region(0, ftyp.end, "ftyp")?).ok_or(Error::Invalid("heif: ftyp"))?;
+    let meta = meta.ok_or(Error::Invalid("heif: no meta box"))?;
     if meta.end - meta.body < 4 {
         return Err(Error::Truncated);
     }
-    let mb = boxes(bytes, meta.body + 4, meta.end)?;
+    let m = f.region(meta.body, meta.end - meta.body, "heif meta")?;
+    parse_meta(&m, meta.body, len, brands)
+}
+
+/// The `meta` box's body `bytes`, which lies at `at` of a file of `file_len` bytes.
+fn parse_meta(bytes: &[u8], at: usize, file_len: usize, brands: Vec<[u8; 4]>) -> Result<Heif, Error> {
+    let mb = boxes(bytes, 4, bytes.len())?;
 
     let hdlr = child(&mb, b"hdlr").ok_or(Error::Invalid("heif: meta has no hdlr"))?;
     let mut r = body(bytes, hdlr);
@@ -266,7 +325,7 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
     }
 
     // idat: construction method 1's base.
-    let idat = child(&mb, b"idat").map(|b| (b.body, b.end - b.body));
+    let idat = child(&mb, b"idat").map(|b| (at + b.body, b.end - b.body));
 
     // iloc: where each item's bytes are.
     if let Some(iloc) = child(&mb, b"iloc") {
@@ -293,7 +352,7 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
                 }
                 raw.push((r.uint_n(off_size)?, r.uint_n(len_size)?));
             }
-            let extents = locate(bytes.len(), idat, method, data_ref, base, &raw);
+            let extents = locate(file_len, idat, method, data_ref, base, &raw);
             if let Some(it) = items.iter_mut().find(|i| i.id == item_id) {
                 it.extents = extents;
             }
@@ -575,19 +634,25 @@ pub mod build {
 
     /// [`still`] with another `hdlr` handler type (a reader must refuse anything but `pict`).
     pub fn still_with_handler(primary: u32, items: &[ItemSpec], handler: &[u8; 4]) -> Vec<u8> {
-        file(b"heic\0\0\0\0mif1heic", primary, items, handler)
+        file(b"heic\0\0\0\0mif1heic", primary, items, handler, &[])
+    }
+
+    /// [`still`] with `thmb` references (THUMB-HEIC SR1680): each `(small, of)` says item `small` is the small picture of
+    /// item `of`.
+    pub fn still_with_small(primary: u32, items: &[ItemSpec], small: &[(u32, u32)]) -> Vec<u8> {
+        file(b"heic\0\0\0\0mif1heic", primary, items, b"pict", small)
     }
 
     /// An AVIF still (HEIFONE SR303): [`still`] under the brands `avif` (major), `mif1`, `miaf`.
     pub fn avif(primary: u32, items: &[ItemSpec]) -> Vec<u8> {
-        file(b"avif\0\0\0\0avifmif1miaf", primary, items, b"pict")
+        file(b"avif\0\0\0\0avifmif1miaf", primary, items, b"pict", &[])
     }
 
-    fn file(ftyp: &[u8], primary: u32, items: &[ItemSpec], handler: &[u8; 4]) -> Vec<u8> {
+    fn file(ftyp: &[u8], primary: u32, items: &[ItemSpec], handler: &[u8; 4], small: &[(u32, u32)]) -> Vec<u8> {
         let ftyp = bx(b"ftyp", ftyp);
-        let meta0 = meta(primary, items, handler, 0);
+        let meta0 = meta(primary, items, handler, small, 0);
         let mdat_body = ftyp.len() + meta0.len() + 8;
-        let meta = meta(primary, items, handler, mdat_body);
+        let meta = meta(primary, items, handler, small, mdat_body);
         let mut out = ftyp;
         out.extend_from_slice(&meta);
         let mut mdat = Vec::new();
@@ -598,7 +663,7 @@ pub mod build {
         out
     }
 
-    fn meta(primary: u32, items: &[ItemSpec], handler: &[u8; 4], mdat_body: usize) -> Vec<u8> {
+    fn meta(primary: u32, items: &[ItemSpec], handler: &[u8; 4], small: &[(u32, u32)], mdat_body: usize) -> Vec<u8> {
         let mut m = Vec::new();
         let mut h = alloc::vec![0u8; 4];
         h.extend_from_slice(handler);
@@ -622,6 +687,10 @@ pub mod build {
                 d.extend_from_slice(&(t as u16).to_be_bytes());
             }
             iref.extend(bx(b"dimg", &d));
+        }
+        for &(s, of) in small {
+            let d: Vec<u8> = [s as u16, 1, of as u16].iter().flat_map(|x| x.to_be_bytes()).collect();
+            iref.extend(bx(b"thmb", &d));
         }
         if !iref.is_empty() {
             m.extend(full_bx(b"iref", 0, 0, &iref));
@@ -729,6 +798,51 @@ mod tests {
         // x = -2 + (120 - 100) / 2 = 8, y = (90 - 80) / 2 = 5.
         assert_eq!(c.rect(120, 90), Some((8, 5, 100, 80)));
         assert_eq!(parse_grid(&grid_data(1, 3, 70000, 2)).unwrap(), Grid { rows: 1, columns: 3, width: 70000, height: 2 });
+    }
+
+    /// THUMB-HEIC (SR1680): over a source the same items as over the bytes, from the boxes alone; an item's bytes alone.
+    #[test]
+    fn thumbheic_the_boxes_from_a_source() {
+        use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        struct Src(Vec<u8>, AtomicU64);
+        impl ReadAt for Src {
+            fn len(&self) -> u64 {
+                self.0.len() as u64
+            }
+            fn read_at(&self, o: u64, b: &mut [u8]) -> Result<usize, ReadFault> {
+                let n = Hand(&self.0).read_at(o, b)?;
+                self.1.fetch_add(n as u64, Relaxed);
+                Ok(n)
+            }
+        }
+        let grid = ItemSpec { kind: *b"grid", data: grid_data(1, 2, 120, 48), props: vec![ispe(120, 48), irot(3)], dimg: vec![2, 3], construction: 1 };
+        let f = still_with_small(1, &[grid, hvc1(&[7; 200_000], vec![ispe(64, 48)]), hvc1(&[8; 200_000], vec![ispe(64, 48)]), hvc1(&[9; 700], vec![ispe(32, 12)])], &[(4, 1)]);
+        let h = parse_heif(&f).unwrap();
+        assert_eq!(h.refs[1], Reference { kind: *b"thmb", from: 4, to: vec![1] });
+        // The meta after the mdat, too: only headers are read on the way.
+        let (ft, me) = (24, 24 + u32::from_be_bytes(f[24..28].try_into().unwrap()) as usize);
+        let last = [&f[..ft], &f[me..], &f[ft..me]].concat();
+        for (file, same) in [(f.clone(), true), (last, false)] {
+            let len = file.len() as u64;
+            let s = Src(file, AtomicU64::new(0));
+            let g = parse_heif_at(&s, 4096).unwrap();
+            assert!(s.1.load(Relaxed) < 40 << 10 && len > 400_000, "{} of {len}", s.1.load(Relaxed));
+            assert_eq!(g, parse_heif(&s.0).unwrap());
+            if same {
+                assert_eq!(g, h);
+                s.1.store(0, Relaxed);
+                assert_eq!(g.data_at(&s, g.item(4).unwrap(), 700).unwrap(), [9; 700]);
+                assert_eq!(s.1.load(Relaxed), 700);
+                assert_eq!(g.data_at(&s, g.item(4).unwrap(), 699), Err(Error::TooBig { what: "heif item", asked: 700, cap: 699 }));
+                assert_eq!(s.1.load(Relaxed), 700, "refused before a read");
+            }
+            assert!(matches!(parse_heif_at(&s, 64), Err(Error::TooBig { what: "heif meta", .. })));
+        }
+        // Cut anywhere it answers as the slice does.
+        let small = still_with_small(1, &[hvc1(b"x", vec![ispe(4, 4)]), hvc1(b"y", vec![ispe(2, 2)])], &[(2, 1)]);
+        for n in 0..small.len() {
+            assert_eq!(parse_heif_at(&Src(small[..n].to_vec(), AtomicU64::new(0)), u64::MAX), parse_heif(&small[..n]), "{n}");
+        }
     }
 
     #[test]

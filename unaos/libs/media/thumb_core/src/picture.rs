@@ -12,6 +12,7 @@
 //! A camera RAW (THUMB-RAW-PREVIEW SR1610) shows the preview the camera wrote into it: its head and that preview's bytes
 //! are read, never the raw. It is developed (as before, within the picture caps) only when it has no preview, or one
 //! that does not decode, is smaller than the box asks, or has another shape than the picture.
+//! A phone's HEIC or an AVIF (THUMB-HEIC SR1680) takes [`crate::heif`]'s road, whatever the file's size.
 //! THUMB-ORIENTATION (SR1496): the picture is shown upright: an EXIF orientation (JPEG, a camera RAW's preview) turns
 //! the small picture through pixel_core's ONE `orient_rgba`, the fit computed from the turned size.
 
@@ -24,16 +25,17 @@ use demux_core::ReadAt;
 use demux_core::at::read_exact;
 
 use crate::read::Counted;
-use crate::{Caps, Host, Rgba, Thumb, Why, scale};
+use crate::{Caps, Host, Rgba, Thumb, Why, heif, scale};
 
 /// The picture `src` shows, within `caps`.
 pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut dyn Host) -> Thumb {
     let len = src.len();
     let any_file = caps.max_file.max(caps.jpeg_file);
     let src = Counted::new(src, caps.head.saturating_add(any_file), cancel.clone());
-    // Over every file cap only a RAW can still show something (its preview is a small part of it): the first 8 bytes say.
+    // Over every file cap only a RAW can still show something (its preview is a small part of it), and an HEIF, of which
+    // only the pictures wanted are read: the first 8 bytes say, and of an `ftyp` its brands.
     let mut magic = [0u8; 8];
-    if len > any_file && !(read_exact(&*src, 0, &mut magic).is_ok() && pixel_core::raw::is_raw(&magic)) {
+    if len > any_file && !(read_exact(&*src, 0, &mut magic).is_ok() && (pixel_core::raw::is_raw(&magic) || &magic[4..] == b"ftyp")) {
         return Thumb::Nothing(src.stopped().unwrap_or(Why::TooLarge));
     }
     picture(&src, len, caps, host).unwrap_or_else(|w| Thumb::Nothing(src.stopped().unwrap_or(w)))
@@ -74,7 +76,7 @@ fn cover(w: u32, h: u32, caps: &Caps) -> (u32, u32) {
 
 /// What any picture's making holds beside its file and its pixels: the decoder's tables and window, the scaler's rows and
 /// the small picture itself.
-const BESIDE: u64 = 512 << 10;
+pub(crate) const BESIDE: u64 = 512 << 10;
 
 /// The most a scaled decode of a `len`-byte JPEG of `w x h` holds: the file, its coefficients (every one, as a
 /// progressive 4:4:4 file keeps them), the planes and the picture made.
@@ -85,7 +87,14 @@ fn jpeg_hold(len: u64, w: u32, h: u32, caps: &Caps) -> u64 {
 }
 
 fn picture(src: &Arc<Counted>, len: u64, caps: &Caps, host: &mut dyn Host) -> Result<Thumb, Why> {
-    let head = read(src, 0, len.min(caps.head))?;
+    let head = read(src, 0, len.min(caps.head).min(heif::FTYP))?;
+    if heif::is(&head) {
+        return heif::make(src, caps, host);
+    }
+    let head = rest(src, 0, head, len.min(caps.head))?;
+    if heif::is(&head) {
+        return heif::make(src, caps, host); // a longer `ftyp`
+    }
     if pixel_core::raw::is_raw(&head) {
         return raw(src, head, len, caps, host);
     }
@@ -166,7 +175,7 @@ fn preview(src: &Arc<Counted>, info: &pixel_core::raw::raw_core::RawInfo, len: u
 }
 
 /// The same shape within 2 %.
-fn same_shape(a: (u32, u32), b: (u32, u32)) -> bool {
+pub(crate) fn same_shape(a: (u32, u32), b: (u32, u32)) -> bool {
     let (x, y) = (a.0 as u64 * b.1 as u64, a.1 as u64 * b.0 as u64);
     x.abs_diff(y) * 50 <= x.max(y)
 }
@@ -178,7 +187,11 @@ pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &A
     const EXIF: u64 = 68 << 10;
     let len = src.len();
     let src = Counted::new(src, caps.head.saturating_mul(2), cancel.clone());
-    let mut head = read(&src, 0, len.min(caps.head).min(EXIF)).ok()?;
+    let head = read(&src, 0, len.min(caps.head).min(heif::FTYP)).ok()?;
+    if heif::is(&head) {
+        return None; // its small picture is the final one, and `make`'s (SR1680)
+    }
+    let mut head = rest(&src, 0, head, len.min(caps.head).min(EXIF)).ok()?;
     let e = pixel_core::jpeg::embedded(&head)?;
     if pixel_core::facts_of(&head).is_none() {
         head = rest(&src, 0, head, len.min(caps.head)).ok()?;
@@ -204,7 +217,7 @@ pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &A
 /// `img` (a picture stored `w x h`, decoded whole or at 1/s) made into the box: the size the FULL picture fits it at
 /// as it is SHOWN (SR1490), made in the stored orientation and then turned by pixel_core's ONE mapping
 /// (THUMB-ORIENTATION SR1496): a portrait photo fills the box as portrait.
-fn boxed(img: &pixel_core::Image, (w, h): (u32, u32), caps: &Caps) -> Result<Thumb, Why> {
+pub(crate) fn boxed(img: &pixel_core::Image, (w, h): (u32, u32), caps: &Caps) -> Result<Thumb, Why> {
     let o = img.orientation;
     let turned = (5..=8).contains(&o);
     let (sw, sh) = if turned { (h, w) } else { (w, h) };
