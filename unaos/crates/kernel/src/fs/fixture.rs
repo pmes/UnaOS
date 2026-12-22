@@ -136,9 +136,8 @@ pub fn marked_make(fs: &FatFs, name: &str, tag: &str) -> Result<u32, FatError> {
     }
 }
 
-/// Take out root folder `name` when nothing is in it, or only a zero-length [`MARK`]: what a power cut leaves between the
-/// folder's create and its marker's first byte, or between the marker's delete and the folder's. It holds nothing of the
-/// person's, and `remove_dir` itself refuses a folder with an entry in it. True when it is gone.
+/// Take out root folder `name` when all it holds is a zero-length [`MARK`]: what a power cut leaves between the marker's
+/// create and its first byte. An empty folder with no marker stays: a person may have made it. True when it is gone.
 pub fn take_vacant(fs: &FatFs, name: &str) -> bool {
     let Ok((de, _, _)) = fs.locate_in_dir(0, name) else { return false };
     let c = de.first_cluster();
@@ -153,7 +152,7 @@ pub fn take_vacant(fs: &FatFs, name: &str) -> bool {
         }
         mark = true;
     }
-    let bare = !mark || fs.locate_in_dir(c, MARK).is_ok_and(|(m, l, o)| m.size == 0 && fs.delete_located(l, o, m.first_cluster()).is_ok());
+    let bare = mark && fs.locate_in_dir(c, MARK).is_ok_and(|(m, l, o)| m.size == 0 && fs.delete_located(l, o, m.first_cluster()).is_ok());
     bare && fs.remove_dir(0, name).is_ok()
 }
 
@@ -183,7 +182,7 @@ fn empty_dir(fs: &FatFs, dir: u32, mark: bool, depth: u32, forget: &mut dyn FnMu
 }
 
 /// Root folder `name` for a fixture that works below the mount table: made with its marker, or, when a stopped run left
-/// it and the marker is `tag`'s, emptied and used again (`true`); an empty one ([`take_vacant`]) is made anew (`true`).
+/// it and the marker is `tag`'s, emptied and used again (`true`); one with a bare marker ([`take_vacant`]) is made anew (`true`).
 /// `Err(reason)` is the SKIP's reason and nothing was touched: any other folder or file of that name, or a check that failed (never read as absent).
 pub fn marked_open(fs: &FatFs, name: &str, tag: &str, forget: &mut dyn FnMut(u64, u32) -> bool) -> Result<(u32, bool), String> {
     if let Some(v) = fs.write_veto() {

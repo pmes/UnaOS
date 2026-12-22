@@ -6209,8 +6209,8 @@ pub fn fatlfn_witness_once() {
         return;
     }
     // FIXTURESAFE (SR10275): leg 9 leaves /LFNTEST for a host to read, so the second boot of a card finds it. A folder that
-    // carries this test's marker is emptied and removed, and an empty one is removed, so the run starts from none; any
-    // other /LFNTEST, or a check that failed, SKIPs (LFN2 works in the same folder, and is not run either).
+    // carries this test's marker (a zero-length one too) is removed, so the run starts from none; any other /LFNTEST, an
+    // empty one included, or a check that failed, SKIPs (LFN2 works in the same folder, and is not run either).
     if crate::fs::fixture::taken_fat(&fs, 0, FATLFN_DIR) && !fatlfn_close(&fs) && !crate::fs::fixture::take_vacant(&fs, FATLFN_DIR) {
         serial_println!(":: FAT-LFN: -> SKIP reason=folder-exists path=/{} (no OWNER.TAG of this test in it, or it would not go) {} ::", FATLFN_DIR, crate::fs::fixture::LEFTOVER);
         return;
