@@ -506,7 +506,9 @@ fn block(
     key: Option<bool>,
     block_duration: Option<u64>,
     tracks: &mut [TrackState],
+    room: crate::Room,
 ) -> Result<(), Error> {
+    let held: usize = tracks.iter().map(|t| t.samples.len()).sum();
     // DEMUX-READ-SPANS (SR1424): `head` is the block's first bytes (all of it in memory), `total` its true length: frame
     // sizes come from `total`, never from the head's length.
     let mut r = Reader::new(head);
@@ -580,7 +582,7 @@ fn block(
     }
 
     let n = sizes.len() as u64;
-    crate::table_room(ts.samples.len(), sizes.len())?; // DEMUX-LYING (SR1422): empty laced frames are backed by no bytes
+    room.take(held, sizes.len())?; // DEMUX-LYING (SR1422): empty laced frames are backed by no bytes
     let mut off = from + r.pos();
     let dd = ts.default_duration;
     // BlockDuration covers the whole block; split it across laced frames.
@@ -963,20 +965,20 @@ fn is_cluster(f: &mut Fetch, p: usize, end: usize) -> Result<bool, Error> {
 /// bytes, then (a lace table longer than that) up to [`LACE_MAX`] as a region (capped by the open's `head_max` too).
 #[allow(clippy::too_many_arguments)]
 fn block_at(f: &mut Fetch, from: usize, to: usize, cluster_ts: u64, scale: u64, key: Option<bool>, dur: Option<u64>, tracks: &mut [TrackState]) -> Result<(), Error> {
-    let total = to - from;
+    let (total, room) = (to - from, f.room());
     if f.is_mem() {
         let b = f.region(from, total, "block")?;
-        return block(&b, from, total, cluster_ts, scale, key, dur, tracks);
+        return block(&b, from, total, cluster_ts, scale, key, dur, tracks, room);
     }
     let first = {
         let h = f.get(from, total.min(crate::at::PEEK))?;
-        block(h, from, total, cluster_ts, scale, key, dur, tracks)
+        block(h, from, total, cluster_ts, scale, key, dur, tracks, room)
     };
     match first {
         Err(Error::Truncated) if total > crate::at::PEEK => {
             let n = total.min(LACE_MAX);
             let h = f.region(from, n, "lace table")?;
-            match block(&h, from, total, cluster_ts, scale, key, dur, tracks) {
+            match block(&h, from, total, cluster_ts, scale, key, dur, tracks, room) {
                 Err(Error::Truncated) if total > n => Err(Error::Unsupported("Matroska lace table longer than 256 KiB")),
                 r => r,
             }

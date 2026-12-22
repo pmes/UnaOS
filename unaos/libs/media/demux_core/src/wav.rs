@@ -112,6 +112,7 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
                 if frames == 0 {
                     return Err(Error::Invalid("wav: no samples"));
                 }
+                f.room().take(0, usize::try_from(frames.div_ceil(FRAMES)).unwrap_or(usize::MAX))?; // STRIATABLECAP (SR1580)
                 let mut samples = Vec::with_capacity(frames.div_ceil(FRAMES) as usize);
                 let mut at = 0u64;
                 while at < frames {

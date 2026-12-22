@@ -3,29 +3,26 @@
 
 //! VUGSTUDYFACE (LEDGER SR1446): THE FRAMES. Each frame is the study screen's state after the keys and clicks named
 //! in its words file, painted by the face core's own `raster::render` (the pixels every face draws), encoded here with
-//! pixel_core and written to docs/dev/evidence/wave36-seat/vugstudyface/frames/ with a words file beside it: the keys
+//! pixel_core and kept in docs/dev/evidence/wave36-seat/vugstudyface/frames/ with a words file beside it: the keys
 //! that got there, then every text run the screen drew (as drawn: upper-cased), top to bottom.
 //!
 //! Every solve is at the safe sizes (the lug at h 2.5 / 8, 18,270 DOF, is the largest) and each test is under 60 s
 //! in the dev profile.
+//! Where they go: tests/frames_common (SR1579): a run writes under the target dir and holds the words to the tracked
+//! ones; `VUG_FRAMES_REMAKE=1` re-makes the tracked files.
 
 #[path = "../../../unaos/libs/cad/vugface_core/tests/study_common/mod.rs"]
 mod study_common;
+mod frames_common;
 
+use frames_common::keep;
 use study_common::*;
 use vugface_core::study;
 
-fn dir() -> std::path::PathBuf {
-    let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/vugstudyface/frames");
-    std::fs::create_dir_all(&d).expect("the frames folder");
-    d
-}
-
-/// Write the frame and its words: `keys` how the person got there.
+/// Keep the frame and its words: `keys` how the person got there.
 fn shot(f: &F, name: &str, keys: &str) {
     let fr = f.frame();
     let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
-    std::fs::write(dir().join(format!("{name}.png")), png).expect("write png");
     let l = study::layout(&f.v);
     let mut words = format!("{name}: {}x{}\nkeys: {keys}\n\n", fr.width, fr.height);
     let mut runs = l.runs.clone();
@@ -33,7 +30,7 @@ fn shot(f: &F, name: &str, keys: &str) {
     for r in &runs {
         words.push_str(&format!("{}{}\n", if r.x >= study::panel_x0(fr.width) { "[panel] " } else { "" }, r.text));
     }
-    std::fs::write(dir().join(format!("{name}.txt")), words).expect("write words");
+    keep("vugstudyface", name, &png, &words);
 }
 
 fn host(mut f: F) -> F {

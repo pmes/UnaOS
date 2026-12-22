@@ -1,0 +1,74 @@
+diff --git a/unaos/libs/media/audio_core/src/container.rs b/unaos/libs/media/audio_core/src/container.rs
+index 1506b372f..8537b3bb5 100644
+--- a/unaos/libs/media/audio_core/src/container.rs
++++ b/unaos/libs/media/audio_core/src/container.rs
+@@ -166,6 +166,8 @@ struct MkvTrack {
+     /// DEMUX-READ-SPANS (SR1426): the packet read over a face's source, and whether the last read failed.
+     buf: Vec<u8>,
+     failed: bool,
++    /// MATROSKA-SOUND-PREFIX (SR1582): packets are borrowed from the file's bytes: a memory open of an unstripped track.
++    borrow: bool,
+     samples: Vec<Sample>,
+     /// `starts[i]`: decoded samples before packet `i` (codec units, pre-skip included); `starts[len]` = the total.
+     starts: Vec<u64>,
+@@ -179,7 +181,8 @@ impl MkvTrack {
+         let samples: Vec<Sample> = units_of(&d, idx)?; // TABLE-CALLERS (SR1487)
+         let mut starts = Vec::with_capacity(samples.len() + 1);
+         let mut acc = 0u64;
+-        if d.in_memory() {
++        let borrow = d.in_memory() && d.tracks()[idx].frame_prefix.is_empty();
++        if borrow {
+             let mut prev: Option<&[u8]> = None;
+             for s in &samples {
+                 starts.push(acc);
+@@ -189,30 +192,33 @@ impl MkvTrack {
+             }
+         } else {
+             // DEMUX-READ-SPANS (SR1426): over a face's source every packet read once, the previous one kept
+-            let (mut cur, mut prev): (Vec<u8>, Option<Vec<u8>>) = (Vec::new(), None);
++            let mut prev: Option<Vec<u8>> = None;
+             for s in &samples {
+                 starts.push(acc);
+-                d.read_sample(s, &mut cur).map_err(err)?;
++                let cur = d.try_packet_at(s).map_err(err)?.data; // SR1582: the stripped prefix in front
+                 acc += len_of(&cur, prev.as_deref());
+-                prev = Some(core::mem::take(&mut cur));
++                prev = Some(cur);
+             }
+         }
+         // the end padding (the last packet's DiscardPadding) is not part of the stream's length
+         let pad = samples.last().map(|s| ns_to(s.discard_ns, rate as u64)).unwrap_or(0);
+         starts.push(acc.saturating_sub(pad));
+-        Ok(MkvTrack { d, buf: Vec::new(), failed: false, samples, starts, next: 0, rate: rate as u64, last_discard: 0 })
++        Ok(MkvTrack { d, buf: Vec::new(), failed: false, borrow, samples, starts, next: 0, rate: rate as u64, last_discard: 0 })
+     }
+     /// The next packet; over a face's source a read fault answers `None` with `failed` set and the cursor kept.
+     fn packet(&mut self) -> Option<&[u8]> {
+         let s = *self.samples.get(self.next)?;
+         self.failed = false;
+-        if !self.d.in_memory() && self.d.read_sample(&s, &mut self.buf).is_err() {
+-            self.failed = true;
+-            return None;
++        if !self.borrow {
++            let Ok(p) = self.d.try_packet_at(&s) else {
++                self.failed = true;
++                return None;
++            };
++            self.buf = p.data; // SR1582: the stripped prefix in front
+         }
+         self.next += 1;
+         self.last_discard = ns_to(s.discard_ns, self.rate);
+-        Some(if self.d.in_memory() { self.d.sample_data(&s) } else { &self.buf })
++        Some(if self.borrow { self.d.sample_data(&s) } else { &self.buf })
+     }
+     /// The last packet `k ≥ min` whose start is ≤ `at`; the cursor moves there.
+     fn seek_to(&mut self, at: u64, min: usize) -> Option<(u64, u64)> {
+@@ -410,7 +416,7 @@ impl PcmSource {
+         let mut at = 0u64;
+         for u in &units {
+             starts.push(at);
+-            at += u.size as u64 / frame;
++            at += (u.size as u64 + t.frame_prefix.len() as u64) / frame; // SR1582: the stripped prefix is sound too
+         }
+         starts.push(at);
+         Ok(PcmSource { d, units, starts, next: 0, bits, float, big_endian, rate: t.sample_rate, ch: t.channels })

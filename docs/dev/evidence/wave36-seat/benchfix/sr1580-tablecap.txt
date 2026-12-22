@@ -1,0 +1,48 @@
+SR1580 STRIATABLECAP, measured 2026-12-22 with a counting allocator (demux_core tests/table_cap.rs; one sample is 56 B).
+
+BEFORE (544e84121), Demuxer::open_at over a fragmented MP4 whose trun has no per-sample field, all accepted:
+file=180 B tracks=1 n=1000000: ok=Ok(1000000) table=56000000 peak=114721640 one=58720256 ms=323
+file=552 B tracks=4 n=1000000: ok=Ok(4000000) table=224000000 peak=458882432 one=224000000 ms=1543
+file=180 B tracks=1 n=4793490: ok=Ok(4793490) table=268435440 peak=738198872 one=469762048 ms=1561
+file=180 B tracks=1 n=10000000: ok=Ok(10000000) table=560000000 peak=1499525480 one=939524096 ms=3157
+The ceiling was 1 GiB PER TRACK (table_room asked with one track's length).
+
+AFTER, the default table_max (256 MiB), and the heap a refused open touched:
+trun [10000000]: file 180 B, peak 2212 B: a sample table of 560000000 B is above the cap of 268435456 B
+stsz [10000000]: file 224 B, peak 820 B: a sample table of 560000000 B is above the cap of 268435456 B
+trun [4294967295]: file 180 B, peak 2212 B: a sample table of 240518168520 B is above the cap of 268435456 B
+stsz [4294967295]: file 224 B, peak 820 B: a sample table of 240518168520 B is above the cap of 268435456 B
+trun [4793491]: file 180 B, peak 2212 B: a sample table of 268435496 B is above the cap of 268435456 B
+stsz [4793491]: file 224 B, peak 820 B: a sample table of 268435496 B is above the cap of 268435456 B
+trun [1198373, 1198373, 1198373, 1198373]: file 552 B, peak 3132 B: a sample table of 268435552 B is above the cap of 268435456 B
+stsz [1198373, 1198373, 1198373, 1198373]: file 752 B, peak 2004 B: a sample table of 268435552 B is above the cap of 268435456 B
+trun [4793490, 1]: file 304 B, peak 2588 B: a sample table of 268435496 B is above the cap of 268435456 B
+stsz [4793490, 1]: file 400 B, peak 1172 B: a sample table of 268435496 B is above the cap of 268435456 B
+
+The heap peak while an accepted table is built:
+one run, one track: 1000000 samples, table 56000000 B, peak 56003284 B = 1.00 x
+one run, four tracks: 1000000 samples, table 56000000 B, peak 112001408 B = 2.00 x
+one run, two uneven tracks: 1000000 samples, table 56000000 B, peak 112001392 B = 2.00 x
+5,243 fragments of 100 (just past a doubling): 524300 samples, table 29360800 B, peak 69175112 B = 2.36 x
+laces, 524,288 (a full doubling): 524288 samples, table 29360128 B, peak 44320248 B = 1.51 x
+laces, 524,544 (just past it): 524544 samples, table 29374464 B, peak 88622591 B = 3.02 x
+2-hour film, paged: 517500 samples, peak 254350 B
+21 of 21 files opened; the longest table: 155 samples (test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm)
+35 containers (the tracked media, the staged audio vectors, the staged films) held at most 300 samples (17 KB of table).
+
+The default is CHOSEN: a 2-hour film holds 517,500 samples (29 MB); 12 hours at 60 fps with 48 kHz AAC hold 4,617,000 (259 MB).
+
+PINS old -> new (4): "unsupported container feature: a sample table larger than 1 GiB"
+  -> "a sample table of 240518168520 B is above the cap of 1073741824 B"
+  spans_lying.rs mp4-stsz-fixed1-count-u32max, fmp4-trun-no-fields-count-u32max;
+  spans_table.rs "stsz count u32::MAX", "stsz fixed count u32::MAX".
+
+GO-REDS, each alone in src/mp4.rs, seen red, reverted, sha256 checked:
+1. every track asks with its own count only: 3 of 7 red (the_cap_is_exact_and_over_all_tracks opened with 1001 samples).
+2. the run reserved before it is asked: "memory allocation of 240518168520 bytes failed", the binary aborts.
+
+STILL TRUE:
+- A memory open (Demuxer::open over bytes: the kernel's only road, vplay.rs and player.rs by reading) keeps the 1 GiB ceiling.
+- audio_core container.rs units_of collects a second list, 56 B a sample of the sound's track (18.9 MB for a 2-hour film's
+  337,500 AAC units), after the open. audio_core is guarded: owed to Peter.
+- chapters_at takes no options: a file whose moov names a chapter track expands its tables under the default cap.

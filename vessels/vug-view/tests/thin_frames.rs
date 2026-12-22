@@ -6,30 +6,27 @@
 //! end; what the screen says before its mesh starts; and the floor-filleted enclosure, whose cost the screen says first and
 //! which a document cap refuses before any round, naming its thinnest wall.
 //!
-//! Each frame is the study screen painted by the face core's own `raster::render`, written with its words file to
+//! Each frame is the study screen painted by the face core's own `raster::render`, kept with its words file in
 //! docs/dev/evidence/wave36-seat/vugthin/frames/. The enclosure's study is about 350,000 degrees of freedom: release only
 //! (`cargo test --release -p vug-view --test thin_frames -- --ignored`).
+//! Where they go: tests/frames_common (SR1579): a run writes under the target dir and holds the words to the tracked
+//! ones; `VUG_FRAMES_REMAKE=1` re-makes the tracked files.
 
 #[path = "../../../unaos/libs/cad/vugface_core/tests/study_common/mod.rs"]
 mod study_common;
+mod frames_common;
 
+use frames_common::keep;
 use study_common::*;
 use vugface_core::study;
 
 const ENCLOSURE: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/encl-study.vug");
 const FILLETED: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugnext/sr1524/encl-chain-study.vug");
 
-fn dir() -> std::path::PathBuf {
-    let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/vugthin/frames");
-    std::fs::create_dir_all(&d).expect("the frames folder");
-    d
-}
-
-/// Write the frame and its words: `keys` how the person got there, then every text run the screen drew.
+/// Keep the frame and its words: `keys` how the person got there, then every text run the screen drew.
 fn shot(f: &F, name: &str, keys: &str) -> String {
     let fr = f.frame();
     let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
-    std::fs::write(dir().join(format!("{name}.png")), png).expect("write png");
     let l = study::layout(&f.v);
     let mut words = format!("{name}: {}x{}\nkeys: {keys}\n\n", fr.width, fr.height);
     let mut runs = l.runs.clone();
@@ -37,7 +34,7 @@ fn shot(f: &F, name: &str, keys: &str) -> String {
     for r in &runs {
         words.push_str(&format!("{}{}\n", if r.x >= study::panel_x0(fr.width) { "[panel] " } else { "" }, r.text));
     }
-    std::fs::write(dir().join(format!("{name}.txt")), &words).expect("write words");
+    keep("vugthin", name, &png, &words);
     // The screen paints in capitals and wraps: the words as one line for the checks.
     words.replace("[panel] ", "").replace('\n', " ").to_uppercase()
 }

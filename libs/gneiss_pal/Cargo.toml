@@ -14,7 +14,7 @@ std = ["dep:http_core", "tokio", "futures-core", "futures-util"]
 
 # PLAYBACK (SR26): AVCODEC's AV1 decoder (`unaos/libs/media/av1_core`, LEDGER SR24) behind
 # `dsp::video::av1` (folded on host-merge1: the real adapter, key + intra-only frames today).
-av1 = ["dep:av1_core"]
+av1 = ["dep:av1_core", "trackcolour_core/av1"]
 # HEVCPAL (SR215): HEVCPARSE's decoder (`unaos/libs/media/hevc_core`, LEDGER SR199) behind `dsp::video::hevc` (8-bit 4:2:0
 # intra pictures; P/B slices refused by name until HEVCINTER); Stria enables it, as it does `av1`.
 # HEVCHEIC (SR220): HEVC through `hevc_core` (HEVCPARSE SR199) — `dsp::image::decode_heic` (HEIF stills, intra only).
@@ -50,6 +50,8 @@ infer_core = { path = "../../unaos/libs/ml/infer_core", optional = true, feature
 
 # PLAYBACK (SR26): the container core `dsp::demux` re-exports (`no_std`, no dependencies).
 demux_core = { path = "../../unaos/libs/media/demux_core" }
+# COLOUR-OF-ONE-ROAD (SR1583): the bitstream's colour of a track, `dsp::video::colour_of` (`no_std`; ring-3 Stria calls the same).
+trackcolour_core = { path = "../../unaos/libs/media/trackcolour_core", features = ["h264"] }
 # VP8CORE (SR40): the from-spec VP8 decoder behind `dsp::video::vp8` (`no_std`, no dependencies).
 vp8_core = { path = "../../unaos/libs/media/vp8_core" }
 # VP9CORE (SR116): the from-spec VP9 decoder (profiles 0 and 2) behind `dsp::video::vp9` (`no_std`, no dependencies).

@@ -486,12 +486,12 @@ fn lying() -> Vec<(&'static str, Vec<u8>, Result<usize, &'static str>)> {
     vec![
         ("control", p(), Ok(10)),
         ("stsz count past its box", stbl_body(&p(), b"stsz", |b| be32(b, 8, 1_000_000)), Err("truncated container")),
-        ("stsz count u32::MAX", stbl_body(&p(), b"stsz", |b| be32(b, 8, u32::MAX)), Err("unsupported container feature: a sample table larger than 1 GiB")),
+        ("stsz count u32::MAX", stbl_body(&p(), b"stsz", |b| be32(b, 8, u32::MAX)), Err("a sample table of 240518168520 B is above the cap of 1073741824 B")),
         ("stsz fixed count u32::MAX", stbl_body(&p(), b"stsz", |b| {
             be32(b, 4, 1);
             be32(b, 8, u32::MAX);
             b.truncate(12);
-        }), Err("unsupported container feature: a sample table larger than 1 GiB")),
+        }), Err("a sample table of 240518168520 B is above the cap of 1073741824 B")),
         ("stco count past its box", stbl_body(&p(), b"stco", |b| be32(b, 4, 1_000_000)), Err("truncated container")),
         ("ctts count past its box", stbl_body(&build::mp4(&[reordered(1, 10)], &Mp4Options::default()), b"ctts", |b| be32(b, 4, 1_000_000)), Err("truncated container")),
         ("stsc first_chunk does not increase", stbl_body(&p(), b"stsc", |b| {

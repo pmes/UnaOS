@@ -1,25 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! vugowed (SR1517-SR1519): the new frames, painted by the face core's own `raster::render` and written with their
-//! words to docs/dev/evidence/wave36-seat/vugowed/frames/ (the shape of tests/study_frames.rs). Each under 60 s in dev.
+//! vugowed (SR1517-SR1519): the new frames, painted by the face core's own `raster::render` and kept with their
+//! words in docs/dev/evidence/wave36-seat/vugowed/frames/ (the shape of tests/study_frames.rs). Each under 60 s in dev.
+//! Where they go: tests/frames_common (SR1579): a run writes under the target dir and holds the words to the tracked
+//! ones; `VUG_FRAMES_REMAKE=1` re-makes the tracked files.
 
 #[path = "../../../unaos/libs/cad/vugface_core/tests/study_common/mod.rs"]
 mod study_common;
+mod frames_common;
 
+use frames_common::keep;
 use study_common::*;
 use vugface_core::study;
-
-fn dir() -> std::path::PathBuf {
-    let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/vugowed/frames");
-    std::fs::create_dir_all(&d).expect("the frames folder");
-    d
-}
 
 fn shot(f: &F, name: &str, keys: &str) {
     let fr = f.frame();
     let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
-    std::fs::write(dir().join(format!("{name}.png")), png).expect("write png");
     let l = study::layout(&f.v);
     let mut words = format!("{name}: {}x{}\nkeys: {keys}\n\n", fr.width, fr.height);
     let mut runs = l.runs.clone();
@@ -27,7 +24,7 @@ fn shot(f: &F, name: &str, keys: &str) {
     for r in &runs {
         words.push_str(&format!("{}{}\n", if r.x >= study::panel_x0(fr.width) { "[panel] " } else { "" }, r.text));
     }
-    std::fs::write(dir().join(format!("{name}.txt")), words).expect("write words");
+    keep("vugowed", name, &png, &words);
 }
 
 fn host(mut f: F) -> F {
