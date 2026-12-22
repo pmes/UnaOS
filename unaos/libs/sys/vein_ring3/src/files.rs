@@ -865,19 +865,6 @@ pub fn save_sentence(s: Save, name: &str) -> Result<alloc::string::String, alloc
     }
 }
 
-/// `SYS_STAT` of an absolute path: (kind, size) — kind 0 a file, 1 a directory — or -errno.
-pub fn stat(path: &[u8]) -> Result<(u32, u64), i64> {
-    let mut out = [0u8; una_abi::USER_STAT_LEN];
-    let r = sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, out.as_mut_ptr() as u64, 0);
-    if r < 0 {
-        return Err(r);
-    }
-    let kind = u32::from_le_bytes([out[0], out[1], out[2], out[3]]);
-    let mut s8 = [0u8; 8];
-    s8.copy_from_slice(&out[8..16]);
-    Ok((kind, u64::from_le_bytes(s8)))
-}
-
 /// Unlink an absolute path (`PATH_W_UNLINK`, as the caller): 0 or -errno.
 pub fn unlink(path: &[u8]) -> i64 {
     let mut req = [0u8; una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX];
@@ -885,39 +872,8 @@ pub fn unlink(path: &[u8]) -> i64 {
     sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0)
 }
 
-/// A whole file on the PATH surface, sized once: `SYS_STAT`, ONE `try_reserve_exact(size)` (a refusal is `-ENOMEM`,
-/// nothing allocated), then reads to the size. A directory is `-EISDIR`; a read that returns fewer bytes than the stat
-/// gave is `-EIO` (VUGF2 review condition 5: a short read is never a whole file), never a truncated `Ok`.
-pub fn read_whole(f: Files, path: &[u8]) -> Result<alloc::vec::Vec<u8>, i64> {
-    if f != Files::Path {
-        return Err(ENOSYS);
-    }
-    let (kind, size) = stat(path)?;
-    if kind == 1 {
-        return Err(una_abi::EISDIR);
-    }
-    let size = usize::try_from(size).map_err(|_| una_abi::ENOMEM)?;
-    let mut v = alloc::vec::Vec::new();
-    v.try_reserve_exact(size).map_err(|_| una_abi::ENOMEM)?;
-    v.resize(size, 0);
-    let r = read(f, path, 0, &mut v);
-    whole(r, size)?;
-    Ok(v)
-}
-
-/// `read_whole`'s answer for one read of a `size`-byte file that returned `r`: the errno, `-EIO` short, else `Ok`.
-fn whole(r: i64, size: usize) -> Result<(), i64> {
-    if r < 0 {
-        return Err(r);
-    }
-    if r as u64 != size as u64 {
-        return Err(una_abi::EIO);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
-mod tests {
+mod save_tests {
     use super::*;
 
     #[test]
@@ -959,16 +915,6 @@ mod tests {
         for e in [una_abi::ENOMEM, una_abi::ENOSPC, una_abi::EACCES, una_abi::EISDIR, una_abi::EBUSY, una_abi::EIO, una_abi::EINVAL, una_abi::ENOSYS] {
             assert!(!save_sentence(Save::Errno(e), n).unwrap_err().contains("(error"), "{e}");
         }
-    }
-
-    #[test]
-    fn a_short_read_is_eio_never_a_cut_file() {
-        assert_eq!(whole(10, 10), Ok(()));
-        assert_eq!(whole(0, 0), Ok(()));
-        assert_eq!(whole(9, 10), Err(una_abi::EIO));
-        assert_eq!(whole(0, 10), Err(una_abi::EIO));
-        assert_eq!(whole(11, 10), Err(una_abi::EIO));
-        assert_eq!(whole(una_abi::EACCES, 10), Err(una_abi::EACCES));
     }
 
     #[test]

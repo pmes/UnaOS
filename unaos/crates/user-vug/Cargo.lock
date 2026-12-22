@@ -174,6 +174,7 @@ name = "vein_ring3"
 version = "0.1.0"
 dependencies = [
  "una-abi",
+ "wholefile_core",
 ]
 
 [[package]]
@@ -210,6 +211,10 @@ dependencies = [
  "step_core",
  "volmesh_core",
 ]
+
+[[package]]
+name = "wholefile_core"
+version = "0.1.0"
 
 [[package]]
 name = "yuv_core"

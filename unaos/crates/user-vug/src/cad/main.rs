@@ -355,7 +355,7 @@ impl App {
         let size = (self.view.size.0, self.view.size.1);
         let name = leaf(path).to_string();
         let kind = session::kind_of(path);
-        let opened: Result<(View<()>, Model, Option<String>), String> = match (kind, files::read_whole(self.disk.f, path.as_bytes())) {
+        let opened: Result<(View<()>, Model, Option<String>), String> = match (kind, files::read_whole(path.as_bytes(), usize::MAX)) {
             (Kind::Doc, Ok(b)) => core::str::from_utf8(&b)
                 .map_err(|_| format!("{name}: not text"))
                 .and_then(|t| doc_core::read(t).map_err(|r| format!("{name}: line {}: {:?}", r.line, r.what)))
@@ -570,7 +570,7 @@ fn selftest(app: &mut App, t0: u64, base_brk: u64) -> u64 {
                 out += &format!(" save=skip(no-K1 einval={} said=\"{said}\")", una_abi::EINVAL);
             } else if r.is_ok() {
                 // K1 is in: read back, compare, unlink, absent.
-                let back = files::read_whole(surf, target.as_bytes());
+                let back = files::read_whole(target.as_bytes(), usize::MAX);
                 let text = app.view.design.journal.save_text();
                 let same = back.as_deref() == Ok(text.as_bytes());
                 let gone = files::unlink(target.as_bytes()) == 0 && files::stat(target.as_bytes()).is_err();

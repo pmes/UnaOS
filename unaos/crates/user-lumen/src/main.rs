@@ -1232,6 +1232,13 @@ fn hist_fail(op: &[u8], code: i64) {
     }
 }
 
+/// READSIDE (SR10244): the saved file may be cut: history is OFF for the rest of the run (`hist.f = Files::None`, which every
+/// writer and reader checks; `hist.failed` alone is cleared by a new conversation).
+fn hist_off(op: &[u8], code: i64) {
+    hist_fail(op, code);
+    app().hist.f = Files::None(code);
+}
+
 /// Printable ASCII of `v` into `dst` (a newline becomes a space); the length.
 fn copy_clean(dst: &mut [u8], v: &[u8]) -> usize {
     let mut n = 0;
