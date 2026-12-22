@@ -187,3 +187,25 @@ TRUNCATED (the deferred battery's end marker) unless said.
   :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=54 audio=ok drift_ms=55 -> PASS ::
   Unrun: the UNSHOWN and FAIL `underruns` / `pace` / `read-fault` ends on an unmutated player; a header-stripped film
   through STRIA.ELF; a reel over the cap; a read fault while a reel is probed; aarch64.
+
+ROUND 7 (2026-12-21) — the review of f70829d30 (one blocker, conditions 1-6). Same knob line, typed tests stria; both lanes
+rc 1 TRUNCATED (the deferred battery's end marker).
+  CORRECTION to ROUND 6, run21: its end line says film_underruns=0 and audio=ok; the kernel's own line for that stream says
+  `[audio] close handle=1 pid=15 name=ring3 reason=drained frames=121024 underruns=42`. The mixer drops a stream once it has
+  played out, SYS_AUDIO_POS then answers -EBADF, and the program turned that into 0: the underrun floor could not fail in a
+  film that played to its end. Runs 20, 22 and 23 have 0 on the kernel's line too. run22's UNSHOWN was wrong as well: the
+  slowness was in the player (c_ms 15 of a 33 ms frame).
+  THE RED, run24 at b5aef9322 with run21's mutation put back on it (scratch mut2.sh, uncommitted, restored): the old pull (8
+  packets a pass, one clock read, no 250 ms rule, 10 ms sleep) and 40 ms of spin a packet. The 40 ms alone on the new pull
+  starves no sound (run22), so it could not show this floor. The two counts agree, 43 and 43:
+  [audio] close handle=1 pid=15 name=ring3 reason=drained frames=121024 underruns=43
+  :: STRIA: end -> FAIL film=FAIL edl=PASS film_reason=gap frames=2 audio=gaps drift_ms=10 film_gap_ms=2536 film_underruns=43 film_shown=2/82 late_max_ms=21 dropped=80 errs=0 clock=audio film_pic_ms=53/33 film_snd_ms=6 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=7/7 live_pcm=35280/35280 live_hash=same live_late_ms=-86/93 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=12 ::
+  :: STRIAAPP: reason=program-said-fail ::
+  THE RUN, run25 at b5aef9322, no mutation. The host did not go quiet in 1195 s of waiting: 3 other QEMUs at the start, load
+  10.81 / 9.45 / 8.36, and 8.88 / 10.69 / 9.56 at the end. x86-stria.spec: MBENCH PASS 5/5, 0 forbidden.
+  [audio] close handle=1 pid=15 name=ring3 reason=drained frames=121024 underruns=0
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=59 audio=ok drift_ms=49 film_gap_ms=267 film_underruns=0 film_shown=59/82 late_max_ms=98 dropped=23 errs=0 clock=audio film_pic_ms=23/33 film_snd_ms=6 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=8/8 live_pcm=35280/35280 live_hash=same live_late_ms=-22/158 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=13 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=59 audio=ok drift_ms=49 -> PASS ::
+  Unrun: the reasons `underruns` (gap is judged first, so run24 shows the count and not the reason), `late`, `decode`, `pace`
+  and `read-fault`; an UNSHOWN end and the kernel's program-said-unshown and floor; a header-stripped film through STRIA.ELF;
+  a reel over the cap; a read fault while a reel is probed; aarch64.
