@@ -593,7 +593,7 @@ pub(super) fn facts_pass() -> bool {
     if let Some(files) = files {
         let attrs = !matches!(mt.list_attrs(&cwd, KERNEL_PRINCIPAL), Err(VfsError::Unsupported));
         let origins: Vec<(String, String)> = if trash {
-            crate::fs::trash::entries().into_iter().map(|e| (e.name, e.orig)).collect()
+            crate::fs::trash::entries().inspect_err(|_| crate::video::quarry::live::ops::trash_unread()).unwrap_or_default().into_iter().map(|e| (e.name, e.orig)).collect()
         } else {
             Vec::new()
         };
@@ -1201,7 +1201,7 @@ fn leg_disk() -> Result<Option<(String, String)>, String> {
         Ok(name) => {
             scratch.trashed = Some(name.clone());
             let td = crate::fs::trash::trash_dir();
-            let origins: Vec<(String, String)> = crate::fs::trash::entries().into_iter().map(|e| (e.name, e.orig)).collect();
+            let origins: Vec<(String, String)> = crate::fs::trash::entries().unwrap_or_default().into_iter().map(|e| (e.name, e.orig)).collect();
             let tl = alloc::vec![DirEnt { name: name.clone(), kind: NodeKind::File, size: body.len() as u64, mtime: None }];
             let tm = compute_meta(&mt, &td, &tl, &origins);
             let got = tm.first().and_then(|m| m.origin.clone()).unwrap_or_default();

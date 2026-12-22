@@ -2132,13 +2132,13 @@ fn undomove_selftest() {
     let before = undo::depth().0;
     let refused = (filled && undo::undo() == Err("not-empty") && undo::depth().0 + 1 == before && at(&nf)) as u32;
     // clean-up: the trashed file out of the Trash, then the scratch tree
-    for e in crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base)) {
+    for e in crate::fs::trash::entries().unwrap_or_default().into_iter().filter(|e| e.orig.starts_with(&base)) {
         if crate::fs::trash::restore(&e.name).is_ok() {
             let _ = ops::op_delete(&e.orig);
         }
     }
     let _ = ops::op_delete(&base);
-    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| e.orig.starts_with(&base)).count();
+    let leftovers = at(&base) as usize + crate::fs::trash::entries().unwrap_or_default().iter().filter(|e| e.orig.starts_with(&base)).count();
     undo::fixture_put(saved);
     serial_println!("[undomove] made={} verbs={} fwd={} back={} fwd_again={} filled={} base={}", made, verbs_ok, fwd1, back_ok, fwd2, filled, base);
     let pass = pushed == 4 && fwd1 && undone == 4 && back_ok && redone == 4 && fwd2 && refused == 1 && leftovers == 0;
@@ -4642,13 +4642,13 @@ fn trashtoast_selftest() {
     let d_single = s_ok && undo::trash_toasts() - t3 == 1 && !at(&dnd_files[0]) && undo::undo().is_ok() && at(&dnd_files[0]);
     let dnd = dnd_made && d_ok && d_toasts == 1 && d_entries == 1 && d_gone && d_undone && d_single;
     // clean-up: anything still in the Trash from the scratch folder, then the folder
-    for e in crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base)) {
+    for e in crate::fs::trash::entries().unwrap_or_default().into_iter().filter(|e| e.orig.starts_with(&base)) {
         if crate::fs::trash::restore(&e.name).is_ok() {
             let _ = ops::op_delete(&e.orig);
         }
     }
     let _ = ops::op_delete(&base);
-    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| e.orig.starts_with(&base)).count();
+    let leftovers = at(&base) as usize + crate::fs::trash::entries().unwrap_or_default().iter().filter(|e| e.orig.starts_with(&base)).count();
     let empty = trashtoast_empty_leg(&base); // TRASHBATCHDOCK (B762): the dock's Empty Trash, at the END (file tail)
     undo::fixture_put(saved);
     serial_println!("[trashtoast] made={} entries={} gone={} pressed={} single={} leftovers={} base={} dnd_toasts={} dnd_entries={} dnd_gone={} dnd_undone={} dnd_single={}", made, entries, gone, pressed, single, leftovers, base, d_toasts, d_entries, d_gone, d_undone, d_single);
@@ -5395,12 +5395,12 @@ fn trashtoast_empty_leg(base: &str) -> bool {
     undo::batch_begin();
     let trashed = files.iter().filter(|p| undo::trash(p).is_ok()).count();
     let _ = undo::batch_end();
-    let before = crate::fs::trash::count();
+    let before = crate::fs::trash::count().unwrap_or(usize::MAX);
     let j0 = undo::depth().0;
     let t0 = crate::video::dock::emptied_toasts();
     let r = crate::video::dock::empty_trash_now();
     let toasts = crate::video::dock::emptied_toasts() - t0;
-    let after = crate::fs::trash::count();
+    let after = crate::fs::trash::count().unwrap_or(usize::MAX);
     let j1 = undo::depth().0;
     let _ = ops::op_delete(base);
     let (n, bytes, ms) = r.as_ref().map(|&(n, b, ms, _)| (n, b, ms)).unwrap_or((0, 0, 0));

@@ -239,7 +239,7 @@ enum Item {
 impl Item {
     fn label(self) -> String {
         if self == Item::EmptyTrash {
-            return if empty_armed() { String::from("Click again: Empty") } else { alloc::format!("Empty Trash ({} items)", crate::fs::trash::count()) };
+            return if empty_armed() { String::from("Click again: Empty") } else { crate::fs::trash::count().map_or_else(|_| String::from("Empty Trash (can't be read)"), |n| alloc::format!("Empty Trash ({} items)", n)) };
         }
         String::from(match self {
             Item::Open => "Open",
@@ -545,6 +545,11 @@ fn refresh(select: Option<&str>) {
     }
 }
 
+/// READSIDE10 (SR10256): the Trash's records could not be read: the window's status line says so (never "no items").
+pub(crate) fn trash_unread() {
+    say(String::from("The Trash can't be read right now."));
+}
+
 fn say(s: String) {
     if let Some(m) = MODEL.lock().as_mut() {
         m.status = Some(s);
@@ -813,14 +818,20 @@ fn do_empty_trash() {
         match crate::fs::trash::empty() {
             Ok(n) => say(alloc::format!("emptied the Trash ({} items)", n)),
             Err(e) => {
-                refuse_notice(&e);
+                refuse_notice(crate::fs::trash::empty_words(&e)); // READSIDE10 (SR10256)
                 say(alloc::format!("empty refused ({})", e));
             }
         }
         refresh(None);
     } else {
+        // READSIDE10 (SR10256): a Trash that cannot be read is not offered for emptying.
+        let Ok(items) = crate::fs::trash::count() else {
+            refuse_notice(crate::fs::trash::UNREADABLE_WORDS);
+            trash_unread();
+            return;
+        };
         EMPTY_ARMED.store(now_s() + 1, Ordering::Relaxed);
-        let msg = alloc::format!("Empty Trash again within {} s to delete {} items for good", EMPTY_WINDOW_S, crate::fs::trash::count());
+        let msg = alloc::format!("Empty Trash again within {} s to delete {} items for good", EMPTY_WINDOW_S, items);
         #[cfg(feature = "login")]
         let _ = crate::video::dialog::notice(b"Trash", msg.as_bytes()); // DIALOG2 (B404): THE router — sorted error -> dialog, information -> toast
         say(msg);

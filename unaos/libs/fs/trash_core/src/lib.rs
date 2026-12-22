@@ -74,6 +74,12 @@ pub trait TrashFs {
     /// The whole file, `Ok(None)` when it does not exist, or `Err(why)` when it could not be read. BUSYJOIN (SR10237):
     /// absent and unreadable were one value (`None`), so `restore` told a person "not-in-trash" for an unreadable index.
     fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String>;
+    /// READSIDE10 (LEDGER SR10256): the whole file handed over in pieces, in order, so an index of any size is read in
+    /// bounded memory. `each(None)` = start over (the file changed under the read). `Ok(false)` = it does not exist, `Err` =
+    /// it could not be read whole. Default: one piece, [`read_file`](TrashFs::read_file)'s.
+    fn read_pieces(&mut self, path: &str, each: &mut dyn FnMut(Option<&[u8]>)) -> Result<bool, String> {
+        Ok(self.read_file(path)?.inspect(|b| each(Some(b))).is_some())
+    }
     /// Replace the file's contents (create it when absent).
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
     /// Append to the file (create it when absent).
@@ -185,7 +191,7 @@ pub fn origins(es: &[Entry]) -> Vec<(String, String)> {
 /// THE one choice: attributes where the home volume gives objects an identity, else the index.
 /// BUSYLEFT (SR10242): a home that could not be stat'ed is `Err`, never the index store.
 pub fn store(fs: &mut impl TrashFs, home: &str) -> Result<Store, String> {
-    match fs.stat(home)? {
+    match fs.stat(home).map_err(|why| format!("trash home unreadable: {why}"))? {
         Some(n) if n.id.is_some() => Ok(Store::Attrs),
         _ => Ok(Store::Index),
     }
@@ -234,10 +240,74 @@ pub fn entries(fs: &mut impl TrashFs, home: &str) -> Result<Vec<Entry>, String> 
     match store(fs, home)? {
         Store::Attrs => attr_entries(fs, home),
         Store::Index => {
-            let b = fs.read_file(&index_path(home)).map_err(|why| format!("trash index unreadable: {why}"))?.unwrap_or_default();
-            Ok(parse_index(core::str::from_utf8(&b).unwrap_or("")))
+            let mut v = Vec::new();
+            let n = index_rows(fs, home, &mut |e| match e {
+                Some(e) if v.len() < ROWS_MAX => v.push(e),
+                Some(_) => {}
+                None => v.clear(),
+            })?;
+            if n > ROWS_MAX {
+                return Err(format!("trash index unreadable: {n} items, over the {ROWS_MAX} a listing holds (emptying it works)"));
+            }
+            Ok(v)
         }
     }
+}
+
+/// READSIDE10: the rows a listing holds in memory (a FAT folder has no more entries than this). [`count`] and [`empty`]
+/// hold none, so a Trash past it can still be counted and emptied.
+pub const ROWS_MAX: usize = 65_536;
+/// A longer line is not a row (two paths of a kilobyte and a number): it is skipped, never held.
+const ROW_MAX: usize = 4096;
+
+/// How many items the Trash of `home` holds, or why it could not be read.
+pub fn count(fs: &mut impl TrashFs, home: &str) -> Result<usize, String> {
+    match store(fs, home)? {
+        Store::Attrs => Ok(attr_entries(fs, home)?.len()),
+        Store::Index => index_rows(fs, home, &mut |_| {}),
+    }
+}
+
+/// Does `why` (an `Err` of this crate) mean the Trash could not be READ, so nothing was done to it?
+pub fn is_unreadable(why: &str) -> bool {
+    why.starts_with("trash ") && why.contains("unreadable: ")
+}
+
+/// The index's rows, one at a time (`None` = start over), and how many there are. No row is ever made of a part of a line.
+fn index_rows(fs: &mut impl TrashFs, home: &str, each: &mut dyn FnMut(Option<Entry>)) -> Result<usize, String> {
+    let (mut line, mut long, mut n) = (Vec::<u8>::new(), false, 0usize);
+    let row = |line: &[u8], long: bool, n: &mut usize, each: &mut dyn FnMut(Option<Entry>)| {
+        if !long {
+            for e in parse_index(&String::from_utf8_lossy(line)) {
+                *n += 1;
+                each(Some(e));
+            }
+        }
+    };
+    fs.read_pieces(&index_path(home), &mut |p| {
+        let Some(p) = p else {
+            line.clear();
+            (long, n) = (false, 0);
+            each(None);
+            return;
+        };
+        for part in p.split_inclusive(|b| *b == b'\n') {
+            if line.len() + part.len() > ROW_MAX {
+                line.clear();
+                long = true;
+            } else if !long {
+                line.extend_from_slice(part);
+            }
+            if part.ends_with(b"\n") {
+                row(&line, long, &mut n, each);
+                line.clear();
+                long = false;
+            }
+        }
+    })
+    .map_err(|why| format!("trash index unreadable: {why}"))?;
+    row(&line, long, &mut n, each);
+    Ok(n)
 }
 
 fn attr_entries(fs: &mut impl TrashFs, home: &str) -> Result<Vec<Entry>, String> {
@@ -248,15 +318,16 @@ fn attr_entries(fs: &mut impl TrashFs, home: &str) -> Result<Vec<Entry>, String>
         if !eq(ci, parent(&path), &td) {
             continue; // another user's Trash, or a stamped object moved out by hand
         }
-        let orig = match fs.get_attr(&path, ATTR_KEY_TRASH_ORIGIN)? {
+        let mut get = |k| fs.get_attr(&path, k).map_err(|why| format!("trash item unreadable: {why}"));
+        let orig = match get(ATTR_KEY_TRASH_ORIGIN)? {
             Some(Attr::Str(s)) if !s.is_empty() => s,
             _ => continue,
         };
-        let when = match fs.get_attr(&path, ATTR_KEY_TRASH_TIME)? {
+        let when = match get(ATTR_KEY_TRASH_TIME)? {
             Some(Attr::Int(i)) if i > 0 => i as u64,
             _ => 0,
         };
-        let by = match fs.get_attr(&path, ATTR_KEY_TRASH_BY)? {
+        let by = match get(ATTR_KEY_TRASH_BY)? {
             Some(Attr::Str(s)) => s,
             _ => String::new(),
         };
@@ -401,13 +472,15 @@ fn delete_tree(fs: &mut impl TrashFs, path: &str, depth: usize) -> Result<(), St
     fs.rmdir(path)
 }
 
-/// Unlink everything in the Trash of `home`. Returns how many items were emptied.
+/// Unlink everything in the Trash of `home`. Returns how many items were emptied. READSIDE10 (LEDGER SR10256): the Trash
+/// is read first, and one that cannot be read is not emptied ([`is_unreadable`]): nobody could see what would go.
 pub fn empty(fs: &mut impl TrashFs, home: &str) -> Result<usize, String> {
     let td = trash_dir(home);
-    if fs.stat(&td)?.is_none() {
+    if fs.stat(&td).map_err(|why| format!("trash folder unreadable: {why}"))?.is_none() {
         return Ok(0);
     }
     let s = store(fs, home)?;
+    let _ = count(fs, home)?;
     let ci = fs.case_insensitive();
     let mut n = 0usize;
     for c in fs.list(&td)? {

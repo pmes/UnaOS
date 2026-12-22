@@ -119,19 +119,20 @@ impl TrashFs for Mt {
     fn rmdir(&mut self, path: &str) -> Result<(), String> {
         self.0.remove_dir(path, P).map_err(err_s)
     }
-    /// BUSYKERNEL (SR10235): the whole index (`MountTable::read_whole`) or `None`. Its own 16 KiB loop stopped at the
-    /// first error and handed the part over, and `restore` wrote the remainder back: the other rows were lost. An
-    /// unreadable index is said and answered `None`; trash_core then finds no row and `restore` refuses before any
-    /// write (the trait cannot carry the error: libs/fs/trash_core, owed there).
-    fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> { // BUSYJOIN (SR10237): the trait carries the error now (trash_core): `restore` says "trash index unreadable", never "not-in-trash"
-        match read_index(&self.0, path) {
+    /// The whole file in memory (the trait's plain read; the index itself is read by [`read_pieces`](Self::read_pieces)).
+    fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match self.0.read_whole(path, WHOLE_MAX) {
             Ok(b) => Ok(Some(b)),
-            Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => Ok(None),
-            Err(e) => {
-                serial_println!("[trash] index unreadable path={} reason={:?} (no index write this call)", path, e);
-                Err(alloc::format!("{:?}", e))
-            }
+            Err(crate::fs::vfs::VfsError::NoSuchPath) => Ok(None),
+            Err(e) => Err(err_s(e)),
         }
+    }
+    /// READSIDE10 (SR10256): the index in pieces (file tail). An error is said here and carried up: never "no index".
+    fn read_pieces(&mut self, path: &str, each: &mut dyn FnMut(Option<&[u8]>)) -> Result<bool, String> {
+        read_in_pieces(&self.0, path, each).map_err(|e| {
+            serial_println!("[trash] index unreadable path={} reason={:?} (no index write this call)", path, e);
+            err_s(e)
+        })
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         write_whole(&self.0, path, bytes).map(|_| ()) // FATREPLACE (SR10253): the index by the whole-file replace where the volume has it (file tail); VFSPUTONE (B964) `put_file` otherwise. READSIDE (SR10244): a failure says what became of the old index
@@ -181,14 +182,21 @@ fn log(op: &str, path: &str, r: &Result<(), String>) {
     }
 }
 
-/// What the Trash holds. Empty when there is nothing.
-pub fn entries() -> Vec<Entry> {
-    trash_core::entries(&mut Mt(mt()), &home_base()).unwrap_or_default() // BUSYJOIN (SR10237): an unreadable index was said once on the wire by `read_file` (`[trash] index unreadable`); the display lists show nothing for it, `restore` tells the person
+/// What the Trash holds, or why it could not be read (READSIDE10 SR10256: an unreadable Trash is never an empty one).
+pub fn entries() -> Result<Vec<Entry>, String> {
+    trash_core::entries(&mut Mt(mt()), &home_base())
 }
 
-/// How many items the Trash holds.
-pub fn count() -> usize {
-    entries().len()
+/// How many items the Trash holds, or why it could not be read.
+pub fn count() -> Result<usize, String> {
+    trash_core::count(&mut Mt(mt()), &home_base())
+}
+
+/// The sentence for a person when the Trash could not be read (at most 56 characters: a card's line).
+pub const UNREADABLE_WORDS: &str = "The Trash can't be read right now. Nothing was deleted.";
+/// [`UNREADABLE_WORDS`] for a refused Empty, else the sentence for one that stopped part way.
+pub fn empty_words(why: &str) -> &'static str {
+    if trash_core::is_unreadable(why) { UNREADABLE_WORDS } else { "Some items in the Trash could not be deleted." }
 }
 
 /// Move `path` into the Trash. Returns the trashed name.
@@ -221,7 +229,10 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
     match args.first().copied() {
         None => console.println("usage: trash <path> | trash ls | trash restore <name> | trash empty"),
         Some("ls") | Some("list") => {
-            let es = entries();
+            let es = match entries() {
+                Ok(es) => es,
+                Err(e) => return console.println(&alloc::format!("trash: {} ({})", UNREADABLE_WORDS, e)),
+            };
             for e in &es {
                 console.println(&alloc::format!("{}  <- {}  @{}", e.name, e.orig, e.when));
             }
@@ -236,7 +247,7 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
         },
         Some("empty") => match empty() {
             Ok(n) => console.println(&alloc::format!("emptied {} item(s)", n)),
-            Err(e) => console.println(&alloc::format!("trash: empty failed ({})", e)),
+            Err(e) => console.println(&alloc::format!("trash: {} ({})", empty_words(&e), e)),
         },
         Some(p) => {
             let full = if p.starts_with('/') { String::from(p) } else { join(&home_base(), p) };
@@ -318,13 +329,13 @@ fn rm_selftest() {
     let mut c = crate::console::Console::new();
     let quarry = trash(&q).is_ok() as u32; // Quarry's Delete: `ops::do_trash` -> `fs::trash::trash(&path)`
     let midden = rm_to_trash(&mut c, "rm", &[m.clone()], false, false, false) as u32; // Midden's `rm` arm without -P
-    let names: Vec<String> = entries().into_iter().filter(|e| e.orig == q || e.orig == m).map(|e| e.name).collect();
+    let names: Vec<String> = entries().unwrap_or_default().into_iter().filter(|e| e.orig == q || e.orig == m).map(|e| e.name).collect();
     let in_list = names.len();
     let restored = names.iter().filter(|n| restore(n).is_ok()).count();
     let back = |p: &str| t.read(p, 0, 256).map(|b| b == p.as_bytes()).unwrap_or(false);
-    let paths_ok = back(&q) && back(&m) && entries().is_empty();
+    let paths_ok = back(&q) && back(&m) && count() == Ok(0);
     crate::shell::fs_rm(&mut c, &now, false); // `rm -P` / `rm --now`: the arm's immediate delete
-    let destroyed = t.stat(&now).is_err() && !entries().iter().any(|e| e.orig == now) && !listed(&t, &trash_dir(), "NOWFX.TXT");
+    let destroyed = t.stat(&now).is_err() && entries().is_ok_and(|v| !v.iter().any(|e| e.orig == now)) && !listed(&t, &trash_dir(), "NOWFX.TXT");
     let _ = t.unlink(&q, P);
     let _ = t.unlink(&m, P);
     let pass = quarry == 1 && midden == 1 && in_list == 2 && restored == 2 && paths_ok && destroyed;
@@ -371,7 +382,7 @@ pub fn selftest() {
     // trash
     let mut tn = trash(&path);
     if let Ok(n) = &tn {
-        let es = entries();
+        let es = entries().unwrap_or_default();
         let shape = !listed(&t, &base, name) && listed(&t, &td, n) && es.len() == 1 && es[0].orig == path && es[0].name == *n;
         let store_ok = match s {
             // found by the query, as the SAME object, and no index file written
@@ -387,7 +398,7 @@ pub fn selftest() {
     if s == Store::Attrs {
         if let Ok(n) = &tn {
             let ok = t.rename(&join(&td, n), &join(&td, moved), P).is_ok()
-                && entries().iter().any(|e| e.name.eq_ignore_ascii_case(moved) && e.id == id0);
+                && entries().is_ok_and(|v| v.iter().any(|e| e.name.eq_ignore_ascii_case(moved) && e.id == id0));
             if ok {
                 tn = Ok(String::from(moved));
             } else {
@@ -398,7 +409,7 @@ pub fn selftest() {
     // restore
     if let Ok(n) = &tn {
         let rs = restore(n);
-        let back = rs.is_ok() && listed(&t, &base, name) && !listed(&t, &td, n) && entries().is_empty() && t.read(&path, 0, 16).map(|b| b == b"trash me").unwrap_or(false);
+        let back = rs.is_ok() && listed(&t, &base, name) && !listed(&t, &td, n) && count() == Ok(0) && t.read(&path, 0, 16).map(|b| b == b"trash me").unwrap_or(false);
         let same = match s {
             Store::Attrs => t.stat(&path).ok().and_then(|st| st.id) == id0 && t.get_attr(&path, ATTR_KEY_TRASH_ORIGIN, P).is_err(),
             Store::Index => true,
@@ -409,12 +420,12 @@ pub fn selftest() {
     }
     // trash again, then empty
     let tn2 = trash(&path);
-    if tn2.is_ok() && count() == 1 {
+    if tn2.is_ok() && count() == Ok(1) {
         trashed += 1;
     }
     let em = empty();
     if let (Ok(n), Ok(n2)) = (&em, &tn2) {
-        if *n == 1 && !listed(&t, &td, n2) && !listed(&t, &base, name) && count() == 0 {
+        if *n == 1 && !listed(&t, &td, n2) && !listed(&t, &base, name) && count() == Ok(0) {
             emptied += 1;
             query_ok += 1;
         }
@@ -428,7 +439,7 @@ pub fn selftest() {
     let _ = empty();
     let none_left = match s {
         Store::Attrs => !t.query(TRASH_QUERY, P).unwrap_or_default().iter().any(|(_, p)| parent(p).eq_ignore_ascii_case(&td)),
-        Store::Index => count() == 0,
+        Store::Index => count() == Ok(0),
     };
     if none_left {
         query_ok += 1;
@@ -475,40 +486,61 @@ fn tree_bytes(t: &MountTable, p: &str, depth: usize) -> u64 {
     t.read_dir(p).map(|v| v.iter().filter(|e| e.name != "." && e.name != "..").map(|e| tree_bytes(t, &join(p, &e.name), depth + 1)).sum()).unwrap_or(0)
 }
 
-/// What the Trash holds: `(items, bytes)` — trash_core's listing, each entry's tree measured where it lies.
-pub fn usage() -> (usize, u64) {
+/// What the Trash holds: `(items, bytes)` — trash_core's listing, each entry's tree measured where it lies. A Trash too long
+/// to list is counted, its bytes `0` (not measured); `Err` = it could not be read.
+pub fn usage() -> Result<(usize, u64), String> {
     let t = mt();
     let td = trash_dir();
-    let es = entries();
+    let es = match entries() {
+        Ok(es) => es,
+        Err(_) => return Ok((count()?, 0)),
+    };
     let bytes = es.iter().map(|e| tree_bytes(&t, &join(&td, &e.name), 0)).sum();
-    (es.len(), bytes)
+    Ok((es.len(), bytes))
 }
 
 /// Empty the Trash through [`empty`] and say it on ONE line: `[trash] emptied items=<n> bytes=<n> ms=<n>`.
 /// Returns `(items, bytes, ms)`.
 pub fn empty_counted() -> Result<(usize, u64, u64), String> {
     let t0 = crate::arch::ms();
-    let (_, bytes) = usage();
+    let (_, bytes) = usage()?;
     let n = empty()?;
     let ms = crate::arch::ms().saturating_sub(t0);
     serial_println!("[trash] emptied items={} bytes={} ms={}", n, bytes, ms);
     Ok((n, bytes, ms))
 }
 
-/// The largest `.Trash/.index` the kernel adopts whole (one line per trashed item): FATREPLACE's one-call read size (1 MiB; BUSYKERNEL
-/// SR10235 had 4 MiB). Over it the index is refused (`too-big`), never read in part.
-const INDEX_MAX: usize = 1 << 20;
+/// [`Mt::read_file`]'s ceiling.
+const WHOLE_MAX: usize = 1 << 20;
+/// One piece of the index in memory.
+const PIECE: usize = 128 * 1024;
 
-/// The whole index, old or new, against a `MountTable::replace` that lands meanwhile. `read_whole` is one stat, then ONE read of that
-/// size; a replace between the two by a longer index would leave its head only. So the size is asked again: a difference (or a
-/// short read, the shorter index) reads again, at most 3 times, then busy. An equal size is whole: one read crosses no publish.
-fn read_index(mt: &MountTable, path: &str) -> Result<Vec<u8>, crate::fs::vfs::VfsError> {
+/// READSIDE10 (SR10256): the whole file in [`PIECE`]s, old or new, against a writer that lands meanwhile (before, an index over
+/// 1 MiB was refused and its Trash could not be used). Every write of the index changes its size (append, restore's shorter
+/// one, the empty), so the size is asked again after the last piece: when it moved, or a piece came short, the read starts
+/// over (`each(None)`), three tries, then busy. Not covered: two writes inside one read that leave the size as it was.
+/// `Ok(false)` = no such file.
+fn read_in_pieces(mt: &MountTable, path: &str, each: &mut dyn FnMut(Option<&[u8]>)) -> Result<bool, crate::fs::vfs::VfsError> {
     use crate::fs::vfs::VfsError;
-    for _ in 0..3 {
-        match mt.read_whole(path, INDEX_MAX) {
-            Ok(b) if mt.stat(path)?.size == b.len() as u64 => return Ok(b),
-            Ok(_) | Err(VfsError::Backend("short-read")) => {}
+    'again: for _ in 0..3 {
+        each(None);
+        let size = match mt.stat(path) {
+            Ok(st) => st.size,
+            Err(VfsError::NoSuchPath) => return Ok(false),
             Err(e) => return Err(e),
+        };
+        let mut off = 0u64;
+        while off < size {
+            let want = (size - off).min(PIECE as u64) as usize;
+            let b = mt.read(path, off, want)?;
+            if b.len() != want {
+                continue 'again;
+            }
+            each(Some(&b));
+            off += want as u64;
+        }
+        if mt.stat(path)?.size == size {
+            return Ok(true);
         }
     }
     Err(VfsError::Backend("busy"))

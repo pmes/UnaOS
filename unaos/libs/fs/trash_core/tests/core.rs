@@ -344,3 +344,73 @@ fn unreadable_stat_attr_query_are_never_absent() {
     m.unlink("/home/una/a.txt").unwrap();
     assert_eq!(restore(&mut m, H, "a.txt").unwrap(), "/home/una/a.txt");
 }
+
+/// READSIDE10 (LEDGER SR10256): a Trash that cannot be read is not emptied, on either store, and says so.
+#[test]
+fn empty_refuses_a_trash_it_cannot_read() {
+    let mut m = Mem::new(false, true);
+    m.file("/home/una/A.TXT", b"a");
+    trash(&mut m, &cx(9), "/home/una/A.TXT").unwrap();
+    m.unreadable = Some("/home/una/.Trash/.index".into());
+    for e in [empty(&mut m, H).unwrap_err(), count(&mut m, H).unwrap_err(), entries(&mut m, H).unwrap_err()] {
+        assert!(is_unreadable(&e), "{e}");
+    }
+    assert!(m.has("/home/una/.Trash/A.TXT"));
+    m.unreadable = None;
+    assert_eq!((count(&mut m, H).unwrap(), empty(&mut m, H).unwrap()), (1, 1));
+
+    let mut m = Mem::new(true, false);
+    m.file("/home/una/a", b"a");
+    trash(&mut m, &cx(9), "/home/una/a").unwrap();
+    m.query_fails = true;
+    assert!(is_unreadable(&empty(&mut m, H).unwrap_err()));
+    assert!(m.has("/home/una/.Trash/a"));
+    assert!(!is_unreadable("not-in-trash") && !is_unreadable("Backend(\"busy\")"));
+}
+
+/// READSIDE10: rows are the same whatever the pieces are, a restart begins again, an over-long line is no row, and a Trash
+/// past [`ROWS_MAX`] is counted and emptied though it cannot be listed.
+#[test]
+fn the_index_is_read_in_pieces() {
+    struct Cut(Mem, usize);
+    impl TrashFs for Cut {
+        fn stat(&mut self, p: &str) -> Result<Option<Node>, String> { self.0.stat(p) }
+        fn mkdir(&mut self, p: &str) -> Result<(), String> { self.0.mkdir(p) }
+        fn rename(&mut self, s: &str, d: &str) -> Result<(), String> { self.0.rename(s, d) }
+        fn set_attr(&mut self, p: &str, k: &str, v: Attr) -> Result<(), String> { self.0.set_attr(p, k, v) }
+        fn get_attr(&mut self, p: &str, k: &str) -> Result<Option<Attr>, String> { self.0.get_attr(p, k) }
+        fn remove_attr(&mut self, p: &str, k: &str) { self.0.remove_attr(p, k) }
+        fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String> { self.0.query(q) }
+        fn list(&mut self, d: &str) -> Result<Vec<String>, String> { self.0.list(d) }
+        fn unlink(&mut self, p: &str) -> Result<(), String> { self.0.unlink(p) }
+        fn rmdir(&mut self, p: &str) -> Result<(), String> { self.0.rmdir(p) }
+        fn read_file(&mut self, p: &str) -> Result<Option<Vec<u8>>, String> { self.0.read_file(p) }
+        fn write_file(&mut self, p: &str, b: &[u8]) -> Result<(), String> { self.0.write_file(p, b) }
+        fn append_file(&mut self, p: &str, b: &[u8]) -> Result<(), String> { self.0.append_file(p, b) }
+        fn read_pieces(&mut self, p: &str, each: &mut dyn FnMut(Option<&[u8]>)) -> Result<bool, String> {
+            let Some(b) = self.0.read_file(p)? else { return Ok(false) };
+            each(Some(&b[..b.len().min(7)])); // a first try the writer cut across
+            each(None);
+            b.chunks(self.1).for_each(|c| each(Some(c)));
+            Ok(true)
+        }
+    }
+    let mut text = String::from("/home/una/ONE\tONE\t1\n");
+    text.push_str(&format!("/{}\tLONG\t2\n", "x".repeat(9000)));
+    text.push_str("/home/una/TWO\tTWO\t3"); // no last newline
+    for cut in [1, 3, 64, 5000, 1 << 20] {
+        let mut m = Mem::new(false, true);
+        m.put("/home/una/.Trash", true);
+        m.file("/home/una/.Trash/.index", text.as_bytes());
+        let mut c = Cut(m, cut);
+        let v = entries(&mut c, H).unwrap();
+        assert_eq!(v.iter().map(|e| (e.name.as_str(), e.when)).collect::<Vec<_>>(), [("ONE", 1), ("TWO", 3)], "cut={cut}");
+        assert_eq!(count(&mut c, H).unwrap(), 2);
+    }
+    let mut m = Mem::new(false, true);
+    m.put("/home/una/.Trash", true);
+    m.file("/home/una/.Trash/A", b"");
+    m.file("/home/una/.Trash/.index", "/h/A\tA\t1\n".repeat(ROWS_MAX + 1).as_bytes());
+    assert!(is_unreadable(&entries(&mut m, H).unwrap_err()));
+    assert_eq!((count(&mut m, H).unwrap(), empty(&mut m, H).unwrap()), (ROWS_MAX + 1, 1));
+}
