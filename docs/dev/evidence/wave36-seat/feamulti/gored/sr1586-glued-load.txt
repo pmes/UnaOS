@@ -1,0 +1,5 @@
+GO-RED sr1586-glued-load: bonded.rs: `glued.iter().find(|g| g.0 == id)` -> `glued.iter().find(|_| false)`
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.11s
+test what_a_bonded_study_refuses ... FAILED
+thread 'what_a_bonded_study_refuses' (16478) panicked at unaos/libs/cad/fea_core/tests/bonded.rs:277:5:
+restored, byte-identical

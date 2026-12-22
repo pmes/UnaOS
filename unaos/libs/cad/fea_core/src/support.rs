@@ -322,7 +322,7 @@ pub(crate) fn roller_edge_list(s: &Study, fits: &[Option<Cylinder>]) -> Vec<(Rol
     use alloc::collections::BTreeMap;
     let m = s.mesh;
     // VUGSTUDYNAMES (SR1364): the held faces by body Id (`frames` refused every word that does not resolve first).
-    let held: Vec<volmesh_core::Id> = s.supports.iter().filter_map(|sp| sp.face()).filter_map(|r| face_id(m, r, "support", 0).ok()).collect();
+    let held: Vec<volmesh_core::Id> = s.supports.iter().enumerate().filter_map(|(i, sp)| s.face_id(sp.face()?, "support", i).ok()).collect();
     let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
     for (ti, b) in m.boundary.iter().enumerate() {
         for k in 0..3 {
@@ -338,7 +338,7 @@ pub(crate) fn roller_edge_list(s: &Study, fits: &[Option<Cylinder>]) -> Vec<(Rol
             Support::Cylinder { face, radial: true, axial: false, tangential: false } => face,
             _ => continue,
         };
-        let Ok(fid) = face_id(m, face, "support", si) else { continue };
+        let Ok(fid) = s.face_id(face, "support", si) else { continue };
         let fit = fits.get(si).copied().flatten();
         for (&(p, q), tris) in &edges {
             for &tr in tris {
@@ -447,7 +447,7 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
     for (si, sup) in s.supports.iter().enumerate() {
         match sup.face() {
             Some(face) => {
-                let t = tris_of(a, face_id(s.mesh, face, "support", si)?);
+                let t = tris_of(a, s.face_id(face, "support", si)?);
                 if t.is_empty() {
                     return Err(no_tris(face, "support", si));
                 }
@@ -460,7 +460,7 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
     for (li, load) in s.loads.iter().enumerate() {
         match load.face() {
             Some(face) => {
-                let id = face_id(s.mesh, face, "load", li)?;
+                let id = s.face_id(face, "load", li)?;
                 let t = tris_of(a, id);
                 if t.is_empty() {
                     return Err(no_tris(face, "load", li));
@@ -468,7 +468,7 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
                 // VUGSTUDYNAMES (SR1364): one FACE, however its words are spelled (two words, one face, are caught).
                 for (si, sup) in s.supports.iter().enumerate() {
                     if let Some(sf) = sup.face() {
-                        if face_id(s.mesh, sf, "support", si)? == id {
+                        if s.face_id(sf, "support", si)? == id {
                             return Err(FeaError::LoadOnSupport { load: li, support: si, face: face.clone() });
                         }
                     }

@@ -16,8 +16,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use geom_core::{Tol, Vec3};
-use material_core::{Field, Model, Voigt6};
+use geom_core::{Mat3, Tol, Vec3};
+use material_core::{Field, Material, Model, Voigt6};
 
 use crate::element::{b_at, check_coords, stiffness_rule, xi_of};
 use crate::shape::Order;
@@ -38,11 +38,16 @@ pub fn delta(s: &Study) -> Option<f64> {
 /// The free thermal strain of the study in the part frame (all zero, exactly, without a temperature), and whether a
 /// figure it used is recalled.
 pub fn strain(s: &Study) -> Result<([f64; 6], bool), FeaError> {
-    let Some(dt) = delta(s) else { return Ok(([0.0; 6], false)) };
+    strain_of(s.material, s.build.as_ref(), delta(s))
+}
+
+/// FEA-MULTIMATERIAL (SR1586): [`strain`] of one material in its own build orientation under the change `dt`: each body of
+/// a bonded study expands by its own figure.
+pub fn strain_of(m: &Material, build: Option<&Mat3>, dt: Option<f64>) -> Result<([f64; 6], bool), FeaError> {
+    let Some(dt) = dt else { return Ok(([0.0; 6], false)) };
     if !dt.is_finite() {
         return Err(FeaError::NonFinite { what: "temperature", index: 0 });
     }
-    let m = s.material;
     match &m.model {
         Model::Isotropic(_) => {
             let a = m.field(Field::Expansion)?;
@@ -51,7 +56,7 @@ pub fn strain(s: &Study) -> Result<([f64; 6], bool), FeaError> {
         }
         Model::Transverse(_) => {
             let (axy, az) = (m.field(Field::ExpansionXy)?, m.field(Field::ExpansionZ)?);
-            let n = s.build.as_ref().map_or(Vec3::Z, |r| r.mul_vec3(Vec3::Z));
+            let n = build.map_or(Vec3::Z, |r| r.mul_vec3(Vec3::Z));
             let (p, q) = (axy.value() * dt, (az.value() - axy.value()) * dt);
             let t = |i: f64, j: f64| q * i * j;
             Ok((

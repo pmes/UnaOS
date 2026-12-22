@@ -11,7 +11,7 @@
 //! (Zienkiewicz-Zhu is plan arc A6's, with the estimator). At a geometry discontinuity (the held edge of a clamp, a
 //! re-entrant corner) the average mixes elements around a singular point, so the value there depends on the mesh and does
 //! not converge: a worst point on, or in an element touching, a Fixed face or a Point support is flagged `on_support`. At a material discontinuity it would smear the
-//! jump; a study has one material, so there is none (a multi-material study must average per material, owed).
+//! jump; this file's study has one material, so there is none (a bonded study averages each body alone: crate::bonded).
 //!
 //! THE REPORTED FIELD is this average (`nodal_stress`, `nodal_von_mises`, `worst`, `safety`). VUGFEAESTIMATE (LEDGER
 //! SR1335) adds the superconvergent patch recovery BESIDE it in [`ErrorEstimate`], with the worst point and the factor
@@ -25,9 +25,10 @@ use alloc::vec::Vec;
 
 use geom_core::Vec3;
 use geom_core::linalg::{Precond, SymCsr};
-use material_core::{Derived, Field, MaterialError, Strength, Voigt6};
+use material_core::{Field, MaterialError, Strength, Voigt6};
 
 use crate::FeaError;
+use crate::assemble::Mats;
 use crate::coarse::{MeshTooCoarse, coarse};
 use crate::element::{GaussStress, b_matrix, gauss_stress_th, volume};
 use crate::estimate::{self, Patches};
@@ -366,7 +367,7 @@ fn v3(u: &[f64], i: usize) -> Vec3 {
 /// Mises, the singular-suspect flags, the reactions), the coarse-mesh flags, the estimate's exact bytes
 /// (`estimate::bytes`), and, BY BOUND, one element's transients (its coordinates, displacements, Gauss list) and the two
 /// factor-of-safety note lines.
-fn result_bytes(s: &Study, a: &Active, held: usize, gauss: usize, coarse: usize) -> usize {
+pub(crate) fn result_bytes(s: &Study, a: &Active, held: usize, gauss: usize, coarse: usize) -> usize {
     const F: usize = core::mem::size_of::<f64>();
     let nn = a.nodes.len();
     let m = a.order.nodes();
@@ -392,7 +393,7 @@ pub(crate) fn results(
     s: &Study,
     a: &Active,
     fr: &Frames,
-    d: &Derived<Voigt6>,
+    d: &Mats,
     f: &[f64],
     sv: Solved,
     recalled_in: bool,
@@ -404,7 +405,6 @@ pub(crate) fn results(
         return Err(stop);
     }
     let nn = a.nodes.len();
-    let m = a.order.nodes();
     let u = &sv.u;
     // The coarse-mesh flags first (they read the mesh alone; their transients sit beside K and u only).
     let coarse = coarse(s)?;
@@ -422,6 +422,64 @@ pub(crate) fn results(
     }
     // Gauss points and the recovered nodal field; FEA-THERMAL (SR1518): every stress D (B u − eps_th).
     let (th, _) = crate::thermal::strain(s)?;
+    let d = d.at(0);
+    let Field1 { gauss, nodal_stress, nodal_von_mises, volume: total_volume, peak_gauss } = field(a, u, d, &th, gauss_count, s.tol)?;
+    // Singular-suspect: on a Fixed face, a Point support or a singular roller edge, or in an element touching one.
+    let suspect = suspect_of(a, &|i| fr.singular_suspect(i));
+    let worst = worst_of(a, &nodal_stress, &nodal_von_mises, &suspect, None);
+    // Safety and the outside-linear flag.
+    let mut recalled = recalled_in;
+    let safety = safety_of(s, a, &nodal_stress, &nodal_von_mises, &suspect, &worst, None, recalled_in);
+    if let Ok(sf) = &safety {
+        recalled |= sf.strength.recalled;
+    }
+    let (displacement, pd) = displacement_of(a, u);
+    let outside_linear = outside(s, &worst, &pd, centre(a).1);
+    let Mechanics { reactions, balance, energy, work, floor } = mechanics(s, a, fr, f, &sv)?;
+    // The estimate's bytes were counted in the result stage above.
+    if !watch(crate::Progress { stage: crate::Stage::Recovering, fraction: Some(0.5), work: None }) {
+        return Err(stop);
+    }
+    let estimate = estimated(s, a, &gauss, &displacement, d, &th, energy, &worst, &suspect, None, recalled_in)?;
+    let cost = cost_of(&sv, nn, need, floor);
+    Ok(StudyResult {
+        order: a.order,
+        displacement,
+        gauss,
+        nodal_stress,
+        nodal_von_mises,
+        worst,
+        peak_gauss,
+        safety,
+        outside_linear,
+        reactions,
+        balance,
+        energy,
+        work,
+        cost,
+        recalled,
+        peak_displacement: pd,
+        volume: total_volume,
+        size: libm::cbrt(total_volume / a.elements() as f64),
+        estimate,
+        unbounded: !coarse.is_empty(),
+        coarse,
+    })
+}
+
+/// The field half of a result: the Gauss points, the volume-averaged nodal stress and its von Mises.
+pub(crate) struct Field1 {
+    pub gauss: Vec<(u32, GaussStress)>,
+    pub nodal_stress: Vec<[f64; 6]>,
+    pub nodal_von_mises: Vec<f64>,
+    pub volume: f64,
+    pub peak_gauss: (usize, f64),
+}
+
+/// [`Field1`] of the displacement `u` on ONE body `a` of stiffness `d` and free thermal strain `th`.
+pub(crate) fn field(a: &Active, u: &[f64], d: &Voigt6, th: &[f64; 6], gauss_count: usize, tol: geom_core::Tol) -> Result<Field1, FeaError> {
+    let nn = a.nodes.len();
+    let m = a.order.nodes();
     let mut gauss = Vec::with_capacity(gauss_count);
     let mut sum = vec![[0.0f64; 6]; nn];
     let mut wsum = vec![0.0f64; nn];
@@ -430,10 +488,10 @@ pub(crate) fn results(
         let coords = a.coords(e);
         let cell = a.cell(e);
         let ue: Vec<f64> = cell.iter().flat_map(|&i| [u[3 * i], u[3 * i + 1], u[3 * i + 2]]).collect();
-        for g in gauss_stress_th(a.order, &coords, &d.value, &ue, &th, e, s.tol)? {
+        for g in gauss_stress_th(a.order, &coords, d, &ue, th, e, tol)? {
             gauss.push((e as u32, g));
         }
-        let vol = volume(a.order, &coords, e, s.tol)?;
+        let vol = volume(a.order, &coords, e, tol)?;
         total_volume += vol;
         for k in 0..m {
             let bm = b_matrix(a.order, &coords, node_xi(k), e, k)?;
@@ -442,7 +500,7 @@ pub(crate) fn results(
                 *st = (0..bm.cols).map(|c| bm.b[r][c] * ue[c]).sum();
             }
             let node = cell[k];
-            let sk = crate::element::stress_of(&d.value, &strain, &th);
+            let sk = crate::element::stress_of(d, &strain, th);
             for r in 0..6 {
                 sum[node][r] += vol * sk[r];
             }
@@ -454,17 +512,6 @@ pub(crate) fn results(
     drop(sum);
     drop(wsum);
     let nodal_von_mises: Vec<f64> = nodal_stress.iter().map(von_mises).collect();
-    // Singular-suspect: on a Fixed face, a Point support or a singular roller edge, or in an element touching one.
-    let mut suspect = vec![false; nn];
-    for e in 0..a.elements() {
-        let cell = a.cell(e);
-        if cell.iter().any(|&i| fr.singular_suspect(i)) {
-            for &i in cell {
-                suspect[i] = true;
-            }
-        }
-    }
-    let worst = worst_of(a, &nodal_stress, &nodal_von_mises, &suspect);
     let mut peak_gauss = (0usize, 0.0f64);
     for (e, g) in &gauss {
         let v = von_mises(&g.stress);
@@ -472,12 +519,26 @@ pub(crate) fn results(
             peak_gauss = (*e as usize, v);
         }
     }
-    // Safety and the outside-linear flag.
-    let mut recalled = recalled_in;
-    let safety = safety_of(s, a, &nodal_stress, &nodal_von_mises, &suspect, &worst, recalled_in);
-    if let Ok(sf) = &safety {
-        recalled |= sf.strength.recalled;
+    Ok(Field1 { gauss, nodal_stress, nodal_von_mises, volume: total_volume, peak_gauss })
+}
+
+/// Every node of an element holding a node `bad` names (one element layer).
+pub(crate) fn suspect_of(a: &Active, bad: &dyn Fn(usize) -> bool) -> Vec<bool> {
+    let mut suspect = vec![false; a.nodes.len()];
+    for e in 0..a.elements() {
+        let cell = a.cell(e);
+        if cell.iter().any(|&i| bad(i)) {
+            for &i in cell {
+                suspect[i] = true;
+            }
+        }
     }
+    suspect
+}
+
+/// Each node's displacement and the largest.
+pub(crate) fn displacement_of(a: &Active, u: &[f64]) -> (Vec<Vec3>, Peak) {
+    let nn = a.nodes.len();
     let displacement: Vec<Vec3> = (0..nn).map(|i| v3(u, i)).collect();
     let mut pd = Peak { node: 0, point: a.nodes[0], value: 0.0 };
     for (i, d) in displacement.iter().enumerate() {
@@ -485,7 +546,21 @@ pub(crate) fn results(
             pd = Peak { node: i, point: a.nodes[i], value: d.mag() };
         }
     }
-    let outside_linear = outside(s, a, &worst, &pd);
+    (displacement, pd)
+}
+
+/// The mechanics half of a result, one per solve whatever the bodies: the reactions, the balance, the energy.
+pub(crate) struct Mechanics {
+    pub reactions: Vec<Reaction>,
+    pub balance: Balance,
+    pub energy: f64,
+    pub work: Work,
+    pub floor: Option<FloorStop>,
+}
+
+pub(crate) fn mechanics(s: &Study, a: &Active, fr: &Frames, f: &[f64], sv: &Solved) -> Result<Mechanics, FeaError> {
+    let nn = a.nodes.len();
+    let u = &sv.u;
     // Reactions, projected onto each node's held directions, and the balance.
     let mut ku = vec![0.0f64; u.len()];
     sv.k.mul(u, &mut ku)?;
@@ -575,19 +650,34 @@ pub(crate) fn results(
             re.pin = Some(PinReaction { axis: c.axis, point: c.point, axial, radial, shear, direction });
         }
     }
-    // The estimate's bytes were counted in the result stage above.
-    if !watch(crate::Progress { stage: crate::Stage::Recovering, fraction: Some(0.5), work: None }) {
-        return Err(stop);
-    }
-    let (recovered, patches) = estimate::recover(a, &gauss, s.tol)?;
+    Ok(Mechanics { reactions, balance, energy, work, floor })
+}
+
+/// The recovered field and the energy-norm estimate of ONE body: `energy` its strain energy, `skip` the nodes its peaks
+/// leave out (crate::bonded; None on one body).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn estimated(
+    s: &Study,
+    a: &Active,
+    gauss: &[(u32, GaussStress)],
+    displacement: &[Vec3],
+    d: &Voigt6,
+    th: &[f64; 6],
+    energy: f64,
+    worst: &Worst,
+    suspect: &[bool],
+    skip: Option<&[bool]>,
+    recalled_in: bool,
+) -> Result<ErrorEstimate, FeaError> {
+    let (recovered, patches) = estimate::recover(a, gauss, s.tol)?;
     let sc = estimate::compliance(s.material, s.build.as_ref())?;
-    let eta2 = estimate::eta_squared(a, &displacement, &d.value, &sc.value, &recovered, &th)?;
+    let eta2 = estimate::eta_squared(a, displacement, d, &sc.value, &recovered, th)?;
     let eta = libm::sqrt(eta2.iter().sum::<f64>());
     let un2 = 2.0 * energy;
     let recovered_von_mises: Vec<f64> = recovered.iter().map(von_mises).collect();
-    let recovered_worst = worst_of(a, &recovered, &recovered_von_mises, &suspect);
-    let recovered_safety = safety_of(s, a, &recovered, &recovered_von_mises, &suspect, &recovered_worst, recalled_in);
-    let estimate = ErrorEstimate {
+    let recovered_worst = worst_of(a, &recovered, &recovered_von_mises, suspect, skip);
+    let recovered_safety = safety_of(s, a, &recovered, &recovered_von_mises, suspect, &recovered_worst, skip, recalled_in);
+    Ok(ErrorEstimate {
         peak_gap: (recovered_worst.von_mises - worst.von_mises) / worst.von_mises,
         recovered,
         recovered_von_mises,
@@ -598,8 +688,11 @@ pub(crate) fn results(
         energy_norm: libm::sqrt(un2.max(0.0)),
         relative: eta / libm::sqrt(un2 + eta * eta),
         patches,
-    };
-    let cost = Cost {
+    })
+}
+
+pub(crate) fn cost_of(sv: &Solved, nn: usize, need: usize, floor: Option<FloorStop>) -> Cost {
+    Cost {
         nodes: nn,
         elements: sv.elements,
         dofs: 3 * nn,
@@ -613,38 +706,16 @@ pub(crate) fn results(
         rebalanced: false,
         fell_back: sv.fell_back,
         floor,
-    };
-    Ok(StudyResult {
-        order: a.order,
-        displacement,
-        gauss,
-        nodal_stress,
-        nodal_von_mises,
-        worst,
-        peak_gauss,
-        safety,
-        outside_linear,
-        reactions,
-        balance,
-        energy,
-        work,
-        cost,
-        recalled,
-        peak_displacement: pd,
-        volume: total_volume,
-        size: libm::cbrt(total_volume / a.elements() as f64),
-        estimate,
-        unbounded: !coarse.is_empty(),
-        coarse,
-    })
+    }
 }
 
 /// The node of the highest von Mises of `field` (the first on a tie), its principal stresses and its singular-suspect
 /// flag.
-fn worst_of(a: &Active, field: &[[f64; 6]], vm: &[f64], suspect: &[bool]) -> Worst {
-    let mut wn = 0usize;
-    for i in 1..vm.len() {
-        if vm[i] > vm[wn] {
+pub(crate) fn worst_of(a: &Active, field: &[[f64; 6]], vm: &[f64], suspect: &[bool], skip: Option<&[bool]>) -> Worst {
+    let left = |i: usize| skip.is_some_and(|k| k[i]);
+    let mut wn = (0..vm.len()).find(|&i| !left(i)).unwrap_or(0);
+    for i in wn + 1..vm.len() {
+        if !left(i) && vm[i] > vm[wn] {
             wn = i;
         }
     }
@@ -653,13 +724,14 @@ fn worst_of(a: &Active, field: &[[f64; 6]], vm: &[f64], suspect: &[bool]) -> Wor
 
 /// The factor of safety of `field` against material_core's design strength (von Mises for a yield strength, the largest
 /// principal stress otherwise).
-fn safety_of(
+pub(crate) fn safety_of(
     s: &Study,
     a: &Active,
     field: &[[f64; 6]],
     vm: &[f64],
     suspect: &[bool],
     worst: &Worst,
+    skip: Option<&[bool]>,
     recalled_in: bool,
 ) -> Result<Safety, MaterialError> {
     s.material.design_strength(s.process).map(|st| {
@@ -667,7 +739,7 @@ fn safety_of(
             (Criterion::VonMises, worst.node, vm[worst.node])
         } else {
             let mut best = (0usize, f64::NEG_INFINITY);
-            for (i, ns) in field.iter().enumerate() {
+            for (i, ns) in field.iter().enumerate().filter(|&(i, _)| !skip.is_some_and(|k| k[i])) {
                 let s1 = principal(ns).values[0];
                 if s1 > best.1 {
                     best = (i, s1);
@@ -689,14 +761,13 @@ fn safety_of(
 }
 
 /// The outside-linear tests (plan §3.3) at the study's thresholds.
-fn outside(s: &Study, a: &Active, worst: &Worst, pd: &Peak) -> Option<OutsideLinear> {
+pub(crate) fn outside(s: &Study, worst: &Worst, pd: &Peak, diagonal: f64) -> Option<OutsideLinear> {
     let yield_strength = s.material.field(Field::Yield).ok().map(|y| y.value());
     let young = s.material.field(Field::Young).ok().map(|y| y.value());
     let strain = match (yield_strength, young) {
         (Some(y), Some(e)) => Some(Exceeds { value: worst.von_mises / e, limit: s.linear_strain * y / e, at: worst.point }),
         _ => None,
     };
-    let (_, diagonal) = centre(a);
     let displacement = Exceeds { value: pd.value, limit: s.linear_displacement * diagonal, at: pd.point };
     let st = strain.is_some_and(|x| x.value > x.limit);
     let dt = displacement.value > displacement.limit;

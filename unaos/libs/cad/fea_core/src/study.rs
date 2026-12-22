@@ -39,7 +39,7 @@ use material_core::{Material, Process};
 use volmesh_core::{Id, Ref, VolMesh};
 
 use crate::FeaError;
-use crate::assemble::constitutive;
+use crate::assemble::{Mats, constitutive};
 use crate::load::{bearing_coefficients, bearing_traction, body_force, face_pressure, face_traction, face_traction_field, remote_traction};
 use crate::result::{self, StudyResult};
 use crate::shape::Order;
@@ -316,6 +316,8 @@ pub struct Study<'a> {
     pub linear_strain: f64,
     /// Outside linear when the peak displacement exceeds this fraction of the bounding diagonal.
     pub linear_displacement: f64,
+    /// FEA-MULTIMATERIAL (LEDGER SR1586): the bodies of a bonded study's whole ([`crate::bonded`] builds it); None: one body.
+    pub(crate) parts: Option<&'a crate::bonded::Parts<'a>>,
 }
 
 impl<'a> Study<'a> {
@@ -346,7 +348,40 @@ impl<'a> Study<'a> {
             roller_edge_deg: ROLLER_EDGE_DEG,
             linear_strain: LINEAR_STRAIN,
             linear_displacement: LINEAR_DISPLACEMENT,
+            parts: None,
         }
+    }
+
+    /// THE face a support's or load's word names (`crate::support::face_id`), on a bonded study's whole on the body the
+    /// item is on.
+    pub(crate) fn face_id(&self, r: &Ref, item: &'static str, index: usize) -> Result<Id, FeaError> {
+        match self.parts {
+            None => support::face_id(self.mesh, r, item, index),
+            Some(p) => p.face_id(r, item, index),
+        }
+    }
+
+    /// Each body's material and build orientation (one body: the study's own).
+    fn materials(&self) -> Vec<(&'a Material, Option<Mat3>)> {
+        match self.parts {
+            None => vec![(self.material, self.build)],
+            Some(p) => p.bodies.iter().map(|b| (b.material, b.build)).collect(),
+        }
+    }
+
+    /// The body element `e` is in (0 on one body).
+    fn body_of(&self, e: usize) -> usize {
+        self.parts.map_or(0, |p| p.of[e] as usize)
+    }
+
+    /// Every element's stiffness.
+    pub(crate) fn mats(&self) -> Result<Mats, FeaError> {
+        let Some(p) = self.parts else {
+            return Ok(Mats { first: constitutive(self.material, self.build.as_ref())?, more: Vec::new(), of: Vec::new() });
+        };
+        let of = |b: &crate::bonded::BondedBody| constitutive(b.material, b.build.as_ref());
+        let more = p.bodies[1..].iter().map(of).collect::<Result<Vec<_>, _>>()?;
+        Ok(Mats { first: of(&p.bodies[0])?, more, of: p.of.clone() })
     }
 }
 
@@ -522,11 +557,14 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
                 if !g.is_finite() {
                     return Err(FeaError::NonFinite { what: "load", index: li });
                 }
-                let rho = s.material.density()?;
-                recalled |= rho.recalled;
-                let b = g * rho.value;
+                let mut b = Vec::new();
+                for (m, _) in s.materials() {
+                    let rho = m.density()?;
+                    recalled |= rho.recalled;
+                    b.push(g * rho.value);
+                }
                 for e in 0..a.elements() {
-                    let fe = body_force(a.order, &a.coords(e), b, e, s.tol)?;
+                    let fe = body_force(a.order, &a.coords(e), b[s.body_of(e)], e, s.tol)?;
                     add(&mut f, a.cell(e), &fe);
                 }
             }
@@ -545,11 +583,15 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
 
 /// FEA-THERMAL (SR1518): the thermal load of the study's summed temperature change, added once.
 fn thermal_load(s: &Study, a: &Active, f: &mut [f64], recalled: &mut bool) -> Result<(), FeaError> {
-    let (th, rec) = crate::thermal::strain(s)?;
-    *recalled |= rec;
-    let d = constitutive(s.material, s.build.as_ref())?;
+    let mut th = Vec::new();
+    for (m, b) in s.materials() {
+        let (t, rec) = crate::thermal::strain_of(m, b.as_ref(), crate::thermal::delta(s))?;
+        *recalled |= rec;
+        th.push(t);
+    }
+    let d = s.mats()?;
     for e in 0..a.elements() {
-        let fe = crate::thermal::force(a.order, &a.coords(e), &d.value, &th, e, s.tol)?;
+        let fe = crate::thermal::force(a.order, &a.coords(e), d.at(e), &th[s.body_of(e)], e, s.tol)?;
         for (k, &node) in a.cell(e).iter().enumerate() {
             for c in 0..3 {
                 f[3 * node + c] += fe[3 * k + c];
@@ -599,6 +641,22 @@ pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
 /// recovery; false stops the study: `FeaError::Stopped { stage }`, no result, every buffer dropped (no thread: the
 /// caller's closure is the only seam). A watch that always continues is [`run`], bit for bit.
 pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result<StudyResult, FeaError> {
+    run_with(s, watch, &result::results, |r| &mut r.cost)
+}
+
+/// What turns a solve into a result: the study, its view, frames, stiffnesses and load, the solve, whether a figure was
+/// recalled, the bytes held, the watch.
+pub(crate) type Finish<'f, R> =
+    dyn Fn(&Study, &Active, &support::Frames, &Mats, &[f64], solve::Solved, bool, usize, &mut dyn FnMut(Progress) -> bool) -> Result<R, FeaError> + 'f;
+
+/// FEA-MULTIMATERIAL (SR1586): THE road of a static study, [`run_watched`]'s whole, its last step `finish`'s: one body's
+/// `result::results`, a bonded study's `bonded::results`. `cost` reaches the result's cost (the fallbacks are said there).
+pub(crate) fn run_with<R>(
+    s: &Study,
+    watch: &mut dyn FnMut(Progress) -> bool,
+    finish: &Finish<'_, R>,
+    cost: fn(&mut R) -> &mut result::Cost,
+) -> Result<R, FeaError> {
     // FEA-RESULT-BYTES (VUGFEASUPPORTS): the resolution stage's vectors (the active connectivity and faces, the node
     // frames) are checked against the budget BEFORE they are allocated, from the mesh's counts; once built, their exact
     // capacities (with the load lists, the fits, the prescribed values and the load vector) are the BASE every later
@@ -608,14 +666,14 @@ pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result
     if !modes.is_empty() {
         return Err(FeaError::Unconstrained { modes });
     }
-    let d = constitutive(s.material, s.build.as_ref())?;
+    let d = s.mats()?;
     // NoLoad (VUGFEASUPPORTS): no load AND no prescribed motion. A study held at a moved face and loaded by nothing
     // else is legal: the motion is its load.
     let moving = frames.moved.is_some();
     if s.loads.is_empty() && !moving {
         return Err(FeaError::NoLoad);
     }
-    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(a.dofs().saturating_mul(core::mem::size_of::<f64>()));
+    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(a.dofs().saturating_mul(core::mem::size_of::<f64>())).saturating_add(s.parts.map_or(0, |p| p.bytes));
     if base > s.budget {
         return Err(FeaError::TooLarge { elements: a.elements(), dofs: a.dofs(), bytes: base, budget: s.budget });
     }
@@ -623,8 +681,8 @@ pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result
     if f.iter().all(|&v| v == 0.0) && !moving {
         return Err(FeaError::NoLoad);
     }
-    let recalled = d.recalled || rho_recalled;
-    let (first, road) = answer(s, &a, &frames, &d, &f, base, recalled, watch);
+    let recalled = d.recalled() || rho_recalled;
+    let (first, road) = answer(s, &a, &frames, &d, &f, base, recalled, watch, finish, cost);
     match first {
         // FEA-SCALE SR1470 (C8): Auto's direct answer that misses the balance (the envelope's rounding on a thin part:
         // the 120 x 60 x 2 bending plate measured force_rel 5.5e-9) is no refused study: PCG answers, and says so.
@@ -632,9 +690,9 @@ pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result
         Err(first @ FeaError::Unbalanced { .. }) if s.road == Road::Auto && road == Some(Road::Envelope) => {
             let mut p = s.clone();
             p.road = Road::Pcg;
-            match answer(&p, &a, &frames, &d, &f, base, recalled, watch).0 {
+            match answer(&p, &a, &frames, &d, &f, base, recalled, watch, finish, cost).0 {
                 Ok(mut r) => {
-                    r.cost.fell_back = true;
+                    cost(&mut r).fell_back = true;
                     Ok(r)
                 }
                 Err(FeaError::Solve(_)) | Err(FeaError::Unbalanced { .. }) => Err(first),
@@ -648,23 +706,25 @@ pub fn run_watched(s: &Study, watch: &mut dyn FnMut(Progress) -> bool) -> Result
 /// One solve and its result, with FEA-BALANCE-PCG-MARGIN's re-solve (SR1472); beside it the road the solve took
 /// (None when the solve itself refused).
 #[allow(clippy::too_many_arguments)]
-fn answer(
+fn answer<R>(
     s: &Study,
     a: &Active,
     frames: &support::Frames,
-    d: &material_core::Derived<material_core::Voigt6>,
+    d: &Mats,
     f: &[f64],
     base: usize,
     recalled: bool,
     watch: &mut dyn FnMut(Progress) -> bool,
-) -> (Result<StudyResult, FeaError>, Option<Road>) {
+    finish: &Finish<'_, R>,
+    cost: fn(&mut R) -> &mut result::Cost,
+) -> (Result<R, FeaError>, Option<Road>) {
     let solved = match solve::solve(s, a, frames, d, f, base, watch) {
         Ok(v) => v,
         Err(e) => return (Err(e), None),
     };
     let road = solved.road;
     let pcg = road == Road::Pcg;
-    let r = match result::results(s, a, frames, d, f, solved, recalled, base, watch) {
+    let r = match finish(s, a, frames, d, f, solved, recalled, base, watch) {
         // FEA-BALANCE-PCG-MARGIN (SR1472): a PCG answer that missed the balance by rounding (within BALANCE_MARGIN of the
         // tolerance) is solved once more with the stop tightened by BALANCE_MARGIN; the first refusal stands when that
         // cannot answer. A miss past the margin is no rounding (a loose stop): refused at once, as before.
@@ -676,9 +736,9 @@ fn answer(
                 Err(FeaError::Solve(geom_core::linalg::SolveRefusal::NotConverged { .. })) => return (Err(first), Some(road)),
                 Err(e) => return (Err(e), Some(road)),
             };
-            match result::results(&tight, a, frames, d, f, solved, recalled, base, watch) {
+            match finish(&tight, a, frames, d, f, solved, recalled, base, watch) {
                 Ok(mut r) => {
-                    r.cost.rebalanced = true;
+                    cost(&mut r).rebalanced = true;
                     Ok(r)
                 }
                 Err(FeaError::Unbalanced { .. }) => Err(first),

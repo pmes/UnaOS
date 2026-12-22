@@ -265,7 +265,7 @@ pub fn singular_static(s: &Study, r: &StudyResult) -> Option<Singular> {
     let one = r.size * r.size;
     for l in &s.loads {
         let Some(face) = l.face() else { continue };
-        let Ok(id) = crate::support::face_id(s.mesh, face, "load", 0) else { continue };
+        let Ok(id) = s.face_id(face, "load", 0) else { continue };
         let mut area = 0.0;
         let mut touches = false;
         for b in s.mesh.boundary.iter().filter(|b| b.face == id) {

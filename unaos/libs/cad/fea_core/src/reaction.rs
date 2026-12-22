@@ -66,18 +66,23 @@ impl Reactions {
 
 /// The reactions of `r`, the static result of `s` (the same study, mesh and supports).
 pub fn reactions(s: &Study, r: &StudyResult) -> Result<Reactions, FeaError> {
+    said(s, &r.reactions, &r.balance)
+}
+
+/// [`reactions`] from the raw per-support totals and the balance (FEA-MULTIMATERIAL SR1586: a bonded study's whole).
+pub(crate) fn said(s: &Study, totals: &[crate::Reaction], balance: &Balance) -> Result<Reactions, FeaError> {
     let a = active(s)?;
-    let o = r.balance.centre;
+    let o = balance.centre;
     let mut nodes_of: Vec<Vec<usize>> = Vec::with_capacity(s.supports.len());
     let mut supports = Vec::with_capacity(s.supports.len());
     for (si, sup) in s.supports.iter().enumerate() {
-        let re = r.reactions.iter().find(|x| x.support == si).copied();
+        let re = totals.iter().find(|x| x.support == si).copied();
         let (force, mo, pin) = re.map_or((Vec3::ZERO, Vec3::ZERO, None), |x| (x.force, x.moment, x.pin));
         let mut ids: Vec<usize> = Vec::new();
         let about = match (sup, sup.face()) {
             (Support::Point { at, .. } | Support::PointMoved { at, .. }, _) => *at,
             (_, Some(face)) => {
-                let id = crate::support::face_id(s.mesh, face, "support", si)?;
+                let id = s.face_id(face, "support", si)?;
                 let (mut area, mut c) = (0.0f64, Vec3::ZERO);
                 for (_, f) in a.faces.iter().filter(|(fid, _)| *fid == id) {
                     let (p, q, w) = (a.nodes[f[0]], a.nodes[f[1]], a.nodes[f[2]]);
@@ -106,7 +111,7 @@ pub fn reactions(s: &Study, r: &StudyResult) -> Result<Reactions, FeaError> {
             }
         }
     }
-    Ok(Reactions { supports, shared, balance: r.balance })
+    Ok(Reactions { supports, shared, balance: *balance })
 }
 
 /// A value rounded to four significant figures, its trailing zeros dropped ("1000", "2167", "0.7701", "38.5").
