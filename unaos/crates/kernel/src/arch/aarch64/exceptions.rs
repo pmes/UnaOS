@@ -858,7 +858,7 @@ extern "C" fn aarch64_fault_handler(kind: u64, sp: u64, frame: *mut u64) -> u64 
     }
     // STACKGUARDPAGE (SR10306): a kernel stack that ran out stops the machine under its own name.
     if kind == 0 {
-        super::kstack::overrun(esr, elr, far);
+        super::kstack::overrun(esr, elr, far, sp);
     }
     let what = match kind {
         0 => "SYNCHRONOUS",

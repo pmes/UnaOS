@@ -2552,4 +2552,4 @@ FORBID \[redzone\] cpu=[0-9]+ LOW-REDZONE TRAVERSED task=
 # --- STACKGUARDPAGE (LEDGER SR10306), TAIL-APPENDED: the emergency stacks and the static stack pool (arch/aarch64/kstack.rs).
 REQUIRE :: STACKEMERG: cores=[0-9]+ good=[0-9]+ -> PASS ::
 REQUIRE :: STACKPOOL: placed=4/4 returned=4/4 unguarded_peak=0 -> PASS ::
-FORBID \[stack\] (OVERFLOW|EMERGENCY SPENT|UNGUARDED)
+FORBID \[stack\] (OVERFLOW|GUARD HIT|EMERGENCY SPENT|UNGUARDED)

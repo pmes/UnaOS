@@ -12,9 +12,10 @@
 //!
 //! ```text
 //! [stack] UNGUARDED task=<name> size=<bytes> now=<n> peak=<n>
-//! [stack] pool slots=90 used=<n> peak=<n> unguarded=<n> returned=1       tests stackpool
+//! [stack] pool slots=90 used=<n> peak=<n> unguarded=<n> returned=1 blame=4/4   tests stackpool
 //! [stack] emerg cpu=<n> on_emerg=1 nested=1 regs=1 resumed=1            tests stackemerg, one line per core
 //! [stack] OVERFLOW task=<name>:<id> stack=<lo>..<hi> size=<n> fault=<far> pc=<elr> depth=<n> via=<sync|irq|serror> cpu=<n> stopped=<n>/<n> -> machine stopped
+//! [stack] GUARD HIT slot=<task>:<id> fault=<far> pc=<elr> sp=<sp> via=<..> cpu=<n> stopped=<n>/<n> -> machine stopped     SP was not in that slot
 //! [stack] EMERGENCY SPENT cpu=<n> sp=<sp> stack=<lo>..<hi> pc=<elr> fault=<far> esr=<esr> stopped=<n>/<n> -> machine stopped
 //! ```
 
@@ -229,7 +230,9 @@ impl Drop for KStack {
     }
 }
 
-/// `tests stackpool`: one stack of each size, taken and given back; each lies in its own slot, page-aligned.
+/// `tests stackpool`: one stack of each size, taken and given back; each lies in its own slot, page-aligned. And whom an
+/// overrun report would name (`blame`): the task for an SP in its guard page or its stack, nobody for one elsewhere or
+/// for a free slot.
 fn pool_fixture() {
     const ID: u64 = u64::MAX;
     let (mut placed, mut back) = (0, 0);
@@ -245,10 +248,13 @@ fn pool_fixture() {
             back += (TAKEN[class].load(Acquire) >> index & 1 == 0 || o.id.load(Relaxed) != ID) as usize;
         }
     }
+    let (lo, hi) = (0x10_0000, 0x10_4000);
+    let guard = lo - (ABSORBER + PAGE) as u64;
+    let blame = [ran_out(lo, hi, guard + 8), ran_out(lo, hi, hi - 64), !ran_out(lo, hi, guard - 16), !ran_out(lo, lo, lo)].iter().filter(|&&b| b).count();
     let n = CLASSES.len();
     let (_, peak) = unguarded();
-    serial_println!("[stack] pool slots={} used={} peak={} unguarded={} returned={}", SLOTS, USED.load(Relaxed), USED_PEAK.load(Relaxed), peak, (back == n) as u32);
-    serial_println!(":: STACKPOOL: placed={}/{} returned={}/{} unguarded_peak={} -> {} ::", placed, n, back, n, peak, if placed == n && back == n && peak == 0 { "PASS" } else { "FAIL" });
+    serial_println!("[stack] pool slots={} used={} peak={} unguarded={} returned={} blame={}/4", SLOTS, USED.load(Relaxed), USED_PEAK.load(Relaxed), peak, (back == n) as u32, blame);
+    serial_println!(":: STACKPOOL: placed={}/{} returned={}/{} unguarded_peak={} -> {} ::", placed, n, back, n, peak, if placed == n && back == n && peak == 0 && blame == 4 { "PASS" } else { "FAIL" });
 }
 
 // ── Stopping the machine ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -331,21 +337,36 @@ fn guard_of(addr: u64) -> Option<(&'static str, u64, u64, u64)> {
 
 /// `aarch64_fault_handler`'s question about every fault that is not healed: was it a kernel stack that ran out? If so this
 /// does not return: a kernel task cannot be unwound (it may hold any lock), so the machine stops, and says whose stack.
+/// `sp` is the interrupted stack pointer: a stray pointer can hit the guard page of a task that did nothing.
 /// Inert until the guard pages are taken out of the map: a mapped page does not fault.
-pub fn overrun(esr: u64, pc: u64, far: u64) {
+pub fn overrun(esr: u64, pc: u64, far: u64, sp: u64) {
     let ec = esr >> 26 & 0x3F;
     // A data abort in the kernel, with a valid FAR (ISS.FnV, bit 10).
     if ec == 0x25 && esr >> 10 & 1 == 0 {
         if let Some(hit) = guard_of(far) {
-            stop_for(hit, pc, far, super::exceptions::fault_via(pc));
+            stop_for(hit, pc, far, sp, super::exceptions::fault_via(pc));
             halt();
         }
     }
 }
 
-fn stop_for((name, id, lo, hi): (&'static str, u64, u64, u64), pc: u64, far: u64, via: &str) {
+/// Did the stack `lo..hi` run out, with SP at `sp`? Only if SP is in that slot, its guard page and absorber included, and
+/// the slot has a task. A frame larger than both puts SP in the slot below: then no name is certain.
+fn ran_out(lo: u64, hi: u64, sp: u64) -> bool {
+    hi > lo && (lo - (ABSORBER + PAGE) as u64..=hi).contains(&sp)
+}
+
+fn stop_for((name, id, lo, hi): (&'static str, u64, u64, u64), pc: u64, far: u64, sp: u64, via: &str) {
     crate::serial_ring::enter_panic_mode(); // before the first line: the task may have died holding the serial lock
     let (stopped, of) = stop_others();
+    if !ran_out(lo, hi, sp) {
+        serial_println!("[stack] GUARD HIT slot={}:{} fault={:#x} pc={:#x} sp={:#x} via={} cpu={} stopped={}/{} -> machine stopped", name, id, far, pc, sp, via, cpu_now(), stopped, of);
+        crate::video::fbcon::panic_screen();
+        serial_println!("UnaOS stopped.");
+        serial_println!("The kernel reached into memory it must not use.");
+        serial_println!("Turn the power off and on to start again.");
+        return;
+    }
     serial_println!("[stack] OVERFLOW task={}:{} stack={:#x}..{:#x} size={} fault={:#x} pc={:#x} depth={} via={} cpu={} stopped={}/{} -> machine stopped", name, id, lo, hi, hi - lo, far, pc, hi.wrapping_sub(far), via, cpu_now(), stopped, of);
     crate::video::fbcon::panic_screen();
     serial_println!("UnaOS stopped.");
@@ -393,7 +414,7 @@ pub fn probe_hit(imm: u64, sp: u64, frame: *mut u64) -> bool {
             // The report of an overrun first, on this task's own slot, named as the test it is.
             let hit = super::sched::current_stack_bounds().map(|(lo, _)| lo - ABSORBER as u64 - 8).and_then(|far| guard_of(far).map(|h| (h, far)));
             if let Some((h, far)) = hit {
-                stop_for(h, super::exceptions::syndrome().1, far, "test");
+                stop_for(h, super::exceptions::syndrome().1, far, sp, "test");
             }
             // SP to where the next push would leave the stack, and a fault there.
             core::arch::asm!("mov sp, {}", "brk #0x5e02", "b .", in(reg) lo + 512, options(noreturn));
