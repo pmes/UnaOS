@@ -2477,8 +2477,7 @@ fn worker_core() -> Option<usize> {
 #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "baremetal")))] // KEYBOOT3 (B856): widened in place — the Pi's unlock runs it too
 fn submit_worker(_: usize) {
     let Some(mut w) = WORK.lock().take() else {
-        BUSY.store(false, Ordering::Release);
-        return;
+        return; // its submit was released, or another worker took this one's: BUSY is that submit's, and its answer is due
     };
     let _ = crate::hidstall::scope_masked_take(); let _ = crate::hidstall::scope_masked_by(); let (out, kdf_ms, adduser_ms) = compute(&w); let (masked_ms, masked_by, on_cpu, pump_cpu) = submit_place(); // MASKCENSUS (B1028): the holder's window opens with the scope's. LOGINSTALL (B1008): as the inline arm (LINE-NEUTRAL fold, code first; body at the tail)
     w.pw = [0; FIELD_MAX];
