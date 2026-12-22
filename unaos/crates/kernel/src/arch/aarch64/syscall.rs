@@ -4567,9 +4567,44 @@ fn current_asid() -> u64 {
     ttbr0 >> 48
 }
 
-/// The slot row `fs::battery` asks about: the caller's ASID (0 for a kernel task).
+/// The slot row `fs::battery` asks about: the ASID of the calling TASK's own address space, 0 for a kernel task. Never
+/// `current_asid()`: a kernel task (the shell, a launcher) runs with whatever program's TTBR0 was live on its core, and a
+/// person's program it started would be marked as the battery's.
 pub fn battery_row() -> usize {
-    current_asid() as usize
+    super::sched::current_task_asid() as usize
+}
+
+/// BATTERY-SCOPE: a kernel task that is not the battery's launcher, on a core whose TTBR0 still carries a battery
+/// program's ASID (what `dispatch_next` leaves when that program blocks or is preempted), is not the battery: its row is
+/// 0, its names start at the volume's root, and a slot it claimed would not be marked. The register is set by hand (the
+/// live root with that ASID, IRQs masked, put back and the ASID flushed), so the leg does not wait for the coincidence.
+#[cfg(feature = "witness")]
+fn battery_scope_task(_: usize) {
+    let Some(row) = crate::fs::battery::marked_row() else {
+        serial_println!(":: BATTERY-SCOPE: -> SKIP reason=no-battery-program-ran ::");
+        return;
+    };
+    let (seen, got, ours);
+    {
+        let _irq = IrqGuard::mask_save();
+        let old: u64;
+        // SAFETY: the same translation root with another ASID, on this core only, IRQs masked; a kernel task reads no
+        // user address, kernel mappings are global, and the ASID's entries are flushed before the old value is relied on.
+        unsafe {
+            core::arch::asm!("mrs {}, TTBR0_EL1", out(reg) old, options(nomem, nostack, preserves_flags));
+            let stale = (old & 0x0000_FFFF_FFFF_FFFF) | ((row as u64) << 48);
+            core::arch::asm!("msr TTBR0_EL1, {}", "isb", in(reg) stale, options(nostack, preserves_flags));
+        }
+        seen = current_asid() as usize;
+        got = battery_row();
+        ours = crate::fs::battery::is_caller();
+        unsafe {
+            core::arch::asm!("msr TTBR0_EL1, {o}", "isb", "tlbi aside1is, {a}", "dsb ish", "isb",
+                o = in(reg) old, a = in(reg) (row as u64) << 48, options(nostack, preserves_flags));
+        }
+    }
+    let ok = seen == row && got == 0 && !ours;
+    serial_println!(":: BATTERY-SCOPE: kernel-task ttbr0-asid={} row={} battery={} -> {} ::", seen, got, if ours { "yes" } else { "no" }, if ok { "PASS" } else { "FAIL" });
 }
 
 /// `fs::battery` is about to delete the file whose entry is at (`dir_lba`, `dir_off`): drop its ownership rows, on the
@@ -16357,6 +16392,8 @@ pub fn u7_launcher(demo_cpu: usize) {
     if crate::fs::battery::ready("U11-reap") { u11reap_run(demo_cpu); }
     u7stk!("after:u11reap");
     if crate::fs::battery::ready("U6-grants") { uowner_run(demo_cpu); }
+    #[cfg(feature = "witness")]
+    super::sched::spawn_joinable("battery-scope", battery_scope_task, 0, demo_cpu).join();
     u7stk!("after:uowner");
     // F2 M3: after all 23 fixtures have exited, witness that FAT_MUTATION serializes the FAT-table RMW ACROSS
     // CORES (this task runs on `vcpu`; the worker on `demo_cpu` = online[0], always online). Runs LAST so it can

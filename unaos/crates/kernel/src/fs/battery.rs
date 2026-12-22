@@ -53,10 +53,21 @@ fn slot_marked() -> bool {
     SLOT.peek(crate::arch::syscall::battery_row()).is_some_and(|b| b.load(Ordering::Acquire))
 }
 
+/// Would a slot the caller claims now be the battery's?
+pub fn is_caller() -> bool {
+    STATE.load(Ordering::Acquire) == OPEN && (launcher() || slot_marked())
+}
+
+/// A row a battery program had (its mark stays until the slot is claimed again), for BATTERY-SCOPE.
+#[cfg(all(target_arch = "aarch64", feature = "witness"))]
+pub fn marked_row() -> Option<usize> {
+    (1..=crate::procslot::ROW_ID_MAX).find(|r| SLOT.peek(*r).is_some_and(|b| b.load(Ordering::Acquire)))
+}
+
 /// A slot was claimed (both arches' `slot_tables_warm`, before it can be dispatched): is it the battery's?
 pub fn slot_claimed(row: usize) {
     SLOT.warm(row);
-    let ours = STATE.load(Ordering::Acquire) == OPEN && (launcher() || slot_marked());
+    let ours = is_caller();
     if let Some(b) = SLOT.peek(row) {
         b.store(ours, Ordering::Release);
     }
