@@ -360,7 +360,7 @@ fn shift(b: &mut Brep, d: Vec3) {
 
 /// (name, vertices, edges, faces, volume bits, area bits, centroid bits): MEASURED at c83fa0188 (before SR1348) by a
 /// probe built against that tree (docs/dev/evidence/wave36-seat/vugmergeedge/probe-base.txt).
-const BASE: [(&str, usize, usize, usize, u64, u64, [u64; 3]); 11] = [
+const BASE: [(&str, usize, usize, usize, u64, u64, [u64; 3]); 10] = [
     ("cube minus cube through one face", 16, 24, 11, 0x401c000000000000, 0x403bfffffffffffe, [0x3ff0000000000000, 0x3ff0000000000000, 0x3fedb6db6db6db6a]),
     ("cube union offset cube", 20, 30, 12, 0x402dffffffffffff, 0x4044ffffffffffff, [0x3ff8000000000000, 0x3ff8000000000000, 0x3ff8000000000000]),
     ("cube common offset cube", 8, 12, 6, 0x3ff0000000000001, 0x4017fffffffffffe, [0x3ff8000000000000, 0x3ff8000000000000, 0x3ff8000000000000]),
@@ -371,7 +371,6 @@ const BASE: [(&str, usize, usize, usize, u64, u64, [u64; 3]); 11] = [
     ("box boss", 16, 24, 11, 0x40c837fffffffffe, 0x40af180000000001, [0x4033ad6b5ad6b5ad, 0x402d9ce739ce739d, 0x4014f7bdef7bdef8]),
     ("cylinder boss", 10, 15, 8, 0x40c85b9e9435ff25, 0x40af28fdb9effea4, [0x4034000000000000, 0x402e000000000000, 0x4015358b18e8eadd]),
     ("notch", 14, 21, 9, 0x401bfffffffffffe, 0x4037ffffffffffff, [0x3fedb6db6db6db6d, 0x3fedb6db6db6db6f, 0x3fedb6db6db6db6d]),
-    ("stacked seams apart", 4, 6, 4, 0x4055fdbbe9bba77e, 0x405c463abeccb2aa, [0xbcd0000000000000, 0x3cd0000000000000, 0x400c000000000001]),
 ];
 
 #[test]
@@ -381,7 +380,7 @@ fn a_boolean_that_needs_no_merge_is_bit_identical_to_before() {
     shift(&mut tool, Vec3::new(2.0, 2.0, -1.0));
     let mut thru = box_(1.0, 1.0, 2.0, T).unwrap();
     shift(&mut thru, Vec3::new(0.5, 0.5, 1.0));
-    let runs: [(&str, Brep, Brep, Op); 11] = [
+    let runs: [(&str, Brep, Brep, Op); 10] = [
         ("cube minus cube through one face", cube(2.0, (0.0, 0.0, 0.0)), thru, Op::Difference),
         ("cube union offset cube", cube(2.0, (0.0, 0.0, 0.0)), cube(2.0, (1.0, 1.0, 1.0)), Op::Union),
         ("cube common offset cube", cube(2.0, (0.0, 0.0, 0.0)), cube(2.0, (1.0, 1.0, 1.0)), Op::Intersection),
@@ -392,7 +391,6 @@ fn a_boolean_that_needs_no_merge_is_bit_identical_to_before() {
         ("box boss", plate(), bx(5.0, 5.0, 10.0, 15.0, 13.0, 15.0), Op::Union),
         ("cylinder boss", plate(), cyl(20.0, 15.0, 10.0, 5.0, 6.0, 1.0, 0.0), Op::Union),
         ("notch", bx(0.0, 0.0, 0.0, 2.0, 2.0, 2.0), bx(1.0, 1.0, 1.0, 2.0, 2.0, 2.0), Op::Difference),
-        ("stacked seams apart", cyl(0.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0), cyl(0.0, 0.0, 3.0, 2.0, 4.0, 1.0, 1.0), Op::Union),
     ];
     for ((what, a, b, op), base) in runs.into_iter().zip(BASE) {
         assert_eq!(what, base.0);
@@ -559,10 +557,69 @@ fn a_fillet_at_a_vertex_only_two_faces_meet_says_so() {
 // --- the LEFT AS TWO table (src/bool.rs module doc), one pin each ----------------------------------------------------------
 
 #[test]
-fn left_as_two_seams_on_different_generators() {
-    // VUG-BREP-MERGE-SEAMS: the stacked cylinders with seams 1 rad apart: 4 faces (two side faces), as at c83fa0188.
-    let (r, st) = run("stacked seams apart", &cyl(0.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0), &cyl(0.0, 0.0, 3.0, 2.0, 4.0, 1.0, 1.0), Op::Union);
-    assert_eq!((st.faces, counts(&r)), (0, (4, 6, 4)));
+fn two_stacked_cylinders_are_one_whatever_their_seams() {
+    // Old -> new (TOUCHING-BANDS, SR1669): left as two side faces with a ring between them, (0, (4, 6, 4)), and bit-identical to c83fa0188
+    // in the test above, V 0x4055fdbbe9bba77e, A 0x405c463abeccb2aa, merges (1, 0, 0). One seam is turned to the other's now.
+    let (lo, hi) = (cyl(0.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0), cyl(0.0, 0.0, 3.0, 2.0, 4.0, 1.0, 1.0));
+    for (a, b) in [(&lo, &hi), (&hi, &lo)] {
+        let (r, st) = run("stacked seams apart", a, b, Op::Union);
+        assert_eq!((st.passes, st.faces, st.edges, counts(&r)), (2, 1, 1, (2, 3, 3)));
+        let m = properties(&r, T).unwrap();
+        assert!(rel(m.volume, 28.0 * PI) < 1e-14 && rel(m.area, 36.0 * PI) < 1e-14, "{} {}", m.volume, m.area);
+    }
+}
+
+#[test]
+fn left_as_two_seams_that_neither_can_turn() {
+    // VUG-BREP-MERGE-SEAMS: each cylinder's far rim is rounded, so its seam is the round's too and stays where it is.
+    let round = |b: &Brep, z: f64| {
+        let e = b.edges.iter().find(|e| matches!(&e.curve, Curve::Circle { f, .. } if (f.o.z - z).abs() < 1e-9)).unwrap().id;
+        fillet(b, &[e], 0.5, T).unwrap()
+    };
+    let (lo, hi) = (round(&cyl(0.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0), 0.0), round(&cyl(0.0, 0.0, 3.0, 2.0, 4.0, 1.0, 1.0), 7.0));
+    let (r, st) = run("both ends round", &lo, &hi, Op::Union);
+    assert_eq!((st.faces, r.faces.len()), (0, 6));
+    // One of them free: one side face.
+    let (r, _) = run("one end round", &lo, &cyl(0.0, 0.0, 3.0, 2.0, 4.0, 1.0, 1.0), Op::Union);
+    assert_eq!(r.faces.len(), 4);
+}
+
+/// SR1669: a rod, and a second body with two bands on the rod's own cylinder: a longer rod standing on its end, which it only touches, and
+/// a collar round its middle, which it overlaps; each on a seam of its own, in either order. With the collar's bore chamfered its seam is
+/// fixed, so it is the one that has to be met, or the join would be refused as two cylinder faces that partly overlap.
+#[test]
+fn a_band_that_overlaps_is_met_before_one_that_touches() {
+    let rod = cyl(0.0, 0.0, 0.0, 5.0, 10.0, 1.0, 0.0);
+    let more = cyl(0.0, 0.0, 10.0, 5.0, 8.0, 1.0, 1.0);
+    let collar = difference(&cyl(0.0, 0.0, 3.0, 8.0, 4.0, 1.0, 2.0), &cyl(0.0, 0.0, 2.0, 5.0, 6.0, 1.0, 2.0), T).unwrap();
+    let bore: Vec<_> = collar.edges.iter().filter(|e| matches!(&e.curve, Curve::Circle { r, .. } if *r == 5.0)).map(|e| e.id).collect();
+    let fixed = brep_core::chamfer(&collar, &bore, 0.5, 0.5, T).unwrap();
+    let whole = PI * 25.0 * 18.0 + PI * (64.0 - 25.0) * 4.0;
+    // Each chamfer takes a ring of section 1/8, its centroid 5 + 1/6 from the axis.
+    let less = 2.0 * 0.125 * 2.0 * PI * (5.0 + 0.5 / 3.0);
+    for (collar, want, faces) in [(&collar, whole, 7), (&fixed, whole - less, 9)] {
+        for other in [union(&more, collar, T).unwrap(), union(collar, &more, T).unwrap()] {
+            for (a, b) in [(&rod, &other), (&other, &rod)] {
+                let r = union(a, b, T).unwrap_or_else(|e| panic!("{e:?}"));
+                validate(&r, T).unwrap();
+                assert!(rel(properties(&r, T).unwrap().volume, want) < 1e-14);
+                assert_eq!(r.faces.len(), faces);
+            }
+        }
+    }
+}
+
+/// SR1669: the words of the ring's corner points and of the turned seam's end name nothing now and are refused so.
+#[test]
+fn a_word_of_the_ring_that_went_is_refused() {
+    let r = union(&cyl(0.0, 0.0, 0.0, 2.0, 3.0, 1.0, 0.0), &cyl(0.0, 0.0, 3.0, 2.0, 4.0, 1.0, 1.0), T).unwrap();
+    let (lo, hi, cap) = ("[operand 0 [swept extrude 7]]", "[operand 1 [swept extrude 7]]", "[operand 1 [extrude cap_end 0 0]]");
+    for w in [format!("[vertex {lo} {lo} {hi}]"), format!("[vertex {lo} {hi} {hi}]"), format!("[vertex {cap} {hi} {hi}]")] {
+        assert_eq!(r.resolve_vertex(&Ref::from_word(&w).unwrap()), Err(NameRefusal::NoSuch { kind: RefKind::Vertex }), "{w}");
+    }
+    // The ring's own word was refused, `Ambiguous`. The one side face answers to both parts now, so it is the word of its seam.
+    let e = r.resolve_edge(&Ref::from_word(&format!("[edge {lo} {hi}]")).unwrap()).unwrap();
+    assert!(matches!(r.edges[e as usize].curve, Curve::Line { .. }));
 }
 
 #[test]
@@ -689,10 +746,8 @@ fn every_entity_of_every_fixture_mints_and_resolves_back_or_refuses_ambiguous() 
         println!("round trip {what}: V E F {:?}, merged faces {}, refused Ambiguous {amb}", counts(&b), b.faces.iter().filter(|f| !f.also.is_empty()).count());
         total += amb;
     }
-    // Measured on the first run: every merged face mints its primary source and resolves back; the only refusals are
-    // the two arcs of "stacked seams apart" (left as two faces, VUG-BREP-MERGE-SEAMS): both run between the same two
-    // seam vertices and bound the same two side faces, so even their end rings are the same and each refuses
-    // Ambiguous, as at c83fa0188. Pinned:
+    // Every merged face mints its primary source and resolves back. Old -> new (TOUCHING-BANDS, SR1669): 2 -> 0; the two were the two arcs of
+    // the ring in "stacked seams apart", which ran between the same two vertices and bounded the same two faces. The ring is gone.
     println!("refused Ambiguous over every fixture: {total}");
-    assert_eq!(total, 2);
+    assert_eq!(total, 0);
 }

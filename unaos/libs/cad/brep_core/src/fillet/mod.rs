@@ -5,8 +5,8 @@
 //! The road, in order (each step's refusal is the answer; nothing is nudged):
 //! 1. The input validates; r (or d1, d2) is positive and finite; the list is non-empty, without repeats, of edge Ids.
 //! 2. VUGBREPCORNER (SR512): a vertex at the end of two or more listed edges is a CORNER. It is blended only when it
-//!    is the standard convex box corner: all three of its edges listed (two refuse `CornerNotBlended { vertex,
-//!    reason: "partial" }`: the two cylinders would meet along an ellipse on trimmed cylinders), degree 3 ("degree"),
+//!    is the standard convex box corner: all three of its edges listed (two that follow each other round a flat face whose walls stand
+//!    square to it take the chain road's mitre, SR1690; any other two refuse `CornerNotBlended { vertex, reason: "partial" }`), degree 3 ("degree"),
 //!    its three faces planes with mutually perpendicular normals within Tol.ang ("oblique"), each face's outward
 //!    normal against the listed edge it does not hold, or, in a pocket's corner, each along it (SR1601: the same patch
 //!    about the same centre, facing the void; "concave" names a corner whose three edges are mixed), and for a chamfer d1 == d2 within Tol.lin ("unequal-radii"; the fillet takes one r).
@@ -108,10 +108,14 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
 /// flat's edge on the shaft): the blend roads take a cylinder face only as its whole uv rectangle.
 pub const FILLET_CUT: &str = "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot";
 
-/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`].
+/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`], but for a rim still whole round (SR1691).
 fn cut_guard(b: &Brep, edges: &[Id]) -> Result<(), Refusal> {
     for &id in edges {
         let Some(ei) = b.edges.iter().position(|e| e.id == id) else { continue };
+        // RIM-AFTER-CUT (SR1691): a rim that is still a whole circle takes its road, which asks how far its wall is whole from there.
+        if matches!(b.edges[ei].curve, Curve::Circle { .. }) && b.edges[ei].v[0] == b.edges[ei].v[1] {
+            continue;
+        }
         for c in b.coedges.iter().filter(|c| c.edge as usize == ei) {
             if crate::trim::is_cut(b, b.loops[c.loop_ as usize].face) {
                 return Err(Refusal::Unsupported(FILLET_CUT));
@@ -221,8 +225,14 @@ fn edit(b: &Brep, ids: &[Id], kind: Kind, tol: Tol) -> Result<Brep, Refusal> {
         return if rest.is_empty() { Ok(w) } else { edit(&w, &rest, kind, tol) };
     }
     // FILLET-CHAIN (SR1524): the listed edges the whole tangent loop of a planar face take the chain road.
-    if let Some((face, lp)) = chain_of(b, &es, tol) {
-        return fillet_chain(b, face, lp, kind, tol);
+    if let Some(run) = chain_of(b, &es, tol) {
+        return fillet_chain(b, run, kind, tol);
+    }
+    // CHAIN-MITRE (SR1690): so does each run of sides that meet at a corner, one after another.
+    if let Some(run) = run_of(b, &es, tol) {
+        let rest: Vec<Id> = es.iter().filter(|&&e| !run.ces.iter().any(|&c| b.coedges[c as usize].edge == e)).map(|&e| b.edges[e as usize].id).collect();
+        let w = fillet_chain(b, run, kind, tol)?;
+        return if rest.is_empty() { Ok(w) } else { edit(&w, &rest, kind, tol) };
     }
     let corner_at = corners(b, &uses, &degree, &es, kind, tol)?;
     let mut plans = Vec::new();
@@ -501,35 +511,42 @@ fn size(b: &Brep, plans: &[Plan], rho: f64, tol: Tol) -> Result<(), Refusal> {
         }
         // (ii) the corner triangles in E: q - V = alpha A + beta B with A, B the trim vectors per unit parameter.
         for end in p.ends.iter().filter(|x| !x.corner) {
-            let vp = b.vertices[end.v as usize].p;
-            let (aa, bb) = (end.dir[0] * end.k[0], end.dir[1] * end.k[1]);
-            let ne = plane_frame(&b.faces[end.face as usize]).ok_or(Refusal::BadRef { what: "fillet face" })?.z;
-            let mut m = ne.cross(bb - aa).normalize()?;
-            if m.dot(aa) < 0.0 {
-                m = -m;
-            }
-            let (a11, a12, a22) = (aa.dot(aa), aa.dot(bb), bb.dot(bb));
-            let det = a11 * a22 - a12 * a12;
-            if !(libm::fabs(det) > 0.0) {
-                return Err(Refusal::Unsupported("fillet end edges parallel"));
-            }
-            let (ea, eb) = (tol.lin / libm::sqrt(a11), tol.lin / libm::sqrt(a22));
-            for q in foreign(b, end.face, &end.adj, -m, tol)? {
-                let d = q - vp;
-                let (b1, b2) = (d.dot(aa), d.dot(bb));
-                let al = (b1 * a22 - b2 * a12) / det;
-                let be = (a11 * b2 - a12 * b1) / det;
-                if al < -ea || be < -eb {
-                    continue;
-                }
-                bound = bound.min((al + be).max(0.0));
-            }
+            bound = bound.min(corner_room(b, end.face, &end.adj, end.v, end.dir[0] * end.k[0], end.dir[1] * end.k[1], tol)?);
         }
         if rho > bound - tol.lin {
             return Err(Refusal::RadiusTooLarge { edge: p.id, max: bound });
         }
     }
     Ok(())
+}
+
+/// The largest parameter at which the triangle from `v` along `aa` and `bb` (both per unit of it) in the flat face `face` holds no point
+/// of its edges but `adj`.
+fn corner_room(b: &Brep, face: u32, adj: &[u32], v: u32, aa: Vec3, bb: Vec3, tol: Tol) -> Result<f64, Refusal> {
+    let vp = b.vertices[v as usize].p;
+    let ne = plane_frame(&b.faces[face as usize]).ok_or(Refusal::BadRef { what: "fillet face" })?.z;
+    let mut m = ne.cross(bb - aa).normalize()?;
+    if m.dot(aa) < 0.0 {
+        m = -m;
+    }
+    let (a11, a12, a22) = (aa.dot(aa), aa.dot(bb), bb.dot(bb));
+    let det = a11 * a22 - a12 * a12;
+    if !(libm::fabs(det) > 0.0) {
+        return Err(Refusal::Unsupported("fillet end edges parallel"));
+    }
+    let (ea, eb) = (tol.lin / libm::sqrt(a11), tol.lin / libm::sqrt(a22));
+    let mut bound = f64::INFINITY;
+    for q in foreign(b, face, adj, -m, tol)? {
+        let d = q - vp;
+        let (b1, b2) = (d.dot(aa), d.dot(bb));
+        let al = (b1 * a22 - b2 * a12) / det;
+        let be = (a11 * b2 - a12 * b1) / det;
+        if al < -ea || be < -eb {
+            continue;
+        }
+        bound = bound.min((al + be).max(0.0));
+    }
+    Ok(bound)
 }
 
 /// Step 5 (iii): two listed edges' regions on one face must not meet.
@@ -632,7 +649,7 @@ mod corner;
 mod lathe; // LATHE-RIM (SR1650): a rim between two faces turned about one axis
 mod ring;
 use build::*;
-use chain::{chain_of, fillet_chain};
+use chain::{chain_of, fillet_chain, run_of};
 use corner::*;
 use lathe::{is_lathe, lathe};
 use ring::*;

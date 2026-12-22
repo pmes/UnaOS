@@ -1,0 +1,7 @@
+unaos/libs/cad/doc_core/src/standards.rs
+- &[1.25, 1.0, 0.75],
++ &[1.25, 1.75, 0.75],
+
+red: every_fine_pitch_of_every_size_is_taken
+thread 'every_fine_pitch_of_every_size_is_taken' panicked at unaos/libs/cad/doc_core/tests/thread.rs:198:9:
+M10

@@ -1,0 +1,17 @@
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- at(b.coedge_ends(ces[k]).1) == 2
++ at(b.coedge_ends(ces[k]).1) >= 2
+
+red: all_twelve_edges_chamfered_cut_the_corners_with_triangles, all_twelve_edges_filleted_is_the_minkowski_box, oblique_corner_refuses_by_reason, three_edges_at_one_vertex_filleted_r2, unequal_chamfer_at_a_corner_refuses_by_reason, what_bounds_it_and_what_is_refused
+thread 'all_twelve_edges_chamfered_cut_the_corners_with_triangles' panicked at unaos/libs/cad/brep_core/tests/fillet.rs:274:42:
+chamfer: Unsupported("fillet end vertex where more than three faces meet")
+thread 'all_twelve_edges_filleted_is_the_minkowski_box' panicked at unaos/libs/cad/brep_core/tests/fillet.rs:240:38:
+fillet: Unsupported("fillet end vertex where more than three faces meet")
+---- oblique_corner_refuses_by_reason stdout ----
+thread 'oblique_corner_refuses_by_reason' panicked at unaos/libs/cad/brep_core/tests/fillet.rs:299:5:
+assertion `left == right` failed
+  left: Err(CornerNotBlended { vertex: Id(28), reason: "partial" })
+ right: Err(CornerNotBlended { vertex: Id(27), reason: "oblique" })
+thread 'three_edges_at_one_vertex_filleted_r2' panicked at unaos/libs/cad/brep_core/tests/fillet.rs:263:38:
+fillet: Unsupported("fillet end vertex where more than three faces meet")
+---- unequal_chamfer_at_a_corner_refuses_by_reason stdout ----

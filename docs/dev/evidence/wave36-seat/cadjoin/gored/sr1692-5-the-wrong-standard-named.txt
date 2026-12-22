@@ -1,0 +1,7 @@
+unaos/libs/cad/doc_core/src/thread.rs
+- "ISO 262" } else { "ISO 261" }
++ "ISO 262" } else { "ISO 262" }
+
+red: every_fine_pitch_of_every_size_is_taken
+thread 'every_fine_pitch_of_every_size_is_taken' panicked at unaos/libs/cad/doc_core/tests/thread.rs:206:13:
+M1.6 x 0.2, minor diameter 1.383 mm (ISO 262; recalled, not checked against the standard)

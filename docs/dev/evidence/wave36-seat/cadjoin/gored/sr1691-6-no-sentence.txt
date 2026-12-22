@@ -1,0 +1,9 @@
+unaos/libs/cad/doc_core/src/replay_study.rs
+- Fault::Brep(brep_core::Refusal::RadiusTooLarge { max, .. }) => {
++ Fault::Brep(brep_core::Refusal::RadiusTooLarge { max, .. }) if *max < 0.0 => {
+
+red: a_handle_s_end_after_its_lanyard_hole
+thread 'a_handle_s_end_after_its_lanyard_hole' panicked at unaos/libs/cad/doc_core/tests/rim_after.rs:33:5:
+assertion `left == right` failed
+  left: "line 7, e: Brep(RadiusTooLarge { edge: Id(2), max: 9.0 })"
+ right: "line 7, e: RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under 9 mm"

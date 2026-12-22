@@ -184,16 +184,20 @@ fn two_parallel_fillets_that_meet_refuse() {
 }
 
 #[test]
-fn two_edges_at_one_vertex_refuse_by_vertex() {
+fn two_edges_at_one_vertex_meet_in_a_mitre() {
     let a = cube();
     let front = top_front(&a);
     let left = edge_where(&a, |p| near(p.x, 0.0) && near(p.z, 10.0));
+    // Old -> new (CHAIN-MITRE, SR1690): two of the corner's three edges listed was refused, "partial"; the two rounds meet in the plane
+    // that halves the corner: 20 of length at (1 - pi/4), the corner counted once: 5/3 - pi/2. A chamfer's 1/2 and 1/3.
+    let got = fillet(&a, &[front, left], 1.0, T).unwrap();
+    close(brep_core::volume(&got).unwrap(), 1000.0 - (20.0 * (1.0 - PI / 4.0) - (5.0 / 3.0 - PI / 2.0)), "rounds");
+    let got = chamfer(&a, &[front, left], 1.0, 1.0, T).unwrap();
+    close(brep_core::volume(&got).unwrap(), 1000.0 - (10.0 - 1.0 / 3.0), "chamfers");
+    // Three edges one after another that share no flat face are still refused at the corner where the face changes.
+    let up = edge_where(&a, |p| near(p.x, 0.0) && near(p.y, 10.0));
     let corner = a.vertices.iter().find(|v| near(v.p.x, 0.0) && near(v.p.y, 0.0) && near(v.p.z, 10.0)).unwrap().id;
-    // VUGBREPCORNER (SR512): two of the corner's three edges listed is "partial".
-    let got = fillet(&a, &[front, left], 1.0, T);
-    assert_eq!(got, Err(Refusal::CornerNotBlended { vertex: corner, reason: "partial" }));
-    let got = chamfer(&a, &[front, left], 1.0, 1.0, T);
-    assert_eq!(got, Err(Refusal::CornerNotBlended { vertex: corner, reason: "partial" }));
+    assert_eq!(fillet(&a, &[front, left, up], 1.0, T), Err(Refusal::CornerNotBlended { vertex: corner, reason: "partial" }));
 }
 
 // VUGBREP3TORUS (SR519): the plane / cylinder circle is the torus blend now; a plane / cone circle refused by the pair until

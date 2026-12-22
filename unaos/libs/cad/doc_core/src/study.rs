@@ -534,6 +534,12 @@ fn levels(
     Ok(((c, cmesh, cresult), Some((t, tmesh, tresult))))
 }
 
+/// CHAIN-MITRE (SR1690): whether both faces of `edge` are roundings.
+fn between_rounds(b: &brep_core::Brep, edge: brep_core::Id) -> bool {
+    let on = b.coedges.iter().filter(|c| b.edges[c.edge as usize].id == edge).map(|c| &b.faces[b.loops[c.loop_ as usize].face as usize]);
+    on.clone().count() == 2 && on.into_iter().all(|f| f.name.op == brep_core::OpKind::Fillet)
+}
+
 /// volmesh_core's refusal at the study: `MeshTooCoarse` names its sketch entity (or the body edge, by its durable word)
 /// as the document writes it; every other refusal by volmesh_core's own sentence.
 fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
@@ -563,8 +569,15 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             "study {} (line {}) did not mesh: UnsupportedCurve: {} is {}; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone{}",
             s.id, s.line, word_of(s, *edge, "edge"),
             // CONE-CYL (SR1665), the one curve a cut makes that the mesher does not take yet (SR1653, SR1632 built by SR1673).
-            if taper_cut(s, *edge) { "where a round hole and a cone cross" } else { "a free-form curve" },
-            if taper_cut(s, *edge) { "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied" } else { "" }
+            // CHAIN-MITRE (SR1690; owed SR1693): the ellipse where two rounds meet, refused too until it is known to mesh.
+            if taper_cut(s, *edge) { "where a round hole and a cone cross" } else if between_rounds(&s.body, *edge) { "where two rounded edges meet" } else { "a free-form curve" },
+            if taper_cut(s, *edge) {
+                "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied"
+            } else if between_rounds(&s.body, *edge) {
+                "; two rounded edges meet in a corner there: this part can be modelled and exported but not yet studied; to study it now, leave that rounding out"
+            } else {
+                ""
+            }
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
             "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",

@@ -1,0 +1,17 @@
+unaos/libs/cad/brep_core/src/bool/seam.rs
+- [tol.lin, -tol.lin].into_iter()
++ [tol.lin].into_iter()
+
+red: coaxial_cylinders_of_one_radius_stack_and_cut, a_band_that_overlaps_is_met_before_one_that_touches, a_word_of_the_ring_that_went_is_refused, left_as_two_seams_that_neither_can_turn, two_stacked_cylinders_are_one_whatever_their_seams, every_entity_of_every_fixture_mints_and_resolves_back_or_refuses_ambiguous
+thread 'coaxial_cylinders_of_one_radius_stack_and_cut' panicked at unaos/libs/cad/brep_core/tests/coincident.rs:76:5:
+assertion `left == right` failed: stacked, seams 1 rad apart: face count
+  left: 4
+ right: 3
+thread 'a_band_that_overlaps_is_met_before_one_that_touches' panicked at unaos/libs/cad/brep_core/tests/merge.rs:606:17:
+assertion `left == right` failed
+  left: 8
+ right: 7
+thread 'a_word_of_the_ring_that_went_is_refused' panicked at unaos/libs/cad/brep_core/tests/merge.rs:618:9:
+assertion `left == right` failed: [vertex [operand 0 [swept extrude 7]] [operand 0 [swept extrude 7]] [operand 1 [swept extrude 7]]]
+  left: Ok(1)
+ right: Err(NoSuch { kind: Vertex })

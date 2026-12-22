@@ -330,10 +330,9 @@ fn rooted(base: &str, r: f64) -> String {
 }
 
 /// KEYWAY-ROOT-FILLET (SR1573, the measure): the two LONG floor edges round today, each adding (1 - pi / 4) r^2 of section
-/// over its length; the floor edges at the keyway's ends as well meet them in a concave corner of three planes, which the
-/// fillet roads refuse (still owed).
+/// over its length; since SR1690 all four at once, the corners between them square.
 #[test]
-fn a_keyway_s_long_root_edges_round_and_its_corners_do_not() {
+fn a_keyway_s_long_root_edges_round_alone_and_all_round_the_floor() {
     let tol = Tol::default();
     for (x0, l) in [(5.0, 20.0), (-1.0, 25.0)] {
         for r in [0.2, 0.5] {
@@ -345,8 +344,13 @@ fn a_keyway_s_long_root_edges_round_and_its_corners_do_not() {
         }
     }
     let all = format!("{SHAFT}{}fillet rf on=kw edges=[{}] r=0.5\n", keyway("sh", 5.0, 25.0), ["k1", "k2", "k3", "k4"].map(|k| format!("[edge [operand 1 [swept extrude {k}]] [operand 1 [extrude cap_end 0 0]]]")).join(" "));
-    let f = replay(&read(&all).unwrap(), tol).failures;
-    assert!(matches!(&f[0].fault, doc_core::Fault::Brep(brep_core::Refusal::CornerNotBlended { .. })), "{:?}", f[0]);
+    // Old -> new (CHAIN-MITRE, SR1690): all four floor edges at once were refused, `CornerNotBlended`, their corners square; the rounds meet in
+    // each corner. 20 by 4: the section over 48 of length, less (5/3 - pi/2) r^3 at each of four corners.
+    let rep = replay(&read(&all).unwrap(), tol);
+    assert!(rep.failures.is_empty(), "{}", rep.failures[0]);
+    let v = brep_core::properties(&rep.bodies[0].brep, tol).unwrap().volume;
+    let want = shaft_volume() - removed(20.0) + 48.0 * (1.0 - std::f64::consts::FRAC_PI_4) * 0.25 - 4.0 * (5.0 / 3.0 - std::f64::consts::FRAC_PI_2) * 0.125;
+    assert!(((v - want) / want).abs() <= 1e-12, "{v} vs {want}");
 }
 
 /// SR1573: the rounded root studied, or the mesher's refusal said (release; the figures in sr1573.md).

@@ -349,7 +349,7 @@ impl Join {
 }
 
 /// Whether two pieces come within Tol of each other: at an end of either, or where their curves cross.
-fn touch(a: &Seg2, b: &Seg2, tol: Tol) -> Result<bool, Refusal> {
+pub(crate) fn touch(a: &Seg2, b: &Seg2, tol: Tol) -> Result<bool, Refusal> {
     let on = |p: Vec2| seg_dist(a, p) <= tol.lin && seg_dist(b, p) <= tol.lin;
     if [a.start(), a.end(), b.start(), b.end()].into_iter().any(on) {
         return Ok(true);

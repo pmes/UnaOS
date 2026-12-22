@@ -299,6 +299,30 @@ pub fn uv_region(b: &Brep, fi: u32) -> Result<Region, Refusal> {
     Ok(if is_traced(b, fi) { Region::Traced(loops) } else { Region::Cells(cells_of(&loops)?) })
 }
 
+/// RIM-AFTER-CUT (SR1691): how far along the axis from its rim at `v` cylinder or cone face `fi` is whole round: to the nearest of its other edges
+/// (a hole's mouth, a keyway's end), the far rim when nothing cuts it.
+pub fn whole_from(b: &Brep, fi: u32, v: f64, tol: Tol) -> Result<f64, Refusal> {
+    let f = &b.faces[fi as usize];
+    let (Some(Round { f: fr, .. }), Some(uv)) = (Round::of(&f.surface), f.uv) else { return Err(Refusal::Unsupported("trimmed curved face")) };
+    if !is_cut(b, fi) {
+        return Ok(uv.v1 - uv.v0);
+    }
+    let mut room = f64::INFINITY;
+    for p in unrolled(b, fi)?.iter().flatten() {
+        let (lo, hi) = match p.bow {
+            Some(w) => w.c.on(&fr).v_range(w.ta.min(w.tb), w.ta.max(w.tb)),
+            None => (p.va.min(p.vb), p.va.max(p.vb)),
+        };
+        // The rim itself, and the seam that runs from it (whose other end counts).
+        let (near, far) = if libm::fabs(lo - v) <= libm::fabs(hi - v) { (libm::fabs(lo - v), libm::fabs(hi - v)) } else { (libm::fabs(hi - v), libm::fabs(lo - v)) };
+        let d = if near > tol.lin { near } else { far };
+        if d > tol.lin {
+            room = room.min(d);
+        }
+    }
+    Ok(room)
+}
+
 /// The bounding box of unrolled loops on a face of frame `fr`.
 pub fn bounds(loops: &[Vec<Piece>], fr: &Frame) -> UvBox {
     let mut bx = UvBox { u0: f64::INFINITY, u1: f64::NEG_INFINITY, v0: f64::INFINITY, v1: f64::NEG_INFINITY };

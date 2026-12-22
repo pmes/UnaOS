@@ -1,0 +1,18 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1.0 0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=12.0 y=0
+line a0 sketch=s1 a=s1p1 b=s1p2
+point s1p4 sketch=s1 x=9.0 y=100.0
+line a1 sketch=s1 a=s1p2 b=s1p4
+point s1p6 sketch=s1 x=0 y=100.0
+arc a2 sketch=s1 centre=s1p6 r=9.0 start=0 end=1.570796326795
+point s1p7 sketch=s1 x=0 y=109.0
+line a3 sketch=s1 a=s1p7 b=s1p1
+revolve hd sketch=s1 outer=a0 axis_o=[0 0] axis_d=[0 1.0] angle=6.283185307179586
+sketch s2 o=[0 -20.0 90.0] z=[0 1.0 0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=0 y=0
+circle lc sketch=s2 centre=s2p1 r=2.5
+extrude ly sketch=s2 outer=lc dir=[0 1.0 0] length=40.0 as=cut into=hd
+fillet butt on=ly edges=[[edge [operand 0 [swept revolve a0]] [operand 0 [swept revolve a1]]]] r=5
+hole tang on=hd face=[operand 0 [swept revolve a0]] at=[0 0] d=8 depth=60 tip=118

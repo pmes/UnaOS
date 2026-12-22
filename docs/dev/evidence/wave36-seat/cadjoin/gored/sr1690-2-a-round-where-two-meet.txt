@@ -1,0 +1,14 @@
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- true if w.dot(n) > 0.0 && d.cross(d2).dot(n) < 0.0 => Turn::Round
++ true if w.dot(n) > 0.0 => Turn::Round
+
+red: a_top_a_mouth_and_a_floor, what_bounds_it, sides_of_a_foot_that_meet_at_a_corner, what_bounds_it_and_what_is_refused
+thread 'a_top_a_mouth_and_a_floor' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:145:81:
+square floor: RadiusTooLarge { edge: Id(42), max: 0.5 }
+thread 'what_bounds_it' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:186:44:
+called `Result::unwrap()` on an `Err` value: RadiusTooLarge { edge: Id(20), max: 2.9 }
+---- sides_of_a_foot_that_meet_at_a_corner stdout ----
+thread 'sides_of_a_foot_that_meet_at_a_corner' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:122:62:
+L [2, 3]: RadiusTooLarge { edge: Id(26), max: 0.5 }
+thread 'what_bounds_it_and_what_is_refused' panicked at unaos/libs/cad/brep_core/tests/foot_round.rs:144:56:
+called `Result::unwrap()` on an `Err` value: RadiusTooLarge { edge: Id(20), max: 1.0 }

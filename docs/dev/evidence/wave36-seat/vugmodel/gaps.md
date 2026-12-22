@@ -16,14 +16,13 @@ STEP and back with the same volume to 13 digits.
 | 6 pipe elbow | legs, a mitred corner, a bolted flange straight on each leg | WHOLE, 69,815.739 mm3, `../vugten/parts/06-mitred-elbow.vug` (SR1655); with a bend, `parts/06-pipe-elbow.vug` | a leg joined by hand to a bare bend: `NotClosedForm { a: Plane, b: Torus }`; sweep the legs and the bend as one path |
 | 7 gearbox cover | pocket, gasket groove, bolts, bored boss, 2 sloped ribs | WHOLE, 131,385.385 mm3, `parts/07-gearbox-cover.vug` | |
 | 8 hinge leaf | knuckles, pin hole, 3 countersunk M3 screws, rounded corners | WHOLE, 5,050.970 mm3, `parts/08-hinge-leaf.vug` | |
-| 9 tapered handle | round, domed, the butt rounded, a blind socket, a lanyard hole across | WHOLE, 32,913.783 mm3, `../vugten/parts/09-round-handle.vug` (SR1665, SR1668); flat-sided, 42,522.039 mm3, `../vugten/parts/09-tapered-handle.vug` | the butt rounded after the lanyard hole: "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot" |
+| 9 tapered handle | round, domed, the butt rounded, a blind socket, a lanyard hole across | WHOLE, 32,913.783 mm3, `../vugten/parts/09-round-handle.vug` (SR1665, SR1668); flat-sided, 42,522.039 mm3, `../vugten/parts/09-tapered-handle.vug` | nothing: the butt rounded after the lanyard hole builds since SR1691, `../cadjoin/parts/handle-butt-last.vug` |
 | 10 snap-fit clip | a clip on a lid, all four sides of its foot rounded, mirrored | WHOLE, 9,111.762 mm3, `../vugten/parts/10-snap-clip.vug` (SR1667) | |
 
-**Modelled is not studied.** Asked for a strength study of each (`../vugten/run/studies.txt`), the program answers for two, the bracket (2) and the
-hinge leaf (8). The mesher refuses the other eight, naming the edge or face: a flat sloping across a round (1, 6 mitred, 7; SR1632), two
-rounds crossing (3; SR1604), a flat across a cone (4; SR1653), a torus or cone face whose distance from its axis more than doubles or that
-comes to a point (5, 6 with a bend, 9 flat-sided, 10's clip corners), a ball end (9 round). The last kinds have no row of their own yet. A
-thread is not in a study's figures.
+**Modelled is not studied.** Asked for a strength study of each on the joined line (`../cadjoin/sr1689.md`), the program answers for two, the
+bracket (2) and the hinge leaf (8). The mesher refuses the other eight, naming the edge or face: a flat sloping across a round (1, 6 mitred,
+7; SR1632), a flat across a cone (3, 4; SR1653), a face that comes to a point or whose distance from its axis more than doubles (5, 6 with a
+bend, 9, 10; SR1688). A thread is not in a study's figures.
 
 ## As it was at the start (0cf1052b3)
 

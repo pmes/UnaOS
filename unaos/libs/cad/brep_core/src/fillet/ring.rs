@@ -28,6 +28,8 @@ pub(super) struct Ring {
     /// The circle is at C's uv v0 (else v1); C's uv length.
     at_v0: bool,
     len: f64,
+    /// RIM-AFTER-CUT (SR1691): how far from the circle C is whole round (`len` on a wall nothing cuts).
+    room: f64,
 }
 
 impl Ring {
@@ -126,6 +128,7 @@ pub(super) fn ring(b: &Brep, uses: &[Vec<(u32, u32)>], degree: &[u32], e: u32, t
         sense,
         at_v0,
         len: uv.v1 - uv.v0,
+        room: crate::trim::whole_from(b, c, if at_v0 { uv.v0 } else { uv.v1 }, tol)?,
     }))
 }
 
@@ -193,7 +196,7 @@ pub(super) fn ring_size(b: &Brep, rings: &[Ring], kind: Kind, rho: f64, tol: Tol
         }
         // The cylinder shorter than its trims (one per listed circle on it).
         let cnt = rings.iter().filter(|x| x.c == g.c).count() as f64;
-        bound = bound.min(g.len / cnt / kc);
+        bound = bound.min((g.len / cnt).min(g.room) / kc);
         if rho > bound - tol.lin {
             return Err(Refusal::RadiusTooLarge { edge: g.id, max: bound });
         }

@@ -48,7 +48,8 @@
 //!    seam, so it has three edges and stays).
 //!    LEFT AS TWO, the one list of what 6c does not merge (each pinned by a test in tests/merge.rs `left_as_two_*`):
 //!      | case                                                           | stays             | owed                       |
-//!      | co-cylinder faces with their seams on different generators     | two side faces    | VUG-BREP-MERGE-SEAMS       |
+//!      | co-cylinder faces, seams on different generators, neither free | two side faces    | VUG-BREP-MERGE-SEAMS       |
+//!      |   to turn (each has a rounded rim; else seam.rs turns one)      |                   |                            |
 //!      | co-cylinder pieces adjacent across a LINE (u-adjacent); today   | two faces         | VUG-BREP-MERGE-UCYL        |
 //!      |   refused upstream, `Contact "partial overlap of coincident    |                   |                            |
 //!      |   cylinder faces"`, so no result carries the pair yet          |                   |                            |
@@ -745,6 +746,9 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
     let b = turned_b.as_ref().unwrap_or(b);
     let turned_a = seam::turned(a, b, tol);
     let a = turned_a.as_ref().unwrap_or(a);
+    // TOUCHING-BANDS (SR1669): where a was the one to turn, to a band of b that cannot, b's other bands follow it, whichever body is first.
+    let again = turned_a.as_ref().and_then(|a| seam::turned(b, a, tol));
+    let b = again.as_ref().unwrap_or(b);
     let ops = [a, b];
     let (na, nb) = (a.faces.len(), b.faces.len());
 

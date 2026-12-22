@@ -119,3 +119,30 @@ fn a_flange_on_a_mitred_leg() {
         trip("flange", &union(&leg, &turned(&[(bore, z), (32.0, z), (32.0, z + 8.0), (bore, z + 8.0)], 0.0, 0.0), T).unwrap());
     }
 }
+
+/// CHAIN-MITRE (SR1690): rounds that meet in a corner's halving plane, on an ellipse.
+#[test]
+fn rounds_that_meet_at_a_corner() {
+    let slab = |q: &[(f64, f64)], z0: f64, h: f64| extrude(&poly(q), &Frame::new(Vec3::Z * z0, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, h, T).unwrap();
+    let l = [(20.0, 10.0), (40.0, 10.0), (40.0, 18.0), (28.0, 18.0), (28.0, 28.0), (20.0, 28.0)];
+    let b = union(&slab(&[(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)], 0.0, 10.0), &slab(&l, 10.0, 10.0), T).unwrap();
+    let side = |z: f64, i: usize| edge_at(&b, Vec3::new((l[i].0 + l[(i + 1) % 6].0) / 2.0, (l[i].1 + l[(i + 1) % 6].1) / 2.0, z));
+    for (w, z, n) in [("foot", 10.0, 6), ("top", 20.0, 6), ("two sides", 10.0, 2)] {
+        let es: Vec<_> = (6 - n..6).map(|i| side(z, i)).collect();
+        let s = trip(w, &fillet(&b, &es, 2.0, T).unwrap());
+        assert_eq!(s.contains("ELLIPSE"), n == 6, "{w}");
+        trip(w, &chamfer(&b, &es, 2.0, 1.0, T).unwrap());
+    }
+}
+
+/// RIM-AFTER-CUT (SR1691): a shaft's end rounded after its cross hole.
+#[test]
+fn a_rim_rounded_after_a_cross_hole() {
+    let shaft = turned(&[(0.0, 0.0), (10.0, 0.0), (10.0, 50.0), (0.0, 50.0)], 0.0, 0.0);
+    let arc = brep_core::Arc2 { centre: Vec2::new(0.0, 0.0), radius: 3.0, start: 0.0, sweep: std::f64::consts::TAU };
+    let hole = extrude(&Profile { outer: Loop { edges: vec![Edge::Arc { arc, src: EntityId(9) }], area: 9.0 * std::f64::consts::PI }, holes: vec![] }, &Frame::new(Vec3::new(-20.0, 0.0, 12.0), Vec3::X, Vec3::Y).unwrap(), Vec3::X, 40.0, T).unwrap();
+    let b = difference(&shaft, &hole, T).unwrap();
+    let rim = b.edges.iter().find(|e| matches!(&e.curve, Curve::Circle { f, .. } if f.o.z.abs() < 1e-9)).unwrap().id;
+    trip("rim", &fillet(&b, &[rim], 2.0, T).unwrap());
+    trip("rim", &chamfer(&b, &[rim], 1.0, 2.0, T).unwrap());
+}

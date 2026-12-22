@@ -1,0 +1,9 @@
+unaos/libs/cad/doc_core/src/thread.rs
+- .any(|q| (q - p).abs() <= 1e-9)
++ .any(|q| (q - p).abs() <= 1e-9 || p > 0.0 && p < *q)
+
+red: every_way_it_says_no
+thread 'every_way_it_says_no' panicked at unaos/libs/cad/doc_core/tests/thread.rs:48:5:
+assertion `left == right` failed: thread th1 on=bolt face=[operand 1 [swept extrude c2]] std=M8 pitch=1.1
+  left: 0
+ right: 1
