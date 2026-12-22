@@ -29,4 +29,4 @@ Login and 16 KiB tasks (review 7), aarch64, off UNAOS_WITNESS=1 UNAOS_PIDESK=1 U
           task was found that calls it, so no stack was changed for it.
    21280  serial_line::emit_src: on the desktop build a print may composite on the printer's stack (LEDGER SR10299,
           QUEUE PRINTSTACK).
-Of those roads 7600 B is text shaping for Indic scripts; without it emit_src is 20352.
+The deepest leg of each is the shaping of an Indic script in a window title; with it left out emit_src is still 20352.

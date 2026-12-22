@@ -75,4 +75,28 @@ Left as they are, by name:
 
 - A file created through a path with a `/` has no durable owner row on any path (LEDGER SO35).
 - On a machine with no UnaFS volume a create succeeds and its owner lasts for this boot, as before.
-- `bus write` over an existing file removes the old one first. If the owner row of the new one is refused, the name is gone and the caller gets the error.
+
+## One layer up: callers that read "busy" as "absent" (after the review of c4739fd61)
+
+The census above stops at the mount. These go through the path table or a syscall and took a refusal for "no such file",
+"end of file" or "empty". All CHANGED:
+
+| place | what a refusal did | now |
+|---|---|---|
+| `prefs.rs` domain load, session load, mirror, delete watch | no settings; the next save wrote over the person's file | the domain is held until a real read; no save |
+| `arch/aarch64/syscall.rs` `bus_write` over a file | the old file went first; the new one could then be refused | laid beside, then swapped |
+| `arch/aarch64/syscall.rs` `undo_create` failing | a file with no owner row, public after the next boot | tried 4 times, then the row is owed; the marked file is closed |
+| `linuxabi/sys.rs`, `sys2.rs`, `sys3.rs`, `exec.rs`, `ldso.rs` | ENOENT, size 0, end of file, append at 0, a truncate from an empty prefix | 5 s wait, then EAGAIN |
+| `linuxabi/vm.rs` page read | zeros installed | tried again, then SIGBUS |
+| `linuxabi/vm.rs` write-back | dropped, the dirty bit cleared | tried again; kept dirty and said; msync, munmap, madvise, mremap answer it |
+| `fs/trash.rs` index read | a part taken for the whole and written back | refused |
+| `user-lumen` conversation list, first save, long-file load | numbering from 1 over saved conversations | a number only when the volume says it is free |
+| `user-aether` bookmarks, visits, download names | started empty, then saved over the file | held until read, then merged; a name is free only on ENOENT |
+| `user-una` trash index append, New File, New Folder | rewritten from nothing; truncated an existing file | ENOENT only |
+| `vein_ring3` files `read`, `size`; `user-aether` `read_file` | a refusal part way was a shorter file | the refusal |
+
+Read and right as they are: `user-midden` history, `user-holocron` store, `user-una` editor and git, `user-prefs` (no file of
+its own), `user-diag` (its patch keeps the new text in a temp file when the copy back stops), `user-stria`, `user-vug`,
+`user-net`, `user-pulse` (write no files).
+
+Left: `bootwit.rs` starts its boot number again at 1 when its counter cannot be read; it runs on an unmasked kernel task.
