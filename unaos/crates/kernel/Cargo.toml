@@ -4002,7 +4002,7 @@ crypto_core = { path = "../../libs/sys/crypto_core" }
 # inflater + the SHOTZIP PNG encoder, moved here from `selfhost/inflate.rs` and `video/png.rs` (both now
 # re-exports). no_std + alloc, zero deps; arch-neutral; the same crate Aether (via gneiss_pal) links.
 pixel_core = { path = "../../libs/media/pixel_core" }
-# KERNEL-FACET-ICC (LEDGER SR367): Facet's ONE ICC engine (no_std + alloc, its one dep libm, already locked for timeline_core);
+# KERNEL-FACET-ICC (LEDGER SR367): Facet's ONE ICC engine (no_std + alloc, its one dep libm);
 # pulled only by `facet` (the viewer converts a decoded still's `Image::icc` through `apply_icc_to_srgb`).
 icc_core = { path = "../../libs/media/icc_core", optional = true }
 # KERNELFONT (B359): the text core (OpenType, shaping, rasterizer) and its desktop engine `font_core::ui`, behind
