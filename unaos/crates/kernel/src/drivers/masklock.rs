@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CHARTER: Kernel — sync-core (the block and volume registries' lock)
+//! CHARTER: Kernel — driver (the block and volume registries' lock)
 //!
 //! AHCIREGLOCK (LEDGER SR10337) — a lock whose holder cannot be switched out.
 //!

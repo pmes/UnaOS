@@ -124,7 +124,7 @@ file arch/x86_64/acpi_power.rs KERNEL size=18462 mods=0 mentions=0 tokens=0 -- A
 file arch/x86_64/apic.rs KERNEL size=7946 mods=0 mentions=0 tokens=0 -- the local APIC driver (interrupts and the tick)
 file arch/x86_64/gdt.rs KERNEL size=3988 mods=0 mentions=0 tokens=0 -- the GDT and TSS (boot path, privilege boundary)
 file arch/x86_64/ioapic.rs KERNEL size=15693 mods=0 mentions=0 tokens=0 -- the IO-APIC driver (interrupts)
-file arch/x86_64/linuxabi/cow.rs KERNEL size=2774 mods=0 mentions=0 tokens=0 -- Linux personality copy-on-write (memory)
+file arch/x86_64/linuxabi/cow.rs KERNEL size=2773 mods=0 mentions=0 tokens=0 -- Linux personality copy-on-write (memory)
 file arch/x86_64/linuxabi/elf.rs KERNEL size=6317 mods=0 mentions=0 tokens=0 -- Linux personality static ELF loader (program loading at the syscall boundary)
 file arch/x86_64/linuxabi/fd.rs KERNEL size=2769 mods=0 mentions=0 tokens=0 -- Linux personality file descriptions and pipes (the syscall boundary)
 file arch/x86_64/linuxabi/fpu.rs KERNEL size=3354 mods=0 mentions=0 tokens=0 -- Linux personality FPU state (scheduling)
@@ -175,7 +175,7 @@ file drivers/gpu/kepler_vblank.rs KERNEL size=75990 mods=0 mentions=0 tokens=0 -
 file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU driver module root
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
-file drivers/mod.rs KERNEL size=1172 mods=25 mentions=0 tokens=0 -- the driver module root
+file drivers/mod.rs KERNEL size=1187 mods=26 mentions=0 tokens=0 ledger=SR10383 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=2 -- the MT7925 Wi-Fi radio driver
 file drivers/nvme.rs KERNEL size=19938 mods=0 mentions=0 tokens=4 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
@@ -192,13 +192,13 @@ file drivers/xhci/trb.rs KERNEL size=327 mods=0 mentions=0 tokens=0 -- xHCI tran
 file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the serial boot log capture ring (boot path)
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fat/replace.rs KERNEL size=78088 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
-file fs/openobj.rs KERNEL size=16169 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
-file fs/pathauth.rs KERNEL size=21566 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
+file fs/openobj.rs KERNEL size=16218 mods=0 mentions=0 tokens=0 ledger=SR10385 -- the open-object table: a descriptor holds the object it opened, not a name
+file fs/pathauth.rs KERNEL size=21594 mods=0 mentions=0 tokens=0 ledger=SR10386 -- the ring-3 path door: one body on both arches, always as the caller
 file fs/pathwit.rs KERNEL size=52653 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=4300 mods=0 mentions=0 tokens=0 ledger=SR10312 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=6148 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
-file fs/mod.rs KERNEL size=1303 mods=36 mentions=0 tokens=0 ledger=SR10313 -- the filesystem layer root
+file fs/mod.rs KERNEL size=1457 mods=37 mentions=0 tokens=0 ledger=SR10384 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
 file fs/unafsgrow.rs KERNEL size=2666 mods=0 mentions=0 tokens=0 -- the unafs grow path (filesystem)
 file gui_watchdog.rs KERNEL size=1985 mods=0 mentions=0 tokens=0 -- the input path watchdog and mode-transition witnesses (kernel instrument)
@@ -461,6 +461,9 @@ file execname.rs APP-DEBT ceiling=1934 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R14
 file fs/attrsys.rs APP-DEBT ceiling=8240 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file fs/bootlog.rs APP-DEBT ceiling=4762 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file fs/fat.rs APP-DEBT ceiling=104880 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (shell.rs 1, video/prtscr.rs 1) (split owed: the kernel part stays)
+file drivers/masklock.rs KERNEL size=2491 mods=1 mentions=0 tokens=0 ledger=SR10380 -- the lock every disk registry is held by: interrupts masked for the hold, so a holder is never switched out
+file fs/diskwait.rs KERNEL size=745 mods=0 mentions=0 tokens=0 ledger=SR10381 -- the one bounded, killable wait for a busy disk under a file read or write
+file arch/x86_64/linuxabi/filewait.rs KERNEL size=2082 mods=1 mentions=0 tokens=0 ledger=SR10382 -- the Linux ABI page fill's file reads, and the fixture that refuses them
 file fs/fixture.rs KERNEL size=7953 mods=0 mentions=0 tokens=0 ledger=SR10357 -- a test fixture's fresh folder and its exists-check (removes only what the run made)
 file fs/nameindex.rs APP-DEBT ceiling=8570 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
 file fs/rootdisk.rs APP-DEBT ceiling=8586 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (shell.rs 4) (split owed: the kernel part stays)
@@ -539,13 +542,13 @@ file net_sntp_client.rs APP-DEBT ceiling=6357 owner=ZIRCON queue=KWOUT-ZIRCON ru
 file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (net_sntp_client.rs 2) (split owed: the kernel part stays)
 file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=12 tokens=25 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
 raise arch/aarch64/syscall.rs ceiling=505979 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380, exec-pathauth +7286, exec-fixturesafe +5777, review-802058341 +370: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown; the descriptor surface and the bus verbs ask the one path-authority core as the caller; the ring-3 boot battery's names are in its own folder, and its disk rungs run only in a test-lane boot or by a typed command; a deleted file's durable owner row goes after the delete, and only while the slot has no other owner
-raise arch/x86_64/syscall.rs ceiling=589269 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790, exec-pathauth -2748, exec-fixturesafe +983: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk; the ring-3 boot battery's names are in its own folder on the boot FAT
+raise arch/x86_64/syscall.rs ceiling=589297 ledger=SR10388 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790, exec-pathauth -2748, exec-fixturesafe +983: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk; the ring-3 boot battery's names are in its own folder on the boot FAT; exec-kernelhangs +28: the native program loader waits for a busy disk (SR10336)
 raise shell.rs ceiling=171656 ledger=SR10324 -- the join +127, exec-fixturesafe +2327: the mount table registers the resident faces with the path door before the first face is kept; `tests` alone lists and runs nothing, and the raw storm writes only a blank sector
-raise drivers/block.rs ceiling=105166 ledger=SR10280 -- exec-blockbusy +11293: the park scope: an x86 ring-3 path syscall sleeps and retries on a busy storage device
+raise drivers/block.rs ceiling=105972 ledger=SR10389 -- exec-blockbusy +11293: the park scope: an x86 ring-3 path syscall sleeps and retries on a busy storage device; exec-kernelhangs +806: every disk registry is held masked, and a busy SATA port is said to be busy (SR10337, SR10338)
 raise fs/fat.rs ceiling=125571 ledger=SR10281 -- exec-fatreplace +10506, exec-fatmove +7618, exec-blockbusy +911, the wrhook rename +16, the volume-fixture call +46 (SR10296), exec-pathauth +461, exec-fixturesafe +1133: the callers and fences of the chain swap, the cross-sector move by reference, and Busy kept as Busy; an open object is told when its FAT entry or chain goes, and a raw directory slot read; a volume can be rooted in the boot battery's folder, and the SD record goes only into a file this system made
 raise fs/removable.rs ceiling=22019 ledger=SR10282 -- exec-fatreplace +422, exec-fatmove +2319, exec-remfat +2288, exec-pathauth +572: a torn move on a stick is resolved at mount, and a removable card is known by its mount record; a removable disk is bound to the session present when it was connected
 raise fs/trash.rs ceiling=20817 ledger=SR10283 -- exec-fatreplace +596, exec-remfat +4490, exec-pathauth +382, exec-fixturesafe +3162: the Trash index is saved by the whole-file replace, and a removable card is refused with a reason; the Trash acts as the logged-in person on a native root; the Trash fixture empties only the items it put there, and a planted file of the person's must outlive it
-raise fs/vfs.rs ceiling=97041 ledger=SR10284 -- exec-fatreplace +9890, exec-fatmove +779, exec-blockbusy +863, exec-pathauth +16958, exec-fixturesafe +468, review-802058341 +334: the mount table replace verb and its three answers, and the busy answer table; the mount table asks one authority core for reads, writes, creates and leaving a folder, and open objects by identity; a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a write through an open FAT file asks the file's place under the volume lock
+raise fs/vfs.rs ceiling=97307 ledger=SR10391 -- exec-fatreplace +9890, exec-fatmove +779, exec-blockbusy +863, exec-pathauth +16958, exec-fixturesafe +468, review-802058341 +334: the mount table replace verb and its three answers, and the busy answer table; the mount table asks one authority core for reads, writes, creates and leaving a folder, and open objects by identity; a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a write through an open FAT file asks the file's place under the volume lock; exec-kernelhangs +266: a busy native volume answers busy, never "no volume" (SR10336)
 raise prefs.rs ceiling=69849 ledger=SR10285 -- exec-blockbusy +1425, exec-fixturesafe +1089: defaults are never saved over a settings file the load could not read; the settings fixtures skip on taken names and put an unset key back to unset
 raise video/dialog.rs ceiling=37720 ledger=SR10286 -- exec-vugf2 +2743, exec-pathauth +387: a dialog is bound to the generation of the tenant that posted it and leaves with it; four storage notices are dialogs instead of cut toasts, and the notice poster is registered with the path door
 raise video/dnd.rs ceiling=13971 ledger=SR10287 -- exec-remfat +152: a card item dropped on the Trash is kept and the person is told once per drop
@@ -556,7 +559,7 @@ raise video/prtscr.rs ceiling=40294 ledger=SR10291 -- exec-fatreplace +24: one m
 raise video/quarry/live.rs ceiling=93721 ledger=SR10292 -- exec-remfat +108, exec-fixturesafe +127: a held key never confirms a delete; a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise video/quarry/ops.rs ceiling=54150 ledger=SR10293 -- exec-remfat +15872, exec-fixturesafe +163: Delete Immediately on a removable card, with two presses and its checks; a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise video/toast.rs ceiling=3429 ledger=SR10294 -- exec-vugf2 +88, exec-pathauth +82: a toast answer carries the generation of the tenant that posted it; the toast size the notices are checked against, asserted at compile time
-raise arch/x86_64/linuxabi/ldso.rs ceiling=6309 ledger=SR10315 -- exec-pathauth +329: a loaded library is held by its open object and opened as the captured principal
+raise arch/x86_64/linuxabi/ldso.rs ceiling=6665 ledger=SR10387 -- exec-pathauth +329: a loaded library is held by its open object and opened as the captured principal; exec-kernelhangs +356: the loader waits for a busy disk and its table is never held over a disk read (SR10336)
 raise fs/appres.rs ceiling=20655 ledger=SR10316 -- exec-pathauth +251: the program registry learns only from the system program folders
 raise fs/geodew.rs ceiling=13111 ledger=SR10317 -- exec-pathauth +55: a restored archive never sets an owner row
 raise fs/ptpfs.rs ceiling=7649 ledger=SR10318 -- exec-pathauth +384: a camera card is bound to the session present when it was connected
@@ -585,6 +588,7 @@ raise video/quarry/columns.rs ceiling=36196 ledger=SR10354 -- exec-fixturesafe +
 raise video/quarry/dragdrop.rs ceiling=20129 ledger=SR10355 -- exec-fixturesafe +301: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise video/quarry/livedir.rs ceiling=28652 ledger=SR10356 -- exec-fixturesafe +162: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise video/textedit.rs ceiling=17932 ledger=SR10358 -- exec-fixturesafe +448: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
+raise fs/unafs.rs ceiling=133019 ledger=SR10390 -- the tree before it +7104, exec-kernelhangs +4936: a volume one failed write closed asks the disk again, tells the person once, and keeps reading (SR10338)
 raise window2.rs ceiling=6452 ledger=SR10359 -- exec-fixturesafe +60: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise crate:trash_core ceiling=17584 ledger=SR10314 -- exec-pathauth +1211, exec-fixturesafe +1271: a restore puts an item back only under the restoring person's home; a purge that deletes only the named Trash items
 raise crate:pixel_core ceiling=199302 ledger=SR1578 -- JPEG scaled decode, PNG bound, orientation, for ring-3 thumbnails
@@ -664,6 +668,10 @@ mitem bootpace.rs::record kernel -- boot timing stamps
 mitem bootpace.rs::record_once kernel -- boot timing stamps
 mitem bootwit.rs::note kernel -- boot witness notes
 mitem console.rs::Console app owner=DESKTOP -- the console struct holds the shell session, history, line editor and window chrome
+mitem sync.rs::Deref kernel -- the core trait of a lock guard, re-exported beside the lock; the wall reads its core path as the app module of the same name (AHCIREGLOCK SR10337)
+mitem sync.rs::DerefMut kernel -- the core trait of a lock guard, re-exported beside the lock; the wall reads its core path as the app module of the same name (AHCIREGLOCK SR10337)
+mitem drivers/block.rs::BLOCK_DEVICE kernel -- the block layer: the first disk registry, held by the masked-lock fixture (AHCIREGLOCK SR10337)
+mitem drivers/block.rs::PARK_SITE_CLAIM kernel -- the block layer: the one sleeping wait for a busy disk (LNXZEROPAGE SR10336)
 mitem drivers/block.rs::BlockDeviceInfo kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::BlockError kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::BlockHandle kernel -- the block layer: block devices register and move blocks through it
@@ -746,6 +754,7 @@ mitem fs/unafs.rs::lockowner_release kernel -- the unafs filesystem: mount, loca
 mitem fs/unafs.rs::mount_bound_handle kernel -- the unafs filesystem: mount, locate, owner release
 mitem fs/unafs.rs::nvme_read_leg kernel -- the unafs filesystem: mount, locate, owner release
 mitem fs/unafs.rs::splitwrite kernel -- the unafs filesystem: mount, locate, owner release
+mitem fs/unafs.rs::writeheal kernel -- the native volume: writes open again after a failed write (UNWINDPOISON SR10338)
 mitem fs/unafs.rs::with_unafs kernel -- the unafs filesystem: mount, locate, owner release
 mitem fs/users.rs::stage_resolved app owner=HOLOCRON -- the login session staging
 mitem fs/vfs.rs::DirEnt kernel -- the VFS: backend trait, nodes, errors, EL0 path resolution

@@ -1,0 +1,16 @@
+AHCIREGLOCK (SR10337): locks taken while the native volume (fs/unafs.rs MOUNT, preemption off) is held.
+Read from the source at 4a8fcdeea; no tool enumerated them, so a lock missed by the reading is not in this list.
+
+under MOUNT                                          before                     now
+block.rs AHCI_DISKS (the hang)                       plain, interrupts on       masked in the type
+block.rs BLOCK_DEVICE USB_DISKS SDHC_/TEGRA_SD_/NVME plain                      masked in the type
+bootdisk.rs CACHE PENDING ROOT_PASS_HELD LAST_FP
+            KEYHELD KEYHELD_UNAFS                    plain                      masked in the type
+unafs.rs SPANS BOUND KB_HANDLE KB_KEY PEND_VOL       plain                      masked in the type
+ahci.rs PORTS in flush_at                            preemptible, up to 10 s    with_port (preemption off, bounded take)
+ahci.rs PORTS, other takes                           plain                      preemption off
+linuxabi/ldso.rs LOADERS (not under MOUNT)           held over a disk read      masked, short, never over a read
+nvme CTRL, sdhc CARD, emmc2 CARD, volbind INST, openobj OPEN and REAP, AHCI_LIVE_GRANT, NVME_ROOT_GRANT,
+KB_PENDING KB_REPORT KB_RAM KB_RAM_MOUNT BIND_OUT WROTE WARM WORST      already masked or try-only
+unafs.rs BIND ROWCACHE                                                 try_lock only
+fat.rs FAT_MUTATION DIR_MUTATION                                       preemption off at each take

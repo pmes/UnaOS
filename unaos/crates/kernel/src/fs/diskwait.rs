@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! CHARTER: Kernel — sync-core
+//! CHARTER: Kernel — fs-core
 //!
 //! LNXZEROPAGE (LEDGER SR10336) — a disk that is BUSY is waited for; it is never an answer about the file.
 //!
