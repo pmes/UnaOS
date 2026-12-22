@@ -380,11 +380,12 @@ mod live {
         serial_println!("[elessar] exit cause={} uptime_ms={}", why, crate::arch::ms().saturating_sub(born));
     }
 
-    /// Is the program running, and how many starts did this session take? (fixtures)
-    pub fn life() -> (bool, u32, bool) {
+    /// Is the program running, how many starts did this session take, and how many hangs were ended this boot? (fixtures)
+    pub fn life() -> (bool, u32, u32) {
         let l = LIFE.lock();
-        (l.pid != 0, l.n, l.stopped)
+        (l.pid != 0, l.n, HANGS.load(Acquire))
     }
+    static HANGS: AtomicU32 = AtomicU32::new(0);
 
     /// The device pass's look at the program (x86 `login::notice_service`, the Pi's `usb_pump`, QEMU raspi4b's poll-nap, the
     /// Orin's pump): cheap, at most every [`PASS_MS`]. A start or a kill it finds due is [`work`], here or (the Pi on metal)
@@ -400,6 +401,16 @@ mod live {
         crate::video::postbox::display_service();
         if RESYNC.swap(false, AcqRel) {
             let _ = event(una_abi::SHELL_EV_RESYNC, &[]);
+        }
+        #[cfg(all(target_arch = "aarch64", feature = "witness"))]
+        {
+            static DONE: AtomicBool = AtomicBool::new(false);
+            if !DONE.swap(true, AcqRel) {
+                // The Pi's main loop: the shell that registers fixtures elsewhere is never asked there.
+                crate::tests::register("postbox", crate::video::elessarapp::postbox_selftest);
+                crate::tests::register("layers", crate::video::wm::layers::selftest);
+                crate::tests::register("elessar", crate::video::elessarapp::elessar_selftest);
+            }
         }
         if look(now) {
             #[cfg(target_arch = "aarch64")]
@@ -492,6 +503,7 @@ mod live {
             let (pid, owner) = { let l = LIFE.lock(); (l.pid, l.owner) };
             if pid != 0 {
                 finish(pid, owner);
+                HANGS.fetch_add(1, AcqRel);
                 let mut l = LIFE.lock();
                 if l.pid == pid {
                     exited(&mut l, "hang", crate::arch::ms());

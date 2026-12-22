@@ -478,3 +478,11 @@ REQUIRE :: LOGOUTDESK: windows_closed=\d+ reignited=2 console=posted shell=poste
 FORBID :: LOGOUTDESK: windows_closed=.* -> FAIL
 FORBID :: FIRSTBOOT: .* -> incoherent
 FORBID :: FIRSTBOOT: witness chain HELD
+# ELESSAR (LEDGER SR10297, SHELLPLAT "Elessar" S8, BP-video-43), TAIL-APPENDED: `tests elessar`, the real desktop program over the real posts, layers, presses, bell, bezel and hang watch.
+REQUIRE :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=[01] hang=ok gap=ok bezel=ok alert=ok -> PASS ::
+FORBID :: ELESSAR: .*FAIL
+# TOASTCAP and BEZEL as S6 and S7 left them: the dialogs' half, and the level a key sends.
+REQUIRE :: TOASTCAP: dialogs=\d+ primary_max=1 return=ok esc=ok -> PASS ::
+FORBID :: TOASTCAP: .*FAIL
+REQUIRE :: BEZEL: brightness=ok volume=ok mute=ok scale=shared -> PASS ::
+FORBID :: BEZEL: .*FAIL

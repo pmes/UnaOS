@@ -2546,3 +2546,10 @@ REQUIRE \[frames\] pool source=(dtb|mailbox) ranges=
 FORBID \[frames\] pool source=none
 # --- `tests frames` on that pool (runs, pages, re-join, zeroing), at `frames::init`'s tail on this tests-at-boot lane.
 REQUIRE :: FRAMES: src=(dtb|mailbox) .* -> PASS ::
+# SHELLPLAT "Elessar" (LEDGER SR10297), TAIL-APPENDED: a `login` + desktop image prints these; no lane builds one, so none is REQUIREd (QUEUE). A FAIL counts.
+OPTIONAL :: POSTBOX: .* -> PASS ::
+FORBID :: POSTBOX: .*FAIL
+OPTIONAL :: LAYERS: .* -> PASS ::
+FORBID :: LAYERS: .*FAIL
+OPTIONAL :: ELESSAR: .* -> PASS ::
+FORBID :: ELESSAR: .*FAIL

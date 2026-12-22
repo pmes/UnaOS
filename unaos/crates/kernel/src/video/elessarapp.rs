@@ -6,6 +6,12 @@
 //!
 //! `tests postbox` (S3, both arches): the journal's bound. In a 64-entry journal one noisy app keeps its quarter, 16; the
 //! other app's posts all stay; what the noisy app loses first is its own oldest READ post, then its own oldest.
+//!
+//! `tests elessar` (S8, both arches, a `login` build): the REAL program over the real posts, layers, presses, bell, bezel and
+//! hang watch. With no desktop built (the x86 lane waits at the login screen; QEMU raspi4b's loop has no users service, so
+//! no stage is ever published there) the fixture opens the program's session itself and ends it after. That road is in
+//! this function only, and the function exists under `witness` only: a shipping kernel has no such code. Not covered here: pixels behind translucent edges, a Log Out (`[elessar] exit cause=logout`
+//! is the login lane's), metal.
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub fn wmcap_selftest() {
     use crate::video::wmcap;
@@ -97,5 +103,147 @@ pub fn postbox_selftest() {
     serial_println!(
         ":: POSTBOX: noisy={} quiet={} read_first={} then_oldest={} named={} queue={} -> {} ::",
         loud, quiet, w(read_first), w(then_oldest), w(named), w(queue), if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+#[cfg(all(feature = "witness", feature = "login"))]
+pub fn elessar_selftest() {
+    use crate::video::{postbox as pb, wm::layers, wmcap};
+    use notice_core::lay;
+    let ms = crate::arch::ms;
+    // The program's own service runs here too: on a boot lane this may be the very pass that drives it.
+    let until = |bound: u64, f: &mut dyn FnMut() -> bool| -> bool {
+        let t0 = ms();
+        while !f() {
+            if ms().saturating_sub(t0) > bound {
+                return false;
+            }
+            wmcap::service();
+            #[cfg(target_arch = "x86_64")]
+            crate::arch::sched::sleep_ms(5);
+            #[cfg(target_arch = "aarch64")]
+            crate::arch::sched::yield_now(); // the Pi's loop is cooperative: the program runs in this yield
+        }
+        true
+    };
+    let owner = || wmcap::holder().unwrap_or(0);
+    let up = || layers::boxes(owner()).1;
+    let say = |leg: &str, ok: bool| serial_println!("[elessar] test leg={} ok={}", leg, ok as u8);
+    let mine = !crate::video::desktopbuild::built();
+    if mine {
+        wmcap::begin();
+    }
+    let holder = until(20_000, &mut || wmcap::ready() && wmcap::life().0);
+    say("holder", holder);
+    // Who else may ask (BIG.ELF, x86; on aarch64 bits b20..b22 of the window-verb fixture ask the same), and the pin.
+    let (mut pin, mut flip) = ("fail", "minted");
+    let (mut others, mut spawn, mut verb) = ("n/a", "n/a", "n/a");
+    if let Ok((_held, mut b)) = wmcap::image() {
+        pin = wmcap::judge(&b).map_or_else(|e| e.0, |_| "ok");
+        let mid = b.len() / 2;
+        b[mid] ^= 1;
+        flip = match wmcap::judge(&b) { Err(("pin-mismatch", _)) => "refused", Err((why, _)) => why, Ok(_) => "minted" };
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mt = crate::shell::vfs_mount_table();
+        let full = crate::shell::vfs_path("/apps/BIG.ELF");
+        let b = mt.stat(&full).ok().and_then(|s| mt.read(&full, 0, s.size as usize).ok());
+        let bits = b.and_then(|b| crate::arch::syscall::run_to_exit(&b, &["/apps/BIG.ELF", "shell"], 10_000)).unwrap_or(0);
+        let w = |m: i32, t: &'static str| if bits & m == m { t } else { "fail" };
+        (others, spawn, verb) = (w(0x07, "eacces"), w(0x08, "eacces"), w(0x10, "einval"));
+    }
+    let asked = !cfg!(target_arch = "x86_64") || (others, spawn, verb) == ("eacces", "eacces", "einval");
+    say("refusals", asked && pin == "ok" && flip == "refused");
+
+    // Four posts: three cards, one waiting; a press on the oldest card's button runs its action and lets the fourth in.
+    let live = pb::journal_hold(64);
+    let _ = wmcap::event(una_abi::SHELL_EV_RESYNC, &[]);
+    let _ = until(8_000, &mut || pb::unread() == 0 && up() == 0);
+    let app = b"elfixture";
+    let mark = |n: usize| move |f: fn(&pb::Note) -> bool| pb::journal().v.iter().filter(|p| f(p)).count() == n;
+    layers::restack_take();
+    #[cfg(target_arch = "x86_64")]
+    let flick0 = crate::video::screen::overlay_flicker_frames();
+    let mut posts = 0;
+    for (t, act) in [(b"One", pb::ACT_ANSWER), (b"Two", pb::ACT_NONE), (b"Thr", pb::ACT_NONE), (b"Fou", pb::ACT_NONE)] {
+        posts += pb::post_full(app, t, b"A line of the desktop program's test", if act == pb::ACT_NONE { &b""[..] } else { b"Open" }, act, b"") as usize;
+        let _ = until(500, &mut || pb::queued() == 0);
+    }
+    let stack = until(5_000, &mut || up() == 3 && mark(3)(|p| p.shown) && pb::unread() == 4);
+    let (shown, waited) = (up(), posts - pb::journal().v.iter().filter(|p| p.shown).count().min(posts));
+    say("stack", stack);
+    let (mut read, mut wrong) = (0, 0);
+    for _ in 0..8 {
+        crate::video::wm::composite();
+        let (r, w) = layers::readback(owner());
+        (read, wrong) = (read + r, wrong + w);
+        let _ = until(25, &mut || false);
+    }
+    say("readback", read > 0 && wrong == 0);
+    // The person's press, as the router hands it over (the button's middle, on the lowest card).
+    let scale = |v: usize| v * pb::display().scale_x100 as usize / 100;
+    let (b, n) = layers::boxes(owner());
+    let low = b[..n].iter().max_by_key(|b| b.1).copied().unwrap_or_default();
+    let (x, y) = (low.0 + scale(lay::BUTTON.0 + lay::BUTTON.2 / 2), low.1 + scale(lay::BUTTON.1 + lay::BUTTON.3 / 2));
+    let pressed = layers::press(1, x as i32, y as i32) && layers::grabbed(0, x as i32, y as i32);
+    layers::pointer_stale();
+    let fourth = until(3_000, &mut || mark(4)(|p| p.shown) && pb::unread() == 3 && mark(1)(|p| p.read));
+    say("press", pressed && fourth);
+    let gone = until(15_000, &mut || up() == 0);
+    let restack = layers::restack_take();
+    #[cfg(target_arch = "x86_64")]
+    let flicker = crate::video::screen::overlay_flicker_frames().wrapping_sub(flick0);
+    #[cfg(not(target_arch = "x86_64"))]
+    let flicker = 0;
+    // The bell: the Center opens, what it lists is read, and it goes.
+    pb::request_center(true);
+    let opened = until(3_000, &mut || pb::center_open() && up() == 1 && pb::unread() == 0);
+    pb::request_center(false);
+    let closed = until(3_000, &mut || !pb::center_open() && up() == 0);
+    let badge = stack && fourth && opened && closed;
+    say("center", opened && closed);
+
+    // A program that asks but takes nothing is ended; what was posted meanwhile is listed, never shown as a card.
+    let (_, n0, h0) = wmcap::life();
+    let t0 = ms();
+    let _ = wmcap::event(una_abi::SHELL_EV_SESSION, &[0xFF]);
+    let _ = pb::post_full(app, b"Gap", b"posted while it hung", b"", pb::ACT_NONE, b"") && pb::post_full(app, b"Gap", b"and another", b"", pb::ACT_NONE, b"");
+    let ended = until(6_000, &mut || wmcap::life().2 == h0 + 1);
+    let hang_ms = ms().saturating_sub(t0);
+    let again = until(20_000, &mut || wmcap::ready() && wmcap::life() == (true, n0 + 1, h0 + 1));
+    let hang = ended && again && (2_000..4_000).contains(&hang_ms);
+    say("hang", hang);
+    let listed = until(3_000, &mut || pb::unread() == 2);
+    let cards = until(500, &mut || up() != 0);
+    let gap = listed && !cards && mark(0)(|p| p.shown && !p.read);
+    say("gap", gap);
+
+    // One key's level: one bezel, gone after its time. One dialog: one tone asked for.
+    wmcap::level::arm(wmcap::level::K_BRIGHT);
+    wmcap::level::service();
+    let one = until(2_000, &mut || up() == 1);
+    let t0 = ms();
+    let bezel = one && until(4_000, &mut || up() == 0) && ms().saturating_sub(t0) >= 1_000;
+    say("bezel", bezel);
+    let tones0 = pb::tones();
+    pb::alert();
+    let alert = until(2_000, &mut || pb::tones() == tones0 + 1);
+    say("alert", alert);
+
+    pb::journal_restore(live);
+    if mine {
+        wmcap::end("fixture");
+    } else {
+        let _ = wmcap::event(una_abi::SHELL_EV_RESYNC, &[]);
+    }
+    let over = !mine || wmcap::holder().is_none();
+    let w = |b: bool| if b { "ok" } else { "fail" };
+    let pass = holder && pin == "ok" && asked && flip == "refused" && posts == 4 && shown == 3 && waited == 1 && badge && gone && read > 0 && wrong == 0
+        && flicker == 0 && restack <= 1 && hang && gap && bezel && alert && over;
+    serial_println!(
+        ":: ELESSAR: holder={} pin={} others={} spawn={} verb30={} flip={} posts={} shown={} waited={} badge={} flicker={} restack={} hang={} gap={} bezel={} alert={} -> {} :: hang_ms={} readback={} wrong={} gone={} end={}",
+        holder as u8, pin, others, spawn, verb, flip, posts, shown, waited, w(badge), flicker, restack, w(hang), w(gap), w(bezel), w(alert),
+        if pass { "PASS" } else { "FAIL" }, hang_ms, read, wrong, w(gone), w(over)
     );
 }

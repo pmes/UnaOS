@@ -101,6 +101,7 @@ pub fn create(owner: u64, run: usize, row: usize, band: u64, x: i32, y: i32) -> 
         }
     }
     ANY.store(true, Release);
+    SINCE.store(0, Release);
     reassert_modal_top(&mut t, WIN_NONE);
     id
 }
@@ -136,8 +137,15 @@ pub fn set(id: WinId, owner: u64, band: u64, x: i32, y: i32) -> i64 {
         }
     }
     move_set(&moves[..n]);
+    if n > 0 {
+        RESTACK.fetch_max(SINCE.fetch_add(1, AcqRel) + 1, AcqRel);
+    }
     0
 }
+/// Moves that reached the glass (one pass each) since a layer last opened, and the most of them `tests elessar` has seen: a
+/// new card's place is made in one.
+static SINCE: AtomicU32 = AtomicU32::new(0);
+static RESTACK: AtomicU32 = AtomicU32::new(0);
 
 /// `LAYER_INPUT`: the rects of `owner`'s layer that take the pointer, each inside it.
 pub fn set_input(id: WinId, owner: u64, rects: &[(i32, i32, i32, i32)]) -> i64 {
@@ -325,6 +333,45 @@ pub(super) fn mix(p: u32, u: u32) -> u32 {
         (v / 255) << s
     };
     ch(16) | ch(8) | ch(0)
+}
+
+/// `tests elessar`: `owner`'s layers on the glass, `(x, y, w, h)`, and how many.
+#[cfg(feature = "witness")]
+pub fn boxes(owner: u64) -> ([(usize, usize, usize, usize); MAX], usize) {
+    let (mut b, mut n) = ([(0, 0, 0, 0); MAX], 0);
+    for r in table().rows.iter().filter(|r| live(r) && r.presented && r.owner_asid == owner).take(MAX) {
+        b[n] = (r.x, r.y, r.w, r.h);
+        n += 1;
+    }
+    (b, n)
+}
+#[cfg(feature = "witness")]
+pub fn restack_take() -> u32 {
+    RESTACK.swap(0, AcqRel)
+}
+/// `tests elessar`: three points of each of `owner`'s layers, the panel's pixel against the layer's own: `(read, wrong)`.
+/// Points that are not opaque, and those under the pointer's sprite, are not read.
+#[cfg(feature = "witness")]
+pub fn readback(owner: u64) -> (usize, usize) {
+    let fb = *crate::video::WRITER.lock();
+    let sprite = crate::video::cursor::sprite_box();
+    let (mut read, mut wrong) = (0, 0);
+    let t = table();
+    for r in t.rows.iter().filter(|r| live(r) && r.presented && r.owner_asid == owner) {
+        for (x, y) in [(r.w / 2, r.h / 10), (r.w / 17, r.h / 2), (r.w - r.w / 17, r.h - r.h / 10)] {
+            let (px, py) = (r.x + x, r.y + y);
+            let at = y * r.stride + x * 4;
+            if at + 4 > r.surf_len || sprite.is_some_and(|b| px >= b.0 && py >= b.1 && px < b.0 + b.2 && py < b.1 + b.3) {
+                continue;
+            }
+            let want = unsafe { core::ptr::read_volatile((r.surf + at) as *const u32) };
+            if let (0xFF, Some(got)) = (want >> 24, fb.read_pixel(px, py)) {
+                read += 1;
+                wrong += ((want ^ got) & 0xFF_FFFF != 0) as usize;
+            }
+        }
+    }
+    (read, wrong)
 }
 
 /// `tests layers` (S4, both arches), the compositor's own half with no program: a layer over a kernel-minted run, owned by
