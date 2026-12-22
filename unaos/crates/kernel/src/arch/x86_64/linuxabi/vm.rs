@@ -1034,8 +1034,9 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
     if advice == 4 || advice == 8 {
-        if !p.asp.may_go(addr, end) {
-            return -EIO; // LNXZEROPAGE (SR10336): the pages stay
+        // LNXZEROPAGE (SR10336): the program goes on and would read the old bytes: the pages stay, whatever the refusal.
+        if !p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() {
+            return -EIO;
         }
         let vmas: Vec<(u64, u64)> = p.asp.vm.vmas.iter().filter(|v| v.end > addr && v.start < end).map(|v| (v.start.max(addr), v.end.min(end))).collect();
         for (a, b) in vmas {

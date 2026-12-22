@@ -179,8 +179,8 @@ pub fn selftest() {
 }
 
 /// `tests maphome` (LNXZEROPAGE SR10336): changed pages of a mapped file (MAP_SHARED) while the disk refuses them: `munmap` and `madvise(DONTNEED)` answer
-/// -EIO and keep the pages; a refusal no try can change lets them go; a busy disk is waited for; a process's end asks for one page a pass and keeps them all meanwhile.
-/// `:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true asked=1 kept=3 | busy=25 munmap=0 left=0 saved=true | denied munmap=0 left=0 | files=3 named=true other_person_told=false -> PASS ::`
+/// -EIO and keep the pages; a refusal no try can change lets `munmap` drop them, never `madvise`; a busy disk is waited for; a process's end asks for one page a pass and keeps them all meanwhile.
+/// `:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true asked=1 kept=3 | busy=25 munmap=0 left=0 saved=true | denied madvise=-5 kept=3 munmap=0 left=0 | files=3 named=true other_person_told=false -> PASS ::`
 #[cfg(feature = "witness")]
 pub fn maphome() {
     use super::{filewait::refuse_homes, selfbuild, AddrSpace, LinuxProc, BRK_BASE, CANON_MAX, MMAP_BASE, PAGE};
@@ -246,9 +246,11 @@ pub fn maphome() {
     let left_busy = refuse_homes(0, false);
     let left = kept(&p);
     let saved = crate::fs::diskwait::run(|| crate::fs::openobj::read_obj(&pin, 0, len)).is_ok_and(|b| b.len() == len && b.iter().all(|c| *c == b'b'));
-    // The right to change the file is gone: no try can land, so the pages go.
+    // The right to change the file is gone: no try can land, so the pages go with their mapping.
     let again = fill(&mut p.asp, b'c');
     super::filewait::deny_homes(true);
+    let a3 = vm::madvise(&mut p, MMAP_BASE, len as u64, 4); // the program would go on with the old bytes: they stay
+    let k3 = kept(&p);
     let m3 = vm::munmap(&mut p, MMAP_BASE, len as u64);
     super::filewait::deny_homes(false);
     let left3 = kept(&p);
@@ -262,9 +264,9 @@ pub fn maphome() {
     drop(p);
     drop(pin);
     selfbuild::fx_end();
-    let ok = named && !other && again == N && m3 == 0 && left3 == 0 && backed == N && m1 == -5 && a1 == -5 && k1 == N && end_busy && asked == 1 && k2 == N && left_busy == 0 && m2 == 0 && left == 0 && saved;
+    let ok = named && !other && again == N && a3 == -5 && k3 == N && m3 == 0 && left3 == 0 && backed == N && m1 == -5 && a1 == -5 && k1 == N && end_busy && asked == 1 && k2 == N && left_busy == 0 && m2 == 0 && left == 0 && saved;
     serial_println!(
-        ":: MAPHOME: refused munmap={} madvise={} kept={} | end_busy={} asked={} kept={} | busy={} munmap={} left={} saved={} | denied munmap={} left={} | files=3 named={} other_person_told={} -> {} ::",
-        m1, a1, k1, end_busy, asked, k2, 25 - left_busy, m2, left, saved, m3, left3, named, other, if ok { "PASS" } else { "FAIL" }
+        ":: MAPHOME: refused munmap={} madvise={} kept={} | end_busy={} asked={} kept={} | busy={} munmap={} left={} saved={} | denied madvise={} kept={} munmap={} left={} | files=3 named={} other_person_told={} -> {} ::",
+        m1, a1, k1, end_busy, asked, k2, 25 - left_busy, m2, left, saved, a3, k3, m3, left3, named, other, if ok { "PASS" } else { "FAIL" }
     );
 }
