@@ -394,6 +394,7 @@ pub fn trunc_selftest() {
     let _ = mkdirs(&mt, &path, k);
     let _ = mt.unlink(&path, k);
     let laid = mt.put_file(&path, b"the old contents, longer than the new", k).is_ok()
+        && mt.set_attr(&path, "owner", AttrValue::Str(String::from("sdtrunc-owner")), k).is_ok() // a kernel-made file has no owner row of its own
         && mt.set_attr(&path, "grants:sdtrunc", AttrValue::Int(3), k).is_ok()
         && mt.put_file(&dotnew, b"the caller's own .new", k).is_ok();
     let id0 = mt.stat(&path).ok().and_then(|s| s.id);
@@ -410,9 +411,10 @@ pub fn trunc_selftest() {
     let ok = |b: bool| if b { "ok" } else { "FAIL" };
     let inplace = matches!(r, Ok((_, 3))) && mt.read(&path, 0, 64).is_ok_and(|d| d == b"new");
     let id = id0.is_some() && mt.stat(&path).ok().and_then(|s| s.id) == id0;
-    let rows_kept = rows0.0.is_some() && rows0.1 == Some(AttrValue::Int(3)) && rows(&mt) == rows0;
+    let rows1 = rows(&mt);
+    let rows_kept = rows0.0.is_some() && rows0.1 == Some(AttrValue::Int(3)) && rows1 == rows0;
     let dn = mt.read(&dotnew, 0, 64).is_ok_and(|d| d == b"the caller's own .new");
-    serial_println!("[selfdiagtrunc] r={:?} id0={:?} rows0={:?} laid={}", r.map(|(_, n)| n), id0, rows0, laid);
+    serial_println!("[selfdiagtrunc] r={:?} id0={:?} rows0={:?} rows1={:?} laid={}", r.map(|(_, n)| n), id0, rows0, rows1, laid);
     let _ = mt.unlink(&path, k);
     let _ = mt.unlink(&dotnew, k);
     let pass = laid && inplace && id && rows_kept && dn;
