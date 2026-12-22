@@ -1135,7 +1135,20 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             if p.asp.copy_out(a[0], &v, false) { n as i64 } else { -EFAULT }
         }
         102 | 104 | 107 | 108 | 105 | 106 | 113 | 114 => 0,
-        74 | 75 => 0, // fsync / fdatasync: writes are already write-through
+        74 | 75 => {
+            // fsync / fdatasync: a `write` is written through; the file's changed mapped pages go home here (SR10442)
+            let Some(d) = get(p, a[0]) else { return -EBADF };
+            let pin = match &*fd::lk(&d.k) {
+                Kind::File { pin, .. } => Some(pin.clone()),
+                _ => None,
+            };
+            let rc = pin.as_ref().map_or(0, |pin| super::vm::fsync(p, pin));
+            #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
+            if let Some(pin) = &pin {
+                super::writepause::synced(&pin.path, rc);
+            }
+            rc
+        }
         25 => super::remap::mremap(p, a[0], a[1], a[2], a[3], a[4]), // SELFBUILD5: grow in place / move the VMA's leaves
         131 => super::remap::sigaltstack(p, info, ktop, a[0], a[1]), // SELFBUILD5: per thread, honoured at delivery
         309 => super::remap::getcpu(p, a[0], a[1]), // SELFBUILD5

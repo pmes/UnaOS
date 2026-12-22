@@ -594,12 +594,17 @@ impl AddrSpace {
     /// did not keeps its dirty bit, its frame and its bytes (LNXZEROPAGE SR10336: the caller must not drop it). `wait` = how
     /// a busy disk is waited for, one bound for the whole range; `None` = no wait. A busy answer that stands ends the asking: the
     /// pages after it are counted, not asked (each ask can take a second and more).
-    pub fn writeback(&self, lo: u64, hi: u64, mut wait: Option<&mut Wait>) -> Home {
+    pub fn writeback(&self, lo: u64, hi: u64, wait: Option<&mut Wait>) -> Home {
+        self.writeback_of(lo, hi, None, wait)
+    }
+
+    /// [`writeback`](Self::writeback), of the one object `only` when it is given.
+    fn writeback_of(&self, lo: u64, hi: u64, only: Option<&crate::fs::openobj::ObjKey>, mut wait: Option<&mut Wait>) -> Home {
         let who = self.vm.who.clone(); // PATHAUTH3 R1a (SR10269): as the CAPTURED principal, never the live session
         if who.is_empty() {
             return Home::default();
         }
-        let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > lo && v.start < hi).cloned().collect();
+        let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.end > lo && v.start < hi && v.file.as_ref().is_some_and(|f| only.is_none_or(|k| f.key == *k))).cloned().collect();
         let mut n = 0u64;
         let mut home = Home::default();
         for v in shared {
@@ -1060,6 +1065,12 @@ pub fn msync(p: &mut LinuxProc, addr: u64, len: u64, _flags: u64) -> i64 {
         return -ENOMEM;
     }
     if p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() { 0 } else { -EIO } // LNXZEROPAGE (SR10336): EIO, as Linux: the bytes are not on the disk
+}
+
+/// `fsync` / `fdatasync` (74, 75) of the open file `pin`: a `write` is in the file when it answers, a changed page of a shared
+/// mapping is not, so this program's pages of the file go home first (SR10442). -EIO, as `msync`, when one did not.
+pub fn fsync(p: &mut LinuxProc, pin: &crate::fs::openobj::ObjRef) -> i64 {
+    if p.asp.writeback_of(0, CANON_MAX, Some(&pin.key), Some(&mut Wait::new())).is_all() { 0 } else { -EIO }
 }
 
 /// `mincore(addr, len, vec)` (27): one byte per page, bit 0 = resident.

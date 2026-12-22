@@ -11,13 +11,15 @@
 //! writes 48 different pages, each at its own place, and exits with the number of refused ones. `tcc` compiles C, as in
 //! SELFBUILD4, where a bad output beside a pause was seen first; it does not look at the answers of its writes, so its exit code
 //! is shown and not judged. `lost` = pages (`prog`) or bytes (`tcc`) that answered success and are not there: the defect.
-//! `:: WRITEPAUSED: pauses=<n> prog writes=48 ok=<n> refused=<n> exit=<n> lost=0/0 | tcc writes=<n> refused=<n> exit=<n> bytes=<n> lost=0/0 -> PASS|FAIL|SKIP ::`
+//! `mapsync` (SR10442) changes a page of a shared mapping and asks `fsync`, 48 times: an `fsync` that answered 0 has the page in
+//! the file, read back at once by the program (its exit is then the refusals, not 100 and more) and after the new mount (`lost`).
+//! `:: WRITEPAUSED: pauses=<n> prog writes=48 ok=<n> refused=<n> exit=<n> lost=0/0 | tcc writes=<n> refused=<n> exit=<n> bytes=<n> lost=0/0 | mapped fsync=48 refused=<n> exit=<n> lost=0 -> PASS|FAIL|SKIP ::`
 //! (`lost=<at once>/<after a new mount>`).
 
 use crate::fs::vfs::KERNEL_PRINCIPAL as K;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 
 const PAGES: usize = 48;
 const TCC: &str = "/apps/TCC.LNX";
@@ -85,9 +87,121 @@ core::arch::global_asm!(
     ".popsection",
 );
 
+// argv[1] = the file, 48 pages long. It is mapped shared; page i is filled with the byte i + 1 in memory, then `fsync`. After an
+// `fsync` that answered 0 the page's first byte is read back with `pread` (the file, not the mapping). Exit = the refused
+// `fsync`s, or 100 + the pages an `fsync` answered 0 for and the file did not have.
+core::arch::global_asm!(
+    ".pushsection .rodata.writepause,\"a\",@progbits",
+    ".global mapsync_start",
+    ".global mapsync_end",
+    ".type mapsync_start, @object",
+    ".type mapsync_end, @object",
+    "mapsync_start:",
+    "mov rdi, [rsp + 16]",
+    "sub rsp, 64",
+    "and rsp, -16",
+    "cld",
+    "mov esi, 2", // O_RDWR
+    "xor edx, edx",
+    "mov eax, 2", // open
+    "syscall",
+    "test rax, rax",
+    "js 90f",
+    "mov r15, rax",
+    "xor edi, edi",
+    "mov esi, 196608", // 48 pages
+    "mov edx, 3",      // read, write
+    "mov r10d, 1",     // MAP_SHARED
+    "mov r8, r15",
+    "xor r9d, r9d",
+    "mov eax, 9", // mmap
+    "syscall",
+    "cmp rax, -4096",
+    "ja 90f",
+    "mov r12, rax",
+    "xor ebx, ebx",
+    "xor ebp, ebp",
+    "xor r14d, r14d",
+    "30:",
+    "mov rdi, rbx",
+    "shl rdi, 12",
+    "add rdi, r12",
+    "mov ecx, 4096",
+    "lea eax, [rbx + 1]",
+    "rep stosb",
+    "mov rdi, r15",
+    "mov eax, 74", // fsync
+    "syscall",
+    "test rax, rax",
+    "jz 40f",
+    "inc ebp",
+    "jmp 50f",
+    "40:",
+    "mov byte ptr [rsp], 0",
+    "mov rdi, r15",
+    "mov rsi, rsp",
+    "mov edx, 1",
+    "mov r10, rbx",
+    "shl r10, 12",
+    "mov eax, 17", // pread64
+    "syscall",
+    "cmp rax, 1",
+    "jne 50f", // the read was refused: nothing is known of the page
+    "lea eax, [rbx + 1]",
+    "cmp al, byte ptr [rsp]",
+    "je 50f",
+    "inc r14d",
+    "50:",
+    "mov qword ptr [rsp + 16], 0",
+    "mov qword ptr [rsp + 24], 25000000",
+    "lea rdi, [rsp + 16]",
+    "xor esi, esi",
+    "mov eax, 35", // nanosleep
+    "syscall",
+    "inc ebx",
+    "cmp ebx, 48",
+    "jne 30b",
+    "mov edi, ebp",
+    "test r14d, r14d",
+    "jz 95f",
+    "lea edi, [r14 + 100]",
+    "jmp 95f",
+    "90:",
+    "mov edi, 99",
+    "95:",
+    "mov eax, 231", // exit_group
+    "syscall",
+    "ud2",
+    "mapsync_end:",
+    ".size mapsync_start, mapsync_end - mapsync_start",
+    ".byte 0",
+    ".size mapsync_end, 1",
+    ".popsection",
+);
+
 unsafe extern "C" {
     static writepause_start: u8;
     static writepause_end: u8;
+    static mapsync_start: u8;
+    static mapsync_end: u8;
+}
+
+/// The `fsync`s of the watched file: asked, refused, and how many had been asked at the last that answered 0 (`mapsync` fills
+/// one page before each, so that many pages are owed to the file).
+static SYNCS: AtomicU32 = AtomicU32::new(0);
+static SYNCS_NO: AtomicU32 = AtomicU32::new(0);
+static SYNCED: AtomicU32 = AtomicU32::new(0);
+
+/// An `fsync` of a Linux program answered `rc` ([`super::sys`]).
+pub fn synced(path: &str, rc: i64) {
+    if WATCHED.load(Acquire) && SEEN.lock().as_ref().is_some_and(|s| s.path == path) {
+        let n = SYNCS.fetch_add(1, AcqRel) + 1;
+        if rc == 0 {
+            SYNCED.store(n, Release);
+        } else {
+            SYNCS_NO.fetch_add(1, AcqRel);
+        }
+    }
 }
 
 struct Seen {
@@ -169,12 +283,18 @@ pub fn selftest() {
         Err(why) => return skip(&why),
     };
     let (prog, doc, out) = (fx.at("prog.lnx"), fx.at("doc.bin"), fx.at("out.lnx"));
+    let (mprog, mdoc) = (fx.at("mapsync.lnx"), fx.at("map.bin"));
     // SAFETY: the two labels bound the bytes assembled above, in the kernel's read-only data.
-    let code = unsafe {
+    let (code, mcode) = unsafe {
         let (a, z) = (&raw const writepause_start, &raw const writepause_end);
-        core::slice::from_raw_parts(a, z as usize - a as usize)
+        let (ma, mz) = (&raw const mapsync_start, &raw const mapsync_end);
+        (core::slice::from_raw_parts(a, z as usize - a as usize), core::slice::from_raw_parts(ma, mz as usize - ma as usize))
     };
-    if mt.put_file(&prog, &super::history::elf(code), K).is_err() || mt.put_file(&doc, b"", &who).is_err() {
+    let made = mt.put_file(&prog, &super::history::elf(code), K).is_ok()
+        && mt.put_file(&doc, b"", &who).is_ok()
+        && mt.put_file(&mprog, &super::history::elf(mcode), K).is_ok()
+        && mt.put_file(&mdoc, &alloc::vec![0u8; PAGES * 4096], &who).is_ok();
+    if !made {
         fx.own_listing(&mt);
         let _ = fx.close(&mt);
         return skip("files-not-made");
@@ -195,9 +315,16 @@ pub fn selftest() {
         texit = run(TCC, &[TCC, "-static", "-o", &out, "-x", "c", PRINTF_C], 90_000);
         t = seen();
     }
+    watch(&mdoc);
+    let mexit = run(&mprog, &[&mprog, &mdoc], 120_000);
+    let _ = seen();
+    let (syncs, sync_no, owed) = (SYNCS.load(Acquire), SYNCS_NO.load(Acquire), SYNCED.load(Acquire) as usize);
     let n = paused.end();
     let (p1, t1) = (lost(&p, &mt), if has_tcc { lost(&t, &mt) } else { (0, None) });
     crate::fs::unafs::force_remount();
+    // The pages an `fsync` answered 0 for, on the disk as it is mounted anew (unreadable = all of them lost).
+    let mapped = crate::fs::diskwait::run(|| mt.read(&mdoc, 0, PAGES * 4096)).unwrap_or_default();
+    let mlost = (0..owed.min(PAGES)).filter(|i| mapped.get(i * 4096) != Some(&(*i as u8 + 1)) || mapped.get(i * 4096 + 4095) != Some(&(*i as u8 + 1))).count();
     let (p2, t2) = (lost(&p, &mt), if has_tcc { lost(&t, &mt) } else { (0, None) });
     for (s, l) in [(&p, p1), (&p, p2), (&t, t1), (&t, t2)] {
         if let Some(i) = l.1 {
@@ -207,11 +334,13 @@ pub fn selftest() {
     fx.own_listing(&mt);
     let _ = fx.close(&mt);
     let told = exit == alloc::format!("{}", p.refused);
-    let whole = p1.0 + p2.0 + t1.0 + t2.0 == 0;
-    let ran = n > 0 && p.writes as usize == PAGES && p.refused > 0 && (p.refused as usize) < PAGES;
+    let mtold = mexit == alloc::format!("{}", sync_no) && syncs as usize == PAGES;
+    let told = told && mtold;
+    let whole = mlost + p1.0 + p2.0 + t1.0 + t2.0 == 0;
+    let ran = n > 0 && p.writes as usize == PAGES && p.refused > 0 && (p.refused as usize) < PAGES && sync_no > 0 && owed > 0;
     serial_println!(
-        ":: WRITEPAUSED: pauses={} prog writes={} ok={} refused={} exit={} lost={}/{} | tcc writes={} refused={} exit={} bytes={} lost={}/{} -> {} ::{}",
-        n, p.writes, p.writes - p.refused, p.refused, exit, p1.0, p2.0, t.writes, t.refused, texit, t.want.len(), t1.0, t2.0,
+        ":: WRITEPAUSED: pauses={} prog writes={} ok={} refused={} exit={} lost={}/{} | tcc writes={} refused={} exit={} bytes={} lost={}/{} | mapped fsync={} refused={} exit={} lost={} -> {} ::{}",
+        n, p.writes, p.writes - p.refused, p.refused, exit, p1.0, p2.0, t.writes, t.refused, texit, t.want.len(), t1.0, t2.0, syncs, sync_no, mexit, mlost,
         if !whole || !told { "FAIL" } else if ran { "PASS" } else { "SKIP" },
         if whole && told && !ran { " reason=no-write-met-a-pause" } else { "" }
     );
