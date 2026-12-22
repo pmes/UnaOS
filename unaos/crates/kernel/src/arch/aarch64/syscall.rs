@@ -28271,7 +28271,7 @@ pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_
         if owner_ppid.kind == PRIN_NONE {
             return true;
         }
-        let Some(existing) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
+        let Ok(Some(existing)) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
             return false; // FATREPLACE R12: a named owner's row that cannot be read fails CLOSED (the replace answers Kept("acl"))
         };
         if only_if_zero && existing.first_cluster != 0 {
