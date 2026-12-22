@@ -6150,7 +6150,7 @@ fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
     fs4.create_in_dir(ade.first_cluster(), &name, 0x20)?;
     serial_println!(
         ":: FAT-LFN: artifact left on the medium for the HOST-SIDE read-back: /{}/{} (8.3 alias {}) \
-         — a real VFAT driver must list both spellings; the next boot's pre-teardown removes it ::",
+         — a real VFAT driver must list both spellings; it stays on this volume, and while it is there every later boot SKIPs FAT-LFN; remove /LFNTEST to run it again ::",
         FATLFN_DIR, name, alias
     );
 
