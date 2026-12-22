@@ -15,7 +15,7 @@
 //! [stack] pool slots=90 used=<n> peak=<n> unguarded=<n> returned=1       tests stackpool
 //! [stack] emerg cpu=<n> on_emerg=1 nested=1 regs=1 resumed=1            tests stackemerg, one line per core
 //! [stack] OVERFLOW task=<name>:<id> stack=<lo>..<hi> size=<n> fault=<far> pc=<elr> depth=<n> via=<sync|irq|serror> cpu=<n> stopped=<n>/<n> -> machine stopped
-//! [stack] EMERGENCY SPENT cpu=<n> sp=<sp> stack=<lo>..<hi> pc=<elr> fault=<far> esr=<esr> stopped=<n>/<n> -> core halted
+//! [stack] EMERGENCY SPENT cpu=<n> sp=<sp> stack=<lo>..<hi> pc=<elr> fault=<far> esr=<esr> stopped=<n>/<n> -> machine stopped
 //! ```
 
 use super::percpu::{self, NUM_CPUS};
@@ -63,10 +63,10 @@ extern "C" fn aarch64_emergency_spent(sp: u64) -> ! {
     crate::serial_ring::enter_panic_mode();
     let (stopped, of) = stop_others();
     let (lo, hi) = emergency_span(cpu);
-    serial_println!("[stack] EMERGENCY SPENT cpu={} sp={:#x} stack={:#x}..{:#x} pc={:#x} fault={:#x} esr={:#x} stopped={}/{} -> core halted", cpu, sp, lo, hi, elr, far, esr, stopped, of);
+    serial_println!("[stack] EMERGENCY SPENT cpu={} sp={:#x} stack={:#x}..{:#x} pc={:#x} fault={:#x} esr={:#x} stopped={}/{} -> machine stopped", cpu, sp, lo, hi, elr, far, esr, stopped, of);
     crate::video::fbcon::panic_screen();
     serial_println!("UnaOS stopped.");
-    serial_println!("The kernel failed again while it was reporting a failure.");
+    serial_println!("The kernel failed while it was handling another failure.");
     serial_println!("Turn the power off and on to start again.");
     halt()
 }
