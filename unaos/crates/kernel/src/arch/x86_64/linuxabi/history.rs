@@ -23,6 +23,8 @@ core::arch::global_asm!(
     ".pushsection .rodata.linuxhist,\"a\",@progbits",
     ".global linuxhist_start",
     ".global linuxhist_end",
+    ".type linuxhist_start, @object", // data to the kernel, which copies it into a file and never runs it (the .rodata gate's rule)
+    ".type linuxhist_end, @object",
     "linuxhist_start:",
     "mov r12, [rsp + 16]",
     "mov r13, [rsp + 24]",
@@ -136,6 +138,9 @@ core::arch::global_asm!(
     "syscall",
     "ud2",
     "linuxhist_end:",
+    ".size linuxhist_start, linuxhist_end - linuxhist_start",
+    ".byte 0", // the end label names a byte of its own
+    ".size linuxhist_end, 1",
     ".popsection",
 );
 
