@@ -692,7 +692,7 @@ extern "C" fn aarch64_fault_handler(kind: u64) -> u64 {
     };
     // ESR EC field (bits 31:26) classifies the exception — the single most useful number here.
     let ec = (esr >> 26) & 0x3F;
-    serial_println!("=== AARCH64 EXCEPTION: {} ===", what);
+    crate::serial_ring::enter_panic_mode(); serial_println!("=== AARCH64 EXCEPTION: {} ===", what); // SR10304: drawn even with a window open, and no serial lock
     serial_println!("ESR={:#x} (EC={:#04x})  ELR={:#x}  FAR={:#x}", esr, ec, elr, far);
     // JB1f: when heals ran this boot, say so at the fatal stop — distinguishes "the budget/streak
     // cap declared this PC wedged" from "a fresh non-healable fault" without counting serial
