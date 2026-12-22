@@ -78,7 +78,7 @@ pub struct Admission {
 }
 
 /// The parts the admission counts (R2.5, R4.3, R5.1, condition 4): `need`, the `slack` the core's raw counting leaves
-/// out of the class figures, and the bytes outside the core's budget (`files + runs * (dec_state + CURSOR) + SIDE`).
+/// out of the class figures, and the bytes outside the core's budget (`files + runs * (dec_state + CURSOR) + SIDE`, and a source picture a run under a fitted raster).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sums {
     pub need: usize,
@@ -118,7 +118,9 @@ pub fn sums(files: usize, vids: &[(u32, u32, usize, usize)], runs: usize, prog: 
             (core, add(c, mul(3, c - r4)?)?)
         }
     };
-    let outside = add(add(files, mul(runs, add(dec_state, budget::CURSOR)?)?)?, budget::SIDE)?;
+    // STRIAEDLBADPKT: a run keeps the last picture it handed out; with fitted pictures the core no longer holds it itself
+    let held = if raster.is_some() { mul(runs, pic)? } else { 0 };
+    let outside = add(add(add(files, mul(runs, add(dec_state, budget::CURSOR)?)?)?, held)?, budget::SIDE)?;
     let need = add(outside, core)?;
     Some(Sums { need, slack, outside })
 }
@@ -144,6 +146,18 @@ pub fn render_refusal(e: render::Error) -> Refusal {
         ),
         e => refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)),
     }
+}
+
+/// STRIAEDLBADPKT: why an edit could not go on, for the person at the window (the wire has the error itself).
+fn stop_words(e: &render::Error) -> String {
+    let why = match e {
+        render::Error::Demux(_) => "a file it uses could not be read",
+        render::Error::Decode(_) => "a clip in it could not be opened",
+        render::Error::Short(_) => "a clip runs past the end of its file",
+        render::Error::Room { .. } => "there is not enough memory",
+        _ => "a clip in it cannot be played",
+    };
+    alloc::format!("This edit stopped: {}.", why)
 }
 
 pub struct Player {
@@ -180,6 +194,8 @@ pub struct Player {
     pub audio_ok: bool,
     pub tap: Option<Tap>,
     pub stopped: Option<String>,
+    /// Why it stopped, in words for the window: main.rs takes it once.
+    pub say: Option<String>,
 }
 
 /// The open's refusal: its reason (the wire) and its words (the window).
@@ -285,6 +301,7 @@ impl Player {
             audio_ok: false,
             tap: None,
             stopped: None,
+            say: None,
         })
     }
 
@@ -341,6 +358,7 @@ impl Player {
         let words = alloc::format!("{:?}", e);
         Line::new(b":: STRIA: edl stop out_t=").dec(out_t).put(b" error=").put(ui::fit(&words, 160).as_bytes()).put(b" ::").wire();
         self.stopped = Some(words);
+        self.say = Some(stop_words(e));
         self.playing = false;
         self.audio_stop();
     }
@@ -477,6 +495,7 @@ impl Player {
                 self.now_t = self.end;
                 let mut l = Line::new(b":: STRIA: edl end shown=");
                 l.dec(self.shown as i64).put(b" dropped=").dec(self.dropped as i64).put(b" refusals=").dec(self.refusals_said as i64);
+                l.put(b" damaged=").dec(self.reels.damaged.count() as i64);
                 l.put(b" clock=").put(self.clock_word().as_bytes()).put(b" ::");
                 l.wire();
             }

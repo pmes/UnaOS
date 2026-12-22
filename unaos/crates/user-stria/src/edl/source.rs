@@ -14,6 +14,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use demux_core::{Demuxer, Track};
 use timeline_core::render::{AudioFacts, AudioRun, Error, Event, Facts, Picture, Source, VideoFacts, VideoRun};
@@ -23,23 +24,51 @@ use crate::media::{self, Planes, VDec};
 use crate::reader::{seek, table_cost, FileAt, Found, Given};
 use crate::Line;
 
-/// A picture the core holds: the planes behind one `Rc`, so `peeked` / `last` clones never copy them.
+/// A picture the core holds: the planes behind one `Rc`, so `peeked` / `last` clones never copy them, and the time it is
+/// shown at (its own, or a damaged packet's it stands for).
 #[derive(Clone)]
-pub struct Pic(pub Rc<Planes>);
+pub struct Pic {
+    planes: Rc<Planes>,
+    pts_ns: i64,
+}
+
+/// STRIAEDLBADPKT: the damaged packets the runs met and went on from, counted across every run; the first three are said.
+#[derive(Clone, Default)]
+pub struct Damaged(Rc<Cell<u64>>);
+
+impl Damaged {
+    pub fn count(&self) -> u64 {
+        self.0.get()
+    }
+    fn note(&self, half: &[u8], pts_ns: Option<i64>, why: &str) {
+        let n = self.0.get() + 1;
+        self.0.set(n);
+        if n <= 3 {
+            let mut l = Line::new(b":: STRIA: edl decode error half=");
+            l.put(half).put(b" src_ms=");
+            match pts_ns {
+                Some(p) => l.dec(p / 1_000_000),
+                None => l.put(b"-"),
+            };
+            l.put(b" ").put(crate::ui::fit(why, 80).as_bytes()).put(b" ::");
+            l.wire();
+        }
+    }
+}
 
 impl Picture for Pic {
     fn pts_ns(&self) -> i64 {
-        self.0.pts_ns
+        self.pts_ns
     }
     fn size(&self) -> (u32, u32) {
-        (self.0.w, self.0.h)
+        (self.planes.w, self.planes.h)
     }
     /// The class cost of its planes plus the `Rc` box: a picture held twice is counted twice (over, never under).
     fn bytes(&self) -> usize {
-        self.0.bytes()
+        self.planes.bytes()
     }
     fn rgba_into(&self, out: &mut [u8]) {
-        self.0.rgba_into(out)
+        self.planes.rgba_into(out)
     }
 }
 
@@ -83,6 +112,7 @@ pub struct Reels {
     pub tb: Timebase,
     pub reels: Vec<Reel>,
     titles: Option<Titles>,
+    pub damaged: Damaged,
 }
 
 /// Why a reel did not open (the open line's `reason=` and the window's words).
@@ -136,7 +166,7 @@ impl Reels {
     /// by x86's APPFAULT kill or an oom. A stated size is the core's to judge (RENDERGUARD SR1400, `play::guard_probe`);
     /// `media::pic_cost` here is checked (an overflow is `usize::MAX`, over any room).
     pub fn load(tl: &Timeline, dir: &str, given: Option<Given>, room: usize) -> Result<Reels, OpenErr> {
-        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: None };
+        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: None, damaged: Damaged::default() };
         let mut files = 0usize; // the reels opened so far, by cost
         for s in &tl.sources {
             if s.title.is_some() {
@@ -264,6 +294,26 @@ pub struct VRun {
     dec: Option<VDec>,
     origin: i64,
     drained: bool,
+    /// The last picture handed out: what a damaged packet shows again (`play::sums` counts it).
+    held: Option<Rc<Planes>>,
+    damaged: Damaged,
+}
+
+impl VRun {
+    fn hand(&mut self, p: Planes) -> Pic {
+        let pts_ns = p.pts_ns;
+        let planes = Rc::new(p);
+        self.held = Some(planes.clone());
+        Pic { planes, pts_ns }
+    }
+    /// STRIAEDLBADPKT: a packet at `pts` that did not decode is the last picture again, at its time, so the edit holds it
+    /// and goes on, to the reel's end if need be; mid-grey when the run has shown none yet.
+    fn hold(&mut self, pts: i64) -> Pic {
+        match &self.held {
+            Some(p) => Pic { planes: p.clone(), pts_ns: pts },
+            None => self.hand(Planes::grey(self.track.width.max(1), self.track.height.max(1), pts)),
+        }
+    }
 }
 
 impl VideoRun for VRun {
@@ -277,18 +327,23 @@ impl VideoRun for VRun {
             }
             let pts = self.track.to_ns(p.pts);
             // `next_packet` hands the payload with the track's `frame_prefix` already in front (demux_core packet_at)
-            let Some(dec) = self.dec.as_mut() else { return Ok(Some(Pic(Rc::new(Planes::grey(self.track.width.max(1), self.track.height.max(1), pts))))) };
+            let Some(dec) = self.dec.as_mut() else { return Ok(Some(self.hold(pts))) };
             match dec.decode_pic(&p.data, pts) {
-                Ok(Some(pl)) => return Ok(Some(Pic(Rc::new(pl)))),
+                Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
                 Ok(None) => continue,
-                Err(e) => return Err(Error::Decode(e)),
+                Err(e) => {
+                    self.damaged.note(b"picture", Some(pts - self.origin), &e);
+                    return Ok(Some(self.hold(pts)));
+                }
             }
         }
         // the track's end: one empty call drains a reordering decoder's held pictures (H.264)
         if !self.drained {
             if let Some(dec) = self.dec.as_mut() {
-                if let Some(pl) = dec.decode_pic(&[], 0).map_err(Error::Decode)? {
-                    return Ok(Some(Pic(Rc::new(pl))));
+                match dec.decode_pic(&[], 0) {
+                    Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
+                    Ok(None) => {}
+                    Err(e) => self.damaged.note(b"picture", None, &e),
                 }
             }
             self.drained = true;
@@ -316,6 +371,16 @@ pub struct ARun {
     ch: usize,
     first: Option<i64>,
     rest: Vec<f32>,
+    damaged: Damaged,
+}
+
+impl ARun {
+    /// STRIAEDLBADPKT: sound that does not decode is silence to the clip's end, as a film's sound stops while its
+    /// pictures go on (audio_core conceals a lossy codec's damaged packet itself; what reaches here is past that).
+    fn silence(&mut self, why: &str) {
+        self.damaged.note(b"sound", None, why);
+        self.src = None;
+    }
 }
 
 impl AudioRun for ARun {
@@ -336,18 +401,22 @@ impl AudioRun for ARun {
             self.rest.drain(..k * ch);
             return Ok(Some((None, k)));
         }
-        let Some(src) = self.src.as_mut() else {
-            // the stand-in: silence, the first block at the origin
-            let k = out.len() / ch;
-            out[..k * ch].fill(0.0);
-            return Ok(Some((self.first.take(), k)));
-        };
         loop {
+            let Some(src) = self.src.as_mut() else {
+                // the stand-in, or sound that stopped decoding: silence, a first block at the run's first time
+                let k = out.len() / ch;
+                out[..k * ch].fill(0.0);
+                return Ok(Some((self.first.take(), k)));
+            };
             match src.block(&mut self.pcm) {
                 Ok(false) => return Ok(None),
                 Ok(true) if self.pcm.frames == 0 => continue,
                 Ok(true) => {}
-                Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
+                Err(e @ audio_core::Error::Io) => return Err(Error::Demux(alloc::format!("{}", e))), // the file, not a packet
+                Err(e) => {
+                    self.silence(&alloc::format!("{}", e));
+                    continue;
+                }
             }
             let n = self.pcm.frames;
             // STRIAHOME-PCMF32 (review condition 6(a); QUEUE STRIAPCMF32): a copy of audio_core's `Pcm::get_f32` (audio_core
@@ -356,13 +425,19 @@ impl AudioRun for ARun {
             let p = &self.pcm;
             let scale = if p.float { 1.0 } else { (1u64 << (p.bits.clamp(1, 32) - 1)) as f32 };
             let mut all = Vec::with_capacity(n * ch);
+            let mut short = false;
             for i in 0..n {
                 for c in 0..ch {
-                    // review condition 5: a block with fewer channels (or frames) than the run was opened with is a
-                    // decode refusal, never an index panic
+                    // review condition 5: a block with fewer channels (or frames) than the run was opened with is
+                    // damaged sound, never an index panic
                     let x = if p.float { p.flt.get(c).and_then(|v| v.get(i)).copied() } else { p.int.get(c).and_then(|v| v.get(i)).map(|&x| x as f32 / scale) };
-                    all.push(x.ok_or_else(|| Error::Decode(alloc::format!("block channels/frames short: want {}x{}", ch, n)))?);
+                    short |= x.is_none();
+                    all.push(x.unwrap_or(0.0));
                 }
+            }
+            if short {
+                self.silence(&alloc::format!("block channels/frames short: want {}x{}", ch, n));
+                continue;
             }
             let k = (out.len() / ch).min(n);
             out[..k * ch].copy_from_slice(&all[..k * ch]);
@@ -401,7 +476,7 @@ impl Source for Reels {
                 None
             }
         };
-        Ok(VRun { dmx, track, dec, origin, drained: false })
+        Ok(VRun { dmx, track, dec, origin, drained: false, held: None, damaged: self.damaged.clone() })
     }
     fn open_audio(&mut self, src: SourceId, key_ns: i64, _channels: u16) -> Result<ARun, Error> {
         // STRIA-CHANNEL-MAP (SR1393): `_channels` is the project's count, a hint only — the render core maps the reel's
@@ -410,7 +485,7 @@ impl Source for Reels {
         let a = r.audio.as_ref().ok_or(Error::NoStream(src, Kind::Audio))?;
         let (origin, rate, mut ch) = (a.origin, a.rate, a.channels as usize);
         if !a.plays {
-            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new() });
+            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone() });
         }
         let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(|e| Error::Decode(alloc::format!("{:?}", e)))?;
         ch = (s.info().channels as usize).max(1); // what the decoder delivers (`channels()`), not what the container said
@@ -421,7 +496,7 @@ impl Source for Reels {
             Ok(None) => origin,
             Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
         };
-        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new() })
+        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone() })
     }
     fn title(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         let t = self.titles.get_or_insert_with(Titles::load);

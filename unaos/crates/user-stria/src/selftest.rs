@@ -542,6 +542,9 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         res.pcm = Some((runs_eq, 2));
         res.pcm_n = Some(pcm_n);
     } // the offline renderer, its runs and buffers are freed here (R5.1(b))
+    if p.reels.damaged.count() > 0 {
+        res.fail("decode"); // the staged reel has no damage
+    }
     res.sample(2);
     // ---- live (R2.7 leg 2; bound R3.6/R4.1: 800 ms + 87 c)
     if elapsed() + 800 + 87 * c > SELFTEST_DEADLINE_MS {
@@ -567,6 +570,9 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         sleep_ms(2);
     }
     p.audio_stop();
+    if p.reels.damaged.count() > 0 {
+        res.fail("decode");
+    }
     let tap = p.tap.take().unwrap_or_else(Tap::new);
     let shown = tap.frames.len();
     let eq = tap.frames.iter().filter(|(t, h)| (*t as usize) < STEPS && rf.expect[*t as usize] == *h).count();

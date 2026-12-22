@@ -961,6 +961,28 @@ fn say(win: &mut Win, title: &str, lines: &[&str]) {
     win.present();
 }
 
+/// One sentence over the foot of the picture, broken between words; the next picture drawn takes it away.
+fn caption(fb: &mut [u32], words: &str) {
+    let mut lines: Vec<String> = alloc::vec![String::new()];
+    for w in words.split(' ') {
+        let l = lines.last_mut().expect("never empty");
+        if !l.is_empty() && l.len() + 1 + w.len() > 33 {
+            lines.push(String::from(w));
+        } else {
+            if !l.is_empty() {
+                l.push(' ');
+            }
+            l.push_str(w);
+        }
+    }
+    let h = 12 * lines.len() as i32 + 12;
+    let y = VID_H as i32 - h;
+    ui::fill(fb, 0, y, MAX_W, h, BG);
+    for (i, l) in lines.iter().enumerate() {
+        ui::text(fb, 12, y + 8 + 12 * i as i32, l, INK);
+    }
+}
+
 /// The picture rect when the file has no pictures: what is playing.
 fn paint_sound_only(win: &mut Win, s: &Session) {
     ui::fill(&mut win.fb, 0, 0, MAX_W, VID_H as i32, BG);
@@ -1178,12 +1200,18 @@ pub extern "C" fn _start() -> ! {
             Some(Cur::Edl(p)) => {
                 // STRIAHOME C4: the edit's pass (sound, clock, the picture due), then the bar as the film's
                 dirty |= p.tick(now, &mut win);
+                // an edit that cannot go on says why over its last picture
+                let said = p.say.take();
+                if let Some(w) = &said {
+                    caption(&mut win.fb, w);
+                }
+                dirty |= said.is_some();
                 let pos = p.pos();
                 let sec = pos.media_ms / 1000 + if pos.playing { 0 } else { 1 << 40 };
                 if dirty || sec != t.sec {
                     t.sec = sec;
                     bar::paint(&mut win.fb, &pos, t.vol, t.muted);
-                    if win.visible() {
+                    if win.visible() || said.is_some() {
                         win.present();
                     }
                 }
