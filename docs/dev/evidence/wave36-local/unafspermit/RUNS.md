@@ -122,3 +122,36 @@ Knobs of the boot: `UNAOS_SELFDIAG=1 UNAOS_PIDESK=1 UNAOS_TESTS_AT_BOOT=`, the f
 
 - NOT RUN: the Linux O_TRUNC and rename(2) roads (x86 only, compiled); the export's encoder; `./arroyo check`; any x86
   kernel boot; anything on hardware.
+
+## Review of 367ce0585 (N1 to N5)
+| run | sha | result |
+|---|---|---|
+| rename_over, contract_api | 2302236ff (N1), release | rc=0: 6, 6 passed |
+| rename_over, contract_api, room_permit | 4e0119450 (N2), release | rc=0: 6, 6, 22 passed; the cut test reads the access rows on both sides of every failed write |
+| kernel `cargo check` x86-metal, per commit | N2, N4, N3 commits | rc=0 each |
+| `test-zenbook`, four boots before the last | 25ad65603 .. 07ca59294 | the image refused by the .rodata gate (fixed, 9d591172f); the recovery-words screen not dismissed, no verb reached (fixed, 07ca59294); the typed verbs starved after `tests ec` by the audio retry (QUEUE ALERTRETRY); then, from the boot list, `LINUXHIST ... rename=6 -> FAIL (leg rE exit=TIMEOUT)`: `[stack] OVERFLOW task=linuxabi` in rename(2) (fixed, f77b1c7d1) |
+| `test-zenbook 150`, x86 UnaFS root on NVMe, `renameover` and `linuxhistory` added to the lane's boot list for this run only (tree dirty by that one file) | f77b1c7d1 | both `-> PASS`; the lane rc=1: its typed verbs after `platform` not reached (ALERTRETRY), S5DRAIN, USBSTOR, WCPAR and INPUTSTALL FAIL |
+| Pi image + QEMU raspi4b, 600 s wall | f77b1c7d1, clean | the five typed lines `-> PASS`; the lane rc=1 on its base spec |
+| kernel `cargo check`: arm-pi-image, x86-metal, plain x86, plain aarch64, arm-virt-el0, arm-tegra-image | f77b1c7d1, clean | rc=0 each |
+| whole crate suite | f77b1c7d1, clean (last crate commit 4e0119450) | rc=0, 435 passed / 0 failed / 2 ignored, 52 result lines |
+
+x86, from the lane's boot list, on its UnaFS root:
+
+    :: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok deny=ok oldswap=0 -> PASS ::
+    [linuxhist] rename(2) kernel stack high=18984 of 32768
+    :: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 whole=ok owner=ok fresh=0 direct=8 -> PASS ::
+
+raspi4b, typed:
+
+    :: SELFDIAGTRUNC: inplace=ok id=ok rows=ok dotnew=ok -> PASS ::
+    :: FILEVERSIONS: writes=10 kept=8 restore=ok bound=ok v7reader=ok menu=- listed=- restored_via_face=- refused=- -> PASS ::
+    :: SAVEHISTORY: saves=3 versions=3 same=ok oldest=ok swap_versions=0 -> PASS ::
+    :: FULLKEEP: free=12 cp=ok stream=ok nospace=ok oldorder=lost -> PASS ::
+    :: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok deny=ok oldswap=0 -> PASS ::
+
+- The two typed verbs `renameover` and `linuxhistory` of x86-zenbook.spec were NOT reached as typed verbs (ALERTRETRY); the lines
+  above come from the lane's boot list.
+- The deepest kernel stack of that rename(2), 18,984 B, is more than half of the 32 KiB a ring-3 task has now.
+- NOT RUN: the Linux roads on a FAT root; the export's encoder; `./arroyo check` (the coordinator's, at the join); anything on
+  hardware. No program of a second logged-in person was driven: the refusal is `tests renameover`'s `deny`, a principal passed
+  by the fixture.

@@ -710,12 +710,26 @@ that nets to zero unless a snapshot pins the old metadata (then the drop frees l
   rather than spent for nothing.
 - DECISION, the moved file's own ring (`mv -f` of a file with versions): merged with the replaced file's, oldest number
   first, under the one cap of 8. Dropping it would remove versions without a yes (R141).
-- DECISION, access rows: without them an owner-less temp over a private file would have made that file's old contents
-  readable by everyone through the inherited ring. Before this step the swap dropped the owner row and the history both.
+- The merge can remove up to 9 versions at once without a yes, counted: QUEUE UNAFSPERMIT-RINGCAP.
+- DECISION, access rows (review N2, N4): when the replaced file has an owner, the name keeps its `owner` and `grants:` rows
+  exactly, whoever owned the file moved in, and they are set inside the swap's transaction. Otherwise replacing Alice's
+  document with Bob's makes Bob the owner of her history and lets his grantees read it.
+  A replaced file with NO owner row is the exception: the moved file keeps its own rows. Its history was public already,
+  and dropping the moved file's owner would publish a private file by moving it.
+- The read check on the replaced file is asked as the logged-in person (`vfs::asker`), not as the kernel the shell and the
+  Linux layer write as. What changes at the join with exec-pathauth / exec-quarryprincipal is listed at that function.
+- DECISION, who makes history (review N3, `vfs::Keep`): a person's save does. A Linux program adds at most one version per
+  open (shared by duplicates, forked children and mappings of that open) or rename, and only to a file that already has
+  versions. Before, the Linux layer's 4 KiB writes made one version each: 32 KiB rewritten in place pushed out all eight.
+  O_TRUNC spends the open's version whether or not there was anything to keep. Exports and shot masks keep none.
+  The cost: the first Linux edit of a document saved only once keeps no copy of it.
 - System stores that opt out (`put_store_atomic`): bootwit.rs x3 and panicscreen.rs (a new file or number per boot is
   their history), prefs.rs x3 (rewritten at every change of a setting), bthid.rs (a replaced link key must not stay
   readable), video/settings.rs (a report remade on request), video/quarry/ops.rs (an opened version's scratch copy).
-  The accounts store (fs/users.rs) and the trash index are written on FAT only and have no versions.
+  The trash index is written on FAT only and has no versions.
+- The accounts store: on a FAT boot volume it is a FAT file. On an x86 UnaFS root it is `/system/USERS.DAT`, beside the
+  bonds' `/system/BTBOND.DAT` (fs/sysleaf.rs). There it keeps no history only because `sysleaf::publish` unlinks the live
+  leaf before its rename; the reason it must stay so is written at that function. (This page said "FAT only" before.)
 - `put_file` (unlink, then create) still drops a history. Its callers are fixtures, records under names nothing holds
   (sonde.rs), selfdiag's and panicscreen's own artifacts, and temps.
 - On FAT nothing changed: no versions there, the two-step swap stays, and the Linux rename(2) over a file still refuses.

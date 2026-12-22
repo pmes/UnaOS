@@ -171,10 +171,11 @@ Each path: read the answer as section 2 says; discard on a non-Settled standing 
 
 ## 6c. A file renamed over another (UNLINKRING-SAVE, SR10262)
 
-- `UnaFS::rename_over(parent, old_name, new_parent, new_name, keep_version) -> Replaced<u64>`: one transaction; the moved file inherits the replaced one's version ring, and with `keep_version` its contents as the newest version. Read the answer as `replace_fresh`'s (section 2).
+- `UnaFS::rename_over(parent, old_name, new_parent, new_name, keep_version, rows) -> Replaced<u64>`: one transaction; the moved file inherits the replaced one's version ring, and with `keep_version` its contents as the newest version. Read the answer as `replace_fresh`'s (section 2). `rename_over_room` (the same names and `rows`) is its charge: size a permit's list with it.
 - A power cut leaves both names as they were, or the new file with the whole history and no `old_name`. `unlink` + `rename` has neither property: never write a swap that way on UnaFS.
-- The replaced file's attributes go with its inode, so the caller moves the access rows. The kernel does (`NativeBackend::rename_over`): the caller must be able to read the replaced file, and an owner-less file takes its `owner` and `grants:` rows. An inherited history must not become more public than the file it came from.
-- `keep_version = false` is for a store that must not grow a history (`MountTable::put_store_atomic` lists them).
+- The replaced file's attributes go with its inode. The caller passes the access rows in `rows` (`Some` sets, `None` removes) and they land with the swap, never before it. The rule the kernel keeps (`NativeBackend::rename_over`): when the replaced file has an owner, the name keeps its `owner` and `grants:` rows exactly, every other `grants:` row of the moved file is removed, whoever owned the moved file; and the person asking must be able to read the replaced file. An inherited history must not become more public than the file it came from.
+- `keep_version = false` is for a store that must not grow a history (`MountTable::put_store_atomic` lists them) and for generated output. It still carries a ring the file already has.
+- Merging two rings can remove up to 9 versions at once (counted in `versions_dropped`): QUEUE UNAFSPERMIT-RINGCAP.
 
 ## 7. The reviewer's work list, in order
 
