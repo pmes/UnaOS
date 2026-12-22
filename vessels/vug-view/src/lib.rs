@@ -273,6 +273,7 @@ impl Viewer {
         let (view, ground) = vugface_core::session::open_doc::<view::Ext>(doc, size, preset)?; // VUGF2 C1: the core's open
         let mut v = Viewer::new(ground, title, size, preset);
         v.view = view;
+        v.view.study.limits = study::STUDY_LIMITS; // the core's open makes a fresh view: the machine's limits again (VUGSTUDYFACE SR1444)
         v.retitle();
         Ok(v)
     }
