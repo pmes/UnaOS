@@ -192,7 +192,7 @@ pub fn selftest() {
     let (mut texit, mut t) = (String::from("skip"), seen());
     if has_tcc {
         watch(&out);
-        texit = run(tcc, &[TCC, "-static", "-o", &out, "-x", "c", PRINTF_C], 90_000);
+        texit = run(TCC, &[TCC, "-static", "-o", &out, "-x", "c", PRINTF_C], 90_000);
         t = seen();
     }
     let n = paused.end();
