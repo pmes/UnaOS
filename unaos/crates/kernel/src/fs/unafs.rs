@@ -6762,9 +6762,23 @@ pub mod writeheal {
     static ERRS: AtomicU8 = AtomicU8::new(0);
     /// A shorter pause is not worth a notice.
     const SAY_AFTER_MS: u64 = 5_000;
-    /// Calls in a row whose write the disk refused (not busy), and the most of them before the volume is read-only.
+    /// Calls in a row whose write the disk refused (not busy), at most one counted a [`FAIL_GAP_MS`] (one system call can make
+    /// many saves, and a short error must not use them all up), and the most of them before the volume is read-only.
     static FAILS: AtomicU64 = AtomicU64::new(0);
     const FAIL_MAX: u64 = 6;
+    static FAIL_AT: AtomicU64 = AtomicU64::new(0);
+    const FAIL_GAP_MS: u64 = 1_000;
+
+    /// Count a refused write; `true` = it is one too many.
+    fn too_many() -> bool {
+        let now = crate::arch::ms();
+        if now.saturating_sub(FAIL_AT.load(Ordering::Relaxed)) < FAIL_GAP_MS {
+            return false;
+        }
+        FAIL_AT.store(now, Ordering::Relaxed);
+        FAILS.fetch_add(1, Ordering::Relaxed) + 1 >= FAIL_MAX
+    }
+
     static WRITE_ERR: AtomicBool = AtomicBool::new(false);
 
     /// What the person has yet to be told / was last told: a state above, `NONE`, or `WORKS`.
@@ -6906,7 +6920,7 @@ pub mod writeheal {
         if durable {
             FAILS.store(0, Ordering::Relaxed);
             landed(fs);
-        } else if bad && !busy && FAILS.fetch_add(1, Ordering::Relaxed) + 1 >= FAIL_MAX && !fs.writes_closed() {
+        } else if bad && !busy && !fs.writes_closed() && too_many() {
             fs.close_writes();
             read_only("the disk refused several writes in a row");
         }
@@ -6968,6 +6982,8 @@ pub mod writeheal {
         static ROOT_LBA: AtomicU64 = AtomicU64::new(0);
         /// Refused as busy, or with the disk's own error.
         static AS_BUSY: AtomicBool = AtomicBool::new(false);
+        /// Only the writes are refused: the clean-up reads the root record.
+        static READS_OK: AtomicBool = AtomicBool::new(false);
         /// One bit per notice the person would have been shown (`super::words`).
         static TOLD: AtomicU32 = AtomicU32::new(0);
 
@@ -6992,7 +7008,7 @@ pub mod writeheal {
             }
             let root = ROOT_LBA.load(Ordering::Relaxed);
             // The write fails at its very last step, the root record: everything before it has already moved in RAM.
-            if !(lba < root + 8 && root < lba + n && (!write || armed())) {
+            if !(lba < root + 8 && root < lba + n && if write { armed() } else { !READS_OK.load(Ordering::Relaxed) }) {
                 return Ok(());
             }
             if AS_BUSY.load(Ordering::Relaxed) {
@@ -7006,7 +7022,7 @@ pub mod writeheal {
         /// A write and its clean-up fail, three times. Busy: the volume is paused, the file reads as last saved, and it takes
         /// writes again by itself once the disk answers. A disk error that passes: the same. A disk error that stays: the
         /// same reads, but no write until a remount, and the person is told both ends.
-        /// `:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved later_write=ok | errors latched=1 remount_write=ok told=ro+works -> PASS ::`
+        /// `:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved later_write=ok | burst=8 open=1 | errors latched=1 remount_write=ok told=ro+works -> PASS ::`
         pub fn selftest() {
             const LEAF: &str = "writeheal.tmp";
             let skip = |why: &str| serial_println!(":: WRITEHEAL: SKIP ({}) ::", why);
@@ -7065,6 +7081,14 @@ pub mod writeheal {
             WHO.store(0, Ordering::Release);
             let l3 = until(b"again");
 
+            // One system call's worth of saves inside a short error: refused, and the volume stays open.
+            READS_OK.store(true, Ordering::Relaxed);
+            WHO.store(me, Ordering::Release);
+            let burst = (0..8).filter(|_| write(b"lost!") == "refused").count();
+            WHO.store(0, Ordering::Release);
+            READS_OK.store(false, Ordering::Relaxed);
+            let open = burst == 8 && !super::shut() && write(b"again") == "ok";
+
             WHO.store(me, Ordering::Release);
             let _ = write(b"lost!");
             let gone = until(b"lost!") == "refused"; // the last ask was answered with an error too
@@ -7077,10 +7101,10 @@ pub mod writeheal {
             let _ = with_unafs(|fs| fs.unlink(var, LEAF));
             ON.store(false, Ordering::Release);
             let said = told & (1 << super::READ_ONLY | 1 << super::WORKS) == (1 << super::READ_ONLY | 1 << super::WORKS);
-            let ok = w1 == "busy" && c1 && r1 && l1 == "ok" && w2 == "refused" && c2 && r2 && l3 == "ok" && latched && l2 == "ok" && r3 && said;
+            let ok = w1 == "busy" && c1 && r1 && l1 == "ok" && w2 == "refused" && c2 && r2 && l3 == "ok" && open && latched && l2 == "ok" && r3 && said;
             serial_println!(
-                ":: WRITEHEAL: busy write={} closed={} read={} later_write={} | error write={} closed={} read={} later_write={} | errors latched={} remount_write={} told={} -> {} ::",
-                w1, c1 as u8, word(r1), l1, w2, c2 as u8, word(r2), l3, latched as u8, l2, if said { "ro+works" } else { "FAIL" }, if ok { "PASS" } else { "FAIL" }
+                ":: WRITEHEAL: busy write={} closed={} read={} later_write={} | error write={} closed={} read={} later_write={} | burst={} open={} | errors latched={} remount_write={} told={} -> {} ::",
+                w1, c1 as u8, word(r1), l1, w2, c2 as u8, word(r2), l3, burst, open as u8, latched as u8, l2, if said { "ro+works" } else { "FAIL" }, if ok { "PASS" } else { "FAIL" }
             );
         }
 
