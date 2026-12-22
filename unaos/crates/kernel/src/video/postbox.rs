@@ -460,6 +460,8 @@ pub fn session_closed() {
     super::dialog::session_end();
     let _ = crate::fs::apptrust::take_pending(); // "Open" answered, not opened yet
     WHO.store(0, Ordering::Release);
+    super::dialog::session_end(); // a kept alert that a service pass put back in between is the leaver's glass too
+    super::powerui::session_end();
 }
 
 fn forget_all_but(who: Option<u32>) {

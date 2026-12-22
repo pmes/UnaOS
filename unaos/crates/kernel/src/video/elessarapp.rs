@@ -19,6 +19,8 @@
 //! is up, a screenshot is being written, Log Out; nothing of it is left (no layer, no holder, no post, no dialog), the
 //! screenshot's post is still theirs (`shot`), and the other person's session shows none of it (`kept`: one post is filed as if
 //! it had crossed). `stored`: a post's own "Open" reads as whoever is logged in, and as nobody when nobody is.
+//! `dialogs`: of three alerts Log Out finds unanswered, the machine's comes back for the next person, the leaver's own waits
+//! for them, and the one that says itself again is gone.
 
 /// The fixtures that start a program wait for `/apps`: on a lane with a card in the reader the root pass settles on "none"
 /// before the stick is there. Then for `tests pathauth`, whose own sessions would end the one these run in.
@@ -413,16 +415,24 @@ pub fn login_selftest() {
     drop(mt);
     let own = open(&file);
     let who = pb::person();
-    let asked = dialog::notice(b"Storage read-only", b"of the first session");
+    // Three alerts and a Log Out: the machine's is for whoever logs in next, the leaver's own for them alone, the card's goes.
+    const MACHINE: &[u8] = b"Storage read-only";
+    let aside = pathauth_core::FILES_ASIDE.title.as_bytes();
+    let card = pathauth_core::CARD_IN_USE.title.as_bytes();
+    dialog::fixture_clear();
+    let mut asked = who != 0 && dialog::notice(card, b"of the first session");
     dialog::open_now();
-    let asked = asked && dialog::is_up();
+    asked &= dialog::notice_kept(who, aside, b"of the first session") && dialog::pending(card);
+    dialog::session_end();
+    asked &= !dialog::pending(card) && until(5_000, &mut || { dialog::service(); dialog::is_up() && dialog::pending(aside) });
+    asked &= dialog::notice_kept(0, MACHINE, b"of the first session") && dialog::is_up();
     prtscr::request();
     let shooting = until(30_000, &mut || prtscr::capturing());
     let late = post(b"Late"); // in the queue as the session closes
     let (epoch, _) = wmcap::epochs();
     login::reopen_after_logout();
     let (rows, posts, waiting) = (layers::open_rows(), mine(), pb::queued());
-    let dialogs = asked && !dialog::is_up() && !dialog::pending(b"Storage read-only");
+    let ended = asked && !dialog::is_up() && !dialog::pending(MACHINE) && dialog::kept() == 2;
     let nobody = crate::fs::pathauth::at_glass().is_err();
     let out = rows == 0 && wmcap::holder().is_none() && posts == 0 && waiting == 0 && !wmcap::session_open() && login::is_open();
     let order = wmcap::epochs().1 == epoch && wmcap::epochs().0 != epoch; // ended while its session was still open
@@ -435,6 +445,11 @@ pub fn login_selftest() {
     pb::fixture_crossed(who, b"ellogin", b"Crossed");
     let second = login::sign_in(B.0, B.1);
     let again = second && until(90_000, &mut || running()) && wmcap::life().1 == 1;
+    let machines = until(5_000, &mut || { dialog::service(); dialog::pending(MACHINE) });
+    dialog::answer(dialog::Answer::Default);
+    dialog::service();
+    let dialogs = ended && machines && !dialog::pending(aside) && dialog::kept() == 1;
+    dialog::fixture_clear();
     let kept = until(3_000, &mut || mine() != 0 || layers::open_rows() != 0);
     let others = open(&file);
     let denied = |r: &Option<alloc::string::String>| r.as_deref() == Some("vfs-eacces");

@@ -2814,6 +2814,13 @@ pub fn screen_notice(title: &[u8], text: &[u8]) {
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let _ = (title, text);
 }
+/// [`screen_notice`] for what is said once: Log Out does not lose it (`dialog::notice_kept`).
+pub fn screen_notice_kept(who: u32, title: &[u8], text: &[u8]) {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    let _ = crate::video::dialog::notice_kept(who, title, text);
+    #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    let _ = (who, title, text);
+}
 
 /// NOTICE (`BUS_VERB_NOTICE`): a ring-3 app raises a notice; the title is the app's own name, looked up
 /// by the kernel-stamped `owner` in wm's title registry (`Program` when none is armed).
@@ -3344,7 +3351,7 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
                     // PATHAUTH3 (SR10257): said on the glass too, once, at the login that held it — not only on serial. No restore road
                     // exists yet (`/home` is `machine`): the words say so (QUEUE HELDHOME-RESTORE).
                     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-                    let _ = crate::video::dialog::notice(pathauth_core::FILES_ASIDE.title.as_bytes(), pathauth_core::FILES_ASIDE.text.replace(pathauth_core::FILES_ASIDE.fill.0, &held).as_bytes());
+                    let _ = crate::video::dialog::notice_kept(id_of(name).map_or(0, |u| u + 1), pathauth_core::FILES_ASIDE.title.as_bytes(), pathauth_core::FILES_ASIDE.text.replace(pathauth_core::FILES_ASIDE.fill.0, &held).as_bytes());
                     verdict = "created";
                 }
             }
@@ -4575,7 +4582,7 @@ fn delete_unpark_home(p: &Parked) {
     serial_println!("[users] home=HOME/{} restored={} reason={}", p.leaf, r.is_ok(), r.err().unwrap_or("-"));
     if r.is_err() {
         let n = &pathauth_core::HOME_ASIDE;
-        screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &p.parked).as_bytes());
+        screen_notice_kept(0, n.title.as_bytes(), n.text.replace(n.fill.0, &p.parked).as_bytes());
     }
 }
 

@@ -336,7 +336,7 @@ fn note_held(_d: &str, _to: &str) {
 fn post_held_notes() {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     if let Some(mut g) = HELD_NOTES.try_lock() {
-        g.retain(|m| !crate::video::dialog::notice(pathauth_core::SYSTEM_ASIDE.title.as_bytes(), m.as_bytes()));
+        g.retain(|m| !crate::video::dialog::notice_kept(0, pathauth_core::SYSTEM_ASIDE.title.as_bytes(), m.as_bytes()));
         HELD_PENDING.store(!g.is_empty(), core::sync::atomic::Ordering::Release);
     }
 }
@@ -513,9 +513,9 @@ fn show_unstamped() -> bool {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
         if STAMP_NOANSWER.load(core::sync::atomic::Ordering::Acquire) {
-            return crate::video::dialog::notice(b"Storage read-only", b"Files cannot be saved. The system's folders could not be checked at startup. Restart.");
+            return crate::video::dialog::notice_kept(0, b"Storage read-only", b"Files cannot be saved. The system's folders could not be checked at startup. Restart.");
         }
-        return crate::video::dialog::notice(b"Storage read-only", b"Files cannot be saved. The system's folders could not be secured at startup.\nRestart; if this repeats, the disk needs repair.");
+        return crate::video::dialog::notice_kept(0, b"Storage read-only", b"Files cannot be saved. The system's folders could not be secured at startup.\nRestart; if this repeats, the disk needs repair.");
     }
     #[allow(unreachable_code)]
     false
@@ -731,7 +731,7 @@ pub fn say_doubt(id: u64, principal: &str) {
     });
     if first {
         serial_println!("[pathauth] doubt said id={} principal={} notice=\"{}\"", id, principal, DOUBT.title);
-        #[cfg(feature = "login")] crate::fs::users::screen_notice(DOUBT.title.as_bytes(), DOUBT.text.as_bytes());
+        #[cfg(feature = "login")] crate::fs::users::screen_notice_kept(crate::fs::users::session_uid().map_or(0, |u| u + 1), DOUBT.title.as_bytes(), DOUBT.text.as_bytes());
     }
 }
 

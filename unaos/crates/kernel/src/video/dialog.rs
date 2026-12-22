@@ -101,6 +101,9 @@ pub struct Dlg {
     tl: u8,
     /// DIALOG2: raised over the login screen (the power row): the dialog holds the modal ceiling while up.
     pub screen: bool,
+    /// Said once, so Log Out keeps it when nobody has answered it (`users::session_key`): shown again to that person, or to
+    /// whoever logs in next (0). `None` = it goes with the session.
+    pub keep: Option<u32>,
 }
 
 /// DIALOG2: a button label's and the window title's bounds (owned: a bus caller's bytes, a notice's title).
@@ -119,7 +122,7 @@ impl Dlg {
     /// A dialog with `message` and up to three `\n`-separated informative lines; buttons left to right, the
     /// LAST is the default.
     pub fn new(icon: Icon, title: &[u8], message: &[u8], info: &[u8], btn: &[&[u8]]) -> Dlg {
-        let mut d = Dlg { icon, msg: [0; ML], ml: 0, info: [[0; ML]; IL], il: [0; IL], bl: [[0; BL]; 3], bll: [0; 3], nb: 0, cancel: None, owner: 0, tenancy: 0, sheet_win: wm::WIN_NONE, countdown_s: 0, user: false, act: Act::None, ttl: [0; TL], tl: 0, screen: false };
+        let mut d = Dlg { icon, msg: [0; ML], ml: 0, info: [[0; ML]; IL], il: [0; IL], bl: [[0; BL]; 3], bll: [0; 3], nb: 0, cancel: None, owner: 0, tenancy: 0, sheet_win: wm::WIN_NONE, countdown_s: 0, user: false, keep: None, act: Act::None, ttl: [0; TL], tl: 0, screen: false };
         let n = title.len().min(TL);
         for (i, &b) in title[..n].iter().enumerate() {
             d.ttl[i] = if (0x20..0x7f).contains(&b) { b } else { b'?' };
@@ -417,6 +420,15 @@ pub fn session_end() {
         wm::close(win);
     }
     for d in d.into_iter().flatten() {
+        if d.keep.is_some() {
+            let mut k = KEPT.lock();
+            if !k.iter().any(|o| o.keep == d.keep && o.title() == d.title() && o.message() == d.message() && o.info == d.info) {
+                k.push(Dlg { owner: 0, tenancy: 0, sheet_win: wm::WIN_NONE, user: false, screen: false, ..d });
+            }
+            drop(k);
+            serial_println!("[dialog] kept title={} reason=logout", core::str::from_utf8(d.title()).unwrap_or("?"));
+            continue;
+        }
         serial_println!("[dialog] ended title={} reason=logout", core::str::from_utf8(d.title()).unwrap_or("?"));
         LAST_IX.store(NO_BUTTON, Ordering::Relaxed);
         if let Act::Hook(f) = d.act {
@@ -427,8 +439,43 @@ pub fn session_end() {
 }
 const NO_BUTTON: u32 = 0xFF;
 
+/// Alerts with [`Dlg::keep`] that Log Out took off the glass unanswered.
+static KEPT: crate::sync::Mutex<alloc::vec::Vec<Dlg>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+
+/// The next kept alert that the person logged in is to see, once nothing else is up or waiting.
+fn kept_due() {
+    let Some(mut k) = KEPT.try_lock() else { return };
+    if k.is_empty() {
+        return;
+    }
+    let Some(mut g) = ST.try_lock() else { return };
+    let who = super::postbox::person(); // under ST: the session's end empties ST again after it has cleared this
+    if who == 0 || g.cur.is_some() || g.pend.is_some() {
+        return;
+    }
+    let Some(i) = k.iter().position(|d| matches!(d.keep, Some(w) if w == 0 || w == who)) else { return };
+    let d = k.remove(i);
+    g.pend = Some(d);
+    drop(g);
+    drop(k);
+    serial_println!("[dialog] again title={} reason=login", core::str::from_utf8(d.title()).unwrap_or("?"));
+    if !HEADLESS.load(Ordering::Relaxed) { super::postbox::alert(); }
+}
+/// A fixture starts with nothing up, waiting or kept.
+#[cfg(feature = "witness")]
+pub fn fixture_clear() {
+    session_end();
+    KEPT.lock().clear();
+}
+/// A fixture's count of the alerts kept for a later session.
+#[cfg(feature = "witness")]
+pub fn kept() -> usize {
+    KEPT.lock().len()
+}
+
 /// The service (the storage pass): open a pending dialog, slide a sheet, count down, expire.
 pub fn service() {
+    kept_due();
     open_pending();
     let (cur, win, deadline, shown, slide, at) = {
         let Some(g) = ST.try_lock() else { return };
@@ -723,6 +770,16 @@ fn owner_of_error(title: &[u8]) -> (u64, wm::WinId, bool) {
 /// THE notice entry (queue-only: no heap, no `wm`): `text` is up to three `\n` lines. `Program stopped` keeps
 /// DIALOG's rule (a dialog only for a program the person launched from the glass), read from the explicit origin.
 pub fn notice(title: &[u8], text: &[u8]) -> bool {
+    route(title, text, None)
+}
+
+/// [`notice`] for what is said once a boot or once ever: Log Out keeps it for `who` (0 = whoever logs in next) until it is
+/// answered. The producer says so; the title does not (a failed save says "Storage read-only" too, each time).
+pub fn notice_kept(who: u32, title: &[u8], text: &[u8]) -> bool {
+    route(title, text, Some(who))
+}
+
+fn route(title: &[u8], text: &[u8], keep: Option<u32>) -> bool {
     if title == b"Program stopped" {
         let glass = super::postbox::current_is_glass();
         serial_println!("[dialog] program-stopped glass={} -> {}", glass as u8, if glass { "dialog" } else { "toast" });
@@ -738,6 +795,7 @@ pub fn notice(title: &[u8], text: &[u8]) -> bool {
             d.owner = owner;
             d.sheet_win = sheet;
             d.user = user;
+            d.keep = keep;
             post(d)
         }
         Kind::Info => {
@@ -1032,6 +1090,7 @@ pub fn refused_by(what: &[u8], why: &[u8], owner: u64) -> bool {
             d.user = user;
             d.owner = owner;
             LAST_REF_OWNER.store(owner, Ordering::Relaxed);
+            d.keep = Some(super::postbox::person()); // recorded as seen once it is queued: their next login shows it
             let p = post(d);
             if p {
                 crate::prefs::decide(dom, who, "-", "seen"); // REASK (B681): its one answer (OK), kept
