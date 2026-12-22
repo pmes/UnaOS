@@ -7174,8 +7174,27 @@ fn verify_window(
             RowNow::Held => None,
         };
         if let Some(cause) = cause {
-            // One re-read per window; a closed window has nothing left to read.
-            let again = now != RowNow::Gone && WCD_RACES.get(wi).fetch_add(1, core::sync::atomic::Ordering::Relaxed) == 0;
+            // One re-read per window; a closed window has nothing left to read. The verdict is handed back and the whole
+            // box damaged BEFORE the line is printed, so `reread=yes` says a pass is owed (`service_damage` takes it if
+            // the owner never presents again) and not merely wished for: a table contended for every try leaves the
+            // window closed with no verdict, `reread=no`, which the specs forbid.
+            wcd_release(wi, r.born, running);
+            let first_race = now != RowNow::Gone
+                && WCD_RACES.get(wi).fetch_add(1, core::sync::atomic::Ordering::Relaxed) == 0;
+            let live = verify_table(|t| match row_mut(t, r.id) {
+                Some(q) if q.born == r.born => {
+                    if first_race {
+                        q.damage_all();
+                    }
+                    true
+                }
+                _ => false,
+            });
+            // Closed since the lookup above counts as closed, not as a window left without its verdict.
+            let gone = now == RowNow::Gone || live == Some(false);
+            let cause = if gone { "row-gone" } else { cause };
+            let again = first_race && live == Some(true);
+            let sealed = !again && !gone && wcd_seal(wi, r.born, wcd_resting(running));
             // No pixel to name when the only mismatches were excused ones.
             let fst = FirstFmt(if !ok { Some(first) } else if moved > 0 { Some(first_moved) } else { None });
             crate::census_println!(
@@ -7187,21 +7206,13 @@ fn verify_window(
                 seq.desk, seq_end.desk, seq.desk_active, seq_end.desk_active,
                 cause, yn(again)
             );
-            if again || now == RowNow::Gone {
-                wcd_release(wi, r.born, running);
-            } else {
-                wcd_seal(wi, r.born, running);
-                #[cfg(feature = "wcg-paygo")]
-                {
-                    let (since_ms, clock, _) = super::wcg::paygo_clock();
-                    wcd_paygo_note(r.id, wi, "sealed", "UNPAID", since_ms, clock, None);
-                }
+            #[cfg(feature = "wcg-paygo")]
+            if sealed {
+                let (since_ms, clock, _) = super::wcg::paygo_clock();
+                wcd_paygo_note(r.id, wi, "sealed", "UNPAID", since_ms, clock, None);
             }
+            let _ = sealed;
             verify_repair(fb, r);
-            if again {
-                // Owe the re-read a pass of its own rather than waiting for the owner's next present.
-                let _ = verify_table(|t| row_mut(t, r.id).map(|q| q.damage_all()));
-            }
             return;
         }
     }
