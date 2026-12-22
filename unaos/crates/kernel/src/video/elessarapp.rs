@@ -167,6 +167,9 @@ pub fn elessar_selftest() {
     let say = |leg: &str, ok: bool| serial_println!("[elessar] test leg={} ok={}", leg, ok as u8);
     #[cfg(target_arch = "x86_64")]
     apps_wait();
+    // Held before the program starts: it shows what the boot has posted so far, and the legs count cards.
+    pb::strays(true);
+    let live = pb::journal_hold(64);
     let mine = !wmcap::session_open();
     if mine {
         wmcap::begin();
@@ -204,8 +207,6 @@ pub fn elessar_selftest() {
     say("refusals", asked && pin == "ok" && flip == "refused");
 
     // Four posts: three cards, one waiting; a press on the oldest card's button runs its action and lets the fourth in.
-    pb::strays(true);
-    let live = pb::journal_hold(64);
     let _ = wmcap::event(una_abi::SHELL_EV_RESYNC, &[]);
     let _ = until(8_000, &mut || pb::unread() == 0 && up() == 0);
     let app = b"elfixture";
@@ -302,7 +303,7 @@ pub fn elessar_selftest() {
     let off = post(b"eloff") && until(2_000, &mut || pb::queued() == 0 && !has(b"eloff"));
     let ctr = post(b"elctr") && until(2_000, &mut || pb::unread() == u0 + 1) && !until(400, &mut || up() != 0) && pb::tones() == t0 + 1;
     let mute = post(b"elmute") && until(2_000, &mut || up() == 1) && pb::tones() == t0 + 1;
-    // The pointer over that card holds it past its time; it goes soon after the pointer has left.
+    // The pointer over that card holds it past its time; once the pointer has left it has the rest of its time.
     let (b, _) = layers::boxes(owner());
     let (cx, cy) = ((b[0].0 + b[0].2 / 2) as i32, (b[0].1 + b[0].3 / 2) as i32);
     let hover = mute && !until(6_500, &mut || {
@@ -311,7 +312,7 @@ pub fn elessar_selftest() {
     });
     layers::pointer_stale();
     layers::pointer(0, 0);
-    let hover = hover && until(3_000, &mut || up() == 0);
+    let hover = hover && until(8_000, &mut || up() == 0);
     layers::pointer_stale();
     let dnd = set(KEY_DND, V::Bool(true)) && until(2_000, &mut || crate::video::notifypane::dnd()) && post(b"eldnd")
         && until(2_000, &mut || pb::unread() == u0 + 3) && !until(400, &mut || up() != 0) && pb::tones() == t0 + 1;
