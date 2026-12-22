@@ -154,6 +154,9 @@ pub fn breached(name: &'static str, id: u64, of: usize, guard: u32) {
 #[cfg(feature = "witness")]
 #[inline]
 fn watermark(name: &'static str, usable: &[u8], ended: bool) {
+    if name == WATCH {
+        chain(name, usable);
+    }
     let min = MIN.load(Relaxed);
     // The reading to beat: this name's own row if it has one, else the floor; or the minimum while that is higher.
     let row = if min >= FLOOR { None } else { UNDER.iter().find(|(w, _)| w.ptr.load(Relaxed) == name.as_ptr() as usize) };
@@ -176,6 +179,41 @@ fn watermark(name: &'static str, usable: &[u8], ended: bool) {
     if first && allow(name).is_none() {
         say(); // a task newly under the floor: the FAIL now, not at the next poll
     }
+}
+
+/// The task whose depth is being sized: each new deepest reading past 12 KiB prints the return addresses left at its low
+/// end, `[stacks] chain task=<name> used=<bytes> of=<bytes> poll=<address of `poll`> ra=[..]`, deepest first: the image's
+/// load offset is that address less `nm`'s (a word that is no return address may be among them).
+#[cfg(feature = "witness")]
+const WATCH: &str = "bg-user";
+#[cfg(feature = "witness")]
+static DEEPEST: AtomicUsize = AtomicUsize::new(12 * 1024);
+
+#[cfg(feature = "witness")]
+#[cold]
+fn chain(name: &str, usable: &[u8]) {
+    let deep = DEEPEST.load(Relaxed);
+    if deep >= usable.len() || read(usable, usable.len() - deep - 1) == crate::arch::sched::STACK_POISON {
+        return;
+    }
+    let free = (0..usable.len()).take_while(|&i| read(usable, i) == crate::arch::sched::STACK_POISON).count();
+    let used = usable.len() - free;
+    if used <= DEEPEST.fetch_max(used, AcqRel) {
+        return;
+    }
+    // No allocation: scheduler context, IRQs masked, and the task that just left may hold the heap lock.
+    let at = poll as usize as u64;
+    let (mut ra, mut n) = ([0u64; 48], 0);
+    let mut i = free.next_multiple_of(8);
+    while i + 8 <= usable.len() && n < ra.len() {
+        let v = (0..8).fold(0u64, |v, k| v | (read(usable, i + k) as u64) << (8 * k));
+        if v.abs_diff(at) < 32 << 20 {
+            ra[n] = v;
+            n += 1;
+        }
+        i += 8;
+    }
+    serial_println!("[stacks] chain task={} used={} of={} poll={:#x} ra={:x?}", name, used, usable.len(), at, &ra[..n]);
 }
 
 /// Record `free` for `name` (BUSY held). `true` = a new row.
