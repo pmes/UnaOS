@@ -2509,6 +2509,7 @@ pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &s
 //      -> reaped, then `vol_lock` at once, then no park slot names it
 //   X2 as X1 with the witness hook "skip the kill probe once": the scheduler reaps the parker where it sleeps, holding the
 //      slot, so only the reap backstop (`reap_killed`'s two calls) gives it back
+// Each leg owns its cell and names the wait that expired (READSIDE12); the two CPUs are ones that dispatch a task now.
 // Every arch, leg A: the caller holds the loan; a masked `FatBackend::read` -> -EAGAIN (never -EIO), and prefs' strict
 // read -> Err (held, never "absent"). Then `block::busy_census()`. RAII restores the forced bound and the fx state.
 #[cfg(feature = "witness")]
@@ -2558,39 +2559,88 @@ pub mod blkbusy_fixture {
     #[cfg(target_arch = "x86_64")]
     const LEG_X: usize = 4;
 
+    /// READSIDE12 (SR10256, BLKBUSYFX-LATELEG): ONE leg's cell, shared by its holder, its contender and the leg itself, never by two
+    /// legs. (The legs shared one set of statics: a contender first dispatched after leg R's 15 s wrote R's answer into leg W's.)
     #[cfg(target_arch = "x86_64")]
-    static HELD: AtomicU8 = AtomicU8::new(0);
+    struct LegCell {
+        leg: usize,
+        hold_ms: u64,
+        /// The contender: 0 spawned, 1 running, 2 given up by the leg before it ran (it then touches nothing).
+        ran: AtomicU8,
+        /// The leg gave its holder up before it ran.
+        no_hold: AtomicBool,
+        /// `blkbusy_hold_loan`'s word: 0 not yet, 1 held, 2 put back, 9 never taken.
+        held: AtomicU8,
+        done: AtomicBool,
+        res: AtomicI64,
+        waited: AtomicU64,
+        bytes_ok: AtomicBool,
+        owned: AtomicBool,
+        tid: AtomicU64,
+    }
+
+    /// A leg's answer; `why` is empty when the contender answered, else the wait that expired.
     #[cfg(target_arch = "x86_64")]
-    static HOLD_MS: AtomicU64 = AtomicU64::new(0);
-    #[cfg(target_arch = "x86_64")]
-    static C_DONE: AtomicBool = AtomicBool::new(false);
-    #[cfg(target_arch = "x86_64")]
-    static C_RES: AtomicI64 = AtomicI64::new(0);
-    #[cfg(target_arch = "x86_64")]
-    static C_WAITED: AtomicU64 = AtomicU64::new(0);
-    #[cfg(target_arch = "x86_64")]
-    static C_BYTES_OK: AtomicBool = AtomicBool::new(false);
-    #[cfg(target_arch = "x86_64")]
-    static C_OWNED: AtomicBool = AtomicBool::new(false);
-    #[cfg(target_arch = "x86_64")]
-    static C_TID: AtomicU64 = AtomicU64::new(0);
+    struct Ans {
+        why: &'static str,
+        res: i64,
+        waited: u64,
+        bytes_ok: bool,
+        owned: bool,
+    }
 
     #[cfg(target_arch = "x86_64")]
-    fn holder_task(_: usize) {
-        crate::drivers::block::blkbusy_hold_loan(HOLD_MS.load(Ordering::Acquire), &HELD);
+    impl Ans {
+        fn none(why: &'static str) -> Ans {
+            Ans { why, res: i64::MIN, waited: 0, bytes_ok: false, owned: false }
+        }
+        /// `ok(` or `FAIL(why=<wait> `: the leg's word, naming its own expired wait.
+        fn word(&self, ok: bool) -> alloc::string::String {
+            match (ok, self.why) {
+                (true, _) => alloc::string::String::from("ok("),
+                (false, "") => alloc::string::String::from("FAIL("),
+                (false, w) => alloc::format!("FAIL(why={} ", w),
+            }
+        }
+    }
+
+    /// A contender that ran and did not answer is still live: it may yet write the file, so no later leg starts.
+    #[cfg(target_arch = "x86_64")]
+    static LIVE: AtomicBool = AtomicBool::new(false);
+
+    #[cfg(target_arch = "x86_64")]
+    fn cell_of(arg: usize) -> alloc::sync::Arc<LegCell> {
+        // SAFETY: `arg` is the `Arc::into_raw` `cell_arg` made for exactly this one task.
+        unsafe { alloc::sync::Arc::from_raw(arg as *const LegCell) }
+    }
+    #[cfg(target_arch = "x86_64")]
+    fn cell_arg(c: &alloc::sync::Arc<LegCell>) -> usize {
+        alloc::sync::Arc::into_raw(c.clone()) as usize
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn holder_task(arg: usize) {
+        let c = cell_of(arg);
+        if !c.no_hold.load(Ordering::Acquire) {
+            crate::drivers::block::blkbusy_hold_loan(c.hold_ms, &c.held);
+        }
     }
 
     /// The contender: masked, a `ParkScope` open (an x86 path syscall's shape), the syscall's own body on the fixture's table.
-    /// Leg X also holds the FAT volume slot across the call (the parker holds `VolGuard`), then sleeps until it is reaped.
+    /// It is on its CPU before the holder takes the loan, so its wait is the hold and not its own dispatch. Leg X also holds the
+    /// FAT volume slot across the call (the parker holds `VolGuard`), then sleeps until it is reaped (its cell is not freed).
     #[cfg(target_arch = "x86_64")]
-    fn contender_task(leg: usize) {
-        C_TID.store(crate::arch::sched::current_id().unwrap_or(0), Ordering::SeqCst);
-        if leg != LEG_P {
-            let t0 = crate::arch::ms();
-            while HELD.load(Ordering::Acquire) == 0 && crate::arch::ms().saturating_sub(t0) < 5_000 {
-                crate::hlt();
-            }
+    fn contender_task(arg: usize) {
+        let c = cell_of(arg);
+        c.tid.store(crate::arch::sched::current_id().unwrap_or(0), Ordering::SeqCst);
+        if c.ran.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return; // the leg is over: read nothing, write nothing
         }
+        if c.hold_ms > 0 && (!wait_until(10_000, || c.held.load(Ordering::Acquire) != 0) || c.held.load(Ordering::Acquire) == 9) {
+            c.done.store(true, Ordering::SeqCst);
+            return; // no holder: the leg says so from `held`
+        }
+        let leg = c.leg;
         let mt = table();
         crate::arch::without_interrupts(|| {
             let scope = crate::drivers::block::ParkScope::open();
@@ -2598,7 +2648,7 @@ pub mod blkbusy_fixture {
             let r = if leg == LEG_R {
                 match crate::arch::syscall::path_read_as(&mt, PATH, false, 0, 64 * 1024, K) {
                     Ok(v) => {
-                        C_BYTES_OK.store(v == old_bytes(), Ordering::SeqCst);
+                        c.bytes_ok.store(v == old_bytes(), Ordering::SeqCst);
                         v.len() as i64
                     }
                     Err(e) => e,
@@ -2606,11 +2656,11 @@ pub mod blkbusy_fixture {
             } else {
                 crate::arch::syscall::path_write_in(&mt, PATH, una_abi::PATH_W_TRUNC, 0, &new_bytes(), K)
             };
-            C_WAITED.store(scope.waited_ms(), Ordering::SeqCst);
-            C_OWNED.store(scope.owns(), Ordering::SeqCst);
-            C_RES.store(r, Ordering::SeqCst);
+            c.waited.store(scope.waited_ms(), Ordering::SeqCst);
+            c.owned.store(scope.owns(), Ordering::SeqCst);
+            c.res.store(r, Ordering::SeqCst);
         });
-        C_DONE.store(true, Ordering::SeqCst);
+        c.done.store(true, Ordering::SeqCst);
         if leg == LEG_X {
             loop {
                 crate::arch::sched::sleep_ms(20); // a kill boundary: the PARK_SLEEP arm reaps it here
@@ -2618,12 +2668,34 @@ pub mod blkbusy_fixture {
         }
     }
 
-    /// Two CPUs other than this one (holder, contender); `None` on fewer than three online.
     #[cfg(target_arch = "x86_64")]
-    fn two_cpus() -> Option<(usize, usize)> {
+    static CPU_RAN: AtomicU64 = AtomicU64::new(0);
+    #[cfg(target_arch = "x86_64")]
+    fn cpu_task(cpu: usize) {
+        CPU_RAN.fetch_or(1 << (cpu & 63), Ordering::AcqRel);
+    }
+
+    /// Two CPUs other than this one that DISPATCH a task now (a cooperative ring-3 demo can hold a CPU for 40 s: LATE11, c2), and
+    /// how many were asked and answered in 3 s. `Err(true)` = fewer than three online, `Err(false)` = online but not dispatching.
+    #[cfg(target_arch = "x86_64")]
+    fn two_cpus() -> Result<(usize, usize), bool> {
         let me = crate::arch::percpu::this_cpu().cpu_index as usize;
         let v: Vec<usize> = crate::arch::smp::online_aps().into_iter().filter(|&c| c != me).collect();
-        if v.len() >= 2 { Some((v[0], v[1])) } else { None }
+        if v.len() < 2 {
+            return Err(true);
+        }
+        CPU_RAN.store(0, Ordering::SeqCst);
+        for &c in &v {
+            crate::arch::sched::spawn("blkb-cpu", cpu_task, c, c, crate::arch::sched::PRIO_NORMAL);
+        }
+        let all = v.iter().fold(0u64, |m, &c| m | 1 << (c & 63));
+        let _ = wait_until(3_000, || CPU_RAN.load(Ordering::Acquire) & all == all);
+        let ran = CPU_RAN.load(Ordering::Acquire);
+        let live: Vec<usize> = v.iter().copied().filter(|&c| ran & (1 << (c & 63)) != 0).collect();
+        if live.len() < v.len() {
+            serial_println!("[blkbusy-fx] cpus asked={} dispatching={:?} (the others ran nothing for 3 s)", v.len(), live);
+        }
+        if live.len() >= 2 { Ok((live[0], live[1])) } else { Err(false) }
     }
 
     #[cfg(target_arch = "x86_64")]
@@ -2638,39 +2710,65 @@ pub mod blkbusy_fixture {
         true
     }
 
-    /// One holder + contender leg: `hold_ms` = 0 runs no holder. The contender's answer, waited span, scope owned.
+    /// Start one leg on a cell of its own: the contender first (on its CPU), then the holder (`hold_ms` = 0 runs none), then the
+    /// loan taken. `Err` = the wait that expired; the contender given up before it ran does nothing when it is dispatched later.
     #[cfg(target_arch = "x86_64")]
-    fn leg(cpus: (usize, usize), leg: usize, hold_ms: u64, kill: Option<alloc::sync::Arc<crate::arch::sched::KillSwitch>>) -> (i64, u64, bool, bool) {
-        HELD.store(0, Ordering::SeqCst);
-        C_DONE.store(false, Ordering::SeqCst);
-        C_RES.store(i64::MIN, Ordering::SeqCst);
-        C_WAITED.store(0, Ordering::SeqCst);
-        C_BYTES_OK.store(false, Ordering::SeqCst);
-        C_OWNED.store(false, Ordering::SeqCst);
-        C_TID.store(0, Ordering::SeqCst);
+    fn leg(cpus: (usize, usize), leg: usize, hold_ms: u64, kill: Option<alloc::sync::Arc<crate::arch::sched::KillSwitch>>) -> Result<alloc::sync::Arc<LegCell>, &'static str> {
+        if LIVE.load(Ordering::Acquire) {
+            return Err("not-started:an-earlier-contender-is-live");
+        }
+        let c = alloc::sync::Arc::new(LegCell {
+            leg,
+            hold_ms,
+            ran: AtomicU8::new(0),
+            no_hold: AtomicBool::new(false),
+            held: AtomicU8::new(0),
+            done: AtomicBool::new(false),
+            res: AtomicI64::new(i64::MIN),
+            waited: AtomicU64::new(0),
+            bytes_ok: AtomicBool::new(false),
+            owned: AtomicBool::new(false),
+            tid: AtomicU64::new(0),
+        });
+        let k = kill.unwrap_or_else(|| alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new()));
+        crate::arch::sched::spawn_stack_killable("blkb-contend", contender_task, cell_arg(&c), cpus.1, crate::arch::sched::PRIO_NORMAL, 64 * 1024, k);
+        if !wait_until(15_000, || c.ran.load(Ordering::Acquire) != 0) && c.ran.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            return Err("contender-not-dispatched-15s");
+        }
         if hold_ms > 0 {
-            HOLD_MS.store(hold_ms, Ordering::SeqCst);
-            crate::arch::sched::spawn("blkb-hold", holder_task, 0, cpus.0, crate::arch::sched::PRIO_NORMAL);
-            if !wait_until(5_000, || HELD.load(Ordering::Acquire) != 0) || HELD.load(Ordering::Acquire) == 9 {
-                return (i64::MIN, 0, false, false); // the holder never took the loan
+            crate::arch::sched::spawn("blkb-hold", holder_task, cell_arg(&c), cpus.0, crate::arch::sched::PRIO_NORMAL);
+            let took = wait_until(5_000, || c.held.load(Ordering::Acquire) != 0);
+            if !took || c.held.load(Ordering::Acquire) == 9 {
+                c.no_hold.store(true, Ordering::Release);
+                if !wait_until(15_000, || c.done.load(Ordering::Acquire)) {
+                    LIVE.store(true, Ordering::Release);
+                }
+                return Err(if took { "holder-refused-the-loan" } else { "holder-no-loan-5s" });
             }
         }
-        let k = kill.unwrap_or_else(|| alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new()));
-        crate::arch::sched::spawn_stack_killable("blkb-contend", contender_task, leg, cpus.1, crate::arch::sched::PRIO_NORMAL, 64 * 1024, k);
-        (0, 0, true, true)
+        Ok(c)
     }
 
     /// The contender's answer once it is done (bounded), then the holder's return (bounded).
     #[cfg(target_arch = "x86_64")]
-    fn finish(hold: bool) -> (i64, u64, bool, bool) {
-        let done = wait_until(15_000, || C_DONE.load(Ordering::Acquire));
-        if hold {
-            let _ = wait_until(15_000, || HELD.load(Ordering::Acquire) >= 2);
-        }
+    fn finish(c: Result<alloc::sync::Arc<LegCell>, &'static str>) -> Ans {
+        let c = match c {
+            Ok(c) => c,
+            Err(why) => return Ans::none(why),
+        };
+        let done = wait_until(15_000, || c.done.load(Ordering::Acquire));
+        let back = c.hold_ms == 0 || wait_until(15_000, || c.held.load(Ordering::Acquire) >= 2);
         if !done {
-            return (i64::MIN, 0, false, false);
+            LIVE.store(true, Ordering::Release);
+            return Ans::none("contender-ran-no-answer-15s"); // THIS is a park that did not come back
         }
-        (C_RES.load(Ordering::SeqCst), C_WAITED.load(Ordering::SeqCst), C_BYTES_OK.load(Ordering::SeqCst), C_OWNED.load(Ordering::SeqCst))
+        Ans {
+            why: if back { "" } else { "holder-kept-the-loan-15s" },
+            res: c.res.load(Ordering::SeqCst),
+            waited: c.waited.load(Ordering::SeqCst),
+            bytes_ok: c.bytes_ok.load(Ordering::SeqCst),
+            owned: c.owned.load(Ordering::SeqCst),
+        }
     }
 
     /// Leg X (`skip` = X2: the probe skipped once). PASS = reaped, then `vol_lock` at once, then no park slot names the tid.
@@ -2682,24 +2780,27 @@ pub mod blkbusy_fixture {
         }
         let kill = alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new());
         let w0 = busy_counts().0;
-        let (r0, ..) = leg(cpus, LEG_X, 2_000, Some(kill.clone()));
-        if r0 == i64::MIN {
-            return (false, alloc::string::String::from("holder"));
-        }
+        let c = match leg(cpus, LEG_X, 2_000, Some(kill.clone())) {
+            Ok(c) => c,
+            Err(why) => return (false, alloc::format!("why={}", why)),
+        };
         let parked = wait_until(5_000, || busy_counts().0 > w0);
         crate::drivers::block::park_skip_probe_once(skip);
         kill.request();
         let reaped = wait_until(10_000, || kill.is_reaped());
         crate::drivers::block::park_skip_probe_once(false);
-        let tid = C_TID.load(Ordering::SeqCst);
+        let tid = c.tid.load(Ordering::SeqCst);
         let t0 = crate::arch::ms();
         let g = super::vol_lock("blkbusy-x", BlockSource::Default);
         let lock_ms = crate::arch::ms().saturating_sub(t0);
         let got = g.is_some();
         drop(g);
         let slot_named = crate::drivers::block::park_slot_names(tid);
-        let _ = wait_until(15_000, || HELD.load(Ordering::Acquire) >= 2);
-        let unwound = C_DONE.load(Ordering::SeqCst);
+        let _ = wait_until(15_000, || c.held.load(Ordering::Acquire) >= 2);
+        if !reaped {
+            LIVE.store(true, Ordering::Release);
+        }
+        let unwound = c.done.load(Ordering::SeqCst);
         let old_kept = file_now().as_deref() == Some(&old_bytes()[..]);
         let ok = parked && reaped && got && lock_ms < 1_000 && !slot_named && old_kept;
         (
@@ -2771,19 +2872,19 @@ pub mod blkbusy_fixture {
             use crate::drivers::block::{busy_counts, trunc_swaps, ParkForce};
             let new = new_bytes();
             match two_cpus() {
-                None => { skip = true; alloc::string::String::from("R=skip W=skip K=skip P=skip X1=skip X2=skip (fewer than 3 CPUs)") }
-                Some(cpus) => {
+                Err(false) => { fail = true; alloc::string::String::from("R..X2=FAIL(why=fewer-than-2-cpus-dispatch-in-3s)") }
+                Err(true) => { skip = true; alloc::string::String::from("R=skip W=skip K=skip P=skip X1=skip X2=skip (fewer than 3 CPUs)") }
+                Ok(cpus) => {
                     // R: a read parks behind a 300 ms holder.
                     let r = if !reset_old(&mt) {
                         fail = true;
                         alloc::string::String::from("FAIL(reset)")
                     } else {
                         let w0 = busy_counts().0;
-                        let (s, ..) = leg(cpus, LEG_R, 300, None);
-                        let (res, waited, bytes_ok, owned) = if s == i64::MIN { (i64::MIN, 0, false, false) } else { finish(true) };
-                        let ok = res == old.len() as i64 && bytes_ok && owned && waited >= 250 && busy_counts().0 > w0;
+                        let a = finish(leg(cpus, LEG_R, 300, None));
+                        let ok = a.why.is_empty() && a.res == old.len() as i64 && a.bytes_ok && a.owned && a.waited >= 250 && busy_counts().0 > w0;
                         fail |= !ok;
-                        alloc::format!("{}(res={} waited_ms={} scope={})", if ok { "ok" } else { "FAIL" }, res, waited, owned)
+                        alloc::format!("{}res={} waited_ms={} scope={})", a.word(ok), a.res, a.waited, a.owned)
                     };
                     // W: a TRUNC parks, then the swap answers it.
                     let w = if !reset_old(&mt) {
@@ -2791,27 +2892,25 @@ pub mod blkbusy_fixture {
                         alloc::string::String::from("FAIL(reset)")
                     } else {
                         let s0 = trunc_swaps();
-                        let (s, ..) = leg(cpus, LEG_W, 300, None);
-                        let (res, waited, _, _) = if s == i64::MIN { (i64::MIN, 0, false, false) } else { finish(true) };
+                        let a = finish(leg(cpus, LEG_W, 300, None));
                         let swaps = trunc_swaps().wrapping_sub(s0);
-                        let ok = res == 4096 && file_now().as_deref() == Some(&new[..]) && swaps == 1;
+                        let ok = a.why.is_empty() && a.res == 4096 && file_now().as_deref() == Some(&new[..]) && swaps == 1;
                         fail |= !ok;
-                        alloc::format!("{}(res={} waited_ms={} swaps={})", if ok { "ok" } else { "FAIL" }, res, waited, swaps)
+                        alloc::format!("{}res={} waited_ms={} swaps={})", a.word(ok), a.res, a.waited, swaps)
                     };
                     // K: the bound forced to 50 ms behind a 300 ms holder; refused at the TRUNC's `stat`, before the swap.
                     let k = if !reset_old(&mt) {
                         fail = true;
                         alloc::string::String::from("FAIL(reset)")
                     } else {
-                        let res = {
+                        let a = {
                             let _f = ParkForce::set(50);
-                            let (s, ..) = leg(cpus, LEG_K, 300, None);
-                            if s == i64::MIN { i64::MIN } else { finish(true).0 }
+                            finish(leg(cpus, LEG_K, 300, None))
                         };
                         let kept = file_now().as_deref() == Some(&old[..]);
-                        let ok = res == una_abi::EAGAIN && kept;
+                        let ok = a.why.is_empty() && a.res == una_abi::EAGAIN && kept;
                         fail |= !ok;
-                        alloc::format!("{}(res={} old_kept={})", if ok { "ok" } else { "FAIL" }, res, kept)
+                        alloc::format!("{}res={} old_kept={})", a.word(ok), a.res, kept)
                     };
                     // P: no holder; fx Busy at the swap's publish write, the bound forced to 0.
                     let p = if !reset_old(&mt) {
@@ -2832,17 +2931,16 @@ pub mod blkbusy_fixture {
                                     let _ = super::fx::disarm();
                                 }
                             }
-                            let res = {
+                            let a = {
                                 let _f = ParkForce::set(0);
                                 super::fx::arm(src, super::fx::BUSY, at, None);
                                 let _x = FxOff;
-                                let _ = leg(cpus, LEG_P, 0, None);
-                                finish(false).0
+                                finish(leg(cpus, LEG_P, 0, None))
                             };
                             let kept = file_now().as_deref() == Some(&old[..]);
-                            let ok = res == una_abi::EAGAIN && kept;
+                            let ok = a.why.is_empty() && a.res == una_abi::EAGAIN && kept;
                             fail |= !ok;
-                            alloc::format!("{}(res={} publish_at={} old_kept={})", if ok { "ok" } else { "FAIL" }, res, at, kept)
+                            alloc::format!("{}res={} publish_at={} old_kept={})", a.word(ok), a.res, at, kept)
                         }
                     };
                     let (x1ok, x1) = leg_x(&mt, cpus, false);
