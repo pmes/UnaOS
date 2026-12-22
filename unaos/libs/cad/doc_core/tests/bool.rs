@@ -6,7 +6,7 @@
 //! cylinder's lateral area 2 pi r h) and, where stated, against brep_core's `properties` on the direct core call. The
 //! tolerances are the ones the code MEETS: measured on the first run (the number in each comment), then pinned.
 
-use brep_core::{Frame, Refusal, difference, extrude, properties, validate};
+use brep_core::{Frame, difference, extrude, properties, validate};
 use doc_core::{BodyOut, Doc, Fault, Stmt, What, diff, read, replay, write};
 use sketch_core::{Sketch, Tol, profiles, solve};
 use std::f64::consts::PI;
@@ -193,18 +193,10 @@ fn a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder() {
 }
 
 #[test]
-fn a_cut_brep_core_does_not_support_refuses_with_its_own_name() {
-    // The cutter covers only x in [0, 10]: its side x = 0 crosses the cylinder face partially.
-    let text = format!("{}{}", rod_cut(0.0, 10.0), ex("again", "s2", "s2l1", 15.0, " as=cut into=rod"));
-    let d = canonical(&text);
-    let r = replay(&d, d.tol);
-    let line = |id: &str| (d.stmts.iter().position(|s| s.id() == Some(id)).unwrap() + 2) as u32;
-    assert_eq!(r.failures.len(), 2, "{:?}", r.failures);
-    assert_eq!((r.failures[0].line, r.failures[0].id.as_str()), (line("top"), "top"));
-    // brep_core's own name, measured: bool.rs's "partial cut across a curved face".
-    assert_eq!(r.failures[0].fault, Fault::Brep(Refusal::Unsupported("partial cut across a curved face")));
-    assert_eq!(r.failures[1], doc_core::Failure { line: line("again"), id: "again".into(), fault: Fault::Upstream("top".into()) });
-    assert!(r.bodies.is_empty(), "the held body is not drawn");
+fn a_partial_cut_across_a_cylinder_is_the_closed_form() {
+    // The cutter covers only x in [0, 10]: its side x = 0 crosses the cylinder face part way. Refused `partial cut across
+    // a curved face` until CUT-CURVED (SR1559); now half the rod above z 10 goes: V = pi 25 20 - pi 25 10 / 2.
+    one_body_volume(&rod_cut(0.0, 10.0), "rod", "top", PI * 25.0 * 20.0 - PI * 25.0 * 10.0 / 2.0, PIN);
 }
 
 #[test]

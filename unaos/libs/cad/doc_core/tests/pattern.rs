@@ -358,11 +358,16 @@ fn replay_names_the_instance_that_touches_misses_or_reaches_a_full_turn() {
         }
         f => panic!("{f:?}"),
     }
-    // Overlapping through cutters (the cutter z -1 .. 11 is longer than the hole it overlaps).
-    match one("pattern p9 of=h1 kind=linear dir=[1 0 0] spacing=4 count=2") {
-        Fault::Instance { k: 1, fault } => assert_eq!(*fault, Fault::Brep(brep_core::Refusal::Unsupported("partial cut across a curved face"))),
-        f => panic!("{f:?}"),
-    }
+    // Overlapping through cutters (the cutter z -1 .. 11 is longer than the hole it overlaps): refused `partial cut
+    // across a curved face` until CUT-CURVED (SR1559); now the two discs' union, 2 pi 9 - lens(3, 4), through 10.
+    let d = doc(&format!("{HEAD}{}pattern p9 of=h1 kind=linear dir=[1 0 0] spacing=4 count=2\n", plate_and_hole()));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let b = r.bodies.iter().find(|b| b.id == "plate").expect("the plate");
+    let lens = 2.0 * 9.0 * (4.0f64 / 6.0).acos() - 2.0 * (36.0f64 - 16.0).sqrt();
+    let want = 100000.0 - (2.0 * std::f64::consts::PI * 9.0 - lens) * 10.0;
+    let v = brep_core::properties(&b.brep, d.tol).unwrap().volume;
+    assert!(((v - want) / want).abs() <= 1e-12, "{v} vs {want}");
     // Instance 1 at x = 105 is off the plate.
     let f = one("pattern p9 of=h1 kind=linear dir=[1 0 0] spacing=40 count=2");
     assert_eq!(f, Fault::Instance { k: 1, fault: Box::new(Fault::Missed) });
