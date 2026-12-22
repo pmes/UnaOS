@@ -426,6 +426,8 @@ Evidence `docs/dev/evidence/orin28/render15-4f-brfetch.log` (1,121 lines from th
 ✓ SO6's row exists now (rmbp filed it under orin's granted id). Four days unwritten, not six weeks —
   the "six weeks" was S27's age, relayed onto the wrong finding.
 
+· NEW 2026-12-14  PATHAUTH3-ARM (LEDGER SR10257, branch `exec-pathauth`) — OWED BEFORE ANY aarch64 PATHAUTH ROW IN SECURITY.md IS MARKED, AND BEFORE METAL BOOTS A CARD WITH PEOPLE'S DATA: (1) the aarch64 `tests pathauth` witness on a NATIVE root, read with awk: `[boot] step=tree-stamp … ok`, `[pathauth] desc probe=` lines from `desc_open_ok` / `desc_nearest_ok` (another home's absent, directory and file-in-path cases all `-EACCES`), `spawn_path_checked` through `MountTable::read_as`, and `:: PATHAUTH: root=native holes=0 … -> PASS ::` (`./arroyo test-arm` at 55fdc64e7 mounted no FAT volume and ran no `tests pathauth`); (2) one forced run of EACH heal arm of `fs::pathauth::stamp_trees` — a FILE at a kernel tree (`/var/log`), a `/var/log` of 513 entries, a plant with no free held name — each showing `[pathauth] tree held=… to=/.held-…` and the glass notice naming it, and a stat with no answer showing a latch and no rename; (3) a `wc` / `desktop_firmware` lane showing the "Storage read-only" notice of a latched stamp on the glass (the x86 native lane has no `wc`: `notice=no-glass`).
+
 ## STARTED, NOT FINISHED
 ✓ exec-orin24-tear        7b0a9804  1 commit, diagnosis only. No instrument, no fix.
 ✓ exec-orin24-unafsroot   a81f38c7  3 commits, incomplete. Owes rmbp the main.rs /

@@ -234,6 +234,7 @@ fn reconcile() {
         serial_println!("[storage] pull vol={} slot={} -> unsafe dirty={}", v.name, v.slot_id, dirty as u8);
         *LAST_PULL.lock() = Some((v.name.clone(), dirty));
         depart(&v.name, v.serial);
+        crate::fs::volbind::detach(crate::fs::volbind::Key::Src(v.source())); // PATHAUTH3 R2.2 (SR10269): a re-insert is a new instance
         serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); crate::video::notify(b"quarry", b"Disk ejected", alloc::format!("{} was removed", v.name).as_bytes(), b"", 0, b""); // NOTIFY (B418): the detach is a notification
         changed = true;
     }
@@ -287,7 +288,7 @@ fn reconcile() {
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
+                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume. PATHAUTH3 R2.2: bound to the session present now
                 changed = true;
             }
             Err(e) => {
@@ -301,7 +302,7 @@ fn reconcile() {
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418)
+                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418). PATHAUTH3 R2.2
                     changed = true;
                     continue;
                 }
@@ -597,6 +598,8 @@ impl RemFat {
 
 impl crate::fs::vfs::VfsBackend for RemFat {
     fn volume_name(&self) -> &str { self.inner.volume_name() }
+    fn fat_slot(&self, rel: &str) -> Option<Result<crate::fs::vfs::FatSlot, crate::fs::vfs::VfsError>> { self.inner.fat_slot(rel) } // PATHAUTH3 R2.6 (SR10269)
+    fn fat_pin_write(&self, rel: &str, w: crate::fs::vfs::FatPinWrite<'_>) -> Result<(usize, u32), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.fat_pin_write(rel, w)) }
     fn mount_root(&self) -> &str { self.inner.mount_root() }
     fn on_volume(&self, rel: &str) -> String { self.inner.on_volume(rel) }
     fn read_dir(&self, rel: &str) -> Result<Vec<crate::fs::vfs::DirEnt>, crate::fs::vfs::VfsError> { self.inner.read_dir(rel) }
@@ -605,7 +608,7 @@ impl crate::fs::vfs::VfsBackend for RemFat {
     fn read(&self, rel: &str, offset: u64, len: usize) -> Result<Vec<u8>, crate::fs::vfs::VfsError> { self.inner.read(rel, offset, len) }
     fn authorize_read(&self, rel: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.inner.authorize_read(rel, p) }
     fn open_read(&self, rel: &str, p: &str) -> Result<crate::fs::vfs::Stat, crate::fs::vfs::VfsError> { self.inner.open_read(rel, p) }
-    fn authorize_write(&self, rel: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.inner.authorize_write(rel, p) }
+    fn authorize_write(&self, rel: &str, p: &str, want: pathauth_core::Want) -> Result<(), crate::fs::vfs::VfsError> { self.inner.authorize_write(rel, p, want) }
     fn create(&self, rel: &str, kind: crate::fs::vfs::NodeKind, p: &str) -> Result<crate::fs::vfs::Stat, crate::fs::vfs::VfsError> { self.mutate(|| self.inner.create(rel, kind, p)) }
     fn write(&self, rel: &str, offset: u64, data: &[u8], p: &str) -> Result<usize, crate::fs::vfs::VfsError> { self.mutate(|| self.inner.write(rel, offset, data, p)) }
     fn truncate(&self, rel: &str, size: u64, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.truncate(rel, size, p)) }

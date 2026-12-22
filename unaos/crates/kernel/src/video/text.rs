@@ -1078,6 +1078,7 @@ static RESIDENT_SERVED: core::sync::atomic::AtomicU64 = core::sync::atomic::Atom
 /// `tt::load`: face `path` parsed from `data` (the leaked buffer the engine keeps for the boot).
 #[cfg(feature = "selfdiag")]
 pub fn resident_note(path: &str, data: &'static [u8]) {
+    crate::fs::pathauth::on_faces(resident_read, resident_forget); // PATHWALL (SR10311): before the first face is kept
     let mut r = RESIDENT.lock();
     r.retain(|e| e.path != path);
     r.push(Resident { path: alloc::string::String::from(path), data, said: false });

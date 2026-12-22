@@ -1,0 +1,36 @@
+   Compiling trash_core v0.1.0 (/home/pmes/src/github.com/pmes/exec/pathauth/unaos/libs/fs/trash_core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running unittests src/lib.rs (/home/pmes/src/github.com/pmes/exec/target-pathauth2/debug/build/trash_core/9e361fca34af9754/out/trash_core-9e361fca34af9754)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core.rs (/home/pmes/src/github.com/pmes/exec/target-pathauth2/debug/build/trash_core/75a01ae4599f69eb/out/core-75a01ae4599f69eb)
+
+running 9 tests
+test collision_names ... ok
+test attrs_store_scoped_to_this_users_trash ... ok
+test index_round_trip_and_junk ... ok
+test keys_are_the_abi_literals ... ok
+test refusals ... ok
+test attrs_store_trash_rename_restore_empty ... ok
+test index_store_fat_shape ... ok
+test restore_refuses_occupied_or_gone_origin ... ok
+test restore_refuses_a_forged_origin ... FAILED
+
+failures:
+
+---- restore_refuses_a_forged_origin stdout ----
+
+thread 'restore_refuses_a_forged_origin' (1929861) panicked at unaos/libs/fs/trash_core/tests/core.rs:285:5:
+assertion failed: restore(&mut m, H, "x.elf").is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    restore_refuses_a_forged_origin
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p trash_core --test core`

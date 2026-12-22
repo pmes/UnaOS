@@ -21,7 +21,7 @@ use super::wm;
 pub const TOAST_MS: u64 = 3000;
 const TL: usize = 24;
 const LL: usize = 52;
-const QCAP: usize = 4;
+const QCAP: usize = 4; const _: () = assert!(TL == pathauth_core::NOTICE_TITLE && LL == pathauth_core::TOAST_LINE); // PATHAUTH3 (SR10269): `notice_fits` checks against these
 const AL: usize = 12; // REFUSALUI (B468): an action button's label (NOTIFY's `BL`)
 
 #[derive(Clone, Copy)]

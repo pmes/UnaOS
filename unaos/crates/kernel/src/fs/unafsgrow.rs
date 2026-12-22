@@ -42,7 +42,12 @@ fn persist(k: &mut crate::fs::unafs::KernelUnaFS, bytes: &[u8]) -> Result<Vec<u8
         Ok(id) => id,
         Err(_) => k.mkdir(var, "tmp".into()).map_err(|_| "mkdir /var/tmp failed")?,
     };
-    if k.resolve_path("/var/tmp/unafsgrow.img").is_ok() {
+    if let Ok(old) = k.resolve_path("/var/tmp/unafsgrow.img") {
+        // PATHAUTH3 R1b (SR10269): only the kernel's own image (no row of its own) is replaced; a program's file at this
+        // name is never unlinked by this fixture (the image stays in RAM, `why=squatted`).
+        if k.read_inode(old).map_or(true, |i| i.attributes.contains_key("owner")) {
+            return Err("squatted");
+        }
         k.unlink(tmp, NAME).map_err(|_| "unlink of the old image failed")?;
     }
     let id = k.create_file(tmp, NAME.into()).map_err(|_| "create failed")?;

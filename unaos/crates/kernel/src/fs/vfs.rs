@@ -166,7 +166,7 @@ pub struct DirEnt {
 /// it forwards `rel` verbatim so each backend applies its own on-disk rule.
 pub trait VfsBackend {
     /// The volume's own name (`"native"`, `"usb"`, …) — for tracing/listing.
-    fn volume_name(&self) -> &str;
+    fn volume_name(&self) -> &str; fn fat_slot(&self, _rel: &str) -> Option<Result<FatSlot, VfsError>> { None } fn fat_pin_write(&self, _rel: &str, _w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { Err(VfsError::Unsupported) } // PATHAUTH3 R2.6 (SR10269): FAT open objects (vfs.rs tail)
 
     /// LAYOUT (orin 18): the VOLUME-relative directory this mount is rooted at, or `""` when the
     /// mount IS the volume root.
@@ -236,6 +236,19 @@ pub trait VfsBackend {
         self.stat(rel)
     }
 
+    /// PATHAUTH3 (SR10257): open-for-read AND read, on ONE resolved object — authorize, stat, then up to `len` bytes
+    /// from `off` (none when the object is a directory or larger than `max_size`). A backend that can resolve once
+    /// (native: one inode id under one hold) overrides this so no rename between the check and the read can hand the
+    /// caller another object. The default composes the path verbs (a backend whose objects a ring-3 rename cannot swap).
+    fn read_as(&self, rel: &str, principal: &str, off: u64, len: usize, max_size: u64) -> Result<(Stat, Vec<u8>), VfsError> {
+        let st = self.open_read(rel, principal)?;
+        if st.kind == NodeKind::Dir || st.size > max_size || off >= st.size || len == 0 {
+            return Ok((st, Vec::new()));
+        }
+        let b = self.read(rel, off, ((st.size - off) as usize).min(len))?;
+        Ok((st, b))
+    }
+
     // --- Write surface (VFS-2) -------------------------------------------------
     //
     // The mutating half of the open contract the design doc (§2) shaped and
@@ -258,7 +271,7 @@ pub trait VfsBackend {
     /// volume principal and kernel authority may write a foreign volume.
     ///
     /// [`authorize_read`]: VfsBackend::authorize_read
-    fn authorize_write(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, _rel: &str, _principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
         Err(VfsError::Unsupported)
     }
 
@@ -618,6 +631,12 @@ impl MountTable {
         b.open_read(rel, principal)
     }
 
+    /// PATHAUTH3 (SR10257): [`VfsBackend::read_as`] — the authorized object's stat and bytes, from one resolution.
+    pub fn read_as(&self, path: &str, principal: &str, off: u64, len: usize, max_size: u64) -> Result<(Stat, Vec<u8>), VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        b.read_as(rel, principal, off, len, max_size)
+    }
+
     // --- write-side resolve-then-dispatch conveniences (VFS-2) ---
 
     pub fn create(&self, path: &str, kind: NodeKind, principal: &str) -> Result<Stat, VfsError> {
@@ -766,8 +785,8 @@ impl MountTable {
         // SOURCE is writable. Correct, and unreachable today only because `/boot` and `/apps` are one
         // volume with one posture — which is the same unstated "both mounts share a posture"
         // invariant that produced this defect, now load-bearing in one more place.
-        bf.authorize_write(relf, principal)?;
-        bt.authorize_write(&receiving_dir(relt), principal)?;
+        bf.authorize_write(relf, principal, pathauth_core::Want::Modify)?; bf.authorize_write(relf, principal, pathauth_core::Want::Leave(None))?; // PATHAUTH2 (SR10257): and the LEAVING directory (PATHAUTH3 R2.1: Leave, the entry's own row asked of its parent)
+        bt.authorize_write(&receiving_dir(relt), principal, pathauth_core::Want::Enter)?;
         crate::fs::ns_bump(b.rename(rf, rt, principal)) // NSGEN (SR3) — one bump for a mutation that changes TWO listings (both ends are on one volume by the refusal above, and a consumer only cares that the generation moved); same line-neutral fold.
     }
 
@@ -1053,9 +1072,44 @@ pub struct FatBackend {
     /// `APPS/VUG.ELF` on the medium and can never reach above the directory. Set only by
     /// [`FatBackend::rooted`].
     root: String,
+    /// PATHAUTH (LEDGER SR10251): this mount IS the boot FAT (the volume the kernel was found on), so a read by any
+    /// principal but the kernel's follows the boot FAT's posture (`pathauth_core::boot_fat_read`: the kernel-only set,
+    /// the descriptor owner rows, the public trees, a home is its user's) instead of the world-readable mount
+    /// capability. Set only by [`FatBackend::boot_volume`], at the boot mounts.
+    boot: bool,
 }
 
 impl FatBackend {
+    /// PATHAUTH (LEDGER SR10251): mark this mount as the boot FAT (see the `boot` field).
+    pub fn boot_volume(mut self) -> Self {
+        self.boot = true;
+        self
+    }
+
+    /// PATHAUTH (LEDGER SR10251): a read of `rel` on the boot FAT by `principal` (never the kernel's). The volume path
+    /// (every alias of the volume reaches the same one), whether it names a directory, and the descriptor surface's own
+    /// owner-row answer for that principal, into the one pure posture. A refusal says why, once per reason per boot.
+    fn boot_read(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
+        let vol = self.on_volume(rel);
+        let vol = if vol.is_empty() { String::from("/") } else { vol };
+        let is_dir = if !pathauth_core::needs_kind(&vol) {
+            false // the verdict does not depend on it: no extra walk on the common reads
+        } else {
+            match self.stat(rel) {
+                Ok(st) => st.kind == NodeKind::Dir,
+                Err(VfsError::NoSuchPath) => false,
+                Err(e) => return Err(e),
+            }
+        };
+        let row = crate::fs::pathauth::owner_row(self.source, &vol, principal);
+        let v = crate::fs::pathauth::home_gate(pathauth_core::boot_fat_read(&vol, is_dir, principal, row), principal); // review B2 (SR10269): an unverified home is not granted by name
+        if v.permitted() {
+            return Ok(());
+        }
+        crate::fs::pathauth::say_refused(&vol, principal, v.reason());
+        Err(VfsError::Denied)
+    }
+
     /// Mount a FAT volume into the VFS with an explicit ACL posture, reading
     /// through the globally-registered block device
     /// ([`Default`](crate::fs::fat::BlockSource::Default) — the SD boot partition
@@ -1067,6 +1121,7 @@ impl FatBackend {
             world_readable,
             source: crate::fs::fat::BlockSource::Default,
             root: String::new(),
+            boot: false,
         }
     }
 
@@ -1091,6 +1146,7 @@ impl FatBackend {
             world_readable: true,
             source: crate::fs::fat::BlockSource::Usb,
             root: String::new(),
+            boot: false,
         }
     }
 
@@ -1267,7 +1323,7 @@ fn fat_create_err(e: crate::fs::fat::FatError) -> VfsError {
 /// deliberately not consulted for writes). The direct callers reproduce the first check and not the
 /// second.
 impl VfsBackend for FatBackend {
-    fn volume_name(&self) -> &str {
+    fn fat_slot(&self, rel: &str) -> Option<Result<FatSlot, VfsError>> { Some(self.fat_slot_of(rel)) } fn fat_pin_write(&self, rel: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { self.fat_pin_write_of(rel, w) } fn volume_name(&self) -> &str { // PATHAUTH3 R2.6 (SR10269)
         &self.volume
     } fn replace(&self, rel: &str, data: &[u8], principal: &str, opts: ReplaceOpts) -> ReplaceAnswer { self.replace_whole(rel, data, principal, opts) } fn fat_source(&self) -> Option<crate::fs::fat::BlockSource> { Some(self.source) } // FATREPLACE (SR10253): the chain swap (file tail). LINE-NEUTRAL fold
 
@@ -1412,7 +1468,17 @@ impl VfsBackend for FatBackend {
     }
 
     fn authorize_read(&self, _rel: &str, principal: &str) -> Result<(), VfsError> {
-        // FOREIGN-VOLUME POSTURE (doc §5): no per-file owners. The whole volume
+        if self.boot && principal != KERNEL_PRINCIPAL {
+            return self.boot_read(_rel, principal); // PATHAUTH (SR10251): the boot FAT's posture, not the mount capability
+        }
+        if let Some(r) = self.bind_check(principal) { r?; } if principal != KERNEL_PRINCIPAL && pathauth_core::kernel_only(&self.on_volume(_rel)) { // PATHAUTH3 R2.2 (SR10269): the bind first (C2)
+            // PATHAUTH2 (SR10257): the kernel-only set (the accounts file, the ACL store, the HCRON tree) on EVERY FAT
+            // mount, not only the six boot mounts: the users store may live on another FAT volume (the QEMU FAT-root
+            // lane pins it to the SD card, mounted world-readable at `/volumes/<name>`), and on doubt the name refuses.
+            foreign_store_refused(&self.volume, &self.on_volume(_rel), principal, "read");
+            return Err(VfsError::Denied);
+        }
+        if let Some(v) = self.foreign_home_read(_rel, principal) { return v; } // PATHAUTH3 R1c (SR10269): HOME on a foreign FAT reads only for the session's user; the store volume's for its owner. FOREIGN-VOLUME POSTURE (doc §5): no per-file owners. The whole volume
         // shares one mount capability — permit the volume principal, kernel
         // authority always, and everyone iff the mount is world-readable.
         if self.world_readable
@@ -1425,7 +1491,7 @@ impl VfsBackend for FatBackend {
         }
     }
 
-    fn authorize_write(&self, _rel: &str, principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, _rel: &str, principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
         // VFS-3: a non-Default source (the USB stick) is read-only BY
         // CONSTRUCTION — PIUSB-27's `write_sector` refuses it, so no write could
         // ever reach the medium. Refuse here so the caller gets a clean
@@ -1433,7 +1499,7 @@ impl VfsBackend for FatBackend {
         // surfacing from deep in `write_grow`. This is not an ACL refusal
         // (`Denied`): the principal may be perfectly authorized; the VOLUME has
         // no writable surface. A future world-writable USB flag would relax this.
-        if crate::fs::bootfat::refuse(&self.volume, &self.root, _rel, principal) || self.read_only() { // ROOTDISK2 (B401, R99): the boot FAT is sacred — refused for every principal, root included, unless `fat_unlock` is held
+        if let Some(r) = self.bind_check(principal) { r?; } if crate::fs::bootfat::refuse(&self.volume, &self.root, _rel, principal) || self.read_only() { // PATHAUTH3 R2.2: the bind first. ROOTDISK2 (B401, R99): the boot FAT is sacred — refused for every principal, root included, unless `fat_unlock` is held
             return Err(VfsError::Unsupported);
         }
         // FOREIGN-VOLUME WRITE POSTURE (doc §5, extended by VFS-2): the volume's
@@ -1442,6 +1508,11 @@ impl VfsBackend for FatBackend {
         // consulted: a stick mounted for reading is not thereby writable. A
         // future world-WRITABLE posture would be a separate mount flag; until
         // then a foreign write is authorized exactly to the mounting principal.
+        if principal != KERNEL_PRINCIPAL && pathauth_core::kernel_only(&self.on_volume(_rel)) {
+            // PATHAUTH2 (SR10257): the kernel-only set is the kernel's on every FAT mount, the mount principal's too.
+            foreign_store_refused(&self.volume, &self.on_volume(_rel), principal, "write");
+            return Err(VfsError::Denied);
+        }
         if principal == self.principal || principal == KERNEL_PRINCIPAL {
             Ok(())
         } else {
@@ -1450,7 +1521,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn create(&self, rel: &str, kind: NodeKind, principal: &str) -> Result<Stat, VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("create", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal, pathauth_core::Want::Enter)?; let _vl = crate::fs::fat::replace::vol_lock("create", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) from the locate to the directory write, after mount; a directory create also claims and zeroes its one cluster inside it
         let (parent, leaf) = self.parent(&fs, rel)?;
@@ -1475,7 +1546,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn write(&self, rel: &str, offset: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("write", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?; let _vl = crate::fs::fat::replace::vol_lock("write", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         fs.ns_pub = true; // R16: NAMESPACE (aarch64 EL0 volume) only around write_grow's publish, which compares the slot
         let (parent, leaf) = self.parent(&fs, rel)?;
@@ -1498,7 +1569,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn truncate(&self, rel: &str, size: u64, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("truncate", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?; let _vl = crate::fs::fat::replace::vol_lock("truncate", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         fs.ns_pub = true; // R16: a zero-extend's publish takes NAMESPACE (aarch64 EL0 volume) only around itself
         let (parent, leaf) = self.parent(&fs, rel)?;
@@ -1537,7 +1608,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("unlink", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?; let _vl = crate::fs::fat::replace::vol_lock("unlink", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1546,8 +1617,15 @@ impl VfsBackend for FatBackend {
         }
         let name = match crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off) { Ok(Some((n, _))) => n, Ok(None) => return Err(VfsError::NoSuchPath), Err(e) => return Err(fat_err(e)) }; // R14: the located 11 bytes, compared under DIR by the delete
         if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
-        let held = { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true) }; /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first). R17 (1a): an EL0 descriptor still open on the file keeps the chain to its last close
-        if first != 0 && !held { fs.free_chain(first).map_err(fat_err)?; } // R16: freed after NAMESPACE drops (never across a chain-free)
+        // PATHAUTH3 R2.5 (SR10269): an entry a Linux descriptor has open keeps its chain until that last close, unless an EL0 descriptor
+        // (aarch64) already holds the same chain: one holder frees it, so the open objects are then gone (-ENOENT) instead.
+        let pinned = crate::fs::openobj::fat_begin_unlink(self.source, dir_lba, dir_off, first, de.size);
+        let gone = (|| -> Result<bool, VfsError> { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; Ok(crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true)) })(); /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first). R17 (1a): an EL0 descriptor still open on the file keeps the chain to its last close
+        let orphan = pinned && crate::fs::openobj::fat_end_unlink(self.source, dir_lba, dir_off, matches!(gone, Ok(false)));
+        let held = gone?;
+        if held && pinned { crate::fs::openobj::fat_slot_gone(self.source, dir_lba, dir_off); }
+        if pinned { serial_println!("[openobj] fat orphan held={} cluster={}", orphan, first); }
+        if first != 0 && !held && !orphan { fs.free_chain(first).map_err(fat_err)?; } // R16: freed after NAMESPACE drops (never across a chain-free)
         Ok(())
     }
 
@@ -1563,7 +1641,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(from_rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (sparent, sleaf) = self.parent(&fs, from_rel)?;
         let (dparent, dleaf) = self.parent(&fs, to_rel)?;
@@ -1625,7 +1703,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("remove_dir", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?; let _vl = crate::fs::fat::replace::vol_lock("remove_dir", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let child = {
@@ -1702,9 +1780,9 @@ fn unafs_err(_e: crate::fs::unafs::MountError) -> VfsError {
 fn native_write_authz(
     fs: &mut crate::fs::unafs::KernelUnaFS,
     id: u64,
-    principal: &str,
+    principal: &str, want: pathauth_core::Want, path: Option<&str>, // PATHAUTH3 R2.1 (SR10269): what the write does to `id`; review C2: its volume path when the caller has it (a pre-v6 object walks by it)
 ) -> Result<(), VfsError> {
-    use ::unafs::inode::AttributeValue;
+    #[allow(unused_imports)] use ::unafs::inode::AttributeValue;
     let ino = match fs.read_inode(id) {
         Ok(i) => i,
         // FAIL CLOSED, BUT NOT IN AN ACL'S CLOTHES (rmbp 15 — the N1 class this round kept finding
@@ -1729,22 +1807,22 @@ fn native_write_authz(
         return Ok(());
     }
     if let Some(v) = crate::fs::rootacl::write_verdict(fs, &ino, principal) { return v; } // ROOTACL (B456): a system-owned object (nearest owner row `system`) is the kernel's and the administrator's
-    let owner = match ino.attributes.get("owner") {
-        Some(AttributeValue::String(s)) => s.clone(),
-        _ => return Ok(()), // no owner row -> public object, writable
-    };
-    if principal == owner {
+    let eff = crate::fs::unafs::effective_row(fs, &ino, path); if let crate::fs::unafs::EffRow::Doubt = eff { serial_println!("[pathauth] write refused id={} principal={} reason=doubt", id, principal); return Err(VfsError::Denied); } // PATHAUTH3 R1b (SR10269): Doubt refuses
+    let owner = eff.owner(); // the row that governs `id`: its own, else its nearest ancestor's (None: no row anywhere -> public)
+    // PATHAUTH3 R2.1 (SR10269): the owner-row half is the core's (`owner_write`: public, owner, the scratch arm)
+    if pathauth_core::owner_write(owner.as_deref(), principal, want).permitted() {
         return Ok(());
     }
-    if let Some(AttributeValue::String(rights)) =
-        ino.attributes.get(&alloc::format!("grants:{}", principal))
-    {
-        if crate::fs::unafs::rights_from_native(rights.as_bytes()) & crate::fs::unafs::RIGHT_WRITE
-            != 0
-        {
-            return Ok(());
-        }
+    // A `grants:<p>` row counts only where `grants_count` says so: a grantee of a scratch entry is not its owner.
+    if !pathauth_core::grants_count(owner.as_deref()) { return Err(VfsError::Denied); }
+    if eff.rights(principal) & crate::fs::unafs::RIGHT_WRITE != 0 {
+        return Ok(()); // R1b: the grant is read from the inode that holds the row (owner and grants never mixed)
     }
+    //
+    //
+    //
+    //
+    //
     Err(VfsError::Denied)
 }
 
@@ -1873,6 +1951,25 @@ impl VfsBackend for NativeBackend {
         .map_err(unafs_err).and_then(|r| { tx.report("read", &path); r }) // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
     }
 
+    fn read_as(&self, rel: &str, principal: &str, off: u64, len: usize, max_size: u64) -> Result<(Stat, Vec<u8>), VfsError> {
+        // PATHAUTH3 (SR10257): one hold, one inode id — the id the ACL was asked about is the id whose bytes are read.
+        let path = native_abs(rel);
+        crate::fs::unafs::with_unafs_read(|fs| {
+            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            if !matches!(crate::fs::unafs::read_authz_at(fs, id, principal, Some(&path)), crate::fs::unafs::ReadAuthz::Permit) {
+                native_say_doubt(fs, id, principal, Some(&path)); return Err(VfsError::Denied);
+            }
+            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            let st = Stat { kind: native_kind(ino.kind), size: ino.size, id: Some(id), mtime: if ino.mtime == 0 { None } else { Some(ino.mtime) } };
+            if st.kind == NodeKind::Dir || st.size > max_size || off >= st.size || len == 0 {
+                return Ok((st, Vec::new()));
+            }
+            let b = fs.read_data(id, off, ((st.size - off) as usize).min(len) as u64).map_err(|_| VfsError::Backend("unafs-read"))?;
+            Ok((st, b))
+        })
+        .map_err(unafs_err)?
+    }
+
     fn authorize_read(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
         // NATIVE POSTURE (doc §5): per-object owner/grants ACL. Defer to the one
         // read_authz evaluator (owner/grant-with-CAP_READ/public, fail-closed on
@@ -1880,7 +1977,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            match crate::fs::unafs::read_authz(fs, id, principal) {
+            match crate::fs::unafs::read_authz_at(fs, id, principal, Some(&path)) {
                 crate::fs::unafs::ReadAuthz::Permit => Ok(()),
                 _ => Err(VfsError::Denied),
             }
@@ -1888,12 +1985,12 @@ impl VfsBackend for NativeBackend {
         .map_err(unafs_err)?
     }
 
-    fn authorize_write(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, rel: &str, principal: &str, want: pathauth_core::Want) -> Result<(), VfsError> {
         // NATIVE WRITE POSTURE (VFS-2): per-object owner/grants ACL, WRITE right.
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)
+            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?; if let pathauth_core::Want::Leave(_) = want { let eo = native_own_row(fs, id); let (pid, _) = native_parent(fs, rel)?; return native_write_authz(fs, pid, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel))); } // PATHAUTH3 C6: Leave asks the PARENT with the entry's own row
+            native_write_authz(fs, id, principal, want, Some(&path))
         })
         .map_err(unafs_err)?
     }
@@ -1903,7 +2000,7 @@ impl VfsBackend for NativeBackend {
             // Create authorizes against the PARENT directory's write ACL (the
             // leaf does not exist yet), then plants the node under it.
             let (parent_id, leaf) = native_parent(fs, rel)?;
-            native_write_authz(fs, parent_id, principal)?;
+            native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Enter, Some(&native_parent_abs(rel)))?;
             // VFSROUTE: locate-first, the same create discipline the FAT twin uses, so an existing
             // name is refused with the ONE spelling every caller tests for (`Backend("exists")`)
             // instead of the crate's own `FileExists` arriving as an opaque backend string. The verb
@@ -1930,7 +2027,7 @@ impl VfsBackend for NativeBackend {
                     ::unafs::inode::AttributeValue::String(principal.to_string()),
                 )
                 .map_err(|_| VfsError::Backend("unafs-owner"))?;
-            }
+            } else if principal == KERNEL_PRINCIPAL { if let Some(r) = pathauth_core::create_row(&native_abs(rel), native_own_row(fs, parent_id).as_deref()).map(String::from) { fs.set_attribute(id, String::from("owner"), ::unafs::inode::AttributeValue::String(r)).map_err(|_| VfsError::Backend("unafs-owner"))?; } } // PATHAUTH2 (SR10257): a kernel-made object takes its parent's own row (`machine` under the kernel's directories, the home owner's in a home; none under a system tree or for /var/tmp)
             Ok(Stat {
                 kind,
                 size: 0,
@@ -1945,7 +2042,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory);
@@ -1961,7 +2058,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory);
@@ -1993,13 +2090,13 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory); // directory removal is a separate verb
             }
-            let (parent_id, leaf) = native_parent(fs, rel)?;
-            fs.unlink(parent_id, &leaf)
+            let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel)))?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
+            if crate::fs::openobj::native_begin_unlink(id) { return native_unlink_pinned(fs, id, parent_id, &leaf); } fs.unlink(parent_id, &leaf) // PATHAUTH3 R2.5 (SR10269): a pinned file is orphaned, not freed
                 .map_err(|_| VfsError::Backend("unafs-unlink"))?;
             Ok(())
         })
@@ -2018,7 +2115,7 @@ impl VfsBackend for NativeBackend {
         crate::fs::unafs::with_unafs_write(|fs| {
             let from = native_abs(from_rel);
             let id = fs.resolve_path(&from).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&from))?;
             let (sparent, sleaf) = native_parent(fs, from_rel)?;
             let (dparent, dleaf) = native_parent(fs, to_rel)?;
             // An existing destination is refused by the crate (`FileExists`) and never silently
@@ -2064,13 +2161,13 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             if !matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::NotADirectory); // a file is `unlink`'s business
             }
-            let (parent_id, leaf) = native_parent(fs, rel)?; // bare root -> IsADirectory
-            fs.rmdir(parent_id, &leaf).map(|_| ()).map_err(|e| match e {
+            let (parent_id, leaf) = native_parent(fs, rel)?; let eo = native_own_row(fs, id); native_write_or_say(fs, parent_id, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel)))?; // bare root -> IsADirectory. PATHAUTH2 (SR10257): the leaving directory too
+            fs.rmdir(parent_id, &leaf).map(|_| crate::fs::openobj::native_set_state(id, crate::fs::openobj::State::Gone)).map_err(|e| match e { // PATHAUTH3 R2.5: a removed directory's holders get -ENOENT
                 ::unafs::fs::FileSystemError::DirectoryNotEmpty => VfsError::Backend("not-empty"),
                 ::unafs::fs::FileSystemError::NotADirectory => VfsError::NotADirectory,
                 ::unafs::fs::FileSystemError::IsADirectory => VfsError::IsADirectory,
@@ -2086,7 +2183,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             fs.remove_attribute(id, key)
                 .map_err(|_| VfsError::Backend("unafs-rmattr"))
         })
@@ -2101,7 +2198,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             fs.set_attribute(id, key.to_string(), value.clone().into_native()) // `with_unafs` takes FnMut
                 .map_err(|_| VfsError::Backend("unafs-setattr"))
         })
@@ -2121,7 +2218,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             fs.set_autocommit(false);
             let mut staged = true;
             for (k, v) in kv.iter() {
@@ -2158,7 +2255,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let dir = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, dir, principal)?;
+            native_write_or_say(fs, dir, principal, pathauth_core::Want::Enter, Some(&path))?;
             let mut batch = Vec::with_capacity(files.len());
             for (name, attrs) in files.iter() {
                 let mut attributes = alloc::collections::BTreeMap::new();
@@ -2167,7 +2264,7 @@ impl VfsBackend for NativeBackend {
                 }
                 if principal != KERNEL_PRINCIPAL && !crate::fs::rootacl::under_system(fs, dir) { // ROOTACL (B456): inherits `system`
                     attributes.insert(String::from("owner"), ::unafs::inode::AttributeValue::String(principal.to_string()));
-                }
+                } else if principal == KERNEL_PRINCIPAL { if let Some(r) = pathauth_core::create_row(&alloc::format!("{}/{}", path.trim_end_matches('/'), name), native_own_row(fs, dir).as_deref()).map(String::from) { attributes.entry(String::from("owner")).or_insert(::unafs::inode::AttributeValue::String(r)); } } // PATHAUTH2 (SR10257): create_row, as `create` (a row the kernel names itself is kept)
                 batch.push(::unafs::BatchFile { name: name.clone(), data: Vec::new(), attributes });
             }
             match fs.create_files_batch(dir, batch) {
@@ -2183,7 +2280,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_read_gate(fs, id, principal)?;
+            native_read_gate(fs, id, principal, Some(&path))?;
             match fs.get_attribute(id, key) {
                 Ok(Some(v)) => Ok(AttrValue::from_native(v)),
                 Ok(None) => Err(VfsError::Backend("no-attr")),
@@ -2197,7 +2294,7 @@ impl VfsBackend for NativeBackend {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_read_gate(fs, id, principal)?;
+            native_read_gate(fs, id, principal, Some(&path))?;
             let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
             let mut out: Vec<(String, AttrValue)> = ino
                 .attributes
@@ -2224,10 +2321,10 @@ impl VfsBackend for NativeBackend {
             })?;
             // F3F4: the crate returns `QueryHit { inode_id, path, score }` — the path comes from its
             // parent pointers, so the v1 kernel reverse walk (`native_query_paths`) is gone (merge9 fold).
-            let mut out = Vec::new();
+            let mut out = Vec::new(); let _quiet = crate::fs::pathauth::QuietDoubts::hold();
             for h in hits {
                 // ACL on results: a hit the principal may not read is DROPPED, never shown.
-                if native_read_gate(fs, h.inode_id, principal).is_ok() {
+                if native_read_gate(fs, h.inode_id, principal, Some(&h.path)).is_ok() {
                     out.push((h.inode_id, h.path));
                 }
             }
@@ -2872,6 +2969,7 @@ impl FatBackend {
             world_readable,
             source,
             root: String::new(),
+            boot: false,
         }
     }
 }
@@ -3112,14 +3210,14 @@ impl VfsBackend for NsMockBackend {
     }
     /// Volume-level, kernel-only — the FAT posture, so the fixture's DENIED leg is the same refusal
     /// a real foreign volume makes rather than one invented here.
-    fn authorize_write(&self, _rel: &str, principal: &str) -> Result<(), VfsError> {
+    fn authorize_write(&self, _rel: &str, principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
         if principal == KERNEL_PRINCIPAL { Ok(()) } else { Err(VfsError::Denied) }
     }
     fn write_veto(&self) -> Option<&'static str> {
         None
     }
     fn create(&self, rel: &str, kind: NodeKind, principal: &str) -> Result<Stat, VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         if Self::is_root(rel) {
             return Err(VfsError::Backend("exists"));
         }
@@ -3135,7 +3233,7 @@ impl VfsBackend for NsMockBackend {
         Ok(Stat { kind, size: 0, id: None, mtime: None })
     }
     fn write(&self, rel: &str, offset: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         let mut n = self.nodes.lock();
         let e = n.iter_mut().find(|(p, _, _)| p == rel).ok_or(VfsError::NoSuchPath)?;
         if e.1 == NodeKind::Dir {
@@ -3145,7 +3243,7 @@ impl VfsBackend for NsMockBackend {
         Ok(data.len())
     }
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         let mut n = self.nodes.lock();
         let i = n.iter().position(|(p, _, _)| p == rel).ok_or(VfsError::NoSuchPath)?;
         if n[i].1 == NodeKind::Dir {
@@ -3155,7 +3253,7 @@ impl VfsBackend for NsMockBackend {
         Ok(())
     }
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?;
+        self.authorize_write(rel, principal, pathauth_core::Want::Modify)?;
         if Self::is_root(rel) {
             return Err(VfsError::IsADirectory);
         }
@@ -3329,6 +3427,9 @@ pub fn el0_locate_in(
     create: bool,
     created: &mut bool,
 ) -> Result<(crate::fs::fat::DirEntry, u64, usize), El0LocateError> {
+    if (path.starts_with('/') && pathauth_core::kernel_only(path)) || pathauth_core::kernel_leaf(path.rsplit('/').next().unwrap_or("")) {
+        return Err(el0_kernel_only()); // PATHAUTH (SR10251): the kernel-only set, before any walk or create
+    }
     let (parent, leaf) = el0_walk_from(fs, path, base)?;
     el0_locate_leaf(fs, parent, leaf, create, created)
 }
@@ -3383,8 +3484,20 @@ pub fn el0_locate(
     create: bool,
     created: &mut bool,
 ) -> Result<(crate::fs::fat::DirEntry, u64, usize), El0LocateError> {
+    if pathauth_core::kernel_only(path) {
+        return Err(el0_kernel_only()); // PATHAUTH (SR10251): the accounts file, the ACL store and the HCRON tree, rooted, before any walk or create
+    }
     let (parent, leaf) = el0_walk(fs, path)?;
     el0_locate_leaf(fs, parent, leaf, create, created)
+}
+
+/// PATHAUTH (LEDGER SR10251): the refusal of a name in `pathauth_core::kernel_only` — typed `KernelOwned` where the
+/// variant exists (`login`), else `Invalid` (`-EINVAL`), the spelling VFSOWNED's first cut used.
+fn el0_kernel_only() -> El0LocateError {
+    #[cfg(feature = "login")]
+    return El0LocateError::KernelOwned;
+    #[cfg(not(feature = "login"))]
+    El0LocateError::Invalid
 }
 
 /// DIRNS M2: the leaf half of [`el0_locate`] (kernel-owned refusal, lookup, optional create), split
@@ -3630,8 +3743,8 @@ fn attr_key_guard(key: &str, principal: &str) -> Result<(), VfsError> {
 
 /// The native READ gate for a resolved inode — `unafs::read_authz`, the SYS_OPEN evaluator.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn native_read_gate(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str) -> Result<(), VfsError> {
-    match crate::fs::unafs::read_authz(fs, id, principal) {
+fn native_read_gate(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, path: Option<&str>) -> Result<(), VfsError> {
+    match crate::fs::unafs::read_authz_at(fs, id, principal, path) { // review C2 (SR10269): with the path
         crate::fs::unafs::ReadAuthz::Permit => Ok(()),
         _ => Err(VfsError::Denied),
     }
@@ -3739,7 +3852,7 @@ impl TxCost {
 // read AS THE CALLER through the resolved backend's `open_read` — native UnaFS asks `unafs::read_authz` on the
 // directory's own inode (`owner` / `grants:<principal>` with the read right; ROOTACL's `system` reads for
 // everyone), a foreign volume its mount capability — and only a permitted directory is listed. Shared by
-// `selfdiag::list_dir` (the selfdiag build) and the x86 default kernel's `SYS_PATH_READ` (`arch/x86_64/syscall.rs`).
+// `fs::pathauth::fulfil`'s `PATH_R_LIST` (the path door on both arches, PATHAUTH SR10251).
 // =================================================================================================
 
 impl MountTable {
@@ -3750,7 +3863,7 @@ impl MountTable {
         if st.kind != NodeKind::Dir {
             return Err(VfsError::NotADirectory);
         }
-        self.read_dir(path)
+        self.read_dir(path).map(|v| self.list_filter(path, v, principal)) // PATHAUTH3 R2.7 (SR10269): per entry
     }
 }
 
@@ -3802,7 +3915,7 @@ fn tx_boot_quiet(us: u64) -> bool {
 // =================================================================================================
 // RING3RENAME (rmbp-ledger B608) — TAIL-APPENDED (this file's panic Locations are line-pinned). The ring-3 face of
 // [`MountTable::rename`]: `SYS_PATH_WRITE` with `una_abi::PATH_W_RENAME` (layout in una-abi's RING3RENAME block),
-// called by x86's `path_write_as` (the default kernel) and `selfdiag::path_fulfil` (x86 and aarch64) — one body, so
+// called by `fs::pathauth::write_as` (the path door on both arches, PATHAUTH SR10251) — one body, so
 // the arches cannot drift. The mount table already owns the primitive (the cross-volume and cross-mount-root
 // refusals, the SOURCE OBJECT's write ACL, the RECEIVING directory's write ACL, the backend's one-transaction relink
 // and the NSGEN bump); this adds only what a non-kernel caller needs on top:
@@ -3836,7 +3949,7 @@ fn ring3_rename_inner(mt: &MountTable, from: &str, to: &str, who: &str) -> Resul
     }
     mt.stat(from).map_err(|e| (crate::fs::attrsys::errno_of(&e), "source"))?;
     let (b, rel) = mt.resolve(from).map_err(|e| (crate::fs::attrsys::errno_of(&e), "resolve"))?;
-    b.authorize_write(&receiving_dir(rel), who).map_err(|e| (crate::fs::attrsys::errno_of(&e), "leaving-dir-acl"))?;
+    b.authorize_write(rel, who, pathauth_core::Want::Leave(None)).map_err(|e| (crate::fs::attrsys::errno_of(&e), "leaving-dir-acl"))?;
     match mt.rename(from, to, who) {
         Ok(()) => Ok(()),
         Err(VfsError::Backend("exists")) => Err((una_abi::EEXIST, "exists")),
@@ -4146,8 +4259,11 @@ impl MountTable {
         if principal == KERNEL_PRINCIPAL {
             return Ok(());
         }
+        if crate::fs::pathauth::unstamped_refuses(self) {
+            return Err(VfsError::Denied); // PATHAUTH3 (SR10257): every non-kernel mutating verb, one place — an unstamped native root
+        }
         let vol = b.on_volume(rel);
-        if !crate::fs::rootacl::machine_store_path(&vol) || crate::fs::rootacl::admin_principal(principal) {
+        if !crate::fs::rootacl::machine_store_path(&vol) && !pathauth_core::kernel_record(&vol) { // PATHAUTH2 (SR10257): the K1 ACL records `/acl-*` too; and the store is the kernel's alone (no ring-3 program and no kernel caller writes it as the administrator)
             return Ok(());
         }
         let on_root = match self.resolve("/") {
@@ -4158,7 +4274,7 @@ impl MountTable {
             return Ok(());
         }
         if !SAID.swap(true, Ordering::AcqRel) {
-            serial_println!("[vfs] machine store refused path={} principal={} (B1174: the kernel and the administrator write the machine store, on every volume kind)", vol, principal);
+            serial_println!("[vfs] machine store refused path={} principal={} (B1174, SR10257: the kernel writes the machine store and its records, on every volume kind)", vol, principal);
         }
         Err(VfsError::Denied)
     }
@@ -4264,7 +4380,7 @@ impl FatBackend {
             BarrierKind::IssueOrderOnly => Order::IssueOrderOnly,
         };
         let kept = |e: VfsError| ReplaceAnswer::kept(e, order);
-        if let Err(e) = self.authorize_write(rel, principal) {
+        if let Err(e) = self.authorize_write(rel, principal, pathauth_core::Want::Modify) {
             return kept(e);
         }
         if data.len() > FAT_REPLACE_MAX_BYTES {
@@ -4409,7 +4525,7 @@ impl FatBackend {
 
 // ══════════ BLKBUSY (LEDGER SR10274) — the answer table of a whole-file write that goes through the chain swap ══════════
 //
-// TAIL-APPENDED. A ring-3 `PATH_W_TRUNC` over an existing file (`arch::syscall::path_write_in`) and x86 `put_file` call
+// TAIL-APPENDED. A ring-3 `PATH_W_TRUNC` over an existing file (`fs::pathauth::write_in`) and x86 `put_file` call
 // `MountTable::replace` first: `Replaced` = the bytes are in; `Kept(Unsupported)` / `Kept(NoSuchPath)` = no swap for this
 // file or volume (a long name, UnaFS, a `RemFat` stick, an old chain over the bound): today's path; any other `Kept` = the
 // old file is intact and the refusal is the answer (`Backend("busy")` -> -EAGAIN); `Unsure` = -EIO with one line.
@@ -4436,5 +4552,406 @@ pub fn swap_answer(a: &ReplaceAnswer, path: &str, tag: &str) -> Option<Result<()
             serial_println!("[{}] replace unsure path={} why={}", tag, path, w);
             Some(Err(VfsError::Backend("replace-unsure")))
         }
+    }
+}
+
+// ── PATHAUTH2 (LEDGER SR10257) — TAIL-APPENDED ─────────────────────────────────────────────────────────────────────────
+// The path door AUTHORIZES FIRST (`fs::pathauth::may_write_at`): it asks the volume's write posture at the path (or its
+// nearest existing ancestor) before any answer can depend on what the path holds. This is that question through the
+// mount table: the resolve, the path wall the mutating verbs ask, then the backend's own `authorize_write`.
+impl MountTable {
+    /// `Ok` = `principal` may write `path` (an existing object: write it; a directory: create in it).
+    pub fn authorize_write(&self, path: &str, principal: &str, want: pathauth_core::Want) -> Result<(), VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        self.machine_store_wall(b, rel, principal)?;
+        b.authorize_write(rel, principal, want)
+    }
+}
+
+/// PATHAUTH2 (SR10257): the object's OWN `owner` row (no parent walk), for `create_row`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_own_row(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64) -> Option<String> {
+    match fs.read_inode(id).ok()?.attributes.get("owner") {
+        Some(::unafs::inode::AttributeValue::String(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// PATHAUTH2 (SR10257): one wire line per boot per operation when a program is refused the kernel-only set on a FAT
+/// mount that is not the boot FAT — `[pathauth] foreign-fat <op> refused volume=<v> path=<p> principal=<who>`.
+fn foreign_store_refused(volume: &str, vol_path: &str, principal: &str, op: &'static str) {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let bit = if op == "read" { 1 } else { 2 };
+    if SAID.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+        serial_println!("[pathauth] foreign-fat {} refused volume={} path={} principal={}", op, volume, vol_path, principal);
+    }
+}
+
+// PATHAUTH3 R1c (LEDGER SR10269): the HOME tree of a FAT volume that is not the boot FAT.
+impl FatBackend {
+    /// `None` = the mount's own posture answers. Under `HOME`: on the users store's own volume (the pinned source and
+    /// fingerprint) the boot posture (own home by name, bound to the uid by its record); on any other FAT volume
+    /// `pathauth_core::foreign_fat_read` (the active session's user only).
+    fn foreign_home_read(&self, rel: &str, principal: &str) -> Option<Result<(), VfsError>> {
+        if principal == KERNEL_PRINCIPAL {
+            return None;
+        }
+        let vol = self.on_volume(rel);
+        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None).is_some_and(|v| v.reason() == "foreign-home");
+        if !under_home {
+            return None;
+        }
+        #[cfg(feature = "login")]
+        if crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs)) {
+            return Some(self.boot_read(rel, principal));
+        }
+        let session = crate::fs::pathauth::session_principal();
+        let v = pathauth_core::foreign_fat_read(&vol, principal, session.as_deref())?;
+        if v.permitted() {
+            Some(Ok(()))
+        } else {
+            serial_println!("[pathauth] foreign-fat read refused volume={} path={} principal={} reason={}", self.volume, vol, principal, v.reason());
+            Some(Err(VfsError::Denied))
+        }
+    }
+}
+
+// PATHAUTH3 R2.2 (LEDGER SR10269): the volume-bind gate of a FAT backend over a `/volumes` medium.
+impl FatBackend {
+    /// `None` = this medium has no instance (the boot FAT, an unbound path) or the store volume (R2.0 answer 2).
+    fn bind_check(&self, principal: &str) -> Option<Result<(), VfsError>> {
+        if self.boot {
+            return None;
+        }
+        let r = crate::fs::volbind::check(crate::fs::volbind::Key::Src(self.source), &self.volume, principal)?;
+        #[cfg(feature = "login")]
+        if r.is_err() && crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs)) {
+            return None; // the users store's own volume follows the boot posture, never a session bind
+        }
+        Some(r)
+    }
+}
+
+// =====================================================================================================================
+// PATHAUTH3 R2.5 / R2.6 (LEDGER SR10269) — the native half of an open object: bound by inode id inside one MOUNT hold
+// (the OPEN entry is inserted there: MOUNT -> OPEN), then read, stated, written and truncated by that id, so a rename
+// or a new occupant of the name never changes what a descriptor reaches.
+// =====================================================================================================================
+
+/// The native volume's id (the `MountKey.vol` of every native pin).
+pub const NATIVE_VOL: u64 = volid_mix(VOLID_SEED, b"vfs:unafs:");
+
+/// Bind the native object at volume path `abs` for `principal`: read authorized (and write when `write`) in the hold,
+/// and `on_bind(id)` called in the same hold (the open-object entry). `(id, size, is_dir)`. A staged change open in
+/// the mount answers `Backend("staged")` (the caller retries): a bound id always names a committed inode.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_open(abs: &str, principal: &str, read: bool, write: bool, on_bind: &mut dyn FnMut(u64)) -> Result<(u64, u64, bool), VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        if fs.has_staged() {
+            return Err(VfsError::Backend("staged"));
+        }
+        let id = fs.resolve_path(abs).map_err(|_| VfsError::NoSuchPath)?;
+        if read && !matches!(crate::fs::unafs::read_authz_at(fs, id, principal, Some(abs)), crate::fs::unafs::ReadAuthz::Permit) {
+            native_say_doubt(fs, id, principal, Some(abs)); return Err(VfsError::Denied);
+        }
+        if write {
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(abs))?;
+        }
+        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        on_bind(id);
+        Ok((id, ino.size, matches!(native_kind(ino.kind), NodeKind::Dir)))
+    })
+    .map_err(unafs_err)?
+}
+
+/// Bytes of the bound native object `id` (authorized at open).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        if off >= ino.size || len == 0 {
+            return Ok(Vec::new());
+        }
+        fs.read_data(id, off, ((ino.size - off) as usize).min(len) as u64).map_err(|_| VfsError::Backend("unafs-read"))
+    })
+    .map_err(unafs_err)?
+}
+
+/// `(is_dir, size, mtime)` of the bound native object `id`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }))
+    })
+    .map_err(unafs_err)?
+}
+
+/// Write the bound native object `id` as `principal`; the ACL is asked again while the object has a name (`named`).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_write(id: u64, off: u64, data: &[u8], principal: &str, named: bool, abs: Option<&str>) -> Result<usize, VfsError> {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        if named {
+            let p = abs.filter(|a| fs.resolve_path(a).ok() == Some(id)); // review C2: the opening path, only while it still names this object
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
+        }
+        crate::fs::unafs::diskfull::write_root(fs, "native", id, off, data)?;
+        Ok(data.len())
+    })
+    .map_err(unafs_err)
+    .and_then(|r| {
+        crate::fs::unafs::diskfull::after_hold();
+        r
+    })
+}
+
+/// Truncate (or zero-extend) the bound native object `id` to `size` as `principal`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool, abs: Option<&str>) -> Result<(), VfsError> {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        if named {
+            let p = abs.filter(|a| fs.resolve_path(a).ok() == Some(id)); // review C2: the opening path, only while it still names this object
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
+        }
+        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        if matches!(native_kind(ino.kind), NodeKind::Dir) {
+            return Err(VfsError::IsADirectory);
+        }
+        if size == ino.size {
+            return Ok(());
+        }
+        if size > ino.size {
+            let zeros = alloc::vec![0u8; (size - ino.size) as usize];
+            return crate::fs::unafs::diskfull::write_root(fs, "native", id, ino.size, &zeros);
+        }
+        fs.truncate_data(id, size).map_err(|_| {
+            crate::fs::unafs::request_mount_discard();
+            VfsError::Backend("unafs-truncate")
+        })
+    })
+    .map_err(unafs_err)
+    .and_then(|r| {
+        crate::fs::unafs::diskfull::after_hold();
+        r
+    })
+}
+
+/// The UnaFS path (`/`-rooted on the volume) of the mount-table path `path`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_volume_abs(mt: &MountTable, path: &str) -> Result<String, VfsError> {
+    let (_, rel) = mt.resolve(path)?;
+    Ok(native_abs(rel))
+}
+
+/// PATHAUTH3 R2.5 (SR10269) step 3 of a native unlink of a PINNED file, in the caller's one `with_unafs_write` hold (no
+/// new pin can bind meanwhile: binding takes the same hold): move it to `/var/orphans/<id 16 hex>`, make it the
+/// kernel's (owner row `kernel`, every grant gone), then mark it `Orphan` — or free it now if its last pin went.
+/// Failure → `Live` again and `Backend("busy")` (`[openobj] unlink busy id= reason=`).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_unlink_pinned(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, parent_id: u64, leaf: &str) -> Result<(), VfsError> {
+    use crate::fs::openobj;
+    let busy = |why: &str| {
+        openobj::native_set_state(id, openobj::State::Live);
+        serial_println!("[openobj] unlink busy id={} reason={}", id, why);
+        VfsError::Backend("busy")
+    };
+    if !openobj::ORPHANS_READY.load(core::sync::atomic::Ordering::Acquire) {
+        return Err(busy("no-orphan-dir"));
+    }
+    let od = fs.resolve_path(openobj::ORPHANS).map_err(|_| busy("no-orphan-dir"))?;
+    let ol = openobj::orphan_leaf(id);
+    fs.rename(parent_id, leaf, od, &ol).map_err(|_| busy("rename"))?;
+    let _ = fs.set_attribute(id, String::from("owner"), ::unafs::inode::AttributeValue::String(String::from(KERNEL_PRINCIPAL)));
+    let grants: Vec<String> = fs.read_inode(id).map(|i| i.attributes.keys().filter(|k| k.starts_with("grants:")).cloned().collect()).unwrap_or_default();
+    for g in grants.iter() {
+        let _ = fs.remove_attribute(id, g);
+    }
+    if !openobj::native_mark_orphan(id) {
+        let _ = fs.unlink(od, &ol); // the last pin went while it moved: nothing holds it
+    }
+    serial_println!("[openobj] orphan id={} grants-dropped={}", id, grants.len());
+    Ok(())
+}
+
+/// PATHAUTH3 R2.5 (SR10269): free the queued orphans `ids` (their last pins went). The count freed.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_orphans_free(ids: &[u64]) -> usize {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        let Ok(od) = fs.resolve_path(crate::fs::openobj::ORPHANS) else { return 0 };
+        ids.iter().filter(|&&id| crate::fs::openobj::native_pins(id).0 == 0 && fs.unlink(od, &crate::fs::openobj::orphan_leaf(id)).is_ok()).count()
+    })
+    .unwrap_or(0)
+}
+
+// =====================================================================================================================
+// PATHAUTH3 R2.5 / R2.6 (LEDGER SR10269) — the FAT half of an open object (fs/openobj.rs holds the table).
+// =====================================================================================================================
+
+/// A FAT directory entry's slot: `(source, dir_lba, dir_off, raw 32 bytes)`.
+pub type FatSlot = (crate::fs::fat::BlockSource, u64, usize, [u8; 32]);
+
+/// One write through a FAT pin: the slot, the chain and size the table holds now, the offset and bytes, the opener,
+/// and whether the object still has a name (an orphan is written in place only, with no ACL re-ask).
+#[derive(Clone, Copy)]
+pub struct FatPinWrite<'a> {
+    pub slot: (u64, usize),
+    pub cluster: u32,
+    pub size: u32,
+    pub off: u32,
+    pub data: &'a [u8],
+    pub who: &'a str,
+    pub named: bool,
+}
+
+impl MountTable {
+    /// The FAT slot of `path` (`None`: not a FAT entry — another backend, or a volume root).
+    pub fn fat_slot(&self, path: &str) -> Option<Result<FatSlot, VfsError>> {
+        let (b, rel) = self.resolve(path).ok()?;
+        if components(rel).next().is_none() {
+            return None;
+        }
+        b.fat_slot(rel)
+    }
+
+    /// A write through a FAT pin opened at `path` (the mount it was opened on).
+    #[allow(clippy::too_many_arguments)]
+    pub fn fat_pin_write(&self, path: &str, slot: (u64, usize), cluster: u32, size: u32, off: u32, data: &[u8], who: &str, named: bool) -> Result<(usize, u32), VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        b.fat_pin_write(rel, FatPinWrite { slot, cluster, size, off, data, who, named })
+    }
+}
+
+impl FatBackend {
+    fn fat_slot_of(&self, rel: &str) -> Result<FatSlot, VfsError> {
+        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        let (parent, leaf) = self.parent(&fs, rel)?;
+        let (_, lba, off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
+        let raw = fs.entry_raw_at(lba, off).map_err(fat_err)?;
+        Ok((self.source, lba, off, raw))
+    }
+
+    fn fat_pin_write_of(&self, rel: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> {
+        if w.named {
+            self.authorize_write(rel, w.who, pathauth_core::Want::Modify)?;
+        }
+        let _vl = crate::fs::fat::replace::vol_lock("pin-write", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): as every FAT write verb
+        let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        fs.ns_pub = true; // R16: as `write` (NAMESPACE only around write_grow's publish, which compares the slot)
+        if !w.named {
+            return fs.write_at(w.cluster, w.size, w.off, w.data).map(|n| (n, w.cluster)).map_err(fat_err);
+        }
+        match fs.write_grow(w.cluster, w.size, w.slot.0, w.slot.1, w.off, w.data) {
+            Ok((n, _, first)) => Ok((n, first)),
+            Err(crate::fs::fat::FatError::BadChain) if w.off > w.size => Err(VfsError::Unsupported),
+            Err(e) => Err(fat_err(e)),
+        }
+    }
+}
+
+/// PATHAUTH3 R2.14 (SR10269): the native id `abs` names now (`None`: nothing).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_id(abs: &str) -> Option<u64> {
+    crate::fs::unafs::with_unafs_read(|fs| fs.resolve_path(abs).ok()).ok().flatten()
+}
+
+/// PATHAUTH3 R2.14 (SR10269): the volume path of native object `id`, walked up by each inode's `parent` and `name`
+/// (at most 64 steps; a link without a name, a cycle or an unreadable inode answers `None`).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_path(id: u64) -> Option<String> {
+    crate::fs::unafs::with_unafs_read(|fs| {
+        let root = fs.resolve_path("/").ok()?;
+        let mut names: Vec<String> = Vec::new();
+        let mut cur = id;
+        for _ in 0..64 {
+            if cur == root {
+                names.reverse();
+                return Some(if names.is_empty() { String::from("/") } else { alloc::format!("/{}", names.join("/")) });
+            }
+            let ino = fs.read_inode(cur).ok()?;
+            names.push(ino.name.clone()?);
+            if ino.parent == cur {
+                return None;
+            }
+            cur = ino.parent;
+        }
+        None
+    })
+    .ok()
+    .flatten()
+}
+
+/// PATHAUTH3 R2.7 (SR10269): a listing shows its caller only the entries it may read (each entry asked through the
+/// same read door; a Doubt hides it). The kernel sees every entry.
+impl MountTable {
+    fn list_filter(&self, path: &str, ents: Vec<DirEnt>, principal: &str) -> Vec<DirEnt> {
+        if principal == KERNEL_PRINCIPAL {
+            return ents;
+        }
+        let before = ents.len(); let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+        let base = path.trim_end_matches('/');
+        let kept: Vec<DirEnt> = ents
+            .into_iter()
+            .filter(|e| e.name == "." || e.name == ".." || pathauth_core::list_entry_visible(Some(self.open_read(&alloc::format!("{}/{}", base, e.name), principal).is_ok())))
+            .collect();
+        if kept.len() != before {
+            serial_println!("[pathauth] list filtered path={} hidden={} principal={}", path, before - kept.len(), principal);
+        }
+        kept
+    }
+}
+
+/// Review c10cdcc19 C2 (SR10269): the volume path of `rel`'s parent directory (`/` for a top-level name).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_parent_abs(rel: &str) -> String {
+    let p = native_abs(rel);
+    let t = p.trim_end_matches('/');
+    match t.rfind('/') {
+        Some(0) | None => String::from("/"),
+        Some(i) => String::from(&t[..i]),
+    }
+}
+
+// =====================================================================================================================
+// Review dfa26850e C4c (LEDGER SR10269) — "File not opened" is said by the doors that open or change a file, never by a
+// stat, an access probe, a listing or a search, which ask the same rules.
+// =====================================================================================================================
+
+/// `principal` was refused object `id` at a door that opens or changes it: when the reason is a Doubt, say it in words.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_say_doubt(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, path: Option<&str>) {
+    if principal == KERNEL_PRINCIPAL {
+        return;
+    }
+    let Ok(ino) = fs.read_inode(id) else { return };
+    if let crate::fs::unafs::EffRow::Doubt = crate::fs::unafs::effective_row(fs, &ino, path) {
+        crate::fs::pathauth::say_doubt(id, principal);
+    }
+}
+
+/// [`native_write_authz`] for a door that is changing the object now.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_write_or_say(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, want: pathauth_core::Want, path: Option<&str>) -> Result<(), VfsError> {
+    let r = native_write_authz(fs, id, principal, want, path);
+    if r == Err(VfsError::Denied) {
+        native_say_doubt(fs, id, principal, path);
+    }
+    r
+}
+
+impl MountTable {
+    /// An open of `path` for `principal` was refused before the object was bound: say it when the reason is a Doubt.
+    pub fn say_doubt_at(&self, path: &str, principal: &str) {
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        if self.volume_id(path).ok().flatten() == Some(NATIVE_VOL) {
+            if let Ok(abs) = native_volume_abs(self, path) {
+                let _ = crate::fs::unafs::with_unafs_read(|fs| {
+                    if let Ok(id) = fs.resolve_path(&abs) {
+                        native_say_doubt(fs, id, principal, Some(&abs));
+                    }
+                });
+            }
+        }
+        let _ = (path, principal);
     }
 }

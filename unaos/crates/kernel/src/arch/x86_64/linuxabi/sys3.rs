@@ -156,8 +156,8 @@ fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64), i64> {
     let k = fd::lk(&d.k);
     Ok(match &*k {
         Kind::Console => (0o020620, 0, 1),
-        Kind::File { path, .. } => (0o100644, sys::fsize(path), sys::ino_of(path)),
-        Kind::Dir { path, .. } => (0o040755, 0, sys::ino_of(path)),
+        Kind::File { pin, .. } => (0o100644, sys::obj_size(pin), crate::fs::openobj::ino(pin)), // PATHAUTH3 R2.5/R2.14: the open object
+        Kind::Dir { pin, .. } => (0o040755, 0, crate::fs::openobj::ino(pin)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (mode(x), 0, 3),
     })
@@ -186,11 +186,10 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
             Ok(f) => f,
             Err(e) => return e,
         };
-        let (dir, size) = match sys::stat_full(&full) {
-            Ok(v) => v,
+        let (dir, size, mt) = match sys::stat_meta(&full, &p.principal) {
+            Ok(v) => v, // PATHAUTH3 R2.3 (SR10269): the mtime from the same ask as the program's person
             Err(e) => return e,
         };
-        let mt = crate::shell::vfs_mount_table().stat(&full).ok().and_then(|s| s.mtime).unwrap_or(0);
         (if dir { 0o040755 } else { 0o100644 }, size, sys::ino_of(&full), mt)
     };
     let mut s = [0u8; 256];
@@ -211,24 +210,22 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
 // ftruncate / truncate / fallocate
 // ---------------------------------------------------------------------------------------------
 
-/// Set `path` to `len` bytes through the mount table; `cur` is the caller's view of the contents (kept in step).
-fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
-    use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
+/// Set the OPEN object `pin` to `len` bytes as its opener (PATHAUTH3 R2.5: by identity, never by path); `cur` is the
+/// caller's view of the contents (kept in step).
+fn set_len(pin: &crate::fs::openobj::Pin, len: u64, cur: &mut Vec<u8>) -> i64 {
+    use crate::fs::vfs::VfsError;
     if len > MAX_FILE {
         return -EFBIG;
     }
-    if !sys::may_write(path) {
-        return -EACCES;
-    }
-    let mt = crate::shell::vfs_mount_table();
-    match mt.truncate(path, len, KERNEL_PRINCIPAL) {
+    match crate::fs::openobj::truncate_obj(pin, len) {
         Ok(()) => {}
+        Err(VfsError::Denied) => return -EACCES, // PATHAUTH2 (SR10257): the volume refused the person
         Err(VfsError::Unsupported) => {
             // No in-place shrink/grow on this backend: rewrite. Shrink = empty the file, write the kept prefix back;
             // grow = write zeros from the old end.
             let old = cur.len() as u64;
             let (from, bytes): (u64, Vec<u8>) = if len < old {
-                if mt.truncate(path, 0, KERNEL_PRINCIPAL).is_err() {
+                if crate::fs::openobj::truncate_obj(pin, 0).is_err() {
                     return -EIO;
                 }
                 (0, cur[..len as usize].to_vec())
@@ -238,7 +235,7 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
             let mut done = 0usize;
             while done < bytes.len() {
                 let n = (bytes.len() - done).min(4096);
-                match mt.write(path, from + done as u64, &bytes[done..done + n], KERNEL_PRINCIPAL) {
+                match crate::fs::openobj::write_obj(pin, from + done as u64, &bytes[done..done + n]) {
                     Ok(w) if w > 0 => done += w,
                     _ => return -EIO,
                 }
@@ -255,16 +252,13 @@ fn ftruncate(p: &mut LinuxProc, fdn: u64, len: i64) -> i64 {
         return -EINVAL;
     }
     let Some(d) = sys::get(p, fdn) else { return -EBADF };
-    let mut k = fd::lk(&d.k);
-    match &mut *k {
-        Kind::File { path, write: true, .. } => {
-            let path = path.clone();
-            let mut cur = prefix(&path, len as u64); // SELFBUILD3: no slurped copy — the kept prefix from the VFS
-            set_len(&path, len as u64, &mut cur)
-        }
-        Kind::File { .. } => -EINVAL, // not open for writing
-        _ => -EINVAL,
-    }
+    let pin = match &*fd::lk(&d.k) {
+        Kind::File { pin, write: true, .. } => pin.clone(),
+        Kind::File { .. } => return -EINVAL, // not open for writing
+        _ => return -EINVAL,
+    };
+    let mut cur = prefix(&pin, len as u64); // SELFBUILD3: no slurped copy — the kept prefix, of the open object
+    set_len(&pin, len as u64, &mut cur)
 }
 
 fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
@@ -275,11 +269,18 @@ fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
         Ok(f) => f,
         Err(e) => return e,
     };
-    let mt = crate::shell::vfs_mount_table();
-    let Ok(st) = mt.stat(&full) else { return -ENOENT };
-    let _ = (mt, st);
-    let mut cur = prefix(&full, len as u64);
-    set_len(&full, len as u64, &mut cur)
+    // PATHAUTH3 R2.3 (SR10269): the caller's own stat (the same answer `stat` gives: no existence oracle), then the
+    // object is opened for writing AS the caller (a file it cannot write is refused before any byte is read).
+    if let Err(e) = sys::stat_full(&full, &p.principal) {
+        return e;
+    }
+    let pin = match crate::fs::openobj::open_obj(&full, false, true, &p.principal) {
+        Ok(x) => x,
+        Err(crate::fs::vfs::VfsError::NoSuchPath) => return -ENOENT,
+        Err(_) => return -EACCES,
+    };
+    let mut cur = prefix(&pin, len as u64);
+    set_len(&pin, len as u64, &mut cur)
 }
 
 fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 {
@@ -294,30 +295,27 @@ fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 
     }
     let Some(end) = (off as u64).checked_add(len as u64) else { return -EFBIG };
     let Some(d) = sys::get(p, fdn) else { return -EBADF };
-    let mut k = fd::lk(&d.k);
-    match &mut *k {
-        Kind::File { path, write: true, .. } => {
-            let path = path.clone();
-            let size = sys::fsize(&path);
-            if end <= size {
-                return 0;
-            }
-            let mut cur = prefix(&path, end);
-            set_len(&path, end, &mut cur)
-        }
-        Kind::File { .. } => -EBADF,
-        _ => -EINVAL,
+    let pin = match &*fd::lk(&d.k) {
+        Kind::File { pin, write: true, .. } => pin.clone(),
+        Kind::File { .. } => return -EBADF,
+        _ => return -EINVAL,
+    };
+    let size = sys::obj_size(&pin);
+    if end <= size {
+        return 0;
     }
+    let mut cur = prefix(&pin, end);
+    set_len(&pin, end, &mut cur)
 }
 
 // ---------------------------------------------------------------------------------------------
 // flock (advisory, per open file description)
 // ---------------------------------------------------------------------------------------------
 
-static FLOCKS: crate::sync::Mutex<Vec<(String, usize, bool)>> = crate::sync::Mutex::new(Vec::new());
+static FLOCKS: crate::sync::Mutex<Vec<(u64, usize, bool)>> = crate::sync::Mutex::new(Vec::new());
 static NFLOCK: AtomicUsize = AtomicUsize::new(0);
 
-fn locks<R>(f: impl FnOnce(&mut Vec<(String, usize, bool)>) -> R) -> R {
+fn locks<R>(f: impl FnOnce(&mut Vec<(u64, usize, bool)>) -> R) -> R {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = FLOCKS.lock();
         let r = f(&mut g);
@@ -337,7 +335,7 @@ pub fn flock_drop(owner: usize) {
 fn flock(p: &mut LinuxProc, fdn: u64, op: u64) -> i64 {
     let Some(d) = sys::get(p, fdn) else { return -EBADF };
     let path = match &*fd::lk(&d.k) {
-        Kind::File { path, .. } | Kind::Dir { path, .. } => path.clone(),
+        Kind::File { pin, .. } | Kind::Dir { pin, .. } => crate::fs::openobj::ino(pin), // PATHAUTH3 R2.14 (SR10269): the lock is the object's, not the name's
         _ => return 0, // a pipe/console/socket: nobody else can name it — the lock is trivially granted
     };
     let owner = Arc::as_ptr(&d) as usize;
@@ -354,7 +352,7 @@ fn flock(p: &mut LinuxProc, fdn: u64, op: u64) -> i64 {
                     return if nb { -EAGAIN } else { sys::RETRY }; // EWOULDBLOCK == EAGAIN
                 }
                 v.retain(|e| !(e.1 == owner && e.0 == path));
-                v.push((path.clone(), owner, excl));
+                v.push((path, owner, excl));
                 0
             })
         }
@@ -515,9 +513,9 @@ fn sendfile(p: &mut LinuxProc, out: u64, inp: u64, offp: u64, count: u64) -> i64
         return -EFAULT;
     }
     let (chunk, start) = match &*fd::lk(&din.k) {
-        Kind::File { path, pos, read: true, .. } => {
+        Kind::File { pin, pos, read: true, .. } => {
             let start = if offp != 0 { u64::from_le_bytes(off) } else { *pos };
-            match sys::file_read(path, start, cnt) {
+            match sys::obj_read(pin, start, cnt) {
                 Ok(v) => (v, start), // SELFBUILD3: from the VFS, not a slurped copy
                 Err(e) => return e,
             }
@@ -528,7 +526,7 @@ fn sendfile(p: &mut LinuxProc, out: u64, inp: u64, offp: u64, count: u64) -> i64
     if chunk.is_empty() {
         return 0;
     }
-    let rc = sys::write_desc(&dout, &chunk, None);
+    let rc = sys::write_desc(&dout, &chunk, None, &p.principal);
     if rc > 0 {
         let next = start + rc as u64;
         if offp != 0 {
@@ -579,10 +577,10 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
 
 /// SELFBUILD3: what `set_len` needs to know of the file — its bytes up to `len` when shrinking (the prefix a rewrite keeps), else a
 /// zero buffer of the current size (only its LENGTH is read on the grow path).
-fn prefix(path: &str, len: u64) -> Vec<u8> {
-    let size = sys::fsize(path);
+fn prefix(pin: &crate::fs::openobj::Pin, len: u64) -> Vec<u8> {
+    let size = sys::obj_size(pin);
     if len < size {
-        sys::file_read(path, 0, size as usize).unwrap_or_default()
+        sys::obj_read(pin, 0, size as usize).unwrap_or_default()
     } else {
         alloc::vec![0u8; size as usize]
     }

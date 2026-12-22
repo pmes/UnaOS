@@ -153,11 +153,17 @@ pub fn do_set(req: &[u8], principal: &str) -> i64 {
     }
     let (path, key) = (tryi!(user_path(p)), tryi!(user_key(k)));
     let v = tryi!(value_from_wire(tag, payload));
+    // PATHAUTH2 (SR10257): `una:trash-origin` is where the kernel's restore puts an item back; a program may stamp it on
+    // an object only as that object's own current path (what `trash_core::trash` writes just before its rename).
+    if key == una_abi::ATTR_KEY_TRASH_ORIGIN && principal != crate::fs::vfs::KERNEL_PRINCIPAL && !matches!(&v, AttrValue::Str(o) if pathauth_core::origin_stamp_ok(path, o)) {
+        return una_abi::EACCES;
+    }
     // SMALLFIX4 item 12: SECREVIEW F2's path check is gone — ROOTACL (B456) stamps the system trees `system`-owned and
     // `vfs::native_write_authz` -> `rootacl::write_verdict` refuses the set below (EACCES) for all but kernel + administrator.
-    match table().set_attr(path, key, v, principal) {
+    let mt = table();
+    match mt.set_attr(path, key, v, principal) {
         Ok(()) => 0,
-        Err(e) => errno_of(&e),
+        Err(e) => crate::fs::pathauth::hide_absent(&mt, path, principal, errno_of(&e)), // PATHAUTH2 (SR10257): no existence oracle
     }
 }
 
@@ -168,16 +174,18 @@ pub fn do_get(req: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
         return una_abi::EINVAL;
     }
     let (path, key) = (tryi!(user_path(p)), tryi!(user_key(k)));
-    match table().get_attr(path, key, principal) {
+    let mt = table();
+    match mt.get_attr(path, key, principal) {
         Ok(v) => { value_to_wire(&v, out); 0 }
-        Err(e) => errno_of(&e),
+        Err(e) => crate::fs::pathauth::hide_absent(&mt, path, principal, errno_of(&e)), // PATHAUTH2 (SR10257)
     }
 }
 
 /// `SYS_ATTR_LIST` / `BUS_VERB_ATTR_LIST`: `out` receives `[key_len u16][key][value wire]` rows.
 pub fn do_list(path: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
     let path = tryi!(user_path(path));
-    match table().list_attrs(path, principal) {
+    let mt = table();
+    match mt.list_attrs(path, principal) {
         Ok(rows) => {
             for (k, v) in rows {
                 out.extend_from_slice(&(k.len() as u16).to_le_bytes());
@@ -186,7 +194,7 @@ pub fn do_list(path: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
             }
             0
         }
-        Err(e) => errno_of(&e),
+        Err(e) => crate::fs::pathauth::hide_absent(&mt, path, principal, errno_of(&e)), // PATHAUTH2 (SR10257)
     }
 }
 
@@ -213,7 +221,8 @@ pub fn do_query(expr: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
 /// principal never learns size or kind), answered as one `UserStat`.
 pub fn do_stat(path: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
     let path = tryi!(user_path(path));
-    match table().open_read(path, principal) {
+    let mt = table();
+    match mt.open_read(path, principal) {
         Ok(st) => {
             let mut flags = 0;
             if st.id.is_some() { flags |= una_abi::STAT_HAS_ID; }
@@ -228,7 +237,7 @@ pub fn do_stat(path: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
             out.extend_from_slice(&u.to_bytes());
             0
         }
-        Err(e) => errno_of(&e),
+        Err(e) => crate::fs::pathauth::hide_absent(&mt, path, principal, errno_of(&e)), // PATHAUTH2 (SR10257)
     }
 }
 

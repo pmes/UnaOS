@@ -51,6 +51,10 @@ name = "palette_core"
 version = "0.1.0"
 
 [[package]]
+name = "pathauth_core"
+version = "0.1.0"
+
+[[package]]
 name = "pixel_core"
 version = "0.1.0"
 dependencies = [
@@ -75,6 +79,7 @@ version = "0.1.0"
 name = "trash_core"
 version = "0.1.0"
 dependencies = [
+ "pathauth_core",
  "una-abi",
 ]
 

@@ -934,6 +934,8 @@ fn map_fat(e: crate::fs::fat::FatError, notfound: HcronError) -> HcronError {
 /// so the next flush republishes it under the live name. Without this the window would be exactly the
 /// data loss the swap exists to prevent, moved one step later.
 pub fn load_once() {
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    crate::fs::pathwit::on_bond(pathwit_bond); // PATHWALL (SR10311)
     {
         let s = STORE.lock();
         if s.load_done {
@@ -1834,3 +1836,15 @@ fn seat_publish(data: &[u8]) -> Result<(), HcronError> {
     crate::fs::sysleaf::publish(HCRON_FILE, HCRON_TMP_FILE, data).map_err(seat_err)
 }
 
+/// PATHWALL (SR10311): the pairing record `tests pathauth` puts and removes (test images only).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+fn pathwit_bond(key: &[u8], val: Option<&[u8]>) -> (bool, bool) {
+    let done = match val {
+        Some(v) => put(HCRON_CLASS_BTBOND, key, v).is_ok(),
+        None => remove(HCRON_CLASS_BTBOND, key),
+    };
+    if done || val.is_none() {
+        flush_if_dirty();
+    }
+    (done, is_dirty())
+}

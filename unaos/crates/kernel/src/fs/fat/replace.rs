@@ -2736,7 +2736,7 @@ pub(crate) mod rtrace {
 // so the raised old-chain bound is exercised) on a mount table of the fixture's own over the global block device. x86 legs
 // (6 CPUs on the lane): a HOLDER task takes the block loan and sheds it (`block::blkbusy_hold_loan`, the Z71 KAT shape) on
 // one CPU; a CONTENDER task on another runs masked with a `ParkScope` open — the shape of an x86 `SYS_PATH_*` body — and
-// calls the syscall's own body (`path_read_as` / `path_write_in`).
+// calls the syscall's own body (`fs::pathauth::read_in` / `write_in`).
 //   R  holder 300 ms; contender reads           -> the old bytes, no errno, waited >= 250 ms, PARK_WAITS moved
 //   W  holder 300 ms; contender TRUNC 4 KiB     -> 4096, the new bytes, and the swap answered it (`trunc_swaps` +1)
 //   K  holder 300 ms, bound forced 50 ms        -> -EAGAIN, the old bytes. It shows: the bound spent answers -EAGAIN, and a
@@ -2834,15 +2834,15 @@ pub mod blkbusy_fixture {
             let scope = crate::drivers::block::ParkScope::open();
             let _g = if leg == LEG_X { super::vol_lock("blkbusy-xc", BlockSource::Default) } else { None };
             let r = if leg == LEG_R {
-                match crate::arch::syscall::path_read_as(&mt, PATH, false, 0, 64 * 1024, K) {
-                    Ok(v) => {
+                match crate::fs::pathauth::read_in(&mt, PATH, 0, 0, 64 * 1024, K) {
+                    Ok((v, _)) => {
                         C_BYTES_OK.store(v == old_bytes(), Ordering::SeqCst);
                         v.len() as i64
                     }
                     Err(e) => e,
                 }
             } else {
-                crate::arch::syscall::path_write_in(&mt, PATH, una_abi::PATH_W_TRUNC, 0, &new_bytes(), K)
+                crate::fs::pathauth::write_in(&mt, PATH, una_abi::PATH_W_TRUNC, 0, &new_bytes(), K)
             };
             C_WAITED.store(scope.waited_ms(), Ordering::SeqCst);
             C_OWNED.store(scope.owns(), Ordering::SeqCst);

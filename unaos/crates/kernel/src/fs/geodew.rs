@@ -261,7 +261,7 @@ pub fn restore<V: Vol, S: Src>(v: &mut V, src: &mut S, dir: &str, make: bool, ti
         let id = v
             .run(&mut |fs| -> Result<u64, FileSystemError> {
                 let id = if h.kind == FileKind::Directory { fs.mkdir(parent, String::from(name))? } else { fs.create_file(parent, String::from(name))? };
-                for (k, val) in &h.attrs {
+                for (k, val) in h.attrs.iter().filter(|(k, _)| pathauth_core::restore_attr_ok(k)) { // PATHAUTH3 R1b (SR10269): no ACL row or trash origin from an archive
                     fs.set_attribute(id, k.clone(), val.clone())?;
                 }
                 Ok(id)

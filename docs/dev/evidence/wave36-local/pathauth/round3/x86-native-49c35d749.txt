@@ -1,0 +1,85 @@
+# x86 native lane at 49c35d749 (before rev1) — excerpt by awk: .run, [pathauth], :: PATHAUTH, [users] home, [boot] step=tree
+# command: UNAOS_QEMU_FULL=1 UNAOS_UNAFS=1 UNAOS_SELFDIAG=1 UNAOS_AHCI=1 UNAOS_AHCI_WRITE=1 UNAOS_AHCIROOT=1 UNAOS_LOGIN=1 UNAOS_HOLOCRON=1 UNAOS_AHCI_DISK=<card from ./arroyo twoboot --build-card> ./arroyo test 900
+runrc=1
+--- .run
+mode=full
+completion_at=-
+grace=20
+wall=900.8
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/scripts/specs/x86-test.spec
+sha=49c35d74
+label=test
+completion=complete
+complete_line=2287
+artifact=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/target/x86_64_esp
+log_bytes=583393
+log_sha256=5ed9755c283a088951869c12a2d055e02eebea9837d352402bc217673c406730
+---
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[users] home=/home/una created volume=unafs
+[users] home=una owner=set uid=13023868 was=created
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] store=users made-by=kernel (users::create_user uid=13023869 admin=false)
+[pathauth] store=bond made-by=kernel (holocron::put + flush_if_dirty, dirty=true)
+[pathauth] probe=users op=r path=/system/USERS.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=users op=r path=/system/USERS.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=bond path=/system/BTBOND.DAT absent
+[pathauth] probe=leaf-read op=r path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] door=path-write refused reason=unstamped:scratch-row
+[pathauth] probe=leaf-write op=w path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=leaf-adopt path=/system/PAWIT.DAT sysleaf=kernel-bytes
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=leaf-unlink op=u path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=sys-create op=c path=/system/pawit-new.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=trust-write op=w path=/system/trust/roots.pem as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-read op=r path=/system/trust/roots.pem as=anon -> rc=32768 bytes=32768 served
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=src-write op=c path=/boot/SRC/pawit.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-users path=/boot/USERS.DAT absent
+[pathauth] probe=fat-bond path=/boot/HCRON/BTBOND.DAT absent
+[pathauth] probe=app-read op=r path=/apps/MIDDEN.ELF as=anon -> rc=32768 bytes=32768 served
+[pathauth] foreign-fat read refused volume=UNAOS SDHC4 path=/USERS.DAT principal=anon
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-* mounts=5 stores-found=1
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=oracle-size present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=anon -> rc=-13,-13 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=oracle-empty present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=anon -> rc=-13,-13 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=oracle-mkdirs present=/system/USERS.DAT/x/y absent=/system/PAWITNO.DAT/x/y as=anon -> rc=-13,-13 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=oracle-size present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=user:pawit#4242 -> rc=-13,-13 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=oracle-empty present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=user:pawit#4242 -> rc=-13,-13 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=oracle-mkdirs present=/system/USERS.DAT/x/y absent=/system/PAWITNO.DAT/x/y as=user:pawit#4242 -> rc=-13,-13 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=home-squat op=c path=/home/pawitf/x as=anon -> rc=-13 bytes=0 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=home-rename op=m path=/home as=anon -> rc=-13 bytes=0 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=root-create op=c path=/pawit-root.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[users] home=pawitu held=/home/.held-pawitu-0 row=user:pawit#4242 inside_foreign=true -> fresh home
+[users] home=/home/pawitu created volume=unafs
+[users] home=pawitu owner=set uid=13023869 was=created
+[pathauth] probe=home-held path=/home/pawitu ensure=Ok(()) owner=user:pawitu#13023869 planted_in_new_home=false -> refused (held aside, fresh home)
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=varlog-plant op=c path=/var/log/panic.last as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=admin-* skip (no administrator made on this boot)
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)
+[pathauth] probe=trash-forge skip (the public scratch took no file from anon)
+[pathauth] probe=trash-restore origin=/apps/PAWITR.ELF -> Err("origin /apps/PAWITR.ELF is outside /home") moved=false refused
+:: PATHAUTH: root=native holes=0 refused=22 public_ok=2 public_bad=0 absent=3 served=[] -> PASS ::
+[pathauth] trees NOT stamped reason=scratch-row (every ring-3 mutating door refuses until a stamp succeeds)

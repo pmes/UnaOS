@@ -350,6 +350,14 @@ pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, 
     let mut es = entries(fs, home);
     let i = es.iter().position(|e| eq(ci, &e.name, name)).ok_or_else(|| String::from("not-in-trash"))?;
     let orig = es[i].orig.clone();
+    // PATHAUTH2 (SR10257): an item goes back only under the restoring person's home (whole components, no `..`), and
+    // the index store's name is one component — a forged origin or name never moves an object anywhere else.
+    if !pathauth_core::under_home(&orig, home) {
+        return Err(format!("origin {orig} is outside {home}"));
+    }
+    if es[i].name.is_empty() || es[i].name.contains('/') || es[i].name == "." || es[i].name == ".." {
+        return Err("bad-trash-name".into());
+    }
     let pd = parent(&orig);
     match fs.stat(pd) {
         Some(n) if n.dir => {}

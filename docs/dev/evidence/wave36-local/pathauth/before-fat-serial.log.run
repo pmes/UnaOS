@@ -1,0 +1,13 @@
+mode=full
+completion_at=-
+grace=20
+wall=260.9
+cap=260
+spec=/home/pmes/src/github.com/pmes/exec/scratch/pathauth/before-wt/unaos/scripts/specs/x86-test.spec
+sha=0451edaf-d0d58c3
+label=test
+completion=complete
+complete_line=1740
+artifact=/home/pmes/src/github.com/pmes/exec/scratch/pathauth/before-wt/unaos/target/x86_64_esp
+log_bytes=241161
+log_sha256=28cbb2b8d62b1ab6c13d56b3d5baddc1be7f37ff45da7c70001324e6107cd701

@@ -11,3 +11,5 @@ description = "The Trash core: what a trashed object is and the trash/restore/em
 # `una:trash-*` key literals stay declared ONCE there and are re-exported here.
 [dependencies]
 una-abi = { path = "../../../crates/una-abi" }
+# PATHAUTH2 (SR10257): `restore` asks the one core where an item may go back to (`pathauth_core::under_home`).
+pathauth_core = { path = "../../sys/pathauth_core" }
