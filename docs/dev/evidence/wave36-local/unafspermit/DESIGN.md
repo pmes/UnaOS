@@ -697,9 +697,25 @@ that nets to zero unless a snapshot pins the old metadata (then the drop frees l
 - L4: `put_file_atomic` CANNOT keep the ring: its swap puts a new inode under the name. `MountTable::save_file` goes by
   the crate's `replace_data` (same inode, one transaction) on UnaFS and falls back to `put_file_atomic` elsewhere. Used
   by TextEdit, the shell's `write` and the EDL save. `mv -f` moves another inode over the name and cannot use it: QUEUE
-  UNLINKRING-SAVE proposes the crate's `rename_over`.
+  UNLINKRING-SAVE proposed the crate's `rename_over`: built, next section.
 - Stale seq: `seq_floor` = (root generation + 1) * 2^20, taken by the ledger rebuild and by `version_keep` when the
   ledger is lost. No format change. OPEN: a volume from before SR154 (no versions flag) with a lost ledger and an empty
   ring looks like a fresh one, and its count starts at 1.
 - The link: `_start` was declared as a fn (fs/bootdisk.rs) and as data (prof.rs, mmu_wxn.rs); LLVM renamed one when
   they met in a codegen unit. One declaration now.
+
+## UNLINKRING-SAVE: every save keeps the history
+- Crate: `rename_over` shares `rename`'s body (`rename_once`), `replace_fresh`'s carry (`versions_carry`) and the room
+  permit (`nospace_room`). Its charge (`rename_over_need`) is metadata counted as data, so a permit is refused early
+  rather than spent for nothing.
+- DECISION, the moved file's own ring (`mv -f` of a file with versions): merged with the replaced file's, oldest number
+  first, under the one cap of 8. Dropping it would remove versions without a yes (R141).
+- DECISION, access rows: without them an owner-less temp over a private file would have made that file's old contents
+  readable by everyone through the inherited ring. Before this step the swap dropped the owner row and the history both.
+- System stores that opt out (`put_store_atomic`): bootwit.rs x3 and panicscreen.rs (a new file or number per boot is
+  their history), prefs.rs x3 (rewritten at every change of a setting), bthid.rs (a replaced link key must not stay
+  readable), video/settings.rs (a report remade on request), video/quarry/ops.rs (an opened version's scratch copy).
+  The accounts store (fs/users.rs) and the trash index are written on FAT only and have no versions.
+- `put_file` (unlink, then create) still drops a history. Its callers are fixtures, records under names nothing holds
+  (sonde.rs), selfdiag's and panicscreen's own artifacts, and temps.
+- On FAT nothing changed: no versions there, the two-step swap stays, and the Linux rename(2) over a file still refuses.

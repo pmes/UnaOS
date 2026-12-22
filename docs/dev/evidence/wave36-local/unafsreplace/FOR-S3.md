@@ -169,6 +169,13 @@ Each path: read the answer as section 2 says; discard on a non-Settled standing 
 - Size a list for `replace_fresh` with `replace_fresh_room`, not with the data plus `ROOM_MARGIN_REPLACE_FRESH`.
 - `permit_frees` is an estimate, not a promise, on a volume with snapshots.
 
+## 6c. A file renamed over another (UNLINKRING-SAVE, SR10262)
+
+- `UnaFS::rename_over(parent, old_name, new_parent, new_name, keep_version) -> Replaced<u64>`: one transaction; the moved file inherits the replaced one's version ring, and with `keep_version` its contents as the newest version. Read the answer as `replace_fresh`'s (section 2).
+- A power cut leaves both names as they were, or the new file with the whole history and no `old_name`. `unlink` + `rename` has neither property: never write a swap that way on UnaFS.
+- The replaced file's attributes go with its inode, so the caller moves the access rows. The kernel does (`NativeBackend::rename_over`): the caller must be able to read the replaced file, and an owner-less file takes its `owner` and `grants:` rows. An inherited history must not become more public than the file it came from.
+- `keep_version = false` is for a store that must not grow a history (`MountTable::put_store_atomic` lists them).
+
 ## 7. The reviewer's work list, in order
 
 1. The verb's or call's own answer is final (sections 2 and 4).

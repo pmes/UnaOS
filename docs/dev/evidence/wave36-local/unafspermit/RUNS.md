@@ -97,6 +97,28 @@ Knobs of the boot: `UNAOS_SELFDIAG=1 UNAOS_PIDESK=1 UNAOS_TESTS_AT_BOOT=`, the f
   which had no desktop: `[wc-g] … -> BLIT` 30, `[wc-d] verify … -> FAIL` 13, `[wc-j] … -> FAIL` 2, `[wc-fv]` 1. All but some
   `[wc-d]` rows print before serial line 1570; the first typed fixture prints at 3681. Likely the desktop
   (UNAOS_PIDESK) over the compositor's self-tests on a loaded host, but NO control run without this arc was made.
+  The coordinator reports that another branch traced `[wc-d]` FAILs on a no-card or early-window boot to the console
+  drawing over windows, and fixed it there: the likely cause here too, not asserted by any run of this branch.
 - The typed spec is asserted only after a green base spec, so it was NOT asserted; the four lines were read from the
   serial log.
 - NOT RUN: `./arroyo check` on the tip, any x86 kernel boot, anything on hardware.
+
+## UNLINKRING-SAVE round
+| run | sha | result |
+|---|---|---|
+| rename_over, contract_api, room_permit, core_logic | the crate drafts, release | rc=0: 6, 6, 22, 1 passed |
+| rename_over, debug build (asserts on) | the same | rc=0: 6 passed |
+| the same with the carry removed | the same, reverted after | rc=101: 4 of 6 failed, the first `a file without its history` |
+| kernel `cargo check` arm-pi-image, x86-metal, drafts | a78c4bda6 + drafts | rc=101 (two missing imports), then rc=0 |
+| Pi image + QEMU raspi4b, 600 s wall, beside other QEMUs | 3771e628a, clean | the five typed lines `-> PASS`; the lane rc=1: 106 of 128 on the base spec, the same rows as the boot before (`[wc-g]` 30, `[wc-d]` 20, `[wc-fv]` 1, `[wc-iso]` 1, K3-mount 1; no `[wc-j]`); the typed spec not asserted, the lines read from the serial log |
+| kernel `cargo check`: arm-pi-image, x86-metal, plain x86, plain aarch64, arm-virt-el0, arm-tegra-image | 3771e628a, clean | rc=0 each |
+| whole crate suite | 3771e628a, clean (last crate commit a78c4bda6) | rc=0, 435 passed / 0 failed / 2 ignored, 52 result lines |
+
+    :: SELFDIAGTRUNC: inplace=ok id=ok rows=ok dotnew=ok -> PASS ::
+    :: FILEVERSIONS: writes=10 kept=8 restore=ok bound=ok v7reader=ok menu=- listed=- restored_via_face=- refused=- -> PASS ::
+    :: SAVEHISTORY: saves=3 versions=3 same=ok oldest=ok swap_versions=0 -> PASS ::
+    :: FULLKEEP: free=12 cp=ok stream=ok nospace=ok oldorder=lost -> PASS ::
+    :: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok oldswap=0 -> PASS ::
+
+- NOT RUN: the Linux O_TRUNC and rename(2) roads (x86 only, compiled); the export's encoder; `./arroyo check`; any x86
+  kernel boot; anything on hardware.
