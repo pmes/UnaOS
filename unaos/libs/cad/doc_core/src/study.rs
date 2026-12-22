@@ -500,8 +500,8 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
         // VUGSTUDYLIFT (SR1387): every other refusal that names an entity of the body by its brep Id names it by its
         // durable word as the document writes it (a face by its source word, else its piece word).
         MeshRefusal::UnsupportedSurface { face, kind } => alloc::format!(
-            "study {} (line {}) did not mesh: UnsupportedSurface: {} is a {kind:?}; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most {}x across them (a sphere is not taken)",
-            s.id, s.line, word_of(s, *face, "face"), volmesh_core::MAX_PATCH_RHO_RATIO
+            "study {} (line {}) did not mesh: UnsupportedSurface: {} is a {kind:?}; {}",
+            s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
         ),
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
             "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle",

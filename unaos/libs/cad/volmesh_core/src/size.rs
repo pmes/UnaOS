@@ -289,7 +289,7 @@ mod tests {
     use sketch_core::EntityId;
 
     fn line(l: f64) -> Seg {
-        Seg { curve: Curve::Line { from: Vec2::new(0.0, 0.0), to: Vec2::new(l, 0.0) }, src: EntityId(0), loop_: 0, index: 0 }
+        Seg { curve: Curve::Line { from: Vec2::new(0.0, 0.0), to: Vec2::new(l, 0.0) }, src: EntityId(0), loop_: 0, index: 0, warp: None }
     }
 
     /// COUNT_ROUNDING (R2): a segment whose size-field length is N to rounding gets N pieces, not N + 1. The line of

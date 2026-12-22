@@ -1,4 +1,4 @@
-//! MESH-QUADRIC (LEDGER SR1522): the general road on cone, sphere and torus faces, and the plane / cylinder meshes it
+//! MESH-QUADRIC (LEDGER SR1522): the general road on cone and torus faces, and the plane / cylinder meshes it
 //! must leave bit for bit as they were.
 //!
 //! The digests below were taken at fe42b7052 (before MESH-QUADRIC) by this file's `plane_and_cylinder_meshes_are_unchanged`
@@ -135,14 +135,6 @@ fn ring() -> brep_core::Brep {
     let arc = geom_core::Arc2 { centre: Vec2::new(10.0, 0.0), radius: 2.0, start: 0.0, sweep: TAU };
     let p = volmesh_core::Profile { outer: PLoop { edges: vec![PEdge::Arc { arc, src: EntityId(0) }], area: 4.0 * PI }, holes: vec![] };
     brep_core::revolve(&p, &xz(), Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), TAU, T).unwrap()
-}
-
-/// A sphere zone: rho 4 to the sphere r 10 between latitudes -30 and +30 degrees (a ring with a spherical outside):
-/// pi int (100 - z^2 - 16) dz over z in [-5, 5] = pi (840 - 250/3).
-fn zone() -> brep_core::Brep {
-    let a = PI / 6.0;
-    let (c, s) = (10.0 * a.cos(), 10.0 * a.sin());
-    revolved(&[(4.0, -s, P::L), (c, -s, P::A(0.0, 0.0, 10.0, -a, 2.0 * a)), (c, s, P::L), (4.0, s, P::L)])
 }
 
 /// SR1341's boss (plate 40 x 30 x 10, r 5 boss to z 20) with its top rim chamfered 1 x 1: a ring of area 1/2 at radius
@@ -295,19 +287,10 @@ fn the_shafts_curved_faces_converge() {
 /// is 4.
 const PIN_AREA_RATE: f64 = 3.0;
 
-/// Still refused by name: a sphere face (the hemisphere, whose pole is on the axis, and the zone clear of it: every node
-/// of a sphere is on one sphere, so a surface triangle is a Delaunay face only if it is Delaunay on the sphere, which the
-/// unrolled domain does not give: the zone restarted for tiling every round, measured), with the rule in the words; and
-/// the cone frustum, a cone face the road now takes, refused by the edge rule every body has (its rim at 78.69 degrees).
+/// Still refused by name: the cone frustum, a cone face the road now takes, by the edge rule every body has. (The
+/// hemisphere and the sphere band refused here before VOLMESH-SPHERE, SR1566, mesh now: tests/sphere.rs.)
 #[test]
-fn spheres_and_sharp_rims_are_refused_by_name() {
-    let hemi = revolved(&[(0.0, 0.0, P::L), (10.0, 0.0, P::A(0.0, 0.0, 10.0, 0.0, FRAC_PI_2)), (0.0, 10.0, P::L)]);
-    for (name, b) in [("hemisphere", hemi), ("sphere zone", zone())] {
-        let r = mesh_general(&b, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
-        let Err(e @ Refusal::UnsupportedSurface { kind: SurfaceKind::Sphere, .. }) = r else { panic!("{name}: {r:?}") };
-        println!("{name}: {e}");
-        assert!(e.to_string().contains("cone and torus patches clear of the axis"));
-    }
+fn sharp_rims_are_refused_by_name() {
     // VOLMESH-SHARP-KEYWAY (SR1570): r 5 to 3 over 10 (rim 78.69) is taken now; over 1 its rim is 26.57, under 60.
     let cone = brep_core::primitives::cone(5.0, 3.0, 1.0, T).unwrap();
     let r = mesh_general(&cone, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &q(2), T);

@@ -175,9 +175,14 @@ pub(super) fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32
             let v = 0.5 * ((pa - f.o).dot(f.z) + (pb - f.o).dot(f.z));
             body.faces[face as usize].surface.point(ua + 0.5 * du, v)
         }
-        // MESH-QUADRIC (SR1522): a cone, sphere or torus face edge's midpoint in the surface's own (u, v), each angle
+        // VOLMESH-SPHERE (SR1566): the middle of the great arc (a pole has no u of its own).
+        Surface::Sphere { f, r } => match (straight - f.o).normalize() {
+            Ok(n) => f.o + n * r,
+            Err(_) => straight,
+        },
+        // MESH-QUADRIC (SR1522): a cone or torus face edge's midpoint in the surface's own (u, v), each angle
         // unwrapped to the short way (a torus's v too), so the mid node lies ON the surface.
-        surf @ (Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }) => {
+        surf @ (Surface::Cone { .. } | Surface::Torus { .. }) => {
             let ((ua, va), (ub, vb)) = (surf.uv_raw(pa), surf.uv_raw(pb));
             let short = |mut d: f64| {
                 while d > PI {

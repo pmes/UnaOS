@@ -1,0 +1,73 @@
+ball-ended pin h 3 q Some(2) grade 1.6: OK 0.2s | 3698 T10, rounds 1, dihedral 10.00..163.43, reconcile 3 untangled 0
+ball-ended pin h 3 q Some(4) grade 1.6: OK 0.2s | 5357 T10, rounds 1, dihedral 10.51..163.39, reconcile 7 untangled 0
+ball-ended pin h 3 q Some(6) grade 1.6: OK 0.4s | 11569 T10, rounds 1, dihedral 10.05..166.12, reconcile 5 untangled 0
+cap -120 h 3 q Some(2) grade 1.6: OK 0.2s | 2509 T10, rounds 1, dihedral 10.87..161.71, reconcile 3 untangled 0
+cap -120 h 3 q Some(4) grade 1.6: OK 0.2s | 2509 T10, rounds 1, dihedral 10.87..161.71, reconcile 3 untangled 0
+cap -150 h 3 q Some(2) grade 1.6: OK 0.3s | 2951 T10, rounds 1, dihedral 10.21..163.83, reconcile 3 untangled 0
+cap -150 h 3 q Some(4) grade 1.6: OK 0.2s | 3109 T10, rounds 1, dihedral 10.18..161.93, reconcile 6 untangled 0
+cap -60 h 3 q Some(2) grade 1.6: REFUSED 13.6s | NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (7.463, 1.890, -5.000), where the protection vertex check failed in 27 of them 
+cap -60 h 3 q Some(4) grade 1.6: REFUSED 12.8s | NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (7.463, 1.890, -5.000), where the protection vertex check failed in 27 of them 
+cap 100 h 3 q Some(2) grade 1.6: OK 0.1s | 1902 T10, rounds 1, dihedral 10.94..163.27, reconcile 4 untangled 0
+cap 100 h 3 q Some(4) grade 1.6: OK 0.1s | 1902 T10, rounds 1, dihedral 10.94..163.27, reconcile 4 untangled 0
+cap 110 h 3 q Some(2) grade 1.6: OK 0.1s | 2350 T10, rounds 1, dihedral 10.09..164.93, reconcile 3 untangled 0
+cap 110 h 3 q Some(4) grade 1.6: OK 0.1s | 2350 T10, rounds 1, dihedral 10.09..164.93, reconcile 3 untangled 0
+cap 120 h 3 q Some(2) grade 1.6: OK 0.1s | 2508 T10, rounds 1, dihedral 10.02..164.13, reconcile 4 untangled 0
+cap 120 h 3 q Some(4) grade 1.6: OK 0.1s | 2508 T10, rounds 1, dihedral 10.02..164.13, reconcile 4 untangled 0
+cap 135 h 3 q Some(2) grade 1.6: OK 0.1s | 2932 T10, rounds 1, dihedral 10.31..163.87, reconcile 4 untangled 0
+cap 135 h 3 q Some(4) grade 1.6: OK 0.1s | 2870 T10, rounds 1, dihedral 10.31..162.27, reconcile 4 untangled 0
+cap 150 h 3 q Some(2) grade 1.6: OK 0.1s | 3021 T10, rounds 1, dihedral 10.45..164.17, reconcile 4 untangled 0
+cap 150 h 3 q Some(4) grade 1.6: OK 0.1s | 3176 T10, rounds 1, dihedral 10.13..163.26, reconcile 5 untangled 0
+cap 30 h 3 q Some(2) grade 1.6: REFUSED 0.0s | SharpEdge: the faces at edge Id(4) meet at 30.00 degrees; the general mesher takes edges of at least 60 degrees | 0:?(0.0s) 
+cap 30 h 3 q Some(4) grade 1.6: REFUSED 0.0s | SharpEdge: the faces at edge Id(4) meet at 30.00 degrees; the general mesher takes edges of at least 60 degrees | 0:?(0.0s) 
+cap 60 h 3 q Some(2) grade 1.6: REFUSED 14.6s | NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (6.434, -2.617, 5.000), where the protection vertex check failed in 27 of them 
+cap 60 h 3 q Some(4) grade 1.6: REFUSED 15.3s | NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (6.434, -2.617, 5.000), where the protection vertex check failed in 27 of them 
+cap 65 h 3 q Some(2) grade 1.6: OK 0.1s | 668 T10, rounds 2, dihedral 10.25..160.16, reconcile 4 untangled 0
+cap 65 h 3 q Some(4) grade 1.6: OK 0.1s | 668 T10, rounds 2, dihedral 10.25..160.16, reconcile 4 untangled 0
+cap 70 h 3 q Some(2) grade 1.6: OK 0.0s | 850 T10, rounds 1, dihedral 10.90..161.56, reconcile 3 untangled 0
+cap 70 h 3 q Some(4) grade 1.6: OK 0.0s | 850 T10, rounds 1, dihedral 10.90..161.56, reconcile 3 untangled 0
+cap 75 h 3 q Some(2) grade 1.6: OK 0.0s | 976 T10, rounds 1, dihedral 11.10..162.87, reconcile 3 untangled 0
+cap 75 h 3 q Some(4) grade 1.6: OK 0.1s | 976 T10, rounds 1, dihedral 11.10..162.87, reconcile 3 untangled 0
+cap 80 h 3 q Some(2) grade 1.6: OK 0.0s | 1166 T10, rounds 1, dihedral 12.04..161.71, reconcile 4 untangled 0
+cap 80 h 3 q Some(4) grade 1.6: OK 0.1s | 1166 T10, rounds 1, dihedral 12.04..161.71, reconcile 4 untangled 0
+cap 85 h 3 q Some(2) grade 1.6: OK 0.0s | 1366 T10, rounds 1, dihedral 10.38..163.16, reconcile 2 untangled 0
+cap 85 h 3 q Some(4) grade 1.6: OK 0.1s | 1366 T10, rounds 1, dihedral 10.38..163.16, reconcile 2 untangled 0
+cap 90 h 3 q Some(2) grade 1.6: OK 0.1s | 1477 T10, rounds 1, dihedral 10.00..164.12, reconcile 5 untangled 0
+cap 90 h 3 q Some(4) grade 1.6: OK 0.0s | 1477 T10, rounds 1, dihedral 10.00..164.12, reconcile 5 untangled 0
+hemisphere h 2 q Some(4) grade 1.3: OK 0.3s | 9965 T10, rounds 1, dihedral 10.21..164.13, reconcile 4 untangled 0
+hemisphere h 4 q Some(2) grade 1.3: OK 0.0s | 1115 T10, rounds 1, dihedral 10.13..165.48, reconcile 3 untangled 0
+hemisphere h 5 q Some(4) grade 1.6: OK 0.1s | 989 T10, rounds 1, dihedral 10.03..163.75, reconcile 5 untangled 0
+knob h 3 q Some(2) grade 1.6: OK 0.2s | 5558 T10, rounds 1, dihedral 6.51..167.66, reconcile 6 untangled 0
+knob h 3 q Some(2) grade 1.6: OK 0.2s | 5832 T10, rounds 1, dihedral 10.09..163.89, reconcile 4 untangled 0
+knob h 3 q Some(2) grade 1.6: OK 0.3s | 5014 T10, rounds 1, dihedral 10.31..165.12, reconcile 3 untangled 0
+knob h 3 q Some(2) grade 1.6: OK 0.3s | 5226 T10, rounds 1, dihedral 10.03..164.08, reconcile 4 untangled 0
+knob h 3 q Some(2) grade 1.6: OK 0.3s | 7031 T10, rounds 1, dihedral 10.01..165.77, reconcile 5 untangled 0
+knob h 3 q Some(2) grade 1.6: OK 0.6s | 9552 T10, rounds 1, dihedral 10.01..166.42, reconcile 6 untangled 0
+knob h 3 q Some(4) grade 1.6: OK 0.3s | 7277 T10, rounds 1, dihedral 10.21..165.32, reconcile 6 untangled 0
+knob h 3 q Some(4) grade 1.6: OK 0.4s | 9571 T10, rounds 1, dihedral 10.02..166.65, reconcile 6 untangled 0
+knob h 3 q Some(4) grade 1.6: OK 0.5s | 8724 T10, rounds 1, dihedral 10.01..169.06, reconcile 5 untangled 0
+knob h 3 q Some(4) grade 1.6: OK 0.6s | 12704 T10, rounds 1, dihedral 10.26..164.09, reconcile 5 untangled 0
+knob h 3 q Some(4) grade 1.6: OK 1.0s | 23261 T10, rounds 1, dihedral 10.00..167.42, reconcile 6 untangled 0
+knob h 3 q Some(4) grade 1.6: OK 2.1s | 41241 T10, rounds 1, dihedral 10.02..169.60, reconcile 6 untangled 0
+round-bottomed hole h 3 q Some(2) grade 1.6: OK 0.3s | 4826 T10, rounds 1, dihedral 10.17..163.50, reconcile 9 untangled 1
+round-bottomed hole h 3 q Some(4) grade 1.6: OK 0.3s | 8214 T10, rounds 1, dihedral 5.00..168.67, reconcile 6 untangled 1
+round-bottomed hole h 3 q Some(6) grade 1.6: OK 1.0s | 20124 T10, rounds 1, dihedral 10.08..167.43, reconcile 6 untangled 0
+sphere zone h 2 q Some(4) grade 1.3: OK 0.3s | 11735 T10, rounds 1, dihedral 9.00..165.82, reconcile 9 untangled 2
+sphere zone h 2 q Some(4) grade 1.3: OK 0.6s | 12162 T10, rounds 3, dihedral 10.01..163.93, reconcile 7 untangled 0
+sphere zone h 4 q Some(2) grade 1.6: OK 0.1s | 1473 T10, rounds 1, dihedral 10.03..165.06, reconcile 5 untangled 0
+sphere zone h 4 q Some(2) grade 1.6: OK 0.1s | 1495 T10, rounds 1, dihedral 10.06..163.19, reconcile 7 untangled 0
+thick sphere octant h 2.5 q Some(2) grade 1.3: OK 0.7s | 16923 T10, rounds 1, dihedral 10.04..164.62, reconcile 6 untangled 1
+thick sphere octant h 2.5 q Some(3) grade 1.3: OK 0.5s | 16923 T10, rounds 1, dihedral 10.04..164.62, reconcile 6 untangled 1
+thick sphere octant h 2.5 q Some(4) grade 1.3: OK 0.5s | 16923 T10, rounds 1, dihedral 10.04..164.62, reconcile 6 untangled 1
+thick sphere octant h 3 q Some(2) grade 1.3: OK 0.7s | 2916 T10, rounds 1, dihedral 5.04..171.39, reconcile 4 untangled 4
+thick sphere octant h 3 q Some(3) grade 1.3: OK 0.2s | 2916 T10, rounds 1, dihedral 5.04..171.39, reconcile 4 untangled 4
+thick sphere octant h 3 q Some(4) grade 1.3: OK 0.3s | 2916 T10, rounds 1, dihedral 5.04..171.39, reconcile 4 untangled 4
+thick sphere octant h 4 q Some(2) grade 1.3: OK 0.4s | 2055 T10, rounds 1, dihedral 10.06..161.52, reconcile 4 untangled 0
+thick sphere octant h 4 q Some(3) grade 1.3: OK 0.1s | 2055 T10, rounds 1, dihedral 10.06..161.52, reconcile 4 untangled 0
+thick sphere octant h 4 q Some(4) grade 1.3: OK 0.1s | 2108 T10, rounds 1, dihedral 10.36..163.13, reconcile 4 untangled 0
+thick sphere octant h 5 q Some(2) grade 1.3: OK 0.1s | 1567 T10, rounds 1, dihedral 10.54..161.44, reconcile 5 untangled 0
+thick sphere octant h 5 q Some(3) grade 1.3: OK 0.1s | 1567 T10, rounds 1, dihedral 10.54..161.44, reconcile 5 untangled 0
+thick sphere octant h 5 q Some(4) grade 1.3: OK 0.1s | 1652 T10, rounds 1, dihedral 10.12..165.90, reconcile 3 untangled 0
+thick sphere octant h 8 q Some(2) grade 1.3: OK 0.1s | 225 T10, rounds 1, dihedral 9.73..159.90, reconcile 2 untangled 1
+thick sphere octant h 8 q Some(2) grade 1.6: OK 0.0s | 225 T10, rounds 1, dihedral 9.73..159.90, reconcile 2 untangled 1
+thick sphere octant h 8 q Some(3) grade 1.3: OK 0.0s | 282 T10, rounds 1, dihedral 10.86..158.63, reconcile 4 untangled 0
+thick sphere octant h 8 q Some(4) grade 1.3: OK 0.1s | 839 T10, rounds 1, dihedral 10.23..164.17, reconcile 2 untangled 0

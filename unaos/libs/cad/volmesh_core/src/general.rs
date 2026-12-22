@@ -531,6 +531,14 @@ fn setup(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Resul
     surface::check_edges(body, tol)?;
     let vpos: Vec<Vec3> = body.vertices.iter().map(|v| v.p).collect();
     let (mut lo, mut hi) = bbox(&vpos);
+    // VOLMESH-SPHERE (SR1566): a sphere patch's bulge, past its edges.
+    for face in &body.faces {
+        if let (s @ Surface::Sphere { .. }, Some(uv)) = (face.surface, face.uv) {
+            let (a, b) = surface::sphere_box(&s, &uv);
+            lo = Vec3::new(lo.x.min(a.x), lo.y.min(a.y), lo.z.min(a.z));
+            hi = Vec3::new(hi.x.max(b.x), hi.y.max(b.y), hi.z.max(b.z));
+        }
+    }
     for e in &body.edges {
         for k in 0..=16 {
             let p = e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / 16.0);
@@ -796,7 +804,7 @@ fn one_round(
     // mesh is the one it was, bit for bit (the seat's condition); applied to every body it moves three of tests/quadric.rs's
     // eleven pinned meshes (the plate minus r 5 at 4 pieces per quarter turn 10,101 -> 9,290 tetrahedra, the plate at 8,
     // the round pocket), each by a tiling restart it no longer needs: owed VOLMESH-NEAR-TIE for the seat to rule.
-    let quadric = body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Torus { .. }));
+    let quadric = body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }));
     let mut taken = vec![!quadric; s.tris.len()];
     let near = |a: u32, b: u32, c: u32, x: u32| {
         let bl = tri_ball(s.pos[a as usize], s.pos[b as usize], s.pos[c as usize]);

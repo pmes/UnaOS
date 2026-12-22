@@ -28,7 +28,8 @@
 //!    every brep vertex a mesh node and every brep edge a chain of mesh edges, the same [`VolMesh`] shape, every boundary
 //!    triangle named by the brep face it came from; [`mesh_body`] takes the swept road when the body is the caller's one
 //!    sweep (bit for bit) and this road otherwise. MESH-QUADRIC (LEDGER SR1522): cone and ring-torus faces too (a chamfer,
-//!    a fillet of a round edge, a revolved shoulder), clear of the axis within [`MAX_PATCH_RHO_RATIO`]. Sphere faces,
+//!    a fillet of a round edge, a revolved shoulder), clear of the axis within [`MAX_PATCH_RHO_RATIO`]. VOLMESH-SPHERE
+//!    (LEDGER SR1566): sphere faces reaching at most one pole (a ball end, a dome, a band). A whole ball,
 //!    ellipse and NURBS edges, edges whose faces meet under [`MIN_EDGE_DIHEDRAL_DEG`] and face corners under
 //!    [`MIN_GENERAL_CORNER_DEG`] refuse by name.
 //! 6. VUGVOLGRADED (LEDGER SR1336), [`mesh_sweep_sized`] / [`mesh_body_sized`]: a [`SizeField`] beside
@@ -98,6 +99,19 @@ pub const MAX_ARC_STEP: f64 = FRAC_PI_4;
 /// ratio (or with a pole or an apex in the patch) the face is refused `UnsupportedSurface` by name. A seat's choice:
 /// every fillet and chamfer of a hole, boss or shaft step at least twice its own size from the axis is under it.
 pub const MAX_PATCH_RHO_RATIO: f64 = 2.0;
+/// VOLMESH-SPHERE (LEDGER SR1566): how far from the pole it reaches a sphere patch may run (degrees along the surface; the
+/// stereographic picture it is meshed in is flat there and infinite at the far pole). MEASURED: caps from 65 to 150 degrees
+/// and balls r 10 on rods down to r 0.5 (177.1) mesh, 37 of 38 at least 10 degrees dihedral; not tried past that.
+pub const MAX_CAP_DEG: f64 = 177.0;
+/// The surfaces the general road takes, in words, for a refusal naming one of `kind` it does not ([`Refusal`] and doc_core
+/// say the same sentence).
+pub fn surfaces_taken(kind: SurfaceKind) -> String {
+    let mut said = alloc::format!("the general mesher takes planes, cylinders, cone and torus patches clear of the axis (no apex) whose distance from it changes by at most {MAX_PATCH_RHO_RATIO}x across them, and sphere patches that reach at most one of their two poles");
+    if kind == SurfaceKind::Sphere {
+        said += "; cut a whole ball in two with a plane and study one half";
+    }
+    said
+}
 /// The sharpest input corner the refinement accepts; a sharper one refuses [`Refusal::SharpCorner`].
 pub const MIN_CORNER_DEG: f64 = 60.0;
 
@@ -306,7 +320,7 @@ pub enum Refusal {
     EmptyBody,
     /// The body is more than one solid (a study is one connected body, fea_core's `Disconnected`; mesh each solid).
     MultipleSolids { solids: u32 },
-    /// A face the general road does not mesh: a sphere, a cone or torus patch reaching the axis or past
+    /// A face the general road does not mesh: a sphere reaching both its poles (VOLMESH-SPHERE, SR1566), a cone or torus patch reaching the axis or past
     /// [`MAX_PATCH_RHO_RATIO`] (MESH-QUADRIC, SR1522, built the rest of VOLMESH-GENERAL-QUADRIC), or a curved face
     /// with no uv rectangle.
     UnsupportedSurface { face: Id, kind: SurfaceKind },
@@ -389,7 +403,7 @@ impl fmt::Display for Refusal {
                 write!(f, "MultipleSolids: the body is {solids} separate solids; a mesh for analysis is one solid")
             }
             Refusal::UnsupportedSurface { face, kind } => {
-                write!(f, "UnsupportedSurface: face {:?} is a {:?}; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most {}x across them (a sphere is not taken)", face, kind, MAX_PATCH_RHO_RATIO)
+                write!(f, "UnsupportedSurface: face {:?} is a {:?}; {}", face, kind, surfaces_taken(*kind))
             }
             Refusal::UnsupportedCurve { edge } => {
                 write!(f, "UnsupportedCurve: edge {:?} is neither a line nor a circle", edge)

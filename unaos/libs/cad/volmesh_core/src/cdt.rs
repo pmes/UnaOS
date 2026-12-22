@@ -65,6 +65,8 @@ struct Sub {
     t0: f64,
     t1: f64,
     live: bool,
+    /// VOLMESH-SPHERE (SR1566): material on both sides (`Piece::slit`): held like any subsegment, no parity crossing.
+    slit: bool,
 }
 
 enum Loc {
@@ -472,7 +474,7 @@ impl<'a> Cdt<'a> {
             self.ts[ti] = [NONE, NONE, s];
             self.alive[ti] = true;
             self.mark[ti] = 0;
-            let ins = (n != NONE && self.inside[n as usize]) != (s != NONE);
+            let ins = (n != NONE && self.inside[n as usize]) != self.crosses(s);
             self.inside[ti] = ins;
             if ins {
                 self.inside_count += 1;
@@ -502,6 +504,11 @@ impl<'a> Cdt<'a> {
         Ok(pid)
     }
 
+    /// Whether crossing the subsegment `s` (or NONE) goes between inside and outside: every one but a slit.
+    fn crosses(&self, s: u32) -> bool {
+        s != NONE && !self.subs[s as usize].slit
+    }
+
     fn mark_sub(&mut self, sub: Sub) -> Result<u32, Refusal> {
         let (t, i) = self.find_edge(sub.a, sub.b).ok_or(Refusal::Crowded { a: (sub.li, sub.si), b: (sub.li, sub.si) })?;
         let s = self.subs.len() as u32;
@@ -520,7 +527,7 @@ impl<'a> Cdt<'a> {
         let mut list: Vec<Sub> = pieces
             .list
             .iter()
-            .map(|p| Sub { a: p.a + 3, b: p.b + 3, li: p.li, si: p.si, t0: p.t0, t1: p.t1, live: true })
+            .map(|p| Sub { a: p.a + 3, b: p.b + 3, li: p.li, si: p.si, t0: p.t0, t1: p.t1, live: true, slit: p.slit })
             .collect();
         loop {
             let mut changed = false;
@@ -563,7 +570,7 @@ impl<'a> Cdt<'a> {
                 if nb == NONE || depth[nb as usize] != NONE {
                     continue;
                 }
-                depth[nb as usize] = depth[t as usize] + (self.ts[t as usize][i] != NONE) as u32;
+                depth[nb as usize] = depth[t as usize] + self.crosses(self.ts[t as usize][i]) as u32;
                 q.push_back(nb);
             }
         }

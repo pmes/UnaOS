@@ -1,0 +1,17 @@
+test lames_thick_sphere_converges ... ignored, release: the octant at three sizes, the largest about 180k DOF
+pressed pin: 3522 DOF; mean sigma_zz over 206 mid-shaft nodes -99.954 MPa against -100.0
+ball-ended pin: 675 T10, 3522 DOF, least dihedral 10.61; worst |u - alpha dT (p - A)| 6.97e-15 mm against 3.000e-2; peak von Mises 1.53e-9 MPa
+octant h 4 q 4: 2108 T10, 9741 DOF, least dihedral 10.36; at ri radial -97.859 hoop 70.579, at ro radial 0.096 hoop 21.380 MPa
+  the recovered and reported peaks agree within 3.05 % on the elements around the peak
+  the peak was not checked on a coarser mesh: the automatic check is off; ask for the check
+  gaps over p: [0.0214, -0.0085, 0.0010, -0.0005]
+octant h 4 q 4: 2108 T10, 9741 DOF, least dihedral 10.36; at ri radial -97.859 hoop 70.579, at ro radial 0.096 hoop 21.380 MPa
+  the recovered and reported peaks agree within 3.05 % on the elements around the peak
+  the peak was not checked on a coarser mesh: the automatic check is off; ask for the check
+octant h 2 q 8: 18956 T10, 80592 DOF, least dihedral 10.04; at ri radial -99.565 hoop 71.216, at ro radial 0.022 hoop 21.420 MPa
+  the recovered and reported peaks agree within 0.95 % on the elements around the peak
+  the peak was not checked on a coarser mesh: the automatic check is off; ask for the check
+octant h 1 q 16: 163949 T10, 673860 DOF, least dihedral 10.00; at ri radial -99.863 hoop 71.377, at ro radial 0.005 hoop 21.427 MPa
+  the recovered and reported peaks agree within 0.21 % on the elements around the peak
+  the peak was not checked on a coarser mesh: the automatic check is off; ask for the check
+worst gap over p: [0.02141, 0.00435, 0.00137]

@@ -27,6 +27,9 @@ pub(crate) struct Seg {
     pub src: EntityId,
     pub loop_: u32,
     pub index: u32,
+    /// VOLMESH-SPHERE (SR1566): a meridian in a sphere's stereographic domain (surface.rs `Dom::Stereo`): a 2D line along a
+    /// ray whose parameter runs evenly in the colatitude, (that at `from`, that at `to`), so a node sits at tan(half of it).
+    pub warp: Option<(f64, f64)>,
 }
 
 impl Seg {
@@ -44,6 +47,9 @@ impl Seg {
                     from
                 } else if t == 1.0 {
                     to
+                } else if let Some((a, b)) = self.warp {
+                    let w = |c: f64| libm::tan(0.5 * c);
+                    from + (to - from) * ((w(a + (b - a) * t) - w(a)) / (w(b) - w(a)))
                 } else {
                     from + (to - from) * t
                 }
@@ -106,7 +112,7 @@ pub(crate) fn validate(p: &Profile, tol: Tol) -> Result<Loops, Refusal> {
                     Edge::Line { from, to, .. } => Curve::Line { from, to },
                     Edge::Arc { arc, .. } => Curve::Arc { c: arc.centre, r: arc.radius, start: arc.start, sweep: arc.sweep },
                 };
-                Seg { curve, src: e.src(), loop_: li as u32, index: si as u32 }
+                Seg { curve, src: e.src(), loop_: li as u32, index: si as u32, warp: None }
             })
             .collect();
         loops.push(row);
@@ -355,6 +361,8 @@ pub(crate) struct Piece {
     pub si: u32,
     pub t0: f64,
     pub t1: f64,
+    /// VOLMESH-SPHERE (SR1566): a slit: material on both sides (a full-turn cap's seam, run out to the pole and back).
+    pub slit: bool,
 }
 
 pub(crate) struct Pieces {
@@ -406,7 +414,7 @@ pub(crate) fn pieces(loops: &Loops, params: &[Vec<Vec<f64>>], _tol: Tol) -> Resu
         let n = row.len() as u32;
         for (j, &(li, si, ta, tb)) in row.iter().enumerate() {
             let j = j as u32;
-            list.push(Piece { a: first + j, b: first + (j + 1) % n, li, si, t0: ta, t1: tb });
+            list.push(Piece { a: first + j, b: first + (j + 1) % n, li, si, t0: ta, t1: tb, slit: false });
         }
     }
     crowded(&nodes, &list)?;

@@ -17,7 +17,7 @@ use bodies::*;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::time::Instant;
 use volmesh_core::{
-    BodyMesh, GeneralMesh, MIN_GENERAL_DIHEDRAL_DEG, MeshParams, Profile, Refusal, SizeField, SurfaceKind, Sweep, mesh_body,
+    BodyMesh, GeneralMesh, MIN_GENERAL_DIHEDRAL_DEG, MeshParams, Profile, Refusal, SizeField, Sweep, mesh_body,
     mesh_general, mesh_general_rounds, mesh_sweep,
 };
 
@@ -190,8 +190,8 @@ fn swept_body(s: &Sweep) -> brep_core::Brep {
 }
 
 /// (i) Every SR1329 swept fixture by BOTH roads at the same h: volume against the body, element count, quality; the
-/// hemisphere (a sphere face) refuses UnsupportedSurface and the cone frustum SharpEdge (MESH-QUADRIC SR1522: was
-/// UnsupportedSurface Cone) on the general road by name; the kite's body
+/// hemisphere too (VOLMESH-SPHERE, SR1566, old -> new: UnsupportedSurface Sphere -> meshed); the cone frustum SharpEdge
+/// (MESH-QUADRIC SR1522: was UnsupportedSurface Cone) on the general road by name; the kite's body
 /// is refused by brep_core's validate.
 #[test]
 fn every_swept_fixture_on_both_roads() {
@@ -217,7 +217,7 @@ fn every_swept_fixture_on_both_roads() {
         );
         assert!(rel(g.stats.volume, bv) < PIN_SWEPT_VOLUME, "{name}: general volume rel {:e}", rel(g.stats.volume, bv));
     }
-    // The hemisphere and the kite: a sphere face and cone faces, refused by name.
+    // The hemisphere, and the kite refused by name.
     let pt = |x: f64, y: f64| volmesh_core::Vec2::new(x, y);
     use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
     let arc = geom_core::Arc2 { centre: pt(0.0, 0.0), radius: 10.0, start: 0.0, sweep: FRAC_PI_2 };
@@ -241,9 +241,10 @@ fn every_swept_fixture_on_both_roads() {
     // VOLMESH-SHARP-KEYWAY (SR1570): the frustum r 5 to 3 over 10 (rims 78.69 / 101.31) is taken now; a frustum r 5 to 3
     // over 1 has its rim at 26.57 degrees, under 60.
     let cone = brep_core::primitives::cone(5.0, 3.0, 1.0, T).unwrap();
-    let r = mesh_general(&swept_body(&common::revolve_y(&hemi, TAU)), &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
-    let Err(e @ Refusal::UnsupportedSurface { kind: SurfaceKind::Sphere, .. }) = r else { panic!("hemisphere: {r:?}") };
-    println!("hemisphere: {e}");
+    let ball = swept_body(&common::revolve_y(&hemi, TAU));
+    let (g, _) = run("hemisphere", &ball, 2.0, &SizeField::new());
+    verify("hemisphere", &ball, &g);
+    assert!(rel(g.stats.volume, 2000.0 * PI / 3.0) < PIN_SWEPT_VOLUME, "hemisphere: {}", g.stats.volume);
     // MESH-QUADRIC (SR1522): the frustum's cone face is taken now; the body is refused by the edge rule every body has
     // (its rim at 26.57 degrees, under 60): was UnsupportedSurface Cone.
     let r = mesh_general(&cone, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
