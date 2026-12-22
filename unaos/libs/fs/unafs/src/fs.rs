@@ -378,6 +378,10 @@ pub struct UnaFS<D: BlockDevice> {
     auto_reopen: bool,
     /// UNWINDPOISON (SR10338): writes refused because the mount is closed.
     gate_hits: u64,
+    /// UNWINDPOISON (SR10338): a root record was written and no flush has been answered since: the medium may still hold
+    /// the tree before it, whose blocks this map already counts as free. Nothing is written over them until one is
+    /// ([`settle_flush`](Self::settle_flush)). A fresh mount owes it too: it cannot know what the last one left in the cache.
+    flush_owed: bool,
     /// UNAFSWRITE (B825): failed-transaction reloads so far — a staged commit whose RAM was reloaded is lost.
     unwinds: u64,
     /// UNAFSWRITE2 (rmbp-ledger B844): [`hold_fresh`](Self::hold_fresh) is on — `write_fresh` keeps its blocks in RAM.
@@ -670,6 +674,7 @@ impl<D: BlockDevice> UnaFS<D> {
             imap_undo: BTreeMap::new(),
             auto_reopen: true,
             gate_hits: 0,
+            flush_owed: true,
             chunk: None,
         };
 
@@ -803,6 +808,7 @@ impl<D: BlockDevice> UnaFS<D> {
             imap_undo: BTreeMap::new(),
             auto_reopen: true,
             gate_hits: 0,
+            flush_owed: true,
             chunk: None,
         };
 
@@ -1311,6 +1317,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // 0. A leaf the transaction could not read means the in-RAM counts
         //    are incomplete: refuse before writing anything.
         self.refmap.take_fault()?;
+        self.settle_flush()?; // UNWINDPOISON (SR10338): the old tree's blocks are not reused before
 
         // 0b. UNAFSWRITE2 (B844): the op's held write_fresh blocks join the commit — written now (a whole commit,
         //     before its barrier) or copied into the capture (a stage). Kept until the commit LANDS, so a stage whose
@@ -1429,7 +1436,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Steps 5-6 of a commit, after the barrier: the flip and the bookkeeping that makes the new tree the
     /// committed one. Clears a staged commit's in-flight mark (UNAFSWRITE): whatever was staged has landed.
     fn commit_flip(&mut self, new_root: RootRecord, slot: RootSlot) -> Result<(), FileSystemError> {
-        // 5. The atomic point: ONE 512 B write to the INACTIVE slot.
+        // 5. The atomic point: ONE 512 B write to the INACTIVE slot. From here a flush is owed, also when it fails (the
+        //    disk may have taken it).
+        self.flush_owed = true;
         crate::root::write_slot(&mut self.device, slot, &new_root)?;
 
         // 6. The new tree is the committed tree.
@@ -1452,6 +1461,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // write is already synchronous-to-medium; MANDATORY-real on any
         // future cached/queued device.
         self.device.flush_landed()?;
+        self.flush_owed = false;
         Ok(())
     }
 
@@ -3579,7 +3589,17 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// The gate of every write.
     fn open_gate(&mut self) -> Result<(), FileSystemError> {
-        if self.auto_reopen { self.reopen_writes() } else { self.closed_gate() }
+        if self.auto_reopen { self.reopen_writes()? } else { self.closed_gate()? }
+        self.settle_flush()
+    }
+
+    /// The flush the last root record still owes, before anything is written ([`flush_owed`](Self::flush_owed)).
+    fn settle_flush(&mut self) -> Result<(), FileSystemError> {
+        if self.flush_owed {
+            self.device.flush()?;
+            self.flush_owed = false;
+        }
+        Ok(())
     }
 
     /// No commit runs from a closed mount.
@@ -3706,6 +3726,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if queue.is_empty() {
             return Ok(());
         }
+        self.settle_flush()?; // UNWINDPOISON (SR10338): the drain writes
         crate::warnlog::warn("[UNAFS] :: pending reclaim queue found — draining (eager v1)");
         for entry in &queue {
             for &b in &entry.blocks {

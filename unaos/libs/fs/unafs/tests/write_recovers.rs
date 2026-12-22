@@ -149,7 +149,7 @@ fn a_refused_flush_after_the_root_is_a_landed_commit() {
     let (mut fs, d, _) = volume();
     let root = fs.superblock.root_inode;
     let before = fs.commit_stats().commits;
-    d.1.flush_after.set(1); // the first is the barrier before the root record
+    d.1.flush_after.set(2); // the first is the one a fresh mount owes, the second the barrier before the root record
     let r = fs.create_file(root, "once.txt".into());
     assert_eq!(d.1.flush_after.get(), -1, "the flush after the root was not reached");
     assert!(r.is_err(), "the disk did not say the bytes are out of its cache");
@@ -193,4 +193,93 @@ fn a_closed_volume_shows_the_saved_state() {
         closed += 1;
     }
     assert!(closed > 3, "the disk never went away inside a write");
+}
+
+/// A disk with a write cache: what is written since the last flush may reach the medium in any order, or not at all.
+#[derive(Clone)]
+struct Cached {
+    seen: Rc<RefCell<MemDevice>>,
+    medium: Rc<RefCell<MemDevice>>,
+    pending: Rc<RefCell<Vec<(u64, Vec<u8>)>>>,
+    k: Knobs,
+}
+
+impl Cached {
+    /// The power goes: every pending block reached the medium except the root record's (block 1).
+    fn cut(&self) -> MemDevice {
+        let mut d = self.medium.borrow().clone();
+        for (b, bytes) in self.pending.borrow().iter().filter(|(b, _)| *b != 1) {
+            d.write_block(*b, bytes).unwrap();
+        }
+        d
+    }
+}
+
+impl BlockDevice for Cached {
+    fn read_block(&mut self, id: u64, buf: &mut [u8]) -> Result<(), Error> {
+        self.seen.borrow_mut().read_block(id, buf)
+    }
+    fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), Error> {
+        let n = self.k.write_after.get();
+        self.k.write_after.set((n - 1).max(-1));
+        if n == 0 {
+            return Err(Error::Io("the power went".into()));
+        }
+        self.pending.borrow_mut().push((id, buf.to_vec()));
+        self.seen.borrow_mut().write_block(id, buf)
+    }
+    fn block_count(&self) -> u64 {
+        self.seen.borrow().block_count()
+    }
+    fn flush(&mut self) -> Result<(), Error> {
+        let n = self.k.flush_after.get();
+        self.k.flush_after.set((n - 1).max(-1));
+        if n == 0 {
+            return Err(Error::Io("flush refused".into()));
+        }
+        for (b, bytes) in self.pending.borrow_mut().drain(..) {
+            self.medium.borrow_mut().write_block(b, &bytes)?;
+        }
+        Ok(())
+    }
+}
+
+/// The flush after a root record is refused, the next save runs, and the power goes inside it. The medium still holds the
+/// OLD root: every block of its tree must still be there, so nothing of it is reused before a flush was answered. The same
+/// after a remount, which cannot know what the mount before it left in the cache.
+#[test]
+fn a_cut_after_a_refused_flush_keeps_a_whole_tree() {
+    for remount in [false, true] {
+        let mut reached = 0;
+        for n in 0..64 {
+            let blank = || {
+                let mut d = MemDevice::new();
+                d.write_block(3999, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
+                Rc::new(RefCell::new(d))
+            };
+            let d = Cached { seen: blank(), medium: blank(), pending: Rc::default(), k: Knobs::default() };
+            d.k.flush_after.set(-1);
+            d.k.write_after.set(-1);
+            let mut fs = UnaFS::format(d.clone(), 20).unwrap();
+            let id = fs.create_file(fs.superblock.root_inode, "keep.txt".into()).unwrap();
+            fs.write_data(id, 0, &[b'a'; 9000]).unwrap();
+            assert!(d.pending.borrow().is_empty(), "the last flush was answered");
+            d.k.flush_after.set(1); // the barrier is answered, the flush after the root record is not
+            assert!(fs.write_data(id, 0, &[b'b'; 9000]).is_err());
+            if remount {
+                fs = UnaFS::mount(d.clone()).unwrap();
+            }
+            d.k.write_after.set(n);
+            let landed = fs.write_data(id, 0, &[b'c'; 9000]).is_ok();
+            let mut cut = UnaFS::mount(d.cut()).unwrap_or_else(|e| panic!("remount={remount} write {n}: no tree left: {e:?}"));
+            let data = cut.read_data(id, 0, 9000).unwrap_or_else(|e| panic!("remount={remount} write {n}: the file is gone: {e:?}"));
+            assert!([b'a', b'b', b'c'].iter().any(|c| data == [*c; 9000]), "remount={remount} write {n}: the file is a mixture");
+            assert!(cut.fsck(false).unwrap().is_clean(), "remount={remount} write {n}: fsck");
+            if landed {
+                break;
+            }
+            reached += 1;
+        }
+        assert!(reached > 3, "the power never went inside the save");
+    }
 }
