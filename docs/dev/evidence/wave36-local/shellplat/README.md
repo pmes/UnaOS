@@ -2,10 +2,10 @@
 
 | file | what it is |
 |---|---|
-| x86.txt | the x86 login lane after the review of d20f456d0 (245dcf9a7): a slow submit, one person's login, start, Log Out, another person's login |
+| x86.txt | the x86 login lane after the focused read of 09a788d57 (8c4649129): a slow submit, Log Out with a submit in flight, one person's login, start, Log Out, another person's login |
 | x86-base.txt | the lane at 1077e7560, ead218435 and 4f0fa5173 (before the review): every FAIL name of base and tip, and how far each is explained |
 | pi.txt | the Pi image at 245dcf9a7, booted by hand in raspi4b, its FAIL lines and its deepest kernel stacks |
-| gored.txt | three x86 kernels after the review of d20f456d0, eight kernels with one mutation each (after the first review), the three with several (before it), the pin gate, and the fields never seen red |
+| gored.txt | one x86 kernel after the focused read of 09a788d57, three after the review of d20f456d0, eight kernels with one mutation each (after the first review), the three with several (before it), the pin gate, and the fields never seen red |
 | typecheck.txt | rc and feature list of the thirteen sets; host tests |
 
 Runs before the tip that failed and what they led to: e90202950 on the Pi (the postbox leg panicked: it read a queue it held),
@@ -34,6 +34,13 @@ showed DOCKRUN `quit=no`, a card opening in the closed window's row: the test's 
 lane: none that 265d78dc3 did not have, DOCKGONE and DOCKRUN gone.
 The Pi boot: ELESSAR, POSTBOX and LAYERS PASS; one FAIL that 265d78dc3 did not have, MEMROOM `elf=`: its leg counts the whole pool and
 the desktop program's card opened inside it (QUEUE).
+
+After the focused read of 09a788d57 one clean and two mutated x86 lanes ran, no Pi boot. The first mutated lane stopped at the same
+network deadlock, under the SOCK-4 fixture, before the login leg; the coordinator allowed a second with the SOCK fixtures and the
+resolver out of that copy. The clean lane has two FAIL names that the one at 245dcf9a7 did not. BIGWIN `edge=fail`, by reading: the window is
+measured against a work area that `tests pathauth`'s own logins, beside it, change by a bar's height; red in 3 of the 17 earlier
+lanes that ran it, and in both clean3 and the first mutated lane here (QUEUE). STARFIELD: the scene took 423 ms, its bound is
+400; another QEMU ran on the machine, and the lane before it was 280.
 
 ## Departures from DESIGN.md and CONDITIONS-R3.md
 
@@ -69,3 +76,7 @@ the desktop program's card opened inside it (QUEUE).
 25. After the review of d20f456d0: a password worker does not hand its session to the render task to open; it claims its submit's number
     and opens it itself, so the slow opening stays off the render task. A submit that has claimed is waited for past the 15 s.
 26. After the review of d20f456d0: "Open Trash" is a QUEUE row (Quarry's own reads take an `Actor` on exec-quarryprincipal).
+27. After the focused read: Log Out leaves alone a submit that has begun to open a session (nobody was logged in then): its person
+    typed a right password and is signed in.
+28. After the focused read: whether an alert is kept is said by its producer, not by its title: "Storage read-only" is also what
+    a failed save says, each time.

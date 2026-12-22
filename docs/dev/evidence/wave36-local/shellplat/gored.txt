@@ -1,3 +1,57 @@
+# Go-red, after the focused read of 09a788d57: two x86 boots of one mutated kernel (the second allowed by the coordinator).
+
+## x86 kernel d (8c4649129): Log Out does not drop the submit in flight and `apply_unlock` does not ask for the session (C1); no alert is kept over a Log Out (C2).
+## In this copy only, not committed: the SOCK-2, SOCK-3, SOCK-4 and zeolite fixtures are taken out, for the network-stack deadlock of the QUEUE row.
+## seen: `inflight=unlock-down` (the lock opened after the Log Out, nobody logged in, no screen up) and `dialogs=fail`; every other field ok.
+6303: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2170 readback=72 wrong
+6310: [users] logout epoch=33 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6317: [dialog] ended title=Card in use reason=logout
+6333: [login] logged out — screen returns
+6337: [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+6368: [login] submit on=worker NO OUTCOME after 0 ms — the form is released (INPUTSTALL M5)
+6385: [login] submit n=8 kind=user came late -> dropped (the form had given up on it)
+6388: [login] submit kdf_ms=220 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6409: [login] submit kdf_ms=240 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6419: [login] screen open window=2 box=440x334 at (420,155) modal=true power_row=1
+6423: [login] screen locked user=elother (the session stays open; nothing swept)
+6425: [lock] enter cause=key windows_hidden=0
+6457: [users] logout epoch=34 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6464: [login] logged out — screen returns
+6472: [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+6474: [lock] lifted reason=no-session
+6475: [login] submit kdf_ms=328 adduser_ms=0 on=worker input_blocked_ms=0 kind=unlock masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6476: [login] unlocked user=elother
+6485: [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+6512: [login] submit kdf_ms=268 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6589: [dialog] ended title=Card in use reason=logout
+6590: [dialog] ended title=Files set aside reason=logout
+6674: [users] logout epoch=35 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6680: [dialog] ended title=Storage read-only reason=logout
+6690: [login] logged out — screen returns
+6698: [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+6765: [login] submit kdf_ms=425 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6875: :: ELESSAR-LOGIN: slow=ok inflight=unlock-down login=ok start=ok cards=ok logout=ok order=ok dialogs=fail shot=ok relogin=ok restart=ok kept=0 stored=ok -> FAIL :: rows=0 posts=0 waiting=0 shot_of=Some(1275501)/1275501 opens=Some("pixel_core-unknown-format")/S
+6887: :: DOCKGONE: vacates=0 paints=0 present=1 ends=2 ends_px=35620 -> PASS ::
+6906: :: DOCKRUN: tiles=8 running=1 pinned=7 raise=ok quit=ok menu_drawn=1 -> PASS ::
+
+## its first boot, with only the zeolite-resolver fixture taken out: NO RESULT. The same deadlock, under SOCK-4, before the login leg.
+6200: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=207@cpu2 ms=53 waiters=1
+6251: :: SOCK-4: transferable sockets FAIL — grantor=0x0 grantee=0x0 used=0 snap=true cleared=false kernel=false killed=0 done=0 (want 0xf/0x1f/1/true/true/true/0/2) ::
+6263: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=207@cpu2 ms=30315 waiters=2
+6264: [lock] held-too-long name=smolnet.rs:480 at=smolnet.rs:833 by=261@cpu2 ms=30314 waiters=1
+6328: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=207@cpu2 ms=90575 waiters=2
+
+## never seen red: the two guards of C1 one without the other, the password-change half of `inflight` (the leg stops at the first), `door_post` and `keyboot_unwrap` for a submit that is gone, the wipes (nothing reads the memory back), the low-battery notices owed again, everything of the owed-answers sweep (no leg)
+
+## the mutations
+'drop': ('video/login.rs','    drop_submit();\n',''),
+'unlockq': ('video/login.rs','    if !LOCKED.load(Ordering::Relaxed) || !session_is(n) {\n        serial_println!("[login] unlock dropped','    if false {\n        serial_println!("[login] unlock dropped'),
+'once': ('video/dialog.rs','        if d.keep.is_some() {','        if false && d.keep.is_some() {'),
+'sock2': ('arch/x86_64/syscall.rs','    sock2_launcher(demo_cpu);\n','    let _ = sock2_launcher;\n'),
+'sock3': ('arch/x86_64/syscall.rs','    sock3_launcher(demo_cpu);\n','    let _ = sock3_launcher;\n'),
+'sock4': ('arch/x86_64/syscall.rs','    sock4_launcher(demo_cpu);\n','    let _ = sock4_launcher;\n'),
+'zeolite': ('arch/x86_64/syscall.rs','    zeolite_launcher(demo_cpu);\n','    let _ = zeolite_launcher;\n'),
+
 # Go-red, after the review of d20f456d0: three x86 kernels, several mutations each (the run budget), each of them red in its own field.
 
 ## x86 kernel a (11f407f60): `live` and `claim` always say yes (a submit has no number); an answer no longer carries the poster's tenancy
