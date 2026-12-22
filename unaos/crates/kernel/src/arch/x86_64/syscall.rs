@@ -32948,10 +32948,16 @@ fn bigwin_kernel_legs() -> (&'static str, &'static str, &'static str) {
     if held {
         surface::test_unpin(a2); // the box is ours to touch only while it is held
     }
-    let inflight = match (s3 && held && seen > 0, seen) {
-        (true, _) if freed(sa2) => "ok",
-        (_, 0) => "fail(no-quiet)",
-        _ => "fail",
+    let inflight = if !s3 {
+        "fail(no-swap)"
+    } else if !held {
+        "fail(freed-while-pinned)"
+    } else if seen == 0 {
+        "unjudged(no-quiet)" // no reap ran with every pass over: nothing was learned, and the line does not pass
+    } else if freed(sa2) {
+        "ok"
+    } else {
+        "fail(kept)"
     };
     wm::close(id);
     surface::free_run(c);
