@@ -722,3 +722,9 @@ pub fn say_doubt(id: u64, principal: &str) {
         crate::fs::users::screen_notice(DOUBT.title.as_bytes(), DOUBT.text.as_bytes());
     }
 }
+
+/// The witness's `doubt-said-on-open` leg: was the notice raised for object `id`?
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_doubt_said(id: u64) -> bool {
+    crate::arch::without_interrupts(|| DOUBT_SAID.lock().contains(&id))
+}

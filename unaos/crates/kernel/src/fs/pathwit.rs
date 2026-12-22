@@ -846,6 +846,32 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         } else {
             serial_println!("[pathauth] probe=doubt-not-enoent skip (could not lay the chain)");
         }
+        // Review dfa26850e C4c (SR10269) doubt-said-on-open: a file that IS there, under the same chain. A stat of it is
+        // refused and says nothing; an open of it is refused and raises "File not opened".
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        {
+            let made = crate::fs::unafs::with_unafs_write(|fs| {
+                let d = fs.resolve_path(&deep).ok()?;
+                let id = fs.create_file(d, String::from("f")).ok()?;
+                fs.write_data(id, 0, b"pawit-doubt").ok()?;
+                Some(id)
+            })
+            .ok()
+            .flatten();
+            let df = alloc::format!("{}/f", deep);
+            if let Some(id) = made {
+                let stat = mt.open_read(&df, STRANGER).is_err();
+                let quiet = !crate::fs::pathauth::pathwit_doubt_said(id);
+                let rc = door(una_abi::SYS_PATH_READ, &df, 0, 0, &[], STRANGER).map(|r| r.0).unwrap_or(0);
+                let said = crate::fs::pathauth::pathwit_doubt_said(id);
+                let ok = stat && quiet && rc == una_abi::EACCES && said;
+                serial_println!("[pathauth] probe=doubt-said-on-open stat-refused={} stat-silent={} open-rc={} open-said={} -> {}", stat, quiet, rc, said, if ok { "refused (and said in words)" } else if rc >= 0 { "SERVED (hole: a Doubt served)" } else { "REFUSED (control broken)" });
+                if ok { t.refused += 1 } else if rc >= 0 { t.hole("doubt-said-on-open") } else { control(t, "doubt-said-on-open", false, "op=stat,open") }
+            } else {
+                serial_println!("[pathauth] probe=doubt-said-on-open skip (could not lay the file)");
+            }
+            let _ = mt.unlink(&df, KERNEL_PRINCIPAL);
+        }
         let mut p = deep.clone();
         for _ in 0..=DEPTH {
             let _ = mt.remove_dir(&p, KERNEL_PRINCIPAL);
