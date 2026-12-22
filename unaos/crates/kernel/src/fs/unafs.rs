@@ -4542,8 +4542,7 @@ fn prebind() -> Result<(), MountError> {
     }
     #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
     {
-        let _ = me;
-        let Some(_bind) = BIND.try_lock() else { return Ok(()) };
+        let Some(_bind) = BindLatch::take(me) else { return Ok(()) };
         if mount_unbound() { prebind_now() } else { Ok(()) }
     }
 }
@@ -4657,10 +4656,42 @@ const BIND_SMALL: usize = 32 * 1024; // the `tests unafslock` / `tests lockreg` 
 const BIND_BOUND_MS: u64 = 1_500;
 
 /// The no-ticket builds' binder latch (non-`wc` x86, aarch64). TRY-locked only — never spun on — so holding it across the
-/// unmasked bind and the join park is sound; `try_lock` records no order edge (no inversion under MOUNT), and x86's
-/// registry releases it if its holder dies.
+/// unmasked bind and the join park is sound; `try_lock` records no order edge (no inversion under MOUNT), and a
+/// holder's death releases it: x86's registry, aarch64's [`bind_release_dead`] by [`BIND_BY`].
 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
 static BIND: Mutex<()> = Mutex::new(());
+/// aarch64 (STACKFIX, SR10277): the task holding [`BIND`] (0 = none, or a caller with no task identity, which cannot die).
+#[cfg(target_arch = "aarch64")]
+static BIND_BY: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// [`BIND`] held by a task. On aarch64 the holder's id is set and cleared in the same masked span as the latch, so a kill
+/// (taken at a tick or a yield) never finds one without the other.
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+struct BindLatch(Option<crate::sync::MutexGuard<'static, ()>>);
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+impl BindLatch {
+    #[track_caller]
+    fn take(me: u64) -> Option<Self> {
+        crate::arch::without_interrupts(|| {
+            let g = BIND.try_lock()?;
+            #[cfg(target_arch = "aarch64")]
+            BIND_BY.store(me, Ordering::Release);
+            #[cfg(not(target_arch = "aarch64"))]
+            let _ = me;
+            Some(Self(Some(g)))
+        })
+    }
+}
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+impl Drop for BindLatch {
+    fn drop(&mut self) {
+        crate::arch::without_interrupts(|| {
+            #[cfg(target_arch = "aarch64")]
+            BIND_BY.store(0, Ordering::Release);
+            drop(self.0.take());
+        });
+    }
+}
 /// The last bind task's generation, and whether one is still running (set by the spawner, cleared by the task).
 static BIND_GEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static BIND_LIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -4874,12 +4905,20 @@ fn bind_live_own() {
 
 /// `lockowner::release_dead`'s `unafs-bind` case: `tid` will never run again. `true` = it was the bind task, and
 /// `BIND_LIVE` is given back (its result never posts; the next pre-bind binds afresh). Atomics only: it runs on the dying
-/// core's slab inside `release_task`.
-#[cfg(target_arch = "x86_64")]
+/// core's slab inside `release_task`. aarch64 calls it from both of its death paths (`sched::exit`, `sched::retire_killed`)
+/// and there it frees the [`BIND`] latch too, when `tid` held it: a caller killed in its join would else leave every later
+/// bind Busy for the rest of the boot.
 pub fn bind_release_dead(tid: u64) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    if tid != 0 && BIND_BY.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        // SAFETY: the recorded holder never runs again, so its guard is never used or dropped.
+        unsafe { BIND.force_unlock() };
+        serial_println!("[lock] released-on-death name=unafs-bind-latch tid={}", tid);
+    }
     if tid == 0 || BIND_TID.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Acquire).is_err() {
         return false;
     }
+    #[cfg(target_arch = "x86_64")]
     BIND_DEATHS.fetch_add(1, Ordering::AcqRel);
     BIND_LIVE.store(false, Ordering::Release);
     true
