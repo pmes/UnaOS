@@ -1055,7 +1055,7 @@ fn walk_step() {
         MORE_OWED.store(true, Ordering::Release);
     }
     if w.done() {
-        serial_println!("[launcher] snapshot programs={} files={} truncated={} ms={} src=walk slowest_step_ms={}", PROGS.lock().len(), files, w.truncated as u8, now.saturating_sub(t0), w.slowest);
+        serial_println!("[launcher] snapshot programs={} files={} truncated={} ms={} src=walk slowest_step_ms={} missed={}", PROGS.lock().len(), files, w.truncated as u8, now.saturating_sub(t0), w.slowest, w.missed);
     } else {
         *WALK.lock() = Some((w, t0, if show { now } else { shown }));
     }

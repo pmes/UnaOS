@@ -4666,24 +4666,30 @@ impl MountTable {
 
     /// May `principal` read each of `ents` in `dir`? By inode id in ONE hold where there is one (keep the slice short):
     /// asking by path resolves every name from the root again (63 s for the 4904 names of the lane's volume).
-    pub fn may_read_each(&self, dir: &str, ents: &[NameId], principal: &str) -> Vec<bool> {
+    /// `None`: the volume did not answer (busy). That is not a refusal: ask again.
+    pub fn may_read_each(&self, dir: &str, ents: &[NameId], principal: &str) -> Option<Vec<bool>> {
         let base = dir.trim_end_matches('/');
         let full = |e: &NameId| alloc::format!("{}/{}", base, e.name);
         let mut out = alloc::vec![false; ents.len()];
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
         if let Some(rel) = self.resolve(dir).ok().filter(|(b, _)| b.volume_name() == "native").map(|(_, r)| native_abs(r)) {
             let rel = rel.trim_end_matches('/');
-            let _ = crate::fs::unafs::with_unafs_read(|fs| {
+            crate::fs::unafs::with_unafs_read(|fs| {
                 for (yes, e) in out.iter_mut().zip(ents).filter(|(_, e)| e.id != 0) {
                     let p = alloc::format!("{}/{}", rel, e.name);
                     *yes = matches!(crate::fs::unafs::read_authz_at(fs, e.id, principal, Some(&p)), crate::fs::unafs::ReadAuthz::Permit);
                 }
-            });
+            })
+            .ok()?;
         }
         for (yes, e) in out.iter_mut().zip(ents).filter(|(_, e)| e.id == 0) {
-            *yes = self.may_read(&full(e), principal);
+            *yes = match self.resolve(&full(e)).and_then(|(b, rel)| b.authorize_read(rel, principal)) {
+                Ok(()) => true,
+                Err(VfsError::Backend(_)) => return None,
+                Err(_) => false,
+            };
         }
-        out
+        Some(out)
     }
 }
 

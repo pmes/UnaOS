@@ -111,6 +111,8 @@ struct Search {
     saved: String,
     hits: usize,
     src: &'static str,
+    /// Whose names the list shows.
+    who: String,
 }
 
 struct Tb {
@@ -122,7 +124,7 @@ struct Tb {
 static TB: crate::sync::Mutex<Tb> = crate::sync::Mutex::new(Tb {
     hist: History { back: Vec::new(), fwd: Vec::new(), cur: String::new() },
     view: View::List,
-    search: Search { focused: false, active: false, q: String::new(), saved: String::new(), hits: 0, src: "-" },
+    search: Search { focused: false, active: false, q: String::new(), saved: String::new(), hits: 0, src: "-", who: String::new() },
 });
 /// What the next `show` records (RELISTREAD B853: a word, not a flag): a visit, the place kept as current (a
 /// search's restore), or a Back / Forward step landing ([`History::arrive`]).
@@ -305,11 +307,15 @@ struct Walked {
     /// Which walk this is: a step that ran while another was begun is thrown away.
     turn: u64,
     done: bool,
+    /// Something stayed busy: names may be missing.
+    missed: bool,
     shown: u64,
 }
-static WALKED: crate::sync::Mutex<Walked> = crate::sync::Mutex::new(Walked { walk: None, who: String::new(), names: Vec::new(), turn: 0, done: false, shown: 0 });
+static WALKED: crate::sync::Mutex<Walked> = crate::sync::Mutex::new(Walked { walk: None, who: String::new(), names: Vec::new(), turn: 0, done: false, missed: false, shown: 0 });
 /// A walk or its names are held: the pass has something to do.
 static WALK_ON: AtomicBool = AtomicBool::new(false);
+/// The list shows hits, from the index or a walk: the pass looks whether they are still the right person's.
+static SHOWN_ON: AtomicBool = AtomicBool::new(false);
 /// How often a walk's new names are shown.
 const MORE_MS: u64 = 500;
 
@@ -319,6 +325,7 @@ fn walk_begin(w: &mut Walked, who: String) {
     w.names = Vec::new();
     w.turn += 1;
     w.done = false;
+    w.missed = false;
     w.shown = crate::arch::ms();
     WALK_ON.store(true, Ordering::Release);
 }
@@ -333,28 +340,37 @@ fn names_now(q: &str, max: usize) -> (Vec<(String, bool)>, &'static str, usize) 
     if !WALK_ON.load(Ordering::Acquire) || w.who != who {
         walk_begin(&mut w, who);
     }
-    (matching(&w.names, q, max), if w.done { "walk" } else { LOOKING }, w.names.len())
+    (matching(&w.names, q, max), if !w.done { LOOKING } else if w.missed { MISSED } else { "walk" }, w.names.len())
 }
 
 /// The source word while the walk is not finished (the path bar shows it).
 const LOOKING: &str = "still looking";
+/// The walk is finished, but the disk stayed busy for a part of it.
+const MISSED: &str = "some folders could not be read";
 
 /// The pass: one step of the walk, and the list filled again when more was found. Idle: one atomic load.
 pub(super) fn service() {
-    if !WALK_ON.load(Ordering::Acquire) {
+    if !WALK_ON.load(Ordering::Acquire) && !SHOWN_ON.load(Ordering::Acquire) {
         return;
     }
-    let searching = super::is_open() && TB.lock().search.active;
     let who = crate::fs::search::asker();
+    let (searching, stale) = {
+        let t = TB.lock();
+        (super::is_open() && t.search.active, t.search.who != who)
+    };
+    if searching && stale {
+        refill(); // another person: the last one's names leave the screen now, and a walk begins for this one
+    }
     let (walk, turn) = {
         let mut w = WALKED.lock();
         if !searching {
             // the search ended, or the window went: the next one walks afresh
-            *w = Walked { walk: None, who: String::new(), names: Vec::new(), turn: w.turn + 1, done: false, shown: 0 };
+            *w = Walked { walk: None, who: String::new(), names: Vec::new(), turn: w.turn + 1, done: false, missed: false, shown: 0 };
+            SHOWN_ON.store(false, Ordering::Release);
             WALK_ON.store(false, Ordering::Release);
             return;
         }
-        if w.who != who {
+        if WALK_ON.load(Ordering::Acquire) && w.who != who {
             walk_begin(&mut w, who);
         }
         (w.walk.take(), w.turn)
@@ -368,8 +384,9 @@ pub(super) fn service() {
         }
         w.names.extend(new);
         w.done = walk.done();
+        w.missed = walk.missed > 0;
         if w.done {
-            serial_println!("[quarry3] walk names={} truncated={} slowest_step_ms={}", w.names.len(), walk.truncated as u8, walk.slowest);
+            serial_println!("[quarry3] walk names={} truncated={} slowest_step_ms={} missed={}", w.names.len(), walk.truncated as u8, walk.slowest, walk.missed);
         } else {
             w.walk = Some(walk);
         }
@@ -390,16 +407,17 @@ fn refill() {
     {
         let mut guard = MODEL.lock();
         let Some(m) = guard.as_mut() else { return };
-        let (active, q, shown) = {
+        let who = crate::fs::search::asker();
+        let (active, q, shown, same) = {
             let t = TB.lock();
-            (t.search.active, t.search.q.clone(), t.search.hits)
+            (t.search.active, t.search.q.clone(), t.search.hits, t.search.who == who)
         };
         if !active {
             return;
         }
         let (now, src, _) = names_now(&q, HITS_MAX);
-        if now.len() == shown {
-            // nothing new for these letters (the walk only adds): the list stays as it is
+        if same && now.len() == shown {
+            // nothing new for these letters (one person's walk only adds): the list stays as it is
             let mut t = TB.lock();
             if t.search.src == src {
                 return;
@@ -442,6 +460,7 @@ fn run_search(m: &mut Model) {
     }
     let _ = saved;
     let t0 = crate::arch::ms();
+    let who = crate::fs::search::asker(); // read first: a change after this is seen by the next pass
     let (hits, src, walked) = names_now(&q, HITS_MAX);
     let n = hits.len();
     m.list = hits
@@ -458,8 +477,10 @@ fn run_search(m: &mut Model) {
         let mut t = TB.lock();
         t.search.hits = n;
         t.search.src = src;
+        t.search.who = who;
     }
-    serial_println!("[quarry3] search q={} hits={} src={} names={} ms={}", q, n, if src == LOOKING { "walk-so-far" } else { src }, walked, crate::arch::ms().saturating_sub(t0));
+    SHOWN_ON.store(true, Ordering::Release);
+    serial_println!("[quarry3] search q={} hits={} src={} names={} ms={}", q, n, if src == LOOKING { "walk-so-far" } else if src == MISSED { "walk-missed" } else { src }, walked, crate::arch::ms().saturating_sub(t0));
 }
 
 fn end_search(m: &mut Model) {
