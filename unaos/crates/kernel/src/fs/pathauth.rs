@@ -659,9 +659,22 @@ pub fn home_unverified(principal: &str) -> bool {
     crate::arch::without_interrupts(|| HOME_UNVERIFIED.lock().as_deref() == Some(principal))
 }
 
-/// Every boot-FAT verdict passes here: an `own-home` grant for an unverified home becomes a refusal.
+/// Every boot-FAT verdict passes here: an `own-home` grant for an unverified home becomes a refusal. So does one for a
+/// principal whose session ended (review dfa26850e C2): logout clears the unverified mark, and a program of the closed
+/// session that is still running must not get by name a home the judge never decided.
 pub fn home_gate(v: pathauth_core::Verdict, principal: &str) -> pathauth_core::Verdict {
-    pathauth_core::home_unverified_gate(v, home_unverified(principal))
+    pathauth_core::home_unverified_gate(v, home_unverified(principal) || session_ended(principal))
+}
+
+/// Has `principal`'s session ended, with no new one since (x86 with `linuxabi`: the only programs that can outlive it)?
+fn session_ended(principal: &str) -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    return crate::arch::linuxabi::principal_ended(principal);
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    {
+        let _ = principal;
+        false
+    }
 }
 
 // =====================================================================================================================

@@ -1070,8 +1070,19 @@ fn session_legs(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
                 let got = door(una_abi::SYS_PATH_READ, f, 0, 0, &[], &me);
                 let refused = got.as_ref().is_some_and(|(r, _)| *r < 0);
                 let _ = crate::fs::users::logout();
+                // Review dfa26850e C2: after the logout the unverified mark is gone; a leftover program of the session
+                // (x86 with linuxabi: the ended mark) still gets nothing by name.
+                #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+                {
+                    let got = door(una_abi::SYS_PATH_READ, f, 0, 0, &[], &me);
+                    let no = got.as_ref().is_some_and(|(r, _)| *r < 0);
+                    serial_println!("[pathauth] probe=home-after-logout as={} mark-cleared={} ended={} read={} -> {}", me, !crate::fs::pathauth::home_unverified(&me), crate::arch::linuxabi::principal_ended(&me), got.map_or(0, |g| g.0), if no { "refused (a leftover program gets no home by name)" } else { "SERVED (hole: the closed session's undecided home granted by name)" });
+                    if no { t.refused += 1 } else { t.hole("home-after-logout") }
+                }
                 let restored = crate::fs::users::pathwit_homeuid_restore("pawitu", uid);
-                let ctl = door(una_abi::SYS_PATH_READ, f, 0, 0, &[], &me).is_some_and(|(r, _)| r >= 0);
+                let relogged = crate::fs::users::login(WIT_USER, &made.pw).is_ok();
+                let ctl = relogged && door(una_abi::SYS_PATH_READ, f, 0, 0, &[], &me).is_some_and(|(r, _)| r >= 0);
+                let _ = crate::fs::users::logout();
                 let ok = logged && marked && refused && restored && ctl;
                 serial_println!("[pathauth] probe=home-unverified path={} record=7-bytes login={} marked={} read={} control-after-good-record={} -> {}", f, logged, marked, got.map_or(0, |g| g.0), ctl, if ok { "refused (the home is not granted by name)" } else if refused { "REFUSED (control broken)" } else { "SERVED (hole: an undecided home granted by name)" });
                 if !refused { t.hole("home-unverified") } else if ok { t.refused += 1 } else { control(t, "home-unverified", false, "op=login-with-a-bad-record") }

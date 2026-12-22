@@ -871,11 +871,11 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     if !arch_session_login(id, name) {
         return Err(UsersError::Refused);
     }
-    crate::fs::volbind::on_login(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); linux_begin_for(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // PATHAUTH3 R2.2 (SR10269): every unbound medium is the new session's. Review C6: the principal's ended mark is lifted
+    crate::fs::volbind::on_login(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // PATHAUTH3 R2.2 (SR10269): every unbound medium is the new session's
     // M2: `/home/<name>` exists from the first login on — created here, on the EL0 FAT volume. A volume
     // that cannot take the write (read-only, vetoed) still opens the session: the home is owed, not the
     // login, and the witness line names the refusal.
-    let mut home_unset: Option<UsersError> = None; crate::fs::pathauth::home_unverified_set(Some(alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id))); if ensure_home(name).map_err(|e| home_unset = Some(e)).is_ok() { crate::fs::pathauth::home_unverified_set(None); } if let Some(e) = home_unset {
+    let mut home_unset: Option<UsersError> = None; crate::fs::pathauth::home_unverified_set(Some(alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id))); linux_begin_for(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); /* review C6: the ended mark is lifted; review dfa26850e C2: only after the new unverified mark is set */ if ensure_home(name).map_err(|e| home_unset = Some(e)).is_ok() { crate::fs::pathauth::home_unverified_set(None); } if let Some(e) = home_unset {
         serial_println!("[users] home=/home/{} NOT created reason={} volume={}", core::str::from_utf8(name).unwrap_or("?"), users_reason(e), store_mount().map(|f| f.volume_fingerprint().0).unwrap_or(0)); home_unverified_begin(name, id); // SECLOGIN M6: the serial, 0 when the volume itself could not be mounted. Review B2 (SR10269): the home is not granted by name this session
     }
     {
