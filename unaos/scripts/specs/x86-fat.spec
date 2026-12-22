@@ -359,7 +359,7 @@ FORBID FATREPLACE:.*-> SKIP
 REQUIRE :: TRASHWRITE: first=Ok\("replace"\) second=Ok\("replace"\) back=true -> PASS ::
 FORBID :: TRASHWRITE: .* -> (FAIL|SKIP)
 # PATHREADCOST (SR10302): 64 reads by path build the mount table only when a volume changed (`tests mountcache`).
-REQUIRE :: MOUNTCACHE: reads=64/64 builds=[0-9]+ changes=[0-9]+ forced=[0-9]+/8 same=true -> PASS ::
+REQUIRE :: MOUNTCACHE: reads=64/64 held=true builds=[0-9]+ changes=[0-9]+ forced=[1-8]/8 same=true mid=ok clone=ok list=ok usb=ok swap=ok remount=(ok|skip) root=[a-z]+ -> PASS ::
 FORBID :: MOUNTCACHE: .* -> (FAIL|SKIP)
 REQUIRE :: PREFSBUSY: strict=err loan=true -> PASS ::
 FORBID :: PREFSBUSY: .* -> (FAIL|SKIP)

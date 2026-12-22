@@ -367,9 +367,100 @@ pub fn others(s: &Survey) -> Vec<Home> {
     keep
 }
 
-/// `tests mountcache`: 64 reads by path, each asking for the table as a syscall does. RED when a table was built for any
-/// reason but a change of generation, when a declared change does not build one, or when the held table and a built one
-/// name different mounts. `before` is the same ask with the held table refused each time (the cost every call had).
+/// Every mount as the volume it names: prefix, volume, root inside it, FAT source, and the identity read from the medium.
+#[cfg(feature = "witness")]
+fn describe(mt: &MountTable) -> Vec<String> {
+    mt.prefixes()
+        .iter()
+        .map(|p| match mt.resolve(p) {
+            Ok((b, _)) => alloc::format!(
+                "{}={}:{}:{}:{:?}",
+                p,
+                b.volume_name(),
+                b.mount_root(),
+                b.fat_source().map_or("-", |s| s.name()),
+                b.volume_id()
+            ),
+            Err(e) => alloc::format!("{}={:?}", p, e),
+        })
+        .collect()
+}
+
+/// Did `f` move the generation?
+#[cfg(feature = "witness")]
+fn moves(f: impl FnOnce()) -> bool {
+    let g = generation();
+    f();
+    generation() != g
+}
+
+/// A volume recorded from another disk at the same index, slot and size is dropped and the right one kept; a root whose
+/// disk was replaced stands only by its volume serial. Over the root's own disk; `None` when that is not on USB.
+#[cfg(feature = "witness")]
+fn swap_leg(root: &Found) -> Option<bool> {
+    let disk = UsbNow::read().of(root.source)?;
+    let other = DiskId { attach: disk.attach.wrapping_add(1 << 32), ..disk };
+    let home = |disk| Home {
+        source: root.source,
+        point: String::new(),
+        name: String::new(),
+        label_raw: [0; 11],
+        altered: false,
+        unafs: false,
+        vol_id: root.vol_id,
+        disk: Some(disk),
+    };
+    let (keep, gone) = split_here(alloc::vec![home(disk), home(other)]);
+    let stands = |vol_id| root_here(&Found { vol_id, disk: Some(other), ..root.clone() });
+    Some(keep.len() == 1 && keep[0].disk == Some(disk) && gone.len() == 1 && stands(root.vol_id) && !stands(!root.vol_id))
+}
+
+/// Two disks of one slot and size, one after the other, through the registry's own publish and retract: each moves the
+/// generation and the second is not the first. `None` when entry 0 is empty (a publish there would claim the global slot).
+#[cfg(feature = "witness")]
+fn usb_leg() -> Option<bool> {
+    use crate::drivers::block::{publish_usb_geometry_lun, unpublish_usb_geometry, usb_publish_gen, BlockDeviceInfo};
+    const SLOT: u8 = 0xFD;
+    usb_id(0)?;
+    let dev = BlockDeviceInfo { slot_id: SLOT, block_size: 512, num_blocks: 64, vendor: *b"UNAOS-FX", product: *b"MOUNTCACHE SWAP " };
+    let mut ids = [None; 2];
+    let mut ok = true;
+    for id in ids.iter_mut() {
+        let mut ix = MAX_USB_DISKS;
+        ok &= moves(|| ix = publish_usb_geometry_lun(dev, 0));
+        *id = usb_id(ix);
+        ok &= id.is_some_and(|d| d.here());
+        ok &= moves(|| {
+            unpublish_usb_geometry(SLOT, usb_publish_gen());
+        });
+        ok &= id.is_some_and(|d| !d.here());
+    }
+    Some(ok && ids[0] != ids[1])
+}
+
+/// The live UnaFS mount dropped, then bound again: each is declared. `None` on a FAT root.
+#[cfg(feature = "witness")]
+fn remount_leg(mt: &MountTable) -> Option<bool> {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    if mt.volume_name("/").is_ok_and(|n| n == "native") {
+        let dropped = moves(crate::fs::unafs::force_remount);
+        let bound = moves(|| {
+            let _ = crate::fs::unafs::bind_now();
+        });
+        return Some(dropped && bound);
+    }
+    let _ = mt;
+    None
+}
+
+/// `tests mountcache`: 64 reads by path, each asking for the table as a syscall does, counted by what THIS task's asks
+/// were given. RED when no ask is answered from a held table, when an ask builds without a change of generation, when a
+/// change does not build, when the held table names other volumes than a new one, or when a leg fails:
+/// * `mid` — a change in the middle of a build: that table is not held;
+/// * `clone` — an edit to a caller's table is not seen by the next caller;
+/// * `list` — a write to a [`Tracked`] list is a change, a read is not;
+/// * `usb`, `swap`, `remount` — see [`usb_leg`], [`swap_leg`], [`remount_leg`].
+/// `before` is the same ask with the held table refused each time: the cost every call had.
 #[cfg(feature = "witness")]
 pub fn selftest() {
     const ASKS: u64 = 64;
@@ -377,7 +468,7 @@ pub fn selftest() {
     const BLOCK: usize = 32 * 1024;
     let us = crate::hidstall::now_us;
     let survey = crate::fs::bootdisk::survey();
-    let Some(root) = survey.root else {
+    let Some(root) = &survey.root else {
         serial_println!(":: MOUNTCACHE: no root bound -> SKIP ::");
         return;
     };
@@ -388,52 +479,80 @@ pub fn selftest() {
     // The kernel's own image: the one file every bound root has.
     let path = alloc::format!("/boot{}", root.path);
 
-    let mut ask_us = 0;
-    let (b0, p0) = (BUILDS.load(Ordering::Relaxed), PROBED.load(Ordering::Relaxed));
+    let (mut ask_us, mut forced) = (0, 0);
+    let p0 = PROBED.load(Ordering::Relaxed);
     for _ in 0..FORCED {
         changed();
         let t = us();
-        let _ = table();
+        forced += table().built as u64;
         ask_us += us().saturating_sub(t);
     }
-    let forced = BUILDS.load(Ordering::Relaxed) - b0;
     let (before_us, before_sectors) = (ask_us / FORCED, (PROBED.load(Ordering::Relaxed) - p0) / FORCED);
 
-    let _ = table();
+    // Another task's change may fall between the two asks; eight in a row are a table that is never held.
+    let held = (0..8).any(|_| {
+        let _ = table();
+        !table().built
+    });
     let fresh = {
         let mut mt = MountTable::new();
         crate::fs::bootdisk::bind(&mut mt);
         mt
     };
-    let same = table().mt.prefixes() == fresh.prefixes();
+    let mt = table().mt;
+    let (was, now) = (describe(&mt), describe(&fresh));
+    let same = was == now;
+    if !same {
+        serial_println!("[mountcache] held={:?} new={:?}", was, now);
+    }
 
-    let (g1, b1, p1) = (generation(), BUILDS.load(Ordering::Relaxed), PROBED.load(Ordering::Relaxed));
-    let (mut read, mut bytes, mut read_us) = (0u64, 0u64, 0u64);
+    let (g1, p1) = (generation(), PROBED.load(Ordering::Relaxed));
+    let (mut read, mut bytes, mut read_us, mut builds) = (0u64, 0u64, 0u64, 0u64);
     ask_us = 0;
     for i in 0..ASKS {
         let t = us();
-        let mt = table().mt;
+        let a = table();
         let t1 = us();
         ask_us += t1.saturating_sub(t);
+        builds += a.built as u64;
         let off = i * BLOCK as u64;
-        if let Ok(b) = mt.stat(&path).and_then(|s| mt.read(&path, off.min(s.size.saturating_sub(1)), BLOCK)) {
+        if let Ok(b) = a.mt.stat(&path).and_then(|s| a.mt.read(&path, off.min(s.size.saturating_sub(1)), BLOCK)) {
             read += 1;
             bytes += b.len() as u64;
         }
         read_us += us().saturating_sub(t1);
     }
-    let builds = BUILDS.load(Ordering::Relaxed) - b1;
     let g2 = generation();
-    let moves = (g2.0 - g1.0) + (g2.1 - g1.1);
+    let changes = (g2.0 - g1.0) + (g2.1 - g1.1) + (g2.2 != g1.2) as u64;
     let after_sectors = PROBED.load(Ordering::Relaxed) - p1;
     serial_println!(
         "[mountcache] table per ask: before={}us sectors={} after={}us sectors={} (read+stat {}us per 32 KiB block, {} bytes) boot: builds={} hits={}",
         before_us, before_sectors, ask_us / ASKS, after_sectors / ASKS, read_us / ASKS, bytes,
         BUILDS.load(Ordering::Relaxed), HITS.load(Ordering::Relaxed)
     );
-    let pass = read == ASKS && builds <= moves && forced >= FORCED && same;
+
+    let mid = (0..3).any(|_| {
+        changed();
+        let _ = table_with(changed);
+        let now = generation();
+        crate::arch::without_interrupts(|| HELD.lock().as_ref().map_or(true, |h| h.at != now))
+    });
+    let clone = {
+        let mut mine = table().mt;
+        mine.unmount("/boot") && !mine.prefixes().contains(&"/boot") && describe(&table().mt) == was
+    };
+    let list = {
+        let l = Tracked::new(0u32);
+        moves(|| *l.lock() += 1) && (0..3).any(|_| !moves(|| assert!(*l.lock() == 1)))
+    };
+    let legs = [("mid", Some(mid)), ("clone", Some(clone)), ("list", Some(list)), ("usb", usb_leg()), ("swap", swap_leg(root)), ("remount", remount_leg(&mt))];
+    let mut said = String::new();
+    for (n, v) in legs {
+        said.push_str(&alloc::format!(" {}={}", n, match v { Some(true) => "ok", Some(false) => "BAD", None => "skip" }));
+    }
+    let pass = read == ASKS && held && builds <= changes && builds < ASKS && forced > 0 && same && !legs.iter().any(|(_, v)| *v == Some(false));
     serial_println!(
-        ":: MOUNTCACHE: reads={}/{} builds={} changes={} forced={}/{} same={} -> {} ::",
-        read, ASKS, builds, moves, forced, FORCED, same, if pass { "PASS" } else { "FAIL" }
+        ":: MOUNTCACHE: reads={}/{} held={} builds={} changes={} forced={}/{} same={}{} root={} -> {} ::",
+        read, ASKS, held, builds, changes, forced, FORCED, same, said, mt.volume_name("/").unwrap_or_default(), if pass { "PASS" } else { "FAIL" }
     );
 }
