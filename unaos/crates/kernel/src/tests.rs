@@ -2113,10 +2113,15 @@ fn undomove_selftest() {
     let base = format!("{}/UndoMoveTest", home);
     // FIXTURESAFE (SR10275): the folder is this run's own (made below by op_mkdir, an exclusive create) or the fixture
     // SKIPs and leaves it as it is; before, an existing <home>/UndoMoveTest tree was deleted whole first.
-    if t.stat(&base).is_ok() {
-        serial_println!(":: UNDOMOVE: -> SKIP reason=folder-exists path={} ::", base);
+    if crate::fs::fixture::taken(&t, &base) {
+        serial_println!(":: UNDOMOVE: -> SKIP reason=folder-exists path={} {} ::", base, crate::fs::fixture::LEFTOVER);
         return;
     }
+    // The person's Trash as it was: an item already there (one trashed from an earlier folder of this name included) is
+    // never restored, deleted or counted. The run's own items are the ones added since, from inside `base/`.
+    let before_run: alloc::vec::Vec<String> = crate::fs::trash::entries().into_iter().map(|e| e.name).collect();
+    let inside = format!("{}/", base);
+    let run_made = |e: &crate::fs::trash::Entry| e.orig.starts_with(&inside) && !before_run.contains(&e.name);
     let saved = undo::fixture_take();
     let (a, b) = (format!("{}/A", base), format!("{}/B", base));
     let (mv, mv_to) = (format!("{}/MOVE.TXT", a), format!("{}/MOVE.TXT", b));
@@ -2124,7 +2129,8 @@ fn undomove_selftest() {
     let gone = format!("{}/GONE.TXT", a);
     let nf = format!("{}/NEWDIR", a);
     let mk = |p: &str| t.create(p, NodeKind::File, P).and_then(|_| t.write(p, 0, p.as_bytes(), P)).is_ok();
-    let made = ops::op_mkdir(&base).is_ok() && ops::op_mkdir(&a).is_ok() && ops::op_mkdir(&b).is_ok() && mk(&mv) && mk(&rn) && mk(&gone);
+    let made_base = ops::op_mkdir(&base).is_ok(); // only then is anything at `base` this run's to delete
+    let made = made_base && ops::op_mkdir(&a).is_ok() && ops::op_mkdir(&b).is_ok() && mk(&mv) && mk(&rn) && mk(&gone);
     let at = |p: &str| t.stat(p).is_ok();
     let fwd = || at(&mv_to) && !at(&mv) && at(&rn_to) && !at(&rn) && !at(&gone) && at(&nf);
     let back = || at(&mv) && !at(&mv_to) && at(&rn) && !at(&rn_to) && at(&gone) && !at(&nf);
@@ -2143,13 +2149,15 @@ fn undomove_selftest() {
     let before = undo::depth().0;
     let refused = (filled && undo::undo() == Err("not-empty") && undo::depth().0 + 1 == before && at(&nf)) as u32;
     // clean-up: the trashed file out of the Trash, then the scratch tree
-    for e in crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base)) {
+    for e in crate::fs::trash::entries().into_iter().filter(|e| made_base && run_made(e)) {
         if crate::fs::trash::restore(&e.name).is_ok() {
             let _ = ops::op_delete(&e.orig);
         }
     }
-    let _ = ops::op_delete(&base);
-    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| e.orig.starts_with(&base)).count();
+    if made_base {
+        let _ = ops::op_delete(&base);
+    }
+    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| run_made(e)).count();
     undo::fixture_put(saved);
     serial_println!("[undomove] made={} verbs={} fwd={} back={} fwd_again={} filled={} base={}", made, verbs_ok, fwd1, back_ok, fwd2, filled, base);
     let pass = pushed == 4 && fwd1 && undone == 4 && back_ok && redone == 4 && fwd2 && refused == 1 && leftovers == 0;
@@ -4659,7 +4667,8 @@ fn trashtoast_selftest() {
     let dnd = dnd_made && d_ok && d_toasts == 1 && d_entries == 1 && d_gone && d_undone && d_single;
     // clean-up: the fixture's own items still in the Trash (from its folder, and not there before it ran) come back
     // into its folder, and then the folder goes (its contents are the fixture's own files)
-    let own = |e: &crate::fs::trash::Entry| e.orig.starts_with(&base) && !before.contains(&e.name);
+    let inside = format!("{}/", base);
+    let own = |e: &crate::fs::trash::Entry| e.orig.starts_with(&inside) && !before.contains(&e.name);
     for e in crate::fs::trash::entries().into_iter().filter(|e| own(e)) {
         let _ = crate::fs::trash::restore(&e.name);
     }

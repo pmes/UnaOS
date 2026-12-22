@@ -45,7 +45,7 @@ shell.rs	shell_relics_native_witness	unlink	2	shell.relics.mv.xvol: XVOL.TXT pre
 tests.rs	fileversions_face	op_delete	1	FILEVERSIONS face: <home>/VersionsFace.txt present answers skip; the delete is of the run's own file
 tests.rs	fileversions_face	unlink	1	FILEVERSIONS face: the versions copy op_open_version made this run
 tests.rs	undokeys_selftest	op_delete	1	UNDOKEYS: <home>/UndoKeysTest taken (or a failed check) SKIPs; the delete runs only when this run's own op_mkdir made the folder
-tests.rs	undomove_selftest	op_delete	2	UNDOMOVE: <home>/UndoMoveTest present SKIPs; op_mkdir made it fresh, so the tree (and the restored items from it) is the run's
+tests.rs	undomove_selftest	op_delete	2	UNDOMOVE: the folder delete runs only when this run's own op_mkdir made it; a Trash item is restored and deleted only when it was not in the Trash before the run and came from inside <home>/UndoMoveTest/
 unaapp.rs	acl_leg	unlink	1	UNAAPP acl: /apps/UNAPROBE.TXT present answers skip; the unlink is of an anon create the wall wrongly admitted
 video/quarry/columns.rs	quarryio_selftest	op_delete	2	QUARRYIO: <home>/QIOTMP present SKIPs; op_mkdir made it fresh, so the tree is the run's
 video/quarry/dragdrop.rs	selftest	op_delete	1	DRAGDROP: <home>/DragDropTest present SKIPs; op_mkdir made it fresh
