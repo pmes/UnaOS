@@ -114,3 +114,27 @@ X86, `./arroyo test-zenbook 420`, rc=1, end marker reached.
     :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=3 final=0 masked_binds=0 -> PASS ::
   Missing: I8042, WPA2KAT, both missing on the base lane. FAIL lines: I8042, INPUTSTALL, PTRPRESS, USBSTOR, WCPAR, [wc-d], all on the base's
   list. SHARD-PRESS and ROWKEEP do not run in this lane.
+
+
+AFTER THE FINAL CONFIRM (code f14d32833). Type-check rc=0 at that code: pi, virt, orin, x86 with ehcihid,sdhcblk,smolnet,wc,sdwrite.
+
+ORIN BANNER: the same `esp-jetson` build at 22dd6f347 ends rc=1 on the same two rows, `holocron` and `desktop_firmware`. Not this branch's.
+
+PI, desktop image as above, 300 s walls. The first forms of the fold pickup did harm:
+    form                                              folds   red beside the usual rows
+    b503fc9d4 every fold, at the next look              824   wc-i reopen, wc-j vacate
+    76b966111 no pass begun since the last look        1181   OVERLAYS
+    the same, and damage still owed                     814   wc-i reopen, OVERLAYS (glass took 102)
+    the last source with the pickup switched off         97   none
+    f14d32833 quiet for 48 ms, damage still owed        139   wc-j vacate, OVERLAYS (glass=0; built before the commit, same source)
+Then the last form and the same source with the pickup off, two emulators side by side, each on its own card, three rounds:
+    round   pickup on                                 pickup off
+    11      81 folds, none                            74 folds, none
+    12      143 folds, none                           157 folds, none
+    13      123 folds, wc-i reopen, wc-j vacate       93 folds, wc-j vacate
+Three earlier rounds count for "off" only (the "on" kernel had the other kernel's card and found no root): one of the three had OVERLAYS
+red. wc-i reopen was never red with the pickup off. In every boot of the last form glass=0: the pickup has not been seen to act.
+Round 13, pickup on, kernel8.img sha256 7ef5cd0564689dd30f67e086ff1c7940f34c24aa0c74bc4e0a0aae59fd786cfb:
+    :: SHARD-PRESS: menu=250x171+0+34 panel=640x480 routed=true(open) opened=true painted=true dismissed=true(dismiss) closed=true erased=true paint_ms=41 erase_ms=12 bound_ms=100 :: PASS ::
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12304 min_task=bootlist-probe of=16384 task=bootlist-probe -> PASS ::
+    [wc-j] retile survivor=5 moved=true painted=true live=true old_desktop=true (3/3) -> PASS covered=3 paint_ms=0 live_ms=0
