@@ -8270,7 +8270,14 @@ pub mod writeheal {
                         if refused && super::super::shut() {
                             PAUSED_N.fetch_add(1, Ordering::Relaxed);
                         }
-                        crate::arch::sched::sleep_ticks(150);
+                        // The busy pause is shorter than a program's wait. The error goes on until the volume is read-only, so a write
+                        // that waited, and those after it, are refused, until the new mount.
+                        let t0 = crate::arch::ms();
+                        while n % 2 == 1 && !super::super::latched() && crate::arch::ms().saturating_sub(t0) < 15_000 {
+                            crate::arch::sched::sleep_ticks(50);
+                            save();
+                        }
+                        crate::arch::sched::sleep_ticks(if n % 2 == 1 { 400 } else { 150 });
                         WHO.store(0, Ordering::Release);
                         open();
                         crate::arch::sched::sleep_ticks(150);
