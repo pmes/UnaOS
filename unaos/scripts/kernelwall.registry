@@ -192,6 +192,7 @@ file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the seri
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fat/replace.rs KERNEL size=75897 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
+file fs/mountcache.rs KERNEL size=3737 mods=0 mentions=0 tokens=0 ledger=SR10302 -- the held mount table and its generation: the namespace every path syscall resolves in
 file fs/mod.rs KERNEL size=1303 mods=30 mentions=0 tokens=0 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
 file fs/unafsgrow.rs KERNEL size=2666 mods=0 mentions=0 tokens=0 -- the unafs grow path (filesystem)
@@ -467,7 +468,7 @@ file net_fetch.rs APP-DEBT ceiling=2379 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R1
 file pwwire.rs APP-DEBT ceiling=3162 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=6 tokens=2 -- the shell's password table applied to the console wire (the wire stays kernel; split owed)
 file ring3abi.rs APP-DEBT ceiling=3210 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (shell.rs 2) (split owed: the kernel part stays)
 file serialdoor.rs APP-DEBT ceiling=7206 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (shelltask.rs 6, shell.rs 1) (split owed: the kernel part stays)
-file shell.rs APP-DEBT ceiling=169202 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
+file shell.rs APP-DEBT ceiling=169039 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
 file shelltask.rs APP-DEBT ceiling=14487 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
 file shellux.rs APP-DEBT ceiling=6548 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
 file video/helpwin.rs APP-DEBT ceiling=11092 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 -- the shell, its task, its line editor and its help
@@ -680,6 +681,15 @@ mitem drivers/xhci/usbnet.rs::raw_rx kernel -- the USB NIC raw rx/tx
 mitem drivers/xhci/usbnet.rs::raw_tx kernel -- the USB NIC raw rx/tx
 mitem fs/bootdisk.rs::UNTITLED kernel -- the boot disk: volume label and AHCI boot self-test
 mitem fs/bootdisk.rs::ahciboot_selftest kernel -- the boot disk: volume label and AHCI boot self-test
+mitem fs/bootdisk.rs::Verdict kernel -- the held mount table (PATHREADCOST SR10302): which disk is the root
+mitem fs/bootdisk.rs::bind kernel -- the held mount table (PATHREADCOST SR10302): builds the table
+mitem fs/bootdisk.rs::locate kernel -- the held mount table (PATHREADCOST SR10302): which disk is the root
+mitem fs/bootdisk.rs::survey kernel -- the held mount table (PATHREADCOST SR10302): which disk is the root
+mitem fs/unafs.rs::carries_volume kernel -- the held mount table (PATHREADCOST SR10302): does the root disk carry a UnaFS volume
+mitem hidstall.rs::now_us kernel -- the monotonic microsecond clock, read by the mount table fixture
+mitem fs/unafs.rs::root_locked kernel -- the held mount table (PATHREADCOST SR10302): no table is held while the keyed root is locked
+mitem fs/vfs.rs::hotplug_names kernel -- the held mount table (PATHREADCOST SR10302): the camera volumes attached now
+mitem drivers/block.rs::usb_publish_gen kernel -- the held mount table (PATHREADCOST SR10302): the USB registry generation is half of the key
 mitem fs/bootlog.rs::divert kernel -- the boot log divert
 mitem fs/bootlog.rs::divert_on_worker kernel -- the boot log divert
 mitem fs/fat.rs::BlockSource kernel -- the FAT driver: mount, entries, errors
@@ -856,7 +866,7 @@ group INSTALLER ceiling=341290
 group LUMEN ceiling=38585
 group MATRIX ceiling=575185
 group MICA ceiling=20727
-group MIDDEN ceiling=641760
+group MIDDEN ceiling=641597
 group NET ceiling=45573
 group PRINCIPIA ceiling=503931
 group PULSE ceiling=39248
@@ -868,7 +878,7 @@ group TESTS ceiling=321354
 group VEIN ceiling=14195
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8790465
+total app-debt-size=8790302
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
