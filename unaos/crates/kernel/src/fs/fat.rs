@@ -2398,7 +2398,7 @@ impl FatFs {
                     buf[within..within + 4].copy_from_slice(&v.to_le_bytes());
                 }
             }
-            if let Err(e) = self.wr_sector(lba, &buf) { return Err(self.fat_word_rollback(sec, within, &olds[..=f as usize], e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
+            if let Err(e) = self.wr_sector(lba, &buf) { if f == 0 && e == FatError::Busy { return Err(e); } /* READSIDE9 (SR10256): copy 0's claim refused = nothing written: a retry (`with_fat_lock_src`), never a rollback on the same busy device, which answered Io */ return Err(self.fat_word_rollback(sec, within, &olds[..=f as usize], e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
             FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // SDHCMULTI2
         }
         Ok(())
