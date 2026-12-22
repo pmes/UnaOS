@@ -277,15 +277,16 @@ pub const MAX_DEPTH: u32 = 4;
 pub const MAX_ENTRIES: u32 = 4096;
 
 // The image entry point, defined in the BINARY crate (`main.rs`) under `#[unsafe(no_mangle)]` on all
-// three targets. Declared here, never CALLED here — only its address is ever taken.
+// three targets. Declared here, never CALLED here — only its address is ever taken. A `static`, as `prof.rs` and
+// `mmu_wxn.rs` declare it: a second KIND of the same name in one codegen unit links as `_start.1`, which nobody defines.
 unsafe extern "C" {
-    fn _start();
+    static _start: u8;
 }
 
 /// The runtime address of the comparison window: `_start`.
 #[inline]
 pub fn window_addr() -> usize {
-    _start as *const () as usize
+    &raw const _start as usize
 }
 
 // =====================================================================================
