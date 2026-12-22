@@ -1,0 +1,18 @@
+01-insert-glued-in: 960x600
+keys: x, b (the insert glued into the plate's study)
+
+[panel] STUDY T1 OF PLATE, INSERT GLUED
+[panel] TOGETHER: ELEMENT SIZE H 2.5 MM, 4
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE
+[panel] 310 MPA, RECALLED); INSERT HAS M2:
+[panel] STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA,
+[panel] RECALLED)
+[panel] SUPPORT ROOT: FIXED ON [SWEPT EXTRUDE
+[panel] S1L4] (PLANE, 100.0 MM²)
+[panel] LOAD PULL: FORCE [4000 0 0] N ON [SWEPT
+[panel] EXTRUDE S1L2] (PLANE, 100.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD

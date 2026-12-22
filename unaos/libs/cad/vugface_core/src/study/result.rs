@@ -39,7 +39,13 @@ pub fn shown_of(id: String, text: String, solved: Solved, secs: f64) -> Result<S
     let surface = Arc::new(Model::from_triangles(&pos, &tris)?);
     let vm = &solved.result.nodal_von_mises;
     let singular = solved.peak.singular.is_some();
-    let z = if singular { zone(&solved) } else { vec![false; m.nodes.len()] };
+    // FEA-MULTIMATERIAL (SR1588): over several bodies the zone is every body's own (its singular peak, a bond's edge).
+    let z = match solved.bodies.is_empty() {
+        false => bonded::zone(&solved),
+        true if singular => zone(&solved),
+        true => vec![false; m.nodes.len()],
+    };
+    let singular = singular || z.iter().any(|&x| x);
     let lo = vm.iter().cloned().fold(f64::INFINITY, f64::min);
     let top = if singular { vm.iter().zip(&z).filter(|(_, inz)| !**inz).map(|(v, _)| *v).fold(f64::NEG_INFINITY, f64::max) } else { solved.result.worst.von_mises };
     let span = (top - lo).max(f64::MIN_POSITIVE);
@@ -210,7 +216,10 @@ pub fn result_reading<X: Face>(view: &View<X>, s: &Shown, m: &Model, tri: u32, p
     let on = s.tri_face.get(tri as usize).and_then(|&fid| result_statement(view, s, fid)).map(|w| format!("; on {w}")).unwrap_or_default();
     let at = format!("at ({}, {}, {}) mm", num(x0[0]), num(x0[1]), num(x0[2]));
     if s.singular && s.zone.get(ns[near] as usize).copied().unwrap_or(false) {
-        let sentence = s.solved.peak.sentences().into_iter().next().unwrap_or_default();
+        let sentence = match s.solved.bodies.is_empty() {
+            true => s.solved.peak.sentences().into_iter().next().unwrap_or_default(),
+            false => bonded::zone_words(&s.solved, ns[near] as usize),
+        };
         return Reading { at: x0, words: format!("{at}: {sentence}{on}") };
     }
     let vm = &s.solved.result.nodal_von_mises;
@@ -223,7 +232,16 @@ pub fn result_reading<X: Face>(view: &View<X>, s: &Shown, m: &Model, tri: u32, p
 
 pub(super) fn result_statement<X: Face>(view: &View<X>, s: &Shown, fid: Id) -> Option<String> {
     let c = cache(view)?;
-    let k = c.studies.iter().find(|x| x.id == s.id).and_then(|x| c.bodies.iter().position(|b| *b == x.of))? as u32;
+    let x = c.studies.iter().find(|x| x.id == s.id)?;
+    // FEA-MULTIMATERIAL (SR1588): over several bodies the Id says which.
+    let (of, fid) = match s.solved.bodies.is_empty() {
+        true => (x.of.clone(), fid),
+        false => {
+            let (b, own) = volmesh_core::bonded::body_of_id(fid);
+            (x.bodies().get(b)?.clone(), own)
+        }
+    };
+    let k = c.bodies.iter().position(|b| *b == of)? as u32;
     statement_on(view, k, fid)
 }
 
@@ -284,8 +302,10 @@ pub fn click<X: Face>(view: &mut View<X>, x: f64, y: f64) -> Option<bool> {
                     view.study.status = Some(("that face has no durable word in this document".into(), true));
                     return Some(true);
                 };
+                let on = bonded::picked_on(view, k);
                 if let Mode::Draft(dd) = &mut view.study.mode {
                     dd.face = Some(word);
+                    dd.on = on;
                 }
                 return Some(next_step(view));
             }

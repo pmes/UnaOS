@@ -20,6 +20,12 @@ pub enum EstimateFrom {
 /// material `lib`, `e` the peak's estimate: within [1 / (1 + e), 1 / (1 - e)] it is "close to 1" and nothing is said
 /// of yielding; below, "the part yields at the peak"; above, "the part does not yield". The band's figure is named.
 pub fn safety_words(factor: f64, strength: f64, field: &str, lib: &str, recalled: bool, e: f64, from: EstimateFrom) -> String {
+    safety_words_of("the part", factor, strength, field, lib, recalled, e, from)
+}
+
+/// [`safety_words`] of `who` (FEA-MULTIMATERIAL SR1588: one body of several, by its id).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn safety_words_of(who: &str, factor: f64, strength: f64, field: &str, lib: &str, recalled: bool, e: f64, from: EstimateFrom) -> String {
     let lo = 1.0 / (1.0 + e);
     let hi = if e < 1.0 { 1.0 / (1.0 - e) } else { f64::INFINITY };
     let est = match from {
@@ -28,11 +34,11 @@ pub fn safety_words(factor: f64, strength: f64, field: &str, lib: &str, recalled
     };
     let head = format!("factor of safety {} against {field} {} MPa ({lib}{})", num(factor), plain(strength), if recalled { ", recalled" } else { "" });
     if factor < lo {
-        format!("{head}: below 1 by more than {est}: the part yields at the peak")
+        format!("{head}: below 1 by more than {est}: {who} yields at the peak")
     } else if factor > hi {
-        format!("{head}: above 1 by more than {est}: the part does not yield")
+        format!("{head}: above 1 by more than {est}: {who} does not yield")
     } else {
-        format!("{head}: close to 1: within {est}, it cannot be said whether the part yields")
+        format!("{head}: close to 1: within {est}, it cannot be said whether {who} yields")
     }
 }
 
@@ -43,6 +49,9 @@ pub fn safety_words(factor: f64, strength: f64, field: &str, lib: &str, recalled
 pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     if view.study.forces {
         return force_lines(view, s);
+    }
+    if !s.solved.bodies.is_empty() {
+        return bonded::lines(view, s); // FEA-MULTIMATERIAL (SR1588)
     }
     let r = &s.solved.result;
     let mut out = s.solved.peak.sentences();
@@ -87,10 +96,17 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
             out.push(format!("beyond linear: the largest displacement {} mm passes {} mm (a share of the body's size); a linear study assumes small ones", num(o.displacement.value), num(o.displacement.limit)));
         }
     }
-    // The coarse-mesh flags, one sentence per (measure, have, want), its faces named.
+    out.extend(coarse_lines(view, s.solved.mesh.mesh(), &r.coarse));
+    out.push(format!("{} degrees of freedom, solved in {} s", r.cost.dofs, num(s.secs)));
+    out
+}
+
+/// The coarse-mesh flags of a mesh, one sentence per (measure, have, want), its faces named.
+pub(super) fn coarse_lines<X: Face>(view: &View<X>, mesh: &volmesh_core::VolMesh, coarse: &[fea_core::MeshTooCoarse]) -> Vec<String> {
+    let mut out = Vec::new();
     let mut groups: Vec<(fea_core::Measure, f64, f64, Vec<String>)> = Vec::new();
-    for c in &r.coarse {
-        let word = s.solved.mesh.mesh().face_ref(c.face).ok().and_then(|rf| doc_core::face_word(&view.design.journal.doc, &rf)).unwrap_or_else(|| "a face".into());
+    for c in coarse {
+        let word = mesh.face_ref(c.face).ok().and_then(|rf| doc_core::face_word(&view.design.journal.doc, &rf)).unwrap_or_else(|| "a face".into());
         match groups.iter_mut().find(|g| g.0 == c.measure && g.1 == c.have && g.2 == c.want) {
             Some(g) => g.3.push(word),
             None => groups.push((c.measure, c.have, c.want, vec![word])),
@@ -103,7 +119,6 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         };
         out.push(format!("mesh coarser than asked: {} element edges {what} on {} ({} wanted)", count(have), faces.join(", "), count(want)));
     }
-    out.push(format!("{} degrees of freedom, solved in {} s", r.cost.dofs, num(s.secs)));
     out
 }
 
@@ -327,7 +342,7 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
         let (px, py) = (px as f32, py as f32);
         if px >= 0.0 && px < x0 && py >= 0.0 && py < h {
             l.ring = Some((px, py));
-            let label = match s.singular {
+            let label = match s.solved.peak.singular.is_some() {
                 true => "peak: not a reliable number (below)".to_string(),
                 false => format!("peak {} MPa", num(s.solved.result.worst.von_mises)),
             }

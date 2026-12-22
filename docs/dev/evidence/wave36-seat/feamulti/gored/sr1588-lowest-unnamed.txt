@@ -1,0 +1,7 @@
+GO-RED sr1588-lowest-unnamed: bonded.rs: `            b.of,
+            if silent` -> `            "the assembly",
+            if silent`
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.44s
+test the_result_says_each_body_by_its_own_strength_and_names_the_lowest ... FAILED
+thread 'the_result_says_each_body_by_its_own_strength_and_names_the_lowest' (18911) panicked at unaos/libs/cad/vugface_core/tests/study_bonded.rs:71:26:
+restored, byte-identical

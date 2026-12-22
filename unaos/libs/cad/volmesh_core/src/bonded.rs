@@ -31,8 +31,8 @@ use brep_core::{Brep, CoEdge, Edge, Id, Loop, Surface, Vertex, Where, point_in_s
 use core::fmt;
 use geom_core::{Tol, Vec3};
 
-/// A body's place in the whole's Ids: the arena's entity `id` of body `b` (each body mints its Ids from 1).
-fn arena_id(b: usize, id: Id) -> Id {
+/// A body's place in the whole's Ids: entity `id` of body `b` (each body mints its Ids from 1); [`body_of_id`] reads it.
+pub fn arena_id(b: usize, id: Id) -> Id {
     Id(((b as u64 + 1) << 40) | id.0)
 }
 

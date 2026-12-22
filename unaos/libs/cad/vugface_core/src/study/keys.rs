@@ -67,7 +67,7 @@ pub(super) fn choose_key<X: Face>(view: &mut View<X>, what: Choice, at: usize, k
             }
             c => {
                 let what = kind_default(c, at);
-                view.study.mode = Mode::Draft(Draft { what, face: None, step: 0, text: String::new(), flag: 0, replaces: None });
+                view.study.mode = Mode::Draft(Draft { what, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces: None });
                 enter_step(view);
             }
         },
@@ -194,6 +194,7 @@ pub(super) fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey
         ("k", _) => Some(run(view, Some(false))),
         ("K", _) => Some(run(view, Some(true))),
         ("v", _) => Some(toggle_deformed(view)),
+        ("b", _) => Some(bonded::glue_next(view)), // FEA-MULTIMATERIAL (SR1588)
         ("n", _) => Some(toggle_forces(view)),
         // FEA-KINDS (SR1495): the previous / next mode of a natural-frequency or buckling result.
         ("[", _) | ("]", _) if kind_current(view) => {
@@ -227,7 +228,7 @@ pub(super) fn enter_row<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
                 Some(Stmt::Study { kind, modes, .. }) => (*kind, *modes),
                 _ => (None, None),
             };
-            view.study.mode = Mode::Draft(Draft { what: What::Study { h, quarter, kind, modes }, face: None, step: 0, text: String::new(), flag: 0, replaces: Some(i) });
+            view.study.mode = Mode::Draft(Draft { what: What::Study { h, quarter, kind, modes }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces: Some(i) });
             enter_step(view);
             true
         }
@@ -250,7 +251,8 @@ pub(super) fn enter_row<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
                 Stmt::Load { kind, face, .. } => (What::Load(kind.clone()), face.clone()),
                 _ => return false,
             };
-            view.study.mode = Mode::Draft(Draft { what, face, step: 0, text: String::new(), flag: 0, replaces: Some(i) });
+            let on = doc.stmts[i].more().first().cloned();
+            view.study.mode = Mode::Draft(Draft { what, face, on, step: 0, text: String::new(), flag: 0, replaces: Some(i) });
             enter_step(view);
             true
         }

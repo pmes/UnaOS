@@ -143,6 +143,9 @@ pub struct Solved {
     /// FEA-REACTIONS (SR1517): each support's force and moment as fea_core says them (`fea_core::reaction`), read from
     /// the result after it is whole; a frequency or buckling study is a [`KindSolved`] and has none.
     pub reactions: Result<fea_core::reaction::Reactions, fea_core::FeaError>,
+    /// FEA-MULTIMATERIAL (SR1588): each body of a study over several, its own answer (empty: one body, everything above);
+    /// with it `mesh` and `result` are the bodies side by side as a face draws them (crate::study_bonded).
+    pub bodies: Vec<SolvedBody>,
 }
 
 /// Why a study did not solve, by name, at the statement it is about.
@@ -163,6 +166,9 @@ pub enum StudyFault {
     /// FEA-MULTIMATERIAL (SR1587): the study is of `bodies` and the road asked is one body's (this one; a frequency, a
     /// buckling): never the first body answered alone.
     Several { study: String, line: u32, bodies: Vec<String> },
+    /// FEA-MULTIMATERIAL (SR1588): the study's bodies are not glued to each other: volmesh_core's refusal by its own name
+    /// (an overlap, a touch on part of a face, ...), `said` the sentence with the bodies and faces as the document writes them.
+    Glue { study: String, line: u32, refusal: volmesh_core::BondRefusal, said: String },
 }
 
 impl fmt::Display for StudyFault {
@@ -181,7 +187,7 @@ impl fmt::Display for StudyFault {
                     ),
                 }
             }
-            StudyFault::Mesh { said, .. } | StudyFault::Fea { said, .. } => f.write_str(said),
+            StudyFault::Mesh { said, .. } | StudyFault::Fea { said, .. } | StudyFault::Glue { said, .. } => f.write_str(said),
             StudyFault::Several { study, line, bodies } => {
                 write!(f, "Several: study {study} (line {line}) is of {} bodies ({}); this road takes one", bodies.len(), bodies.join(", "))
             }
@@ -237,6 +243,9 @@ pub fn solve_study(s: &StudyOut, limits: Limits, tol: Tol) -> Result<Solved, Stu
 /// estimate), through the same watch as stage `CheckingPeak`; otherwise `Solved::peak` says why it did not run. A stop,
 /// a refusal or a larger mesh in the check never changes the study's result and is never a fault of the study.
 pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMut(&Progress) -> bool) -> Result<Solved, StudyFault> {
+    if !s.others.is_empty() {
+        return bonded::solve(s, limits, tol, watch); // FEA-MULTIMATERIAL (SR1588)
+    }
     let stopped = |stage: StudyStage| StudyFault::Stopped { study: s.id.clone(), line: s.line, stage };
     let mut reached = 0.0f64;
     let mut stopped_at: Option<StudyStage> = None;
@@ -273,7 +282,7 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
         check(s, &mesh, &result, limits, tol, Some(limits.check_dofs), false, watch)
     };
     let reactions = fea_core::reaction::reactions(&s.study(mesh.mesh(), 0, tol), &result);
-    Ok(Solved { mesh, result, peak, reactions })
+    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new() })
 }
 
 /// FEA-PEAK-ESTIMATE (LEDGER SR1428): THE CHECK OF A SOLVED STUDY'S PEAK, on request: the same study on a mesh at twice
@@ -283,6 +292,11 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
 /// stops the check (`Unchecked::Stopped`), holding nothing of it. Never a fault: every refusal is a sentence of the
 /// returned statement. `solved` is not changed.
 pub fn check_peak(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> PeakTrust {
+    // FEA-MULTIMATERIAL (SR1588): over several bodies the one the result shows, the lowest factor of safety's.
+    if !s.others.is_empty() {
+        let mut all = check_bodies(s, solved, limits, tol, third, watch);
+        return all.swap_remove(bonded::shown(&solved.bodies));
+    }
     check(s, &solved.mesh, &solved.result, limits, tol, None, third, watch)
 }
 
@@ -966,3 +980,8 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
     let field = SizeField { per_quarter_turn: s.quarter, faces: Vec::new(), grade: STUDY_GENERAL_GRADE };
     Some(volmesh_core::general_forecast(&s.body, &params, &field, tol).map(|fc| spelled_forecast(s, fc)))
 }
+
+// FEA-MULTIMATERIAL (SR1588): a study over several bodies, in its own file.
+#[path = "study_bonded.rs"]
+mod bonded;
+pub use bonded::{SolvedBody, check_bodies};

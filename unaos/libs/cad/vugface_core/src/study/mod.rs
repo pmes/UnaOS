@@ -45,6 +45,7 @@ mod keys;
 mod run;
 mod result;
 mod paint;
+mod bonded; // FEA-MULTIMATERIAL (SR1588)
 mod kinds;
 pub use rows::*;
 pub use keys::*;
@@ -99,6 +100,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("v", "the deformed shape on / off (its scale is said in the legend)"),
     ("n", "on a stress result: the force each support carries, in newtons, and their balance (n again: the stress)"),
     ("k / Shift+k", "check the peak on a coarser mesh / with a third level too"),
+    ("b", "glue the next body that has a material into the study (after the last one: its first body alone)"),
     ("[ / ]", "on a natural-frequency or buckling result: the previous / next mode"),
     ("PageDown / PageUp", "the result's sentences, when they do not all fit (the last line says how many more)"),
     ("click", "pick the face or point asked for; on a result, pin the reading under the pointer"),
@@ -204,6 +206,8 @@ pub enum Choice {
 pub struct Draft {
     pub what: What,
     pub face: Option<String>,
+    /// FEA-MULTIMATERIAL (SR1588): the body the face is on, in a study over several (`body=`).
+    pub on: Option<String>,
     pub step: usize,
     pub text: String,
     pub flag: usize,
@@ -266,6 +270,8 @@ pub enum Work {
 pub enum Outcome {
     Solved(Result<Solved, StudyFault>),
     Checked(PeakTrust),
+    /// FEA-MULTIMATERIAL (SR1588): each body's, of a study over several.
+    CheckedBodies(Vec<PeakTrust>),
     /// FEA-KINDS (SR1495).
     Kind(Result<Box<KindSolved>, StudyFault>),
     KindChecked(KindCheck),
@@ -276,6 +282,7 @@ pub enum Outcome {
 pub fn execute(job: &Job, watch: &mut dyn FnMut(&Progress) -> bool) -> Outcome {
     match &job.work {
         Work::Solve => Outcome::Solved(doc_core::solve_study_watched(&job.study, job.limits, job.tol, watch)),
+        Work::Check { solved, third } if !solved.bodies.is_empty() => Outcome::CheckedBodies(doc_core::check_bodies(&job.study, solved, job.limits, job.tol, *third, watch)),
         Work::Check { solved, third } => Outcome::Checked(doc_core::check_peak(&job.study, solved, job.limits, job.tol, *third, watch)),
         Work::SolveKind => Outcome::Kind(doc_core::solve_kind_watched(&job.study, job.limits, job.tol, watch).map(Box::new)),
         Work::CheckKind { solved, third } => Outcome::KindChecked(doc_core::check_kind(&job.study, solved, job.limits, job.tol, *third, watch)),
@@ -382,12 +389,14 @@ fn refresh<X: Face>(view: &mut View<X>) {
     let bodies: Vec<String> = rep.bodies.iter().map(|b| b.id.clone()).collect();
     let mut faces = Vec::new();
     for s in &rep.studies {
-        let Some(k) = bodies.iter().position(|b| *b == s.of) else { continue };
-        let items = s.supports.iter().map(|(i, x)| (i, x.face())).chain(s.loads.iter().map(|(i, x)| (i, x.face())));
-        for (item, r) in items {
+        // FEA-MULTIMATERIAL (SR1588): each item on its own body of the study.
+        let items = s.supports.iter().zip(&s.support_on).map(|((i, x), &b)| (i, x.face(), b)).chain(s.loads.iter().zip(&s.load_on).map(|((i, x), &b)| (i, x.face(), b)));
+        for (item, r, b) in items {
+            let (of, brep) = if b == 0 { (&s.of, &s.body) } else { (&s.others[b - 1].of, &s.others[b - 1].body) };
+            let Some(k) = bodies.iter().position(|x| x == of) else { continue };
             if let Some(r) = r {
-                if let Ok(slot) = s.body.resolve_face(r) {
-                    if let Some(f) = s.body.faces.get(slot as usize) {
+                if let Ok(slot) = brep.resolve_face(r) {
+                    if let Some(f) = brep.faces.get(slot as usize) {
                         faces.push((item.id.clone(), k as u32, f.id));
                     }
                 }

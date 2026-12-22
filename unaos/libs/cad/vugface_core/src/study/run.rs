@@ -108,6 +108,11 @@ pub fn finish<X: Face>(view: &mut View<X>, job: &Job, out: Outcome, secs: f64) {
                 }
             }
         }
+        Outcome::CheckedBodies(ts) => {
+            if let Some(s) = view.study.shown.as_mut().filter(|s| s.id == job.id) {
+                bonded::checked(&mut s.solved, ts);
+            }
+        }
         Outcome::Kind(Ok(solved)) => match kind_of_shown(job.id.clone(), job.text.clone(), *solved, secs) {
             Ok(k) => {
                 view.study.kind = Some(k);

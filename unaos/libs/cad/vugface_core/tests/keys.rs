@@ -108,6 +108,6 @@ fn vugfacekeynames_help_spellings_unchanged() {
     // FEA-KINDS (SR1495): one row added, "[ / ]" (the modes of a natural-frequency or buckling result); every spelling
     // before it unchanged. FEA-REACTIONS (SR1517): one row added, "n" (the force each support carries), after "v"; every
     // other spelling unchanged.
-    assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "n", "k / Shift+k", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
+    assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "n", "k / Shift+k", "b", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
     assert_eq!(col(vugface_core::study::SHADOWS), ["r", "Up / Down", "Delete / BackSpace", "Enter", "Esc", "Tab", "PageDown / PageUp"]);
 }
