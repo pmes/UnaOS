@@ -30071,7 +30071,7 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         return e;
     }
     #[cfg(all(feature = "quarry", feature = "stria", feature = "wc"))] // STRIACUT (SR10301): Quick Look's poster record
-    if let Some(r) = crate::video::quarry::live::poster::take_write(nr, &inb, caller_row() as u64 + 1) { return r; }
+    if let Some(r) = crate::video::quarry::live::poster::take_write(nr, &inb, caller_row() as u64 + 1, slot_gen(caller_row())) { return r; }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
     match crate::selfdiag::path_fulfil(nr, &inb, &attrsurf_principal(caller_row()), cap) {
         Ok((out, ret)) => {

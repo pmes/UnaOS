@@ -24,7 +24,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::arch::syscall as sc;
 use crate::fs::appres::STRIA_PATH;
@@ -91,10 +91,16 @@ struct State {
 
 /// The service pass's own (the desktop's one task).
 static STATE: Mutex<Option<State>> = Mutex::new(None);
-/// The record coming in: its limit, and the bytes so far. The program's syscall fills it; the pass takes it.
-static INBOX: Mutex<(usize, Vec<u8>)> = Mutex::new((0, Vec::new()));
-/// The owner that may write (0: none; `u64::MAX`: the program is started, its owner not known yet).
-static WRITER: AtomicU64 = AtomicU64::new(0);
+/// Who may write the record.
+enum Writer {
+    Nobody,
+    /// The program is started, its slot not known yet.
+    Starting,
+    /// The program: its window-owner key, and its slot's generation, so the next tenant of the slot is another.
+    Program(u64, u64),
+}
+/// The record coming in: who writes it, its limit, and the bytes so far. The program's syscall fills it; the pass takes it.
+static INBOX: Mutex<(Writer, usize, Vec<u8>)> = Mutex::new((Writer::Nobody, 0, Vec::new()));
 static BUSY: AtomicBool = AtomicBool::new(false);
 static LANDED: AtomicU32 = AtomicU32::new(0);
 
@@ -143,7 +149,7 @@ fn ask(s: &mut State, key: &(&str, u64, i64), want: Want) {
 /// Drop the job, its program with it: its row goes when it has ended, else a task of its own kills it. The kill may wait two
 /// seconds for the program to leave a disk call, and this is the desktop's pass, under Quick Look's lock.
 fn end(s: &mut State) {
-    WRITER.store(0, Ordering::Release);
+    *INBOX.lock() = (Writer::Nobody, 0, Vec::new());
     if let Some((pid, slot, _)) = s.job.take().and_then(|j| j.run) {
         if matches!(sc::bg_poll(pid, true), sc::BgPoll::Running) {
             // one at a time: no program is started while this is held
@@ -154,7 +160,6 @@ fn end(s: &mut State) {
             let _ = crate::arch::sched::spawn("poster-kill", kill_task, 0, crate::arch::sched::CPU_AUTO);
         }
     }
-    *INBOX.lock() = (0, Vec::new());
 }
 
 /// The program being killed (pid, slot).
@@ -277,8 +282,7 @@ fn run(s: &mut State, now: u64) -> Result<(), &'static str> {
     let mut body = Vec::new();
     let max = HEAD + LINES_MAX + j.want.map_or(0, |(w, h)| w * h * 4);
     body.try_reserve_exact(max).map_err(|_| "no-memory")?;
-    *INBOX.lock() = (max, body);
-    WRITER.store(u64::MAX, Ordering::Release);
+    *INBOX.lock() = (Writer::Starting, max, body);
     let size = j.want.map(|(w, h)| alloc::format!("{}x{}", w, h));
     let argv: &[&str] = match &size {
         Some(z) => &["stria-poster", "poster", &j.key.0, z],
@@ -288,7 +292,9 @@ fn run(s: &mut State, now: u64) -> Result<(), &'static str> {
     match sc::spawn_user_image_bg_argv(&s.image, argv) {
         Ok((pid, slot, _)) => {
             j.run = Some((pid, slot, now));
-            WRITER.store(sc::owner_of_launch(slot), Ordering::Release);
+            let program = Writer::Program(sc::owner_of_launch(slot), sc::slot_gen(slot as usize));
+            // it still runs, so the generation read is its own
+            INBOX.lock().0 = if matches!(sc::bg_poll(pid, false), sc::BgPoll::Running) { program } else { Writer::Nobody };
             Ok(())
         }
         Err(_) => Err("spawn-refused"),
@@ -296,9 +302,9 @@ fn run(s: &mut State, now: u64) -> Result<(), &'static str> {
 }
 
 /// `SYS_PATH_WRITE` as the arch copied it in, before the volume sees it: `Some` when it names [`PATH`]. `owner`: the caller's
-/// window-owner key. The bytes are appended in order; -EACCES for any program but the one started, -EAGAIN while its owner
+/// window-owner key; `tenancy`: its slot's generation. The bytes are appended in order; -EACCES for any program but the one started, -EAGAIN while its owner
 /// is being written down.
-pub fn take_write(nr: u64, inb: &[u8], owner: u64) -> Option<i64> {
+pub fn take_write(nr: u64, inb: &[u8], owner: u64, tenancy: u64) -> Option<i64> {
     let h = una_abi::PATH_IO_HDR_LEN;
     let plen = u16::from_le_bytes([*inb.first()?, *inb.get(1)?]) as usize;
     if nr != una_abi::SYS_PATH_WRITE || inb.get(h..h + plen)? != PATH.as_bytes() {
@@ -306,13 +312,13 @@ pub fn take_write(nr: u64, inb: &[u8], owner: u64) -> Option<i64> {
     }
     let off = u64::from_le_bytes(inb.get(8..16)?.try_into().ok()?);
     let data = &inb[h + plen..];
-    match WRITER.load(Ordering::Acquire) {
-        u64::MAX => return Some(una_abi::EAGAIN),
-        w if w == 0 || w != owner => return Some(una_abi::EACCES),
-        _ => {}
-    }
     let mut g = INBOX.lock();
-    let (max, body) = &mut *g;
+    let (writer, max, body) = &mut *g;
+    match writer {
+        Writer::Starting => return Some(una_abi::EAGAIN),
+        Writer::Program(o, n) if (*o, *n) == (owner, tenancy) => {}
+        _ => return Some(una_abi::EACCES),
+    }
     if off != body.len() as u64 || body.len() + data.len() > *max {
         return Some(una_abi::EINVAL);
     }
@@ -323,7 +329,7 @@ pub fn take_write(nr: u64, inb: &[u8], owner: u64) -> Option<i64> {
 /// The record, once it is whole.
 fn record() -> Option<Poster> {
     let mut g = INBOX.lock();
-    let b = &g.1;
+    let b = &g.2;
     if b.len() < HEAD || b[..4] != *b"UNAP" {
         return None;
     }
@@ -339,6 +345,6 @@ fn record() -> Option<Poster> {
         px.extend(b[HEAD + n..].chunks_exact(4).map(|c| 0xFF00_0000 | u32::from_le_bytes([c[0], c[1], c[2], 0])));
     }
     let (w, h) = if px.is_empty() { (0, 0) } else { (w, h) };
-    *g = (0, Vec::new());
+    *g = (Writer::Nobody, 0, Vec::new());
     Some(Poster { lines, w, h, px })
 }

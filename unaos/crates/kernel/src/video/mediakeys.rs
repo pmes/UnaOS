@@ -6,7 +6,7 @@
 //! ([`media_key`]: `fnrow`, under the HID pump, and `bt::avctp`, under the BT lock) only stores a latch; Quarry's service
 //! pass ([`service`]) puts the key into the media program's input ring. THE MEDIA PROGRAM is one path,
 //! `appres::STRIA_PATH`, as its launcher armed it (a program that only bears the name receives nothing). The run
-//! that published last gets the key, in front or behind another window.
+//! that published last gets the key, in front or behind another window; when it closes, the one before it does.
 //!
 //! What the program receives is a PICK of a row it published itself (`video::appmenu`): the menu "Playback", whose rows have
 //! the ids [`PLAY`], [`PAUSE`], [`TO_START`], [`TO_END`]. So a media key types nothing into an open text line, and whether it
@@ -29,10 +29,20 @@ const TO_END: u32 = 0x4D4B_0004;
 
 /// `0` none, else key + 1.
 static MEDIA: AtomicU8 = AtomicU8::new(0);
-/// The run of the media program that published the menu (0: none has one, so nothing is open).
-static OWNER: AtomicU64 = AtomicU64::new(0);
-/// That menu's word: 1 = it plays.
-static PLAYING: AtomicU8 = AtomicU8::new(0);
+/// The runs of the media program that have a menu, one a word: when it was last published (a count, from bit 24), the owner,
+/// and in bit 0 whether it plays. 0: free. The latest has the keys; when it closes they go back to the one before.
+static RUNS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+static COUNT: AtomicU64 = AtomicU64::new(1);
+
+fn owner_in(word: u64) -> u64 {
+    (word >> 1) & 0x7F_FFFF
+}
+
+/// The run that has the keys, and whether it plays. Atomics only.
+fn current() -> Option<(u64, bool)> {
+    let w = RUNS.iter().map(|r| r.load(Ordering::Acquire)).max().filter(|w| *w != 0)?;
+    Some((owner_in(w), w & 1 != 0))
+}
 
 /// F7 (`0`), F8 (`1`), F9 (`2`) went down. Atomics only (the HID service's context, and the BT lock's).
 pub fn media_key(k: u8) {
@@ -57,18 +67,33 @@ pub fn published(owner: u64, items: &[MenuWireItem]) {
     if !(has(PLAY) || has(PAUSE)) || !runs(owner) {
         return dropped(owner); // the tree that said so is replaced
     }
-    PLAYING.store(has(PAUSE) as u8, Ordering::Release);
-    OWNER.store(owner, Ordering::Release);
+    let word = COUNT.fetch_add(1, Ordering::AcqRel) << 24 | owner << 1 | has(PAUSE) as u64;
+    loop {
+        // its own word, else a free one, else the one longest unheard of (a free one is the least)
+        let (at, was) = RUNS
+            .iter()
+            .map(|r| (r, r.load(Ordering::Acquire)))
+            .min_by_key(|(_, w)| if owner_in(*w) == owner { 0 } else { *w + 1 })
+            .unwrap();
+        if at.compare_exchange(was, word, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+            return;
+        }
+    }
 }
 
 /// `owner`'s menu is gone (cleared, or the program closed: `appmenu::drop_owner`, interrupts masked). Atomics only.
 pub fn dropped(owner: u64) {
-    let _ = OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Relaxed);
+    for r in RUNS.iter() {
+        let w = r.load(Ordering::Acquire);
+        if w != 0 && owner_in(w) == owner {
+            let _ = r.compare_exchange(w, 0, Ordering::AcqRel, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Does the media program play (a silent film too)? Atomics only.
 pub fn sounding() -> bool {
-    OWNER.load(Ordering::Acquire) != 0 && PLAYING.load(Ordering::Acquire) != 0
+    current().is_some_and(|c| c.1)
 }
 
 fn push(owner: u64, ev: u64) -> bool {
@@ -89,17 +114,17 @@ pub fn service() {
     if k == 0 {
         return;
     }
-    let on = sounding();
+    let run = current();
+    let on = run.is_some_and(|r| r.1);
     let (name, id) = match k {
         1 => ("prev", TO_START),
         2 => ("playpause", if on { PAUSE } else { PLAY }),
         _ => ("next", TO_END),
     };
-    let owner = OWNER.load(Ordering::Acquire);
-    if owner == 0 {
+    let Some((owner, _)) = run else {
         serial_println!("[media] key={} -> none (no media program has anything open)", name);
         return;
-    }
+    };
     let delivered = push(owner, una_abi::input_ev_pack(una_abi::INPUT_EV_MENU_PICK, id as u64));
     if delivered {
         super::bezel::arm_transport(on != (k == 2)); // what the press lands on; F7 and F9 show the state they leave
