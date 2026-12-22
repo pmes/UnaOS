@@ -26,8 +26,9 @@ static CHUNKS: AtomicU32 = AtomicU32::new(0);
 static T0: AtomicU64 = AtomicU64::new(0);
 
 /// Is `/` the native UnaFS volume (the only root the index lives on)?
-fn native_root() -> bool {
-    crate::shell::vfs_mount_table().volume_name("/").map(|n| n == "native").unwrap_or(false)
+/// `None` = no `/` in this table (the root's bind was refused for now, MASKEDBIND SR10299).
+fn native_root() -> Option<bool> {
+    crate::shell::vfs_mount_table().volume_name("/").map(|n| n == "native").ok()
 }
 
 /// `users::login`: the session opened — check the volume's name index and build it if it is missing.
@@ -41,13 +42,13 @@ pub fn service() {
     if !OWED.load(Ordering::Acquire) {
         return;
     }
-    match crate::shell::vfs_mount_table().volume_name("/").map(|n| n == "native") {
-        Ok(true) => {}
-        Ok(false) => {
+    match native_root() {
+        Some(true) => {}
+        Some(false) => {
             OWED.store(false, Ordering::Release);
             return;
         }
-        Err(_) => return, // no `/` in this table (the root's bind was refused for now, MASKEDBIND SR10299): ask again next pass
+        None => return, // ask again next pass
     }
     if !STARTED.swap(true, Ordering::AcqRel) {
         match crate::fs::unafs::with_unafs_read(|fs| fs.name_index_ready()) {
@@ -106,7 +107,7 @@ pub fn ensure_tests() {
 /// new leaf prefix and the word prefix `moved` answer), unlinks it (nothing answers). PASS = ready + the KAT + (`/system/test-f` absent or `test`
 /// hits it).
 pub fn selftest() {
-    if !native_root() {
+    if native_root() != Some(true) {
         serial_println!(":: NAMEINDEX: names=0 prefix_ms=0 src=none -> SKIP :: reason=root-not-unafs ::");
         return;
     }
@@ -230,7 +231,7 @@ fn tx_clear(mt: &crate::fs::vfs::MountTable) {
 pub fn tx_selftest() {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL};
     const TOTAL: usize = TX_DIRS * TX_PER;
-    if !native_root() {
+    if native_root() != Some(true) {
         serial_println!(":: NAMEINDEXTX: created=0 renamed=0 deleted=0 hits=0 misses=0 stale=0 per_op_us=0 -> SKIP :: reason=root-not-unafs ::");
         return;
     }

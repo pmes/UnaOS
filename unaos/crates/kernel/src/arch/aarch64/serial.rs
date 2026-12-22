@@ -186,12 +186,7 @@ pub fn _print(args: fmt::Arguments) {
     // `enter_panic_mode` no lock is touched, the staged backlog and then the panic text go straight
     // at the UART through the bounded lock-free primitive, synchronously.
     if crate::serial_ring::in_panic_mode() {
-        crate::serial_ring::drain(raw_write_str);
-        let mut raw = SerialPort;
-        let _ = raw.write_fmt(args);
-        crate::serial_ring::note_emitted();
-        crate::video::fbcon::_print(args);
-        crate::selftest::capture(args); crate::boot_ring::capture(args); // FLIGHTRING (B400): the panic text reaches the ring too, as x86's recorder takes it. SAME-LINE fold.
+        panic_out(args, true); // FLIGHTRING (B400): the panic text reaches the ring too, as x86's recorder takes it. SAME-LINE fold.
         return;
     }
 
@@ -1224,8 +1219,17 @@ pub mod serialrx {
 /// without its fbcon mirror.
 pub fn wire_line(line: fmt::Arguments) {
     crate::serial_ring::note_submitted();
+    panic_out(format_args!("{}\n", line), false);
+}
+
+/// Panic mode's one way out: no lock, the staged backlog first. `panel` = also to the panel's console.
+fn panic_out(args: fmt::Arguments, panel: bool) {
     crate::serial_ring::drain(raw_write_str);
-    let _ = SerialPort.write_fmt(format_args!("{}\n", line));
+    let _ = SerialPort.write_fmt(args);
     crate::serial_ring::note_emitted();
-    crate::boot_ring::capture(format_args!("{}\n", line));
+    if panel {
+        crate::video::fbcon::_print(args);
+        crate::selftest::capture(args);
+    }
+    crate::boot_ring::capture(args);
 }

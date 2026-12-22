@@ -1188,7 +1188,7 @@ fn row_line(i: usize, k: &Kept) -> Text {
 }
 
 /// `homes`: the kept folders; `homes back|give|new|trash <n> ...` asks its question, and only `yes` goes on.
-pub fn verb(args: &[&str], console: &mut crate::console::Console) {
+pub fn homes(args: &[&str], console: &mut crate::console::Console) {
     let kept = match list() {
         Ok(v) => v,
         Err(e) => return console.println(e.words()),

@@ -1126,7 +1126,7 @@ pub fn shell_verb(verb: &str, args: &[&str], console: &mut crate::console::Conso
             }
         }
         "adduser" => adduser_begin(args, console), // LOGIN13 M2 (R63) — root adds a user; see `adduser_begin`
-        "passwd" => passwd_begin(args, console), "users" | "deluser" | "whoami" => usermgmt_verb(verb, args, console), "homes" => crate::fs::heldhome::verb(args, console), // USERMGMT (tail) — LOGIN14 (R65) — the prompt: a password, twice, never echoed
+        "passwd" => passwd_begin(args, console), "users" | "deluser" | "whoami" => usermgmt_verb(verb, args, console), "homes" => crate::fs::heldhome::homes(args, console), // USERMGMT (tail) — LOGIN14 (R65) — the prompt: a password, twice, never echoed
         _ => {}
     }
 }
