@@ -14,6 +14,7 @@
 //! [stack] UNGUARDED task=<name> size=<bytes> now=<n> peak=<n>
 //! [stack] pool slots=90 used=<n> peak=<n> unguarded=<n> returned=1       tests stackpool
 //! [stack] emerg cpu=<n> on_emerg=1 nested=1 regs=1 resumed=1            tests stackemerg, one line per core
+//! [stack] OVERFLOW task=<name>:<id> stack=<lo>..<hi> size=<n> fault=<far> pc=<elr> depth=<n> via=<sync|irq|serror> cpu=<n> stopped=<n>/<n> -> machine stopped
 //! [stack] EMERGENCY SPENT cpu=<n> sp=<sp> stack=<lo>..<hi> pc=<elr> fault=<far> esr=<esr> stopped=<n>/<n> -> core halted
 //! ```
 
@@ -305,7 +306,56 @@ fn stop_others() -> (u32, u32) {
     ((PARKED.load(Acquire) & asked).count_ones(), asked.count_ones())
 }
 
-// ── tests stackemerg, tests stackspent ───────────────────────────────────────────────────────────────────────────────
+// ── The overrun report ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The stack whose guard page holds `addr`: `(task, id, lowest usable byte, end)`.
+fn guard_of(addr: u64) -> Option<(&'static str, u64, u64, u64)> {
+    let off = (addr as usize).checked_sub((&raw const KSTACKS) as usize).filter(|&o| o < POOL_BYTES)?;
+    let c = (0..CLASSES.len()).rfind(|&c| off >= before(c).0)?;
+    let rel = off - before(c).0;
+    let i = rel / stride(c);
+    if rel % stride(c) >= PAGE {
+        return None;
+    }
+    let o = &OWNER[before(c).1 + i];
+    let (usable, p) = (o.usable.load(Acquire), o.ptr.load(Relaxed));
+    let name = if usable == 0 || p == 0 {
+        "nobody"
+    } else {
+        // SAFETY: pointer and length of one `&'static str`, stored before `usable`, by the only owner of the slot.
+        unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(p as *const u8, o.len.load(Relaxed))) }
+    };
+    let lo = (slot_at(c, i) + PAGE + ABSORBER) as u64;
+    Some((name, o.id.load(Relaxed), lo, lo + usable as u64))
+}
+
+/// `aarch64_fault_handler`'s question about every fault that is not healed: was it a kernel stack that ran out? If so this
+/// does not return: a kernel task cannot be unwound (it may hold any lock), so the machine stops, and says whose stack.
+/// Inert until the guard pages are taken out of the map: a mapped page does not fault.
+pub fn overrun(esr: u64, pc: u64, far: u64) {
+    let ec = esr >> 26 & 0x3F;
+    // A data abort in the kernel, with a valid FAR (ISS.FnV, bit 10).
+    if ec == 0x25 && esr >> 10 & 1 == 0 {
+        if let Some(hit) = guard_of(far) {
+            stop_for(hit, pc, far, super::exceptions::fault_via(pc));
+            halt();
+        }
+    }
+}
+
+fn stop_for((name, id, lo, hi): (&'static str, u64, u64, u64), pc: u64, far: u64, via: &str) {
+    crate::serial_ring::enter_panic_mode(); // before the first line: the task may have died holding the serial lock
+    let (stopped, of) = stop_others();
+    serial_println!("[stack] OVERFLOW task={}:{} stack={:#x}..{:#x} size={} fault={:#x} pc={:#x} depth={} via={} cpu={} stopped={}/{} -> machine stopped", name, id, lo, hi, hi - lo, far, pc, hi.wrapping_sub(far), via, cpu_now(), stopped, of);
+    crate::video::fbcon::panic_screen();
+    serial_println!("UnaOS stopped.");
+    serial_println!("The kernel task \"{}\" ran past the end of its stack.", name);
+    serial_println!("Turn the power off and on to start again.");
+    // Last: it takes a lock that a stopped core may hold.
+    crate::stacks::breached(name, id, (hi - lo) as usize, 3);
+}
+
+// ── tests stackemerg, tests stackstop ───────────────────────────────────────────────────────────────────────────────
 
 /// The fixtures' breakpoints: the outer one, the one taken inside its handler, and the one that runs the stack out.
 const BRK_OUTER: u64 = 0x5E01;
@@ -340,6 +390,11 @@ pub fn probe_hit(imm: u64, sp: u64, frame: *mut u64) -> bool {
             }
         }
         _ => unsafe {
+            // The report of an overrun first, on this task's own slot, named as the test it is.
+            let hit = super::sched::current_stack_bounds().map(|(lo, _)| lo - ABSORBER as u64 - 8).and_then(|far| guard_of(far).map(|h| (h, far)));
+            if let Some((h, far)) = hit {
+                stop_for(h, super::exceptions::syndrome().1, far, "test");
+            }
             // SP to where the next push would leave the stack, and a fault there.
             core::arch::asm!("mov sp, {}", "brk #0x5e02", "b .", in(reg) lo + 512, options(noreturn));
         },
@@ -445,14 +500,15 @@ fn emerg_fixture() {
     serial_println!(":: STACKEMERG: cores={} good={} -> {} ::", of, good, if good == of { "PASS" } else { "FAIL" });
 }
 
-/// `tests stackspent stop`: runs this core's emergency stack out, which stops the machine. Only when typed with that word:
-/// a boot battery and a bare `tests` pass none.
-fn spent_fixture() {
-    if cfg!(feature = "tests-at-boot") || crate::tests::arg().as_deref() != Some("stop") {
-        serial_println!("[stack] spent: not run. `tests stackspent stop` runs it, and it stops the machine.");
+/// `tests stackstop now`: stops the machine. It gives the overrun report for the task that runs it (`via=test`: nothing
+/// was overrun, the guards are not armed), then runs this core's emergency stack out. Only when typed with that word: a
+/// boot battery and a bare `tests` pass none.
+fn stop_fixture() {
+    if cfg!(feature = "tests-at-boot") || crate::tests::arg().as_deref() != Some("now") {
+        serial_println!("[stack] stackstop: not run. `tests stackstop now` runs it, and it stops the machine.");
         return;
     }
-    serial_println!("[stack] spent: running this core's emergency stack out; the machine stops here");
+    serial_println!("[stack] stackstop: the machine stops here");
     unsafe { core::arch::asm!("brk #0x5e03") };
 }
 
@@ -462,6 +518,6 @@ pub fn ensure() {
     if !DONE.swap(true, AcqRel) {
         crate::tests::register("stackemerg", emerg_fixture);
         crate::tests::register("stackpool", pool_fixture);
-        crate::tests::register("stackspent", spent_fixture);
+        crate::tests::register("stackstop", stop_fixture);
     }
 }
