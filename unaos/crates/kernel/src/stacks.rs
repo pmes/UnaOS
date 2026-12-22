@@ -13,7 +13,8 @@
 //! `under` = task names whose fewest never-touched bytes fell below [`FLOOR`] with no [`ALLOW`] entry, `allowed` = those
 //! with one; each has its own `[stacks]` line. `entered` = tasks that crossed their floor and were absorbed (in a build
 //! with the paint they are `under` too). `min_headroom` = the lowest of any task, read off the `witness` paint (`?`
-//! without it, and then nothing can be `under`); `task=` / `of=` are that task and its usable stack on a PASS.
+//! without it: nothing can be `under`, so the line ends `-> UNMEASURED` unless a stack was traversed, and no spec's REQUIRE
+//! takes that for a PASS); `task=` / `of=` are that task and its usable stack on a PASS.
 //!
 //! Both schedulers call [`switched_out`] on the task that just left the core, beside the guard reading they already take.
 //! Its cost is one byte read per switch: the byte a task must have touched to lower the minimum or cross [`FLOOR`] (a task
@@ -236,11 +237,13 @@ fn say() {
         s.store(v, Relaxed);
     }
     REPEAT_MS.store(crate::arch::ms().saturating_add(30_000), Relaxed);
-    let word = if t == 0 && u == 0 { "PASS" } else { "FAIL" };
     if min == usize::MAX {
+        // No task has a reading: a build without the paint, where only the guard readings can speak.
+        let word = if t == 0 { "UNMEASURED" } else { "FAIL" };
         serial_println!(":: STACKS: traversed={} entered={} floor={} under=? allowed=? min_headroom=? of={} task={} -> {} ::", t, e, FLOOR, of, who, word);
         return;
     }
+    let word = if t == 0 && u == 0 { "PASS" } else { "FAIL" };
     serial_println!(":: STACKS: traversed={} entered={} floor={} under={} allowed={} min_headroom={} of={} task={} -> {} ::", t, e, FLOOR, u, a, min, of, who, word);
     for (w, f) in &UNDER {
         let ((name, of), free) = held(|| (w.get(), f.load(Relaxed)));

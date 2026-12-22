@@ -3766,7 +3766,8 @@ wedge reports need about 8.3 KB and meet the guard page). QEMU raspi4b never del
 holds none of it: that is why the floor exists. A FAIL prints at the switch-out that found it and again every 30 s. PASS
 prints when a number changes, from `serial_ring::mirror_service` on x86 and the Pi and from `sched::load_witness_poll` on the
 Orin and virt (the Orin's loop never calls the former, orin-queue SO41). `min_headroom` and `under` are read off the
-`witness` paint. `x86-default.spec` and `pi4-regression.spec` REQUIRE the PASS and FORBID the FAIL and the
+`witness` paint. A build without the paint has no reading and ends the line `-> UNMEASURED` (a traversal still ends it `-> FAIL`), which
+no REQUIRE matches. `x86-default.spec` and `pi4-regression.spec` REQUIRE the PASS and FORBID the FAIL and the
 TRAVERSED report. There is still no guard page under an aarch64 task stack (QUEUE STACKGUARDPAGE).
 
 The overrun itself was the UnaFS bind on the caller's stack. The rule, written once at `fs/unafs.rs` `BIND_STACK`: a task
