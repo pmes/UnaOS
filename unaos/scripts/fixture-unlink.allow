@@ -149,3 +149,18 @@ arch/aarch64/syscall.rs	image_principal_of_file	fat::mount	1	reads a staged prog
 arch/aarch64/syscall.rs	atr_maybe_boot_rebuild	fat::mount	1	the boot's own ownership rebuild for the volume root, run before the battery opens its folder
 arch/aarch64/syscall.rs	k2_liveenf_launcher	fat::mount	1	read only: are K2OWN.BIN and K2IMP.BIN staged in the root
 arch/aarch64/syscall.rs	bandy_rt_launcher	fat::mount	1	read only: is MIDDEN.BIN staged in the root
+arch/aarch64/syscall.rs	k1_persist_cleanup	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
+arch/aarch64/syscall.rs	k1_persist_check	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
+arch/aarch64/syscall.rs	k1_corrupt_cleanup	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
+arch/aarch64/syscall.rs	k3_revoke_cleanup	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
+arch/aarch64/syscall.rs	k9_parity_cleanup	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
+arch/aarch64/syscall.rs	k5_lockspan_cleanup	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
+arch/aarch64/syscall.rs	fatdirs_cleanup	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/aarch64/syscall.rs	fatdirs_check	remove_dir	4	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/aarch64/syscall.rs	fatdirs_check	delete_located	3	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/aarch64/syscall.rs	fatmove_cleanup	delete_located	2	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/aarch64/syscall.rs	fatmove_cleanup	remove_dir	2	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/aarch64/syscall.rs	clock3_check	delete_located	2	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
+arch/aarch64/syscall.rs	k2_cleanup	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
+arch/aarch64/syscall.rs	u11defer_run	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/aarch64/syscall.rs	bandy_cleanup_one	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
