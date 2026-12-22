@@ -218,6 +218,21 @@ fn reads_back(doc: &Document) {
     saved_reads_back(doc);
 }
 
+/// The file as a source its parts are read from.
+fn at(pdf: &[u8]) -> Result<Document, Error> {
+    struct File(Vec<u8>);
+    impl pdf_core::Spans for File {
+        fn len(&self) -> u64 {
+            self.0.len() as u64
+        }
+        fn read(&self, at: u64, out: &mut [u8]) -> bool {
+            out.copy_from_slice(&self.0[at as usize..at as usize + out.len()]);
+            true
+        }
+    }
+    Document::parse_at(Box::new(File(pdf.to_vec())), 1 << 20, 1 << 20)
+}
+
 fn name_of(kind: Kind) -> &'static str {
     match kind {
         Kind::Rc4_40 => "rc4-40",
@@ -246,6 +261,8 @@ fn empty_user_password_opens_every_kind() {
         let pdf = build(&security(kind, b"", b"owner", true, false), true);
         dump(&format!("{}-empty", name_of(kind)), &pdf);
         let doc = Document::parse(&pdf).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        // THUMB-PDF-SPANS (SR1683): read by its parts, the same.
+        reads_back(&at(&pdf).unwrap_or_else(|e| panic!("{kind:?} by its parts: {e}")));
         reads_back(&doc);
         assert_eq!(doc.encryption(), name_of(kind));
         assert!(!doc.security().unwrap().owner());
@@ -266,6 +283,7 @@ fn set_user_password_and_wrong_password() {
         let pdf = build(&security(kind, b"user", b"owner", true, false), true);
         dump(&format!("{}-user", name_of(kind)), &pdf);
         assert_eq!(Document::parse(&pdf).err(), Some(Error::Password), "{kind:?}");
+        assert_eq!(at(&pdf).err(), Some(Error::Password), "{kind:?}");
         assert_eq!(Document::parse_with_password(&pdf, b"nope").err(), Some(Error::Password), "{kind:?}");
         let doc = Document::parse_with_password(&pdf, b"user").unwrap_or_else(|e| panic!("{kind:?} user: {e}"));
         reads_back(&doc);

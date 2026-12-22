@@ -21,6 +21,8 @@
 //!   pass through as raw bytes with their filter name kept.
 //! * [`doc`]: [`Document::parse`], `resolve` (object cache, object streams), the page tree with inherited attributes
 //!   ([`Page`]), the /Info strings; an /Encrypt dictionary is opened by [`crypt`] ([`Document::parse_with_password`]).
+//! * [`doc::spans`]: THUMB-PDF-SPANS (SR1683) — [`Document::parse_at`]: the same document read by its parts from a source
+//!   ([`Spans`]), for a caller that wants one page of a large file.
 //! * [`content`]: the content-stream TOKENIZER (operands + operator, inline images) — PDF2 interprets it.
 //! * [`render`]: PDF2 (SR313) — the content interpreter (§8: graphics state, paths, clips, colour spaces, functions,
 //!   images, shadings, form XObjects) painting through svg_core's rasterizer; `Page::render`; text goes to a `TextSink`.
@@ -51,6 +53,7 @@ pub mod annots;
 pub mod write;
 pub mod sig;
 
+pub use doc::spans::Spans;
 pub use doc::{Document, Info, OutlineItem, Page, XrefKind};
 pub use object::{Dict, Object, Ref, Stream};
 pub use annots::{Annot, Field, Form};

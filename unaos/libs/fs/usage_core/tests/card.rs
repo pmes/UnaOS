@@ -490,3 +490,42 @@ fn hover_frames() {
     }
     std::fs::write(dir.join("cards-table.md"), lines.join("\n") + "\n").unwrap();
 }
+
+/// THUMB-HEIC (LEDGER SR1680): a photo shown by the small picture its camera stored says so in its kind line. The line that
+/// takes was reserved: the card's size is the same before the answer, with that one and with the photo's own.
+#[test]
+fn thumbheic_the_card_says_whose_picture_it_is() {
+    struct Said(Vec<(String, i32)>);
+    impl Text for Said {
+        fn text(&mut self, _: &mut [u8], _: u32, _: u32, s: &str, _: i32, b: i32, _: [u8; 4], _: (i32, i32)) {
+            self.0.push((s.to_string(), b));
+        }
+    }
+    let of = |name: &str| card::Content {
+        title: name.into(),
+        facts: vec![usage_core::words::kind_line(name, usage_core::NodeKind::File), "In Photos".into()],
+        kind: card::kind_of(name),
+        path: Some(name.into()),
+    };
+    let still = Still { w: 4, h: 3, rgba: vec![9; 48] };
+    let c = of("trip/IMG_1.HEIC");
+    let l = card::layout(&c, W);
+    let said = |answer: Option<Preview>| {
+        let mut t = Said(Vec::new());
+        let px = card::paint(&c, &l, answer.as_ref(), false, Some(&mut t));
+        assert_eq!(px.len() as i32, l.w * l.h * 4);
+        assert!(t.0.iter().all(|x| x.1 < l.h - card::PAD), "inside the card");
+        (t.0.into_iter().map(|x| x.0).collect::<Vec<_>>(), px)
+    };
+    let (before, _) = said(None);
+    assert_eq!(before, ["trip/IMG_1.HEIC", "Picture (HEIC)", "In Photos"]);
+    let (own, a) = said(Some(Preview::Still { still: still.clone(), length_ns: None }));
+    assert_eq!(own, before);
+    let (stored, b) = said(Some(Preview::Stored(still.clone())));
+    assert_eq!(stored, ["trip/IMG_1.HEIC", "Picture (HEIC), from the photo\u{2019}s own small", "picture", "In Photos"]);
+    assert_eq!(a, b, "the picture itself is drawn alike");
+    // Only a photo that can carry one has the line kept for it; a stored picture larger than asked is refused as any is.
+    assert_eq!((of("a.heif").reserved(), of("a.avif").reserved(), of("a.jpg").reserved()), (1, 1, 0));
+    let ask = Ask { path: "a.heic".into(), kind: PreviewKind::Picture, max_w: 3, max_h: 3, max_bytes: 0, max_lines: 0 };
+    assert_eq!(card::accept(&ask, Preview::Stored(still)), Preview::None);
+}

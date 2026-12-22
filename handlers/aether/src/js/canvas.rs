@@ -2350,23 +2350,15 @@ fn surface_rgba(sid: Option<u32>, w: usize, h: usize) -> Option<Vec<u8>> {
     Some(drawn.unwrap_or_else(|| vec![0u8; w * h * 4]))
 }
 
-/// AETHERSMALLFIXESTHREE (SR1290): JPEG bytes of straight RGBA, alpha composited onto black (a type without alpha), through the
-/// `image` crate's encoder the `image-fallback` feature carries; None without it (the callers then answer PNG, typed image/png).
+/// AETHERSMALLFIXESTHREE (SR1290): JPEG bytes of straight RGBA, alpha composited onto black (a type without alpha).
+/// AETHER-CANVAS-JPEG (SR1682): by jpegenc_core, UnaOS's ONE JPEG writer, so in every build and with the same bytes on every
+/// machine; colour at half size, at full size when the quality rounds to 100, as Chromium 158 does. None for a side a
+/// JPEG cannot state (the callers then answer PNG, typed image/png).
 fn jpeg_bytes(rgba: &[u8], w: usize, h: usize, q: f64) -> Option<Vec<u8>> {
-    #[cfg(feature = "image-fallback")]
-    {
-        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [0, 1, 2].map(|i| ((p[i] as u32 * p[3] as u32 + 127) / 255) as u8)).collect();
-        let mut out = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, (q * 100.0).round().clamp(1.0, 100.0) as u8)
-            .encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8)
-            .ok()?;
-        Some(out)
-    }
-    #[cfg(not(feature = "image-fallback"))]
-    {
-        let _ = (rgba, w, h, q);
-        None
-    }
+    use jpegenc_core::{Chroma, Options, encode};
+    let quality = (q * 100.0).round().clamp(1.0, 100.0) as u8;
+    let chroma = if quality == 100 { Chroma::Full } else { Chroma::Half };
+    encode(u32::try_from(w).ok()?, u32::try_from(h).ok()?, rgba, &Options { under: [0; 3], ..Options::new(quality, chroma) }).ok()
 }
 
 /// AETHERSMALLFIXESTHREE (SR1290): JPEG bytes of a canvas element's bitmap.

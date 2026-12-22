@@ -1,0 +1,45 @@
+THUMB-PDF-SPANS (SR1683): a PDF's first page read by its parts.
+
+Through Matrix's own decoders (tests/remake_cost.rs per kind, release, cold file, median of 5, load 5.4; files by make-pdfs.py here).
+"before" is the same build with the whole-file road alone.
+file                              bytes        before: shows, ms, read, reads, held        now
+twelve 12 MP scans                34,539,712   nothing: over the 32 MB a file may be       the page, 49.7 ms, 2,945,028 B in 95 reads, 17.6 MB
+40 pages of text                  211,705      the page, 11.6 ms, 211,705 B in 8, 2.5 MB   the page, 11.7 ms, 72,304 B in 9 reads, 0.7 MB
+(a read is at most 32 KiB; fonts are the machine's own)
+
+What pdf_core asks for, by shape (tests/spans.rs, one file of three pages written small and with 90 KB a page; its own asks, of any size):
+a classic table: 1417 B, page one read 1417 B in 1 reads
+a cross-reference stream, its objects in an object stream: 1472 B, page one read 1472 B in 1 reads
+a hybrid: 1808 B, page one read 1808 B in 1 reads
+an update: 1634 B, page one read 1634 B in 1 reads
+two updates: 1798 B, page one read 1798 B in 1 reads
+linearised: 1553 B, page one read 1553 B in 1 reads
+a table that is its own /Prev: 1428 B, page one read 1428 B in 1 reads
+a file of 200601434 B: page one read 332695 B in 9 reads
+a classic table: 271428 B, page one read 157279 B in 9 reads
+a cross-reference stream, its objects in an object stream: 271483 B, page one read 157048 B in 6 reads
+a hybrid: 271821 B, page one read 157097 B in 7 reads
+an update: 271649 B, page one read 157158 B in 8 reads
+two updates: 271817 B, page one read 157158 B in 8 reads
+linearised: 271562 B, page one read 222870 B in 11 reads
+a table that is its own /Prev: 271441 B, page one read 157279 B in 9 reads
+a length by reference: 1459 B, page one read 1459 B in 1 reads
+a long table: 481851 B, page one read 307359 B in 11 reads
+a long stream: 249016 B, page one read 284698 B in 8 reads
+a trailer across the window's end: 231427 B, page one read 233535 B in 11 reads
+
+Shapes taken: a classic table, a cross-reference stream, objects in an object stream, a hybrid, one update, two updates (a /Prev chain), a linearised
+layout, a table that is its own /Prev, a loop of two sections, an indirect /Length, the four kinds of encryption with an empty password. In each the
+first page, every page, every object and the trailer equal the whole-file road's, and the first page's pixels.
+Shapes it does not take, by name in pdfspans_what_falls_to_the_whole_file: no startxref, a startxref past the end, a table whose offsets are all
+wrong. Those files are searched whole, as before, when they are within 32 MB; over it they keep their icon.
+
+Bounds: the end of the file 64 KiB; a section's window 64 KiB, four-fold to 16 MiB, then refused; an object's first read 64 KiB, then to its stated
+/Length or the next offset; everything together at most the face's file cap (32 MB), checked before room is taken; a /Length of 2^63 - 1, 2^63, -1, 7
+or past the end is not believed (the stream ends at its `endstream`, as before). A making says what it may hold to Host::hold first, as before.
+
+An offset that lies inside another object: the document says it strayed and thumb_core reads the file whole, or shows the icon over the cap.
+
+Aether keeps its road: it holds the file's bytes already (from the network, or to save them again), so it would read no less by this one.
+Pin old -> new: thumb_core page.rs, a file over the cap was refused by its size with nothing said to Host::hold; its parts are asked for now, so the
+room for them is said first.

@@ -74,7 +74,7 @@ impl Face {
     /// The picture answered for `path`'s cell at its current area, if one came.
     pub fn cell_picture(&self, path: &str) -> Option<&crate::card::Still> {
         match self.pics.get(path) {
-            Some((_, Some(Preview::Still { still, .. }))) => Some(still),
+            Some((_, Some(Preview::Still { still, .. } | Preview::Stored(still)))) => Some(still),
             _ => None,
         }
     }

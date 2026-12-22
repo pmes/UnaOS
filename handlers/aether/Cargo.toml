@@ -10,7 +10,7 @@ license = "LGPL-3.0-or-later"
 #   pixel-core      — UnaOS's decoders first (PNG, JPEG, GIF, BMP, QOI, WebP lossless + lossy via vp8_core,
 #                     SR40). Off = the `image` crate back in front for everything (the swap is reversible).
 #   image-fallback  — the `image` crate's format decoders, consulted ONLY for what pixel_core refuses
-#                     (ICO, TIFF, AVIF, …) — never for WebP. Chicken wire until pixel_core reaches them.
+#                     (ICO, TIFF, …) — never for WebP, and it writes nothing (SR1682). Chicken wire until pixel_core reaches them.
 #   svg             — `resvg` rasterises SVG (vector is not pixel_core's domain; chicken wire, owed to Facet).
 # Without `image-fallback` the `image` crate is only the RGBA container + the PNG writer headless uses.
 default = ["pixel-core", "image-fallback", "svg"]
@@ -57,6 +57,8 @@ font_core = { path = "../../unaos/libs/text/font_core" }
 text_host = { path = "../../libs/text_host" }
 # AETHERFONT: WOFF 1.0 tables inflate through PIXELCORE's zlib (in-tree).
 pixel_core = { path = "../../unaos/libs/media/pixel_core" }
+# AETHER-CANVAS-JPEG (SR1682): the canvas writes its JPEG with UnaOS's ONE writer, Facet's export's too.
+jpegenc_core = { path = "../../unaos/libs/media/jpegenc_core" }
 # PDFICC (SR358): a tagged <img> (PNG iCCP, JPEG APP2, WebP ICCP) converts to sRGB through icc_core, Facet's ONE ICC engine.
 icc_core = { path = "../../unaos/libs/media/icc_core" }
 # PDF4 (SR324): a PDF response opens as a document — the ONE PDF reader (pdf_core: PDF1 objects, PDF2 rendering, PDF3

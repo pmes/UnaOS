@@ -63,6 +63,7 @@ dependencies = [
  "http_core",
  "icc_core",
  "image",
+ "jpegenc_core",
  "js_core",
  "kvstore_core",
  "layout_core",

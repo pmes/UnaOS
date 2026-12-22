@@ -155,7 +155,7 @@ fn a_walk_step_reads_one_cluster() {
     d.walk(i64::MAX, 3).unwrap();
     assert!(src.calls() - c <= 3 * per.iter().map(|x| x.0).max().unwrap(), "three loads read three Clusters' worth");
 }
-const PLAIN_STEPS: [(u64, u64); 4] = [(2, 65_536), (6, 67_584), (6, 67_584), (6, 67_584)];
+const PLAIN_STEPS: [(u64, u64); 4] = [(3, 45_056), (7, 62_976), (7, 62_976), (7, 62_976)]; // SR1681; (2, 65_536) and (6, 67_584) before
 
 /// A Cluster that will not validate stops the walk BY NAME, on this call and every later one (never an endless "not
 /// yet"); `index_trusted()` turns false.

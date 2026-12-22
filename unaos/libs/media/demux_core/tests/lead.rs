@@ -75,5 +75,6 @@ fn thumbmkvread_reads_no_further() {
     let cursor = (src.calls() - at.0, src.read() - at.1);
     println!("MEASURE the first picture's place: {lead:?} (calls, bytes) by lead; its packet by the cursor {cursor:?}");
     assert_eq!(lead, (1, 32 * 1024));
-    assert!(cursor.1 > 30 * lead.1, "{cursor:?}");
+    // Until SR1681, which reads less of the gaps, 34 calls and 1,114,112 bytes.
+    assert_eq!(cursor, (69, 293_344));
 }

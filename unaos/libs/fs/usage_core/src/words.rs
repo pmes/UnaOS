@@ -67,6 +67,12 @@ pub fn kind_line(name: &str, kind: crate::model::NodeKind) -> String {
     }
 }
 
+/// THUMB-HEIC (LEDGER SR1680): a photo's kind line when its picture is the small one its camera stored in it, which an
+/// edit may have left behind.
+pub fn own_small(kind_line: &str) -> String {
+    format!("{kind_line}, from the photo\u{2019}s own small picture")
+}
+
 /// USAGE-HOVER (SR1594): the words when an item the view shows is no longer where the view saw it.
 pub fn gone(name: &str) -> String {
     format!("\u{201c}{name}\u{201d} is no longer there: it was moved or removed after this view was made.")

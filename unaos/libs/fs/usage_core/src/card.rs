@@ -97,6 +97,9 @@ pub enum Preview {
     Pending,
     /// A picture, or a film's poster frame with the film's length.
     Still { still: Still, length_ns: Option<u64> },
+    /// THUMB-HEIC (LEDGER SR1680): a photo by the small picture its camera stored in it. The final answer; the card's kind
+    /// line says so ([`words::own_small`]), since it can be older than an edited photo.
+    Stored(Still),
     /// A sound's length.
     Length(u64),
     /// AMBERTHUMBS (SR1484): a sound's strip (one height 0..=255 a window, at most `max_w` of them) and its length.
@@ -139,10 +142,15 @@ pub fn kind_of(name: &str) -> Option<PreviewKind> {
     }
 }
 
+/// THUMB-HEIC (SR1680): a photo of a format that can carry a small picture a thumbnail ends on ([`Preview::Stored`]).
+fn stores_small(name: &str) -> bool {
+    matches!(type_core::by_extension(name), Some("image/heic" | "image/heif" | "image/avif"))
+}
+
 /// The answer the core keeps: a still larger than asked, or with the wrong byte count, is refused (None).
 pub fn accept(ask: &Ask, p: Preview) -> Preview {
     match p {
-        Preview::Still { ref still, .. }
+        Preview::Still { ref still, .. } | Preview::Stored(ref still)
             if still.w == 0 || still.h == 0 || still.w > ask.max_w || still.h > ask.max_h || still.rgba.len() != (still.w * still.h * 4) as usize =>
         {
             Preview::None
@@ -184,6 +192,8 @@ impl Content {
         match self.kind {
             Some(PreviewKind::Film | PreviewKind::Sound) => 1,
             Some(PreviewKind::Text) => MAX_LINES as usize,
+            // The kind line grows by one when the picture is the photo's own small one (`paint`).
+            Some(PreviewKind::Picture) if self.path.as_deref().is_some_and(stores_small) => 1,
             _ => 0,
         }
     }
@@ -587,7 +597,7 @@ pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, dark: bool, labe
         if answer != Some(&Preview::None) {
             fill(&mut px, w, h, b, tok(p::SURFACE_SUNKEN, dark));
         }
-        if let Some(Preview::Still { still, .. }) = answer {
+        if let Some(Preview::Still { still, .. } | Preview::Stored(still)) = answer {
             // Centred, 1:1, never stretched.
             let (sw, sh) = (still.w as i32, still.h as i32);
             let (ox, oy) = (b.x + (b.w - sw) / 2, b.y + (b.h - sh) / 2);
@@ -628,7 +638,12 @@ pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, dark: bool, labe
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink, clip);
         y += LINE;
     }
-    for line in &l.facts {
+    // THUMB-HEIC (SR1680): the kind line (a file's first fact) says whose picture this is; the line it grows by is reserved.
+    let own: Option<Vec<String>> = matches!(answer, Some(Preview::Stored(_))).then(|| {
+        let facts = c.facts.iter().enumerate().flat_map(|(i, f)| if i == 0 { wrap(&words::own_small(f), l.chars) } else { wrap(f, l.chars) });
+        facts.take(l.facts.len() + l.reserved).collect()
+    });
+    for line in own.as_ref().unwrap_or(&l.facts) {
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink2, clip);
         y += LINE;
     }
