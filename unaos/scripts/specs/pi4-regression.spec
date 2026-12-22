@@ -2543,6 +2543,6 @@ FORBID :: BOOTLIST: .* -> FAIL ::
 # --- `mirror_service`). REQUIRE = it printed with no task past its absorber; the FORBIDs red a later FAIL and the
 # --- scheduler's own TRAVERSED report. u7-launch ran past 32 KiB for weeks with `[redzone] ... TRAVERSED` on the wire and
 # --- every lane green.
-REQUIRE :: STACKS: traversed=0 entered=[0-9]+ min_headroom=[0-9]+ of=[0-9]+ task=.* -> PASS ::
+REQUIRE :: STACKS: traversed=0 entered=[0-9]+ floor=[0-9]+ under=0 allowed=[0-9]+ min_headroom=[0-9]+ of=[0-9]+ task=.* -> PASS ::
 FORBID :: STACKS: .* -> FAIL ::
 FORBID \[redzone\] cpu=[0-9]+ LOW-REDZONE TRAVERSED task=

@@ -4,25 +4,46 @@
 //! can never pass as a printed remark again.
 //!
 //! ```text
-//! :: STACKS: traversed=0 entered=0 min_headroom=9312 of=16384 task=shell-run -> PASS ::
+//! :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=9312 of=16384 task=shell-run -> PASS ::
+//! [stacks] under floor=6144: task=<name> headroom=<bytes> of=<bytes> allow=<NO or the QUEUE row>
 //! ```
 //!
-//! `traversed` = tasks that used up the whole absorber below their stack (aarch64 `STACK_REDZONE`, 1 KiB; x86
-//! `STACK_GUARD`'s mapped part, or a guard-page death): FAIL, and `task=` names the first of them. `entered` = tasks that
-//! crossed their floor and were absorbed: a sizing alarm, not a FAIL. `min_headroom` = the fewest never-touched bytes any
-//! task has left so far, read off the `witness` paint (`?` without it). `task=` / `of=` are that task and its usable stack
-//! on a PASS, the first traverser and its stack on a FAIL (whose `min_headroom` is still the lowest of any task).
+//! FAIL = `traversed` or `under` is not 0. `traversed` = tasks that used up the whole absorber below their stack (aarch64
+//! `STACK_REDZONE`, 1 KiB; x86 `STACK_GUARD`'s mapped part, or a guard-page death); `task=` then names the first of them.
+//! `under` = task names whose fewest never-touched bytes fell below [`FLOOR`] with no [`ALLOW`] entry, `allowed` = those
+//! with one; each has its own `[stacks]` line. `entered` = tasks that crossed their floor and were absorbed (in a build
+//! with the paint they are `under` too). `min_headroom` = the lowest of any task, read off the `witness` paint (`?`
+//! without it, and then nothing can be `under`); `task=` / `of=` are that task and its usable stack on a PASS.
 //!
 //! Both schedulers call [`switched_out`] on the task that just left the core, beside the guard reading they already take.
-//! Its cost is one byte read per switch: the byte a task must have touched to beat the minimum. Only a task that did is
-//! scanned, and each scan lowers the minimum. A frame may skip that one byte (an unwritten local array), so a task's end
-//! scans it whole. The verdict prints at once on a traversal; [`poll`] prints it when it changes (once a second at most,
-//! with the serial census, `mirror_service`) and repeats a FAIL every 30 s whatever the census says.
+//! Its cost is one byte read per switch: the byte a task must have touched to lower the minimum or cross [`FLOOR`] (a task
+//! already under it: the byte below its own record). Only a task that did is scanned. A frame may skip that one byte (an
+//! unwritten local array), so a task's end scans it whole. A FAIL prints at once; [`poll`] prints a change once a second
+//! at most (a PASS only with the serial census or the `witness` paint) and repeats a FAIL every 30 s. `poll` rides
+//! `serial_ring::mirror_service` on x86 and the Pi, and `sched::load_witness_poll` on the Orin and virt.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 
 /// Fixture tasks that run into their guard page on purpose (x86 `stackguard::scratch_deep`'s callers): not a finding.
 const ON_PURPOSE: [&str; 5] = ["sg-scratch", "lockreg-guard", "lockreg-bind", "unafslock-death", "pumpdeath-die"];
+
+/// The headroom every task must keep: what one interrupt can put on the stack of the task it lands on.
+///
+/// aarch64, 6144: `__vec_irq` saves 816 B (GPRs 256, FP/SIMD 528, ELR/SPSR/SP_EL0 32) and the handler runs on the same
+/// stack; its deepest path that returns to the task is the load heartbeat, `handle_irq` -> `timer_preempt` ->
+/// `load_witness_emit` -> `pulse5_witness` -> a serial and console print, 4960 B (frames off the Pi ELF by llvm-objdump,
+/// direct calls only). 5776 in all, 368 B margin. There is no guard page here, so the whole path counts. QEMU raspi4b
+/// delivers no timer interrupt: a reading taken there holds none of it.
+///
+/// x86, 1024: the CPU pushes 40 B, `timer_interrupt_handler` takes 160 B and its deepest routine callee
+/// (`prof::sample_x86`) 320 B: 520, 504 B margin. Not counted: the handler's one-off wedge reports (`sync::reg::scan` and
+/// two more), which print and need about 8.3 KB; past the floor they meet the unmapped guard page and end that task by
+/// name, they do not write into the heap. QEMU delivers these interrupts, so a reading there already holds most of it.
+pub const FLOOR: usize = if cfg!(target_arch = "aarch64") { 6144 } else { 1024 };
+
+/// Tasks known to be under [`FLOOR`] and not fixed yet: `(task name, its docs/dev/QUEUE.md row)`. An entry is a debt with
+/// a name; it goes when the task is sized.
+const ALLOW: [(&str, &str); 0] = [];
 
 const CAP: usize = 16;
 /// Task ids (+1) already counted, so a breached absorber (it stays breached) counts once per task.
@@ -62,7 +83,12 @@ impl Who {
 static MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
 static MIN_WHO: Who = Who::new();
 static FIRST_WHO: Who = Who::new();
-/// Guards the two `Who`s. Taken with IRQs masked and held for a few stores, no print and no other lock inside.
+/// The tasks under [`FLOOR`], one row per name: `(who, the fewest untouched bytes)`. Rows are only added, under BUSY.
+static UNDER: [(Who, AtomicUsize); 24] = [const { (Who::new(), AtomicUsize::new(usize::MAX)) }; 24];
+/// Bumped at each new row or lower reading; an unlisted task past the last row counts in `UNDER_LOST` (a FAIL too).
+static UNDER_GEN: AtomicUsize = AtomicUsize::new(0);
+static UNDER_LOST: AtomicUsize = AtomicUsize::new(0);
+/// Guards every `Who`. Taken with IRQs masked and held for a few stores, no print and no other lock inside.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 fn held<R>(f: impl FnOnce() -> R) -> R {
@@ -128,20 +154,61 @@ pub fn breached(name: &'static str, id: u64, of: usize, guard: u32) {
 #[inline]
 fn watermark(name: &'static str, usable: &[u8], ended: bool) {
     let min = MIN.load(Relaxed);
-    let look = min.min(usable.len());
+    // The reading to beat: this name's own row if it has one, else the floor; or the minimum while that is higher.
+    let row = if min >= FLOOR { None } else { UNDER.iter().find(|(w, _)| w.ptr.load(Relaxed) == name.as_ptr() as usize) };
+    let line = row.map_or(FLOOR, |(_, f)| f.load(Relaxed)).max(min);
+    let look = line.min(usable.len());
     if look == 0 || (!ended && read(usable, look - 1) == crate::arch::sched::STACK_POISON) {
         return;
     }
     let free = (0..look).take_while(|&i| read(usable, i) == crate::arch::sched::STACK_POISON).count();
-    if free >= min || ON_PURPOSE.contains(&name) {
+    if free >= line || ON_PURPOSE.contains(&name) {
         return;
     }
-    held(|| {
+    let first = held(|| {
         if free < MIN.load(Relaxed) {
             MIN.store(free, Relaxed);
             MIN_WHO.set(name, usable.len());
         }
+        free < FLOOR && under_note(name, usable.len(), free)
     });
+    if first && allow(name).is_none() {
+        say(); // a task newly under the floor: the FAIL now, not at the next poll
+    }
+}
+
+/// Record `free` for `name` (BUSY held). `true` = a new row.
+#[cfg(feature = "witness")]
+fn under_note(name: &'static str, of: usize, free: usize) -> bool {
+    for (w, f) in &UNDER {
+        let p = w.ptr.load(Relaxed);
+        if p != 0 && w.get().0 != name {
+            continue;
+        }
+        if free < f.load(Relaxed) {
+            f.store(free, Relaxed);
+            w.set(name, of);
+            UNDER_GEN.fetch_add(1, AcqRel);
+        }
+        return p == 0;
+    }
+    UNDER_LOST.fetch_add(1, AcqRel);
+    false
+}
+
+fn allow(name: &str) -> Option<&'static str> {
+    ALLOW.iter().find(|(n, _)| *n == name).map(|(_, q)| *q)
+}
+
+/// `(under with no entry, under with one)`.
+fn under_counts() -> (usize, usize) {
+    held(|| {
+        let mut n = (UNDER_LOST.load(Relaxed), 0);
+        for (w, _) in UNDER.iter().take_while(|(w, _)| w.ptr.load(Relaxed) != 0) {
+            if allow(w.get().0).is_some() { n.1 += 1 } else { n.0 += 1 }
+        }
+        n
+    })
 }
 
 #[cfg(feature = "witness")]
@@ -153,39 +220,52 @@ fn read(s: &[u8], i: usize) -> u8 {
 
 static NEXT_MS: AtomicU64 = AtomicU64::new(0);
 static REPEAT_MS: AtomicU64 = AtomicU64::new(0);
-/// What the last line said: `(traversed, entered, min)`.
-static SAID: [AtomicUsize; 3] = [const { AtomicUsize::new(usize::MAX) }; 3];
+/// What the last line said: `(traversed, entered, min, UNDER_GEN)`.
+static SAID: [AtomicUsize; 4] = [const { AtomicUsize::new(usize::MAX) }; 4];
+
+fn state() -> [usize; 4] {
+    [TRAVERSED.load(Acquire) as usize, ENTERED.load(Acquire) as usize, MIN.load(Relaxed), UNDER_GEN.load(Acquire)]
+}
 
 fn say() {
-    let (t, e, min, (who, of)) = held(|| {
-        let t = TRAVERSED.load(Acquire);
-        (t, ENTERED.load(Acquire), MIN.load(Relaxed), if t > 0 { FIRST_WHO.get() } else { MIN_WHO.get() })
-    });
-    for (s, v) in SAID.iter().zip([t as usize, e as usize, min]) {
+    let now = state();
+    let [t, e, min, _] = now;
+    let (u, a) = under_counts();
+    let (who, of) = held(|| if t > 0 { FIRST_WHO.get() } else { MIN_WHO.get() });
+    for (s, v) in SAID.iter().zip(now) {
         s.store(v, Relaxed);
     }
     REPEAT_MS.store(crate::arch::ms().saturating_add(30_000), Relaxed);
-    let word = if t == 0 { "PASS" } else { "FAIL" };
+    let word = if t == 0 && u == 0 { "PASS" } else { "FAIL" };
     if min == usize::MAX {
-        serial_println!(":: STACKS: traversed={} entered={} min_headroom=? of={} task={} -> {} ::", t, e, of, who, word);
-    } else {
-        serial_println!(":: STACKS: traversed={} entered={} min_headroom={} of={} task={} -> {} ::", t, e, min, of, who, word);
+        serial_println!(":: STACKS: traversed={} entered={} floor={} under=? allowed=? min_headroom=? of={} task={} -> {} ::", t, e, FLOOR, of, who, word);
+        return;
+    }
+    serial_println!(":: STACKS: traversed={} entered={} floor={} under={} allowed={} min_headroom={} of={} task={} -> {} ::", t, e, FLOOR, u, a, min, of, who, word);
+    for (w, f) in &UNDER {
+        let ((name, of), free) = held(|| (w.get(), f.load(Relaxed)));
+        if of == 0 {
+            break;
+        }
+        serial_println!("[stacks] under floor={}: task={} headroom={} of={} allow={}", FLOOR, name, free, of, allow(name).unwrap_or("NO"));
     }
 }
 
-/// `serial_ring::mirror_service`'s call (both arches; unmasked, no lock held).
+/// `serial_ring::mirror_service`'s call on x86 and the Pi, `sched::load_witness_poll`'s on the Orin and virt (no lock held).
 pub fn poll() {
-    let now = crate::arch::ms();
-    if now < NEXT_MS.load(Relaxed) {
+    let ms = crate::arch::ms();
+    if ms < NEXT_MS.load(Relaxed) {
         return;
     }
-    NEXT_MS.store(now.saturating_add(1000), Relaxed);
-    let (t, e, min) = (TRAVERSED.load(Acquire), ENTERED.load(Acquire), MIN.load(Relaxed));
-    if t == 0 && (!crate::census::on(crate::census::SERIAL) || (cfg!(feature = "witness") && min == usize::MAX)) {
+    NEXT_MS.store(ms.saturating_add(1000), Relaxed);
+    let now = state();
+    let red = now[0] > 0 || under_counts().0 > 0;
+    let paint = cfg!(feature = "witness");
+    if !red && ((!paint && !crate::census::on(crate::census::SERIAL)) || (paint && now[2] == usize::MAX)) {
         return;
     }
-    let same = SAID.iter().zip([t as usize, e as usize, min]).all(|(s, v)| s.load(Relaxed) == v);
-    if !same || (t > 0 && now >= REPEAT_MS.load(Relaxed)) {
+    let same = SAID.iter().zip(now).all(|(s, v)| s.load(Relaxed) == v);
+    if !same || (red && ms >= REPEAT_MS.load(Relaxed)) {
         say();
     }
 }

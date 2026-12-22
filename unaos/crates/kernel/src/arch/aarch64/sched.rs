@@ -8551,7 +8551,7 @@ fn load_witness_poll() {
     // case) would make the interval zero and disable the rate limit, so the same substitute
     // `el0_refusal_rollup` uses is applied here rather than dividing by a fabricated rate.
     let freq = timer::cntfrq();
-    LOAD_POLL_NEXT.store(now + if freq == 0 { 62_500_000 } else { freq }, Ordering::Relaxed);
+    LOAD_POLL_NEXT.store(now + if freq == 0 { 62_500_000 } else { freq }, Ordering::Relaxed); crate::stacks::poll(); // STACKFIX (SR10277): the `:: STACKS:` verdict on the loop the Orin and virt run (`mirror_service` never runs there, SO41)
     let _ = load_witness_emit();
 }
 
