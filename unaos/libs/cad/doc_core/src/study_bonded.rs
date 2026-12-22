@@ -188,7 +188,33 @@ type Tell<'t> = &'t mut dyn FnMut(StudyStage, Option<f64>, String) -> bool;
 
 /// One mesh and one solve of `s` at `h` / `quarter` (`mesh_and_run`'s rules and refusals).
 #[allow(clippy::too_many_arguments)]
-fn once(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64, Whose), (bcap, bwhose): (u64, Whose), dofs: Option<u64>, tol: Tol, tell: Tell) -> Result<(BondedMesh, BondedResult), Level2> {
+fn once(s: &StudyOut, h: f64, quarter: Option<u32>, ecap: (u64, Whose), bcap: (u64, Whose), dofs: Option<u64>, tol: Tol, tell: Tell) -> Result<(BondedMesh, BondedResult), Level2> {
+    once_with(s, h, quarter, ecap, bcap, dofs, tol, tell, &mut |x, w| run_watched(x, w))
+}
+
+/// FEA-BONDED-KINDS (SR1706): one mesh and one frequency or buckling run of `s`, drawn as [`assemble`] draws a stress: the bodies side
+/// by side, each shape on that numbering.
+pub(super) fn kind(s: &StudyOut, ecap: (u64, Whose), bcap: (u64, Whose), dofs: Option<u64>, tol: Tol, tell: Tell) -> Result<(BodyMesh, KindAnswer), Level2> {
+    let (m, mut answer) = once_with(s, s.h, s.quarter, ecap, bcap, dofs, tol, tell, &mut |x, w| match s.kind {
+        fea_core::Kind::Modal { modes } => fea_core::bonded::run_modal_watched(x, modes, w).map(KindAnswer::Modal),
+        fea_core::Kind::Buckling { modes } => fea_core::bonded::run_buckling_watched(x, modes, w).map(KindAnswer::Buckling),
+        fea_core::Kind::Static => Err(FeaError::Modes { asked: 0, max: fea_core::MODES_MAX }),
+    })?;
+    let on = |shape: &mut Vec<brep_core::geom_core::Vec3>| *shape = m.bodies.iter().flat_map(|b| b.nodes.iter().map(|&n| shape[n as usize])).collect();
+    match &mut answer {
+        KindAnswer::Modal(a) => a.modes.iter_mut().for_each(|x| on(&mut x.shape)),
+        KindAnswer::Buckling(a) => a.modes.iter_mut().for_each(|x| on(&mut x.shape)),
+    }
+    let mesh = side_by_side(s, &m.bodies.iter().map(|b| (&b.mesh, b.glued.iter().map(|g| g.0).collect())).collect::<Vec<_>>());
+    Ok((BodyMesh::General(GeneralMesh { mesh, stats: m.stats, log: m.log }), answer))
+}
+
+/// What a bonded study is run by.
+type Run<'r, R> = &'r mut dyn FnMut(&BondedStudy, &mut dyn FnMut(fea_core::Progress) -> bool) -> Result<R, FeaError>;
+
+/// [`once`] with the run its kind takes.
+#[allow(clippy::too_many_arguments)]
+fn once_with<R>(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64, Whose), (bcap, bwhose): (u64, Whose), dofs: Option<u64>, tol: Tol, tell: Tell, run: Run<R>) -> Result<(BondedMesh, R), Level2> {
     let too = |what: &'static str, needed: u64, cap: u64, whose: Whose| Level2::Fault(StudyFault::TooLarge { study: s.id.clone(), line: s.line, what, needed, cap, whose });
     let refuse = |e: BondRefusal| match e {
         BondRefusal::Mesh(MeshRefusal::TooLarge { elements, budget }) => too("elements", elements, budget, ewhose),
@@ -229,7 +255,7 @@ fn once(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64, Whose)
     if dofs.is_some_and(|c| n > c) {
         return Err(Level2::Dofs(n));
     }
-    let r = run_watched(&study(s, &m, (bcap - held) as usize, tol), &mut |p| tell(StudyStage::of(p.stage), p.fraction, p.words()));
+    let r = run(&study(s, &m, (bcap - held) as usize, tol), &mut |p| tell(StudyStage::of(p.stage), p.fraction, p.words()));
     match r {
         Ok(r) => Ok((m, r)),
         Err(FeaError::Stopped { stage }) => Err(Level2::Stopped(StudyStage::of(stage))),
@@ -345,6 +371,24 @@ fn apart(solved: &Solved) -> (BondedMesh, BondedResult) {
     (BondedMesh { bodies, nodes: 0, stats: g.stats.clone(), log: Vec::new() }, whole)
 }
 
+/// The bodies side by side: each on its own nodes, its free faces only (`parts`: each mesh and its glued faces).
+fn side_by_side(s: &StudyOut, parts: &[(&VolMesh, Vec<volmesh_core::Id>)]) -> VolMesh {
+    let mut mesh = VolMesh { nodes: Vec::new(), corners: 0, tets: Vec::new(), boundary: Vec::new(), body: s.body.clone(), moved: Vec::new() };
+    for (b, (x, glued)) in parts.iter().enumerate() {
+        let (n, e) = (mesh.nodes.len() as u32, mesh.tets.len() as u32);
+        mesh.nodes.extend_from_slice(&x.nodes);
+        mesh.tets.extend(x.tets.iter().map(|t| t.map(|i| i + n)));
+        mesh.boundary.extend(x.boundary.iter().filter(|t| !glued.contains(&t.face)).map(|t| volmesh_core::BoundaryTri {
+            nodes: t.nodes.map(|i| i + n),
+            element: t.element + e,
+            face: arena_id(b, t.face),
+            src: None,
+        }));
+        mesh.moved.extend(x.moved.iter().map(|o| volmesh_core::OffSurface { node: o.node + n, ..*o }));
+    }
+    mesh
+}
+
 /// The bodies' answers as one [`Solved`] (module doc).
 fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: CheckedBodies) -> Solved {
     let BondedMesh { bodies: parts, stats, log, .. } = m;
@@ -373,8 +417,8 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: Che
             SolvedContact { id: i.id.clone(), of: [names[a].clone(), names[b].clone()], answer, coarse, lame }
         })
         .collect();
-    // The bodies side by side: each on its own nodes, its free faces only.
-    let mut mesh = VolMesh { nodes: Vec::new(), corners: 0, tets: Vec::new(), boundary: Vec::new(), body: s.body.clone(), moved: Vec::new() };
+    let mesh = side_by_side(s, &bodies.iter().zip(glued).map(|(b, g)| (&b.mesh, g)).collect::<Vec<_>>());
+    let (mut n, mut e) = (0, 0u32);
     let mut out = bodies[at].answer.result.clone();
     let (mut node0, mut el0) = (Vec::new(), Vec::new());
     out.displacement.clear();
@@ -386,18 +430,8 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: Che
     out.estimate.eta_e.clear();
     out.coarse.clear();
     for (b, x) in bodies.iter().enumerate() {
-        let (n, e) = (mesh.nodes.len() as u32, mesh.tets.len() as u32);
-        node0.push(n as usize);
+        node0.push(n);
         el0.push(e as usize);
-        mesh.nodes.extend_from_slice(&x.mesh.nodes);
-        mesh.tets.extend(x.mesh.tets.iter().map(|t| t.map(|i| i + n)));
-        mesh.boundary.extend(x.mesh.boundary.iter().filter(|t| !glued[b].contains(&t.face)).map(|t| volmesh_core::BoundaryTri {
-            nodes: t.nodes.map(|i| i + n),
-            element: t.element + e,
-            face: arena_id(b, t.face),
-            src: None,
-        }));
-        mesh.moved.extend(x.mesh.moved.iter().map(|o| volmesh_core::OffSurface { node: o.node + n, ..*o }));
         let q = &x.answer.result;
         out.displacement.extend_from_slice(&q.displacement);
         out.gauss.extend(q.gauss.iter().map(|(k, g)| (k + e, *g)));
@@ -407,6 +441,8 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: Che
         out.estimate.recovered_von_mises.extend_from_slice(&q.estimate.recovered_von_mises);
         out.estimate.eta_e.extend_from_slice(&q.estimate.eta_e);
         out.coarse.extend(q.coarse.iter().map(|c| fea_core::MeshTooCoarse { face: arena_id(b, c.face), ..*c }));
+        n += x.mesh.nodes.len();
+        e += x.mesh.tets.len() as u32;
     }
     let shift = |s: &mut fea_core::Safety, k: usize| s.node += k;
     out.worst.node += node0[at];

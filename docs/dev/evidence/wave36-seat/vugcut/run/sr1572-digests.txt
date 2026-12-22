@@ -104,3 +104,11 @@ wave36-seat/vugten/parts/09-tapered-handle.vug failures 0
   hd mass 5f3e492a9e1189c2 tess cc494c4f8220776b
 wave36-seat/vugten/parts/10-snap-clip.vug failures 0
   lid mass 61f2eb203ac410de tess ee66675c199c3f32
+wave36-seat/feabond/parts/layered-bar-frequency.vug failures 0
+  left mass 7a5fd999b5bddcd9 tess 3a6b13301ef92f45
+  core mass 6489d4b35ba08b01 tess 72801c7015555845
+  right mass bf0d894af7ccba21 tess 4588df45efcb7645
+wave36-seat/feabond/parts/layered-column-buckling.vug failures 0
+  left mass 7a5fd999b5bddcd9 tess 3a6b13301ef92f45
+  core mass 6489d4b35ba08b01 tess 72801c7015555845
+  right mass bf0d894af7ccba21 tess 4588df45efcb7645

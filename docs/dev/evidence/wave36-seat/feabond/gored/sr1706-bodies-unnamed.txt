@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/vugface_core/src/study/kinds.rs
+- k.solved.lines()
++ a.lines()
+cargo test -p vugface_core --test study_kinds_bonded
+
+test a_person_reads_a_frequency_of_two_glued_bodies ... FAILED
+thread 'a_person_reads_a_frequency_of_two_glued_bodies' (16954) panicked at unaos/libs/cad/vugface_core/tests/study_kinds_bonded.rs:34:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.62s
+
+["mode 1: 5727 Hz", "mode 2: 7975 Hz", "the 2 modes move 0 % of the mass in x, 62 % in y, 66 % in z", "undamped, linear, small motion; not yet: damping, forced response, fatigue, heat, contact, plasticity", "shown: mode 1 of 2, 5727 Hz", "it moves 0 % of the mass in x, 0 % in y, 66 % in z", "this frequency can only come down as the mesh is refined", "solver: residual 8e-13 of the matrices", "trust: on the coarser mesh (twice the element size) this frequency was 4.60 % higher", "drawn: its largest motion shown as 2 mm (a mode has no size); [ ] the other modes", "3432 degrees of freedom, solved in 6.605 s"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

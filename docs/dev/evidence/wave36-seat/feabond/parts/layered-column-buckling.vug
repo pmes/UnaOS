@@ -1,0 +1,41 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch a o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point a1 sketch=a x=0 y=0
+point a2 sketch=a x=2.5 y=0
+point a3 sketch=a x=2.5 y=10
+point a4 sketch=a x=0 y=10
+line al1 sketch=a a=a1 b=a2
+line al2 sketch=a a=a2 b=a3
+line al3 sketch=a a=a3 b=a4
+line al4 sketch=a a=a4 b=a1
+extrude left sketch=a outer=al1 dir=[0 0 1] length=200
+sketch b o=[2.5 0 0] z=[0 0 1] x=[1 0 0]
+point b1 sketch=b x=0 y=0
+point b2 sketch=b x=5 y=0
+point b3 sketch=b x=5 y=10
+point b4 sketch=b x=0 y=10
+line bl1 sketch=b a=b1 b=b2
+line bl2 sketch=b a=b2 b=b3
+line bl3 sketch=b a=b3 b=b4
+line bl4 sketch=b a=b4 b=b1
+extrude core sketch=b outer=bl1 dir=[0 0 1] length=200
+sketch c o=[7.5 0 0] z=[0 0 1] x=[1 0 0]
+point c1 sketch=c x=0 y=0
+point c2 sketch=c x=2.5 y=0
+point c3 sketch=c x=2.5 y=10
+point c4 sketch=c x=0 y=10
+line cl1 sketch=c a=c1 b=c2
+line cl2 sketch=c a=c2 b=c3
+line cl3 sketch=c a=c3 b=c4
+line cl4 sketch=c a=c4 b=c1
+extrude right sketch=c outer=cl1 dir=[0 0 1] length=200
+material m1 of=left lib=al-6061-t6
+material m2 of=core lib=steel-s235
+material m3 of=right lib=al-6061-t6
+study t1 of=[left core right] h=2.5 kind=buckling modes=2
+support foot-left study=t1 kind=fixed face=[extrude cap_start 0 0] body=left
+support foot-core study=t1 kind=fixed face=[extrude cap_start 0 0] body=core
+support foot-right study=t1 kind=fixed face=[extrude cap_start 0 0] body=right
+load top-left study=t1 face=[extrude cap_end 0 0] body=left force=[0 0 -125]
+load top-core study=t1 face=[extrude cap_end 0 0] body=core force=[0 0 -750]
+load top-right study=t1 face=[extrude cap_end 0 0] body=right force=[0 0 -125]
