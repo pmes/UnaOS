@@ -239,9 +239,11 @@ pub fn elessar_selftest() {
     let (b, n) = layers::boxes(owner());
     let low = b[..n].iter().max_by_key(|b| b.1).copied().unwrap_or_default();
     let (x, y) = (low.0 + scale(lay::BUTTON.0 + lay::BUTTON.2 / 2), low.1 + scale(lay::BUTTON.1 + lay::BUTTON.3 / 2));
-    let pressed = layers::press(1, x as i32, y as i32) && layers::grabbed(0, x as i32, y as i32);
+    let pressed = layers::press(1, x as i32, y as i32);
     layers::pointer_stale();
     let fourth = until(3_000, &mut || mark(4)(|p| p.shown) && pb::unread() == 3 && mark(1)(|p| p.read));
+    // The finger comes up after the card has gone, as a person's does; the press beside the Center (below) must still count.
+    let pressed = pressed && layers::grabbed(0, x as i32, y as i32);
     say("press", pressed && fourth);
     let gone = until(15_000, &mut || up() == 0);
     let restack = layers::restack_take();
@@ -256,7 +258,7 @@ pub fn elessar_selftest() {
     let closed = until(3_000, &mut || !pb::center_open() && up() == 0);
     // A press beside it closes it and goes nowhere else.
     pb::request_center(true);
-    let beside = until(3_000, &mut || pb::center_open() && up() == 1) && layers::press(1, 40, 300) && layers::grabbed(0, 40, 300) && until(3_000, &mut || !pb::center_open() && up() == 0)
+    let beside = until(3_000, &mut || pb::center_open() && up() == 1) && layers::press(1, 40, 300) && until(3_000, &mut || !pb::center_open() && up() == 0) && layers::grabbed(0, 40, 300)
         && !layers::press(1, 40, 300);
     let closed = closed && beside;
     let badge = stack && fourth && opened && closed;

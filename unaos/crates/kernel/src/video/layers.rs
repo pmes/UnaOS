@@ -241,6 +241,9 @@ pub fn grabbed(mask: u8, x: i32, y: i32) -> bool {
     if let Some(h) = hit(x, y, held) {
         push_at(&h, h.x, h.y);
         push(h.owner, una_abi::input_ev_pack(una_abi::INPUT_EV_BUTTON, mask as u64));
+    } else if let Some(owner) = crate::video::wmcap::holder().filter(|_| mask == 0) {
+        // The press closed its layer before the finger was up: untold, the program would take the next press for this one.
+        push(owner, una_abi::input_ev_pack(una_abi::INPUT_EV_BUTTON, 0));
     }
     true
 }
