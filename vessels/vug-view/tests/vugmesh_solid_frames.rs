@@ -162,7 +162,7 @@ fn frames_the_shafts_cut_across() {
 
 /// CONIC-MESH (LEDGER SR1673): parts with a flat cut across a cone or a slope across a round face, each held at one end and loaded.
 #[test]
-#[ignore = "release: three parts, the largest about 250,000 degrees of freedom"]
+#[ignore = "release: four parts, the largest about 250,000 degrees of freedom"]
 fn frames_the_parts_cut_across_a_cone() {
     const BOLT: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugcone/parts/04-bolt-blank-full.vug");
     const HOUSING: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugmodel/parts/01-bearing-housing.vug");
@@ -186,6 +186,14 @@ fn frames_the_parts_cut_across_a_cone() {
         assert!(study::is_current(&f.v), "{name}: {:?} {:?}", f.v.study.status, f.status());
         assert!(words.contains("PEAK") && words.contains("MPA"), "{words}");
     }
+    // DRILL-POINT (LEDGER SR1675).
+    let drilled = format!(
+        "{HEAD}{}extrude part sketch=a outer=al0 dir=[0 0 1] length=20\nhole h1 on=part face=[extrude cap_end 0 0] at=[0 0] d=10 depth=10 tip=118\n{}",
+        rect("a", &floor(0.0), -12.0, -12.0, 12.0, 12.0),
+        study("part", 4.0, "[operand 0 [swept extrude al3]]", "[operand 0 [swept extrude al1]]", "[1000 0 0]")
+    );
+    let (f, words) = studied(&drilled, "17-drilled-hole-with-its-point-studied", "x, r (a 10 mm hole 10 deep with a drill's 118 degree point, pulled by 1 kN: could be drawn, not studied, before SR1675)");
+    assert!(study::is_current(&f.v) && words.contains("PEAK"), "{words}");
     // The usual 90 degree one leaves a 45 degree knife edge there.
     let (_, words) = studied(&plate(90), "16-countersink-knife-edge-refused", "x, r (the same with the usual 90 degree countersink: refused, with its angle)");
     assert!(words.contains("45.00 DEGREES"), "{words}");

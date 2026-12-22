@@ -1,0 +1,81 @@
+SR1675, release. The size asked at the tip over the rim's: 9 (none), 0.5, 0.35, 0.25
+== 9
+drill 118 r 3 q 2: 6036 T10 2 rounds least (9.017196861552952, 0.09710787767408471) vol 5.8e-5 folded Some(Folded { count: 1, least: 0.09710787767408471, at: Vec3 { x: 0.8875268830138832, y: -1.5513113150979776, z: 9.345056923018575 } }) moved 6
+drill 118 r 3 q 4: 12060 T10 1 rounds least (9.012752697661762, 0.18883669583428364) vol 1.6e-5 folded None moved 0
+drill 135 r 5 q 2: 4354 T10 1 rounds least (9.104575600521978, 0.20566463200337165) vol 6.7e-5 folded None moved 0
+drill 135 r 5 q 4: 7412 T10 1 rounds least (10.095880636106882, 0.3386596576665391) vol 3.3e-5 folded None moved 0
+drill 90 r 4 q 2: 6872 T10 5 rounds least (5.811870912800941, 0.10328898326569651) vol 8.9e-5 folded None moved 3
+drill 90 r 4 q 4: 9000 T10 1 rounds least (9.073277903532324, 0.11017762228896973) vol 5.2e-5 folded None moved 0
+point 118 on a rod q 2: 628 T10 1 rounds least (10.271895073314484, 0.4530443556929978) vol 7.4e-4 folded None moved 0
+point 118 on a rod q 4: 3953 T10 1 rounds least (10.113774353888092, 0.2637719494409277) vol 3.4e-4 folded None moved 0
+cone 60 degree half angle base q 2: 97 T10 1 rounds least (9.138670979325486, 0.10252654190102196) vol 1.5e-2 folded None moved 0
+cone 60 degree half angle base q 4: 1452 T10 18 rounds least (10.047708284146534, 0.20849821189496567) vol 3.0e-3 folded None moved 0
+== 0.5
+drill 118 r 3 q 2: 6111 T10 2 rounds least (9.047519098108351, 0.10127102733686483) vol 1.3e-5 folded None moved 0
+drill 118 r 3 q 4: 12415 T10 1 rounds least (9.00541979331521, 0.12451652514108344) vol 2.2e-6 folded None moved 0
+drill 135 r 5 q 2: 4470 T10 1 rounds least (9.013566914567857, 0.18563775587229184) vol 5.4e-5 folded None moved 0
+drill 135 r 5 q 4: 7891 T10 2 rounds least (10.0176733500218, 0.16049118528151068) vol 1.1e-5 folded None moved 0
+drill 90 r 4 q 2: 5688 T10 2 rounds least (9.009613882337856, 0.20651578303981286) vol 9.0e-5 folded None moved 0
+drill 90 r 4 q 4: 10500 T10 4 rounds least (9.023595511994731, 0.1313001619058925) vol 6.3e-6 folded None moved 0
+point 118 on a rod q 2: 668 T10 1 rounds least (11.657391327927131, 0.42424939923739463) vol 6.2e-4 folded None moved 0
+point 118 on a rod q 4: 4172 T10 1 rounds least (9.089536010774406, 0.1411669838826441) vol 7.7e-5 folded None moved 0
+cone 60 degree half angle base q 2: 225 T10 3 rounds least (12.790178321740042, 0.10070064467062265) vol 3.6e-3 folded None moved 0
+cone 60 degree half angle base q 4: 1147 T10 13 rounds least (10.091178356420954, 0.29015784341476675) vol 6.5e-4 folded None moved 0
+== 0.35
+drill 118 r 3 q 2: 7453 T10 2 rounds least (9.023275263285704, 0.15363088160376626) vol 9.7e-6 folded None moved 0
+drill 118 r 3 q 4: 13502 T10 1 rounds least (9.00099756831534, 0.11625361938098819) vol 1.6e-6 folded None moved 0
+drill 135 r 5 q 2: 4767 T10 1 rounds least (9.016282343153703, 0.1460508097324611) vol 3.2e-5 folded None moved 0
+drill 135 r 5 q 4: 8043 T10 1 rounds least (9.03210435045153, 0.1318351524455425) vol 4.9e-6 folded None moved 0
+drill 90 r 4 q 2: 6200 T10 2 rounds least (9.002319995304735, 0.028375087832482753) vol 3.1e-5 folded Some(Folded { count: 1, least: 0.028375087832482753, at: Vec3 { x: -2.9723677047436454, y: -2.7513659636359167, z: 13.66638306416099 } }) moved 6
+drill 90 r 4 q 4: 10009 T10 1 rounds least (9.0163658348763, 0.12403070022927519) vol 6.5e-6 folded None moved 0
+point 118 on a rod q 2: 720 T10 1 rounds least (9.421664353312574, 0.22294669957782381) vol 3.9e-4 folded None moved 0
+point 118 on a rod q 4: 4175 T10 1 rounds least (9.011098967854439, 0.39997597252037126) vol 5.5e-5 folded None moved 0
+cone 60 degree half angle base q 2: 312 T10 2 rounds least (13.795606449773102, 0.2643900028194211) vol 1.6e-3 folded None moved 0
+cone 60 degree half angle base q 4: 706 T10 7 rounds least (9.682868737518367, 0.18749045615937354) vol 7.5e-4 folded None moved 0
+== 0.25
+drill 118 r 3 q 2: 6694 T10 2 rounds least (9.004349424467588, 0.11231452061837978) vol 6.6e-6 folded None moved 0
+drill 118 r 3 q 4: 14089 T10 2 rounds least (9.000678204664641, 0.20523628388256354) vol 1.2e-6 folded None moved 0
+drill 135 r 5 q 2: 4771 T10 1 rounds least (9.005190799690755, 0.1932848054761768) vol 1.7e-5 folded None moved 0
+drill 135 r 5 q 4: 9027 T10 1 rounds least (9.019880289296845, 0.1547702440152327) vol 5.0e-6 folded None moved 0
+drill 90 r 4 q 2: 6043 T10 1 rounds least (9.003031735038702, 0.10114461042650559) vol 2.1e-5 folded None moved 0
+drill 90 r 4 q 4: 11655 T10 2 rounds least (9.006559524518078, 0.10126026908982819) vol 3.1e-6 folded None moved 0
+point 118 on a rod q 2: 814 T10 1 rounds least (9.78033343643801, 0.4119187157278081) vol 2.8e-4 folded None moved 0
+point 118 on a rod q 4: 4405 T10 1 rounds least (9.031692069264608, 0.13826046987470822) vol 4.4e-5 folded None moved 0
+cone 60 degree half angle base q 2: 403 T10 5 rounds least (10.065618490002192, 0.32075076426153754) vol 8.9e-4 folded None moved 0
+cone 60 degree half angle base q 4: NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (1.254, 4.159, 0.000), where the protection vertex check failed in 20 of them
+== tests/tip.rs, mending off -> on
+| a 118 degree point, r 3, 2 a quarter | a6c13f2e64e4702a -> 51ecf13ab3a9084b | 6111 -> 6111 | 2 -> 2 | 9.048 -> 9.048 | 0.0742 -> 0.1013 | 1 |
+| a 118 degree point, r 3, 4 a quarter | a8e63974b41fa2b4 -> 6f222908da851c4a | 12415 -> 12415 | 1 -> 1 | 5.350 -> 9.005 | 0.0005 -> 0.1245 | 6 |
+| a 135 degree point, r 5, 2 a quarter | 75e67112aa24c9f0 -> 7522c1e2d3249c4a | 4470 -> 4470 | 1 -> 1 | 9.014 -> 9.014 | 0.0102 -> 0.1856 | 1 |
+| a 135 degree point, r 5, 4 a quarter | 035378b10fcbba78 -> 864c0ba4fc643276 | 7891 -> 7891 | 2 -> 2 | 10.018 -> 10.018 | 0.0156 -> 0.1605 | 1 |
+| a 90 degree point, r 4, 2 a quarter | 885ba03ef322fc74 -> 9f16ffa70e49a60a | 5688 -> 5688 | 2 -> 2 | 8.214 -> 9.010 | 0.2065 -> 0.2065 | 1 |
+| a 90 degree point, r 4, 4 a quarter | f1acfd18f0d0570c -> 18a888b9ec1db323 | 10500 -> 10500 | 4 -> 4 | 9.024 -> 9.024 | 0.0604 -> 0.1313 | 2 |
+| a cone r 5, 9 high, 2 a quarter | d500a6e7e9df4f8f -> 810e50a8cc905adf | 228 -> 225 | 3 -> 3 | 5.034 -> 12.790 | 0.0309 -> 0.1007 | 0 |
+| a cone r 5, 9 high, 4 a quarter | e7729a77034f53d5 -> 7bc6a0e3ce3c5587 | 1148 -> 1147 | 13 -> 13 | 10.091 -> 10.091 | 0.0645 -> 0.2902 | 0 |
+| a pointed rod, r 5, 2 a quarter | d8254ff47c69ff01 -> e09d5bb3bd52b099 | 668 -> 668 | 1 -> 1 | 11.413 -> 11.657 | 0.0085 -> 0.4242 | 0 |
+| a pointed rod, r 5, 4 a quarter | 9e6560dc42a30ed0 -> 9e6560dc42a30ed0 | 4172 -> 4172 | 1 -> 1 | 9.090 -> 9.090 | 0.1412 -> 0.1412 | 0 |
+== the solves
+a 118 degree point, r 3, h 4, 2 a quarter: 6111 T10, 27495 DOF, 2 rounds, least angle 9.05, volume off 1.3e-5, folded None
+  uniform pressure: the stress is off -p by 2.5e-9 of it at most
+a 135 degree point, r 5, h 4, 2 a quarter: 4470 T10, 20739 DOF, 1 rounds, least angle 9.01, volume off 5.4e-5, folded None
+  uniform pressure: the stress is off -p by 4.9e-9 of it at most
+a 90 degree point, r 4, h 4, 2 a quarter: 5688 T10, 25626 DOF, 2 rounds, least angle 9.01, volume off 9.0e-5, folded None
+  uniform pressure: the stress is off -p by 8.3e-9 of it at most
+a pointed rod, r 5, h 4, 2 a quarter: 668 T10, 3441 DOF, 1 rounds, least angle 11.66, volume off 6.2e-4, folded None
+  uniform pressure: the stress is off -p by 4.3e-13 of it at most
+a cone r 5, 9 high, h 4, 2 a quarter: 225 T10, 1386 DOF, 3 rounds, least angle 12.79, volume off 3.6e-3, folded None
+  uniform pressure: the stress is off -p by 3.0e-13 of it at most
+test a_uniform_pressure_round_a_drill_s_point ... ok
+block with a 118 degree drilled hole, h 4, 2 a quarter: 6111 T10, 27495 DOF, 2 rounds, least angle 9.05, volume off 1.3e-5, folded None
+  energy 0.124748 N mm, peak 6.5358 MPa at Vec3 { x: -0.07550694700960049, y: -2.9990496329592964, z: 17.655040247548648 }, patch gap 6.15 %
+block with a 118 degree drilled hole, h 4, 4 a quarter: 12415 T10, 54129 DOF, 1 rounds, least angle 9.01, volume off 2.2e-6, folded None
+  energy 0.124840 N mm, peak 6.5491 MPa at Vec3 { x: -0.027965703223683396, y: -2.9998696504086984, z: 18.990586080968914 }, patch gap 3.50 %
+  block with a 118 degree drilled hole: the energy 7.32e-4 apart, the peak 0.20 %
+plate with a countersink over its edge, h 4, 2 a quarter: 7080 T10, 33225 DOF, 2 rounds, least angle 10.02, volume off 2.1e-6, folded None
+  mean axial at x 48 4.9725 against 4.9736
+  mean axial at x 48 4.9726 against 4.9736
+blind with a drill's point, d 4 x 8: 41817 DOF, 3.9 s; meshed; general mesh: 13939 nodes (1911 corners), 9345 T10, dihedral 9.02 .. 164.65 deg, min face angle 21.87 deg, volume 19498.235871 mm3 (body 19498.498868); 3 round(s), 103 quality insertions, 26 relocations, 1 peeled, 11 untangling moves, 21 bad left
+  mean axial at x 48 4.9727 against 4.9736
+  mean axial at x 48 4.9726 against 4.9736
+  mean axial at x 48 4.9726 against 4.9736
+== older digests: SR1604's 20 same of 20; the spheres and light bodies 25 same of 25

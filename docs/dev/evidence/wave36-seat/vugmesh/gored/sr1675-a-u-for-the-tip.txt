@@ -1,0 +1,26 @@
+go-red sr1675-a-u-for-the-tip: volmesh_core/src/general_curved.rs
+- if (r0 + k * va).abs().min((r0 + k * vb).abs()) <= 1e-9 {
++ if false && (r0 + k * va).abs().min((r0 + k * vb).abs()) <= 1e-9 {
+tests: -p volmesh_core --test tip
+rc=101
+test a_cone_to_its_tip_meshes_on_its_true_surface ... FAILED
+thread 'a_cone_to_its_tip_meshes_on_its_true_surface' (18323) panicked at unaos/libs/cad/volmesh_core/tests/tip.rs:27:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.89s
+error: test failed, to rerun pass `-p volmesh_core --test tip`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/tip.rs:27:13:
+a 118 degree point, r 3, 4 a quarter
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_cone_to_its_tip_meshes_on_its_true_surface
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.89s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^
+restored byte for byte by sha256: True

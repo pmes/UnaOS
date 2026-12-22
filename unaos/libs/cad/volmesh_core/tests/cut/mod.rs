@@ -1,5 +1,5 @@
 //! CONIC-MESH (LEDGER SR1673): bodies with a flat cut across a round face, an ellipse, a parabola or a hyperbola for its edge; read by
-//! tests/conic.rs here and by doc_core tests/conic.rs, which solves them. Self-contained, so both can include it.
+//! tests/conic.rs and tests/tip.rs here and by doc_core tests/conic.rs, which solves them. Self-contained, so both can include it.
 #![allow(dead_code)]
 
 use std::f64::consts::TAU;
@@ -99,5 +99,24 @@ pub fn all() -> Vec<(&'static str, Brep, usize)> {
         ("hyperbolas, a bolt head's crown", crown(), 6),
         ("hyperbolas, a keyway through a chamfered bore", hub(), 4),
         ("hyperbola, a 120 degree countersink over an edge", sunk(120.0), 1),
+    ]
+}
+
+/// DRILL-POINT (SR1675): a block 24 x 24 x 20 with a blind hole `r` wide by `deep` to its full width, then a point of the full angle
+/// `deg`.
+fn drilled(r: f64, deg: f64, deep: f64) -> Brep {
+    let tip = 20.0 - deep - r / (0.5 * deg).to_radians().tan();
+    let drill = turned(&[(0.0, tip), (r, 20.0 - deep), (r, 22.0), (0.0, 22.0)]);
+    difference(&block((-12.0, -12.0, 0.0), (12.0, 12.0, 20.0)), &drill, T).unwrap()
+}
+
+/// Each body with a cone that comes to its tip.
+pub fn pointed() -> Vec<(&'static str, Brep)> {
+    vec![
+        ("a 118 degree point, r 3", drilled(3.0, 118.0, 10.0)),
+        ("a 135 degree point, r 5", drilled(5.0, 135.0, 10.0)),
+        ("a 90 degree point, r 4", drilled(4.0, 90.0, 8.0)),
+        ("a pointed rod, r 5", turned(&[(0.0, 0.0), (5.0, 0.0), (5.0, 20.0), (0.0, 23.0)])),
+        ("a cone r 5, 9 high", turned(&[(0.0, 0.0), (5.0, 0.0), (0.0, 9.0)])),
     ]
 }

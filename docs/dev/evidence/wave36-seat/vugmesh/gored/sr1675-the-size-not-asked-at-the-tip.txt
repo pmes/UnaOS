@@ -1,0 +1,23 @@
+go-red sr1675-the-size-not-asked-at-the-tip: volmesh_core/src/surface.rs
+- f3.add_point(p, h);
++ let _ = (p, h);
+tests: -p volmesh_core --test tip
+rc=101
+test a_cone_to_its_tip_meshes_on_its_true_surface ... FAILED
+thread 'a_cone_to_its_tip_meshes_on_its_true_surface' (17618) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:282:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s
+error: test failed, to rerun pass `-p volmesh_core --test tip`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:282:9:
+a 118 degree point, r 3, 2 a quarter: edge Id(32) covered 5.5342706218483775 of 6.283185307179586
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_cone_to_its_tip_meshes_on_its_true_surface
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs
+restored byte for byte by sha256: True

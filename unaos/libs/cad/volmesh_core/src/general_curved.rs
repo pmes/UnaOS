@@ -394,6 +394,12 @@ pub(super) fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32
         // unwrapped to the short way (a torus's v too), so the mid node lies ON the surface.
         surf @ (Surface::Cone { .. } | Surface::Torus { .. }) => {
             let ((ua, va), (ub, vb)) = (surf.uv_raw(pa), surf.uv_raw(pb));
+            // DRILL-POINT (SR1675): an edge from a cone's tip is a ruling; the tip has no u of its own.
+            if let Surface::Cone { r0, k, .. } = surf {
+                if (r0 + k * va).abs().min((r0 + k * vb).abs()) <= 1e-9 {
+                    return straight;
+                }
+            }
             let short = |mut d: f64| {
                 while d > PI {
                     d -= TAU;

@@ -54,7 +54,6 @@ frames/11-round-ended-keyway-studied.png.
 
 **A hole much wider than 0.4 of the shaft is the limit.** At 0.45 to 0.5 it works at some sizes and not at others. When it does not, the
 screen says the hole is too wide and what you can do. Past half the shaft it is refused at once: frames/12-cross-hole-too-wide-refused.png.
-A hole with a drill's point at the bottom still cannot be studied; leave the point off to study the part.
 
 **The cost said before a study is now right.** It used to be far off on parts with small features: one keyed shaft was said to need
 193,000 to 772,000 elements and took 90,000; an enclosure was said to take "tens of minutes or more" and takes two. On every part
@@ -82,5 +81,9 @@ mesher needs 60. The screen says so, and that 120 degrees or wider is studied: f
 of pipe with drilled flanges works at some sizes and not at others; the four bolt holes in a narrow flange are what is hard, not
 the mitres.
 
+**A hole with a drill's point at the bottom can be studied.** Until now you had to leave the point off. Checked the same way, by an
+equal squeeze on every face. Picture: frames/17-drilled-hole-with-its-point-studied.png.
+
 **What we would do next.** The floor-filleted enclosure still has four flat elements (8.4 degrees; we want 9; it was 6.3). Holes between
-0.4 and half of the shaft, a drill's point, and very sharp corners are each on the list with their figures.
+0.4 and half of the shaft settle at some sizes only. The bolt's neck keeps one badly shaped piece. Edges sharper than 60 degrees, the 90
+degree countersink over an edge among them, are not taken. Each is on the list with its figures.

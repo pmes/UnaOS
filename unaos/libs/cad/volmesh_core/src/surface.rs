@@ -10,6 +10,7 @@
 //!    faces (CROSS-MESH, SR1604) or the ellipse, parabola or hyperbola a flat leaves on a cylinder or a cone (CONIC-MESH,
 //!    SR1673), every edge's two faces meeting at an angle between their half-planes of at least `MIN_EDGE_DIHEDRAL_DEG`, every face
 //!    corner at least `MIN_GENERAL_CORNER_DEG` (SR1570); each refused by name, naming the brep entity.
+//!    A cone patch that reaches its tip (DRILL-POINT, SR1675) goes as a sphere's cap does, in a picture from the tip: `Dom::Tip`.
 //! 2. The 3D size field `Field3`: the far field, per-face sizes by brep Name, the curvature rule on every cylinder face
 //!    and circle edge, the restart point sources general.rs adds; h(x) = min(h_far, min over sources (h_s + (grade - 1)
 //!    d(x, source))), d to a face max(its surface distance, its box distance) (never coarser than asked).
@@ -38,7 +39,7 @@ use crate::cdt;
 use crate::profile::{Curve as C2, Loops, Piece, Pieces, Seg, Warp};
 use crate::size;
 use crate::{Entity, MAX_ARC_STEP, MAX_PATCH_RHO_RATIO, MIN_EDGE_DIHEDRAL_DEG, MIN_GENERAL_CORNER_DEG, Refusal, SizeField, Tri2};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use brep_core::section::Section;
@@ -59,6 +60,20 @@ pub(crate) enum Dom {
     /// face's Delaunay triangles are the 3D Delaunay's. `z` +1 when the pole reached is v = +pi/2, else -1; `turn` the sense of
     /// u seen with the material outward-facing (sigma z).
     Stereo { f: Frame, r: f64, z: f64, turn: f64 },
+    /// DRILL-POINT (LEDGER SR1675): a cone patch that reaches its tip, pictured from the tip: a point at slant distance s from it
+    /// goes to radius c s^e, e = sqrt(1 + k^2) / |k|, at its own u: conformal but at the tip itself, where the picture is only a point.
+    /// `c` makes it true to length at the rim; `turn` the sense of u with the material outward-facing; `tip` the tip's v.
+    Tip { surface: Surface, c: f64, e: f64, turn: f64, tip: f64 },
+}
+
+/// DRILL-POINT (SR1675): (the tip's v, the slant per unit of v, the exponent) of a cone whose patch reaches its tip within `tol`.
+pub(crate) fn tip_of(surface: &Surface, uv: &UvBox, tol: Tol) -> Option<(f64, f64, f64)> {
+    let Surface::Cone { r0, k, .. } = *surface else { return None };
+    if rho_range(surface, uv).0 > tol.lin {
+        return None;
+    }
+    let l = libm::sqrt(1.0 + k * k);
+    Some((-r0 / k, l, l / libm::fabs(k)))
 }
 
 /// VOLMESH-SPHERE (SR1566): how a sphere patch is unrolled, or None (refused): clear of both poles within
@@ -202,11 +217,23 @@ fn rho_ref(surface: &Surface, uv: &UvBox) -> f64 {
     }
 }
 
+/// DRILL-POINT (SR1675): dv per unit of slant distance away from a cone's tip, signed.
+fn away(surface: &Surface) -> f64 {
+    match *surface {
+        Surface::Cone { k, .. } => libm::copysign(1.0 / libm::sqrt(1.0 + k * k), k),
+        _ => 0.0,
+    }
+}
+
 impl Dom {
     pub fn lift(&self, q: Vec2) -> Vec3 {
         match *self {
             Dom::Plane { f } => f.o + f.x * q.x + f.y * q.y,
             Dom::Rev { rho, sigma, surface, .. } => surface.point(q.x / (sigma * rho), v_of(&surface, rho, q.y)),
+            Dom::Tip { surface, c, e, turn, tip } => {
+                let s = libm::pow(q.mag() / c, 1.0 / e);
+                surface.point(turn * libm::atan2(q.y, q.x), tip + away(&surface) * s)
+            }
             Dom::Stereo { f, r, z, turn } => {
                 let k = 1.0 / self.scale(q);
                 f.o + f.x * (k * q.x) + f.y * (k * turn * q.y) + f.z * (z * r * (2.0 * k - 1.0))
@@ -218,6 +245,7 @@ impl Dom {
     fn scale(&self, q: Vec2) -> f64 {
         match *self {
             Dom::Stereo { r, .. } => 1.0 + q.mag_sq() / (4.0 * r * r),
+            Dom::Tip { c, e, .. } => c * e * libm::pow(q.mag() / c, 1.0 - 1.0 / e),
             _ => 1.0,
         }
     }
@@ -228,6 +256,12 @@ impl Dom {
                 Vec2::new(d.dot(f.x), d.dot(f.y))
             }
             Dom::Rev { rho, surface, .. } => Vec2::new(0.0, s_of(&surface, rho, surface.uv_raw(p).1)),
+            Dom::Tip { surface, c, e, turn, tip } => {
+                let (a, b, _) = surface.frame().local(p);
+                let rho = libm::hypot(a, b);
+                let w = c * libm::pow(libm::fabs(surface.uv_raw(p).1 - tip) / libm::fabs(away(&surface)), e);
+                if rho > 0.0 { Vec2::new(a, turn * b) * (w / rho) } else { Vec2::ZERO }
+            }
             Dom::Stereo { f, r, z, turn } => {
                 let (a, b, c) = f.local(p);
                 Vec2::new(a, turn * b) * (2.0 * r / (r + z * c))
@@ -269,6 +303,10 @@ pub(crate) struct FaceDom {
     pub loops: Loops,
     pub maps: Vec<Vec<CoMap>>,
 }
+
+/// DRILL-POINT (SR1675): the size asked at a cone's tip over its rim's. CHOSEN from four tried (evidence sr1675.md): with none two of the
+/// five cones at 2 a quarter turn needed nodes moved off their rim, at 0.35 one kept a folded element, at 0.25 one did not settle.
+const TIP_SHARE: f64 = 0.5;
 
 /// CONIC-MESH (SR1673): the pieces an ellipse's or a conic's turn is read in (`resolve`).
 const CONIC_PARTS: usize = 8;
@@ -489,6 +527,7 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
             (Surface::Plane { .. }, _) | (Surface::Cylinder { .. }, Some(_)) => {}
             // MESH-QUADRIC (SR1522): a patch clear of the axis (no pole, no apex) whose distance from it changes by
             // at most MAX_PATCH_RHO_RATIO; past either it stays refused by name.
+            (s @ Surface::Cone { .. }, Some(uv)) if tip_of(&s, &uv, tol).is_some() => {}
             (s @ (Surface::Cone { .. } | Surface::Torus { .. }), Some(uv)) => {
                 let (lo, hi) = rho_range(&s, &uv);
                 let ring = !matches!(s, Surface::Torus { major, minor, .. } if major <= minor);
@@ -648,8 +687,18 @@ pub(crate) fn resolve(b: &Brep, h: f64, field: &SizeField, tol: Tol) -> Result<F
             }
         }
     }
+    // DRILL-POINT (SR1675): a cone turns ever tighter toward its tip and no circle there says so: a point source on the tip.
+    let mut tips: Vec<(Vec3, f64)> = Vec::new();
+    for (f, uv) in b.faces.iter().filter_map(|f| f.uv.map(|uv| (f, uv))) {
+        if let (Some(n), Some((tip, _, _))) = (field.per_quarter_turn, tip_of(&f.surface, &uv, tol)) {
+            tips.push((f.surface.point(0.0, tip), TIP_SHARE * rho_range(&f.surface, &uv).1 * FRAC_PI_2 / n as f64));
+        }
+    }
     let min = src.iter().map(|s| s.1).fold(h, f64::min);
-    let f3 = Field3 { h_far: h, beta, quarter: field.per_quarter_turn, src, pts: BTreeMap::new(), cell: h, pts_min: f64::INFINITY, min };
+    let mut f3 = Field3 { h_far: h, beta, quarter: field.per_quarter_turn, src, pts: BTreeMap::new(), cell: h, pts_min: f64::INFINITY, min };
+    for (p, h) in tips {
+        f3.add_point(p, h);
+    }
     if field.per_quarter_turn.is_none() {
         for e in &b.edges {
             let r = match &e.curve {
@@ -786,6 +835,41 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
             }
             Ok(FaceDom { dom, loops, maps })
         }
+        // DRILL-POINT (SR1675): a cone patch that reaches its tip, in the picture from the tip (`Dom::Tip`): a parallel an arc about the
+        // origin, a ruling a ray, the tip the origin.
+        (surf @ Surface::Cone { f, .. }, Some(uv)) if tip_of(&surf, &uv, tol).is_some() => {
+            let (tip, l, e) = tip_of(&surf, &uv, tol).unwrap_or((0.0, 1.0, 1.0));
+            let far = libm::fabs(uv.v0 - tip).max(libm::fabs(uv.v1 - tip)) * l;
+            let dom = Dom::Tip { surface: surf, c: libm::pow(far, 1.0 - e) / e, e, turn: s, tip };
+            for (li, lp) in b.face_loops(fi as u32).enumerate() {
+                let mut row = Vec::new();
+                let mut mrow = Vec::new();
+                for (si, &ce) in b.loops[lp as usize].coedges.iter().enumerate() {
+                    let c = b.coedges[ce as usize];
+                    let ed = &b.edges[c.edge as usize];
+                    let (ta, tb) = b.coedge_range(ce);
+                    let (va, vb) = b.coedge_ends(ce);
+                    let (pa, pb) = (dom.to2(vpos(va)), dom.to2(vpos(vb)));
+                    let (curve, arc, warp) = match ed.curve {
+                        Curve::Circle { f: cf, .. } => {
+                            let sg = s * cf.z.dot(f.z).signum();
+                            let start = libm::atan2(pa.y, pa.x);
+                            (C2::Arc { c: Vec2::ZERO, r: pa.mag(), start, sweep: (tb - ta) * sg }, Some((start, sg)), None)
+                        }
+                        Curve::Line { .. } => {
+                            let far = |v: u32| libm::fabs(surf.uv_raw(vpos(v)).1 - tip) * l;
+                            (C2::Line { from: pa, to: pb }, None, Some(Warp::Ruling(far(va), far(vb), e)))
+                        }
+                        _ => return Err(Refusal::UnsupportedSurface { face: face.id, kind: surf.kind() }),
+                    };
+                    row.push(Seg { curve, src: EntityId(c.edge), loop_: li as u32, index: si as u32, warp });
+                    mrow.push(CoMap { edge: c.edge, v: (va, vb), ta, tb, arc });
+                }
+                loops.push(row);
+                maps.push(mrow);
+            }
+            Ok(FaceDom { dom, loops, maps })
+        }
         // MESH-QUADRIC (SR1522): every surface of revolution as the cylinder always was (module doc step 4): each co-edge
         // a 2D line, u walked from the loop's first vertex by each parallel circle's advance; v each vertex's own,
         // a meridian circle's advance where it closes on itself, a torus's v wrapped into its box like u.
@@ -894,7 +978,7 @@ pub(crate) fn sharpest_corner(fd: &FaceDom) -> Option<(f64, u32, u32)> {
         }
         for i in 0..n {
             // VOLMESH-SPHERE (SR1566): a seam run out to the pole and back turns there on material all round: no corner.
-            if ms[i].edge == ms[(i + 1) % n].edge && matches!(fd.dom, Dom::Stereo { .. }) {
+            if ms[i].edge == ms[(i + 1) % n].edge && matches!(fd.dom, Dom::Stereo { .. } | Dom::Tip { .. }) {
                 continue;
             }
             let (a, b) = (&l[i], &l[(i + 1) % n]);
@@ -1063,9 +1147,12 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         // MESH-QUADRIC (SR1522): a cone or torus face's triangles flipped to the Gabriel diagonal in 3D (`gabriel`).
         let flipped;
         let ts = match fd.dom {
-            Dom::Rev { surface: Surface::Cone { .. } | Surface::Torus { .. }, .. } => {
+            Dom::Rev { surface: Surface::Cone { .. } | Surface::Torus { .. }, .. } | Dom::Tip { .. } => {
                 let p3: Vec<Vec3> = map.iter().map(|&g| pos[g as usize]).collect();
-                flipped = gabriel(&tri.tris, &tri.nodes, &p3);
+                // DRILL-POINT (SR1675): in a picture from the tip the seam is a slit inside the domain: an edge of the part, never flipped.
+                let slit = matches!(fd.dom, Dom::Tip { .. });
+                let held: BTreeSet<(u32, u32)> = tri.boundary.iter().filter(|_| slit).map(|b| (b.a.min(b.b), b.a.max(b.b))).collect();
+                flipped = gabriel(&tri.tris, &tri.nodes, &p3, &held);
                 &flipped
             }
             _ => &tri.tris,
@@ -1085,7 +1172,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
 /// (measured: the ring torus R 10 r 2 at 4 pieces per quarter turn restarted for tiling 16 .. 166 times a round). A flip
 /// is taken only where the quad is convex in the face's 2D domain (both new triangles counter-clockwise) and the new pair
 /// is itself clear; passes are bounded by the triangle count. A cylinder's face never comes here (its bits unchanged).
-fn gabriel(tris: &[[u32; 3]], q: &[Vec2], p: &[Vec3]) -> Vec<[u32; 3]> {
+fn gabriel(tris: &[[u32; 3]], q: &[Vec2], p: &[Vec3], held: &BTreeSet<(u32, u32)>) -> Vec<[u32; 3]> {
     let mut t: Vec<[u32; 3]> = tris.to_vec();
     let inside = |a: u32, b: u32, c: u32, x: u32| {
         let ball = crate::general::tri_ball(p[a as usize], p[b as usize], p[c as usize]);
@@ -1102,7 +1189,7 @@ fn gabriel(tris: &[[u32; 3]], q: &[Vec2], p: &[Vec3]) -> Vec<[u32; 3]> {
         }
         let mut done = vec![false; t.len()];
         let mut flips = 0;
-        let keys: Vec<(u32, u32)> = at.keys().copied().filter(|&(a, b)| a < b).collect();
+        let keys: Vec<(u32, u32)> = at.keys().copied().filter(|&(a, b)| a < b && !held.contains(&(a, b))).collect();
         for (a, b) in keys {
             let (Some(&(k1, c)), Some(&(k2, d))) = (at.get(&(a, b)), at.get(&(b, a))) else { continue };
             if done[k1] || done[k2] || !(inside(a, b, c, d) || inside(b, a, d, c)) {
@@ -1127,7 +1214,7 @@ fn gabriel(tris: &[[u32; 3]], q: &[Vec2], p: &[Vec3]) -> Vec<[u32; 3]> {
 
 /// The initial boundary pieces of a face from the chains: every chain node of every co-edge in traversal order.
 fn pieces(fd: &FaceDom, chains: &[Vec<f64>]) -> Pieces {
-    if matches!(fd.dom, Dom::Stereo { .. }) {
+    if matches!(fd.dom, Dom::Stereo { .. } | Dom::Tip { .. }) {
         return cap_pieces(fd, chains);
     }
     let mut nodes = Vec::new();

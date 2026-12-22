@@ -431,7 +431,7 @@ fn the_factor_of_a_small_cross_hole_goes_to_three() {
 /// Release: the parts CROSS-MESH opened, each studied through its document: SR1520's shaft with a cross hole, with a blind and a
 /// counterbored one, and its round-ended keyway.
 #[test]
-#[ignore = "release: four studies of the SR1520 shaft"]
+#[ignore = "release: five studies of the SR1520 shaft"]
 fn the_cross_parts_study() {
     // A hole nearly half the shaft wide says why it did not settle.
     let wide = doc(&bar_text(40.0, 10.0, 9.6, 4.0, 2));
@@ -450,6 +450,7 @@ fn the_cross_parts_study() {
     for (what, text) in [
         ("through, d 4", hole("d=4 depth=thru")),
         ("blind, d 4 x 8", hole("d=4 depth=8")),
+        ("blind with a drill's point, d 4 x 8", hole("d=4 depth=8 tip=118")),
         ("counterbored", hole("d=3 depth=thru cbore=[6 4]")),
         ("round-ended keyway", format!("{keyway}{study}")),
     ] {

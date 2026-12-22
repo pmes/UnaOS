@@ -108,7 +108,7 @@ pub const MAX_CAP_DEG: f64 = 177.0;
 /// The surfaces the general road takes, in words, for a refusal naming one of `kind` it does not ([`Refusal`] and doc_core
 /// say the same sentence).
 pub fn surfaces_taken(kind: SurfaceKind) -> String {
-    let mut said = alloc::format!("the general mesher takes planes, cylinders, cone and torus patches clear of the axis (no apex) whose distance from it changes by at most {MAX_PATCH_RHO_RATIO}x across them, and sphere patches that reach at most one of their two poles");
+    let mut said = alloc::format!("the general mesher takes planes, cylinders, cone and torus patches clear of the axis whose distance from it changes by at most {MAX_PATCH_RHO_RATIO}x across them, a cone that comes to its point (a drill's), and sphere patches that reach at most one of their two poles");
     if kind == SurfaceKind::Sphere {
         said += "; cut a whole ball in two with a plane and study one half";
     }

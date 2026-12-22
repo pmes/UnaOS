@@ -345,16 +345,13 @@ fn a_countersink_in_a_thin_sheet() {
     }
 }
 
-/// What the mesher says of a drill's point (condition 5: measured, not fixed).
+/// DRILL-POINT (SR1675), old -> new: "UnsupportedSurface ... is a Cone" -> forecast and solved (more in tests/conic.rs, tests/cross.rs).
 #[test]
 fn a_drill_s_point_and_the_mesher() {
-    let d = doc(&format!("{PLATE}hole h1 on=plate face={TOP} at=[30 20] d=6.6 depth=7 tip=118\nmaterial m1 of=plate lib=steel-s235\nstudy t1 of=plate h=5\nsupport root study=t1 kind=fixed face=[swept extrude l4]\nload tip study=t1 face=[swept extrude l2] force=[1000 0 0]\n"));
+    let d = doc(&format!("{PLATE}hole h1 on=plate face={TOP} at=[30 20] d=6.6 depth=7 tip=118\nmaterial m1 of=plate lib=steel-s235\nstudy t1 of=plate h=5 quarter=2\nsupport root study=t1 kind=fixed face=[swept extrude l4]\nload tip study=t1 face=[swept extrude l2] force=[1000 0 0]\n"));
     let r = replay(&d, d.tol);
     assert!(r.failures.is_empty(), "{:?}", r.failures);
-    let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), d.tol) {
-        Err(e) => e.to_string(),
-        Ok(_) => String::from("meshes and solves"),
-    };
-    println!("the mesher: {said}");
-    assert!(said.contains("UnsupportedSurface") && said.contains("is a Cone"), "{said}");
+    let s = doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), d.tol).unwrap_or_else(|e| panic!("{e}"));
+    println!("{}; peak {:.4} MPa at {:?}", s.mesh, s.peak.peak, s.peak.at);
+    assert!(s.mesh.mesh().folded().is_none());
 }

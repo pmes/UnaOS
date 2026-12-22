@@ -39,6 +39,9 @@ pub(crate) enum Warp {
     /// VOLMESH-SPHERE (SR1566): a meridian in a sphere's stereographic domain (surface.rs `Dom::Stereo`): a 2D line along a
     /// ray whose parameter runs evenly in the colatitude, (that at `from`, that at `to`), so a node sits at tan(half of it).
     Ray(f64, f64),
+    /// DRILL-POINT (LEDGER SR1675): a ruling of a cone in the picture from its tip (surface.rs `Dom::Tip`): even in the distance from
+    /// the tip, (that at `from`, that at `to`), so a node sits at that distance to the power `e`.
+    Ruling(f64, f64, f64),
     /// CROSS-MESH (LEDGER SR1604), CONIC-MESH (SR1673): the curve a cut leaves on a round face (brep_core `Section`: two
     /// cylinders' crossing, a flat's ellipse on a cylinder, its conic on a cone), drawn in that face unrolled (surface.rs
     /// `Dom::Rev`): the edge's parameter from `ta` to `tb`, evenly, `k` the unrolled length per radian (signed), `x0` its place
@@ -67,6 +70,10 @@ impl Seg {
                     match self.warp {
                         Some(Warp::Ray(a, b)) => {
                             let w = |c: f64| libm::tan(0.5 * c);
+                            from + (to - from) * ((w(a + (b - a) * t) - w(a)) / (w(b) - w(a)))
+                        }
+                        Some(Warp::Ruling(a, b, e)) => {
+                            let w = |s: f64| libm::pow(s, e);
                             from + (to - from) * ((w(a + (b - a) * t) - w(a)) / (w(b) - w(a)))
                         }
                         Some(Warp::Cross { c, on, k, x0, ta, tb }) => {

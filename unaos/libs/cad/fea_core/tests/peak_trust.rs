@@ -367,8 +367,8 @@ fn a_load_on_a_face_smaller_than_one_element_is_said_in_words_with_no_number() {
 }
 
 /// VOLMESH-CURVED-JACOBIAN-FLOOR (LEDGER SR1619): a mesh that holds a folded element says how many, how far and where, and a
-/// peak ON it is given no figure. The r 5 boss at 2 a quarter turn keeps one (a flap on the boss's seam, owed
-/// VOLMESH-SEAM-FLAP) halfway up the boss, and the highest stress the solve reads is ON it, not at the boss's root: a false
+/// peak ON it is given no figure. The r 5 boss at 2 a quarter turn kept one (a flap on the boss's seam) halfway up the
+/// boss; SEAM-FLAP (SR1672) cures it by a point under it, so it is meshed here with the points off, and the highest stress the solve reads is ON it, not at the boss's root: a false
 /// peak, and the words give no figure for it.
 #[test]
 fn a_folded_element_is_said_and_a_peak_on_it_earns_no_figure() {
@@ -381,7 +381,8 @@ fn a_folded_element_is_said_and_a_peak_on_it_earns_no_figure() {
     let boss = up(&Profile { outer: Loop { edges: vec![Edge::Arc { arc, src: EntityId(0) }], area: 25.0 * PI }, holes: vec![] }, 5.0, 20.0);
     let body = brep_core::union(&plate, &boss, T).unwrap();
     let field = SizeField { per_quarter_turn: Some(2), faces: vec![], grade: 1.3 };
-    let m = volmesh_core::mesh_general(&body, &MeshParams { h: 5.0, max_elements: 100_000 }, &field, T).unwrap().mesh;
+    let opts = volmesh_core::GeneralOptions { points: false, ..volmesh_core::GeneralOptions::default() };
+    let m = volmesh_core::mesh_general_watched(&body, &MeshParams { h: 5.0, max_elements: 100_000 }, &field, opts, T, &mut |_| true).unwrap().mesh;
     let f = m.folded().expect("one folded element");
     let mat = bench::s235();
     let mut s = Study::new(&m, &mat, T);

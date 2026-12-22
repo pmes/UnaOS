@@ -1,0 +1,20 @@
+go-red sr1675-the-ruling-even-in-the-picture: volmesh_core/src/surface.rs
+- None, Some(Warp::Ruling(far(va), far(vb), e)))
++ None, { let _ = (&far, va, vb, e); None })
+tests: -p volmesh_core --test tip
+rc=101
+test a_cone_to_its_tip_meshes_on_its_true_surface ... FAILED
+thread 'a_cone_to_its_tip_meshes_on_its_true_surface' (18061) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:363:149:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.01s
+error: test failed, to rerun pass `-p volmesh_core --test tip`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:363:149:
+a cone r 5, 9 high, 2 a quarter: NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (-2.604, -0.874, 3.653), where the protection vertex check failed in 15 of them
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_cone_to_its_tip_meshes_on_its_true_surface
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finish
+restored byte for byte by sha256: True
