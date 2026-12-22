@@ -6947,7 +6947,7 @@ pub mod writeheal {
     fn words(owed: u8) -> (&'static [u8], super::String) {
         match owed {
             PAUSED => (PAUSE_TITLE, alloc::format!("Nothing can be saved to the disk of {} right now.\nFiles already saved on it can still be opened.\nThis message goes away when saving works again.", NAME)),
-            READ_ONLY => (RO_TITLE, alloc::format!("The disk of {} reported an error. Nothing more can be saved\nto it until it is checked. Restarting this computer checks it.\nFiles that can still be read can be copied to another disk.", NAME)),
+            READ_ONLY => (RO_TITLE, alloc::format!("The disk of {} reported an error. Nothing more can be\nsaved to it until it is checked. A restart checks it.\nFiles that can still be read can be copied to another disk.", NAME)),
             _ => (b"Storage", alloc::format!("Saving works again on {}.", NAME)),
         }
     }

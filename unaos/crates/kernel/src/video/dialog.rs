@@ -196,7 +196,8 @@ pub fn post(mut d: Dlg) -> bool {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return false;
     };
-    if g.pend.is_some() {
+    // LNXZEROPAGE (SR10336): a queued "File not saved" gives way to a newer one, which names its files too.
+    if g.pend.as_ref().is_some_and(|p| !(p.title() == b"File not saved" && d.title() == p.title())) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return false;
     }

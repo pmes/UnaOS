@@ -952,13 +952,14 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let (forks, child_ok) = (proc::FORKS.load(Ordering::Acquire), proc::CHILD_EXIT_OK.load(Ordering::Acquire));
     let nsys = NSYS.load(Ordering::Acquire);
     let enosys = ENOSYS_LIST.lock().clone();
+    let mut lost = vm::Home::default();
     for i in proc::snapshot() {
         if !i.freed.load(Ordering::Acquire) {
             if safe_to_free {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
                 if let Some(mut lp) = i.lp.try_lock() {
                     lp.fds.clear();
-                    lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new())).tell(); // the last chance: bounded, then said
+                    lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
                     lp.asp.free_frames();
                 } else {
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
@@ -970,6 +971,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             ldso::forget(i.pml4); // SELFBUILD6: the session's loader state
         }
     }
+    lost.tell(&root.owner);
     proc::reset_session();
     crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): the session's pins are gone; so are its orphans
     x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().clear());

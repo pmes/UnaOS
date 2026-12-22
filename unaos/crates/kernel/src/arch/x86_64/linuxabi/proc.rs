@@ -99,6 +99,7 @@ pub fn reset_session() {
     FORKS.store(0, Ordering::Release);
     CHILD_EXIT_OK.store(0, Ordering::Release);
     with_table(|t| t.clear());
+    super::vm::told_reset(); // LNXZEROPAGE (SR10336)
     super::thread::reset(); // SELFBUILD2
     super::signal::reset();
 }
@@ -138,6 +139,7 @@ pub fn make_info(
 /// address space and descriptors released. Called from every dispatch retry and from the verb loop.
 pub fn gc() {
     let now = crate::arch::ticks();
+    let mut lost: Option<(alloc::string::String, super::vm::Home)> = None; // a run's processes are one person's
     for i in snapshot() {
         if i.is_live() && super::thread::proc_reaped(&i) { // SELFBUILD2: with threads, every task gone
             let sig = i.killsig.load(Ordering::Acquire);
@@ -151,7 +153,7 @@ pub fn gc() {
                 // bound every wait for the disk has.
                 match lp.asp.writeback(0, CANON_MAX, None) {
                     h if h.is_busy() && now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => continue,
-                    h => h.tell(),
+                    h => lost.get_or_insert_with(|| (i.owner.clone(), Default::default())).1.join(h),
                 }
                 lp.asp.free_frames();
                 super::fs_tab_clear(i.pml4);
@@ -160,6 +162,9 @@ pub fn gc() {
                 i.freed.store(true, Ordering::Release);
             }
         }
+    }
+    if let Some((who, h)) = lost {
+        h.tell(&who);
     }
     with_table(|t| t.retain(|i| !(i.reaped.load(Ordering::Acquire) && i.freed.load(Ordering::Acquire))));
 }

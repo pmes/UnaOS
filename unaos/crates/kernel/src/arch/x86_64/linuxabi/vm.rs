@@ -667,7 +667,7 @@ impl AddrSpace {
         if home.kept != 0 {
             return false;
         }
-        home.tell();
+        home.tell(&self.vm.who);
         true
     }
 }
@@ -701,17 +701,81 @@ impl Home {
         self.busy
     }
 
-    /// The changes go now, unsaved: the person is told.
-    pub fn tell(&self) {
-        let Some(path) = self.files.first() else { return };
-        let mut p: String = path.chars().filter(|c| (' '..='~').contains(c)).collect();
-        if p.len() > 60 {
-            p = alloc::format!("...{}", &p[p.len() - 57..]);
+    /// `other`'s losses are said with these: one notice for the programs that end together.
+    pub fn join(&mut self, other: Home) {
+        self.kept += other.kept;
+        self.gone += other.gone;
+        self.busy |= other.busy;
+        for f in other.files {
+            if !self.files.contains(&f) {
+                self.files.push(f);
+            }
         }
-        let text = alloc::format!("The last changes a program made to this file\ncould not be saved and are lost:\n{}", p);
-        let shown = crate::fs::pathauth::notice(b"File not saved", text.as_bytes());
-        serial_println!("[linuxabi] changes lost: pages={} files={:?} shown={}", self.kept + self.gone, self.files, shown);
     }
+
+    /// The changes go now, unsaved. `who`, the person whose program it was, is told while their session is the one at the
+    /// screen (nobody else is; Log Out takes the notice away). The notice names what THIS run of a program has lost.
+    /// `true` = the notice was posted.
+    pub fn tell(&self, who: &str) -> bool {
+        if self.files.is_empty() {
+            return false;
+        }
+        let here = || crate::fs::pathauth::session_principal().is_some_and(|p| p == who);
+        let mut shown = false;
+        if here() {
+            let text = {
+                let mut t = TOLD.lock();
+                for f in &self.files {
+                    if !t.contains(f) {
+                        t.push(f.clone());
+                    }
+                }
+                lost_text(&t)
+            };
+            shown = crate::fs::pathauth::notice(LOST_TITLE, text.as_bytes());
+            if !here() {
+                crate::fs::pathauth::notice_over(LOST_TITLE); // the session closed meanwhile
+            }
+        }
+        serial_println!("[linuxabi] changes lost: pages={} files={:?} shown={}", self.kept + self.gone, self.files, shown);
+        shown
+    }
+
+    #[cfg(feature = "witness")]
+    pub fn of_files(files: &[&str]) -> Home {
+        let mut h = Home::default();
+        for f in files {
+            let mut one = Home::default();
+            one.miss(Miss::Gone, 1, f);
+            h.join(one);
+        }
+        h
+    }
+
+    #[cfg(feature = "witness")]
+    pub fn text(&self) -> String {
+        lost_text(&self.files)
+    }
+}
+
+const LOST_TITLE: &[u8] = b"File not saved";
+/// The files this run's notices named.
+static TOLD: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+
+/// A run is over: the next one's notice names its own files only.
+pub fn told_reset() {
+    TOLD.lock().clear();
+}
+
+fn lost_text(files: &[String]) -> String {
+    let mut p: String = files.first().map_or("", |f| f).chars().filter(|c| (' '..='~').contains(c)).collect();
+    if p.len() > 60 {
+        p = alloc::format!("...{}", &p[p.len() - 57..]);
+    }
+    if files.len() > 1 {
+        return alloc::format!("The last changes programs made to {} files could\nnot be saved and are lost. The first file is:\n{}", files.len(), p);
+    }
+    alloc::format!("The last changes a program made to this file\ncould not be saved and are lost:\n{}", p)
 }
 
 // ---------------------------------------------------------------------------------------------

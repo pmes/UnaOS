@@ -180,7 +180,7 @@ pub fn selftest() {
 
 /// `tests maphome` (LNXZEROPAGE SR10336): changed pages of a mapped file (MAP_SHARED) while the disk refuses them: `munmap` and `madvise(DONTNEED)` answer
 /// -EIO and keep the pages; a refusal no try can change lets them go; a busy disk is waited for; a process's end asks for one page a pass and keeps them all meanwhile.
-/// `:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true asked=1 kept=3 | busy=25 munmap=0 left=0 saved=true | denied munmap=0 left=0 -> PASS ::`
+/// `:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true asked=1 kept=3 | busy=25 munmap=0 left=0 saved=true | denied munmap=0 left=0 | files=3 named=true other_person_told=false -> PASS ::`
 #[cfg(feature = "witness")]
 pub fn maphome() {
     use super::{filewait::refuse_homes, selfbuild, AddrSpace, LinuxProc, BRK_BASE, CANON_MAX, MMAP_BASE, PAGE};
@@ -252,13 +252,19 @@ pub fn maphome() {
     let m3 = vm::munmap(&mut p, MMAP_BASE, len as u64);
     super::filewait::deny_homes(false);
     let left3 = kept(&p);
+    // Two programs, three files, one of them twice: one notice, and none for a person who is not at the screen.
+    let mut h = vm::Home::of_files(&["/home/a/one", "/home/a/two"]);
+    h.join(vm::Home::of_files(&["/home/a/two", "/home/a/three"]));
+    let text = h.text();
+    let named = text.contains(" 3 files ") && text.ends_with("/home/a/one");
+    let other = h.tell("user:nobody#0");
     p.asp.free_frames();
     drop(p);
     drop(pin);
     selfbuild::fx_end();
-    let ok = again == N && m3 == 0 && left3 == 0 && backed == N && m1 == -5 && a1 == -5 && k1 == N && end_busy && asked == 1 && k2 == N && left_busy == 0 && m2 == 0 && left == 0 && saved;
+    let ok = named && !other && again == N && m3 == 0 && left3 == 0 && backed == N && m1 == -5 && a1 == -5 && k1 == N && end_busy && asked == 1 && k2 == N && left_busy == 0 && m2 == 0 && left == 0 && saved;
     serial_println!(
-        ":: MAPHOME: refused munmap={} madvise={} kept={} | end_busy={} asked={} kept={} | busy={} munmap={} left={} saved={} | denied munmap={} left={} -> {} ::",
-        m1, a1, k1, end_busy, asked, k2, 25 - left_busy, m2, left, saved, m3, left3, if ok { "PASS" } else { "FAIL" }
+        ":: MAPHOME: refused munmap={} madvise={} kept={} | end_busy={} asked={} kept={} | busy={} munmap={} left={} saved={} | denied munmap={} left={} | files=3 named={} other_person_told={} -> {} ::",
+        m1, a1, k1, end_busy, asked, k2, 25 - left_busy, m2, left, saved, m3, left3, named, other, if ok { "PASS" } else { "FAIL" }
     );
 }
