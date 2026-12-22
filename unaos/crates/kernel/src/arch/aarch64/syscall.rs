@@ -4541,14 +4541,13 @@ pub fn clear_handle_row(asid: u64) {
     //   * WC-B first — `win_close_asid` unmaps the surfaces and frees the rows while holding `WINDOWS`, then
     //     closes each bound `wm` window OUTSIDE that hold. Doing wm first would leave WC-B rows briefly naming
     //     windows the compositor has already reaped.
-    //   * `close_owner` then `close_compat` — a belt-and-braces sweep for anything `win_close_asid` could not
-    //     reach. `close_owner(asid)` catches a compositor row whose WC-B row was already freed by a racing
+    //   * `close_owner` (inside `win_close_asid`, before its surface sweep) then `close_compat` — a belt-and-braces
+    //     sweep for anything the entries did not name. `close_owner(asid)` catches a compositor row whose WC-B row was already freed by a racing
     //     `sys_win_close` that had not yet run its `destroy`. `close_compat()` is the one WC-A cannot reap on
     //     its own: the compat row is minted through the `SYS_FB_PRESENT` hook, whose signature carries no ASID,
     //     so `close_owner` has no owner to match. Without it the row is IMMORTAL and every later composite
     //     re-blits the dead surface's frame — the slot's next tenant's private memory — to the panel.
     // Both run with `WINDOWS` released, so their drain barriers cannot spin inside a lock a presenter holds.
-    crate::video::wm::close_owner(asid);
     crate::video::wm::close_compat();
     // VUG-PARITY: the FOCUS half — a self-exit must not strand `FOCUS_ASID`. See PARITY.md §5.2.
     crate::video::wm::focus_release(asid, "route=self-exit shell-raise=skipped siblings=untouched");
@@ -12773,7 +12772,9 @@ pub fn win_close_asid(asid: u64) {
     // WC-INT: outside the `WINDOWS` hold, for the drain-barrier reason spelled out in `sys_win_close`.
     for &wm_id in closed.iter() {
         wc_shim::destroy(wm_id);
-    } crate::video::wm::surface::sweep(slot); // BIGWIN (condition 1): entries out, wm rows clear: every surface run the slot still names goes back, before `slot_end` reads its books
+    }
+    crate::video::wm::close_owner(asid); // BIGWIN: the belt for a row whose entry a racing close already took out; before `sweep`, which frees what a row could still show
+    crate::video::wm::surface::sweep(slot); // BIGWIN (condition 1): entries out, wm rows clear: every surface run the slot still names goes back, before `slot_end` reads its books
 }
 
 /// WC-B ↔ WC-A INTEGRATION SEAM — **wired** (WC-INT). This module was a stand-in while the two units were

@@ -4781,7 +4781,9 @@ pub fn win_close_slot(s: usize) {
     }
     for id in doomed {
         wc_shim::destroy(id);
-    } crate::video::wm::surface::sweep(s); // BIGWIN (condition 1): the entries are out and the wm rows are clear; now every surface run the slot still names goes back, before `slot_end` reads its books
+    }
+    crate::video::wm::close_owner(s as u64 + 1); // BIGWIN: any row of this owner no entry named any more: `sweep` frees what a row could still show
+    crate::video::wm::surface::sweep(s); // BIGWIN (condition 1): the entries are out and the wm rows are clear; now every surface run the slot still names goes back, before `slot_end` reads its books
 }
 
 /// WINX-1: the `video::wm` seam. Every compositor call the window verbs make goes through here, so the
