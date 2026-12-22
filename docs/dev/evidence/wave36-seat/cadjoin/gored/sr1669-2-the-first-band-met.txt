@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/bool/seam.rs
+- [tol.lin, -tol.lin].into_iter()
++ [-tol.lin].into_iter()
+
+red: a_band_that_overlaps_is_met_before_one_that_touches
+thread 'a_band_that_overlaps_is_met_before_one_that_touches' panicked at unaos/libs/cad/brep_core/tests/merge.rs:603:59:
+Contact { what: "partial overlap of coincident cylinder faces", a: Id(8), b: Id(26) }
