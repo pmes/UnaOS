@@ -362,12 +362,14 @@ fn log_leg(mt: &MountTable, t: &mut Tally) {
     let text = hh::record_read().unwrap_or_default();
     let has = |s: &str| text.lines().any(|l| l.ends_with(s));
     let own_line = has("heldad took the files of heldol for their own account.");
-    let others = has("heldad gave the files of heldol to heldwt.") && has("The entry above did not finish.");
+    let others = has("heldad gave the files of heldol to heldwt.") && has("The entry above did not finish.") && has("The entry above is not finished yet.");
+    // a FAT folder move cut at each step: the record says how each one ended
+    let ends = users::home_is_native_now() || (text.contains("The files for heldwt were moved: finished ") && text.contains("The files for heldwt were not moved: undone "));
     let file = if users::home_is_native_now() { String::from("/system/HOMES.LOG") } else { alloc::format!("{}/HCRON/HELDHOME/HOMES.LOG", own.rsplit_once("/HOME/").map_or("", |x| x.0)) };
     let there = mt.stat(&file).is_ok();
     let me = crate::fs::search::asker();
     let (got, no) = opened(&[file], &["anon", STRANGER, &me]);
-    t.leg("log", laid && r.is_ok() && own_line && others && there && got == 0, no, &alloc::format!("own={} others={} file={} read_by_others={}", if own_line { "written" } else { "MISSING" }, if others { "written" } else { "MISSING" }, if there { "there" } else { "MISSING" }, got));
+    t.leg("log", laid && r.is_ok() && own_line && others && ends && there && got == 0, no, &alloc::format!("own={} others={} ends={} file={} read_by_others={}", if own_line { "written" } else { "MISSING" }, if others { "written" } else { "MISSING" }, if ends { "written" } else { "MISSING" }, if there { "there" } else { "MISSING" }, got));
     for d in ["Files from heldol", "EARLIER.001"] {
         sweep(mt, &alloc::format!("{}/{}", own, d));
     }

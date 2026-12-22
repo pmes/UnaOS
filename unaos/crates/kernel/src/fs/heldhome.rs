@@ -243,6 +243,21 @@ pub fn stage() -> u8 {
 
 struct Turn;
 
+/// What the record gets when the choice that has its entry there ends badly. Asked while [`Turn`] is held: a second
+/// restore, refused at once, has no part in the first one's entry.
+fn record_end(r: &Result<Text, KeptNo>) {
+    match r {
+        _ if !RECORDED.swap(false, Ordering::AcqRel) => {}
+        Ok(_) => {}
+        Err(KeptNo::Unfinished) => {
+            record_add("The entry above is not finished yet."); // [`move_recover`] adds how it ended
+        }
+        Err(_) => {
+            record_add("The entry above did not finish.");
+        }
+    }
+}
+
 impl Turn {
     fn take() -> Option<Turn> {
         RUNNING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok()?;
@@ -313,10 +328,6 @@ pub fn kept_apply(leaf: &str, choice: Choice) -> Result<Text, KeptNo> {
 pub fn kept_apply_ref(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
     let word = match choice { Choice::Back => "back", Choice::Give(_) => "give", Choice::New(..) => "new", Choice::Trash => "trash" };
     let r = apply(leaf, choice);
-    if r.is_err() && RECORDED.swap(false, Ordering::AcqRel) {
-        record_add("The entry above did not finish.");
-    }
-    RECORDED.store(false, Ordering::Release);
     let who = users::session_name_text().unwrap_or_default();
     let to = match choice { Choice::Give(n) | Choice::New(n, _) => n.as_str(), _ => "-" };
     serial_println!(
@@ -330,6 +341,13 @@ pub fn kept_apply_ref(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
 fn apply(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
     let admin = users::restore_authority("home-restore").ok_or(KeptNo::NotAdmin)?;
     let _turn = Turn::take().ok_or(KeptNo::Running)?;
+    let r = apply_held(leaf, choice, &admin);
+    record_end(&r);
+    r
+}
+
+/// The body, with the turn held and `admin` an administrator.
+fn apply_held(leaf: &str, choice: &Choice, admin: &str) -> Result<Text, KeptNo> {
     let k = kept_all()?.into_iter().find(|k| k.leaf == leaf).ok_or(KeptNo::Gone)?;
     let offered = match choice {
         Choice::Back => k.offers.back != Back::No,
@@ -352,16 +370,16 @@ fn apply(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
     let to = match choice {
         Choice::Back => To::live(k.owner.as_deref().ok_or(KeptNo::NotOffered)?)?,
         Choice::Give(n) => To::live(n)?,
-        Choice::Trash => To::live(&admin)?,
+        Choice::Trash => To::live(admin)?,
         Choice::New(..) => To { name: Text::new(), uid: 0 }, // made just before the last write
     };
     if k.native {
         #[cfg(feature = "unafs")]
-        return native_apply(&k, choice, &admin, to);
+        return native_apply(&k, choice, admin, to);
         #[cfg(not(feature = "unafs"))]
         return Err(KeptNo::NotOffered);
     }
-    fat_apply(&k, choice, &admin, to)
+    fat_apply(&k, choice, admin, to)
 }
 
 /// Make the account for [`Choice::New`]. Its home's name was found free before this is called.
@@ -964,8 +982,8 @@ fn fat_move(fs: &FatFs, home: u32, old: &str, top: u32, acct: &str, trash: bool,
         Ok(false) => return Err(KeptNo::Unfinished), // the witness's planned stop
         Err(e) => serial_println!("[heldhome] move step failed reason={:?} (finished or undone now)", e),
     }
-    if !move_recover(fs) {
-        return Err(KeptNo::Unfinished);
+    if !recover(fs, false) {
+        return Err(KeptNo::Unfinished); // the entry is ended by the caller, or later by [`move_recover`]
     }
     match fs.locate_in_dir(place, leaf) {
         Ok((d, _, _)) if d.first_cluster() == top => Ok(()),
@@ -978,6 +996,11 @@ fn fat_move(fs: &FatFs, home: u32, old: &str, top: u32, acct: &str, trash: bool,
 /// only a name of a set-aside home's shape is ever marked deleted, and no cluster is freed. `false`: it has to wait; new
 /// restores are refused and the receiver's home stays closed (deleting there would free clusters the old name holds).
 pub fn move_recover(fs: &FatFs) -> bool {
+    recover(fs, true)
+}
+
+/// `say`: the record is told how the move ended (not when the restore that began it is still running: it says so itself).
+fn recover(fs: &FatFs, say: bool) -> bool {
     use crate::fs::fat::FatError;
     use pathauth_core::MoveFix;
     let done = |fix: &str| {
@@ -986,6 +1009,13 @@ pub fn move_recover(fs: &FatFs) -> bool {
             serial_println!("[heldhome] move recovered fix={}", fix);
         }
         true
+    };
+    // the move began in this run of the system, or before it started
+    let when = if MOVE_WAITS.lock().is_some() { "later" } else { "after a restart" };
+    let tell = |dir: u32, what: Text| {
+        if say && record_put(fs, dir, &record_line(&what)).is_err() {
+            serial_println!("[heldhome] record NOT written: {}", what); // the folder comes first: nobody's home waits for the record
+        }
     };
     let wait = |acct: &str, why: &str| {
         serial_println!("[heldhome] move NOT recovered reason={} (kept as it is; restores wait)", why);
@@ -1005,6 +1035,7 @@ pub fn move_recover(fs: &FatFs) -> bool {
     let Some(rec) = pathauth_core::MoveRec::decode(&raw) else {
         // torn: it is written before anything changes, so nothing moved
         if fs.write_veto().is_none() {
+            tell(dir, alloc::format!("Nothing was moved: undone {}.", when));
             users::fat_drop_in(fs, dir, JOURNAL);
         }
         return done("torn-journal-dropped");
@@ -1042,6 +1073,12 @@ pub fn move_recover(fs: &FatFs) -> bool {
     if !ok {
         return wait(rec.acct(), "write");
     }
+    // told before the journal goes: a power cut between the two says it twice, never not at all
+    tell(dir, match fix {
+        MoveFix::SetBack => alloc::format!("The files for {} were not moved: undone {}.", rec.acct(), when),
+        MoveFix::Drop if new.map(|e| e.0) != Some(rec.cluster) => alloc::format!("The files for {} are at neither place: looked for {}.", rec.acct(), when),
+        _ => alloc::format!("The files for {} were moved: finished {}.", rec.acct(), when),
+    });
     users::fat_drop_in(fs, dir, JOURNAL);
     if fix != MoveFix::SetBack && matches!(fs.locate_in_dir(home, rec.old()), Err(FatError::NotFound)) {
         users::held_rec_drop(fs, rec.old());
@@ -1344,29 +1381,43 @@ pub fn record_read() -> Result<Text, KeptNo> {
     Ok(Text::from_utf8_lossy(&record_bytes().ok_or(KeptNo::Busy)?).into_owned())
 }
 
-/// Add one dated line. `false`: it did not land.
-fn record_add(what: &str) -> bool {
+/// `what` as a dated line.
+fn record_line(what: &str) -> Text {
     let when = crate::clock::unix_now().map_or(Text::from("no clock"), |t| {
         let (y, m, d, h, mi, _) = crate::clock::civil_from_unix(t as u64);
         alloc::format!("{}-{:02}-{:02} {:02}:{:02}", y, m, d, h, mi)
     });
-    let line = alloc::format!("{}  {}\n", when, what);
-    let Some(mut b) = record_bytes() else { return false };
+    alloc::format!("{}  {}\n", when, what)
+}
+
+/// `b` with `line` at its end, the older half gone when it would grow past [`RECORD_MAX`]. `true`: trimmed.
+fn record_grow(b: &mut List<u8>, line: &str) -> bool {
     let trim = b.len() + line.len() > RECORD_MAX;
     if trim {
         let from = b.len() / 2;
         let cut = b[from..].iter().position(|c| *c == b'\n').map_or(b.len(), |i| from + i + 1);
         b.drain(..cut);
     }
-    if home_native() || trim {
-        b.extend_from_slice(line.as_bytes());
-    }
+    b.extend_from_slice(line.as_bytes());
+    trim
+}
+
+/// Add `line` on a FAT, in the kernel's folder at `d`.
+fn record_put(fs: &FatFs, d: u32, line: &str) -> Result<(), users::UsersError> {
+    let mut b = users::fat_read_in(fs, d, RECORD, RECORD_MAX * 2)?.unwrap_or_default();
+    if record_grow(&mut b, line) { users::fat_write_in(fs, d, RECORD, &b) } else { users::fat_append(fs, d, RECORD, line.as_bytes()) }
+}
+
+/// Add one dated line. `false`: it did not land.
+fn record_add(what: &str) -> bool {
+    let line = record_line(what);
     if home_native() {
+        let Some(mut b) = record_bytes() else { return false };
+        record_grow(&mut b, &line);
         return crate::fs::sysleaf::publish(RECORD, "HOMES.TMP", &b).is_ok();
     }
     let Ok(fs) = users::store_volume() else { return false };
-    let Ok(Some(d)) = users::held_dir_fc(&fs, true) else { return false };
-    if trim { users::fat_write_in(&fs, d, RECORD, &b).is_ok() } else { users::fat_append(&fs, d, RECORD, line.as_bytes()).is_ok() }
+    matches!(users::held_dir_fc(&fs, true), Ok(Some(d)) if record_put(&fs, d, &line).is_ok())
 }
 
 /// The entry of a choice about to be done.
