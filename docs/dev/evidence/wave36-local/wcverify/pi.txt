@@ -132,3 +132,39 @@ no verdict, closed: 14 still open without: []
 487: [wc-d] verify win=2 surf=64x64 band=none scale=3x at (152,46) panel=640x480 checked=36864 bad_cache=361 bad_ram=361 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=36864 occluded=0 occ=0/0 cksum=0x591f6cbe80502325 first=(153,234) got=0xc0c0c0 want=0x5a5a5a fills=3->3 fact=0/0 desk=0->0 dact=0/0 -> FAIL
 802: [panel-owner] panel-ownership-handover from=owner-fbcon-panel to=owner-gui-screen site=fbcon::detach
 813: :: SERWIT-2 tap fbcon: submitted=808 absorbed=795 staged=0 dropped=0 suppressed=13 torn=0 inflight=0 in_progress=0 ::
+
+# 2cf53e3ca kernel8.img booted with no card (QEMU raspi4b, 300 s; host seconds in the first column)
+425:     1.25 [surf] heap-hold check kept=1 whole=1 after=0 -> PASS
+452:     1.28 [wc-a] create win=1 asid=0x1 surf=128x128 stride=512 scale=1x at (12,46) z=2
+467:     1.32 [wc-d] verify win=1 surf=128x128 band=none scale=1x at (12,46) panel=640x480 checked=16384 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=16384 occluded=0 occ=0/0 cksum=0xfabe809492cf2325 first=none fills=2->2 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+488:     1.35 [wc-d] verify win=2 surf=64x64 band=none scale=3x at (152,46) panel=640x480 checked=36864 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=36864 occluded=0 occ=0/0 cksum=0x591f6cbe80502325 first=none fills=3->3 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+516:     1.43 [wc-d] verify win=3 surf=320x200 band=none scale=1x at (216,46) panel=640x480 checked=64000 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=64000 occluded=0 occ=0/0 cksum=0x978ab28d977d8325 first=none fills=7->7 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+533:     1.52 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (213,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=12544 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=15->15 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+534:     1.52 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (213,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=15->15 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+582:     1.58 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=25->25 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+583:     1.58 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (320,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=25->25 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+587:     1.58 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=28->28 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+592:     1.59 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=32->32 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+596:     1.60 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=35->35 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+602:     1.61 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (12,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=38->38 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+603:     1.61 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (136,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=38->38 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+616:     1.63 [wc-d] verify win=1 surf=160x8 band=none scale=2x at (12,46) panel=640x480 checked=5120 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=5120 occluded=0 occ=2/2 cksum=0x022db71c54b1b325 first=none fills=44->44 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+617:     1.64 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (344,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=44->44 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+618:     1.64 [wc-d] verify win=3 surf=8x8 band=none scale=14x at (468,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=44->44 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+630:     1.66 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (12,34) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=50->50 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+638:     1.67 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=57->57 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
+674:     1.72 [panel-owner] panel-ownership-handover from=owner-fbcon-panel to=owner-gui-screen site=fbcon::detach
+676:     1.72 [fbcon] panel-yield lines=187 gaveup=0 (console lines kept off the panel while a window was on it)
+682:     1.72 :: SERWIT-2 tap fbcon: submitted=676 absorbed=479 staged=0 dropped=0 suppressed=197 torn=0 inflight=0 in_progress=0 ::
+1425:     5.73 [memroom] leg=vol fs=fat -> SKIP reason=no-fat-volume
+1427:     5.73 [memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-volume
+
+# MEMROOM g2 native half: [click2] sent= (4 per second) at the FAT half's end, the first big listing, the native half's end, the log's end
+platform/m/serial-pi-p6.log fat_end=35 list=210 list_ms=551 native_end=618 log_end=1182 surfhold=no
+platform/bigwin/serial-pi-b3a.log fat_end=31 list=187 list_ms=540 native_end=598 log_end=1185 surfhold=no
+platform/bigwin/serial-pi-b7a.log fat_end=36 list=236 list_ms=836 native_end=713 log_end=1182 surfhold=no
+platform/bigwin/serial-pi-r1.log fat_end=36 list=255 list_ms=672 native_end=784 log_end=1183 surfhold=no
+platform/bigwin/serial-pi-red.log fat_end=42 list=535 list_ms=980 native_end=none log_end=1175 surfhold=no
+platform/shellplat/serial-pi-s3.log fat_end=43 list=312 list_ms=1030 native_end=none log_end=873 surfhold=no
+platform/shellplat/serial-pi-s5.log fat_end=77 list=493 list_ms=938 native_end=none log_end=1158 surfhold=no
+wcverify/serial-pi-r4.log fat_end=81 list=560 list_ms=970 native_end=none log_end=1149 surfhold=yes
