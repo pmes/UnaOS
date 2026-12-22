@@ -1084,8 +1084,19 @@ fn is_absent(e: &FileSystemError) -> bool {
     owner: &[u8],
     grants: &[(&[u8], &[u8])],
 ) -> bool {
+    native_acl_write_r(dir_lba, dir_off, name, first_cluster, owner, grants).unwrap_or(false)
+}
+
+/// [`native_acl_write`] with the mount's own verdict: `Err(Busy)` = refused for now, nothing written.
+#[track_caller] pub fn native_acl_write_r(
+    dir_lba: u64,
+    dir_off: u32,
+    name: &str,
+    first_cluster: u32,
+    owner: &[u8],
+    grants: &[(&[u8], &[u8])],
+) -> Result<bool, MountError> {
     with_unafs_write(|fs| native_acl_write_on(fs, dir_lba, dir_off, name, first_cluster, owner, grants))
-        .unwrap_or(false)
 }
 
 /// K5B: the body of [`native_acl_write`], against an ALREADY-HELD coherent mount. The persist sites
@@ -1270,15 +1281,7 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
 /// unafs ACL file (journaled), reverting the FAT file to public. Idempotent: an absent row is already
 /// clear (`true`); only a real mount/I-O error is `false`.
 #[track_caller] pub fn native_acl_clear(dir_lba: u64, dir_off: u32) -> bool {
-    match with_unafs_write(|fs| {
-        let root = fs.superblock.root_inode;
-        let fname = acl_file_name(dir_lba, dir_off);
-        match fs.unlink(root, &fname) {
-            Ok(_) => true,
-            Err(ref e) if is_absent(e) => true, // already public on disk
-            Err(_) => false,
-        }
-    }) {
+    match native_acl_clear_r(dir_lba, dir_off) {
         Ok(ok) => ok,
         // Media without a unafs volume (or no block device) holds no native row — nothing persisted
         // to clear (benign, like the sidecar's NotFound). Only a real mount/parse failure is an error.
@@ -1287,10 +1290,23 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
     }
 }
 
+/// [`native_acl_clear`] with the mount's own verdict: `Err(Busy)` = refused for now, nothing cleared.
+#[track_caller] pub fn native_acl_clear_r(dir_lba: u64, dir_off: u32) -> Result<bool, MountError> {
+    with_unafs_write(|fs| {
+        let root = fs.superblock.root_inode;
+        let fname = acl_file_name(dir_lba, dir_off);
+        match fs.unlink(root, &fname) {
+            Ok(_) => true,
+            Err(ref e) if is_absent(e) => true, // already public on disk
+            Err(_) => false,
+        }
+    })
+}
+
 /// K6: every ACL row on the volume — the mount-time rebuild source (the `atr_rebuild_into_owned`
 /// native successor reads this and re-resolves each `name` on the FAT volume). Skips non-`acl-` files
-/// and rows without an owner. On a mount error, an empty list (fail-closed: no owners installed).
-#[track_caller] pub fn native_acl_list() -> Vec<NativeAclRow> {
+/// and rows without an owner. `Err` = the volume was not read: every owned file would then be PUBLIC, so the caller says it.
+#[track_caller] pub fn native_acl_list_r() -> Result<Vec<NativeAclRow>, MountError> {
     with_unafs_read(|fs| {
         let root = fs.superblock.root_inode;
         let mut out = Vec::new();
@@ -1308,7 +1324,6 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
         }
         out
     })
-    .unwrap_or_default()
 }
 
 // =====================================================================

@@ -1299,7 +1299,10 @@ fn store_mt() -> crate::fs::vfs::MountTable {
         let mt = crate::shell::vfs_mount_table();
         if matches!(crate::fs::bootdisk::locate(), crate::fs::bootdisk::Verdict::Bound(_)) {
             let p = path();
-            let native = mt.volume_name(&p).map(|n| n == "native").unwrap_or(false);
+            let Ok(vol) = mt.volume_name(&p) else {
+                return mt; // no `/` in this table (the root's bind was refused for now, MASKEDBIND SR10296): decide on a later one
+            };
+            let native = vol == "native";
             let alone = mt.prefixes().iter().filter(|q| **q != "/").all(|q| !(p == *q || (p.starts_with(*q) && p.as_bytes().get(q.len()) == Some(&b'/'))));
             STORE_KIND.store(if native && alone { 1 } else { 2 }, Ordering::Release);
         }
