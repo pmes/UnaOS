@@ -6633,7 +6633,8 @@ fn reap_killed(task: Box<Task>) { let tid = task.id; // APSTACK (SR10238): named
     crate::video::wm::drain_release_dead(task.id);
     // BLKBUSY (SR10274): a reaped parker's FAT volume slot and park-scope slot go back, silently (counted, never printed).
     let vol_freed = crate::fs::fat::replace::release_dead_quiet(task.id);
-    crate::drivers::block::park_release_dead(task.id, vol_freed); #[cfg(feature = "smolnet")] crate::smolnet::release_dead(task.id); crate::net_tick::scope_release_dead(task.id); // READSIDE13 (SR10256): its kernel-owned sockets and its open network scope
+    crate::drivers::block::park_release_dead(task.id, vol_freed); #[cfg(feature = "smolnet")] { crate::smolnet::release_dead(task.id); crate::net_tick::scope_release_dead(task.id); } // READSIDE13 (SR10256): its kernel-owned sockets and its open network scope
+    crate::fs::trash::op_release_dead(task.id); // READSIDE13: its turn at the Trash
     drop(task); // frees the kstack; the interrupt frame on it is abandoned
     // TEARDOWN-1: reach the siblings the doom above just named. A worker parked on the frame barrier its
     // now-dead parent will never release is the whole point: it is woken here, through the futex's own

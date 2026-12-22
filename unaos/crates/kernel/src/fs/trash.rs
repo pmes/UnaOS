@@ -522,29 +522,42 @@ const PIECE: usize = 128 * 1024;
 /// across device waits, which a counted guard forbids on aarch64. Never taken twice by one caller: only the five bodies above
 /// take it, each around ONE trash_core call. The kernel's roads all come through them; a program that writes the index file
 /// itself does not.
-static ONE_OP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// READSIDE13: it holds the task's id ([`NO_TASK`] off a task, 0 = free), so a holder that is killed gives it back ([`op_release_dead`]).
+static ONE_OP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const NO_TASK: u64 = u64::MAX;
 /// How long a listing or a count waits for the operation before it (they run on the desktop pass), and how long a change does.
 const OP_READ_MS: u64 = 20;
 const OP_CHANGE_MS: u64 = 250;
 
-struct OneOp;
+struct OneOp(u64);
 
 impl Drop for OneOp {
     fn drop(&mut self) {
-        ONE_OP.store(false, core::sync::atomic::Ordering::Release);
+        use core::sync::atomic::Ordering::{Release, Relaxed};
+        let _ = ONE_OP.compare_exchange(self.0, 0, Release, Relaxed);
+    }
+}
+
+/// READSIDE13 (SR10256): the death hook, both arches: task `tid` never runs again and its [`OneOp`] is never dropped. One
+/// atomic. Ids are monotonic, so no live holder matches.
+pub fn op_release_dead(tid: u64) {
+    if tid != 0 && tid != NO_TASK {
+        let _ = ONE_OP.compare_exchange(tid, 0, core::sync::atomic::Ordering::AcqRel, core::sync::atomic::Ordering::Relaxed);
     }
 }
 
 /// The turn, or a refusal that reads as "unreadable" ([`trash_core::is_unreadable`]: nothing was done).
 fn one_op(wait_ms: u64) -> Result<OneOp, String> {
+    use core::sync::atomic::Ordering::{AcqRel, Relaxed};
     let t0 = crate::arch::ms();
-    while ONE_OP.swap(true, core::sync::atomic::Ordering::AcqRel) {
+    let me = crate::arch::without_interrupts(crate::arch::sched::current_id).filter(|t| *t != 0).unwrap_or(NO_TASK);
+    while ONE_OP.compare_exchange(0, me, AcqRel, Relaxed).is_err() {
         if crate::arch::ms().wrapping_sub(t0) >= wait_ms {
             return Err(String::from("trash unreadable: another Trash operation is running"));
         }
         core::hint::spin_loop();
     }
-    Ok(OneOp)
+    Ok(OneOp(me))
 }
 
 /// READSIDE10 (SR10256): the whole file in [`PIECE`]s (before, an index over 1 MiB was refused and its Trash could not be
