@@ -128,7 +128,7 @@ const GUARD_FILL: u8 = 0x5A;
 /// destroyed, so the reading is a lifetime high-water and a probe placed after a call still reports
 /// the subtree that call reached. Media builds (`./arroyo esp-x86`) carry none of it.
 #[cfg(feature = "witness")]
-const STACK_POISON: u8 = 0xAB;
+pub const STACK_POISON: u8 = 0xAB;
 
 /// RENDSTACK — the right-sized kernel stack for the x86 RENDER path, and the only caller of
 /// [`spawn_stack`] in the tree today. 32 KiB. It agrees with the Pi's `PUMP_PATH_STACK_SIZE` /
@@ -7573,6 +7573,7 @@ fn stack_guard_check(cpu: usize, raw: *mut Task) {
     // below this call in `run()`. Fields are read, never written.
     let task = unsafe { &*raw }; stackhigh_near(task); // UNLOCKSTACK (B1092): the 1 KiB line, one byte (witness; no-op otherwise; file tail)
     let st = guard_state(&task.stack[super::stackguard::absorber_lo(task.stack.as_ptr() as u64)..STACK_GUARD]); // SMALLFIX M6: only the ABSORBER above the unmapped page is read (its bytes are mapped).
+    crate::stacks::switched_out(task.name, task.id, &task.stack[STACK_GUARD..], st, task.state.load(Ordering::Acquire) == STATE_FINISHED); // STACKFIX (SR10277): the `:: STACKS:` verdict, said before the panic below
     if st == 0 {
         return;
     }
