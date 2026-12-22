@@ -734,7 +734,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             st.ents.insert(name.clone(), st.at); // VUGDOCNAMES (SR1339)
             with_id(s, name)
         }
-        "extrude" | "revolve" => {
+        "extrude" | "revolve" | "sweep" => {
             let id = need_id(tid, line, vcol)?;
             let sketch = f.target(st, "sketch", Kind::Sketch)?;
             let outer = f.entity(st, "outer", &sketch)?;
@@ -746,6 +746,9 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     None => None,
                 };
                 Stmt::Extrude { id: String::new(), sketch, outer, dir, length, taper }
+            } else if verb == "sweep" {
+                let path = f.target(st, "path", Kind::Sketch)?; // SWEEP-PATH (SR1629)
+                Stmt::Sweep { id: String::new(), sketch, outer, path }
             } else {
                 let axis_o = f.nums::<2>("axis_o")?;
                 let axis_d = f.nums::<2>("axis_d")?;
@@ -768,6 +771,12 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             };
             f.done()?;
             let name = st.declare(id, line, Kind::Feature, None)?;
+            if let Stmt::Sweep { sketch, path, .. } = &s {
+                let of = |k: &str| st.ents.iter().filter(|(e, _)| matches!(st.decls.get(*e), Some((Kind::Entity, Some(x))) if x == k)).map(|(e, i)| (e.clone(), *i)).collect::<Vec<_>>();
+                for (w, k) in crate::sweep::words(&of(sketch), &of(path)) {
+                    st.ents.insert(w, k); // the sweep's walls are words from here on
+                }
+            }
             match (op, into) {
                 (Some(op), Some(into)) => {
                     st.combining.insert(name.clone(), into.clone()); // VUGPATTERN (SR1351): a pattern may name it
@@ -1198,13 +1207,14 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 34] = [
+const VERBS: [&str; 35] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
     "material", "study", "support", "load", // VUGSTUDY (SR1370)
     "shell", // SHELL (SR1552)
     "hole", // VUG-HOLE-FEATURE (SR1560)
+    "sweep", // SWEEP-PATH (SR1629)
 ];
 
 /// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,
@@ -1247,6 +1257,7 @@ fn with_id(mut s: Stmt, name: String) -> Stmt {
         | Stmt::Circle { id, .. }
         | Stmt::Arc { id, .. }
         | Stmt::Extrude { id, .. }
+        | Stmt::Sweep { id, .. }
         | Stmt::Revolve { id, .. } => *id = name,
         _ => {}
     }

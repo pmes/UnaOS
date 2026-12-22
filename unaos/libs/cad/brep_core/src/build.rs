@@ -75,7 +75,7 @@ impl Seg2 {
         }
     }
     /// The image under q -> ((q − o)·ex, (q − o)·ey), with (ex, ey) orthonormal (det ±1).
-    fn mapped(&self, o: Vec2, ex: Vec2, ey: Vec2) -> Seg2 {
+    pub(crate) fn mapped(&self, o: Vec2, ex: Vec2, ey: Vec2) -> Seg2 {
         let m = |q: Vec2| Vec2::new((q - o).dot(ex), (q - o).dot(ey));
         match self {
             Seg2::Line(a, b) => Seg2::Line(m(*a), m(*b)),
@@ -88,7 +88,7 @@ impl Seg2 {
     }
 }
 
-fn reverse_loop(l: &[Seg2]) -> Vec<Seg2> {
+pub(crate) fn reverse_loop(l: &[Seg2]) -> Vec<Seg2> {
     l.iter().rev().map(Seg2::reversed).collect()
 }
 
@@ -409,6 +409,11 @@ fn rho_range(s: &Seg2, axis_o: Vec2, perp: Vec2) -> (f64, f64) {
         }
     }
     (lo, hi)
+}
+
+/// SWEEP-PATH (SR1629): the least and greatest q . `along` over every segment.
+pub(crate) fn reach_along(loops: &[Vec<Seg2>], along: Vec2) -> (f64, f64) {
+    loops.iter().flatten().map(|s| rho_range(s, Vec2::new(0.0, 0.0), along)).fold((f64::INFINITY, f64::NEG_INFINITY), |m, r| (m.0.min(r.0), m.1.max(r.1)))
 }
 
 pub(crate) fn revolve_loops(

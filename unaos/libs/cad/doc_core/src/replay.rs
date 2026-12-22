@@ -502,7 +502,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
             _ => {}
         }
         let id = match s {
-            Stmt::Extrude { id, .. } | Stmt::Revolve { id, .. } => id,
+            Stmt::Extrude { id, .. } | Stmt::Revolve { id, .. } | Stmt::Sweep { id, .. } => id,
             _ => continue,
         };
         match sweep(s, &by_id, &work, bt, &ids) {
@@ -751,6 +751,12 @@ impl Ids {
             // VUG-HOLE-FEATURE (SR1560): a hole's faces, `<id>.bore` and the rest.
             if let Stmt::Hole { id, hole, .. } = s.plain() {
                 for (w, k) in crate::hole::words(id, i, hole) {
+                    ids.ix.insert(w.clone(), k);
+                    ids.names.insert(k, w);
+                }
+            }
+            if let Stmt::Sweep { sketch, path, .. } = s.unwrapped() {
+                for (w, k) in crate::sweep::words(&crate::sweep::entities(doc, sketch), &crate::sweep::entities(doc, path)) {
                     ids.ix.insert(w.clone(), k);
                     ids.names.insert(k, w);
                 }
@@ -1108,6 +1114,15 @@ fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
         Stmt::Revolve { axis_o, axis_d, angle, .. } => {
             brep_core::revolve(&p, &frame, bv2(axis_o[0], axis_o[1]), bv2(axis_d[0], axis_d[1]), *angle, tol)
         }
+        Stmt::Sweep { path, .. } => {
+            // SWEEP-PATH (SR1629)
+            let pw = &work[*by_id.get(path)?];
+            if pw.solved.is_none() {
+                return Some(Err(Fault::Upstream(path.clone())));
+            }
+            let (o, z, x) = pw.frame;
+            Frame::new(bv3(o), bv3(z), bv3(x)).and_then(|pf| crate::sweep::build(&p, &frame, &pw.sk, &pf, &|e| ids.ix.get(&pw.name_of(e)).copied(), tol))
+        }
         _ => return Some(Err(Fault::NotSweep)),
     };
     Some(got.map_err(Fault::Brep))
@@ -1117,7 +1132,7 @@ fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
 /// profile and its sketch frame (None when the sketch is absent), or the fault.
 fn swept(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids: &Ids) -> Option<Result<(sketch_core::Profile, Frame), Fault>> {
     let (sketch, outer) = match s {
-        Stmt::Extrude { sketch, outer, .. } | Stmt::Revolve { sketch, outer, .. } => (sketch, outer),
+        Stmt::Extrude { sketch, outer, .. } | Stmt::Revolve { sketch, outer, .. } | Stmt::Sweep { sketch, outer, .. } => (sketch, outer),
         _ => return Some(Err(Fault::NotSweep)),
     };
     let wk = &work[*by_id.get(sketch)?];

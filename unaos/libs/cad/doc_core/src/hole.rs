@@ -97,7 +97,8 @@ pub enum Seg {
 
 const SEGS: [(Seg, &str); 6] = [(Seg::Bore, "bore"), (Seg::Cbore, "cbore"), (Seg::CboreFloor, "cbore-floor"), (Seg::Csink, "csink"), (Seg::Bottom, "bottom"), (Seg::Point, "point")];
 
-/// A synthetic EntityId's base: above every statement index, below the gone placeholders (`replay::GONE`).
+/// A synthetic EntityId's base: above every statement index, below a sweep's walls (`sweep::BASE`) and the gone placeholders
+/// (`replay::GONE`).
 const BASE: u32 = 1 << 30;
 /// The mouth and a through hole's far end: segments the body never keeps, with no word.
 const UNNAMED: u32 = 7;
@@ -112,9 +113,16 @@ pub fn seg_id(at: usize, seg: Seg) -> u32 {
     raw_id(at, seg as u32)
 }
 
-/// The index of the statement that declares EntityId `i`: itself, or the hole statement's for a segment's.
+/// The index of the statement that declares EntityId `i`: itself, the hole statement's for a segment's, or the later of the two
+/// entities a sweep's wall is of (SR1629).
 pub(crate) fn declared_at(i: u32) -> usize {
-    if i >= BASE { ((i - BASE) / 8) as usize } else { i as usize }
+    if i >= crate::sweep::BASE {
+        crate::sweep::declared_at(i)
+    } else if i >= BASE {
+        ((i - BASE) / 8) as usize
+    } else {
+        i as usize
+    }
 }
 
 /// The segments a hole statement has, each with its word (`<id>.<segment>`) and EntityId.
@@ -221,7 +229,7 @@ pub(crate) fn opening_sketch(doc: &crate::Doc, on: &str) -> Option<Frame> {
     loop {
         match find(body)? {
             Stmt::Boolean { a, .. } => body = a,
-            Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } => {
+            Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } | Stmt::Sweep { sketch, .. } => {
                 let Stmt::Sketch { o, z, x, .. } = find(sketch)? else { return None };
                 let v = |a: &[f64; 3]| brep_core::Vec3::new(a[0], a[1], a[2]);
                 return Frame::new(v(o), v(z), v(x)).ok();

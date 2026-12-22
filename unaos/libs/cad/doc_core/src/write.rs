@@ -263,6 +263,12 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.f("taper", *t);
             }
         }
+        Stmt::Sweep { id, sketch, outer, path } => {
+            w.head("sweep", id);
+            w.w("sketch", sketch);
+            w.w("outer", outer);
+            w.w("path", path);
+        }
         Stmt::Revolve { id, sketch, outer, axis_o, axis_d, angle } => {
             w.head("revolve", id);
             w.w("sketch", sketch);

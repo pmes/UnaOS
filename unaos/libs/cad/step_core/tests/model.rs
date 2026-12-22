@@ -80,3 +80,41 @@ fn a_taper_s_slope_comes_back_to_the_bit() {
     }
     println!("{exact} of 240 volumes to the bit");
 }
+
+/// Every surface (its frame, radii and slope) back to the bit when `exact` (a slanted wall's normal and slope are settled again by
+/// the reader, in their last place), and the volume within 4e-15 of itself: a file holds no curve's
+/// starting angle, so the reader counts a bend's and a whole ring's angles from its own start and sums the same integral over
+/// other nodes. A plain revolved bend has always come back so.
+fn round_surfaces(what: &str, b: &Brep, exact: bool) {
+    let h = Header { name: "model", timestamp: "2026-12-22T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "vugmodel" };
+    let back = read(&write(core::slice::from_ref(b), &h, T).unwrap(), T).unwrap().remove(0);
+    validate(&back, T).unwrap();
+    let s = |b: &Brep| b.faces.iter().map(|f| format!("{:?} {}", f.surface, f.reversed).replace("-0.0,", "0.0,").replace("-0.0 }", "0.0 }")).collect::<Vec<_>>();
+    assert_eq!(b.faces.len(), back.faces.len(), "{what}");
+    if exact {
+        assert_eq!(s(b), s(&back), "{what}");
+    }
+    let (v, w) = (volume(b).unwrap(), volume(&back).unwrap());
+    println!("{what}: {v} back {w}, apart by {:e} of it", (v / w - 1.0).abs());
+    assert!((v / w - 1.0).abs() <= 4e-15, "{what}: {v} back {w}");
+}
+
+/// SWEEP-PATH (SR1629): the pipe elbow with its legs: cylinders and tori round whole turns; and a bar with a rounded corner bent
+/// both ways (planes, cylinders, a torus and cones from a slanted side).
+#[test]
+fn a_swept_part_comes_back() {
+    let ring = |r: f64, s: f64, k: u32| Loop { edges: vec![Edge::Arc { arc: Arc2 { centre: Vec2::new(0.0, 0.0), radius: r, start: 0.0, sweep: s * TAU }, src: EntityId(k) }], area: s * PI * r * r };
+    let pipe = Profile { outer: ring(17.0, 1.0, 1), holes: vec![ring(14.0, -1.0, 2)] };
+    let l = |a: (f64, f64), b: (f64, f64), k: u32| Edge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(k) };
+    let bend = Edge::Arc { arc: Arc2 { centre: Vec2::new(50.0, 30.0), radius: 50.0, start: PI, sweep: -FRAC_PI_2 }, src: EntityId(12) };
+    let path = [l((0.0, 0.0), (0.0, 30.0), 11), bend, l((50.0, 80.0), (80.0, 80.0), 13)];
+    let across = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).unwrap();
+    let go = |p: &Profile| brep_core::sweep(p, &across, &path, &Frame::WORLD, &|e, r| EntityId(100 * r.0 + e.0), T).unwrap();
+    round_surfaces("elbow", &go(&pipe), true);
+    let round_corner = Edge::Arc { arc: Arc2 { centre: Vec2::new(6.0, 4.0), radius: 4.0, start: 0.0, sweep: FRAC_PI_2 }, src: EntityId(3) };
+    let bar = Profile {
+        outer: Loop { edges: vec![l((-8.0, -5.0), (10.0, -5.0), 1), l((10.0, -5.0), (10.0, 4.0), 2), round_corner, l((6.0, 8.0), (-3.0, 8.0), 4), l((-3.0, 8.0), (-8.0, -5.0), 5)], area: 234.0 - 32.5 - (4.0 - PI) * 4.0 },
+        holes: vec![],
+    };
+    round_surfaces("bar", &go(&bar), false);
+}

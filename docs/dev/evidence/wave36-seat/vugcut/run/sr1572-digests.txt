@@ -53,3 +53,5 @@ wave36-seat/vugmodel/parts/08-hinge-leaf.vug failures 0
   leaf mass e97557d1ad5cf469 tess 068f1838e3909c32
 wave36-seat/vugmodel/parts/09-tapered-handle.vug failures 0
   hd mass 49647462d01c76c0 tess 3581d164889a6f39
+wave36-seat/vugmodel/parts/06-pipe-elbow.vug failures 0
+  pipe mass 8e2d0f1fb86d20e2 tess b20fd6d731747659

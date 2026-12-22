@@ -126,7 +126,7 @@ fn arc_rel(k: &Arc2, th: f64) -> f64 {
     if k.sweep >= 0.0 { wrap(th - k.start) } else { wrap(k.start - th) }
 }
 
-fn seg_dist(s: &Seg2, q: Vec2) -> f64 {
+pub(crate) fn seg_dist(s: &Seg2, q: Vec2) -> f64 {
     match s {
         Seg2::Line(a, b) => {
             let d = *b - *a;

@@ -12,23 +12,27 @@ use super::*;
 
 // ---- VUGFACEDEVIATIONLIVE (SR558): the solid statements, for the deviation map too ----
 
+/// SWEEP-PATH (SR1629): the sketches a feature (read through `bare`) is made from: an extrude's or revolve's outline, a sweep's
+/// outline and its path; none for any other statement. THE rule for "a feature uses this sketch".
+pub(super) fn sketches_of(s: &Stmt) -> Vec<&str> {
+    match s {
+        Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } => [sketch.as_str()].to_vec(),
+        Stmt::Sweep { sketch, path, .. } => [sketch.as_str(), path.as_str()].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
 /// The statements doc_core's `replay` feeds into solids, in document order: every extrude / revolve and fillet /
 /// chamfer, and each sketch an extrude / revolve names with its entities and constraints (its solve, its profiles and
 /// its frame). An Op (replay feeds it to the Program only), the machine, a scan and a sketch no feature names are not:
 /// an edit of those changes no solid (deviation.rs `follow` re-measures only when this list, or the Tol, changes).
 pub fn solid_stmts(doc: &Doc) -> Vec<Stmt> {
-    let named: Vec<&str> = doc
-        .stmts
-        .iter()
-        .filter_map(|s| match bare(s) { // VUGFACEBODIES (SR1340): a combining / driven feature names its sketch too
-            Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } => Some(sketch.as_str()),
-            _ => None,
-        })
-        .collect();
+    // VUGFACEBODIES (SR1340): a combining / driven feature names its sketch too; SWEEP-PATH (SR1629): a sweep its path as well.
+    let named: Vec<&str> = doc.stmts.iter().flat_map(|s| sketches_of(bare(s))).collect();
     doc.stmts
         .iter()
         .filter(|s| match bare(s) { // VUGFACEBODIES (SR1340): a cut, a join, a boolean and a driven feature feed a solid
-            Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Boolean { .. } => true,
+            Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Sweep { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Boolean { .. } => true,
             Stmt::Pattern { .. } | Stmt::Mirror { .. } => true, // VUGPATTERN (SR1351): a refused count names its line and keeps the body
             Stmt::Shell { .. } | Stmt::Hole { .. } => true, // SHELL (SR1552): an edit that feeds a solid; VUG-HOLE-FEATURE (SR1560)
             Stmt::Sketch { id: sk, .. }

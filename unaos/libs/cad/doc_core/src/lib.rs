@@ -83,6 +83,9 @@
 //!   card's road, never a drop. Read refusals `SecondMaterial`, `NoMaterial` (naming the operand bodies' materials),
 //!   `LoadKind`; an older build refuses the four verbs `UnknownVerb`, the format stays version 1.
 //! * VUG-HOLE-FEATURE (SR1560): [`Stmt::Hole`], a plain, counterbored or countersunk hole in one statement ([`hole`]).
+//! * EXTRUDE-TAPER (SR1628): `extrude ... taper=<degrees>`, every wall leaning into the material. SWEEP-PATH (SR1629):
+//!   `sweep <id> sketch= outer= path=<sketch>`, a profile along straight runs and arcs; it takes `as=` / `into=` like an
+//!   extrude; its walls are the words `[swept sweep <path entity>.<outline entity>]` ([`sweep`]).
 //! * VUGSTUDYSOLVE (SR1371): [`solve_study`] — a [`StudyOut`] meshed (volmesh_core's swept road when the body still is one
 //!   sweep, else the general road) and solved by fea_core under the CALLER's [`Limits`] (the machine's element count and
 //!   bytes, the mesh's heap included), each capped further by the document's optional `elements=` / `budget=`; a refusal
@@ -122,6 +125,7 @@ mod replay;
 pub mod standards;
 mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
+pub mod sweep; // SWEEP-PATH (SR1629)
 mod write;
 
 pub use diff::{Diff, Entry, Field, HEADER_ID, diff};
@@ -284,6 +288,9 @@ pub enum Stmt {
     Extrude { id: String, sketch: String, outer: String, dir: [f64; 3], length: f64, taper: Option<f64> },
     /// The profile selected by `outer`, about the sketch-plane axis (`axis_o`, `axis_d`) by `angle` radians.
     Revolve { id: String, sketch: String, outer: String, axis_o: [f64; 2], axis_d: [f64; 2], angle: f64 },
+    /// SWEEP-PATH (SR1629): `sweep <id> sketch=<s> outer=<entity> path=<sketch>`: the profile selected by `outer` carried square
+    /// along the lines and arcs of the sketch `path`, one open chain that starts on the profile's plane.
+    Sweep { id: String, sketch: String, outer: String, path: String },
     Machine(MachineStmt),
     Axis(Axis),
     Tool(Tool),
@@ -498,6 +505,14 @@ impl Stmt {
         }
     }
 
+    /// SWEEP-PATH (SR1629): the feature itself: under a [`Stmt::Driven`] and a [`Stmt::Combined`].
+    pub(crate) fn unwrapped(&self) -> &Stmt {
+        match self.plain() {
+            Stmt::Combined { feature, .. } => feature,
+            s => s,
+        }
+    }
+
     /// The statement's text id (axis / tool / stock / fixture have none: they are the machine's).
     pub fn id(&self) -> Option<&str> {
         match self {
@@ -509,6 +524,7 @@ impl Stmt {
             | Stmt::Constraint { id, .. }
             | Stmt::Extrude { id, .. }
             | Stmt::Revolve { id, .. }
+            | Stmt::Sweep { id, .. }
             | Stmt::Op { id, .. }
             | Stmt::Scan { id, .. } | Stmt::Fillet { id, .. } | Stmt::Chamfer { id, .. } => Some(id), // VUGFACEFILLET (SR511)
             Stmt::Machine(m) => Some(&m.id),
@@ -544,6 +560,7 @@ impl Stmt {
             Stmt::Extrude { sketch, outer, .. } | Stmt::Revolve { sketch, outer, .. } => {
                 alloc::vec![sketch.as_str(), outer.as_str()]
             }
+            Stmt::Sweep { sketch, outer, path, .. } => alloc::vec![sketch.as_str(), outer.as_str(), path.as_str()], // SWEEP-PATH (SR1629)
             Stmt::Constraint { sketch, c, .. } => {
                 let mut v: Vec<&str> = alloc::vec![sketch.as_str()];
                 match c {

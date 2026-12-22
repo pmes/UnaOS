@@ -147,7 +147,7 @@ fn open_sketch(doc: &Doc) -> Option<usize> {
     // VUGFACEBODIES (SR1340): read through `bare`: a driven sketch, and an extrude / revolve under `as=` or driven, count.
     let j = doc.stmts.iter().rposition(|s| matches!(bare(s), Stmt::Sketch { .. }))?;
     let id = doc.stmts[j].id()?;
-    let used = doc.stmts.iter().any(|s| matches!(bare(s), Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } if sketch == id));
+    let used = doc.stmts.iter().any(|s| edit::sketches_of(bare(s)).contains(&id)); // SWEEP-PATH (SR1629): a sweep uses two
     if used { None } else { Some(j) }
 }
 

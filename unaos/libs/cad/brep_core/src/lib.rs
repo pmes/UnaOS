@@ -75,6 +75,7 @@ mod quad;
 // SHELL (SR1552): a wall thickness from a body.
 pub mod shell;
 pub mod surface;
+pub mod sweep; // SWEEP-PATH (SR1629): a profile carried along a path
 pub mod taper; // EXTRUDE-TAPER (SR1628): an extrude whose walls lean
 pub mod tess;
 pub mod topo;
@@ -91,6 +92,7 @@ pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, Step, pattern}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
 pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers, strip0}; // VUGSTUDYLIFT (SR1386): strip0
+pub use sweep::sweep;
 pub use taper::extrude_tapered;
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};
@@ -186,6 +188,8 @@ pub enum Refusal {
     /// EXTRUDE-TAPER (LEDGER SR1628): the leaning walls use themselves up `depth` mm along, at or before the extrude's end:
     /// `what` happens there; `max` (radians) is the taper that does so just at the end.
     TaperCloses { what: &'static str, depth: f64, max: f64 },
+    /// SWEEP-PATH (LEDGER SR1629): a bend of `radius` in the path, and the profile reaches `reach` toward its centre.
+    SweepBend { radius: f64, reach: f64 },
     /// The chosen open face cannot be opened: `why` is "not planar", "has a hole", "tangent to a neighbour" or "not a face
     /// of the body".
     ShellOpen { face: Id, why: &'static str },
@@ -201,6 +205,11 @@ impl Refusal {
                 "the taper closes {} mm along, where {what}; make the extrude shorter than that, or the taper less than {} degrees",
                 mm(*depth),
                 mm(max.to_degrees())
+            )),
+            Refusal::SweepBend { radius, reach } => Some(alloc::format!(
+                "a bend of radius {} mm in the path is tighter than the profile, which reaches {} mm toward its centre; make the bend's radius more than that",
+                mm(*radius),
+                libm::ceil(*reach * 1e3 - 1e-6) / 1e3
             )),
             _ => None,
         }

@@ -51,13 +51,14 @@ use sketch_core::EntityId;
 
 /// The words of an `OpKind`, ONE spelling each. Interim copy of doc_core's `OP_KINDS` (doc_core/src/lib.rs:429-436),
 /// byte-identical (pinned by tests/names.rs); doc_core retires its copy onto this one in arc D2.
-pub const OP_WORDS: [(&str, OpKind); 6] = [
+pub const OP_WORDS: [(&str, OpKind); 7] = [
     ("extrude", OpKind::Extrude),
     ("revolve", OpKind::Revolve),
     ("boolean", OpKind::Boolean),
     ("import", OpKind::Import),
     ("fillet", OpKind::Fillet),
     ("chamfer", OpKind::Chamfer),
+    ("sweep", OpKind::Sweep), // SWEEP-PATH (SR1629)
 ];
 
 /// The words of a `Role`. Interim copy of doc_core's `ROLES` (doc_core/src/lib.rs:437-447); retired there in D2.

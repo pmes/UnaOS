@@ -35,6 +35,9 @@ pub enum OpKind {
     Fillet,
     /// VUGBREP3 (SR502): made by `chamfer`: `Name::a` is the source edge's Id.
     Chamfer,
+    /// SWEEP-PATH (SR1629): made by `sweep`; appended last, so every earlier order is unchanged. A side face's or edge's
+    /// `Name::a` is the run along the path, `b` the segment counted through the profile's loops.
+    Sweep,
 }
 
 /// The entity's role in its operation.
