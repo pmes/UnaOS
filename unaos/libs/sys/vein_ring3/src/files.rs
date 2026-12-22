@@ -18,17 +18,72 @@
 //! BUSYAPPS (LEDGER SR10236): this module is also THE ring-3 file reader every UnaOS app links ([`read_whole`],
 //! [`read_whole_into`], [`list_whole`], [`stat`], [`read_at`], and [`read`] / [`size`] / [`exists`] fixed in place).
 //! BUSYJOIN (LEDGER SR10237), carried by READSIDE (LEDGER SR10244): the RULES those stand on — what ends a file, what is
-//! an error, oversize, the stat floor, the busy retry and its deadline — live in ONE place, `wholefile_core`
+//! an error, oversize, the stat floor — live in ONE place, `wholefile_core`
 //! (unaos/libs/fs/wholefile_core), the crate the kernel's mount table links too; this module keeps only the syscalls,
-//! the clock, ring 3's errno numbers, which verbs ring 3 may retry, and the wipe. A whole-file SAVE is still each app's
+//! ring 3's errno numbers, its one -EAGAIN policy ([`BUSY_RETRY_MS`]), and the wipe. A whole-file SAVE is still each app's
 //! create-or-truncate call plus appends ([`append`] with `create`): a refusal after the first call leaves the file cut,
-//! and every caller says so; the safe replace is a later step (the SAFE-SAVE plan, S5/S7). See the block above
-//! [`BUSY_PAUSE_MS`].
+//! and every caller says so; the safe replace is a later step (the SAFE-SAVE plan, S5/S7).
 
-use crate::sys::sys;
+use crate::sys::{now_ms, sleep_ms, sys};
 use alloc::vec::Vec;
-use una_abi::{ENOENT, ENOSYS, O_CREAT, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_SEEK, SYS_WRITE};
+use una_abi::{EAGAIN, ENOENT, ENOSYS, O_CREAT, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_SEEK, SYS_WRITE};
 use wholefile_core as wf;
+
+/// BLKBUSY (SR10274), READSIDE9 (SR10256): THE ring-3 policy for -EAGAIN (the storage device stayed busy; nothing was written),
+/// the only one: the call again 20 ms apart until 2 s of `SYS_GETINFO` time have passed SINCE ITS FIRST ASK, with a 100-try
+/// backstop. The clock starts before the first ask, so a call the kernel already waited on for that long (x86's park, ~6 s) is
+/// not asked again: there is one sleeping wait on the road, the kernel's or this one. This one serves the calls the kernel
+/// answers at once (SYS_STAT, the handle verbs, a UnaFS root, aarch64 writes: PARK-ARM). On QEMU raspi4b the ticks are frozen
+/// and `SYS_SLEEP_MS` is a yield, so only the backstop bounds it there and the retry is nearly instant (stated in SR10274).
+pub const BUSY_RETRY_MS: u64 = 2000;
+pub const BUSY_RETRY_SLEEP_MS: u64 = 20;
+pub const BUSY_RETRY_MAX: u32 = 100;
+
+/// The clock and the pause of [`retry_busy`] (a fake on the host).
+trait Pace {
+    fn now_ms(&self) -> u64;
+    fn sleep_ms(&self, ms: u64);
+}
+
+/// SYS_GETINFO's ticks and SYS_SLEEP_MS.
+struct SysPace;
+
+impl Pace for SysPace {
+    fn now_ms(&self) -> u64 {
+        now_ms()
+    }
+    fn sleep_ms(&self, ms: u64) {
+        sleep_ms(ms)
+    }
+}
+
+/// `call` again while it answers -EAGAIN, within the bound above; the last answer. Only for a call that is safe to repeat
+/// identically (never a rename: one that landed and answered busy would be asked into `-ENOENT`).
+fn retry_busy(call: impl FnMut() -> i64) -> i64 {
+    retry_busy_on(&SysPace, call)
+}
+
+fn retry_busy_on<P: Pace>(p: &P, mut call: impl FnMut() -> i64) -> i64 {
+    let t0 = p.now_ms();
+    let mut r = call();
+    let mut n = 0u32;
+    while r == EAGAIN && n < BUSY_RETRY_MAX && p.now_ms().saturating_sub(t0) < BUSY_RETRY_MS {
+        p.sleep_ms(BUSY_RETRY_SLEEP_MS);
+        r = call();
+        n += 1;
+    }
+    r
+}
+
+/// BLKBUSY: the words a person reads after a failed file call's code (`history: append failed (-11, the disk stayed busy)`);
+/// empty when there are none to add.
+pub fn why(code: i64) -> &'static [u8] {
+    match code {
+        EAGAIN => b"the disk stayed busy",
+        una_abi::EIO => b"the disk reported an error",
+        _ => b"",
+    }
+}
 
 /// The merge12 numbers (SELFDIAG B324, RING3ABI2 B333), verbatim from that branch's una-abi tail.
 pub mod next {
@@ -131,7 +186,9 @@ fn path_read_flags(path: &[u8], flags: u16, offset: u64, out: &mut [u8]) -> i64 
     let mut req = [0u8; next::PATH_IO_HDR_LEN + next::PATH_IO_PATH_MAX];
     let Some(n) = path_req(path, flags, offset, &[], &mut req) else { return una_abi::EINVAL };
     let cap = out.len().min(next::PATH_IO_MAX);
-    sys(next::SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64)
+    let mut ask = || sys(next::SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64);
+    // aarch64 (PARK-ARM): the kernel's VFS wait has always run on this verb, so its -EAGAIN is final: asked once.
+    if cfg!(target_arch = "aarch64") { ask() } else { retry_busy(ask) }
 }
 
 // ---- BUSYAPPS (SR10236) + BUSYJOIN (SR10237): the ONE ring-3 reader, standing on wholefile_core ---------------------
@@ -139,79 +196,16 @@ fn path_read_flags(path: &[u8], flags: u16, offset: u64, out: &mut [u8]) -> i64 
 // Every UnaOS app reads a file through the functions below; no app keeps a read loop of its own. The RULES are
 // wholefile_core's (one crate for both rings): a zero read is the only end of a file; a whole-file read is the whole file
 // or an error; over the caller's bound is `-E2BIG`; on the PATH surface a file shorter than its SYS_STAT size is `-EIO`;
-// a busy answer is asked again in ONE layer against ONE wall-clock budget.
+// a busy answer has ONE sleeping wait on its road (`retry_busy` above says which side has it).
 //
 // What stays HERE, each caller-only:
 // * the syscalls (SYS_PATH_READ / SYS_PATH_WRITE / SYS_STAT / the handle verbs) and ring 3's errno numbers (`map`);
-// * the clock (SYS_GETINFO's ticks; `None` when it cannot be read) and the pause (SYS_SLEEP_MS, BUSY_PAUSE_MS);
-// * WHICH verbs ring 3 retries — busykernel's errno contract (R7): SYS_PATH_READ is retried by the KERNEL (2000 ms), so
-//   its `-EAGAIN` means that budget is spent and ring 3 asks ONCE; SYS_STAT, the handle verbs (SYS_OPEN / SYS_SEEK /
-//   SYS_READ) and each identical SYS_PATH_WRITE / unlink request are not retried by the kernel, so ring 3 retries them on
-//   `wholefile_core::RING3_BUSY_BUDGET` (the one layer for them); a rename is never re-asked (one that landed and
-//   answered busy would be asked into `-ENOENT`);
+// * the -EAGAIN policy ([`retry_busy`]) and which calls it covers: every one here but a rename;
 // * the surface choice (SYS_PATH_READ first, the handle verbs only on `-ENOSYS`, the stat hint only on PATH: on aarch64
 //   without `selfdiag` two different files can stand behind one name);
 // * `wipe` (a volatile zero needs `unsafe`, which wholefile_core forbids).
 
-/// The pause between two asks of a busy verb ring 3 retries.
-pub const BUSY_PAUSE_MS: u64 = 5;
-
-/// The clock and the pause the ring-3 retry uses (a fake on the host).
-pub trait Pace {
-    /// Milliseconds on a monotonic clock, or `None` when the clock cannot be read (no retry then).
-    fn now_ms(&self) -> Option<u64>;
-    fn pause(&self);
-}
-
-/// SYS_GETINFO's ticks and SYS_SLEEP_MS.
-pub struct SysPace;
-
-impl Pace for SysPace {
-    fn now_ms(&self) -> Option<u64> {
-        let mut info = [0u64; 2];
-        if sys(una_abi::SYS_GETINFO, info.as_mut_ptr() as u64, 0, 0, 0) < 0 {
-            return None;
-        }
-        Some(una_abi::getinfo_ticks_to_ms(info[1]))
-    }
-    fn pause(&self) {
-        sys(una_abi::SYS_SLEEP_MS, BUSY_PAUSE_MS, 0, 0, 0);
-    }
-}
-
-/// One verb the kernel does not retry, asked again on `-EAGAIN` by `wholefile_core::retry_busy` with ring 3's budget.
-pub fn retried<P: Pace + ?Sized>(p: &P, mut op: impl FnMut() -> i64) -> i64 {
-    let r = wf::retry_busy(wf::RING3_BUSY_BUDGET, || p.now_ms(), || {
-        p.pause();
-        true
-    }, |e: &i64| *e == una_abi::EAGAIN, || {
-        let r = op();
-        if r < 0 { Err(r) } else { Ok(r) }
-    });
-    match r.result {
-        Ok(v) | Err(v) => v,
-    }
-}
-
-/// A source whose every ask goes through [`retried`] (only for verbs the kernel does not retry).
-pub struct Retried<'p, S, P: ?Sized> {
-    pub src: S,
-    pub pace: &'p P,
-}
-
-impl<S: wf::ReadAt<Err = i64>, P: Pace + ?Sized> wf::ReadAt for Retried<'_, S, P> {
-    type Err = i64;
-    fn read_at(&mut self, off: u64, out: &mut [u8]) -> Result<usize, i64> {
-        let src = &mut self.src;
-        let r = retried(self.pace, || match src.read_at(off, out) {
-            Ok(n) => n as i64,
-            Err(e) => e,
-        });
-        if r < 0 { Err(r) } else { Ok(r as usize) }
-    }
-}
-
-/// SYS_PATH_READ on an absolute path (`flags` 0, or `PATH_R_LIST` for a listing). ONE ask: the kernel retried it.
+/// SYS_PATH_READ on an absolute path (`flags` 0, or `PATH_R_LIST` for a listing).
 struct PathSrc<'a> {
     path: &'a [u8],
     flags: u16,
@@ -235,33 +229,33 @@ struct Handle {
 impl wf::ReadAt for Handle {
     type Err = i64;
     fn read_at(&mut self, off: u64, out: &mut [u8]) -> Result<usize, i64> {
-        if self.pos != Some(off) {
-            let s = sys(SYS_SEEK, self.h as u64, off, 0, 0);
-            if s < 0 {
-                self.pos = None;
-                return Err(s);
+        let k = retry_busy(|| {
+            if self.pos != Some(off) {
+                let s = sys(SYS_SEEK, self.h as u64, off, 0, 0);
+                if s < 0 {
+                    self.pos = None;
+                    return s;
+                }
             }
-            self.pos = Some(off);
-        }
-        let k = sys(SYS_READ, self.h as u64, out.as_mut_ptr() as u64, out.len() as u64, 0);
-        self.pos = if k < 0 { None } else { Some(off + k as u64) };
+            let k = sys(SYS_READ, self.h as u64, out.as_mut_ptr() as u64, out.len() as u64, 0);
+            self.pos = if k < 0 { None } else { Some(off + k as u64) };
+            k
+        });
         if k < 0 { Err(k) } else { Ok(k as usize) }
     }
 }
 
-/// The handle surface: the kernel does not retry these verbs, so ring 3 does (its one layer).
-type OpenSrc<'p> = Retried<'p, Handle, SysPace>;
-
-fn open_src<'p>(p: &'p SysPace, path: &[u8]) -> Result<OpenSrc<'p>, i64> {
-    let h = retried(p, || sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0, 0));
+/// The handle surface.
+fn open_src(path: &[u8]) -> Result<Handle, i64> {
+    let h = retry_busy(|| sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0, 0));
     if h < 0 {
         return Err(h);
     }
-    Ok(Retried { src: Handle { h, pos: Some(0) }, pace: p })
+    Ok(Handle { h, pos: Some(0) })
 }
 
-fn close(s: OpenSrc<'_>) {
-    sys(SYS_CLOSE, s.src.h as u64, 0, 0, 0);
+fn close(s: Handle) {
+    sys(SYS_CLOSE, s.h as u64, 0, 0, 0);
 }
 
 /// A read refusal in ring 3's errno numbers: over the bound `-E2BIG`, cut short or a lying answer `-EIO`, no memory
@@ -331,11 +325,10 @@ pub struct Stat {
     pub mtime: u64,
 }
 
-/// `SYS_STAT(path)` (absolute). Not under the kernel's busy pause, so a busy answer is asked again here (ring 3's one
-/// layer for this verb).
+/// `SYS_STAT(path)` (absolute). The kernel answers a busy device at once on this verb, so [`retry_busy`] is its one wait.
 pub fn stat(path: &[u8]) -> Result<Stat, i64> {
     let mut st = [0u8; una_abi::USER_STAT_LEN];
-    let r = retried(&SysPace, || sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0));
+    let r = retry_busy(|| sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0));
     if r < 0 {
         return Err(r);
     }
@@ -365,7 +358,7 @@ impl Surface {
 }
 
 /// Whether SYS_PATH_READ serves `path` (`Ok(true)`), is absent from this kernel (`Ok(false)`: use the handle verbs), or
-/// refused it (`Err`). ONE ask of SYS_PATH_READ.
+/// refused it (`Err`).
 fn path_surface(path: &[u8]) -> Result<bool, i64> {
     let mut one = [0u8; 1];
     let r = path_read(path, 0, &mut one);
@@ -400,8 +393,7 @@ pub fn read_whole_src(path: &[u8], max: usize) -> Result<(Vec<u8>, Surface), i64
         let v = read_whole_from(&mut PathSrc { path, flags: 0 }, max, hint)?;
         return Ok((v, Surface::Path));
     }
-    let p = SysPace;
-    let mut h = open_src(&p, path)?;
+    let mut h = open_src(path)?;
     let r = read_whole_from(&mut h, max, None);
     close(h);
     r.map(|v| (v, Surface::Open))
@@ -415,8 +407,7 @@ pub fn read_whole_into(path: &[u8], out: &mut [u8]) -> Result<usize, i64> {
             let hint = path_hint(path)?;
             return read_whole_into_from(&mut PathSrc { path, flags: 0 }, out, hint);
         }
-        let p = SysPace;
-        let mut h = open_src(&p, path)?;
+        let mut h = open_src(path)?;
         let r = read_whole_into_from(&mut h, out, None);
         close(h);
         r
@@ -433,7 +424,7 @@ pub fn list_whole(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     read_whole_from(&mut PathSrc { path, flags: una_abi::PATH_R_LIST }, max, None)
 }
 
-/// One SYS_PATH_READ at `offset`: bytes read (0 = EOF) or -errno. ONE ask (the kernel retried it): for a caller with its
+/// One SYS_PATH_READ at `offset`: bytes read (0 = EOF) or -errno, for a caller with its
 /// own positional loop over wholefile_core's rule (diag_core's `ReadAt`).
 pub fn read_at(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     path_read(path, offset, out)
@@ -446,8 +437,7 @@ pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     let r = match f {
         Files::Path => fill_at(&mut PathSrc { path, flags: 0 }, offset, out),
         Files::Open => {
-            let p = SysPace;
-            let mut h = match open_src(&p, path) {
+            let mut h = match open_src(path) {
                 Ok(h) => h,
                 Err(e) => return e,
             };
@@ -476,8 +466,7 @@ pub fn size(f: Files, path: &[u8], scratch: &mut [u8]) -> i64 {
             if scratch.is_empty() {
                 return una_abi::EINVAL;
             }
-            let p = SysPace;
-            let mut h = match open_src(&p, path) {
+            let mut h = match open_src(path) {
                 Ok(h) => h,
                 Err(e) => return e,
             };
@@ -503,7 +492,7 @@ pub fn size(f: Files, path: &[u8], scratch: &mut [u8]) -> i64 {
 /// One SYS_PATH_WRITE of the built request `req[..n]`, the identical request asked again on `-EAGAIN` (busykernel R7:
 /// the kernel never repeats a write; repeating the identical request is safe). Never used for a rename.
 fn path_write1(req: &[u8], n: usize) -> i64 {
-    retried(&SysPace, || sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0))
+    retry_busy(|| sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0))
 }
 
 /// The PATH arm of [`append`], its one write injected (`write1` = one SYS_PATH_WRITE of the request, -EAGAIN asked again
@@ -557,7 +546,7 @@ pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req
             let mut done = 0usize;
             while done < data.len() {
                 let step = (data.len() - done).min(4096);
-                let k = sys(SYS_WRITE, h as u64, data[done..].as_ptr() as u64, step as u64, 0);
+                let k = retry_busy(|| sys(SYS_WRITE, h as u64, data[done..].as_ptr() as u64, step as u64, 0)); // BLKBUSY (SR10274): an EAGAIN never advanced the file offset
                 if k <= 0 {
                     sys(SYS_CLOSE, h as u64, 0, 0, 0);
                     return if k < 0 { k } else { una_abi::EIO };
@@ -590,7 +579,7 @@ mod tests {
     //! rules themselves are tested in wholefile_core.
     use super::*;
     use core::cell::Cell;
-    use una_abi::{E2BIG, EAGAIN, EIO, ENOENT};
+    use una_abi::{E2BIG, EIO};
 
     struct Clock<'a> {
         t: &'a Cell<u64>,
@@ -598,12 +587,12 @@ mod tests {
     }
 
     impl Pace for Clock<'_> {
-        fn now_ms(&self) -> Option<u64> {
-            Some(self.t.get())
+        fn now_ms(&self) -> u64 {
+            self.t.get()
         }
-        fn pause(&self) {
+        fn sleep_ms(&self, ms: u64) {
             self.pauses.set(self.pauses.get() + 1);
-            self.t.set(self.t.get() + BUSY_PAUSE_MS);
+            self.t.set(self.t.get() + ms);
         }
     }
 
@@ -622,8 +611,8 @@ mod tests {
     }
 
     #[test]
-    fn a_kernel_retried_verb_is_asked_once() {
-        // SYS_PATH_READ's shape: -EAGAIN means the kernel spent its budget; the reader must not ask again
+    fn the_reader_itself_never_asks_a_busy_source_again() {
+        // the policy is per syscall (`retry_busy`); nothing above it adds a second one
         let f = alloc::vec![7u8; 100];
         let (busy, asks) = (Cell::new(1), Cell::new(0));
         assert_eq!(read_whole_from(&mut src(&f, &busy, &asks), 1 << 20, None), Err(EAGAIN));
@@ -631,22 +620,43 @@ mod tests {
     }
 
     #[test]
-    fn a_verb_the_kernel_does_not_retry_is_retried_on_ring_threes_budget() {
-        let f = alloc::vec![7u8; 100];
+    fn a_call_the_kernel_waited_on_is_asked_once() {
+        // x86's park: the call itself took 6 s and answered -EAGAIN; the clock started before it
+        let t = Cell::new(5);
+        let c = Clock { t: &t, pauses: Cell::new(0) };
+        let mut asks = 0;
+        assert_eq!(retry_busy_on(&c, || { asks += 1; t.set(t.get() + 6000); EAGAIN }), EAGAIN);
+        assert_eq!((asks, c.pauses.get()), (1, 0));
+    }
+
+    #[test]
+    fn a_call_refused_at_once_is_asked_for_two_seconds() {
         let t = Cell::new(0);
         let c = Clock { t: &t, pauses: Cell::new(0) };
-        let (busy, asks) = (Cell::new(3), Cell::new(0));
-        let mut r = Retried { src: src(&f, &busy, &asks), pace: &c };
-        assert_eq!(read_whole_from(&mut r, 1 << 20, None).unwrap(), f);
-        assert_eq!(c.pauses.get(), 3);
-        // persistent: ends at wholefile_core::RING3_BUSY_BUDGET of wall clock, the -EAGAIN the answer
+        let mut left = 3;
+        assert_eq!(retry_busy_on(&c, || if left > 0 { left -= 1; EAGAIN } else { 7 }), 7);
+        assert_eq!((c.pauses.get(), t.get()), (3, 60));
         let t = Cell::new(0);
         let c = Clock { t: &t, pauses: Cell::new(0) };
-        let (busy, asks) = (Cell::new(u32::MAX), Cell::new(0));
-        let mut r = Retried { src: src(&f, &busy, &asks), pace: &c };
-        assert_eq!(read_whole_from(&mut r, 1 << 20, None), Err(EAGAIN));
-        assert_eq!(t.get(), wf::RING3_BUSY_BUDGET.ms);
-        assert_eq!(retried(&c, || 5), 5);
+        assert_eq!(retry_busy_on(&c, || EAGAIN), EAGAIN);
+        assert_eq!(t.get(), BUSY_RETRY_MS);
+        assert_eq!(retry_busy_on(&c, || EIO), EIO); // any other answer stands
+    }
+
+    #[test]
+    fn a_frozen_clock_ends_at_the_try_cap() {
+        struct Frozen(Cell<u32>);
+        impl Pace for Frozen {
+            fn now_ms(&self) -> u64 {
+                9
+            }
+            fn sleep_ms(&self, _: u64) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let c = Frozen(Cell::new(0));
+        assert_eq!(retry_busy_on(&c, || EAGAIN), EAGAIN);
+        assert_eq!(c.0.get(), BUSY_RETRY_MAX);
     }
 
     #[test]
@@ -693,7 +703,7 @@ mod tests {
         let c = Clock { t: &t, pauses: Cell::new(0) };
         let mut write1 = |q: &[u8]| {
             let mut first = true;
-            retried(&c, || {
+            retry_busy_on(&c, || {
                 let r = apply(&mut file, q);
                 seen.push(q.to_vec());
                 if core::mem::take(&mut first) { EAGAIN } else { r }

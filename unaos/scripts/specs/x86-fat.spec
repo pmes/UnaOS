@@ -354,8 +354,12 @@ OPTIONAL \[vfs\] data mount /volumes/data = fat boot volume source=
 REQUIRE :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* contended=blocked nametie=true fence=true .* xclaim=ok .* xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst barrier=issue-order-only .* -> PASS ::
 FORBID FATREPLACE:.*-> FAIL
 FORBID FATREPLACE:.*-> SKIP
-# READSIDE8 (LEDGER SR10256): a FatError::Busy keeps its one word through fat_err, is asked again, is -EAGAIN, and is never slept on under the volume lock.
-REQUIRE :: BUSYWORD: word=.* fat=1 native=1 eagain=1 retried=1:n=[0-9]+ vollock=refused after=1 -> PASS ::
+# READSIDE8 (LEDGER SR10256): a FatError::Busy keeps its one word through fat_err and is -EAGAIN;
+# READSIDE9 (the ONE-WAIT rule): the x86 VFS asks ONCE and adds no wait of its own (the wait is the block layer's park: the BLKBUSY lines).
+REQUIRE :: BUSYWORD: word=.* fat=1 native=1 eagain=1 wait=block asks=1 ms=[0-9]+ vollock=once clear=1 -> PASS ::
+# BLKBUSY (LEDGER SR10274): that one wait itself, a ring-3 path syscall's body parked behind a held device (fs/fat/replace.rs tail).
+REQUIRE :: BLKBUSY-FX: .* -> PASS ::
+FORBID :: BLKBUSY(-FX)?: .*-> FAIL
 # R14 (D1): the x86 directory lock is real and the tripwire counts inside it at depth 0, so a roster overlap
 # report on this lane is a second directory or FAT writer outside the lock.
 FORBID :: FATRACE:

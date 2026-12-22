@@ -20,8 +20,9 @@
 //!   ONE probe byte past the ceiling (never a cut `Ok`);
 //! * an answer longer than asked is [`Refusal::Long`]; an error at any offset is [`Refusal::Failed`] carrying that offset
 //!   and the source's own error; an allocation that fails is [`Refusal::NoMemory`];
-//! * a busy answer is retried in ONE place, [`retry_busy`], against ONE wall-clock budget and a try cap, with the clock and
-//!   the pause injected (a clock that cannot be read, or a refused pause, ends the retry at once).
+//! * a busy answer the VFS retries (aarch64 only, PARK-ARM; x86 waits once, in the block layer) goes through [`retry_busy`],
+//!   against ONE wall-clock budget and a try cap, with the clock and the pause injected (a clock that cannot be read, or a
+//!   refused pause, ends the retry at once).
 //!
 //! READSIDEFIX (LEDGER SR10249): [`presence`] holds the ONE absence test every store reader decides by (absence is
 //! never a hold; only a real read error, busy or a key on something that exists is doubt), and the two decisions on it.
@@ -254,13 +255,9 @@ pub struct Budget {
     pub tries: u32,
 }
 
-/// The kernel's budget for a storage-busy read (the AETHERFONT numbers): 2000 ms, 1000 tries.
+/// The kernel's budget for a storage-busy read (the AETHERFONT numbers): 2000 ms, 1000 tries. aarch64's VFS wait (PARK-ARM), the
+/// x86 page fault's re-fault deadline and the accounts / ACL re-asks stand on it; x86 path calls wait in the block layer's park.
 pub const BUSY_BUDGET: Budget = Budget { ms: 2000, tries: 1000 };
-
-/// Ring 3's ONE budget, for the verbs the kernel does not retry (busykernel's errno contract R7: SYS_STAT, the handle
-/// verbs, SYS_PATH_WRITE): 1000 ms of wall clock, 1000 tries as a backstop. Never applied to SYS_PATH_READ, whose
-/// `-EAGAIN` means the kernel already spent [`BUSY_BUDGET`].
-pub const RING3_BUSY_BUDGET: Budget = Budget { ms: 1000, tries: 1000 };
 
 /// What [`retry_busy`] did: the final answer, how many re-asks, how long it waited (0 when the first answer stood).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,10 +524,6 @@ mod tests {
         assert_eq!(r.result, Err(E::Busy));
         assert_eq!(r.tries, 1000);
         assert!(r.waited_ms <= 2000);
-        // ring 3's budget: 1000 ms of 5 ms pauses = 200 re-asks
-        let c = Clock { t: Cell::new(0) };
-        let r = retry_busy(RING3_BUSY_BUDGET, || Some(c.t.get()), || { c.t.set(c.t.get() + 5); true }, |e: &E| *e == E::Busy, || Err::<u8, E>(E::Busy));
-        assert_eq!((r.tries, r.waited_ms), (200, 1000));
     }
 
     #[test]

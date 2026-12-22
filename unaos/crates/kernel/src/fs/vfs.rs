@@ -591,7 +591,7 @@ impl MountTable {
 
     pub fn read_dir(&self, path: &str) -> Result<Vec<DirEnt>, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        crate::fs::perf_op("list", path, || vfs_busy("list", path, || b.read_dir(rel))) // FATFIX M2: measured, not guessed. BUSYKERNEL (SR10235): a storage-busy answer retried in ONE place (file tail)
+        crate::fs::perf_op("list", path, || vfs_busy("list", path, || b.read_dir(rel))) // FATFIX M2: measured, not guessed. BUSYKERNEL (SR10235): a storage-busy answer is retried here on aarch64 only (PARK-ARM; x86 asks once, file tail)
     }
 
     /// JOBSCAN (B497): [`VfsBackend::read_dir_kinds`] at `path` — the count-only listing.
@@ -607,7 +607,7 @@ impl MountTable {
 
     pub fn read(&self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        crate::fs::perf_op("read", path, || vfs_busy("read", path, || b.read(rel, offset, len))) // FATFIX M2: the launch delay. BUSYKERNEL (SR10235): retried in ONE place (file tail)
+        crate::fs::perf_op("read", path, || vfs_busy("read", path, || b.read(rel, offset, len))) // FATFIX M2: the launch delay. BUSYKERNEL (SR10235): busy retried here on aarch64 only (file tail)
     }
 
     /// The unified open-for-read: resolve the namespace, then run the resolved
@@ -819,7 +819,7 @@ impl MountTable {
 
     pub fn get_attr(&self, path: &str, key: &str, principal: &str) -> Result<AttrValue, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        vfs_busy("attr", path, || b.get_attr(rel, key, principal)) // BUSYACCOUNTS (SR10241): an idempotent read of one row — a storage-busy answer retried in the ONE place (file tail)
+        vfs_busy("attr", path, || b.get_attr(rel, key, principal)) // BUSYACCOUNTS (SR10241): an idempotent read of one row — busy retried here on aarch64 only (file tail)
     }
 
     /// ATTRCOLUMNS (B402): [`VfsBackend::set_attrs`] on the volume that holds `path` — one transaction.
@@ -836,7 +836,7 @@ impl MountTable {
 
     pub fn list_attrs(&self, path: &str, principal: &str) -> Result<Vec<(String, AttrValue)>, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        vfs_busy("attrs", path, || b.list_attrs(rel, principal)) // BUSYACCOUNTS (SR10241): an idempotent read of one inode's rows — retried in the ONE place
+        vfs_busy("attrs", path, || b.list_attrs(rel, principal)) // BUSYACCOUNTS (SR10241): an idempotent read of one inode's rows — busy retried here on aarch64 only
     }
 
     /// ATTRSURF: a query over the WHOLE namespace — every mounted volume that answers queries, each
@@ -4041,7 +4041,7 @@ impl MountTable {
     /// failure, so `path` may now be absent or hold a cut file. Said on the wire every time it is `true`:
     /// `[vfs] put_file path=<p> FAILED after the old file was removed (<err>): the file may be lost or cut`.
     pub fn put_file_said(&self, path: &str, data: &[u8], principal: &str) -> Result<usize, PutFail> {
-        let _fl = self.fat_hold(path).map_err(|e| PutFail { err: e, cut: false })?; // FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first. Nothing below sleeps on a busy answer while it is held (`pause_terms`: the held slot counts as a lock): it is reported upward
+        let _fl = self.fat_hold(path).map_err(|e| PutFail { err: e, cut: false })?; // FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first. The VFS never sleeps on a busy answer while it is held (x86: it never does; aarch64 `pause_terms`: the held slot counts as a lock): it is reported upward
         let had = match self.stat(path) {
             Ok(st) if st.kind == NodeKind::Dir => return Err(PutFail { err: VfsError::IsADirectory, cut: false }),
             Ok(_) => true,
@@ -4049,6 +4049,15 @@ impl MountTable {
             Err(e) => return Err(PutFail { err: e, cut: false }), // READSIDE (SR10244): unreadable is not absent
         };
         if had {
+            // BLKBUSY (SR10274): x86 - an existing file goes through the chain swap first; a refusal keeps the old file whole.
+            #[cfg(target_arch = "x86_64")]
+            if data.len() <= FAT_REPLACE_MAX_BYTES {
+                let a = self.replace(path, data, principal, ReplaceOpts::default());
+                if let Some(r) = swap_answer(&a, path, "putfile") {
+                    // Unsure: the old bytes or the new ones, each whole; `cut` only means "do not say nothing changed".
+                    return r.map(|_| data.len()).map_err(|err| PutFail { err, cut: matches!(a.outcome, ReplaceOutcome::Unsure(_)) });
+                }
+            }
             if let Err(e) = self.unlink(path, principal) {
                 // A FAT unlink marks the entry deleted before it frees the chain, so an error can come after the file is
                 // gone: only a stat that still finds it says nothing changed.
@@ -4179,19 +4188,19 @@ impl MountTable {
     }
 }
 
-// ── BUSYKERNEL (LEDGER SR10235) — TAIL-APPENDED: the storage-busy retry in ONE layer, the whole-file read ─────────────
-// A block claim refused as busy (x86: a masked claimant meeting a preemptible xHCI loan holder, WEDGE-8 F3 / Z62; aarch64:
-// any masked claimant) reaches the VFS as `Backend("busy")` (`fat_err`, `unafs_err` above). The
-// read side of `MountTable` (`stat`, `read`, `open_read`, `read_dir`, `read_dir_kinds`) asks again here, through
-// `wholefile_core::retry_busy` (the one rule, host-tested): 2000 ms of wall clock or 1000 tries, the deadline read
-// before every re-ask, so an inner bounded wait (the x86 unmasked block wait, UnaFS's `with_unafs` restarts) is spent
-// once against this budget: worst case about 2 s plus one inner call (4-5 s), about 2 s inside a syscall. Writes are
-// never replayed here. The PERMISSION to sleep is declared, never guessed: `pausable` marks a caller that holds no
-// kernel lock (the path syscalls on both arches, the fixture), and `busy_pause` also refuses inside a preempt-off span
-// and (x86) while the lock registry names a hold of this task or cannot rule one out. Without the permit a busy answer
-// stands at once — the kernel stores that read under their own locks classify it as an error (not latched / held).
-// Wire, once per boot: `[vfs] busy -> retried n= ms= ok= op= path=` and `[vfs] busy -> not retried (<term>) op= path=`.
-// This replaces the x86-syscall-only retry of AETHERFONT (SR10231).
+// ── BUSYKERNEL (LEDGER SR10235), READSIDE9 (SR10256) — TAIL-APPENDED: a storage-busy answer at the VFS, the whole-file read ─
+// A block claim refused as busy (x86: a masked claimant meeting an xHCI loan holder, WEDGE-8 F3 / Z62; aarch64: any masked
+// claimant) reaches the VFS as `Backend("busy")` (`fat_err`, `unafs_err` above). THE ONE-WAIT RULE: on any road from a caller to
+// the device there is ONE sleeping wait for busy.
+// * x86: it is the park at the block layer (BLKBUSY, `drivers/block.rs` `busy_park` inside a `ParkScope`; a caller without a scope
+//   has the block layer's own claim wait). The VFS asks ONCE and hands the answer up: no sleep, no permit, no re-ask here.
+// * aarch64 never parks (PARK-ARM), so the VFS wait stays there and only there: the read side of `MountTable` (`stat`, `read`,
+//   `open_read`, `read_dir`, `read_dir_kinds`, `get_attr`, `list_attrs`) asks again through `wholefile_core::retry_busy`, 2000 ms
+//   of wall clock or 1000 tries, the deadline read before every re-ask. The PERMISSION to sleep is declared, never guessed:
+//   `pausable` marks a caller that holds no kernel lock (the path syscall, the fixture), and `busy_pause` also refuses inside a
+//   preempt-off span, under an IRQ mask taken in the span, or while the span holds a counted guard or a FAT volume slot.
+// Writes are never replayed here on either arch. Wire, once per boot: `[vfs] busy -> answered (asked once) op= path=` (x86);
+// `[vfs] busy -> retried n= ms= ok= op= path=` and `[vfs] busy -> not retried (<term>) op= path=` (aarch64).
 
 /// The ONE word for a busy device (FATREPLACE's, SR10253): the volume lock, the reader fence, `fat_err`, `unafs_err`, `fat_reason`
 /// and `attrsys::errno_of` (-EAGAIN) all spell it so. `tests busyread` prints `:: BUSYWORD:` over it.
@@ -4206,223 +4215,222 @@ pub struct PutFail {
     pub cut: bool,
 }
 
-static BUSY_RETRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-static BUSY_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-static BUSY_REFUSED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-
-/// How many busy re-asks the VFS made this boot (the fixture's witness).
-pub fn busy_retries() -> u32 {
-    BUSY_RETRIES.load(core::sync::atomic::Ordering::Relaxed)
-}
-
 /// Is `e` the retryable storage-busy refusal?
 pub fn is_busy(e: &VfsError) -> bool {
     *e == STORAGE_BUSY
 }
 
-/// One read-side backend call with a storage-busy answer retried (see the block comment).
+/// x86: one read-side backend call, asked ONCE (THE ONE-WAIT RULE above: the block layer has already waited).
+#[cfg(not(target_arch = "aarch64"))]
 fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
-    use core::sync::atomic::Ordering::Relaxed;
-    let injected = core::cell::Cell::new(false); // the fixture's own busy answers never take the once-lines below: they are for a REAL busy
-    let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), busy_pause, is_busy, || {
-        if inject_hit(path) {
-            injected.set(true);
-            return Err(fat_err(crate::fs::fat::FatError::Busy)); // as a refused FAT claim arrives, so the fixtures cross the real mapping
-        }
-        f()
-    });
-    if r.tries > 0 {
-        BUSY_RETRIES.fetch_add(r.tries, Relaxed);
-        if !injected.get() && !BUSY_SAID.swap(true, Relaxed) {
-            serial_println!("[vfs] busy -> retried n={} ms={} ok={} op={} path={}", r.tries, r.waited_ms, r.result.is_ok() as u8, op, path);
-        }
-    } else if matches!(&r.result, Err(e) if is_busy(e)) && !injected.get() && !BUSY_REFUSED_SAID.swap(true, Relaxed) {
-        let t = pause_terms();
-        serial_println!("[vfs] busy -> not retried (permit={} in_task={} preemptoff={} holds={}) op={} path={}", t.permit as u8, t.in_task as u8, t.preemptoff as u8, t.holds, op, path);
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if inject_hit(path) {
+        return Err(fat_err(crate::fs::fat::FatError::Busy)); // as a refused FAT claim arrives, so the fixtures cross the real mapping
     }
-    r.result
-}
-
-/// The pause permits: the task ids inside a [`pausable`] call (0 = free slot).
-static PERMITS: [core::sync::atomic::AtomicU64; 16] = [const { core::sync::atomic::AtomicU64::new(0) }; 16];
-
-/// Run `f` with a busy pause PERMIT for the calling task: the caller states that it holds no kernel lock across `f`.
-/// Keyed by task id (a task that migrates while it sleeps keeps its permit; nothing stale is left on a CPU). A nested
-/// call, a caller outside a task, or a full table runs `f` without adding a permit.
-pub fn pausable<R>(f: impl FnOnce() -> R) -> R {
-    let Some(tid) = crate::arch::sched::current_id() else { return f() };
-    if tid == 0 || permitted(tid) {
-        return f();
-    }
-    let took = permit_take(tid);
     let r = f();
-    if took {
-        permit_drop(tid); // BUSYACCOUNTS (SR10241): by task id — `busy_pause` may have moved this task's permit to another slot
+    if matches!(&r, Err(e) if is_busy(e)) && !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        serial_println!("[vfs] busy -> answered (asked once) op={} path={}", op, path);
     }
     r
 }
 
-fn permitted(tid: u64) -> bool {
-    PERMITS.iter().any(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid)
-}
+#[cfg(target_arch = "aarch64")]
+use arm_wait::vfs_busy;
+#[cfg(target_arch = "aarch64")]
+pub use arm_wait::{pausable, span_hold_drop, span_hold_take};
+#[cfg(all(target_arch = "aarch64", feature = "witness"))]
+use arm_wait::{busy_retries, pause_terms, permits_free};
 
-/// BUSYACCOUNTS (SR10241): claim a free permit slot for `tid` (its hold count reset to 0). `false` when the table is full.
-fn permit_take(tid: u64) -> bool {
-    permit_take_masked(tid, span_entry_masked())
-}
+/// PARK-ARM: aarch64 never parks at the block layer, so its one bounded busy wait lives here (2000 ms / 1000 tries under a
+/// `pausable` permit). It goes away when PARK-ARM lands; no x86 build compiles it.
+#[cfg(target_arch = "aarch64")]
+mod arm_wait {
+    use super::{fat_err, inject_hit, is_busy, VfsError};
 
-/// READSIDEFIX (SR10249, F5d): `permit_take` with the span's ENTRY interrupt state stated (a re-take after the sleep keeps
-/// the state the span began with).
-fn permit_take_masked(tid: u64, masked: bool) -> bool {
-    use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
-    let Some(i) = PERMITS.iter().position(|p| p.compare_exchange(0, tid, AcqRel, Acquire).is_ok()) else { return false };
-    SPAN_MASKED[i].store(masked, Release);
-    SPAN_HOLDS[i].store(0, Release);
-    PERMITS_LIVE.fetch_add(1, AcqRel);
-    true
-}
+    static BUSY_RETRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    static BUSY_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    static BUSY_REFUSED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// BUSYACCOUNTS (SR10241): give back every slot `tid` holds (by id, never by a remembered index).
-fn permit_drop(tid: u64) {
-    use core::sync::atomic::Ordering::{AcqRel, Acquire};
-    for p in PERMITS.iter() {
-        if p.compare_exchange(tid, 0, AcqRel, Acquire).is_ok() {
-            PERMITS_LIVE.fetch_sub(1, AcqRel);
+    /// How many busy re-asks the VFS made this boot (the fixture's witness).
+    pub fn busy_retries() -> u32 {
+        BUSY_RETRIES.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// One read-side backend call with a storage-busy answer retried (see the block comment).
+    pub(super) fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
+        use core::sync::atomic::Ordering::Relaxed;
+        let injected = core::cell::Cell::new(false); // the fixture's own busy answers never take the once-lines below: they are for a REAL busy
+        let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), busy_pause, is_busy, || {
+            if inject_hit(path) {
+                injected.set(true);
+                return Err(fat_err(crate::fs::fat::FatError::Busy)); // as a refused FAT claim arrives, so the fixtures cross the real mapping
+            }
+            f()
+        });
+        if r.tries > 0 {
+            BUSY_RETRIES.fetch_add(r.tries, Relaxed);
+            if !injected.get() && !BUSY_SAID.swap(true, Relaxed) {
+                serial_println!("[vfs] busy -> retried n={} ms={} ok={} op={} path={}", r.tries, r.waited_ms, r.result.is_ok() as u8, op, path);
+            }
+        } else if matches!(&r.result, Err(e) if is_busy(e)) && !injected.get() && !BUSY_REFUSED_SAID.swap(true, Relaxed) {
+            let t = pause_terms();
+            serial_println!("[vfs] busy -> not retried (permit={} in_task={} preemptoff={} holds={}) op={} path={}", t.permit as u8, t.in_task as u8, t.preemptoff as u8, t.holds, op, path);
+        }
+        r.result
+    }
+
+    /// The pause permits: the task ids inside a [`pausable`] call (0 = free slot).
+    static PERMITS: [core::sync::atomic::AtomicU64; 16] = [const { core::sync::atomic::AtomicU64::new(0) }; 16];
+
+    /// Run `f` with a busy pause PERMIT for the calling task: the caller states that it holds no kernel lock across `f`.
+    /// Keyed by task id (a task that migrates while it sleeps keeps its permit; nothing stale is left on a CPU). A nested
+    /// call, a caller outside a task, or a full table runs `f` without adding a permit.
+    pub fn pausable<R>(f: impl FnOnce() -> R) -> R {
+        let Some(tid) = crate::arch::sched::current_id() else { return f() };
+        if tid == 0 || permitted(tid) {
+            return f();
+        }
+        let took = permit_take(tid);
+        let r = f();
+        if took {
+            permit_drop(tid); // BUSYACCOUNTS (SR10241): by task id — `busy_pause` may have moved this task's permit to another slot
+        }
+        r
+    }
+
+    fn permitted(tid: u64) -> bool {
+        PERMITS.iter().any(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid)
+    }
+
+    /// BUSYACCOUNTS (SR10241): claim a free permit slot for `tid` (its hold count reset to 0). `false` when the table is full.
+    fn permit_take(tid: u64) -> bool {
+        permit_take_masked(tid, span_entry_masked())
+    }
+
+    /// READSIDEFIX (SR10249, F5d): `permit_take` with the span's ENTRY interrupt state stated (a re-take after the sleep keeps
+    /// the state the span began with).
+    fn permit_take_masked(tid: u64, masked: bool) -> bool {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+        let Some(i) = PERMITS.iter().position(|p| p.compare_exchange(0, tid, AcqRel, Acquire).is_ok()) else { return false };
+        SPAN_MASKED[i].store(masked, Release);
+        SPAN_HOLDS[i].store(0, Release);
+        PERMITS_LIVE.fetch_add(1, AcqRel);
+        true
+    }
+
+    /// BUSYACCOUNTS (SR10241): give back every slot `tid` holds (by id, never by a remembered index).
+    fn permit_drop(tid: u64) {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire};
+        for p in PERMITS.iter() {
+            if p.compare_exchange(tid, 0, AcqRel, Acquire).is_ok() {
+                PERMITS_LIVE.fetch_sub(1, AcqRel);
+            }
         }
     }
-}
 
-/// How many permit slots are free (the fixture's `permits_free=`: 16 when no span is live).
-pub fn permits_free() -> usize {
-    PERMITS.iter().filter(|p| p.load(core::sync::atomic::Ordering::Acquire) == 0).count()
-}
+    /// How many permit slots are free (the fixture's `permits_free=`: 16 when no span is live).
+    pub fn permits_free() -> usize {
+        PERMITS.iter().filter(|p| p.load(core::sync::atomic::Ordering::Acquire) == 0).count()
+    }
 
-/// BUSYACCOUNTS (SR10241, D10): live permits (0 = no span anywhere: `sync::Mutex` on aarch64 then counts nothing).
-static PERMITS_LIVE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-/// The `sync::Mutex` guards each permit's task holds (aarch64's held-lock count; x86 asks its registry). On aarch64 the
-/// `SpinMutex` locks (NAMESPACE, OWNED_FILES, ...) ARE `sync::Mutex` (`arch/aarch64/syscall.rs:28`
-/// `use crate::sync::Mutex as SpinMutex;`), so they are counted here too.
-static SPAN_HOLDS: [core::sync::atomic::AtomicU32; 16] = [const { core::sync::atomic::AtomicU32::new(0) }; 16];
-/// READSIDEFIX (SR10249, F5d): each permit's interrupt state at the span's entry (aarch64): IRQs masked NOW and not at the
-/// entry means an IRQ mask (an `IrqGuard`, a raw `daifset`) was taken inside the span — never slept under.
-static SPAN_MASKED: [core::sync::atomic::AtomicBool; 16] = [const { core::sync::atomic::AtomicBool::new(false) }; 16];
+    /// BUSYACCOUNTS (SR10241, D10): live permits (0 = no span anywhere: `sync::Mutex` on aarch64 then counts nothing).
+    static PERMITS_LIVE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    /// The `sync::Mutex` guards each permit's task holds (the held-lock count). On aarch64 the
+    /// `SpinMutex` locks (NAMESPACE, OWNED_FILES, ...) ARE `sync::Mutex` (`arch/aarch64/syscall.rs:28`
+    /// `use crate::sync::Mutex as SpinMutex;`), so they are counted here too.
+    static SPAN_HOLDS: [core::sync::atomic::AtomicU32; 16] = [const { core::sync::atomic::AtomicU32::new(0) }; 16];
+    /// READSIDEFIX (SR10249, F5d): each permit's interrupt state at the span's entry (aarch64): IRQs masked NOW and not at the
+    /// entry means an IRQ mask (an `IrqGuard`, a raw `daifset`) was taken inside the span — never slept under.
+    static SPAN_MASKED: [core::sync::atomic::AtomicBool; 16] = [const { core::sync::atomic::AtomicBool::new(false) }; 16];
 
-/// The interrupt state a span begins with (x86: not tracked here — its registry and IF snapshot already decide).
-fn span_entry_masked() -> bool {
-    #[cfg(target_arch = "aarch64")]
-    {
+    /// The interrupt state a span begins with.
+    fn span_entry_masked() -> bool {
         crate::arch::irqs_masked()
     }
-    #[cfg(not(target_arch = "aarch64"))]
-    {
-        false
-    }
-}
 
-/// READSIDEFIX (SR10249, F5d): did the current task mask IRQs inside its pausable span (masked now, not at the entry)?
-fn masked_in_span() -> bool {
-    #[cfg(target_arch = "aarch64")]
-    {
+    /// READSIDEFIX (SR10249, F5d): did the current task mask IRQs inside its pausable span (masked now, not at the entry)?
+    fn masked_in_span() -> bool {
         let Some(tid) = crate::arch::sched::current_id() else { return false };
         match PERMITS.iter().position(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid) {
             Some(i) => crate::arch::irqs_masked() && !SPAN_MASKED[i].load(core::sync::atomic::Ordering::Acquire),
             None => false,
         }
     }
-    #[cfg(not(target_arch = "aarch64"))]
-    {
-        false
-    }
-}
 
-/// aarch64 `sync::Mutex::lock`/`try_lock`, after the take: count the guard against the current task's permit slot, if
-/// it holds one. Returns the slot (the guard keeps it) or `u16::MAX` (not counted). One relaxed load while no span is live.
-#[cfg(target_arch = "aarch64")]
-#[inline]
-pub fn span_hold_take() -> u16 {
-    use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
-    if PERMITS_LIVE.load(Relaxed) == 0 {
-        return u16::MAX;
-    }
-    let Some(tid) = crate::arch::sched::current_id() else { return u16::MAX };
-    match PERMITS.iter().position(|p| p.load(Acquire) == tid) {
-        Some(i) => {
-            SPAN_HOLDS[i].fetch_add(1, AcqRel);
-            i as u16
+    /// aarch64 `sync::Mutex::lock`/`try_lock`, after the take: count the guard against the current task's permit slot, if
+    /// it holds one. Returns the slot (the guard keeps it) or `u16::MAX` (not counted). One relaxed load while no span is live.
+    #[inline]
+    pub fn span_hold_take() -> u16 {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
+        if PERMITS_LIVE.load(Relaxed) == 0 {
+            return u16::MAX;
         }
-        None => u16::MAX,
+        let Some(tid) = crate::arch::sched::current_id() else { return u16::MAX };
+        match PERMITS.iter().position(|p| p.load(Acquire) == tid) {
+            Some(i) => {
+                SPAN_HOLDS[i].fetch_add(1, AcqRel);
+                i as u16
+            }
+            None => u16::MAX,
+        }
     }
-}
 
-/// aarch64 guard drop: the count the take added (saturating — a slot reset meanwhile never goes below 0).
-#[cfg(target_arch = "aarch64")]
-#[inline]
-pub fn span_hold_drop(slot: u16) {
-    use core::sync::atomic::Ordering::{AcqRel, Acquire};
-    if let Some(h) = SPAN_HOLDS.get(slot as usize) {
-        let _ = h.fetch_update(AcqRel, Acquire, |n| Some(n.saturating_sub(1)));
+    /// aarch64 guard drop: the count the take added (saturating — a slot reset meanwhile never goes below 0).
+    #[inline]
+    pub fn span_hold_drop(slot: u16) {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire};
+        if let Some(h) = SPAN_HOLDS.get(slot as usize) {
+            let _ = h.fetch_update(AcqRel, Acquire, |n| Some(n.saturating_sub(1)));
+        }
     }
-}
 
-/// aarch64's `holds` term: the current task's counted guards (3 = cannot rule one out: no permit slot found).
-#[cfg(target_arch = "aarch64")]
-fn span_holds_here() -> u8 {
-    let Some(tid) = crate::arch::sched::current_id() else { return 3 };
-    match PERMITS.iter().position(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid) {
-        Some(i) => SPAN_HOLDS[i].load(core::sync::atomic::Ordering::Acquire).min(2) as u8,
-        None => 3,
+    /// aarch64's `holds` term: the current task's counted guards (3 = cannot rule one out: no permit slot found).
+    fn span_holds_here() -> u8 {
+        let Some(tid) = crate::arch::sched::current_id() else { return 3 };
+        match PERMITS.iter().position(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid) {
+            Some(i) => SPAN_HOLDS[i].load(core::sync::atomic::Ordering::Acquire).min(2) as u8,
+            None => 3,
+        }
     }
-}
 
-/// The terms `busy_pause` decides on, printed by the refusal line and the fixture.
-#[derive(Clone, Copy)]
-pub struct PauseTerms {
-    pub permit: bool,
-    pub in_task: bool,
-    pub preemptoff: bool,
-    /// A held FAT volume slot counts as at least 1 on both arches. x86: `sync::here_holds` (0 none, 1 a live slot, 2 an untracked hold counted, 3 registry off/unplaceable); aarch64: the guards counted against this task's permit (BUSYACCOUNTS: 0, 1, 2+ capped at 2, 3 = no slot).
-    pub holds: u8,
-    /// READSIDEFIX (SR10249, F5d): aarch64 — IRQs were masked inside the span (an `IrqGuard` held): never paused under.
-    pub masked: bool,
-}
-
-impl PauseTerms {
-    pub fn may_pause(&self) -> bool {
-        self.permit && self.in_task && !self.preemptoff && self.holds == 0 && !self.masked
+    /// The terms `busy_pause` decides on, printed by the refusal line and the fixture.
+    #[derive(Clone, Copy)]
+    pub struct PauseTerms {
+        pub permit: bool,
+        pub in_task: bool,
+        pub preemptoff: bool,
+        /// A held FAT volume slot counts as at least 1; else the guards counted against this task's permit (BUSYACCOUNTS: 0, 1, 2+ capped at 2, 3 = no slot).
+        pub holds: u8,
+        /// READSIDEFIX (SR10249, F5d): aarch64 — IRQs were masked inside the span (an `IrqGuard` held): never paused under.
+        pub masked: bool,
     }
-}
 
-pub fn pause_terms() -> PauseTerms {
-    let tid = crate::arch::sched::current_id();
-    let in_task = tid.is_some_and(|t| t != 0);
-    let permit = tid.is_some_and(permitted);
-    let preemptoff = crate::arch::sched::preemptoff::witness().0;
-    #[cfg(target_arch = "x86_64")]
-    let holds = crate::sync::here_holds();
-    #[cfg(target_arch = "aarch64")]
-    let holds = span_holds_here(); // BUSYACCOUNTS (SR10241, D10): the guards taken inside this span (was a hard 0)
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    let holds = 0u8;
-    let holds = if crate::fs::fat::replace::vol_held_here() { holds.max(1) } else { holds }; // READSIDE join: the FAT volume lock is an atomic slot neither registry sees
-    PauseTerms { permit, in_task, preemptoff, holds, masked: masked_in_span() }
-}
-
-/// Sleep about 2 ms if this context may, and say whether it did. x86's sleep snapshots and restores IF (safe inside an
-/// IF-masked syscall, the WINX-1 note above `sys_sleep_ms`); aarch64's sleep/yield unmask on return, so a masked caller
-/// (the SVC handler, whose epilogue must run I-masked) is re-masked here.
-fn busy_pause() -> bool {
-    if !pause_terms().may_pause() {
-        return false;
+    impl PauseTerms {
+        pub fn may_pause(&self) -> bool {
+            self.permit && self.in_task && !self.preemptoff && self.holds == 0 && !self.masked
+        }
     }
-    let tid = crate::arch::sched::current_id().unwrap_or(0);
-    #[cfg(target_arch = "aarch64")]
-    debug_assert!(span_holds_here() == 0 && !masked_in_span(), "READSIDEFIX: busy_pause about to sleep holding a lock or under an IRQ mask taken in the span");
-    let entry_masked = PERMITS.iter().position(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid).map_or(false, |i| SPAN_MASKED[i].load(core::sync::atomic::Ordering::Acquire)); // READSIDEFIX (SR10249): kept across the re-take
-    permit_drop(tid); // BUSYACCOUNTS (SR10241, D10): no permit is held across the sleep, so a task killed in it leaks none
-    #[cfg(target_arch = "x86_64")]
-    crate::arch::sched::sleep_ms(2);
-    #[cfg(target_arch = "aarch64")]
-    {
+
+    pub fn pause_terms() -> PauseTerms {
+        let tid = crate::arch::sched::current_id();
+        let in_task = tid.is_some_and(|t| t != 0);
+        let permit = tid.is_some_and(permitted);
+        let preemptoff = crate::arch::sched::preemptoff::witness().0;
+        let holds = span_holds_here(); // BUSYACCOUNTS (SR10241, D10): the guards taken inside this span (was a hard 0)
+        let holds = if crate::fs::fat::replace::vol_held_here() { holds.max(1) } else { holds }; // READSIDE join: the FAT volume lock is an atomic slot neither registry sees
+        PauseTerms { permit, in_task, preemptoff, holds, masked: masked_in_span() }
+    }
+
+    /// Sleep about 2 ms if this context may, and say whether it did. The sleep/yield unmasks on return, so a masked
+    /// caller (the SVC handler, whose epilogue must run I-masked) is re-masked here.
+    fn busy_pause() -> bool {
+        if !pause_terms().may_pause() {
+            return false;
+        }
+        let tid = crate::arch::sched::current_id().unwrap_or(0);
+        debug_assert!(span_holds_here() == 0 && !masked_in_span(), "READSIDEFIX: busy_pause about to sleep holding a lock or under an IRQ mask taken in the span");
+        let entry_masked = PERMITS.iter().position(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid).map_or(false, |i| SPAN_MASKED[i].load(core::sync::atomic::Ordering::Acquire)); // READSIDEFIX (SR10249): kept across the re-take
+        permit_drop(tid); // BUSYACCOUNTS (SR10241, D10): no permit is held across the sleep, so a task killed in it leaks none
         let masked = crate::arch::irqs_masked();
         if crate::arch::timer::is_live() {
             crate::arch::sched::sleep_ticks(1);
@@ -4432,15 +4440,15 @@ fn busy_pause() -> bool {
         if masked {
             core::mem::forget(crate::arch::IrqMask::new());
         }
+        let _ = permit_take_masked(tid, entry_masked); // retaken by id after the sleep (none free: the span runs on unpermitted; the next busy is not retried)
+        true
     }
-    let _ = permit_take_masked(tid, entry_masked); // retaken by id after the sleep (none free: the span runs on unpermitted; the next busy is not retried)
-    true
 }
 
 impl MountTable {
-    /// The whole of the file `path`, or the error: never a part. `stat` (busy retried) gives the size; a directory is
+    /// The whole of the file `path`, or the error: never a part. `stat` gives the size; a directory is
     /// `IsADirectory`; a size over `max` is `Backend("too-big")` before any byte is read; then ONE `read` of the whole
-    /// size (busy retried: one stat + one read = two budgets at most, never one per piece) through
+    /// size (aarch64: one stat + one read = two busy budgets at most, never one per piece) through
     /// `wholefile_core::read_whole`; a short or long answer is `Backend("short-read")`. A read error is never "absent"
     /// (only the backend's `NoSuchPath` from `stat` means that).
     pub fn read_whole(&self, path: &str, max: usize) -> Result<Vec<u8>, VfsError> {
@@ -4510,29 +4518,42 @@ fn inject(path: &str, n: u32) {
     INJ_ON.store(true, core::sync::atomic::Ordering::Release);
 }
 
+/// How many of the injected answers are still untaken (x86's legs count the asks with it).
+#[cfg(all(feature = "witness", not(target_arch = "aarch64")))]
+fn inject_left() -> u32 {
+    INJ.lock().as_ref().map_or(0, |(_, _, n)| *n)
+}
+
 #[cfg(feature = "witness")]
 fn inject_clear() {
     INJ_ON.store(false, core::sync::atomic::Ordering::Release);
     *INJ.lock() = None;
 }
 
-/// `tests busyread` (BUSYKERNEL, SR10235): an injected storage-busy answer on a fixture-owned file is retried to the
-/// whole file under a pause permit, spends the budget into an ERROR (never a part, never absent) when it persists, is
+/// `tests busyread` (BUSYKERNEL, SR10235): an injected storage-busy answer on a fixture-owned file is an ERROR (never a
+/// part, never absent): on x86 at the first ask, on aarch64 (PARK-ARM) after the pause permit's budget, retried to the whole file when it clears; it is
 /// an error from `stat` too, is classified "error" by sysleaf's one stat classifier, and `put_file` still overwrites an
 /// existing file (READSIDE SR10244: the base unlink-then-create; the safe replace is a later step).
 /// `:: BUSYREAD: ... -> PASS|FAIL|SKIP ::`.
 #[cfg(feature = "witness")]
 pub fn busyread_selftest() {
-    pausable(busyword_body);
-    pausable(busyread_body);
-    serial_println!("[vfs] busyread permits_free={} (BUSYACCOUNTS: every permit given back after the span)", permits_free());
+    #[cfg(target_arch = "aarch64")]
+    {
+        pausable(busyword_body);
+        pausable(busyread_body);
+        serial_println!("[vfs] busyread permits_free={} (BUSYACCOUNTS: every permit given back after the span)", permits_free());
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        busyword_body();
+        busyread_body();
+    }
 }
 
 /// The word itself, needing no root volume: a `FatError::Busy` (and UnaFS's) through its real mapping is recognised by `is_busy`,
-/// asked again by `vfs_busy` until it clears, and is -EAGAIN to ring 3. `:: BUSYWORD: ... -> PASS|FAIL ::`.
+/// asked once by x86's `vfs_busy` (aarch64: again until it clears), and is -EAGAIN to ring 3. `:: BUSYWORD: ... -> PASS|FAIL ::`.
 #[cfg(feature = "witness")]
 fn busyword_body() {
-    const P: &str = "-busyword-";
     let e = fat_err(crate::fs::fat::FatError::Busy);
     let fat = is_busy(&e);
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -4540,6 +4561,42 @@ fn busyword_body() {
     #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
     let native = true;
     let again = crate::fs::attrsys::errno_of(&e) == una_abi::EAGAIN;
+    #[cfg(target_arch = "aarch64")]
+    busyword_arm(e, fat, native, again);
+    // x86, THE ONE-WAIT RULE: the VFS asks once. Of three injected busy answers one is taken, the answer is busy, no time passes
+    // (the wait itself is `tests blkbusy`'s, at the block layer); the same under the FAT volume lock.
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        const P: &str = "-busyword-";
+        let ask = || {
+            inject(P, 3);
+            let t0 = crate::arch::ms();
+            let r = vfs_busy("fixture", P, || Ok(7u8));
+            let ms = crate::arch::ms().saturating_sub(t0);
+            (matches!(&r, Err(e) if is_busy(e)), 3 - inject_left(), ms)
+        };
+        let (busy, asks, ms) = ask();
+        let vol = match crate::fs::fat::replace::vol_lock("busyword", crate::fs::fat::BlockSource::Default) {
+            Some(_vl) => {
+                let (b, n, _) = ask();
+                if b && n == 1 { "once" } else { "RETRIED" }
+            }
+            None => "nolock",
+        };
+        inject_clear();
+        let clear = vfs_busy("fixture", P, || Ok(7u8)) == Ok(7);
+        let pass = fat && native && again && busy && asks == 1 && ms < 20 && vol == "once" && clear;
+        serial_println!(
+            ":: BUSYWORD: word={:?} fat={} native={} eagain={} wait=block asks={} ms={} vollock={} clear={} -> {} ::",
+            e, fat as u8, native as u8, again as u8, asks, ms, vol, clear as u8, if pass { "PASS" } else { "FAIL" }
+        );
+    }
+}
+
+/// aarch64 (PARK-ARM): the VFS wait's legs of the word fixture: asked again until it clears, never under the FAT volume lock.
+#[cfg(all(feature = "witness", target_arch = "aarch64"))]
+fn busyword_arm(e: VfsError, fat: bool, native: bool, again: bool) {
+    const P: &str = "-busyword-";
     let r0 = busy_retries();
     inject(P, 3);
     let r = vfs_busy("fixture", P, || Ok(7u8));
@@ -4580,6 +4637,53 @@ fn busyread_body() {
     }
     let whole = mt.read_whole(p, 1 << 20);
     let whole_ok = whole.as_deref() == Ok(&data[..]);
+    // x86, THE ONE-WAIT RULE: a persistent busy is the answer of the FIRST ask, at once; cleared, the same read is whole.
+    #[cfg(not(target_arch = "aarch64"))]
+    let (once, asks, once_ms, once_ok, again_ok) = {
+        inject(p, 1_000_000);
+        let t0 = crate::arch::ms();
+        let once = mt.read_whole(p, 1 << 20);
+        let ms = crate::arch::ms().saturating_sub(t0);
+        let asks = 1_000_000 - inject_left();
+        inject_clear();
+        let ok = matches!(&once, Err(e) if is_busy(e)) && asks == 1 && ms < 100;
+        let again = mt.read_whole(p, 1 << 20).as_deref() == Ok(&data[..]);
+        (once, asks, ms, ok, again)
+    };
+    inject(p, 1_000_000);
+    let stat = mt.stat(p);
+    inject_clear();
+    let stat_ok = matches!(&stat, Err(e) if is_busy(e));
+    let leaf_ok = !crate::fs::sysleaf::stat_absent(&STORAGE_BUSY) && crate::fs::sysleaf::stat_absent(&VfsError::NoSuchPath);
+    let over = mt.put_file(p, b"new", KERNEL_PRINCIPAL); // READSIDE (SR10244): the base overwrite (unlink, create, write) still lands; the safe replace is a later step
+    let back = mt.read_whole(p, 64);
+    let over_ok = over.is_ok() && back.as_deref() == Ok(&b"new"[..]);
+    let _ = mt.unlink(p, KERNEL_PRINCIPAL);
+    #[cfg(target_arch = "aarch64")]
+    busyread_arm(&mt, p, whole_ok, stat_ok, leaf_ok, over_ok, &data);
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let pass = whole_ok && once_ok && again_ok && stat_ok && leaf_ok && over_ok;
+        serial_println!(
+            ":: BUSYREAD: target={} whole={} once={}:asks={}:ms={} again={} stat={} leaf={} overwrite={} -> {} ::",
+            p,
+            if whole_ok { "ok" } else { "bad" },
+            match &once { Err(e) if is_busy(e) => "busy", Err(_) => "err", Ok(_) => "PART" },
+            asks,
+            once_ms,
+            if again_ok { "ok" } else { "bad" },
+            match &stat { Err(e) if is_busy(e) => "busy", Err(VfsError::NoSuchPath) => "ABSENT", Err(_) => "err", Ok(_) => "ok" },
+            if leaf_ok { "error" } else { "absent" },
+            if over_ok { "ok" } else { "bad" },
+            if pass { "PASS" } else { "FAIL" }
+        );
+    }
+}
+
+/// aarch64 (PARK-ARM): `tests busyread`'s legs over the VFS wait, on the file laid again; prints the line.
+#[cfg(all(feature = "witness", target_arch = "aarch64"))]
+fn busyread_arm(mt: &MountTable, p: &str, whole_ok: bool, stat_ok: bool, leaf_ok: bool, over_ok: bool, data: &[u8]) {
+    let whole_ok = whole_ok && mt.put_file(p, data, KERNEL_PRINCIPAL).is_ok();
     let t = pause_terms();
     let r0 = busy_retries();
     inject(p, 3);
@@ -4593,11 +4697,6 @@ fn busyread_body() {
     let spent_ms = crate::arch::ms().saturating_sub(t0);
     inject_clear();
     let spent_ok = matches!(&spent, Err(e) if is_busy(e)) && spent_ms <= 2500;
-    inject(p, 1_000_000);
-    let stat = mt.stat(p);
-    inject_clear();
-    let stat_ok = matches!(&stat, Err(e) if is_busy(e));
-    let leaf_ok = !crate::fs::sysleaf::stat_absent(&STORAGE_BUSY) && crate::fs::sysleaf::stat_absent(&VfsError::NoSuchPath);
     // BUSYACCOUNTS (SR10241, D10): a busy read asked while THIS task holds a kernel lock is never slept on.
     static HELD: crate::sync::Mutex<u32> = crate::sync::Mutex::new(0);
     let r_held = busy_retries();
@@ -4608,9 +4707,6 @@ fn busyread_body() {
     inject_clear();
     drop(g);
     let held_ok = matches!(&held, Err(e) if is_busy(e)) && busy_retries() == r_held && !terms_held.may_pause();
-    let over = mt.put_file(p, b"new", KERNEL_PRINCIPAL); // READSIDE (SR10244): the base overwrite (unlink, create, write) still lands; the safe replace is a later step
-    let back = mt.read_whole(p, 64);
-    let over_ok = over.is_ok() && back.as_deref() == Ok(&b"new"[..]);
     let _ = mt.unlink(p, KERNEL_PRINCIPAL);
     let pass = whole_ok && t.may_pause() && retry_ok && spent_ok && stat_ok && leaf_ok && over_ok && held_ok;
     serial_println!(
@@ -4625,7 +4721,7 @@ fn busyread_body() {
         retried,
         match &spent { Err(e) if is_busy(e) => "busy", Err(_) => "err", Ok(_) => "PART" },
         spent_ms,
-        match &stat { Err(e) if is_busy(e) => "busy", Err(VfsError::NoSuchPath) => "ABSENT", Err(_) => "err", Ok(_) => "ok" },
+        if stat_ok { "busy" } else { "bad" },
         if leaf_ok { "error" } else { "absent" },
         if over_ok { "ok" } else { "bad" },
         if held_ok { "refused" } else { "RETRIED" },
@@ -4686,10 +4782,10 @@ impl ReplaceAnswer {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReplaceOpts {}
 
-/// The FAT replace's size bounds (the volume lock's hold stays inside its waiters' budget): the new bytes, and the
-/// old chain's length in clusters.
+/// The FAT replace's size bounds: the new bytes, and the old chain's length in clusters. BLKBUSY (SR10274): 16384 (8 MiB at spc=1, 64 KiB of `u32`
+/// heap), so a ring-3 TRUNC and `put_file` over a real file take the swap; its free costs today's `truncate(0)` of the same file under the same slot (FREECHAINBATCH).
 pub const FAT_REPLACE_MAX_BYTES: usize = 32 * 1024;
-pub const FAT_REPLACE_MAX_OLD_CLUSTERS: usize = 64;
+pub const FAT_REPLACE_MAX_OLD_CLUSTERS: usize = 16384;
 
 impl MountTable {
     /// `data` as the whole of the existing file `path`, by the backend's replace: exactly one of Replaced / Kept /
@@ -4873,6 +4969,33 @@ impl FatBackend {
                 };
                 ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true }
             }
+        }
+    }
+}
+
+// ══════════ BLKBUSY (LEDGER SR10274) — the answer table of a whole-file write that goes through the chain swap ══════════
+//
+// TAIL-APPENDED. A ring-3 `PATH_W_TRUNC` over an existing file (`arch::syscall::path_write_in`) and x86 `put_file` call
+// `MountTable::replace` first: `Replaced` = the bytes are in; `Kept(Unsupported)` / `Kept(NoSuchPath)` = no swap for this
+// file or volume (a long name, UnaFS, a `RemFat` stick, an old chain over the bound): today's path; any other `Kept` = the
+// old file is intact and the refusal is the answer (`Backend("busy")` -> -EAGAIN); `Unsure` = -EIO with one line.
+
+/// BLKBUSY: apply the swap answer table to `a` for `path` (`tag` names the caller on the Unsure line). `None` = fall back to
+/// today's path. A `leaked` Replaced / Kept is said (`[blkbusy] swap leaked`, rate-capped) and counted; not a failure.
+pub fn swap_answer(a: &ReplaceAnswer, path: &str, tag: &str) -> Option<Result<(), VfsError>> {
+    if a.leaked && !matches!(a.outcome, ReplaceOutcome::Unsure(_)) {
+        crate::drivers::block::note_swap_leaked(path);
+    }
+    match &a.outcome {
+        ReplaceOutcome::Replaced => {
+            crate::drivers::block::note_trunc_swap();
+            Some(Ok(()))
+        }
+        ReplaceOutcome::Kept(VfsError::Unsupported) | ReplaceOutcome::Kept(VfsError::NoSuchPath) => None,
+        ReplaceOutcome::Kept(e) => Some(Err(e.clone())),
+        ReplaceOutcome::Unsure(w) => {
+            serial_println!("[{}] replace unsure path={} why={}", tag, path, w);
+            Some(Err(VfsError::Backend("replace-unsure")))
         }
     }
 }

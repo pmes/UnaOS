@@ -1319,17 +1319,17 @@ fn with_fat_lock_src<R>(
     note_sdhc_mutation(source, site);
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget();
-    for _ in 0..RMW_BUSY_ATTEMPTS {
+    let mut tries = 0u32; while tries < RMW_BUSY_ATTEMPTS { // BLKBUSY (SR10274): an eligible parker's step (`busy_park`, outside the lock) does not count toward the cap; its time cap is its scope's
         match with_fat_lock(&mut f) {
             Err(FatError::Busy) => {}
             other => return other,
-        }
+        } match crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_RMW) { crate::drivers::block::ParkStep::Slept => continue, crate::drivers::block::ParkStep::Stop => return Err(FatError::Busy), crate::drivers::block::ParkStep::NotMine => tries += 1 }
         if crate::arch::now_cycles().wrapping_sub(start) >= budget {
             break;
         }
         crate::hlt(); // unmasked here — the mask ended with the closure; let the holder run
     }
-    Err(FatError::Busy)
+    crate::drivers::block::park_note_inelig(crate::drivers::block::PARK_SITE_RMW); Err(FatError::Busy) // BLKBUSY (SR10274): an in-scope caller that could not park gave up: said
 }
 
 /// USBFALL F2: the [`with_dir_lock`] twin of [`with_fat_lock_src`] — same reasoning, directory
@@ -1344,17 +1344,17 @@ fn with_dir_lock_src<R>(
     note_sdhc_mutation(source, site);
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget();
-    for _ in 0..RMW_BUSY_ATTEMPTS {
+    let mut tries = 0u32; while tries < RMW_BUSY_ATTEMPTS { // BLKBUSY (SR10274): an eligible parker's step (`busy_park`, outside the lock) does not count toward the cap; its time cap is its scope's
         match with_dir_lock(&mut f) {
             Err(FatError::Busy) => {}
             other => return other,
-        }
+        } match crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_RMW) { crate::drivers::block::ParkStep::Slept => continue, crate::drivers::block::ParkStep::Stop => return Err(FatError::Busy), crate::drivers::block::ParkStep::NotMine => tries += 1 }
         if crate::arch::now_cycles().wrapping_sub(start) >= budget {
             break;
         }
         crate::hlt();
     }
-    Err(FatError::Busy)
+    crate::drivers::block::park_note_inelig(crate::drivers::block::PARK_SITE_RMW); Err(FatError::Busy) // BLKBUSY (SR10274): an in-scope caller that could not park gave up: said
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -4101,7 +4101,7 @@ pub fn probe_once() {
     if crate::drivers::block::info().is_none() {
         return; // storage not brought up yet
     }
-    PROBED.store(true, Ordering::Relaxed); #[cfg(feature = "witness")] fatlfn_witness_once(); #[cfg(feature = "witness")] crate::tests::register("replace", replace::fixture::run); /* FATREPLACE (SR10253): `tests replace` on the pass with a live FAT volume (run here under tests-at-boot) */ // FATLFN: the long-name create fixture rides this one-shot — the only pass in this file that has what it needs (a live block device, a task stack, no driver lock held) and the one the x86 DEFAULT lane reaches. BEFORE the listing below, not after, so its scratch directory is created and torn down before `read_root` counts anything and the printed census is byte-for-byte what it was. ⚠ cfg FOLDED ONTO THE STATEMENT: `probe_once` is compiled into every build while the fixture is `witness`-gated.
+    PROBED.store(true, Ordering::Relaxed); #[cfg(feature = "witness")] fatlfn_witness_once(); #[cfg(feature = "witness")] crate::tests::register("replace", replace::fixture::run); #[cfg(feature = "witness")] crate::tests::register("blkbusy", replace::blkbusy_fixture::run); /* BLKBUSY (SR10274): `tests blkbusy`, after `replace` */ /* FATREPLACE (SR10253): `tests replace` on the pass with a live FAT volume (run here under tests-at-boot) */ // FATLFN: the long-name create fixture rides this one-shot — the only pass in this file that has what it needs (a live block device, a task stack, no driver lock held) and the one the x86 DEFAULT lane reaches. BEFORE the listing below, not after, so its scratch directory is created and torn down before `read_root` counts anything and the printed census is byte-for-byte what it was. ⚠ cfg FOLDED ONTO THE STATEMENT: `probe_once` is compiled into every build while the fixture is `witness`-gated.
 
     match mount() {
         Ok(fs) => {

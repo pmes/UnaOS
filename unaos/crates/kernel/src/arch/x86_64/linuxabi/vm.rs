@@ -871,6 +871,8 @@ pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
 /// IF=0, so it never pauses: answering `true` (no PTE) re-executes the instruction, and that re-fault IS the re-ask
 /// (the timer may preempt between). ONE deadline per address space, stamped by the first busy fault and cleared only when
 /// the stamping page reads (or is unmapped): `wholefile_core::BUSY_BUDGET.ms` after the stamp, a busy fault is SIGBUS.
+/// READSIDE9 (SR10256), the ONE-WAIT rule: this budget STAYS because the block layer's park does not cover a page fault (no
+/// `ParkScope` is open in the fault handler, and none may be: the process lock is held). It is a deadline, never a sleep.
 fn busy_fault(vm: &Vm, va: u64, cr2: u64, err: u64, info: &super::proc::ProcInfo) -> bool {
     let now = crate::arch::ms();
     let (page, since) = vm.busy.get();

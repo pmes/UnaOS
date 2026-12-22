@@ -1,0 +1,8 @@
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+[xhci] loan masked claim -> Busy who=block why=same-cpu waited_us=140 (PREEMPTOFFXHCILOAN Z62, first refusal, once)
+[blkbusy] park first who=51 waited_ms=298
+[blkbusy] refuse who=55 site=claim waited_ms=50 why=bound suppressed=0
+[killbound-x86] kill armed — 1 task(s) evicted from a kernel wait to reach a kill boundary
+[killbound-x86] kill armed — 1 task(s) evicted from a kernel wait to reach a kill boundary
+:: BLKBUSY-FX: A=ok(errno=-11 prefs=err run_read=busy run_write=busy loan=true) R=ok(res=40960 waited_ms=298 scope=true) W=ok(res=4096 waited_ms=296 swaps=1) K=ok(res=-11 old_kept=true) P=ok(res=-11 publish_at=3 old_kept=true) X1=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=true old_kept=true) X2=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=false old_kept=true) -> PASS ::
+:: BLKBUSY: waits=6 max_ms=298 refused=0 forced=2 killed=1 released=2 declined=0 leaked=0 -> PASS ::

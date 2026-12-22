@@ -180,10 +180,10 @@ pub fn legacy_path() -> String {
 
 // ── VFS helpers (mount table, kernel principal) ─────────────────────────────────────────────────
 
-/// BUSYKERNEL (SR10235): THE reader under every decision (`load`, `read_domain`, the legacy migration, `read_file`,
-/// `machine_mirror`): `Ok(Some)` the whole file (`MountTable::read_whole`), `Ok(None)` ONLY when it is absent or is a
-/// MACHINESTOREPLANT refusal, `Err` for every read error (busy included) — never "absent", never a part.
-fn read_got(p: &str) -> Result<Option<Vec<u8>>, crate::fs::vfs::VfsError> {
+/// BUSYKERNEL (SR10235) + BLKBUSY (SR10274): THE reader under every decision (`load`, `read_domain`, the legacy migration,
+/// `machine_mirror`, the BLKBUSY fixture): `Ok(Some)` the whole file (`MountTable::read_whole`), `Ok(None)` ONLY when it is
+/// absent or is a MACHINESTOREPLANT refusal, `Err` for every read error (busy and oversize included) - never "absent", never a part.
+pub(crate) fn read_got(p: &str) -> Result<Option<Vec<u8>>, crate::fs::vfs::VfsError> {
     let mt = store_mt();
     match mt.stat(p) {
         Ok(_) => {}
@@ -240,7 +240,7 @@ fn held(d: &str) -> bool {
 const HOLD_ALL: &str = "*";
 
 /// BUSYKERNEL: a settings file that could not be read — said, and its domain's saves held (the user's file is never
-/// overwritten from a tree that did not read it). Returns `()` for `read_domain`'s refusal.
+/// overwritten from a tree that did not read it). Said after the one re-read ([`once_more`]).
 fn unreadable(p: &str, e: &crate::fs::vfs::VfsError) {
     serial_println!("[prefs] {} unreadable ({:?}): its saves are held", p, e);
 }
@@ -300,16 +300,14 @@ fn parse_said(p: &str, text: &[u8]) -> Result<PrefTree, prefs_core::ParseError> 
     PrefTree::parse(s).inspect_err(|e| serial_println!("[prefs] refused path={} line={} why={}", p, e.line, e.why))
 }
 
-/// The domains in `<home>/settings` (a `<d>.new` alone counts: its swap was interrupted).
+/// The domains in `<home>/settings` (a `<d>.new` alone counts: its swap was interrupted). `Err` = the volume refused the
+/// listing (an absent folder is an empty list).
 fn domains_on_volume() -> Result<Vec<String>, crate::fs::vfs::VfsError> {
     let mut v: Vec<String> = Vec::new();
-    let ents = match store_mt().read_dir(&path()) {
-        Ok(e) => e,
-        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => Vec::new(), // no settings folder yet, or no volume claims it yet
+    match store_mt().read_dir(&path()) {
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => {} // no settings folder yet, or no volume claims it yet
         Err(e) => return Err(e), // BUSYKERNEL (SR10235): unreadable is not "no domains"
-    };
-    {
-        for e in ents {
+        Ok(ents) => for e in ents {
             if !matches!(e.kind, crate::fs::vfs::NodeKind::File) {
                 continue;
             }
@@ -317,72 +315,105 @@ fn domains_on_volume() -> Result<Vec<String>, crate::fs::vfs::VfsError> {
             if prefs_core::files::valid_domain(d) && !v.iter().any(|x| x == d) {
                 v.push(String::from(d));
             }
-        }
+        },
     }
     Ok(v)
 }
 
-/// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err` = refused.
-fn read_domain(d: &str) -> Result<Option<PrefTree>, ()> {
+/// Why [`read_domain`] refused: the volume refused a READ of the named file (worth the one re-read), or the domain did not parse.
+enum Refused {
+    Read(String, crate::fs::vfs::VfsError),
+    Parse,
+}
+
+/// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err` = refused; a refused read is never "absent".
+fn read_domain(d: &str) -> Result<Option<PrefTree>, Refused> {
     let p = domain_path(d);
     let tmp = alloc::format!("{}.new", p);
-    match read_got(&p) {
-        Ok(Some(t)) => parse_said(&p, &t).map(Some).map_err(|_| ()),
-        Err(e) => Err(unreadable(&p, &e)), // BUSYKERNEL (SR10235): held, never loaded as absent
-        Ok(None) => match read_got(&tmp) {
-            Ok(Some(t)) => match parse_said(&tmp, &t) {
-                Ok(tr) => {
-                    serial_println!("[prefs] adopted {} (the swap was interrupted)", tmp);
-                    Ok(Some(tr))
-                }
-                Err(_) => Ok(None),
-            },
-            Err(e) => Err(unreadable(&tmp, &e)),
-            Ok(None) => Ok(None),
-        },
+    if let Some(t) = read_got(&p).map_err(|e| Refused::Read(p.clone(), e))? {
+        return parse_said(&p, &t).map(Some).map_err(|_| Refused::Parse);
     }
+    match read_got(&tmp).map_err(|e| Refused::Read(tmp.clone(), e))?.map(|t| parse_said(&tmp, &t)) {
+        Some(Ok(tr)) => {
+            serial_println!("[prefs] adopted {} (the swap was interrupted)", tmp);
+            Ok(Some(tr))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// BLKBUSY (SR10274, condition 5): the load runs once per login, so a READ it was refused (`refused`) is asked ONE more time.
+/// THE ONE-WAIT RULE (fs/vfs.rs): x86 does not sleep here, the block layer's claim has already waited; aarch64 never parks
+/// (PARK-ARM), so it spins 50 ms on `arch::ms` first (its `sleep_ticks` never wakes where the timer is not live).
+fn once_more<T, E>(refused: impl Fn(&E) -> bool, mut ask: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    let first = ask();
+    if !matches!(&first, Err(e) if refused(e)) {
+        return first;
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let t0 = crate::arch::ms();
+        while crate::arch::ms().saturating_sub(t0) < 50 {
+            core::hint::spin_loop();
+        }
+    }
+    ask()
 }
 
 /// Read every domain file into the tree (or migrate the old single file, once), then the private-store import.
 fn load() {
     let mut tree = PrefTree::new(); crate::fs::rootacl::stamp_store(&store_mt(), &path()); // MACHINESTOREPLANT (rmbp-ledger B1156): the no-session store's folder is stamped before its first read (a home's path is a no-I/O no-op). LINE-NEUTRAL append, code first
     let (mut held_v, mut disk) = (Vec::new(), Vec::new());
-    let (listed, all_held) = match domains_on_volume() { Ok(v) => (v, false), Err(e) => { let _ = unreadable(&path(), &e); (Vec::new(), true) } }; // BUSYKERNEL (SR10235): an unreadable settings folder holds EVERY save this session
-    if all_held {
+    // ONE hold list: a domain whose file was refused, or HOLD_ALL when the folder or the legacy file could not be read
+    // (defaults are never written over files this load could not read, and the migration is skipped).
+    let listed = once_more(|_| true, domains_on_volume).unwrap_or_else(|e| {
+        unreadable(&path(), &e);
         held_v.push(String::from(HOLD_ALL));
-    }
+        Vec::new()
+    });
     for d in listed {
-        match read_domain(&d) {
+        match once_more(|e| matches!(e, Refused::Read(..)), || read_domain(&d)) {
             Ok(Some(t)) => {
                 prefs_core::files::merge(&mut tree, &t);
                 disk.push(d);
             }
             Ok(None) => {}
-            Err(()) => held_v.push(d),
+            Err(e) => {
+                if let Refused::Read(p, e) = &e {
+                    unreadable(p, e);
+                }
+                held_v.push(d);
+            }
         }
     }
     // R98: the old single file, migrated ONCE — only when no domain file exists yet.
     let mut migrate_legacy = false;
     if disk.is_empty() && held_v.is_empty() {
         let lp = legacy_path();
-        let got = read_got(&lp);
-        if let Err(e) = &got {
-            let _ = unreadable(&lp, e);
-            held_v.push(String::from(HOLD_ALL)); // BUSYKERNEL (SR10235): the legacy file unreadable — hold every save rather than start from nothing
-        }
-        if let Ok(Some(t)) = got {
-            match parse_said(&lp, &t) {
+        match once_more(|_| true, || read_got(&lp)) {
+            Ok(Some(t)) => match parse_said(&lp, &t) {
                 Ok(tr) => {
                     tree = tr;
                     migrate_legacy = true;
                 }
                 Err(_) => serial_println!("[prefs] {} refused: not migrated, left in place (R98)", lp),
+            },
+            Ok(None) => {}
+            Err(e) => {
+                // Refused is not absent. A save now would make a domain file, and the migration (which needs none) would
+                // never run: hold every save until the next load.
+                unreadable(&lp, &e);
+                held_v.push(String::from(HOLD_ALL));
             }
         }
     }
     let ok = held_v.is_empty();
-    for d in &held_v {
+    let hold_all = held_v.iter().any(|h| h == HOLD_ALL);
+    for d in held_v.iter().filter(|h| *h != HOLD_ALL) {
         serial_println!("[prefs] settings/{} refused: its saves are held; fix or delete it", d);
+    }
+    if hold_all {
+        serial_println!("[prefs] the settings could not be read: every save is held until the next load");
     }
     // PREFSKERNEL M3 (B345): a value outside its schema range (a hand edit, a file older than the
     // schema) is clamped ONCE, here, by the shared rule — and re-saved, so the file holds the clamp.
@@ -409,7 +440,7 @@ fn load() {
         } else {
             serial_println!("[prefs] migrate preferences.toml -> settings/ failed: {:?}; the old file stays (R98)", saved.err());
         }
-    } else if clamped > 0 {
+    } else if clamped > 0 && !hold_all {
         let _ = save();
     }
 }
