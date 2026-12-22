@@ -16275,7 +16275,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     u7stk!("after:u10d");
     u11_launcher(demo_cpu);
     u7stk!("after:u11");
-    u11defer_run(demo_cpu);
+    crate::tests::battery_wait(); u11defer_run(demo_cpu); // STACKFIX (SR10277): the parks from here on never run beside the tests-at-boot battery, which shares this core
     u7stk!("after:u11defer");
     u11reuse_run();
     u7stk!("after:u11reuse");
