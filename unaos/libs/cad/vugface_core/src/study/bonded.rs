@@ -17,7 +17,66 @@ pub(super) fn more(doc: &Doc, id: &str) -> Vec<String> {
 /// The study row's bodies: the one, or `a, b, c glued together`.
 pub(super) fn names(doc: &Doc, id: &str, of: &str) -> String {
     let m = more(doc, id);
-    if m.is_empty() { of.to_string() } else { format!("{of}, {} glued together", m.join(", ")) }
+    match (m.is_empty(), contact_of(doc, id).next().is_some()) {
+        (true, _) => of.to_string(),
+        (_, false) => format!("{of}, {} glued together", m.join(", ")),
+        (_, true) => format!("{of}, {}", m.join(", ")),
+    }
+}
+
+/// The contact statements of study `id` (FEA-CONTACT, SR1637): each's id, its bodies and its words.
+fn contact_of<'d>(doc: &'d Doc, id: &'d str) -> impl Iterator<Item = (&'d str, String)> + 'd {
+    doc.stmts.iter().filter_map(move |s| match s.plain() {
+        Stmt::Contact { id: c, study, of: [a, b], slides, interference, clearance } if study == id => {
+            let fit = match (interference, clearance) {
+                (Some(x), _) => format!(", {} mm of interference on the diameter", plain(*x)),
+                (_, Some(x)) => format!(", {} mm of clearance on the diameter", plain(*x)),
+                _ => String::new(),
+            };
+            Some((c.as_str(), format!("contact {c}: {a} and {b} {}{fit}", if *slides { "slide on each other" } else { "grip each other" })))
+        }
+        _ => None,
+    })
+}
+
+/// The study row's tail: every contact, with why one did not read.
+pub(super) fn contacts(doc: &Doc, id: &str, failed: &dyn Fn(&str) -> Option<String>) -> String {
+    contact_of(doc, id).map(|(c, w)| format!("; {w}{}", failed(c).map(|w| format!(" ! {w}")).unwrap_or_default())).collect()
+}
+
+/// THE LINES of a contact: what presses it, where it is open, how it holds, how far the figures can be trusted, and for a
+/// plain sleeve on a plain shaft Lame's figure beside them.
+fn contact_lines(c: &doc_core::SolvedContact) -> Vec<String> {
+    let (r, [a, b], id) = (&c.answer, &c.of, &c.id);
+    let share = r.pressed / r.area.max(f64::MIN_POSITIVE);
+    let mut out = Vec::new();
+    let (Some((lo, _)), Some((hi, at))) = (r.lowest(), r.highest()) else {
+        return vec![format!("contact {id}: {a} and {b} do not press each other anywhere")];
+    };
+    let whole = share > 1.0 - 1e-9;
+    let open = r.corners.iter().map(|k| k.gap).fold(0.0, f64::max);
+    let part = if whole { "the whole face is pressed".to_string() } else { format!("{} of the face is pressed and the rest has opened, by {} mm at most", fea_core::peak::percent(share, false), num(open)) };
+    out.push(format!(
+        "contact {id} between {a} and {b}: {part}; pressure {} MPa on average, {} to {} MPa along the pressed part, highest at ({}, {}, {}) mm; {} N in all",
+        num(r.mean()), num(lo), num(hi), num(at.x), num(at.y), num(at.z), num(r.force)
+    ));
+    out.push(match r.slides {
+        true => format!("contact {id} slides without friction, and only by a little: its nodes stay with the ones they are drawn on"),
+        false => format!("contact {id} grips: nothing slides where it is pressed, so its pressure varies along the face; whether friction can hold a push or a twist that size is not judged"),
+    });
+    if let Some(l) = &c.lame {
+        let (shaft, sleeve) = (&c.of[l.shaft], &c.of[1 - l.shaft]);
+        out.push(format!(
+            "to compare, Lame's figure for the interference of {id} alone, ends free and no friction: {} MPa everywhere, hoop stress {} MPa in {shaft} and {} MPa at the inside of {sleeve}",
+            num(l.pressure), num(l.shaft_hoop), num(l.sleeve_hoop)
+        ));
+    }
+    let by = |old: f64, new: f64| fea_core::peak::percent(((old - new) / new).abs(), true);
+    out.push(match c.coarse {
+        Some([mean, high]) => format!("on the coarser mesh the average pressure of {id} was {} MPa ({} away) and its highest {} MPa ({} away)", num(mean), by(mean, r.mean()), num(high), by(high, hi)),
+        None => format!("no coarser mesh was checked for the pressure of {id}"),
+    });
+    out
 }
 
 /// The material row's tail: each further body's own material.
@@ -122,8 +181,11 @@ pub(super) fn zone_words<X: Face>(view: &View<X>, s: &Solved, n: usize) -> Strin
 }
 
 /// A finished check: each body's trust put on it, the whole's from the body it shows.
-pub(super) fn checked(s: &mut Solved, ts: Vec<PeakTrust>) {
-    for (b, t) in s.bodies.iter_mut().zip(ts) {
+pub(super) fn checked(s: &mut Solved, ts: doc_core::CheckedBodies) {
+    for (c, x) in s.contacts.iter_mut().zip(ts.contacts) {
+        c.coarse = x;
+    }
+    for (b, t) in s.bodies.iter_mut().zip(ts.peaks) {
         if b.answer.result.worst.von_mises == s.result.worst.von_mises && b.answer.result.worst.point == s.result.worst.point {
             s.peak = t.clone();
         }
@@ -152,7 +214,12 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         }
         None => "no body has a factor of safety that can be given (below)".to_string(),
     });
-    out.push(fea_core::bonded::GLUED.to_string());
+    if s.solved.contacts.is_empty() {
+        out.push(fea_core::bonded::GLUED.to_string());
+    } else if s.solved.glued {
+        out.push(format!("where no contact is named, {}", fea_core::bonded::GLUED));
+    }
+    out.extend(s.solved.contacts.iter().flat_map(contact_lines));
     out.extend(r.cost.floor_sentence());
     for b in &s.solved.bodies {
         let q = &b.answer.result;
@@ -183,7 +250,11 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     if let Some(d) = s.solved.bodies.iter().filter_map(moves).max_by(|a, b| a.value.total_cmp(&b.value)) {
         out.push(format!("beyond linear: the largest displacement {} mm passes {} mm (a share of the bodies' size); a linear study assumes small ones", num(d.value), num(d.limit)));
     }
-    out.push(format!("{} degrees of freedom, solved in {} s", r.cost.dofs, num(s.secs)));
+    out.push(match s.solved.contacts.first() {
+        // Which road ran, and how many solves it took (SR1637).
+        Some(c) => format!("{} degrees of freedom, {}; the contact settled in {} pass{}; {} s in all", r.cost.dofs, r.cost.road_words(), c.answer.passes, if c.answer.passes == 1 { "" } else { "es" }, num(s.secs)),
+        None => format!("{} degrees of freedom, solved in {} s", r.cost.dofs, num(s.secs)),
+    });
     out
 }
 

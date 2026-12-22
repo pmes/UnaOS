@@ -423,7 +423,7 @@ pub(crate) fn results(
     // Gauss points and the recovered nodal field; FEA-THERMAL (SR1518): every stress D (B u − eps_th).
     let (th, _) = crate::thermal::strain(s)?;
     let d = d.at(0);
-    let Field1 { gauss, nodal_stress, nodal_von_mises, volume: total_volume, peak_gauss } = field(a, u, d, &th, gauss_count, s.tol)?;
+    let Field1 { gauss, nodal_stress, nodal_von_mises, volume: total_volume, peak_gauss } = field(a, u, d, &th, gauss_count, 0.0, s.tol)?;
     // Singular-suspect: on a Fixed face, a Point support or a singular roller edge, or in an element touching one.
     let suspect = suspect_of(a, &|i| fr.singular_suspect(i));
     let worst = worst_of(a, &nodal_stress, &nodal_von_mises, &suspect, None);
@@ -476,8 +476,15 @@ pub(crate) struct Field1 {
     pub peak_gauss: (usize, f64),
 }
 
-/// [`Field1`] of the displacement `u` on ONE body `a` of stiffness `d` and free thermal strain `th`.
-pub(crate) fn field(a: &Active, u: &[f64], d: &Voigt6, th: &[f64; 6], gauss_count: usize, tol: geom_core::Tol) -> Result<Field1, FeaError> {
+/// FEA-CONTACT (SR1636): the share of an element's mean det J under which its stress is not read AT a node: the strain there is
+/// divided by a map that has all but vanished. The flat elements volmesh_core hands across a shared round face are so at one
+/// mid node. MEASURED on a sleeve pressed on a shaft (doc_core tests/study_contact.rs): 0.0024, 0.0025 and 0.0087 there (676 MPa
+/// read in an element whose Gauss points hold 24), 0.075 and up everywhere else.
+pub(crate) const FOLDED: f64 = 0.05;
+
+/// [`Field1`] of the displacement `u` on ONE body `a` of stiffness `d` and free thermal strain `th`. Where det J at a node is
+/// under `folded` of the element's mean, that element's mean over its Gauss points is what it gives the node (0: never).
+pub(crate) fn field(a: &Active, u: &[f64], d: &Voigt6, th: &[f64; 6], gauss_count: usize, folded: f64, tol: geom_core::Tol) -> Result<Field1, FeaError> {
     let nn = a.nodes.len();
     let m = a.order.nodes();
     let mut gauss = Vec::with_capacity(gauss_count);
@@ -488,6 +495,7 @@ pub(crate) fn field(a: &Active, u: &[f64], d: &Voigt6, th: &[f64; 6], gauss_coun
         let coords = a.coords(e);
         let cell = a.cell(e);
         let ue: Vec<f64> = cell.iter().flat_map(|&i| [u[3 * i], u[3 * i + 1], u[3 * i + 2]]).collect();
+        let first = gauss.len();
         for g in gauss_stress_th(a.order, &coords, d, &ue, th, e, tol)? {
             gauss.push((e as u32, g));
         }
@@ -500,7 +508,12 @@ pub(crate) fn field(a: &Active, u: &[f64], d: &Voigt6, th: &[f64; 6], gauss_coun
                 *st = (0..bm.cols).map(|c| bm.b[r][c] * ue[c]).sum();
             }
             let node = cell[k];
-            let sk = crate::element::stress_of(d, &strain, th);
+            let sk = if bm.det_j < folded * 6.0 * vol {
+                let own = &gauss[first..];
+                core::array::from_fn(|r| own.iter().map(|g| g.1.stress[r]).sum::<f64>() / own.len() as f64)
+            } else {
+                crate::element::stress_of(d, &strain, th)
+            };
             for r in 0..6 {
                 sum[node][r] += vol * sk[r];
             }

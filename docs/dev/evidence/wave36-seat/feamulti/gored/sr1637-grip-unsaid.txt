@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/vugface_core/src/study/bonded.rs
+- out.push(match r.slides {
++ out.push(match !r.slides {
+cargo test -p vugface_core --test study_contact -- press_fit_says
+
+test a_press_fit_says_its_pressure_how_it_holds_and_lames_figure ... FAILED
+thread 'a_press_fit_says_its_pressure_how_it_holds_and_lames_figure' (9581) panicked at unaos/libs/cad/vugface_core/tests/study_contact.rs:44:25:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 3.11s
+
+no "contact c1 grips: nothing slides where it is pressed, so its pressure varies along the face; whether friction can hold a push or a twist that size is not judged"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

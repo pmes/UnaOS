@@ -853,3 +853,65 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], local: &
         })
         .collect()
 }
+
+/// LAME'S FIGURE for a plain sleeve pressed on a plain shaft (a compound cylinder, ends free, no friction): the constant
+/// pressure and the hoop stress at the shaft's bore (anywhere in a solid one) and at the sleeve's inside, its highest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lame {
+    pub pressure: f64,
+    pub shaft_hoop: f64,
+    pub sleeve_hoop: f64,
+    /// Which of the two bodies given is the shaft.
+    pub shaft: usize,
+}
+
+/// [`Lame`] of two bodies and their materials with `over` of interference on the radius; None unless each is a plain round
+/// ring or bar (flat square ends, round faces about one axis, the same length) of an isotropic material.
+pub fn lame(bodies: [&volmesh_core::Brep; 2], materials: [&material_core::Material; 2], over: f64, tol: geom_core::Tol) -> Option<Lame> {
+    use volmesh_core::brep_core::Surface;
+    // (the bore, zero where solid; the outside; the axis; the two ends along it)
+    let ring = |b: &volmesh_core::Brep| -> Option<(f64, f64, (Vec3, Vec3), (f64, f64))> {
+        let (mut bore, mut outside, mut axis) = (0.0f64, 0.0f64, None);
+        for f in &b.faces {
+            if let Surface::Cylinder { f: fr, r } = f.surface {
+                let (o, z) = *axis.get_or_insert((fr.o, fr.z));
+                let off = fr.o - o;
+                if z.cross(fr.z).mag() > tol.ang.max(1e-9) || (off - z * off.dot(z)).mag() > tol.lin {
+                    return None;
+                }
+                let at = if f.reversed { &mut bore } else { &mut outside };
+                if *at > 0.0 && (*at - r).abs() > tol.lin {
+                    return None;
+                }
+                *at = r;
+            }
+        }
+        let (o, z) = axis?;
+        let square = b.faces.iter().all(|f| match f.surface {
+            Surface::Cylinder { .. } => true,
+            Surface::Plane { .. } => f.surface.normal(0.0, 0.0).is_ok_and(|n| n.cross(z).mag() <= 1e-9),
+            _ => false,
+        });
+        let ends = b.vertices.iter().map(|v| (v.p - o).dot(z)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
+        (square && outside > bore).then_some((bore, outside, (o, z), ends))
+    };
+    let (p, q) = (ring(bodies[0])?, ring(bodies[1])?);
+    let shaft = if (p.1 - q.0).abs() <= tol.lin { 0 } else if (q.1 - p.0).abs() <= tol.lin { 1 } else { return None };
+    let (s, w) = if shaft == 0 { (p, q) } else { (q, p) };
+    // The sleeve's ends along the shaft's own axis.
+    let at = |x: f64| (w.2.0 + w.2.1 * x - s.2.0).dot(s.2.1);
+    let (l, h) = (at(w.3.0).min(at(w.3.1)), at(w.3.0).max(at(w.3.1)));
+    if s.2.1.cross(w.2.1).mag() > 1e-9 || (l - s.3.0).abs() > tol.lin || (h - s.3.1).abs() > tol.lin {
+        return None;
+    }
+    let of = |m: &material_core::Material| match &m.model {
+        material_core::Model::Isotropic(i) => Some((i.young.as_ref()?.value(), i.poisson.as_ref()?.value())),
+        _ => None,
+    };
+    let ((e1, n1), (e2, n2)) = (of(materials[shaft])?, of(materials[1 - shaft])?);
+    let (a, c, b) = (s.0, s.1, w.1);
+    let (thin, thick) = ((c * c + a * a) / (c * c - a * a), (b * b + c * c) / (b * b - c * c));
+    let pressure = over / (c / e2 * (thick + n2) + c / e1 * (thin - n1));
+    let shaft_hoop = if a > 0.0 { -2.0 * pressure * c * c / (c * c - a * a) } else { -pressure };
+    Some(Lame { pressure, shaft_hoop, sleeve_hoop: pressure * thick, shaft })
+}

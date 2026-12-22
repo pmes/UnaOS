@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/doc_core/src/study_bonded.rs
+- x.contacts = s.contacts.iter().map(|c| c.1).collect();
++ 
+cargo test -p doc_core --test study_contact -- beside_lame
+
+test a_sleeve_pressed_on_a_shaft_reads_beside_lame ... FAILED
+thread 'a_sleeve_pressed_on_a_shaft_reads_beside_lame' (8756) panicked at unaos/libs/cad/doc_core/tests/study_contact.rs:92:74:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.96s
+
+t1 (line 14): NoLoad: the study has no load
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

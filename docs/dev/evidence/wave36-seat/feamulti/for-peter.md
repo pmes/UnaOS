@@ -43,9 +43,39 @@ the two-metal strip is such a case.
 | two-metal strip heated 100 degrees, how much it bends | within 0.42 % | Timoshenko, 1925 |
 | a shaft squeezed by its sleeve | 32.517 MPa | 32.516 MPa |
 
+## Parts that touch without being glued
+
+Two touching parts can now be a tight fit, or slide and open. One line in the design says which:
+
+- `contact c1 study=t1 of=[shaft sleeve] interference=0.02`: the shaft is 0.02 mm too big for the sleeve. They grip.
+- `contact c2 study=t1 of=[lug pin] kind=slide clearance=0.05`: the pin is 0.05 mm loose. They slide, and part where nothing
+  presses them.
+
+Pictures: 05 a sleeve pressed on a shaft, 06 a lug pulled on a loose pin, 07 the same lug with nothing to stop it turning, which is
+refused, and the screen says how it is loose.
+
+The answer says how hard the parts press, where hardest, how much of the face has opened, and then each part against its own
+strength as before. In the pin joint only a quarter of the hole is pressed, on the side of the pull. Glued, the whole hole would
+have shared the load, which no loose pin does.
+
+| case | this | by hand |
+|---|---|---|
+| a sleeve pressed on a shaft | 10.758 MPa | 10.758 MPa (Lame) |
+| two blocks pressed together | 7 MPa everywhere | 7 MPa |
+| a roller on a flat (Hertz), 6 pieces to half the touching width | 0.7 % low | 289.58 MPa |
+
+A tight fit is taken to grip: nothing slides while it is pressed. The screen says so, and gives the textbook figure for a fit that
+could slide beside its own.
+
+One older fault came to light. On a glued or pressed round face, one bad spot in the mesh could show a stress nearly nine times too high.
+The sleeve's shaft first read 676 MPa; it is 79. That is put right for parts studied together.
+
 **What it does not do yet**
-- The bodies are glued. They cannot slide, open a gap or be pressed together with a tight fit, and the glue's own strength
-  is not checked. A loose pin in a hole will read too stiff.
+- Friction. The screen says how hard a fit presses, not whether it will hold a twist or a push.
+- The glue's own strength is not checked.
+- A shaft longer than its sleeve has to be drawn as lengths glued end to end; the screen says so when it refuses.
+- A contact is typed in the design. There is no key for it on the screen yet.
+- A face that opens takes several solves, so it is slower: 16 seconds for the pin joint.
 - The two faces must have the same outline. A small foot on a large plate is refused, and the screen says so.
 - Vibration and buckling still take one body.
 - The metal figures (strength, stiffness, expansion) are from memory of published tables and marked "recalled" on the

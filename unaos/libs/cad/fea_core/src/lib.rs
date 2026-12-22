@@ -227,6 +227,34 @@ impl From<SolveRefusal> for FeaError {
     }
 }
 
+impl FeaError {
+    /// FEA-CONTACT (SR1634): a contact's refusal with each body by `name` (THE sentence; Display numbers them); None for every
+    /// other refusal.
+    pub fn contact_words(&self, name: &dyn Fn(usize) -> String) -> Option<String> {
+        use alloc::format;
+        Some(match self {
+            FeaError::Contact { bodies: [a, b], what } => format!("Contact: between {} and {}: {what}", name(*a), name(*b)),
+            FeaError::ContactLoose { body, modes } => {
+                let how: alloc::vec::Vec<String> = modes.iter().map(|m| format!("{m}")).collect();
+                format!("ContactLoose: {} is not held: {}; a face that slides holds only straight across itself, so add a support that stops it", name(*body), how.join("; "))
+            }
+            FeaError::ContactLifts { body } => {
+                format!("ContactLifts: the loads pull {} off the faces it rests on and nothing else holds it; add a support, or turn the load", name(*body))
+            }
+            FeaError::ContactSlid { bodies: [a, b], by, width } => format!(
+                "ContactSlid: {} and {} slide {by:.3} mm over each other, more than {:.0} % of the {width:.3} mm their narrowest shared face is wide; this study is for faces that stay about where they are drawn",
+                name(*a),
+                name(*b),
+                100.0 * contact::MOST_SLIDE
+            ),
+            FeaError::ContactNotSettled { passes, flips } => format!(
+                "ContactNotSettled: after {passes} solves {flips} places on the contact faces still change between pressed and open; no answer is given (a finer mesh there, or a support that holds the loose body, can help)"
+            ),
+            _ => return None,
+        })
+    }
+}
+
 impl fmt::Display for FeaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -256,28 +284,11 @@ impl fmt::Display for FeaError {
                 face.to_word(),
                 to + 1
             ),
-            FeaError::Contact { bodies: [a, b], what } => write!(f, "Contact: between body {} and body {}: {what}", a + 1, b + 1),
-            FeaError::ContactLoose { body, modes } => {
-                write!(f, "ContactLoose: body {} is not held:", body + 1)?;
-                for (i, m) in modes.iter().enumerate() {
-                    write!(f, "{} {}", if i == 0 { "" } else { ";" }, m)?;
-                }
-                write!(f, "; a face that slides holds only straight across itself, so add a support that stops it")
-            }
-            FeaError::ContactLifts { body } => {
-                write!(f, "ContactLifts: the loads pull body {} off the faces it rests on and nothing else holds it; add a support, or turn the load", body + 1)
-            }
-            FeaError::ContactSlid { bodies: [a, b], by, width } => write!(
-                f,
-                "ContactSlid: body {} and body {} slide {by:.3} mm over each other, more than {:.0} % of the {width:.3} mm their narrowest shared face is wide; this study is for faces that stay about where they are drawn",
-                a + 1,
-                b + 1,
-                100.0 * contact::MOST_SLIDE
-            ),
-            FeaError::ContactNotSettled { passes, flips } => write!(
-                f,
-                "ContactNotSettled: after {passes} solves {flips} places on the contact faces still change between pressed and open; no answer is given (a finer mesh there, or a support that holds the loose body, can help)"
-            ),
+            FeaError::Contact { .. }
+            | FeaError::ContactLoose { .. }
+            | FeaError::ContactLifts { .. }
+            | FeaError::ContactSlid { .. }
+            | FeaError::ContactNotSettled { .. } => f.write_str(&self.contact_words(&|b| alloc::format!("body {}", b + 1)).unwrap_or_default()),
             FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
             FeaError::NodeOutOfRange { element, slot, node, nodes } => {

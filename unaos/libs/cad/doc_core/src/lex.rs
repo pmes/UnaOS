@@ -980,6 +980,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             let id = st.declare(id, line, Kind::Analysis, None)?;
             Stmt::Load { id, study, kind, face }
         }
+        "contact" => words::contact(need_id(tid, line, vcol)?, f, st)?, // FEA-CONTACT (SR1636)
         "machine" => {
             let id = need_id(tid, line, vcol)?;
             if st.machine {
@@ -1196,13 +1197,14 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 34] = [
+const VERBS: [&str; 35] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
     "material", "study", "support", "load", // VUGSTUDY (SR1370)
     "shell", // SHELL (SR1552)
     "hole", // VUG-HOLE-FEATURE (SR1560)
+    "contact", // FEA-CONTACT (SR1636)
 ];
 
 /// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,

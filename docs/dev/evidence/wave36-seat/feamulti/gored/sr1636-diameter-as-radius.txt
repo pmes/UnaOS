@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/doc_core/src/replay_study.rs
+- let over = 0.5 * (interf
++ let over = 1.0 * (interf
+cargo test -p doc_core --test study_contact -- reads_writes
+
+test a_contact_reads_writes_and_replays ... FAILED
+thread 'a_contact_reads_writes_and_replays' (8630) panicked at unaos/libs/cad/doc_core/tests/study_contact.rs:43:5:
+assertion `left == right` failed: half the diameter's figure is on the radius
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+assertion `left == right` failed: half the diameter's figure is on the radius
+  left: ([0, 1], false, 0.02)
+ right: ([0, 1], false, 0.01)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+restored byte for byte

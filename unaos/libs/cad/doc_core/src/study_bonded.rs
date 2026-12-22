@@ -11,6 +11,7 @@
 
 use super::*;
 use fea_core::bonded::{BodyResult, BondedBody, BondedResult, BondedStudy, run_watched};
+use fea_core::contact::{ContactResult, Lame, lame};
 use volmesh_core::bonded::{arena_id, body_of_id};
 use volmesh_core::{BondRefusal, BondedMesh, GeneralMesh, bonded_forecast, mesh_bonded_watched};
 
@@ -27,6 +28,26 @@ pub struct SolvedBody {
     pub peak: PeakTrust,
 }
 
+/// FEA-CONTACT (SR1636): one contact of a solved study.
+#[derive(Clone, Debug)]
+pub struct SolvedContact {
+    /// Its statement's id, and its two bodies as the statement names them.
+    pub id: String,
+    pub of: [String; 2],
+    pub answer: ContactResult,
+    /// The mean and the highest pressure on the coarser mesh, when one was checked.
+    pub coarse: Option<[f64; 2]>,
+    /// A plain sleeve on a plain shaft: what Lame's equations say of its interference alone, ends free, no friction.
+    pub lame: Option<Lame>,
+}
+
+/// [`check_bodies`]'s answer: every body's trust in the study's order, and each contact's [`SolvedContact::coarse`].
+#[derive(Clone, Debug)]
+pub struct CheckedBodies {
+    pub peaks: Vec<PeakTrust>,
+    pub contacts: Vec<Option<[f64; 2]>>,
+}
+
 /// The body whose peak and safety the whole's result carries: the lowest factor of safety, else the highest stress.
 pub(super) fn shown(bodies: &[SolvedBody]) -> usize {
     let low = (0..bodies.len()).filter_map(|i| bodies[i].answer.factor().map(|f| (i, f))).min_by(|a, b| a.1.total_cmp(&b.1));
@@ -41,6 +62,7 @@ fn study<'a>(s: &'a StudyOut, m: &'a BondedMesh, budget: usize, tol: Tol) -> Bon
     let mut x = BondedStudy::new(bodies.collect(), tol);
     x.supports = s.support_on.iter().zip(&s.supports).map(|(&b, (_, k))| (b, k.clone())).collect();
     x.loads = s.load_on.iter().zip(&s.loads).map(|(&b, (_, k))| (b, k.clone())).collect();
+    x.contacts = s.contacts.iter().map(|c| c.1).collect();
     x.budget = budget;
     x
 }
@@ -83,7 +105,12 @@ fn fault(s: &StudyOut, e: BondRefusal) -> StudyFault {
         }
         e => {
             let word = |b: usize, id: volmesh_core::Id| spell_id(&one(b), id);
-            let said = alloc::format!("study {} (line {}) did not mesh: {}", s.id, s.line, e.words(&|b| names[b].clone(), &word));
+            let mut said = alloc::format!("study {} (line {}) did not mesh: {}", s.id, s.line, e.words(&|b| names[b].clone(), &word));
+            if let BondRefusal::PartContact { bodies: [a, b], .. } = &e {
+                if s.contacts.iter().any(|c| c.1.bodies == [*a, *b] || c.1.bodies == [*b, *a]) {
+                    said.push_str("; a contact needs the same outline too: draw a shaft that is longer than its sleeve as lengths glued end to end, one of them as long as the sleeve");
+                }
+            }
             return StudyFault::Glue { study: s.id.clone(), line: s.line, refusal: e, said };
         }
     };
@@ -101,17 +128,34 @@ fn wall(s: &StudyOut, one: &dyn Fn(usize) -> StudyOut, id: volmesh_core::Id, cor
 
 /// fea_core's refusal in the document's words; a glued face says the body on its other side by its id.
 fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
+    // FEA-CONTACT (SR1636): each body by its id, at the contact the refusal is about (the study where it names none).
+    let names = s.bodies();
+    if let Some(said) = error.contact_words(&|b| names.get(b).cloned().unwrap_or_default()) {
+        let about = |x: &&(crate::StudyItem, fea_core::contact::Contact)| match &error {
+            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } => x.1.bodies == *bodies,
+            _ => s.contacts.len() == 1,
+        };
+        // Of two contacts between the same bodies the second is the one too many.
+        let (id, line) = s.contacts.iter().rfind(about).map_or((s.id.clone(), s.line), |(i, _)| (i.id.clone(), i.line));
+        return StudyFault::Fea { id, line, error, said };
+    }
     if let FeaError::GluedFace { item, index, to, .. } = &error {
         let list = if *item == "load" { s.loads.get(*index).map(|x| &x.0) } else { s.supports.get(*index).map(|x| &x.0) };
         if let Some(i) = list {
             let said = alloc::format!(
-                "GluedFace: {item} {} (line {}) is on the face {}, which is glued to {}: it is inside the assembly, so nothing outside can hold or push it",
-                i.id, i.line, i.face.clone().unwrap_or_default(), s.bodies()[*to]
+                "GluedFace: {item} {} (line {}) is on the face {}, which {} {}: it is inside the assembly, so nothing outside can hold or push it",
+                i.id, i.line, i.face.clone().unwrap_or_default(), if touches(s, item, *index, *to) { "touches" } else { "is glued to" }, s.bodies()[*to]
             );
             return StudyFault::Fea { id: i.id.clone(), line: i.line, error, said };
         }
     }
     fea_fault(s, error)
+}
+
+/// Whether the body `item` `index` is on and body `to` are in contact.
+fn touches(s: &StudyOut, item: &str, index: usize, to: usize) -> bool {
+    let on = if item == "load" { &s.load_on } else { &s.support_on };
+    on.get(index).is_some_and(|&b| s.contacts.iter().any(|c| c.1.bodies == [b, to] || c.1.bodies == [to, b]))
 }
 
 type Tell<'t> = &'t mut dyn FnMut(StudyStage, Option<f64>, String) -> bool;
@@ -152,7 +196,7 @@ fn once(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64, Whose)
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
-    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies glued, {} elements", m.bodies.len(), m.stats.elements)) {
+    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements)) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let n = 3 * m.nodes as u64;
@@ -195,16 +239,17 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
     } else {
         check(s, &m, &r, limits, tol, Some(limits.check_dofs), false, watch)
     };
-    Ok(assemble(s, m, r, trusts))
+    Ok(assemble(s, m, r, tol, trusts))
 }
 
-fn unchecked(s: &StudyOut, m: &BondedMesh, r: &BondedResult, tol: Tol, why: Unchecked) -> Vec<PeakTrust> {
-    (0..m.bodies.len()).map(|b| trust(s, m, r, b, tol, Companion::Unchecked(why.clone()))).collect()
+fn unchecked(s: &StudyOut, m: &BondedMesh, r: &BondedResult, tol: Tol, why: Unchecked) -> CheckedBodies {
+    let peaks = (0..m.bodies.len()).map(|b| trust(s, m, r, b, tol, Companion::Unchecked(why.clone()))).collect();
+    CheckedBodies { peaks, contacts: alloc::vec![None; s.contacts.len()] }
 }
 
 /// The check of every body's peak on one coarser solve (and with `third` a coarser one still): `check`'s rules.
 #[allow(clippy::too_many_arguments)]
-fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: Tol, auto: Option<u64>, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> Vec<PeakTrust> {
+fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: Tol, auto: Option<u64>, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> CheckedBodies {
     let mut tell = |_: StudyStage, _: Option<f64>, words: String| -> bool {
         watch(&Progress { stage: StudyStage::CheckingPeak, fraction: 1.0, words: alloc::format!("checking the peak on a coarser mesh: {words}") })
     };
@@ -233,7 +278,8 @@ fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: To
     };
     let cx = study(&c, &cm, 0, tol);
     let tx = t.as_ref().map(|(o, tm, tr)| (study(o, tm, 0, tol), tr));
-    (0..m.bodies.len())
+    let contacts = cr.contacts.iter().map(|c| c.highest().map(|h| [c.mean(), h.0])).collect();
+    let peaks = (0..m.bodies.len())
         .map(|b| {
             let cs = cx.body(b);
             let coarse = Level { study: &cs, result: &cr.bodies[b].result };
@@ -241,11 +287,12 @@ fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: To
             let third = ts.as_ref().map(|(x, r)| Level { study: x, result: r });
             trust(s, m, r, b, tol, Companion::Coarse { coarse, third })
         })
-        .collect()
+        .collect();
+    CheckedBodies { peaks, contacts }
 }
 
-/// [`check_peak`] of a solved study over several bodies: every body's trust, in the study's order.
-pub fn check_bodies(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> Vec<PeakTrust> {
+/// [`check_peak`] of a solved study over several bodies.
+pub fn check_bodies(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> CheckedBodies {
     let (m, r) = apart(solved);
     check(s, &m, &r, limits, tol, None, third, watch)
 }
@@ -273,18 +320,33 @@ fn apart(solved: &Solved) -> (BondedMesh, BondedResult) {
 }
 
 /// The bodies' answers as one [`Solved`] (module doc).
-fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, trusts: Vec<PeakTrust>) -> Solved {
+fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: CheckedBodies) -> Solved {
     let BondedMesh { bodies: parts, stats, log, .. } = m;
     let names = core::iter::once((&s.of, &s.lib)).chain(s.others.iter().map(|p| (&p.of, &p.lib)));
     let glued: Vec<Vec<volmesh_core::Id>> = parts.iter().map(|p| p.glued.iter().map(|g| g.0).collect()).collect();
+    let touch = |a: usize, b: usize| s.contacts.iter().any(|c| c.1.bodies == [a, b] || c.1.bodies == [b, a]);
+    let still = parts.iter().enumerate().any(|(i, p)| p.glued.iter().any(|g| !touch(i, g.1)));
     let bodies: Vec<SolvedBody> = parts
         .into_iter()
         .zip(r.bodies)
-        .zip(trusts)
+        .zip(checked.peaks)
         .zip(names)
         .map(|(((p, answer), peak), (of, lib))| SolvedBody { of: of.clone(), lib: lib.clone(), mesh: p.mesh, answer, peak })
         .collect();
     let at = shown(&bodies);
+    let part = |b: usize| if b == 0 { (&s.body, &s.material) } else { (&s.others[b - 1].body, &s.others[b - 1].material) };
+    let names = s.bodies();
+    let contacts = s
+        .contacts
+        .iter()
+        .zip(r.contacts)
+        .zip(checked.contacts)
+        .map(|(((i, c), answer), coarse)| {
+            let [a, b] = c.bodies;
+            let lame = if c.over > 0.0 { lame([part(a).0, part(b).0], [part(a).1, part(b).1], c.over, tol) } else { None };
+            SolvedContact { id: i.id.clone(), of: [names[a].clone(), names[b].clone()], answer, coarse, lame }
+        })
+        .collect();
     // The bodies side by side: each on its own nodes, its free faces only.
     let mut mesh = VolMesh { nodes: Vec::new(), corners: 0, tets: Vec::new(), boundary: Vec::new(), body: s.body.clone(), moved: Vec::new() };
     let mut out = bodies[at].answer.result.clone();
@@ -341,5 +403,5 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, trusts: Vec<PeakTrust>
     out.estimate.eta = libm::sqrt(bodies.iter().map(|b| b.answer.result.estimate.eta * b.answer.result.estimate.eta).sum::<f64>());
     out.unbounded = !out.coarse.is_empty();
     let peak = bodies[at].peak.clone();
-    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None }
+    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None, contacts, glued: still }
 }

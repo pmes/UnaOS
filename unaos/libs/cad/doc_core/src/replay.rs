@@ -221,6 +221,8 @@ pub struct StudyOut {
     pub others: Vec<StudyPart>,
     pub support_on: Vec<usize>,
     pub load_on: Vec<usize>,
+    /// FEA-CONTACT (SR1636): the pairs of its bodies that touch without being glued, each with its statement.
+    pub contacts: Vec<(StudyItem, fea_core::contact::Contact)>,
 }
 
 /// FEA-MULTIMATERIAL (SR1587): one more body of a study: the statement that opened it, its final solid, its own material
