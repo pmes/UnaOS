@@ -5903,9 +5903,24 @@ pub fn note_swap_leaked(path: &str) {
 
 /// BLKBUSY: a ring-3 TRUNC (or kernel `put_file`) answered by the chain swap (the fixture's leg W reads it moved).
 pub fn note_trunc_swap() {
-    PARK_TRUNC_SWAPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    #[cfg(target_arch = "x86_64")]
+    if park_me().is_some_and(|t| t == SWAP_WATCH.load(core::sync::atomic::Ordering::Acquire)) {
+        PARK_TRUNC_SWAPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
 }
-pub fn trunc_swaps() -> u32 {
+/// The task whose swaps are counted (0 = none): any other task's save must not answer for the fixture's (HOG12: swaps=3).
+#[cfg(target_arch = "x86_64")]
+static SWAP_WATCH: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// BLKBUSY fixture: count the CURRENT task's swaps from 0.
+#[cfg(target_arch = "x86_64")]
+pub fn trunc_swaps_watch_me() {
+    PARK_TRUNC_SWAPS.store(0, core::sync::atomic::Ordering::Relaxed);
+    SWAP_WATCH.store(park_me().unwrap_or(0), core::sync::atomic::Ordering::Release);
+}
+/// BLKBUSY fixture: the watched task's swaps; the watch ends.
+#[cfg(target_arch = "x86_64")]
+pub fn trunc_swaps_taken() -> u32 {
+    SWAP_WATCH.store(0, core::sync::atomic::Ordering::Release);
     PARK_TRUNC_SWAPS.load(core::sync::atomic::Ordering::Relaxed)
 }
 

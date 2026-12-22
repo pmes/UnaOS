@@ -2500,7 +2500,7 @@ pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &s
 // one CPU; a CONTENDER task on another runs masked with a `ParkScope` open — the shape of an x86 `SYS_PATH_*` body — and
 // calls the syscall's own body (`path_read_as` / `path_write_in`).
 //   R  holder 300 ms; contender reads           -> the old bytes, no errno, waited >= 250 ms, PARK_WAITS moved
-//   W  holder 300 ms; contender TRUNC 4 KiB     -> 4096, the new bytes, and the swap answered it (`trunc_swaps` +1)
+//   W  holder 300 ms; contender TRUNC 4 KiB     -> 4096, the new bytes, and the swap answered it (its own task's swaps = 1)
 //   K  holder 300 ms, bound forced 50 ms        -> -EAGAIN, the old bytes. It shows: the bound spent answers -EAGAIN, and a
 //      busy `stat` is not a missing file. It is refused at that `stat` (one sector, `read_sector`), so it reaches neither
 //      the swap (leg P does) nor the run funnels `read_sectors` / `write_sectors` (leg A does)
@@ -2641,6 +2641,9 @@ pub mod blkbusy_fixture {
             return; // no holder: the leg says so from `held`
         }
         let leg = c.leg;
+        if leg == LEG_W {
+            crate::drivers::block::trunc_swaps_watch_me();
+        }
         let mt = table();
         crate::arch::without_interrupts(|| {
             let scope = crate::drivers::block::ParkScope::open();
@@ -2869,7 +2872,7 @@ pub mod blkbusy_fixture {
 
         #[cfg(target_arch = "x86_64")]
         let x86 = {
-            use crate::drivers::block::{busy_counts, trunc_swaps, ParkForce};
+            use crate::drivers::block::{busy_counts, trunc_swaps_taken, ParkForce};
             let new = new_bytes();
             match two_cpus() {
                 Err(false) => { fail = true; alloc::string::String::from("R..X2=FAIL(why=fewer-than-2-cpus-dispatch-in-3s)") }
@@ -2891,9 +2894,8 @@ pub mod blkbusy_fixture {
                         fail = true;
                         alloc::string::String::from("FAIL(reset)")
                     } else {
-                        let s0 = trunc_swaps();
                         let a = finish(leg(cpus, LEG_W, 300, None));
-                        let swaps = trunc_swaps().wrapping_sub(s0);
+                        let swaps = trunc_swaps_taken();
                         let ok = a.why.is_empty() && a.res == 4096 && file_now().as_deref() == Some(&new[..]) && swaps == 1;
                         fail |= !ok;
                         alloc::format!("{}res={} waited_ms={} swaps={})", a.word(ok), a.res, a.waited, swaps)
