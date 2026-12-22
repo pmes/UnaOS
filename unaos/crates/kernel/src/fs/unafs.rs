@@ -4671,7 +4671,7 @@ fn mount_poison_check(g: &mut Option<BoundMount>) {
 /// hold that finds no mount latches contention and the attempt RESTARTS (the next attempt pre-binds). With no task identity
 /// it binds here as before — where no ticket exists, only under the [`BIND`] latch (one binder at a time).
 fn bind_in_hold() -> Result<BoundMount, MountError> {
-    if crate::arch::sched::current_id().is_some() || BIND_LIVE.load(Ordering::Acquire) {
+    if crate::arch::sched::current_id().is_some() || bind_live() {
         TXN_BUSY.store(true, Ordering::Relaxed); // a task pre-binds; a bind task past its bound still runs: never a second bind
         return Err(MountError::Busy);
     }
@@ -5037,9 +5037,9 @@ fn bind_sized() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
         bind_high_say(); // its real time, past the bound its caller gave up at
         return r; // a task that outlived its join finished meanwhile: its bind is this bind
     }
-    if BIND_LIVE.load(Ordering::Acquire) {
+    if bind_live() {
         TXN_BUSY.store(true, Ordering::Relaxed);
-        return Err(MountError::Busy); // that task still runs (or died): never a second concurrent bind
+        return Err(MountError::Busy); // that task still runs: never a second concurrent bind
     }
     let Some(kib) = small_caller() else {
         let (span, room) = caller_stack().unwrap_or((0, 0));
@@ -5050,7 +5050,7 @@ fn bind_sized() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
         return r;
     };
     let bgen = BIND_GEN.fetch_add(1, Ordering::AcqRel) + 1;
-    BIND_LIVE.store(true, Ordering::Release);
+    BIND_LIVE.store(true, Ordering::Release); BIND_ASKED.store(bind_asked(bgen), Ordering::Release);
     #[cfg(not(target_arch = "x86_64"))]
     RUN_DONE.store(false, Ordering::Release);
     serial_println!("[unafs] bind on=task stack_kib={} caller_kib={} task={} (HEAPREGION B854)", BIND_STACK >> 10, kib, crate::arch::sched::current_name().unwrap_or("-"));
@@ -5064,7 +5064,7 @@ fn bind_sized() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
 
 /// `unafs-bind`: one `bind_mount` on the sized stack, the result posted under its generation.
 fn bind_task(bgen: usize) {
-    bind_live_own(); let r = bind_timed(); bind_high_note();
+    if !bind_claim(bgen as u64) { return; } let r = bind_timed(); bind_high_note();
     let stale = crate::arch::without_interrupts(|| BIND_OUT.lock().replace((bgen as u64, r)));
     drop(stale);
     BIND_TID.store(0, Ordering::Release); BIND_LIVE.store(false, Ordering::Release);
@@ -6810,4 +6810,42 @@ pub fn maskedbind_fixture<P: MaskProbe>() {
         if refused { "refused" } else { "FAIL" }, two.first, two.tries, two.last, masked,
         if pass { "PASS" } else { "FAIL" }
     );
+}
+
+// ── BINDLIVEEARLYDEATH (SR10299): a bind task that never got to run. FILE-TAIL append. ──
+
+/// The bind task that was asked for and has not begun: when (ms) in the high bits, its generation in the low 16; 0 = none
+/// waits. The task takes it to 0 as its first act, under one mask with the publication of its id, so from then on its
+/// death is `bind_release_dead`'s; a fixture that holds [`BIND_LIVE`] by hand sets nothing here and never expires.
+static BIND_ASKED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn bind_asked(bgen: u64) -> u64 {
+    now_ms() << 16 | (bgen & 0xffff)
+}
+
+/// Is a bind task out? One that has not begun within twice [`BIND_BOUND_MS`] is given up here: whoever takes
+/// [`BIND_ASKED`] first, this caller or the late task, decides, so there are never two binds.
+fn bind_live() -> bool {
+    if !BIND_LIVE.load(Ordering::Acquire) {
+        return false;
+    }
+    let asked = BIND_ASKED.load(Ordering::Acquire);
+    if asked == 0 || now_ms().saturating_sub(asked >> 16) < 2 * BIND_BOUND_MS || BIND_ASKED.compare_exchange(asked, 0, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return true;
+    }
+    BIND_LIVE.store(false, Ordering::Release);
+    serial_println!("[unafs] bind task never began within {} ms -> given up, the next caller binds (SR10299)", 2 * BIND_BOUND_MS);
+    false
+}
+
+/// The bind task's first act. `false`: it began too late and was given up; it must bind nothing.
+fn bind_claim(bgen: u64) -> bool {
+    crate::arch::without_interrupts(|| {
+        let asked = BIND_ASKED.load(Ordering::Acquire);
+        let mine = asked != 0 && asked & 0xffff == bgen & 0xffff && BIND_ASKED.compare_exchange(asked, 0, Ordering::AcqRel, Ordering::Acquire).is_ok();
+        if mine {
+            bind_live_own();
+        }
+        mine
+    })
 }
