@@ -1476,7 +1476,7 @@ pub fn table_probe_done() -> Option<Result<(&'static str, bool, u64, u64, u64), 
 
 fn probe_task(_: usize) {
     let Some((path, ms)) = PROBE.lock().as_ref().map(|p| (p.0.clone(), p.1)) else { return };
-    let who = PROBE_WHO.lock().take().unwrap_or_else(Actor::kernel); // the typed fixture `table_probe_start`
+    let who = PROBE_WHO.lock().take().unwrap_or_else(Actor::refused); // nobody was there at `table_probe_start` (review R6, SR10298)
     let r = match <audio_core::Decoder as audio_core::AudioDecoder>::open(alloc::boxed::Box::new(VfsSrc { who, path: path.clone(), off: 0 })) {
         Err(e) => Err(alloc::format!("{:?}", e)),
         Ok(mut d) => {

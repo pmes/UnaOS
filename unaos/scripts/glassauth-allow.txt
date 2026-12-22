@@ -6,7 +6,6 @@ drivers/hda_play.rs|fixture_drop|table|1|a fixture: its own files, or volume nam
 drivers/hda_play.rs|fixture_file|principal|1|a fixture: its own files, or volume names; no person's file is shown
 drivers/hda_play.rs|fixture_file|table|1|a fixture: its own files, or volume names; no person's file is shown
 drivers/hda_play.rs|open_facts|Actor::kernel|1|a fixture's decoder facts, on files it made
-drivers/hda_play.rs|probe_task|Actor::kernel|1|the codec probe's fallback when no handle was left for it: a fixture
 drivers/hda_play.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
 drivers/hda_play.rs|selftest_codecs|table|1|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|<module>|table|1|a compile-time message that names the function
