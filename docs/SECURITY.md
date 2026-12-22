@@ -1167,6 +1167,9 @@ One ring-3 program draws notifications, the Notification Center and the bezel. `
 - [x] **No one else's posts.** A post belongs to the person whose session it was made in (`postbox.rs`, `Note::who`, the
   never-reissued uid). Log Out empties the journal, the queue and the owed action; what is posted while the session closes
   stays the leaver's, and the next session drops it. A post made with nobody logged in goes to the first person who logs in.
+- [x] **As the person.** A post's stored action runs with the logged-in person's own rights: "Open" on a screenshot opens
+  the picture as them (`facet::Eye`, its Next and Previous too), "Open Trash" asks whether they may read the folder,
+  "Show log" and "Undo" of a Trash already did (`panicscreen::show_log`, `trash::acting`).
 - [x] **Presence.** A post's action runs only within 2 s of a press the kernel itself delivered to the program's glass;
   while the session is locked, input regions, read marks and actions are refused.
 

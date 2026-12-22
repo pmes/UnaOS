@@ -374,7 +374,7 @@ struct Span {
 /// A failed read surfaces as `None`, i.e. as `InflateError::TruncatedInput`, and is also recorded in
 /// `io_error` so the refusal line can name the VFS's own words instead of the decoder's guess.
 struct IdatSource<'a> {
-    mt: &'a crate::fs::vfs::MountTable,
+    mt: &'a Eye,
     path: &'a str,
     spans: &'a [Span],
     /// Index of the span being read.
@@ -388,7 +388,7 @@ struct IdatSource<'a> {
 }
 
 impl<'a> IdatSource<'a> {
-    fn new(mt: &'a crate::fs::vfs::MountTable, path: &'a str, spans: &'a [Span]) -> Self {
+    fn new(mt: &'a Eye, path: &'a str, spans: &'a [Span]) -> Self {
         Self { mt, path, spans, span: 0, done: 0, buf: Vec::new(), at: 0, io_error: None }
     }
 
@@ -781,7 +781,7 @@ pub fn parse_ihdr(d: &[u8]) -> Result<Ihdr, FacetError> {
 /// by [`MAX_IDAT`], and a chunk whose length would run past the end of the file is a truncation
 /// rather than a seek into nothing.
 fn index_chunks(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Eye,
     path: &str,
     size: u64,
 ) -> Result<(Ihdr, Vec<Span>, Vec<u8>, Option<Span>), FacetError> {
@@ -1194,7 +1194,7 @@ fn siblings(path: &str) -> (String, Vec<(String, Option<crate::fs::vfs::VfsTime>
     let cut = path.rfind('/').unwrap_or(0);
     let dir = if cut == 0 { String::from("/") } else { String::from(&path[..cut]) };
     let mut v: Vec<(String, Option<crate::fs::vfs::VfsTime>)> = Vec::new();
-    if let Ok(ents) = crate::shell::vfs_mount_table().read_dir(&dir) {
+    if let Ok(ents) = Eye::person().read_dir(&dir) {
         for e in ents {
             if matches!(e.kind, crate::fs::vfs::NodeKind::File) && is_png_name(&e.name) {
                 v.push((e.name, e.mtime));
@@ -1407,7 +1407,7 @@ pub fn open_path(path: &str) {
 /// [`open_path`]'s body, so every failure is one `?` and the caller owns the wire format.
 fn open_inner(path: &str) -> Result<Opened, FacetError> {
     let t0 = crate::arch::ms();
-    let mt = crate::shell::vfs_mount_table();
+    let mt = Eye::person();
     let st = mt.stat(path).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     if matches!(st.kind, crate::fs::vfs::NodeKind::Dir) {
         return Err(FacetError::Vfs(String::from("eisdir")));
@@ -1415,7 +1415,7 @@ fn open_inner(path: &str) -> Result<Opened, FacetError> {
     if st.size == 0 || (st.size > MAX_FILE && !raw::takes(&mt, path, st.size)) {
         return Err(FacetError::Size(st.size));
     }
-    if let Some(d) = anim::probe(path) { close(); return anim::open_frames(path, st.size, d); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
+    if let Some(d) = anim::probe(&mt, path) { close(); return anim::open_frames(path, st.size, d); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
     // PIXELCORE (SR25): a file whose first eight bytes are not the PNG signature goes to
     // `pixel_core::decode` whole (JPEG, GIF frame 0, BMP, QOI, WebP lossless) and is box-reduced into
     // the same base image; a PNG keeps the streaming path below unchanged.
@@ -1537,7 +1537,7 @@ fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize,
 const MAX_FOREIGN: u64 = 16 * 1024 * 1024;
 
 /// Is `path` something other than a PNG (first eight bytes are not the signature)?
-fn is_foreign(mt: &crate::fs::vfs::MountTable, path: &str) -> Result<bool, FacetError> {
+fn is_foreign(mt: &Eye, path: &str) -> Result<bool, FacetError> {
     let head = mt.read(path, 0, 8).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     Ok(head.len() < 8 || head[..8] != SIGNATURE)
 }
@@ -1547,7 +1547,7 @@ fn is_foreign(mt: &crate::fs::vfs::MountTable, path: &str) -> Result<bool, Facet
 /// box-reduce the RGBA by `fit`'s integer `k` into `0xFFRRGGBB` base pixels. Alpha is dropped, exactly
 /// as the PNG path drops it. Returns `(synthetic Ihdr: depth 8 colour 6, k, out_w, out_h, px)`.
 fn decode_foreign(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Eye,
     path: &str,
     size: u64,
     bw: usize,
@@ -2035,7 +2035,7 @@ pub fn decode_file(
     bw: usize,
     bh: usize,
 ) -> Result<(Vec<u32>, usize, usize, u32, u32), FacetError> {
-    let mt = crate::shell::vfs_mount_table();
+    let mt = Eye::kernel();
     let st = mt.stat(path).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     if matches!(st.kind, crate::fs::vfs::NodeKind::Dir) {
         return Err(FacetError::Vfs(String::from("eisdir")));
@@ -2270,7 +2270,7 @@ struct PngIcc {
 
 /// Read the iCCP span, inflate it by pixel_core's rule, build the transform once (an unreadable or broken iCCP is
 /// dropped as pixel_core drops it: `srgb bytes=0`).
-fn png_icc_xf(mt: &crate::fs::vfs::MountTable, path: &str, iccp: Option<Span>) -> PngIcc {
+fn png_icc_xf(mt: &Eye, path: &str, iccp: Option<Span>) -> PngIcc {
     let t0 = crate::arch::ms();
     let icc = iccp.and_then(|s| mt.read(path, s.off, s.len).ok()).and_then(|d| pixel_core::png::iccp_profile(&d));
     let n = icc.as_ref().map_or(0, |p| p.len());
@@ -2338,5 +2338,40 @@ fn close_hook(_id: wm::WinId, surf: usize) {
     if seated {
         DRAG_ON.store(false, Ordering::Relaxed);
         closed_free();
+    }
+}
+
+/// Whose eyes a picture is read with (BP-security-19): what the viewer opens, it opens AS the person at the glass, and its
+/// Next and Previous list the folder as them; with nobody logged in there is no such person and the reader is the kernel, as
+/// it is for the wallpaper and Quick Look ([`decode_file`]).
+pub struct Eye {
+    mt: crate::fs::vfs::MountTable,
+    who: Option<String>,
+}
+
+impl Eye {
+    fn person() -> Eye {
+        Eye { who: crate::fs::pathauth::session_principal(), ..Eye::kernel() }
+    }
+    fn kernel() -> Eye {
+        Eye { mt: crate::shell::vfs_mount_table(), who: None }
+    }
+    fn stat(&self, path: &str) -> Result<crate::fs::vfs::Stat, crate::fs::vfs::VfsError> {
+        match &self.who {
+            Some(w) => self.mt.open_read(path, w),
+            None => self.mt.stat(path),
+        }
+    }
+    fn read(&self, path: &str, off: u64, len: usize) -> Result<Vec<u8>, crate::fs::vfs::VfsError> {
+        match &self.who {
+            Some(w) => self.mt.read_as(path, w, off, len, u64::MAX).map(|r| r.1),
+            None => self.mt.read(path, off, len),
+        }
+    }
+    fn read_dir(&self, path: &str) -> Result<Vec<crate::fs::vfs::DirEnt>, crate::fs::vfs::VfsError> {
+        match &self.who {
+            Some(w) => self.mt.list_as(path, w),
+            None => self.mt.read_dir(path),
+        }
     }
 }

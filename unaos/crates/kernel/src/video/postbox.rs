@@ -690,17 +690,19 @@ pub fn run_action(n: &Note) -> &'static str {
             "show-log"
         }
         ACT_OPEN_DIR => {
+            // As the person: a folder that is not theirs to read is not shown to them because the kernel could read it.
+            let theirs = crate::fs::pathauth::session_principal().is_none_or(|who| crate::shell::vfs_mount_table().open_read(s(n.arg()), &who).is_ok());
             #[cfg(feature = "quarry")]
-            let ok = super::quarry::live::open_at(s(n.arg()));
+            let ok = theirs && super::quarry::live::open_at(s(n.arg()));
             #[cfg(not(feature = "quarry"))]
             let ok = false;
-            if ok { "quarry-opened" } else { "quarry-declined" }
+            if ok { "quarry-opened" } else if theirs { "quarry-declined" } else { "refused(not this person's to read)" }
         }
         ACT_ANSWER => answer_poster(n.arg()),
         #[cfg(feature = "quarry")]
         ACT_UNDO => super::quarry::undo::from_toast(n.arg()),
         ACT_OPEN_FILE => {
-            // NOTIFYCENTER (B622): the viewer's click-safe latch (drained by its own service pass).
+            // NOTIFYCENTER (B622): the viewer's click-safe latch (drained by its own service pass); it opens as the person (`facet::Eye`).
             #[cfg(feature = "facet")]
             {
                 super::facet::request_open(s(n.arg()));
