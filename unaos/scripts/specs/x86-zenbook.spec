@@ -103,6 +103,7 @@ FORBID :: UNAFSX86-T: .*-> (SKIP|FAIL)
 REQUIRE :: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok deny=ok oldswap=0 -> PASS ::
 REQUIRE :: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 whole=ok owner=ok fresh=0 direct=8 -> PASS ::
 FORBID :: (RENAMEOVER|LINUXHIST): .*-> (SKIP|FAIL)
+# COVERAGE-SKIP X86BIND the shell's volume-binding witness, printed by the verbs' mount path (shell.rs), not a verdict of `tests renameover`
 
 # ── 10. ZENBOOKACP (Z25): the HDA census on q35's intel-hda + hda-duplex (UNAOS_HDA), the drive path skipped ───────────
 REQUIRE \[hw\] skip hda platform=zenbook_um5606w
