@@ -230,6 +230,9 @@ pub(super) struct Window {
     run: usize, resizable: bool, frame: (usize, usize), frame_sc: usize, told: u32, pub(super) scale: usize,
     /// SURFHOLD (SR10304) — `surface::FORGIVE_SEQ` when `surf` was first shown (`SurfRun::pub_seq`, for a heap surface).
     pub_seq: u64,
+    /// WCD-TENANT (SR10304) — which window this is: ids are reused, this is not (29 bits, see [`wcd_cell`]).
+    #[cfg(feature = "witness")]
+    born: u32,
     z: u32,
     damaged: bool,
     /// FBCON-DMG — the SOURCE-ROW band `[dmg_y0, dmg_y1)` of this window's surface that is known
@@ -292,6 +295,8 @@ impl Window {
             stride: 0,
             surf: 0,
             surf_len: 0, run: 0, resizable: false, frame: (0, 0), frame_sc: 1, told: 0, pub_seq: 0,
+            #[cfg(feature = "witness")]
+            born: 0,
             scale: 1,
             z: 0,
             damaged: false,
@@ -6334,10 +6339,7 @@ fn composite_inner() -> CursorTail {
         {
             let r = &rw;
             if !r.compat && r.presented {
-                let bit = r.id as usize;
-                if wcd_ref.is_some()
-                    || !VERIFIED.test(bit)
-                {
+                if wcd_ref.is_some() || !wcd_verified(r) {
                     may_overlay = false;
                     if plan.is_some() {
                         CUR12_EXCL_UNVERIFIED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -7186,9 +7188,9 @@ fn verify_window(
                 cause, yn(again)
             );
             if again || now == RowNow::Gone {
-                wcd_release(wi, running);
+                wcd_release(wi, r.born, running);
             } else {
-                wcd_seal(wi);
+                wcd_seal(wi, r.born, running);
                 #[cfg(feature = "wcg-paygo")]
                 {
                     let (since_ms, clock, _) = super::wcg::paygo_clock();
@@ -7249,14 +7251,14 @@ fn verify_window(
         if retry {
             // Hand the verdict back AFTER the print, so the line and the release cannot be separated
             // by a composite on another core that re-admits and prints between them.
-            wcd_release(wi, running);
+            wcd_release(wi, r.born, running);
         } else {
             // Budget spent: stop re-reading the glass, and close the window LOUDLY. `retry=no` above
             // says the window will not be verified again; under PAYGO the battery ALSO has to say it
             // closed, or a reader following `[wc-d] paygo` sees a window that reached `taken=2`
             // without ever emitting a terminal line — sealed and silent on the one wire that tracks
             // the battery. `-> UNPAID` and not `-> PAID`: the coverage was never bought.
-            wcd_seal(wi);
+            wcd_seal(wi, r.born, running);
             #[cfg(feature = "wcg-paygo")]
             {
                 let (since_ms, clock, _) = super::wcg::paygo_clock();
@@ -7317,10 +7319,12 @@ fn verify_window(
             // service taker's liveness bound — [`PAYGO_SVC_TRIES`] caps marks WITHOUT progress (its
             // anti-wedge purpose), and a battery that now takes a box in tens of chunks would
             // exhaust a fixed cap of 16 while doing exactly what it was asked to.
-            WCD_CUR.get(wi).store(row1 as u32, Relaxed);
+            if WCD_STATE.get(wi).load(Relaxed) == wcd_cell(r.born, running) { // WCD-TENANT: not the next window's cursor
+                WCD_CUR.get(wi).store(row1 as u32, Relaxed);
+            }
             PAYGO_SVC_TRIES.get(wi).store(0, Relaxed);
             if row1 < full_rows {
-                wcd_release(wi, running);
+                wcd_release(wi, r.born, running);
                 return;
             }
             // The closing chunk: the verdict line carries the whole battery's sums, and covers the
@@ -7429,7 +7433,7 @@ fn verify_window(
     }
     // WC-D/PAYGO — the battery's terminal line, emitted right behind the verdict that closed it. `step ==
     // 1` is "this pass ran at full HORIZONTAL coverage", and `full` adds "and reached the box's last
-    // row" — the pair is exactly the condition `wcd_commit` seals `VERIFIED_FULL` on, so the two cannot
+    // row" — the pair is exactly the condition `wcd_commit` closes the battery on, so the two cannot
     // disagree about whether the window still owes a verdict. A sampled pass prints nothing here — its
     // `coverage=lattice16` marker already says what it was, and the `state=waiting` census will speak
     // from the first composite this window is declined on.
@@ -7438,7 +7442,7 @@ fn verify_window(
     // narrower than the step) whose STAGE-1 walk the time stop CUT short. Sealing it would close the
     // battery over rows it never adjudicated (`coverage=full band=0..3 -> PASS` then `-> PAID`, the
     // terminal-over-partial the module forbids). Instead it commits as a first verdict — no
-    // `VERIFIED_FULL`, no `-> PAID` — and stage 2's cursor walk buys the rest. An uncollapsed stage-1
+    // `WCD_ST_DONE`, no `-> PAID` — and stage 2's cursor walk buys the rest. An uncollapsed stage-1
     // pass runs `step > 1` and already commits non-terminally, so this only ever fires for the collapse;
     // a stage-2 pass reaches here only after its cursor closed the box (`row1 < full_rows` returns
     // early), so `running == WCD_ST_FIRST_RUN` keeps it out. Geometrically near-unreachable (a rect
@@ -7446,9 +7450,9 @@ fn verify_window(
     // WC-D — the verdict is published; advance the window and set the flags the rest of the module
     // reads. After the print, so a `[wc-a]`-ordering reader sees verdict-then-transition.
     let full = !(clipped && running == WCD_ST_FIRST_RUN && step == 1);
-    wcd_commit(wi, running, step, full);
+    let _committed = wcd_commit(wi, r.born, running, step, full);
     #[cfg(feature = "wcg-paygo")]
-    if step == 1 && full {
+    if _committed && step == 1 && full {
         wcd_complete(r.id, wi);
     }
 
@@ -7512,7 +7516,7 @@ fn verify_row_now(r: &Window) -> RowNow {
     let shell = shell_z();
     verify_table(|t| match row(t, r.id) {
         None => RowNow::Gone,
-        Some(q) if q.owner_asid != r.owner_asid => RowNow::Gone,
+        Some(q) if q.born != r.born => RowNow::Gone,
         Some(q) => {
             let place = |w: &Window| (w.x, w.y, w.w, w.h, w.scale, w.z);
             if place(q) == place(r) && above_shell(q, shell) { RowNow::Held } else { RowNow::Changed }
@@ -7942,7 +7946,7 @@ fn verify_reference(
     if !crate::boot::services_up() || wcdvalve_closed() { // INSTALLBARE (R86): no WC-D read-back — so no valve episode — before the Desktop's services (flight 22: CLOSED 29 027 ms under the setter)
         return None;
     }
-    let (step, running) = wcd_admit(r.id, i)?;
+    let (step, running) = wcd_admit(r.id, i, r.born)?;
     // The reference is this core's alone from here — `wcd_admit`'s compare_exchange is the winner
     // test — so every `serial_println!` below is emitted once. The geometry `-> SKIP`s call
     // [`wcd_seal`] rather than unwinding: a degenerate row will still be degenerate at the deferred
@@ -7950,7 +7954,7 @@ fn verify_reference(
 
     let info = fb.info();
     if r.surf == 0 || r.scale == 0 || r.stride < 4 || r.x >= info.width || r.y >= info.height {
-        wcd_seal(i);
+        wcd_seal(i, r.born, running);
         crate::census_println!("[wc-d] verify win={} -> SKIP (degenerate row/geometry)", r.id);
         return None;
     }
@@ -7958,7 +7962,7 @@ fn verify_reference(
     let cols = (info.width - r.x).div_ceil(r.scale).min(r.w).min(r.stride / 4);
     let rows = (info.height - r.y).div_ceil(r.scale).min(r.h).min(r.surf_len / r.stride);
     if cols == 0 || rows == 0 {
-        wcd_seal(i);
+        wcd_seal(i, r.born, running);
         crate::census_println!("[wc-d] verify win={} -> SKIP (no visible content rect)", r.id);
         return None;
     }
@@ -7991,7 +7995,7 @@ fn verify_reference(
                 // returning without handing the window back would wedge it in its RUNNING state and it
                 // would never be verified again. The old shape could not leak; this one can, and this
                 // is where it would have.
-                wcd_unwind(i, running);
+                wcd_unwind(i, r.born, running);
                 return None;
             }
             (y0, y1, true)
@@ -8051,15 +8055,16 @@ fn verify_reference(
                 );
                 // WCD-CLIP1 — `full = true`: this is a STAGE-2 close over every row the shrunk box
                 // still has, cumulative from row 0, so it legitimately earns the terminal state.
-                wcd_commit(i, running, 1, true);
-                wcd_complete(r.id, i);
+                if wcd_commit(i, r.born, running, 1, true) {
+                    wcd_complete(r.id, i);
+                }
             } else {
-                wcd_unwind(i, running);
+                wcd_unwind(i, r.born, running);
             }
             return None;
         }
         if cur < row0 {
-            wcd_unwind(i, running);
+            wcd_unwind(i, r.born, running);
             return None;
         }
         if cur == 0 {
@@ -8154,7 +8159,7 @@ fn verify_reference(
         // collapsed lattice such as `win=3`'s 8x8 first pass) would otherwise have closed the battery
         // outright — permanently retiring a window's verdict over a transient, which is the exact
         // outcome this function's ledger says the OOM path avoids.
-        wcd_unwind(i, running);
+        wcd_unwind(i, r.born, running);
         return None;
     }
     // Read the SOURCE exactly ONCE, into a snapshot both read-back passes share. Before WCD-LIVE a verdict
@@ -8261,18 +8266,10 @@ fn yn(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
 
-/// WC-D — window ids whose [`verify_window`] verdict has already been emitted (bit `id`), so the read-back
-/// runs once per window rather than once per frame. The latch is claimed by [`verify_reference`] — BEFORE
-/// the blit, since WCD-PRE moved the reference there and the claim has to travel with it — so the invariant
-/// that keeps the gate diagnosable is carried by that function: EVERY path that claims the bit emits a line,
-/// PASS, FAIL, LIVE, or `-> SKIP` with a reason. A future early return added without a line would burn the
-/// latch silently and leave the spec's REQUIRE failing with nothing to explain why.
-///
-/// WC-D/PAYGO splits what this latch means on a `wcg-paygo` build: it becomes the FIRST
-/// verdict's latch, and [`VERIFIED_FULL`] becomes the terminal one. On every other build there is
-/// one verdict and this is still it.
-#[cfg(feature = "witness")]
-static VERIFIED: SlotBits = SlotBits::new(); // WINDOWCAP-2: keyed by id, growable (was a u32 latch)
+// WC-D — the read-back runs once per window, not once per frame: [`verify_reference`] claims the verdict BEFORE the blit
+// (WCD-PRE) through [`wcd_admit`], and EVERY path that claims it emits a line: PASS, FAIL, LIVE, RACED, or `-> SKIP`
+// with a reason. An early return added without a line would spend the claim silently and leave the spec's REQUIRE failing
+// with nothing to say why. What a window has published is [`wcd_verified`], read off [`WCD_STATE`].
 
 // ---- WCD-TEARDOWN — the panel-write interlock the read-back adjudicates against -----------------
 //
@@ -8575,7 +8572,7 @@ const WCD_ABORT_MAX: u32 = 6;
 // ---- WC-D/PAYGO — the read-back paid as the desktop uses it, not as the boot starts it ---------
 
 /// WC-D/PAYGO — window ids whose FULL-coverage verdict has been emitted. Terminal: past this bit a
-/// window owes nothing, and [`VERIFIED`] alone now means only "this window's FIRST verdict is out".
+/// window owes nothing, and [`wcd_verified`] alone means only "this window's FIRST verdict is out".
 ///
 /// ### Why the read-back got the treatment the `[wc-g]` battery got
 ///
@@ -8664,16 +8661,13 @@ const WCD_ABORT_MAX: u32 = 6;
 ///
 /// `may_overlay` is withheld on the pass that holds a reference, so the deferred stage costs one
 /// further excluded compose per window — ~15 s in, not during the boot. The exclusion is NOT extended
-/// across the deferral: the test in `composite_inner` is `wcd_ref.is_some() || VERIFIED & bit == 0`,
-/// and [`VERIFIED`] is claimed by stage 1, so a window waiting for its full verdict composes the
+/// across the deferral: the test in `composite_inner` is `wcd_ref.is_some() || !wcd_verified(r)`,
+/// and stage 1 sets [`wcd_verified`], so a window waiting for its full verdict composes the
 /// sprite exactly as a verified one does today. The `FALLBACK_FIXTURE` site reads the same latch and
 /// is a global one-shot, so it still fires on the first window to reach it, unmoved — with the
 /// consequence, stated because it is a real narrowing, that the direct-path present it forces is now
 /// verified at lattice coverage rather than in full.
-#[cfg(all(feature = "witness", feature = "wcg-paygo"))]
-static VERIFIED_FULL: SlotBits = SlotBits::new(); // WINDOWCAP-2
-
-/// WC-D — per-id state width for every per-window array in this witness. The same 32 [`VERIFIED`]'s
+/// WC-D — per-id state width for every per-window array in this witness. The same 32 the first latch's
 /// bitmask is, and for the same reason: [`verify_reference`] declines any `id >= 32` before it
 /// reaches any of this. Witness-wide rather than PAYGO- or x86-gated because [`WCD_STATE`] is: the
 /// verdict progression exists on every witness build, and only the abort machinery layered over it is
@@ -8687,7 +8681,7 @@ static VERIFIED_FULL: SlotBits = SlotBits::new(); // WINDOWCAP-2
 /// the bit away for `id >= 30` and made a release clear nothing. The state machine retired the
 /// packing, and this keeps the remaining coupling honest.
 #[cfg(feature = "witness")]
-// WINDOWCAP-2: the `id >= 32` latch-width guard is gone (VERIFIED is a SlotBits keyed by id).
+// WINDOWCAP-2: the `id >= 32` latch-width guard is gone (every table here is keyed by id and grows).
 
 /// WC-D/PAYGO — the lattice's column step, in SOURCE columns. `wcg`'s sixteen, taken from `wcg`, for
 /// the reason its own note gives: sixteen is a coverage decision before it is a cost one, and one
@@ -8883,14 +8877,36 @@ static WCD_ACC_UNSTABLE: SegVec<core::sync::atomic::AtomicU32> =
 /// moves the window out of a RESTING state into the matching RUNNING state, and only the core that
 /// wins the CAS holds a reference. There is no ordering of two independent RMWs left to get wrong.
 ///
-/// [`VERIFIED`] and [`VERIFIED_FULL`] survive as PUBLISHED flags — `composite_inner`'s `may_overlay`
-/// test and the `FALLBACK_FIXTURE` arm read them — and are now written only when a verdict actually
-/// commits, which is also what makes `taken=` on the paygo lines recycle-safe (finding: a `-> PAID`
-/// could read `taken=0` when a recycle cleared the masks between the claim and the print; the state
-/// cell is the single source of truth and the recycle resets it too).
+/// The two bitmasks are gone; `composite_inner`'s `may_overlay` test and the `FALLBACK_FIXTURE` arm read
+/// [`wcd_verified`], and `taken=` on the paygo lines reads the same cell.
+///
+/// WCD-TENANT (SR10304) — the cell also names the window it belongs to ([`Window`]'s `born`), and every transition is
+/// one `compare_exchange` on both. A pass can still be judging a closed window when its id is handed out again; its
+/// commit then finds another tenant's cell and changes nothing. The published flags are read off this same cell
+/// ([`wcd_verified`]), so there is nothing beside it to mark by id alone.
 #[cfg(feature = "witness")]
 static WCD_STATE: SegVec<core::sync::atomic::AtomicU32> =
     SegVec::new(|| core::sync::atomic::AtomicU32::new(WCD_ST_FIRST));
+
+/// WCD-TENANT — tenant `born` in state `st`.
+#[cfg(feature = "witness")]
+#[inline]
+const fn wcd_cell(born: u32, st: u32) -> u32 {
+    born << 3 | st
+}
+/// WCD-TENANT — the state alone, whoever the tenant is: for the callers that ask about an id as it is now.
+#[cfg(all(feature = "witness", feature = "wcg-paygo"))]
+#[inline]
+fn wcd_st(i: usize) -> u32 {
+    WCD_STATE.get(i).load(core::sync::atomic::Ordering::Acquire) & 7
+}
+/// Has this very window published its first verdict (or been closed to more)?
+#[cfg(feature = "witness")]
+#[inline]
+fn wcd_verified(r: &Window) -> bool {
+    let c = WCD_STATE.get(r.id as usize).load(core::sync::atomic::Ordering::Acquire);
+    c >> 3 == r.born && c & 7 > WCD_ST_FIRST_RUN
+}
 
 /// Resting: owes its first verdict. The state every window starts and recycles into.
 #[cfg(feature = "witness")]
@@ -8913,7 +8929,7 @@ const WCD_ST_DONE: u32 = 4;
 /// the wire. Recycle-safe because the recycle resets the same cell it reads.
 #[cfg(all(feature = "witness", feature = "wcg-paygo"))]
 fn wcd_taken(i: usize) -> u32 {
-    match WCD_STATE.get(i).load(core::sync::atomic::Ordering::Relaxed) {
+    match wcd_st(i) {
         WCD_ST_FIRST | WCD_ST_FIRST_RUN => 0,
         WCD_ST_DONE => 2,
         _ => 1,
@@ -8931,11 +8947,15 @@ fn wcd_taken(i: usize) -> u32 {
 /// **The gate sits above everything the pass would spend.** A declined composite takes no reference,
 /// allocates no snapshot, touches no glass and moves no state.
 #[cfg(all(feature = "witness", feature = "wcg-paygo"))]
-fn wcd_admit(id: u32, i: usize) -> Option<(usize, u32)> {
+fn wcd_admit(id: u32, i: usize, born: u32) -> Option<(usize, u32)> {
     loop {
-        match WCD_STATE.get(i).load(core::sync::atomic::Ordering::Acquire) {
+        let cell = WCD_STATE.get(i).load(core::sync::atomic::Ordering::Acquire);
+        if cell >> 3 != born {
+            return None; // a closed window's last pass, or a new one whose cell `create_inner` has not written yet
+        }
+        match cell & 7 {
             WCD_ST_FIRST => {
-                if wcd_cas(i, WCD_ST_FIRST, WCD_ST_FIRST_RUN) {
+                if wcd_cas(i, born, WCD_ST_FIRST, WCD_ST_FIRST_RUN) {
                     return Some((WCD_LATTICE_N, WCD_ST_FIRST_RUN));
                 }
                 // Lost the CAS: another core moved this window. Re-read rather than decline, so a
@@ -8983,7 +9003,7 @@ fn wcd_admit(id: u32, i: usize) -> Option<(usize, u32)> {
                     wcd_decline(id, i, since_ms, clock);
                     return None;
                 }
-                if wcd_cas(i, WCD_ST_FULL, WCD_ST_FULL_RUN) {
+                if wcd_cas(i, born, WCD_ST_FULL, WCD_ST_FULL_RUN) {
                     return Some((1, WCD_ST_FULL_RUN));
                 }
                 continue;
@@ -9019,7 +9039,7 @@ static WCD_FORCE: SegVec<core::sync::atomic::AtomicU32> =
 #[cfg(all(feature = "witness", feature = "wcg-paygo"))]
 fn wcd_pending(i: usize) -> bool {
     i < u32::MAX as usize
-        && WCD_STATE.get(i).load(core::sync::atomic::Ordering::Acquire) == WCD_ST_FULL
+        && wcd_st(i) == WCD_ST_FULL
         && (WCD_SAID.get(i).load(core::sync::atomic::Ordering::Relaxed) != 0
             || WCD_CUR.get(i).load(core::sync::atomic::Ordering::Relaxed) != 0)
 }
@@ -9233,8 +9253,8 @@ fn paygo_at_close(id: WinId) {
 /// Knob off: one verdict per window at full coverage. Same one-reference guarantee, two states.
 #[cfg(all(feature = "witness", not(feature = "wcg-paygo")))]
 #[inline]
-fn wcd_admit(_id: u32, i: usize) -> Option<(usize, u32)> {
-    if wcd_cas(i, WCD_ST_FIRST, WCD_ST_FIRST_RUN) {
+fn wcd_admit(_id: u32, i: usize, born: u32) -> Option<(usize, u32)> {
+    if wcd_cas(i, born, WCD_ST_FIRST, WCD_ST_FIRST_RUN) {
         Some((1, WCD_ST_FIRST_RUN))
     } else {
         None
@@ -9243,11 +9263,11 @@ fn wcd_admit(_id: u32, i: usize) -> Option<(usize, u32)> {
 
 #[cfg(feature = "witness")]
 #[inline]
-fn wcd_cas(i: usize, from: u32, to: u32) -> bool {
+fn wcd_cas(i: usize, born: u32, from: u32, to: u32) -> bool {
     WCD_STATE.get(i)
         .compare_exchange(
-            from,
-            to,
+            wcd_cell(born, from),
+            wcd_cell(born, to),
             core::sync::atomic::Ordering::AcqRel,
             core::sync::atomic::Ordering::Relaxed,
         )
@@ -9264,37 +9284,28 @@ fn wcd_cas(i: usize, from: u32, to: u32) -> bool {
 ///
 /// WCD-CLIP1 — `full` is what makes "walked at full coverage" a FACT rather than an inference from
 /// `step`. A collapsed lattice runs `step == 1` (the terminal condition) but a stage-1 pass the
-/// time stop CUT short did NOT reach the box's last row — so sealing `VERIFIED_FULL` + `DONE` on
+/// time stop CUT short did NOT reach the box's last row — so storing `DONE` on
 /// it terminally closes the battery over rows it never adjudicated, and stage 2 never runs to buy
 /// them. The caller passes `full == false` for exactly that case (`clipped && stage 1 && step ==
 /// 1`), which routes it through the stage-1→stage-2 transition below instead: a first verdict, no
-/// `VERIFIED_FULL`, cursor reset, stage 2 owed. Every other pass passes `full == true` and the
+/// `DONE`, cursor reset, stage 2 owed. Every other pass passes `full == true` and the
 /// behaviour is byte-for-byte what it was.
 #[cfg(feature = "witness")]
-fn wcd_commit(i: usize, running: u32, step: usize, full: bool) {
-    let bit = i; /* WINDOWCAP-2: SlotBits index */
-    VERIFIED.set(bit);
+fn wcd_commit(i: usize, born: u32, running: u32, step: usize, full: bool) -> bool {
     #[cfg(feature = "wcg-paygo")]
-    {
-        if step == 1 && full {
-            VERIFIED_FULL.set(bit);
-            WCD_STATE.get(i).store(WCD_ST_DONE, core::sync::atomic::Ordering::Release);
-        } else {
-            // WCD-CHUNK — stage 2 walks the box from the top; the cursor is stage-scoped state and
-            // this transition is where a stage ends with another owed. WCD-CLIP1 routes a clipped
-            // collapsed stage-1 pass here too, so its unwalked rows are owed to stage 2 rather than
-            // sealed away.
+    if !(step == 1 && full) {
+        // WCD-CHUNK — stage 2 walks the box from the top; the cursor is stage-scoped state and
+        // this transition is where a stage ends with another owed. WCD-CLIP1 routes a clipped
+        // collapsed stage-1 pass here too, so its unwalked rows are owed to stage 2 rather than
+        // sealed away. The cursor goes first: the cell publishes it.
+        if WCD_STATE.get(i).load(core::sync::atomic::Ordering::Relaxed) == wcd_cell(born, running) {
             WCD_CUR.get(i).store(0, core::sync::atomic::Ordering::Relaxed);
-            WCD_STATE.get(i).store(WCD_ST_FULL, core::sync::atomic::Ordering::Release);
         }
-        let _ = running;
+        return wcd_cas(i, born, running, WCD_ST_FULL);
     }
-    #[cfg(not(feature = "wcg-paygo"))]
-    {
-        // No chunking on this build, so no time stop and no clip: `full` is always true here.
-        let _ = (running, step, full);
-        WCD_STATE.get(i).store(WCD_ST_DONE, core::sync::atomic::Ordering::Release);
-    }
+    // No chunking off the `wcg-paygo` knob, so no time stop and no clip: `full` is always true there.
+    let _ = (step, full);
+    wcd_cas(i, born, running, WCD_ST_DONE)
 }
 
 /// WC-D — close this window with no further verdict owed, whatever stage asked. The `-> SKIP`
@@ -9304,12 +9315,8 @@ fn wcd_commit(i: usize, running: u32, step: usize, full: bool) {
 /// The out-of-memory SKIP deliberately does NOT use it — an allocation failure is a property of one
 /// instant, not of the row.
 #[cfg(feature = "witness")]
-fn wcd_seal(i: usize) {
-    let bit = i; /* WINDOWCAP-2: SlotBits index */
-    VERIFIED.set(bit);
-    #[cfg(feature = "wcg-paygo")]
-    VERIFIED_FULL.set(bit);
-    WCD_STATE.get(i).store(WCD_ST_DONE, core::sync::atomic::Ordering::Release);
+fn wcd_seal(i: usize, born: u32, from: u32) -> bool {
+    wcd_cas(i, born, from, WCD_ST_DONE)
 }
 
 /// WC-D — hand the reference back with no verdict published and nothing counted.
@@ -9319,15 +9326,19 @@ fn wcd_seal(i: usize) {
 /// [`wcd_release`] only in that it is not arch-gated — every build has these paths, and only x86 has
 /// an interlock.
 #[cfg(feature = "witness")]
-fn wcd_unwind(i: usize, running: u32) {
+fn wcd_unwind(i: usize, born: u32, running: u32) {
+    wcd_cas(i, born, running, wcd_resting(running));
+}
+
+/// WC-D — the resting state a running one came from.
+#[cfg(feature = "witness")]
+fn wcd_resting(running: u32) -> u32 {
     #[cfg(feature = "wcg-paygo")]
-    let resting = if running == WCD_ST_FULL_RUN { WCD_ST_FULL } else { WCD_ST_FIRST };
-    #[cfg(not(feature = "wcg-paygo"))]
-    let resting = {
-        let _ = running;
-        WCD_ST_FIRST
-    };
-    WCD_STATE.get(i).store(resting, core::sync::atomic::Ordering::Release);
+    if running == WCD_ST_FULL_RUN {
+        return WCD_ST_FULL;
+    }
+    let _ = running;
+    WCD_ST_FIRST
 }
 
 /// WC-D — hand this window's verdict back so a later composite can take it again.
@@ -9338,8 +9349,8 @@ fn wcd_unwind(i: usize, running: u32) {
 /// there is no pair to get out of step.
 #[cfg(feature = "witness")] // WMPAR — WCD-TEARDOWN fill half; arch-neutral, see PANEL_FILL_EPOCH
 #[inline]
-fn wcd_release(i: usize, running: u32) {
-    wcd_unwind(i, running);
+fn wcd_release(i: usize, born: u32, running: u32) {
+    wcd_unwind(i, born, running);
 }
 
 /// WC-D/PAYGO — record a declined composite, and keep the window's census current on the wire.
@@ -21182,8 +21193,7 @@ fn stage_window(
     #[cfg(feature = "witness")]
     {
         if r.presented {
-            let bit = r.id as usize;
-            if !VERIFIED.test(bit)
+            if !wcd_verified(r)
                 && !FALLBACK_FIXTURE.swap(true, core::sync::atomic::Ordering::Relaxed)
             {
                 super::wcg::stage_decline(r.id, super::wcg::DECL_FIXTURE);
@@ -23713,6 +23723,13 @@ fn create_inner(
     row.stride = stride;
     row.surf = surf; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let _ = crate::allocator::census::retag_tracked(surf, crate::allocator::census::WINDOW_SURFACE); } // WINDOWSURFTAG (B1030, BP-cores-22): the row's surface is the window's in the census (rename-only: a static or a slot-record interior pointer is not tracked and stays untouched). SAME-LINE fold, line-NEUTRAL
     row.surf_len = surf_len; row.pub_seq = surface::FORGIVE_SEQ.load(core::sync::atomic::Ordering::Acquire); // SURFHOLD: before the row is in the table
+    #[cfg(feature = "witness")]
+    {
+        static BORN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        row.born = BORN.fetch_add(1, core::sync::atomic::Ordering::Relaxed).wrapping_add(1) & (u32::MAX >> 3);
+    }
+    #[cfg(feature = "witness")]
+    let born = row.born;
     row.z = z;
     row.damage_all();
     row.compat = compat;
@@ -23785,18 +23802,14 @@ fn create_inner(
     // where the id demonstrably names something new.
     #[cfg(feature = "witness")]
     if id != WIN_NONE { // WINDOWCAP-2: no latch width
-        VERIFIED.clear(id as usize);
         // WC-D/PAYGO — the terminal latch travels with the first-verdict one, or a recycled id would
         // inherit its predecessor's completed battery and the new window would never be verified at all.
         // The `deferred=`/`emit=` census deliberately does NOT reset: it is a per-ID total for the whole
         // boot, and `emit=` has to stay monotone or the reader's "greatest `emit=` per `win=` supersedes"
         // rule breaks across a recycle.
-        #[cfg(feature = "wcg-paygo")]
-        VERIFIED_FULL.clear(id as usize);
-        // WC-D — the STATE cell is the one that actually re-arms the window; the two bitmasks above
-        // are published flags derived from it. Reset last, so no core can observe a cleared mask
-        // against a stale state.
-        WCD_STATE.get(id as usize).store(WCD_ST_FIRST, core::sync::atomic::Ordering::Release); WCD_RACES.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); WCD_OOM_SAID.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); // WCDFLOOD (SO30) — ⚠ LINE-NEUTRAL append, before this line's first `//`. The OOM-skip latch travels with the verdict latches for the reason the block's own header gives: a recycled id names a DIFFERENT window, and a new tenant that cannot allocate its snapshot must be able to say so once. The ODOMETER (`C2_WCD_SKIPS`) is deliberately NOT reset — it is a span total drained by `comp2_emit`, not a per-id one, and the same "budget is per boot, verdict is per tenant" split `WCD_ABORTS` is left un-cleared for.
+        // WC-D — the STATE cell re-arms the window, and names it (WCD-TENANT): until this store a pass over
+        // the new row is declined, and after it a pass still judging the last tenant cannot move it.
+        WCD_STATE.get(id as usize).store(wcd_cell(born, WCD_ST_FIRST), core::sync::atomic::Ordering::Release); WCD_RACES.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); WCD_OOM_SAID.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); // WCDFLOOD (SO30) — ⚠ LINE-NEUTRAL append, before this line's first `//`. The OOM-skip latch travels with the verdict latches for the reason the block's own header gives: a recycled id names a DIFFERENT window, and a new tenant that cannot allocate its snapshot must be able to say so once. The ODOMETER (`C2_WCD_SKIPS`) is deliberately NOT reset — it is a span total drained by `comp2_emit`, not a per-id one, and the same "budget is per boot, verdict is per tenant" split `WCD_ABORTS` is left un-cleared for.
         // WC-D/PAYGO — `WCD_SAID` travels with them. It is the "this window's census-opening line has
         // been spoken" latch, and leaving it set would let a NEW tenant's first decline fall through
         // to the 2 s cadence gate — silently breaking the guarantee `WCD_SAID`'s own note makes, that
