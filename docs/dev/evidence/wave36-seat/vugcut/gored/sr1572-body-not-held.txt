@@ -1,0 +1,36 @@
+load-gate: load 1.82 avail 15344 MB disk 15G at 03:09:03
+
+running 1 test
+test a_cut_brep_core_does_not_support_holds_the_body_for_later_cuts ... FAILED
+
+failures:
+
+---- a_cut_brep_core_does_not_support_holds_the_body_for_later_cuts stdout ----
+
+thread 'a_cut_brep_core_does_not_support_holds_the_body_for_later_cuts' (5576) panicked at unaos/libs/cad/doc_core/tests/bool.rs:219:5:
+assertion `left == right` failed: [Failure { line: 9, id: "top", fault: Brep(NotClosedForm { a: Cylinder, b: Cylinder }) }]
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_cut_brep_core_does_not_support_holds_the_body_for_later_cuts
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 2.86s
+     Running tests/bool.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut2/debug/build/doc_core/82054fd823eacf53/out/bool-82054fd823eacf53)
+error: test failed, to rerun pass `-p doc_core --test bool`
+error: 1 target failed:
+    `-p doc_core --test bool`

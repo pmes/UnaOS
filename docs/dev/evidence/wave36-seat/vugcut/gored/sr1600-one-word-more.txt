@@ -1,0 +1,12 @@
+mutation in geom_core/src/linalg.rs:
+- let mut adj = alloc::vec![0usize; adj_start[n]];
++ let mut adj = alloc::vec![0usize; adj_start[n] + 1];
+
+rc 101
+test budget_refuses_before_allocating ... FAILED
+thread 'budget_refuses_before_allocating' (29481) panicked at unaos/libs/cad/geom_core/tests/sparse_budget.rs:133:5:
+assertion failed: used <= rb
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p geom_core --test sparse_budget`
+
+restored: sha256 5db356f59285cc2c701a2a0c45694cb43de98a7f9809efd541c4fe119631dbb0 before, 5db356f59285cc2c701a2a0c45694cb43de98a7f9809efd541c4fe119631dbb0 after

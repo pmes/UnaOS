@@ -68,7 +68,7 @@ fn one_word(x: &V, key: &str, line: u32, st: &State) -> Result<(Option<brep_core
     let look = |w: &str| match st.decls.get(w) {
         Some((Kind::Entity, _)) => st.ents.get(w).map(|&i| Look::Entity(i)).unwrap_or(Look::Gone),
         Some(_) => Look::Other,
-        None => Look::Gone,
+        None => st.ents.get(w).map(|&i| Look::Entity(i)).unwrap_or(Look::Gone), // VUG-HOLE-FEATURE (SR1560): a hole's `<id>.bore`
     };
     let name = |i: u32| st.ents.iter().find(|(_, k)| **k == i).map(|(n, _)| n.clone());
     list(x, key, line)?;

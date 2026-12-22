@@ -1,0 +1,14 @@
+mutation in doc_core/src/hole.rs:
+- sink_depth(0.0, r, t)), s(Seg::Point))
++ sink_depth(0.0, r, t)), end)
+
+rc 101
+test a_drill_s_point ... FAILED
+thread 'a_drill_s_point' (32463) panicked at unaos/libs/cad/doc_core/tests/hole.rs:299:5:
+assertion `left == right` failed
+  left: Err("line 16, w1: SourceGone: the word [operand 1 [swept revolve h1.point]] (entity h1.point) is on no face of the body (a later edit removed it, or its entity is gone)")
+ right: Ok("cone at 20.000 20.000")
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.11s
+error: test failed, to rerun pass `-p doc_core --test hole`
+
+restored: sha256 1cd87dfe0612ac685fadb693b4113b0126f9a290b31749250f1810594b3411dd before, 1cd87dfe0612ac685fadb693b4113b0126f9a290b31749250f1810594b3411dd after

@@ -1,0 +1,57 @@
+load-gate: load 5.64 avail 15152 MB disk 28G at 03:40:44
+
+running 9 tests
+test a_table_size_says_it_is_recalled ... ok
+test at_is_in_the_sketch_s_own_frame ... FAILED
+test a_picked_hole_face_mints_its_word ... ok
+test a_hole_that_breaks_out_overlaps_or_runs_deep_is_built_right_or_said ... ok
+test a_hole_is_patterned_driven_and_diffed ... ok
+test the_reader_says_what_a_hole_needs ... ok
+test what_cannot_be_a_hole_is_said_in_a_sentence ... ok
+test each_kind_of_hole_removes_its_closed_form ... FAILED
+test every_hole_word_typed_back_lands_on_its_face ... ok
+
+failures:
+
+---- at_is_in_the_sketch_s_own_frame stdout ----
+
+thread 'at_is_in_the_sketch_s_own_frame' (1539) panicked at unaos/libs/cad/doc_core/tests/hole.rs:110:9:
+line 12, h1: Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- each_kind_of_hole_removes_its_closed_form stdout ----
+through, d 6.6: removes 342.11943997590424 want 342.11943997592846 (of the body 4.0358827391173693e-16)
+ISO 273 medium M6: removes 342.11943997590424 want 342.11943997592846 (of the body 4.0358827391173693e-16)
+blind 7 deep: removes 239.48360798314388 want 239.48360798314994 (of the body 1.0089706847793423e-16)
+counterbored 11 x 6.5: removes 737.4574595036538 want 737.457459503668 (of the body 2.3684757858670006e-16)
+blind counterbored: removes 456.1592533012299 want 456.1592533012379 (of the body 1.3358203432289884e-16)
+countersunk 12 at 90: removes 438.30872384357644 want 438.30872384354075 (of the body 5.949611174097906e-16)
+countersunk 12 at 82: removes 452.77255325047736 want 452.77255325044314 (of the body 5.7032896923677375e-16)
+countersunk 12 at 120: removes 397.654348910095 want 397.6543489100518 (of the body 7.200166389035682e-16)
+
+thread 'each_kind_of_hole_removes_its_closed_form' (1540) panicked at unaos/libs/cad/doc_core/tests/hole.rs:43:5:
+hole h1 on=plate face=[extrude cap_start 0 0] at=[30 20] d=6.6 depth=4
+: line 12, h1: Hole: the hole does not cut the face [extrude cap_start 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter
+
+
+failures:
+    at_is_in_the_sketch_s_own_frame
+    each_kind_of_hole_removes_its_closed_form
+
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.58s
+     Running tests/hole.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut2/debug/build/doc_core/e36c730ff1360ddd/out/hole-e36c730ff1360ddd)
+error: test failed, to rerun pass `-p doc_core --test hole`
+error: 1 target failed:
+    `-p doc_core --test hole`

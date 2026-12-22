@@ -1,0 +1,23 @@
+mutation in brep_core/src/bool/near.rs:
+-         if s.distance(p) > reach + tol.lin || outside(within, p) > reach + tol.lin {
+            continue;
+        }
+        if reach <= tol.lin {
+            return false;
+        }
+        // The side
++         if s.distance(p) > reach || outside(within, p) > reach {
+            continue;
+        }
+        if reach <= tol.lin * 1e-3 {
+            return false;
+        }
+        // The side
+
+rc 101
+test a_patch_that_touches_stays_refused ... FAILED
+thread 'a_patch_that_touches_stays_refused' (392) panicked at unaos/libs/cad/brep_core/tests/cross.rs:496:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.10s
+error: test failed, to rerun pass `-p brep_core --test cross`
+
+restored: sha256 6857c91a55cde4271453fd73ed9f43a4dbd3bdd9d5d2f79010bcdfceddc4fe79 before, 6857c91a55cde4271453fd73ed9f43a4dbd3bdd9d5d2f79010bcdfceddc4fe79 after

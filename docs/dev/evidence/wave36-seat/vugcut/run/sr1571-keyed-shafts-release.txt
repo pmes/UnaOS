@@ -1,0 +1,82 @@
+load-gate: load 1.24 avail 15490 MB disk 16G at 02:12:43
+   Compiling libm v0.2.16
+   Compiling yuv_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/media/yuv_core)
+   Compiling vp8_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/media/vp8_core)
+   Compiling raw_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/media/raw_core)
+   Compiling pixel_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/media/pixel_core)
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/geom_core)
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling crypto_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/sys/crypto_core)
+   Compiling git_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/vcs/git_core)
+   Compiling font_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/text/font_core)
+   Compiling svg_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/media/svg_core)
+   Compiling zip_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/fs/zip_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/mesh_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/sketch_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+   Compiling probe_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/media/probe_core)
+   Compiling palette_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/sys/palette_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/material_core)
+   Compiling scan_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/scan_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/volmesh_core)
+   Compiling fea_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/fea_core)
+   Compiling make_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/make_core)
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+    Finished `release` profile [optimized] target(s) in 56.40s
+     Running tests/keyway.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut2/release/build/doc_core/7ba79e32d3a38665/out/keyway-7ba79e32d3a38665)
+
+running 1 test
+== bent, closed keyway, dressed, h 4 q2
+meshing: about 18962 to 75848 elements, about 149 to 593 MB, minutes
+h 0: 30060 T10, 21.5 s; peak 72.502 MPa at (30.587, 0.108, -8.089), patch gap 0.079
+  129153 DOF; meshed at 13.1 s; general mesh: 43051 nodes (5663 corners), 30060 T10, dihedral 5.00 .. 173.43 deg, min face angle 21.22 deg, volume 19394.792348 mm3 (body 19395.004014); 18 round(s), 234 quality insertions, 37 relocations, 2 peeled, 22 untangling moves, 62 bad left
+  the recovered and reported peaks agree within 7.92 % on the elements around the peak
+  the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+  keyway floor edge: von Mises 19.529 at [6.670, -2.000, 9.500], patch gap there 0.215; r 8 at x 45: mean sxx 0.8481 against F / A 4.9736
+== pulled, closed keyway, plain shoulder, h 4 q2
+meshing: about 2588 to 10354 elements, about 21 to 81 MB, minutes
+h 0: 5050 T10, 1.5 s; peak 7.257 MPa at (31.155, -6.733, 4.320), patch gap 0.185
+  24213 DOF; meshed at 0.4 s; general mesh: 8071 nodes (1183 corners), 5050 T10, dihedral 10.05 .. 165.70 deg, min face angle 25.57 deg, volume 19407.714478 mm3 (body 19408.001308); 1 round(s), 58 quality insertions, 2 relocations, 1 peeled, 0 untangling moves, 0 bad left
+  the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it
+  keyway floor edge: von Mises 2.720 at [6.000, -2.000, 9.500], patch gap there 0.147; r 8 at x 45: mean sxx 4.9718 against F / A 4.9736
+== pulled, closed keyway, dressed, h 4 q2
+meshing: about 18962 to 75848 elements, about 149 to 593 MB, minutes
+h 0: 30060 T10, 21.3 s; peak 11.250 MPa at (30.720, -2.436, -7.662), patch gap 0.062
+  129153 DOF; meshed at 13.1 s; general mesh: 43051 nodes (5663 corners), 30060 T10, dihedral 5.00 .. 173.43 deg, min face angle 21.22 deg, volume 19394.792348 mm3 (body 19395.004014); 18 round(s), 234 quality insertions, 37 relocations, 2 peeled, 22 untangling moves, 62 bad left
+  the recovered and reported peaks agree within 6.17 % on the elements around the peak
+  the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+  keyway floor edge: von Mises 2.638 at [23.352, -2.000, 9.500], patch gap there 0.133; r 8 at x 45: mean sxx 4.9733 against F / A 4.9736
+== pulled, run-out keyway, dressed, h 4 q2
+meshing: about 18955 to 75820 elements, about 149 to 593 MB, minutes
+h 0: 25876 T10, 11.5 s; peak 11.511 MPa at (30.530, -7.213, -3.723), patch gap 0.172
+  111930 DOF; meshed at 4.7 s; general mesh: 37310 nodes (4938 corners), 25876 T10, dihedral 5.00 .. 174.81 deg, min face angle 21.05 deg, volume 19345.922185 mm3 (body 19346.119802); 9 round(s), 236 quality insertions, 45 relocations, 1 peeled, 26 untangling moves, 101 bad left
+  5 mid nodes were moved off a curved face to keep their elements valid, at most 0.0082 mm (0.83 % of the local radius)
+  the recovered and reported peaks agree within 17.2 % on the elements around the peak
+  the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+  keyway floor edge: von Mises 2.731 at [23.392, -2.000, 9.500], patch gap there 0.108; r 8 at x 45: mean sxx 4.9725 against F / A 4.9736
+== pulled, closed keyway, dressed, h 2 q4
+test the_keyed_shafts_study has been running for over 60 seconds
+meshing: about 193127 to 772508 elements, about 1509 to 6036 MB, tens of minutes or more
+h 0: 90287 T10, 33.3 s; peak 11.451 MPa at (30.732, 6.254, 5.047), patch gap 0.042
+  387174 DOF; meshed at 3.7 s; general mesh: 129058 nodes (16978 corners), 90287 T10, dihedral 5.00 .. 175.30 deg, min face angle 21.44 deg, volume 19394.986530 mm3 (body 19395.004014); 1 round(s), 544 quality insertions, 95 relocations, 4 peeled, 6 untangling moves, 86 bad left
+  the recovered and reported peaks agree within 4.18 % on the elements around the peak
+  the peak was not checked on a coarser mesh: that mesh would be past the automatic limit of 20000 degrees of freedom; ask for the check
+  keyway floor edge: von Mises 2.846 at [22.000, -2.000, 9.500], patch gap there 0.072; r 8 at x 45: mean sxx 4.9728 against F / A 4.9736
+== the mesher's reproduction as a document, h 2 q4
+meshing: about 28212 to 112848 elements, about 221 to 882 MB, minutes
+h 2: 52183 T10, 17.3 s; peak 4.209 MPa at (0.000, 9.039, -7.893), patch gap 0.089
+  227388 DOF; meshed at 2.2 s; general mesh: 75796 nodes (10216 corners), 52183 T10, dihedral 10.02 .. 165.47 deg, min face angle 25.29 deg, volume 26316.739582 mm3 (body 26316.749975); 2 round(s), 230 quality insertions, 31 relocations, 0 peeled, 0 untangling moves, 37 bad left
+  the highest stress is where a held face or point meets the free part, where the stress does not settle as the mesh is refined; it is not a reliable number: read the stress a little away from it
+  mean sxx at mid length 2.2800 against F / A 2.2799; floor edge 2.303 at [15.500, -2.000, 8.500], patch gap 0.003
+test the_keyed_shafts_study ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 106.47s
+

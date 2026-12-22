@@ -85,11 +85,15 @@ fn corner(
             return Err(refuse("oblique"));
         }
     }
+    // The box corner (convex) or a pocket's (all three edges concave, VUG-BREP-3-CORNER-CONCAVE by SR1601): every edge runs
+    // against, or every edge along, the outward normal of the face it is not in. A mix is another corner.
+    let mut along = 0;
     for (k, &f) in faces.iter().enumerate() {
         let e = at.iter().copied().find(|&e| !uses[e as usize].iter().any(|u| u.0 == f)).ok_or(refuse("oblique"))?;
-        if !(n[k].dot(away(b, e, v)?) < 0.0) {
-            return Err(refuse("concave"));
-        }
+        along += !(n[k].dot(away(b, e, v)?) < 0.0) as u32;
+    }
+    if along != 0 && along != 3 {
+        return Err(refuse("concave"));
     }
     if let Kind::Chamfer { d1, d2 } = kind {
         if libm::fabs(d1 - d2) > tol.lin {
@@ -119,19 +123,20 @@ pub(super) fn corner_vertex(
     Ok(x)
 }
 
-/// Each corner's patch: the sphere octant (fillet) or the mitre triangle (chamfer), bounded by its three end edges.
+/// Each corner's patch: the sphere octant (fillet) or the mitre triangle (chamfer), bounded by its three end edges. A
+/// pocket's corner (`concave`) is the same patch about the same centre, in the void, facing the other way (SR1601).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn corner_patches(
     b: &Brep,
     w: &mut Brep,
     lists: &mut Vec<Vec<Vec<(u32, bool)>>>,
     blends: &mut Vec<(u32, u32)>,
-    patches: Vec<(u32, Vec<(u32, bool)>, Vec<Vec3>, u32)>,
+    patches: Vec<(u32, Vec<(u32, bool)>, Vec<Vec3>, u32, bool)>,
     kind: Kind,
     rho: f64,
     op: OpKind,
 ) -> Result<(), Refusal> {
-    for (v, ces, d, f1) in patches {
+    for (v, ces, d, f1, concave) in patches {
         if ces.len() != 3 || d.len() != 3 {
             return Err(Refusal::BadRef { what: "fillet corner patch" });
         }
@@ -149,10 +154,11 @@ pub(super) fn corner_patches(
             }
             Kind::Chamfer { .. } => {
                 let o = vx.p + (d[0] + d[1]) * rho;
-                (Surface::Plane { f: Frame::new(o, -(d[0] + d[1] + d[2]), d[0] - d[1])? }, None)
+                let out = d[0] + d[1] + d[2];
+                (Surface::Plane { f: Frame::new(o, if concave { out } else { -out }, d[0] - d[1])? }, None)
             }
         };
-        let pf = w.add_face(Name { op, role: Role::Blend, a, b: 0 }, surface, false, uv, &[]);
+        let pf = w.add_face(Name { op, role: Role::Blend, a, b: 0 }, surface, concave && uv.is_some(), uv, &[]);
         lists.push(vec![lp]);
         blends.push((pf, f1));
     }

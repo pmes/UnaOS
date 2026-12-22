@@ -1,0 +1,53 @@
+load-gate: load 5.97 avail 14846 MB disk 28G at 03:39:02
+
+running 9 tests
+test a_picked_hole_face_mints_its_word ... FAILED
+test a_table_size_says_it_is_recalled ... ok
+test at_is_in_the_sketch_s_own_frame ... ok
+test a_hole_is_patterned_driven_and_diffed ... ok
+test the_reader_says_what_a_hole_needs ... ok
+test each_kind_of_hole_removes_its_closed_form ... ok
+test a_hole_that_breaks_out_overlaps_or_runs_deep_is_built_right_or_said ... ok
+test what_cannot_be_a_hole_is_said_in_a_sentence ... ok
+test every_hole_word_typed_back_lands_on_its_face ... FAILED
+
+failures:
+
+---- a_picked_hole_face_mints_its_word stdout ----
+
+thread 'a_picked_hole_face_mints_its_word' (28659) panicked at unaos/libs/cad/doc_core/tests/hole.rs:186:5:
+assertion `left == right` failed
+  left: ["[operand 1 [swept revolve h1.bottom]]", "[operand 1 [swept revolve h1.cbore-floor]]"]
+ right: ["[operand 1 [swept revolve h1.bore]]", "[operand 1 [swept revolve h1.bottom]]", "[operand 1 [swept revolve h1.cbore-floor]]", "[operand 1 [swept revolve h1.cbore]]"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- every_hole_word_typed_back_lands_on_its_face stdout ----
+as made: [operand 1 [swept revolve h1.bore]] -> Err("line 16, w1: AmbiguousFace: the face [operand 1 [swept revolve h1.bore]] is 2 faces of the body; choose one: [piece [operand 0 [operand 1 [swept revolve h1.cbore]]] [touch [operand 0 [operand 0 [extrude cap_end 0 0]]] [operand 0 [operand 1 [swept revolve h1.cbore-floor]]]]] (103.6 mm^2, touches [operand 0 [operand 0 [extrude cap_end 0 0]]]) or [piece [operand 0 [operand 1 [swept revolve h1.cbore]]] [touch [operand 0 [operand 1 [swept revolve h1.cbore-floor]]] [operand 0 [operand 1 [swept revolve h1.bottom]]]]] (103.6 mm^2, touches [operand 0 [operand 1 [swept revolve h1.bottom]]]); the body's other faces are [operand 0 [operand 0 [extrude cap_start 0 0]]], [operand 0 [operand 0 [extrude cap_end 0 0]]], [operand 0 [operand 0 [swept extrude l1]]], [operand 0 [operand 0 [swept extrude l2]]], [operand 0 [operand 0 [swept extrude l3]]], [operand 0 [operand 0 [swept extrude l4]]], [operand 0 [operand 1 [swept revolve h1.cbore-floor]]], [operand 0 [operand 1 [swept revolve h1.bottom]]], [operand 1 [swept revolve h2.csink]], [operand 1 [swept revolve h2.bore]]")
+
+thread 'every_hole_word_typed_back_lands_on_its_face' (28668) panicked at unaos/libs/cad/doc_core/tests/hole.rs:166:13:
+assertion `left == right` failed: as made: [operand 1 [swept revolve h1.bore]]
+  left: Err("line 16, w1: AmbiguousFace: the face [operand 1 [swept revolve h1.bore]] is 2 faces of the body; choose one: [piece [operand 0 [operand 1 [swept revolve h1.cbore]]] [touch [operand 0 [operand 0 [extrude cap_end 0 0]]] [operand 0 [operand 1 [swept revolve h1.cbore-floor]]]]] (103.6 mm^2, touches [operand 0 [operand 0 [extrude cap_end 0 0]]]) or [piece [operand 0 [operand 1 [swept revolve h1.cbore]]] [touch [operand 0 [operand 1 [swept revolve h1.cbore-floor]]] [operand 0 [operand 1 [swept revolve h1.bottom]]]]] (103.6 mm^2, touches [operand 0 [operand 1 [swept revolve h1.bottom]]]); the body's other faces are [operand 0 [operand 0 [extrude cap_start 0 0]]], [operand 0 [operand 0 [extrude cap_end 0 0]]], [operand 0 [operand 0 [swept extrude l1]]], [operand 0 [operand 0 [swept extrude l2]]], [operand 0 [operand 0 [swept extrude l3]]], [operand 0 [operand 0 [swept extrude l4]]], [operand 0 [operand 1 [swept revolve h1.cbore-floor]]], [operand 0 [operand 1 [swept revolve h1.bottom]]], [operand 1 [swept revolve h2.csink]], [operand 1 [swept revolve h2.bore]]")
+ right: Ok("cylinder r 3.3000 at 20.000 20.000")
+
+
+failures:
+    a_picked_hole_face_mints_its_word
+    every_hole_word_typed_back_lands_on_its_face
+
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 5.63s
+     Running tests/hole.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut2/debug/build/doc_core/e36c730ff1360ddd/out/hole-e36c730ff1360ddd)
+error: test failed, to rerun pass `-p doc_core --test hole`
+error: 1 target failed:
+    `-p doc_core --test hole`

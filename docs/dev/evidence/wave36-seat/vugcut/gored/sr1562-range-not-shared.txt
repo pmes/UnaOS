@@ -1,0 +1,14 @@
+mutation in brep_core/src/bool/mod.rs:
+- Curve::CylCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
++ Curve::CylCyl(_) => (t0, t1),
+
+rc 101
+test a_cross_drilled_shaft_goes_through_step_to_the_bit ... FAILED
+thread 'a_cross_drilled_shaft_goes_through_step_to_the_bit' (14525) panicked at unaos/libs/cad/step_core/tests/cross.rs:43:9:
+assertion `left == right` failed: the volume to the bit
+  left: 4675041335295889080
+ right: 4675041335295889073
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+error: test failed, to rerun pass `-p step_core --test cross`
+
+restored: sha256 f23d7393daab9f922fbcb3d7c581ab97f73019ad03b91347da1a585b5114c1f4 before, f23d7393daab9f922fbcb3d7c581ab97f73019ad03b91347da1a585b5114c1f4 after

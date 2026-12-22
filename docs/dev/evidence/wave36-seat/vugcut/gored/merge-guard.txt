@@ -1,0 +1,13 @@
+
+running 7 tests
+test a_cut_face_another_cut_does_not_touch ... ok
+test a_keyway_across_the_seam ... ok
+test every_uncut_cylinder_face_is_its_box ... ok
+test the_refusals_say_what_to_do ... ok
+test a_run_out_keyway ... ok
+test a_keyway_away_from_the_seam ... ok
+test a_second_keyway_into_the_cut_face ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+

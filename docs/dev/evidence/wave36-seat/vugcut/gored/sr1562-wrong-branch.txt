@@ -1,0 +1,11 @@
+mutation in brep_core/src/cylcyl.rs:
+- if (w.dot(k.p) > 0.0) != self.c.far {
++ if (w.dot(k.p) > 0.0) == self.c.far {
+
+rc 101
+test containment_is_the_exact_curve_s ... FAILED
+thread 'containment_is_the_exact_curve_s' (13214) panicked at unaos/libs/cad/brep_core/tests/cross.rs:243:91:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p brep_core --test cross`
+
+restored: sha256 e190ddef5910fe5bdb87b24e5268371b62b631b456bff83c0f1e05541e7ef458 before, e190ddef5910fe5bdb87b24e5268371b62b631b456bff83c0f1e05541e7ef458 after

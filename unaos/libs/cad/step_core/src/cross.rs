@@ -1,0 +1,97 @@
+//! CHARTER: Vug (CODEX §2, 3D) — shared-core: step_core's cylinder / cylinder section (CUT-CROSS, LEDGER SR1562): the edge of
+//! a cross hole or of a round keyway end, out and back.
+//!
+//! AP214 has no such curve. It has INTERSECTION_CURVE: a 3D curve and the two surfaces it is the intersection of. So the
+//! edge is written as one: a cubic B-spline through the exact curve (its points and its tangents, one cubic per step of
+//! t, the step halved until the deviation is at most a tenth of Tol.lin) for a reader that has only splines, and both
+//! CYLINDRICAL_SURFACEs, from which the section is exact. The largest deviation measured stands in the entity's name.
+//! Read back, the curve is the surfaces' own section again and the spline only says which of the two branches, and which
+//! way it runs; a spline that is not on it within Tol.lin is refused, and so is any other pair of surfaces, by name.
+
+use crate::Refusal;
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use brep_core::{Curve, CylCyl, Frame, Intersection, NurbsCurve, Surface, Tol, intersect};
+
+/// The spline's points per cubic at which its deviation is measured.
+const PROBES: usize = 8;
+
+fn hermite(c: &CylCyl, t0: f64, t1: f64, n: usize) -> Result<NurbsCurve, brep_core::Refusal> {
+    let at = |i: usize| if i == n { t1 } else { t0 + (t1 - t0) * i as f64 / n as f64 };
+    let (mut ctrl, mut knots) = (alloc::vec![c.point(t0)], alloc::vec![t0; 4]);
+    for i in 0..n {
+        let (a, b) = (at(i), at(i + 1));
+        let ((p, dp, _), (q, dq, _)) = (c.eval(a), c.eval(b));
+        let h = (b - a) / 3.0;
+        ctrl.extend([p + dp * h, q - dq * h]);
+        if i + 1 < n {
+            knots.extend([b; 2]);
+        }
+    }
+    ctrl.push(c.point(t1));
+    knots.extend([t1; 4]);
+    let w = alloc::vec![1.0; ctrl.len()];
+    NurbsCurve::new(3, knots, ctrl, w)
+}
+
+/// The spline over [t0, t1] and the largest distance measured from it to the exact curve at the same parameter.
+pub(crate) fn spline(c: &CylCyl, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
+    let mut n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    loop {
+        let s = hermite(c, t0, t1, n).map_err(|_| Refusal::Unwritable { what: "a cylinder / cylinder section edge" })?;
+        let m = n * PROBES;
+        let off = (1..m).map(|i| t0 + (t1 - t0) * i as f64 / m as f64).map(|t| s.point(t).dist(c.point(t))).fold(0.0, f64::max);
+        if off <= tol.lin * 0.1 {
+            return Ok((s, off));
+        }
+        if n > 1 << 12 {
+            return Err(Refusal::Unwritable { what: "a cylinder / cylinder section edge no spline of 4096 cubics follows to a tenth of the tolerance" });
+        }
+        n *= 2;
+    }
+}
+
+/// The entity's name: what it is and the spline's measured deviation.
+pub(crate) fn label(off: f64) -> String {
+    format!("section of two cylinders; the spline is within {off:.1e} mm of it")
+}
+
+/// The two cylinders of a section, the smaller first, each in the frame its face's surface is written in.
+pub(crate) fn cylinders(c: &CylCyl) -> [Surface; 2] {
+    [Surface::Cylinder { f: c.f, r: c.r }, Surface::Cylinder { f: c.g, r: c.big }]
+}
+
+/// The exact section the surfaces have along `spline` (module doc), or what is wrong with it.
+pub(crate) fn exact(spline: &NurbsCurve, s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
+    if !s.iter().all(|x| matches!(x, Surface::Cylinder { .. })) {
+        return Err(format!("INTERSECTION_CURVE of a {:?} and a {:?}", s[0].kind(), s[1].kind()));
+    }
+    let cs = match intersect(&s[0], &s[1], tol) {
+        Ok(Intersection::Curves(cs)) => cs,
+        Ok(_) => return Err(String::from("INTERSECTION_CURVE of two cylinders that do not cross")),
+        Err(e) => return Err(format!("INTERSECTION_CURVE of two cylinders: {e:?}")),
+    };
+    let (lo, hi) = spline.range();
+    let n = 8 * spline.ctrl().len();
+    let pts: Vec<_> = (0..=n).map(|i| spline.point(lo + (hi - lo) * i as f64 / n as f64)).collect();
+    let mut best: Option<(f64, CylCyl)> = None;
+    for c in cs {
+        let Curve::CylCyl(c) = c else { return Err(String::from("INTERSECTION_CURVE of two parallel cylinders")) };
+        let off = pts.iter().map(|p| c.dist(*p)).fold(0.0, f64::max);
+        if best.map_or(true, |b| off < b.0) {
+            best = Some((off, *c));
+        }
+    }
+    match best {
+        Some((off, c)) if off <= tol.lin => {
+            // Against t: the same points in the frame turned over run the other way.
+            let along = (pts[1] - pts[0]).dot(c.eval(c.param(pts[0])).1) > 0.0;
+            let f = Frame { o: c.f.o, x: c.f.x, y: -c.f.y, z: -c.f.z };
+            Ok(Curve::CylCyl(Box::new(if along { c } else { CylCyl { f, far: !c.far, ..c } })))
+        }
+        Some((off, _)) => Err(format!("INTERSECTION_CURVE whose curve is {off:.1e} mm off its two cylinders' section")),
+        None => Err(String::from("INTERSECTION_CURVE with no section")),
+    }
+}

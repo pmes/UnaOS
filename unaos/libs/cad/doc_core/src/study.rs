@@ -504,16 +504,39 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
         ),
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
-            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle",
-            s.id, s.line, word_of(s, *edge, "edge")
+            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle{}",
+            s.id, s.line, word_of(s, *edge, "edge"),
+            // CUT-CROSS (SR1562): a cross hole's or a round keyway end's edge (owed CROSS-MESH).
+            if s.body.edges.iter().any(|e| e.id == *edge && matches!(e.curve, brep_core::Curve::CylCyl(_))) {
+                "; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied"
+            } else {
+                ""
+            }
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
-            "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees",
-            s.id, s.line, word_of(s, *edge, "edge"), volmesh_core::MIN_EDGE_DIHEDRAL_DEG
+            "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",
+            s.id, s.line, word_of(s, *edge, "edge"), volmesh_core::MIN_EDGE_DIHEDRAL_DEG,
+            // CUT-CURVED (SR1559): a cut wider than half the shaft (a usual keyway's 80 degrees meshes: SR1570).
+            if cut_at(&s.body, *edge) {
+                alloc::format!(
+                    "; the cut's wall meets the shaft at {degrees:.2} degrees; the mesher takes convex edges of {} degrees or more: this part can be modelled and exported but not yet studied",
+                    volmesh_core::MIN_EDGE_DIHEDRAL_DEG
+                )
+            } else {
+                String::new()
+            }
         ),
         MeshRefusal::SharpFaceCorner { face, vertex, degrees } => alloc::format!(
-            "study {} (line {}) did not mesh: SharpFaceCorner: {} has a {degrees:.2} degree corner at {}; the general mesher takes face corners of at least {} degrees",
-            s.id, s.line, word_of(s, *face, "face"), word_of(s, *vertex, "vertex"), volmesh_core::MIN_GENERAL_CORNER_DEG
+            "study {} (line {}) did not mesh: SharpFaceCorner: {} has a {degrees:.2} degree corner at {}; the general mesher takes face corners of at least {} degrees{}",
+            s.id, s.line, word_of(s, *face, "face"), word_of(s, *vertex, "vertex"), volmesh_core::MIN_GENERAL_CORNER_DEG,
+            if cut_at(&s.body, *vertex) {
+                alloc::format!(
+                    "; the cut into the shaft leaves a {degrees:.2} degree corner; the mesher takes face corners of {} degrees or more: this part can be modelled and exported but not yet studied",
+                    volmesh_core::MIN_GENERAL_CORNER_DEG
+                )
+            } else {
+                String::new()
+            }
         ),
         MeshRefusal::NotSwept { id, op } => alloc::format!(
             "study {} (line {}) did not mesh: NotSwept: the body holds {}, which the {op:?} did not make",
@@ -951,4 +974,17 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
     let params = MeshParams { h: s.h, max_elements: u64::MAX };
     let field = SizeField { per_quarter_turn: s.quarter, faces: Vec::new(), grade: STUDY_GENERAL_GRADE };
     Some(volmesh_core::general_forecast(&s.body, &params, &field, tol).map(|fc| spelled_forecast(s, fc)))
+}
+
+/// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a
+/// slot's, a part-way flat's), so a mesher refusal there is said as what it means for the part today.
+fn cut_at(b: &brep_core::Brep, id: brep_core::Id) -> bool {
+    let edges: Vec<usize> = match b.edges.iter().position(|e| e.id == id) {
+        Some(k) => alloc::vec![k],
+        None => match b.vertices.iter().position(|v| v.id == id) {
+            Some(v) => (0..b.edges.len()).filter(|&k| b.edges[k].v.contains(&(v as u32))).collect(),
+            None => return false,
+        },
+    };
+    b.coedges.iter().any(|c| edges.contains(&(c.edge as usize)) && brep_core::trim::is_cut(b, b.loops[c.loop_ as usize].face))
 }

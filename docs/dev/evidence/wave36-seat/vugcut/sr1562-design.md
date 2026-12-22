@@ -1,0 +1,18 @@
+SR1562 CUT-CROSS design (SR1600 is committed, 6cbf53b55: the 144 bytes are 48 + 96 allocated by libtest's main thread).
+
+ALIGN. (a) CODEX: Vug, 3D/CAD. (b) one core, unaos/libs/cad/brep_core (no_std, no dependency), linked by the host face and the UnaOS face; doc_core takes the statement, step_core the file; vugface_core only the key's sentence. Nothing lands outside the cores. (c) BP-vug-1, 2 and 4 kept (f64, the caller's Tol, pure); BP-vug-6 kept (STEP); the sheet's CUT-CROSS clause is rewritten. (d) LAWS 3, 5, 8.
+
+THE CURVE. Hole cylinder (axis f, radius r) and shaft (axis g, radius R), any angle a between the axes, axes d apart. P(t) = f.o + r e(t) + s(t) f.z, s the near or far root of |P across g|^2 = R^2; the root is sqrt(R^2 - h(t)^2) / sin a with h = d + r cos t. Exact (evaluated to rounding, no fit) at any angle and offset with r + d < R - Tol. Refused by name: r + d >= R, which includes a hole as wide as the shaft. d >= R + r becomes Empty.
+
+EXTENDED, NOT COPIED: surface::intersect gains the case; Curve gains one kind, CylCyl (new file src/cylcyl.rs); trim.rs's one walk of a cut face takes the new co-edge; split.rs split_cut and THE dart arrangement carry it (a sampled polyline only for order, containment and a sample point; the exact curve for in-face and mass). The hole's wall is one face between two full-turn curves, closed by its seam; the shaft face gets an inner loop, or the hole in its outer loop across the seam. Names are the existing face words, unchanged.
+MASS: Green in (u, v), 16-point Gauss, pieces of at most min(pi/4, 1.6 acosh((R - d) / r)). Measured in scratch against 8R/3 ((R^2 + r^2) E - (R^2 - r^2) K): 1e-15 at r/R 0.25 to 0.999 (pi/4 pieces alone: 2e-12 at 0.999).
+TESS: earcut in the unrolled plane, then interior edges halved until none passes the chord step (watertight: only interior edges split).
+A face with no such edge takes today's code; the digests of the 20 .vug fixtures must not move.
+LATER CUTS: a later body near a CylCyl edge is cleared by a bounded distance test, else refused in a sentence. An ellipse section that reaches neither face's box is skipped instead of refused (a tilted hole's far plane).
+STEP: INTERSECTION_CURVE over a cubic B-spline with its measured deviation in the name, both surfaces listed; read back to the exact kind from the two surfaces, volume to the bit.
+ROUND-END KEYWAY: the same curve (half turns, d = 0) joined to the straight generators; no extra kind.
+HOLE STATEMENT: on=<round face> at=[s deg], s in mm along the face's axis from its frame, deg about it; square to the axis; depth from the crown; plain and counterbored. A countersink in a round face (cone / cylinder) stays refused in a sentence.
+OLD -> NEW pins: doc_core hole.rs:233 and vugface_core hole.rs:81 (the round-face refusals). Unmoved: brep_core curves.rs:101 and doc_core hole.rs:272, both equal radii, which stay NotClosedForm.
+
+THE MESH, READ TODAY: volmesh_core refuses every such body, UnsupportedCurve (surface.rs:338: lines and circles only). So a studied cross-drilled shaft needs volmesh_core, which is not mine: the edge as a chain (surface.rs edge_box, the size field's circle sources, chain) and as a curved 2D segment on both faces (surface.rs face_dom, profile.rs Seg / Curve with cdt.rs's midpoint splits, general_curved.rs:175). I have not prototyped it.
+ASK: 1. the brep / STEP / document part as above. 2. For the study: grant me those volmesh_core lines as a separate commit after the brep part, its digest pins unmoved, or give it to the mesher's executor and I record the study as owed (CROSS-MESH). I prefer the grant.

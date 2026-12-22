@@ -140,6 +140,10 @@ pub fn row_text(line: &str, s: &Stmt) -> String {
         Some(h) => h,
         None => words.join(" "),
     };
+    // VUG-HOLE-FEATURE (SR1560): a table size says its diameter, the standard by number and that it is recalled.
+    if let Stmt::Hole { hole: doc_core::hole::Hole { size: size @ doc_core::hole::Size::Iso { .. }, .. }, .. } = bare(s) {
+        out.push_str(&format!(" = {}", size.words()));
+    }
     if let Some(m) = exprs {
         let plain = stmt_text(s.plain());
         let vals: Vec<String> = m
@@ -275,6 +279,7 @@ fn value_keys(s: &Stmt) -> &'static [&'static str] {
         Stmt::Revolve { .. } => &["angle"],
         Stmt::Fillet { .. } => &["r"],
         Stmt::Chamfer { .. } => &["d1", "d2"],
+        Stmt::Hole { hole: doc_core::hole::Hole { size: doc_core::hole::Size::Mm(_), .. }, .. } => &["d"], // VUG-HOLE-FEATURE (SR1560)
         // VUGPATTERN (SR1351): the count, then the pair's second value (a linear step in mm, a circular step in degrees).
         Stmt::Pattern { kind: doc_core::PatternKind::Linear { .. }, .. } => &["count", "spacing"],
         Stmt::Pattern { kind: doc_core::PatternKind::Circular { .. }, .. } => &["count", "angle"],

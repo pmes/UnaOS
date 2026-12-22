@@ -223,6 +223,7 @@ impl core::fmt::Display for Failure {
                 write!(f, "SourceGone: {what} on no face of the body (a later edit removed it, or its entity is gone)")
             }
             Fault::BadFaceWord { name, what } => write!(f, "BadFaceWord: the face word [{name}] does not read: {what}"),
+            Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
             Fault::Material(e) => write!(f, "Material: {e}"),
             Fault::Upstream(u) => write!(f, "Upstream: waits on {u}, which did not replay"),
             other => write!(f, "{:?}", other),

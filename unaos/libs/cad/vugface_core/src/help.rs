@@ -29,6 +29,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("wheel / pinch", "zoom to the cursor"),
     ("f / Shift+f", "fillet / chamfer the body edge under the cursor (a click re-picks): type r (chamfer d1,d2), Enter; Esc cancels"), // VUGFACEFILLET (SR511)
     ("w", "shell: hollow the body to a wall, opening the face under the cursor (a click re-picks): type the wall, Enter; Esc cancels"), // SHELL (SR1553)
+    ("b", "hole: bore into the flat or round face under the cursor, at the nearest half millimetre, on a round face the nearest 5 degrees (a click re-picks): type the diameter or a thread (6.6 or M6), then a comma and the depth (none: through), Enter; Esc cancels"), // VUG-HOLE-FEATURE (SR1560)
     // VUGFACEPHOTO (SR506): a photo on graph paper opens as its measured sketch over the dimmed photo.
     ("i", "ask Vein for design intent on the photo's sketch (over the bus; the corner shows the request, then the proposals or the refusal)"), // VUGFACEINTENTSEND (SR514)
     ("Tab", "focus the next proposal; on the panel's fix card, the next choice"),

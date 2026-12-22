@@ -1,0 +1,596 @@
+//! CHARTER: Vug (CODEX §2, 3D) — shared-core: brep_core boolean step 5, the split of one face by its sections and imprints
+//! (moved unchanged out of src/bool.rs by VUGCUT, LEDGER SR1559: the file was past the 1,500-line cap).
+
+use super::*;
+use crate::trim::{Bow, Piece, cycle_holds, signed_area};
+
+/// The sub-faces of operand `k`'s face `fi`, split by its sections and imprints.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn face_subs(
+    src: &Brep,
+    k: usize,
+    fi: usize,
+    g: &FaceGeo,
+    fedges: &[u32],
+    pieces: &[Vec<(u32, bool)>],
+    secs: &[u32],
+    imps: &[u32],
+    we: &[WEdge],
+    tol: Tol,
+) -> Result<Vec<Sub>, Refusal> {
+    let face = &src.faces[fi];
+    let mut subs = Vec::new();
+    let pierced = fedges.iter().any(|&e| pieces[e as usize].len() > 1);
+    if secs.is_empty() && imps.is_empty() && !pierced {
+        let mut loops = Vec::new();
+        for lp in src.face_loops(fi as u32) {
+            let l: Vec<(u32, bool)> = src.loops[lp as usize]
+                .coedges
+                .iter()
+                .map(|&ce| {
+                    let c = src.coedges[ce as usize];
+                    let (w, against) = pieces[c.edge as usize][0];
+                    (w, c.reversed != against)
+                })
+                .collect();
+            loops.push(l);
+        }
+        let (sample, normal) = match g {
+            FaceGeo::Planar { f, segs } => (from2(f, inner_point(segs, tol)?), f.z),
+            FaceGeo::Box { surface, uv } => {
+                let (um, vm) = ((uv.u0 + uv.u1) * 0.5, (uv.v0 + uv.v1) * 0.5);
+                let sgn = if face.reversed { -1.0 } else { 1.0 };
+                (surface.point(um, vm), surface.normal(um, vm)? * sgn)
+            }
+            FaceGeo::Other => return Err(Refusal::Unsupported("trimmed curved face")),
+            // CUT-CROSS (SR1562): one with a cross section, sampled inside its pieces.
+            FaceGeo::Trimmed { surface: surface @ Surface::Cylinder { f, r }, pieces, cells } if cells.is_empty() => {
+                let (um, vm) = crate::trim::sample(pieces, f, *r, tol)?;
+                let sgn = if face.reversed { -1.0 } else { 1.0 };
+                (surface.point(um, vm), surface.normal(um, vm)? * sgn)
+            }
+            // CUT-CURVED (SR1559): an untouched cut cylinder face, sampled at its first cell's centre.
+            FaceGeo::Trimmed { surface, cells, .. } => {
+                let c = cells.first().ok_or(Refusal::BadRef { what: "cut face with no cell" })?;
+                let (um, vm) = ((c.u0 + c.u1) * 0.5, (c.v0 + c.v1) * 0.5);
+                let sgn = if face.reversed { -1.0 } else { 1.0 };
+                (surface.point(um, vm), surface.normal(um, vm)? * sgn)
+            }
+        };
+        let trim = matches!(g, FaceGeo::Trimmed { .. });
+        subs.push(Sub { k, src: fi as u32, surface: face.surface, reversed: face.reversed, uv: face.uv, loops, sample, normal, parts: Vec::new(), trim });
+        return Ok(subs);
+    }
+    let bound = bound_of(fedges, pieces);
+    let mut extra: Vec<u32> = secs.iter().chain(imps.iter()).copied().collect();
+    extra.sort_unstable();
+    extra.dedup();
+    extra.retain(|w| !bound.contains(w));
+    match (face.surface, face.uv) {
+        (Surface::Plane { .. }, _) => split_planar(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
+        (Surface::Cylinder { .. }, Some(_)) => split_cylinder(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
+        _ => return Err(Refusal::Unsupported("split of a cone, sphere or torus face")),
+    }
+    Ok(subs)
+}
+
+/// A planar face split by a 2D dart arrangement of its edge pieces and sections.
+#[allow(clippy::too_many_arguments)]
+fn split_planar(
+    src: &Brep,
+    k: usize,
+    fi: usize,
+    bound: &[u32],
+    secs: &[u32],
+    we: &[WEdge],
+    g: &FaceGeo,
+    tol: Tol,
+    subs: &mut Vec<Sub>,
+) -> Result<(), Refusal> {
+    let face = &src.faces[fi];
+    let fr = plane_frame(face).ok_or(Refusal::BadRef { what: "planar split of a curved face" })?;
+    let ws: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
+    let nd = ws.len() * 2;
+    // Dart 2i runs piece i forward, 2i + 1 backward; the twin of d is d ^ 1.
+    let mut segs: Vec<Seg2> = Vec::with_capacity(nd);
+    let mut from: Vec<u32> = Vec::with_capacity(nd);
+    for d in 0..nd {
+        let w = &we[ws[d / 2] as usize];
+        let fwd = d % 2 == 0;
+        let (ta, tb) = if fwd { (w.t0, w.t1) } else { (w.t1, w.t0) };
+        segs.push(seg2(&fr, &w.curve, ta, tb)?);
+        from.push(if fwd { w.v[0] } else { w.v[1] });
+    }
+    let cycles = arrange(&segs, &from, k, face.id, tol)?;
+    let cseg = |c: &Vec<usize>| -> Vec<Seg2> { c.iter().map(|&d| segs[d]).collect() };
+    let areas: Vec<f64> = cycles.iter().map(|c| area2(&cseg(c))).collect();
+    let pos_c: Vec<usize> = (0..cycles.len()).filter(|&c| areas[c] > 0.0).collect();
+    // Each negative cycle (a component's boundary) joins the smallest positive cycle that strictly contains it.
+    let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
+    for c in 0..cycles.len() {
+        if areas[c] >= 0.0 {
+            continue;
+        }
+        let q = segs[cycles[c][0]].start();
+        let mut best: Option<usize> = None;
+        for &p in &pos_c {
+            if where2(&cseg(&cycles[p]), q, tol)? == Where::Inside && best.map_or(true, |bp| areas[p] < areas[bp]) {
+                best = Some(p);
+            }
+        }
+        if let Some(p) = best {
+            holes[p].push(c);
+        }
+    }
+    for &p in &pos_c {
+        let mut region = cseg(&cycles[p]);
+        for &h in &holes[p] {
+            region.extend(cseg(&cycles[h]));
+        }
+        let sample = from2(&fr, inner_point(&region, tol)?);
+        match in_face(g, sample, tol)? {
+            Where::Inside => {}
+            Where::Outside => continue, // an original hole of the face
+            Where::Boundary => return Err(contact("sub-face sample on a boundary", k, face.id, face.id)),
+        }
+        let lp = |c: usize| -> Vec<(u32, bool)> { cycles[c].iter().map(|&d| (ws[d / 2], d % 2 == 1)).collect() };
+        let mut loops = vec![lp(p)];
+        for &h in &holes[p] {
+            loops.push(lp(h));
+        }
+        subs.push(Sub { k, src: fi as u32, surface: face.surface, reversed: face.reversed, uv: None, loops, sample, normal: fr.z, parts: Vec::new(), trim: false });
+    }
+    Ok(())
+}
+
+/// A cylinder face (a uv-rectangle) split by full-span iso sections into its uv grid.
+#[allow(clippy::too_many_arguments)]
+fn split_cylinder(
+    src: &Brep,
+    k: usize,
+    fi: usize,
+    bound: &[u32],
+    secs: &[u32],
+    we: &[WEdge],
+    g: &FaceGeo,
+    tol: Tol,
+    subs: &mut Vec<Sub>,
+) -> Result<(), Refusal> {
+    let face = &src.faces[fi];
+    let (Surface::Cylinder { f, r }, Some(uv)) = (face.surface, face.uv) else {
+        return Err(Refusal::BadRef { what: "cylinder split of another face" });
+    };
+    let s = face.surface;
+    let tu = tol.lin / r;
+    // CUT-CURVED (SR1559): a face already cut, or a section that does not span the face, takes the cut road; every
+    // full-span split stays on the grid road below, unchanged.
+    let partial = |w: u32| -> bool {
+        let e = &we[w as usize];
+        match &e.curve {
+            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - r) <= tol.lin => {
+                libm::fabs(libm::fabs(e.t1 - e.t0) - (uv.u1 - uv.u0)) > tu
+            }
+            Curve::Line { dir, .. } if dir.cross(f.z).mag() <= tol.ang => {
+                let za = (e.curve.point(e.t0) - f.o).dot(f.z);
+                let zb = (e.curve.point(e.t1) - f.o).dot(f.z);
+                libm::fabs(za.min(zb) - uv.v0) > tol.lin || libm::fabs(za.max(zb) - uv.v1) > tol.lin
+            }
+            Curve::CylCyl(_) => true,
+            _ => false,
+        }
+    };
+    if matches!(g, FaceGeo::Trimmed { .. }) || secs.iter().any(|&w| partial(w)) {
+        return split_cut(src, k, fi, bound, secs, we, g, tol, subs);
+    }
+    let mut us = vec![uv.u0, uv.u1];
+    let mut vs = vec![uv.v0, uv.v1];
+    for &w in secs {
+        let e = &we[w as usize];
+        match &e.curve {
+            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - r) <= tol.lin => {
+                if libm::fabs(libm::fabs(e.t1 - e.t0) - (uv.u1 - uv.u0)) > tu {
+                    return Err(Refusal::Unsupported("partial cut across a curved face"));
+                }
+                vs.push((cf.o - f.o).dot(f.z));
+            }
+            Curve::Line { o, dir } if dir.cross(f.z).mag() <= tol.ang => {
+                let (x, y, _) = f.local(*o);
+                let mut u = libm::atan2(y, x);
+                while u < uv.u0 - tu {
+                    u += TAU;
+                }
+                while u >= uv.u0 + TAU - tu {
+                    u -= TAU;
+                }
+                let za = (e.curve.point(e.t0) - f.o).dot(f.z);
+                let zb = (e.curve.point(e.t1) - f.o).dot(f.z);
+                if libm::fabs(za.min(zb) - uv.v0) > tol.lin || libm::fabs(za.max(zb) - uv.v1) > tol.lin {
+                    return Err(Refusal::Unsupported("partial cut across a curved face"));
+                }
+                us.push(u);
+            }
+            _ => return Err(Refusal::Unsupported("oblique cut on a curved face")),
+        }
+    }
+    let lvl = |v: &mut Vec<f64>, t: f64| {
+        v.sort_by(|x, y| x.partial_cmp(y).unwrap_or(Ordering::Equal));
+        v.dedup_by(|x, y| libm::fabs(*x - *y) <= t);
+    };
+    lvl(&mut us, tu);
+    lvl(&mut vs, tol.lin);
+    let cand: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
+    let sgn = if face.reversed { -1.0 } else { 1.0 };
+    for j in 0..vs.len() - 1 {
+        for i in 0..us.len() - 1 {
+            let (u0, u1, v0, v1) = (us[i], us[i + 1], vs[j], vs[j + 1]);
+            let lp = cell_loop(s, uv, UvBox { u0, u1, v0, v1 }, face.reversed, &cand, we, tol)?;
+            let (um, vm) = ((u0 + u1) * 0.5, (v0 + v1) * 0.5);
+            subs.push(Sub {
+                k,
+                src: fi as u32,
+                surface: s,
+                reversed: face.reversed,
+                uv: Some(UvBox { u0, u1, v0, v1 }),
+                loops: vec![lp],
+                sample: s.point(um, vm),
+                normal: s.normal(um, vm)? * sgn,
+                parts: Vec::new(),
+                trim: false,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// THE loop of a cylinder face's uv cell `cell` (VUGMERGEEDGE, LEDGER SR1348: moved out of `split_cylinder` unchanged,
+/// so the merge of two co-cylinder faces in step 6c builds its loop the same way): counter-clockwise about S_u x S_v,
+/// +u, +v, -u, -v, each side the chain of pieces of `cand` along it; reversed with the face. `uv` is the face's own
+/// box (its u0 anchors the angle of a piece).
+pub(super) fn cell_loop(s: Surface, uv: UvBox, cell: UvBox, reversed: bool, cand: &[u32], we: &[WEdge], tol: Tol) -> Result<Vec<(u32, bool)>, Refusal> {
+    let Surface::Cylinder { f, r } = s else { return Err(Refusal::BadRef { what: "cylinder cell of another surface" }) };
+    let tu = tol.lin / r;
+    let side = |ua: f64, va: f64, ub: f64, vb: f64| -> Result<Vec<(u32, bool)>, Refusal> {
+        let along_u = libm::fabs(vb - va) <= tol.lin;
+        let mut hits: Vec<(f64, u32, bool)> = Vec::new();
+        let mut total = 0.0;
+        for &w in cand {
+            let e = &we[w as usize];
+            let tm = (e.t0 + e.t1) * 0.5;
+            let pm = e.curve.point(tm);
+            if s.distance(pm) > tol.lin {
+                continue;
+            }
+            let (x, y, c) = f.local(pm);
+            let mut u = libm::atan2(y, x);
+            while u < uv.u0 - tu {
+                u += TAU;
+            }
+            while u >= uv.u0 + TAU - tu {
+                u -= TAU;
+            }
+            let (key, dir, len) = if along_u {
+                let (lo, hi) = (ua.min(ub), ua.max(ub));
+                if !matches!(e.curve, Curve::Circle { .. }) || libm::fabs(c - va) > tol.lin || !(u > lo && u < hi) {
+                    continue;
+                }
+                ((u - ua) * (ub - ua).signum(), s.du(u, va) * (ub - ua).signum(), (e.t1 - e.t0) * r)
+            } else {
+                let du = wrap(u - ua);
+                let (lo, hi) = (va.min(vb), va.max(vb));
+                if !matches!(e.curve, Curve::Line { .. }) || !(du <= tu || du >= TAU - tu) || !(c > lo && c < hi) {
+                    continue;
+                }
+                ((c - va) * (vb - va).signum(), f.z * (vb - va).signum(), e.t1 - e.t0)
+            };
+            let tg = e.curve.tangent(tm).unwrap_or(Vec3::ZERO);
+            hits.push((key, w, tg.dot(dir) < 0.0));
+            total += len;
+        }
+        let want = if along_u { libm::fabs(ub - ua) * r } else { libm::fabs(vb - va) };
+        if hits.is_empty() || libm::fabs(total - want) > tol.lin * (hits.len() + 1) as f64 {
+            return Err(Refusal::Unsupported("pierced curved face boundary off the cut grid"));
+        }
+        hits.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(Ordering::Equal));
+        Ok(hits.into_iter().map(|h| (h.1, h.2)).collect())
+    };
+    let (u0, u1, v0, v1) = (cell.u0, cell.u1, cell.v0, cell.v1);
+    let mut lp = side(u0, v0, u1, v0)?;
+    lp.extend(side(u1, v0, u1, v1)?);
+    lp.extend(side(u1, v1, u0, v1)?);
+    lp.extend(side(u0, v1, u0, v0)?);
+    if reversed {
+        lp.reverse();
+        for c in &mut lp {
+            c.1 = !c.1;
+        }
+    }
+    Ok(lp)
+}
+
+/// THE dart arrangement (lifted unchanged out of `split_planar` by CUT-CURVED, LEDGER SR1559, so the cut cylinder road
+/// uses the same one): dart 2i runs piece i forward, 2i + 1 backward; `segs[d]` gives each dart's start direction and
+/// `from[d]` its start vertex; the result is the face cycles, each region on its darts' left.
+fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Vec<Vec<usize>>, Refusal> {
+    let nd = segs.len();
+    // Outgoing darts per vertex, sorted counter-clockwise by the tangent angle at their start.
+    let mut outd: Vec<(u32, f64, usize)> = (0..nd).map(|d| (from[d], start_angle(&segs[d]), d)).collect();
+    outd.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.partial_cmp(&y.1).unwrap_or(Ordering::Equal)));
+    let (mut pos, mut gs, mut gl) = (vec![0usize; nd], vec![0usize; nd], vec![0usize; nd]);
+    let mut i = 0;
+    while i < nd {
+        let mut j = i;
+        while j < nd && outd[j].0 == outd[i].0 {
+            j += 1;
+        }
+        for x in i..j {
+            if x + 1 < j && outd[x + 1].1 - outd[x].1 <= tol.ang {
+                return Err(contact("tangent curves meet", k, id, id));
+            }
+            pos[outd[x].2] = x;
+            gs[outd[x].2] = i;
+            gl[outd[x].2] = j - i;
+        }
+        if j - i > 1 && outd[i].1 + TAU - outd[j - 1].1 <= tol.ang {
+            return Err(contact("tangent curves meet", k, id, id));
+        }
+        i = j;
+    }
+    // next(d): the outgoing dart just clockwise of d's twin at d's head (the region stays on the left).
+    let next = |d: usize| -> usize {
+        let t = d ^ 1;
+        let (p, s, l) = (pos[t], gs[t], gl[t]);
+        outd[s + (p - s + l - 1) % l].2
+    };
+    let mut seen = vec![false; nd];
+    let mut cycles: Vec<Vec<usize>> = Vec::new();
+    for d0 in 0..nd {
+        if seen[d0] {
+            continue;
+        }
+        let mut cyc = Vec::new();
+        let mut d = d0;
+        while !seen[d] {
+            seen[d] = true;
+            cyc.push(d);
+            d = next(d);
+        }
+        if d != d0 {
+            return Err(Refusal::BadRef { what: "boolean arrangement cycle" });
+        }
+        cycles.push(cyc);
+    }
+    Ok(cycles)
+}
+
+/// CUT-CURVED (LEDGER SR1559): a cylinder face cut part way (a keyway, a slot, a flat ending along a shaft), or a face
+/// already cut, split by THE dart arrangement in its unrolled plane (U = r (u - u0), v: millimetres, an isometry).
+/// Every piece lies along the axis (a line, vertical) or around it (a coaxial circle, horizontal), else the cut is
+/// refused `oblique cut on a curved face` as before; CUT-CROSS (SR1562): or it is a cross section (cylcyl.rs), whose tangent,
+/// area, containment and sample point trim.rs reads on the exact curve. The darts' order at a vertex reads only their start directions, so
+/// the seam's two sides need no special case; each cycle is then placed by walking its pieces' advances from an arc's
+/// midpoint (whose angle is never the seam's): one that does not come back to its start goes round the axis and is
+/// refused [`crate::trim::WINDS`]. Holes join the smallest positive cycle holding them (tried at U and U -+ 2 pi r).
+/// Each kept sub-face is cut (`trim`), its uv the bounding box of its cycle.
+#[allow(clippy::too_many_arguments)]
+fn split_cut(
+    src: &Brep,
+    k: usize,
+    fi: usize,
+    bound: &[u32],
+    secs: &[u32],
+    we: &[WEdge],
+    g: &FaceGeo,
+    tol: Tol,
+    subs: &mut Vec<Sub>,
+) -> Result<(), Refusal> {
+    let face = &src.faces[fi];
+    let (Surface::Cylinder { f, r }, Some(uv)) = (face.surface, face.uv) else {
+        return Err(Refusal::BadRef { what: "cylinder split of another face" });
+    };
+    let s = face.surface;
+    let ws: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
+    let nd = ws.len() * 2;
+    let u_of = |p: Vec3| {
+        let (x, y, _) = f.local(p);
+        let mut u = libm::atan2(y, x);
+        while u < uv.u0 {
+            u += TAU;
+        }
+        while u >= uv.u0 + TAU {
+            u -= TAU;
+        }
+        u
+    };
+    // Per piece: its u advance (forward), v at its start and end, an arc's midpoint u, the u from its start to there, and a
+    // cross section's curve (CUT-CROSS, SR1562).
+    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<CylCyl>)> = Vec::with_capacity(ws.len());
+    for &w in &ws {
+        let e = &we[w as usize];
+        let z = |t: f64| (e.curve.point(t) - f.o).dot(f.z);
+        match &e.curve {
+            Curve::Line { dir, .. } if dir.cross(f.z).mag() <= tol.ang => info.push((0.0, z(e.t0), z(e.t1), None, 0.0, None)),
+            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - r) <= tol.lin => {
+                let adv = (e.t1 - e.t0) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 };
+                let v = (cf.o - f.o).dot(f.z);
+                info.push((adv, v, v, Some(u_of(e.curve.point((e.t0 + e.t1) * 0.5))), adv * 0.5, None));
+            }
+            Curve::CylCyl(c) => {
+                let (on, tm) = (c.on(&f), (e.t0 + e.t1) * 0.5);
+                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(**c)));
+            }
+            _ => return Err(Refusal::Unsupported("oblique cut on a curved face")),
+        }
+    }
+    // The darts' start directions (positions are placed per cycle below).
+    let mut segs: Vec<Seg2> = Vec::with_capacity(nd);
+    let mut heads: Vec<Seg2> = Vec::with_capacity(nd);
+    let mut from: Vec<u32> = Vec::with_capacity(nd);
+    for d in 0..nd {
+        let (adv, va, vb, _, _, bow) = info[d / 2];
+        let w = &we[ws[d / 2] as usize];
+        let (a, b) = if d % 2 == 0 { (va, vb) } else { (vb, va) };
+        let du = if d % 2 == 0 { adv } else { -adv };
+        segs.push(Seg2::Line(Vec2::new(0.0, a), Vec2::new(du * r, b)));
+        // The arrangement reads only the direction a dart leaves in: a cross section's is its tangent there.
+        heads.push(match bow {
+            Some(c) => {
+                let (t, s) = if d % 2 == 0 { (w.t0, 1.0) } else { (w.t1, -1.0) };
+                let (du, dv) = c.on(&f).speed(t);
+                Seg2::Line(Vec2::ZERO, Vec2::new(du * r * s, dv * s))
+            }
+            None => segs[d],
+        });
+        from.push(if d % 2 == 0 { w.v[0] } else { w.v[1] });
+    }
+    let bowed = info.iter().any(|x| x.5.is_some());
+    let cycles = arrange(&heads, &from, k, face.id, tol)?;
+    // Each cycle placed in the unrolled plane.
+    let period = TAU * r;
+    let mut placed: Vec<Vec<Seg2>> = Vec::with_capacity(cycles.len());
+    let mut outside: Vec<bool> = Vec::with_capacity(cycles.len());
+    // CUT-CROSS (SR1562): a face with a cross section reads its cycles as trim.rs's pieces, on the exact curves.
+    let mut rows: Vec<Vec<Piece>> = Vec::with_capacity(cycles.len());
+    for cyc in &cycles {
+        let mut pts: Vec<Vec2> = Vec::with_capacity(cyc.len() + 1);
+        let mut at = Vec2::new(0.0, match segs[cyc[0]] {
+            Seg2::Line(a, _) => a.y,
+            Seg2::Arc(_) => 0.0,
+        });
+        let mut anchor: Option<f64> = None;
+        for &d in cyc {
+            let Seg2::Line(a, b) = segs[d] else { return Err(Refusal::BadRef { what: "cut dart" }) };
+            let du = b.x - a.x;
+            if let (None, Some(um)) = (anchor, info[d / 2].3) {
+                let half = match info[d / 2] {
+                    (_, _, _, _, h, Some(_)) => (if d % 2 == 0 { h } else { h - info[d / 2].0 }) * r,
+                    _ => du * 0.5,
+                };
+                anchor = Some((um - uv.u0) * r - (at.x + half));
+            }
+            pts.push(Vec2::new(at.x, a.y));
+            at = Vec2::new(at.x + du, b.y);
+        }
+        if libm::fabs(at.x) > period * 0.5 {
+            // A cycle of the face's own boundary that goes round is the outside beyond a whole boundary circle (the
+            // planar road's unbounded cycle); one that uses a section goes round inside the face: refused.
+            if cyc.iter().all(|&d| d / 2 < bound.len()) {
+                outside.push(true);
+                placed.push(Vec::new());
+                rows.push(Vec::new());
+                continue;
+            }
+            return Err(Refusal::Unsupported(crate::trim::WINDS));
+        }
+        outside.push(false);
+        let off = anchor.ok_or(Refusal::BadRef { what: "cut cylinder cycle with no arc" })?;
+        let n = pts.len();
+        if bowed {
+            let u = |i: usize| uv.u0 + (pts[i % n].x + off) / r;
+            rows.push(
+                cyc.iter()
+                    .enumerate()
+                    .map(|(i, &d)| {
+                        let (_, va, vb, _, _, bow) = info[d / 2];
+                        let w = &we[ws[d / 2] as usize];
+                        let ((va, vb), (ta, tb)) = if d % 2 == 0 { ((va, vb), (w.t0, w.t1)) } else { ((vb, va), (w.t1, w.t0)) };
+                        Piece { ua: u(i), va, ub: u(i + 1), vb, bow: bow.map(|c| Bow { c, ta, tb }) }
+                    })
+                    .collect(),
+            );
+        }
+        placed.push((0..n).map(|i| Seg2::Line(pts[i] + Vec2::new(off, 0.0), pts[(i + 1) % n] + Vec2::new(off, 0.0))).collect());
+    }
+    let areas: Vec<f64> = placed.iter().zip(&outside)
+        .enumerate()
+        .map(|(i, (c, &o))| if o { 0.0 } else if bowed { signed_area(&rows[i], &f) * r } else { area2(c) })
+        .collect();
+    let pos_c: Vec<usize> = (0..cycles.len()).filter(|&c| areas[c] > 0.0).collect();
+    let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
+    for c in 0..cycles.len() {
+        if areas[c] >= 0.0 {
+            continue;
+        }
+        let q = placed[c][0].start();
+        let mut best: Option<usize> = None;
+        for &p in &pos_c {
+            let mut inside = false;
+            for sh in [0.0, period, -period] {
+                let q = q + Vec2::new(sh, 0.0);
+                let there = if bowed { cycle_holds(&rows[p], &f, r, uv.u0 + q.x / r, q.y, tol)? } else { where2(&placed[p], q, tol)? == Where::Inside };
+                if there {
+                    inside = true;
+                }
+            }
+            if inside && best.map_or(true, |bp| areas[p] < areas[bp]) {
+                best = Some(p);
+            }
+        }
+        if let Some(p) = best {
+            holes[p].push(c);
+        }
+    }
+    let sgn = if face.reversed { -1.0 } else { 1.0 };
+    for &p in &pos_c {
+        let mut region = placed[p].clone();
+        let mut row: Vec<Vec<Piece>> = if bowed { vec![rows[p].clone()] } else { Vec::new() };
+        for &h in &holes[p] {
+            // A hole placed a period away from its cycle is brought next to it.
+            let (lo, hi) = placed[p].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, sg| (m.0.min(sg.start().x), m.1.max(sg.start().x)));
+            let hx = placed[h][0].start().x;
+            let sh = if hx < lo { period } else if hx > hi { -period } else { 0.0 };
+            region.extend(placed[h].iter().map(|sg| match sg {
+                Seg2::Line(a, b) => Seg2::Line(*a + Vec2::new(sh, 0.0), *b + Vec2::new(sh, 0.0)),
+                other => *other,
+            }));
+            if bowed {
+                row.push(rows[h].iter().map(|x| Piece { ua: x.ua + sh / r, ub: x.ub + sh / r, ..*x }).collect());
+            }
+        }
+        let (us, vs) = if bowed {
+            crate::trim::sample(&row, &f, r, tol)?
+        } else {
+            let q = inner_point(&region, tol)?;
+            (uv.u0 + q.x / r, q.y)
+        };
+        let sample = s.point(us, vs);
+        match in_face(g, sample, tol)? {
+            Where::Inside => {}
+            Where::Outside => continue,
+            Where::Boundary => return Err(contact("sub-face sample on a boundary", k, face.id, face.id)),
+        }
+        let mut bx = UvBox { u0: f64::INFINITY, u1: f64::NEG_INFINITY, v0: f64::INFINITY, v1: f64::NEG_INFINITY };
+        for sg in &placed[p] {
+            let a = sg.start();
+            bx.u0 = bx.u0.min(uv.u0 + a.x / r);
+            bx.u1 = bx.u1.max(uv.u0 + a.x / r);
+            bx.v0 = bx.v0.min(a.y);
+            bx.v1 = bx.v1.max(a.y);
+        }
+        if bowed {
+            bx = crate::trim::bounds(&row, &f);
+        }
+        // The cycles run counter-clockwise about S_u x S_v; a reversed face (a hole's wall) runs them back, as `cell_loop`
+        // does (VUG-HOLE-FEATURE SR1560: missing, a blind hole cut into a hole's wall refused `NotClosed`).
+        let lp = |c: usize| -> Vec<(u32, bool)> {
+            let on = cycles[c].iter().map(|&d| (ws[d / 2], d % 2 == 1));
+            if face.reversed { on.rev().map(|(w, back)| (w, !back)).collect() } else { on.collect() }
+        };
+        let mut loops = vec![lp(p)];
+        for &h in &holes[p] {
+            loops.push(lp(h));
+        }
+        subs.push(Sub {
+            k,
+            src: fi as u32,
+            surface: s,
+            reversed: face.reversed,
+            uv: Some(bx),
+            loops,
+            sample,
+            normal: s.normal(us, vs)? * sgn,
+            parts: Vec::new(),
+            trim: true,
+        });
+    }
+    Ok(())
+}

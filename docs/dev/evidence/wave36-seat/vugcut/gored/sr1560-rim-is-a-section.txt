@@ -1,0 +1,35 @@
+load-gate: load 3.79 avail 14100 MB disk 15G at 03:24:26
+
+running 2 tests
+test a_flush_countersink_is_the_frustum_and_the_bore ... FAILED
+test a_blind_hole_cut_into_a_hole_s_wall ... ok
+
+failures:
+
+---- a_flush_countersink_is_the_frustum_and_the_bore stdout ----
+
+thread 'a_flush_countersink_is_the_frustum_and_the_bore' (10898) panicked at unaos/libs/cad/brep_core/tests/hole_cut.rs:55:51:
+called `Result::unwrap()` on an `Err` value: Unsupported("section on a cone, sphere or torus face")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_flush_countersink_is_the_frustum_and_the_bore
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+    Finished `test` profile [unoptimized] target(s) in 3.02s
+     Running tests/hole_cut.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut2/debug/build/brep_core/292c32561a631260/out/hole_cut-292c32561a631260)
+error: test failed, to rerun pass `-p brep_core --test hole_cut`
+error: 1 target failed:
+    `-p brep_core --test hole_cut`

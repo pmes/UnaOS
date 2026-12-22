@@ -1,0 +1,16 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point a sketch=s1 x=0 y=0
+point b sketch=s1 x=160 y=0
+point c sketch=s1 x=160 y=40
+point d sketch=s1 x=0 y=40
+line l1 sketch=s1 a=a b=b
+line l2 sketch=s1 a=b b=c
+line l3 sketch=s1 a=c b=d
+line l4 sketch=s1 a=d b=a
+extrude plate sketch=s1 outer=l1 dir=[0 0 1] length=4
+hole h1 on=plate face=[extrude cap_end 0 0] at=[80 20] d=8 depth=thru
+material m1 of=plate lib=steel-s235
+study t1 of=plate h=8 quarter=8
+support root study=t1 kind=fixed face=[swept extrude l4]
+load pull study=t1 face=[swept extrude l2] force=[1600 0 0]

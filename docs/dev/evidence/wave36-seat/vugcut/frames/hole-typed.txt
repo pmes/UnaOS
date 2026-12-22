@@ -1,0 +1,3 @@
+hole-typed: 640x480
+keys: b on the plate's top, M6 typed
+

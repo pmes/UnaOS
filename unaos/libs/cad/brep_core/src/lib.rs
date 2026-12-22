@@ -54,12 +54,13 @@
 extern crate alloc;
 
 pub mod build;
-// VUGBREP2 (SR481): the file is src/bool.rs, the module `boolean`: a root `mod bool` would share the type namespace
+// VUGBREP2 (SR481): the file is src/bool/mod.rs (VUGCUT SR1559 split it), the module `boolean`: a root `mod bool` would share the type namespace
 // with the primitive `bool` that this file's derive expansions name.
-#[path = "bool.rs"]
+#[path = "bool/mod.rs"]
 pub mod boolean;
 pub mod classify;
 pub mod curve;
+pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
@@ -76,12 +77,14 @@ pub mod shell;
 pub mod surface;
 pub mod tess;
 pub mod topo;
+pub mod trim; // CUT-CURVED (SR1559): a cut cylinder face's region
 pub mod validate;
 
 pub use boolean::{Op, Regularised, combine, difference, faces_named, intersection, select, union};
 pub use build::{extrude, revolve};
 pub use classify::{Class, Where, point_in_solid};
 pub use curve::{Curve, Frame, NurbsCurve};
+pub use cylcyl::CylCyl;
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, Step, pattern}; // VUGPATTERN (SR1350)

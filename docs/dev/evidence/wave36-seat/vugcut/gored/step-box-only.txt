@@ -1,0 +1,33 @@
+
+running 14 tests
+test a_b_spline_surface_refuses_by_instance ... ok
+test an_inch_file_scales_by_25_4 ... ok
+test a_cylinder_round_trips_its_surface_and_two_circles ... ok
+test a_keyed_shaft_goes_through_step_to_the_bit ... FAILED
+test extruded_square_with_a_round_hole_round_trips ... ok
+test filleted_hole_rim_round_trips_the_outer_torus ... ok
+test chamfered_boss_rim_round_trips_its_cone_frustum ... ok
+test hand_written_cube_reads_and_validates ... ok
+test mangled_files_refuse_by_line_and_column ... ok
+test string_escapes_round_trip ... ok
+test the_writer_is_deterministic ... ok
+test cone_sphere_and_torus_round_trip ... ok
+test filleted_boss_rims_round_trip_their_torus_quarters ... ok
+test revolved_rectangles_round_trip ... ok
+
+failures:
+
+---- a_keyed_shaft_goes_through_step_to_the_bit stdout ----
+
+thread 'a_keyed_shaft_goes_through_step_to_the_bit' (7072) panicked at unaos/libs/cad/step_core/tests/step.rs:492:65:
+keyway z0 5 x0 -13: Unsupported { entity: "ADVANCED_FACE (trimmed curved face)", instance: 154 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_keyed_shaft_goes_through_step_to_the_bit
+
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+error: test failed, to rerun pass `-p step_core --test step`

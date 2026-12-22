@@ -10,8 +10,10 @@
 //! * THE BASE OF A ROUNDED BOSS on a plate (60 x 40 x 10 and the rounded rectangle on top to 20): concave, the face
 //!   (the plate's top) outside the arcs, R + d, the chain its inner loop.
 //! Each result validates, tessellates to a closed manifold of the input's Euler characteristic, and its volume is
-//! brep_core's closed-form mass to 1e-9 against the formula. Refusals: r at R (`RadiusTooLarge` with R), a chamfer of a
-//! chain (`Unsupported`, owed), and part of a chain (the edge road's refusal, unchanged).
+//! brep_core's closed-form mass to 1e-9 against the formula. Refusals: r at R (`RadiusTooLarge` with R), a chamfer's d1 at
+//! R, and part of a chain (the edge road's refusal, unchanged).
+//! FILLET-CHAIN-CHAMFER (LEDGER SR1561): a chamfer d1 into the face, d2 up the walls removes or adds the triangle d1 d2 / 2,
+//! its centroid d1 / 3 into the face: A (sum L + 2 pi (R -+ d1 / 3)) by Pappus, the same three bodies.
 
 mod common;
 use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
@@ -113,12 +115,41 @@ fn what_the_chain_road_cannot_do_is_refused_by_name() {
     let r = brep_core::fillet(&b, &ids, R, T);
     println!("r = R: {r:?}");
     assert!(matches!(r, Err(Refusal::RadiusTooLarge { max, .. }) if (max - R).abs() < 1e-12));
-    let r = brep_core::chamfer(&b, &ids, 1.0, 1.0, T);
-    println!("chamfer: {r:?}");
-    assert!(matches!(r, Err(Refusal::Unsupported(w)) if w.contains("FILLET-CHAIN-CHAMFER")));
+    // A chamfer of the chain was refused `Unsupported` (owed FILLET-CHAIN-CHAMFER) until SR1561; its closed form is
+    // `a_tangent_chain_is_chamfered_to_the_closed_form`. Past the arc's radius on F it refuses with R.
+    let r = brep_core::chamfer(&b, &ids, R, 1.0, T);
+    println!("chamfer d1 = R: {r:?}");
+    assert!(matches!(r, Err(Refusal::RadiusTooLarge { max, .. }) if (max - R).abs() < 1e-12));
     // Part of the chain: the edge road, as before.
     let line = ids.iter().copied().find(|&id| matches!(b.find(id), Some(brep_core::Entity::Edge(e)) if matches!(b.edges[e as usize].curve, brep_core::Curve::Line { .. }))).unwrap();
     let r = brep_core::fillet(&b, &[line], RF, T);
     println!("one line of the chain: {r:?}");
     assert_eq!(r.unwrap_err(), Refusal::Unsupported("fillet end edge not a line"));
+}
+
+#[test]
+fn a_tangent_chain_is_chamfered_to_the_closed_form() {
+    let (d1, d2) = (1.5, 1.0);
+    let (a, d) = (d1 * d2 / 2.0, d1 / 3.0);
+    let cases: Vec<(&str, Brep, f64, f64)> = vec![
+        ("pocket floor (concave)", pocket(), 10.0, a * (80.0 + 2.0 * PI * (R - d))),
+        ("rounded block base (convex)", block(), 0.0, -a * (100.0 + 2.0 * PI * (R - d))),
+        ("rounded boss base (concave, the face outside the arcs)", boss(), 10.0, a * (80.0 + 2.0 * PI * (R + d))),
+    ];
+    for (name, b, z, change) in cases {
+        let v0 = brep_core::properties(&b, T).unwrap().volume;
+        let chi0 = manifold_chi(&brep_core::tessellate(&b, 0.05, T).unwrap().mesh).unwrap();
+        let ids = chain_at(&b, z);
+        let f = brep_core::chamfer(&b, &ids, d1, d2, T).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let rep = brep_core::validate(&f, T).unwrap();
+        let v = brep_core::properties(&f, T).unwrap().volume;
+        let chi = manifold_chi(&brep_core::tessellate(&f, 0.05, T).unwrap().mesh).unwrap();
+        let rel = ((v - (v0 + change)) / (v0 + change)).abs();
+        println!("{name}: chamfer {d1} x {d2}: {v0} -> {v} mm3 (closed form {}; rel {rel:.1e}), faces {} -> {}, Euler {chi}", v0 + change, b.faces.len(), rep.faces);
+        assert!(rel < 1e-12, "{name}: {v} against {}", v0 + change);
+        assert_eq!(chi, chi0, "{name}: Euler");
+        let blends: Vec<_> = f.faces.iter().filter(|x| x.name.op == brep_core::OpKind::Chamfer && x.name.role == brep_core::Role::Blend).collect();
+        assert_eq!(blends.len(), 8, "{name}: eight blends");
+        assert_eq!(blends.iter().filter(|x| matches!(x.surface, brep_core::Surface::Cone { .. })).count(), 4, "{name}: four cones");
+    }
 }

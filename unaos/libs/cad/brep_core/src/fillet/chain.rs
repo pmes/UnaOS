@@ -19,10 +19,15 @@
 //! * Each chain edge is replaced in F by its offset (same parameters, same co-edge sense) and in its wall by its moved
 //!   copy; a cylinder wall's uv box moves by r. The arena is rebuilt by the edge road's own `finish`.
 //!
-//! Refused by name: a chamfer of a chain (`Unsupported`, owed FILLET-CHAIN-CHAMFER); a wall not perpendicular to F or
+//! FILLET-CHAIN-CHAMFER (LEDGER SR1561): a chamfer of the chain takes d1 into F and d2 along the walls where the fillet
+//! takes r both ways: F trimmed by d1, the walls moved by d2, a line's blend the plane through its two trim lines, an
+//! arc's the cone frustum about the arc's axis (frame (c, w_W, the arc frame's x), r0 = R + s d1 on F, k = -s d1 / d2, v
+//! in [0, d2]), each junction's meridian the straight ruling from F's trim vertex to the wall's.
+//!
+//! Refused by name: a wall not perpendicular to F or
 //! an arc's wall not its own cylinder, walls on both sides of F, a seam that is not a line along n (`Unsupported`);
-//! `RadiusTooLarge { edge, max }` in closed form: a shrinking arc's R, a seam's length, the distance from the chain to
-//! the nearest vertex of F off the chain.
+//! `RadiusTooLarge { edge, max }` in closed form (r, or d1 on F and d2 on a seam): a shrinking arc's R, a seam's length,
+//! the distance from the chain to the nearest vertex of F off the chain.
 //!
 //! Names: by the chain edge's Id the blend `Role::Blend` b 0, F's trim `Role::Trim` b 1, the wall's b 2; by the
 //! junction vertex's Id the meridian `Role::Blend` b 1, F's trim vertex `Role::Trim` b 0, the wall's b 1. A blend's
@@ -93,8 +98,11 @@ fn dir_at(b: &Brep, ce: u32, at_end: bool) -> Option<Vec3> {
 
 /// Fillet the chain on F's loop `lp` with radius `r` (the module doc).
 pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -> Result<Brep, Refusal> {
-    let Kind::Fillet { r } = kind else {
-        return Err(Refusal::Unsupported("chamfer of a tangent chain of lines and arcs (owed FILLET-CHAIN-CHAMFER)"));
+    // FILLET-CHAIN-CHAMFER (LEDGER SR1561): a chamfer takes d1 into F and d2 along the walls where a fillet takes r both
+    // ways; its blend is a plane per line and a cone frustum per arc, its junctions straight rulings.
+    let (df, dw, op, round) = match kind {
+        Kind::Fillet { r } => (r, r, OpKind::Fillet, true),
+        Kind::Chamfer { d1, d2 } => (d1, d2, OpKind::Chamfer, false),
     };
     let unsupported = |why: &'static str| Refusal::Unsupported(why);
     let fface = &b.faces[face as usize];
@@ -143,7 +151,7 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
                     return Err(unsupported("fillet chain: an arc's wall not its own cylinder"));
                 }
                 let s = if wf.dot(p - f.o) > 0.0 { 1.0 } else { -1.0 };
-                if s < 0.0 && r >= rr - tol.lin {
+                if s < 0.0 && df >= rr - tol.lin {
                     return Err(Refusal::RadiusTooLarge { edge: e.id, max: rr });
                 }
                 Some((f.o, rr, s, f))
@@ -163,7 +171,7 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
         if dir.cross(n).magnitude() > tol.ang {
             return Err(unsupported("fillet chain: a seam that is not a line along the normal"));
         }
-        if sx.t1 - sx.t0 <= r + tol.lin {
+        if sx.t1 - sx.t0 <= dw + tol.lin {
             return Err(Refusal::RadiusTooLarge { edge: sx.id, max: sx.t1 - sx.t0 });
         }
         joints.push(Joint { v: end_v, wf, seam });
@@ -186,11 +194,10 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
             }
         }
     }
-    if nearest <= r + tol.lin {
+    if nearest <= df + tol.lin {
         return Err(Refusal::RadiusTooLarge { edge: b.edges[links[0].e as usize].id, max: nearest });
     }
 
-    let op = OpKind::Fillet;
     let (nv0, ne0) = (b.vertices.len(), b.edges.len());
     let mut w = b.clone();
     let mut lists: Vec<Vec<Vec<(u32, bool)>>> = (0..b.faces.len() as u32)
@@ -210,11 +217,16 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
     let mut mer = Vec::with_capacity(m);
     for j in &joints {
         let vx = &b.vertices[j.v as usize];
-        let c = vx.p + (j.wf + ww) * r;
-        let a = w.add_vertex(nm(Role::Trim, vx.id, 0)?, vx.p + j.wf * r);
-        let q = w.add_vertex(nm(Role::Trim, vx.id, 1)?, vx.p + ww * r);
-        let f = Frame::new(c, ww.cross(j.wf), -ww)?;
-        mer.push(w.add_edge(nm(Role::Blend, vx.id, 1)?, Curve::Circle { f, r }, 0.0, FRAC_PI_2, a, q));
+        let (pa, pq) = (vx.p + j.wf * df, vx.p + ww * dw);
+        let a = w.add_vertex(nm(Role::Trim, vx.id, 0)?, pa);
+        let q = w.add_vertex(nm(Role::Trim, vx.id, 1)?, pq);
+        if round {
+            let f = Frame::new(vx.p + (j.wf + ww) * df, ww.cross(j.wf), -ww)?;
+            mer.push(w.add_edge(nm(Role::Blend, vx.id, 1)?, Curve::Circle { f, r: df }, 0.0, FRAC_PI_2, a, q));
+        } else {
+            let len = (pq - pa).magnitude();
+            mer.push(w.add_edge(nm(Role::Blend, vx.id, 1)?, Curve::Line { o: pa, dir: (pq - pa).normalize()? }, 0.0, len, a, q));
+        }
         pf.push(a);
         pw.push(q);
         moves.push((j.seam, j.v, q));
@@ -227,9 +239,9 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
         let (ft_curve, wt_curve) = match (e.curve, k.arc) {
             (Curve::Line { o, dir }, None) => {
                 let wf = joints[k.end].wf;
-                (Curve::Line { o: o + wf * r, dir }, Curve::Line { o: o + ww * r, dir })
+                (Curve::Line { o: o + wf * df, dir }, Curve::Line { o: o + ww * dw, dir })
             }
-            (Curve::Circle { f, r: rr }, Some((_, _, s, _))) => (Curve::Circle { f, r: rr + s * r }, Curve::Circle { f: f.moved(f.o + ww * r), r: rr }),
+            (Curve::Circle { f, r: rr }, Some((_, _, s, _))) => (Curve::Circle { f, r: rr + s * df }, Curve::Circle { f: f.moved(f.o + ww * dw), r: rr }),
             _ => return Err(Refusal::BadRef { what: "fillet chain curve" }),
         };
         let ft = w.add_edge(nm(Role::Trim, e.id, 1)?, ft_curve, e.t0, e.t1, pf[j0], pf[j1]);
@@ -241,7 +253,7 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
         // A cylinder wall's uv box: the end at the old edge moves by r along the wall.
         if let (Surface::Cylinder { f: cf, .. }, Some(uv)) = (w.faces[k.wall as usize].surface, w.faces[k.wall as usize].uv) {
             let v_old = (b.vertices[e.v[0] as usize].p - cf.o).dot(cf.z);
-            let v_new = v_old + r * ww.dot(cf.z);
+            let v_new = v_old + dw * ww.dot(cf.z);
             let mut nu = uv;
             if libm::fabs(uv.v0 - v_old) <= tol.lin {
                 nu.v0 = v_new;
@@ -254,23 +266,38 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
         }
         // The blend surface.
         let (surface, uv) = match k.arc {
+            // FILLET-CHAIN-CHAMFER (SR1561): the plane through the two trim lines; the cone through the two trim circles.
+            None if !round => {
+                let wf = joints[k.end].wf;
+                let p0 = b.vertices[e.v[0] as usize].p;
+                let Curve::Line { dir, .. } = b.edges[k.e as usize].curve else { return Err(Refusal::BadRef { what: "chamfer chain line" }) };
+                let z = dir.cross(ww * dw - wf * df).normalize()?;
+                (Surface::Plane { f: Frame::new(p0 + wf * df, z, dir)? }, UvBox { u0: 0.0, u1: 0.0, v0: 0.0, v1: 0.0 })
+            }
+            Some((c, rr, s, af)) if !round => {
+                let along = af.z.dot(ww) > 0.0;
+                let cf = Frame::new(c, ww, af.x)?;
+                let (u0, u1) = if along { (e.t0, e.t1) } else { (-e.t1, -e.t0) };
+                (Surface::Cone { f: cf, r0: rr + s * df, k: -s * df / dw }, UvBox { u0, u1, v0: 0.0, v1: dw })
+            }
             None => {
                 let wf = joints[k.end].wf;
-                let c0 = b.vertices[e.v[0] as usize].p + (wf + ww) * r;
+                let c0 = b.vertices[e.v[0] as usize].p + (wf + ww) * df;
                 let f0 = Frame::new(c0, ww.cross(wf), -ww)?;
                 let len = (b.vertices[e.v[1] as usize].p - b.vertices[e.v[0] as usize].p).dot(f0.z);
-                (Surface::Cylinder { f: f0, r }, UvBox { u0: 0.0, u1: FRAC_PI_2, v0: len.min(0.0), v1: len.max(0.0) })
+                (Surface::Cylinder { f: f0, r: df }, UvBox { u0: 0.0, u1: FRAC_PI_2, v0: len.min(0.0), v1: len.max(0.0) })
             }
             Some((c, rr, s, af)) => {
                 let along = af.z.dot(ww) > 0.0;
-                let tf = Frame::new(c + ww * r, ww, af.x)?;
+                let tf = Frame::new(c + ww * df, ww, af.x)?;
                 let (u0, u1) = if along { (e.t0, e.t1) } else { (-e.t1, -e.t0) };
                 let (v0, v1) = if s < 0.0 { (-FRAC_PI_2, 0.0) } else { (-PI, -FRAC_PI_2) };
-                (Surface::Torus { f: tf, major: rr + s * r, minor: r }, UvBox { u0, u1, v0, v1 })
+                (Surface::Torus { f: tf, major: rr + s * df, minor: df }, UvBox { u0, u1, v0, v1 })
             }
         };
         let (um, vm) = (0.5 * (uv.u0 + uv.u1), 0.5 * (uv.v0 + uv.v1));
-        let pm = surface.point(um, vm);
+        let flat = matches!(surface, Surface::Plane { .. });
+        let pm = if flat { b.vertices[e.v[0] as usize].p + (joints[k.end].wf * df + ww * dw) * 0.5 } else { surface.point(um, vm) };
         let toward = outward(&b.faces[face as usize], pm)? + outward(&b.faces[k.wall as usize], b.vertices[e.v[0] as usize].p)?;
         let reversed = surface.normal(um, vm)?.dot(toward) < 0.0;
         // The blend's loop: F's trim and the wall's trim against their senses there, the meridians between.
@@ -279,7 +306,7 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
         let jf = pf.iter().position(|&x| x == at_end).ok_or(Refusal::BadRef { what: "fillet chain joint" })?;
         let jo = if jf == j0 { j1 } else { j0 };
         let lp = super::chain(&w, vec![ft_use, (mer[jf], false), (wt, !k.rev_w), (mer[jo], true)])?;
-        let bf = w.add_face(nm(Role::Blend, e.id, 0)?, surface, reversed, Some(uv), &[]);
+        let bf = w.add_face(nm(Role::Blend, e.id, 0)?, surface, reversed, if flat { None } else { Some(uv) }, &[]);
         lists.push(vec![lp]);
         blends.push((bf, face));
         srcs.push(b.edge_key(k.e).ok().map(|edge| Source::Blend { op, edge: Box::new(edge) }));

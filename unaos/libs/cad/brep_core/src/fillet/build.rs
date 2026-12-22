@@ -32,9 +32,9 @@ pub(super) fn build(b: &Brep, plans: &[Plan], rings: &[Ring], kind: Kind, rho: f
     let mut moves: Vec<(u32, u32, u32)> = Vec::new();
     let mut blends: Vec<(u32, u32)> = Vec::new();
     // VUGBREPCORNER (SR512): (corner vertex, face, trim vertex) minted once; per corner (vertex, the patch's co-edges,
-    // the edge directions from the vertex in list order, a face of the corner for the shell).
+    // the edge directions from the vertex in list order, a face of the corner for the shell, whether it is a pocket's).
     let mut cmap: Vec<(u32, u32, u32)> = Vec::new();
-    let mut patches: Vec<(u32, Vec<(u32, bool)>, Vec<Vec3>, u32)> = Vec::new();
+    let mut patches: Vec<(u32, Vec<(u32, bool)>, Vec<Vec3>, u32, bool)> = Vec::new();
     for p in plans {
         let src = u32::try_from(p.id.0).map_err(|_| Refusal::BadParam("an Id past u32 in a fillet name"))?;
         let nm = |role: Role, k: u32| Name { op, role, a: src, b: k };
@@ -104,7 +104,7 @@ pub(super) fn build(b: &Brep, plans: &[Plan], rings: &[Ring], kind: Kind, rho: f
                         x.1.push((aj, end_sense[j]));
                         x.2.push(d);
                     }
-                    None => patches.push((end.v, vec![(aj, end_sense[j])], vec![d], p.f[0])),
+                    None => patches.push((end.v, vec![(aj, end_sense[j])], vec![d], p.f[0], !p.convex)),
                 }
                 continue;
             }

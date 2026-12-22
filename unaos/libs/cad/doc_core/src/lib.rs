@@ -82,6 +82,7 @@
 //!   source an edit removed is a `Failure` at its line (`Fault::NoSuchFace`, `AmbiguousFace`, `SourceGone`), the fix
 //!   card's road, never a drop. Read refusals `SecondMaterial`, `NoMaterial` (naming the operand bodies' materials),
 //!   `LoadKind`; an older build refuses the four verbs `UnknownVerb`, the format stays version 1.
+//! * VUG-HOLE-FEATURE (SR1560): [`Stmt::Hole`], a plain, counterbored or countersunk hole in one statement ([`hole`]).
 //! * VUGSTUDYSOLVE (SR1371): [`solve_study`] — a [`StudyOut`] meshed (volmesh_core's swept road when the body still is one
 //!   sweep, else the general road) and solved by fea_core under the CALLER's [`Limits`] (the machine's element count and
 //!   bytes, the mesh's heap included), each capped further by the document's optional `elements=` / `budget=`; a refusal
@@ -113,6 +114,7 @@ use alloc::vec::Vec;
 
 mod diff;
 pub mod expr; // VUGDOCPARAM (SR1334)
+pub mod hole; // VUG-HOLE-FEATURE (SR1560)
 mod from_sketch; // VUGDOCFROMSKETCH (SR516)
 mod intent;
 mod lex;
@@ -336,6 +338,10 @@ pub enum Stmt {
     /// edit), its wall `t` mm, the face `open` opened; `open` is brep_core's face word as written (the study's road). A
     /// feature itself, so a later edit or study stands on it.
     Shell { id: String, on: String, t: f64, open: String },
+    // VUG-HOLE-FEATURE (SR1560)
+    /// `hole <id> on=<body> face=<word> at=[x y] d= | std= fit= depth= [tip=] [cbore= | csink=]` ([`hole`]): a hole square into the
+    /// flat face `face` of the body `on`, standing in it (a feature: a later edit, a pattern or an Op may name it).
+    Hole { id: String, on: String, face: String, hole: hole::Hole },
     // VUGSTUDY (SR1370, plan arc D4): the study is part of the document (the module doc's study table).
     /// `material <id> of=<body> lib=<library id>`: the body's material, an entry of material_core's library (one per
     /// body; a boolean's or a new mirror's body has its own, never an operand's).
@@ -512,6 +518,7 @@ impl Stmt {
             Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
             Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
             Stmt::Shell { id, .. } => Some(id), // SHELL (SR1552)
+            Stmt::Hole { id, .. } => Some(id), // VUG-HOLE-FEATURE (SR1560)
             Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } => Some(id), // VUGSTUDY (SR1370)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
@@ -578,7 +585,7 @@ impl Stmt {
             Stmt::Referenced { edit, .. } => edit.refs(),
             // VUGPATTERN (SR1351): a pattern's feature, a mirror's body.
             Stmt::Pattern { of, .. } | Stmt::Mirror { of, .. } => alloc::vec![of.as_str()],
-            Stmt::Shell { on, .. } => alloc::vec![on.as_str()], // SHELL (SR1552)
+            Stmt::Shell { on, .. } | Stmt::Hole { on, .. } => alloc::vec![on.as_str()], // SHELL (SR1552); VUG-HOLE-FEATURE (SR1560)
             // VUGSTUDY (SR1370): a material's and a study's body, a support's / load's study (a face word's entities are
             // sources, not dependencies: the VUGDOCNAMES rule).
             Stmt::Material { of, .. } | Stmt::Study { of, .. } => alloc::vec![of.as_str()],
@@ -713,6 +720,10 @@ pub enum What {
     LoadKind { load: String, found: Vec<String> },
     /// FEA-KINDS (SR1494): a study asks for `asked` modes, outside 1 to 20.
     Modes { study: String, asked: u64 },
+    /// VUG-HOLE-FEATURE (SR1560): `std=` names a size that is not in the table.
+    UnknownStd(String),
+    /// VUG-HOLE-FEATURE (SR1560): a hole's keys that exclude each other, or neither of two it needs: the sentence.
+    HoleKeys(&'static str),
     /// FEA-KINDS (SR1494): `modes=` on a study with no `kind=` (a static study has no modes).
     ModesOnStatic { study: String },
 }
@@ -796,6 +807,8 @@ impl core::fmt::Display for Refusal {
                 }
                 write!(f, "; write `material <id> of={body} lib=<library id>` before the study")
             }
+            What::UnknownStd(name) => write!(f, "UnknownStd: no size {name} in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>"),
+            What::HoleKeys(s) => write!(f, "HoleKeys: {s}"),
             What::Modes { study, asked } => write!(f, "Modes: study {study} asks for {asked} modes; a study takes 1 to 20"),
             What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::LoadKind { load, found } => write!(

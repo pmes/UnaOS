@@ -1,0 +1,10 @@
+
+
+running 1 test
+cut faces 1
+test zz_probe_wedge has been running for over 60 seconds
+WEDGE h 4: 27119 T10, 206.9 s, peak 132.410 MPa at (30.320, -1.717, -8.087); ["6 mid nodes were moved off a curved face to keep their elements valid, at most 0.0124 mm (1.24 % of the local radius)", "3 of them are on the elements around the peak: the peak is read where the mesh is up to 0.0124 mm off the true surface", "the recovered and reported peaks agree within 58.7 % on the elements around the peak", "the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)"]
+test zz_probe_wedge ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 206.95s
+

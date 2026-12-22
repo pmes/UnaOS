@@ -178,15 +178,19 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
         Some((x, y)) => raster::text(fr, &format!("WALL={}", tool.buffer), x as f32 + 6.0, y as f32 - 14.0, col),
         None => raster::text(fr, "PICK THE FACE TO OPEN", 6.0, 20.0, col),
     }
-    if let Some(n) = &tool.note {
-        // The sentence from the top left, wrapped at the frame's width (8 px a character), a line per clause.
-        let cols = ((fr.width as usize).saturating_sub(12) / 8).max(20);
-        let mut y = 36.0;
-        for clause in n.to_uppercase().split("; ") {
-            for line in wrap(clause, cols) {
-                raster::text(fr, &line, 6.0, y, rgba(REFUSED));
-                y += 14.0;
-            }
+    sentence(fr, tool.note.as_deref());
+}
+
+/// A tool's refusal as the sentence it says (the shell tool's, the hole tool's SR1560).
+pub(crate) fn sentence(fr: &mut Raster, note: Option<&str>) {
+    let Some(n) = note else { return };
+    // The sentence from the top left, wrapped at the frame's width (8 px a character), a line per clause.
+    let cols = ((fr.width as usize).saturating_sub(12) / 8).max(20);
+    let mut y = 36.0;
+    for clause in n.to_uppercase().split("; ") {
+        for line in wrap(clause, cols) {
+            raster::text(fr, &line, 6.0, y, rgba(REFUSED));
+            y += 14.0;
         }
     }
 }
