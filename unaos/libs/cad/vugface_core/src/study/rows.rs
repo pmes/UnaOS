@@ -362,7 +362,7 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         What::Study { .. } => return false,
     };
     match d.replaces {
-        Some(i) if i < stmts.len() => stmts[i] = stmt,
+        Some(i) if i < stmts.len() => stmts[i] = stmt.with_more(doc.stmts[i].more().to_vec()),
         _ => stmts.push(stmt),
     }
     let r = commit(view, stmts);
@@ -376,7 +376,8 @@ pub(super) fn finish_study<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     match d.replaces {
         Some(i) => {
             if let Some(Stmt::Study { id, of, elements, budget, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
-                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes };
+                // FEA-MULTIMATERIAL (SR1587): the study's other bodies stay.
+                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes }.with_more(doc.stmts[i].more().to_vec());
             }
         }
         None => return false,

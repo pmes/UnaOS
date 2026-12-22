@@ -160,6 +160,9 @@ pub enum StudyFault {
     /// FEAROUNDHOLE (LEDGER SR1409): the caller's watch answered false while the study was in `stage`: no `Solved`, no
     /// partial field, nothing held.
     Stopped { study: String, line: u32, stage: StudyStage },
+    /// FEA-MULTIMATERIAL (SR1587): the study is of `bodies` and the road asked is one body's (this one; a frequency, a
+    /// buckling): never the first body answered alone.
+    Several { study: String, line: u32, bodies: Vec<String> },
 }
 
 impl fmt::Display for StudyFault {
@@ -179,6 +182,9 @@ impl fmt::Display for StudyFault {
                 }
             }
             StudyFault::Mesh { said, .. } | StudyFault::Fea { said, .. } => f.write_str(said),
+            StudyFault::Several { study, line, bodies } => {
+                write!(f, "Several: study {study} (line {line}) is of {} bodies ({}); this road takes one", bodies.len(), bodies.join(", "))
+            }
             StudyFault::Stopped { study, line, stage } => {
                 write!(f, "Stopped: study {study} (line {line}) was stopped while {}; it holds no result", stage.words())
             }
@@ -196,6 +202,11 @@ impl StudyOut {
         s.budget = budget;
         s.kind = self.kind;
         s
+    }
+
+    /// FEA-MULTIMATERIAL (SR1587): the ids of the study's bodies, its first first.
+    pub fn bodies(&self) -> Vec<String> {
+        core::iter::once(&self.of).chain(self.others.iter().map(|p| &p.of)).cloned().collect()
     }
 }
 
@@ -313,6 +324,9 @@ fn mesh_and_run_with<R>(
     tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool,
     run: &mut dyn FnMut(&Study, &mut dyn FnMut(fea_core::Progress) -> bool) -> Result<R, FeaError>,
 ) -> Result<(BodyMesh, R), Level2> {
+    if !s.others.is_empty() {
+        return Err(Level2::Fault(StudyFault::Several { study: s.id.clone(), line: s.line, bodies: s.bodies() }));
+    }
     let ((ecap, ewhose), (bcap, bwhose)) = (ecap, bcap);
     let too = |what: &'static str, needed: u64, cap: u64, whose: Whose| Level2::Fault(StudyFault::TooLarge { study: s.id.clone(), line: s.line, what, needed, cap, whose });
     let params = MeshParams { h, max_elements: ecap };
@@ -884,7 +898,7 @@ pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
 /// the study road takes it before meshing; None when the body still is one sweep (the swept road refuses by its own
 /// estimate before it allocates).
 pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::Forecast, MeshRefusal>> {
-    if s.sweep.is_some() {
+    if s.sweep.is_some() || !s.others.is_empty() {
         return None;
     }
     let params = MeshParams { h: s.h, max_elements: u64::MAX };

@@ -106,6 +106,13 @@ pub enum Fault {
     AmbiguousFace { name: String, faces: Vec<String>, count: u32, choices: Vec<FaceChoice> },
     /// A stored face word that does not read (only a Doc built in code can hold one): brep_core's named reason.
     BadFaceWord { name: String, what: &'static str },
+    // FEA-MULTIMATERIAL (SR1587): a support's or load's body in a study over several.
+    /// The face word names a face on each of `bodies` and no `body=` says which.
+    FaceOnSeveral { name: String, bodies: Vec<String> },
+    /// The face word names a face on none of the study's `bodies`.
+    FaceOnNone { name: String, bodies: Vec<String> },
+    /// `body=` names `body`, which study `study` does not hold.
+    NotInStudy { body: String, study: String },
 }
 
 /// VUGSTUDYLIFT (SR1387): one face an ambiguous face word names, as a fix card offers it: its word (outer brackets
@@ -207,6 +214,22 @@ pub struct StudyOut {
     /// The document's entity ids by the index of the statement that declared each (the `EntityId` a swept face's source
     /// carries): how a refusal naming a sketch entity says it as written.
     pub entities: BTreeMap<u32, String>,
+    /// FEA-MULTIMATERIAL (SR1587): the study's bodies after `of`, glued to it and to each other where they touch (empty:
+    /// one body, everything above); with it, the body each support and each load is on (0 is `of`, then these in order).
+    pub others: Vec<StudyPart>,
+    pub support_on: Vec<usize>,
+    pub load_on: Vec<usize>,
+}
+
+/// FEA-MULTIMATERIAL (SR1587): one more body of a study: the statement that opened it, its final solid, its own material
+/// statement, library id and entry.
+#[derive(Clone, Debug)]
+pub struct StudyPart {
+    pub of: String,
+    pub body: Brep,
+    pub material_id: String,
+    pub lib: String,
+    pub material: material_core::Material,
 }
 
 /// VUGDOCPARAM (SR1334): one evaluated parameter — its id, its value, its line, and whether a [`replay_with`]
@@ -348,7 +371,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
     // VUGDOCPARAM (SR1334): the statements under any `Driven` (their evaluated values), the lines kept; the params.
     let flat;
     let doc = if doc.stmts.iter().any(|s| matches!(s, Stmt::Driven { .. })) {
-        flat = Doc { tol: doc.tol, stmts: doc.stmts.iter().map(|s| s.plain().clone()).collect(), lines: doc.lines.clone() };
+        flat = Doc { tol: doc.tol, stmts: doc.stmts.iter().map(|s| s.evaluated().clone()).collect(), lines: doc.lines.clone() };
         &flat
     } else {
         doc
@@ -1069,6 +1092,9 @@ impl core::fmt::Debug for Fault {
             Fault::NoSuchFace { name, .. } => write!(f, "NoSuchFace({:?})", name),
             Fault::AmbiguousFace { name, .. } => write!(f, "AmbiguousFace({:?})", name),
             Fault::BadFaceWord { name, what } => write!(f, "BadFaceWord({:?}: {})", name, what),
+            Fault::FaceOnSeveral { name, .. } => write!(f, "FaceOnSeveral({:?})", name), // FEA-MULTIMATERIAL (SR1587)
+            Fault::FaceOnNone { name, .. } => write!(f, "FaceOnNone({:?})", name),
+            Fault::NotInStudy { body, .. } => write!(f, "NotInStudy({:?})", body),
         }
     }
 }

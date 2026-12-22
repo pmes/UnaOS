@@ -1,0 +1,5 @@
+GO-RED sr1587-first-body-taken: replay_study.rs: `        (1, None) => Ok(found.remove(0)),` -> `        (_, None) if !found.is_empty() => Ok(found.remove(0)),`
+test a_face_word_on_several_bodies_asks_which ... FAILED
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+thread 'a_face_word_on_several_bodies_asks_which' (31248) panicked at unaos/libs/cad/doc_core/tests/study_several.rs:82:34:
+restored, byte-identical

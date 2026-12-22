@@ -1,0 +1,5 @@
+GO-RED sr1587-kind-taken: lex_words.rs: `if let (true, Some(k)) = (of.len() > 1, at("kind", items))` -> `if let (true, Some(k)) = (of.len() > 9, at("kind", items))`
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test the_words_refuse_by_name ... FAILED
+thread 'the_words_refuse_by_name' (31647) panicked at unaos/libs/cad/doc_core/tests/study_several.rs:26:30:
+restored, byte-identical

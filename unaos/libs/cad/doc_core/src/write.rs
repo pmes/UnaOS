@@ -80,11 +80,13 @@ struct W<'a> {
     slots: Option<&'a BTreeMap<Slot, Expr>>,
     key: String,
     at: u32,
+    /// FEA-MULTIMATERIAL (SR1587): a study's bodies after its first, while its statement is written.
+    more: &'a [String],
 }
 
 impl<'a> W<'a> {
     fn new() -> W<'a> {
-        W { out: String::new(), slots: None, key: String::new(), at: 0 }
+        W { out: String::new(), slots: None, key: String::new(), at: 0, more: &[] }
     }
     /// VUGDOCPARAM (SR1334): THE number writer — the slot's expression in its canonical text, else [`f64_text`].
     fn num(&mut self, x: f64) {
@@ -454,7 +456,11 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
         }
         Stmt::Study { id, of, h, elements, budget, quarter, kind, modes } => {
             w.head("study", id);
-            w.w("of", of);
+            if w.more.is_empty() {
+                w.w("of", of);
+            } else {
+                w.w("of", &format!("[{of} {}]", w.more.join(" ")));
+            }
             w.f("h", *h);
             if let Some(n) = elements {
                 w.u("elements", *n);
@@ -528,6 +534,18 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 K::Temperature(t) => w.f("temperature", *t),
             }
         }
+        // FEA-MULTIMATERIAL (SR1587): the study's bodies in its `of=`, a support's or load's body last.
+        Stmt::Bodies { stmt: inner, more } => match &**inner {
+            Stmt::Study { .. } => {
+                w.more = more;
+                stmt(w, inner);
+                w.more = &[];
+            }
+            _ => {
+                stmt(w, inner);
+                more.iter().for_each(|b| w.w("body", b));
+            }
+        },
         Stmt::Driven { stmt: inner, exprs } => {
             let outer = w.slots.replace(exprs);
             stmt(w, inner);
