@@ -187,7 +187,7 @@ pub fn selftest() {
             static WAITING: AtomicBool = AtomicBool::new(false);
             if !WAITING.swap(true, Ordering::AcqRel) {
                 let cpu = crate::arch::sched::meter_current_cpu();
-                crate::arch::sched::spawn("pathauth-wait", wait_task, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+                crate::arch::sched::spawn_stack("pathauth-wait", wait_task, 0, cpu, crate::arch::sched::PRIO_NORMAL, 64 * 1024); // C9e (SR10298): `tests glassauth` runs here too, a capture through the FAT driver included; 16 KiB overflowed
                 serial_println!("[pathauth] root=- at release: waiting up to {} s for the root on a task of its own", WAIT_MS / 1000);
                 return;
             }
