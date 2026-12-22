@@ -313,6 +313,10 @@ pub fn kept_apply(leaf: &str, choice: Choice) -> Result<Text, KeptNo> {
 pub fn kept_apply_ref(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
     let word = match choice { Choice::Back => "back", Choice::Give(_) => "give", Choice::New(..) => "new", Choice::Trash => "trash" };
     let r = apply(leaf, choice);
+    if r.is_err() && RECORDED.swap(false, Ordering::AcqRel) {
+        record_add("The entry above did not finish.");
+    }
+    RECORDED.store(false, Ordering::Release);
     let who = users::session_name_text().unwrap_or_default();
     let to = match choice { Choice::Give(n) | Choice::New(n, _) => n.as_str(), _ => "-" };
     serial_println!(
@@ -617,6 +621,7 @@ fn native_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Te
     }
     let last = || -> Result<(), KeptNo> {
         to.still(admin)?;
+        record(k, choice, admin, &to)?;
         if cut(CUT_FINAL) {
             return Err(KeptNo::Unfinished);
         }
@@ -832,6 +837,7 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
     let leaf = match choice {
         Choice::Back => {
             to.still(admin)?;
+            record(k, choice, admin, &to)?;
             users::homeuid_bind(&fs, &to.name, to.uid).map_err(|_| KeptNo::Busy)?;
             if cut(CUT_BACK) {
                 return Err(KeptNo::Unfinished);
@@ -845,6 +851,7 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
             let mut settings: Option<Text> = None;
             let mut last = || -> Result<(), KeptNo> {
                 to.still(admin)?;
+                record(k, choice, admin, &to)?;
                 settings = fat_settings_aside(&fs, top)?;
                 users::homeuid_bind(&fs, &to.name, to.uid).map_err(|_| KeptNo::Busy)?;
                 if cut(CUT_FINAL) {
@@ -873,6 +880,7 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
                 .find(|l| matches!(fs.locate_in_dir(place, l), Err(crate::fs::fat::FatError::NotFound)))
                 .ok_or(KeptNo::NameTaken)?;
             to.still(admin)?;
+            record(k, choice, admin, &to)?;
             fat_move(&fs, home, &k.leaf, top, &to.name, trash, place, &leaf)?;
             leaf
         }
@@ -1123,7 +1131,7 @@ static ASKED: crate::sync::Mutex<Option<Waiting>> = crate::sync::Mutex::new(None
 static NEW_LEAF: crate::sync::Mutex<Option<Text>> = crate::sync::Mutex::new(None);
 
 pub const NOTHING_CHANGED: &str = "Nothing was changed.";
-const USAGE: &str = "usage: homes | homes back <n> | homes give <n> <account> | homes new <n> <name> | homes trash <n>";
+const USAGE: &str = "usage: homes | homes back <n> | homes give <n> <account> | homes new <n> <name> | homes trash <n> | homes log";
 
 fn row_line(i: usize, k: &Kept) -> Text {
     let (name, size, when) = row_text(k, size_of(k, SIZE_LIMIT));
@@ -1153,6 +1161,13 @@ pub fn verb(args: &[&str], console: &mut crate::console::Console) {
         }
         return;
     };
+    if *word == "log" && args.len() == 1 {
+        return match record_read() {
+            Ok(b) if b.is_empty() => console.println("Nothing has been given back yet."),
+            Ok(b) => b.lines().rev().take(20).collect::<List<_>>().into_iter().rev().for_each(|l| console.println(l)),
+            Err(e) => console.println(e.words()),
+        };
+    }
     let who = args.get(2).map(|n| Text::from(*n));
     let choice = match (*word, who, args.len()) {
         ("back", None, 2) => Choice::Back,
@@ -1294,4 +1309,80 @@ pub fn wipe(c: &mut Choice) {
     if let Choice::New(_, Some(p)) = c {
         p.fill(0);
     }
+}
+
+// ---- the record an administrator can read later (`homes log`) ------------------------------------------------------------
+//
+// Who gave whose files to whom, an administrator to themselves too. Kernel-only, on the volume the homes are on: the leaf
+// `/system/HOMES.LOG` on a native root, `HCRON/HELDHOME/HOMES.LOG` on a FAT. The entry is written BEFORE the last write:
+// when it cannot be, nothing is given.
+
+const RECORD: &str = "HOMES.LOG";
+/// Past this the oldest entries go.
+const RECORD_MAX: usize = 16 * 1024;
+/// The choice running now has its entry.
+static RECORDED: AtomicBool = AtomicBool::new(false);
+
+fn record_bytes() -> Option<List<u8>> {
+    if home_native() {
+        return match crate::fs::sysleaf::read(RECORD, RECORD_MAX * 2) {
+            crate::fs::sysleaf::Leaf::Kernel(b) => Some(b),
+            crate::fs::sysleaf::Leaf::Absent => Some(List::new()),
+            _ => None,
+        };
+    }
+    let fs = users::store_volume().ok()?;
+    match users::held_dir_fc(&fs, true).ok()? {
+        Some(d) => Some(users::fat_read_in(&fs, d, RECORD, RECORD_MAX * 2).ok()?.unwrap_or_default()),
+        None => None,
+    }
+}
+
+/// The record's text, for an administrator.
+pub fn record_read() -> Result<Text, KeptNo> {
+    users::restore_authority("home-list").ok_or(KeptNo::NotAdmin)?;
+    Ok(Text::from_utf8_lossy(&record_bytes().ok_or(KeptNo::Busy)?).into_owned())
+}
+
+/// Add one dated line. `false`: it did not land.
+fn record_add(what: &str) -> bool {
+    let when = crate::clock::unix_now().map_or(Text::from("no clock"), |t| {
+        let (y, m, d, h, mi, _) = crate::clock::civil_from_unix(t as u64);
+        alloc::format!("{}-{:02}-{:02} {:02}:{:02}", y, m, d, h, mi)
+    });
+    let line = alloc::format!("{}  {}\n", when, what);
+    let Some(mut b) = record_bytes() else { return false };
+    let trim = b.len() + line.len() > RECORD_MAX;
+    if trim {
+        let from = b.len() / 2;
+        let cut = b[from..].iter().position(|c| *c == b'\n').map_or(b.len(), |i| from + i + 1);
+        b.drain(..cut);
+    }
+    if home_native() || trim {
+        b.extend_from_slice(line.as_bytes());
+    }
+    if home_native() {
+        return crate::fs::sysleaf::publish(RECORD, "HOMES.TMP", &b).is_ok();
+    }
+    let Ok(fs) = users::store_volume() else { return false };
+    let Ok(Some(d)) = users::held_dir_fc(&fs, true) else { return false };
+    if trim { users::fat_write_in(&fs, d, RECORD, &b).is_ok() } else { users::fat_append(&fs, d, RECORD, line.as_bytes()).is_ok() }
+}
+
+/// The entry of a choice about to be done.
+fn record(k: &Kept, choice: &Choice, admin: &str, to: &To) -> Result<(), KeptNo> {
+    let of = if k.name.is_empty() { Text::from("an unknown account") } else { k.name.clone() };
+    let what = match choice {
+        Choice::Back => alloc::format!("{} put back the home folder of {}.", admin, to.name),
+        Choice::Give(_) if to.name == admin => alloc::format!("{} took the files of {} for their own account.", admin, of),
+        Choice::Give(_) => alloc::format!("{} gave the files of {} to {}.", admin, of, to.name),
+        Choice::New(..) => alloc::format!("{} made the account {} with the files of {}.", admin, to.name, of),
+        Choice::Trash => alloc::format!("{} moved the files of {} to their own Trash.", admin, of),
+    };
+    if !record_add(&what) {
+        serial_println!("[heldhome] record NOT written: nothing is given");
+        return Err(KeptNo::Busy);
+    }
+    RECORDED.store(true, Ordering::Release);
+    Ok(())
 }
