@@ -254,7 +254,7 @@ fn trash_deep(mt: &MountTable, t: &mut Tally) {
         ok = ok && mt.create(&p, NodeKind::Dir, K).is_ok() && mt.put_file(&alloc::format!("{}/F.TXT", p), b"x", K).is_ok();
         p.push_str("/D");
     }
-    let r = trash_core::empty(&mut crate::fs::trash::Mt(crate::shell::vfs_mount_table()), &home);
+    let r = trash_core::empty(&mut crate::fs::trash::Mt::new(crate::shell::vfs_mount_table()), &home);
     let gone = mt.stat(&top).is_err();
     t.leg("trash", ok && r == Ok(1) && gone, 0, &alloc::format!("depth=20 laid={} emptied={:?} gone={}", ok, r, gone));
     sweep(mt, &td);
@@ -443,7 +443,7 @@ fn new_leg(mt: &MountTable, t: &mut Tally, was: Option<u32>, taken: bool, made: 
 
 fn trash_leg(mt: &MountTable, t: &mut Tally, laid: bool, r: Result<String, KeptNo>) {
     let home = home_path(mt, ADM);
-    let mut tm = crate::fs::trash::Mt(crate::shell::vfs_mount_table());
+    let mut tm = crate::fs::trash::Mt::new(crate::shell::vfs_mount_table());
     let there = mt.read_dir(&trash_core::trash_dir(&home)).unwrap_or_default().iter().any(|e| e.name.starts_with("Files from") || e.name.eq_ignore_ascii_case("EARLIER.001"));
     let emptied = trash_core::empty(&mut tm, &home);
     let ok = laid && r.is_ok() && there && matches!(emptied, Ok(n) if n >= 1) && kept_named(OLD).is_none();

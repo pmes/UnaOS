@@ -367,7 +367,7 @@ fn listing_mime(mt: &MountTable, path: &str, e: &DirEnt, attrs: bool, sniffs: &m
 /// Is `cwd` the session user's Trash? SMALLFIX4 (TRASHCORE fold): the ONE rule, `trash_core::is_trash_folder`.
 pub fn is_trash(cwd: &str) -> bool {
     io_note(); // QUARRYIO (B660): the mount table is a probe
-    trash_core::is_trash_folder(&crate::fs::trash::Mt(crate::shell::vfs_mount_table()), cwd, &crate::fs::trash::home_base())
+    trash_core::is_trash_folder(&crate::fs::trash::Mt::new(crate::shell::vfs_mount_table()), cwd, &crate::fs::trash::home_base())
 }
 
 /// Compute the facts for `list` in directory `cwd`. `origins` = the Trash's `(name, origin)` pairs
