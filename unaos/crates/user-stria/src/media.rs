@@ -43,7 +43,7 @@ pub fn tok(c: &Codec) -> &'static str {
 }
 
 /// Bytes of decoder state per picture pixel (the heap budget, design §4): VP8 four I420 references, VP9 nine 16-bit
-/// frames (+ the 8-bit view), AV1 nine 16-bit frames, H.264 a 16-frame DPB plus the current one.
+/// frames and their motion records (an estimate; a film uses [`state`]), AV1 nine 16-bit frames, H.264 a 16-frame DPB plus the current one.
 pub fn bytes_per_px(c: &Codec) -> usize {
     match c {
         Codec::Vp8 => 6,
@@ -52,6 +52,22 @@ pub fn bytes_per_px(c: &Codec) -> usize {
         Codec::Avc => 26,
         _ => 8,
     }
+}
+
+/// What a film's decoder may hold, for the film's admission. VP9's is counted as its core makes it: eight references and the
+/// picture being decoded, each three 16-bit planes in whole 64-pixel blocks and one motion record a block of 8, each
+/// allocation its heap class. At 1920x1080 that is 58.5 MiB; the flat 30 bytes a pixel said 59.3 and refused by 570 KiB. (A
+/// stream whose last picture is none of its eight references holds a tenth: not counted, the named oom.)
+pub fn state(c: &Codec, w: u32, h: u32) -> Option<usize> {
+    use crate::budget::{add, class_checked, mul};
+    if *c != Codec::Vp9 {
+        return mul(mul(w as usize, h as usize)?, bytes_per_px(c));
+    }
+    let (aw, ah) = (w.checked_next_multiple_of(64)? as usize, h.checked_next_multiple_of(64)? as usize);
+    let luma = class_checked(mul(mul(aw, ah)?, 2)?)?;
+    let chroma = class_checked(mul(aw / 2, ah)?)?; // (aw / 2) x (ah / 2) samples of two bytes
+    let moves = class_checked(mul(w.div_ceil(8) as usize * h.div_ceil(8) as usize, core::mem::size_of::<vp9_core::frame::MvRef>())?)?;
+    mul(add(add(luma, mul(chroma, 2)?)?, moves)?, 9)
 }
 
 /// One picture's planes as yuv_core's `Picture` — THE literal of VP8, VP9 and H.264 (AV1's is av1_core's own
@@ -488,14 +504,15 @@ impl VDec {
                 if data.is_empty() {
                     return Ok(None);
                 }
-                let fr = match d.decode(data) {
-                    Ok(Some(fr)) => fr,
-                    Ok(None) => return Ok(None),
-                    Err(e) => return Err(bad(format!("vp9: {}", e))),
-                };
-                let (cw, _) = fr.plane_size(1);
+                // the frame as the decoder holds it (`Decoder::decode` would copy it out)
+                let mut fr = None;
+                for one in vp9_core::superframe_frames(data) {
+                    fr = d.decode_frame(one).map_err(|e| bad(format!("vp9: {}", e)))?;
+                }
+                let Some(fr) = fr else { return Ok(None) };
                 let (w, h) = (fr.width as usize, fr.height as usize);
-                let pl = planes(&fr.planes[0][..], &fr.planes[1][..], &fr.planes[2][..], w, cw, w, h, (fr.ss_x as u32, fr.ss_y as u32), false, fr.bit_depth as u32);
+                let [y, u, v] = &fr.planes;
+                let pl = planes(&y.data[..], &u.data[..], &v.data[..], y.stride, u.stride, w, h, (fr.ss_x as u32, fr.ss_y as u32), false, fr.bit_depth as u32);
                 Ok(Some(f(PicRef::U16(pl), pts_ns, how)))
             }
             #[cfg(feature = "av1")]

@@ -666,7 +666,7 @@ impl Session {
                     alloc::format!("{}x{} is larger than {} a side: not played.", v.width, v.height, max),
                 ));
             }
-            let dec = budget::mul(v.width as usize, v.height as usize).and_then(|n| budget::mul(n, media::bytes_per_px(&v.codec)));
+            let dec = media::state(&v.codec, v.width, v.height);
             let need = dec.and_then(|n| budget::add(held, n)).and_then(|n| budget::add(n, budget::SIDE)).unwrap_or(usize::MAX);
             s.need = need;
             if let Err((need, room)) = budget::admit(need, room) {
