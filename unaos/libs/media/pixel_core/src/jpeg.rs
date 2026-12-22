@@ -130,6 +130,35 @@ impl Huffman {
     }
 }
 
+/// F.2.2.1 EXTEND: `v`, the low `s` (1..=15) bits of a value, sign-extended (no branch: the sign is a coin toss).
+#[inline(always)]
+fn extend(v: i32, s: u32) -> i32 {
+    let low = (v - (1 << (s - 1))) >> 31; // all ones when the top bit is clear
+    v + (low & (1 - (1 << s)))
+}
+
+/// A step that places a coefficient.
+const COEF: u32 = 1 << 5;
+/// What AC code `rs` (run, size) advances by, in a [`Huffman::steps`] entry without its bits: 16 for sixteen zeros, 128 (past any block)
+/// for the block's end, else the run and its coefficient.
+fn step(rs: u32) -> u32 {
+    match (rs >> 4, rs & 15) {
+        (15, 0) => 16 << 8,
+        (_, 0) => 128 << 8,
+        (r, _) => (r + 1) << 8 | COEF,
+    }
+}
+
+impl Huffman {
+    /// THUMB-FIRST-SCREEN (SR1616): for each lookup prefix the whole step its AC code makes, no value read: bits 0..5
+    /// the code's and its value's bits together, [`COEF`], bits 8.. the advance; 0 when the code is longer.
+    fn steps(&self, out: &mut [u16]) {
+        for (o, &(l, rs)) in out.iter_mut().zip(&self.fast) {
+            *o = if l == 0 { 0 } else { (step(rs as u32) | (l as u32 + (rs as u32 & 15))) as u16 };
+        }
+    }
+}
+
 /// The entropy-coded-segment bit reader: removes 0xFF00 stuffing, stops at a marker and then feeds
 /// zero bits (F.2.2.5's behaviour at a marker).
 struct Bits<'a> {
@@ -147,6 +176,21 @@ impl<'a> Bits<'a> {
 
     #[inline]
     fn fill(&mut self) {
+        // THUMB-FIRST-SCREEN (SR1616): eight bytes looked at together; with no 0xFF among them nothing is stuffed and no
+        // marker begins, so the whole bytes that fit go in at once: the same bytes and the same `pos` as the loop below.
+        if let (false, Some(b)) = (self.at_marker, self.d.get(self.pos..self.pos + 8)) {
+            let x = u64::from_be_bytes(b.try_into().unwrap());
+            let y = !x;
+            if y.wrapping_sub(0x0101_0101_0101_0101) & x & 0x8080_8080_8080_8080 == 0 {
+                let k = (64 - self.n) / 8;
+                if k > 0 {
+                    self.buf |= x >> (64 - 8 * k) << (64 - 8 * k - self.n);
+                    self.n += 8 * k;
+                    self.pos += k as usize;
+                }
+                return;
+            }
+        }
         while self.n <= 56 {
             let mut b = 0u8;
             if !self.at_marker {
@@ -197,8 +241,7 @@ impl<'a> Bits<'a> {
         if s == 0 {
             return 0;
         }
-        let v = self.bits(s) as i32;
-        if v < (1 << (s - 1)) { v - (1 << s) + 1 } else { v }
+        extend(self.bits(s) as i32, s)
     }
 
     #[inline]
@@ -224,6 +267,35 @@ impl<'a> Bits<'a> {
             }
         }
         Err(Error::Malformed("huffman code"))
+    }
+
+    /// THUMB-FIRST-SCREEN (SR1616): step over a sequential block's AC codes (F.2.2.2) keeping none: exactly the bits,
+    /// the refills and the refusals of [`block`]'s loop, one table step a code ([`Huffman::steps`]). For a block whose
+    /// reduced IDCT reads its DC alone.
+    #[inline(always)]
+    fn skip_ac(&mut self, h: &Huffman, steps: &[u16; 1 << LOOKUP_BITS]) -> Result<(), Error> {
+        let (mut k, mut e) = (1u32, 0u32);
+        while k < 64 {
+            if self.n < 16 {
+                self.fill();
+            }
+            e = steps[(self.buf >> (64 - LOOKUP_BITS)) as usize] as u32;
+            let mut bits = e & 31;
+            if e == 0 || bits > self.n {
+                // A code longer than the table's index, or its value past the bits in hand: the code, then its value.
+                let rs = self.decode(h)? as u32;
+                bits = rs & 15;
+                e = step(rs);
+                if self.n < bits {
+                    self.fill();
+                }
+            }
+            self.buf <<= bits;
+            self.n -= bits;
+            k += e >> 8;
+        }
+        // A coefficient placed past 63 is refused; a run of sixteen zeros or the block's end may pass it.
+        if k > 64 && e & COEF != 0 { Err(Error::Malformed("AC run past 63")) } else { Ok(()) }
     }
 
     /// Byte position of the first byte not yet handed to the bit buffer — at a marker, the 0xFF.
@@ -663,16 +735,33 @@ fn decode_scan<const COMPACT: bool>(
     let empty = Huffman { fast: Vec::new(), maxcode: [0; 18], valptr: [0; 17], mincode: [0; 17], vals: Vec::new() };
 
     let progressive = f.progressive;
+    // 4 KiB, once a scan, on the heap; none for a full or a progressive decode.
+    let mut steps: Vec<u16> = Vec::new();
+    if COMPACT && !progressive {
+        steps.resize(4 << LOOKUP_BITS, 0);
+        for (s, t) in steps.chunks_exact_mut(1 << LOOKUP_BITS).zip(ac_tabs) {
+            t.iter().for_each(|t| t.steps(s));
+        }
+    }
     let decode_block = |c: &mut Component, br: &mut Bits, eobrun: &mut u32, bx: usize, by: usize| -> Result<(), Error> {
         let dct = dc_tabs[c.td].as_ref().unwrap_or(&empty);
         let act = ac_tabs[c.ta].as_ref().unwrap_or(&empty);
+        if COMPACT && !progressive && c.k == 1 && c.edge_slot(bx, by).is_none() {
+            // THUMB-FIRST-SCREEN (SR1616): only the DC is read by a 1x1 IDCT (`keep` is [0]).
+            c.coefs[by * c.pbw + bx] = dc_first(&mut c.dc_pred, dct, br)?;
+            return br.skip_ac(act, steps[c.ta << LOOKUP_BITS..].first_chunk().expect("four tables"));
+        }
         if COMPACT && !c.keep.is_empty() {
             // JPEG-DCT-SCALE (SR1489): every coefficient is parsed; only those the reduced IDCT reads are kept.
             let mut blk = [0i16; 64];
             block(&mut blk, &mut c.dc_pred, dct, act, br, eobrun, progressive, (ss, se, ah, al))?;
             let off = (by * c.pbw + bx) * c.keep.len();
-            for (j, &n) in c.keep.iter().enumerate() {
-                c.coefs[off + j] = blk[n as usize];
+            if c.k == 2 {
+                scaled::gather(&blk, &mut c.coefs[off..off + 25]);
+            } else {
+                for (j, &n) in c.keep.iter().enumerate() {
+                    c.coefs[off + j] = blk[n as usize];
+                }
             }
             if let Some(e) = c.edge_slot(bx, by) {
                 c.edge[e * 64..e * 64 + 64].copy_from_slice(&blk);
@@ -734,6 +823,17 @@ fn decode_scan<const COMPACT: bool>(
     Ok(p)
 }
 
+/// A sequential block's DC (F.2.2.1).
+#[inline(always)]
+fn dc_first(dc_pred: &mut i32, dct: &Huffman, br: &mut Bits) -> Result<i16, Error> {
+    let t = br.decode(dct)? as u32;
+    if t > 11 {
+        return Err(Error::Malformed("DC magnitude"));
+    }
+    *dc_pred += br.receive_extend(t);
+    Ok(*dc_pred as i16)
+}
+
 /// One block of one scan (F.2.2 sequential; G.1.2 progressive DC first/refine, AC first/refine): the body of the
 /// scan's per-block decode, a function since JPEG-DCT-SCALE (SR1489) so the compact store calls the SAME code.
 #[allow(clippy::too_many_arguments)]
@@ -741,17 +841,26 @@ fn decode_scan<const COMPACT: bool>(
 fn block(blk: &mut [i16], dc_pred: &mut i32, dct: &Huffman, act: &Huffman, br: &mut Bits, eobrun: &mut u32, progressive: bool, (ss, se, ah, al): (usize, usize, u32, u32)) -> Result<(), Error> {
     if !progressive {
         // F.2.2.1 / F.2.2.2
-        let t = br.decode(dct)? as u32;
-        if t > 11 {
-            return Err(Error::Malformed("DC magnitude"));
-        }
-        *dc_pred += br.receive_extend(t);
-        blk[0] = *dc_pred as i16;
+        blk[0] = dc_first(dc_pred, dct, br)?;
         let mut k = 1;
         while k < 64 {
-            let rs = br.decode(act)?;
-            let (r, s) = ((rs >> 4) as usize, (rs & 15) as u32);
-            if s == 0 {
+            if br.n < 16 {
+                br.fill();
+            }
+            // THUMB-FIRST-SCREEN (SR1616): the code and its value in one step while both are in hand.
+            let (l, rs) = act.fast.get((br.buf >> (64 - LOOKUP_BITS)) as usize).copied().unwrap_or((0, 0));
+            let (l, s) = (l as u32, (rs & 15) as u32);
+            let (rs, v) = if l != 0 && s != 0 && l + s <= br.n {
+                let v = (br.buf << l >> (64 - s)) as i32;
+                br.buf <<= l + s;
+                br.n -= l + s;
+                (rs, extend(v, s))
+            } else {
+                let rs = br.decode(act)?;
+                (rs, 0)
+            };
+            let r = (rs >> 4) as usize;
+            if rs & 15 == 0 {
                 if r == 15 {
                     k += 16;
                     continue;
@@ -762,7 +871,7 @@ fn block(blk: &mut [i16], dc_pred: &mut i32, dct: &Huffman, act: &Huffman, br: &
             if k > 63 {
                 return Err(Error::Malformed("AC run past 63"));
             }
-            blk[ZIGZAG[k]] = br.receive_extend(s) as i16;
+            blk[ZIGZAG[k]] = if v != 0 { v } else { br.receive_extend((rs & 15) as u32) } as i16;
             k += 1;
         }
         return Ok(());
