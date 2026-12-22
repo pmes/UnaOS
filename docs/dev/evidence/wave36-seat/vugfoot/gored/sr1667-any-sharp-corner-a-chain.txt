@@ -1,0 +1,10 @@
+brep_core/src/fillet/chain.rs
+- chain &= t.dot(up) < -tol.ang;
++ chain &= t.dot(up) != 0.0;
+cargo test -p brep_core --test foot_round: exit 101
+test what_bounds_it_and_what_is_refused ... FAILED
+thread 'what_bounds_it_and_what_is_refused' (29205) panicked at unaos/libs/cad/brep_core/tests/foot_round.rs:142:46:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+error: test failed, to rerun pass `-p brep_core --test foot_round`
+Ok(25)
+restored: sha256 3d68e1903d25d9e0cefd0d90d747fb2bca369e292d70e684ed759a3e71ea5d66

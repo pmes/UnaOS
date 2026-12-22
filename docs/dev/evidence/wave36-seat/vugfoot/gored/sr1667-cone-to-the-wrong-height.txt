@@ -1,0 +1,12 @@
+brep_core/src/fillet/chain.rs
+- Surface::Cone { f, r0: df, k: -df / dw }, UvBox { u0, u1, v0: 0.0, v1: dw })
+            };
++ Surface::Cone { f, r0: df, k: -dw / df }, UvBox { u0, u1, v0: 0.0, v1: dw })
+            };
+cargo test -p brep_core --test foot_round: exit 101
+test every_side_of_a_foot_at_once ... FAILED
+thread 'every_side_of_a_foot_at_once' (29488) panicked at unaos/libs/cad/brep_core/tests/foot_round.rs:105:105:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+error: test failed, to rerun pass `-p brep_core --test foot_round`
+square: EdgeOffSurface { edge: Id(54), face: Id(58) }
+restored: sha256 3d68e1903d25d9e0cefd0d90d747fb2bca369e292d70e684ed759a3e71ea5d66

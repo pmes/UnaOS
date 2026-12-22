@@ -3,7 +3,7 @@
 
 //! Shapes of the later modelling arcs written as STEP and read back: valid, the same faces and edges, the volume to 1e-14 of itself.
 
-use brep_core::{Brep, Curve, Frame, Tol, Vec2, Vec3, difference, extrude, fillet, revolve, union, validate, volume};
+use brep_core::{Brep, Curve, Frame, Tol, Vec2, Vec3, chamfer, difference, extrude, fillet, revolve, union, validate, volume};
 use brep_core::sketch_core::{Edge, EntityId, Loop, Profile};
 
 const T: Tol = Tol::DEFAULT;
@@ -88,4 +88,14 @@ fn a_countersink_into_a_hole_and_a_hole_across_a_taper() {
         let c = Profile { outer: Loop { edges: vec![Edge::Arc { arc: brep_core::Arc2 { centre: Vec2::new(0.0, 0.0), radius: 2.5, start: 0.0, sweep: std::f64::consts::TAU }, src: EntityId(0) }], area: std::f64::consts::PI * 6.25 }, holes: vec![] };
         trip("across a taper", &difference(&bar, &extrude(&c, &f, z, 60.0, T).unwrap(), T).unwrap());
     }
+}
+
+/// FOOT-ALL-ROUND (SR1667): the corner patches close to a point on the upright edge, a torus's and a cone's.
+#[test]
+fn a_post_rounded_all_round_its_foot() {
+    let block = |x: (f64, f64), y: (f64, f64), z: (f64, f64)| extrude(&poly(&[(x.0, y.0), (x.1, y.0), (x.1, y.1), (x.0, y.1)]), &Frame::new(Vec3::Z * z.0, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, z.1 - z.0, T).unwrap();
+    let b = union(&block((0.0, 60.0), (0.0, 40.0), (0.0, 10.0)), &block((20.0, 35.0), (12.0, 22.0), (10.0, 20.0)), T).unwrap();
+    let es = [(27.5, 12.0), (35.0, 17.0), (27.5, 22.0), (20.0, 17.0)].map(|p| edge_at(&b, Vec3::new(p.0, p.1, 10.0)));
+    trip("rounded", &fillet(&b, &es, 2.0, T).unwrap());
+    trip("chamfered", &chamfer(&b, &es, 2.0, 3.0, T).unwrap());
 }
