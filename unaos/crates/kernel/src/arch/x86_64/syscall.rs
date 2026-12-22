@@ -30619,9 +30619,59 @@ fn ladder_register() {
     }
 }
 
+/// FIXTURESAFE (LEDGER SR10275): the chain's rungs create, write over and DELETE these names in the boot FAT's root with
+/// no check of their own (`u10_preflight_absent` deletes a file it finds). Asked once, before the first rung: any of the
+/// run's own names there, or a planted file (GROW / SCRATCH / S8W.BIN) that is not the image's own bytes, SKIPs the
+/// whole chain. A volume that cannot be read SKIPs too; no FAT volume at all lets the chain run without its disk legs.
+#[cfg(feature = "witness")]
+fn ladder_name_taken() -> Option<&'static str> {
+    use crate::fs::fat::FatError;
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(FatError::NoDisk) | Err(FatError::NotFat) => return None,
+        Err(_) => return Some("(the volume could not be read)"),
+    };
+    for n in [U10C_NAME, U10D_NAME, U11M2_NAME, U6GX_NAME, "MIDDEN.BIN", "OTHER.BIN", "COPY.BIN", S1N_NAME, S1N_NAME2, S1N_NAME3, S1WR_FOREIGN, "S9G.BIN"] {
+        // FRESH.BIN is the one file a finished chain leaves: byte for byte that file, it is the last run's, not a person's
+        if n == U10C_NAME {
+            let mut b = alloc::vec::Vec::new();
+            let left = fs.locate_in_dir(0, n).is_ok_and(|(de, _, _)| !de.is_dir && de.size == U10C_WRITTEN
+                && fs.read_at(de.first_cluster(), de.size, 0, &mut b, U10C_WRITTEN as usize).is_ok());
+            if left && b[..] == U10C_PATTERN[..] {
+                continue;
+            }
+        }
+        if crate::fs::fixture::taken_fat(&fs, 0, n) {
+            return Some(n);
+        }
+    }
+    // (name, the plant's size, the size a finished run leaves, an offset of 8 bytes no rung changes, the plant's fill)
+    for (n, size, grown, at, fill) in [(U10_GROW_NAME, U10_GROW_PLANTED_SIZE, 528, 0, U10_GROW_FILLER), (U9X_SCRATCH_NAME, 1024, 1024, 1016, 0xEE), ("S8W.BIN", 64, 64, 0, 0xA5)] {
+        match fs.locate_in_dir(0, n) {
+            Err(FatError::NotFound) => {}
+            Ok((de, _, _)) if !de.is_dir && (de.size == size || de.size == grown) => {
+                let mut b = alloc::vec::Vec::new();
+                if fs.read_at(de.first_cluster(), de.size, at, &mut b, 8).is_err() || b.len() != 8 || b.iter().any(|&x| x != fill) {
+                    return Some(n);
+                }
+            }
+            _ => return Some(n),
+        }
+    }
+    None
+}
+#[cfg(not(feature = "witness"))]
+fn ladder_name_taken() -> Option<&'static str> {
+    None
+}
+
 /// `tests ladder`: fire the U7x chain once per boot (its rungs hold one-shot slots and gates) and wait,
 /// bounded, for its last line.
 pub fn ladder_selftest() {
+    if let Some(n) = ladder_name_taken() {
+        serial_println!(":: LADDER: -> SKIP reason=name-exists name=/{} {} ::", n, crate::fs::fixture::LEFTOVER);
+        return;
+    }
     static FIRED: AtomicBool = AtomicBool::new(false);
     if FIRED.swap(true, Ordering::AcqRel) {
         serial_println!(":: LADDER: skipped reason=once-per-boot (the U7x..APPMENU chain's rungs are one-shot) ::");
