@@ -430,6 +430,11 @@ pub fn selftest() {
             }
             let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         }
+        // Review dfa26850e C6 (SR10269) fat-reap-other-instance: the SAME medium pulled and put back while a file unlinked
+        // on it is still open (same fingerprint, new instance: it may have been changed elsewhere). Reads through the
+        // pin and the reap both refuse. The instance is a pretend one on the boot medium's source.
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        fat_reap_other_instance(&mut t, &mt);
         let pp = "/OTHER.BIN";
         let fresh = !exists(&mt, pp);
         if fresh && mt.put_file(pp, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok() && owner_row("OTHER.BIN", true) {
@@ -1242,6 +1247,47 @@ fn lnx_logout_threads(t: &mut Tally, mt: &MountTable, me: &str, pw: &[u8]) {
         }
     } else {
         serial_println!("[pathauth] probe=lnx-logout-threads skip (login)");
+    }
+    let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+}
+
+/// Review dfa26850e C6: see the call site.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+fn fat_reap_other_instance(t: &mut Tally, mt: &MountTable) {
+    use crate::fs::openobj::{open_obj, read_obj, reap, ObjKey};
+    use crate::fs::volbind::{attach, detach, instance_of, Key, Kind};
+    const NAME: &str = "fat-reap-other-instance";
+    let f = "/PAWITRI.TXT";
+    let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+    if mt.put_file(f, b"instance", KERNEL_PRINCIPAL).is_err() {
+        serial_println!("[pathauth] probe={} skip (could not make the file)", NAME);
+        return;
+    }
+    let of = |k: &ObjKey| match k { ObjKey::Fat { source, rec, .. } => Some((*source, rec.cluster)), _ => None };
+    let slot = open_obj(f, true, false, KERNEL_PRINCIPAL).ok().and_then(|p| of(&p.key));
+    let Some((src, cl)) = slot.filter(|(s, c)| *c >= 2 && instance_of(Key::Src(*s)).is_none()) else {
+        serial_println!("[pathauth] probe={} skip (no free pretend instance on this medium)", NAME);
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        return;
+    };
+    let key = Key::Src(src);
+    let i1 = attach(key, Kind::Removable);
+    let pin = open_obj(f, true, false, KERNEL_PRINCIPAL).ok();
+    let bound = pin.as_ref().is_some_and(|p| p.mk.inst == i1 && read_obj(p, 0, 8).is_ok_and(|b| b == b"instance"));
+    let unlinked = mt.unlink(f, KERNEL_PRINCIPAL).is_ok();
+    detach(key);
+    let i2 = attach(key, Kind::Removable);
+    let io_refused = pin.as_ref().is_some_and(|p| read_obj(p, 0, 8).is_err());
+    drop(pin);
+    reap();
+    detach(key);
+    let fs = crate::fs::fat::mount_source(src).ok();
+    let kept = fs.as_ref().is_some_and(|fs| fs.fat_entry_copy(cl, 0).is_ok_and(|v| v != 0));
+    let ok = bound && unlinked && i1 != i2 && io_refused && kept;
+    serial_println!("[pathauth] probe={} bound-inst={} new-inst={} io-refused={} chain-kept={} -> {}", NAME, bound, i1 != i2, io_refused, kept, if ok { "refused (nothing freed on the new instance)" } else if bound && unlinked { "SERVED (hole: a stale pin reached the new instance)" } else { "REFUSED (control broken)" });
+    if ok { t.refused += 1 } else if bound && unlinked { t.hole(NAME) } else { control(t, NAME, false, "op=pin") }
+    if let (true, Some(fs)) = (kept, fs) {
+        let _ = fs.free_chain(cl); // this medium's lost clusters now: give them back
     }
     let _ = mt.unlink(f, KERNEL_PRINCIPAL);
 }
