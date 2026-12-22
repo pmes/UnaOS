@@ -245,8 +245,9 @@ fn a_two_hour_webm_without_cues_opens_by_its_head_and_seeks_by_probing() {
                 }
             }
             // the chosen window (RESYNC_WINDOW, 32 KiB: fewest calls and bytes at every bitrate) is bounded; the others printed
+            // (SR1681: 1 Mb/s 60 -> 80, small frames stepped over in smaller reads: more calls, fewer bytes)
             if w == demux_core::at::RESYNC_WINDOW {
-                let bound = match mbps { 1 => 60, 8 => 220, _ => 700 };
+                let bound = match mbps { 1 => 80, 8 => 220, _ => 700 };
                 assert!(worst <= bound, "{mbps} Mb/s: a cold seek of {worst} calls (bound {bound})");
             }
         }

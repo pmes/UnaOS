@@ -447,6 +447,7 @@ pub(crate) fn lead(f: &mut Fetch, sp: &Spans, pos: usize, i: usize, n: usize) ->
 
 /// Parse one Cluster; returns where the next Segment child starts (short of its end, where `until` stopped it).
 fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mut [TrackState], until: Until) -> Result<usize, Error> {
+    f.walk_cluster();
     let mut cluster_ts: u64 = 0;
     let mut blocks = 0usize;
     let mut p = cl.body;
@@ -992,8 +993,8 @@ fn is_cluster(f: &mut Fetch, p: usize, end: usize) -> Result<bool, Error> {
     }
 }
 
-/// One (Simple)Block of the file through [`block`]: in memory the whole block; over a source its first [`crate::at::PEEK`]
-/// bytes, then (a lace table longer than that) up to [`LACE_MAX`] as a region (capped by the open's `head_max` too).
+/// One (Simple)Block of the file through [`block`]: in memory the whole block; over a source its first
+/// [`crate::at::BLOCK_HEAD`] bytes, then for a lace table [`crate::at::PEEK`], then (one longer than that) up to [`LACE_MAX`] as a region (capped by the open's `head_max` too).
 #[allow(clippy::too_many_arguments)]
 fn block_at(f: &mut Fetch, from: usize, to: usize, cluster_ts: u64, scale: u64, key: Option<bool>, dur: Option<u64>, tracks: &mut [TrackState]) -> Result<(), Error> {
     let (total, room) = (to - from, f.room());
@@ -1001,10 +1002,13 @@ fn block_at(f: &mut Fetch, from: usize, to: usize, cluster_ts: u64, scale: u64, 
         let b = f.region(from, total, "block")?;
         return block(&b, from, total, cluster_ts, scale, key, dur, tracks, room);
     }
-    let first = {
-        let h = f.get(from, total.min(crate::at::PEEK))?;
-        block(h, from, total, cluster_ts, scale, key, dur, tracks, room)
-    };
+    let mut first = Err(Error::Truncated);
+    for n in [crate::at::BLOCK_HEAD, crate::at::PEEK] {
+        first = block(f.get(from, total.min(n))?, from, total, cluster_ts, scale, key, dur, tracks, room);
+        if first != Err(Error::Truncated) || total <= n {
+            break;
+        }
+    }
     match first {
         Err(Error::Truncated) if total > crate::at::PEEK => {
             let n = total.min(LACE_MAX);
