@@ -28665,7 +28665,7 @@ fn sweep_beside(fs: &crate::fs::fat::FatFs) {
 #[inline(never)]
 fn rowkeep_witness() {
     use crate::fs::vfs::{FatBackend, VfsBackend, KERNEL_PRINCIPAL};
-    const WANT: u32 = 0x7FF;
+    const WANT: u32 = 0xFFF;
     const A: &str = "ROWKEEP.BIN";
     const B: &str = "Row keep, a longer name.bin";
     const C: &str = "ROWKEEP2.BIN";
@@ -28726,6 +28726,25 @@ fn rowkeep_witness() {
     forget(B);
     if moved && ask(B, &p) == 0 && ask(B, &q) == EACCES {
         bits |= 1 << 4;
+    }
+    // To another directory and back: the mark and the row are at the file's slot there, and it comes home owned.
+    const D: &str = "ROWKEEP.DIR";
+    let there = "ROWKEEP.DIR/ROWKEEP.BIN";
+    if vol.create(D, crate::fs::vfs::NodeKind::Dir, KERNEL_PRINCIPAL).is_ok() {
+        let out = vol.rename(B, there, KERNEL_PRINCIPAL).is_ok();
+        let held = match fs.find_located(D) {
+            Ok((d, _, _)) => match fs.locate_in_dir(d.first_cluster(), A) {
+                Ok((f, l, o)) => f.size == 3 && matches!(fs.owned_mark(l, o), Ok(true)) && matches!(stored_row(l, o as u32), Ok(Some(_))),
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+        let back = vol.rename(there, B, KERNEL_PRINCIPAL).is_ok();
+        forget(B);
+        if out && held && back && ask(B, &p) == 0 && ask(B, &q) == EACCES {
+            bits |= 1 << 11;
+        }
+        let _ = vol.remove_dir(D, KERNEL_PRINCIPAL);
     }
     let cut = vol.truncate(B, 0, KERNEL_PRINCIPAL).is_ok() && vol.write(B, 0, b"two!", KERNEL_PRINCIPAL).is_ok();
     forget(B);

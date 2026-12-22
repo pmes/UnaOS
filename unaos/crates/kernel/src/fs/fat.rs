@@ -3829,14 +3829,23 @@ impl FatFs {
         };
         // 1. Publish the DESTINATION entry FIRST (crash order). `create_in_dir` writes a fresh
         //    0-cluster entry (its own DIR_MUTATION slot RMW); a full `dst_parent` is an honest NoSpace.
+        #[cfg(target_arch = "aarch64")]
+        let owned = self.owned_mark(src_lba, src_off)?;
         let (_, dlba, doff) = self.create_in_dir(dst_parent, new_leaf, attr)?;
+        // SR10299: the owned mark goes on the still EMPTY entry, so no cut leaves an owned file's contents under an unmarked name.
+        // Refused: the new entry goes again and nothing has moved.
+        #[cfg(target_arch = "aarch64")]
+        if owned {
+            if let Err(e) = self.mark_owned(dlba, doff, true) {
+                let _ = self.mark_dir_deleted(dlba, doff);
+                return Err(e);
+            }
+        }
         // 2. Publish the SHARED chain head + size into the destination entry (DIR_MUTATION RMW). BOTH
         //    the source and destination names now point at the same chain (a transient duplicate).
-        self.write_dir_entry_fields(dlba, doff, head, src_de.size)?;
-        // SR10299: the owned mark goes with the file, before the old name does. Refused: the move is not finished.
-        #[cfg(target_arch = "aarch64")]
-        if self.owned_mark(src_lba, src_off)? {
-            self.mark_owned(dlba, doff, true)?;
+        if let Err(e) = self.write_dir_entry_fields(dlba, doff, head, src_de.size) {
+            let _ = self.mark_dir_deleted(dlba, doff); // the entry only, never the chain: it is the old name's
+            return Err(e);
         }
         // 3. LAST: mark the SOURCE entry deleted (`0xE5`) WITHOUT freeing the chain — the chain stays
         //    live under the destination name. This is the genuinely-new "unlink-keep-chain" step

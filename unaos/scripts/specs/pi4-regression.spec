@@ -2552,5 +2552,5 @@ FORBID :: MASKEDBIND: .*-> (FAIL|SKIP)
 FORBID \[unafs\] bind on=caller .* why=masked
 FORBID \[redzone\] cpu=[0-9]+ LOW-REDZONE TRAVERSED task=
 # --- ROWKEEP (LEDGER SR10299): an owner row is found on the volume, moves with its file, and `~BW` leftovers are finished or removed.
-REQUIRE :: ROWKEEP: bits=0x7ff want=0x7ff rows=[0-9]+ -> PASS ::
+REQUIRE :: ROWKEEP: bits=0xfff want=0xfff rows=[0-9]+ -> PASS ::
 FORBID :: ROWKEEP: .* -> FAIL ::
