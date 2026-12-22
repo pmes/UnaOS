@@ -9264,19 +9264,26 @@ fn sock_id_pack(sid: usize) -> u64 {
 /// `(gen, sid)` is validated against the LIVE registry (`smolnet::sock_valid`: present, owner-matched,
 /// generation-matched) — so a stale handle to a freed+reused slot is rejected, no rebind (the U11x fence).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-fn socket_id_of(row: usize, handle: u64, req: u32) -> Result<usize, i64> {
+fn socket_of(row: usize, handle: u64, req: u32) -> Result<crate::smolnet::Sock, i64> {
     match handle_resolve(row, handle, req) {
         Ok(HandleTarget::Socket(raw)) => {
             let sid = ((raw & 0xFFFF_FFFF) as usize).checked_sub(1).ok_or(EACCES)?; // undo the +1 bias
             let generation = (raw >> 32) as u32;
             if crate::smolnet::sock_valid(row, sid, generation) {
-                Ok(sid)
+                Ok(crate::smolnet::Sock::of(row, sid, generation)) // NETDEVLOCK (SR10339): the calls sleep, so they ask all three again
             } else {
                 Err(EACCES) // stale (freed+reused), foreign, or free registry slot
             }
         }
         _ => Err(EACCES),
     }
+}
+
+/// [`socket_of`]'s slot alone, for the fixtures.
+#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[allow(dead_code)]
+fn socket_id_of(row: usize, handle: u64, req: u32) -> Result<usize, i64> {
+    socket_of(row, handle, req).map(|s| s.sid)
 }
 
 /// SOCK-4: when `sys_recv` installs a received `KIND_SOCKET` cap, MOVE the persistent socket's registry
@@ -9310,7 +9317,7 @@ fn xfer_socket_migrate(kind: u8, target: u64, from_row: u64, new_row: usize) {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 fn sys_bind(handle: u64, port: u64) -> i64 {
     let row = caller_row();
-    let sid = match socket_id_of(row, handle, CAP_WRITE) {
+    let sid = match socket_of(row, handle, CAP_WRITE) {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -9332,7 +9339,7 @@ fn sys_bind(handle: u64, port: u64) -> i64 {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 fn sys_sendto(handle: u64, msg_ptr: u64, msg_len: u64) -> i64 {
     let row = caller_row();
-    let sid = match socket_id_of(row, handle, CAP_WRITE) {
+    let sid = match socket_of(row, handle, CAP_WRITE) {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -9370,7 +9377,7 @@ fn sys_sendto(handle: u64, msg_ptr: u64, msg_len: u64) -> i64 {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 fn sys_recvfrom(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
     let row = caller_row();
-    let sid = match socket_id_of(row, handle, CAP_READ) {
+    let sid = match socket_of(row, handle, CAP_READ) {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -9415,7 +9422,7 @@ fn sys_recvfrom(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 fn sys_connect(handle: u64, msg_ptr: u64, msg_len: u64) -> i64 {
     let row = caller_row();
-    let sid = match socket_id_of(row, handle, CAP_WRITE) {
+    let sid = match socket_of(row, handle, CAP_WRITE) {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -9451,7 +9458,7 @@ fn sys_connect(handle: u64, msg_ptr: u64, msg_len: u64) -> i64 {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 fn sys_send(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
     let row = caller_row();
-    let sid = match socket_id_of(row, handle, CAP_WRITE) {
+    let sid = match socket_of(row, handle, CAP_WRITE) {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -9485,7 +9492,7 @@ fn sys_send(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 fn sys_sock_recv(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
     let row = caller_row();
-    let sid = match socket_id_of(row, handle, CAP_READ) {
+    let sid = match socket_of(row, handle, CAP_READ) {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -9521,7 +9528,7 @@ fn sys_sock_recv(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 fn sys_listen(handle: u64, port: u64) -> i64 {
     let row = caller_row();
-    let sid = match socket_id_of(row, handle, CAP_WRITE) {
+    let sid = match socket_of(row, handle, CAP_WRITE) {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -9551,7 +9558,7 @@ fn sys_listen(handle: u64, port: u64) -> i64 {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 fn sys_accept(handle: u64) -> i64 {
     let row = caller_row();
-    let sid = match socket_id_of(row, handle, CAP_READ) {
+    let sid = match socket_of(row, handle, CAP_READ) {
         Ok(s) => s,
         Err(e) => return e,
     };

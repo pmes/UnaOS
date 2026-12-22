@@ -5506,7 +5506,9 @@ mod metal {
     }
 
     /// The one registered RTL8168 NIC (populated by [`net4_bringup`]). Mirrors the x86 e1000
-    /// `NET_DEVICE` registry; the smoltcp Device adapter reaches the rings through it.
+    /// `NET_DEVICE` registry; the smoltcp Device adapter reaches the rings through it. NETDEVLOCK (LEDGER SR10339): a hold
+    /// can last [`TX_WAIT_MS`] and print, so it is not masked, and the socket path (system calls, interrupts masked) never
+    /// waits for it: `raw_rx`, `raw_tx`, `net6_rx_ready`, `net6_mac` and `link_up` try it. Only the bring-up spins.
     pub static NET4_DEVICE: crate::sync::Mutex<Option<Rtl8168>> = crate::sync::Mutex::new(None);
 
     // ── Static FALLBACK addressing (used only if DHCP does not lease within the bounded timeout) ──
@@ -5560,17 +5562,21 @@ mod metal {
     /// Pop one raw RX frame for the smoltcp Device. Short-locks NET4_DEVICE per ring op (the poll must
     /// not hold the lock across a transmit) — the e1000 `raw_rx` discipline.
     fn raw_rx(out: &mut [u8]) -> Option<usize> {
-        NET4_DEVICE.lock().as_mut().and_then(|n| n.rx_frame_raw(out))
+        NET4_DEVICE.try_lock()?.as_mut().and_then(|n| n.rx_frame_raw(out))
     }
     /// Transmit one raw L2 frame from the smoltcp Device. Short-locks NET4_DEVICE.
     fn raw_tx(frame: &[u8]) {
-        if let Some(n) = NET4_DEVICE.lock().as_mut() {
+        let Some(mut g) = NET4_DEVICE.try_lock() else { return }; // held elsewhere this instant: dropped, as on a busy wire
+        if let Some(n) = g.as_mut() {
             n.transmit(frame);
         }
     }
     /// Link-up snapshot for the interface witness. `false` if the NIC never came up.
     fn link_up() -> bool {
-        NET4_DEVICE.lock().as_ref().map(|n| n.link_up()).unwrap_or(false)
+        match NET4_DEVICE.try_lock() {
+            Some(g) => g.as_ref().is_some_and(|n| n.link_up()),
+            None => true, // held = a frame is moving over it
+        }
     }
 
     // ── The RawNic seam: the shared `net_phy::SmoltcpPhy` moves L2 frames through these ──
@@ -5736,7 +5742,8 @@ mod metal {
     /// back filled). A pure read: none of the armed-build scans `rx_frame_raw` runs on an empty ring. The
     /// bring-up DHCP window and the NET6 surface both gate on it.
     fn net6_rx_ready() -> bool {
-        match NET4_DEVICE.lock().as_ref() {
+        let Some(g) = NET4_DEVICE.try_lock() else { return false };
+        match g.as_ref() {
             Some(n) => {
                 dma_rmb();
                 unsafe { read_volatile(n.rx_ring.add(n.rx_cur)) }.opts1 & DESC_OWN == 0
@@ -5748,7 +5755,7 @@ mod metal {
     /// The station MAC for the NET6 adapter (`None` if bring-up never registered a NIC).
     #[cfg(feature = "net6")]
     fn net6_mac() -> Option<[u8; 6]> {
-        NET4_DEVICE.lock().as_ref().map(|n| n.mac)
+        NET4_DEVICE.try_lock()?.as_ref().map(|n| n.mac) // asked once, by `net6::ensure`, which asks again on `None`
     }
 
     /// Register this driver with the shared NET6 surface and bring the persistent stack up on the

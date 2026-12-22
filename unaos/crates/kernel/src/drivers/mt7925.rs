@@ -1157,7 +1157,7 @@ const S_S5: u8 = 7;
 /// back by `s5` on a clean line for the next rung. Never held across MMIO, a spin or a command.
 static MCU_LINK: crate::sync::Mutex<Option<Hw>> = crate::sync::Mutex::new(None);
 /// The radio's MAC address from the capability reply: written by `s5` on a clean line, read by `mac`.
-static MAC: crate::sync::Mutex<Option<[u8; 6]>> = crate::sync::Mutex::new(None);
+static MAC: crate::drivers::masklock::MaskedMutex<Option<[u8; 6]>> = crate::drivers::masklock::MaskedMutex::new(None); // NETDEVLOCK (LEDGER SR10339): a six-byte copy, asked for by ring-3 calls too (`hw_addr`)
 
 /// MCU_UNI_CMD_CHIP_CONFIG and its UNI_CHIP_CONFIG_NIC_CAPA tag (mt76_connac_mcu.h, mt7925/mcu.h).
 const UNI_CHIP_CONFIG: u16 = 0x0e;
@@ -1525,7 +1525,7 @@ impl crate::net_phy::RawNic for MtRadio {
     }
     /// One Ethernet frame posted on TX ring 0 behind the 802.3 TXD (`link_tx`); dropped and counted when there is no room.
     fn transmit(frame: &[u8]) {
-        link_tx(frame)
+        link_tx_try(frame)
     }
     /// S5's capability-reply MAC, only once S6 registered the radio.
     fn mac() -> Option<[u8; 6]> {
@@ -2435,7 +2435,9 @@ struct Link9 {
     lost: Option<(&'static str, u16)>,
 }
 
-/// The link, Some from `link_up` until `rx_open` ends it.
+/// The link, Some from `link_up` until `rx_open` ends it. NETDEVLOCK (LEDGER SR10339): the stack's accessors (`link_rx`,
+/// `link_tx_try`, `tx_room`, `rx_pending`, `linked`) run in ring-3 calls with interrupts masked, and a hold here allocates and may
+/// print, so it is preemptible: NONE of them waits for the lock. Busy = no frame, no room, the last known link state.
 static S9_LINK: crate::sync::Mutex<Option<Link9>> = crate::sync::Mutex::new(None);
 /// The stack was built on the link (`hw_addr` answered).
 static S9_BOUND: AtomicBool = AtomicBool::new(false);
@@ -2678,7 +2680,7 @@ fn not_linked(said: &AtomicBool, what: &str) {
 /// The next header-translated frame from RX ring 2 into `out` (at most 32 descriptors per call; untranslated frames, other
 /// packets, failed translations and frames longer than `out` are dropped and counted `skip`).
 pub fn link_rx(out: &mut [u8]) -> Option<usize> {
-    let mut g = S9_LINK.lock();
+    let mut g = S9_LINK.try_lock()?;
     let Some(l) = g.as_mut() else {
         not_linked(&S9_RX_SAID, "rx");
         return None;
@@ -2708,7 +2710,17 @@ fn room(l: &Link9) -> bool {
 /// One Ethernet frame out: into slot `wi` of the data block behind `data_txwi`, `tx_put`. No room, shorter than an Ethernet
 /// header or longer than ETH_MAX: dropped and counted `full`.
 pub fn link_tx(frame: &[u8]) {
-    let mut g = S9_LINK.lock();
+    link_post(&mut S9_LINK.lock(), frame)
+}
+
+/// [`link_tx`] for the stack: a link held elsewhere this instant drops the frame, as a busy air does (`tx_room` was asked first).
+pub fn link_tx_try(frame: &[u8]) {
+    if let Some(mut g) = S9_LINK.try_lock() {
+        link_post(&mut g, frame)
+    }
+}
+
+fn link_post(g: &mut Option<Link9>, frame: &[u8]) {
     let Some(l) = g.as_mut() else {
         not_linked(&S9_TX_SAID, "tx");
         return;
@@ -2726,21 +2738,24 @@ pub fn link_tx(frame: &[u8]) {
 
 /// smolnet's `tx_ready` for the link: room on TX ring 0 now; false with no link.
 pub fn tx_room() -> bool {
-    S9_LINK.lock().as_ref().map_or(false, room)
+    S9_LINK.try_lock().is_some_and(|g| g.as_ref().map_or(false, room))
 }
 
 /// smolnet's poll gate: RX ring 2's next descriptor is done.
 pub fn rx_pending() -> bool {
-    S9_LINK.lock().as_ref().map_or(false, |l| {
+    S9_LINK.try_lock().is_some_and(|g| g.as_ref().map_or(false, |l| {
         let d = l.rx.desc + l.rx.ri as u64 * DESC_BYTES;
         // SAFETY: descriptor ri (< RING_DEPTH) of RX ring 2's block; a status read.
         (unsafe { core::ptr::read_volatile((d + 4) as *const u32) } & DMA_DONE) != 0
-    })
+    }))
 }
 
 /// The S9 link is up (the station's verb asks before its DHCP; no side effect, unlike `hw_addr`).
 pub fn linked() -> bool {
-    S9_LINK.lock().is_some()
+    static LAST: AtomicBool = AtomicBool::new(false);
+    let Some(g) = S9_LINK.try_lock() else { return LAST.load(Ordering::Acquire) };
+    LAST.store(g.is_some(), Ordering::Release);
+    g.is_some()
 }
 
 /// The stack was built on the link.
@@ -2979,7 +2994,8 @@ const BSS_SEC_LEN: usize = 60;
 const KEY_REQ_LEN: usize = 76;
 
 /// The newest inbound EAPOL frame (the whole Ethernet frame), written by `link_rx`'s fold, taken by `eapol_rx`.
-static S10_EAPOL: crate::sync::Mutex<Option<Vec<u8>>> = crate::sync::Mutex::new(None);
+/// NETDEVLOCK (LEDGER SR10339): held masked; the stack's poll fills it under a system call, the station task empties it.
+static S10_EAPOL: super::masklock::MaskedMutex<Option<Vec<u8>>> = super::masklock::MaskedMutex::new(None);
 /// EAPOL frames lifted out of `link_rx`, and non-EAPOL frames `eapol_rx` dropped (counts since boot; the station reads deltas).
 static S10_N_EAPOL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static S10_N_OTHER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -2995,7 +3011,8 @@ fn s10_eapol(f: &[u8]) -> bool {
     if !s10_is_eapol(f) {
         return false;
     }
-    let old = S10_EAPOL.lock().replace(f.to_vec());
+    let new = f.to_vec();
+    let old = S10_EAPOL.lock().replace(new);
     drop(old);
     S10_N_EAPOL.fetch_add(1, Ordering::Relaxed);
     true

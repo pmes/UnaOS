@@ -817,6 +817,7 @@ mitem prof.rs::on_tick_arm kernel -- the profiler tick and boot stack top
 mitem pwwire.rs::key_class app owner=MIDDEN -- the shell's password table on the console wire
 mitem pwwire.rs::wire_note app owner=MIDDEN -- the shell's password table on the console wire
 mitem selftest.rs::capture kernel -- serial capture for self-tests
+mitem smolnet.rs::Sock kernel -- the network stack: a system call's claim on a socket (NETDEVLOCK SR10339)
 mitem smolnet.rs::dhcp_reset kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::lease_of kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::service_poll kernel -- the network stack poll and its witnesses
@@ -825,6 +826,7 @@ mitem smolnet.rs::witness_tick2 kernel -- the network stack poll and its witness
 mitem smolnet.rs::witness_tick3 kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::witness_tick6 kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::witness_tick_dns kernel -- the network stack poll and its witnesses
+mitem smolnet.rs::wit kernel -- the network stack: the fixture of its two locks (NETDEVLOCK SR10339)
 mitem sync.rs::Mutex kernel -- the kernel lock and its owner tracking
 mitem sync.rs::MutexGuard kernel -- the kernel lock and its owner tracking
 mitem sync.rs::arm kernel -- the kernel lock and its owner tracking
