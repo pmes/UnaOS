@@ -204,10 +204,10 @@ fn write_all(p: &str, b: &[u8]) -> Result<(), String> {
 }
 
 /// `<home>/settings` — a plain folder in the home (R98: no link, no dot).
-fn ensure_dirs() {
+fn ensure_dirs(own: &Owner) {
     use crate::fs::vfs::NodeKind;
     let mt = store_mt();
-    let d = path();
+    let d = own.dir();
     if lay_machine_dir(&mt, &d, "save").is_none() && mt.stat(&d).is_err() { // MACHINESTOREONELAY (rmbp-ledger B1167): the no-session folder is laid and stamped by the ONE lay (file tail; was MACHINESTOREACL B1150's own create + stamp); a home's folder keeps this create. Named in-place hunk
         let _ = mt.create(&d, NodeKind::Dir, crate::fs::vfs::KERNEL_PRINCIPAL);
     }
@@ -290,7 +290,7 @@ fn witness(ok: bool) {
     }
     serial_println!(
         ":: PREFS: path={} domains={} loaded={} saved={} ns={} -> {} ::",
-        path(), ON_DISK.lock().len(), LOADED_N.load(Ordering::Relaxed), SAVED_N.load(Ordering::Relaxed), NS, if ok { "loaded" } else { "refused" }
+        OWNER.lock().as_ref().map_or_else(path, Owner::dir), ON_DISK.lock().len(), LOADED_N.load(Ordering::Relaxed), SAVED_N.load(Ordering::Relaxed), NS, if ok { "loaded" } else { "refused" }
     );
 }
 
@@ -302,9 +302,9 @@ fn parse_said(p: &str, text: &[u8]) -> Result<PrefTree, prefs_core::ParseError> 
 
 /// The domains in `<home>/settings` (a `<d>.new` alone counts: its swap was interrupted). `Err` = the volume refused the
 /// listing (an absent folder is an empty list).
-fn domains_on_volume() -> Result<Vec<String>, crate::fs::vfs::VfsError> {
+fn domains_on_volume(own: &Owner) -> Result<Vec<String>, crate::fs::vfs::VfsError> {
     let mut v: Vec<String> = Vec::new();
-    match store_mt().read_dir(&path()) {
+    match store_mt().read_dir(&own.dir()) {
         Err(crate::fs::vfs::VfsError::NoSuchPath) => {} // no settings folder yet (no volume yet is a refusal, as in `read_got`)
         Err(e) => return Err(e), // BUSYKERNEL (SR10235): unreadable is not "no domains"
         Ok(ents) => for e in ents {
@@ -327,8 +327,8 @@ enum Refused {
 }
 
 /// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err` = refused; a refused read is never "absent".
-fn read_domain(d: &str) -> Result<Option<PrefTree>, Refused> {
-    let p = domain_path(d);
+fn read_domain(own: &Owner, d: &str) -> Result<Option<PrefTree>, Refused> {
+    let p = own.file(d);
     let tmp = alloc::format!("{}.new", p);
     if let Some(t) = read_got(&p).map_err(|e| Refused::Read(p.clone(), e))? {
         return parse_said(&p, &t).map(Some).map_err(|_| Refused::Parse);
@@ -343,26 +343,23 @@ fn read_domain(d: &str) -> Result<Option<PrefTree>, Refused> {
 }
 
 /// Read every domain file into the tree (or migrate the old single file, once), then the private-store import.
-fn load() {
-    let _ = load_for(None);
-}
-
-/// [`load`]; `only` = the re-read's session generation (file tail): nothing is taken when the session moved meanwhile
-/// (`false`). A refused READ is asked once here: [`reread`] asks again, paced, and the desktop pass never waits twice.
-fn load_for(only: Option<u32>) -> bool {
+/// READSIDE11 (SR10256): every path is `own`'s, and nothing is taken when the open session is no longer `own` at the end
+/// (`false`; [`TREE`] and its [`OWNER`] stay as they were).
+/// A refused READ is asked once here: [`reread`] asks again, paced, and the desktop pass never waits twice.
+fn load_for(own: &Owner) -> bool {
     let mut unread_v: Vec<String> = Vec::new();
-    let mut tree = PrefTree::new(); crate::fs::rootacl::stamp_store(&store_mt(), &path()); // MACHINESTOREPLANT (rmbp-ledger B1156): the no-session store's folder is stamped before its first read (a home's path is a no-I/O no-op). LINE-NEUTRAL append, code first
+    let mut tree = PrefTree::new(); crate::fs::rootacl::stamp_store(&store_mt(), &own.dir()); // MACHINESTOREPLANT (rmbp-ledger B1156): the no-session store's folder is stamped before its first read (a home's path is a no-I/O no-op). LINE-NEUTRAL append, code first
     let (mut held_v, mut disk) = (Vec::new(), Vec::new());
     // ONE hold list: a domain whose file was refused, or HOLD_ALL when the folder or the legacy file could not be read
     // (defaults are never written over files this load could not read, and the migration is skipped).
-    let listed = domains_on_volume().unwrap_or_else(|e| {
-        unreadable(&path(), &e);
+    let listed = domains_on_volume(own).unwrap_or_else(|e| {
+        unreadable(&own.dir(), &e);
         unread_v.push(String::from(HOLD_ALL));
         held_v.push(String::from(HOLD_ALL));
         Vec::new()
     });
     for d in listed {
-        match read_domain(&d) {
+        match read_domain(own, &d) {
             Ok(Some(t)) => {
                 prefs_core::files::merge(&mut tree, &t);
                 disk.push(d);
@@ -380,7 +377,7 @@ fn load_for(only: Option<u32>) -> bool {
     // R98: the old single file, migrated ONCE — only when no domain file exists yet.
     let mut migrate_legacy = false;
     if disk.is_empty() && held_v.is_empty() {
-        let lp = legacy_path();
+        let lp = own.legacy();
         match read_got(&lp) {
             Ok(Some(t)) => match parse_said(&lp, &t) {
                 Ok(tr) => {
@@ -413,13 +410,16 @@ fn load_for(only: Option<u32>) -> bool {
     LOAD_CLAMPED.store(clamped as u32, Ordering::Relaxed);
     serial_println!("[prefs] load clamped={}", clamped);
     {
-        // READSIDE10 (SR10256): the kept changes, the hold lists and the tree move together (file tail).
+        // READSIDE10 (SR10256): the kept changes, the hold lists, the tree and its owner move together (file tail).
         let kept = KEPT.lock();
-        if only.is_some_and(|g| g != session_gen()) {
+        if session_user() != own.user {
+            drop(kept);
+            serial_println!("[prefs] load of {} not taken: the session moved", own.dir());
             return false;
         }
+        *OWNER.lock() = Some(own.clone());
         LOADED_N.store(tree.len() as u32, Ordering::Relaxed);
-        kept_over(&kept, &mut tree, None);
+        kept_over(&kept, &mut tree, &own.user, None);
         HELD.store(!ok, Ordering::Release);
         *HELD_D.lock() = held_v;
         unread_set(unread_v);
@@ -429,11 +429,11 @@ fn load_for(only: Option<u32>) -> bool {
     }
     witness(ok);
     if migrate_legacy {
-        let saved = save();
+        let saved = save_of(&own.user);
         let n = ON_DISK.lock().len();
         if saved.is_ok() {
             let mt = store_mt();
-            let lp = legacy_path();
+            let lp = own.legacy();
             let _ = mt.unlink(&lp, crate::fs::vfs::KERNEL_PRINCIPAL);
             let _ = mt.unlink(&alloc::format!("{}.new", lp), crate::fs::vfs::KERNEL_PRINCIPAL);
             MIGRATED.store(true, Ordering::Release);
@@ -442,7 +442,7 @@ fn load_for(only: Option<u32>) -> bool {
             serial_println!("[prefs] migrate preferences.toml -> settings/ failed: {:?}; the old file stays (R98)", saved.err());
         }
     } else if clamped > 0 && !hold_all {
-        let _ = save();
+        let _ = save_of(&own.user);
     }
     kept_flush();
     true
@@ -465,7 +465,7 @@ pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { re
         }
     };
     if fresh {
-        let (t0, old) = (crate::arch::ms(), if was { Some(TREE.lock().clone()) } else { None }); load(); if let Some(old) = old { let _ = reload_post(&old, t0); } // PREFSRELOAD (B763): the old session's tree against the new store, one PrefChanged per differing key (same-line fold, code first)
+        let (t0, old) = (crate::arch::ms(), if was { Some(TREE.lock().clone()) } else { None }); DECIDE_OWED.store(true, Ordering::Release); if !load_for(&Owner::of(u)) { load_missed(u); return; } if let Some(old) = old { let _ = reload_post(&old, t0); } // PREFSRELOAD (B763): the old session's tree against the new store, one PrefChanged per differing key (same-line fold, code first)
     }
 }
 
@@ -476,6 +476,7 @@ pub fn service() {
     if DECIDE_OWED.load(Ordering::Acquire) {
         let _ = decisions_flush();
     }
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))] latefix::arm();
     reread_pass(); // READSIDE10 (SR10256): the paced re-read, the kept changes, the notice (file tail)
     let now = crate::arch::ms();
     if now.saturating_sub(WATCH_MS.load(Ordering::Relaxed)) >= WATCH_EVERY_MS {
@@ -509,20 +510,30 @@ fn watch_task(_cpu: usize) {
 /// default, so the keys simply leave the tree and every reader answers its default). Returns the domains reset.
 fn watch_deleted() -> Vec<String> {
     let Some(_g) = SAVE_LOCK.try_lock() else { return Vec::new() };
+    let Some(own) = OWNER.lock().clone() else { return Vec::new() }; // READSIDE11 (SR10256): the watch list is the tree's owner's, so its paths are too (was the open session's: another person's folder at a login)
     let mt = store_mt(); say_stat_once(&mt); // DONGLEBOOT (B658): the store's own volume, never a mount-table build per pass (LINE-NEUTRAL fold, code first)
-    let gone: Vec<String> = ON_DISK.lock().iter().filter(|d| matches!(mt.stat(&domain_path(d)), Err(crate::fs::vfs::VfsError::NoSuchPath)) && matches!(mt.stat(&alloc::format!("{}.new", domain_path(d))), Err(crate::fs::vfs::VfsError::NoSuchPath))).cloned().collect(); let mut cleared: Vec<(String, String)> = Vec::new(); // BUSYKERNEL (SR10235): deleted only when BOTH names are absent — an unreadable stat is not the user's delete. PREFSDELETED (B755): the keys a delete clears let mut cleared: Vec<(String, String)> = Vec::new(); // PREFSDELETED (B755): the keys a delete clears (LINE-NEUTRAL fold, code first)
+    let gone: Vec<String> = ON_DISK.lock().iter().filter(|d| matches!(mt.stat(&own.file(d)), Err(crate::fs::vfs::VfsError::NoSuchPath)) && matches!(mt.stat(&alloc::format!("{}.new", own.file(d))), Err(crate::fs::vfs::VfsError::NoSuchPath))).cloned().collect(); let mut cleared: Vec<(String, String)> = Vec::new(); // BUSYKERNEL (SR10235): deleted only when BOTH names are absent — an unreadable stat is not the user's delete. PREFSDELETED (B755): the keys a delete clears let mut cleared: Vec<(String, String)> = Vec::new(); // PREFSDELETED (B755): the keys a delete clears (LINE-NEUTRAL fold, code first)
+    let kept_g = KEPT.lock(); // KEPT: the tree and its owner stand still
+    if OWNER.lock().as_ref() != Some(&own) {
+        return Vec::new();
+    }
     for d in &gone {
         let keys = prefs_core::files::clear(&mut TREE.lock(), d);
         ON_DISK.lock().retain(|x| x != d);
         serial_println!("[prefs] settings/{} absent -> defaults (deleted by the user) keys={}", d, keys.len()); cleared.extend(keys); // PREFSDELETED (B755): collected, posted below (LINE-NEUTRAL fold, code first)
     }
-    drop(_g); deleted_post(&cleared); gone // PREFSDELETED (B755): SAVE_LOCK and the TREE lock released, then one PrefChanged per cleared key (file tail). LINE-NEUTRAL fold, code first.
+    drop(kept_g); drop(_g); deleted_post(&cleared); gone // PREFSDELETED (B755): SAVE_LOCK and the TREE lock released, then one PrefChanged per cleared key (file tail). LINE-NEUTRAL fold, code first.
 }
 
 // ── Save ─────────────────────────────────────────────────────────────────────────────────────
 
 /// Save EVERY domain (the load-time clamp, the migrations, the fixture). `Ok(keys written)`.
 pub fn save() -> Result<usize, String> {
+    save_of(&session_user())
+}
+
+/// [`save`] of `who`'s tree ([`save_domain_of`]).
+fn save_of(who: &str) -> Result<usize, String> {
     let mut ds: Vec<String> = prefs_core::files::split(&TREE.lock()).into_keys().collect();
     for d in ON_DISK.lock().iter() {
         if !ds.contains(d) {
@@ -532,7 +543,7 @@ pub fn save() -> Result<usize, String> {
     let mut n = 0usize;
     let mut first_err = None;
     for d in &ds {
-        match save_domain(d) {
+        match save_domain_of(who, d) {
             Ok(k) => n += k,
             Err(e) => {
                 first_err.get_or_insert(e);
@@ -548,26 +559,26 @@ pub fn save() -> Result<usize, String> {
 /// R98: write ONE domain's file by the swap (`<d>.new`, read back, parse = the domain's tree, rename) —
 /// human-readable, the auto-saved line on top and the schema's description above each key. `Ok(keys)`.
 pub fn save_domain(d: &str) -> Result<usize, String> {
-    if unread(d) {
-        serial_println!("[prefs] save held: settings/{} is not read yet (asked again, paced)", d);
-        return Err(alloc::format!("held: settings/{} is not read yet", d));
-    }
-    if held(d) {
-        serial_println!("[prefs] save held: settings/{} was refused at load; fix or delete it", d);
-        return Err(alloc::format!("held: settings/{} was refused at load", d));
-    }
+    save_domain_of(&session_user(), d)
+}
+
+/// READSIDE11 (SR10256): [`save_domain`] for a write `who` made. The values and the path come from ONE owner, read together
+/// ([`admit`]): the tree is `who`'s and `who` is the open session, else [`MOVED`] and nothing is written. A session that
+/// ends during the write itself still gets its own values in its own file.
+fn save_domain_of(who: &str, d: &str) -> Result<usize, String> {
+    let _ = admit(who, d)?;
     let _g = SAVE_LOCK.lock();
-    let want = prefs_core::files::part(&TREE.lock(), d);
+    let (own, want) = admit(who, d)?; // again: SAVE_LOCK may have waited over another person's login
     let by = by_of(d);
     let text = prefs_core::files::render(d, &want, &now_iso(), &by, &doc_of);
     let n = want.len();
-    let p = domain_path(d);
+    let p = own.file(d);
     // Parse the render: it must BE the domain's tree. The swap's read-back then proves the file is these bytes (VFSPUTREST B969).
     match PrefTree::parse(&text) {
         Ok(t) if t == want || t.to_toml() == want.to_toml() => {} // re-emit equality covers a NaN value
         _ => return Err(String::from("render does not parse to the tree")),
     }
-    ensure_dirs();
+    ensure_dirs(&own);
     // `<d>.new` written, read back byte-equal, then renamed over the domain file; a volume with no rename is written direct.
     if !store_mt().put_file_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|e| alloc::format!("swap {}: {:?}", p, e))? {
         serial_println!("[prefs] swap=direct (the volume has no rename)");
@@ -589,7 +600,7 @@ pub fn snapshot() -> PrefTree {
 pub fn read_file() -> Option<Result<PrefTree, prefs_core::ParseError>> {
     let mut t = PrefTree::new();
     let mut any = false;
-    for d in domains_on_volume().unwrap_or_default() {
+    for d in domains_on_volume(&Owner::now()).unwrap_or_default() {
         let Some(b) = read_all(&domain_path(&d)) else { continue };
         any = true;
         match core::str::from_utf8(&b).map(PrefTree::parse) {
@@ -670,30 +681,57 @@ struct KernelPersist {
     /// READSIDE10 (SR10256): the key this write is about, and what the tree held for it after the write.
     key: (String, String),
     val: Option<PrefValue>,
+    /// READSIDE11 (SR10256): who made the write (the session when it was asked), and whether the first [`with_tree`] had
+    /// that person's tree. When it did not, the closure runs on an empty tree and the change is kept for `who`.
+    who: String,
+    real: Option<bool>,
+    /// Kept for `who`, whose tree is not the loaded one: nothing is posted now (their load posts it).
+    away: bool,
+}
+
+impl KernelPersist {
+    fn new(who: String, ns: &str, k: &str) -> Self {
+        KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)), key: (String::from(ns), String::from(k)), val: None, who, real: None, away: false }
+    }
 }
 
 impl prefs_core::wire::Persist for KernelPersist {
     fn with_tree<R>(&mut self, f: impl FnOnce(&mut PrefTree) -> R) -> R {
-        let mut t = TREE.lock();
-        let r = f(&mut t);
+        let _k = KEPT.lock(); // KEPT: the tree and its owner stand still
+        let real = self.real != Some(false) && owner_is(&self.who);
+        self.real = Some(real);
+        let mut none = PrefTree::new();
+        let mut g = real.then(|| TREE.lock());
+        let t: &mut PrefTree = g.as_deref_mut().unwrap_or(&mut none);
+        let r = f(t);
         self.val = t.get(&self.key.0, &self.key.1).cloned();
         r
     }
     fn save(&mut self) -> Result<(), ()> {
         // SETTINGSFILES (R98): a key's write rewrites ONLY its domain's file.
         let r = match self.domain.take() {
-            // READSIDE10: a domain not read yet keeps the change (it stands, and is saved over the file once that is read).
-            Some(d) if keep(&d, &self.key.0, &self.key.1, self.val.as_ref()) => return Ok(()),
-            Some(d) => match save_domain(&d) {
-                Ok(n) => {
-                    kept_drop(&self.key.0, &self.key.1);
-                    Ok(n)
+            // READSIDE10: a domain not read yet, or a tree that is not this person's, keeps the change (file tail).
+            Some(d) => {
+                let mut r = Err(String::from(MOVED));
+                for _ in 0..2 {
+                    match keep(&self.who, &d, &self.key.0, &self.key.1, self.val.as_ref()) {
+                        Keep::No => {}
+                        k => {
+                            self.away = matches!(k, Keep::Away);
+                            return Ok(());
+                        }
+                    }
+                    r = save_domain_of(&self.who, &d);
+                    if !matches!(&r, Err(e) if e == MOVED) {
+                        break;
+                    }
                 }
-                Err(e) => {
-                    not_saved(&d);
-                    Err(e)
+                match &r {
+                    Ok(_) => kept_drop(&self.who, &self.key.0, &self.key.1),
+                    Err(_) => not_saved(&d),
                 }
-            },
+                r
+            }
             None => save(),
         };
         r.map(|_| ()).map_err(|e| self.err = Some(e))
@@ -706,6 +744,11 @@ impl prefs_core::wire::Persist for KernelPersist {
 /// refuses, an unchanged value is not re-written, and a failed save rolls the tree back (cache and file
 /// never disagree). Prints the set line, and on a change the PrefChanged (which carries `clamped`).
 pub fn set_applied(ns: &str, k: &str, v: PrefValue) -> Result<prefs_core::schema::Applied, SetError> {
+    set_applied_for(session_user(), ns, k, v)
+}
+
+/// [`set_applied`] for a write `who` made (READSIDE11).
+fn set_applied_for(who: String, ns: &str, k: &str, v: PrefValue) -> Result<prefs_core::schema::Applied, SetError> {
     ensure_loaded();
     // SETTINGSFILES (B407): `app.<name>.<key>` is checked by the program's declared stanza (its clamp kept).
     let mut pre_clamp = false;
@@ -732,7 +775,7 @@ pub fn set_applied(ns: &str, k: &str, v: PrefValue) -> Result<prefs_core::schema
     } else {
         v
     };
-    let mut kp = KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)), key: (String::from(ns), String::from(k)), val: None };
+    let mut kp = KernelPersist::new(who, ns, k);
     let mut r = prefs_core::wire::persisted_set(&mut kp, ns, k, v.clone());
     if let Ok(st) = r.as_mut() {
         st.applied.clamped |= pre_clamp;
@@ -744,7 +787,7 @@ pub fn set_applied(ns: &str, k: &str, v: PrefValue) -> Result<prefs_core::schema
     }
     match r {
         Ok(st) => {
-            if st.changed {
+            if st.changed && !kp.away {
                 changed(ns, k, &st.applied);
             }
             Ok(st.applied)
@@ -985,6 +1028,7 @@ pub fn selftest() {
     #[cfg(not(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware"))))] let codec = true; // no bus on this build: the codec leg is vacuous, not failed
     // SETTINGSFILES (R98): the legs below run on the `general` domain file (power.lowbat_shutdown_pct's)
     // and the fixture's own `settings/fixturens`; every other domain file is untouched.
+    let _kept = KeptHold::take(); // READSIDE11: the fixtures' own kept changes never reach the store
     let p = domain_path("general");
     let fp = domain_path("fixturens");
     let original = read_all(&p);
@@ -1117,7 +1161,7 @@ fn settingsfiles_selftest() {
     WATCH_MS.store(0, Ordering::Relaxed);
     let reset = watch_deleted().iter().any(|d| d == NAME) && get(prefs_core::files::APP_NS, "sftest.level").is_none();
     DECLARED.lock().remove(NAME);
-    let files = domains_on_volume().map_or(0, |v| v.len()); // BUSYKERNEL (SR10235): a census count
+    let files = domains_on_volume(&Owner::now()).map_or(0, |v| v.len()); // BUSYKERNEL (SR10235): a census count
     let domains = ON_DISK.lock().len();
     let ok = app_ok && readable && alone && reset && read_all(&dp).is_none();
     serial_println!(
@@ -1511,8 +1555,19 @@ pub struct Decision {
     pub who: String,
 }
 
-/// Decisions given and not yet persisted (`(key, value)`), answered by [`decided`] at once.
-static DECIDE_Q: crate::sync::Mutex<Vec<(String, String)>> = crate::sync::Mutex::new(Vec::new());
+/// A decision given and not yet persisted. READSIDE11 (SR10256): with its person, so it is answered in their session only and
+/// saved in their store only (a login between the answer and the save put one person's answer in another's file).
+#[derive(Clone)]
+struct Queued {
+    user: String,
+    /// The session it was given in (the lock-free compare of [`decision_value`]).
+    session: u32,
+    key: String,
+    v: String,
+}
+
+/// Decisions given and not yet persisted, answered by [`decided`] at once.
+static DECIDE_Q: crate::sync::Mutex<Vec<Queued>> = crate::sync::Mutex::new(Vec::new());
 /// The queue holds a decision the store has not seen ([`service`] persists it).
 static DECIDE_OWED: AtomicBool = AtomicBool::new(false);
 /// A fixture's civil second (`0` = the live clock). CONSOLEFIX M1: a fixture never sets the live clock — `tests reask`
@@ -1584,7 +1639,7 @@ fn parse_decision(key: &str, v: &str) -> Option<Decision> {
 /// every lock with `try_lock` (a busy lock reads as no decision: the caller asks, it never spins).
 fn decision_value(key: &str, blocking: bool) -> Option<String> {
     let q = if blocking { Some(DECIDE_Q.lock()) } else { DECIDE_Q.try_lock() };
-    if let Some(v) = q.as_ref().and_then(|q| q.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone())) {
+    if let Some(v) = q.as_ref().and_then(|q| q.iter().rev().find(|e| e.key == key && e.session == session_gen()).map(|e| e.v.clone())) {
         return Some(v);
     }
     drop(q);
@@ -1638,9 +1693,10 @@ pub fn decide(domain: &str, who: &str, bind: &str, answer: &str) {
     let aw = field_word(answer);
     let v = alloc::format!("{} {} {} {}", aw, at, field_word(bind), subject(who));
     {
+        let (user, session) = (session_user(), session_gen());
         let mut q = DECIDE_Q.lock();
-        q.retain(|(k, _)| *k != key);
-        q.push((key.clone(), v));
+        q.retain(|e| e.key != key || e.user != user);
+        q.push(Queued { user, session, key: key.clone(), v });
     }
     DECIDE_OWED.store(true, Ordering::Release);
     serial_println!("[decision] record domain={} key={} answer={} at={} queued=1", domain, key, aw, at);
@@ -1650,12 +1706,13 @@ pub fn decide(domain: &str, who: &str, bind: &str, answer: &str) {
 /// still answers this boot) and is said. Returns the decisions persisted.
 pub fn decisions_flush() -> usize {
     DECIDE_OWED.store(false, Ordering::Release);
-    let q = DECIDE_Q.lock().clone();
+    let me = session_user();
+    let q: Vec<Queued> = DECIDE_Q.lock().iter().filter(|e| e.user == me).cloned().collect(); // another person's wait for their login (`ensure_loaded` owes the flush)
     let mut n = 0usize;
-    for (k, v) in q {
-        match set(NS, &k, PrefValue::Str(v.clone())) {
-            Ok(()) => {
-                DECIDE_Q.lock().retain(|(qk, qv)| !(*qk == k && *qv == v));
+    for Queued { user, key: k, v, .. } in q {
+        match set_applied_for(user.clone(), NS, &k, PrefValue::Str(v.clone())) {
+            Ok(_) => {
+                DECIDE_Q.lock().retain(|e| !(e.user == user && e.key == k && e.v == v));
                 n += 1;
             }
             Err(e) => serial_println!("[decision] persist key={} ok=0 why={} (kept in RAM for this boot)", k, e),
@@ -1677,9 +1734,9 @@ pub fn decisions() -> Vec<Decision> {
             .collect()
     };
     if let Some(q) = DECIDE_Q.try_lock() {
-        for (k, v) in q.iter() {
-            if !out.iter().any(|d| d.key == *k) {
-                if let Some(d) = parse_decision(k, v) {
+        for e in q.iter().filter(|e| e.session == session_gen()) {
+            if !out.iter().any(|d| d.key == e.key) {
+                if let Some(d) = parse_decision(&e.key, &e.v) {
                     out.push(d);
                 }
             }
@@ -1691,23 +1748,30 @@ pub fn decisions() -> Vec<Decision> {
 /// Revoke the decision at `key` (a [`Decision::key`]): it leaves the queue and the tree and its domain file is saved, so
 /// the next ask asks. A failed save puts it back (store and RAM never disagree). `true` = a decision was dropped.
 pub fn revoke(key: &str) -> bool {
+    use prefs_core::wire::Persist as _;
+    let who = session_user();
     ensure_loaded();
     let queued = {
         let mut q = DECIDE_Q.lock();
         let n = q.len();
-        q.retain(|(k, _)| k != key);
+        q.retain(|e| e.key != key || e.user != who);
         n != q.len()
     };
-    let old = TREE.lock().remove(NS, key);
-    let kept = keep(&prefs_core::files::domain_of(NS, key), NS, key, None); // READSIDE10: its file is not read yet: the removal is kept
-    if let (Some(v), false) = (&old, kept) {
-        if let Err(e) = save_domain(&prefs_core::files::domain_of(NS, key)) {
-            let _ = TREE.lock().set(NS, key, v.clone());
-            serial_println!("[decision] revoke key={} ok=0 why={} (kept)", key, e);
+    let mut kp = KernelPersist::new(who, NS, key); // READSIDE11: the one write road (the tree's owner, the kept removal)
+    let old = kp.with_tree(|t| t.remove(NS, key));
+    let kept = old.is_none() && kp.real == Some(true) && !matches!(keep(&kp.who, &prefs_core::files::domain_of(NS, key), NS, key, None), Keep::No);
+    if old.is_some() || kp.real == Some(false) {
+        if kp.save().is_err() {
+            kp.with_tree(|t| {
+                if let Some(v) = &old {
+                    let _ = t.set(NS, key, v.clone());
+                }
+            });
+            serial_println!("[decision] revoke key={} ok=0 why={} (kept)", key, kp.err.unwrap_or_default());
             return false;
         }
     }
-    let ok = queued || old.is_some() || kept;
+    let ok = queued || old.is_some() || kept || kp.away;
     serial_println!("[decision] revoke key={} ok={} -> the next ask asks", key, ok as u8);
     ok
 }
@@ -1721,7 +1785,7 @@ pub fn reload_from_store() -> usize {
     let t0 = crate::arch::ms();
     DECIDE_Q.lock().clear(); KEPT.lock().clear(); // READSIDE10: the kept changes are RAM a reboot loses too
     DECIDE_OWED.store(false, Ordering::Release);
-    let old = core::mem::replace(&mut *TREE.lock(), PrefTree::new()); // PREFSDELETED (B755): the tree before the reload, diffed after it (LINE-NEUTRAL fold, code first)
+    let old = { let _k = KEPT.lock(); *OWNER.lock() = None; core::mem::replace(&mut *TREE.lock(), PrefTree::new()) }; // READSIDE11: no owner = no save of the empty tree // PREFSDELETED (B755): the tree before the reload, diffed after it (LINE-NEUTRAL fold, code first)
     *LOADED_FOR.lock() = None;
     PREFS_SEEN.forget();
     ensure_loaded(); let _ = reload_post(&old, t0); // PREFSDELETED (B755): one PrefChanged per key the reload moved (file tail). LINE-NEUTRAL fold, code first.
@@ -1862,7 +1926,7 @@ pub fn restore_domain(d: &str, bytes: &[u8]) -> bool {
     let Some(Ok(t)) = core::str::from_utf8(bytes).ok().map(PrefTree::parse) else { return false };
     {
         let _g = SAVE_LOCK.lock();
-        ensure_dirs();
+        ensure_dirs(&Owner::now());
         if write_all(&domain_path(d), bytes).is_err() {
             return false;
         }
@@ -1912,7 +1976,7 @@ pub fn deleted_counts() -> (usize, usize) {
 pub fn reload_session(old: &PrefTree) -> usize {
     let t0 = crate::arch::ms();
     ensure_loaded();
-    load();
+    let _ = load_for(&Owner::now());
     reload_post(old, t0)
 }
 
@@ -1934,9 +1998,9 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
     if ns != NS || !MACHINE_KEYS.contains(&k) {
         return;
     }
-    match home() {
-        Some(h) if !h.is_empty() => {}
-        _ => return,
+    // READSIDE11 (SR10256): the open session's own values only (a change of the tree of the person before is not mirrored).
+    if !OWNER.lock().as_ref().is_some_and(|o| !o.home.is_empty() && o.user == session_user()) {
+        return;
     }
     let d = prefs_core::files::domain_of(ns, k);
     let dir = alloc::format!("/{}", prefs_core::files::DIR);
@@ -2014,26 +2078,33 @@ pub(crate) fn store_read(p: &str) -> Option<Vec<u8>> {
 /// `Ok(false)` = it was unset already (nothing saved, nothing posted).
 pub fn unset(ns: &str, k: &str) -> Result<bool, SetError> {
     use prefs_core::wire::Persist as _;
+    let who = session_user();
     ensure_loaded();
     prefs_core::validate_ns(ns).map_err(SetError::Name)?;
     prefs_core::validate_key(k).map_err(SetError::Name)?;
-    let mut kp = KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)), key: (String::from(ns), String::from(k)), val: None };
-    let Some(old) = kp.with_tree(|t| t.remove(ns, k)) else {
-        if keep(&prefs_core::files::domain_of(ns, k), ns, k, None) {
+    let mut kp = KernelPersist::new(who, ns, k);
+    let old = kp.with_tree(|t| t.remove(ns, k));
+    if old.is_none() && kp.real == Some(true) {
+        if !matches!(keep(&kp.who, &prefs_core::files::domain_of(ns, k), ns, k, None), Keep::No) {
             return Ok(true); // READSIDE10: its file is not read yet, so whether it holds the key is not known: the unset is kept
         }
         serial_println!("[prefs] unset {}.{} ok=1 was=unset", ns, k);
         return Ok(false);
-    };
+    }
     if kp.save().is_err() {
         kp.with_tree(|t| {
-            let _ = t.set(ns, k, old);
+            if let Some(old) = old {
+                let _ = t.set(ns, k, old);
+            }
         });
         let e = kp.err.take().unwrap_or_else(|| String::from("save failed"));
         serial_println!("[prefs] unset {}.{} ok=0 why={}", ns, k, e);
         return Err(SetError::Io(e));
     }
     serial_println!("[prefs] unset {}.{} ok=1", ns, k);
+    if kp.away {
+        return Ok(true); // READSIDE11: kept for its person; their load posts it
+    }
     serial_println!("[prefs] changed {}.{}", ns, k);
     let _ = post_changes(&[(String::from(ns), String::from(k), None)]); // MACHINE-KEY-DEFAULT-PIN (rmbp-ledger B1173) + UNSET-POSTED-INLINE (rmbp-ledger B1189): SR169's unset form for every key, posted on this line. LINE-NEUTRAL fold, code first
     Ok(true)
@@ -2700,7 +2771,10 @@ fn unset_rule_leg() -> (bool, bool) {
 //    keys, and only those, go over it and the domain is saved ([`kept_over`], [`kept_flush`]). A kept change is RAM: a
 //    restart before the read loses it, and the notice says so.
 //  * The person is told once per hold; a save that fails for any other reason is told too ([`not_saved`]).
-// Locks: KEPT, then UNREAD / HELD_D / TREE, no I/O under any of them.
+//  * READSIDE11: the tree has an [`OWNER`] (its person and their home), set with it under KEPT. Every path of a load, a save, a
+//    re-read and the watches is the owner's, never "the session's now"; a save is admitted only while the owner is the person
+//    who made the write AND the open session. A write that is not admitted is kept for its person until their next load.
+// Locks: SAVE_LOCK, then KEPT, then OWNER / UNREAD / HELD_D / TREE; no I/O under KEPT or any after it.
 // Wire: `[prefs] kept <ns>.<k> (settings/<d> is not read yet)`, `[prefs] re-read settings/<d> -> <word>`, `[prefs] kept saved settings/<d> keys=<n>`.
 
 struct Kept {
@@ -2709,10 +2783,109 @@ struct Kept {
     k: String,
     /// `None` = the key was unset.
     v: Option<PrefValue>,
+    /// The order it was kept in: a save drops only what it wrote.
+    seq: u64,
+}
+
+/// READSIDE11 (SR10256, review C1): whose settings these are. The user's name (empty = no session) and their home.
+#[derive(Clone, PartialEq, Debug)]
+struct Owner {
+    user: String,
+    home: String,
+}
+
+impl Owner {
+    fn of(user: &str) -> Owner {
+        #[cfg(feature = "login")]
+        let home = {
+            let mut hb = [0u8; crate::fs::users::HOME_MAX];
+            let n = if user.is_empty() { None } else { crate::fs::users::home_of(user.as_bytes(), &mut hb) };
+            n.and_then(|n| core::str::from_utf8(&hb[..n]).ok()).map(|h| String::from(h.trim_end_matches('/'))).unwrap_or_default()
+        };
+        #[cfg(not(feature = "login"))]
+        let home = String::new();
+        Owner { user: String::from(user), home }
+    }
+    fn now() -> Owner {
+        Owner::of(&session_user())
+    }
+    fn dir(&self) -> String {
+        alloc::format!("{}/{}", self.home, prefs_core::files::DIR)
+    }
+    fn file(&self, d: &str) -> String {
+        alloc::format!("{}/{}", self.dir(), d)
+    }
+    fn legacy(&self) -> String {
+        alloc::format!("{}/{}", self.home, prefs_core::files::LEGACY)
+    }
+}
+
+/// Whom [`TREE`] (and `HELD_D`, `UNREAD`, `ON_DISK`) was loaded for; `None` = no tree is loaded.
+static OWNER: crate::sync::Mutex<Option<Owner>> = crate::sync::Mutex::new(None);
+/// A save's refusal when the loaded tree, the writer and the open session are not one person.
+const MOVED: &str = "held: another person's session is open";
+
+fn session_user() -> String {
+    let mut wb = [0u8; WHO_BUF];
+    String::from(user_name_in(&mut wb).unwrap_or(""))
+}
+
+fn owner_is(who: &str) -> bool {
+    OWNER.lock().as_ref().is_some_and(|o| o.user == who)
+}
+
+/// May `who`'s domain `d` be saved now? Its owner and its values, read together.
+fn admit(who: &str, d: &str) -> Result<(Owner, PrefTree), String> {
+    let r = {
+        let _k = KEPT.lock();
+        let own = OWNER.lock().clone().filter(|o| o.user == who && session_user() == who);
+        match own {
+            None => Err(String::from(MOVED)),
+            // A person with no home has no file; `/settings` is the machine's.
+            Some(o) if !o.user.is_empty() && o.home.is_empty() => Err(String::from("held: this user has no home")),
+            Some(_) if unread(d) => Err(alloc::format!("held: settings/{} is not read yet (asked again, paced)", d)),
+            Some(_) if held(d) => Err(alloc::format!("held: settings/{} was refused at load; fix or delete it", d)),
+            Some(o) => Ok((o, prefs_core::files::part(&TREE.lock(), d))),
+        }
+    };
+    if let Err(e) = &r {
+        serial_println!("[prefs] save of settings/{} {}", d, e);
+    }
+    r
+}
+
+/// [`ensure_loaded`]'s load for `u` was not taken (the session moved during it): the next pass loads again, and the tree
+/// still counts as another session's (`was`).
+fn load_missed(u: &str) {
+    {
+        let mut g = LOADED_FOR.lock();
+        if g.as_deref() == Some(u) {
+            *g = Some(String::from("\0")); // no user's name
+        }
+    }
+    PREFS_SEEN.forget();
+}
+
+/// A fixture's hold on [`KEPT`]: what was kept before it is put back, what it kept itself is forgotten.
+#[cfg(feature = "witness")]
+struct KeptHold(Vec<Kept>);
+#[cfg(feature = "witness")]
+impl KeptHold {
+    fn take() -> Self {
+        KeptHold(core::mem::take(&mut *KEPT.lock()))
+    }
+}
+#[cfg(feature = "witness")]
+impl Drop for KeptHold {
+    fn drop(&mut self) {
+        *KEPT.lock() = core::mem::take(&mut self.0);
+        REREAD_OWED.store(true, Ordering::Release);
+    }
 }
 
 /// The changes made while their file was not read.
 static KEPT: crate::sync::Mutex<Vec<Kept>> = crate::sync::Mutex::new(Vec::new());
+static KEPT_SEQ: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// More distinct keys than this are not kept: the save is refused and said.
 const KEPT_MAX: usize = 512;
 /// The held domains (or [`HOLD_ALL`]) whose cause is a refused READ: a subset of `HELD_D`.
@@ -2746,29 +2919,39 @@ fn unread_set(v: Vec<String>) {
     *UNREAD.lock() = v;
 }
 
-fn kept_user() -> String {
-    LOADED_FOR.lock().clone().unwrap_or_default()
+/// [`keep`]'s answer.
+enum Keep {
+    /// The domain is read and the tree is the writer's: save it as always.
+    No,
+    /// Kept until its file is read.
+    Unread,
+    /// Kept for `who`, whose tree is not the loaded one or whose session has ended.
+    Away,
 }
 
-/// Keep a change (`None` = an unset) whose domain is not read yet. `false` = the domain is read: save it as always (the
-/// tree is made to hold the change first, a re-read may have replaced it since the write).
-fn keep(d: &str, ns: &str, k: &str, v: Option<&PrefValue>) -> bool {
-    let user = kept_user();
+/// Keep `who`'s change (`None` = an unset) when it cannot be saved yet. On [`Keep::No`] the tree is made to hold the change
+/// first (a re-read may have replaced it since the write).
+fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>) -> Keep {
     let mut g = KEPT.lock();
-    let wait = unread(d);
+    let away = !owner_is(who) || session_user() != who;
+    let wait = away || unread(d);
     if wait {
-        let old = g.iter().position(|e| e.user == user && e.ns == ns && e.k == k);
+        let old = g.iter().position(|e| e.user == who && e.ns == ns && e.k == k);
         if old.is_none() && g.len() >= KEPT_MAX {
-            return false;
+            return Keep::No;
         }
-        let e = Kept { user, ns: String::from(ns), k: String::from(k), v: v.cloned() };
+        let e = Kept { user: String::from(who), ns: String::from(ns), k: String::from(k), v: v.cloned(), seq: KEPT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
         match old {
             Some(i) => g[i] = e,
             None => g.push(e),
         }
-        let _ = KEPT_SAY.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed);
+        if away {
+            REREAD_OWED.store(true, Ordering::Release);
+        } else {
+            let _ = KEPT_SAY.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed);
+        }
     }
-    {
+    if !away {
         let mut t = TREE.lock();
         if t.get(ns, k) != v {
             let _ = match v {
@@ -2778,21 +2961,24 @@ fn keep(d: &str, ns: &str, k: &str, v: Option<&PrefValue>) -> bool {
         }
     }
     drop(g);
+    if away {
+        serial_println!("[prefs] kept {}.{} (not the open session's settings: saved at its person's next load)", ns, k);
+        return Keep::Away;
+    }
     if wait {
         serial_println!("[prefs] kept {}.{} (settings/{} is not read yet)", ns, k, d);
+        return Keep::Unread;
     }
-    wait
+    Keep::No
 }
 
 /// The key was saved by an ordinary write: nothing kept for it is owed.
-fn kept_drop(ns: &str, k: &str) {
-    let user = kept_user();
-    KEPT.lock().retain(|e| !(e.user == user && e.ns == ns && e.k == k));
+fn kept_drop(who: &str, ns: &str, k: &str) {
+    KEPT.lock().retain(|e| !(e.user == who && e.ns == ns && e.k == k));
 }
 
 /// This user's kept changes over `t` (one domain's, or all).
-fn kept_over(kept: &[Kept], t: &mut PrefTree, only: Option<&str>) {
-    let user = kept_user();
+fn kept_over(kept: &[Kept], t: &mut PrefTree, user: &str, only: Option<&str>) {
     for e in kept.iter().filter(|e| e.user == user && only.is_none_or(|d| prefs_core::files::domain_of(&e.ns, &e.k) == d)) {
         let _ = match &e.v {
             Some(v) => t.set(&e.ns, &e.k, v.clone()).is_ok(),
@@ -2801,30 +2987,50 @@ fn kept_over(kept: &[Kept], t: &mut PrefTree, only: Option<&str>) {
     }
 }
 
-/// Save every domain that holds this user's kept changes and is read now. A refused save stays kept and is asked again.
+/// Save every domain that holds the tree's owner's kept changes and is read now. A refused save stays kept and is asked again;
+/// so does everything when the open session is not the owner's.
 fn kept_flush() {
-    let user = kept_user();
-    let mut ds: Vec<String> = Vec::new();
-    for e in KEPT.lock().iter().filter(|e| e.user == user) {
-        let d = prefs_core::files::domain_of(&e.ns, &e.k);
-        if !ds.contains(&d) {
-            ds.push(d);
+    let Some(own) = OWNER.lock().clone() else { return };
+    let (mut ds, mut bad): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let (seq, old, t0) = {
+        let kept = KEPT.lock();
+        if OWNER.lock().as_ref() != Some(&own) || session_user() != own.user {
+            REREAD_OWED.store(true, Ordering::Release);
+            return;
         }
+        for e in kept.iter().filter(|e| e.user == own.user) {
+            let d = prefs_core::files::domain_of(&e.ns, &e.k);
+            if !unread(&d) && !ds.contains(&d) {
+                ds.push(d);
+            }
+        }
+        ds.retain(|d| {
+            let ok = !held(d);
+            if !ok {
+                bad.push(d.clone()); // read, and it does not parse
+            }
+            ok
+        });
+        let mut t = TREE.lock();
+        let old = t.clone();
+        for d in &ds {
+            kept_over(&kept, &mut t, &own.user, Some(d)); // one kept while the session was away is not in the tree yet
+        }
+        (KEPT_SEQ.load(Ordering::Relaxed), (*t != old).then_some(old), crate::arch::ms())
+    };
+    for d in bad {
+        not_saved(&d);
+    }
+    if let Some(old) = old {
+        let _ = reload_post(&old, t0);
     }
     let mut owed = !UNREAD.lock().is_empty();
     for d in ds {
-        if unread(&d) {
-            continue;
-        }
-        if held(&d) {
-            not_saved(&d); // the file was read and does not parse: the person's to fix, and it is said
-            continue;
-        }
-        match save_domain(&d) {
+        match save_domain_of(&own.user, &d) {
             Ok(_) => {
                 let mut g = KEPT.lock();
                 let n = g.len();
-                g.retain(|e| !(e.user == user && prefs_core::files::domain_of(&e.ns, &e.k) == d));
+                g.retain(|e| !(e.user == own.user && e.seq <= seq && prefs_core::files::domain_of(&e.ns, &e.k) == d));
                 let n = n - g.len();
                 drop(g);
                 serial_println!("[prefs] kept saved settings/{} keys={}", d, n);
@@ -2870,18 +3076,24 @@ fn reread_task(_cpu: usize) {
         REREAD_AT.store(crate::arch::ms() + gap, Ordering::Relaxed);
         REREAD_GAP.store((gap * 2).min(REREAD_MAX_MS), Ordering::Relaxed);
     }
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    latefix::run();
     REREADING.store(false, Ordering::Release);
 }
 
 /// Ask again for what was refused. The first refusal ends the pass (the next one is paced), so a pass costs one wait.
 fn reread() {
-    let (gen0, t0) = (session_gen(), crate::arch::ms());
+    let t0 = crate::arch::ms();
+    let Some(own) = OWNER.lock().clone().filter(|o| *o == Owner::now()) else {
+        REREAD_OWED.store(true, Ordering::Release); // another session's load is due; asked again when it is this one's
+        return;
+    };
     let owed = UNREAD.lock().clone();
     let old = TREE.lock().clone();
     if owed.iter().any(|d| d == HOLD_ALL) {
         // Nothing of the store was read: ask quietly first, then run the one load over it.
-        let ready = match domains_on_volume() {
-            Ok(v) if v.is_empty() => read_got(&legacy_path()).is_ok(),
+        let ready = match domains_on_volume(&own) {
+            Ok(v) if v.is_empty() => read_got(&own.legacy()).is_ok(),
             Ok(_) => true,
             Err(_) => false,
         };
@@ -2889,15 +3101,17 @@ fn reread() {
             REREAD_OWED.store(true, Ordering::Release);
             return;
         }
-        serial_println!("[prefs] re-read {} -> readable", path());
-        if load_for(Some(gen0)) {
+        serial_println!("[prefs] re-read {} -> readable", own.dir());
+        if load_for(&own) {
             let _ = reload_post(&old, t0);
+        } else {
+            REREAD_OWED.store(true, Ordering::Release);
         }
         return;
     }
     let mut moved = false;
     for d in &owed {
-        let (mut t, word) = match read_domain(d) {
+        let (mut t, word) = match read_domain(&own, d) {
             Err(Refused::Read(..)) => break,
             Err(Refused::Parse) => (None, "refused: its saves are held; fix or delete it"),
             Ok(Some(t)) => (Some(t), "read"),
@@ -2908,13 +3122,18 @@ fn reread() {
         }
         {
             let kept = KEPT.lock();
-            if session_gen() != gen0 {
+            if OWNER.lock().as_ref() != Some(&own) || session_user() != own.user {
+                REREAD_OWED.store(true, Ordering::Release);
                 return; // another session's store now: its own load asked for it
             }
-            if let Some(t) = &t {
+            {
+                // The file's keys, then the changes kept meanwhile; nothing else of the domain is in the tree.
                 let mut tree = TREE.lock();
-                prefs_core::files::merge(&mut tree, t);
-                kept_over(&kept, &mut tree, Some(d));
+                let _ = prefs_core::files::clear(&mut tree, d);
+                if let Some(t) = &t {
+                    prefs_core::files::merge(&mut tree, t);
+                }
+                kept_over(&kept, &mut tree, &own.user, Some(d));
             }
             let left = {
                 let mut u = UNREAD.lock();
@@ -2966,5 +3185,71 @@ fn notice(title: &[u8], line: &[u8]) -> bool {
     {
         let _ = (title, line);
         true
+    }
+}
+
+/// READSIDE11 (SR10256): the QEMU lanes' one drive of this block, on a boot whose root binds after the first load (never on a
+/// flight image, R80). [`arm`](latefix::arm) makes one change while no settings can be read; once the re-read has saved it,
+/// [`run`](latefix::run) reads the file back, then drives the owner rule on its own domain, and cleans up.
+/// `:: PREFSLATE: late=1 saved=1 cross=refused,kept,saved cleaned=1 -> PASS ::`.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+mod latefix {
+    use super::*;
+
+    const D: &str = "fixlate";
+    const K: &str = "late";
+    /// 0 = not armed, 1 = armed, 2 = done.
+    static ST: AtomicU32 = AtomicU32::new(0);
+
+    fn kept_here() -> bool {
+        KEPT.lock().iter().any(|e| e.ns == D)
+    }
+
+    fn on_file() -> Option<i64> {
+        let t = PrefTree::parse(core::str::from_utf8(&read_all(&domain_path(D))?).ok()?).ok()?;
+        t.get(D, K).and_then(|v| v.as_int())
+    }
+
+    pub(super) fn arm() {
+        if ST.load(Ordering::Relaxed) == 2 || !UNREAD.lock().iter().any(|d| d == HOLD_ALL) || kept_here() {
+            return;
+        }
+        if set(D, K, PrefValue::Int(1)).is_ok() && kept_here() {
+            ST.store(1, Ordering::Relaxed);
+        }
+    }
+
+    /// From [`reread_task`], so no other re-read runs beside it.
+    pub(super) fn run() {
+        if ST.load(Ordering::Relaxed) != 1 || !UNREAD.lock().is_empty() || kept_here() {
+            return;
+        }
+        ST.store(2, Ordering::Relaxed);
+        let saved = on_file() == Some(1);
+        // The tree belongs to someone else for a moment: nothing of it is saved here, and this session's change is kept.
+        let user = |u: &str| {
+            let _k = KEPT.lock();
+            OWNER.lock().as_mut().map(|o| core::mem::replace(&mut o.user, String::from(u)))
+        };
+        let me = user("latefix").unwrap_or_default();
+        let refused = save_domain(D).is_err();
+        let kept = set(D, K, PrefValue::Int(2)).is_ok() && kept_here() && get(D, K) == Some(PrefValue::Int(1));
+        let _ = user(&me);
+        let untouched = on_file() == Some(1);
+        reread();
+        let later = on_file() == Some(2) && !kept_here();
+        let _ = store_mt().unlink(&domain_path(D), crate::fs::vfs::KERNEL_PRINCIPAL);
+        let t0 = crate::arch::ms();
+        while ON_DISK.lock().iter().any(|x| x == D) && crate::arch::ms().wrapping_sub(t0) < 5_000 {
+            let _ = watch_deleted();
+        }
+        let cleaned = get(D, K).is_none() && read_all(&domain_path(D)).is_none();
+        let w = |b: bool, y: &'static str| if b { y } else { "FAIL" };
+        let ok = saved && refused && kept && untouched && later && cleaned;
+        serial_println!(
+            ":: PREFSLATE: late=1 saved={} cross={},{},{} cleaned={} -> {} ::",
+            saved as u8, w(refused && untouched, "refused"), w(kept, "kept"), w(later, "saved"),
+            cleaned as u8, if ok { "PASS" } else { "FAIL" }
+        );
     }
 }
