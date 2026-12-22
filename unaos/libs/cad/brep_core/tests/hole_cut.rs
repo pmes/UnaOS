@@ -71,3 +71,28 @@ fn a_blind_hole_cut_into_a_hole_s_wall() {
         check(&format!("blind then through, seams {ta} {tb}"), &difference(&difference(&plate(), &b, T).unwrap(), &a, T).unwrap(), want);
     }
 }
+
+/// CSINK-TIP (SR1625): a countersink 6 mm wide at 90 degrees has its cone's tip 3 mm down. The far face lies past the tip,
+/// on it, short of it (all with the cone ending above that face), and across the cone itself (a sheet thinner than the
+/// countersink: the hole is the frustum down to the far face).
+#[test]
+fn a_countersink_whose_tip_is_at_the_far_face_or_whose_cone_passes_it() {
+    let (r, big) = (1.7f64, 3.0f64);
+    let fr = |a: f64, b: f64| PI * (a - b).abs() * (a * a + a * b + b * b) / 3.0; // 90 degrees: as deep as it narrows
+    for turn in [0.0, 0.7, PI] {
+        for thick in [4.0f64, 3.0, 2.5, 1.0, 0.4] {
+            let f = Frame::new(Vec3::new(0.0, 0.0, 10.0 - thick), Vec3::Z, Vec3::X).unwrap();
+            let sheet = extrude(&poly(&[(0.0, 0.0), (100.0, 0.0), (100.0, 60.0), (0.0, 60.0)]), &f, Vec3::Z, thick, T).unwrap();
+            let c = cutter(30.0, 30.0, turn, &[(0.0, 0.0), (big, 0.0), (r, big - r), (r, 12.0), (0.0, 12.0)]);
+            let b = difference(&sheet, &c, T).unwrap();
+            validate(&b, T).unwrap();
+            let want = if thick > big - r { fr(big, r) + PI * r * r * (thick - big + r) } else { fr(big, big - thick) };
+            let (v0, got) = (6000.0 * thick, 6000.0 * thick - volume(&b).unwrap());
+            println!("sheet {thick}, seam {turn}: removes {got} want {want}");
+            assert!(((got - want) / v0).abs() <= 1e-12, "sheet {thick}: {got} vs {want}");
+            for chord in [0.2, 0.05, 0.01] {
+                assert_eq!(tessellate(&b, chord, T).unwrap().mesh.boundary_loops().unwrap().len(), 0, "sheet {thick}: watertight at {chord}");
+            }
+        }
+    }
+}

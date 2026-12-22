@@ -1,6 +1,6 @@
 # What a person cannot model today (SR1624)
 
-Ten ordinary parts, each typed as a document and replayed at 0cf1052b3. The documents are in `tried/`, every answer in
+Ten ordinary parts, each typed as a document and replayed at 0cf1052b3. The documents are in `tried/` (`.vug.txt`: attempts, not kept solids), every answer in
 `run/tried-before.txt`. "Built" means: no refusal, the body validates, and it leaves as STEP and comes back with the same volume.
 
 | part | the ordinary version | what stopped it (the program's own words) | what does build |

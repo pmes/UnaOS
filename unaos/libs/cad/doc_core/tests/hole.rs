@@ -320,6 +320,24 @@ fn a_drill_s_point() {
     assert_eq!(hole_words(hole), "6.6 mm 7 mm deep and a 118 degree point below that");
 }
 
+/// CSINK-TIP (SR1625): countersinks in the 3 mm and the 1 mm sheet, by the document: the 6 mm, 90 degree screw head whose
+/// cone's tip lies on the far face was refused as running over an edge it is nowhere near.
+#[test]
+fn a_countersink_in_a_thin_sheet() {
+    for (thick, deg) in [(3.0, 90.0), (2.5, 90.0), (1.0, 90.0), (3.0, 82.0)] {
+        let text = PLATE.replace("length=10", &format!("length={}", doc_core::f64_text(thick)));
+        let d = doc(&format!("{text}hole h1 on=plate face={TOP} at=[30 20] d=3.4 depth=thru csink=[6 {}]\n", doc_core::f64_text(deg)));
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        let hc = sink_depth(3.0, 1.7, deg);
+        let tan = (deg.to_radians() / 2.0).tan();
+        let want = if thick > hc { frustum(3.0, 1.7, deg) + PI * 1.7 * 1.7 * (thick - hc) } else { frustum(3.0, 3.0 - thick * tan, deg) };
+        let got = 6000.0 * thick - properties(&r.bodies[0].brep, d.tol).unwrap().volume;
+        println!("{thick} mm sheet, {deg} degrees: removes {got} want {want}");
+        assert!(((got - want) / (6000.0 * thick)).abs() <= PIN);
+    }
+}
+
 /// What the mesher says of a drill's point (condition 5: measured, not fixed).
 #[test]
 fn a_drill_s_point_and_the_mesher() {

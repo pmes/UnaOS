@@ -9,7 +9,8 @@
 //!    or two cylinder uv-rectangles on one cylinder that touch along a circle or share their u-range; another
 //!    co-surface cylinder pair refuses `Contact "partial overlap of coincident cylinder faces"`, a cone / sphere /
 //!    torus pair `Contact "coincident cone, sphere or torus faces"`. An ellipse or a section on a cone / sphere /
-//!    torus face refuses `Unsupported` (an ellipse that reaches neither face is skipped, near.rs).
+//!    torus face refuses `Unsupported` (an ellipse that reaches neither face is skipped, near.rs); a whole ring of a full
+//!    cone face is taken (CSINK-TIP, SR1625).
 //!    A pair about to be refused is skipped when one face is shown to stay clear of the other's surface (SR1601, near.rs).
 //! 2. Contacts on edges (SR1337): a vertex of one operand on an edge of the other splits that edge at the vertex; an
 //!    edge of each crossing at interior points of both is ONE new vertex splitting both (a tangent crossing refuses
@@ -299,6 +300,21 @@ fn face_box(br: &Brep, fi: u32, tol: Tol) -> Bx {
     pad(bx, tol.lin)
 }
 
+/// A section on a curved face the road does not split.
+const ON_CONE: &str = "section on a cone, sphere or torus face";
+
+/// CSINK-TIP (SR1625): whether circle `c` is a ring about the axis of cone face `f`, a full turn of the cone clear of its
+/// apex: the one section of a cone face the road splits (split.rs `split_cone`). A circle that leaves either face crosses an
+/// edge of it, which step 3 refuses.
+fn whole_ring(f: &Face, c: &Curve, tol: Tol) -> bool {
+    let (Surface::Cone { f: g, r0, k }, Some(uv), Curve::Circle { f: cf, .. }) = (f.surface, f.uv, c) else { return false };
+    let (x, y, _) = g.local(cf.o);
+    uv.u1 - uv.u0 >= TAU - tol.ang
+        && (r0 + k * uv.v0).min(r0 + k * uv.v1) > tol.lin
+        && cf.z.cross(g.z).mag() <= tol.ang
+        && libm::hypot(x, y) <= tol.lin
+}
+
 /// How a curve meets a surface.
 enum Meet {
     /// The curve lies on the surface.
@@ -363,7 +379,7 @@ fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Refusal> {
                 _ => Meet::At(Vec::new()),
             })
         }
-        (Curve::CylCyl(_), _) => Ok(Meet::Open),
+        (Curve::CylCyl(_), _) | (_, Surface::Cone { .. }) => Ok(Meet::Open),
         _ => Err(Refusal::Unsupported("an ellipse or NURBS edge, or an edge against a cone, sphere or torus face")),
     }
 }
@@ -393,7 +409,8 @@ fn edge_meets(
     let mut out = Vec::new();
     let meet = curve_surface(&e.curve, &face.surface, tol)?;
     if let Meet::Open = meet {
-        return if clear_of(&e.curve, e.t0, e.t1, &face.surface, fbox, tol) { Ok(out) } else { Err(Refusal::Unsupported(CROSS_NEAR)) };
+        let why = if matches!(face.surface, Surface::Cone { .. }) { ON_CONE } else { CROSS_NEAR };
+        return if clear_of(&e.curve, e.t0, e.t1, &face.surface, fbox, tol) { Ok(out) } else { Err(Refusal::Unsupported(why)) };
     }
     if let Meet::At(ts) = meet {
         let (p0, p1) = (src.vertices[e.v[0] as usize].p, src.vertices[e.v[1] as usize].p);
@@ -726,7 +743,11 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                             if apart() {
                                 break;
                             }
-                            return Err(Refusal::Unsupported("section on a cone, sphere or torus face"));
+                            // CSINK-TIP (SR1625): a whole ring of a cone face (a countersink deeper than its plate).
+                            let ring = |f: &Face, o: &Surface| ok(o) && whole_ring(f, &c, tol);
+                            if !ring(&a.faces[fa], sb) && !ring(&b.faces[fb], sa) {
+                                return Err(Refusal::Unsupported(ON_CONE));
+                            }
                         }
                         sects.push((fa, fb, c));
                         met[fa][fb] = true;

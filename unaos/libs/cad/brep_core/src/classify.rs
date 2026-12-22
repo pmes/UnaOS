@@ -347,20 +347,25 @@ fn in_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refusal> 
 
 /// MESH-QUADRIC (LEDGER SR1522): a point on a cone, sphere or torus face against its uv box, the cylinder's rule with
 /// each band in the surface's own measure: u's band `tol.lin` over the point's distance from the axis (a point on the
-/// axis is a pole or an apex: `Undecidable`), v's `tol.lin` along a cone's axis or over a sphere's or tube's radius,
+/// axis is a pole or an apex: `Undecidable`, but for an apex past the end of a cone face, which is `Outside`), v's `tol.lin` along a cone's axis or over a sphere's or tube's radius,
 /// a torus's v unwrapped like u.
 fn in_rev_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refusal> {
     let (a, b, _) = s.frame().local(p);
     let rho = libm::hypot(a, b);
-    if rho <= tol.lin {
-        return Err(Refusal::Undecidable);
-    }
     let tv = match *s {
         Surface::Sphere { r, .. } => tol.lin / r,
         Surface::Torus { minor, .. } => tol.lin / minor,
         Surface::Cone { .. } => tol.lin,
         _ => return Err(Refusal::Unsupported("a uv box on a plane")),
     };
+    if rho <= tol.lin {
+        // CSINK-TIP (SR1625): a cone face that stops short of its apex does not hold it, whatever its u.
+        let v = s.uv_raw(p).1;
+        if matches!(s, Surface::Cone { .. }) && (v < uv.v0 - tv || v > uv.v1 + tv) {
+            return Ok(Where::Outside);
+        }
+        return Err(Refusal::Undecidable);
+    }
     let tu = tol.lin / rho;
     let (mut u, mut v) = s.uv_raw(p);
     while u < uv.u0 - tu {
