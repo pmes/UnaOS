@@ -329,6 +329,13 @@ pub trait VfsBackend {
         Err(VfsError::Unsupported)
     }
 
+    /// UNAFSPERMIT (SR10262, L4): make `data` the whole contents of the EXISTING file at `rel`, keeping the object: its id, its
+    /// attributes and its kept versions, the replaced contents becoming the newest one. All or nothing: any error leaves the old
+    /// contents. Default `Unsupported` (FAT keeps none of these).
+    fn replace_contents(&self, _rel: &str, _data: &[u8], _principal: &str) -> Result<(), VfsError> {
+        Err(VfsError::Unsupported)
+    }
+
     /// Remove the EMPTY directory at `rel`. A file is [`VfsError::NotADirectory`];
     /// a non-empty directory is [`VfsError::Backend`]`("not-empty")`; the volume
     /// root is never removable ([`VfsError::IsADirectory`]). Implementors
@@ -1938,6 +1945,21 @@ impl VfsBackend for NativeBackend {
             Ok(())
         })
         .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }) // crawl B 9: the full-disk toast, after the hold, as `write`
+    }
+
+    /// UNAFSPERMIT (SR10262, L4): the crate's `replace_data`, one transaction on the same inode.
+    fn replace_contents(&self, rel: &str, data: &[u8], principal: &str) -> Result<(), VfsError> {
+        let path = native_abs(rel);
+        crate::fs::unafs::with_unafs_write(|fs| {
+            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            native_write_authz(fs, id, principal)?;
+            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            if matches!(native_kind(ino.kind), NodeKind::Dir) {
+                return Err(VfsError::IsADirectory);
+            }
+            crate::fs::unafs::diskfull::replace_root(fs, self.volume_name(), id, data)
+        })
+        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r })
     }
 
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
@@ -4161,5 +4183,24 @@ impl StreamOut {
     /// The stream failed: the partial goes, the old file is as it was.
     pub fn abandon(self, mt: &MountTable, principal: &str) {
         let _ = mt.unlink(&self.tmp, principal);
+    }
+}
+
+// UNAFSPERMIT (SR10262, review L4) — TAIL-APPENDED. A person's SAVE keeps the document's history. `put_file_atomic` cannot: its
+// swap puts a NEW object under the name, and the old one is unlinked with every version it kept.
+impl MountTable {
+    /// Save `data` as the whole of `path`. An existing file on a volume that keeps versions is replaced in place
+    /// ([`VfsBackend::replace_contents`]): same object, same attributes, its versions kept and the replaced contents added. A new
+    /// file, or a volume without that, goes by [`put_file_atomic`](Self::put_file_atomic). A failure leaves the old file.
+    pub fn save_file(&self, path: &str, data: &[u8], principal: &str) -> Result<(), VfsError> {
+        if self.stat(path).is_ok_and(|s| s.kind == NodeKind::File) {
+            let (b, rel) = self.resolve(path)?;
+            self.machine_store_wall(b, rel, principal)?;
+            match crate::fs::ns_bump(b.replace_contents(rel, data, principal)) {
+                Err(VfsError::Unsupported) => {}
+                r => return r,
+            }
+        }
+        self.put_file_atomic(path, data, principal).map(|_| ())
     }
 }

@@ -560,16 +560,14 @@ fn fs_touch(console: &mut Console, arg: &str) {
 /// JD6 `write`: create-or-REPLACE the file at `path` with exactly `data`. A directory target is
 /// refused (`-EISDIR`).
 ///
-/// Replace is unlink-then-create, not truncate-to-0: the native backend has no in-place shrink
-/// primitive (a native `truncate` to 0 on a non-empty file is `Unsupported` BY DESIGN, because
-/// shrink-by-recreate would drop the per-object ACL), so unlink+create is the one shape that works
-/// on both volumes. Said here rather than discovered later.
+/// Replace is [`MountTable::save_file`](crate::fs::vfs::MountTable::save_file): in place on UnaFS (the object, its ACL and its
+/// kept versions stay), `.new` + swap on a volume that cannot (FAT). A failure leaves the old file.
 fn fs_write(console: &mut Console, arg: &str, data: &[u8]) {
     let Some((mt, path)) = vfs_write_open(console, "write", arg) else { return };
     if vfs_is_dir(&mt, &path) {
         return console.println(&alloc::format!("write: {}: is a directory (-EISDIR)", path));
     }
-    match mt.put_file_atomic(&path, data, SHELL_PRINCIPAL).map(|_| data.len()) { // VFSPUTSWEEP (B983): unlink + create + every byte
+    match mt.save_file(&path, data, SHELL_PRINCIPAL).map(|_| data.len()) { // UNAFSPERMIT (SR10262, L4): in place on UnaFS, the file's versions kept
         Ok(0) => vfs_say(console, &alloc::format!("wrote 0 bytes to {}", path)),
         Ok(n) => vfs_say(console, &alloc::format!("wrote {} bytes to {} ({} bytes)", n, path, n)),
         Err(e) => vfs_fail(console, "write", &path, e),
@@ -9109,7 +9107,7 @@ pub fn fullkeep_selftest() {
     let mt = vfs_mount_table();
     let free = || crate::fs::unafs::with_unafs(|fs| fs.free_blocks()).unwrap_or(u64::MAX);
     let skip = |why: &str| serial_println!(":: FULLKEEP: free=- cp=- stream=- nospace=- oldorder=- -> SKIP reason={} ::", why);
-    if !crate::bootwit::root_is_unafs(&mt) {
+    if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
         return skip("root-not-unafs");
     }
     if free() > FILL_MAX {

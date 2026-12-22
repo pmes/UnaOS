@@ -3779,20 +3779,51 @@ pub mod diskfull {
         let free_kb = fs.free_blocks().saturating_mul(KB_PER_BLOCK);
         match fs.write_data(id, off, data) {
             Ok(()) => Ok(()),
-            Err(FileSystemError::NoSpace) => {
-                ENOSPC.fetch_add(1, Ordering::Relaxed);
-                serial_println!("[fs] full vol={} free_kb={} op=write -> ENOSPC", vol, free_kb);
-                {
-                    let mut p = PEND_VOL.lock();
-                    let n = vol.len().min(p.0.len());
-                    p.0[..n].copy_from_slice(&vol.as_bytes()[..n]);
-                    p.1 = n;
-                }
-                PEND_KB.store(free_kb, Ordering::Relaxed);
-                Err(VfsError::Backend(NOSPACE))
-            }
+            Err(FileSystemError::NoSpace) => Err(note_full(vol, free_kb, "write")),
             Err(_) => Err(VfsError::Backend("unafs-write")),
         }
+    }
+
+    /// A refused write on a full volume: counted, said on the wire, the toast left for [`after_hold`]. The errno's spelling.
+    fn note_full(vol: &str, free_kb: u64, op: &str) -> VfsError {
+        ENOSPC.fetch_add(1, Ordering::Relaxed);
+        serial_println!("[fs] full vol={} free_kb={} op={} -> ENOSPC", vol, free_kb, op);
+        {
+            let mut p = PEND_VOL.lock();
+            let n = vol.len().min(p.0.len());
+            p.0[..n].copy_from_slice(&vol.as_bytes()[..n]);
+            p.1 = n;
+        }
+        PEND_KB.store(free_kb, Ordering::Relaxed);
+        VfsError::Backend(NOSPACE)
+    }
+
+    /// UNAFSPERMIT (SR10262, L4): the root mount's whole-file replace ([`::unafs::UnaFS::replace_data`]: one transaction, the
+    /// inode, its attributes and its versions kept; the replaced contents a version while the volume keeps them). A failure
+    /// discards the cached mount as [`write_root`] does. `Unknown` (the commit's fate not settled) is answered as a failure:
+    /// the caller's text stays unsaved in its hands (FOR-S3.md section 2 has the finer answer the kernel does not give yet).
+    pub fn replace_root(fs: &mut super::KernelUnaFS, vol: &str, id: u64, data: &[u8]) -> Result<(), VfsError> {
+        use ::unafs::Replaced;
+        let (free0, keep) = (fs.free_blocks(), fs.versioning());
+        let r = match fs.replace_data(id, data, keep) {
+            Replaced::Landed(()) | Replaced::Staged(()) | Replaced::RunAgain => Ok(()),
+            Replaced::NotLanded { cause: FileSystemError::NoSpace, .. } => Err(note_full(vol, free0.saturating_mul(KB_PER_BLOCK), "replace")),
+            Replaced::NotLanded { .. } | Replaced::Unknown { .. } => Err(VfsError::Backend("unafs-replace")),
+        };
+        publish_free(fs, free0, r.is_err());
+        r
+    }
+
+    /// After a write op inside the hold: a failure discards the cached mount, and the free count goes to the status bar.
+    fn publish_free(fs: &super::KernelUnaFS, free0: u64, failed: bool) {
+        let free = if failed {
+            super::request_mount_discard();
+            free0 // the committed free count the discard restores
+        } else {
+            fs.free_blocks()
+        };
+        ROOT_FREE.store(free, Ordering::Relaxed);
+        ROOT_TOTAL.store(fs.superblock().block_count, Ordering::Relaxed);
     }
 
     /// The root mount's write (`NativeBackend::write`, inside the `with_unafs` hold): [`write_or_full`], then ANY
@@ -3801,14 +3832,7 @@ pub mod diskfull {
     pub fn write_root(fs: &mut super::KernelUnaFS, vol: &str, id: u64, off: u64, data: &[u8]) -> Result<(), VfsError> {
         let free0 = fs.free_blocks();
         let r = write_or_full(fs, vol, id, off, data);
-        let free = if r.is_err() {
-            super::request_mount_discard();
-            free0 // the committed free count the discard restores
-        } else {
-            fs.free_blocks()
-        };
-        ROOT_FREE.store(free, Ordering::Relaxed);
-        ROOT_TOTAL.store(fs.superblock().block_count, Ordering::Relaxed);
+        publish_free(fs, free0, r.is_err());
         r
     }
 

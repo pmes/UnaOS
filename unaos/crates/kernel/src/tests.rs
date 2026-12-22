@@ -255,7 +255,7 @@ fn ensure_unafsx86() {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     {
         static GROW: AtomicBool = AtomicBool::new(false);
-        if !GROW.swap(true, Ordering::AcqRel) { register("unafsgrow", crate::fs::unafsgrow::selftest); register("diskfull", diskfull_selftest); register("fileversions", fileversions_selftest); register("fullkeep", crate::shell::fullkeep_selftest); register("geodebackup", geodebackup_selftest); } // UNAFSGROW (B347) M4: the native module's builds (aarch64 always, x86 under `unafs`)
+        if !GROW.swap(true, Ordering::AcqRel) { register("unafsgrow", crate::fs::unafsgrow::selftest); register("diskfull", diskfull_selftest); register("fileversions", fileversions_selftest); register("fullkeep", crate::shell::fullkeep_selftest); #[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] register("savehistory", crate::video::textedit::savehistory_selftest); register("geodebackup", geodebackup_selftest); } // UNAFSGROW (B347) M4: the native module's builds (aarch64 always, x86 under `unafs`)
     }
 }
 
