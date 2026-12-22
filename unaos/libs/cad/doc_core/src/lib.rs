@@ -145,6 +145,7 @@ pub use replay::machine_of; // VUGMAKEMACHINELIB (SR544)
 pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay};
 pub use replay::BodyOut; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
 pub use replay::{StudyItem, StudyOut, StudySweep, face_word}; // VUGSTUDY (SR1370)
+pub use replay::NoEffect; // EDIT-SIDE-BRANCH (SR1654)
 pub use replay::FaceChoice; // VUGSTUDYLIFT (SR1387)
 pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)

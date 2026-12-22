@@ -131,6 +131,7 @@ impl Journal {
         if let Some(f) = doc_core::replay(&cand, cand.tol).failures.iter().find(|f| f.id == id) {
             return Err(match &f.fault {
                 doc_core::Fault::Hole(w) => w.to_string(),
+                doc_core::Fault::NoEffect(w) => w.to_string(), // EDIT-SIDE-BRANCH (SR1654)
                 doc_core::Fault::Brep(r) if r.sentence().is_some() => r.sentence().unwrap_or_default(), // MODEL-KEYS (SR1649)
                 doc_core::Fault::Brep(brep_core::Refusal::Unsupported(w)) => w.to_string(),
                 doc_core::Fault::Instance { k, fault } => instance_words(*k, fault),

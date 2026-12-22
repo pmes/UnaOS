@@ -1,0 +1,169 @@
+42 typed documents on one 40 x 30 x 10 plate, at f3f512e26 and after SR1654.
+
+b1-difference-misses
+  before: body u at u, 12000.000 mm3
+  after:  line 22, u: NoEffect: it takes nothing off pl: its shape does not reach into pl
+
+b2-union-inside
+  before: body u at u, 12000.000 mm3
+  after:  line 22, u: NoEffect: it adds nothing to pl: all of its shape is already inside pl
+
+b3-union-of-smaller-first
+  before: body u at u, 12000.000 mm3
+  after:  line 22, u: NoEffect: it adds nothing to pl: all of its shape is already inside pl
+
+b4-intersection-inside
+  before: body u at u, 500.000 mm3
+  after:  line 22, u: NoEffect: it takes nothing off q: all of q lies inside its shape
+
+b5-union-same
+  before: body u at u, 12000.000 mm3
+  after:  line 22, u: NoEffect: it adds nothing to pl: all of its shape is already inside pl
+
+c1-cut-misses
+  before: body pl at cu, 12000.000 mm3
+  after:  line 15, cu: NoEffect: it takes nothing off pl: its shape does not reach into pl
+
+c2-join-inside
+  before: body pl at cu, 12000.000 mm3
+  after:  line 15, cu: NoEffect: it adds nothing to pl: all of its shape is already inside pl
+
+c2b-join-strictly-inside
+  before: body pl at cu, 12000.000 mm3
+  after:  line 15, cu: NoEffect: it adds nothing to pl: all of its shape is already inside pl
+
+c3-join-apart
+  before: line 15, cu: MultipleSolids(2)
+  after:  the same
+
+c4-common-covers
+  before: body pl at cu, 12000.000 mm3
+  after:  line 21, cu: NoEffect: it takes nothing off pl: all of pl lies inside its shape
+
+c5-common-misses
+  before: line 15, cu: EmptyBody
+  after:  the same
+
+c6-cut-touches
+  before: body pl at cu, 12000.000 mm3
+  after:  line 21, cu: NoEffect: it takes nothing off pl: its shape does not reach into pl
+
+c7-revolve-cut-misses
+  before: body pl at cu, 12000.000 mm3
+  after:  line 21, cu: NoEffect: it takes nothing off pl: its shape does not reach into pl
+
+e1-fillet-twice-on-plate
+  before: body pl at f1, 11980.686 mm3
+  after:  line 13, f2: EditPast: on=pl is the body as it was before f1, so this edit would be left out; write on=f1
+
+e10-edit-chained-on-side
+  before: body pl at f1, 11980.686 mm3
+  after:  line 13, f2: EditPast: on=pl is the body as it was before f1, so this edit would be left out; write on=f1 ; line 14, f3: Upstream: waits on f2, which did not replay
+
+e11-no-edges
+  before: READ line 12, column 23: BadValue { key: "edges" }
+  after:  the same
+
+e12-same-edge-twice
+  before: line 12, f1: Brep(BadParam("an edge listed twice"))
+  after:  the same
+
+e13-r0
+  before: line 12, f1: Brep(BadParam("fillet radius"))
+  after:  the same
+
+e14-chamfer0
+  before: line 12, f1: Brep(BadParam("chamfer distance"))
+  after:  the same
+
+e15-shell0
+  before: line 12, f1: Brep(BadParam("shell t"))
+  after:  the same
+
+e16-op-on-old
+  before: READ line 13, column 1: MissingKey("points")
+  after:  the same
+
+e2-chamfer-after-fillet
+  before: body pl at f1, 11980.686 mm3
+  after:  line 13, c2: EditPast: on=pl is the body as it was before f1, so this edit would be left out; write on=f1
+
+e3-shell-after-fillet
+  before: body pl at f1, 11980.686 mm3
+  after:  line 13, s2: EditPast: on=pl is the body as it was before f1, so this edit would be left out; write on=f1
+
+e4-fillet-after-cut
+  before: body pl at cu, 11497.345 mm3
+  after:  line 16, f1: EditPast: on=pl is the body as it was before cu, so this edit would be left out; write on=cu
+
+e5-fillet-after-hole
+  before: body pl at h, 11803.650 mm3
+  after:  line 13, f1: EditPast: on=pl is the body as it was before h, so this edit would be left out; write on=h
+
+e6-fillet-after-pattern
+  before: body pl at pp, 11410.951 mm3
+  after:  line 14, f1: EditPast: on=h is the body as it was before pp, so this edit would be left out; write on=pp
+
+e7-fillet-after-mirror
+  before: body pl at mi, 24000.000 mm3
+  after:  line 13, f1: EditPast: on=pl is the body as it was before mi, so this edit would be left out; write on=mi
+
+e8-fillet-after-boolean
+  before: body u at u, 14000.000 mm3
+  after:  line 23, f1: EditPast: on=pl is the body as it was before u, so this edit would be left out; write on=u
+
+e9-edit-on-held-body
+  before: line 12, h: Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter
+  after:  line 12, h: Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter ; line 13, f1: Upstream: waits on h, which did not replay
+
+h1-hole-over-hole
+  before: line 13, h2: Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter
+  after:  the same
+
+h2-hole-depth-0
+  before: line 12, h: Hole: the hole's depth is 0 mm; it must be more than nothing (or depth=thru)
+  after:  the same
+
+m1-mirror-onto-itself
+  before: body pl at mi, 12000.000 mm3
+  after:  line 12, mi: NoEffect: it adds nothing to pl: all of its shape is already inside pl
+
+p1-count-1
+  before: body pl at pp, 11803.650 mm3
+  after:  the same
+
+p2-circular-count-1
+  before: body pl at pp, 11803.650 mm3
+  after:  the same
+
+u1-sketch-alone
+  before: body pl at pl, 12000.000 mm3
+  after:  the same
+
+u2-material-alone
+  before: line 12, m: Material: UnknownMaterial: al6061-t6 ; body pl at pl, 12000.000 mm3
+  after:  the same
+
+u3-study-no-load
+  before: line 12, m: Material: UnknownMaterial: al6061-t6 ; line 13, st: Upstream: waits on m, which did not replay ; body pl at pl, 12000.000 mm3
+  after:  the same
+
+u4-param-alone
+  before: body pl at pl, 12000.000 mm3
+  after:  the same
+
+u5-study-then-edit
+  before: line 12, m: Material: UnknownMaterial: al6061-t6 ; line 13, st: Upstream: waits on m, which did not replay ; line 14, su: Upstream: waits on st, which did not replay ; body pl at f1, 11980.686 mm3
+  after:  the same
+
+u6-loose-line
+  before: body pl at pl, 12000.000 mm3
+  after:  the same
+
+u7-redundant
+  before: body pl at pl, 12000.000 mm3
+  after:  the same
+
+x1-length-0
+  before: line 11, pl: Brep(BadParam("extrude length"))
+  after:  the same

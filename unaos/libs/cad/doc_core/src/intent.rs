@@ -203,6 +203,8 @@ fn fault_name(f: &Fault) -> String {
         Fault::EmptyBody => String::from("empty-body"),
         Fault::MultipleSolids { solids } => format!("multiple-solids({})", solids),
         Fault::NotSweep => String::from("not-sweep"),
+        Fault::EditPast { on, now } => format!("edit-past({on} {now})"), // EDIT-SIDE-BRANCH (SR1654)
+        Fault::NoEffect(w) => format!("no-effect({w})"),
         // VUGDOCNAMES (SR1339): an edge word's named refusals.
         Fault::SourceGone { source, .. } => format!("source-gone({})", source),
         Fault::WrongKind { name: n, .. } => format!("wrong-kind({})", n),

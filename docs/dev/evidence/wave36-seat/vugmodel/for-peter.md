@@ -41,9 +41,9 @@ in full. Two build another way round, said below. The full list of what was refu
 - A flange straight onto a mitred leg. Draw the flange's length of pipe as its own short line and it works.
 - Threads.
 
-**One trap when typing a document by hand.** Two edits in a row must follow on: the second one names the first (`on=rr`), not the
-original part. If it names the original, the second edit is left out and nothing is said. The screen always gets this right. A warning
-is owed.
+**The trap when typing a document by hand is gone.** A fillet that named the part as it was before a later cut or hole used to be left
+out with nothing said. It is now refused at its line, with the word to write instead. A cut that misses the part, or a boss wholly inside
+it, is refused too: it used to do nothing in silence.
 
 **How it is checked.** The volume of each new shape matches the formula you would use by hand, to 12 digits. The parts drawn before this
 work come out exactly as they did.

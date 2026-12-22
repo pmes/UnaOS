@@ -104,7 +104,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
 /// The body `of`'s opening statement as a [`StudySweep`], when it is a bare extrude / revolve that replays.
 fn study_sweep(doc: &Doc, of: &str, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids: &Ids) -> Option<StudySweep> {
     let s = doc.stmts.iter().map(|x| x.plain()).find(|x| x.id() == Some(of))?;
-    let (profile, frame) = swept(s, by_id, work, tol, ids)?.ok()?;
+    let (profile, frame) = swept(s, by_id, work, tol, ids).ok()?;
     match s {
         Stmt::Extrude { dir, length, taper: None, .. } => Some(StudySweep::Extrude { profile, frame, dir: bv3(*dir), length: *length }),
         Stmt::Revolve { axis_o, axis_d, angle, .. } => {

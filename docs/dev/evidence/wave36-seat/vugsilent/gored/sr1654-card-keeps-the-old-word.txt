@@ -1,0 +1,10 @@
+vugface_core/src/journal/hold.rs
+- &format!(" on={now} "), 1)
++ &format!(" on={on} "), 1 + 0 * now.len())
+cargo test -p vugface_core --test edgeref: exit 101
+test an_edit_past_its_body_is_held_and_its_card_names_the_statement_to_use ... FAILED
+thread 'an_edit_past_its_body_is_held_and_its_card_names_the_statement_to_use' (20314) panicked at unaos/libs/cad/vugface_core/tests/edgeref.rs:304:44:
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+error: test failed, to rerun pass `-p vugface_core --test edgeref`
+a fix on the held fillet
+restored: sha256 087dc37be06d33983a8b5ffc721b569afc5689908e0c3c52be30a55c065c3ffb
