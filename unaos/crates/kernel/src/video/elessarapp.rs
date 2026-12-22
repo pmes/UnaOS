@@ -383,17 +383,19 @@ pub fn login_selftest() {
     let start = first && until(90_000, &mut || running());
     let cards = start && [b"One", b"Two", b"Thr", b"Fou"].iter().all(|t| post(&t[..])) && until(5_000, &mut || mine() == 4 && layers::open_rows() == 3);
     let late = post(b"Late"); // in the queue as the session closes
+    let (epoch, _) = wmcap::epochs();
     login::reopen_after_logout();
     let (rows, posts, waiting) = (layers::open_rows(), mine(), pb::queued());
     let out = rows == 0 && wmcap::holder().is_none() && posts == 0 && waiting == 0 && !wmcap::session_open() && login::is_open();
+    let order = wmcap::epochs().1 == epoch && wmcap::epochs().0 != epoch; // ended while its session was still open
     let second = login::sign_in(NAME, PW);
     let again = second && until(90_000, &mut || running()) && wmcap::life().1 == 1;
     let kept = until(3_000, &mut || mine() != 0 || layers::open_rows() != 0);
     pb::strays(false);
     let w = |b: bool| if b { "ok" } else { "fail" };
-    let pass = first && start && cards && late && out && second && again && !kept;
+    let pass = first && start && cards && late && out && order && second && again && !kept;
     serial_println!(
-        ":: ELESSAR-LOGIN: login={} start={} cards={} logout={} relogin={} restart={} kept={} -> {} :: rows={} posts={} waiting={}",
-        w(first), w(start), w(cards), w(out), w(second), w(again), kept as u8, if pass { "PASS" } else { "FAIL" }, rows, posts, waiting
+        ":: ELESSAR-LOGIN: login={} start={} cards={} logout={} order={} relogin={} restart={} kept={} -> {} :: rows={} posts={} waiting={}",
+        w(first), w(start), w(cards), w(out), w(order), w(second), w(again), kept as u8, if pass { "PASS" } else { "FAIL" }, rows, posts, waiting
     );
 }

@@ -438,6 +438,19 @@ mod live {
         crate::video::postbox::badge(0, false);
         crate::video::notifypane::gone();
         serial_println!("[elessar] exit cause={} uptime_ms={}", why, crate::arch::ms().saturating_sub(born));
+        #[cfg(feature = "witness")]
+        if why == "logout" {
+            LOGOUT_EPOCH.store(session_now(), Release);
+        }
+    }
+
+    /// `tests elessar-login`: the live session's epoch, and the one Log Out last ended the program in. The users' sweep ends
+    /// it too, later: only the epoch says which did.
+    #[cfg(feature = "witness")]
+    static LOGOUT_EPOCH: AtomicU64 = AtomicU64::new(0);
+    #[cfg(feature = "witness")]
+    pub fn epochs() -> (u64, u64) {
+        (session_now(), LOGOUT_EPOCH.load(Acquire))
     }
 
     /// Is a session open here that is still the live one? (A desktop can be left standing by a session that closed under it.)
