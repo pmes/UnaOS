@@ -4897,7 +4897,7 @@ fn hw_report_save(c: &crate::hw::Census) -> (Result<(String, usize), String>, bo
         }
         Err(w) => {
             serial_println!("[hw] report path={} devices={} -> refused why={}", hw_report_path(), c.rows.len(), w);
-            ("Hardware report failed", alloc::format!("{}.", w), crate::fs::pathauth::says(&pathauth_core::NOT_SAVED, HW_REPORT_NAME, w))
+            (pathauth_core::REPORT_FAILED, alloc::format!("{}.", w), crate::fs::pathauth::says(&pathauth_core::NOT_SAVED, HW_REPORT_NAME, w))
         }
     };
     let toasted = super::toast::post(title.as_bytes(), body.as_bytes());

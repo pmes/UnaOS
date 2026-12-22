@@ -60,14 +60,14 @@ fn starts_ci(path: &str, prefix: &str) -> bool {
 /// `allow_base` false refuses the namespace root itself (never delete/rename the home).
 fn ns_check(path: &str, allow_base: bool) -> Result<(), String> {
     if path.split('/').any(|c| c == "..") {
-        return Err(String::from("a path with .. leaves the home folder"));
+        return Err(String::from(pathauth_core::WHY_DOTS));
     }
     let base = home_base();
     if !starts_ci(path, &base) {
-        return Err(alloc::format!("files are changed only under {}", base));
+        return Err(String::from(pathauth_core::WHY_OUTSIDE));
     }
     if !allow_base && path.len() == base.len() {
-        return Err(String::from("the home folder itself cannot be changed"));
+        return Err(String::from(pathauth_core::WHY_HOME));
     }
     Ok(())
 }
@@ -216,21 +216,15 @@ fn refuse_notice(why: &str) {
 
 /// QUARRYPRINCIPAL C6 (SR10298): an op's token as a clause a person reads.
 fn clause(e: &str) -> &str {
-    match e {
-        "exists" => pathauth_core::WHY_TAKEN,
-        "bad-name" => "that name can't be used",
-        "too-deep" => "it holds too many folders inside each other",
-        "into-itself" => "a folder can't go into itself",
-        "short-write" => pathauth_core::WHY_DISK,
-        e => e,
-    }
+    pathauth_core::why_word(e).unwrap_or(e)
 }
 
 /// A change that was refused: the sentence in the status line, and in a dialog when `ask` or when who may act is the reason.
 fn not_done(s: &Says, path: &str, e: &str, ask: bool) {
     let l = leaf(path);
     let why = clause(e);
-    if ask || [pathauth_core::WHY_PERMISSION, pathauth_core::WHY_DOUBT].contains(&why) || e.starts_with("files are") || e.starts_with("the home") || e.starts_with("a path") {
+    use pathauth_core::{WHY_DOTS, WHY_DOUBT, WHY_HOME, WHY_OUTSIDE, WHY_PERMISSION};
+    if ask || [WHY_PERMISSION, WHY_DOUBT, WHY_OUTSIDE, WHY_HOME, WHY_DOTS].contains(&why) {
         refuse_notice(&says_dialog(s, &l, why));
     }
     say(says(s, &l, why));
@@ -815,10 +809,7 @@ fn do_restore() {
     }
     match crate::video::quarry::undo::restore(&leaf(&path)) {
         Ok(p) => say(alloc::format!("restored {}", p)),
-        Err(e) => {
-            refuse_notice(&e);
-            say(alloc::format!("restore refused ({})", e));
-        }
+        Err(e) => not_done(&pathauth_core::NOT_RESTORED, &path, &e, true),
     }
     refresh(None);
 }
@@ -940,7 +931,7 @@ fn commit_edit() {
                 Err(w) => Err(String::from(w.clause())),
             };
             if let Err(why) = r {
-                say(alloc::format!("The attribute wasn't changed: {}.", why));
+                say(alloc::format!("{}: {}.", pathauth_core::ATTR_NOT_CHANGED, clause(&why)));
             }
         }
         Target::Rename(src) => {
@@ -1207,12 +1198,12 @@ pub fn native_path(path: &str) -> Option<String> {
 
 /// QVBAR: the reasons a version row is greyed and its Restore toasted — the crate's two named refusals.
 /// VERSIONSCOMPAT (SR154): the root carries a ROCOMPAT bit this build does not know; the mount is read-only.
-pub const REFUSED_READONLY: &str = "the volume is read-only here: it uses features this build does not know";
+pub const REFUSED_READONLY: &str = pathauth_core::WHY_VERSION_READONLY;
 /// Crawl B's restore guard: a block the version names lost its references (an older `fsck --repair`), so the
 /// restore could point the file at blocks handed out again.
-pub const REFUSED_CORRUPT: &str = "a block of this version lost its references (an older repair): restoring it is unsafe";
+pub const REFUSED_CORRUPT: &str = pathauth_core::WHY_VERSION_DAMAGED;
 /// Any other refusal (the old text; the row is not greyed).
-const REFUSED_OTHER: &str = "the file system refused the restore";
+const REFUSED_OTHER: &str = pathauth_core::WHY_VERSION_REFUSED;
 
 /// QVBAR: the ONE classifier — which crate error greys the row, and what the toast says (`None`: not a refusal of
 /// the version itself).
@@ -1241,8 +1232,8 @@ pub fn restore_refused_now(path: &str) -> Option<&'static str> {
 /// QVBAR: a greyed Restore's toast (TOASTCAP's card, BP-video-17 — never a second dialog) and its status line.
 fn refused_toast(path: &str, seq: u64, why: &str) {
     serial_println!("[quarry] version refused path={} seq={} greyed=1 reason={}", path, seq, why);
-    let _ = crate::video::notify::post_full(b"Quarry", b"Can't restore this version", why.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
-    say(alloc::format!("restore refused ({})", why));
+    let _ = crate::video::notify::post_full(b"Quarry", pathauth_core::VERSION_KEPT.as_bytes(), alloc::format!("{}.", why).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+    say(alloc::format!("{}: {}.", pathauth_core::VERSION_NOT_RESTORED, why));
 }
 
 /// QUARRYVERSIONS (B732): the versions of the file at `path`, newest first, as `(seq, replaced-at unix s, size)`.
@@ -1263,9 +1254,9 @@ pub fn version_date(unix: u64) -> String {
 fn restore_as(a: &Actor, path: &str, seq: u64) -> Result<u64, String> {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     return a.restore_version(path, seq).map_err(|e| match e {
-        crate::fs::unafs::RestoreErr::Vfs(VfsError::Unsupported) => String::from("this volume keeps no versions"),
+        crate::fs::unafs::RestoreErr::Vfs(VfsError::Unsupported) => String::from(pathauth_core::WHY_NO_VERSIONS),
         crate::fs::unafs::RestoreErr::Vfs(e) => String::from(a.why(path, &e)),
-        crate::fs::unafs::RestoreErr::Gone => String::from("that version is no longer kept"),
+        crate::fs::unafs::RestoreErr::Gone => String::from(pathauth_core::WHY_VERSION_GONE),
         crate::fs::unafs::RestoreErr::Fs(e) => String::from(restore_refusal(&e).unwrap_or(REFUSED_OTHER)),
     });
     #[allow(unreachable_code)]
@@ -1293,8 +1284,8 @@ pub fn op_open_version(path: &str, seq: u64) -> Result<String, String> {
     ns_check(path, false)?;
     let t = mt()?;
     let bytes = t.read_version(path, seq).map_err(|e| match e {
-        VfsError::Unsupported => String::from("this volume keeps no versions"),
-        VfsError::NoSuchPath => String::from("that version is no longer kept"),
+        VfsError::Unsupported => String::from(pathauth_core::WHY_NO_VERSIONS),
+        VfsError::NoSuchPath => String::from(pathauth_core::WHY_VERSION_GONE),
         e => String::from(t.why(path, &e)),
     })?;
     let (td, dir) = (crate::fs::trash::trash_dir(), versions_scratch());
@@ -1353,8 +1344,8 @@ pub fn version_press(path: &str, seq: u64, restore: bool) {
                     refused_toast(path, seq, why);
                 }
                 None => {
-                    refuse_notice(&alloc::format!("The version wasn't restored:\n{}.", e));
-                    say(alloc::format!("The version wasn't restored: {}.", e));
+                    refuse_notice(&alloc::format!("{}:\n{}.", pathauth_core::VERSION_NOT_RESTORED, clause(&e)));
+                    say(alloc::format!("{}: {}.", pathauth_core::VERSION_NOT_RESTORED, clause(&e)));
                 }
             },
         }

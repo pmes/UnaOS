@@ -617,7 +617,7 @@ fn finish(verdict: Result<Shot, Refusal>) {
             why.report();
             #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
             if let Refusal::NotYours(w) = &why {
-                let _ = crate::video::notify::post_full(b"system", b"Screenshot not saved", alloc::format!("{}.", w).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+                let _ = crate::video::notify::post_full(b"system", pathauth_core::SHOT_NOT_SAVED.as_bytes(), alloc::format!("{}.", w).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
             }
         }
     }

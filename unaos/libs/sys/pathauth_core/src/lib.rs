@@ -989,7 +989,8 @@ pub const NO_LOOK: Says = Says { before: "Quick Look can't show ", after: "" };
 pub const NO_INFO: Says = Says { before: "Info about ", after: " isn't available" };
 pub const NOT_EXPORTED: Says = Says { before: "The export wasn't saved to ", after: "" };
 pub const NOT_EJECTED: Says = Says { before: "", after: " wasn't ejected" };
-pub const SAYS: [&Says; 11] = [&NOT_CHANGED, &NOT_TRASHED, &NOT_SAVED, &NOT_COPIED, &NOT_OPENED, &NOT_PLAYED, &NOT_LISTED, &NO_LOOK, &NO_INFO, &NOT_EXPORTED, &NOT_EJECTED];
+pub const NOT_RESTORED: Says = Says { before: "", after: " wasn't put back" };
+pub const SAYS: [&Says; 12] = [&NOT_CHANGED, &NOT_TRASHED, &NOT_SAVED, &NOT_COPIED, &NOT_OPENED, &NOT_PLAYED, &NOT_LISTED, &NO_LOOK, &NO_INFO, &NOT_EXPORTED, &NOT_EJECTED, &NOT_RESTORED];
 
 /// Every clause that says why.
 pub const WHY_PERMISSION: &str = "you don't have permission";
@@ -999,10 +1000,72 @@ pub const WHY_VOLUME: &str = "this volume does not allow it";
 pub const WHY_FOLDER: &str = "it is a folder";
 pub const WHY_NOT_FOLDER: &str = "it is not a folder";
 pub const WHY_TAKEN: &str = "the name is taken";
-pub const WHY_DISK: &str = "the disk refused it";
+pub const WHY_DISK: &str = "the disk reported an error";
+pub const WHY_FULL: &str = "the disk is full";
+pub const WHY_BUSY: &str = "it is in use; try again";
+pub const WHY_NOT_EMPTY: &str = "the folder is not empty";
+pub const WHY_NO_ATTR: &str = "it has no such attribute";
+pub const WHY_BAD_ATTR: &str = "that attribute name or value can't be used";
+pub const WHY_LONG: &str = "the value is too long";
+pub const WHY_SHORT: &str = "only part of it was written";
+pub const WHY_READ_BACK: &str = "the disk did not keep what was written";
+pub const WHY_UNREAD: &str = "it could not be read";
+pub const WHY_NOT_OPEN: &str = "the disk could not be opened";
+pub const WHY_DAMAGED: &str = "the disk's file table is damaged";
+pub const WHY_BAD_NAME: &str = "that name can't be used";
+pub const WHY_DEEP: &str = "it holds too many folders inside each other";
+pub const WHY_ITSELF: &str = "a folder can't go into itself";
 pub const WHY_GONE: &str = "the disk is no longer attached";
 pub const WHY_OTHERS: &str = "it belongs to another session";
-pub const WHYS: [&str; 10] = [WHY_PERMISSION, WHY_DOUBT, WHY_ABSENT, WHY_VOLUME, WHY_FOLDER, WHY_NOT_FOLDER, WHY_TAKEN, WHY_DISK, WHY_GONE, WHY_OTHERS];
+/// Why a kept version of a file was not put back.
+pub const WHY_VERSION_READONLY: &str = "a newer UnaOS made this volume; read-only here";
+pub const WHY_VERSION_DAMAGED: &str = "part of that version is damaged";
+pub const WHY_VERSION_REFUSED: &str = "the file system refused the restore";
+pub const WHY_NO_VERSIONS: &str = "this volume keeps no versions";
+pub const WHY_VERSION_GONE: &str = "that version is no longer kept";
+/// Quarry changes files only inside the person's home (`video/quarry/ops.rs`, `ns_check`).
+pub const WHY_OUTSIDE: &str = "it is outside your home folder";
+pub const WHY_HOME: &str = "your home folder itself can't be changed";
+pub const WHY_DOTS: &str = "its path leaves your home folder";
+pub const WHYS: [&str; 33] = [WHY_PERMISSION, WHY_DOUBT, WHY_ABSENT, WHY_VOLUME, WHY_FOLDER, WHY_NOT_FOLDER, WHY_TAKEN, WHY_DISK, WHY_GONE, WHY_OTHERS,
+    WHY_FULL, WHY_BUSY, WHY_NOT_EMPTY, WHY_NO_ATTR, WHY_BAD_ATTR, WHY_LONG, WHY_SHORT, WHY_READ_BACK, WHY_UNREAD, WHY_NOT_OPEN,
+    WHY_DAMAGED, WHY_BAD_NAME, WHY_DEEP, WHY_ITSELF, WHY_FAILED, WHY_VERSION_READONLY, WHY_VERSION_DAMAGED,
+    WHY_VERSION_REFUSED, WHY_NO_VERSIONS, WHY_VERSION_GONE, WHY_OUTSIDE, WHY_HOME, WHY_DOTS,
+];
+
+/// QUARRYPRINCIPAL review R9 (SR10298): a backend's own reason word (`VfsError::Backend`), or a file operation's, and the
+/// clause a person reads for it. A word with no row is said as its code ([`why_code`]), never as another one's reason.
+pub const WHY_WORDS: [(&str, &str); 24] = [
+    ("exists", WHY_TAKEN), ("not-empty", WHY_NOT_EMPTY), ("no-attr", WHY_NO_ATTR), ("bad-key", WHY_BAD_ATTR),
+    ("bad-mime", WHY_BAD_ATTR), ("bad-query", WHY_BAD_ATTR), ("attr-too-big", WHY_LONG), ("nospace", WHY_FULL),
+    ("busy", WHY_BUSY), ("staged", WHY_BUSY), ("short-write", WHY_SHORT), ("read-back", WHY_READ_BACK), ("io", WHY_DISK),
+    ("block I/O error", WHY_DISK), ("unafs-read", WHY_UNREAD), ("unafs-getattr", WHY_UNREAD), ("unafs-mount", WHY_NOT_OPEN),
+    ("inode-gone", WHY_ABSENT), ("no USB block device", WHY_GONE), ("corrupt FAT chain", WHY_DAMAGED),
+    ("unsupported sector geometry", WHY_VOLUME), ("bad-name", WHY_BAD_NAME), ("too-deep", WHY_DEEP), ("into-itself", WHY_ITSELF),
+];
+
+pub fn why_word(word: &str) -> Option<&'static str> {
+    WHY_WORDS.iter().find(|r| r.0 == word).map(|r| r.1)
+}
+
+pub const WHY_FAILED: &str = "it failed";
+/// The clause of an error nothing above names, by its number (the errno without its sign).
+pub const WHY_CODES: [(i64, &str); 4] = [(5, "it failed (code 5)"), (22, "it failed (code 22)"), (28, "it failed (code 28)"), (61, "it failed (code 61)")];
+
+pub fn why_code(errno: i64) -> &'static str {
+    let n = if errno < 0 { -errno } else { errno };
+    WHY_CODES.iter().find(|r| r.0 == n).map_or(WHY_FAILED, |r| r.1)
+}
+
+/// What failed, where no file is named: a dialog's first line or a status line's start (`<lead>: <why>.`) ...
+pub const ATTR_NOT_CHANGED: &str = "The attribute wasn't changed";
+pub const VERSION_NOT_RESTORED: &str = "The version wasn't restored";
+pub const LEADS: [&str; 2] = [ATTR_NOT_CHANGED, VERSION_NOT_RESTORED];
+/// ... and a toast's title, whose line is `<why>.`
+pub const REPORT_FAILED: &str = "Hardware report failed";
+pub const SHOT_NOT_SAVED: &str = "Screenshot not saved";
+pub const VERSION_KEPT: &str = "Version not restored";
+pub const TITLES: [&str; 3] = [REPORT_FAILED, SHOT_NOT_SAVED, VERSION_KEPT];
 
 /// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
 pub fn notice_fits(n: &Notice) -> bool {
@@ -1074,6 +1137,7 @@ pub fn is_wire(mark: u64, cur: Option<u64>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::format;
 
     /// Review dfa26850e C3: every notice fits the surface that shows it (nothing is cut).
     #[test]
@@ -1084,12 +1148,34 @@ mod tests {
         for w in WHYS.iter().copied().chain([GlassWhy::Screen.clause(), GlassWhy::NoSession.clause()]) {
             assert!(w.is_ascii() && w.len() < TOAST_LINE, "{}", w);
         }
+        for l in LEADS {
+            assert!(l.is_ascii() && l.len() < DIALOG_LINE, "{}", l);
+        }
+        for l in TITLES {
+            assert!(l.is_ascii() && l.len() <= NOTICE_TITLE, "{}", l);
+        }
+        for (n, w) in WHY_CODES {
+            assert!(w.contains(&format!("(code {})", n)) && w.len() < TOAST_LINE, "{}", w);
+        }
         for n in NOTICES {
             assert!(notice_fits(n), "{:?} \"{}\" does not fit: {}", n.surface, n.title, n.text);
             assert!(n.fill.0.is_empty() || n.text.contains(n.fill.0), "\"{}\" has no {}", n.title, n.fill.0);
         }
         let cut = Notice { title: "x", text: "Your home folder could not be checked, so it is not opened this session.", surface: Surface::Dialog, fill: ("", 0) };
         assert!(!notice_fits(&cut));
+    }
+
+    /// Review R9: a word with a clause has one that is under the fit test; one without is said by its number.
+    #[test]
+    fn every_reason_has_its_own_words() {
+        for (word, why) in WHY_WORDS {
+            assert!(WHYS.contains(&why), "{word}: \"{why}\" is not under the fit test");
+            assert_eq!(why_word(word), Some(why), "{word} is listed twice");
+        }
+        assert_eq!(why_word("nospace"), Some(WHY_FULL));
+        assert_eq!(why_word("unafs-rename"), None);
+        assert_eq!(why_code(-5), "it failed (code 5)");
+        assert_eq!(why_code(-9999), WHY_FAILED);
     }
 
     /// QUARRYPRINCIPAL C1 (SR10298): every bare principal of the kernel is refused as a new account's name.

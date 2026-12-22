@@ -1202,8 +1202,7 @@ impl Actor {
             VfsError::Unsupported => pathauth_core::WHY_VOLUME,
             VfsError::IsADirectory => pathauth_core::WHY_FOLDER,
             VfsError::NotADirectory => pathauth_core::WHY_NOT_FOLDER,
-            VfsError::Backend("exists") => pathauth_core::WHY_TAKEN,
-            _ => pathauth_core::WHY_DISK,
+            VfsError::Backend(w) => pathauth_core::why_word(w).unwrap_or_else(|| pathauth_core::why_code(crate::fs::attrsys::errno_of(e))),
         }
     }
 }

@@ -1287,6 +1287,8 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
     match e {
         FatError::NotFound => VfsError::NoSuchPath,
         FatError::IsDirectory => VfsError::IsADirectory,
+        FatError::NoSpace => VfsError::Backend("nospace"), // review R9 (SR10298): a full FAT says so (-ENOSPC), as a full UnaFS does
+        FatError::Busy => VfsError::Backend("busy"),
         _ => VfsError::Backend(crate::fs::fat::fat_reason(e)),
     }
 }
