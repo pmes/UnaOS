@@ -1,0 +1,13 @@
+brep_core/src/fillet/lathe.rs
+- n.cross(run).dot(es).signum()
++ -n.cross(run).dot(es).signum()
+cargo test -p brep_core --test lathe: exit 101
+test a_flat_s_rim_against_a_taper ... FAILED
+test what_bounds_a_taper_s_rim ... FAILED
+thread 'a_flat_s_rim_against_a_taper' (12463) panicked at unaos/libs/cad/brep_core/tests/lathe.rs:52:5:
+thread 'what_bounds_a_taper_s_rim' (12467) panicked at unaos/libs/cad/brep_core/tests/lathe.rs:178:5:
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+error: test failed, to rerun pass `-p brep_core --test lathe`
+the big end: 13739.62311229244 vs 12656.302114452643
+assertion failed: (max(fillet(&b, &[e], 2.5, T)) - 2.0 * half.tan()).abs() < 1e-9
+restored: sha256 bc356f11da0d2c67efea23ded87d7ba6bca24836052b4520f0eb6f19bfdd8008

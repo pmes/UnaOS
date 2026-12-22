@@ -196,9 +196,10 @@ fn two_edges_at_one_vertex_refuse_by_vertex() {
     assert_eq!(got, Err(Refusal::CornerNotBlended { vertex: corner, reason: "partial" }));
 }
 
-// VUGBREP3TORUS (SR519): the plane / cylinder circle is the torus blend now; a plane / cone circle still refuses.
+// VUGBREP3TORUS (SR519): the plane / cylinder circle is the torus blend now; a plane / cone circle refused by the pair until
+// TAPER-RIM (SR1668), old -> new: it is the torus of the lathe road (volumes: tests/lathe.rs).
 #[test]
-fn a_plane_cone_edge_refuses_by_pair() {
+fn a_plane_cone_edge_is_the_lathe_road_s() {
     let c = cone(2.0, 1.0, 5.0, T).unwrap();
     let cap = c
         .edges
@@ -206,15 +207,9 @@ fn a_plane_cone_edge_refuses_by_pair() {
         .find(|e| matches!(e.curve, Curve::Circle { .. }) && near(c.vertices[e.v[0] as usize].p.z, 5.0))
         .expect("the top cap edge")
         .id;
-    let got = fillet(&c, &[cap], 0.5, T);
-    assert!(
-        matches!(
-            got,
-            Err(Refusal::NotClosedForm { a: SurfaceKind::Plane, b: SurfaceKind::Cone })
-                | Err(Refusal::NotClosedForm { a: SurfaceKind::Cone, b: SurfaceKind::Plane })
-        ),
-        "{got:?}"
-    );
+    let got = fillet(&c, &[cap], 0.5, T).unwrap();
+    assert_eq!(got.faces.iter().filter(|f| f.surface.kind() == SurfaceKind::Torus).count(), 1);
+    assert!(matches!(fillet(&c, &[cap], 1.5, T), Err(Refusal::RadiusTooLarge { .. })));
 }
 
 // VUGBREPCORNER (SR512): the box corner — the sphere octant for a fillet, the mitre triangle for a chamfer.

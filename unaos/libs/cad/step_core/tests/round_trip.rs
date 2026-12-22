@@ -99,3 +99,13 @@ fn a_post_rounded_all_round_its_foot() {
     trip("rounded", &fillet(&b, &es, 2.0, T).unwrap());
     trip("chamfered", &chamfer(&b, &es, 2.0, 3.0, T).unwrap());
 }
+
+/// TAPER-RIM (SR1668): both ends of a spindle rounded, and a leaning boss's foot chamfered.
+#[test]
+fn a_taper_s_rims() {
+    let ring = |b: &Brep, r: f64, z: f64| b.edges.iter().find(|e| matches!(e.curve, Curve::Circle { f, r: q } if (q - r).abs() < 1e-9 && (f.o.z - z).abs() < 1e-9)).unwrap().id;
+    let b = turned(&[(0.0, 0.0), (12.0, 0.0), (8.0, 40.0), (0.0, 40.0)], 0.0, 0.0);
+    trip("spindle", &fillet(&b, &[ring(&b, 12.0, 0.0), ring(&b, 8.0, 40.0)], 1.5, T).unwrap());
+    let b = turned(&[(0.0, 0.0), (30.0, 0.0), (30.0, 5.0), (12.0, 5.0), (9.0, 17.0), (0.0, 17.0)], 0.0, 0.0);
+    trip("boss", &chamfer(&b, &[ring(&b, 12.0, 5.0)], 2.0, 1.0, T).unwrap());
+}
