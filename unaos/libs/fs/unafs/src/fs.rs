@@ -3490,15 +3490,14 @@ impl<D: BlockDevice> UnaFS<D> {
     /// work, on the last committed inode map. UNWINDPOISON (SR10338): closed is not for ever. The next write
     /// asks the disk again ([`reopen_writes`](Self::reopen_writes)), so a disk that was only
     /// busy, or failed once, takes writes again without a remount.
+    ///
+    /// A mount that is closed already stays closed: only [`reopen_writes`](Self::reopen_writes) opens one, so a refused
+    /// operation (a snapshot that does not exist) never does.
     fn txn_unwind(&mut self) {
         let was = self.refmap.poisoned();
-        match self.reload_committed() {
-            Ok(()) => {
-                if was {
-                    crate::warnlog::warn("[UNAFS] :: the last saved state was read again: the volume takes writes");
-                }
-            }
-            Err(_) => {
+        match if was { Err(()) } else { self.reload_committed().map_err(|_| ()) } {
+            Ok(()) => {}
+            Err(()) => {
                 if !was {
                     crate::warnlog::warn(
                         "[UNAFS] :: txn unwind reload failed: writes closed until the last saved state can be read again",
@@ -3648,6 +3647,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// transaction ([`Self::txn_unwind`]) — same discipline as
     /// [`snapshot_create`](Self::snapshot_create).
     pub fn snapshot_drop_enqueue(&mut self, generation: u64) -> Result<(), FileSystemError> {
+        self.open_gate()?; // UNWINDPOISON (SR10338)
         match self.snapshot_drop_enqueue_inner(generation) {
             Ok(()) => {
                 self.stats.snapshots_dropped += 1;
@@ -3698,6 +3698,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// this; the eager drain then runs immediately (v1 policy). Public so
     /// the host suite can prove the crash-safe drain independently.
     pub fn reclaim_enqueue(&mut self, entry: ReclaimEntry) -> Result<(), FileSystemError> {
+        self.open_gate()?; // UNWINDPOISON (SR10338)
         let mut queue = self.reclaim_queue()?;
         queue.push(entry);
         let bytes = crate::codec::serialize(&queue)?;
@@ -3726,7 +3727,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if queue.is_empty() {
             return Ok(());
         }
-        self.settle_flush()?; // UNWINDPOISON (SR10338): the drain writes
+        self.open_gate()?; // UNWINDPOISON (SR10338): the drain writes
         crate::warnlog::warn("[UNAFS] :: pending reclaim queue found — draining (eager v1)");
         for entry in &queue {
             for &b in &entry.blocks {
@@ -4726,6 +4727,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if !self.autocommit || self.txn_blocks != 0 {
             return Err(SuperblockError::Geometry("grow needs a committed volume (auto-commit on)").into());
         }
+        self.open_gate()?; // UNWINDPOISON (SR10338)
         // UNAFSMAP: a v6 volume migrates to the paged maps first (its first
         // commit does), so the grow is sized against the v7 wall.
         if self.migrate_pending {

@@ -283,3 +283,24 @@ fn a_cut_after_a_refused_flush_keeps_a_whole_tree() {
         assert!(reached > 3, "the power never went inside the save");
     }
 }
+
+/// Nothing but the caller's own ask opens a closed volume: not a refused snapshot drop, a drain or a grow, though the
+/// disk reads again.
+#[test]
+fn a_refused_operation_never_opens_a_closed_volume() {
+    let (mut fs, d, id) = volume();
+    let gen_ = fs.snapshot_create("s".into(), "kernel".into(), 1).unwrap();
+    fs.set_auto_reopen(false);
+    close(&mut fs, &d, id);
+    d.1.dead_reads.set(false);
+    d.1.dead_writes.set(false);
+    assert!(fs.snapshot_drop(gen_ + 1000).is_err() && fs.writes_closed(), "a snapshot that does not exist opened it");
+    assert!(fs.snapshot_drop(gen_).is_err() && fs.writes_closed(), "a snapshot drop opened it");
+    let _ = fs.reclaim_drain();
+    assert!(fs.writes_closed(), "a drain opened it");
+    assert!(fs.grow(4096).is_err() && fs.writes_closed(), "a grow opened it");
+    assert!(fs.create_files_batch(fs.superblock.root_inode, Vec::new()).is_err() && fs.writes_closed());
+    fs.reopen_writes().unwrap();
+    fs.snapshot_drop(gen_).unwrap();
+    assert!(fs.fsck(false).unwrap().is_clean());
+}
