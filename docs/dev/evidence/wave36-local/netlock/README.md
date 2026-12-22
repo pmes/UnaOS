@@ -280,6 +280,63 @@ panicked at crates/kernel/src/drivers/dwi2c.rs:1426:21:
 range end index 191 out of range for slice of length 160
 ```
 
+## 6. Nothing waits on the usb-pump loop (bb0454480), the fake touchpad (e36b47788)
+
+`service_net` waited for a reply in two places. Both now run on `net-tick` (`witness_ladder`, K/drivers/e1000.rs):
+
+- `tests sock`: SOCK-1, 2, 3 and 6, up to seconds each when nobody answers.
+- Not a test: the link self-test of every boot with an e1000. Once the gateway answered its ping it opened a TCP connection,
+  fetched a stream and sent a datagram, each a spin of up to 8,000,000 polls. In the Zenbook lane above (code before this
+  change) it held the loop about two seconds:
+
+```
+[15:15:30Z] [selftest] TCP connect to 10.0.2.2:7777 — no server (ok if the backend has none)
+[15:15:32Z] [selftest] UDP send to 10.0.2.2:9998 — no echo (ok if the backend has none)
+```
+
+A program's own lookup or connect sleeps on the program's task, and the shell's network verbs run on the shell's (read). What is
+left on the loop: up to 20 ms for room in a full transmit ring, per frame.
+
+The engine and smoltcp read one receive ring. The engine leaves it alone while a smoltcp wait is on (`smolnet::waiting`).
+
+One boot, `./arroyo test 900`, unattended, native root, `UNAOS_HDA=1 UNAOS_HDATONE=1`, the whole 900 s, on bb0454480. rc=1 on
+long-standing FAIL names; none is new against the lane before it (zeolite, missed by the name list, is red with the same line in
+base0 and in the lane before). The commit after it changes comments and records only.
+
+```
+[tests] sock armed path=net-tick (INPUTSTALL2/R80: the SOCK ladder runs only when typed; its lines follow within a minute)
+[net] ladder on=net-tick (INPUTSTALL2: the SOCK witnesses never run inside the usb-pump loop)
+:: SOCK-1: smoltcp icmp echo 10.0.2.2 4/4 replies — witness OK ::
+:: SOCK-2: smoltcp udp dns query 10.0.2.3:53 -> 64 bytes back — witness OK ::
+:: SOCK-3: smoltcp tcp connect 10.0.2.3:53 established, 64 bytes back — witness OK ::
+:: SOCK-6: smoltcp tcp listen :8080 armed — awaiting inbound connect (UNAOS_NET=socket injector) — witness PENDING ::
+:: SOCK-7: persistent listener :8080 armed — awaiting a SECOND inbound connect (survives accept) — witness PENDING ::
+:: SMOLNET: [dns] pool.ntp.org no answer (via 10.0.2.2) — resolver reachable only where the nameserver replies ::
+:: NETLOCK: dev_holds=8 dev_asks=7374 switched_out=0 if_in_hold=0 stack_holds=8 stack_waits=8 teardowns=8 row_left=0 stuck=0 gone_ms=20 -> PASS ::
+:: SOCK-2: ring-3 udp round-trip — socket/bind/sendto OK, recvfrom returned a datagram FROM 10.0.2.3:53, socket teardown clean -> PASS ::
+:: SOCK-3: ring-3 tcp round-trip — socket/connect/send OK, recv returned a byte stream FROM 10.0.2.3:53, socket teardown clean -> PASS ::
+:: SOCK-4: transferable sockets — grantee received + round-tripped the moved socket, grantor's migrated-away handle -EACCES, gen-rebind rejected, teardown clean -> PASS ::
+```
+
+All eight formats:
+
+```
+:: PLAYCODEC: path=/system/test-f/TEST.WEBM format=unknown codec=Vorbis rate=44100 frames=121024 played=121024 done=1 -> PASS :: ch=2 decoded=121024 stated=Some(121024) decim=1 err=None secs=2.7 under=0 sink=hda ::
+:: PLAYCODEC: path=/system/test-f/TEST.FLAC format=flac codec=Flac rate=44100 frames=12719 played=12719 done=1 -> PASS :: ch=1 decoded=12719 stated=Some(12719) decim=1 err=None secs=0.2 under=0 sink=hda ::
+:: PLAYCODEC: path=/system/test-f/TEST.OPUS format=ogg codec=Opus rate=48000 frames=13844 played=13844 done=1 -> PASS :: ch=1 decoded=13844 stated=None decim=1 err=None secs=0.2 under=0 sink=hda ::
+:: PLAYCODEC: path=/system/test-f/TEST.OGG format=ogg codec=Vorbis rate=44100 frames=15435 played=15435 done=1 -> PASS :: ch=1 decoded=15435 stated=None decim=1 err=None secs=0.3 under=0 sink=hda ::
+:: PLAYCODEC: path=/system/test-f/TEST.MP3 format=mp3 codec=Mp3 rate=44100 frames=11025 played=11025 done=1 -> PASS :: ch=1 decoded=11025 stated=Some(11025) decim=1 err=None secs=0.2 under=0 sink=hda ::
+:: PLAYCODEC: path=/system/test-f/TEST.AAC format=aac-adts codec=Aac rate=44100 frames=14336 played=14336 done=1 -> PASS :: ch=1 decoded=14336 stated=None decim=1 err=None secs=0.3 under=0 sink=hda ::
+:: PLAYCODEC: path=/system/test-f/TEST.M4A format=mp4 codec=Aac rate=44100 frames=12701 played=12701 done=1 -> PASS :: ch=1 decoded=12701 stated=Some(12701) decim=1 err=None secs=0.2 under=0 sink=hda ::
+:: PLAYCODEC: path=/system/test-f/TEST.AIF format=aiff codec=Pcm rate=44100 frames=45632 played=45632 done=1 -> PASS :: ch=2 decoded=45632 stated=Some(45632) decim=1 err=None secs=1.0 under=0 sink=hda ::
+```
+
+`[lag]` lines with a pump step over 200 ms: `u-probes` 129619.7, `desktop-app` 497.4, `root-pass` 1200.3, `prtscr` 213.5. None names
+`net`; the lane before had `net` 1003.5 and 2022.4.
+
+In this boot the link self-test ended before its connections (`gateway 10.0.2.2 did not answer ARP — link self-test aborted`), as in
+base0, so their new place is not run. See QUEUE SELFTESTARP.
+
 ## Type-checks, second round (six)
 
 Plain x86, desktop, x86 with Wi-Fi, Pi: rc=0, before the kernel-wall rework of the resolver and of the alert. Virt with
@@ -290,6 +347,6 @@ links the sound code) and one field for the USB adapter on aarch64 (K/drivers/xh
 
 - A program killed inside a receive, a hand-over or a lookup. Two lookups at once. A second DNS question after a lost first one.
 - A sound output that comes back; a USB or Bluetooth sound device arriving during a wait.
-- `tests audiomix` after the `OUT_DEAD` change, which altered the input of its late-alert step.
-- The DNS rung on `net-tick` (03363ad39): built, not run.
-- The desktop and Wi-Fi sets on the final code. aarch64, Wi-Fi and metal: type-checked only.
+- `tests audiomix` after the `OUT_DEAD` change, which altered the input of its late-alert step: owed to the Zenbook lane.
+- `tests dwi2ctp` with the larger buffer. The link self-test's connections on `net-tick`. SOCK-6 and SOCK-7 with a caller.
+- The Wi-Fi set and the build without smoltcp on the final code. aarch64, Wi-Fi and metal: type-checked only.

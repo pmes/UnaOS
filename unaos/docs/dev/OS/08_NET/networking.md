@@ -88,8 +88,10 @@ the `arp` command still prints `is-at <mac>`.
 
 - **Poll-driven only.** smolnet never runs in the MSI interrupt handler (which stays ack-only). Each
   shell op (`ping` / `arp`) and the boot witness is a bounded, blocking poll-pump on the caller's
-  stack; on this single-CPU main loop, `service_net()`'s hand-rolled `poll()` is not running
-  concurrently, so the two RX drains never race.
+  stack. While it waits (`smolnet::waiting`), `service_net()`'s hand-rolled `poll()` leaves the receive
+  ring to it, so the two RX drains do not race.
+- **Nothing waits on the `usb-pump` loop.** `service_net()` runs there, beside the keys and the sound output. The SOCK
+  witnesses and the connections of the boot link self-test run on `net-tick` (`e1000::witness_ladder`).
 - **Frame-stealing window (knob-on residual).** During a smolnet pump, inbound frames are drained by
   the smolnet `Device`; anything that is not the pump's ICMP/ARP traffic (e.g. a DHCP offer or a
   packet for the hand-rolled TCP `:7` listener) is dropped by smoltcp rather than served — bounded by
@@ -106,8 +108,7 @@ the `arp` command still prints `is-at <mac>`.
 ## The QEMU witness
 
 The witness medium is QEMU's slirp user-net: its virtual gateway `10.0.2.2` answers ICMP echo from
-the guest. `smolnet::witness_tick()` — a one-shot driven from `service_net()` knob-on (after the
-`NET_DEVICE` guard is dropped, since the ping pump re-locks per ring op) — pings the gateway ×4
+the guest. `smolnet::witness_tick()` — a one-shot driven from `net-tick` after `tests sock` — pings the gateway ×4
 through the smoltcp interface and emits the uncounted witness line:
 
 ```
@@ -179,7 +180,7 @@ with a real UDP datagram, so a genuine send→receive round-trip works under the
 `scripts/net-inject.py` gateway UDP echo on port 9998 is the alternate medium under
 `UNAOS_NET=socket`). Two witnesses fire knob-on:
 
-- **M1, kernel-side** — `smolnet::witness_tick2()`, one-shot from `service_net()` on the BSP: opens a
+- **M1, kernel-side** — `smolnet::witness_tick2()`, one-shot from `net-tick`: opens a
   UDP socket in the persistent set, sends a DNS query, receives the reply, and emits
   `:: SOCK-2: smoltcp udp dns query 10.0.2.3:53 -> 64 bytes back — witness OK ::`.
 - **M2, ring-3** — an inline position-independent fixture (`sock2-udp`, the u9x/u11x idiom, not an

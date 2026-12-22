@@ -287,13 +287,13 @@ pub fn info_line() -> alloc::string::String {
     }
 }
 
-// --- the boot connectivity witness (M2), driven one-shot from service_net knob-on ---
+// --- the boot connectivity witness (M2), driven one-shot from `net-tick` after `tests sock` ---
 
 /// True once the witness has run (one-shot).
 static WITNESS_DONE: AtomicBool = AtomicBool::new(false);
 /// `net-tick` passes (5 s each) since `tests sock`: one rung a pass, once the link settled.
 static WITNESS_TICKS: AtomicU32 = AtomicU32::new(0);
-/// service_net calls to skip before arming the witness (the boot self-test + link bring-up warm up).
+/// Passes to skip before the witness.
 const WITNESS_WARMUP: u32 = 2;
 
 /// One-shot smoltcp connectivity witness: knob-on, ping the gateway ×4 through the mature stack and
@@ -1454,7 +1454,7 @@ pub fn stack_listen(sock: impl Into<Sock>, port: u16) -> Result<(), ()> {
 pub fn stack_accept(sock: impl Into<Sock>) -> AcceptOutcome {
     let s: Sock = sock.into();
     let sid = s.sid;
-    // NETCLOCK M2: ONE gated poll (the SOCK-6 witness calls this every `service_net` pass and ring 3
+    // NETCLOCK M2: ONE gated poll (the SOCK-6 witness calls this over and over and ring 3
     // re-drives `sys_accept`; it was 40,000 polls = 40 smoltcp-seconds per pass, the boot-20 DISCOVER storm).
     let budget = if e1000::nic_present() { ACCEPT_E1000_MS } else { ACCEPT_MS };
     pump_until(budget, |stack| {
@@ -1531,7 +1531,7 @@ fn peel_and_rearm(stack: &mut SmolStack, lsid: usize) -> AcceptOutcome {
     AcceptOutcome::Connected(conn_sid)
 }
 
-// --- the boot UDP round-trip witness (M1), driven one-shot from service_net knob-on ---
+// --- the boot UDP round-trip witness (M1), driven one-shot from `net-tick` after `tests sock` ---
 
 /// True once the SOCK-2 witness has run (one-shot).
 static WITNESS2_DONE: AtomicBool = AtomicBool::new(false);
@@ -1585,7 +1585,7 @@ fn udp_dns_roundtrip() -> Option<([u8; 4], u16, usize)> {
     r
 }
 
-// --- the boot TCP round-trip witness (SOCK-3 M1), driven one-shot from service_net knob-on ---
+// --- the boot TCP round-trip witness (SOCK-3 M1), driven one-shot from `net-tick` after `tests sock` ---
 
 /// True once the SOCK-3 witness has run (one-shot).
 static WITNESS3_DONE: AtomicBool = AtomicBool::new(false);
@@ -1673,11 +1673,11 @@ fn tcp_dns_roundtrip() -> (bool, usize) {
     (true, n)
 }
 
-// --- the TCP SERVER witness (SOCK-6/7 M2), driven STATEFUL from service_net knob-on ---
+// --- the TCP SERVER witness (SOCK-6/7 M2), driven STATEFUL from `net-tick` ---
 //
 // Unlike SOCK-1..3/5 (one-shot, guest-INITIATED round-trips hermetic under slirp), a server witness
 // needs a peer to connect INTO the guest — which slirp's NAT will not do. The witness therefore ARMS a
-// PERSISTENT listener and stays LISTENING across service_net passes, awaiting `scripts/net-inject.py`'s
+// PERSISTENT listener and stays LISTENING across its passes, awaiting `scripts/net-inject.py`'s
 // gateway-side active-opens under `UNAOS_NET=socket`. Under the default (hermetic) slirp backend no peer
 // ever connects, so it prints the honest SOCK-6 + SOCK-7 `witness PENDING` notes once and keeps listening
 // cheaply (light per-pass pump) — the mission stays green.
@@ -1697,7 +1697,7 @@ pub const SOCK6_LISTEN_PORT: u16 = 8080;
 /// 2 = serving #1 (await its probe, echo, latch SOCK-6 OK); 3 = listening for connection #2 on the SAME
 /// persistent listener; 4 = serving #2 (echo, latch SOCK-7 OK); 5 = done.
 static WITNESS6_STATE: AtomicU32 = AtomicU32::new(0);
-/// service_net call counter — settle past SOCK-3's witness before arming.
+/// `net-tick` passes since `tests sock` — past SOCK-3's witness before arming.
 static WITNESS6_TICKS: AtomicU32 = AtomicU32::new(0);
 /// The PERSISTENT listening socket-id, stored between passes (the socket lives in the persistent set,
 /// owned by the kernel `usize::MAX` row so no ring-3 teardown frees it). Constant across both accepts —
@@ -1709,7 +1709,7 @@ static WITNESS7_CONN: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// frame-stealing-lost attempt (the two RX drains — hand-rolled `poll()` and the smolnet pump — race
 /// for inbound frames; a lost handshake/probe just re-arms and retries rather than latching INCOMPLETE).
 static WITNESS6_PENDING_SHOWN: AtomicBool = AtomicBool::new(false);
-/// Warm up past SOCK-3's witness (WARMUP 40) so the boot self-test + the ICMP/UDP/TCP witnesses settle.
+/// Warm up past SOCK-3's witness so the boot self-test + the ICMP/UDP/TCP witnesses settle.
 const WITNESS6_WARMUP: u32 = 5;
 
 /// The SOCK-6/7 listener is armed and not yet done.
@@ -1720,8 +1720,8 @@ pub fn witness6_open() -> bool {
 /// SOCK-6/7 server witness (M2), STATEFUL across `net-tick` passes: arm a PERSISTENT TCP LISTENER on
 /// `SOCK6_LISTEN_PORT`, accept + echo a FIRST inbound connection (SOCK-6 OK), then — the listener having
 /// survived — accept + echo a SECOND inbound connection on the SAME listener (SOCK-7 OK). Proves the
-/// persistent listen/accept seam carries repeated inbound connections. Runs on the BSP main loop AFTER
-/// the NET_DEVICE guard drops (the pumps re-lock NET_DEVICE per ring op). No-op once both served / no NIC.
+/// persistent listen/accept seam carries repeated inbound connections. On an e1000 it listens
+/// for one second of each pass (`e1000::witness_ladder`). No-op once both served / no NIC.
 /// The ring-3 `sys_listen`/`sys_accept` syscalls wrap this exact seam.
 pub fn witness_tick6() {
     let state = WITNESS6_STATE.load(Ordering::Relaxed);

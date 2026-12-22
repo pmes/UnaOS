@@ -594,6 +594,7 @@ raise window2.rs ceiling=6452 ledger=SR10359 -- exec-fixturesafe +60: a test fix
 raise crate:trash_core ceiling=17584 ledger=SR10314 -- exec-pathauth +1211, exec-fixturesafe +1271: a restore puts an item back only under the restoring person's home; a purge that deletes only the named Trash items
 raise crate:pixel_core ceiling=199302 ledger=SR1578 -- JPEG scaled decode, PNG bound, orientation, for ring-3 thumbnails
 raise net_dns.rs ceiling=4379 ledger=SR10453 -- exec-netlock +706: one lookup as a value (its query, the server that may answer, the reply that echoes both), shared by both stacks, so neither stack names more of the resolver than it did
+raise smolnet.rs ceiling=52678 ledger=SR10454 -- past the silent headroom by 294: a lock whose waiters sleep, a claim on a socket, frames left to a waiter, the test rungs off the usb-pump loop
 repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10307 -- exec-fatmove: a stick whose check failed is not mounted, and the person is told
 repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10308 -- exec-fatmove: a stick mounted after its resolve is announced as on the direct road
 
@@ -827,7 +828,9 @@ mitem smolnet.rs::witness_tick2 kernel -- the network stack poll and its witness
 mitem smolnet.rs::witness_tick3 kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::witness_tick6 kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::witness_tick_dns kernel -- the network stack poll and its witnesses
+mitem smolnet.rs::waiting kernel -- the network stack: somebody waits for the frames in the ring (NETDEVLOCK SR10339)
 mitem smolnet.rs::wit kernel -- the network stack: the fixture of its two locks (NETDEVLOCK SR10339)
+mitem smolnet.rs::witness6_open kernel -- the network stack poll and its witnesses
 mitem sync.rs::Mutex kernel -- the kernel lock and its owner tracking
 mitem sync.rs::MutexGuard kernel -- the kernel lock and its owner tracking
 mitem sync.rs::arm kernel -- the kernel lock and its owner tracking
