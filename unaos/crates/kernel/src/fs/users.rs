@@ -868,7 +868,8 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     }
     rehash_if_legacy(name, password);
     let id = id_of(name).ok_or(UsersError::Refused)?;
-    SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if !arch_session_login(id, name) {
+    let was = SESSION_UID.swap(0, core::sync::atomic::Ordering::AcqRel); if !arch_session_login(id, name) {
+        SESSION_UID.store(was, core::sync::atomic::Ordering::Release); // refused: the session that was open stays
         return Err(UsersError::Refused);
     } SESSION_UID.store(id, core::sync::atomic::Ordering::Release); // HELDHOME (SR10305): see `session_uid`
     crate::fs::volbind::on_login(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // PATHAUTH3 R2.2 (SR10269): every unbound medium is the new session's
