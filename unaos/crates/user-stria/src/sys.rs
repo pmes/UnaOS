@@ -232,6 +232,28 @@ pub fn rename(from: &[u8], to: &[u8]) -> i64 {
     path_act(from, una_abi::PATH_W_RENAME, to)
 }
 
+/// `path`'s attributes as SYS_ATTR_LIST's rows (`[key_len u16][key][value wire]`), or -errno (-ENOTSUP: a volume without
+/// attributes; -ERANGE: more than one answer holds).
+pub fn attrs(path: &[u8]) -> Result<Vec<u8>, i64> {
+    let mut out = alloc::vec![0u8; una_abi::ATTR_OUT_MAX];
+    match while_busy(|| sys(una_abi::SYS_ATTR_LIST, path.as_ptr() as u64, path.len() as u64, out.as_mut_ptr() as u64, out.len() as u64)) {
+        n if n < 0 => Err(n),
+        n => {
+            out.truncate(n as usize);
+            Ok(out)
+        }
+    }
+}
+
+/// Set attribute `key` of `path` to `wire` (one value wire). 0 or -errno.
+pub fn set_attr(path: &[u8], key: &[u8], wire: &[u8]) -> i64 {
+    let mut req = alloc::vec![0u8; una_abi::ATTR_REQ_HDR_LEN + path.len() + key.len() + wire.len()];
+    match una_abi::attr_req_build(path, key, wire, &mut req) {
+        Some(n) => while_busy(|| sys(una_abi::SYS_ATTR_SET, req.as_ptr() as u64, n as u64, 0, 0)),
+        None => una_abi::EINVAL,
+    }
+}
+
 /// `path` made (or emptied) and given `data`, whole.
 pub fn write_file(path: &[u8], data: &[u8]) -> Result<(), i64> {
     let mut req = Vec::new();

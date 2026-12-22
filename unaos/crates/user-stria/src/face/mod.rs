@@ -169,13 +169,17 @@ impl Edit {
     fn save(&mut self) -> bool {
         let path = self.p.path.clone();
         let r = match timeline_core::edl::write(&self.p.st.timeline, stem(&path)) {
-            Ok(text) => save::save(&path, text.as_bytes()).map_err(|r| save::words(name(&path), &r)),
+            Ok(text) => save::save(&path, text.as_bytes()).map(|c| save::lost_words(name(&path), c)).map_err(|r| save::words(name(&path), &r)),
             Err(e) => Err(alloc::format!("Not saved: {}.", e)),
         };
         let ok = r.is_ok();
-        if let Err(why) = r {
-            Line::new(b":: STRIA: edit save refused ").put(why.as_bytes()).put(b" ::").wire();
-            self.f.notes.error = Some(why);
+        let (word, say) = match r {
+            Ok(lost) => (&b"tags-lost"[..], lost),
+            Err(why) => (&b"refused"[..], Some(why)),
+        };
+        if let Some(say) = say {
+            Line::new(b":: STRIA: edit save ").put(word).put(b" ").put(say.as_bytes()).put(b" ::").wire();
+            self.f.notes.error = Some(say);
         }
         ok
     }

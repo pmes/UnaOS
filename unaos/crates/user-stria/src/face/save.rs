@@ -9,12 +9,15 @@
 // the old one back. FAT renames nothing (-ENOTSUP, and the first rename says so before anything moved): there the file is
 // written over, and if that stops halfway the old text is written back and `<name>.new` keeps the edit. An open whose
 // file is missing reads `<name>.new`.
+//
+// THE TAGS (round 2): the new file is another object, so the old one's attributes (tags, grants, the chosen opener) are set
+// on it before it takes the name. One that cannot be set is counted, and the person is told (`lost_words`).
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use una_abi::{ENOENT, ENOTSUP};
 
-use crate::sys::{read_file, rename, unlink, write_file};
+use crate::sys::{attrs, read_file, rename, set_attr, unlink, write_file};
 
 fn beside(path: &str, ext: &str) -> String {
     alloc::format!("{}{}", path, ext)
@@ -30,8 +33,34 @@ fn refused(code: i64) -> Refused {
     Refused { code, kept: true }
 }
 
-/// `path` gets `data`, or keeps what it had.
-pub fn save(path: &str, data: &[u8]) -> Result<(), Refused> {
+/// An attribute the system writes about a file itself: it makes them again for the new one.
+fn systems_own(key: &[u8]) -> bool {
+    use una_abi::attr_keys::{ATTRTIMES, FACTS_MTIME};
+    key == b"owner" || key == FACTS_MTIME.as_bytes() || key == ATTRTIMES.as_bytes()
+}
+
+/// `from`'s attributes set on `to`. How many were not; `None`: they could not be read (a volume with none has none to lose).
+fn carry(from: &[u8], to: &[u8]) -> Option<usize> {
+    let rows = match attrs(from) {
+        Ok(r) => r,
+        Err(ENOENT | ENOTSUP) => return Some(0),
+        Err(_) => return None,
+    };
+    let (mut rest, mut lost) = (&rows[..], 0);
+    while rest.len() >= 2 {
+        let k = u16::from_le_bytes([rest[0], rest[1]]) as usize;
+        let (Some(key), Some(wire)) = (rest.get(2..2 + k), rest.get(2 + k..)) else { return None };
+        let Ok((_, _, used)) = una_abi::attr_wire_parse(wire) else { return None };
+        if !systems_own(key) && set_attr(to, key, &wire[..used]) < 0 {
+            lost += 1;
+        }
+        rest = &wire[used..];
+    }
+    Some(lost)
+}
+
+/// `path` gets `data`, or keeps what it had. `Ok`: what [`carry`] answered.
+pub fn save(path: &str, data: &[u8]) -> Result<Option<usize>, Refused> {
     let (new, old) = (beside(path, ".new"), beside(path, ".old"));
     let (p, n, o) = (path.as_bytes(), new.as_bytes(), old.as_bytes());
     if let Err(e) = write_file(n, data) {
@@ -41,12 +70,13 @@ pub fn save(path: &str, data: &[u8]) -> Result<(), Refused> {
     unlink(o); // one a cut-off save left; a missing one is the rule
     let aside = rename(p, o);
     if aside == ENOTSUP {
-        return over(p, n, data);
+        return over(p, n, data).map(|()| Some(0));
     }
     if aside < 0 && aside != ENOENT {
         unlink(n);
         return Err(refused(aside));
     }
+    let carried = if aside < 0 { Some(0) } else { carry(o, n) };
     let r = rename(n, p);
     if r < 0 {
         if aside < 0 || rename(o, p) >= 0 {
@@ -56,7 +86,7 @@ pub fn save(path: &str, data: &[u8]) -> Result<(), Refused> {
         return Err(Refused { code: r, kept: false });
     }
     unlink(o);
-    Ok(())
+    Ok(carried)
 }
 
 /// The volume that renames nothing: the file written over.
@@ -94,6 +124,16 @@ pub fn why(code: i64) -> String {
         una_abi::EACCES | una_abi::EPERM => String::from("you may not write there"),
         una_abi::ENOSPC => String::from("the disk is full"),
         c => alloc::format!("code {}", c),
+    }
+}
+
+/// A save that happened and left attributes behind, for the person.
+pub fn lost_words(name: &str, carried: Option<usize>) -> Option<String> {
+    match carried {
+        Some(0) => None,
+        Some(1) => Some(alloc::format!("Saved, but one of the tags on {} was lost.", name)),
+        Some(n) => Some(alloc::format!("Saved, but {} of the tags on {} were lost.", n, name)),
+        None => Some(alloc::format!("Saved, but the tags on {} were lost.", name)),
     }
 }
 
