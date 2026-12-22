@@ -698,13 +698,19 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         res.unshown = Some(("face", c, elapsed()));
         return end(win, &film, &res, Some(c));
     }
-    res.face = crate::face::selftest::leg(win, &armed.dir);
-    match &res.face {
-        None => res.fail("face-write"),
-        Some(f) if f.passed != f.of || f.of == 0 => res.fail("face"),
-        Some(f) if !f.save => res.fail("save"),
-        Some(f) if !f.export => res.fail("export"),
-        Some(_) => {}
+    match crate::face::selftest::leg(win, &armed.dir) {
+        Err(why) if why == crate::face::selftest::NO_FOLDER => res.unshown = Some((why, c, elapsed())),
+        Err(why) => res.fail(why),
+        Ok(f) => {
+            if f.passed != f.of || f.of == 0 {
+                res.fail("face");
+            } else if !f.save {
+                res.fail("save");
+            } else if !f.export {
+                res.fail("export");
+            }
+            res.face = Some(f);
+        }
     }
     end(win, &film, &res, Some(c))
 }
@@ -741,8 +747,8 @@ fn end(win: &Win, film: &FilmFields, res: &Res, c: Option<u64>) {
     l.put(first.as_bytes()).put(b" film=").put(film_word.as_bytes()).put(b" edl=").put(edl.as_bytes());
     if let Some(r) = res.reason {
         l.put(b" edl_reason=").put(r.as_bytes());
-    } else if res.unshown.is_some() {
-        l.put(b" edl_reason=deadline");
+    } else if let Some((leg, ..)) = res.unshown {
+        l.put(b" edl_reason=").put(if leg == crate::face::selftest::NO_FOLDER { leg.as_bytes() } else { b"deadline" });
     }
     if let Some(r) = film.reason {
         l.put(b" film_reason=").put(r.as_bytes());

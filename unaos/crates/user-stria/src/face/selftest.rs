@@ -21,9 +21,11 @@ use super::{stem, Edit};
 use crate::sys::{read_file, stat_size, unlink, write_file};
 use crate::{Line, Play, Win};
 
-/// Where the copy goes, the first that takes it. The last is the QEMU lane's: its FAT root belongs to no person, and a kernel
-/// with `selfdiag` (this self-test's kernels) lets a program write under /system.
-const DIRS: [&str; 3] = ["/home/STRIAFACE", "/STRIAFACE", "/system/test-f/STRIAFACE"];
+/// Where the copy goes, the first that takes it. A machine whose root is the boot FAT takes neither (R99: no program writes
+/// that volume), and the leg is then not run.
+const DIRS: [&str; 2] = ["/home/STRIAFACE", "/STRIAFACE"];
+/// [`leg`]'s word when no folder took the copy.
+pub const NO_FOLDER: &str = "face-no-folder";
 const EDL: &str = "STRIAEDL.EDL";
 const REEL: &str = "STRIAREL.WEBM";
 const EXPORT: &str = "export out h264 aac";
@@ -300,11 +302,18 @@ impl Leg<'_> {
     }
 }
 
-/// The leg, over a copy of the edit in `from`. `None`: no folder took the copy.
-pub fn leg(win: &mut Win, from: &str) -> Option<Found> {
-    let read = |n: &str| read_file(alloc::format!("{}/{}", from, n).as_bytes(), crate::FILE_CAP).ok();
+/// The leg, over a copy of the edit in `from`. `Err`: it did not run, and why.
+pub fn leg(win: &mut Win, from: &str) -> Result<Found, &'static str> {
+    let read = |n: &str| read_file(alloc::format!("{}/{}", from, n).as_bytes(), crate::FILE_CAP).map_err(|_| "face-read");
     let (edl, reel) = (read(EDL)?, read(REEL)?);
-    let dir = DIRS.into_iter().find(|d| write_file(alloc::format!("{}/{}", d, EDL).as_bytes(), &edl).is_ok() && write_file(alloc::format!("{}/{}", d, REEL).as_bytes(), &reel).is_ok())?;
+    let put = |d: &str, n: &str, data: &[u8]| match write_file(alloc::format!("{}/{}", d, n).as_bytes(), data) {
+        Ok(()) => true,
+        Err(e) => {
+            Line::new(b":: STRIA: face copy dir=").put(d.as_bytes()).put(b" file=").put(n.as_bytes()).put(b" refused=").dec(e).put(b" ::").wire();
+            false
+        }
+    };
+    let dir = DIRS.into_iter().find(|d| put(d, EDL, &edl) && put(d, REEL, &reel)).ok_or(NO_FOLDER)?;
     drop((edl, reel));
     let path = alloc::format!("{}/{}", dir, EDL);
     let mut out = Found { passed: 0, of: 0, save: false, export: false };
@@ -341,5 +350,5 @@ pub fn leg(win: &mut Win, from: &str) -> Option<Found> {
     for n in [EDL, REEL] {
         unlink(alloc::format!("{}/{}", dir, n).as_bytes());
     }
-    Some(out)
+    Ok(out)
 }

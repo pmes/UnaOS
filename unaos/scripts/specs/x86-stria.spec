@@ -5,6 +5,9 @@
 #               then `tests stria` typed after `[vfs] root = boot volume` (scripts/qmp_type.py), -> target/serial.log
 #               (runs-cut1.txt ROUND 2 names the knob line and why tests-at-boot is off: the app stick binds after the
 #                at-boot battery would have run).
+#   FACE LEG (STRIACUT SR10301): it saves and exports, so it needs a folder a program may write. This lane's root is the boot
+#               FAT, which no program writes (R99): the end line says `UNSHOWN ... edl_reason=face-no-folder` and this spec
+#               is red. It wants a lane with a UnaFS home (QUEUE STRIAFACELANE).
 #   Replay:     python3 -I scripts/mbench.py --replay target/serial.log --spec scripts/specs/x86-stria.spec
 #
 # WHY edl=PASS AND NOT ONLY `-> PASS` (review condition 8): with the self-test's fixture files (STRIA.SELFTEST,
