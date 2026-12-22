@@ -3754,7 +3754,7 @@ The `[redzone]` report of §2.y is a remark: `u7-launch` printed `LOW-REDZONE TR
 2026-12-14 and no lane went red. `stacks.rs` turns the same guard readings into a verdict:
 
 ```text
-:: STACKS: traversed=<n> entered=<n> floor=<bytes> under=<n|?> allowed=<n|?> min_headroom=<bytes|?> of=<bytes> task=<name> -> PASS|FAIL ::
+:: STACKS: traversed=<n> entered=<n> floor=<bytes> under=<n|?> allowed=<n|?> min_headroom=<bytes|?> min_task=<name|?> of=<bytes> task=<name> -> PASS|FAIL|UNMEASURED ::
 [stacks] under floor=<bytes>: task=<name> headroom=<bytes> of=<bytes> allow=<NO|QUEUE row>
 ```
 

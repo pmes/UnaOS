@@ -4,7 +4,7 @@
 //! can never pass as a printed remark again.
 //!
 //! ```text
-//! :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=9312 of=16384 task=shell-run -> PASS ::
+//! :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=9312 min_task=shell-run of=16384 task=shell-run -> PASS ::
 //! [stacks] under floor=6144: task=<name> headroom=<bytes> of=<bytes> allow=<NO or the QUEUE row>
 //! ```
 //!
@@ -14,7 +14,7 @@
 //! with one; each has its own `[stacks]` line. `entered` = tasks that crossed their floor and were absorbed (in a build
 //! with the paint they are `under` too). `min_headroom` = the lowest of any task, read off the `witness` paint (`?`
 //! without it: nothing can be `under`, so the line ends `-> UNMEASURED` unless a stack was traversed, and no spec's REQUIRE
-//! takes that for a PASS); `task=` / `of=` are that task and its usable stack on a PASS.
+//! takes that for a PASS); `min_task=` is always that task; `task=` / `of=` are it and its usable stack too unless a stack was traversed.
 //!
 //! Both schedulers call [`switched_out`] on the task that just left the core, beside the guard reading they already take.
 //! Its cost is one byte read per switch: the byte a task must have touched to lower the minimum or cross [`FLOOR`] (a task
@@ -233,6 +233,7 @@ fn say() {
     let [t, e, min, _] = now;
     let (u, a) = under_counts();
     let (who, of) = held(|| if t > 0 { FIRST_WHO.get() } else { MIN_WHO.get() });
+    let low = held(|| MIN_WHO.get().0);
     for (s, v) in SAID.iter().zip(now) {
         s.store(v, Relaxed);
     }
@@ -240,11 +241,11 @@ fn say() {
     if min == usize::MAX {
         // No task has a reading: a build without the paint, where only the guard readings can speak.
         let word = if t == 0 { "UNMEASURED" } else { "FAIL" };
-        serial_println!(":: STACKS: traversed={} entered={} floor={} under=? allowed=? min_headroom=? of={} task={} -> {} ::", t, e, FLOOR, of, who, word);
+        serial_println!(":: STACKS: traversed={} entered={} floor={} under=? allowed=? min_headroom=? min_task=? of={} task={} -> {} ::", t, e, FLOOR, of, who, word);
         return;
     }
     let word = if t == 0 && u == 0 { "PASS" } else { "FAIL" };
-    serial_println!(":: STACKS: traversed={} entered={} floor={} under={} allowed={} min_headroom={} of={} task={} -> {} ::", t, e, FLOOR, u, a, min, of, who, word);
+    serial_println!(":: STACKS: traversed={} entered={} floor={} under={} allowed={} min_headroom={} min_task={} of={} task={} -> {} ::", t, e, FLOOR, u, a, min, low, of, who, word);
     for (w, f) in &UNDER {
         let ((name, of), free) = held(|| (w.get(), f.load(Relaxed)));
         if of == 0 {

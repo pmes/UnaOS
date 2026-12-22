@@ -4779,11 +4779,23 @@ fn bind_boxed() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
     bind_mount().map(alloc::boxed::Box::new)
 }
 
+/// How long the last bind itself took, in microseconds (its caller's wait for a core not counted).
+static BIND_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// [`bind_boxed`], timed into [`BIND_US`].
+fn bind_timed() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
+    let t0 = crate::hidstall::now_us();
+    let r = bind_boxed();
+    BIND_US.store(crate::hidstall::now_us().saturating_sub(t0), Ordering::Release);
+    r
+}
+
 /// The bind, on the caller or on a sized task. Wire once per bind: `[unafs] bind on=<task|caller> stack_kib=<n> ..
 /// task=<the caller>`.
 fn bind_sized() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
     let bgen = BIND_GEN.load(Ordering::Acquire);
     if let Some(r) = bind_take(bgen) {
+        bind_high_say(); // its real time, past the bound its caller gave up at
         return r; // a task that outlived its join finished meanwhile: its bind is this bind
     }
     if BIND_LIVE.load(Ordering::Acquire) {
@@ -4794,7 +4806,9 @@ fn bind_sized() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
         let (span, room) = caller_stack().unwrap_or((0, 0));
         let why = if room >= BIND_STACK { "room" } else if crate::arch::irqs_masked() { "masked" } else { "no-task" };
         serial_println!("[unafs] bind on=caller stack_kib={} room_kib={} task={} why={} (HEAPREGION B854)", span >> 10, room >> 10, crate::arch::sched::current_name().unwrap_or("-"), why);
-        return bind_boxed();
+        let r = bind_timed();
+        serial_println!("[unafs] bind on=caller ms={} ok={}", BIND_US.load(Ordering::Relaxed) / 1000, r.is_ok());
+        return r;
     };
     let bgen = BIND_GEN.fetch_add(1, Ordering::AcqRel) + 1;
     BIND_LIVE.store(true, Ordering::Release);
@@ -4811,7 +4825,7 @@ fn bind_sized() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
 
 /// `unafs-bind`: one `bind_mount` on the sized stack, the result posted under its generation.
 fn bind_task(bgen: usize) {
-    bind_live_own(); let r = bind_boxed(); bind_high_note();
+    bind_live_own(); let r = bind_timed(); bind_high_note();
     let stale = crate::arch::without_interrupts(|| BIND_OUT.lock().replace((bgen as u64, r)));
     drop(stale);
     BIND_TID.store(0, Ordering::Release); BIND_LIVE.store(false, Ordering::Release);
@@ -4937,13 +4951,13 @@ fn bind_high_note() {
     BIND_HIGH.store(h.map_or(usize::MAX, |b| b.max(1)), Ordering::Release);
 }
 
-/// The joined caller's line: `[unafs] bind on=task stack_kib=<n> high_kib=<n|?> rule_kib=<n>`.
+/// The joined caller's line: `[unafs] bind on=task ms=<n> stack_kib=<n> high_kib=<n|?> rule_kib=<n>`; `ms` is the bind itself.
 fn bind_high_say() {
-    let h = BIND_HIGH.load(Ordering::Acquire);
+    let h = BIND_HIGH.load(Ordering::Acquire); let ms = BIND_US.load(Ordering::Acquire) / 1000;
     if h == 0 || h == usize::MAX {
-        serial_println!("[unafs] bind on=task stack_kib={} high_kib=? (BINDLIVE B873: no paint — a build without witness)", BIND_STACK >> 10);
+        serial_println!("[unafs] bind on=task ms={} stack_kib={} high_kib=? (BINDLIVE B873: no paint — a build without witness)", ms, BIND_STACK >> 10);
     } else {
-        serial_println!("[unafs] bind on=task stack_kib={} high_kib={} rule_kib={} (BINDLIVE B873: the rule is 2x high, rounded up to 16 KiB)", BIND_STACK >> 10, h.div_ceil(1024), bind_stack_rule(h) >> 10);
+        serial_println!("[unafs] bind on=task ms={} stack_kib={} high_kib={} rule_kib={} (BINDLIVE B873: the rule is 2x high, rounded up to 16 KiB)", ms, BIND_STACK >> 10, h.div_ceil(1024), bind_stack_rule(h) >> 10);
     }
 }
 
