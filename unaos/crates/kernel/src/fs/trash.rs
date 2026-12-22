@@ -25,7 +25,6 @@ use alloc::vec::Vec;
 use trash_core::{Attr, Ctx, Node, TrashFs, ATTR_KEY_TRASH_ORIGIN, INDEX, TRASH_QUERY};
 pub use trash_core::{Entry, Store};
 
-const P: &str = KERNEL_PRINCIPAL;
 /// The kernel stack bounds how deep `empty` descends.
 const MAX_TREE_DEPTH: usize = 6;
 
@@ -90,26 +89,16 @@ impl Mt {
     }
 }
 
-/// PATHAUTH2 (SR10257): who the Trash acts AS — the logged-in person on a native root (their ACL decides where an item
-/// may go back to and what may be emptied); the kernel only with no session (the console's own Trash in `/home`, which
-/// is `machine`, so no program plants into it) and on a FAT root (no ACL there: `pathauth_core::under_home` in
-/// `trash_core::restore` is the guard).
-/// QUARRYPRINCIPAL C6 (SR10298): the one rule (`Actor::for_line`): the kernel for a line of the serial wire and for a
-/// fixture, else whoever is at the glass; nobody there, or the screen up: refused.
+/// Who the Trash acts as, on a native root and on a FAT one (QUARRYPRINCIPAL C6 and review R4, SR10298): the one rule
+/// (`Actor::for_line`): the kernel for a line of the serial wire and for a fixture, else whoever is at the glass; nobody
+/// there, or the screen up: refused. On a FAT the person's right is C10's (`Actor::hand`): their home, and their medium.
 fn acting() -> Actor {
-    if !native() {
-        return Actor::kernel();
-    }
     Actor::for_line().unwrap_or_else(|_| Actor::refused())
 }
 
 /// [`acting`] for what the desktop reads by itself (the Dock's count of the Trash), the lock screen up or not.
 fn watching() -> Actor {
-    if !native() { Actor::kernel() } else { Actor::upkeep() }
-}
-
-fn native() -> bool {
-    matches!(mt().volume_name("/"), Ok(v) if v == "native")
+    Actor::upkeep()
 }
 
 impl TrashFs for Mt {
@@ -332,9 +321,9 @@ fn rm_selftest() {
     let _ = empty();
     for p in [&q, &m, &now] {
         if t.stat(p).is_ok() {
-            let _ = t.unlink(p, P);
+            let _ = t.unlink(p, KERNEL_PRINCIPAL);
         }
-        let _ = t.create(p, NodeKind::File, P).and_then(|_| t.write(p, 0, p.as_bytes(), P));
+        let _ = t.create(p, NodeKind::File, KERNEL_PRINCIPAL).and_then(|_| t.write(p, 0, p.as_bytes(), KERNEL_PRINCIPAL));
     }
     let mut c = crate::console::Console::new();
     let quarry = trash(&q).is_ok() as u32; // Quarry's Delete: `ops::do_trash` -> `fs::trash::trash(&path)`
@@ -346,8 +335,8 @@ fn rm_selftest() {
     let paths_ok = back(&q) && back(&m) && entries().is_empty();
     crate::shell::fs_rm(&mut c, &now, false); // `rm -P` / `rm --now`: the arm's immediate delete
     let destroyed = t.stat(&now).is_err() && !entries().iter().any(|e| e.orig == now) && !listed(&t, &trash_dir(), "NOWFX.TXT");
-    let _ = t.unlink(&q, P);
-    let _ = t.unlink(&m, P);
+    let _ = t.unlink(&q, KERNEL_PRINCIPAL);
+    let _ = t.unlink(&m, KERNEL_PRINCIPAL);
     let pass = quarry == 1 && midden == 1 && in_list == 2 && restored == 2 && paths_ok && destroyed;
     serial_println!(
         ":: TRASH: quarry={} midden={} listed={} restored={} paths={} now_flag={} -> {} ::",
@@ -366,7 +355,7 @@ fn listed(t: &MountTable, dir: &str, name: &str) -> bool {
 pub fn selftest() {
     let t = mt();
     let base = home_base();
-    if t.stat(&base).is_err() && t.create(&base, NodeKind::Dir, P).is_err() {
+    if t.stat(&base).is_err() && t.create(&base, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
         serial_println!(":: TRASH: base={} reason=no-home -> SKIP ::", base);
         return;
     }
@@ -378,9 +367,9 @@ pub fn selftest() {
     let path = join(&base, name);
     let _ = empty(); // a clean slate (also creates nothing when absent)
     if t.stat(&path).is_ok() {
-        let _ = t.unlink(&path, P);
+        let _ = t.unlink(&path, KERNEL_PRINCIPAL);
     }
-    let _ = t.create(&path, NodeKind::File, P).and_then(|_| t.write(&path, 0, b"trash me", P));
+    let _ = t.create(&path, NodeKind::File, KERNEL_PRINCIPAL).and_then(|_| t.write(&path, 0, b"trash me", KERNEL_PRINCIPAL));
     let id0 = t.stat(&path).ok().and_then(|st| st.id);
     let (mut trashed, mut restored, mut emptied, mut query_ok) = (0u32, 0u32, 0u32, 0u32);
     // trash
@@ -401,7 +390,7 @@ pub fn selftest() {
     // attrs: a rename INSIDE the Trash keeps the object restorable (identity, not name)
     if s == Store::Attrs {
         if let Ok(n) = &tn {
-            let ok = t.rename(&join(&td, n), &join(&td, moved), P).is_ok()
+            let ok = t.rename(&join(&td, n), &join(&td, moved), KERNEL_PRINCIPAL).is_ok()
                 && entries().iter().any(|e| e.name.eq_ignore_ascii_case(moved) && e.id == id0);
             if ok {
                 tn = Ok(String::from(moved));
@@ -415,7 +404,7 @@ pub fn selftest() {
         let rs = restore(n);
         let back = rs.is_ok() && listed(&t, &base, name) && !listed(&t, &td, n) && entries().is_empty() && t.read(&path, 0, 16).map(|b| b == b"trash me").unwrap_or(false);
         let same = match s {
-            Store::Attrs => t.stat(&path).ok().and_then(|st| st.id) == id0 && t.get_attr(&path, ATTR_KEY_TRASH_ORIGIN, P).is_err(),
+            Store::Attrs => t.stat(&path).ok().and_then(|st| st.id) == id0 && t.get_attr(&path, ATTR_KEY_TRASH_ORIGIN, KERNEL_PRINCIPAL).is_err(),
             Store::Index => true,
         };
         if back && same {
@@ -435,14 +424,14 @@ pub fn selftest() {
         }
     }
     // a collision gets ~1
-    let _ = t.create(&path, NodeKind::File, P);
+    let _ = t.create(&path, NodeKind::File, KERNEL_PRINCIPAL);
     let c1 = trash(&path);
-    let _ = t.create(&path, NodeKind::File, P);
+    let _ = t.create(&path, NodeKind::File, KERNEL_PRINCIPAL);
     let c2 = trash(&path);
     let coll = matches!((&c1, &c2), (Ok(a), Ok(b)) if a != b && b.contains("~1")); // TESTFIX3: `TRASHF~1.TXT` on FAT
     let _ = empty();
     let none_left = match s {
-        Store::Attrs => !t.query(TRASH_QUERY, P).unwrap_or_default().iter().any(|(_, p)| parent(p).eq_ignore_ascii_case(&td)),
+        Store::Attrs => !t.query(TRASH_QUERY, KERNEL_PRINCIPAL).unwrap_or_default().iter().any(|(_, p)| parent(p).eq_ignore_ascii_case(&td)),
         Store::Index => count() == 0,
     };
     if none_left {
