@@ -10,3 +10,17 @@ REMAKE | film-hevc.mkv | 7909640 | picture 160x90 | 1845.8 (1720.6-2215.6) | 942
 REMAKE | film-vp9-1080p.webm | 5756236 | picture 160x90 | 145.3 (139.9-150.2) | 2280580 | 100 | 18.5 |
 Before it film-av1-1080p.mp4 and film-hevc-4k-phone.mp4 were Nothing(NoPicture) in 0.1 ms (thumbfast/per-kind-and-mixed.txt).
 Code: a stripped release probe over thumb_core, pdf_core and gneiss_pal is 3,721,120 bytes without the two, 4,707,096 with them; 14 s more to compile; Cargo.lock unchanged.
+
+THUMB-MKV-READ (SR1644), the same test after it (load 5.3): a Matroska poster reads its first Cluster's first block header and that one picture.
+REMAKE | film-av1-1080p.mp4 | 2015125 | picture 160x90 | 509.8 (378.4-645.0) | 194788 | 14 | 33.3 |
+REMAKE | film-h264-1080p-faststart.mp4 | 31852638 | picture 160x90 | 108.2 (89.7-141.7) | 458402 | 18 | 17.9 |
+REMAKE | film-h264-1080p-moov-end.mp4 | 31852638 | picture 160x90 | 129.5 (123.7-159.7) | 462086 | 21 | 17.9 |
+REMAKE | film-h264-1080p.mkv | 31854743 | picture 160x90 | 125.8 (83.4-131.9) | 489597 | 19 | 17.9 |
+REMAKE | film-h264-4k-phone.mp4 | 27721471 | picture 160x90 | 604.2 (526.3-637.7) | 2296936 | 78 | 72.1 |
+REMAKE | film-hevc-4k-phone.mp4 | 7910098 | picture 160x90 | 1434.9 (1386.7-2092.2) | 790290 | 33 | 180.2 |
+REMAKE | film-hevc.mkv | 7909640 | picture 160x90 | 1623.6 (1423.6-1808.4) | 922457 | 42 | 180.1 |
+REMAKE | film-vp9-1080p.webm | 5756236 | picture 160x90 | 108.6 (105.2-150.7) | 497796 | 20 | 18.5 |
+film-h264-1080p.mkv 7,739,517 B in 256 reads -> 489,597 in 19; film-vp9-1080p.webm 2,280,580 in 100 -> 497,796 in 20; film-hevc.mkv 942,965 in 146 -> 922,457 in 42. The time is the decoder's: it moves with the load, not with the reads, on this machine's warm host.
+Pinned: thumb_core thumbs.rs, a 2 hour cue-less WebM at 8 Mb/s, 32 calls 954,024 B -> 6 calls 102,056 B.
+
+DEMUX-MKV-WALK-READS (owed, not changed here): every ordinary Cluster load (Stria's playback and editor too) steps from block header to block header, and a gap of up to 32 KiB is read through as if it were wanted. at.rs Fetch::get, 'sequential' judged against PEEK instead of READ_AHEAD, tried in scratch: the first mkv above through the old road 7.74 MB in 256 reads -> 0.71 MB in 518. Fewer bytes, more calls: to be weighed on a disk that seeks.

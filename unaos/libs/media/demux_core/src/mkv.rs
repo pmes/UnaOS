@@ -270,7 +270,7 @@ pub(crate) fn parse(f: &mut Fetch) -> Result<Parsed, Error> {
                 p = e.end;
             }
             ID_CLUSTER => {
-                p = parse_cluster(f, &e, seg.end, scale, &mut tracks, None)?;
+                p = parse_cluster(f, &e, seg.end, scale, &mut tracks, Until::End)?;
             }
             _ => {
                 if e.unknown {
@@ -415,10 +415,38 @@ fn parse_track(data: &[u8], te: &El) -> Result<TrackState, Error> {
     Ok(TrackState { track: t, default_duration, samples: Vec::new(), has_duration: Vec::new() })
 }
 
-/// Parse one Cluster; returns where the next Segment child starts.
-/// DEMUX-MKV-NOCUES (SR1474): `peek` = each track's sample count before this Cluster: the parse stops once every track
-/// has one more (or after [`PEEK_BLOCKS`] blocks): the next Cluster's first block per track, for the durations.
-fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mut [TrackState], peek: Option<&[usize]>) -> Result<usize, Error> {
+/// Where a Cluster's parse stops.
+#[derive(Clone, Copy)]
+enum Until<'a> {
+    /// At its end.
+    End,
+    /// DEMUX-MKV-NOCUES (SR1474): each track's sample count before this Cluster: once every track has one more (or after
+    /// [`PEEK_BLOCKS`] blocks): the next Cluster's first block per track, for the durations.
+    EachPast(&'a [usize]),
+    /// THUMB-MKV-READ (SR1644): once this track has that many samples.
+    Track(usize, usize),
+}
+
+/// THUMB-MKV-READ (LEDGER SR1644): track `i`'s first `n` samples from the Cluster at `pos` on, no block past the last read.
+pub(crate) fn lead(f: &mut Fetch, sp: &Spans, pos: usize, i: usize, n: usize) -> Result<Vec<Sample>, Error> {
+    let mut ts = sp.states();
+    let mut p = pos;
+    while p < sp.seg_end && ts.get(i).is_some_and(|t| t.samples.len() < n) {
+        let e = el_at(f, p, sp.seg_end)?;
+        p = match e.id {
+            ID_CLUSTER => parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, Until::Track(i, n))?,
+            _ if e.unknown => break,
+            _ => e.end,
+        };
+    }
+    let mut v = if i < ts.len() { ts.swap_remove(i).samples } else { Vec::new() };
+    v.truncate(n);
+    v.iter_mut().for_each(|s| s.track_index = i);
+    Ok(v)
+}
+
+/// Parse one Cluster; returns where the next Segment child starts (short of its end, where `until` stopped it).
+fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mut [TrackState], until: Until) -> Result<usize, Error> {
     let mut cluster_ts: u64 = 0;
     let mut blocks = 0usize;
     let mut p = cl.body;
@@ -482,12 +510,15 @@ fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mu
             _ => {}
         }
         p = e.end;
-        if let Some(base) = peek {
-            if e.id == ID_SIMPLE_BLOCK || e.id == ID_BLOCK_GROUP {
-                blocks += 1;
-                if blocks >= PEEK_BLOCKS || tracks.iter().zip(base).all(|(t, &n)| t.samples.len() > n) {
-                    return Ok(p);
-                }
+        if e.id == ID_SIMPLE_BLOCK || e.id == ID_BLOCK_GROUP {
+            blocks += 1;
+            let done = match until {
+                Until::End => false,
+                Until::EachPast(base) => blocks >= PEEK_BLOCKS || tracks.iter().zip(base).all(|(t, &n)| t.samples.len() > n),
+                Until::Track(i, n) => tracks.get(i).is_none_or(|t| t.samples.len() >= n),
+            };
+            if done {
+                return Ok(p);
             }
         }
     }
@@ -684,6 +715,11 @@ pub(crate) struct Spans {
 }
 
 impl Spans {
+    /// The tracks with no sample yet: what a span's parse fills.
+    fn states(&self) -> Vec<TrackState> {
+        let one = |(t, &dd): (&Track, &u64)| TrackState { track: t.clone(), default_duration: dd, samples: Vec::new(), has_duration: Vec::new() };
+        self.tracks.iter().zip(&self.default_durations).map(one).collect()
+    }
     /// The Segment's TimestampScale (ns per tick).
     pub(crate) fn scale(&self) -> u64 {
         self.scale
@@ -817,12 +853,7 @@ pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Op
 /// Void child skipped), durations by [`fill_durations`] (the declared remainder only in the `last` span).
 /// DEMUX-READ-SPANS (SR1424): the span must begin a Cluster (the lazy index rule's check), else [`NOT_A_CLUSTER`].
 pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, last: bool) -> Result<Vec<Vec<Sample>>, Error> {
-    let mut ts: Vec<TrackState> = sp
-        .tracks
-        .iter()
-        .zip(&sp.default_durations)
-        .map(|(t, &dd)| TrackState { track: t.clone(), default_duration: dd, samples: Vec::new(), has_duration: Vec::new() })
-        .collect();
+    let mut ts = sp.states();
     if from >= sp.seg_end || !is_cluster(f, from, sp.seg_end)? {
         return Err(Error::Invalid(NOT_A_CLUSTER));
     }
@@ -830,7 +861,7 @@ pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, last:
     while p < to.min(sp.seg_end) {
         let e = el_at(f, p, sp.seg_end)?;
         if e.id == ID_CLUSTER {
-            p = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None)?;
+            p = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, Until::End)?;
         } else if e.unknown {
             return Err(Error::Unsupported("unknown-size element other than Segment/Cluster"));
         } else {
@@ -1255,24 +1286,19 @@ pub(crate) fn probe_find(f: &mut Fetch, sp: &Spans, known: &[Visit], target: u64
 /// full walk's duration: the next Cluster's first block per track is peeked ([`PEEK_BLOCKS`] at most); the last Cluster's
 /// take the declared Duration's rule, as the full walk's do.
 pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize) -> Result<(Vec<Vec<Sample>>, u64), Error> {
-    let mut ts: Vec<TrackState> = sp
-        .tracks
-        .iter()
-        .zip(&sp.default_durations)
-        .map(|(t, &dd)| TrackState { track: t.clone(), default_duration: dd, samples: Vec::new(), has_duration: Vec::new() })
-        .collect();
+    let mut ts = sp.states();
     let e = el_at(f, pos, sp.seg_end)?;
     if e.id != ID_CLUSTER {
         return Err(Error::Invalid(NOT_A_CLUSTER));
     }
-    let end = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None)?;
+    let end = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, Until::End)?;
     let counts: Vec<usize> = ts.iter().map(|t| t.samples.len()).collect();
     let mut last = true;
     let mut q = end;
     while q + 4 <= sp.seg_end {
         let Some(n) = soft(el_at(f, q, sp.seg_end))? else { break };
         if n.id == ID_CLUSTER {
-            parse_cluster(f, &n, sp.seg_end, sp.scale, &mut ts, Some(&counts))?;
+            parse_cluster(f, &n, sp.seg_end, sp.scale, &mut ts, Until::EachPast(&counts))?;
             last = false;
             break;
         }
