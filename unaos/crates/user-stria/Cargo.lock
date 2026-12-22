@@ -27,6 +27,23 @@ name = "demux_core"
 version = "0.1.0"
 
 [[package]]
+name = "export_core"
+version = "0.1.0"
+dependencies = [
+ "audio_core",
+ "demux_core",
+ "fit_core",
+ "h264enc_core",
+ "pixel_core",
+ "timeline_core",
+ "yuv_core",
+]
+
+[[package]]
+name = "fit_core"
+version = "0.1.0"
+
+[[package]]
 name = "font8x8"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -39,6 +56,14 @@ version = "0.1.0"
 [[package]]
 name = "h264_core"
 version = "0.1.0"
+
+[[package]]
+name = "h264enc_core"
+version = "0.1.0"
+dependencies = [
+ "h264_core",
+ "yuv_core",
+]
 
 [[package]]
 name = "keyname_core"
@@ -86,6 +111,7 @@ dependencies = [
  "audio_core",
  "av1_core",
  "demux_core",
+ "export_core",
  "font8x8",
  "font_core",
  "h264_core",

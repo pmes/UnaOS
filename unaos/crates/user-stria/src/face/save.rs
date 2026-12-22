@@ -88,13 +88,18 @@ pub fn read(path: &str, max: usize) -> Result<Vec<u8>, i64> {
     }
 }
 
-/// A save that did not happen, for the person.
-pub fn words(name: &str, r: &Refused) -> String {
-    let why = match r.code {
+/// A write's refusal, in words.
+pub fn why(code: i64) -> String {
+    match code {
         una_abi::EACCES | una_abi::EPERM => String::from("you may not write there"),
         una_abi::ENOSPC => String::from("the disk is full"),
         c => alloc::format!("code {}", c),
-    };
+    }
+}
+
+/// A save that did not happen, for the person.
+pub fn words(name: &str, r: &Refused) -> String {
+    let why = why(r.code);
     if r.kept {
         alloc::format!("Not saved: {} ({}). The file is as it was.", name, why)
     } else {

@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+// STRIACUT (LEDGER SR10301): the export. The kernel's own exporter (video/export.rs) is gone: export_core (SR1365) is the one
+// sink both faces link, and its header names this program. What is here is what a platform owes it: files written through
+// SYS_PATH_WRITE, the room, and the keys while it runs.
+//
+// `export [<folder>] [<words>]` on the entry line, or `stria export <edl> [<folder>] [<words>]`: the words are export_core's
+// one table; the folder is `<the edit's name>-export` beside the edit when none is given; both marks set, their range. The
+// edit stands still while it runs, so the export has the memory its pictures had. Escape stops it.
+//
+// The volume's free space is not asked before it starts: no call answers it to a program (QUEUE STRIAEXPORTFREE). A volume
+// that fills stops the export, and what it wrote is removed.
+//
+// Wire: `:: STRIA: export dir=<d> <words> ticks=<n> ::`, `:: STRIA: export done frames=<n> files=<n> bytes=<n> ms=<n> ::`,
+// `:: STRIA: export stopped why=<w> ::`.
+
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+use core::ops::Range;
+
+use export_core::words::{self, Road, TwoPass};
+use export_core::{drive, h264_with, AudioOut, Discard, DriveFail, Export, Fail, Files, Options, Report};
+use timeline_core::export_presets::PRESETS;
+use timeline_core::face::notes;
+
+use crate::face::{name, stem, Edit};
+use crate::sys::{now_ms, sys, unlink};
+use crate::{caption, Line, Play, Win};
+
+/// The keys are read, and the count painted, this often (ms), between two pictures.
+const LOOK_MS: u64 = 200;
+
+/// A file of the export: its bytes at an offset (`end`: how long it is; a gap past it is filled with zeros).
+pub struct File {
+    path: String,
+    end: u64,
+    req: Rc<RefCell<Vec<u8>>>,
+}
+
+impl File {
+    fn put(&mut self, off: u64, bytes: &[u8], new: bool) -> Result<(), i64> {
+        let n = vein_ring3::files::append(vein_ring3::files::Files::Path, self.path.as_bytes(), off, new, bytes, &mut self.req.borrow_mut());
+        if n < 0 {
+            return Err(n);
+        }
+        if n as usize != bytes.len() {
+            return Err(una_abi::EIO);
+        }
+        self.end = self.end.max(off + bytes.len() as u64);
+        Ok(())
+    }
+}
+
+impl demux_core::build::Sink for File {
+    type Error = i64;
+    fn write_at(&mut self, off: u64, bytes: &[u8]) -> Result<(), i64> {
+        while self.end < off {
+            let n = (off - self.end).min(4096) as usize;
+            self.put(self.end, &[0u8; 4096][..n], false)?;
+        }
+        if bytes.is_empty() { Ok(()) } else { self.put(off, bytes, false) }
+    }
+}
+
+/// The export's folder.
+struct Folder {
+    dir: String,
+    req: Rc<RefCell<Vec<u8>>>,
+}
+
+impl Files for Folder {
+    type Error = i64;
+    type File = File;
+    fn create(&mut self, name: &str) -> Result<File, i64> {
+        let mut f = File { path: alloc::format!("{}/{}", self.dir, name), end: 0, req: self.req.clone() };
+        f.put(0, &[], true)?;
+        Ok(f)
+    }
+    fn remove(&mut self, name: &str) -> Result<(), i64> {
+        match unlink(alloc::format!("{}/{}", self.dir, name).as_bytes()) {
+            n if n < 0 && n != una_abi::ENOENT => Err(n),
+            _ => Ok(()),
+        }
+    }
+    fn len(&mut self, name: &str) -> Option<u64> {
+        crate::sys::stat_size(alloc::format!("{}/{}", self.dir, name).as_bytes()).ok()
+    }
+}
+
+/// How an export ended.
+pub struct End {
+    pub ok: bool,
+    /// The window's close was asked for.
+    pub quit: bool,
+    /// The events it met and did not answer, for the main loop: a resize, a button that came up.
+    pub later: Vec<u64>,
+}
+
+/// The keys while it runs.
+struct Watch {
+    at: u64,
+    quit: bool,
+    later: Vec<u64>,
+}
+
+impl Watch {
+    /// `false`: stop.
+    fn go_on(&mut self, win: &mut Win, line: impl FnOnce() -> String) -> bool {
+        let now = now_ms();
+        if now.saturating_sub(self.at) < LOOK_MS {
+            return true;
+        }
+        self.at = now;
+        loop {
+            let ev = sys(una_abi::SYS_INPUT_POLL, 0, 0, 0, 0);
+            if ev < 0 {
+                break;
+            }
+            let (ev, p) = (ev as u64, una_abi::input_ev_payload(ev as u64));
+            match una_abi::input_ev_type(ev) {
+                una_abi::INPUT_EV_CLOSE_REQ => {
+                    self.quit = true;
+                    return false;
+                }
+                una_abi::INPUT_EV_KEY_DOWN if p as u8 == una_abi::KEY_ESC => return false,
+                una_abi::INPUT_EV_WIN_RESIZE => self.later.push(ev),
+                una_abi::INPUT_EV_BUTTON if p as u8 == 0 => self.later.push(ev),
+                _ => {}
+            }
+        }
+        caption(win, &alloc::format!("{}. Escape stops it.", line()));
+        win.present_rows(0, win.pic_h());
+        true
+    }
+}
+
+/// Run `line` (`export …`) on the edit; the band's line says how it ended.
+pub fn run(e: &mut Edit, win: &mut Win, line: &str) -> End {
+    let mut w = Watch { at: 0, quit: false, later: Vec::new() };
+    let t = now_ms();
+    e.p.set_playing(false);
+    e.f.scan.drop_picture();
+    let r = export(e, win, line, &mut w);
+    e.p.lent_back();
+    e.f.dirty = true;
+    let ok = r.is_ok();
+    match r {
+        Ok((dir, rep, silent)) => {
+            Line::new(b":: STRIA: export done frames=").dec(rep.frames as i64).put(b" files=").dec(rep.files as i64).put(b" bytes=").dec(rep.bytes as i64).put(b" ms=").dec(now_ms().saturating_sub(t) as i64).put(b" ::").wire();
+            let quiet = if silent > 0 { "; a reel's sound has no decoder here and is silent" } else { "" };
+            e.f.notes.set(Some(alloc::format!("export: {} frames, {} KiB in {}{}", rep.frames, rep.bytes.div_ceil(1024), dir, quiet)));
+        }
+        Err(why) => {
+            Line::new(b":: STRIA: export stopped why=").put(why.as_bytes()).put(b" ::").wire();
+            e.f.notes.error = Some(alloc::format!("export: {}", why));
+        }
+    }
+    End { ok, quit: w.quit, later: w.later }
+}
+
+/// The export itself: its folder, what it wrote, the reels that were silent.
+fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(String, Report, u32), String> {
+    let typed: Vec<&str> = line.split_ascii_whitespace().skip(1).collect();
+    let mut c = words::parse(&typed, &PRESETS, Road::Face, None).map_err(|r| alloc::format!("{}", r))?;
+    let tl = &e.p.st.timeline;
+    let (tb, end) = (tl.tb, tl.end_playing());
+    let marked = if c.all { None } else { tl.export_range() };
+    tl.range_check(&marked)?;
+    let range = match &c.range {
+        Some(r) => {
+            let (a, b) = words::range_ticks(r, tl.fps())?;
+            a.max(0)..b.min(end)
+        }
+        None => marked.unwrap_or(0..end),
+    };
+    if range.is_empty() {
+        return Err(String::from("nothing to export"));
+    }
+    let home = e.p.path.rfind('/').map_or("", |i| &e.p.path[..i]);
+    let dir = match c.dir.as_deref() {
+        Some(d) if d.starts_with('/') => String::from(d.trim_end_matches('/')),
+        Some(d) => alloc::format!("{}/{}", home, d.trim_end_matches('/')),
+        None => alloc::format!("{}/{}-export", home, stem(name(&e.p.path))),
+    };
+    let chapters = tl.chapter_starts(range.clone());
+    let reels = tl.reels_colour(|id| e.p.reels.get(id)?.video.as_ref()?.track.colour);
+    // the encoder's pictures: its input, what it rebuilds and refers to, and one more a held picture (an ESTIMATE)
+    let px = |n: usize| 4 * (4 + n);
+    e.p.lend(px(c.h264.bframes.unwrap_or(0) as usize))?;
+    Line::new(b":: STRIA: export dir=").put(dir.as_bytes()).put(b" ").put(c.words().as_bytes()).put(b" ticks=").dec(range.end - range.start).put(b" ::").wire();
+    let passes = if c.two_pass == TwoPass::InProcess { 2 } else { 1 };
+    if passes == 2 {
+        let enc = h264_with(tb, c.h264.clone());
+        let stats = enc.stats();
+        let o = Options { container: c.container, chapters: chapters.clone(), reels, ..Options::new(Box::new(enc), AudioOut::None) };
+        pass(e, win, w, &range, Export::new(Discard, o, tb), (0, passes)).map_err(|f| f.0)?;
+        c.h264.two_pass_stats = Some(stats.borrow().clone());
+    }
+    let mut req = Vec::new();
+    req.resize(una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX, 0u8);
+    let files = Folder { dir: dir.clone(), req: Rc::new(RefCell::new(req)) };
+    let o = Options { chapters, reels, ..c.options(tb) };
+    match pass(e, win, w, &range, Export::new(files, o, tb), (passes - 1, passes)) {
+        Ok((rep, silent)) => Ok((dir, rep, silent)),
+        Err((why, x)) => Err(match x {
+            Some((x, kind)) => match x.stop(kind) {
+                Ok(left) => alloc::format!("{}; {}", why, left.words()),
+                Err(code) => alloc::format!("{}; its files could not be removed (code {})", why, code),
+            },
+            None => why,
+        }),
+    }
+}
+
+/// One pass over `range` into `x`; `(k, n)`: pass `k` of `n`. A failed one hands `x` back to be stopped.
+#[allow(clippy::type_complexity)]
+fn pass<F: Files>(e: &mut Edit, win: &mut Win, w: &mut Watch, range: &Range<i64>, mut x: Export<F>, (k, n): (u8, u8)) -> Result<(Report, u32), (String, Option<(Export<F>, export_core::Why)>)>
+where
+    F::Error: Code,
+{
+    let mut r = match e.p.lent(range.clone()) {
+        Ok(r) => r,
+        Err(why) => return Err((why, None)),
+    };
+    let run = drive(&mut r, &mut e.p.reels, &mut x, &mut |done, total| {
+        w.go_on(win, || notes::export_line_passes(done + k as u64 * total, total * n as u64, n, None))
+    });
+    let silent = r.report().stand_in_audio;
+    let fail = match run {
+        Ok(()) => match x.finish() {
+            Ok(rep) => return Ok((rep, silent as u32)),
+            Err(f) => DriveFail::Export(f),
+        },
+        Err(f) => f,
+    };
+    let kind = fail.why();
+    let why = match fail {
+        DriveFail::Stopped => String::from("stopped"),
+        DriveFail::Render(e) => alloc::format!("{}", DriveFail::<&str>::Render(e)),
+        DriveFail::Export(Fail::Write(c)) => alloc::format!("could not write ({})", c.said()),
+        DriveFail::Export(Fail::Codec(c)) => alloc::format!("{}", c),
+        DriveFail::Export(Fail::Mux(s)) => s,
+    };
+    Err((why, Some((x, kind))))
+}
+
+/// A file error's words.
+trait Code {
+    fn said(&self) -> String;
+}
+impl Code for i64 {
+    fn said(&self) -> String {
+        crate::face::save::why(*self)
+    }
+}
+impl Code for core::convert::Infallible {
+    fn said(&self) -> String {
+        match *self {}
+    }
+}

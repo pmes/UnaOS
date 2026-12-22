@@ -220,6 +220,8 @@ pub struct Player {
     sound_end: bool,
     pub gain: i32,
     parts: Parts,
+    /// The export's budget ([`Player::lend`]).
+    lent_b: usize,
     /// One picture is owed while paused: a seek, a resize or an edit changed what stands under the playhead.
     still: bool,
     /// The shuttle's rate (1, or 2 / 4 / 8 forward, which has no sound).
@@ -329,6 +331,7 @@ impl Player {
             sound_end: false,
             gain: 256,
             parts: Parts { files: files.unwrap_or(0), vids, prog },
+            lent_b: 0,
             still: false,
             rate: 1,
             built,
@@ -448,6 +451,36 @@ impl Player {
         let t = if self.ended { 0 } else { self.now_t };
         self.playing = true;
         self.restart(t, now_ms());
+    }
+
+    /// The memory the pictures under the playhead take, lent to an export (export.rs) whose encoder holds `per_px` bytes a
+    /// pixel: the renderer goes, and the export's own is admitted at the programme's size. Refused in words.
+    pub fn lend(&mut self, per_px: usize) -> Result<(), String> {
+        let small = Options { raster: Some((1, 1)), ..self.opt };
+        self.r = Renderer::new(&self.st.timeline, 0..self.end, &self.reels, &self.reels, Budget::bytes(0), small).map_err(|e| render_refusal(e).say)?;
+        self.reels.sync(&self.st.timeline, 0);
+        let (w, h) = self.parts.prog;
+        let enc = budget::mul(budget::mul(w as usize, h as usize).unwrap_or(usize::MAX), per_px);
+        let sm = sums(self.parts.files, &self.parts.vids, self.adm.runs, self.parts.prog, None);
+        let need = enc.zip(sm.as_ref()).and_then(|(e, s)| budget::add(e, s.need)).unwrap_or(usize::MAX);
+        if budget::admit(need, self.adm.room).is_err() {
+            return Err(alloc::format!("it needs {} KiB; the room is {} KiB", need / 1024, self.adm.room / 1024));
+        }
+        let sm = sm.expect("need is a sum of it");
+        self.lent_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack).saturating_sub(enc.unwrap_or(0));
+        Ok(())
+    }
+
+    /// A renderer for the export over `range`, at the programme's size, on what [`lend`](Self::lend) admitted.
+    pub fn lent(&self, range: core::ops::Range<i64>) -> Result<Renderer<Reels>, String> {
+        let opt = Options { raster: None, ..self.opt };
+        Renderer::new(&self.st.timeline, range, &self.reels, &self.reels, Budget::bytes(self.lent_b), opt).map_err(|e| render_refusal(e).say)
+    }
+
+    /// The export is over: the playhead's picture is owed again.
+    pub fn lent_back(&mut self) {
+        self.reels.sync(&self.st.timeline, self.adm.room.saturating_sub(self.adm.need));
+        (self.still, self.stopped, self.ended) = (true, None, false);
     }
 
     /// A picture is due on this pass or the next: the editor's scans wait.

@@ -71,6 +71,7 @@ extern crate alloc;
 mod bar;
 mod budget;
 mod edl;
+mod export;
 mod face;
 mod media;
 mod reader;
@@ -79,6 +80,7 @@ mod sys;
 mod ui;
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use demux_core::Demuxer;
@@ -1269,6 +1271,22 @@ fn first_path() -> Option<String> {
     TESTF.iter().find(|p| sys::stat_size(p.as_bytes()).is_ok()).map(|p| String::from(*p))
 }
 
+/// `stria export <edl> [<folder>] [<words>]`: the edit, and the export's line.
+fn export_args() -> Option<(String, String)> {
+    let a = una_abi::args()?;
+    let word = |i: usize| a.get(i).and_then(|b| core::str::from_utf8(b).ok());
+    if word(1) != Some("export") {
+        return None;
+    }
+    let (path, mut line, mut i) = (word(2)?, String::from("export"), 3);
+    while let Some(w) = word(i) {
+        line.push(' ');
+        line.push_str(w);
+        i += 1;
+    }
+    Some((String::from(path), line))
+}
+
 /// The mailbox: a Quarry open is a BUS_VERB_NOTICE frame whose body is the file's path; a second launch of the program
 /// while it runs brings its argument as a BUS_VERB_OPEN_ARG frame. Either names the file to play next.
 fn notice_path() -> Option<String> {
@@ -1315,6 +1333,12 @@ pub extern "C" fn _start() -> ! {
     let mut win = Win::open();
     // STRIAHOME C5 (R3.3): the self-test's trigger, read before the first open
     let armed = selftest::trigger();
+    if let Some((path, line)) = export_args() {
+        // `stria export <edl> …`: the export, then out
+        let ok = open_edl(&mut win, &path, None, None).is_ok_and(|p| export::run(&mut face::Edit::new(p), &mut win, &line).ok);
+        exit(if ok { 0 } else { 1 });
+    }
+    let mut later: VecDeque<u64> = VecDeque::new(); // events an export met and left
     let mut cur: Option<Cur> = match first_path() {
         Some(p) => open(&mut win, &p),
         None => {
@@ -1339,7 +1363,10 @@ pub extern "C" fn _start() -> ! {
         // Input: the keys and the pointer drive the transport; Esc and the window's close quit.
         let mut k = 0;
         while k < 32 {
-            let ev = sys(SYS_INPUT_POLL, 0, 0, 0, 0);
+            let ev = match later.pop_front() {
+                Some(ev) => ev as i64,
+                None => sys(SYS_INPUT_POLL, 0, 0, 0, 0),
+            };
             if ev < 0 {
                 break;
             }
@@ -1416,6 +1443,14 @@ pub extern "C" fn _start() -> ! {
                 }
                 _ => {}
             }
+        }
+        if let Some((e, line)) = cur.as_mut().and_then(Cur::edit).and_then(|e| e.f.export.take().map(|l| (e, l))) {
+            let end = export::run(e, &mut win, &line);
+            if end.quit {
+                exit(0);
+            }
+            later.extend(end.later);
+            dirty = true;
         }
         if let Some(p) = notice_path() {
             if let Some(mut c) = cur.take() {

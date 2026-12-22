@@ -343,8 +343,9 @@ impl Edit {
                     self.f.notes.set(Some(alloc::format!("save: {}", super::name(&self.p.path))));
                 }
             }
+            Plat::Export => self.f.export = Some(String::from(w)),
             Plat::SeqRate if w.trim() == "seqrate" => self.seqrate(w),
-            Plat::Loop | Plat::SeqRate | Plat::Open | Plat::Document | Plat::Export | Plat::Sequence | Plat::Measure | Plat::Proxy | Plat::Still | Plat::Bin => self.f.notes.error = Some(face::not_here_note(w)),
+            Plat::Loop | Plat::SeqRate | Plat::Open | Plat::Document | Plat::Sequence | Plat::Measure | Plat::Proxy | Plat::Still | Plat::Bin => self.f.notes.error = Some(face::not_here_note(w)),
         }
     }
 }
