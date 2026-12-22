@@ -141,3 +141,22 @@ fn the_enclosures_thin_wall_refusal_names_its_faces_in_its_own_words() {
         assert!(f.starts_with('[') && entities_by_id(f, ENCLOSURE), "a face named by an entity number: {f}");
     }
 }
+
+/// VOLMESH-LIP (LEDGER SR1565): a finished mesh whose surface settled only by withholding boundary splits says so with
+/// the count; one that settled by itself says "meshed" as it always did. The tee, its chains frozen after 1.
+#[test]
+fn a_frozen_mesh_is_said() {
+    use doc_core::{STUDY_GENERAL_GRADE, meshed_words};
+    use volmesh_core::{BodyMesh, GeneralOptions, MAX_RECONCILE, MeshParams, SizeField, mesh_general_watched};
+    let st = replay(&read(TEE).unwrap(), Tol::default()).studies[0].clone();
+    let field = SizeField { per_quarter_turn: None, faces: vec![], grade: STUDY_GENERAL_GRADE };
+    let mesh = |cap| {
+        let opts = GeneralOptions { max_reconcile: cap, ..GeneralOptions::default() };
+        mesh_general_watched(&st.body, &MeshParams { h: 2.3, max_elements: 400_000 }, &field, opts, Tol::default(), &mut |_| true).unwrap()
+    };
+    let (frozen, settled) = (mesh(1), mesh(MAX_RECONCILE));
+    println!("{} / {}", meshed_words(&BodyMesh::General(frozen.clone())), meshed_words(&BodyMesh::General(settled.clone())));
+    assert!(frozen.stats.frozen > 0 && settled.stats.frozen == 0);
+    assert_eq!(meshed_words(&BodyMesh::General(frozen.clone())), format!("meshed; {} boundary splits withheld to settle the surface", frozen.stats.frozen));
+    assert_eq!(meshed_words(&BodyMesh::General(settled)), "meshed");
+}

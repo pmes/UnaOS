@@ -1,0 +1,27 @@
+go-red sr1565-uncounted: volmesh_core/src/cdt.rs
+- self.withheld.extend(enc);
++ let _ = enc;
+rc=101
+failures:
+
+---- a_frozen_surface_conforms_and_says_what_it_withheld stdout ----
+lip wall 20, frozen at 3: reconcile 4, frozen 0; mesh: 3894 nodes (624 corners), 2135 T10, dihedral 10.29 .. 164.51 deg, min face angle 20.85 deg, volume 780.000000 mm3 (body 780.000000); 3 round(s), 38 quality insertions, 7 relocations, 0 peeled, 0 untangling moves, 3 bad left
+
+thread 'a_frozen_surface_conforms_and_says_what_it_withheld' (2257) panicked at unaos/libs/cad/volmesh_core/tests/lip.rs:32:5:
+assertion failed: g.stats.frozen > 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_frozen_mesh_under_the_band_is_refused stdout ----
+
+thread 'a_frozen_mesh_under_the_band_is_refused' (2256) panicked at unaos/libs/cad/volmesh_core/tests/lip.rs:47:32:
+called `Result::unwrap_err()` on an `Ok` value: GeneralMesh { mesh: VolMesh { nodes: [Vec3 { x: 44.0625, y: 0.9375, z: 6.5625 }, Vec3 { x: 44.58996895318486, y: 0.6444438482067586, z: 6.03503104681513 [...] stats: GeneralStats { nodes: 15677, corners: 2338, elements: 9454, boundary: 3096, min_angle_2d_deg: 20.364309065832195, min_dihedral_deg: 8.989465415426263, max_dihedral_deg: 173.9671411624215, volume: 2339.999999999991, volume_linear: 2339.99999999999, body_volume: 2339.9999999999995, rounds: 4, reconcile: 3, frozen: 0, surface_nodes: 1550, interior_points: 520, quality_inserted: 268, relocated: 209, peeled: 0, untangled: 0, peeled_inverted: 0, relaxed: 0, relax_max: 0.0, relax_share: 0.0, bad_before: 187, bad_after: 155, estimate: 1567 }, log: [("protection vertex", 2, 1.5), ("protection wall", 1, 1.551724137931049), ("protection wall", 1, 1.5686664883020525)] }
+
+
+failures:
+    a_frozen_mesh_under_the_band_is_refused
+    a_frozen_surface_conforms_and_says_what_it_withheld
+
+test result: FAILED. 0 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.45s
+
+
+restored byte-identical: True sha256 b60a0124b9e9e3501d29b9af4eceb4e6d50a7ee5b58faecb259be99fec682cb3

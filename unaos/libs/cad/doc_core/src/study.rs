@@ -358,12 +358,7 @@ fn mesh_and_run_with<R>(
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
-    // VOLMESH-THIN-FILLET (SR1555): a mesh whose mid nodes were moved off a curved face says so with its figures.
-    let meshed_words = match fea_core::peak::moved_nodes_of(mesh.mesh()) {
-        Some((n, off, share)) => alloc::format!("meshed; {n} mid nodes moved off the surface, at most {off:.4} mm ({} of the fillet radius)", fea_core::peak::percent(share, true)),
-        None => String::from("meshed"),
-    };
-    if !tell(StudyStage::Meshing, Some(1.0), meshed_words) {
+    if !tell(StudyStage::Meshing, Some(1.0), meshed_words(&mesh)) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let study = s.study(mesh.mesh(), (bcap - held) as usize, tol);
@@ -906,6 +901,22 @@ pub const FORECAST_SECONDS_PER_ELEMENT: f64 = 1.3e-3;
 /// is 0.489 .. 0.881 of the real count over volmesh_core's eleven pinned meshes (tests/forecast.rs) and 1.16 (the stepped
 /// shaft), 1.85 (the enclosure), 1.94 (the bracket) on the SR1520 parts: the real count lies in N / 2 .. 2 N.
 pub const FORECAST_SPREAD: u64 = 2;
+
+/// The words a finished mesh is said in: "meshed", and what the mesher had to do that a person should know. VOLMESH-THIN-
+/// FILLET (SR1555): mid nodes moved off a curved face, with their figures. VOLMESH-LIP (SR1565): the boundary splits
+/// withheld to settle the surface.
+pub fn meshed_words(mesh: &BodyMesh) -> String {
+    let mut said = String::from("meshed");
+    if let Some((n, off, share)) = fea_core::peak::moved_nodes_of(mesh.mesh()) {
+        said += &alloc::format!("; {n} mid nodes moved off the surface, at most {off:.4} mm ({} of the fillet radius)", fea_core::peak::percent(share, true));
+    }
+    if let BodyMesh::General(g) = mesh
+        && g.stats.frozen > 0
+    {
+        said += &alloc::format!("; {} boundary splits withheld to settle the surface", g.stats.frozen);
+    }
+    said
+}
 
 /// VOLMESH-FORECAST (LEDGER SR1542): the forecast in a person's words: "meshing: about N/2 to 2N elements, about A to B MB,
 /// <seconds | minutes | tens of minutes or more>; the thinnest wall <gap> mm between <face> and <face> at (x, y, z)".

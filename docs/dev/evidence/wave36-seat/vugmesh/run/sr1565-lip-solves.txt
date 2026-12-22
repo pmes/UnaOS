@@ -1,0 +1,9 @@
+test the_long_lip_wall_stretches_exactly ... ignored, release: the 320 mm lip wall meshed and solved, about 300k DOF
+lip wall 10: 1597 T10, 8214 DOF, 2 rounds, least dihedral 10.38, frozen 1, mesh 0.6 s
+  solve 2.8 s: sigma_xx F / A 25.641026 MPa, worst rel 2.3094598553541345e-9; stretch F L / (E A) 0.001282 mm, worst rel 2.649092989241708e-10
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.43s
+lip wall 320: 62537 T10, 305784 DOF, 18 rounds, least dihedral 9.45, frozen 0, mesh 239.2 s
+  solve 23.5 s: sigma_xx F / A 25.641026 MPa, worst rel 1.3808511774016095e-9; stretch F L / (E A) 0.041026 mm, worst rel 6.133362047411328e-12
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 262.73s
+lip wall 320: reconcile 11, frozen 0; mesh: 101928 nodes (14951 corners), 62537 T10, dihedral 9.45 .. 169.86 deg, min face angle 21.02 deg, volume 12480.000000 mm3 (body 12480.000000); 18 round(s), 2573 quality insertions, 594 relocations, 0 peeled, 0 untangling moves, 824 bad left
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 253.90s

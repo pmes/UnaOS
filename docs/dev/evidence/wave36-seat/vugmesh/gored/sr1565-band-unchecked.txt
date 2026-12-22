@@ -1,0 +1,20 @@
+go-red sr1565-band-unchecked: volmesh_core/src/general.rs
+- if s.withheld > 0 && dmin <
++ if false && dmin <
+rc=101
+failures:
+
+---- a_frozen_mesh_under_the_band_is_refused stdout ----
+
+thread 'a_frozen_mesh_under_the_band_is_refused' (2185) panicked at unaos/libs/cad/volmesh_core/tests/lip.rs:47:32:
+called `Result::unwrap_err()` on an `Ok` value: GeneralMesh { mesh: VolMesh { nodes: [Vec3 { x: 44.0625, y: 0.9375, z: 6.5625 }, Vec3 { x: 44.58996895318486, y: 0.6444438482067586, z: 6.03503104681513 [...] stats: GeneralStats { nodes: 15677, corners: 2338, elements: 9454, boundary: 3096, min_angle_2d_deg: 20.364309065832195, min_dihedral_deg: 8.989465415426263, max_dihedral_deg: 173.9671411624215, volume: 2339.999999999991, volume_linear: 2339.99999999999, body_volume: 2339.9999999999995, rounds: 4, reconcile: 3, frozen: 8, surface_nodes: 1550, interior_points: 520, quality_inserted: 268, relocated: 209, peeled: 0, untangled: 0, peeled_inverted: 0, relaxed: 0, relax_max: 0.0, relax_share: 0.0, bad_before: 187, bad_after: 155, estimate: 1567 }, log: [("protection vertex", 2, 1.5), ("protection wall", 1, 1.551724137931049), ("protection wall", 1, 1.5686664883020525)] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_frozen_mesh_under_the_band_is_refused
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.69s
+
+
+restored byte-identical: True sha256 21d678aaf542e52f3ad599dc3cfc44fe62b2eb12c628ac6f4e6b846937a494f6

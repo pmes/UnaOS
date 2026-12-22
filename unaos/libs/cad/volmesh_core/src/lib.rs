@@ -137,8 +137,11 @@ pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 60.0;
 pub const MIN_GENERAL_CORNER_DEG: f64 = 36.0;
 /// The restart rounds [`mesh_general`] allows before `NotConforming`.
 pub const MAX_ROUNDS: u32 = 32;
-/// The chain reconciliations per round before `NotConforming`.
+/// The chain reconciliations per round before the chains freeze (VOLMESH-LIP, LEDGER SR1565; `NotConforming` before it).
 pub const MAX_RECONCILE: u32 = 16;
+/// VOLMESH-LIP (LEDGER SR1565): the dihedral angle every element of a mesh whose surface settled by freezing keeps, else
+/// [`Refusal::FrozenBand`]: the 9-degree band tests/general.rs pins over every fixture, not a new one.
+pub const BAND_DIHEDRAL_DEG: f64 = 9.0;
 /// The quality pass refines an inside tetrahedron whose circumradius exceeds this many times its shortest edge
 /// (Shewchuk's radius-edge bound for Delaunay refinement, recalled) ...
 pub const RADIUS_EDGE: f64 = 2.0;
@@ -313,7 +316,7 @@ pub enum Refusal {
     SharpEdge { edge: Id, degrees: f64 },
     /// This face's corner at `vertex` is `degrees`, under [`MIN_GENERAL_CORNER_DEG`].
     SharpFaceCorner { face: Id, vertex: Id, degrees: f64 },
-    /// The general road did not conform within `rounds` (restart rounds, or chain reconciliations). VOLMESH-FORECAST
+    /// The general road did not conform within `rounds` restart rounds. VOLMESH-FORECAST
     /// (LEDGER SR1542): `at` is the place that never settled, the cell (the far field's size) the most rounds restarted
     /// at (SR1520's enclosure named its last tiling restart, not its lip), `check` the check that failed there last and
     /// `times` the rounds it failed in.
@@ -323,6 +326,9 @@ pub enum Refusal {
     /// about `elements`, past `budget`. FORECAST-FACE-WORDS (LEDGER SR1564): `ids` the two faces' brep `Id`s, so a caller
     /// that holds the document spells them in its own words (`faces` spells a swept face's sketch entity by its number).
     ThinWall { faces: [String; 2], ids: [Id; 2], gap: f64, at: Vec3, h: f64, elements: u64, budget: u64 },
+    /// VOLMESH-LIP (LEDGER SR1565): the surface settled only by withholding `withheld` boundary splits (the chains frozen
+    /// at [`MAX_RECONCILE`]) and the element at `at` then has a dihedral angle under [`BAND_DIHEDRAL_DEG`].
+    FrozenBand { withheld: u32, degrees: f64, at: Vec3 },
     /// FEAROUNDHOLE (LEDGER SR1408): the caller's watch ([`mesh_general_watched`]) answered false in round `round`; no
     /// mesh, nothing held.
     Stopped { round: u32 },
@@ -407,6 +413,11 @@ impl fmt::Display for Refusal {
                 f,
                 "ThinWall: the wall between {} and {} is {gap:.3} mm thick at ({:.3}, {:.3}, {:.3}); it needs elements of at most {h:.3} mm there, and the mesh then needs about {elements} elements, past the limit of {budget}: raise the limit, thicken the wall, or study a smaller part",
                 faces[0], faces[1], at.x, at.y, at.z
+            ),
+            Refusal::FrozenBand { withheld, degrees, at } => write!(
+                f,
+                "FrozenBand: the surface settled only with {withheld} boundary splits withheld, and an element at ({:.3}, {:.3}, {:.3}) then has a {degrees:.2} degree dihedral angle, under the {BAND_DIHEDRAL_DEG} degrees such a mesh must keep; mesh with another h",
+                at.x, at.y, at.z
             ),
             Refusal::Stopped { round } => write!(f, "Stopped: meshing was stopped in round {round}; there is no mesh"),
         }
@@ -909,6 +920,9 @@ pub struct GeneralStats {
     pub body_volume: f64,
     pub rounds: u32,
     pub reconcile: u32,
+    /// VOLMESH-LIP (SR1565): the boundary splits withheld to settle the surface (its chains frozen at the reconciliation
+    /// cap); 0 when it settled by itself.
+    pub frozen: u32,
     pub surface_nodes: u32,
     pub interior_points: u32,
     pub quality_inserted: u32,
@@ -937,7 +951,8 @@ impl fmt::Display for GeneralStats {
             "mesh: {} nodes ({} corners), {} T10, dihedral {:.2} .. {:.2} deg, min face angle {:.2} deg, volume {:.6} mm3 (body {:.6}); {} round(s), {} quality insertions, {} relocations, {} peeled, {} untangling moves, {} bad left",
             self.nodes, self.corners, self.elements, self.min_dihedral_deg, self.max_dihedral_deg, self.min_angle_2d_deg,
             self.volume, self.body_volume, self.rounds, self.quality_inserted, self.relocated, self.peeled, self.untangled, self.bad_after
-        )
+        )?;
+        if self.frozen > 0 { write!(f, ", {} boundary splits withheld to settle the surface", self.frozen) } else { Ok(()) }
     }
 }
 

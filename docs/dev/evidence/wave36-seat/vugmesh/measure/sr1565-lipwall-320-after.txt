@@ -1,0 +1,23 @@
+lip on a wall: valid Ok(()), 10 faces
+LEAVES 2104320
+LEAVES 2104698
+LEAVES 2104852
+LEAVES 2104971
+LEAVES 2105020
+LEAVES 2105020
+LEAVES 2105048
+LEAVES 2105230
+LEAVES 2105335
+LEAVES 2105405
+LEAVES 2105496
+LEAVES 2105510
+lip on a wall h 4 q None grade 1.6: OK 250.9s | 62537 T10, rounds 18, dihedral 9.45..169.86, reconcile 11 | 1:protection(0.3s) 2:tiling(15.5s) 3:protection(1.4s) 4:tiling(19.2s) 5:protection(1.4s) 6:tiling(20.9s) 7:tiling(19.6s) 8:tiling(20.5s) 9:sliver(21.1s) 10:tiling(21.0s) 11:protection(1.6s) 12:tiling(20.8s) 13:protection(1.5s) 14:tiling(20.4s) 15:tiling(19.9s) 16:protection(1.8s) 17:tiling(20.9s) 18:inverted(22.7s) | log protection vertexx5@1.500 tilingx30@0.651 protection vertexx2@1.505 tilingx12@0.690 protection wallx1@1.512 tilingx12@0.771 tilingx8@0.736 tilingx2@1.315 sliverx2@0.577 tilingx14@0.708 protection wallx1@1.533 tilingx10@0.741 protection wallx1@1.560 tilingx10@0.717 tilingx8@0.702 protection wallx1@1.510 tilingx2@0.714
+  digest 0x1110846989959483
+  stats: surface nodes 9492 interior points 2886 quality inserted 2573 relocated 594 bad 2522 -> 824 peeled 0 untangled 0 frozen 0
+  elements under 6 / 9 / 10 degrees: 0 / 0 / 8
+  9.447 deg at (37.951,2.241,1.986): (37.401,2.000,2.000)[plane1+plane7] (37.730,1.838,1.942)[interior] (38.523,3.127,2.000)[plane1] (38.149,2.000,2.000)[plane1+plane7]
+  9.478 deg at (37.508,1.814,2.221): (37.401,2.000,2.000)[plane1+plane7] (37.660,1.629,2.288)[interior] (37.730,1.838,1.942)[interior] (37.242,1.788,2.654)[interior]
+  9.479 deg at (38.016,1.867,2.286): (37.730,1.838,1.942)[interior] (37.660,1.629,2.288)[interior] (38.149,2.000,2.000)[plane1+plane7] (38.523,2.000,2.914)[plane7]
+  9.533 deg at (37.869,1.959,2.440): (37.074,2.000,2.903)[plane7] (37.730,1.838,1.942)[interior] (38.149,2.000,2.000)[plane1+plane7] (38.523,2.000,2.914)[plane7]
+  9.538 deg at (37.427,1.814,2.447): (37.242,1.788,2.654)[interior] (37.660,1.629,2.288)[interior] (37.730,1.838,1.942)[interior] (37.074,2.000,2.903)[plane7]
+  9.552 deg at (37.438,1.854,2.851): (37.074,2.000,2.903)[plane7] (37.242,1.788,2.654)[interior] (37.660,1.629,2.288)[interior] (37.775,2.000,3.560)[plane7]

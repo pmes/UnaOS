@@ -306,3 +306,10 @@ pub fn part_flat(deg: f64) -> Brep {
     let cut = brep_core::extrude(&poly(&q), &yz, Vec3::X, 21.0, T).unwrap();
     brep_core::difference(&boxb(0.0, 0.0, 0.0, 40.0, 20.0, 20.0), &cut, T).unwrap()
 }
+
+/// VOLMESH-LIP (SR1565): an enclosure's lip on a straight wall `l` long: a floor 10 x 2, a 2 mm wall to z 10, a 1 mm
+/// lip 3 tall on it (y 1 .. 2); its section 20 + 16 + 3 = 39 mm2.
+pub fn lip_wall(l: f64) -> Brep {
+    let wall = brep_core::union(&boxb(0.0, 0.0, 0.0, l, 10.0, 2.0), &boxb(0.0, 0.0, 2.0, l, 2.0, 10.0), T).unwrap();
+    brep_core::union(&wall, &boxb(0.0, 1.0, 10.0, l, 2.0, 13.0), T).unwrap()
+}
