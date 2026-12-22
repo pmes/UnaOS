@@ -1,3 +1,16 @@
+wave36-seat/feamulti/parts/pin-joint-loose.vug failures 0
+  lug mass 2e84585eea59e9cf tess b8a293cf642e9135
+  pin mass 92a1aff95b00db7c tess 1911a52dd18dbfcd
+  top mass 7b009d7e16823afe tess a02ad76647a23885
+  foot mass 280c243f498eb5d3 tess 0e331df75f6e6a8d
+wave36-seat/feamulti/parts/pin-joint.vug failures 0
+  lug mass 2e84585eea59e9cf tess b8a293cf642e9135
+  pin mass 92a1aff95b00db7c tess 1911a52dd18dbfcd
+  top mass 7b009d7e16823afe tess a02ad76647a23885
+  foot mass 280c243f498eb5d3 tess 0e331df75f6e6a8d
+wave36-seat/feamulti/parts/press-fit.vug failures 0
+  shaft mass 5760ea97b87e2d37 tess 227c059e5eab70a1
+  sleeve mass 792666dec3f67947 tess 2589479899466235
 wave36-seat/vugcut/parts/keyed-shaft-study.vug failures 0
   sh mass dec9d650e8d404b6 tess 406b18cb78272606
 wave36-seat/vugcut/parts/keyway-closed.vug failures 0

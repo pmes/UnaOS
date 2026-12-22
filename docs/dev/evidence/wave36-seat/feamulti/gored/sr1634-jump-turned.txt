@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- let mut jump = p.n * p.j;
++ let mut jump = p.n * -p.j;
+cargo test -p fea_core --test contact -- press_fit
+
+test a_press_fit_answers_lame ... FAILED
+thread 'a_press_fit_answers_lame' (17847) panicked at unaos/libs/cad/fea_core/tests/contact.rs:72:36:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 2.02s
+
+called `Option::unwrap()` on a `None` value
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

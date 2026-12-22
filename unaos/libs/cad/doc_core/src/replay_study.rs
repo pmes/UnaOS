@@ -67,6 +67,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     others: Vec::new(),
                     support_on: Vec::new(),
                     load_on: Vec::new(),
+                    contacts: Vec::new(),
                 };
                 match others(r, s.more(), &mats) {
                     Ok(o) => outs.push((StudyOut { sweep: if o.is_empty() { out.sweep.clone() } else { None }, others: o, ..out }, true)),
@@ -108,6 +109,25 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                 } else {
                     outs[k].0.load_on.push(on);
                 }
+            }
+            // FEA-CONTACT (SR1636): both bodies must be the study's.
+            Stmt::Contact { id, study, of, slides, interference, clearance } => {
+                let Some(k) = outs.iter().position(|(o, _)| o.id == *study) else {
+                    fail(r, line, id, Fault::Upstream(study.clone()));
+                    continue;
+                };
+                let names = outs[k].0.bodies();
+                let at = |b: &String| names.iter().position(|n| n == b);
+                let (Some(a), Some(b)) = (at(&of[0]), at(&of[1])) else {
+                    let body = of.iter().find(|b| at(b).is_none()).cloned().unwrap_or_default();
+                    fail(r, line, id, Fault::NotInStudy { body, study: study.clone() });
+                    outs[k].1 = false;
+                    continue;
+                };
+                // The diameter's figure, half of it on the radius.
+                let over = 0.5 * (interference.unwrap_or(0.0) - clearance.unwrap_or(0.0));
+                let c = fea_core::contact::Contact { bodies: [a, b], slides: *slides, over, crown: None };
+                outs[k].0.contacts.push((StudyItem { id: id.clone(), line, face: None }, c));
             }
             _ => {}
         }

@@ -62,6 +62,15 @@ fn colours_come_from_values_in_closed_form() {
     for (i, c) in s.colours.iter().enumerate() {
         assert_eq!(*c, study::ramp((vm[i] - s.lo) / (s.top - s.lo)), "node {i}");
     }
+    // A part with no place named whose peak is elsewhere on the coarser mesh: one WAS checked, and the sentence says so.
+    // Old: "above 1 by more than the patch gap <g> (no coarser mesh was checked): ...".
+    let mut moved = (*s).clone();
+    assert!(moved.solved.away.is_none());
+    moved.solved.peak.check = fea_core::peak::Check::Moved { fine_at: moved.solved.result.worst.point, coarse_at: geom_core::Vec3::ZERO };
+    let said = study::result_lines(&f.v, &moved);
+    let line = said.iter().find(|x| x.starts_with("factor of safety ")).expect("a factor");
+    println!("{line}");
+    assert!(line.contains(" (the peak moved on the coarser mesh): the part ") && !line.contains("no coarser mesh"), "{line}");
     // A manufactured field: von Mises = x on the same mesh.
     let mut solved = s.solved.clone();
     let xs: Vec<f64> = solved.mesh.mesh().nodes.iter().map(|p| p.x).collect();

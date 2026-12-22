@@ -1,0 +1,93 @@
+06-pin-joint: 960x600
+keys: x, r on parts/pin-joint.vug (a lug pulled with 2 kN on a pin 0.05 mm loose, the pin's two ends held)
+
+VON MISES STRESS
+(MPA)
+ABOVE 98.08 MPA
+78.51 MPA
+58.94 MPA
+39.37 MPA
+19.81 MPA
+PEAK 98.08 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+0.2366 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+THE LOWEST FACTOR OF SAFETY IS 2.814 IN LUG AWAY FROM THE RIM OF THE CONTACT
+ON [SWEPT EXTRUDE LH]; NONE IS GIVEN FOR PIN, TOP, FOOT (BELOW)
+WHERE NO CONTACT IS NAMED, THE BODIES ARE GLUED WHERE THEY TOUCH: NO SLIDING
+AND NO GAP; THE STRENGTH OF THE GLUE ITSELF IS NOT JUDGED
+CONTACT C1 BETWEEN LUG AND PIN: 24.6 % OF THE FACE IS PRESSED AND THE REST
+HAS OPENED, BY 0.06826 MM AT MOST; PRESSURE 45.29 MPA ON AVERAGE, 0.03202 TO
+117.0 MPA ALONG THE PRESSED PART, HIGHEST AT (-4.981, 0.4324, 0) MM; 2104 N
+IN ALL
+CONTACT C1 SLIDES WITHOUT FRICTION, AND ONLY BY A LITTLE: ITS NODES STAY
+WITH THE ONES THEY ARE DRAWN ON
+ON THE COARSER MESH THE AVERAGE PRESSURE OF C1 WAS 35.33 MPA (22.0 % AWAY)
+AND ITS HIGHEST 71.08 MPA (39.3 % AWAY)
+LUG: PEAK STRESS 98.08 MPA AWAY FROM THE RIM OF THE CONTACT ON [SWEPT
+EXTRUDE LH]
+LUG: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 7.04 % ON THE ELEMENTS
+AROUND THE PEAK
+LUG: THE PEAK IS AT DIFFERENT PLACES ON THIS MESH AND THE COARSER ONE, SO NO
+FIGURE IS GIVEN FOR HOW FAR IT CAN BE TRUSTED
+LUG: FACTOR OF SAFETY 2.814 AWAY FROM THE RIM OF THE CONTACT ON [SWEPT
+EXTRUDE LH] AGAINST YIELD 276 MPA (AL-6061-T6, RECALLED): ABOVE 1 BY MORE
+THAN THE PATCH GAP 7.04 % (THE PEAK MOVED ON THE COARSER MESH): LUG, AWAY
+LINES 1-21 OF 52: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF LUG, PIN, TOP, FOOT:
+[panel] ELEMENT SIZE H 5 MM, 4 SEGMENTS PER
+[panel] QUARTER TURN OF A CURVE; CONTACT C1:
+[panel] LUG AND PIN SLIDE ON EACH OTHER, 0.05
+[panel] MM OF CLEARANCE ON THE DIAMETER
+[panel] MATERIAL M1: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE
+[panel] 310 MPA, RECALLED); PIN HAS M2:
+[panel] STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA,
+[panel] RECALLED); TOP HAS M3: STEEL-S235 (E
+[panel] 210000 MPA, POISSON 0.3, YIELD 235 MPA,
+[panel] ULTIMATE 360 MPA, RECALLED); FOOT HAS
+[panel] M4: STEEL-S235 (E 210000 MPA, POISSON
+[panel] 0.3, YIELD 235 MPA, ULTIMATE 360 MPA,
+[panel] RECALLED)
+[panel] SUPPORT FORK1: FIXED ON [SWEPT EXTRUDE
+[panel] TOPB] OF TOP (CYLINDER, 157.1 MM²)
+[panel] SUPPORT FORK2: FIXED ON [SWEPT EXTRUDE
+[panel] FOOTB] OF FOOT (CYLINDER, 157.1 MM²)
+[panel] SUPPORT FLAT: ROLLER ON [EXTRUDE
+[panel] CAP_START 0 0] OF LUG (PLANE, 962.0
+[panel] MM²)
+[panel] SUPPORT TURN: POINT AT [40 -10 0] MM
+[panel] HOLDING Y
+[panel] LOAD PULL: FORCE [2000 0 0] N ON [SWEPT
+[panel] EXTRUDE L2] (PLANE, 120.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the lowest factor of safety is 2.814 in lug away from the rim of the contact on [swept extrude lh]; none is given for pin, top, foot (below)
+where no contact is named, the bodies are glued where they touch: no sliding and no gap; the strength of the glue itself is not judged
+contact c1 between lug and pin: 24.6 % of the face is pressed and the rest has opened, by 0.06826 mm at most; pressure 45.29 MPa on average, 0.03202 to 117.0 MPa along the pressed part, highest at (-4.981, 0.4324, 0) mm; 2104 N in all
+contact c1 slides without friction, and only by a little: its nodes stay with the ones they are drawn on
+on the coarser mesh the average pressure of c1 was 35.33 MPa (22.0 % away) and its highest 71.08 MPa (39.3 % away)
+lug: peak stress 98.08 MPa away from the rim of the contact on [swept extrude lh]
+lug: the recovered and reported peaks agree within 7.04 % on the elements around the peak
+lug: the peak is at different places on this mesh and the coarser one, so no figure is given for how far it can be trusted
+lug: factor of safety 2.814 away from the rim of the contact on [swept extrude lh] against yield 276 MPa (al-6061-t6, recalled): above 1 by more than the patch gap 7.04 % (the peak moved on the coarser mesh): lug, away from those places, does not yield
+lug: no figure is given at the places named
+lug: left out: the elements that reach within 1.94 mm of those places (7.97 % of lug's volume, 26.8 % of its strain energy); the stress there grows as the mesh is refined
+lug: mesh coarser than asked: 3.925 element edges per quarter turn on [swept extrude lh] (4 wanted)
+pin: factor of safety: not given: the elements left out near the rim of the contact on [swept extrude pinb] carry 51.2 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
+pin: left out: the elements that reach within 1.37 mm of those places (39.8 % of pin's volume, 51.2 % of its strain energy); the stress there grows as the mesh is refined
+pin: mesh coarser than asked: 3.925 element edges per quarter turn on [swept extrude pinb] (4 wanted)
+top: factor of safety: not given: the elements left out near the held face [swept extrude topb] carry 60.7 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
+top: left out: the elements that reach within 1.26 mm of those places (53.1 % of top's volume, 60.7 % of its strain energy); the stress there grows as the mesh is refined
+top: mesh coarser than asked: 3.783 element edges per quarter turn on [swept extrude topb] (4 wanted)
+foot: factor of safety: not given: the elements left out near the held face [swept extrude footb] carry 57.2 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
+foot: left out: the elements that reach within 1.26 mm of those places (55.0 % of foot's volume, 57.2 % of its strain energy); the stress there grows as the mesh is refined
+28188 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 6 passes; 16.54 s in all

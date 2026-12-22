@@ -17,7 +17,8 @@
 //!   stress is singular (Bogy, J. Appl. Mech. 38 (1971) 377-386, recalled): it grows with every refinement. It is one of
 //!   the places crate::settled leaves out and names, with each body's own sharp corners; bodies of one material (the same
 //!   stiffness and expansion) have no such edge, and a corner their bond fills is none, but one they make between them is.
-//! * NOT MODELLED, AND SAID ([`GLUED`]): sliding, a gap, a press fit, the strength of the glue.
+//! * NOT MODELLED, AND SAID ([`GLUED`]): the strength of the glue. Bodies that slide, open or grip by a press fit are
+//!   [`BondedStudy::contacts`] (crate::contact, SR1634): each has its own nodes there.
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
@@ -31,6 +32,7 @@ use volmesh_core::{Id, Ref, VolMesh};
 use crate::FeaError;
 use crate::assemble::Mats;
 use crate::coarse::{MeshTooCoarse, coarse};
+use crate::contact::{self, Contact, ContactResult, Contacts};
 use crate::reaction::Reactions;
 use crate::settled::{Bonds, Settled};
 use crate::result::{self, Balance, Cost, Peak, StudyResult, Work};
@@ -62,6 +64,14 @@ pub struct BondedStudy<'a> {
     pub bodies: Vec<BondedBody<'a>>,
     pub supports: Vec<(usize, Support)>,
     pub loads: Vec<(usize, Load)>,
+    /// FEA-CONTACT (SR1634): the pairs of touching bodies that are NOT glued (crate::contact); empty: all are.
+    pub contacts: Vec<Contact>,
+    /// Start the passes from every contact open instead of closed: the settled answer is the same.
+    pub start_open: bool,
+    /// The passes before `ContactNotSettled` ([`contact::MOST_PASSES`]).
+    pub most_passes: usize,
+    /// The iterative roads' cap where the caller sets one (None: [`Study`]'s own).
+    pub most_iterations: Option<usize>,
     pub road: Road,
     pub precond: Precond,
     pub budget: usize,
@@ -70,7 +80,7 @@ pub struct BondedStudy<'a> {
 
 impl<'a> BondedStudy<'a> {
     pub fn new(bodies: Vec<BondedBody<'a>>, tol: Tol) -> BondedStudy<'a> {
-        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol }
+        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), start_open: false, most_passes: contact::MOST_PASSES, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol }
     }
 
     /// Body `i` as a study of its own (its mesh, material, supports and loads; the gravity and the temperature are every
@@ -105,6 +115,12 @@ fn whole_id(b: usize, id: Id) -> Id {
 }
 
 impl Parts<'_> {
+    /// Whether node `i` of the whole is a node of the body item `index` is on.
+    pub fn owns(&self, item: &'static str, index: usize, i: usize) -> bool {
+        let on = if item == "load" { &self.on_load } else { &self.on_support };
+        on.get(index).is_some_and(|&b| self.bodies[b].nodes.contains(&(i as u32)))
+    }
+
     pub fn face_id(&self, r: &Ref, item: &'static str, index: usize) -> Result<Id, FeaError> {
         let on = if item == "load" { &self.on_load } else { &self.on_support };
         let b = on[index];
@@ -156,6 +172,8 @@ pub struct BondedResult {
     /// A figure of any body's material is recalled.
     pub recalled: bool,
     pub volume: f64,
+    /// What each contact carries, in the study's order.
+    pub contacts: Vec<ContactResult>,
 }
 
 impl BondedResult {
@@ -228,21 +246,55 @@ pub fn run(s: &BondedStudy) -> Result<BondedResult, FeaError> {
 
 /// Run the study under `watch` ([`crate::run_watched`]'s rules, stages and refusals).
 pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> Result<BondedResult, FeaError> {
-    let (mesh, of) = whole(s)?;
+    if s.contacts.is_empty() {
+        return run_on(s, None, watch);
+    }
+    // FEA-CONTACT (SR1634): each body its own nodes on a contact face, then the pairs, then the same road.
+    let nodes = contact::split(s)?;
+    let mut t = s.clone();
+    t.bodies.iter_mut().zip(&nodes).for_each(|(b, n)| b.nodes = n);
+    let mut c = Contacts::new(&t)?;
+    {
+        let (mesh, of) = whole(&t)?;
+        let parts = parts_of(&t, &mesh, of);
+        let w = as_one(&t, &mesh, &parts);
+        let a = active(&w)?;
+        c.place(&a, &crate::support::frames(&w, &a)?, &parts.of, t.tol)?;
+    }
+    run_on(&t, Some(&c), watch)
+}
+
+fn parts_of<'a>(s: &'a BondedStudy<'a>, mesh: &VolMesh, of: Vec<u32>) -> Parts<'a> {
     let bytes = mesh.heap_bytes().saturating_add(of.capacity().saturating_mul(2 * core::mem::size_of::<u32>()));
-    let parts = Parts { bodies: &s.bodies, of, bytes, on_support: s.supports.iter().map(|x| x.0).collect(), on_load: s.loads.iter().map(|x| x.0).collect() };
+    Parts { bodies: &s.bodies, of, bytes, on_support: s.supports.iter().map(|x| x.0).collect(), on_load: s.loads.iter().map(|x| x.0).collect() }
+}
+
+/// The whole as the one study its road solves.
+fn as_one<'a>(s: &BondedStudy<'a>, mesh: &'a VolMesh, parts: &'a Parts<'a>) -> Study<'a> {
+    let mut w = Study::new(mesh, s.bodies[0].material, s.tol);
+    w.supports = s.supports.iter().map(|x| x.1.clone()).collect();
+    w.loads = s.loads.iter().map(|x| x.1.clone()).collect();
+    w.road = s.road;
+    w.precond = s.precond;
+    if let Some(k) = s.most_iterations {
+        (w.pcg_max_iter, w.sa_max_iter) = (k, k);
+    }
+    w.budget = s.budget;
+    w.parts = Some(parts);
+    w
+}
+
+fn run_on(s: &BondedStudy, contacts: Option<&Contacts>, watch: &mut dyn FnMut(Progress) -> bool) -> Result<BondedResult, FeaError> {
+    let (mesh, of) = whole(s)?;
+    let mut parts = parts_of(s, &mesh, of);
+    parts.bytes = parts.bytes.saturating_add(contacts.map_or(0, |c| c.bytes));
     for (item, list) in [("support", &parts.on_support), ("load", &parts.on_load)] {
         if list.iter().any(|&b| b >= s.bodies.len()) {
             return Err(FeaError::BondNodes { body: s.bodies.len(), what: if item == "load" { "a load is on a body past the list" } else { "a support is on a body past the list" } });
         }
     }
-    let mut w = Study::new(&mesh, s.bodies[0].material, s.tol);
-    w.supports = s.supports.iter().map(|x| x.1.clone()).collect();
-    w.loads = s.loads.iter().map(|x| x.1.clone()).collect();
-    w.road = s.road;
-    w.precond = s.precond;
-    w.budget = s.budget;
-    w.parts = Some(&parts);
+    let mut w = as_one(s, &mesh, &parts);
+    w.contacts = contacts;
     crate::study::run_with(
         &w,
         watch,
@@ -303,6 +355,13 @@ fn results(
         th.push(crate::thermal::strain_of(b.material, b.build.as_ref(), dt)?.0);
     }
     let bonds = bonds_of(s, d, &th);
+    let contacts = match (w.contacts, &sv.contact) {
+        (Some(c), Some(z)) => {
+            let own: Vec<BTreeMap<u32, u32>> = s.bodies.iter().map(|b| b.nodes.iter().enumerate().map(|(k, &g)| (g, k as u32)).collect()).collect();
+            contact::results(c, z, a, &sv.u, &|b, g| own[b].get(&(g as u32)).copied().unwrap_or(u32::MAX))?
+        }
+        _ => Vec::new(),
+    };
     let mut bodies = Vec::with_capacity(studies.len());
     let (mut eta2, mut volume, mut recalled) = (0.0f64, 0.0f64, recalled_in);
     let count = studies.len() as f64;
@@ -313,7 +372,7 @@ fn results(
         let g = |n: usize| s.bodies[i].nodes[n] as usize;
         let di = &d.body(i).value;
         let u: Vec<f64> = (0..v.nodes.len()).flat_map(|n| [sv.u[3 * g(n)], sv.u[3 * g(n) + 1], sv.u[3 * g(n) + 2]]).collect();
-        let r = result::field(&v, &u, di, &th[i], gauss, s.tol)?;
+        let r = result::field(&v, &u, di, &th[i], gauss, result::FOLDED, s.tol)?;
         let suspect = result::suspect_of(&v, &|n| fr.singular_suspect(g(n)));
         // ½ u_eᵀ K_e u_e: the body's own share of the strain energy.
         let mut energy = 0.0f64;
@@ -366,14 +425,16 @@ fn results(
     }
     let reactions = crate::reaction::said(w, &m.reactions, &m.balance)?;
     let relative = libm::sqrt(eta2 / (2.0 * m.energy + eta2));
-    Ok(BondedResult { bodies, displacement, peak_displacement, reactions, balance: m.balance, energy: m.energy, work: m.work, cost, relative, recalled, volume })
+    Ok(BondedResult { bodies, displacement, peak_displacement, reactions, balance: m.balance, energy: m.energy, work: m.work, cost, relative, recalled, volume, contacts })
 }
 
 /// What each body's bonds are to crate::settled: its glued faces, those glued to an unlike material (another stiffness or
 /// free thermal strain), and the sharp inside corners two bodies of one material make where their bond meets the surface
 /// (their interior angles there added up).
 fn bonds_of(s: &BondedStudy, d: &Mats, th: &[[f64; 6]]) -> Vec<Bonds> {
-    let unlike = |i: usize, j: usize| d.body(i).value != d.body(j).value || th[i] != th[j];
+    // The rim of a contact is a place of its own whatever the materials (SR1634).
+    let touch = |i: usize, j: usize| s.contacts.iter().any(|c| c.bodies == [i, j] || c.bodies == [j, i]);
+    let unlike = |i: usize, j: usize| d.body(i).value != d.body(j).value || th[i] != th[j] || touch(i, j);
     let mut out: Vec<Bonds> = s
         .bodies
         .iter()
@@ -381,6 +442,7 @@ fn bonds_of(s: &BondedStudy, d: &Mats, th: &[[f64; 6]]) -> Vec<Bonds> {
         .map(|(i, b)| Bonds {
             glued: b.glued.iter().map(|g| g.0).collect(),
             unlike: b.glued.iter().filter(|g| unlike(i, g.1)).map(|g| g.0).collect(),
+            touch: b.glued.iter().filter(|g| touch(i, g.1)).map(|g| g.0).collect(),
             corners: Vec::new(),
         })
         .collect();

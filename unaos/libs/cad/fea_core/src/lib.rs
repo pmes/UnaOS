@@ -58,6 +58,7 @@ pub mod study;
 pub mod estimate;
 pub mod richardson;
 pub mod bonded; // FEA-MULTIMATERIAL (SR1586)
+pub mod contact; // FEA-CONTACT (SR1634)
 pub mod settled; // SAFETY-OTHER-CORNER (SR1589)
 pub mod coarse;
 pub mod cylinder;
@@ -85,7 +86,7 @@ pub use study::{
 };
 pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)
 pub use kinds::{Buckle, Buckling, Kind, MODES_MAX, Modal, Mode, run_buckling_watched, run_modal_watched}; // FEA-KINDS (SR1492, SR1493)
-pub use solve::{ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
+pub use solve::{CONTACT_FLOPS, ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
 pub use result::{
     Balance, Cost, Criterion, FloorStop, floor_words, parts, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
     Work, Worst,
@@ -201,6 +202,17 @@ pub enum FeaError {
     GluedFace { face: Ref, item: &'static str, index: usize, to: usize },
     /// FEA-MULTIMATERIAL (SR1586): the bodies handed to a bonded study do not make one mesh at body `body`: `what`.
     BondNodes { body: usize, what: &'static str },
+    /// FEA-CONTACT (SR1634): the contact between `bodies` cannot be made: `what`.
+    Contact { bodies: [usize; 2], what: &'static str },
+    /// FEA-CONTACT (SR1634): `body` is free to move as `modes` say though every contact is closed.
+    ContactLoose { body: usize, modes: alloc::vec::Vec<FreeMode> },
+    /// FEA-CONTACT (SR1634): the loads pull `body` off everything that could hold it.
+    ContactLifts { body: usize },
+    /// FEA-CONTACT (SR1634): after `passes` solves `flips` corners of the contact faces still change between open and closed.
+    ContactNotSettled { passes: usize, flips: usize },
+    /// FEA-CONTACT (SR1634): the faces of `bodies` slide `by` mm over each other, past [`contact::MOST_SLIDE`] of the narrowest
+    /// shared face's `width`.
+    ContactSlid { bodies: [usize; 2], by: f64, width: f64 },
 }
 
 impl From<MaterialError> for FeaError {
@@ -212,6 +224,34 @@ impl From<MaterialError> for FeaError {
 impl From<SolveRefusal> for FeaError {
     fn from(e: SolveRefusal) -> Self {
         FeaError::Solve(e)
+    }
+}
+
+impl FeaError {
+    /// FEA-CONTACT (SR1634): a contact's refusal with each body by `name` (THE sentence; Display numbers them); None for every
+    /// other refusal.
+    pub fn contact_words(&self, name: &dyn Fn(usize) -> String) -> Option<String> {
+        use alloc::format;
+        Some(match self {
+            FeaError::Contact { bodies: [a, b], what } => format!("Contact: between {} and {}: {what}", name(*a), name(*b)),
+            FeaError::ContactLoose { body, modes } => {
+                let how: alloc::vec::Vec<String> = modes.iter().map(|m| format!("{m}")).collect();
+                format!("ContactLoose: {} is not held: {}; a face that slides holds only straight across itself, so add a support that stops it", name(*body), how.join("; "))
+            }
+            FeaError::ContactLifts { body } => {
+                format!("ContactLifts: the loads pull {} off the faces it rests on and nothing else holds it; add a support, or turn the load", name(*body))
+            }
+            FeaError::ContactSlid { bodies: [a, b], by, width } => format!(
+                "ContactSlid: {} and {} slide {by:.3} mm over each other, more than {:.0} % of the {width:.3} mm their narrowest shared face is wide; this study is for faces that stay about where they are drawn",
+                name(*a),
+                name(*b),
+                100.0 * contact::MOST_SLIDE
+            ),
+            FeaError::ContactNotSettled { passes, flips } => format!(
+                "ContactNotSettled: after {passes} solves {flips} places on the contact faces still change between pressed and open; no answer is given (a finer mesh there, or a support that holds the loose body, can help)"
+            ),
+            _ => return None,
+        })
     }
 }
 
@@ -244,6 +284,11 @@ impl fmt::Display for FeaError {
                 face.to_word(),
                 to + 1
             ),
+            FeaError::Contact { .. }
+            | FeaError::ContactLoose { .. }
+            | FeaError::ContactLifts { .. }
+            | FeaError::ContactSlid { .. }
+            | FeaError::ContactNotSettled { .. } => f.write_str(&self.contact_words(&|b| alloc::format!("body {}", b + 1)).unwrap_or_default()),
             FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
             FeaError::NodeOutOfRange { element, slot, node, nodes } => {

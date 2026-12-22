@@ -631,7 +631,8 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
                 let mut best = (f64::INFINITY, usize::MAX);
                 for (i, x) in a.nodes.iter().enumerate() {
                     let d = x.dist(at);
-                    if d < best.0 {
+                    // Bodies in contact have a node each at one place: the support's own body's (SR1634).
+                    if d < best.0 || d == best.0 && s.parts.is_some_and(|p| p.owns("support", si, i)) {
                         best = (d, i);
                     }
                 }
@@ -658,8 +659,8 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
     Ok(Frames { nodes, faces: Faces { loads: load_tris, fits: load_fits }, moved, fits })
 }
 
-/// Refuse `Disconnected { pieces }` when the elements form more than one body (union-find over shared nodes).
-pub(crate) fn connected(a: &Active) -> Result<(), FeaError> {
+/// Each node's piece of the mesh (union-find over shared nodes), numbered from 0 by its first node; `u32::MAX` in no element.
+pub(crate) fn pieces(a: &Active) -> Vec<u32> {
     let mut parent: Vec<usize> = (0..a.nodes.len()).collect();
     fn root(p: &mut [usize], mut i: usize) -> usize {
         while p[i] != i {
@@ -680,12 +681,26 @@ pub(crate) fn connected(a: &Active) -> Result<(), FeaError> {
             }
         }
     }
-    let mut pieces = 0;
+    let mut out = vec![u32::MAX; a.nodes.len()];
+    let mut next = 0;
     for i in 0..a.nodes.len() {
-        if used[i] && root(&mut parent, i) == i {
-            pieces += 1;
+        if used[i] {
+            // A root is the least node of its piece, so it is numbered first.
+            let r = root(&mut parent, i);
+            if r == i {
+                out[i] = next;
+                next += 1;
+            } else {
+                out[i] = out[r];
+            }
         }
     }
+    out
+}
+
+/// Refuse `Disconnected { pieces }` when the elements form more than one body.
+pub(crate) fn connected(a: &Active) -> Result<(), FeaError> {
+    let pieces = pieces(a).into_iter().filter(|&p| p != u32::MAX).max().map_or(0, |p| p as usize + 1);
     if pieces > 1 { Err(FeaError::Disconnected { pieces }) } else { Ok(()) }
 }
 
@@ -704,17 +719,19 @@ pub(crate) fn centre(a: &Active) -> (Vec3, f64) {
 /// [`crate::free_modes`]).
 pub(crate) fn rigid_modes(a: &Active, fr: &Frames, tol: Tol) -> Vec<FreeMode> {
     let (c, l) = centre(a);
+    modes_of(fr.nodes.iter().enumerate().flat_map(|(i, nf)| nf.d[..nf.n].iter().map(move |d| (*d, a.nodes[i]))), c, l, tol)
+}
+
+/// [`rigid_modes`] of the held (direction, place) `rows` about `c` at the size `l`.
+pub(crate) fn modes_of(rows: impl Iterator<Item = (Vec3, Vec3)>, c: Vec3, l: f64, tol: Tol) -> Vec<FreeMode> {
     let l = if l > 0.0 { l } else { 1.0 };
     let mut g = [0.0f64; 36];
-    for (i, nf) in fr.nodes.iter().enumerate() {
-        let r = a.nodes[i] - c;
-        for d in &nf.d[..nf.n] {
-            let m = r.cross(*d) * (1.0 / l);
-            let row = [d.x, d.y, d.z, m.x, m.y, m.z];
-            for p in 0..6 {
-                for q in 0..6 {
-                    g[6 * p + q] += row[p] * row[q];
-                }
+    for (d, x) in rows {
+        let m = (x - c).cross(d) * (1.0 / l);
+        let row = [d.x, d.y, d.z, m.x, m.y, m.z];
+        for p in 0..6 {
+            for q in 0..6 {
+                g[6 * p + q] += row[p] * row[q];
             }
         }
     }

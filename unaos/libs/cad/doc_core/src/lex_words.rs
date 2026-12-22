@@ -142,3 +142,38 @@ pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<It
         _ => Ok(Vec::new()),
     }
 }
+
+// ---- FEA-CONTACT (SR1636): two bodies that touch without being glued ----
+
+/// `contact <id> study= of=[a b] [kind=slide] [interference= | clearance=]` past its id: two bodies, different (`SameBody`,
+/// `ContactBodies`); the fit one of the two and over zero (`ContactFit`, `BadValue`). Whether the study holds the bodies is
+/// replay's to say.
+pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
+    let line = f.line;
+    let study = f.target(st, "study", Kind::Study)?;
+    let v = f.req("of")?;
+    let Val::List(xs) = &v.val else { return Err(Refusal { line, col: v.col, what: What::ContactBodies { contact: id.0, found: 1 } }) };
+    let of = xs.iter().map(|x| st.body(x, "of", line)).collect::<Result<Vec<_>, _>>()?;
+    let found = of.len();
+    let Ok(of) = <[String; 2]>::try_from(of) else { return Err(Refusal { line, col: v.col, what: What::ContactBodies { contact: id.0, found } }) };
+    if of[0] == of[1] {
+        return Err(Refusal { line, col: v.col, what: What::SameBody(of[0].clone()) });
+    }
+    let slides = match f.opt("kind") {
+        None => false,
+        Some(k) if matches!(&k.val, Val::Word(w) if w == "slide") => true,
+        Some(k) => return Err(bad(&k, "kind", line)),
+    };
+    let mut fit = |k: &'static str| -> Result<Option<f64>, Refusal> {
+        let Some(v) = f.opt(k) else { return Ok(None) };
+        let x = num(&v, k, line)?;
+        if x > 0.0 { Ok(Some(x)) } else { Err(bad(&v, k, line)) }
+    };
+    let (interference, clearance) = (fit("interference")?, fit("clearance")?);
+    if interference.is_some() && clearance.is_some() {
+        return Err(Refusal { line, col: id.1, what: What::ContactFit { contact: id.0 } });
+    }
+    f.done()?;
+    let id = st.declare(id, line, Kind::Analysis, None)?;
+    Ok(Stmt::Contact { id, study, of, slides, interference, clearance })
+}

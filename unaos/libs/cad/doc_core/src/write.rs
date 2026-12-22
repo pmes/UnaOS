@@ -561,6 +561,21 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 K::Temperature(t) => w.f("temperature", *t),
             }
         }
+        // FEA-CONTACT (SR1636)
+        Stmt::Contact { id, study, of, slides, interference, clearance } => {
+            w.head("contact", id);
+            w.w("study", study);
+            w.w("of", &format!("[{}]", of.join(" ")));
+            if *slides {
+                w.w("kind", "slide");
+            }
+            if let Some(x) = interference {
+                w.f("interference", *x);
+            }
+            if let Some(x) = clearance {
+                w.f("clearance", *x);
+            }
+        }
         // FEA-MULTIMATERIAL (SR1587): the study's bodies in its `of=`, a support's or load's body last.
         Stmt::Bodies { stmt: inner, more } => match &**inner {
             Stmt::Study { .. } => {

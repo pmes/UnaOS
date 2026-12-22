@@ -23,6 +23,7 @@
 //! stage's bytes are exact and checked before what they count is allocated. Whichever road ran, the TRUE relative
 //! residual |K_ff u − f| / |f| is recomputed afterwards with `SymCsr::mul`, never taken from a recurrence.
 
+use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -63,6 +64,23 @@ const F: usize = core::mem::size_of::<f64>();
 /// time. The progress words keep their own scale, `study::WORK_SECONDS`.)
 pub const ENVELOPE_FLOPS: f64 = 7e8;
 
+/// FEA-CONTACT (SR1634): [`ENVELOPE_FLOPS`] of ONE pass of a study with a contact. CHOSEN, not derived: about 6 s a pass, so
+/// the most the direct road can lose stays small beside what it saves where the cells are stretched. MEASURED
+/// (tests/contact.rs, release, one pass):
+///
+/// | study | DOF | multiply-adds | direct | smoothed aggregation |
+/// |---|---|---|---|---|
+/// | solid blocks | 13,182 | 2.3e9 | 1.6 s | 0.6 s |
+/// | solid blocks | 41,154 | 3.5e10 | 20.8 s | 2.8 s |
+/// | solid blocks | 146,334 | 6.9e11 | about 400 s (from its work, not run) | 14.5 s |
+/// | Hertz, a flat stretched mesh | 34,821 | 2.5e9 | 2.7 s | 22 s |
+pub const CONTACT_FLOPS: f64 = 1e10;
+
+/// The most work `Road::Auto` gives the direct road on `s`.
+fn most_flops(s: &Study) -> f64 {
+    if s.contacts.is_some() { CONTACT_FLOPS } else { ENVELOPE_FLOPS }
+}
+
 /// FEAROUNDHOLE (LEDGER SR1407): the IC(0) diagonal shifts PCG tries in order after a breakdown (the diagonal scaled by
 /// 1 + alpha; geom_core `solve_pcg_watched`). Measured: the SR1349 lug (swept, h 5) breaks down unshifted and holds at
 /// 1e-3 (573 iterations, 0.59 s; block-Jacobi 2,006, 0.82 s); three round holes in the cantilever hold at 1e-1 (868
@@ -99,6 +117,8 @@ pub(crate) struct Solved {
     /// Σ_i |(K_fc ū_c)_i| over the nodes (the free part, per node): the LIFTING forces the prescribed motion puts on
     /// the free system, which PCG's stop is relative to (zero when nothing is prescribed). The balance's scale.
     pub lift: f64,
+    /// FEA-CONTACT (SR1634): what the contact faces carry (None: no contact).
+    pub contact: Option<alloc::boxed::Box<crate::contact::Settled>>,
 }
 
 fn rot_t(q: &Option<geom_core::Mat3>, v: Vec3) -> Vec3 {
@@ -290,10 +310,10 @@ pub(crate) fn constrained(
 /// most [`ENVELOPE_FLOPS`] (the boundary included; FEAROUNDHOLE SR1407: until then Auto looked at bytes alone and took a
 /// 22-minute factor for one round hole), else PCG; `needed = None` (its plan alone did not fit) is PCG. Pure, so every
 /// outcome and both boundaries are unit-tested; tests/auto_road.rs and tests/road_cost.rs reach them through studies.
-pub(crate) fn choose_road(road: Road, needed: Option<usize>, left: usize, flops: f64) -> Road {
+pub(crate) fn choose_road(road: Road, needed: Option<usize>, left: usize, flops: f64, most: f64) -> Road {
     match road {
         Road::Auto => match needed {
-            Some(b) if b <= left && flops <= ENVELOPE_FLOPS => Road::Envelope,
+            Some(b) if b <= left && flops <= most => Road::Envelope,
             _ => Road::Pcg,
         },
         r => r,
@@ -321,8 +341,32 @@ pub(crate) fn solve(
         FeaError::Solve(SolveRefusal::TooLarge { bytes, .. }) => too_large(base.saturating_add(bytes)),
         e => e,
     })?;
-    let k = asm.k;
-    let mut peak = base.saturating_add(asm.bytes);
+    let peak = base.saturating_add(asm.bytes);
+    match s.contacts {
+        // FEA-CONTACT (SR1634): the passes, each one solve of [`on_k`].
+        Some(c) => crate::contact::settle(s, a, fr, c, asm.k, f, base, peak, watch),
+        None => on_k(s, a, fr, asm.k, f, base, peak, &BTreeMap::new(), watch),
+    }
+}
+
+/// [`solve`] past the assembly, on the stiffness `k` (its own, or a contact's Tᵀ K T, whose `empty` directions at some nodes
+/// carry a diagonal alone and no rigid motion); `peak` the figure so far.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn on_k(
+    s: &Study,
+    a: &Active,
+    fr: &Frames,
+    k: SymCsr,
+    f: &[f64],
+    base: usize,
+    peak: usize,
+    empty: &BTreeMap<usize, [[f64; 3]; 3]>,
+    watch: &mut dyn FnMut(Progress) -> bool,
+) -> Result<Solved, FeaError> {
+    let elements = a.elements();
+    let n = a.dofs();
+    let too_large = |bytes: usize| FeaError::TooLarge { elements, dofs: n, bytes, budget: s.budget };
+    let mut peak = peak;
     let nodes = a.nodes.len();
     let moving = fr.moved.is_some();
     let side = nodes
@@ -437,7 +481,7 @@ pub(crate) fn solve(
             }
             Err(e) => return Err(FeaError::Solve(e)),
         };
-        if k_flops > ENVELOPE_FLOPS {
+        if k_flops > most_flops(s) {
             road = Road::Pcg;
         }
     }
@@ -478,7 +522,7 @@ pub(crate) fn solve(
             };
             let needed = plan.as_ref().map(|x| x.bytes.saturating_add(solve_vectors));
             let flops = plan.as_ref().map_or(f64::INFINITY, |x| x.flops);
-            road = choose_road(Road::Auto, needed, rem, flops);
+            road = choose_road(Road::Auto, needed, rem, flops, most_flops(s));
             if let (Road::Envelope, Some(plan)) = (road, plan) {
                 let fac = factor_watched(&kc, plan, rem, watch)?;
                 peak = peak.max(held_now.saturating_add(fac.bytes()));
@@ -497,7 +541,7 @@ pub(crate) fn solve(
         (Road::Pcg, Some(Precond::Sa)) => {
             let kc = kc_nat.take().ok_or(FeaError::Solve(SolveRefusal::Parameter { name: "road" }))?;
             let held_now = held_k.saturating_add(SymCsr::csr_bytes(n, kc.nnz()));
-            match sa_road(s, &kc, &fp, a.nodes, &qs, &held, held_now, watch, &too_large) {
+            match sa_road(s, &kc, &fp, a.nodes, &qs, &held, empty, held_now, watch, &too_large) {
                 Ok((sol, setup, stage)) => {
                     peak = peak.max(setup);
                     (kc, fp, sol, None, stage)
@@ -619,7 +663,7 @@ pub(crate) fn solve(
         u[3 * i + 1] = g.y;
         u[3 * i + 2] = g.z;
     }
-    Ok(Solved { u, k, road, precond, fell_back, floor_abs, backward, stopped_at_floor, free: n - constrained_dofs, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift })
+    Ok(Solved { u, k, road, precond, fell_back, floor_abs, backward, stopped_at_floor, free: n - constrained_dofs, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift, contact: None })
 }
 
 /// The IC(0) road (VUGFEASTREAM): K's reverse Cuthill-McKee order, Kc written in it, PCG with IC(0) and the shift
@@ -684,6 +728,7 @@ fn sa_road(
     nodes: &[Vec3],
     qs: &[Option<geom_core::Mat3>],
     held: &[bool],
+    empty: &BTreeMap<usize, [[f64; 3]; 3]>,
     held_now: usize,
     watch: &mut dyn FnMut(Progress) -> bool,
     too_large: &dyn Fn(usize) -> FeaError,
@@ -710,6 +755,10 @@ fn sa_road(
             3 => Vec3::new(0.0, -p.z, p.y),
             4 => Vec3::new(p.z, 0.0, -p.x),
             _ => Vec3::new(-p.y, p.x, 0.0),
+        };
+        let g = match empty.get(&i) {
+            None => g,
+            Some(q) => g - Vec3::new(q[0][0] * g.x + q[0][1] * g.y + q[0][2] * g.z, q[1][0] * g.x + q[1][1] * g.y + q[1][2] * g.z, q[2][0] * g.x + q[2][1] * g.y + q[2][2] * g.z),
         };
         let l = rot_t(&qs[i], g);
         [l.x, l.y, l.z][r % 3]
@@ -757,15 +806,20 @@ mod tests {
 
     #[test]
     fn auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not() {
-        assert_eq!(choose_road(Road::Auto, Some(100), 101, 0.0), Road::Envelope);
-        assert_eq!(choose_road(Road::Auto, Some(100), 100, 0.0), Road::Envelope, "the boundary fits");
-        assert_eq!(choose_road(Road::Auto, Some(101), 100, 0.0), Road::Pcg);
-        assert_eq!(choose_road(Road::Auto, None, usize::MAX, 0.0), Road::Pcg, "an ordering that did not fit");
-        assert_eq!(choose_road(Road::Envelope, Some(usize::MAX), 0, f64::INFINITY), Road::Envelope, "an explicit road is kept");
-        assert_eq!(choose_road(Road::Pcg, Some(0), usize::MAX, 0.0), Road::Pcg);
+        assert_eq!(choose_road(Road::Auto, Some(100), 101, 0.0, super::ENVELOPE_FLOPS), Road::Envelope);
+        assert_eq!(choose_road(Road::Auto, Some(100), 100, 0.0, super::ENVELOPE_FLOPS), Road::Envelope, "the boundary fits");
+        assert_eq!(choose_road(Road::Auto, Some(101), 100, 0.0, super::ENVELOPE_FLOPS), Road::Pcg);
+        assert_eq!(choose_road(Road::Auto, None, usize::MAX, 0.0, super::ENVELOPE_FLOPS), Road::Pcg, "an ordering that did not fit");
+        assert_eq!(choose_road(Road::Envelope, Some(usize::MAX), 0, f64::INFINITY, super::ENVELOPE_FLOPS), Road::Envelope, "an explicit road is kept");
+        assert_eq!(choose_road(Road::Pcg, Some(0), usize::MAX, 0.0, super::ENVELOPE_FLOPS), Road::Pcg);
         // FEAROUNDHOLE (SR1407): the cost boundary, inclusive, bytes fitting.
         let at = super::ENVELOPE_FLOPS;
-        assert_eq!(choose_road(Road::Auto, Some(1), 1, at), Road::Envelope, "the cost boundary admits the envelope");
-        assert_eq!(choose_road(Road::Auto, Some(1), 1, f64::from_bits(at.to_bits() + 1)), Road::Pcg, "one ulp past it is PCG");
+        assert_eq!(choose_road(Road::Auto, Some(1), 1, at, super::ENVELOPE_FLOPS), Road::Envelope, "the cost boundary admits the envelope");
+        assert_eq!(choose_road(Road::Auto, Some(1), 1, f64::from_bits(at.to_bits() + 1), super::ENVELOPE_FLOPS), Road::Pcg, "one ulp past it is PCG");
+        // FEA-CONTACT (SR1634): a contact's own boundary, inclusive, and the bytes still first.
+        let most = super::CONTACT_FLOPS;
+        assert_eq!(choose_road(Road::Auto, Some(1), 1, most, most), Road::Envelope);
+        assert_eq!(choose_road(Road::Auto, Some(1), 1, f64::from_bits(most.to_bits() + 1), most), Road::Pcg, "past a contact's work");
+        assert_eq!(choose_road(Road::Auto, Some(2), 1, 0.0, most), Road::Pcg, "past the bytes");
     }
 }

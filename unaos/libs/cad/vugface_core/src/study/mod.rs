@@ -272,7 +272,7 @@ pub enum Outcome {
     /// The trust in the peak, and in the peak read away from the places left out (SR1589).
     Checked((PeakTrust, Option<PeakTrust>)),
     /// FEA-MULTIMATERIAL (SR1588): each body's, of a study over several.
-    CheckedBodies(Vec<PeakTrust>),
+    CheckedBodies(doc_core::CheckedBodies),
     /// FEA-KINDS (SR1495).
     Kind(Result<Box<KindSolved>, StudyFault>),
     KindChecked(KindCheck),

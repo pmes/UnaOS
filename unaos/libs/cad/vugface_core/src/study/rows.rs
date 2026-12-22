@@ -82,7 +82,7 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
         Some(Stmt::Study { kind: Some(k), modes, .. }) => format!(" {};", doc_core::StudyKind::fea(Some(*k), *modes).words()),
         _ => String::new(),
     };
-    out.push(row(RowKind::Study, format!("study {id} of {}:{kind} element size h {} mm, {curves}{others}{}", bonded::names(doc, &id, &of), plain(h), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
+    out.push(row(RowKind::Study, format!("study {id} of {}:{kind} element size h {} mm, {curves}{others}{}{}", bonded::names(doc, &id, &of), plain(h), bonded::contacts(doc, &id, &failed), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
     out.push(match material_of(doc, &of) {
         Some((_, mid, lib)) => row(RowKind::Material, format!("material {mid}: {}{}", material_line(&lib), bonded::materials(doc, &id)), false),
         None => row(RowKind::Material, "material: none (Enter to choose)".into(), false),

@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/doc_core/src/study_bonded.rs
+- if touches(s, item, *index, *to)
++ if false && touches(s, item, *index, *to)
+cargo test -p doc_core --test study_contact -- cannot_be
+
+test a_contact_that_cannot_be_is_refused_in_the_documents_names ... FAILED
+thread 'a_contact_that_cannot_be_is_refused_in_the_documents_names' (8935) panicked at unaos/libs/cad/doc_core/tests/study_contact.rs:126:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 2.25s
+
+GluedFace: load f (line 21) is on the face [swept extrude sleevei], which is glued to shaft: it is inside the assembly, so nothing outside can hold or push it
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

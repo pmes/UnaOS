@@ -61,6 +61,8 @@ pub enum Kind {
     Corner { degrees: f64 },
     /// The edge of a bond between unlike materials.
     Bond,
+    /// The rim of a contact (SR1634): what presses ends there, and an unlike or a gripping partner's stress has no bound.
+    Contact,
     /// The rim of a held face, or a held point (no face).
     Held,
 }
@@ -85,6 +87,8 @@ pub(crate) struct Bonds {
     /// Every glued face (an inside corner between two of them is filled), and those glued to an unlike material.
     pub glued: Vec<Id>,
     pub unlike: Vec<Id>,
+    /// Those of `unlike` that touch without being glued.
+    pub touch: Vec<Id>,
     /// Sharp inside edges the assembly makes where no one body has one: (its two corner nodes, degrees, its faces).
     pub corners: Vec<([u32; 2], f64, Vec<Id>)>,
 }
@@ -232,7 +236,8 @@ pub(crate) fn settle_in(s: &Study, r: &StudyResult, bonds: &Bonds, hard: &dyn Fn
         let pair = |a: Id, b: Id| if a <= b { vec![a, b] } else { vec![b, a] };
         let (uf, ug) = (bonds.unlike.contains(&f), bonds.unlike.contains(&g));
         if (uf || ug) && !(uf && ug && (e.degrees - 180.0).abs() <= INSIDE_CORNER_DEG) {
-            add(Kind::Bond, pair(f, g), seg);
+            let kind = if bonds.touch.contains(&f) || bonds.touch.contains(&g) { Kind::Contact } else { Kind::Bond };
+            add(kind, pair(f, g), seg);
         } else if e.degrees > sharp && !(bonds.glued.contains(&f) && bonds.glued.contains(&g)) {
             add(Kind::Corner { degrees: e.degrees }, pair(f, g), seg);
         }
@@ -347,7 +352,8 @@ pub(crate) fn settle_in(s: &Study, r: &StudyResult, bonds: &Bonds, hard: &dyn Fn
     places.sort_by_key(|p| match p.kind {
         Kind::Corner { .. } => 0,
         Kind::Bond => 1,
-        Kind::Held => 2,
+        Kind::Contact => 2,
+        Kind::Held => 3,
     });
     let mut at_faces: Vec<Id> = m.boundary.iter().filter(|b| b.nodes.contains(&(worst.node as u32))).map(|b| b.face).collect();
     at_faces.sort();
@@ -440,6 +446,10 @@ impl Settled {
         let bonds = self.of(Kind::Bond);
         if !bonds.is_empty() {
             parts.push(format!("the edge of the bond on {}", list(&cover(&bonds).into_iter().map(face).collect::<Vec<_>>())));
+        }
+        let rims = self.of(Kind::Contact);
+        if !rims.is_empty() {
+            parts.push(format!("the rim of the contact on {}", list(&cover(&rims).into_iter().map(face).collect::<Vec<_>>())));
         }
         let held = self.of(Kind::Held);
         let mut faces: Vec<Id> = held.iter().filter_map(|p| p.first().copied()).collect();

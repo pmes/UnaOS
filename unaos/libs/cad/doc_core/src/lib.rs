@@ -82,10 +82,13 @@
 //!   source an edit removed is a `Failure` at its line (`Fault::NoSuchFace`, `AmbiguousFace`, `SourceGone`), the fix
 //!   card's road, never a drop. Read refusals `SecondMaterial`, `NoMaterial` (naming the operand bodies' materials),
 //!   `LoadKind`; an older build refuses the four verbs `UnknownVerb`, the format stays version 1.
-//! * VUG-HOLE-FEATURE (SR1560): [`Stmt::Hole`], a plain, counterbored or countersunk hole in one statement ([`hole`]).
 //! * FEA-MULTIMATERIAL (SR1587): `study <id> of=[a b ...]` is a stress study of bodies GLUED where they touch, each with
 //!   its own earlier `material`; a support or load takes `body=<id>` when its face word names a face on more than one of
 //!   them ([`Stmt::Bodies`]). `of=<body>` reads and writes as before.
+//! * FEA-CONTACT (SR1636): `contact <id> study=<id> of=[a b] [kind=slide] [interference=<mm> | clearance=<mm>]`: two bodies of
+//!   the study touch without being glued. They grip (no sliding while pressed) unless `kind=slide`; the interference or the
+//!   clearance is on the DIAMETER of the round face they share ([`Stmt::Contact`]).
+//! * VUG-HOLE-FEATURE (SR1560): [`Stmt::Hole`], a plain, counterbored or countersunk hole in one statement ([`hole`]).
 //! * VUGSTUDYSOLVE (SR1371): [`solve_study`] — a [`StudyOut`] meshed (volmesh_core's swept road when the body still is one
 //!   sweep, else the general road) and solved by fea_core under the CALLER's [`Limits`] (the machine's element count and
 //!   bytes, the mesh's heap included), each capped further by the document's optional `elements=` / `budget=`; a refusal
@@ -148,7 +151,7 @@ pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLV
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
 pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECAST_SPREAD, forecast_study, forecast_words}; // VOLMESH-FORECAST (SR1542)
 pub use study::meshed_words; // VOLMESH-LIP (SR1565)
-pub use study::{SolvedBody, check_bodies}; // FEA-MULTIMATERIAL (SR1588)
+pub use study::{CheckedBodies, SolvedBody, SolvedContact, check_bodies}; // FEA-MULTIMATERIAL (SR1588)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
@@ -365,6 +368,9 @@ pub enum Stmt {
     /// body, needed when the face word names a face on more than one of the study's bodies. Every other field is the
     /// statement's own, unchanged; a [`Stmt::Driven`] wraps this. An older build refuses `of=[..]` and `body=` by name.
     Bodies { stmt: Box<Stmt>, more: Vec<String> },
+    /// FEA-CONTACT (SR1636): `contact <id> study=<id> of=[a b] [kind=slide] [interference=<mm> | clearance=<mm>]`, `of` two
+    /// bodies of the study that touch. An older build refuses it `UnknownVerb`; without one, touching bodies are glued.
+    Contact { id: String, study: String, of: [String; 2], slides: bool, interference: Option<f64>, clearance: Option<f64> },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
     /// None for gravity.
     Load { id: String, study: String, kind: LoadKind, face: Option<String> },
@@ -551,6 +557,7 @@ impl Stmt {
             Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
             Stmt::Shell { id, .. } => Some(id), // SHELL (SR1552)
             Stmt::Hole { id, .. } => Some(id), // VUG-HOLE-FEATURE (SR1560)
+            Stmt::Contact { id, .. } => Some(id), // FEA-CONTACT (SR1636)
             Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } => Some(id), // VUGSTUDY (SR1370)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
@@ -623,6 +630,7 @@ impl Stmt {
             // sources, not dependencies: the VUGDOCNAMES rule).
             Stmt::Material { of, .. } | Stmt::Study { of, .. } => alloc::vec![of.as_str()],
             Stmt::Support { study, .. } | Stmt::Load { study, .. } => alloc::vec![study.as_str()],
+            Stmt::Contact { study, of, .. } => alloc::vec![study.as_str(), of[0].as_str(), of[1].as_str()],
             Stmt::Sketch { .. }
             | Stmt::Machine(_)
             | Stmt::Axis(_)
@@ -761,6 +769,10 @@ pub enum What {
     ModesOnStatic { study: String },
     /// FEA-MULTIMATERIAL (SR1587): `kind=` on a study over several bodies: only the stress study takes them.
     KindOfSeveral { study: String, kind: String },
+    /// FEA-CONTACT (SR1636): `of=` of a contact that is not two bodies.
+    ContactBodies { contact: String, found: usize },
+    /// FEA-CONTACT (SR1636): an interference and a clearance on one contact.
+    ContactFit { contact: String },
 }
 
 // The word tables: one per enum, read by word and written by value (the ONE spelling of each).
@@ -842,10 +854,12 @@ impl core::fmt::Display for Refusal {
                 }
                 write!(f, "; write `material <id> of={body} lib=<library id>` before the study")
             }
+            What::KindOfSeveral { study, kind } => write!(f, "KindOfSeveral: study {study} is of several bodies and kind={kind}; a frequency or buckling study takes one body"),
+            What::ContactBodies { contact, found } => write!(f, "ContactBodies: contact {contact} is between two bodies, and of= names {found}; write of=[<body> <body>]"),
+            What::ContactFit { contact } => write!(f, "ContactFit: contact {contact} has both interference= and clearance=; a fit is tight or loose, so keep one"),
+            What::SameBody(b) => write!(f, "SameBody: body {b} is named twice; name each body once"),
             What::UnknownStd(name) => write!(f, "UnknownStd: no size {name} in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>"),
             What::HoleKeys(s) => write!(f, "HoleKeys: {s}"),
-            What::KindOfSeveral { study, kind } => write!(f, "KindOfSeveral: study {study} is of several bodies and kind={kind}; a frequency or buckling study takes one body"),
-            What::SameBody(b) => write!(f, "SameBody: body {b} is named twice; name each body once"),
             What::Modes { study, asked } => write!(f, "Modes: study {study} asks for {asked} modes; a study takes 1 to 20"),
             What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::LoadKind { load, found } => write!(

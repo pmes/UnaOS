@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- Err(FeaError::Solve(_)) if s.road != Road::Envelope => {
++ Err(FeaError::Solve(_)) if false && s.road != Road::Envelope => {
+cargo test -p fea_core --test contact -- too_many
+
+test too_many_passes_and_a_stop_are_refusals ... FAILED
+thread 'too_many_passes_and_a_stop_are_refusals' (21525) panicked at unaos/libs/cad/fea_core/tests/contact.rs:252:23:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.31s
+
+called `Result::unwrap()` on an `Err` value: Solve(NotConverged { iterations: 2, residual: 0.2027474881518297 })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

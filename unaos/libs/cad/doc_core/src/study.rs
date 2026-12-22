@@ -150,6 +150,10 @@ pub struct Solved {
     /// for one body; None when no place is named, and `result` and `peak` are the answer as they stand (they are the raw
     /// field's either way). A body of several carries its own (`answer.settled`).
     pub away: Option<Away>,
+    /// FEA-CONTACT (SR1636): what each contact of the study carries, in the document's order.
+    pub contacts: Vec<SolvedContact>,
+    /// Two of its bodies are glued (a touch no contact names).
+    pub glued: bool,
 }
 
 /// [`Solved::away`]: the settled figures and how far THEIR peak can be trusted.
@@ -296,7 +300,7 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
     let (peak, away) = trusts(s, &mesh, &result, settled.as_ref(), tol, &levels);
     let reactions = fea_core::reaction::reactions(&s.study(mesh.mesh(), 0, tol), &result);
     let away = settled.zip(away).map(|(settled, peak)| Away { settled, peak });
-    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away })
+    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away, contacts: Vec::new(), glued: false })
 }
 
 /// FEA-PEAK-ESTIMATE (LEDGER SR1428): THE CHECK OF A SOLVED STUDY'S PEAK, on request: the same study on a mesh at twice
@@ -308,7 +312,7 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
 pub fn check_peak(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> (PeakTrust, Option<PeakTrust>) {
     // FEA-MULTIMATERIAL (SR1588): over several bodies the one the result shows, the lowest factor of safety's.
     if !s.others.is_empty() {
-        let mut all = check_bodies(s, solved, limits, tol, third, watch);
+        let mut all = check_bodies(s, solved, limits, tol, third, watch).peaks;
         return (all.swap_remove(bonded::shown(&solved.bodies)), None);
     }
     let levels = levels(s, &solved.mesh, &solved.result, limits, tol, None, third, watch);
@@ -1037,6 +1041,11 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
     Some(volmesh_core::general_forecast(&s.body, &params, &field, tol).map(|fc| spelled_forecast(s, fc)))
 }
 
+// FEA-MULTIMATERIAL (SR1588): a study over several bodies, in its own file.
+#[path = "study_bonded.rs"]
+mod bonded;
+pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, check_bodies};
+
 /// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a
 /// slot's, a part-way flat's), so a mesher refusal there is said as what it means for the part today.
 fn cut_at(b: &brep_core::Brep, id: brep_core::Id) -> bool {
@@ -1049,8 +1058,3 @@ fn cut_at(b: &brep_core::Brep, id: brep_core::Id) -> bool {
     };
     b.coedges.iter().any(|c| edges.contains(&(c.edge as usize)) && brep_core::trim::is_cut(b, b.loops[c.loop_ as usize].face))
 }
-
-// FEA-MULTIMATERIAL (SR1588): a study over several bodies, in its own file.
-#[path = "study_bonded.rs"]
-mod bonded;
-pub use bonded::{SolvedBody, check_bodies};

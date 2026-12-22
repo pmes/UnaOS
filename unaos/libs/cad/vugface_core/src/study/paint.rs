@@ -83,8 +83,7 @@ impl Said<'_> {
         }
         let (e, from) = match &self.trust.check {
             Check::Done { estimate, .. } => (*estimate, EstimateFrom::Check),
-            // One body with no place named says what it said (MEASURE condition 6).
-            Check::Moved { .. } if left.is_some() => (self.trust.patch_gap, EstimateFrom::Moved),
+            Check::Moved { .. } => (self.trust.patch_gap, EstimateFrom::Moved),
             _ => (self.trust.patch_gap, EstimateFrom::PatchGap),
         };
         let places = self.settled.filter(|_| left.is_some());

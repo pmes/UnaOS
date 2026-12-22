@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/fea_core/src/result.rs
+- pub(crate) const FOLDED: f64 = 0.05;
++ pub(crate) const FOLDED: f64 = 0.0;
+cargo test --release -p doc_core --test study_contact -- --ignored vanishes
+
+test a_stress_is_not_read_where_an_elements_map_vanishes ... FAILED
+thread 'a_stress_is_not_read_where_an_elements_map_vanishes' (9080) panicked at unaos/libs/cad/doc_core/tests/study_contact.rs:145:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 3.99s
+
+675.9954935998799
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

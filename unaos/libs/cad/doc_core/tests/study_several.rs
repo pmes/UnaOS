@@ -138,7 +138,7 @@ fn the_document_solves_and_answers_each_body_by_its_own_yield() {
     let x = r.reactions.as_ref().unwrap();
     assert!((x.supports[0].force.z - 5000.0).abs() < 1e-4, "{:?}", x.supports[0]);
     // The check on request, with a third level, says one trust per body.
-    let t = doc_core::check_bodies(&s, &r, LIMITS, Tol::DEFAULT, false, &mut |_| true);
+    let t = doc_core::check_bodies(&s, &r, LIMITS, Tol::DEFAULT, false, &mut |_| true).peaks;
     assert_eq!(t.len(), 2);
     assert_eq!(t[0], r.bodies[0].peak);
     // Stopped, nothing is held.
@@ -190,6 +190,10 @@ fn every_evidence_document_writes_as_before() {
     let mut digest = 0xcbf29ce484222325u64;
     for p in &files {
         let text = std::fs::read_to_string(p).unwrap();
+        // A part drawn in the new words themselves (this arc's own) is not the corpus.
+        if text.contains(" of=[") {
+            continue;
+        }
         let d = match read(&text) {
             Ok(d) => d,
             Err(e) => {

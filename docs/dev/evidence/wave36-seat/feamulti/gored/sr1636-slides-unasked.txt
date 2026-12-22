@@ -1,0 +1,17 @@
+RED
+unaos/libs/cad/doc_core/src/lex_words.rs
+- None => false,
+        Some(k) if matches!(&k.val, Val::Word(w) if w == "slide")
++ None => true,
+        Some(k) if matches!(&k.val, Val::Word(w) if w == "slide")
+cargo test -p doc_core --test study_contact -- reads_writes
+
+test a_contact_reads_writes_and_replays ... FAILED
+thread 'a_contact_reads_writes_and_replays' (8690) panicked at unaos/libs/cad/doc_core/tests/study_contact.rs:40:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch shafts o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point shafto sketch=shafts x=0 y=0
+circle shaftb sketch=shafts centre=shafto r=8
+restored byte for byte

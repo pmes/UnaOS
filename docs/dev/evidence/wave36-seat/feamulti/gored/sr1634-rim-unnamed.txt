@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/fea_core/src/bonded.rs
+- || touch(i, j);
++ ;
+cargo test -p fea_core --test contact -- pulled_off
+
+test a_body_that_is_loose_or_pulled_off_is_named ... FAILED
+thread 'a_body_that_is_loose_or_pulled_off_is_named' (21233) panicked at unaos/libs/cad/fea_core/tests/contact.rs:149:5:
+assertion failed: r.bodies.iter().all(|b|
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.79s
+
+assertion failed: r.bodies.iter().all(|b|
+        b.settled.as_ref().is_some_and(|x|
+                x.places.iter().any(|p|
+                        p.kind == fea_core::settled::Kind::Contact)))
+restored byte for byte

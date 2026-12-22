@@ -1,0 +1,36 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch ls o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point la sketch=ls x=-12 y=-10
+point lb sketch=ls x=40 y=-10
+point lc sketch=ls x=40 y=10
+point ld sketch=ls x=-12 y=10
+line l1 sketch=ls a=la b=lb
+line l2 sketch=ls a=lb b=lc
+line l3 sketch=ls a=lc b=ld
+line l4 sketch=ls a=ld b=la
+point lo sketch=ls x=0 y=0
+circle lh sketch=ls centre=lo r=5
+extrude lug sketch=ls outer=l1 dir=[0 0 1] length=6
+sketch pins o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point pino sketch=pins x=0 y=0
+circle pinb sketch=pins centre=pino r=5
+extrude pin sketch=pins outer=pinb dir=[0 0 1] length=6
+sketch tops o=[0 0 6] z=[0 0 1] x=[1 0 0]
+point topo sketch=tops x=0 y=0
+circle topb sketch=tops centre=topo r=5
+extrude top sketch=tops outer=topb dir=[0 0 1] length=5
+sketch foots o=[0 0 -5] z=[0 0 1] x=[1 0 0]
+point footo sketch=foots x=0 y=0
+circle footb sketch=foots centre=footo r=5
+extrude foot sketch=foots outer=footb dir=[0 0 1] length=5
+material m1 of=lug lib=al-6061-t6
+material m2 of=pin lib=steel-s235
+material m3 of=top lib=steel-s235
+material m4 of=foot lib=steel-s235
+study t1 of=[lug pin top foot] h=5 quarter=4
+support fork1 study=t1 kind=fixed face=[swept extrude topb] body=top
+support fork2 study=t1 kind=fixed face=[swept extrude footb] body=foot
+support flat study=t1 kind=roller face=[extrude cap_start 0 0] body=lug
+support turn study=t1 kind=point at=[40 -10 0] axes=[y]
+load pull study=t1 face=[swept extrude l2] force=[2000 0 0]
+contact c1 study=t1 of=[lug pin] kind=slide clearance=0.05
