@@ -278,8 +278,10 @@ pub enum Stmt {
     /// CCW from `start` to `end` (radians).
     Arc { id: String, sketch: String, centre: String, r: f64, start: f64, end: f64 },
     Constraint { id: String, sketch: String, c: Cons },
-    /// The profile of the sketch whose outer loop holds the entity `outer`, along `dir` by `length`.
-    Extrude { id: String, sketch: String, outer: String, dir: [f64; 3], length: f64 },
+    /// The profile of the sketch whose outer loop holds the entity `outer`, along `dir` by `length`; `taper=<degrees>`
+    /// (EXTRUDE-TAPER, SR1628; absent: upright walls): every wall leans into the material by it toward the far end, so the
+    /// outline narrows and its holes widen; negative, the other way.
+    Extrude { id: String, sketch: String, outer: String, dir: [f64; 3], length: f64, taper: Option<f64> },
     /// The profile selected by `outer`, about the sketch-plane axis (`axis_o`, `axis_d`) by `angle` radians.
     Revolve { id: String, sketch: String, outer: String, axis_o: [f64; 2], axis_d: [f64; 2], angle: f64 },
     Machine(MachineStmt),

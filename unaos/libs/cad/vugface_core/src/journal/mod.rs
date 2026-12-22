@@ -458,7 +458,7 @@ impl Journal {
                 let z = [p.plane.z.x, p.plane.z.y, p.plane.z.z];
                 let dir = if p.distance < 0.0 { z.map(|c| -c) } else { z };
                 let id = free(&stmts, |n| format!("x{n}"));
-                let feature = Stmt::Extrude { id, sketch: open.sketch.clone(), outer: open.ent(src), dir, length: c.length };
+                let feature = Stmt::Extrude { id, sketch: open.sketch.clone(), outer: open.ent(src), dir, length: c.length, taper: None };
                 stmts.push(match c.into {
                     Some((op, into)) => Stmt::Combined { feature: alloc::boxed::Box::new(feature), op, into },
                     None => feature,

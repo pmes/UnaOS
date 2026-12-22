@@ -253,12 +253,15 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.w("sketch", sketch);
             cons(w, c);
         }
-        Stmt::Extrude { id, sketch, outer, dir, length } => {
+        Stmt::Extrude { id, sketch, outer, dir, length, taper } => {
             w.head("extrude", id);
             w.w("sketch", sketch);
             w.w("outer", outer);
             w.arr("dir", dir);
             w.f("length", *length);
+            if let Some(t) = taper {
+                w.f("taper", *t);
+            }
         }
         Stmt::Revolve { id, sketch, outer, axis_o, axis_d, angle } => {
             w.head("revolve", id);

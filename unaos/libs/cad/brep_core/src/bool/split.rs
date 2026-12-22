@@ -243,7 +243,7 @@ fn split_cylinder(
     Ok(())
 }
 
-/// CSINK-TIP (SR1625): a full cone face split by whole rings into bands, each its own uv box (the rings are circles about
+/// CSINK-TIP (SR1625): a cone face split by rings right across it into bands, each its own uv box (the rings are circles about
 /// the axis: bool/mod.rs `whole_ring`), its loop by [`cell_loop`].
 #[allow(clippy::too_many_arguments)]
 fn split_cone(face: &Face, k: usize, fi: usize, uv: UvBox, bound: &[u32], secs: &[u32], we: &[WEdge], tol: Tol, subs: &mut Vec<Sub>) -> Result<(), Refusal> {
@@ -253,7 +253,7 @@ fn split_cone(face: &Face, k: usize, fi: usize, uv: UvBox, bound: &[u32], secs: 
     for &w in secs {
         let e = &we[w as usize];
         match &e.curve {
-            Curve::Circle { f: cf, .. } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(libm::fabs(e.t1 - e.t0) - TAU) <= tol.ang => vs.push(f.local(cf.o).2),
+            Curve::Circle { f: cf, .. } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(libm::fabs(e.t1 - e.t0) - (uv.u1 - uv.u0)) <= tol.lin / e.curve.point(e.t0).dist(cf.o) => vs.push(f.local(cf.o).2),
             _ => return Err(Refusal::Unsupported(ON_CONE)),
         }
     }

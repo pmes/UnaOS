@@ -190,7 +190,7 @@ fn nm(op: OpKind, role: Role, a: usize, b: usize) -> Name {
 pub fn extrude(profile: &Profile, frame: &Frame, dir: Vec3, length: f64, tol: Tol) -> Result<Brep, Refusal> {
     let (loops, srcs) = loops_of(profile);
     check_loops(&loops, tol)?;
-    extrude_loops(&loops, Some(&srcs), frame, dir, length, tol)
+    extrude_loops(&loops, Some(&srcs), frame, dir, length, None, tol)
 }
 
 pub(crate) fn extrude_loops(
@@ -199,6 +199,8 @@ pub(crate) fn extrude_loops(
     frame: &Frame,
     dir: Vec3,
     length: f64,
+    // EXTRUDE-TAPER (SR1628): the tangent of the walls' lean into the material (taper.rs); None: upright.
+    lean: Option<f64>,
     tol: Tol,
 ) -> Result<Brep, Refusal> {
     const OP: OpKind = OpKind::Extrude;
@@ -228,6 +230,10 @@ pub(crate) fn extrude_loops(
     }
     let off = d * length;
     let top = w.moved(w.o + off);
+    let far = match lean {
+        Some(k) => crate::taper::offset(&loops, length * k, k, length, tol)?,
+        None => loops.clone(),
+    };
     let mut b = Brep::new();
 
     let mut vb: Vec<Vec<u32>> = Vec::new();
@@ -236,7 +242,7 @@ pub(crate) fn extrude_loops(
         let row = l.iter().enumerate().map(|(j, s)| b.add_vertex(nm(OP, Role::CapStart, li, j), w.at(s.start().x, s.start().y, 0.0)));
         vb.push(row.collect());
     }
-    for (li, l) in loops.iter().enumerate() {
+    for (li, l) in far.iter().enumerate() {
         let row = l.iter().enumerate().map(|(j, s)| b.add_vertex(nm(OP, Role::CapEnd, li, j), top.at(s.start().x, s.start().y, 0.0)));
         vt.push(row.collect());
     }
@@ -252,7 +258,7 @@ pub(crate) fn extrude_loops(
         }
         eb.push(row);
     }
-    for (li, l) in loops.iter().enumerate() {
+    for (li, l) in far.iter().enumerate() {
         let n = l.len();
         let mut row = Vec::new();
         for (j, s) in l.iter().enumerate() {
@@ -264,7 +270,14 @@ pub(crate) fn extrude_loops(
         let mut row = Vec::new();
         for (j, s) in l.iter().enumerate() {
             let o = w.at(s.start().x, s.start().y, 0.0);
-            row.push(b.add_edge(nm(OP, Role::Sweep, li, j), Curve::Line { o, dir: d }, 0.0, length, vb[li][j], vt[li][j]));
+            let (dir, len) = if lean.is_some() {
+                let e = far[li][j].start();
+                let run = top.at(e.x, e.y, 0.0) - o;
+                (run.normalize()?, run.mag())
+            } else {
+                (d, length)
+            };
+            row.push(b.add_edge(nm(OP, Role::Sweep, li, j), Curve::Line { o, dir }, 0.0, len, vb[li][j], vt[li][j]));
         }
         ev.push(row);
     }
@@ -287,14 +300,32 @@ pub(crate) fn extrude_loops(
                 Seg2::Line(p, q) => {
                     let a = w.at(p.x, p.y, 0.0);
                     let t = (w.at(q.x, q.y, 0.0) - a).normalize()?;
-                    let z = t.cross(d).normalize()?;
+                    // Up the wall: d, leaning into the material (d x t).
+                    let up = lean.map_or(d, |k| d + d.cross(t) * k);
+                    let mut z = t.cross(up).normalize()?;
+                    if lean.is_some() {
+                        z = z.normalize()?; // a leaning normal, settled: normalising it again (a file's reader) gives it back
+                    }
                     (Surface::Plane { f: Frame { o: a, x: t, y: z.cross(t), z } }, false, None)
                 }
                 Seg2::Arc(k) => {
                     let f = w.moved(w.at(k.centre.x, k.centre.y, 0.0));
                     let (u0, u1) = if k.sweep > 0.0 { (k.start, k.start + k.sweep) } else { (k.start + k.sweep, k.start) };
                     let uv = UvBox { u0, u1, v0: 0.0, v1: off.dot(w.z) };
-                    (Surface::Cylinder { f, r: k.radius }, k.sweep < 0.0, Some(uv))
+                    let (s, uv) = match lean.map(|m| if k.sweep > 0.0 { -m } else { m }) {
+                        None => (Surface::Cylinder { f, r: k.radius }, uv),
+                        // A narrowing cone is written from the other end (u and v both turned: the same normal), its radius
+                        // rising along v as STEP's CONICAL_SURFACE has it, so a file gives back the same numbers.
+                        Some(m) if m < 0.0 => (
+                            Surface::Cone { f: Frame { o: f.o, x: f.x, y: -f.y, z: -f.z }, r0: k.radius, k: -m },
+                            {
+                                let u = if -u1 <= -PI { TAU - u1 } else { -u1 };
+                                UvBox { u0: u, u1: u + (u1 - u0), v0: -uv.v1, v1: 0.0 }
+                            },
+                        ),
+                        Some(m) => (Surface::Cone { f, r0: k.radius, k: m }, uv),
+                    };
+                    (s, k.sweep < 0.0, Some(uv))
                 }
             };
             let f = b.add_face(nm(OP, Role::Side, li, j), surface, reversed, uv, &lp);

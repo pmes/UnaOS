@@ -1064,7 +1064,10 @@ impl core::fmt::Debug for Fault {
             Fault::Diverged => f.write_str("Diverged"),
             Fault::NoProfile { .. } => f.write_str("NoProfile"),
             Fault::Upstream(u) => write!(f, "Upstream({:?})", u),
-            Fault::Brep(e) => write!(f, "Brep({:?})", e),
+            Fault::Brep(e) => match e.sentence() {
+                Some(s) => write!(f, "Brep: {s}"), // EXTRUDE-TAPER (SR1628)
+                None => write!(f, "Brep({:?})", e),
+            },
             Fault::Make(e) => write!(f, "Make({:?})", e),
             Fault::NoMachine => f.write_str("NoMachine"),
             Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
@@ -1100,6 +1103,7 @@ fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
         Err(f) => return Some(Err(f)),
     };
     let got = match s {
+        Stmt::Extrude { dir, length, taper: Some(t), .. } => brep_core::extrude_tapered(&p, &frame, bv3(*dir), *length, t.to_radians(), tol),
         Stmt::Extrude { dir, length, .. } => brep_core::extrude(&p, &frame, bv3(*dir), *length, tol),
         Stmt::Revolve { axis_o, axis_d, angle, .. } => {
             brep_core::revolve(&p, &frame, bv2(axis_o[0], axis_o[1]), bv2(axis_d[0], axis_d[1]), *angle, tol)

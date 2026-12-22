@@ -51,3 +51,5 @@ wave36-seat/vugcut/parts/shaft-cross-keyway.vug failures 0
   part mass 4855eae1102d01ac tess 0dc314738f122150
 wave36-seat/vugmodel/parts/08-hinge-leaf.vug failures 0
   leaf mass e97557d1ad5cf469 tess 068f1838e3909c32
+wave36-seat/vugmodel/parts/09-tapered-handle.vug failures 0
+  hd mass 49647462d01c76c0 tess 3581d164889a6f39

@@ -187,7 +187,7 @@ fn surface(o: &mut Out, s: &Surface) -> Result<u64, Refusal> {
                 r0 = 0.0;
             }
             let a = placement(o, &f)?;
-            let body = format!("CONICAL_SURFACE('',#{a},{},{})", r(r0)?, r(libm::atan(k))?);
+            let body = format!("CONICAL_SURFACE('',#{a},{},{})", r(r0)?, r(semi_angle(k))?);
             Ok(o.add(&body))
         }
         Surface::Sphere { f, r: rad } => {
@@ -320,4 +320,12 @@ pub fn write(breps: &[Brep], header: &Header, tol: Tol) -> Result<String, Refusa
     }
     o.s.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
     Ok(o.s)
+}
+
+/// The semi-angle whose tangent is `k` to the bit when one within two places of atan(k) has it (a cone built from an angle
+/// always does: that angle), so the reader gets the slope back; else atan(k).
+fn semi_angle(k: f64) -> f64 {
+    let a = libm::atan(k);
+    let near = |i: i64| f64::from_bits((a.to_bits() as i64 + i) as u64);
+    [0, 1, -1, 2, -2].into_iter().map(near).find(|&x| a > 0.0 && libm::tan(x) == k).unwrap_or(a)
 }

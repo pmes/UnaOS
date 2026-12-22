@@ -806,7 +806,7 @@ fn side_proposal(view: &View, bytes: &[u8], name: &str, camera_mm: Option<f64>) 
     let mut doc = doc_of(face);
     let id = (0u32..).map(|n| format!("x{n}")).find(|id| !doc.stmts.iter().any(|st| st.id() == Some(id.as_str()))).unwrap_or_default();
     let z = face.plane.z;
-    doc.stmts.push(Stmt::Extrude { id, sketch: SKETCH_ID.to_string(), outer, dir: [z.x, z.y, z.z], length: s.thickness_mm });
+    doc.stmts.push(Stmt::Extrude { id, sketch: SKETCH_ID.to_string(), outer, dir: [z.x, z.y, z.z], length: s.thickness_mm, taper: None });
     let stmt = doc_core::write(&doc).lines().last().unwrap_or("").to_string();
     let band = photo_core::fit::BAND_SIGMA * first.sigma_mm.hypot(s.sigma_mm);
     let confidence = if band > 0.0 { (1.0 - (s.length_mm - s.paired_mm).abs() / band).clamp(0.0, 1.0) } else { 0.0 };

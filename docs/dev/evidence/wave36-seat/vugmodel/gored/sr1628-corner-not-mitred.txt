@@ -1,0 +1,51 @@
+load-gate: load 4.96 avail 15264 MB disk 23G at 07:39:03
+
+running 4 tests
+test a_taper_of_nothing_is_the_extrude_bit_for_bit_and_walls_are_planes_and_cones ... ok
+test a_tapered_extrude_is_its_polynomial ... FAILED
+test what_a_taper_does_not_build_is_said ... FAILED
+test where_a_taper_closes_is_said_exactly ... FAILED
+
+failures:
+
+---- a_tapered_extrude_is_its_polynomial stdout ----
+
+thread 'a_tapered_extrude_is_its_polynomial' (32517) panicked at unaos/libs/cad/brep_core/tests/taper.rs:65:29:
+called `Result::unwrap()` on an `Err` value: EdgeOffSurface { edge: Id(18), face: Id(23) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- what_a_taper_does_not_build_is_said stdout ----
+the taper closes 171.817 mm along, where two walls meet; make the extrude shorter than that, or the taper less than 1.718 degrees
+
+thread 'what_a_taper_does_not_build_is_said' (32518) panicked at unaos/libs/cad/brep_core/tests/taper.rs:151:5:
+assertion `left == right` failed
+  left: "the taper closes 171.817 mm along, where two walls meet; make the extrude shorter than that, or the taper less than 1.718 degrees"
+ right: "the taper closes 128.863 mm along, where a wall shrinks to nothing; make the extrude shorter than that, or the taper less than 1.288 degrees"
+
+---- where_a_taper_closes_is_said_exactly stdout ----
+a rectangle's short side: 13.333333333333336 (two walls meet)
+
+thread 'where_a_taper_closes_is_said_exactly' (32519) panicked at unaos/libs/cad/brep_core/tests/taper.rs:106:13:
+a rectangle's short side: 13.333333333333336 vs 10
+
+
+failures:
+    a_tapered_extrude_is_its_polynomial
+    what_a_taper_does_not_build_is_said
+    where_a_taper_closes_is_said_exactly
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+    Finished `test` profile [unoptimized] target(s) in 3.89s
+     Running tests/taper.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/brep_core/7f55bbefca783f39/out/taper-7f55bbefca783f39)
+error: test failed, to rerun pass `-p brep_core --test taper`

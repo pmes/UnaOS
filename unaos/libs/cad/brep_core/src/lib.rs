@@ -75,6 +75,7 @@ mod quad;
 // SHELL (SR1552): a wall thickness from a body.
 pub mod shell;
 pub mod surface;
+pub mod taper; // EXTRUDE-TAPER (SR1628): an extrude whose walls lean
 pub mod tess;
 pub mod topo;
 pub mod trim; // CUT-CURVED (SR1559): a cut cylinder face's region
@@ -90,6 +91,7 @@ pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, Step, pattern}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
 pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers, strip0}; // VUGSTUDYLIFT (SR1386): strip0
+pub use taper::extrude_tapered;
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};
 pub use topo::{Brep, CoEdge, Edge, Entity, Face, Id, Loop, Name, OpKind, Role, Shell, Solid, UvBox, Vertex};
@@ -181,9 +183,28 @@ pub enum Refusal {
     ShellCollapse { a: Id, b: Id, length: f64, t: f64 },
     /// A face whose inside copy is not built: a cone or a sphere.
     ShellFace { face: Id, kind: SurfaceKind },
+    /// EXTRUDE-TAPER (LEDGER SR1628): the leaning walls use themselves up `depth` mm along, at or before the extrude's end:
+    /// `what` happens there; `max` (radians) is the taper that does so just at the end.
+    TaperCloses { what: &'static str, depth: f64, max: f64 },
     /// The chosen open face cannot be opened: `why` is "not planar", "has a hole", "tangent to a neighbour" or "not a face
     /// of the body".
     ShellOpen { face: Id, why: &'static str },
+}
+
+impl Refusal {
+    /// The refusal as a sentence that says what to do, for the ones that carry a figure (the `Unsupported` ones of the same
+    /// modules are sentences already).
+    pub fn sentence(&self) -> Option<alloc::string::String> {
+        let mm = |x: f64| libm::floor(x * 1e3) / 1e3;
+        match self {
+            Refusal::TaperCloses { what, depth, max } => Some(alloc::format!(
+                "the taper closes {} mm along, where {what}; make the extrude shorter than that, or the taper less than {} degrees",
+                mm(*depth),
+                mm(max.to_degrees())
+            )),
+            _ => None,
+        }
+    }
 }
 
 impl From<geom_core::Degenerate> for Refusal {

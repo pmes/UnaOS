@@ -741,7 +741,11 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             let s = if verb == "extrude" {
                 let dir = f.nums::<3>("dir")?;
                 let length = f.f64("length")?;
-                Stmt::Extrude { id: String::new(), sketch, outer, dir, length }
+                let taper = match f.opt("taper") {
+                    Some(v) => Some(num(&v, "taper", line)?), // EXTRUDE-TAPER (SR1628)
+                    None => None,
+                };
+                Stmt::Extrude { id: String::new(), sketch, outer, dir, length, taper }
             } else {
                 let axis_o = f.nums::<2>("axis_o")?;
                 let axis_d = f.nums::<2>("axis_d")?;

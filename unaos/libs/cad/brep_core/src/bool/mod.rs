@@ -9,8 +9,8 @@
 //!    or two cylinder uv-rectangles on one cylinder that touch along a circle or share their u-range; another
 //!    co-surface cylinder pair refuses `Contact "partial overlap of coincident cylinder faces"`, a cone / sphere /
 //!    torus pair `Contact "coincident cone, sphere or torus faces"`. An ellipse or a section on a cone / sphere /
-//!    torus face refuses `Unsupported` (an ellipse that reaches neither face is skipped, near.rs); a whole ring of a full
-//!    cone face is taken (CSINK-TIP, SR1625).
+//!    torus face refuses `Unsupported` (an ellipse that reaches neither face is skipped, near.rs); a ring right across
+//!    a cone face is taken (CSINK-TIP, SR1625).
 //!    A pair about to be refused is skipped when one face is shown to stay clear of the other's surface (SR1601, near.rs).
 //! 2. Contacts on edges (SR1337): a vertex of one operand on an edge of the other splits that edge at the vertex; an
 //!    edge of each crossing at interior points of both is ONE new vertex splitting both (a tangent crossing refuses
@@ -303,14 +303,13 @@ fn face_box(br: &Brep, fi: u32, tol: Tol) -> Bx {
 /// A section on a curved face the road does not split.
 const ON_CONE: &str = "section on a cone, sphere or torus face";
 
-/// CSINK-TIP (SR1625): whether circle `c` is a ring about the axis of cone face `f`, a full turn of the cone clear of its
-/// apex: the one section of a cone face the road splits (split.rs `split_cone`). A circle that leaves either face crosses an
-/// edge of it, which step 3 refuses.
+/// CSINK-TIP (SR1625): whether circle `c` is a ring about the axis of cone face `f`, a cone clear of its apex: the one section
+/// of a cone face the road splits (split.rs `split_cone`), across the whole of the face's turn. A circle that leaves the other
+/// face crosses an edge of it, which step 3 refuses.
 fn whole_ring(f: &Face, c: &Curve, tol: Tol) -> bool {
     let (Surface::Cone { f: g, r0, k }, Some(uv), Curve::Circle { f: cf, .. }) = (f.surface, f.uv, c) else { return false };
     let (x, y, _) = g.local(cf.o);
-    uv.u1 - uv.u0 >= TAU - tol.ang
-        && (r0 + k * uv.v0).min(r0 + k * uv.v1) > tol.lin
+    (r0 + k * uv.v0).min(r0 + k * uv.v1) > tol.lin
         && cf.z.cross(g.z).mag() <= tol.ang
         && libm::hypot(x, y) <= tol.lin
 }
