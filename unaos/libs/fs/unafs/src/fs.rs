@@ -694,6 +694,13 @@ pub const ROOM_MARGIN_REPLACE_DATA: u64 = 2;
 /// rewrite ([`UnaFS::replace_fresh`]).
 pub const ROOM_MARGIN_REPLACE_FRESH: u64 = 3;
 
+/// The blocks an extent list names, one per reference, bounded to the volume (an extent stops at its first block past it).
+fn extent_blocks(extents: &ExtentList, bc: u64) -> impl Iterator<Item = u64> + '_ {
+    extents
+        .iter()
+        .flat_map(move |e| (0..e.length.div_ceil(BLOCK_SIZE)).map_while(move |i| e.physical_block.checked_add(i).filter(|&b| b < bc)))
+}
+
 /// UNAFSPERMIT (SR10262, R3-B1(a)): whether an attribute spills to its own extents instead of riding inline in the
 /// inode — the ONE test both [`create_file_with_attrs_inner`](UnaFS::create_file_with_attrs_inner) and the
 /// `replace_fresh` room charge read, so the charge and the spill cannot disagree.
@@ -3340,8 +3347,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// FILEVERSIONS (B714) / UNAFSPERMIT (SR10262; R138, R141): run `op` (one whole transaction, its commit included).
     /// On `NoSpace` NOTHING is removed unless a [`RoomPermit`] is in force for this op (`permit_ok`: never a write
     /// `chunk_span` split). With one, the room is made ALL OR NOTHING, checked before the first removal (R2-1): the
-    /// listed versions still kept, oldest `seq` first; the shortest prefix whose exactly-freeable blocks make the room
-    /// (signed: the map's free count less the reserve plus the prefix's freeable >= `need`, R3-B1(b)); no prefix ->
+    /// listed versions still kept, oldest `seq` first; the shortest prefix whose exactly-freeable blocks, less what the
+    /// drop's own commit cannot give back, make the room, without the versions in it that free nothing
+    /// ([`permit_pick`](Self::permit_pick); signed: the map's free count less the reserve, R3-B1(b)); no prefix ->
     /// `NoSpace`, nothing removed, no slot write. Else ONE drop commit removes that prefix (counted in
     /// `versions_permitted`), and `op` runs once more. The permit is taken by the first room-making. `need` is the verb's
     /// charge, an upper bound, read off the committed tree only when room is short.
@@ -3493,11 +3501,9 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(out)
     }
 
-    /// UNAFSPERMIT (SR10262, R2-1, R3-B1(b)(c)): the shortest oldest-first prefix of the listed versions still kept
-    /// that makes `need` blocks of room, as (inode, seq) pairs: `Some(empty)` when the room is already there,
-    /// `None` when even the whole list is short (nothing is removed then). A prefix P frees exactly the blocks whose
-    /// every reference is one of P's versions: `refcount(b) == m_P(b)`, `m_P(b)` = the references P's versions hold on
-    /// `b`, each block counted once. Signed: the map's free count less the reserve may be negative (`free_blocks`
+    /// UNAFSPERMIT (SR10262, R2-1, R3-B1(b)(c), review L2): the listed versions to remove so that `need` blocks of room
+    /// exist, as (inode, seq) pairs: `Some(empty)` when the room is already there, `None` when even the whole list is
+    /// short (nothing is removed then). Signed: the map's free count less the reserve may be negative (`free_blocks`
     /// saturates). A refcount-map read fault answers `Storage(Io)`, nothing removed (UNAFSCONTRACT D6).
     fn permit_prefix(&mut self, listed: &[(u64, u64)], need: u64) -> Result<Option<Vec<(u64, u64)>>, FileSystemError> {
         let avail = self.refmap.free_blocks() as i128 - self.reserve_blocks() as i128;
@@ -3505,48 +3511,99 @@ impl<D: BlockDevice> UnaFS<D> {
             return Ok(Some(Vec::new()));
         }
         let present = self.permit_present(listed)?;
-        Ok(match self.permit_freeable(&present, |freeable| avail + freeable >= need as i128)?.0 {
-            Some(k) => Some(present[..=k].iter().map(|&(seq, id, _)| (id, seq)).collect()),
-            None => None,
-        })
+        let (picked, _) = self.permit_pick(&present, Some(need as i128 - avail))?;
+        Ok(picked.map(|p| p.into_iter().map(|k| (present[k].1, present[k].0)).collect()))
     }
 
     /// UNAFSPERMIT (SR10262): THE arithmetic of a permit, shared by the room pre-check
-    /// ([`permit_prefix`](Self::permit_prefix)) and [`permit_frees`](Self::permit_frees): for each oldest-first prefix
-    /// of `present`, the blocks whose every reference comes from that prefix (`m_P(b)` over a deduplicated block map
-    /// equals the block's refcount). Answers the first prefix index where `enough(freeable)` holds, and the last
-    /// freeable count computed (the whole list's when none held). A refcount-map read fault is `Storage(Io)`.
-    fn permit_freeable(&mut self, present: &[(u64, u64, ExtentList)], enough: impl Fn(i128) -> bool) -> Result<(Option<usize>, i128), FileSystemError> {
+    /// ([`permit_prefix`](Self::permit_prefix)) and [`permit_frees`](Self::permit_frees). Over the oldest-first prefixes
+    /// P of `present`, P frees exactly the blocks whose every reference is one of P's versions: `refcount(b) == m_P(b)`,
+    /// `m_P(b)` = the references P's versions hold on `b`, each block counted once.
+    ///
+    /// With `short = Some(n)`: the first prefix that frees `n` blocks after the drop commit's own cost
+    /// ([`drop_cost`](Self::drop_cost)), as indexes into `present`, WITHOUT the versions of it that free nothing (review
+    /// L2 a: every block of theirs is pinned by a snapshot, the live file or an unlisted version; leaving one out changes
+    /// no other block's answer). `None` = the whole list is short. With `short = None`: only the count. The second value
+    /// is the freeable count of the last prefix walked. A refcount-map read fault is `Storage(Io)`.
+    fn permit_pick(&mut self, present: &[(u64, u64, ExtentList)], short: Option<i128>) -> Result<(Option<Vec<usize>>, i128), FileSystemError> {
         let bc = self.superblock.block_count;
-        let mut refs: alloc::collections::BTreeMap<u64, u32> = alloc::collections::BTreeMap::new();
+        // block -> (references the prefix holds, the block's refcount)
+        let mut refs: alloc::collections::BTreeMap<u64, (u32, u32)> = alloc::collections::BTreeMap::new();
         let mut freeable = 0i128;
         for (k, (_, _, extents)) in present.iter().enumerate() {
-            for e in extents {
-                for i in 0..e.length.div_ceil(BLOCK_SIZE) {
-                    match e.physical_block.checked_add(i) {
-                        Some(b) if b < bc => *refs.entry(b).or_insert(0) += 1,
-                        _ => break,
-                    }
-                }
+            for b in extent_blocks(extents, bc) {
+                let r = match refs.entry(b) {
+                    alloc::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    alloc::collections::btree_map::Entry::Vacant(e) => e.insert((0, self.refmap.refcount(&mut self.device, b))),
+                };
+                freeable -= (r.0 > 0 && r.0 == r.1) as i128;
+                r.0 += 1;
+                freeable += (r.0 == r.1) as i128;
             }
-            freeable = 0;
-            for (&b, &m) in &refs {
-                if self.refmap.refcount(&mut self.device, b) == m {
-                    freeable += 1;
-                }
+            self.refmap_readable()?;
+            let Some(n) = short else { continue };
+            if freeable < n {
+                continue;
             }
-            if self.refmap.faulted() {
-                return Err(FileSystemError::Storage(StorageError::Io("refcount map leaf unreadable".into())));
-            }
-            if enough(freeable) {
-                return Ok((Some(k), freeable));
+            let picked: Vec<usize> = (0..=k)
+                .filter(|&i| extent_blocks(&present[i].2, bc).any(|b| refs.get(&b).is_some_and(|r| r.0 == r.1)))
+                .collect();
+            let ids = picked.iter().map(|&i| present[i].1).collect();
+            if freeable - self.drop_cost(ids)? as i128 >= n {
+                return Ok((Some(picked), freeable));
             }
         }
         Ok((None, freeable))
     }
 
+    /// UNAFSPERMIT (SR10262, review L2 b): the blocks a commit that rewrites the inodes `ids` and the version ledger takes
+    /// and does NOT give back: every inode block, spill and ring-store block, and inode-map node it replaces that another
+    /// root still references (refcount over 1: a snapshot pins it), plus one per such inode (its rewrite may lay its spill
+    /// out one block longer). 0 on a volume whose old metadata nothing pins: there the copy-on-write nets to zero.
+    fn drop_cost(&mut self, mut ids: Vec<u64>) -> Result<u64, FileSystemError> {
+        let bc = self.superblock.block_count;
+        ids.push(RECLAIM_INODE_ID);
+        ids.sort_unstable();
+        ids.dedup();
+        let mut cost = 0u64;
+        let mut nodes: alloc::collections::BTreeSet<(usize, u64)> = alloc::collections::BTreeSet::new();
+        for id in ids {
+            let pb = self.imap.get(id as usize).copied().unwrap_or(0);
+            if pb == 0 {
+                continue;
+            }
+            let index = self.inode_index_extents_at(pb)?;
+            let mut held = 0u64;
+            for b in core::iter::once(pb).chain(extent_blocks(&index, bc)) {
+                held += (self.refmap.refcount(&mut self.device, b) > 1) as u64;
+            }
+            cost += held + (held > 0) as u64;
+            let mut i = id / IMAP_ENTRIES_PER_LEAF;
+            nodes.insert((0, i));
+            for level in 1..=self.imap_tree.depth() {
+                i /= self.imap_tree.shape.fanout();
+                nodes.insert((level, i));
+            }
+        }
+        for (level, i) in nodes {
+            let row = if level == 0 { Some(&self.imap_tree.leaves) } else { self.imap_tree.upper.get(level - 1) };
+            let b = row.and_then(|r| r.get(i as usize)).map_or(0, |p| p.block);
+            cost += (b != 0 && self.refmap.refcount(&mut self.device, b) > 1) as u64;
+        }
+        self.refmap_readable()?;
+        Ok(cost)
+    }
+
+    /// A refcount-map leaf that could not be read makes every count above unreliable: an I/O error, never "nothing pinned".
+    fn refmap_readable(&self) -> Result<(), FileSystemError> {
+        if self.refmap.faulted() {
+            return Err(FileSystemError::Storage(StorageError::Io("refcount map leaf unreadable".into())));
+        }
+        Ok(())
+    }
+
     /// UNAFSPERMIT (SR10262, asked by the cloud seat): what removing `permit`'s listed versions would free, WITHOUT
-    /// removing anything — the same arithmetic the room pre-check runs (one function, `permit_freeable`), over the whole
+    /// removing anything — the same arithmetic the room pre-check runs (one function, `permit_pick`), over the whole
     /// list. `data_free_change` is in blocks as a person can use them (the change [`free_blocks`](Self::free_blocks)
     /// would show: the reserve taken off). It counts the data and ring blocks the listed versions alone reference; the
     /// removal's own commit rewrites metadata copy-on-write (inode blocks, map leaves), which nets to zero on a volume
@@ -3555,7 +3612,7 @@ impl<D: BlockDevice> UnaFS<D> {
     pub fn permit_frees(&mut self, permit: &RoomPermit) -> Result<PermitFrees, FileSystemError> {
         self.read_gate()?;
         let present = self.permit_present(permit.listed())?;
-        let (_, freeable) = self.permit_freeable(&present, |_| false)?;
+        let (_, freeable) = self.permit_pick(&present, None)?;
         let (free, reserve) = (self.refmap.free_blocks(), self.reserve_blocks());
         let after = free.saturating_add(freeable.max(0) as u64).saturating_sub(reserve);
         let live = present.len() as u64;

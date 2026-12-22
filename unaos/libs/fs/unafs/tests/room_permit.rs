@@ -708,3 +708,59 @@ fn replace_fresh_on_the_review_volume_never_drops_then_refuses() {
     // zz_review4_faults.rs / zz_review5_faults.rs build their `full-versioned/fresh` scene at exactly this room.
     assert_eq!((bare, permitted, dropped_at), (Some(7), Some(6), vec![6]));
 }
+
+/// Review L2: a snapshot on the volume. Six files each hold one old version whose every block the snapshot pins (removing
+/// one frees nothing), and `doc` holds a newer version nothing pins. At every amount of room, by both paths: the pinned
+/// versions stay (they free nothing), a drop that lands is followed by a landed write, and a refusal removed nothing.
+#[test]
+fn a_snapshot_never_makes_the_drop_land_and_the_save_refuse() {
+    let mut base = UnaFS::format(Dev::blank(1024), 0).unwrap();
+    base.set_versioning(true);
+    let root = base.superblock().root_inode;
+    let mut pinned_files = Vec::new();
+    for i in 0..6u8 {
+        let f = base.create_file(root, format!("p{i}")).unwrap();
+        base.write_data(f, 0, &content(i, 2 * BLK)).unwrap();
+        base.write_data(f, 0, &content(i + 50, 2 * BLK)).unwrap();
+        pinned_files.push(f);
+    }
+    let doc = base.create_file(root, "doc".into()).unwrap();
+    let target = base.create_file(root, "t".into()).unwrap();
+    base.snapshot_create("s".into(), "t".into(), 1).unwrap();
+    base.write_data(doc, 0, &content(1, 20 * BLK)).unwrap();
+    base.write_data(doc, 0, &content(2, 20 * BLK)).unwrap(); // its version: 20 blocks written after the snapshot
+    let pinned = kept(&mut base, &pinned_files);
+    let docs = kept(&mut base, &[doc]);
+    assert_eq!((pinned.len(), docs.len()), (6, 1));
+    let listed: Vec<(u64, u64)> = pinned.iter().chain(&docs).copied().collect();
+    fill_to(&mut base, 30);
+    let bytes = base.test_device_mut().flatten();
+    for split in [false, true] {
+        let (mut dropped, mut refused) = (0, 0);
+        for left in 0..=30u64 {
+            let mut fs = UnaFS::mount(Dev::over(bytes.clone(), 1024)).unwrap();
+            fill_to(&mut fs, left);
+            let st0 = fs.commit_stats();
+            let new = content(8, 18 * BLK);
+            let r = fs
+                .with_room_permit(RoomPermit::versions(listed.clone()), |fs| {
+                    let f = |fs: &mut UnaFS<Dev>| fs.replace_data(target, &new, false).map(unit_as(target));
+                    if split { split_drive(fs, f) } else { f(fs) }
+                })
+                .unwrap();
+            let k = fs.commit_stats().versions_permitted - st0.versions_permitted;
+            let w = format!("split={split} left={left}");
+            assert_eq!(kept(&mut fs, &pinned_files), pinned, "{w}: a version that frees nothing was removed");
+            match r {
+                Replaced::Landed(_) => dropped += (k > 0) as u32,
+                Replaced::NotLanded { cause: FileSystemError::NoSpace, .. } => {
+                    refused += 1;
+                    assert_eq!(k, 0, "{w}: the drop landed and the save was refused");
+                }
+                o => panic!("{w}: {o:?}"),
+            }
+        }
+        eprintln!("[permit] snapshot split={split}: {dropped} landed through a drop, {refused} refused");
+        assert!(dropped > 0, "split={split}: no run reached the drop");
+    }
+}
