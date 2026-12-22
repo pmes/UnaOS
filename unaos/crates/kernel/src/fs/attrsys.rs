@@ -27,6 +27,7 @@ pub fn errno_of(e: &VfsError) -> i64 {
         VfsError::Unsupported => una_abi::ENOTSUP,
         VfsError::Backend("no-attr") => una_abi::ENODATA,
         VfsError::Backend("bad-query") | VfsError::Backend("bad-key") | VfsError::Backend("attr-too-big") => una_abi::EINVAL,
+        VfsError::Backend("busy") => una_abi::EAGAIN, // BLKBUSY (SR10274): the device or the volume stayed busy past the wait; nothing was written, retry (`fat_err` names FatError::Busy "busy")
         VfsError::Backend("nospace") => una_abi::ENOSPC, // DISKFULL (B699): a full volume (`fs::unafs::diskfull::NOSPACE`) — the one VFS -> errno point every path syscall reads
         VfsError::Backend(_) => una_abi::EIO,
     }
@@ -46,6 +47,7 @@ pub fn errno_name(e: i64) -> &'static str {
         una_abi::ERANGE => "-ERANGE",
         una_abi::EFAULT => "-EFAULT",
         una_abi::ENOSPC => "-ENOSPC",
+        una_abi::EAGAIN => "-EAGAIN", // BLKBUSY (SR10274)
         _ => "-EIO",
     }
 }

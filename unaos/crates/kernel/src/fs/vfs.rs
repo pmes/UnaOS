@@ -4052,8 +4052,8 @@ impl MountTable {
     pub fn put_file(&self, path: &str, data: &[u8], principal: &str) -> Result<usize, VfsError> {
         let _fl = self.fat_hold(path)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ match self.stat(path) {
             Ok(st) if st.kind == NodeKind::Dir => return Err(VfsError::IsADirectory),
-            Ok(_) => self.unlink(path, principal)?,
-            Err(_) => {}
+            Ok(_) => { #[cfg(target_arch = "x86_64")] if data.len() <= FAT_REPLACE_MAX_BYTES { if let Some(r) = swap_answer(&self.replace(path, data, principal, ReplaceOpts::default()), path, "putfile") { return r.map(|_| data.len()); } } self.unlink(path, principal)? } // BLKBUSY (SR10274): x86 only — an existing file is replaced by the chain swap first (the old file survives any refusal); Kept(Unsupported/NoSuchPath) falls back to unlink + create + write. LINE-NEUTRAL
+            Err(e) if is_busy(&e) => return Err(e), Err(_) => {} // BLKBUSY (SR10274): a busy stat is not an absent file. LINE-NEUTRAL
         }
         self.create(path, NodeKind::File, principal)?;
         self.write_all_at(path, 0, data, principal)
@@ -4216,10 +4216,10 @@ impl ReplaceAnswer {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReplaceOpts {}
 
-/// The FAT replace's size bounds (the volume lock's hold stays inside its waiters' budget): the new bytes, and the
-/// old chain's length in clusters.
+/// The FAT replace's size bounds: the new bytes, and the old chain's length in clusters. BLKBUSY (SR10274): 16384 (8 MiB at spc=1, 64 KiB of `u32`
+/// heap), so a ring-3 TRUNC and `put_file` over a real file take the swap; its free costs today's `truncate(0)` of the same file under the same slot (FREECHAINBATCH).
 pub const FAT_REPLACE_MAX_BYTES: usize = 32 * 1024;
-pub const FAT_REPLACE_MAX_OLD_CLUSTERS: usize = 64;
+pub const FAT_REPLACE_MAX_OLD_CLUSTERS: usize = 16384;
 
 impl MountTable {
     /// `data` as the whole of the existing file `path`, by the backend's replace: exactly one of Replaced / Kept /
@@ -4403,6 +4403,38 @@ impl FatBackend {
                 };
                 ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true }
             }
+        }
+    }
+}
+
+// ══════════ BLKBUSY (LEDGER SR10274) — the answer table of a whole-file write that goes through the chain swap ══════════
+//
+// TAIL-APPENDED. A ring-3 `PATH_W_TRUNC` over an existing file (`arch::syscall::path_write_in`) and x86 `put_file` call
+// `MountTable::replace` first: `Replaced` = the bytes are in; `Kept(Unsupported)` / `Kept(NoSuchPath)` = no swap for this
+// file or volume (a long name, UnaFS, a `RemFat` stick, an old chain over the bound): today's path; any other `Kept` = the
+// old file is intact and the refusal is the answer (`Backend("busy")` -> -EAGAIN); `Unsure` = -EIO with one line.
+
+/// BLKBUSY: a `Backend("busy")` refusal (the device or the volume slot stayed busy; nothing written).
+pub fn is_busy(e: &VfsError) -> bool {
+    matches!(e, VfsError::Backend("busy"))
+}
+
+/// BLKBUSY: apply the swap answer table to `a` for `path` (`tag` names the caller on the Unsure line). `None` = fall back to
+/// today's path. A `leaked` Replaced / Kept is said (`[blkbusy] swap leaked`, rate-capped) and counted; not a failure.
+pub fn swap_answer(a: &ReplaceAnswer, path: &str, tag: &str) -> Option<Result<(), VfsError>> {
+    if a.leaked && !matches!(a.outcome, ReplaceOutcome::Unsure(_)) {
+        crate::drivers::block::note_swap_leaked(path);
+    }
+    match &a.outcome {
+        ReplaceOutcome::Replaced => {
+            crate::drivers::block::note_trunc_swap();
+            Some(Ok(()))
+        }
+        ReplaceOutcome::Kept(VfsError::Unsupported) | ReplaceOutcome::Kept(VfsError::NoSuchPath) => None,
+        ReplaceOutcome::Kept(e) => Some(Err(e.clone())),
+        ReplaceOutcome::Unsure(w) => {
+            serial_println!("[{}] replace unsure path={} why={}", tag, path, w);
+            Some(Err(VfsError::Backend("replace-unsure")))
         }
     }
 }

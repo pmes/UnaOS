@@ -1212,7 +1212,7 @@ fn hist_fail(op: &[u8], code: i64) {
     if !a.hist.failed {
         a.hist.failed = true;
         let mut w = Line::new(b"history: ");
-        w.put(op).put(b" failed (").dec(code).put(b"); this conversation is not being saved");
+        w.put(op).put(b" failed (").dec(code); let why = files::why(code); if !why.is_empty() { w.put(b", ").put(why); } w.put(b"); this conversation is not being saved"); // BLKBUSY (SR10274): the code's words for a person (-11: the disk stayed busy)
         a.note(w.s());
     }
 }
@@ -1524,11 +1524,18 @@ fn hist_init() {
     if !listed {
         let (mut k, mut miss) = (1u32, 0);
         while k <= history::SEQ_MAX && miss < 8 {
-            if hist_exists(k) {
+            // BLKBUSY (SR10274): the errno, not `hist_exists`: a disk that refuses the read (-EIO, -EAGAIN) ends the scan at
+            // once; it is neither a conversation nor a miss.
+            let mut pb = [0u8; 300];
+            let pn = hist_path(k, &mut pb);
+            let r = files::read(a.hist.f, &pb[..pn], 0, &mut [0u8; 1]);
+            if r >= 0 {
                 ix.insert(k as u16);
                 miss = 0;
-            } else {
+            } else if r == una_abi::ENOENT || r == una_abi::ENOTDIR {
                 miss += 1;
+            } else {
+                break;
             }
             k += 1;
         }

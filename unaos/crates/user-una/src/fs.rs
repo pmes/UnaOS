@@ -89,7 +89,7 @@ pub fn errno_text(e: i64) -> &'static str {
         una_abi::EACCES => "EACCES (refused by the ownership ACL for this program's principal, or APPTRUST: answer the Open question first)",
         una_abi::E2BIG => "E2BIG (the image exceeds the user window, or the words exceed the args page)",
         una_abi::ENOEXEC => "ENOEXEC (not an ELF64 program for this machine)",
-        una_abi::EAGAIN => "EAGAIN (the loader refused: process table or memory's limit)",
+        una_abi::EAGAIN => "EAGAIN (the loader refused: process table or memory's limit, or the disk stayed busy)",
         una_abi::EIO => "EIO (short read)",
         una_abi::ENOENT => "ENOENT (no such file or directory)",
         una_abi::EISDIR => "EISDIR (a directory: use ls)",
