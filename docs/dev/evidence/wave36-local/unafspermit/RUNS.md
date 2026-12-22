@@ -155,3 +155,17 @@ raspi4b, typed:
 - NOT RUN: the Linux roads on a FAT root; the export's encoder; `./arroyo check` (the coordinator's, at the join); anything on
   hardware. No program of a second logged-in person was driven: the refusal is `tests renameover`'s `deny`, a principal passed
   by the fixture.
+
+## Review of 9ca2512ee (C1, C2)
+| run | sha | result |
+|---|---|---|
+| `test-zenbook 150`, x86 UnaFS root on NVMe, the two fixtures added to the lane's boot list for this run only (tree dirty by that one file) | 509c38c82 | both `-> PASS`; the lane rc=1, its typed verbs not reached (ALERTRETRY) |
+| kernel `cargo check`, the six legs above | 509c38c82, clean | rc=0 each |
+| whole crate suite | 509c38c82, clean (last crate commit 509c38c82: a body and rustdoc, the API is 4e0119450's) | rc=0, 435 passed / 0 failed / 2 ignored, 52 result lines |
+
+    :: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok deny=ok take=ok oldswap=0 -> PASS ::
+    [linuxhist] rename(2) kernel stack high=19248 of 32768
+    :: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 whole=ok owner=ok fresh=0 direct=8 -> PASS ::
+
+- NOT RUN: a write whose hold runs twice (C2's case): no fixture makes one. The Pi: its `renameover` has the new `take` leg and
+  was only compiled.

@@ -716,6 +716,9 @@ that nets to zero unless a snapshot pins the old metadata (then the drop frees l
   document with Bob's makes Bob the owner of her history and lets his grantees read it.
   A replaced file with NO owner row is the exception: the moved file keeps its own rows. Its history was public already,
   and dropping the moved file's owner would publish a private file by moving it.
+- A move never takes the moved file from its owner (review C1): when the moved file has an owner and the name would give it
+  another, the person asking must be that owner, or the kernel at its console. A write grant on it is not enough. The write
+  checks of both files are asked as the person too, so a read-only grant does not replace a file.
 - The read check on the replaced file is asked as the logged-in person (`vfs::asker`), not as the kernel the shell and the
   Linux layer write as. What changes at the join with exec-pathauth / exec-quarryprincipal is listed at that function.
 - DECISION, who makes history (review N3, `vfs::Keep`): a person's save does. A Linux program adds at most one version per
