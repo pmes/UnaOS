@@ -7358,7 +7358,7 @@ pub fn wc_route_tail(raw: crate::pal::Event) {
         raw,
         crate::pal::Event::Mouse { .. } | crate::pal::Event::MouseAbsolute { .. }
     ) {
-        wc_drag_motion(); #[cfg(feature = "wc")] wc_resize_hover(); #[cfg(feature = "wc")] crate::video::shotsel::motion(); if crate::video::termsel::pointer_held() { let (x, y) = click_pointer_pos(); crate::video::termsel::pointer_motion(x, y); } #[cfg(feature = "wc")] if crate::video::capture::held() { let (x, y) = click_pointer_pos(); crate::video::capture::motion(x, y); } // TERMSEL2 — a drag on the shell's text: while a press is held there, each pointer report is a `drag` note at the live cursor (the same position `wc_drag_motion` steers a title-bar drag by). One atomic load otherwise. ⚠ FOLDED, line-neutral.
+        wc_drag_motion(); #[cfg(feature = "wc")] if crate::video::wm::layers::any() { let (x, y) = click_pointer_pos(); crate::video::wm::layers::pointer(x, y); } #[cfg(feature = "wc")] wc_resize_hover(); #[cfg(feature = "wc")] crate::video::shotsel::motion(); if crate::video::termsel::pointer_held() { let (x, y) = click_pointer_pos(); crate::video::termsel::pointer_motion(x, y); } #[cfg(feature = "wc")] if crate::video::capture::held() { let (x, y) = click_pointer_pos(); crate::video::capture::motion(x, y); } // TERMSEL2 — a drag on the shell's text: while a press is held there, each pointer report is a `drag` note at the live cursor (the same position `wc_drag_motion` steers a title-bar drag by). One atomic load otherwise. ⚠ FOLDED, line-neutral.
     }
 }
 
@@ -7378,6 +7378,11 @@ pub fn wc_route_tail(raw: crate::pal::Event) {
 pub fn wc_click_route(ev: crate::pal::Event) -> bool {
     let (x, y) = match ev {
         crate::pal::Event::Button(_) => click_pointer_pos(),
+        #[cfg(feature = "wc")]
+        crate::pal::Event::Wheel(d) if crate::video::wm::layers::any() => {
+            let (x, y) = click_pointer_pos();
+            return crate::video::wm::layers::wheel(d as i8, x, y); // LAYERS (SR10297): the wheel goes to the layer under the pointer
+        }
         _ => return false, // no position read for an event that cannot be a click
     };
     wc_click_route_at(ev, x, y)
@@ -7447,6 +7452,7 @@ pub fn wc_click_route_at(ev: crate::pal::Event, x: i32, y: i32) -> bool {
     #[cfg(feature = "wc")]
     {
         crate::video::dock::set_quit_hook(wc_close_click);
+        if crate::video::wm::layers::grabbed(mask, x, y) && mask != 0 { return true; } // LAYERS (SR10297): the press that began on a layer is the layer's to its release, which the arms below then drop
         if mask & 0x03 != 0 && (crate::video::shortcuts::overlay_dismiss() || crate::video::launcher::press_at(x, y, mask)) { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } // SHORTCUTS M2 — any press closes the overlay and is eaten.
         let eat = if mask & 0x02 != 0 { crate::video::dock::right_press_at(x, y) || crate::video::quarry::right_press(x, y) } else if mask & 0x01 != 0 && crate::video::dock::menu_open() { crate::video::dock::menu_press(x, y) } else if mask & 0x01 != 0 && crate::video::quarry::menu_press(x, y) { true } else { false };
         if mask & 0x01 == 0 { crate::video::dock::lp_release(); }
@@ -7478,7 +7484,7 @@ pub fn wc_click_route_at(ev: crate::pal::Event, x: i32, y: i32) -> bool {
     // is only the raise/focus, which a right-click arguably should not have had.
     if mask & 0x01 != 0 {
         // PRESS.
-        CLICK_PRESSES.fetch_add(1, Ordering::Relaxed); #[cfg(feature = "login")] if crate::fs::users::screen_press(x, y) { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } #[cfg(feature = "wc")] if crate::video::notify::press_at(x, y) { clickband_witness(x, y, "notify", "recorded"); CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } #[cfg(feature = "wc")] if wc_menubar_press(x, y) { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } // SO36/SO44 — THE SESSION GATE, and it goes ahead of the crystal, the dock and every window arm below. This arch's router keeps its OWN furniture arms (the CLICK-BAND re-split) instead of calling `video::strip::press_route`, so the aarch64 fold in that function does NOT cover this file and the statement is repeated here rather than assumed. Consumed with the target set to DROP, the grammar every furniture arm below already follows. ⚠ LINE-NEUTRAL fold, statement BEFORE the line's first `//` (LEDGER P7).  ——  MENUDROP — **MENUBAR FIRST, ahead of the crystal and the dock**, exactly as `strip::press_route` orders the same three arms. Not a preference: an open window menu is composited AFTER the SHARD menu, so it must be judged before it, and `wm::MENU_OCC_MAX` reserves capacity for exactly ONE open dropdown — second, this arm would let a press land on the crystal's closed corner arm while a window menu was still down, two modal surfaces for one occluder slot. Nothing below is starved: while its menu is down this arm consumes every press (so the crystal cannot be entered at all), and CLOSED it claims only the bar's own title boxes and declines `menubar::crystal_corner_abs`, so the corner cell still reaches the crystal arm below. Consumed with the target set to DROP so the matching RELEASE is dropped rather than delivered into whatever holds focus — the rule the crystal, dock, close and chrome arms below already follow. ⚠ FOLDED onto the press counter's line, never added below it — panic `Location`s; see `wc_menubar_press` for the band line and the metal evidence.
+        CLICK_PRESSES.fetch_add(1, Ordering::Relaxed); #[cfg(feature = "login")] if crate::fs::users::screen_press(x, y) { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } #[cfg(feature = "wc")] if crate::video::wm::layers::press(mask, x, y) || crate::video::notify::press_at(x, y) { clickband_witness(x, y, "notify", "recorded"); CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } #[cfg(feature = "wc")] if wc_menubar_press(x, y) { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } // SO36/SO44 — THE SESSION GATE, and it goes ahead of the crystal, the dock and every window arm below. This arch's router keeps its OWN furniture arms (the CLICK-BAND re-split) instead of calling `video::strip::press_route`, so the aarch64 fold in that function does NOT cover this file and the statement is repeated here rather than assumed. Consumed with the target set to DROP, the grammar every furniture arm below already follows. ⚠ LINE-NEUTRAL fold, statement BEFORE the line's first `//` (LEDGER P7).  ——  MENUDROP — **MENUBAR FIRST, ahead of the crystal and the dock**, exactly as `strip::press_route` orders the same three arms. Not a preference: an open window menu is composited AFTER the SHARD menu, so it must be judged before it, and `wm::MENU_OCC_MAX` reserves capacity for exactly ONE open dropdown — second, this arm would let a press land on the crystal's closed corner arm while a window menu was still down, two modal surfaces for one occluder slot. Nothing below is starved: while its menu is down this arm consumes every press (so the crystal cannot be entered at all), and CLOSED it claims only the bar's own title boxes and declines `menubar::crystal_corner_abs`, so the corner cell still reaches the crystal arm below. Consumed with the target set to DROP so the matching RELEASE is dropped rather than delivered into whatever holds focus — the rule the crystal, dock, close and chrome arms below already follow. ⚠ FOLDED onto the press counter's line, never added below it — panic `Location`s; see `wc_menubar_press` for the band line and the metal evidence.
         // CRYSTAL — **judged FIRST, ahead of the dock and every window arm.** The SHARD menu, when
         // open, is a modal dropdown composited on top of everything, so its press must be tested
         // before any layer beneath it; when closed, the only points it claims lie in the bar's
@@ -32661,6 +32667,11 @@ const WIN_KIND_FRAMES: u8 = 2;
 
 /// `SYS_WIN_CREATE2(w, h, flags)` -> window id, or a negative errno.
 fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
+    win_create2(w, h, flags, None)
+}
+/// [`sys_win_create2`]'s body, and `SHELL_OP_LAYER_OPEN`'s (LAYERS, SR10297): `layer` = the band and where. One mint, one
+/// charge, one info row; a layer may be as large as the panel and takes no focus.
+fn win_create2(w: u64, h: u64, flags: u64, layer: Option<(u64, i32, i32)>) -> i64 {
     use super::memory as mem;
     use crate::usermem::{self as um, Pool, What, Why};
     use crate::video::wm::surface;
@@ -32675,7 +32686,11 @@ fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
     if !mem::surf_ensure(slot) {
         return um::refused(slot, Pool::Heap, 4096, Why::Heap, What::Surface { w: w.min(0xFFFF) as u32, h: h.min(0xFFFF) as u32 });
     }
-    let m = match surface::negotiate(slot, w, h) {
+    let minted = match layer {
+        None => surface::negotiate(slot, w, h),
+        Some(_) => surface::panel_edge().ok_or(EAGAIN).and_then(|e| surface::negotiate_to(slot, w, h, e)),
+    };
+    let m = match minted {
         Ok(m) => m,
         Err(e) => return e,
     };
@@ -32706,7 +32721,11 @@ fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
                 }
                 fb_info_write_flags(slot);
                 let title = [b'e', b'l', b'0', b' ', b'w', b'i', b'n', b' ', b'0' + (id as u8 % 10)];
-                let wm_id = surface::create((slot as u64) + 1, run, &title, flags & una_abi::WIN_F_RESIZABLE != 0);
+                let wm_id = match layer {
+                    #[cfg(feature = "wc")]
+                    Some((band, x, y)) => crate::video::wm::layers::create((slot as u64) + 1, run, rslot, band, x, y),
+                    _ => surface::create((slot as u64) + 1, run, &title, flags & una_abi::WIN_F_RESIZABLE != 0),
+                };
                 t[id] = WinEntry { owner: slot, rslot: rslot as u8, pages: 0, w: w32 as u16, h: h32 as u16, wm_id, kind: WIN_KIND_FRAMES, run, pend: 0 };
                 (Ok(id), wm_id, rslot)
             }
@@ -32723,6 +32742,9 @@ fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
         };
     }
     let Ok(id) = r else { return EBADF };
+    if layer.is_some() {
+        return layer_opened(id, wm_id, w32, h32);
+    }
     win_first_focus(slot);
     serial_println!(":: wc-x86: SYS_WIN_CREATE2 slot={} win={} rslot={} {}x{} flags={:#x} wm_id={} ::", slot, id, rslot, w32, h32, flags, wm_id);
     id as i64
@@ -32749,7 +32771,7 @@ fn sys_win_resurface(win: u64, w: u64, h: u64) -> i64 {
     let look = |e: &WinEntry| match e {
         e if e.owner == WIN_OWNER_FREE => Err(EBADF),
         e if e.owner != slot => Err(EACCES),
-        e if e.kind != WIN_KIND_FRAMES => Err(EINVAL),
+        e if e.kind != WIN_KIND_FRAMES || layer_row(e.wm_id) => Err(EINVAL), // LAYERS: a layer is reopened, not resized
         e => Ok(e.wm_id),
     };
     let gen0 = slot_gen(slot);
@@ -33165,4 +33187,48 @@ pub fn run_to_exit(bytes: &[u8], argv: &[&str], ms: u64) -> Option<i32> {
         Some(BgPoll::Exited(s)) => Some(s),
         _ => None,
     }
+}
+
+// LAYERS (SHELLPLAT "Elessar" S4, LEDGER SR10297): the arch half of `SYS_SHELL`'s layer ops (`wmcap.rs` asked who, and which op).
+fn layer_row(wm_id: crate::video::wm::WinId) -> bool {
+    #[cfg(feature = "wc")]
+    return crate::video::wm::layers::is_layer(wm_id);
+    #[cfg(not(feature = "wc"))]
+    {
+        let _ = wm_id;
+        false
+    }
+}
+/// The end of a layer's open: the row it could not have (every layer taken) is given back.
+fn layer_opened(id: usize, wm_id: crate::video::wm::WinId, w: u32, h: u32) -> i64 {
+    if wm_id == crate::video::wm::WIN_NONE {
+        let _ = sys_win_close(id as u64);
+        return EMFILE;
+    }
+    serial_println!("[layer] open win={} {}x{} wm_id={}", id, w, h, wm_id);
+    id as i64
+}
+#[cfg(feature = "wc")]
+pub fn desk_layer_open(w: u64, h: u64, band: u64, x: i32, y: i32) -> i64 {
+    win_create2(w, h, 0, Some((band, x, y)))
+}
+/// The caller's window `win`'s wm row: -EBADF (none), -EACCES (another's).
+#[cfg(feature = "wc")]
+pub fn desk_row(win: u64) -> Result<crate::video::wm::WinId, i64> {
+    let me = win_caller_slot()?;
+    let _irq = IrqGuard::mask_save();
+    let t = WINDOWS.lock();
+    match t.get(win as usize) {
+        Some(e) if e.owner == me => Ok(e.wm_id),
+        Some(e) if e.owner != WIN_OWNER_FREE => Err(EACCES),
+        _ => Err(EBADF),
+    }
+}
+#[cfg(feature = "wc")]
+pub fn desk_copy_in(dst: &mut [u8], from: u64) -> bool {
+    copy_from_user(dst, from).is_ok()
+}
+#[cfg(feature = "wc")]
+pub fn desk_copy_out(to: u64, src: &[u8]) -> bool {
+    copy_to_user(to, src).is_ok()
 }

@@ -14295,15 +14295,20 @@ fn click_owner_is_fullscreen(asid: u64) -> bool {
 /// no edge and answers `false`. The shell caller relies on that (it calls `user_input_enqueue`, which
 /// funnels through here again) — one report produces one decision.
 pub fn wc_click_route(ev: crate::pal::Event) -> bool {
+    #[cfg(feature = "desktop_firmware")]
+    if let crate::pal::Event::Wheel(d) = ev {
+        let (x, y) = click_pointer_pos();
+        return crate::video::wm::layers::wheel(d as i8, x, y); // LAYERS (SR10297): the wheel goes to the layer under the pointer
+    }
     let crate::pal::Event::Button(mask) = ev else {
         return false;
     };
     let prev = CLICK_PREV_MASK.swap(mask as u32, Ordering::Relaxed) as u8;
-    let cur = USER_INPUT_ACTIVE.load(Ordering::Acquire); #[cfg(feature = "desktop_firmware")] { let (dx, dy) = click_pointer_pos(); crate::video::dock::set_quit_hook(wc_close_click); let eat = if mask & 0x02 != 0 { crate::video::dock::right_press_at(dx, dy) } else if mask & 0x01 != 0 && crate::video::dock::menu_open() { crate::video::dock::menu_press(dx, dy) } else { false }; if mask & 0x01 == 0 { crate::video::dock::lp_release(); } if eat { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } } // ARMROUTER — DOCKRUN: secondary press on a running dock tile opens its menu, a primary press while it is open goes to it first, a release ends the 600 ms hold (`lp_service` runs on the bootpace pass). The x86 `wc_click_route_at` block, same seams. Same-line fold, line-neutral.
+    let cur = USER_INPUT_ACTIVE.load(Ordering::Acquire); #[cfg(feature = "desktop_firmware")] { let (dx, dy) = click_pointer_pos(); crate::video::dock::set_quit_hook(wc_close_click); if crate::video::wm::layers::grabbed(mask as u8, dx, dy) && mask != 0 { return true; } let eat = if mask & 0x02 != 0 { crate::video::dock::right_press_at(dx, dy) } else if mask & 0x01 != 0 && crate::video::dock::menu_open() { crate::video::dock::menu_press(dx, dy) } else { false }; if mask & 0x01 == 0 { crate::video::dock::lp_release(); } if eat { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } } // ARMROUTER — DOCKRUN: secondary press on a running dock tile opens its menu, a primary press while it is open goes to it first, a release ends the 600 ms hold (`lp_service` runs on the bootpace pass). The x86 `wc_click_route_at` block, same seams. Same-line fold, line-neutral.
     if mask & !prev != 0 {
         // PRESS edge.
         let (x, y) = click_pointer_pos();
-        #[cfg(feature = "desktop_firmware")] if crate::video::strip::press_route(x, y) { crate::video::quarry::service(); CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } else if crate::video::pulsewin::press_route(x, y) || crate::video::quarry::press_route(x, y) { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } // PI-DESK: furniture before every window arm — see this fn's header. Order: the strips first (they composite on top); on a strip-consumed press quarry::service() drains the dock tile's reopen latch HERE (a router does no disk I/O; this input-drain context is where the shell's own ls reads volumes). PULSEWIN and QUARRY then claim ONLY their own window's discs/menus, each re-asking wm::hit_test so an occluding window keeps every press; everything else falls to the arms below (keeps both draggable/parkable). ⚠ folded IN PLACE, never added lines: knob-off line numbers are load-bearing — PARITY.md §5.3.
+        #[cfg(feature = "desktop_firmware")] if crate::video::wm::layers::press(mask as u8, x, y) || crate::video::strip::press_route(x, y) { crate::video::quarry::service(); CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } else if crate::video::pulsewin::press_route(x, y) || crate::video::quarry::press_route(x, y) { CLICK_PRESS_TARGET.store(CLICK_TARGET_DROP, Ordering::Release); return true; } // PI-DESK: furniture before every window arm — see this fn's header. Order: the strips first (they composite on top); on a strip-consumed press quarry::service() drains the dock tile's reopen latch HERE (a router does no disk I/O; this input-drain context is where the shell's own ls reads volumes). PULSEWIN and QUARRY then claim ONLY their own window's discs/menus, each re-asking wm::hit_test so an occluding window keeps every press; everything else falls to the arms below (keeps both draggable/parkable). ⚠ folded IN PLACE, never added lines: knob-off line numbers are load-bearing — PARITY.md §5.3.
         match crate::video::wm::hit_test(x, y) {
             // CLOSE-BOX (P79) — checked FIRST, so the close box beats select. This is the ONE
             // point in the click grammar where a click ACTS: the box is explicit window FURNITURE
@@ -28094,6 +28099,11 @@ fn win_surface_held(e: &WinEntry, surf: *mut u8, len: usize) -> Option<(*mut u8,
 
 /// `SYS_WIN_CREATE2(w, h, flags)` -> window id, or a negative errno.
 fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
+    win_create2(w, h, flags, None)
+}
+/// [`sys_win_create2`]'s body, and `SHELL_OP_LAYER_OPEN`'s (LAYERS, SR10297): `layer` = the band and where. One mint, one
+/// charge, one info row; a layer may be as large as the panel and takes no focus.
+fn win_create2(w: u64, h: u64, flags: u64, layer: Option<(u64, i32, i32)>) -> i64 {
     use super::{uslots, xwin};
     use crate::usermem::{self as um, Pool, What, Why};
     use crate::video::wm::surface;
@@ -28109,7 +28119,10 @@ fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
     if !xwin::surf_ensure(slot) {
         return um::refused(slot, Pool::Heap, 4096, Why::Heap, What::Surface { w: w.min(0xFFFF) as u32, h: h.min(0xFFFF) as u32 });
     }
-    let m = surface::negotiate(slot, w, h);
+    let m = match layer {
+        None => surface::negotiate(slot, w, h),
+        Some(_) => surface::panel_edge().ok_or(EAGAIN).and_then(|e| surface::negotiate_to(slot, w, h, e)),
+    };
     remask_irq(); // the mint yields between its zeroing steps
     let m = match m {
         Ok(m) => m,
@@ -28142,7 +28155,11 @@ fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
                     info.add(FB_INFO_FLAGS).write_volatile(fb_info_flags(slot));
                 }
                 let title = [b'e', b'l', b'0', b' ', b'w', b'i', b'n', b' ', b'0' + (id as u8 % 10)];
-                let wm_id = surface::create(asid, run, &title, flags & una_abi::WIN_F_RESIZABLE != 0);
+                let wm_id = match layer {
+                    #[cfg(feature = "desktop_firmware")]
+                    Some((band, x, y)) => crate::video::wm::layers::create(asid, run, rslot, band, x, y),
+                    _ => surface::create(asid, run, &title, flags & una_abi::WIN_F_RESIZABLE != 0),
+                };
                 t[id] = WinEntry { owner: asid, rslot: rslot as u8, w: w32 as u16, h: h32 as u16, wm_id, kind: WIN_KIND_FRAMES, run, ..WinEntry::FREE };
                 (Ok(id), wm_id, rslot)
             }
@@ -28159,6 +28176,9 @@ fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
         };
     }
     let Ok(id) = r else { return EBADF };
+    if layer.is_some() {
+        return layer_opened(id, wm_id, w32, h32);
+    }
     #[cfg(feature = "desktop_firmware")]
     spawn_focus_grant(asid);
     serial_println!(":: wc-arm: SYS_WIN_CREATE2 asid={} win={} rslot={} {}x{} flags={:#x} wm_id={} ::", asid, id, rslot, w32, h32, flags, wm_id);
@@ -28187,7 +28207,7 @@ fn sys_win_resurface(win: u64, w: u64, h: u64) -> i64 {
     let look = |e: &WinEntry| match e {
         e if e.owner == 0 => Err(EBADF),
         e if e.owner != asid => Err(EACCES),
-        e if e.kind != WIN_KIND_FRAMES => Err(EINVAL),
+        e if e.kind != WIN_KIND_FRAMES || layer_row(e.wm_id) => Err(EINVAL), // LAYERS: a layer is reopened, not resized
         e => Ok(e.wm_id),
     };
     let gen0 = slot_gen(asid as usize);
@@ -28356,4 +28376,56 @@ pub fn desk_event(owner: u64, body: &[u8]) -> i64 {
 #[cfg(feature = "desktop_firmware")]
 pub fn spawn_desktop(bytes: &[u8]) -> Result<(u64, u64), &'static str> {
     spawn_user_image_bg_piped(bytes, &[crate::video::wmcap::PATH], None, false, None, true).map(|(pid, asid, _)| (pid, asid))
+}
+
+// LAYERS (SHELLPLAT "Elessar" S4, LEDGER SR10297): the arch half of `SYS_SHELL`'s layer ops (`wmcap.rs` asked who, and which op).
+fn layer_row(wm_id: crate::video::wm::WinId) -> bool {
+    #[cfg(feature = "desktop_firmware")]
+    return crate::video::wm::layers::is_layer(wm_id);
+    #[cfg(not(feature = "desktop_firmware"))]
+    {
+        let _ = wm_id;
+        false
+    }
+}
+/// The end of a layer's open: the row it could not have (every layer taken) is given back.
+fn layer_opened(id: usize, wm_id: crate::video::wm::WinId, w: u32, h: u32) -> i64 {
+    if wm_id == crate::video::wm::WIN_NONE {
+        let _ = sys_win_close(id as u64);
+        return EMFILE;
+    }
+    serial_println!("[layer] open win={} {}x{} wm_id={}", id, w, h, wm_id);
+    id as i64
+}
+#[cfg(feature = "desktop_firmware")]
+pub fn desk_layer_open(w: u64, h: u64, band: u64, x: i32, y: i32) -> i64 {
+    win_create2(w, h, 0, Some((band, x, y)))
+}
+/// The caller's window `win`'s wm row: -EBADF (none), -EACCES (another's).
+#[cfg(feature = "desktop_firmware")]
+pub fn desk_row(win: u64) -> Result<crate::video::wm::WinId, i64> {
+    let me = win_caller_slot()?;
+    let _irq = IrqGuard::mask_save();
+    let t = WINDOWS.lock();
+    match t.get(win as usize) {
+        Some(e) if e.owner == me => Ok(e.wm_id),
+        Some(e) if e.owner != 0 => Err(EACCES),
+        _ => Err(EBADF),
+    }
+}
+#[cfg(feature = "desktop_firmware")]
+pub fn desk_copy_in(dst: &mut [u8], from: u64) -> bool {
+    { let n = dst.len(); copy_from_user(dst, from, n).is_ok() }
+}
+#[cfg(feature = "desktop_firmware")]
+pub fn desk_copy_out(to: u64, src: &[u8]) -> bool {
+    copy_to_user(to, src, src.len()).is_ok()
+}
+/// LAYERS: the pointer, once per pass of the task that feeds the input rings (their one producer). One load while no layer is up.
+#[cfg(feature = "desktop_firmware")]
+pub fn layer_pointer_tick() {
+    if crate::video::wm::layers::any() {
+        let (x, y) = click_pointer_pos();
+        crate::video::wm::layers::pointer(x, y);
+    }
 }

@@ -179,9 +179,62 @@ mod live {
         Wait::Park(core::ptr::addr_of!(WAKE) as u64, now)
     }
 
+    fn locked() -> bool {
+        #[cfg(feature = "login")]
+        return crate::video::lock::veiled();
+        #[cfg(not(feature = "login"))]
+        false
+    }
+
     /// A holder's op.
-    pub(super) fn op_for_holder(op: u64, _a1: u64, _a2: u64, _a3: u64) -> i64 {
+    pub(super) fn op_for_holder(op: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+        use crate::arch::syscall as sc;
+        use crate::video::wm::layers;
+        let word = match op {
+            una_abi::SHELL_OP_LAYER_INPUT => "layer-input",
+            una_abi::SHELL_OP_POST_READ => "post-read",
+            una_abi::SHELL_OP_POST_ACT => "post-act",
+            _ => "",
+        };
+        if !word.is_empty() && locked() {
+            serial_println!("[elessar] refused op={} reason=locked", word);
+            return una_abi::EACCES;
+        }
+        let owner = holder().unwrap_or(0);
+        let xy = |v: u64| ((v >> 32) as i32, v as i32);
         match op {
+            una_abi::SHELL_OP_LAYER_OPEN if a1 != una_abi::SHELL_BAND_OVERLAY => una_abi::EINVAL,
+            una_abi::SHELL_OP_LAYER_OPEN => {
+                layers::pointer_stale();
+                sc::desk_layer_open(a2 >> 32, a2 & 0xFFFF_FFFF, a1, xy(a3).0, xy(a3).1)
+            }
+            una_abi::SHELL_OP_LAYER_SET => match sc::desk_row(a1) {
+                Ok(id) => {
+                    layers::pointer_stale();
+                    layers::set(id, owner, a2, xy(a3).0, xy(a3).1)
+                }
+                Err(e) => e,
+            },
+            una_abi::SHELL_OP_LAYER_INPUT => {
+                let id = match sc::desk_row(a1) {
+                    Ok(id) => id,
+                    Err(e) => return e,
+                };
+                let n = a3 as usize;
+                if a3 > layers::RECTS as u64 {
+                    return una_abi::EINVAL;
+                }
+                let (mut raw, mut rects) = ([0u8; layers::RECTS * 16], [(0i32, 0i32, 0i32, 0i32); layers::RECTS]);
+                if !sc::desk_copy_in(&mut raw[..n * 16], a2) {
+                    return una_abi::EFAULT;
+                }
+                for (r, b) in rects[..n].iter_mut().zip(raw.chunks_exact(16)) {
+                    let at = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+                    *r = (at(0), at(4), at(8), at(12));
+                }
+                layers::pointer_stale();
+                layers::set_input(id, owner, &rects[..n])
+            }
             una_abi::SHELL_OP_READY => {
                 READY.store(true, Release);
                 0
