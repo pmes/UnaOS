@@ -11,14 +11,14 @@
 //! Name is what doc_core's `fillet` statement writes). `f` opens Fillet at the edge under the cursor, Shift+f (`F`)
 //! Chamfer; a click re-picks; the value is typed through the SR494 road (sketch.rs `type_into`: digits, one `.`, a
 //! leading `-`, Backspace), a chamfer taking `d1,d2` (one value for both); Enter commits on the Body's Brep and
-//! re-tessellates, Esc cancels. A refusal is shown by name at the edge (`RadiusTooLarge max <r>`), at the vertex
-//! (`CornerNotBlended`), the body unchanged and the tool left open. The commit writes `fillet f<n> on=<feature>
+//! re-tessellates, Esc cancels. A refusal is shown in the words a document says it in, its place marked `!` at the
+//! edge (a corner's at its vertex), the body unchanged and the tool left open. The commit writes `fillet f<n> on=<feature>
 //! edges=[[..]] r=` (chamfer `c<n> d1= d2=`) through journal.rs `Journal::record_edit` (VUGFACETREEFILLET, SR518).
 
 use crate::extrude::Body;
 use crate::model::Model;
 use crate::raster::{self, Frame as Raster, rgba};
-use crate::sketch::{ACTIVE, REFUSED, SNAP_PX, fmt_value, refusal_word};
+use crate::sketch::{ACTIVE, REFUSED, SNAP_PX, refusal_word};
 use crate::view::{Action, Button, Face, View};
 use alloc::format;
 use alloc::string::String;
@@ -116,12 +116,12 @@ pub fn edge_at<X: Face>(view: &View<X>, model: &Model, body: &Body, x: f64, y: f
     Some(Picked { brep: k, edge: ed.id, name: ed.name, pts: edge_points(b, e) })
 }
 
-/// A brep_core refusal as a note: `RadiusTooLarge max <r>` at the edge, `CornerNotBlended` at its vertex, any other
-/// by its name at the edge.
+/// A brep_core refusal as a note: the sentence a document says for one too large (EDGE-TOOL-LETTERS, SR1694), a named contact's or
+/// construction's own words, any other by its name; at the edge, a corner's at its vertex.
 fn refusal_note(r: &Refusal, b: &Brep, e: &Picked) -> Note {
     let mid = midpoint(&e.pts);
     match *r {
-        Refusal::RadiusTooLarge { max, .. } => Note { text: format!("RadiusTooLarge max {}", fmt_value(max)), at: mid },
+        Refusal::RadiusTooLarge { max, .. } => Note { text: doc_core::too_large_words(max), at: mid },
         Refusal::CornerNotBlended { vertex, reason } => {
             // VUGBREPCORNER (SR512) composed: the corner's reason rides the note.
             let at = match b.find(vertex) {
@@ -130,6 +130,8 @@ fn refusal_note(r: &Refusal, b: &Brep, e: &Picked) -> Note {
             };
             Note { text: format!("CornerNotBlended {reason}"), at }
         }
+        Refusal::Unsupported(what) => Note { text: format!("Unsupported: {what}"), at: mid },
+        Refusal::Contact { what, .. } => Note { text: format!("Contact: {what}"), at: mid },
         _ => Note { text: refusal_word(&format!("{r:?}")), at: mid },
     }
 }
@@ -228,7 +230,8 @@ fn commit<X: Face>(view: &mut View<X>) {
     }
 }
 
-/// The edge in the accent (two pixels wide), the typed value at it, a refusal in the refusal colour.
+/// The edge in the accent (two pixels wide), the typed value at it, a refusal's sentence at the top left and its place marked, in the
+/// refusal colour. The bitmap font is capitals: every word drawn is one (SR1694).
 pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
     let Some(tool) = view.fillet.as_ref() else { return };
     let scr = |p: [f64; 3]| view.project_f64(p).map(|(x, y)| (x as f32, y as f32));
@@ -244,18 +247,19 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
             }
             if let Some((x, y)) = scr(midpoint(&e.pts)) {
                 let label = match tool.mode {
-                    Mode::Fillet => format!("r={}", tool.buffer),
-                    Mode::Chamfer => format!("d={}", tool.buffer),
+                    Mode::Fillet => format!("R={}", tool.buffer),
+                    Mode::Chamfer => format!("D={}", tool.buffer),
                 };
                 raster::text(fr, &label, x + 6.0, y - 14.0, col);
             }
         }
-        None => raster::text(fr, "pick an edge", 6.0, 20.0, col),
+        None => raster::text(fr, "PICK AN EDGE", 6.0, 20.0, col),
     }
     if let Some(n) = &tool.note {
         if let Some((x, y)) = scr(n.at) {
-            raster::text(fr, &n.text, x + 6.0, y + 4.0, rgba(REFUSED));
+            raster::text(fr, "!", x + 6.0, y + 4.0, rgba(REFUSED));
         }
+        crate::shell::sentence(fr, Some(&n.text));
     }
 }
 
