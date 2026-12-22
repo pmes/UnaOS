@@ -97,3 +97,32 @@ fn thumbpdf_host_scans_within_the_one_budget() {
     let (most, may) = th.service().held();
     assert!(most > 64 << 20 && most <= may, "{most} of {may}");
 }
+
+/// THUMB-HOST-CODECS (LEDGER SR1643): the films Matrix by itself had no decoder for, and showed as words: AV1 (WPT's) and
+/// HEVC (one hand-assembled 64 x 48 picture, gneiss_pal's own fixture, put in an MP4 here).
+#[test]
+fn thumbhostcodecs_posters_for_av1_and_hevc() {
+    use gneiss_pal::dsp::demux::{Timebase, build, heif};
+    let t = tempfile::tempdir().unwrap();
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../unaos/libs/media/demux_core/tests/data/wpt/av1.mp4"), t.path().join("av1.mp4")).unwrap();
+    let still = gneiss_pal::dsp::image::heic_kat::pcm_heic();
+    let h = heif::parse_heif(&still).unwrap();
+    let item = h.item(h.primary).unwrap();
+    let (w, ht) = item.ispe.unwrap();
+    let tb = Timebase { num: 1, den: 1000 };
+    let spec = build::coded_video_spec(1, *b"hvc1", Some(*b"hvcC"), item.hvcc.clone().unwrap(), w as u16, ht as u16, tb);
+    let film = build::mp4(&[build::coded_video_track(spec, tb, [(true, h.data(&still, item).unwrap(), 0, 0)])], &Default::default());
+    std::fs::write(t.path().join("hevc.mp4"), film).unwrap();
+    let mut th = Thumbs::new(t.path().to_path_buf(), Config { deadline: LONG, ..Config::default() });
+    let p = answers(&mut th, &[ask("/av1.mp4"), ask("/hevc.mp4")]);
+    assert!(matches!(&p[0], Preview::Still { still, length_ns: Some(_) } if still.w == 160 || still.h == 120), "AV1: {:?}", p[0]);
+    let want = gneiss_pal::dsp::image::decode_heif(&still).unwrap();
+    match &p[1] {
+        Preview::Still { still, .. } => {
+            assert_eq!((still.w, still.h), (want.width, want.height));
+            let off = still.rgba.iter().zip(&want.rgba).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(off <= 24, "the picture itself: {off}");
+        }
+        p => panic!("HEVC: {p:?}"),
+    }
+}

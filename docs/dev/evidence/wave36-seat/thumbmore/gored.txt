@@ -7,3 +7,4 @@ G6 the source never looked at while drawing: RED rc=101 thumbpdf_a_page_without_
 G7 first_page walks on: RED rc=101 thumbpdf_first_page_alone | called `Result::unwrap()` on an `Err` value: TooLarge note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace | reverted, sha256 ec921d5d47b8 unchanged
 G8 an image past its bound decoded all the same: RED rc=101 thumbpdf_a_photograph_at_the_size_it_is_drawn, thumbpdf_what_is_left_out_is_named | assertion `left == right` failed   left: [] | reverted, sha256 bf10e8cec09f unchanged
 G9 an image that does not decode left out unsaid: RED rc=101 thumbpdf_what_is_left_out_is_named | assertion `left == right` failed   left: [] | reverted, sha256 744ebb51df41 unchanged
+G10 the AV1 decoder left out: RED rc=101 thumbhostcodecs_posters_for_av1_and_hevc | AV1: None note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace | reverted, sha256 1f8e67e47dd9 unchanged

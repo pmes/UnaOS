@@ -1,0 +1,12 @@
+Film posters through Matrix's own decoders with hevc and av1 on (tests/remake_cost.rs, release, cold, median of 5; load 4.2 to 4.8), at SR1643:
+REMAKE | file | bytes | shows | cold ms (median of 5, least-most) | bytes read | reads | peak MB |
+REMAKE | film-av1-1080p.mp4 | 2015125 | picture 160x90 | 442.3 (371.0-586.0) | 194788 | 14 | 33.3 |
+REMAKE | film-h264-1080p-faststart.mp4 | 31852638 | picture 160x90 | 127.7 (94.5-144.9) | 458402 | 18 | 17.9 |
+REMAKE | film-h264-1080p-moov-end.mp4 | 31852638 | picture 160x90 | 146.3 (133.0-179.7) | 462086 | 21 | 17.9 |
+REMAKE | film-h264-1080p.mkv | 31854743 | picture 160x90 | 157.5 (137.1-174.1) | 7739517 | 256 | 17.9 |
+REMAKE | film-h264-4k-phone.mp4 | 27721471 | picture 160x90 | 508.6 (417.9-580.7) | 2296936 | 78 | 72.1 |
+REMAKE | film-hevc-4k-phone.mp4 | 7910098 | picture 160x90 | 1992.3 (1851.0-2132.6) | 790290 | 33 | 180.2 |
+REMAKE | film-hevc.mkv | 7909640 | picture 160x90 | 1845.8 (1720.6-2215.6) | 942965 | 146 | 180.1 |
+REMAKE | film-vp9-1080p.webm | 5756236 | picture 160x90 | 145.3 (139.9-150.2) | 2280580 | 100 | 18.5 |
+Before it film-av1-1080p.mp4 and film-hevc-4k-phone.mp4 were Nothing(NoPicture) in 0.1 ms (thumbfast/per-kind-and-mixed.txt).
+Code: a stripped release probe over thumb_core, pdf_core and gneiss_pal is 3,721,120 bytes without the two, 4,707,096 with them; 14 s more to compile; Cargo.lock unchanged.

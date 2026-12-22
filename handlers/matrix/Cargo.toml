@@ -11,7 +11,9 @@ gtk = ["dep:gtk4", "dep:glib"]
 anyhow = "1.0"
 bandy = { path = "../../libs/bandy" }
 elessar = { path = "../../libs/elessar" }
-gneiss_pal = { path = "../../libs/gneiss_pal" }
+# THUMB-HOST-CODECS (LEDGER SR1643): a film's poster needs its decoder: a phone's HEVC and a web film's AV1 beside the
+# H.264, VP8 and VP9 that are always there (the tree's own cores, no crate from outside; about 1 MB of code).
+gneiss_pal = { path = "../../libs/gneiss_pal", features = ["av1", "hevc"] }
 gtk4 = { version = "0.11.4", features = ["v4_12"], optional = true }
 glib = { version = "0.22", optional = true }
 async-channel = "2.5"
