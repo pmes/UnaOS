@@ -4548,41 +4548,23 @@ impl<D: BlockDevice> UnaFS<D> {
         self.txn_guard(|fs| fs.set_attribute_staged(inode_id, key, value))
     }
 
+    /// UNLINKRING-SAVE (SR10262, review N2): attributes set (`Some`) or removed (`None`; an absent one is no error) inside the
+    /// caller's transaction, no commit of their own.
+    fn set_rows(&mut self, inode_id: u64, rows: &[(String, Option<AttributeValue>)]) -> Result<(), FileSystemError> {
+        for (key, value) in rows {
+            match value {
+                Some(v) => self.set_attribute_once(inode_id, key, v)?,
+                None => match self.remove_attribute_once(inode_id, key) {
+                    Err(FileSystemError::AttributeNotFound) => {}
+                    r => r?,
+                },
+            }
+        }
+        Ok(())
+    }
+
     fn set_attribute_staged(&mut self, inode_id: u64, key: String, value: AttributeValue) -> Result<(), FileSystemError> {
-        let mut inode = self.read_inode(inode_id)?;
-
-        // The value being replaced (if any) leaves the index: read it BEFORE
-        // its spilled extents are released.
-        let old = self.attribute_of(&inode, &key)?;
-
-        if let Some(extents) = inode.large_attributes.remove(&key) {
-            self.decref_extents(&extents);
-        }
-
-        let is_large = match &value {
-            AttributeValue::Vector(v) => v.len() > 64, // > 256 bytes
-            AttributeValue::Blob(b) => b.len() > 256,
-            AttributeValue::String(s) => s.len() > 256,
-            _ => false,
-        };
-
-        if is_large {
-            let data = crate::codec::serialize(&value)?;
-            let extents = self.allocate_and_write_extents(&data)?;
-            inode.large_attributes.insert(key.clone(), extents);
-            inode.attributes.remove(&key);
-        } else {
-            inode.attributes.insert(key.clone(), value.clone());
-            inode.large_attributes.remove(&key);
-        }
-        stamp_meta(&mut inode);
-
-        self.write_inode(&inode)?;
-        let removes: Vec<IndexFact> = old
-            .iter()
-            .map(|v| IndexFact::new(&key, v, inode_id))
-            .collect();
-        self.index_apply(&removes, &[IndexFact::new(&key, &value, inode_id)])?;
+        self.set_attribute_once(inode_id, &key, &value)?;
         self.maybe_commit()?;
 
         #[cfg(feature = "std")]
@@ -4593,8 +4575,44 @@ impl<D: BlockDevice> UnaFS<D> {
             };
             let _ = self.publish("system/fs/change", msg);
         }
-
         Ok(())
+    }
+
+    fn set_attribute_once(&mut self, inode_id: u64, key: &str, value: &AttributeValue) -> Result<(), FileSystemError> {
+        let mut inode = self.read_inode(inode_id)?;
+
+        // The value being replaced (if any) leaves the index: read it BEFORE
+        // its spilled extents are released.
+        let old = self.attribute_of(&inode, key)?;
+
+        if let Some(extents) = inode.large_attributes.remove(key) {
+            self.decref_extents(&extents);
+        }
+
+        let is_large = match value {
+            AttributeValue::Vector(v) => v.len() > 64, // > 256 bytes
+            AttributeValue::Blob(b) => b.len() > 256,
+            AttributeValue::String(s) => s.len() > 256,
+            _ => false,
+        };
+
+        if is_large {
+            let data = crate::codec::serialize(value)?;
+            let extents = self.allocate_and_write_extents(&data)?;
+            inode.large_attributes.insert(String::from(key), extents);
+            inode.attributes.remove(key);
+        } else {
+            inode.attributes.insert(String::from(key), value.clone());
+            inode.large_attributes.remove(key);
+        }
+        stamp_meta(&mut inode);
+
+        self.write_inode(&inode)?;
+        let removes: Vec<IndexFact> = old
+            .iter()
+            .map(|v| IndexFact::new(key, v, inode_id))
+            .collect();
+        self.index_apply(&removes, &[IndexFact::new(key, value, inode_id)])
     }
 
     pub fn get_attribute(
@@ -4873,7 +4891,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if parent_id == new_parent_id && old_name == new_name {
             return Ok(());
         }
-        let (_moved, _) = self.rename_once(parent_id, old_name, new_parent_id, new_name, None)?;
+        let (_moved, _) = self.rename_once(parent_id, old_name, new_parent_id, new_name, None, &[])?;
         self.maybe_commit()?;
         #[cfg(feature = "std")]
         self.renamed_event(_moved, old_name, new_name);
@@ -4897,6 +4915,7 @@ impl<D: BlockDevice> UnaFS<D> {
         new_parent_id: u64,
         new_name: &str,
         over: Option<bool>,
+        rows: &[(String, Option<AttributeValue>)],
     ) -> Result<(u64, Option<u64>), FileSystemError> {
         let same_dir = parent_id == new_parent_id;
         let mut src_entries = self.ls(parent_id)?;
@@ -4978,6 +4997,7 @@ impl<D: BlockDevice> UnaFS<D> {
             let (gone, born) = (self.name_facts(moved.inode_id, old_name), self.name_facts(moved.inode_id, new_name));
             self.index_apply(&gone, &born)?;
         }
+        self.set_rows(moved.inode_id, rows)?;
         // UNLINKRING-SAVE (SR10262): the replaced file released AFTER the link, its ring moved first (as `replace_fresh`).
         let old_id = replaced.as_ref().map(|i| i.id);
         if let Some(mut old) = replaced {
@@ -4992,8 +5012,12 @@ impl<D: BlockDevice> UnaFS<D> {
     /// INHERITS. In ONE transaction the entry `old_name` of `parent_id` becomes `new_name` of `new_parent_id`; when a file
     /// was there, its version ring moves to the moved inode, with `keep_version` its contents become the newest kept
     /// version, and its inode is released. With no such name this is `rename`. `Landed` / `Staged` carry the moved inode's
-    /// id, which does not change; the replaced file's id is invalid from then on. The moved file keeps its own attributes;
-    /// the replaced file's go with its inode (a caller whose access rows live there moves them first).
+    /// id, which does not change; the replaced file's id is invalid from then on.
+    ///
+    /// ATTRIBUTES (review N2): the replaced file's go with its inode; the moved file keeps its own, changed by `rows` in this
+    /// same transaction: `Some` sets one, `None` removes it (an absent one is no error). A caller whose access rows are
+    /// attributes MUST pass them: the moved file inherits the replaced file's history, and a moved file with rows of its own,
+    /// or none, would show that history to other people. `rows` apply whether or not `new_name` held a file.
     ///
     /// A POWER CUT at any point leaves one of two states, whole: both names as they were, each with its own ring, or
     /// `new_name` holding the moved file with the ring that includes the replaced contents, and `old_name` gone. There is no
@@ -5010,8 +5034,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// call runs inside [`with_room_permit`](Self::with_room_permit) and the listed versions make the room.
     ///
     /// Refusals (`NotLanded`): `NotFound` (no `old_name`; or a symlink on either side), `IsADirectory` (`new_name` is one),
-    /// `NotADirectory` (a directory over a file), `DirectoryLoop`, `MustRemount`, `ReadOnly`. Onto its own name: nothing
-    /// changes, `Landed` (`Staged` with autocommit off).
+    /// `NotADirectory` (a directory over a file), `DirectoryLoop`, `MustRemount`, `ReadOnly`. Onto its own name: `rows` are
+    /// applied and nothing else changes, `Landed` (`Staged` with autocommit off).
     pub fn rename_over(
         &mut self,
         parent_id: u64,
@@ -5019,20 +5043,30 @@ impl<D: BlockDevice> UnaFS<D> {
         new_parent_id: u64,
         new_name: &str,
         keep_version: bool,
+        rows: &[(String, Option<AttributeValue>)],
     ) -> Replaced<u64> {
         let r = self.replace_txn(|fs, own| {
             fs.chunk = None; // as `replace_fresh`: a driver's chunk cursor never outlives into a replace
             if parent_id == new_parent_id && old_name == new_name {
                 let entries = fs.ls(parent_id)?;
                 let id = entries.iter().find(|e| e.name == old_name).ok_or(FileSystemError::NotFound)?.inode_id;
-                own.made = Some((id, None));
-                own.commit = fs.autocommit.then_some(Landing::Landed); // nothing to commit
-                return Ok(());
+                if rows.is_empty() {
+                    own.made = Some((id, None));
+                    own.commit = fs.autocommit.then_some(Landing::Landed); // nothing to commit
+                    return Ok(());
+                }
+                return fs.nospace_room(|fs| fs.rename_over_need(parent_id, new_parent_id, new_name, old_name, rows), true, |fs| {
+                    own.made = None;
+                    own.commit = None;
+                    fs.set_rows(id, rows)?;
+                    own.made = Some((id, None));
+                    fs.own_commit(&mut own.commit)
+                });
             }
-            fs.nospace_room(|fs| fs.rename_over_need(parent_id, new_parent_id, new_name, old_name), true, |fs| {
+            fs.nospace_room(|fs| fs.rename_over_need(parent_id, new_parent_id, new_name, old_name, rows), true, |fs| {
                 own.made = None;
                 own.commit = None;
-                own.made = Some(fs.rename_once(parent_id, old_name, new_parent_id, new_name, Some(keep_version))?);
+                own.made = Some(fs.rename_once(parent_id, old_name, new_parent_id, new_name, Some(keep_version), rows)?);
                 fs.own_commit(&mut own.commit)
             })
         });
@@ -5049,7 +5083,7 @@ impl<D: BlockDevice> UnaFS<D> {
         r.map(|(id, _)| id)
     }
 
-    /// UNLINKRING-SAVE (SR10262, review N1): the room [`rename_over`](Self::rename_over) of these names asks for, in blocks as
+    /// UNLINKRING-SAVE (SR10262, review N1): the room [`rename_over`](Self::rename_over) of these names and rows asks for, in blocks as
     /// [`free_blocks`](Self::free_blocks) counts them: the very number the verb's own room check uses under a permit, as
     /// [`replace_fresh_room`](Self::replace_fresh_room) is for its verb. An upper bound, for the volume as it is now: any
     /// commit in between can change it. The rename itself may still land with less, since its blocks are metadata and may
@@ -5060,19 +5094,27 @@ impl<D: BlockDevice> UnaFS<D> {
         old_name: &str,
         new_parent_id: u64,
         new_name: &str,
+        rows: &[(String, Option<AttributeValue>)],
     ) -> Result<u64, FileSystemError> {
         self.read_gate()?;
         if !self.ls(parent_id)?.iter().any(|e| e.name == old_name) {
             return Err(FileSystemError::NotFound);
         }
-        self.rename_over_need(parent_id, new_parent_id, new_name, old_name)
+        self.rename_over_need(parent_id, new_parent_id, new_name, old_name, rows)
     }
 
     /// UNLINKRING-SAVE (SR10262): [`rename_over`](Self::rename_over)'s room charge, an upper bound read off the committed tree
     /// when room is short: the inode and ledger blocks, both rings with the replaced contents as one, the moved inode's own
-    /// extents if the ring pushes them out of its block, and both directories' rewrites. All of it is metadata, charged as
+    /// extents if the ring or the rows push them out of its block, the spilled rows, and both directories' rewrites. All of it is metadata, charged as
     /// data is (above the reserve), so a permit is refused rather than spent for nothing.
-    fn rename_over_need(&mut self, parent_id: u64, new_parent_id: u64, new_name: &str, old_name: &str) -> Result<u64, FileSystemError> {
+    fn rename_over_need(
+        &mut self,
+        parent_id: u64,
+        new_parent_id: u64,
+        new_name: &str,
+        old_name: &str,
+        rows: &[(String, Option<AttributeValue>)],
+    ) -> Result<u64, FileSystemError> {
         let blocks = |n: usize| (n as u64).div_ceil(BLOCK_SIZE);
         let mut need = ROOM_MARGIN_REPLACE_FRESH;
         let mut ring = Vec::new();
@@ -5088,6 +5130,9 @@ impl<D: BlockDevice> UnaFS<D> {
                 ring.push(versions::VersionEntry { seq: u64::MAX, mtime: 0, size: inode.size, kept: 0, extents: inode.chunks });
             }
         }
+        for v in rows.iter().filter_map(|(_, v)| v.as_ref()).filter(|v| attr_spills(v)) {
+            need = need.saturating_add(blocks(crate::codec::serialize(v)?.len()));
+        }
         Ok(need.saturating_add(blocks(versions::encode_ring(&ring).len())))
     }
 
@@ -5098,6 +5143,22 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     fn remove_attribute_staged(&mut self, inode_id: u64, key: &str) -> Result<(), FileSystemError> {
+        self.remove_attribute_once(inode_id, key)?;
+        self.maybe_commit()?;
+
+        #[cfg(feature = "std")]
+        {
+            let msg = SMessage::FileEvent {
+                path: format!("inode:{}", inode_id),
+                event: format!("AttributeRemoved:{}", key),
+            };
+            let _ = self.publish("system/fs/change", msg);
+        }
+
+        Ok(())
+    }
+
+    fn remove_attribute_once(&mut self, inode_id: u64, key: &str) -> Result<(), FileSystemError> {
         let mut inode = self.read_inode(inode_id)?;
         if !inode.attributes.contains_key(key) && !inode.large_attributes.contains_key(key) {
             return Err(FileSystemError::AttributeNotFound);
@@ -5115,18 +5176,6 @@ impl<D: BlockDevice> UnaFS<D> {
         if let Some(extents) = spilled {
             self.decref_extents(&extents);
         }
-
-        self.maybe_commit()?;
-
-        #[cfg(feature = "std")]
-        {
-            let msg = SMessage::FileEvent {
-                path: format!("inode:{}", inode_id),
-                event: format!("AttributeRemoved:{}", key),
-            };
-            let _ = self.publish("system/fs/change", msg);
-        }
-
         Ok(())
     }
 

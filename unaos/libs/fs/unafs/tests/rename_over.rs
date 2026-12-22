@@ -73,7 +73,7 @@ fn the_ring_is_carried_and_the_replaced_contents_are_the_newest_version() {
             }
             let leaf = if cross { DOC } else { TMP };
             let id = fs.resolve_path(if cross { "/dir/doc.txt" } else { TMP }).unwrap();
-            assert!(matches!(fs.rename_over(from, leaf, sc.root, DOC, keep), Replaced::Landed(i) if i == id), "{what}");
+            assert!(matches!(fs.rename_over(from, leaf, sc.root, DOC, keep, &[]), Replaced::Landed(i) if i == id), "{what}");
             let mut fs = UnaFS::mount(medium_of(&fs)).unwrap();
             assert_eq!(fs.resolve_path(DOC).unwrap(), id, "{what}");
             assert!(!fs.ls(from).unwrap().iter().any(|e| e.name == leaf && e.inode_id == id && from != sc.root), "{what}: the old name is gone");
@@ -101,20 +101,23 @@ fn a_plain_rename_when_the_name_is_free_and_the_refusals_change_nothing() {
         Replaced::NotLanded { cause, .. } => format!("{cause:?}"),
         o => panic!("{o:?}"),
     };
-    assert_eq!(no(fs.rename_over(sc.root, "none", sc.root, DOC, true)), "NotFound");
-    assert_eq!(no(fs.rename_over(sc.root, TMP, sc.root, "dir", true)), "IsADirectory");
-    assert_eq!(no(fs.rename_over(sc.root, "dir", sc.root, DOC, true)), "NotADirectory");
+    assert_eq!(no(fs.rename_over(sc.root, "none", sc.root, DOC, true, &[])), "NotFound");
+    assert_eq!(no(fs.rename_over(sc.root, TMP, sc.root, "dir", true, &[])), "IsADirectory");
+    assert_eq!(no(fs.rename_over(sc.root, "dir", sc.root, DOC, true, &[])), "NotADirectory");
     let doc = fs.resolve_path(DOC).unwrap();
-    assert!(matches!(fs.rename_over(sc.root, DOC, sc.root, DOC, true), Replaced::Landed(i) if i == doc));
+    assert!(matches!(fs.rename_over(sc.root, DOC, sc.root, DOC, true, &[]), Replaced::Landed(i) if i == doc));
     assert_eq!(fs.root_generation(), g, "nothing was committed");
     assert_eq!(view(&mut fs, doc), sc.old.clone().unwrap().1);
+    assert!(matches!(fs.rename_over(sc.root, DOC, sc.root, DOC, true, &[("owner".into(), Some(s("alice")))]), Replaced::Landed(i) if i == doc));
+    assert_eq!(fs.get_attribute(doc, "owner").unwrap(), Some(s("alice")), "onto its own name: the rows are applied");
+    assert_eq!(fs.versions(doc).unwrap().len(), 1);
     let t = fs.resolve_path(TMP).unwrap();
-    assert!(matches!(fs.rename_over(sc.root, TMP, sc.root, "free.txt", true), Replaced::Landed(i) if i == t));
+    assert!(matches!(fs.rename_over(sc.root, TMP, sc.root, "free.txt", true, &[]), Replaced::Landed(i) if i == t));
     assert_eq!(fs.resolve_path("/free.txt").unwrap(), t);
     assert!(fs.versions(t).unwrap().is_empty());
-    assert!(matches!(fs.rename_over_room(sc.root, "none", sc.root, DOC), Err(FileSystemError::NotFound)));
-    assert!(matches!(fs.rename_over_room(t, TMP, sc.root, DOC), Err(FileSystemError::NotADirectory)));
-    assert!(fs.rename_over_room(sc.root, "free.txt", sc.root, "again.txt").unwrap() > 0);
+    assert!(matches!(fs.rename_over_room(sc.root, "none", sc.root, DOC, &[]), Err(FileSystemError::NotFound)));
+    assert!(matches!(fs.rename_over_room(t, TMP, sc.root, DOC, &[]), Err(FileSystemError::NotADirectory)));
+    assert!(fs.rename_over_room(sc.root, "free.txt", sc.root, "again.txt", &[]).unwrap() > 0);
     clean(&mut fs, "free name");
 }
 
@@ -134,7 +137,7 @@ fn the_cap_holds_and_two_rings_become_one() {
     let (va, vb) = (view(&mut fs, a), view(&mut fs, b));
     assert_eq!((va.versions.len(), vb.versions.len()), (5, 6));
     let dropped0 = fs.commit_stats().versions_dropped;
-    assert!(matches!(fs.rename_over(sc.root, "a", sc.root, "b", true), Replaced::Landed(i) if i == a));
+    assert!(matches!(fs.rename_over(sc.root, "a", sc.root, "b", true, &[]), Replaced::Landed(i) if i == a));
     let now = view(&mut fs, a);
     assert!(now.data == va.data);
     assert_eq!(now.versions.len(), 8, "the ring's own cap");
@@ -149,19 +152,33 @@ fn the_cap_holds_and_two_rings_become_one() {
 /// Every write of the clean run fails in every way (cuts and torn writes included), auto and split drivers: the medium
 /// holds both files as they were, or the new file with the whole history. Nothing else.
 #[test]
-fn a_cut_at_every_write_leaves_the_old_pair_or_the_new_file_with_its_history() {
+fn a_cut_at_every_write_leaves_the_old_pair_or_the_new_file_with_its_history_and_rows() {
     let (old, new) = (pattern(5, 2 * BLK + 9), pattern(6, BLK + 1));
     let (sc, base) = laid(&old, &new);
     let (old_id, before) = sc.old.clone().unwrap();
+    let base = {
+        let mut fs = UnaFS::mount(Dev::over(base, VOL)).unwrap();
+        let t = fs.resolve_path(TMP).unwrap();
+        fs.set_attribute(t, "owner".into(), s("bob")).unwrap();
+        fs.set_attribute(t, "grants:carol".into(), s("r")).unwrap();
+        fs.test_device_mut().flatten()
+    };
+    let long = "k".repeat(300); // a row that spills
+    let rows = [("owner".into(), Some(s("alice"))), ("grants:carol".into(), None), ("grants:dave".into(), Some(s("r"))), ("grants:none".into(), None), ("note".into(), Some(s(&long)))];
+    let access = |m: &mut UnaFS<Dev>, id: u64| {
+        let i = m.read_inode(id).unwrap();
+        let note = m.get_attribute(id, "note").unwrap();
+        (i.attributes.get("owner").cloned(), i.attributes.keys().filter(|k| k.starts_with("grants:")).cloned().collect::<Vec<_>>(), note)
+    };
     for split in [false, true] {
         let go = |fault: Option<(u64, Mode)>| {
             let mut fs = open(&base);
             fs.test_device_mut().writes = 0;
             fs.test_device_mut().fault = fault;
             let r = if split {
-                split_drive(&mut fs, |fs| fs.rename_over(sc.root, TMP, sc.root, DOC, true))
+                split_drive(&mut fs, |fs| fs.rename_over(sc.root, TMP, sc.root, DOC, true, &rows))
             } else {
-                fs.rename_over(sc.root, TMP, sc.root, DOC, true)
+                fs.rename_over(sc.root, TMP, sc.root, DOC, true, &rows)
             };
             let landed = match r {
                 Replaced::Landed(_) => Some(true),
@@ -185,6 +202,7 @@ fn a_cut_at_every_write_leaves_the_old_pair_or_the_new_file_with_its_history() {
                     assert!(v == before, "{what}: the old file is not as it was");
                     let t = m.resolve_path(TMP).unwrap();
                     assert!(view(&mut m, t).data == new, "{what}: the temp is not as it was");
+                    assert_eq!(access(&mut m, t), (Some(s("bob")), vec!["grants:carol".to_string()], None), "{what}: relabelled and not moved");
                     olds += 1;
                 } else {
                     assert_ne!(landed, Some(false), "{what}: answered not landed, is");
@@ -192,6 +210,7 @@ fn a_cut_at_every_write_leaves_the_old_pair_or_the_new_file_with_its_history() {
                     assert_eq!(v.versions.len(), before.versions.len() + 1, "{what}: a file without its history");
                     assert!(v.versions[0].2 == old && v.versions[1..] == before.versions[..], "{what}");
                     assert!(m.resolve_path(TMP).is_err(), "{what}");
+                    assert_eq!(access(&mut m, id), (Some(s("alice")), vec!["grants:dave".to_string()], Some(s(&long))), "{what}: moved without its rows");
                     news += 1;
                 }
                 clean(&mut m, &what);
@@ -239,7 +258,7 @@ fn a_full_volume_refuses_with_the_old_file_whole() {
     let (doc, tmp) = (fs.resolve_path(DOC).unwrap(), fs.resolve_path(TMP).unwrap());
     let (d0, t0) = (view(&mut fs, doc), view(&mut fs, tmp));
     let mut hit = false;
-    let r = fs.rename_over(sc.root, TMP, sc.root, DOC, true);
+    let r = fs.rename_over(sc.root, TMP, sc.root, DOC, true, &[]);
     if let Replaced::NotLanded { cause: FileSystemError::NoSpace, .. } = r {
         hit = true;
     }
@@ -250,11 +269,11 @@ fn a_full_volume_refuses_with_the_old_file_whole() {
         assert!(view(fs, doc) == d0 && view(fs, tmp) == t0, "both files as they were");
         assert_eq!(fs.versions(big).unwrap().len(), 1, "no version was removed");
     }
-    let need = fs.rename_over_room(sc.root, TMP, sc.root, DOC).unwrap();
+    let need = fs.rename_over_room(sc.root, TMP, sc.root, DOC, &[]).unwrap();
     assert!(need > fs.free_blocks(), "the room query names more than there is: {need}");
     let frees = fs.permit_frees(&RoomPermit::versions([yes])).unwrap().data_free_change;
     assert!(need <= fs.free_blocks() + frees, "a list that frees the difference is enough");
-    let r = fs.with_room_permit(RoomPermit::versions([yes]), |fs| fs.rename_over(sc.root, TMP, sc.root, DOC, true)).unwrap();
+    let r = fs.with_room_permit(RoomPermit::versions([yes]), |fs| fs.rename_over(sc.root, TMP, sc.root, DOC, true, &[])).unwrap();
     assert!(matches!(r, Replaced::Landed(i) if i == tmp), "{r:?}");
     assert_eq!(fs.last_permitted(), &[yes]);
     assert_eq!(view(&mut fs, tmp).versions.len(), d0.versions.len() + 1);
@@ -262,5 +281,5 @@ fn a_full_volume_refuses_with_the_old_file_whole() {
 
     let mut fs = UnaFS::mount(at_data_full).unwrap();
     fs.set_versioning(true);
-    assert!(matches!(fs.rename_over(sc.root, TMP, sc.root, DOC, true), Replaced::Landed(_)), "the reserve carries a rename");
+    assert!(matches!(fs.rename_over(sc.root, TMP, sc.root, DOC, true, &[]), Replaced::Landed(_)), "the reserve carries a rename");
 }

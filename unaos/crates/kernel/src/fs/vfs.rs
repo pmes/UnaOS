@@ -2050,10 +2050,10 @@ impl VfsBackend for NativeBackend {
                     return Err(VfsError::IsADirectory);
                 }
                 if !src.attributes.contains_key("owner") && matches!(dst.attributes.get("owner"), Some(AttributeValue::String(_))) {
-                    rows.extend(dst.attributes.iter().filter(|(k, _)| *k == "owner" || k.starts_with("grants:")).map(|(k, v)| (k.clone(), v.clone())));
+                    rows.extend(dst.attributes.iter().filter(|(k, _)| *k == "owner" || k.starts_with("grants:")).map(|(k, v)| (k.clone(), Some(v.clone()))));
                 }
             }
-            crate::fs::unafs::diskfull::rename_root(fs, self.volume_name(), (sparent, &sleaf), (dparent, &dleaf), id, rows, keep)
+            crate::fs::unafs::diskfull::rename_root(fs, self.volume_name(), (sparent, &sleaf), (dparent, &dleaf), &rows, keep)
         })
         .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r })
     }

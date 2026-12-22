@@ -1001,7 +1001,7 @@ fn mutations(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, MutOp)> {
             Replaced::NotLanded { cause: FileSystemError::MustRemount, unwound: false } => Ok(()),
             o => Err(format!("{o:?}")),
         })),
-        ("rename_over", Box::new(move |fs: &mut UnaFS<Dev>| match fs.rename_over(root, "other.txt", root, DOC, true) {
+        ("rename_over", Box::new(move |fs: &mut UnaFS<Dev>| match fs.rename_over(root, "other.txt", root, DOC, true, &[]) {
             Replaced::NotLanded { cause: FileSystemError::MustRemount, unwound: false } => Ok(()),
             o => Err(format!("{o:?}")),
         })),
@@ -1076,7 +1076,7 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("versions", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.versions(ver)))),
         ("read_version", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_version(ver, 0, 0, 1 << 20)))),
         ("version_census", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.version_census()))),
-        ("rename_over_room", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.rename_over_room(unafs::superblock::ROOT_INODE_ID, DOC, unafs::superblock::ROOT_INODE_ID, "room")))),
+        ("rename_over_room", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.rename_over_room(unafs::superblock::ROOT_INODE_ID, DOC, unafs::superblock::ROOT_INODE_ID, "room", &[])))),
         ("replace_fresh_room", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.replace_fresh_room(unafs::superblock::ROOT_INODE_ID, "room", &Default::default(), 4096)))),
         ("permit_frees", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.permit_frees(&unafs::RoomPermit::versions([(ver, 1), (ver, 2)]))))),
         ("snapshot_blocks", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.snapshot_index().map(|v| v.first().map(|e| e.generation)).and_then(|g| fs.snapshot_blocks(g.unwrap_or(1)))))),

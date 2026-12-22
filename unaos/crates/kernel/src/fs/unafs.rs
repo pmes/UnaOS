@@ -3814,37 +3814,25 @@ pub mod diskfull {
         r
     }
 
-    /// UNLINKRING-SAVE (SR10262): the root mount's [`::unafs::UnaFS::rename_over`]: `from` (parent, leaf; inode `id`) lands on `to`
-    /// and inherits the versions of a file there, its contents added with `keep` while the volume keeps versions. `rows` go
-    /// onto the moved file first. Failures as [`replace_root`].
+    /// UNLINKRING-SAVE (SR10262): the root mount's [`::unafs::UnaFS::rename_over`]: `from` (parent, leaf) lands on `to`
+    /// and inherits the versions of a file there, its contents added with `keep` while the volume keeps versions. `rows` are
+    /// set or removed on the moved file in the same transaction. Failures as [`replace_root`].
     pub fn rename_root(
         fs: &mut super::KernelUnaFS,
         vol: &str,
         from: (u64, &str),
         to: (u64, &str),
-        id: u64,
-        rows: super::Vec<(super::String, ::unafs::inode::AttributeValue)>,
+        rows: &[(super::String, Option<::unafs::inode::AttributeValue>)],
         keep: bool,
     ) -> Result<(), VfsError> {
         use ::unafs::Replaced;
         let (free0, keep) = (fs.free_blocks(), keep && fs.versioning());
         let kb = free0.saturating_mul(KB_PER_BLOCK);
-        let mut r = Ok(());
-        for (k, v) in rows {
-            if r.is_ok() {
-                r = fs.set_attribute(id, k, v).map_err(|e| match e {
-                    FileSystemError::NoSpace => note_full(vol, kb, "rename-over"),
-                    _ => VfsError::Backend("unafs-owner"),
-                });
-            }
-        }
-        if r.is_ok() {
-            r = match fs.rename_over(from.0, from.1, to.0, to.1, keep) {
-                Replaced::Landed(_) | Replaced::Staged(_) | Replaced::RunAgain => Ok(()),
-                Replaced::NotLanded { cause: FileSystemError::NoSpace, .. } => Err(note_full(vol, kb, "rename-over")),
-                Replaced::NotLanded { .. } | Replaced::Unknown { .. } => Err(VfsError::Backend("unafs-rename")),
-            };
-        }
+        let r = match fs.rename_over(from.0, from.1, to.0, to.1, keep, rows) {
+            Replaced::Landed(_) | Replaced::Staged(_) | Replaced::RunAgain => Ok(()),
+            Replaced::NotLanded { cause: FileSystemError::NoSpace, .. } => Err(note_full(vol, kb, "rename-over")),
+            Replaced::NotLanded { .. } | Replaced::Unknown { .. } => Err(VfsError::Backend("unafs-rename")),
+        };
         publish_free(fs, free0, r.is_err());
         r
     }
