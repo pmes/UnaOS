@@ -1223,7 +1223,7 @@ pub mod surfhold {
         /// `wm`'s own mark for "shown since"; handed back to it by `release`.
         seq: u64,
     }
-    /// The head of a kept block, written into the block itself. A pass still reading it sees three wrong pixels.
+    /// The head of a kept block, written into the block itself. A pass still reading it sees six wrong pixels.
     struct Kept {
         next: *mut Kept,
         size: usize,
@@ -1282,14 +1282,16 @@ pub mod surfhold {
             if !h.span[..h.n].iter().any(|s| p < s.hi && s.lo < p + layout.size()) {
                 return false;
             }
+            // No room (or no alignment) for the link: freed now. No window's surface is that small; a widened span can
+            // cover such a block, and one kept without a link would never come back and leave every free on this path.
+            if layout.size() < core::mem::size_of::<Kept>() || p % core::mem::align_of::<Kept>() != 0 {
+                return false;
+            }
+            let k = p as *mut Kept;
+            unsafe { k.write(Kept { next: h.head, size: layout.size(), align: layout.align() }) };
+            h.head = k;
             h.blocks += 1;
             h.bytes += layout.size();
-            // Too small or too loosely aligned for the link: never handed back (a surface of five pixels at most).
-            if layout.size() >= core::mem::size_of::<Kept>() && p % core::mem::align_of::<Kept>() == 0 {
-                let k = p as *mut Kept;
-                unsafe { k.write(Kept { next: h.head, size: layout.size(), align: layout.align() }) };
-                h.head = k;
-            }
             true
         })
     }
