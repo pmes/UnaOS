@@ -1684,7 +1684,7 @@ fn apply(c: Cmd) {
         }
         Cmd::Delete => {
             let (nb, _) = neighbour(&path, true);
-            match crate::fs::trash::trash(&path) {
+            match Eye::person().trash(&path) {
                 Ok(_) => {
                     serial_println!("[facet] trash path={} -> ok", path);
                     match nb {
@@ -2357,7 +2357,7 @@ fn close_hook(_id: wm::WinId, surf: usize) {
 }
 
 /// Whose eyes a picture is read with (BP-security-19): what the viewer opens, it opens AS the person at the glass, and its
-/// Next and Previous list the folder as them; with nobody logged in it opens nothing. The kernel's
+/// Next and Previous list the folder as them and its Delete asks as them; with nobody logged in it opens nothing. The kernel's
 /// eyes are the wallpaper's and Quick Look's ([`decode_file`]).
 pub struct Eye {
     mt: crate::fs::vfs::MountTable,
@@ -2370,6 +2370,15 @@ impl Eye {
     }
     fn kernel() -> Eye {
         Eye { mt: crate::shell::vfs_mount_table(), who: Ok(None) }
+    }
+    /// To the Trash, as this reader. `fs::trash` moves it with the person's own rights (the volume's rows are asked for both
+    /// folders) and only out of their home; what it cannot tell is that nobody is there, when it acts for the console.
+    fn trash(&self, path: &str) -> Result<String, String> {
+        if self.who.is_err() {
+            return Err(vfs_why(crate::fs::vfs::VfsError::Denied));
+        }
+        self.stat(path).map_err(vfs_why)?;
+        crate::fs::trash::trash(path)
     }
     fn stat(&self, path: &str) -> Result<crate::fs::vfs::Stat, crate::fs::vfs::VfsError> {
         match &self.who {
