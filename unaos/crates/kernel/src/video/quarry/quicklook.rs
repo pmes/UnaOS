@@ -15,7 +15,7 @@
 //! | `facet` | `video::facet::decode_file` — Facet's decoder (PNG, and its foreign formats) scaled into the panel |
 //! | `fileview` `textedit` | `video::fileview::quicklook_body` — the viewer's read, sanitise and painter |
 //! | `markdown` `json` | the same, with the viewer's renderer (`richtext`) |
-//! | film or sound (any opener) | a card: the icon and the file's facts (`fs::attrfacts::media_lines`); Return plays it |
+//! | film or sound (any opener) | the media program's first picture and facts (`poster`), made on its own time; a card until then; Return plays it |
 //! | anything else | a card: the icon (APPRES for a program), the name, the type, the size |
 //!
 //! THE PANEL is DIALOG's family's chromeless overlay row (`wm::overlay_open`, the toast's and the shortcuts
@@ -58,6 +58,8 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 /// back (the furniture disc, `wm::close_all_furniture`) clears it and runs [`close_hook`]; stored under the `PANEL` hold.
 static WIN: AtomicU32 = AtomicU32::new(wm::WIN_NONE);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
+/// `poster::landed` as the panel last drew.
+static POSTERS: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn is_open() -> bool {
     OPEN.load(Ordering::Relaxed)
@@ -197,10 +199,33 @@ fn blit(px: &mut [u32], w: usize, h: usize, src: &[u32], bw: usize, bh: usize, x
     }
 }
 
+/// The poster in the box `bw x bh` at `(x, y)`, centred; one made for a larger box (another card's) by its nearest pixels.
+fn picture(px: &mut [u32], stride: usize, p: &super::poster::Poster, x: usize, y: usize, bw: usize, bh: usize) {
+    if p.w == 0 || p.h == 0 || bw == 0 || bh == 0 {
+        return;
+    }
+    let (mut w, mut h) = (p.w, p.h);
+    if w > bw {
+        (w, h) = (bw, (h * bw / w).max(1));
+    }
+    if h > bh {
+        (w, h) = ((w * bh / h).max(1), bh);
+    }
+    let (x, y) = (x + (bw - w) / 2, y + (bh - h) / 2);
+    for r in 0..h {
+        let from = &p.px[r * p.h / h * p.w..][..p.w];
+        let Some(to) = px.get_mut((y + r) * stride + x..(y + r) * stride + x + w) else { break };
+        for (c, d) in to.iter_mut().enumerate() {
+            *d = from[c * p.w / w];
+        }
+    }
+}
+
 /// **Render `path` into a `w x h` panel surface** with the viewer its type opens with. Returns
 /// `(via, mime)`; `via` is the viewer that drew the body (`card` = no viewer for this type in this build, or the
-/// viewer refused the file — the reason is on the card and the wire). Prints the per-preview wire line.
-pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize) -> (&'static str, String) {
+/// viewer refused the file — the reason is on the card and the wire). Prints the per-preview wire line. `live`: a film's picture may be asked for (a fixture's card
+/// starts no program).
+pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize, live: bool) -> (&'static str, String) {
     let t0 = crate::arch::ms();
     for p in px.iter_mut() {
         *p = theme::surface_content();
@@ -254,16 +279,37 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize) -> (&'
                 }
             }
         }
-        // STRIACUT (SR10301): film and sound play in Stria's program; the panel is the icon and the file's facts.
+        // STRIACUT (SR10301): the media program makes the first picture and the facts (never this pass, never ring 0); the
+        // panel is drawn again when they land (`service`).
         _ if mime.starts_with("video/") || mime.starts_with("audio/") => {
             let mtime = st.as_ref().and_then(|s| s.mtime).unwrap_or(0) as i64;
-            let mut facts = crate::fs::attrfacts::media_lines(&mt, path, &mime, size, mtime);
-            facts.push(size_text(size));
-            if eff != "none" {
-                facts.push(String::from("Return plays it"));
+            let stored = crate::fs::attrfacts::media_lines(&mt, path, mtime);
+            let lh = face().cell_h() + crate::ui::px(4);
+            let drawn = super::poster::with(&(path, size, mtime), bw, bh.saturating_sub(3 * lh), live, |p| {
+                if p.px.is_empty() {
+                    let mut facts = if p.lines.is_empty() { stored.clone() } else { p.lines.clone() };
+                    facts.push(size_text(size));
+                    if eff != "none" {
+                        facts.push(String::from("Return plays it"));
+                    }
+                    card(px, w, h, strip, path, false, &facts);
+                    return;
+                }
+                let foot = by + bh.saturating_sub(p.lines.len() * lh);
+                picture(px, w, p, bx, by, bw, foot.saturating_sub(by + pad));
+                for (i, l) in p.lines.iter().enumerate() {
+                    line(px, w, h, bx, foot + i * lh, l.as_bytes(), theme::text_secondary(), false);
+                }
+            });
+            if drawn.is_none() {
+                let mut facts = stored;
+                if facts.is_empty() && mime.starts_with("video/") {
+                    facts.push(String::from("Video: reading the first frame..."));
+                }
+                facts.push(size_text(size));
+                card(px, w, h, strip, path, false, &facts);
             }
-            card(px, w, h, strip, path, false, &facts);
-            "facts"
+            "stria"
         }
         _ => "card",
     };
@@ -312,7 +358,7 @@ fn show(path: &str) {
             return;
         }
         let (w, h) = (p.w, p.h);
-        render_into(path, &mut p.surf, w, h);
+        render_into(path, &mut p.surf, w, h, true);
         p.path = String::from(path);
         let win = p.win;
         drop(g);
@@ -329,7 +375,7 @@ fn show(path: &str) {
         return;
     }
     surf.resize(w * h, theme::surface_content());
-    render_into(path, &mut surf, w, h);
+    render_into(path, &mut surf, w, h, true);
     let (x, y) = (pw.saturating_sub(w) / 2, ph.saturating_sub(h) / 3);
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     let win = wm::overlay_open(surf.as_ptr() as usize, w * h * 4, w, h, x, y);
@@ -357,6 +403,11 @@ pub(super) fn service() {
         close("quarry-closed");
         return;
     }
+    super::poster::service();
+    let n = super::poster::landed();
+    if POSTERS.swap(n, Ordering::AcqRel) != n && is_open() {
+        rerender(); // STRIACUT (SR10301): a film's poster landed
+    }
     let r = REQ.try_lock().and_then(|mut g| g.take());
     // The panel FOLLOWS the selection however it moved (an arrow, a press, a wheel, a search keystroke).
     let r = match r {
@@ -375,6 +426,17 @@ pub(super) fn service() {
         Req::Close => close("key"),
         Req::Show(p) => show(&p),
     }
+}
+
+/// VIDEOPLAYER (B434): draw the panel's current file again (a film's poster landed).
+fn rerender() {
+    let mut g = PANEL.lock();
+    let Some(p) = g.as_mut() else { return };
+    let (w, h, path) = (p.w, p.h, p.path.clone());
+    render_into(&path, &mut p.surf, w, h, true);
+    let win = p.win;
+    drop(g);
+    let _ = wm::present(win);
 }
 
 /// The fixture: preview every sample in `dir` named in `names` into an off-glass surface. Returns
@@ -396,7 +458,7 @@ pub(super) fn preview_set(dir: &str, names: &[&str]) -> (usize, usize, Vec<Strin
         if has_route {
             routed += 1;
         }
-        let (via, _) = render_into(&p, &mut surf, w, h);
+        let (via, _) = render_into(&p, &mut surf, w, h, false);
         if via != "card" {
             viewer += 1;
         } else {

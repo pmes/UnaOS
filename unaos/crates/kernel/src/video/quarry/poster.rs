@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Matrix — kernel-by-ruling R50 (Quick Look's film and sound card)
+//!
+//! STRIACUT (LEDGER SR10301) — a film's first picture and its facts, without opening the file in ring 0. The kernel's
+//! poster (VIDEOPLAYER B434, `vplay.rs`) decoded a person's file in the kernel. Here Quick Look runs the media program
+//! once, with no window: `argv = [stria-poster, poster, <file>, <w>x<h>]`. The program reads the file as the person, makes
+//! the picture by the one poster rule (`thumb_core::poster::rule`), and writes one record to [`PATH`], which is no file: the
+//! two path-write syscalls hand it to [`take_write`], and only the program started for it may write there.
+//!
+//! BOUNDS. One program at a time, ended after [`RUN_MS`] or when another file is asked for. The record is at most
+//! [`HEAD`] + [`LINES_MAX`] bytes + the picture asked for. The program's image is read [`STEP`] bytes a pass (never the whole file
+//! in one pass of the desktop) and kept for [`KEEP_MS`], so the arrows through a folder of films read it once.
+//!
+//! THE RECORD: `UNAP`, w u16, h u16, the text's length u32, 0 u32; the text (UTF-8, one fact a line); `w * h` pixels
+//! `0xFFRRGGBB`. All little-endian; w = h = 0 = no picture. HAND-KEPT PAIR with user-stria's `poster.rs`.
+//!
+//! Wire, one a file: `[quarry] poster path=<p> picture=<w>x<h>|none lines=<n> ms=<n>`, or `… -> none reason=<why>`.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+use crate::arch::syscall as sc;
+use crate::fs::appres::STRIA_PATH;
+use crate::sync::Mutex;
+
+/// Where the program writes the record.
+pub const PATH: &str = "/dev/quicklook/poster";
+const HEAD: usize = 16;
+const LINES_MAX: usize = 1024;
+/// How long a file must stay asked for before the program is started: the arrow held down starts none.
+const SETTLE_MS: u64 = 250;
+/// How long the program may take: a slow disk and a software decoder included.
+const RUN_MS: u64 = 10_000;
+const KEEP_MS: u64 = 30_000;
+const STEP: usize = 256 * 1024;
+
+/// A file as it was when it was asked for: its path, size and mtime.
+type Key = (String, u64, i64);
+
+/// What the program said of a file. Both empty: it could not say.
+#[derive(Default)]
+pub struct Poster {
+    pub lines: Vec<String>,
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u32>,
+}
+
+struct Job {
+    key: Key,
+    w: usize,
+    h: usize,
+    asked: u64,
+    /// The running program: `(pid, slot, since)`.
+    run: Option<(u64, u64, u64)>,
+}
+
+#[derive(Default)]
+struct State {
+    job: Option<Job>,
+    done: Option<(Key, Poster)>,
+    /// The program's image as far as it is read, its whole size, its charge, when it was last wanted.
+    image: Vec<u8>,
+    size: usize,
+    held: Option<crate::usermem::Held>,
+    used: u64,
+}
+
+/// The service pass's own (the desktop's one task).
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// The record coming in: its limit, and the bytes so far. The program's syscall fills it; the pass takes it.
+static INBOX: Mutex<(usize, Vec<u8>)> = Mutex::new((0, Vec::new()));
+/// The owner that may write (0: none; `u64::MAX`: the program is started, its owner not known yet).
+static WRITER: AtomicU64 = AtomicU64::new(0);
+static BUSY: AtomicBool = AtomicBool::new(false);
+static LANDED: AtomicU32 = AtomicU32::new(0);
+
+/// How many files have been answered: a card that drew without its poster is drawn again when this moves.
+pub fn landed() -> u32 {
+    LANDED.load(Ordering::Acquire)
+}
+
+/// `f` over what is known of `key`, or `None`: not yet. `start`: ask for it, the picture to fit `w x h`.
+pub fn with<R>(key: &(&str, u64, i64), w: usize, h: usize, start: bool, f: impl FnOnce(&Poster) -> R) -> Option<R> {
+    let mut g = STATE.lock();
+    let s = g.get_or_insert_with(State::default);
+    let same = |k: &Key| k.0 == key.0 && k.1 == key.1 && k.2 == key.2;
+    if let Some((_, p)) = s.done.as_ref().filter(|d| same(&d.0)) {
+        return Some(f(p));
+    }
+    if start && !s.job.as_ref().is_some_and(|j| same(&j.key)) {
+        end(s);
+        s.job = Some(Job { key: (String::from(key.0), key.1, key.2), w: w.min(u16::MAX as usize), h: h.min(u16::MAX as usize), asked: crate::arch::ms(), run: None });
+        BUSY.store(true, Ordering::Release);
+    }
+    None
+}
+
+/// Drop the job, its program with it.
+fn end(s: &mut State) {
+    WRITER.store(0, Ordering::Release);
+    if let Some((pid, slot, _)) = s.job.take().and_then(|j| j.run) {
+        let _ = sc::bg_kill(pid, slot);
+    }
+    *INBOX.lock() = (0, Vec::new());
+}
+
+/// Quarry's service pass. One load when nothing is asked for.
+pub fn service() {
+    if !BUSY.load(Ordering::Acquire) {
+        return;
+    }
+    let mut g = STATE.lock();
+    let Some(s) = g.as_mut() else { return };
+    let now = crate::arch::ms();
+    let Some(j) = s.job.as_ref() else {
+        if now.saturating_sub(s.used) >= KEEP_MS {
+            (s.image, s.size, s.held) = (Vec::new(), 0, None);
+            BUSY.store(false, Ordering::Release);
+        }
+        return;
+    };
+    s.used = now;
+    let r = match j.run {
+        None if now.saturating_sub(j.asked) < SETTLE_MS => return,
+        None => match load(s) {
+            Ok(false) => return,
+            Ok(true) => match run(s, now) {
+                Ok(()) => return,
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        },
+        Some((pid, _, since)) => {
+            let over = !matches!(sc::bg_poll(pid, false), sc::BgPoll::Running);
+            match record() {
+                Some(p) => Ok(p),
+                None if over => Err("the-program-ended-without-one"),
+                None if now.saturating_sub(since) >= RUN_MS => Err("too-slow"),
+                None => return,
+            }
+        }
+    };
+    let Some(j) = s.job.as_ref() else { return };
+    let (key, ms) = (j.key.clone(), now.saturating_sub(j.asked));
+    let p = match r {
+        Ok(p) => {
+            let pic = if p.px.is_empty() { String::from("none") } else { alloc::format!("{}x{}", p.w, p.h) };
+            serial_println!("[quarry] poster path={} picture={} lines={} ms={}", key.0, pic, p.lines.len(), ms);
+            p
+        }
+        Err(e) => {
+            serial_println!("[quarry] poster path={} ms={} -> none reason={}", key.0, ms, e);
+            Poster::default()
+        }
+    };
+    reap(s);
+    s.done = Some((key, p));
+    LANDED.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The job is answered: its program's row goes (killed when it still runs).
+fn reap(s: &mut State) {
+    if let Some((pid, _, _)) = s.job.as_ref().and_then(|j| j.run) {
+        if !matches!(sc::bg_poll(pid, true), sc::BgPoll::Running) {
+            s.job = None;
+        }
+    }
+    end(s);
+}
+
+/// One step of the image's read. `Ok(true)`: it is whole.
+fn load(s: &mut State) -> Result<bool, &'static str> {
+    let mt = crate::shell::vfs_mount_table();
+    if s.size == 0 {
+        if crate::fs::apptrust::is_foreign(&mt, STRIA_PATH) {
+            return Err("the-program-is-not-on-the-system-volume");
+        }
+        let n = mt.stat(STRIA_PATH).map_err(|_| "no-program")?.size;
+        if n == 0 || n > sc::user_image_cap() as u64 {
+            return Err("the-program-does-not-fit");
+        }
+        s.held = Some(crate::usermem::image_copy_charge(STRIA_PATH, n).map_err(|_| "no-memory")?);
+        s.image.try_reserve_exact(n as usize).map_err(|_| "no-memory")?;
+        s.size = n as usize;
+    }
+    let want = (s.size - s.image.len()).min(STEP);
+    if want > 0 {
+        match mt.read(STRIA_PATH, s.image.len() as u64, want) {
+            Ok(b) if !b.is_empty() => s.image.extend_from_slice(&b[..b.len().min(want)]),
+            _ => {
+                (s.image, s.size, s.held) = (Vec::new(), 0, None);
+                return Err("the-program-could-not-be-read");
+            }
+        }
+    }
+    Ok(s.image.len() == s.size)
+}
+
+fn run(s: &mut State, now: u64) -> Result<(), &'static str> {
+    let Some(j) = s.job.as_mut() else { return Ok(()) };
+    let mut body = Vec::new();
+    let max = HEAD + LINES_MAX + j.w * j.h * 4;
+    body.try_reserve_exact(max).map_err(|_| "no-memory")?;
+    *INBOX.lock() = (max, body);
+    WRITER.store(u64::MAX, Ordering::Release);
+    let size = alloc::format!("{}x{}", j.w, j.h);
+    // not the program's own path: a run without a window is not the one instance a double-click raises
+    match sc::spawn_user_image_bg_argv(&s.image, &["stria-poster", "poster", &j.key.0, &size]) {
+        Ok((pid, slot, _)) => {
+            j.run = Some((pid, slot, now));
+            WRITER.store(sc::owner_of_launch(slot), Ordering::Release);
+            Ok(())
+        }
+        Err(_) => Err("spawn-refused"),
+    }
+}
+
+/// `SYS_PATH_WRITE` as the arch copied it in, before the volume sees it: `Some` when it names [`PATH`]. `owner`: the caller's
+/// window-owner key. The bytes are appended in order; -EACCES for any program but the one started, -EAGAIN while its owner
+/// is being written down.
+pub fn take_write(nr: u64, inb: &[u8], owner: u64) -> Option<i64> {
+    let h = una_abi::PATH_IO_HDR_LEN;
+    let plen = u16::from_le_bytes([*inb.first()?, *inb.get(1)?]) as usize;
+    if nr != una_abi::SYS_PATH_WRITE || inb.get(h..h + plen)? != PATH.as_bytes() {
+        return None;
+    }
+    let off = u64::from_le_bytes(inb.get(8..16)?.try_into().ok()?);
+    let data = &inb[h + plen..];
+    match WRITER.load(Ordering::Acquire) {
+        u64::MAX => return Some(una_abi::EAGAIN),
+        w if w == 0 || w != owner => return Some(una_abi::EACCES),
+        _ => {}
+    }
+    let mut g = INBOX.lock();
+    let (max, body) = &mut *g;
+    if off != body.len() as u64 || body.len() + data.len() > *max {
+        return Some(una_abi::EINVAL);
+    }
+    body.extend_from_slice(data); // the room was reserved whole
+    Some(data.len() as i64)
+}
+
+/// The record, once it is whole.
+fn record() -> Option<Poster> {
+    let mut g = INBOX.lock();
+    let b = &g.1;
+    if b.len() < HEAD || b[..4] != *b"UNAP" {
+        return None;
+    }
+    let (w, h) = (u16::from_le_bytes([b[4], b[5]]) as usize, u16::from_le_bytes([b[6], b[7]]) as usize);
+    let n = u32::from_le_bytes([b[8], b[9], b[10], b[11]]) as usize;
+    if n > LINES_MAX || b.len() != HEAD + n + w * h * 4 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&b[HEAD..HEAD + n]);
+    let lines = text.lines().filter(|l| !l.is_empty()).take(6).map(String::from).collect();
+    let mut px = Vec::new();
+    if px.try_reserve_exact(w * h).is_ok() {
+        px.extend(b[HEAD + n..].chunks_exact(4).map(|c| 0xFF00_0000 | u32::from_le_bytes([c[0], c[1], c[2], 0])));
+    }
+    let (w, h) = if px.is_empty() { (0, 0) } else { (w, h) };
+    *g = (0, Vec::new());
+    Some(Poster { lines, w, h, px })
+}

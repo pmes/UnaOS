@@ -59,6 +59,8 @@ font_core = { path = "../../libs/text/font_core" }
 export_core = { path = "../../libs/media/export_core" }
 # STRIACUT (SR10301): image-sequence files (src/edl/seq.rs sniffs them); already in timeline_core's closure.
 pixel_core = { path = "../../libs/media/pixel_core" }
+# STRIACUT (SR10301): THE poster rule (src/poster.rs, Quick Look's picture of a film). Its closure is linked already.
+thumb_core = { path = "../../libs/media/thumb_core" }
 
 [features]
 default = ["av1", "h264"]

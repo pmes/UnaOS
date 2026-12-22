@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+// STRIACUT (LEDGER SR10301): Quick Look's run of this program: `stria poster <file> <w>x<h>`, with no window. The first picture
+// of a film by THE poster rule (thumb_core `poster::rule`, lifted from the kernel's vplay.rs `poster_task`), decoded by this
+// program's own decoders straight to the size asked for, and the facts of a film or a sound (vplay.rs `fact_lines`). The kernel
+// starts it, ends it after 10 s, and takes one record at PATH (video/quarry/poster.rs says its layout; HAND-KEPT PAIR).
+//
+// Nothing larger than the player admits is decoded: the same budget (budget.rs, media.rs `state`), and a film over it, or one no
+// decoder here fits, answers with its facts alone. A Matroska is opened by its head, so a long film costs its first Cluster.
+//
+// Wire: `:: STRIA: poster path=<p> picture=<w>x<h>|none lines=<n> ms=<n> ::`, or `… refused code=<n>` when the record was not taken.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use demux_core::{Demuxer, Format, OpenOptions, Packet, Track};
+use thumb_core::{FirstPicture, Rgba};
+
+use crate::media::{self, Dst, Out, Sound, VDec};
+use crate::reader::{self, Found, Src};
+use crate::sys::{append, now_ms, sleep_ms};
+use crate::{budget, Line};
+
+const PATH: &str = "/dev/quicklook/poster";
+const LINES_MAX: usize = 1024;
+/// The packets a head-opened film's frame rate is read from (its table is not walked, so it states no count).
+const RATE_PACKETS: usize = 24;
+
+/// `stria poster <file> <w>x<h>`: the file and the box.
+fn asked() -> Option<(String, usize, usize)> {
+    let a = una_abi::args()?;
+    let word = |i: usize| a.get(i).and_then(|b| core::str::from_utf8(b).ok());
+    if word(1) != Some("poster") {
+        return None;
+    }
+    let (w, h) = word(3)?.split_once('x')?;
+    Some((String::from(word(2)?), w.parse().ok()?, h.parse().ok()?))
+}
+
+/// The whole run when this is one: `true`, and the program ends.
+pub fn ran() -> bool {
+    let Some((path, w, h)) = asked() else { return false };
+    let t0 = now_ms();
+    let (mut lines, pic) = look(&path, w, h);
+    let mut end = lines.len().min(LINES_MAX);
+    while !lines.is_char_boundary(end) {
+        end -= 1;
+    }
+    lines.truncate(end);
+    let (pw, ph, px) = pic.unwrap_or_default();
+    let mut rec: Vec<u8> = Vec::with_capacity(16 + lines.len() + px.len() * 4);
+    rec.extend_from_slice(b"UNAP");
+    rec.extend_from_slice(&(pw as u16).to_le_bytes());
+    rec.extend_from_slice(&(ph as u16).to_le_bytes());
+    rec.extend_from_slice(&(lines.len() as u32).to_le_bytes());
+    rec.extend_from_slice(&[0; 4]);
+    rec.extend_from_slice(lines.as_bytes());
+    rec.extend(px.iter().flat_map(|p| p.to_le_bytes()));
+    let mut r = append(PATH.as_bytes(), 0, &rec);
+    // the kernel may still be writing down which program it started
+    for _ in 0..50 {
+        if r != Err(una_abi::EAGAIN) {
+            break;
+        }
+        sleep_ms(20);
+        r = append(PATH.as_bytes(), 0, &rec);
+    }
+    let mut l = Line::new(b":: STRIA: poster path=");
+    l.put(path.as_bytes());
+    if let Err(e) = r {
+        l.put(b" refused code=").dec(e);
+    }
+    if px.is_empty() {
+        l.put(b" picture=none");
+    } else {
+        l.put(b" picture=").dec(pw as i64).put(b"x").dec(ph as i64);
+    }
+    l.put(b" lines=").dec(lines.lines().count() as i64).put(b" ms=").dec(now_ms().saturating_sub(t0) as i64).put(b" ::").wire();
+    true
+}
+
+type Picture = (usize, usize, Vec<u32>);
+
+/// The facts (one a line) and the picture of the file at `path`.
+fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
+    let unread = |e: i64| (alloc::format!("Could not read it (code {}).", e), None);
+    let room = budget::room();
+    let src = match Found::new(path).and_then(|f| f.open()) {
+        Ok(s) => s,
+        Err(e) => return unread(e),
+    };
+    let head = match src.head(16) {
+        Ok(h) => h,
+        Err(e) => return (alloc::format!("Could not read it ({}).", e), None),
+    };
+    let Some(format) = demux_core::probe(&head) else {
+        let Some(snd) = src.sound().ok().and_then(|d| Sound::new(d).ok()) else { return (String::from("Not a format Stria plays."), None) };
+        return (sound_lines(&snd), None);
+    };
+    let mut d = match open(&src, format, room) {
+        Ok(d) => d,
+        Err(e) => return (alloc::format!("{}", e), None),
+    };
+    let Some(vt) = d.video_track().cloned() else {
+        let snd = audio_core::container::open_demuxed(d.share()).ok().map(audio_core::Decoder::from_source).and_then(|d| Sound::new(d).ok());
+        return (snd.map_or(String::from("Not a format Stria plays."), |s| sound_lines(&s)), None);
+    };
+    let sound = d.audio_track().map_or("none", |a| media::tok(&a.codec));
+    let fps = match rate(&mut d, &vt) {
+        0 => String::new(),
+        n => alloc::format!("  {} fps", (n + 50) / 100),
+    };
+    let ms = d.duration_ns() / 1_000_000;
+    let mut lines = alloc::format!("Video: {}  {}x{}{}\n{}.{} s, sound: {}", media::tok(&vt.codec).to_ascii_uppercase(), vt.width, vt.height, fps, ms / 1000, ms % 1000 / 100, sound);
+    let need = media::state(&vt.codec, vt.width, vt.height).and_then(|n| budget::add(n, budget::SIDE + budget::CURSOR + w * h * 8)).and_then(|n| budget::add(n, reader::table_cost(&d, 2, 0)));
+    if need.is_none_or(|n| n > room) {
+        return (lines, None);
+    }
+    let _ = media::open_colour(&mut d);
+    let mut one = First { dec: match VDec::new(&d.video_track().cloned().unwrap_or(vt)) {
+        Ok(d) => d,
+        Err(e) => {
+            lines.push('\n');
+            lines.push_str(&e);
+            return (lines, None);
+        }
+    }, w, h, pic: None };
+    let _ = thumb_core::poster::rule(&mut d, &mut one);
+    (lines, one.pic)
+}
+
+/// A Matroska by its head (thumb_core's rule, SR1527); an MP4 as the player opens it, its fragments' counts capped.
+fn open(src: &Src, format: Format, room: usize) -> Result<Demuxer, demux_core::Error> {
+    if format != Format::Matroska {
+        return src.demux(room, false);
+    }
+    let d = OpenOptions::default();
+    Demuxer::open_indexed_at(src.at(), OpenOptions { cueless_lazy: true, head_max: d.head_max.min(room as u64 / 2), ..d })
+}
+
+fn sound_lines(s: &Sound) -> String {
+    let ms = audio_core::AudioDecoder::info(&s.dec).frames.map_or(0, |f| f * 1000 / s.rate.max(1) as u64);
+    let len = if ms > 0 { alloc::format!("\nLength: {}", crate::ui::clock_text(ms)) } else { String::new() };
+    alloc::format!("Audio: {}  {}{}", s.codec.to_ascii_uppercase(), s.words(), len)
+}
+
+/// Frames per 100 s: the table's count over the track's length, else read off the first packets' times.
+fn rate(d: &mut Demuxer, vt: &Track) -> u64 {
+    let ns = if vt.duration_ns > 0 { vt.duration_ns } else { d.duration_ns() };
+    if vt.sample_count > 0 && ns > 0 {
+        return (vt.sample_count as u128 * 100_000_000_000 / ns as u128) as u64;
+    }
+    let (mut d, mut t) = (d.share(), Vec::new());
+    for _ in 0..8 * RATE_PACKETS {
+        match d.try_next_packet() {
+            Ok(Some(p)) if p.track == vt.id => t.push(vt.to_ns(p.pts)),
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+        if t.len() == RATE_PACKETS {
+            break;
+        }
+    }
+    t.sort_unstable();
+    // presentation times out of order at the end of the run read: the first half stands
+    let n = t.len() / 2;
+    if n == 0 || t[n] <= t[0] { 0 } else { (n as u128 * 100_000_000_000 / (t[n] - t[0]) as u128) as u64 }
+}
+
+/// The rule's decoder: the picture goes straight to the box; a stand-in is no picture.
+struct First {
+    dec: VDec,
+    w: usize,
+    h: usize,
+    pic: Option<Picture>,
+}
+
+impl FirstPicture for First {
+    fn decode(&mut self, p: &Packet) -> Result<Option<Rgba>, ()> {
+        let (tw, th) = self.dec.track_size();
+        let fr = yuv_core::scale::fit(tw.max(1), th.max(1), self.w.max(1), self.h.max(1));
+        let mut px = alloc::vec![crate::ui::OPAQUE; fr.w * fr.h];
+        let mut dst = Dst { px: &mut px, stride: fr.w, w: fr.w, h: fr.h };
+        match self.dec.decode(&p.data, p.keyframe, 0, &|_| 0, &|_| true, &mut dst) {
+            Ok(Out::Shown(_)) if !self.dec.stood_in() => {
+                self.pic = Some((fr.w, fr.h, px));
+                Ok(Some(Rgba { w: 1, h: 1, rgba: Vec::new() })) // found: it is in `pic`
+            }
+            Ok(Out::None) => Ok(None),
+            _ => Err(()),
+        }
+    }
+}

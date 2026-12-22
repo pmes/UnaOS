@@ -87,6 +87,18 @@ fn html_title(b: &[u8]) -> Option<String> {
     if t.is_empty() { None } else { Some(t) }
 }
 
+/// STRIACUT (SR10301, review F1): an MP4 of a few KiB may state samples no byte of it backs (a `trun` with no field a sample, an
+/// `stsz` with one size for all), and demux_core would lay out a table for them, up to 1 GiB, in this heap. More than
+/// [`STATED_MAX`] stated in one file: no facts. A crafted Matroska's laces are not counted (QUEUE KFACTSCAP: the core's own
+/// table cap covers both when it lands).
+fn states_too_much(b: &[u8]) -> bool {
+    let word = |at: usize| b.get(at..at + 4).map_or(0, |w| u32::from_be_bytes([w[0], w[1], w[2], w[3]]) as u64);
+    let stated = |tag: &[u8], count: usize| -> u64 { b.windows(4).enumerate().filter(|(_, w)| *w == tag).map(|(at, _)| word(at + count)).sum() };
+    b.get(4..8) == Some(b"ftyp") && stated(b"trun", 8) + stated(b"stsz", 12) > STATED_MAX
+}
+/// 14 MiB of table, more while it grows; a file this module reads whole is at most [`READ_CAP`].
+const STATED_MAX: u64 = 1 << 18;
+
 /// The facts for a file of type `mime`: `head` is its start, `len` its length, `tail` its end (both the whole
 /// file when it was read whole). Pure.
 pub fn facts_for(mime: &str, name: &str, head: &[u8], len: u64, tail: &[u8]) -> Vec<(&'static str, AttrValue)> {
@@ -98,7 +110,7 @@ pub fn facts_for(mime: &str, name: &str, head: &[u8], len: u64, tail: &[u8]) -> 
         out.push((ANIMATED, AttrValue::Int(f.animated as i64)));
     };
     if mime == ft::AUDIO_MP4 || mime.starts_with("video/") {
-        if whole {
+        if whole && !states_too_much(head) {
             if let Some(f) = demux_core::facts::facts_of(head) {
                 if f.video && f.width > 0 {
                     out.push((WIDTH, AttrValue::Int(f.width as i64)));
@@ -142,37 +154,15 @@ pub fn facts_for(mime: &str, name: &str, head: &[u8], len: u64, tail: &[u8]) -> 
     out
 }
 
-/// STRIACUT (LEDGER SR10301): a VFS file as demux_core's positional source, so a film's facts cost its headers.
-struct VfsAt {
-    path: String,
-    len: u64,
-}
-
-impl demux_core::ReadAt for VfsAt {
-    fn len(&self) -> u64 {
-        self.len
-    }
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, demux_core::ReadFault> {
-        let want = (buf.len() as u64).min(self.len.saturating_sub(offset)) as usize;
-        if want == 0 {
-            return Ok(0);
-        }
-        let d = crate::shell::vfs_mount_table().read(&self.path, offset, want).map_err(|_| demux_core::ReadFault::Gone(String::from("vfs read")))?;
-        let n = d.len().min(want);
-        buf[..n].copy_from_slice(&d[..n]);
-        Ok(n)
-    }
-}
-
-/// STRIACUT (SR10301): what Quick Look says of a film or a sound: the codec (and a picture's size), then the length. The
-/// attributes when they are of this mtime, else the cores' facts from the file. Empty when nothing is known of it.
-pub fn media_lines(mt: &MountTable, path: &str, mime: &str, size: u64, mtime: i64) -> Vec<String> {
+/// STRIACUT (SR10301): what Quick Look says of a film or a sound: the codec (and a picture's size), then the length: the
+/// attributes, when they are of this mtime. The file itself is not opened here (`quarry::poster` asks the media program).
+/// Empty when nothing is known of it.
+pub fn media_lines(mt: &MountTable, path: &str, mtime: i64) -> Vec<String> {
     let facts: Vec<(String, AttrValue)> = if matches!(mt.get_attr(path, FACTS_MTIME, KERNEL_PRINCIPAL), Ok(AttrValue::Int(m)) if m == mtime) {
         mt.list_attrs(path, KERNEL_PRINCIPAL).unwrap_or_default()
     } else {
         Vec::new()
     };
-    let facts = if facts.iter().any(|(k, _)| k == CODEC) { facts } else { media_facts(mt, path, mime, size) };
     let int = |k: &str| facts.iter().find(|(f, _)| f == k).and_then(|(_, v)| if let AttrValue::Int(i) = v { Some(*i) } else { None });
     let mut out = Vec::new();
     if let Some((_, AttrValue::Str(c))) = facts.iter().find(|(k, _)| k == CODEC) {
@@ -186,22 +176,6 @@ pub fn media_lines(mt: &MountTable, path: &str, mime: &str, size: u64, mtime: i6
         out.push(alloc::format!("Length: {}", fmt_duration(ms)));
     }
     out
-}
-
-fn media_facts(mt: &MountTable, path: &str, mime: &str, size: u64) -> Vec<(String, AttrValue)> {
-    if mime == ft::AUDIO_MP4 || mime.starts_with("video/") {
-        let opts = demux_core::OpenOptions { cueless_lazy: true, ..Default::default() };
-        let src = alloc::sync::Arc::new(VfsAt { path: String::from(path), len: size });
-        let Some(f) = demux_core::Demuxer::open_indexed_at(src, opts).ok().and_then(|d| demux_core::facts::facts_in(&d)) else { return Vec::new() };
-        let mut out = alloc::vec![(String::from(CODEC), AttrValue::Str(f.codec)), (String::from(DURATION), AttrValue::Int(f.duration_ms as i64))];
-        if f.video {
-            out.push((String::from(WIDTH), AttrValue::Int(f.width as i64)));
-            out.push((String::from(HEIGHT), AttrValue::Int(f.height as i64)));
-        }
-        return out;
-    }
-    let Some((head, tail)) = read_for_facts(mt, path, size) else { return Vec::new() };
-    facts_for(mime, path, &head, size, &tail).into_iter().map(|(k, v)| (String::from(k), v)).collect()
 }
 
 /// What [`refresh_in`] did.

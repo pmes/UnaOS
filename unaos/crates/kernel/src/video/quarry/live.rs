@@ -4551,6 +4551,26 @@ pub mod toolbar;
 pub mod iconview;
 #[path = "quicklook.rs"]
 pub mod quicklook;
+/// STRIACUT (SR10301): a film's first picture and facts, made by the media program.
+#[cfg(all(feature = "stria", any(target_arch = "x86_64", all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0")))))]
+#[path = "poster.rs"]
+pub mod poster;
+/// A build that carries no media program, or no ring 3: the card shows what the volume's attributes say.
+#[cfg(not(all(feature = "stria", any(target_arch = "x86_64", all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0"))))))]
+pub mod poster {
+    use alloc::{string::String, vec::Vec};
+    pub struct Poster {
+        pub lines: Vec<String>,
+        pub w: usize,
+        pub h: usize,
+        pub px: Vec<u32>,
+    }
+    pub fn landed() -> u32 { 0 }
+    pub fn with<R>(_: &(&str, u64, i64), _: usize, _: usize, _: bool, f: impl FnOnce(&Poster) -> R) -> Option<R> {
+        Some(f(&Poster { lines: Vec::new(), w: 0, h: 0, px: Vec::new() }))
+    }
+    pub fn service() {}
+}
 
 /// QUARRY3 — the keys the new furniture takes before the list's own: the search field while it holds the keyboard,
 /// Quick Look (Space, Esc, the arrows while the panel shows), the icon grid's arrows, then `<` `>` `v` `/`.

@@ -75,6 +75,7 @@ mod export;
 mod face;
 mod media;
 mod playback;
+mod poster;
 mod reader;
 mod selftest;
 mod sys;
@@ -1327,6 +1328,9 @@ pub extern "C" fn _start() -> ! {
     budget::init(); // STRIAHOME C3: the break before any allocation (budget.rs)
     selftest::T0.store(now_ms(), core::sync::atomic::Ordering::Relaxed); // STRIAHOME R4.1: the self-test's clock origin
     let _ = &APP_NOTE;
+    if poster::ran() {
+        exit(0);
+    }
     let mut win = Win::open();
     // STRIAHOME C5 (R3.3): the self-test's trigger, read before the first open
     let armed = selftest::trigger();

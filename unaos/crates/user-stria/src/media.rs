@@ -374,6 +374,7 @@ pub struct VDec {
     /// decoder once, and a decode brings it back. The film road's only ([`VDec::decode`]).
     stand_in: bool,
     frame_ns: i64,
+    size: (usize, usize),
 }
 
 /// What one packet gave: nothing shown, a picture shown at `pts_ms` and converted, or shown and passed over.
@@ -412,7 +413,16 @@ impl VDec {
             }
             ref c => return Err(format!("no-decoder codec={}", tok(c))),
         };
-        Ok(VDec { pic, colour: t.colour, stand_in: false, frame_ns: demux_core::build::stand_in_frame_ns(t) })
+        Ok(VDec { pic, colour: t.colour, stand_in: false, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize) })
+    }
+
+    /// The picture size the track states.
+    pub fn track_size(&self) -> (usize, usize) {
+        self.size
+    }
+    /// The last picture shown was the labelled stand-in, not the film's.
+    pub fn stood_in(&self) -> bool {
+        self.stand_in
     }
 
     /// After a seek: drop every reference (decoding resumes at the keyframe the demuxer seeked to).

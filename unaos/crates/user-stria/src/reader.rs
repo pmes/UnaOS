@@ -212,6 +212,11 @@ impl Found {
 }
 
 impl Src {
+    /// The source itself, for a demuxer opened another way (poster.rs).
+    pub fn at(&self) -> Arc<dyn ReadAt> {
+        self.at.clone()
+    }
+
     /// The file's first bytes (at most `n`).
     pub fn head(&self, n: usize) -> Result<Vec<u8>, String> {
         let mut b = alloc::vec![0u8; n.min(self.at.len() as usize)];
