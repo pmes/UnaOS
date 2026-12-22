@@ -151,8 +151,14 @@ pub fn check(key: Key, volume: &str, principal: &str) -> Option<Result<(), VfsEr
         return Some(Ok(()));
     }
     serial_println!("[volbind] refused vol={} inst={} who={} bind={}", volume, inst, principal, other);
-    if say {
-        crate::fs::pathauth::notice(pathauth_core::CARD_IN_USE.title.as_bytes(), pathauth_core::CARD_IN_USE.text.as_bytes());
+    // Marked said first, so two refusals at once say it once; taken back when the glass did not take the notice (no
+    // desktop yet), so the next refusal says it.
+    if say && !crate::fs::pathauth::notice(pathauth_core::CARD_IN_USE.title.as_bytes(), pathauth_core::CARD_IN_USE.text.as_bytes()) {
+        table(|t| {
+            for i in t.iter_mut().filter(|i| i.inst == inst && i.said == sess) {
+                i.said = 0;
+            }
+        });
     }
     Some(Err(VfsError::Denied))
 }
