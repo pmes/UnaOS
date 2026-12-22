@@ -34536,8 +34536,10 @@ pub mod surface {
         publish(new);
         let n = get(new);
         let fb = *super::super::WRITER.lock();
-        let live = RS_ZONE.load(Ordering::Acquire) != 0 && DRAG_WIN.load(Ordering::Acquire) == id;
         let mut t = table();
+        // Under TABLE: `resize_finish` clears the zone before it takes TABLE to drop the frame, so a drag seen live here has
+        // its release still to come.
+        let live = RS_ZONE.load(Ordering::Acquire) != 0 && DRAG_WIN.load(Ordering::Acquire) == id;
         let r = row_mut(&mut t, id)?;
         if r.owner_asid != owner || r.run != old {
             return None;
