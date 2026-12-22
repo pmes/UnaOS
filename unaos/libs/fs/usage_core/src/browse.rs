@@ -229,6 +229,33 @@ pub fn visible(mode: Mode, view: View, n: usize) -> Range<usize> {
     first.min(n)..last
 }
 
+/// How tall `n` items are, unscrolled.
+pub fn content_h(mode: Mode, w: i32, n: usize) -> i32 {
+    match mode {
+        Mode::List => n as i32 * ROW_H,
+        Mode::Grid => (n as i32 + grid_columns(w) - 1) / grid_columns(w) * CELL,
+    }
+}
+
+/// USAGE-REVEAL (LEDGER SR1594; R140: "it should integrate with the file browser"): where an item another view asked to
+/// show is in this one: its row, and the scroll that shows it whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reveal {
+    pub row: usize,
+    pub scroll: i32,
+}
+
+/// Where `path` is among `rows`: None when it is not one of them (never a neighbour). The scroll stays when the row
+/// is already whole on screen, else centres it, inside the content's two ends.
+pub fn reveal(rows: &[Row], path: &str, mode: Mode, view: View) -> Option<Reveal> {
+    let row = rows.iter().position(|r| r.path == path)?;
+    let r = item_rect(mode, view.w, row);
+    let whole = r.y >= view.scroll && r.y + r.h <= view.scroll + view.h;
+    let end = (content_h(mode, view.w, rows.len()) - view.h).max(0);
+    let scroll = if whole { view.scroll } else { r.y + r.h / 2 - view.h / 2 };
+    Some(Reveal { row, scroll: scroll.clamp(0, end) })
+}
+
 /// A row of the browser: its path (the one a preview is asked for), its name, its kind and its depth (list).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -277,6 +304,8 @@ pub struct Browse {
     card: Option<(usize, bool)>,
     /// Escape closed the card of the row rested on: it stays closed until the rest moves.
     dismissed: bool,
+    /// USAGE-REVEAL (SR1594): the selected row (the keyboard's focus, or what was revealed).
+    selected: Option<usize>,
 }
 
 impl Browse {
@@ -300,6 +329,20 @@ impl Browse {
     /// The keyboard's focus is on `row` at `ms`.
     pub fn focus(&mut self, row: Option<usize>, ms: u64) {
         self.rest_on(row, ms, true);
+        self.selected = row;
+    }
+
+    /// USAGE-REVEAL (SR1594): another view opened the browser on `row` (a [`reveal`]) at `ms`: the viewport moved, the
+    /// row is selected and has the focus, so its card opens after the dwell as any focused row's does.
+    pub fn reveal(&mut self, row: usize, ms: u64) {
+        self.scrolled(ms);
+        self.rest = None;
+        self.focus(Some(row), ms);
+    }
+
+    /// The selected row.
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
     }
 
     fn rest_on(&mut self, row: Option<usize>, ms: u64, by_key: bool) {

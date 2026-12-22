@@ -232,8 +232,31 @@ fn versions_lines(u: &Usage, name: &str, vs: &[crate::model::VersionView], held:
     Content { title: format!("Kept versions of {name}"), facts, kind: None, path: None }
 }
 
-/// What the card says about `item`, shown in a view whose items hold `view_total` blocks.
+/// What the card says about `item`, an item of the level shown (`view_total` blocks): its folder IS the view, so only
+/// the view's share is said ([`content_at`] with the item's own folder as the level).
 pub fn content(u: &Usage, item: &Item, view_total: u64) -> Content {
+    let level = match item.target {
+        Target::Node(i) | Target::Own(i) => u.nodes[i].parent,
+        _ => None,
+    };
+    content_at(u, item, view_total, level)
+}
+
+/// USAGE-HOVER (SR1594): "44% of Documents \u{b7} ", the item's exact share of its own folder's blocks; nothing when that
+/// folder is the `level` shown (the view's share says it) or the item has no folder.
+fn folder_share(u: &Usage, i: usize, level: Option<usize>) -> String {
+    match u.nodes[i].parent {
+        Some(p) if Some(p) != level => {
+            let f = &u.nodes[p];
+            format!("{} of {} \u{00b7} ", words::share(u.nodes[i].blocks, f.blocks), if f.is_trash { "the Trash" } else { f.name.as_str() })
+        }
+        _ => String::new(),
+    }
+}
+
+/// What the card says about `item` in a view of the folder `level` (None: a view of no folder) whose items hold
+/// `view_total` blocks: an item drawn inside a folder of the view also says its share of that folder (SR1594).
+pub fn content_at(u: &Usage, item: &Item, view_total: u64, level: Option<usize>) -> Content {
     let unit = u.unit();
     let now = u.config.now;
     let sz = |n: u64| words::blocks(n, unit);
@@ -287,10 +310,10 @@ pub fn content(u: &Usage, item: &Item, view_total: u64) -> Content {
                 };
             }
             let title = if n.is_trash { String::from("Trash") } else if n.name.is_empty() { String::from(if u.parts.is_some() { "This disk" } else { "This folder" }) } else { n.name.clone() };
-            let mut facts = alloc::vec![parent_words(u, &n.path)];
+            let mut facts = alloc::vec![words::kind_line(&n.name, n.kind), parent_words(u, &n.path)];
             // A file's own sub-cell (its versions drawn beside it) speaks for the whole file.
             let weight = if matches!(item.target, Target::Own(_)) { n.blocks } else { item.weight };
-            let mut share = format!("{} \u{00b7} {} of this view", sz(n.blocks), words::share(weight, view_total));
+            let mut share = format!("{} \u{00b7} {}{} of this view", sz(n.blocks), folder_share(u, i, level), words::share(weight, view_total));
             if let Some(p) = u.parts {
                 share.push_str(&format!(" \u{00b7} {} of the disk", words::share(n.blocks, p.block_count)));
             }
@@ -396,7 +419,7 @@ pub fn content_of_entry(u: &Usage, facts: &crate::held::Facts, path: &str) -> Co
     let vers: u64 = facts.versions.iter().map(|v| v.kept).sum();
     let blocks = facts.own.count().saturating_add(vers);
     let in_trash = u.trash_dirs.iter().any(|t| path.starts_with(t.path.as_str()) && path[t.path.len()..].starts_with('/'));
-    let mut lines = alloc::vec![parent_words(u, path)];
+    let mut lines = alloc::vec![words::kind_line(name, kind), parent_words(u, path)];
     let mut share = format!("{} \u{00b7} {} of this view", words::blocks(blocks, u.unit()), words::share(blocks, total));
     if let Some(p) = u.parts {
         share.push_str(&format!(" \u{00b7} {} of the disk", words::share(blocks, p.block_count)));

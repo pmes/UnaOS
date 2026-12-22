@@ -110,7 +110,7 @@ fn c1_the_words_per_kind() {
     assert_eq!(c.content.title, "holiday-2019.mp4");
     assert_eq!(
         c.content.facts,
-        ["In /home/una/Media", "250 KB \u{b7} 77% of this view \u{b7} 3% of the disk", "Changed 3 years ago", "Frees 250 KB once the Trash is emptied."]
+        ["Film (MP4)", "In /home/una/Media", "250 KB \u{b7} 77% of this view \u{b7} 3% of the disk", "Changed 3 years ago", "Frees 250 KB once the Trash is emptied."]
     );
     assert_eq!(c.content.kind, Some(PreviewKind::Film));
     assert!(c.content.box_top() && c.layout.boxr.w == 160 && c.layout.boxr.h == 120 && c.layout.reserved == 1);
@@ -156,14 +156,16 @@ fn c1_the_words_per_kind() {
     }
 }
 
-const PINNED_NOTES: [&str; 5] = [
+const PINNED_NOTES: [&str; 6] = [
+    "Text (TXT)",
     "In /home/una/Documents",
     "29 KB \u{b7} 44% of this view \u{b7} under 1% of the disk",
     "Changed today",
     "+2 kept versions holding 8 KB",
     "Frees 29 KB once the Trash is emptied.",
 ];
-const PINNED_FOLDER: [&str; 6] = [
+const PINNED_FOLDER: [&str; 7] = [
+    "Folder",
     "In /home/una",
     "74 KB \u{b7} 1% of this view \u{b7} 1% of the disk",
     "3 items",
@@ -171,7 +173,8 @@ const PINNED_FOLDER: [&str; 6] = [
     "Changed between 40 days ago and today",
     "Frees 74 KB once the Trash is emptied.",
 ];
-const PINNED_TRASHED: [&str; 5] = [
+const PINNED_TRASHED: [&str; 6] = [
+    "Picture (PNG)",
     "In /home/una/.Trash",
     "25 KB \u{b7} 43% of this view \u{b7} under 1% of the disk",
     "Changed 3 months ago",

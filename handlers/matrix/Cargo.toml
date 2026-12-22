@@ -37,3 +37,5 @@ tempfile = "3"
 # FINDERTHUMBS (SR1500): the browser frames for Peter draw their words with font_core and the repo's Inter.
 font_core = { path = "../../unaos/libs/text/font_core" }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+# THUMB-REMAKE-COST (SR1593): the measure writes its own camera RAW with raw_core's in-tree writer; a dev edge only.
+raw_core = { path = "../../unaos/libs/media/raw_core" }
