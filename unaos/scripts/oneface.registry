@@ -83,6 +83,7 @@ stria | samename | unaos/crates/user-stria/src/media.rs:Planes      # one decode
 stria | samename | unaos/crates/kernel/src/audio/mixer.rs:Source    # a mixer input stream (`id`, `name`, `gain`), not the timeline's media Source
 stria | samename | unaos/crates/kernel/src/audio/mod.rs:Source      # an open capture source (16-bit PCM from the capture ring, `app`, `ch`, `rate`), not the timeline's media Source
 stria | samename | unaos/crates/kernel/src/video/player.rs:Drag     # what the media player's pointer holds (None, Scrub, Vol), not view::Drag, the editor's drag
+stria | samename | unaos/crates/kernel/src/video/vplay.rs:Next     # what face_walk left for its caller (Done, Band, Line), not render::Next, a renderer step
 stria | samename | unaos/crates/kernel/src/video/player.rs:State    # the media player's playing-file state (path, name, codec line), not face::State
 # ONEFACE-STRUCTS (SR1414): keyname_core's names (KEYNAMECORE SR1399), outside rule 3's single core: census 0 outside it (3dc80af7e)
 stria | distinct | ring_key ring_byte
