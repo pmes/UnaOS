@@ -87,6 +87,7 @@ pub fn fillet(b: &Brep, edges: &[Id], r: f64, tol: Tol) -> Result<Brep, Refusal>
     if !(r > 0.0) || !r.is_finite() {
         return Err(Refusal::BadParam("fillet radius"));
     }
+    cut_guard(b, edges)?;
     edit(b, edges, Kind::Fillet { r }, tol)
 }
 
@@ -97,7 +98,25 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
     if !(d1 > 0.0) || !d1.is_finite() || !(d2 > 0.0) || !d2.is_finite() {
         return Err(Refusal::BadParam("chamfer distance"));
     }
+    cut_guard(b, edges)?;
     edit(b, edges, Kind::Chamfer { d1, d2 }, tol)
+}
+
+/// CUT-CURVED (SR1559): the refusal of a fillet or chamfer along a cut cylinder face (a keyway's, a slot's or a part-way
+/// flat's edge on the shaft): the blend roads take a cylinder face only as its whole uv rectangle.
+pub const FILLET_CUT: &str = "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot";
+
+/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`].
+fn cut_guard(b: &Brep, edges: &[Id]) -> Result<(), Refusal> {
+    for &id in edges {
+        let Some(ei) = b.edges.iter().position(|e| e.id == id) else { continue };
+        for c in b.coedges.iter().filter(|c| c.edge as usize == ei) {
+            if crate::trim::is_cut(b, b.loops[c.loop_ as usize].face) {
+                return Err(Refusal::Unsupported(FILLET_CUT));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

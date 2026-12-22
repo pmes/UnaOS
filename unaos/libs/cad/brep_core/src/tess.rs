@@ -95,18 +95,34 @@ fn coedge_nodes(b: &Brep, es: &[Vec<u32>], ce: u32) -> Vec<u32> {
     if c.reversed { s.iter().rev().copied().collect() } else { s.clone() }
 }
 
-fn pass(b: &Brep, step: f64, chord: f64, tol: Tol) -> Result<Tessellation, PassErr> {
+fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<UvBox>>], tol: Tol) -> Result<Tessellation, PassErr> {
     let mut pos: Vec<Vec3> = b.vertices.iter().map(|v| v.p).collect();
     let mut es: Vec<Vec<u32>> = Vec::with_capacity(b.edges.len());
-    for e in &b.edges {
+    for (ei, e) in b.edges.iter().enumerate() {
         let n = match e.curve {
             Curve::Line { .. } => 1,
             _ => pieces(e.t1 - e.t0, step)?,
         };
         let mut s = vec![e.v[0]];
-        for k in 1..n {
-            pos.push(e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / n as f64));
-            s.push((pos.len() - 1) as u32);
+        if extra[ei].is_empty() {
+            for k in 1..n {
+                pos.push(e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / n as f64));
+                s.push((pos.len() - 1) as u32);
+            }
+        } else {
+            // CUT-CURVED (SR1559): a cut face's cell corners on this arc join its samples (one list, read by both faces).
+            let mut ts: Vec<f64> = (1..n).map(|k| e.t0 + (e.t1 - e.t0) * k as f64 / n as f64).collect();
+            let gap = e.curve.max_radius().map_or(tol.lin, |r| tol.lin / r);
+            for &t in &extra[ei] {
+                if libm::fabs(t - e.t0) > gap && libm::fabs(e.t1 - t) > gap && ts.iter().all(|x| libm::fabs(x - t) > gap) {
+                    ts.push(t);
+                }
+            }
+            ts.sort_by(|a, c| a.partial_cmp(c).unwrap_or(core::cmp::Ordering::Equal));
+            for t in ts {
+                pos.push(e.curve.point(t));
+                s.push((pos.len() - 1) as u32);
+            }
         }
         s.push(e.v[1]);
         es.push(s);
@@ -139,6 +155,25 @@ fn pass(b: &Brep, step: f64, chord: f64, tol: Tol) -> Result<Tessellation, PassE
                 for t in got {
                     tris.push(t);
                     face_of.push(f.id);
+                }
+            }
+            (s, Some(_)) if cuts[fi as usize].is_some() => {
+                // CUT-CURVED (SR1559): a cut cylinder face is its cells, each zipped by `strip` over the face's
+                // boundary nodes on its sides (a T-node on a slab line is a fan node).
+                let mut bn: Vec<u32> = Vec::new();
+                for lp in b.face_loops(fi) {
+                    for &ce in &b.loops[lp as usize].coedges {
+                        bn.extend(coedge_nodes(b, &es, ce));
+                    }
+                }
+                bn.sort_unstable();
+                bn.dedup();
+                for cell in cuts[fi as usize].iter().flatten() {
+                    let on: Vec<u32> = bn.iter().copied().filter(|&n| on_cell(&s, cell, pos[n as usize], tol)).collect();
+                    for t in strip(&s, cell, f.reversed, &on, &pos, f.id, chord, tol)? {
+                        tris.push(t);
+                        face_of.push(f.id);
+                    }
                 }
             }
             (s, Some(uv)) => {
@@ -359,9 +394,10 @@ pub fn tessellate(b: &Brep, chord: f64, tol: Tol) -> Result<Tessellation, Refusa
         return Err(Refusal::BadParam("chord"));
     }
     let mut step = base_step(b, chord)?;
+    let (extra, cuts) = cut_cells(b, tol)?;
     let mut last = None;
     for _ in 0..7 {
-        match pass(b, step, chord, tol) {
+        match pass(b, step, chord, &extra, &cuts, tol) {
             Ok(t) => return Ok(t),
             Err(PassErr::Refuse(r)) => return Err(r),
             Err(PassErr::Retry(id)) => {
@@ -371,4 +407,80 @@ pub fn tessellate(b: &Brep, chord: f64, tol: Tol) -> Result<Tessellation, Refusa
         }
     }
     Err(Refusal::ChordUnreachable { face: last.unwrap_or(Id(0)) })
+}
+
+/// CUT-CURVED (LEDGER SR1559): each cut cylinder face's cells, their breaks closer than Tol merged (a sliver between
+/// two loops' rounding of one u is no cell), and for every arc of such a face the parameters where a cell side crosses
+/// it, so each cell's corners are nodes. Every other face: `None`, and no edge gains a sample.
+#[allow(clippy::type_complexity)]
+fn cut_cells(b: &Brep, tol: Tol) -> Result<(Vec<Vec<f64>>, Vec<Option<Vec<UvBox>>>), Refusal> {
+    let mut extra: Vec<Vec<f64>> = vec![Vec::new(); b.edges.len()];
+    let mut cuts: Vec<Option<Vec<UvBox>>> = vec![None; b.faces.len()];
+    for fi in 0..b.faces.len() as u32 {
+        if !crate::trim::is_cut(b, fi) {
+            continue;
+        }
+        let Surface::Cylinder { r, .. } = b.faces[fi as usize].surface else { continue };
+        let tu = tol.lin / r;
+        let loops = crate::trim::unrolled(b, fi)?;
+        let raw = crate::trim::cells_of(&loops)?;
+        let snap = |xs: &mut Vec<f64>, t: f64| {
+            xs.sort_by(|a, c| a.partial_cmp(c).unwrap_or(core::cmp::Ordering::Equal));
+            let mut reps: Vec<f64> = Vec::new();
+            for &x in xs.iter() {
+                if reps.last().map_or(true, |l| x - l > t) {
+                    reps.push(x);
+                }
+            }
+            reps
+        };
+        let mut us: Vec<f64> = raw.iter().flat_map(|c| [c.u0, c.u1]).collect();
+        let mut vs: Vec<f64> = raw.iter().flat_map(|c| [c.v0, c.v1]).collect();
+        let (ur, vr) = (snap(&mut us, tu), snap(&mut vs, tol.lin));
+        let near = |reps: &[f64], x: f64| reps.iter().copied().min_by(|a, c| libm::fabs(a - x).total_cmp(&libm::fabs(c - x))).unwrap_or(x);
+        let cells: Vec<UvBox> = raw
+            .iter()
+            .map(|c| UvBox { u0: near(&ur, c.u0), u1: near(&ur, c.u1), v0: near(&vr, c.v0), v1: near(&vr, c.v1) })
+            .filter(|c| c.u1 > c.u0 && c.v1 > c.v0)
+            .collect();
+        let ces: Vec<u32> = b.face_loops(fi).flat_map(|lp| b.loops[lp as usize].coedges.iter().copied()).collect();
+        for (ce, pc) in ces.iter().zip(loops.iter().flatten()) {
+            let ei = b.coedges[*ce as usize].edge as usize;
+            let e = &b.edges[ei];
+            let Curve::Circle { f: cf, .. } = e.curve else { continue };
+            let (lo, hi) = (pc.ua.min(pc.ub), pc.ua.max(pc.ub));
+            for &u in &ur {
+                if u <= lo + tu || u >= hi - tu {
+                    continue;
+                }
+                let (x, y, _) = cf.local(b.faces[fi as usize].surface.point(u, pc.va));
+                let mut t = libm::atan2(y, x);
+                while t < e.t0 {
+                    t += TAU;
+                }
+                while t > e.t1 {
+                    t -= TAU;
+                }
+                if t >= e.t0 && t <= e.t1 {
+                    extra[ei].push(t);
+                }
+            }
+        }
+        cuts[fi as usize] = Some(cells);
+    }
+    Ok((extra, cuts))
+}
+
+/// Whether a node lies on a cell's sides (u tried at its three turns).
+fn on_cell(s: &Surface, c: &UvBox, p: Vec3, tol: Tol) -> bool {
+    let Surface::Cylinder { f, r } = *s else { return false };
+    let (x, y, z) = f.local(p);
+    let tu = tol.lin / r;
+    let e = tol.lin.max(1e-9 * (1.0 + p.mag()));
+    let u = libm::atan2(y, x);
+    [u, u + TAU, u - TAU, u + 2.0 * TAU].iter().any(|&u| {
+        let side_u = (libm::fabs(u - c.u0) <= tu || libm::fabs(u - c.u1) <= tu) && z >= c.v0 - e && z <= c.v1 + e;
+        let side_v = (libm::fabs(z - c.v0) <= e || libm::fabs(z - c.v1) <= e) && u >= c.u0 - tu && u <= c.u1 + tu;
+        side_u || side_v
+    })
 }

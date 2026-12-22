@@ -155,13 +155,10 @@ fn touching_instances_refuse_tangent_faces_by_instance_and_overlapping_ones_merg
     assert!(tangent(pattern(&p, &cyl(40.0, 50.0, 3.0, -1.0, 12.0), Op::Difference, &row(6.0), 0, T)), "touching holes");
     assert!(tangent(pattern(&p, &cyl(40.0, 50.0, 3.0, 0.0, 10.0), Op::Difference, &row(6.0), 0, T)), "touching flush holes");
     assert!(tangent(pattern(&p, &cyl(40.0, 50.0, 3.0, 10.0, 5.0), Op::Union, &row(6.0), 0, T)), "touching bosses");
-    // TODAY: overlapping THROUGH cutters (longer than the plate) leave a partial cut across the first hole's wall.
-    let through = pattern(&p, &cyl(40.0, 50.0, 3.0, -1.0, 12.0), Op::Difference, &row(4.0), 0, T);
-    assert_eq!(
-        through,
-        Err(PatternRefusal::Instance { k: 1, why: InstanceFault::Boolean(Refusal::Unsupported("partial cut across a curved face")) }),
-        "overlapping through holes (owed VUG-BREP-PATTERN-OVERLAP, the trimmed-face arcs)"
-    );
+    // Overlapping THROUGH cutters (longer than the plate): refused "partial cut across a curved face" until CUT-CURVED
+    // (SR1559) cut the first hole's wall part way; they flip to the same closed form as the flush holes below.
+    let b = run(&p, &cyl(40.0, 50.0, 3.0, -1.0, 12.0), Op::Difference, &row(4.0));
+    check("overlapping through holes", &b, 100000.0 - (2.0 * PI * 9.0 - lens(3.0, 4.0)) * 10.0);
     // Overlapping FLUSH cutters (z 0 .. 10) and overlapping bosses merge: the union of two discs is 2 pi r^2 - lens.
     let b = run(&p, &cyl(40.0, 50.0, 3.0, 0.0, 10.0), Op::Difference, &row(4.0));
     check("overlapping flush holes", &b, 100000.0 - (2.0 * PI * 9.0 - lens(3.0, 4.0)) * 10.0);

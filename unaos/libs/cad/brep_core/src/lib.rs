@@ -76,6 +76,7 @@ pub mod shell;
 pub mod surface;
 pub mod tess;
 pub mod topo;
+pub mod trim; // CUT-CURVED (SR1559): a cut cylinder face's region
 pub mod validate;
 
 pub use boolean::{Op, Regularised, combine, difference, faces_named, intersection, select, union};

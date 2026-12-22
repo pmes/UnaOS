@@ -7,8 +7,8 @@
 //!
 //! A planar face integrates by Green's theorem in its own (s, t) frame: ∬ g ds dt = ∮ (∫_0^s g(σ, t) dσ) dt. The
 //! inner integral is 4-point Gauss-Legendre, exact because g is a polynomial of degree <= 3. The boundary integral
-//! is 16-point GL: exact on lines, and on pieces of at most π/4 for arcs and ellipses. A curved face is a uv-rectangle,
-//! integrated by tensor 16-point GL with n dA = ±(S_u × S_v) du dv: angles on pieces of at most π/4, linear directions
+//! is 16-point GL: exact on lines, and on pieces of at most π/4 for arcs and ellipses. A curved face is a uv-rectangle (a cut cylinder face its
+//! rectangles, CUT-CURVED SR1559), integrated by tensor 16-point GL with n dA = ±(S_u × S_v) du dv: angles on pieces of at most π/4, linear directions
 //! (a cylinder's or cone's v) exact. A curved face without a uv box is refused, never approximated.
 
 use crate::Refusal;
@@ -111,13 +111,23 @@ fn planar_loop(b: &Brep, face: u32, lp: u32, c: Vec3, m: &mut Moments) -> Result
 /// A curved uv-rectangle face by tensor Gauss-Legendre.
 fn curved(b: &Brep, face: u32, c: Vec3, m: &mut Moments) -> Result<(), Refusal> {
     let f = &b.faces[face as usize];
-    let uv = f.uv.ok_or(Refusal::Unsupported("trimmed curved face"))?;
+    // CUT-CURVED (SR1559): a cut cylinder face is its region's cells, each integrated as a box is; a face that is its
+    // box is that one box (trim.rs), so every face built before integrates exactly as it did.
+    let cells = crate::trim::uv_region(b, face)?.cells();
     let sgn = if f.reversed { -1.0 } else { 1.0 };
     let s = &f.surface;
     let vmax = match s {
         Surface::Cylinder { .. } | Surface::Cone { .. } => f64::INFINITY,
         _ => FRAC_PI_4,
     };
+    for uv in cells {
+        cell(s, uv, sgn, vmax, c, m);
+    }
+    Ok(())
+}
+
+/// One uv rectangle of a curved face by tensor Gauss-Legendre.
+fn cell(s: &Surface, uv: crate::topo::UvBox, sgn: f64, vmax: f64, c: Vec3, m: &mut Moments) {
     for (u0, u1) in pieces(uv.u0, uv.u1, FRAC_PI_4) {
         for (u, wu) in nodes16(u0, u1) {
             for (v0, v1) in pieces(uv.v0, uv.v1, vmax) {
@@ -132,7 +142,6 @@ fn curved(b: &Brep, face: u32, c: Vec3, m: &mut Moments) -> Result<(), Refusal> 
             }
         }
     }
-    Ok(())
 }
 
 pub(crate) fn face_moments(b: &Brep, face: u32, c: Vec3, m: &mut Moments) -> Result<(), Refusal> {

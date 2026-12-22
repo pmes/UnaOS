@@ -162,6 +162,10 @@ fn merge_pair(
     if !matches!(intersect(&p.surface, &q.surface, tol), Ok(Intersection::Coincident)) {
         return None;
     }
+    // CUT-CURVED (SR1559): a cut cylinder sub is left as it is (LEFT AS TWO, owed VUG-BREP-MERGE-TRIM).
+    if p.trim || q.trim {
+        return None;
+    }
     match (p.surface, q.surface, p.uv, q.uv) {
         (Surface::Plane { f }, Surface::Plane { f: g }, _, _) => {
             if (f.z * sgn(rp)).dot(g.z * sgn(rq)) <= 0.0 {
@@ -217,7 +221,7 @@ fn merge_pair(
             }
             let mut loops = vec![outer?];
             loops.extend(holes);
-            Some(Sub { k: p.k, src: p.src, surface: p.surface, reversed: rp, uv: None, loops, sample: p.sample, normal: p.normal, parts })
+            Some(Sub { k: p.k, src: p.src, surface: p.surface, reversed: rp, uv: None, loops, sample: p.sample, normal: p.normal, parts, trim: false })
         }
         (Surface::Cylinder { f, r }, Surface::Cylinder { f: g, .. }, Some(up), Some(uq)) => {
             if f.z.dot(g.z) <= 0.0 || rp != rq || p.loops.len() != 1 || q.loops.len() != 1 {
@@ -246,7 +250,7 @@ fn merge_pair(
             if cand.iter().any(|w| !lp.iter().any(|c| c.0 == *w)) {
                 return None;
             }
-            Some(Sub { k: p.k, src: p.src, surface: p.surface, reversed: rp, uv: Some(bx), loops: vec![lp], sample: p.sample, normal: p.normal, parts })
+            Some(Sub { k: p.k, src: p.src, surface: p.surface, reversed: rp, uv: Some(bx), loops: vec![lp], sample: p.sample, normal: p.normal, parts, trim: false })
         }
         _ => None,
     }

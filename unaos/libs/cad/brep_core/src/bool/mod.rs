@@ -202,6 +202,8 @@ struct Sub {
     /// VUGMERGEEDGE (SR1348): the other (operand, source face) parts step 6c merged into this sub, sorted; empty for
     /// every sub before 6c. (k, src) is the primary part: the lowest of all.
     parts: Vec<(usize, u32)>,
+    /// CUT-CURVED (SR1559): a cut cylinder sub (its loops are not its uv box): step 6c never merges it.
+    trim: bool,
 }
 
 fn low(id: Id) -> Result<u32, Refusal> {
@@ -530,8 +532,11 @@ fn edge_cross(c1: &Curve, c2: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Ref
 /// A co-surface face pair the road settles (SR1337), or the refusal by name: two faces on one plane; two cylinder
 /// uv-rectangles on one cylinder whose axial overlap is at most Tol.lin (they touch along a circle) or whose u-ranges
 /// are the same set in a common frame (full / full with the seams on one generator, or equal partial ranges).
-fn cosurface(fa: &Face, fb: &Face, tol: Tol) -> Result<(), Refusal> {
+fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
     let refuse = |what| Err(contact(what, 0, fa.id, fb.id));
+    if cut {
+        return refuse(COSURFACE_CUT);
+    }
     match (fa.surface, fb.surface) {
         (Surface::Plane { .. }, Surface::Plane { .. }) => Ok(()),
         (Surface::Cylinder { f: f1, r }, Surface::Cylinder { f: f2, .. }) => {
@@ -650,7 +655,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             match intersect(sa, sb, tol)? {
                 Intersection::Empty => {}
                 Intersection::Coincident => {
-                    cosurface(&a.faces[fa], &b.faces[fb], tol)?;
+                    cosurface(&a.faces[fa], &b.faces[fb], crate::trim::is_cut(a, fa as u32) || crate::trim::is_cut(b, fb as u32), tol)?;
                     cosurf.push((fa, fb));
                 }
                 Intersection::Point(p) => {
@@ -937,7 +942,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             for s in subs_of(k, fi, &imps[k][fi])? {
                 let mut d = None;
                 for (o, od) in &old {
-                    if sub_holds(&s, o.sample, &we, tol)? {
+                    if sub_holds(&s, o.sample, &we, ops[k].faces[fi].id, tol)? {
                         d = Some(*od);
                         break;
                     }
@@ -1107,6 +1112,10 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
 }
 
 /// The sliver refusal's `what` (SR1337): the name and what to do.
+/// CUT-CURVED (SR1559): two faces on one cylinder where either is cut part way (a keyway's floor on another body's
+/// face, a second keyway's wall on the first's); the road records only whole uv rectangles as co-surface.
+pub const COSURFACE_CUT: &str = "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; \
+                                 move one body off the other's surface by more than the tolerance, or cut before joining";
 pub const SLIVER: &str = "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance";
 
 /// A sub-face's class against the other solid (classify.rs `class_of`). SR1337: a sample ON a face of the other solid
@@ -1126,7 +1135,7 @@ fn classify(body: &Body, s: &Sub, mine: &Brep, tol: Tol) -> Result<Class, Refusa
 
 /// Whether point `p` (on the sub-face's surface) lies inside the sub-face: its loops in its plane frame by `where2`, or
 /// its uv-rectangle.
-fn sub_holds(s: &Sub, p: Vec3, we: &[WEdge], tol: Tol) -> Result<bool, Refusal> {
+fn sub_holds(s: &Sub, p: Vec3, we: &[WEdge], id: Id, tol: Tol) -> Result<bool, Refusal> {
     match (s.surface, s.uv) {
         (Surface::Plane { f }, _) => {
             let sg = if s.reversed { -1.0 } else { 1.0 };
@@ -1139,6 +1148,7 @@ fn sub_holds(s: &Sub, p: Vec3, we: &[WEdge], tol: Tol) -> Result<bool, Refusal> 
             }
             Ok(where2(&segs, to2(&fr, p), tol)? == Where::Inside)
         }
+        (Surface::Cylinder { .. }, _) if s.trim => Err(contact(COSURFACE_CUT, s.k, id, id)),
         (Surface::Cylinder { .. }, Some(uv)) => Ok(in_face(&FaceGeo::Box { surface: s.surface, uv }, p, tol)? == Where::Inside),
         _ => Ok(false),
     }
