@@ -338,6 +338,7 @@ pub fn alloc_run(bytes: u64) -> Option<Run> {
     if bytes == 0 {
         return None;
     }
+    RUN_ALLOCS.fetch_add(1, Ordering::Relaxed);
     let pages = bytes.div_ceil(PAGE);
     if bytes >= GRANULE || pages > (PAGES_PER - 1) as u64 {
         let n = bytes.div_ceil(GRANULE).min(u32::MAX as u64) as u32;
@@ -376,6 +377,9 @@ pub fn free_run(r: Run) {
     }
 }
 
+/// Calls of [`alloc_run`] since boot: a test that reads two PAs asks whether another taker came between.
+pub fn run_allocs() -> u64 { RUN_ALLOCS.load(Ordering::Relaxed) }
+static RUN_ALLOCS: AtomicU64 = AtomicU64::new(0);
 pub fn run_pa(r: &Run) -> u64 { r.pa }
 pub fn run_bytes(r: &Run) -> u64 { r.granules as u64 * GRANULE + r.pages as u64 * PAGE }
 pub fn free_bytes() -> u64 { FREE_BYTES.load(Ordering::Relaxed) }

@@ -224,8 +224,8 @@ pub(super) struct Window {
     /// from user mode and a `w=h=10000, stride=40000` window over a 4 KiB slot would have the compositor
     /// read ~400 MB of kernel memory and paint kernel bytes onto the panel (`put_pixel` clips WRITES,
     /// never the source READ).
-    surf_len: usize, /* BIGWIN: the `surface::SurfRun` this row shows (0 = the surface is not a run: a record slot, a kernel buffer). */
-    run: usize, pub(super) scale: usize,
+    surf_len: usize, /* BIGWIN: the `surface::SurfRun` this row shows (0 = the surface is not a run: a record slot, a kernel buffer). `resizable`: its program answers a size past the surface (`WIN_F_RESIZABLE`). `frame`: the content box in PANEL pixels while a drag holds it past the surface, `(0, 0)` = none, and `frame_sc` the scale the row has without it ([`content_extent`]). `told`: the last size its ring was given. */
+    run: usize, resizable: bool, frame: (usize, usize), frame_sc: usize, told: u32, pub(super) scale: usize,
     z: u32,
     damaged: bool,
     /// FBCON-DMG — the SOURCE-ROW band `[dmg_y0, dmg_y1)` of this window's surface that is known
@@ -287,7 +287,7 @@ impl Window {
             h: 0,
             stride: 0,
             surf: 0,
-            surf_len: 0, run: 0,
+            surf_len: 0, run: 0, resizable: false, frame: (0, 0), frame_sc: 1, told: 0,
             scale: 1,
             z: 0,
             damaged: false,
@@ -1642,7 +1642,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
     // composite on every present exactly as before; only ring-3 presents are panel-paced. Read in
     // the same table acquisition as the damage mark, like `skip`.
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    let pace_exempt;
+    let pace_exempt; #[cfg(all(target_arch = "x86_64", feature = "wc"))] let pace_epoch;
     // WPACE-TEXT — the shadow-refresh source, captured under the same table acquisition as the
     // damage mark: `(surf, stride, surf_len, sy0, sy1)`, where `[sy0, sy1)` is the band this
     // present declared, resolved by the same rule `damage_rows`/`damage_all` just applied. Read
@@ -1675,7 +1675,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
                     Some((y0, y1)) if y1 > y0 && y1 <= r.h => r.damage_rows(y0, y1),
                     _ => r.damage_all(),
                 }
-                r.presented = true; run = r.run; surface::pin(run); // BIGWIN: the run is held from this TABLE section to this call's last read of it (`unpin` below)
+                r.presented = true; run = r.run; surface::pin(run); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { pace_epoch = PACE_EPOCH.get((id as usize).wrapping_sub(1)).load(core::sync::atomic::Ordering::Acquire); } // BIGWIN: the run is held from this TABLE section to this call's last read of it (`unpin` below)
                 // WPACE-TEXT — the resolved band, by the exact rule the damage mark above applied:
                 // a valid `[y0, y1)` inside the surface is itself; anything else is the whole box.
                 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
@@ -1736,7 +1736,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     if !pace_exempt {
         let (surf, stride, surf_len, sy0, sy1) = pace_src;
-        pace_shadow_refresh(id, surf, stride, surf_len, sy0, sy1, !pace_go);
+        pace_shadow_refresh(id, surf, stride, surf_len, sy0, sy1, !pace_go, pace_epoch);
     }
     #[cfg(feature = "witness")]
     if let Some((surf, surf_len)) = probe {
@@ -2103,7 +2103,7 @@ fn pace_shadow_refresh(
     surf_len: usize,
     sy0: usize,
     sy1: usize,
-    create: bool,
+    create: bool, epoch: u32,
 ) {
     use core::sync::atomic::Ordering::Relaxed;
     let slot = (id as usize).wrapping_sub(1);
@@ -2147,8 +2147,9 @@ fn pace_shadow_refresh(
         unsafe {
             core::ptr::copy_nonoverlapping(surf as *const u8, buf.as_mut_ptr(), surf_len);
         }
-        PACE_SHADOW_OK.set(bit);
+        PACE_SHADOW_OK.set(bit); if !pace_same_epoch(slot, epoch) { PACE_SHADOW_OK.clear(bit); } // BIGWIN (condition 8): set, THEN read: a swap either ran before the read (cleared here) or clears the bit itself after it
         copied = true;
+    } else if !pace_same_epoch(slot, epoch) { return; // BIGWIN: these bytes are of a surface the row no longer shows
     } else {
         let off0 = (sy0.saturating_mul(stride)).min(surf_len).min(buf.len());
         let off1 = (sy1.saturating_mul(stride)).min(surf_len).min(buf.len());
@@ -2394,8 +2395,8 @@ fn move_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize) -> Mo
                 let before = outer_box(r);
                 // Largest origin that keeps the whole window (content + chrome) on the panel; falls back
                 // to the minimum when the window is wider/taller than the panel.
-                let cw = r.w.saturating_mul(r.scale);
-                let ch = r.h.saturating_mul(r.scale);
+                let (cw, ch) = content_extent(r);
+                // (BIGWIN: the frame, when a drag holds one)
                 //
                 // MENUFIT — the LOWER bound carries the top reservation and the upper bound does
                 // not carry the bottom one, and the asymmetry is the point. Dragging a window down
@@ -14872,8 +14873,7 @@ fn outside_top_corner(r: &Window, px: usize, py: usize) -> bool {
 /// wrapping `w * scale` would silently produce a SMALL box that then fails to damage the region it
 /// actually paints; saturation degrades to "absurdly large box", which the panel clip then bounds.
 pub(super) fn outer_box(r: &Window) -> (usize, usize, usize, usize) {
-    let cw = r.w.saturating_mul(r.scale);
-    let ch = r.h.saturating_mul(r.scale);
+    let (cw, ch) = content_extent(r); // BIGWIN: `w * scale` x `h * scale`, or the frame a drag holds past the surface
     if r.compat {
         (r.x, r.y, cw, ch)
     } else {
@@ -15888,8 +15888,8 @@ fn content_box(r: &Window) -> (usize, usize, usize, usize) {
     (
         r.x,
         r.y,
-        r.w.saturating_mul(r.scale),
-        r.h.saturating_mul(r.scale),
+        content_extent(r).0,
+        content_extent(r).1,
     )
 }
 
@@ -29828,14 +29828,14 @@ fn resize_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize, w: 
         if !expect_owner.is_none_or(|o| r.owner_asid == o) {
             return None;
         }
-        if w == 0 || h == 0 || w.saturating_mul(4) > r.stride || h.saturating_mul(r.stride) > r.surf_len {
+        let past = r.stride < 4 || w.saturating_mul(4) > r.stride || h.saturating_mul(r.stride) > r.surf_len;
+        if w == 0 || h == 0 || (past && !grows(r)) {
             return Some(false);
         }
         let before = outer_box(r);
         r.x = x;
         r.y = y;
-        r.w = w;
-        r.h = h;
+        frame_set(r, w, h, past); // BIGWIN: `w x h` inside the surface; past it the surface's own size, in a frame of the dragged one
         r.pinned = true;
         r.zoom_saved = None;
         r.damage_all();
@@ -29844,6 +29844,13 @@ fn resize_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize, w: 
     if a == b {
         return Some(false);
     }
+    box_changed(b, a);
+    composite();
+    Some(true)
+}
+
+/// A row's box went from `b` to `a`: what it left is the desktop's again. No lock held (it drains).
+fn box_changed(b: (usize, usize, usize, usize), a: (usize, usize, usize, usize)) {
     let barrier = DrainBarrier::drain_bounded(DRAIN_MOVE_SPINS, true);
     let mut parts = [(0usize, 0usize, 0usize, 0usize); 4];
     let n = subtract_box(b, a, &mut parts);
@@ -29852,8 +29859,6 @@ fn resize_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize, w: 
     super::screen::request_present_rect(b.0, b.1, b.2, b.3);
     super::screen::request_present_rect(a.0, a.1, a.2, a.3);
     drop(barrier);
-    composite();
-    Some(true)
 }
 
 /// WINRESIZE — tell the content its new size: the una-abi `INPUT_EV_WIN_RESIZE` event (payload
@@ -29877,14 +29882,14 @@ pub fn resize_begin(id: WinId, zone: u8, x: i32, y: i32) -> bool {
     if zone == 0 || barrier_stalled() {
         return false;
     }
+    let edge = surface::content_edge_max();
     let (owner, g) = {
         let t = table();
         match row(&t, id) {
-            Some(r) if !r.compat && r.stride >= 4 => (
-                r.owner_asid,
-                [x as i64, y as i64, r.x as i64, r.y as i64, r.w as i64, r.h as i64, r.scale as i64,
-                 (r.stride / 4) as i64, (r.surf_len / r.stride) as i64, r.w as i64, r.h as i64],
-            ),
+            Some(r) if !r.compat && r.stride >= 4 => {
+                let (w, h, sc, capw, caph) = resize_terms(r, edge); // BIGWIN: the cap is the surface, or the work area for a row that grows
+                (r.owner_asid, [x as i64, y as i64, r.x as i64, r.y as i64, w, h, sc, capw, caph, w, h])
+            }
             _ => return false,
         }
     };
@@ -29928,7 +29933,7 @@ fn resize_motion(id: WinId, owner: u64, x: i32, y: i32) -> bool {
                 RS_G[10].store(nh, Relaxed);
                 DRAG_MOVES.fetch_add(1, Relaxed);
                 if clamped { RS_CLAMPED.fetch_add(1, Relaxed); }
-                resize_notify(owner, nw as usize, nh as usize);
+                resize_told(id, owner, nw as usize, nh as usize);
             }
             changed
         }
@@ -29945,7 +29950,7 @@ fn resize_finish(id: WinId) {
     let (w0, h0, w1, h1) = (RS_G[4].load(Relaxed), RS_G[5].load(Relaxed), RS_G[9].load(Relaxed), RS_G[10].load(Relaxed));
     if (w0, h0) != (w1, h1) {
         RS_DRAGS.fetch_add(1, Relaxed);
-    }
+    } frame_release(id, zone); // BIGWIN: a program that has not answered keeps the size it draws
     if WM_ACT_LOG.fetch_add(1, Relaxed) < WM_ACT_LOG_MAX {
         serial_println!("[wm-act] resize win={} from={}x{} to={}x{} zone={} owner={:#x}", id, w0, h0, w1, h1, resize_zone_name(zone), DRAG_OWNER.load(Relaxed));
     }
@@ -29976,14 +29981,14 @@ pub fn win_key(dx: i32, dy: i32, resize: bool) -> bool {
         wm_act("nudge", id, inf.owner_asid, if ok { "key" } else { "refused" }, nx as i64, ny as i64);
         return ok;
     }
-    let (cw, ch, cap) = { let t = table(); match row(&t, id) { Some(r) if r.stride >= 4 => (r.w, r.h, ((r.stride / 4) as i64, (r.surf_len / r.stride) as i64)), _ => return false } };
+    let edge = surface::content_edge_max(); let (cw, ch, sc, cap, asks) = { let t = table(); match row(&t, id) { Some(r) if r.stride >= 4 => { let (w, h, sc, a, b) = resize_terms(r, edge); (w, h, sc, (a, b), r.resizable) } _ => return false } };
     let zone = (if dx != 0 { RS_R } else { 0 }) | (if dy != 0 { RS_B } else { 0 });
     let top = work_top(pw as usize, ph as usize) as i64;
-    let (nx, ny, nw, nh, _) = rs_solve(zone, 16 * dx as i64, 16 * dy as i64, (inf.x as i64, inf.y as i64, cw as i64, ch as i64, inf.scale as i64), cap, (pw, ph, top), false);
+    let (nx, ny, nw, nh, _) = rs_solve(zone, 16 * dx as i64, 16 * dy as i64, (inf.x as i64, inf.y as i64, cw, ch, sc), cap, (pw, ph, top), false); if asks && resize_ask(id, nw as usize, nh as usize) { wm_act("resize-key", id, inf.owner_asid, "ask", nw, nh); return true; } // BIGWIN: a key has no release to snap back at, so past the surface it only asks
     let r = resize_to_inner(id, Some(inf.owner_asid), nx.max(0) as usize, ny.max(0) as usize, nw as usize, nh as usize);
     let changed = r == Some(true);
     if changed {
-        resize_notify(inf.owner_asid, nw as usize, nh as usize);
+        resize_told(id, inf.owner_asid, nw as usize, nh as usize);
         wm_act("resize-key", id, inf.owner_asid, "key", nw, nh);
     }
     changed
@@ -34305,6 +34310,7 @@ pub mod surface {
             }
             let tail = pages % 512 != 0 && slot != um::SLOT_NONE;
             let pt = if tail { unsafe { alloc_zeroed(pl) as usize } } else { 0 };
+            let before = frames::run_allocs();
             let f = if tail && pt == 0 { None } else { frames::alloc_run(need) };
             let Some(f) = f else {
                 unsafe {
@@ -34337,6 +34343,7 @@ pub mod surface {
                     retired_ms: 0,
                     next: q.0,
                 };
+                test_note_mint(&r, before);
                 unsafe { p.write(r) };
                 q.0 = p;
             });
@@ -34462,20 +34469,21 @@ pub mod surface {
     }
 
     /// A ring-3 row over `run`: real panel pixels, drawn 1:1.
-    pub fn create(owner: u64, run: usize, title: &[u8]) -> WinId {
+    pub fn create(owner: u64, run: usize, title: &[u8], resizable: bool) -> WinId {
         let r = get(run);
         publish(run);
         let id = create_inner(owner, r.pa as usize, (r.pages * PAGE) as usize, r.w as usize, r.h as usize, r.w as usize * 4, title, false, None, true);
         if id != WIN_NONE {
-            bind(id, owner, run);
+            bind(id, owner, run, resizable);
         }
         id
     }
-    fn bind(id: WinId, owner: u64, run: usize) -> bool {
+    fn bind(id: WinId, owner: u64, run: usize, resizable: bool) -> bool {
         let mut t = table();
         match row_mut(&mut t, id) {
             Some(r) if r.owner_asid == owner && r.surf == get(run).pa as usize => {
                 r.run = run;
+                r.resizable = resizable;
                 true
             }
             _ => false,
@@ -34496,25 +34504,54 @@ pub mod surface {
         }
     }
 
+    /// A row's outer box before and after a swap, for [`swapped`].
+    pub type Boxes = ((usize, usize, usize, usize), (usize, usize, usize, usize));
+    /// Rows a program's present gave a new surface since boot.
+    pub static SWAPS: AtomicU64 = AtomicU64::new(0);
+
     /// The present-time swap (condition 1): under TABLE, `new` replaces `old` only in a row that is still `owner`'s and
-    /// still shows `old`. `false` = nothing was installed; `new` stays whoever's removed the window's.
-    pub fn present_swap(id: WinId, owner: u64, old: usize, new: usize) -> bool {
+    /// still shows `old`. `None` = nothing was installed; `new` stays whoever's removed the window's. The caller holds
+    /// `WINDOWS` from the entry's own exchange to here, so two presents cannot install their runs in the wrong order.
+    /// The row takes the surface's size, or during a live drag of it as much of that as the pointer's box shows.
+    pub fn present_swap(id: WinId, owner: u64, old: usize, new: usize) -> Option<Boxes> {
         publish(new);
         let n = get(new);
+        let fb = *super::super::WRITER.lock();
+        let live = RS_ZONE.load(Ordering::Acquire) != 0 && DRAG_WIN.load(Ordering::Acquire) == id;
         let mut t = table();
-        let Some(r) = row_mut(&mut t, id) else { return false };
+        let r = row_mut(&mut t, id)?;
         if r.owner_asid != owner || r.run != old {
-            return false;
+            return None;
         }
+        let before = outer_box(r);
         r.surf = n.pa as usize;
         r.surf_len = (n.pages * PAGE) as usize;
         r.stride = n.w as usize * 4;
-        r.w = n.w as usize;
-        r.h = n.h as usize;
         r.run = new;
+        r.told = 0;
+        let (w, h) = if live && r.resizable { (RS_G[9].load(Ordering::Relaxed).max(1) as usize, RS_G[10].load(Ordering::Relaxed).max(1) as usize) } else { (n.w as usize, n.h as usize) };
+        let past = w > n.w as usize || h > n.h as usize;
+        frame_set(r, w, h, past);
+        if !live && fb.is_ready() {
+            // `move_to`'s clamp: a window that grew by its program's own word stays on the panel.
+            let (i, (cw, ch)) = (fb.info(), content_extent(r));
+            let min_y = work_top(i.width, i.height) + TITLE_H() + BORDER();
+            r.x = r.x.min(i.width.saturating_sub(cw + BORDER())).max(BORDER());
+            r.y = r.y.min(i.height.saturating_sub(ch + BORDER())).max(min_y);
+        }
         r.damage_all();
         pace_row_swapped(id);
-        true
+        SWAPS.fetch_add(1, Ordering::AcqRel);
+        Some((before, outer_box(r)))
+    }
+    /// The rest of a swap, with no lock held: what the row's box left goes back to the desktop. The present that follows
+    /// composites.
+    pub fn swapped(b: Option<Boxes>) {
+        if let Some((before, after)) = b {
+            if before != after {
+                box_changed(before, after);
+            }
+        }
     }
 
     /// Give `run` back (see the block's head). The caller has taken it out of the window entry and the wm row, and
@@ -34576,6 +34613,7 @@ pub mod surface {
             }
             if let Some(f) = r.frames.take() {
                 frames::free_run(f);
+                test_note_free(r.seq);
             }
             if r.pt != 0 {
                 dealloc(r.pt as *mut u8, Layout::from_size_align_unchecked(PAGE as usize, PAGE as usize));
@@ -34687,6 +34725,58 @@ pub mod surface {
     }
 
     // ── the test's own doors (`tests bigwin`) ────────────────────────────────────────────────────────
+    /// While set, every mint of any slot is written down (condition 11): the fixture learns its program's slot later.
+    pub static BIGWIN_TEST_ACTIVE: AtomicBool = AtomicBool::new(false);
+    #[derive(Clone, Copy)]
+    pub struct TestRun {
+        pub slot: usize,
+        pub seq: u64,
+        pub pa: u64,
+        pub w: u32,
+        pub h: u32,
+        /// `frames::run_allocs` just before this run was taken, and just after it was freed (`u64::MAX` = not yet).
+        pub before: u64,
+        pub freed: u64,
+    }
+    const NO_RUN: TestRun = TestRun { slot: um::SLOT_NONE, seq: 0, pa: 0, w: 0, h: 0, before: 0, freed: 0 };
+    static TEST_RUNS: crate::sync::Mutex<([TestRun; 16], usize)> = crate::sync::Mutex::new(([NO_RUN; 16], 0));
+    fn test_note_mint(r: &SurfRun, before: u64) {
+        if BIGWIN_TEST_ACTIVE.load(Ordering::Acquire) {
+            let mut t = TEST_RUNS.lock(); // IRQ-masked: the mint's own section
+            let n = t.1;
+            if n < t.0.len() {
+                t.0[n] = TestRun { slot: r.slot, seq: r.seq, pa: r.pa, w: r.w, h: r.h, before, freed: u64::MAX };
+                t.1 += 1;
+            }
+        }
+    }
+    fn test_note_free(seq: u64) {
+        if BIGWIN_TEST_ACTIVE.load(Ordering::Acquire) {
+            crate::arch::without_interrupts(|| {
+                let mut t = TEST_RUNS.lock();
+                let n = t.1;
+                if let Some(e) = t.0[..n].iter_mut().find(|e| e.seq == seq) {
+                    e.freed = frames::run_allocs();
+                }
+            });
+        }
+    }
+    /// Start (`true`, the list emptied) or stop recording.
+    pub fn test_record(on: bool) {
+        if on {
+            crate::arch::without_interrupts(|| TEST_RUNS.lock().1 = 0);
+        }
+        BIGWIN_TEST_ACTIVE.store(on, Ordering::Release);
+    }
+    pub fn test_runs(slot: usize) -> alloc::vec::Vec<TestRun> {
+        let (a, n) = crate::arch::without_interrupts(|| *TEST_RUNS.lock());
+        a[..n].iter().filter(|e| e.slot == slot).copied().collect()
+    }
+    /// The row of `owner` that shows a presented `w x h` surface run.
+    pub fn test_shown(owner: u64, w: u32, h: u32) -> Option<WinId> {
+        let t = table();
+        t.rows.iter().find(|r| r.used && r.owner_asid == owner && r.run != 0 && r.presented && (get(r.run).w, get(r.run).h) == (w, h)).map(|r| r.id)
+    }
     #[derive(Clone, Copy, PartialEq, Debug)]
     pub enum State {
         Live,
@@ -34709,11 +34799,13 @@ pub mod surface {
     }
     pub fn test_bind(id: WinId, run: usize) -> bool {
         publish(run);
-        bind(id, 0, run)
+        bind(id, 0, run, false)
     }
     /// The wm half of the present-time swap on a kernel row (condition 5).
     pub fn swap(id: WinId, old: usize, new: usize) -> bool {
-        let ok = present_swap(id, 0, old, new);
+        let b = present_swap(id, 0, old, new);
+        let ok = b.is_some();
+        swapped(b);
         if ok {
             free_run(old);
         }
@@ -34732,9 +34824,107 @@ pub mod surface {
     }
 }
 
-/// BIGWIN: `id`'s surface was replaced: its present-boundary shadow (x86 `wc`) is of the old one. Under TABLE.
+/// BIGWIN: `id`'s surface was replaced: its present-boundary shadow (x86 `wc`) is of the old one, and a refresh that
+/// read the old one before this must not call its copy current (condition 8). Under TABLE.
 fn pace_row_swapped(id: WinId) {
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    PACE_SHADOW_OK.clear((id as usize).wrapping_sub(1));
+    {
+        let slot = (id as usize).wrapping_sub(1);
+        PACE_EPOCH.get(slot).fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        PACE_SHADOW_OK.clear(slot);
+    }
     let _ = id;
+}
+/// Bumped at every surface swap of a wm slot; a present carries the value it read in its own TABLE section.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static PACE_EPOCH: SegVec<core::sync::atomic::AtomicU32> = SegVec::new(|| core::sync::atomic::AtomicU32::new(0));
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_same_epoch(slot: usize, epoch: u32) -> bool {
+    PACE_EPOCH.get(slot).load(core::sync::atomic::Ordering::SeqCst) == epoch
+}
+
+// ── BIGWIN: past the surface (R117) ───────────────────────────────────────────────────────────────────
+// A row that GROWS may be dragged past its surface, up to the work area. The box follows the pointer at once (`frame`);
+// the surface is drawn at its top-left, and `paint_window`'s own fill (the box less the content) covers the rest with the
+// window role. Its program is told the size; the answer is `SYS_WIN_RESURFACE` and a present, which swaps the surface.
+
+/// The panel extent of a row's content box: its frame, else `w * scale` x `h * scale`. The one body behind
+/// [`outer_box`], [`content_box`] and the move clamp.
+fn content_extent(r: &Window) -> (usize, usize) {
+    if r.frame.0 != 0 { r.frame } else { (r.w.saturating_mul(r.scale), r.h.saturating_mul(r.scale)) }
+}
+/// May this row be dragged past its surface?
+fn grows(r: &Window) -> bool {
+    r.resizable
+}
+/// Give `r` the size `w x h` in source pixels of its unframed scale; `past` = the surface does not cover it.
+fn frame_set(r: &mut Window, w: usize, h: usize, past: bool) {
+    if r.frame.0 == 0 {
+        r.frame_sc = r.scale;
+    }
+    r.frame = if past { (w.saturating_mul(r.frame_sc), h.saturating_mul(r.frame_sc)) } else { (0, 0) };
+    r.w = w.min(r.stride / 4);
+    r.h = h.min(r.surf_len / r.stride.max(1));
+    r.scale = r.frame_sc;
+}
+/// What a resize of `r` starts from, in its solver's units: `(w, h, scale, largest w, largest h)`. `edge` =
+/// [`surface::content_edge_max`], read before TABLE.
+fn resize_terms(r: &Window, edge: (u32, u32)) -> (i64, i64, i64, i64, i64) {
+    let sc = if r.frame.0 != 0 { r.frame_sc } else { r.scale }.max(1);
+    let (w, h) = if r.frame.0 != 0 { (r.frame.0 / sc, r.frame.1 / sc) } else { (r.w, r.h) };
+    let (sw, sh) = (r.stride / 4, r.surf_len / r.stride.max(1));
+    let (cw, ch) = if grows(r) { ((edge.0 as usize / sc).max(sw), (edge.1 as usize / sc).max(sh)) } else { (sw, sh) };
+    (w as i64, h as i64, sc as i64, cw as i64, ch as i64)
+}
+/// Tell `id`'s program the size its window now has: the dragged one if it can answer it, else what of its surface shows.
+/// A size it was already told is not said twice.
+fn resize_told(id: WinId, owner: u64, w: usize, h: usize) {
+    let say = {
+        let mut t = table();
+        let Some(r) = row_mut(&mut t, id) else { return };
+        let (w, h) = if r.resizable { (w, h) } else { (w.min(r.w), h.min(r.h)) };
+        let v = (w as u32 & 0xFFFF) << 16 | (h as u32 & 0xFFFF);
+        if core::mem::replace(&mut r.told, v) != v { Some((w, h)) } else { None }
+    };
+    if let Some((w, h)) = say {
+        resize_notify(owner, w, h);
+    }
+}
+/// Ask a `WIN_F_RESIZABLE` window's program for a size its surface does not cover: the key path, and the test. `false` = no
+/// such row, or the surface covers it.
+pub fn resize_ask(id: WinId, w: usize, h: usize) -> bool {
+    let owner = {
+        let t = table();
+        match row(&t, id) {
+            Some(r) if r.resizable && r.stride >= 4 && (w > r.stride / 4 || h > r.surf_len / r.stride) => r.owner_asid,
+            _ => return false,
+        }
+    };
+    resize_told(id, owner, w, h);
+    true
+}
+/// The gesture is over: a `WIN_F_RESIZABLE` row whose program has not covered the frame yet snaps back to what it draws,
+/// at the edge the pointer did not hold. An answer that comes later still resizes it.
+fn frame_release(id: WinId, zone: u8) {
+    let boxes = {
+        let mut t = table();
+        match row_mut(&mut t, id) {
+            Some(r) if r.resizable && r.frame.0 != 0 => {
+                let (b, (fw, fh)) = (outer_box(r), r.frame);
+                r.frame = (0, 0);
+                let (cw, ch) = content_extent(r);
+                if zone & RS_L != 0 {
+                    r.x += fw.saturating_sub(cw);
+                }
+                if zone & RS_T != 0 {
+                    r.y += fh.saturating_sub(ch);
+                }
+                r.damage_all();
+                (b, outer_box(r))
+            }
+            _ => return,
+        }
+    };
+    box_changed(boxes.0, boxes.1);
+    composite();
 }

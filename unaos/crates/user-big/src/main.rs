@@ -404,7 +404,8 @@ fn fpu_verb() -> ! {
 
 // --- BIGWIN: `big win [refuse|guard]` — a window past 288 x 288 (`tests bigwin` reads the exit status) ---
 //
-// win    the largest grant and its row; a second, resizable window; every new surface arrives zero.
+// win    the largest grant and its row; a second, resizable window, grown when the kernel asks and taken back; every new
+//        surface arrives zero.
 // refuse one CREATE2 under a surface cap the kernel armed: exit 1 when it answered -ENOMEM and this program ran on.
 // guard  one store in the granule after the surface: the program must not live to its exit.
 struct Win {
@@ -456,6 +457,9 @@ impl Win {
 fn create2(w: u64, h: u64, flags: u64) -> i64 {
     unsafe { sys3(una_abi::SYS_WIN_CREATE2, w, h, flags) as i64 }
 }
+fn resurface(win: u64, w: u64, h: u64) -> i64 {
+    unsafe { sys3(una_abi::SYS_WIN_RESURFACE, win, w, h) as i64 }
+}
 fn header(off: usize) -> u64 {
     let base = una_abi::args().map_or(0, |a| a.window_base());
     unsafe { ((base + 0x4000 + off as u64) as *const u32).read_volatile() as u64 }
@@ -484,8 +488,8 @@ fn win_verb(mode: &[u8]) -> ! {
             bits |= 0x08;
         }
     }
-    let half = |e: u64| (e / 2).max(289);
-    let (sw, sh) = (half(header(una_abi::WIN_INFO_EDGE_W)), half(header(una_abi::WIN_INFO_EDGE_H)));
+    let (ew, eh) = (header(una_abi::WIN_INFO_EDGE_W), header(una_abi::WIN_INFO_EDGE_H));
+    let (sw, sh) = (ew * 15 / 16, eh * 7 / 8); // `bigwin_selftest` waits for this size
     let Some(s) = Win::find(create2(sw, sh, una_abi::WIN_F_RESIZABLE)) else { exit(bits) };
     if s.size() == (sw as usize, sh as usize) && s.zero() {
         bits |= 0x10;
@@ -499,8 +503,38 @@ fn win_verb(mode: &[u8]) -> ! {
         unsafe { ((s.surf() as u64 + granules * (2 << 20)) as *mut u32).write_volatile(1) };
         exit(bits); // reached only if the guard was mapped
     }
-    if s.close() == 0 {
+    // The kernel asks for the edge; the answer is a new surface, zero, shown at the next present.
+    let mut asked = 0u64;
+    for _ in 0..2000 {
+        let ev = unsafe { sys1(una_abi::SYS_INPUT_POLL, 0) };
+        if (ev as i64) < 0 {
+            unsafe { sys1(una_abi::SYS_SLEEP_MS, 5) };
+        } else if una_abi::input_ev_type(ev) == una_abi::INPUT_EV_WIN_RESIZE {
+            asked = una_abi::input_ev_payload(ev) & 0xFFFF_FFFF;
+            break;
+        }
+    }
+    let fresh = |w: u64, h: u64| resurface(s.id, w, h) == 0 && s.size() == (w as usize, h as usize) && s.zero();
+    let old = s.word(7);
+    if asked == ew << 16 | eh && fresh(ew, eh) && s.word(7) != old {
         bits |= 0x40;
+    }
+    s.paint(0x0060_9030);
+    if s.present() == 0 {
+        bits |= 0x80;
+    }
+    // Back again, over a surface that is never shown.
+    if fresh(100, 100) && fresh(sw, sh) {
+        bits |= 0x100;
+    }
+    s.paint(0x0090_6030);
+    if unsafe { sys3(una_abi::SYS_WIN_PRESENT_ROWS, s.id, 0, sh) } == 0 && s.close() == 0 && resurface(s.id, 100, 100) == una_abi::EBADF {
+        bits |= 0x200;
+    }
+    // A SYS_WIN_CREATE window keeps its slot.
+    let l = unsafe { sys3(una_abi::SYS_WIN_CREATE, 64, 64, 0) };
+    if (l as i64) >= 0 && resurface(l, 100, 100) == una_abi::EINVAL && unsafe { sys1(una_abi::SYS_WIN_CLOSE, l) } == 0 {
+        bits |= 0x400;
     }
     exit(bits)
 }

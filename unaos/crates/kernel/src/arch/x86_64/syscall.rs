@@ -2622,7 +2622,7 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         SYS_XFER => sys_xfer(a0, a1, a2),
         SYS_RECV => sys_recv(),
         SYS_SEEK => sys_seek(a0, a1),
-        SYS_CLOSE => sys_close(a0), una_abi::SYS_SBRK => super::memory::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::memory::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_CLOSE => sys_win_close(a0), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), una_abi::SYS_CLIP_SET => sys_clip_set(a0, a1), una_abi::SYS_CLIP_GET => sys_clip_get(a0, a1), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "selfdiag")] una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), #[cfg(not(feature = "selfdiag"))] una_abi::SYS_PATH_READ => sys_pathread(a0, a1, a2, a3), #[cfg(not(feature = "selfdiag"))] una_abi::SYS_PATH_WRITE => sys_pathwrite(a0, a1), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE => sys_audio_write(a0, a1, a2), una_abi::SYS_AUDIO_CLOSE => sys_audio_close(a0), una_abi::SYS_AUDIO_POS => sys_audio_pos(a0, a1), // STRIAMETAL (B618): the ring-3 audio stream 73..=76, bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the launcher's write into its child's input ring and its kill of that child, bodies at the FILE TAIL (same-line fold). RING3PIPE (B609): the launcher's read of its child's console, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). RING3ABI2 M3 (B333) + SELFDIAG (B324), joined at the merge12 fold. RING3WIN (B316): the heap verb, body in memory.rs's ELF-window block.
+        SYS_CLOSE => sys_close(a0), una_abi::SYS_SBRK => super::memory::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::memory::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_CLOSE => sys_win_close(a0), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), una_abi::SYS_CLIP_SET => sys_clip_set(a0, a1), una_abi::SYS_CLIP_GET => sys_clip_get(a0, a1), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "selfdiag")] una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), #[cfg(not(feature = "selfdiag"))] una_abi::SYS_PATH_READ => sys_pathread(a0, a1, a2, a3), #[cfg(not(feature = "selfdiag"))] una_abi::SYS_PATH_WRITE => sys_pathwrite(a0, a1), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE => sys_audio_write(a0, a1, a2), una_abi::SYS_AUDIO_CLOSE => sys_audio_close(a0), una_abi::SYS_AUDIO_POS => sys_audio_pos(a0, a1), // STRIAMETAL (B618): the ring-3 audio stream 73..=76, bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the launcher's write into its child's input ring and its kill of that child, bodies at the FILE TAIL (same-line fold). RING3PIPE (B609): the launcher's read of its child's console, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). RING3ABI2 M3 (B333) + SELFDIAG (B324), joined at the merge12 fold. RING3WIN (B316): the heap verb, body in memory.rs's ELF-window block.
         SYS_UNLINK => sys_unlink(a0), SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-1 M2: rename sits beside unlink because it IS unlink's authority (owner-only) spent on a different outcome, and because a reader comparing the two destructive verbs should not have to page to find the second. Four arguments: the fourth rides `r10` from ring 3 (SYSCALL destroys rcx) and the entry stub has moved it to the 5th C register by here. ⚠ SAME-LINE fold.
         SYS_FGRANT => sys_fgrant(a0, a1, a2), SYS_MSEND => sys_msend(a0, a1), SYS_MRECV => sys_mrecv(a0, a1, a2), // BUSX86: the bus arms, UNCONDITIONAL exactly as SYS_OPEN/SYS_READ/SYS_FGRANT above are — ring 3 is not optional on this arch and a bus a program cannot count on is not surface it can be written against (the WINX-1 reasoning at the window verbs, verbatim). aarch64 gates its pair on `aarch64_el0` because EL0 ITSELF is gated there; the condition is the same one, spelled in each arch's own terms. ⚠ SAME-LINE fold — see the `use` line's note.
         // SOCK-2: the UDP socket family (x86-only, knob-on). Knob-off / aarch64 never emit these arms,
@@ -3776,8 +3776,8 @@ fn sys_win_present(win: u64) -> i64 {
     // park the outermost compositor lock on a task the scheduler will not run for a millisecond — every
     // other window on the machine behind it. So the outcome leaves the guarded block as a value and the
     // charge is applied outside it.
-    let (outcome, wm_id) = {
-        let _irq = IrqGuard::mask_save();
+    let mut retired = 0; let (outcome, wm_id) = {
+        let _irq = IrqGuard::mask_save(); let boxes; // BIGWIN: this present's surface swap
         // WCPAR — the window table is held ONLY for the ownership proof, the snapshot and the pace/count
         // bookkeeping; it is dropped before the composite so two cores' presents no longer serialise on
         // it. The recycle TOCTOU the old long hold closed is now closed by the `owner` fence carried
@@ -3785,7 +3785,7 @@ fn sys_win_present(win: u64) -> i64 {
         // compositor's own table lock). See the LOCK SPAN note above.
         let wm_id;
         {
-            let t = WINDOWS.lock();
+            let mut t = WINDOWS.lock();
             // R0 / rtwit — WINDOWS max-hold. WCPAR shrank this hold from the whole composite to just the
             // ownership proof + snapshot, so the timer now measures that SHRUNK span (windows_max should
             // read far below the old ~19ms full-composite hold — that drop is the two arcs working
@@ -3797,7 +3797,7 @@ fn sys_win_present(win: u64) -> i64 {
             if t[id].owner != slot {
                 return EACCES;
             }
-            wm_id = t[id].wm_id;
+            wm_id = t[id].wm_id; (boxes, retired) = win_swap_pending(&mut t[id], (slot as u64) + 1); // BIGWIN (condition 1): entry and wm row change under one hold
             FB_PRESENT_COUNT.fetch_add(1, Ordering::AcqRel); FB_PRESENT_COUNT_SLOT[slot].fetch_add(1, Ordering::Relaxed); // PRESENTSLOT: the per-slot arm DMGYIELD owed, beside the global one and under the same proof — `slot` is the CALLER's row, already proven to own `id` two lines up, so no slot can inflate another's count. Unconditional, like the global counter and for the same reason: the witness that reads it is a `witness` build, but a counter that only exists under a knob measures a kernel nobody boots (LAWS §5). The cost is one relaxed `lock xadd` on an already-owned cache line inside a critical section that just took a spinlock; the `[wc-w] rollup presents=` cadence is unmoved across the change.
             // VSYNC-PACE r3: the `[wpace]` present count, HERE and not inside `pace_advance` — it counts
             // an event that happens on every boot, while the pacer is compiled only under `vsyncpace`.
@@ -3812,7 +3812,7 @@ fn sys_win_present(win: u64) -> i64 {
         // D-3 RESUMEPAINT: the present passed the ownership proof and is entering the composite —
         // stamp it BEFORE the composite runs, so a wedge inside the pass leaves `present-entered`
         // as the furthest rung rather than looking like the app never presented.
-        vugres_present_enter(slot, id);
+        vugres_present_enter(slot, id); crate::video::wm::surface::swapped(boxes);
         // WCPAR — the `+1`-biased slot is the wm `owner` this window was created under (`sys_win_create`
         // passes `slot + 1`); the compositor declines the present if the resolved row no longer carries
         // it, which is the recycled-id fence that makes releasing the lock above safe.
@@ -3820,7 +3820,7 @@ fn sys_win_present(win: u64) -> i64 {
     };
     // D-3 RESUMEPAINT: the outcome is in — a landing one claims the pending witness and prints the
     // resume→first-present gap; a declined one only advances the loss ladder.
-    vugres_present_outcome(slot, id, outcome);
+    vugres_present_outcome(slot, id, outcome); crate::video::wm::surface::free_run(retired); // BIGWIN: no lock held, the pass over
     // VSYNC-PACE: the witness rollup, OUTSIDE the guard — see `wpace_emit` for why a serial burst may not
     // run under the outermost compositor lock.
     wpace_tick();
@@ -4693,14 +4693,14 @@ fn sys_win_present_rows(win: u64, y0: u64, y1: u64) -> i64 {
     // PRESSURE-1: the lock span ends here and the charge is applied outside it, for `sys_win_present`'s
     // reason — the back-pressure can sleep, and sleeping under the outermost compositor lock with IF
     // masked would park every other window on the machine behind this one.
-    let (outcome, wm_id) = {
-        let _irq = IrqGuard::mask_save();
+    let mut retired = 0; let (outcome, wm_id) = {
+        let _irq = IrqGuard::mask_save(); let boxes; // BIGWIN: this present's surface swap
         // WCPAR — the window table is held ONLY for the ownership proof, the band range check, the
         // snapshot and the pace/count bookkeeping; it is released before the composite. Same recycled-id
         // fence as `sys_win_present` — the `+1`-biased slot re-checked inside the compositor's table.
         let wm_id;
         {
-            let t = WINDOWS.lock();
+            let mut t = WINDOWS.lock();
             // R0 / rtwit — WINDOWS max-hold on the BANDED present path, measuring WCPAR's shrunk hold
             // (see `sys_win_present`). Declared after the guard so it drops first; no-op shim when off.
             let _wh = crate::rtwit::hold(crate::rtwit::Lock::Windows);
@@ -4716,7 +4716,7 @@ fn sys_win_present_rows(win: u64, y0: u64, y1: u64) -> i64 {
             if y1 <= y0 || y1 > t[id].h as u64 {
                 return EINVAL;
             }
-            wm_id = t[id].wm_id;
+            wm_id = t[id].wm_id; (boxes, retired) = win_swap_pending(&mut t[id], (slot as u64) + 1); // BIGWIN (condition 1): entry and wm row change under one hold
             // The same counter the whole-box verb bumps: this IS a present that reached the compositor,
             // and the headless witness must not go blind on a window that switched to banded presents.
             FB_PRESENT_COUNT.fetch_add(1, Ordering::AcqRel); FB_PRESENT_COUNT_SLOT[slot].fetch_add(1, Ordering::Relaxed); // PRESENTSLOT: the same per-slot arm, for the same reason the global one is here — a banded present IS a present, and the DMG-REFUSE prober fires ALL of its accepts through THIS verb, so a per-slot counter that skipped the banded path would read 0 on the one fixture it exists to serve.
@@ -4731,11 +4731,11 @@ fn sys_win_present_rows(win: u64, y0: u64, y1: u64) -> i64 {
         } // `_wh` drops (before `t`), then WINDOWS released.
         // D-3 RESUMEPAINT: same pre-composite stamp as the whole-box verb — a banded present is a
         // present, and the resume witness must not go blind on a client that switched to bands.
-        vugres_present_enter(slot, id);
+        vugres_present_enter(slot, id); crate::video::wm::surface::swapped(boxes);
         (wc_shim::present_rows(wm_id, y0 as usize, y1 as usize, (slot as u64) + 1), wm_id)
     };
     // D-3 RESUMEPAINT: as the whole-box verb — the outcome decides positive line vs ladder rung.
-    vugres_present_outcome(slot, id, outcome);
+    vugres_present_outcome(slot, id, outcome); crate::video::wm::surface::free_run(retired); // BIGWIN: no lock held, the pass over
     // VSYNC-PACE: as the whole-box verb, and outside the guard for the same reason.
     wpace_tick();
     // CLOSE-TEARDOWN — same terminal answer as `sys_win_present`, same headless carve-out: a banded
@@ -32691,7 +32691,7 @@ fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
                 }
                 fb_info_write_flags(slot);
                 let title = [b'e', b'l', b'0', b' ', b'w', b'i', b'n', b' ', b'0' + (id as u8 % 10)];
-                let wm_id = surface::create((slot as u64) + 1, run, &title);
+                let wm_id = surface::create((slot as u64) + 1, run, &title, flags & una_abi::WIN_F_RESIZABLE != 0);
                 t[id] = WinEntry { owner: slot, rslot: rslot as u8, pages: 0, w: w32 as u16, h: h32 as u16, wm_id, kind: WIN_KIND_FRAMES, run, pend: 0 };
                 (Ok(id), wm_id, rslot)
             }
@@ -32711,6 +32711,88 @@ fn sys_win_create2(w: u64, h: u64, flags: u64) -> i64 {
     win_first_focus(slot);
     serial_println!(":: wc-x86: SYS_WIN_CREATE2 slot={} win={} rslot={} {}x{} flags={:#x} wm_id={} ::", slot, id, rslot, w32, h32, flags, wm_id);
     id as i64
+}
+
+/// `SYS_WIN_RESURFACE(win, w, h)` -> 0, or a negative errno. The new run waits in the entry's `pend`, mapped and described
+/// by the info row; the window shows the old one until the next present, whose swap retires it.
+fn sys_win_resurface(win: u64, w: u64, h: u64) -> i64 {
+    use super::memory as mem;
+    use crate::usermem::Why;
+    use crate::video::wm::surface;
+    let slot = match win_caller_slot() {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if w == 0 || h == 0 {
+        return EINVAL;
+    }
+    if win >= win_rows() as u64 {
+        return EBADF;
+    }
+    let id = win as usize;
+    // Who asks, and that the window is one of these, before any memory is taken for it.
+    let look = |e: &WinEntry| match e {
+        e if e.owner == WIN_OWNER_FREE => Err(EBADF),
+        e if e.owner != slot => Err(EACCES),
+        e if e.kind != WIN_KIND_FRAMES => Err(EINVAL),
+        e => Ok(e.wm_id),
+    };
+    let gen0 = slot_gen(slot);
+    let wm_id = {
+        let _irq = IrqGuard::mask_save();
+        let t = WINDOWS.lock();
+        match look(&t[id]) {
+            Ok(v) => v,
+            Err(e) => return e,
+        }
+    };
+    let m = surface::negotiate(slot, w, h);
+    let m = match m {
+        Ok(m) => m,
+        Err(e) => return e,
+    };
+    let mut m = Some(m);
+    let r = {
+        let _irq = IrqGuard::mask_save();
+        let mut t = WINDOWS.lock();
+        if slot_gen(slot) != gen0 || look(&t[id]) != Ok(wm_id) {
+            Err(EBADF)
+        } else if !m.as_ref().is_some_and(|m| m.map()) {
+            Err(una_abi::ENOMEM)
+        } else {
+            let (w32, h32) = m.as_ref().map_or((0, 0), |m| (m.w, m.h));
+            let run = m.take().map_or(0, |m| m.commit());
+            let e = &mut t[id];
+            (e.w, e.h) = (w32 as u16, h32 as u16);
+            unsafe { surface::info_write(mem::slot_fb_info_ptr(slot) as *mut u32, e.rslot as usize, FB_MAGIC, id, run, surface::mapped_bytes(run) as u32, mem::surf_page_off(surface::granule(run))) };
+            Ok(core::mem::replace(&mut e.pend, run)) // one never shown is superseded: nothing in the compositor names it
+        }
+    };
+    match (r, m) {
+        (Ok(superseded), _) => {
+            surface::free_run(superseded);
+            0
+        }
+        (Err(e), Some(m)) if e == una_abi::ENOMEM => m.refuse(Why::Window),
+        (Err(e), m) => {
+            if let Some(m) = m {
+                m.abandon();
+            }
+            e
+        }
+    }
+}
+
+/// The head of a present, under its `WINDOWS` hold: a pending surface becomes the shown one, in the entry and in the wm
+/// row together. The caller, with no lock held, ends the swap (`surface::swapped`) and, last of all, frees the old run.
+/// A window with no wm row just changes hands.
+fn win_swap_pending(e: &mut WinEntry, owner: u64) -> (Option<crate::video::wm::surface::Boxes>, usize) {
+    if e.pend == 0 {
+        return (None, 0);
+    }
+    let new = core::mem::replace(&mut e.pend, 0);
+    let old = core::mem::replace(&mut e.run, new);
+    (crate::video::wm::surface::present_swap(e.wm_id, owner, old, new), old)
 }
 
 /// The focus a new window may take: `sys_win_create`'s rule (its text says why), for the verb that cannot reach it.
@@ -32876,11 +32958,14 @@ fn bigwin_kernel_legs() -> (&'static str, &'static str, &'static str) {
 
 /// One launch of `/apps/BIG.ELF win ..`: its end within `ms` (`None` = still running, killed), and its slot.
 #[cfg(all(feature = "witness", feature = "wc"))]
-fn bigwin_run(bytes: &[u8], argv: &[&str], ms: u64) -> (Option<BgPoll>, usize) {
+fn bigwin_run(bytes: &[u8], argv: &[&str], ms: u64, mut meanwhile: impl FnMut(u64)) -> (Option<BgPoll>, usize) {
     let Ok((pid, slot, _)) = spawn_user_image_bg_argv(bytes, argv) else { return (None, usize::MAX) };
     let mut end = None;
     bigwin_until(ms, || match bg_poll(pid, true) {
-        BgPoll::Running => false,
+        BgPoll::Running => {
+            meanwhile(slot as u64 + 1);
+            false
+        }
         p => {
             end = Some(p);
             true
@@ -32898,6 +32983,7 @@ fn bigwin_run(bytes: &[u8], argv: &[&str], ms: u64) -> (Option<BgPoll>, usize) {
 #[cfg(all(feature = "witness", feature = "wc"))]
 pub fn bigwin_selftest() {
     use crate::usermem as um;
+    use crate::video::wm::surface;
     let (kzero, quiet, inflight) = bigwin_kernel_legs();
     let mt = crate::shell::vfs_mount_table();
     let full = crate::shell::vfs_path("/apps/BIG.ELF");
@@ -32906,23 +32992,51 @@ pub fn bigwin_selftest() {
         serial_println!(":: BIGWIN: wc=1 kzero={} quiet={} inflight={} reason=no-big-bin -> FAIL ::", kzero, quiet, inflight);
         return;
     };
-    let (ew, eh) = crate::video::wm::surface::content_edge_max();
+    let (ew, eh) = surface::content_edge_max();
     let leaked0 = um::leaked(); // `slot_end` adds what a slot still held when it closed its books
-    let (end, _) = bigwin_run(&bytes, &["big", "win"], 30_000);
-    let bits = if let Some(BgPoll::Exited(s)) = end { s as u64 } else { 0 };
+    let (sw, sh) = (ew * 15 / 16, eh * 7 / 8); // BIG's second window, which the kernel asks to grow to the edge
+    let (mut bits, mut reuse, mut sizes, mut swaps, mut stuck_kb) = (0u64, "0", [(0u32, 0u32); 3], 0, 0);
+    for round in 0..2 {
+        surface::test_record(true);
+        let swaps0 = surface::SWAPS.load(Ordering::Acquire);
+        let mut asked = false;
+        let (end, slot) = bigwin_run(&bytes, &["big", "win"], 60_000, |owner| {
+            if !asked {
+                asked = surface::test_shown(owner, sw, sh).is_some_and(|id| crate::video::wm::resize_ask(id, ew as usize, eh as usize));
+            }
+        });
+        bits = if let Some(BgPoll::Exited(s)) = end { s as u64 } else { 0 };
+        swaps = surface::SWAPS.load(Ordering::Acquire) - swaps0;
+        let kept = |r: &&surface::TestRun| surface::state_of(r.seq) != surface::State::Freed;
+        bigwin_until(2_000, || surface::test_runs(slot).iter().filter(kept).count() == 0);
+        let runs = surface::test_runs(slot);
+        stuck_kb = runs.iter().filter(kept).map(|r| r.w as u64 * r.h as u64 * 4 >> 10).sum();
+        surface::test_record(false);
+        // In order: the edge, A, the grown one, the one never shown, back. A went at the first swap; back lands on it.
+        let [e, a, g, _, b] = runs[..] else {
+            reuse = "0";
+            break;
+        };
+        sizes = [(e.w, e.h), (g.w, g.h), (b.w, b.h)];
+        let ours = runs.iter().filter(|r| r.before >= a.freed && r.before < b.before).count() as u64;
+        reuse = if a.freed > b.before { "0" } else if b.before - a.freed != ours { "raced" } else if a.pa == b.pa { "1" } else { "0" };
+        if reuse != "raced" || round == 1 {
+            break;
+        }
+    }
     um::cap_next_surface(1 << 20);
-    let (end, slot) = bigwin_run(&bytes, &["big", "win", "refuse"], 10_000);
+    let (end, slot) = bigwin_run(&bytes, &["big", "win", "refuse"], 10_000, |_| ());
     let refuse = matches!(end, Some(BgPoll::Exited(1))) && um::refusals(slot) == 1;
     BIGWIN_FAULT.store(0, Ordering::Release);
-    let (end, _) = bigwin_run(&bytes, &["big", "win", "guard"], 10_000);
+    let (end, _) = bigwin_run(&bytes, &["big", "win", "guard"], 10_000, |_| ());
     let at = BIGWIN_FAULT.load(Ordering::Acquire);
     let gib = USER_BASE + (1 << 30);
     let guard = matches!(end, Some(BgPoll::Faulted)) && (gib..gib + (1 << 30)).contains(&at) && at % (2 << 20) == 0;
-    let leaked = um::leaked() - leaked0;
+    let leaked = um::leaked() - leaked0 + (stuck_kb << 10);
     let ok = |b: bool| if b { "ok" } else { "fail" };
-    let pass = bits == 0x7F && refuse && guard && leaked == 0 && [kzero, quiet, inflight].iter().all(|v| *v == "ok");
+    let pass = bits == 0x7FF && reuse == "1" && swaps >= 1 && refuse && guard && leaked == 0 && [kzero, quiet, inflight].iter().all(|v| *v == "ok");
     serial_println!(
-        ":: BIGWIN: wc=1 grant={}x{} bits={:#x} kzero={} refuse={} guard={} quiet={} inflight={} leaked_kb={} -> {} ::",
-        ew, eh, bits, kzero, ok(refuse), ok(guard), quiet, inflight, leaked >> 10, if pass { "PASS" } else { "FAIL" }
+        ":: BIGWIN: wc=1 grant={}x{} grow={}x{} back={}x{} bits={:#x} kzero={} reuse={} retired_at_present={} refuse={} guard={} quiet={} inflight={} leaked_kb={} -> {} ::",
+        sizes[0].0, sizes[0].1, sizes[1].0, sizes[1].1, sizes[2].0, sizes[2].1, bits, kzero, reuse, swaps, ok(refuse), ok(guard), quiet, inflight, leaked >> 10, if pass { "PASS" } else { "FAIL" }
     );
 }
