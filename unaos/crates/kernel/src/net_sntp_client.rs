@@ -105,6 +105,8 @@ pub enum Why {
     NoReply,
     /// A datagram arrived from somewhere other than `server:123`. Stale or spoofed; dropped unparsed.
     WrongPeer,
+    /// The reply does not carry this request's timestamp.
+    NotOurs,
     /// Stratum 0 — RFC 4330 §8 Kiss-o'-Death (rate-limit / deny). Back off, never use the time.
     KissOfDeath,
     /// The parser rejected it: short, wrong mode/version, LI=alarm, zero or out-of-band timestamp.
@@ -121,6 +123,7 @@ impl Why {
             Why::SendFailed => "request could not be sent",
             Why::NoReply => "no reply within budget",
             Why::WrongPeer => "reply from the wrong peer (dropped unparsed)",
+            Why::NotOurs => "reply to another request (dropped)",
             Why::KissOfDeath => "Kiss-o'-Death (stratum 0) — server says back off",
             Why::Malformed => "malformed reply (rejected by the shared parser)",
         }
@@ -147,6 +150,14 @@ pub fn sync_once(server: [u8; 4]) -> Result<(u64, u8), Why> {
     };
     let mut req = [0u8; SNTP_LEN];
     net_sntp::build_request(&mut req);
+    // F19 (SR10447): a random transmit timestamp; the server gives it back as the originate timestamp (RFC 4330 §5), so a
+    // datagram that answers another request, or none, never sets the clock.
+    let mut mark = [0u8; 8];
+    if crate::rand::getrandom(&mut mark) != mark.len() {
+        mark = crate::arch::now_cycles().to_be_bytes();
+    }
+    mark[0] |= 1; // never the all-zero stamp of a server that copies nothing
+    req[40..48].copy_from_slice(&mark);
     let mut out = Err(Why::SendFailed);
     if net6::bind(sid, SNTP_SPORT).is_ok() && net6::sendto(sid, server, NTP_PORT, &req).is_ok() {
         let mut buf = [0u8; 64];
@@ -157,6 +168,7 @@ pub fn sync_once(server: [u8; 4]) -> Result<(u64, u8), Why> {
             // WELL-FORMED reply from a machine we never asked would be accepted and would set this
             // machine's clock. One comparison closes it, and the outcome is its own honest arm.
             Some((src, sport, _)) if src != server || sport != NTP_PORT => Err(Why::WrongPeer),
+            Some((_, _, n)) if n >= SNTP_LEN && buf[24..32] != mark => Err(Why::NotOurs),
             Some((_, _, n)) => match net_sntp::parse(&buf[..n]) {
                 Sntp::Ok { unix_secs, stratum } => {
                     // The CLOCK-1 seam: capture the monotonic tick in the same breath as the anchor,
@@ -291,6 +303,7 @@ static SYNC_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 ///     packet and no latch, so being called early is free and correct.
 pub fn service_tick() {
     if SYNC_ATTEMPTED.load(Ordering::Relaxed) {
+        retry_tick();
         return;
     }
     if clock::raw_anchor().is_some() {
@@ -306,7 +319,43 @@ pub fn service_tick() {
         return; // bring-up has not settled: not an error, not yet our turn
     }
     SYNC_ATTEMPTED.store(true, Ordering::Relaxed);
-    let _ = sync_now();
+    if !sync_now() {
+        retry_after(0);
+    }
+}
+
+/// F19 (SR10447): the waits before the second and later tries of a boot whose first sync got no time; then no more.
+const RETRY_S: [u64; 4] = [60, 300, 900, 3600];
+/// Uptime ms of the next try (0 = none is due), and its place in [`RETRY_S`].
+static RETRY_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static RETRY_N: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+fn retry_after(n: usize) {
+    RETRY_N.store(n, Ordering::Relaxed);
+    RETRY_AT.store(RETRY_S.get(n).map_or(0, |s| crate::arch::ms() as u64 + s * 1000), Ordering::Release);
+}
+
+/// Asked at every tick: one load until a try is due, which then runs on its own task (a try waits seconds for replies).
+fn retry_tick() {
+    let at = RETRY_AT.load(Ordering::Acquire);
+    if at == 0 || (crate::arch::ms() as u64) < at || net6::ipv4().is_none() {
+        return;
+    }
+    let Some(cpu) = crate::arch::sched::worker_cpu_apart() else { return };
+    if RETRY_AT.compare_exchange(at, 0, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        return;
+    }
+    fn run(_: usize) {
+        if clock::raw_anchor().is_some() {
+            return; // a person set the clock meanwhile
+        }
+        let n = RETRY_N.load(Ordering::Relaxed);
+        serial_println!("{} [sntp6] retry {}/{} ::", net6::P6, n + 1, RETRY_S.len());
+        if !sync_now() {
+            retry_after(n + 1);
+        }
+    }
+    let _ = crate::arch::sched::spawn_stack("sntp-retry", run, 0, cpu, 32 * 1024);
 }
 
 // =================================================================================================

@@ -63,7 +63,7 @@ fn tick_body() {
     { let _s = scope(Who::Dhcp); crate::smolnet::dhcp_link_tick(); } // IDLENET (B672): its sends are the DHCP starter's. USBNET6 M3: the dongle's lease is asked for once its PHY has link (no-op once leased / with an e1000)
     #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
     { let _s = scope(Who::Witness); crate::drivers::e1000::witness_ladder(); } // IDLENET (B672): the SOCK ladder's sends are the witness's. INPUTSTALL2 M3 (B388): the SOCK ladder off the usb-pump loop (no-op with an e1000)
-    if WITNESSED.load(Ordering::Relaxed) {
+    if WITNESSED.load(Ordering::Relaxed) && cfg!(target_arch = "x86_64") { // F19 (SR10447): the aarch64 client below still has retries due
         return;
     }
     let before = crate::clock::unix_now();
