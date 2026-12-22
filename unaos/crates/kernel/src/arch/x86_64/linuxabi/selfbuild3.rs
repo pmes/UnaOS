@@ -179,8 +179,8 @@ pub fn selftest() {
 }
 
 /// `tests maphome` (LNXZEROPAGE SR10336): changed pages of a mapped file (MAP_SHARED) while the disk refuses them: `munmap` and `madvise(DONTNEED)` answer
-/// -EIO and keep the pages; a busy disk is waited for; a process's end asks once a pass and keeps them meanwhile.
-/// `:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true kept=3 | busy=25 munmap=0 left=0 saved=true -> PASS ::`
+/// -EIO and keep the pages; a busy disk is waited for; a process's end asks for one page a pass and keeps them all meanwhile.
+/// `:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true asked=1 kept=3 | busy=25 munmap=0 left=0 saved=true -> PASS ::`
 #[cfg(feature = "witness")]
 pub fn maphome() {
     use super::{filewait::refuse_homes, selfbuild, AddrSpace, LinuxProc, BRK_BASE, CANON_MAX, MMAP_BASE, PAGE};
@@ -237,7 +237,7 @@ pub fn maphome() {
     refuse_homes(N as u64, false);
     let end_busy = matches!(p.asp.writeback(0, CANON_MAX, None), vm::Home::Busy(..));
     let k2 = kept(&p);
-    refuse_homes(25, false);
+    let asked = N as u64 - refuse_homes(25, false);
     let m2 = vm::munmap(&mut p, MMAP_BASE, len as u64);
     let left_busy = refuse_homes(0, false);
     let left = kept(&p);
@@ -246,9 +246,9 @@ pub fn maphome() {
     drop(p);
     drop(pin);
     selfbuild::fx_end();
-    let ok = backed == N && m1 == -5 && a1 == -5 && k1 == N && end_busy && k2 == N && left_busy == 0 && m2 == 0 && left == 0 && saved;
+    let ok = backed == N && m1 == -5 && a1 == -5 && k1 == N && end_busy && asked == 1 && k2 == N && left_busy == 0 && m2 == 0 && left == 0 && saved;
     serial_println!(
-        ":: MAPHOME: refused munmap={} madvise={} kept={} | end_busy={} kept={} | busy={} munmap={} left={} saved={} -> {} ::",
-        m1, a1, k1, end_busy, k2, 25 - left_busy, m2, left, saved, if ok { "PASS" } else { "FAIL" }
+        ":: MAPHOME: refused munmap={} madvise={} kept={} | end_busy={} asked={} kept={} | busy={} munmap={} left={} saved={} -> {} ::",
+        m1, a1, k1, end_busy, asked, k2, 25 - left_busy, m2, left, saved, if ok { "PASS" } else { "FAIL" }
     );
 }

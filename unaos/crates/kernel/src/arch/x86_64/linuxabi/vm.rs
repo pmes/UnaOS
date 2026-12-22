@@ -591,7 +591,8 @@ impl AddrSpace {
 
     /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files; a page that reached its file is clean again, one that
     /// did not keeps its dirty bit, its frame and its bytes (LNXZEROPAGE SR10336: the caller must not drop it). `wait` = how
-    /// a busy disk is waited for, one bound for the whole range; `None` = each page is asked once.
+    /// a busy disk is waited for, one bound for the whole range; `None` = no wait. A busy answer that stands ends the asking: the
+    /// pages after it are counted, not asked (each ask can take a second and more).
     pub fn writeback(&self, lo: u64, hi: u64, mut wait: Option<&mut Wait>) -> Home {
         let who = self.vm.who.clone(); // PATHAUTH3 R1a (SR10269): as the CAPTURED principal, never the live session
         if who.is_empty() {
@@ -605,6 +606,11 @@ impl AddrSpace {
             let mut dirty = self.leaf_range(lo.max(v.start), hi.min(v.end));
             dirty.retain(|(_, e)| e & DIRTY != 0);
             if dirty.is_empty() {
+                continue;
+            }
+            if busy {
+                lost += dirty.len() as u64;
+                last = pin.path.clone();
                 continue;
             }
             // PATHAUTH3 R2.5 (SR10269): the mapped OBJECT, written as the principal that opened it (captured at the
@@ -627,7 +633,10 @@ impl AddrSpace {
             flush();
             for (va, e) in dirty {
                 let off = v.foff + (va - v.start);
-                if off < size {
+                if off < size && busy {
+                    lost += 1;
+                    unsafe { *self.leaf_slot(va) |= DIRTY };
+                } else if off < size {
                     let len = (size - off).min(PAGE) as usize;
                     let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
                     if let Err(b) = super::filewait::home_write(pin, off, bytes, wait.as_deref_mut()) {
