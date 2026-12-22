@@ -322,6 +322,8 @@ enum Pic {
     Av1(Box<av1_core::image::StreamDecoder>),
     #[cfg(feature = "h264")]
     Avc { dec: Box<h264_core::Decoder>, lp: bool, ready: VecDeque<h264_core::Frame> },
+    /// No decoder here fits the track: the labelled stand-in draws every picture ([`VDec::open`]).
+    None,
 }
 
 /// How a picture converts: its colour and its codec's chroma upsampling (AV1 bilinear, the others nearest).
@@ -375,6 +377,8 @@ pub struct VDec {
     stand_in: bool,
     frame_ns: i64,
     size: (usize, usize),
+    /// Wall ms spent scaling and converting pictures (of what [`VDec::decode`] took).
+    pub draw_ms: u64,
 }
 
 /// What one packet gave: nothing shown, a picture shown at `pts_ms` and converted, or shown and passed over.
@@ -413,7 +417,15 @@ impl VDec {
             }
             ref c => return Err(format!("no-decoder codec={}", tok(c))),
         };
-        Ok(VDec { pic, colour: t.colour, stand_in: false, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize) })
+        Ok(VDec { pic, colour: t.colour, stand_in: false, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0 })
+    }
+
+    /// The track's decoder, else the stand-in and why (moved from the kernel's vplay.rs `Pic::open`, SWAPBACKVPLAY B956).
+    pub fn open(t: &Track) -> Result<VDec, (VDec, String)> {
+        VDec::new(t).map_err(|why| {
+            crate::Line::new(b":: STRIA: swap stand-in at=0 why=").put(crate::ui::fit(&why, 120).as_bytes()).put(b" ::").wire();
+            (VDec { pic: Pic::None, colour: None, stand_in: true, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0 }, why)
+        })
     }
 
     /// The picture size the track states.
@@ -437,6 +449,7 @@ impl VDec {
                 dec.reset();
                 ready.clear();
             }
+            Pic::None => {}
         }
     }
 
@@ -445,17 +458,21 @@ impl VDec {
     /// picture is converted into `out` only when `want(ms)`. STRIAHOME C2: the codec match is [`VDec::each`]'s.
     pub fn decode(&mut self, data: &[u8], key: bool, pts_ns: i64, to_ms: &dyn Fn(i64) -> u64, want: &dyn Fn(u64) -> bool, out: &mut Dst) -> Result<Out, String> {
         if !self.stand_in || (key && !data.is_empty()) {
+            let mut drew = 0;
             let r = self.each(data, pts_ns, &mut |p, t, how| {
                 let at = to_ms(t);
                 if !want(at) {
                     return Out::Dropped(at);
                 }
+                let t0 = crate::sys::now_ms();
                 match p {
                     PicRef::U8(pl) => scale_then_convert(&pl, how.0, how.1, out),
                     PicRef::U16(pl) => scale_then_convert(&pl, how.0, how.1, out),
                 }
+                drew = crate::sys::now_ms().saturating_sub(t0);
                 Out::Shown(at)
             });
+            self.draw_ms += drew;
             match r {
                 Ok(r) => {
                     if core::mem::take(&mut self.stand_in) {
@@ -498,6 +515,7 @@ impl VDec {
     fn each<R>(&mut self, data: &[u8], pts_ns: i64, f: &mut dyn FnMut(PicRef<'_>, i64, How) -> R) -> Result<Option<R>, Refused> {
         let how = (self.colour, yuv_core::Chroma::Nearest);
         match &mut self.pic {
+            Pic::None => Err(Refused { unsupported: true, why: String::from("no decoder") }),
             Pic::Vp8(d) => {
                 if data.is_empty() {
                     return Ok(None);

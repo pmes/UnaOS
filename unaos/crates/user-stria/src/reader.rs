@@ -101,9 +101,10 @@ impl ReadAt for FileAt {
         if offset >= self.at_open.size || buf.is_empty() {
             return Ok(0);
         }
-        // one thread runs this program, so the flag is never found held; it is what makes `Sync` true
+        // the pictures' worker (ahead.rs) and the sound read one file: the holder may be waiting for the disk
         while self.busy.swap(true, Ordering::Acquire) {
-            core::hint::spin_loop();
+            sys::leave_if_ended();
+            sys::sleep_ms(1);
         }
         let r = self.from_kept(unsafe { &mut *self.kept.get() }, offset, buf);
         self.busy.store(false, Ordering::Release);

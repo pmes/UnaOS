@@ -15,11 +15,11 @@
 // `shared-core`). STRIACUT (LEDGER SR10301): the kernel's Player and editor are gone; this program is the one editor and
 // player, and their code that no core held came here.
 //
-// THE LOOP (one thread; mirrors handlers/stria/src/media.rs's `Player::tick` and the kernel's vplay.rs job/consumer
-// split, folded into one pass): drain the input ring and the mailbox; advance the CLOCK; feed the sound
-// (SYS_AUDIO_WRITE until -EAGAIN, the unaccepted tail kept); decode video packets until one picture is converted and
-// waiting (for at most about one picture's time per pass, so the sound is fed between slow packets); present it once the
-// clock reaches its time (SYS_WIN_PRESENT_ROWS; the picture is decoded into the window's own surface, no copy is kept); sleep until the next picture is due (at most 10 ms; 1 ms while behind).
+// THE LOOP (mirrors handlers/stria/src/media.rs's `Player::tick` and the kernel's vplay.rs job/consumer split): drain the
+// input ring and the mailbox; advance the CLOCK; feed the sound (SYS_AUDIO_WRITE until -EAGAIN, the unaccepted tail kept);
+// show the picture that is due (SYS_WIN_PRESENT_ROWS); sleep until the next one is (at most 10 ms; 1 ms while behind). The
+// pictures are decoded ahead on another core (ahead.rs); a film that leaves no room for them is decoded here, into the
+// window's own surface, for at most about one picture's time per pass.
 //
 // THE CLOCK. Master = the sound (handlers/stria media.rs:18 "master clock = audio when an audio track decodes and an
 // output exists, else wall"): `base_ms + SYS_AUDIO_POS(PLAYED) * 1000 / rate` — frames the HDA ring has PLAYED, capped
@@ -63,11 +63,12 @@
 //   <pictures> counts those that did not decode, `errs` too; under the self-test any of them is a FAIL, reason `decode`;
 //   `audio=gaps`: the sound ran with more underruns than the floor allows; UNSHOWN, said by the self-test alone: only the ratio
 //   or the lateness missed, and its ref leg, a decoder with no player around it, took longer per picture than one lasts:
-//   the machine, not the player. film_pic_ms / film_snd_ms: the wall time a picture cost, its pictures' half (read,
-//   decode, scale) and its sound's; whatever else the host ran in between is in them)
+//   the machine, not the player. film_pic_ms / film_snd_ms: the wall time a picture cost, its pictures' half (its parts are
+//   film_read_us, film_dec_us, film_draw_us, film_show_us) and its sound's; whatever else the host ran in between is in them)
 
 extern crate alloc;
 
+mod ahead;
 mod bar;
 mod budget;
 mod edl;
@@ -86,8 +87,9 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use ahead::{Pics, Pictures};
 use demux_core::Demuxer;
-use media::{Out, Sound, VDec};
+use media::{Sound, VDec};
 use reader::{Found, Src};
 use face::keys::Took;
 use ui::Surf;
@@ -463,18 +465,12 @@ impl Play for Session {
 /// One open file: its demuxer and picture decoder, its sound and the stream it plays through, the clock, the counts.
 pub struct Session {
     pub path: String,
-    demux: Option<Demuxer>,
-    vid: Option<demux_core::Track>,
-    vdec: Option<VDec>,
-    vpts0: i64,
+    pics: Option<Pictures>,
     pub frame_ms: u64,
     pub dur_ms: u64,
     pub v_codec: &'static str,
     pub a_codec: &'static str,
     pub size: (u32, u32),
-    v_eos: bool,
-    /// The converted picture waiting for its time, in the window's picture rect.
-    next: Option<u64>,
     /// A seek while paused: the first picture from there is shown at once, whatever the clock says.
     still: bool,
     skip_until: u64,
@@ -483,8 +479,6 @@ pub struct Session {
     share: Option<Demuxer>,
     /// The file read at an offset: its first fault fails the end line (`read-fault`), whichever half met it.
     file: Option<alloc::sync::Arc<reader::FileAt>>,
-    /// The picture's packets stopped on an error, not at the end.
-    cut: bool,
     pub handle: i64,
     stream_ms: u64,
     base_ms: u64,
@@ -507,17 +501,15 @@ pub struct Session {
     pub dropped: u64,
     sync_sum: u64,
     pub late_max: u64,
-    // the floor: the film time of the last picture shown and of the last decoded, the longest gap, the underruns of the
-    // streams already closed, and what the pictures and the sound took (wall ms, over `decoded` pictures)
+    // the floor: the film time of the last picture shown, the longest gap, the underruns of the streams already closed, and
+    // what putting pictures on the glass and the sound took (wall ms); the rest is `ahead::Counts`
     last_shown: Option<u64>,
-    seen_ms: u64,
     gap_max: u64,
     under: i64,
     /// The live stream's underruns at the last answer: the mixer drops a stream once it has played out, and then has none.
     live_under: i64,
-    pic_ms: u64,
+    show_ms: u64,
     snd_ms: u64,
-    decoded: u64,
     by_audio: u64,
     /// STRIASLOWWORDS: when the pictures last started or were sought, whether one came too late since, the
     /// pictures shown and dropped when that start or seek had settled, when the window said so.
@@ -525,9 +517,6 @@ pub struct Session {
     behind: bool,
     base: (u64, u64),
     slow_at: Option<u64>,
-    /// Packets the decoder refused, and those of them from `skip_until` on: pictures the film owed.
-    errs: u64,
-    lost: u64,
     pub note: Option<String>,
     /// STRIAHOME C3: the open's admission, `need` against `room` (bytes; the open line's `need_kib=` / `room_kib=`).
     pub need: usize,
@@ -546,7 +535,8 @@ fn refuse(reason: String, say: String) -> Refusal {
 
 impl Session {
     /// Read, budget, demux and open the decoders of `path`.
-    pub fn open(path: &str) -> Result<Session, Refusal> {
+    /// `size`: the window's picture rect.
+    pub fn open(path: &str, size: (usize, usize)) -> Result<Session, Refusal> {
         let room = budget::room(); // before the read: the file is one of the parts admitted
         let unread = |e: i64| {
             if e == una_abi::E2BIG {
@@ -562,23 +552,17 @@ impl Session {
         let held = found.cost().saturating_add(budget::CURSOR); // the sound's cursor and the picture's
         let mut s = Session {
             path: String::from(path),
-            demux: None,
-            vid: None,
-            vdec: None,
-            vpts0: 0,
+            pics: None,
             frame_ms: 33,
             dur_ms: 0,
             v_codec: "none",
             a_codec: "none",
             size: (0, 0),
-            v_eos: true,
-            next: None,
             still: false,
             skip_until: 0,
             sound: None,
             share: None,
             file: None,
-            cut: false,
             handle: 0,
             stream_ms: 0,
             base_ms: 0,
@@ -600,20 +584,16 @@ impl Session {
             sync_sum: 0,
             late_max: 0,
             last_shown: None,
-            seen_ms: 0,
             gap_max: 0,
             under: 0,
             live_under: 0,
-            pic_ms: 0,
+            show_ms: 0,
             snd_ms: 0,
-            decoded: 0,
             by_audio: 0,
             since: now_ms(),
             behind: false,
             base: (0, 0),
             slow_at: None,
-            errs: 0,
-            lost: 0,
             note: None,
             need: held.saturating_add(budget::SIDE),
             room,
@@ -653,6 +633,7 @@ impl Session {
         }
         media::open_colour(&mut d).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
         s.dur_ms = d.duration_ns() / 1_000_000;
+        let mut video = None;
         if let Some(v) = d.video_track().cloned() {
             s.v_codec = media::tok(&v.codec);
             s.size = (v.width, v.height);
@@ -676,19 +657,17 @@ impl Session {
                     alloc::format!("{}x{} needs {} MiB; the room is {} MiB.", v.width, v.height, need >> 20, room >> 20),
                 ));
             }
-            match VDec::new(&v) {
-                Ok(dec) => {
-                    let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
-                    s.vpts0 = first.map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?.unwrap_or(0);
-                    if v.sample_count > 0 && v.duration_ns > 0 {
-                        s.frame_ms = (v.duration_ns / v.sample_count / 1_000_000).clamp(1, 1000);
-                    }
-                    s.vdec = Some(dec);
-                    s.v_eos = false;
-                }
-                Err(e) => s.note = Some(e),
+            // no decoder fits: the labelled test picture in its place, the sound playing (the kernel Player's SWAPBACKVPLAY B956)
+            let dec = VDec::open(&v).unwrap_or_else(|(dec, why)| {
+                s.note = Some(why);
+                dec
+            });
+            let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
+            let vpts0 = first.map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?.unwrap_or(0);
+            if v.sample_count > 0 && v.duration_ns > 0 {
+                s.frame_ms = (v.duration_ns / v.sample_count / 1_000_000).clamp(1, 1000);
             }
-            s.vid = Some(v);
+            video = Some((dec, v, vpts0));
         }
         if let Some(a) = d.audio_track().cloned() {
             s.a_codec = media::tok(&a.codec);
@@ -707,16 +686,18 @@ impl Session {
                 s.note = Some(alloc::format!("no sound decoder for {} in {:?}", s.a_codec, d.format()));
             }
         }
-        if s.vdec.is_none() && s.sound.is_none() {
+        if video.is_none() && s.sound.is_none() {
             let why = s.note.clone().unwrap_or_else(|| String::from("no-tracks"));
             return Err(refuse(alloc::format!("nothing-to-play ({})", why), why));
         }
-        s.demux = Some(d);
+        if let Some((dec, v, vpts0)) = video {
+            s.pics = Some(Pictures::new(Pics::new(d, dec, v, vpts0, s.frame_ms), size, s.room.saturating_sub(s.need)));
+        }
         Ok(s)
     }
 
     fn has_video(&self) -> bool {
-        self.vdec.is_some()
+        self.pics.is_some()
     }
 
     /// Open the sound's stream with its frame 0 at `at_ms` on the media timeline.
@@ -851,11 +832,11 @@ impl Session {
         }
     }
 
-    /// Decode until one picture is converted and waiting, or about one picture's time has gone: the clock read again
-    /// after every packet, so each picture is judged against the time it is ready at.
+    /// The worker is told the clock; without one, packets are decoded here until a picture waits or about one picture's time
+    /// has gone, the clock read again after each, so a picture is judged against the time it is ready at.
     fn pull_video(&mut self, win: &mut Win) {
         let t0 = now_ms();
-        while self.next.is_none() && self.pull_packet(win) {
+        while self.pics.as_mut().is_some_and(|p| p.pass(self.media_ms, win.dst())) {
             let now = now_ms();
             self.clock(now);
             if now.saturating_sub(t0) >= self.frame_ms {
@@ -864,78 +845,11 @@ impl Session {
         }
     }
 
-    /// One packet decoded (`false`: none left, or no pictures).
-    fn pull_packet(&mut self, win: &mut Win) -> bool {
-        let (Some(d), Some(vdec), Some(vt)) = (self.demux.as_mut(), self.vdec.as_mut(), self.vid.as_ref()) else { return false };
-        if self.v_eos && !vdec.pending() {
-            return false;
-        }
-        let z = vt.to_ns(self.vpts0);
-        let to_ms = move |ns: i64| (ns - z).max(0) as u64 / 1_000_000;
-        let (skip, fms, media) = (self.skip_until, self.frame_ms, self.media_ms);
-        let stale = self.last_shown.map_or(0, |t| t + STALE_MS); // none shown yet: the first is drawn, however late
-        // from a seek on: the picture that covers `skip`, then every later one
-        let want = move |pts: u64| pts + fms > skip && (pts + fms > media || pts >= stale);
-        let pkt = loop {
-            match d.try_next_packet() {
-                Ok(Some(p)) if p.track == vt.id => break Some(p),
-                Ok(Some(_)) => continue,
-                Ok(None) => break None,
-                Err(e) => {
-                    // the pictures stop here and the end line says so: never a shorter film that passes
-                    if !self.cut {
-                        Line::new(b":: STRIA: packet error ").put(ui::fit(&alloc::format!("{}", e), 120).as_bytes()).put(b" ::").wire();
-                    }
-                    self.cut = true;
-                    break None;
-                }
-            }
-        };
-        let (data, pts_ns, key): (&[u8], i64, bool) = match &pkt {
-            // the payload whole: demux_core has put a header-stripped track's `frame_prefix` in front (tests/stripped.rs)
-            Some(p) => (p.data.as_slice(), vt.to_ns(p.pts), p.keyframe),
-            None => {
-                self.v_eos = true;
-                (&[] as &[u8], 0, false)
-            }
-        };
-        let pts_ms = to_ms(pts_ns);
-        match vdec.decode(data, key, pts_ns, &to_ms, &want, &mut win.dst()) {
-            Ok(Out::Shown(t)) => {
-                self.decoded += 1;
-                self.seen_ms = self.seen_ms.max(t);
-                self.next = Some(t);
-            }
-            Ok(Out::Dropped(t)) => {
-                self.decoded += 1;
-                if t >= skip {
-                    self.seen_ms = self.seen_ms.max(t);
-                    self.dropped += 1;
-                }
-            }
-            Ok(Out::None) => {}
-            Err(e) => {
-                self.errs += 1;
-                if pts_ms >= skip {
-                    self.seen_ms = self.seen_ms.max(pts_ms); // its film time went by with no picture
-                    self.lost += 1;
-                }
-                if self.errs <= 3 {
-                    Line::new(b":: STRIA: decode error pts_ms=").dec(pts_ms as i64).put(b" ").put(ui::fit(&e, 80).as_bytes()).put(b" ::").wire();
-                }
-            }
-        }
-        true
-    }
-
-    /// Is the waiting picture due? `true`: the caller presents it (it is in the window's picture rect already).
-    fn show_due(&mut self) -> bool {
-        let Some(t) = self.next else { return false };
-        if t > self.media_ms && !self.still {
-            return false;
-        }
+    /// The picture due, put into the window's picture rect. `true`: the caller presents it.
+    fn show_due(&mut self, win: &mut Win) -> bool {
+        let Some((t, passed)) = self.pics.as_mut().and_then(|p| p.take(self.media_ms, self.still, win.dst())) else { return false };
         self.still = false;
-        self.next = None;
+        self.dropped += passed;
         self.gap_max = self.gap_max.max(t.saturating_sub(self.last_shown.unwrap_or(self.skip_until)));
         self.last_shown = Some(t);
         let late = self.media_ms.saturating_sub(t);
@@ -952,21 +866,31 @@ impl Session {
         true
     }
 
+    /// What decoding has come to (zeros for a sound).
+    fn counts(&self) -> ahead::Counts {
+        self.pics.as_ref().map(|p| p.counts()).unwrap_or_default()
+    }
+
+    /// The pictures passed over: by the decoder, and those that waited too long.
+    fn passed(&self) -> u64 {
+        self.dropped + self.counts().dropped
+    }
+
     /// STRIASLOWWORDS: the pictures miss the ratio or the lateness. Damaged pictures are not the computer's slowness, so
     /// they are not counted here; nor are the pictures passed while catching up with a start or a seek. Asked every pass.
     fn too_slow(&mut self) -> bool {
         if now_ms().saturating_sub(self.since) <= SLOW_SETTLE_MS {
-            self.base = (self.shown, self.dropped);
+            self.base = (self.shown, self.passed());
             return self.behind;
         }
         let shown = self.shown - self.base.0;
-        let n = shown + self.dropped - self.base.1;
+        let n = shown + self.passed() - self.base.1;
         self.behind || (n >= if self.ended { 1 } else { SLOW_MIN } && shown * FLOOR_RATIO < n)
     }
 
     /// Both halves done: the pictures shown or passed, the sound played out (or gone).
     fn done(&self, now: u64) -> bool {
-        let v_done = !self.has_video() || (self.v_eos && self.next.is_none() && !self.vdec.as_ref().is_some_and(|v| v.pending()));
+        let v_done = self.pics.as_ref().is_none_or(|p| p.done());
         let a_done = match (&self.sound, self.handle > 0) {
             (None, _) => true,
             (Some(s), false) => s.eos || self.audio_dead || self.has_video(),
@@ -1004,18 +928,20 @@ impl Session {
             let rate = self.sound.as_ref().map_or(0, |s| s.out_rate);
             Line::new(b":: STRIA: audio handle=").dec(self.handle).put(b" rate=").dec(rate as i64).put(b" underruns=").dec(under).put(b" state=end ::").wire();
         }
-        let fault = self.cut || self.file.as_ref().is_some_and(|f| f.fault() != 0);
+        let n = self.counts();
+        let fault = n.cut || self.file.as_ref().is_some_and(|f| f.fault() != 0);
         let under = self.under + under;
-        let all = self.shown + self.dropped + self.lost;
+        let dropped = self.passed();
+        let all = self.shown + dropped + n.lost;
         // the pictures decoded, or refused, after the last one shown are a gap too
-        let gap = self.last_shown.map_or(self.gap_max, |t| self.gap_max.max(self.seen_ms.saturating_sub(t)));
+        let gap = self.last_shown.map_or(self.gap_max, |t| self.gap_max.max(n.seen_ms.saturating_sub(t)));
         let (verdict, reason) = if fault {
             ("FAIL", Some("read-fault"))
         } else if self.has_video() && self.shown == 0 {
             ("FAIL", Some("no-frame"))
         } else if !self.has_video() && self.audio_frames == 0 {
             ("FAIL", Some("no-sound"))
-        } else if self.errs > 0 && selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
+        } else if n.errs > 0 && selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
             // the staged film has no damage; a person's film may, and is judged by its gaps and its count
             ("FAIL", Some("decode"))
         } else if gap > FLOOR_GAP_MS {
@@ -1036,11 +962,15 @@ impl Session {
         l.put(b" film_gap_ms=").dec(gap as i64).put(b" film_underruns=").dec(under);
         l.put(b" film_shown=").dec(self.shown as i64).put(b"/").dec(all as i64);
         l.put(b" late_max_ms=").dec(self.late_max as i64);
-        l.put(b" dropped=").dec(self.dropped as i64).put(b" errs=").dec(self.errs as i64);
+        l.put(b" dropped=").dec(dropped as i64).put(b" errs=").dec(n.errs as i64);
         l.put(b" clock=").put(if self.by_audio > 0 && self.by_audio * 2 >= self.shown { b"audio" as &[u8] } else { b"wall" });
-        let n = self.decoded.max(1);
-        l.put(b" film_pic_ms=").dec((self.pic_ms / n) as i64).put(b"/").dec(self.frame_ms as i64);
-        l.put(b" film_snd_ms=").dec((self.snd_ms / n) as i64);
+        let one = n.decoded.max(1);
+        l.put(b" film_pic_ms=").dec(((n.read_ms + n.dec_ms + n.draw_ms + self.show_ms) / one) as i64).put(b"/").dec(self.frame_ms as i64);
+        l.put(b" film_snd_ms=").dec((self.snd_ms / one) as i64);
+        // the picture's four parts, microseconds each (a picture passed over is read and decoded, not drawn or shown)
+        for (word, ms, of) in [(b" film_read_us=" as &[u8], n.read_ms, one), (b" film_dec_us=", n.dec_ms, one), (b" film_draw_us=", n.draw_ms, self.shown.max(1)), (b" film_show_us=", self.show_ms, self.shown.max(1))] {
+            l.put(word).dec((ms * 1000 / of) as i64);
+        }
         l.put(b" ::");
         let text = String::from(core::str::from_utf8(&l.b[..l.n - 3]).unwrap_or(""));
         selftest::FilmFields { verdict, reason, frame_ms: self.frame_ms, text }
@@ -1064,21 +994,12 @@ impl Session {
     /// decoded unseen up to `ms`; the sound repositioned and its stream reopened; the clock set.
     pub fn seek(&mut self, ms: u64) {
         let ms = if self.dur_ms > 0 { ms.min(self.dur_ms.saturating_sub(1)) } else { ms };
-        if let (Some(d), Some(vt), Some(vdec)) = (self.demux.as_mut(), self.vid.as_ref(), self.vdec.as_mut()) {
-            let target = vt.to_ns(self.vpts0) + ms as i64 * 1_000_000;
-            let key = d.track_index(vt.id).map_or(Ok(None), |i| reader::seek(d, i, target));
-            vdec.reset();
-            // a seek whose table would not read leaves the cursor where it was: no picture from there is shown as `ms`
-            self.v_eos = key.is_err();
-            self.cut |= key.is_err();
-            let key = key.ok().flatten();
-            self.next = None;
+        if let Some(p) = self.pics.as_mut() {
+            let key = p.seek(ms);
             self.skip_until = ms;
             self.still = !self.playing;
-            (self.last_shown, self.seen_ms) = (None, ms);
-            let mut l = Line::new(b":: STRIA: seek to_ms=");
-            l.dec(ms as i64).put(b" key_ms=").dec(key.map_or(-1, |k| (k - target + ms as i64 * 1_000_000) / 1_000_000)).put(b" ::");
-            l.wire();
+            self.last_shown = None;
+            Line::new(b":: STRIA: seek to_ms=").dec(ms as i64).put(b" key_ms=").dec(key.unwrap_or(-1)).put(b" ::").wire();
         }
         self.media_ms = ms;
         self.since = now_ms();
@@ -1090,13 +1011,12 @@ impl Session {
         }
     }
 
-    /// The window has a new surface, black: a picture already waiting went with the old one. While the film plays the next
+    /// The window has a new surface, black: the pictures already waiting went with the old one. While the film plays the next
     /// picture fills it; a still one is decoded again.
-    fn resized(&mut self) {
+    fn resized(&mut self, size: (usize, usize)) {
+        let gone = self.pics.as_mut().map_or(0, |p| p.resized(size));
         if self.playing {
-            if self.next.take().is_some() {
-                self.dropped += 1;
-            }
+            self.dropped += gone;
         } else if self.has_video() {
             let ended = self.ended;
             self.seek(self.media_ms);
@@ -1234,7 +1154,7 @@ fn open(win: &mut Win, path: &str) -> Option<Cur> {
 
 /// A film (`Session`).
 fn open_film(win: &mut Win, path: &str) -> Option<Session> {
-    match Session::open(path) {
+    match Session::open(path, (win.w, win.pic_h())) {
         Ok(mut s) => {
             let mut l = Line::new(b":: STRIA: open path=");
             l.put(path.as_bytes()).put(b" tracks=v:").put(s.v_codec.as_bytes()).put(b" a:").put(s.a_codec.as_bytes());
@@ -1361,6 +1281,7 @@ pub extern "C" fn _start() -> ! {
             cur = None; // the film's session is freed BEFORE the EDL legs
             selftest::after_film(&mut win, a, f);
         }
+        sys::leave_if_ended(); // the worker's panic
         let now = now_ms();
         let mut dirty = false;
         let mut size = None; // the last size asked for this pass: a drag's steps cost one surface
@@ -1492,7 +1413,7 @@ pub extern "C" fn _start() -> ! {
                         say(&mut win, &title, &lines.iter().map(|l| l.as_str()).collect::<Vec<_>>());
                     }
                 }
-                Some(Cur::Film(s)) if s.has_video() => s.resized(),
+                Some(Cur::Film(s)) if s.has_video() => s.resized((win.w, win.pic_h())),
                 Some(Cur::Film(s)) => paint_sound_only(&mut win, s),
                 Some(Cur::Edl(e)) => {
                     e.f.dirty = true;
@@ -1545,8 +1466,8 @@ pub extern "C" fn _start() -> ! {
         let t1 = now_ms();
         s.pull_video(&mut win);
         s.snd_ms += t1.saturating_sub(t0);
-        s.pic_ms += now_ms().saturating_sub(t1);
-        let shown = s.show_due();
+        let t2 = now_ms();
+        let shown = s.show_due(&mut win);
         dirty |= shown;
         let mut picture = shown;
         if !s.ended && s.playing && s.done(now) {
@@ -1565,13 +1486,14 @@ pub extern "C" fn _start() -> ! {
         if slow && armed.is_none() && win.visible() && s.slow_at.is_none() {
             s.slow_at = Some(now);
             picture = true;
-            Line::new(b":: STRIA: slow frames=").dec(s.shown as i64).put(b"/").dec((s.shown + s.dropped) as i64).put(b" late_max_ms=").dec(s.late_max as i64).put(b" ::").wire();
+            Line::new(b":: STRIA: slow frames=").dec(s.shown as i64).put(b"/").dec((s.shown + s.passed()) as i64).put(b" late_max_ms=").dec(s.late_max as i64).put(b" ::").wire();
         }
         if picture && s.slow_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS) {
             caption(&mut win, SLOW_WORDS);
         }
         if picture {
             win.present_rows(0, win.pic_h());
+            s.show_ms += now_ms().saturating_sub(t2);
         }
         // The bar: on every picture, every second of the clock, and every transport act.
         let pos = t.pos(Play::pos(s));
@@ -1580,9 +1502,9 @@ pub extern "C" fn _start() -> ! {
             t.sec = sec;
             win.bar(&pos, &t);
         }
-        let wait = match s.next {
-            Some(n) if s.playing => n.saturating_sub(s.media_ms).clamp(1, 10),
-            None if s.playing && s.has_video() && !s.v_eos => 1, // behind: the time goes to the decoder
+        let wait = match s.pics.as_ref().map(|p| (p.next(), p.done())) {
+            Some((Some(n), _)) if s.playing => n.saturating_sub(s.media_ms).clamp(1, 10),
+            Some((None, false)) if s.playing || s.still => 1, // behind: the time goes to the decoder
             _ => 10,
         };
         sleep_ms(wait);

@@ -10,6 +10,7 @@
 // both arches), and, when that verb is absent (ENOSYS), the classic `SYS_OPEN` + `SYS_READ`.
 
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use una_abi::{ENOSYS, PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, SYS_CLOSE, SYS_OPEN, SYS_PATH_READ, SYS_READ, SYS_STAT, USER_STAT_LEN};
 
 #[cfg(target_arch = "aarch64")]
@@ -63,10 +64,106 @@ pub fn now_ms() -> u64 {
     una_abi::getinfo_ticks_to_ms(info[1])
 }
 
+/// The program's end, from either thread. The kernel ends one task a call and frees the program with its last one, so the
+/// status is left where the other thread reads it: a worker leaves at its next packet, the program's own thread with `code`.
 pub fn exit(code: u64) -> ! {
+    ENDED.store(code as i64, Ordering::Release);
+    if on_worker() {
+        thread_exit();
+    }
     sys(una_abi::SYS_EXIT, code, 0, 0, 0);
     loop {
         core::hint::spin_loop();
+    }
+}
+
+/// `exit`'s status (-1: the program runs).
+static ENDED: AtomicI64 = AtomicI64::new(-1);
+
+pub fn ended() -> bool {
+    ENDED.load(Ordering::Acquire) >= 0
+}
+/// The program's own thread leaves when a worker ended the program (its panic).
+pub fn leave_if_ended() {
+    let code = ENDED.load(Ordering::Acquire);
+    if code >= 0 {
+        exit(code as u64);
+    }
+}
+
+/// A worker thread's stack: the program's own size (`-z stack-size`, unaos/arroyo), out of the heap.
+pub const THREAD_STACK: usize = 256 << 10;
+/// The live worker's stack: one at a time.
+static STACK: AtomicUsize = AtomicUsize::new(0);
+
+fn on_worker() -> bool {
+    let (here, low) = (0u8, STACK.load(Ordering::Acquire));
+    low != 0 && (&here as *const u8 as usize).wrapping_sub(low) < THREAD_STACK
+}
+
+pub fn thread_exit() -> ! {
+    sys(una_abi::SYS_THREAD_EXIT, 0, 0, 0, 0);
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// One worker thread on another core (the kernel falls back to this one when no other runs). Dropped = joined: its body has
+/// to be told to end first.
+pub struct Thread {
+    h: i64,
+    _stack: Vec<u8>,
+}
+
+// The kernel enters a thread with the stack pointer on a 16-byte line; the x86 C ABI has a function begin 8 below one, and
+// the decoders' vector code relies on it: the entry makes the call itself. Entry: rdi = arg, rsi unused.
+#[cfg(target_arch = "x86_64")]
+core::arch::global_asm!(
+    ".pushsection .text.stria_thread_entry,\"ax\",@progbits",
+    ".globl stria_thread_entry",
+    "stria_thread_entry:",
+    "and rsp, -16",
+    "xor ebp, ebp",
+    "call [rip + {body}]",
+    "ud2",
+    ".popsection",
+    body = sym BODY,
+);
+#[cfg(target_arch = "x86_64")]
+extern "C" {
+    fn stria_thread_entry();
+}
+#[cfg(target_arch = "x86_64")]
+static BODY: AtomicUsize = AtomicUsize::new(0);
+
+impl Thread {
+    /// `None`: no room for the stack, or the kernel has no thread to give (said on the wire).
+    pub fn spawn(body: extern "C" fn(usize) -> !, arg: usize) -> Option<Thread> {
+        let mut stack: Vec<u8> = Vec::new();
+        stack.try_reserve_exact(THREAD_STACK).ok()?;
+        let low = stack.as_ptr() as usize;
+        #[cfg(target_arch = "x86_64")]
+        let entry = {
+            BODY.store(body as usize, Ordering::Release);
+            stria_thread_entry as *const () as u64
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let entry = body as *const () as u64;
+        STACK.store(low, Ordering::Release);
+        let h = sys(una_abi::SYS_THREAD_SPAWN, entry, ((low + THREAD_STACK) & !15) as u64, arg as u64, 1);
+        if h < 0 {
+            STACK.store(0, Ordering::Release);
+            crate::Line::new(b":: STRIA: thread refused code=").dec(h).put(b" ::").wire();
+            return None;
+        }
+        Some(Thread { h, _stack: stack })
+    }
+}
+
+impl Drop for Thread {
+    fn drop(&mut self) {
+        sys(una_abi::SYS_THREAD_JOIN, self.h as u64, 0, 0, 0);
+        STACK.store(0, Ordering::Release);
     }
 }
 
