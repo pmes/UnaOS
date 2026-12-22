@@ -180,30 +180,49 @@ IMAGE 2: UNAOS_WITNESS, PIDESK, QUARRY, LOGIN (an earlier build of the branch; s
 Raised because the reading was under the floor or the task runs window passes: render 32 -> 96 KiB, input and usb-pump 32 -> 64,
 stormfatw, jobs-scan, close-owed, veil-rebuild 16 -> 32, EL0 kernel stacks and run-image 32 -> 48. status-tick (32 since the first review) is 23488.
 
-x86, off the test-zenbook ELF at 9ba7bd3e4. The print road composited there too; from a task it is now 3312 B and does not. With one
-interrupt (520 B) and the floor of 1024 B, 62 spawns are over the floor. Those under it, by roads other than the print (QUEUE X86STACKPAPER):
-  task                     stack   depth    left
-  xhci-poll                16384   30744  -14880
-  dock-launch              16384   30720  -14856
-  net-tick                 16384   28904  -13040
-  queuesleep               16384   28840  -12976
-  flightrec                16384   28792  -12928
-  u4x-launch               16384   28672  -12808
-  pointerfeel              16384   28664  -12800
-  setterwedge-replay       16384   28624  -12760
-  appquit                  16384   27096  -11232
-  winmem-flush             16384   26328  -10464
-  fatverb-witness          16384   26232  -10368
-  jobs-read                16384   24840   -8976
-  jobs-scan                16384   24632   -8768
-  geode                    16384   24440   -8576
-  bootlog-flush            16384   24056   -8192
-  unafslock-read           16384   23952   -8088
-  u7x-launch               32768   36688   -4440
-  unafslock-death          16384   19576   -3712
-  selfhost-witness         16384   19120   -3256
-  login-submit             32768   32216      32
-  prtscr-capture           32768   32104     144
-  perfhud                  16384   14960     904
-  vugres-park              16384   14928     936
-  vugres-park2             16384   14928     936
+THE THIRD ROUND (code 7a2d4367f). Every figure in this file is a LOWER BOUND: a call through a pointer or a trait object is not read,
+except two kinds joined since: `MountTable`'s calls into every `VfsBackend` verb (26 joined on x86, 15 on aarch64), and on x86 calls
+through the GOT (51216 of 51216). The first x86 list here read none of the GOT calls, which is every call main.rs makes, so its depths
+were too low and `render` and `usb-pump` were not on it; it is replaced by this one. A bind is not counted in a task's own depth: with
+under 64 KiB of room it runs on `unafs-bind`.
+
+x86, off the test-zenbook ELF at d1d814372, one interrupt 520 B, held to a floor of 6144 B (the runtime STACKS line's floor stays 1024):
+  task                 before   stack   depth    left
+  render                32768   65536   46928   18088   (a serial-door line that sets a GIF as the wallpaper)
+  usb-pump              32768   49152   34768   13864
+  wall-probe            32768   49152   35032   13600
+  login-submit          32768   49152   32896   15736
+  prtscr-capture        32768   49152   32800   15832
+  dock-launch           16384   49152   31936   16696
+  xhci-poll             16384   49152   31760   16872
+  net-tick              16384   49152   30136   18496
+  flightrec             16384   49152   30120   18512
+  pointerfeel           16384   49152   29976   18656
+  queuesleep            16384   49152   29776   18856
+  u4x-launch            16384   49152   29640   18992
+  setterwedge-replay    16384   49152   29624   19008
+  prefs-apply           32768   49152   28600   20032
+  appquit               16384   49152   28048   20584
+  winmem-flush          16384   49152   27464   21168
+  fatverb-witness       16384   49152   27256   21376
+  bootlist              16384   49152   25080   23552
+  u7x-launch            32768   49152   37656   10976
+  jobs-read             16384   32768   25552    6696
+  jobs-scan             16384   32768   25528    6720
+  geode                 16384   32768   25120    7128
+  bootlog-flush         16384   32768   24800    7448
+  unafslock-read        16384   32768   24152    8096
+  vugres-park, park2    16384   32768   20568   11680
+  paygo-take            16384   32768   20424   11824
+  perfhud               16384   32768   20352   11896
+  gatesteal-drive       16384   32768   20032   12216
+  selfhost-witness      16384   32768   19176   13072
+  render-watch and the four other watch tasks
+                        16384   32768   14288   17960
+  dock-trash            32768   32768   25112    7136   (not raised)
+  unafslock-death       16384   16384   19840   -3976   (not raised: it dies in its guard page on purpose)
+
+aarch64, Orin image (UNAOS_UNAFS and the image line's other knobs, code 7251bad68 with 184362137): `jd2-console` 37184 B by a click on
+the login form that unlocks the volume; it had 16 KiB, or 32 with `deskcascade`, and has 64 now (22576 left). `orin-render` 29840 of 98304.
+`jobs-scan` 20896, 32 -> 48 KiB. `bootlist` 20448, 16 -> 48. Pi: `prefs-apply` 25920 when a bind was still counted, 20880 without,
+32 -> 48. `m6g-loader` 32 -> 48. vplay's tasks are in no image read, so not read.

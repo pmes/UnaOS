@@ -121,5 +121,35 @@ not committed: 25 s after the drop, a task on core 1 (EL2) waits for an interrup
 [stack] OVERFLOW task=sg-scratch:13 stack=0x7d9cae00..0x7d9cee00 size=16384 fault=0x7d9c9f00 pc=0x7d588784 depth=20224 via=irq cpu=1 stopped=3/3 -> machine stopped
 Core 0 is one of the three that stopped.
 
-Not run: any Orin or bench Pi; a core's own stack (boot, ap) running out; `tests stackstop irq` and `emergency` typed; virt without a GICv3 on this code;
-a core that does not stop in 100 ms; the x86 stop for a program fault with no task.
+Pi, ./arroyo kernel8-test 300, code of a713c64cc (pool of 141 slots), rc=1: 133/136 required, 15 forbidden hits, end-of-run marker seen.
+Red: K3-mount FAIL [w=0x1df]; [chrome-truth] defers=33 budget=32 exhausted=true and its verdict line missing; VERDICTS FAIL.
+[stack] guards armed cpu=2 holes=150 want=150 neighbours=1 regime=el1 page=4096
+[stack] guards armed cpu=1 holes=150 want=150 neighbours=1 regime=el1 page=4096
+[stack] guards armed cpu=3 holes=150 want=150 neighbours=1 regime=el1 page=4096
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12720 min_task=capstone of=16384 task=capstone -> PASS ::
+[stack] emerg cpu=0 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=1 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=2 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=3 on_emerg=1 nested=1 regs=1 resumed=1
+:: STACKEMERG: cores=4 good=4 -> PASS ::
+[stack] pool slots=141 used=6 peak=22 programs=11/76 unguarded=0 returned=1 blame=4/4
+:: STACKPOOL: placed=7/7 returned=7/7 peak=22/141 programs=11/76 unguarded_peak=0 -> PASS ::
+[stack] guards armed cpu=0 holes=150 want=150 neighbours=1 regime=el1 page=4096
+:: STACKGUARD: cores=4 good=4 roots=8 want=150 -> PASS ::
+:: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=6 final=0 masked_binds=0 -> PASS ::
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12400 min_task=unafs-rebind of=16384 task=unafs-rebind -> PASS ::
+:: ROWKEEP: bits=0x1fff want=0x1fff rows=64 -> PASS ::
+
+Pi, typed `tests stackstop emergency` (1920x1200; stopscreen-emergency-1920x1200.png):
+[stack] stackstop: the machine stops here
+[serfix] port read=1479019 refused=792 — poll_input declined a held SERIAL_PORT instead of blocking on it (input core survived)
+[stack] EMERGENCY SPENT cpu=1 sp=0xc0d200 stack=0xc0d000..0xc11000 pc=0x286d2c fault=0xa03ff0 esr=0xf2005e02 stopped=3/3 -> machine stopped
+UnaOS stopped.
+The kernel failed while it was handling another failure.
+
+Pi, typed `tests stackstop irq`: QEMU raspi4b delivers no timer interrupt, so the machine did not stop:
+[stack] stackstop: no interrupt came in 2 s
+[stack] stackstop: the machine did not stop
+
+Not run: any Orin or bench Pi; virt with the pool of 141 slots; a core's own stack (boot, ap) running out; `tests stackstop irq` with an interrupt on the
+Pi; the refusal of the 65th program or of a thread with no slot; virt without a GICv3; a core that does not stop in 100 ms; the x86 stop for a program fault with no task.
