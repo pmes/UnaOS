@@ -18,8 +18,8 @@ keys: x, r (the floor-filleted enclosure at h 4, quarter 2: its cost said first)
 [panel] 2136558 ELEMENTS, ABOUT 4173 TO 16692
 [panel] MB, TENS OF MINUTES OR MORE; THE
 [panel] THINNEST WALL 0.435 MM BETWEEN [OPERAND
-[panel] 0 [OPERAND 1 [SWEPT EXTRUDE 36]]] AND
+[panel] 0 [OPERAND 1 [SWEPT EXTRUDE IA0]]] AND
 [panel] [BLEND FILLET [EDGE [OPERAND 0 [OPERAND
 [panel] 1 [EXTRUDE CAP_END 0 0]]] [OPERAND 0
-[panel] [OPERAND 1 [SWEPT EXTRUDE 37]]]]] AT
+[panel] [OPERAND 1 [SWEPT EXTRUDE IL1]]]]] AT
 [panel] (78.000, 5.000, 3.000) (ESC STOPS)
