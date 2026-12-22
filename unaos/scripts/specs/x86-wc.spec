@@ -1033,3 +1033,6 @@ FORBID \[nle\] fixture keys size .* -> FAIL
 # HIDBOOTLEDSTEST (rmbp-ledger B995), TAIL-APPENDED — `tests hidboot`: the boot decoder under Transport::Ehci owes the LED slot on a lock-key press edge only, the ONE slot drain (`hidboot::drain_led_slots`) coalesces four toggles into one send with the latest byte and skips a dead endpoint, a refusing endpoint is latched off after one send; HIDBOOTLEDSHELDKAT (B1013): a `held` refusal is counted, never latched, and sent on the transport's re-dirty (`held=`). OPTIONAL until a typist types it (nothing types it on this lane today).
 OPTIONAL :: HIDBOOT: owed=ok coalesce=ok latch=ok held=ok -> PASS ::
 FORBID :: HIDBOOT: .*-> FAIL
+# BIGWIN (LEDGER SR10276, BP-ring3-9, BP-video-8), TAIL-APPENDED: `tests bigwin`, a ring-3 window past 288 x 288. BIG.ELF makes the largest grant and a second window, presents and closes them (bits); a dirtied surface run comes back zero (kzero); a surface cap is refused with -ENOMEM and one said refusal, and the program runs on (refuse); a store past the surface kills the program (guard); a replaced run waits for a running pass (quiet) and for a held present (inflight); nothing stays on a slot's books (leaked_kb). No SKIP is honest here: the fixture is in this build and has a panel.
+REQUIRE :: BIGWIN: wc=1 .*leaked_kb=0 -> PASS ::
+FORBID :: BIGWIN: .*FAIL

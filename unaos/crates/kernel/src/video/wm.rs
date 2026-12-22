@@ -224,8 +224,8 @@ pub(super) struct Window {
     /// from user mode and a `w=h=10000, stride=40000` window over a 4 KiB slot would have the compositor
     /// read ~400 MB of kernel memory and paint kernel bytes onto the panel (`put_pixel` clips WRITES,
     /// never the source READ).
-    surf_len: usize,
-    pub(super) scale: usize,
+    surf_len: usize, /* BIGWIN: the `surface::SurfRun` this row shows (0 = the surface is not a run: a record slot, a kernel buffer). */
+    run: usize, pub(super) scale: usize,
     z: u32,
     damaged: bool,
     /// FBCON-DMG — the SOURCE-ROW band `[dmg_y0, dmg_y1)` of this window's surface that is known
@@ -287,7 +287,7 @@ impl Window {
             h: 0,
             stride: 0,
             surf: 0,
-            surf_len: 0,
+            surf_len: 0, run: 0,
             scale: 1,
             z: 0,
             damaged: false,
@@ -1636,7 +1636,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
     let mut probe: Option<(usize, usize)> = None;
     // VUGMIN-B — is the presenting owner hidden? Read under the same guard that marks the row, so the
     // answer and the mark are taken against one table state.
-    let skip; #[cfg(all(target_arch = "x86_64", feature = "wc"))] let app_owner; // APPLAUNCH (B678): the presenting owner, for the first-present stamp below. ⚠ LINE-NEUTRAL fold.
+    let skip; let run; #[cfg(all(target_arch = "x86_64", feature = "wc"))] let app_owner; // APPLAUNCH (B678): the presenting owner, for the first-present stamp below. ⚠ LINE-NEUTRAL fold.
     // WPACE-PANEL — is this row exempt from the present pacer? Kernel furniture (the console, the
     // shell, the desktop — anything in the reserved owner band) and the compat row (owner 0)
     // composite on every present exactly as before; only ring-3 presents are panel-paced. Read in
@@ -1675,7 +1675,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
                     Some((y0, y1)) if y1 > y0 && y1 <= r.h => r.damage_rows(y0, y1),
                     _ => r.damage_all(),
                 }
-                r.presented = true;
+                r.presented = true; run = r.run; surface::pin(run); // BIGWIN: the run is held from this TABLE section to this call's last read of it (`unpin` below)
                 // WPACE-TEXT — the resolved band, by the exact rule the damage mark above applied:
                 // a valid `[y0, y1)` inside the surface is itself; anything else is the whole box.
                 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
@@ -1707,7 +1707,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
         // console/shell/desktop furniture the brief exempts by name.
         #[cfg(all(target_arch = "x86_64", feature = "wc"))]
         {
-            pace_exempt = owner == 0 || is_kernel_owner(owner);
+            pace_exempt = owner == 0 || is_kernel_owner(owner) || run != 0; // BIGWIN: a CREATE2 row is not paced
         }
         skip = owner_hidden(&t, owner, SHELL_Z.load(core::sync::atomic::Ordering::Acquire)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { app_owner = owner; }
     } #[cfg(all(target_arch = "x86_64", feature = "wc"))] app_first_present(app_owner); // APPLAUNCH (B678): table released — the slot's first present takes its exec stamp and prints `[app]`. ⚠ LINE-NEUTRAL fold.
@@ -1764,7 +1764,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
     // row as static iff this counter has not moved since the last completed pass, so charging it
     // here — where the owner handed over a surface — is what makes `S` mean "damage with no attach
     // behind it" rather than "damage with no composite behind it".
-    crate::deadman::note_attach(id);
+    surface::unpin(run); crate::deadman::note_attach(id); // BIGWIN: the pacer's copy and WC-G's read are behind us
     if skip {
         #[cfg(feature = "witness")]
         {
@@ -4813,7 +4813,7 @@ fn owedtail_emit() {
     );
 }
 
-pub fn composite() { let _lag = crate::video::lag::pass(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _k2p = k2p::Flush; if let Some(term) = super::panel_refuse_term() { super::note_panel_write_refused(super::REFUSE_TIER_PASS, term, "wm::composite"); return; } // PANELREFUSE Tier 1 — THE WHOLE PASS DECLINES once the machine is dying. Sited at the TOP OF THE FUNCTION, above the arch split on the two lines below, and that siting is the design's central finding rather than convenience: `composite_pass_half` calls `strip::compose_all` AFTER `composite_inner` returns, and the furniture (dock/menubar/crystal) reaches the glass through its OWN blocking `*WRITER.lock()` without ever consulting `panel_snapshot`. A refusal placed at `panel_snapshot` instead would therefore produce a PARTIAL PAINT — windows suppressed, furniture stamped across the panic backdrop — a screen state no boot has ever produced and no capture in the corpus describes. Refusing above the fork declines `composite_once` -> `composite_pass_half` -> `composite_inner` AND `strip::compose_all` in one place, on both arches: the non-x86 arm below is a bare `composite_once()` with no gate and no decline path of its own, so a check inside the x86 `COMP_GATE` block would leave aarch64 uncovered. It takes NO gate (this is before `COMP_GATE`), holds nothing, clears nothing, and deliberately does NOT set `COMP_PENDING` — nothing is coming to service the damage, and arming a re-drive on a dying machine is a futile wake, not tidiness. Damage stays on the table. LOCKFIX: two atomic loads, no acquire of any kind, so a refused pass cannot leak a hold into a preemption. ⚠ SAME-LINE fold, line-NEUTRAL — `wm.rs` is ~21k lines and a line added here would renumber every panic `Location` below it; the reviewing seat required that cost be CHOSEN, and this is the choice not to pay it. Idiom: `video/fbcon.rs`'s `⚠ SAME-LINE fold` markers. K2P (B671): `_k2p` prints the input-to-photon lines after the pass and its gate (file tail), same-line fold, code before the comment.
+pub fn composite() { let _surf = surface::PassEnd; let _lag = crate::video::lag::pass(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _k2p = k2p::Flush; if let Some(term) = super::panel_refuse_term() { super::note_panel_write_refused(super::REFUSE_TIER_PASS, term, "wm::composite"); return; } // PANELREFUSE Tier 1 — THE WHOLE PASS DECLINES once the machine is dying. Sited at the TOP OF THE FUNCTION, above the arch split on the two lines below, and that siting is the design's central finding rather than convenience: `composite_pass_half` calls `strip::compose_all` AFTER `composite_inner` returns, and the furniture (dock/menubar/crystal) reaches the glass through its OWN blocking `*WRITER.lock()` without ever consulting `panel_snapshot`. A refusal placed at `panel_snapshot` instead would therefore produce a PARTIAL PAINT — windows suppressed, furniture stamped across the panic backdrop — a screen state no boot has ever produced and no capture in the corpus describes. Refusing above the fork declines `composite_once` -> `composite_pass_half` -> `composite_inner` AND `strip::compose_all` in one place, on both arches: the non-x86 arm below is a bare `composite_once()` with no gate and no decline path of its own, so a check inside the x86 `COMP_GATE` block would leave aarch64 uncovered. It takes NO gate (this is before `COMP_GATE`), holds nothing, clears nothing, and deliberately does NOT set `COMP_PENDING` — nothing is coming to service the damage, and arming a re-drive on a dying machine is a futile wake, not tidiness. Damage stays on the table. LOCKFIX: two atomic loads, no acquire of any kind, so a refused pass cannot leak a hold into a preemption. ⚠ SAME-LINE fold, line-NEUTRAL — `wm.rs` is ~21k lines and a line added here would renumber every panic `Location` below it; the reviewing seat required that cost be CHOSEN, and this is the choice not to pay it. Idiom: `video/fbcon.rs`'s `⚠ SAME-LINE fold` markers. K2P (B671): `_k2p` prints the input-to-photon lines after the pass and its gate (file tail), same-line fold, code before the comment.
     #[cfg(not(target_arch = "x86_64"))]
     comp_gate_pass(); // COMPGATE — NO LONGER A BARE PASS. The non-x86 arm now runs under this module's own gate: a second entrant on any core FOLDS (its damage stays on the table and is serviced by the holder's re-run) or WAITS bounded, and can never reach `draw_window`'s direct, unclipped, per-pixel front-buffer path. The gate, its preemption hold, its witnesses and its nested-present fixture are at the FILE TAIL — see the COMPGATE ledger there for the mechanism (`decl_lock=73` is same-core re-entrancy by construction, because `STAGE` is per core) and for why the hold is a switch decline rather than an interrupt mask. ⚠ SAME-LINE fold, line-NEUTRAL, on the identical argument the PANELREFUSE fold above states: `wm.rs` is ~25k lines and a line added here renumbers every panic `Location` below it. x86 is untouched — the arm below is byte-for-byte what it was.
     #[cfg(target_arch = "x86_64")]
@@ -10898,7 +10898,7 @@ static BLIT_DEBT_TAINT: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 #[cfg(target_arch = "x86_64")]
 pub fn blit_debt_forgive(dead: usize) -> u64 {
     use core::sync::atomic::Ordering::{AcqRel, Relaxed, Release};
-    let slot = dead.min(7); // the same clamp `BlitGuard::enter` charges by
+    surface::FORGIVE_SEQ.fetch_add(1, Release); let slot = dead.min(7); // the same clamp `BlitGuard::enter` charges by. BIGWIN: the count first, before any debt leaves `BLIT_ACTIVE` (`surface::blit_quiet_since`)
     let mut owed = 0u64;
     loop {
         // Credit FIRST, claim second — the order the balance proof needs (ledger above).
@@ -34125,4 +34125,616 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
         t.push((owner, g, m));
     }
     prev
+}
+
+// =================================================================================================
+// BIGWIN (BP-ring3-9, BP-video-8, R90; DESIGN round 3 part two, CONDITIONS-REST 1-5, 13) — THE SURFACE RUNS.
+// TAIL-APPENDED. A `SYS_WIN_CREATE2` window's surface is one physical run from `frames`, outside the kernel heap,
+// charged to its owner through `usermem`. This module holds the one rule that gives such a run back.
+//
+// A run is named by at most one `WinEntry` (the arch's window table) and at most one wm row. `free_run` is called
+// after both stopped naming it, with no lock held. It unmaps the owner's view, then frees the frames only if nobody
+// can still read them: no composite pass that snapshotted the row is running (`blit_quiet_for`: a pass snapshots and
+// enters `BlitGuard` in one TABLE section, so a pass that took the row before it was cleared is counted by the time
+// the clearer has released TABLE), no present is between its own snapshot and its last read (`inflight`, raised
+// under TABLE), and every core dropped the owner's translations (x86: the shootdown's acks; aarch64: `dsb ish`).
+// Otherwise the run is RETIRED: its charge moves from the owner to the kernel and `reap` tries again after every
+// pass and before every mint and free.
+//
+// Every run is on `RUNS` from the instant its frames are taken, so the slot's last teardown (`sweep`) finds a run
+// whose task was reaped before it reached a window row.
+// LOCK ORDER: WINDOWS > TABLE; `RUNS` is a leaf, taken IRQ-masked and never with TABLE held.
+// =================================================================================================
+pub mod surface {
+    use super::*;
+    use crate::arch::memory as va;
+    use crate::frames;
+    use crate::usermem::{self as um, Ask, Grant, Pool, What, Why};
+    use alloc::alloc::{alloc, alloc_zeroed, dealloc, Layout};
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+
+    const PAGE: u64 = 4096;
+    const GRANULE: u64 = 2 << 20;
+    /// Named by an owner (a window entry, a pending resurface, or the minter's own stack).
+    const LIVE: u8 = 0;
+    /// One caller of `free_run` has it.
+    const LEAVING: u8 = 1;
+    /// Unmapped and charged to the kernel, waiting for its last reader.
+    const RETIRED: u8 = 2;
+    /// Never named by a wm row: no pass and no present can have read it.
+    const UNPUB: u64 = u64::MAX;
+
+    /// The 2 MiB granules of one slot's surface region (both arches), one bit each: taken from the lowest hole.
+    pub struct Granules([u64; 8]);
+    impl Granules {
+        pub const NEW: Granules = Granules([0; 8]);
+        /// Take the lowest hole of `n`.
+        pub fn take(&mut self, n: usize) -> Option<usize> {
+            let g = self.holes(|run| run == n)?;
+            (g..g + n).for_each(|k| self.0[k / 64] |= 1 << (k % 64));
+            Some(g)
+        }
+        pub fn give(&mut self, g: usize, n: usize) {
+            (g..g + n).for_each(|k| self.0[k / 64] &= !(1 << (k % 64)));
+        }
+        /// The largest surface there is a hole for, its guard granule already taken off, in bytes.
+        pub fn room(&self) -> u64 {
+            let mut best = 0usize;
+            let _ = self.holes(|run| {
+                best = best.max(run);
+                false
+            });
+            best.saturating_sub(1) as u64 * GRANULE
+        }
+        /// Walk the free runs; the start of the first whose length so far `f` accepts.
+        fn holes(&self, mut f: impl FnMut(usize) -> bool) -> Option<usize> {
+            let mut run = 0;
+            for g in 0..512 {
+                run = if self.0[g / 64] >> (g % 64) & 1 == 0 { run + 1 } else { 0 };
+                if run != 0 && f(run) {
+                    return Some(g + 1 - run);
+                }
+            }
+            None
+        }
+    }
+
+    pub struct SurfRun {
+        /// The run's own number (never reused): what a test asks about after the box may be gone.
+        pub seq: u64,
+        pub pa: u64,
+        /// What the frames pool gave (granule- or page-rounded): the charge.
+        pub bytes: u64,
+        /// The negotiated page multiple: what is mapped, and the row's `surf_len`.
+        pub pages: u64,
+        pub w: u32,
+        pub h: u32,
+        /// `usermem::SLOT_NONE` for a kernel run: never mapped, never charged.
+        slot: usize,
+        frames: Option<frames::Run>,
+        /// The tail's 4 KiB leaves (one zeroed heap page), 0 when the surface is whole 2 MiB blocks.
+        pt: usize,
+        /// VA granules taken in the slot's surface region (the guard included); `gran_n == 0` = not mapped.
+        gran: u16,
+        gran_n: u16,
+        charged: AtomicBool,
+        state: AtomicU8,
+        inflight: AtomicU32,
+        pub_seq: AtomicU64,
+        missing: u32,
+        retire_g: u64,
+        retired_ms: u64,
+        next: *mut SurfRun,
+    }
+
+    struct Runs(*mut SurfRun);
+    unsafe impl Send for Runs {}
+    static RUNS: crate::sync::Mutex<Runs> = crate::sync::Mutex::new(Runs(core::ptr::null_mut()));
+    static RETIRED_N: AtomicUsize = AtomicUsize::new(0);
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    /// Bumped by `blit_debt_forgive` before it takes anything off `BLIT_ACTIVE` (condition 3).
+    pub(super) static FORGIVE_SEQ: AtomicU64 = AtomicU64::new(0);
+    static SAID: AtomicU8 = AtomicU8::new(0);
+
+    fn runs<R>(f: impl FnOnce(&mut Runs) -> R) -> R {
+        crate::arch::without_interrupts(|| f(&mut RUNS.lock()))
+    }
+    fn get(run: usize) -> &'static SurfRun {
+        unsafe { &*(run as *const SurfRun) }
+    }
+
+    /// No composite pass is running, and none was settled on paper while its core still held a snapshot.
+    pub(crate) fn blit_quiet() -> bool {
+        blit_quiet_since(UNPUB)
+    }
+    /// `pub_seq` = the forgiveness count when the run was first shown: a debt forgiven before that cannot be a
+    /// reader of this run, so only a later one holds it.
+    fn blit_quiet_since(pub_seq: u64) -> bool {
+        if BLIT_ACTIVE.load(Ordering::Acquire) != 0 {
+            return false;
+        }
+        #[cfg(target_arch = "x86_64")]
+        if pub_seq != FORGIVE_SEQ.load(Ordering::Acquire)
+            && (BLIT_DEBT_TAINT.load(Ordering::Acquire) || BLIT_FORGIVEN_CORE.iter().any(|c| c.load(Ordering::Acquire) != 0))
+        {
+            return false;
+        }
+        let _ = pub_seq;
+        true
+    }
+    fn blit_quiet_for(r: &SurfRun) -> bool {
+        let p = r.pub_seq.load(Ordering::Acquire);
+        p == UNPUB || blit_quiet_since(p)
+    }
+
+    /// The largest content box a CREATE2 window may have (the work area less the chrome), and the panel. With no
+    /// panel the edge is the RESIZE payload's own bound and the panel reads 0 x 0.
+    pub fn content_edge_max() -> (u32, u32) {
+        let fb = *super::super::WRITER.lock();
+        if !fb.is_ready() {
+            return (0xFFFF, 0xFFFF);
+        }
+        let i = fb.info();
+        let ew = i.width.saturating_sub(2 * BORDER()).clamp(1, 0xFFFF);
+        let eh = work_h(i.width, i.height).saturating_sub(TITLE_H() + 2 * BORDER()).clamp(1, 0xFFFF);
+        (ew as u32, eh as u32)
+    }
+
+    /// What the frames pool takes for `need` bytes (`frames::alloc_run`'s rounding).
+    fn run_size(need: u64) -> u64 {
+        if need.div_ceil(PAGE) > 511 { need.div_ceil(GRANULE) * GRANULE } else { need.div_ceil(PAGE) * PAGE }
+    }
+
+    /// The one alloc-and-zero body: a `w x h` run on `RUNS`, every byte of it zero, or 0 (no frames, or no heap for
+    /// its record). Zeroed in 1 MiB steps with no lock held, a yield between them. `slot` = `SLOT_NONE` for a kernel run.
+    pub fn mint(slot: usize, w: u32, h: u32) -> usize {
+        reap();
+        let need = w as u64 * 4 * h as u64;
+        let pages = need.div_ceil(PAGE);
+        if need == 0 {
+            return 0;
+        }
+        // One masked section from the first allocation to the link: a task is only ever reaped at a preemption, so
+        // it never dies holding frames `RUNS` does not know.
+        let p = crate::arch::without_interrupts(|| {
+            let l = Layout::new::<SurfRun>();
+            let pl = unsafe { Layout::from_size_align_unchecked(PAGE as usize, PAGE as usize) };
+            let p = unsafe { alloc(l) } as *mut SurfRun;
+            if p.is_null() {
+                return p;
+            }
+            let tail = pages % 512 != 0 && slot != um::SLOT_NONE;
+            let pt = if tail { unsafe { alloc_zeroed(pl) as usize } } else { 0 };
+            let f = if tail && pt == 0 { None } else { frames::alloc_run(need) };
+            let Some(f) = f else {
+                unsafe {
+                    if pt != 0 {
+                        dealloc(pt as *mut u8, pl);
+                    }
+                    dealloc(p as *mut u8, l);
+                }
+                return core::ptr::null_mut();
+            };
+            runs(|q| {
+                let r = SurfRun {
+                    seq: SEQ.fetch_add(1, Ordering::Relaxed),
+                    pa: frames::run_pa(&f),
+                    bytes: frames::run_bytes(&f),
+                    pages,
+                    w,
+                    h,
+                    slot,
+                    frames: Some(f),
+                    pt,
+                    gran: 0,
+                    gran_n: 0,
+                    charged: AtomicBool::new(false),
+                    state: AtomicU8::new(LIVE),
+                    inflight: AtomicU32::new(0),
+                    pub_seq: AtomicU64::new(UNPUB),
+                    missing: 0,
+                    retire_g: 0,
+                    retired_ms: 0,
+                    next: q.0,
+                };
+                unsafe { p.write(r) };
+                q.0 = p;
+            });
+            p
+        });
+        if p.is_null() {
+            return 0;
+        }
+        fn breathe() {
+            crate::arch::sched::yield_now();
+        }
+        if let Some(f) = unsafe { &(*p).frames } {
+            frames::zero_run(f, breathe);
+        }
+        p as usize
+    }
+
+    /// A surface granted and minted, not yet in any table. The caller inserts it (`commit`) or drops it (`abandon`).
+    pub struct Minted {
+        pub run: usize,
+        pub w: u32,
+        pub h: u32,
+        grant: Grant,
+    }
+
+    /// The bounds, the ask and the mint `SYS_WIN_CREATE2` and `SYS_WIN_RESURFACE` share: `min(ask, edge)` per axis,
+    /// asked of the budget before any frame is taken. `w`, `h` non-zero. Call with no lock held.
+    pub fn negotiate(slot: usize, w: u64, h: u64) -> Result<Minted, i64> {
+        let (ew, eh) = content_edge_max();
+        let (w, h) = (w.min(ew as u64) as u32, h.min(eh as u64) as u32); // clamped as u64, before any narrowing
+        let bytes = run_size(w as u64 * 4 * h as u64);
+        let what = || What::Surface { w, h };
+        reap();
+        if va::surf_room(slot) < bytes && holds_retired(slot) {
+            crate::arch::sched::yield_now(); // this slot's own retired VA may be one pass away from free
+            reap();
+        }
+        let grant = um::ask(Ask { slot, pool: Pool::Frames, bytes, kernel_extra: 0, limit: va::surf_room(slot), what: what() }).map_err(um::refuse)?;
+        match mint(slot, w, h) {
+            0 => Err(um::refuse_after(grant, Why::Frames, what())),
+            run => Ok(Minted { run, w, h, grant }),
+        }
+    }
+
+    impl Minted {
+        /// Map the run into its slot. `false` = the region has no hole for it now (a sibling took it since the ask).
+        /// Called under the arch's window table lock.
+        pub fn map(&self) -> bool {
+            let r = unsafe { &mut *(self.run as *mut SurfRun) };
+            match va::surf_map(r.slot, r.pa, r.pages, r.pt) {
+                Some((g, n)) => {
+                    r.gran = g;
+                    r.gran_n = n;
+                    true
+                }
+                None => false,
+            }
+        }
+        /// The row that names it exists: pending -> held. Called under the arch's window table lock (IRQ-masked), so a
+        /// kill never lands between the books and the mark that says which books.
+        pub fn commit(self) -> usize {
+            let slot = get(self.run).slot;
+            um::commit(self.grant);
+            get(self.run).charged.store(true, Ordering::Release);
+            um::granted(slot);
+            self.run
+        }
+        /// Not used: the frames go back, the ask is cancelled. Call with no lock held.
+        pub fn abandon(self) {
+            free_run(self.run);
+            um::cancel(self.grant);
+        }
+        /// As `abandon`, and the refusal is said.
+        pub fn refuse(self, why: Why) -> i64 {
+            let what = What::Surface { w: self.w, h: self.h };
+            free_run(self.run);
+            um::refuse_after(self.grant, why, what)
+        }
+    }
+
+    /// Words 0-7 of a CREATE2 row and the page's header, through the kernel's own view of the info page. `w5` is the
+    /// arch's word 5 (x86: the size; aarch64: the format), `page_off` = pages from the info page to the surface.
+    pub unsafe fn info_write(info: *mut u32, rslot: usize, magic: u32, id: usize, run: usize, w5: u32, page_off: u64) {
+        let r = get(run);
+        let (pw, ph) = {
+            let fb = *super::super::WRITER.lock();
+            if fb.is_ready() { (fb.info().width as u32, fb.info().height as u32) } else { (0, 0) }
+        };
+        let (ew, eh) = content_edge_max();
+        unsafe {
+            for (off, v) in [
+                (una_abi::WIN_INFO_PANEL_W, pw),
+                (una_abi::WIN_INFO_PANEL_H, ph),
+                (una_abi::WIN_INFO_EDGE_W, ew),
+                (una_abi::WIN_INFO_EDGE_H, eh),
+                (una_abi::WIN_INFO_SCALE_X100, super::super::dpi::scale_x2() as u32 * 50),
+                (una_abi::WIN_INFO_MAGIC_OFF, una_abi::WIN_INFO_MAGIC),
+            ] {
+                info.add(off / 4).write_volatile(v);
+            }
+            let p = info.add((una_abi::WIN_INFO_ROW0 + rslot * una_abi::WIN_INFO_ROW_BYTES) / 4);
+            for (k, v) in [magic, id as u32, r.w, r.h, r.w * 4, w5, 0xFFFF_FFFF, page_off as u32].into_iter().enumerate() {
+                p.add(k).write_volatile(v);
+            }
+        }
+    }
+    pub unsafe fn info_clear(info: *mut u32, rslot: usize) {
+        for k in 0..una_abi::WIN_INFO_ROW_BYTES / 4 {
+            unsafe { info.add((una_abi::WIN_INFO_ROW0 + rslot * una_abi::WIN_INFO_ROW_BYTES) / 4 + k).write_volatile(0) };
+        }
+    }
+    /// The run's first VA granule in its slot's surface region.
+    pub fn granule(run: usize) -> u64 {
+        get(run).gran as u64
+    }
+    pub fn mapped_bytes(run: usize) -> u64 {
+        get(run).pages * PAGE
+    }
+
+    /// `run` is about to be named by a wm row (before the row exists, so an early pass is never missed).
+    fn publish(run: usize) {
+        let _ = get(run).pub_seq.compare_exchange(UNPUB, FORGIVE_SEQ.load(Ordering::Acquire), Ordering::AcqRel, Ordering::Relaxed);
+    }
+
+    /// A ring-3 row over `run`: real panel pixels, drawn 1:1.
+    pub fn create(owner: u64, run: usize, title: &[u8]) -> WinId {
+        let r = get(run);
+        publish(run);
+        let id = create_inner(owner, r.pa as usize, (r.pages * PAGE) as usize, r.w as usize, r.h as usize, r.w as usize * 4, title, false, None, true);
+        if id != WIN_NONE {
+            bind(id, owner, run);
+        }
+        id
+    }
+    fn bind(id: WinId, owner: u64, run: usize) -> bool {
+        let mut t = table();
+        match row_mut(&mut t, id) {
+            Some(r) if r.owner_asid == owner && r.surf == get(run).pa as usize => {
+                r.run = run;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A present holds `run` from its TABLE section to its last read of the surface (condition 2).
+    #[inline]
+    pub(super) fn pin(run: usize) {
+        if run != 0 {
+            get(run).inflight.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    #[inline]
+    pub(super) fn unpin(run: usize) {
+        if run != 0 {
+            get(run).inflight.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The present-time swap (condition 1): under TABLE, `new` replaces `old` only in a row that is still `owner`'s and
+    /// still shows `old`. `false` = nothing was installed; `new` stays whoever's removed the window's.
+    pub fn present_swap(id: WinId, owner: u64, old: usize, new: usize) -> bool {
+        publish(new);
+        let n = get(new);
+        let mut t = table();
+        let Some(r) = row_mut(&mut t, id) else { return false };
+        if r.owner_asid != owner || r.run != old {
+            return false;
+        }
+        r.surf = n.pa as usize;
+        r.surf_len = (n.pages * PAGE) as usize;
+        r.stride = n.w as usize * 4;
+        r.w = n.w as usize;
+        r.h = n.h as usize;
+        r.run = new;
+        r.damage_all();
+        pace_row_swapped(id);
+        true
+    }
+
+    /// Give `run` back (see the block's head). The caller has taken it out of the window entry and the wm row, and
+    /// holds no lock. 0 is no run.
+    pub fn free_run(run: usize) {
+        if run == 0 {
+            return;
+        }
+        reap();
+        crate::arch::without_interrupts(|| leave(run as *mut SurfRun)); // masked: a task reaped half way would strand the run
+    }
+    fn leave(p: *mut SurfRun) {
+        let r = unsafe { &mut *p };
+        if r.state.compare_exchange(LIVE, LEAVING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            serial_println!("[surf] free of a run already leaving seq={} — refused", r.seq);
+            return;
+        }
+        let (acked, g, missing) = if r.gran_n != 0 { va::surf_unmap(r.slot, r.gran, r.gran_n) } else { (true, 0, 0) };
+        let charged = r.charged.load(Ordering::Acquire);
+        let now = blit_quiet_for(r) && r.inflight.load(Ordering::Acquire) == 0 && acked;
+        if now {
+            runs(|q| unlink(q, p));
+            let (slot, bytes, what) = (r.slot, r.bytes, What::Surface { w: r.w, h: r.h });
+            unsafe { finish(p) };
+            if charged {
+                um::release_what(slot, Pool::Frames, what, bytes);
+            }
+            return;
+        }
+        if charged {
+            um::kernel_reserve(Pool::Frames, r.bytes);
+            um::release_what(r.slot, Pool::Frames, What::Surface { w: r.w, h: r.h }, r.bytes);
+        }
+        r.missing = missing;
+        r.retire_g = g;
+        r.retired_ms = crate::arch::ms();
+        RETIRED_N.fetch_add(1, Ordering::AcqRel);
+        r.state.store(RETIRED, Ordering::Release); // last: a reap on another core may free the box from here on
+    }
+
+    fn unlink(q: &mut Runs, p: *mut SurfRun) {
+        let mut at: *mut *mut SurfRun = &mut q.0;
+        unsafe {
+            while !(*at).is_null() {
+                if *at == p {
+                    *at = (*p).next;
+                    return;
+                }
+                at = &mut (**at).next;
+            }
+        }
+    }
+    /// The run is off `RUNS` and nobody reads it: its VA, its frames, its tables, its record.
+    unsafe fn finish(p: *mut SurfRun) {
+        unsafe {
+            let r = &mut *p;
+            if r.gran_n != 0 {
+                va::surf_va_free(r.slot, r.gran, r.gran_n);
+            }
+            if let Some(f) = r.frames.take() {
+                frames::free_run(f);
+            }
+            if r.pt != 0 {
+                dealloc(r.pt as *mut u8, Layout::from_size_align_unchecked(PAGE as usize, PAGE as usize));
+            }
+            dealloc(p as *mut u8, Layout::new::<SurfRun>());
+        }
+    }
+
+    /// Free every retired run whose last reader has gone. One load when none is retired. Never waits.
+    pub fn reap() {
+        while RETIRED_N.load(Ordering::Acquire) != 0 {
+            if !crate::arch::without_interrupts(reap_one) {
+                say_held();
+                return;
+            }
+        }
+    }
+    fn reap_one() -> bool {
+        let p = runs(|q| {
+            let mut p = q.0;
+            while !p.is_null() {
+                let r = unsafe { &*p };
+                if r.state.load(Ordering::Acquire) == RETIRED && blit_quiet_for(r) && r.inflight.load(Ordering::Acquire) == 0 && !va::surf_behind(r.missing, r.retire_g) {
+                    unlink(q, p);
+                    return p;
+                }
+                p = r.next;
+            }
+            p
+        });
+        if p.is_null() {
+            return false;
+        }
+        RETIRED_N.fetch_sub(1, Ordering::AcqRel);
+        let (charged, bytes) = unsafe { ((*p).charged.load(Ordering::Acquire), (*p).bytes) };
+        unsafe { finish(p) };
+        if charged {
+            um::kernel_unreserve(Pool::Frames, bytes);
+        }
+        true
+    }
+
+    /// A retired run that stays: said once per boot per cause. `blit-debt` = a core declared dead still owes its pass;
+    /// the others after 5 s.
+    fn say_held() {
+        let now = crate::arch::ms();
+        let (mut n, mut kb, mut cause) = (0u32, 0u64, 0u8);
+        runs(|q| {
+            let mut p = q.0;
+            while !p.is_null() {
+                let r = unsafe { &*p };
+                if r.state.load(Ordering::Acquire) == RETIRED {
+                    n += 1;
+                    kb += r.bytes >> 10;
+                    let old = now.saturating_sub(r.retired_ms) > 5_000;
+                    if BLIT_ACTIVE.load(Ordering::Acquire) == 0 && !blit_quiet_for(r) {
+                        cause |= 1;
+                    } else if old && !blit_quiet_for(r) {
+                        cause |= 2;
+                    } else if old && va::surf_behind(r.missing, r.retire_g) {
+                        cause |= 4;
+                    } else if old && r.inflight.load(Ordering::Acquire) != 0 {
+                        cause |= 8;
+                    }
+                }
+                p = r.next;
+            }
+        });
+        for (bit, word) in [(1u8, "blit-debt"), (2, "blit-active"), (4, "tlb-missing"), (8, "present-inflight")] {
+            if cause & bit != 0 && SAID.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+                serial_println!("[surf] retire held runs={} kb={} cause={}", n, kb, word);
+            }
+        }
+    }
+    fn holds_retired(slot: usize) -> bool {
+        RETIRED_N.load(Ordering::Acquire) != 0 && find(|r| r.slot == slot && r.state.load(Ordering::Acquire) == RETIRED) != 0
+    }
+    fn find(f: impl Fn(&SurfRun) -> bool) -> usize {
+        runs(|q| {
+            let mut p = q.0;
+            while !p.is_null() {
+                let r = unsafe { &*p };
+                if f(r) {
+                    return p as usize;
+                }
+                p = r.next;
+            }
+            0
+        })
+    }
+
+    /// The slot's last teardown, after its window entries are out and its wm rows closed: every run it still names
+    /// (shown, pending, or minted by a task that was reaped before it could insert it).
+    pub fn sweep(slot: usize) {
+        loop {
+            match find(|r| r.slot == slot && r.state.load(Ordering::Acquire) == LIVE) {
+                0 => return,
+                run => free_run(run),
+            }
+        }
+    }
+
+    /// Dropped after a pass has let go of everything it took (`composite`'s first local): the retired runs' chance.
+    pub(super) struct PassEnd;
+    impl Drop for PassEnd {
+        fn drop(&mut self) {
+            reap();
+        }
+    }
+
+    // ── the test's own doors (`tests bigwin`) ────────────────────────────────────────────────────────
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    pub enum State {
+        Live,
+        Retired,
+        Freed,
+    }
+    /// Where the run numbered `seq` is now; a number no longer on `RUNS` was freed.
+    pub fn state_of(seq: u64) -> State {
+        match find(|r| r.seq == seq) {
+            0 => State::Freed,
+            _ if find(|r| r.seq == seq && r.state.load(Ordering::Acquire) == RETIRED) != 0 => State::Retired,
+            _ => State::Live,
+        }
+    }
+    pub fn seq_of(run: usize) -> u64 {
+        get(run).seq
+    }
+    pub fn pa_of(run: usize) -> u64 {
+        get(run).pa
+    }
+    pub fn test_bind(id: WinId, run: usize) -> bool {
+        publish(run);
+        bind(id, 0, run)
+    }
+    /// The wm half of the present-time swap on a kernel row (condition 5).
+    pub fn swap(id: WinId, old: usize, new: usize) -> bool {
+        let ok = present_swap(id, 0, old, new);
+        if ok {
+            free_run(old);
+        }
+        ok
+    }
+    pub fn test_pin(run: usize) {
+        pin(run)
+    }
+    pub fn test_unpin(run: usize) {
+        unpin(run)
+    }
+    /// A pass guard with no pass running (the shape of the two drain fixtures above).
+    pub struct TestPass(#[allow(dead_code)] BlitGuard);
+    pub fn test_pass() -> TestPass {
+        TestPass(BlitGuard::enter())
+    }
+}
+
+/// BIGWIN: `id`'s surface was replaced: its present-boundary shadow (x86 `wc`) is of the old one. Under TABLE.
+fn pace_row_swapped(id: WinId) {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    PACE_SHADOW_OK.clear((id as usize).wrapping_sub(1));
+    let _ = id;
 }

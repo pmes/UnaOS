@@ -150,6 +150,9 @@ pub extern "C" fn _start() -> ! {
     if una_abi::args().and_then(|a| a.get(1)) == Some(b"fpu".as_slice()) {
         fpu_verb(); // FPU (B666): never returns
     }
+    if una_abi::args().and_then(|a| a.get(1)) == Some(b"win".as_slice()) {
+        win_verb(una_abi::args().and_then(|a| a.get(2)).unwrap_or(b"")); // BIGWIN: never returns
+    }
     let mut bits = 0u64;
     // 1. static: the BSS must arrive zeroed, then fill + checksum.
     let arr = unsafe { &mut *core::ptr::addr_of_mut!(ARR) };
@@ -397,6 +400,109 @@ fn fpu_verb() -> ! {
     l.put(b"\n");
     write(&l.b[..l.n]);
     exit((seen.min(0xFFFF) as u64) << 8 | bits)
+}
+
+// --- BIGWIN: `big win [refuse|guard]` — a window past 288 x 288 (`tests bigwin` reads the exit status) ---
+//
+// win    the largest grant and its row; a second, resizable window; every new surface arrives zero.
+// refuse one CREATE2 under a surface cap the kernel armed: exit 1 when it answered -ENOMEM and this program ran on.
+// guard  one store in the granule after the surface: the program must not live to its exit.
+struct Win {
+    id: u64,
+    info: *const u32,
+    row: usize,
+}
+impl Win {
+    /// The row of window `id` (its word 1), from the info page.
+    fn find(id: i64) -> Option<Win> {
+        let base = una_abi::args()?.window_base();
+        let info = (base + 0x4000) as *const u32;
+        if id < 0 || unsafe { info.add(una_abi::WIN_INFO_MAGIC_OFF / 4).read_volatile() } != una_abi::WIN_INFO_MAGIC {
+            return None;
+        }
+        (0..126).map(|r| (una_abi::WIN_INFO_ROW0 + r * una_abi::WIN_INFO_ROW_BYTES) / 4).find_map(|row| {
+            let w = |k: usize| unsafe { info.add(row + k).read_volatile() };
+            (w(0) != 0 && w(1) as i64 == id && w(7) != 0).then_some(Win { id: id as u64, info, row })
+        })
+    }
+    fn word(&self, k: usize) -> u32 {
+        unsafe { self.info.add(self.row + k).read_volatile() }
+    }
+    fn size(&self) -> (usize, usize) {
+        (self.word(2) as usize, self.word(3) as usize)
+    }
+    fn surf(&self) -> *mut u32 {
+        una_abi::win_info_surface_va(self.info as u64, self.word(7)).unwrap_or(0) as *mut u32
+    }
+    fn zero(&self) -> bool {
+        let (w, h) = self.size();
+        let p = self.surf();
+        (0..w * h).all(|i| unsafe { p.add(i).read_volatile() } == 0)
+    }
+    fn paint(&self, c: u32) {
+        let (w, h) = self.size();
+        let p = self.surf();
+        for i in 0..w * h {
+            unsafe { p.add(i).write_volatile(c ^ ((i / w) as u32 & 0xFF)) };
+        }
+    }
+    fn present(&self) -> i64 {
+        unsafe { sys1(una_abi::SYS_WIN_PRESENT, self.id) as i64 }
+    }
+    fn close(&self) -> i64 {
+        unsafe { sys1(una_abi::SYS_WIN_CLOSE, self.id) as i64 }
+    }
+}
+fn create2(w: u64, h: u64, flags: u64) -> i64 {
+    unsafe { sys3(una_abi::SYS_WIN_CREATE2, w, h, flags) as i64 }
+}
+fn header(off: usize) -> u64 {
+    let base = una_abi::args().map_or(0, |a| a.window_base());
+    unsafe { ((base + 0x4000 + off as u64) as *const u32).read_volatile() as u64 }
+}
+
+fn win_verb(mode: &[u8]) -> ! {
+    if mode == b"refuse" {
+        let r = create2(0xFFFF, 0xFFFF, 0);
+        exit((r == ENOMEM) as u64);
+    }
+    let mut bits = 0u64;
+    if create2(0, 100, 0) == una_abi::EINVAL && create2(100, 100, una_abi::WIN_F_ALL + 1) == una_abi::EINVAL {
+        bits |= 0x01;
+    }
+    // The most there is: min(ask, edge), as the header says it.
+    if let Some(a) = Win::find(create2(0xFFFF, 0xFFFF, 0)) {
+        let (w, h) = a.size();
+        if (w as u64, h as u64) == (header(una_abi::WIN_INFO_EDGE_W), header(una_abi::WIN_INFO_EDGE_H)) && a.word(4) as usize == w * 4 && a.word(6) == u32::MAX {
+            bits |= 0x02;
+        }
+        if a.zero() {
+            bits |= 0x04;
+        }
+        a.paint(0x0030_6090);
+        if a.present() == 0 && a.close() == 0 && a.present() == una_abi::EBADF && a.word(0) == 0 {
+            bits |= 0x08;
+        }
+    }
+    let half = |e: u64| (e / 2).max(289);
+    let (sw, sh) = (half(header(una_abi::WIN_INFO_EDGE_W)), half(header(una_abi::WIN_INFO_EDGE_H)));
+    let Some(s) = Win::find(create2(sw, sh, una_abi::WIN_F_RESIZABLE)) else { exit(bits) };
+    if s.size() == (sw as usize, sh as usize) && s.zero() {
+        bits |= 0x10;
+    }
+    s.paint(0x0090_6030);
+    if s.present() == 0 {
+        bits |= 0x20;
+    }
+    if mode == b"guard" {
+        let granules = (sw * sh * 4).div_ceil(2 << 20);
+        unsafe { ((s.surf() as u64 + granules * (2 << 20)) as *mut u32).write_volatile(1) };
+        exit(bits); // reached only if the guard was mapped
+    }
+    if s.close() == 0 {
+        bits |= 0x40;
+    }
+    exit(bits)
 }
 
 #[panic_handler]

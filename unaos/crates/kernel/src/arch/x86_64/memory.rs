@@ -881,8 +881,8 @@ pub fn kernel_cr3() -> u64 {
 
 // ── SMPBAL-X86: the ADDRESS-SPACE GENERATION ────────────────────────────────────────────────────
 //
-// x86 has no broadcast TLB invalidation and no shootdown IPI: `invlpg` and `mov cr3` are both
-// CORE-LOCAL (`apic.rs` names shootdown IPIs as future work). Every user-TLB correctness argument
+// x86 has no broadcast TLB invalidation: `invlpg` and `mov cr3` are both CORE-LOCAL (a caller that
+// frees what it unmapped sends `stackguard::shootdown`'s IPI: BIGWIN). Every other user-TLB argument
 // in this module therefore rested on an UNWRITTEN premise —
 //
 //     "the only core that ever installs a given user CR3 is the core that will restore the kernel
@@ -5046,3 +5046,122 @@ pub fn dma_bus(va: u64, _len: usize) -> Option<u64> {
 /// `dma`'s settle on a fresh zeroed buffer: x86 DMA is cache-coherent, so there is nothing to clean.
 #[inline(always)]
 pub fn dma_settle(_va: u64, _len: usize) {}
+
+// =================================================================================================
+// BIGWIN (BP-ring3-9, BP-video-8) — THE SURFACE GiB. TAIL-APPENDED. `PDPT[1]` of a slot's subtree, VA `USER_BASE + 1 GiB`:
+// one PD per slot, taken from the heap at the slot's first `SYS_WIN_CREATE2` and kept with the slot (so no walk ever
+// meets a freed PD). A surface takes consecutive 2 MiB VA granules, first fit, and one more that is never mapped: a
+// walk past the end faults, it never reads a neighbour. Whole granules are 2 MiB leaves; the tail is 4 KiB leaves for
+// exactly the negotiated pages, in a table that lives and dies with the run (`video::wm::surface`). RW, NX, user.
+// A granule goes back only with the run's frames, after every core dropped the mapping, whoever holds the slot then.
+// =================================================================================================
+use crate::video::wm::surface::Granules;
+const SURF_OFF: u64 = 1 << 30;
+const SURF_GRANULE: u64 = 2 << 20;
+/// Per slot: the PD's address (0 = none yet) and the granules taken, one bit each.
+struct SurfVa {
+    pd: usize,
+    used: Granules,
+}
+static SURF_VA: crate::procslot::SlotVec<crate::sync::Mutex<SurfVa>> = crate::procslot::SlotVec::new(
+    || crate::sync::Mutex::new(SurfVa { pd: 0, used: Granules::NEW }),
+    crate::sync::Mutex::new(SurfVa { pd: 0, used: Granules::NEW }),
+);
+fn surf_va<R>(s: usize, f: impl FnOnce(&mut SurfVa) -> R) -> Option<R> {
+    let m = SURF_VA.peek(s)?;
+    Some(crate::arch::without_interrupts(|| f(&mut m.lock())))
+}
+
+/// The slot's surface region exists (process context: it may allocate). `false` = no heap for its PD, or the slot of
+/// the PDPT is somebody else's.
+pub fn surf_ensure(s: usize) -> bool {
+    if !slot_known(s) {
+        return false;
+    }
+    SURF_VA.warm(s);
+    surf_va(s, |v| unsafe {
+        let e = slot_pdpt_ptr(s).add(pdpt_index(super::syscall::USER_BASE + SURF_OFF));
+        if v.pd == 0 {
+            if *e != 0 {
+                serial_println!("[surf] L1 busy gib={}", (super::syscall::USER_BASE + SURF_OFF) >> 30);
+                return false;
+            }
+            let pd = alloc_zeroed(Layout::from_size_align_unchecked(4096, 4096));
+            if pd.is_null() {
+                return false;
+            }
+            v.pd = pd as usize;
+            *e = (table_pa(pd as *const u64) & PTE_ADDR) | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
+        }
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// The largest surface the slot's region has a hole for now, in bytes (its guard granule already taken off).
+pub fn surf_room(s: usize) -> u64 {
+    surf_va(s, |v| if v.pd == 0 { 0 } else { v.used.room() }).unwrap_or(0)
+}
+/// Map `pages` pages at `pa` into slot `s`: `(first granule, granules taken, the guard included)`. `pt` = a zeroed page for
+/// the tail's leaves, needed when `pages` is not a multiple of 512. Invalid -> valid entries: nothing to flush.
+pub fn surf_map(s: usize, pa: u64, pages: u64, pt: usize) -> Option<(u16, u16)> {
+    let (blocks, tail) = ((pages / 512) as usize, (pages % 512) as usize);
+    let n = blocks + (tail != 0) as usize + 1;
+    if tail != 0 && pt == 0 {
+        return None;
+    }
+    let leaf = PTE_PRESENT | PTE_USER | PTE_WRITABLE | PTE_NX;
+    surf_va(s, |v| unsafe {
+        if v.pd == 0 {
+            return None;
+        }
+        let g = v.used.take(n)?;
+        let pd = v.pd as *mut u64;
+        for k in 0..blocks {
+            pd.add(g + k).write_volatile(((pa + k as u64 * SURF_GRANULE) & PTE_ADDR) | leaf | PTE_HUGE);
+        }
+        if tail != 0 {
+            for k in 0..tail {
+                (pt as *mut u64).add(k).write_volatile(((pa + blocks as u64 * SURF_GRANULE + k as u64 * PAGE_4K) & PTE_ADDR) | leaf);
+            }
+            pd.add(g + blocks).write_volatile((table_pa(pt as *const u64) & PTE_ADDR) | PTE_PRESENT | PTE_WRITABLE | PTE_USER);
+        }
+        Some((g as u16, n as u16))
+    })?
+}
+/// Clear the `n` granules from `g` and drop them from every core: `(every core did, generation, the cores that had not)`.
+/// The granules stay taken until [`surf_va_free`]. Call with no lock held.
+pub fn surf_unmap(s: usize, g: u16, n: u16) -> (bool, u64, u32) {
+    let _ = surf_va(s, |v| unsafe {
+        for k in g as usize..(g + n) as usize {
+            let e = (v.pd as *mut u64).add(k);
+            let old = e.read_volatile();
+            if old == 0 {
+                continue;
+            }
+            e.write_volatile(0);
+            let va = super::syscall::USER_BASE + SURF_OFF + k as u64 * SURF_GRANULE;
+            if old & PTE_HUGE != 0 {
+                invlpg(va);
+            } else {
+                for p in 0..512u64 {
+                    invlpg(va + p * PAGE_4K);
+                }
+            }
+        }
+    });
+    bump_as_gen();
+    let (cpus, acked, at, missing) = super::stackguard::shootdown_g();
+    (acked == cpus, at, missing)
+}
+pub fn surf_va_free(s: usize, g: u16, n: u16) {
+    let _ = surf_va(s, |v| v.used.give(g as usize, n as usize));
+}
+/// Has any core in `missing` still not dropped what generation `g` retired?
+pub fn surf_behind(missing: u32, g: u64) -> bool {
+    super::stackguard::tlb_behind(missing, g)
+}
+/// Pages from the info page to granule `g` of the surface region: a CREATE2 row's word 7.
+pub fn surf_page_off(g: u64) -> u64 {
+    (SURF_OFF + g * SURF_GRANULE - FB_INFO_OFF as u64) / PAGE_4K
+}
