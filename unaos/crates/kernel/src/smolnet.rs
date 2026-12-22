@@ -28,9 +28,9 @@
 //    and drops it. smoltcp's neighbor cache re-ARPs per op (that IS the "ARP-triggering poll").
 //  * The `Device` reaches the NIC via the additive `e1000::raw_rx`/`raw_tx` accessors, each of which
 //    briefly locks `NET_DEVICE`. Tokens never hold that lock across another lock (no reentrancy).
-//  * Poll-driven ONLY. Never invoked from the MSI handler. Single-CPU main-loop / shell discipline:
-//    while a blocking op runs, `service_net()`'s hand-rolled `poll()` is not running (same CPU), so
-//    the two RX drains never race. (Residual: a non-ICMP/ARP frame arriving inside a smolnet pump
+//  * Poll-driven ONLY. Never invoked from the MSI handler. While a blocking op waits (`waiting`),
+//    `service_net()`'s hand-rolled `poll()` leaves the RX ring to it, so the two drains do not
+//    race. (Residual: a non-ICMP/ARP frame arriving inside a smolnet pump
 //    window is dropped by smoltcp rather than served by the hand-rolled listeners — bounded, and no
 //    worse than the hand-rolled `ping`'s own pump monopolising the CPU.)
 //  * ARP MAC surfacing: smoltcp hides the resolved neighbor MAC, so the Device snoops inbound ARP
@@ -195,6 +195,7 @@ fn pump(mac: [u8; 6], our_ip: [u8; 4], target: [u8; 4], count: u16, stop_on_arp:
     // NETCLOCK M2: real clock, polled when this interface's `poll_delay` runs out or a frame waits; capped by the wall.
     let deadline = now_ms() + (PING_BASE_MS + PING_PER_MS * count as i64).min(PING_MAX_MS);
     let mut next_poll: i64 = 0;
+    wait_from(deadline);
 
     loop {
         let now = now_ms();
@@ -243,6 +244,7 @@ fn pump(mac: [u8; 6], our_ip: [u8; 4], target: [u8; 4], count: u16, stop_on_arp:
         }
     }
 
+    wait_over(deadline);
     PumpResult { mac: dev.obs.snoop, sent, received }
 }
 
@@ -289,14 +291,13 @@ pub fn info_line() -> alloc::string::String {
 
 /// True once the witness has run (one-shot).
 static WITNESS_DONE: AtomicBool = AtomicBool::new(false);
-/// service_net call counter — lets the link/NIC settle before the witness fires.
+/// `net-tick` passes (5 s each) since `tests sock`: one rung a pass, once the link settled.
 static WITNESS_TICKS: AtomicU32 = AtomicU32::new(0);
 /// service_net calls to skip before arming the witness (the boot self-test + link bring-up warm up).
-const WITNESS_WARMUP: u32 = 16;
+const WITNESS_WARMUP: u32 = 2;
 
 /// One-shot smoltcp connectivity witness: knob-on, ping the gateway ×4 through the mature stack and
-/// emit the UNCOUNTED witness line. Called from `e1000::service_net()` each main-loop pass, AFTER
-/// the NET_DEVICE guard is dropped (the ping pump re-locks it per ring op). No-op once done / no NIC.
+/// emit the UNCOUNTED witness line. Called from `e1000::witness_ladder` on `net-tick`. No-op once done / no NIC.
 pub fn witness_tick() {
     if WITNESS_DONE.load(Ordering::Relaxed) {
         return;
@@ -688,6 +689,24 @@ fn dhcp_apply(stack: &mut SmolStack, cidr: Ipv4Cidr, router: Option<Ipv4Address>
     );
 }
 
+/// Until when somebody waits for a reply through smoltcp on the e1000's one receive ring; 0 = nobody. A time, not a count: a
+/// task killed in its wait clears nothing.
+static WAIT_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+
+/// `e1000::service_net` asks: are the frames in the ring a waiter's?
+pub fn waiting() -> bool {
+    now_ms() < WAIT_UNTIL_MS.load(Ordering::Acquire)
+}
+
+/// A wait to `deadline` begins; [`wait_over`] ends it unless a later one began meanwhile.
+fn wait_from(deadline: i64) {
+    WAIT_UNTIL_MS.fetch_max(deadline, Ordering::AcqRel);
+}
+
+fn wait_over(deadline: i64) {
+    let _ = WAIT_UNTIL_MS.compare_exchange(deadline, 0, Ordering::AcqRel, Ordering::Acquire);
+}
+
 /// NETCLOCK M2: a socket just queued data or opened a connection — the next gated poll is due now.
 fn kick() {
     NEXT_POLL_MS.store(0, Ordering::Relaxed);
@@ -737,8 +756,15 @@ fn poll_now(stack: &mut SmolStack) {
 /// handler (SYS_SLEEP_MS's path), a no-op off a scheduled task (the BSP boot path then spins as before); the deadline is the wall clock. `None` = budget spent (or no stack).
 /// NETDEVLOCK (SR10339): `None` also when `STACK` stayed busy to the deadline, or when the task is being killed: the caller then
 /// cleans up and returns, and the syscall boundary retires it. Nothing in the loop spins for a lock a task on this core may hold.
-fn pump_until<T>(budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
+fn pump_until<T>(budget_ms: i64, check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
     let deadline = now_ms() + budget_ms;
+    wait_from(deadline);
+    let r = pump_to(deadline, budget_ms, check);
+    wait_over(deadline);
+    r
+}
+
+fn pump_to<T>(deadline: i64, budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
     let slept = crate::arch::sched::current_id().is_some(); // off a task the sleep below returns at once: gated as before
     let mut first = true;
     loop {
@@ -1509,17 +1535,16 @@ fn peel_and_rearm(stack: &mut SmolStack, lsid: usize) -> AcceptOutcome {
 
 /// True once the SOCK-2 witness has run (one-shot).
 static WITNESS2_DONE: AtomicBool = AtomicBool::new(false);
-/// service_net call counter — lets the link/NIC settle before the witness fires.
+/// `net-tick` passes (5 s each) since `tests sock`: one rung a pass, once the link settled.
 static WITNESS2_TICKS: AtomicU32 = AtomicU32::new(0);
 /// Warm up a little past SOCK-1's witness so the two don't contend on the first passes.
-const WITNESS2_WARMUP: u32 = 24;
+const WITNESS2_WARMUP: u32 = 3;
 
 /// One-shot kernel-side UDP round-trip witness (M1): open a UDP socket in the PERSISTENT
 /// set, bind an ephemeral port, send a DNS query to slirp's resolver, pump, receive the
 /// reply, close, and emit the UNCOUNTED witness line. Proves the persistent interface +
 /// SocketSet carry a real datagram round-trip end to end from the kernel. No-op once done
-/// / no NIC. Runs from `service_net` AFTER the NET_DEVICE guard drops (the pump re-locks
-/// NET_DEVICE per ring op), on the BSP main loop.
+/// / no NIC. Runs on `net-tick`.
 pub fn witness_tick2() {
     if WITNESS2_DONE.load(Ordering::Relaxed) {
         return;
@@ -1564,10 +1589,10 @@ fn udp_dns_roundtrip() -> Option<([u8; 4], u16, usize)> {
 
 /// True once the SOCK-3 witness has run (one-shot).
 static WITNESS3_DONE: AtomicBool = AtomicBool::new(false);
-/// service_net call counter — lets the link/NIC settle before the witness fires.
+/// `net-tick` passes (5 s each) since `tests sock`: one rung a pass, once the link settled.
 static WITNESS3_TICKS: AtomicU32 = AtomicU32::new(0);
 /// Warm up past SOCK-2's witness so the boot self-test + the two UDP/ICMP witnesses settle first.
-const WITNESS3_WARMUP: u32 = 40;
+const WITNESS3_WARMUP: u32 = 4;
 
 /// slirp forwards a guest TCP connection to its built-in DNS resolver (10.0.2.3:53) out to the host's
 /// resolver over TCP, so a DNS-over-TCP query is a genuine hermetic 3-way-handshake + stream round-trip
@@ -1590,8 +1615,7 @@ const DNS_TCP_QUERY: [u8; 26] = {
 /// active-open to slirp's resolver over TCP (poll-looping `connect` until ESTABLISHED), send a
 /// DNS-over-TCP query, receive the reply, close, and emit the UNCOUNTED witness line. Proves the
 /// persistent interface + `SocketSet` carry a real byte-stream round-trip end to end from the kernel.
-/// No-op once done / no NIC. Runs from `service_net` on the BSP main loop, AFTER the NET_DEVICE guard
-/// drops (the pump re-locks NET_DEVICE per ring op).
+/// No-op once done / no NIC. Runs on `net-tick`.
 pub fn witness_tick3() {
     if WITNESS3_DONE.load(Ordering::Relaxed) {
         return;
@@ -1686,9 +1710,14 @@ static WITNESS7_CONN: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// for inbound frames; a lost handshake/probe just re-arms and retries rather than latching INCOMPLETE).
 static WITNESS6_PENDING_SHOWN: AtomicBool = AtomicBool::new(false);
 /// Warm up past SOCK-3's witness (WARMUP 40) so the boot self-test + the ICMP/UDP/TCP witnesses settle.
-const WITNESS6_WARMUP: u32 = 56;
+const WITNESS6_WARMUP: u32 = 5;
 
-/// SOCK-6/7 server witness (M2), STATEFUL across `service_net` passes: arm a PERSISTENT TCP LISTENER on
+/// The SOCK-6/7 listener is armed and not yet done.
+pub fn witness6_open() -> bool {
+    matches!(WITNESS6_STATE.load(Ordering::Relaxed), 1..=4)
+}
+
+/// SOCK-6/7 server witness (M2), STATEFUL across `net-tick` passes: arm a PERSISTENT TCP LISTENER on
 /// `SOCK6_LISTEN_PORT`, accept + echo a FIRST inbound connection (SOCK-6 OK), then — the listener having
 /// survived — accept + echo a SECOND inbound connection on the SAME listener (SOCK-7 OK). Proves the
 /// persistent listen/accept seam carries repeated inbound connections. Runs on the BSP main loop AFTER
@@ -2155,7 +2184,7 @@ fn lookup_open() -> Option<(Sock, u16)> {
 static WITNESS_DNS_DONE: AtomicBool = AtomicBool::new(false);
 /// `net-tick` passes (5 s each) since `tests sock` — settle past the SOCK-5 DHCP lease, so `dns_server()` sees the leased DNS.
 static WITNESS_DNS_TICKS: AtomicU32 = AtomicU32::new(0);
-const WITNESS_DNS_WARMUP: u32 = 2;
+const WITNESS_DNS_WARMUP: u32 = 6;
 
 /// SOCK-8 boot DNS witness: knob-on, one-shot — resolve `pool.ntp.org` through the shared DNS client and
 /// emit the witness line. Runs on `net-tick` (`e1000::witness_ladder`), never in the usb-pump loop: the

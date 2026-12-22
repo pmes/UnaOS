@@ -29,7 +29,7 @@
 
 use core::alloc::Layout;
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use crate::drivers::masklock::MaskedMutex;
 use crate::sync::{Mutex, MutexGuard};
 
@@ -817,47 +817,7 @@ impl E1000 {
                     "[selftest] gateway {} reachable — ICMP echo reply seq={} (outbound path OK)",
                     fmt_ip(&GATEWAY_IP), seq
                 );
-                // Also exercise the outbound TCP path: connect to the gateway's echo port,
-                // send a probe, read the echo, and close. Graceful if nothing listens there.
-                let o = self.connect(GATEWAY_IP, TCP_SELFTEST_PORT, TCP_PROBE_PAYLOAD);
-                if o.established {
-                    serial_println!(
-                        "[selftest] TCP connect to {}:{} OK — established, {} bytes echoed, closed={}",
-                        fmt_ip(&GATEWAY_IP), TCP_SELFTEST_PORT, o.rx_len, o.closed
-                    );
-                    // A server is present, so also exercise the streaming/linger receive path:
-                    // fetch a multi-segment response and read it all until the peer closes.
-                    let (sf, _body) = self.fetch(GATEWAY_IP, TCP_STREAM_PORT, STREAM_PROBE_PAYLOAD);
-                    if sf.established {
-                        serial_println!(
-                            "[selftest] TCP stream from {}:{} OK — {} bytes received, closed={}",
-                            fmt_ip(&GATEWAY_IP), TCP_STREAM_PORT, sf.rx_len, sf.closed
-                        );
-                    } else {
-                        serial_println!(
-                            "[selftest] TCP stream to {}:{} — no streaming server",
-                            fmt_ip(&GATEWAY_IP), TCP_STREAM_PORT
-                        );
-                    }
-                } else {
-                    serial_println!(
-                        "[selftest] TCP connect to {}:{} — no server (ok if the backend has none)",
-                        fmt_ip(&GATEWAY_IP), TCP_SELFTEST_PORT
-                    );
-                }
-                // And the outbound UDP path: send a datagram to the gateway echo port, await echo.
-                let u = self.udp_send(GATEWAY_IP, UDP_SELFTEST_PORT, UDP_PROBE_PAYLOAD);
-                if u.replied {
-                    serial_println!(
-                        "[selftest] UDP echo from {}:{} OK — {} bytes",
-                        fmt_ip(&GATEWAY_IP), UDP_SELFTEST_PORT, u.rx_len
-                    );
-                } else {
-                    serial_println!(
-                        "[selftest] UDP send to {}:{} — no echo (ok if the backend has none)",
-                        fmt_ip(&GATEWAY_IP), UDP_SELFTEST_PORT
-                    );
-                }
+                PROBES_DUE.store(true, Ordering::Release); // the connections wait for their replies: `net-tick`'s ([`E1000::selftest_probes`])
                 self.selftest_armed = false;
                 return;
             }
@@ -888,6 +848,53 @@ impl E1000 {
                     self.selftest_armed = false;
                 }
             }
+        }
+    }
+
+    /// The rest of the link self-test, once the gateway answered: one TCP connection, one streaming fetch, one datagram.
+    /// Blocking (up to seconds with no answer): never from `service_net`.
+    #[cfg_attr(not(all(feature = "smolnet", target_arch = "x86_64")), allow(dead_code))] // no `net-tick` there: not run
+    fn selftest_probes(&mut self) {
+        // Also exercise the outbound TCP path: connect to the gateway's echo port,
+        // send a probe, read the echo, and close. Graceful if nothing listens there.
+        let o = self.connect(GATEWAY_IP, TCP_SELFTEST_PORT, TCP_PROBE_PAYLOAD);
+        if o.established {
+            serial_println!(
+                "[selftest] TCP connect to {}:{} OK — established, {} bytes echoed, closed={}",
+                fmt_ip(&GATEWAY_IP), TCP_SELFTEST_PORT, o.rx_len, o.closed
+            );
+            // A server is present, so also exercise the streaming/linger receive path:
+            // fetch a multi-segment response and read it all until the peer closes.
+            let (sf, _body) = self.fetch(GATEWAY_IP, TCP_STREAM_PORT, STREAM_PROBE_PAYLOAD);
+            if sf.established {
+                serial_println!(
+                    "[selftest] TCP stream from {}:{} OK — {} bytes received, closed={}",
+                    fmt_ip(&GATEWAY_IP), TCP_STREAM_PORT, sf.rx_len, sf.closed
+                );
+            } else {
+                serial_println!(
+                    "[selftest] TCP stream to {}:{} — no streaming server",
+                    fmt_ip(&GATEWAY_IP), TCP_STREAM_PORT
+                );
+            }
+        } else {
+            serial_println!(
+                "[selftest] TCP connect to {}:{} — no server (ok if the backend has none)",
+                fmt_ip(&GATEWAY_IP), TCP_SELFTEST_PORT
+            );
+        }
+        // And the outbound UDP path: send a datagram to the gateway echo port, await echo.
+        let u = self.udp_send(GATEWAY_IP, UDP_SELFTEST_PORT, UDP_PROBE_PAYLOAD);
+        if u.replied {
+            serial_println!(
+                "[selftest] UDP echo from {}:{} OK — {} bytes",
+                fmt_ip(&GATEWAY_IP), UDP_SELFTEST_PORT, u.rx_len
+            );
+        } else {
+            serial_println!(
+                "[selftest] UDP send to {}:{} — no echo (ok if the backend has none)",
+                fmt_ip(&GATEWAY_IP), UDP_SELFTEST_PORT
+            );
         }
     }
 
@@ -1205,9 +1212,17 @@ pub fn enable_interrupts(bus: u8, slot: u8, func: u8, msg_addr: u32, vector: u32
 /// then service TCP retransmission timers. No-op if no NIC is present (e.g. on aarch64 / when
 /// no e1000 was found).
 pub fn service_net() {
+    // Somebody waits for a reply through smoltcp, which reads the same receive ring: the engine leaves the frames to it, or it
+    // would take the reply and drop it.
+    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+    let mine = !crate::smolnet::waiting();
+    #[cfg(not(all(feature = "smolnet", target_arch = "x86_64")))]
+    let mine = true;
     if let Some(mut g) = ENGINE.try_lock() {
         if let Some(nic) = g.as_mut() {
-            nic.poll();
+            if mine {
+                nic.poll();
+            }
             nic.selftest_tick();
             nic.tcp_tick();
             TCP_CONNS.store(nic.tcp.active_conns(), Ordering::Relaxed);
@@ -1216,28 +1231,12 @@ pub fn service_net() {
     if !crate::boot::services_gate("net") {
         return; // INSTALLBARE (R86): no smoltcp witness, dhcp or idle poll under the setter / the login screen (flight 22: 39 `[net]` lines, 2 s masked recvfroms)
     }
-    // SOCK-1 (knob-on): the smoltcp boot connectivity witness. Runs AFTER the engine's guard
-    // above is dropped — its blocking ICMP pump short-locks NET_DEVICE per ring op, so holding the
-    // lock here would deadlock (crate::sync::Mutex is not reentrant). One-shot; no-op knob-off / no NIC.
     #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick(); } // INPUTSTALL2 M3 (B388): inline only on the e1000; with no e1000 the ladder runs on `net-tick` ([`witness_ladder`]), never inside the usb-pump loop
-    // SOCK-2 (knob-on): the smoltcp persistent-socket UDP round-trip witness. Same one-shot,
-    // post-guard discipline as SOCK-1's — its pump short-locks NET_DEVICE per ring op.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick2(); } // INPUTSTALL2 M3 (B388): inline only on the e1000; with no e1000 the ladder runs on `net-tick` ([`witness_ladder`]), never inside the usb-pump loop
-    // SOCK-3 (knob-on): the smoltcp persistent-socket TCP round-trip witness. Same one-shot,
-    // post-guard discipline — its connect/recv pumps short-lock NET_DEVICE per ring op.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick3(); } // INPUTSTALL2 M3 (B388): inline only on the e1000; with no e1000 the ladder runs on `net-tick` ([`witness_ladder`]), never inside the usb-pump loop
-    // SOCK-6 (knob-on): the smoltcp TCP SERVER witness — STATEFUL (arms a listener, then polls accept
-    // across passes). Awaits an inbound connect from scripts/net-inject.py under UNAOS_NET=socket;
-    // hermetic slirp never connects in, so it prints an honest PENDING note and keeps listening cheaply.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick6(); } #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] crate::smolnet::service_poll(); // NETCLOCK (B335): the stack's idle service — one poll when smoltcp's `poll_delay` ran out or a frame waits, never per pass; LINE-NEUTRAL same-line append
-    // SOCK-8 (the DNS client's rung) is not here: `net-tick` runs it ([`witness_ladder`]) with or without an e1000. Its two
-    // questions wait 2 s when nobody answers, and this pass is the `usb-pump` loop, which also feeds the sound output and
-    // reads the keys: a 210 ms clip that opened just before the wait was called stalled, with no frame played (NETDEVLOCK
-    // SR10339, `PLAYCODEC` Opus, `[lag] stall … pump=net pump_ms=2022.4`).
+    crate::smolnet::service_poll(); // NETCLOCK (B335): the stack's idle service — one poll when smoltcp's `poll_delay` ran out or a frame waits, never per pass
+    // LADDERPUMP (NETDEVLOCK SR10339): NOTHING here may wait for a reply. This pass is the `usb-pump` loop, which also feeds the
+    // sound output and reads the keys: a DNS question nobody answered held it 2 s, and a clip that had just opened was called
+    // stalled with no frame played (`PLAYCODEC` Opus, `[lag] stall … pump=net pump_ms=2022.4`). The SOCK rungs and the link
+    // self-test's connections run on the `net-tick` task ([`witness_ladder`]), whatever the link is.
     // SNTPDRV M3: the SNTP hang-off is RETIRED from this driver tick — a NIC driver only moves frames.
     // The client is driven by `crate::net_tick::service_tick()` from the scheduler's 5 s periodic hook
     // (main.rs, beside `emit_load_witness`), so changing the NIC (e1000 / USB Ethernet) cannot lose the clock.
@@ -1363,20 +1362,24 @@ pub fn tx_room() -> Option<bool> {
 }
 
 /// INPUTSTALL2 M3 (rmbp-ledger B388): the smoltcp boot ladder (SOCK-1/2/3/6, SOCK-8) for a boot with NO e1000
-/// (the metal: the USB dongle), driven from the `net-tick` task instead of `service_net`. Flight 24 card 3:
+/// (the metal: the USB dongle), driven from the `net-tick` task instead of `service_net`; since LADDERPUMP on every link. Flight 24 card 3:
 /// the ladder's `pump_until` spins (`SOCK-2` 12:38:52 … `SOCK-3 … REFUSED` 12:39:08) ran inside the
-/// `usb-pump` loop and held its HID step for 16 s after login (`hid_gap_ms=16016`). The e1000 keeps the inline
-/// order (its hand-rolled `poll()` in this function must not race the ladder's pumps). Each rung is its own
+/// `usb-pump` loop and held its HID step for 16 s after login (`hid_gap_ms=16016`). On an e1000
+/// the engine's `poll()` leaves the ring alone while a pump waits (`smolnet::waiting`). Each rung is its own
 /// one-shot latch, so the call is idempotent per tick. R80: the ladder is a test and belongs in `tests`; this
 /// only takes it off the input path.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn witness_ladder() {
     static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    if !ladder_armed() || !crate::boot::services_gate("net") {
+    if !crate::boot::services_gate("net") {
         return;
     }
-    crate::smolnet::witness_tick_dns(); // the one rung an e1000 boot runs here too: its lookup, like the clock's, is no pump's wait
-    if nic_present() {
+    if PROBES_DUE.swap(false, Ordering::AcqRel) {
+        if let Some(nic) = engine().as_mut() {
+            nic.selftest_probes();
+        }
+    }
+    if !ladder_armed() {
         return;
     }
     if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
@@ -1386,11 +1389,19 @@ pub fn witness_ladder() {
     crate::smolnet::witness_tick2();
     crate::smolnet::witness_tick3();
     crate::smolnet::witness_tick6();
+    // SOCK-6 waits for a peer to call: on an e1000 it listens for one second of each pass, or the call would rarely meet it.
+    let end = crate::clock::stack_ms() + 1_000;
+    while nic_present() && crate::smolnet::witness6_open() && crate::clock::stack_ms() < end {
+        crate::smolnet::witness_tick6();
+    }
+    crate::smolnet::witness_tick_dns();
 }
 
+/// The gateway answered the boot link self-test: its connections are due on `net-tick`.
+static PROBES_DUE: AtomicBool = AtomicBool::new(false);
+
 /// INPUTSTALL2 M4 (rmbp-ledger B388, R80 — the seat's ruling): the SOCK ladder is a TEST, so it never runs at
-/// boot. `tests sock` arms it; the next net pass then runs it on the path the NIC dictates (e1000: inline in
-/// [`service_net`], its order unchanged; no e1000: the `net-tick` task via [`witness_ladder`]). Each rung keeps
+/// boot. `tests sock` arms it; the next net pass then runs it on the `net-tick` task ([`witness_ladder`]). Each rung keeps
 /// its own one-shot latch. The lease (`SOCK-5`) is the stack's service, not a rung, and is untouched.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 static LADDER_ARMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -1406,7 +1417,6 @@ pub fn ladder_armed() -> bool {
 pub fn sock_selftest() {
     LADDER_ARMED.store(true, core::sync::atomic::Ordering::Release);
     serial_println!(
-        "[tests] sock armed path={} (INPUTSTALL2/R80: the SOCK ladder runs only when typed; its lines follow on the next net pass)",
-        if nic_present() { "e1000-inline" } else { "net-tick" }
+        "[tests] sock armed path=net-tick (INPUTSTALL2/R80: the SOCK ladder runs only when typed; its lines follow within a minute)"
     );
 }
