@@ -100,13 +100,17 @@ mod live {
         }
     }
 
-    /// Is the program at (`owner`, `tenancy`) the holder?
+    /// Is the program at (`owner`, `tenancy`) the holder, in the session it was started for?
     pub fn is_holder(owner: u64, tenancy: u64) -> bool {
-        owner != 0 && OWNER.load(Acquire) == owner && GEN.load(Acquire) == tenancy
+        owner != 0 && OWNER.load(Acquire) == owner && GEN.load(Acquire) == tenancy && EPOCH.load(Acquire) == session_now()
     }
 
-    pub fn holder_epoch() -> u64 {
-        EPOCH.load(Acquire)
+    /// The live session's epoch: Log Out moves it.
+    fn session_now() -> u64 {
+        #[cfg(feature = "login")]
+        return crate::arch::syscall::session_epoch();
+        #[cfg(not(feature = "login"))]
+        0
     }
 
     pub fn ready() -> bool {
@@ -304,8 +308,9 @@ mod live {
     struct Life {
         /// A session is open: the program should run.
         open: bool,
-        /// When it opened.
+        /// When it opened, and which it is ([`session_now`]).
         opened: u64,
+        epoch: u64,
         /// Starts this session.
         n: u32,
         /// The running program (0 = none).
@@ -324,7 +329,7 @@ mod live {
         taken: u32,
         since: u64,
     }
-    static LIFE: crate::sync::Mutex<Life> = crate::sync::Mutex::new(Life { open: false, opened: 0, n: 0, pid: 0, owner: 0, born: 0, due: 0, delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 });
+    static LIFE: crate::sync::Mutex<Life> = crate::sync::Mutex::new(Life { open: false, opened: 0, epoch: 0, n: 0, pid: 0, owner: 0, born: 0, due: 0, delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 });
     static READY_AT: AtomicU64 = AtomicU64::new(0);
     /// Frames the holder took from its mailbox: the ONLY thing that says it is alive.
     static TAKEN: AtomicU32 = AtomicU32::new(0);
@@ -360,7 +365,7 @@ mod live {
         #[cfg(feature = "login")]
         crate::video::postbox::session_open(crate::fs::users::session_key());
         let mut l = LIFE.lock();
-        *l = Life { open: true, opened: crate::arch::ms(), n: 0, pid: 0, owner: 0, born: 0, due: crate::arch::ms().max(1), delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 };
+        *l = Life { open: true, opened: crate::arch::ms(), epoch: session_now(), n: 0, pid: 0, owner: 0, born: 0, due: crate::arch::ms().max(1), delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 };
     }
 
     /// The session closes: no more starts, and the program ends before the session's sweep runs.
@@ -562,12 +567,16 @@ mod live {
     }
 
     fn start(n: u32, delay: u64) {
+        let epoch = LIFE.lock().epoch;
         // The file is judged again at every session open: a repaired image starts, the same bad one is refused again.
         let got = image().and_then(|(c, b)| judge(&b).map(|d| (c, b, d)).map_err(|(why, d)| {
             serial_println!("[elessar] start refused reason={} sha256={}", why, Hex(&d));
             why
         }));
         let mut l = LIFE.lock();
+        if !l.open || l.epoch != epoch {
+            return; // the session it was read for has closed; the next one's start is its own
+        }
         l.due = 0;
         let (_copy, bytes, digest) = match got {
             Ok(g) => g,
@@ -610,6 +619,15 @@ mod live {
         let r = crate::arch::syscall::spawn_desktop(&bytes);
         let now = crate::arch::ms();
         let mut l = LIFE.lock();
+        if !l.open || l.epoch != epoch || epoch != session_now() {
+            // Log Out crossed the start: the program is ended, and nothing of it is the next session's.
+            drop(l);
+            if let Ok((pid, owner)) = r {
+                finish(pid, owner);
+                said_exit("logout", now);
+            }
+            return;
+        }
         l.n = n;
         l.born = now;
         l.since = now;
@@ -618,13 +636,9 @@ mod live {
             Ok((pid, owner)) => {
                 l.pid = pid;
                 l.owner = owner;
-                let open = l.open;
                 drop(l);
                 serial_println!("[elessar] start n={} delay_ms={} path={} sha256={}", n, delay, super::PATH, Hex(&digest));
                 let _ = event(una_abi::SHELL_EV_SESSION, &[1, (n > 1) as u8]);
-                if !open {
-                    end("logout"); // the session closed while the program was being started
-                }
             }
             Err(why) => {
                 serial_println!("[elessar] start n={} loader={}", n, why);

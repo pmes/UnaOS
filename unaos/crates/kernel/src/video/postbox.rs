@@ -4,7 +4,7 @@
 //! NOTIFYCENTER B622) and `toast.rs` (B395, REFUSALUI B468), whose drawing and rules are ring 3's (`crates/user-elessar`): the queue every producer posts into, the session's journal, the
 //! action a post's button runs, and the glass-launch provenance `Program stopped` reads.
 //!
-//! - **Posting** is QUEUE-ONLY ([`post_full`], [`post_quiet`], [`post`], [`post_answer`]): `try_lock`,
+//! - **Posting** is QUEUE-ONLY ([`post_full`], [`post_quiet`], [`post`], [`post_program`]): `try_lock`,
 //!   no heap, no `wm` — a bus verb, a driver's hot-plug path and a fault handler may all call it. A contended or full queue
 //!   counts a drop.
 //! - **The journal** is the session's posts in memory, oldest first, each with its poster, words, time and READ flag. Its size
