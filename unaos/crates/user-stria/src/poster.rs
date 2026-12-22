@@ -9,7 +9,10 @@
 // Nothing larger than the player admits is decoded: the same budget (budget.rs, media.rs `state`), and a film over it, or one no
 // decoder here fits, answers with its facts alone. A Matroska is opened by its head, so a long film costs its first Cluster.
 //
-// Wire: `:: STRIA: poster path=<p> picture=<w>x<h>|none lines=<n> ms=<n> ::`, or `… refused code=<n>` when the record was not taken.
+// `stria facts <file>` is the same run for the index (the kernel's fs/attrfacts.rs opens no media container): no picture, and a text of
+// `facts` and then `<attribute>=<value>` a line; `unread` when this person may not read the file or the disk failed.
+//
+// Wire: `:: STRIA: poster path=<p> picture=<w>x<h>|none lines=<n> ms=<n> ::`, `:: STRIA: facts path=<p> lines=<n> ms=<n> ::`, or `… refused code=<n>` when the record was not taken.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -27,22 +30,29 @@ const LINES_MAX: usize = 1024;
 /// The packets a head-opened film's frame rate is read from (its table is not walked, so it states no count).
 const RATE_PACKETS: usize = 24;
 
-/// `stria poster <file> <w>x<h>`: the file and the box.
-fn asked() -> Option<(String, usize, usize)> {
+/// `stria poster <file> <w>x<h>`: the file and the box; `stria facts <file>`: the file.
+fn asked() -> Option<(String, Option<(usize, usize)>)> {
     let a = una_abi::args()?;
     let word = |i: usize| a.get(i).and_then(|b| core::str::from_utf8(b).ok());
-    if word(1) != Some("poster") {
-        return None;
-    }
-    let (w, h) = word(3)?.split_once('x')?;
-    Some((String::from(word(2)?), w.parse().ok()?, h.parse().ok()?))
+    let size = match word(1)? {
+        "facts" => None,
+        "poster" => {
+            let (w, h) = word(3)?.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        }
+        _ => return None,
+    };
+    Some((String::from(word(2)?), size))
 }
 
 /// The whole run when this is one: `true`, and the program ends.
 pub fn ran() -> bool {
-    let Some((path, w, h)) = asked() else { return false };
+    let Some((path, size)) = asked() else { return false };
     let t0 = now_ms();
-    let (mut lines, pic) = look(&path, w, h);
+    let (mut lines, pic) = match size {
+        Some((w, h)) => look(&path, w, h),
+        None => (facts(&path).unwrap_or(String::from("unread")), None),
+    };
     let mut end = lines.len().min(LINES_MAX);
     while !lines.is_char_boundary(end) {
         end -= 1;
@@ -66,21 +76,82 @@ pub fn ran() -> bool {
         sleep_ms(20);
         r = append(PATH.as_bytes(), 0, &rec);
     }
-    let mut l = Line::new(b":: STRIA: poster path=");
+    let mut l = Line::new(if size.is_some() { b":: STRIA: poster path=" } else { b":: STRIA: facts path=" });
     l.put(path.as_bytes());
     if let Err(e) = r {
         l.put(b" refused code=").dec(e);
     }
-    if px.is_empty() {
-        l.put(b" picture=none");
-    } else {
-        l.put(b" picture=").dec(pw as i64).put(b"x").dec(ph as i64);
+    match size {
+        None => {}
+        Some(_) if px.is_empty() => {
+            l.put(b" picture=none");
+        }
+        Some(_) => {
+            l.put(b" picture=").dec(pw as i64).put(b"x").dec(ph as i64);
+        }
     }
     l.put(b" lines=").dec(lines.lines().count() as i64).put(b" ms=").dec(now_ms().saturating_sub(t0) as i64).put(b" ::").wire();
     true
 }
 
 type Picture = (usize, usize, Vec<u32>);
+
+/// The index's facts of the file (demux_core and audio_core `facts`, as the kernel took them until STRIACUT). `None`: unread.
+fn facts(path: &str) -> Option<String> {
+    use una_abi::attr_keys as key;
+    let src = Found::new(path).and_then(|f| f.open()).ok()?;
+    let mut out = String::from("facts");
+    let mut put = |k: &str, v: &dyn core::fmt::Display| out.push_str(&alloc::format!("\n{}={}", k, v));
+    if let Some(format) = demux_core::probe(&src.head(16).ok()?) {
+        let d = match open(&src, format, budget::room()) {
+            Ok(d) => Some(d),
+            Err(demux_core::Error::Read(_)) => return None,
+            Err(_) => None,
+        };
+        if let Some(f) = d.and_then(|d| demux_core::facts::facts_in(&d)) {
+            if f.video && f.width > 0 {
+                put(key::MEDIA_WIDTH, &f.width);
+                put(key::MEDIA_HEIGHT, &f.height);
+            }
+            put(key::MEDIA_DURATION_MS, &f.duration_ms);
+            put(key::MEDIA_CODEC, &one_line(&f.codec));
+        }
+    } else if let Some(f) = sound_facts(&src, FACTS_WHOLE).ok()? {
+        if let Some(ms) = f.duration_ms {
+            put(key::MEDIA_DURATION_MS, &ms);
+        }
+        put(key::MEDIA_CODEC, &f.codec);
+        if let Some(t) = f.title {
+            put(key::DOC_TITLE, &one_line(&t));
+        }
+    }
+    Some(out)
+}
+
+/// A bare sound's headers: the file whole up to `whole` bytes, else its head and its tail (an Ogg's length is in its last page).
+fn sound_facts(src: &Src, whole: usize) -> Result<Option<audio_core::AudioFacts>, String> {
+    let len = src.at.len();
+    if len <= whole as u64 {
+        let b = src.head(whole)?;
+        return Ok(audio_core::facts_of(&b, len, &b));
+    }
+    Ok(audio_core::facts_of(&src.head(HEAD_LONG)?, len, &src.part(len.saturating_sub(TAIL_LONG as u64), TAIL_LONG)?))
+}
+const FACTS_WHOLE: usize = 4 << 20;
+const HEAD_LONG: usize = 256 << 10;
+const TAIL_LONG: usize = 64 << 10;
+
+/// Without its control characters, at most 256 bytes (the kernel keeps no more).
+fn one_line(s: &str) -> String {
+    let mut o = String::new();
+    for c in s.chars().filter(|c| !c.is_control()) {
+        if o.len() + c.len_utf8() > 256 {
+            break;
+        }
+        o.push(c);
+    }
+    o
+}
 
 /// The facts (one a line) and the picture of the file at `path`.
 fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {

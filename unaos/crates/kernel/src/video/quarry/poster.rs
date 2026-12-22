@@ -9,6 +9,10 @@
 //! the picture by the one poster rule (`thumb_core::poster::rule`), and writes one record to [`PATH`], which is no file: the
 //! two path-write syscalls hand it to [`take_write`], and only the program started for it may write there.
 //!
+//! THE INDEX'S FACTS come the same way ([`facts`]: `argv = [stria-poster, facts, <file>]`, a record with no picture, its text
+//! `facts` and then `<attribute>=<value>` a line): the kernel parses no media container. A person's Quick Look goes first: it
+//! ends a facts run, which is asked for again.
+//!
 //! BOUNDS. One program at a time, ended after [`RUN_MS`] or when another file is asked for. The record is at most
 //! [`HEAD`] + [`LINES_MAX`] bytes + the picture asked for. The program's image is read [`STEP`] bytes a pass (never the whole file
 //! in one pass of the desktop) and kept for [`KEEP_MS`], so the arrows through a folder of films read it once.
@@ -16,7 +20,7 @@
 //! THE RECORD: `UNAP`, w u16, h u16, the text's length u32, 0 u32; the text (UTF-8, one fact a line); `w * h` pixels
 //! `0xFFRRGGBB`. All little-endian; w = h = 0 = no picture. HAND-KEPT PAIR with user-stria's `poster.rs`.
 //!
-//! Wire, one a file: `[quarry] poster path=<p> picture=<w>x<h>|none lines=<n> ms=<n>`, or `… -> none reason=<why>`.
+//! Wire, one a file: `[quarry] poster path=<p> picture=<w>x<h>|none lines=<n> ms=<n>`, or `… -> none reason=<why>` (a picture's; `attrcols` prints the facts').
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -49,10 +53,23 @@ pub struct Poster {
     pub px: Vec<u32>,
 }
 
+/// What the program is asked for: a picture to fit `(w, h)`, or the index's facts (`None`).
+type Want = Option<(usize, usize)>;
+
+/// What [`facts`] answers.
+pub enum Facts {
+    /// Not yet: ask again on a later pass.
+    Wait,
+    Made(Vec<String>),
+    /// The program ran and said nothing of the file.
+    No(&'static str),
+    /// The program could not be started: no other file would fare better now.
+    NoProgram(&'static str),
+}
+
 struct Job {
     key: Key,
-    w: usize,
-    h: usize,
+    want: Want,
     asked: u64,
     /// The running program: `(pid, slot, since)`.
     run: Option<(u64, u64, u64)>,
@@ -62,6 +79,8 @@ struct Job {
 struct State {
     job: Option<Job>,
     done: Option<(Key, Poster)>,
+    /// The last facts made, until they are taken.
+    facts: Option<(Key, Facts)>,
     /// The program's image as far as it is read, its whole size, its charge, when it was last wanted.
     image: Vec<u8>,
     size: usize,
@@ -87,16 +106,37 @@ pub fn landed() -> u32 {
 pub fn with<R>(key: &(&str, u64, i64), w: usize, h: usize, start: bool, f: impl FnOnce(&Poster) -> R) -> Option<R> {
     let mut g = STATE.lock();
     let s = g.get_or_insert_with(State::default);
-    let same = |k: &Key| k.0 == key.0 && k.1 == key.1 && k.2 == key.2;
-    if let Some((_, p)) = s.done.as_ref().filter(|d| same(&d.0)) {
+    if let Some((_, p)) = s.done.as_ref().filter(|d| same(&d.0, key)) {
         return Some(f(p));
     }
-    if start && !s.job.as_ref().is_some_and(|j| same(&j.key)) {
+    if start && !s.job.as_ref().is_some_and(|j| j.want.is_some() && same(&j.key, key)) {
         end(s);
-        s.job = Some(Job { key: (String::from(key.0), key.1, key.2), w: w.min(u16::MAX as usize), h: h.min(u16::MAX as usize), asked: crate::arch::ms(), run: None });
-        BUSY.store(true, Ordering::Release);
+        ask(s, key, Some((w.min(u16::MAX as usize), h.min(u16::MAX as usize))));
     }
     None
+}
+
+/// The facts of `key` for the index. The program is started for it when nothing else is asked for: one file at a time, each
+/// [`SETTLE_MS`] after it was asked, so a folder of films is a slow row of short runs.
+pub fn facts(key: &(&str, u64, i64)) -> Facts {
+    let mut g = STATE.lock();
+    let s = g.get_or_insert_with(State::default);
+    if let Some((_, r)) = s.facts.take_if(|f| same(&f.0, key)) {
+        return r;
+    }
+    if s.job.is_none() {
+        ask(s, key, None);
+    }
+    Facts::Wait
+}
+
+fn same(k: &Key, key: &(&str, u64, i64)) -> bool {
+    k.0 == key.0 && k.1 == key.1 && k.2 == key.2
+}
+
+fn ask(s: &mut State, key: &(&str, u64, i64), want: Want) {
+    s.job = Some(Job { key: (String::from(key.0), key.1, key.2), want, asked: crate::arch::ms(), run: None });
+    BUSY.store(true, Ordering::Release);
 }
 
 /// Drop the job, its program with it.
@@ -146,6 +186,16 @@ pub fn service() {
     };
     let Some(j) = s.job.as_ref() else { return };
     let (key, ms) = (j.key.clone(), now.saturating_sub(j.asked));
+    if j.want.is_none() {
+        let f = match r {
+            Ok(p) => Facts::Made(p.lines),
+            Err(e) if j.run.is_some() => Facts::No(e),
+            Err(e) => Facts::NoProgram(e),
+        };
+        reap(s);
+        s.facts = Some((key, f));
+        return;
+    }
     let p = match r {
         Ok(p) => {
             let pic = if p.px.is_empty() { String::from("none") } else { alloc::format!("{}x{}", p.w, p.h) };
@@ -203,13 +253,17 @@ fn load(s: &mut State) -> Result<bool, &'static str> {
 fn run(s: &mut State, now: u64) -> Result<(), &'static str> {
     let Some(j) = s.job.as_mut() else { return Ok(()) };
     let mut body = Vec::new();
-    let max = HEAD + LINES_MAX + j.w * j.h * 4;
+    let max = HEAD + LINES_MAX + j.want.map_or(0, |(w, h)| w * h * 4);
     body.try_reserve_exact(max).map_err(|_| "no-memory")?;
     *INBOX.lock() = (max, body);
     WRITER.store(u64::MAX, Ordering::Release);
-    let size = alloc::format!("{}x{}", j.w, j.h);
+    let size = j.want.map(|(w, h)| alloc::format!("{}x{}", w, h));
+    let argv: &[&str] = match &size {
+        Some(z) => &["stria-poster", "poster", &j.key.0, z],
+        None => &["stria-poster", "facts", &j.key.0],
+    };
     // not the program's own path: a run without a window is not the one instance a double-click raises
-    match sc::spawn_user_image_bg_argv(&s.image, &["stria-poster", "poster", &j.key.0, &size]) {
+    match sc::spawn_user_image_bg_argv(&s.image, argv) {
         Ok((pid, slot, _)) => {
             j.run = Some((pid, slot, now));
             WRITER.store(sc::owner_of_launch(slot), Ordering::Release);

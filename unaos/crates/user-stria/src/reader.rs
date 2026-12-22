@@ -220,10 +220,15 @@ impl Src {
 
     /// The file's first bytes (at most `n`).
     pub fn head(&self, n: usize) -> Result<Vec<u8>, String> {
-        let mut b = alloc::vec![0u8; n.min(self.at.len() as usize)];
+        self.part(0, n)
+    }
+
+    /// At most `n` bytes from `from`.
+    pub fn part(&self, from: u64, n: usize) -> Result<Vec<u8>, String> {
+        let mut b = alloc::vec![0u8; self.at.len().saturating_sub(from).min(n as u64) as usize];
         let mut k = 0;
         while k < b.len() {
-            match self.at.read_at(k as u64, &mut b[k..]) {
+            match self.at.read_at(from + k as u64, &mut b[k..]) {
                 Ok(0) => break,
                 Ok(g) => k += g,
                 Err(e) => return Err(alloc::format!("{}", e)),

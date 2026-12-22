@@ -4569,6 +4569,9 @@ pub mod poster {
     pub fn with<R>(_: &(&str, u64, i64), _: usize, _: usize, _: bool, f: impl FnOnce(&Poster) -> R) -> Option<R> {
         Some(f(&Poster { lines: Vec::new(), w: 0, h: 0, px: Vec::new() }))
     }
+    #[allow(dead_code)] // the shape of poster.rs's
+    pub enum Facts { Wait, Made(Vec<String>), No(&'static str), NoProgram(&'static str) }
+    pub fn facts(_: &(&str, u64, i64)) -> Facts { Facts::NoProgram("no-media-program-in-this-build") }
     pub fn service() {}
 }
 
