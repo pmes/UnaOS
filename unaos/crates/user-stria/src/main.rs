@@ -35,7 +35,7 @@
 // against the clock its pass began with, dropped everything (x86 runs 17 to 19: 2 to 5 pictures of 82).
 //
 // TRANSPORT (bar.rs). Under the picture: play/pause, the time, the track (a click seeks there), the speaker (mute) and
-// five volume steps; both slide under a held button. A click on a film's picture plays/pauses. Keys: Space plays/pauses, Left/Right seek 5 s, Up/Down step the volume, `m` mutes, Esc quits.
+// five volume steps (the system's volume: volume.rs); both slide under a held button. A click on a film's picture plays/pauses. Keys: Space plays/pauses, Left/Right seek 5 s, Up/Down step the volume, `m` mutes, Esc quits.
 // The pointer is the one the kernel delivers (AETHERPTR B543: INPUT_EV_MOUSE_ABS in window px) and its shape is asked
 // of the compositor (CURSORSHAPE B550: the hand over a control). Pause CLOSES the sound's stream (nothing queued plays
 // on); resume and seek reopen it at the clock (audio_core's own seek table, demux_core's keyframe seek, the pictures
@@ -79,6 +79,7 @@ mod reader;
 mod selftest;
 mod sys;
 mod ui;
+mod volume;
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -1319,8 +1320,8 @@ fn notice_path() -> Option<String> {
                     }
                 }
             }
-            una_abi::BUS_VERB_PREF_CHANGED => {} // Stria subscribes to no key
-            _ => {} // a reply no ask waits for (Stria asks nothing through `bus_ask` today)
+            una_abi::BUS_VERB_PREF_CHANGED => volume::CHANGED.store(true, core::sync::atomic::Ordering::Release), // the system's volume
+            _ => {} // a reply no ask waits for
         }
     }
 }
@@ -1348,7 +1349,9 @@ pub extern "C" fn _start() -> ! {
             None
         }
     };
-    let mut t = Transport { vol: bar::VOL_MAX, muted: false, ptr: None, buttons: 0, sec: u64::MAX, slide: Slide::None };
+    let mut volume = volume::Volume::open();
+    let (vol, muted) = volume.now();
+    let mut t = Transport { vol, muted, system: volume.system, ptr: None, buttons: 0, sec: u64::MAX, slide: Slide::None };
     // the film leg's fields, waiting for the session to be dropped (R5.1(b)); a film that did not open is film=FAIL
     let mut pending: Option<selftest::FilmFields> = match (&armed, &cur) {
         (Some(_), None) => Some(selftest::FilmFields { verdict: "FAIL", reason: Some("open"), frame_ms: 0, text: String::from("frames=0 audio=none drift_ms=0 late_max_ms=0 dropped=0 clock=wall") }),
@@ -1498,6 +1501,17 @@ pub extern "C" fn _start() -> ! {
                 }
             }
         }
+        let level = volume.pass(now, (t.vol, t.muted), t.slide == Slide::Vol);
+        if let Some(l) = level {
+            (t.vol, t.muted) = l;
+        }
+        if volume.system != t.system {
+            t.system = volume.system; // the bus refused: this program's own gain
+            if let Some(c) = cur.as_mut() {
+                c.play().set_gain(t.gain());
+            }
+        }
+        dirty |= level.is_some();
         menu.tell(now, cur.as_ref().map(|c| c.pos().playing));
         let s = match cur.as_mut() {
             None => {
@@ -1590,6 +1604,8 @@ enum Slide {
 struct Transport {
     vol: i32,
     muted: bool,
+    /// The level is the system's (volume.rs): the mixer's master carries it, and the stream is written at unity.
+    system: bool,
     ptr: Option<(i32, i32)>,
     buttons: u8,
     sec: u64,
@@ -1597,10 +1613,10 @@ struct Transport {
 }
 
 impl Transport {
-    /// The sound's gain (Q8): the volume step, 0 when muted. A new gain reaches the blocks decoded from now on (the
+    /// The sound's gain (Q8): unity while the bar's level is the system's, else the level, 0 when muted. A new gain reaches the blocks decoded from now on (the
     /// stream already holds about a ring of the old one).
     fn gain(&self) -> i32 {
-        if self.muted { 0 } else { self.vol * 256 / bar::VOL_MAX }
+        if self.system { 256 } else if self.muted { 0 } else { self.vol * 256 / bar::VOL_MAX }
     }
 
     /// The wire line of every transport act: `:: STRIA: transport how=<key|click|menu> act=<a> ms=<clock> vol=<v> muted=<0|1> ::`.

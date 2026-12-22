@@ -18,8 +18,10 @@ pub const BAR_H: i32 = 28;
 const BAR_BG: u32 = 0x1C_1C22;
 const TRACK_BG: u32 = 0x3A_3A44;
 const STEP_W: i32 = 8;
-/// The volume scale: 0 (silent) ..= VOL_MAX, two levels per drawn step.
-pub const VOL_MAX: i32 = 10;
+/// The drawn volume steps.
+const STEPS: i32 = 5;
+/// The volume scale: 0 (silent) ..= VOL_MAX, the system's own (volume.rs).
+pub const VOL_MAX: i32 = 16;
 
 /// What a point on the bar is over.
 pub enum Hit {
@@ -53,15 +55,15 @@ impl Geo {
         (x0, self.vol0() - self.px(8))
     }
     fn vol0(&self) -> i32 {
-        self.w - self.px(12 + STEP_W * (VOL_MAX / 2) + 6)
+        self.w - self.px(12 + STEP_W * STEPS + 6)
     }
     fn steps_x(&self) -> i32 {
         self.vol0() + self.px(12)
     }
-    /// The volume a pointer at `x` asks for: the step under it, 0 left of the first.
+    /// The volume a pointer at `x` asks for: 1 ..= VOL_MAX along the steps, 0 left of the first.
     pub fn vol_at(&self, x: i32) -> i32 {
         let d = x - self.steps_x();
-        if d < 0 { 0 } else { ((d / self.px(STEP_W).max(1) + 1) * 2).min(VOL_MAX) }
+        if d < 0 { 0 } else { (d * VOL_MAX / self.px(STEP_W * STEPS).max(1) + 1).min(VOL_MAX) }
     }
     /// The time a pointer at `x` asks for, clamped to the track: a press on it, or a drag begun there.
     pub fn seek_at(&self, x: i32, dur_ms: u64) -> u64 {
@@ -129,9 +131,10 @@ pub fn paint(fb: &mut Surf, s: &Pos, vol: i32, muted: bool) {
             ui::fill(fb, v + d, cy - p(4) + d, k, k, 0xFF_5050);
         }
     }
-    for i in 0..(VOL_MAX / 2) {
+    let on = if vol > 0 && !muted { ((vol * STEPS + VOL_MAX / 2) / VOL_MAX).max(1) } else { 0 };
+    for i in 0..STEPS {
         let h = p(4 + i * 2);
-        let lit = !muted && vol >= (i + 1) * 2;
+        let lit = i < on;
         ui::fill(fb, g.steps_x() + p(i * STEP_W), cy + p(5) - h, p(STEP_W - 3), h, if lit { ACCENT } else { DIM });
     }
 }
@@ -152,7 +155,7 @@ pub fn hit(g: &Geo, x: i32, y: i32, s: &Pos) -> Hit {
     if (g.vol0()..sx - g.px(2)).contains(&x) {
         return Hit::Mute;
     }
-    if (sx..sx + g.px(STEP_W * (VOL_MAX / 2))).contains(&x) {
+    if (sx..sx + g.px(STEP_W * STEPS)).contains(&x) {
         return Hit::Vol(g.vol_at(x));
     }
     Hit::Nothing
