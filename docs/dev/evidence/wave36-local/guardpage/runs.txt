@@ -1,0 +1,43 @@
+STACKGUARDPAGE (LEDGER SR10306) — runs, 2026-12-21, code eed30e80e. Guard pages still mapped.
+
+== Pi, ./arroyo kernel8-test 300, full 300.5 s wall, end-of-run marker seen, rc=1: 127/131 required, 14 forbidden hits (22dd6f347's own capture: 125/129, 15)
+missing: K3-mount PASS, [wc-f] twin PASS, [chrome-truth] verdict PASS, [chrome-truth] exhausted=false
+[mmu] vttbr cpu=0 was=0x0 now=0
+[mmu] vttbr cpu=1 was=0x0 now=0
+[mmu] vttbr cpu=3 was=0x0 now=0
+[mmu] vttbr cpu=2 was=0x0 now=0
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12000 min_task=capstone of=16384 task=capstone -> PASS ::
+[stack] emerg cpu=0 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=1 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=2 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=3 on_emerg=1 nested=1 regs=1 resumed=1
+:: STACKEMERG: cores=4 good=4 -> PASS ::
+[stack] pool slots=90 used=5 peak=16 unguarded=0 returned=1
+:: STACKPOOL: placed=4/4 returned=4/4 unguarded_peak=0 -> PASS ::
+[stack] stackstop: not run. `tests stackstop now` runs it, and it stops the machine.
+[tests] launcher waited 1 ms for the boot battery (STACKFIX)
+
+== virt, ./arroyo test-arm 180 (GICv2, one core), rc=0, complete: never reaches the scheduler, prints no :: STACKS: line
+
+== virt, UNAOS_GICV3=1 UNAOS_VIRT_TICK=1 ./arroyo test-arm 120, rc=0, complete. STACKEMERG and STACKPOOL are not registered on this path: not run at EL2
+[mmu] vttbr mpidr=0x0 was=0x0 now=0
+:: WXAUDIT: wxn=1 wx_pages=0 -> PASS ::
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12640 min_task=sec-probe of=16384 task=sec-probe -> PASS ::
+:: CAPSTONE COMPLETE — all 6 sync primitives verified in one boot ::
+
+== Pi, typed (UNAOS_TESTS_AT_BOOT= UNAOS_K8T_ASSERT=0, 100 s wall): tests stackstop, then tests stackstop now. via=test: no real overrun
+[stack] stackstop: not run. `tests stackstop now` runs it, and it stops the machine.
+:: TESTS: stackstop -> SKIP reason=no-verdict ::
+:: TESTS: ran=1 pass=0 fail=0 failed=[] skipped=[stackstop] ::
+:: [midden] cmd="tests stackstop now" -> Host verb=tests ::
+:: TESTS: run stackstop ::
+[stack] stackstop: the machine stops here
+[stack] OVERFLOW task=render:71 stack=0xb0ee00..0xb16e00 size=32768 fault=0xb0dff8 pc=0x2649ec depth=36360 via=test cpu=1 stopped=3/3 -> machine stopped
+UnaOS stopped.
+The kernel task "render" ran past the end of its stack.
+Turn the power off and on to start again.
+:: STACKS: traversed=1 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12016 min_task=capstone of=32768 task=render -> FAIL ::
+[stack] EMERGENCY SPENT cpu=1 sp=0xa0a200 stack=0xa0a000..0xa0e000 pc=0x2656b0 fault=0x803ff0 esr=0xf2005e02 stopped=3/3 -> core halted
+UnaOS stopped.
+The kernel failed again while it was reporting a failure.
+Turn the power off and on to start again.
