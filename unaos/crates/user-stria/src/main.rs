@@ -331,7 +331,6 @@ pub struct Session {
     next: Option<u64>,
     pend: Vec<u32>,
     skip_until: u64,
-    prefixed: Vec<u8>,
     // the sound
     sound: Option<Sound>,
     share: Option<Demuxer>,
@@ -418,7 +417,6 @@ impl Session {
             next: None,
             pend: alloc::vec![0; VID_W * VID_H],
             skip_until: 0,
-            prefixed: Vec::new(),
             sound: None,
             share: None,
             file: None,
@@ -709,13 +707,8 @@ impl Session {
             }
         };
         let (data, pts_ns): (&[u8], i64) = match &pkt {
-            Some(p) if vt.frame_prefix.is_empty() => (p.data.as_slice(), vt.to_ns(p.pts)),
-            Some(p) => {
-                self.prefixed.clear();
-                self.prefixed.extend_from_slice(&vt.frame_prefix);
-                self.prefixed.extend_from_slice(&p.data);
-                (self.prefixed.as_slice(), vt.to_ns(p.pts))
-            }
+            // the payload whole: demux_core has put a header-stripped track's `frame_prefix` in front (tests/stripped.rs)
+            Some(p) => (p.data.as_slice(), vt.to_ns(p.pts)),
             None => {
                 self.v_eos = true;
                 (&[] as &[u8], 0)
