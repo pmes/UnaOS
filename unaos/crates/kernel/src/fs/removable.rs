@@ -48,6 +48,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering}
 use crate::sync::Mutex;
 
 use crate::fs::fat::{self, BlockSource};
+use crate::fs::mountcache::DiskId;
 
 /// One removable volume currently mounted under `/volumes`.
 #[derive(Clone)]
@@ -56,7 +57,6 @@ struct RemVol {
     ix: usize,
     /// The enumerator's identity — a replug lands on a new slot and reads as a new disk.
     slot_id: u8,
-    num_blocks: u64,
     /// The unique leaf under `/volumes`.
     name: String,
     /// `fat16` / `fat32` / `exfat` (EXFAT, B392).
@@ -71,7 +71,7 @@ struct RemVol {
     st: Arc<VolState>,
     /// REMFAT C4 (SR10272): this mount's number, from [`MOUNT_SEQ`]; a remount (a clone card, the same card back)
     /// gets a new one, so an armed immediate delete never carries over to it.
-    mount_gen: u64, disk: crate::fs::mountcache::DiskId, // SR10302: the very disk it was mounted from
+    mount_gen: u64, disk: DiskId, // SR10302: the very disk it was mounted from
 }
 /// REMFAT C4: the mount numbers handed out (`RemVol::mount_gen`).
 static MOUNT_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -85,8 +85,8 @@ impl RemVol {
 /// The live removable mounts. Touched only from the main loop ([`service`]) and the per-verb table
 /// builder ([`bind`]); never from an interrupt handler.
 static MOUNTED: crate::sync::Tracked<Vec<RemVol>> = crate::sync::Tracked::new(Vec::new(), crate::fs::mountcache::changed); // SR10302: every write to it is a change the mount table is rebuilt for
-/// Disks seen but not mountable: `(slot_id, num_blocks)`, so a no-FAT card is said once per insert.
-static REFUSED: Mutex<Vec<(u8, u64)>> = Mutex::new(Vec::new());
+/// Disks seen but not mountable, so a no-FAT card is said once per insert.
+static REFUSED: Mutex<Vec<DiskId>> = Mutex::new(Vec::new());
 /// The `USB_PUBLISH_GEN` this module last reconciled against. `u64::MAX` = never.
 static SEEN_GEN: AtomicU64 = AtomicU64::new(u64::MAX);
 /// Witness facts.
@@ -205,7 +205,7 @@ fn reconcile() {
     // reader): that one is `/`, `/boot`, never a removable volume.
     let survey = crate::fs::bootdisk::survey();
     let root_dev = survey.root.as_ref().and_then(|f| fat::source_device(f.source));
-    let mut live: Vec<(usize, crate::fs::mountcache::DiskId)> = Vec::new();
+    let mut live: Vec<(usize, DiskId)> = Vec::new();
     for ix in 0..crate::drivers::block::MAX_USB_DISKS {
         if let Some(d) = crate::fs::mountcache::usb_id(ix) {
             if root_dev.map(|r| r.slot_id != 0 && r.slot_id == d.slot_id && r.num_blocks == d.num_blocks).unwrap_or(false) {
@@ -240,7 +240,8 @@ fn reconcile() {
         serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); crate::video::notify(b"quarry", b"Disk ejected", alloc::format!("{} was removed", v.name).as_bytes(), b"", 0, b""); // NOTIFY (B418): the detach is a notification
         changed = true;
     }
-    REFUSED.lock().retain(|(s, n)| live.iter().any(|(_, d)| d.slot_id == *s && d.num_blocks == *n));
+    REFUSED.lock().retain(|d| d.here());
+    EJECTED.lock().retain(|d| d.here());
 
     let mut used = fixed_names(&survey);
     for v in MOUNTED.lock().iter() {
@@ -251,7 +252,7 @@ fn reconcile() {
     }
     for (ix, d) in live.iter() {
         let held = MOUNTED.lock().iter().any(|v| v.disk == *d) || RESOLVING.lock().iter().any(|(v, _, _)| v.disk == *d); // MOVEWIN R2 (M7): a volume in its resolve is not mounted twice
-        let refused = REFUSED.lock().iter().any(|(s, n)| *s == d.slot_id && *n == d.num_blocks) || ejected(d.slot_id, d.num_blocks); // QUARRY3 (B413): an ejected disk stays unmounted until it is replugged
+        let refused = REFUSED.lock().contains(d) || EJECTED.lock().contains(d); // QUARRY3 (B413): an ejected disk stays unmounted until it is replugged
         if held || refused {
             continue;
         }
@@ -282,7 +283,7 @@ fn reconcile() {
                     // MOVEWIN R2 (M7): a FAT stick that arrived dirty is resolved BEFORE it enters MOUNTED, in a task (this is
                     // the x86 main loop, which must stay unmasked and lock-free); the task publishes the mount after it.
                     serial_println!("[volumes] resolving /volumes/{} source={} slot={} fs={} came_dirty=1 ::", uniq, src.name(), d.slot_id, kind);
-                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }, false, now));
+                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }, false, now));
                     crate::arch::sched::spawn("fat-resolve", resolve_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
                     continue;
                 }
@@ -290,7 +291,7 @@ fn reconcile() {
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
+                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
                 changed = true;
             }
             Err(e) => {
@@ -304,7 +305,7 @@ fn reconcile() {
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, disk: *d, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418)
+                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); // NOTIFY (B418)
                     changed = true;
                     continue;
                 }
@@ -317,7 +318,7 @@ fn reconcile() {
                     "[volumes] not mounted source={} slot={} fs={} part_type={} reason={} ::",
                     src.name(), d.slot_id, kind, ty, reason
                 );
-                REFUSED.lock().push((d.slot_id, d.num_blocks));
+                REFUSED.lock().push(*d);
                 changed = true;
             }
         }
@@ -380,13 +381,9 @@ pub fn exfat_mounts() -> Vec<(usize, String)> {
 
 // ── QUARRY3 (rmbp-ledger B413) — the sidebar's Locations and its eject ──────────────────────────────
 
-/// Disks the person ejected while they stay inserted: `(slot_id, num_blocks)`. A replug is a new slot id and
-/// mounts fresh; the list is bounded (the oldest record goes first).
-static EJECTED: Mutex<Vec<(u8, u64)>> = Mutex::new(Vec::new());
-
-fn ejected(slot_id: u8, num_blocks: u64) -> bool {
-    EJECTED.lock().iter().any(|(s, n)| *s == slot_id && *n == num_blocks)
-}
+/// Disks the person ejected while they stay inserted. A replug is another [`DiskId`] and mounts fresh; [`reconcile`]
+/// drops the record when the disk leaves, and the list is bounded (the oldest record goes first).
+static EJECTED: Mutex<Vec<DiskId>> = Mutex::new(Vec::new());
 
 /// The removable volumes mounted now — their leaves under `/volumes` (Quarry's sidebar marks them ejectable).
 pub fn mounted_names() -> Vec<String> {
@@ -408,7 +405,7 @@ pub fn eject(name: &str) -> bool {
         if e.len() >= 8 {
             e.remove(0);
         }
-        e.push((v.slot_id, v.num_blocks));
+        e.push(v.disk);
     }
     // UNPLUG (B703) M2: safe removal. The mount is already out of MOUNTED (no new per-verb table binds it), so
     // the flush is the last writer: the deferred dir entry, then FAT[1]'s clean bit set back in every FAT copy
@@ -721,7 +718,7 @@ fn resolve_overdue() {
         out
     };
     for v in dropped {
-        REFUSED.lock().push((v.slot_id, v.num_blocks));
+        REFUSED.lock().push(v.disk);
         serial_println!("[volumes] not mounted /volumes/{} reason=resolve-task-never-ran waited_ms>{} slot={} :: The disk could not be checked and was not mounted.", v.name, RESOLVE_START_MS, v.slot_id);
         crate::video::notify(b"quarry", b"Disk not mounted", b"The disk could not be checked and was not mounted.", b"", 0, b"");
     }
@@ -757,7 +754,7 @@ fn resolve_task(_: usize) {
         {
             let mut r = RESOLVING.lock();
             MOUNTED.lock().push(v.clone());
-            r.retain(|(x, _, _)| !(x.ix == v.ix && x.slot_id == v.slot_id && x.num_blocks == v.num_blocks));
+            r.retain(|(x, _, _)| x.disk != v.disk);
         }
         crate::fs::NS_GEN.fetch_add(1, Ordering::Release);
         SEEN_GEN.store(u64::MAX, Ordering::Release); // the next `service` pass reconciles against the live registry
