@@ -199,6 +199,31 @@ fn a_partial_cut_across_a_cylinder_is_the_closed_form() {
     one_body_volume(&rod_cut(0.0, 10.0), "rod", "top", PI * 25.0 * 20.0 - PI * 25.0 * 10.0 / 2.0, PIN);
 }
 
+/// A failed cut HOLDS its body: a later cut into it waits as `Upstream`, and the held body is not drawn. The check SR1559's
+/// rewrite of this test dropped with the partial cut's refusal, put back (SR1572) on a body still refused today: a hole
+/// r 2 drilled ACROSS the r 5 rod (two cylinders whose axes cross, owed CUT-CROSS SR1562).
+#[test]
+fn a_cut_brep_core_does_not_support_holds_the_body_for_later_cuts() {
+    let across = "sketch s2 o=[-10 0 10] z=[1 0 0] x=[0 1 0]\npoint s2p sketch=s2 x=0 y=0\ncircle s2o sketch=s2 centre=s2p r=2\n\
+                  extrude top sketch=s2 outer=s2o dir=[1 0 0] length=20 as=cut into=rod\n";
+    let text = format!(
+        "{HEAD}{}{}{across}{}{}",
+        disc("s1", 0.0, 0.0, 0.0, 5.0),
+        ex("rod", "s1", "s1o", 20.0, ""),
+        rect("s3", 10.0, -10.0, -10.0, 10.0, 10.0),
+        ex("again", "s3", "s3l1", 15.0, " as=cut into=rod")
+    );
+    let d = canonical(&text);
+    let r = replay(&d, d.tol);
+    let line = |id: &str| (d.stmts.iter().position(|s| s.id() == Some(id)).unwrap() + 2) as u32;
+    assert_eq!(r.failures.len(), 2, "{:?}", r.failures);
+    assert_eq!((r.failures[0].line, r.failures[0].id.as_str()), (line("top"), "top"));
+    let kind = brep_core::SurfaceKind::Cylinder;
+    assert_eq!(r.failures[0].fault, Fault::Brep(brep_core::Refusal::NotClosedForm { a: kind, b: kind }));
+    assert_eq!(r.failures[1], doc_core::Failure { line: line("again"), id: "again".into(), fault: Fault::Upstream("top".into()) });
+    assert!(r.bodies.is_empty(), "the held body is not drawn");
+}
+
 #[test]
 fn the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies() {
     for text in [through_hole(), boss(), common(), two_bodies(-1.0, 12.0, "difference")] {
