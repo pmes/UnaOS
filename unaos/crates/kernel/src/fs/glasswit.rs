@@ -90,6 +90,7 @@ fn make(name: &[u8], pw: &[u8]) -> Result<String, &'static str> {
 
 /// The witness (see the module note). Called at the end of `pathwit::selftest`.
 pub fn selftest() {
+    let _ = crate::fs::pathauth::glasswit_lift(); // these legs act as real people, never as a fixture
     let mt = crate::shell::vfs_mount_table();
     let root = mt.volume_name("/").unwrap_or_else(|_| String::from("-"));
     if users::user_count() == 0 {

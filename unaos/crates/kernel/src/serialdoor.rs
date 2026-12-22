@@ -173,12 +173,15 @@ mod imp {
                 let task = crate::shelltask::routed(&line);
                 LAST_TASK.store(task, Release);
                 serial_println!("[serialdoor] line verb={} -> shell(headless) on={}", v, if task { "task" } else { "render" });
-                if crate::shelltask::submit(&line, con) {
+                if crate::shelltask::submit_wire(&line, con) {
                     return;
                 }
-                scratch(|pal| {
-                    let _ = crate::origin::with(crate::origin::Origin::Door, || crate::shell::dispatch_command(&line, con, pal));
-                });
+                {
+                    let _wire = crate::fs::pathauth::WireMark::enter(); // QUARRYPRINCIPAL C2 (SR10295): this line came over the serial wire
+                    scratch(|pal| {
+                        let _ = crate::origin::with(crate::origin::Origin::Door, || crate::shell::dispatch_command(&line, con, pal));
+                    });
+                }
                 crate::pwwire::refresh();
                 con.drain_output();
             }

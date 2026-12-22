@@ -4611,7 +4611,7 @@ fn native_say_doubt(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: 
 
 /// [`native_write_authz`] for a door that is changing the object now.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn native_write_or_say(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, want: pathauth_core::Want, path: Option<&str>) -> Result<(), VfsError> {
+pub(crate) fn native_write_or_say(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, want: pathauth_core::Want, path: Option<&str>) -> Result<(), VfsError> {
     let r = native_write_authz(fs, id, principal, want, path);
     if r == Err(VfsError::Denied) {
         native_say_doubt(fs, id, principal, path);
@@ -4633,5 +4633,25 @@ impl MountTable {
             }
         }
         let _ = (path, principal);
+    }
+}
+
+impl MountTable {
+    /// QUARRYPRINCIPAL C2 (SR10295): could the row that governs `path` not be decided (a Doubt), so that a refusal there
+    /// is "its permissions could not be checked" and not "you don't have permission"? Asked for the words only.
+    pub fn doubt_at(&self, path: &str) -> bool {
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        if self.volume_id(path).ok().flatten() == Some(NATIVE_VOL) {
+            if let Ok(abs) = native_volume_abs(self, path) {
+                return crate::fs::unafs::with_unafs_read(|fs| {
+                    let Ok(id) = fs.resolve_path(&abs) else { return false };
+                    let Ok(ino) = fs.read_inode(id) else { return false };
+                    matches!(crate::fs::unafs::effective_row(fs, &ino, Some(&abs)), crate::fs::unafs::EffRow::Doubt)
+                })
+                .unwrap_or(false);
+            }
+        }
+        let _ = path;
+        false
     }
 }

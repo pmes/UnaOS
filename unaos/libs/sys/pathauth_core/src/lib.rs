@@ -965,6 +965,59 @@ pub fn notice_fits(n: &Notice) -> bool {
         && n.text.split('\n').all(|l| !l.is_empty() && ascii(l) && len(l) <= width)
 }
 
+// ── QUARRYPRINCIPAL C2 (LEDGER SR10295): who a line or a press at the glass acts as ──────────────────────────────────
+
+/// Why the glass has no principal to act as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GlassWhy {
+    /// The login or lock screen is up.
+    Screen,
+    /// Nobody is logged in.
+    NoSession,
+}
+
+impl GlassWhy {
+    /// The wire's word.
+    pub fn word(self) -> &'static str {
+        match self {
+            GlassWhy::Screen => "screen",
+            GlassWhy::NoSession => "no-session",
+        }
+    }
+    /// The words a person reads.
+    pub fn clause(self) -> &'static str {
+        match self {
+            GlassWhy::Screen => "the screen is locked",
+            GlassWhy::NoSession => "no one is logged in",
+        }
+    }
+}
+
+/// The principal of the person at the glass. A build with no accounts, or with no login screen, has one console: the
+/// machine's own, and it is the kernel. Otherwise: nobody while the screen is up, then the session's
+/// `user:<name>#<uid>`, then `anon` in the root session, else nobody.
+pub fn glass_principal(login_built: bool, screen_built: bool, screen_up: bool, session: Option<&str>, root_live: bool) -> Result<&str, GlassWhy> {
+    if !login_built || !screen_built {
+        return Ok("kernel");
+    }
+    if screen_up {
+        return Err(GlassWhy::Screen);
+    }
+    match session {
+        Some(s) => Ok(s),
+        None if root_live => Ok("anon"),
+        None => Err(GlassWhy::NoSession),
+    }
+}
+
+/// The wire mark's rest value: no line of the serial wire is running.
+pub const WIRE_NONE: u64 = u64::MAX;
+
+/// Is `cur` the task running a wire line? An unknown task (`None`), the rest value and id 0 never are.
+pub fn is_wire(mark: u64, cur: Option<u64>) -> bool {
+    mark != WIRE_NONE && mark != 0 && cur == Some(mark)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -992,6 +1045,28 @@ mod tests {
         for n in [MACHINE_OWNER, SYSTEM_OWNER, SCRATCH_OWNER] {
             assert!(reserved_name(n.as_bytes()));
         }
+    }
+
+    /// QUARRYPRINCIPAL C2 (SR10295): the six arms, and the two builds whose console is the machine's.
+    #[test]
+    fn the_glass_is_the_person() {
+        let g = glass_principal;
+        assert_eq!(g(false, true, false, None, false), Ok("kernel"));
+        assert_eq!(g(true, false, false, Some(UNA), false), Ok("kernel"));
+        assert_eq!(g(true, false, true, None, false), Ok("kernel"));
+        assert_eq!(g(true, true, true, Some(UNA), true), Err(GlassWhy::Screen));
+        assert_eq!(g(true, true, false, Some(UNA), true), Ok(UNA));
+        assert_eq!(g(true, true, false, None, true), Ok("anon"));
+        assert_eq!(g(true, true, false, None, false), Err(GlassWhy::NoSession));
+    }
+
+    /// QUARRYPRINCIPAL C2 (SR10295): the mark fails closed.
+    #[test]
+    fn only_the_marked_task_is_the_wire() {
+        for (m, c) in [(WIRE_NONE, Some(5)), (WIRE_NONE, None), (0, Some(0)), (0, None), (5, None), (5, Some(6)), (WIRE_NONE, Some(WIRE_NONE))] {
+            assert!(!is_wire(m, c), "{m} {c:?}");
+        }
+        assert!(is_wire(5, Some(5)));
     }
 
     const ANON: &str = "anon";

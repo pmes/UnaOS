@@ -731,3 +731,437 @@ pub fn say_doubt(id: u64, principal: &str) {
 pub fn pathwit_doubt_said(id: u64) -> bool {
     crate::arch::without_interrupts(|| DOUBT_SAID.lock().contains(&id))
 }
+
+// =====================================================================================================================
+// QUARRYPRINCIPAL C2 (LEDGER SR10295) — the desktop and the shell act AS the person at the glass.
+//
+// `Actor` is one mount table, one principal and the session generation it was made in. `video/`, `shell.rs` and
+// `drivers/hda_play.rs` reach files only through one (`unaos/scripts/glassauth-gate.sh` holds that), so a surface
+// cannot forget whose access it is using. Three constructors: `person()` for every glass road, `for_line()` for a line
+// of the shell (the kernel when the line came over the serial wire: the machine's console, a seat decision the owner
+// may overrule), `kernel()` for the call sites the gate's allow-list names one by one.
+// =====================================================================================================================
+
+/// Why no handle was made: the login or lock screen is up, or nobody is logged in.
+pub use pathauth_core::GlassWhy as Refused;
+
+/// See the banner above. A handle is used by one task at a time.
+pub struct Actor {
+    mt: crate::fs::vfs::MountTable,
+    who: alloc::string::String,
+    /// The login generation a PERSON's handle was made in; `None` for the kernel's, which no logout ends.
+    born: Option<u32>,
+}
+
+// SAFETY: `MountTable` is not `Send` only because it owns `Box<dyn VfsBackend>` and the trait has no `Send` bound; every
+// backend is plain owned data (names, a block source) with no thread-bound state. A handle has one owner at a time: it
+// is MOVED between tasks (into an export, a capture, a sound stream) and never shared, which is why it is not `Sync`.
+unsafe impl Send for Actor {}
+
+/// Is the login screen part of this build?
+const SCREEN_BUILT: bool = cfg!(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")));
+
+/// The login generation now (0 without `login`: it never moves).
+pub fn session_gen() -> u32 {
+    #[cfg(feature = "login")]
+    return crate::fs::users::SESSION_GEN.load(core::sync::atomic::Ordering::Acquire);
+    #[cfg(not(feature = "login"))]
+    0
+}
+
+/// `[glassauth] refused reason=…`, once per reason per boot.
+fn say_glass_refused(reason: &'static str, who: &str, path: &str) {
+    static SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    let bit = match reason {
+        "screen" => 1,
+        "no-session" => 2,
+        _ => 4,
+    };
+    if SAID.fetch_or(bit, core::sync::atomic::Ordering::AcqRel) & bit == 0 {
+        serial_println!("[glassauth] refused reason={} who={} path={} (said once per boot)", reason, who, path);
+    }
+}
+
+impl From<Refused> for VfsError {
+    fn from(_: Refused) -> VfsError {
+        VfsError::Denied
+    }
+}
+
+impl Actor {
+    /// The person at the glass (`pathauth_core::glass_principal`). It never asks about the serial wire: a latch that a
+    /// wire line set drains here as the person, or is refused under the screen.
+    pub fn person() -> Result<Actor, Refused> {
+        if fixture_now() {
+            return Ok(Actor::kernel()); // a fixture's own body, on its own task ([`FixtureMark`])
+        }
+        let born = session_gen(); // read first: a login or logout between this and the name ends the handle at its first use
+        #[cfg(feature = "login")]
+        let (up, session, root) = (crate::fs::users::screen_up(), session_principal(), crate::fs::users::root_session());
+        #[cfg(not(feature = "login"))]
+        let (up, session, root): (bool, Option<alloc::string::String>, bool) = (false, None, false);
+        match pathauth_core::glass_principal(cfg!(feature = "login"), SCREEN_BUILT, up, session.as_deref(), root) {
+            Ok(who) if who == crate::fs::vfs::KERNEL_PRINCIPAL => Ok(Actor::kernel()),
+            Ok(who) => Ok(Actor { mt: crate::shell::vfs_mount_table(), who: alloc::string::String::from(who), born: Some(born) }),
+            Err(why) => {
+                say_glass_refused(why.word(), "-", "-");
+                Err(why)
+            }
+        }
+    }
+
+    /// Whoever typed the shell line now running: the kernel for a line of the serial wire, else the person.
+    pub fn for_line() -> Result<Actor, Refused> {
+        if wire_now() { Ok(Actor::kernel()) } else { Actor::person() }
+    }
+
+    /// The kernel. Every call site outside `fs/` is an entry of `unaos/scripts/glassauth-allow.txt` with its reason.
+    pub fn kernel() -> Actor {
+        Actor { mt: crate::shell::vfs_mount_table(), who: alloc::string::String::from(crate::fs::vfs::KERNEL_PRINCIPAL), born: None }
+    }
+
+    /// The principal's spelling (`kernel`, `anon`, `user:<name>#<uid>`).
+    pub fn who(&self) -> &str {
+        &self.who
+    }
+
+    pub fn is_kernel(&self) -> bool {
+        self.born.is_none()
+    }
+
+    /// The login generation of a person's handle (`None`: the kernel's, which logout leaves alone).
+    pub fn session(&self) -> Option<u32> {
+        self.born
+    }
+
+    /// A second handle of the same person and session, for a job on another task. It is as ended as this one.
+    pub fn again(&self) -> Actor {
+        Actor { mt: crate::shell::vfs_mount_table(), who: self.who.clone(), born: self.born }
+    }
+
+    /// Has this person's session ended?
+    pub fn ended(&self) -> bool {
+        self.born.is_some_and(|g| g != session_gen())
+    }
+
+    /// Asked first by every verb: a person's handle is refused once the session it was made in is over.
+    fn live(&self, path: &str) -> Result<(), VfsError> {
+        if self.ended() {
+            say_glass_refused("ended", &self.who, path);
+            return Err(VfsError::Denied);
+        }
+        Ok(())
+    }
+
+    /// An absent name under a folder the person may not list answers as a refusal ([`hide_absent`]).
+    fn hide(&self, path: &str, e: VfsError) -> VfsError {
+        match e {
+            VfsError::NoSuchPath if hide_absent(&self.mt, path, &self.who, una_abi::ENOENT) == una_abi::EACCES => VfsError::Denied,
+            VfsError::NotADirectory if hide_absent(&self.mt, path, &self.who, una_abi::ENOTDIR) == una_abi::EACCES => VfsError::Denied,
+            e => e,
+        }
+    }
+
+    // ── reads ──
+
+    pub fn stat(&self, path: &str) -> Result<crate::fs::vfs::Stat, VfsError> {
+        if self.is_kernel() {
+            return self.mt.stat(path);
+        }
+        self.live(path)?;
+        self.mt.open_read(path, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    pub fn read(&self, path: &str, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
+        if self.is_kernel() {
+            return self.mt.read(path, off, len);
+        }
+        self.live(path)?;
+        self.mt.read_as(path, &self.who, off, len, u64::MAX).map(|r| r.1).map_err(|e| self.hide(path, e))
+    }
+
+    /// The entries of a folder the principal may read, without the names it may not.
+    pub fn read_dir(&self, path: &str) -> Result<Vec<crate::fs::vfs::DirEnt>, VfsError> {
+        if self.is_kernel() {
+            return self.mt.read_dir(path);
+        }
+        self.live(path)?;
+        self.mt.list_as(path, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    pub fn get_attr(&self, path: &str, key: &str) -> Result<crate::fs::vfs::AttrValue, VfsError> {
+        self.live(path)?;
+        self.mt.get_attr(path, key, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    pub fn list_attrs(&self, path: &str) -> Result<Vec<(alloc::string::String, crate::fs::vfs::AttrValue)>, VfsError> {
+        self.live(path)?;
+        self.mt.list_attrs(path, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    pub fn query(&self, expr: &str) -> Result<Vec<(u64, alloc::string::String)>, VfsError> {
+        self.live(expr)?;
+        self.mt.query(expr, &self.who)
+    }
+
+    // ── writes ──
+
+    pub fn create(&self, path: &str, kind: crate::fs::vfs::NodeKind) -> Result<crate::fs::vfs::Stat, VfsError> {
+        self.live(path)?;
+        self.mt.create(path, kind, &self.who)
+    }
+
+    pub fn write(&self, path: &str, off: u64, data: &[u8]) -> Result<usize, VfsError> {
+        self.live(path)?;
+        self.mt.write(path, off, data, &self.who)
+    }
+
+    pub fn write_all_at(&self, path: &str, off: u64, data: &[u8]) -> Result<usize, VfsError> {
+        self.live(path)?;
+        self.mt.write_all_at(path, off, data, &self.who)
+    }
+
+    pub fn put_file(&self, path: &str, data: &[u8]) -> Result<usize, VfsError> {
+        self.live(path)?;
+        self.mt.put_file(path, data, &self.who)
+    }
+
+    pub fn put_file_atomic(&self, path: &str, data: &[u8]) -> Result<bool, VfsError> {
+        self.live(path)?;
+        self.mt.put_file_atomic(path, data, &self.who)
+    }
+
+    pub fn truncate(&self, path: &str, size: u64) -> Result<(), VfsError> {
+        self.live(path)?;
+        self.mt.truncate(path, size, &self.who)
+    }
+
+    pub fn unlink(&self, path: &str) -> Result<(), VfsError> {
+        self.live(path)?;
+        self.mt.unlink(path, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    pub fn remove_dir(&self, path: &str) -> Result<(), VfsError> {
+        self.live(path)?;
+        self.mt.remove_dir(path, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    pub fn rename(&self, from: &str, to: &str) -> Result<(), VfsError> {
+        self.live(from)?;
+        self.mt.rename(from, to, &self.who).map_err(|e| self.hide(from, e))
+    }
+
+    pub fn set_attr(&self, path: &str, key: &str, v: crate::fs::vfs::AttrValue) -> Result<(), VfsError> {
+        self.live(path)?;
+        self.mt.set_attr(path, key, v, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    pub fn set_attrs(&self, path: &str, kv: &[(alloc::string::String, Option<crate::fs::vfs::AttrValue>)]) -> Result<(), VfsError> {
+        self.live(path)?;
+        self.mt.set_attrs(path, kv, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    pub fn remove_attr(&self, path: &str, key: &str) -> Result<(), VfsError> {
+        self.live(path)?;
+        self.mt.remove_attr(path, key, &self.who).map_err(|e| self.hide(path, e))
+    }
+
+    /// May the principal write `path` (an existing object: change it; an absent one: make it)?
+    pub fn may_write(&self, path: &str) -> bool {
+        self.live(path).is_ok() && may_write_at(&self.mt, path, &self.who, Intent::Object)
+    }
+
+    // ── versions: the volume is resolved once, the object found, asked and used in one hold ──
+
+    /// `(seq, replaced-at, size)` of every kept version, newest first. `Unsupported`: the volume keeps none.
+    pub fn versions(&self, path: &str) -> Result<Vec<(u64, u64, u64)>, VfsError> {
+        self.live(path)?;
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        return crate::fs::unafs::versions_as(&self.mt, path, &self.who).map_err(|e| self.hide(path, e));
+        #[allow(unreachable_code)]
+        Err(VfsError::Unsupported)
+    }
+
+    /// The whole contents of the version stamped `seq`.
+    pub fn read_version(&self, path: &str, seq: u64) -> Result<Vec<u8>, VfsError> {
+        self.live(path)?;
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        return crate::fs::unafs::read_version_as(&self.mt, path, &self.who, seq).map_err(|e| self.hide(path, e));
+        #[allow(unreachable_code)]
+        { let _ = seq; Err(VfsError::Unsupported) }
+    }
+
+    /// Make the version stamped `seq` the contents again: its replaced-at time.
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    pub fn restore_version(&self, path: &str, seq: u64) -> Result<u64, crate::fs::unafs::RestoreErr> {
+        self.live(path)?;
+        crate::fs::unafs::restore_version_as(&self.mt, path, &self.who, seq)
+    }
+
+    // ── the namespace (names of mounts, never contents) ──
+
+    pub fn prefixes(&self) -> Vec<alloc::string::String> {
+        self.mt.prefixes().iter().map(|p| alloc::string::String::from(*p)).collect()
+    }
+
+    pub fn volume_name(&self, path: &str) -> Result<alloc::string::String, VfsError> {
+        self.mt.volume_name(path)
+    }
+
+    pub fn volume_id(&self, path: &str) -> Result<Option<u64>, VfsError> {
+        self.mt.volume_id(path)
+    }
+
+    pub fn same_volume(&self, a: &str, b: &str) -> Result<bool, VfsError> {
+        self.mt.same_volume(a, b)
+    }
+
+    pub fn write_veto(&self, path: &str) -> Result<Option<&'static str>, VfsError> {
+        self.mt.write_veto(path)
+    }
+
+    // ── facts about a file, given only after the principal may read it (what kind it is, what opens it) ──
+
+    pub fn type_of(&self, path: &str) -> Result<(alloc::string::String, crate::fs::filetype::Source), VfsError> {
+        self.stat(path)?;
+        Ok(crate::fs::filetype::type_of_in(&self.mt, path))
+    }
+
+    pub fn opener_for(&self, path: &str, mime: &str) -> Result<(alloc::string::String, &'static str), VfsError> {
+        self.stat(path)?;
+        Ok(crate::fs::assoc::opener_for_in(&self.mt, path, mime))
+    }
+
+    // ── words ──
+
+    /// Why `e` refused `path`, as a clause a person reads.
+    pub fn why(&self, path: &str, e: &VfsError) -> &'static str {
+        if *e == VfsError::Denied && !self.is_kernel() && self.mt.doubt_at(path) {
+            return "its permissions could not be checked";
+        }
+        Actor::words(e)
+    }
+
+    pub fn words(e: &VfsError) -> &'static str {
+        match e {
+            VfsError::Denied => "you don't have permission",
+            VfsError::NoSuchPath | VfsError::NoSuchVolume => "it is not there",
+            VfsError::Unsupported => "this volume does not allow it",
+            VfsError::IsADirectory => "it is a folder",
+            VfsError::NotADirectory => "it is not a folder",
+            VfsError::Backend("exists") => "the name is taken",
+            _ => "the disk refused it",
+        }
+    }
+}
+
+// ── the serial wire's line ──
+
+/// The task running a line that came over the serial wire, or [`WIRE_NONE`].
+static WIRE_TID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(pathauth_core::WIRE_NONE);
+
+/// Is the current task running a line of the serial wire? An unknown task never is.
+pub fn wire_now() -> bool {
+    pathauth_core::is_wire(WIRE_TID.load(core::sync::atomic::Ordering::Acquire), crate::arch::sched::current_id())
+}
+
+/// Held around ONE dispatched line of the serial wire (`serialdoor.rs`, `shelltask.rs`), never around a task body: the
+/// next line of the same job may be the person's. With the slot taken, or no task id, nothing is marked and the line
+/// acts as the person.
+pub struct WireMark(Option<u64>);
+
+impl WireMark {
+    pub fn enter() -> WireMark {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire};
+        let id = crate::arch::sched::current_id().filter(|&t| t != 0 && t != pathauth_core::WIRE_NONE);
+        WireMark(id.filter(|&t| WIRE_TID.compare_exchange(pathauth_core::WIRE_NONE, t, AcqRel, Acquire).is_ok()))
+    }
+}
+
+impl Drop for WireMark {
+    fn drop(&mut self) {
+        if let Some(t) = self.0 {
+            wire_clear(t);
+        }
+    }
+}
+
+/// Task `tid` is no longer running a wire line. Also called for a job the scheduler reaped: its guard never drops.
+pub fn wire_clear(tid: u64) {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire};
+    let _ = WIRE_TID.compare_exchange(tid, pathauth_core::WIRE_NONE, AcqRel, Acquire);
+}
+
+/// `tests glassauth`: put the mark at `v` for the `wire-untracked` leg; the old value is given back.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_wire(v: u64) -> u64 {
+    WIRE_TID.swap(v, core::sync::atomic::Ordering::AcqRel)
+}
+
+// ── the machine's own fixtures ──
+
+/// The tasks running a fixture body now (`tests.rs`), one slot each; `WIRE_NONE` = free.
+static FIXTURE_TIDS: [core::sync::atomic::AtomicU64; 8] = [const { core::sync::atomic::AtomicU64::new(pathauth_core::WIRE_NONE) }; 8];
+
+/// This task's id for [`FIXTURE_TIDS`]. The boot's own context has none; only a boot fixture of a test image runs there.
+fn fixture_id() -> Option<u64> {
+    match crate::arch::sched::current_id() {
+        None if cfg!(feature = "tests-at-boot") => Some(pathauth_core::WIRE_NONE - 1),
+        id => id.filter(|&t| t != 0 && t != pathauth_core::WIRE_NONE),
+    }
+}
+
+fn fixture_now() -> bool {
+    cfg!(feature = "witness") && fixture_id().is_some_and(|t| FIXTURE_TIDS.iter().any(|s| s.load(core::sync::atomic::Ordering::Acquire) == t))
+}
+
+/// Held around ONE fixture body: a fixture drives the glass's own functions, on files it made, with nobody at the glass.
+/// Two takers in `tests.rs`: a boot fixture of a test image ([`boot`](Self::boot)), and `tests <name>`
+/// ([`typed`](Self::typed)), where it is taken only for a wire line or with no user logged in: a logged-in person who
+/// types `tests` runs the fixture as themself. A task
+/// the fixture spawns is not marked, but for a bounded leg of it ([`leg`](Self::leg)). An image without `witness` never marks.
+pub struct FixtureMark(Option<usize>);
+
+impl FixtureMark {
+    fn take() -> FixtureMark {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire};
+        let Some(t) = fixture_id().filter(|_| cfg!(feature = "witness") && !fixture_now()) else { return FixtureMark(None) };
+        FixtureMark(FIXTURE_TIDS.iter().position(|s| s.compare_exchange(pathauth_core::WIRE_NONE, t, AcqRel, Acquire).is_ok()))
+    }
+
+    #[cfg(feature = "tests-at-boot")]
+    pub fn boot() -> FixtureMark {
+        FixtureMark::take()
+    }
+
+    /// Is this task marked? Asked by a fixture that puts a leg on a task of its own (`renderwedge::run_bounded`).
+    pub fn held() -> bool {
+        fixture_now()
+    }
+
+    /// The leg's own mark, when the fixture that started it had one.
+    pub fn leg(held: bool) -> FixtureMark {
+        if held { FixtureMark::take() } else { FixtureMark(None) }
+    }
+
+    pub fn typed() -> FixtureMark {
+        if wire_now() || session_principal().is_none() { FixtureMark::take() } else { FixtureMark(None) }
+    }
+}
+
+impl Drop for FixtureMark {
+    fn drop(&mut self) {
+        if let Some(i) = self.0 {
+            FIXTURE_TIDS[i].store(pathauth_core::WIRE_NONE, core::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+/// `tests glassauth` runs the glass's roads as real people: lift this task's fixture mark for its length.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_lift() -> Option<usize> {
+    let t = fixture_id()?;
+    let i = FIXTURE_TIDS.iter().position(|s| s.load(core::sync::atomic::Ordering::Acquire) == t)?;
+    FIXTURE_TIDS[i].store(pathauth_core::WIRE_NONE, core::sync::atomic::Ordering::Release);
+    Some(i)
+}

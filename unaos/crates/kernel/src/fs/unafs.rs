@@ -6563,3 +6563,101 @@ fn read_verdict(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, principal: &s
     }
     ReadAuthz::DenyAcl
 }
+
+// =================================================================================================
+// QUARRYPRINCIPAL C2 (LEDGER SR10295) — a file's kept versions, asked AS a principal. The volume is resolved once; the
+// object is found, asked and used in ONE hold, so what was authorized is what is read or restored. TAIL-APPENDED.
+// =================================================================================================
+
+/// Why a restore did not happen.
+pub enum RestoreErr {
+    /// The volume, the name or the ACL.
+    Vfs(crate::fs::vfs::VfsError),
+    /// No kept version carries that stamp (any more).
+    Gone,
+    /// The file system's own refusal.
+    Fs(FileSystemError),
+}
+
+impl From<crate::fs::vfs::VfsError> for RestoreErr {
+    fn from(e: crate::fs::vfs::VfsError) -> Self {
+        RestoreErr::Vfs(e)
+    }
+}
+
+/// The native volume's own path of the mount-table path `path`; `Unsupported` on a volume that keeps no versions.
+fn versions_abs(mt: &crate::fs::vfs::MountTable, path: &str) -> Result<String, crate::fs::vfs::VfsError> {
+    let (b, rel) = mt.resolve(path)?;
+    if b.volume_name() != "native" {
+        return Err(crate::fs::vfs::VfsError::Unsupported);
+    }
+    let v = b.on_volume(rel);
+    Ok(if v.starts_with('/') { v } else { format!("/{}", v) })
+}
+
+fn versions_mount_err(_: MountError) -> crate::fs::vfs::VfsError {
+    crate::fs::vfs::VfsError::Backend("unafs-mount")
+}
+
+/// `(seq, replaced-at, size)` of the versions of `path`, newest first, if `who` may read the file.
+#[track_caller] pub fn versions_as(mt: &crate::fs::vfs::MountTable, path: &str, who: &str) -> Result<Vec<(u64, u64, u64)>, crate::fs::vfs::VfsError> {
+    use crate::fs::vfs::VfsError;
+    let abs = versions_abs(mt, path)?;
+    with_unafs_read(|fs| {
+        let id = fs.resolve_path(&abs).map_err(|_| VfsError::NoSuchPath)?;
+        if read_authz_at(fs, id, who, Some(&abs)) != ReadAuthz::Permit {
+            return Err(VfsError::Denied);
+        }
+        let v = fs.versions(id).map_err(|_| VfsError::Backend("unafs-versions"))?;
+        let blocks = v.iter().fold(0u64, |a, i| a.saturating_add(i.kept_blocks));
+        serial_println!("[fs] version inode={} kept={} bytes={}", id, v.len(), blocks.saturating_mul(::unafs::BLOCK_SIZE));
+        Ok(v.iter().map(|i| (i.seq, i.mtime, i.size)).collect())
+    })
+    .map_err(versions_mount_err)?
+}
+
+/// The whole contents of the version stamped `seq` of `path`, if `who` may read the file.
+#[track_caller] pub fn read_version_as(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, seq: u64) -> Result<Vec<u8>, crate::fs::vfs::VfsError> {
+    use crate::fs::vfs::VfsError;
+    let abs = versions_abs(mt, path)?;
+    with_unafs_read(|fs| {
+        let id = fs.resolve_path(&abs).map_err(|_| VfsError::NoSuchPath)?;
+        if read_authz_at(fs, id, who, Some(&abs)) != ReadAuthz::Permit {
+            return Err(VfsError::Denied);
+        }
+        let v = fs.versions(id).map_err(|_| VfsError::Backend("unafs-versions"))?;
+        let (n, size) = v.iter().position(|i| i.seq == seq).map(|n| (n, v[n].size)).ok_or(VfsError::NoSuchPath)?;
+        fs.read_version(id, n, 0, size).map_err(|_| VfsError::Backend("unafs-read"))
+    })
+    .map_err(versions_mount_err)?
+}
+
+/// Make the version stamped `seq` the contents of `path` again, if `who` may write the file: its replaced-at time.
+#[track_caller] pub fn restore_version_as(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, seq: u64) -> Result<u64, RestoreErr> {
+    use crate::fs::vfs::VfsError;
+    mt.authorize_write(path, who, pathauth_core::Want::Modify)?; // the machine store's wall; the ACL is asked again in the hold
+    let abs = versions_abs(mt, path)?;
+    let r = with_unafs(|fs| {
+        let id = match fs.resolve_path(&abs) {
+            Ok(id) => id,
+            Err(_) => return Ok(Err(RestoreErr::Vfs(VfsError::NoSuchPath))),
+        };
+        if let Err(e) = crate::fs::vfs::native_write_or_say(fs, id, who, pathauth_core::Want::Modify, Some(&abs)) {
+            return Ok(Err(RestoreErr::Vfs(e)));
+        }
+        let v = fs.versions(id)?;
+        let Some(n) = v.iter().position(|i| i.seq == seq) else { return Ok(Err(RestoreErr::Gone)) };
+        let r = fs.restore_version(id, n);
+        serial_println!("[fs] version restore inode={} n={} ok={}", id, n, r.is_ok() as u8);
+        r.map(|_| Ok(v[n].mtime)).map_err(|e| {
+            request_mount_discard(); // crawl B 10: a failed restore's in-RAM references are discarded inside the hold
+            e
+        })
+    });
+    match r {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => Err(RestoreErr::Fs(e)),
+        Err(MountError::Fs(e)) => Err(RestoreErr::Fs(e)),
+        Err(m) => Err(RestoreErr::Fs(FileSystemError::Storage(::unafs::storage::Error::Io(format!("mount: {:?}", m))))),
+    }
+}

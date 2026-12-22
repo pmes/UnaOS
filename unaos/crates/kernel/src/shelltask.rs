@@ -49,7 +49,7 @@ pub fn routed(line: &str) -> bool {
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-pub use imp::{ensure_tests, interrupt, job_tid, out, pending, service, submit, submit_glass};
+pub use imp::{ensure_tests, interrupt, job_tid, out, pending, service, submit, submit_glass, submit_wire};
 
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 mod imp {
@@ -78,6 +78,8 @@ mod imp {
     struct Entry {
         line: String,
         glass: bool,
+        /// QUARRYPRINCIPAL C2 (SR10295): the line came over the serial wire ([`submit_wire`]) and acts as the kernel.
+        wire: bool,
     }
     struct Queue {
         busy: bool,
@@ -164,6 +166,16 @@ mod imp {
     /// as before. Only the shell WINDOW's console hands lines off; the backdrop console and every other surface
     /// keep the inline path.
     pub fn submit(line: &str, console: &mut Console) -> bool {
+        submit_as(line, console, false)
+    }
+
+    /// QUARRYPRINCIPAL C2 (SR10295): [`submit`] for a line the headless serial door read (`serialdoor.rs`, its one
+    /// caller). A line typed into any glass console is never tagged, whoever typed it.
+    pub fn submit_wire(line: &str, console: &mut Console) -> bool {
+        submit_as(line, console, true)
+    }
+
+    fn submit_as(line: &str, console: &mut Console, wire: bool) -> bool {
         if !console.is_in_window() {
             return false;
         }
@@ -176,7 +188,7 @@ mod imp {
             q.busy = true;
             q.user = console.session.username.clone();
             q.hist = console.session.history.clone();
-            q.lines.push_back(Entry { line: String::from(line), glass: false });
+            q.lines.push_back(Entry { line: String::from(line), glass: false, wire });
             drop(q);
             PENDING.store(true, Release);
             let key_us = now_us().saturating_sub(t0);
@@ -189,7 +201,7 @@ mod imp {
             console.println("shell: busy — the running command holds the shell; line not queued");
             return true;
         }
-        q.lines.push_back(Entry { line: String::from(line), glass: false });
+        q.lines.push_back(Entry { line: String::from(line), glass: false, wire });
         let n = q.lines.len();
         drop(q);
         PENDING.store(true, Release);
@@ -260,7 +272,7 @@ mod imp {
                     }
                 }
             };
-            let Some(Entry { line, glass }) = entry else { break };
+            let Some(Entry { line, glass, wire }) = entry else { break };
             if glass && !routed(&line) {
                 // SHELLTASK2 (B474): a dock launch that opens a kernel window — the window is the render pass's.
                 POST.lock().push_back(line.clone());
@@ -274,7 +286,7 @@ mod imp {
             }
             let (t0, l0, d0) = (crate::arch::ms(), JOB_LINES.load(Relaxed), DROPPED.load(Relaxed));
             let origin = if glass { crate::origin::Origin::Glass } else { crate::origin::Origin::Door };
-            #[cfg(any(all(feature = "smolnet", target_arch = "x86_64"), all(feature = "sntp6", feature = "net6", target_arch = "aarch64")))] let _idl = crate::net_tick::scope(if verb(&line) == "fetch" { crate::net_tick::Who::Fetch } else { crate::net_tick::Who::Shell }); /* IDLENET (B672): a routed verb's sends carry its name */ let watched = verb(&line) == "tests"; if watched { crate::tests_watch::arm(&line); } let _ = crate::origin::with(origin, || crate::shell::dispatch_command(&line, &mut con, &mut pal)); if watched { crate::tests_watch::disarm(); } // TESTWATCH (B532 QUEUEWEDGE): a `tests` line is watched from a sibling core while it runs (LINE-NEUTRAL fold)
+            #[cfg(any(all(feature = "smolnet", target_arch = "x86_64"), all(feature = "sntp6", feature = "net6", target_arch = "aarch64")))] let _idl = crate::net_tick::scope(if verb(&line) == "fetch" { crate::net_tick::Who::Fetch } else { crate::net_tick::Who::Shell }); /* IDLENET (B672): a routed verb's sends carry its name */ let watched = verb(&line) == "tests"; if watched { crate::tests_watch::arm(&line); } { let _wire = wire.then(crate::fs::pathauth::WireMark::enter); let _ = crate::origin::with(origin, || crate::shell::dispatch_command(&line, &mut con, &mut pal)); } if watched { crate::tests_watch::disarm(); } // TESTWATCH (B532 QUEUEWEDGE): a `tests` line is watched from a sibling core while it runs (LINE-NEUTRAL fold)
             serial_println!("[shelltask] done verb={} tid={} ms={} lines={} dropped={}", verb(&line), tid,
                 crate::arch::ms().saturating_sub(t0), JOB_LINES.load(Relaxed).wrapping_sub(l0), DROPPED.load(Relaxed).wrapping_sub(d0));
         }
@@ -319,29 +331,30 @@ mod imp {
             out_left = true;
         }
         let mut idle = false;
-        let mut next: Option<(String, bool)> = None;
+        let mut next: Option<(String, bool, bool)> = None;
         if let Some(mut q) = QUEUE.try_lock() {
             if !q.busy {
                 match q.lines.pop_front() {
                     Some(e) => {
                         let r = e.glass || routed(&e.line);
-                        let l = e.line.clone();
+                        let (l, w) = (e.line.clone(), e.wire);
                         if r {
                             q.busy = true;
                             q.user = console.session.username.clone();
                             q.hist = console.session.history.clone();
                             q.lines.push_front(e);
                         }
-                        next = Some((l, r));
+                        next = Some((l, r, w));
                     }
                     None => idle = true,
                 }
             }
         }
         match next {
-            Some((l, true)) => spawn(&l, 0, 0),
-            Some((l, false)) => {
+            Some((l, true, _)) => spawn(&l, 0, 0),
+            Some((l, false, wire)) => {
                 serial_println!("[shelltask] render verb={} (render-bound, after the job)", verb(&l));
+                let _wire = wire.then(crate::fs::pathauth::WireMark::enter);
                 let _ = crate::origin::with(crate::origin::Origin::Door, || crate::shell::dispatch_command(&l, console, pal));
                 console.drain_output();
                 placed += 1;
@@ -475,7 +488,7 @@ mod imp {
             }
         }
         let v = ABORT_VERB.try_lock().map(|v| v.clone()).unwrap_or_default();
-        ABORT_TID.store(0, Release); if reaped { crate::tests_watch::disarm_task(tid); } // TESTWATCH (B532): a reaped job's watch ends with it; an abandoned one stays watched (LINE-NEUTRAL fold)
+        ABORT_TID.store(0, Release); if reaped { crate::tests_watch::disarm_task(tid); crate::fs::pathauth::wire_clear(tid); /* QUARRYPRINCIPAL C2 (SR10295): the dead task's wire mark (its guard never drops) */ } // TESTWATCH (B532): a reaped job's watch ends with it; an abandoned one stays watched (LINE-NEUTRAL fold)
         ABORTS.fetch_add(1, Relaxed);
         serial_println!("[shelltask] abort verb={} tid={} after_ms={} locks_released={} queued_kept={} how={}", v, tid, after, released, kept, how);
         PENDING.store(true, Release);
@@ -494,7 +507,7 @@ mod imp {
             return false;
         }
         let idle = !q.busy && q.lines.is_empty();
-        q.lines.push_back(Entry { line: String::from(line), glass: true });
+        q.lines.push_back(Entry { line: String::from(line), glass: true, wire: false });
         let n = q.lines.len();
         if idle {
             q.busy = true;
