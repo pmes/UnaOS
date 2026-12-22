@@ -167,3 +167,23 @@ same knob line and typed tests stria; both lanes rc 1.
   PACING is worse than run17 (film frames 5 -> 2, c_ms 20 -> 37, live_late_ms max 253 -> 1103). The film's reads took 92 ms
   in all and the reel's 124 ms, so they are not the seconds c_ms adds; host load was 6 to 9 with other QEMUs and builds
   running. The cause is not separated: STRIALIVEPACE stays open.
+  Added after the review of ed8ec9601: the film stream's underruns (10 ms each) were 0, 0, 0, 35, 42 in runs 15 to 19; the
+  film's picture drop began at run17, before the reader and both merges; the sound gaps began at run18, after them.
+
+ROUND 6 (2026-12-21) — the review of ed8ec9601 (B1, B2, conditions 1-6). Same knob line, typed tests stria; every lane rc 1
+TRUNCATED (the deferred battery's end marker) unless said.
+  run20 at 6e7cc3328, the floor over the OLD pull_video, load about 7 with 2 other QEMUs: it PASSED, so it is no red
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=42 audio=ok drift_ms=18 film_gap_ms=134 film_underruns=0 film_shown=42/82 late_max_ms=92 dropped=40 clock=audio film_cost_ms=27/33 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=11/11 live_pcm=35280/35280 live_hash=same live_late_ms=-45/120 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=10 ::
+  Its player is run19's; c_ms fell 37 -> 10 and the film went 2 -> 42 of 82 with no player change: the host made that
+  difference.
+  THE RED, run21: 6e7cc3328's player with 40 ms of spin added to every packet (uncommitted, scratch mut.sh; restored):
+  :: STRIA: end -> FAIL film=FAIL edl=PASS film_reason=gap frames=2 audio=ok drift_ms=6 film_gap_ms=2536 film_underruns=0 film_shown=2/82 late_max_ms=12 dropped=80 clock=audio film_cost_ms=59/33 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=10/10 live_pcm=35280/35280 live_hash=same live_late_ms=-22/137 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=10 ::
+  run22: the same 40 ms on d5a205a6e's player (pictures cannot be decoded in time, so UNSHOWN and not PASS; no gap, no
+  underrun). The kernel's reader has no UNSHOWN word (serial_line.rs `verdict_tail`) and says end-line-unread -> FAIL:
+  :: STRIA: end -> UNSHOWN film=UNSHOWN edl=PASS film_reason=pace frames=11 audio=ok drift_ms=1401 film_gap_ms=267 film_underruns=0 film_shown=11/82 late_max_ms=2408 dropped=71 clock=wall film_cost_ms=62/33 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=9/9 live_pcm=35280/35280 live_hash=same live_late_ms=-43/141 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=15 ::
+  THE RUN, run23 at d5a205a6e, started after 340 s of waiting with no other QEMU on the host; load 8.03 / 6.92 / 6.42 at the
+  start, 6.61 / 7.78 / 7.15 at the end. x86-stria.spec: MBENCH PASS 5/5, 0 forbidden.
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=54 audio=ok drift_ms=55 film_gap_ms=167 film_underruns=0 film_shown=54/82 late_max_ms=84 dropped=28 clock=audio film_cost_ms=32/33 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=7/7 live_pcm=35280/35280 live_hash=same live_late_ms=-14/149 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=14 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=54 audio=ok drift_ms=55 -> PASS ::
+  Unrun: the UNSHOWN and FAIL `underruns` / `pace` / `read-fault` ends on an unmutated player; a header-stripped film
+  through STRIA.ELF; a reel over the cap; a read fault while a reel is probed; aarch64.
