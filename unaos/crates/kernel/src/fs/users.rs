@@ -3338,7 +3338,7 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
                     // PATHAUTH3 (SR10257): said on the glass too, once, at the login that held it — not only on serial. No restore road
                     // exists yet (`/home` is `machine`): the words say so (QUEUE HELDHOME-RESTORE).
                     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-                    let _ = crate::video::dialog::notice(b"Files set aside", alloc::format!("Your earlier files were set aside and are kept at {}.\nThis version of UnaOS cannot put them back yet.", held).as_bytes());
+                    let _ = crate::video::dialog::notice(pathauth_core::FILES_ASIDE.title.as_bytes(), pathauth_core::FILES_ASIDE.text.replace(pathauth_core::FILES_ASIDE.fill.0, &held).as_bytes());
                     verdict = "created";
                 }
             }

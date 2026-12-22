@@ -325,7 +325,7 @@ fn note_held(_d: &str, _to: &str) {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
         if let Some(mut g) = HELD_NOTES.try_lock() {
-            g.push(alloc::format!("The system folder {} could not be used and was set aside at {}.\nA fresh one was made.", _d, _to));
+            g.push(pathauth_core::SYSTEM_ASIDE.text.replace(pathauth_core::SYSTEM_ASIDE.fill.0, _to));
         }
         HELD_PENDING.store(true, core::sync::atomic::Ordering::Release);
         post_held_notes();
@@ -336,7 +336,7 @@ fn note_held(_d: &str, _to: &str) {
 fn post_held_notes() {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     if let Some(mut g) = HELD_NOTES.try_lock() {
-        g.retain(|m| !crate::video::dialog::notice(b"System folder set aside", m.as_bytes()));
+        g.retain(|m| !crate::video::dialog::notice(pathauth_core::SYSTEM_ASIDE.title.as_bytes(), m.as_bytes()));
         HELD_PENDING.store(!g.is_empty(), core::sync::atomic::Ordering::Release);
     }
 }

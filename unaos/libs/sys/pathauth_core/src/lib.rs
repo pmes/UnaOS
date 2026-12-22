@@ -941,7 +941,22 @@ pub const CARD_IN_USE: Notice = Notice {
     surface: Surface::Dialog,
     fill: ("", 0),
 };
-pub const NOTICES: [&Notice; 7] = [&HOME_CLOSED, &HOME_CLOSED_STANDING, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE];
+/// A kernel tree at `/.held-<tag>-<nn>`.
+pub const SYSTEM_ASIDE: Notice = Notice {
+    title: "System folder set aside",
+    text: "A system folder could not be used. It was set aside at\n<held>.\nA fresh one was made.",
+    surface: Surface::Dialog,
+    fill: ("<held>", 40),
+};
+/// A home's earlier files at `/home/.held-<name>-<nn>`.
+pub const FILES_ASIDE: Notice = Notice {
+    title: "Files set aside",
+    text: "Your earlier files were set aside and are kept at\n<held>.\nThis version of UnaOS cannot put them back yet.",
+    surface: Surface::Dialog,
+    fill: ("<held>", 40),
+};
+pub const NOTICES: [&Notice; 9] =
+    [&HOME_CLOSED, &HOME_CLOSED_STANDING, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE, &SYSTEM_ASIDE, &FILES_ASIDE];
 
 /// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
 pub fn notice_fits(n: &Notice) -> bool {
