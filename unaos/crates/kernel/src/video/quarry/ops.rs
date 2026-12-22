@@ -210,7 +210,23 @@ fn log_op(op: &str, src: &str, dst: &str, r: &Result<(), String>) {
 }
 
 /// B229 — a refusal the operator can read: the NOTICE (when the login stack is built) and the path bar.
-fn refuse_notice(why: &str) {
+/// SR10299: broken between words, since the dialog shows three lines and cuts each one.
+pub(super) fn refuse_notice(why: &str) {
+    const COLS: usize = 48;
+    let mut text = String::new();
+    let mut col = 0;
+    for w in why.split_whitespace() {
+        if col > 0 && col + 1 + w.len() > COLS {
+            text.push('\n');
+            col = 0;
+        } else if col > 0 {
+            text.push(' ');
+            col += 1;
+        }
+        text.push_str(w);
+        col += w.len();
+    }
+    let why = text.as_str();
     #[cfg(feature = "login")]
     let _ = crate::video::dialog::notice(b"Quarry", why.as_bytes()); // DIALOG2 (B404): THE router — sorted error -> dialog, information -> toast
     let _ = why;
