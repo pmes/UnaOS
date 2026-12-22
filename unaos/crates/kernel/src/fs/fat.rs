@@ -5998,30 +5998,15 @@ fn fatlfn_slots(fs: &FatFs, dir: u32) -> Result<alloc::vec::Vec<(u64, usize, [u8
     Ok(out)
 }
 
-/// FATLFN fixture: remove the scratch directory and everything in it, if it is there. Best-effort,
-/// and run BOTH before the test (a previous boot's crash residue on a persistent card) and after it
-/// (the real teardown, whose success is part of the verdict) — FATGROW's shape, for FATGROW's reason.
+/// The text of FAT-LFN's marker in [`FATLFN_DIR`] (`fs::fixture::MARK`, written first): what lets the next boot of the same
+/// card take the folder back (FATLFNSECONDBOOT, LEDGER SR10275).
 #[cfg(feature = "witness")]
-fn fatlfn_teardown(fs: &FatFs) -> Result<(), FatError> {
-    let (de, _, _) = match fs.locate_in_dir(0, FATLFN_DIR) {
-        Ok(t) => t,
-        Err(_) => return Ok(()), // not there — nothing to undo
-    };
-    let dir = de.first_cluster();
-    if dir != 0 {
-        for e in fs.read_dir(dir)? {
-            let n = e.name();
-            if n == "." || n == ".." {
-                continue;
-            }
-            let name = String::from(n);
-            if let Ok((_, l, o)) = fs.locate_in_dir(dir, &name) {
-                let _ = fs.delete_located(l, o, e.first_cluster());
-            }
-        }
-    }
-    fs.remove_dir(0, FATLFN_DIR)?;
-    Ok(())
+const FATLFN_TAG: &str = "FAT long-name test";
+
+/// FATLFN fixture: empty and remove the folder, only when it carries the marker. True when it is gone.
+#[cfg(feature = "witness")]
+fn fatlfn_close(fs: &FatFs) -> bool {
+    crate::fs::fixture::marked_close(fs, FATLFN_DIR, FATLFN_TAG, &mut |_, _| true)
 }
 
 /// FATLFN fixture: create Peter's name, read it back, read its alias back, verify the run on the
@@ -6053,10 +6038,10 @@ fn fatlfn_teardown(fs: &FatFs) -> Result<(), FatError> {
 ///  9. **the artifact** — ONE long-named file re-created and deliberately LEFT, because the decisive
 ///     evidence for this arc is a REAL VFAT driver reading our bytes, not our reader agreeing with
 ///     our writer, and leg 8 has just erased everything a host could look at. Self-clearing: the
-///     builder rebuilds the QEMU medium every run, and on a card step 0 removes it next boot.
+///     builder rebuilds the QEMU medium every run, and on a card the next boot takes it back by its marker.
 #[cfg(feature = "witness")]
 fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
-    // FIXTURESAFE (SR10275): no teardown here; `fatlfn_witness_once` SKIPs when /LFNTEST exists, and create_dir refuses.
+    // FIXTURESAFE (SR10275): no teardown here; `fatlfn_witness_once` left the name free or SKIPped.
 
     // (1) THE FORMATTER, on a fixed synthetic moment — the lane has no clock to supply a real one.
     let t = crate::clock::WallTime { year: 2026, month: 9, day: 22, hour: 17, min: 31, sec: 2 };
@@ -6067,11 +6052,7 @@ fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
     let units = lfn_units(&name).ok_or(FatError::Unsupported)?;
     let slots = lfn_slot_count(&units);
 
-    let (dde, _, _) = fs.create_dir(0, FATLFN_DIR)?;
-    let dir = dde.first_cluster();
-    if dir == 0 {
-        return Err(FatError::BadChain);
-    }
+    let dir = crate::fs::fixture::marked_make(fs, FATLFN_DIR, FATLFN_TAG)?;
 
     // (2) THE CREATE, through the ordinary 8.3 entry point — the dispatch is part of the claim.
     let (de, lba, off) = fs.create_in_dir(dir, &name, 0x20)?;
@@ -6150,8 +6131,7 @@ fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
     }
 
     // (8) TEARDOWN — the directory, its entry, its cluster and the orphan run all go.
-    fatlfn_teardown(&fs3)?;
-    if crate::fs::fixture::taken_fat(&fs3, 0, FATLFN_DIR) {
+    if !fatlfn_close(&fs3) || crate::fs::fixture::taken_fat(&fs3, 0, FATLFN_DIR) {
         return Err(FatError::BadChain);
     }
 
@@ -6165,15 +6145,15 @@ fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
     // ::/LFNTEST` on the host then lists `SCREEN~1 PNG … Screenshot 2026-09-22 at 17.31.02.png`.
     //
     // It cannot accumulate. On the QEMU lane the builder rebuilds `usb-boot.img` from scratch every
-    // run; on a persistent card it stays, and the NEXT boot SKIPs (FIXTURESAFE SR10275: nothing
-    // already on the card is removed). It is announced on its own line rather than folded into the
+    // run; on a persistent card the NEXT boot takes it back by its marker and lays it afresh (FATLFNSECONDBOOT;
+    // a /LFNTEST without the marker is the person's: SKIP). It is announced on its own line rather than folded into the
     // verdict so the pinned witness keeps the exact shape the spec matches.
     let fs4 = mount()?;
-    let (ade, _, _) = fs4.create_dir(0, FATLFN_DIR)?;
-    fs4.create_in_dir(ade.first_cluster(), &name, 0x20)?;
+    let adir = crate::fs::fixture::marked_make(&fs4, FATLFN_DIR, FATLFN_TAG)?;
+    fs4.create_in_dir(adir, &name, 0x20)?;
     serial_println!(
         ":: FAT-LFN: artifact left on the medium for the HOST-SIDE read-back: /{}/{} (8.3 alias {}) \
-         — a real VFAT driver must list both spellings; it stays on this volume, and while it is there every later boot SKIPs FAT-LFN; remove /LFNTEST to run it again ::",
+         — a real VFAT driver must list both spellings; it stays on this volume until the next boot that runs FAT-LFN takes the folder back by its marker (OWNER.TAG) ::",
         FATLFN_DIR, name, alias
     );
 
@@ -6213,10 +6193,11 @@ pub fn fatlfn_witness_once() {
         if why == crate::fs::bootfat::SACRED_VETO { crate::fs::bootfat::note_lfn_skip(); serial_println!(":: FAT-LFN: SKIPPED reason=r99-sacred — the boot FAT is read-only for every principal (R99); nothing tests at boot (R80) ::"); } else { serial_println!(":: FAT-LFN: SKIPPED — the volume refuses file mutations ({}) ::", why); } // BOOTFATSEAM (B453)
         return;
     }
-    // FIXTURESAFE (SR10275): as FATGROW. Leg 9 leaves /LFNTEST for a host to read, so on a card that keeps it every later
-    // boot SKIPs here (LFN2 works in the same folder, and is not run either); before, the folder was emptied first.
-    if crate::fs::fixture::taken_fat(&fs, 0, FATLFN_DIR) {
-        serial_println!(":: FAT-LFN: -> SKIP reason=folder-exists path=/{} (yours, or left by a stopped run: remove it to run this test) ::", FATLFN_DIR);
+    // FIXTURESAFE (SR10275): leg 9 leaves /LFNTEST for a host to read, so the second boot of a card finds it. A folder that
+    // carries this test's marker is emptied and removed, so the run starts from none; any other /LFNTEST, or a check that
+    // failed, SKIPs (LFN2 works in the same folder, and is not run either).
+    if crate::fs::fixture::taken_fat(&fs, 0, FATLFN_DIR) && !fatlfn_close(&fs) {
+        serial_println!(":: FAT-LFN: -> SKIP reason=folder-exists path=/{} (no OWNER.TAG of this test in it, or it would not go) {} ::", FATLFN_DIR, crate::fs::fixture::LEFTOVER);
         return;
     }
     match fatlfn_run(&fs) {
@@ -6623,12 +6604,12 @@ impl FatFs {
 // LEAVES for the host read-back, and it too leaves its end state there for the same reason: the
 // decisive evidence is a real VFAT driver (GNU mtools) listing the NEW long name and not the old one,
 // and a count of orphan slots that does not use the walk-back under test. On a persistent card the
-// next boot's FATLFN step-0 teardown removes the whole directory.
+// next boot's FATLFN takes the whole directory back by its marker.
 //
 // THE LAYOUT IS CHOSEN, because a run that never crosses a boundary would never exercise the walk
-// back into the previous sector. In the fresh directory `.` and `..` hold slots 0-1 and leg 9's
-// screenshot entry 2-5; this fixture then creates MV_FROM (4 slots, 6-9) and IP_FROM (3 slots,
-// 10-12), so the 6-slot DEL run lands at 13-18 and STRADDLES the sector boundary at 16 — on the
+// back into the previous sector. In the fresh directory `.` and `..` hold slots 0-1, the marker
+// OWNER.TAG 2 and leg 9's screenshot entry 3-6; this fixture then creates MV_FROM (4 slots, 7-10) and
+// IP_FROM (3 slots, 11-13), so the 6-slot DEL run lands at 14-19 and STRADDLES the sector boundary at 16 — on the
 // default image's 512-byte clusters that is also a CLUSTER boundary, reached by `fat_predecessor`.
 // Deleting it frees those six slots, and the relocating rename that follows is sized to take exactly
 // them back, so the wire also shows the reclaimed slots being reused.
@@ -6813,13 +6794,13 @@ fn lfn2_witness() {
         let fs = mount()?;
         let dir = match fs.locate_in_dir(0, FATLFN_DIR) {
             Ok((d, _, _)) => d.first_cluster(),
-            Err(FatError::NotFound) => fs.create_dir(0, FATLFN_DIR)?.0.first_cluster(),
+            Err(FatError::NotFound) => crate::fs::fixture::marked_make(&fs, FATLFN_DIR, FATLFN_TAG)?,
             Err(e) => return Err(e),
         };
         if dir == 0 {
             return Err(FatError::BadChain);
         }
-        // The two rename subjects exist BEFORE the delete leg runs, so the delete's run lands at 13-18.
+        // The two rename subjects exist BEFORE the delete leg runs, so the delete's run lands at 14-19.
         let (_, ml, mo) = fs.create_in_dir(dir, LFN2_MV_FROM, 0x20)?;
         let want: alloc::vec::Vec<u8> = (0..LFN2_BYTES).map(|i| (i * 7 + 3) as u8).collect();
         fs.write_grow(0, 0, ml, mo, 0, &want)?;
