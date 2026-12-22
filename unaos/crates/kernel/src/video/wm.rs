@@ -228,6 +228,8 @@ pub(super) struct Window {
     /// never the source READ).
     surf_len: usize, /* BIGWIN: the `surface::SurfRun` this row shows (0 = the surface is not a run: a record slot, a kernel buffer). `resizable`: its program answers a size past the surface (`WIN_F_RESIZABLE`). `frame`: the content box in PANEL pixels while a drag holds it past the surface, `(0, 0)` = none, and `frame_sc` the scale the row has without it ([`content_extent`]). `told`: the last size its ring was given. */
     run: usize, resizable: bool, frame: (usize, usize), frame_sc: usize, told: u32, pub(super) scale: usize,
+    /// SURFHOLD (SR10304) — `surface::FORGIVE_SEQ` when `surf` was first shown (`SurfRun::pub_seq`, for a heap surface).
+    pub_seq: u64,
     z: u32,
     damaged: bool,
     /// FBCON-DMG — the SOURCE-ROW band `[dmg_y0, dmg_y1)` of this window's surface that is known
@@ -289,7 +291,7 @@ impl Window {
             h: 0,
             stride: 0,
             surf: 0,
-            surf_len: 0, run: 0, resizable: false, frame: (0, 0), frame_sc: 1, told: 0,
+            surf_len: 0, run: 0, resizable: false, frame: (0, 0), frame_sc: 1, told: 0, pub_seq: 0,
             scale: 1,
             z: 0,
             damaged: false,
@@ -2664,7 +2666,7 @@ pub fn close(id: WinId) -> bool {
         match row_mut(&mut t, id) {
             Some(r) => {
                 let b = outer_box(r); if r.run != 0 { pace_row_leaving(id); } #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] close_owed_clear(id); // CONTINUE-CLOSE-DRAIN (B1129): the owed-close hide ends in the TABLE section that frees the row (file tail). LINE-NEUTRAL append, code first
-                *r = Window::empty();
+                surface::heap_leaving(r); *r = Window::empty();
                 b
             }
             None => return false,
@@ -2675,7 +2677,7 @@ pub fn close(id: WinId) -> bool {
     #[cfg(feature = "witness")]
     wcn_forget(id);
     // F4 — same barrier as `close_owner`: this row's surface may be under an in-flight blit.
-    let barrier = DrainBarrier::drain();
+    let barrier = DrainBarrier::drain(); surface::heap_reap(); // SURFHOLD (SR10304): waited out, the row's heap surface is the owner's to free; given up, it stays held
     #[cfg(feature = "witness")]
     crate::census_println!("[wc-a] close win={}", id);
     // WC-J — reclaim the closed window's own box AND every box the re-tile takes from a survivor.
@@ -2762,7 +2764,7 @@ pub fn close_owner(owner_asid: u64) -> usize {
                 // row's id is only readable before the clear; `wcn_forget` is one relaxed store.
                 #[cfg(feature = "witness")]
                 wcn_forget(r.id);
-                *r = Window::empty();
+                surface::heap_leaving(r); *r = Window::empty();
                 n += 1;
             }
         }
@@ -2783,7 +2785,7 @@ pub fn close_owner(owner_asid: u64) -> usize {
     // and still be reading those surfaces. Raise the phase barrier and drain before returning: the
     // caller is about to unmap the ASID's memory, and today that would be a stale read, but under
     // WC-B's per-ASID surface mappings it becomes a kernel abort mid-blit.
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))] winmemory::closed_rows(&ids[..n], &vacated[..n]); let barrier = DrainBarrier::drain(); // SMALLFIX7 (B501) — ⚠ SAME-LINE fold, line-NEUTRAL, CODE FIRST: the close trigger for every app row reaped here (the close disc, an exit); `closing` sat only in `close(id)`, so closing an app never saved its frame
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))] winmemory::closed_rows(&ids[..n], &vacated[..n]); let barrier = DrainBarrier::drain(); surface::heap_reap(); // SMALLFIX7 (B501) — ⚠ SAME-LINE fold, line-NEUTRAL, CODE FIRST: the close trigger for every app row reaped here (the close disc, an exit); `closing` sat only in `close(id)`, so closing an app never saved its frame
     #[cfg(feature = "witness")]
     serial_println!(
         "[wc-a] close_owner asid={:#x} closed={} ids={:?} refused={}",
@@ -5407,6 +5409,8 @@ fn cash_tail(owed: Owed) {
     // `CTRLWIT` is second-to-last: the ledger is closed, every guard the pass took has dropped, and a
     // serial line here cannot inflate `pass_us`. Spends itself on the first pass that finds a staged
     // buffer (see `physwit_once`); every pass after that is one relaxed load.
+    #[cfg(feature = "witness")]
+    surface::heap_hold_check();
     #[cfg(all(feature = "witness", target_arch = "x86_64"))]
     physwit_once(); #[cfg(all(feature = "witness", feature = "wc", target_arch = "x86_64"))] wcd_oom_latch_selftest(); #[cfg(all(feature = "witness", feature = "wc", target_arch = "x86_64"))] wcd_skip_latch_check(); #[cfg(all(feature = "witness", feature = "wc", target_arch = "x86_64"))] blitwire_selftest(); /* BLITWIRE (SO45) — ⚠ LINE-NEUTRAL fold, before this line's first `//`, and it rides THIS site for the reason the WCDFLOOD note below gives: the ledger is closed, every guard the pass took has dropped, and a serial line here cannot inflate `pass_us`. Self-one-shot, so every pass after the first is one relaxed load. It touches NO live counter — `blitwire_calc` and `blitwire_arm` are pure — so unlike WCDLATCH it has nothing to give back and cannot cost a neighbouring fixture an event, and it does NOT consume `BLITWIRE_SAID`: the latch on the wire stays armed for the real rollup. */ // WCDFLOOD (SO30) — ⚠ LINE-NEUTRAL append, before this line's first `//`. The WCDLATCH fixture rides an EXISTING call site rather than a new one in `arch/x86_64/syscall.rs`, which this brief does not name, and it rides THIS one for `physwit_once`'s own stated reason: the ledger is closed, every guard the pass took has dropped, and a serial line here cannot inflate `pass_us`. Self-one-shot, so every pass after the first is one relaxed load. IT DOES NOT RIDE THE x86 SELFTEST LADDER: folded onto the head of `dmgovlp_selftest` it cost that fixture its whole drag leg (`drag_evt=0 relay=0 narrow=0/12 adopt_stretch=0/4 -> FAIL` against a same-host baseline's `drag_evt=5 relay=3 narrow=3/12 adopt_stretch=4/4 -> PASS`), which is exactly the "no fixture between them can lose an event" rule that ladder's own comment states. Measured, then moved.
 }
@@ -10271,7 +10275,7 @@ pub fn shell_remint(
         return false;
     }
     r.surf = surf; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let _ = crate::allocator::census::retag_tracked(surf, crate::allocator::census::WINDOW_SURFACE); } // WINDOWSURFTAG (B1030): the shell's re-pointed surface is the window's (rename-only). SAME-LINE fold, line-NEUTRAL
-    r.surf_len = surf_len;
+    r.surf_len = surf_len; r.pub_seq = surface::FORGIVE_SEQ.load(core::sync::atomic::Ordering::Acquire); // SURFHOLD
     r.damage_all();
     r.presented = true;
     true
@@ -12121,6 +12125,8 @@ impl DrainBarrier {
             // on" — the shape available is the one `cursor.rs` already uses for its own refusals: OWE
             // the unsafe half rather than perform it. That work is not this arc's, and it is named
             // here rather than left for the next reader to rediscover from a crash.
+            // SURFHOLD (SR10304) — a kernel window's HEAP surface has that answer now: both give-ups leave it held
+            // (`surface::heap_leaving`), so the owner's free waits for the pass instead of pulling the bytes from under it.
             //
             // The abandonment can never be silent — but DRAGFIX M2 states WHICH abandonment, because
             // there are now two classes and only one of them reds a gate.
@@ -23680,6 +23686,7 @@ fn create_inner(
         let max_y = info.height.saturating_sub(ch + BORDER()).max(min_y);
         Some((x.clamp(BORDER(), max_x), y.clamp(min_y, max_y), scale, info.width, info.height))
     });
+    if surface::heap_full() { return WIN_NONE; } // SURFHOLD (SR10304): the held surfaces' bound
     let app_row = !compat && owner_asid != 0; let limit = if app_row { super::wincap::win_limit() } else { usize::MAX }; let mut t = table(); let apps = if app_row { t.rows.iter().filter(|r| r.used && !r.compat && r.owner_asid != 0).count() } else { 0 }; if apps >= limit { drop(t); super::wincap::note_open_refused(apps, false); return WIN_NONE; } // WINDOWCAP (B378, R90) — ⚠ SAME-LINE fold, line-NEUTRAL, CODE FIRST. The ONE dynamic limit (`video::wincap`, derived at boot from memory, the dock on this panel and the id space) counts APP rows only — `dock_addressable`'s predicate (used, not compat, owner ≠ 0), inlined because that fn is dock-gated — and a refusal is SAID: `[wm] REFUSED create reason=limit` on the wire and the notice on the glass (R70). System rows (owner 0: the login screen, the notice itself; compat) are never refused by the limit — that is what lets the notice open. The limit is read BEFORE the table lock (it may take `WRITER` by try_lock and the heap lock once at arming).
     let slot = match alloc_slot(&mut t) { // WINDOWCAP-2: the lowest free row, else the table grows by one
         Some(s) => s,
@@ -23705,7 +23712,7 @@ fn create_inner(
     row.h = h;
     row.stride = stride;
     row.surf = surf; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let _ = crate::allocator::census::retag_tracked(surf, crate::allocator::census::WINDOW_SURFACE); } // WINDOWSURFTAG (B1030, BP-cores-22): the row's surface is the window's in the census (rename-only: a static or a slot-record interior pointer is not tracked and stays untouched). SAME-LINE fold, line-NEUTRAL
-    row.surf_len = surf_len;
+    row.surf_len = surf_len; row.pub_seq = surface::FORGIVE_SEQ.load(core::sync::atomic::Ordering::Acquire); // SURFHOLD: before the row is in the table
     row.z = z;
     row.damage_all();
     row.compat = compat;
@@ -34900,7 +34907,70 @@ pub mod surface {
     impl Drop for PassEnd {
         fn drop(&mut self) {
             reap();
+            heap_reap();
         }
+    }
+
+    // ── SURFHOLD (SR10304): the same rule for a surface that is no run ──────────────────────────────
+    /// `r` is about to be emptied (under TABLE): its heap surface is held until every pass that may have snapshotted it
+    /// is over, whoever frees it and whenever (`allocator::surfhold`). A pass registers in the TABLE section of its
+    /// snapshot, so one that saw the row is counted already.
+    pub(super) fn heap_leaving(r: &Window) {
+        if r.run == 0 && r.surf != 0 {
+            crate::allocator::surfhold::hold(r.surf, r.surf_len, r.pub_seq);
+        }
+    }
+    /// The kept block count last said (0 = nothing said).
+    static HEAP_SAID: AtomicUsize = AtomicUsize::new(0);
+    /// Let go of what no pass can read any more. One load when nothing is held. Never waits. Says the first surface that
+    /// had to be kept, each doubling after it, and the end. No lock held.
+    pub(super) fn heap_reap() {
+        let (n, bytes) = crate::allocator::surfhold::release(blit_quiet_since);
+        let said = HEAP_SAID.load(Ordering::Acquire);
+        if n == 0 && said == 0 {
+            return;
+        }
+        if n == 0 || n >= said * 2 {
+            if HEAP_SAID.compare_exchange(said, n, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+                serial_println!("[surf] heap surfaces kept blocks={} kb={} blit_active={} cause={}", n, bytes >> 10, BLIT_ACTIVE.load(Ordering::Acquire), if n == 0 { "none" } else { "drain-gave-up" });
+            }
+        }
+    }
+    /// The kept surfaces passed their bound: no new window until a pass ends. Said once per time it is reached.
+    pub(super) fn heap_full() -> bool {
+        static SAID_FULL: AtomicBool = AtomicBool::new(false);
+        let full = crate::allocator::surfhold::full();
+        if full != SAID_FULL.swap(full, Ordering::AcqRel) && full {
+            let (n, bytes) = crate::allocator::surfhold::kept();
+            serial_println!("[surf] window refused: heap surfaces kept blocks={} kb={} over bound_kb={}", n, bytes >> 10, crate::allocator::surfhold::BOUND >> 10);
+        }
+        full
+    }
+    /// Once per boot, at the end of a pass: a surface freed under a pass guard stays out of the heap until the guard drops.
+    #[cfg(feature = "witness")]
+    pub(super) fn heap_hold_check() {
+        static DONE: AtomicBool = AtomicBool::new(false);
+        if DONE.load(Ordering::Relaxed) || DONE.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let mut v: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+        if v.try_reserve_exact(4096).is_err() {
+            serial_println!("[surf] heap-hold check -> SKIP (no memory)");
+            return;
+        }
+        v.resize(4096, 0x00A5_5AC3);
+        let (p, before) = (v.as_ptr(), crate::allocator::surfhold::kept().0);
+        let g = BlitGuard::enter();
+        crate::allocator::surfhold::hold(p as usize, 4096 * 4, FORGIVE_SEQ.load(Ordering::Acquire));
+        drop(v);
+        let kept = crate::allocator::surfhold::release(blit_quiet_since).0 - before;
+        // Past the link in its first words the block is as the owner left it.
+        let whole = kept == 1 && (8..4096).all(|i| unsafe { p.add(i).read_volatile() } == 0x00A5_5AC3);
+        drop(g);
+        let quiet = blit_quiet();
+        let after = crate::allocator::surfhold::release(blit_quiet_since).0.saturating_sub(before);
+        let word = if kept != 1 || !whole { "FAIL" } else if after == 0 { "PASS" } else if !quiet { "UNJUDGED (another pass)" } else { "FAIL" };
+        serial_println!("[surf] heap-hold check kept={} whole={} after={} -> {}", kept, whole as u8, after, word);
     }
 
     // ── the test's own doors (`tests bigwin`) ────────────────────────────────────────────────────────

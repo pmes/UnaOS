@@ -71,6 +71,7 @@ unsafe impl GlobalAlloc for Locked<Heap> {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        if surfhold::keep(ptr, layout) { return; } // SURFHOLD (SR10304): a compositor pass may still read this block; it is freed when that pass has ended
         arch::without_interrupts(|| {
             #[cfg(target_arch = "x86_64")] let hg = heapgap::enter(); let mut heap = self.inner.lock(); #[cfg(target_arch = "x86_64")] heappoison::check(&self.inner, &mut heap); // HEAPREGION (B854) HEAPFREEFIRST: a free that is the first take after a death runs the SAME check (and may re-init). LINE-NEUTRAL append
             unsafe {
@@ -1197,4 +1198,148 @@ pub fn heap_free() -> usize {
     });
     #[cfg(target_arch = "x86_64")] heappoison::say();
     f
+}
+
+// SURFHOLD (LEDGER SR10304) — A CLOSED WINDOW'S HEAP SURFACE OUTLIVES THE LAST PASS THAT MAY READ IT.
+// `wm::close` empties the row and waits for the passes that saw it, but that wait is bounded: when it gives up, the owner
+// (Facet and every other kernel window) frees its surface as soon as `close` returns, with a pass still reading it. The
+// owners are many and each frees its own buffer, so the rule sits where every free ends. `wm` names the row's bytes here
+// in the TABLE section that empties the row; until `wm` says those passes are over, a free of a block that touches them is
+// KEPT: linked through its own first words, charged as used, nothing handed out. `release` gives the kept blocks back.
+// With no close in flight a free pays one load. `HELD` is a leaf: taken IRQ-masked, nothing allocated, freed or printed
+// under it, and never held together with the heap lock.
+pub mod surfhold {
+    use super::*;
+
+    /// Surfaces named at once; one more widens the last entry to cover both (it can only keep more, never less).
+    const MAX: usize = 32;
+    /// Kept bytes past which `wm` refuses new windows. A kept block cannot be freed, so this is what bounds the list.
+    pub const BOUND: usize = HEAP_SIZE / 4;
+
+    #[derive(Clone, Copy)]
+    struct Span {
+        lo: usize,
+        hi: usize,
+        /// `wm`'s own mark for "shown since"; handed back to it by `release`.
+        seq: u64,
+    }
+    /// The head of a kept block, written into the block itself. A pass still reading it sees three wrong pixels.
+    struct Kept {
+        next: *mut Kept,
+        size: usize,
+        align: usize,
+    }
+    struct Held {
+        span: [Span; MAX],
+        n: usize,
+        head: *mut Kept,
+        blocks: usize,
+        bytes: usize,
+    }
+    unsafe impl Send for Held {}
+    static HELD: Mutex<Held> =
+        Mutex::new(Held { span: [Span { lo: 0, hi: 0, seq: 0 }; MAX], n: 0, head: null_mut(), blocks: 0, bytes: 0 });
+    /// Spans plus kept blocks: the one load of the ordinary free.
+    static BUSY: AtomicUsize = AtomicUsize::new(0);
+    static BYTES: AtomicUsize = AtomicUsize::new(0);
+
+    fn held<R>(f: impl FnOnce(&mut Held) -> R) -> R {
+        arch::without_interrupts(|| {
+            let mut h = HELD.lock();
+            let r = f(&mut h);
+            BUSY.store(h.n + h.blocks, Ordering::Release);
+            BYTES.store(h.bytes, Ordering::Release);
+            r
+        })
+    }
+
+    /// `lo .. lo + len` may be under a reader. Memory outside the heap is not this module's and is ignored.
+    pub fn hold(lo: usize, len: usize, seq: u64) {
+        let (a, b) = heap_bounds();
+        let hi = lo.saturating_add(len);
+        if len == 0 || lo < a || lo >= b {
+            return;
+        }
+        held(|h| {
+            if h.n < MAX {
+                h.span[h.n] = Span { lo, hi, seq };
+                h.n += 1;
+            } else {
+                let s = &mut h.span[MAX - 1];
+                *s = Span { lo: s.lo.min(lo), hi: s.hi.max(hi), seq: s.seq.min(seq) };
+            }
+        });
+    }
+
+    /// `true`: the block is kept here, the caller must not free it.
+    #[inline]
+    pub(super) fn keep(ptr: *mut u8, layout: Layout) -> bool {
+        BUSY.load(Ordering::Acquire) != 0 && keep_slow(ptr as usize, layout)
+    }
+    #[cold]
+    fn keep_slow(p: usize, layout: Layout) -> bool {
+        held(|h| {
+            if !h.span[..h.n].iter().any(|s| p < s.hi && s.lo < p + layout.size()) {
+                return false;
+            }
+            h.blocks += 1;
+            h.bytes += layout.size();
+            // Too small or too loosely aligned for the link: never handed back (a surface of five pixels at most).
+            if layout.size() >= core::mem::size_of::<Kept>() && p % core::mem::align_of::<Kept>() == 0 {
+                let k = p as *mut Kept;
+                unsafe { k.write(Kept { next: h.head, size: layout.size(), align: layout.align() }) };
+                h.head = k;
+            }
+            true
+        })
+    }
+
+    /// Drop every span `over` calls finished, then free the kept blocks no span touches. Returns what is still kept,
+    /// `(blocks, bytes)`. Call with no lock held.
+    pub fn release(over: impl Fn(u64) -> bool) -> (usize, usize) {
+        if BUSY.load(Ordering::Acquire) == 0 {
+            return (0, 0);
+        }
+        loop {
+            let one = held(|h| {
+                let mut i = 0;
+                while i < h.n {
+                    if over(h.span[i].seq) {
+                        h.n -= 1;
+                        h.span[i] = h.span[h.n];
+                    } else {
+                        i += 1;
+                    }
+                }
+                let mut at: *mut *mut Kept = &mut h.head;
+                unsafe {
+                    while !(*at).is_null() {
+                        let k = *at;
+                        let (p, size) = (k as usize, (*k).size);
+                        if !h.span[..h.n].iter().any(|s| p < s.hi && s.lo < p + size) {
+                            *at = (*k).next;
+                            h.blocks -= 1;
+                            h.bytes -= size;
+                            return Some((p as *mut u8, Layout::from_size_align_unchecked(size, (*k).align)));
+                        }
+                        at = &mut (*k).next;
+                    }
+                }
+                None
+            });
+            match one {
+                Some((p, l)) => unsafe { ALLOCATOR.dealloc(p, l) },
+                None => return kept(),
+            }
+        }
+    }
+
+    /// `(blocks, bytes)` kept now.
+    pub fn kept() -> (usize, usize) {
+        held(|h| (h.blocks, h.bytes))
+    }
+    /// The kept blocks passed [`BOUND`].
+    pub fn full() -> bool {
+        BYTES.load(Ordering::Acquire) > BOUND
+    }
 }
