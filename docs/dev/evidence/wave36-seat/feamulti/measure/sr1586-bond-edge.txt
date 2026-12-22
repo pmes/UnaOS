@@ -1,0 +1,9 @@
+n 2: 11907 DOF, about 35 MB
+n 2: curvature 8.035879e-4; steel read 121.92 left out 197.55 (0.207 of it); aluminium read 81.92 left out 128.60 (0.207); 39 MB
+n 3: 37011 DOF, about 111 MB
+n 3: curvature 8.034700e-4; steel read 127.47 left out 222.05 (0.120 of it); aluminium read 88.77 left out 134.83 (0.120); 61 MB
+n 4: 84099 DOF, about 252 MB
+n 4: curvature 8.034218e-4; steel read 124.26 left out 239.21 (0.168 of it); aluminium read 88.86 left out 137.51 (0.168); 144 MB
+n 5: 160083 DOF, about 480 MB
+n 5: curvature 8.033974e-4; steel read 127.18 left out 252.74 (0.157 of it); aluminium read 92.38 left out 139.07 (0.157); 277 MB
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.24s

@@ -1,0 +1,5 @@
+GO-RED sr1588-first-body-shown: study_bonded.rs: `let at = shown(&bodies);` -> `let at = bodies.len() - 1;`
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.70s
+test the_document_solves_and_answers_each_body_by_its_own_yield ... FAILED
+thread 'the_document_solves_and_answers_each_body_by_its_own_yield' (18621) panicked at unaos/libs/cad/doc_core/tests/study_several.rs:133:5:
+restored, byte-identical

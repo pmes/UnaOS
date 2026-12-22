@@ -1,0 +1,5 @@
+GO-RED sr1587-one-body-answers: study.rs: `    if !s.others.is_empty() {` -> `    if false {`
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+test the_one_body_road_never_answers_an_assembly ... FAILED
+thread 'the_one_body_road_never_answers_an_assembly' (31467) panicked at unaos/libs/cad/doc_core/tests/study_several.rs:100:5:
+restored, byte-identical

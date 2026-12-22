@@ -14,25 +14,102 @@ pub enum EstimateFrom {
     Check,
     /// The patch gap alone (no coarser mesh was checked).
     PatchGap,
+    /// The patch gap alone: a coarser mesh was checked and the peak is somewhere else on it (SR1589).
+    Moved,
 }
 
 /// MEASURE C3: THE SAFETY SENTENCE, one place. `factor` against `strength` (MPa, `field` "yield" or "ultimate") of
 /// material `lib`, `e` the peak's estimate: within [1 / (1 + e), 1 / (1 - e)] it is "close to 1" and nothing is said
 /// of yielding; below, "the part yields at the peak"; above, "the part does not yield". The band's figure is named.
 pub fn safety_words(factor: f64, strength: f64, field: &str, lib: &str, recalled: bool, e: f64, from: EstimateFrom) -> String {
+    safety_words_of("the part", &num(factor), factor, strength, field, lib, recalled, e, from)
+}
+
+/// [`safety_words`] of `who` (FEA-MULTIMATERIAL SR1588: one body of several, by its id), its number said as `figure`
+/// (SR1589: with the places it is read away from).
+#[allow(clippy::too_many_arguments)]
+fn safety_words_of(who: &str, figure: &str, factor: f64, strength: f64, field: &str, lib: &str, recalled: bool, e: f64, from: EstimateFrom) -> String {
     let lo = 1.0 / (1.0 + e);
     let hi = if e < 1.0 { 1.0 / (1.0 - e) } else { f64::INFINITY };
     let est = match from {
         EstimateFrom::Check => format!("the estimate {}", fea_core::peak::percent(e, true)),
         EstimateFrom::PatchGap => format!("the patch gap {} (no coarser mesh was checked)", fea_core::peak::percent(e, true)),
+        EstimateFrom::Moved => format!("the patch gap {} (the peak moved on the coarser mesh)", fea_core::peak::percent(e, true)),
     };
-    let head = format!("factor of safety {} against {field} {} MPa ({lib}{})", num(factor), plain(strength), if recalled { ", recalled" } else { "" });
+    let head = format!("factor of safety {figure} against {field} {} MPa ({lib}{})", plain(strength), if recalled { ", recalled" } else { "" });
     if factor < lo {
-        format!("{head}: below 1 by more than {est}: the part yields at the peak")
+        format!("{head}: below 1 by more than {est}: {who} yields at the peak")
     } else if factor > hi {
-        format!("{head}: above 1 by more than {est}: the part does not yield")
+        format!("{head}: above 1 by more than {est}: {who} does not yield")
     } else {
-        format!("{head}: close to 1: within {est}, it cannot be said whether the part yields")
+        format!("{head}: close to 1: within {est}, it cannot be said whether {who} yields")
+    }
+}
+
+/// A face of `mesh` as the document writes it.
+pub(super) fn face_said<X: Face>(view: &View<X>, mesh: &volmesh_core::VolMesh, id: Id) -> String {
+    mesh.face_ref(id).ok().and_then(|rf| doc_core::face_word(&view.design.journal.doc, &rf)).unwrap_or_else(|| "a face".into())
+}
+
+/// SR1589: the figures a person reads, of the part or of one body, with everything that must travel with them.
+pub(super) struct Said<'a> {
+    pub who: &'a str,
+    pub lib: &'a str,
+    /// The peak (MPa) and the safety as READ (away from `settled`'s places when it names any).
+    pub peak: f64,
+    pub safety: &'a Result<fea_core::Safety, material_core::MaterialError>,
+    pub trust: &'a PeakTrust,
+    pub settled: Option<&'a fea_core::Settled>,
+    /// The factor governs where the peak is not a reliable number.
+    pub at_singular: bool,
+    pub face: &'a dyn Fn(Id) -> String,
+}
+
+impl Said<'_> {
+    /// The peak, never without the places it is read away from; None when it is not a reliable number.
+    pub fn peak_line(&self) -> Option<String> {
+        let f = format!("peak stress {} MPa", num(self.peak));
+        self.trust.singular.is_none().then(|| self.settled.map(|x| x.away_words(&f, self.face)).unwrap_or(f))
+    }
+
+    /// The factor of safety, never without the places it is read away from; what was left out; what to do about a corner.
+    pub fn safety_lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let left = self.settled.and_then(|x| x.left_out_words(self.who));
+        if let Some(w) = self.settled.and_then(|x| x.silent_words(self.face)) {
+            out.push(format!("factor of safety: {w}"));
+            out.extend(left);
+            return out;
+        }
+        let (e, from) = match &self.trust.check {
+            Check::Done { estimate, .. } => (*estimate, EstimateFrom::Check),
+            // One body with no place named says what it said (MEASURE condition 6).
+            Check::Moved { .. } if left.is_some() => (self.trust.patch_gap, EstimateFrom::Moved),
+            _ => (self.trust.patch_gap, EstimateFrom::PatchGap),
+        };
+        let places = self.settled.filter(|_| left.is_some());
+        out.push(match self.safety {
+            Ok(_) if self.at_singular => "factor of safety: not given: it governs at the same point as the peak, which is not a reliable number".to_string(),
+            Ok(sf) => match sf.factor {
+                Some(f) => {
+                    let field = match sf.strength.field {
+                        material_core::Field::Yield => "yield",
+                        material_core::Field::Ultimate => "ultimate strength",
+                        _ => "strength",
+                    };
+                    let figure = places.map(|x| x.away_words(&num(f), self.face)).unwrap_or_else(|| num(f));
+                    let who = if left.is_some() { format!("{}, away from those places,", self.who) } else { self.who.to_string() };
+                    safety_words_of(&who, &figure, f, sf.strength.value, field, self.lib, sf.recalled, e, from)
+                }
+                None => format!("{}: nothing is in tension", places.map(|x| x.away_words("no factor of safety", self.face)).unwrap_or_else(|| "no factor of safety".to_string())),
+            },
+            Err(m) => format!("no factor of safety: {} states no strength ({m})", self.lib),
+        });
+        if let Some(x) = places {
+            out.push(x.after_words().to_string());
+        }
+        out.extend(left);
+        out
     }
 }
 
@@ -44,32 +121,36 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     if view.study.forces {
         return force_lines(view, s);
     }
+    if !s.solved.bodies.is_empty() {
+        return bonded::lines(view, s); // FEA-MULTIMATERIAL (SR1588)
+    }
     let r = &s.solved.result;
-    let mut out = s.solved.peak.sentences();
-    out.extend(r.cost.floor_sentence());
+    let away = s.solved.away.as_ref();
+    let settled = away.map(|a| &a.settled);
+    let safety = settled.map(|x| &x.safety).unwrap_or(&r.safety);
     let lib = cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id).map(|x| x.lib.clone())).unwrap_or_default();
-    let (e, from) = match &s.solved.peak.check {
-        Check::Done { estimate, .. } => (*estimate, EstimateFrom::Check),
-        _ => (s.solved.peak.patch_gap, EstimateFrom::PatchGap),
+    let face = |id: Id| face_said(view, s.solved.mesh.mesh(), id);
+    let said = Said {
+        who: "the part",
+        lib: &lib,
+        peak: settled.map(|x| x.worst.von_mises).unwrap_or(r.worst.von_mises),
+        safety,
+        trust: away.map(|a| &a.peak).unwrap_or(&s.solved.peak),
+        settled,
+        at_singular: safety.as_ref().is_ok_and(|sf| s.singular && (sf.on_support || s.zone.get(sf.node).copied().unwrap_or(false))),
+        face: &face,
     };
-    out.push(match &r.safety {
-        Ok(sf) => {
-            let at_singular = s.singular && (sf.on_support || s.zone.get(sf.node).copied().unwrap_or(false));
-            match sf.factor {
-                _ if at_singular => "factor of safety: not given: it governs at the same point as the peak, which is not a reliable number".to_string(),
-                Some(f) => {
-                    let field = match sf.strength.field {
-                        material_core::Field::Yield => "yield",
-                        material_core::Field::Ultimate => "ultimate strength",
-                        _ => "strength",
-                    };
-                    safety_words(f, sf.strength.value, field, &lib, sf.recalled, e, from)
-                }
-                None => "no factor of safety: nothing is in tension".to_string(),
-            }
+    // SR1589: with places named, why the highest stress of all is no figure (when it is none), then the peak that is read
+    // and how far to trust it; with no verdict, the field's own statement.
+    let mut out = match away {
+        Some(a) if a.settled.silent().is_none() => {
+            let raw = s.solved.peak.singular.and_then(|_| s.solved.peak.sentences().pop());
+            raw.into_iter().chain(said.peak_line()).chain(a.peak.sentences()).collect()
         }
-        Err(m) => format!("no factor of safety: {lib} states no strength ({m})"),
-    });
+        _ => s.solved.peak.sentences(),
+    };
+    out.extend(r.cost.floor_sentence());
+    out.extend(said.safety_lines());
     // FEA-THERMAL (SR1518): under a temperature the strength compared with is the source's, at room temperature.
     if let Some(out_t) = temperature_line(view, s, &lib) {
         out.push(out_t);
@@ -78,7 +159,7 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         let strain = matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both);
         let disp = matches!(o.tripped, fea_core::Tripped::Displacement | fea_core::Tripped::Both);
         if strain {
-            out.push(match s.singular {
+            out.push(match s.zone.get(r.worst.node).copied().unwrap_or(false) {
                 true => "beyond linear: the stress passes the yield strength at the singular point; a linear study says nothing past yield".to_string(),
                 false => format!("beyond linear: the stress passes the yield strength {} MPa; a linear study says nothing past yield", plain(o.yield_strength)),
             });
@@ -87,10 +168,17 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
             out.push(format!("beyond linear: the largest displacement {} mm passes {} mm (a share of the body's size); a linear study assumes small ones", num(o.displacement.value), num(o.displacement.limit)));
         }
     }
-    // The coarse-mesh flags, one sentence per (measure, have, want), its faces named.
+    out.extend(coarse_lines(view, s.solved.mesh.mesh(), &r.coarse));
+    out.push(format!("{} degrees of freedom, solved in {} s", r.cost.dofs, num(s.secs)));
+    out
+}
+
+/// The coarse-mesh flags of a mesh, one sentence per (measure, have, want), its faces named.
+pub(super) fn coarse_lines<X: Face>(view: &View<X>, mesh: &volmesh_core::VolMesh, coarse: &[fea_core::MeshTooCoarse]) -> Vec<String> {
+    let mut out = Vec::new();
     let mut groups: Vec<(fea_core::Measure, f64, f64, Vec<String>)> = Vec::new();
-    for c in &r.coarse {
-        let word = s.solved.mesh.mesh().face_ref(c.face).ok().and_then(|rf| doc_core::face_word(&view.design.journal.doc, &rf)).unwrap_or_else(|| "a face".into());
+    for c in coarse {
+        let word = face_said(view, mesh, c.face);
         match groups.iter_mut().find(|g| g.0 == c.measure && g.1 == c.have && g.2 == c.want) {
             Some(g) => g.3.push(word),
             None => groups.push((c.measure, c.have, c.want, vec![word])),
@@ -103,7 +191,6 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         };
         out.push(format!("mesh coarser than asked: {} element edges {what} on {} ({} wanted)", count(have), faces.join(", "), count(want)));
     }
-    out.push(format!("{} degrees of freedom, solved in {} s", r.cost.dofs, num(s.secs)));
     out
 }
 
@@ -111,7 +198,10 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
 pub fn legend_notes<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     let mut out = vec!["cividis: dark blue low, yellow high".to_string()];
     if s.singular {
-        out.push("the top colour also marks the zone around the singular point".into());
+        out.push(match named(s) {
+            true => "the top colour also marks the places left out (below)".into(),
+            false => "the top colour also marks the zone around the singular point".into(),
+        });
     }
     out.push(match view.study.deformed {
         true => format!("shape: deformed, displacements drawn {} times their size", plain(s.scale)),
@@ -327,9 +417,10 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
         let (px, py) = (px as f32, py as f32);
         if px >= 0.0 && px < x0 && py >= 0.0 && py < h {
             l.ring = Some((px, py));
-            let label = match s.singular {
-                true => "peak: not a reliable number (below)".to_string(),
-                false => format!("peak {} MPa", num(s.solved.result.worst.von_mises)),
+            let label = match read_peak(s) {
+                None => "peak: not a reliable number (below)".to_string(),
+                Some((v, false)) => format!("peak {} MPa", num(v)),
+                Some((v, true)) => format!("peak {} MPa away from the places left out (below)", num(v)),
             }
             .to_uppercase();
             // Beside the ring when it fits right of it; else left of it, never into the legend's column; else under
@@ -397,8 +488,37 @@ pub fn sentence_page<X: Face>(view: &View<X>, s: &Shown, ly: f32) -> (Vec<String
     (shown, top)
 }
 
+/// The settled answer the ring marks: the part's, or of several bodies the one the whole's result is of.
+fn ringed(s: &Shown) -> Option<(&fea_core::Settled, &PeakTrust)> {
+    let w = &s.solved.result.worst;
+    match s.solved.bodies.iter().find(|b| b.answer.result.worst.point == w.point && b.answer.result.worst.von_mises == w.von_mises) {
+        Some(b) => b.answer.settled.as_ref().map(|x| (x, &b.peak)),
+        None => s.solved.away.as_ref().map(|a| (&a.settled, &a.peak)),
+    }
+}
+
+/// The ring's figure (MPa) and whether it is read away from places left out; None: not a reliable number.
+fn read_peak(s: &Shown) -> Option<(f64, bool)> {
+    use fea_core::settled::Silent;
+    let raw = || s.solved.peak.singular.is_none().then_some((s.solved.result.worst.von_mises, false));
+    let Some((x, trust)) = ringed(s) else { return raw() };
+    match x.silent() {
+        Some(Silent::Nothing | Silent::Loaded) => None,
+        // The mesh is too coarse there and the lines say so: the figure as it was, or none where it was none.
+        Some(Silent::Gap) if x.places.is_empty() => raw(),
+        _ => trust.singular.is_none().then_some((x.worst.von_mises, !x.places.is_empty())),
+    }
+}
+
+/// Whether any place is named and left out (SR1589).
+fn named(s: &Shown) -> bool {
+    let one = s.solved.away.as_ref().map(|a| &a.settled);
+    one.into_iter().chain(s.solved.bodies.iter().filter_map(|b| b.answer.settled.as_ref())).any(|x| !x.places.is_empty())
+}
+
 pub(super) fn peak_point<X: Face>(view: &View<X>, s: &Shown) -> [f64; 3] {
-    let w = s.solved.result.worst.point;
+    let read = s.solved.away.as_ref().filter(|a| a.settled.silent().is_none()).map(|a| a.settled.worst.point);
+    let w = read.unwrap_or(s.solved.result.worst.point);
     shown_point(view, s, [w.x, w.y, w.z])
 }
 

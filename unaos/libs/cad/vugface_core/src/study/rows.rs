@@ -82,22 +82,22 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
         Some(Stmt::Study { kind: Some(k), modes, .. }) => format!(" {};", doc_core::StudyKind::fea(Some(*k), *modes).words()),
         _ => String::new(),
     };
-    out.push(row(RowKind::Study, format!("study {id} of {of}:{kind} element size h {} mm, {curves}{others}{}", plain(h), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
+    out.push(row(RowKind::Study, format!("study {id} of {}:{kind} element size h {} mm, {curves}{others}{}", bonded::names(doc, &id, &of), plain(h), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
     out.push(match material_of(doc, &of) {
-        Some((_, mid, lib)) => row(RowKind::Material, format!("material {mid}: {}", material_line(&lib)), false),
+        Some((_, mid, lib)) => row(RowKind::Material, format!("material {mid}: {}{}", material_line(&lib), bonded::materials(doc, &id)), false),
         None => row(RowKind::Material, "material: none (Enter to choose)".into(), false),
     });
     let (sup, load) = items_of(doc, &id);
     for i in sup {
         if let Stmt::Support { id: sid, kind, face, .. } = doc.stmts[i].plain() {
-            let on = face.as_ref().map(|f| format!(" on {f}{}", face_note(view, sid))).unwrap_or_default();
+            let on = face.as_ref().map(|f| format!(" on {f}{}{}", bonded::on_body(&doc.stmts[i]), face_note(view, sid))).unwrap_or_default();
             let fail = failed(sid);
             out.push(row(RowKind::Support(i), format!("support {sid}: {}{on}{}", support_words(kind), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
         }
     }
     for i in load {
         if let Stmt::Load { id: lid, kind, face, .. } = doc.stmts[i].plain() {
-            let on = face.as_ref().map(|f| format!(" on {f}{}", face_note(view, lid))).unwrap_or_default();
+            let on = face.as_ref().map(|f| format!(" on {f}{}{}", bonded::on_body(&doc.stmts[i]), face_note(view, lid))).unwrap_or_default();
             let fail = failed(lid);
             out.push(row(RowKind::Load(i), format!("load {lid}: {}{on}{}", load_words(kind), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
         }
@@ -350,6 +350,8 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     }
     let Some((_, sid, _, _, _)) = current(view) else { return false };
     let mut stmts = doc.stmts.clone();
+    // FEA-MULTIMATERIAL (SR1588): the picked face's body, said only in a study over several.
+    let on: Vec<String> = d.on.iter().filter(|_| d.face.is_some() && !bonded::more(&doc, &sid).is_empty()).cloned().collect();
     let stmt = match &d.what {
         What::Support(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "support"));
@@ -362,8 +364,8 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         What::Study { .. } => return false,
     };
     match d.replaces {
-        Some(i) if i < stmts.len() => stmts[i] = stmt,
-        _ => stmts.push(stmt),
+        Some(i) if i < stmts.len() => stmts[i] = stmt.with_more(on),
+        _ => stmts.push(stmt.with_more(on)),
     }
     let r = commit(view, stmts);
     after_commit(view, r)
@@ -376,7 +378,8 @@ pub(super) fn finish_study<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     match d.replaces {
         Some(i) => {
             if let Some(Stmt::Study { id, of, elements, budget, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
-                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes };
+                // FEA-MULTIMATERIAL (SR1587): the study's other bodies stay.
+                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes }.with_more(doc.stmts[i].more().to_vec());
             }
         }
         None => return false,

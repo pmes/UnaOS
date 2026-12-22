@@ -77,6 +77,42 @@ pub(crate) fn assemble_watched(
     budget: usize,
     watch: &mut dyn FnMut(f64) -> bool,
 ) -> Result<Assembled, FeaError> {
+    assemble_mats(order, nodes, cells, &Mats { first: d.clone(), more: vec![], of: vec![] }, tol, budget, watch)
+}
+
+/// FEA-MULTIMATERIAL (LEDGER SR1586): the stiffness of each element: one per body (part frame) and each element's body;
+/// `of` empty is one body, which allocates nothing (tests/result_bytes.rs holds a study's heap under its figure).
+#[derive(Clone, Debug)]
+pub(crate) struct Mats {
+    pub first: Derived<Voigt6>,
+    pub more: vec::Vec<Derived<Voigt6>>,
+    pub of: vec::Vec<u32>,
+}
+
+impl Mats {
+    /// Body `b`'s stiffness.
+    pub fn body(&self, b: usize) -> &Derived<Voigt6> {
+        if b == 0 { &self.first } else { &self.more[b - 1] }
+    }
+    /// Element `e`'s stiffness.
+    pub fn at(&self, e: usize) -> &Voigt6 {
+        &self.body(self.of.get(e).map_or(0, |&b| b as usize)).value
+    }
+    pub fn recalled(&self) -> bool {
+        self.first.recalled || self.more.iter().any(|d| d.recalled)
+    }
+}
+
+/// [`assemble_watched`] with each element's own stiffness ([`Mats`]); one body is the same bits.
+pub(crate) fn assemble_mats(
+    order: Order,
+    nodes: &[Vec3],
+    cells: &[usize],
+    d: &Mats,
+    tol: Tol,
+    budget: usize,
+    watch: &mut dyn FnMut(f64) -> bool,
+) -> Result<Assembled, FeaError> {
     let m = order.nodes();
     if cells.len() % m != 0 {
         return Err(FeaError::Connectivity { len: cells.len(), stride: m });
@@ -219,7 +255,7 @@ pub(crate) fn assemble_watched(
         for (slot, &node) in c.iter().enumerate() {
             coords[slot] = nodes[node];
         }
-        let ke = stiffness(order, &coords[..m], &d.value, e, tol)?;
+        let ke = stiffness(order, &coords[..m], d.at(e), e, tol)?;
         if non_finite.is_none() {
             if let Some(p) = ke.k.iter().position(|v| !v.is_finite()) {
                 non_finite = Some(e * em * em + p);
@@ -257,5 +293,5 @@ pub(crate) fn assemble_watched(
         return Err(FeaError::Solve(SolveRefusal::NonFinite { what: "triplet", index }));
     }
     let k = SymCsr::from_parts(n, row_start, col, val)?;
-    Ok(Assembled { k, dofs: n, elements, recalled: d.recalled, bytes })
+    Ok(Assembled { k, dofs: n, elements, recalled: d.recalled(), bytes })
 }

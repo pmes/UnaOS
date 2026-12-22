@@ -109,8 +109,15 @@ pub fn coarse(s: &Study) -> Result<Vec<MeshTooCoarse>, FeaError> {
     Ok(out)
 }
 
-/// The fewest element edges across the face's narrowest extent (None for a face with no usable boundary edge).
-fn across(nodes: &[Vec3], tris: &[&BoundaryTri], lin: f64) -> Option<usize> {
+/// SAFETY-OTHER-CORNER (SR1589): the narrowest width (mm) of body face `f` of the mesh, `across`'s own direction; infinite
+/// for a face with no usable boundary edge (a closed one).
+pub(crate) fn width(m: &volmesh_core::VolMesh, f: Id, lin: f64) -> f64 {
+    let tris: Vec<&BoundaryTri> = m.boundary.iter().filter(|b| b.face == f).collect();
+    narrowest(&m.nodes, &tris, lin).map_or(f64::INFINITY, |(w, _)| w)
+}
+
+/// The direction in the face's mean plane, across one of its boundary edges, in which it is narrowest, and that width.
+fn narrowest(nodes: &[Vec3], tris: &[&BoundaryTri], lin: f64) -> Option<(f64, Vec3)> {
     let x = |i: u32| nodes[i as usize];
     let mut nn = [0.0f64; 9];
     for t in tris {
@@ -156,7 +163,24 @@ fn across(nodes: &[Vec3], tris: &[&BoundaryTri], lin: f64) -> Option<usize> {
             best = Some((hi - lo, d));
         }
     }
-    let (_, d) = best?;
+    best
+}
+
+/// The fewest element edges across the face's narrowest extent (None for a face with no usable boundary edge).
+fn across(nodes: &[Vec3], tris: &[&BoundaryTri], lin: f64) -> Option<usize> {
+    let x = |i: u32| nodes[i as usize];
+    let mut count: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    for t in tris {
+        for k in 0..3 {
+            let (a, b) = (t.nodes[k], t.nodes[(k + 1) % 3]);
+            *count.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    let mut corners: Vec<u32> = tris.iter().flat_map(|t| t.nodes[..3].iter().copied()).collect();
+    corners.sort_unstable();
+    corners.dedup();
+    let extent = |d: Vec3| corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &i| (lo.min(x(i).dot(d)), hi.max(x(i).dot(d))));
+    let (_, d) = narrowest(nodes, tris, lin)?;
     let (lo, hi) = extent(d);
     let mut adj: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for &(a, b) in count.keys() {

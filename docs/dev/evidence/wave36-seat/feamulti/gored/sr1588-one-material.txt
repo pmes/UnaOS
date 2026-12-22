@@ -1,0 +1,5 @@
+GO-RED sr1588-one-material: study_bonded.rs: `core::iter::once(&s.material).chain(s.others.iter().map(|p| &p.material))` -> `core::iter::once(&s.material).chain(s.others.iter().map(|_| &s.material))`
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.88s
+test the_document_solves_and_answers_each_body_by_its_own_yield ... FAILED
+thread 'the_document_solves_and_answers_each_body_by_its_own_yield' (18447) panicked at unaos/libs/cad/doc_core/tests/study_several.rs:127:9:
+restored, byte-identical

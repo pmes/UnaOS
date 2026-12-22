@@ -1,0 +1,18 @@
+test a_compound_cylinder_answers_lame ... 2 bodies, 3213 DOF
+between the rings 5.5941 MPa
+worst: displacement 2.29e-4 of the bore's, hoop 0.126 MPa, radial 0.822 MPa (hoop at the bore 109.86)
+hoop at the bond: steel 65.48 against 65.46, aluminium 19.99 against 19.98
+test one_material_twice_is_one_body ... 2 bodies, 675 DOF
+test the_bimetal_strip_bends_as_timoshenko_says ... 2 bodies, 6615 DOF
+curvature 8.037527e-4 against 8.011054e-4 /mm: +0.33 %
+  peak 76.8 MPa, safety Some(3.058153838788886), left out 0.382, near the edge Some((179.82043440586693, Vec3 { x: 0.0, y: 0.0, z: 1.0 })); Some("left out: the elements that reach within 0.33 mm of the bond's edge (38.2 % of this body), where two different materials meet and the stress grows as the mesh is refined; no figure is reliable there")
+  peak 23.1 MPa, safety Some(11.953043171215276), left out 0.382, near the edge Some((126.25530150018741, Vec3 { x: 24.0, y: 2.0, z: 1.0 })); Some("left out: the elements that reach within 0.33 mm of the bond's edge (38.2 % of this body), where two different materials meet and the stress grows as the mesh is refined; no figure is reliable there")
+test two_bars_in_series_carry_one_stress_and_move_by_each_modulus ... 2 bodies, 675 DOF
+end 0.03333284703522456 against 0.03333284703522464
+body 0: safety Some(4.112500000000044) against 4.112500000000001; Some("left out: the elements that reach within 2.09 mm of the bond's edge (45.9 % of this body), where two different materials meet and the stress grows as the mesh is refined; no figure is reliable there")
+body 1: safety Some(5.438823529411715) against 5.438823529411765; Some("left out: the elements that reach within 2.09 mm of the bond's edge (45.9 % of this body), where two different materials meet and the stress grows as the mesh is refined; no figure is reliable there")
+test two_bars_side_by_side_share_the_force_by_stiffness_and_a_bond_node_has_two_stresses ... 2 bodies, 1215 DOF
+the moved ends pull 28000.00000000011 N against 28000
+steel's share of the force 0.75168 against E A 0.75296
+test what_a_bonded_study_refuses ... 2 bodies, 375 DOF
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.76s

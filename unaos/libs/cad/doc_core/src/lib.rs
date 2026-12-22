@@ -83,6 +83,9 @@
 //!   card's road, never a drop. Read refusals `SecondMaterial`, `NoMaterial` (naming the operand bodies' materials),
 //!   `LoadKind`; an older build refuses the four verbs `UnknownVerb`, the format stays version 1.
 //! * VUG-HOLE-FEATURE (SR1560): [`Stmt::Hole`], a plain, counterbored or countersunk hole in one statement ([`hole`]).
+//! * FEA-MULTIMATERIAL (SR1587): `study <id> of=[a b ...]` is a stress study of bodies GLUED where they touch, each with
+//!   its own earlier `material`; a support or load takes `body=<id>` when its face word names a face on more than one of
+//!   them ([`Stmt::Bodies`]). `of=<body>` reads and writes as before.
 //! * VUGSTUDYSOLVE (SR1371): [`solve_study`] — a [`StudyOut`] meshed (volmesh_core's swept road when the body still is one
 //!   sweep, else the general road) and solved by fea_core under the CALLER's [`Limits`] (the machine's element count and
 //!   bytes, the mesh's heap included), each capped further by the document's optional `elements=` / `budget=`; a refusal
@@ -139,13 +142,14 @@ pub use lex::HeldLib; // VUGMAKEMACHINELIBHELD (SR556)
 pub use replay::machine_of; // VUGMAKEMACHINELIB (SR544)
 pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay};
 pub use replay::BodyOut; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
-pub use replay::{StudyItem, StudyOut, StudySweep, face_word}; // VUGSTUDY (SR1370)
+pub use replay::{StudyItem, StudyOut, StudyPart, StudySweep, face_word}; // VUGSTUDY (SR1370)
 pub use replay::FaceChoice; // VUGSTUDYLIFT (SR1387)
 pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
 pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECAST_SPREAD, forecast_study, forecast_words}; // VOLMESH-FORECAST (SR1542)
 pub use study::meshed_words; // VOLMESH-LIP (SR1565)
-pub use study::{CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428)
+pub use study::{SolvedBody, check_bodies}; // FEA-MULTIMATERIAL (SR1588)
+pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
 pub use replay::{Overridden, ParamOut, replay_with}; // VUGDOCPARAM (SR1334)
@@ -356,6 +360,11 @@ pub enum Stmt {
     /// `support <id> study=<id> kind=<word> ...`: `face` the brep_core face word as stored (canonical, bracketed; None
     /// for the point kinds).
     Support { id: String, study: String, kind: SupportKind, face: Option<String> },
+    /// FEA-MULTIMATERIAL (SR1587): the study words of an assembly glued where its bodies touch. Over a `study`: `of=[a b
+    /// ...]`, `more` the bodies after the first (never empty). Over a `support` or `load`: `body=<id>`, `more` that ONE
+    /// body, needed when the face word names a face on more than one of the study's bodies. Every other field is the
+    /// statement's own, unchanged; a [`Stmt::Driven`] wraps this. An older build refuses `of=[..]` and `body=` by name.
+    Bodies { stmt: Box<Stmt>, more: Vec<String> },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
     /// None for gravity.
     Load { id: String, study: String, kind: LoadKind, face: Option<String> },
@@ -492,9 +501,32 @@ impl Stmt {
     /// VUGDOCPARAM (SR1334): the statement under a [`Stmt::Driven`] (its evaluated values), else itself.
     pub fn plain(&self) -> &Stmt {
         match self {
+            Stmt::Driven { stmt, .. } => stmt.plain(),
+            Stmt::Bodies { stmt, .. } => stmt, // FEA-MULTIMATERIAL (SR1587)
+            s => s,
+        }
+    }
+
+    /// FEA-MULTIMATERIAL (SR1587): the statement with its evaluated values and its [`Stmt::Bodies`] kept (what replay reads).
+    pub(crate) fn evaluated(&self) -> &Stmt {
+        match self {
             Stmt::Driven { stmt, .. } => stmt,
             s => s,
         }
+    }
+
+    /// FEA-MULTIMATERIAL (SR1587): a study's bodies after the first, or the one body a support or load names; empty
+    /// without a [`Stmt::Bodies`].
+    pub fn more(&self) -> &[String] {
+        match self.evaluated() {
+            Stmt::Bodies { more, .. } => more,
+            _ => &[],
+        }
+    }
+
+    /// FEA-MULTIMATERIAL (SR1587): `self` over `more` bodies (itself when there is none).
+    pub fn with_more(self, more: Vec<String>) -> Stmt {
+        if more.is_empty() { self } else { Stmt::Bodies { stmt: Box::new(self), more } }
     }
 
     /// The statement's text id (axis / tool / stock / fixture have none: they are the machine's).
@@ -514,7 +546,7 @@ impl Stmt {
             Stmt::Combined { feature, .. } => feature.id(), // VUGDOCBOOL (SR1332)
             Stmt::Boolean { id, .. } => Some(id),
             Stmt::Param { id, .. } => Some(id), // VUGDOCPARAM (SR1334)
-            Stmt::Driven { stmt, .. } => stmt.id(),
+            Stmt::Driven { stmt, .. } | Stmt::Bodies { stmt, .. } => stmt.id(),
             Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
             Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
             Stmt::Shell { id, .. } => Some(id), // SHELL (SR1552)
@@ -576,6 +608,7 @@ impl Stmt {
             Stmt::Boolean { a, b, .. } => alloc::vec![a.as_str(), b.as_str()],
             // VUGDOCPARAM (SR1334): a param's expression names params; a driven statement its own refs, then its params.
             Stmt::Param { expr, .. } => expr.as_ref().map(|e| e.params()).unwrap_or_default(),
+            Stmt::Bodies { stmt, more } => stmt.refs().into_iter().chain(more.iter().map(String::as_str)).collect(), // SR1587
             Stmt::Driven { stmt, exprs } => {
                 let mut v = stmt.refs();
                 v.extend(exprs.values().flat_map(|e| e.params()));
@@ -726,6 +759,8 @@ pub enum What {
     HoleKeys(&'static str),
     /// FEA-KINDS (SR1494): `modes=` on a study with no `kind=` (a static study has no modes).
     ModesOnStatic { study: String },
+    /// FEA-MULTIMATERIAL (SR1587): `kind=` on a study over several bodies: only the stress study takes them.
+    KindOfSeveral { study: String, kind: String },
 }
 
 // The word tables: one per enum, read by word and written by value (the ONE spelling of each).
@@ -809,6 +844,8 @@ impl core::fmt::Display for Refusal {
             }
             What::UnknownStd(name) => write!(f, "UnknownStd: no size {name} in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>"),
             What::HoleKeys(s) => write!(f, "HoleKeys: {s}"),
+            What::KindOfSeveral { study, kind } => write!(f, "KindOfSeveral: study {study} is of several bodies and kind={kind}; a frequency or buckling study takes one body"),
+            What::SameBody(b) => write!(f, "SameBody: body {b} is named twice; name each body once"),
             What::Modes { study, asked } => write!(f, "Modes: study {study} asks for {asked} modes; a study takes 1 to 20"),
             What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::LoadKind { load, found } => write!(

@@ -1,0 +1,35 @@
+test flat_faces_glue_and_each_body_is_filled_exactly ... bars h 5: [585, 585] elements, forecast 679, 1943 nodes, 1 rounds, dihedral 10.62 .. 162.67, log []
+  bars body 0: 2499.999999999998 mm3 against 2500: 7.8e-16
+  bars body 1: 2499.999999999998 mm3 against 2500: 7.8e-16
+bars h 4: [1064, 1077] elements, forecast 1326, 3466 nodes, 1 rounds, dihedral 10.44 .. 163.96, log []
+  bars body 0: 2500.0000000000055 mm3 against 2500: 2.2e-15
+  bars body 1: 2500.000000000005 mm3 against 2500: 2.0e-15
+bars h 3: [5366, 5434] elements, forecast 3143, 15483 nodes, 1 rounds, dihedral 10.07 .. 164.28, log []
+  h 3: one bar 3.42 times its forecast, both 3.44
+  bars body 0: 2499.99999999995 mm3 against 2500: 2.0e-14
+  bars body 1: 2499.999999999964 mm3 against 2500: 1.4e-14
+three layers: [1098, 1047, 2346] elements, forecast 3259, 6935 nodes, 1 rounds, dihedral 10.01 .. 166.24, log []
+  layers body 0: 48.00000000000011 mm3 against 48: 2.2e-15
+  layers body 1: 47.99999999999999 mm3 against 48: 1.1e-16
+  layers body 2: 96.00000000000011 mm3 against 96: 1.1e-15
+blind insert: [1658, 202] elements, forecast 1061, 2934 nodes, 1 rounds, dihedral 10.17 .. 164.93, log []
+  insert body 0: 3616.000000000009 mm3 against 3616: 2.4e-15
+  insert body 1: 384.0000000000001 mm3 against 384: 2.2e-16
+test round_faces_glue_and_the_whole_is_filled_exactly ... pin in a plate, 2 a quarter: [6178, 358] elements, forecast 3363, 9764 nodes, 1 rounds, dihedral 6.85 .. 167.10, log []
+  pin body 0: 11214.720664660195 mm3 against 11214.601836602551: 1.1e-5
+  pin body 1: 785.2793353399375 mm3 against 785.3981633974482: 1.5e-4
+pin in a plate, 4 a quarter: [7942, 1194] elements, forecast 7462, 13366 nodes, 1 rounds, dihedral 5.02 .. 174.62, log []
+  pin body 0: 11214.612120150116 mm3 against 11214.601836602551: 9.2e-7
+  pin body 1: 785.3878798499782 mm3 against 785.3981633974482: 1.3e-5
+sleeve on a shaft: [1037, 1152] elements, forecast 1368, 3554 nodes, 3 rounds, dihedral 10.20 .. 163.56, log [("tiling", 4, 1.9103416311841699), ("tiling", 8, 1.7090766561656558)]
+  the two together 4926.005891165525 against 4926.017280828795
+test what_is_no_bond_is_refused_in_words ... Overlap: body 1 and body 2 take the same space over 500.0000 mm3; cut one by the other so that they only touch
+Apart: body 2 touches none of the other bodies on a whole face (an edge or a corner in common is not enough), so nothing holds it to them
+Apart: body 2 touches none of the other bodies on a whole face (an edge or a corner in common is not enough), so nothing holds it to them
+Apart: body 2 touches none of the other bodies on a whole face (an edge or a corner in common is not enough), so nothing holds it to them
+PartContact: body 1 and body 2 touch on only part of a face; a glued face needs the same outline on both: split the larger body there, or make the two faces match
+PartContact: body 1 and body 2 touch on only part of a face; a glued face needs the same outline on both: split the larger body there, or make the two faces match
+PartContact: body 1 and body 2 touch on only part of a face; a glued face needs the same outline on both: split the larger body there, or make the two faces match
+PartContact: body 1 and body 2 touch on only part of a face; a glued face needs the same outline on both: split the larger body there, or make the two faces match
+TurnedSeam: body 1 and body 2 meet on a round face whose circles start 45.0 degrees apart; draw both circles on the same plane, so that they start at the same point
+Apart: body 2 touches none of the other bodies on a whole face (an edge or a corner in common is not enough), so nothing holds it to them

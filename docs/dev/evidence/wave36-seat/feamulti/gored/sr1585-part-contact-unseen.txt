@@ -1,0 +1,5 @@
+GO-RED sr1585-part-contact-unseen: bonded.rs: `if on_surface(self.parts[me], k, self.parts[other], tol)` -> `if false && on_surface(self.parts[me], k, self.parts[other], tol)`
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.39s
+test what_is_no_bond_is_refused_in_words ... FAILED
+thread 'what_is_no_bond_is_refused_in_words' (1112) panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:163:9:
+restored, byte-identical

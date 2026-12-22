@@ -1,0 +1,5 @@
+GO-RED sr1586-one-expansion: study.rs: `&th[s.body_of(e)]` -> `&th[0]`
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.81s
+test the_bimetal_strip_bends_as_timoshenko_says ... FAILED
+thread 'the_bimetal_strip_bends_as_timoshenko_says' (15946) panicked at unaos/libs/cad/fea_core/tests/bonded.rs:161:5:
+restored, byte-identical

@@ -1,0 +1,5 @@
+GO-RED sr1586-edge-kept: bonded.rs: `let skip = result::suspect_of(&v, &|n| near[n]);` -> `let skip = vec![false; v.nodes.len()];`
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+test the_peak_at_a_bond_edge_grows_and_the_peak_read_settles ... FAILED
+thread 'the_peak_at_a_bond_edge_grows_and_the_peak_read_settles' (16331) panicked at unaos/libs/cad/fea_core/tests/bonded_edge.rs:36:87:
+restored, byte-identical

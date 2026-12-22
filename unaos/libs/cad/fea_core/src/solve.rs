@@ -29,10 +29,9 @@ use alloc::vec::Vec;
 use geom_core::Vec3;
 use geom_core::linalg::sa::Sa;
 use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, floor_bound, norm_inf, rcm, rcm_bytes, solve_pcg_sa_watched, solve_pcg_watched};
-use material_core::{Derived, Voigt6};
 
 use crate::FeaError;
-use crate::assemble::assemble_watched;
+use crate::assemble::{Mats, assemble_mats};
 use crate::study::{Active, Progress, Road, Stage, Study};
 use crate::support::Frames;
 
@@ -309,7 +308,7 @@ pub(crate) fn solve(
     s: &Study,
     a: &Active,
     fr: &Frames,
-    d: &Derived<Voigt6>,
+    d: &Mats,
     f: &[f64],
     base: usize,
     watch: &mut dyn FnMut(Progress) -> bool,
@@ -318,7 +317,7 @@ pub(crate) fn solve(
     let n = a.dofs();
     let too_large = |bytes: usize| FeaError::TooLarge { elements, dofs: n, bytes, budget: s.budget };
     let mut asm_watch = |x: f64| watch(Progress { stage: Stage::Assembling, fraction: Some(x), work: None });
-    let asm = assemble_watched(a.order, a.nodes, &a.cells, d, s.tol, s.budget.saturating_sub(base), &mut asm_watch).map_err(|e| match e {
+    let asm = assemble_mats(a.order, a.nodes, &a.cells, d, s.tol, s.budget.saturating_sub(base), &mut asm_watch).map_err(|e| match e {
         FeaError::Solve(SolveRefusal::TooLarge { bytes, .. }) => too_large(base.saturating_add(bytes)),
         e => e,
     })?;

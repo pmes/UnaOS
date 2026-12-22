@@ -1,0 +1,5 @@
+GO-RED sr1586-wrong-yield: bonded.rs: `Study::new(b.mesh, b.material, self.tol)` -> `Study::new(b.mesh, self.bodies[0].material, self.tol)`
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.26s
+test two_bars_in_series_carry_one_stress_and_move_by_each_modulus ... FAILED
+thread 'two_bars_in_series_carry_one_stress_and_move_by_each_modulus' (17170) panicked at unaos/libs/cad/fea_core/tests/bonded.rs:70:9:
+restored, byte-identical

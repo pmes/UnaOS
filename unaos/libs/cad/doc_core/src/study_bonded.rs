@@ -1,0 +1,344 @@
+//! A STUDY OVER SEVERAL BODIES (FEA-MULTIMATERIAL, LEDGER SR1588): glued where they touch (volmesh_core `bonded`), solved
+//! as one (fea_core `bonded`), each body answered against its own material.
+//!
+//! The road is `solve_study`'s: the same caps, stages, forecast sentence and refusals by statement. What a face draws is
+//! one [`Solved`] whose mesh and result are the bodies SIDE BY SIDE, each on its own nodes (a glued face is left out: it
+//! cannot be seen), so a colour or a reading is one body's own stress and nothing is averaged across a bond; its boundary
+//! triangles' Ids say their body (volmesh_core `body_of_id`). `peak` and `result.safety` there are the body's with the
+//! lowest factor of safety; [`Solved::bodies`] holds every body's own.
+//!
+//! THE CHECK of the peaks on a coarser mesh is one solve of the whole, read body by body.
+
+use super::*;
+use fea_core::bonded::{BodyResult, BondedBody, BondedResult, BondedStudy, run_watched};
+use volmesh_core::bonded::{arena_id, body_of_id};
+use volmesh_core::{BondRefusal, BondedMesh, GeneralMesh, bonded_forecast, mesh_bonded_watched};
+
+/// One body of a solved study over several.
+#[derive(Clone, Debug)]
+pub struct SolvedBody {
+    /// The body's id and its material's library id.
+    pub of: String,
+    pub lib: String,
+    /// Its own mesh and answer (`answer.result` on `mesh`'s numbering).
+    pub mesh: VolMesh,
+    pub answer: BodyResult,
+    /// How far its own peak can be trusted.
+    pub peak: PeakTrust,
+}
+
+/// The body whose peak and safety the whole's result carries: the lowest factor of safety, else the highest stress.
+pub(super) fn shown(bodies: &[SolvedBody]) -> usize {
+    let low = (0..bodies.len()).filter_map(|i| bodies[i].answer.factor().map(|f| (i, f))).min_by(|a, b| a.1.total_cmp(&b.1));
+    let high = || (0..bodies.len()).max_by(|&a, &b| bodies[a].answer.result.worst.von_mises.total_cmp(&bodies[b].answer.result.worst.von_mises));
+    low.map(|x| x.0).or_else(high).unwrap_or(0)
+}
+
+/// `s` on the mesh `m` (its bodies in `s`'s order) under a byte budget.
+fn study<'a>(s: &'a StudyOut, m: &'a BondedMesh, budget: usize, tol: Tol) -> BondedStudy<'a> {
+    let mats = core::iter::once(&s.material).chain(s.others.iter().map(|p| &p.material));
+    let bodies = m.bodies.iter().zip(mats).map(|(b, material)| BondedBody { mesh: &b.mesh, nodes: &b.nodes, glued: &b.glued, material, build: None, process: material_core::Process::Solid });
+    let mut x = BondedStudy::new(bodies.collect(), tol);
+    x.supports = s.support_on.iter().zip(&s.supports).map(|(&b, (_, k))| (b, k.clone())).collect();
+    x.loads = s.load_on.iter().zip(&s.loads).map(|(&b, (_, k))| (b, k.clone())).collect();
+    x.budget = budget;
+    x
+}
+
+/// Body `b`'s own study beside its result, for the peak's trust.
+fn trust(s: &StudyOut, m: &BondedMesh, r: &BondedResult, b: usize, tol: Tol, c: Companion) -> PeakTrust {
+    let x = study(s, m, 0, tol);
+    let t = peak_trust(Level { study: &x.body(b), result: &r.bodies[b].result }, c);
+    match &r.bodies[b].settled {
+        Some(z) => z.trusted(t),
+        None => t,
+    }
+}
+
+/// A refusal of the bodies' mesh in the document's words, at the study.
+fn fault(s: &StudyOut, e: BondRefusal) -> StudyFault {
+    let names = s.bodies();
+    let one = |b: usize| -> StudyOut {
+        let mut o = s.clone();
+        if b > 0 {
+            o.body = s.others[b - 1].body.clone();
+        }
+        o
+    };
+    let (refusal, said) = match e {
+        // One body's own refusal says its entities as a study of that body does, the body named first.
+        BondRefusal::Body { body, refusal } => match mesh_fault(&one(body), refusal) {
+            StudyFault::Mesh { refusal, said, .. } => (refusal, alloc::format!("body {}: {said}", names[body])),
+            f => return f,
+        },
+        BondRefusal::Mesh(MeshRefusal::ThinWall { faces, ids, gap, at, h, elements, budget }) => {
+            let faces = [0, 1].map(|k| wall(s, &one, ids[k], &faces[k]));
+            let r = MeshRefusal::ThinWall { faces, ids, gap, at, h, elements, budget };
+            let said = alloc::format!("study {} (line {}) did not mesh: {r}", s.id, s.line);
+            (r, said)
+        }
+        BondRefusal::Mesh(r) => {
+            let said = alloc::format!("study {} (line {}) did not mesh: {r}", s.id, s.line);
+            (r, said)
+        }
+        e => {
+            let word = |b: usize, id: volmesh_core::Id| spell_id(&one(b), id);
+            let said = alloc::format!("study {} (line {}) did not mesh: {}", s.id, s.line, e.words(&|b| names[b].clone(), &word));
+            return StudyFault::Glue { study: s.id.clone(), line: s.line, refusal: e, said };
+        }
+    };
+    StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
+}
+
+/// A wall's face as the document writes it, its body first.
+fn wall(s: &StudyOut, one: &dyn Fn(usize) -> StudyOut, id: volmesh_core::Id, core: &str) -> String {
+    let (b, own) = body_of_id(id);
+    match s.bodies().get(b) {
+        Some(n) => alloc::format!("{} of {n}", wall_word(&one(b), own, core)),
+        None => String::from(core),
+    }
+}
+
+/// fea_core's refusal in the document's words; a glued face says the body on its other side by its id.
+fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
+    if let FeaError::GluedFace { item, index, to, .. } = &error {
+        let list = if *item == "load" { s.loads.get(*index).map(|x| &x.0) } else { s.supports.get(*index).map(|x| &x.0) };
+        if let Some(i) = list {
+            let said = alloc::format!(
+                "GluedFace: {item} {} (line {}) is on the face {}, which is glued to {}: it is inside the assembly, so nothing outside can hold or push it",
+                i.id, i.line, i.face.clone().unwrap_or_default(), s.bodies()[*to]
+            );
+            return StudyFault::Fea { id: i.id.clone(), line: i.line, error, said };
+        }
+    }
+    fea_fault(s, error)
+}
+
+type Tell<'t> = &'t mut dyn FnMut(StudyStage, Option<f64>, String) -> bool;
+
+/// One mesh and one solve of `s` at `h` / `quarter` (`mesh_and_run`'s rules and refusals).
+#[allow(clippy::too_many_arguments)]
+fn once(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64, Whose), (bcap, bwhose): (u64, Whose), dofs: Option<u64>, tol: Tol, tell: Tell) -> Result<(BondedMesh, BondedResult), Level2> {
+    let too = |what: &'static str, needed: u64, cap: u64, whose: Whose| Level2::Fault(StudyFault::TooLarge { study: s.id.clone(), line: s.line, what, needed, cap, whose });
+    let refuse = |e: BondRefusal| match e {
+        BondRefusal::Mesh(MeshRefusal::TooLarge { elements, budget }) => too("elements", elements, budget, ewhose),
+        BondRefusal::Mesh(MeshRefusal::Stopped { .. }) => Level2::Stopped(StudyStage::Meshing),
+        e => Level2::Fault(fault(s, e)),
+    };
+    let bodies: Vec<&brep_core::Brep> = core::iter::once(&s.body).chain(s.others.iter().map(|p| &p.body)).collect();
+    let params = MeshParams { h, max_elements: ecap };
+    let field = SizeField { per_quarter_turn: quarter, faces: Vec::new(), grade: STUDY_GENERAL_GRADE };
+    if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing: reading the walls")) {
+        return Err(Level2::Stopped(StudyStage::Meshing));
+    }
+    let mut fc = bonded_forecast(&bodies, &params, &field, tol).map_err(refuse)?;
+    let one = |b: usize| {
+        let mut o = s.clone();
+        if b > 0 {
+            o.body = s.others[b - 1].body.clone();
+        }
+        o
+    };
+    for w in &mut fc.walls {
+        w.faces = [0, 1].map(|k| wall(s, &one, w.ids[k], &w.faces[k]));
+    }
+    if !tell(StudyStage::Meshing, Some(0.0), forecast_words(&fc)) {
+        return Err(Level2::Stopped(StudyStage::Meshing));
+    }
+    let mut mw = |m: volmesh_core::MeshProgress| tell(StudyStage::Meshing, None, alloc::format!("meshing (round {}: {})", m.round, m.step));
+    let m = mesh_bonded_watched(&bodies, &params, &field, GeneralOptions::default(), tol, &mut mw).map_err(refuse)?;
+    // The bodies' meshes are held twice: their own, and side by side in the result.
+    let held = 2 * m.bodies.iter().map(|b| b.mesh.heap_bytes() as u64).sum::<u64>();
+    if held > bcap {
+        return Err(too("bytes", held, bcap, bwhose));
+    }
+    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies glued, {} elements", m.bodies.len(), m.stats.elements)) {
+        return Err(Level2::Stopped(StudyStage::Meshing));
+    }
+    let n = 3 * m.nodes as u64;
+    if dofs.is_some_and(|c| n > c) {
+        return Err(Level2::Dofs(n));
+    }
+    let r = run_watched(&study(s, &m, (bcap - held) as usize, tol), &mut |p| tell(StudyStage::of(p.stage), p.fraction, p.words()));
+    match r {
+        Ok(r) => Ok((m, r)),
+        Err(FeaError::Stopped { stage }) => Err(Level2::Stopped(StudyStage::of(stage))),
+        Err(FeaError::TooLarge { bytes, .. }) | Err(FeaError::Solve(SolveRefusal::TooLarge { bytes, .. })) => Err(too("bytes", held.saturating_add(bytes as u64), bcap, bwhose)),
+        Err(e) => Err(Level2::Fault(solve_fault(s, e))),
+    }
+}
+
+/// `solve_study_watched` of a study over several bodies.
+pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMut(&Progress) -> bool) -> Result<Solved, StudyFault> {
+    if s.kind != fea_core::Kind::Static {
+        return Err(StudyFault::Several { study: s.id.clone(), line: s.line, bodies: s.bodies() });
+    }
+    let mut reached = 0.0f64;
+    let mut going = true;
+    let mut tell = |stage: StudyStage, inner: Option<f64>, words: String| -> bool {
+        let (a, b) = stage.span();
+        reached = reached.max(a + (b - a) * inner.unwrap_or(0.0).clamp(0.0, 1.0));
+        going = watch(&Progress { stage, fraction: reached, words });
+        going
+    };
+    let (m, r) = match once(s, s.h, s.quarter, cap(limits.elements, s.elements), cap(limits.bytes as u64, s.budget), None, tol, &mut tell) {
+        Ok(x) => x,
+        Err(Level2::Fault(f)) => return Err(f),
+        Err(Level2::Stopped(stage)) => return Err(StudyFault::Stopped { study: s.id.clone(), line: s.line, stage }),
+        Err(Level2::Dofs(_)) => unreachable!("the study's own mesh has no degree-of-freedom cap"),
+    };
+    let _ = tell(StudyStage::Recovering, Some(1.0), String::from("done"));
+    let trusts = if limits.check_dofs == 0 {
+        unchecked(s, &m, &r, tol, Unchecked::Off)
+    } else if !going {
+        unchecked(s, &m, &r, tol, Unchecked::Stopped)
+    } else {
+        check(s, &m, &r, limits, tol, Some(limits.check_dofs), false, watch)
+    };
+    Ok(assemble(s, m, r, trusts))
+}
+
+fn unchecked(s: &StudyOut, m: &BondedMesh, r: &BondedResult, tol: Tol, why: Unchecked) -> Vec<PeakTrust> {
+    (0..m.bodies.len()).map(|b| trust(s, m, r, b, tol, Companion::Unchecked(why.clone()))).collect()
+}
+
+/// The check of every body's peak on one coarser solve (and with `third` a coarser one still): `check`'s rules.
+#[allow(clippy::too_many_arguments)]
+fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: Tol, auto: Option<u64>, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> Vec<PeakTrust> {
+    let mut tell = |_: StudyStage, _: Option<f64>, words: String| -> bool {
+        watch(&Progress { stage: StudyStage::CheckingPeak, fraction: 1.0, words: alloc::format!("checking the peak on a coarser mesh: {words}") })
+    };
+    let (ecap, ewhose) = cap(limits.elements, s.elements);
+    let (bcap, bwhose) = cap(limits.bytes as u64, s.budget);
+    let held = (2 * m.bodies.iter().map(|b| b.mesh.heap_bytes()).sum::<usize>()).saturating_add(r.cost.bytes) as u64;
+    let mut level = |k: u32, dofs: Option<u64>| -> Result<(StudyOut, BondedMesh, BondedResult), Unchecked> {
+        let c = coarser(s, k)?;
+        let e = dofs.map(|d| (d / 3).max(1)).filter(|&a| a < ecap);
+        match once(&c, c.h, c.quarter, (e.unwrap_or(ecap), ewhose), (bcap.saturating_sub(held), bwhose), dofs, tol, &mut tell) {
+            Ok((m, r)) => Ok((c, m, r)),
+            Err(Level2::Stopped(_)) => Err(Unchecked::Stopped),
+            Err(Level2::Dofs(d)) => Err(Unchecked::Larger { dofs: Some(d), limit: dofs.unwrap_or(0) }),
+            Err(Level2::Fault(StudyFault::TooLarge { what: "elements", .. })) if e.is_some() => Err(Unchecked::Larger { dofs: None, limit: dofs.unwrap_or(0) }),
+            Err(Level2::Fault(f)) => Err(Unchecked::Refused { said: f.to_string() }),
+        }
+    };
+    let (c, cm, cr) = match level(2, auto) {
+        Ok(x) => x,
+        Err(u) => return unchecked(s, m, r, tol, u),
+    };
+    let t = match if third { level(4, None).map(Some) } else { Ok(None) } {
+        Ok(t) => t,
+        Err(Unchecked::Refused { said }) => return unchecked(s, m, r, tol, Unchecked::Refused { said: alloc::format!("the third, still coarser mesh: {said}") }),
+        Err(u) => return unchecked(s, m, r, tol, u),
+    };
+    let cx = study(&c, &cm, 0, tol);
+    let tx = t.as_ref().map(|(o, tm, tr)| (study(o, tm, 0, tol), tr));
+    (0..m.bodies.len())
+        .map(|b| {
+            let cs = cx.body(b);
+            let coarse = Level { study: &cs, result: &cr.bodies[b].result };
+            let ts = tx.as_ref().map(|(x, tr)| (x.body(b), &tr.bodies[b].result));
+            let third = ts.as_ref().map(|(x, r)| Level { study: x, result: r });
+            trust(s, m, r, b, tol, Companion::Coarse { coarse, third })
+        })
+        .collect()
+}
+
+/// [`check_peak`] of a solved study over several bodies: every body's trust, in the study's order.
+pub fn check_bodies(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third: bool, watch: &mut dyn FnMut(&Progress) -> bool) -> Vec<PeakTrust> {
+    let (m, r) = apart(solved);
+    check(s, &m, &r, limits, tol, None, third, watch)
+}
+
+/// The solved bodies as the check reads them: their own meshes and results (the whole's numbering is not read there).
+fn apart(solved: &Solved) -> (BondedMesh, BondedResult) {
+    let BodyMesh::General(g) = &solved.mesh else { unreachable!("bodies are glued by the general road") };
+    let bodies = solved.bodies.iter().map(|b| volmesh_core::BodyPart { mesh: b.mesh.clone(), nodes: Vec::new(), glued: Vec::new() }).collect();
+    let r = &solved.result;
+    let whole = BondedResult {
+        bodies: solved.bodies.iter().map(|b| b.answer.clone()).collect(),
+        displacement: Vec::new(),
+        peak_displacement: r.peak_displacement,
+        reactions: fea_core::reaction::Reactions { supports: Vec::new(), shared: Vec::new(), balance: r.balance },
+        balance: r.balance,
+        energy: r.energy,
+        work: r.work,
+        cost: r.cost,
+        relative: r.estimate.relative,
+        recalled: r.recalled,
+        volume: r.volume,
+    };
+    (BondedMesh { bodies, nodes: 0, stats: g.stats.clone(), log: Vec::new() }, whole)
+}
+
+/// The bodies' answers as one [`Solved`] (module doc).
+fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, trusts: Vec<PeakTrust>) -> Solved {
+    let BondedMesh { bodies: parts, stats, log, .. } = m;
+    let names = core::iter::once((&s.of, &s.lib)).chain(s.others.iter().map(|p| (&p.of, &p.lib)));
+    let glued: Vec<Vec<volmesh_core::Id>> = parts.iter().map(|p| p.glued.iter().map(|g| g.0).collect()).collect();
+    let bodies: Vec<SolvedBody> = parts
+        .into_iter()
+        .zip(r.bodies)
+        .zip(trusts)
+        .zip(names)
+        .map(|(((p, answer), peak), (of, lib))| SolvedBody { of: of.clone(), lib: lib.clone(), mesh: p.mesh, answer, peak })
+        .collect();
+    let at = shown(&bodies);
+    // The bodies side by side: each on its own nodes, its free faces only.
+    let mut mesh = VolMesh { nodes: Vec::new(), corners: 0, tets: Vec::new(), boundary: Vec::new(), body: s.body.clone(), moved: Vec::new() };
+    let mut out = bodies[at].answer.result.clone();
+    let (mut node0, mut el0) = (Vec::new(), Vec::new());
+    out.displacement.clear();
+    out.gauss.clear();
+    out.nodal_stress.clear();
+    out.nodal_von_mises.clear();
+    out.estimate.recovered.clear();
+    out.estimate.recovered_von_mises.clear();
+    out.estimate.eta_e.clear();
+    out.coarse.clear();
+    for (b, x) in bodies.iter().enumerate() {
+        let (n, e) = (mesh.nodes.len() as u32, mesh.tets.len() as u32);
+        node0.push(n as usize);
+        el0.push(e as usize);
+        mesh.nodes.extend_from_slice(&x.mesh.nodes);
+        mesh.tets.extend(x.mesh.tets.iter().map(|t| t.map(|i| i + n)));
+        mesh.boundary.extend(x.mesh.boundary.iter().filter(|t| !glued[b].contains(&t.face)).map(|t| volmesh_core::BoundaryTri {
+            nodes: t.nodes.map(|i| i + n),
+            element: t.element + e,
+            face: arena_id(b, t.face),
+            src: None,
+        }));
+        mesh.moved.extend(x.mesh.moved.iter().map(|o| volmesh_core::OffSurface { node: o.node + n, ..*o }));
+        let q = &x.answer.result;
+        out.displacement.extend_from_slice(&q.displacement);
+        out.gauss.extend(q.gauss.iter().map(|(k, g)| (k + e, *g)));
+        out.nodal_stress.extend_from_slice(&q.nodal_stress);
+        out.nodal_von_mises.extend_from_slice(&q.nodal_von_mises);
+        out.estimate.recovered.extend_from_slice(&q.estimate.recovered);
+        out.estimate.recovered_von_mises.extend_from_slice(&q.estimate.recovered_von_mises);
+        out.estimate.eta_e.extend_from_slice(&q.estimate.eta_e);
+        out.coarse.extend(q.coarse.iter().map(|c| fea_core::MeshTooCoarse { face: arena_id(b, c.face), ..*c }));
+    }
+    let shift = |s: &mut fea_core::Safety, k: usize| s.node += k;
+    out.worst.node += node0[at];
+    out.peak_gauss.0 += el0[at];
+    out.estimate.recovered_worst.node += node0[at];
+    if let Ok(x) = &mut out.safety {
+        shift(x, node0[at]);
+    }
+    if let Ok(x) = &mut out.estimate.recovered_safety {
+        shift(x, node0[at]);
+    }
+    let mut far = r.peak_displacement;
+    far.node = out.displacement.iter().position(|d| d.mag() == far.value).unwrap_or(0);
+    out.peak_displacement = far;
+    out.energy = r.energy;
+    out.volume = r.volume;
+    out.size = libm::cbrt(r.volume / mesh.tets.len() as f64);
+    out.recalled = r.recalled;
+    out.estimate.relative = r.relative;
+    out.estimate.eta = libm::sqrt(bodies.iter().map(|b| b.answer.result.estimate.eta * b.answer.result.estimate.eta).sum::<f64>());
+    out.unbounded = !out.coarse.is_empty();
+    let peak = bodies[at].peak.clone();
+    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None }
+}

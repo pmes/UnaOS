@@ -1,0 +1,5 @@
+GO-RED sr1589-noise-grows: settled.rs: `if *changed < STILL)` -> `if *changed < 0.0 * STILL)`
+test a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 3.99s
+thread 'a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number' (829) panicked at unaos/libs/cad/doc_core/tests/study_peak.rs:170:5:
+restored, byte-identical

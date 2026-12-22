@@ -1,0 +1,5 @@
+GO-RED sr1585-overlap-unseen: bonded.rs: `if v > 0.0 {` -> `if v > 1e9 {`
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.86s
+test what_is_no_bond_is_refused_in_words ... FAILED
+thread 'what_is_no_bond_is_refused_in_words' (1361) panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:155:5:
+restored, byte-identical

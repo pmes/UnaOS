@@ -95,3 +95,50 @@ fn one_word(x: &V, key: &str, line: u32, st: &State) -> Result<(Option<brep_core
 pub(super) fn face_word(v: &V, key: &str, line: u32, st: &State) -> Result<String, Refusal> {
     Ok(one_word(v, key, line, st)?.1)
 }
+
+/// FEA-MULTIMATERIAL (SR1587): the words of an assembly, taken off the statement before its own fields are read: a study's
+/// `of=[a b ...]` leaves `of=a` and returns the rest, each a body with its own material (`NoMaterial`), named once
+/// (`SameBody`), a stress study only (`KindOfSeveral`); `of=[a]` is `of=a`. A support's or face load's `body=<id>` returns
+/// that body (whether it is one of the study's bodies is replay's to say). Nothing for every other statement.
+pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<Item>, line: u32, st: &State) -> Result<Vec<String>, Refusal> {
+    let at = |k: &str, items: &[Item]| items.iter().position(|i| i.key == k);
+    match verb {
+        "study" => {
+            let Some(i) = at("of", items) else { return Ok(Vec::new()) };
+            let Val::List(xs) = &items[i].v.val else { return Ok(Vec::new()) };
+            let mut of: Vec<String> = Vec::new();
+            for x in xs {
+                let b = st.body(x, "of", line)?;
+                let refuse = |what| Err(Refusal { line, col: x.col, what });
+                if of.contains(&b) {
+                    return refuse(What::SameBody(b));
+                }
+                if !st.materials.contains_key(&b) {
+                    let near = st.near_materials(&b);
+                    return refuse(What::NoMaterial { study: id.map(|i| i.0.clone()).unwrap_or_default(), body: b, near });
+                }
+                of.push(b);
+            }
+            let v = &items[i].v;
+            if of.is_empty() {
+                return Err(bad(v, "of", line));
+            }
+            if let (true, Some(k)) = (of.len() > 1, at("kind", items)) {
+                if let Val::Word(w) = &items[k].v.val {
+                    return Err(Refusal { line, col: items[k].v.col, what: What::KindOfSeveral { study: id.map(|i| i.0.clone()).unwrap_or_default(), kind: w.clone() } });
+                }
+            }
+            let more = of.split_off(1);
+            items[i].v.val = Val::Word(of.remove(0));
+            Ok(more)
+        }
+        "support" | "load" if at("face", items).is_some() => match at("body", items) {
+            None => Ok(Vec::new()),
+            Some(i) => {
+                let v = items.remove(i).v;
+                Ok(alloc::vec![st.body(&v, "body", line)?])
+            }
+        },
+        _ => Ok(Vec::new()),
+    }
+}

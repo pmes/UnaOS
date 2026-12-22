@@ -1,0 +1,15 @@
+series bars h=5: A 585 el 1 rounds, B 585 el 1 rounds; shared face nodes 13 / 13 common 13; triangles 16 / 16 common 16
+series bars h=4: A 1064 el 1 rounds, B 1064 el 1 rounds; shared face nodes 22 / 22 common 15; triangles 30 / 30 common 6
+series bars h=3: A 5372 el 1 rounds, B 5405 el 2 rounds; shared face nodes 37 / 37 common 26; triangles 51 / 52 common 16
+strip h=1: A 4766 el 1 rounds, B 4766 el 1 rounds; shared face nodes 527 / 506 common 176; triangles 880 / 838 common 10
+pin in plate h=4: A 6224 el 2 rounds, B 395 el 2 rounds; shared face nodes 67 / 60 common 12; triangles 100 / 94 common 0
+pin turned h=4: A 6224 el 2 rounds, B 392 el 2 rounds; shared face nodes 67 / 61 common 0; triangles 100 / 96 common 0
+pin in plate h=4: A 7942 el 1 rounds, B 1228 el 1 rounds; shared face nodes 198 / 208 common 64; triangles 337 / 356 common 8
+pin turned h=4: A 7942 el 1 rounds, B 1187 el 1 rounds; shared face nodes 198 / 199 common 0; triangles 337 / 339 common 0
+union plate+pin: Ok((6, 1))
+union bars: Ok((6, 1))
+intersection touching: Ok(0)
+intersection overlapping: Ok(6)
+intersection apart: Ok(0)
+intersection edge: Ok(0)
+intersection pin/plate: Ok(0)

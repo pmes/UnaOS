@@ -1,0 +1,11 @@
+GO-RED sr1586-one-stiffness: assemble.rs: `&self.body(self.of.get(e).map_or(0, |&b| b as usize)).value` -> `&self.body(self.of.get(e).map_or(0, |_| 0)).value`
+test a_compound_cylinder_answers_lame ... FAILED
+test result: FAILED. 2 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.89s
+test the_bimetal_strip_bends_as_timoshenko_says ... FAILED
+test two_bars_in_series_carry_one_stress_and_move_by_each_modulus ... FAILED
+test two_bars_side_by_side_share_the_force_by_stiffness_and_a_bond_node_has_two_stresses ... FAILED
+thread 'a_compound_cylinder_answers_lame' (5775) panicked at unaos/libs/cad/fea_core/tests/bonded.rs:234:5:
+thread 'the_bimetal_strip_bends_as_timoshenko_says' (5777) panicked at unaos/libs/cad/fea_core/tests/bonded.rs:161:5:
+thread 'two_bars_in_series_carry_one_stress_and_move_by_each_modulus' (5778) panicked at unaos/libs/cad/fea_core/tests/bonded.rs:61:5:
+thread 'two_bars_side_by_side_share_the_force_by_stiffness_and_a_bond_node_has_two_stresses' (5804) panicked at unaos/libs/cad/fea_core/tests/bonded.rs:101:5:
+restored, byte-identical

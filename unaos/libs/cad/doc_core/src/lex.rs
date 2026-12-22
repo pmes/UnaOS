@@ -692,6 +692,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
         return Err(Refusal { line, col: vcol, what: What::UnknownVerb(verb.clone()) });
     }
     let slots = if verb == "param" { BTreeMap::new() } else { drive(&mut items, line, st)? };
+    let more = words::several(&verb, tid.as_ref(), &mut items, line, st)?; // FEA-MULTIMATERIAL (SR1587)
     let mut f = Fields { line, vcol, items, lin: st.lin };
     let s = match verb.as_str() {
         "sketch" => {
@@ -1189,6 +1190,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             None => return Err(Refusal { line, col: vcol, what: What::UnknownVerb(verb.clone()) }),
         },
     };
+    let s = s.with_more(more);
     // VUGDOCPARAM (SR1334): a statement with an expression is wrapped, its own fields holding the values.
     Ok(if slots.is_empty() { s } else { Stmt::Driven { stmt: Box::new(s), exprs: slots } })
 }

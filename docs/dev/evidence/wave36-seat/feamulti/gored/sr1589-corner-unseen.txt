@@ -1,0 +1,5 @@
+GO-RED sr1589-corner-unseen: settled.rs: `let sharp = 180.0 + INSIDE_CORNER_DEG;` -> `let sharp = 180.0 + 5.0 * INSIDE_CORNER_DEG;`
+test result: FAILED. 4 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 14.64s
+test the_brackets_corner_is_left_out_named_and_never_said_without ... FAILED
+thread 'the_brackets_corner_is_left_out_named_and_never_said_without' (32495) panicked at unaos/libs/cad/fea_core/tests/settled.rs:91:85:
+restored, byte-identical

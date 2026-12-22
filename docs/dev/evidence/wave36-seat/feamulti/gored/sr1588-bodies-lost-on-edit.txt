@@ -1,0 +1,5 @@
+GO-RED sr1588-bodies-lost-on-edit: rows.rs: `.with_more(doc.stmts[i].more().to_vec());` -> `;`
+test a_person_glues_a_body_in_and_out ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.33s
+thread 'a_person_glues_a_body_in_and_out' (18824) panicked at unaos/libs/cad/vugface_core/tests/study_bonded.rs:40:5:
+restored, byte-identical

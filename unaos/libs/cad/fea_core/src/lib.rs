@@ -57,6 +57,8 @@ pub mod stress;
 pub mod study;
 pub mod estimate;
 pub mod richardson;
+pub mod bonded; // FEA-MULTIMATERIAL (SR1586)
+pub mod settled; // SAFETY-OTHER-CORNER (SR1589)
 pub mod coarse;
 pub mod cylinder;
 pub mod peak;
@@ -90,6 +92,7 @@ pub use result::{
 };
 pub use estimate::{Patches, compliance, energy_error};
 pub use richardson::{Extrapolated, Level, MIN_RATIO, Richardson, UNCONVERGED, extrapolate, richardson};
+pub use settled::{Settled, settle}; // SAFETY-OTHER-CORNER (SR1589)
 pub use coarse::{Measure, MeshTooCoarse, coarse};
 pub use support::{FreeMode, RollerEdge};
 pub use cylinder::{Cylinder, cylinder};
@@ -193,6 +196,11 @@ pub enum FeaError {
     EigenNotSettled { iterations: usize, worst: f64 },
     /// FEA-THERMAL (SR1518): a temperature load in a frequency or buckling study (`kind` names it): not modelled there.
     TemperatureInKind { kind: &'static str },
+    /// FEA-MULTIMATERIAL (SR1586): support or load `index` (`item`) is on a face glued to body `to` of a bonded study: it
+    /// is inside the assembly, so nothing outside can hold or push it.
+    GluedFace { face: Ref, item: &'static str, index: usize, to: usize },
+    /// FEA-MULTIMATERIAL (SR1586): the bodies handed to a bonded study do not make one mesh at body `body`: `what`.
+    BondNodes { body: usize, what: &'static str },
 }
 
 impl From<MaterialError> for FeaError {
@@ -230,6 +238,13 @@ impl fmt::Display for FeaError {
                 f,
                 "TemperatureInKind: a temperature does not enter {kind} here; it is a load of a stress study only"
             ),
+            FeaError::GluedFace { face, item, index, to } => write!(
+                f,
+                "GluedFace: {item} {index} is on {}, which is glued to body {}: it is inside the assembly, so nothing outside can hold or push it",
+                face.to_word(),
+                to + 1
+            ),
+            FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
             FeaError::NodeOutOfRange { element, slot, node, nodes } => {
                 write!(f, "NodeOutOfRange: element {} slot {} names node {} of {}", element, slot, node, nodes)

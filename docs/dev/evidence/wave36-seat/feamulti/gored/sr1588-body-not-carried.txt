@@ -1,0 +1,5 @@
+GO-RED sr1588-body-not-carried: bonded.rs: `    cache(view)?.bodies.get(k as usize).cloned()` -> `    cache(view)?.bodies.get(k as usize).filter(|_| false).cloned()`
+test a_person_glues_a_body_in_and_out ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.37s
+thread 'a_person_glues_a_body_in_and_out' (18732) panicked at unaos/libs/cad/vugface_core/tests/study_bonded.rs:50:5:
+restored, byte-identical

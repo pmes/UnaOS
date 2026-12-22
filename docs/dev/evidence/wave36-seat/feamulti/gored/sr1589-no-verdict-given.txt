@@ -1,0 +1,5 @@
+GO-RED sr1589-no-verdict-given: settled.rs: `pub const MOST_LOADED: f64 = 0.5;` -> `pub const MOST_LOADED: f64 = 0.99;`
+test no_verdict_is_given_where_too_little_is_left ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.12s
+thread 'no_verdict_is_given_where_too_little_is_left' (632) panicked at unaos/libs/cad/fea_core/tests/settled.rs:164:5:
+restored, byte-identical

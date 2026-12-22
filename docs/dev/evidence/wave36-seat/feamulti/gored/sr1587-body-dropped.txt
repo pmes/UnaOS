@@ -1,0 +1,5 @@
+GO-RED sr1587-body-dropped: write.rs: `more.iter().for_each(|b| w.w("body", b));` -> ``
+test a_study_of_two_bodies_reads_writes_and_replays_with_each_material ... FAILED
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+thread 'a_study_of_two_bodies_reads_writes_and_replays_with_each_material' (30920) panicked at unaos/libs/cad/doc_core/tests/study_several.rs:42:5:
+restored, byte-identical
