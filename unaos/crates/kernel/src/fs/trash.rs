@@ -25,8 +25,6 @@ use trash_core::{Attr, Ctx, Node, TrashFs, ATTR_KEY_TRASH_ORIGIN, INDEX, TRASH_Q
 pub use trash_core::{Entry, Store};
 
 const P: &str = KERNEL_PRINCIPAL;
-/// The kernel stack bounds how deep `empty` descends.
-const MAX_TREE_DEPTH: usize = 6;
 
 fn mt() -> MountTable {
     crate::shell::vfs_mount_table()
@@ -163,9 +161,6 @@ impl TrashFs for Mt {
     }
     fn short_names(&self, leaf: &str) -> bool {
         !crate::fs::fat::is_long_name(leaf) // TESTFIX3: keep a collision name 8.3 when the leaf is
-    }
-    fn max_depth(&self) -> usize {
-        MAX_TREE_DEPTH
     }
 }
 
@@ -459,16 +454,26 @@ pub fn generation() -> u64 {
 // Appended at the file's tail (nothing above moves). The dock's off-pump read asks [`usage`] for its confirm's words;
 // its Empty Trash runs [`empty_counted`], the one `[trash] emptied` line. The shell verb and the fixtures keep `empty`.
 
-/// The bytes of the tree at `p` (a file's size; a folder walked to the depth `empty` descends to).
-fn tree_bytes(t: &MountTable, p: &str, depth: usize) -> u64 {
-    let Ok(st) = t.stat(p) else { return 0 };
-    if !matches!(st.kind, NodeKind::Dir) {
-        return st.size;
+/// The bytes of the tree at `p` (a file's size; a folder walked whole, with a list instead of recursion). HELDHOME
+/// (SR10305): was cut at 6 levels, so the Empty Trash question named too small a size.
+fn tree_bytes(t: &MountTable, p: &str) -> u64 {
+    let mut todo: Vec<String> = alloc::vec![String::from(p)];
+    let (mut bytes, mut dirs) = (0u64, 0usize);
+    while let Some(p) = todo.pop() {
+        let Ok(st) = t.stat(&p) else { continue };
+        if !matches!(st.kind, NodeKind::Dir) {
+            bytes += st.size;
+            continue;
+        }
+        dirs += 1;
+        if dirs > 65_536 || p.len() > 16 * 1024 {
+            break; // folders in a loop (a damaged FAT)
+        }
+        if let Ok(v) = t.read_dir(&p) {
+            todo.extend(v.iter().filter(|e| e.name != "." && e.name != "..").map(|e| join(&p, &e.name)));
+        }
     }
-    if depth >= MAX_TREE_DEPTH {
-        return 0;
-    }
-    t.read_dir(p).map(|v| v.iter().filter(|e| e.name != "." && e.name != "..").map(|e| tree_bytes(t, &join(p, &e.name), depth + 1)).sum()).unwrap_or(0)
+    bytes
 }
 
 /// What the Trash holds: `(items, bytes)` — trash_core's listing, each entry's tree measured where it lies.
@@ -476,7 +481,7 @@ pub fn usage() -> (usize, u64) {
     let t = mt();
     let td = trash_dir();
     let es = entries();
-    let bytes = es.iter().map(|e| tree_bytes(&t, &join(&td, &e.name), 0)).sum();
+    let bytes = es.iter().map(|e| tree_bytes(&t, &join(&td, &e.name))).sum();
     (es.len(), bytes)
 }
 

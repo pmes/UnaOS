@@ -99,6 +99,7 @@ pub fn selftest() {
                 #[cfg(feature = "unafs")]
                 native_seal(&mt, &mut t, uid);
             }
+            trash_deep(&mt, &mut t);
             if root != "native" {
                 fat_record(&mut t, uid);
                 fat_deluser(&mut t, uid);
@@ -190,4 +191,27 @@ fn fat_deluser(t: &mut Tally, uid: u32) {
     let aside = users::heldwit_parked(uid).is_some() && !users::pathwit_home_and_record(USER).0;
     let _ = users::pathwit_unpark(uid);
     t.leg("deluser", homed && gone && aside && words == pathauth_core::HOME_WAS_SET_ASIDE, 0, &alloc::format!("set_aside={} said=\"{}\"", aside, words));
+}
+
+/// Fault 5: a folder 20 levels deep in a Trash is emptied, with everything in it. The folder is laid in the Trash itself
+/// (a FAT moves no folder there yet).
+fn trash_deep(mt: &MountTable, t: &mut Tally) {
+    if crate::fs::pathauth::session_principal().is_some() {
+        serial_println!("[heldhome] trash skip (a session is open: the Trash acts as that person)");
+        return;
+    }
+    let made = crate::fs::users::ensure_home(USER.as_bytes()).is_ok();
+    let home = alloc::format!("/home/{}", USER);
+    let td = trash_core::trash_dir(&home);
+    let mut ok = made && mt.create(&td, NodeKind::Dir, K).is_ok();
+    let top = alloc::format!("{}/DEEP", td);
+    let mut p = top.clone();
+    for _ in 0..20 {
+        ok = ok && mt.create(&p, NodeKind::Dir, K).is_ok() && mt.put_file(&alloc::format!("{}/F.TXT", p), b"x", K).is_ok();
+        p.push_str("/D");
+    }
+    let r = trash_core::empty(&mut crate::fs::trash::Mt(crate::shell::vfs_mount_table()), &home);
+    let gone = mt.stat(&top).is_err();
+    t.leg("trash", ok && r == Ok(1) && gone, 0, &alloc::format!("depth=20 laid={} emptied={:?} gone={}", ok, r, gone));
+    sweep(mt, &td);
 }
