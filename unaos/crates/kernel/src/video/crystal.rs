@@ -1228,6 +1228,20 @@ pub fn selftest() {
     super::quarry::door_selftest();
 }
 
+/// Whether the menu's slot is (or becomes, within 250 ms) filled or empty. A press whose pass meets another core's pass
+/// folds into it (`compgate`), and the holder's re-run does the paint a moment after the press has returned.
+#[cfg(feature = "witness")]
+fn slot_becomes(filled: bool) -> bool {
+    let t0 = crate::arch::ms();
+    while (SLOT.packed() != 0) != filled {
+        if crate::arch::ms().saturating_sub(t0) > 250 {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+    true
+}
+
 /// SHARD-PRESS fixture (PA41) — **a press on the crystal, through the LIVE furniture router, puts the
 /// dropdown ON THE GLASS; the next press takes it off again.**
 ///
@@ -1271,7 +1285,7 @@ pub fn routed_selftest() {
     let (routed, open_word, opened, painted) = match menubar::crystal_box_abs(pw, ph) {
         Some((cx, cy, cw, ch)) => {
             let hit = strip::press_route((cx + cw / 2) as i32, (cy + ch / 2) as i32);
-            (hit, last_press_outcome(), OPEN.load(Ordering::Acquire), SLOT.packed() != 0)
+            (hit, last_press_outcome(), OPEN.load(Ordering::Acquire), slot_becomes(true))
         }
         None => (false, "no-crystal", false, false),
     };
@@ -1281,7 +1295,7 @@ pub fn routed_selftest() {
     // leg 1 opened; otherwise this point belongs to the dock and the fixture declines to press it.
     let (dismissed_hit, dismiss_word, closed, erased) = if opened {
         let hit = strip::press_route((pw - 1) as i32, (ph - 1) as i32);
-        (hit, last_press_outcome(), !OPEN.load(Ordering::Acquire), SLOT.packed() == 0)
+        (hit, last_press_outcome(), !OPEN.load(Ordering::Acquire), slot_becomes(false))
     } else {
         (false, "not-open", false, false)
     };
