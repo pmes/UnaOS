@@ -31,8 +31,9 @@
 //!   refcount map, fsck's walk and a snapshot's pin all agree. `kept` is what the version COSTS: the
 //!   blocks the overwrite released from the live file (the blocks it alone kept alive when captured).
 //! * **The bound**: the ledger rows `{inode, oldest_seq, count, kept}` sum every ring's `kept`; past
-//!   [`BOUND_PCT`] % of the volume's blocks the OLDEST version anywhere (lowest `seq`, a volume-monotone
-//!   counter the ledger carries) is dropped and its references released, until the sum fits.
+//!   [`BOUND_PCT`] % of the volume's blocks the volume REPORTS it ([`UnaFS::version_bound_blocks`]) and
+//!   removes nothing (UNAFSPERMIT SR10262, R141). A version goes to make room only by a person's
+//!   [`RoomPermit`](crate::fs::RoomPermit), which names it by inode and `seq` (a volume-monotone counter the ledger carries).
 //! * **What makes one**: `write_data` over bytes below the old size, and `truncate_data` shrinking — on a
 //!   `File` inode, while [`UnaFS::set_versioning`] is on. Appends make none. `restore_version` makes one
 //!   of the current contents (its references MOVE to the version; the live file takes new references on

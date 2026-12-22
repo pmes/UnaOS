@@ -165,9 +165,9 @@ pub enum FileSystemError {
     VolumeAtRisk,
     /// UNAFSCONTRACT5 (SR10261): this call's own change did NOT land (it issued no root-slot write of its own); a
     /// version-drop commit it issued to make room is in doubt, and that doubt is not [`Doubt::at_risk`]. The doubt is the
-    /// DROP's, never the change's: its resolve answers Landed = the drop landed (the oldest kept version is gone),
-    /// NotLanded = it did not (versions kept), Unknown = not yet.
-    #[error("Not saved; a version drop made to free room is in doubt (resolve its doubt to learn whether the oldest kept version is gone)")]
+    /// DROP's, never the change's: its resolve answers Landed = the drop landed (every version it took off the permit's list is gone),
+    /// NotLanded = it did not (all of them kept), Unknown = not yet.
+    #[error("Not saved; the removal of the listed versions to free room is in doubt (resolve its doubt to learn whether they are gone)")]
     DropInDoubt(alloc::boxed::Box<Doubt>),
     /// UNAFSCONTRACT5 (SR10261): as [`DropInDoubt`](Self::DropInDoubt), and the drop's doubt IS [`Doubt::at_risk`]: the
     /// volume may not mount. [`Doubt::damaged`] says whether a resolve can still settle it (UNCHECKED) or not (DAMAGED).
@@ -3744,8 +3744,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// proof: `tests/replace_logic.rs`).
     ///
     /// `keep_version`: the replaced contents become ONE version of the file (decided here, whatever
-    /// [`set_versioning`](Self::set_versioning) says; an empty file keeps none; the ring of 8 and the 10 % volume bound
-    /// apply as to any version; it sets the ROCOMPAT `VERSIONS` bit like every kept version, and a failed replace's
+    /// [`set_versioning`](Self::set_versioning) says; an empty file keeps none; the ring of 8 applies as to any version:
+    /// a ninth removes the file's own oldest; it sets the ROCOMPAT `VERSIONS` bit like every kept version, and a failed replace's
     /// unwind takes the bit back). `false`: no new version (the file's existing versions stay). UNAFSPERMIT (SR10262,
     /// R2-5): the 10 % bound is a REPORTED figure ([`version_bound_blocks`](Self::version_bound_blocks)); it removes
     /// nothing.
