@@ -79,6 +79,12 @@ const WRITES: [(&str, &str, &[&str]); 2] = [
 /// The two folders those fixtures try, in their order.
 const WRITES_IN: [&str; 2] = ["/home", ""];
 
+/// Every name now in those two folders (a folder that does not list, or has no volume, gives none).
+fn names_now(t: &crate::fs::vfs::MountTable) -> alloc::collections::BTreeSet<alloc::string::String> {
+    let list = |d: &'static str| t.read_dir(if d.is_empty() { "/" } else { d }).unwrap_or_default().into_iter().map(move |e| format!("{}/{}", d, e.name));
+    WRITES_IN.into_iter().flat_map(list).collect()
+}
+
 /// Run one fixture: the one call of every road (`tests <name>`, `tests all`, the boot list, `tests-at-boot`, the held
 /// root fixtures). A fixture in [`WRITES`] runs only when none of its names is there in either folder (a taken name, or a
 /// check that failed, SKIPs with the name and nothing is touched); then every one of those names it left is removed. A
@@ -101,8 +107,15 @@ fn call(name: &'static str, f: fn()) {
             free.push(p);
         }
     }
+    let before = names_now(&t);
     f();
     let t = crate::shell::vfs_mount_table();
+    // A name [`WRITES`] lacks (built from pieces, or with a new extension: the gate cannot read those) is not removed: it
+    // may be somebody else's file made meanwhile. It is named here, so the table gets it.
+    let unlisted: alloc::vec::Vec<_> = names_now(&t).difference(&before).filter(|p| !free.iter().any(|q| q.eq_ignore_ascii_case(p))).cloned().collect();
+    for p in &unlisted {
+        serial_println!(":: {}-NAMES: new name={} is not in tests::WRITES (left as it is) -> FAIL ::", word, p);
+    }
     let (mut gone, mut left) = (0usize, 0usize);
     for p in &free {
         match t.unlink(p, KERNEL_PRINCIPAL) {
@@ -114,7 +127,7 @@ fn call(name: &'static str, f: fn()) {
             }
         }
     }
-    serial_println!("[tests] {} its own files: removed={} left={}", name, gone, left);
+    serial_println!("[tests] {} its own files: removed={} left={} unlisted={}", name, gone, left, unlisted.len());
 }
 
 /// Register a fixture. Deferred by default; run at once under `tests-at-boot`.
