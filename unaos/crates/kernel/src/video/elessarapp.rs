@@ -66,11 +66,11 @@ pub fn postbox_selftest() {
     let mut posted = pb::post_full(b"pbquiet", b"Quiet", b"one", b"", pb::ACT_NONE, b"") & pb::post_full(b"pbquiet", b"Quiet", b"two", b"", pb::ACT_NONE, b"");
     let file = |read_at: Option<usize>| {
         let mut j = pb::journal();
-        for n in pb::drain() {
+        for n in pb::fixture_take() {
             j.file(n, 1);
         }
-        if let Some(k) = read_at {
-            j.v[k].read = true;
+        if let Some(n) = read_at.and_then(|k| j.v.get_mut(k)) {
+            n.read = true;
         }
     };
     file(None);
@@ -92,7 +92,7 @@ pub fn postbox_selftest() {
     let count = |a: &[u8]| pb::journal().v.iter().filter(|n| n.app() == a).count();
     let (loud, quiet) = (count(b"pbnoisy"), count(b"pbquiet"));
     // An app named by its title's own words, and the queue's own bound.
-    let named = pb::post(b"nobody knows this title", b"line\nsecond") && pb::drain().first().is_some_and(|n| n.app() == b"system" && n.line() == b"line");
+    let named = pb::post(b"nobody knows this title", b"line\nsecond") && pb::fixture_take().first().is_some_and(|n| n.app() == b"system" && n.line() == b"line");
     let d0 = pb::dropped();
     let held = (0..pb::IQ + 1).filter(|_| pb::post(b"q", b"q")).count();
     let queue = held == pb::IQ && pb::dropped() == d0 + 1;
