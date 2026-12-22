@@ -361,11 +361,14 @@ fn native_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
         name = relink(id, sub, "OTHER.TXT") && give() == Err(KeptNo::Damaged);
         mended = relink(id, sub, "F07.TXT");
     }
-    let Some((_, h)) = held() else {
-        t.leg("check", false, 0, &alloc::format!("laid={} kept=none", laid));
-        return;
+    let (got, no) = match held() {
+        Some((_, h)) => opened(&files_in(&h), &everyone),
+        None => { // a refusal that did not come: the folder was given away; the next leg gets a new one
+            sweep(mt, &alloc::format!("/home/{}/Files from {}", USER, OLD));
+            let _ = lay_old(mt);
+            (1, 0)
+        }
     };
-    let (got, no) = opened(&files_in(&h), &everyone);
     t.leg("check", laid && parent && name && mended && got == 0, no + 2, &alloc::format!("wrong_parent={} wrong_name={} left_closed={}", if parent { "refused" } else { "TAKEN" }, if name { "refused" } else { "TAKEN" }, got == 0));
     // step 5: stopped in the strip, stopped before the last commit: closed to everyone. Then done: the receiver's only
     let (mut closed, mut refused) = (true, 0);
