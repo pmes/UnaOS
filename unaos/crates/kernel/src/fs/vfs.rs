@@ -4267,7 +4267,7 @@ impl FatBackend {
             return None;
         }
         let vol = self.on_volume(rel);
-        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None).is_some_and(|v| v.reason() == "foreign-home");
+        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None).is_some_and(|v| matches!(v.reason(), "foreign-home" | "set-aside")); // HELDHOME (SR10305): a set-aside home too, or the mount's own posture (everyone reads) answered for it
         if !under_home {
             return None;
         }
