@@ -211,10 +211,9 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 return -EACCES;
             }
             if flags & O_TRUNC != 0 && want_write {
-                let mt = crate::shell::vfs_mount_table();
-                let _ = mt.unlink(&full, KERNEL_PRINCIPAL);
-                if mt.create(&full, NodeKind::File, KERNEL_PRINCIPAL).is_err() {
-                    return -EACCES;
+                // UNLINKRING-SAVE (SR10262): emptied in place, so the file's versions stay and its contents become one.
+                if let Err(e) = crate::shell::vfs_mount_table().truncate(&full, 0, KERNEL_PRINCIPAL) {
+                    return save_errno(&e);
                 }
             } // SELFBUILD3: no slurp — read/pread/mmap go to the VFS (and the block cache under it) per call
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
@@ -739,10 +738,20 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     if let Err(e) = stat_full(&f) {
         return e;
     }
-    match crate::shell::vfs_mount_table().rename(&f, &t, KERNEL_PRINCIPAL) {
+    // UNLINKRING-SAVE (SR10262): over an existing file (an editor's `write temp, rename`), which hands its versions on. FAT has
+    // no such step and refuses as before.
+    let mt = crate::shell::vfs_mount_table();
+    let file = |p: &str| matches!(stat_full(p), Ok((false, _)));
+    let r = if file(&f) && file(&t) { mt.rename_over(&f, &t, KERNEL_PRINCIPAL, true) } else { mt.rename(&f, &t, KERNEL_PRINCIPAL) };
+    match r {
         Ok(()) => 0,
-        Err(_) => -EACCES,
+        Err(e) => save_errno(&e),
     }
+}
+
+/// A refused truncate or rename: a full volume by name, anything else -EACCES as before.
+fn save_errno(e: &crate::fs::vfs::VfsError) -> i64 {
+    if crate::fs::attrsys::errno_of(e) == una_abi::ENOSPC { una_abi::ENOSPC } else { -EACCES }
 }
 
 fn rlimit(res: u64) -> [u8; 16] {

@@ -1052,6 +1052,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
     // passed, so `dpath` resolves to the SAME medium as `spath` and would answer the same veto —
     // `FatBackend::write_veto` is a pure function of the `BlockSource`, and the source is one of the
     // terms `volume_id` mixes, so equal identity implies equal veto.)
+    let mut over = None; // UNLINKRING-SAVE (SR10262): the answer of the one-step move over a file
     if !dpath.eq_ignore_ascii_case(&spath) {
         match mt.stat(&dpath) {
             Ok(d) => {
@@ -1059,10 +1060,18 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
                     return console.println(&alloc::format!(
                         "mv: {}: file exists (-EEXIST); use mv -f to overwrite", dpath));
                 }
+                // UNLINKRING-SAVE (SR10262): a file over a file is one step on UnaFS, and the moved file inherits the versions.
+                if matches!((src_st.kind, d.kind), (NodeKind::File, NodeKind::File)) {
+                    over = match mt.rename_over(&spath, &dpath, SHELL_PRINCIPAL, true) {
+                        Err(VfsError::Unsupported) => None,
+                        r => Some(r),
+                    };
+                }
                 // `-f`: remove the existing destination first, then relink into the freed name.
                 // A DIRECTORY destination is tree-replaced (JD15), which is only possible on a
                 // volume whose backend implements `remove_dir` — one that does not says so.
                 let removed = match d.kind {
+                    _ if over.is_some() => Ok(()),
                     NodeKind::File => mt.unlink(&dpath, SHELL_PRINCIPAL),
                     NodeKind::Dir => {
                         let mut st = RmStats { dirs: 0, files: 0 };
@@ -1085,7 +1094,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
         }
     }
     let lfn_before = crate::fs::fat::sector_write_count(); // LFNMV2 M1/M2
-    let lfn_r = mt.rename(&spath, &dpath, SHELL_PRINCIPAL);
+    let lfn_r = over.unwrap_or_else(|| mt.rename(&spath, &dpath, SHELL_PRINCIPAL));
     if crate::fs::fat::is_long_name(dpath.rsplit('/').next().unwrap_or("")) {
         // LFNMV2 M1: always on, no `witness` gate — the operator's own `mv` prints what reached the device.
         serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", spath, dpath, lfn_r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(lfn_before));
@@ -9155,5 +9164,63 @@ pub fn fullkeep_selftest() {
     serial_println!(
         ":: FULLKEEP: free={} cp={} stream={} nospace={} oldorder={} -> {} ::",
         left, ok(cp), ok(stream), ok(full), if lost { "lost" } else { "KEPT" }, if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+// UNLINKRING-SAVE (SR10262) — TAIL-APPENDED. `tests renameover`: a file with three versions is replaced by each swap a person's
+// save can take, and every one adds one: `mv -f` and `cp -f` (the shell verbs themselves), then `put_file_atomic`. A system
+// store (`put_store_atomic`) adds none and loses none. The replaced file's owner row stays on the name throughout (the
+// history must not turn public). The control is the swap they had, unlink then rename: it must lose them all.
+// `:: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok oldswap=0 -> PASS|FAIL|SKIP ::`
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn renameover_selftest() {
+    use crate::fs::vfs::AttrValue;
+    const K: &str = SHELL_PRINCIPAL;
+    let mt = vfs_mount_table();
+    if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+        serial_println!(":: RENAMEOVER: before=- mv=- cp=- atomic=- store=- newest=- owner=- oldswap=- -> SKIP reason=root-not-unafs ::");
+        return;
+    }
+    let (doc, new) = ("/RO-DOC.TXT", "/RO-NEW.TXT");
+    let clean = || {
+        for p in [doc, new, "/RO-DOC.TXT.new"] {
+            let _ = mt.unlink(p, K);
+        }
+    };
+    let count = || crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::versions_on(fs, doc).map(|v| v.len())).ok().and_then(|r| r.ok()).map_or(-1, |n| n as i64);
+    let newest = |want: &[u8]| crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::read_version_on(fs, doc, 0)).is_ok_and(|r| r.is_ok_and(|d| d == want));
+    let holds = |want: &[u8]| mt.read(doc, 0, 64).is_ok_and(|d| d == want);
+    let owned = || matches!(mt.get_attr(doc, "owner", K), Ok(AttrValue::Str(s)) if s == "erin");
+    clean();
+    let mut laid = mt.put_file(doc, b"one\n", K).is_ok() && mt.set_attr(doc, "owner", AttrValue::Str(String::from("erin")), K).is_ok();
+    for b in [&b"two\n"[..], b"three\n", b"four\n"] {
+        laid = laid && mt.save_file(doc, b, K).is_ok();
+    }
+    let before = count();
+    let mut console = Console::new();
+    laid = laid && mt.put_file(new, b"moved\n", K).is_ok();
+    fs_mv(&mut console, new, doc, true);
+    let mv = count();
+    let (mut seen, mut own) = (holds(b"moved\n") && newest(b"four\n") && mt.stat(new).is_err(), owned());
+    laid = laid && mt.put_file(new, b"copied\n", K).is_ok();
+    fs_cp(&mut console, new, doc, true);
+    let cp = count();
+    seen = seen && holds(b"copied\n") && newest(b"moved\n");
+    own = own && owned();
+    laid = laid && mt.put_file_atomic(doc, b"swapped\n", K).is_ok();
+    let atomic = count();
+    seen = seen && holds(b"swapped\n") && newest(b"copied\n");
+    laid = laid && mt.put_store_atomic(doc, b"stored\n", K).is_ok();
+    let store = count();
+    seen = seen && holds(b"stored\n") && newest(b"copied\n");
+    own = own && owned();
+    laid = laid && mt.put_file(new, b"old way\n", K).is_ok() && mt.unlink(doc, K).is_ok() && mt.rename(new, doc, K).is_ok();
+    let oldswap = count();
+    clean();
+    let ok = |b: bool| if b { "ok" } else { "FAIL" };
+    let pass = laid && seen && own && (before, mv, cp, atomic, store, oldswap) == (3, 4, 5, 6, 6, 0);
+    serial_println!(
+        ":: RENAMEOVER: before={} mv={} cp={} atomic={} store={} newest={} owner={} oldswap={} -> {} ::{}",
+        before, mv, cp, atomic, store, ok(seen), ok(own), oldswap, if pass { "PASS" } else { "FAIL" }, if laid { "" } else { " (a step refused)" }
     );
 }

@@ -4877,7 +4877,7 @@ fn hw_report_write(c: &crate::hw::Census) -> Result<(String, usize), String> {
     let body = hw_report_text(c);
     let why = |e: crate::fs::vfs::VfsError| alloc::format!("-E{}", crate::fs::attrsys::errno_of(&e).unsigned_abs());
     let mt = crate::shell::vfs_mount_table();
-    mt.put_file_atomic(&path, body.as_bytes(), P).map_err(why)?;
+    mt.put_store_atomic(&path, body.as_bytes(), P).map_err(why)?;
     Ok((path, body.len()))
 }
 

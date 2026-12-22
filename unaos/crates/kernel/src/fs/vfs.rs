@@ -336,6 +336,13 @@ pub trait VfsBackend {
         Err(VfsError::Unsupported)
     }
 
+    /// UNLINKRING-SAVE (SR10262): [`rename`](VfsBackend::rename) that may land on an existing FILE, which it replaces in one step:
+    /// the moved file inherits the replaced one's kept versions, and with `keep` its contents as the newest. An error leaves
+    /// both files. Default `Unsupported` (FAT keeps no versions; its callers unlink, then rename).
+    fn rename_over(&self, _from_rel: &str, _to_rel: &str, _principal: &str, _keep: bool) -> Result<(), VfsError> {
+        Err(VfsError::Unsupported)
+    }
+
     /// Remove the EMPTY directory at `rel`. A file is [`VfsError::NotADirectory`];
     /// a non-empty directory is [`VfsError::Backend`]`("not-empty")`; the volume
     /// root is never removable ([`VfsError::IsADirectory`]). Implementors
@@ -674,6 +681,16 @@ impl MountTable {
     /// (copy-then-delete is a different operation and the operator asks for it by
     /// typing `cp` then `rm`).
     pub fn rename(&self, from: &str, to: &str, principal: &str) -> Result<(), VfsError> {
+        self.rename_by(from, to, principal, |b, f, t| b.rename(f, t, principal))
+    }
+
+    /// UNLINKRING-SAVE (SR10262): [`rename`](Self::rename) onto a name that may hold a file: [`VfsBackend::rename_over`], behind
+    /// the same walls and refusals. `Unsupported` = this volume has no such step, nothing changed.
+    pub fn rename_over(&self, from: &str, to: &str, principal: &str, keep: bool) -> Result<(), VfsError> {
+        self.rename_by(from, to, principal, |b, f, t| b.rename_over(f, t, principal, keep))
+    }
+
+    fn rename_by(&self, from: &str, to: &str, principal: &str, op: impl FnOnce(&dyn VfsBackend, &str, &str) -> Result<(), VfsError>) -> Result<(), VfsError> {
         let (bf, relf) = self.resolve(from)?; self.machine_store_wall(bf, relf, principal)?; // MACHINESTOREKERNELONLY (rmbp-ledger B1174): the machine store's path wall, before any I/O (file tail). LINE-NEUTRAL append, code first
         let (bt, relt) = self.resolve(to)?; self.machine_store_wall(bt, relt, principal)?; // MACHINESTOREKERNELONLY (rmbp-ledger B1174): the machine store's path wall, before any I/O (file tail). LINE-NEUTRAL append, code first
         if !same_storage(bf, bt) {
@@ -775,7 +792,7 @@ impl MountTable {
         // invariant that produced this defect, now load-bearing in one more place.
         bf.authorize_write(relf, principal)?;
         bt.authorize_write(&receiving_dir(relt), principal)?;
-        crate::fs::ns_bump(b.rename(rf, rt, principal)) // NSGEN (SR3) — one bump for a mutation that changes TWO listings (both ends are on one volume by the refusal above, and a consumer only cares that the generation moved); same line-neutral fold.
+        crate::fs::ns_bump(op(b, rf, rt)) // NSGEN (SR3) — one bump for a mutation that changes TWO listings (both ends are on one volume by the refusal above, and a consumer only cares that the generation moved); same line-neutral fold.
     }
 
     /// Do `from` and `to` land on the SAME volume? The question `mv` asks before it decides between
@@ -2010,6 +2027,35 @@ impl VfsBackend for NativeBackend {
                 .map_err(|_| VfsError::Backend("unafs-rename"))
         })
         .map_err(unafs_err)?
+    }
+
+    /// UNLINKRING-SAVE (SR10262): the crate's `rename_over`. The history the moved file inherits is as private as the replaced
+    /// file was: the caller must be able to READ that file, and a moved file with no owner row (public) takes the replaced
+    /// one's `owner` and `grants:` rows before the swap.
+    fn rename_over(&self, from_rel: &str, to_rel: &str, principal: &str, keep: bool) -> Result<(), VfsError> {
+        use ::unafs::inode::AttributeValue;
+        crate::fs::unafs::with_unafs_write(|fs| {
+            let id = fs.resolve_path(&native_abs(from_rel)).map_err(|_| VfsError::NoSuchPath)?;
+            native_write_authz(fs, id, principal)?;
+            let (sparent, sleaf) = native_parent(fs, from_rel)?;
+            let (dparent, dleaf) = native_parent(fs, to_rel)?;
+            let mut rows = Vec::new();
+            if let Ok(old) = fs.resolve_path(&native_abs(to_rel)) {
+                native_write_authz(fs, old, principal)?;
+                if !matches!(crate::fs::unafs::read_authz(fs, old, principal), crate::fs::unafs::ReadAuthz::Permit) {
+                    return Err(VfsError::Denied);
+                }
+                let (src, dst) = (fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?, fs.read_inode(old).map_err(|_| VfsError::NoSuchPath)?);
+                if matches!(native_kind(dst.kind), NodeKind::Dir) {
+                    return Err(VfsError::IsADirectory);
+                }
+                if !src.attributes.contains_key("owner") && matches!(dst.attributes.get("owner"), Some(AttributeValue::String(_))) {
+                    rows.extend(dst.attributes.iter().filter(|(k, _)| *k == "owner" || k.starts_with("grants:")).map(|(k, v)| (k.clone(), v.clone())));
+                }
+            }
+            crate::fs::unafs::diskfull::rename_root(fs, self.volume_name(), (sparent, &sleaf), (dparent, &dleaf), id, rows, keep)
+        })
+        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r })
     }
 
     /// RMDIR (SO18): the native volume can remove a directory. **This method is the whole of the
@@ -4051,26 +4097,51 @@ impl MountTable {
 // existing target with `Backend("exists")`), so the swap is unlink + rename: the window between the two holds only
 // `<path>.new`, which a reader adopts (prefs `read_domain`). The VFS has no fsync: "on the medium" is each backend's own
 // per-op commit (UnaFS one CoW transaction per op). No lock is held across the steps: a caller serializes the writers of one
-// path (prefs holds `SAVE_LOCK`).
+// path (prefs holds `SAVE_LOCK`). UNLINKRING-SAVE (SR10262): UnaFS now renames over a name in one transaction
+// (`rename_over`), so the two-step swap and its window are FAT's alone.
 impl MountTable {
     /// `data` as the whole of `path` by the swap: `<path>.new` written through [`put_file`](Self::put_file) and read back
-    /// byte-equal, then the old file unlinked and the temp renamed over it. A failure before the old file goes unlinks the
-    /// temp and leaves `path` as it was; a rename failure after it leaves the temp (it is then the only copy). A volume with
-    /// no rename (`Unsupported`) gets `data` written to `path` directly and the temp dropped: `Ok(false)`; the swap is `Ok(true)`.
+    /// byte-equal, then swapped over the old file ([`swap_in`](Self::swap_in), whose answers these are). On a volume that keeps
+    /// versions the new file inherits the old one's, its contents added. A store that must not grow a history asks for
+    /// [`put_store_atomic`](Self::put_store_atomic).
     pub fn put_file_atomic(&self, path: &str, data: &[u8], principal: &str) -> Result<bool, VfsError> {
+        self.put_swapped(path, data, principal, true)
+    }
+
+    /// UNLINKRING-SAVE (SR10262): [`put_file_atomic`](Self::put_file_atomic) for a file the SYSTEM keeps for itself: the replaced
+    /// contents are not kept as a version. Its callers, each with its reason: the boot log's counter, witness and diagnosis files
+    /// (bootwit.rs, panicscreen.rs: a new file or number per boot is their history); the settings files (prefs.rs: rewritten at
+    /// every change of a setting); the Bluetooth bonds (bthid.rs: a replaced link key must not stay readable); the hardware
+    /// report (video/settings.rs: remade on request); an opened version's scratch copy (video/quarry/ops.rs: a cache).
+    pub fn put_store_atomic(&self, path: &str, data: &[u8], principal: &str) -> Result<bool, VfsError> {
+        self.put_swapped(path, data, principal, false)
+    }
+
+    fn put_swapped(&self, path: &str, data: &[u8], principal: &str, keep: bool) -> Result<bool, VfsError> {
         let tmp = alloc::format!("{}.new", path);
         if let Err(e) = self.put_file(&tmp, data, principal).and_then(|_| self.read_back(&tmp, data)) {
             let _ = self.unlink(&tmp, principal);
             return Err(e);
         }
-        self.swap_in(&tmp, path, principal)
+        self.swap_in(&tmp, path, principal, keep)
     }
 
-    /// The swap itself: the finished `tmp` becomes `path`. The old file is unlinked, then the temp renamed over its name. An
-    /// unlink that failed with the old file still there drops the temp and leaves `path` as it was; a rename failure after it
-    /// leaves the temp (it is then the only copy). A volume with no rename gets the temp's bytes copied to `path`, then the
-    /// temp dropped: `Ok(false)`. The old file's attributes and kept versions go with it.
-    pub fn swap_in(&self, tmp: &str, path: &str, principal: &str) -> Result<bool, VfsError> {
+    /// The swap itself: the finished `tmp` becomes `path`. On UnaFS one step ([`rename_over`](Self::rename_over)): a failure
+    /// drops the temp and leaves `path` as it was, and at no point is `path` absent or without the versions it had. On a volume
+    /// without it (FAT) the old file is unlinked, then the temp renamed over its name: an unlink that failed with the old
+    /// file still there drops the temp and leaves `path`; a rename failure after it leaves the temp (it is then the only copy).
+    /// A volume with no rename gets the temp's bytes copied to `path`, then the temp dropped: `Ok(false)`.
+    pub fn swap_in(&self, tmp: &str, path: &str, principal: &str, keep: bool) -> Result<bool, VfsError> {
+        match self.rename_over(tmp, path, principal, keep) {
+            Ok(()) => return Ok(true),
+            Err(VfsError::Unsupported) => {}
+            Err(e) => {
+                if self.stat(path).is_ok() {
+                    let _ = self.unlink(tmp, principal); // with no file at `path` the temp is the only copy: kept
+                }
+                return Err(e);
+            }
+        }
         if let Err(e) = self.unlink(path, principal) {
             if self.stat(path).is_ok() {
                 let _ = self.unlink(tmp, principal);
@@ -4177,7 +4248,7 @@ impl StreamOut {
 
     /// Every byte is written: swap it in ([`MountTable::swap_in`]).
     pub fn finish(self, mt: &MountTable, principal: &str) -> Result<(), VfsError> {
-        mt.swap_in(&self.tmp, &self.path, principal).map(|_| ())
+        mt.swap_in(&self.tmp, &self.path, principal, true).map(|_| ())
     }
 
     /// The stream failed: the partial goes, the old file is as it was.
@@ -4186,8 +4257,8 @@ impl StreamOut {
     }
 }
 
-// UNAFSPERMIT (SR10262, review L4) — TAIL-APPENDED. A person's SAVE keeps the document's history. `put_file_atomic` cannot: its
-// swap puts a NEW object under the name, and the old one is unlinked with every version it kept.
+// UNAFSPERMIT (SR10262, review L4) — TAIL-APPENDED. A person's SAVE keeps the document itself: its object id and every attribute.
+// `put_file_atomic` keeps its history too (UNLINKRING-SAVE), but puts a new object under the name.
 impl MountTable {
     /// Save `data` as the whole of `path`. An existing file on a volume that keeps versions is replaced in place
     /// ([`VfsBackend::replace_contents`]): same object, same attributes, its versions kept and the replaced contents added. A new

@@ -768,7 +768,7 @@ fn close_hook(_id: wm::WinId, surf: usize) {
 
 /// UNAFSPERMIT (SR10262, review L4) — TAIL-APPENDED. `tests savehistory`: a document opened in the editor and saved three times
 /// lists three versions, on the same object. The control does the same three saves by the swap the editor used before
-/// (`put_file_atomic`): it must list none, or the scene shows nothing.
+/// (a new file, the old one unlinked, the rename): it must list none, or the scene shows nothing.
 /// `:: SAVEHISTORY: saves=3 versions=3 same=ok oldest=ok swap_versions=0 -> PASS|FAIL|SKIP ::` (SKIP: the root is not UnaFS).
 #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
 pub fn savehistory_selftest() {
@@ -796,7 +796,7 @@ pub fn savehistory_selftest() {
     let same = id0.is_some() && mt.stat(doc).ok().and_then(|s| s.id) == id0;
     let oldest = crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::read_version_on(fs, doc, 2)).is_ok_and(|r| r.is_ok_and(|d| d == first));
     for c in *b"abc" {
-        let _ = mt.put_file_atomic(ctl, &[c], p);
+        let _ = mt.put_file("/SAVEHIST2.NEW", &[c], p).and_then(|_| mt.unlink(ctl, p)).and_then(|_| mt.rename("/SAVEHIST2.NEW", ctl, p));
     }
     let swapped = count(ctl);
     let _ = mt.unlink(doc, p);
