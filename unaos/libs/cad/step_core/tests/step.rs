@@ -441,3 +441,61 @@ fn chamfered_boss_rim_round_trips_its_cone_frustum() {
     let want = 16000.0 + 2000.0 * PI - 2.0 * PI * (10.0 - d1 / 3.0) * (d1 * d2 / 2.0);
     assert!(rel(properties(&back, T).unwrap().volume, want) < 1e-6, "boss rim chamfer: Pappus");
 }
+
+// ---- CUT-CURVED (LEDGER SR1559): a keyed shaft through STEP ----
+
+fn keyed(z0: f64, x0: f64) -> brep_core::Brep {
+    use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
+    use brep_core::{EntityId, Frame, Profile, Vec2, Vec3};
+    let poly = |pts: &[(f64, f64)]| {
+        let n = pts.len();
+        let mut area = 0.0;
+        let mut edges = Vec::new();
+        for i in 0..n {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            area += (a.0 * b.1 - b.0 * a.1) / 2.0;
+            edges.push(PEdge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(i as u32) });
+        }
+        PLoop { edges, area }
+    };
+    let t = brep_core::Tol::DEFAULT;
+    let p = Profile { outer: poly(&[(0.0, 0.0), (12.0, 0.0), (12.0, 30.0), (8.0, 30.0), (8.0, 60.0), (0.0, 60.0)]), holes: vec![] };
+    let xz = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).unwrap();
+    let shaft = brep_core::revolve(&p, &xz, Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), std::f64::consts::TAU, t).unwrap();
+    let key = Profile { outer: poly(&[(x0, -2.0), (x0 + 3.5, -2.0), (x0 + 3.5, 2.0), (x0, 2.0)]), holes: vec![] };
+    let k = brep_core::extrude(&key, &Frame::WORLD, Vec3::Z, 25.0 - z0, t).unwrap();
+    let mut k = k;
+    for v in &mut k.vertices {
+        v.p.z += z0;
+    }
+    for e in &mut k.edges {
+        if let brep_core::Curve::Line { o, .. } = &mut e.curve {
+            o.z += z0;
+        }
+    }
+    for f in &mut k.faces {
+        if let brep_core::Surface::Plane { f } = &mut f.surface {
+            f.o.z += z0;
+        }
+    }
+    brep_core::difference(&shaft, &k, t).unwrap()
+}
+
+#[test]
+fn a_keyed_shaft_goes_through_step_to_the_bit() {
+    let t = brep_core::Tol::DEFAULT;
+    // Off the seam (an inner loop on the cut face), across it (its outer loop), and a run-out.
+    for (z0, x0) in [(5.0, -13.0), (5.0, 9.5), (-1.0, -13.0)] {
+        let s = keyed(z0, x0);
+        let hdr = step_core::Header { name: "keyway", timestamp: "2026-12-21T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "CUT-CURVED round trip" };
+        let text = step_core::write(&[s.clone()], &hdr, t).unwrap();
+        let back = step_core::read(&text, t).unwrap_or_else(|e| panic!("keyway z0 {z0} x0 {x0}: {e:?}"));
+        brep_core::validate(&back[0], t).unwrap();
+        let (v0, v1) = (brep_core::volume(&s).unwrap(), brep_core::volume(&back[0]).unwrap());
+        println!("keyway z0 {z0} x0 {x0}: {v0:.12} ({:#018x}) -> STEP -> {v1:.12} ({:#018x})", v0.to_bits(), v1.to_bits());
+        assert_eq!(v0.to_bits(), v1.to_bits(), "the volume to the bit");
+        let cut = |b: &brep_core::Brep| (0..b.faces.len() as u32).filter(|&f| brep_core::trim::is_cut(b, f)).count();
+        assert_eq!((cut(&s), cut(&back[0])), (1, 1));
+        assert_eq!(back[0].faces.len(), s.faces.len());
+    }
+}

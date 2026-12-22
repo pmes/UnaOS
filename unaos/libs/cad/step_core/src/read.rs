@@ -940,8 +940,52 @@ fn walk(b: &Brep, s: &Surface, lp: &[(u32, bool)], reversed: bool, tol: Tol) -> 
     Ok(Walk { u, v, rho, wind })
 }
 
-/// The uv rectangle a curved face's boundary bounds, refused (with the reason) when the boundary is not one.
+/// The uv box of a curved face: the rectangle its boundary bounds; CUT-CURVED (LEDGER SR1559): for a cylinder whose
+/// every edge lies along its axis or around it (lines and coaxial circles) and whose loops close without going round,
+/// the bounding box of its loops (a keyway's, a slot's, a part-way flat's cut face; brep_core `trim` reads its region
+/// from the loops). Anything else is refused with the reason as before.
 fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
+    match uv_rect(b, s, reversed, loops, tol) {
+        Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. }) => {
+            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. }));
+            let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
+            if !iso || ws.iter().any(|w| w.wind != 0) {
+                return Err("trimmed curved face");
+            }
+            // The outer loop (the first) sets the u range; each other loop's walk is its own turn, moved by whole turns
+            // into that range.
+            let span = |w: &Walk| w.u.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |m, x| (m.0.min(*x), m.1.max(*x)));
+            let (u0, u1) = span(&ws[0]);
+            let (mut v0, mut v1) = (f64::INFINITY, f64::NEG_INFINITY);
+            for w in &ws {
+                let (mut lo, mut hi) = span(w);
+                while lo < u0 - tol.ang {
+                    lo += TAU;
+                    hi += TAU;
+                }
+                while hi > u1 + tol.ang {
+                    lo -= TAU;
+                    hi -= TAU;
+                }
+                if lo < u0 - tol.ang {
+                    return Err("trimmed curved face");
+                }
+                for x in &w.v {
+                    v0 = v0.min(*x);
+                    v1 = v1.max(*x);
+                }
+            }
+            if !(u1 - u0 > tol.ang) || u1 - u0 > TAU + tol.ang || !(v1 > v0) {
+                return Err("trimmed curved face");
+            }
+            Ok(UvBox { u0, u1, v0, v1 })
+        }
+        other => other,
+    }
+}
+
+/// The uv rectangle a curved face's boundary bounds, refused (with the reason) when the boundary is not one.
+fn uv_rect(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
     let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
     let (u0, u1, full) = if ws.len() == 1 {
         if ws[0].wind != 0 {
