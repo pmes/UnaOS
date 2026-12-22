@@ -193,9 +193,9 @@ file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the seri
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fat/replace.rs KERNEL size=75885 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=16018 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
-file fs/pathauth.rs KERNEL size=21590 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
+file fs/pathauth.rs KERNEL size=21575 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
 file fs/pathwit.rs KERNEL size=50426 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
-file fs/volbind.rs KERNEL size=4222 mods=0 mentions=0 tokens=0 ledger=SR10312 -- a removable volume is bound to the session present when it was connected
+file fs/volbind.rs KERNEL size=4218 mods=0 mentions=0 tokens=0 ledger=SR10312 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=5281 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
 file fs/mod.rs KERNEL size=1303 mods=34 mentions=0 tokens=0 ledger=SR10313 -- the filesystem layer root
@@ -887,7 +887,6 @@ mitem fs/vfs.rs::native_obj_write kernel -- the mount table: open objects by ino
 mitem fs/vfs.rs::native_orphans_free kernel -- the mount table: open objects by inode, the one ring-3 rename and the listing window (PATHAUTH SR10251, SR10269)
 mitem fs/vfs.rs::native_volume_abs kernel -- the mount table: open objects by inode, the one ring-3 rename and the listing window (PATHAUTH SR10251, SR10269)
 mitem fs/users.rs::id_of kernel -- who a session is and whose home a folder is, as the path door and its self-test ask (PATHAUTH SR10257, SR10269)
-mitem fs/users.rs::screen_notice kernel -- who a session is and whose home a folder is, as the path door and its self-test ask (PATHAUTH SR10257, SR10269)
 mitem fs/vfs.rs::is_busy kernel -- the mount table: open objects by inode, the one ring-3 rename and the listing window (PATHAUTH SR10251, SR10269)
 mitem fs/vfs.rs::listing_window kernel -- the mount table: open objects by inode, the one ring-3 rename and the listing window (PATHAUTH SR10251, SR10269)
 mitem fs/vfs.rs::ring3_rename kernel -- the mount table: open objects by inode, the one ring-3 rename and the listing window (PATHAUTH SR10251, SR10269)

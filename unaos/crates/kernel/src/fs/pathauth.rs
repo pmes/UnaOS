@@ -739,7 +739,7 @@ pub fn say_doubt(id: u64, principal: &str) {
     });
     if first {
         serial_println!("[pathauth] doubt said id={} principal={} notice=\"{}\"", id, principal, DOUBT.title);
-        crate::fs::users::screen_notice(DOUBT.title.as_bytes(), DOUBT.text.as_bytes());
+        notice(DOUBT.title.as_bytes(), DOUBT.text.as_bytes());
     }
 }
 
@@ -766,7 +766,7 @@ pub fn on_notice(f: Notice) {
 
 /// Post `title` / `text`; `true` = the glass took it.
 #[allow(dead_code)] // no caller on a build without a desktop
-fn notice(title: &[u8], text: &[u8]) -> bool {
+pub(crate) fn notice(title: &[u8], text: &[u8]) -> bool {
     let p = NOTICE.load(core::sync::atomic::Ordering::Acquire);
     if p.is_null() {
         return false;
