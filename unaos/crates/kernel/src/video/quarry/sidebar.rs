@@ -205,8 +205,12 @@ pub(super) fn press(m: &mut Model, sx: usize, sy: usize) -> Option<Act> {
     }
     let w = r.w.saturating_sub(if view(&g).is_some() { super::SBW() } else { 0 }); // SIDEBARWHEEL (B792): the glyph sits left of the gutter
     if e.removable && sx >= r.x + w - g.row_h() && sx < r.x + w {
-        let ok = crate::fs::removable::eject(&e.label);
-        serial_println!("[quarry3] eject volume={} -> {}", e.label, if ok { "ok" } else { "not-mounted" });
+        let r = crate::fs::removable::eject_as_person(&e.label);
+        serial_println!("[quarry3] eject volume={} -> {}", e.label, r.err().unwrap_or("ok"));
+        if let Err(why) = r {
+            m.status = Some(crate::fs::pathauth::says(&pathauth_core::NOT_EJECTED, &e.label, why));
+            return Some(Act::None);
+        }
         m.invalidate();
         m.reload_roots();
         if m.cwd.starts_with(&e.path) {

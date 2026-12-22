@@ -158,6 +158,12 @@ pub fn shell_verb(args: &[&str], console: &mut Console) {
         console.println(&format!("{} deferred, {} ran at boot", deferred_count(), AT_BOOT.load(Ordering::Relaxed))); serial_println!(":: TESTS: list n={} deferred={} at_boot={} ::", t.iter().flatten().count(), deferred_count(), AT_BOOT.load(Ordering::Relaxed)); // QEMUSKIP (B558/B613): the list's tail on the wire (LINE-NEUTRAL append, before this comment)
         return;
     }
+    // QUARRYPRINCIPAL review R1 (SR10298): a fixture runs as the kernel, and some write raw blocks: an administrator's.
+    #[cfg(feature = "login")]
+    if crate::fs::pathauth::Actor::for_line().is_ok_and(|a| !a.is_kernel()) && crate::fs::users::admin_authority("tests").is_err() {
+        console.println("tests: refused (not-admin): an administrator can do this (-EACCES)");
+        return;
+    }
     let name = args.first().copied(); *ARG.lock() = args.get(1).map(|a| alloc::string::String::from(*a)); #[cfg(feature = "wifi")] arg2_set(args.get(2).copied()); // AUDIOCODEC (SR30): `tests play <fmt>` reads its <fmt> via `arg()`
     let (p0, f0) = (PASS.load(Ordering::Relaxed), FAIL.load(Ordering::Relaxed));
     let ran = run(name);

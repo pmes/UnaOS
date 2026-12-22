@@ -370,6 +370,20 @@ pub fn mounted_names() -> Vec<String> {
     MOUNTED.lock().iter().map(|v| v.name.clone()).collect()
 }
 
+/// QUARRYPRINCIPAL review R1 (SR10298): the person at the glass ejects `name`. Their own medium, or an administrator any;
+/// another person's, or one a closed session left, is refused with the reason in a person's words.
+pub fn eject_as_person(name: &str) -> Result<(), &'static str> {
+    let a = crate::fs::pathauth::Actor::person().map_err(|w| w.clause())?;
+    let src = MOUNTED.lock().iter().find(|v| v.name == name).map(|v| v.source()).ok_or(pathauth_core::WHY_GONE)?;
+    let mine = a.is_kernel() || crate::fs::volbind::kind_of(crate::fs::volbind::Key::Src(src), a.who()).is_none_or(|(_, mine)| mine);
+    #[cfg(feature = "login")]
+    if !mine && crate::fs::users::admin_authority("eject").is_err() {
+        return Err(pathauth_core::WHY_OTHERS);
+    }
+    let _ = mine;
+    if eject(name) { Ok(()) } else { Err(pathauth_core::WHY_GONE) }
+}
+
 /// **Eject** `name` (a leaf under `/volumes`): the detach path's unmount — the mount leaves the table on the
 /// next per-verb rebuild (`bind` reads [`MOUNTED`]), `NS_GEN` moves so every listing re-reads, and the disk is
 /// parked so [`reconcile`] does not mount it again while it stays in. `false` = no such removable volume.

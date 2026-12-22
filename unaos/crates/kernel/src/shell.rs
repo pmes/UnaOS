@@ -5737,7 +5737,10 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
             let lba_in = field("if=").and_then(|v| parse_num(v));
             let lba_out = field("of=").and_then(|v| parse_num(v));
             let byte = field("byte=").and_then(parse_byte);
+            // Review R1 (SR10298): a raw block is under every file's rights, so reading one is the administrator's too.
+            let may = if lba_in.is_some() || lba_out.is_some() { line_admin("dd") } else { Ok(()) };
             match (lba_in, lba_out, byte) {
+                _ if may.is_err() => console.println(&may.unwrap_err()),
                 (Some(lba), None, _) => {
                     let mut buf = [0u8; 512];
                     match crate::drivers::block::read_block(lba, &mut buf) {
@@ -6367,7 +6370,9 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
             // the driver-claim traffic). See `storm_fat_writer` for the two legs and their honesty
             // rules. Armed AFTER the burst so the census lines above describe the fleet alone.
             #[cfg(target_arch = "aarch64")]
-            if fatw {
+            if let (true, Err(m)) = (fatw, line_admin("storm fat")) { // review R1 (SR10298): its raw leg writes a sector of the stick
+                console.println(&m);
+            } else if fatw {
                 crate::arch::sched::spawn_auto("stormfatw", storm_fat_writer, 0);
                 console.println("storm: fat writer armed — watch :: STORM: fatw lines on serial");
             }
@@ -7755,10 +7760,9 @@ fn unafs_verb_snaps() -> alloc::vec::Vec<String> {
     }
 }
 
-/// QUARRYPRINCIPAL C7 (SR10298): a retained root holds everyone's files, so making or dropping one is the administrator's
-/// (as `stage`), or the machine console's.
-#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn snap_authority(verb: &str) -> Result<(), String> {
+/// QUARRYPRINCIPAL C7, review R1 (SR10298): an administrator's line, or the machine console's. Asked by every verb that
+/// reaches a whole volume and not a file: a retained root (`snap`), a raw block (`dd`), an install, the sources' unpack.
+fn line_admin(verb: &str) -> Result<(), String> {
     if line_actor(verb, "/")?.is_kernel() {
         return Ok(());
     }
@@ -7773,7 +7777,7 @@ fn snap_authority(verb: &str) -> Result<(), String> {
 /// surface is always permitted). Returns the generation stamp.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn unafs_verb_snap(name: &str) -> String {
-    if let Err(m) = snap_authority("snap create") {
+    if let Err(m) = line_admin("snap create") {
         return m;
     }
     let ts = { #[cfg(target_arch = "aarch64")] { crate::arch::timer::cntpct() } #[cfg(not(target_arch = "aarch64"))] { crate::arch::now_cycles() } }; // UNAFSX86: the arch's free-running counter on both (CNTPCT / TSC), the same unit class as before
@@ -7791,7 +7795,7 @@ fn unafs_verb_snap(name: &str) -> String {
 /// eagerly, freeing only blocks no live/retained root still reaches.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn unafs_verb_snapdrop(generation: u64) -> String {
-    if let Err(m) = snap_authority("snap drop") {
+    if let Err(m) = line_admin("snap drop") {
         return m;
     }
     match crate::fs::unafs::with_unafs(|fs| {
@@ -8493,6 +8497,10 @@ fn install_verb(console: &mut Console, args: &[&str]) {
         serial_println!(":: INSTALLVERB: too many words — refused ::");
         return;
     }
+    if let Err(m) = line_admin("install") { // review R1 (SR10298)
+        serial_println!(":: INSTALLVERB: disk={} slot={} refused: not an administrator; nothing written ::", name, slot);
+        return console.println(&m);
+    }
     install_into(console, name, id, slot, as_esp);
 }
 
@@ -8905,6 +8913,9 @@ fn shell_src(args: &[&str], console: &mut Console) {
             if !dry && !crate::fs::users::desktop_allowed() {
                 say("src: refused — finish first-boot setup before writing the system volume");
                 return;
+            }
+            if let Err(m) = if dry { Ok(()) } else { line_admin("src extract") } { // review R1 (SR10298): it writes the system volume
+                return say(&m);
             }
             let _ = extract::extract(dry, &mut say);
         }

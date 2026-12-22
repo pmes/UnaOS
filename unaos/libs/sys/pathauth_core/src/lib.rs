@@ -988,7 +988,8 @@ pub const NOT_LISTED: Says = Says { before: "You can't see what's in ", after: "
 pub const NO_LOOK: Says = Says { before: "Quick Look can't show ", after: "" };
 pub const NO_INFO: Says = Says { before: "Info about ", after: " isn't available" };
 pub const NOT_EXPORTED: Says = Says { before: "The export wasn't saved to ", after: "" };
-pub const SAYS: [&Says; 10] = [&NOT_CHANGED, &NOT_TRASHED, &NOT_SAVED, &NOT_COPIED, &NOT_OPENED, &NOT_PLAYED, &NOT_LISTED, &NO_LOOK, &NO_INFO, &NOT_EXPORTED];
+pub const NOT_EJECTED: Says = Says { before: "", after: " wasn't ejected" };
+pub const SAYS: [&Says; 11] = [&NOT_CHANGED, &NOT_TRASHED, &NOT_SAVED, &NOT_COPIED, &NOT_OPENED, &NOT_PLAYED, &NOT_LISTED, &NO_LOOK, &NO_INFO, &NOT_EXPORTED, &NOT_EJECTED];
 
 /// Every clause that says why.
 pub const WHY_PERMISSION: &str = "you don't have permission";
@@ -999,7 +1000,9 @@ pub const WHY_FOLDER: &str = "it is a folder";
 pub const WHY_NOT_FOLDER: &str = "it is not a folder";
 pub const WHY_TAKEN: &str = "the name is taken";
 pub const WHY_DISK: &str = "the disk refused it";
-pub const WHYS: [&str; 8] = [WHY_PERMISSION, WHY_DOUBT, WHY_ABSENT, WHY_VOLUME, WHY_FOLDER, WHY_NOT_FOLDER, WHY_TAKEN, WHY_DISK];
+pub const WHY_GONE: &str = "the disk is no longer attached";
+pub const WHY_OTHERS: &str = "it belongs to another session";
+pub const WHYS: [&str; 10] = [WHY_PERMISSION, WHY_DOUBT, WHY_ABSENT, WHY_VOLUME, WHY_FOLDER, WHY_NOT_FOLDER, WHY_TAKEN, WHY_DISK, WHY_GONE, WHY_OTHERS];
 
 /// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
 pub fn notice_fits(n: &Notice) -> bool {

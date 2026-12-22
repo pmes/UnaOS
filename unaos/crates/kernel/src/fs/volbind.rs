@@ -96,6 +96,11 @@ pub fn instance_of(key: Key) -> Option<u32> {
     table(|t| t.iter().find(|i| i.key == key).map(|i| i.inst))
 }
 
+/// The kind of `key`'s live instance, and whether it is `principal`'s own (review R1, R2; SR10298).
+pub fn kind_of(key: Key, principal: &str) -> Option<(Kind, bool)> {
+    table(|t| t.iter().find(|i| i.key == key).map(|i| (i.kind, matches!(&i.bind, Bind::Bound(p) if p == principal))))
+}
+
 /// Login: every unbound instance becomes the new principal's.
 pub fn on_login(principal: &str) {
     SESSION_NO.fetch_add(1, Ordering::AcqRel);
