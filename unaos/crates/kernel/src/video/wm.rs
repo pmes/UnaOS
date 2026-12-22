@@ -6862,6 +6862,9 @@ fn verify_window(
     // rect. On every build without the chunking — the knob off, or no panel-write interlock to bank a
     // partial verdict against — `bounded` is dead and `rows_done == r1` by construction, so the
     // closure is the old whole-range walk, byte for byte.
+    // WCD-RACED — was the row still in place right after a walk read its first bad pixel? Then nobody had taken that pixel
+    // yet and it is the blit's, whatever happens to the window later in the walk (one took a second under a closing BIG).
+    let held_at_bad = core::cell::Cell::new(false);
     let pass = |fb: &super::FrameBuffer, r1: usize, bounded: bool| {
         // ARCH-PARITY (rmbp-7) — the arch term is KEPT here: this is the read-back CHUNKING, not the
         // battery. See the ledger at `let chunked` in [`verify_window`] for what the interlock buys and
@@ -6966,6 +6969,9 @@ fn verify_window(
                                 } else {
                                     if bad == 0 {
                                         first = (dx, dy, got, want);
+                                        if verify_row_now(r) == RowNow::Held {
+                                            held_at_bad.set(true);
+                                        }
                                     }
                                     bad += 1;
                                 }
@@ -7045,9 +7051,7 @@ fn verify_window(
     let row1_ask = row1;
     let (rows_done, checked, bad_cache, moved_cache, nonzero, first_cache, firstmv_cache, occ_cache, spr_cache, edge_cache) =
         pass(fb, row1, true);
-    // WCD-RACED — the row still in place after the first walk: nobody had taken its pixels yet, so what that walk
-    // charged is the blit's, whatever happens to the window during the second one.
-    let charged = bad_cache > 0 && moved_cache == 0 && verify_row_now(r) == RowNow::Held;
+    let charged = held_at_bad.get() && moved_cache == 0; // `held_at_bad`, first walk
     // WCD-CHUNK — from here on, `row1` IS the rows the first pass actually walked: the invalidate,
     // the second pass, the `band=` field, the interlock rect and the cursor all describe the chunk,
     // not the ask. A no-op rebind on every build without the chunking (`rows_done == row1` there).
@@ -7108,6 +7112,7 @@ fn verify_window(
     // The worse of the two passes: a pixel whose reference moved during EITHER read-back is unadjudicated,
     // and taking the max keeps a single moving pixel from being averaged out of the line.
     let moved = moved_cache.max(moved_ram);
+    let charged = charged || held_at_bad.get() && moved == 0; // and the second
     // GR21/WCD-OCC — the worse of the two passes, same rule as `moved`: a pixel excused as occluded
     // in EITHER read-back is unadjudicated by the console's blit, and the max keeps a single such
     // pixel visible on the line. `ok` is UNCHANGED — occluded pixels were never charged to `bad`, so
