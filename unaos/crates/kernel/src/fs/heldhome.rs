@@ -298,10 +298,15 @@ impl To {
 
 /// THE one body: give the kept folder `leaf` as `choice` says. `Ok` = the sentence to show.
 pub fn kept_apply(leaf: &str, choice: Choice) -> Result<Text, KeptNo> {
-    let word = match &choice { Choice::Back => "back", Choice::Give(_) => "give", Choice::New(..) => "new", Choice::Trash => "trash" };
-    let r = apply(leaf, &choice);
+    kept_apply_ref(leaf, &choice)
+}
+
+/// [`kept_apply`] for a caller that wipes the choice's password afterwards.
+pub fn kept_apply_ref(leaf: &str, choice: &Choice) -> Result<Text, KeptNo> {
+    let word = match choice { Choice::Back => "back", Choice::Give(_) => "give", Choice::New(..) => "new", Choice::Trash => "trash" };
+    let r = apply(leaf, choice);
     let who = users::session_name_text().unwrap_or_default();
-    let to = match &choice { Choice::Give(n) | Choice::New(n, _) => n.as_str(), _ => "-" };
+    let to = match choice { Choice::Give(n) | Choice::New(n, _) => n.as_str(), _ => "-" };
     serial_println!(
         "[heldhome] {} folder={} by={} to={} max_slice_ms={} -> {}",
         word, leaf, if who.is_empty() { "-" } else { &who }, if users::name_ok(to.as_bytes()) { to } else { "-" }, SLICE_MS.load(Ordering::Relaxed),
@@ -1037,4 +1042,215 @@ pub fn given_say(uid: u32) {
     let n = &pathauth_core::FILES_ADDED;
     serial_println!("[heldhome] given said uid={} folder={}", uid, folder);
     users::screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &folder).as_bytes());
+}
+
+// ---- the shell's `homes` ----------------------------------------------------------------------------------------------
+
+/// Items counted for a size before the list says nothing about it.
+pub const SIZE_LIMIT: usize = 20_000;
+
+/// `12 KB`, `3.4 MB`.
+pub fn size_text(b: u64) -> Text {
+    const K: u64 = 1024;
+    let t = |u: u64, w: &str| alloc::format!("{}.{} {}", b / u, b % u * 10 / u, w);
+    if b < K * K { alloc::format!("{} KB", b.div_ceil(K)) } else if b < K * K * K { t(K * K, "MB") } else { t(K * K * K, "GB") }
+}
+
+/// The three parts of a row: the account it was, its size (empty = not known), when it was set aside (empty = it was
+/// not, or there was no clock).
+pub fn row_text(k: &Kept, size: Option<(u64, usize)>) -> (Text, Text, Text) {
+    let name = if k.name.is_empty() { Text::from("Unknown account") } else { k.name.clone() };
+    let when = if k.aside && k.time > 0 {
+        let (y, m, d, _, _, _) = crate::clock::civil_from_unix(k.time);
+        alloc::format!("set aside {}-{:02}-{:02}", y, m, d)
+    } else {
+        Text::new()
+    };
+    (name, size.map(|s| size_text(s.0)).unwrap_or_default(), when)
+}
+
+/// The shell's open question: who was asked, the folder, the choice, and what has been typed.
+struct Waiting {
+    admin: Text,
+    leaf: Text,
+    choice: Choice,
+    typed: Text,
+}
+
+static ASKED: crate::sync::Mutex<Option<Waiting>> = crate::sync::Mutex::new(None);
+/// `homes new` after its yes: the folder, while the password prompt is up.
+static NEW_LEAF: crate::sync::Mutex<Option<Text>> = crate::sync::Mutex::new(None);
+
+pub const NOTHING_CHANGED: &str = "Nothing was changed.";
+const USAGE: &str = "usage: homes | homes back <n> | homes give <n> <account> | homes new <n> <name> | homes trash <n>";
+
+fn row_line(i: usize, k: &Kept) -> Text {
+    let (name, size, when) = row_text(k, size_of(k, SIZE_LIMIT));
+    let mut l = alloc::format!("{}  {}", i + 1, name);
+    for p in [size, when] {
+        if !p.is_empty() {
+            l.push_str("  ");
+            l.push_str(&p);
+        }
+    }
+    l
+}
+
+/// `homes`: the kept folders; `homes back|give|new|trash <n> ...` asks its question, and only `yes` goes on.
+pub fn verb(args: &[&str], console: &mut crate::console::Console) {
+    let kept = match list() {
+        Ok(v) => v,
+        Err(e) => return console.println(e.words()),
+    };
+    let Some(word) = args.first() else {
+        if kept.is_empty() {
+            return console.println("No kept folders.");
+        }
+        console.println(&alloc::format!("Kept folders ({})", kept.len()));
+        for (i, k) in kept.iter().enumerate() {
+            console.println(&row_line(i, k));
+        }
+        return;
+    };
+    let who = args.get(2).map(|n| Text::from(*n));
+    let choice = match (*word, who, args.len()) {
+        ("back", None, 2) => Choice::Back,
+        ("give", Some(n), 3) => Choice::Give(n),
+        ("new", Some(n), 3) => Choice::New(n, None),
+        ("trash", None, 2) => Choice::Trash,
+        _ => return console.println(USAGE),
+    };
+    let Some((i, k)) = args[1].parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| kept.get(i).map(|k| (i, k))) else {
+        return console.println(KeptNo::Gone.words());
+    };
+    let no = match &choice {
+        Choice::Back if k.offers.back == Back::No => Some(KeptNo::NotOffered),
+        Choice::Give(n) if To::live(n).is_err() => Some(KeptNo::NoSuchAccount),
+        Choice::New(..) if !k.offers.new => Some(KeptNo::NoRoom),
+        Choice::New(n, _) if users::id_of(n.as_bytes()).is_some() || n == "root" => Some(KeptNo::NameTaken),
+        Choice::New(n, _) if !users::name_ok(n.as_bytes()) => return console.println("Name: a-z 0-9 _ - , letter first, 8 max"),
+        Choice::Trash if !k.offers.trash => return console.println(NO_TRASH),
+        _ => None,
+    };
+    if let Some(no) = no {
+        return console.println(no.words());
+    }
+    let Some(admin) = users::session_name_text() else { return console.println(KeptNo::NotAdmin.words()) };
+    let (_, ask, lines, _) = question(k, &choice);
+    console.println(&row_line(i, k));
+    console.println(&ask);
+    for l in lines.split('\n') {
+        console.println(l);
+    }
+    console.println("Type yes to go on:");
+    *ASKED.lock() = Some(Waiting { admin, leaf: k.leaf.clone(), choice, typed: Text::new() });
+}
+
+pub const NO_TRASH: &str = "Trash is not available while your own home is closed.";
+
+/// A key for the open question (`users::prompt_key`, ahead of the shell's line). Its answers are `prompt_key`'s; `None` =
+/// no question is open.
+pub fn ask_key(c: u8, console: &mut crate::console::Console) -> Option<u8> {
+    let mut g = ASKED.lock();
+    let w = g.as_mut()?;
+    match c {
+        0x20..=0x7e if w.typed.len() < 16 => w.typed.push(c as char),
+        8 | 0x7f => {
+            w.typed.pop();
+        }
+        0x03 | 0x1b | b'\n' | b'\r' => {
+            let w = g.take()?;
+            drop(g);
+            let yes = matches!(c, b'\n' | b'\r') && w.typed.trim() == "yes" && users::session_name_text().as_deref() == Some(w.admin.as_str());
+            if !yes {
+                console.println(NOTHING_CHANGED);
+            } else if let Choice::New(n, _) = &w.choice {
+                *NEW_LEAF.lock() = Some(w.leaf);
+                users::homes_password_begin(n, console);
+            } else {
+                apply_said(&w.leaf, w.choice, console);
+            }
+            return Some(2);
+        }
+        _ => {}
+    }
+    Some(1)
+}
+
+/// Do it off the drawing task where there is a worker and the shell window takes lines from one; else here.
+fn apply_said(leaf: &str, mut choice: Choice, console: &mut crate::console::Console) {
+    fn said(r: Result<Text, KeptNo>) -> Text {
+        r.unwrap_or_else(|e| Text::from(e.words()))
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    {
+        let l = Text::from(leaf);
+        let job: Job = alloc::boxed::Box::new(move || {
+            let r = kept_apply_ref(&l, &choice);
+            wipe(&mut choice);
+            crate::shelltask::out(&said(r));
+        });
+        if let Err(job) = post(job) {
+            job();
+        }
+        let _ = console;
+    }
+    #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+    {
+        let r = kept_apply_ref(leaf, &choice);
+        wipe(&mut choice);
+        console.println(&said(r));
+    }
+}
+
+/// Work for the `kept-homes` task.
+pub type Job = alloc::boxed::Box<dyn FnOnce() + Send>;
+static JOB: crate::sync::Mutex<Option<Job>> = crate::sync::Mutex::new(None);
+
+/// Run `f` on a worker core (its own task: a program's or the shell's Ctrl-C does not end it). `Err(f)`: there is no such
+/// core, or its last job has not been taken yet; the caller runs it.
+pub fn post(f: Job) -> Result<(), Job> {
+    #[cfg(target_arch = "x86_64")]
+    let cpu = crate::arch::smp::worker_cpu(0);
+    #[cfg(target_arch = "aarch64")]
+    let cpu = crate::arch::sched::worker_cpu_apart();
+    let Some(cpu) = cpu else { return Err(f) };
+    {
+        let mut g = JOB.lock();
+        if g.is_some() {
+            return Err(f);
+        }
+        *g = Some(f);
+    }
+    fn run(_: usize) {
+        let f = JOB.lock().take();
+        if let Some(f) = f {
+            f();
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::sched::spawn("kept-homes", run, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+    #[cfg(target_arch = "aarch64")]
+    let _ = crate::arch::sched::spawn("kept-homes", run, 0, cpu);
+    Ok(())
+}
+
+/// The password prompt ended. `None`: it was not `homes new`'s. The password is `Err` when it was cancelled or did not
+/// match.
+pub fn new_password(name: &[u8], pw: Result<&[u8], &'static str>, console: &mut crate::console::Console) -> Option<()> {
+    let leaf = NEW_LEAF.lock().take()?;
+    match (core::str::from_utf8(name), pw) {
+        (Ok(n), Ok(p)) => {
+            apply_said(&leaf, Choice::New(Text::from(n), Some(p.to_vec())), console);
+        }
+        _ => console.println(NOTHING_CHANGED),
+    }
+    Some(())
+}
+
+/// Zero a choice's password.
+pub fn wipe(c: &mut Choice) {
+    if let Choice::New(_, Some(p)) = c {
+        p.fill(0);
+    }
 }

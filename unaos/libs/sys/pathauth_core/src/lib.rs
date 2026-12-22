@@ -930,21 +930,21 @@ pub const FILE_CLOSED: Notice = Notice {
 /// `<parked>` is `<uid 8 hex>.<NNN>`.
 pub const HOME_ASIDE: Notice = Notice {
     title: "Home folder set aside",
-    text: "An account was not fully deleted. Its files are safe.\nThey are in HOME/<parked> on the system disk.\nAn administrator can restore them with the homes command.",
+    text: "An account was not fully deleted. Its files are safe.\nThey are in HOME/<parked> on the system disk.\nAn administrator can restore them in Settings > Users.",
     surface: Surface::Dialog,
     fill: ("<parked>", 12),
 };
 /// HELDHOME (SR10305): a native home was set aside at login and a fresh one made.
 pub const FILES_ASIDE: Notice = Notice {
     title: "Files set aside",
-    text: "Your earlier files could not be matched to this account.\nThey were set aside. You have a new home folder.\nAn administrator can restore them with the homes command.",
+    text: "Your earlier files could not be matched to this account.\nThey were set aside. You have a new home folder.\nAn administrator can restore them in Settings > Users.",
     surface: Surface::Dialog,
     fill: ("", 0),
 };
 /// HELDHOME (SR10305): [`HOME_CLOSED`] when this person's own home folder is the one that was set aside.
 pub const HOME_CLOSED_ASIDE: Notice = Notice {
     title: "Home folder not opened",
-    text: "Your home folder was set aside. Your files are still there.\nLogging in again will not help.\nAn administrator can put it back with the homes command.",
+    text: "Your home folder was set aside. Your files are still there.\nLogging in again will not help.\nAn administrator can put it back in Settings > Users.",
     surface: Surface::Dialog,
     fill: ("", 0),
 };

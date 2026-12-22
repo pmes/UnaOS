@@ -1117,7 +1117,7 @@ pub fn shell_verb(verb: &str, args: &[&str], console: &mut crate::console::Conso
             }
         }
         "adduser" => adduser_begin(args, console), // LOGIN13 M2 (R63) — root adds a user; see `adduser_begin`
-        "passwd" => passwd_begin(args, console), "users" | "deluser" | "whoami" => usermgmt_verb(verb, args, console), // USERMGMT (tail) — LOGIN14 (R65) — the prompt: a password, twice, never echoed
+        "passwd" => passwd_begin(args, console), "users" | "deluser" | "whoami" => usermgmt_verb(verb, args, console), "homes" => crate::fs::heldhome::verb(args, console), // USERMGMT (tail) — LOGIN14 (R65) — the prompt: a password, twice, never echoed
         _ => {}
     }
 }
@@ -2302,6 +2302,7 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
 /// redraw (a password byte — nothing is echoed, so there is nothing to draw); `2` = consumed and the
 /// console printed a line (the caller redraws it).
 pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
+    if let Some(r) = crate::fs::heldhome::ask_key(c, console) { return r; } // HELDHOME (SR10305): `homes` asked its question
     let mut p = PROMPT.lock();
     if !p.live {
         return 0;
@@ -2312,6 +2313,7 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
             let nl = p.nlen;
             *p = PROMPT_IDLE;
             drop(p);
+            if crate::fs::heldhome::new_password(&n[..nl], Err("cancelled"), console).is_some() { return 2; }
             passwd_refuse(&n[..nl], "cancelled", console);
             2
         }
@@ -2368,8 +2370,11 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
             } else if stage != 2 || a[..al] != b[..bl] {
                 Err("mismatch")
             } else {
-                passwd_commit(name, &a[..al])
+                Ok(())
             };
+            // HELDHOME (SR10305): the password of `homes new`'s account, which does not exist yet
+            let homes = crate::fs::heldhome::new_password(name, verdict.map(|_| &a[..al]), console).is_some();
+            let verdict = if homes { Err("homes") } else { verdict.and_then(|_| passwd_commit(name, &a[..al])) };
             #[cfg(not(feature = "lumen"))]
             let _ = (ol, rekey);
             #[cfg(feature = "lumen")]
@@ -2386,6 +2391,7 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
                 *x = 0;
             }
             match verdict {
+                _ if homes => {}
                 Ok(()) => console.println(&alloc::format!("passwd: password set for {}", wire_name(name))),
                 Err(r) => passwd_refuse(name, r, console),
             }
@@ -2903,6 +2909,7 @@ fn usermgmt_verb(verb: &str, args: &[&str], console: &mut crate::console::Consol
                     *USERMGMT_LAST.lock() = "deleted";
                     match deleted_home_words() { // HELDHOME (SR10305): what happened to the home, by the seat
                         "" => console.println(&alloc::format!("deluser: {} (uid {}) removed; the home folder {} is LEFT in place", wire_name(name), uid, homes)),
+                        pathauth_core::HOME_WAS_SET_ASIDE => console.println(&alloc::format!("deluser: {} (uid {}) removed. {} Type homes to see it.", wire_name(name), uid, pathauth_core::HOME_WAS_SET_ASIDE)),
                         w => console.println(&alloc::format!("deluser: {} (uid {}) removed. {}", wire_name(name), uid, w)),
                     }
                 }
@@ -4904,4 +4911,19 @@ pub(super) fn fat_append(fs: &FatFs, fc: u32, leaf: &str, data: &[u8]) -> Result
     };
     let (n, _, _) = fs.write_grow(first, size, l, o, size, data).map_err(map_fat)?;
     if n == data.len() { Ok(()) } else { Err(UsersError::Volume) }
+}
+
+/// `homes new <n> <name>` after its yes: ask for the new account's password with `passwd`'s prompt; the answer goes to
+/// `heldhome::new_password`, which makes the account.
+pub fn homes_password_begin(name: &str, console: &mut crate::console::Console) {
+    let n = name.len().min(NAME_MAX);
+    {
+        let mut p = PROMPT.lock();
+        *p = PROMPT_IDLE;
+        p.live = true;
+        p.stage = 1;
+        p.name[..n].copy_from_slice(&name.as_bytes()[..n]);
+        p.nlen = n;
+    }
+    console.println(&alloc::format!("passwd: new password for {} (not shown; Enter ends it, Ctrl-C cancels):", name));
 }
