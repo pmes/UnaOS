@@ -164,7 +164,7 @@ pub struct DirEnt {
 /// doc §3 fixes this per backend: FAT is case-insensitive with VFAT long names,
 /// native UnaFS is case-sensitive exact-byte. The VFS does not normalize case;
 /// it forwards `rel` verbatim so each backend applies its own on-disk rule.
-pub trait VfsBackend {
+pub trait VfsBackend: Send + Sync {
     /// The volume's own name (`"native"`, `"usb"`, …) — for tracing/listing.
     fn volume_name(&self) -> &str; fn fat_slot(&self, _rel: &str) -> Option<Result<FatSlot, VfsError>> { None } fn fat_pin_write(&self, _rel: &str, _w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { Err(VfsError::Unsupported) } // PATHAUTH3 R2.6 (SR10269): FAT open objects (vfs.rs tail)
 
@@ -522,9 +522,9 @@ pub const VOLID_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// One mount: a namespace prefix bound to a backend. The prefix is canonical —
 /// it starts with `/`, and (except the root `/`) carries no trailing slash.
-struct Mount {
+#[derive(Clone)] struct Mount { // PATHREADCOST (SR10302): a held table is cloned per ask; the backends are shared
     prefix: String,
-    backend: Box<dyn VfsBackend>,
+    backend: alloc::sync::Arc<dyn VfsBackend>,
 }
 
 /// The process-wide namespace: an ordered set of mounts, longest-prefix wins.
@@ -533,7 +533,7 @@ struct Mount {
 /// (the USB stick tonight proves the need), [`unmount`](Self::unmount) removes
 /// it on eject. A foreign volume's whole authority is its mount entry, so an
 /// unmount is also the revocation of every capability that volume conferred.
-pub struct MountTable {
+#[derive(Clone)] pub struct MountTable {
     mounts: Vec<Mount>,
 }
 
@@ -554,7 +554,7 @@ impl MountTable {
     pub fn mount(&mut self, prefix: &str, backend: Box<dyn VfsBackend>) {
         let prefix = canonical_prefix(prefix);
         self.mounts.retain(|m| m.prefix != prefix);
-        self.mounts.push(Mount { prefix, backend });
+        self.mounts.push(Mount { prefix, backend: backend.into() });
     }
 
     /// Remove the mount at `prefix` (hot-unmount / eject). Returns whether one
@@ -1178,7 +1178,7 @@ impl FatBackend {
 
     /// LAYOUT (orin 18): bind this mount's root at `dir` — a volume-relative directory such as
     /// `/APPS` — instead of the volume root. The directory need not exist at mount time (the
-    /// table is rebuilt per verb and a missing directory answers `NoSuchPath` on first use, which
+    /// path is walked per operation and a missing directory answers `NoSuchPath` on first use, which
     /// is the honest answer for a card staged before this layout). Case-insensitive on the walk,
     /// like every other FAT lookup here, so `/APPS` and `/apps` name the same directory.
     pub fn rooted(mut self, dir: &str) -> Self {
@@ -4057,7 +4057,7 @@ fn hotplug_attach(t: &mut MountTable) {
         if let Some((prefix, backend)) = p() {
             let prefix = canonical_prefix(&prefix);
             if !t.mounts.iter().any(|m| m.prefix == prefix) {
-                t.mounts.push(Mount { prefix, backend });
+                t.mounts.push(Mount { prefix, backend: backend.into() });
             }
         }
     }

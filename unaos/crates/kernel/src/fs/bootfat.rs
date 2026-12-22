@@ -3,7 +3,7 @@
 //! R99 (Peter, 2026-10-06): "the boot fat partition is sacred and should even be difficult for root to do much with let
 //! alone have system apps and libs there to confuse things." — ROOTDISK2 (rmbp-ledger B401).
 //!
-//! * **Read-only for every principal, root (the shell's `kernel` principal) included.** Once `bootdisk::bind_root`
+//! * **Read-only for every principal, root (the shell's `kernel` principal) included.** Once `bootdisk::bind`
 //!   binds an x86 native UnaFS root ([`arm`]), every write verb the VFS hands a FAT mount of the boot volume (`/boot`,
 //!   `/volumes/boot` — the backends named `boot`) is refused in `FatBackend::authorize_write` ([`refuse`]) with
 //!   `[boot] fat write refused path=… by=<principal> (R99: sacred) ::` and `-EROFS`-shaped `Unsupported`.
@@ -233,10 +233,23 @@ fn key(s: crate::fs::fat::BlockSource) -> u16 {
     }
 }
 
-/// `bootdisk::bind_root` on a native root: the boot FAT is `src`'s, and it is sacred from now on.
-pub fn arm_on(src: crate::fs::fat::BlockSource, announce: bool) {
+/// `bootdisk::bind`, on the table it just built: on a native root the boot FAT is `src`'s, and it is sacred from now on.
+/// BOOTFATLEAK (SR10303): this was a side effect of `bind_root`, which `tests unafsroot` drives with the word `present` on
+/// a scratch table; the gate stayed armed, and on a FAT root every FAT write was refused until the next boot.
+pub fn arm_if_native(mt: &crate::fs::vfs::MountTable, src: crate::fs::fat::BlockSource, announce: bool) {
+    if crate::fs::rootdisk::apps_on_root(mt.volume_name("/").is_ok_and(|n| n == "native")) {
+        arm_on(src, announce);
+    }
+}
+
+fn arm_on(src: crate::fs::fat::BlockSource, announce: bool) {
     BOOT_SRC.store(key(src), Ordering::Relaxed);
     arm(announce);
+}
+
+/// The gate as it stands: armed, and for which source.
+pub fn armed_for() -> (bool, u16) {
+    (sacred(), BOOT_SRC.load(Ordering::Relaxed))
 }
 
 fn governs(src: crate::fs::fat::BlockSource) -> bool {

@@ -829,14 +829,14 @@ fn registry_place(dev: BlockDeviceInfo, lun: u8) -> usize {
     for (i, e) in reg.iter_mut().enumerate() {
         if let Some(cur) = e {
             if cur.info.slot_id == dev.slot_id && cur.lun == lun {
-                *e = Some(UsbDisk { info: dev, lun });
+                crate::fs::mountcache::attached(i); *e = Some(UsbDisk { info: dev, lun }); // SR10302: the slot number may be recycled, so this may be another disk
                 return i;
             }
         }
     }
     for (i, e) in reg.iter_mut().enumerate() {
         if e.is_none() {
-            *e = Some(UsbDisk { info: dev, lun });
+            crate::fs::mountcache::attached(i); *e = Some(UsbDisk { info: dev, lun });
             return i;
         }
     }
@@ -985,8 +985,8 @@ pub fn unpublish_usb_geometry(slot_id: u8, captured_gen: u64) -> bool {
 /// a `kernel8-test` capture reads which posture the image carries.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 pub fn register_sd(dev: BlockDeviceInfo) {
-    *BLOCK_DEVICE.lock() = Some(dev);
     BACKEND.store(BACKEND_SD, Ordering::Release);
+    *BLOCK_DEVICE.lock() = Some(dev);
     serial_println!(
         ":: SDHCPOST: posture sdw-ro={} driver=emmc2 write-path=live -> sd={} reason={} (the Pi \
          card's write path is behind no feature and never was; R59's opt-out is the only thing \
@@ -3921,7 +3921,7 @@ pub fn read_blocks_nvme(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
 
 /// NVMEBOOT: THE slot — `(first_lba, last_lba)`, inclusive. `None` = every NVMe write is -EPERM.
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-static NVME_ROOT_GRANT: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+static NVME_ROOT_GRANT: crate::sync::Tracked<Option<(u64, u64)>> = crate::sync::Tracked::new(None, crate::fs::mountcache::changed);
 
 /// NVMEBOOT: refusal lines printed so far (the first [`NVME_DENY_LINES`] print; the rest are counted).
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]

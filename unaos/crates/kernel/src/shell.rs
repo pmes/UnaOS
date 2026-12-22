@@ -7486,9 +7486,6 @@ pub(crate) fn vfs_path(arg: &str) -> String {
 /// because it does not name a filesystem the operator never asked about.
 pub(crate) fn vfs_mount_table() -> crate::fs::vfs::MountTable {
     #[cfg(feature = "selfdiag")] crate::fs::pathauth::on_faces(crate::video::text::resident_read, crate::video::text::resident_forget); // PATHWALL (SR10311): the face loader reads through this table, so the pair stands before the first face is kept
-    use crate::fs::vfs::MountTable;
-    let mut mt = MountTable::new();
-    {
         // BOOTROOT (orin 22): `/`, `/boot` and `/apps` over the disk this kernel was FOUND on. The
         // LAYOUT (orin 18) rule that `/apps` carries `/boot`'s volume NAME lives inside `bind` with
         // the rest of the layout — one place, so `same_volume("/boot", "/apps")` cannot drift.
@@ -7509,19 +7506,17 @@ pub(crate) fn vfs_mount_table() -> crate::fs::vfs::MountTable {
         // from VFS-1 and the x86 arm beside it built its own table, so `[vfs]` and `[bootdisk]`
         // printed ZERO lines on every x86 capture and BOOTROOT had never run on the rMBP. The
         // module it calls carries no board `cfg` and never did; the split was history, not hardware.
-        crate::fs::bootdisk::bind(&mut mt);
-    }
+        //
+        // PATHREADCOST (SR10302): `bind` runs inside `mountcache::table`, once per change of the set of volumes.
+    let t = crate::fs::mountcache::table();
     // X86BIND: the one genuinely arch-specific statement left, and it is an INSTRUMENT. [`READ_BIND`]
     // and its `fatverb_storage_witness` reader are declared `#[cfg(target_arch = "x86_64")]`, so
     // there is nothing to stamp on aarch64 — the gate is on the instrument, not on the policy.
     #[cfg(target_arch = "x86_64")]
     {
-        stamp(&READ_BIND, &READ_BIND_SEQ, match crate::fs::bootdisk::locate() {
-            crate::fs::bootdisk::Verdict::Bound(f) => bind::of_name(f.source.name()),
-            crate::fs::bootdisk::Verdict::None_(_) => bind::DECLINED,
-        }); #[cfg(feature = "witness")] { if !crate::tests::defer("x86bind", x86bind_test) { x86bind_witness(&mt, false); } } // X86BIND: the fixture, folded onto this line so arming `witness` shifts no ungated line (LAWS §5 byte identity). `settled=false`: a table builder cannot know enumeration is finished.
+        stamp(&READ_BIND, &READ_BIND_SEQ, t.root.map_or(bind::DECLINED, bind::of_name)); #[cfg(feature = "witness")] { if t.built && !crate::tests::defer("x86bind", x86bind_test) { x86bind_witness(&t.mt, false); } } // X86BIND: the fixture, folded onto this line so arming `witness` shifts no ungated line (LAWS §5 byte identity). `settled=false`: a table builder cannot know enumeration is finished.
     }
-    mt
+    t.mt
 }
 
 /// Render a `VfsError` as an errno-style operator line, matching the shell's

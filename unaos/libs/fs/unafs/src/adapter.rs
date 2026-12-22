@@ -207,6 +207,11 @@ impl<S: SectorDevice> BlockAdapter<S> {
         self.base_lba
     }
 
+    /// The sector device under the volume.
+    pub fn sector_device(&self) -> &S {
+        &self.dev
+    }
+
     /// Consume the adapter and return the underlying sector device.
     pub fn into_inner(self) -> S {
         self.dev

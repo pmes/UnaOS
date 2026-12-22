@@ -251,7 +251,7 @@
 //!
 //! # Cost
 //!
-//! The mount table is rebuilt per verb, so the RESULT is cached in [`CACHE`] — the answer, not a
+//! The mount table is rebuilt whenever a volume changes, so the RESULT is cached in [`CACHE`] — the answer, not a
 //! verdict state machine — and the witness therefore prints once. Bounded: depth ≤ [`MAX_DEPTH`],
 //! ≤ [`MAX_ENTRIES`] directory entries over the whole walk (a cap that is HIT is a named reason, not
 //! a silent truncation), one short read per candidate to classify it plus one window read per
@@ -393,7 +393,7 @@ pub struct Found {
     /// Its path on that volume, e.g. `/KERNEL8.IMG` or `/kernel.elf`.
     pub path: String,
     /// The volume's `BS_VolID` — reported, never used to decide anything.
-    pub vol_id: u32,
+    pub vol_id: u32, pub clusters: u32, pub disk: Option<crate::fs::mountcache::DiskId>, // SR10302: the volume's cluster count, and the USB disk it was found on (`None`: not USB)
     /// The file offset at which the window matched.
     pub file_off: u32,
 }
@@ -466,6 +466,8 @@ pub enum NoRoot {
     KernelNotFound,
     /// [`MAX_ENTRIES`] was reached, so "not found" cannot be claimed honestly.
     WalkCapHit,
+    /// A disk that is there did not answer (SR10302): it may be the one this kernel came from, so the one found waits.
+    DiskSilent,
 }
 
 impl NoRoot {
@@ -474,6 +476,7 @@ impl NoRoot {
             NoRoot::NoDiskEnumerated => "no-disk-enumerated",
             NoRoot::KernelNotFound => "kernel-not-found-on-any-volume",
             NoRoot::WalkCapHit => "walk-cap-hit",
+            NoRoot::DiskSilent => "disk-did-not-answer",
         }
     }
 }
@@ -508,7 +511,7 @@ pub struct Home {
     pub altered: bool,
     /// Does this disk ALSO carry a UnaFS volume? UnaFS has no volume label (checked at
     /// `unafs::superblock::Superblock`), so there is no name to mount it under — it is announced.
-    pub unafs: bool,
+    pub unafs: bool, pub vol_id: u32, pub disk: Option<crate::fs::mountcache::DiskId>, // SR10302: the FAT serial, and the USB disk behind it (`None`: not USB)
 }
 
 /// HOMESOIL: the whole answer — the root (if any) and every OTHER disk with the point it gets.
@@ -522,7 +525,7 @@ pub struct Survey {
     pub reason: Option<NoRoot>,
     /// Home soil: one [`Home`] per enumerated non-root disk with a FAT volume, in enumeration
     /// order. Mounted whether or not a root was found.
-    pub others: Vec<Home>,
+    pub others: Vec<Home>, pub unread: bool, // SR10302: a disk that is there did not answer (busy, or a read failed): "no root" is then not known
 }
 
 /// The cached answer (module docs §Cost). A plain spin lock rather than the interrupt-masked idiom
@@ -554,7 +557,7 @@ fn present_fingerprint() -> String {
             if !out.is_empty() {
                 out.push(',');
             }
-            out.push_str(src.name());
+            out.push_str(src.name()); if let Some(d) = crate::fs::mountcache::UsbNow::read().of(src) { out.push_str(&alloc::format!("#{}", d.attach)); } // SR10302: another stick at the same index is another machine
         }
     }
     if out.is_empty() {
@@ -591,13 +594,14 @@ pub fn survey() -> Survey {
     let fp = present_fingerprint();
     // The machine has not changed since the last walk said "no root", so neither has the answer.
     if let Some((seen, v)) = PENDING.lock().as_ref() {
-        if *seen == fp {
+        if *seen == fp && !(v.unread && unread_due()) {
             return v.clone();
         }
+        if *seen != fp { UNREAD_RUN.store(0, core::sync::atomic::Ordering::Relaxed); } // another set of disks: its silent walks are counted from none
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
-    if let Some(v) = keyheld_take(&fp) { return v; } let v = walk_and_witness(); if keyboot_locked() { keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
-    if v.root.is_some() {
+    if let Some(v) = keyheld_take(&fp) { *PENDING.lock() = None; return v; } let mut v = walk_and_witness(); unread_walked(v.unread); if keyboot_locked() { *PENDING.lock() = None; keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
+    unread_hold(&mut v); if v.root.is_some() {
         *PENDING.lock() = None;
         *CACHE.lock() = Some(v.clone()); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
     } else {
@@ -938,7 +942,7 @@ fn plan(disks: &[Disk], unafs: &[bool]) -> (Option<usize>, Vec<Home>) {
             name: uniq,
             label_raw: d.label,
             altered,
-            unafs: unafs.get(i).copied().unwrap_or(false),
+            unafs: unafs.get(i).copied().unwrap_or(false), vol_id: d.id.vol_id, disk: None,
         });
     }
     (root_ix, others)
@@ -954,7 +958,7 @@ fn walk_and_witness() -> Survey {
     let mut candidates: u32 = 0;
     let mut disks: Vec<Disk> = Vec::new();
     let mut unafs: Vec<bool> = Vec::new();
-    let mut any_disk = false;
+    let mut any_disk = false; let mut unread = false; let mut clusters: Vec<(BlockSource, u32)> = Vec::new(); let usb = crate::fs::mountcache::UsbNow::read(); // SR10302: BEFORE a sector is read, so a swap during the walk is a mismatch
     let mut cap_hit = false;
 
     // USBREG (SO33): the LIVE source list. `ALL_SOURCES` is the compiled-in source KINDS and cannot
@@ -967,8 +971,9 @@ fn walk_and_witness() -> Survey {
         if fat::source_present(*src) {
             any_disk = true;
         }
-        let Ok(fs) = fat::mount_source(*src) else { continue };
-        let vol_id = fs.volume_fingerprint().0;
+        if fat::source_present(*src) && fat::source_unit(*src).is_some() && usb.of(*src).is_none() { unread = true; continue; } // SR10302: a USB disk published after `usb` was read has no identity here; the walk is made again
+        let fs = match fat::mount_source(*src) { Ok(fs) => fs, Err(e) => { unread |= fat::source_present(*src) && !matches!(e, fat::FatError::NotFat | fat::FatError::Unsupported | fat::FatError::NoDisk); continue } };
+        let vol_id = fs.volume_fingerprint().0; clusters.push((*src, fs.volume_fingerprint().1));
         // DEDUPE BY DEVICE, before the walk and before the mount: on the tegra build one card is
         // published under BOTH `Default` and `Usb` (module docs §"One disk can wear two names").
         // CLONEALIAS: `id` is the CONTENT question; `dev` is the enumerator's answer to it, and
@@ -991,13 +996,13 @@ fn walk_and_witness() -> Survey {
             if !walk_rows(&fs, "", 0, &rows, &mut budget, &mut candidates, &mut hits) {
                 cap_hit = true;
             }
-        }
+        } else { unread = true; }
         if let Some(d) = disks.last_mut() {
             d.hits = hits;
         }
     }
 
-    let (root_ix, others) = plan(&disks, &unafs); root_candidates(&disks, root_ix); // SELFINSTALL M3: name what the root walk chose when both the card and the SSD carry UnaOS
+    let (root_ix, mut others) = plan(&disks, &unafs); others.iter_mut().for_each(|h| h.disk = usb.of(h.source)); root_candidates(&disks, root_ix); // SELFINSTALL M3: name what the root walk chose when both the card and the SSD carry UnaOS
     let matching = disks.iter().filter(|d| !d.hits.is_empty()).count();
     let win = window_addr();
 
@@ -1024,7 +1029,7 @@ fn walk_and_witness() -> Survey {
     if let Some((ix, f)) = root_ix.and_then(|ix| plan_root_hit(&disks, ix).map(|h| (ix, Found { // PLANWALK (X86BIND's STOP, rmbp-queue): `hits[0]` is reached through a GUARD now, never by indexing — `plan` names a hitless disk in no code path that exists today, and that is exactly the kind of fact that stays true until somebody edits one line in another function. `and_then` collapses the broken-invariant case onto the walk's EXISTING no-root road below, which already prints a reason, so a boot that cannot name its root SAYS SO instead of panicking in the boot path. ⚠ LINE-NEUTRAL: this arm is EIGHT source lines, exactly as many as the `if let Some(ix)` / `let d` / `let f = Found { … };` it replaces, because `panic::Location` embeds source lines and this file's tail blocks record what a mid-file insertion costs. See `plan_root_hit` at the tail for the defect and why a `debug_assert!` was rejected.
             source: disks[ix].source,
             path: h.path.clone(),
-            vol_id: disks[ix].id.vol_id,
+            vol_id: disks[ix].id.vol_id, clusters: clusters.iter().find(|(s, _)| *s == disks[ix].source).map_or(0, |(_, n)| *n), disk: usb.of(disks[ix].source),
             file_off: h.file_off,
         }))) {
         // `d` is re-bound here because the witness below reads `d.hits.len()` and `d.source`.
@@ -1065,7 +1070,7 @@ fn walk_and_witness() -> Survey {
             );
         }
         let root_files = d.hits.len() as u32;
-        return Survey { root: Some(f), root_files, reason: None, others };
+        return Survey { root: Some(f), root_files, reason: None, others, unread };
     }
 
     let reason = if !any_disk {
@@ -1087,7 +1092,7 @@ fn walk_and_witness() -> Survey {
         win,
         WINDOW
     );
-    Survey { root: None, root_files: 0, reason: Some(reason), others }
+    Survey { root: None, root_files: 0, reason: Some(reason), others, unread }
 }
 
 /// One directory's rows, depth-first. Returns `false` if the entry budget ran out inside it.
@@ -1291,14 +1296,14 @@ fn unafs_state(_src: BlockSource) -> &'static str {
     {
         #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { if crate::install::ahciroot::bind_ssd_root(port) { return "present"; } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { if crate::fs::unafs::bind_root_on(crate::drivers::block::BlockHandle::Nvme) { return "present"; } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
         let handle = fat::handle_of(_src);
-        if crate::fs::unafs::locate_on(handle).is_err() {
+        if !crate::fs::unafs::carries_volume(handle) {
             return "absent";
         }
         // The disk HAS a volume. Force the shared bind, then ask which disk it settled on.
         let _ = crate::fs::unafs::bind_now();
         match crate::fs::unafs::mount_bound_handle() {
-            Some(h) if h == handle => "present",
-            _ => "present-on-other-handle",
+            Some(h) if h == handle => "present", None => { crate::fs::mountcache::changed(); "present-on-other-handle" } // PATHREADCOST (SR10302): the bind did not land; this table is not held, the next ask binds again
+            Some(_) => "present-on-other-handle",
         }
     }
     #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
@@ -1351,7 +1356,7 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
     use crate::fs::vfs::{FatBackend, KERNEL_PRINCIPAL};
     let s = survey();
 
-    // The mount table is rebuilt PER VERB, so the per-mount witnesses are latched exactly the way
+    // The table is rebuilt on every change of the volume set (`fs::mountcache`, SR10302), so the per-mount witnesses are latched exactly the way
     // the root witness is (which rides the cached walk): announced once — on the first table that
     // BOUND A ROOT.
     //
@@ -1378,7 +1383,7 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
     let announce =
         s.root.is_some() && !MOUNTS_ANNOUNCED.swap(true, core::sync::atomic::Ordering::Relaxed);
 
-    crate::fs::removable::bind(mt); for h in s.others.iter().filter(|h| !crate::fs::removable::owns(h.source)) { // USBSTOR (B384, R95): a USB disk is mounted by `fs::removable` from the LIVE registry (attach and detach), never from this boot-time cache. ⚠ LINE-NEUTRAL fold.
+    crate::fs::removable::bind(mt); for h in crate::fs::mountcache::others(&s).iter().filter(|h| !crate::fs::removable::owns(h.source)) { // USBSTOR (B384, R95): a USB disk is mounted by `fs::removable` from the LIVE registry (attach and detach), never from this boot-time cache. ⚠ LINE-NEUTRAL fold.
         // The backend's volume NAME is the point's unique leaf, so `same_volume` answers about the
         // mount a person can see rather than about a bus the path no longer names.
         //
@@ -1430,8 +1435,8 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
         mt.mount(&h.point, alloc::boxed::Box::new(be));
     }
 
-    let Some(found) = s.root else { return };
-    bind_root(mt, found.source, keyheld_unafs(found.source), announce); #[cfg(feature = "sdwritefx")] sdwrite_fixture(mt, found.source); // SDWRITE (A60): the metal fixture, armed by UNAOS_SDWRITE=1, on the root this call just bound.
+    let Some(found) = s.root else { return }; if !crate::fs::mountcache::root_here(&found) { let word = keyheld_unafs(found.source); if word == "present" && crate::fs::mountcache::native_elsewhere(found.source) { bind_root(mt, found.source, word, announce); mt.unmount("/boot"); } return; } // SR10302: another disk where the root was is not the root; a native root on another disk (an SSD) stays, without this stick's /boot
+    bind_root(mt, found.source, keyheld_unafs(found.source), announce); crate::fs::bootfat::arm_if_native(mt, found.source, announce); #[cfg(feature = "sdwritefx")] sdwrite_fixture(mt, found.source); // SDWRITE (A60): the metal fixture, armed by UNAOS_SDWRITE=1, on the root this call just bound.
     // CARDROOT (B123): `/volumes/data`, and it hangs HERE rather than inside [`bind_root`] for a
     // reason leg 6 states in its own words. `unafsroot_selftest` drives `bind_root` FOUR times at
     // HEAP-UP with a scratch table, on the premise that it is "table shape ONLY … touch no disk
@@ -1528,7 +1533,7 @@ pub(crate) fn bind_root(
 
     let boot = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).boot_volume();
     let boot_rw = !boot.read_only();
-    mt.mount("/boot", alloc::boxed::Box::new(boot)); let native_root = crate::fs::rootdisk::apps_on_root(native_root); if !native_root { crate::fs::rootdisk::bind_lib(mt, src, announce); } else { crate::fs::bootfat::arm_on(src, announce); if announce { crate::fs::rootdisk::announce_native(src); } } // ROOTDISK2 (B401, R94): on a native root `/apps` and `/lib` are the UnaFS volume's own directories — no FAT mounts, no links
+    mt.mount("/boot", alloc::boxed::Box::new(boot)); let native_root = crate::fs::rootdisk::apps_on_root(native_root); if !native_root { crate::fs::rootdisk::bind_lib(mt, src, announce); } else { if announce { crate::fs::rootdisk::announce_native(src); } } // ROOTDISK2 (B401, R94): on a native root `/apps` and `/lib` are the UnaFS volume's own directories — no FAT mounts, no links
     if !native_root { mt.mount(
         "/apps",
         alloc::boxed::Box::new(
@@ -1579,7 +1584,7 @@ pub(crate) fn bind_root(
 ///
 /// # Cost, and why it is a latch
 ///
-/// The mount table is rebuilt PER VERB, and probing the medium for a directory would put a FAT mount
+/// The mount table was rebuilt PER VERB (until SR10302), and probing the medium for a directory would put a FAT mount
 /// and a root-directory walk under every single verb — the cost §5.1 of the layout document already
 /// measured shifting the x86 window-manager battery into two different fixture flakes. The boot
 /// volume does not grow a `DATA/` directory mid-boot, so the answer is asked ONCE and latched.
@@ -2078,10 +2083,10 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
             .unwrap_or_else(|_| String::from("-"));
         (name("/"), name("/boot"), name("/apps"), apps_root, mt.prefixes().len())
     };
-    let sp = shape("present");
+    let gate = crate::fs::bootfat::armed_for(); let sp = shape("present");
     let sa = shape("absent");
     let so = shape("present-on-other-handle");
-    let su = shape("unbuilt");
+    let su = shape("unbuilt"); let gate_kept = crate::fs::bootfat::armed_for() == gate; // BOOTFATLEAK (SR10302): a scratch table arms nothing
     // `FatBackend::rooted` stores the root in canonical `/`-led component form, so the expectation
     // is derived the same way from the same constant rather than compared to the bare name.
     let apps_root_want = alloc::format!("/{}", crate::fs::fat::APPS_DIR);
@@ -2091,7 +2096,7 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
     // ROOTDISK2 (B401, R94): an x86 native root carries `/apps` and `/lib` as its OWN directories — `/apps` resolves
     // on the native root and only `/` and `/boot` are mounted; aarch64's native root keeps the FAT program source.
     let native_owns = |s: &(String, String, String, String, usize)| s.1 == "boot" && s.2 == "native" && s.4 == 2;
-    let leg6 = sp.0 == ROOT_WHEN_PRESENT
+    let leg6 = gate_kept && sp.0 == ROOT_WHEN_PRESENT
         && (if crate::fs::rootdisk::apps_on_root(sp.0 == "native") { native_owns(&sp) } else { fat_rooted(&sp) })
         && sa.0 == "boot"
         && fat_rooted(&sa)
@@ -2100,8 +2105,9 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
         && su.0 == "boot"
         && fat_rooted(&su);
     serial_println!(
-        ":: HOMESOIL: root rule present=/:{} /boot:{} /apps:{}@{} absent=/:{} other=/:{} unbuilt=/:{} \
+        ":: HOMESOIL: root rule gate_kept={} present=/:{} /boot:{} /apps:{}@{} absent=/:{} other=/:{} unbuilt=/:{} \
          mounts={} :: {} ::",
+        gate_kept,
         sp.0,
         sp.1,
         sp.2,
@@ -3146,10 +3152,54 @@ fn keyheld_unafs(src: BlockSource) -> &'static str {
     w
 }
 
-/// PATHWALL (LEDGER SR10311): the live namespace as the kernel's own callers take it — a fresh table bound over the disk
-/// this kernel was found on ([`bind`]). `shell::vfs_mount_table` is this plus the shell's own read-bind stamp.
+/// PATHWALL (LEDGER SR10311): the live namespace as the kernel's own callers take it: the held table while no volume
+/// changed, else a new one ([`crate::fs::mountcache::table`], SR10302). `shell::vfs_mount_table` is this plus the shell's own
+/// read-bind stamp.
 pub(crate) fn live_table() -> crate::fs::vfs::MountTable {
-    let mut mt = crate::fs::vfs::MountTable::new();
-    bind(&mut mt);
-    mt
+    crate::fs::mountcache::table().mt
+}
+
+/// SURVEYBUSY (SR10302): when the last no-root walk with a disk that did not answer was made, and how many ran in a row.
+/// Such a walk was remembered until the set of disks changed, so one busy read of the boot stick left the machine
+/// without a root until a replug. It is walked again when asked, after half a second doubling to 32 s (a dead disk).
+static UNREAD_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static UNREAD_RUN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+const UNREAD_CLAIM_MS: u64 = 60_000;
+
+fn unread_walked(unread: bool) {
+    use core::sync::atomic::Ordering::Relaxed;
+    UNREAD_AT.store(crate::arch::ms() as u64, Relaxed);
+    if unread { UNREAD_RUN.fetch_add(1, Relaxed); } else { UNREAD_RUN.store(0, Relaxed); }
+}
+
+/// Is another walk due? The caller that hears yes has taken it: for [`UNREAD_CLAIM_MS`] nobody else walks beside it (the
+/// claim runs out, so a walker that was killed does not stop the retries), and [`unread_walked`] sets the time after.
+fn unread_due() -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let gap = 500u64 << UNREAD_RUN.load(Relaxed).saturating_sub(1).min(6);
+    let (at, now) = (UNREAD_AT.load(Relaxed), crate::arch::ms() as u64);
+    now.saturating_sub(at) >= gap && UNREAD_AT.compare_exchange(at, now + UNREAD_CLAIM_MS, Relaxed, Relaxed).is_ok()
+}
+
+/// A root once cached is the root for the whole boot, so one found while another disk was busy could be a second stick
+/// that carries this kernel, taken before the boot disk answered. It waits for up to [`UNREAD_WAITS`] such walks (3.5 s
+/// with the pauses above), unless it carries the serial the loader read off the boot volume.
+fn unread_hold(v: &mut Survey) {
+    const UNREAD_WAITS: u32 = 3;
+    let walks = UNREAD_RUN.load(core::sync::atomic::Ordering::Relaxed);
+    let Some(f) = v.root.as_ref().filter(|_| v.unread && walks <= UNREAD_WAITS) else { return };
+    if crate::fs::mountcache::serial_counts(f.vol_id) && f.vol_id == crate::drivers::block::boot_volume_serial() {
+        return;
+    }
+    serial_println!("[vfs] root waits source={} walk={} of {} why=another-disk-did-not-answer ::", f.source.name(), walks, UNREAD_WAITS);
+    (v.root, v.root_files, v.reason) = (None, 0, Some(NoRoot::DiskSilent));
+}
+
+/// Is `path` on `fs` this very kernel (the walk's own comparison)? A read that fails reads as no.
+pub fn carries_kernel(fs: &FatFs, path: &str) -> Result<bool, fat::FatError> {
+    let rows = fs.read_root()?;
+    let (mut budget, mut candidates, mut hits) = (MAX_ENTRIES, 0, Vec::new());
+    walk_rows(fs, "", 0, &rows, &mut budget, &mut candidates, &mut hits);
+    Ok(hits.iter().any(|h| h.path == path))
 }

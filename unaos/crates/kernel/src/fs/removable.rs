@@ -24,7 +24,7 @@
 //!
 //! The seam: no second store. The block registry (`drivers::block::USB_DISKS`) stays the one record
 //! of what is attached and `USB_PUBLISH_GEN` its change signal (it moves on every publish AND every
-//! retraction); the mount table stays rebuilt per verb by `fs::bootdisk::bind`, which asks [`bind`]
+//! retraction); the mount table is rebuilt at each change (`fs::mountcache`, SR10302) by `fs::bootdisk::bind`, which asks [`bind`]
 //! here for the removable mounts and no longer takes USB disks from the boot-time cache ([`owns`]);
 //! Quarry's `volume_gen` (publish gen + `fs::NS_GEN`) carries the live update, and [`service`] bumps
 //! `NS_GEN` after each change so a listing taken between the publish and the mount is re-read.
@@ -48,6 +48,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering}
 use crate::sync::Mutex;
 
 use crate::fs::fat::{self, BlockSource};
+use crate::fs::mountcache::DiskId;
 
 /// One removable volume currently mounted under `/volumes`.
 #[derive(Clone)]
@@ -56,7 +57,6 @@ struct RemVol {
     ix: usize,
     /// The enumerator's identity — a replug lands on a new slot and reads as a new disk.
     slot_id: u8,
-    num_blocks: u64,
     /// The unique leaf under `/volumes`.
     name: String,
     /// `fat16` / `fat32` / `exfat` (EXFAT, B392).
@@ -71,7 +71,7 @@ struct RemVol {
     st: Arc<VolState>,
     /// REMFAT C4 (SR10272): this mount's number, from [`MOUNT_SEQ`]; a remount (a clone card, the same card back)
     /// gets a new one, so an armed immediate delete never carries over to it.
-    mount_gen: u64,
+    mount_gen: u64, disk: DiskId, // SR10302: the very disk it was mounted from
 }
 /// REMFAT C4: the mount numbers handed out (`RemVol::mount_gen`).
 static MOUNT_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -84,9 +84,9 @@ impl RemVol {
 
 /// The live removable mounts. Touched only from the main loop ([`service`]) and the per-verb table
 /// builder ([`bind`]); never from an interrupt handler.
-static MOUNTED: Mutex<Vec<RemVol>> = Mutex::new(Vec::new());
-/// Disks seen but not mountable: `(slot_id, num_blocks)`, so a no-FAT card is said once per insert.
-static REFUSED: Mutex<Vec<(u8, u64)>> = Mutex::new(Vec::new());
+static MOUNTED: crate::sync::Tracked<Vec<RemVol>> = crate::sync::Tracked::new(Vec::new(), crate::fs::mountcache::changed); // SR10302: every write to it is a change the mount table is rebuilt for
+/// Disks seen but not mountable, so a no-FAT card is said once per insert.
+static REFUSED: Mutex<Vec<DiskId>> = Mutex::new(Vec::new());
 /// The `USB_PUBLISH_GEN` this module last reconciled against. `u64::MAX` = never.
 static SEEN_GEN: AtomicU64 = AtomicU64::new(u64::MAX);
 /// Witness facts.
@@ -127,6 +127,9 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
     }
     let vols = MOUNTED.lock().clone();
     for v in vols.iter() {
+        // SR10302: the disk at this index is not the one mounted (a pull, or a swap `reconcile` has not seen): the name keeps
+        // an entry with no disk behind it, which answers an error, never the new stick.
+        let v = &if v.disk.here() { v.clone() } else { RemVol { ix: u8::MAX as usize, fat1: None, ..v.clone() } };
         let point = alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name);
         if v.fs == "exfat" { mt.mount(&point, alloc::boxed::Box::new(crate::fs::exfat::ExfatBackend::new(&v.name, v.source()))); continue; } // EXFAT (B392): the shared core's read-only backend
         let inner = FatBackend::new_source(&v.name, KERNEL_PRINCIPAL, true, v.source());
@@ -202,10 +205,14 @@ fn reconcile() {
     // reader): that one is `/`, `/boot`, never a removable volume.
     let survey = crate::fs::bootdisk::survey();
     let root_dev = survey.root.as_ref().and_then(|f| fat::source_device(f.source));
-    let mut live: Vec<(usize, crate::drivers::block::BlockDeviceInfo)> = Vec::new();
+    let mut live: Vec<(usize, DiskId)> = Vec::new();
     for ix in 0..crate::drivers::block::MAX_USB_DISKS {
-        if let Some(d) = crate::drivers::block::usb_info_ix(ix) {
-            if root_dev.map(|r| fat::same_device(&r, &d)).unwrap_or(false) {
+        if let Some(d) = crate::fs::mountcache::usb_id(ix) {
+            #[cfg(feature = "witness")]
+            if crate::drivers::block::usb_info_ix(ix).is_some_and(|i| i.vendor == *b"UNAOS-FX") {
+                continue; // a fixture's disk: there for microseconds, no medium behind it
+            }
+            if root_dev.map(|r| r.slot_id != 0 && r.slot_id == d.slot_id && r.num_blocks == d.num_blocks).unwrap_or(false) {
                 continue;
             }
             live.push((ix, d));
@@ -220,7 +227,7 @@ fn reconcile() {
     let gone: Vec<RemVol> = {
         let mut m = MOUNTED.lock();
         let (keep, gone): (Vec<RemVol>, Vec<RemVol>) = m.drain(..).partition(|v| {
-            live.iter().any(|(ix, d)| *ix == v.ix && d.slot_id == v.slot_id && d.num_blocks == v.num_blocks)
+            live.iter().any(|(_, d)| *d == v.disk)
         });
         *m = keep;
         gone
@@ -238,7 +245,8 @@ fn reconcile() {
         serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); crate::video::notify(b"quarry", b"Disk ejected", alloc::format!("{} was removed", v.name).as_bytes(), b"", 0, b""); // NOTIFY (B418): the detach is a notification
         changed = true;
     }
-    REFUSED.lock().retain(|(s, n)| live.iter().any(|(_, d)| d.slot_id == *s && d.num_blocks == *n));
+    REFUSED.lock().retain(|d| d.here());
+    EJECTED.lock().retain(|d| d.here());
 
     let mut used = fixed_names(&survey);
     for v in MOUNTED.lock().iter() {
@@ -248,8 +256,8 @@ fn reconcile() {
         used.push(v.name.clone()); // MOVEWIN R2 (M7): a volume in its resolve holds its name
     }
     for (ix, d) in live.iter() {
-        let held = MOUNTED.lock().iter().any(|v| v.ix == *ix && v.slot_id == d.slot_id && v.num_blocks == d.num_blocks) || RESOLVING.lock().iter().any(|(v, _, _)| v.ix == *ix && v.slot_id == d.slot_id && v.num_blocks == d.num_blocks); // MOVEWIN R2 (M7): a volume in its resolve is not mounted twice
-        let refused = REFUSED.lock().iter().any(|(s, n)| *s == d.slot_id && *n == d.num_blocks) || ejected(d.slot_id, d.num_blocks); // QUARRY3 (B413): an ejected disk stays unmounted until it is replugged
+        let held = MOUNTED.lock().iter().any(|v| v.disk == *d) || RESOLVING.lock().iter().any(|(v, _, _)| v.disk == *d); // MOVEWIN R2 (M7): a volume in its resolve is not mounted twice
+        let refused = REFUSED.lock().contains(d) || EJECTED.lock().contains(d); // QUARRY3 (B413): an ejected disk stays unmounted until it is replugged
         if held || refused {
             continue;
         }
@@ -268,7 +276,7 @@ fn reconcile() {
                     None => { let dep: Vec<String> = DEPARTED.lock().iter().map(|(n, _)| n.clone()).filter(|n| !used.contains(n)).collect(); used.extend(dep.iter().cloned()); let u = crate::fs::bootdisk::next_volume_point(&mut used, &name).0; used.retain(|n| !dep.contains(n)); u } // crawl B 22: another stick never takes a DEPARTED name (BP-storage-20: only the same stick, by fingerprint, takes it back); the departed names are free again for the next stick's own `prior` (LINE-NEUTRAL fold, code first)
                 };
                 undepart(&uniq);
-                let fat1 = fat1_locate(*ix, &fs);
+                let fat1 = fat1_locate(*d, &fs);
                 let came_dirty = fat1.map(|f| fat1_clean(*ix, &f) == Some(false)).unwrap_or(false);
                 let st = Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty });
                 let kind = match fs.kind() {
@@ -280,7 +288,7 @@ fn reconcile() {
                     // MOVEWIN R2 (M7): a FAT stick that arrived dirty is resolved BEFORE it enters MOUNTED, in a task (this is
                     // the x86 main loop, which must stay unmasked and lock-free); the task publishes the mount after it.
                     serial_println!("[volumes] resolving /volumes/{} source={} slot={} fs={} came_dirty=1 ::", uniq, src.name(), d.slot_id, kind);
-                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }, false, now));
+                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }, false, now));
                     crate::arch::sched::spawn("fat-resolve", resolve_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
                     continue;
                 }
@@ -288,7 +296,7 @@ fn reconcile() {
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume. PATHAUTH3 R2.2: bound to the session present now
+                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume. PATHAUTH3 R2.2: bound to the session present now
                 changed = true;
             }
             Err(e) => {
@@ -302,7 +310,7 @@ fn reconcile() {
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, num_blocks: d.num_blocks, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418). PATHAUTH3 R2.2
+                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: false }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418). PATHAUTH3 R2.2
                     changed = true;
                     continue;
                 }
@@ -315,7 +323,7 @@ fn reconcile() {
                     "[volumes] not mounted source={} slot={} fs={} part_type={} reason={} ::",
                     src.name(), d.slot_id, kind, ty, reason
                 );
-                REFUSED.lock().push((d.slot_id, d.num_blocks));
+                REFUSED.lock().push(*d);
                 changed = true;
             }
         }
@@ -378,13 +386,9 @@ pub fn exfat_mounts() -> Vec<(usize, String)> {
 
 // ── QUARRY3 (rmbp-ledger B413) — the sidebar's Locations and its eject ──────────────────────────────
 
-/// Disks the person ejected while they stay inserted: `(slot_id, num_blocks)`. A replug is a new slot id and
-/// mounts fresh; the list is bounded (the oldest record goes first).
-static EJECTED: Mutex<Vec<(u8, u64)>> = Mutex::new(Vec::new());
-
-fn ejected(slot_id: u8, num_blocks: u64) -> bool {
-    EJECTED.lock().iter().any(|(s, n)| *s == slot_id && *n == num_blocks)
-}
+/// Disks the person ejected while they stay inserted. A replug is another [`DiskId`] and mounts fresh; [`reconcile`]
+/// drops the record when the disk leaves, and the list is bounded (the oldest record goes first).
+static EJECTED: Mutex<Vec<DiskId>> = Mutex::new(Vec::new());
 
 /// The removable volumes mounted now — their leaves under `/volumes` (Quarry's sidebar marks them ejectable).
 pub fn mounted_names() -> Vec<String> {
@@ -406,7 +410,7 @@ pub fn eject(name: &str) -> bool {
         if e.len() >= 8 {
             e.remove(0);
         }
-        e.push((v.slot_id, v.num_blocks));
+        e.push(v.disk);
     }
     // UNPLUG (B703) M2: safe removal. The mount is already out of MOUNTED (no new per-verb table binds it), so
     // the flush is the last writer: the deferred dir entry, then FAT[1]'s clean bit set back in every FAT copy
@@ -447,12 +451,15 @@ struct Fat1 {
     off: usize,
     mask: u32,
     wide: bool,
+    /// The bit is written on this disk only.
+    disk: DiskId,
 }
 
 /// Read the volume's boot sector off its own registry entry and place FAT[1]. Cross-checked against the mount's
 /// own geometry (`num_fats`); anything that does not read back sane is `None` and the volume is simply never
 /// dirty-marked (its writes are still counted).
-fn fat1_locate(ix: usize, fs: &fat::FatFs) -> Option<Fat1> {
+fn fat1_locate(disk: DiskId, fs: &fat::FatFs) -> Option<Fat1> {
+    let ix = disk.ix;
     let part_lba = fs.extent().0;
     let mut bs = [0u8; 512];
     crate::drivers::block::read_block_usb_ix(ix, part_lba, &mut bs).ok()?;
@@ -475,6 +482,7 @@ fn fat1_locate(ix: usize, fs: &fat::FatFs) -> Option<Fat1> {
         off: if wide { 4 } else { 2 },
         mask: if wide { 0x0800_0000 } else { 0x8000 },
         wide,
+        disk,
     })
 }
 
@@ -514,6 +522,9 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
             crate::drivers::block::read_block_usb_ix(ix, lba, &mut sec).map_err(|_| ())?;
             read.push((lba, sec));
         }
+        if !f.disk.here() {
+            return Err(()); // the sectors read may be another disk's, and none of it is written
+        }
         for (lba, mut sec) in read.into_iter() {
             let w = fat1_word(&sec, f);
             let nw = if clean { w | f.mask } else { w & !f.mask };
@@ -527,8 +538,11 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
                 sec[f.off..f.off + 2].copy_from_slice(&(nw as u16).to_le_bytes());
             }
             done.push((lba, orig));
+            if !f.disk.here() {
+                return Err(()); // nor is anything put back on another disk
+            }
             if crate::drivers::block::write_block_usb_ix(ix, lba, &sec).is_err() {
-                for (l, o) in done.iter() {
+                for (l, o) in done.iter().filter(|_| f.disk.here()) {
                     let _ = crate::drivers::block::write_block_usb_ix(ix, *l, o);
                 }
                 return Err(());
@@ -542,6 +556,9 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
 /// Eject's flush: `(sectors written, safe)`. Safe = everything this mount wrote is on the medium and, when this
 /// mount cleared the clean bit, copy 0 reads it set again. An exFAT mount (read-only) has nothing to flush.
 fn flush(v: &RemVol) -> (u32, bool) {
+    if !v.disk.here() {
+        return (0, false); // another disk is in its place, or none: what this mount owed is not written there
+    }
     let mut n = 0u32;
     if fat::dirent_pending() {
         fat::flush_pending_dirent_by("eject");
@@ -721,7 +738,7 @@ fn resolve_overdue() {
         out
     };
     for v in dropped {
-        REFUSED.lock().push((v.slot_id, v.num_blocks));
+        REFUSED.lock().push(v.disk);
         serial_println!("[volumes] not mounted /volumes/{} reason=resolve-task-never-ran waited_ms>{} slot={} :: The disk could not be checked and was not mounted.", v.name, RESOLVE_START_MS, v.slot_id);
         crate::video::notify(b"quarry", b"Disk not mounted", b"The disk could not be checked and was not mounted.", b"", 0, b"");
     }
@@ -746,7 +763,7 @@ fn resolve_task(_: usize) {
                 None => return,
             }
         };
-        if let Ok(fs) = fat::mount_source(v.source()) {
+        if let (true, Ok(fs)) = (v.disk.here(), fat::mount_source(v.source())) {
             let res = fs.resolve_duplicates("dirty");
             if res.retired > 0 {
                 v.st.writes.fetch_add(res.retired as u64, Ordering::AcqRel);
@@ -757,7 +774,7 @@ fn resolve_task(_: usize) {
         {
             let mut r = RESOLVING.lock();
             MOUNTED.lock().push(v.clone());
-            r.retain(|(x, _, _)| !(x.ix == v.ix && x.slot_id == v.slot_id && x.num_blocks == v.num_blocks));
+            r.retain(|(x, _, _)| x.disk != v.disk);
         }
         crate::fs::NS_GEN.fetch_add(1, Ordering::Release);
         SEEN_GEN.store(u64::MAX, Ordering::Release); // the next `service` pass reconciles against the live registry

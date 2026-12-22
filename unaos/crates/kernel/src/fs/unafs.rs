@@ -127,7 +127,7 @@ pub struct SdSectorDevice {
     sectors: u64,
     /// BOOT80 (B350): the read-ahead window (one multi-block command's worth of sectors) — armed on
     /// the SD card's handle only, where a command costs what a sector does; window 0 elsewhere.
-    ra: RaSet, // VFSTXCOST (B522): sixteen such windows, LRU, write-through — see `RaSet` at this file's tail
+    disk: Option<crate::fs::mountcache::DiskId>, /* SR10302: the USB disk it was opened on; it writes to no other */ ra: RaSet, // VFSTXCOST (B522): sixteen such windows, LRU, write-through — see `RaSet` at this file's tail
 }
 
 /// SDSEAM: the live geometry row for `handle`.
@@ -230,7 +230,7 @@ impl SdSectorDevice {
     /// clobbered by another device's enumeration, so its own row is already the right answer and it
     /// takes no override.
     pub fn open_on(handle: block::BlockHandle) -> Result<Self, MountError> {
-        let dev = handle_info(handle).ok_or(MountError::NoStorage)?; #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if handle == block::BlockHandle::Nvme && dev.block_size != 512 { return nvme_lba_open(&dev); } // NVME4KN (zenbook-ledger Z31): a non-512 namespace as the 512 B sector view (body at the file tail; LINE-NEUTRAL fold)
+        let disk = crate::fs::mountcache::disk_of(handle); let dev = handle_info(handle).ok_or(MountError::NoStorage)?; #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if handle == block::BlockHandle::Nvme && dev.block_size != 512 { return nvme_lba_open(&dev); } // NVME4KN (zenbook-ledger Z31): a non-512 namespace as the 512 B sector view (body at the file tail; LINE-NEUTRAL fold)
         if dev.block_size != 512 {
             return Err(MountError::BadSectorSize(dev.block_size));
         }
@@ -258,14 +258,14 @@ impl SdSectorDevice {
             #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
             block::BlockHandle::SdMmc => dev.num_blocks, #[cfg(all(target_arch = "x86_64", feature = "ahci"))] block::BlockHandle::Ahci { .. } => dev.num_blocks, #[cfg(all(target_arch = "x86_64", feature = "nvme"))] block::BlockHandle::Nvme => dev.num_blocks, // UNAFSX86: a dedicated per-port row
         };
-        Ok(Self { handle, sectors, ra: RaSet::new(ra_window(handle)) })
+        Ok(Self { handle, sectors, disk, ra: RaSet::new(ra_window(handle)) })
     }
 
     /// The handle this device reads, writes and was sized from. Exposed so a caller that built a
     /// device can label its witnesses with the disk it actually names, rather than re-deciding.
     pub fn handle(&self) -> block::BlockHandle {
         self.handle
-    }
+    } fn own_disk(&self) -> Result<(), SectorError> { if self.disk.is_some_and(|d| !d.here()) { return Err(SectorError::Io(String::from("the disk was replaced"))); } Ok(()) } // SR10302 (LINE-NEUTRAL)
 }
 
 impl SectorDevice for SdSectorDevice {
@@ -304,7 +304,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
             Ok(()) => Ok(()),
@@ -350,7 +350,7 @@ impl SectorDevice for SdSectorDevice {
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        self.own_disk()?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -445,7 +445,7 @@ pub fn mount() -> Result<KernelUnaFS, MountError> {
 pub fn mount_on(handle: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
     install_warn_hook();
     crate::fs::unafstime::install_clock_hook(); // UNAFSTIME (B308): the kernel clock stamps inodes
-    let span = locate_on(handle)?;
+    if crate::fs::mountcache::root_refused(handle) { return Err(MountError::NoVolume); } let span = locate_on(handle)?; // SR10302: another stick where the root was is not mounted as the root
     partition_witness(handle, &span); #[cfg(all(target_arch = "x86_64", feature = "wc"))] splitread::note_span(handle, &span); // HIDSTALL2 (B670): the span this handle's volume sits at, for the split read (LINE-NEUTRAL append, before this comment)
     let dev = SdSectorDevice::open_on(handle)?;
     let adapter = BlockAdapter::for_partition(dev, &span);
@@ -551,7 +551,7 @@ struct BoundMount {
     /// The [`block::BlockHandle`] every sector of `fs` reads and writes — the adapter inside `fs`
     /// was built by [`mount_on`] on exactly this value.
     handle: block::BlockHandle,
-    fs: KernelUnaFS,
+    fs: KernelUnaFS, _edge: crate::fs::mountcache::Edge, // PATHREADCOST (SR10302): its drop is a change the mount table is built from; the install into MOUNT declares itself
 }
 
 /// The single, process-wide UnaFS mount — the K4 coherence keystone.
@@ -662,14 +662,14 @@ pub fn mount_bound_handle() -> Option<block::BlockHandle> { #[cfg(all(target_arc
 /// The successful bind prints the `[unafsbind]` witness: `mount=native` (the native volume's VFS
 /// name of record — vfs.rs mounts `NativeBackend::new("native")`), `handle=` the disk it rode.
 fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86_64", feature = "wc"))] debug_assert!(crate::arch::sched::current_id().map_or(true, |t| !crate::lockowner::held_by(crate::lockowner::UNAFS, t)), "MOUNTSTACK (B846): bind_mount under the MOUNT hold"); // POISON2 (B846) MOUNTSTACK: with the ticket the bind runs BEFORE the masked hold (`prebind`, file tail); a bind under it is a bug. LINE-NEUTRAL append
-    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = mount_on(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = mount_on(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = mount_on(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs, _edge: crate::fs::mountcache::Edge::new() }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = mount_on(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs, _edge: crate::fs::mountcache::Edge::new() }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
     let global_err = match mount_on(block::BlockHandle::Global) {
         Ok(fs) => {
             serial_println!(
                 ":: [unafsbind] mount=native handle={} ::",
                 handle_kind_name(block::BlockHandle::Global)
             );
-            return Ok(BoundMount { handle: block::BlockHandle::Global, fs });
+            return Ok(BoundMount { handle: block::BlockHandle::Global, fs, _edge: crate::fs::mountcache::Edge::new() });
         }
         Err(e) => e,
     };
@@ -686,7 +686,7 @@ fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86
             | MountError::BadSectorSize(_)
             | MountError::Part(_)
             | MountError::NoVolume
-    ) {
+    ) || crate::fs::mountcache::native_root_refused() { // SR10302: no other card's volume is taken for a refused root's
         return Err(global_err);
     }
     for handle in bind_probe_candidates() {
@@ -699,7 +699,7 @@ fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86
                     ":: [unafsbind] mount=native handle={} ::",
                     handle_kind_name(handle)
                 );
-                return Ok(BoundMount { handle, fs });
+                return Ok(BoundMount { handle, fs, _edge: crate::fs::mountcache::Edge::new() });
             }
             // A probe that hit contention stops the walk untainted-result-first: the latch is set,
             // the enclosing attempt will restart, and the restart re-runs the whole discovery.
@@ -804,7 +804,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             // UNAFSBIND: the lazy bind DISCOVERS its handle (Global first and unchanged; probes only
             // on proven global absence) instead of assuming `Global` — see [`bind_mount`].
             match bind_in_hold() {
-                Ok(m) => { #[cfg(all(target_arch = "x86_64", feature = "wc"))] splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); } *guard = Some(m) } // HIDSTALL2 (B670): a new bound mount = a new epoch; a split read planned on the old one re-runs under the hold (LINE-NEUTRAL append, before this comment)
+                Ok(m) => { #[cfg(all(target_arch = "x86_64", feature = "wc"))] splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); } *guard = Some(m); crate::fs::mountcache::changed(); } // HIDSTALL2 (B670): a new bound mount = a new epoch; a split read planned on the old one re-runs under the hold (LINE-NEUTRAL append, before this comment)
                 Err(e) => {
                     // UNAFSTXN: the MOUNT itself reads sectors (`locate`, the superblock, the
                     // reclaim drain), so contention can defeat it before the closure ever runs.
@@ -2887,7 +2887,7 @@ pub fn lockowner_release() -> bool { let poisoned = MOUNT.mark_poison(); // POIS
     unsafe { MOUNT.force_unlock() };
     crate::arch::without_interrupts(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return ; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] { lockcensus::death(); } // F39UNAFSLOCKDEATHPATH (rmbp-ledger B1131): the overflow-path take COUNTED (`deaths=` on the holds line; no Take, :2881 untouched; LINE-NEUTRAL, before this comment). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape); past the bound the leak is left to the next `with_unafs` (the lock was force-released above). ⚠ SAME-LINE fold: :2881's `MOUNT.lock()` keeps its line and column
         if let Some(m) = MOUNT.lock().take() {
-            core::mem::forget(m);
+            core::mem::forget(m); crate::fs::mountcache::changed(); // SR10302: forgotten, so its `Edge` never drops
         }
     });
     TXN_BUSY.store(false, Ordering::Relaxed); poisoned
@@ -3391,9 +3391,9 @@ pub mod splitread {
 /// KEYBOOT: the root candidate [`keyboot_probe`] named (the volume [`keyboot_unwrap`] opens).
 static KB_HANDLE: Mutex<Option<block::BlockHandle>> = Mutex::new(None);
 /// KEYBOOT: the probe saw a key slot on the root candidate.
-static KB_KEYED: AtomicBool = AtomicBool::new(false);
+static KB_KEYED: crate::fs::mountcache::Fact = crate::fs::mountcache::Fact::new(0);
 /// KEYBOOT: the keyed root was opened with its key this boot.
-static KB_UNLOCKED: AtomicBool = AtomicBool::new(false);
+static KB_UNLOCKED: crate::fs::mountcache::Fact = crate::fs::mountcache::Fact::new(0);
 /// KEYBOOT: the OPEN root's unwrapped data key (wiped on drop) — what a rebind of that root opens it with.
 static KB_KEY: Mutex<Option<::unafs::VolumeKey>> = Mutex::new(None);
 
@@ -3434,7 +3434,7 @@ pub fn keyboot_probe() -> Option<(block::BlockHandle, bool)> {
         let read = handle_read(h, span.base_lba, &mut b[..512]).is_ok() && handle_read(h, span.base_lba + 1, &mut b[512..]).is_ok();
         let keyed = read && !matches!(::unafs::KeySlot::parse(&b), Ok(None));
         kb_masked(|| *KB_HANDLE.lock() = Some(h)); // crawl B 7: IRQ-masked, as `keyboot_mount` takes it inside the masked MOUNT hold (a holder preempted here would deadlock it)
-        KB_KEYED.store(keyed, Ordering::Release);
+        KB_KEYED.set(keyed as u32);
         return Some((h, keyed));
     }
     None
@@ -3630,7 +3630,7 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
         if let Some(m) = fs.take() {
             #[cfg(all(target_arch = "x86_64", feature = "wc"))]
             splitread::note_bound(handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(handle); }
-            *g = Some(BoundMount { handle, fs: m });
+            *g = Some(BoundMount { handle, fs: m, _edge: crate::fs::mountcache::Edge::new() }); crate::fs::mountcache::changed();
         }
         Some(true)
     });
@@ -3641,7 +3641,7 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
         return Err(MountError::Busy);
     };
     drop(prev);
-    KB_UNLOCKED.store(true, Ordering::Release);
+    KB_UNLOCKED.set(1); // SR10302: LAST, after the bind above: a build before this line answered for the locked root
     serial_println!(
         "[keyboot] root unlocked handle={} via={} bound={} (the data key lives only with the open root, in RAM, wiped on drop)",
         handle_kind_name(handle),
@@ -3697,12 +3697,12 @@ pub fn keyboot_ram_take() -> Option<UnaFS<::unafs::MemDevice>> {
 
 /// KEYBOOT: the keyed root was opened with its key this boot.
 pub fn root_unlocked() -> bool {
-    KB_UNLOCKED.load(Ordering::Acquire)
+    KB_UNLOCKED.is()
 }
 
 /// KEYBOOT: the root candidate is keyed and not opened yet — a bind now would refuse it (`KeyRequired`).
 pub fn root_locked() -> bool {
-    KB_KEYED.load(Ordering::Acquire) && !KB_UNLOCKED.load(Ordering::Acquire)
+    KB_KEYED.is() && !KB_UNLOCKED.is()
 }
 
 /// DISKFULL (rmbp-ledger B699; BP-storage-21, BP-bar-26; research B §6: a full disk must never wedge the OS or lose the
@@ -3933,7 +3933,7 @@ pub fn keyboot_adopt(handle: block::BlockHandle, key: Option<::unafs::VolumeKey>
         *KB_HANDLE.lock() = Some(handle);
         *KB_KEY.lock() = key;
     });
-    KB_UNLOCKED.store(on, Ordering::Release);
+    KB_UNLOCKED.set(on as u32);
 }
 
 // =================================================================================================
@@ -4111,7 +4111,7 @@ pub mod splitwrite {
         let leaked = crate::arch::without_interrupts(|| loop {
             if let Some(mut g) = MOUNT.try_lock() { tk.took();
                 if let Some(m) = g.take() {
-                    core::mem::forget(m);
+                    core::mem::forget(m); crate::fs::mountcache::changed(); // SR10302: forgotten, so its `Edge` never drops
                 }
                 break true;
             }
@@ -4163,7 +4163,7 @@ pub mod splitwrite {
     enum Stage {
         Done,
         Whole(Result<(), FileSystemError>),
-        Split(StagedCommit, block::BlockHandle, PartitionSpan),
+        Split(StagedCommit, block::BlockHandle, PartitionSpan, Option<crate::fs::mountcache::DiskId>),
     }
 
     enum Flip {
@@ -4219,7 +4219,7 @@ pub mod splitwrite {
                     match super::splitread::bound_now() {
                         None => Stage::Whole(fs.commit()),
                         Some((handle, span)) => match fs.stage() {
-                            Ok(Some(s)) => Stage::Split(s, handle, span),
+                            Ok(Some(s)) => Stage::Split(s, handle, span, fs.device.sector_device().disk), // SR10302: the mount's own disk goes with its stage
                             Ok(None) => Stage::Whole(Ok(())), // the v6 -> v7 migration committed whole
                             Err(e) => Stage::Whole(Err(e)),
                         },
@@ -4227,7 +4227,7 @@ pub mod splitwrite {
                 };
                 (r, stage, now_us().saturating_sub(h0), next)
             })?;
-            let (s, handle, span) = match stage {
+            let (s, handle, span, disk) = match stage {
                 Stage::Done => return if next.is_some() { Err(MountError::Busy) } else { Ok(r) }, // UNAFSWRITE3 (B872): never a short Ok
                 Stage::Whole(Ok(())) => {
                     WHOLE.fetch_add(1, Ordering::Relaxed);
@@ -4241,12 +4241,12 @@ pub mod splitwrite {
                     }
                 }
                 Stage::Whole(Err(e)) => return Err(MountError::Fs(e)),
-                Stage::Split(s, handle, span) => (s, handle, span),
+                Stage::Split(s, handle, span, disk) => (s, handle, span, disk),
             };
 
             // WRITE: MOUNT released; the ticket keeps every other writer out.
             let t1 = now_us();
-            let wrote = write_phase(&s, handle, &span);
+            let wrote = write_phase(&s, handle, &span, disk);
             RA_GEN.fetch_add(1, Ordering::Release);
             let write_ms = now_us().saturating_sub(t1) / 1000;
 
@@ -4343,12 +4343,51 @@ pub mod splitwrite {
     }
 
     /// The staged blocks through a device of their own on the bound mount's medium — the constructors `mount_on`
-    /// uses (`SdSectorDevice::open_on`, `BlockAdapter::for_partition`). `false` on any refusal.
-    fn write_phase(s: &StagedCommit, handle: block::BlockHandle, span: &PartitionSpan) -> bool {
+    /// uses (`SdSectorDevice::open_on`, `BlockAdapter::for_partition`). `false` on any refusal, also when it opened another disk than the mount's.
+    fn write_phase(s: &StagedCommit, handle: block::BlockHandle, span: &PartitionSpan, disk: Option<crate::fs::mountcache::DiskId>) -> bool {
         match SdSectorDevice::open_on(handle) {
-            Ok(dev) => super::rawrote::write_noted(s, dev, span, RA_GEN.load(Ordering::Acquire) + 1), // F39UNAFSLOCK (B1098): the phase's sector spans noted for ra_sync (file tail)
+            Ok(dev) if dev.disk != disk => false, Ok(dev) => super::rawrote::write_noted(s, dev, span, RA_GEN.load(Ordering::Acquire) + 1), // F39UNAFSLOCK (B1098): the phase's sector spans noted for ra_sync (file tail)
             Err(_) => false,
         }
+    }
+
+    /// `tests mountcache`, `stage`: a commit staged by the mount of one disk is not written through another. The stage is
+    /// offered under the mount's own disk one publish later, must be refused, and then lands whole through the mount.
+    /// `Err` says why it could not be asked.
+    #[cfg(feature = "witness")]
+    pub fn foreign_leg() -> Result<bool, &'static str> {
+        const LEAF: &str = "stage-fx.tmp";
+        let me = crate::arch::sched::current_id().ok_or("no task")?;
+        with_unafs(|fs| fs.device.sector_device().disk).ok().ok_or("no mount")?.ok_or("the root is no USB disk")?;
+        let made = with_unafs_write(|fs| fs.resolve_path("/").and_then(|dir| fs.create_file(dir, String::from(LEAF))));
+        let Ok(Ok(id)) = made else { return Err("no scratch file") };
+        if !ticket_take(me) {
+            return Err("ticket busy");
+        }
+        let ok = {
+            let _np = crate::drivers::block::NoPark::hold(); // as `with_unafs_write`
+            let staged = with_unafs(|fs| {
+                let set = FreshHold::on(fs).0.set_attribute(id, String::from("stage"), AttributeValue::Int(1)).is_ok();
+                let disk = fs.device.sector_device().disk;
+                match (set, fs.stage()) {
+                    (true, Ok(Some(s))) => super::splitread::bound_now().map(|(h, span)| (s, h, span, disk)),
+                    _ => None,
+                }
+            });
+            match staged {
+                Ok(Some((s, h, span, Some(d)))) => {
+                    let other = crate::fs::mountcache::DiskId { attach: d.attach + 1, ..d };
+                    let refused = !write_phase(&s, h, &span, Some(other));
+                    let landed = matches!(with_unafs(|fs| fs.commit()), Ok(Ok(())));
+                    serial_println!("[mountcache] stage of {} blocks under another disk: refused={} then landed={}", s.blocks(), refused, landed);
+                    refused && landed
+                }
+                _ => false,
+            }
+        };
+        TICKET.store(0, Ordering::Release);
+        let _ = with_unafs_write(|fs| fs.resolve_path("/").and_then(|dir| fs.unlink(dir, LEAF)));
+        Ok(ok)
     }
 
     /// `(split, whole, restaged, lost, held_max_us, write_ms_max)` this boot.
@@ -4492,7 +4531,7 @@ static MPOISON_CHECKS: core::sync::atomic::AtomicU64 = core::sync::atomic::Atomi
 #[cfg(target_arch = "x86_64")]
 fn mount_poison_check(g: &mut Option<BoundMount>) {
     if MOUNT.take_poison() {
-        let dropped = g.take().map(core::mem::forget).is_some();
+        let dropped = g.take().map(core::mem::forget).is_some(); crate::fs::mountcache::changed(); // SR10302: forgotten, so its `Edge` never drops
         MPOISON_CHECKS.fetch_add(1, Ordering::AcqRel);
         serial_println!("[unafs] mount poisoned -> rebind dropped={} (POISON2 B846: the dead holder's in-RAM instance leaked, never written back)", dropped as u8);
     }
@@ -4588,7 +4627,7 @@ fn prebind_now() -> Result<(), MountError> {
                 if g.is_none() {
                     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
                     splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); }
-                    *g = Some(*m);
+                    *g = Some(*m); crate::fs::mountcache::changed();
                     None
                 } else {
                     Some(m)
@@ -5074,7 +5113,7 @@ fn bind_dead_task(_: usize) {
 /// NVMEBOOT: the negative answer, cached (DONGLEBOOT B658's idea): the namespace was read and carries no UnaFS
 /// volume (NVME4KN Z31: any LBA size 512..4096 is served). Never set on an I/O error, nor while no namespace is published.
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-static NVME_ROOT_NONE: AtomicBool = AtomicBool::new(false);
+static NVME_ROOT_NONE: crate::fs::mountcache::Fact = crate::fs::mountcache::Fact::new(0);
 
 /// NVMEBOOT: mint and hold the boot's NVMe root grant over the namespace's UnaFS volume. Idempotent; silent.
 /// `true` when the grant is live.
@@ -5084,7 +5123,7 @@ pub fn ensure_nvme_root_grant() -> bool {
         return true;
     }
     // `UNAOS_ROOT_PREFER=sdhc` is the operator's way to boot the card's root over an installed disk (AHCIROOT).
-    if NVME_ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc") {
+    if NVME_ROOT_NONE.is() || cfg!(feature = "root-prefer-sdhc") {
         return false;
     }
     if block::nvme_info().is_none() {
@@ -5093,16 +5132,16 @@ pub fn ensure_nvme_root_grant() -> bool {
     let span = match locate_on(block::BlockHandle::Nvme) {
         Ok(span) => span,
         Err(MountError::NoVolume) | Err(MountError::BadSectorSize(_)) => {
-            NVME_ROOT_NONE.store(true, Ordering::Release);
+            NVME_ROOT_NONE.set(1);
             return false;
         }
-        Err(_) => return false,
+        Err(_) => { crate::fs::mountcache::changed(); return false; } // SR10302: not an answer; the next ask reads again
     };
     // A UnaFS block is 8 view sectors; the grant is in the namespace's OWN LBAs (NVME4KN Z31: `nvme_grant_lbas`, file tail).
     let Some((first, last)) = nvme_grant_lbas(&span) else {
         return false;
     };
-    if !nvme_root_one(&span) { return false; } block::hold_nvme_root_grant(first, last) // NVMEROOTONE (zenbook-ledger Z22): a namespace with a second UnaFS volume gets no grant (body at the file tail; LINE-NEUTRAL fold)
+    let held = nvme_root_one(&span) && block::hold_nvme_root_grant(first, last); if !held { crate::fs::mountcache::changed(); } held // NVMEROOTONE (zenbook-ledger Z22): a namespace with a second UnaFS volume gets no grant (body at the file tail; LINE-NEUTRAL fold)
 }
 
 /// NVMEBOOT: make the shared UnaFS mount ride `want` — drop a mount bound elsewhere (an earlier lazy bind),
@@ -5114,7 +5153,8 @@ pub fn ensure_nvme_root_grant() -> bool {
         force_remount();
     }
     let _ = bind_now();
-    mount_bound_handle() == Some(want)
+    let on = mount_bound_handle() == Some(want); if !on { crate::fs::mountcache::changed(); } // SR10302: the root disk is granted and not bound: this table is not held
+    on
 }
 
 // =================================================================================================
@@ -5163,7 +5203,7 @@ fn nvme_root_one(span: &PartitionSpan) -> bool {
         Ok(None) => true,
         Ok(Some(second)) => {
             serial_println!("[nvme] root grant refused why=two-volumes first={} second={}", span.base_lba, second.base_lba);
-            NVME_ROOT_NONE.store(true, Ordering::Release);
+            NVME_ROOT_NONE.set(1);
             false
         }
         Err(_) => false,
@@ -5211,7 +5251,7 @@ pub fn nvme_read_leg(lba: u64, out: &mut [u8]) -> bool {
 fn nvme_lba_open(dev: &block::BlockDeviceInfo) -> Result<SdSectorDevice, MountError> {
     let k = block::nvme_sector_shift().ok_or(MountError::BadSectorSize(dev.block_size))?;
     let sectors = dev.num_blocks.checked_shl(k).ok_or(MountError::BadSectorSize(dev.block_size))?;
-    Ok(SdSectorDevice { handle: block::BlockHandle::Nvme, sectors, ra: RaSet::new(ra_window(block::BlockHandle::Nvme)) })
+    Ok(SdSectorDevice { handle: block::BlockHandle::Nvme, sectors, disk: None, ra: RaSet::new(ra_window(block::BlockHandle::Nvme)) })
 }
 
 /// NVME4KN: every UnaFS volume on a k > 0 namespace, in GPT entry order, as 512 B view spans.
@@ -5256,7 +5296,7 @@ fn nvme_lba_one(dev: &mut SdSectorDevice, span: &PartitionSpan) -> bool {
             None => true,
             Some(second) => {
                 serial_println!("[nvme] root grant refused why=two-volumes first={} second={}", span.base_lba, second.base_lba);
-                NVME_ROOT_NONE.store(true, Ordering::Release);
+                NVME_ROOT_NONE.set(1);
                 false
             }
         },
@@ -6689,4 +6729,92 @@ fn fixture_root_taken(names: &[&str], need_no_snapshots: bool) -> Option<String>
         Ok(v) => v,
         Err(_) => Some(String::from("unreadable")),
     }
+}
+
+// ── PATHREADCOST (LEDGER SR10302) — "does this disk carry a UnaFS volume", with a failed read told from a "no". ──
+
+/// `locate_unafs`'s view of a device: the same reads, counted, and whether one FAILED. `locate_unafs` skips a partition
+/// whose superblock it cannot read, so without this a busy card and a card without UnaFS give the same answer.
+struct Watched {
+    dev: SdSectorDevice,
+    failed: bool,
+}
+
+impl Watched {
+    fn note(&mut self, sectors: usize, r: Result<(), SectorError>) -> Result<(), SectorError> {
+        crate::fs::mountcache::probed(sectors as u64);
+        self.failed |= matches!(r, Err(SectorError::Io(_)));
+        r
+    }
+}
+
+impl SectorDevice for Watched {
+    fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+        let r = self.dev.read_sector(lba, buf);
+        self.note(1, r)
+    }
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+        let r = self.dev.read_sectors(lba, buf);
+        self.note(buf.len() / 512, r)
+    }
+    fn write_sector(&mut self, _lba: u64, _buf: &[u8]) -> Result<(), SectorError> {
+        Err(SectorError::Io(String::from("read-only view")))
+    }
+    fn sector_count(&self) -> u64 {
+        self.dev.sector_count()
+    }
+}
+
+/// [`locate_on`]'s yes or no for the mount table. A "no" that a failed read may have caused is also declared to
+/// `fs::mountcache`, so the table built from it is not held and the next ask reads the disk again.
+pub fn carries_volume(handle: block::BlockHandle) -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+    if handle == block::BlockHandle::Nvme && block::nvme_sector_shift().unwrap_or(0) > 0 {
+        let yes = locate_on(handle).is_ok();
+        if !yes {
+            crate::fs::mountcache::changed();
+        }
+        return yes;
+    }
+    let Ok(dev) = SdSectorDevice::open_on(handle) else {
+        crate::fs::mountcache::changed();
+        return false;
+    };
+    let mut w = Watched { dev, failed: false };
+    let yes = matches!(locate_unafs(&mut w), Ok(Some(_)));
+    if !yes && w.failed {
+        crate::fs::mountcache::changed();
+    }
+    yes
+}
+
+/// The live mount's handle and the commit generation it holds in RAM (`fs::mountcache::root_here`), `Some(None)` when
+/// there is none; `None` when the mount is contended and could not be looked at.
+pub fn live_generation() -> Option<Option<(block::BlockHandle, u64)>> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
+        return None;
+    }
+    Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.root_generation()))))
+}
+
+/// The commit generation on the disk behind `handle`, read beside any mount; `None` when it carries no UnaFS volume.
+pub fn disk_generation(handle: block::BlockHandle) -> Result<Option<u64>, MountError> {
+    let span = match locate_on(handle) {
+        Ok(span) => span,
+        Err(MountError::NoVolume) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut dev = BlockAdapter::for_partition(SdSectorDevice::open_on(handle)?, &span);
+    ::unafs::root::read_active(&mut dev).map(|r| r.map(|(root, _)| root.generation)).map_err(|_| MountError::Busy)
+}
+
+/// The live mount's handle and the USB disk it was opened on (`fs::mountcache`), `Some(None)` when there is none; `None`
+/// when the mount is contended and could not be looked at.
+pub fn live_disk() -> Option<Option<(block::BlockHandle, Option<crate::fs::mountcache::DiskId>)>> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
+        return None;
+    }
+    Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.device.sector_device().disk))))
 }

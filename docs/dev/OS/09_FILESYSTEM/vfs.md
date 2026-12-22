@@ -426,7 +426,7 @@ one. Writing a USB stick's contents onto a writable volume is the installer's co
 job (§5.2), not an in-place `/usb` write.
 
 **Honest hot-plug (doc §6).** The `/usb` mount is bound only when the stick is actually
-enumerated *and its FAT is mountable* — `vfs_mount_table()` (rebuilt per shell `mount` invocation)
+enumerated *and its FAT is mountable* — `vfs_mount_table()` (one table, rebuilt when a volume changes: `fs/mountcache.rs`, SR10302)
 and the witness both do a `mount_source(Usb)` presence check at build time. Absent (or the medium
 unreadable) → `/usb` is simply not in the table. A stick plugged (or ejected) between commands is
 picked up on the next `mount`. See §11.2 for how a mutating verb reports an unbound `/usb`.
@@ -1357,8 +1357,8 @@ says `unafs=present-on-other-handle` and `/` falls back to the FAT volume.
 
 ### 14.6 The witness, and what it proved
 
-One line, on the first build of the mount table (the result is cached — the mount table is rebuilt
-per verb, the walk is not). Measured on `./arroyo kernel8-test 300`:
+One line, on the first build of the mount table (the result is cached: the walk runs once,
+and the table is rebuilt only when a volume changes, `fs/mountcache.rs`, SR10302). Measured on `./arroyo kernel8-test 300`:
 
 ```
 [vfs] root = boot volume serial=0x8b657eb1 source=global match=/KERNEL8.IMG unafs=present

@@ -344,7 +344,7 @@ the same files answer to two different paths depending on how many devices are p
 
 Three properties worth stating because each is a place this could have gone wrong:
 
-* **It costs one probe per BOOT, not one per verb.** The mount table is rebuilt per verb; probing the
+* **It costs one probe per BOOT, not one per verb.** The mount table was rebuilt per verb (until SR10302); probing the
   medium for a directory every time is the cost §5.1 measured shifting the x86 window-manager battery
   into two different fixture flakes. The answer is latched in `DATA_PRESENT`.
 * **A real disk labelled `data` outranks the directory.** `MountTable::mount` REPLACES a prefix rather
