@@ -201,3 +201,28 @@ pub(super) fn hole_fields(f: &mut Fields) -> Result<crate::hole::Hole, Refusal> 
     };
     Ok(Hole { at, size, depth, tip, head })
 }
+
+/// THREAD-CALLOUT (SR1671): a thread's own keys: `std=`, `pitch=`, `length=` with `at=`, `class=`. The numbers are judged at replay.
+pub(super) fn thread_fields(f: &mut Fields) -> Result<crate::thread::Callout, Refusal> {
+    let line = f.line;
+    let keys = |col, s| Refusal { line, col, what: What::ThreadKeys(s) };
+    let v = f.req("std")?;
+    let Val::Word(w) = &v.val else { return Err(bad(&v, "std", line)) };
+    let std = crate::METRIC.iter().find(|t| t.name == w).ok_or(keys(v.col, "no such size in the table (ISO 262 coarse, M1.6 to M30); a fine thread is its size with pitch=<mm>"))?.name;
+    let pitch = f.opt("pitch").map(|v| num(&v, "pitch", line)).transpose()?;
+    let length = match (f.opt("length"), f.opt("at")) {
+        (None, None) => None,
+        (Some(l), Some(a)) => Some((num(&l, "length", line)?, nums::<3>(&a, "at", line)?)),
+        (Some(v), None) | (None, Some(v)) => {
+            return Err(keys(v.col, "a thread shorter than its face takes both length=<mm> and at=[x y z], a point at the end it starts from; leave both out for the whole face"));
+        }
+    };
+    let class = match f.opt("class") {
+        None => None,
+        Some(v) => match &v.val {
+            Val::Word(w) if crate::thread::class_reads(w) => Some(w.clone()),
+            _ => return Err(keys(v.col, "class= is a tolerance class, such as 6g for a shaft or 6H for a hole")),
+        },
+    };
+    Ok(crate::thread::Callout { std, pitch, length, class })
+}

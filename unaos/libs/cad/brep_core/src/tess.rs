@@ -101,6 +101,45 @@ fn coedge_nodes(b: &Brep, es: &[Vec<u32>], ce: u32) -> Vec<u32> {
     if c.reversed { s.iter().rev().copied().collect() } else { s.clone() }
 }
 
+/// The parameters a conic's or a cone / cylinder section's edge is divided at; None for every other curve (evenly, in `pass`). CONE-CYL
+/// (SR1665): no two nodes stand more than a step apart about the axis of either face: the hole's even steps are wide ones near a cone's
+/// narrow end, and [`unroll`] halves an inside edge until it is narrower than a step, which it never is beside a wider boundary edge.
+fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec<f64>> {
+    let e = &b.edges[ei as usize];
+    let cones: Vec<crate::trim::Round> = b
+        .coedges
+        .iter()
+        .filter(|c| c.edge == ei)
+        .filter_map(|c| crate::trim::Round::of(&b.faces[b.loops[c.loop_ as usize].face as usize].surface))
+        .filter(|s| s.k != 0.0)
+        .collect();
+    let (even, other) = match &e.curve {
+        Curve::Conic(c) => (c.chords(e.t0, e.t1, step, sag), cones.len() > 1),
+        Curve::ConeCyl(_) => ((0..=n).map(|k| if k == n { e.t1 } else { e.t0 + (e.t1 - e.t0) * k as f64 / n as f64 }).collect(), true),
+        _ => return None,
+    };
+    let (Some(c), true) = (crate::section::Section::of(&e.curve), other) else { return Some(even) };
+    let wide = |x: f64, y: f64| {
+        cones.iter().any(|s| {
+            let w = c.own(s, x, y);
+            libm::fabs(w.c.on(&s.f).du(w.ta, w.tb)) > step * 0.999
+        })
+    };
+    let mut out = vec![e.t0];
+    for w in even.windows(2) {
+        let mut todo = vec![(w[0], w[1], 0)];
+        while let Some((x, y, d)) = todo.pop() {
+            if d < 24 && wide(x, y) {
+                let m = (x + y) * 0.5;
+                todo.extend([(m, y, d + 1), (x, m, d + 1)]);
+            } else {
+                out.push(y);
+            }
+        }
+    }
+    Some(out)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<UvBox>>], tol: Tol) -> Result<Tessellation, PassErr> {
     let mut pos: Vec<Vec3> = b.vertices.iter().map(|v| v.p).collect();
@@ -111,8 +150,7 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
             _ => pieces(e.t1 - e.t0, step)?,
         };
         let mut s = vec![e.v[0]];
-        if let Curve::Conic(c) = &e.curve {
-            let ts = c.chords(e.t0, e.t1, step, chord * 0.5 * fine);
+        if let Some(ts) = section_nodes(b, ei as u32, n, step, chord * 0.5 * fine) {
             for &t in &ts[1..ts.len() - 1] {
                 pos.push(e.curve.point(t));
                 s.push((pos.len() - 1) as u32);

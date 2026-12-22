@@ -408,6 +408,15 @@ pub(crate) fn start_angle(s: &Seg2) -> f64 {
     }
 }
 
+/// The signed bend of a segment at its start, left positive: 0 on a line, 1 / r on an arc; None on a conic.
+pub(crate) fn start_bend(s: &Seg2) -> Option<f64> {
+    match s {
+        Seg2::Line(..) => Some(0.0),
+        Seg2::Arc(k) => Some(k.sweep.signum() / k.radius),
+        Seg2::Oval(_) | Seg2::Conic(_) => None,
+    }
+}
+
 /// A point already on a curved face's surface against its uv box. MESH-QUADRIC (SR1522): a cone, sphere or torus face
 /// by [`in_rev_box`].
 fn in_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refusal> {

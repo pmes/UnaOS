@@ -38,7 +38,9 @@ fn lines(text: &str) -> (F, Vec<String>) {
 
 #[test]
 fn a_press_fit_says_its_pressure_how_it_holds_and_lames_figure() {
-    let (f, l) = lines(&fit("contact c1 study=t1 of=[shaft sleeve] interference=0.02\n"));
+    // The sleeve, the second body, carries a thread: said as it is of one body (SR1671).
+    let (f, l) = lines(&fit("contact c1 study=t1 of=[shaft sleeve] interference=0.02\nthread th on=sleeve face=[swept extrude sleeveb] std=M24\n"));
+    assert_eq!(l.iter().filter(|x| x.starts_with("the M24 x 3 thread is not modelled")).count(), 1);
     println!("{}", f.rows()[0]);
     assert!(f.rows()[0].contains("study t1 of shaft, sleeve:") && f.rows()[0].contains("; contact c1: shaft and sleeve grip each other, 0.02 mm of interference on the diameter"));
     let has = |w: &str| assert!(l.iter().any(|x| x.contains(w)), "no {w:?}");

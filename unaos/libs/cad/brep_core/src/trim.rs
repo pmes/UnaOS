@@ -112,7 +112,7 @@ fn arc_advance(cf_z_dot: f64, ta: f64, tb: f64) -> f64 {
 /// or a sloped flat's ellipse (CUT-SLOPE, SR1626).
 pub fn has_bow(b: &Brep, fi: u32) -> bool {
     b.face_loops(fi).any(|lp| {
-        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_)))
+        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_)))
     })
 }
 
@@ -197,9 +197,10 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
             let ang = libm::atan2(sy, sx);
             match e.curve {
                 Curve::Line { .. } => info.push((false, 0.0, z(ta), z(tb), 0.0, ang, 0.0, None)),
-                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) => {
-                    let tm = (ta + tb) * 0.5;
-                    let (x, y, _) = fr.local(e.curve.point(tm));
+                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) => {
+                    let bow = Section::of(&e.curve).zip(Round::of(&f.surface)).map(|(c, s)| c.own(&s, ta, tb));
+                    let tm = bow.map_or((ta + tb) * 0.5, |w| (w.ta + w.tb) * 0.5);
+                    let (x, y, _) = fr.local(bow.map_or_else(|| e.curve.point(tm), |w| w.c.point(tm)));
                     let mut um = libm::atan2(y, x);
                     while um < uv.u0 {
                         um += TAU;
@@ -213,10 +214,10 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
                             let adv = arc_advance(cf.z.dot(fr.z), ta, tb);
                             info.push((true, adv, v, v, um, ang, adv * 0.5, None));
                         }
-                        c => {
-                            let Some(c) = Section::of(c) else { continue };
-                            let on = c.on(&fr);
-                            info.push((true, on.du(ta, tb), z(ta), z(tb), um, ang, on.du(ta, tm), Some(Bow { c, ta, tb })));
+                        _ => {
+                            let Some(w) = bow else { continue };
+                            let on = w.c.on(&fr);
+                            info.push((true, on.du(w.ta, w.tb), z(ta), z(tb), um, ang, on.du(w.ta, tm), bow));
                         }
                     }
                 }

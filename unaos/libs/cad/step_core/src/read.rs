@@ -810,6 +810,7 @@ impl<'a> Rd<'a> {
             Curve::Ellipse { f, a, b } => angles(f, *a, *b),
             Curve::CylCyl(c) => c.range(pa, pz, closed, self.tol),
             Curve::Conic(c) => c.range(pa, pz, closed, self.tol),
+            Curve::ConeCyl(c) => c.range(pa, pz, closed, self.tol),
             Curve::Nurbs(n) => {
                 let (lo, hi) = n.range();
                 if closed { (lo, hi) } else { (self.project(n, pa, false), self.project(n, pz, true)) }
@@ -1007,7 +1008,7 @@ fn walk(b: &Brep, s: &Surface, lp: &[(u32, bool)], reversed: bool, tol: Tol) -> 
 fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
     match uv_rect(b, s, reversed, loops, tol) {
         Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. } | Surface::Cone { .. }) => {
-            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_)));
+            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_)));
             let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
             if !iso || ws.iter().any(|w| w.wind != 0) {
                 return Err("trimmed curved face");
@@ -1039,7 +1040,9 @@ fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol
             for &(e, _) in loops.iter().flatten() {
                 let e = &b.edges[e as usize];
                 if let Some(c) = brep_core::section::Section::of(&e.curve) {
-                    let (lo, hi) = c.on(s.frame()).v_range(e.t0, e.t1);
+                    let Some(rd) = brep_core::trim::Round::of(s) else { continue };
+                    let w = c.own(&rd, e.t0, e.t1); // CONE-CYL (SR1665)
+                    let (lo, hi) = w.c.on(s.frame()).v_range(w.ta.min(w.tb), w.ta.max(w.tb));
                     (v0, v1) = (v0.min(lo), v1.max(hi));
                 }
             }

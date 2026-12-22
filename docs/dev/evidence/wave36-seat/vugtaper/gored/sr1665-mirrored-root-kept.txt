@@ -1,0 +1,10 @@
+brep_core/src/motion.rs
+- k: -c.k, far: !c.far, ..**c })), // CONE
++ k: -c.k, ..**c })), // CONE
+cargo test -p brep_core --test cone_cyl: exit 101
+test moved_and_mirrored ... FAILED
+thread 'moved_and_mirrored' (30178) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:51:39:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.36s
+error: test failed, to rerun pass `-p brep_core --test cone_cyl`
+mirrored: VertexOffCurve { edge: Id(39), vertex: Id(37) }
+restored: sha256 83b1ba784597f03498a8a53cc0b00b9d37ac71b80f162f6075fef504fc0ac984

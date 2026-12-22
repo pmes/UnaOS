@@ -1,0 +1,13 @@
+doc_core/src/thread.rs
+- d - 1.25 * (libm::sqrt(3.0) / 2.0) * p
++ d - 1.226869 * p
+cargo test -p doc_core --test thread: exit 101
+test a_thread_on_a_shank_and_in_a_hole ... FAILED
+test every_way_it_says_no ... FAILED
+thread 'a_thread_on_a_shank_and_in_a_hole' (14681) panicked at unaos/libs/cad/doc_core/tests/thread.rs:64:5:
+thread 'every_way_it_says_no' (14682) panicked at unaos/libs/cad/doc_core/tests/thread.rs:123:5:
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p doc_core --test thread`
+6.46641375
+assertion `left == right` failed
+restored: sha256 ad00c492e5e5552b76e8233c04be9a19891b66e748fa1574aa641202d14879cf

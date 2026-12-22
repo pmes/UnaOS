@@ -107,7 +107,8 @@ fn vugfacekeynames_help_spellings_unchanged() {
     // VUG-HOLE-FEATURE (SR1560): the hole tool's row "b" after the shell's: the one spelling added.
     // MODEL-KEYS (SR1649): three rows added, old -> new: ", (while pulling)" (the taper) and "v" (the sweep) after "d", "g" (the
     // grid) after "b"; every other spelling unchanged.
-    assert_eq!(col(vugface_core::help::SHORTCUTS), ["h / 0", "1", "3", "7", "p", "l / c / a", "e", "o", "d", ", (while pulling)", "v", "Esc", "click", "middle / right drag", "Alt+drag", "wheel / pinch", "f / Shift+f", "w", "b", "g", "i", "Tab", "Enter / Backspace", "Escape", "PageDown / PageUp", "r", "t", "u / U", "Up / Down, Delete, Enter", "s / Cmd+S", "Cmd+Shift+S", "d (outside a sketch)", "x", "?"]);
+    // THREAD-CALLOUT (SR1671): one row added, old -> new: "m" (the thread) after "g"; every other spelling unchanged.
+    assert_eq!(col(vugface_core::help::SHORTCUTS), ["h / 0", "1", "3", "7", "p", "l / c / a", "e", "o", "d", ", (while pulling)", "v", "Esc", "click", "middle / right drag", "Alt+drag", "wheel / pinch", "f / Shift+f", "w", "b", "g", "m", "i", "Tab", "Enter / Backspace", "Escape", "PageDown / PageUp", "r", "t", "u / U", "Up / Down, Delete, Enter", "s / Cmd+S", "Cmd+Shift+S", "d (outside a sketch)", "x", "?"]);
     // FEA-KINDS (SR1495): one row added, "[ / ]" (the modes of a natural-frequency or buckling result); every spelling
     // before it unchanged. FEA-REACTIONS (SR1517): one row added, "n" (the force each support carries), after "v"; every
     // other spelling unchanged. FACE-CONTACT-KEY (SR1658): one row added, "j" (how two touching bodies hold), after "g".

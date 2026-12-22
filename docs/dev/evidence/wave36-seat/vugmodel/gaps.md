@@ -1,7 +1,34 @@
 # What a person cannot model today (SR1624)
 
-Ten ordinary parts, each typed as a document and replayed at 0cf1052b3. The documents are in `tried/` (`.vug.txt`: attempts, not kept solids), every answer in
-`run/tried-before.txt`. "Built" means: no refusal, the body validates, and it leaves as STEP and comes back with the same volume.
+Ten ordinary parts, each typed as a document the way a person would first draw it, and replayed. First run at 0cf1052b3; run again at
+79b91b6e4 (`../vugten/run/`). "Whole" means: as first drawn, with no refusal, the body valid, watertight at 0.3, 0.1 and 0.03 mm, and out as
+STEP and back with the same volume to 13 digits.
+
+## Today: nine whole, one another way round
+
+| part | as first drawn | now | what is still refused near it, in the program's own words |
+|---|---|---|---|
+| 1 flanged bearing housing | flange, boss, stepped bore, circlip groove, 4 bolts, 4 ribs sloping to the boss | WHOLE, 106,272.954 mm3, `parts/01-bearing-housing.vug` | |
+| 2 bracket with a gusset | inside round, rounded corners, 4 holes, the gusset drawn to the corner itself | WHOLE, 28,935.909 mm3, `../vugten/parts/02-bracket.vug` (SR1666), to the bit the solid of the gusset drawn 3 mm in | |
+| 3 pulley with a V groove | hub, keyway through a chamfered bore, set screw, the groove's lips rounded | WHOLE, 48,820.884 mm3, `../vugcone/parts/03-pulley-rounded.vug` | |
+| 4 hex-head bolt | hex head with its 30 degree crown, neck round, tip chamfer, M10 thread | WHOLE, 4,535.430 mm3, `../vugthread/parts/04-hex-bolt.vug` (SR1671); the thread is a note, not cut | a thread on an earlier feature's name, not the body's: `WrongTarget("shank")` |
+| 5 knob with a plain grip | domed knob, insert hole, finger grooves cut through the rounded rim | ANOTHER WAY ROUND, 20,335.692 mm3, `parts/05-knob.vug`: the lobed outline extruded, its edge rounded last | "a round cut or boss crosses a rounded rim or a bend, which is not built yet; for a grip, draw the outline with its finger grooves, extrude it, and round its edge last; for a hole, keep it clear of the rounding" (SR1670) |
+| 6 pipe elbow | legs, a mitred corner, a bolted flange straight on each leg | WHOLE, 69,815.739 mm3, `../vugten/parts/06-mitred-elbow.vug` (SR1655); with a bend, `parts/06-pipe-elbow.vug` | a leg joined by hand to a bare bend: `NotClosedForm { a: Plane, b: Torus }`; sweep the legs and the bend as one path |
+| 7 gearbox cover | pocket, gasket groove, bolts, bored boss, 2 sloped ribs | WHOLE, 131,385.385 mm3, `parts/07-gearbox-cover.vug` | |
+| 8 hinge leaf | knuckles, pin hole, 3 countersunk M3 screws, rounded corners | WHOLE, 5,050.970 mm3, `parts/08-hinge-leaf.vug` | |
+| 9 tapered handle | round, domed, the butt rounded, a blind socket, a lanyard hole across | WHOLE, 32,913.783 mm3, `../vugten/parts/09-round-handle.vug` (SR1665, SR1668); flat-sided, 42,522.039 mm3, `../vugten/parts/09-tapered-handle.vug` | the butt rounded after the lanyard hole: "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot" |
+| 10 snap-fit clip | a clip on a lid, all four sides of its foot rounded, mirrored | WHOLE, 9,111.762 mm3, `../vugten/parts/10-snap-clip.vug` (SR1667) | |
+
+**Modelled is not studied.** Asked for a strength study of each (`../vugten/run/studies.txt`), the program answers for two, the bracket (2) and the
+hinge leaf (8). The mesher refuses the other eight, naming the edge or face: a flat sloping across a round (1, 6 mitred, 7; SR1632), two
+rounds crossing (3; SR1604), a flat across a cone (4; SR1653), a torus or cone face whose distance from its axis more than doubles or that
+comes to a point (5, 6 with a bend, 9 flat-sided, 10's clip corners), a ball end (9 round). The last kinds have no row of their own yet. A
+thread is not in a study's figures.
+
+## As it was at the start (0cf1052b3)
+
+The documents are in `tried/` (`.vug.txt`: attempts, not kept solids), every answer in `run/tried-before.txt`; the answers
+now in `../vugten/run/tried.txt`.
 
 | part | the ordinary version | what stopped it (the program's own words) | what does build |
 |---|---|---|---|
@@ -16,11 +43,10 @@ Ten ordinary parts, each typed as a document and replayed at 0cf1052b3. The docu
 | 9 tapered handle | round, domed end, blind socket: BUILT. A flat-sided tapered grip: NOT. A lanyard hole across it: NOT | `UnknownKey("taper")`, `UnknownVerb("loft")`; sloped side cuts across rounded corners: `oblique section`; lanyard hole: `NotClosedForm(Cylinder, Cone)` | round only |
 | 10 snap-fit clip | clip on a plate, mirrored to a pair; a clip in one profile with root fillets: BUILT. Root fillet on a clip narrower than its plate: NOT | `Unsupported("fillet end edge along the edge")`; all four sides: `CornerNotBlended("partial")` | clip as wide as the plate |
 
-**Since then** (`run/tried-after.txt`, then `../vugcone/`): ranks 1 (across a cylinder and a cone), 2, 3, 4, 5, 6 and 7 are built, and of rank 8
-the rounding of a groove's lips (SR1627, SR1650). Still refused: a cut through a rounded rim (8), and ranks 9 to 11. All four sides of a
-clip's foot at once stay refused.
-
 ## The ranking
+
+Built since: ranks 1 to 7, 9 and 10, 11 as a note, and of rank 8 the rounding of a groove's lips. Left: a cut through a rounded rim (8),
+and a thread that is cut (11).
 
 A part counts when its ordinary version is refused outright ("stops"), or builds only by a detour ("detour").
 
@@ -33,7 +59,7 @@ A part counts when its ordinary version is refused outright ("stops"), or builds
 | 5 | a pattern in two directions | | 2, 7, 8 | statement over what brep_core does |
 | 6 | an edge word that still names its edge after a later hole | | 1, 3, 7, 8 (typed documents; the screen writes the long word itself) | names only |
 | 7 | rounding the foot of a rib or clip that ends part way | 10 | 2 | new corner work in the fillet |
-| 8 | cutting or rounding a rounded rim | 5 | 3 | NEW geometry (a cylinder across a torus has no closed form) |
+| 8 | cutting or rounding a rounded rim | 5 | 3 | NEW geometry (the edge has an exact curve; a cut torus face is what is missing, SR1670) |
 | 9 | a round hole across a taper | 9 | | NEW geometry (cylinder across cone) |
 | 10 | a rib drawn to a fillet's tangent line | | 2 | boolean, tangent contact |
 | 11 | a thread | 4 as a drawing; the blank does not need one | 5 | a note on the document, or a real helix (a new surface kind) |

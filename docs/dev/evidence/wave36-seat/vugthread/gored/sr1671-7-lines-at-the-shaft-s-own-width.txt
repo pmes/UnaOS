@@ -1,0 +1,10 @@
+vugface_core/src/thread.rs
+- let r = t.minor / 2.0;
++ let r = t.d / 2.0;
+cargo test -p vugface_core --test thread: exit 101
+test the_lines_stand_at_the_minor_diameter_where_the_eye_has_them ... FAILED
+thread 'the_lines_stand_at_the_minor_diameter_where_the_eye_has_them' (15712) panicked at unaos/libs/cad/vugface_core/tests/thread.rs:155:5:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s
+error: test failed, to rerun pass `-p vugface_core --test thread`
+assertion `left == right` failed: all round the end
+restored: sha256 dcc8260e716e95af45fbc3945026a658c9d3640f01d0687d46a358d9c5f0daed

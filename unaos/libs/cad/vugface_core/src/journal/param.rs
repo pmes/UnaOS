@@ -144,6 +144,10 @@ pub fn row_text(line: &str, s: &Stmt) -> String {
     if let Stmt::Hole { hole: doc_core::hole::Hole { size: size @ doc_core::hole::Size::Iso { .. }, .. }, .. } = bare(s) {
         out.push_str(&format!(" = {}", size.words()));
     }
+    // THREAD-CALLOUT (SR1671): so does a thread, whose table is the standard's too.
+    if let Stmt::Thread { thread, .. } = bare(s) {
+        out.push_str(&format!(" = {}", thread.words()));
+    }
     if let Some(m) = exprs {
         let plain = stmt_text(s.plain());
         let vals: Vec<String> = m

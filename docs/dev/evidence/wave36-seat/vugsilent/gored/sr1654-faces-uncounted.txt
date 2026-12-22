@@ -1,0 +1,10 @@
+brep_core/src/pattern.rs
+- res.faces.len() == was.faces.len() &&
++ 
+cargo test -p doc_core --test silent: exit 101
+test a_change_that_leaves_no_new_wall_is_still_a_change ... FAILED
+thread 'a_change_that_leaves_no_new_wall_is_still_a_change' (19737) panicked at unaos/libs/cad/doc_core/tests/silent.rs:152:9:
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+error: test failed, to rerun pass `-p doc_core --test silent`
+sketch b o=[0 0 2] z=[0 0 1] x=[1 0 0]
+restored: sha256 ee9114121b6da15e00da7024e034cd708951d1e38ba97bf8b9f369782c88f54f

@@ -126,3 +126,61 @@ fn what_bounds_it_and_what_is_refused() {
     check("a ball on the axis but for a hair", &fillet(&b, &[rim(&b, 3.0, 4.0)], 2.5, T).unwrap(), volume(&turned(&peg, &[(2, 2.5)])).unwrap());
     assert!(matches!(fillet(&b, &[rim(&b, 3.0, 4.0)], 2.6, T), Err(Refusal::RadiusTooLarge { max, .. }) if (max - reach).abs() < 1e-12));
 }
+
+/// TAPER-RIM (LEDGER SR1668): a flat's rim against a taper: a spindle's two ends (wider and narrower than it), a bored one's mouths, the foot
+/// of a leaning boss on its plate, a countersink's mouth. Fillet and chamfer, each against the same round drawn in the outline.
+#[test]
+fn a_flat_s_rim_against_a_taper() {
+    let spindle = [(0.0, 0.0), (12.0, 0.0), (8.0, 40.0), (0.0, 40.0)];
+    let bored = [(3.0, 0.0), (12.0, 0.0), (8.0, 40.0), (5.0, 40.0)];
+    let boss = [(0.0, 0.0), (30.0, 0.0), (30.0, 5.0), (12.0, 5.0), (9.0, 17.0), (0.0, 17.0)];
+    let sunk = [(4.0, 0.0), (30.0, 0.0), (30.0, 10.0), (9.0, 10.0), (4.0, 5.0)];
+    for (what, q, i, r) in [
+        ("the big end", &spindle[..], 1, 2.0),
+        ("the small end", &spindle[..], 2, 1.5),
+        ("a bored end", &bored[..], 1, 1.0),
+        ("a bore's mouth, narrowing", &bored[..], 0, 1.0),
+        ("a bore's mouth, wide end", &bored[..], 3, 1.0),
+        ("a boss's foot", &boss[..], 3, 3.0),
+        ("a boss's top", &boss[..], 4, 2.0),
+        ("a countersink's mouth", &sunk[..], 3, 1.0),
+    ] {
+        let b = turned(q, &[]);
+        let e = rim(&b, q[i].0, q[i].1);
+        let x = fillet(&b, &[e], r, T).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        check(what, &x, volume(&turned(q, &[(i, r)])).unwrap());
+        assert_eq!(x.faces.len(), b.faces.len() + 1, "{what}");
+        // Chamfered: d1 along the flat, d2 along the taper, drawn as two corners.
+        let n = q.len();
+        let (p, a, c) = (q[i], q[(i + n - 1) % n], q[(i + 1) % n]);
+        let to = |s: (f64, f64), d: f64| { let l = (s.0 - p.0).hypot(s.1 - p.1); (p.0 + (s.0 - p.0) * d / l, p.1 + (s.1 - p.1) * d / l) };
+        let (da, dc) = if (a.1 - p.1).abs() < 1e-12 { (1.0, 0.7) } else { (0.7, 1.0) };
+        let mut cut = q.to_vec();
+        cut.splice(i..=i, [to(a, da), to(c, dc)]);
+        check(&format!("{what} chamfered"), &chamfer(&b, &[e], 1.0, 0.7, T).unwrap_or_else(|e| panic!("{what}: {e:?}")), volume(&turned(&cut, &[])).unwrap());
+    }
+    // Both ends of the spindle at once.
+    let b = turned(&spindle, &[]);
+    check("both ends", &fillet(&b, &[rim(&b, 12.0, 0.0), rim(&b, 8.0, 40.0)], 1.5, T).unwrap(), volume(&turned(&spindle, &[(1, 1.5), (2, 1.5)])).unwrap());
+}
+
+#[test]
+fn what_bounds_a_taper_s_rim() {
+    let max = |r: Result<Brep, Refusal>| match r {
+        Err(Refusal::RadiusTooLarge { max, .. }) => max,
+        x => panic!("{:?}", x.map(|b| b.faces.len())),
+    };
+    // A bored end: the flat left between the bore r 6 and the rim r 8 is 2 wide; the round takes r / tan(half) of it.
+    let q = [(6.0, 0.0), (12.0, 0.0), (8.0, 40.0), (6.0, 40.0)];
+    let b = turned(&q, &[]);
+    let e = rim(&b, 8.0, 40.0);
+    let half = (PI_2 + (4.0f64 / 40.0).atan()) / 2.0;
+    assert!((max(fillet(&b, &[e], 2.5, T)) - 2.0 * half.tan()).abs() < 1e-9);
+    assert!(fillet(&b, &[e], 2.0 * half.tan() - 0.01, T).is_ok());
+    // A boss's foot: the plate's edge, 18 beyond it.
+    let b = turned(&[(0.0, 0.0), (15.0, 0.0), (15.0, 5.0), (12.0, 5.0), (9.0, 17.0), (0.0, 17.0)], &[]);
+    let half = (PI_2 + (3.0f64 / 12.0).atan()) / 2.0;
+    assert!((max(fillet(&b, &[rim(&b, 12.0, 5.0)], 9.0, T)) - 3.0 * half.tan()).abs() < 1e-9);
+}
+
+const PI_2: f64 = std::f64::consts::FRAC_PI_2;

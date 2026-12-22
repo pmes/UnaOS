@@ -465,8 +465,10 @@ fn one_sketch_in_two_features_resolves_per_body_or_refuses_by_name() {
     //   refused "fillet end vertex where more than three faces meet". AFTER: those half words (each with its end rings)
     //   name a vertex ring that no longer exists, so each refuses `NoSuchEdge` by name at the fillet's line.
     const OP0: &str = "[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]";
-    for (tail, z0, want) in [(" as=join into=e1", 0.0, 12000.0), (" as=cut into=e1", 5.0, 6000.0)] {
-        let e2 = format!("extrude e2 sketch=s1 outer=l1 dir=[0 0 1] length=5{tail}\n");
+    // EDIT-SIDE-BRANCH (SR1654): a join of the pad's own lower half (length 5) adds nothing and is refused now
+    // (`NoEffect`, tests/silent.rs), so the join is 15 long: the same corner edge split at the pad's top (z 10), V 18000.
+    for (tail, z0, len, want) in [(" as=join into=e1", 0.0, 15.0, 18000.0), (" as=cut into=e1", 5.0, 5.0, 6000.0)] {
+        let e2 = format!("extrude e2 sketch=s1 outer=l1 dir=[0 0 1] length={len}{tail}\n");
         let d = canonical(&plate(None, &e2));
         let r = replay(&d, d.tol);
         assert!(r.failures.is_empty(), "{tail}: {:?}", r.failures);
@@ -492,20 +494,21 @@ fn one_sketch_in_two_features_resolves_per_body_or_refuses_by_name() {
             continue;
         }
         let b = solid(&r, "e2");
-        assert_eq!((b.faces.len(), b.edges.len(), b.vertices.len()), (6, 12, 8), "the joined pad is the pad");
-        assert!(b.vertices.iter().all(|v| (v.p - p3(40.0, 0.0, 5.0)).mag() > 1e-9), "no vertex at (40, 0, 5)");
-        assert_eq!(word_at(&d, &r, "e2", vertical(40.0, 0.0)), OP0, "the face mints OP0 for the whole edge");
+        assert_eq!((b.faces.len(), b.edges.len(), b.vertices.len()), (6, 12, 8), "the joined pad is one pad");
+        assert!(b.vertices.iter().all(|v| (v.p - p3(40.0, 0.0, 10.0)).mag() > 1e-9), "no vertex at (40, 0, 10)");
+        assert_eq!(word_at(&d, &r, "e2", [p3(40.0, 0.0, 0.0), p3(40.0, 0.0, 15.0)]), OP0, "the face mints OP0 for the whole edge");
         assert!(or.failures.is_empty(), "{:?}", or.failures);
         assert!(write(&od).ends_with(&format!("fillet f1 on=e2 edges=[{OP0}] r=2\n")), "the document carries OP0");
-        assert!(rel(vol(solid(&or, "f1")), 12000.0 - (4.0 - PI) * 10.0) <= VOL_PIN);
+        assert!(rel(vol(solid(&or, "f1")), 18000.0 - (4.0 - PI) * 15.0) <= VOL_PIN);
         let ring = |cap: &str, a: &str, b: &str| {
             format!("[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]] [vertex [operand 0 [extrude {cap} 0 0]] [operand 0 [swept extrude {a}]] [operand 0 [swept extrude {b}]]] [vertex [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]]")
         };
-        for h in [ring("cap_start", "l1", "l2"), ring("cap_end", "l2", "l1")] {
+        // The half under the pad's old top names that top, which the longer join buried: its source is gone (SR1654's fixture).
+        for (h, buried) in [(ring("cap_start", "l1", "l2"), false), (ring("cap_end", "l2", "l1"), true)] {
             let (hd, hr) = fillet(&h);
             assert_eq!(hr.failures.len(), 1, "{:?}", hr.failures);
             assert_eq!(hr.failures[0].line, hd.line(hd.stmts.len() - 1));
-            assert!(matches!(&hr.failures[0].fault, Fault::NoSuchEdge { .. }), "{h}: {:?}", hr.failures);
+            assert!(if buried { matches!(&hr.failures[0].fault, Fault::SourceGone { source, .. } if source == "operand 0 [extrude cap_end 0 0]") } else { matches!(&hr.failures[0].fault, Fault::NoSuchEdge { .. }) }, "{h}: {:?}", hr.failures);
         }
     }
 }
