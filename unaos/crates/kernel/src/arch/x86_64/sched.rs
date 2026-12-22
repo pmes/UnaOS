@@ -2194,6 +2194,15 @@ lazy_static! {
         core::array::from_fn(|_| SpinMutex::new(VecDeque::with_capacity(RUNQ_CAPACITY)));
 }
 
+/// RQMASK (SR10310) — run `f` on `cpu`'s run queue with interrupts off for the whole hold. A holder preempted by its own
+/// core's tick can only run again through the dispatcher, which takes the same lock at IF=0 and spins for ever; every other
+/// core then stops at its next idle pass, in [`try_steal`]'s peek. aarch64's twin is `RqGuard`. Every caller that may have
+/// IF=1 goes through here; `f` must not block or print.
+#[inline]
+fn rq_masked<R>(cpu: usize, f: impl FnOnce(&mut RunQueue) -> R) -> R {
+    x86_64::instructions::interrupts::without_interrupts(|| f(&mut RUN_QUEUES[cpu].lock()))
+}
+
 /// WEDGE-4 probe (x86 half of the cross-arch W4 candidate, relayed r23s1q). `RUN_QUEUES`' doc says
 /// the lock is "held only briefly" — but briefly is not the same as ATOMICALLY. The dispatcher
 /// (`run`) and `timer_preempt` both operate with IF=0, while the spawn/wake paths (`spawn_inner`,
@@ -2463,12 +2472,12 @@ fn spawn_inner_with(
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
     });
 
-    // WEDGE-4 `<W1>` window: this acquisition can run with IF=1; see `wedge4`.
+    // WEDGE-4 `<W1>`: the caller may have IF=1; the hold itself is masked (`rq_masked`, SR10310).
     #[cfg(feature = "wedge2")]
     let w4cpu = percpu::this_cpu().cpu_index as usize;
     #[cfg(feature = "wedge2")]
     wedge4::enter(w4cpu);
-    RUN_QUEUES[target_cpu].lock().push(task);
+    rq_masked(target_cpu, |q| q.push(task));
     #[cfg(feature = "wedge2")]
     wedge4::leave(w4cpu);
     poke_for(target_cpu, priority);
@@ -2755,12 +2764,12 @@ fn spawn_user_inner(
         #[cfg(feature = "rtpi")]
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
     });
-    // WEDGE-4 `<W1>` window: this acquisition can run with IF=1; see `wedge4`.
+    // WEDGE-4 `<W1>`: the caller may have IF=1; the hold itself is masked (`rq_masked`, SR10310).
     #[cfg(feature = "wedge2")]
     let w4cpu = percpu::this_cpu().cpu_index as usize;
     #[cfg(feature = "wedge2")]
     wedge4::enter(w4cpu);
-    RUN_QUEUES[target_cpu].lock().push(task);
+    rq_masked(target_cpu, |q| q.push(task));
     #[cfg(feature = "wedge2")]
     wedge4::leave(w4cpu);
     poke_for(target_cpu, PRIO_NORMAL);
@@ -3011,14 +3020,14 @@ pub fn spawn_user_thread(
         #[cfg(feature = "rtpi")]
         held: [const { AtomicU64::new(0) }; PI_HELD_MAX],
     });
-    // WEDGE-4 `<W1>` window: this acquisition can run with IF=1; see `wedge4`. Same idiom as every
+    // WEDGE-4 `<W1>`: the caller may have IF=1; the hold itself is masked (`rq_masked`, SR10310). Same idiom as every
     // other enqueue site (`spawn_inner` / `spawn_user_inner` / `make_ready`) — no new lock ORDER is
     // introduced here, only one more instance of the existing one.
     #[cfg(feature = "wedge2")]
     let w4cpu = percpu::this_cpu().cpu_index as usize;
     #[cfg(feature = "wedge2")]
     wedge4::enter(w4cpu);
-    RUN_QUEUES[target_cpu].lock().push(task);
+    rq_masked(target_cpu, |q| q.push(task));
     #[cfg(feature = "wedge2")]
     wedge4::leave(w4cpu);
     poke_for(target_cpu, PRIO_NORMAL);
@@ -3509,7 +3518,7 @@ static PLACE_LOG_COUNT: AtomicU32 = AtomicU32::new(0);
 /// that is neither instantaneous nor lagging: it is what this function has already decided and no
 /// measurement of the machine can report yet.
 ///
-/// LOCKING. `run_queue_len` takes a run-queue lock with no IRQ masking of its own, and this runs from
+/// LOCKING. This takes run-queue locks itself, and it runs from
 /// the spawn paths at IF possibly 1 — the WEDGE-4 `<W1>` shape. The whole scan is therefore taken
 /// inside `without_interrupts`, exactly as `emit_load_witness` does and for the same reason: preempt
 /// a task while it holds `RUN_QUEUES[c]` and that core's `run()` then spins on it at IF=0 forever.
@@ -3646,12 +3655,12 @@ fn make_ready(task: Box<Task>) {
     let prio = task.priority;
     debug_assert!(target < MAX_CPUS, "make_ready: cpu out of range");
     task.state.store(STATE_READY, Ordering::Release);
-    // WEDGE-4 `<W1>` window: this acquisition can run with IF=1; see `wedge4`.
+    // WEDGE-4 `<W1>`: the caller may have IF=1; the hold itself is masked (`rq_masked`, SR10310).
     #[cfg(feature = "wedge2")]
     let w4cpu = percpu::this_cpu().cpu_index as usize;
     #[cfg(feature = "wedge2")]
     wedge4::enter(w4cpu);
-    RUN_QUEUES[target].lock().push(task);
+    rq_masked(target, |q| q.push(task));
     #[cfg(feature = "wedge2")]
     wedge4::leave(w4cpu);
     poke_for(target, prio);
@@ -6866,7 +6875,7 @@ pub fn run_queue_len(cpu: usize) -> usize {
     let w4cpu = percpu::this_cpu().cpu_index as usize;
     #[cfg(feature = "wedge2")]
     wedge4::enter(w4cpu);
-    let n = RUN_QUEUES[cpu].lock().len();
+    let n = rq_masked(cpu, |q| q.len());
     #[cfg(feature = "wedge2")]
     wedge4::leave(w4cpu);
     n
@@ -7765,7 +7774,7 @@ pub fn smpload_selftest() {
 /// while two cores idled: the pinned self-test spinner). Witness-rate only, like `census`.
 pub fn run_queue_stealable(cpu: usize) -> usize {
     if cpu >= MAX_CPUS { return 0; }
-    let (ready, pinned) = RUN_QUEUES[cpu].lock().census();
+    let (ready, pinned) = rq_masked(cpu, |q| q.census());
     ready.saturating_sub(pinned)
 }
 
