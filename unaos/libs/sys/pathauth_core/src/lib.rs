@@ -624,8 +624,10 @@ pub fn session_only(principal: &str, session: Option<&str>) -> bool {
 
 /// PATHAUTH3 R1c (SR10269): a read on a foreign (not the boot, not the store) FAT volume. `None` = the mount's own
 /// posture answers. The kernel-only set refuses; anything under `HOME` (any case) reads only for the active session's
-/// user (a name on another card names another machine's user).
-pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>) -> Option<Verdict> {
+/// user (a name on another card names another machine's user). FIXEDREADS (SR10298): `disk_admin` is `Some(admin)` on a
+/// disk that is fixed, or whose kind is not known: there a home is a person's this machine cannot name, and only an
+/// administrator reads it. `None`: a medium the session's own person put in.
+pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>, disk_admin: Option<bool>) -> Option<Verdict> {
     if principal == "kernel" {
         return Some(Verdict::Permit("kernel"));
     }
@@ -633,6 +635,7 @@ pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>) 
         return Some(Verdict::Deny("kernel-only"));
     }
     match comps(vol_path).next() {
+        Some(f) if f.eq_ignore_ascii_case(HOME_DIR) && disk_admin == Some(false) => Some(Verdict::Deny("foreign-home")),
         Some(f) if f.eq_ignore_ascii_case(HOME_DIR) => Some(if session_only(principal, session) {
             Verdict::Permit("session-home")
         } else {
@@ -1536,13 +1539,13 @@ mod tests2 {
         assert_eq!(fat_home_verdict(None, 7, false), FatHome::Adopt);
         assert_eq!(fat_home_verdict(None, 7, true), FatHome::Hold);
         let a = "user:alice#5";
-        assert!(foreign_fat_read("/HOME/ALICE/F.TXT", a, Some(a)).unwrap().permitted());
-        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", "user:alice#9", Some(a)).unwrap().permitted());
-        assert!(!foreign_fat_read("/home/bob/x", "anon", Some(a)).unwrap().permitted());
-        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", a, None).unwrap().permitted());
-        assert!(!foreign_fat_read("/USERS.DAT", a, Some(a)).unwrap().permitted());
-        assert!(foreign_fat_read("/HOME/X", "kernel", None).unwrap().permitted());
-        assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a)).is_none());
+        assert!(foreign_fat_read("/HOME/ALICE/F.TXT", a, Some(a), None).unwrap().permitted());
+        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", "user:alice#9", Some(a), None).unwrap().permitted());
+        assert!(!foreign_fat_read("/home/bob/x", "anon", Some(a), None).unwrap().permitted());
+        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", a, None, None).unwrap().permitted());
+        assert!(!foreign_fat_read("/USERS.DAT", a, Some(a), None).unwrap().permitted());
+        assert!(foreign_fat_read("/HOME/X", "kernel", None, None).unwrap().permitted());
+        assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a), None).is_none());
         assert!(session_only(a, Some(a)) && !session_only(a, None));
     }
 
@@ -1835,11 +1838,11 @@ pub fn desk_fat_write(vol: FatDesk, vol_path: &str, principal: &str, session: Op
         FatDesk::Medium { mine: false, .. } => Verdict::Deny("card-not-mine"),
         // Review R2 (SR10298): another disk's /EFI, /KERNEL.ELF, /APPS and homes are an administrator's to change.
         FatDesk::Medium { fixed: true, admin: false, .. } => Verdict::Deny("fixed-disk"),
-        FatDesk::Medium { .. } => {
+        FatDesk::Medium { fixed, admin, .. } => {
             if vol_path.split('/').any(|c| c == "." || c == "..") {
                 return Verdict::Deny("doubt");
             }
-            foreign_fat_read(vol_path, principal, session).unwrap_or(Verdict::Permit("card-own-session"))
+            foreign_fat_read(vol_path, principal, session, fixed.then_some(admin)).unwrap_or(Verdict::Permit("card-own-session"))
         }
     }
 }
@@ -1847,6 +1850,23 @@ pub fn desk_fat_write(vol: FatDesk, vol_path: &str, principal: &str, session: Op
 #[cfg(test)]
 mod tests_desk_fat {
     use super::*;
+
+    /// FIXEDREADS. Go-red: drop the `disk_admin == Some(false)` arm.
+    #[test]
+    fn a_home_on_another_fixed_disk_is_an_administrators_to_read() {
+        let me = "user:ann#7";
+        let r = |p: &str, who: &str, d| foreign_fat_read(p, who, Some(me), d);
+        for p in ["/HOME", "/home/bob/X.TXT", "/HOME/ann/X.TXT", "//Home/bob"] {
+            assert!(!r(p, me, Some(false)).unwrap().permitted(), "standard: {p}");
+            assert!(r(p, me, Some(true)).unwrap().permitted(), "administrator: {p}");
+            assert!(!r(p, "user:bob#8", Some(true)).unwrap().permitted(), "not the session's: {p}");
+            assert!(r(p, me, None).unwrap().permitted(), "their own medium: {p}");
+        }
+        for d in [None, Some(false), Some(true)] {
+            assert!(!r("/USERS.DAT", me, d).unwrap().permitted(), "the kernel's, on any disk");
+            assert!(r("/PHOTOS/A.JPG", me, d).is_none(), "the rest stays readable");
+        }
+    }
 
     /// Review R2. Go-red: drop the `fixed: true, admin: false` arm.
     #[test]

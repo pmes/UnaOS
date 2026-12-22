@@ -4280,7 +4280,7 @@ impl FatBackend {
             return None;
         }
         let vol = self.on_volume(rel);
-        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None).is_some_and(|v| v.reason() == "foreign-home");
+        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None, None).is_some_and(|v| v.reason() == "foreign-home");
         if !under_home {
             return None;
         }
@@ -4289,7 +4289,7 @@ impl FatBackend {
             return Some(self.boot_read(rel, principal));
         }
         let session = crate::fs::pathauth::session_principal();
-        let v = pathauth_core::foreign_fat_read(&vol, principal, session.as_deref())?;
+        let v = pathauth_core::foreign_fat_read(&vol, principal, session.as_deref(), self.disk_admin(principal))?;
         if v.permitted() {
             Some(Ok(()))
         } else {
@@ -4301,6 +4301,18 @@ impl FatBackend {
 
 // PATHAUTH3 R2.2 (LEDGER SR10269): the volume-bind gate of a FAT backend over a `/volumes` medium.
 impl FatBackend {
+    /// `Some(administrator?)` when this volume is on a fixed disk, or one whose kind is not known to be removable (review
+    /// R2; SR10298); `None` for a removable medium.
+    fn disk_admin(&self, principal: &str) -> Option<bool> {
+        if crate::fs::volbind::kind_of(crate::fs::volbind::Key::Src(self.source), principal).is_some_and(|(k, _)| k == crate::fs::volbind::Kind::Removable) {
+            return None;
+        }
+        #[cfg(feature = "login")]
+        return Some(crate::fs::users::admin_session());
+        #[cfg(not(feature = "login"))]
+        Some(false)
+    }
+
     /// `None` = this medium has no instance (the boot FAT, an unbound path) or the store volume (R2.0 answer 2).
     fn bind_check(&self, principal: &str) -> Option<Result<(), VfsError>> {
         if self.boot {
@@ -4688,13 +4700,8 @@ impl FatBackend {
             (pathauth_core::FatDesk::System, crate::fs::pathauth::owner_row(self.source, &vol, principal), exists)
         } else {
             let mine = matches!(self.bind_check(principal), Some(Ok(())));
-            // Review R2 (SR10298): a disk whose kind is not known to be removable counts as fixed.
-            let removable = crate::fs::volbind::kind_of(crate::fs::volbind::Key::Src(self.source), principal).is_some_and(|(k, _)| k == crate::fs::volbind::Kind::Removable);
-            #[cfg(feature = "login")]
-            let admin = !removable && crate::fs::users::admin_session();
-            #[cfg(not(feature = "login"))]
-            let admin = false;
-            (pathauth_core::FatDesk::Medium { mine, fixed: !removable, admin }, pathauth_core::Row::None, true)
+            let disk = self.disk_admin(principal);
+            (pathauth_core::FatDesk::Medium { mine, fixed: disk.is_some(), admin: disk == Some(true) }, pathauth_core::Row::None, true)
         };
         let v = pathauth_core::desk_fat_write(kind, &vol, principal, session.as_deref(), row, exists);
         crate::fs::pathauth::home_gate(v, principal).permitted()
