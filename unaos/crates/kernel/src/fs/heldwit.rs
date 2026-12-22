@@ -101,6 +101,7 @@ pub fn selftest() {
             }
             if root != "native" {
                 fat_record(&mut t, uid);
+                fat_deluser(&mut t, uid);
             }
             let _ = crate::fs::users::delete_user(USER.as_bytes());
         }
@@ -177,4 +178,16 @@ fn fat_record(t: &mut Tally, uid: u32) {
     let _ = users::pathwit_unpark(uid);
     let ok = homed && stopped && first && parked && kept && own && again && foreign && fresh.is_ok();
     t.leg("record", ok, own as u32, &alloc::format!("record={} name_and_store_kept={} own_blocks={} foreign_store={} fresh={:?}", if stopped && first { "before-rename" } else { "NOT-FIRST" }, kept, own, foreign, fresh));
+}
+
+/// Fault 3: what is said about a deleted account's home is what happened to it.
+fn fat_deluser(t: &mut Tally, uid: u32) {
+    use crate::fs::users;
+    let n = USER.as_bytes();
+    let homed = users::ensure_home(n).is_ok();
+    let gone = users::delete_user(n).is_ok();
+    let words = users::deleted_home_words();
+    let aside = users::heldwit_parked(uid).is_some() && !users::pathwit_home_and_record(USER).0;
+    let _ = users::pathwit_unpark(uid);
+    t.leg("deluser", homed && gone && aside && words == pathauth_core::HOME_WAS_SET_ASIDE, 0, &alloc::format!("set_aside={} said=\"{}\"", aside, words));
 }

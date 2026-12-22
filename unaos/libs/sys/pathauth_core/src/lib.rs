@@ -1072,6 +1072,9 @@ pub fn held_blocks(rec: Option<&HeldRec>, live_store: u64) -> bool {
     rec.is_none_or(|r| r.store == 0 || r.store == live_store)
 }
 
+/// Said where an account was deleted and its FAT home set aside (`deluser`, Settings > Users).
+pub const HOME_WAS_SET_ASIDE: &str = "The home folder was set aside.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

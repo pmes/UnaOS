@@ -1604,7 +1604,8 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
     let uid = t.rows[i].uid;
     // PATHAUTH3 R2.10 (SR10269): the FAT home and its record go FIRST (parked in place, under TABLE), so a later user
     // of the same name never inherits them; a failed flush puts both back.
-    let parked = if seat_with(&mut t) == SEAT_UNAFS { None } else { delete_park_home(name, uid)? };
+    let native = seat_with(&mut t) == SEAT_UNAFS;
+    let parked = if native { None } else { delete_park_home(name, uid)? };
     let n = t.count as usize;
     for j in i..n - 1 {
         t.rows[j] = t.rows[j + 1];
@@ -1614,6 +1615,7 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
     match flush(&mut t) {
         Ok(()) => {
             serial_println!("[users] delete user={} uid={} home={} (slot {} freed; uid never reissued, next_uid={})", core::str::from_utf8(name).unwrap_or("?"), uid, parked.as_ref().map_or("none", |p| p.parked.as_str()), i, t.next_uid);
+            DELETED_HOME.store(if native { 1 } else if parked.is_some() { 2 } else { 0 }, core::sync::atomic::Ordering::Release); // HELDHOME (SR10305)
             Ok(uid)
         }
         Err(e) => {
@@ -2896,7 +2898,10 @@ fn usermgmt_verb(verb: &str, args: &[&str], console: &mut crate::console::Consol
             match delete_user(name) {
                 Ok(uid) => {
                     *USERMGMT_LAST.lock() = "deleted";
-                    console.println(&alloc::format!("deluser: {} (uid {}) removed; the home folder {} is LEFT in place", wire_name(name), uid, homes));
+                    match deleted_home_words() { // HELDHOME (SR10305): what happened to the home, by the seat
+                        "" => console.println(&alloc::format!("deluser: {} (uid {}) removed; the home folder {} is LEFT in place", wire_name(name), uid, homes)),
+                        w => console.println(&alloc::format!("deluser: {} (uid {}) removed. {}", wire_name(name), uid, w)),
+                    }
                 }
                 Err(e) => usermgmt_refuse("deluser", name, users_reason(e), console),
             }
@@ -4798,4 +4803,17 @@ pub fn heldwit_parked(uid: u32) -> Option<(alloc::string::String, alloc::string:
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub fn heldwit_rec(uid: u32) -> bool {
     store_mount().ok().is_some_and(|fs| held_rec_read(&fs, &alloc::format!("{:08X}.000", uid)).is_some())
+}
+
+/// HELDHOME (LEDGER SR10305) fault 3: what the last deleted account's home became: 0 = there was none, 1 = a native
+/// root's `/home/<name>`, left in place, 2 = a FAT home, set aside.
+static DELETED_HOME: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// The sentence for it, where the account was deleted. Empty: the home was left in place (a native root).
+pub fn deleted_home_words() -> &'static str {
+    match DELETED_HOME.load(core::sync::atomic::Ordering::Acquire) {
+        2 => pathauth_core::HOME_WAS_SET_ASIDE,
+        1 => "",
+        _ => "There was no home folder.",
+    }
 }

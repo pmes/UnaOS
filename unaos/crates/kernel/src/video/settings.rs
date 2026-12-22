@@ -1405,6 +1405,14 @@ fn users_delete(name: &str) -> Result<(), &'static str> {
     { let _ = name; Err("login-feature-off") }
 }
 
+/// HELDHOME (SR10305): what became of the deleted account's home, in the message line (nothing when it was left in place).
+fn home_words() -> &'static str {
+    #[cfg(feature = "login")]
+    return crate::fs::users::deleted_home_words();
+    #[cfg(not(feature = "login"))]
+    ""
+}
+
 fn users_reset(name: &str) {
     #[cfg(feature = "login")]
     {
@@ -1510,7 +1518,7 @@ fn users_confirm(name: &str, yes: bool) {
     }
     let r = users_delete(name);
     if let Some(s) = STATE.lock().as_mut() {
-        s.u.msg = match r { Ok(()) => alloc::format!("deleted {}", name), Err(e) => alloc::format!("refused: {}", e) };
+        s.u.msg = match r { Ok(()) => alloc::format!("deleted {}. {}", name, home_words()), Err(e) => alloc::format!("refused: {}", e) };
     }
     users_say("delete", name, r.is_ok(), r.err().unwrap_or("deleted"));
 }
