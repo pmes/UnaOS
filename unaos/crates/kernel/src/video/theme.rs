@@ -629,8 +629,6 @@ pub use palette_core::PANIC_INK_SMALL;
 pub use palette_core::WEDGE_BAND;
 pub use palette_core::WEDGE_INK;
 // PLAYER (B419): the player's dim caption and the scrubber knob's edge (moved here at merge17).
-pub use palette_core::PLAYER_DIM_TEXT;
-pub use palette_core::PLAYER_KNOB_EDGE;
 pub use palette_core::POINTER_FILL;
 pub use palette_core::POINTER_SHADOW;
 pub use palette_core::PULSE_BG;

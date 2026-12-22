@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
-//! CHARTER: Kernel — stria (the media keys' road to the program that plays: ring-3 STRIA.ELF, through its input ring)
+//! CHARTER: Kernel — wm (the media keys' road to the program that plays: ring-3 STRIA.ELF, through its input ring)
 //!
 //! STRIACUT (LEDGER SR10301) — F7 / F8 / F9 and a headset's buttons, once the kernel plays no media itself. The press edge
 //! ([`media_key`]: `fnrow`, under the HID pump, and `bt::avctp`, under the BT lock) only stores a latch; Quarry's service

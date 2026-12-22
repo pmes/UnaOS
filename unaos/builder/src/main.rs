@@ -1114,7 +1114,7 @@ fn main() {
     if std::env::var("UNAOS_SONDE_RECORD").is_ok() { feats.push("sonderec"); } // SONDERECORD (LEDGER SR472): `tests sonderec` (kernel sonde.rs tail; implies sonde in Cargo.toml; the count is the knob's value, read by option_env! in the kernel, which this process's env carries to cargo). Kept in sync with arroyo.
     // AETHERMETAL (SR66): UNAOS_AETHER=1 arms `tests aether` (APPS/AETHER.ELF validated, spawned, its page report read). Kept in sync with arroyo.
     if std::env::var("UNAOS_AETHER").is_ok() { feats.push("aether"); }
-    if std::env::var("UNAOS_STRIA").is_ok() { feats.push("stria"); } // STRIAMETAL (LEDGER SR139): `tests stria` (kernel striaapp.rs: APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM) and STRIA.ELF first for its media types (fs/assoc.rs). Kept in sync with arroyo.
+    if std::env::var("UNAOS_STRIA").is_ok() || std::env::var("UNAOS_VIDEO").is_ok() { feats.push("stria"); } // STRIAMETAL (LEDGER SR139): `tests stria` (kernel striaapp.rs: APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM). UNAOS_VIDEO, the kernel Player's old knob, means the same (STRIACUT SR10301). Kept in sync with arroyo.
     // NETRING3 (B306): UNAOS_NETRING3=1 arms SYS_GETRANDOM / SYS_RESOLVE and `tests net`. Kept in sync with arroyo.
     if std::env::var("UNAOS_NETRING3").is_ok() { feats.push("netring3"); }
     // SELFDIAG (B324): UNAOS_SELFDIAG=1 arms the boot log on disk, SYS_PATH_READ/WRITE and `tests selfdiag`. Kept in sync with arroyo.
@@ -1127,8 +1127,6 @@ fn main() {
     if std::env::var("UNAOS_LIDSLEEP").is_ok() { feats.push("lidsleep"); }
     // SMALLFIX2 (B391, R94): UNAOS_SVG=1 arms pixel_core's `svg` format in the kernel (SVG opens in facet). Kept in sync with arroyo.
     if std::env::var("UNAOS_SVG").is_ok() { feats.push("svg"); }
-    // VIDEOPLAYER (B434): UNAOS_VIDEO=1 — the Player plays video (video::vplay; links av1_core). Kept in sync with arroyo.
-    if std::env::var("UNAOS_VIDEO").is_ok() { feats.push("videoplayer"); }
     // WEDGE-2: UNAOS_WEDGE2=1 arms the `wedge2` feature — raw-UART `<F1>`..`<F9>` last-words
     // breadcrumbs along the focus-raise/composite chain (x86: bare 16550 at 0x3F8, no lock). Media
     // builds come from THIS list, not arroyo's (the s42/INSTGUI lesson), so the knob is mapped here

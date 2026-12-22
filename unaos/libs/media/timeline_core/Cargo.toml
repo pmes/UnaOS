@@ -17,7 +17,7 @@ libm = { version = "0.2", default-features = false }
 # through av1_core / the kernel): `SizePolicy::place` and `view::Canvas::blit_policy` (VIEW-SCALE-ONE: the f64 fit retired).
 yuv_core = { path = "../yuv_core" }
 # STRIARENDER (LEDGER SR1360): the render core's sound road mixes through audio_core's ONE ramp, sinc and stretch (no_std, in-tree,
-# already in the kernel's closure under `videoplayer`); optional, pulled only by the `render` feature.
+# STRIA.ELF's since STRIACUT); optional, pulled only by the `render` feature.
 audio_core = { path = "../audio_core", optional = true }
 # KEYNAMECORE (LEDGER SR1399): the names of keys as a ring-3 program receives them; keys.rs re-exports them (no deps, no_std, not optional:
 # it enters the kernel's closure through this crate, classed SYSTEM by the bench).

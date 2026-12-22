@@ -983,7 +983,6 @@ _feats="${_feats}sdw,"
 # `:: DIMIDLE: idle_min=N blanked_at_ms=T woke_at_ms=T wake_key_swallowed=1 -> PASS ::` (needs `witness`).
 # SCREENLOCK M3: UNAOS_LOCK_ON_IDLE=1 makes DIMIDLE's wake open the lock screen (`login::lock`), read by rustc at BUILD
 # time via `option_env!` in video/dimidle.rs beside UNAOS_IDLE_MIN; not a cargo feature (needs `login`+`wc`). Default off.
-# KERNELSCALECOLS (rmbp-ledger B978): UNAOS_VPLAY_QUEUE=<1..16> is the kernel Player's decode-ahead queue in frames, read by rustc at BUILD time (`option_env!` + const parse in video/vplay.rs; default 3, empty = unset); not a cargo feature; `[player] ended ... queue=<n>` names it.
 [ -n "${UNAOS_WC:-}" ] && _feats="${_feats}wc,"
 # KERNEL-DISPLAY-ICC (LEDGER SR372): UNAOS_DISPLAY_ICC=1 -> `dicc`: the panel's display transform (sRGB to the EDID's matrix/TRC) as the scanout copy filter's last stage; `[display] icc ...` once at login. Both arches. Default OFF. Kept in sync with builder/src/main.rs and crates/kernel/Cargo.toml.
 [ -n "${UNAOS_DISPLAY_ICC:-}" ] && _feats="${_feats}dicc,"
@@ -1338,8 +1337,9 @@ fi
 [ -n "${UNAOS_SONDE_RECORD:-}" ] && _feats="${_feats}sonderec,"   # SONDERECORD (LEDGER SR472): `tests sonderec` (kernel sonde.rs tail: N depth frames of the D435i as PRB1 records to `/probe-<n>.prb` on the boot volume, N = the knob's value, read with option_env! inside the gated items, clamped 1..=30, else 12; + uvc.rs hwmon::intcal, the GETINTCAL intrinsics); implies sonde. Both arches. Kept in sync with builder/src/main.rs, banner-cert.sh and the K8_FEATS arm (k8-reach).
 # AETHERMETAL (SR66): UNAOS_AETHER=1 arms `tests aether` (crate::aether: APPS/AETHER.ELF validated, spawned, its page report read; implies selfdiag for SYS_PATH_READ). x86 (no K8_FEATS arm: scripts/k8-reach.registry NA row). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_AETHER:-}" ] && _feats="${_feats}aether,"
-# STRIAMETAL (LEDGER SR139): UNAOS_STRIA=1 arms `tests stria` (crate::striaapp: APPS/STRIA.ELF validated, spawned on system/test-f/TEST.WEBM, its end line read) and STRIA.ELF first for the media types it declares (fs/assoc.rs); implies selfdiag for SYS_PATH_READ. Both arches (the K8_FEATS arm is in kernel8(); esp_jetson builds from this line). Kept in sync with builder/src/main.rs, banner-cert.sh and the three image-line env files.
-[ -n "${UNAOS_STRIA:-}" ] && _feats="${_feats}stria,"
+# STRIAMETAL (LEDGER SR139): UNAOS_STRIA=1 arms `tests stria` (crate::striaapp: APPS/STRIA.ELF validated, spawned on system/test-f/TEST.WEBM, its end line read); implies selfdiag for SYS_PATH_READ. Both arches (the K8_FEATS arm is in kernel8(); esp_jetson builds from this line). Kept in sync with builder/src/main.rs, banner-cert.sh and the three image-line env files.
+# STRIACUT (LEDGER SR10301): UNAOS_VIDEO, the kernel Player's old knob, means UNAOS_STRIA.
+[ -n "${UNAOS_STRIA:-}${UNAOS_VIDEO:-}" ] && _feats="${_feats}stria,"
 # NETRING3 (B306): UNAOS_NETRING3=1 arms SYS_GETRANDOM 56 / SYS_RESOLVE 57 for ring 3 and `tests net`. Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_NETRING3:-}" ] && _feats="${_feats}netring3,"
 # SELFDIAG (B324, R82): UNAOS_SELFDIAG=1 arms the boot log on disk (/var/log/boot.<n>.witness on a UnaFS root), SYS_PATH_READ 59 / SYS_PATH_WRITE 60 for APPS/DIAG.ELF and `tests selfdiag`. Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
@@ -1352,8 +1352,6 @@ fi
 [ -n "${UNAOS_LIDSLEEP:-}" ] && _feats="${_feats}lidsleep,"
 # SMALLFIX2 (B391, R94 §3): UNAOS_SVG=1 arms SVG as a picture — pixel_core's `svg` format (svg_core) in the kernel, so `image/svg+xml` types and opens in facet. Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_SVG:-}" ] && _feats="${_feats}svg,"
-# VIDEOPLAYER (B434): UNAOS_VIDEO=1 — the Player plays video (video::vplay over demux_core + vp8_core + av1_core; links av1_core). x86 metal; the K8_FEATS arm in kernel8() compiles the dependency only. Kept in sync with builder/src/main.rs.
-[ -n "${UNAOS_VIDEO:-}" ] && _feats="${_feats}videoplayer,"
 # unaos_ivb rides the same knob: BootInfo ABI fields — kernel and bootloader must agree (builder
 # arms the bootloader side; this feature list only reaches the kernel).
 [ -n "${UNAOS_IVB:-}" ] && _feats="${_feats}intel-ivb,unaos_ivb,"
@@ -8495,7 +8493,7 @@ KERNEL_CFG_MATRIX=(
   # line no leg compiles is a line that may not build — wc, installdemo and unafs WITHOUT ahci*, smc, kepler, ivb, the Broadcom
   # wifi and bt are named by no other leg together). `./arroyo esp-zenbook` builds this set. UNIVERSE SIDE EFFECT:
   # none — an x86-* row subtracts nothing from `x86_cfg_universe`. Board legs +1.
-  "x86-zenbook-image ../../x86_64-unaos.json witness,selfhost,wcg-paygo,wcdvalve,logts,tickless,login,installdemo,wifi,wc,deadman,linuxabi,busreg,lumen,stria,netring3,selfdiag,videoplayer,quarry,facet,ftdirx,usbnet,nvme,unafs,hda,hda-tone,uvc,ioapic"
+  "x86-zenbook-image ../../x86_64-unaos.json witness,selfhost,wcg-paygo,wcdvalve,logts,tickless,login,installdemo,wifi,wc,deadman,linuxabi,busreg,lumen,stria,netring3,selfdiag,quarry,facet,ftdirx,usbnet,nvme,unafs,hda,hda-tone,uvc,ioapic"
 )
 
 # ── GATE-CFG-MIX: the endpoints are not the configurations we ship ────────────────────────────────
@@ -10977,7 +10975,7 @@ stage_jetson_el0_images() {
     # STRIAMETAL (SR139): STRIA.ELF under `stria`, and the clip `tests stria` plays (builder/testf.list's TEST.WEBM, the
     # builder's sha-pinned fetch in target/testf-cache/) at system/test-f — read at /boot/system/test-f/TEST.WEBM.
     case ",${_feats}" in
-        *",stria,"*)
+        *",stria,"*|*",desktop_firmware,"*)  # STRIACUT (SR10301): every windowed image carries the one player
             build_user_stria_aarch64
             cp "${WORKSPACE_DIR}/target/STRIA.ELF" "${APPS_DIR_ARM}/STRIA.ELF"
             staged=$((staged + 1))
@@ -12856,10 +12854,6 @@ kernel8() {
         K8_FEATS="${K8_FEATS},svg"
         echo -e "${COLOR_YELLOW}  • UNAOS_SVG: SMALLFIX2 — SVG opens as a picture (pixel_core svg / svg_core)${COLOR_RESET}"
     fi
-    if [ -n "${UNAOS_VIDEO:-}" ]; then
-        K8_FEATS="${K8_FEATS},videoplayer"
-        echo -e "${COLOR_YELLOW}  • UNAOS_VIDEO: VIDEOPLAYER — the video cores linked (the Player's video window is x86's today)${COLOR_RESET}"
-    fi
     if [ -n "${UNAOS_FATPERF:-}" ]; then
         K8_FEATS="${K8_FEATS},fatperf"
         echo -e "${COLOR_YELLOW}  • UNAOS_FATPERF: the FAT/VFS cost instrument ([fatperf] op=list|read path= sectors= us= — measurement only, no behaviour change)${COLOR_RESET}"
@@ -12893,7 +12887,7 @@ kernel8() {
         K8_FEATS="${K8_FEATS},aether"
         echo -e "${COLOR_YELLOW}  • UNAOS_AETHER: AETHERMETAL — tests aether (APPS/AETHER.ELF spawned, its page report read); implies selfdiag${COLOR_RESET}"
     fi
-    if [ -n "${UNAOS_STRIA:-}" ]; then
+    if [ -n "${UNAOS_STRIA:-}${UNAOS_VIDEO:-}" ]; then
         K8_FEATS="${K8_FEATS},stria"
         echo -e "${COLOR_YELLOW}  • UNAOS_STRIA: STRIAMETAL — tests stria (APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM, its end line read; the Pi's sound is refused by name); implies selfdiag${COLOR_RESET}"
     fi
@@ -13064,7 +13058,7 @@ kernel8() {
     esac
     # STRIAMETAL (SR139): STRIA.ELF under `stria`, and the clip `tests stria` plays at system/test-f (the builder's fetch).
     case ",${K8_FEATS}," in
-        *",stria,"*)
+        *",stria,"*|*",desktop_firmware,"*)  # STRIACUT (SR10301): every windowed image carries the one player
             build_user_stria_aarch64
             cp "${WORKSPACE_DIR}/target/STRIA.ELF" "$KERNEL8_DIR/APPS/STRIA.ELF"
             if [ -s "${WORKSPACE_DIR}/target/testf-cache/TEST.WEBM" ]; then

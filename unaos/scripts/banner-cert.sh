@@ -274,8 +274,7 @@ fi
 # `install` verb arm); instgui `video/instgui.rs` (module gated wc+instgui); ahciroot `install/ahciroot.rs`
 # (module gated x86_64+ahciroot); kvblank_trace the trace task's name in `kepler_vblank.rs::kv8_pump_hook`;
 # lidsleep `video/lidsleep.rs::poll`, reachable only when `read_msld` can answer NoKey (x86_64+lidsleep);
-# videoplayer `video/player.rs` `vid` (x86_64+videoplayer, inside the wc player module); ahci-write
-# `drivers/ahci.rs` write-path banner; holocron `fs/holocron.rs::seat_read` (module gated holocron); svg an XML
+# ahci-write `drivers/ahci.rs` write-path banner; holocron `fs/holocron.rs::seat_read` (module gated holocron); svg an XML
 # error in `svg_core`, linked only by `pixel_core/svg` and called only through facet's decode (facet needs wc on
 # x86, desktop_firmware on aarch64). prefs_reset has no gated literal (`cfg!` picks a 4-byte word) and is
 # NOWITNESS, the `wedge2` shape. The OFF polarity is read from the cfg, not measured on a knob-off ELF.
@@ -419,7 +418,6 @@ instgui|[wc-x] instgui DECLINE reason=create-failed|-|measured(1)
 ahciroot|:: AHCIROOT: grant=|-|measured(9)
 kvblank_trace|kvblank8-trace|-|measured(1)
 lidsleep|[smc] lid=no-key key=MSLD|@arch:x86_64|measured(1)
-videoplayer|:: VIDEOPLAYER: path=|wc,@arch:x86_64|measured(1)
 ahci-write|:: AHCI: write path ARMED|-|measured(1)
 holocron|[hcron] /system/|-|measured(1)
 svg|more than one root element|facet,wc+desktop_firmware|measured(1)

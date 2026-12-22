@@ -3,8 +3,7 @@
 //
 //! CHARTER: Stria — shared-core. THE ONE GAIN CURVE (NLE6MIXAUDIO, rmbp-ledger B953): the in-run interpolation of a
 //! fade or crossfade envelope and the clip gain, called by Stria's render (`handlers/stria/src/nle.rs` `mix_into`, Q16
-//! envelopes) and by the kernel mixer's per-frame gain (`unaos/crates/kernel/src/audio/mixer.rs` `gain_at`, Q8 gains
-//! fed by the Player's EDL mode, `unaos/crates/kernel/src/video/vplay.rs`). The edge values are timeline_core's
+//! envelopes) and by timeline_core's `render`, which both faces link. The edge values are timeline_core's
 //! (`schedule::AudioRun` layers' `env`, NLE3b / NLE4); between two edges the curve is LINEAR (equal-power is owed).
 
 /// The envelope at frame `j` of a run of `n` frames that starts at `e0` and ends (at its end edge) at `e1`: linear,
