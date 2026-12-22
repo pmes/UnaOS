@@ -430,12 +430,12 @@ pub fn tail_take() -> Option<alloc::string::String> {
 }
 
 /// The tail of one verdict line: after the last `-> `, through the first ` ::` (or the line's end), trimmed.
-/// Only `PASS` / `FAIL` / `SKIP` tails count — a `-> gsi=22` route line is not a verdict.
+/// Only `PASS` / `FAIL` / `SKIP` / `UNSHOWN` tails count — a `-> gsi=22` route line is not a verdict.
 pub fn verdict_tail(line: &str) -> Option<&str> {
     let at = line.rfind("-> ")?;
     let rest = &line[at + 3..];
     let rest = rest.split(" ::").next().unwrap_or(rest).trim_end_matches(['\n', '\r', ' ']);
-    if rest.starts_with("PASS") || rest.starts_with("FAIL") || rest.starts_with("SKIP") { Some(rest) } else { None }
+    if rest.starts_with("PASS") || rest.starts_with("FAIL") || rest.starts_with("SKIP") || rest.starts_with("UNSHOWN") { Some(rest) } else { None }
 }
 
 fn tail_note(b: &[u8]) {

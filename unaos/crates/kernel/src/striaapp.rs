@@ -125,7 +125,7 @@ pub fn selftest() {
     };
     let ok = t.starts_with("PASS") && frames > 0 && num("film_gap_ms=").is_some_and(|g| g <= 500) && num("film_underruns=").is_some_and(|u| u <= 10);
     if !ok {
-        why(if !t.starts_with("PASS") { "program-said-fail" } else { "no-frame" });
+        why(if t.starts_with("UNSHOWN") { "program-said-unshown" } else if !t.starts_with("PASS") { "program-said-fail" } else { "floor" });
     }
     verdict(window, frames, audio, drift, if ok { "PASS" } else { "FAIL" });
 }
