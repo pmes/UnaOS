@@ -64,7 +64,7 @@ Each answer is a line of `unaos/scripts/kernelwall.registry`, made in the merge 
 | `RED [file.new] unregistered file …` | `file X KERNEL size=N mods=N mentions=0 tokens=0 ledger=<id naming X> -- <why it is kernel business>` (no headroom: size= is its limit); or an APP-DEBT row citing a ruling (not R142) whose text names X |
 | `RED [file.stale] stale file row X` | the file is gone: delete the row and lower `group` / `total` |
 | `RED [crate.grew] APP-DEBT path crate C the kernel links grew …` | `raise crate:C ceiling=N ledger=<id naming C>`; none for the eight Stria crates (their crates grow freely; the kernel's features of them and the items it names are held hard) |
-| `RED [dep.new]` / `[via.new]` / `[features]` / `[flag.new]` / `[buildenv]` … | a new dependency, crate, feature or build word: its row; a new dependency or a new APP-DEBT crate cites a ruling whose text names it |
+| `RED [dep.new]` / `[via.new]` / `[features]` / `[flag.new]` / `[buildenv]` … | a new dependency, crate, feature or build word: its row; a new dependency or a new APP-DEBT crate cites a ruling whose text names it, or carries `seat:SR<n>`: a fresh ledger row that says `<crate>: KERNEL because <reason>` or `<crate>: APP-DEBT ceiling=<N> cure: <text>` (SR10309; not for a Stria crate) |
 
 A raise row never adds a file or a dependency, and never pays for a new mention, token, glob, alias or item: those are
 held on MIXED files too, raise row or not. The `group` and `total` rows are the sums of the current ceilings and never

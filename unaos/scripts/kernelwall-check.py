@@ -19,15 +19,22 @@
 # WALLS (each finding prints `RED [tag] …`; every tag has a self-test plant asserting on it):
 #   DEPS      the kernel's own resolution (`cargo tree -p unaos-kernel --all-features --target all -e normal,build
 #             --offline`): every direct dependency is a `dep` row (crates.io or an in-repo path; a git source or a
-#             rename has no row form); a dependency not in the seed cites a ruling whose row names it.
+#             rename has no row form); a dependency not in the seed cites a ruling whose row names it, or the seat's
+#             classification `seat:SR<n>` (below).
 #   CLOSURE   every crate of that resolution is a `dep` or `via` row carrying its resolved features; a `via` row not in
-#             the seed whose class is APP-DEBT cites a ruling naming it; a KERNEL crate depending on an APP-DEBT crate
+#             the seed whose class is APP-DEBT cites a ruling naming it or a `seat:SR<n>`; a KERNEL crate depending on an APP-DEBT crate
 #             needs an `edge` row with a ruling naming it; a build script needs build=yes, an in-repo one its sha256.
 #             KERNEL path crates carry size= (headroom as KERNEL files; above the seed needs a ledger row naming the
 #             crate). APP-DEBT path crates carry size= as a ratchet, grown only by `raise crate:<name>` naming a ledger
 #             row that names the crate — except the Stria crates (STRIA_CRATES), which ring-3 Stria grows freely: for
 #             those the kernel's resolved features and the set of their items named from kernel files are seeded and
 #             may not grow, with no row form.
+#             SEAT FORM (SR10309): whether a NEW crate is kernel or not is the seat's call. A `dep` or `via` row of a
+#             crate not in the seed may carry `seat:SR<n>` in place of `ruled:R<n>`: a ledger row that is not frozen at
+#             the seed and says, for this crate, `<crate>: KERNEL because <reason>` or `<crate>: APP-DEBT ceiling=<N>
+#             cure: <text>`, with the class the row resolves to. An APP-DEBT crate's size= may not pass that ceiling
+#             (growth is a `raise` row, as for any APP-DEBT crate). Not for a crate in the seed, a Stria crate, an
+#             `edge`, a feature, a file or an item: those keep the forms they had. Each new one prints in MERGE REVIEW.
 #   FILES     every file under crates/kernel/src is a `file` row. KERNEL: size= and mods= (module declarations, inline
 #             or not). Rowless growth is allowed only while size= is the seed size, up to seed + headroom(seed) with
 #             headroom max(1024, min(seed/4, 8192)); a shrink is RED until size= is lowered (no row needed; the lowered
@@ -119,7 +126,7 @@ TAGS = ('seed', 'reason', 'rename', 'source', 'dep.new', 'dep.class', 'dep.owner
         'appfile.shrank', 'appfile.ceiling', 'appfile.owner', 'file.stale', 'raise.hard', 'raise.target', 'raise.ledger',
         'raise.low', 'group', 'total', 'strict', 'include.code', 'include.codesize', 'include.data', 'include.nonlit',
         'include.stale', 'symlink', 'manifest', 'config', 'targetspec', 'buildsites', 'flag.hard', 'flag.new',
-        'flag.stale', 'flag.var', 'buildvar', 'buildenv', 'buildenv.stale')
+        'flag.stale', 'flag.var', 'buildvar', 'buildenv', 'buildenv.stale', 'seat')
 
 
 class NoVerdict(Exception):
@@ -237,10 +244,12 @@ def parse_rows(text, what, kinds):
             line, arg = line.split(' :: ', 1)
             arg = ' '.join(arg.split())
         toks = line.split()
-        kw, pos, ruled = {}, [], None
+        kw, pos, ruled, seat = {}, [], None, None
         for t in toks[1:]:
             if t.startswith('ruled:'):
                 ruled = t[6:]
+            elif t.startswith('seat:'):
+                seat = t[5:]
             elif '=' in t and re.match(r'^[a-z][a-z0-9-]*=', t):
                 k, v = t.split('=', 1); kw[k] = v
             else:
@@ -250,7 +259,7 @@ def parse_rows(text, what, kinds):
         for k in ('size', 'ceiling', 'mods', 'mentions', 'tokens', 'app-debt-size', 'count'):
             if k in kw and not re.match(r'^\+\d+$' if toks[0] == 'repair' else r'^\d+$', kw[k]):
                 raise NoVerdict('%s line %d: %s=%r is not a number' % (what, no, k, kw[k]))
-        rows.append({'kind': toks[0], 'pos': pos, 'kw': kw, 'ruled': ruled, 'reason': reason, 'arg': arg,
+        rows.append({'kind': toks[0], 'pos': pos, 'kw': kw, 'ruled': ruled, 'seat': seat, 'reason': reason, 'arg': arg,
                      'line': no, 'raw': raw.strip()})
     return rows
 
@@ -1161,6 +1170,31 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
             R('ruling', '%s cites %s, whose row names none of: %s (a ruling names what it rules on)' % (
                 what, rid, ', '.join(names)))
 
+    def class_ok(r, what, crate, cls_, seeded):
+        """The class of a crate not in the seed: a ruling naming it, or the seat's classification in a ledger row."""
+        sid = r['seat']
+        if not sid:
+            ruling_ok(r, what, [crate], False); return
+        if r['ruled']:
+            R('seat', '%s carries both ruled: and seat: (one of them)' % what); return
+        if seeded or crate in STRIA_CRATES:
+            R('seat', '%s: seat:%s is for a crate that is neither in the seed nor a Stria crate' % (what, sid)); return
+        if sid not in ledger:
+            R('seat', '%s cites seat:%s, which is no ledger row' % (what, sid)); return
+        if sid in s_frozen:
+            R('seat', '%s cites seat:%s, a ledger row of the seed era' % (what, sid)); return
+        said = re.findall(r'(?<![\w/.-])' + re.escape(crate) + r': (?:(KERNEL) because [^|\s][^|]{9,}|(APP-DEBT) '
+                          r'ceiling=(\d+) cure: [^|\s][^|]{9,})', ledger[sid])
+        if len(said) != 1:
+            R('seat', '%s: ledger row %s does not say once `%s: KERNEL because <reason>` or `%s: APP-DEBT ceiling=<N> '
+              'cure: <text>`' % (what, sid, crate, crate)); return
+        if (said[0][0] or said[0][1]) != cls_:
+            R('seat', '%s: ledger row %s says %s, the tree says %s' % (what, sid, said[0][0] or said[0][1], cls_)); return
+        if cls_ == 'APP-DEBT' and int(r['kw'].get('size', '-1')) > int(said[0][2]):
+            R('seat', '%s: size=%s is above the ceiling %s of ledger row %s (growth is a raise row)' % (
+                what, r['kw'].get('size'), said[0][2], sid)); return
+        rv(r, 'seat class %s for %s on %s' % (cls_, crate, sid))
+
     def ledger_ok(lid, subject, tag, what):
         """A ledger id cited for growth: a ledger row, not frozen at the seed, whose text names the subject as a whole
         path token (the kernel-relative path, the full repo path, or a crate's name)."""
@@ -1177,6 +1211,9 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
     for r in rows:
         if r['kind'] not in ('group', 'total', 'buildsites') and not r['reason']:
             R('reason', 'registry line %d (%s) has no ` -- reason`' % (r['line'], r['raw'][:60]))
+        if r['seat'] and (r['kind'] not in ('dep', 'via') or tuple(r['pos'][:2]) in s_direct | s_closure):
+            R('seat', 'registry line %d (%s) carries seat: — only a dep or via row of a crate not in the seed may' % (
+                r['line'], r['raw'][:60]))
     by = lambda k: [r for r in rows if r['kind'] == k]
     cl = M['cl']
     # ── DEPS / CLOSURE
@@ -1198,7 +1235,7 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
             R('dep.class', 'dep row %s has class %r (KERNEL or APP-DEBT)' % (k[0], c)); continue
         dcls[k] = c
         if k not in s_direct:
-            ruling_ok(r, 'new direct dependency %s' % k[0], [k[0]], False)
+            class_ok(r, 'new direct dependency %s' % k[0], k[0], c, k in s_closure)
         if c == 'APP-DEBT':
             o = r['kw'].get('owner')
             if not o or 'KWOUT-' + o not in queue:
@@ -1230,7 +1267,7 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
         if not any(a[0] == par and b == k for a, b in cl['edges']):
             R('via.parent', 'via row %s names parent=%s, which does not depend on it' % (k[0], par))
         if k not in s_closure and cls[k] == 'APP-DEBT':
-            ruling_ok(r, 'new APP-DEBT crate %s in the closure' % k[0], [k[0]], False)
+            class_ok(r, 'new APP-DEBT crate %s in the closure' % k[0], k[0], 'APP-DEBT', False)
     for k in sorted(set(viarow) - (set(cl['pkgs']) - cl['direct'])):
         R('via.stale', 'stale via row %s (%s)' % k)
     kedges = sum(1 for a, b in cl['edges'] if cls.get(a) == 'KERNEL')
@@ -1926,7 +1963,10 @@ def fixture():
                                'net and prefs_core |\n| SR9 | an unrelated row |\n'
                                '| SR60 | a driver fix in drv.rs |\n| SR61 | a window fix in video/wm.rs |\n'
                                '| SR63 | a fix in builder/src/drv.rs |\n| SR64 | a fence fix in sched.rs |\n'
-                               '| SR65 | a repair of the window table in video/wm.rs |\n| SR66 | a second fix in video/wm.rs |\n')
+                               '| SR65 | a repair of the window table in video/wm.rs |\n| SR66 | a second fix in video/wm.rs |\n'
+                               '| SR70 | the seat: zzpad: KERNEL because it pads the frames of the driver; zzapp_core: '
+                               'APP-DEBT ceiling=100 cure: it moves to ring 3 with the shell |\n'
+                               '| SR71 | zzpad and zzapp_core are named here and not classified |\n')
     F['unaos/Cargo.toml'] = '[workspace]\nmembers = ["crates/kernel"]\nexclude = ["libs"]\n'
     F['unaos/crates/kernel/Cargo.toml'] = ('[package]\nname = "unaos-kernel"\nversion = "0.1.0"\n\n[features]\nvp = '
                                            '["dep:timeline_core"]\n\n[dependencies]\nspin = "0.12"\n')
@@ -2134,6 +2174,8 @@ def selftest(scratch_parent):
                 reg = re.sub(r'group %s ceiling=\d+' % o, 'group %s ceiling=%d' % (o, n), reg)
             return re.sub(r'total app-debt-size=\d+', 'total app-debt-size=%d' % sum(g.values()), reg)
         newapp = 'file zzapp.rs APP-DEBT ceiling=7 owner=DESKTOP queue=KWOUT-DESKTOP ruled:%s -- new debt\n'
+        zzdep = 'dep zzpad crates.io KERNEL %s cite=unaos/crates/kernel/Cargo.toml features=- -- pads\n'
+        zzvia = 'via %s crates.io parent=timeline_core size=%d seat:%s features=- -- app code\n'
         cases = [
             ('seed', 'tampered seed', dict(seed=FIX_SEED + 'total 99\n')),
             ('reason', 'a row with no reason', dict(reg=rg(' -- the lock', ''))),
@@ -2146,6 +2188,22 @@ def selftest(scratch_parent):
             ('dep.stale', 'stale dep row', dict(reg=FIX_REG + 'dep zzgone crates.io KERNEL cite=main.rs features=- -- gone\n')),
             ('ruling', 'new KERNEL dependency citing a ruling that does not name it',
              dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + 'dep zzpad crates.io KERNEL ruled:R130 cite=unaos/crates/kernel/Cargo.toml features=- -- pads\n')),
+            ('seat', 'new KERNEL dependency on a ledger row that does not classify it',
+             dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + zzdep % 'seat:SR71')),
+            ('seat', 'new KERNEL dependency on a seat id that is no ledger row',
+             dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + zzdep % 'seat:SR999')),
+            ('seat', 'new KERNEL dependency on a seed-era ledger row',
+             dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + zzdep % 'seat:SR8')),
+            ('seat', 'an APP-DEBT crate the seat row calls KERNEL',
+             dict(extra=add_dep('zzpad', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzpad', 1, 'SR70'))),
+            ('seat', 'an APP-DEBT crate registered above the seat row\'s ceiling',
+             dict(extra=add_dep('zzapp_core', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzapp_core', 101, 'SR70'))),
+            ('seat', 'a seat: on a seeded Stria dependency',
+             dict(reg=rg('owner=STRIA queue=KWOUT-STRIA ruled:R142', 'owner=STRIA queue=KWOUT-STRIA ruled:R142 seat:SR70'))),
+            ('ruling', 'new KERNEL dependency with neither ruled: nor seat:',
+             dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + zzdep % '')),
+            ('dep.new', 'new dependency the seat classified, its registry row removed',
+             dict(extra=add_dep('zzpad', CRATES_IO))),
             ('via.new', 'new transitive crate', dict(extra=add_dep('zzvia', CRATES_IO, parent='spin'))),
             ('ruling', 'new crate under an APP-DEBT crate with only a via row (case E)',
              dict(extra=add_dep('zzcodec', CRATES_IO, parent='timeline_core'), reg=FIX_REG + 'via zzcodec crates.io parent=timeline_core features=- -- codec\n')),
@@ -2357,6 +2415,10 @@ def selftest(scratch_parent):
             ('local bindings and format arguments named like app modules in KERNEL drv.rs (dock, vplay)',
              dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub fn d() { let dock = 3u32; let vplay = dock + 1; '
                                                  'let _ = format_args!("{}", vplay);')})), None),
+            ('a new KERNEL dependency the seat classified (seat:SR70)',
+             dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + zzdep % 'seat:SR70'), lambda o: 'REVIEW seat class KERNEL for zzpad' in o),
+            ('a new APP-DEBT crate the seat classified, at its ceiling (seat:SR70)',
+             dict(extra=add_dep('zzapp_core', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzapp_core', 100, 'SR70')), None),
             ('MIXED sched.rs grows within headroom(seed) with no row', dict(F=mod(**{'@sched.rs': schfix})), None),
             ('a repair row: MIXED wm.rs names vplay once more (a name it named at the seed) on fresh SR65, counts written',
              dict(F=mod(**{'@video/wm.rs': wm + 'fn w10() { crate::video::vplay::f(); }\n'}),
