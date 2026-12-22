@@ -357,7 +357,10 @@ mod tests {
         assert_eq!(s.press_card(4, 5, 5, 1), vec![Fx::Shown(5)]);
         assert_eq!(s.press_card(99, 5, 5, 1), vec![]);
         assert_eq!(seqs(&s), vec![5, 3, 1]);
-        assert_eq!(s.unread(), 5, "a dismissed card stays unread in the Center");
+        let read = |q: u32| s.items.iter().any(|i| i.seq == q && i.read());
+        assert!(read(2), "the post acted on is read");
+        assert!(!read(4), "a dismissed card stays unread in the Center");
+        assert_eq!(s.unread(), 4);
     }
 
     #[test]
