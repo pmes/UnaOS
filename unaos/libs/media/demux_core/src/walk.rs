@@ -119,6 +119,7 @@ impl Demuxer {
             match self.walk_one(&video) {
                 Ok(()) => {}
                 Err(e @ Error::Read(_)) => return Err(e),
+                Err(e) if e.is_table_cap() => return Err(e), // STRIATABLECAP (SR1580): the face's cap, not the file: ask again
                 Err(e) => {
                     self.note_span_error(&e);
                     self.index_ok = false;
@@ -136,12 +137,12 @@ impl Demuxer {
     fn walk_one(&mut self, video: &[usize]) -> Result<(), Error> {
         let read = {
             let src = self.store.src();
-            let head_max = self.opts.head_max;
+            let opts = &self.opts;
             let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
             let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
             let next = match lz.walk.clusters.last() {
                 None => Some(lz.visits[0]),
-                Some(&(_, end)) => mkv::next_visit(&mut at::Fetch::source(src, head_max)?, sp, end as usize)?,
+                Some(&(_, end)) => mkv::next_visit(&mut at::Fetch::source(src, opts, 0)?, sp, end as usize)?,
             };
             match next {
                 None => None,
@@ -150,7 +151,7 @@ impl Demuxer {
                     if v.ts < last_ts {
                         return Err(Error::Invalid(mkv::CLUSTERS_OUT_OF_ORDER));
                     }
-                    Some((v, mkv::load_cluster(&mut at::Fetch::source(src, head_max)?, sp, v.pos as usize)?))
+                    Some((v, mkv::load_cluster(&mut at::Fetch::source(src, opts, 0)?, sp, v.pos as usize)?))
                 }
             }
         };

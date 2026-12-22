@@ -88,6 +88,10 @@ pub const PEEK: usize = 512;
 /// The default cap on one header element read whole (moov, moof, sidx, mfra, Cues, ...): a 2-hour film's moov is
 /// 6.2 MB.
 pub const HEAD_MAX: u64 = 64 << 20;
+/// STRIATABLECAP (LEDGER SR1580): the default [`OpenOptions::table_max`]: 256 MiB, 4,793,490 samples. CHOSEN, not derived: a
+/// 2-hour film holds 517,500 samples (29 MB), and 12 hours of 60 fps picture with 48 kHz AAC (107 samples a second) hold
+/// 4,617,000 (259 MB), inside it.
+pub const TABLE_CAP: u64 = 256 << 20;
 
 /// DEMUX-READ-SPANS (SR1423): what a face may bound on an open over a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +117,16 @@ pub struct OpenOptions {
     /// that expands the whole table, for a test that compares against it ([`crate::Demuxer::paged`]). A memory open
     /// (`Demuxer::open` over bytes) is unchanged by it: its table is in hand.
     pub paged_table: bool,
+    /// STRIATABLECAP (LEDGER SR1580): the most bytes of sample table ([`crate::Sample`], 56 B each) an open holds expanded,
+    /// ALL tracks together, checked before anything a stated count sizes is allocated; past it the open (or, on an indexed
+    /// open, the read that would grow the window) is refused as [`Error::TooBig`] naming `sample table`. [`TABLE_CAP`] by
+    /// default. A face with a small heap divides its room by the PEAK while the table is built (its lists grow, then are
+    /// merged into one), in bytes asked of the heap (measured: tests/table_cap.rs): 1.0 x the table for one track and 2.0 x
+    /// for several when a file states its counts at once; at most 3.1 x for a table gathered fragment by fragment or block
+    /// by block. So `table_max = room / 4`; `room / 5` on a heap that rounds a block up to a power of two (by arithmetic).
+    /// A paged table ([`OpenOptions::paged_table`]) is not held and is not charged. Above 1 GiB ([`crate::TABLE_MAX`]
+    /// samples) it has no effect.
+    pub table_max: u64,
     /// SR1476: the pages of 32 KiB a paged table keeps per list per track between reads ([`crate::table_at::PAGE_CACHE`]).
     pub page_cache: u32,
 }
@@ -126,14 +140,15 @@ pub const LAST_SCAN: u64 = 8 << 20;
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE }
+        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, table_max: TABLE_CAP, page_cache: crate::table_at::PAGE_CACHE }
     }
 }
 
 /// TABLE-DEFAULT (LEDGER SR1509): the options of an open over bytes in hand (`Demuxer::open*` over a `Vec`): the table is
 /// expanded whole, as before the default turned paged (the bytes are held anyway; nothing to page).
+/// STRIATABLECAP (SR1580): these opens take no options, so their table keeps the old ceiling, 1 GiB, now over all tracks.
 pub(crate) fn mem_opts() -> OpenOptions {
-    OpenOptions { paged_table: false, ..OpenOptions::default() }
+    OpenOptions { paged_table: false, table_max: u64::MAX, ..OpenOptions::default() }
 }
 
 /// THE loop over the contract: `buf` filled from `offset`, in [`READ_AHEAD`] asks, short reads looped. The range is
@@ -196,6 +211,7 @@ pub(crate) struct Fetch<'a> {
     mem: Option<&'a [u8]>,
     len: usize,
     head_max: u64,
+    room: crate::Room,
     win_at: usize,
     win: Vec<u8>,
 }
@@ -203,15 +219,17 @@ pub(crate) struct Fetch<'a> {
 impl<'a> Fetch<'a> {
     /// Over bytes in hand (the slice API: chapters, probe).
     pub(crate) fn slice(b: &'a [u8]) -> Fetch<'a> {
-        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, win_at: 0, win: Vec::new() }
+        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, room: crate::Room::new(0, u64::MAX), win_at: 0, win: Vec::new() }
     }
-    /// Over a source: borrowed when it is one slice, else through the window.
-    pub(crate) fn source(src: &'a dyn ReadAt, head_max: u64) -> Result<Fetch<'a>, Error> {
+    /// Over a source: borrowed when it is one slice, else through the window. `held`: the samples the demuxer already
+    /// keeps while this parse adds more (STRIATABLECAP SR1580: the table's room is what is left).
+    pub(crate) fn source(src: &'a dyn ReadAt, opts: &OpenOptions, held: usize) -> Result<Fetch<'a>, Error> {
+        let (head_max, room) = (opts.head_max, crate::Room::new(held, opts.table_max));
         if let Some(b) = src.as_slice() {
-            return Ok(Fetch::slice(b));
+            return Ok(Fetch { room, ..Fetch::slice(b) });
         }
         let len = usize::try_from(src.len()).map_err(|_| Error::TooBig { what: "file", asked: src.len(), cap: usize::MAX as u64 })?;
-        Ok(Fetch { src: Some(src), mem: None, len, head_max, win_at: 0, win: Vec::new() })
+        Ok(Fetch { src: Some(src), mem: None, len, head_max, room, win_at: 0, win: Vec::new() })
     }
     pub(crate) fn len(&self) -> usize {
         self.len
@@ -219,6 +237,10 @@ impl<'a> Fetch<'a> {
     /// The open's cap on one element read whole.
     pub(crate) fn head_max(&self) -> u64 {
         self.head_max
+    }
+    /// STRIATABLECAP (SR1580): the room this parse has for samples.
+    pub(crate) fn room(&self) -> crate::Room {
+        self.room
     }
     /// True over bytes in hand: every check that costs a read stays eager there.
     pub(crate) fn is_mem(&self) -> bool {
@@ -395,7 +417,7 @@ impl crate::Demuxer {
         }
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,
-            None if self.lazy.is_some() => match self.read_span(0) {
+            None if self.lazy.is_some() => match self.read_span(0, 0) {
                 Ok(per) => match per.get(track_index).and_then(|v| v.first()) {
                     Some(s) => *s,
                     None => return Ok(None),

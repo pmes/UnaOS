@@ -83,7 +83,7 @@ pub enum Chapters {
 /// record's, [`crate::Demuxer::walked_past`]) or the Cues' last Cluster say they end; else [`Chapters::NotYet`]. MP4: the
 /// top level up to the `moov`, its `udta/chpl`, else the chapter track it names (its samples, the `moof`s walked for them).
 pub fn chapters_at(src: &dyn crate::ReadAt, clusters_end: Option<u64>) -> Result<Chapters, crate::Error> {
-    let mut f = crate::at::Fetch::source(src, crate::OpenOptions::default().head_max)?;
+    let mut f = crate::at::Fetch::source(src, &crate::OpenOptions::default(), 0)?;
     let kind = crate::probe(f.get(0, f.len().min(8))?);
     match kind {
         Some(crate::Format::Mp4) => crate::mp4::chapters_in(&mut f).map(Chapters::Read),
