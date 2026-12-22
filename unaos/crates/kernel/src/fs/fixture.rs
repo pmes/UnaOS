@@ -111,6 +111,27 @@ pub fn marked_make(fs: &FatFs, name: &str, tag: &str) -> Result<u32, FatError> {
     }
 }
 
+/// Take out root folder `name` when nothing is in it, or only a zero-length [`MARK`]: what a power cut leaves between the
+/// folder's create and its marker's first byte, or between the marker's delete and the folder's. It holds nothing of the
+/// person's, and `remove_dir` itself refuses a folder with an entry in it. True when it is gone.
+pub fn take_vacant(fs: &FatFs, name: &str) -> bool {
+    let Ok((de, _, _)) = fs.locate_in_dir(0, name) else { return false };
+    let c = de.first_cluster();
+    if !de.is_dir || c < 2 {
+        return false;
+    }
+    let Ok(list) = fs.read_dir(c) else { return false };
+    let mut mark = false;
+    for e in list.iter().filter(|e| e.name() != "." && e.name() != "..") {
+        if mark || e.is_dir || e.size != 0 || !e.name().eq_ignore_ascii_case(MARK) {
+            return false;
+        }
+        mark = true;
+    }
+    let bare = !mark || fs.locate_in_dir(c, MARK).is_ok_and(|(m, l, o)| m.size == 0 && fs.delete_located(l, o, m.first_cluster()).is_ok());
+    bare && fs.remove_dir(0, name).is_ok()
+}
+
 /// Remove everything in folder `dir` of a marked folder (its marker stays unless `mark` is false). `forget(lba, off)` is
 /// asked about each file first: it drops what else is kept about the slot, and `false` leaves the file (still open).
 /// True when nothing is left.
@@ -137,8 +158,8 @@ fn empty_dir(fs: &FatFs, dir: u32, mark: bool, depth: u32, forget: &mut dyn FnMu
 }
 
 /// Root folder `name` for a fixture that works below the mount table: made with its marker, or, when a stopped run left
-/// it and the marker is `tag`'s, emptied and used again (`true`). `Err(reason)` is the SKIP's reason and nothing was
-/// touched: any other folder or file of that name, or a check that failed (never read as absent).
+/// it and the marker is `tag`'s, emptied and used again (`true`); an empty one ([`take_vacant`]) is made anew (`true`).
+/// `Err(reason)` is the SKIP's reason and nothing was touched: any other folder or file of that name, or a check that failed (never read as absent).
 pub fn marked_open(fs: &FatFs, name: &str, tag: &str, forget: &mut dyn FnMut(u64, u32) -> bool) -> Result<(u32, bool), String> {
     if let Some(v) = fs.write_veto() {
         return Err(alloc::format!("read-only path=/{} ({})", name, v));
@@ -150,6 +171,10 @@ pub fn marked_open(fs: &FatFs, name: &str, tag: &str, forget: &mut dyn FnMut(u64
         },
         Err(e) => Err(alloc::format!("folder-check-failed path=/{} err={:?}", name, e)),
         Ok(_) => match marked(fs, name, tag) {
+            None if take_vacant(fs, name) => match marked_make(fs, name, tag) {
+                Ok(c) => Ok((c, true)),
+                Err(e) => Err(alloc::format!("folder-not-made path=/{} err={:?}", name, e)),
+            },
             None => Err(alloc::format!("folder-exists path=/{} (no {} of this test in it) {}", name, MARK, LEFTOVER)),
             Some(c) if empty_dir(fs, c, true, 0, forget) => Ok((c, true)),
             Some(_) => Err(alloc::format!("leftover-not-emptied path=/{}", name)),
