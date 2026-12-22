@@ -215,7 +215,7 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize) -> (&'
         Ok((a, s)) => (a, Some(s)),
         Err(why) => {
             let leaf = path.rsplit('/').next().unwrap_or(path);
-            card(px, w, h, 0, path, false, &[alloc::format!("Quick Look can't show \"{}\": {}.", leaf, why)]);
+            card(px, w, h, 0, path, false, &[crate::fs::pathauth::says(&pathauth_core::NO_LOOK, leaf, why)]);
             serial_println!("[quarry] quicklook path={} via=refused ({})", path, why);
             return ("refused", String::from("-"));
         }

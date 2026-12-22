@@ -30,7 +30,7 @@
 //! (onto the other stack) under it again. The listing refresh re-takes `MODEL` afterwards, as `ops` does.
 
 use super::*;
-use crate::fs::vfs::{MountTable, KERNEL_PRINCIPAL};
+use crate::fs::pathauth::Actor;
 use core::sync::atomic::{AtomicU64, AtomicU8};
 
 /// The journal's depth (per session, RAM only).
@@ -131,11 +131,17 @@ fn mirror(j: &Journal) {
     TOP_REDO.store(j.redo.last().map_or(0, |e| e.verb.code()), Ordering::Relaxed);
 }
 
-fn mt() -> MountTable {
-    crate::shell::vfs_mount_table()
+/// QUARRYPRINCIPAL C6 (SR10298): undo and redo act as the person at the glass.
+fn mt() -> Result<Actor, &'static str> {
+    Actor::person().map_err(|w| w.word())
 }
 
-fn id_of(t: &MountTable, p: &str) -> Option<u64> {
+/// The object at `p` now, for the journal.
+fn id_now(p: &str) -> Option<u64> {
+    id_of(&mt().ok()?, p)
+}
+
+fn id_of(t: &Actor, p: &str) -> Option<u64> {
     t.stat(p).ok().and_then(|s| s.id)
 }
 
@@ -167,7 +173,7 @@ fn push_with(verb: Verb, from: &str, to: &str, inode: Option<u64>, members: Vec<
 pub fn rename(src: &str, dst: &str) -> Result<(), String> {
     ops::op_rename(src, dst)?;
     let verb = if parent(src).eq_ignore_ascii_case(&parent(dst)) { Verb::Rename } else { Verb::Move };
-    push(verb, src, dst, id_of(&mt(), dst));
+    push(verb, src, dst, id_now(dst));
     Ok(())
 }
 
@@ -175,14 +181,14 @@ pub fn rename(src: &str, dst: &str) -> Result<(), String> {
 pub fn copy(src: &str, dir: &str) -> Result<String, String> {
     let dst = ops::op_copy(src, dir)?;
     let verb = if parent(src).eq_ignore_ascii_case(dir) { Verb::Duplicate } else { Verb::Copy };
-    push(verb, src, &dst, id_of(&mt(), &dst));
+    push(verb, src, &dst, id_now(&dst));
     Ok(dst)
 }
 
 /// A new folder at `path` (`ops::op_mkdir`).
 pub fn mkdir(path: &str) -> Result<(), String> {
     ops::op_mkdir(path)?;
-    push(Verb::NewFolder, "-", path, id_of(&mt(), path));
+    push(Verb::NewFolder, "-", path, id_now(path));
     Ok(())
 }
 
@@ -267,7 +273,7 @@ pub fn restore(name: &str) -> Result<String, String> {
 
 /// `true` = the inverse (undo), `false` = the verb again (redo). `Err(why)` = it no longer applies.
 fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
-    let t = mt();
+    let t = mt()?;
     let same = |p: &str, id: Option<u64>| match (id, id_of(&t, p)) {
         (Some(a), Some(b)) => a == b,
         _ => true,
@@ -319,7 +325,7 @@ fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
                 if full {
                     return Err("not-empty");
                 }
-                t.remove_dir(&e.to, KERNEL_PRINCIPAL).map_err(|_| "remove-failed")
+                t.remove_dir(&e.to).map_err(|_| "remove-failed")
             } else {
                 if t.stat(&e.to).is_ok() {
                     return Err("occupied");
@@ -395,6 +401,8 @@ fn why_text(why: &str) -> &'static str {
         "not-in-trash" => "the Trash no longer holds it",
         "trash-refused" => "the Trash refused it",
         "nothing" => "there is nothing to undo",
+        "screen" => pathauth_core::GlassWhy::Screen.clause(),
+        "no-session" => pathauth_core::GlassWhy::NoSession.clause(),
         "not-latest" => "a later change came after it",
         _ => "the file system refused it",
     }

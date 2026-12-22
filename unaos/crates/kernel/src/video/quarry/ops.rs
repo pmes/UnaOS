@@ -15,33 +15,31 @@
 //! held; the refresh re-takes `MODEL` afterwards.
 
 use super::*;
-use crate::fs::vfs::{MountTable, VfsError, KERNEL_PRINCIPAL};
+use crate::fs::pathauth::{says, says_dialog, Actor};
+use crate::fs::vfs::VfsError;
+use pathauth_core::{Says, NOT_CHANGED, NOT_COPIED, NOT_TRASHED};
 use core::sync::atomic::AtomicBool;
 
-const P: &str = KERNEL_PRINCIPAL;
 const MAX_TREE_DEPTH: usize = 6;
 const COPY_CHUNK: usize = 32 * 1024;
 
-fn mt() -> MountTable {
-    crate::shell::vfs_mount_table()
+/// QUARRYPRINCIPAL C6 (SR10298): every change is made as the person at the glass.
+fn mt() -> Result<Actor, String> {
+    Actor::at_glass()
 }
 
 fn err_s(e: VfsError) -> String {
-    alloc::format!("{:?}", e)
+    String::from(Actor::words(&e))
 }
 
 // ── namespace (DIRNS) ───────────────────────────────────────────────────────────────────────────
 
 /// The session user's name, when there is one.
 fn session_user() -> Option<String> {
-    #[cfg(all(target_arch = "x86_64", feature = "login"))]
-    {
-        let mut b = [0u8; 32];
-        let n = crate::arch::x86_64::syscall::session_name(&mut b)?;
-        return core::str::from_utf8(&b[..n]).ok().map(String::from);
-    }
-    #[allow(unreachable_code)]
-    None
+    // QUARRYPRINCIPAL C6 (SR10298): from the session's full principal, on both arches (it was x86's alone, and the fence
+    // on aarch64 was all of /home). The fence words a refusal; the volume decides.
+    let p = crate::fs::pathauth::session_principal()?;
+    p.strip_prefix("user:").and_then(|r| r.rsplit_once('#')).map(|(n, _)| String::from(n))
 }
 
 /// The folder every op is confined to: `/home/<user>`, or `/home` with no session.
@@ -83,40 +81,40 @@ fn valid_name(n: &str) -> Result<(), String> {
 
 // ── the op bodies ───────────────────────────────────────────────────────────────────────────────
 
-fn exists(t: &MountTable, p: &str) -> bool {
+fn exists(t: &Actor, p: &str) -> bool {
     t.stat(p).is_ok()
 }
 
 pub fn op_mkdir(path: &str) -> Result<(), String> {
     ns_check(path, false)?;
     valid_name(&leaf(path))?;
-    let t = mt();
+    let t = mt()?;
     if exists(&t, path) {
         return Err(String::from("exists"));
     }
-    t.create(path, NodeKind::Dir, P).map(|_| ()).map_err(err_s)
+    t.create(path, NodeKind::Dir).map(|_| ()).map_err(err_s)
 }
 
 pub fn op_rename(src: &str, dst: &str) -> Result<(), String> {
     ns_check(src, false)?;
     ns_check(dst, false)?;
     valid_name(&leaf(dst))?;
-    let t = mt();
+    let t = mt()?;
     if exists(&t, dst) {
         return Err(String::from("exists"));
     }
     let before = crate::fs::fat::sector_write_count(); // LFNMV2 — the same counter line the shell's `mv` prints
-    let r = t.rename(src, dst, P);
+    let r = t.rename(src, dst);
     if crate::fs::fat::is_long_name(&leaf(dst)) {
         serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", src, dst, r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(before));
     }
     r.map_err(err_s)
 }
 
-fn delete_tree(t: &MountTable, path: &str, depth: usize) -> Result<(), String> {
+fn delete_tree(t: &Actor, path: &str, depth: usize) -> Result<(), String> {
     let st = t.stat(path).map_err(err_s)?;
     if matches!(st.kind, NodeKind::File) {
-        return t.unlink(path, P).map_err(err_s);
+        return t.unlink(path).map_err(err_s);
     }
     if depth > MAX_TREE_DEPTH {
         return Err(String::from("too-deep"));
@@ -127,21 +125,21 @@ fn delete_tree(t: &MountTable, path: &str, depth: usize) -> Result<(), String> {
         }
         delete_tree(t, &join(path, &e.name), depth + 1)?;
     }
-    t.remove_dir(path, P).map_err(err_s)
+    t.remove_dir(path).map_err(err_s)
 }
 
 pub fn op_delete(path: &str) -> Result<(), String> {
     ns_check(path, false)?;
-    delete_tree(&mt(), path, 0)
+    delete_tree(&mt()?, path, 0)
 }
 
-fn copy_tree(t: &MountTable, src: &str, dst: &str, depth: usize) -> Result<(), String> {
+fn copy_tree(t: &Actor, src: &str, dst: &str, depth: usize) -> Result<(), String> {
     let st = t.stat(src).map_err(err_s)?;
     if matches!(st.kind, NodeKind::Dir) {
         if depth > MAX_TREE_DEPTH {
             return Err(String::from("too-deep"));
         }
-        t.create(dst, NodeKind::Dir, P).map_err(err_s)?;
+        t.create(dst, NodeKind::Dir).map_err(err_s)?;
         for e in t.read_dir(src).map_err(err_s)? {
             if e.name == "." || e.name == ".." {
                 continue;
@@ -150,14 +148,14 @@ fn copy_tree(t: &MountTable, src: &str, dst: &str, depth: usize) -> Result<(), S
         }
         return Ok(());
     }
-    t.create(dst, NodeKind::File, P).map_err(err_s)?;
+    t.create(dst, NodeKind::File).map_err(err_s)?;
     let mut off = 0u64;
     loop {
         let chunk = t.read(src, off, COPY_CHUNK).map_err(err_s)?;
         if chunk.is_empty() {
             break;
         }
-        let n = t.write(dst, off, &chunk, P).map_err(err_s)?;
+        let n = t.write(dst, off, &chunk).map_err(err_s)?;
         if n != chunk.len() {
             return Err(String::from("short-write"));
         }
@@ -167,7 +165,7 @@ fn copy_tree(t: &MountTable, src: &str, dst: &str, depth: usize) -> Result<(), S
 }
 
 /// `<stem>-copy<.ext>`, then `-copy2`.. until the name is free in `dir`.
-fn unique_name(t: &MountTable, dir: &str, name: &str) -> String {
+fn unique_name(t: &Actor, dir: &str, name: &str) -> String {
     if !exists(t, &join(dir, name)) {
         return String::from(name);
     }
@@ -188,7 +186,7 @@ fn unique_name(t: &MountTable, dir: &str, name: &str) -> String {
 pub fn op_copy(src: &str, dir: &str) -> Result<String, String> {
     ns_check(dir, true)?;
     ns_check(src, true)?;
-    let t = mt();
+    let t = mt()?;
     if starts_ci(dir, src) {
         return Err(String::from("into-itself"));
     }
@@ -214,6 +212,28 @@ fn refuse_notice(why: &str) {
     #[cfg(feature = "login")]
     let _ = crate::video::dialog::notice(b"Quarry", why.as_bytes()); // DIALOG2 (B404): THE router — sorted error -> dialog, information -> toast
     let _ = why;
+}
+
+/// QUARRYPRINCIPAL C6 (SR10298): an op's token as a clause a person reads.
+fn clause(e: &str) -> &str {
+    match e {
+        "exists" => pathauth_core::WHY_TAKEN,
+        "bad-name" => "that name can't be used",
+        "too-deep" => "it holds too many folders inside each other",
+        "into-itself" => "a folder can't go into itself",
+        "short-write" => pathauth_core::WHY_DISK,
+        e => e,
+    }
+}
+
+/// A change that was refused: the sentence in the status line, and in a dialog when `ask` or when who may act is the reason.
+fn not_done(s: &Says, path: &str, e: &str, ask: bool) {
+    let l = leaf(path);
+    let why = clause(e);
+    if ask || [pathauth_core::WHY_PERMISSION, pathauth_core::WHY_DOUBT].contains(&why) || e.starts_with("files are") || e.starts_with("the home") || e.starts_with("a path") {
+        refuse_notice(&says_dialog(s, &l, why));
+    }
+    say(says(s, &l, why));
 }
 
 // ── UI state ────────────────────────────────────────────────────────────────────────────────────
@@ -726,10 +746,7 @@ fn do_delete() {
     let r = op_delete(&path);
     log_op("delete", &path, "-", &r);
     if let Err(e) = &r {
-        if e.starts_with("files are") || e.starts_with("the home") || e.starts_with("a path") {
-            refuse_notice(e);
-        }
-        say(alloc::format!("delete refused ({})", e));
+        not_done(&NOT_CHANGED, &path, e, false);
     }
     refresh(None);
 }
@@ -748,13 +765,13 @@ fn do_trash() {
     }
     undo::batch_begin();
     let mut moved: Vec<String> = Vec::new();
-    let mut refused: Option<String> = None;
+    let mut refused: Option<(String, String)> = None;
     for p in paths.iter() {
         match undo::trash(p) {
             Ok(n) => moved.push(n),
             Err(e) => {
                 if refused.is_none() {
-                    refused = Some(e);
+                    refused = Some((p.clone(), e));
                 }
             }
         }
@@ -763,11 +780,11 @@ fn do_trash() {
     if !moved.is_empty() {
         super::dragdrop::marks_clear();
     }
-    if let Some(e) = &refused {
-        refuse_notice(e);
+    if let Some((p, e)) = &refused {
+        not_done(&NOT_TRASHED, p, e, true);
     }
     match (moved.len(), refused) {
-        (0, Some(e)) => say(alloc::format!("trash refused ({})", e)),
+        (0, Some(_)) => {}
         (0, None) => {}
         (1, _) => say(alloc::format!("moved to Trash as {}", moved[0])),
         (k, _) => say(alloc::format!("moved {} items to Trash", k)),
@@ -777,7 +794,7 @@ fn do_trash() {
 
 fn do_show_trash() {
     let td = crate::fs::trash::trash_dir();
-    if mt().stat(&td).is_err() {
+    if !mt().is_ok_and(|t| t.stat(&td).is_ok()) {
         refuse_notice("the Trash is empty (nothing has been trashed yet)");
         return;
     }
@@ -857,10 +874,7 @@ fn do_paste() {
     };
     log_op("paste", &src, &dst, &res);
     if let Err(e) = &res {
-        if e.starts_with("files are") || e.starts_with("a path") {
-            refuse_notice(e);
-        }
-        say(alloc::format!("paste refused ({})", e));
+        not_done(&NOT_COPIED, &c, e, false);
         refresh(None);
     } else {
         refresh(Some(&leaf(&dst)));
@@ -870,7 +884,7 @@ fn do_paste() {
 fn do_info() {
     let Some((c, path, _)) = selection() else { return };
     super::getinfo::open(&path); // ATTRCOLUMNS (B402): Get Info — every attribute, typed, with its change time
-    let t = mt();
+    let Ok(t) = mt() else { return };
     let (kind, size) = match t.stat(&path) {
         Ok(st) => (if matches!(st.kind, NodeKind::Dir) { "folder" } else { "file" }, st.size),
         Err(e) => {
@@ -934,10 +948,7 @@ fn commit_edit() {
             let r = crate::video::quarry::undo::rename(&src, &dst);
             log_op("rename", &src, &dst, &r);
             if let Err(why) = &r {
-                if why.starts_with("files are") || why.starts_with("a path") {
-                    refuse_notice(why);
-                }
-                say(alloc::format!("rename refused ({})", why));
+                not_done(&NOT_CHANGED, &src, why, false);
                 refresh(None);
             } else {
                 refresh(Some(&leaf(&dst)));
@@ -949,10 +960,7 @@ fn commit_edit() {
             let r = crate::video::quarry::undo::mkdir(&dst);
             log_op("mkdir", "-", &dst, &r);
             if let Err(why) = &r {
-                if why.starts_with("files are") || why.starts_with("a path") {
-                    refuse_notice(why);
-                }
-                say(alloc::format!("new folder refused ({})", why));
+                not_done(&NOT_CHANGED, &c, why, false);
                 refresh(None);
             } else {
                 refresh(Some(&leaf(&dst)));
@@ -1030,7 +1038,7 @@ pub fn action(a: crate::video::keymap::Action) -> bool {
 
 // ── the fixture ─────────────────────────────────────────────────────────────────────────────────
 
-fn listed(t: &MountTable, dir: &str, name: &str) -> Option<u64> {
+fn listed(t: &Actor, dir: &str, name: &str) -> Option<u64> {
     t.read_dir(dir).ok()?.into_iter().find(|e| e.name.eq_ignore_ascii_case(name)).map(|e| e.size)
 }
 
@@ -1038,12 +1046,12 @@ fn listed(t: &MountTable, dir: &str, name: &str) -> Option<u64> {
 /// scratch folder under the user's home and VERIFIES BY LISTING; two refusals (outside the namespace,
 /// the home itself) prove the DIRNS rule.
 pub fn selftest() {
-    let t = mt();
+    let t = Actor::kernel();
     let base = home_base();
     let scratch = join(&base, "QOPSTMP");
     let _ = delete_tree(&t, &scratch, 0);
     if !exists(&t, &base) {
-        let _ = t.create(&base, NodeKind::Dir, P);
+        let _ = t.create(&base, NodeKind::Dir);
     }
     let (mut ok, mut refused) = (0u32, 0u32);
     // mkdir
@@ -1060,7 +1068,7 @@ pub fn selftest() {
     // rename (long name: the LFN round trip)
     let a = join(&scratch, "A.TXT");
     let long = "quarry long name file.txt";
-    let _ = t.create(&a, NodeKind::File, P).and_then(|_| t.write(&a, 0, b"hello", P));
+    let _ = t.create(&a, NodeKind::File).and_then(|_| t.write(&a, 0, b"hello"));
     let dst = join(&scratch, long);
     let rn = op_rename(&a, &dst);
     log_op("rename", &a, &dst, &rn);
@@ -1194,40 +1202,7 @@ pub fn key_char_fixture(chars: &[char]) -> Option<String> {
 
 /// QUARRYVERSIONS (B732): the native volume's path for the mount-table `path`, or `None` when another volume claims it.
 pub fn native_path(path: &str) -> Option<String> {
-    let t = mt();
-    let (b, rel) = t.resolve(path).ok()?;
-    if b.volume_name() != "native" {
-        return None;
-    }
-    let v = b.on_volume(rel);
-    Some(if v.is_empty() { String::from("/") } else if v.starts_with('/') { v } else { alloc::format!("/{}", v) })
-}
-
-#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn ver_list(np: &str) -> Option<Vec<(u64, u64, u64)>> {
-    crate::fs::unafs::versions(np).map(|v| v.iter().map(|i| (i.seq, i.mtime, i.size)).collect())
-}
-#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn ver_read(np: &str, n: usize) -> Option<Vec<u8>> {
-    crate::fs::unafs::read_version(np, n)
-}
-#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn ver_restore(np: &str, n: usize) -> Result<(), &'static str> {
-    // RESTORERESULT (SR161): the ONE restore path (`fs::unafs::restore_version`: the restore, the discard of a failed
-    // one inside the hold, crawl B 10) returns the crate's error; `restore_refusal` is the one place it becomes text.
-    crate::fs::unafs::restore_version(np, n).map_err(|e| restore_refusal(&e).unwrap_or(REFUSED_OTHER))
-}
-#[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
-fn ver_list(_: &str) -> Option<Vec<(u64, u64, u64)>> {
-    None
-}
-#[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
-fn ver_read(_: &str, _: usize) -> Option<Vec<u8>> {
-    None
-}
-#[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
-fn ver_restore(_: &str, _: usize) -> Result<(), &'static str> {
-    Err(REFUSED_OTHER)
+    mt().ok()?.native_path(path)
 }
 
 /// QVBAR: the reasons a version row is greyed and its Restore toasted — the crate's two named refusals.
@@ -1272,14 +1247,11 @@ fn refused_toast(path: &str, seq: u64, why: &str) {
 
 /// QUARRYVERSIONS (B732): the versions of the file at `path`, newest first, as `(seq, replaced-at unix s, size)`.
 pub fn version_rows(path: &str) -> Result<Vec<(u64, u64, u64)>, &'static str> {
-    let np = native_path(path).ok_or("this volume keeps none")?;
-    ver_list(&np).ok_or("unreadable")
-}
-
-/// The ring index of the version stamped `seq` and its replaced-at time.
-fn version_at(np: &str, seq: u64) -> Result<(usize, u64), String> {
-    let rows = ver_list(np).ok_or_else(|| String::from("the versions are unreadable"))?;
-    rows.iter().position(|r| r.0 == seq).map(|n| (n, rows[n].1)).ok_or_else(|| String::from("that version is no longer kept"))
+    let a = Actor::person().map_err(|w| w.clause())?;
+    a.versions(path).map_err(|e| match e {
+        VfsError::Unsupported => "this volume keeps none",
+        e => a.why(path, &e),
+    })
 }
 
 /// The date a person reads for a version.
@@ -1287,12 +1259,26 @@ pub fn version_date(unix: u64) -> String {
     if unix == 0 { String::from("an unknown date") } else { crate::clock::locale::fmt_stamp(crate::clock::locale::Painter::Quarry, unix) }
 }
 
+/// The version is found, asked for and put back in one hold of the volume (`unafs::restore_version_as`).
+fn restore_as(a: &Actor, path: &str, seq: u64) -> Result<u64, String> {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    return a.restore_version(path, seq).map_err(|e| match e {
+        crate::fs::unafs::RestoreErr::Vfs(VfsError::Unsupported) => String::from("this volume keeps no versions"),
+        crate::fs::unafs::RestoreErr::Vfs(e) => String::from(a.why(path, &e)),
+        crate::fs::unafs::RestoreErr::Gone => String::from("that version is no longer kept"),
+        crate::fs::unafs::RestoreErr::Fs(e) => String::from(restore_refusal(&e).unwrap_or(REFUSED_OTHER)),
+    });
+    #[allow(unreachable_code)]
+    {
+        let _ = (a, path, seq);
+        Err(String::from(REFUSED_OTHER))
+    }
+}
+
 /// QUARRYVERSIONS (B732): make the version stamped `seq` the contents of `path` again. Returns its replaced-at time.
 pub fn op_restore_version(path: &str, seq: u64) -> Result<u64, String> {
     ns_check(path, false)?;
-    let np = native_path(path).ok_or_else(|| String::from("this volume keeps no versions"))?;
-    let (n, when) = version_at(&np, seq)?;
-    ver_restore(&np, n).map_err(String::from)?; // QVBAR: the refusal's reason, not a bare `false`
+    let when = restore_as(&mt()?, path, seq)?;
     let _ = crate::fs::ns_bump(Ok::<(), ()>(())); // the bytes changed behind the VFS write dispatch: a listing change
     Ok(when)
 }
@@ -1305,14 +1291,16 @@ pub fn versions_scratch() -> String {
 /// QUARRYVERSIONS (B732): write the version stamped `seq` of `path` to the scratch folder; returns the copy's path.
 pub fn op_open_version(path: &str, seq: u64) -> Result<String, String> {
     ns_check(path, false)?;
-    let np = native_path(path).ok_or_else(|| String::from("this volume keeps no versions"))?;
-    let (n, _) = version_at(&np, seq)?;
-    let bytes = ver_read(&np, n).ok_or_else(|| String::from("the version is unreadable"))?;
-    let t = mt();
+    let t = mt()?;
+    let bytes = t.read_version(path, seq).map_err(|e| match e {
+        VfsError::Unsupported => String::from("this volume keeps no versions"),
+        VfsError::NoSuchPath => String::from("that version is no longer kept"),
+        e => String::from(t.why(path, &e)),
+    })?;
     let (td, dir) = (crate::fs::trash::trash_dir(), versions_scratch());
     for d in [&td, &dir] {
         if !exists(&t, d) {
-            t.create(d, NodeKind::Dir, P).map_err(err_s)?;
+            t.create(d, NodeKind::Dir).map_err(err_s)?;
         }
     }
     let name = leaf(path);
@@ -1321,7 +1309,7 @@ pub fn op_open_version(path: &str, seq: u64) -> Result<String, String> {
         _ => alloc::format!("{} (version {})", name, seq),
     };
     let dst = join(&dir, &copy);
-    t.put_file(&dst, &bytes, P).map_err(err_s)?; // VFSPUTSWEEP (B983)
+    t.put_file(&dst, &bytes).map_err(err_s)?; // VFSPUTSWEEP (B983)
     Ok(dst)
 }
 
@@ -1365,8 +1353,8 @@ pub fn version_press(path: &str, seq: u64, restore: bool) {
                     refused_toast(path, seq, why);
                 }
                 None => {
-                    refuse_notice(&e);
-                    say(alloc::format!("restore refused ({})", e));
+                    refuse_notice(&alloc::format!("The version wasn't restored:\n{}.", e));
+                    say(alloc::format!("The version wasn't restored: {}.", e));
                 }
             },
         }
@@ -1380,8 +1368,8 @@ pub fn version_press(path: &str, seq: u64, restore: bool) {
                 run_act(super::openers::act(opener, copy, mime));
             }
             Err(e) => {
-                refuse_notice(&e);
-                say(alloc::format!("open refused ({})", e));
+                refuse_notice(&says_dialog(&pathauth_core::NOT_OPENED, &leaf(path), &e));
+                say(says(&pathauth_core::NOT_OPENED, &leaf(path), &e));
             }
         }
     }

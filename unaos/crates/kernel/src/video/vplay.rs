@@ -2433,7 +2433,7 @@ pub fn edl_stem(path: &str) -> &str {
 /// export.rs `write_file`; the bytes written, or `refused(<why>)`.
 fn edit_save(path: &str, tl: &timeline_core::Timeline) -> String {
     match timeline_core::edl::write(tl, edl_stem(path)) {
-        Ok(text) => match super::export::write_file(path, text.as_bytes()) {
+        Ok(text) => match job_actor().and_then(|a| super::export::write_file(&a, path, text.as_bytes())) {
             Ok(n) => alloc::format!("{}", n),
             Err(e) => alloc::format!("refused({})", e),
         },

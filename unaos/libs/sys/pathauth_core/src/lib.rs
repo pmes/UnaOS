@@ -949,7 +949,57 @@ pub const CARD_IN_USE: Notice = Notice {
     surface: Surface::Dialog,
     fill: ("", 0),
 };
-pub const NOTICES: [&Notice; 7] = [&HOME_CLOSED, &HOME_CLOSED_STANDING, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE];
+// QUARRYPRINCIPAL C6 (SR10298): what a login says when the logout before it stopped a job. "removed" only after an unlink
+// that succeeded; "stopped" alone when the job had made no file.
+const fn stopped(title: &'static str, text: &'static str) -> Notice {
+    Notice { title, text, surface: Surface::Toast, fill: ("", 0) }
+}
+pub const EXPORT_STOPPED: Notice = stopped("Export stopped", "An export was stopped when you logged out.");
+pub const EXPORT_REMOVED: Notice = stopped("Export stopped", "You logged out; the unfinished file was removed.");
+pub const EXPORT_KEPT: Notice = stopped("Export stopped", "You logged out; the unfinished file was kept.");
+pub const SHOT_STOPPED: Notice = stopped("Screenshot stopped", "A screenshot was stopped when you logged out.");
+pub const SHOT_REMOVED: Notice = stopped("Screenshot stopped", "You logged out; the unfinished file was removed.");
+pub const SHOT_KEPT: Notice = stopped("Screenshot stopped", "You logged out; the unfinished file was kept.");
+
+pub const NOTICES: [&Notice; 13] = [
+    &HOME_CLOSED, &HOME_CLOSED_STANDING, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE,
+    &EXPORT_STOPPED, &EXPORT_REMOVED, &EXPORT_KEPT, &SHOT_STOPPED, &SHOT_REMOVED, &SHOT_KEPT,
+];
+
+/// A refusal that names one file: `<before>"<leaf>"<after>: <why>.` On one line in a status bar; in a dialog the clause
+/// goes on the second line and the name is cut to [`Says::room`].
+pub struct Says {
+    pub before: &'static str,
+    pub after: &'static str,
+}
+impl Says {
+    /// The most characters of the name a dialog's first line takes.
+    pub const fn room(&self) -> usize {
+        DIALOG_LINE - 3 - self.before.len() - self.after.len()
+    }
+}
+pub const NOT_CHANGED: Says = Says { before: "", after: " wasn't changed" };
+pub const NOT_TRASHED: Says = Says { before: "", after: " wasn't moved to the Trash" };
+pub const NOT_SAVED: Says = Says { before: "", after: " wasn't saved" };
+pub const NOT_COPIED: Says = Says { before: "Nothing was copied to ", after: "" };
+pub const NOT_OPENED: Says = Says { before: "", after: " can't be opened" };
+pub const NOT_PLAYED: Says = Says { before: "", after: " can't be played" };
+pub const NOT_LISTED: Says = Says { before: "You can't see what's in ", after: "" };
+pub const NO_LOOK: Says = Says { before: "Quick Look can't show ", after: "" };
+pub const NO_INFO: Says = Says { before: "Info about ", after: " isn't available" };
+pub const NOT_EXPORTED: Says = Says { before: "The export wasn't saved to ", after: "" };
+pub const SAYS: [&Says; 10] = [&NOT_CHANGED, &NOT_TRASHED, &NOT_SAVED, &NOT_COPIED, &NOT_OPENED, &NOT_PLAYED, &NOT_LISTED, &NO_LOOK, &NO_INFO, &NOT_EXPORTED];
+
+/// Every clause that says why.
+pub const WHY_PERMISSION: &str = "you don't have permission";
+pub const WHY_DOUBT: &str = "its permissions could not be checked";
+pub const WHY_ABSENT: &str = "it is not there";
+pub const WHY_VOLUME: &str = "this volume does not allow it";
+pub const WHY_FOLDER: &str = "it is a folder";
+pub const WHY_NOT_FOLDER: &str = "it is not a folder";
+pub const WHY_TAKEN: &str = "the name is taken";
+pub const WHY_DISK: &str = "the disk refused it";
+pub const WHYS: [&str; 8] = [WHY_PERMISSION, WHY_DOUBT, WHY_ABSENT, WHY_VOLUME, WHY_FOLDER, WHY_NOT_FOLDER, WHY_TAKEN, WHY_DISK];
 
 /// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
 pub fn notice_fits(n: &Notice) -> bool {
@@ -1025,6 +1075,12 @@ mod tests {
     /// Review dfa26850e C3: every notice fits the surface that shows it (nothing is cut).
     #[test]
     fn c3_every_notice_fits_its_surface() {
+        for s in SAYS {
+            assert!(s.room() >= 24, "{}...{}", s.before, s.after);
+        }
+        for w in WHYS.iter().copied().chain([GlassWhy::Screen.clause(), GlassWhy::NoSession.clause()]) {
+            assert!(w.is_ascii() && w.len() < TOAST_LINE, "{}", w);
+        }
         for n in NOTICES {
             assert!(notice_fits(n), "{:?} \"{}\" does not fit: {}", n.surface, n.title, n.text);
             assert!(n.fill.0.is_empty() || n.text.contains(n.fill.0), "\"{}\" has no {}", n.title, n.fill.0);

@@ -930,7 +930,7 @@ fn open_file(path: &str, dir: bool) -> String {
     });
     let (mime, opener) = match asked {
         Ok(t) => t,
-        Err(why) => return alloc::format!("\"{}\" can't be opened: {}.", path.rsplit('/').next().unwrap_or(path), why),
+        Err(why) => return crate::fs::pathauth::says(&pathauth_core::NOT_OPENED, &path.rsplit('/').next().unwrap_or(path), why),
     };
     let eff = super::quarry::live::openers::effective(&opener, path);
     if eff == "none" {

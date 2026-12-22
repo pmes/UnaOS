@@ -4877,14 +4877,12 @@ fn hw_report_text(c: &crate::hw::Census) -> String {
 }
 
 /// HWTAB2 (B759): write the report through the VFS (VFSPUTSWEEP B983: `MountTable::put_file_atomic`, `.new` written, read
-/// back and swapped). `Ok((path, bytes))`, or the refusal as `-E<errno>`.
+/// back and swapped). `Ok((path, bytes))`, or why not, as a clause.
 fn hw_report_write(c: &crate::hw::Census) -> Result<(String, usize), String> {
-    use crate::fs::vfs::KERNEL_PRINCIPAL as P;
     let path = hw_report_path();
     let body = hw_report_text(c);
-    let why = |e: crate::fs::vfs::VfsError| alloc::format!("-E{}", crate::fs::attrsys::errno_of(&e).unsigned_abs());
-    let mt = crate::shell::vfs_mount_table();
-    mt.put_file_atomic(&path, body.as_bytes(), P).map_err(why)?;
+    let a = crate::fs::pathauth::Actor::at_glass()?; // QUARRYPRINCIPAL C6 (SR10298): as the person
+    a.put_file_atomic(&path, body.as_bytes()).map_err(|e| String::from(a.why(&path, &e)))?;
     Ok((path, body.len()))
 }
 
@@ -4899,7 +4897,7 @@ fn hw_report_save(c: &crate::hw::Census) -> (Result<(String, usize), String>, bo
         }
         Err(w) => {
             serial_println!("[hw] report path={} devices={} -> refused why={}", hw_report_path(), c.rows.len(), w);
-            ("Hardware report failed", w.clone(), alloc::format!("The report was not saved ({})", w))
+            ("Hardware report failed", alloc::format!("{}.", w), crate::fs::pathauth::says(&pathauth_core::NOT_SAVED, HW_REPORT_NAME, w))
         }
     };
     let toasted = super::toast::post(title.as_bytes(), body.as_bytes());

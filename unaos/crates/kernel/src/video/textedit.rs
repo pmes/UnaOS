@@ -461,25 +461,35 @@ fn run(op: Op) -> bool {
     true
 }
 
+/// The save's bytes, as the person at the glass (QUARRYPRINCIPAL C6, SR10298).
+fn write_as_person(path: &str, text: &[u8]) -> Result<(), String> {
+    use crate::fs::vfs::NodeKind;
+    let a = crate::fs::pathauth::Actor::at_glass()?;
+    if matches!(a.stat(path), Ok(s) if matches!(s.kind, NodeKind::Dir)) {
+        return Err(String::from(pathauth_core::WHY_FOLDER));
+    }
+    let pref = a.get_attr(path, crate::fs::assoc::PREFERRED_KEY).ok(); // FILETYPE (B307): the save re-creates the file; a per-file opener choice survives it
+    a.put_file_atomic(path, text).map_err(|e| String::from(a.why(path, &e)))?; // VFSPUTSWEEP (B983): `.new`, read back, swapped
+    if let Some(v) = pref { let _ = a.set_attr(path, crate::fs::assoc::PREFERRED_KEY, v); }
+    let _ = a.stamp_type(path, crate::fs::filetype::saved_text_type(path)); // FILETYPE (B307): a saved document is text/plain (QUARRY2: or the Markdown/JSON its name says)
+    Ok(())
+}
+
 /// The Ctrl-S path. Returns `(bytes, lines, edits)` written. `print`: emit the witness line.
 pub fn save(print: bool) -> Result<(usize, usize, usize), String> {
-    use crate::fs::vfs::NodeKind;
     let id = WIN.load(Ordering::Relaxed);
     let (path, text, edits) = {
         let g = STATE.lock();
         let st = g.as_ref().ok_or_else(|| String::from("no editor open"))?;
         (st.path.clone(), st.text.clone(), st.edits)
     };
-    let mt = crate::shell::vfs_mount_table();
-    if matches!(mt.stat(&path), Ok(s) if matches!(s.kind, NodeKind::Dir)) {
-        return Err(String::from("is a directory"));
+    let r = write_as_person(&path, &text);
+    if let Err(why) = &r {
+        #[cfg(feature = "login")]
+        let _ = crate::video::dialog::notice(b"Not saved", crate::fs::pathauth::says_dialog(&pathauth_core::NOT_SAVED, leaf_of(&path), why).as_bytes());
+        return Err(crate::fs::pathauth::says(&pathauth_core::NOT_SAVED, leaf_of(&path), why));
     }
-    let p = crate::fs::vfs::KERNEL_PRINCIPAL;
-    let pref = mt.get_attr(&path, crate::fs::assoc::PREFERRED_KEY, p).ok(); // FILETYPE (B307): the save re-creates the file; a per-file opener choice survives it
-    mt.put_file_atomic(&path, &text, p).map_err(|e| alloc::format!("write: {:?}", e))?; // VFSPUTSWEEP (B983): `.new`, read back, swapped
-    if let Some(v) = pref { let _ = mt.set_attr(&path, crate::fs::assoc::PREFERRED_KEY, v, p); }
     let off = text.len();
-    let _ = crate::fs::filetype::stamp_as_in(&mt, &path, crate::fs::filetype::saved_text_type(&path)); // FILETYPE (B307): a saved document is text/plain (QUARRY2: or the Markdown/JSON its name says)
     let lines = text.iter().filter(|&&b| b == b'\n').count() + (text.last().map_or(0, |&b| (b != b'\n') as usize));
     let retitle = {
         let mut g = STATE.lock();

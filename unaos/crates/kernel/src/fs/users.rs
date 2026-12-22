@@ -1020,7 +1020,7 @@ fn epoch_proof(name: &[u8]) -> &'static str {
 pub fn logout() -> (usize, usize) {
     // SECLOGIN M3: the session's programs are ENDED first (windows closed, then killed through the close
     // box's own path), THEN the stamps — a program cannot outlive the session that started it.
-    #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
+    stop_jobs(); #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
     {
         let mut s = SESSION_LOCAL.lock();
         s.1 = 0;
@@ -4768,4 +4768,79 @@ pub fn glasswit_create_reserved(name: &[u8], password: &[u8]) -> Result<u32, Use
     let r = create_user(name, password);
     RESERVED_PAST.store(false, core::sync::atomic::Ordering::Release);
     r
+}
+
+// ── QUARRYPRINCIPAL C6 (LEDGER SR10298): a logout ends the person's export and screenshot before anything else closes ──
+// They write as the person, so they are ended while the person's session still stands. Bounded: 2000 ms in total (a seat
+// decision the owner may overrule); one frame of a very large export can outlast it, and then the unfinished file is kept
+// and the notice says so. The outcome is told at that person's next login, from memory: a restart in between loses it.
+
+const STOP_BOUND_MS: u64 = 2000;
+/// The bound; `tests glassauth` sets 0 for its timed-out leg.
+static STOP_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(STOP_BOUND_MS);
+/// `(uid, notice)`: what to tell whom.
+static STOPPED: Mutex<alloc::vec::Vec<(u32, &'static pathauth_core::Notice)>> = Mutex::new(alloc::vec::Vec::new());
+
+/// Called first by [`logout`].
+fn stop_jobs() {
+    let uid = { let s = SESSION_LOCAL.lock(); if s.1 == 0 { return } s.2 };
+    let (g, dl) = (crate::fs::pathauth::session_gen(), crate::arch::ms() + STOP_MS.load(core::sync::atomic::Ordering::Relaxed));
+    let mut told: alloc::vec::Vec<&'static pathauth_core::Notice> = alloc::vec::Vec::new();
+    #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))]
+    {
+        use crate::fs::pathauth::Ended;
+        match crate::video::export::end_for_logout(g, dl) {
+            Some(Ended::NoFile) => told.push(&pathauth_core::EXPORT_STOPPED),
+            Some(Ended::Removed) => told.push(&pathauth_core::EXPORT_REMOVED),
+            Some(Ended::Kept) => told.push(&pathauth_core::EXPORT_KEPT),
+            None => {}
+        }
+    }
+    {
+        use crate::fs::pathauth::Ended;
+        match crate::video::prtscr::end_for_logout(g, dl) {
+            Some(Ended::NoFile) => told.push(&pathauth_core::SHOT_STOPPED),
+            Some(Ended::Removed) => told.push(&pathauth_core::SHOT_REMOVED),
+            Some(Ended::Kept) => told.push(&pathauth_core::SHOT_KEPT),
+            None => {}
+        }
+    }
+    if !told.is_empty() {
+        let mut t = STOPPED.lock();
+        for n in told {
+            t.retain(|r| r.0 != uid || r.1.title != n.title);
+            t.push((uid, n));
+        }
+    }
+}
+
+/// The login of the person whose job was ended says it, once.
+pub fn stopped_say() {
+    let uid = { let s = SESSION_LOCAL.lock(); if s.1 == 0 { return } s.2 };
+    let mine: alloc::vec::Vec<&'static pathauth_core::Notice> = {
+        let mut t = STOPPED.lock();
+        let m = t.iter().filter(|r| r.0 == uid).map(|r| r.1).collect();
+        t.retain(|r| r.0 != uid);
+        m
+    };
+    for n in mine {
+        serial_println!("[users] told uid={} \"{}\" \"{}\"", uid, n.title, n.text);
+        #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+        let _ = crate::video::toast::post(n.title.as_bytes(), n.text.as_bytes());
+    }
+}
+
+/// `tests glassauth`: the bound for the timed-out leg (`None` puts the real one back).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_stop_ms(ms: Option<u64>) {
+    STOP_MS.store(ms.unwrap_or(STOP_BOUND_MS), core::sync::atomic::Ordering::Relaxed);
+}
+
+/// `tests glassauth`: what the next login of `uid` would be told, taken.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_told(uid: u32) -> alloc::vec::Vec<&'static str> {
+    let mut t = STOPPED.lock();
+    let m = t.iter().filter(|r| r.0 == uid).map(|r| r.1.text).collect();
+    t.retain(|r| r.0 != uid);
+    m
 }

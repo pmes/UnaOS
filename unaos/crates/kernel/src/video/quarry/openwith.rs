@@ -64,7 +64,7 @@ pub fn open(path: &str, x: usize, y: usize) {
     let (a, (mime, rows, default)) = match got {
         Ok(t) => t,
         Err(why) => {
-            super::ops::say(alloc::format!("\"{}\" can't be opened: {}.", super::leaf(path), why));
+            super::ops::say(crate::fs::pathauth::says(&pathauth_core::NOT_OPENED, &super::leaf(path), why));
             return;
         }
     };

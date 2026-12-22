@@ -51,6 +51,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::fs::pathauth::{says, Actor, Ended, JobEnd};
 use demux_core::build;
 use h264enc_core::rgba::RgbaEncoder;
 use timeline_core::Timebase;
@@ -105,6 +106,8 @@ pub struct Report {
 /// One armed export: the job it rides, the encoder, the file being streamed and its video track, the progress.
 struct Exp {
     jid: u32,
+    /// Whose export this is (QUARRYPRINCIPAL C6, SR10298): its reads, its writes and the unlink of an unfinished file.
+    who: Actor,
     out: String,
     opts: Opts,
     rgba: RgbaEncoder,
@@ -130,7 +133,17 @@ static LAST: crate::sync::Mutex<Option<(u32, Report)>> = crate::sync::Mutex::new
 
 /// **Export `edl` to `out` (an `.mp4` or an `.mkv`: `build::Container::of`)**: arm the exporter and start vplay's EDL job on it; the job id. The export runs on
 /// the job's worker core; [`report`] answers once it has finished.
+///
+/// As the kernel: the machine's own fixtures (`player.rs`). Everyone else goes through [`start_as`].
 pub fn start(edl: &str, out: &str, opts: Opts) -> Result<u32, String> {
+    start_as(&Actor::kernel(), edl, out, opts)
+}
+
+/// [`start`] as `a`'s principal: the EDL, its reels and the file written are all reached through this one handle.
+pub fn start_as(a: &Actor, edl: &str, out: &str, opts: Opts) -> Result<u32, String> {
+    if END.stops(a) {
+        return Err(String::from("the session is closing"));
+    }
     if !super::vplay::is_edl(edl) {
         return Err(alloc::format!("{} is not an .edl", edl));
     }
@@ -141,7 +154,7 @@ pub fn start(edl: &str, out: &str, opts: Opts) -> Result<u32, String> {
     if opts.bitrate > 0 && opts.crf.is_some() { return Err(String::from("--bitrate and --crf are exclusive")); } if super::player::is_open() {
         return Err(String::from("the Player is open (close it first: the export takes vplay's one job)"));
     }
-    if let Ok(Some(why)) = crate::shell::vfs_mount_table().write_veto(out) {
+    if let Ok(Some(why)) = a.write_veto(out) {
         return Err(alloc::format!("{}: read-only ({})", out, why));
     }
     let cfg = h264enc_core::Config { qp: opts.qp, gop: opts.gop, bframes: opts.bframes, scenecut: opts.scenecut, aq: opts.aq, ..Default::default() }; // STRIAEXPORTPRESETSTHREE (LEDGER SR9021): Stria's `with_scenecut` / `with_aq` fields
@@ -149,8 +162,8 @@ pub fn start(edl: &str, out: &str, opts: Opts) -> Result<u32, String> {
     let jid = {
         // armed under the lock across the start, so the job's first `sink` sees its own jid
         let mut g = ENC.lock();
-        *g = Some(Exp { jid: 0, out: String::from(out), opts, rgba: RgbaEncoder::new(cfg), stream: None, vtrack: 0, begun: false, size: (0, 0), tb: Timebase { num: 1, den: 25 }, total: 1, frames: 0, next_pct: 10, t0, col: ExpColour::default(), snd: ExpSound::default(), extras: build::Mp4Extras::default() });
-        let jid = super::vplay::start(edl);
+        *g = Some(Exp { jid: 0, who: a.again(), out: String::from(out), opts, rgba: RgbaEncoder::new(cfg), stream: None, vtrack: 0, begun: false, size: (0, 0), tb: Timebase { num: 1, den: 25 }, total: 1, frames: 0, next_pct: 10, t0, col: ExpColour::default(), snd: ExpSound::default(), extras: build::Mp4Extras::default() });
+        let jid = super::vplay::start_as(a, edl);
         if let Some(e) = g.as_mut() {
             e.jid = jid;
         }
@@ -183,7 +196,12 @@ pub fn sound_tail(jid: u32) {
 /// steps (the progress). Encodes with no lock held.
 /// NLESIZEPOLICY (LEDGER SR394): `fit` is the step's reel's size policy, read when the frame's size is not the file's.
 pub fn frame(jid: u32, tb: Timebase, total: u64, w: usize, h: usize, fit: timeline_core::SizePolicy, planes: Option<(h264enc_core::Yuv420<'_>, Option<Colour>)>, rgba: impl FnOnce() -> Vec<u8>) -> Result<(), String> {
-    let Some(mut e) = ENC.lock().take_if(|e| e.jid == jid) else { return Err(String::from("superseded")) };
+    let Some(mut e) = take_busy(jid) else { return Err(String::from("superseded")) };
+    if END.stops(&e.who) {
+        let _ = e.abandon();
+        idle();
+        return Err(String::from("the session ended")); // the logout asked, or has already gone on
+    }
     if e.frames == 0 {
         e.tb = tb;
         e.total = total.max(1);
@@ -208,9 +226,11 @@ pub fn frame(jid: u32, tb: Timebase, total: u64, w: usize, h: usize, fit: timeli
     let mut g = ENC.lock();
     if g.is_none() {
         *g = Some(e); // a new export armed meanwhile supersedes this one (its job ends at the next step)
+        idle(); // under ENC: the logout sees the export in one place or the other
     } else {
         drop(g);
-        e.abandon();
+        let _ = e.abandon();
+        idle();
     }
     r
 }
@@ -218,15 +238,20 @@ pub fn frame(jid: u32, tb: Timebase, total: u64, w: usize, h: usize, fit: timeli
 /// The EDL job `jid` ended with `r` (its sound closed): an Encode job's file is muxed and written here. Returns `r`, or
 /// `export-refused` when the job ran but the file could not be made. A Present job passes `r` through.
 pub fn finish(jid: u32, r: Result<(), (&'static str, Option<String>)>) -> Result<(), (&'static str, Option<String>)> {
-    let Some(mut e) = ENC.lock().take_if(|e| e.jid == jid) else { return r };
-    let pcm = bus::take(jid);
+    let pcm = bus::take(jid); // before the ENC check: a logout may have taken the export, and a capture left armed would swallow the next play's sound
+    let Some(mut e) = take_busy(jid) else { return r };
     let res = match &r {
+        _ if END.stops(&e.who) => {
+            let _ = e.abandon();
+            Err(("logged-out", String::from("the session ended")))
+        }
         Ok(()) => e.write(pcm),
         Err((why, m)) => {
-            e.abandon();
+            let _ = e.abandon();
             Err((*why, m.clone().unwrap_or_else(|| String::from("superseded"))))
         }
     };
+    idle();
     match res {
         Ok(rep) => {
             serial_println!(
@@ -257,7 +282,7 @@ impl Exp {
     fn write(mut self, pcm: Option<(Vec<i16>, u32)>) -> Result<Report, (&'static str, String)> {
         let r = self.write_inner(pcm);
         if r.is_err() {
-            self.abandon();
+            let _ = self.abandon();
         }
         r
     }
@@ -286,9 +311,9 @@ impl Exp {
     fn stream_units(&mut self, units: Vec<h264enc_core::rgba::Unit>) -> Result<(), String> {
         for u in units {
             if self.stream.is_none() {
-                crate::shell::vfs_mount_table().put_file(&self.out, &[], crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|e| alloc::format!("create {}: {:?}", self.out, e))?;
+                self.who.put_file(&self.out, &[]).map_err(|e| not_saved(&self.who, &self.out, &e))?;
                 self.begun = true;
-                let mut st = build::MuxStream::begin(build::Container::of(&self.out).unwrap_or(build::Container::Mp4), VfsOut { path: self.out.clone() })?; // NLE6EXPORTMKV (rmbp-ledger B966): the stream choice at begin
+                let mut st = build::MuxStream::begin(build::Container::of(&self.out).unwrap_or(build::Container::Mp4), VfsOut { who: self.who.again(), path: self.out.clone() })?; // NLE6EXPORTMKV (rmbp-ledger B966): the stream choice at begin
                 self.vtrack = st.track(build::coded_video_spec(1, *b"avc1", Some(*b"avcC"), self.rgba.avcc(), self.size.0 as u16, self.size.1 as u16, self.tb))?;
                 self.stream = Some(st);
             }
@@ -299,19 +324,91 @@ impl Exp {
         Ok(())
     }
 
-    /// Drop the stream and unlink the partial file (ftyp + mdat with no moov), if this export created one.
-    fn abandon(&mut self) {
+    /// Drop the stream and unlink the partial file (ftyp + mdat with no moov), if this export created one, as the person
+    /// who started it. What became of the file is kept for the logout that asked ([`end_for_logout`]).
+    fn abandon(&mut self) -> Ended {
         self.stream = None;
-        if core::mem::take(&mut self.begun) {
-            let _ = crate::shell::vfs_mount_table().unlink(&self.out, crate::fs::vfs::KERNEL_PRINCIPAL);
-        }
+        let (who, out) = (&self.who, &self.out);
+        let mut unlink = || who.unlink(out).is_ok();
+        END.give_up(who, if core::mem::take(&mut self.begun) { Some(&mut unlink) } else { None })
     }
 }
 
-/// `body` as the whole of `path` (replaced if it exists), through the ONE VFS writer as the shell writes (the kernel
-/// principal). Kept by name for the editor's EDL save (NLE6KEYS).
-pub(crate) fn write_file(path: &str, body: &[u8]) -> Result<u64, String> {
-    crate::shell::vfs_mount_table().put_file(path, body, crate::fs::vfs::KERNEL_PRINCIPAL).map(|n| n as u64).map_err(|e| alloc::format!("write {}: {:?}", path, e))
+/// `body` as the whole of `path` (replaced if it exists), as `a`'s principal: the editor's EDL save (NLE6KEYS), which
+/// passes the live job's own handle.
+pub(crate) fn write_file(a: &Actor, path: &str, body: &[u8]) -> Result<u64, String> {
+    a.put_file(path, body).map(|n| n as u64).map_err(|e| says(&pathauth_core::NOT_SAVED, path.rsplit('/').next().unwrap_or(path), a.why(path, &e)))
+}
+
+fn not_saved(a: &Actor, out: &str, e: &crate::fs::vfs::VfsError) -> String {
+    says(&pathauth_core::NOT_EXPORTED, out.rsplit('/').next().unwrap_or(out), a.why(out, e))
+}
+
+// ── QUARRYPRINCIPAL C6 (LEDGER SR10298): a logout ends the person's export first ──
+// The logout marks the closing session (`pathauth::JobEnd`), then waits (its own bound) for the export to come home to ENC,
+// or for the worker, which has it on its stack while the mark is held, to see it and abandon it.
+
+/// Its holder is the session of the export a worker has out of ENC.
+static END: JobEnd = JobEnd::new();
+/// `tests glassauth`: the coded size of the export a logout last met, and the ms it waited.
+static MET: crate::sync::Mutex<(u32, u32, u64)> = crate::sync::Mutex::new((0, 0, 0));
+
+/// Take job `jid`'s export out of ENC; `END` names its session from inside the lock.
+fn take_busy(jid: u32) -> Option<Exp> {
+    let mut g = ENC.lock();
+    let e = g.take_if(|e| e.jid == jid)?;
+    END.hold(&e.who);
+    #[cfg(feature = "witness")]
+    {
+        *MET.lock() = (e.size.0, e.size.1, 0);
+    }
+    Some(e)
+}
+
+fn idle() {
+    END.free();
+}
+
+/// The logout of generation `login` ends that session's export, waiting to `dl` (`arch::ms`). `None`: there was none, or it
+/// finished. Past the bound the unfinished file is kept: the worker's own unlink is refused once the session is over.
+pub fn end_for_logout(login: u32, dl: u64) -> Option<Ended> {
+    let t0 = crate::arch::ms();
+    END.begin(login);
+    let mut waited = false;
+    let end = loop {
+        let (mine, busy) = {
+            let mut g = ENC.lock();
+            let mine = g.take_if(|e| e.who.session() == Some(login));
+            (mine, END.held_by(login))
+        };
+        if let Some(mut e) = mine {
+            *MET.lock() = (e.size.0, e.size.1, 0);
+            let end = e.abandon();
+            *LAST.lock() = Some((e.jid, Report { err: Some(String::from("logged-out: the session ended")), ..Report::default() }));
+            break Some(end);
+        }
+        if !busy {
+            break END.outcome(login);
+        }
+        waited = true;
+        if crate::arch::ms() >= dl {
+            if let Some(end) = END.late(login) {
+                break Some(end);
+            }
+        }
+        crate::arch::sched::yield_now();
+    };
+    MET.lock().2 = crate::arch::ms().saturating_sub(t0);
+    if end.is_some() || waited {
+        serial_println!("[nle] export ended by logout outcome={:?} wait_ms={}", end, crate::arch::ms().saturating_sub(t0));
+    }
+    end
+}
+
+/// `tests glassauth`: `(width, height, wait ms)` of the export the last logout met.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_met() -> (u32, u32, u64) {
+    *MET.lock()
 }
 
 /// `nle export <edl> <out.mp4|out.mkv> [--qp N] [--gop N] [--bframes N] [--bitrate KBPS | --crf N] [--aac KBPS] [--preset NAME]`: arm and start; the job prints the progress and the end.
@@ -339,7 +436,11 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
         i += 2;
     }
     let (edl, out) = (crate::shell::vfs_path(args[1]), crate::shell::vfs_path(args[2]));
-    match start(&edl, &out, o) {
+    let a = match Actor::for_line() {
+        Ok(a) => a,
+        Err(w) => return console.println(&alloc::format!("nle export: {}: {} (-EACCES)", out, w.clause())),
+    };
+    match start_as(&a, &edl, &out, o) {
         Ok(jid) => console.println(&alloc::format!("nle export: started jid={} -> {} ([nle] export progress on the serial log)", jid, out)),
         Err(e) => {
             serial_println!("[nle] export refused why=start ({})", e);
@@ -488,18 +589,16 @@ mod bus {
 }
 
 // ── NLE6EXPORTONE (rmbp-ledger B963): the stream's sink, the export's file through the ONE VFS writer ──────────────────────
-/// `build::Mp4Stream`'s sink: bytes at an offset of the export's file (`MountTable::write_all_at`, the kernel principal).
+/// `build::Mp4Stream`'s sink: bytes at an offset of the export's file (`Actor::write_all_at`, the export's own principal).
 struct VfsOut {
+    who: Actor,
     path: String,
 }
 
 impl build::Sink for VfsOut {
     type Error = String;
     fn write_at(&mut self, off: u64, bytes: &[u8]) -> Result<(), String> {
-        crate::shell::vfs_mount_table()
-            .write_all_at(&self.path, off, bytes, crate::fs::vfs::KERNEL_PRINCIPAL)
-            .map(|_| ())
-            .map_err(|e| alloc::format!("write {} at {}: {:?}", self.path, off, e))
+        self.who.write_all_at(&self.path, off, bytes).map(|_| ()).map_err(|e| not_saved(&self.who, &self.path, &e))
     }
 }
 

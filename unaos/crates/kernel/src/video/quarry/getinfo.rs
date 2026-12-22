@@ -59,7 +59,7 @@ pub fn open(path: &str) {
         Ok(t) => t,
         Err(why) => {
             serial_println!("[getinfo] path={} refused={}", path, why);
-            super::ops::say(alloc::format!("Info about \"{}\" isn't available: {}.", super::leaf(path), why));
+            super::ops::say(crate::fs::pathauth::says(&pathauth_core::NO_INFO, &super::leaf(path), why));
             return;
         }
     };
@@ -141,7 +141,7 @@ pub fn open_versions(path: &str) {
         }
         Err(why) => {
             serial_println!("[quarry] versions path={} refused={}", path, why);
-            super::ops::say(alloc::format!("Info about \"{}\" isn't available: {}.", super::leaf(path), why));
+            super::ops::say(crate::fs::pathauth::says(&pathauth_core::NO_INFO, &super::leaf(path), why));
             return;
         }
     };

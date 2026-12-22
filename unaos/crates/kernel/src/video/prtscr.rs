@@ -317,6 +317,7 @@ use crate::sync::Mutex;
 use unaos_boot_info::PixelFormat;
 
 use crate::fs::fat::{BlockSource, FatError, FatFs};
+use crate::fs::pathauth::{Actor, Ended, JobEnd};
 use crate::video::FrameBuffer;
 use crate::video::png::{PngEncoder, PngError};
 
@@ -576,10 +577,10 @@ pub fn service() { if !OWED.load(Ordering::Relaxed) { return; } if capture_post(
         }
         return;
     }
-    match Job::begin() {
+    match begin_as(Actor::person()) {
         Ok(job) => {
+            SLICING.store(true, Ordering::Release); // before the job is parked: a logout that finds no job must see that one is open
             *JOB.lock() = Some(job);
-            SLICING.store(true, Ordering::Release);
         }
         // Every cheap refusal (no panel, no volume, read-only, all names taken, allocator) still
         // arrives here, before a pixel is read — `begin` kept that order, and kept the PRTSCR-VOL
@@ -601,6 +602,7 @@ fn refuse(why: Refusal) {
 }
 
 fn finish(verdict: Result<Shot, Refusal>) {
+    END.free();
     SLICING.store(false, Ordering::Relaxed);
     IN_FLIGHT.store(false, Ordering::Release);
     DEFERRED_SAID.store(false, Ordering::Relaxed);
@@ -613,8 +615,60 @@ fn finish(verdict: Result<Shot, Refusal>) {
         Err(why) => {
             REFUSALS.fetch_add(1, Ordering::Relaxed);
             why.report();
+            #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+            if let Refusal::NotYours(w) = &why {
+                let _ = crate::video::notify::post_full(b"system", b"Screenshot not saved", alloc::format!("{}.", w).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+            }
         }
     }
+}
+
+// ── QUARRYPRINCIPAL C6 (LEDGER SR10298): a logout ends the person's capture first ──
+// As `video/export.rs`: the mark is the closing session's generation. A capture is parked in JOB, or on a task's stack for
+// one slice (or, for the `screenshot` line, to its end); there it sees the mark at its next slice and abandons itself.
+
+/// Its holder is the session of the person whose capture holds the door.
+static END: JobEnd = JobEnd::new();
+
+/// [`Job::begin`] with the door named for its holder first, so a logout knows whose capture it waits for.
+fn begin_as(who: Result<Actor, crate::fs::pathauth::Refused>) -> Result<Job, Refusal> {
+    let who = who.map_err(|w| Refusal::NoSession(w.word()))?;
+    END.hold(&who);
+    if END.stops(&who) {
+        return Err(Refusal::LoggedOut);
+    }
+    Job::begin(who)
+}
+
+/// The logout of generation `login` ends that session's capture, waiting to `dl` (`arch::ms`). `None`: there was none, or it
+/// finished. Past the bound the unfinished file is kept.
+pub fn end_for_logout(login: u32, dl: u64) -> Option<Ended> {
+    let t0 = crate::arch::ms();
+    END.begin(login);
+    let end = loop {
+        if SLICING.load(Ordering::Acquire) {
+            let mine = JOB.lock().take_if(|j| j.who.session() == Some(login));
+            if let Some(mut job) = mine {
+                let end = job.abandon();
+                finish(Err(Refusal::LoggedOut));
+                break Some(end);
+            }
+        }
+        let open = SLICING.load(Ordering::Acquire) || IN_FLIGHT.load(Ordering::Acquire);
+        if !open || !END.held_by(login) {
+            break END.outcome(login);
+        }
+        if crate::arch::ms() >= dl {
+            if let Some(end) = END.late(login) {
+                break Some(end);
+            }
+        }
+        crate::arch::sched::yield_now();
+    };
+    if let Some(e) = end {
+        serial_println!("[prtscr] capture ended by logout outcome={:?} wait_ms={}", e, crate::arch::ms().saturating_sub(t0));
+    }
+    end
 }
 
 /// A capture that landed: what was written, where, and how big.
@@ -672,6 +726,10 @@ pub enum Refusal {
     Fat(VolId, &'static str, FatError),
     /// The write was accepted but short: `(target, name, written, wanted)`.
     Short(VolId, String, usize, usize),
+    /// QUARRYPRINCIPAL C6 (SR10298): the volume refused the person: why, as a clause.
+    NotYours(&'static str),
+    /// The session this capture belongs to was logged out while it ran.
+    LoggedOut,
     /// PRTSCR2 — another task's capture holds the door ([`IN_FLIGHT`]). The verb reports it and
     /// stops; [`service`] re-arms the request and runs it once the door opens.
     InFlight, RecoveryWords, // KEYBOOT (B688): the recovery words are on the glass — no capture may hold them
@@ -697,6 +755,8 @@ impl Refusal {
                 DIR_CAPTURE.0,
                 crate::video::theme::NAME
             ),
+            Refusal::NotYours(w) => serial_println!(":: PRTSCR: refused by the volume ({}) — nothing more is written ::", w),
+            Refusal::LoggedOut => serial_println!(":: PRTSCR: the session was logged out — capture ended ::"),
             Refusal::NoPanel => serial_println!(
                 ":: PRTSCR: no panel attached (or the panel lock was contended while masked) — capture skipped ::"
             ),
@@ -762,6 +822,8 @@ impl Refusal {
                 "screenshot: refused ({}) — a screenshot is saved to a user's own {} and nobody is logged in",
                 why, DIR_CAPTURE.0
             ),
+            Refusal::NotYours(w) => alloc::format!("The screenshot wasn't saved: {}.", w),
+            Refusal::LoggedOut => String::from("screenshot: stopped: the session was logged out"),
             Refusal::NoPanel => String::from("screenshot: no panel attached"),
             Refusal::NoFormat(f) => alloc::format!("screenshot: panel layout {:?} has no RGB inverse", f),
             Refusal::NoVolume(e) => alloc::format!("screenshot: no FAT filesystem ({:?})", e),
@@ -1059,6 +1121,7 @@ pub fn capture() -> Result<Shot, Refusal> {
         return Err(Refusal::InFlight);
     }
     let verdict = capture_inner();
+    END.free();
     IN_FLIGHT.store(false, Ordering::Release);
     verdict
 }
@@ -1072,7 +1135,7 @@ pub fn capture() -> Result<Shot, Refusal> {
 /// [`selftest_once`] (which reads the file back and scores it). What they lose is nothing: the wire
 /// is identical, and the slice boundaries they run through are the same ones the key path parks at.
 fn capture_inner() -> Result<Shot, Refusal> {
-    let mut job = Job::begin()?;
+    let mut job = begin_as(Actor::for_line())?; // the `screenshot` and `shot` lines: whoever typed them
     loop {
         if let Some(shot) = job.slice()? {
             return Ok(shot);
@@ -1096,6 +1159,9 @@ fn slice_budget() -> u64 {
 /// between passes introduces no new sharing claim: the panel is read exactly as the one-shot capture
 /// read it — without the panel lock, through the handle, tearing accepted (see the module note).
 struct Job {
+    /// Whose capture this is (QUARRYPRINCIPAL C6, SR10298): every byte of a routed capture is written, and an unfinished
+    /// file unlinked, as this principal. Moved with the job between passes, never shared.
+    who: Actor,
     fs: Option<FatFs>, vol: VolId, owner: Option<String>, // SCREENSHOTFAT (B556): `fs` is `None` when the capture writes the native home (rung 0, no FAT mounted); `vol` is the target's identity either way; `owner` the HOMEPRIV row stamped on the file
     panel: FrameBuffer,
     /// `SCREEN<n>.PNG`. Moved out into the [`Shot`] at the verdict.
@@ -1124,19 +1190,14 @@ struct Job {
     /// recycled xHCI slot — and this job's parked `FatFs` addresses a volume that is no longer there.
     vol_gen: u64,
     /// SHOTMOUNT (SO19): the capture's destination as the MOUNT TABLE spells it (`/home/una/Desktop/<name>`),
-    /// and the table the bytes go through once the entry is created there. `None` = the FAT-direct
+    /// and whether the bytes go through it once the entry is created there. `false` = the FAT-direct
     /// fallback took the write (the mount table could not create the entry), which the witness names
     /// `via=fat` and the spec forbids.
     vpath: String,
-    routed: Option<RoutedMt>,
+    /// The entry was made through the mount table (else by the FAT-direct fallback).
+    routed: bool,
     phase: Phase,
 }
-
-/// SHOTMOUNT: a [`crate::fs::vfs::MountTable`] parked in [`JOB`] between slices.
-struct RoutedMt(crate::fs::vfs::MountTable);
-// SAFETY: the table is created, used and dropped only while the `JOB` lock is held (one capture in
-// flight, [`Refusal::InFlight`] refuses a second), so it is never shared between contexts.
-unsafe impl Send for RoutedMt {}
 
 /// SHOTZIP — the capture is ONE streaming phase now: pixels go into the compressing encoder, and
 /// every finished PNG piece (the header, then IDAT chunks of at most 64 KiB, then IEND) is written to
@@ -1181,7 +1242,7 @@ impl Job {
     /// Everything that can refuse, and nothing that takes time — the order [`capture_inner`] used
     /// to run inline. The panel and the volume are settled, the name is chosen and announced, and
     /// the output buffer is reserved, all before a single pixel is read.
-    fn begin() -> Result<Job, Refusal> {
+    fn begin(who: Actor) -> Result<Job, Refusal> {
         // 0. PRTSCR-HOME — **WHOSE capture is this?** First of all the refusals, ahead of the panel
         //    and ahead of the volume, because a capture that can belong to nobody must not spin up
         //    the PRTSCR-VOL ladder, must not choose a name, and must not create a directory entry.
@@ -1203,7 +1264,7 @@ impl Job {
         // 2. The volume. SCREENSHOTFAT (B556): rung 0 is the session's own home on the native root, asked FIRST; only
         //    when the root is not native does the PRTSCR-VOL ladder (module note) run — `mount_capture_target`, NOT
         //    `mount_program_source`: rung 2 is the whole reason a read-only-boot-medium FAT-only bench can capture at all.
-        let native = native_capture_dir(&plan); let fs = if native.is_some() { None } else { Some(mount_capture_target()?) }; // SCREENSHOTFAT (B556): flight 33 — the ladder ran first, rung 1 met the R99-sacred boot FAT and refused before the native home was ever asked
+        let native = native_capture_dir(&who, &plan); let fs = if native.is_some() { None } else { Some(mount_capture_target()?) }; // SCREENSHOTFAT (B556): flight 33 — the ladder ran first, rung 1 met the R99-sacred boot FAT and refused before the native home was ever asked
         // PRTSCR-ASYNC/UNPLUG: the two facts the liveness probe compares against, taken now, while
         // the volume is known good. `usb_publish_gen` is read AFTER the mount so a publish that
         // raced the mount is already reflected — a stale-low generation would refuse a live disk.
@@ -1219,7 +1280,7 @@ impl Job {
         // SCRSHOT-DESKTOP (R60): `choose_name`, not `next_free_name` — the clock stamp when there is
         // a clock, the ladder when there is not, and a token saying which. Same never-overwrite
         // contract in both arms; see the naming block above `clock_name`.
-        let (name, name_from) = if dir_cluster == NATIVE_DIR { native_pick(vol, &dir, &named, kind)? } else if let Some((_, n)) = &named { (named_replace(fat(&fs)?, dir_cluster, &plan, n)?, "named") } else if kind != 0 { (shot_name(fat(&fs)?, dir_cluster)?, if shot_clock_name().is_some() { "clock" } else { "clock-unset" }) } else { choose_name(fat(&fs)?, dir_cluster)? };
+        let (name, name_from) = if dir_cluster == NATIVE_DIR { native_pick(&who, vol, &dir, &named, kind)? } else if let Some((_, n)) = &named { (named_replace(&who, fat(&fs)?, dir_cluster, &plan, n)?, "named") } else if kind != 0 { (shot_name(fat(&fs)?, dir_cluster)?, if shot_clock_name().is_some() { "clock" } else { "clock-unset" }) } else { choose_name(fat(&fs)?, dir_cluster)? };
 
         // PRTSCR2: name it on the wire BEFORE it can exist on the medium. From here every exit is
         // one of `-> OK`, a `— capture skipped` refusal, or a boot that ended inside this capture.
@@ -1242,7 +1303,7 @@ impl Job {
 
         let vpath = alloc::format!("{}/{}/{}", plan.home_str(), cur_leaf().0, name);
         Ok(Job {
-            fs, vol, owner,
+            who, fs, vol, owner,
             panel,
             name,
             dir_cluster,
@@ -1257,7 +1318,7 @@ impl Job {
             usb_backed,
             vol_gen,
             vpath,
-            routed: None,
+            routed: false,
             phase: Phase::Stream(Stream {
                 enc,
                 row,
@@ -1300,6 +1361,11 @@ impl Job {
     /// The budget is checked AFTER a unit, never before: one unit always runs, so a caller whose
     /// clock is not yet calibrated still makes progress and cannot livelock.
     fn slice(&mut self) -> Result<Option<Shot>, Refusal> {
+        if END.stops(&self.who) {
+            let end = self.abandon();
+            serial_println!("[prtscr] capture {} ended: its session closed, unfinished file {:?}", self.name, end);
+            return Err(Refusal::LoggedOut);
+        }
         let start = crate::arch::now_cycles();
         let budget = slice_budget();
         loop {
@@ -1327,6 +1393,21 @@ impl Job {
         }
     }
 
+    /// QUARRYPRINCIPAL C6 (SR10298): give the capture up and unlink what it has written, by the road that made it: a routed
+    /// file through the mount table as the job's own principal (native and FAT roots alike), a FAT-direct one by the entry
+    /// this job made, and only when it knows where that entry is. Nothing made yet: nothing is touched.
+    fn abandon(&mut self) -> Ended {
+        let phase = core::mem::replace(&mut self.phase, Phase::Spent);
+        let made = matches!(&phase, Phase::Stream(st) if st.created);
+        let me = &*self;
+        let mut unlink = || match &phase {
+            Phase::Stream(_) if me.routed => me.who.unlink(&me.vpath).is_ok(),
+            Phase::Stream(st) if st.dir_lba != 0 && me.volume_alive() => busy_retry(|| fat_op(&me.fs)?.delete_located(st.dir_lba, st.dir_off, st.first)).is_ok(),
+            _ => false,
+        };
+        END.give_up(&me.who, if made { Some(&mut unlink) } else { None })
+    }
+
     /// One unit of work: [`SLICE_ROWS`] scanlines, or [`SLICE_WRITE`] bytes.
     fn unit(&mut self, phase: Phase) -> Result<Step, Refusal> {
         match phase {
@@ -1346,10 +1427,11 @@ impl Job {
                     let at = st.done;
                     let (first, size, dir_lba, dir_off) = (st.first, st.size, st.dir_lba, st.dir_off);
                     let chunk = &st.buf[st.buf_at..st.buf_at + take];
-                    let (wrote, new_size, new_first) = if let Some(r) = self.routed.as_ref() {
+                    let (wrote, new_size, new_first) = if self.routed {
                         // SHOTMOUNT: the slice through the table (`mt.write` at the running offset).
-                        match r.0.write(&self.vpath, at as u64, chunk, crate::fs::vfs::KERNEL_PRINCIPAL) {
+                        match self.who.write(&self.vpath, at as u64, chunk) {
                             Ok(n) => (n, (at + n) as u32, first),
+                            Err(crate::fs::vfs::VfsError::Denied) => return Err(Refusal::NotYours(self.who.why(&self.vpath, &crate::fs::vfs::VfsError::Denied))),
                             Err(_) => return Err(Refusal::Fat(self.vol, "write", FatError::Io)),
                         }
                     } else {
@@ -1390,14 +1472,15 @@ impl Job {
                         // branch (the name is one the directory does not hold).
                         // SHOTMOUNT (SO19): created THROUGH THE MOUNT TABLE; the FAT-direct create is
                         // the fallback and the witness says `via=fat` — never silently.
-                        let mt = crate::shell::vfs_mount_table();
-                        let vfs_ok = mt
-                            .create(&self.vpath, crate::fs::vfs::NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL)
-                            .is_ok();
-                        if vfs_ok { if stamp_owner(&mt, &self.vpath, &self.owner) == "failed" { serial_println!("[prtscr] owner stamp path={} -> FAILED (the file stays ownerless)", self.vpath); } // SCREENSHOTFAT (B556): HOMEPRIV — the file is its user's, like the home it lands in
-                            self.routed = Some(RoutedMt(mt));
+                        let made = self.who.create(&self.vpath, crate::fs::vfs::NodeKind::File);
+                        let vfs_ok = made.is_ok();
+                        if vfs_ok { if stamp_owner(&self.who, &self.vpath, &self.owner) == "failed" { serial_println!("[prtscr] owner stamp path={} -> FAILED (the file stays ownerless)", self.vpath); } // SCREENSHOTFAT (B556): HOMEPRIV — the file is its user's, like the home it lands in
+                            self.routed = true;
                         } else if self.dir_cluster == NATIVE_DIR {
                             // VOLUMES (B366) M1: the folder is on the native root; there is no FAT twin to fall back to.
+                            if let Err(e @ crate::fs::vfs::VfsError::Denied) = &made {
+                                return Err(Refusal::NotYours(self.who.why(&self.vpath, e)));
+                            }
                             return Err(Refusal::Fat(self.vol, "create (native home)", FatError::Io));
                         } else {
                             let dc = self.dir_cluster;
@@ -1465,12 +1548,11 @@ impl Job {
                     if pass { "PASS" } else { "FAIL" }
                 );
                 // SHOTMOUNT (SO19): the route witness, once per capture, at the verdict.
-                let routed = self.routed.take();
-                let via_vfs = routed.is_some();
+                let via_vfs = self.routed;
                 // FILETYPE (B307): the writer knows what it wrote — stamp `una:type` (a FAT target
                 // prints `[filetype] stamp=skip reason=enotsup`, never silent).
-                if let Some(r) = &routed {
-                    let _ = crate::fs::filetype::stamp_as_in(&r.0, &self.vpath, crate::fs::filetype::IMAGE_PNG);
+                if via_vfs {
+                    let _ = self.who.stamp_type(&self.vpath, crate::fs::filetype::IMAGE_PNG);
                 }
                 serial_println!(
                     ":: SHOTMOUNT: via={} path={} bytes={} -> {} ::",
@@ -2386,9 +2468,9 @@ fn cur_leaf() -> DirName {
 /// first), then delete any FAT-direct copy on the capture target (where the fallback writes). A file that is
 /// still there after both is a refusal — `create_in_dir` does not de-duplicate, so writing anyway would leave
 /// two entries of one name.
-fn named_replace(fs: &FatFs, dir: u32, plan: &DirPlan, name: &str) -> Result<String, Refusal> {
+fn named_replace(a: &Actor, fs: &FatFs, dir: u32, plan: &DirPlan, name: &str) -> Result<String, Refusal> {
     let vpath = alloc::format!("{}/{}/{}", plan.home_str(), cur_leaf().0, name);
-    let _ = crate::shell::vfs_mount_table().unlink(&vpath, crate::fs::vfs::KERNEL_PRINCIPAL);
+    let _ = a.unlink(&vpath);
     let located = busy_retry(|| match fs.locate_in_dir(dir, name) {
         Ok(hit) => Ok(Some(hit)),
         Err(FatError::NotFound) => Ok(None),
@@ -2416,6 +2498,7 @@ pub fn capture_named(leaf: &'static str, name: &str) -> Result<Shot, Refusal> {
     *NAMED.lock() = Some((leaf, String::from(name)));
     let verdict = capture_inner();
     *NAMED.lock() = None;
+    END.free();
     IN_FLIGHT.store(false, Ordering::Release);
     verdict
 }
@@ -2442,9 +2525,8 @@ pub const NATIVE_DIR: u32 = u32::MAX;
 
 /// `None` = the root is not the native volume (the FAT walk answers). `Some(Ok(dir))` = the capture
 /// folder `<home>/<leaf>` exists on the volume the mount table puts `/home` on.
-fn native_capture_dir(plan: &DirPlan) -> Option<Result<String, Refusal>> {
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL};
-    let mt = crate::shell::vfs_mount_table();
+fn native_capture_dir(mt: &Actor, plan: &DirPlan) -> Option<Result<String, Refusal>> {
+    use crate::fs::vfs::NodeKind;
     if !native_root() {
         return None; // SCREENSHOTFAT (B556): the one native-root question, shared with PRTSCR-ST
     }
@@ -2461,7 +2543,7 @@ fn native_capture_dir(plan: &DirPlan) -> Option<Result<String, Refusal>> {
                 return Some(Err(Refusal::NoSession(WHY_BAD_HOME)));
             }
             Err(_) => {
-                if mt.create(&at, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
+                if mt.create(&at, NodeKind::Dir).is_err() {
                     dir_refused(plan, &at, c, "native create");
                     return Some(Err(Refusal::NoSession(WHY_BAD_HOME)));
                 }
@@ -2469,7 +2551,7 @@ fn native_capture_dir(plan: &DirPlan) -> Option<Result<String, Refusal>> {
             }
         }
     }
-    let owner = home_owner(plan); let stamped = stamp_owner(&mt, &dir, &owner); serial_println!(
+    let owner = home_owner(plan); let stamped = stamp_owner(mt, &dir, &owner); serial_println!(
         ":: PRTSCR-DIR: theme={} user={} home={} dir={} path={} created={} owner={} dir_owner={} rung=0 volume=unafs reason=session -> RESOLVED ::",
         crate::video::theme::NAME,
         plan.user_str(),
@@ -2483,11 +2565,10 @@ fn native_capture_dir(plan: &DirPlan) -> Option<Result<String, Refusal>> {
 
 /// The file name for a native-root capture, by the same rules as [`choose_name`] / [`shot_name`] /
 /// [`named_replace`] — asked of the mount table's directory, never of a FAT cluster.
-fn native_pick(vol: VolId, dir: &str, named: &Option<(&'static str, String)>, kind: u32) -> Result<(String, &'static str), Refusal> {
-    let mt = crate::shell::vfs_mount_table();
+fn native_pick(mt: &Actor, vol: VolId, dir: &str, named: &Option<(&'static str, String)>, kind: u32) -> Result<(String, &'static str), Refusal> {
     let free = |n: &str| mt.stat(&alloc::format!("{}/{}", dir, n)).is_err();
     if let Some((_, n)) = named {
-        let _ = mt.unlink(&alloc::format!("{}/{}", dir, n), crate::fs::vfs::KERNEL_PRINCIPAL);
+        let _ = mt.unlink(&alloc::format!("{}/{}", dir, n));
         return if free(n) { Ok((n.clone(), "named")) } else { Err(Refusal::AllTaken(vol)) };
     }
     let ladder = |stem: &str| -> Option<String> { (0..MAX_CAPTURES).map(|i| alloc::format!("{}{}.PNG", stem, i)).find(|n| free(n)) };
@@ -2694,15 +2775,21 @@ fn owner_uid(row: &str) -> &str {
 /// at `KERNEL_PRINCIPAL`, and `NativeBackend::create` writes no row for a kernel creator, so without this a capture
 /// in a private home would be readable by every principal that knows its path. Returns the verdict token:
 /// `set`, `kept` (a row is there), `none` (the home has no owner to copy), `unread`, `failed`.
-fn stamp_owner(mt: &crate::fs::vfs::MountTable, path: &str, owner: &Option<String>) -> &'static str {
-    use crate::fs::vfs::{AttrValue, VfsError, KERNEL_PRINCIPAL};
+///
+/// QUARRYPRINCIPAL C6 (SR10298): only for the kernel's own captures (the serial wire's `screenshot`): a file or folder a
+/// person's handle creates on the native volume is born with their row (`none` here).
+fn stamp_owner(mt: &Actor, path: &str, owner: &Option<String>) -> &'static str {
+    use crate::fs::vfs::{AttrValue, VfsError};
+    if !mt.is_kernel() {
+        return "none";
+    }
     let Some(want) = owner else { return "none" };
-    match mt.get_attr(path, "owner", KERNEL_PRINCIPAL) {
+    match mt.get_attr(path, "owner") {
         Err(VfsError::Backend("no-attr")) => {}
         Ok(_) => return "kept",
         Err(_) => return "unread",
     }
-    match mt.set_attr(path, "owner", AttrValue::Str(want.clone()), KERNEL_PRINCIPAL) {
+    match mt.set_attr(path, "owner", AttrValue::Str(want.clone())) {
         Ok(()) => "set",
         Err(_) => "failed",
     }

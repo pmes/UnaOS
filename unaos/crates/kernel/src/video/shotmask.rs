@@ -35,6 +35,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::png::PngEncoder;
+use crate::fs::pathauth::Actor;
 use crate::console::Console;
 
 /// The state names `shot` takes (the `settings` state takes a tab after it).
@@ -408,10 +409,9 @@ fn undo(u: Undo) {
 /// Encode the mask (white masked, black scored) at the panel's size and write it through the mount table.
 /// Returns the bytes written.
 fn write_mask(path: &str, dir: &str, m: &[MaskRect], pw: usize, ph: usize) -> Result<usize, String> {
-    let mt = crate::shell::vfs_mount_table();
-    let p = crate::fs::vfs::KERNEL_PRINCIPAL;
-    let _ = mt.create(dir, crate::fs::vfs::NodeKind::Dir, p);
-    mt.put_file(path, &[], p).map_err(|e| format!("create {}: {:?}", path, e))?; // VFSPUTREST (rmbp-ledger B969): put_file empty, the pieces by write_all_at
+    let mt = Actor::for_line().map_err(|w| String::from(w.clause()))?; // QUARRYPRINCIPAL C6 (SR10298): whoever typed the `shot` line
+    let _ = mt.create(dir, crate::fs::vfs::NodeKind::Dir);
+    mt.put_file(path, &[]).map_err(|e| format!("The screenshot wasn't saved: {}.", mt.why(path, &e)))?; // VFSPUTREST (rmbp-ledger B969): put_file empty, the pieces by write_all_at
     let mut enc = PngEncoder::new(pw as u32, ph as u32).map_err(|e| format!("encoder {:?}", e))?;
     let mut row: Vec<u8> = Vec::new();
     if row.try_reserve_exact(pw * 3).is_err() {
@@ -421,7 +421,7 @@ fn write_mask(path: &str, dir: &str, m: &[MaskRect], pw: usize, ph: usize) -> Re
     let mut at = 0usize;
     let flush = |enc: &mut PngEncoder, piece: &mut Vec<u8>, at: &mut usize| -> Result<(), String> {
         while enc.next_piece(piece) {
-            *at += mt.write_all_at(path, *at as u64, piece, p).map_err(|e| format!("write {}: {:?}", path, e))?;
+            *at += mt.write_all_at(path, *at as u64, piece).map_err(|e| format!("The screenshot wasn't saved: {}.", mt.why(path, &e)))?;
         }
         Ok(())
     };
@@ -439,7 +439,7 @@ fn write_mask(path: &str, dir: &str, m: &[MaskRect], pw: usize, ph: usize) -> Re
     if !enc.verified() {
         return Err(String::from("mask encode did not verify"));
     }
-    let _ = crate::fs::filetype::stamp_as_in(&mt, path, crate::fs::filetype::IMAGE_PNG);
+    let _ = mt.stamp_type(path, crate::fs::filetype::IMAGE_PNG);
     Ok(at)
 }
 

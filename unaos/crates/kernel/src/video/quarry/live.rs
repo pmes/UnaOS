@@ -571,7 +571,7 @@ fn collect(path: &str) -> Result<(bool, Vec<DirEnt>), String> {
     // VOLUMES (B366) M2: Peter's layout — the boot partition under Volumes only, and only its EFI tree.
     // QUARRYPRINCIPAL C3 (SR10298): as the person at the glass. A name in a folder that they may not read is not shown; a
     // folder they may not read says so.
-    let shown = |why: &str| alloc::format!("You can't see what's in \"{}\": {}.", leaf(path), why);
+    let shown = |why: &str| crate::fs::pathauth::says(&pathauth_core::NOT_LISTED, &leaf(path), why);
     let a = crate::fs::pathauth::Actor::person().map_err(|w| shown(w.clause()))?;
     crate::shell::vfs_ls_collect_as(&a, path)
         .map(|(d, rows)| (d, if d { crate::fs::volumes::view(path, rows, crate::fs::volumes::boot_alias_bound()) } else { rows }))
@@ -1262,7 +1262,7 @@ impl Model {
             let (mime, opener) = match route(&p) {
                 Ok(t) => t,
                 Err(why) => {
-                    self.status = Some(alloc::format!("\"{}\" can't be opened: {}.", name, why));
+                    self.status = Some(crate::fs::pathauth::says(&pathauth_core::NOT_OPENED, &name, why));
                     return Act::None;
                 }
             };

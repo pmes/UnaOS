@@ -825,6 +825,28 @@ impl Actor {
         Actor { mt: crate::shell::vfs_mount_table(), who: alloc::string::String::from(crate::fs::vfs::KERNEL_PRINCIPAL), born: None }
     }
 
+    /// A handle every verb of which is refused: nobody may act now.
+    pub fn refused() -> Actor {
+        Actor { mt: crate::shell::vfs_mount_table(), who: alloc::string::String::from("anon"), born: Some(session_gen().wrapping_sub(1)) }
+    }
+
+    /// The desktop's own upkeep for the logged-in person (the Dock's Trash count): as that person, the lock screen up or
+    /// not. Nobody logged in: refused.
+    pub fn upkeep() -> Actor {
+        if fixture_now() || wire_now() || !cfg!(feature = "login") {
+            return Actor::kernel();
+        }
+        #[cfg(feature = "login")]
+        if crate::fs::users::root_session() {
+            return Actor::kernel();
+        }
+        let born = session_gen();
+        match session_principal() {
+            Some(who) => Actor { mt: crate::shell::vfs_mount_table(), who, born: Some(born) },
+            None => Actor::refused(),
+        }
+    }
+
     /// The principal's spelling (`kernel`, `anon`, `user:<name>#<uid>`).
     pub fn who(&self) -> &str {
         &self.who
@@ -1047,6 +1069,22 @@ impl Actor {
         self.stat(path).is_ok() && crate::fs::apptrust::launch_gate(&self.mt, path)
     }
 
+    /// Name the type of a file the principal just wrote.
+    pub fn stamp_type(&self, path: &str, mime: &str) -> Result<bool, VfsError> {
+        self.live(path)?;
+        crate::fs::filetype::stamp_as_who(&self.mt, path, mime, &self.who)
+    }
+
+    /// The native volume's own spelling of `path`; `None` on any other volume. Names only.
+    pub fn native_path(&self, path: &str) -> Option<alloc::string::String> {
+        let (b, rel) = self.mt.resolve(path).ok()?;
+        if b.volume_name() != "native" {
+            return None;
+        }
+        let v = b.on_volume(rel);
+        Some(if v.is_empty() { alloc::string::String::from("/") } else if v.starts_with('/') { v } else { alloc::format!("/{}", v) })
+    }
+
     /// The programs that open a type (the registry's rows, no file read).
     pub fn registrants(&self, mime: &str) -> Vec<crate::fs::appres::Registrant> {
         crate::fs::assoc::registrants_in(&self.mt, mime)
@@ -1112,20 +1150,20 @@ impl Actor {
     /// Why `e` refused `path`, as a clause a person reads.
     pub fn why(&self, path: &str, e: &VfsError) -> &'static str {
         if *e == VfsError::Denied && !self.is_kernel() && self.mt.doubt_at(path) {
-            return "its permissions could not be checked";
+            return pathauth_core::WHY_DOUBT;
         }
         Actor::words(e)
     }
 
     pub fn words(e: &VfsError) -> &'static str {
         match e {
-            VfsError::Denied => "you don't have permission",
-            VfsError::NoSuchPath | VfsError::NoSuchVolume => "it is not there",
-            VfsError::Unsupported => "this volume does not allow it",
-            VfsError::IsADirectory => "it is a folder",
-            VfsError::NotADirectory => "it is not a folder",
-            VfsError::Backend("exists") => "the name is taken",
-            _ => "the disk refused it",
+            VfsError::Denied => pathauth_core::WHY_PERMISSION,
+            VfsError::NoSuchPath | VfsError::NoSuchVolume => pathauth_core::WHY_ABSENT,
+            VfsError::Unsupported => pathauth_core::WHY_VOLUME,
+            VfsError::IsADirectory => pathauth_core::WHY_FOLDER,
+            VfsError::NotADirectory => pathauth_core::WHY_NOT_FOLDER,
+            VfsError::Backend("exists") => pathauth_core::WHY_TAKEN,
+            _ => pathauth_core::WHY_DISK,
         }
     }
 }
@@ -1239,4 +1277,115 @@ pub fn glasswit_lift() -> Option<usize> {
     let i = FIXTURE_TIDS.iter().position(|s| s.load(core::sync::atomic::Ordering::Acquire) == t)?;
     FIXTURE_TIDS[i].store(pathauth_core::WIRE_NONE, core::sync::atomic::Ordering::Release);
     Some(i)
+}
+
+// ── sentences ──
+
+/// `<before>"<leaf>"<after>: <why>.`, for a status line or the wire.
+pub fn says(s: &pathauth_core::Says, leaf: &str, why: &str) -> alloc::string::String {
+    alloc::format!("{}\"{}\"{}: {}.", s.before, leaf, s.after, why)
+}
+
+/// [`says`] in a dialog's lines (64 characters): the clause on its own line, a long name cut.
+pub fn says_dialog(s: &pathauth_core::Says, leaf: &str, why: &str) -> alloc::string::String {
+    let room = s.room();
+    let short: alloc::string::String = leaf.chars().map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect();
+    let short = if short.len() > room { alloc::format!("{}...", &short[..room - 3]) } else { short };
+    alloc::format!("{}\"{}\"{}:\n{}.", s.before, short, s.after, why)
+}
+
+// ── a logout ends the person's own jobs ──
+
+/// What became of an ended job's unfinished file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    NoFile,
+    Removed,
+    Kept,
+}
+
+const NO_SESSION: u64 = u64::MAX;
+
+/// QUARRYPRINCIPAL C6 (SR10298): one kind of long job (the export; the screenshot) and the logout that ends it. The mark
+/// is the closing session's login generation, so it needs no clearing; the kernel's own job carries none and is left
+/// running. Whoever gives the job up (the logout, or the task that has it on its stack) does so in [`give_up`](Self::give_up).
+pub struct JobEnd {
+    ending: core::sync::atomic::AtomicU64,
+    /// The generation of the job a task holds ([`NO_SESSION`]: none, or the kernel's).
+    holder: core::sync::atomic::AtomicU64,
+    /// `(generation, what became of the file)`; `None` inside: its unlink is under way.
+    out: crate::sync::Mutex<Option<(u32, Option<Ended>)>>,
+}
+
+impl JobEnd {
+    pub const fn new() -> JobEnd {
+        JobEnd { ending: core::sync::atomic::AtomicU64::new(NO_SESSION), holder: core::sync::atomic::AtomicU64::new(NO_SESSION), out: crate::sync::Mutex::new(None) }
+    }
+
+    /// Must `a`'s job stop: its session is closing, or over?
+    pub fn stops(&self, a: &Actor) -> bool {
+        a.ended() || a.session().is_some_and(|g| self.ending.load(core::sync::atomic::Ordering::Acquire) == g as u64)
+    }
+
+    pub fn hold(&self, a: &Actor) {
+        self.holder.store(a.session().map_or(NO_SESSION, |g| g as u64), core::sync::atomic::Ordering::Release);
+    }
+
+    pub fn free(&self) {
+        self.holder.store(NO_SESSION, core::sync::atomic::Ordering::Release);
+    }
+
+    pub fn held(&self) -> bool {
+        self.holder.load(core::sync::atomic::Ordering::Acquire) != NO_SESSION
+    }
+
+    pub fn held_by(&self, login: u32) -> bool {
+        self.holder.load(core::sync::atomic::Ordering::Acquire) == login as u64
+    }
+
+    /// The logout of generation `login` begins.
+    pub fn begin(&self, login: u32) {
+        *self.out.lock() = None;
+        self.ending.store(login as u64, core::sync::atomic::Ordering::Release);
+    }
+
+    /// Give `a`'s job up. `unlink` removes its unfinished file (`None`: it had made none) and says whether that worked; it
+    /// is not called once the logout has already said the file is kept ([`late`](Self::late)).
+    pub fn give_up(&self, a: &Actor, unlink: Option<&mut dyn FnMut() -> bool>) -> Ended {
+        let told = a.session().filter(|_| self.stops(a));
+        if let Some(g) = told {
+            let mut o = self.out.lock();
+            if let Some((h, Some(end))) = *o {
+                if h == g {
+                    return end;
+                }
+            }
+            *o = Some((g, None));
+        }
+        let end = match unlink {
+            None => Ended::NoFile,
+            Some(f) => if f() { Ended::Removed } else { Ended::Kept },
+        };
+        if let Some(g) = told {
+            *self.out.lock() = Some((g, Some(end)));
+        }
+        end
+    }
+
+    pub fn outcome(&self, login: u32) -> Option<Ended> {
+        self.out.lock().filter(|o| o.0 == login).and_then(|o| o.1)
+    }
+
+    /// The logout's bound has passed: the outcome from here on is `Kept`, unless one was reached. `None`: the unlink is
+    /// under way this instant; ask again.
+    pub fn late(&self, login: u32) -> Option<Ended> {
+        let mut o = self.out.lock();
+        match *o {
+            Some((g, end)) if g == login => end,
+            _ => {
+                *o = Some((login, Some(Ended::Kept)));
+                Some(Ended::Kept)
+            }
+        }
+    }
 }

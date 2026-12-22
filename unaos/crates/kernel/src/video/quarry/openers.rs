@@ -73,7 +73,7 @@ pub fn open(id: &str, path: &str, mime: &str) -> String {
         Err(why) => {
             serial_println!("[quarry] open path={} type={} opener={} -> REFUSED ({})", path, mime, id, why);
             let played = id == "play" || id == "player";
-            return alloc::format!("\"{}\" can't be {}: {}.", super::leaf(path), if played { "played" } else { "opened" }, why);
+            return crate::fs::pathauth::says(if played { &pathauth_core::NOT_PLAYED } else { &pathauth_core::NOT_OPENED }, &super::leaf(path), why);
         }
     };
     let leaf = super::leaf(path); if let Some(why) = crate::fs::assoc::override_refusal(path, mime) { let _ = crate::video::dialog::refused(crate::video::dialog::WHAT_OPENER, why.as_bytes()); } // REFUSALUI (B468): the person opened it — the refused override is shown, once
