@@ -5461,7 +5461,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                 Err(msg) => console.println(&msg),
             },
             #[cfg(not(feature = "aarch64_el0"))]
-            1 | 2 => console.println("owner: not needed on this machine: the volume keeps each file's owner with the file"),
+            1 | 2 => console.println("owner: not on this machine: the boot volume has no owners here, and the main disk keeps each file's owner with the file"),
             _ => console.println("usage: owner <file> | owner <file> <user> | owner <file> none"),
         },
         "rm" | "del" => {
