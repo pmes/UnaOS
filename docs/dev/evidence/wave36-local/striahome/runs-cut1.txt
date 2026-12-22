@@ -223,3 +223,52 @@ tests stria; both lanes rc 1 TRUNCATED (the deferred battery's end marker). Last
   :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=81 audio=ok drift_ms=7 -> PASS ::
   Unrun: a damaged packet in a film or an edit, an edit that stops with words, the slow sentence on a window (none of the three
   can appear in these runs); QUEUE STRIAUNRUNENDS; aarch64.
+
+ROUND 9 (2026-12-21) — the review of b5d2208f1 (six conditions). Same knob line; commands typed, keys pressed and the screen
+dumped over this guest's own QMP socket (scratch seq.py); both lanes rc 1 TRUNCATED (the deferred battery's end marker). Both
+runs at 1d693fed1, the last code commit. The program is on the root volume (`[appres] sighted /apps/STRIA.ELF volume=boot
+trust=root`), so the app-trust gate launched it with no question and no line.
+  THE RED, run28, one image, two mutations (uncommitted, restored): the 5th picture packet of every edit run cut to 2 bytes,
+  and 40 ms of spin a film packet. Typed in turn: `tests stria`; `bg /apps/STRIA.ELF /system/test-f/STRIAEDL.EDL`;
+  `bg /apps/STRIA.ELF`. No `edl stop` line in the log. In order:
+  :: STRIA: edl decode error half=picture src_ms=534 vp8: vp8: truncated ::
+  :: STRIA: edl decode error half=picture src_ms=934 vp8: vp8: truncated ::
+  :: STRIA: edl decode error half=picture src_ms=534 vp8: vp8: truncated ::
+  :: STRIA: edl end shown=5 dropped=15 refusals=0 damaged=4 clock=audio ::
+  :: STRIA: end -> FAIL film=FAIL edl=FAIL edl_reason=decode film_reason=pace frames=11 audio=ok drift_ms=1489 film_gap_ms=267 film_underruns=0 film_shown=11/82 late_max_ms=2623 dropped=71 errs=0 clock=wall film_pic_ms=57/33 film_snd_ms=6 edl_pics=14/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=3/5 live_pcm=35280/35280 live_hash=same live_late_ms=-22/347 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=15 ::
+  :: STRIAAPP: reason=program-said-fail ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=11 audio=ok drift_ms=1489 -> FAIL ::
+  :: STRIA: edl decode error half=picture src_ms=534 vp8: vp8: truncated ::
+  :: STRIA: edl decode error half=picture src_ms=934 vp8: vp8: truncated ::
+  :: STRIA: edl end shown=6 dropped=14 refusals=0 damaged=2 clock=audio ::
+  :: STRIA: slow frames=4/25 late_max_ms=1479 ::
+  :: STRIA: end -> FAIL reason=pace frames=11 audio=ok drift_ms=2009 film_gap_ms=267 film_underruns=0 film_shown=11/82 late_max_ms=3437 dropped=71 errs=0 clock=wall film_pic_ms=62/33 film_snd_ms=7
+  Dumps (1280x800; the window at the top left, the picture 288 wide):
+    run28-red-edit-end.png: 1.5 s after the edit ended. Its last picture; over the picture's foot, between it and the transport
+    bar, a near-black strip with two lines of white text: "Parts of this edit are damaged / and could not be shown or heard."
+    run28-red-film-slow0.png: about 0.1 s after the slow line on the wire: no words on the screen yet.
+    run28-red-film-slow1.png: 0.2 s later, still playing: the same strip: "This computer is too slow to show / every picture of
+    this film." Two more dumps, 0.2 s apart, are the same bytes.
+    run28-red-film-end.png: 1.5 s after the end: the last picture, the strip still there.
+  THE RUN, run29, no mutation; 1 other QEMU, load 4.03 / 11.90 / 12.75 at the start, 16.95 / 13.31 / 12.69 at the end. Typed:
+  `tests stria`; `bg /apps/STRIA.ELF` with Left Left Right Left Right Space Left Right Space pressed; `bg /apps/STRIA.ELF` left
+  alone. No slow line in the log. x86-stria.spec: MBENCH PASS 5/5, 0 forbidden. In order:
+  :: STRIA: edl end shown=8 dropped=12 refusals=0 damaged=0 clock=audio ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=69 audio=ok drift_ms=33 film_gap_ms=267 film_underruns=0 film_shown=69/82 late_max_ms=79 dropped=13 errs=0 clock=audio film_pic_ms=23/33 film_snd_ms=5 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=8/8 live_pcm=35280/35280 live_hash=same live_late_ms=-31/150 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=10 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=69 audio=ok drift_ms=33 -> PASS ::
+  :: STRIA: seek to_ms=0 key_ms=0 ::
+  :: STRIA: seek to_ms=0 key_ms=0 ::
+  :: STRIA: seek to_ms=2743 key_ms=2402 ::
+  :: STRIA: end -> PASS frames=94 audio=ok drift_ms=11 film_gap_ms=167 film_underruns=0 film_shown=94/98 late_max_ms=62 dropped=4 errs=0 clock=audio film_pic_ms=19/33 film_snd_ms=5
+  :: STRIA: seek to_ms=0 key_ms=0 ::
+  :: STRIA: seek to_ms=2743 key_ms=2402 ::
+  :: STRIA: end -> PASS frames=95 audio=ok drift_ms=11 film_gap_ms=167 film_underruns=0 film_shown=95/99 late_max_ms=62 dropped=4 errs=0 clock=audio film_pic_ms=18/33 film_snd_ms=5
+  :: STRIA: seek to_ms=0 key_ms=0 ::
+  :: STRIA: seek to_ms=2743 key_ms=2402 ::
+  :: STRIA: end -> PASS frames=96 audio=ok drift_ms=11 film_gap_ms=167 film_underruns=0 film_shown=96/100 late_max_ms=62 dropped=4 errs=0 clock=audio film_pic_ms=18/33 film_snd_ms=4
+  :: STRIA: end -> PASS frames=78 audio=ok drift_ms=2 film_gap_ms=167 film_underruns=0 film_shown=78/82 late_max_ms=49 dropped=4 errs=0 clock=audio film_pic_ms=20/33 film_snd_ms=4
+  Dumps: run29-clean-film-seek-end.png and run29-clean-film-plain-end.png: the picture and the bar, no words.
+  The seeks passed few pictures (4 dropped in all: the film is 2.7 s and Right goes to its end), so this run does not show that
+  the rule before 2dcfcfd22 would have failed. A seek to the end leaves the picture that was there (QUEUE STRIASEEKEND).
+  Unrun: the "This edit stopped" sentence; damaged sound; an edit damaged under a fitted raster; H.264 with damage; QUEUE
+  STRIAUNRUNENDS; aarch64.
