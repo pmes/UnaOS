@@ -139,13 +139,31 @@ fn ask(s: &mut State, key: &(&str, u64, i64), want: Want) {
     BUSY.store(true, Ordering::Release);
 }
 
-/// Drop the job, its program with it.
+/// Drop the job, its program with it: its row goes when it has ended, else a task of its own kills it. The kill may wait two
+/// seconds for the program to leave a disk call, and this is the desktop's pass, under Quick Look's lock.
 fn end(s: &mut State) {
     WRITER.store(0, Ordering::Release);
     if let Some((pid, slot, _)) = s.job.take().and_then(|j| j.run) {
-        let _ = sc::bg_kill(pid, slot);
+        if matches!(sc::bg_poll(pid, true), sc::BgPoll::Running) {
+            // one at a time: no program is started while this is held
+            *DYING.lock() = Some((pid, slot));
+            #[cfg(target_arch = "x86_64")]
+            crate::arch::sched::spawn("poster-kill", kill_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
+            #[cfg(target_arch = "aarch64")]
+            let _ = crate::arch::sched::spawn("poster-kill", kill_task, 0, crate::arch::sched::CPU_AUTO);
+        }
     }
     *INBOX.lock() = (0, Vec::new());
+}
+
+/// The program being killed (pid, slot).
+static DYING: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+fn kill_task(_: usize) {
+    let Some((pid, slot)) = *DYING.lock() else { return };
+    let _ = sc::bg_kill(pid, slot);
+    let _ = sc::bg_poll(pid, true); // it may have ended by itself first: its row goes here
+    *DYING.lock() = None;
 }
 
 /// Quarry's service pass. One load when nothing is asked for.
@@ -165,7 +183,7 @@ pub fn service() {
     };
     s.used = now;
     let r = match j.run {
-        None if now.saturating_sub(j.asked) < SETTLE_MS => return,
+        None if now.saturating_sub(j.asked) < SETTLE_MS || DYING.lock().is_some() => return,
         None => match load(s) {
             Ok(false) => return,
             Ok(true) => match run(s, now) {
@@ -192,7 +210,7 @@ pub fn service() {
             Err(e) if j.run.is_some() => Facts::No(e),
             Err(e) => Facts::NoProgram(e),
         };
-        reap(s);
+        end(s);
         s.facts = Some((key, f));
         return;
     }
@@ -207,19 +225,9 @@ pub fn service() {
             Poster::default()
         }
     };
-    reap(s);
+    end(s);
     s.done = Some((key, p));
     LANDED.fetch_add(1, Ordering::AcqRel);
-}
-
-/// The job is answered: its program's row goes (killed when it still runs).
-fn reap(s: &mut State) {
-    if let Some((pid, _, _)) = s.job.as_ref().and_then(|j| j.run) {
-        if !matches!(sc::bg_poll(pid, true), sc::BgPoll::Running) {
-            s.job = None;
-        }
-    }
-    end(s);
 }
 
 /// One step of the image's read. `Ok(true)`: it is whole.
