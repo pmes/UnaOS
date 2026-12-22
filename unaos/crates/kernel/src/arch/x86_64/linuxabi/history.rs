@@ -163,13 +163,17 @@ pub fn note_stack() {
     }
 }
 
-/// The program as a static ELF: one R+X segment holding the headers and the code.
 fn image() -> Vec<u8> {
     // SAFETY: the two labels bound the bytes assembled above, in the kernel's read-only data.
     let code = unsafe {
         let (a, z) = (&raw const linuxhist_start, &raw const linuxhist_end);
         core::slice::from_raw_parts(a, z as usize - a as usize)
     };
+    elf(code)
+}
+
+/// `code` as a static ELF program: one R+X segment holding the headers and the code.
+pub fn elf(code: &[u8]) -> Vec<u8> {
     const HDR: usize = 64 + 56;
     let len = (HDR + code.len()) as u64;
     let mut b = Vec::with_capacity(len as usize);

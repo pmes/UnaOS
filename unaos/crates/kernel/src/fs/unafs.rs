@@ -7981,7 +7981,16 @@ pub mod writeheal {
         STEP_MS.store(STEP_MIN_MS, Ordering::Relaxed);
         NEXT_AT.store(now + STEP_MIN_MS, Ordering::Relaxed);
         ERRS.store(0, Ordering::Relaxed);
-        serial_println!("[unafs] writes paused: the disk {} when a failed write was undone; reads go on from the last saved state", if busy { "was busy" } else { "answered an error" });
+        serial_println!("[unafs] writes paused: the disk {} when a failed write was undone; reads go on from the last saved state{}", if busy { "was busy" } else { "answered an error" }, by());
+    }
+
+    /// A fixture's own refusal is not the disk's (SAVEPAUSED, SR10338).
+    fn by() -> &'static str {
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        if probe::on() {
+            return " (a fixture refuses the disk)";
+        }
+        ""
     }
 
     fn opened() {
@@ -8135,6 +8144,8 @@ pub mod writeheal {
     pub(super) use probe::{refuse, refuse_flush};
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
     pub use probe::selftest;
+    #[cfg(all(feature = "witness", feature = "tests-at-boot", target_arch = "x86_64", feature = "linuxabi"))]
+    pub use probe::many::pauses;
 
     /// `tests writeheal`: a disk that refuses this task's writes, and every read of the root record.
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
@@ -8173,6 +8184,105 @@ pub mod writeheal {
         }
         static ON: AtomicBool = AtomicBool::new(false);
 
+        /// One fixture closes the volume at a time; the other waits for its turn.
+        fn turn() -> bool {
+            let t0 = crate::arch::ms();
+            while ON.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                if crate::arch::ms().saturating_sub(t0) >= 60_000 {
+                    return false;
+                }
+                crate::arch::sched::sleep_ticks(20);
+            }
+            true
+        }
+
+        #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+        pub mod many {
+            use super::{locate_bound, turn, with_unafs, AtomicU32, Ordering, String, AS_BUSY, ON, ROOT_LBA, WHO};
+
+            /// The [`pauses`] task: 1 = running, 2 = asked to end, 0 = ended.
+            static PAUSER: AtomicU32 = AtomicU32::new(0);
+            static PAUSED_N: AtomicU32 = AtomicU32::new(0);
+
+            /// The volume pauses saving again and again, for others to write meanwhile (`tests writepaused`), until [`Pauses::end`].
+            pub struct Pauses(bool);
+
+            pub fn pauses(start: bool) -> Pauses {
+                if !start || !turn() {
+                    return Pauses(false);
+                }
+                PAUSED_N.store(0, Ordering::Relaxed);
+                PAUSER.store(1, Ordering::Release);
+                crate::arch::sched::spawn("writepause", pauser, 0, crate::arch::smp::worker_cpu(0).unwrap_or(0), crate::arch::sched::PRIO_NORMAL);
+                Pauses(true)
+            }
+
+            impl Pauses {
+                pub fn on(&self) -> bool {
+                    self.0
+                }
+                /// The volume is open again; how many times it was closed.
+                pub fn end(&mut self) -> u32 {
+                    if self.0 {
+                        self.0 = false;
+                        PAUSER.store(2, Ordering::Release);
+                        while PAUSER.load(Ordering::Acquire) != 0 {
+                            crate::arch::sched::sleep_ticks(5);
+                        }
+                        ON.store(false, Ordering::Release);
+                    }
+                    PAUSED_N.load(Ordering::Relaxed)
+                }
+            }
+
+            impl Drop for Pauses {
+                fn drop(&mut self) {
+                    self.end();
+                }
+            }
+
+            fn pauser(_: usize) {
+                const LEAF: &str = "writepause.tmp";
+                let made = with_unafs(|fs| {
+                    let var = fs.resolve_path("/var").ok()?;
+                    if fs.resolve_path("/var/writepause.tmp").is_ok() {
+                        return None; // FIXTURESAFE: left as it is
+                    }
+                    fs.create_file(var, String::from(LEAF)).ok().map(|id| (var, id))
+                });
+                if let (Ok(Some((var, id))), Some(me), Some(span)) = (made, crate::arch::sched::current_id(), locate_bound()) {
+                    ROOT_LBA.store(span.base_lba + 8, Ordering::Relaxed);
+                    let save = || matches!(with_unafs(|fs| fs.write_data(id, 0, b"pause")), Ok(Ok(())));
+                    let open = || {
+                        let t0 = crate::arch::ms();
+                        while !save() && crate::arch::ms().saturating_sub(t0) < 10_000 {
+                            if super::super::latched() {
+                                super::super::super::force_remount();
+                            }
+                            crate::arch::sched::sleep_ticks(20);
+                        }
+                    };
+                    let mut n = 0u32;
+                    while PAUSER.load(Ordering::Acquire) == 1 {
+                        AS_BUSY.store(n % 2 == 0, Ordering::Relaxed); // a busy disk, then one that answers an error
+                        WHO.store(me, Ordering::Release);
+                        let refused = !save();
+                        if refused && super::super::shut() {
+                            PAUSED_N.fetch_add(1, Ordering::Relaxed);
+                        }
+                        crate::arch::sched::sleep_ticks(150);
+                        WHO.store(0, Ordering::Release);
+                        open();
+                        crate::arch::sched::sleep_ticks(150);
+                        n += 1;
+                    }
+                    open();
+                    let _ = with_unafs(|fs| fs.unlink(var, LEAF));
+                }
+                PAUSER.store(0, Ordering::Release);
+            }
+        }
+
         pub fn told(what: u8) {
             TOLD.fetch_or(1 << what, Ordering::Relaxed);
         }
@@ -8199,8 +8309,16 @@ pub mod writeheal {
         /// same reads, but no write until a remount, and the person is told both ends.
         /// `:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved later_write=ok | burst=8 open=1 | errors latched=1 remount_write=ok told=ro+works | held write=busy paused=1 later_write=ok works=1 -> PASS ::`
         pub fn selftest() {
-            const LEAF: &str = "writeheal.tmp";
             let skip = |why: &str| serial_println!(":: WRITEHEAL: SKIP ({}) ::", why);
+            if !turn() {
+                return skip("another fixture holds the volume closed");
+            }
+            legs(&skip);
+            ON.store(false, Ordering::Release);
+        }
+
+        fn legs(skip: &dyn Fn(&str)) {
+            const LEAF: &str = "writeheal.tmp";
             let Some(me) = crate::arch::sched::current_id() else { return skip("no task") };
             let Some(span) = locate_bound() else { return skip("no native unafs volume") };
             let made = with_unafs(|fs| {
@@ -8227,7 +8345,6 @@ pub mod writeheal {
             let word = |b: bool| if b { "saved" } else { "FAIL" };
             TOLD.store(0, Ordering::Relaxed);
             ROOT_LBA.store(span.base_lba + 8, Ordering::Relaxed); // the root record's block is block 1
-            ON.store(true, Ordering::Release);
 
             AS_BUSY.store(true, Ordering::Relaxed);
             WHO.store(me, Ordering::Release);
@@ -8289,7 +8406,6 @@ pub mod writeheal {
             let l4 = until(b"after");
             let works = TOLD.load(Ordering::Relaxed) & 1 << super::WORKS != 0 && reads(b"after");
             let _ = with_unafs(|fs| fs.unlink(var, LEAF));
-            ON.store(false, Ordering::Release);
             let said = told & (1 << super::READ_ONLY | 1 << super::WORKS) == (1 << super::READ_ONLY | 1 << super::WORKS);
             let ok = w1 == "busy" && c1 && r1 && l1 == "ok" && w2 == "refused" && c2 && r2 && l3 == "ok" && open && latched && l2 == "ok" && r3 && said && w4 == "busy" && paused && l4 == "ok" && works;
             serial_println!(

@@ -683,11 +683,16 @@ def token_spans(code, macros=()):
     return spans
 
 
+# the language's own crates at the start of a path (`core::ops::Deref`): never this crate's modules. `crate::core::ops` and
+# `x::core::ops` still count. An alias of those names over app code is `wide`'s.
+LANGPATH = re.compile(r'(?<![\w:$#])(?:::\s*)?(?:core|alloc|std)\s*::\s*$')
+
+
 def leaf_tokens(code, leaves, kernel_pairs, macros=()):
     """Count code tokens equal to the leaf name of a pure-app module (`vplay`) where a token can name a module: in path
     position (`vplay ::` or `:: vplay`, `r#vplay` too), inside a `use` tree, or as an argument of any invocation of a
     crate macro that puts a fragment in path position. A local binding, field or format argument never counts;
-    `P::leaf` where P::leaf is a module that is not app code does not count."""
+    `P::leaf` where P::leaf is a module that is not app code does not count, nor does `core::leaf` (LANGPATH)."""
     n, by, spans = 0, {}, None
     for leaf, parents in leaves.items():
         if leaf not in code:
@@ -696,6 +701,8 @@ def leaf_tokens(code, leaves, kernel_pairs, macros=()):
             pre, post = code[max(0, m.start() - 40):m.start()], code[m.end():m.end() + 3]
             p = re.search(r'(\w+)\s*::\s*$', pre)
             if p and p.group(1) not in parents and p.group(1) not in ('crate', 'super', 'self') and (p.group(1), leaf) in kernel_pairs:
+                continue
+            if LANGPATH.search(pre):
                 continue
             ok = bool(p) or re.search(r'::\s*$', pre) or re.match(r'\s*::', post)
             if not ok:
@@ -2249,6 +2256,8 @@ def selftest(scratch_parent):
                   mbase=('a test base', rg(drvrow, re.sub(r'size=\d+', 'size=%d' % size_of(dvless), drvrow))))),
             ('wide', 'use crate::video::{self as v}; v::wm::w1() from KERNEL drv.rs (case T5)',
              dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'use crate::video::{self as v}; pub fn d() { v::wm::w1();')}))),
+            ('token.grew', 'crate::core::vplay is a module of this crate, core::vplay is not (LANGPATH)',
+             dict(F=mod(**{'@main.rs': mn.replace('fn main() {', 'fn main() { crate::core::vplay::f();')}))),
             ('token.grew', 'raw identifier crate::video::r#vplay (case T6)',
              dict(F=mod(**{'@main.rs': mn.replace('fn main() {', 'fn main() { crate::video::r#vplay::f();')}))),
             ('mention.grew', 'an alias re-exported through vplay (case D)',
@@ -2433,6 +2442,8 @@ def selftest(scratch_parent):
             ('MERGE REVIEW against a base registry that already holds the raise row prints nothing',
              dict(F=mod(**{'@video/wm.rs': wm2}), reg=FIX_REG + raise_wm, mbase=('a test base', FIX_REG + raise_wm)),
              lambda o: 'MERGE REVIEW — 0 growth' in o),
+            ('a path of the language, core::vplay::T, in main.rs (LANGPATH)',
+             dict(F=mod(**{'@main.rs': mn.replace('fn main() {', 'impl core::vplay::T for U {} impl ::core::vplay::T for V {} fn main() {')})), None),
             ('KERNEL file names a kernel item of a MIXED file (sched.rs::sched1)',
              dict(F=mod(**{'@drv.rs': dv.replace('pub fn d() {', 'pub fn d() { crate::sched::sched1();')})), None),
             ('MIXED sched.rs fence fix under a raise naming sched.rs (case S2)',

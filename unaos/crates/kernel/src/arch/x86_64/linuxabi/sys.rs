@@ -505,6 +505,8 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
                     _ => break,
                 }
             }
+            #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
+            super::writepause::note(&pin.path, at, v, if done == 0 { why } else { done as i64 });
             if done == 0 {
                 return why;
             }

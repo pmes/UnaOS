@@ -85,7 +85,7 @@ via unicode-ident crates.io parent=proc-macro2 features=- -- syn's identifiers (
 #    min(size=, seed), never re-armed; a shrink is written down; size=/mods= above the seed carry ledger=<id> whose
 #    row names the file (not an id frozen at the seed). mentions= (app code named) and tokens= (app module leaf
 #    names) only go down, no row form ──
-file allocator.rs KERNEL size=20646 mods=3 mentions=0 tokens=1 -- the heap
+file allocator.rs KERNEL size=20646 mods=3 mentions=0 tokens=0 -- the heap
 file arch/aarch64/boot.rs KERNEL size=19628 mods=0 mentions=0 tokens=0 -- aarch64 boot entry and early bring-up (boot path)
 file arch/aarch64/boot_tegra.rs KERNEL size=8548 mods=0 mentions=0 tokens=0 -- Orin boot entry (boot path)
 file arch/aarch64/boot_virt.rs KERNEL size=4106 mods=0 mentions=0 tokens=0 -- QEMU virt boot entry (boot path)
@@ -157,7 +157,7 @@ file drivers/ehci/bt_name.rs KERNEL size=6096 mods=0 mentions=0 tokens=0 -- the 
 file drivers/ehci/finemotion.rs KERNEL size=7080 mods=0 mentions=0 tokens=0 -- the trackpad vendor lane sub-pixel stage (input driver)
 file drivers/ehci/qh.rs KERNEL size=2849 mods=0 mentions=0 tokens=0 -- EHCI queue heads and transfer descriptors (driver)
 file drivers/ehci_scout.rs KERNEL size=14164 mods=0 mentions=0 tokens=0 -- EHCI read-only probe (driver)
-file drivers/emmc2.rs KERNEL size=13831 mods=0 mentions=0 tokens=1 -- the Pi EMMC2 SD driver (block)
+file drivers/emmc2.rs KERNEL size=13831 mods=0 mentions=0 tokens=0 -- the Pi EMMC2 SD driver (block)
 file drivers/gpu/detect.rs KERNEL size=2537 mods=0 mentions=0 tokens=0 -- GPU detection (driver)
 file drivers/gpu/gen7.rs KERNEL size=162660 mods=5 mentions=0 tokens=1 -- Ivy Bridge render engine bring-up (driver)
 file drivers/gpu/gen7_blit.rs KERNEL size=16600 mods=0 mentions=0 tokens=0 -- the Ivy Bridge blitter (compositor device side)
@@ -177,10 +177,10 @@ file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU d
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
 file drivers/mod.rs KERNEL size=1187 mods=26 mentions=0 tokens=0 ledger=SR10383 -- the driver module root
-file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=2 -- the MT7925 Wi-Fi radio driver
+file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=0 -- the MT7925 Wi-Fi radio driver
 file drivers/nvme.rs KERNEL size=19938 mods=0 mentions=0 tokens=4 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
-file drivers/realsense_xu.rs KERNEL size=5457 mods=0 mentions=0 tokens=1 -- the D435i extension unit register data (driver)
+file drivers/realsense_xu.rs KERNEL size=5457 mods=0 mentions=0 tokens=0 -- the D435i extension unit register data (driver)
 file drivers/sdhc.rs KERNEL size=71689 mods=1 mentions=0 tokens=0 -- the SDHCI card reader driver (block)
 file drivers/smart.rs KERNEL size=8226 mods=0 mentions=0 tokens=0 -- the AHCI driver SMART half
 file drivers/smc.rs KERNEL size=28216 mods=2 mentions=0 tokens=0 -- the Apple SMC driver
@@ -228,7 +228,7 @@ file video/vperf.rs KERNEL size=5440 mods=0 mentions=0 tokens=0 -- the video-pat
 file video/wcpar.rs KERNEL size=7983 mods=0 mentions=0 tokens=0 -- the compositor's band workers (device side)
 file vugras.rs KERNEL size=6779 mods=0 mentions=0 tokens=0 -- the idle-path localizer (scheduling instrument)
 file wedge2.rs KERNEL size=1099 mods=0 mentions=0 tokens=0 -- focus-chain breadcrumbs (kernel instrument)
-file wifi/assoc.rs KERNEL size=22046 mods=0 mentions=0 tokens=2 -- the 802.11 join and RSN handshake (driver protocol state machine)
+file wifi/assoc.rs KERNEL size=22046 mods=0 mentions=0 tokens=1 -- the 802.11 join and RSN handshake (driver protocol state machine)
 file wifi/bringup.rs KERNEL size=62386 mods=12 mentions=0 tokens=39 -- the BCM4331 bring-up root (driver)
 file wifi/bringup/capture.rs KERNEL size=5671 mods=0 mentions=0 tokens=2 -- BCM4331 pre-image captures (driver)
 file wifi/bringup/htphyinit.rs KERNEL size=29825 mods=0 mentions=0 tokens=3 -- the BCM4331 HT-PHY and radio init (driver)
@@ -267,7 +267,7 @@ file selfhost/inflate.rs APP-DEBT ceiling=29 owner=AULE queue=KWOUT-AULE ruled:R
 file selfhost/mod.rs APP-DEBT ceiling=6347 owner=AULE queue=KWOUT-AULE ruled:R142 -- the source-tree reader and extractor (tar, inflate)
 file selfhost/tar.rs APP-DEBT ceiling=3259 owner=AULE queue=KWOUT-AULE ruled:R142 -- the source-tree reader and extractor (tar, inflate)
 file drivers/xhci/uvc.rs APP-DEBT ceiling=28020 owner=CAMERA queue=KWOUT-CAMERA ruled:R142 mentions=19 tokens=17 -- the camera picture decoded and shown in a window: a viewer and media decoding (the isochronous stream assembly stays kernel; split owed)
-file drivers/block.rs APP-DEBT ceiling=93873 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 mentions=6 tokens=8 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 5, install/mod.rs 1) (split owed: the kernel part stays)
+file drivers/block.rs APP-DEBT ceiling=93873 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 mentions=6 tokens=6 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 5, install/mod.rs 1) (split owed: the kernel part stays)
 file drivers/bt/avctp.rs APP-DEBT ceiling=18675 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- Bluetooth A2DP, AVRCP and SDP: device profiles that are services
 file drivers/bt/avdtp.rs APP-DEBT ceiling=28870 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- Bluetooth A2DP, AVRCP and SDP: device profiles that are services
 file drivers/bt/sdp.rs APP-DEBT ceiling=11141 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- Bluetooth A2DP, AVRCP and SDP: device profiles that are services
@@ -275,10 +275,10 @@ file drivers/xhci/mtp.rs APP-DEBT ceiling=31859 owner=COMSCAN queue=KWOUT-COMSCA
 file drivers/xhci/ptp.rs APP-DEBT ceiling=49861 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- MTP and PTP: device profiles that are services
 file fs/ptpfs.rs APP-DEBT ceiling=7265 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 -- a camera card shown as a volume over PTP: a device profile that is a service
 file hw.rs APP-DEBT ceiling=19996 owner=COMSCAN queue=KWOUT-COMSCAN ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 4) (split owed: the kernel part stays)
-file arch/aarch64/display_tegra.rs APP-DEBT ceiling=102918 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=59 tokens=60 -- the Orin display hand-over holding an app fixture (scan-out stays kernel; split owed)
-file arch/aarch64/sched.rs APP-DEBT ceiling=145916 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=8 tokens=9 -- mixed by the mention rule: names app code (video/desktop.rs 5, video/rowstore.rs 2, ui_status.rs 1) (split owed: the kernel part stays)
+file arch/aarch64/display_tegra.rs APP-DEBT ceiling=102918 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=59 tokens=59 -- the Orin display hand-over holding an app fixture (scan-out stays kernel; split owed)
+file arch/aarch64/sched.rs APP-DEBT ceiling=145916 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=8 tokens=8 -- mixed by the mention rule: names app code (video/desktop.rs 5, video/rowstore.rs 2, ui_status.rs 1) (split owed: the kernel part stays)
 file arch/aarch64/syscall.rs APP-DEBT ceiling=483015 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=70 tokens=70 -- the aarch64 syscall boundary mixed with app syscalls and the ring-3 test blob: the boundary stays kernel, the app services move (split owed)
-file arch/x86_64/sched.rs APP-DEBT ceiling=147381 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=20 tokens=24 -- mixed by the mention rule: names app code (video/lag.rs 14, drivers/xhci/ptp.rs 3, shell.rs 2, video/notify.rs 1) (split owed: the kernel part stays)
+file arch/x86_64/sched.rs APP-DEBT ceiling=147381 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=20 tokens=23 -- mixed by the mention rule: names app code (video/lag.rs 14, drivers/xhci/ptp.rs 3, shell.rs 2, video/notify.rs 1) (split owed: the kernel part stays)
 file arch/x86_64/syscall.rs APP-DEBT ceiling=581647 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=195 tokens=200 -- the x86 syscall boundary mixed with app syscalls (window, desktop, prefs and app-service numbers): the boundary stays kernel, the app services move (split owed)
 file boot.rs APP-DEBT ceiling=11741 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=5 tokens=5 -- mixed by the mention rule: names app code (loginfurn.rs 2, shell.rs 1, video/lag.rs 1, video/wincap.rs 1) (split owed: the kernel part stays)
 file bootpace.rs APP-DEBT ceiling=5411 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/dock.rs 1, splash.rs 1) (split owed: the kernel part stays)
@@ -292,8 +292,8 @@ file drivers/hidboot.rs APP-DEBT ceiling=11555 owner=DESKTOP queue=KWOUT-DESKTOP
 file drivers/i8042.rs APP-DEBT ceiling=12766 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/keymap.rs 2) (split owed: the kernel part stays)
 file drivers/usb/uac.rs APP-DEBT ceiling=39851 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/menubar.rs 2) (split owed: the kernel part stays)
 file drivers/xhci/ftdi.rs APP-DEBT ceiling=19564 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (splash.rs 1) (split owed: the kernel part stays)
-file drivers/xhci/mod.rs APP-DEBT ceiling=382425 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=27 tokens=29 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 12, video/keymap.rs 11, video/lag.rs 3, video/appswitch.rs 1) (split owed: the kernel part stays)
-file drivers/xhci/usbnet.rs APP-DEBT ceiling=81002 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=3 -- mixed by the mention rule: names app code (video/desktopbuild.rs 1) (split owed: the kernel part stays)
+file drivers/xhci/mod.rs APP-DEBT ceiling=382425 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=27 tokens=27 -- mixed by the mention rule: names app code (drivers/xhci/ptp.rs 12, video/keymap.rs 11, video/lag.rs 3, video/appswitch.rs 1) (split owed: the kernel part stays)
+file drivers/xhci/usbnet.rs APP-DEBT ceiling=81002 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (video/desktopbuild.rs 1) (split owed: the kernel part stays)
 file flightring.rs APP-DEBT ceiling=4788 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/keymap.rs 1, loginfurn.rs 1) (split owed: the kernel part stays)
 file fs/bootstep.rs APP-DEBT ceiling=12444 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=9 tokens=9 -- mixed by the mention rule: names app code (splash.rs 5, fs/assoc.rs 4) (split owed: the kernel part stays)
 file fs/removable.rs APP-DEBT ceiling=16185 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=5 tokens=5 -- mixed by the mention rule: names app code (video/notify.rs 5) (split owed: the kernel part stays)
@@ -303,12 +303,12 @@ file loginfurn.rs APP-DEBT ceiling=5195 owner=DESKTOP queue=KWOUT-DESKTOP ruled:
 file main.rs APP-DEBT ceiling=172066 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=200 tokens=245 -- the kernel entry mixed with desktop, app and fixture ignition (split owed: boot stays kernel)
 file pal.rs APP-DEBT ceiling=29728 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=10 tokens=10 -- mixed by the mention rule: names app code (ui.rs 5, video/lag.rs 2, video/theme.rs 2, video/keymap.rs 1) (split owed: the kernel part stays)
 file pointerfeel.rs APP-DEBT ceiling=13816 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (video/lag.rs 3, video/notify.rs 1) (split owed: the kernel part stays)
-file procslot.rs APP-DEBT ceiling=2815 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (video/rowstore.rs 1, video/strip.rs 1) (split owed: the kernel part stays)
+file procslot.rs APP-DEBT ceiling=2815 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/rowstore.rs 1, video/strip.rs 1) (split owed: the kernel part stays)
 file prof.rs APP-DEBT ceiling=25307 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (video/lag.rs 1) (split owed: the kernel part stays)
 file queuesleep.rs APP-DEBT ceiling=5259 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=17 tokens=17 -- mixed by the mention rule: names app code (video/lag.rs 16, video/prtscr.rs 1) (split owed: the kernel part stays)
 file sessionwedge.rs APP-DEBT ceiling=23943 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=12 tokens=13 -- mixed by the mention rule: names app code (video/lag.rs 4, video/text.rs 4, video/theme.rs 2, video/desktopbuild.rs 1, video/wallpaper.rs 1) (split owed: the kernel part stays)
 file splash.rs APP-DEBT ceiling=25942 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- a picture drawn at boot; booting does not need it (the boot console is kernel)
-file sync.rs APP-DEBT ceiling=41692 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=2 -- mixed by the mention rule: names app code (video/lag.rs 1) (split owed: the kernel part stays)
+file sync.rs APP-DEBT ceiling=41692 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (video/lag.rs 1) (split owed: the kernel part stays)
 file termcolor.rs APP-DEBT ceiling=5406 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=6 tokens=6 -- mixed by the mention rule: names app code (video/theme.rs 6) (split owed: the kernel part stays)
 file ui.rs APP-DEBT ceiling=3251 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file ui_status.rs APP-DEBT ceiling=12918 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
@@ -324,7 +324,7 @@ file video/ceramic.rs APP-DEBT ceiling=3245 owner=DESKTOP queue=KWOUT-DESKTOP ru
 file video/clipboard.rs APP-DEBT ceiling=8038 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/colour.rs APP-DEBT ceiling=3579 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=7 tokens=4 -- a software ICC colour transform in the scan-out copy: colour management (a panel gamma table would be scan-out; split owed)
 file video/crystal.rs APP-DEBT ceiling=37199 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/cursor.rs APP-DEBT ceiling=56496 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=16 tokens=20 -- mixed by the mention rule: names app code (ui.rs 8, video/theme.rs 4, video/a11yfilter.rs 2, video/settings.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)
+file video/cursor.rs APP-DEBT ceiling=56496 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=16 tokens=16 -- mixed by the mention rule: names app code (ui.rs 8, video/theme.rs 4, video/a11yfilter.rs 2, video/settings.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)
 file video/desktop.rs APP-DEBT ceiling=90430 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/desktop_firmware.rs APP-DEBT ceiling=5582 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/desktop_uefi.rs APP-DEBT ceiling=14544 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=34 tokens=35 -- mixed by the mention rule: names app code (video/menubar.rs 6, video/theme.rs 6, splash.rs 4, video/dock.rs 3, video/status.rs 3, video/wincap.rs 2, loginfurn.rs 2, fs/assoc.rs 1, shell.rs 1, video/instgui.rs 1, video/desktop.rs 1, video/desktopbuild.rs 1, video/dnd.rs 1, video/powerui.rs 1, ui_status.rs 1) (split owed: the kernel part stays)
@@ -352,7 +352,7 @@ file video/loginrender.rs APP-DEBT ceiling=6114 owner=DESKTOP queue=KWOUT-DESKTO
 file video/loginwindow.rs APP-DEBT ceiling=5632 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the login users list
 file video/menubar.rs APP-DEBT ceiling=58257 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/metrics.rs APP-DEBT ceiling=8052 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
-file video/mod.rs APP-DEBT ceiling=16136 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=7 tokens=9 -- mixed by the mention rule: names app code (ui_status.rs 2, video/dock.rs 1, video/menubar.rs 1, video/notify.rs 1, video/strip.rs 1, video/theme.rs 1) (split owed: the kernel part stays)
+file video/mod.rs APP-DEBT ceiling=16136 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (ui_status.rs 2, video/dock.rs 1, video/menubar.rs 1, video/notify.rs 1, video/strip.rs 1, video/theme.rs 1) (split owed: the kernel part stays)
 file video/motion.rs APP-DEBT ceiling=5062 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/notify.rs APP-DEBT ceiling=40355 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/panicscreen.rs APP-DEBT ceiling=12339 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=10 tokens=10 -- mixed by the mention rule: names app code (shell.rs 3, video/dialog.rs 3, video/notify.rs 2, video/theme.rs 2, video/fileview.rs 1, video/zoom.rs 1) (split owed: the kernel part stays)
@@ -389,7 +389,7 @@ file video/winmemory.rs APP-DEBT ceiling=7987 owner=DESKTOP queue=KWOUT-DESKTOP 
 file video/winmenu.rs APP-DEBT ceiling=55059 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/winsnap.rs APP-DEBT ceiling=12093 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/witness.rs APP-DEBT ceiling=2377 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/theme.rs 2) (split owed: the kernel part stays)
-file video/wm.rs APP-DEBT ceiling=436693 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=182 tokens=194 -- the window table and window policy with the compositor (scan-out, surface memory and input delivery stay kernel; split owed)
+file video/wm.rs APP-DEBT ceiling=436693 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=182 tokens=188 -- the window table and window policy with the compositor (scan-out, surface memory and input delivery stay kernel; split owed)
 file video/zoom.rs APP-DEBT ceiling=17844 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file window2.rs APP-DEBT ceiling=6392 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- desktop furniture or window-server policy (an application face)
 file video/facet.rs APP-DEBT ceiling=42769 owner=FACET queue=KWOUT-FACET ruled:R142 -- the image viewer
@@ -513,7 +513,7 @@ file video/activity.rs APP-DEBT ceiling=12787 owner=PULSE queue=KWOUT-PULSE rule
 file video/perfhud.rs APP-DEBT ceiling=15365 owner=PULSE queue=KWOUT-PULSE ruled:R142 -- the core-load window, the activity window and the perf HUD
 file video/pulsewin.rs APP-DEBT ceiling=11096 owner=PULSE queue=KWOUT-PULSE ruled:R142 -- the core-load window, the activity window and the perf HUD
 file drivers/realsense_imu.rs APP-DEBT ceiling=15156 owner=SONDE queue=KWOUT-SONDE ruled:R142 mentions=2 tokens=0 -- mixed by the mention rule: names app code (probe_core 2) (split owed: the kernel part stays)
-file drivers/uvc.rs APP-DEBT ceiling=57735 owner=SONDE queue=KWOUT-SONDE ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (probe_core 1) (split owed: the kernel part stays)
+file drivers/uvc.rs APP-DEBT ceiling=57735 owner=SONDE queue=KWOUT-SONDE ruled:R142 mentions=1 tokens=0 -- mixed by the mention rule: names app code (probe_core 1) (split owed: the kernel part stays)
 file drivers/xhci/isoch.rs APP-DEBT ceiling=32049 owner=SONDE queue=KWOUT-SONDE ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (sonde.rs 1) (split owed: the kernel part stays)
 file sonde.rs APP-DEBT ceiling=21850 owner=SONDE queue=KWOUT-SONDE ruled:R142 -- a test fixture exercising the Sonde probe program (`tests sonde`)
 file audio/mixer.rs APP-DEBT ceiling=24249 owner=SOUND queue=KWOUT-SOUND ruled:R142 mentions=12 tokens=10 -- mixes and resamples every program's sound into the one sink: a sound server (the sink seam stays kernel; split owed)
@@ -542,13 +542,15 @@ file arch/aarch64/genet.rs APP-DEBT ceiling=114754 owner=ZIRCON queue=KWOUT-ZIRC
 file net_sntp.rs APP-DEBT ceiling=1493 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 -- the SNTP time client: a service; the kernel clock only takes the time
 file net_sntp_client.rs APP-DEBT ceiling=6357 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 -- the SNTP time client: a service; the kernel clock only takes the time
 file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (net_sntp_client.rs 2) (split owed: the kernel part stays)
-file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=14 tokens=27 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
+file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=12 tokens=25 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
 file arch/aarch64/kstack.rs KERNEL size=14513 mods=0 mentions=0 tokens=0 ledger=SR10306 -- the guarded kernel stacks of tasks and programs
 file arch/aarch64/stackguard.rs KERNEL size=5937 mods=0 mentions=0 tokens=0 ledger=SR10372 -- the unmapped page below every kernel stack, and the fault that names it
 file video/stopscreen.rs KERNEL size=3752 mods=0 mentions=0 tokens=0 ledger=SR10373 -- the words on the glass when the machine dies
-file arch/x86_64/linuxabi/history.rs KERNEL size=5842 mods=0 mentions=0 tokens=0 ledger=SR10422 -- the Linux personality's own self-test: what a real Linux program adds to a file's version history (`tests linuxhistory`)
-raise arch/aarch64/syscall.rs ceiling=542275 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380, exec-pathauth +7286, exec-fixturesafe +5777, review-802058341 +370, exec-heldhome+exec-guardpage +28816, exec-readside +7485, the join +14, the join -19: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown; the descriptor surface and the bus verbs ask the one path-authority core as the caller; the ring-3 boot battery's names are in its own folder, and its disk rungs run only in a test-lane boot or by a typed command; a deleted file's durable owner row goes after the delete, and only while the slot has no other owner; a syscall that meets a busy volume says so, and an owned FAT file keeps its owner row; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a raw lock named to the lock registry; one namespace hold in an open, not two (SR10429)
-raise arch/x86_64/syscall.rs ceiling=592369 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790, exec-pathauth -2748, exec-fixturesafe +983, exec-guardpage +1942, exec-readside +1130, exec-kernelhangs +28: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk; the ring-3 boot battery's names are in its own folder on the boot FAT; a syscall that meets a busy volume says so, and an owned FAT file keeps its owner row; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
+file arch/x86_64/linuxabi/history.rs KERNEL size=5882 mods=0 mentions=0 tokens=0 ledger=SR10437 -- the Linux personality's own self-test: what a real Linux program adds to a file's version history (`tests linuxhistory`)
+file arch/x86_64/linuxabi/writepause.rs KERNEL size=4852 mods=0 mentions=0 tokens=0 ledger=SR10435 -- the Linux personality's own self-test: writes while the volume pauses saving
+file fs/heldhome.rs KERNEL size=37575 mods=0 mentions=0 tokens=0 ledger=SR10432 -- homes that were set aside: whose they are and who gets them back
+raise arch/aarch64/syscall.rs ceiling=542344 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380, exec-pathauth +7286, exec-fixturesafe +5777, review-802058341 +370, exec-heldhome+exec-guardpage +28816, exec-readside +7485, the join +14, the join -19, exec-netlock +69: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown; the descriptor surface and the bus verbs ask the one path-authority core as the caller; the ring-3 boot battery's names are in its own folder, and its disk rungs run only in a test-lane boot or by a typed command; a deleted file's durable owner row goes after the delete, and only while the slot has no other owner; a syscall that meets a busy volume says so, and an owned FAT file keeps its owner row; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a raw lock named to the lock registry; one namespace hold in an open, not two (SR10429)
+raise arch/x86_64/syscall.rs ceiling=592448 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790, exec-pathauth -2748, exec-fixturesafe +983, exec-guardpage +1942, exec-readside +1130, exec-kernelhangs +28, exec-netlock +79: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk; the ring-3 boot battery's names are in its own folder on the boot FAT; a syscall that meets a busy volume says so, and an owned FAT file keeps its owner row; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
 raise shell.rs ceiling=181528 ledger=SR10324 -- the join +127, exec-fixturesafe +2327, exec-pathreadcost+exec-heldhome+exec-guardpage +661, exec-maskedbind +65, exec-quarryprincipal +2460, exec-unafsreplace +6659, the join +27: the mount table registers the resident faces with the path door before the first face is kept; `tests` alone lists and runs nothing, and the raw storm writes only a blank sector; the held mount table, `homes` and `owner`; a half-finished move says so in one sentence, and nothing offers to delete the file; the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); the owner verb names its arch, so an x86 image with login builds
 raise fs/fat.rs ceiling=132307 ledger=SR10281 -- exec-fatreplace +10506, exec-fatmove +7618, exec-blockbusy +911, the wrhook rename +16, the volume-fixture call +46 (SR10296), exec-pathauth +461, exec-fixturesafe +1133, exec-heldhome+exec-guardpage +4189, exec-maskedbind +253, exec-readside+exec-quarryprincipal +2294: the callers and fences of the chain swap, the cross-sector move by reference, and Busy kept as Busy; an open object is told when its FAT entry or chain goes, and a raw directory slot read; a volume can be rooted in the boot battery's folder, and the SD record goes only into a file this system made; the owned mark, truncate in place, rows of a pair loaded before the resolve; a half-finished move says so in one sentence, and nothing offers to delete the file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
 raise fs/removable.rs ceiling=22729 ledger=SR10282 -- exec-fatreplace +422, exec-fatmove +2319, exec-remfat +2288, exec-pathauth +572, exec-pathreadcost +106, exec-quarryprincipal +604: a torn move on a stick is resolved at mount, and a removable card is known by its mount record; a removable disk is bound to the session present when it was connected; mounts carry their disk; a stick is bound to the session; the file roads of the desktop act as the person logged in (SR10298)
@@ -597,7 +599,7 @@ raise video/quarry/livedir.rs ceiling=28623 ledger=SR10356 -- exec-fixturesafe +
 raise video/textedit.rs ceiling=20487 ledger=SR10358 -- exec-fixturesafe +448, exec-readside+exec-quarryprincipal +635, exec-unafsreplace +1920: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise arch/x86_64/linuxabi/vm.rs ceiling=20328 ledger=SR10424 -- the tree before it +43, exec-kernelhangs +4729: a page of a file that could not be read or saved is never mapped, dropped or lost in silence (SR10336); madvise keeps changes that did not reach the file
 raise window2.rs ceiling=6452 ledger=SR10359 -- exec-fixturesafe +60: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
-raise fs/unafs.rs ceiling=172233 ledger=SR10363 -- exec-pathreadcost+exec-heldhome+exec-guardpage +27082, exec-readside+exec-quarryprincipal +9385, exec-unafsreplace +1377, exec-kernelhangs +13410: a syscall never binds the volume, disk identity, sealed homes; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
+raise fs/unafs.rs ceiling=174702 ledger=SR10363 -- exec-pathreadcost+exec-heldhome+exec-guardpage +27082, exec-readside+exec-quarryprincipal +9385, exec-unafsreplace +1377, exec-kernelhangs +13410, SR10431: a syscall never binds the volume, disk identity, sealed homes; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
 raise help.rs ceiling=19630 ledger=SR10364 -- exec-heldhome+exec-guardpage +439, exec-quarryprincipal +151: help for `homes` and `owner`; the file roads of the desktop act as the person logged in (SR10298)
 raise shelltask.rs ceiling=21253 ledger=SR10365 -- exec-heldhome +8, exec-quarryprincipal +6758: the `homes` verb runs as a job; the file roads of the desktop act as the person logged in (SR10298)
 raise video/crystal.rs ceiling=37678 ledger=SR10366 -- exec-guardpage +479: the menu test measures how long a press takes to show
@@ -612,7 +614,7 @@ raise crate:trash_core ceiling=25581 ledger=SR10314 -- exec-pathauth +1211, exec
 raise crate:pixel_core ceiling=199302 ledger=SR1578 -- JPEG scaled decode, PNG bound, orientation, for ring-3 thumbnails
 raise crate:ldso_core ceiling=49370 ledger=SR10378 -- exec-readside +283: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise crate:vein_core ceiling=107106 ledger=SR10379 -- exec-readside +685: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
-raise tests.rs ceiling=293275 ledger=SR10397 -- exec-readside+exec-quarryprincipal +9556, exec-unafsreplace +326, exec-kernelhangs +326: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); the test verbs of the three cures; the Trash fixture waits for its turn +118
+raise tests.rs ceiling=293479 ledger=SR10397 -- exec-readside+exec-quarryprincipal +9556, exec-unafsreplace +326, exec-kernelhangs +326, exec-netlock and SR10431: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); the test verbs of the three cures; the Trash fixture waits for its turn +118
 raise video/login.rs ceiling=100376 ledger=SR10399 -- exec-readside +8534: the login screen says why no account can be read yet, instead of offering to make one (SR10256)
 raise fs/bootdisk.rs ceiling=52992 ledger=SR10398 -- exec-readside +9422, exec-unafsreplace +6, exec-kernelhangs +115: each disk answers present, absent or busy when the root is sought (SR10256); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
 raise fs/attrfacts.rs ceiling=16472 ledger=SR10400 -- exec-readside+exec-quarryprincipal +3348: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
@@ -620,7 +622,7 @@ raise install/ahciroot.rs ceiling=6552 ledger=SR10401 -- exec-readside +1160, ex
 raise install/partition.rs ceiling=28521 ledger=SR10402 -- exec-readside +55: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise install/selfguard.rs ceiling=11702 ledger=SR10403 -- exec-readside +1175: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise lumen.rs ceiling=16123 ledger=SR10404 -- exec-readside +182: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
-raise net_dns.rs ceiling=3900 ledger=SR10405 -- exec-readside +227: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
+raise net_dns.rs ceiling=4379 ledger=SR10405 -- exec-readside +227, exec-netlock +479: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise video/facet_anim.rs ceiling=11279 ledger=SR10406 -- exec-quarryprincipal +11: the file roads of the desktop act as the person logged in (SR10298)
 raise video/install3.rs ceiling=18873 ledger=SR10407 -- exec-quarryprincipal +246: the file roads of the desktop act as the person logged in (SR10298)
 raise video/instgui.rs ceiling=24775 ledger=SR10408 -- exec-readside+exec-quarryprincipal +174: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
@@ -637,12 +639,11 @@ raise install/unafsmirror.rs ceiling=4071 ledger=SR10418 -- exec-unafsreplace +2
 raise keyring.rs ceiling=29248 ledger=SR10419 -- exec-unafsreplace +40: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise video/panicscreen.rs ceiling=12347 ledger=SR10420 -- exec-unafsreplace +8: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10375 -- `disks_mark` asks the installer module which SATA port is the root, as the bind beside it does
-raise smolnet.rs ceiling=52678 ledger=SR10454 -- past the silent headroom by 294: a lock whose waiters sleep, a claim on a socket, frames left to a waiter, the test rungs off the usb-pump loop
+raise smolnet.rs ceiling=53224 ledger=SR10454 -- past the silent headroom by 294, the bench join +546, one owner rule for sockets: a lock whose waiters sleep, a claim on a socket, frames left to a waiter, the test rungs off the usb-pump loop
 repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10307 -- exec-fatmove: a stick whose check failed is not mounted, and the person is told
 repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10308 -- exec-fatmove: a stick mounted after its resolve is announced as on the direct road
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10393 -- the SATA root reader answers the accounts store through here, so that `fs/users.rs` names no installer module (SR10256)
 repair fs/users.rs mentions=+11 tokens=+13 ledger=SR10394 -- the accounts store that cannot be read yet is said on the login screen, and a login is told what the last logout ended (SR10256, SR10298)
-repair smolnet.rs mentions=+2 tokens=+2 ledger=SR10395 -- a lookup takes only the answer to its own question (`net_dns`, SR10256)
 repair tests.rs mentions=+6 tokens=+6 ledger=SR10396 -- the test verbs of the two branches (SR10256, SR10298)
 repair tests.rs mentions=+3 tokens=+3 ledger=SR10421 -- the test verbs of exec-unafsreplace (SR10262)
 repair tests.rs mentions=+1 tokens=+1 ledger=SR10428 -- the test verb `maphome` of exec-kernelhangs (SR10336)
@@ -1093,7 +1094,6 @@ mitem fs/vfs.rs::pausable kernel -- the mount table: busy, absent and refused ar
 mitem fs/vfs.rs::same_storage kernel -- the mount table: busy, absent and refused are three answers (SR10256, SR10298)
 mitem net_tick.rs::scope_release_dead kernel -- a dead task's open network scope (SR10256, SR10298)
 mitem smolnet.rs::release_dead kernel -- whose socket a slot is, across a wait and a death (SR10256, SR10298)
-mitem smolnet.rs::Sock kernel -- whose socket a slot is, across a wait and a death (SR10256, SR10298)
 mitem pwwire.rs::note_line kernel -- the wire's copy of the typed line (SR10256, SR10298)
 mitem fs/unafs.rs::answer_of kernel -- the native volume: busy, absent and refused are three answers (SR10256, SR10298)
 mitem fs/unafs.rs::boot_disk_unbound kernel -- the native volume: busy, absent and refused are three answers (SR10256, SR10298)
@@ -1138,6 +1138,30 @@ mitem net_phy.rs::tx_drop_busy kernel -- the NIC layer: frames a link dropped, c
 mitem net_phy.rs::tx_drop_full kernel -- the NIC layer: frames a link dropped, counted at the seam (NETDEVLOCK SR10339)
 mitem net_phy.rs::tx_drops kernel -- the NIC layer: frames a link dropped, counted at the seam (NETDEVLOCK SR10339)
 mitem audio/mixer.rs::retry_now kernel -- the sound sink is chosen or arrives: a dead output is tried again (ALERTRETRY SR10450)
+mitem fs/users.rs::MAX_USERS kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::UsersError kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::account_of_uid kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::delete_user_as kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::fat_append kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::fat_drop_in kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::fat_home_dir kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::fat_read_in kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::fat_write_in kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::held_dir_fc kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::held_rec_drop kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::held_rec_read kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::home_is_native_now kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::homeuid_bind kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::homeuid_unbind kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::name_ok kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::restore_authority kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::session_home_open kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::session_name_text kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::store_id_now kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/users.rs::store_volume kernel -- the accounts and their homes, as a set-aside home is given back (HELDHOME SR10305)
+mitem fs/fat.rs::flush_pending_dirent kernel -- the FAT driver: a directory entry reaches the disk (HELDHOME SR10305)
+mitem fs/sysleaf.rs::publish kernel -- the kernel-published leaves of /sys (HELDHOME SR10305)
+mitem fs/unafs.rs::batch_write kernel -- the held mount: several changes in one commit (HELDHOME SR10305)
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
@@ -1164,7 +1188,7 @@ group TESTS ceiling=321354
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8785246
+total app-debt-size=8785232
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)

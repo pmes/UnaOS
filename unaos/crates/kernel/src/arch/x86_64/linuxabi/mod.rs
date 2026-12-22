@@ -54,6 +54,8 @@ pub mod selfbuild5; // SELFBUILD5 (B357): `tests selfbuild5`
 pub mod ldso; // SELFBUILD6 (B360): PT_INTERP programs through the shared loader core (ldso_core)
 #[cfg(feature = "unafs")]
 pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
+#[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
+pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
