@@ -4674,8 +4674,8 @@ pub(crate) fn dnd_app_at(x: i32, y: i32, paths: &[alloc::string::String]) -> Opt
         let app = crate::fs::appres::app(&key)?;
         let opener = if app.path.starts_with("builtin:") { key.clone() } else { app.path.clone() };
         #[cfg(feature = "quarry")] if !crate::video::quarry::live::openers::available(&opener) { return None; }
-        #[cfg(not(feature = "quarry"))] { let _ = &opener; return None; } // no file manager, no opener to hand a drop to
-        paths.iter().all(|p| dnd_takes(&app.doctypes, &crate::video::dnd::type_seen(p))).then_some((key, opener))
+        #[cfg(not(feature = "quarry"))] { let _ = (&opener, dnd_takes); None } // no file manager, no opener to hand a drop to
+        #[cfg(feature = "quarry")] paths.iter().all(|p| dnd_takes(&app.doctypes, &crate::video::dnd::type_seen(p))).then_some((key, opener))
     })();
     *DND_APP_MEMO.lock() = Some((id, paths[0].clone(), paths.len(), ans.clone()));
     ans.map(|(k, o)| (id, k, o))

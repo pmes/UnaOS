@@ -5445,7 +5445,7 @@ fn nleplan_fixture() {
             return;
         }
     };
-    let Some(path) = ["/home", ""].into_iter().map(|d| alloc::format!("{}/NLEPLAN.EDL", d)).find(|p| super::export::write_file(p, text.as_bytes()).is_ok()) else {
+    let Some(path) = ["/home", ""].into_iter().map(|d| alloc::format!("{}/NLEPLAN.EDL", d)).find(|p| crate::fs::pathauth::Actor::person().is_ok_and(|a| super::export::write_file(&a, p, text.as_bytes()).is_ok())) else {
         serial_println!(":: NLEPLAN: reason=fixture-write (neither /home nor / took the EDL) -> SKIP ::");
         return;
     };

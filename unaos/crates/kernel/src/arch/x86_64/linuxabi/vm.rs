@@ -121,7 +121,7 @@ impl Vm {
         }
     }
 
-    pub fn remove(&mut self, lo: u64, hi: u64) { let (bp, _) = self.busy.get(); if bp != 0 && bp - 1 >= lo && bp - 1 < hi { self.busy.set((0, 0)); } // BUSYACCOUNTS (SR10241): unmapping the stamping page ends its busy episode
+    pub fn remove(&mut self, lo: u64, hi: u64) { self.busy_since.set(0); // BUSYACCOUNTS (SR10241): an unmap ends the busy episode, whose page may be the one that goes
         self.split(lo);
         self.split(hi);
         self.vmas.retain(|v| v.end <= lo || v.start >= hi);

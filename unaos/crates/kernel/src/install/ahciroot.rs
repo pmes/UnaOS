@@ -104,7 +104,7 @@ pub fn ensure_root_grant() -> Option<u8> {
             ROOT_PORT.set(d.port as u32 + 1);
             return Some(d.port);
         }
-        unread = true; HOLD_REFUSED.store(true, Ordering::Release); // BUSYACCOUNTS (SR10241): an OURS disk whose grant could not be held is not "none ours". READSIDE3 (SR10256): remembered as a refused hold (busy), never a read error
+        unread = true; HOLD_REFUSED.store(true, core::sync::atomic::Ordering::Release); // BUSYACCOUNTS (SR10241): an OURS disk whose grant could not be held is not "none ours". READSIDE3 (SR10256): remembered as a refused hold (busy), never a read error
     }
     if seen > 0 && !unread {
         ROOT_NONE.set(1); // DONGLEBOOT (B658): walked, none ours — remembered until an install writes one
@@ -260,7 +260,7 @@ static HOLD_REFUSED: core::sync::atomic::AtomicBool = core::sync::atomic::Atomic
 /// that port, the bind attempted THIS pass; then the bind's own answer. `None` = could not be asked this pass.
 pub fn reader_answer() -> Option<wholefile_core::presence::Answer> {
     use wholefile_core::presence::Answer;
-    HOLD_REFUSED.store(false, Ordering::Release);
+    HOLD_REFUSED.store(false, core::sync::atomic::Ordering::Release);
     if let Some(port) = ensure_root_grant() {
         let h = BlockHandle::Ahci { port };
         if crate::fs::unafs::mount_bound_handle() != Some(h) {
@@ -271,7 +271,7 @@ pub fn reader_answer() -> Option<wholefile_core::presence::Answer> {
     if cfg!(feature = "root-prefer-sdhc") {
         return Some(Answer::NoVolume);
     }
-    if crate::drivers::ahci::DECLINED.load(Ordering::Acquire) != 0 {
+    if crate::drivers::ahci::DECLINED.load(core::sync::atomic::Ordering::Acquire) != 0 {
         return Some(Answer::NotStarted);
     }
     if ROOT_NONE.is() {
@@ -280,7 +280,7 @@ pub fn reader_answer() -> Option<wholefile_core::presence::Answer> {
     if (0..block::MAX_AHCI_DISKS).all(|ix| block::ahci_disk(ix).is_none()) {
         return Some(Answer::NoDevice);
     }
-    if block::ahci_live_grant().is_some() || HOLD_REFUSED.load(Ordering::Acquire) {
+    if block::ahci_live_grant().is_some() || HOLD_REFUSED.load(core::sync::atomic::Ordering::Acquire) {
         return Some(Answer::Busy); // an installer or a test holds the slot: transient
     }
     Some(Answer::Failed) // a disk whose partition probe could not be read

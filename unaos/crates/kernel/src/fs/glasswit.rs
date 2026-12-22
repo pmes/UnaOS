@@ -160,9 +160,9 @@ fn reserved_create(t: &mut Tally) {
 /// name rule, as a machine that had one before this change) edits `gab`'s: refused, where the bare name was the kernel.
 #[allow(unused_variables)]
 fn attr_edit(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
-    #[cfg(not(feature = "quarry"))]
+    #[cfg(not(all(feature = "quarry", feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     t.skip("attr-edit-name", "no-quarry-in-this-build");
-    #[cfg(feature = "quarry")]
+    #[cfg(all(feature = "quarry", feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     {
         if !native {
             return t.skip("attr-edit-name", "a-fat-root-keeps-no-owner-rows");
@@ -260,7 +260,7 @@ fn people(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
         return t.skip("desktop-reads", "could-not-lay-the-files");
     }
     let shell = |f: &str| crate::shell::glasswit_cat(f);
-    #[cfg(feature = "quarry")]
+    #[cfg(all(feature = "quarry", feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let probes = |t: &mut Tally, who: &str, tag: &str, mine: &str, theirs: &str, their_dir: &str, my_dir: &str| {
         use crate::video::quarry::live as q;
         let named = |d: &str, leaf: &str| -> &'static str {
@@ -297,7 +297,7 @@ fn people(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
         let absent = "/home/gab/NO-SUCH.TXT";
         let e = shell(absent).err().unwrap_or_default();
         t.probe("absent-other", who, absent, if e.contains("-EACCES") { "hidden" } else { "served" }, false);
-        #[cfg(feature = "quarry")]
+        #[cfg(all(feature = "quarry", feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
         probes(t, who, "", own, other, "/home/gab", "/home/gaa");
         Actor::person().ok()
     });
@@ -308,7 +308,7 @@ fn people(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
             // `ended`: the handle made in that session, now that it is over; and nobody logged in at all.
             t.probe("ended", a.who(), own, if a.read(own, 0, 1).is_ok() { "served" } else { "refused" }, false);
             t.probe("nobody-cat", "-", own, word(&shell(own)), false);
-            #[cfg(feature = "quarry")]
+            #[cfg(all(feature = "quarry", feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
             probes(t, "-", "nobody-", "", other, "/home/gab", "");
         }
     }
