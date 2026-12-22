@@ -32,7 +32,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{fit, reduce_rgba, vfs_why, FacetError, Ihdr, CHUNK};
-use crate::fs::vfs::MountTable;
+use crate::fs::pathauth::Actor;
 use pixel_core::raw::{map_err, raw_core};
 
 /// The largest raw file Facet streams (the strip is never held whole, so the bound is the medium's, not the heap's).
@@ -43,14 +43,14 @@ const HEAD: u64 = 256 << 10;
 const MAX_PREVIEW: u64 = 16 << 20;
 
 /// Is `path` a TIFF container Facet takes on this path (`II*\0` / `MM\0*`, at most [`MAX_RAW`])?
-pub fn takes(mt: &MountTable, path: &str, size: u64) -> bool {
+pub fn takes(mt: &Actor, path: &str, size: u64) -> bool {
     size >= 8 && size <= MAX_RAW && mt.read(path, 0, 8).map(|h| raw_core::is_tiff(&h)).unwrap_or(false)
 }
 
 /// Where a raw's bytes come from: a VFS path, or a buffer already in memory (RAWVIEW M1: `tests rawcore` on a
 /// medium no fixture may write).
 enum Src<'a> {
-    Vfs(&'a MountTable, &'a str),
+    Vfs(&'a Actor, &'a str),
     Mem(&'a [u8]),
 }
 
@@ -119,7 +119,7 @@ fn info_of(src: &Src, size: u64) -> Result<raw_core::RawInfo, FacetError> {
 }
 
 /// FAST: the embedded JPEG, decoded and box-reduced into `bw x bh`.
-pub fn preview(mt: &MountTable, path: &str, size: u64, bw: usize, bh: usize) -> Result<(Ihdr, usize, usize, usize, Vec<u32>), FacetError> {
+pub fn preview(mt: &Actor, path: &str, size: u64, bw: usize, bh: usize) -> Result<(Ihdr, usize, usize, usize, Vec<u32>), FacetError> {
     preview_src(&Src::Vfs(mt, path), size, bw, bh)
 }
 
@@ -136,7 +136,7 @@ fn preview_src(src: &Src, size: u64, bw: usize, bh: usize) -> Result<(Ihdr, usiz
 }
 
 /// FULL: the raw strip developed into `bw x bh` (one `[facet] raw` line).
-pub fn develop(mt: &MountTable, path: &str, size: u64, bw: usize, bh: usize) -> Result<(Ihdr, usize, usize, usize, Vec<u32>), FacetError> {
+pub fn develop(mt: &Actor, path: &str, size: u64, bw: usize, bh: usize) -> Result<(Ihdr, usize, usize, usize, Vec<u32>), FacetError> {
     develop_src(&Src::Vfs(mt, path), size, bw, bh)
 }
 
@@ -283,7 +283,8 @@ pub fn selftest() {
         }
     }
     let on_home = why == "home";
-    let (sa, sc, sb) = if on_home { (Src::Vfs(&mt, &pa), Src::Vfs(&mt, &pc), Src::Vfs(&mt, &pb)) } else { (Src::Mem(&file), Src::Mem(&craw), Src::Mem(&bare)) };
+    let k = Actor::kernel(); // the fixture's own files
+    let (sa, sc, sb) = if on_home { (Src::Vfs(&k, &pa), Src::Vfs(&k, &pc), Src::Vfs(&k, &pb)) } else { (Src::Mem(&file), Src::Mem(&craw), Src::Mem(&bare)) };
     let (mime, tsrc) = if on_home {
         let (m, s) = crate::fs::filetype::type_of_in(&mt, &pa);
         (m, s.name())

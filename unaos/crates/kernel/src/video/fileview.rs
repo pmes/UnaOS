@@ -191,8 +191,8 @@ pub fn service() {
 
 /// Read up to [`MAX_BYTES`] of `path`; `(bytes, truncated)`.
 fn read_capped(path: &str) -> Result<(Vec<u8>, bool), String> {
-    let mt = crate::shell::vfs_mount_table();
-    let st = mt.stat(path).map_err(|e| alloc::format!("vfs: {:?}", e))?;
+    let mt = crate::fs::pathauth::Actor::at_glass()?; // QUARRYPRINCIPAL C4 (SR10298): as the person
+    let st = mt.stat(path).map_err(|e| String::from(mt.why(path, &e)))?;
     if matches!(st.kind, crate::fs::vfs::NodeKind::Dir) {
         return Err(String::from("is a directory"));
     }
@@ -203,7 +203,7 @@ fn read_capped(path: &str) -> Result<(Vec<u8>, bool), String> {
     }
     while out.len() < want {
         let n = core::cmp::min(CHUNK, want - out.len());
-        let got = mt.read(path, out.len() as u64, n).map_err(|e| alloc::format!("vfs: {:?}", e))?;
+        let got = mt.read(path, out.len() as u64, n).map_err(|e| String::from(mt.why(path, &e)))?;
         if got.is_empty() {
             break;
         }

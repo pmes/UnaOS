@@ -139,11 +139,11 @@ fn clean(raw: &[u8]) -> Result<Vec<u8>, String> {
 
 fn read_file(path: &str) -> Result<Vec<u8>, String> {
     use crate::fs::vfs::{NodeKind, VfsError};
-    let mt = crate::shell::vfs_mount_table();
+    let mt = crate::fs::pathauth::Actor::at_glass()?; // QUARRYPRINCIPAL C4 (SR10298): as the person
     let st = match mt.stat(path) {
         Ok(s) => s,
         Err(VfsError::NoSuchPath) => return Ok(Vec::new()), // a NEW file: the first save creates it
-        Err(e) => return Err(alloc::format!("vfs: {:?}", e)),
+        Err(e) => return Err(String::from(mt.why(path, &e))),
     };
     if matches!(st.kind, NodeKind::Dir) {
         return Err(String::from("is a directory"));
@@ -158,7 +158,7 @@ fn read_file(path: &str) -> Result<Vec<u8>, String> {
     }
     while out.len() < want {
         let n = core::cmp::min(CHUNK, want - out.len());
-        let got = mt.read(path, out.len() as u64, n).map_err(|e| alloc::format!("vfs: {:?}", e))?;
+        let got = mt.read(path, out.len() as u64, n).map_err(|e| String::from(mt.why(path, &e)))?;
         if got.is_empty() {
             break;
         }

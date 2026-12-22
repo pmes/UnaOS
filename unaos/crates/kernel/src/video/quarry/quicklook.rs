@@ -206,11 +206,23 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize) -> (&'
     for p in px.iter_mut() {
         *p = theme::surface_content();
     }
-    let mt = crate::shell::vfs_mount_table();
-    let st = mt.stat(path).ok();
+    // QUARRYPRINCIPAL C4 (SR10298): as the person; a file they may not read shows its name and why, never a byte.
+    let got = crate::fs::pathauth::Actor::person().map_err(|w| w.clause()).and_then(|a| match a.stat(path) {
+        Ok(s) => Ok((a, s)),
+        Err(e) => Err(a.why(path, &e)),
+    });
+    let (mt, st) = match got {
+        Ok((a, s)) => (a, Some(s)),
+        Err(why) => {
+            let leaf = path.rsplit('/').next().unwrap_or(path);
+            card(px, w, h, 0, path, false, &[alloc::format!("Quick Look can't show \"{}\": {}.", leaf, why)]);
+            serial_println!("[quarry] quicklook path={} via=refused ({})", path, why);
+            return ("refused", String::from("-"));
+        }
+    };
     let dir = st.as_ref().map(|s| matches!(s.kind, NodeKind::Dir)).unwrap_or(false);
     let size = st.as_ref().map(|s| s.size).unwrap_or(0);
-    let mime = if dir { String::from("inode/directory") } else { crate::fs::filetype::type_of(path).0 };
+    let mime = if dir { String::from("inode/directory") } else { mt.type_of(path).map(|t| t.0).unwrap_or_default() };
     // The title strip: the name and the type.
     let pad = crate::ui::px(8);
     let strip = face().cell_h() + 2 * pad;
@@ -221,7 +233,7 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize) -> (&'
     line(px, w, h, pad, pad, head.as_bytes(), theme::text_primary(), true);
     let (bx, by) = (pad, strip + pad);
     let (bw, bh) = (w.saturating_sub(2 * pad), h.saturating_sub(strip + 2 * pad));
-    let opener = if dir { String::from("none") } else { crate::fs::assoc::opener_for(path, &mime).0 };
+    let opener = if dir { String::from("none") } else { mt.opener_for(path, &mime).map(|o| o.0).unwrap_or_else(|_| String::from("none")) };
     let eff = super::openers::effective(&opener, path);
     let mut why: Option<String> = None;
     let via: &'static str = match eff.as_str() {

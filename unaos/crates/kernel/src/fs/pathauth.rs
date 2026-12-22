@@ -810,6 +810,11 @@ impl Actor {
         }
     }
 
+    /// [`person`](Self::person), with the refusal as a clause a person reads.
+    pub fn at_glass() -> Result<Actor, alloc::string::String> {
+        Actor::person().map_err(|w| alloc::string::String::from(w.clause()))
+    }
+
     /// Whoever typed the shell line now running: the kernel for a line of the serial wire, else the person.
     pub fn for_line() -> Result<Actor, Refused> {
         if wire_now() { Ok(Actor::kernel()) } else { Actor::person() }
@@ -1035,6 +1040,16 @@ impl Actor {
     /// What the registry calls a type (no path).
     pub fn type_name(&self, mime: &str) -> alloc::string::String {
         crate::fs::assoc::name_of_in(&self.mt, mime)
+    }
+
+    /// Open the first question a program off the system volume needs (`apptrust::launch_gate`); `false`: not to be run now.
+    pub fn launch_gate(&self, path: &str) -> bool {
+        self.stat(path).is_ok() && crate::fs::apptrust::launch_gate(&self.mt, path)
+    }
+
+    /// `play <name>`'s sample, when the principal may read it.
+    pub fn testf_find(&self, name: &str) -> Option<alloc::string::String> {
+        crate::fs::volumes::testf_find(&self.mt, name).filter(|p| self.stat(p).is_ok())
     }
 
     /// APPRES's first sight of a program the principal may read.

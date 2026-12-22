@@ -366,6 +366,13 @@ fn witness(ok: bool) {
     );
 }
 
+fn under_screen() -> bool {
+    #[cfg(feature = "login")]
+    return crate::fs::users::screen_up();
+    #[cfg(not(feature = "login"))]
+    false
+}
+
 /// Load the store for the session user and apply the keys it carries.
 fn load_for_login() {
     // SETTINGSSUB (B802): no subscribe here — the queue is on from the first service pass (`bus_subscribe_once`) and a logout never turns it off
@@ -494,7 +501,7 @@ pub fn service() {
         // character at Enter is never read as the reset.
         if fresh { LOAD_DONE.store(false, Ordering::Release); LOGIN_AT.store(crate::arch::ms().max(1), Ordering::Release); }
         let at = LOGIN_AT.load(Ordering::Acquire);
-        if at != 0 && crate::arch::ms().saturating_sub(at) >= SAFE_SETTLE_MS {
+        if at != 0 && crate::arch::ms().saturating_sub(at) >= SAFE_SETTLE_MS && !under_screen() { // QUARRYPRINCIPAL C4 (SR10298): the picture is read as the person, so the load waits for the screen to drop
             LOGIN_AT.store(0, Ordering::Release);
             { let _s = super::loginrender::stamp(super::loginrender::W_S_LOAD); load_for_login(); } // KVMLAT2 (B579)
             LOAD_DONE.store(true, Ordering::Release);
