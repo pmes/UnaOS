@@ -52,3 +52,23 @@ platform, aetherfaces, or this branch's rounds 5 and 7); their causes were not t
 
 Type-checks, rc=0: x86 plain, x86 metal, the PREFSLATE set, aarch64 with and without witness, the Pi set
 (baremetal,skip_xhci,witness,desktop_firmware,login) and tegra,witness,login. The Pi set was rc=101 before 3d1b1b077.
+
+ZEOLITEHOG - HOG12: the LATE12 command with `test 120`, once, at bee0d3e29 (dirty=0). completion=complete complete_line=3646 wall=121.4 rc=1
+log_sha256=038245bbf9bd9a180664d8025b94330d2889063a8dc1855a8c3032694c357a2d. zeolite-resolver lived from 2577 to 3694:
+2577: :: zeolite: DNS sinkhole (the Pi-hole concept, UnaOS way) — ring-3 resolver binds :53, blocks from a list, forwards the rest ::
+2815: [schedx86] load c0=0% c1=1% c2=10% c3=100% c4=0% c5=100% sw=[0,1379,27232,7540053,99,206437] q=[0,0,0,1,0,1] steal=1/160164 asgen=176/91
+3121: [schedx86] load c0=0% c1=46% c2=0% c3=100% c4=0% c5=100% sw=[0,1552,36085,9518914,119,953898] q=[0,0,0,1,0,1] steal=1/191803 asgen=176/91
+3247: [schedx86] load c0=0% c1=100% c2=0% c3=100% c4=0% c5=100% sw=[0,2519,41959,12288294,145,956966] q=[0,0,0,0,0,1] steal=1/269158 asgen=176/91
+3418: [schedx86] load c0=0% c1=23% c2=1% c3=100% c4=0% c5=30% sw=[0,3143,44891,14517330,169,961991] q=[0,0,0,1,0,0] steal=1/290588 asgen=176/91
+3502: [schedx86] load c0=0% c1=54% c2=1% c3=100% c4=0% c5=89% sw=[0,3258,50017,16731472,189,981259] q=[0,0,0,1,0,0] steal=1/310814 asgen=176/91
+3532: [schedx86] load c0=0% c1=24% c2=0% c3=100% c4=0% c5=100% sw=[0,3368,55066,18710358,209,984400] q=[0,0,0,0,0,3] steal=1/330674 asgen=176/91
+3616: [schedx86] load c0=0% c1=31% c2=3% c3=100% c4=0% c5=20% sw=[0,3488,60441,20566967,230,1002475] q=[0,0,0,0,0,0] steal=1/351504 asgen=176/91
+3669: [schedx86] load c0=0% c1=1% c2=0% c3=63% c4=0% c5=13% sw=[0,3591,65638,22234906,251,1022874] q=[0,0,0,0,0,0] steal=1/372054 asgen=176/91
+3694: [task] terminate id=82 name=zeolite-resolver cause=exit freed_kb=0 windows=0
+3221: :: PREFSLATE: late=1 saved=1 cross=refused,kept,saved damage=held,dropped,lifted cleaned=1 -> PASS ::
+3254: :: BLKBUSY-FX: A=ok(errno=-11 prefs=busy run_read=busy run_write=busy loan=true) R=ok(res=40960 waited_ms=309 scope=true) W=FAIL(res=4096 waited_ms=534 swaps=3) K=ok(res=-11 old_kept=true) P=ok(res=-11 publish_at=3 old_kept=true) X1=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=true old_kept=true) X2=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=false old_kept=true) -> FAIL ::
+c2 is 0 to 10 % and its sw moves (LATE12: 100 %, sw=16780 throughout). c3 at 100 % is zeolite_launcher's yield_now loop: it gives the CPU up
+each pass (sw in the millions). The demo's own verdict is FAIL at its launcher's 40 s bound here, in LATE11 and in LATE12.
+W=FAIL is the fixture's boot-wide swap counter, moved by PREFSLATE's saves (3181 to 3207); each leg now counts its own task's (not run since).
+FAIL here and not in LATE12: BLKBUSY-FX only. FAIL in LATE12 and not here: DESKTOPCRAFT, DHCPRENEW. The U3, U3.5, U7x, U8x, SOCK-2/3/4,
+WINX-3 and WINX-7 fixtures, which this spawn change reaches or neighbours, PASS in both. U9x and later storage fixtures SKIP in both.
