@@ -3504,6 +3504,8 @@ at all, because the gated emitter never ran there.
 
 ### 2.x Kernel stack sizing — SPIN-6's three convictions, and what the refusal does NOT mean
 
+(Since STACKGUARDPAGE, §2.y.2, aarch64 stacks come from a static pool; what follows is as measured then.)
+
 Kernel task stacks are **individual heap allocations**, not a pool:
 `alloc::vec![0u8; stack_bytes].into_boxed_slice()` (`sched.rs:3088`, and likewise
 3233, 3320, 8494). Growing one allocation cannot shrink another. This matters
@@ -3754,7 +3756,7 @@ The `[redzone]` report of §2.y is a remark: `u7-launch` printed `LOW-REDZONE TR
 2026-12-14 and no lane went red. `stacks.rs` turns the same guard readings into a verdict:
 
 ```text
-:: STACKS: traversed=<n> entered=<n> floor=<bytes> under=<n|?> allowed=<n|?> min_headroom=<bytes|?> min_task=<name|?> of=<bytes> task=<name> -> PASS|FAIL|UNMEASURED ::
+:: STACKS: traversed=<n> entered=<n> floor=<bytes> under=<n|?> allowed=<n|?> unguarded_now=<n|-> unguarded_peak=<n|-> min_headroom=<bytes|?> min_task=<name|?> of=<bytes> task=<name> -> PASS|FAIL|UNMEASURED ::
 [stacks] under floor=<bytes>: task=<name> headroom=<bytes> of=<bytes> allow=<NO|QUEUE row>
 ```
 
@@ -3768,7 +3770,7 @@ prints when a number changes, from `serial_ring::mirror_service` on x86 and the 
 Orin and virt (the Orin's loop never calls the former, orin-queue SO41). `min_headroom` and `under` are read off the
 `witness` paint. A build without the paint has no reading and ends the line `-> UNMEASURED` (a traversal still ends it `-> FAIL`), which
 no REQUIRE matches. `x86-default.spec` and `pi4-regression.spec` REQUIRE the PASS and FORBID the FAIL and the
-TRAVERSED report. There is still no guard page under an aarch64 task stack (QUEUE STACKGUARDPAGE).
+TRAVERSED report. The two `unguarded` fields are §2.y.2. No aarch64 stack has a guard page armed yet (QUEUE STACKGUARDPAGE).
 
 The overrun itself was the UnaFS bind on the caller's stack. The rule, written once at `fs/unafs.rs` `BIND_STACK`: a task
 with interrupts open never starts a bind with less than 64 KiB of stack below it; with less room it binds on `unafs-bind` and
@@ -3779,6 +3781,42 @@ passphrase-keyed one needs about 41.8 KB, so it writes into the heap; on x86 (16
 specs forbid the line; the fix is owed (QUEUE MASKEDBINDSTACK). The rule alone keeps a 32 KiB `u7-launch` whole: the red run had to revert both
 its 64 KiB size (FIX A) and the aarch64 half of the rule. With FIX A alone reverted the bind goes to `unafs-bind`, and the
 launcher's deepest chain without a bind is 24368 B. The size is margin for the launcher's other chains.
+
+### 2.y.2 STACKGUARDPAGE — an emergency stack per core, a static stack pool, one way to stop (aarch64, LEDGER SR10306)
+
+`arch/aarch64/kstack.rs`. The aim is that a kernel stack overrun faults on an unmapped page and is reported by name. What is
+built is everything that does not make an overrun fatal; **the guard pages are still mapped**, so today an overrun past the
+3584 B absorber still writes on, into the slot's own guard page first and the slot below after it.
+
+**The fault entry.** A synchronous fault in the kernel (vectors 0x000 and 0x200) enters `__vec_sync_el`, which writes nothing to
+the stack it interrupted. It finds the core's emergency stack (16 KiB, with 4 KiB below it) through TPIDR, using TPIDRRO_EL0 as
+its one free register, and counts how deep the core is in faults. A nested fault stays on the emergency stack. A fifth one, or
+one with SP outside that stack, prints `[stack] EMERGENCY SPENT` once and halts; a fault after that halts without a word, so no
+fault can loop. A handler that returns 1 (the Orin's EC=0 heal, erratum 1941500) resumes on the interrupted stack. A nested
+fault inside the entry itself, before its push, or between its last ELR write and the `eret`, still loses the outer state, as
+it did before. TPIDR must be valid or 0 before the vectors are installed: every core calls `percpu::init` first, the Orin boot
+core at the early install. ESR/ELR/FAR are read by CurrentEL: on virt and the Orin the boot core is at EL1 while others are at EL2.
+
+**The pool.** 90 slots: 16 KiB x32, 32 KiB x48, 64 KiB x8, 256 KiB x2, 3792 KiB in all. A slot is `[guard 4096][absorber
+3584][usable][high guard 512]`. It is static so that the guard pages can be left out of the map before the map is live. A size
+whose slots are all taken uses the next larger; with none left the task gets a heap slab as before, prints `[stack] UNGUARDED
+task=<name> ..` and is counted. A peak above 0 makes `:: STACKS:` FAIL, on a lane and on a person's machine alike, every 30 s.
+On the Pi the pool is a section after `__bss_end`; the link fails if image and stacks reach the heap at 32 MiB.
+
+**VMID.** VTTBR_EL2 resets UNKNOWN and its VMID tags EL1&0 TLB entries with stage 2 off, so every core writes 0 there before
+its EL1 flush and prints what it held (`[mmu] vttbr ..`).
+
+**A stack that ran out stops the machine.** `kstack::overrun` recognises a data abort in a slot's guard page: serial panic mode
+first, then an SGI to the other dispatching cores and up to 100 ms for them to park, then `[stack] OVERFLOW`, then the panic
+screen with the task's name. A core that runs masked parks at its next interrupt or dispatch; `stopped=` says how many had. If
+two cores fail at once only the first reports.
+
+Fixtures: `tests stackemerg` (a marked breakpoint and a nested one on every dispatching core), `tests stackpool`, and `tests
+stackstop now`, which gives the overrun report with `via=test`, spends the emergency stack and leaves the machine stopped. The
+last runs only when typed with its word.
+
+Left for the arming step, after MASKEDBINDSTACK: the guard entries themselves in every root, guards under the secondary, boot
+and emergency stacks, `repair_fb_l2`'s skip on the Orin, `tests sg-scratch` over a real overrun. Then the EL0 stack charge.
 
 ### 2.z The `[u7stk]` gauge only reads where it is CALLED — the tegra reachability inventory and `stk_probe_bounds` (aarch64, orin 13, LEDGER S13)
 
