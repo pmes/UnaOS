@@ -28165,6 +28165,19 @@ pub(crate) fn fat_acl_clear(dir_lba: u64, dir_off: u32) -> bool {
     crate::fs::unafs::native_acl_clear(dir_lba, dir_off)
 }
 
+/// Who owns the slot now, for [`fat_acl_drop`]: 0 = nobody with a durable row.
+pub(crate) fn fat_acl_token(dir_lba: u64, dir_off: u32) -> u64 {
+    match owned_row_at(dir_lba, dir_off) {
+        Some(r) if r.owner_ppid.kind != PRIN_NONE => ((r.owner_asid as u64) << 48 | r.owner_gen as u64 & 0xFFFF_FFFF_FFFF) + 1,
+        _ => 0,
+    }
+}
+
+/// The file at the slot was deleted: its durable row goes, unless the slot has another owner by now.
+pub(crate) fn fat_acl_drop(dir_lba: u64, dir_off: u32, token: u64) -> bool {
+    token == 0 || crate::fs::unafs::native_acl_clear_if(dir_lba, dir_off, || fat_acl_token(dir_lba, dir_off) == token)
+}
+
 /// A mount-table in-place rename of an owned file: the row's name refreshed (BANDY-2's `native_persist_rename`).
 pub(crate) fn fat_acl_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool {
     native_persist_rename(dir_lba, dir_off, new_name)

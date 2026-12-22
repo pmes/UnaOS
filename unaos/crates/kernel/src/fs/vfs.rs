@@ -1586,8 +1586,9 @@ impl VfsBackend for FatBackend {
             // only shrink fat.rs's PUBLIC surface expresses; there is no in-place
             // shrink primitive). delete_located marks the slot 0xE5 FIRST, THEN
             // frees the chain (crash-safe), then a fresh entry reclaims the name.
-            if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
+            let own = crate::fs::fat::replace::acl_token(self.source, dir_lba, dir_off); let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
             let held = { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, None, first).map_err(fat_err)?; crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true) }; /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE only over the compared 0xE5 write. R17 (1a): an EL0 descriptor still open on the file keeps its chain to its last close (the replace's defer), never written after a free
+            crate::fs::fat::replace::acl_drop(self.source, dir_lba, dir_off, own); // the durable owner row, only once the delete landed
             if first != 0 && !held { fs.free_chain(first).map_err(fat_err)?; } // R16: the chain is freed after NAMESPACE drops (its own rule: never across a chain-free)
             // R17 (2): the create re-locates under NAMESPACE and creates only on NotFound, so an EL0 O_CREAT that landed in the window
             // cannot give the directory two live entries of one name. A failure between the free and the create leaves the file absent.
@@ -1616,13 +1617,14 @@ impl VfsBackend for FatBackend {
             return Err(VfsError::IsADirectory); // directory removal is a separate verb
         }
         let name = match crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off) { Ok(Some((n, _))) => n, Ok(None) => return Err(VfsError::NoSuchPath), Err(e) => return Err(fat_err(e)) }; // R14: the located 11 bytes, compared under DIR by the delete
-        if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
+        let own = crate::fs::fat::replace::acl_token(self.source, dir_lba, dir_off); let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
         // PATHAUTH3 R2.5 (SR10269): an entry a Linux descriptor has open keeps its chain until that last close, unless an EL0 descriptor
         // (aarch64) already holds the same chain: one holder frees it, so the open objects are then gone (-ENOENT) instead.
         let pinned = crate::fs::openobj::fat_begin_unlink(self.source, dir_lba, dir_off, first, de.size);
         let gone = (|| -> Result<bool, VfsError> { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; Ok(crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true)) })(); /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first). R17 (1a): an EL0 descriptor still open on the file keeps the chain to its last close
         let orphan = pinned && crate::fs::openobj::fat_end_unlink(self.source, dir_lba, dir_off, matches!(gone, Ok(false)));
         let held = gone?;
+        crate::fs::fat::replace::acl_drop(self.source, dir_lba, dir_off, own); // the durable owner row, only once the delete landed
         if held && pinned { crate::fs::openobj::fat_slot_gone(self.source, dir_lba, dir_off); }
         if pinned { serial_println!("[openobj] fat orphan held={} cluster={}", orphan, first); }
         if first != 0 && !held && !orphan { fs.free_chain(first).map_err(fat_err)?; } // R16: freed after NAMESPACE drops (never across a chain-free)

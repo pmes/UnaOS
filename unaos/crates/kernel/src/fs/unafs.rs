@@ -1275,7 +1275,16 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
 /// unafs ACL file (journaled), reverting the FAT file to public. Idempotent: an absent row is already
 /// clear (`true`); only a real mount/I-O error is `false`.
 #[track_caller] pub fn native_acl_clear(dir_lba: u64, dir_off: u32) -> bool {
+    native_acl_clear_if(dir_lba, dir_off, || true)
+}
+
+/// [`native_acl_clear`], only while `still` answers true, asked under the mount hold (a file created since in the freed
+/// slot sets its RAM row before it writes its durable one).
+#[track_caller] pub fn native_acl_clear_if(dir_lba: u64, dir_off: u32, still: impl Fn() -> bool) -> bool {
     match with_unafs_write(|fs| {
+        if !still() {
+            return true;
+        }
         let root = fs.superblock.root_inode;
         let fname = acl_file_name(dir_lba, dir_off);
         match fs.unlink(root, &fname) {

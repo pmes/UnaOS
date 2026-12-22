@@ -2707,6 +2707,26 @@ pub(crate) fn acl_clear(source: BlockSource, lba: u64, off: usize) -> bool {
     true
 }
 
+/// Before a mount-table delete: who owns the slot (0 = no durable row). `acl_drop` takes it once the delete is done.
+#[allow(unused_variables)]
+pub(crate) fn acl_token(source: BlockSource, lba: u64, off: usize) -> u64 {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_acl_token(lba, off as u32);
+    }
+    0
+}
+
+/// After the delete: the dead file's durable row goes. Cleared earlier, a delete that then failed left a living file with
+/// no owner after the next boot. A cut between the two leaves a row whose name is gone: the rebuild skips it.
+#[allow(unused_variables)]
+pub(crate) fn acl_drop(source: BlockSource, lba: u64, off: usize, token: u64) {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if !crate::arch::syscall::fat_acl_drop(lba, off as u32, token) {
+        serial_println!("[fat] unlink: the deleted file's owner row was not cleared {}:{}", lba, off);
+    }
+}
+
 /// A mount-table in-place rename: the row's name refreshed (an owned file only).
 #[allow(unused_variables)]
 pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &str) {
