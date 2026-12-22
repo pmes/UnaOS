@@ -49,7 +49,7 @@ pub fn ensure() {
     use core::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
-        crate::tests::register_root("pathauth", selftest);
+        crate::tests::register_root("pathauth", whole);
     }
 }
 
@@ -1316,4 +1316,13 @@ fn fat_reap_other_instance(t: &mut Tally, mt: &MountTable) {
         let _ = fs.free_chain(cl); // this medium's lost clusters now: give them back
     }
     let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+}
+
+/// HELDHOME (SR10305): the witness has returned. Two boot tasks can walk the fixture list at once, and the next witness
+/// logs people in and out too: it waits for this.
+pub static OVER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn whole() {
+    selftest();
+    OVER.store(true, core::sync::atomic::Ordering::Release);
 }

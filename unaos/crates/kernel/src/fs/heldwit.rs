@@ -95,6 +95,18 @@ pub fn selftest() {
         serial_println!(":: HELDHOME: root=- -> SKIP reason=no-root-bound ::");
         return;
     }
+    // `pathwit` logs people in and out; the two must not overlap (native lane n4: another boot task ran it meanwhile)
+    let t0 = crate::arch::ms();
+    while !crate::fs::pathwit::OVER.load(core::sync::atomic::Ordering::Acquire) {
+        if crate::arch::ms().saturating_sub(t0) > 240_000 {
+            serial_println!(":: HELDHOME: root={} -> SKIP reason=pathauth-witness-still-running ::", root);
+            return;
+        }
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::sleep_ms(200);
+        #[cfg(not(target_arch = "x86_64"))]
+        crate::arch::sched::yield_now();
+    }
     if crate::fs::users::user_count() == 0 || crate::fs::pathauth::session_principal().is_some() {
         serial_println!(":: HELDHOME: root={} -> SKIP reason=empty-users-store-or-open-session (a test account is never the first user) ::", root);
         return;
