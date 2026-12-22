@@ -107,9 +107,10 @@ pub fn trigger() -> Option<Armed> {
 
 /// The film leg's verdict and fields (main.rs `Session::end_fields`).
 pub struct FilmFields {
-    pub pass: bool,
+    /// PASS, FAIL, or UNSHOWN (the machine cannot decode the film in real time).
+    pub verdict: &'static str,
     pub reason: Option<&'static str>,
-    /// `frames=.. audio=.. drift_ms=.. late_max_ms=.. dropped=.. clock=..`
+    /// `frames=.. audio=.. drift_ms=.. film_gap_ms=.. film_underruns=.. film_shown=../.. ..` (main.rs WIRE)
     pub text: String,
 }
 
@@ -658,15 +659,15 @@ fn end(film: &FilmFields, res: &Res, c: Option<u64>) {
     } else {
         "PASS"
     };
-    let first = if !film.pass || edl == "FAIL" {
+    let first = if film.verdict == "FAIL" || edl == "FAIL" {
         "FAIL"
-    } else if edl == "UNSHOWN" {
+    } else if edl == "UNSHOWN" || film.verdict == "UNSHOWN" {
         "UNSHOWN"
     } else {
         "PASS"
     };
     let mut l = Line::new(b":: STRIA: end -> ");
-    l.put(first.as_bytes()).put(b" film=").put(if film.pass { b"PASS" as &[u8] } else { b"FAIL" }).put(b" edl=").put(edl.as_bytes());
+    l.put(first.as_bytes()).put(b" film=").put(film.verdict.as_bytes()).put(b" edl=").put(edl.as_bytes());
     if let Some(r) = res.reason {
         l.put(b" edl_reason=").put(r.as_bytes());
     } else if res.unshown.is_some() {

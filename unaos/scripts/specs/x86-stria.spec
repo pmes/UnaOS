@@ -16,8 +16,10 @@
 #
 # RUN-BY: knobleg — the line above, by hand; mbench --replay on its serial.log
 
+# The film's floor (user-stria main.rs FLOOR_*): gap <= 500 ms, underruns <= 10, a quarter of the pictures shown; a machine
+# that cannot decode in real time ends UNSHOWN, which this spec forbids too (red, and named).
 # --- the app's one end line: film AND every EDL leg -----------------------------------------------------------------
-REQUIRE :: STRIA: end -> PASS film=PASS edl=PASS .*edl_pics=20/20 edl_pcm=2/2 .*edl_live=(\d+)/\1 .*live_hash=same live_late_ms=-?\d+/-?\d+ edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused
+REQUIRE :: STRIA: end -> PASS film=PASS edl=PASS frames=\d+ audio=ok drift_ms=\d+ film_gap_ms=\d+ film_underruns=\d+ film_shown=\d+/\d+ .*edl_pics=20/20 edl_pcm=2/2 .*edl_live=(\d+)/\1 .*live_hash=same live_late_ms=-?\d+/-?\d+ edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused
 FORBID :: STRIA: end -> (FAIL|UNSHOWN)
 # --- the kernel's verdict on the spawn ----------------------------------------------------------------------------
 REQUIRE :: STRIAAPP: image=/apps/STRIA\.ELF window=elf .* -> PASS ::

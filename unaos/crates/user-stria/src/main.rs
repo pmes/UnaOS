@@ -53,7 +53,10 @@
 //   `:: STRIA: open path=<p> -> FAIL reason=<r> ::` (and the window says why)
 //   `:: STRIA: audio handle=<h> rate=<r> underruns=<u> state=<open|refused|end> ::` (h < 0 = the open's errno)
 //   `:: STRIA: frame n=<n> pts_ms=<p> late_ms=<l> ::` every 30th picture shown
-//   `:: STRIA: end -> PASS|FAIL frames=<n> audio=<ok|none> drift_ms=<n> late_max_ms=<n> dropped=<n> clock=<audio|wall> ::`
+//   `:: STRIA: end -> PASS|FAIL|UNSHOWN frames=<n> audio=<ok|gaps|none> drift_ms=<n> film_gap_ms=<n> film_underruns=<n> film_shown=<shown>/<pictures> late_max_ms=<n> dropped=<n> clock=<audio|wall> film_cost_ms=<n>/<frame> ::`
+//   (the first 120 bytes after `-> ` are what the kernel's reader keeps: the three judged numbers come before the rest;
+//   `audio=gaps`: the sound ran with more underruns than the floor allows; UNSHOWN: only the ratio missed, and the
+//   decode of one picture and its sound took longer than the picture lasts: the machine, not the player)
 
 extern crate alloc;
 
@@ -99,6 +102,11 @@ const AUDIO_WAIT_MS: u64 = 2_000;
 /// Work bounds per pass (the window stays live while a slow decoder catches up).
 const PACKETS_PER_TICK: usize = 8;
 const BLOCKS_PER_TICK: usize = 6;
+/// THE FILM'S FLOOR (review of ed8ec9601, B1): what a play must reach to end PASS. The longest film time between two
+/// shown pictures, the sound's underruns (10 ms each), and one picture shown of every FLOOR_RATIO decoded.
+const FLOOR_GAP_MS: u64 = 500;
+const FLOOR_UNDERRUNS: i64 = 10;
+const FLOOR_RATIO: u64 = 4;
 /// A written end of stream that has not played out by then is taken as played.
 const DRAIN_MS: u64 = 4_000;
 /// The default file when none is named (the staged sample, its card twin under a UnaFS root).
@@ -110,13 +118,15 @@ pub const DIM: u32 = 0x8C_8C96;
 pub const ACCENT: u32 = 0x4F_9DFF;
 
 // ---- console lines --------------------------------------------------------------------------------------------
+/// The self-test's end line is the longest (about 600 bytes).
+const LINE_MAX: usize = 1024;
 pub struct Line {
-    b: [u8; 512],
+    b: [u8; LINE_MAX],
     n: usize,
 }
 impl Line {
     pub fn new(s: &[u8]) -> Line {
-        let mut l = Line { b: [0; 512], n: 0 };
+        let mut l = Line { b: [0; LINE_MAX], n: 0 };
         l.put(s);
         l
     }
@@ -348,6 +358,14 @@ pub struct Session {
     pub dropped: u64,
     sync_sum: u64,
     pub late_max: u64,
+    // the floor: the film time of the last picture shown and of the last decoded, the longest gap, the underruns of the
+    // streams already closed, and what decoding took (wall ms over `decoded` pictures)
+    last_shown: Option<u64>,
+    seen_ms: u64,
+    gap_max: u64,
+    under: i64,
+    busy_ms: u64,
+    decoded: u64,
     by_audio: u64,
     errs: u64,
     pub note: Option<String>,
@@ -422,6 +440,12 @@ impl Session {
             dropped: 0,
             sync_sum: 0,
             late_max: 0,
+            last_shown: None,
+            seen_ms: 0,
+            gap_max: 0,
+            under: 0,
+            busy_ms: 0,
+            decoded: 0,
             by_audio: 0,
             errs: 0,
             note: None,
@@ -545,6 +569,7 @@ impl Session {
 
     /// Close the stream now (what is queued does not play).
     fn audio_stop(&mut self) {
+        self.under += self.underruns();
         if self.handle > 0 {
             sys(SYS_AUDIO_CLOSE, self.handle as u64, 0, 0, 0);
         }
@@ -681,9 +706,15 @@ impl Session {
             };
             let pts_ms = to_ms(pts_ns);
             match vdec.decode(data, pts_ms, pts_ns, &to_ms, &want, &mut self.pend, VID_W, VID_H) {
-                Ok(Out::Shown(t)) => self.next = Some(t),
+                Ok(Out::Shown(t)) => {
+                    self.decoded += 1;
+                    self.seen_ms = self.seen_ms.max(t);
+                    self.next = Some(t);
+                }
                 Ok(Out::Dropped(t)) => {
+                    self.decoded += 1;
                     if t >= skip {
+                        self.seen_ms = self.seen_ms.max(t);
                         self.dropped += 1;
                     }
                 }
@@ -708,6 +739,8 @@ impl Session {
             fb[r * ui::W..r * ui::W + VID_W].copy_from_slice(&self.pend[r * VID_W..r * VID_W + VID_W]);
         }
         self.next = None;
+        self.gap_max = self.gap_max.max(t.saturating_sub(self.last_shown.unwrap_or(self.skip_until)));
+        self.last_shown = Some(t);
         let late = self.media_ms - t;
         self.shown += 1;
         self.sync_sum += late;
@@ -745,10 +778,10 @@ impl Session {
     fn end_line(&mut self) {
         let f = self.end_fields();
         let mut l = Line::new(b":: STRIA: end -> ");
-        match f.reason {
-            None => l.put(b"PASS"),
-            Some(r) => l.put(b"FAIL reason=").put(r.as_bytes()),
-        };
+        l.put(f.verdict.as_bytes());
+        if let Some(r) = f.reason {
+            l.put(b" reason=").put(r.as_bytes());
+        }
         l.put(b" ").put(f.text.as_bytes());
         l.wire();
     }
@@ -762,18 +795,39 @@ impl Session {
             Line::new(b":: STRIA: audio handle=").dec(self.handle).put(b" rate=").dec(rate as i64).put(b" underruns=").dec(under).put(b" state=end ::").wire();
         }
         let fault = self.cut || self.file.as_ref().is_some_and(|f| f.fault() != 0);
-        let pass = !fault && if self.has_video() { self.shown > 0 } else { self.audio_frames > 0 };
-        let reason = if pass { None } else if fault { Some("read-fault") } else { Some(if self.has_video() { "no-frame" } else { "no-sound" }) };
+        let under = self.under + under;
+        let all = self.shown + self.dropped;
+        // the pictures decoded after the last one shown are a gap too
+        let gap = self.last_shown.map_or(self.gap_max, |t| self.gap_max.max(self.seen_ms.saturating_sub(t)));
+        let cost = self.busy_ms / self.decoded.max(1);
+        let (verdict, reason) = if fault {
+            ("FAIL", Some("read-fault"))
+        } else if self.has_video() && self.shown == 0 {
+            ("FAIL", Some("no-frame"))
+        } else if !self.has_video() && self.audio_frames == 0 {
+            ("FAIL", Some("no-sound"))
+        } else if gap > FLOOR_GAP_MS {
+            ("FAIL", Some("gap"))
+        } else if under > FLOOR_UNDERRUNS {
+            ("FAIL", Some("underruns"))
+        } else if self.shown * FLOOR_RATIO < all {
+            (if cost > self.frame_ms { "UNSHOWN" } else { "FAIL" }, Some("pace"))
+        } else {
+            ("PASS", None)
+        };
         let mut l = Line::new(b"");
         l.put(b"frames=").dec(self.shown as i64);
-        l.put(b" audio=").put(if self.audio_ok { b"ok" as &[u8] } else { b"none" });
+        l.put(b" audio=").put(if !self.audio_ok { b"none" as &[u8] } else if under > FLOOR_UNDERRUNS { b"gaps" } else { b"ok" });
         l.put(b" drift_ms=").dec((self.sync_sum / self.shown.max(1)) as i64);
+        l.put(b" film_gap_ms=").dec(gap as i64).put(b" film_underruns=").dec(under);
+        l.put(b" film_shown=").dec(self.shown as i64).put(b"/").dec(all as i64);
         l.put(b" late_max_ms=").dec(self.late_max as i64);
         l.put(b" dropped=").dec(self.dropped as i64);
         l.put(b" clock=").put(if self.by_audio > 0 && self.by_audio * 2 >= self.shown { b"audio" as &[u8] } else { b"wall" });
+        l.put(b" film_cost_ms=").dec(cost as i64).put(b"/").dec(self.frame_ms as i64);
         l.put(b" ::");
         let text = String::from(core::str::from_utf8(&l.b[..l.n - 3]).unwrap_or(""));
-        selftest::FilmFields { pass, reason, text }
+        selftest::FilmFields { verdict, reason, text }
     }
 
     /// Restart the sound at `at_ms` (a seek, a resume): the decoder repositioned by its own table (else from the
@@ -804,6 +858,7 @@ impl Session {
             let key = key.ok().flatten();
             self.next = None;
             self.skip_until = ms;
+            (self.last_shown, self.seen_ms) = (None, ms);
             let mut l = Line::new(b":: STRIA: seek to_ms=");
             l.dec(ms as i64).put(b" key_ms=").dec(key.map_or(-1, |k| (k - target + ms as i64 * 1_000_000) / 1_000_000)).put(b" ::");
             l.wire();
@@ -1006,7 +1061,7 @@ pub extern "C" fn _start() -> ! {
     let mut t = Transport { vol: bar::VOL_MAX, muted: false, ptr: None, buttons: 0, sec: u64::MAX };
     // the film leg's fields, waiting for the session to be dropped (R5.1(b)); a film that did not open is film=FAIL
     let mut pending: Option<selftest::FilmFields> = match (&armed, &cur) {
-        (Some(_), None) => Some(selftest::FilmFields { pass: false, reason: Some("open"), text: String::from("frames=0 audio=none drift_ms=0 late_max_ms=0 dropped=0 clock=wall") }),
+        (Some(_), None) => Some(selftest::FilmFields { verdict: "FAIL", reason: Some("open"), text: String::from("frames=0 audio=none drift_ms=0 late_max_ms=0 dropped=0 clock=wall") }),
         _ => None,
     };
     loop {
@@ -1087,8 +1142,10 @@ pub extern "C" fn _start() -> ! {
             Some(Cur::Film(s)) => s,
         };
         s.clock(now);
+        let t0 = now_ms();
         s.feed_audio();
         s.pull_video();
+        s.busy_ms += now_ms().saturating_sub(t0);
         dirty |= s.show_due(&mut win.fb);
         if !s.ended && s.playing && s.done(now) {
             s.ended = true;

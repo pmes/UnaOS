@@ -123,7 +123,7 @@ pub fn selftest() {
         why("end-line-unread");
         return verdict(window, 0, audio, 0, "FAIL");
     };
-    let ok = t.starts_with("PASS") && frames > 0;
+    let ok = t.starts_with("PASS") && frames > 0 && num("film_gap_ms=").is_some_and(|g| g <= 500) && num("film_underruns=").is_some_and(|u| u <= 10);
     if !ok {
         why(if !t.starts_with("PASS") { "program-said-fail" } else { "no-frame" });
     }
