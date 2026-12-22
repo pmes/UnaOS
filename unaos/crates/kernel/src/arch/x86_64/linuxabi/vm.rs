@@ -618,6 +618,13 @@ impl AddrSpace {
                     continue;
                 }
             };
+            // The dirty bits go FIRST, then the stale translations, then the bytes are read: a store another thread makes
+            // while this write waits for the disk sets its bit again and is written next time (all threads of a process
+            // run on the session's core, so this core's flush reaches them). A page that did not get home gets its bit back.
+            for (va, _) in &dirty {
+                unsafe { *self.leaf_slot(*va) &= !DIRTY };
+            }
+            flush();
             for (va, e) in dirty {
                 let off = v.foff + (va - v.start);
                 if off < size {
@@ -627,15 +634,13 @@ impl AddrSpace {
                         busy |= b;
                         lost += 1;
                         last = pin.path.clone();
+                        unsafe { *self.leaf_slot(va) |= DIRTY };
                         continue;
                     }
                     n += 1;
                 }
-                let slot = self.leaf_slot(va);
-                unsafe { *slot &= !DIRTY };
             }
         }
-        flush();
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
         if lost == 0 {
             return Home::All;
