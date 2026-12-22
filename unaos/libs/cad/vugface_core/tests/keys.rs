@@ -112,5 +112,6 @@ fn vugfacekeynames_help_spellings_unchanged() {
     // before it unchanged. FEA-REACTIONS (SR1517): one row added, "n" (the force each support carries), after "v"; every
     // other spelling unchanged.
     assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "n", "k / Shift+k", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
-    assert_eq!(col(vugface_core::study::SHADOWS), ["r", "Up / Down", "Delete / BackSpace", "Enter", "Esc", "Tab", "PageDown / PageUp"]);
+    // MODEL-KEYS (SR1649): "v" added after "r", since the sweep's key is a base row now; every other unchanged.
+    assert_eq!(col(vugface_core::study::SHADOWS), ["r", "v", "Up / Down", "Delete / BackSpace", "Enter", "Esc", "Tab", "PageDown / PageUp"]);
 }

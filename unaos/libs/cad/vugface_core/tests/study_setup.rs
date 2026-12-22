@@ -256,7 +256,8 @@ fn every_key_the_screen_takes_is_checked_against_shortcuts() {
     for k in &declared {
         assert!(shadowed.contains(k), "{k} is declared shadowing but SHORTCUTS names no such base key: {shadowed:?}");
     }
-    for k in ["v", "k / Shift+k"] {
-        assert!(!shadowed.iter().any(|s| s == k), "{k} is free in the base table");
-    }
+    // MODEL-KEYS (SR1649): v was free and is the sweep's in a sketch now, so it is declared; the two never meet
+    // (tests/model_keys.rs `v_is_the_sketch_s_while_one_is_open`).
+    assert!(shadowed.iter().any(|s| s == "v"));
+    assert!(!shadowed.iter().any(|s| s == "k / Shift+k"), "k / Shift+k is free in the base table");
 }

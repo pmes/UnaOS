@@ -243,6 +243,20 @@ fn v_keeps_an_outline_and_sweeps_it_along_the_next_sketch() {
     assert!(f.v.design.body.is_none() && f.v.design.face.is_some(), "one step back to the path");
 }
 
+/// The study screen's `v` (the deformed shape) and the sweep's: an open sketch takes the key, else the open screen does.
+#[test]
+fn v_is_the_sketch_s_while_one_is_open() {
+    let mut f = open(&format!("{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint sp sketch=s1 x=0 y=0\ncircle sc sketch=s1 centre=sp r=5\n"));
+    f.v.study.open = true;
+    over(&mut f, [2.0, 1.0, 0.0]);
+    f.key("v");
+    assert!(f.v.design.outline.is_some() && f.v.study.status.is_none(), "the sweep's");
+    assert!(f.v.design.face.is_none(), "the outline's sketch is put by");
+    f.key("v");
+    let said = f.v.study.status.clone().expect("the screen's").0;
+    assert!(f.v.design.outline.is_some() && said.contains("no current result to deform"), "{said}");
+}
+
 #[test]
 fn a_path_that_cannot_be_swept_is_said_and_stays_open() {
     let ring = format!("{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint sp sketch=s1 x=0 y=0\ncircle sc sketch=s1 centre=sp r=5\n");

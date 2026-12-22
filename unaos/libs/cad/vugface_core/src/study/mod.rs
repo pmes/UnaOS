@@ -111,6 +111,7 @@ pub const KEYS: &[(&str, &str)] = &[
 /// shadows while the screen is open (it returns when the screen closes). Checked against SHORTCUTS by a test.
 pub const SHADOWS: &[(&str, &str)] = &[
     ("r", "on a photo: crop"),
+    ("v", "in a sketch: the sweep (an open sketch takes its keys before the screen does)"), // MODEL-KEYS (SR1649)
     ("Up / Down", "the tree panel's rows (the panel is not drawn while the screen is open)"),
     ("Delete / BackSpace", "the tree panel's delete"),
     ("Enter", "the tree panel's edit; a photo proposal's apply"),
