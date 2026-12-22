@@ -42,3 +42,8 @@ Q1 demux_core is in the kernel's closure on this trunk (Stria debt, leaving). le
 Q2 Facet and Aether/text_host lines as above: granted?
 Q3 1 lost glyph in 50 as the line for "not honest".
 Q4 SR1646: yours to rule; not built here.
+
+---
+As built, where it differs from the above. Ruled by the seat (MEASURE: PASS): Q1 allowed, Q2 granted, Q3 yes, Q4 build it last.
+- SR1642: GlyphSink itself counts the letters shown and lost; Document gains parse_within (one sum for all its streams, 48 MB) and each image says what it holds before it is taken.
+- SR1646: built, not only designed: the many-code step for every caller, the other two in decode_draft, which thumb_core alone calls. The step looks at 12 bits, not 13.
