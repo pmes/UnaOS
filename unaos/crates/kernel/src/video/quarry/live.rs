@@ -122,6 +122,7 @@
 //! untouched, and it would put a page cursor in a model that ORIN's UnaFS is about to re-back.
 //! [`MAX_LIST`] already bounds the entry term and says so on the glass when it bites.
 
+use crate::fs::pathauth::Actor;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -748,16 +749,17 @@ fn kind_token(mime: &str) -> &'static str {
 
 /// FILETYPE (B307) — the TYPE and OPENER for `path`: `filetype::type_of` then `assoc::opener_for`, the
 /// same two calls [`Model::activate_row`] makes, so the label, the handler and the act cannot drift.
-fn route(mt: &crate::fs::vfs::MountTable, path: &str) -> (String, String) {
-    let (mime, _) = crate::fs::filetype::type_of_in(mt, path);
-    let (opener, _) = crate::fs::assoc::opener_for_in(mt, path, &mime);
-    (mime, opener)
+fn route(path: &str) -> Result<(String, String), &'static str> {
+    let a = Actor::person().map_err(|w| w.clause())?;
+    let (mime, _) = a.type_of(path).map_err(|e| a.why(path, &e))?;
+    let (opener, _) = a.opener_for(path, &mime).map_err(|e| a.why(path, &e))?;
+    Ok((mime, opener))
 }
 
 /// QUARRYOPEN — the kind token for `path`, derived from its type (the witness's leg-1 label).
 #[cfg(feature = "witness")]
 fn open_kind(path: &str) -> &'static str {
-    kind_token(&route(&crate::shell::vfs_mount_table(), path).0)
+    kind_token(&route(path).unwrap_or_default().0)
 }
 
 /// QUARRYOPEN — **who would open this path**, as one wire token (`launch` `facet` `play` `textedit`
@@ -765,7 +767,7 @@ fn open_kind(path: &str) -> &'static str {
 /// [`openers::effective`]. [`open_selftest`]'s leg 1 drives every name through BOTH and fails on any
 /// disagreement; `tests filetype` asks this function too.
 pub fn open_handler_path(path: &str) -> String {
-    let (_, opener) = route(&crate::shell::vfs_mount_table(), path);
+    let (_, opener) = route(path).unwrap_or_default();
     openers::effective(&opener, path)
 }
 
@@ -1256,8 +1258,14 @@ impl Model {
             // the first registrant, FILETYPES B423), then ONE act that `openers::open` performs outside the lock. The
             // per-extension if-chain that stood here is deleted, not kept beside it; a dotless file
             // is whatever its bytes say.
-            let mt = crate::shell::vfs_mount_table();
-            let (mime, opener) = route(&mt, &p);
+            // QUARRYPRINCIPAL C5 (SR10298): what the file is, asked as the person
+            let (mime, opener) = match route(&p) {
+                Ok(t) => t,
+                Err(why) => {
+                    self.status = Some(alloc::format!("\"{}\" can't be opened: {}.", name, why));
+                    return Act::None;
+                }
+            };
             openers::act(opener, p, mime)
         }
     }
@@ -1454,7 +1462,11 @@ fn launch(path: &str) -> String {
     // The reap-then-ceiling pre-check moved to [`run_act`] (rmbp-7 QUARRY) — same two steps, same
     // order, same refusal line, but arch-neutral, because the ceiling is Quarry's table's and not
     // this arch's. By the time this body runs the table is reaped and has a free slot.
-    let mt = crate::shell::vfs_mount_table();
+    // QUARRYPRINCIPAL C5 (SR10298): the program is read as the person
+    let mt = match Actor::person() {
+        Ok(a) => a,
+        Err(w) => return String::from(w.clause()),
+    };
     let st = match mt.stat(path) {
         Ok(s) => s,
         Err(e) => {

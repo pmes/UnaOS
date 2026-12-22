@@ -220,7 +220,7 @@ pub fn copy_to_apps(mt: &MountTable, src: &str) -> Result<String, &'static str> 
             return Err(say(why));
         }
     };
-    let st = mt.stat(src).map_err(|_| say("no-source"))?;
+    let st = mt.open_read(src, &who).map_err(|_| say("no-source"))?; // QUARRYPRINCIPAL C5 (SR10298): the source is read as the same person
     if !matches!(st.kind, NodeKind::File) {
         return Err(say("not-a-file"));
     }
@@ -228,7 +228,7 @@ pub fn copy_to_apps(mt: &MountTable, src: &str) -> Result<String, &'static str> 
     if mt.stat(&dst).is_ok() {
         return Err(say("exists"));
     }
-    let bytes = mt.read(src, 0, st.size as usize).map_err(|_| say("read"))?;
+    let (st, bytes) = mt.read_as(src, &who, 0, st.size as usize, u64::MAX).map_err(|_| say("read"))?;
     if bytes.len() as u64 != st.size {
         return Err(say("short-read"));
     }

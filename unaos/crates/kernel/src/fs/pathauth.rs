@@ -1047,6 +1047,27 @@ impl Actor {
         self.stat(path).is_ok() && crate::fs::apptrust::launch_gate(&self.mt, path)
     }
 
+    /// The programs that open a type (the registry's rows, no file read).
+    pub fn registrants(&self, mime: &str) -> Vec<crate::fs::appres::Registrant> {
+        crate::fs::assoc::registrants_in(&self.mt, mime)
+    }
+
+    /// Programs seen on other volumes that declare the type.
+    pub fn foreign_rows(&self, mime: &str) -> Vec<(crate::fs::appres::Registrant, alloc::string::String)> {
+        crate::fs::apptrust::foreign_rows(&self.mt, mime)
+    }
+
+    /// Get Info's rows for a file the principal may read.
+    pub fn info_rows(&self, path: &str) -> Result<Vec<crate::fs::attrfacts::InfoRow>, VfsError> {
+        self.stat(path)?;
+        crate::fs::attrfacts::info_rows(&self.mt, path)
+    }
+
+    /// Copy to Apps: the source is read, and the copy written, as the administrator's session (`apptrust::copy_to_apps`).
+    pub fn copy_to_apps(&self, src: &str) -> Result<alloc::string::String, &'static str> {
+        crate::fs::apptrust::copy_to_apps(&self.mt, src)
+    }
+
     /// `play <name>`'s sample, when the principal may read it.
     pub fn testf_find(&self, name: &str) -> Option<alloc::string::String> {
         crate::fs::volumes::testf_find(&self.mt, name).filter(|p| self.stat(p).is_ok())

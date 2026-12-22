@@ -318,9 +318,8 @@ pub(crate) fn deliver(p: &Payload, t: &Target, option: bool) -> (Action, bool) {
             (Action::Trash, ok)
         }
         Target::Dock { key, opener, .. } => {
-            let mt = crate::shell::vfs_mount_table();
             for path in p.paths.iter() {
-                let (mime, _) = crate::fs::filetype::type_of_in(&mt, path);
+                let mime = type_seen(path); // QUARRYPRINCIPAL C5 (SR10298): as the person; the router (`openers::open`) refuses and says why
                 let line = crate::video::quarry::live::openers::open(opener, path, &mime);
                 serial_println!("[dnd] dock app={} opener={} path={} type={} -> {}", key, opener, path, mime, line);
             }
@@ -643,6 +642,11 @@ pub(crate) fn undeclared_of(drops: &[String], mimes: &[String]) -> usize {
     miss.len()
 }
 
+/// The type of `path` as the person at the glass may see it; `""` for a file they may not read.
+pub(crate) fn type_seen(path: &str) -> String {
+    crate::fs::pathauth::Actor::person().ok().and_then(|a| a.type_of(path).ok()).map(|t| t.0).unwrap_or_default()
+}
+
 /// [`undeclared_of`] for `owner`'s program over `paths`' types, memoised for the drag.
 fn undeclared(owner: u64, paths: &[String]) -> usize {
     if let Some((o, f, c, n)) = TYPES_MEMO.lock().as_ref() {
@@ -651,8 +655,7 @@ fn undeclared(owner: u64, paths: &[String]) -> usize {
         }
     }
     let drops = owner_droptypes(owner);
-    let mt = crate::shell::vfs_mount_table();
-    let mimes: Vec<String> = paths.iter().map(|p| crate::fs::filetype::type_of_in(&mt, p).0).collect();
+    let mimes: Vec<String> = paths.iter().map(|p| type_seen(p)).collect();
     let n = undeclared_of(&drops, &mimes);
     *TYPES_MEMO.lock() = Some((owner, paths.first().cloned().unwrap_or_default(), paths.len(), n));
     n

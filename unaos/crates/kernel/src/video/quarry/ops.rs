@@ -545,7 +545,7 @@ fn refresh(select: Option<&str>) {
     }
 }
 
-fn say(s: String) {
+pub(super) fn say(s: String) {
     if let Some(m) = MODEL.lock().as_mut() {
         m.status = Some(s);
     }
@@ -1376,7 +1376,7 @@ pub fn version_press(path: &str, seq: u64, restore: bool) {
         super::getinfo::dismiss();
         match r {
             Ok(copy) => {
-                let (mime, opener) = route(&mt(), &copy);
+                let (mime, opener) = route(&copy).unwrap_or_default();
                 run_act(super::openers::act(opener, copy, mime));
             }
             Err(e) => {

@@ -4642,8 +4642,7 @@ pub(crate) fn dnd_app_at(x: i32, y: i32, paths: &[alloc::string::String]) -> Opt
         let opener = if app.path.starts_with("builtin:") { key.clone() } else { app.path.clone() };
         #[cfg(feature = "quarry")] if !crate::video::quarry::live::openers::available(&opener) { return None; }
         #[cfg(not(feature = "quarry"))] { let _ = &opener; return None; } // no file manager, no opener to hand a drop to
-        let mt = crate::shell::vfs_mount_table();
-        paths.iter().all(|p| dnd_takes(&app.doctypes, &crate::fs::filetype::type_of_in(&mt, p).0)).then_some((key, opener))
+        paths.iter().all(|p| dnd_takes(&app.doctypes, &crate::video::dnd::type_seen(p))).then_some((key, opener))
     })();
     *DND_APP_MEMO.lock() = Some((id, paths[0].clone(), paths.len(), ans.clone()));
     ans.map(|(k, o)| (id, k, o))
@@ -4903,12 +4902,12 @@ fn dp_path_launch(pin: Option<usize>, path: &str, on: &str) -> Result<(u64, u64)
         serial_println!("[dock] direct app={} path={} on={} -> refused={}", name, path, on, why);
         Err(why)
     };
-    let mt = crate::shell::vfs_mount_table();
+    let mt = match crate::fs::pathauth::Actor::person() { Ok(a) => a, Err(w) => return refuse(w.word()) }; // QUARRYPRINCIPAL C5 (SR10298): as the person
     let st = match mt.stat(path) { Ok(s) => s, Err(_) => return refuse("stat") };
     if matches!(st.kind, NodeKind::Dir) { return refuse("is-a-directory"); }
     if st.size == 0 { return refuse("empty"); }
     if st.size > crate::arch::syscall::user_image_cap() as u64 { return refuse("over-image-cap"); }
-    if !crate::fs::apptrust::launch_gate(&mt, path) { return refuse("apptrust"); } // SHELLTRUST (B527): a foreign program posts the ask; nothing runs
+    if !mt.launch_gate(path) { return refuse("apptrust"); } // SHELLTRUST (B527): a foreign program posts the ask; nothing runs
     let bytes = match mt.read(path, 0, st.size as usize) { Ok(b) => b, Err(_) => return refuse("read") };
     if bytes.len() as u64 != st.size { return refuse("short-read"); }
     if !(bytes.len() >= 20 && bytes[0..4] == [0x7F, b'E', b'L', b'F'] && bytes[4] == 2 && bytes[5] == 1 && u16::from_le_bytes([bytes[18], bytes[19]]) == 62) {
@@ -5320,12 +5319,12 @@ fn dp_new_launch(i: usize, path: &str, on: &str) -> Result<(u64, u64), &'static 
         serial_println!("[dock] direct app={} path={} on={} new=1 -> refused={}", name, path, on, why);
         Err(why)
     };
-    let mt = crate::shell::vfs_mount_table();
+    let mt = match crate::fs::pathauth::Actor::person() { Ok(a) => a, Err(w) => return refuse(w.word()) }; // QUARRYPRINCIPAL C5 (SR10298): as the person
     let st = match mt.stat(path) { Ok(s) => s, Err(_) => return refuse("stat") };
     if matches!(st.kind, NodeKind::Dir) { return refuse("is-a-directory"); }
     if st.size == 0 { return refuse("empty"); }
     if st.size > crate::arch::syscall::user_image_cap() as u64 { return refuse("over-image-cap"); }
-    if !crate::fs::apptrust::launch_gate(&mt, path) { return refuse("apptrust"); }
+    if !mt.launch_gate(path) { return refuse("apptrust"); }
     let bytes = match mt.read(path, 0, st.size as usize) { Ok(b) => b, Err(_) => return refuse("read") };
     if bytes.len() as u64 != st.size { return refuse("short-read"); }
     if !(bytes.len() >= 20 && bytes[0..4] == [0x7F, b'E', b'L', b'F'] && bytes[4] == 2 && bytes[5] == 1 && u16::from_le_bytes([bytes[18], bytes[19]]) == 183) {
