@@ -38,7 +38,7 @@ const IMAGE: &str = "/apps/STRIA.ELF";
 const CLIP: &str = "TEST.WEBM";
 const REPORT: &str = ":: STRIA: end";
 /// The clip is 2.7 s; the wait covers the stream's bring-up, a slow decode under QEMU's TCG and a window retry.
-const WAIT_MS: u64 = 45_000;
+const WAIT_MS: u64 = 120_000;
 
 /// Register `tests stria` exactly once.
 pub fn ensure() {

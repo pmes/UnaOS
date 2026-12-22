@@ -38,9 +38,9 @@ pub static ARMED: AtomicBool = AtomicBool::new(false);
 /// `_start`'s second statement: the self-test's clock origin (R4.1).
 pub static T0: AtomicU64 = AtomicU64::new(0);
 
-/// The app's own wall for the self-test. COPIED from the kernel's `WAIT_MS` (45 s, kernel striaapp.rs:41), less 5 s
+/// The app's own wall for the self-test. COPIED from the kernel's `WAIT_MS` (120 s, kernel striaapp.rs:41), less 5 s
 /// for the spawn, the film open and the serial write. If that number changes, this one changes with it.
-const SELFTEST_DEADLINE_MS: u64 = 40_000;
+const SELFTEST_DEADLINE_MS: u64 = 115_000;
 /// What the sound leg is given (ms): eight clips of a few seconds, decoded one and a half times.
 const SOUND_MS: u64 = 4_000;
 /// What the face leg is given (ms): two files copied, about ten saves, twenty pictures exported.

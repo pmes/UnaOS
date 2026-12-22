@@ -1697,7 +1697,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     l.s(" ");
     write(l.bytes());
     write(b"::\n");
-    // STRIAHOME review condition 1: under the self-test a panic still ends the line, so the kernel does not wait 45 s
+    // STRIAHOME review condition 1: under the self-test a panic still ends the line, so the kernel does not wait its whole wall
     if selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
         write(if oom { b":: STRIA: end -> FAIL edl=FAIL edl_reason=oom ::\n" as &[u8] } else { b":: STRIA: end -> FAIL edl=FAIL edl_reason=panic ::\n" });
     }
