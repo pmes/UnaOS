@@ -1,0 +1,30 @@
+# One mutated x86 wc run (300 s): no zeroing; quiet always true; in-flight count ignored; CREATE2 rows exempt from the pacer; the surface cap ignored; the guard granule mapped; the replaced run not freed at the present; no sweep at slot teardown. The [mem] leak lines are the last one's.
+[mem] leak slot=0 held_kb=8192 (R90)
+[mem] leak slot=0 held_kb=4096 (R90)
+[mem] leak slot=0 held_kb=4096 (R90)
+:: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7eb kzero=fail reuse=0 retired_at_present=2 pacer=0 refuse=fail guard=fail quiet=fail inflight=fail(no-quiet) leaked_kb=22660 -> FAIL ::
+# One mutated Pi run: SYS_WIN_CREATE2 refuses w > 288 (b18, b19).
+:: EL0: window verbs — witness=0x3ffff checksum=0xfabe809492cf2325 (want 0xfffff/0xfabe809492cf2325 done=true) :: FAIL ::
+# Not shown red: past= (WINRESIZE), ptr/overlap of a pass with a close (no leg).
+# go-red: applied to a committed tree, undone with `git checkout -- <files>`; one mutation per gate field
+import sys
+B='/home/pmes/src/github.com/pmes/exec/platform/unaos/crates/kernel/src/'
+def ed(p,subs):
+    s=open(B+p).read()
+    for a,b,n in subs:
+        assert s.count(a)==n,(p,a[:90],s.count(a)); s=s.replace(a,b)
+    open(B+p,'w').write(s)
+if sys.argv[1]=='x86':
+    ed('video/wm.rs',[
+    ("            frames::zero_run(f, breathe);","            let _ = (f, breathe as fn()); // MUT zero",1),
+    ("        p == UNPUB || blit_quiet_since(p)","        p == UNPUB || blit_quiet_since(p) || true // MUT quiet",1),
+    ("== RETIRED && blit_quiet_for(r) && r.inflight.load(Ordering::Acquire) == 0 &&","== RETIRED && blit_quiet_for(r) && /* MUT inflight */",1),
+    ("blit_quiet_for(r) && r.inflight.load(Ordering::Acquire) == 0 && acked","blit_quiet_for(r) && acked",1),
+    ("is_kernel_owner(owner);\n        }\n        skip","is_kernel_owner(owner) || run != 0; // MUT pacer\n        }\n        skip",1),
+    ])
+    ed('usermem.rs',[("let cap = CAP[c as usize][s].load(Relaxed);\n            if cap != 0 {","let cap = CAP[c as usize][s].load(Relaxed);\n            if cap != 0 && c != CapOn::Surface { // MUT cap",1)])
+    ed('arch/x86_64/memory.rs',[("        Some((g as u16, n as u16))\n    })?\n","        pd.add(g + n - 1).write_volatile((pa & PTE_ADDR) | leaf | PTE_HUGE); // MUT guard\n        Some((g as u16, n as u16))\n    })?\n",1)])
+    ed('arch/x86_64/syscall.rs',[("crate::video::wm::surface::free_run(retired); // BIGWIN","let _ = retired; // MUT retire",2),
+    ("crate::video::wm::surface::sweep(s); // BIGWIN","// MUT sweep",1)])
+else:
+    ed('arch/aarch64/syscall.rs',[("    if w == 0 || h == 0 || flags & !una_abi::WIN_F_ALL != 0 {","    if w == 0 || h == 0 || w > 288 || flags & !una_abi::WIN_F_ALL != 0 { // MUT cap",1)])

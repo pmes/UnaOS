@@ -1,0 +1,7 @@
+# Same lane on ac3081988 plus the uncommitted B7 fixture (before the past= leg and on_panel): WINRESIZE red, the pacer copies held then released.
+:: WINRESIZE: zones=8 strip=true min=160x64 drags=4 clamped=2 drag=true clamp=false minstop=true aspect=true keys=true cursor=ok cursor_shapes=10 -> FAIL ::
+[surf] pacer copies held slot=1 kb=8192 cause=shadow-lock
+[surf] pacer copies released slot=1
+:: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=1 refuse=ok guard=ok quiet=ok inflight=ok leaked_kb=0 -> PASS ::
+# and on ac8f51ec5 (B2) + B3 uncommitted:
+:: BIGWIN: wc=1 grant=1280x690 bits=0x7f kzero=ok refuse=ok guard=ok quiet=ok inflight=ok leaked_kb=0 -> PASS ::
