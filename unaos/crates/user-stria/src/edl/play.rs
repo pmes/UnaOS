@@ -148,6 +148,9 @@ pub fn render_refusal(e: render::Error) -> Refusal {
     }
 }
 
+/// STRIAEDLBADPKT: what the window says at the end of an edit that went on past damaged packets.
+const DAMAGED_WORDS: &str = "Parts of this edit are damaged and could not be shown or heard.";
+
 /// STRIAEDLBADPKT: why an edit could not go on, for the person at the window (the wire has the error itself).
 fn stop_words(e: &render::Error) -> String {
     let why = match e {
@@ -194,7 +197,7 @@ pub struct Player {
     pub audio_ok: bool,
     pub tap: Option<Tap>,
     pub stopped: Option<String>,
-    /// Why it stopped, in words for the window: main.rs takes it once.
+    /// Why it stopped, or that parts were damaged, in words for the window: main.rs takes it once.
     pub say: Option<String>,
 }
 
@@ -493,6 +496,9 @@ impl Player {
                 self.playing = false;
                 self.audio_stop();
                 self.now_t = self.end;
+                if self.reels.damaged.count() > 0 {
+                    self.say = Some(String::from(DAMAGED_WORDS));
+                }
                 let mut l = Line::new(b":: STRIA: edl end shown=");
                 l.dec(self.shown as i64).put(b" dropped=").dec(self.dropped as i64).put(b" refusals=").dec(self.refusals_said as i64);
                 l.put(b" damaged=").dec(self.reels.damaged.count() as i64);
