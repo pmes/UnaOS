@@ -35,6 +35,11 @@ use crate::solve::{self, Solved};
 use crate::study::{Active, Progress, Road, Study};
 use crate::support::{self, FreeMode, Frames, NodeFrame};
 
+#[path = "kept.rs"]
+mod kept; // CONTACT-PASS-COST (SR1635)
+use kept::Kept;
+pub use kept::Reuse;
+
 /// The most passes before `ContactNotSettled`. MEASURED: a pin in a hole 3 to 4, a Hertz line of 12 cells a half width 12.
 pub const MOST_PASSES: usize = 40;
 /// A closed corner pulls when its force is under minus this share of the largest force on any corner.
@@ -87,6 +92,10 @@ pub struct ContactResult {
     pub pressed: f64,
     /// The solves it took, all contacts together.
     pub passes: usize,
+    /// CONTACT-PASS-COST (SR1635): of them, those answered from the first one's factor; and how far (mm, any part of any node) the last
+    /// of those stood from the whole solve of its state, which is the answer.
+    pub reused: usize,
+    pub apart: f64,
     /// THE SETTLED STATE, CHECKED: the strongest pull on a closed corner over the largest force on any (0: none pulls),
     /// and the deepest crossing at an open one (mm; 0: none crosses).
     pub pull: f64,
@@ -189,6 +198,7 @@ pub(crate) struct Contacts {
     first: Vec<usize>,
     start_open: bool,
     most_passes: usize,
+    reuse: Reuse,
     /// Each contact's narrowest shared face (mm).
     width: Vec<f64>,
     pub bytes: usize,
@@ -347,7 +357,7 @@ impl Contacts {
             }
         }
         let bytes = pairs.capacity() * core::mem::size_of::<Pair>();
-        Ok(Contacts { list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, most_passes: s.most_passes, width, bytes })
+        Ok(Contacts { list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, most_passes: s.most_passes, reuse: s.reuse, width, bytes })
     }
 
     /// Which side follows at each pair, and in which directions, from the supports' frames; the groups of glued bodies.
@@ -478,6 +488,27 @@ struct Ties {
     rows: BTreeMap<usize, Vec<(usize, M3)>>,
     add: BTreeMap<usize, Vec3>,
     empty: BTreeMap<usize, M3>,
+}
+
+impl Ties {
+    /// v <- Tᵀ v.
+    fn gather(&self, v: &mut [f64]) {
+        let full: Vec<(usize, Vec3)> = self.rows.keys().map(|&i| (i, at(v, i))).collect();
+        full.iter().for_each(|(i, x)| put(v, *i, -*x));
+        for (i, x) in &full {
+            self.rows[i].iter().for_each(|(j, m)| put(v, *j, on(&turned(m), *x)));
+        }
+    }
+
+    /// T x + g.
+    fn whole(&self, x: &[f64]) -> Vec<f64> {
+        let mut u = x.to_vec();
+        for (i, row) in &self.rows {
+            let v = row.iter().fold(self.add[i], |v, (j, m)| v + on(m, at(x, *j)));
+            u[3 * i..3 * i + 3].copy_from_slice(&arr(v));
+        }
+        u
+    }
 }
 
 impl Contacts {
@@ -640,6 +671,8 @@ pub(crate) struct Settled {
     gap: Vec<f64>,
     closed: Vec<bool>,
     passes: usize,
+    reused: usize,
+    apart: f64,
 }
 
 impl Contacts {
@@ -710,7 +743,27 @@ pub(crate) fn settle(s: &Study, a: &Active, fr: &Frames, c: &Contacts, k: SymCsr
     let mean = (0..n).map(|r| k.row(r).1[0]).sum::<f64>() / n as f64;
     let mut seen: BTreeSet<Vec<bool>> = BTreeSet::new();
     let (mut flips, mut peak) = (0, peak);
+    // CONTACT-PASS-COST (SR1635): the first pass's factor, while the passes after it are answered from it; how many were.
+    let mut kept: Option<Kept> = None;
+    let (mut reused, mut near): (usize, Vec<f64>) = Default::default();
     for pass in 1..=c.most_passes {
+        if let Some(from) = kept.as_mut().filter(|x| c.reuse == Reuse::Always || x.cheaper(c, &closed)) {
+            let mut go_on = || watch(Progress { stage: crate::Stage::Factoring, fraction: None, work: None });
+            if let Some(u) = from.answer(c, &k, &closed, s.budget - held, &mut go_on)? {
+                peak = peak.max(held.saturating_add(from.bytes()));
+                let z = c.read(&closed, &u, &pushed(&k, &u, f)?);
+                let next = c.turn(s, a, fr, &closed, &z, &u, from.scale, pass, &mut seen);
+                reused += 1;
+                if let Ok(Turn { next: Some(next), flips: n, round: false }) = next {
+                    (closed, flips) = (next, n);
+                    continue;
+                }
+                // Settled, refused, or back at a state gone through: the whole solve of this state says so, or goes on from it.
+                near = u;
+            }
+        }
+        // Never two factors at once.
+        kept = None;
         let t = c.ties(&closed);
         let (small, bytes) = c.reduced(&k, &t, mean, s.budget - held, &|b| too(held.saturating_add(b)))?;
         let mut g = vec![0.0f64; n];
@@ -721,12 +774,9 @@ pub(crate) fn settle(s: &Study, a: &Active, fr: &Frames, c: &Contacts, k: SymCsr
         for i in 0..n / 3 {
             lift += at(&kg, i).mag();
         }
-        let mut rhs: Vec<f64> = f.iter().zip(&kg).map(|(f, y)| f - y).collect();
-        let full: Vec<(usize, Vec3)> = t.rows.keys().map(|&i| (i, at(&rhs, i))).collect();
-        full.iter().for_each(|(i, v)| put(&mut rhs, *i, -*v));
-        for (i, v) in &full {
-            t.rows[i].iter().for_each(|(j, m)| put(&mut rhs, *j, on(&turned(m), *v)));
-        }
+        let load: Vec<f64> = f.iter().zip(&kg).map(|(f, y)| f - y).collect();
+        let mut rhs = load.clone();
+        t.gather(&mut rhs);
         let mut each = |p: Progress| watch(Progress { fraction: if pass == 1 { p.fraction } else { None }, ..p });
         let on_road = |s: &Study, small: SymCsr, w: &mut dyn FnMut(Progress) -> bool| solve::on_k(s, a, fr, small, &rhs, held, peak, &t.empty, w);
         let mut sv = match on_road(s, small, &mut each) {
@@ -742,25 +792,55 @@ pub(crate) fn settle(s: &Study, a: &Active, fr: &Frames, c: &Contacts, k: SymCsr
         };
         peak = sv.bytes.max(held.saturating_add(bytes));
         let x = core::mem::take(&mut sv.u);
-        let mut u = x.clone();
-        for (i, row) in &t.rows {
-            let v = row.iter().fold(t.add[i], |v, (j, m)| v + on(m, at(&x, *j)));
-            let old = at(&u, *i);
-            put(&mut u, *i, v - old);
-            // Exactly v, not v by way of a difference.
-            u[3 * i..3 * i + 3].copy_from_slice(&arr(v));
-        }
-        let mut r = vec![0.0f64; n];
-        k.mul(&u, &mut r)?;
-        r.iter_mut().zip(f).for_each(|(r, f)| *r -= f);
-        let z = c.read(&closed, &u, &r);
-        let most = |v: &[f64]| (0..v.len()).filter(|&i| c.moves(i)).map(|i| v[i].abs()).fold(0.0, f64::max);
+        let u = t.whole(&x);
+        let z = c.read(&closed, &u, &pushed(&k, &u, f)?);
         // Nothing pressed at all: a force under the solve's own rounding is no pull.
         let scale = (0..n / 3).map(|i| at(&rhs, i).mag()).sum::<f64>();
+        let turn = c.turn(s, a, fr, &closed, &z, &u, scale, pass, &mut seen)?;
+        flips = turn.flips;
+        let Some(next) = turn.next else {
+            let apart = near.iter().zip(&u).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            sv.u = u;
+            sv.k = k;
+            sv.lift += lift;
+            sv.bytes = peak;
+            sv.factor = None;
+            sv.contact = Some(Box::new(Settled { push: z.push, force: z.force, gap: z.gap, closed, passes: pass, reused, apart }));
+            return Ok(sv);
+        };
+        if let Some(factor) = sv.factor.take().filter(|_| c.reuse != Reuse::Never && pass == 1 && closed.iter().all(|&x| x)) {
+            kept = Some(Kept::new(factor, t, x, load, scale)).filter(|x| held.saturating_add(x.bytes()) <= s.budget);
+        }
+        closed = next;
+    }
+    Err(FeaError::ContactNotSettled { passes: c.most_passes, flips })
+}
+
+/// What the ties (and the supports) must push with for `u` to stand: K u − f.
+fn pushed(k: &SymCsr, u: &[f64], f: &[f64]) -> Result<Vec<f64>, FeaError> {
+    let mut r = vec![0.0f64; u.len()];
+    k.mul(u, &mut r)?;
+    r.iter_mut().zip(f).for_each(|(r, f)| *r -= f);
+    Ok(r)
+}
+
+/// What a pass asks for: the next state (None: settled), how many corners that changes, and whether it has been gone through.
+struct Turn {
+    next: Option<Vec<bool>>,
+    flips: usize,
+    round: bool,
+}
+
+impl Contacts {
+    /// What the answer `u`, `z` of the state `closed` asks for. `scale` the size of the load solved for, `seen` the states gone through.
+    #[allow(clippy::too_many_arguments)]
+    fn turn(&self, s: &Study, a: &Active, fr: &Frames, closed: &[bool], z: &State, u: &[f64], scale: f64, pass: usize, seen: &mut BTreeSet<Vec<bool>>) -> Result<Turn, FeaError> {
+        let c = self;
+        let most = |v: &[f64]| (0..v.len()).filter(|&i| c.moves(i)).map(|i| v[i].abs()).fold(0.0, f64::max);
         let pulls = -(PULL_REL * most(&z.force)).max(s.pcg_rel_tol * scale);
-        let far = c.pairs.iter().map(|p| at(&u, p.a).mag().max(at(&u, p.b).mag()).max(p.j.abs())).fold(0.0, f64::max);
+        let far = c.pairs.iter().map(|p| at(u, p.a).mag().max(at(u, p.b).mag()).max(p.j.abs())).fold(0.0, f64::max);
         let crosses = -CROSS_REL * far;
-        let mut next = closed.clone();
+        let mut next = closed.to_vec();
         let mut opened: Vec<usize> = Vec::new();
         for i in (0..c.pairs.len()).filter(|&i| c.moves(i)) {
             if closed[i] && z.force[i] < pulls {
@@ -770,14 +850,9 @@ pub(crate) fn settle(s: &Study, a: &Active, fr: &Frames, c: &Contacts, k: SymCsr
                 next[i] = true;
             }
         }
-        flips = next.iter().zip(&closed).filter(|x| x.0 != x.1).count();
+        let flips = next.iter().zip(closed).filter(|x| x.0 != x.1).count();
         if flips == 0 {
-            sv.u = u;
-            sv.k = k;
-            sv.lift += lift;
-            sv.bytes = peak;
-            sv.contact = Some(Box::new(Settled { push: z.push, force: z.force, gap: z.gap, closed, passes: pass }));
-            return Ok(sv);
+            return Ok(Turn { next: None, flips, round: false });
         }
         // A body nothing would press any more is kept by the corners that pull least, so that it can move to where it rests.
         if c.loose(a, fr, &next, s.tol).is_some() {
@@ -800,20 +875,20 @@ pub(crate) fn settle(s: &Study, a: &Active, fr: &Frames, c: &Contacts, k: SymCsr
                 });
             }
         }
-        if !seen.insert(next.clone()) {
+        let round = !seen.insert(next.clone());
+        if round {
             // The states go round: from here the one corner that is worst off changes, alone.
             let worst = (0..c.pairs.len()).filter(|&i| next[i] != closed[i]).max_by(|&x, &y| {
                 let off = |i: usize| if closed[i] { z.force[i] / pulls } else { z.gap[i] / crosses };
                 off(x).total_cmp(&off(y))
             });
-            next = closed.clone();
+            next = closed.to_vec();
             if let Some(i) = worst {
                 next[i] = !next[i];
             }
         }
-        closed = next;
+        Ok(Turn { next: Some(next), flips, round })
     }
-    Err(FeaError::ContactNotSettled { passes: c.most_passes, flips })
 }
 
 /// What each contact carries, from the settled answer `u` (`ContactSlid` past [`MOST_SLIDE`]); `local` gives a whole node's number on a body's own mesh.
@@ -823,7 +898,7 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], local: &
         .iter()
         .enumerate()
         .map(|(ci, x)| {
-            let mut out = ContactResult { bodies: x.bodies, slides: x.slides, over: x.over, corners: Vec::new(), force: 0.0, area: 0.0, pressed: 0.0, passes: z.passes, pull: 0.0, cross: 0.0 };
+            let mut out = ContactResult { bodies: x.bodies, slides: x.slides, over: x.over, corners: Vec::new(), force: 0.0, area: 0.0, pressed: 0.0, passes: z.passes, reused: z.reused, apart: z.apart, pull: 0.0, cross: 0.0 };
             for (i, p) in c.pairs.iter().enumerate().filter(|(_, p)| p.contact == ci && p.ends.is_none()) {
                 let live = c.moves(i);
                 let closed = z.closed[i];

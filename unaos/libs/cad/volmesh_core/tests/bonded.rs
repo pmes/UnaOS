@@ -10,7 +10,7 @@ mod common;
 use bodies::*;
 use std::collections::{BTreeMap, BTreeSet};
 use volmesh_core::brep_core::{Brep, difference, point_in_solid, Where};
-use volmesh_core::{BondRefusal, BondedMesh, MeshParams, SizeField, Vec3, bonded_forecast, mesh_bonded, t10_volume};
+use volmesh_core::{BondRefusal, BondedMesh, MeshParams, SizeField, Vec3, bonded_forecast, bonded_touching, mesh_bonded, t10_volume};
 
 fn field(q: Option<u32>) -> SizeField {
     SizeField { per_quarter_turn: q, faces: vec![], grade: 1.6 }
@@ -181,4 +181,26 @@ fn what_is_no_bond_is_refused_in_words() {
     f.faces.push(volmesh_core::FaceSize { face: a.face_ref(0).unwrap(), h: 1.0 });
     let b = boxb(0., 0., 25., 10., 10., 50.);
     assert!(matches!(mesh_bonded(&[&a, &b], &MeshParams { h: 4.0, max_elements: 10_000 }, &f, T), Err(BondRefusal::Mesh(_))));
+}
+
+/// FACE-CONTACT-KEY (SR1658): which faces two bodies share, before any mesh: by both bodies' own Ids, the bodies in the order
+/// given whichever way they are given; and `Glue`'s refusal.
+#[test]
+fn the_shared_face_is_named_on_both_bodies() {
+    let (low, top) = (boxb(0.0, 0.0, 0.0, 10.0, 10.0, 25.0), boxb(0.0, 0.0, 25.0, 10.0, 10.0, 50.0));
+    let at25 = |b: &Brep| -> volmesh_core::Id {
+        let flat: Vec<_> = (0..b.faces.len() as u32)
+            .filter(|&k| b.face_loops(k).flat_map(|l| b.loops[l as usize].coedges.iter()).all(|&c| b.edges[b.coedges[c as usize].edge as usize].v.iter().all(|&v| b.vertices[v as usize].p.z == 25.0)))
+            .map(|k| b.faces[k as usize].id)
+            .collect();
+        assert_eq!(flat.len(), 1);
+        flat[0]
+    };
+    let (a, b) = (at25(&low), at25(&top));
+    assert_ne!(a, b, "its two Ids differ, so the order is seen");
+    assert_eq!(bonded_touching(&[&low, &top], T).unwrap(), [([0, 1], [a, b])]);
+    assert_eq!(bonded_touching(&[&top, &low], T).unwrap(), [([0, 1], [b, a])]);
+    let into = boxb(0.0, 0.0, 20.0, 10.0, 10.0, 50.0);
+    let e = bonded_touching(&[&low, &into], T).unwrap_err();
+    assert!(matches!(e, BondRefusal::Overlap { bodies: [0, 1], volume } if (volume - 500.0).abs() < 1e-6), "{e:?}");
 }

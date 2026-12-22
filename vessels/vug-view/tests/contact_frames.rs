@@ -59,3 +59,44 @@ fn frames_the_contacts() {
     let w = studied("pin-joint-loose.vug", "07-loose-refused", "x, r on parts/pin-joint-loose.vug (nothing stops the lug turning on the pin)");
     assert!(w.contains("CONTACTLOOSE: LUG IS NOT"), "{w}");
 }
+
+/// FACE-CONTACT-KEY (SR1658): the press fit of 05 made from the screen: the document without its contact, the pointer on the
+/// sleeve, `j`, the figure, Enter; then the same pair slid and loosened. The document made is the part's own, byte for byte.
+#[test]
+#[ignore = "release: writes the frames; 26,526 DOF"]
+fn frames_a_contact_made_from_the_screen() {
+    let part = std::fs::read_to_string(evidence().join("parts/press-fit.vug")).expect("the part");
+    let bare: String = part.lines().filter(|l| !l.starts_with("contact ")).map(|l| format!("{l}\n")).collect();
+    assert_ne!(bare, part);
+    let mut f = open_at(&bare, (960, 600));
+    f.v.study.limits = vug_view::study::STUDY_LIMITS;
+    f.key("x");
+    let (x, y) = f.pixel_of("[swept extrude sleeveb]");
+    f.hover(x, y);
+    f.key("j");
+    f.typed("0.02");
+    let w = shot(&f, "08-press-fit-typed", "x, the pointer on the sleeve, j, 0.02 (parts/press-fit.vug without its contact)");
+    assert!(w.contains("GRIP EACH OTHER"), "{w}");
+    f.key("Return");
+    let written = |t: &str| doc_core::write(&doc_core::read(t).unwrap());
+    assert!(f.text().contains("interference=0.02"), "{}", f.text());
+    let sorted = |t: String| { let mut l: Vec<String> = t.lines().map(String::from).collect(); l.sort(); l };
+    assert_eq!(sorted(f.text()), sorted(written(&part)));
+    f.key("r");
+    f.run_here();
+    let made = study::result_lines(&f.v, f.v.study.shown.as_ref().expect("a result"));
+    let mut g = open_at(&part, (960, 600));
+    g.v.study.limits = vug_view::study::STUDY_LIMITS;
+    g.keys(&["x", "r"]);
+    g.run_here();
+    let typed = study::result_lines(&g.v, g.v.study.shown.as_ref().expect("a result"));
+    // Every line but the last, which says the seconds.
+    assert_eq!(made[..made.len() - 1], typed[..typed.len() - 1], "made on the screen or typed: one answer");
+    f.keys(&["j", "j"]);
+    f.typed("-0.05");
+    let w = shot(&f, "09-loose-slide-typed", "..., Enter, r, then j, j, -0.05 (the same pair, sliding and 0.05 mm loose, before Enter)");
+    assert!(w.contains("SLIDE ON EACH OTHER"), "{w}");
+    f.key("Escape");
+    f.key("?");
+    shot(&f, "10-keys", "..., Esc, ? (the study screen's keys)");
+}

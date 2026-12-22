@@ -1,0 +1,11 @@
+vugface_core/src/journal/mod.rs
+- let cur = core::mem::replace(&mut self.doc, target);
+                self.rethread();
++ let cur = core::mem::replace(&mut self.doc, target);
+cargo test -p vugface_core --test thread: exit 101
+test m_notes_the_thread_a_shaft_takes ... FAILED
+thread 'm_notes_the_thread_a_shaft_takes' (15998) panicked at unaos/libs/cad/vugface_core/tests/thread.rs:62:5:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s
+error: test failed, to rerun pass `-p vugface_core --test thread`
+assertion `left == right` failed
+restored: sha256 8fcd2dc79e775ed2c03b251e676349b2d1c1bb66497e03294a23a97e1734641e

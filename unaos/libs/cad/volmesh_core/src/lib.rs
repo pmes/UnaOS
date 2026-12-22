@@ -84,7 +84,7 @@ pub use brep_core;
 pub use geom_core::{Tol, Vec2, Vec3};
 pub use quadratic::{t6_area, t10_check, t10_scaled_jacobian, t10_volume};
 pub use sketch_core::{EntityId, Profile};
-pub use bonded::{BodyPart, BondRefusal, BondedMesh, bonded_forecast, mesh_bonded, mesh_bonded_watched}; // VOLMESH-BONDED (SR1585)
+pub use bonded::{BodyPart, BondRefusal, BondedMesh, bonded_forecast, bonded_touching, mesh_bonded, mesh_bonded_watched}; // VOLMESH-BONDED (SR1585)
 pub use general::mesh_general_rounds;
 pub use general::{GeneralOptions, MeshProgress, Octree, mesh_general_watched}; // FEAROUNDHOLE (SR1408)
 pub use stats::Stats;

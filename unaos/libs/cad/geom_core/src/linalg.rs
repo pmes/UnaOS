@@ -195,6 +195,7 @@ fn factor_watched_by(
     at: impl Fn(usize, usize) -> usize,
     watch: &mut dyn FnMut(usize) -> bool,
 ) -> Result<(), Factored> {
+    let reach = reach(m, &first);
     for j in 0..m {
         if j % 64 == 0 && !watch(j) {
             return Err(Factored::Stopped);
@@ -208,7 +209,7 @@ fn factor_watched_by(
         }
         let l = libm::sqrt(d);
         a[at(j, j)] = l;
-        for i in j + 1..m {
+        for i in j + 1..m.min(j + reach + 1) {
             if first(i) > j {
                 continue;
             }
@@ -222,9 +223,16 @@ fn factor_watched_by(
     Ok(())
 }
 
+/// LINALG-REACH (LEDGER SR1660): the widest row left of its diagonal: no row past column `j` plus this holds column `j`, so the loops
+/// that look for the rows holding a column stop there. They skipped those rows one by one before: the same arithmetic, bit for bit.
+fn reach(m: usize, first: &impl Fn(usize) -> usize) -> usize {
+    (0..m).map(|i| i - first(i)).max().unwrap_or(0)
+}
+
 /// The two triangular solves over `factor_by`'s `L` (SR522's `substitute`, the profile read through `first`, the
 /// storage through `at`).
 fn substitute_by(a: &[f64], m: usize, first: impl Fn(usize) -> usize, at: impl Fn(usize, usize) -> usize, b: &mut [f64]) {
+    let reach = reach(m, &first);
     for i in 0..m {
         let mut s = b[i];
         for k in first(i)..i {
@@ -234,7 +242,7 @@ fn substitute_by(a: &[f64], m: usize, first: impl Fn(usize) -> usize, at: impl F
     }
     for i in (0..m).rev() {
         let mut s = b[i];
-        for k in i + 1..m {
+        for k in i + 1..m.min(i + reach + 1) {
             if first(k) <= i {
                 s -= a[at(k, i)] * b[k];
             }
@@ -1370,5 +1378,92 @@ mod floor_tests {
         let off: Vec<f64> = s.x.iter().map(|v| v * (1.0 + 1e-6)).collect();
         res(&off, &mut r, &mut tmp);
         assert_eq!(at_floor(&a, &off, &b, &r, &mut a_inf, &mut tmp), None, "an answer off by 1e-6 is not the floor");
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    /// SR1324's loops as they stood before SR1660: every later row looked at for each column.
+    fn factor_all(a: &mut [f64], m: usize, first: &[usize], at: &dyn Fn(usize, usize) -> usize) {
+        for j in 0..m {
+            let mut d = a[at(j, j)];
+            for k in first[j]..j {
+                d -= a[at(j, k)] * a[at(j, k)];
+            }
+            assert!(d > 0.0);
+            let l = libm::sqrt(d);
+            a[at(j, j)] = l;
+            for i in j + 1..m {
+                if first[i] > j {
+                    continue;
+                }
+                let mut s = a[at(i, j)];
+                for k in first[i].max(first[j])..j {
+                    s -= a[at(i, k)] * a[at(j, k)];
+                }
+                a[at(i, j)] = s / l;
+            }
+        }
+    }
+
+    fn substitute_all(a: &[f64], m: usize, first: &[usize], at: &dyn Fn(usize, usize) -> usize, b: &mut [f64]) {
+        for i in 0..m {
+            let mut s = b[i];
+            for k in first[i]..i {
+                s -= a[at(i, k)] * b[k];
+            }
+            b[i] = s / a[at(i, i)];
+        }
+        for i in (0..m).rev() {
+            let mut s = b[i];
+            for k in i + 1..m {
+                if first[k] <= i {
+                    s -= a[at(k, i)] * b[k];
+                }
+            }
+            b[i] = s / a[at(i, i)];
+        }
+    }
+
+    /// LINALG-REACH (SR1660): the bounded loops give the old ones' bits, on packed envelopes of any widths. In the first the widest
+    /// row is the 21st of 60, the last a narrow one: a reach read off the last row, or one short, loses the entry at its far end.
+    #[test]
+    fn a_bounded_scan_gives_the_old_loops_bits() {
+        let mut g = SplitMix64::new(1660);
+        for case in 0..60 {
+            let m = if case == 0 { 60 } else { 1 + g.below(80) };
+            let first: Vec<usize> = (0..m)
+                .map(|i| match case {
+                    0 if i == 20 => 0,
+                    0 => i.saturating_sub(3),
+                    _ => i - g.below(i.min(1 + case) + 1),
+                })
+                .collect();
+            let mut start = alloc::vec![0usize; m + 1];
+            for i in 0..m {
+                start[i + 1] = start[i] + i - first[i] + 1;
+            }
+            let at = |i: usize, k: usize| start[i] + k - first[i];
+            // Diagonally dominant, so positive definite.
+            let mut a: Vec<f64> = (0..start[m]).map(|_| g.next_f64() - 0.5).collect();
+            for i in 0..m {
+                a[at(i, i)] = 2.0 * m as f64;
+            }
+            let b: Vec<f64> = (0..m).map(|_| g.next_f64() - 0.5).collect();
+            if case == 0 {
+                assert!((0..m).all(|i| i == 20 || i - first[i] <= 3), "the widest row is not the last");
+            }
+            let (mut old, mut new) = (a.clone(), a);
+            factor_all(&mut old, m, &first, &at);
+            factor_by(&mut new, m, |i| first[i], at).unwrap();
+            let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+            assert_eq!(bits(&old), bits(&new), "case {case}: the factor");
+            let (mut x, mut y) = (b.clone(), b);
+            substitute_all(&old, m, &first, &at, &mut x);
+            substitute_by(&new, m, |i| first[i], at, &mut y);
+            assert_eq!(bits(&x), bits(&y), "case {case}: the solve");
+        }
     }
 }

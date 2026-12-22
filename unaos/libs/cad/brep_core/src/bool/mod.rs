@@ -86,7 +86,7 @@ use crate::Refusal;
 use crate::build::Seg2;
 use crate::classify::{
     Body, Class, FaceGeo, Located, Where, all_faces, area2, axis_cylinder, class_of, face_geo, from2, in_face, inner_point,
-    outward, plane_frame, seg2, start_angle, to2, where2,
+    outward, plane_frame, seg2, start_angle, start_bend, to2, where2,
 };
 use crate::curve::{Curve, Frame};
 use crate::section::Oval;
@@ -109,7 +109,7 @@ mod near;
 mod regularise;
 mod seam; // SEAM-TURN (SR1652)
 mod split;
-pub use near::{CONE_NEAR, CROSS_NEAR, SLOPE_NEAR};
+pub use near::{CONE_NEAR, CROSS_NEAR, SLOPE_NEAR, TAPER_NEAR};
 use near::{clear_of, face_clear, misses};
 use regularise::regularise;
 use split::face_subs;
@@ -426,7 +426,7 @@ fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Refusal> {
             let on = (0..9).all(|i| s.distance(k.point(m + w * (i as f64 - 4.0) / 4.0)) <= tol.lin);
             Ok(if on { Meet::On } else { Meet::Open })
         }
-        (Curve::CylCyl(_) | Curve::Conic(_), _) | (_, Surface::Cone { .. }) => Ok(Meet::Open),
+        (Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_), _) | (_, Surface::Cone { .. }) => Ok(Meet::Open),
         // CUT-SLOPE (SR1626): a flat meets an ellipse as it does a circle (its half-axes for the radius); a cylinder either holds the
         // whole of it (two of their sections meet in at most eight points) or the edge must be shown to stay clear.
         (Curve::Ellipse { f: cf, a, b }, Surface::Plane { f }) => {
@@ -471,6 +471,7 @@ fn edge_meets(
     let meet = curve_surface(&e.curve, &face.surface, tol)?;
     if let Meet::Open = meet {
         let why = match (&face.surface, &e.curve) {
+            (_, Curve::ConeCyl(_)) => TAPER_NEAR,
             (Surface::Cone { .. }, _) => ON_CONE,
             (_, Curve::Ellipse { .. }) => SLOPE_NEAR,
             (_, Curve::Conic(_)) => CONE_NEAR,
@@ -522,6 +523,7 @@ fn curve_dist(c: &Curve, p: Vec3) -> f64 {
         }
         Curve::CylCyl(c) => c.dist(p),
         Curve::Conic(c) => c.dist(p),
+        Curve::ConeCyl(c) => c.dist(p),
         Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.dist(p),
         Curve::Nurbs(_) => f64::INFINITY,
     }
@@ -536,6 +538,7 @@ fn curve_param(c: &Curve, p: Vec3) -> f64 {
         }
         Curve::CylCyl(c) => c.param(p),
         Curve::Conic(c) => c.param(p),
+        Curve::ConeCyl(c) => c.param(p),
         Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.param(p),
         Curve::Nurbs(_) => 0.0,
     }
@@ -544,7 +547,7 @@ fn curve_param(c: &Curve, p: Vec3) -> f64 {
 /// The parameter of a point on an edge's curve, in the edge's own range (a circle's angle unwrapped from t0).
 fn edge_param(c: &Curve, t0: f64, p: Vec3) -> f64 {
     match c {
-        Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) => t0 + wrap(curve_param(c, p) - t0),
+        Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) => t0 + wrap(curve_param(c, p) - t0),
         _ => curve_param(c, p),
     }
 }
@@ -553,6 +556,7 @@ fn param_tol(c: &Curve, tol: Tol) -> f64 {
     match c {
         Curve::Circle { r, .. } => tol.lin / *r,
         Curve::CylCyl(c) => tol.lin / c.r,
+        Curve::ConeCyl(c) => tol.lin / c.r,
         Curve::Ellipse { a, b, .. } => tol.lin / a.min(*b),
         _ => tol.lin,
     }
@@ -644,9 +648,6 @@ fn edge_cross(c1: &Curve, c2: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Ref
 /// are the same set in a common frame (full / full with the seams on one generator, or equal partial ranges).
 fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
     let refuse = |what| Err(contact(what, 0, fa.id, fb.id));
-    if cut {
-        return refuse(COSURFACE_CUT);
-    }
     match (fa.surface, fb.surface) {
         (Surface::Plane { .. }, Surface::Plane { .. }) => Ok(()),
         (Surface::Cylinder { f: f1, r }, Surface::Cylinder { f: f2, .. }) => {
@@ -657,6 +658,9 @@ fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
             let hi = u1.v1.min(zb0.max(zb1));
             if hi - lo <= tol.lin {
                 return Ok(());
+            }
+            if cut {
+                return refuse(COSURFACE_CUT);
             }
             let ang = |p: Vec3| {
                 let (x, y, _) = f1.local(p);
@@ -673,8 +677,22 @@ fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
                 refuse("partial overlap of coincident cylinder faces")
             }
         }
+        _ if cut => refuse(COSURFACE_CUT),
         _ => refuse("coincident cone, sphere or torus faces"),
     }
+}
+
+/// CORNER-RIB (LEDGER SR1666): whether round face `fi` of operand `k` ends at `m` on an edge past which its own body goes on in a flat
+/// lying on the other operand's flat `fo` (a fillet's tangent line, a gusset drawn down onto the plate). There the two bodies share that
+/// flat and the line is the round's edge printed on `fo`, nothing touches in passing. Any other tangent stays refused: a rod lying on a
+/// plate, a hole that grazes a side, though a seam should stand on the line.
+#[allow(clippy::too_many_arguments)]
+fn flows_on(s: &Brep, k: usize, fi: usize, fo: usize, efaces: &[Vec<u32>], cosurf: &[(usize, usize)], m: Vec3, tol: Tol) -> bool {
+    s.edges.iter().zip(efaces).any(|(e, fs)| {
+        fs.contains(&(fi as u32))
+            && curve_dist(&e.curve, m) <= tol.lin
+            && fs.iter().any(|&g| s.faces[g as usize].surface.kind() == SurfaceKind::Plane && cosurf.contains(&if k == 0 { (g as usize, fo) } else { (fo, g as usize) }))
+    })
 }
 
 /// The boundary pieces (working edges) of a face, from its edges' piece rows.
@@ -717,6 +735,11 @@ pub struct Regularised {
 pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularised), Refusal> {
     validate(a, tol)?;
     validate(b, tol)?;
+    // CUT-BAND-FLANGE (SR1655): a cut wall ringed where a whole band of the other body ends on it.
+    let ring_a = seam::ringed(a, b, tol);
+    let ring_b = seam::ringed(b, a, tol);
+    let rings = [ring_a.as_ref().map_or(&[][..], |x| &x.1), ring_b.as_ref().map_or(&[][..], |x| &x.1)];
+    let (a, b) = (ring_a.as_ref().map_or(a, |x| &x.0), ring_b.as_ref().map_or(b, |x| &x.0));
     // SEAM-TURN (SR1652): two overlapping bands of one cylinder start on one generator, where either's seam is free to move.
     let turned_b = seam::turned(b, a, tol);
     let b = turned_b.as_ref().unwrap_or(b);
@@ -801,7 +824,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Intersection::Curves(cs) => {
                     let ok = |s: &Surface| matches!(s, Surface::Plane { .. } | Surface::Cylinder { .. });
                     for c in cs {
-                        if let Curve::Ellipse { .. } | Curve::Conic(_) = c {
+                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) = c {
                             // CUT-CROSS (SR1562): the far plane of a tilted hole's cutter meets the shaft's endless
                             // cylinder, not the shaft: such a section crosses nothing.
                             if misses(&c, &fbox[0][fa], &fbox[1][fb], tol) {
@@ -816,7 +839,12 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                                 return Err(Refusal::Unsupported(crate::conic::NEAR_TIP));
                             }
                         }
-                        if flat && !matches!(c, Curve::Circle { .. }) {
+                        // CONE-CYL (SR1665): a round face's section of a cone, or two cones' in the flat they share.
+                        let round = matches!(c, Curve::ConeCyl(_)) || matches!((sa, sb, &c), (Surface::Cone { .. }, Surface::Cone { .. }, Curve::Conic(_)));
+                        if round && apart() {
+                            continue;
+                        }
+                        if (flat || round) && !matches!(c, Curve::Circle { .. }) {
                             // A section like any other.
                         } else if !ok(sa) || !ok(sb) {
                             // VUG-HOLE-FEATURE (SR1560): the curved face's own rim circle (a countersink's mouth flush with
@@ -928,7 +956,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
         let mut spans: Vec<(f64, f64, u32, u32)> = Vec::new();
         let round = match c {
             Curve::Conic(k) => k.closed(), // a parabola or hyperbola is a line to this step: it runs in and out
-            _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. }),
+            _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_)),
         };
         if round {
             if pts.is_empty() {
@@ -956,7 +984,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             if wa == Where::Outside || wb == Where::Outside || (wa == Where::Boundary && wb == Where::Boundary) {
                 continue;
             }
-            if outward(&a.faces[fa], m)?.cross(outward(&b.faces[fb], m)?).mag() <= tol.ang {
+            let flows = (wa == Where::Boundary && flows_on(a, 0, fa, fb, &efaces[0], &cosurf, m, tol)) || (wb == Where::Boundary && flows_on(b, 1, fb, fa, &efaces[1], &cosurf, m, tol));
+            if !flows && outward(&a.faces[fa], m)?.cross(outward(&b.faces[fb], m)?).mag() <= tol.ang {
                 return Err(contact("tangent faces", 0, ida, idb));
             }
             if wa == Where::Boundary || wb == Where::Boundary {
@@ -977,6 +1006,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             let (t0, t1) = match c {
                 Curve::Conic(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::CylCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
+                Curve::ConeCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 _ => (t0, t1),
             };
@@ -1146,7 +1176,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             }
         }
     }
-    let stats = regularise(&mut kept, &mut we, &mut own, &wv, tol)?;
+    let rung: Vec<u32> = (0..2).flat_map(|k| bound_of(rings[k], &pieces[k])).collect();
+    let stats = regularise(&mut kept, &mut we, &mut own, &wv, &rung, tol)?;
 
     // 7. Sew and emit.
     let mut out = Brep::new();

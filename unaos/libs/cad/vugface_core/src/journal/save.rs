@@ -38,6 +38,7 @@ impl Journal {
         let mut r = regenerate(&doc)?;
         self.saved = Some(doc_core::write(&doc));
         self.doc = doc;
+        self.rethread(); // THREAD-CALLOUT (SR1671)
         self.open = r.open.take();
         self.closed = r.closed; self.faults = r.faults.clone(); // VUGFACEJOURNALSOLIDFAULT (SR572): the carried failures
         self.undo.clear();

@@ -63,6 +63,7 @@ pub mod conic; // CUT-CONE (SR1627): a flat's section of a cone
 mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
+pub mod conecyl; // CONE-CYL (SR1665)
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
@@ -91,9 +92,10 @@ pub use classify::{Class, Where, point_in_solid};
 pub use conic::ConeFlat;
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;
+pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
-pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern}; // VUGPATTERN (SR1350)
+pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
 pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers, strip0}; // VUGSTUDYLIFT (SR1386): strip0
 pub use sweep::sweep;
@@ -222,10 +224,18 @@ impl Refusal {
                 mm(*radius),
                 libm::ceil(*reach * 1e3 - 1e-6) / 1e3
             )),
+            // CUT-TORUS (LEDGER SR1670): a finger groove across a knob's rounded rim, a hole through a bend's side.
+            Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
+                Some(CYL_TORUS.into())
+            }
             _ => None,
         }
     }
 }
+
+/// CUT-TORUS (SR1670): what a cylinder across a torus says (the edge has an exact curve; a cut torus face is what is not built).
+pub const CYL_TORUS: &str = "a round cut or boss crosses a rounded rim or a bend, which is not built yet; for a grip, draw the outline with its finger \
+                             grooves, extrude it, and round its edge last; for a hole, keep it clear of the rounding";
 
 impl From<geom_core::Degenerate> for Refusal {
     fn from(d: geom_core::Degenerate) -> Self {

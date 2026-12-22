@@ -1,0 +1,23 @@
+THUMB-HEIC (SR1680): a phone's photo as a thumbnail, as heic-design.md (thumbmore) said and the seat ruled on it.
+
+Measured (matrix tests/remake_cost.rs thumbremakecost_per_kind, release, cold file, median of 5, load 6.5; files by make-heic.sh here):
+file                                              bytes      shows                       ms                  read     reads  held
+12 MP, 48 tiles, turned, a 320 x 240 one stored   2,333,438  the stored picture 90x120   17.9 (12.4-24.3)    45 KB    4      1.1 MB
+the same without it                               2,320,952  the photo, 90x120           2,036 (1,930-2,146) 2.3 MB   97     3.6 MB (98 when decoded whole, SR1645)
+12 MP AVIF, one AV1 picture                       708,354    the photo, 160x120          2,514 (2,094-3,136) 0.7 MB   24     182 MB
+The bytes of a photo made from its tiles are the bytes of the whole decode made small (tests: equal at every size tried).
+A photo made from its tiles costs about what one thumbnail may (2 s of work): on a slower machine it is stopped and keeps its icon.
+
+Differences from the design as written:
+- Host::still is given the item (its codec, its configuration and its stated size, which an AV1 picture needs) in place of codec and config apart.
+- The canvas is the thumbnail itself, by the exact area average, not a whole factor first: a whole factor left the last column wrong (74 of 255 at a tile's edge).
+- The card's kind line is reserved one line more for .heic, .heif and .avif, so its size does not change when it says "from the photo's own small picture".
+
+NO REAL PHONE'S FILE HAS BEEN READ. Every file here was written by our own writer or ffmpeg's. What a few of Peter's would settle:
+1. whether the phone stores a small picture that refers to the photo by `thmb` (without one the photo costs 2 s), and its size: under the box's 160 x 120 it is passed over;
+2. whether that small picture lies as the photo is stored (then `irot` turns both, as ruled) or already upright (then its shape differs and the photo is made instead);
+3. whether the primary is a grid, one picture, or something we name and refuse: `imir` (a mirrored selfie), `iovl`, a JPEG;
+4. whether tiles are 10 bits deep, or carry a Display P3 profile. That profile is noted and NOT applied, in Facet either: such a photo's colours are a little dull. Owed: HEIF-ICC.
+
+Kernel wall's unit: type_core 9,619 -> 9,685 (+66, the three rows). demux_core 470,314 -> 473,533 (+3,219, 2,000 of it the test and the writer). pixel_core 235,831, unchanged.
+Pins old -> new: type_registry_core stamp h=4d980e7133475f4f -> h=ff16278f6b0ece8b (the three rows are in the hash; a card rebuilds its type registry once).

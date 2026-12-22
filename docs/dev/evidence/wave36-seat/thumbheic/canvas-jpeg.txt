@@ -1,0 +1,20 @@
+AETHER-CANVAS-JPEG (SR1682): canvas.toDataURL / toBlob / convertToBlob('image/jpeg') by jpegenc_core.
+
+One 160 x 120 drawing (canvas-jpeg.html here), Chromium 158.0.8127.36 on this machine (headless, no names resolved) and Aether:
+quality   Chromium's colour, first quantiser, bytes     Aether's, now
+0         half size, 255, 1,019                         -
+0.1       half size, 80, 1,429                          half size, 80, 957
+0.5       half size, 16, 2,683                          -
+0.8       half size, 6, 3,860                           -
+0.92      half size, 3, 5,588 (the default)             half size, 3, 5,215
+0.99      half size, 1, 10,607 (0.994 too)              half size, 1, 10,229
+1         full size, 1, 20,934 (0.995 too)              full size, 1, 20,459
+Before: the `image` crate wrote full-size colour at every quality, and a build without `image-fallback` wrote PNG instead.
+
+Can `image` leave Aether? Not yet. What still uses it there:
+1. reading .ico and .tiff page pictures (images/mod.rs decode_raster's last resort): no core of ours reads an ICO. This is the only capability left;
+2. RgbaImage as the box for pixels (images, media, render, lib): a struct of ours would do, about 25 places;
+3. the screenshot's PNG file (headless.rs save): pixel_core writes PNG;
+4. its tests write PNG and JPEG with it.
+Owed: AETHER-ICO (a reader for .ico: a directory over PNG and BMP, both read already), then AETHER-IMAGE-OUT for 2 to 4.
+Elsewhere in the tree it is a second opinion only: dev-dependencies of facet, pixel_core and jpegenc_core, and the tools eyes and aethervideo-check.

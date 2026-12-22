@@ -30,10 +30,12 @@ pub struct TestHost {
     pub decodes: Arc<AtomicU64>,
     pub refuse_all: bool,
     pub error_first: bool,
+    /// The most it was told a making holds.
+    pub held: u64,
 }
 impl TestHost {
     pub fn new() -> TestHost {
-        TestHost { decodes: Arc::new(AtomicU64::new(0)), refuse_all: false, error_first: false }
+        TestHost { decodes: Arc::new(AtomicU64::new(0)), refuse_all: false, error_first: false, held: 0 }
     }
 }
 struct Pic {
@@ -57,11 +59,24 @@ impl FirstPicture for Pic {
             Err(_) => Err(()),
         }
     }
+    fn held(&mut self) -> Option<Rgba> {
+        if self.refuse_all {
+            return None;
+        }
+        self.d.flush().into_iter().next().map(|f| Rgba { w: f.width, h: f.height, rgba: f.to_rgba() })
+    }
 }
 impl Host for TestHost {
     fn video(&mut self, t: &Track) -> Option<Box<dyn FirstPicture>> {
         let d = decoder_for(t).ok()?;
         Some(Box::new(Pic { d, decodes: self.decodes.clone(), refuse_all: self.refuse_all, error_first: self.error_first }))
+    }
+    fn still(&mut self, item: &thumb_core::HeifItem, colour: Option<thumb_core::Nclx>, data: &[u8]) -> Option<Rgba> {
+        self.decodes.fetch_add(1, Relaxed);
+        gneiss_pal::dsp::image::decode_heif_item(item, data, colour).ok().map(|(w, h, rgba)| Rgba { w, h, rgba })
+    }
+    fn hold(&mut self, bytes: u64) {
+        self.held = self.held.max(bytes);
     }
     fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn audio_core::io::Read> {
         Box::new(gneiss_pal::dsp::file_at::Reader::new(src, Default::default()))

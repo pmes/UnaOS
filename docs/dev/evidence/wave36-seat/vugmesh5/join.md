@@ -1,0 +1,20 @@
+# The join of c168b08ac (modeller's line, analysis line) into the mesher's line at 691fcbc59
+
+Conflicts, all kept both ways: LEDGER.md (2,411 ids, each as often as in the parent that has it most, SR1578 once), vug.md, doc_core src/study.rs,
+fea_core tests/peak_trust.rs.
+
+- study.rs: the mesher takes an ellipse and a conic since SR1673, so the modeller's sentences for those two are gone. One stays: where a round
+  hole and a cone cross (SR1665) the mesher still says no, in its own words and then the modeller's. Pinned whole in doc_core tests/cone_cyl.rs.
+- volmesh_core src/surface.rs: two arms for that new edge kind, so the crate builds. The body read refuses it first.
+- peak_trust.rs: the boss is meshed with the new points off, so that it keeps its folded element; the trunk's reading (SR1657) puts the
+  highest stress at the boss's root there too. A peak ON the element still earns no figure.
+
+| what | old | new | why |
+|---|---|---|---|
+| fea_core tests/lifted.rs, the boss without the point | 124.37 MPa halfway up | 48.33 MPa at the root | SR1657 no longer reads a stress where an element's map vanishes; SR1672 cures the element. Each is enough alone |
+| feamulti frame 09, the loose slide | sleeve 86.96 MPa, factor 3.174, gap 4.73 % | 86.91, 3.176, 4.15 % | SR1672's points in the glued mesh |
+| the same, the shaft's change from a coarser mesh | 0.84 % | 1.77 % | the same |
+| feamulti frame 10, the keys | the same study behind the keys | | |
+| vugmesh frame 09, the whole ball refused | "clear of the axis (no apex)" | "..., a cone that comes to its point (a drill's)" | SR1675's words |
+
+All eight heavy frame tests ran again in release; every other frame is the same but for seconds, vugmesh 08 and keyed-shaft-study.png among them.

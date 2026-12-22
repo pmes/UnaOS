@@ -1431,7 +1431,7 @@ pub(crate) fn pts_of(dts: i64, cto: i64, shift: i64) -> Result<i64, Error> {
 // ---- DEMUX-READ-SPANS (LEDGER SR1423): the file walk through the window (named tail block) ----
 
 /// The box whose header starts at `p` of the file (inside `[.., to)`), its header read through the window.
-fn head_at(f: &mut Fetch, p: usize, to: usize) -> Result<BoxHeader, Error> {
+pub(crate) fn head_at(f: &mut Fetch, p: usize, to: usize) -> Result<BoxHeader, Error> {
     box_head(f.get(p, (to - p).min(32))?, p, to)
 }
 

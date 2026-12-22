@@ -3,7 +3,11 @@
 
 //! A film's poster. [`rule`] is the kernel Player's (unaos/crates/kernel/src/video/vplay.rs `poster_task`, Quick Look's
 //! poster) lifted here whole: the first picture any of the first [`SAMPLES`] samples of the first video track
-//! decodes to, a decode error ending the search, no flush. Until the kernel calls this (owed: THUMB-POSTER-KERNEL) the
+//! decodes to, a decode error ending the search. THUMB-HEVC-SPEED (SR1684): a decoder that reorders gives its first
+//! picture only once it has decoded two or three more (a phone's HEVC, any film with B pictures), so after a first sample
+//! that is a keyframe it is asked for the picture it holds ([`FirstPicture::held`]): one picture decoded for one shown. It
+//! is the film's first keyframe; the old rule's was the same one unless pictures shown before it follow it in the file.
+//! Until the kernel calls this (owed: THUMB-POSTER-KERNEL) the
 //! two are two copies of one rule, named in the ledger (R104). Stria's `MediaPoster` is not a third: it opens a paused
 //! Player whose first presented frame stays live for play (owed: THUMB-POSTER-STRIA).
 //!
@@ -36,7 +40,7 @@ pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>,
             for s in d.lead(ti, n).map_err(|_| Why::Unreadable)?.into_iter().skip(tried) {
                 tried += 1;
                 let pk = d.try_packet_at(&s).map_err(|_| Why::Unreadable)?;
-                if let Some(r) = step(pic, &pk) {
+                if let Some(r) = step(pic, &pk, tried == 1) {
                     return r;
                 }
             }
@@ -46,10 +50,10 @@ pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>,
     // TABLE-CALLERS (LEDGER SR1508): the table read whole on every open kind through demux_core's fallible twin (on a paged
     // open `track_samples` is EMPTY and would read as "no picture"); a read fault or a table's lie is Unreadable, as the
     // payload's own fault below
-    for s in d.try_track_samples(ti).take(SAMPLES) {
+    for (i, s) in d.try_track_samples(ti).take(SAMPLES).enumerate() {
         let s = s.map_err(|_| Why::Unreadable)?;
         let pk = d.try_packet_at(&s).map_err(|_| Why::Unreadable)?;
-        if let Some(r) = step(pic, &pk) {
+        if let Some(r) = step(pic, &pk, i == 0) {
             return r;
         }
     }
@@ -57,9 +61,10 @@ pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>,
 }
 
 /// One sample through the decoder: a picture ends the search, a decode error ends it with none, else the next.
-fn step(pic: &mut dyn FirstPicture, pk: &Packet) -> Option<Result<Option<Rgba>, Why>> {
+fn step(pic: &mut dyn FirstPicture, pk: &Packet, first: bool) -> Option<Result<Option<Rgba>, Why>> {
     match pic.decode(pk) {
         Ok(Some(p)) => Some(Ok(Some(p))),
+        Ok(None) if first && pk.keyframe => pic.held().map(|p| Ok(Some(p))),
         Ok(None) => None,
         Err(()) => Some(Ok(None)),
     }

@@ -170,7 +170,8 @@ fn thumbpdf_shapes_and_broken_files() {
     let caps = Caps { max_file: 1000, ..Caps::HOST };
     let mut face = Face { fonts: true, held: Vec::new() };
     assert_eq!(thumb_of(file, &caps, &mut face), Thumb::Nothing(Why::TooLarge));
-    assert!(face.held.is_empty(), "refused before anything is taken");
+    // SR1683: its parts are asked for first, so room for what may be read is said (nothing was, when the size alone refused it).
+    assert_eq!(face.held, [caps.page_beside(1000)]);
 }
 
 /// A 12 MP scan: what it holds stays under what the face was told, within the picture bound; under a smaller bound it is
@@ -242,4 +243,43 @@ fn thumbpdf_a_page_without_end_is_ended() {
     let long = pdf(LETTER, "", &b"0 0 9 9 re f ".repeat(400_000), &[]);
     assert_eq!(shows(long), Thumb::Nothing(Why::TooLarge));
     assert_eq!((page::OVER, page::LOST, page::LOOK), (3, 50, 64));
+}
+
+/// THUMB-PDF-SPANS (LEDGER SR1683): a file's size does not matter, only what its first page needs; a broken table is searched
+/// for whole where the file is within the cap, and keeps its icon over it.
+#[test]
+fn thumbpdf_spans_a_file_over_the_cap_and_a_broken_one() {
+    let _g = ONE.lock().unwrap();
+    let scan = |i: usize| vec![i as u8 * 60; 1 << 20];
+    let mut b = PdfBuilder::new(1);
+    b.obj(1, "<< /Type /Catalog /Pages 2 0 R >>").obj(2, "<< /Type /Pages /Kids [3 0 R 6 0 R 9 0 R] /Count 3 /MediaBox [0 0 100 100] >>");
+    for i in 0..3u32 {
+        let n = 3 + 3 * i;
+        b.obj(n, &format!("<< /Type /Page /Parent 2 0 R /Resources << /XObject << /I {} 0 R >> >> /Contents {} 0 R >>", n + 2, n + 1));
+        b.stream(n + 1, "", b"q 100 0 0 100 0 0 cm /I Do Q");
+        b.stream(n + 2, "/Subtype /Image /Width 1024 /Height 1024 /ColorSpace /DeviceGray /BitsPerComponent 8", &scan(1 + i as usize));
+    }
+    let file = b.classic();
+    let caps = Caps { max_file: 1200 << 10, ..Caps::HOST };
+    let of = |f: Vec<u8>, caps: &Caps| {
+        let src = common::Probe::new(Arc::new(f), u64::MAX, Arc::new(AtomicBool::new(false)));
+        let t = make(Kind::Page, src.clone(), caps, &Arc::new(AtomicBool::new(false)), &mut Face { fonts: false, held: Vec::new() });
+        (t, src.bytes.load(Relaxed))
+    };
+    let (t, read) = of(file.clone(), &caps);
+    assert!(pic(t).rgba.chunks(4).all(|p| p == [60, 60, 60, 255]), "the first scan");
+    assert!(read < 1200 << 10 && file.len() > 3 << 20, "{read}");
+    // Its table broken: searched for whole within the cap, else refused, having read no more than the cap.
+    let at = file.windows(9).rposition(|w| w == b"startxref").unwrap();
+    let broken = file[..at].to_vec();
+    let (t, read) = of(broken.clone(), &Caps::HOST);
+    assert!(pic(t).rgba.chunks(4).all(|p| p == [60, 60, 60, 255]) && read < broken.len() as u64 + (70 << 10), "{read}");
+    let (t, read) = of(broken, &caps);
+    assert!(t == Thumb::Nothing(Why::TooLarge) && read <= caps.max_file, "{read}");
+    // An offset that lies inside the page's dictionary: the parts are not believed, the whole file is.
+    let (six, dict) = (file.windows(8).position(|w| w == b"\n8 0 obj").unwrap() + 1, file.windows(9).position(|w| w == b"/Resource").unwrap());
+    let lie = pdfkit::replace_bytes(&file, format!("{six:010} 00000 n").as_bytes(), format!("{dict:010} 00000 n").as_bytes());
+    assert!(lie != file);
+    assert!(pic(of(lie.clone(), &Caps::HOST).0).rgba.chunks(4).all(|p| p == [60, 60, 60, 255]));
+    assert_eq!(of(lie, &caps).0, Thumb::Nothing(Why::TooLarge));
 }

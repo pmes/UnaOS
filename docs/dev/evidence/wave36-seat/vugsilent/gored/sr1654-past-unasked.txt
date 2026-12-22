@@ -1,0 +1,13 @@
+doc_core/src/replay_body.rs
+- Ok(_) => Err((k, Fault::EditPast { on: on.to_string(), now: bodies[k].at.clone() })),
++ Ok(_) => Ok(()),
+cargo test -p doc_core --test silent: exit 101
+test a_shell_on_the_body_as_it_was_and_an_edit_on_that_are_refused ... FAILED
+test an_edit_on_the_body_as_it_was_is_refused_and_its_sentence_cures_it ... FAILED
+thread 'a_shell_on_the_body_as_it_was_and_an_edit_on_that_are_refused' (18896) panicked at unaos/libs/cad/doc_core/tests/silent.rs:99:5:
+thread 'an_edit_on_the_body_as_it_was_is_refused_and_its_sentence_cures_it' (18902) panicked at unaos/libs/cad/doc_core/tests/silent.rs:76:13:
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p doc_core --test silent`
+assertion `left == right` failed
+assertion `left == right` failed: vug-doc version=1 lin=1e-6 ang=1e-9
+restored: sha256 166dec114968ef7ab8909cb0f14a9ee9af428ffbbaa114ddc58e76b6dbcdc3a4

@@ -126,3 +126,27 @@ fn thumbhostcodecs_posters_for_av1_and_hevc() {
         p => panic!("HEVC: {p:?}"),
     }
 }
+
+/// THUMB-HEIC (LEDGER SR1680): a phone's photo through the service: the small picture stored in it, said to be that, and
+/// a photo without one made from its tiles; neither had a kind before.
+#[test]
+fn thumbheic_host_shows_a_phones_photo() {
+    use gneiss_pal::dsp::demux::heif::build;
+    use gneiss_pal::dsp::image::heic_kat::tile;
+    let t = tempfile::tempdir().unwrap();
+    let mut items = vec![build::ItemSpec { kind: *b"grid", data: build::grid_data(4, 4, 250, 190), props: vec![build::ispe(250, 190), build::irot(3)], dimg: (2..18).collect(), construction: 1 }];
+    items.extend((0..16).map(|i| tile(i % 2 == 0, vec![])));
+    std::fs::write(t.path().join("plain.heic"), build::still(1, &items)).unwrap();
+    items.push(tile(true, vec![]));
+    std::fs::write(t.path().join("small.HEIC"), build::still_with_small(1, &items, &[(18, 1)])).unwrap();
+    let caps = thumb_core::Caps { box_w: 64, box_h: 48, ..thumb_core::Caps::HOST };
+    let mut th = Thumbs::new(t.path().to_path_buf(), Config { caps, deadline: LONG, ..Config::default() });
+    let p = answers(&mut th, &[ask("/plain.heic"), ask("/small.HEIC")]);
+    assert!(matches!(&p[0], Preview::Still { still, length_ns: None } if (still.w, still.h) == (36, 48)), "{:?}", p[0]);
+    assert!(matches!(&p[1], Preview::Stored(still) if (still.w, still.h) == (36, 48)), "{:?}", p[1]);
+    assert!(!th.more(&ask("/small.HEIC")), "it is the final one");
+    // From the cache as it was made.
+    let small = Ask { max_w: 30, ..ask("/small.HEIC") };
+    assert!(matches!(&answers(&mut th, &[small])[0], Preview::Stored(still) if still.w == 30));
+    assert_eq!(th.stats().runs, 2);
+}

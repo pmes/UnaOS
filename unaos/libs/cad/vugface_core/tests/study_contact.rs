@@ -38,7 +38,9 @@ fn lines(text: &str) -> (F, Vec<String>) {
 
 #[test]
 fn a_press_fit_says_its_pressure_how_it_holds_and_lames_figure() {
-    let (f, l) = lines(&fit("contact c1 study=t1 of=[shaft sleeve] interference=0.02\n"));
+    // The sleeve, the second body, carries a thread: said as it is of one body (SR1671).
+    let (f, l) = lines(&fit("contact c1 study=t1 of=[shaft sleeve] interference=0.02\nthread th on=sleeve face=[swept extrude sleeveb] std=M24\n"));
+    assert_eq!(l.iter().filter(|x| x.starts_with("the M24 x 3 thread is not modelled")).count(), 1);
     println!("{}", f.rows()[0]);
     assert!(f.rows()[0].contains("study t1 of shaft, sleeve:") && f.rows()[0].contains("; contact c1: shaft and sleeve grip each other, 0.02 mm of interference on the diameter"));
     let has = |w: &str| assert!(l.iter().any(|x| x.contains(w)), "no {w:?}");
@@ -78,4 +80,109 @@ fn a_contact_that_refuses_is_said_at_its_statement() {
     f.key("g");
     println!("{}", f.rows()[0]);
     assert!(f.rows()[0].contains("NotInStudy: body sleeve is not one of study t1's bodies"));
+}
+
+// ---- FACE-CONTACT-KEY (SR1658): `j` makes, changes and takes out the same statement a person types. ----
+
+fn status(f: &F) -> String {
+    f.status().join(" ")
+}
+
+/// `text` as the document writes it.
+fn written(text: &str) -> String {
+    doc_core::write(&doc_core::read(text).unwrap())
+}
+
+#[test]
+fn j_goes_from_glued_to_a_press_fit_to_sliding_and_back() {
+    let glued = fit("");
+    let mut f = open_at(&glued, (900, 700));
+    f.keys(&["x", "j"]);
+    println!("{}", status(&f));
+    assert!(status(&f).contains("shaft and sleeve grip each other (a press fit) where they touch; interference on the diameter (mm; a minus is a clearance, nothing typed is neither): _ ; Enter sets it, j: slide"));
+    assert_eq!(f.text(), written(&glued), "nothing is written before Enter");
+    f.typed("0.02");
+    f.key("Return");
+    assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] interference=0.02\n")), "{}", status(&f));
+    assert!(f.rows()[0].contains("contact c1: shaft and sleeve grip each other, 0.02 mm of interference on the diameter"));
+    // The same key on a contact opens it at its own figure; again: it slides, the figure kept; a minus is a clearance.
+    f.key("j");
+    assert!(status(&f).contains("grip each other") && status(&f).contains(": 0.02_"), "{}", status(&f));
+    f.key("j");
+    assert!(status(&f).contains("slide on each other and may part") && status(&f).contains(": 0.02_"), "{}", status(&f));
+    f.key("Escape");
+    assert!(f.text().contains("of=[shaft sleeve] interference=0.02\n"), "Esc leaves the document as it was");
+    f.keys(&["j", "j"]);
+    f.typed("-0.05");
+    f.key("Return");
+    assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] kind=slide clearance=0.05\n")), "{}", status(&f));
+    f.key("j");
+    assert!(status(&f).contains(": -0.05_"), "{}", status(&f));
+    f.key("j");
+    assert!(status(&f).contains("shaft and sleeve are glued where they touch ; Enter sets it, j: a press fit"), "{}", status(&f));
+    f.key("Return");
+    assert_eq!(f.text(), written(&glued), "glued is no statement");
+    f.key("u");
+    assert!(f.text().contains("kind=slide clearance=0.05\n"), "one key press undone");
+    // A figure that is no number is said and nothing is written.
+    f.key("j");
+    f.typed("0.0.2");
+    f.key("Return");
+    assert!(status(&f).contains("type one number (mm)") && f.text().contains("clearance=0.05\n"), "{}", status(&f));
+}
+
+#[test]
+fn j_keeps_the_expression_of_a_figure_left_as_it_was() {
+    let mut f = open_at(&fit("contact c1 study=t1 of=[shaft sleeve] interference=(fit)\n").replacen("material m1", "param fit value=0.02\nmaterial m1", 1), (900, 700));
+    f.keys(&["x", "j", "j", "Return"]);
+    println!("{}", f.text().lines().last().unwrap());
+    assert!(f.text().contains("kind=slide interference=(fit)\n"), "{} {}", f.text(), status(&f));
+}
+
+#[test]
+fn j_takes_the_pair_under_the_pointer() {
+    let three = fit("").replace("material m1", &format!("{}material m3 of=cover lib=steel-s235\nmaterial m1", ring("cover", 12.0, 16.0, 0.0, 3.0))).replace("of=[shaft sleeve]", "of=[shaft sleeve cover]");
+    let mut f = open_at(&three, (900, 700));
+    f.key("x");
+    let at = |f: &mut F, r: f64| {
+        let a = 0.6f64;
+        let (x, y) = f.v.project_f64([r * a.cos(), r * a.sin(), 3.0]).unwrap();
+        f.hover(x, y);
+        f.key("j");
+        let s = status(f);
+        f.key("Escape");
+        s
+    };
+    assert!(at(&mut f, 6.0).contains("shaft and sleeve grip"));
+    assert!(at(&mut f, 14.0).contains("sleeve and cover grip"));
+    // The sleeve touches both: the nearer face says which.
+    assert!(at(&mut f, 8.6).contains("shaft and sleeve grip"));
+    assert!(at(&mut f, 11.4).contains("sleeve and cover grip"));
+    f.hover(1.0, 1.0);
+    f.key("j");
+    assert!(status(&f).contains("point at one of two bodies that touch"), "{}", status(&f));
+}
+
+#[test]
+fn j_on_a_flat_face_asks_no_figure_and_says_what_it_cannot_do() {
+    let flat = format!(
+        "{HEAD}{}{}extrude low sketch=s1 outer=s1l1 dir=[0 0 1] length=2\nextrude top sketch=s2 outer=s2l1 dir=[0 0 1] length=2\n\
+         material m1 of=low lib=steel-s235\nmaterial m2 of=top lib=al-6061-t6\nstudy t1 of=[low top] h=2\n",
+        rect("s1", 6.0, 4.0),
+        rect("s2", 6.0, 4.0).replace("o=[0 0 0]", "o=[0 0 2]")
+    );
+    let mut f = open_at(&flat, (900, 700));
+    f.keys(&["x", "j"]);
+    println!("{}", status(&f));
+    assert!(status(&f).contains("the face they share is flat, so it has no diameter for an interference ; Enter sets it"));
+    f.keys(&["j", "5", "Return"]);
+    assert_eq!(f.text(), written(&format!("{flat}contact c1 study=t1 of=[low top] kind=slide\n")));
+    // One body in the study; bodies that touch on part of a face.
+    let mut f = open_at(&flat.replace("of=[low top]", "of=low"), (900, 700));
+    f.keys(&["x", "j"]);
+    assert!(status(&f).contains("the study holds one body: g glues the next one in"), "{}", status(&f));
+    let mut f = open_at(&fit("").replacen("length=3", "length=20", 1), (900, 700));
+    f.keys(&["x", "j"]);
+    println!("{}", status(&f));
+    assert!(status(&f).contains("not changed: ") && status(&f).contains("part of a face"), "{}", status(&f));
 }

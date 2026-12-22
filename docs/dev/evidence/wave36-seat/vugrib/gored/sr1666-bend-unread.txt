@@ -1,0 +1,19 @@
+brep_core/src/classify.rs
+- Seg2::Arc(k) => Some(k.sweep.signum() / k.radius),
++ Seg2::Arc(_) => Some(0.0),
+cargo test -p brep_core --test corner_rib: exit 101
+test a_low_block_beside_the_round ... FAILED
+test the_other_operations_over_the_same_lines ... FAILED
+test a_gusset_into_the_rounded_corner ... FAILED
+test a_round_that_only_grazes_a_flat_is_still_refused ... FAILED
+thread 'a_low_block_beside_the_round' (25048) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:66:104:
+thread 'the_other_operations_over_the_same_lines' (25050) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:78:46:
+thread 'a_gusset_into_the_rounded_corner' (25047) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:56:75:
+thread 'a_round_that_only_grazes_a_flat_is_still_refused' (25049) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:99:9:
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p brep_core --test corner_rib`
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(21), b: Id(21) }
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(16), b: Id(16) }
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(16), b: Id(16) }
+Err(Contact { what: "tangent faces", a: Id(24), b: Id(8) })
+restored: sha256 1e8e26f301e6fd8cc0857608d1ea154a0972db758644b1bb44a8a4e6db45f5ed

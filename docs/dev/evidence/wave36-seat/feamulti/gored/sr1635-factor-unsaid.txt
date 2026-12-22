@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/doc_core/src/study_bonded.rs
+- forecast_said(&fc, !s.contacts.is_empty())
++ forecast_said(&fc, false)
+cargo test -p doc_core --test study_contact -- memory
+
+test the_memory_said_before_a_contact_is_solved_holds_its_factor ... FAILED
+thread 'the_memory_said_before_a_contact_is_solved_holds_its_factor' (10205) panicked at unaos/libs/cad/doc_core/tests/study_contact.rs:165:9:
+assertion `left == right` failed: meshing: about 228 to 914 elements, about 2 to 8 MB, seconds
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.77s
+
+assertion `left == right` failed: meshing: about 228 to 914 elements, about 2 to 8 MB, seconds
+  left: false
+ right: true
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+restored byte for byte

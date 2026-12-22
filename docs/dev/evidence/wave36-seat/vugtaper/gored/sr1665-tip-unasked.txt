@@ -1,0 +1,12 @@
+brep_core/src/conecyl.rs
+- <= (MIN_OFF * r).max(tol.lin) {
+        return Err(Refusal::Unsupported(THROUGH_TIP))
++ <= -1.0 {
+        return Err(Refusal::Unsupported(THROUGH_TIP))
+cargo test -p brep_core --test cone_cyl: exit 101
+test what_is_refused_and_what_it_says ... FAILED
+thread 'what_is_refused_and_what_it_says' (28515) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:299:20:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.56s
+error: test failed, to rerun pass `-p brep_core --test cone_cyl`
+Err(NotClosedForm { a: Cylinder, b: Cone })
+restored: sha256 bb1abd2190cf6914ee2b74a5c0d94bfb013fc204167b125628748912e5aa9793

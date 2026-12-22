@@ -560,8 +560,11 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
         ),
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
-            "study {} (line {}) did not mesh: UnsupportedCurve: {} is a free-form curve; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone",
-            s.id, s.line, word_of(s, *edge, "edge")
+            "study {} (line {}) did not mesh: UnsupportedCurve: {} is {}; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone{}",
+            s.id, s.line, word_of(s, *edge, "edge"),
+            // CONE-CYL (SR1665), the one curve a cut makes that the mesher does not take yet (SR1653, SR1632 built by SR1673).
+            if taper_cut(s, *edge) { "where a round hole and a cone cross" } else { "a free-form curve" },
+            if taper_cut(s, *edge) { "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied" } else { "" }
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
             "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",
@@ -615,6 +618,11 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
         other => alloc::format!("study {} (line {}) did not mesh: {other}", s.id, s.line),
     };
     StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
+}
+
+/// CONE-CYL (LEDGER SR1665): whether an edge is where a round hole and a cone cross.
+fn taper_cut(s: &StudyOut, id: volmesh_core::Id) -> bool {
+    s.body.edges.iter().any(|e| e.id == id && matches!(e.curve, brep_core::Curve::ConeCyl(_)))
 }
 
 /// VUGSTUDYLIFT (SR1387): the entity of the study's body carrying `id`, as `the face [word]` / `the edge [word]` /
@@ -1012,6 +1020,22 @@ pub fn meshed_words(mesh: &BodyMesh) -> String {
 /// VOLMESH-FORECAST (LEDGER SR1542): the forecast in a person's words: "meshing: about N/2 to 2N elements, about A to B MB,
 /// <seconds | minutes | tens of minutes or more>; the thinnest wall <gap> mm between <face> and <face> at (x, y, z)".
 pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
+    forecast_said(fc, false)
+}
+
+/// The most the direct solve of a contact study holds (CONTACT-PASS-COST, SR1635), on `n` elements: it is taken up to
+/// `CONTACT_FLOPS` multiply-adds, the rows' widths squared and halved, so the widths add up to sqrt(2 x DOF x that) at the most
+/// (Cauchy), or to half the square of the DOF; eight bytes each. With it the vectors its later passes read (fea_core `kept`).
+fn direct_most(n: u64) -> f64 {
+    let dofs = n as f64 * DOFS_PER_ELEMENT;
+    8.0 * libm::sqrt(dofs * 2.0 * fea_core::CONTACT_FLOPS).min(0.5 * dofs * dofs) + 64.0 * dofs
+}
+
+/// Degrees of freedom to a T10 element. MEASURED: 4.3 (30,060 elements) to 5.2 (675).
+const DOFS_PER_ELEMENT: f64 = 5.2;
+
+/// [`forecast_words`]; `contact`: the study may take the direct road of a contact, whose factor the upper figure then holds.
+fn forecast_said(fc: &volmesh_core::Forecast, contact: bool) -> String {
     let (lo, hi) = (fc.elements / FORECAST_SPREAD, fc.elements.saturating_mul(FORECAST_SPREAD));
     let mb = |n: u64| libm::ceil(n as f64 * FORECAST_BYTES_PER_ELEMENT / 1048576.0) as u64;
     let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT;
@@ -1022,7 +1046,9 @@ pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
     } else {
         "tens of minutes or more"
     };
-    let mut w = alloc::format!("meshing: about {lo} to {hi} elements, about {} to {} MB, {class}", mb(lo), mb(hi));
+    let direct = if contact { libm::ceil(direct_most(hi) / 1048576.0) as u64 } else { 0 };
+    let with = if contact { " with the direct solve a contact may take" } else { "" };
+    let mut w = alloc::format!("meshing: about {lo} to {hi} elements, about {} to {} MB{with}, {class}", mb(lo), mb(hi) + direct);
     if let Some(t) = fc.walls.first() {
         w.push_str(&alloc::format!(
             "; the thinnest wall {:.3} mm between {} and {} at ({:.3}, {:.3}, {:.3})",
@@ -1047,7 +1073,7 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
 // FEA-MULTIMATERIAL (SR1588): a study over several bodies, in its own file.
 #[path = "study_bonded.rs"]
 mod bonded;
-pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, check_bodies};
+pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching};
 
 /// CONIC-MESH (LEDGER SR1673): whether an edge of the body is a flat's across a cone.
 fn on_cone(b: &brep_core::Brep, id: brep_core::Id) -> bool {

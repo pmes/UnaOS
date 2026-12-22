@@ -93,6 +93,7 @@
 //! * EXTRUDE-TAPER (SR1628): `extrude ... taper=<degrees>`, every wall leaning into the material. SWEEP-PATH (SR1629):
 //!   `sweep <id> sketch= outer= path=<sketch>`, a profile along straight runs and arcs; it takes `as=` / `into=` like an
 //!   extrude; its walls are the words `[swept sweep <path entity>.<outline entity>]` ([`sweep`]).
+//! * THREAD-CALLOUT (SR1671): [`Stmt::Thread`], a metric thread noted on a round face, no geometry ([`thread`]).
 //! * VUGSTUDYSOLVE (SR1371): [`solve_study`] — a [`StudyOut`] meshed (volmesh_core's swept road when the body still is one
 //!   sweep, else the general road) and solved by fea_core under the CALLER's [`Limits`] (the machine's element count and
 //!   bytes, the mesh's heap included), each capped further by the document's optional `elements=` / `budget=`; a refusal
@@ -133,6 +134,7 @@ pub mod standards;
 mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
 pub mod sweep; // SWEEP-PATH (SR1629)
+pub mod thread; // THREAD-CALLOUT (SR1671)
 mod write;
 
 pub use diff::{Diff, Entry, Field, HEADER_ID, diff};
@@ -151,12 +153,13 @@ pub use replay::machine_of; // VUGMAKEMACHINELIB (SR544)
 pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay};
 pub use replay::BodyOut; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
 pub use replay::{StudyItem, StudyOut, StudyPart, StudySweep, face_word}; // VUGSTUDY (SR1370)
+pub use replay::NoEffect; // EDIT-SIDE-BRANCH (SR1654)
 pub use replay::FaceChoice; // VUGSTUDYLIFT (SR1387)
 pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
 pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECAST_SPREAD, forecast_study, forecast_words}; // VOLMESH-FORECAST (SR1542)
 pub use study::meshed_words; // VOLMESH-LIP (SR1565)
-pub use study::{CheckedBodies, SolvedBody, SolvedContact, check_bodies}; // FEA-MULTIMATERIAL (SR1588)
+pub use study::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
@@ -359,6 +362,9 @@ pub enum Stmt {
     /// `hole <id> on=<body> face=<word> at=[x y] d= | std= fit= depth= [tip=] [cbore= | csink=]` ([`hole`]): a hole square into the
     /// flat face `face` of the body `on`, standing in it (a feature: a later edit, a pattern or an Op may name it).
     Hole { id: String, on: String, face: String, hole: hole::Hole },
+    /// THREAD-CALLOUT (SR1671): `thread <id> on=<body> face=<word> std=<M size> [pitch=] [length= at=] [class=]` ([`thread`]): a note on a
+    /// round face of the body's final solid; it stands in no body and feeds none.
+    Thread { id: String, on: String, face: String, thread: thread::Callout },
     // VUGSTUDY (SR1370, plan arc D4): the study is part of the document (the module doc's study table).
     /// `material <id> of=<body> lib=<library id>`: the body's material, an entry of material_core's library (one per
     /// body; a boolean's or a new mirror's body has its own, never an operand's).
@@ -587,6 +593,7 @@ impl Stmt {
             Stmt::Shell { id, .. } => Some(id), // SHELL (SR1552)
             Stmt::Hole { id, .. } => Some(id), // VUG-HOLE-FEATURE (SR1560)
             Stmt::Contact { id, .. } => Some(id), // FEA-CONTACT (SR1636)
+            Stmt::Thread { id, .. } => Some(id), // THREAD-CALLOUT (SR1671)
             Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } => Some(id), // VUGSTUDY (SR1370)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
@@ -655,7 +662,7 @@ impl Stmt {
             Stmt::Referenced { edit, .. } => edit.refs(),
             // VUGPATTERN (SR1351): a pattern's feature, a mirror's body.
             Stmt::Pattern { of, .. } | Stmt::Mirror { of, .. } => alloc::vec![of.as_str()],
-            Stmt::Shell { on, .. } | Stmt::Hole { on, .. } => alloc::vec![on.as_str()], // SHELL (SR1552); VUG-HOLE-FEATURE (SR1560)
+            Stmt::Shell { on, .. } | Stmt::Hole { on, .. } | Stmt::Thread { on, .. } => alloc::vec![on.as_str()], // SHELL (SR1552); VUG-HOLE-FEATURE (SR1560)
             // VUGSTUDY (SR1370): a material's and a study's body, a support's / load's study (a face word's entities are
             // sources, not dependencies: the VUGDOCNAMES rule).
             Stmt::Material { of, .. } | Stmt::Study { of, .. } => alloc::vec![of.as_str()],
@@ -795,6 +802,8 @@ pub enum What {
     UnknownStd(String),
     /// VUG-HOLE-FEATURE (SR1560): a hole's keys that exclude each other, or neither of two it needs: the sentence.
     HoleKeys(&'static str),
+    /// THREAD-CALLOUT (SR1671): a thread's keys that do not read together: the sentence.
+    ThreadKeys(&'static str),
     /// FEA-KINDS (SR1494): `modes=` on a study with no `kind=` (a static study has no modes).
     ModesOnStatic { study: String },
     /// FEA-MULTIMATERIAL (SR1587): `kind=` on a study over several bodies: only the stress study takes them.
@@ -890,6 +899,7 @@ impl core::fmt::Display for Refusal {
             What::SameBody(b) => write!(f, "SameBody: body {b} is named twice; name each body once"),
             What::UnknownStd(name) => write!(f, "UnknownStd: no size {name} in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>"),
             What::HoleKeys(s) => write!(f, "HoleKeys: {s}"),
+            What::ThreadKeys(s) => write!(f, "ThreadKeys: {s}"),
             What::Modes { study, asked } => write!(f, "Modes: study {study} asks for {asked} modes; a study takes 1 to 20"),
             What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::LoadKind { load, found } => write!(

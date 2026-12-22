@@ -1,0 +1,10 @@
+brep_core/src/bool/seam.rs
+- (to - x.0) * up > tol.lin)
++ (uv.v0.max(uv.v1.min(x.0)) == x.0))
+cargo test -p brep_core --test band_flange: exit 101
+test a_leg_with_a_side_hole ... FAILED
+thread 'a_leg_with_a_side_hole' (10401) panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:123:100:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.34s
+error: test failed, to rerun pass `-p brep_core --test band_flange`
+called `Result::unwrap()` on an `Err` value: NotClosed { edge: Id(17) }
+restored: sha256 3462d47c109ada5ac0d600ecafc6e13e2e9792da84d27376cbff8795c8219067

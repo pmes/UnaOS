@@ -154,6 +154,8 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     if let Some(out_t) = temperature_line(view, s, &lib) {
         out.push(out_t);
     }
+    // THREAD-CALLOUT (SR1671): a thread on the body is a note, and the mesh was the plain cylinder's.
+    out.extend(cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id)).and_then(|x| doc_core::thread::study_words(&x.threads)));
     if let Some(o) = &r.outside_linear {
         let strain = matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both);
         let disp = matches!(o.tripped, fea_core::Tripped::Displacement | fea_core::Tripped::Both);

@@ -118,7 +118,7 @@ fn moved(mut b: Brep, d: Vec3) -> Brep {
         match &mut e.curve {
             Curve::Line { o, .. } => *o = *o + d,
             Curve::Circle { f, .. } | Curve::Ellipse { f, .. } => f.o = f.o + d,
-            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) => panic!("no NURBS edge here"),
+            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_) => panic!("no NURBS edge here"),
         }
     }
     for f in &mut b.faces {

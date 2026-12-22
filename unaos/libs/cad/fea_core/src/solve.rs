@@ -119,6 +119,49 @@ pub(crate) struct Solved {
     pub lift: f64,
     /// FEA-CONTACT (SR1634): what the contact faces carry (None: no contact).
     pub contact: Option<alloc::boxed::Box<crate::contact::Settled>>,
+    /// CONTACT-PASS-COST (SR1635): the direct road's factor, for a contact's next passes (None: no contact, or another road).
+    pub factor: Option<alloc::boxed::Box<Factored>>,
+}
+
+/// A factored Kc and the frames it is written in.
+pub(crate) struct Factored {
+    kc: SymCsr,
+    fac: EnvelopeFactor,
+    qs: Vec<Option<geom_core::Mat3>>,
+    held: Vec<bool>,
+    /// The multiply-adds the factor took.
+    pub flops: f64,
+}
+
+impl Factored {
+    pub fn profile(&self) -> usize {
+        self.fac.profile()
+    }
+    pub fn bytes(&self) -> usize {
+        SymCsr::csr_bytes(self.kc.n(), self.kc.nnz())
+            .saturating_add(self.fac.bytes())
+            .saturating_add(self.qs.capacity().saturating_mul(core::mem::size_of::<Option<geom_core::Mat3>>()))
+            .saturating_add(self.held.capacity())
+    }
+    /// The displacement under the node forces `b` (both global), nothing moved where a support holds.
+    pub fn solve(&self, b: &[f64]) -> Result<Vec<f64>, FeaError> {
+        let get = |v: &[f64], i: usize| Vec3::new(v[3 * i], v[3 * i + 1], v[3 * i + 2]);
+        let mut f = vec![0.0f64; b.len()];
+        for (i, q) in self.qs.iter().enumerate() {
+            let v = rot_t(q, get(b, i));
+            for (c, x) in [v.x, v.y, v.z].into_iter().enumerate() {
+                f[3 * i + c] = if self.held[3 * i + c] { 0.0 } else { x };
+            }
+        }
+        let mut x = self.fac.solve(&self.kc, &f, usize::MAX)?.x;
+        for (i, q) in self.qs.iter().enumerate() {
+            if let Some(m) = q {
+                let g = m.mul_vec3(get(&x, i));
+                (x[3 * i], x[3 * i + 1], x[3 * i + 2]) = (g.x, g.y, g.z);
+            }
+        }
+        Ok(x)
+    }
 }
 
 fn rot_t(q: &Option<geom_core::Mat3>, v: Vec3) -> Vec3 {
@@ -459,6 +502,7 @@ pub(crate) fn on_k(
     let natural = s.road != Road::Pcg || s.precond != Precond::Ic0;
     let mut road = s.road;
     let mut nat: Option<(SymCsr, EnvelopeFactor)> = None;
+    let mut flops_nat = 0.0f64;
     let mut kc_nat: Option<SymCsr> = None;
     // FEA-SCALE SR1470 (C5): Auto's cost decision is made FIRST on K's own envelope plan, with K alone held (the
     // IC(0) road's own ordering stage, K + its RCM workspace): a study whose K plan is past ENVELOPE_FLOPS takes PCG
@@ -524,6 +568,7 @@ pub(crate) fn on_k(
             let flops = plan.as_ref().map_or(f64::INFINITY, |x| x.flops);
             road = choose_road(Road::Auto, needed, rem, flops, most_flops(s));
             if let (Road::Envelope, Some(plan)) = (road, plan) {
+                flops_nat = plan.flops;
                 let fac = factor_watched(&kc, plan, rem, watch)?;
                 peak = peak.max(held_now.saturating_add(fac.bytes()));
                 nat = Some((kc, fac));
@@ -536,6 +581,7 @@ pub(crate) fn on_k(
     }
     let mut precond = if road == Road::Pcg { Some(s.precond) } else { None };
     let mut fell_back = false;
+    let (mut factor, mut work): (Option<EnvelopeFactor>, f64) = (None, flops_nat);
     // (the system solved, its right-hand side, the answer in node-major global DOF order, the road's peak)
     let (kc, rhs, mut sol, perm, stage) = match (road, precond) {
         (Road::Pcg, Some(Precond::Sa)) => {
@@ -571,7 +617,7 @@ pub(crate) fn on_k(
             };
             let held_now = held_k.saturating_add(SymCsr::csr_bytes(n, kc.nnz()));
             let rem = s.budget.saturating_sub(held_now);
-            let run = || -> Result<(Solution, usize), FeaError> {
+            let mut run = || -> Result<(Solution, usize), FeaError> {
                 if road == Road::Pcg {
                     let p = Pcg { precond: Precond::Jacobi3, rel_tol: s.pcg_rel_tol, max_iter: s.pcg_max_iter };
                     let mut it_watch = |x: f64| watch(Progress { stage: Stage::Iterating, fraction: Some(x), work: None });
@@ -586,6 +632,7 @@ pub(crate) fn on_k(
                     Some(f) => f,
                     None => {
                         let plan = EnvelopeFactor::plan(&kc, rem)?;
+                        work = plan.flops;
                         factor_watched(&kc, plan, rem, watch)?
                     }
                 };
@@ -597,6 +644,7 @@ pub(crate) fn on_k(
                     e => e,
                 })?;
                 let b = fac.bytes().saturating_add(sol.bytes);
+                factor = s.contacts.map(|_| fac);
                 Ok((sol, b))
             };
             let (sol, road_bytes) = run().map_err(|e| match e {
@@ -663,7 +711,7 @@ pub(crate) fn on_k(
         u[3 * i + 1] = g.y;
         u[3 * i + 2] = g.z;
     }
-    Ok(Solved { u, k, road, precond, fell_back, floor_abs, backward, stopped_at_floor, free: n - constrained_dofs, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift, contact: None })
+    Ok(Solved { u, k, road, precond, fell_back, floor_abs, backward, stopped_at_floor, free: n - constrained_dofs, iterations: sol.iterations, residual, bytes: peak, shift: sol.shift, constrained: constrained_dofs, elements, lift, contact: None, factor: factor.map(|fac| alloc::boxed::Box::new(Factored { kc, fac, qs, held, flops: work })) })
 }
 
 /// The IC(0) road (VUGFEASTREAM): K's reverse Cuthill-McKee order, Kc written in it, PCG with IC(0) and the shift

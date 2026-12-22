@@ -5,7 +5,7 @@
 //! what it answers (a sleeve pressed on a shaft against Lame, a loose pin pushed in a hole), and each refusal by the
 //! bodies' own names.
 
-use doc_core::{Doc, Fault, Limits, StudyFault, StudyOut, Tol, What, read, replay, solve_study, write};
+use doc_core::{Doc, Fault, Limits, StudyFault, StudyOut, Tol, What, read, replay, solve_study, solve_study_watched, write};
 
 /// A ring of bore `a` (0: solid) and outside `b` from z 0 to `l`, as body `id`.
 fn ring(id: &str, a: f64, b: f64, l: f64) -> String {
@@ -143,5 +143,26 @@ fn a_stress_is_not_read_where_an_elements_map_vanishes() {
         let most = q.nodal_von_mises.iter().copied().fold(0.0, f64::max);
         println!("{}: highest at a node {most:.2}, at a Gauss point {:.2}; {:?}", b.of, q.peak_gauss.1, b.answer.factor());
         assert!(most < 1.25 * q.peak_gauss.1 && b.answer.factor().is_some(), "{most}");
+    }
+}
+
+/// CONTACT-PASS-COST (SR1635): the megabytes said before the mesh hold what the study then takes, its direct factor and the passes
+/// from it with it; bodies only glued say what they said.
+#[test]
+fn the_memory_said_before_a_contact_is_solved_holds_its_factor() {
+    for (rest, contact) in [("contact c1 study=t1 of=[shaft sleeve] kind=slide interference=0.02\n", true), ("load p study=t1 face=[swept extrude sleeveb] pressure=1\n", false)] {
+        let s = study(&read(&fit(&format!("{HELD}{rest}"))).unwrap());
+        let mut said = String::new();
+        let r = solve_study_watched(&s, Limits { check_dofs: 0, ..LIMITS }, Tol::DEFAULT, &mut |p| {
+            if p.words.starts_with("meshing: about ") {
+                said = p.words.clone();
+            }
+            true
+        })
+        .unwrap();
+        let most: f64 = said.split(" MB").next().unwrap().rsplit(' ').next().unwrap().parse().unwrap();
+        println!("{said}\n  took {:.1} MB, {}", r.result.cost.bytes as f64 / 1048576.0, r.result.cost.road_words());
+        assert_eq!(said.contains("with the direct solve a contact may take"), contact, "{said}");
+        assert!(!contact || r.result.cost.bytes as f64 / 1048576.0 < most, "{said}");
     }
 }

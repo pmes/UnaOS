@@ -201,12 +201,35 @@ fn a_hole_that_breaks_out_overlaps_or_runs_deep_is_built_right_or_said() {
     removes("exactly as deep is through", &format!("hole h1 on=plate face={TOP} at=[30 20] d=6.6 depth=10\n"), PI * r * r * 10.0);
     removes("a wider hole on the same axis", &format!("hole h1 on=plate face={TOP} at=[30 20] d=6.6 depth=thru\nhole h2 on=plate face={TOP} at=[30 20] d=11 depth=4\n"), PI * (r * r * 6.0 + 5.5 * 5.5 * 4.0));
     // CUT-CONE (SR1627), old -> new: "the countersink runs over the edge of its face or into another hole ..." -> over an edge it is
-    // built; into another hole it is still refused, in a sentence that no longer blames the edge.
+    // built. CONE-CYL (SR1665), old -> new: into another hole, "... which is not built yet" -> built.
     let past = |q: f64| q.powi(3) / 3.0 * (4.0 / q).acos() - 8.0 / 3.0 * q * (q * q - 16.0).sqrt() + 64.0 / 3.0 * ((q + (q * q - 16.0).sqrt()) / 4.0).ln();
     removes("countersink over the plate's edge", &format!("hole h1 on=plate face={TOP} at=[4 30] d=6.6 depth=thru csink=[12 90]\n"), PI * 2.7 * (36.0 + 6.0 * r + r * r) / 3.0 + PI * r * r * 7.3 - past(6.0));
-    let d = doc(&format!("{PLATE}hole h1 on=plate face={TOP} at=[30 30] d=6.6 depth=thru\nhole h2 on=plate face={TOP} at=[36 30] d=6.6 depth=thru csink=[12 90]\n"));
-    let f = replay(&d, d.tol).failures;
-    assert!(f.len() == 1 && f[0].line == 13 && f[0].to_string().contains("the countersink runs into another hole or a rounded edge, which is not built yet"), "{f:?}");
+    // Into the hole beside it: the volume brep_core tests/cone_cyl.rs reckons, by the depth's two circles; here either order, and each hole's
+    // faces still named by its own words.
+    let sunk = "hole h2 on=plate face=[extrude cap_end 0 0] at=[36 30] d=6.6 depth=thru csink=[12 90]\n";
+    let plain = "hole h1 on=plate face=[extrude cap_end 0 0] at=[30 30] d=6.6 depth=thru\n";
+    let vol = |t: &str| {
+        let d = doc(&format!("{PLATE}{t}"));
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+        brep_core::validate(&r.bodies[0].brep, d.tol).unwrap();
+        let b = &r.bodies[0].brep;
+        // h1's wall keeps its word. (h2 is cut through opposite its own seam: its faces are two pieces each between the same faces, as when
+        // two plain holes overlap, and no word tells those apart.)
+        assert!((0..b.faces.len() as u32).filter_map(|f| doc_core::face_word(&d, &b.face_ref(f).ok()?)).any(|w| w.contains("h1.bore")));
+        brep_core::volume(b).unwrap()
+    };
+    let (a, b) = (vol(&(plain.to_string() + sunk)), vol(&(sunk.to_string() + plain)));
+    assert!((a - b).abs() <= 1e-9, "{a} {b}");
+    // What is still refused is said by what is wrong: the hole's wall through the countersink's axis, two angles.
+    for (t, says) in [
+        (plain.replace("[30 30] d=6.6", "[30 30] d=12") + sunk, "the wall of a round hole runs exactly through the point where a countersink's"),
+        (sunk.replace("h2", "h1").replace("90]", "82]") + &sunk.replace("[36 30]", "[44 30]"), "two countersinks or tapers of different angles"),
+    ] {
+        let d = doc(&format!("{PLATE}{t}"));
+        let f = replay(&d, d.tol).failures;
+        assert!(f.len() == 1 && f[0].line == 13 && f[0].to_string().contains(says), "{f:?}");
+    }
 }
 
 #[test]

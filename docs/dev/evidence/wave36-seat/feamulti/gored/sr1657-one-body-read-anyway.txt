@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/fea_core/src/result.rs
+- pub(crate) const FOLDED: f64 = 0.05;
++ pub(crate) const FOLDED: f64 = 0.0;
+cargo test -p fea_core --test sphere -- pressed
+
+test a_pressed_ball_end_puts_its_shaft_at_minus_p ... FAILED
+thread 'a_pressed_ball_end_puts_its_shaft_at_minus_p' (4014) panicked at unaos/libs/cad/fea_core/tests/sphere.rs:168:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.94s
+
+692.5355953551033
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

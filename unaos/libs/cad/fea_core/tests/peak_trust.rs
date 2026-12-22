@@ -367,9 +367,10 @@ fn a_load_on_a_face_smaller_than_one_element_is_said_in_words_with_no_number() {
 }
 
 /// VOLMESH-CURVED-JACOBIAN-FLOOR (LEDGER SR1619): a mesh that holds a folded element says how many, how far and where, and a
-/// peak ON it is given no figure. The r 5 boss at 2 a quarter turn kept one (a flap on the boss's seam) halfway up the
-/// boss; SEAM-FLAP (SR1672) cures it by a point under it, so it is meshed here with the points off, and the highest stress the solve reads is ON it, not at the boss's root: a false
-/// peak, and the words give no figure for it.
+/// peak ON it is given no figure. The r 5 boss at 2 a quarter turn kept one (a flap on the boss's seam) halfway up the boss;
+/// SEAM-FLAP (SR1672) cures it by a point under it, so it is meshed here with the points off. FEA-ROUND-FACE-STRESS (SR1657) then reads
+/// the highest stress at the boss's root, where it stands, and no longer on the element; the element is still said, and a peak that IS on
+/// it has no figure.
 #[test]
 fn a_folded_element_is_said_and_a_peak_on_it_earns_no_figure() {
     use volmesh_core::brep_core;
@@ -393,6 +394,12 @@ fn a_folded_element_is_said_and_a_peak_on_it_earns_no_figure() {
     println!("peak {:.4} at {:?}: {said:#?}", r.worst.von_mises, r.worst.point);
     let first = format!("1 element is folded by the round face it lies on, the worst to {:.3} of its flat shape (0.1 wanted) at (", f.least);
     assert!(said[0].starts_with(&first) && said[0].ends_with("the stress there is not reliable"), "{}", said[0]);
-    assert!((r.worst.point - f.at).mag() < 3.0, "the highest stress is by the folded element");
-    assert!(said[1].starts_with("the highest stress is on a folded element") && said.len() == 2 && !said.iter().any(|x| x.contains('%')), "{said:?}");
+    assert!((r.worst.point.z - 10.0).abs() < 1.5 && (r.worst.point - f.at).mag() > 5.0, "the highest stress is at the boss's root");
+    assert!(said[1].starts_with("the highest stress is at a sharp inside corner") && said.len() == 2, "{said:?}");
+    let mut on = r.clone();
+    on.worst.node = (0..m.nodes.len()).min_by(|&a, &b| m.nodes[a].dist(f.at).total_cmp(&m.nodes[b].dist(f.at))).unwrap();
+    on.worst.point = m.nodes[on.worst.node];
+    let said = peak_trust(Level { study: &s, result: &on }, Companion::Unchecked(Unchecked::Off)).sentences();
+    println!("were it there: {said:#?}");
+    assert!(said[0].starts_with(&first) && said[1].starts_with("the highest stress is on a folded element") && said.len() == 2 && !said.iter().any(|x| x.contains('%')), "{said:?}");
 }

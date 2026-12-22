@@ -11,9 +11,9 @@
 //!
 //! | kind | shows | read |
 //! |---|---|---|
-//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched; a JPEG decoded at 1/2, 1/4 or 1/8, the smallest still covering the box; a camera RAW's own preview the same way, developed only when it has none that will do | the head (facts) first, then the file whole, within the caps; of a RAW its preview's bytes only |
+//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched; a JPEG decoded at 1/2, 1/4 or 1/8, the smallest still covering the box; a camera RAW's own preview the same way, developed only when it has none that will do; a phone's HEIC by the small picture stored in it, else tile by tile ([`heif`]) | the head (facts) first, then the file whole, within the caps; of a RAW its preview's bytes only, of a HEIC its boxes and the pictures wanted |
 //! | [`Kind::Film`] | its poster ([`poster::rule`], the first picture of the first [`poster::SAMPLES`] samples) and its length | the container's index and up to that many samples, never the file |
-//! | [`Kind::Page`] | a PDF's first page, whole and as it is, else nothing ([`page`]) | the file whole, within the caps |
+//! | [`Kind::Page`] | a PDF's first page, whole and as it is, else nothing ([`page`]) | the cross-reference and what that page needs, within the caps |
 //! | [`Kind::Sound`] | a waveform strip of [`Caps::windows`] short windows spread over it ([`strip`]), and its length | the index and the windows, never the file |
 //!
 //! Anything refused, over a cap, cancelled or unreadable is [`Thumb::Nothing`]: the card says its words and draws no
@@ -31,11 +31,13 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::AtomicBool;
 
+pub use demux_core::heif::{Item as HeifItem, Nclx};
 pub use demux_core::{Packet, ReadAt, ReadFault, Track};
 /// The bare-audio byte source a face's [`Host`] hands back (audio_core's, named here so a face need not link audio_core).
 pub use audio_core::io::Read as AudioRead;
 
 pub mod cache;
+pub mod heif;
 pub mod page;
 pub mod picture;
 pub mod poster;
@@ -132,7 +134,7 @@ impl Caps {
         let frames = self.max_pixels.saturating_mul(4).saturating_mul(2);
         self.max_file.saturating_mul(2).saturating_add(frames).saturating_add(self.head).saturating_add(self.boxed())
     }
-    /// A document's (SR1642): an image in it takes the thumbnail no further than [`Caps::picture_peak`]; without one, what
+    /// A document's (SR1642; what is read of a larger one, SR1683): an image in it takes the thumbnail no further than [`Caps::picture_peak`]; without one, what
     /// [`Caps::page_beside`] says of a file at its cap.
     pub fn page_peak(&self) -> u64 {
         self.page_beside(self.max_file).max(self.picture_peak())
@@ -184,6 +186,9 @@ pub struct Rgba {
 pub enum Thumb {
     /// A picture, or a film's poster with the film's length.
     Still { pic: Rgba, length_ns: Option<u64> },
+    /// THUMB-HEIC (LEDGER SR1680): a photo by the small picture its camera stored beside it, which can be older than an
+    /// edited photo; nothing replaces it, and the card says what it is.
+    Stored(Rgba),
     /// A sound's strip (one height 0..=255 per window) and its length.
     Strip { peaks: Vec<u8>, length_ns: Option<u64> },
     /// A sound's length only (no way to seek into it within the cap).
@@ -196,7 +201,7 @@ impl Thumb {
     /// The bytes it holds (the cache's measure).
     pub fn bytes(&self) -> usize {
         match self {
-            Thumb::Still { pic, .. } => pic.rgba.len(),
+            Thumb::Still { pic, .. } | Thumb::Stored(pic) => pic.rgba.len(),
             Thumb::Strip { peaks, .. } => peaks.len(),
             _ => 0,
         }
@@ -207,6 +212,11 @@ impl Thumb {
 pub trait FirstPicture {
     /// The picture this packet completes, if any; an error ends the search (the poster rule's own).
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()>;
+    /// THUMB-HEVC-SPEED (SR1684): the picture it has decoded and holds back until later ones could no longer come before
+    /// it, given up now; nothing is decoded after it. None: it holds none.
+    fn held(&mut self) -> Option<Rgba> {
+        None
+    }
 }
 
 /// Font files a face hands [`Host::faces`]: upright regular ones, TrueType or OpenType, each optional.
@@ -222,6 +232,11 @@ pub struct Faces {
 pub trait Host {
     /// A decoder for this video track (None: no decoder for its codec).
     fn video(&mut self, track: &Track) -> Option<Box<dyn FirstPicture>>;
+    /// THUMB-HEIC (SR1680): one coded picture of a phone's photo (`item`, HEVC or AV1, `data` its bytes) as it is stored,
+    /// its transforms not applied; `colour` is the photo's own where the item says none. None: no decoder, or refused.
+    fn still(&mut self, _item: &HeifItem, _colour: Option<Nclx>, _data: &[u8]) -> Option<Rgba> {
+        None
+    }
     /// THUMB-FIRST-SCREEN (SR1608): what is being made will hold at most `bytes` at once, said before they are taken
     /// (until then it holds its head, [`Caps::head`]). Said again when that changes: the new figure replaces the last,
     /// whose bytes are gone by then. A face that makes several at a time waits here until its one budget has room; a

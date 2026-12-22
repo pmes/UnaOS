@@ -147,8 +147,10 @@ fn a_mended_mesh_gives_the_answer_it_gave() {
 }
 
 /// SEAM-FLAP (LEDGER SR1672): the r 5 boss, 10 long on its plate, at 2 a quarter turn, pushed sideways with 500 N at its top.
-/// The folded flap on its seam held the highest stress, 124.37 MPa halfway up, where a cantilever has half its root's. With a
-/// point under it the peak is beside the root, 48.33 MPa (M / W there 50.93), and nothing else moves: the energy by 3e-6.
+/// The folded flap on its seam (0.0085) held the highest stress, 124.37 MPa halfway up, where a cantilever has half its root's. Two
+/// cures, each enough alone: a point under it (0.229), and FEA-ROUND-FACE-STRESS (SR1657), which does not read a stress where an
+/// element's map vanishes. Old -> new where they met: the mesh without the point, 124.37 -> 48.33 MPa. With both, and with either,
+/// the peak is beside the root, 48.33 MPa (M / W there 50.93), and the point moves the energy by 3e-6.
 #[test]
 fn the_boss_s_peak_is_at_its_root() {
     let block = up(&poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]), 0.0, 10.0);
@@ -160,8 +162,10 @@ fn the_boss_s_peak_is_at_its_root() {
         a
     });
     let root = 500.0 * 10.0 / (PI * 125.0 / 4.0);
-    assert!((flap.6.z - 15.0).abs() < 1e-9 && flap.2 > 2.0 * root && flap.3 > 0.5, "the false peak: {flap:?}");
-    assert!(point.6.z < 12.0 && (point.2 / root - 1.0).abs() < point.3 && point.3 < 0.2, "{point:?}");
+    assert!(flap.5 < 0.01 && point.5 > 0.2, "the flap is there without the point and not with it: {flap:?} {point:?}");
+    for a in [&flap, &point] {
+        assert!(a.6.z < 12.0 && (a.2 / root - 1.0).abs() < a.3 && a.3 < 0.2, "{a:?}");
+    }
     assert!((point.1 / flap.1 - 1.0).abs() < 1e-5);
 }
 

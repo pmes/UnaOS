@@ -176,8 +176,11 @@ fn unwrap0(s: &Source) -> Source {
     }
 }
 
-fn of_operand1(s: &Source) -> bool {
-    matches!(s, Source::Operand { k: 1, .. })
+/// EDIT-SIDE-BRANCH (SR1654): the boolean result `res` is the body `was` unchanged: no face of it, whole or merged, comes
+/// from operand `other`, and it has as many faces as before (filling a closed void exactly leaves no face of the filling).
+pub fn unchanged(was: &Brep, res: &Brep, other: u8) -> bool {
+    let of = |s: &Source| matches!(s, Source::Operand { k, .. } if *k == other);
+    res.faces.len() == was.faces.len() && !res.faces.iter().any(|f| of(&f.src) || f.also.iter().any(of))
 }
 
 /// `tool` repeated by `layout` and combined into `target` by `op`, instances `from..count` (0: the whole pattern; 1:
@@ -208,7 +211,7 @@ pub fn pattern(target: &Brep, tool: &Brep, op: Op, layout: &Layout, from: u32, t
         if b.solids.len() > 1 {
             return Err(fault(InstanceFault::Split { solids: b.solids.len() as u32 }));
         }
-        if !b.faces.iter().any(|f| of_operand1(&f.src) || f.also.iter().any(of_operand1)) {
+        if unchanged(&acc, &b, 1) {
             return Err(fault(InstanceFault::Missed));
         }
         if k > 0 {

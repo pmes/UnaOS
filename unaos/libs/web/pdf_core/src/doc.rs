@@ -16,6 +16,8 @@ pub use crate::xref::XrefKind;
 use crate::xref::{self, XrefEntry};
 use crate::{Error, MAX_DEPTH, MAX_PAGES};
 
+pub mod spans;
+
 /// One page, its inheritable attributes already resolved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
@@ -54,9 +56,15 @@ struct ObjStm {
     pairs: Vec<(u32, usize)>,
 }
 
+/// Where a document's objects are read from: the file in hand, or a source (SR1683).
+enum Body {
+    Hand(Vec<u8>),
+    At(spans::Source),
+}
+
 /// A parsed PDF. Single owner; the caches make `resolve` take `&self`.
 pub struct Document {
-    buf: Vec<u8>,
+    body: Body,
     entries: BTreeMap<u32, XrefEntry>,
     trailer: Dict,
     kind: XrefKind,
@@ -92,19 +100,9 @@ impl Document {
 
     fn open(bytes: &[u8], password: &[u8], most: usize) -> Result<Document, Error> {
         let left = Cell::new(most);
-        let head = &bytes[..bytes.len().min(1024)];
-        let version = match find(head, b"%PDF-", 0) {
-            Some(p) => {
-                let mut e = p + 5;
-                while e < bytes.len() && !is_white(bytes[e]) && e - p < 16 {
-                    e += 1;
-                }
-                String::from_utf8_lossy(&bytes[p + 5..e]).into_owned()
-            }
-            None => String::new(),
-        };
+        let version = Document::version_in(bytes);
         if let Ok(loaded) = xref::load_within(bytes, &left) {
-            let mut doc = Document::new(bytes, loaded.entries, loaded.trailer, loaded.kind, version.clone(), left.clone());
+            let mut doc = Document::new(Body::Hand(bytes.to_vec()), loaded.entries, loaded.trailer, loaded.kind, version.clone(), left.clone());
             if doc.is_encrypted() {
                 doc.open_crypt(password)?;
             }
@@ -115,9 +113,23 @@ impl Document {
         Document::rebuild(bytes, version, password, left)
     }
 
-    fn new(bytes: &[u8], entries: BTreeMap<u32, XrefEntry>, trailer: Dict, kind: XrefKind, version: String, left: Cell<usize>) -> Self {
+    /// The header's version, looked for in the first 1024 bytes.
+    fn version_in(bytes: &[u8]) -> String {
+        match find(&bytes[..bytes.len().min(1024)], b"%PDF-", 0) {
+            Some(p) => {
+                let mut e = p + 5;
+                while e < bytes.len() && !is_white(bytes[e]) && e - p < 16 {
+                    e += 1;
+                }
+                String::from_utf8_lossy(&bytes[p + 5..e]).into_owned()
+            }
+            None => String::new(),
+        }
+    }
+
+    fn new(body: Body, entries: BTreeMap<u32, XrefEntry>, trailer: Dict, kind: XrefKind, version: String, left: Cell<usize>) -> Self {
         Document {
-            buf: bytes.to_vec(),
+            body,
             entries,
             trailer,
             kind,
@@ -133,7 +145,7 @@ impl Document {
     /// The reconstruction path: scan for objects, add every object stream's members, find /Root.
     fn rebuild(bytes: &[u8], version: String, password: &[u8], left: Cell<usize>) -> Result<Document, Error> {
         let (entries, trailer) = xref::reconstruct(bytes);
-        let mut doc = Document::new(bytes, entries, trailer, XrefKind::Rebuilt, version, left);
+        let mut doc = Document::new(Body::Hand(bytes.to_vec()), entries, trailer, XrefKind::Rebuilt, version, left);
         let (mut catalog, xref_dict) = doc.scan_members();
         if !doc.trailer.contains(b"Root") {
             if let Some(d) = xref_dict {
@@ -226,11 +238,12 @@ impl Document {
         match self.entries.get(&r.num).copied() {
             None | Some(XrefEntry::Free) => Ok(Object::Null),
             Some(XrefEntry::InFile { offset, .. }) => {
-                if offset >= self.buf.len() {
-                    return Err(Error::Syntax("object offset past the end", offset));
-                }
                 let mut len_of = |lr: Ref| self.resolve_depth(lr, depth + 1).ok().and_then(|o| o.as_int());
-                let (got, obj) = parse_indirect(&self.buf, offset, &mut len_of)?;
+                let (got, obj) = match &self.body {
+                    Body::Hand(b) if offset >= b.len() => return Err(Error::Syntax("object offset past the end", offset)),
+                    Body::Hand(b) => parse_indirect(b, offset, &mut len_of)?,
+                    Body::At(s) => s.object(offset, &mut len_of)?,
+                };
                 if got.num != r.num {
                     return Err(Error::Syntax("xref offset names another object", offset));
                 }

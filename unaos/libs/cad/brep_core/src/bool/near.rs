@@ -26,6 +26,10 @@ pub const SLOPE_NEAR: &str = "the edge of a sloped cut across a round face runs 
 pub const CONE_NEAR: &str = "the edge of a flat cut across a cone runs into, or within the tolerance of, a round face of the other body; \
                              that cut is not built yet: move it clear of the edge, or make that cut first";
 
+/// CONE-CYL (SR1665): the same of the edge where a round hole meets a cone.
+pub const TAPER_NEAR: &str = "the edge where a round hole meets a countersink or a taper runs into, or within the tolerance of, a face of the \
+                              other body; that cut is not built yet: move it clear of the edge, or make that cut first";
+
 /// A bound on |dP/dt| over [t0, t1]; `None` for a NURBS curve.
 fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
     match c {
@@ -34,6 +38,7 @@ fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
         Curve::Ellipse { a, b, .. } => Some(a.max(*b)),
         Curve::CylCyl(c) => Some(c.speed()),
         Curve::Conic(c) => Some(c.speed(t0, t1)),
+        Curve::ConeCyl(c) => Some(c.speed()),
         Curve::Nurbs(_) => None,
     }
 }

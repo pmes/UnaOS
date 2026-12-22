@@ -1,0 +1,36 @@
+DEMUX-MKV-WALK-READS (SR1681): what playing a Matroska or WebM file reads.
+
+Whole play through Demuxer::open_indexed_at + try_next_packet, the file's pages dropped first, release, median time of 5, load 4 to 6 (scratch probe).
+calls / bytes / times the file's size. Every packet's fields and first 64 bytes digested: equal in all three columns.
+"constant alone" is the gap test in at.rs Fetch::get at PEEK (512 B) in place of READ_AHEAD (32 KiB).
+
+file                               from        size      before SR1681               constant alone                now
+test-1s.webm                       the tree    23 KB     4 / 90,143 / 3.89           13 / 81,899 / 3.53            3 / 67,802 / 2.93
+test-av-384k-...-10kfr.webm        the tree    77 KB     24 / 323,249 / 4.23         59 / 329,434 / 4.31           24 / 196,775 / 2.57
+H.264 1080p 12 Mb/s + AAC, mkv     made here   32.3 MB   2,471 / 70,100,582 / 2.17   3,639 / 68,536,425 / 2.12     2,440 / 33,908,246 / 1.05
+the same, silent                   made here   31.9 MB   2,196 / 39,734,311 / 1.25   2,458 / 32,707,623 / 1.03     1,857 / 33,139,446 / 1.04
+H.264 360p 1.5 Mb/s + Opus, mkv    made here   4.1 MB    396 / 11,935,920 / 2.92     1,459 / 8,853,077 / 2.16     782 / 6,616,483 / 1.62
+VP9 1080p 8 Mb/s + Opus, webm      made here   10.9 MB   780 / 22,336,100 / 2.06     1,360 / 18,348,571 / 1.69    780 / 13,399,040 / 1.23
+H.264 4K 45 Mb/s + AAC, mkv        made here   27.8 MB   1,246 / 31,765,000 / 1.14   1,263 / 31,612,424 / 1.14    1,140 / 28,083,197 / 1.01
+Opus alone, 4 min, webm            made here   3.6 MB    12,010 / 9,738,183 / 2.73   12,010 / 9,738,183 / 2.73    440 / 8,130,143 / 2.28
+FLAC alone, 4 min, mka             made here   29.3 MB   2,170 / 67,841,311 / 2.32   6,256 / 43,547,450 / 1.49    3,754 / 34,378,576 / 1.17
+Made here: ffmpeg's own generators (a moving fractal with grain, pink noise), nothing fetched. Times: 0 to 53 ms, no difference beyond noise on this disk.
+The first packet of the 12 Mb/s film: 258 calls and 7,935,026 B before, 262 and 971,826 now.
+
+What it trades. Bytes for calls. A film of 1.5 Mb/s makes 39 calls a second for 20 before. At 0.02 ms a call that is nothing; at 1 ms a call (a
+USB stick) the 19 more cost 19 ms a second and the 0.27 MB a second saved gives 9 back at 30 MB/s: a loss of 1 % of the time, not felt.
+It would matter where one call costs more than about 5 ms (a tenth of each second): a network drive. A face over one can read ahead in its own ReadAt.
+A cold seek in a file without Cues: 1 Mb/s 47 calls and 677 KB before, 68 and 599 KB now; 8 Mb/s 144 and 3.81 MB, 166 and 3.11 MB;
+32 Mb/s 435 and 11.7 MB, 433 and 11.0 MB (means of 20; tests/spans_heap.rs).
+
+MP4 and WAV: 16 opens and plays (three MP4s of the tree, one written, one fragmented, each by three opens; one WAV) measured at the parent of
+this commit and now: the same calls and bytes, pinned (tests/walk_reads.rs walkreads_mp4_and_wav_as_before).
+Packets: whole, from the middle, from the last second and from 0, for each track, over 11 Matroska shapes (with Cues, without, laced, BlockGroups,
+unknown sizes, sound alone), against the open over bytes in hand and against digests taken at the parent: equal.
+
+Pins old -> new, calls and bytes only: spans_nocues plain (2, 65,536) -> (3, 45,056), 2 h WebM (27, 884,736) -> (52, 188,416); spans_walk
+[(2, 65,536), (6, 67,584) x 3] -> [(3, 45,056), (7, 62,976) x 3]; lead's cursor (34, 1,114,112) -> (69, 293,344); spans_heap's bound on a cold
+seek at 1 Mb/s 60 -> 80 calls (worst 50 -> 71). Stria's media_at pins and thumb_core's did not move.
+
+demux_core's public API is unchanged. Kernel wall's unit: 470,314 at 27a27ae8f, 473,533 after SR1680, 481,107 now: code +1,044 for this row
+(at.rs 8,181 -> 9,105, mkv.rs 29,587 -> 29,707), its test the rest.

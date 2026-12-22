@@ -10,18 +10,23 @@
 //! for letters. A PDF need not carry its fonts; those it leaves out are drawn with the face's own ([`Host::faces`]), and
 //! a face that has none shows such a page's icon, not a blank sheet.
 //!
-//! **Within the face's caps**: the file whole ([`Caps::max_file`]), its streams at most [`Caps::page_streams`] together,
+//! **Read by its parts** (THUMB-PDF-SPANS SR1683): the cross-reference and what the first page needs, not the file, so a
+//! file's size does not matter (a dozen scans are 35 MB, their first page 3). A file that cannot be opened so, or whose
+//! offsets turn out to lie, is read whole as before when it is within [`Caps::max_file`]; over it, it keeps its icon.
+//!
+//! **Within the face's caps**: what is read ([`Caps::max_file`], by either road), its streams at most [`Caps::page_streams`] together,
 //! its page's content at most [`Caps::page_content`], and no image that would take the thumbnail past
 //! [`Caps::picture_peak`]; each is said to [`Host::hold`] first. Drawing reads nothing, so every [`LOOK`] operators the
 //! source is asked for no bytes: that is where a face's meter looks at what the thumbnail has spent, and where its flag
 //! ends a page with a million lines in it.
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 
 use demux_core::ReadAt;
 use demux_core::at::read_exact;
-use pdf_core::Document;
+use pdf_core::{Document, Spans};
 use pdf_core::font::{Fallback, GlyphSink};
 use pdf_core::render::{Bounds, Glyphs, TextRun, TextSink, Watch};
 
@@ -41,11 +46,20 @@ const LONGEST: usize = 64 << 10;
 /// The first page `src` shows, within `caps`.
 pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<core::sync::atomic::AtomicBool>, host: &mut dyn Host) -> Thumb {
     let len = src.len();
-    if len > caps.max_file {
-        return Thumb::Nothing(Why::TooLarge);
-    }
-    let src = Counted::new(src, caps.max_file, cancel.clone());
+    // By its parts, then perhaps whole: each road within the file cap.
+    let src = Counted::new(src, caps.max_file.saturating_mul(2), cancel.clone());
     page(&src, len, caps, host).unwrap_or_else(|w| Thumb::Nothing(src.stopped().unwrap_or(w)))
+}
+
+/// The counted source as pdf_core reads it.
+struct Parts(Arc<Counted>);
+impl Spans for Parts {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+    fn read(&self, at: u64, out: &mut [u8]) -> bool {
+        read_exact(&*self.0, at, out).is_ok()
+    }
 }
 
 /// Ends the page when the face says so, and tells it what an image will hold.
@@ -86,15 +100,36 @@ fn why(e: pdf_core::Error) -> Why {
 }
 
 fn page(src: &Arc<Counted>, len: u64, caps: &Caps, host: &mut dyn Host) -> Result<Thumb, Why> {
-    let beside = caps.page_beside(len);
+    let beside = caps.page_beside(len.min(caps.max_file)); // either road reads no more than that, and keeps it twice at most
     host.hold(beside);
     if src.cancelled() {
         return Err(Why::Cancelled); // before the room is taken: a face may have waited in `Host::hold` until now
+    }
+    match Document::parse_at(Box::new(Parts(src.clone())), caps.page_streams as usize, caps.max_file) {
+        Ok(doc) => {
+            let r = first(&doc, src, beside, caps, host);
+            if !doc.strayed() {
+                return r;
+            }
+        }
+        Err(e @ (pdf_core::Error::Password | pdf_core::Error::Encrypted)) => return Err(why(e)),
+        Err(_) => {}
+    }
+    if src.cancelled() {
+        return Err(Why::Cancelled);
+    }
+    if len > caps.max_file {
+        return Err(Why::TooLarge);
     }
     let mut bytes = vec![0u8; len as usize];
     read_exact(&**src, 0, &mut bytes).map_err(|_| Why::Unreadable)?;
     let doc = Document::parse_within(&bytes, caps.page_streams as usize).map_err(why)?;
     drop(bytes);
+    first(&doc, src, beside, caps, host)
+}
+
+/// `doc`'s first page made small.
+fn first(doc: &Document, src: &Arc<Counted>, beside: u64, caps: &Caps, host: &mut dyn Host) -> Result<Thumb, Why> {
     let page = doc.first_page(caps.page_content as usize).map_err(why)?;
     if src.cancelled() {
         return Err(Why::Cancelled);
@@ -111,7 +146,7 @@ fn page(src: &Arc<Counted>, len: u64, caps: &Caps, host: &mut dyn Host) -> Resul
 
     let faces = host.faces();
     let fallback = Fallback { sans: faces.sans.as_deref(), mono: faces.mono.as_deref(), serif: faces.serif.as_deref() };
-    let mut text = Text { glyphs: GlyphSink::new(&doc, fallback), too_long: false };
+    let mut text = Text { glyphs: GlyphSink::new(doc, fallback), too_long: false };
     let mut eye = Eye { src, host, beside, ops: 0 };
     let bounds = Bounds {
         watch: &mut eye,
@@ -119,7 +154,7 @@ fn page(src: &Arc<Counted>, len: u64, caps: &Caps, host: &mut dyn Host) -> Resul
         max_content: caps.page_content as usize,
         jpeg: picture::limits(caps),
     };
-    let r = page.render_within(&doc, 72.0 * s * OVER as f64, &mut text, bounds).map_err(why)?;
+    let r = page.render_within(doc, 72.0 * s * OVER as f64, &mut text, bounds).map_err(why)?;
     if src.cancelled() {
         return Err(Why::Cancelled);
     }

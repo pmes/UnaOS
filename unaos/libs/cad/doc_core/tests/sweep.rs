@@ -131,11 +131,10 @@ fn a_path_with_corners_is_mitred() {
         assert_eq!(doc_core::face_word(&d, &b.face_ref(k).unwrap()), Some(w));
     }
     let flange = "sketch s4 o=[80 0 80] z=[-1 0 0] x=[0 0 -1]\npoint s4c sketch=s4 x=0 y=0\ncircle s4o sketch=s4 centre=s4c r=30\ncircle s4i sketch=s4 centre=s4c r=14\nextrude s4f sketch=s4 outer=s4o dir=[-1 0 0] length=8 as=join into=pipe\n";
-    // The leg's round wall ends on the corner's plane, and a flange over such a wall is refused with what to do. Its last length drawn
-    // as a line of its own is a whole wall, and takes the flange.
-    let d = read(&format!("{text}{flange}")).unwrap();
-    let e = replay(&d, d.tol).failures[0].to_string();
-    assert!(e.contains("a cut cylinder face lies on another body's cylinder face"), "{e}");
+    // CUT-BAND-FLANGE (SR1655), old -> new: the leg's round wall ends on the corner's plane, and a flange over such a wall was refused;
+    // it goes on now. Its last length drawn as a line of its own, the way round until then, still takes it.
+    let f = body(&format!("{text}{flange}"));
+    assert!((vol(&f) / (want + PI * (900.0 - 289.0) * 8.0) - 1.0).abs() <= 1e-12);
     let text = text.replace("line on sketch=s2 a=d b=e\n", "point n sketch=s2 x=(bend+15) y=(30+bend)\nline on sketch=s2 a=d b=n\nline last sketch=s2 a=n b=e\n");
     let f = body(&format!("{text}{flange}"));
     assert!((vol(&f) / (want + PI * (900.0 - 289.0) * 8.0) - 1.0).abs() <= 1e-12);

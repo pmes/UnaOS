@@ -99,6 +99,30 @@ fn made_here(d: &Path) {
     }
 }
 
+/// THUMB-HEIC (LEDGER SR1680): the phone-shaped photos, put together from `heic/`'s HEVC pictures (thumbheic/make-heic.sh):
+/// 4032 x 3024 in 48 tiles, turned as a phone held upright writes it, without and with its small picture.
+fn heics(d: &Path) {
+    use gneiss_pal::dsp::demux::heif::build::*;
+    if d.join("phone-12mp-small.heic").exists() || !d.join("heic/thmb.hevc").exists() {
+        return;
+    }
+    let item = |f: &str, w: u32, h: u32| {
+        let b = std::fs::read(d.join("heic").join(f)).unwrap();
+        let mut at: Vec<usize> = b.windows(3).enumerate().filter(|(_, w)| *w == [0, 0, 1]).map(|(i, _)| i).collect();
+        at.push(b.len());
+        let nals: Vec<&[u8]> = at.windows(2).map(|w| { let n = &b[w[0] + 3..w[1]]; &n[..n.len() - n.iter().rev().take_while(|&&x| x == 0).count()] }).collect();
+        let kind = |n: &[u8]| n[0] >> 1 & 63;
+        let sets: Vec<&[u8]> = nals.iter().copied().filter(|n| (32..=34).contains(&kind(n))).collect();
+        let data = nals.iter().filter(|n| kind(n) < 32).flat_map(|n| [&(n.len() as u32).to_be_bytes()[..], *n].concat()).collect();
+        ItemSpec { kind: *b"hvc1", data, props: vec![hvcc(&hvcc_record(&sets)), ispe(w, h)], ..Default::default() }
+    };
+    let mut v: Vec<ItemSpec> = (0..48).map(|i| item(&format!("t{i:02}.hevc"), 512, 512)).collect();
+    v.push(ItemSpec { kind: *b"grid", data: grid_data(6, 8, 4032, 3024), props: vec![ispe(4032, 3024), irot(3)], dimg: (1..=48).collect(), construction: 1 });
+    std::fs::write(d.join("phone-12mp.heic"), still(49, &v)).unwrap();
+    v.push(item("thmb.hevc", 320, 240));
+    std::fs::write(d.join("phone-12mp-small.heic"), still_with_small(49, &v, &[(50, 49)])).unwrap();
+}
+
 fn files(d: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file()).collect();
     v.sort();
@@ -108,6 +132,7 @@ fn files(d: &Path) -> Vec<PathBuf> {
 fn says(t: &Thumb) -> String {
     match t {
         Thumb::Still { pic, .. } => format!("picture {}x{}", pic.w, pic.h),
+        Thumb::Stored(pic) => format!("the stored picture {}x{}", pic.w, pic.h),
         Thumb::Strip { peaks, .. } => format!("strip of {}", peaks.len()),
         o => format!("{o:?}"),
     }
@@ -117,7 +142,11 @@ fn says(t: &Thumb) -> String {
 #[ignore]
 fn thumbremakecost_per_kind() {
     let d = dir();
-    made_here(&d);
+    if d.join("heic").exists() {
+        heics(&d);
+    } else {
+        made_here(&d);
+    }
     let caps = Caps::HOST;
     println!("REMAKE | file | bytes | shows | cold ms (median of 5, least-most) | bytes read | reads | peak MB |");
     for p in files(&d) {

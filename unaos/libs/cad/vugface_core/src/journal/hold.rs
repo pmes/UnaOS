@@ -116,6 +116,10 @@ impl Journal {
         if let Fault::SourceGone { source, entity, .. } = fault {
             return self.gone_fix(i, source, entity.as_deref(), line).map(|f| vec![f]); // VUGFACECUT (SR1343)
         }
+        if let Fault::NoEffect(w) = fault {
+            let id = self.doc.stmts.get(i)?.id()?; // EDIT-SIDE-BRANCH (SR1654): the one fix is to take it out; a person who meant it moves it
+            return Some(vec![Fix { line, text: format!("remove {id}: {w}"), road: FixRoad::Remove(i) }]);
+        }
         let text = doc_core::write(&self.doc);
         let own = text.lines().nth(i + 1)?.to_string();
         let news: Vec<String> = match fault {
@@ -130,6 +134,7 @@ impl Journal {
                 }
                 edges.iter().filter(|e| !own.contains(format!("[{e}]").as_str())).map(|e| own.replacen(bad.as_str(), &format!("[{e}]"), 1)).collect()
             }
+            Fault::EditPast { on, now } => vec![own.replacen(&format!(" on={on} "), &format!(" on={now} "), 1)], // EDIT-SIDE-BRANCH (SR1654)
             _ => return None,
         };
         let out: Vec<Fix> = news
@@ -200,7 +205,7 @@ impl Journal {
 
 /// The fault kinds a hold takes as a root: each carries the data its fix chooses from.
 fn root_kind(f: &Fault) -> bool {
-    matches!(f, Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } | Fault::SourceGone { .. }) // VUGFACECUT (SR1343): a gone source is held (its fix: remove the edit), never a vanished body
+    matches!(f, Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } | Fault::SourceGone { .. } | Fault::EditPast { .. } | Fault::NoEffect(_)) // EDIT-SIDE-BRANCH (SR1654): the last two, each with its card; VUGFACECUT (SR1343): a gone source is held (its fix: remove the edit), never a vanished body
 }
 
 /// The held roots' ids in the failures' (line) order: the root-kind failures with an id. Only [`hold`] carries one

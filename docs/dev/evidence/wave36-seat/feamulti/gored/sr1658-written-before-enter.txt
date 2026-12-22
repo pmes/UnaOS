@@ -1,0 +1,22 @@
+RED
+unaos/libs/cad/vugface_core/src/study/bonded.rs
+- view.study.status = None;
+    view.study.mode = Mode::Draft(d);
+    enter_step(view);
+    true
++ view.study.mode = Mode::Draft(d.clone());
+    finish_joint(view, d)
+cargo test -p vugface_core --test study_contact -- j_
+
+test j_on_a_flat_face_asks_no_figure_and_says_what_it_cannot_do ... ok
+test j_keeps_the_expression_of_a_figure_left_as_it_was ... ok
+test j_goes_from_glued_to_a_press_fit_to_sliding_and_back ... FAILED
+test j_takes_the_pair_under_the_pointer ... ok
+thread 'j_goes_from_glued_to_a_press_fit_to_sliding_and_back' (1483) panicked at unaos/libs/cad/vugface_core/tests/study_contact.rs:110:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.01s
+
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

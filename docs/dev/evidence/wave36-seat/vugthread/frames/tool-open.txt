@@ -1,0 +1,3 @@
+tool-open: 960x640
+keys: m on the hole's wall
+
