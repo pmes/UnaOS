@@ -275,7 +275,7 @@ impl SectorDevice for SdSectorDevice {
                 "read buffer {} != sector size 512",
                 buf.len()
             )));
-        }
+        } #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, false)?;
         if self.ra.window_sectors() > 1 {
             return self.read_sectors(lba, buf); // BOOT80: through the read-ahead window
         } #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM answers the windowless single-sector read too (LINE-NEUTRAL)
@@ -304,7 +304,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
             Ok(()) => Ok(()),
@@ -325,7 +325,7 @@ impl SectorDevice for SdSectorDevice {
 
     /// BOOT80 (B350): a 4 KiB block in one call. On the SD card: served from the read-ahead window, or
     /// ONE multi-block read (CMD18) of the window that holds it; elsewhere the per-sector loop.
-    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, false)?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
         if self.ra.window_sectors() <= 1 { TX_FILLS.fetch_add(1, Ordering::Relaxed);
             for (i, c) in buf.chunks_mut(512).enumerate() {
                 let at = lba.checked_add(i as u64).ok_or(SectorError::OutOfBounds(lba))?;
@@ -350,7 +350,7 @@ impl SectorDevice for SdSectorDevice {
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -370,7 +370,7 @@ impl SectorDevice for SdSectorDevice {
     /// otherwise the root flip can reach the medium before the tree it points
     /// at, and commit ordering silently breaks.
     fn flush(&mut self) -> Result<(), SectorError> {
-        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let block::BlockHandle::Ahci { port } = self.handle { return block::flush_ahci_port(port).map_err(|_| SectorError::Io(alloc::string::String::from("ahci: FLUSH CACHE EXT failed"))); } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if self.handle == block::BlockHandle::Nvme { return block::flush_nvme().map_err(|_| SectorError::Io(alloc::string::String::from("nvme: FLUSH failed"))); } // AHCIROOT (B332): a SATA SSD HAS a write cache — this is the real drain the note above demands
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let block::BlockHandle::Ahci { port } = self.handle { return block::flush_ahci_port(port).map_err(|e| { note_sector_busy(&e); SectorError::Io(alloc::string::String::from("ahci: FLUSH CACHE EXT failed")) }); } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if self.handle == block::BlockHandle::Nvme { return block::flush_nvme().map_err(|_| SectorError::Io(alloc::string::String::from("nvme: FLUSH failed"))); } // AHCIROOT (B332): a SATA SSD HAS a write cache — this is the real drain the note above demands
         Ok(())
     }
 }
@@ -823,10 +823,10 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
         // point of a CoW transaction — so comparing it across the closure answers exactly one
         // question: did anything this closure did reach the medium irrevocably? Read from the same
         // mount instance on both sides, inside one hold, so the comparison is meaningful.
-        let commits_before = fs.commit_stats().commits;
+        if !writeheal::head(fs) { return Attempt::Restart; } let commits_before = fs.commit_stats().commits; // UNWINDPOISON (SR10338): a mount one failed write closed asks the disk again before anything runs on it
         let r = f(fs);
         let busy = TXN_BUSY.swap(false, Ordering::Relaxed);
-        let durable = fs.commit_stats().commits != commits_before;
+        let durable = fs.commit_stats().commits != commits_before; let clean = fs.ram_clean(); // UNWINDPOISON (SR10338): a busy READ left nothing in RAM: the mount is kept, only the call runs again
         // K9-PARITY: mid-staging FAILURE discard (SECURITY.md §K1 K9). A staged ACL persist that
         // fails partway (`native_acl_write_on` -> `request_mount_discard`) leaves UNCOMMITTED in-flight
         // transaction state on this shared, cached mount — the root never flipped (K3 durable-first: the
@@ -861,7 +861,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             // nothing left in RAM. Done HERE, inside the same uninterrupted hold, for the K9 reason
             // above. `Drop` on the discarded mount only calls `flush()`, a no-op on this device —
             // it cannot write the residue back out.
-            *guard = None;
+            if !clean { *guard = None; }
             return Attempt::Restart;
         }
         if busy {
@@ -901,7 +901,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             Attempt::Settled(out) => {
                 if restarts > 0 {
                     note_txn_restarts(restarts, true);
-                }
+                } writeheal::tell();
                 return out;
             }
             Attempt::Restart => {}
@@ -6688,5 +6688,158 @@ fn fixture_root_taken(names: &[&str], need_no_snapshots: bool) -> Option<String>
     match r {
         Ok(v) => v,
         Err(_) => Some(String::from("unreadable")),
+    }
+}
+
+// ── UNWINDPOISON (LEDGER SR10338) — TAIL-APPENDED ────────────────────────────────────────────────────────────────────
+// A failed write is undone by reading the last saved state back from the disk. When that read failed too (the disk was
+// busy under the render task, or really failed) the mount refused every later write until the machine was restarted.
+// Now the disk is asked again: by the crate before the next write, and here before anything runs on such a mount. While
+// it still will not answer, reads go on, and the person is told once in plain words.
+
+pub mod writeheal {
+    use super::{KernelUnaFS, TXN_BUSY};
+    use core::sync::atomic::Ordering;
+
+    /// The last refused reload (`arch::ms`, 0 = none): a failing disk is asked at most once per [`ASK_EVERY_MS`] here.
+    static REFUSED_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    const ASK_EVERY_MS: u64 = 1_000;
+    /// 0 = nothing to say, 1 = the notice is owed, 2 = the person was told; back to 0 when the disk takes writes.
+    static TELL: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+    const TITLE: &[u8] = b"Storage read-only";
+    const TEXT: &[u8] = b"Something went wrong with this disk.\nFiles on it can still be opened, but nothing\ncan be saved to it for now.";
+
+    /// Inside the hold, before the call runs. `false` = the disk was only busy: the attempt restarts, the mount is kept.
+    pub(super) fn head(fs: &mut KernelUnaFS) -> bool {
+        if !fs.writes_closed() {
+            if TELL.load(Ordering::Relaxed) != 0 {
+                TELL.store(0, Ordering::Relaxed); // the crate's own retry before a write opened it
+            }
+            return true;
+        }
+        let (now, last) = (crate::arch::ms(), REFUSED_AT.load(Ordering::Relaxed));
+        if last != 0 && now.saturating_sub(last) < ASK_EVERY_MS {
+            return true;
+        }
+        match fs.reopen_writes() {
+            Ok(()) => {
+                REFUSED_AT.store(0, Ordering::Relaxed);
+                TELL.store(0, Ordering::Relaxed);
+            }
+            Err(_) if TXN_BUSY.swap(false, Ordering::Relaxed) => return false,
+            Err(e) => {
+                REFUSED_AT.store(now.max(1), Ordering::Relaxed);
+                if TELL.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                    serial_println!("[unafs] writes closed: the last saved state could not be read ({:?}); reads go on, asked again every {} ms", e, ASK_EVERY_MS);
+                }
+            }
+        }
+        true
+    }
+
+    /// After the hold: the owed notice, once per closure (kept owed while no screen takes it).
+    pub(super) fn tell() {
+        if TELL.load(Ordering::Relaxed) != 1 || TELL.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+            return;
+        }
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        if probe::on() {
+            probe::told();
+            return; // the fixture counts it; no dialog over the battery
+        }
+        if !crate::fs::pathauth::notice(TITLE, TEXT) {
+            let _ = TELL.compare_exchange(2, 1, Ordering::Relaxed, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub(super) use probe::refuse;
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub use probe::selftest;
+
+    /// `tests writeheal`: a disk that refuses this task's writes, and every read of the root record.
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    mod probe {
+        use super::super::{locate_on, mount_bound_handle, with_unafs, PartitionSpan, SectorError, String};
+        use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+        /// The refused task (0 = none) and the first of the eight sectors of the root record's block.
+        static WHO: AtomicU64 = AtomicU64::new(0);
+        static ROOT_LBA: AtomicU64 = AtomicU64::new(0);
+        static TOLD: AtomicU32 = AtomicU32::new(0);
+
+        fn armed() -> bool {
+            let w = WHO.load(Ordering::Acquire);
+            w != 0 && crate::arch::sched::current_id() == Some(w)
+        }
+
+        /// The fixture is running (its closure is everyone's, and nobody is shown a dialog for it).
+        pub fn on() -> bool {
+            WHO.load(Ordering::Acquire) != 0
+        }
+
+        pub fn told() {
+            TOLD.fetch_add(1, Ordering::Relaxed);
+        }
+
+        pub fn refuse(lba: u64, n: u64, write: bool) -> Result<(), SectorError> {
+            if !on() {
+                return Ok(());
+            }
+            let root = ROOT_LBA.load(Ordering::Relaxed);
+            if !(if write { armed() } else { lba < root + 8 && root < lba + n }) {
+                return Ok(());
+            }
+            Err(SectorError::Io(String::from("refused by tests writeheal")))
+        }
+
+        /// One write fails and its clean-up fails; the file still reads; one notice; the disk answers and the next write
+        /// lands on the same mount.
+        /// `:: WRITEHEAL: write=refused closed=1 read=ok told=1 again=refused later_write=ok closed_after=0 -> PASS ::`
+        pub fn selftest() {
+            const LEAF: &str = "writeheal.tmp";
+            let skip = |why: &str| serial_println!(":: WRITEHEAL: SKIP ({}) ::", why);
+            let Some(me) = crate::arch::sched::current_id() else { return skip("no task") };
+            let Some(span) = locate_bound() else { return skip("no native unafs volume") };
+            let made = with_unafs(|fs| {
+                let var = fs.resolve_path("/var").map_err(|_| "no /var")?;
+                if fs.resolve_path("/var/writeheal.tmp").is_ok() {
+                    return Err("name-exists /var/writeheal.tmp (FIXTURESAFE: left as it is)");
+                }
+                let id = fs.create_file(var, String::from(LEAF)).map_err(|_| "create")?;
+                fs.write_data(id, 0, b"first").map_err(|_| "first write")?;
+                Ok((var, id))
+            });
+            let (var, id) = match made {
+                Ok(Ok(v)) => v,
+                Ok(Err(why)) => return skip(why),
+                Err(_) => return skip("no native unafs volume"),
+            };
+            let write = |d: &[u8]| matches!(with_unafs(|fs| fs.write_data(id, 0, d)), Ok(Ok(())));
+            let closed = || with_unafs(|fs| fs.writes_closed()).unwrap_or(true);
+            TOLD.store(0, Ordering::Relaxed);
+            ROOT_LBA.store(span.base_lba + 8, Ordering::Relaxed); // the root record's block is block 1
+            WHO.store(me, Ordering::Release);
+            let refused = !write(b"lost!");
+            let shut = closed();
+            let read = matches!(with_unafs(|fs| fs.read_data(id, 0, 5).map(|d| d.len() == 5)), Ok(Ok(true)));
+            let again = !write(b"lost!");
+            let told = TOLD.load(Ordering::Relaxed);
+            WHO.store(0, Ordering::Release);
+            let later = write(b"later") && matches!(with_unafs(|fs| fs.read_data(id, 0, 5)), Ok(Ok(d)) if d == b"later");
+            let after = closed();
+            let _ = with_unafs(|fs| fs.unlink(var, LEAF));
+            let ok = refused && shut && read && again && told == 1 && later && !after;
+            serial_println!(
+                ":: WRITEHEAL: write={} closed={} read={} told={} again={} later_write={} closed_after={} -> {} ::",
+                if refused { "refused" } else { "landed" }, shut as u8, if read { "ok" } else { "FAIL" }, told,
+                if again { "refused" } else { "landed" }, if later { "ok" } else { "FAIL" }, after as u8, if ok { "PASS" } else { "FAIL" }
+            );
+        }
+
+        fn locate_bound() -> Option<PartitionSpan> {
+            with_unafs(|_| ()).ok()?;
+            locate_on(mount_bound_handle()?).ok()
+        }
     }
 }

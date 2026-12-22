@@ -226,6 +226,21 @@ struct AhciPort {
     lba48: bool,
 }
 
+/// UNWINDPOISON (LEDGER SR10338): why a command on a port gave nothing. `Busy` = the port lock was not free inside the
+/// caller's bound (at once for the render task): NO command was issued, the disk is well, try again. `Io` = the disk
+/// failed, is marked, or is absent. One word for both read a busy disk as a dead one, and a file system believed it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PortErr {
+    Busy,
+    Io,
+}
+
+impl From<()> for PortErr {
+    fn from(_: ()) -> Self {
+        PortErr::Io
+    }
+}
+
 static PORTS: Mutex<[Option<AhciPort>; MAX_AHCI_DISKS]> = Mutex::new([None; MAX_AHCI_DISKS]);
 
 /// The one place a heap pointer becomes a bus address. See [`AhciPort`].
@@ -666,20 +681,20 @@ fn sector0_kind(buf: &[u8; SECTOR_BYTES]) -> &'static str {
 /// MASKED, so the holder cannot be preempted off its core mid-command (flight 35 boot 2: a preempted holder kept
 /// this lock 37.5 s against a 1 s command bound), acquired with a bounded try (never an unbounded spin), and
 /// never waited for at all by the render task.
-pub fn read_block_at(port_ix: usize, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+pub fn read_block_at(port_ix: usize, lba: u64, buf: &mut [u8]) -> Result<(), PortErr> {
     if buf.len() < SECTOR_BYTES || port_ix >= MAX_AHCI_DISKS {
-        return Err(());
+        return Err(PortErr::Io);
     }
     dongle::note_read();
     dongle::with_port(port_ix, lba, |p| {
         if lba >= p.num_sectors {
-            return Err(());
+            return Err(PortErr::Io);
         }
         // READ DMA EXT is a 48-bit command; a device without 48-bit addressing cannot serve it. This
         // arc issues no 28-bit read command, so such a device is enumerated and reported and simply has
         // no read path — an honest gap, named here, rather than a command the device would abort.
         if !p.lba48 {
-            return Err(());
+            return Err(PortErr::Io);
         }
         issue(p, ATA_READ_DMA_EXT, lba, 1, SECTOR_BYTES, false)?;
         unsafe {
@@ -947,9 +962,9 @@ static WRITE_ARMED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::At
 /// `num_sectors`, which is the LAST of three independent bounds — the grant's range check and the
 /// `PartitionTarget`'s `map()` are the other two, and they live in different files on purpose.
 #[cfg(feature = "ahci-write")]
-pub(crate) fn write_block_at(port_ix: usize, lba: u64, buf: &[u8]) -> Result<(), ()> {
+pub(crate) fn write_block_at(port_ix: usize, lba: u64, buf: &[u8]) -> Result<(), PortErr> {
     if buf.len() < SECTOR_BYTES || port_ix >= MAX_AHCI_DISKS {
-        return Err(());
+        return Err(PortErr::Io);
     }
     dongle::with_port(port_ix, lba, |p| { let p = *p; // DONGLEBOOT (B658): the write's hold is the read's — masked, bounded, never a render wait
     if lba >= p.num_sectors {
@@ -957,14 +972,14 @@ pub(crate) fn write_block_at(port_ix: usize, lba: u64, buf: &[u8]) -> Result<(),
             "[ahci] port {} WRITE refused lba={} beyond device capacity {} sectors",
             p.port, lba, p.num_sectors
         );
-        return Err(());
+        return Err(PortErr::Io);
     }
     // WRITE DMA EXT is a 48-bit command. A device without the 48-bit Address feature set cannot
     // serve it, and this arc issues no 28-bit write, so such a device stays read-only — named here
     // rather than discovered as a task-file abort three layers up.
     if !p.lba48 {
         serial_println!("[ahci] port {} WRITE refused — device reports no LBA48 and no 28-bit write is compiled", p.port);
-        return Err(());
+        return Err(PortErr::Io);
     }
     if !WRITE_ARMED_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
         serial_println!(
@@ -977,7 +992,7 @@ pub(crate) fn write_block_at(port_ix: usize, lba: u64, buf: &[u8]) -> Result<(),
     unsafe {
         core::ptr::copy_nonoverlapping(buf.as_ptr(), p.dma as *mut u8, SECTOR_BYTES);
     }
-    issue(&p, ATA_WRITE_DMA_EXT, lba, 1, SECTOR_BYTES, true)
+    issue(&p, ATA_WRITE_DMA_EXT, lba, 1, SECTOR_BYTES, true).map_err(|()| PortErr::Io)
     })
 }
 
@@ -1014,16 +1029,13 @@ fn ata_error_names(err: u8) -> &'static str {
 /// AHCIROOT: `FLUSH CACHE EXT` on the disk at registry index `port_ix`. Bounded by [`T_FLUSH_MS`];
 /// a failure is printed by [`issue`] with the error register decoded.
 #[cfg(feature = "ahciroot")]
-pub(crate) fn flush_at(port_ix: usize) -> Result<(), ()> {
+pub(crate) fn flush_at(port_ix: usize) -> Result<(), PortErr> {
     if port_ix >= MAX_AHCI_DISKS {
-        return Err(());
+        return Err(PortErr::Io);
     }
-    let guard = PORTS.lock();
-    let p = match guard[port_ix] {
-        Some(p) => p,
-        None => return Err(()),
-    };
-    issue(&p, ATA_FLUSH_CACHE_EXT, 0, 0, 0, false)
+    // AHCIREGLOCK (SR10337): was a plain preemptible `PORTS.lock()` across a command of up to 10 s; now the hold every
+    // other command takes.
+    dongle::with_port(port_ix, 0, |p| issue(p, ATA_FLUSH_CACHE_EXT, 0, 0, 0, false).map_err(|()| PortErr::Io))
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -1048,7 +1060,7 @@ pub(crate) fn flush_at(port_ix: usize) -> Result<(), ()> {
 //   later command on it is refused at once ([`issue`]'s head).
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 pub mod dongle {
-    use super::{cycles_ms, AhciPort, MAX_AHCI_DISKS, PORTS, SECTOR_BYTES, T_CMD_MS, T_PORT_MS};
+    use super::{cycles_ms, AhciPort, PortErr, MAX_AHCI_DISKS, PORTS, SECTOR_BYTES, T_CMD_MS, T_PORT_MS};
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};
 
     /// HBA ports (bit = port number, 0..32) whose command missed its bound this boot.
@@ -1121,7 +1133,7 @@ pub mod dongle {
 
     /// The ONE way `PORTS` is held across a command: masked (no preemption inside the hold), acquired with a
     /// bounded try, never waited for by the render task. `f` runs under the hold with the port's copy.
-    pub(super) fn with_port<R>(port_ix: usize, lba: u64, f: impl FnOnce(&AhciPort) -> Result<R, ()>) -> Result<R, ()> {
+    pub(super) fn with_port<R>(port_ix: usize, lba: u64, f: impl FnOnce(&AhciPort) -> Result<R, PortErr>) -> Result<R, PortErr> {
         let render = on_render();
         crate::drivers::block::hold::with(
             T_CMD_MS + T_PORT_MS,
@@ -1132,7 +1144,7 @@ pub mod dongle {
                     RENDER_SPIN_US.store(cycles_to_us(spun), Relaxed);
                     let n = RENDER_REFUSED.fetch_add(1, Relaxed) + 1;
                     if n <= SAY_CAP {
-                        serial_println!("[ahci] render refused ix={} lba={} n={} (DONGLEBOOT: the render task never waits on a disk; the port lock is held — the caller reads it as an unreadable sector)", port_ix, lba, n);
+                        serial_println!("[ahci] render refused ix={} lba={} n={} (DONGLEBOOT: the render task never waits on a disk; the port lock is held — the caller is told the disk is busy)", port_ix, lba, n);
                     }
                 } else {
                     let n = BUSY_REFUSED.fetch_add(1, Relaxed) + 1;
@@ -1140,12 +1152,12 @@ pub mod dongle {
                         serial_println!("[ahci] busy refused ix={} lba={} waited_ms={} bound_ms={} n={} (DONGLEBOOT: the port lock was not free inside the bound)", port_ix, lba, cycles_to_us(spun) / 1000, T_CMD_MS + T_PORT_MS, n);
                     }
                 }
-                Err(())
+                Err(PortErr::Busy) // UNWINDPOISON (SR10338): no command was issued; the disk is well
             },
             |guard| {
                 let p = match guard[port_ix] {
                     Some(p) => p,
-                    None => return Err(()),
+                    None => return Err(PortErr::Io),
                 };
                 let th = crate::arch::now_cycles();
                 let r = f(&p);
@@ -1218,12 +1230,15 @@ pub mod dongle {
         let me = crate::arch::sched::current_id().unwrap_or(0);
         let mut buf = [0u8; SECTOR_BYTES];
         let before = RENDER_REFUSED.load(Relaxed);
-        let g = PORTS.lock();
-        FORCE_RENDER_TID.store(me, Release);
-        let r = super::read_block_at(0, 0, &mut buf);
-        FORCE_RENDER_TID.store(0, Release);
-        drop(g);
-        let refused = r.is_err() && RENDER_REFUSED.load(Relaxed) > before;
+        let r = crate::arch::sched::preemptoff::scoped(|| {
+            let g = PORTS.lock();
+            FORCE_RENDER_TID.store(me, Release);
+            let r = super::read_block_at(0, 0, &mut buf);
+            FORCE_RENDER_TID.store(0, Release);
+            drop(g);
+            r
+        });
+        let refused = r == Err(PortErr::Busy) && RENDER_REFUSED.load(Relaxed) > before;
         (refused, if refused { RENDER_SPIN_US.load(Relaxed) } else { u64::MAX })
     }
 
@@ -1257,9 +1272,9 @@ const RFIS_D2H: u64 = 0x40;
 /// `Err` = READ DATA refused (the device ABORTed it, the port is marked or absent); `Ok(Some((mid, high)))` the
 /// status FIS's LBA mid/high, `Ok(None)` when RETURN STATUS itself failed (the page still stands). The hold is
 /// [`dongle::with_port`]'s — masked, bounded, never a render wait — so this is safe from any non-render task.
-pub(crate) fn smart_at(port_ix: usize, page: &mut [u8; SECTOR_BYTES]) -> Result<Option<(u8, u8)>, ()> {
+pub(crate) fn smart_at(port_ix: usize, page: &mut [u8; SECTOR_BYTES]) -> Result<Option<(u8, u8)>, PortErr> {
     if port_ix >= MAX_AHCI_DISKS {
-        return Err(());
+        return Err(PortErr::Io);
     }
     dongle::with_port(port_ix, 0, |p| {
         issue_f(p, ATA_SMART, SMART_READ_DATA, SMART_KEY_LBA, 1, SECTOR_BYTES, false)?;

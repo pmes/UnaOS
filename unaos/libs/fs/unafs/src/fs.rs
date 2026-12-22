@@ -1131,7 +1131,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// also migrates both maps to the paged v7 shape (UNAFSMAP).
     pub fn commit(&mut self) -> Result<(), FileSystemError> {
         // VERSIONSCOMPAT (SR154): a read-only mount never flips the root; what was staged is discarded.
-        if let Err(e) = self.write_gate() {
+        if let Err(e) = self.write_gate().and_then(|()| self.closed_gate()) {
             self.txn_unwind();
             return Err(e);
         }
@@ -1440,7 +1440,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// [`flip`](Self::flip)s. A pending v6 -> v7 migration commits whole here (`None`: nothing to write or flip).
     /// A failure unwinds to the committed root, as a failed commit does.
     pub fn stage(&mut self) -> Result<Option<StagedCommit>, FileSystemError> {
-        if let Err(e) = self.write_gate() {
+        if let Err(e) = self.write_gate().and_then(|()| self.closed_gate()) {
             self.txn_unwind();
             return Err(e);
         }
@@ -1572,9 +1572,17 @@ impl<D: BlockDevice> UnaFS<D> {
     /// auto-commit-off caller keeps its staged work on a plain refusal.
     fn txn_guard<T>(&mut self, op: impl FnOnce(&mut Self) -> Result<T, FileSystemError>) -> Result<T, FileSystemError> {
         self.write_gate()?; // VERSIONSCOMPAT (SR154): a read-only mount stages nothing
-        let (epoch, ids) = (self.refmap.epoch(), self.imap.len());
+        self.reopen_writes()?; // UNWINDPOISON (SR10338): one earlier failure never decides this write
+        let (epoch, ids, clean) = (self.refmap.epoch(), self.imap.len(), !self.has_staged());
         let r = op(self);
         let grew = self.imap.len() != ids;
+        if r.is_err() && clean && self.refmap.faulted() {
+            // UNWINDPOISON (SR10338): a count leaf that could not be read is remembered by the map and refuses every later
+            // allocation as "full". This op staged nothing worth keeping: forget the map, and answer the disk's own error.
+            let why = self.refmap.take_fault();
+            self.txn_unwind();
+            why?;
+        }
         if r.is_err() && (self.refmap.epoch() != epoch || grew) && (self.refmap.staged() || grew) {
             self.txn_unwind();
         }
@@ -2504,7 +2512,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// name collision, a full volume, an oversized inode) the whole batch is
     /// unwound via [`Self::txn_unwind`], which reloads ground truth from the
     /// committed root on disk — no partial file, name, or catalog entry
-    /// survives, and the allocator is poison-closed if even the reload fails
+    /// survives, and the mount is closed to writes if even the reload fails
     /// (the K8b thaw-unwind precedent). NOTE: with autocommit OFF this unwinds
     /// the caller's ENTIRE outer transaction — everything staged since the last
     /// commit is discarded, not just this batch. There is no partial-commit-
@@ -2526,6 +2534,7 @@ impl<D: BlockDevice> UnaFS<D> {
         parent_id: u64,
         files: Vec<BatchFile>,
     ) -> Result<Vec<u64>, FileSystemError> {
+        self.reopen_writes()?; // UNWINDPOISON (SR10338)
         let ids = match self.create_files_batch_inner(parent_id, files) {
             Ok(ids) => ids,
             Err(e) => {
@@ -3390,6 +3399,7 @@ impl<D: BlockDevice> UnaFS<D> {
         creator: String,
         timestamp: u64,
     ) -> Result<u64, FileSystemError> {
+        self.reopen_writes()?; // UNWINDPOISON (SR10338)
         let mut index = self.snapshot_index()?;
         if index.len() >= SNAPSHOT_CAP {
             return Err(FileSystemError::SnapshotCapReached(SNAPSHOT_CAP));
@@ -3442,36 +3452,84 @@ impl<D: BlockDevice> UnaFS<D> {
     /// reproduce that class: it never trusts anything in RAM.
     ///
     /// If even the reload fails (device error mid-unwind), the mount is
-    /// poisoned: fail closed by keeping the refmap fully thawed AND marking
-    /// every block used in the current view, so no further allocation can hand
-    /// out anything — reads still work, a remount recovers.
+    /// CLOSED to writes: nothing is allocatable and no commit runs. Reads still
+    /// work (the failed transaction's held blocks stay readable in RAM and never
+    /// land). UNWINDPOISON (SR10338): closed is not for ever. The next write
+    /// asks the disk again ([`reopen_writes`](Self::reopen_writes)), so a disk that was only
+    /// busy, or failed once, takes writes again without a remount.
     fn txn_unwind(&mut self) {
-        match Self::load_committed(&mut self.device, &self.superblock) {
-            Ok(loaded) => {
-                self.root = loaded.root;
-                self.active_slot = loaded.active_slot;
-                self.imap = loaded.imap;
-                self.imap_tree = loaded.imap_tree;
-                self.refmap = loaded.refmap.carrying(&self.refmap);
-                self.refmap.set_budget(self.map_budget);
-                self.migrate_pending = loaded.migrate;
-                if loaded.grow_lag {
-                    self.root_flags |= crate::root::ROOT_FLAG_GROW;
+        let was = self.refmap.poisoned();
+        match self.reload_committed() {
+            Ok(()) => {
+                if was {
+                    crate::warnlog::warn("[UNAFS] :: the last saved state was read again: the volume takes writes");
                 }
             }
             Err(_) => {
-                crate::warnlog::warn(
-                    "[UNAFS] :: txn unwind reload failed — allocator poisoned closed until remount",
-                );
+                if !was {
+                    crate::warnlog::warn(
+                        "[UNAFS] :: txn unwind reload failed: writes closed until the last saved state can be read again",
+                    );
+                }
                 self.refmap.poison();
             }
         }
         self.txn_blocks = 0;
         // UNAFSWRITE (B825): a staged commit's RAM is gone — its flip answers `Lost`.
         self.in_flight = false;
+        self.unwinds = self.unwinds.wrapping_add(1);
+    }
+
+    /// Replace the in-RAM state with the committed one. `Err` = the device would not give it: nothing here changed.
+    fn reload_committed(&mut self) -> Result<(), FileSystemError> {
+        let loaded = Self::load_committed(&mut self.device, &self.superblock)?;
+        self.root = loaded.root;
+        self.active_slot = loaded.active_slot;
+        self.imap = loaded.imap;
+        self.imap_tree = loaded.imap_tree;
+        self.refmap = loaded.refmap.carrying(&self.refmap);
+        self.refmap.set_budget(self.map_budget);
+        self.migrate_pending = loaded.migrate;
+        if loaded.grow_lag {
+            self.root_flags |= crate::root::ROOT_FLAG_GROW;
+        }
         self.fresh_held.clear(); // UNAFSWRITE2 (B844): unreferenced by the reloaded tree — never written
         self.fresh_nodes = 0; // UNAFSWRITE2 (B861)
+        Ok(())
+    }
+
+    /// UNWINDPOISON (SR10338): a failed write whose clean-up could not read the last saved state left this mount closed to
+    /// writes. [`reopen_writes`](Self::reopen_writes) opens it again.
+    pub fn writes_closed(&self) -> bool {
+        self.refmap.poisoned()
+    }
+
+    /// UNWINDPOISON (SR10338): a mount closed to writes asks the disk for its last saved state again. `Ok` = the volume
+    /// takes writes (at once when it was never closed); `Err` = the disk's own answer, still closed, reads as before.
+    pub fn reopen_writes(&mut self) -> Result<(), FileSystemError> {
+        if !self.writes_closed() {
+            return Ok(());
+        }
+        self.reload_committed()?;
+        self.txn_blocks = 0;
+        self.in_flight = false;
         self.unwinds = self.unwinds.wrapping_add(1);
+        crate::warnlog::warn("[UNAFS] :: the last saved state was read again: the volume takes writes");
+        Ok(())
+    }
+
+    /// No commit runs from a closed mount: its RAM is the failed transaction's.
+    fn closed_gate(&self) -> Result<(), FileSystemError> {
+        if self.writes_closed() {
+            return Err(StorageError::Io("the last saved state could not be read".into()).into());
+        }
+        Ok(())
+    }
+
+    /// UNWINDPOISON (SR10338): this mount's RAM is exactly the committed tree (nothing staged, held, in flight, closed or
+    /// unreadable). A caller whose read met a busy disk keeps such a mount and asks again; any other it must discard.
+    pub fn ram_clean(&self) -> bool {
+        !self.has_staged() && !self.in_flight && self.fresh_held.is_empty() && !self.refmap.poisoned() && !self.refmap.faulted()
     }
 
     /// Drop a retained snapshot by its `generation` stamp (design V2): remove

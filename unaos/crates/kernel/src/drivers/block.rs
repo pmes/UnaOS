@@ -2792,7 +2792,7 @@ pub fn read_block_ahci_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, 
     if lba >= dev.num_blocks {
         return Err(BlockError::BadLba);
     }
-    crate::drivers::ahci::read_block_at(ix, lba, buf).map_err(|_| BlockError::Io)?;
+    crate::drivers::ahci::read_block_at(ix, lba, buf).map_err(ahci_err)?;
     Ok(dev.block_size as usize)
 }
 
@@ -3253,8 +3253,7 @@ pub fn write_sectors_granted(grant: &WriteGrant, lba: u64, buf: &[u8]) -> Result
         if abs >= dev.num_blocks {
             return Err(BlockError::BadLba);
         }
-        crate::drivers::ahci::write_block_at(ix, abs, &buf[i * bs..(i + 1) * bs])
-            .map_err(|_| BlockError::Io)?;
+        ahci_started(i > 0, || crate::drivers::ahci::write_block_at(ix, abs, &buf[i * bs..(i + 1) * bs]).map_err(ahci_err))?;
     }
     Ok(())
 }
@@ -3717,7 +3716,7 @@ pub fn hold_ahci_grant_for_boot(g: WriteGrant) -> bool {
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 pub fn flush_ahci_port(port: u8) -> Result<(), BlockError> {
     let ix = ahci_ix_of_port(port).ok_or(BlockError::NotReady)?;
-    crate::drivers::ahci::flush_at(ix).map_err(|_| BlockError::Io)
+    crate::drivers::ahci::flush_at(ix).map_err(ahci_err)
 }
 
 /// AHCIROOT: THE plain SATA port write. -EPERM unless the live grant names this port and covers
@@ -3749,7 +3748,7 @@ pub fn ahci_port_write(port: u8, lba: u64, buf: &[u8]) -> Result<(), BlockError>
     write_sectors_granted(&g, lba, buf)?;
     let mut rb = [0u8; SECTOR_BYTES];
     for i in 0..n as usize {
-        read_block_ahci_port(port, lba + i as u64, &mut rb)?;
+        ahci_started(true, || read_block_ahci_port(port, lba + i as u64, &mut rb))?;
         if rb[..] != buf[i * SECTOR_BYTES..(i + 1) * SECTOR_BYTES] {
             serial_println!(":: [ahci] write readback MISMATCH port={} lba={} — the medium does not hold what was written ::", port, lba + i as u64);
             return Err(BlockError::Io);
@@ -5998,4 +5997,38 @@ pub fn blkbusy_with_loan(f: impl FnOnce()) -> bool {
     f();
     drop(l);
     true
+}
+
+// ===================== UNWINDPOISON (LEDGER SR10338) — a busy SATA disk is said to be busy =====================
+
+/// The port's word in the block layer's: a refused hold is `Busy` (no command was issued), anything else is `Io`.
+#[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+fn ahci_err(e: crate::drivers::ahci::PortErr) -> BlockError {
+    match e {
+        crate::drivers::ahci::PortErr::Busy => BlockError::Busy,
+        crate::drivers::ahci::PortErr::Io => BlockError::Io,
+    }
+}
+
+/// How long a write that already put a sector on the disk waits for the port to finish.
+#[cfg(all(target_arch = "x86_64", feature = "ahci-write"))]
+const AHCI_STARTED_MS: u64 = 1_500;
+
+/// One step of a SATA write. `Busy` promises that NOTHING was written, so only the first sector may answer it. Once a
+/// sector is on the disk (`started`) a busy port is asked again for [`AHCI_STARTED_MS`], then it is a failed write: a root
+/// record that landed must never be reported as one that did not, or the whole operation would be applied twice.
+#[cfg(all(target_arch = "x86_64", feature = "ahci-write"))]
+fn ahci_started<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError>) -> Result<R, BlockError> {
+    let t0 = crate::arch::now_cycles();
+    loop {
+        match step() {
+            Err(BlockError::Busy) if started => {
+                if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(AHCI_STARTED_MS) {
+                    return Err(BlockError::Io);
+                }
+                core::hint::spin_loop();
+            }
+            r => return r,
+        }
+    }
 }

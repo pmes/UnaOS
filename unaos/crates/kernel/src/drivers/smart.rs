@@ -302,7 +302,8 @@ pub fn read(ix: usize, port: u8, ident: Ident) -> Disk {
         let mut page = [0u8; SECTOR_BYTES];
         match super::smart_at(ix, &mut page) {
             Ok(st) => Smart::Read(parse_table(&page), st.map_or(Status::Unknown, |(m, h)| status_of(m, h))),
-            Err(()) => Smart::Unsupported("aborted"),
+            Err(super::PortErr::Io) => Smart::Unsupported("aborted"),
+            Err(super::PortErr::Busy) => Smart::Unsupported("disk-busy"),
         }
     };
     let sum = match &smart {

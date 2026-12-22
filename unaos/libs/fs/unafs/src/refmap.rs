@@ -751,9 +751,14 @@ impl RefMap {
         Ok(reclaimed)
     }
 
-    /// Fail closed (a failed unwind): nothing is allocatable until remount.
+    /// Fail closed (a failed unwind): nothing is allocatable until the map is reloaded.
     pub fn poison(&mut self) {
         self.poisoned = true;
+    }
+
+    /// Is the map closed by a failed unwind?
+    pub fn poisoned(&self) -> bool {
+        self.poisoned
     }
 
     /// UNAFSGROW: extend the map to `new_block_count` blocks (the new blocks
