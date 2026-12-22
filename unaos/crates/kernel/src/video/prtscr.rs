@@ -2907,3 +2907,41 @@ fn capture_worker(cpu: usize) {
         );
     }
 }
+
+/// `tests glassauth`: open a capture as the key does, run it until its file exists and holds bytes, and leave it parked
+/// for a logout to end. `(the file, made through the mount table)`.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_park() -> Result<(String, bool), String> {
+    let t0 = crate::arch::ms();
+    while IN_FLIGHT.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        if crate::arch::ms().saturating_sub(t0) > 10_000 {
+            return Err(String::from("a capture is in flight"));
+        }
+        crate::arch::sched::yield_now();
+    }
+    let shut = |why: String| {
+        END.free();
+        IN_FLIGHT.store(false, Ordering::Release);
+        Err(why)
+    };
+    let mut job = match begin_as(Actor::person()) {
+        Ok(j) => j,
+        Err(e) => return shut(e.sentence()),
+    };
+    loop {
+        match job.slice() {
+            Ok(None) => {}
+            Ok(Some(_)) => return shut(String::from("the capture finished first")),
+            Err(e) => return shut(e.sentence()),
+        }
+        if let Phase::Stream(st) = &job.phase {
+            if st.created && st.done > 0 {
+                break;
+            }
+        }
+    }
+    let r = (job.vpath.clone(), job.routed);
+    SLICING.store(true, Ordering::Release);
+    *JOB.lock() = Some(job);
+    Ok(r)
+}

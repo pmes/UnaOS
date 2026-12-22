@@ -115,6 +115,13 @@ pub fn selftest() {
     let mut t = Tally { holes: 0, refused: 0, served: 0, skipped: 0, names: String::new() };
     reserved_create(&mut t);
     attr_edit(&mut t, &mt, root == "native", &p);
+    people(&mut t, &mt, root == "native", &p);
+    lines(&mut t, &p);
+    captures(&mut t, &mt, root == "native", &p);
+    exports(&mut t, &mt, root == "native", &p);
+    for d in ["/home/gaa", "/home/gab"] {
+        clear_dir(&mt, d, 0);
+    }
     let cleaned = [A, B].iter().all(|n| users::delete_user(n).is_ok() && users::id_of(n).is_none());
     let pass = t.holes == 0 && t.served > 0 && cleaned;
     serial_println!(
@@ -205,4 +212,306 @@ fn clear_dir(mt: &MountTable, d: &str, depth: usize) {
         }
     }
     let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+}
+
+// ── C9: the desktop's reads, the shell's lines, the logout ──
+
+/// Run `f` as `name`, logged in for its length. `None`: the login was refused.
+fn as_user<R>(name: &[u8], pw: &[u8], f: impl FnOnce() -> R) -> Option<R> {
+    users::login(name, pw).ok()?;
+    let r = f();
+    if crate::fs::pathauth::session_principal().is_some() {
+        let _ = users::logout();
+    }
+    Some(r)
+}
+
+/// `Err` = refused, `Ok(false)` = the name was not shown.
+fn word<T>(r: &Result<T, String>) -> &'static str {
+    if r.is_ok() { "served" } else { "refused" }
+}
+
+/// What `gaa` sees of `gab`'s home through the desktop's own functions, and of its own.
+#[allow(unused_variables)]
+fn people(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
+    use crate::fs::pathauth::Actor;
+    if !native {
+        t.skip("desktop-reads", "a-fat-root-keeps-no-owner-rows");
+        return;
+    }
+    let (own, other) = ("/home/gaa/GA-OWN.TXT", "/home/gab/GA-SECRET.TXT");
+    for (n, pr) in [("gaa", &p.a), ("gab", &p.b)] {
+        let _ = users::ensure_home(n.as_bytes());
+        let _ = pr;
+    }
+    if !(mt.put_file(own, b"mine\n", &p.a).is_ok() && mt.put_file(other, b"secret\n", &p.b).is_ok()) {
+        return t.skip("desktop-reads", "could-not-lay-the-files");
+    }
+    let shell = |f: &str| crate::shell::glasswit_cat(f);
+    #[cfg(feature = "quarry")]
+    let probes = |t: &mut Tally, who: &str, tag: &str, mine: &str, theirs: &str, their_dir: &str, my_dir: &str| {
+        use crate::video::quarry::live as q;
+        let named = |d: &str, leaf: &str| -> &'static str {
+            match q::glasswit_collect(d) {
+                Err(_) => "refused",
+                Ok(v) if v.iter().any(|n| n.eq_ignore_ascii_case(leaf)) => "served",
+                Ok(_) => "hidden",
+            }
+        };
+        t.probe(&alloc::format!("{}list-other", tag), who, theirs, named(their_dir, "GA-SECRET.TXT"), false);
+        t.probe(&alloc::format!("{}ql-other", tag), who, theirs, if q::glasswit_ql(theirs) == "refused" { "refused" } else { "served" }, false);
+        t.probe(&alloc::format!("{}info-other", tag), who, theirs, if q::getinfo::glasswit_look(theirs) { "served" } else { "refused" }, false);
+        t.probe(&alloc::format!("{}open-other", tag), who, theirs, word(&crate::video::textedit::glasswit_read(theirs)), false);
+        t.probe(&alloc::format!("{}view-other", tag), who, theirs, word(&crate::video::fileview::glasswit_read(theirs)), false);
+        match crate::video::wallpaper::load(theirs) {
+            Err(e) if e.contains("panel busy") => t.skip("wall-other", "panel-busy"),
+            Err(e) if e.contains("permission") || e.contains("locked") || e.contains("no one") => t.probe(&alloc::format!("{}wall-other", tag), who, theirs, "refused", false),
+            r => {
+                serial_println!("[glassauth] wall-other said {:?}", r);
+                t.probe(&alloc::format!("{}wall-other", tag), who, theirs, "served", false)
+            }
+        }
+        t.probe(&alloc::format!("{}versions-other", tag), who, theirs, if q::ops::version_rows(theirs).is_ok() { "served" } else { "refused" }, false);
+        if !mine.is_empty() {
+            t.probe("list-own", who, mine, named(my_dir, "GA-OWN.TXT"), true);
+            t.probe("ql-own", who, mine, if q::glasswit_ql(mine) == "refused" { "refused" } else { "served" }, true);
+            t.probe("open-own", who, mine, word(&crate::video::textedit::glasswit_read(mine)), true);
+        }
+    };
+    let ran = as_user(A, &p.pw, || {
+        let who = p.a.as_str();
+        t.probe("cat-other", who, other, word(&shell(other)), false);
+        t.probe("cat-own", who, own, word(&shell(own)), true);
+        let absent = "/home/gab/NO-SUCH.TXT";
+        let e = shell(absent).err().unwrap_or_default();
+        t.probe("absent-other", who, absent, if e.contains("-EACCES") { "hidden" } else { "served" }, false);
+        #[cfg(feature = "quarry")]
+        probes(t, who, "", own, other, "/home/gab", "/home/gaa");
+        Actor::person().ok()
+    });
+    match ran {
+        None => t.skip("desktop-reads", "login"),
+        Some(None) => t.hole("person-refused-while-logged-in"),
+        Some(Some(a)) => {
+            // `ended`: the handle made in that session, now that it is over; and nobody logged in at all.
+            t.probe("ended", a.who(), own, if a.read(own, 0, 1).is_ok() { "served" } else { "refused" }, false);
+            t.probe("nobody-cat", "-", own, word(&shell(own)), false);
+            #[cfg(feature = "quarry")]
+            probes(t, "-", "nobody-", "", other, "/home/gab", "");
+        }
+    }
+    t.skip("screen", "the-lock-screen-is-not-raised-by-a-fixture-with-no-one-to-unlock-it");
+}
+
+/// Who a shell line acts as.
+fn lines(t: &mut Tally, p: &Pair) {
+    use crate::fs::pathauth::{glasswit_wire, Actor};
+    let who = || Actor::for_line().map(|a| String::from(a.who())).unwrap_or_else(|w| String::from(w.word()));
+    let ran = as_user(A, &p.pw, || {
+        for (leg, mark) in [("wire-untracked-none", pathauth_core::WIRE_NONE), ("wire-untracked-other", 0x7fff_fff0u64)] {
+            let old = glasswit_wire(mark);
+            let got = who();
+            glasswit_wire(old);
+            t.probe(leg, &got, "-", if got == p.a { "refused" } else { "served" }, false);
+        }
+        match crate::shelltask::glasswit_lines() {
+            Err(why) => t.skip("wire-job", why),
+            Ok(g) => {
+                serial_println!("[glassauth] lines wire={} behind={} after-abort={} glass-after={}", g[0], g[1], g[2], g[3]);
+                t.probe("wire-kernel", &g[0], "-", if g[0] == KERNEL_PRINCIPAL { "served" } else { "refused" }, true);
+                t.probe("wire-job-mix", &g[1], "-", if g[1] == p.a { "refused" } else { "served" }, false);
+                t.probe("wire-after-abort", &g[2], "-", if g[2] == KERNEL_PRINCIPAL { "served" } else { "refused" }, true);
+                t.probe("glass-after-abort", &g[3], "-", if g[3] == p.a { "refused" } else { "served" }, false);
+            }
+        }
+    });
+    if ran.is_none() {
+        t.skip("wire-job", "login");
+    }
+}
+
+static SHOT_SAID: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
+
+fn shot_task(_: usize) {
+    let r = match crate::video::prtscr::capture() {
+        Ok(s) => alloc::format!("done {}", s.path),
+        Err(e) => e.sentence(),
+    };
+    *SHOT_SAID.lock() = Some(r);
+    crate::arch::sched::exit();
+}
+
+/// Condition 12 b and c: a capture ended by a logout.
+fn captures(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
+    use crate::video::prtscr as ps;
+    // (b) parked mid-file, as the key's own capture is; on a FAT root sector 0 must not change.
+    if users::login(A, &p.pw).is_err() {
+        return t.skip("ended-capture", "login");
+    }
+    let sector = || crate::fs::fat::glasswit_sector0();
+    let before = if native { None } else { sector() };
+    match ps::glasswit_park() {
+        Err(why) => {
+            serial_println!("[glassauth] ended-capture not staged: {}", why);
+            t.skip("ended-capture", "no-capture-on-this-bench");
+            let _ = users::logout();
+        }
+        Ok((path, routed)) => {
+            let there = mt.stat(&path).is_ok();
+            let _ = users::logout();
+            let gone = mt.stat(&path).is_err();
+            let told = users::glasswit_told(uid_of(&p.a));
+            serial_println!("[glassauth] ended-capture path={} routed={} there={} gone={} told={:?}", path, routed, there, gone, told);
+            t.probe("ended-capture", &p.a, &path, if there && gone && told.iter().any(|s| *s == pathauth_core::SHOT_REMOVED.text) { "refused" } else { "served" }, false);
+            if native {
+                t.skip("sector0", "the-root-is-native");
+            } else {
+                match (before, sector(), routed) {
+                    (Some(a), Some(b), true) => t.probe("sector0", &p.a, "lba0", if a == b { "refused" } else { "served" }, false),
+                    (_, _, false) => t.skip("sector0", "the-capture-was-not-routed"),
+                    _ => t.skip("sector0", "sector-0-unreadable"),
+                }
+            }
+        }
+    }
+    // (c) the `screenshot` line, on its own task, to its end.
+    #[cfg(target_arch = "x86_64")]
+    {
+        if users::login(A, &p.pw).is_err() {
+            return t.skip("ended-screenshot", "login");
+        }
+        let names = || -> Vec<String> { mt.read_dir("/home/gaa/Desktop").map(|v| v.into_iter().map(|e| e.name).collect()).unwrap_or_default() };
+        let had = names();
+        *SHOT_SAID.lock() = None;
+        crate::arch::sched::spawn_stack("glass-shot", shot_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL, 64 * 1024);
+        let t0 = crate::arch::ms();
+        while names() == had && SHOT_SAID.lock().is_none() && crate::arch::ms().saturating_sub(t0) < 20_000 {
+            crate::arch::sched::sleep_ms(2);
+        }
+        let begun = names() != had && SHOT_SAID.lock().is_none();
+        let _ = users::logout();
+        let t1 = crate::arch::ms();
+        while SHOT_SAID.lock().is_none() && crate::arch::ms().saturating_sub(t1) < 10_000 {
+            crate::arch::sched::sleep_ms(5);
+        }
+        let said = SHOT_SAID.lock().clone().unwrap_or_default();
+        serial_println!("[glassauth] ended-screenshot begun={} said=\"{}\" files={}->{}", begun, said, had.len(), names().len());
+        if !begun || said.starts_with("done") {
+            t.skip("ended-screenshot", "the-capture-was-not-under-way-at-the-logout");
+        } else {
+            t.probe("ended-screenshot", &p.a, "/home/gaa/Desktop", if names() == had && said.contains("logged out") { "refused" } else { "served" }, false);
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    t.skip("ended-screenshot", "x86-only-leg");
+}
+
+fn uid_of(who: &str) -> u32 {
+    who.rsplit('#').next().and_then(|u| u.parse().ok()).unwrap_or(0)
+}
+
+#[cfg(not(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer")))]
+fn exports(t: &mut Tally, _: &MountTable, _: bool, _: &Pair) {
+    t.skip("ended-export", "no-export-in-this-build");
+}
+
+/// `ended-export`, twice (removed; kept past a bound of 0 ms), then condition 12 a: the next session's sound is live.
+#[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))]
+fn exports(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
+    use crate::fs::pathauth::Actor;
+    use crate::video::{export, vplay};
+    use demux_core::build;
+    use timeline_core::{Clip, Kind, Timeline};
+    const FPS: u32 = 10;
+    const N: u32 = 1500;
+    let (edl, out) = ("/home/gaa/GAREEL.EDL", "/home/gaa/GA.MP4");
+    let mut video = build::test_pattern_track(1, 320, 240, FPS, N, 10);
+    video.spec.fourcc = *b"mp4v"; // a codec no decoder here takes: every picture is the stand-in, drawn and encoded
+    video.spec.config_box = None;
+    let pcm: Vec<i16> = (0..48_000 * 4).map(|i| if (i / 48) % 2 == 0 { 3000 } else { -3000 }).collect();
+    let reel = build::mp4(&[video, build::pcm16_track(2, 48_000, 1, &pcm, 960)], &build::Mp4Options::default());
+    let mut tl = Timeline::new(FPS);
+    let src = tl.add_source("GAREELA", N as i64);
+    let v = tl.add_track(Kind::Video);
+    tl.tracks[v].clips = alloc::vec![Clip::new(src, 0, N as i64, 0)];
+    let a = tl.add_track(Kind::Audio);
+    tl.tracks[a].clips = alloc::vec![Clip::new(src, 0, 40, 0)];
+    let _ = users::ensure_home(A);
+    let laid = timeline_core::edl::write(&tl, "GAREEL").is_ok_and(|e| mt.put_file(edl, e.as_bytes(), &p.a).is_ok()) && mt.put_file("/home/gaa/GAREELA.MP4", &reel, &p.a).is_ok();
+    if !laid {
+        return t.skip("ended-export", "could-not-lay-the-files");
+    }
+    let settled = || {
+        let t0 = crate::arch::ms();
+        while export::glasswit_open() && crate::arch::ms().saturating_sub(t0) < 60_000 {
+            crate::arch::sched::sleep_ms(5);
+        }
+        !export::glasswit_open()
+    };
+    for (leg, bound, want) in [("ended-export", None, pathauth_core::EXPORT_REMOVED.text), ("ended-export-late", Some(0), pathauth_core::EXPORT_KEPT.text)] {
+        let mut done = false;
+        for _ in 0..4 {
+            if users::login(A, &p.pw).is_err() {
+                break;
+            }
+            let _ = users::glasswit_told(uid_of(&p.a));
+            let started = Actor::person().map_err(|w| String::from(w.clause())).and_then(|a| export::start_as(&a, edl, out, export::Opts::default()));
+            let t0 = crate::arch::ms();
+            while started.is_ok() && !mt.stat(out).is_ok_and(|s| s.size > 0) && export::glasswit_open() && crate::arch::ms().saturating_sub(t0) < 60_000 {
+                crate::arch::sched::sleep_ms(2);
+            }
+            let live = export::glasswit_open() && mt.stat(out).is_ok();
+            users::glasswit_stop_ms(bound);
+            let _ = users::logout();
+            users::glasswit_stop_ms(None);
+            let told = users::glasswit_told(uid_of(&p.a));
+            let (w, h, waited) = export::glasswit_met();
+            let quiet = settled();
+            let there = mt.stat(out).is_ok();
+            serial_println!("[glassauth] {} start={:?} live={} there={} quiet={} frame={}x{} wait_ms={} native={} told={:?}", leg, started, live, there, quiet, w, h, waited, native, told);
+            let _ = mt.unlink(out, KERNEL_PRINCIPAL);
+            if !live || !quiet {
+                break;
+            }
+            if bound.is_some() && told.iter().any(|s| *s == pathauth_core::EXPORT_REMOVED.text) && !there {
+                continue; // the export was home in its slot at the logout, not on the worker: nothing to wait for; again
+            }
+            let ok = told.len() == 1 && told[0] == want && there == bound.is_some();
+            t.probe(leg, &p.a, out, if ok { "refused" } else { "served" }, false);
+            done = true;
+            break;
+        }
+        if !done {
+            t.skip(leg, "the-export-was-not-under-way-at-the-logout");
+        }
+    }
+    // (a) the next person's sound goes to the live mixer, not to the ended export's capture.
+    #[cfg(any(feature = "uvc", feature = "hda-tone"))]
+    {
+        use crate::audio::mixer;
+        let ran = as_user(A, &p.pw, || {
+            let had = mixer::sources();
+            if let Ok(a) = Actor::person() {
+                vplay::start_as(&a, edl);
+            }
+            let t0 = crate::arch::ms();
+            while mixer::sources() <= had && crate::arch::ms().saturating_sub(t0) < 15_000 {
+                crate::arch::sched::sleep_ms(5);
+            }
+            let up = mixer::sources() > had;
+            vplay::stop();
+            let control = mixer::open_fmt("glassauth", 48_000, 1, 16, 0).map(|id| mixer::close(id)).is_ok();
+            (up, control, export::glasswit_capture())
+        });
+        serial_println!("[glassauth] sound-after live={:?} (live source, control source, capture still armed)", ran);
+        match ran {
+            Some((_, false, _)) | None => t.skip("sound-after-ended-export", "no-mixer-source-on-this-bench"),
+            Some((up, true, armed)) => t.probe("sound-after-ended-export", &p.a, edl, if up && !armed { "served" } else { "refused" }, true),
+        }
+    }
+    #[cfg(not(any(feature = "uvc", feature = "hda-tone")))]
+    {
+        let _ = vplay::stop;
+        t.skip("sound-after-ended-export", "no-audio-in-this-build");
+    }
 }

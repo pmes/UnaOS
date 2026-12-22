@@ -5608,3 +5608,16 @@ fn close_hook(_id: wm::WinId, surf: usize) {
         closed_free();
     }
 }
+
+/// `tests glassauth`: the names the list pane shows for `path`, through the ONE collector.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_collect(path: &str) -> Result<Vec<String>, String> {
+    collect(path).map(|(_, rows)| rows.into_iter().map(|r| r.name).collect())
+}
+
+/// `tests glassauth`: what drew `path` in Quick Look (`refused`: its name and why, no byte of it).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_ql(path: &str) -> &'static str {
+    let mut px = alloc::vec![0u32; 320 * 200];
+    quicklook::render_into(path, &mut px, 320, 200).0
+}

@@ -7110,3 +7110,12 @@ impl FatFs {
         Ok(raw)
     }
 }
+
+/// `tests glassauth` (QUARRYPRINCIPAL C9, SR10298): sector 0 of the FAT volume the root is on, read from the medium.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_sector0() -> Option<alloc::vec::Vec<u8>> {
+    let fs = mount_program_source().ok()?;
+    let mut b = [0u8; SECTOR_SIZE];
+    read_sector(fs.source(), 0, &mut b).ok()?;
+    Some(b.to_vec())
+}

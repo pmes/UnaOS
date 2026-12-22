@@ -775,3 +775,9 @@ fn close_hook(_id: wm::WinId, surf: usize) {
     }
     drop(st);
 }
+
+/// `tests glassauth`.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_read(path: &str) -> Result<Vec<u8>, String> {
+    read_file(path)
+}

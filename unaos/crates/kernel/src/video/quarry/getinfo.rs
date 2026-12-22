@@ -269,3 +269,9 @@ fn paint_versions(m: &Model, px: &mut [u32], p: &Panel, v: &[(u64, u64, u64)]) {
         }
     }
 }
+
+/// `tests glassauth`: does Get Info have anything to show for `path`?
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_look(path: &str) -> bool {
+    look(path).is_ok()
+}

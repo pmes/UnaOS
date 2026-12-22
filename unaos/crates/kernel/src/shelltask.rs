@@ -50,6 +50,12 @@ pub fn routed(line: &str) -> bool {
 
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 pub use imp::{ensure_tests, interrupt, job_tid, out, pending, service, submit, submit_glass, submit_wire};
+#[cfg(all(target_arch = "x86_64", feature = "wc", feature = "witness", feature = "tests-at-boot"))]
+pub use imp::glasswit_lines;
+#[cfg(all(not(all(target_arch = "x86_64", feature = "wc")), feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_lines() -> Result<[alloc::string::String; 4], &'static str> {
+    Err("no-shell-task-in-this-build")
+}
 
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 mod imp {
@@ -286,7 +292,7 @@ mod imp {
             }
             let (t0, l0, d0) = (crate::arch::ms(), JOB_LINES.load(Relaxed), DROPPED.load(Relaxed));
             let origin = if glass { crate::origin::Origin::Glass } else { crate::origin::Origin::Door };
-            #[cfg(any(all(feature = "smolnet", target_arch = "x86_64"), all(feature = "sntp6", feature = "net6", target_arch = "aarch64")))] let _idl = crate::net_tick::scope(if verb(&line) == "fetch" { crate::net_tick::Who::Fetch } else { crate::net_tick::Who::Shell }); /* IDLENET (B672): a routed verb's sends carry its name */ let watched = verb(&line) == "tests"; if watched { crate::tests_watch::arm(&line); } { let _wire = wire.then(crate::fs::pathauth::WireMark::enter); let _ = crate::origin::with(origin, || crate::shell::dispatch_command(&line, &mut con, &mut pal)); } if watched { crate::tests_watch::disarm(); } // TESTWATCH (B532 QUEUEWEDGE): a `tests` line is watched from a sibling core while it runs (LINE-NEUTRAL fold)
+            #[cfg(any(all(feature = "smolnet", target_arch = "x86_64"), all(feature = "sntp6", feature = "net6", target_arch = "aarch64")))] let _idl = crate::net_tick::scope(if verb(&line) == "fetch" { crate::net_tick::Who::Fetch } else { crate::net_tick::Who::Shell }); /* IDLENET (B672): a routed verb's sends carry its name */ let watched = verb(&line) == "tests"; if watched { crate::tests_watch::arm(&line); } { let _wire = wire.then(crate::fs::pathauth::WireMark::enter); let _ = crate::origin::with(origin, || { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] if glasswit_line(&line) { return; } let _ = crate::shell::dispatch_command(&line, &mut con, &mut pal); }); } if watched { crate::tests_watch::disarm(); } // TESTWATCH (B532 QUEUEWEDGE): a `tests` line is watched from a sibling core while it runs (LINE-NEUTRAL fold)
             serial_println!("[shelltask] done verb={} tid={} ms={} lines={} dropped={}", verb(&line), tid,
                 crate::arch::ms().saturating_sub(t0), JOB_LINES.load(Relaxed).wrapping_sub(l0), DROPPED.load(Relaxed).wrapping_sub(d0));
         }
@@ -574,6 +580,89 @@ mod imp {
             if reaped { "ok" } else if !held { "no-wedge" } else { "not-reaped" }, locks, kept, DOCK_LINES.load(Relaxed),
             if run_task { "task" } else { "render" }, ABORTS.load(Relaxed), if ok { "PASS" } else { "FAIL" }
         );
+    }
+
+    // ── QUARRYPRINCIPAL C9 (SR10298) — `tests glassauth`: who a line on the shell task acts as ──
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    static GA_SAID: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    static GA_AT: AtomicBool = AtomicBool::new(false);
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    static GA_GO: AtomicBool = AtomicBool::new(false);
+
+    /// The two fixture lines, run in the job's own loop under the line's own mark: `glass-line` records whom it acts as;
+    /// `glass-hold` does too, after waiting for the word to go on.
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    fn glasswit_line(line: &str) -> bool {
+        match line {
+            "sleep glass-line" => {}
+            "sleep glass-hold" => {
+                GA_AT.store(true, Release);
+                let t0 = crate::arch::ms();
+                while !GA_GO.load(Acquire) && crate::arch::ms().saturating_sub(t0) < 10_000 {
+                    crate::arch::sched::sleep_ms(2);
+                }
+            }
+            _ => return false,
+        }
+        let who = crate::fs::pathauth::Actor::for_line().map(|a| String::from(a.who())).unwrap_or_else(|w| String::from(w.word()));
+        GA_SAID.lock().push(who);
+        true
+    }
+
+    /// `[a wire line, a glass line queued behind it in the same job, a wire line after an aborted wire job, a glass line
+    /// after that]`: whom each acted as.
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub fn glasswit_lines() -> Result<[String; 4], &'static str> {
+        let wait = |f: &dyn Fn() -> bool| {
+            let t0 = crate::arch::ms();
+            while !f() && crate::arch::ms().saturating_sub(t0) < 8_000 {
+                crate::arch::sched::sleep_ms(2);
+            }
+            f()
+        };
+        if !wait(&|| LIVE.load(Acquire) == 0 && QUEUE.lock().lines.is_empty()) {
+            return Err("the-shell-is-busy");
+        }
+        let mut con = Console::new();
+        con.mark_in_window();
+        GA_SAID.lock().clear();
+        GA_AT.store(false, Release);
+        GA_GO.store(false, Release);
+        if !submit_wire("sleep glass-hold", &mut con) || !wait(&|| GA_AT.load(Acquire)) {
+            GA_GO.store(true, Release);
+            return Err("the-wire-line-did-not-reach-the-shell-task");
+        }
+        submit("sleep glass-line", &mut con);
+        GA_GO.store(true, Release);
+        if !wait(&|| GA_SAID.lock().len() == 2 && LIVE.load(Acquire) == 0) {
+            return Err("the-queued-line-did-not-run");
+        }
+        // The same wire line, aborted while it holds the job: its guard never drops.
+        GA_AT.store(false, Release);
+        GA_GO.store(false, Release);
+        if !submit_wire("sleep glass-hold", &mut con) || !wait(&|| GA_AT.load(Acquire)) {
+            GA_GO.store(true, Release);
+            return Err("the-second-wire-line-did-not-reach-the-shell-task");
+        }
+        interrupt(&mut con);
+        crate::arch::sched::sleep_ms(300); // the render pass collects it, where there is one
+        let t0 = crate::arch::ms();
+        while ABORT_TID.load(Acquire) != 0 && crate::arch::ms().saturating_sub(t0) < 5_000 {
+            abort_poll(&mut con);
+            crate::arch::sched::sleep_ms(2);
+        }
+        if ABORT_TID.load(Acquire) != 0 {
+            return Err("the-abort-was-not-collected");
+        }
+        for (n, wire) in [(3usize, true), (4, false)] {
+            let sent = if wire { submit_wire("sleep glass-line", &mut con) } else { submit("sleep glass-line", &mut con) };
+            if !sent || !wait(&|| GA_SAID.lock().len() == n && LIVE.load(Acquire) == 0) {
+                return Err("a-line-after-the-abort-did-not-run");
+            }
+        }
+        let g = GA_SAID.lock();
+        Ok([g[0].clone(), g[1].clone(), g[2].clone(), g[3].clone()])
     }
 
     // ── DOORHEADLESS (B487) — the door's headless console reads the seam ──

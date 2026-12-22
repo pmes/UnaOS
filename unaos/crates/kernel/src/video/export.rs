@@ -489,6 +489,11 @@ pub mod bus {
         }
     }
 
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub(super) fn glasswit_armed() -> bool {
+        CAP.lock().is_some()
+    }
+
     pub(super) fn arm(jid: u32) {
         *CAP.lock() = Some(Cap { jid, mix: Mix::new(), pcm: Vec::new(), mixed: 0, allow: 0 });
     }
@@ -968,4 +973,17 @@ pub fn set_extras(jid: u32, x: build::Mp4Extras) {
     if stored && n > 0 {
         serial_println!("[nle] export chapters n={}", n);
     }
+}
+
+/// `tests glassauth`: an export is armed or on its worker now.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_open() -> bool {
+    let g = ENC.lock();
+    g.is_some() || END.held()
+}
+
+/// `tests glassauth`: a capture is still armed on the sound bus.
+#[cfg(all(feature = "witness", feature = "tests-at-boot", any(feature = "uvc", feature = "hda-tone")))]
+pub fn glasswit_capture() -> bool {
+    bus::glasswit_armed()
 }

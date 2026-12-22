@@ -9139,3 +9139,10 @@ fn fatverb_worker(_: usize) {
     }
     FATVERB_ON_WORKER.store(false, Ordering::Relaxed);
 }
+
+/// `tests glassauth`: the `cat` door for `arg`: its first bytes, or the line `cat` prints.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_cat(arg: &str) -> Result<Vec<u8>, String> {
+    let (a, path) = vfs_read_target("cat", arg)?;
+    a.read(&path, 0, 16).map_err(|e| alloc::format!("cat: {}: {}", path, vfs_err(e)))
+}
