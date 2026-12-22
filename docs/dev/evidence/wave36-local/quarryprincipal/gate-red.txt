@@ -1,0 +1,13 @@
+glassauth-gate.sh shown red once, 2026-12-21, on a copy of the C7 tree with three plants:
+ - video/export.rs shell_verb calls the bare `start(` in place of `start_as(`;
+ - video/quarry/live.rs collect takes `Actor::kernel()` in place of `Actor::person()`;
+ - a new file video/zz_gateplant_glassauth.rs with an aliased import, a glob import and a direct call.
+
+Before:  ✅ glassauth gate: files=127 lines=174563 kernel-authority roads=149, each with its reason   (rc 0)
+Planted: ❌ glassauth gate: 5 finding(s). Use fs::pathauth::Actor::person() (or for_line() in a shell verb).
+  video/export.rs:443: `shell_verb` reaches files with the kernel's authority (bare-start x1) and has no row
+  video/quarry/live.rs:575: `collect` reaches files with the kernel's authority (Actor::kernel x1) and has no row
+  video/zz_gateplant_glassauth.rs:3: `<module>` reaches files with the kernel's authority (glob x1) and has no row
+  video/zz_gateplant_glassauth.rs:2: `<module>` reaches files with the kernel's authority (table x1) and has no row
+  video/zz_gateplant_glassauth.rs:4: `p` reaches files with the kernel's authority (table x1) and has no row
+(rc 1)
