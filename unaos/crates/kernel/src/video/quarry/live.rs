@@ -1465,14 +1465,6 @@ fn launch(path: &str) -> String {
         serial_println!("[quarry] launch REFUSED path={} reason=oversize ({})", path, s);
         return s;
     }
-    let bytes = match mt.read(path, 0, st.size as usize) {
-        Ok(b) => b,
-        Err(e) => {
-            let s = why(e);
-            serial_println!("[quarry] launch REFUSED path={} reason=read ({})", path, s);
-            return s;
-        }
-    };
     // SPLIT 2 OF 2 — the expected `e_machine`: the instruction set THIS CHIP decodes. Same hardware
     // reason, same two constants, same wording as `shell::read_el0_image`'s pair. `WANT_NAME` keeps
     // the aarch64 refusal text byte-for-byte what it was ("not an aarch64 ELF64 …").
@@ -1484,16 +1476,45 @@ fn launch(path: &str) -> String {
     const WANT_NAME: &str = "aarch64";
     #[cfg(not(target_arch = "aarch64"))]
     const WANT_NAME: &str = "x86-64";
-    if bytes.len() >= 20 && bytes[0..4] == [0x7F, b'E', b'L', b'F'] {
-        let machine = u16::from_le_bytes([bytes[18], bytes[19]]);
-        if bytes[4] != 2 || bytes[5] != 1 || machine != WANT_MACHINE {
-            let s = alloc::format!(
-                "not an {} ELF64 (class {} data {} machine {})",
-                WANT_NAME, bytes[4], bytes[5], machine
-            );
-            serial_println!("[quarry] launch REFUSED path={} reason=elf ({})", path, s);
+    let elf_bad = |b: &[u8]| -> Option<String> {
+        if !(b.len() >= 20 && b[0..4] == [0x7F, b'E', b'L', b'F']) {
+            return None;
+        }
+        let machine = u16::from_le_bytes([b[18], b[19]]);
+        (b[4] != 2 || b[5] != 1 || machine != WANT_MACHINE).then(|| alloc::format!("not an {} ELF64 (class {} data {} machine {})", WANT_NAME, b[4], b[5], machine))
+    };
+    // MEMROOM (SBRKCEIL A3, Quarry's launch read): the head first — an ELF image for another class, byte order or
+    // machine is refused for 64 bytes, never its size — then the whole-file read is charged (held across it).
+    let head = match mt.read(path, 0, 64) {
+        Ok(b) => b,
+        Err(e) => {
+            let s = why(e);
+            serial_println!("[quarry] launch REFUSED path={} reason=read ({})", path, s);
             return s;
         }
+    };
+    if let Some(s) = elf_bad(&head) {
+        serial_println!("[quarry] launch REFUSED path={} reason=elf ({})", path, s);
+        return s;
+    }
+    let _copy = match crate::usermem::image_copy_charge(path, st.size) {
+        Ok(h) => h,
+        Err(_) => {
+            serial_println!("[quarry] launch REFUSED path={} reason=memory bytes={}", path, st.size);
+            return alloc::format!("not enough memory to read its {} bytes now (-ENOMEM)", st.size);
+        }
+    };
+    let bytes = match mt.read(path, 0, st.size as usize) {
+        Ok(b) => b,
+        Err(e) => {
+            let s = why(e);
+            serial_println!("[quarry] launch REFUSED path={} reason=read ({})", path, s);
+            return s;
+        }
+    };
+    if let Some(s) = elf_bad(&bytes) {
+        serial_println!("[quarry] launch REFUSED path={} reason=elf ({})", path, s); // the full copy, checked again
+        return s;
     }
     // RING3ABI2 M6 (B333): the PROGRAM decides, exactly as a typed bare name does (`shell::exec_detaches`):
     // its `.note.unaos.app` flags through the shared core's rule (`midden_core::launch_mode`). A window or a

@@ -1010,14 +1010,16 @@ pub fn appfault_selftest() {
     }
     // (1) #PF: xor eax,eax ; mov [rax],rax ; jmp $
     let pf: [u8; 7] = [0x31, 0xC0, 0x48, 0x89, 0x00, 0xEB, 0xFE];
-    // (2) loop: mov eax,58 (SYS_SBRK) ; mov edi,0x100000 ; syscall ; test rax,rax ; jns loop ; mov eax,2 ; mov edi,1 ; syscall ; jmp $
+    // (2) loop: mov eax,58 (SYS_SBRK) ; mov edi,0x100000 ; syscall ; test rax,rax ; jns loop ; mov eax,2 ; mov edi,EXIT_OOM ; syscall ; jmp $
+    // MEMROOM (SR10268): the cap refuses (-ENOMEM, the program runs on) and the program ends itself with EXIT_OOM, which
+    // the kernel reads as "closed by memory" while the refusal's burst is open: the free edge still says cause=oom.
     let oom: [u8; 31] = [
         0xB8, 0x3A, 0x00, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x10, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x79, 0xEF,
-        0xB8, 0x02, 0x00, 0x00, 0x00, 0xBF, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0xFE,
+        0xB8, 0x02, 0x00, 0x00, 0x00, 0xBF, 0x0C, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0xFE,
     ];
     // (3) mov eax,2 (SYS_EXIT) ; xor edi,edi ; syscall ; jmp $
     let ok: [u8; 11] = [0xB8, 0x02, 0x00, 0x00, 0x00, 0x31, 0xFF, 0x0F, 0x05, 0xEB, 0xFE];
-    const _: () = assert!(una_abi::SYS_SBRK == 0x3A && una_abi::SYS_EXIT == 2);
+    const _: () = assert!(una_abi::SYS_SBRK == 0x3A && una_abi::SYS_EXIT == 2 && una_abi::EXIT_OOM == 0x0C);
     let live0 = crate::arch::memory::xwin_live_pages();
     let pt0 = crate::arch::memory::xwin_pt_live();
     let runs: [(&str, &[u8]); 3] = [("appfault-pf", &pf), ("appfault-oom", &oom), ("appfault-exit", &ok)];
@@ -8766,3 +8768,605 @@ pub fn root_release(verdict: &str) {
     #[cfg(not(target_arch = "x86_64"))]
     let _ = verdict;
 }
+
+// =================================================================================================================
+// MEMROOM (SBRKCEIL §S10, CONDITIONS-R3 1/3/4; LEDGER SR10268, BP-ring3-20) — `tests memroom`. FILE TAIL.
+// Legs: (a) cap · (b) global alone · (c) global, a second program · (d) KDF charge (lumen builds) · (f) closed by
+// memory · (g) the listing window · (g2) the volumes' own windows · (h) the query bound. Leg (e) (the served short read)
+// is not built: it needs a 1 MiB file on the Pi lane's SD image (a hand boot without `if=sd` has no volume). One line:
+// `:: MEMROOM: cap=<r> global=<r> second=<r> kdf=<ok|fail|-> read=- oom=<ok|fail> list=<ok|fail> query=<ok|fail>
+//  leaked_kb=<n> cards=<n> -> PASS|FAIL ::`. Registered where the ring-3 boot fixtures register (x86 `u8x_launcher`,
+// aarch64 `u7_launcher`); under `tests-at-boot` it runs there.
+// =================================================================================================================
+
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+pub use memroom_t::memroom_selftest;
+#[cfg(target_arch = "x86_64")]
+pub use memroom_t::memroom_vol_late;
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+mod memroom_t {
+use alloc::format;
+use alloc::string::String as MrString;
+use alloc::vec::Vec as MrVec;
+
+#[cfg(target_arch = "aarch64")]
+core::arch::global_asm!(
+    ".section .rodata.memroom, \"a\"",
+    ".balign 4",
+    ".global __mr_hog_start", "__mr_hog_start:",
+    "1: movz x0, #0x10, lsl #16", "mov x8, #58", "svc #0", "tbz x0, #63, 1b",
+    "2: mov x8, #4", "svc #0", "b 2b",
+    ".global __mr_hog_end", "__mr_hog_end:",
+    ".global __mr_oom_start", "__mr_oom_start:",
+    "1: movz x0, #0x10, lsl #16", "mov x8, #58", "svc #0", "tbz x0, #63, 1b",
+    "mov x0, #12", "mov x8, #2", "svc #0",
+    "3: b 3b",
+    ".global __mr_oom_end", "__mr_oom_end:",
+    ".global __mr_ex1_start", "__mr_ex1_start:",
+    "1: movz x0, #0x10, lsl #16", "mov x8, #58", "svc #0", "tbz x0, #63, 1b",
+    "mov x0, #1", "mov x8, #2", "svc #0",
+    "3: b 3b",
+    ".global __mr_ex1_end", "__mr_ex1_end:",
+    ".global __mr_flt_start", "__mr_flt_start:",
+    "1: movz x0, #0x10, lsl #16", "mov x8, #58", "svc #0", "tbz x0, #63, 1b",
+    "mov x0, #0", "str x0, [x0]",
+    "3: b 3b",
+    ".global __mr_flt_end", "__mr_flt_end:",
+    ".global __mr_idle_start", "__mr_idle_start:",
+    "2: mov x8, #4", "svc #0", "b 2b",
+    ".global __mr_idle_end", "__mr_idle_end:",
+    ".text",
+);
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" {
+    static __mr_hog_start: u8;
+    static __mr_hog_end: u8;
+    static __mr_oom_start: u8;
+    static __mr_oom_end: u8;
+    static __mr_ex1_start: u8;
+    static __mr_ex1_end: u8;
+    static __mr_flt_start: u8;
+    static __mr_flt_end: u8;
+    static __mr_idle_start: u8;
+    static __mr_idle_end: u8;
+}
+
+/// A one-segment R+X ELF64 of `code` at the ELF window's base (`va`, `machine`): the ELF-window model on either arch.
+fn memroom_elf(code: &[u8], va: u64, machine: u16) -> MrVec<u8> {
+    const OFF: usize = 0x1000;
+    let mut img = alloc::vec![0u8; OFF + code.len()];
+    img[0..4].copy_from_slice(&[0x7F, b'E', b'L', b'F']);
+    img[4] = 2;
+    img[5] = 1;
+    img[6] = 1;
+    img[16..18].copy_from_slice(&2u16.to_le_bytes());
+    img[18..20].copy_from_slice(&machine.to_le_bytes());
+    img[20..24].copy_from_slice(&1u32.to_le_bytes());
+    img[24..32].copy_from_slice(&va.to_le_bytes());
+    img[32..40].copy_from_slice(&64u64.to_le_bytes());
+    img[52..54].copy_from_slice(&64u16.to_le_bytes());
+    img[54..56].copy_from_slice(&56u16.to_le_bytes());
+    img[56..58].copy_from_slice(&1u16.to_le_bytes());
+    let p = 64;
+    img[p..p + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    img[p + 4..p + 8].copy_from_slice(&5u32.to_le_bytes()); // R+X
+    img[p + 8..p + 16].copy_from_slice(&(OFF as u64).to_le_bytes());
+    img[p + 16..p + 24].copy_from_slice(&va.to_le_bytes());
+    img[p + 24..p + 32].copy_from_slice(&va.to_le_bytes());
+    img[p + 32..p + 40].copy_from_slice(&(code.len() as u64).to_le_bytes());
+    img[p + 40..p + 48].copy_from_slice(&0x1000u64.to_le_bytes());
+    img[p + 48..p + 56].copy_from_slice(&0x1000u64.to_le_bytes());
+    img[OFF..].copy_from_slice(code);
+    img
+}
+
+/// Leg (f2)'s fixture: SYS_SBRK 1 MiB until refused, then a store to address 0 (a fault inside the refused return).
+fn memroom_flt() -> MrVec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut v = alloc::vec![0xB8, 0x3A, 0x00, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x10, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x79, 0xEF];
+        v.extend_from_slice(&[0xC6, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0x01, 0xEB, 0xFE]); // mov byte [0], 1; jmp $
+        v
+    }
+    #[cfg(target_arch = "aarch64")]
+    { memroom_elf(unsafe { core::slice::from_raw_parts(&raw const __mr_flt_start, &raw const __mr_flt_end as usize - &raw const __mr_flt_start as usize) }, una_abi::USER_XWIN_VA_ARM, 183) }
+}
+
+/// Leg (e2)'s fixture: an ELF-window image that only yields (x86 `map_elf_model`; aarch64 `place`).
+fn memroom_idle_elf() -> MrVec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    { memroom_elf(&[0xB8, 0x04, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0xF7], una_abi::USER_XWIN_VA_X86, 62) }
+    #[cfg(target_arch = "aarch64")]
+    { memroom_elf(unsafe { core::slice::from_raw_parts(&raw const __mr_idle_start, &raw const __mr_idle_end as usize - &raw const __mr_idle_start as usize) }, una_abi::USER_XWIN_VA_ARM, 183) }
+}
+
+/// The three fixtures as launchable images: (hog: 1 MiB SYS_SBRK until refused, then yield forever; oom: then
+/// exit EXIT_OOM; ex1: then exit 1). x86: flat code (the ELF window's fixed model, as `appfault`); aarch64: a
+/// one-segment ELF64 at `USER_XWIN_VA_ARM` (the ELF-window model, where SYS_SBRK lives).
+fn memroom_images() -> [MrVec<u8>; 3] {
+    #[cfg(target_arch = "x86_64")]
+    {
+        const _: () = assert!(una_abi::SYS_SBRK == 0x3A && una_abi::SYS_YIELD == 4 && una_abi::SYS_EXIT == 2 && una_abi::EXIT_OOM == 0x0C);
+        let grow: [u8; 17] = [0xB8, 0x3A, 0x00, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x10, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x79, 0xEF];
+        let hold: [u8; 9] = [0xB8, 0x04, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0xF7];
+        let exit = |st: u8| [0xB8, 0x02, 0x00, 0x00, 0x00, 0xBF, st, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0xFE];
+        let cat = |b: &[u8]| { let mut v = grow.to_vec(); v.extend_from_slice(b); v };
+        [cat(&hold), cat(&exit(0x0C)), cat(&exit(0x01))]
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let blob = |a: *const u8, b: *const u8| unsafe { core::slice::from_raw_parts(a, b as usize - a as usize) };
+        let elf = |code: &[u8]| memroom_elf(code, una_abi::USER_XWIN_VA_ARM, 183);
+        [
+            elf(blob(&raw const __mr_hog_start, &raw const __mr_hog_end)),
+            elf(blob(&raw const __mr_oom_start, &raw const __mr_oom_end)),
+            elf(blob(&raw const __mr_ex1_start, &raw const __mr_ex1_end)),
+        ]
+    }
+}
+
+/// Launch `img`: `(pid, bg handle, usermem slot)`.
+fn memroom_launch(img: &[u8], tag: &'static str) -> Option<(u64, u64, usize)> {
+    match crate::arch::syscall::spawn_user_image_bg_argv(img, &[tag]) {
+        Ok((pid, h, _)) => Some((pid, h, crate::usermem::last_begun())),
+        Err(why) => {
+            serial_println!("[memroom] run={} refused={}", tag, why);
+            None
+        }
+    }
+}
+
+/// Wait (<= 3 s, yielding) until slot `s` has a refusal.
+fn memroom_wait_refused(s: usize) -> bool {
+    let dl = crate::arch::ms() + 3_000;
+    while crate::usermem::refusals(s) == 0 && crate::arch::ms() < dl {
+        crate::arch::sched::yield_now();
+    }
+    crate::usermem::refusals(s) > 0
+}
+
+/// Wait (<= 3 s) for `pid` to end; kill it past that. Reaps.
+fn memroom_end(pid: u64, h: u64) {
+    use crate::arch::syscall::BgPoll;
+    let dl = crate::arch::ms() + 3_000;
+    while matches!(crate::arch::syscall::bg_poll(pid, false), BgPoll::Running) && crate::arch::ms() < dl {
+        crate::arch::sched::yield_now();
+    }
+    if matches!(crate::arch::syscall::bg_poll(pid, false), BgPoll::Running) {
+        let _ = crate::arch::syscall::bg_kill(pid, h);
+    }
+    let _ = crate::arch::syscall::bg_poll(pid, true);
+    let dl = crate::arch::ms() + 500;
+    while crate::arch::ms() < dl {
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// Kill a holding fixture now.
+fn memroom_kill(pid: u64, h: u64) {
+    let _ = crate::arch::syscall::bg_kill(pid, h);
+    let _ = crate::arch::syscall::bg_poll(pid, true);
+    let dl = crate::arch::ms() + 500;
+    while crate::arch::ms() < dl {
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// Leg (g)/(h)'s volume: 100,000 names / hits, generated, never stored. Its `list_window` and `query_limited`
+/// stream (as UnaFS's `query_limited` and a visiting backend do); `read_dir` and `query` build the whole set (the
+/// paths the mutations route back through).
+struct MemroomVol;
+const MEMROOM_N: u64 = 100_000;
+fn memroom_name(i: u64, b: &mut [u8; 24]) -> &str {
+    let n = crate::usermem::fill(b, format_args!("f{:06}", i));
+    core::str::from_utf8(&b[..n]).unwrap_or("")
+}
+impl crate::fs::vfs::VfsBackend for MemroomVol {
+    fn volume_name(&self) -> &str { "memroom" }
+    fn read_dir(&self, _rel: &str) -> Result<MrVec<crate::fs::vfs::DirEnt>, crate::fs::vfs::VfsError> {
+        let mut b = [0u8; 24];
+        Ok((0..MEMROOM_N).map(|i| crate::fs::vfs::DirEnt { name: MrString::from(memroom_name(i, &mut b)), kind: crate::fs::vfs::NodeKind::File, size: 0, mtime: None }).collect())
+    }
+    fn stat(&self, _rel: &str) -> Result<crate::fs::vfs::Stat, crate::fs::vfs::VfsError> {
+        Ok(crate::fs::vfs::Stat { kind: crate::fs::vfs::NodeKind::Dir, size: 0, id: None, mtime: None })
+    }
+    fn read(&self, _rel: &str, _o: u64, _l: usize) -> Result<MrVec<u8>, crate::fs::vfs::VfsError> { Err(crate::fs::vfs::VfsError::IsADirectory) }
+    fn authorize_read(&self, _rel: &str, _p: &str) -> Result<(), crate::fs::vfs::VfsError> { Ok(()) }
+    fn volume_id(&self) -> Option<u64> { None }
+    fn list_window(&self, _rel: &str, off: u64, cap: usize, out: &mut MrVec<u8>) -> Result<(), crate::fs::vfs::VfsError> {
+        let mut w = crate::fs::vfs::ListWindow::new(off, cap, out)?;
+        let mut b = [0u8; 24];
+        for i in 0..MEMROOM_N {
+            if w.push(memroom_name(i, &mut b), crate::fs::vfs::NodeKind::File) {
+                break;
+            }
+        }
+        Ok(())
+    }
+    fn query(&self, _e: &str, _p: &str) -> Result<MrVec<(u64, MrString)>, crate::fs::vfs::VfsError> {
+        let mut b = [0u8; 24];
+        Ok((0..MEMROOM_N).map(|i| (i, format!("/{}", memroom_name(i, &mut b)))).collect())
+    }
+    fn query_limited(&self, _e: &str, _p: &str, limit: usize) -> Result<(MrVec<(u64, MrString)>, bool), crate::fs::vfs::VfsError> {
+        let n = (MEMROOM_N as usize).min(limit);
+        let mut v = MrVec::new();
+        v.try_reserve_exact(n).map_err(|_| crate::fs::vfs::VfsError::Backend("nomem"))?;
+        let mut b = [0u8; 24];
+        for i in 0..n as u64 {
+            v.push((i, format!("/{}", memroom_name(i, &mut b))));
+        }
+        Ok((v, MEMROOM_N as usize > limit))
+    }
+}
+
+/// (g2) a scratch directory's entry names: `n` files, names of `base..base + spread` bytes (so a FAT name takes a varying
+/// run of LFN slots and a UnaFS entry a varying record length).
+fn memroom_vol_name(i: usize, base: usize, spread: usize) -> MrString {
+    let mut s = format!("mr-g2-{:04}-", i);
+    while s.len() < base + (i * 7) % spread.max(1) {
+        s.push((b'a' + (s.len() % 26) as u8) as char);
+    }
+    s
+}
+
+fn memroom_vol_clean(mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) {
+    let k = crate::fs::vfs::KERNEL_PRINCIPAL;
+    if mt.stat(dir).is_err() {
+        return;
+    }
+    for i in 0..n {
+        let _ = mt.unlink(&format!("{}/{}", dir, memroom_vol_name(i, base, spread)), k);
+    }
+    let _ = mt.remove_dir(dir, k);
+}
+
+/// (g2) make `dir` with `n` files (after clearing what an interrupted run left).
+fn memroom_vol_fixture(mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) -> Result<(), &'static str> {
+    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
+    memroom_vol_clean(mt, dir, n, base, spread);
+    mt.create(dir, NodeKind::Dir, K).map_err(|_| "mkdir")?;
+    for i in 0..n {
+        mt.create(&format!("{}/{}", dir, memroom_vol_name(i, base, spread)), NodeKind::File, K).map_err(|_| "create")?;
+    }
+    Ok(())
+}
+
+/// (g2) REVIEW-1c05f9fb5 condition 5: `dir` through the backend's own `list_window` (`list_window_as`) against the old
+/// body, `listing_window(list_as(..))`, byte for byte:
+/// - every window of `SMALL` bytes paged from 0 (each window edge, names cut mid-way), summing to the whole listing;
+/// - `PATH_IO_MAX` windows at 0, at the edge `SMALL` and either side of it, at the last byte and at the end.
+/// A control (the window one byte on, against the window at 0) must DIFFER, so the comparison can fail.
+/// `(entries, listing bytes, windows compared)`.
+fn memroom_vol_cmp(mt: &crate::fs::vfs::MountTable, dir: &str) -> Result<(usize, usize, usize), &'static str> {
+    use crate::fs::vfs::{listing_window, KERNEL_PRINCIPAL as K};
+    const SMALL: usize = 61;
+    let ents = mt.list_as(dir, K).map_err(|_| "old-list")?;
+    let len = listing_window(&ents, 0, usize::MAX).len();
+    let mut windows = 0usize;
+    let mut off = 0usize;
+    loop {
+        let got = mt.list_window_as(dir, K, off as u64, SMALL).map_err(|_| "new-list")?;
+        windows += 1;
+        if got != listing_window(&ents, off as u64, SMALL) {
+            return Err("page-differs");
+        }
+        if got.is_empty() {
+            break;
+        }
+        off += got.len();
+    }
+    if off != len {
+        return Err("pages-short");
+    }
+    let big = una_abi::PATH_IO_MAX;
+    for o in [0, SMALL - 1, SMALL, SMALL + 1, len.saturating_sub(1), len] {
+        let got = mt.list_window_as(dir, K, o as u64, big).map_err(|_| "new-list")?;
+        windows += 1;
+        if got != listing_window(&ents, o as u64, big) {
+            return Err("window-differs");
+        }
+    }
+    let shifted = mt.list_window_as(dir, K, 1, SMALL).map_err(|_| "new-list")?;
+    if len > 1 && shifted == listing_window(&ents, 0, SMALL) {
+        return Err("control-equal");
+    }
+    Ok((ents.len(), len, windows))
+}
+
+/// (g2) one backend's half: build the fixture, compare, clean up; the verdict word, and one line.
+fn memroom_vol_leg(fs: &str, mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) -> &'static str {
+    let r = memroom_vol_fixture(mt, dir, n, base, spread).and_then(|_| memroom_vol_cmp(mt, dir));
+    memroom_vol_clean(mt, dir, n, base, spread);
+    match r {
+        Ok((e, b, w)) => {
+            serial_println!("[memroom] leg=vol fs={} dir={} entries={} bytes={} windows={} equal=true control=differs", fs, dir, e, b, w);
+            "ok"
+        }
+        Err(why) => {
+            serial_println!("[memroom] leg=vol fs={} dir={} -> FAIL reason={}", fs, dir, why);
+            "FAIL"
+        }
+    }
+}
+
+/// (g2) the FAT half: `/MRG2DIR` with 40 names of 11..50 bytes on the Default source, mounted at `/` of its own table —
+/// a run of LFN slots each, so the directory spans several sectors and clusters. `-` = no FAT volume now.
+fn memroom_vol_fat() -> &'static str {
+    if crate::fs::fat::mount().is_err() {
+        serial_println!("[memroom] leg=vol fs=fat -> SKIP reason=no-fat-volume");
+        return "-";
+    }
+    let mut mt = crate::fs::vfs::MountTable::new();
+    mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::FatBackend::new("fat", crate::fs::vfs::KERNEL_PRINCIPAL, true)));
+    memroom_vol_leg("fat", &mt, "/MRG2DIR", 40, 11, 40)
+}
+
+/// (g2) the UnaFS half: `/memroom-g2` with 300 names of 230..246 bytes, so the directory's record passes `ls_visit`'s
+/// 64 KiB piece. `-` = no UnaFS volume, or a build without it.
+fn memroom_vol_una() -> &'static str {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        if crate::fs::unafs::locate().is_err() {
+            serial_println!("[memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-volume");
+            return "-";
+        }
+        let mut mt = crate::fs::vfs::MountTable::new();
+        mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::NativeBackend::new("native")));
+        return memroom_vol_leg("unafs", &mt, "/memroom-g2", 300, 230, 17);
+    }
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    {
+        serial_println!("[memroom] leg=vol fs=unafs -> SKIP reason=no-unafs-build");
+        "-"
+    }
+}
+
+/// (g2) x86: set by a `tests memroom` whose FAT half found no volume; `fat::probe_once` runs it once the volume mounts.
+#[cfg(target_arch = "x86_64")]
+static MR_VOL_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// (g2) the owed FAT half, from `fat::probe_once` (the main loop, no storage lock held). Nothing unless the battery ran
+/// and skipped it, so a boot without the battery writes nothing.
+#[cfg(target_arch = "x86_64")]
+pub fn memroom_vol_late() {
+    if MR_VOL_OWED.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        let v = memroom_vol_fat();
+        serial_println!(":: MEMROOM: vol=fat:{} (after the FAT mount) -> {} ::", v, if v == "ok" { "PASS" } else { "FAIL" });
+    }
+}
+
+/// The model listing's bytes `[off, off + cap)`, recomputed entry by entry (no copy of the whole listing).
+fn memroom_model_eq(got: &[u8], off: u64, cap: usize) -> bool {
+    let (mut pos, mut k) = (0u64, 0usize);
+    let mut b = [0u8; 24];
+    for i in 0..MEMROOM_N {
+        let name = memroom_name(i, &mut b);
+        for &c in name.as_bytes().iter().chain(b"\n".iter()) {
+            if pos >= off && k < cap {
+                if got.get(k) != Some(&c) {
+                    return false;
+                }
+                k += 1;
+            }
+            pos += 1;
+        }
+        if k == cap {
+            break;
+        }
+    }
+    k == got.len()
+}
+
+static MR_HOLDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static MR_HELD_RUN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The kill leg's kernel task: holds one PENDING grant on each pool for slot `s` (and, on lumen builds, the KDF run's
+/// lock with its guard never dropped), then runs until killed — spinning on x86 (retired at a preemption), yielding
+/// on aarch64 (a kill boundary).
+fn memroom_holder(s: usize) {
+    use crate::usermem::{self as um, Ask, Pool, What};
+    let a = um::ask(Ask { slot: s, pool: Pool::Heap, bytes: 1 << 20, kernel_extra: 0, limit: u64::MAX, what: What::Read });
+    let b = um::ask(Ask { slot: s, pool: Pool::Frames, bytes: 1 << 20, kernel_extra: 0, limit: u64::MAX, what: What::Read });
+    #[cfg(feature = "lumen")]
+    MR_HELD_RUN.store(crate::keyring::test_hold_run_forever(), core::sync::atomic::Ordering::Release);
+    MR_HOLDING.store(a.is_ok() && b.is_ok(), core::sync::atomic::Ordering::Release);
+    let _held = (a, b);
+    loop {
+        #[cfg(target_arch = "x86_64")]
+        core::hint::spin_loop();
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// Spawn the holder for slot `s`, wait until it holds, kill it, wait for the reap. `true` = held and reaped.
+fn memroom_kill_holder(s: usize) -> bool {
+    use core::sync::atomic::Ordering::Acquire;
+    MR_HOLDING.store(false, core::sync::atomic::Ordering::Release);
+    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+    #[cfg(target_arch = "x86_64")]
+    {
+        let kill = alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new());
+        let tid = crate::arch::sched::spawn_stack_killable("memroom-hold", memroom_holder, s, cpu, crate::arch::sched::PRIO_NORMAL, 16 * 1024, kill.clone());
+        let t0 = crate::arch::ms();
+        while !MR_HOLDING.load(Acquire) && crate::arch::ms() - t0 < 2_000 {
+            crate::arch::sched::sleep_ms(2);
+        }
+        let held = MR_HOLDING.load(Acquire);
+        kill.request();
+        let t0 = crate::arch::ms();
+        while !kill.is_reaped() && crate::arch::ms() - t0 < 3_000 {
+            crate::arch::sched::sleep_ms(2);
+        }
+        let _ = tid;
+        held && kill.is_reaped()
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let tid = crate::arch::sched::spawn("memroom-hold", memroom_holder, s, cpu);
+        let t0 = crate::arch::ms();
+        while !MR_HOLDING.load(Acquire) && crate::arch::ms() - t0 < 2_000 {
+            crate::arch::sched::yield_now();
+        }
+        let held = MR_HOLDING.load(Acquire);
+        let Some(t) = crate::arch::sched::kill(tid, 0) else { return false };
+        let t0 = crate::arch::ms();
+        while !crate::arch::sched::kill_confirmed(&t) && crate::arch::ms() - t0 < 3_000 {
+            crate::arch::sched::yield_now();
+        }
+        let ok = crate::arch::sched::kill_confirmed(&t);
+        crate::arch::sched::kill_release(t);
+        held && ok
+    }
+}
+
+pub fn memroom_selftest() {
+    use crate::usermem as um;
+    const MIB: u64 = 1 << 20;
+    let p = um::program_pool();
+    let [hog, oom, ex1] = memroom_images();
+    let leak0 = um::leaked();
+    let cards0 = um::cards();
+    let drift0 = um::drift(); // REVIEW-0f144c0c4 N1: no book drift across the whole test
+    let word = |ok: bool| if ok { "ok" } else { "FAIL" };
+    // (a) cap: the slot's one-shot 4 MiB cap.
+    um::cap_next(4 * MIB);
+    let cap = match memroom_launch(&hog, "memroom-cap") {
+        Some((pid, h, s)) => {
+            let refused = memroom_wait_refused(s);
+            let (why, held) = (um::last_why(s), um::held(s, p));
+            serial_println!("[memroom] leg=cap slot={} refused={} reason={} held_kb={}", s, refused, why, held >> 10);
+            memroom_kill(pid, h);
+            refused && why == "cap" && held <= 4 * MIB
+        }
+        None => false,
+    };
+    um::cap_next(0);
+    // (b) global, alone, on a 16 MiB virtual pool armed over what is held now; (c) a second program meanwhile.
+    let h0 = um::held_total(p);
+    let k = um::kernel_held(p);
+    um::pool_limit_next(p, 16 * MIB);
+    let (mut global, mut second) = (false, false);
+    if let Some((pa, ha, sa)) = memroom_launch(&hog, "memroom-a") {
+        let refused = memroom_wait_refused(sa);
+        let (why, held) = (um::last_why(sa), um::held(sa, p));
+        let want = (16 * MIB).saturating_sub(k) / 2;
+        serial_println!("[memroom] leg=global slot={} refused={} reason={} held_kb={} want_kb={} others_kb={} k_kb={}", sa, refused, why, held >> 10, want >> 10, h0 >> 10, k >> 10);
+        global = refused && why == "global" && held + 2 * MIB + h0 >= want && held <= want + MIB;
+        if let Some((pb, hb, sb)) = memroom_launch(&hog, "memroom-b") {
+            let refused = memroom_wait_refused(sb);
+            let (why, held) = (um::last_why(sb), um::held(sb, p));
+            serial_println!("[memroom] leg=second slot={} refused={} reason={} held_kb={}", sb, refused, why, held >> 10);
+            second = refused && why == "global" && held < MIB;
+            memroom_kill(pb, hb);
+        }
+        memroom_kill(pa, ha);
+    }
+    um::pool_limit_next(p, 0);
+    // (d) the KDF charge: a non-fulfiller SYS_KDF body of m = KDF_M_KIB_MIN on a heap pool of m is refused `global`.
+    #[cfg(feature = "lumen")]
+    let kdf = {
+        let m = una_abi::KDF_M_KIB_MIN;
+        let mut req = alloc::vec![0u8; una_abi::KDF_HDR_LEN + 8 + 16];
+        let n = una_abi::kdf_request(m, una_abi::KDF_T_MIN, 1, b"memroom!", &[0x4Du8; 16], &mut req).unwrap_or(0);
+        um::pool_limit_next(um::Pool::Heap, m as u64 * 1024);
+        let r = crate::keyring::kdf_for(&req[..n], um::SLOT_NONE, false);
+        um::pool_limit_next(um::Pool::Heap, 0);
+        let why = um::last_why(um::SLOT_NONE);
+        serial_println!("[memroom] leg=kdf m_kib={} r={} reason={}", m, match r { Ok(_) => 0, Err(e) => e }, why);
+        if matches!(r, Err(e) if e == una_abi::ENOMEM) && why == "global" { "ok" } else { "FAIL" }
+    };
+    #[cfg(not(feature = "lumen"))]
+    let kdf = "-";
+    // (f) closed by memory: EXIT_OOM while the burst is open is oom; exit 1 after a refusal is not.
+    let oom_ok = {
+        let e0 = um::oom_ends();
+        um::cap_next(2 * MIB);
+        let one = memroom_launch(&oom, "memroom-oom").map(|(pid, h, _)| memroom_end(pid, h)).is_some();
+        let e1 = um::oom_ends();
+        um::cap_next(2 * MIB);
+        let two = memroom_launch(&ex1, "memroom-exit1").map(|(pid, h, _)| memroom_end(pid, h)).is_some();
+        um::cap_next(0);
+        let e2 = um::oom_ends();
+        serial_println!("[memroom] leg=oom launched={}/{} oom_exit_oom={} oom_exit_1={}", one as u8, two as u8, e1 - e0, e2 - e1);
+        // (f2) REVIEW-4b8110515 condition 11: a FAULT inside the refused return is closed by memory too.
+        um::cap_next(2 * MIB);
+        let three = memroom_launch(&memroom_flt(), "memroom-fault").map(|(pid, h, _)| memroom_end(pid, h)).is_some();
+        um::cap_next(0);
+        let e3 = um::oom_ends();
+        serial_println!("[memroom] leg=fault launched={} oom_fault={}", three as u8, e3 - e2);
+        one && two && three && e1 - e0 == 1 && e2 - e1 == 0 && e3 - e2 == 1
+    };
+    // (e2) REVIEW-0f144c0c4 N1/7: an ELF-window program's image, stack and tables are held by its slot while it runs,
+    // and its end releases them with no drift.
+    let elf_ok = {
+        let d0 = um::drift();
+        let th0 = um::held_total(p);
+        match memroom_launch(&memroom_idle_elf(), "memroom-elf") {
+            Some((pid, h, s)) => {
+                let held = um::held(s, p);
+                memroom_kill(pid, h);
+                let (d1, th1) = (um::drift(), um::held_total(p));
+                serial_println!("[memroom] leg=elf slot={} held_kb={} drift={} total_before_kb={} total_after_kb={}", s, held >> 10, d1 - d0, th0 >> 10, th1 >> 10);
+                held >= 3 * 4096 && d1 == d0 && th1 == th0
+            }
+            None => false,
+        }
+    };
+    // (g) the listing window and (h) the query bound, over a 100,000-entry volume, measured by the heap high-water.
+    let mut mt = crate::fs::vfs::MountTable::new();
+    mt.mount("/", alloc::boxed::Box::new(MemroomVol));
+    let (off, wcap) = (512 * 1024u64, una_abi::PATH_IO_MAX); // the 100,000 names are 800,000 bytes: a window well inside it
+    let base = crate::allocator::heap_high_reset();
+    let got = mt.list_window_as("/", "system", off, wcap);
+    let rise_g = crate::allocator::heap_high().saturating_sub(base);
+    let list = matches!(&got, Ok(b) if b.len() == wcap && memroom_model_eq(b, off, wcap)) && rise_g < 2 * wcap + 64 * 1024;
+    serial_println!("[memroom] leg=list off={} cap={} got={} rise_kb={}", off, wcap, got.as_ref().map_or(0, |b| b.len()), rise_g >> 10);
+    drop(got);
+    let qcap = una_abi::ATTR_OUT_MAX;
+    let base = crate::allocator::heap_high_reset();
+    let q = mt.query_limited("k == 1", "system", qcap / crate::fs::attrsys::QUERY_HIT_MIN);
+    let rise_h = crate::allocator::heap_high().saturating_sub(base);
+    let query = matches!(&q, Ok((_, true))) && (rise_h as u64) < 2 * qcap as u64 + 64 * 1024;
+    serial_println!("[memroom] leg=query cap={} hits={} more={} rise_kb={}", qcap, q.as_ref().map_or(0, |v| v.0.len()), q.as_ref().map_or(false, |v| v.1), rise_h >> 10);
+    drop(q);
+    drop(mt);
+    // (g2) the kernel's FAT and UnaFS `list_window` overrides on this lane's volumes. The x86 lane's FAT is the USB stick,
+    // which the main loop brings up only after this battery: a FAT half skipped here is owed to `memroom_vol_late`.
+    let vol_fat = memroom_vol_fat();
+    #[cfg(target_arch = "x86_64")]
+    MR_VOL_OWED.store(vol_fat == "-", core::sync::atomic::Ordering::Release);
+    let vol_una = memroom_vol_una();
+    // (k) REVIEW B1/B2: a task killed while it holds a pending grant on each pool (and, on lumen builds, the KDF run):
+    // after its slot ends, held_total, the pending totals and K are back at their values before the leg, and the run
+    // is free again.
+    let kill = {
+        let base = [um::held_total(um::Pool::Heap), um::held_total(um::Pool::Frames), um::pending_total(um::Pool::Heap), um::pending_total(um::Pool::Frames), um::kernel_held(um::Pool::Heap), um::kernel_held(um::Pool::Frames)];
+        match memroom_launch(&hog, "memroom-kill") {
+            Some((pid, h, s)) => {
+                let _ = memroom_wait_refused(s); // the hog holds at its refusal (window or global), then yields
+                let reaped = memroom_kill_holder(s);
+                let mid = um::pending_total(um::Pool::Heap);
+                memroom_kill(pid, h);
+                let after = [um::held_total(um::Pool::Heap), um::held_total(um::Pool::Frames), um::pending_total(um::Pool::Heap), um::pending_total(um::Pool::Frames), um::kernel_held(um::Pool::Heap), um::kernel_held(um::Pool::Frames)];
+                let run = !MR_HELD_RUN.load(core::sync::atomic::Ordering::Acquire) || {
+                    #[cfg(feature = "lumen")]
+                    { crate::keyring::test_run_free() }
+                    #[cfg(not(feature = "lumen"))]
+                    { true }
+                };
+                serial_println!("[memroom] leg=kill reaped={} pend_mid_kb={} before={:?} after={:?} run_held={} run_free={}", reaped, mid >> 10, base.map(|v| v >> 10), after.map(|v| v >> 10), MR_HELD_RUN.load(core::sync::atomic::Ordering::Acquire), run);
+                reaped && after == base && run
+            }
+            None => false,
+        }
+    };
+    let leaked_kb = (um::leaked() - leak0) >> 10;
+    let drift = um::drift() - drift0;
+    let ok = cap && global && second && kdf != "FAIL" && oom_ok && elf_ok && list && vol_fat != "FAIL" && vol_una != "FAIL" && query && kill && leaked_kb == 0 && drift == 0;
+    serial_println!(
+        ":: MEMROOM: cap={} global={} second={} kdf={} read=- oom={} elf={} list={} vol=fat:{},unafs:{} query={} kill={} leaked_kb={} drift={} cards={} pool={} -> {} ::",
+        word(cap), word(global), word(second), kdf, word(oom_ok), word(elf_ok), word(list), vol_fat, vol_una, word(query), word(kill), leaked_kb, drift, um::cards() - cards0, p.word(), if ok { "PASS" } else { "FAIL" }
+    );
+}
+} // mod memroom_t

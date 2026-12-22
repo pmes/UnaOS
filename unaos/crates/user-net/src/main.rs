@@ -232,7 +232,7 @@ pub extern "C" fn _start() -> ! {
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: NETRING3: panic ::\n");
-    exit(3)
+    exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 
 /// EXECNAME (B322, R82): this program's launch declaration — a console program (no SYS_WIN_CREATE): a bare `net` runs in the foreground like `run`.

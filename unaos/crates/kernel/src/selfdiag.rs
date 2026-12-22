@@ -365,8 +365,7 @@ pub fn tree_root(mt: &MountTable) -> Option<String> {
 /// file verbs. Names are what the directory holds — the medium's authority, so Holocron's `SecretList` has no
 /// index file to drift from it.
 fn list_dir(mt: &MountTable, path: &str, caller: &str, off: u64, cap: usize) -> Result<(Vec<u8>, i64), i64> {
-    let ents = mt.list_as(path, caller).map_err(|e| errno(&e))?;
-    let out = crate::fs::vfs::listing_window(&ents, off, cap);
+    let out = mt.list_window_as(path, caller, off, cap).map_err(|e| errno(&e))?; // MEMROOM (D1): never the whole directory
     let n = out.len() as i64;
     Ok((out, n))
 }

@@ -20,8 +20,23 @@ use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const MIN_SHIFT: u32 = 4;
+/// The top class of [`SizeClassHeap::sbrk`] (8 MiB). MEMROOM (SBRKCEIL §S5, R8): Stria's and Aether's private copies of
+/// this heap moved here; Stria's top class is 32 MiB ([`SizeClassHeap::sbrk_top`]`(TOP_SHIFT)`), so the free lists hold
+/// up to `TOP_SHIFT` and each heap refuses above its own `max_shift`.
 const MAX_SHIFT: u32 = 23;
-const CLASSES: usize = (MAX_SHIFT - MIN_SHIFT + 1) as usize;
+/// The largest top class any program asks for (32 MiB, Stria).
+pub const TOP_SHIFT: u32 = 25;
+const CLASSES: usize = (TOP_SHIFT - MIN_SHIFT + 1) as usize;
+
+/// MEMROOM (CONDITIONS-R3 5): set when this heap's `alloc` returns null, cleared by the next non-null `alloc` — so a
+/// panic that follows an allocation failure ends the program with `EXIT_OOM`, and a HANDLED failure (a `try_reserve`
+/// that fell back) followed by any later allocation does not.
+static ALLOC_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// The `SYS_EXIT` status a panic handler uses: `una_abi::EXIT_OOM` when the last allocation failed, else `default`.
+pub fn exit_status(default: u64) -> u64 {
+    if ALLOC_FAILED.load(Ordering::Acquire) { una_abi::EXIT_OOM } else { default }
+}
 const MAX_ALIGN: usize = 4096;
 /// The least the region grows by (fewer SYS_SBRK calls).
 const GROW_MIN: usize = 64 * 1024;
@@ -48,10 +63,13 @@ struct Inner {
     /// Bytes currently handed out (by class size), and the peak — for the program's wire line.
     live: usize,
     peak: usize,
+    /// Bytes sitting in the free lists (by class size) — with the bump tail, what the heap can hand out without SYS_SBRK.
+    listed: usize,
 }
 
 pub struct SizeClassHeap<G: Grow> {
     lock: AtomicBool,
+    max_shift: u32,
     inner: UnsafeCell<Inner>,
     grow: G,
 }
@@ -66,16 +84,27 @@ impl SizeClassHeap<Sbrk> {
     pub const fn sbrk() -> Self {
         Self::new(Sbrk)
     }
+    /// The same heap with a larger top class (`shift` <= [`TOP_SHIFT`]): Stria's 32 MiB.
+    pub const fn sbrk_top(shift: u32) -> Self {
+        let mut h = Self::new(Sbrk);
+        h.max_shift = if shift > TOP_SHIFT { TOP_SHIFT } else { shift };
+        h
+    }
 }
 
+#[cfg(test)]
 fn class_of(l: &Layout) -> Option<usize> {
+    class_upto(l, MAX_SHIFT)
+}
+
+fn class_upto(l: &Layout, max_shift: u32) -> Option<usize> {
     if l.align() > MAX_ALIGN {
         return None;
     }
     let need = l.size().max(l.align()).max(1 << MIN_SHIFT);
     let size = need.checked_next_power_of_two()?;
     let shift = size.trailing_zeros();
-    if shift > MAX_SHIFT {
+    if shift > max_shift {
         return None;
     }
     Some((shift - MIN_SHIFT) as usize)
@@ -87,7 +116,7 @@ const fn class_size(c: usize) -> usize {
 
 impl<G: Grow> SizeClassHeap<G> {
     pub const fn new(grow: G) -> Self {
-        SizeClassHeap { lock: AtomicBool::new(false), inner: UnsafeCell::new(Inner { free: [null_mut(); CLASSES], top: 0, end: 0, live: 0, peak: 0 }), grow }
+        SizeClassHeap { lock: AtomicBool::new(false), max_shift: MAX_SHIFT, inner: UnsafeCell::new(Inner { free: [null_mut(); CLASSES], top: 0, end: 0, live: 0, peak: 0, listed: 0 }), grow }
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Inner, &G) -> R) -> R {
@@ -105,11 +134,44 @@ impl<G: Grow> SizeClassHeap<G> {
         self.with(|i, _| (i.live, i.peak))
     }
 
+    /// MEMROOM (SBRKCEIL R8): bytes the heap holds and has not handed out — the free lists plus the bump tail. A
+    /// class block serves only its own class, so this is an upper bound on one allocation's success, not a promise.
+    pub fn spare(&self) -> usize {
+        self.with(|i, _| i.listed + (i.end - i.top))
+    }
+
+    /// MEMROOM (SBRKCEIL R8): grow the region by up to `bytes` now (a program's working set at start), halving the ask
+    /// on a refusal down to `GROW_MIN`; the bytes gotten (0 = refused). Memory not contiguous with the old region
+    /// starts a fresh one, as `take` does: the old bump tail `[top, end)` is then dropped — never handed out, never
+    /// listed, and no longer counted by [`spare`](Self::spare). It is at most one grow's worth (third review 7).
+    /// SYS_SBRK returns the old break, so a grow follows the last one unless something else in the program moved the
+    /// break in between; at start, before the first grow, the tail is empty and nothing is dropped.
+    pub fn try_grow(&self, bytes: usize) -> usize {
+        self.with(|i, g| {
+            let mut want = bytes.max(GROW_MIN);
+            loop {
+                let p = g.grow(want) as usize;
+                if p != 0 {
+                    if p != i.end {
+                        i.top = p;
+                    }
+                    i.end = p + want;
+                    return want;
+                }
+                if want <= GROW_MIN {
+                    return 0;
+                }
+                want = (want / 2).max(GROW_MIN);
+            }
+        })
+    }
+
     fn take(i: &mut Inner, g: &G, c: usize) -> *mut u8 {
         let head = i.free[c];
         if !head.is_null() {
             // SAFETY: a free block's first word is the next pointer we stored in `put`.
             i.free[c] = unsafe { *(head as *mut *mut u8) };
+            i.listed -= class_size(c);
             return head;
         }
         let size = class_size(c);
@@ -139,14 +201,19 @@ impl<G: Grow> SizeClassHeap<G> {
         // SAFETY: the block is at least 16 bytes and pointer-aligned (class >= 16, aligned >= 16).
         unsafe { *(p as *mut *mut u8) = i.free[c] };
         i.free[c] = p;
+        i.listed += class_size(c);
     }
 }
 
 unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let Some(c) = class_of(&l) else { return null_mut() };
+        let Some(c) = class_upto(&l, self.max_shift) else {
+            ALLOC_FAILED.store(true, Ordering::Release);
+            return null_mut();
+        };
         self.with(|i, g| {
             let p = Self::take(i, g, c);
+            ALLOC_FAILED.store(p.is_null(), Ordering::Release);
             if !p.is_null() {
                 i.live += class_size(c);
                 i.peak = i.peak.max(i.live);
@@ -156,7 +223,7 @@ unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     }
 
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        let Some(c) = class_of(&l) else { return };
+        let Some(c) = class_upto(&l, self.max_shift) else { return };
         self.with(|i, _| {
             i.live -= class_size(c);
             Self::put(i, c, p)
@@ -164,9 +231,12 @@ unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     }
 
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
-        let Some(old) = class_of(&l) else { return null_mut() };
+        let Some(old) = class_upto(&l, self.max_shift) else { return null_mut() };
         let Ok(nl) = Layout::from_size_align(new_size, l.align()) else { return null_mut() };
-        let Some(new) = class_of(&nl) else { return null_mut() };
+        let Some(new) = class_upto(&nl, self.max_shift) else {
+            ALLOC_FAILED.store(true, Ordering::Release);
+            return null_mut();
+        };
         if new == old {
             return p;
         }
@@ -278,6 +348,58 @@ mod tests {
     }
 
     #[test]
+    fn try_grow_and_spare_count_what_is_not_handed_out() {
+        let h = arena(1 << 20);
+        assert_eq!(h.spare(), 0);
+        assert_eq!(h.try_grow(256 * 1024), 256 * 1024);
+        assert_eq!(h.spare(), 256 * 1024);
+        unsafe {
+            let l = Layout::from_size_align(1000, 8).unwrap();
+            let p = h.alloc(l);
+            assert!(!p.is_null());
+            assert_eq!(h.spare(), 256 * 1024 - 1024, "served from the grown tail, no SYS_SBRK");
+            assert_eq!(h.grow.calls.get(), 1);
+            h.dealloc(p, l);
+            assert_eq!(h.spare(), 256 * 1024, "the freed block is listed");
+        }
+        // Past the arena: the ask halves down to what is left.
+        assert_eq!(h.try_grow(1 << 20), 512 * 1024);
+        assert_eq!(h.try_grow(1 << 20), 256 * 1024);
+        assert_eq!(h.try_grow(1 << 20), 0);
+    }
+
+    /// MEMROOM (SBRKCEIL R8, third review 1): Holocron's request gate admits a request when `spare + room >=
+    /// REQ_WORST`. Replay the handlers' allocations, all live at once and in their order, on a heap that has exactly
+    /// `REQ_WORST` bytes (at least `GROW_MIN`): every one must be served.
+    #[cfg(feature = "tls")]
+    #[test]
+    fn holocron_request_worst_fits() {
+        use crate::holocron::{FILE_CAP, REQ_WORST};
+        use holocron_core::frame::FRAME_MAX;
+        // The heap never grows by less than GROW_MIN, so that is the least a gate's figure can mean.
+        let have = REQ_WORST.max(GROW_MIN);
+        let h = arena(have);
+        assert_eq!(h.try_grow(have), have);
+        let path_req = una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX;
+        let steps: [(&str, usize); 7] = [
+            ("request-body", FRAME_MAX),
+            ("read-buf", una_abi::PATH_IO_MAX),
+            ("path-req", path_req),
+            ("out", FILE_CAP),
+            ("copy", FILE_CAP),
+            ("reply-body", FRAME_MAX),
+            ("reply-frame", FRAME_MAX),
+        ];
+        unsafe {
+            for (what, n) in steps {
+                let p = h.alloc(Layout::from_size_align(n, 1).unwrap());
+                assert!(!p.is_null(), "{what} ({n} B) refused in a heap of {have} B (REQ_WORST = {REQ_WORST})");
+            }
+        }
+        assert_eq!(h.grow.calls.get(), 1, "served from the working set, no further SYS_SBRK");
+    }
+
+    #[test]
     fn exhaustion_is_null_not_a_crash() {
         let h = arena(GROW_MIN * 2);
         unsafe {
@@ -286,4 +408,12 @@ mod tests {
             assert!(h.alloc(Layout::from_size_align(GROW_MIN * 4, 8).unwrap()).is_null());
         }
     }
+}
+
+/// MEMROOM (SBRKCEIL R8): `SYS_MEM_ROOM(MEM_ROOM_HEAP)` — the bytes this program's SYS_SBRK may still take now (rounded
+/// down to 1 MiB by the kernel); 0 when refused.
+#[cfg(not(test))]
+pub fn room() -> usize {
+    let r = crate::sys::sys(una_abi::SYS_MEM_ROOM, una_abi::MEM_ROOM_HEAP, 0, 0, 0);
+    if r < 0 { 0 } else { r as usize }
 }

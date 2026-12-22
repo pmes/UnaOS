@@ -18,6 +18,25 @@ use holocron_core::wire::{self, status, Request};
 use holocron_core::zero::SecretBytes;
 use una_abi::{BUS_FRAME_MAX, BUS_HDR_LEN};
 
+/// The fulfiller's ceiling on one store read (a sealed file or a directory listing): header + SECRET_MAX + tag,
+/// generously. `APPS/HOLOCRON.ELF`'s `read_all` reserves exactly this once, so its buffer never doubles through the
+/// heap's classes.
+pub const FILE_CAP: usize = 64 * 1024;
+
+/// MEMROOM (SBRKCEIL R8, third review 1): one request's worst case on the fulfiller's size-class heap (every
+/// allocation rounds up to a power of two; a block of 4 KiB or more is page-aligned). Taken from the handlers:
+/// - `read_all`'s `PATH_IO_MAX` read buffer;
+/// - its `out`, reserved once at `FILE_CAP`, and one more `FILE_CAP`-sized copy of it (the opened or re-sealed file);
+/// - three frames: the request body copy, the reply body, the reply frame;
+/// - one page for the `path_req` header and the alignment of the next page-sized block.
+///
+/// It is a bound from that code, not a measurement of the service's internals (`vein_ring3::heap` host test
+/// `holocron_request_worst_fits`).
+pub const REQ_WORST: usize = una_abi::PATH_IO_MAX
+    + 2 * FILE_CAP.next_power_of_two()
+    + 3 * frame::FRAME_MAX.next_power_of_two()
+    + 4096;
+
 static mut RX: [u8; BUS_FRAME_MAX] = [0; BUS_FRAME_MAX];
 static mut CORR: u32 = 0x484F_0000;
 

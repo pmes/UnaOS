@@ -99,7 +99,7 @@ pub mod uslots {
 // is compiled for the `pcieprobe`/`pcie2` virt witness builds as well as every tegra build.)
 // (PI-GENET reuses this walker's `Fdt`/`for_each_prop` to DTB-resolve the GENET register base on the
 // Pi bare-metal build, so it is compiled for `genet` too.)
-#[cfg(any(feature = "tegra", feature = "pcieprobe", feature = "pcie2", feature = "genet"))]
+#[cfg(any(feature = "tegra", feature = "pcieprobe", feature = "pcie2", feature = "genet", feature = "baremetal"))]
 pub mod fdt_tegra;
 // JB1b: the BPMP IVC command channel (shmem queues + HSP doorbell) — first light is MRQ_PING; the
 // transport every partition-ungate MRQ (XUSB, nvdisplay) rides on.

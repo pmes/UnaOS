@@ -126,7 +126,7 @@ pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
             while got < out.len() {
                 let r = path_read(path, offset + got as u64, &mut out[got..]);
                 if r < 0 {
-                    return if got == 0 { r } else { got as i64 };
+                    return r; // MEMROOM (§S6): a later chunk failed: the error, never a partial count as success
                 }
                 if r == 0 {
                     break;
@@ -150,10 +150,14 @@ pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
             let mut got = 0usize;
             while got < out.len() {
                 let k = sys(SYS_READ, h as u64, out[got..].as_mut_ptr() as u64, (out.len() - got) as u64, 0);
-                if k <= 0 {
-                    break;
+                if k < 0 {
+                    sys(SYS_CLOSE, h as u64, 0, 0, 0);
+                    return k; // MEMROOM (§S6): a later chunk failed: the error, never a partial count as success
                 }
-                got += k as usize;
+                if k == 0 {
+                    break; // end of file
+                }
+                got += k as usize; // a short count (a served short read) keeps looping
             }
             sys(SYS_CLOSE, h as u64, 0, 0, 0);
             got as i64

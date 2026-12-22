@@ -70,7 +70,6 @@ extern crate alloc;
 mod bar;
 mod budget;
 mod edl;
-mod heap;
 mod media;
 mod reader;
 mod selftest;
@@ -91,7 +90,7 @@ use una_abi::{
 };
 
 #[global_allocator]
-static HEAP: heap::Heap = heap::Heap::sbrk();
+static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk_top(vein_ring3::heap::TOP_SHIFT); // MEMROOM (R8): the private copy (top class 32 MiB) moved to vein_ring3::heap (archived under wip/memroom/)
 
 /// The compositor's window ceiling (FB_WIN_MAX_W/H on every arch): the surface is always this stride.
 pub const MAX_W: i32 = 288;
@@ -219,6 +218,12 @@ impl<const N: usize> StackLine<N> {
     }
     pub fn bytes(&self) -> &[u8] {
         &self.b[..self.n]
+    }
+}
+impl<const N: usize> core::fmt::Write for StackLine<N> {
+    fn write_str(&mut self, t: &str) -> core::fmt::Result {
+        self.s(t);
+        Ok(())
     }
 }
 
@@ -1139,7 +1144,7 @@ fn notice_path() -> Option<String> {
 #[no_mangle]
 #[link_section = ".text.entry"]
 pub extern "C" fn _start() -> ! {
-    budget::init(); // STRIAHOME C3: the break before any allocation (budget.rs; heap::Sbrk::grow refuses before it)
+    budget::init(); // STRIAHOME C3: the break before any allocation (budget.rs)
     selftest::T0.store(now_ms(), core::sync::atomic::Ordering::Relaxed); // STRIAHOME R4.1: the self-test's clock origin
     let _ = &APP_NOTE;
     let base = landmark_base();
@@ -1388,27 +1393,26 @@ impl Transport {
 }
 
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    // STRIAHOME R4.2: an allocation the heap could not grow for ends here, named (exit 4); no allocation from here on.
-    let need = budget::OOM_NEED.load(core::sync::atomic::Ordering::Relaxed);
-    if need != 0 {
-        let mut l = StackLine::<200>::new();
-        l.s(":: STRIA: oom need=").u(need).s(" used=").u(budget::OOM_USED.load(core::sync::atomic::Ordering::Relaxed));
-        #[cfg(target_arch = "aarch64")]
-        l.s(" cap=").u(budget::AARCH64_INTERIM_ROOM);
-        l.s(" ::\n");
-        write(l.bytes());
-        if selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
-            write(b":: STRIA: end -> FAIL edl=FAIL edl_reason=oom ::\n");
-        }
-        exit(4)
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    // STRIAHOME R4.2 over MEMROOM (SBRKCEIL S5): an allocation the heap could not serve ends here with EXIT_OOM, named by
+    // the allocator's own message ("memory allocation of <n> bytes failed"); no allocation from here on.
+    let status = vein_ring3::heap::exit_status(3);
+    let oom = status == una_abi::EXIT_OOM;
+    let mut l = StackLine::<200>::new();
+    if oom {
+        l.s(":: STRIA: oom used=").u(HEAP.usage().0).s(" what=");
+    } else {
+        l.s(":: STRIA: panic what=");
     }
-    write(b":: STRIA: panic ::\n");
+    let _ = core::fmt::write(&mut l, format_args!("{}", info.message()));
+    l.s(" ");
+    write(l.bytes());
+    write(b"::\n");
     // STRIAHOME review condition 1: under the self-test a panic still ends the line, so the kernel does not wait 45 s
     if selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
-        write(b":: STRIA: end -> FAIL edl=FAIL edl_reason=panic ::\n");
+        write(if oom { b":: STRIA: end -> FAIL edl=FAIL edl_reason=oom ::\n" as &[u8] } else { b":: STRIA: end -> FAIL edl=FAIL edl_reason=panic ::\n" });
     }
-    exit(3)
+    exit(status)
 }
 
 /// EXECNAME (B322, R82): the launch declaration — it opens a window (SYS_WIN_CREATE), so a bare `stria` detaches like

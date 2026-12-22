@@ -1,0 +1,18 @@
+# F1 frames — the two go-red runs (each once, tree restored after; git status clean).
+
+## 1. x86: frames.rs release_pages re-join disabled (`if false && free == PAGES_PER - 1`), ./arroyo test 300, rc=1
+[frames] pool source=uefi ranges=2 granules=340 mib=680 cut=heap,reserve2,below-user-window,above-1tib,unreachable capped=0
+:: FRAMES: src=uefi granules=340 lo=0x12000000 hi=0x3c800000 runs=bottom-contig pages=top rejoin=0 zero=1 free_kb=696320->696316 -> FAIL reason=rejoin ::
+qemu_await: test: the capture REACHED its end-of-run marker at line 1750 but 1 required witness(es) never printed: :: FRAMES: src=uefi .* -> PASS ::
+
+## 2. Pi: mailbox::get_arm_memory stubbed to None; image built by ./arroyo kernel8-test 240 (stopped at banner-cert), booted by manual raspi4b QEMU 90 s
+[frames] pool source=none ranges=0 granules=0 mib=0 cut=- capped=0
+:: FRAMES: src=none granules=0 -> SKIP reason=no-pool ::
+mbench --replay over the three F1 rows of pi4-regression.spec:
+════════════ MBENCH VERDICT — pi4-f1-rows.spec vs /home/pmes/src/github.com/pmes/exec/scratch/platform/pi-manual-gored.serial.log ════════════
+       18 hit(s), first @ line 246: :: TSTE: shell.relics.write -> FAIL (got write: no filesystem mounted (-ENODEV) read=None) ::
+  ❌ FORBID     \[frames\] pool source=none
+       1 hit(s), first @ line 16: [frames] pool source=none ranges=0 granules=0 mib=0 cut=- capped=0
+  ❌ MBENCH FAIL — 0/2 required witnesses, 19 forbidden hit(s), 8424 lines scanned [mode unknown: no run sidecar]
+       FIRST-SHORTFALL pi4-f1-rows.spec:1 REQUIRE \[frames\] pool source=(dtb|mailbox) ranges=
+(the same replay over the green capture: 2/2 required, the F1 FORBID 0 hits; the 17 default-FORBID hits there are base fixture FAIL lines of a no-SD boot)

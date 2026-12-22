@@ -1265,6 +1265,7 @@ fn apply_user(n: &[u8], verified: bool, session: bool) {
         true => {
             LOGINS.fetch_add(1, Ordering::Relaxed);
             serial_println!("[login] session open user={}", core::str::from_utf8(n).unwrap_or("?"));
+            ring_refused_words(); // MEMROOM (CONDITIONS-R3 6): a keyring the memory could not open is said on this screen and as a notice
             close_into_session(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
         }
         false => {
@@ -1913,11 +1914,53 @@ fn apply_unlock(n: &[u8], verified: bool) {
     }
     UNLOCKS.fetch_add(1, Ordering::Relaxed);
     serial_println!("[login] unlocked user={}", core::str::from_utf8(n).unwrap_or("?"));
+    ring_refused_words(); // MEMROOM (CONDITIONS-R3 6): said on the lock screen's line and as a notice
     take_down(); // clears LOCKED, closes the row, resumes the console
     if SWEPT.load(Ordering::Acquire) {
         LOCK_REIGNITED.fetch_add(1, Ordering::Relaxed); // never on this path: a lock sweeps nothing
     }
     FORM.lock().state = State::Session; crate::video::lock::opened(); // AUTOLOCK (B712): the row is down — the veil lifts, every row repaints in one composite (video/lock.rs). LINE-NEUTRAL fold, code first.
+}
+
+/// MEMROOM (SBRKCEIL §S2, CONDITIONS-R3 6): the login's ring KDF found no memory in one piece (`keyring`): the
+/// person is signed in and the keyring stays locked. Said on this surface's own status line and as one notice.
+fn ring_refused_words() {
+    #[cfg(feature = "lumen")]
+    if let Some(m) = crate::keyring::door_refused_take() {
+        // REVIEW-0f144c0c4 condition 2: a busy run (the press waited up to a minute for it) has its own words.
+        FORM.lock().message = if m & crate::keyring::DOOR_BUSY != 0 {
+            "Your keyring is busy; it stays locked. Lock and unlock to try again."
+        } else {
+            "Your keyring did not open: not enough memory in one piece. You are signed in; it stays locked."
+        };
+        // REVIEW 3: the row comes down in this same press, so the words go where the person will look next — a notice
+        // posted once the desktop is built (`post_keyring_words`, from `desktopbuild`), or now when it already is (unlock).
+        KEYRING_WORDS.store(m, Ordering::Release);
+        if crate::video::desktopbuild::built() {
+            post_keyring_words();
+        }
+    }
+}
+
+/// The keyring words waiting for a desktop to be drawn on (`m_kib`; 0 = none).
+static KEYRING_WORDS: AtomicU32 = AtomicU32::new(0);
+
+/// Post the waiting keyring words as one notice (called when the desktop is built, and at unlock). One line on the wire.
+pub fn post_keyring_words() {
+    let m = KEYRING_WORDS.swap(0, Ordering::AcqRel);
+    if m == 0 {
+        return;
+    }
+    let mut l = [0u8; 128];
+    let busy = m & crate::keyring::DOOR_BUSY != 0;
+    let m = m & !crate::keyring::DOOR_BUSY;
+    let (title, n): (&[u8], usize) = if busy {
+        (b"Your keyring is busy", crate::usermem::fill(&mut l, format_args!("It waited a minute and the keyring was still busy. You are signed in; it stays locked. Lock and unlock to try again.")))
+    } else {
+        (b"Your keyring did not open", crate::usermem::fill(&mut l, format_args!("It needs {} MB in one piece and this computer could not set that aside. You are signed in; your keyring stays locked.", m.div_ceil(1024))))
+    };
+    let posted = crate::video::notify(b"system", title, &l[..n], b"", 0, b"");
+    serial_println!("[login] keyring words posted={} m_kib={} busy={}", posted, m, busy);
 }
 
 /// SCREENLOCK: is the locked screen up?
@@ -2125,6 +2168,7 @@ pub fn field_rect_panel() -> Option<(usize, usize, usize, usize)> {
 /// The notice service (the storage passes, beside `users::service`): the dialog's open/slide/countdown and the
 /// toast's show/expire, on the same window-safe pass.
 pub fn notice_service() {
+    #[cfg(feature = "lumen")] crate::keyring::holocron_backstop(); // MEMROOM (SBRKCEIL R8, 2): Holocron closed by memory is started again here
     #[cfg(target_arch = "x86_64")] { crate::video::panicscreen::register(); crate::video::panicscreen::next_boot_service(); } crate::video::dialog::service(); crate::video::toast::service(); // PANICSCREEN (B406): `tests panicscreen` and the previous boot's panic line + dialog, once. DIALOG (B395): the alert's open/slide/countdown and the toast's show/expire, on the same window-safe pass
 }
 

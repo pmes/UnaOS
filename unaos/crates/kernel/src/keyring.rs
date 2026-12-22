@@ -33,20 +33,228 @@ pub fn wipe(b: &mut [u8]) {
     holocron_core::zero::wipe(b);
 }
 
-/// `SYS_KDF`'s body over the copied-in request (una-abi `kdf_parse` layout): the 32-byte key or `-errno`.
-pub fn kdf(req: &[u8]) -> Result<[u8; 32], i64> {
-    use crypto_core::argon2::{argon2, Block, Params, Variant, Version};
+// MEMROOM (SBRKCEIL §S1/§S2/§S7, CONDITIONS-R3 2 and 6, LEDGER SR10268) — THE RING KDF'S MEMORY IS ONE FRAMES RUN.
+// `kdf_arm` takes a run of `RING_KDF_M_KIB` right after `frames::init` (before the first ring-3 spawn); `ring_login`
+// grows it to the ring header's `m_kib` before Holocron starts; logout's tail returns it and takes it again. Every
+// kernel KDF (login, unlock, rekey, the fixtures) and the ring's fulfiller's `SYS_KDF` borrow it under `KDF_RUN`;
+// a busy run is waited for by at most ONE waiter (`KDF_WAITER` = that task's id + 1, cleared when the task ends
+// — `kdf_task_gone`, called from both arches' `exit()` and kill reap — so a killed waiter never wedges the word),
+// for at most one Argon2 run. Every other `SYS_KDF` is charged to the caller on the heap pool (`usermem`, `What::Kdf`)
+// and takes a transient heap `Vec`, as before. Frames-none: no run; every KDF takes the transient heap `Vec`, and
+// `RING_KDF_M_KIB` enters the heap pool's `K` so programs leave the session's unlock that much free.
+use crypto_core::argon2::Block;
+
+static KDF_RUN: crate::sync::Mutex<Option<crate::frames::Run>> = crate::sync::Mutex::new(None);
+static KDF_WAITER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// The ring KDF a login could not open for memory (its `m_kib`; 0 = none) — read once by the login / lock screen.
+static DOOR_REFUSED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+fn run_kib(r: &Option<crate::frames::Run>) -> u64 {
+    r.as_ref().map_or(0, |r| crate::frames::run_bytes(r) >> 10)
+}
+
+/// At boot, right after `frames::init` (both boot paths): the run of `RING_KDF_M_KIB`, or under frames-none the
+/// heap pool's `K`. One line either way.
+pub fn kdf_arm() {
+    let m = una_abi::RING_KDF_M_KIB;
+    if crate::frames::source() == crate::frames::Source::None {
+        crate::usermem::kernel_reserve(crate::usermem::Pool::Heap, m as u64 * 1024);
+        serial_println!("[holocron] kdf run=heap reason=frames-none m_kib={} kept_free_kb={}", m, m);
+        return;
+    }
+    let _ = kdf_take_run(m, "boot");
+}
+
+/// Take a run of `m_kib` (replacing a smaller one) and say it. `Err(false)` (said): the pool has no such run;
+/// `Err(true)` (said): the run stayed busy past `KDF_WAIT_MS`.
+fn kdf_take_run(m_kib: u32, at: &str) -> Result<(), bool> {
+    let Some(r) = crate::frames::alloc_run(m_kib as u64 * 1024) else {
+        serial_println!("[holocron] door none reason=kdf-no-run m_kib={} pool_free_kb={} largest_run_kb={} at={}", m_kib, crate::frames::free_bytes() >> 10, largest_run_kb(), at);
+        return Err(false);
+    };
+    serial_println!("[holocron] kdf run=frames m_kib={} pa={:#x} granules={} at={}", m_kib, crate::frames::run_pa(&r), crate::frames::run_bytes(&r) >> 21, at);
+    let old = match kdf_take_wait(at) {
+        Some(mut g) => g.replace(r),
+        None => {
+            crate::frames::free_run(r);
+            return Err(true);
+        }
+    };
+    if let Some(o) = old {
+        crate::frames::free_run(o);
+    }
+    Ok(())
+}
+
+/// The largest whole-granule run the frames pool can give now, by trial (said only on a refusal).
+fn largest_run_kb() -> u64 {
+    let (mut lo, mut hi) = (0u64, crate::frames::free_bytes() >> 21);
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        match crate::frames::alloc_run(mid << 21) {
+            Some(r) => {
+                crate::frames::free_run(r);
+                lo = mid;
+            }
+            None => hi = mid - 1,
+        }
+    }
+    lo << 11
+}
+
+/// At login, after the ring header is read and before Holocron starts: the run holds at least `m_kib`
+/// (`max(RING_KDF_M_KIB, m_kib)`, at most `KDF_M_KIB_MAX`). `Err(false)` = no run of that size, `Err(true)` = the
+/// run stayed busy past `KDF_WAIT_MS` (each said).
+fn kdf_grow(m_kib: u32) -> Result<(), bool> {
+    if crate::frames::source() == crate::frames::Source::None {
+        return Ok(()); // frames-none: the transient heap Vec decides, at the KDF
+    }
+    let need = m_kib.max(una_abi::RING_KDF_M_KIB).min(una_abi::KDF_M_KIB_MAX);
+    let Some(have) = kdf_take_wait("login").map(|g| run_kib(&g)) else { return Err(true) };
+    if have >= need as u64 { Ok(()) } else { kdf_take_run(need, "login") }
+}
+
+/// REVIEW-0f144c0c4 condition 2: `DOOR_REFUSED`'s flag for "the run was busy" (the low bits are `m_kib`), so the
+/// screen says busy, never "not enough memory".
+pub const DOOR_BUSY: u32 = 1 << 31;
+
+/// Logout's tail (right after the session's programs are ended, before the login screen takes input). REVIEW 2: the
+/// run is KEPT as it is (freeing it and taking it again would open a window in which a program that outlived the
+/// session takes the frames); only a run that is missing is taken again. Bounded: a run still held past the bound
+/// is said, and logout goes on.
+pub fn kdf_relogout() {
+    if crate::frames::source() == crate::frames::Source::None {
+        return;
+    }
+    let Some(g) = kdf_take_wait("logout") else { return };
+    let have = run_kib(&g);
+    drop(g);
+    if have == 0 {
+        let _ = kdf_take_run(una_abi::RING_KDF_M_KIB, "logout"); // said either way
+    } else {
+        serial_println!("[holocron] kdf run kept at logout m_kib={}", have);
+    }
+}
+
+/// The longest a KERNEL caller waits for the run (one Argon2 run at the largest m takes seconds; a holder is never a
+/// dead task: `kdf_task_gone` releases a reaped holder's run).
+const KDF_WAIT_MS: u64 = 60_000;
+
+/// The run for a kernel caller, waiting at most `KDF_WAIT_MS`; `None` past the bound, said once with `at`.
+fn kdf_take_wait(at: &str) -> Option<RunGuard> {
+    let dl = crate::arch::ms() + KDF_WAIT_MS;
+    loop {
+        if let Ok(g) = kdf_take() {
+            return Some(g);
+        }
+        if crate::arch::ms() >= dl {
+            serial_println!("[holocron] kdf run busy past {} ms at={} holder={} — the keyring step is skipped", KDF_WAIT_MS, at, KDF_HOLDER.load(core::sync::atomic::Ordering::Acquire));
+            return None;
+        }
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// REVIEW B1: the run's holder (task id + 1) rides with the lock. A task reaped while it holds the run (preempted in
+/// Argon2 and killed: x86 `reap_killed`, aarch64 `retire_killed`) never drops its guard; `kdf_task_gone` releases the
+/// lock for it and marks the run to be wiped before the next holder reads it.
+static KDF_HOLDER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static KDF_WIPE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+struct RunGuard(Option<crate::sync::MutexGuard<'static, Option<crate::frames::Run>>>);
+impl core::ops::Deref for RunGuard {
+    type Target = Option<crate::frames::Run>;
+    fn deref(&self) -> &Self::Target { self.0.as_ref().expect("RunGuard holds its guard until drop") }
+}
+impl core::ops::DerefMut for RunGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target { self.0.as_mut().expect("RunGuard holds its guard until drop") }
+}
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        // REVIEW-0f144c0c4 condition 1: the holder word and the lock change together (no preemption, so no reap,
+        // between them): a holder never ends with the lock held and the word 0.
+        let g = self.0.take();
+        crate::arch::without_interrupts(|| {
+            KDF_HOLDER.store(0, core::sync::atomic::Ordering::Release);
+            drop(g);
+        });
+    }
+}
+
+/// The lock and the holder word, taken together with interrupts off (REVIEW-0f144c0c4 condition 1).
+fn try_take() -> Option<crate::sync::MutexGuard<'static, Option<crate::frames::Run>>> {
+    let me = crate::arch::sched::current_id().map_or(0, |t| t + 1);
+    crate::arch::without_interrupts(|| {
+        let g = KDF_RUN.try_lock()?;
+        KDF_HOLDER.store(me, core::sync::atomic::Ordering::Release);
+        Some(g)
+    })
+}
+
+fn held_run(g: crate::sync::MutexGuard<'static, Option<crate::frames::Run>>) -> RunGuard {
+    if KDF_WIPE.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        if let Some(r) = g.as_ref() {
+            // SAFETY: identity-mapped RAM the guard owns alone; a dead holder's Argon2 state is cleared before reuse.
+            unsafe { core::ptr::write_bytes(crate::frames::run_pa(r) as *mut u8, 0, crate::frames::run_bytes(r) as usize) };
+        }
+    }
+    RunGuard(Some(g))
+}
+
+/// The run, or `-EBUSY` when another holds it and another task already waits (a second waiter is refused, never
+/// queued). The one waiter yields until the holder's run ends.
+fn kdf_take() -> Result<RunGuard, i64> {
+    if let Some(g) = try_take() {
+        return Ok(held_run(g));
+    }
+    let me = crate::arch::sched::current_id().map_or(0, |t| t + 1);
+    if me == 0 || KDF_WAITER.compare_exchange(0, me, core::sync::atomic::Ordering::AcqRel, core::sync::atomic::Ordering::Acquire).is_err() {
+        return Err(una_abi::EBUSY);
+    }
+    let g = loop {
+        if let Some(g) = try_take() {
+            break g;
+        }
+        crate::arch::sched::yield_now(); // a kill here never returns: `kdf_task_gone` clears the word on that task's way out
+    };
+    let _ = KDF_WAITER.compare_exchange(me, 0, core::sync::atomic::Ordering::AcqRel, core::sync::atomic::Ordering::Acquire);
+    Ok(held_run(g))
+}
+
+/// Task `tid` ended (exit or kill reap, both arches): if it was the KDF waiter, the word is free again.
+pub fn kdf_task_gone(tid: u64) {
+    use core::sync::atomic::Ordering::{AcqRel, Relaxed};
+    let _ = KDF_WAITER.compare_exchange(tid + 1, 0, AcqRel, Relaxed);
+    // REVIEW B1: a holder that ends without dropping its guard (reaped where it stood) gives the run back here.
+    if KDF_HOLDER.compare_exchange(tid + 1, 0, AcqRel, Relaxed).is_ok() {
+        KDF_WIPE.store(true, core::sync::atomic::Ordering::Release);
+        // SAFETY: the holder task is gone and never runs again; its guard on the dead stack is never dropped.
+        unsafe { KDF_RUN.force_unlock() };
+        KDF_REAPED.fetch_add(1, Relaxed);
+    }
+}
+
+/// Runs released from a reaped holder since boot (tests memroom reads it).
+static KDF_REAPED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub fn kdf_reaped() -> u64 { KDF_REAPED.load(core::sync::atomic::Ordering::Acquire) }
+
+/// The ring KDF a login could not open for memory, once (`m_kib`), for the login / lock screen's words.
+pub fn door_refused_take() -> Option<u32> {
+    match DOOR_REFUSED.swap(0, core::sync::atomic::Ordering::AcqRel) { 0 => None, m => Some(m) }
+}
+
+/// Argon2id over `mem` (wiped after).
+fn derive(req: &[u8], mem: &mut [Block]) -> Result<[u8; 32], i64> {
+    use crypto_core::argon2::{argon2, Params, Variant, Version};
     let (m_kib, t, p, pw, salt) = una_abi::kdf_parse(req).ok_or(una_abi::EINVAL)?;
     let params = Params { variant: Variant::Argon2id, version: Version::V0x13, m_kib, t, p };
     let n = params.blocks();
-    let mut mem: Vec<Block> = Vec::new();
-    if mem.try_reserve_exact(n).is_err() {
+    if mem.len() < n {
         return Err(una_abi::ENOMEM);
     }
-    mem.resize(n, Block::ZERO);
     let mut out = [0u8; 32];
-    let r = argon2(&params, pw, salt, &[], &[], &mut mem, &mut out);
-    for b in mem.iter_mut() {
+    let r = argon2(&params, pw, salt, &[], &[], &mut mem[..n], &mut out);
+    for b in mem[..n].iter_mut() {
         *b = Block::ZERO;
     }
     core::hint::black_box(&mem);
@@ -54,6 +262,77 @@ pub fn kdf(req: &[u8]) -> Result<[u8; 32], i64> {
         Ok(()) => Ok(out),
         Err(_) => Err(una_abi::EINVAL),
     }
+}
+
+/// The blocks a request needs, or `-EINVAL`.
+fn blocks_of(req: &[u8]) -> Result<(u32, usize), i64> {
+    use crypto_core::argon2::{Params, Variant, Version};
+    let (m_kib, t, p, _, _) = una_abi::kdf_parse(req).ok_or(una_abi::EINVAL)?;
+    Ok((m_kib, Params { variant: Variant::Argon2id, version: Version::V0x13, m_kib, t, p }.blocks()))
+}
+
+/// The transient heap `Vec` (fallible), as before the run existed.
+fn derive_heap(req: &[u8], n: usize) -> Result<[u8; 32], i64> {
+    let mut mem: Vec<Block> = Vec::new();
+    if mem.try_reserve_exact(n).is_err() {
+        return Err(una_abi::ENOMEM);
+    }
+    mem.resize(n, Block::ZERO);
+    derive(req, &mut mem)
+}
+
+/// Borrow the run when it holds `n` blocks: `Some(result)`; `None` = no run that large (frames-none, or the run is
+/// smaller). `wait` = the kernel's callers (they never give up); the fulfiller's `SYS_KDF` answers `-EBUSY` instead.
+fn derive_run(req: &[u8], n: usize, wait: bool) -> Option<Result<[u8; 32], i64>> {
+    let g = if wait {
+        match kdf_take_wait("kdf") {
+            Some(g) => g,
+            None => return Some(Err(una_abi::EBUSY)),
+        }
+    } else {
+        match kdf_take() {
+            Ok(g) => g,
+            Err(e) => return Some(Err(e)),
+        }
+    };
+    let r = g.as_ref()?;
+    let blocks = (crate::frames::run_bytes(r) as usize) / core::mem::size_of::<Block>();
+    if blocks < n {
+        return None;
+    }
+    // SAFETY: the run is identity-mapped RAM this guard owns alone (frames clips the pool to the identity map).
+    let mem = unsafe { core::slice::from_raw_parts_mut(crate::frames::run_pa(r) as *mut Block, blocks) };
+    Some(derive(req, mem))
+}
+
+/// The KERNEL's KDF (login, unlock, rekey, fixtures): the run when it is large enough (waiting at most one run),
+/// else the transient heap `Vec`. The 32-byte key or `-errno`.
+pub fn kdf(req: &[u8]) -> Result<[u8; 32], i64> {
+    let (_, n) = blocks_of(req)?;
+    match derive_run(req, n, true) {
+        Some(r) => r,
+        None => derive_heap(req, n),
+    }
+}
+
+/// `SYS_KDF`'s body for the caller in slot `slot`: the ring's fulfiller borrows the run when it is large enough
+/// (`-EBUSY` when it is busy and another waits); every other caller, and the fulfiller above the run, asks the heap
+/// pool for `m` (`What::Kdf`) — refused = `-ENOMEM`, the line and the card — then the transient heap `Vec`.
+pub fn kdf_for(req: &[u8], slot: usize, fulfiller: bool) -> Result<[u8; 32], i64> {
+    use crate::usermem::{self as um, Ask, Pool, What};
+    let (m_kib, n) = blocks_of(req)?;
+    if fulfiller {
+        if let Some(r) = derive_run(req, n, false) {
+            return r;
+        }
+    }
+    let g = um::ask(Ask { slot, pool: Pool::Heap, bytes: m_kib as u64 * 1024, kernel_extra: 0, limit: u64::MAX, what: What::Kdf { m_kib } }).map_err(um::refuse)?;
+    let r = derive_heap(req, n);
+    if r == Err(una_abi::ENOMEM) {
+        return Err(um::refuse_after(g, um::Why::Heap, What::Kdf { m_kib })); // REVIEW 8: granted, but the heap had no `m` in one piece
+    }
+    um::cancel(g);
+    r
 }
 
 /// The ring file's path under `home`: THE root, named once in `holocron_core::root` (HOLOCRONROOT, B448 —
@@ -98,8 +377,18 @@ fn ring_state(home: &str) -> &'static str {
     if ring_root(home) == "none" { "none" } else { "unafs" }
 }
 
-/// The login path's launch (called by `fs::users::login` once the session is open).
+/// The login path's launch (called by `fs::users::login` once the session is open). MEMROOM (third review 2): a new
+/// session starts the backstop's restart count again.
 pub fn after_login(name: &[u8]) {
+    use core::sync::atomic::Ordering::Release;
+    HOLO_OOM_MS.store(0, Release);
+    HOLO_RESTARTS.store(0, Release);
+    HOLO_STOPPED_SAID.store(false, Release);
+    holocron_start(name);
+}
+
+/// Start HOLOCRON.ELF for the session if it has something to serve and is not running.
+fn holocron_start(name: &[u8]) {
     let _ = name;
     let Some((user, _uid, home)) = session() else { return };
     if ring_state(&home) != "unafs" && !door_create_pending() {
@@ -119,10 +408,62 @@ pub fn after_login(name: &[u8]) {
     };
     match bytes {
         Ok(b) => match holocron_spawn(&b) {
-            Ok((pid, slot, _)) => { crate::video::wm::app_name_arm_launch(crate::video::wm::owner_of_launch(slot as u64), APP); serial_println!("[holocron] login user={} ring=unafs -> started pid={} slot={}", user, pid, slot) } // SMALLFIX4 item 11: armed by APPRES
+            Ok((pid, slot, _)) => { HOLO_SLOT.store(holocron_um_slot(slot) + 1, core::sync::atomic::Ordering::Release); /* MEMROOM (third review 3): the slot THIS spawn placed */ crate::video::wm::app_name_arm_launch(crate::video::wm::owner_of_launch(slot as u64), APP); serial_println!("[holocron] login user={} ring=unafs -> started pid={} slot={}", user, pid, slot) } // SMALLFIX4 item 11: armed by APPRES
             Err(why) => serial_println!("[holocron] login user={} ring=unafs -> not started ({})", user, why),
         },
         Err(_) => serial_println!("[holocron] login user={} ring=unafs app=unreadable -> not started", user),
+    }
+}
+
+/// MEMROOM (SBRKCEIL R8, 2): the usermem slot + 1 of the Holocron `holocron_start` started (0 = none), the time its end
+/// was attributed to memory (0 = no restart pending), the last restart (at most one per 30 s), and the restarts this
+/// session (third review 2: at most `HOLO_RESTART_MAX`, then it stays stopped and that is said once).
+static HOLO_SLOT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static HOLO_OOM_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static HOLO_RESTART_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static HOLO_RESTARTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static HOLO_STOPPED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+const HOLO_RESTART_GAP_MS: u64 = 30_000;
+const HOLO_RESTART_MAX: u32 = 2;
+
+/// `usermem::on_exit` attributed slot `s`'s end to memory: if it was Holocron, a restart is pending.
+pub fn note_oom_end(s: usize) {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+    if HOLO_SLOT.compare_exchange(s + 1, 0, AcqRel, Acquire).is_ok() {
+        HOLO_OOM_MS.store(crate::arch::ms().max(1), Release);
+        serial_println!("[holocron] ended cause=oom slot={} -> restart pending (once its verbs are gone, at most one per {} ms)", s, HOLO_RESTART_GAP_MS);
+    }
+}
+
+/// The backstop (desktop notice pass): a Holocron closed by memory is started again once the old slot's verbs are gone,
+/// at most once per 30 s and at most `HOLO_RESTART_MAX` times a session; the ring is served LOCKED (the password was
+/// dropped at the door), so the card says to unlock again. Past the cap it stays stopped, said once (a line and a
+/// card) until the next login. One line either way.
+pub fn holocron_backstop() {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+    if HOLO_OOM_MS.load(Acquire) == 0 || holocron_verbs_live() > 0 {
+        return;
+    }
+    let (now, last) = (crate::arch::ms(), HOLO_RESTART_MS.load(Acquire));
+    if last != 0 && now.saturating_sub(last) < HOLO_RESTART_GAP_MS {
+        return;
+    }
+    HOLO_OOM_MS.store(0, Release);
+    let n = HOLO_RESTARTS.load(Acquire);
+    if n >= HOLO_RESTART_MAX {
+        if !HOLO_STOPPED_SAID.swap(true, AcqRel) {
+            serial_println!("[holocron] restart after oom -> refused restarts={} max={} (stays stopped until the next login)", n, HOLO_RESTART_MAX);
+            let _ = crate::video::notify(b"system", b"Keyring stopped", b"Your keyring stopped: there is not enough memory to run it. Quit some apps, then log out and log in again.", b"", 0, b"");
+        }
+        return;
+    }
+    HOLO_RESTARTS.store(n + 1, Release);
+    HOLO_RESTART_MS.store(now.max(1), Release);
+    holocron_start(b"");
+    let started = HOLO_SLOT.load(Acquire) != 0;
+    serial_println!("[holocron] restart after oom -> {} restarts={} max={}", if started { "started (ring locked)" } else { "not started" }, n + 1, HOLO_RESTART_MAX);
+    if started {
+        let _ = crate::video::notify(b"system", b"Keyring restarted", b"It ran out of memory. Unlock it again to use your passwords.", b"", 0, b"");
     }
 }
 
@@ -285,6 +626,10 @@ pub fn ring_login(name: &[u8], password: &[u8]) {
                 return;
             }
         };
+        if let Err(busy) = kdf_grow(m) {
+            DOOR_REFUSED.store(if busy { DOOR_BUSY | m } else { m }, core::sync::atomic::Ordering::Release); // MEMROOM: no run of `m` in one piece, or the run busy past the bound (each said); the screen says which in plain words
+            return;
+        }
         let mut req = alloc::vec![0u8; una_abi::KDF_HDR_LEN + password.len() + salt.len()];
         let Some(n) = una_abi::kdf_request(m, t, p, password, &salt, &mut req) else {
             wipe(&mut req);
@@ -295,8 +640,18 @@ pub fn ring_login(name: &[u8], password: &[u8]) {
         wipe(&mut req);
         let mut key = match r {
             Ok(k) => k,
-            Err(e) => {
-                serial_println!("[holocron] door none reason={} m_kib={} t={} p={}", if e == una_abi::ENOMEM { "kdf-enomem" } else { "kdf-refused" }, m, t, p);
+            Err(e) if e == una_abi::ENOMEM => {
+                serial_println!("[holocron] door none reason=kdf-frames-none m_kib={} heap_free_kb={}", m, crate::allocator::heap_free() >> 10); // MEMROOM: no run (frames-none) and the heap had no `m` in one piece
+                DOOR_REFUSED.store(m, core::sync::atomic::Ordering::Release);
+                return;
+            }
+            Err(e) if e == una_abi::EBUSY => {
+                serial_println!("[holocron] door none reason=kdf-busy m_kib={} wait_ms={}", m, KDF_WAIT_MS); // REVIEW-0f144c0c4 condition 2
+                DOOR_REFUSED.store(DOOR_BUSY | m, core::sync::atomic::Ordering::Release);
+                return;
+            }
+            Err(_) => {
+                serial_println!("[holocron] door none reason=kdf-refused m_kib={} t={} p={}", m, t, p);
                 return;
             }
         };
@@ -559,7 +914,7 @@ pub fn ring_rekey_at(name: &[u8], old: &[u8], new: &[u8], at: &'static str) {
             "[holocron] door kdf=kernel mode=rekey m_kib={} t={} p={} ms={} at={} -> posted (both passwords are dropped here; HOLOCRON.ELF re-wraps, the salt and parameters kept)",
             m, t, p, crate::arch::ms().saturating_sub(t0), at
         );
-        after_login(name); // HOLOCRON.ELF takes the door at its start when it is not already running
+        holocron_start(name); // HOLOCRON.ELF takes the door at its start when it is not already running (MEMROOM: not a new session, so the restart count stays)
     }
     #[cfg(not(all(feature = "lumen", feature = "login")))]
     let _ = (name, old, new, at);
@@ -930,3 +1285,29 @@ pub fn keyboot_selftest() {
 fn holocron_spawn(b: &[u8]) -> Result<(u64, u64, u64), &'static str> { crate::arch::syscall::spawn_user_image_bg_argv(b, &["holocron"]) }
 #[cfg(not(any(target_arch = "x86_64", feature = "aarch64_el0")))]
 fn holocron_spawn(_b: &[u8]) -> Result<(u64, u64, u64), &'static str> { Err("no-el0") }
+
+/// MEMROOM (third review 3): the usermem slot of what `holocron_spawn` placed, from its second field — x86's
+/// `Mapped::slot` (the slot `slot_begin` opened), aarch64's ASID, which is slot + 1 (boot.rs, the slot table).
+fn holocron_um_slot(spawned: u64) -> usize {
+    #[cfg(target_arch = "aarch64")]
+    { (spawned as usize).wrapping_sub(1) }
+    #[cfg(not(target_arch = "aarch64"))]
+    { spawned as usize }
+}
+
+/// tests memroom's kill leg: take the run and drop the guard WITHOUT releasing it — the state a holder reaped mid-run
+/// leaves (its guard is never dropped). The run is released only by `kdf_task_gone` for this task.
+pub fn test_hold_run_forever() -> bool {
+    match kdf_take() {
+        Ok(g) => {
+            core::mem::forget(g);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// tests memroom: the run's lock is free now (a later kernel KDF would not wait).
+pub fn test_run_free() -> bool {
+    KDF_RUN.try_lock().is_some() && KDF_HOLDER.load(core::sync::atomic::Ordering::Acquire) == 0
+}

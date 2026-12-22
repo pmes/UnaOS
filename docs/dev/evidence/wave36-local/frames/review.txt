@@ -1,0 +1,48 @@
+# F1 frames — the code review's nine conditions (scratch/reviews/frames/CONDITIONS-CODE.md), carried on exec-platform.
+Kernel commits 9fc948d22 (conditions 1, 3-7) and 78aa21f93 (2, 9). This file carries condition 8.
+
+## Condition 8 — two corrections to the design (scratch/bigwin/DESIGN.md is scratch, not the repo, so they live here)
+- F1.0: "and spends one page per split granule on its map" reads "(the map page counts only against free_bytes)".
+  pool_total() is granules x 2 MiB, written once in init (frames.rs, the doc on `pool_total`); a split's map page
+  shows only in free_bytes().
+- The GA10B4 seat is called at mmu_tegra.rs:2065 (seat_ga10b4_nc); :2156 is the GA10B4 store.
+- Where the design and the code differ, frames.rs (its `pool_total` doc, frames.rs:376 at 762122a74) and this review
+  are the authority.
+
+## Condition 9 — `tests selfbuild3`
+selfbuild3.rs reads vm::limit_pages() and vm::REFUSALS into its `[selfbuild3] kernel:` line and asserts the KAT's own
+verdict (160 MiB touched, resident pages); it asserts no refusal kind at the limit. Only the doc on vm::pool_total
+changed: the pool delivers at most its size less one map page per split granule, so a process can meet pool
+exhaustion below limit_pages().
+
+## Runs at 78aa21f93 (once each)
+Type-checks rc=0: x86 tests-at-boot,linuxabi; aarch64 virt tests-at-boot; Pi baremetal,skip_xhci,witness,tests-at-boot,census;
+Orin tegra,ga10bprobe4a (compile only).
+
+x86 ./arroyo test 300: rc=1, AWAIT status=complete complete_at=126.9.
+[frames] pool source=uefi ranges=2 granules=340 mib=680 cut=heap,reserve2,below-user-window,above-1tib,unreachable capped=0
+[frames] free-bad pa=0x3c800000 why=map
+[frames] free-bad pa=0x12001000 why=whole
+:: FRAMES: src=uefi granules=340 lo=0x12000000 hi=0x3c800000 runs=bottom-contig pages=top rejoin=1 refuse=1 pagerun=1 zero=1 free_kb=696320->696320 -> PASS ::
+Fault lines: VERDICTS (counts FRAMES; FAIL without it), HELPVERB, TSTE vfsroute.refuse, X86BIND, zeolite, TESTF (base, as in
+runs.txt), and PWRDRAIN / S5DRAIN FAIL (serial drain fixtures; PWRDRAIN also printed FAIL on the earlier 120 s run at
+03cfde367, S5DRAIN is new on this run — the two `[frames] free-bad` lines are the only serial lines this commit adds).
+
+virt ./arroyo test-arm 180: rc=0, ladder [test-arm/gicv2] capture COMPLETE (census 4/4).
+[frames] pool source=uefi ranges=3 granules=463 mib=926 cut=heap,dtb,gib0,unmapped capped=0
+[frames] free-bad pa=0x7d800000 why=map
+[frames] free-bad pa=0x43001000 why=whole
+:: FRAMES: src=uefi granules=463 lo=0x43000000 hi=0x7d800000 runs=bottom-contig pages=top rejoin=1 refuse=1 pagerun=1 zero=1 free_kb=948224->948224 -> PASS ::
+
+Pi: image built by `UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1 ./arroyo kernel8` (the kernel8-test feature set;
+stops at the base banner-cert MISSING after the build), booted by manual raspi4b QEMU, 90 s, no SD.
+[frames] pool source=mailbox ranges=1 granules=432 mib=864 cut=low96,l2user,dtb,vc,above3g capped=0
+[frames] free-bad pa=0x3be00000 why=map
+[frames] free-bad pa=0x6001000 why=whole
+:: FRAMES: src=mailbox granules=432 lo=0x6000000 hi=0x3be00000 runs=bottom-contig pages=top rejoin=1 refuse=1 pagerun=1 zero=1 free_kb=884736->884736 -> PASS ::
+mbench --replay of the three F1 pi4-regression rows: 2/2 required, F1 FORBID 0 hits.
+
+## Go-red of the widened leg (once, restored; git status clean)
+7(d) broken: zero_run writes nothing. x86 ./arroyo test 300, rc=1:
+:: FRAMES: src=uefi granules=340 lo=0x12000000 hi=0x3c800000 runs=bottom-contig pages=top rejoin=1 refuse=1 pagerun=0 zero=1 free_kb=696320->696320 -> FAIL reason=pagerun ::
+qemu_await: test: the capture REACHED its end-of-run marker at line 1759 but 1 required witness(es) never printed: :: FRAMES: src=uefi .* -> PASS ::

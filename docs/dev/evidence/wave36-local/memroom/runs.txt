@@ -1,0 +1,28 @@
+# MEMROOM (SBRKCEIL, LEDGER SR10268) — what ran, once each, and what did not. Branch exec-platform from 30849bf66.
+
+## Type-checks (cargo check --release, crates/kernel, build-std flags as arroyo's), at the last code commit
+- x86_64 --features tests-at-boot,linuxabi                      rc=0
+- aarch64 --features tests-at-boot (virt)                       rc=0
+- aarch64 --features baremetal,skip_xhci,witness,tests-at-boot,census (Pi)   rc=0
+- aarch64 --features tegra,ga10bprobe4a (Orin, compile only)    rc=0
+- also: x86 wc,lumen,login,busreg,selfdiag,linuxabi,tests-at-boot,netring3,stria,unafs rc=0;
+  aarch64 baremetal,desktop_firmware,lumen,login,busreg,selfdiag,tests-at-boot,holocron,quarry,unafs rc=0;
+  the eight ring-3 crates on the heap (cargo check, x86 target) rc=0; cargo test -p vein_ring3 heap: 4 passed.
+
+## x86: ./arroyo test 300
+- run 1: AWAIT status=complete complete_at=131.0. MEMROOM FAIL list=FAIL got=0 — a test defect: the 100,000 names are
+  800,000 bytes and the window was at off=1 MiB (past the end). Fixed in b32ab230d (off=512 KiB).
+- run 2 (the counted run): AWAIT status=complete complete_at=130.1, rc=1. MEMROOM PASS. The rc=1 lines are the known
+  base reds: VERDICTS, HELPVERB, TSTE vfsroute.refuse, X86BIND, zeolite, TESTF.
+
+## Pi 4: kernel8 by hand (./arroyo kernel8 stops at the known base banner-cert MISSING, tests-at-boot/census)
+- UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1 ./arroyo kernel8 (image built; banner-cert rc=1 as at base)
+- qemu-system-aarch64 -machine raspi4b -kernel kernel8.img -serial file:<log> -serial null -display none, 180 s wall,
+  no SD. The MEMROOM line printed well before the wall (the log then idles on [click2] lines). MEMROOM PASS.
+
+## virt: ./arroyo test-arm 180
+- rc=0, the capture COMPLETE. tests memroom is not built there (the lane has no aarch64_el0, so no ring-3 program can
+  start); FRAMES PASS as before.
+
+## Go-red (once, x86, ./arroyo test 300, restored after; git status clean)
+- usermem::ask with the global term dropped: global=FAIL second=FAIL -> FAIL (gored.txt).

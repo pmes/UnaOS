@@ -79,7 +79,6 @@
 
 extern crate alloc;
 
-mod heap;
 mod net; // AETHERNET (LEDGER SR110): http:// and https:// pages — the net module's head has the mechanism
 mod paint;
 mod style;
@@ -106,7 +105,7 @@ use una_abi::{
 use sys::{exit, now_ms, sleep_ms, sys, write};
 
 #[global_allocator]
-static HEAP: heap::Heap = heap::Heap::sbrk();
+static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk(); // MEMROOM (R8): the private copy moved to vein_ring3::heap (archived under wip/memroom/)
 
 /// The compositor's window ceiling (FB_WIN_MAX_W/H on x86): the surface is always this stride.
 pub const MAX_W: i32 = 288;
@@ -1092,7 +1091,7 @@ fn report(path: &[u8], read: bool, p: &Page, cv: &paint::Canvas, ms: u64, total_
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: AETHER: panic ::\n");
-    exit(3)
+    exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 
 /// EXECNAME (B322, R82): the launch declaration — it opens a window (SYS_WIN_CREATE), so a bare `aether` detaches

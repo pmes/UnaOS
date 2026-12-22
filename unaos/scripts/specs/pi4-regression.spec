@@ -548,14 +548,14 @@ REQUIRE USER: input router — routed=2 .*GUI_CHANNEL bypassed :: PASS
 REQUIRE \[inroute\] router window — routed=2 stale_dropped=1 revokes=0
 FORBID USER: input router.*FAIL
 #
-# --- 2. The el0-wcb window-verb ledger, ALL EIGHTEEN bits. The literal mask matters: a partial
-# ---    mask still prints `witness=0x...` and the verdict already refuses it, but pinning 0x3ffff
+# --- 2. The el0-wcb window-verb ledger, ALL TWENTY bits. The literal mask matters: a partial
+# ---    mask still prints `witness=0x...` and the verdict already refuses it, but pinning 0xfffff
 # ---    here means a silently NARROWED ledger (bits removed from the fixture) also fails.
-# ---    FBCON-DMG-PI widened 0x1fff -> 0x3ffff with the five banded-present bits (b13..b17):
+# ---    FBCON-DMG-PI widened 0x1fff -> 0x3ffff with the five banded-present bits (b13..b17), BIGWIN -> 0xfffff (b18 CREATE2, b19 RESURFACE):
 # ---    SYS_WIN_PRESENT_ROWS's happy path plus its four refusals. That leg is the ONLY exercise the
 # ---    banded verb gets in a headless run — its ring-3 client reaches it from an idle path a QEMU
 # ---    boot never enters — so without this pin the aarch64 port would ship unproven in the gate.
-REQUIRE EL0: window verbs.*witness=0x3ffff.*PASS
+REQUIRE EL0: window verbs.*witness=0xfffff.*PASS
 #
 # --- 3. The side-by-side composite. This is the arc's actual claim — two windows drawn in ONE
 # ---    compositor pass — and it is the line that gates the per-window checksum lines that follow
@@ -2538,3 +2538,10 @@ FORBID :: OVERLAYS: .* -> FAIL ::
 # --- OPTIONAL reports an armed card's light summary; the FORBID reds a `tests bootlist` probe FAIL wherever it runs.
 OPTIONAL :: BOOTLIST: ran=[0-9]+ pass=[0-9]+ fail=[0-9]+ skip=[0-9]+ heavy=
 FORBID :: BOOTLIST: .* -> FAIL ::
+
+# --- BIGWIN F1 (frames), TAIL-APPENDED. The pool line names its RAM source: the DTB `/memory` banks or the firmware's
+# --- GET_ARM_MEMORY tag (QEMU raspi4b passes no DTB, so this lane reads the mailbox); `source=none` is an empty pool.
+REQUIRE \[frames\] pool source=(dtb|mailbox) ranges=
+FORBID \[frames\] pool source=none
+# --- `tests frames` on that pool (runs, pages, re-join, zeroing), at `frames::init`'s tail on this tests-at-boot lane.
+REQUIRE :: FRAMES: src=(dtb|mailbox) .* -> PASS ::

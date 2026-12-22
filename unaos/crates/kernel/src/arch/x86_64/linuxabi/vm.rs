@@ -169,115 +169,41 @@ impl Vm {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The user frame pool: Usable RAM above the fixed-image window (64 MiB since WINDOW2), outside the kernel heap, reachable through the identity map.
+// The user frame pool: since BIGWIN F1 it is `crate::frames` (Usable RAM above the fixed-image window, outside the kernel
+// heap, reachable through the identity map; whole 2 MiB granules). The shim keeps its counters and its one first-frame line.
 // ---------------------------------------------------------------------------------------------
 
-struct Pool {
-    regs: [(u64, u64); 32],
-    n: usize,
-    cur: usize,
-    bump: u64,
-    /// Head of the intrusive free list (the next pointer lives in the free frame itself), 0 = empty.
-    free: u64,
-    total: u64,
-    ready: bool,
-}
-
-static POOL: crate::sync::Mutex<Pool> = crate::sync::Mutex::new(Pool { regs: [(0, 0); 32], n: 0, cur: 0, bump: 0, free: 0, total: 0, ready: false });
 static POOL_LOGGED: AtomicBool = AtomicBool::new(false);
-const MIB2: u64 = 2 << 20;
-/// Physical addresses at/above PML4[2] (1 TiB) alias the process's private window in its own CR3: never pooled.
-const POOL_CEIL: u64 = 0x0000_0100_0000_0000;
 
-fn pool_init(p: &mut Pool) {
-    p.ready = true;
-    let (hs, hl) = memory::selfbuild3_heap_window();
-    let mut cut: Vec<(u64, u64)> = Vec::new();
-    for (s, e) in memory::selfbuild3_usable_ram() {
-        let s = ((s.max(super::elf::IMAGE_LIMIT)) + PAGE - 1) & !(PAGE - 1); // WINDOW2: above the 64 MiB fixed-image window (was 16 MiB) — a pooled frame there would be shadowed by a process's image
-        let e = e.min(POOL_CEIL) & !(PAGE - 1);
-        if s >= e {
-            continue;
-        }
-        // Subtract the heap window.
-        let (h0, h1) = (hs, hs + hl);
-        let parts = if hl == 0 || h1 <= s || h0 >= e {
-            [(s, e), (0, 0)]
-        } else {
-            [(s, h0.max(s)), (h1.min(e), e)]
-        };
-        for (a, b) in parts {
-            if a >= b {
-                continue;
-            }
-            // Keep the prefix the identity map really reaches (VA == PA), probed every 2 MiB and at the last page.
-            let mut end = a;
-            let mut probe = a;
-            while probe < b {
-                if memory::translate(probe) != Some(probe) {
-                    break;
-                }
-                end = ((probe & !(MIB2 - 1)) + MIB2).min(b);
-                probe = end;
-            }
-            if end > a && memory::translate(end - PAGE) != Some(end - PAGE) {
-                end = a;
-            }
-            if end > a {
-                cut.push((a, end));
-            }
-        }
-    }
-    for (a, b) in cut.into_iter().take(32) {
-        p.regs[p.n] = (a, b);
-        p.n += 1;
-        p.total += (b - a) / PAGE;
-    }
-    p.bump = if p.n > 0 { p.regs[0].0 } else { 0 };
+fn pool_contains(f: u64) -> bool {
+    crate::frames::contains(f)
 }
 
-fn pool_contains(p: &Pool, f: u64) -> bool {
-    p.regs[..p.n].iter().any(|&(a, b)| f >= a && f < b)
-}
-
-/// Pages the pool can ever hand out (initialises it on first use).
+/// The pool's size in pages (granules x 512, fixed when `frames::init` builds it). It can deliver at most this less one
+/// map page per granule split into pages, so a process can meet pool exhaustion (`alloc_frame` -> `None`) below
+/// `limit_pages()`.
 pub fn pool_total() -> u64 {
-    x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut p = POOL.lock();
-        if !p.ready {
-            pool_init(&mut p);
-        }
-        p.total
-    })
+    crate::frames::pool_total() / PAGE
 }
 
 /// One zeroed frame from the pool, or `None` when it is exhausted (or the machine has no RAM past the heap).
 pub fn pool_alloc() -> Option<u64> {
-    let f = x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut p = POOL.lock();
-        if !p.ready {
-            pool_init(&mut p);
+    // MEMROOM (REVIEW 6): a pool frame is an ask of the frames pool's global term (`What::Linux`, slotless), so one
+    // Linux process can never take every frame; refused, the frame is not given (the shim answers as when the pool
+    // is exhausted).
+    use crate::usermem::{self as um, Ask, Pool, What};
+    let g = match um::ask(Ask { slot: um::SLOT_NONE, pool: Pool::Frames, bytes: PAGE, kernel_extra: 0, limit: u64::MAX, what: What::Linux }) {
+        Ok(g) => g,
+        Err(r) => {
+            let _ = um::refuse(r);
+            return None;
         }
-        if p.free != 0 {
-            let f = p.free;
-            p.free = unsafe { core::ptr::read_volatile(f as *const u64) };
-            return Some(f);
-        }
-        while p.cur < p.n {
-            let (a, b) = p.regs[p.cur];
-            if p.bump < a {
-                p.bump = a;
-            }
-            if p.bump + PAGE <= b {
-                let f = p.bump;
-                p.bump += PAGE;
-                return Some(f);
-            }
-            p.cur += 1;
-        }
-        None
-    })?;
-    unsafe { core::ptr::write_bytes(f as *mut u8, 0, PAGE as usize) };
+    };
+    let Some(f) = crate::frames::alloc_page_zeroed() else {
+        um::cancel(g);
+        return None;
+    };
+    um::commit(g);
     let used = POOL_PAGES_USED.fetch_add(1, Ordering::Relaxed) + 1;
     POOL_PEAK.fetch_max(used, Ordering::Relaxed);
     if !POOL_LOGGED.swap(true, Ordering::AcqRel) {
@@ -287,13 +213,21 @@ pub fn pool_alloc() -> Option<u64> {
 }
 
 /// A zeroed data frame: from the kernel heap while `heap_ok` (the first [`HEAP_SHARE`] pages of a process), else the pool.
+/// MEMROOM (SR10268, design R6): a heap frame is also an ask of the kernel heap's global term (`usermem`, `What::Linux`,
+/// slotless): refused, the frame comes from the pool exactly as when the heap share is spent — so the shim's heap frames
+/// count in ring 3's `H` and two Linux processes can no longer take the heap's half.
 pub fn alloc_frame(heap_ok: bool) -> Option<u64> {
+    use crate::usermem::{self as um, Ask, Pool, What};
     if heap_ok {
-        if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
-            let p = unsafe { alloc::alloc::alloc_zeroed(l) };
-            if !p.is_null() {
-                return Some(p as u64);
+        if let Ok(g) = um::ask(Ask { slot: um::SLOT_NONE, pool: Pool::Heap, bytes: PAGE, kernel_extra: 0, limit: u64::MAX, what: What::Linux }) {
+            if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
+                let p = unsafe { alloc::alloc::alloc_zeroed(l) };
+                if !p.is_null() {
+                    um::commit(g);
+                    return Some(p as u64);
+                }
             }
+            um::cancel(g);
         }
     }
     pool_alloc()
@@ -304,20 +238,14 @@ pub fn free_frame(f: u64) {
     if super::cow::unshare(f) {
         return; // SELFBUILD4: another address space still holds this frame (copy-on-write fork)
     }
-    let pooled = x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut p = POOL.lock();
-        if p.ready && pool_contains(&p, f) {
-            unsafe { core::ptr::write_volatile(f as *mut u64, p.free) };
-            p.free = f;
-            true
-        } else {
-            false
+    if pool_contains(f) {
+        if crate::frames::free_page(f) {
+            crate::usermem::release_what(crate::usermem::SLOT_NONE, crate::usermem::Pool::Frames, crate::usermem::What::Linux, PAGE); // MEMROOM (REVIEW 6)
+            POOL_PAGES_USED.fetch_sub(1, Ordering::Relaxed); // only a page frames released (a refused free prints its free-bad line)
         }
-    });
-    if pooled {
-        POOL_PAGES_USED.fetch_sub(1, Ordering::Relaxed);
     } else if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
         unsafe { alloc::alloc::dealloc(f as *mut u8, l) };
+        crate::usermem::release_what(crate::usermem::SLOT_NONE, crate::usermem::Pool::Heap, crate::usermem::What::Linux, PAGE); // MEMROOM: the heap frame leaves ring 3's H
     }
 }
 
