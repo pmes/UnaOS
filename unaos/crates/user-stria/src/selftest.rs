@@ -107,9 +107,11 @@ pub fn trigger() -> Option<Armed> {
 
 /// The film leg's verdict and fields (main.rs `Session::end_fields`).
 pub struct FilmFields {
-    /// PASS, FAIL, or UNSHOWN (the machine cannot decode the film in real time).
+    /// PASS or FAIL.
     pub verdict: &'static str,
     pub reason: Option<&'static str>,
+    /// How long one picture lasts: what the ref leg's own cost is held against (`end`).
+    pub frame_ms: u64,
     /// `frames=.. audio=.. drift_ms=.. film_gap_ms=.. film_underruns=.. film_shown=../.. ..` (main.rs WIRE)
     pub text: String,
 }
@@ -659,15 +661,19 @@ fn end(film: &FilmFields, res: &Res, c: Option<u64>) {
     } else {
         "PASS"
     };
-    let first = if film.verdict == "FAIL" || edl == "FAIL" {
+    // UNSHOWN only when the decoder alone (the ref leg, same codec and size) misses the film's frame time: a slow player
+    // over a decoder that keeps up is a FAIL, and so is a film with no ref leg to hold it against
+    let slow = matches!(film.reason, Some("pace" | "late")) && c.is_some_and(|c| c > film.frame_ms);
+    let film_word = if slow { "UNSHOWN" } else { film.verdict };
+    let first = if film_word == "FAIL" || edl == "FAIL" {
         "FAIL"
-    } else if edl == "UNSHOWN" || film.verdict == "UNSHOWN" {
+    } else if edl == "UNSHOWN" || film_word == "UNSHOWN" {
         "UNSHOWN"
     } else {
         "PASS"
     };
     let mut l = Line::new(b":: STRIA: end -> ");
-    l.put(first.as_bytes()).put(b" film=").put(film.verdict.as_bytes()).put(b" edl=").put(edl.as_bytes());
+    l.put(first.as_bytes()).put(b" film=").put(film_word.as_bytes()).put(b" edl=").put(edl.as_bytes());
     if let Some(r) = res.reason {
         l.put(b" edl_reason=").put(r.as_bytes());
     } else if res.unshown.is_some() {
