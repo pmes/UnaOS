@@ -1216,8 +1216,13 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
 /// answers -EAGAIN from then on (no child is made between the walk and the kill); then the walk repeats until no live
 /// process carries it, for at most `END_BOUND_MS`. At the bound, the processes still running stay asked to end, the
 /// mark stays (they can make no child), and the line says how many were left. The mark is lifted when the principal's
-/// next session opens (`session_begin`). The count is the distinct processes asked.
-pub fn end_for(closing: &str) -> usize {
+/// next session opens (`session_begin`).
+///
+/// Every pass asks the leader AND every other thread (review dfa26850e C1: each thread has its own kill switch, and a
+/// threaded program's siblings outlive a reaped leader). A process is left while it is live and `thread::proc_reaped`
+/// does not say every task of it is gone. Its `lp` lock is only tried (a syscall may hold it): a miss counts as left.
+/// Returns (distinct processes asked, processes left at the bound).
+pub fn end_for(closing: &str) -> (usize, usize) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = ENDED.lock();
         if !g.iter().any(|e| e == closing) {
@@ -1228,26 +1233,30 @@ pub fn end_for(closing: &str) -> usize {
     let mut asked: Vec<u32> = Vec::new();
     loop {
         let mut left = 0usize;
-        for i in proc::snapshot().iter().filter(|i| i.is_live() && !i.kill.is_reaped()) {
-            if i.lp.lock().principal != closing {
-                continue;
+        for i in proc::snapshot().iter().filter(|i| i.is_live() && !thread::proc_reaped(i)) {
+            if !asked.contains(&i.pid) {
+                match i.lp.try_lock() {
+                    Some(lp) if lp.principal != closing => continue,
+                    Some(_) => asked.push(i.pid),
+                    None => {
+                        left += 1; // whose it is is not known yet: asked again on the next pass
+                        continue;
+                    }
+                }
             }
             left += 1;
-            if !asked.contains(&i.pid) {
-                i.kill.request();
-                asked.push(i.pid);
-            }
+            i.kill.request();
+            thread::kill_group(i.pid);
         }
         if left == 0 {
-            break;
+            return (asked.len(), 0);
         }
         if crate::arch::ticks() >= deadline {
             serial_println!("[linuxabi] session-end principal={} asked={} left={} reason=bound ms={} (still asked to end; they can make no child)", closing, asked.len(), left, END_BOUND_MS);
-            break;
+            return (asked.len(), left);
         }
         crate::arch::sched::yield_now();
     }
-    asked.len()
 }
 
 /// How long `end_for` waits for the closing principal's processes to go.

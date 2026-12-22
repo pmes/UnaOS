@@ -4454,15 +4454,17 @@ pub fn pathwit_unpark(uid: u32) -> usize {
 /// (`[users] session-end linux=<n>`) and, when any, on the screen.
 fn linux_end_for(closing: &str) -> usize {
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
-    let n = crate::arch::linuxabi::end_for(closing);
+    let (n, left) = crate::arch::linuxabi::end_for(closing);
     #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
-    let n = { let _ = closing; 0usize };
-    serial_println!("[users] session-end linux={}", n);
-    if n > 0 {
-        let text = alloc::format!("{} Linux program(s) were closed when you logged out. Anything they had not saved is lost.", n);
+    let (n, left) = { let _ = closing; (0usize, 0usize) };
+    serial_println!("[users] session-end linux={} left={}", n, left);
+    if left > 0 {
+        let text = alloc::format!("{} still closing. Unsaved work in them is lost.", left);
         screen_notice(b"Linux programs ended", text.as_bytes());
+    } else if n > 0 {
+        screen_notice(b"Linux programs ended", b"Closed at logout. Unsaved work in them is lost.");
     }
-    n
+    n.saturating_sub(left)
 }
 
 // =====================================================================================================================
