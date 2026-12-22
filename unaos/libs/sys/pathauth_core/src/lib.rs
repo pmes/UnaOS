@@ -1075,9 +1075,41 @@ pub fn held_blocks(rec: Option<&HeldRec>, live_store: u64) -> bool {
 /// Said where an account was deleted and its FAT home set aside (`deluser`, Settings > Users).
 pub const HOME_WAS_SET_ASIDE: &str = "The home folder was set aside.";
 
+/// How the question "delete this account?" is answered from the keyboard and the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskInput {
+    /// Return with nothing chosen (the default button).
+    Return,
+    Escape,
+    /// The Delete key pressed again.
+    DeleteKey,
+    PressDelete,
+    PressCancel,
+}
+
+/// `Some(true)` = delete, `Some(false)` = do nothing and close the question, `None` = keep asking. Only choosing the
+/// Delete button deletes; the default never destroys.
+pub fn delete_ask(i: AskInput) -> Option<bool> {
+    match i {
+        AskInput::PressDelete => Some(true),
+        AskInput::Return | AskInput::Escape | AskInput::PressCancel => Some(false),
+        AskInput::DeleteKey => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HELDHOME (SR10305) fault 4: neither Return nor a second press of the Delete key deletes an account.
+    #[test]
+    fn the_default_never_deletes_an_account() {
+        assert_eq!(delete_ask(AskInput::Return), Some(false));
+        assert_eq!(delete_ask(AskInput::Escape), Some(false));
+        assert_eq!(delete_ask(AskInput::PressCancel), Some(false));
+        assert_eq!(delete_ask(AskInput::DeleteKey), None);
+        assert_eq!(delete_ask(AskInput::PressDelete), Some(true));
+    }
 
     /// HELDHOME (SR10305) fault 2: the record keeps the name, the uid and the store; a torn one is no record.
     #[test]

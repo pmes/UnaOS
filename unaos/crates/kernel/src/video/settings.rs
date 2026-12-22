@@ -1325,6 +1325,8 @@ struct UsersUi {
     pw: String,
     pw2: String,
     confirm: Option<String>,
+    /// HELDHOME (SR10305): the delete question opened since the last paint (its Cancel takes the keyboard).
+    ask_fresh: bool,
     msg: String,
     /// FIRSTUSER (R100): the new user's role — the form's Admin toggle (standard by default).
     admin: bool,
@@ -1332,7 +1334,7 @@ struct UsersUi {
 
 impl UsersUi {
     fn new() -> Self {
-        UsersUi { sel: 0, form: false, focus: 0, name: String::new(), pw: String::new(), pw2: String::new(), confirm: None, msg: String::new(), admin: false }
+        UsersUi { sel: 0, form: false, focus: 0, name: String::new(), pw: String::new(), pw2: String::new(), confirm: None, ask_fresh: false, msg: String::new(), admin: false }
     }
 }
 
@@ -1466,8 +1468,10 @@ fn paint_users(st: &mut State) {
             if !tag.is_empty() { text_at(st, pen, row_top(r) + (ROW_H() - ch) / 2, TRACK_X - 8, tag, theme::ink_secondary(), false, face); }
             if st.u.confirm.as_deref() == Some(nm.as_str()) {
                 txt2(st, TRACK_X + 130, r, "Delete?");
-                btn_f(st, r, TRACK_X + 200, "Yes", true, false);
-                btn(st, r, TRACK_X + 200 + BTN_W + 6, "No");
+                // HELDHOME (SR10305): Cancel is the default, and the keyboard stands on it when the question opens
+                if core::mem::take(&mut st.u.ask_fresh) { st.kf = st.hits.len().saturating_sub(st.pane0) + 1; }
+                btn(st, r, TRACK_X + 200, "Delete");
+                btn_f(st, r, TRACK_X + 200 + BTN_W + 6, "Cancel", true, false);
             } else if root {
                 btn(st, r, TRACK_X, if *nm == me { "Password" } else { "Reset" });
                 btn(st, r, TRACK_X + BTN_W + 10, "Delete");
@@ -1501,12 +1505,19 @@ fn users_row_action(name: &str, which: usize) {
     }
     let armed = STATE.lock().as_ref().map(|s| s.u.confirm.as_deref() == Some(name)).unwrap_or(false);
     if !armed {
-        if let Some(s) = STATE.lock().as_mut() { s.u.confirm = Some(String::from(name)); s.u.msg = alloc::format!("delete {}? Yes / No", name); }
+        if let Some(s) = STATE.lock().as_mut() { s.u.confirm = Some(String::from(name)); s.u.ask_fresh = true; s.u.msg = alloc::format!("Delete the account {}?", name); }
         users_say("delete-arm", name, true, "confirm");
     } else {
-        users_confirm(name, true);
+        users_answer(name, pathauth_core::AskInput::DeleteKey); // the same key again is not a yes
     }
     repaint();
+}
+
+/// HELDHOME (SR10305): the open delete question gets `i`; `pathauth_core::delete_ask` says what that means.
+fn users_answer(name: &str, i: pathauth_core::AskInput) {
+    if let Some(yes) = pathauth_core::delete_ask(i) {
+        users_confirm(name, yes);
+    }
 }
 
 fn users_confirm(name: &str, yes: bool) {
@@ -1852,7 +1863,7 @@ fn users_key_name() -> Option<String> {
 fn users_key_enter() {
     let Some(nm) = users_key_name() else { return };
     let armed = STATE.lock().as_ref().map(|s| s.u.confirm.as_deref() == Some(nm.as_str())).unwrap_or(false);
-    if armed { users_confirm(&nm, true); repaint(); return; }
+    if armed { users_answer(&nm, pathauth_core::AskInput::Return); repaint(); return; }
     let me = user_name().unwrap_or_default();
     if is_root() || nm == me { users_reset(&nm); }
 }
@@ -2019,7 +2030,7 @@ fn press_users(row: usize, cx: usize) {
     let armed = STATE.lock().as_ref().map(|s| s.u.confirm.as_deref() == Some(nm.as_str())).unwrap_or(false);
     let me = user_name().unwrap_or_default();
     if armed {
-        if in_b(TRACK_X + 200) { users_confirm(nm, true); } else if in_b(TRACK_X + 200 + BTN_W + 6) { users_confirm(nm, false); }
+        if in_b(TRACK_X + 200) { users_answer(nm, pathauth_core::AskInput::PressDelete); } else if in_b(TRACK_X + 200 + BTN_W + 6) { users_answer(nm, pathauth_core::AskInput::PressCancel); }
         repaint();
     } else if in_b(TRACK_X) && (is_root() || *nm == me) {
         users_row_action(nm, 0);
