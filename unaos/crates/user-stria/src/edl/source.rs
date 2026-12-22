@@ -372,16 +372,14 @@ pub struct ARun {
     first: Option<i64>,
     rest: Vec<f32>,
     damaged: Damaged,
+    /// The last good block's frames: what a damaged one is silent for; the damaged ones in a row.
+    block: usize,
+    bad: u32,
 }
 
-impl ARun {
-    /// STRIAEDLBADPKT: sound that does not decode is silence to the clip's end, as a film's sound stops while its
-    /// pictures go on (audio_core conceals a lossy codec's damaged packet itself; what reaches here is past that).
-    fn silence(&mut self, why: &str) {
-        self.damaged.note(b"sound", None, why);
-        self.src = None;
-    }
-}
+/// The damaged blocks in a row after which a clip's sound is silent to its end: a PCM unit that cannot be cut out is not
+/// moved past, so trying on would never end.
+const BAD_MAX: u32 = 8;
 
 impl AudioRun for ARun {
     fn rate(&self) -> u32 {
@@ -403,41 +401,56 @@ impl AudioRun for ARun {
         }
         loop {
             let Some(src) = self.src.as_mut() else {
-                // the stand-in, or sound that stopped decoding: silence, a first block at the run's first time
+                // the stand-in, or sound that stopped decoding: silence, a first block at
+                // the run's first time
                 let k = out.len() / ch;
                 out[..k * ch].fill(0.0);
                 return Ok(Some((self.first.take(), k)));
             };
+            let mut n = 0;
             match src.block(&mut self.pcm) {
                 Ok(false) => return Ok(None),
                 Ok(true) if self.pcm.frames == 0 => continue,
-                Ok(true) => {}
+                Ok(true) => n = self.pcm.frames,
                 Err(e @ audio_core::Error::Io) => return Err(Error::Demux(alloc::format!("{}", e))), // the file, not a packet
+                // STRIAEDLBADPKT: past audio_core's own concealing, a block that does not decode is silence for as long as
+                // the last good one, and the next is tried
                 Err(e) => {
-                    self.silence(&alloc::format!("{}", e));
-                    continue;
+                    self.damaged.note(b"sound", None, &alloc::format!("{}", e));
+                    self.bad += 1;
+                    if self.bad >= BAD_MAX {
+                        self.src = None;
+                        continue;
+                    }
                 }
             }
-            let n = self.pcm.frames;
+            let good = n > 0;
+            if good {
+                (self.block, self.bad) = (n, 0);
+            } else {
+                n = self.block;
+            }
             // STRIAHOME-PCMF32 (review condition 6(a); QUEUE STRIAPCMF32): a copy of audio_core's `Pcm::get_f32` (audio_core
             // lib.rs:181, private: float as is, integer over 2^(bits-1)) — it already differs (`bits.max(1)`); delete
             // when audio_core makes its own public. Its fields are public.
             let p = &self.pcm;
             let scale = if p.float { 1.0 } else { (1u64 << (p.bits.clamp(1, 32) - 1)) as f32 };
             let mut all = Vec::with_capacity(n * ch);
+            if !good {
+                all.resize(n * ch, 0.0);
+            }
             let mut short = false;
-            for i in 0..n {
+            for i in 0..if good { n } else { 0 } {
                 for c in 0..ch {
                     // review condition 5: a block with fewer channels (or frames) than the run was opened with is
-                    // damaged sound, never an index panic
+                    // damaged sound, handed with zeros where a sample is missing, never an index panic
                     let x = if p.float { p.flt.get(c).and_then(|v| v.get(i)).copied() } else { p.int.get(c).and_then(|v| v.get(i)).map(|&x| x as f32 / scale) };
                     short |= x.is_none();
                     all.push(x.unwrap_or(0.0));
                 }
             }
             if short {
-                self.silence(&alloc::format!("block channels/frames short: want {}x{}", ch, n));
-                continue;
+                self.damaged.note(b"sound", None, &alloc::format!("block channels/frames short: want {}x{}", ch, n));
             }
             let k = (out.len() / ch).min(n);
             out[..k * ch].copy_from_slice(&all[..k * ch]);
@@ -485,7 +498,7 @@ impl Source for Reels {
         let a = r.audio.as_ref().ok_or(Error::NoStream(src, Kind::Audio))?;
         let (origin, rate, mut ch) = (a.origin, a.rate, a.channels as usize);
         if !a.plays {
-            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone() });
+            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 });
         }
         let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(|e| Error::Decode(alloc::format!("{:?}", e)))?;
         ch = (s.info().channels as usize).max(1); // what the decoder delivers (`channels()`), not what the container said
@@ -496,7 +509,7 @@ impl Source for Reels {
             Ok(None) => origin,
             Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
         };
-        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone() })
+        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 })
     }
     fn title(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         let t = self.titles.get_or_insert_with(Titles::load);
