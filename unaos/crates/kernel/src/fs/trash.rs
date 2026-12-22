@@ -184,11 +184,13 @@ fn log(op: &str, path: &str, r: &Result<(), String>) {
 
 /// What the Trash holds, or why it could not be read (READSIDE10 SR10256: an unreadable Trash is never an empty one).
 pub fn entries() -> Result<Vec<Entry>, String> {
+    let _one = one_op(OP_READ_MS)?;
     trash_core::entries(&mut Mt(mt()), &home_base())
 }
 
 /// How many items the Trash holds, or why it could not be read.
 pub fn count() -> Result<usize, String> {
+    let _one = one_op(OP_READ_MS)?;
     trash_core::count(&mut Mt(mt()), &home_base())
 }
 
@@ -204,14 +206,14 @@ pub fn trash(path: &str) -> Result<String, String> {
     let home = home_base();
     let user = session_user().unwrap_or_else(|| String::from(KERNEL_PRINCIPAL));
     let cx = Ctx { home: &home, user: &user, now: crate::clock::unix_now().unwrap_or(0) };
-    let r = trash_core::trash(&mut Mt(mt()), &cx, path);
+    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::trash(&mut Mt(mt()), &cx, path));
     log("trash", path, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
 
 /// Move the trashed `name` back to its original path.
 pub fn restore(name: &str) -> Result<String, String> {
-    let r = trash_core::restore(&mut Mt(mt()), &home_base(), name);
+    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::restore(&mut Mt(mt()), &home_base(), name));
     log("restore", name, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
@@ -219,7 +221,7 @@ pub fn restore(name: &str) -> Result<String, String> {
 /// Unlink everything in the Trash. Returns how many items were emptied.
 pub fn empty() -> Result<usize, String> {
     let td = trash_dir();
-    let r = trash_core::empty(&mut Mt(mt()), &home_base());
+    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::empty(&mut Mt(mt()), &home_base()));
     log("empty", &td, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
@@ -515,10 +517,39 @@ const WHOLE_MAX: usize = 1 << 20;
 /// One piece of the index in memory.
 const PIECE: usize = 128 * 1024;
 
-/// READSIDE10 (SR10256): the whole file in [`PIECE`]s, old or new, against a writer that lands meanwhile (before, an index over
-/// 1 MiB was refused and its Trash could not be used). Every write of the index changes its size (append, restore's shorter
-/// one, the empty), so the size is asked again after the last piece: when it moved, or a piece came short, the read starts
-/// over (`each(None)`), three tries, then busy. Not covered: two writes inside one read that leave the size as it was.
+/// READSIDE11 (SR10256): ONE Trash operation at a time (list, count, trash, restore, empty), so a read in pieces never
+/// meets a writer, and a restore's or an empty's read and write of the index are one step. A flag, not a `Mutex`: it is held
+/// across device waits, which a counted guard forbids on aarch64. Never taken twice by one caller: only the five bodies above
+/// take it, each around ONE trash_core call. The kernel's roads all come through them; a program that writes the index file
+/// itself does not.
+static ONE_OP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// How long a listing or a count waits for the operation before it (they run on the desktop pass), and how long a change does.
+const OP_READ_MS: u64 = 20;
+const OP_CHANGE_MS: u64 = 250;
+
+struct OneOp;
+
+impl Drop for OneOp {
+    fn drop(&mut self) {
+        ONE_OP.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// The turn, or a refusal that reads as "unreadable" ([`trash_core::is_unreadable`]: nothing was done).
+fn one_op(wait_ms: u64) -> Result<OneOp, String> {
+    let t0 = crate::arch::ms();
+    while ONE_OP.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        if crate::arch::ms().wrapping_sub(t0) >= wait_ms {
+            return Err(String::from("trash unreadable: another Trash operation is running"));
+        }
+        core::hint::spin_loop();
+    }
+    Ok(OneOp)
+}
+
+/// READSIDE10 (SR10256): the whole file in [`PIECE`]s (before, an index over 1 MiB was refused and its Trash could not be
+/// used). Called inside [`one_op`], so no Trash operation writes it meanwhile. A size that moved all the same (a program
+/// writing the file itself), or a piece that came short, starts it over (`each(None)`), three tries, then busy.
 /// `Ok(false)` = no such file.
 fn read_in_pieces(mt: &MountTable, path: &str, each: &mut dyn FnMut(Option<&[u8]>)) -> Result<bool, crate::fs::vfs::VfsError> {
     use crate::fs::vfs::VfsError;
