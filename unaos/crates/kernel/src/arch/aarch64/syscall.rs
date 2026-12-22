@@ -28300,8 +28300,9 @@ pub(crate) fn fat_acl_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool
 }
 
 // ── FATREPLACE R17b (SR10253) — TAIL-APPENDED: every EL0 chain free on the volume goes through the reaper ─────
-// The SVC handler runs IRQ-masked from exception entry to its epilogue, so no syscall may take the FAT volume lock
-// (its rule: never held masked). Every chain free an EL0 path used to run inline (sys_unlink, sys_close,
+// The SVC handler runs IRQ-masked from exception entry to its epilogue, so no syscall may WAIT for the FAT volume lock:
+// its holder may sleep. (READSIDE10, SR10256: the one road that takes it is `SYS_PATH_WRITE`, through the mount table; it
+// tries for about 2 ms and answers -EAGAIN, and ring 3 asks again.) A chain free has no such answer to give: every one an EL0 path used to run inline (sys_unlink, sys_close,
 // sys_revoke, sys_open's unwinds, bus_write's truncate, bus_rm) is pushed onto `DEFERRED_FREE` instead, and the
 // orphan reaper frees it holding the volume lock (lock order there: volume slot, then FAT_MUTATION; it never
 // holds NAMESPACE). Teardown already pushed.

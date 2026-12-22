@@ -116,9 +116,12 @@ pub(crate) fn slot_read(fs: &FatFs, lba: u64, off: usize) -> Result<Option<([u8;
 // target are one volume, and `MountTable::rename` refuses a cross-volume move), so no slot order is needed. Slot =
 // the DEVICE (`slot_of`, R14: `source_unit`, so two names for one card share a slot), an overflow folded onto slot 9. Re-entrant by owner: the owner is the
 // current task id, or `cpu | 1<<63` outside a task, READ WITH INTERRUPTS MASKED (no steal between the CPU read and the
-// id load). Release decrements the depth and, at 0, clears the owner BEFORE the flag. A waiter retries (`hlt` when
-// interrupts are on, `spin_loop` when masked) for 4 x `hw_wait_budget()`, then answers busy with nothing written, and
-// says the holder once. Never held masked by its holder, never taken from IRQ context, never slept on. A task that
+// id load). Release decrements the depth and, at 0, clears the owner BEFORE the flag. A waiter with interrupts on retries
+// (`hlt`) for 4 x `hw_wait_budget()`; a masked waiter inside an x86 `ParkScope` sleeps a tick per step until the scope's
+// deadline; every other masked waiter (all of aarch64's syscalls) gets `MASKED_TRY` (about 2 ms) and no more (READSIDE10).
+// Then: busy, nothing written, the holder said once. Its holder may sleep (a parked path syscall does), which is why no
+// masked waiter may spin for it. Never taken from IRQ context. A masked aarch64 path write holds it for its own span, as it
+// holds the device: no other lock is waited for under it. A task that
 // dies holding a slot has it released by `lockowner::release_dead` (x86; aarch64 still leaks it, stated). Order:
 // SAVE_LOCK -> FAT volume slot -> NAMESPACE -> DIR -> PEND_LOCK -> FAT_MUTATION -> block loan, slot -> UnaFS MOUNT; no MOUNT or NAMESPACE holder may
 // call a `MountTable` composite or a `FatBackend` mutator. The x86 FAT-table lock itself (`fs/fat.rs` `with_fat_lock`)
@@ -213,6 +216,7 @@ pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard
     }
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget().saturating_mul(4);
+    let masked_try = crate::arch::hw_wait_budget() / 1000; // MASKED_TRY: the budget is about 2 s on both arches, so about 2 ms
     loop {
         if VOL_LOCK[i].compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
             VOL_OWNER[i].store(id, Ordering::SeqCst);
@@ -222,7 +226,8 @@ pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard
         #[cfg(feature = "witness")]
         VOL_WAITER[i].store(id, Ordering::SeqCst);
         // BLKBUSY (SR10274): a masked waiter that is an eligible parker (an x86 ring-3 path syscall's scope) sleeps a tick per
-        // step until its scope's deadline, then answers busy; everyone else keeps the 4 x budget wait below.
+        // step until its scope's deadline, then answers busy; any other masked waiter has `masked_try` (READSIDE10: the holder may
+        // be a sleeper of this very CPU, so spinning here only keeps it from waking); a waiter with interrupts on keeps the 4 x budget.
         let masked = crate::arch::irqs_masked();
         if masked {
             match crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_VOL) {
@@ -231,7 +236,7 @@ pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard
                 crate::drivers::block::ParkStep::NotMine => {}
             }
         }
-        if crate::arch::now_cycles().wrapping_sub(start) >= budget {
+        if crate::arch::now_cycles().wrapping_sub(start) >= if masked { masked_try } else { budget } {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
                 serial_println!("[fatreplace] FAT volume lock busy by={} slot={} holder={:#x} (bounded wait over; nothing written)", by, i, VOL_OWNER[i].load(Ordering::SeqCst));
@@ -245,14 +250,6 @@ pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard
             crate::hlt();
         }
     }
-}
-
-/// READSIDE join (aarch64 only, PARK-ARM): does the caller (task, or CPU outside a task) own any FAT volume slot? `vfs::pause_terms` counts it as a held
-/// lock, so no busy retry sleeps under the volume lock.
-#[cfg(target_arch = "aarch64")]
-pub(crate) fn vol_held_here() -> bool {
-    let id = me();
-    (0..SLOTS).any(|i| VOL_LOCK[i].load(Ordering::SeqCst) && VOL_OWNER[i].load(Ordering::SeqCst) == id)
 }
 
 /// `lockowner::release_dead`: every FAT volume slot the dead task `tid` holds goes back, said once per slot.

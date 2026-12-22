@@ -4041,7 +4041,7 @@ impl MountTable {
     /// failure, so `path` may now be absent or hold a cut file. Said on the wire every time it is `true`:
     /// `[vfs] put_file path=<p> FAILED after the old file was removed (<err>): the file may be lost or cut`.
     pub fn put_file_said(&self, path: &str, data: &[u8], principal: &str) -> Result<usize, PutFail> {
-        let _fl = self.fat_hold(path).map_err(|e| PutFail { err: e, cut: false })?; // FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first. The VFS never sleeps on a busy answer while it is held (x86: it never does; aarch64 `pause_terms`: the held slot counts as a lock): it is reported upward
+        let _fl = self.fat_hold(path, principal).map_err(|e| PutFail { err: e, cut: false })?; // FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first. A busy `stat` under it waits like any other (x86: at the block layer; aarch64: `arm_wait`)
         let had = match self.stat(path) {
             Ok(st) if st.kind == NodeKind::Dir => return Err(PutFail { err: VfsError::IsADirectory, cut: false }),
             Ok(_) => true,
@@ -4086,7 +4086,7 @@ impl MountTable {
     /// All of `data` at `off` of the existing file `path`, in 64 KiB writes (the export's chunk: one backend call stays
     /// short); a write that makes no progress is `Backend("short-write")`. An append is `off` = the file's end.
     pub fn write_all_at(&self, path: &str, off: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        let _fl = self.fat_hold(path)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ let mut done = 0usize;
+        let _fl = self.fat_hold(path, principal)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ let mut done = 0usize;
         while done < data.len() {
             match self.write(path, off + done as u64, &data[done..(done + 64 * 1024).min(data.len())], principal)? {
                 0 => return Err(VfsError::Backend("short-write")),
@@ -4109,7 +4109,7 @@ impl MountTable {
     /// temp and leaves `path` as it was; a rename failure after it leaves the temp (it is then the only copy). A volume with
     /// no rename (`Unsupported`) gets `data` written to `path` directly and the temp dropped: `Ok(false)`; the swap is `Ok(true)`.
     pub fn put_file_atomic(&self, path: &str, data: &[u8], principal: &str) -> Result<bool, VfsError> {
-        let _fl = self.fat_hold(path)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ let tmp = alloc::format!("{}.new", path);
+        let _fl = self.fat_hold(path, principal)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ let tmp = alloc::format!("{}.new", path);
         if let Err(e) = self.put_file(&tmp, data, principal).and_then(|_| self.read_back(&tmp, data)) {
             let _ = self.unlink(&tmp, principal);
             return Err(e);
@@ -4198,7 +4198,8 @@ impl MountTable {
 //   `open_read`, `read_dir`, `read_dir_kinds`, `get_attr`, `list_attrs`) asks again through `wholefile_core::retry_busy`, 2000 ms
 //   of wall clock or 1000 tries, the deadline read before every re-ask. The PERMISSION to sleep is declared, never guessed:
 //   `pausable` marks a caller that holds no kernel lock (the path syscall, the fixture), and `busy_pause` also refuses inside a
-//   preempt-off span, under an IRQ mask taken in the span, or while the span holds a counted guard or a FAT volume slot.
+//   preempt-off span, under an IRQ mask taken in the span, or while the span holds a counted guard. A FAT volume slot is not one
+//   (READSIDE10): a composite's own `stat` under its slot waits like any other, and a waiter for the slot never spins masked.
 // Writes are never replayed here on either arch. Wire, once per boot: `[vfs] busy -> answered (asked once) op= path=` (x86);
 // `[vfs] busy -> retried n= ms= ok= op= path=` and `[vfs] busy -> not retried (<term>) op= path=` (aarch64).
 
@@ -4399,7 +4400,7 @@ mod arm_wait {
         pub permit: bool,
         pub in_task: bool,
         pub preemptoff: bool,
-        /// A held FAT volume slot counts as at least 1; else the guards counted against this task's permit (BUSYACCOUNTS: 0, 1, 2+ capped at 2, 3 = no slot).
+        /// The guards counted against this task's permit (BUSYACCOUNTS: 0, 1, 2+ capped at 2, 3 = no slot).
         pub holds: u8,
         /// READSIDEFIX (SR10249, F5d): aarch64 — IRQs were masked inside the span (an `IrqGuard` held): never paused under.
         pub masked: bool,
@@ -4417,7 +4418,6 @@ mod arm_wait {
         let permit = tid.is_some_and(permitted);
         let preemptoff = crate::arch::sched::preemptoff::witness().0;
         let holds = span_holds_here(); // BUSYACCOUNTS (SR10241, D10): the guards taken inside this span (was a hard 0)
-        let holds = if crate::fs::fat::replace::vol_held_here() { holds.max(1) } else { holds }; // READSIDE join: the FAT volume lock is an atomic slot neither registry sees
         PauseTerms { permit, in_task, preemptoff, holds, masked: masked_in_span() }
     }
 
@@ -4593,7 +4593,7 @@ fn busyword_body() {
     }
 }
 
-/// aarch64 (PARK-ARM): the VFS wait's legs of the word fixture: asked again until it clears, never under the FAT volume lock.
+/// aarch64 (PARK-ARM): the VFS wait's legs of the word fixture: asked again until it clears, under the FAT volume lock too.
 #[cfg(all(feature = "witness", target_arch = "aarch64"))]
 fn busyword_arm(e: VfsError, fat: bool, native: bool, again: bool) {
     const P: &str = "-busyword-";
@@ -4603,19 +4603,19 @@ fn busyword_arm(e: VfsError, fat: bool, native: bool, again: bool) {
     inject_clear();
     let n = busy_retries().wrapping_sub(r0);
     let retried = r == Ok(7) && n >= 3;
-    // Under the FAT volume lock (a composite's own span) a busy answer is reported upward at once, never slept on.
+    // Under the FAT volume lock (a composite's own span) the same wait (READSIDE10: a `stat` in put_file_said / write_all_at).
     let r1 = busy_retries();
     let vol = match crate::fs::fat::replace::vol_lock("busyword", crate::fs::fat::BlockSource::Default) {
         Some(_vl) => {
             inject(P, 3);
             let r = vfs_busy("fixture", P, || Ok(7u8));
             inject_clear();
-            if matches!(&r, Err(e) if is_busy(e)) && busy_retries() == r1 && !pause_terms().may_pause() { "refused" } else { "SLEPT" }
+            if r == Ok(7) && busy_retries().wrapping_sub(r1) >= 3 { "waited" } else { "REFUSED" }
         }
         None => "nolock",
     };
     let after = pause_terms().may_pause();
-    let pass = fat && native && again && retried && vol == "refused" && after;
+    let pass = fat && native && again && retried && vol == "waited" && after;
     serial_println!(
         ":: BUSYWORD: word={:?} fat={} native={} eagain={} retried={}:n={} vollock={} after={} -> {} ::",
         e, fat as u8, native as u8, again as u8, retried as u8, n, vol, after as u8, if pass { "PASS" } else { "FAIL" }
@@ -4807,11 +4807,15 @@ impl MountTable {
     }
 
     /// The composite hold: on a FAT-backed path, the FAT volume lock for the composite's whole span (re-entrant, so
-    /// its own steps never meet it); `Err(busy)` before the first step; `None` off FAT.
-    pub(crate) fn fat_hold(&self, path: &str) -> Result<Option<crate::fs::fat::replace::VolGuard>, VfsError> {
+    /// its own steps never meet it); `Err(busy)` before the first step; `None` off FAT. The write is authorized first: a
+    /// principal the volume refuses never waits for it (READSIDE10).
+    pub(crate) fn fat_hold(&self, path: &str, principal: &str) -> Result<Option<crate::fs::fat::replace::VolGuard>, VfsError> {
         match self.resolve(path) {
-            Ok((b, _)) => match b.fat_source() {
-                Some(src) => crate::fs::fat::replace::vol_lock("composite", src).map(Some).ok_or(VfsError::Backend("busy")),
+            Ok((b, rel)) => match b.fat_source() {
+                Some(src) => {
+                    b.authorize_write(rel, principal)?;
+                    crate::fs::fat::replace::vol_lock("composite", src).map(Some).ok_or(VfsError::Backend("busy"))
+                }
                 None => Ok(None),
             },
             Err(_) => Ok(None),

@@ -220,6 +220,7 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
     if !sys::may_write(path) {
         return -EACCES;
     }
+    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy volume is a sleep
     let mt = crate::shell::vfs_mount_table();
     match mt.truncate(path, len, KERNEL_PRINCIPAL) {
         Ok(()) => {}
@@ -228,8 +229,8 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
             // grow = write zeros from the old end.
             let old = cur.len() as u64;
             let (from, bytes): (u64, Vec<u8>) = if len < old {
-                if mt.truncate(path, 0, KERNEL_PRINCIPAL).is_err() {
-                    return -EIO;
+                if let Err(e) = mt.truncate(path, 0, KERNEL_PRINCIPAL) {
+                    return sys::errno_or(&e, -EIO);
                 }
                 (0, cur[..len as usize].to_vec())
             } else {
@@ -240,11 +241,12 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
                 let n = (bytes.len() - done).min(4096);
                 match mt.write(path, from + done as u64, &bytes[done..done + n], KERNEL_PRINCIPAL) {
                     Ok(w) if w > 0 => done += w,
-                    _ => return -EIO,
+                    Ok(_) => return -EIO,
+                    Err(e) => return sys::errno_or(&e, -EIO),
                 }
             }
         }
-        Err(_) => return -EIO,
+        Err(e) => return sys::errno_or(&e, -EIO),
     }
     cur.resize(len as usize, 0);
     0
@@ -275,9 +277,9 @@ fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
         Ok(f) => f,
         Err(e) => return e,
     };
-    let mt = crate::shell::vfs_mount_table();
-    let Ok(st) = mt.stat(&full) else { return -ENOENT };
-    let _ = (mt, st);
+    if let Err(e) = sys::stat_full(&full) {
+        return e; // a stat that could not be read is its errno, not "absent"
+    }
     let mut cur = match prefix(&full, len as u64) { Ok(c) => c, Err(e) => return e }; // BUSYKERNEL (SR10235)
     set_len(&full, len as u64, &mut cur)
 }

@@ -185,6 +185,14 @@ pub fn vfs_errno(e: &crate::fs::vfs::VfsError) -> i64 {
     if crate::fs::vfs::is_busy(e) { -EAGAIN } else { -EIO }
 }
 
+/// READSIDE10 (SR10256): a refused WRITE-side call's errno: busy is `-EAGAIN` whatever the call, every other refusal is
+/// `other`. THE ONE-WAIT RULE (fs/vfs.rs): the calls that change the volume open a `ParkScope`, so the wait before this
+/// answer is a sleep at the block layer or the FAT volume slot. The process lock is held across it: every other taker
+/// yields (`fd::lk`) or gives way (`vm::fault`), none spins.
+pub fn errno_or(e: &crate::fs::vfs::VfsError, other: i64) -> i64 {
+    if crate::fs::vfs::is_busy(e) { -EAGAIN } else { other }
+}
+
 /// SELFBUILD3: `cnt` bytes of `path` at `off` straight from the VFS (short at EOF; an errno on a backend failure —
 /// BUSYKERNEL: an unreadable stat is that errno, never an empty read = EOF).
 pub fn file_read(path: &str, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
@@ -215,6 +223,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     };
     let acc = flags & 3;
     let want_write = acc != 0 || flags & O_TRUNC != 0;
+    let _park = (want_write || flags & O_CREAT != 0).then(crate::drivers::block::ParkScope::open); // READSIDE10: this open may change the volume
     let fl = (flags as u32) & (fd::O_NONBLOCK | O_APPEND);
     let cloexec = flags & O_CLOEXEC != 0;
     match stat_full(&full) {
@@ -239,23 +248,22 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 return -EACCES;
             }
             if flags & O_TRUNC != 0 && want_write {
-                let mt = crate::shell::vfs_mount_table();
-                let _ = mt.unlink(&full, KERNEL_PRINCIPAL);
-                if mt.create(&full, NodeKind::File, KERNEL_PRINCIPAL).is_err() {
-                    return -EACCES;
+                // Emptied in place (exec-maskedbind's rule): unlink + create lost the file when the second half was refused.
+                if let Err(e) = crate::shell::vfs_mount_table().truncate(&full, 0, KERNEL_PRINCIPAL) {
+                    return errno_or(&e, -EACCES);
                 }
             } // SELFBUILD3: no slurp — read/pread/mmap go to the VFS (and the block cache under it) per call
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
         }
         Err(e) => {
-            if flags & O_CREAT == 0 {
-                return e;
+            if flags & O_CREAT == 0 || e != -ENOENT {
+                return e; // a stat that could not be read is not "absent, create it"
             }
             if !may_write(&full) {
                 return -EACCES;
             }
-            if crate::shell::vfs_mount_table().create(&full, NodeKind::File, KERNEL_PRINCIPAL).is_err() {
-                return -EACCES;
+            if let Err(e) = crate::shell::vfs_mount_table().create(&full, NodeKind::File, KERNEL_PRINCIPAL) {
+                return errno_or(&e, -EACCES);
             }
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
         }
@@ -397,18 +405,24 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>) -> i64 {
             if !*write {
                 return -EBADF;
             }
+            let _park = crate::drivers::block::ParkScope::open(); // READSIDE10
             let at = if append { match fsize_r(path) { Ok(n) => n as usize, Err(e) => return e } } else { off.unwrap_or(*pos) as usize }; // BUSYKERNEL (SR10235): an unreadable size never makes an append write at 0
             let mt = crate::shell::vfs_mount_table();
             let mut done = 0usize;
+            let mut why = -EIO;
             while done < v.len() {
                 let n = (v.len() - done).min(4096);
                 match mt.write(path, (at + done) as u64, &v[done..done + n], KERNEL_PRINCIPAL) {
                     Ok(w) if w > 0 => done += w,
-                    _ => break,
+                    Ok(_) => break,
+                    Err(e) => {
+                        why = errno_or(&e, -EIO);
+                        break;
+                    }
                 }
             }
             if done == 0 {
-                return -EIO;
+                return why;
             }
             let end = at + done;
             if off.is_none() {
@@ -721,12 +735,13 @@ fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
     if !may_write(&full) {
         return -EACCES;
     }
+    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10
     match stat_full(&full) { Ok(_) => return -EEXIST, Err(e) if e != -ENOENT => return e, Err(_) => {} } // BUSYACCOUNTS (SR10241): an unreadable stat is that errno, never "absent, create it"
     {
     }
     match crate::shell::vfs_mount_table().create(&full, NodeKind::Dir, KERNEL_PRINCIPAL) {
         Ok(_) => 0,
-        Err(_) => -ENOENT,
+        Err(e) => errno_or(&e, -ENOENT),
     }
 }
 
@@ -739,6 +754,7 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
     if !may_write(&full) {
         return -EACCES;
     }
+    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10
     let (dir, _) = match stat_full(&full) {
         Ok(v) => v,
         Err(e) => return e,
@@ -750,8 +766,7 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
     let r = if rmdir { mt.remove_dir(&full, KERNEL_PRINCIPAL) } else { mt.unlink(&full, KERNEL_PRINCIPAL) };
     match r {
         Ok(()) => 0,
-        Err(_) if rmdir => -ENOTEMPTY,
-        Err(_) => -EACCES,
+        Err(e) => errno_or(&e, if rmdir { -ENOTEMPTY } else { -EACCES }),
     }
 }
 
@@ -764,12 +779,13 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     if !may_write(&f) || !may_write(&t) {
         return -EACCES;
     }
+    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10
     if let Err(e) = stat_full(&f) {
         return e;
     }
     match crate::shell::vfs_mount_table().rename(&f, &t, KERNEL_PRINCIPAL) {
         Ok(()) => 0,
-        Err(_) => -EACCES,
+        Err(e) => errno_or(&e, -EACCES),
     }
 }
 
