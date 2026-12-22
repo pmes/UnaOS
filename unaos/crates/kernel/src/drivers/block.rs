@@ -48,6 +48,10 @@ pub enum BlockError {
     /// this family is named for; the FAT layer retries OUTSIDE its masked span and surfaces
     /// `-EAGAIN` on exhaustion.
     Busy,
+    /// UNWINDPOISON (SR10338): the disk stayed busy AFTER this write put a sector on it. Not [`Busy`](Self::Busy) (which
+    /// promises that nothing was written) and not a disk error: whether the write is whole is not known.
+    #[allow(dead_code)] // x86 SATA and NVMe
+    BusyLanded,
     /// AHCIROOT (rmbp-ledger B332): -EPERM — a write to a SATA port with no live kernel-held grant
     /// covering that LBA (`AHCI_LIVE_GRANT`, drivers/block.rs tail). Nothing was written.
     Denied,
@@ -6020,8 +6024,8 @@ fn ahci_err(e: crate::drivers::ahci::PortErr) -> BlockError {
 const STARTED_MS: u64 = 1_500;
 
 /// One step of a disk write. `Busy` promises that NOTHING was written, so only the first sector may answer it. Once a
-/// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`], then it is a failed write: a root
-/// record that landed must never be reported as one that did not, or the whole operation would be applied twice.
+/// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`], then the answer is `BusyLanded`: a
+/// root record that landed must never be reported as one that did not, or the whole operation would be applied twice.
 #[cfg(target_arch = "x86_64")]
 #[allow(dead_code)]
 fn started_step<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError>) -> Result<R, BlockError> {
@@ -6030,7 +6034,7 @@ fn started_step<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError
         match step() {
             Err(BlockError::Busy) if started => {
                 if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(STARTED_MS) {
-                    return Err(BlockError::Io);
+                    return Err(BlockError::BusyLanded);
                 }
                 core::hint::spin_loop();
             }

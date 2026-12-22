@@ -1279,8 +1279,17 @@ impl<D: BlockDevice> UnaFS<D> {
         let r = self.commit_body();
         if r.is_err() && self.root.generation == gen0 {
             self.txn_unwind();
+            self.note_landed(gen0);
         }
         r
+    }
+
+    /// UNWINDPOISON (SR10338): after an unwind: the root write answered an error and the disk took it all the same. That
+    /// commit has LANDED: counted, so the operation is not run again (its caller is told the disk refused).
+    fn note_landed(&mut self, before: u64) {
+        if self.root.generation > before {
+            self.stats.commits += 1;
+        }
     }
 
     /// UNAFSWRITE (B825): the commit is three phases — [`commit_stage`](Self::commit_stage) (steps 0-3),
@@ -1527,6 +1536,7 @@ impl<D: BlockDevice> UnaFS<D> {
             Err(e) => {
                 if self.root.generation == s.base_gen {
                     self.txn_unwind(); // the root did not land (UNWINDPOISON SR10338: past it there is nothing to undo)
+                    self.note_landed(s.base_gen);
                 }
                 Err(e)
             }

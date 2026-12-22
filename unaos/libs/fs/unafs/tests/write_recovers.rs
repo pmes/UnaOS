@@ -25,6 +25,8 @@ struct Knobs {
     reads: Rc<Cell<u32>>,
     /// Refuse exactly one flush: the one after this many. Negative = none.
     flush_after: Rc<Cell<i32>>,
+    /// The next write of the root record reaches the disk and is answered with an error.
+    root_lies: Rc<Cell<bool>>,
     /// The disk goes away at the write after this many. Negative = never.
     write_after: Rc<Cell<i32>>,
 }
@@ -50,7 +52,11 @@ impl BlockDevice for Flaky {
             self.1.dead_reads.set(true); // the disk goes away at the write
             return Err(Error::Io("refused".into()));
         }
-        self.0.borrow_mut().write_block(id, buf)
+        self.0.borrow_mut().write_block(id, buf)?;
+        if id == 1 && self.1.root_lies.take() {
+            return Err(Error::Io("answered late".into()));
+        }
+        Ok(())
     }
     fn block_count(&self) -> u64 {
         self.0.borrow().block_count()
@@ -303,4 +309,17 @@ fn a_refused_operation_never_opens_a_closed_volume() {
     fs.reopen_writes().unwrap();
     fs.snapshot_drop(gen_).unwrap();
     assert!(fs.fsck(false).unwrap().is_clean());
+}
+
+/// The root record reached the disk and the write was answered with an error: the clean-up finds the new state. It landed:
+/// it is counted, and nothing is applied twice.
+#[test]
+fn a_root_write_that_landed_with_an_error_is_counted() {
+    let (mut fs, d, _) = volume();
+    let root = fs.superblock.root_inode;
+    let before = fs.commit_stats().commits;
+    d.1.root_lies.set(true);
+    assert!(fs.create_file(root, "once.txt".into()).is_err());
+    assert!(fs.resolve_path("/once.txt").is_ok(), "the case was not reached");
+    assert_eq!(fs.commit_stats().commits, before + 1, "the landed commit was not counted");
 }
