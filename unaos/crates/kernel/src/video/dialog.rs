@@ -267,6 +267,7 @@ const GEN_MASK: u64 = (1 << 48) - 1;
 /// `x86_render_service`, the Pi's `render_pass`, Orin's `orin_render_service`, each beside `wm::scroll_service`)
 /// and from [`service`].
 pub fn gone_service() {
+    withdraw_service();
     for g in &GONE {
         let r = g.swap(0, Ordering::AcqRel);
         if r != 0 {
@@ -302,7 +303,36 @@ pub fn drop_owner(owner: u64, tg: u64) -> (bool, bool) {
     if owner == 0 || owner >= wm::KERNEL_OWNER_BASE {
         return (false, false);
     }
-    let dead = |d: &Dlg| d.owner == owner && (d.tenant_gen & GEN_MASK) == (tg & GEN_MASK);
+    let (cur, pend) = drop_where(&|d: &Dlg| d.owner == owner && (d.tenant_gen & GEN_MASK) == (tg & GEN_MASK));
+    if cur || pend {
+        serial_println!("[dialog] owner-gone owner={} gen={} cur={} pend={} lost={}", owner, tg, cur as u8, pend as u8, GONE_LOST.load(Ordering::Relaxed));
+    }
+    (cur, pend)
+}
+
+/// UNWINDPOISON (SR10338): the titles whose notice is no longer true, by their row in [`SORTED`] (one bit each).
+static WITHDRAWN: AtomicU32 = AtomicU32::new(0);
+
+/// What a notice said is over: take it off the glass (queue-only; [`gone_service`] does it on its next pass).
+pub fn withdraw(title: &[u8]) {
+    if let Some(i) = SORTED.iter().position(|e| e.0 == title) {
+        WITHDRAWN.fetch_or(1 << i, Ordering::AcqRel);
+    }
+}
+
+fn withdraw_service() {
+    if WITHDRAWN.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let w = WITHDRAWN.swap(0, Ordering::AcqRel);
+    for (i, (title, _)) in SORTED.iter().enumerate().filter(|(i, _)| w & (1 << i) != 0) {
+        let (cur, pend) = drop_where(&|d: &Dlg| d.owner == 0 && d.title() == *title);
+        serial_println!("[dialog] withdrawn title={} row={} cur={} pend={}", core::str::from_utf8(title).unwrap_or("?"), i, cur as u8, pend as u8);
+    }
+}
+
+/// Remove the dialogs `dead` names, each settled. Returns (cur, pend) dropped.
+fn drop_where(dead: &dyn Fn(&Dlg) -> bool) -> (bool, bool) {
     let (cur, pend, win) = {
         let mut g = ST.lock();
         let pend = g.pend.filter(|d| dead(d));
@@ -326,9 +356,6 @@ pub fn drop_owner(owner: u64, tg: u64) -> (bool, bool) {
     #[cfg(feature = "login")]
     if cur.is_some_and(|d| d.screen) {
         crate::video::crystal::login::screen_regain();
-    }
-    if cur.is_some() || pend.is_some() {
-        serial_println!("[dialog] owner-gone owner={} gen={} cur={} pend={} lost={}", owner, tg, cur.is_some() as u8, pend.is_some() as u8, GONE_LOST.load(Ordering::Relaxed));
     }
     for d in [cur, pend].into_iter().flatten() {
         settle_dropped(&d);
@@ -539,7 +566,7 @@ pub fn answer(a: Answer) {
 
 /// The service (the storage pass): open a pending dialog, slide a sheet, count down, expire.
 pub fn service() {
-    crate::fs::pathauth::on_notice(notice); // PATHWALL (SR10311)
+    crate::fs::pathauth::on_notice(notice, withdraw); // PATHWALL (SR10311)
     gone_service(); // VUGF2 condition 1: the teardown's records, acted on here too (window-safe)
     open_pending();
     let (cur, win, deadline, shown, slide, at) = {
@@ -796,9 +823,10 @@ pub enum Kind {
 }
 
 /// THE sorting table. An untabled title is INFORMATION (the Trash two-step, Get Info).
-pub const SORTED: [(&[u8], Kind); 12] = [
+pub const SORTED: [(&[u8], Kind); 13] = [
     (b"Quarry", Kind::Error),
     (b"Storage read-only", Kind::Error),
+    (b"Saving is paused", Kind::Error), // UNWINDPOISON (SR10338)
     (b"File not saved", Kind::Error), // LNXZEROPAGE (SR10336)
     (b"Log Out", Kind::Error),
     (b"Screenshot saved", Kind::Info),
@@ -840,6 +868,9 @@ pub fn notice(title: &[u8], text: &[u8]) -> bool {
         return if glass { post_program_stopped(text) } else { super::toast::post(title, text) };
     }
     let kind = kind_of(title);
+    if let Some(i) = SORTED.iter().position(|e| e.0 == title) {
+        WITHDRAWN.fetch_and(!(1 << i), Ordering::AcqRel); // it is true again
+    }
     serial_println!("[notice] route title={} kind={} -> {}", core::str::from_utf8(title).unwrap_or("?"), if kind == Kind::Error { "error" } else { "info" }, if kind == Kind::Error { "dialog" } else { "toast" });
     match kind {
         Kind::Error => {
