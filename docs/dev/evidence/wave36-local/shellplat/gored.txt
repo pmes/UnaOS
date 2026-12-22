@@ -1,10 +1,67 @@
+# Go-red, first part: after the review of ced2eab78. Eight kernels, ONE mutation each: six on 73bcdd467, release on 4d3ee1d9f, logout on 265d78dc3; the mutations are at the end of this part.
+# The Pi boots stop at the verdict they were built for; the x86 lanes ran their 480 s wall.
+
+## Pi raspi4b, end: the test's end leaves the program running
+929: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1733: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> FAIL :: hang_ms=2528 readback=72 wrong=0 words=74 gone=ok end=fail
+
+## Pi raspi4b, closed: an ending program's layers are not closed with its windows
+942: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=fail -> FAIL ::
+
+## Pi raspi4b, forgetpi: the slot's teardown does not call wmcap::forget
+946: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1738: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=1 hang=fail gap=fail bezel=fail alert=fail locked=ok nopress=ok rules=fail hover=fail unsaved=fail -> FAIL :: hang_ms=2100 readback=72 wrong=0 words=74 gone=ok end=fail
+
+## Pi raspi4b, locked: a locked glass is not asked about
+934: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1762: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=fail nopress=ok rules=ok hover=ok unsaved=ok -> FAIL :: hang_ms=2290 readback=72 wrong=0 words=74 gone=ok end=ok
+
+## Pi raspi4b, nopress: a post's action asks for no press
+940: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1781: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=fail rules=ok hover=ok unsaved=ok -> FAIL :: hang_ms=2403 readback=72 wrong=0 words=74 gone=ok end=ok
+
+## Pi raspi4b, release: a release whose layer has gone is told to nobody (this was the code until 3aaa7c279)
+941: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1792: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> FAIL :: hang_ms=2899 readback=72 wrong=0 words=74 gone=fail end=ok
+
+## x86, control: the bus refuses `ls` as a verb
+2297: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+5880: :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=fail bits=0x1f -> FAIL ::
+6290: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2070 readback=72 wrong=0 words=102 gone=ok end=ok
+6817: :: ELESSAR-LOGIN: login=ok start=ok cards=ok logout=ok relogin=ok restart=ok kept=0 -> PASS :: rows=0 posts=0 waiting=0
+
+## x86, logout: Log Out does not end the program (the sweep of the session does, one step late)
+2282: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+5856: :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
+6009: [elessar] exit cause=hang uptime_ms=7940
+6242: [elessar] exit cause=fixture uptime_ms=14724
+6243: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2157 readback=72 wrong=0 words=102 gone=ok end=ok
+6244: [postbox] forgotten posts=10 waiting=0 reason=logout
+6245: [users] logout epoch=33 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6624: [postbox] forgotten posts=4 waiting=1 reason=logout
+6629: [users] logout epoch=34 ended=1 windows=3 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6731: :: ELESSAR-LOGIN: login=ok start=ok cards=ok logout=ok order=fail relogin=ok restart=ok kept=0 -> FAIL :: rows=0 posts=0 waiting=0
+
+Read: end -> ELESSAR end · closed -> LAYERS closed · forgetpi -> ELESSAR hang (no second start: the old holder still counts) and every leg after it · locked -> ELESSAR locked · nopress -> ELESSAR nopress · release -> ELESSAR center (badge); its gone=fail is the inherited grab, cured by 265d78dc3 · control -> WMCAP control · logout -> ELESSAR-LOGIN order.
+badge=fail in `locked` and `nopress` is not theirs: another fixture had pressed a card, and the lost release (cured by 3aaa7c279) made the program ignore the press beside the Center.
+`logout` on 73bcdd467 SURVIVED (ELESSAR-LOGIN PASS): the leg had no `order=` field then; 4d3ee1d9f gave it one. A second try stopped at the LOCKXCORE fixture, long before a session (serial line 731 of a 480 s wall): no result, run again.
+Never seen red by a mutation: WMCAP pin · POSTBOX named, answer, rate, reserve · ELESSAR holder, pin, flicker, rules, hover, unsaved (the last three and stack were red in x86 lanes while the fixture was wrong) · ELESSAR-LOGIN login, start, cards, logout, relogin, restart, kept · PATHAUTH's per-name listing filter (no leg).
+
+## mutations (key: file, old text, new text)
+ 'end': ('video/wmcap.rs','        if pid != 0 {\n            finish(pid, owner);\n            said_exit(why, born);','        if pid != 0 && why != "fixture" {\n            finish(pid, owner);\n            said_exit(why, born);'),
+ 'logout': ('video/wmcap.rs','        if pid != 0 {\n            finish(pid, owner);\n            said_exit(why, born);','        if pid != 0 && why != "logout" {\n            finish(pid, owner);\n            said_exit(why, born);'),
+ 'release': ('video/layers.rs','holder().filter(|_| mask == 0)','holder().filter(|_| false)'),
+ 'closed': ('video/wm.rs','            if r.used && r.owner_asid == owner_asid {\n','            if r.used && r.owner_asid == owner_asid && r.band == 0 {\n'),
+ 'forgetpi': ('arch/aarch64/syscall.rs','crate::video::wmcap::forget(asid);',''),
+ 'locked': ('video/wmcap.rs','if !word.is_empty() && locked() {','if !word.is_empty() && locked() && false {'),
+ 'nopress': ('video/wmcap.rs','una_abi::SHELL_OP_POST_ACT if !layers::pressed_within(PRESENCE_MS) => {','una_abi::SHELL_OP_POST_ACT if false => {'),
+ 'control': ('bus.rs','        BUS_VERB_LS | BUS_VERB_CAT | BUS_VERB_CP','        BUS_VERB_CAT | BUS_VERB_CP'),
+
+
+# Second part: before the review (4f0fa5173 and earlier)
 # Go-red. Three mutated kernels, each carrying several mutations at once, and the pin gate. Mutations: at the end of this file.
 A field's cause is the mutation that names its rule; with several in one kernel a field can also be red from another one, so
 this is "each field was seen red", not one kernel per field.
-
-Fields never seen red: WMCAP pin, control · POSTBOX named · LAYERS closed · ELESSAR holder, pin, flicker, gone, end ·
-PATHAUTH (it stayed PASS with the listing filter out: no leg covers it) · the Log Out order (no leg).
-BEZEL: FAIL only in kernel 1 (keys=0).
 
 ## pin gate (scripts/elessar-pin.sh)
 # as built

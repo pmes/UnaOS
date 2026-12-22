@@ -2,16 +2,30 @@
 
 | file | what it is |
 |---|---|
-| x86.txt | the x86 login lane at the code tip 4f0fa5173: fixture lines and the program's wire |
-| x86-base.txt | the same lane at 1077e7560 and at ead218435: every FAIL name of base and tip, and how far each is explained |
-| pi.txt | the Pi image at the same tip, booted by hand in raspi4b, and its FAIL lines |
-| gored.txt | three mutated kernels (two x86, one Pi), the pin gate, the mutations, and the fields never seen red |
+| x86.txt | the x86 login lane after the review of ced2eab78 (265d78dc3): a real login, start, Log Out, second login |
+| x86-base.txt | the lane at 1077e7560, ead218435 and 4f0fa5173 (before the review): every FAIL name of base and tip, and how far each is explained |
+| pi.txt | the Pi image at 265d78dc3, booted by hand in raspi4b, its FAIL lines and its deepest kernel stacks |
+| gored.txt | eight kernels with one mutation each (after the review), the three with several (before it), the pin gate, and the fields never seen red |
 | typecheck.txt | rc and feature list of the thirteen sets; host tests |
 
 Runs before the tip that failed and what they led to: e90202950 on the Pi (the postbox leg panicked: it read a queue it held),
 ac06a8189 on the Pi (PASS with no font, so blank cards: the bitmap face and the `words=` leg), 5b37fa4ab and c50e041c8 on x86
 (the root bound after the fixtures: `register_root`, then the wait for `/apps`), b1ca37a21 on x86 (a post no longer in the
 journal still took a card's turn; the font reader gave up on a busy stick).
+
+After the review of ced2eab78 the clean x86 login lane ran five times, not once: at 6a28e55a2's first form (`tests elessar` ran beside
+`tests pathauth`, whose sessions ended the program), at its second (the machine's own posts among the counted ones; a late
+password worker cleared a newer submit's flag, 86f1a2bd6) and at 2e12d30a0 (the login leg PASS; `tests elessar` met the boot's
+backlog, 73bcdd467), at 4d3ee1d9f (the login leg PASS; the test now released late and a new card inherited the old card's grab,
+265d78dc3) and at 265d78dc3, the code tip. The clean Pi image ran three times: at 73bcdd467, at 4d3ee1d9f (the lost release,
+3aaa7c279, found in two mutated boots) and at 265d78dc3. One mutated x86 boot stopped at the LOCKXCORE fixture and was run again.
+BIGWIN was red once (`edge=fail`, the lane at 2e12d30a0) and green in the lanes before and after it; not explained.
+
+FAIL names of the clean lane that the base (1077e7560) does not have: DOCKGONE and DOCKRUN (x86-base.txt), PUMPWEDGE (core 2 held
+masked by a UDP receive: QUEUE), and LOGINFURN: it counts LOGIN-PRESS's own 64x64 stand-in window now that the lane's sign-ins
+land. Green now and red there: LOGIN-SCREEN, LOGIN-CONTROL, LOGOUT, BEZEL, TOASTCAP, BIGWIN. LOGIN-PRESS, SCREENLOCK and
+FIRSTBOOT-LOGIN get past the sign-in now and fail further on; SCREENLOCK's `wrong=ACCEPTED` is its label for "not refused as
+expected": its Tab reaches the power row, so no password was submitted at all.
 
 ## Departures from DESIGN.md and CONDITIONS-R3.md
 
@@ -23,8 +37,9 @@ journal still took a card's turn; the font reader gave up on a busy stick).
 6. Layers are clamped below the menu bar; pixels of a layer that is not opaque blend over the wallpaper veil.
 7. On x86 a secondary-button press does not go to a layer. On aarch64 motion is told once per pump pass.
 8. No timer thread: the program polls every 16 ms while something is timed, and sleeps until woken otherwise.
-9. The POST event carries the seq only; DISPLAY carries look and clock; rules are read by PREF_GET per new post, so there is
-   no PREF_CHANGED road; there are no lock and unlock events (the kernel refuses while locked).
+9. The POST event carries the seq only; DISPLAY carries facts (panel, scale, ppi, work area, look, clock); the program reads the
+   rules with one PREF_LIST per new post, so there is no PREF_CHANGED road; there are no lock and unlock events (the kernel
+   refuses while locked).
 10. The hang watch counts frames taken, not calls.
 11. A refused image is judged again at every session open, not once per boot.
 12. An absent image counts as missing only when `/apps` can be read; before that the start asks again for 120 s.
@@ -36,3 +51,10 @@ journal still took a card's turn; the font reader gave up on a busy stick).
 18. The program carries the kernel's bitmap face for a volume with no fonts.
 19. Fixtures on aarch64 register from `wmcap::service` (raspi4b's loop has no users service).
 20. The kernel did not shrink by the 430 to 580 lines condition C9 expects: see the ledger row.
+21. After the review: `OP_RULES` (op 64), `EV_CHOICE` (event 64) and `POPUP` (0x200) are private words of the kernel and this one
+    program in `notice_core::wire`, not una-abi (the task allowed the tail block only); compile-time asserts in `wmcap.rs` keep
+    them clear of una-abi's.
+22. After the review: Settings stores a choice itself and tells the program; the program holds the rules and stores nothing.
+23. After the review: `[notify] show` and `[bezel] show` do not carry the old `focus=`, `src=` and `by=` fields, which the program
+    cannot know; `[notify] switch from=center to=` is printed by the kernel's `layers.rs`.
+24. After the review: review items 9 and 11 are one commit (83d915ca9): the restored behaviour lives in the code that moved.

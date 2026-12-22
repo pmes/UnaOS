@@ -1,4 +1,4 @@
-# thirteen sets, at the last commit that touched cfg'd kernel code (b1ca37a21; 4f0fa5173 changed the program and notice_core only)
+# thirteen sets at the code tip 265d78dc3
 x86_64 rc=0 [tests-at-boot,linuxabi]
 x86_64 rc=0 [wc,witness,tests-at-boot,nvidia-kepler,nvidia-kepler-takeover,quarry,ftdirx,linuxabi,facet]
 x86_64 rc=0 [linuxabi]
@@ -12,4 +12,4 @@ x86_64 rc=0 [wc,login,witness,tests-at-boot,nvidia-kepler,nvidia-kepler-takeover
 x86_64 rc=0 [wc,login,quarry,facet,lumen,busreg]
 aarch64 rc=0 [baremetal,skip_xhci,unafs,witness,tests-at-boot,desktop_firmware,quarry,login]
 aarch64 rc=0 [baremetal,skip_xhci,desktop_firmware,quarry,login]
-# host tests: cargo test -p notice_core at 4f0fa5173: 10 passed; 0 failed
+# host tests at the same tip: cargo test -p pathauth_core -p notice_core: 33 passed, 14 passed; 0 failed
