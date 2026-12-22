@@ -752,6 +752,7 @@ fn paint_direct(text: Text) {
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub fn replay_line(line: &str) {
     if console_takes_glyphs() {
+        crate::serial_ring::TAP_FBCON.submit(); // a line to the tap like any other: each outcome below charges one
         paint_direct(Text::Args(format_args!("{}\n", line)));
     }
 }
