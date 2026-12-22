@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// CHARTER: Kernel — driver (LEDGER SR10277: the kernel-stack verdict over both schedulers' guard readings; no preference, no store)
 //! STACKFIX (LEDGER SR10277) — the kernel-stack verdict: one line a lane can REQUIRE, so a task that runs past its stack
 //! can never pass as a printed remark again.
 //!
