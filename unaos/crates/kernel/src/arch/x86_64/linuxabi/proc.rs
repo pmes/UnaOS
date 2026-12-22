@@ -7,7 +7,7 @@
 //! (gc and wait4 snapshot the `Arc`s first). Everything wait4/kill/getppid need lives in [`ProcInfo`]'s atomics, so no
 //! process ever locks another's `lp` except gc freeing a settled zombie.
 
-use super::{elf, sys, AddrSpace, LinuxProc, BRK_BASE, MMAP_BASE, TASK_NAME};
+use super::{elf, sys, AddrSpace, LinuxProc, BRK_BASE, CANON_MAX, MMAP_BASE, TASK_NAME};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -138,6 +138,13 @@ pub fn gc() {
         if !i.is_live() && !i.freed.load(Ordering::Acquire) && now >= i.exit_tick.load(Ordering::Acquire) + 50 && super::thread::all_gone(i.pid) {
             if let Some(mut lp) = i.lp.try_lock() {
                 lp.fds.clear(); // pipe EOF for the peers
+                // LNXZEROPAGE (SR10336): its changed mapped pages go home first. Asked once a pass (this runs in another
+                // program's syscall, or the verb's loop); a busy disk keeps the zombie's pages for the next pass, up to the
+                // bound every wait for the disk has.
+                match lp.asp.writeback(0, CANON_MAX, None) {
+                    super::vm::Home::Busy(..) if now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => continue,
+                    h => h.tell(),
+                }
                 lp.asp.free_frames();
                 super::fs_tab_clear(i.pml4);
                 super::fpu::release_slot(i.pml4); // LINUXABI3
@@ -326,6 +333,10 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
         Err(e) if e.contains("-EIO") => return -5, // LNXZEROPAGE (SR10336): the disk's error, not a bad program
         Err(_) => return -ENOEXEC,
     }) };
+    // LNXZEROPAGE (SR10336): the old image's changed mapped pages go home while there is still a program to tell.
+    if !p.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new())).is_all() {
+        return -5;
+    }
     // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----
     p.asp.reset();
     super::ldso::forget(info.pml4); // SELFBUILD6: the old image's loader state

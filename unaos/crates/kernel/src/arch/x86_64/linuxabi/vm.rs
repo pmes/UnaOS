@@ -30,6 +30,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use crate::fs::{diskwait::Wait, vfs::is_busy};
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -53,6 +54,7 @@ const EFAULT: i64 = 14;
 const EEXIST: i64 = 17;
 const EINVAL: i64 = 22;
 const ENODEV: i64 = 19;
+const EIO: i64 = 5;
 
 // ---- counters (the `tests selfbuild3` kernel line) ----
 pub static PEAK_RESIDENT: AtomicU64 = AtomicU64::new(0);
@@ -554,70 +556,87 @@ impl AddrSpace {
         unsafe { *slot = (e & ADDR) | (e & DIRTY) | b };
     }
 
-    /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files. `clear` = clear the dirty bits (msync).
-    /// `false` = some page did not reach its file (said once per call; its dirty bit stays: LNXZEROPAGE SR10336).
-    pub fn writeback(&self, lo: u64, hi: u64, clear: bool) -> bool {
+    /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files; a page that reached its file is clean again, one that
+    /// did not keeps its dirty bit, its frame and its bytes (LNXZEROPAGE SR10336: the caller must not drop it). `wait` = how
+    /// a busy disk is waited for, one bound for the whole range; `None` = each page is asked once.
+    pub fn writeback(&self, lo: u64, hi: u64, mut wait: Option<&mut Wait>) -> Home {
         let who = self.vm.who.clone(); // PATHAUTH3 R1a (SR10269): as the CAPTURED principal, never the live session
-        let mut n = 0u64;
         if who.is_empty() {
-            return true;
+            return Home::All;
         }
         let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > lo && v.start < hi).cloned().collect();
-        if shared.is_empty() {
-            return true;
-        }
-        let mut lost: Option<(u64, String)> = None;
+        let mut n = 0u64;
+        let (mut lost, mut busy, mut last) = (0u64, false, String::new());
         for v in shared {
             let Some(pin) = v.file.as_ref() else { continue };
+            let mut dirty = self.leaf_range(lo.max(v.start), hi.min(v.end));
+            dirty.retain(|(_, e)| e & DIRTY != 0);
+            if dirty.is_empty() {
+                continue;
+            }
             // PATHAUTH3 R2.5 (SR10269): the mapped OBJECT, written as the principal that opened it (captured at the
             // process's start): a logout, a new session or a new file under the name never redirects the bytes.
-            let Ok((_, size, _)) = crate::fs::diskwait::run(|| crate::fs::openobj::stat_obj(pin)) else {
-                let k = self.leaf_range(lo.max(v.start), hi.min(v.end)).iter().filter(|(_, e)| e & DIRTY != 0).count() as u64;
-                if k != 0 {
-                    lost = Some((lost.map_or(0, |l| l.0) + k, pin.path.clone()));
-                }
-                continue;
-            };
-            let st = Sized { size };
-            for (va, e) in self.leaf_range(lo.max(v.start), hi.min(v.end)) {
-                if e & DIRTY == 0 {
+            let size = match super::filewait::home_stat(pin, wait.as_deref_mut()) {
+                Ok(s) => s,
+                Err(e) => {
+                    busy |= is_busy(&e);
+                    lost += dirty.len() as u64;
+                    last = pin.path.clone();
                     continue;
                 }
+            };
+            for (va, e) in dirty {
                 let off = v.foff + (va - v.start);
-                if off < st.size {
-                    let len = (st.size - off).min(PAGE) as usize;
+                if off < size {
+                    let len = (size - off).min(PAGE) as usize;
                     let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
-                    let mut done = 0usize;
-                    while done < len {
-                        match crate::fs::diskwait::run(|| crate::fs::openobj::write_obj(pin, off + done as u64, &bytes[done..])) {
-                            Ok(w) if w > 0 => done += w,
-                            _ => break,
-                        }
-                    }
-                    if done < len {
-                        lost = Some((lost.map_or(0, |l| l.0) + 1, pin.path.clone()));
+                    if let Err(b) = super::filewait::home_write(pin, off, bytes, wait.as_deref_mut()) {
+                        busy |= b;
+                        lost += 1;
+                        last = pin.path.clone();
                         continue;
                     }
                     n += 1;
                 }
-                if clear {
-                    let slot = self.leaf_slot(va);
-                    unsafe { *slot &= !DIRTY };
-                }
+                let slot = self.leaf_slot(va);
+                unsafe { *slot &= !DIRTY };
             }
         }
+        flush();
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
-        if let Some((k, path)) = &lost {
-            serial_println!("[linuxabi] mapped file not saved: {} pages did not reach the disk, last path={}", k, path);
+        if lost == 0 {
+            return Home::All;
         }
-        lost.is_none()
+        if busy && wait.is_none() {
+            return Home::Busy(lost, last); // asked once: the caller asks again later
+        }
+        serial_println!("[linuxabi] mapped file not saved: {} pages did not reach the disk, busy={} last path={}", lost, busy, last);
+        if busy { Home::Busy(lost, last) } else { Home::Lost(lost, last) }
+    }
+}
+
+/// LNXZEROPAGE (SR10336): did the changed pages of the mapped files get home? The count and one path of those that did not.
+pub enum Home {
+    All,
+    Busy(u64, String),
+    Lost(u64, String),
+}
+
+impl Home {
+    pub fn is_all(&self) -> bool {
+        matches!(self, Home::All)
     }
 
-    /// Exit / execve / free: every MAP_SHARED page goes home.
-    pub(super) fn writeback_all(&self) {
-        if self.vm.vmas.iter().any(|v| v.shared && v.file.is_some()) {
-            self.writeback(0, CANON_MAX, false);
+    /// The program is gone and its last changes with it: the person is told.
+    pub fn tell(&self) {
+        let (Home::Busy(n, path) | Home::Lost(n, path)) = self else { return };
+        let mut p: String = path.chars().filter(|c| (' '..='~').contains(c)).collect();
+        if p.len() > 60 {
+            p = alloc::format!("...{}", &p[p.len() - 57..]);
         }
+        let text = alloc::format!("A program ended, but its last changes to this file\ncould not be written to the disk:\n{}", p);
+        let shown = crate::fs::pathauth::notice(b"File not saved", text.as_bytes());
+        serial_println!("[linuxabi] program ended with {} changed pages not saved path={} shown={}", n, path, shown);
     }
 }
 
@@ -784,7 +803,9 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         if flags & 0x10 == 0 && p.asp.vm.overlaps(addr, end) {
             return -EEXIST;
         }
-        unmap_range(p, addr, end);
+        if !unmap_range(p, addr, end) {
+            return -EIO;
+        }
         addr
     } else {
         match p.asp.vm.gap(len, MMAP_BASE, MMAP_LIMIT).or_else(|| p.asp.vm.gap(len, MMAP2_BASE, MMAP2_LIMIT)) {
@@ -804,14 +825,19 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     base as i64
 }
 
-/// Write back, unmap and forget `[lo, hi)`.
-pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) {
-    p.asp.writeback(lo, hi, false);
+/// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk: NOTHING was
+/// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again).
+#[must_use]
+pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> bool {
+    if !p.asp.writeback(lo, hi, Some(&mut Wait::new())).is_all() {
+        return false;
+    }
     for (va, _) in p.asp.leaf_range(lo, hi) {
         p.asp.drop_page(va);
     }
     p.asp.vm.remove(lo, hi);
     flush();
+    true
 }
 
 /// `munmap(addr, len)` (11).
@@ -821,8 +847,7 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
     }
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
-    unmap_range(p, addr, end.min(CANON_MAX));
-    0
+    if unmap_range(p, addr, end.min(CANON_MAX)) { 0 } else { -EIO }
 }
 
 /// Is every page of `[lo, hi)` either inside a VMA or resident (the ELF image, the eager stack)?
@@ -862,7 +887,9 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
     if advice == 4 || advice == 8 {
-        p.asp.writeback(addr, end, true);
+        if !p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() {
+            return -EIO; // LNXZEROPAGE (SR10336): the pages stay
+        }
         let vmas: Vec<(u64, u64)> = p.asp.vm.vmas.iter().filter(|v| v.end > addr && v.start < end).map(|v| (v.start.max(addr), v.end.min(end))).collect();
         for (a, b) in vmas {
             for (va, _) in p.asp.leaf_range(a, b) {
@@ -884,9 +911,7 @@ pub fn msync(p: &mut LinuxProc, addr: u64, len: u64, _flags: u64) -> i64 {
     if !p.asp.vm.holes(addr, end).is_empty() {
         return -ENOMEM;
     }
-    let saved = p.asp.writeback(addr, end, true);
-    flush();
-    if saved { 0 } else { -5 } // LNXZEROPAGE (SR10336): EIO, as Linux: the bytes are not on the disk
+    if p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() { 0 } else { -EIO } // LNXZEROPAGE (SR10336): EIO, as Linux: the bytes are not on the disk
 }
 
 /// `mincore(addr, len, vec)` (27): one byte per page, bit 0 = resident.
@@ -954,9 +979,4 @@ pub fn add_stack_vma(asp: &mut AddrSpace) {
 pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
     let total = limit_pages() as u64 * PAGE;
     (total, total.saturating_sub(resident as u64 * PAGE))
-}
-
-/// PATHAUTH3 R2.5: a mapped object's size, as `writeback` reads it.
-struct Sized {
-    size: u64,
 }

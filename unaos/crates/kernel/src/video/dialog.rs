@@ -796,9 +796,10 @@ pub enum Kind {
 }
 
 /// THE sorting table. An untabled title is INFORMATION (the Trash two-step, Get Info).
-pub const SORTED: [(&[u8], Kind); 11] = [
+pub const SORTED: [(&[u8], Kind); 12] = [
     (b"Quarry", Kind::Error),
     (b"Storage read-only", Kind::Error),
+    (b"File not saved", Kind::Error), // LNXZEROPAGE (SR10336)
     (b"Log Out", Kind::Error),
     (b"Screenshot saved", Kind::Info),
     (b"USB stick removed", Kind::Info),

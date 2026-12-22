@@ -30,6 +30,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const EPERM: i64 = 1;
+const EIO: i64 = 5;
 const ENOMEM: i64 = 12;
 const EFAULT: i64 = 14;
 const EINVAL: i64 = 22;
@@ -91,7 +92,9 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
     if !fixed && !dontunmap {
         if new_len <= old_len {
             if new_len < old_len {
-                vm::unmap_range(p, old + new_len, old_end);
+                if !vm::unmap_range(p, old + new_len, old_end) {
+                    return -EIO;
+                }
             }
             return old as i64;
         }
@@ -119,9 +122,13 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
         if new_addr < old_end && dest_end > old {
             return -EINVAL; // Linux: the ranges may not overlap
         }
-        vm::unmap_range(p, new_addr, dest_end);
+        if !vm::unmap_range(p, new_addr, dest_end) {
+            return -EIO;
+        }
         if new_len < old_len {
-            vm::unmap_range(p, old + new_len, old_end);
+            if !vm::unmap_range(p, old + new_len, old_end) {
+                return -EIO;
+            }
             old_len = new_len;
         }
         new_addr

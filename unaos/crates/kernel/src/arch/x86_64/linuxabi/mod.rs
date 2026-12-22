@@ -370,9 +370,8 @@ impl AddrSpace {
 
     /// LINUXABI2 execve: drop every user mapping but KEEP this PML4 (the task's `user_cr3` must stay valid). The kernel half
     /// is restored from the kernel's PML4, the TLB is flushed (caller is running on this space), THEN the old tables/frames are freed.
-    /// SELFBUILD3: MAP_SHARED pages are written back first; the VMA list is emptied.
+    /// The VMA list is emptied. The caller has written the MAP_SHARED pages back (`vm::AddrSpace::writeback`).
     pub fn reset(&mut self) {
-        self.writeback_all();
         unsafe {
             let k = (memory::kernel_cr3() & ADDR) as *const u64;
             let p = self.pml4 as *mut u64;
@@ -397,9 +396,8 @@ impl AddrSpace {
     }
 
     /// Free every frame and table. Call only when no core can be running on `pml4`.
-    /// SELFBUILD3: MAP_SHARED pages are written back first (process exit).
+    /// The caller of a process's end has written the MAP_SHARED pages back first (`proc::gc`, `run_inner`).
     pub fn free_frames(&mut self) {
-        self.writeback_all();
         self.vm.vmas.clear();
         let m = self.m.get_mut();
         for f in core::mem::take(&mut m.frames) {
@@ -936,6 +934,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
                 if let Some(mut lp) = i.lp.try_lock() {
                     lp.fds.clear();
+                    lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new())).tell(); // the last chance: bounded, then said
                     lp.asp.free_frames();
                 } else {
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);

@@ -49,11 +49,15 @@ impl Wait {
 }
 
 /// Ask the disk through `f`; while it answers busy, wait and ask again. `f` changed nothing when it answered busy.
-pub fn run<T>(mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
-    let mut w = Wait::new();
+pub fn run<T>(f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
+    run_in(Some(&mut Wait::new()), f)
+}
+
+/// [`run`] inside a wait the caller owns: one bound for all the asks made in it. `None` = one ask, no wait.
+pub fn run_in<T>(mut w: Option<&mut Wait>, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
     loop {
         match f() {
-            Err(e) if is_busy(&e) && w.again() => {}
+            Err(e) if is_busy(&e) && w.as_deref_mut().is_some_and(Wait::again) => {}
             r => return r,
         }
     }
