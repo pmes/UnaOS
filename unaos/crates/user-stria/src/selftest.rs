@@ -41,6 +41,8 @@ pub static T0: AtomicU64 = AtomicU64::new(0);
 /// The app's own wall for the self-test. COPIED from the kernel's `WAIT_MS` (45 s, kernel striaapp.rs:41), less 5 s
 /// for the spawn, the film open and the serial write. If that number changes, this one changes with it.
 const SELFTEST_DEADLINE_MS: u64 = 40_000;
+/// What the face leg is given (ms): two files copied, about ten saves, twenty pictures exported.
+const FACE_MS: u64 = 8_000;
 
 /// The fixture's fixed names, beside argv[1] (R3.1, R3.3).
 const MANIFEST: &str = "STRIA.SELFTEST";
@@ -271,6 +273,7 @@ struct Res {
     room_reel: Option<bool>,
     surface: Option<bool>,
     room: Option<bool>,
+    face: Option<crate::face::selftest::Found>,
     clock: Option<&'static str>,
     unshown: Option<(&'static str, u64, u64)>,
     brk: [Option<usize>; 5],
@@ -634,6 +637,19 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         res.fail("room-reel");
     }
     res.sample(4);
+    // ---- face (face/selftest.rs): the edit's keys, presses, save and export on a copy in the person's home
+    if elapsed() + FACE_MS > SELFTEST_DEADLINE_MS {
+        res.unshown = Some(("face", c, elapsed()));
+        return end(win, &film, &res, Some(c));
+    }
+    res.face = crate::face::selftest::leg(win, &armed.dir);
+    match &res.face {
+        None => res.fail("face-write"),
+        Some(f) if f.passed != f.of || f.of == 0 => res.fail("face"),
+        Some(f) if !f.save => res.fail("save"),
+        Some(f) if !f.export => res.fail("export"),
+        Some(_) => {}
+    }
     end(win, &film, &res, Some(c))
 }
 
@@ -705,6 +721,9 @@ fn end(win: &Win, film: &FilmFields, res: &Res, c: Option<u64>) {
     word(&mut l, b" edl_room=", res.room, b"shown", b"missing");
     word(&mut l, b" edl_room_reel=", res.room_reel, b"named", b"missing");
     word(&mut l, b" edl_dims=", res.dims, b"refused", b"ADMITTED");
+    pair(&mut l, b" face=", res.face.as_ref().map(|f| (f.passed, f.of)));
+    word(&mut l, b" save=", res.face.as_ref().map(|f| f.save), b"ok", b"bad");
+    word(&mut l, b" export=", res.face.as_ref().map(|f| f.export), b"ok", b"bad");
     l.put(b" edl_clock=").put(res.clock.unwrap_or("-").as_bytes());
     l.put(b" window=").dec(win.w as i64).put(b"x").dec(win.h as i64);
     l.put(b" edl_heap_peak_kib=").dec((crate::HEAP.usage().1 / 1024) as i64);

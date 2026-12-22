@@ -16,6 +16,7 @@
 //   meters.rs     each audio track's level
 //   scan.rs       the clips' first pictures and the waveforms, made between pictures
 //   save.rs       the file: a failed save keeps the old one
+//   selftest.rs   the face's leg of `tests stria`
 //
 // Wire: `:: STRIA: edit <what> … ::`, `:: STRIA: face <what> … ::`.
 
@@ -27,6 +28,7 @@ pub mod meters;
 pub mod notes;
 pub mod save;
 pub mod scan;
+pub mod selftest;
 pub mod transport;
 
 use alloc::string::String;
