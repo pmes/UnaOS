@@ -1,0 +1,26 @@
+[workspace]
+
+[package]
+name = "user-elessar"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "user-elessar"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+codegen-units = 1
+
+# SHELLPLAT "Elessar" (LEDGER SR10297): the desktop program. The rules are notice_core's, the colours palette_core's, the text
+# font_core's; this crate is the glass.
+[dependencies]
+una-abi = { path = "../una-abi" }
+notice_core = { path = "../../libs/sys/notice_core" }
+prefs_core = { path = "../../libs/sys/prefs_core" }
+palette_core = { path = "../../libs/sys/palette_core" }
+font_core = { path = "../../libs/text/font_core" }
+vein_ring3 = { path = "../../libs/sys/vein_ring3", default-features = false }

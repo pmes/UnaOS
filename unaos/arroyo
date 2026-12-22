@@ -4641,6 +4641,77 @@ PY
     echo -e "${COLOR_GREEN}✅ aarch64 ring-3 secrets handler: HOLOCRON.ELF${COLOR_RESET}"
 }
 
+# SHELLPLAT "Elessar" (LEDGER SR10297): the desktop program (crates/user-elessar), built BEFORE the kernel that pins it. The
+# kernel reads UNAOS_DESKTOP_PIN at compile time ("elessar <sha256>") and starts nothing else from /apps/ELESSAR.ELF, so
+# nothing may rebuild the file between the digest and the copy; `scripts/elessar-pin.sh` asks the finished image. Only a
+# desktop build has the program and the variable (`wc` on x86, `desktop_firmware` on aarch64).
+elessar_pin() {   # elessar_pin <file>: export the pin; an empty digest stops the build
+    local d; d="$(sha256_of "$1")"
+    [ "${#d}" -eq 64 ] || { echo -e "${COLOR_RED}ERROR: no sha256 for $1; the kernel would start no desktop program${COLOR_RESET}"; exit 1; }
+    export UNAOS_DESKTOP_PIN="elessar $d"
+}
+build_user_elessar_x86() {
+    case ",${_feats}" in *",wc,"*) ;; *) unset UNAOS_DESKTOP_PIN; rm -f "${WORKSPACE_DIR}/target/ELESSAR-X86.ELF"; return 0 ;; esac   # no desktop in this kernel: no program, no pin
+    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
+    echo -e "${COLOR_YELLOW}⚡ Building x86 ring-3 desktop program (crates/user-elessar → target/ELESSAR-X86.ELF, ELF window)...${COLOR_RESET}"
+    mkdir -p "${WORKSPACE_DIR}/target"
+    cd "$WORKSPACE_DIR/crates/user-elessar"
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
+      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json"
+    cd "$WORKSPACE_DIR"
+    emit_user_syms "${WORKSPACE_DIR}/crates/user-elessar/target/x86_64-unknown-none/release/user-elessar" ELESSAR  # PROFILE2 M3: target/APPS/<NAME>.syms, BEFORE the strip
+    "$TOOLBIN/llvm-objcopy" --strip-all \
+      "${WORKSPACE_DIR}/crates/user-elessar/target/x86_64-unknown-none/release/user-elessar" \
+      "${WORKSPACE_DIR}/target/ELESSAR-X86.ELF"
+    [ -s "${WORKSPACE_DIR}/target/ELESSAR-X86.ELF" ] || { echo -e "${COLOR_RED}ERROR: ELESSAR-X86.ELF missing/empty — x86 ELESSAR build failed${COLOR_RESET}"; exit 1; }
+    local pmach; pmach="$(od -An -tx1 -j18 -N2 "${WORKSPACE_DIR}/target/ELESSAR-X86.ELF" | tr -d ' \n')"
+    [ "$pmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: ELESSAR-X86.ELF e_machine is ${pmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
+    user_elf_window_check "${WORKSPACE_DIR}/target/ELESSAR-X86.ELF" "ELESSAR-X86.ELF"
+    echo -e "${COLOR_GREEN}✅ x86 ring-3 desktop program: ELESSAR-X86.ELF${COLOR_RESET}"
+    elessar_pin "${WORKSPACE_DIR}/target/ELESSAR-X86.ELF"
+}
+elessar_arm() {   # elessar_arm <feature list>: the program and the pin, or neither
+    case ",$1," in
+        *,desktop_firmware,*) build_user_elessar_aarch64; elessar_pin "${WORKSPACE_DIR}/target/ELESSAR.ELF" ;;
+        *) unset UNAOS_DESKTOP_PIN; rm -f "${WORKSPACE_DIR}/target/ELESSAR.ELF" ;;
+    esac
+}
+build_user_elessar_aarch64() {
+    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
+    echo -e "${COLOR_YELLOW}⚡ Building aarch64 ring-3 desktop program (crates/user-elessar → target/ELESSAR.ELF, ELF window)...${COLOR_RESET}"
+    mkdir -p "${WORKSPACE_DIR}/target"
+    cd "$WORKSPACE_DIR/crates/user-elessar"
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
+      cargo build --release -Z json-target-spec
+    cd "$WORKSPACE_DIR"
+    "$TOOLBIN/llvm-objcopy" --strip-all \
+      "${WORKSPACE_DIR}/crates/user-elessar/target/aarch64-base/release/user-elessar" \
+      "${WORKSPACE_DIR}/target/ELESSAR.ELF"
+    local f="${WORKSPACE_DIR}/target/ELESSAR.ELF" out
+    [ -s "$f" ] || { echo -e "${COLOR_RED}ERROR: ELESSAR.ELF missing/empty — aarch64 ELESSAR build failed${COLOR_RESET}"; exit 1; }
+    [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: ELESSAR.ELF does not start with the ELF magic${COLOR_RESET}"; exit 1; }
+    local pmach; pmach="$(od -An -tx1 -j18 -N2 "$f" | tr -d ' \n')"
+    [ "$pmach" = "b700" ] || { echo -e "${COLOR_RED}ERROR: ELESSAR.ELF e_machine is ${pmach}, want b700 (EM_AARCH64=183 LE)${COLOR_RESET}"; exit 1; }
+    out="$(python3 - "$f" "$USER_WINDOW_BYTES" "$USER_XWIN_VA_ARM" 12582912 <<'PY'
+import struct, sys
+b = open(sys.argv[1], 'rb').read(); win = int(sys.argv[2]); xva = int(sys.argv[3]); fcap = int(sys.argv[4])
+entry, = struct.unpack_from('<Q', b, 24); phoff, = struct.unpack_from('<Q', b, 32); phent, phnum = struct.unpack_from('<HH', b, 54)
+loads, stack = [], 0
+for i in range(phnum):
+    t, fl, off, va, pa, fs, ms, al = struct.unpack_from('<IIQQQQQQ', b, phoff + i * phent)
+    if t == 1: loads.append((va, ms))
+    if t == 0x6474E551: stack = ms
+lo = min(v for v, _ in loads); hi = max(v + m for v, m in loads)
+st = ((stack + 0xFFF) & ~0xFFF) if stack else 65536
+need = (hi - xva) + st + 4096
+print("model=elf entry=%#x lo=%#x span=%d stack=%d need=%d file=%d file_cap=%d" % (entry, lo, hi - lo, st, need, len(b), fcap))
+sys.exit(0 if lo == xva and entry == xva and need <= win and st <= (1 << 20) and len(b) <= fcap else 1)
+PY
+)" || { echo -e "${COLOR_RED}ERROR: ELESSAR.ELF does not fit the aarch64 ELF window: ${out}${COLOR_RESET}"; exit 1; }
+    echo -e "   ELESSAR.ELF: ${out}"
+    echo -e "${COLOR_GREEN}✅ aarch64 ring-3 desktop program: ELESSAR.ELF${COLOR_RESET}"
+}
+
 # ARMAPPS (LEDGER SR100): the image-24 programs on aarch64 media — LUMEN.ELF, MIDDEN.ELF, UNA.ELF and AETHER.ELF built
 # from the SAME crates as their x86 builds, linked at the aarch64 ELF window (crates/<crate>/<crate>.ld, VA
 # una_abi::USER_XWIN_VA_ARM, RING3ABI2 M5) the way build_user_holocron_aarch64 links HOLOCRON.ELF. The build IS the
@@ -4846,6 +4917,7 @@ build_kernel_aarch64() {
     # Surface the effective aarch64 feature set when it differs from the (x86) banner — makes the
     # SMOLNET-DEFAULT strip visible so an operator doesn't read `smolnet` off the banner for aarch64.
     [ "$_af" != "$KERNEL_FEATURES" ] && echo -e "${COLOR_YELLOW}⚡ aarch64 effective features: ${_af#--features }${COLOR_RESET}"
+    elessar_arm "${_af#--features }"; cd "$WORKSPACE_DIR/crates/kernel"   # SHELLPLAT: before the kernel that pins it
     cargo build --release \
       --target ../../aarch64-unaos.json \
       $NIGHTLY_FLAGS $_af
@@ -4873,7 +4945,7 @@ launch_x86_64() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     build_kernel_x86_64
 
     echo -e "${COLOR_CYAN}⚡ Launching x86_64 via Builder (kernel + bootloader + QEMU)...${COLOR_RESET}"
@@ -4906,6 +4978,7 @@ prepare_aarch64() {
     mkdir -p "$ESP_DIR_ARM/EFI/BOOT"
     cp "$BOOTLOADER_BIN" "$ESP_DIR_ARM/EFI/BOOT/BOOTAA64.EFI"
     cp "$KERNEL_BIN" "$ESP_DIR_ARM/kernel.elf"
+    if [ -s "${WORKSPACE_DIR}/target/ELESSAR.ELF" ]; then mkdir -p "$ESP_DIR_ARM/APPS"; cp "${WORKSPACE_DIR}/target/ELESSAR.ELF" "$ESP_DIR_ARM/APPS/ELESSAR.ELF"; fi   # SHELLPLAT: on a desktop build only (elessar_arm)
 
     # Locate AAVMF firmware (macOS/Homebrew + Linux locations)
     local AAVMF_PATHS=(
@@ -5936,7 +6009,7 @@ test_x86_64() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     build_kernel_x86_64
 
     # VPERF: UNAOS_QMP_SHOT=<png path> arms a QMP framebuffer screendump of the headless x86 run
@@ -6406,6 +6479,7 @@ USER_CHECK_MATRIX=(
   "user-net      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-net/user-net-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-diag     x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-diag/user-diag-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-micring3 x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-micring3/user-micring3-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
+  "user-elessar  x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-abiprobe x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-abiprobe/user-abiprobe-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-blob     aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-blob/user-blob.ld"
   "user-elf      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elf/user-elf.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
@@ -6414,6 +6488,7 @@ USER_CHECK_MATRIX=(
   "user-pulse    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-lumen    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-lumen/user-lumen.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-holocron aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-holocron/user-holocron.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
+  "user-elessar  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-midden   aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-midden/user-midden.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-una      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-una/user-una.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-aether   aarch64 ${WORKSPACE_DIR}/aarch64-base.json        -C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -10106,7 +10181,7 @@ esp_x86() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     _rustc_floor || exit 1; ensure_kfont_noto; cd "$WORKSPACE_DIR/builder"   # KERNELFONT2 (B363): the Noto script faces on the builder host first
     UNAOS_PACKAGE_ONLY=1 cargo run --release
     cd "$WORKSPACE_DIR"
@@ -10171,7 +10246,7 @@ vm_image() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     ensure_kfont_noto; cd "$WORKSPACE_DIR/builder"   # KERNELFONT2 (B363)
     UNAOS_VM_IMAGE=1 UNAOS_VM_GIT7="$git7" cargo run --release
     cd "$WORKSPACE_DIR"
@@ -10220,7 +10295,7 @@ fat_img() {
     build_user_net_x86     # NETRING3: target/NET-X86.ELF — staged as APPS/NET.ELF
     build_user_diag_x86    # SELFDIAG: target/DIAG-X86.ELF + target/witness-owners.txt — staged as APPS/DIAG.ELF + system/witness-owners.txt
     build_user_holocron_x86   # HOLOCRON2 (B355): target/HOLOCRON-X86.ELF — staged as APPS/HOLOCRON.ELF
-    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
+    build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86   # BANDY3: target/PREFS-X86.ELF — staged as APPS/PREFS.ELF. RING3WIN: target/BIG-X86.ELF — staged as APPS/BIG.ELF. MICSTAGE (B744): target/MICRING3-X86.ELF — staged as APPS/MICRING3.ELF (tests micring3)
     if [ ! -d "${WORKSPACE_DIR}/target/x86_64_esp" ]; then
         echo -e "${COLOR_YELLOW}⚡ Packaging the x86 ESP first (payload for the FAT image)...${COLOR_RESET}"
         esp_x86
@@ -10418,7 +10493,7 @@ install_ssd_leg() { # $1 = blank|beside, $2 = wall seconds
     local log="${tgt}/serial-install-ssd-${mode}.log" tlog="${tgt}/install-ssd-${mode}-typist.log"
     build_user_hello_x86; build_user_stat_x86; build_user_vug_x86; build_user_pulse_x86; build_user_lumen_x86
     build_user_midden_x86; build_user_una_x86; build_user_aether_x86; build_user_net_x86; build_user_diag_x86
-    build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86
+    build_user_holocron_x86; build_user_prefs_x86; build_user_big_x86; build_user_micring3_x86; build_user_elessar_x86
     build_kernel_x86_64
     port="${UNAOS_QMP_PORT:-4484}"
     while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
@@ -10892,6 +10967,7 @@ esp_arm() {
     prepare_aarch64
     # BANNERCERT2: the ELF the aarch64 firmware loads, certified before the media is announced.
     banner_cert_arm "${ESP_DIR_ARM}/kernel.elf"
+    local _ef; _ef="$(arm_features)"; bash "${WORKSPACE_DIR}/scripts/elessar-pin.sh" "${ESP_DIR_ARM}/kernel.elf" "${ESP_DIR_ARM}/APPS/ELESSAR.ELF" "${_ef#--features }" || exit 1
     bootlist_stage "$ESP_DIR_ARM"; pack_source_along "$ESP_DIR_ARM"   # BOOTLISTARM (B874): the list, before the tree is packed or carded
     echo -e "${COLOR_GREEN}✅ aarch64 ESP: ${ESP_DIR_ARM}${COLOR_RESET}"
     echo -e "   kernel.elf sha256: $(sha256_of "${ESP_DIR_ARM}/kernel.elf")"
@@ -11120,6 +11196,7 @@ esp_jetson() {
     # `jetson_card_image` below can only ever copy an ELF that has already answered for its banner.
     banner_cert_arm "${ESP_DIR_ARM}/kernel.elf"
     stage_jetson_el0_images
+    local _ef; _ef="$(arm_features)"; bash "${WORKSPACE_DIR}/scripts/elessar-pin.sh" "${ESP_DIR_ARM}/kernel.elf" "${ESP_DIR_ARM}/APPS/ELESSAR.ELF" "${_ef#--features }" || exit 1
     bootlist_stage "$ESP_DIR_ARM"; pack_source_along "$ESP_DIR_ARM"   # BOOTLISTARM (B874): the list, before the tree is packed or carded
     echo -e "${COLOR_GREEN}✅ Jetson ESP (tegra): ${ESP_DIR_ARM}${COLOR_RESET}"
     [ -f "${ESP_DIR_ARM}/SRC.TGZ" ] && echo -e "   SRC.TGZ sha256: $(sha256_of "${ESP_DIR_ARM}/SRC.TGZ")"
@@ -12910,6 +12987,7 @@ kernel8() {
     # does not apply — K8_FEATS is curated and carries none of them.)
     echo -e "${COLOR_YELLOW}⚡ kernel features: ${K8_FEATS}${COLOR_RESET}"
     echo -e "${COLOR_YELLOW}⚡ Building bare-metal kernel8.img (Pi 4, microSD-slot boot)...${COLOR_RESET}"
+    elessar_arm "$K8_FEATS"   # SHELLPLAT: the program, built and digested before the kernel that pins it
     cd "$WORKSPACE_DIR/crates/kernel"
     RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/kernel/pi-baremetal.ld" \
       cargo build --release --target ../../aarch64-base.json \
@@ -12920,6 +12998,7 @@ kernel8() {
     "$TOOLBIN/llvm-objcopy" -O binary \
       "${WORKSPACE_DIR}/target/aarch64-base/release/unaos-kernel" "$KERNEL8_DIR/kernel8.img"
     cp "${WORKSPACE_DIR}/scripts/pi-baremetal-config.txt" "$KERNEL8_DIR/config.txt"
+    if [ -s "${WORKSPACE_DIR}/target/ELESSAR.ELF" ]; then mkdir -p "$KERNEL8_DIR/APPS"; cp "${WORKSPACE_DIR}/target/ELESSAR.ELF" "$KERNEL8_DIR/APPS/ELESSAR.ELF"; fi   # SHELLPLAT: on a desktop build only (elessar_arm)
 
     # ── BANNERCERT2: the Pi banner is a claim too, and its list is a SEPARATE one ──────────────────
     # `$K8_FEATS` is curated — it deliberately does not draw from `$_feats` — so the Pi image is the one
@@ -13105,6 +13184,7 @@ kernel8() {
     cargo run -q --manifest-path "$UNAFS_CLI_MANIFEST" -- put "${WORKSPACE_DIR}/target/K3PAT.BIN" / -i "$UNAFS_K3_IMG"
     autolock_fixture_stage "$UNAFS_K3_IMG" || exit 1   # AUTOLOCK4 (B885): the fixture credential on the Pi card's p2, knob only (the EXIT trap releases the K8 lock)
 
+    bash "${WORKSPACE_DIR}/scripts/elessar-pin.sh" "$KERNEL8_DIR/kernel8.img" "$KERNEL8_DIR/APPS/ELESSAR.ELF" "$K8_FEATS" || exit 1
     bootlist_stage "$KERNEL8_DIR"; bash "${WORKSPACE_DIR}/scripts/make-pi-img.sh" "$KERNEL8_DIR" "${WORKSPACE_DIR}/target/UnaOS-pi4-baremetal.img" 128 "$UNAFS_K3_IMG"
     echo -e "${COLOR_GREEN}✅ Flashable image: target/UnaOS-pi4-baremetal.img — Imager → Use custom → microSD → SD slot.${COLOR_RESET}"
     # BUILD-2: release the coarse build lock now that the image is complete — any QEMU phase that

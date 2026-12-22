@@ -43,6 +43,8 @@ pub fn spawn_refused(path: &str) -> bool {
         return false;
     }
     SPAWN_REFUSED.fetch_add(1, AcqRel);
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    let _ = core::hint::black_box(live::PIN); // every desktop kernel carries its pin's row, which the build's gate reads there
     serial_println!("[spawn] refused path={} reason=desktop-image", path);
     true
 }
@@ -76,7 +78,7 @@ mod live {
     use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};
 
     /// `"elessar <64 hex>"`, exported by arroyo beside the image it stages; `None` in a bare `cargo` build (= `unpinned`).
-    const PIN: Option<&str> = option_env!("UNAOS_DESKTOP_PIN");
+    pub(super) const PIN: Option<&str> = option_env!("UNAOS_DESKTOP_PIN");
 
     /// The holder's compositor owner key (`slot + 1` on x86, the ASID on aarch64); 0 = nobody. Written LAST at [`bind`].
     static OWNER: AtomicU64 = AtomicU64::new(0);
@@ -236,6 +238,7 @@ mod live {
                 layers::set_input(id, owner, &rects[..n])
             }
             una_abi::SHELL_OP_READY => {
+                READY_AT.store(crate::arch::ms().max(1), Relaxed);
                 READY.store(true, Release);
                 0
             }
@@ -245,5 +248,329 @@ mod live {
             }
             _ => una_abi::EINVAL,
         }
+    }
+
+    // ── the program's life: started when a session opens, watched, started again, ended with the session ──
+
+    /// Events the program has taken nothing of for this long: it hangs (BP-video-23's window).
+    const HANG_MS: u64 = 2000;
+    /// A program that never says READY is watched from here on.
+    const READY_BOUND_MS: u64 = 1500;
+    /// Three exits inside this: no more starts this session.
+    const EXIT_WINDOW_MS: u64 = 60_000;
+    /// An exit sooner than this after READY makes the next start wait.
+    const QUICK_MS: u64 = 10_000;
+    const PASS_MS: u64 = 50;
+
+    struct Life {
+        /// A session is open: the program should run.
+        open: bool,
+        /// Starts this session.
+        n: u32,
+        /// The running program (0 = none).
+        pid: u64,
+        owner: u64,
+        born: u64,
+        /// The next start's time (0 = none owed) and the wait it was given.
+        due: u64,
+        delay: u64,
+        /// The last three exits' times, oldest first; quick exits in a row.
+        exits: [u64; 3],
+        quick: u32,
+        /// No more starts this session.
+        stopped: bool,
+        /// The hang watch: the last count of taken frames, and since when it has stood still with frames waiting.
+        taken: u32,
+        since: u64,
+    }
+    static LIFE: crate::sync::Mutex<Life> = crate::sync::Mutex::new(Life { open: false, n: 0, pid: 0, owner: 0, born: 0, due: 0, delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 });
+    static READY_AT: AtomicU64 = AtomicU64::new(0);
+    /// Frames the holder took from its mailbox: the ONLY thing that says it is alive.
+    static TAKEN: AtomicU32 = AtomicU32::new(0);
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    static RESYNC: AtomicBool = AtomicBool::new(false);
+    /// The slow half (the image's read and digest, the spawn, a kill) runs in one place at a time.
+    static WORKING: AtomicBool = AtomicBool::new(false);
+    static HUNG: AtomicBool = AtomicBool::new(false);
+
+    /// `SYS_MRECV` handed `owner` a frame.
+    pub fn taken(owner: u64) {
+        if OWNER.load(Relaxed) == owner {
+            TAKEN.fetch_add(1, AcqRel);
+        }
+    }
+
+    /// One event to the program. `false` = nobody holds the capability, or its mailbox is full: then one RESYNC is owed and
+    /// it reads the state again (no event is the only copy of anything).
+    pub fn event(kind: u8, payload: &[u8]) -> bool {
+        let Some(owner) = holder() else { return false };
+        let body = notice_core::wire::event(kind, SEQ.fetch_add(1, Relaxed).wrapping_add(1), payload);
+        if crate::arch::syscall::desk_event(owner, &body) != 0 {
+            RESYNC.store(true, Release);
+            return false;
+        }
+        wake();
+        true
+    }
+
+    /// A session's desktop was built: the program is owed. (A second session over the first ends the old program first.)
+    pub fn begin() {
+        end("session");
+        let mut l = LIFE.lock();
+        *l = Life { open: true, n: 0, pid: 0, owner: 0, born: 0, due: crate::arch::ms().max(1), delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 };
+    }
+
+    /// The session closes: no more starts, and the program ends before the session's sweep runs.
+    pub fn end(why: &str) {
+        let (pid, owner, born) = {
+            let mut l = LIFE.lock();
+            l.open = false;
+            l.due = 0;
+            (core::mem::take(&mut l.pid), l.owner, l.born)
+        };
+        if pid != 0 {
+            finish(pid, owner);
+            said_exit(why, born);
+        }
+    }
+
+    /// Kill it and take its row. (The capability went with the slot, at `clear_handle_row`: a start before that is `held`.)
+    fn finish(pid: u64, owner: u64) {
+        let _ = crate::arch::syscall::bg_kill(pid, owner);
+        let _ = crate::arch::syscall::bg_poll(pid, true);
+    }
+
+    fn said_exit(why: &str, born: u64) {
+        serial_println!("[elessar] exit cause={} uptime_ms={}", why, crate::arch::ms().saturating_sub(born));
+    }
+
+    /// Is the program running, and how many starts did this session take? (fixtures)
+    pub fn life() -> (bool, u32, bool) {
+        let l = LIFE.lock();
+        (l.pid != 0, l.n, l.stopped)
+    }
+
+    /// The device pass's look at the program (x86 `login::notice_service`, the Pi's `usb_pump`, QEMU raspi4b's poll-nap, the
+    /// Orin's pump): cheap, at most every [`PASS_MS`]. A start or a kill it finds due is [`work`], here or (the Pi on metal)
+    /// in the desk-start task.
+    pub fn service() {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let now = crate::arch::ms();
+        if now.saturating_sub(LAST.load(Relaxed)) < PASS_MS {
+            return;
+        }
+        LAST.store(now, Relaxed);
+        if RESYNC.swap(false, AcqRel) {
+            let _ = event(una_abi::SHELL_EV_RESYNC, &[]);
+        }
+        if look(now) {
+            #[cfg(target_arch = "aarch64")]
+            if TASK_UP.load(Acquire) {
+                START.post();
+                return;
+            }
+            work();
+        }
+    }
+
+    /// Is there slow work? The exit of a program that ended by itself is noted here.
+    fn look(now: u64) -> bool {
+        use crate::arch::syscall::BgPoll;
+        if WORKING.load(Acquire) {
+            return false;
+        }
+        let mut l = LIFE.lock();
+        if l.pid == 0 {
+            return l.open && !l.stopped && l.due != 0 && now >= l.due;
+        }
+        let ended = match crate::arch::syscall::bg_poll(l.pid, true) {
+            BgPoll::Running => None,
+            BgPoll::Exited(s) => Some(alloc::format!("exit:{}", s)),
+            BgPoll::Faulted => Some("fault".into()),
+            BgPoll::Closed => Some("closed".into()),
+            BgPoll::Gone => Some("gone".into()),
+        };
+        if let Some(why) = ended {
+            exited(&mut l, &why, now);
+            return false;
+        }
+        let taken = TAKEN.load(Acquire);
+        let watched = ready() || now >= l.born + READY_BOUND_MS;
+        if !watched || taken != l.taken || !crate::arch::syscall::desk_owed(l.owner) {
+            l.taken = taken;
+            l.since = now;
+        }
+        let hung = now.saturating_sub(l.since) > HANG_MS;
+        HUNG.store(hung, Release);
+        hung
+    }
+
+    /// Count an exit and decide the next start.
+    fn exited(l: &mut Life, why: &str, now: u64) {
+        said_exit(why, l.born);
+        l.pid = 0;
+        let lived = match READY_AT.load(Relaxed) {
+            0 => 0,
+            at => now.saturating_sub(at),
+        };
+        l.quick = if lived >= QUICK_MS { 0 } else { l.quick + 1 };
+        l.exits = [l.exits[1], l.exits[2], now.max(1)];
+        l.delay = if l.quick <= 1 { 0 } else { (500u64 << (l.quick - 2).min(3)).min(4000) };
+        l.due = now.max(1) + l.delay;
+        if l.exits[0] != 0 && now - l.exits[0] <= EXIT_WINDOW_MS {
+            stop(l, "three-exits", "Notifications are paused", "They are kept and will show when the desktop program runs again. It is tried again the next time you log in.");
+        }
+    }
+
+    /// No more starts this session, said once: the wire and the kernel's own alert (no focus taken).
+    fn stop(l: &mut Life, why: &str, title: &str, line: &str) {
+        l.stopped = true;
+        l.due = 0;
+        let mut text = alloc::string::String::new();
+        let mut col = 0;
+        for w in line.split(' ') {
+            if col != 0 && col + 1 + w.len() > 50 {
+                text.push('\n');
+                col = 0;
+            } else if col != 0 {
+                text.push(' ');
+                col += 1;
+            }
+            text.push_str(w);
+            col += w.len();
+        }
+        use crate::video::dialog as d;
+        let up = d::post(d::Dlg::new(d::Icon::Caution, title.as_bytes(), title.as_bytes(), text.as_bytes(), &[b"OK"]));
+        serial_println!("[elessar] stopped why={} said={} title={} line={}", why, up as u8, title, line);
+    }
+
+    /// The slow half: end a program that hangs, start one that is due.
+    fn work() {
+        if WORKING.swap(true, AcqRel) {
+            return;
+        }
+        let t0 = crate::arch::ms();
+        if HUNG.swap(false, AcqRel) {
+            let (pid, owner) = { let l = LIFE.lock(); (l.pid, l.owner) };
+            if pid != 0 {
+                finish(pid, owner);
+                let mut l = LIFE.lock();
+                if l.pid == pid {
+                    exited(&mut l, "hang", crate::arch::ms());
+                }
+            }
+        }
+        let go = {
+            let l = LIFE.lock();
+            (l.open && !l.stopped && l.pid == 0 && l.due != 0 && crate::arch::ms() >= l.due).then_some((l.n + 1, l.delay))
+        };
+        if let Some((n, delay)) = go {
+            start(n, delay);
+            if n > 1 {
+                serial_println!("[wmcap] restart ms={}", crate::arch::ms().saturating_sub(t0));
+            }
+        }
+        WORKING.store(false, Release);
+    }
+
+    struct Hex<'a>(&'a [u8]);
+    impl core::fmt::Display for Hex<'_> {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            self.0.iter().try_for_each(|b| write!(f, "{:02x}", b))
+        }
+    }
+
+    /// The whole image, charged to the launcher while it is held; the word for what went wrong.
+    pub fn image() -> Result<(crate::usermem::Held, alloc::vec::Vec<u8>), &'static str> {
+        let mt = crate::shell::vfs_mount_table();
+        let st = mt.stat(super::PATH).map_err(|_| "absent")?;
+        if st.size == 0 || st.kind == crate::fs::vfs::NodeKind::Dir {
+            return Err("unreadable");
+        }
+        if st.size > crate::arch::syscall::user_image_cap() as u64 {
+            return Err("too-large");
+        }
+        let copy = crate::usermem::image_copy_charge(super::PATH, st.size).map_err(|(_, why)| why)?;
+        let b = mt.read(super::PATH, 0, st.size as usize).map_err(|_| "unreadable")?;
+        if b.len() as u64 == st.size { Ok((copy, b)) } else { Err("unreadable") }
+    }
+
+    fn start(n: u32, delay: u64) {
+        // The file is judged again at every session open: a repaired image starts, the same bad one is refused again.
+        let got = image().and_then(|(c, b)| judge(&b).map(|d| (c, b, d)).map_err(|(why, d)| {
+            serial_println!("[elessar] start refused reason={} sha256={}", why, Hex(&d));
+            why
+        }));
+        let mut l = LIFE.lock();
+        l.due = 0;
+        let (_copy, bytes, digest) = match got {
+            Ok(g) => g,
+            Err("memory") => {
+                // an exit toward the three: memory may be back at the next try
+                l.born = crate::arch::ms();
+                READY_AT.store(0, Relaxed);
+                exited(&mut l, "no-memory", crate::arch::ms());
+                return;
+            }
+            Err(why) => {
+                if !matches!(why, "unpinned" | "pin-mismatch") {
+                    serial_println!("[elessar] start refused reason={} sha256=none", why);
+                }
+                let what = match why {
+                    "absent" => "missing",
+                    "unreadable" => "unreadable",
+                    _ => "not the one this system was built with",
+                };
+                let line = alloc::format!("The desktop program is {}. They are kept and will show when it runs again, after the system is repaired.", what);
+                stop(&mut l, why, "Notifications are off", &line);
+                return;
+            }
+        };
+        if holder().is_some() {
+            serial_println!("[elessar] start refused why=held");
+            l.due = crate::arch::ms() + 500;
+            return;
+        }
+        drop(l);
+        READY_AT.store(0, Relaxed);
+        let r = crate::arch::syscall::spawn_desktop(&bytes);
+        let now = crate::arch::ms();
+        let mut l = LIFE.lock();
+        l.n = n;
+        l.born = now;
+        l.since = now;
+        l.taken = TAKEN.load(Acquire);
+        match r {
+            Ok((pid, owner)) => {
+                l.pid = pid;
+                l.owner = owner;
+                let open = l.open;
+                drop(l);
+                serial_println!("[elessar] start n={} delay_ms={} path={} sha256={}", n, delay, super::PATH, Hex(&digest));
+                let _ = event(una_abi::SHELL_EV_SESSION, &[1, (n > 1) as u8]);
+                if !open {
+                    end("logout"); // the session closed while the program was being started
+                }
+            }
+            Err(why) => {
+                serial_println!("[elessar] start n={} loader={}", n, why);
+                exited(&mut l, "loader", now);
+            }
+        }
+    }
+
+    /// The Pi on metal: the read, the digest and the spawn leave the HID pump's pass for this task's.
+    #[cfg(target_arch = "aarch64")]
+    static START: crate::arch::sched::Semaphore = crate::arch::sched::Semaphore::new(0);
+    #[cfg(target_arch = "aarch64")]
+    static TASK_UP: AtomicBool = AtomicBool::new(false);
+    #[cfg(target_arch = "aarch64")]
+    pub fn start_task(_: usize) {
+        START.init();
+        TASK_UP.store(true, Release);
+        while START.wait() {
+            work();
+        }
+        TASK_UP.store(false, Release);
     }
 }

@@ -25107,6 +25107,8 @@ fn sys_mrecv(buf_ptr: u64, buf_len: u64, flags: u64) -> i64 { // PREFCHANGED (B5
             if let Err(e) = copy_to_user(buf_ptr, &msg.frame) {
                 return e; // unreachable after the up-front check; fail closed
             }
+            #[cfg(feature = "wc")]
+            crate::video::wmcap::taken(row as u64 + 1);
             return msg.frame.len() as i64;
         }
         if flags == una_abi::MRECV_NOWAIT || !BUSX_SEM[row].wait() {
@@ -33171,6 +33173,15 @@ pub fn desk_event(owner: u64, body: &[u8]) -> i64 {
         return EAGAIN;
     }
     busx_reply_enqueue(row, 0, una_abi::BUS_VERB_SHELL_EVENT, 0, body)
+}
+
+/// Does `owner`'s mailbox hold a frame it has not taken?
+#[cfg(feature = "wc")]
+pub fn desk_owed(owner: u64) -> bool {
+    let Some(row) = (owner as usize).checked_sub(1).filter(|&s| slot_in_range(s) && s < BUSX_MBOX.len()) else { return false };
+    let _irq = IrqGuard::mask_save();
+    let n = BUSX_MBOX[row].lock().count;
+    n > 0
 }
 
 /// Start the desktop program from bytes the caller has matched against the pin: `bg`'s body without the one-instance

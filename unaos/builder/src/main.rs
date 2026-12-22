@@ -1571,6 +1571,13 @@ fn main() {
     } else {
         println!("   HOLOCRON: target/HOLOCRON-X86.ELF absent — ESP has no HOLOCRON.ELF (run via ./arroyo esp-x86)");
     }
+    // SHELLPLAT "Elessar" (LEDGER SR10297): the desktop program, on a `wc` build only (arroyo's build_user_elessar_x86 built it
+    // and exported the pin this kernel was compiled with). `scripts/elessar-pin.sh` asks the finished trees, below.
+    let elessar_elf = target_dir.join("ELESSAR-X86.ELF");
+    let desktop = feats.contains(&"wc");
+    if desktop && elessar_elf.exists() {
+        std::fs::copy(&elessar_elf, esp_apps.join("ELESSAR.ELF")).unwrap();
+    }
     let owners_txt = target_dir.join("witness-owners.txt");
     if owners_txt.exists() {
         std::fs::create_dir_all(esp_dir.join("system")).unwrap();
@@ -1668,11 +1675,21 @@ fn main() {
         (target_dir.join("AETHER-X86.ELF"), "AETHER.ELF"),
         // STRIAMETAL (SR139): the A/V handler rides the DATA volume too — `stria`, Quarry's opens and `tests stria` read it there.
         (target_dir.join("STRIA-X86.ELF"), "STRIA.ELF"),
+        (if desktop { elessar_elf.clone() } else { std::path::PathBuf::new() }, "ELESSAR.ELF"), // SHELLPLAT: the running kernel starts it from here
     ] {
         if src.exists() {
             std::fs::copy(&src, data_apps.join(dst)).unwrap();
             staged_data.push(dst);
         }
+    }
+    for apps in [&esp_apps, &data_apps] {
+        let ok = Command::new("bash")
+            .arg(workspace_dir.join("scripts/elessar-pin.sh"))
+            .args([&esp_dir.join("kernel.elf"), &apps.join("ELESSAR.ELF")])
+            .arg(feats.join(","))
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "the staged desktop program is not the one this kernel is pinned to (run via ./arroyo)");
     }
     // ABIELF (B693): the committed ABI fixture rides the DATA volume too — `tests abielf` reads it there.
     if stage_abiprobe(&workspace_dir, &data_apps) {

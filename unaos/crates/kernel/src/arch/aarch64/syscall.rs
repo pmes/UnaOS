@@ -23331,6 +23331,8 @@ fn sys_mrecv(buf_ptr: u64, buf_len: u64, flags: u64) -> i64 { // PREFCHANGED (B5
             if copy_to_user(buf_ptr, &msg.frame, msg.frame.len()).is_err() {
                 return EFAULT; // unreachable after the up-front check; fail closed
             }
+            #[cfg(feature = "desktop_firmware")]
+            crate::video::wmcap::taken(asid);
             return msg.frame.len() as i64;
         }
         // Empty: park on the semaphore (posted by every enqueue). A spurious permit (teardown
@@ -28369,6 +28371,17 @@ pub fn desk_event(owner: u64, body: &[u8]) -> i64 {
         return EAGAIN;
     }
     bus_reply_enqueue(owner, 0, una_abi::BUS_VERB_SHELL_EVENT, 0, body)
+}
+
+/// Does `owner`'s mailbox hold a frame it has not taken?
+#[cfg(feature = "desktop_firmware")]
+pub fn desk_owed(owner: u64) -> bool {
+    if owner as usize >= BUS_MBOX.len() {
+        return false;
+    }
+    let _irq = IrqGuard::mask_save();
+    let n = BUS_MBOX[owner as usize].lock().count;
+    n > 0
 }
 
 /// Start the desktop program from bytes the caller has matched against the pin: `bg`'s body without the one-instance

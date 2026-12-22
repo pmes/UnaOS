@@ -1425,6 +1425,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 // once-a-second wake, off the render core's frame-pacing critical path). Timer-gated
                 // like rx-backstop: its sleep_ticks nap needs the live timer IRQ to wake.
                 unaos_kernel::arch::sched::spawn("status-tick", status_tick, 0, input_cpu);
+                // ELESSAR (SR10297): the desktop program's image read, digest and spawn, off the HID pump's pass.
+                #[cfg(all(feature = "login", feature = "desktop_firmware"))]
+                unaos_kernel::arch::sched::spawn_prio_stack("desk-start", unaos_kernel::video::wmcap::start_task, 0, input_cpu, unaos_kernel::arch::sched::PRIO_NORMAL, PUMP_PATH_STACK_SIZE);
                 // PIUSB-26: the xHCI event pump on its own ~4 ms cadence (see `usb_pump`). Co-located
                 // on the input core; timer-gated like the neighbours (its `sleep_ticks` nap needs the
                 // live timer IRQ). In QEMU raspi4b (not spawned) the input task's poll-nap still pumps.
@@ -2937,7 +2940,7 @@ fn jd2_console_pump(_arg: usize) {
     loop { unaos_kernel::hidstall::pump_here(); unaos_kernel::hidstall::pass_begin(); // F39HIDPUMPORIN (B1152) HID-PUMP-ORIN: the Orin's HID pass is ONE iteration of this jd2-console loop, bracketed by the x86 pump's same three fns, `pass_done` before the yield below (hidstall.rs tail). LINE-NEUTRAL fold, code first
         if let Ok(mut x) = unaos_kernel::drivers::xhci::claim() {
             x.poll_events(); unaos_kernel::hidstall::phase_mark(unaos_kernel::hidstall::PH_POLL); // F39HIDPUMPORIN (B1152) HID-PASS-PHASE: the HID decode ends here (hidstall.rs tail). LINE-NEUTRAL fold, code first
-        } if let Some(ev) = unaos_kernel::pal::typematic_tick() { unaos_kernel::pal::push_event(ev); } #[cfg(feature = "orinrx")] unaos_kernel::arch::serial::serialrx::drain(); #[cfg(feature = "login")] unaos_kernel::fs::users::service(); #[cfg(feature = "uvc")] unaos_kernel::arch::xusb_tegra::orinuvc_service(); // ORINREPEAT (LEDGER SR164) — the host typematic tick, the Pi pump's shape (after `poll_events`, BEFORE the drain, so a held key's repeat rides the drain a press takes; `Key(b)` or a layout `Char`); the feed is drivers/xhci's report-level block, now compiled on tegra. ORINUVC (orin-ledger A107) — the post-drop `service_*` pass (hub descent, enumeration FSM, `service_enum`'s UVC fold), so a camera plugged after the drop enumerates; see `xusb_tegra::orinuvc_service`. ⚠ LINE-NEUTRAL append, code before the first `//`. SERIALRX (ORINRX) — phase-2 twin of the phase-1 drain above (see that line). ⚠ LINE-NEUTRAL append. ARMUSERS (rmbp-ledger B188, orin-ledger A91's own fix) — the users service's per-pass call on the tegra console pump, the one aarch64 main loop that had none; it returns at once until a block device answers and latches after one load. Compile-proven only (R39: no QEMU models Tegra234); its wire is owed to an Orin flight.
+        } if let Some(ev) = unaos_kernel::pal::typematic_tick() { unaos_kernel::pal::push_event(ev); } #[cfg(feature = "orinrx")] unaos_kernel::arch::serial::serialrx::drain(); #[cfg(feature = "login")] unaos_kernel::fs::users::service(); #[cfg(all(feature = "login", feature = "desktop_firmware"))] unaos_kernel::video::wmcap::service(); /* ELESSAR (SR10297) */ #[cfg(feature = "uvc")] unaos_kernel::arch::xusb_tegra::orinuvc_service(); // ORINREPEAT (LEDGER SR164) — the host typematic tick, the Pi pump's shape (after `poll_events`, BEFORE the drain, so a held key's repeat rides the drain a press takes; `Key(b)` or a layout `Char`); the feed is drivers/xhci's report-level block, now compiled on tegra. ORINUVC (orin-ledger A107) — the post-drop `service_*` pass (hub descent, enumeration FSM, `service_enum`'s UVC fold), so a camera plugged after the drop enumerates; see `xusb_tegra::orinuvc_service`. ⚠ LINE-NEUTRAL append, code before the first `//`. SERIALRX (ORINRX) — phase-2 twin of the phase-1 drain above (see that line). ⚠ LINE-NEUTRAL append. ARMUSERS (rmbp-ledger B188, orin-ledger A91's own fix) — the users service's per-pass call on the tegra console pump, the one aarch64 main loop that had none; it returns at once until a block device answers and latches after one load. Compile-proven only (R39: no QEMU models Tegra234); its wire is owed to an Orin flight.
         let cursor_was_visible = cursor::visible();
         let mut needs_render = false;
         // A key repaints the console into the back buffer; when that happens the cursor was erased
@@ -5170,6 +5173,8 @@ fn input_service(_: usize) {
             // (QEMU raspi4b delivers no USB HID, so this is a cheap no-op there; on metal it consumes
             // the re-armed interrupt-IN completions the enumerate() pump no longer services).
             unaos_kernel::hidstall::pump_here(); unaos_kernel::hidstall::pass_begin(); pump_usb_into_gui(); hid_census_roll(); unaos_kernel::hidstall::pass_done(); /* F39HIDCENSUSPI (B1159): once a minute the [hid] census rolls mid-pass through hidstall::census_minute_on_pump (main.rs tail) */ // F39HIDPUMPARM (B1124): the QEMU raspi4b HID pass bracketed by the x86 pump's same three fns, so the gap split and the census's pump core read it (hidstall.rs tail). LINE-NEUTRAL fold, code first
+            #[cfg(all(feature = "login", feature = "desktop_firmware"))]
+            unaos_kernel::video::wmcap::service(); // ELESSAR (SR10297): QEMU raspi4b's site (no usb-pump, no desk-start: inline)
             unaos_kernel::arch::sched::yield_now();
         }
     }
@@ -5780,6 +5785,8 @@ fn usb_pump(_: usize) {
     use core::sync::atomic::Ordering;
     loop {
         unaos_kernel::arch::sched::sleep_ticks(1); // ~4 ms at the 250 Hz per-core tick
+        #[cfg(all(feature = "login", feature = "desktop_firmware"))]
+        unaos_kernel::video::wmcap::service(); // ELESSAR (SR10297): the desktop program's 50 ms look
         let t0 = unaos_kernel::arch::now_cycles();
         unaos_kernel::hidstall::pump_here(); unaos_kernel::hidstall::pass_begin(); pump_usb_into_gui(); hid_census_roll(); unaos_kernel::hidstall::pass_done(); /* F39HIDCENSUSPI (B1159): once a minute the [hid] census rolls mid-pass through hidstall::census_minute_on_pump (main.rs tail) */ // F39HIDPUMPARM (B1124): the metal HID pass bracketed by the x86 pump's same three fns, so the gap split, the pump core and B1118's tick sampler read it (hidstall.rs tail). LINE-NEUTRAL fold, code first
         let dt = unaos_kernel::arch::now_cycles().wrapping_sub(t0);
