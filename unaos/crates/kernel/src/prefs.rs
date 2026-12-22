@@ -484,7 +484,8 @@ pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { re
 
 /// The desktop service passes call this (settings, dock): the per-login load happens here, off the
 /// click paths — and the SETTINGSFILES delete watch, and REASK's (B681) owed decisions (persisted off the press route).
-pub fn service() {
+pub fn service() { if SERVICING.swap(true, Ordering::AcqRel) { return; } SERVICE_MS.store(crate::arch::ms().max(1), Ordering::Release); service_pass(); SERVICING.store(false, Ordering::Release); } // READSIDE12 (SR10256): one pass at a time, stamped for [`tick`]
+fn service_pass() {
     ensure_loaded();
     if DECIDE_OWED.load(Ordering::Acquire) {
         let _ = decisions_flush();
@@ -3366,5 +3367,68 @@ mod latefix {
             saved as u8, w(refused && untouched, "refused"), w(kept, "kept"), w(later, "saved"),
             w(is_held, "held"), w(dropped, "dropped"), w(lifted, "lifted"), cleaned as u8, if ok { "PASS" } else { "FAIL" }
         );
+    }
+}
+
+// ══════════ READSIDE12 (SR10256) — the store's OWN pass: settings are not a Quarry feature ══════════
+//
+// `service` was called only by `video::settings::service`, chained from Quarry's pass: an image without Quarry loaded no
+// settings at its login, never asked again for a refused read, and never saved a kept change. `tick` runs the pass when no
+// desktop pass has run it for `TICK_IDLE_MS`: from a task of its own where there is a scheduler with a live timer (x86, the
+// Pi), and from the main loop beside `fs::users::service` elsewhere. With Quarry running it finds the stamp fresh and does nothing.
+
+static SERVICING: AtomicBool = AtomicBool::new(false);
+/// `arch::ms` at the last pass's start (0 = none yet).
+static SERVICE_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const TICK_IDLE_MS: u64 = 3000;
+static TICK_SAID: AtomicBool = AtomicBool::new(false);
+
+/// One pass if none ran for [`TICK_IDLE_MS`] (counted from the first tick while there was none).
+pub fn tick() {
+    let last = SERVICE_MS.load(Ordering::Acquire);
+    if last == 0 {
+        let _ = SERVICE_MS.compare_exchange(0, crate::arch::ms().max(1), Ordering::AcqRel, Ordering::Relaxed);
+        return;
+    }
+    if crate::arch::ms().saturating_sub(last) < TICK_IDLE_MS {
+        return;
+    }
+    if !TICK_SAID.swap(true, Ordering::AcqRel) {
+        serial_println!("[prefs] service from=own-pass last_ms={} (no desktop pass for {} ms)", last, TICK_IDLE_MS);
+    }
+    // aarch64: masked, the shape of a path syscall there. The locks below are raw spins that a masked syscall and the
+    // higher-priority render task also take, so a holder must not be preempted on their core.
+    #[cfg(target_arch = "aarch64")]
+    crate::arch::without_interrupts(service);
+    #[cfg(not(target_arch = "aarch64"))]
+    service();
+}
+
+fn tick_task(_: usize) {
+    loop {
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::sleep_ms(500);
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::sleep_ticks(125); // 250 Hz
+        tick();
+    }
+}
+
+/// Start the pass's task, once. x86: on a worker core (where the re-read and the watch run), else on `fallback`. aarch64: placed
+/// by load, as the orphan reaper is; the caller has a live timer (a sleep there needs it).
+#[allow(unused_variables)]
+pub fn tick_spawn(fallback: usize) {
+    static UP: AtomicBool = AtomicBool::new(false);
+    if UP.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(fallback);
+        crate::arch::sched::spawn_stack("prefs-tick", tick_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE);
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let _ = crate::arch::sched::spawn_stack("prefs-tick", tick_task, 0, crate::arch::sched::CPU_AUTO, 64 * 1024);
     }
 }
