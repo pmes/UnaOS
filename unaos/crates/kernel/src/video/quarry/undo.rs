@@ -16,7 +16,8 @@
 //!   directly, never the wrappers, so applying it never pushes.
 //! * An inverse that no longer applies — the object is gone, its inode is not the one the verb left, the name it
 //!   would take is occupied, the folder is no longer empty, the Trash no longer holds it — is REFUSED: a toast says
-//!   why, and the entry is dropped (it can never apply again).
+//!   why, and the entry is dropped (it can never apply again). A disk that is busy or cannot be read says nothing about
+//!   the object: the entry stays and the person can try again (SR10440).
 //! * The Trash toast carries `Undo` (notify `ACT_UNDO`, the entry's seq as its argument; TOASTCAP's 5 s card); a press
 //!   undoes that entry while it is still the newest. The Edit menu's Undo/Redo rows read [`menu_label`].
 //!
@@ -271,6 +272,28 @@ pub fn restore(name: &str) -> Result<String, String> {
 
 // ── applying an entry ───────────────────────────────────────────────────────────────────────────────────────────
 
+/// Refusals that say nothing about the entry: the disk did not answer. [`step`] keeps the entry for another try (SR10440).
+const BUSY: &str = "busy";
+const UNREAD: &str = "unread";
+
+fn unknown(e: crate::fs::vfs::VfsError) -> &'static str {
+    if crate::fs::vfs::is_busy(&e) { BUSY } else { UNREAD }
+}
+
+/// Is something at `p`? Yes, no, or [`BUSY`] / [`UNREAD`]: an unanswered question is neither.
+fn there(t: &Actor, p: &str) -> Result<bool, &'static str> {
+    match t.stat(p) {
+        Ok(_) => Ok(true),
+        Err(e @ crate::fs::vfs::VfsError::Backend(_)) => Err(unknown(e)),
+        Err(_) => Ok(false),
+    }
+}
+
+/// An operation's own words for a busy disk, else `why`.
+fn busy_or(w: &str, why: &'static str) -> &'static str {
+    if w.contains("busy") || w.contains("another Trash operation is running") { BUSY } else { why }
+}
+
 /// `true` = the inverse (undo), `false` = the verb again (redo). `Err(why)` = it no longer applies;
 /// `said` = the file system's own sentence for the person, when it gave one.
 fn apply(e: &mut Entry, back: bool, said: &mut Option<String>) -> Result<(), &'static str> {
@@ -287,35 +310,35 @@ fn apply(e: &mut Entry, back: bool, said: &mut Option<String>) -> Result<(), &'s
     match e.verb {
         Verb::Move | Verb::Rename => {
             let (now, then) = if back { (e.to.clone(), e.from.clone()) } else { (e.from.clone(), e.to.clone()) };
-            if t.stat(&now).is_err() {
+            if !there(&t, &now)? {
                 return Err("gone");
             }
             if !same(&now, e.inode) {
                 return Err("changed");
             }
-            if !now.eq_ignore_ascii_case(&then) && t.stat(&then).is_ok() { // crawl A 28: a case-only rename finds itself on a case-insensitive volume
+            if !now.eq_ignore_ascii_case(&then) && there(&t, &then)? { // crawl A 28: a case-only rename finds itself on a case-insensitive volume
                 return Err("occupied");
             }
-            ops::op_rename(&now, &then).map_err(|w| { keep(w); "rename-failed" })
+            ops::op_rename(&now, &then).map_err(|w| { let y = busy_or(&w, "rename-failed"); keep(w); y })
         }
         Verb::Copy | Verb::Duplicate => {
             if back {
-                if t.stat(&e.to).is_err() {
+                if !there(&t, &e.to)? {
                     return Err("gone");
                 }
                 if !same(&e.to, e.inode) {
                     return Err("changed");
                 }
-                e.held = crate::fs::trash::trash(&e.to).map_err(|w| { keep(w); "trash-refused" })?;
+                e.held = crate::fs::trash::trash(&e.to).map_err(|w| { let y = busy_or(&w, "trash-refused"); keep(w); y })?;
                 Ok(())
             } else {
                 if e.held.is_empty() {
                     return Err("not-in-trash");
                 }
-                if t.stat(&e.to).is_ok() {
+                if there(&t, &e.to)? {
                     return Err("occupied");
                 }
-                let p = crate::fs::trash::restore(&e.held).map_err(|w| { keep(w); "not-in-trash" })?;
+                let p = crate::fs::trash::restore(&e.held).map_err(|w| { let y = busy_or(&w, "not-in-trash"); keep(w); y })?;
                 e.held.clear();
                 e.inode = id_of(&t, &p);
                 Ok(())
@@ -323,20 +346,23 @@ fn apply(e: &mut Entry, back: bool, said: &mut Option<String>) -> Result<(), &'s
         }
         Verb::NewFolder => {
             if back {
-                let st = t.stat(&e.to).map_err(|_| "gone")?;
+                if !there(&t, &e.to)? {
+                    return Err("gone");
+                }
+                let st = t.stat(&e.to).map_err(unknown)?;
                 if !matches!(st.kind, NodeKind::Dir) || !same(&e.to, e.inode) {
                     return Err("changed");
                 }
-                let full = t.read_dir(&e.to).map(|v| v.iter().any(|d| d.name != "." && d.name != "..")).unwrap_or(true);
+                let full = t.read_dir(&e.to).map(|v| v.iter().any(|d| d.name != "." && d.name != "..")).map_err(unknown)?;
                 if full {
                     return Err("not-empty");
                 }
-                t.remove_dir(&e.to).map_err(|_| "remove-failed")
+                t.remove_dir(&e.to).map_err(|x| if crate::fs::vfs::is_busy(&x) { BUSY } else { "remove-failed" })
             } else {
-                if t.stat(&e.to).is_ok() {
+                if there(&t, &e.to)? {
                     return Err("occupied");
                 }
-                ops::op_mkdir(&e.to).map_err(|_| "mkdir-failed")?;
+                ops::op_mkdir(&e.to).map_err(|w| busy_or(&w, "mkdir-failed"))?;
                 e.inode = id_of(&t, &e.to);
                 Ok(())
             }
@@ -344,57 +370,77 @@ fn apply(e: &mut Entry, back: bool, said: &mut Option<String>) -> Result<(), &'s
         Verb::Trash if !e.members.is_empty() => {
             // TRASHTOAST (B747): the whole verb — every original must be free / present before anything moves.
             if back {
-                if e.members.iter().any(|(orig, _)| t.stat(orig).is_ok()) {
-                    return Err("occupied");
+                for (orig, _) in &e.members {
+                    if there(&t, orig)? {
+                        return Err("occupied");
+                    }
                 }
-                let mut ok = true;
-                for (_, name) in e.members.iter().rev() {
-                    ok &= crate::fs::trash::restore(name).map_err(&mut keep).is_ok();
+                // Busy with nothing moved yet: the whole entry stays. Busy later: the entry keeps the items still in the Trash.
+                let (mut ok, mut left) = (true, Vec::new());
+                for m in e.members.iter().rev() {
+                    if let Err(w) = crate::fs::trash::restore(&m.1) {
+                        ok = false;
+                        if busy_or(&w, "") == BUSY {
+                            left.push(m.clone());
+                        }
+                        keep(w);
+                    }
+                }
+                if !left.is_empty() {
+                    left.reverse();
+                    e.members = left;
+                    return Err(BUSY);
                 }
                 if ok { Ok(()) } else { Err("not-in-trash") }
             } else {
-                if e.members.iter().any(|(orig, _)| t.stat(orig).is_err()) {
-                    return Err("gone");
+                for (orig, _) in &e.members {
+                    if !there(&t, orig)? {
+                        return Err("gone");
+                    }
                 }
-                let mut ok = true;
+                let (mut ok, mut moved, mut busy) = (true, false, false);
                 for (orig, name) in e.members.iter_mut() {
                     match crate::fs::trash::trash(orig) {
-                        Ok(n) => *name = n,
+                        Ok(n) => {
+                            *name = n;
+                            moved = true;
+                        }
                         Err(w) => {
+                            busy |= busy_or(&w, "") == BUSY;
                             keep(w);
                             ok = false;
                         }
                     }
                 }
-                if ok { Ok(()) } else { Err("trash-refused") }
+                if ok { Ok(()) } else if busy && !moved { Err(BUSY) } else { Err("trash-refused") }
             }
         }
         Verb::Trash => {
             if back {
-                if t.stat(&e.from).is_ok() {
+                if there(&t, &e.from)? {
                     return Err("occupied");
                 }
-                crate::fs::trash::restore(&e.to).map(|_| ()).map_err(|w| { keep(w); "not-in-trash" })
+                crate::fs::trash::restore(&e.to).map(|_| ()).map_err(|w| { let y = busy_or(&w, "not-in-trash"); keep(w); y })
             } else {
-                if t.stat(&e.from).is_err() {
+                if !there(&t, &e.from)? {
                     return Err("gone");
                 }
-                e.to = crate::fs::trash::trash(&e.from).map_err(|w| { keep(w); "trash-refused" })?;
+                e.to = crate::fs::trash::trash(&e.from).map_err(|w| { let y = busy_or(&w, "trash-refused"); keep(w); y })?;
                 Ok(())
             }
         }
         Verb::Restore => {
             if back {
-                if t.stat(&e.to).is_err() {
+                if !there(&t, &e.to)? {
                     return Err("gone");
                 }
-                e.from = crate::fs::trash::trash(&e.to).map_err(|w| { keep(w); "trash-refused" })?;
+                e.from = crate::fs::trash::trash(&e.to).map_err(|w| { let y = busy_or(&w, "trash-refused"); keep(w); y })?;
                 Ok(())
             } else {
-                if t.stat(&e.to).is_ok() {
+                if there(&t, &e.to)? {
                     return Err("occupied");
                 }
-                crate::fs::trash::restore(&e.from).map(|_| ()).map_err(|w| { keep(w); "not-in-trash" })
+                crate::fs::trash::restore(&e.from).map(|_| ()).map_err(|w| { let y = busy_or(&w, "not-in-trash"); keep(w); y })
             }
         }
     }
@@ -412,6 +458,8 @@ fn why_text(why: &str) -> &'static str {
         "nothing" => "there is nothing to undo",
         "screen" => pathauth_core::GlassWhy::Screen.clause(),
         "no-session" => pathauth_core::GlassWhy::NoSession.clause(),
+        BUSY => "the disk is busy; try again",
+        UNREAD => "the disk could not be read; try again",
         "not-latest" => "a later change came after it",
         _ => "the file system refused it",
     }
@@ -458,6 +506,7 @@ fn step(back: bool, seq: Option<u64>) -> Result<Verb, &'static str> {
         }
         Some(Ok(e)) => e,
     };
+    let (made, login) = (SEQ.load(Ordering::Relaxed), crate::fs::pathauth::session_gen());
     let mut said = None;
     let r = apply(&mut e, back, &mut said);
     let verb = e.verb;
@@ -474,7 +523,17 @@ fn step(back: bool, seq: Option<u64>) -> Result<Verb, &'static str> {
         }
         Err(why) => {
             serial_println!("[quarry] {} verb={} from={} to={} -> refused:{}", op, verb.name(), e.from, e.to, why);
-            mirror(&JOURNAL.lock());
+            let mut j = JOURNAL.lock();
+            if matches!(why, BUSY | UNREAD) && login == crate::fs::pathauth::session_gen() {
+                if back {
+                    let at = j.undo.partition_point(|x| x.seq < e.seq);
+                    j.undo.insert(at, e);
+                } else if made == SEQ.load(Ordering::Relaxed) {
+                    j.redo.push(e); // no new change since: a new change ends every redo
+                }
+            }
+            mirror(&j);
+            drop(j);
             let text = said.as_deref().unwrap_or(why_text(why));
             // A toast is one line of 56 characters: a whole sentence goes to the dialog.
             if said.is_some() && cfg!(feature = "login") {
