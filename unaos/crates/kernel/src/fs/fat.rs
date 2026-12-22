@@ -7095,3 +7095,41 @@ pub fn preemptoff_span_probe() -> ((bool, bool), (bool, bool)) {
     let probe = || (!crate::arch::irqs_masked(), crate::arch::sched::preemptoff::witness().0);
     (with_fat_lock(probe), with_dir_lock(probe))
 }
+
+// ── SR10299: the owned mark. FILE-TAIL append: no line above moves. ──
+
+/// The bit of a directory entry's reserved byte 12 that says "this file has an owner row on the native volume". Bits 3
+/// and 4 are the lowercase flags other systems use; this one no system assigns. A rename and a size publish keep it.
+#[cfg(target_arch = "aarch64")]
+const OWNED_MARK: u8 = 0x40;
+
+#[cfg(target_arch = "aarch64")]
+impl FatFs {
+    /// Does the entry at (`dir_lba`, `dir_off`) carry the owned mark?
+    pub fn owned_mark(&self, dir_lba: u64, dir_off: usize) -> Result<bool, FatError> {
+        if dir_off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        let mut buf = [0u8; SECTOR_SIZE];
+        self.rd_sector(dir_lba, &mut buf)?;
+        Ok(buf[dir_off + 12] & OWNED_MARK != 0)
+    }
+
+    /// Set or clear the owned mark, a sector RMW under the directory lock. No write when it already reads so.
+    pub fn mark_owned(&self, dir_lba: u64, dir_off: usize, on: bool) -> Result<(), FatError> {
+        if dir_off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        with_dir_lock_src(self.source, "mark_owned", || {
+            let mut buf = [0u8; SECTOR_SIZE];
+            self.rd_sector(dir_lba, &mut buf)?;
+            let was = buf[dir_off + 12];
+            let now = if on { was | OWNED_MARK } else { was & !OWNED_MARK };
+            if now == was {
+                return Ok(());
+            }
+            buf[dir_off + 12] = now;
+            self.wr_sector(dir_lba, &buf)
+        })
+    }
+}
