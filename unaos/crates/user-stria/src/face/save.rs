@@ -4,11 +4,17 @@
 // STRIACUT (SR10301): the EDL's file. The kernel wrote it as the kernel; this program writes as the person, so a save can be
 // refused, and what is refused is said (`words`).
 //
-// THE SAVE never leaves the name without a whole file behind it: the new text is written beside it first (`<name>.new`).
-// On UnaFS the old file is moved aside (`<name>.old`), the new one takes its name, the old one goes; a step that fails puts
-// the old one back. FAT renames nothing (-ENOTSUP, and the first rename says so before anything moved): there the file is
-// written over, and if that stops halfway the old text is written back and `<name>.new` keeps the edit. An open whose
-// file is missing reads `<name>.new`.
+// THE SAVE never leaves the name without a whole file behind it: the new text is written beside it first
+// (`<name>.stria-new`). On UnaFS the old file is moved aside (`<name>.stria-old`), the new one takes its name, the old one
+// goes; a step that fails puts the old one back. FAT renames nothing (-ENOTSUP, and the first rename says so before anything
+// moved): there the file is written over, and if that stops halfway the old text is written back and `<name>.stria-new`
+// keeps the edit.
+//
+// AFTER A POWER CUT (round 2, B2). On FAT the file beside is closed with one more line ([`MARK`]) before the file itself is
+// touched, so a whole one is known from one that was cut. An open, and the next save before it writes anything, look for it
+// ([`whole_beside`]): when the file is missing, or only the beginning of the marked text, or no text at all, the marked text is
+// the edit; the file is written from it again ([`mend`]), and only then does `<name>.stria-new` go. On UnaFS the file is
+// missing only between the two renames, and the one beside it is whole then: it is read without the mark.
 //
 // THE TAGS (round 2): the new file is another object, so the old one's attributes (tags, grants, the chosen opener) are set
 // on it before it takes the name. One that cannot be set is counted, and the person is told (`lost_words`).
@@ -17,13 +23,45 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use una_abi::{ENOENT, ENOTSUP};
 
-use crate::sys::{attrs, read_file, rename, set_attr, unlink, write_file};
+use crate::sys::{append, attrs, read_file, rename, set_attr, unlink, write_file};
+
+/// What the save writes beside the file, and what it moves the old file to.
+pub const NEW: &str = ".stria-new";
+pub const OLD: &str = ".stria-old";
+/// The line that closes a whole file beside, the text's length after it. An EDL comment.
+const MARK: &str = "\n* UNA SAVE WHOLE ";
 
 fn beside(path: &str, ext: &str) -> String {
     alloc::format!("{}{}", path, ext)
 }
 
-/// Why a save did not happen; `kept`: the file has what it had (else `<name>.new` has the edit and the file is damaged).
+/// The marked text beside `path`, when `path` itself does not hold a whole file.
+fn whole_beside(path: &str, max: usize) -> Option<Vec<u8>> {
+    let mut b = read_file(beside(path, NEW).as_bytes(), max + 64).ok()?;
+    let at = b.windows(MARK.len()).rposition(|w| w == MARK.as_bytes())?;
+    let len: usize = core::str::from_utf8(&b[at + MARK.len()..]).ok()?.strip_suffix('\n')?.parse().ok()?;
+    if len != at {
+        return None;
+    }
+    b.truncate(at);
+    match read_file(path.as_bytes(), max) {
+        // a write that was cut left the beginning of the text, or room with nothing written in it
+        Ok(now) if now.len() < b.len() && b.starts_with(&now) => Some(b),
+        Ok(now) if core::str::from_utf8(&now).is_err() || now.contains(&0) => Some(b),
+        Err(ENOENT) => Some(b),
+        _ => None,
+    }
+}
+
+/// `path` written again from the whole text beside it, which then goes. A refusal leaves that one where it is.
+fn mend(path: &str, whole: &[u8]) -> Result<(), i64> {
+    write_file(path.as_bytes(), whole)?;
+    unlink(beside(path, NEW).as_bytes());
+    crate::Line::new(b":: STRIA: edit save mended path=").put(path.as_bytes()).put(b" bytes=").dec(whole.len() as i64).put(b" ::").wire();
+    Ok(())
+}
+
+/// Why a save did not happen; `kept`: the file has what it had (else `<name>.stria-new` has the edit and the file is damaged).
 pub struct Refused {
     pub code: i64,
     pub kept: bool,
@@ -61,7 +99,10 @@ fn carry(from: &[u8], to: &[u8]) -> Option<usize> {
 
 /// `path` gets `data`, or keeps what it had. `Ok`: what [`carry`] answered.
 pub fn save(path: &str, data: &[u8]) -> Result<Option<usize>, Refused> {
-    let (new, old) = (beside(path, ".new"), beside(path, ".old"));
+    if let Some(w) = whole_beside(path, crate::FILE_CAP) {
+        mend(path, &w).map_err(|code| Refused { code, kept: false })?; // the only whole copy is not written over
+    }
+    let (new, old) = (beside(path, NEW), beside(path, OLD));
     let (p, n, o) = (path.as_bytes(), new.as_bytes(), old.as_bytes());
     if let Err(e) = write_file(n, data) {
         unlink(n);
@@ -99,6 +140,11 @@ fn over(p: &[u8], n: &[u8], data: &[u8]) -> Result<(), Refused> {
             return Err(refused(e));
         }
     };
+    // the file beside is whole: say so in it, before the file is touched
+    if let Err(e) = append(n, data.len() as u64, alloc::format!("{}{}\n", MARK, data.len()).as_bytes()) {
+        unlink(n);
+        return Err(refused(e));
+    }
     if let Err(e) = write_file(p, data) {
         let kept = was.is_some_and(|b| write_file(p, &b).is_ok());
         if kept {
@@ -112,8 +158,12 @@ fn over(p: &[u8], n: &[u8], data: &[u8]) -> Result<(), Refused> {
 
 /// The EDL at `path`, or the one a cut-off save left beside it.
 pub fn read(path: &str, max: usize) -> Result<Vec<u8>, i64> {
+    if let Some(w) = whole_beside(path, max) {
+        let _ = mend(path, &w); // refused: the next save tries it again
+        return Ok(w);
+    }
     match read_file(path.as_bytes(), max) {
-        Err(ENOENT) => read_file(beside(path, ".new").as_bytes(), max).map_err(|_| ENOENT),
+        Err(ENOENT) => read_file(beside(path, NEW).as_bytes(), max).map_err(|_| ENOENT),
         r => r,
     }
 }
@@ -143,6 +193,6 @@ pub fn words(name: &str, r: &Refused) -> String {
     if r.kept {
         alloc::format!("Not saved: {} ({}). The file is as it was.", name, why)
     } else {
-        alloc::format!("Not saved: {} ({}). The edit is in {}.new.", name, why, name)
+        alloc::format!("Not saved: {} ({}). The edit is in {}{}.", name, why, name, NEW)
     }
 }

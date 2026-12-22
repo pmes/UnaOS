@@ -90,7 +90,7 @@ impl Leg<'_> {
         let path = &self.e.p.path;
         let want = timeline_core::edl::write(self.tl(), stem(path)).unwrap_or_default();
         let gone = |x: &str| stat_size(alloc::format!("{}{}", path, x).as_bytes()).is_err();
-        read_file(path.as_bytes(), crate::FILE_CAP).is_ok_and(|b| b == want.as_bytes()) && gone(".new") && gone(".old")
+        read_file(path.as_bytes(), crate::FILE_CAP).is_ok_and(|b| b == want.as_bytes()) && gone(super::save::NEW) && gone(super::save::OLD)
     }
 
     /// `?` shows every row; a letter narrows them, BackSpace widens; a letter with a verb types; `?`, a release and Return
