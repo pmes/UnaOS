@@ -531,7 +531,8 @@ pub fn ensure() {
 // entries even with stage 2 off, and `tlbi vmalle1` / `tlbi vaae1is` act on the current VMID only. Two cores left
 // under different VMIDs do not hear each other's invalidates.
 
-/// Write 0 to VTTBR_EL2 and say what it held. At EL2, before the EL1&0 flush that arms the regime.
+/// Write 0 to VTTBR_EL2 and say what it held. At EL2: before the EL1&0 flush that arms the regime, and on a secondary
+/// core as it comes up, since it may stay at EL2 and still issue EL1&0 invalidates (the operation takes its VMID there).
 #[cfg(not(feature = "baremetal"))]
 pub unsafe fn zero_vmid_at_el2() {
     let (was, mpidr): (u64, u64);

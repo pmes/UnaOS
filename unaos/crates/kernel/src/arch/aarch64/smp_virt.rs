@@ -286,6 +286,9 @@ extern "C" fn __secondary_rust_virt(_advisory: u64) -> ! {
     // Per-core VBAR_EL2 (+ HCR_EL2 IMO/FMO/AMO so a physical IRQ taken at EL2 targets EL2) — matches the
     // BSP; installed before IRQs are unmasked.
     exceptions::install();
+    // STACKGUARDPAGE (SR10306): this core's own EL2 map has no VMID, but a `tlbi aside1is` or `vaae1is` it issues acts on
+    // the VMID in its VTTBR_EL2: a kernel task here builds program slots (`bg` from a shell job) and tears them down.
+    unsafe { super::mmu_wxn::zero_vmid_at_el2() };
     // This core's GICv3 redistributor (wake + banked Group 1) and its system-register CPU interface —
     // both banked, so the BSP's setup does not cover them. `init_secondary_v3` resolves THIS core's
     // redistributor by matching its MPIDR affinity against GICR_TYPER (the Tegra234 GICR base + stride
