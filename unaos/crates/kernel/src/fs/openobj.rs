@@ -367,6 +367,11 @@ fn gone_check(id: u64) -> Result<State, VfsError> {
 // Lock order: the volume-bind table (INST) before OPEN; OPEN is never held across disk I/O.
 // =====================================================================================================================
 
+/// A FAT step that failed: a busy device is [`BUSY`](crate::fs::vfs::BUSY) (ask again, SR10299), everything else `io`.
+fn fat_io(e: crate::fs::fat::FatError) -> VfsError {
+    VfsError::Backend(if matches!(e, crate::fs::fat::FatError::Busy) { crate::fs::vfs::BUSY } else { "io" })
+}
+
 static FAT_SERIAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 
 fn fat_inst(source: crate::fs::fat::BlockSource) -> u32 {
@@ -376,7 +381,7 @@ fn fat_inst(source: crate::fs::fat::BlockSource) -> u32 {
 #[allow(clippy::too_many_arguments)]
 fn fat_bind(vol: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize, raw: [u8; 32], path: &str, write: bool, who: &str) -> Result<ObjRef, VfsError> {
     let mk = MountKey { vol, inst: fat_inst(source) };
-    let fp = crate::fs::fat::mount_source(source).map_err(|_| VfsError::Backend("io"))?.volume_fingerprint();
+    let fp = crate::fs::fat::mount_source(source).map_err(fat_io)?.volume_fingerprint();
     let rec = pathauth_core::FatPinRec::of(&raw);
     let size = u32::from_le_bytes([raw[28], raw[29], raw[30], raw[31]]);
     let serial = open_table(|t| {
@@ -408,7 +413,7 @@ fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
     let Some((state, Some(f))) = ent else { return Err(VfsError::NoSuchPath) };
     // B1 (SR10269): the medium in the slot now is the one the pin was taken on (an instance-0 mount — the boot FAT, the
     // store — has no instance to compare, so the fingerprint is the only check there; asked in every state).
-    if !same_medium(source, f.fp) {
+    if crate::fs::fat::mount_source(source).map_err(fat_io)?.volume_fingerprint() != f.fp {
         serial_println!("[openobj] io refused reason=medium-changed path={}", pin.path);
         return Err(VfsError::Backend("io"));
     }
@@ -416,8 +421,8 @@ fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
         State::Gone => Err(VfsError::NoSuchPath),
         State::Orphan => Ok((State::Orphan, f.cluster, f.size, false)),
         s => {
-            let fs = crate::fs::fat::mount_source(source).map_err(|_| VfsError::Backend("io"))?;
-            let raw = fs.entry_raw_at(lba, off).map_err(|_| VfsError::Backend("io"))?;
+            let fs = crate::fs::fat::mount_source(source).map_err(fat_io)?;
+            let raw = fs.entry_raw_at(lba, off).map_err(fat_io)?;
             if !pathauth_core::fat_obj_live(&raw, &rec) {
                 open_table(|t| {
                     if let Some(e) = t.get_mut(&(pin.mk, serial)) {
@@ -453,9 +458,9 @@ fn fat_read(pin: &Pin, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
             return Ok(Vec::new());
         }
         crate::fs::fat::replace::wrhook::race(); // witness: the pin-race leg's replacer runs here
-        let fs = crate::fs::fat::mount_source(fat_source_of(pin)).map_err(|_| VfsError::Backend("io"))?;
+        let fs = crate::fs::fat::mount_source(fat_source_of(pin)).map_err(fat_io)?;
         let mut out = Vec::new();
-        fs.read_at(cluster, size, off as u32, &mut out, len).map_err(|_| VfsError::Backend("io"))?;
+        fs.read_at(cluster, size, off as u32, &mut out, len).map_err(fat_io)?;
         Ok(out)
     })
 }
@@ -561,11 +566,6 @@ pub fn fat_end_unlink(source: crate::fs::fat::BlockSource, lba: u64, off: usize,
         }
         held
     })
-}
-
-/// Is the medium mounted at `source` now the one whose fingerprint is `fp`?
-fn same_medium(source: crate::fs::fat::BlockSource, fp: (u32, u32)) -> bool {
-    crate::fs::fat::mount_source(source).is_ok_and(|fs| fs.volume_fingerprint() == fp)
 }
 
 /// Free a FAT orphan's chain (its last pin went) — only on the medium it was pinned on: the same instance (a removable

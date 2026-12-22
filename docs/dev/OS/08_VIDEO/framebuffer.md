@@ -170,8 +170,12 @@ and panics are visible on hardware with no serial port (most laptops):
   panic mid-print cannot deadlock).
 - `detach()` — once the GUI `Screen` takes over the display, fbcon stops mirroring
   so post-boot diagnostics don't scribble over the GUI.
-- `panic_screen()` — paint a red panic backdrop and re-enable mirroring so the
-  panic message is shown even after `detach()`.
+- `panic_screen(what, detail)` — take the panel back and paint the stop screen:
+  `UnaOS stopped.`, what happened, how to restart, and the fault's detail in a dimmer
+  ink. Prints after it go to serial only. `video/stopscreen.rs` lays the block out
+  (centred, one line about 1/30 of the panel's height, wrapped inside a margin) with
+  no lock and no heap, from the panel `init` published. On x86 `wc`,
+  `video/panicscreen.rs` puts its reason and the restart countdown in the same layout.
 
 ---
 

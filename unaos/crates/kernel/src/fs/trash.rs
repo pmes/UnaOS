@@ -68,18 +68,20 @@ impl Mt {
     pub fn new(mt: MountTable) -> Mt {
         Mt(mt, crate::fs::pathauth::session_principal())
     }
-    fn read_all(&self, p: &str) -> Vec<u8> {
+    /// The whole file, or `None` when it could not be read to its end: the index is written back whole (SR10299).
+    fn read_all(&self, p: &str) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         let mut off = 0u64;
-        if let Ok(c) = self.0.read(p, 0, ONE_READ) { if c.len() < ONE_READ { return c; } off = c.len() as u64; out = c; } // FATREPLACE (SR10253): the index in ONE read (one call is whole-old or whole-new against a replace); past 1 MiB the old loop
-        while let Ok(c) = self.0.read(p, off, 16 * 1024) {
+        if let Ok(c) = self.0.read(p, 0, ONE_READ) { if c.len() < ONE_READ { return Some(c); } off = c.len() as u64; out = c; } // FATREPLACE (SR10253): the index in ONE read (one call is whole-old or whole-new against a replace); past 1 MiB the old loop
+        loop {
+            let c = self.0.read(p, off, 16 * 1024).ok()?;
             if c.is_empty() {
                 break;
             }
             off += c.len() as u64;
             out.extend_from_slice(&c);
         }
-        out
+        Some(out)
     }
 }
 
@@ -129,7 +131,7 @@ impl TrashFs for Mt {
         if crate::fs::fat::is_long_name(leaf(dst)) {
             serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", src, dst, r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(before));
         }
-        r.map_err(err_s)
+        r.map_err(|e| crate::fs::vfs::in_use_words(&e, src).unwrap_or_else(|| err_s(e)))
     }
     fn set_attr(&mut self, path: &str, key: &str, v: Attr) -> Result<(), String> {
         let v = match v {
@@ -164,7 +166,7 @@ impl TrashFs for Mt {
     }
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
         self.0.stat(path).ok()?;
-        Some(self.read_all(path))
+        self.read_all(path)
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         write_whole(&self.0, path, bytes, &acting(self)?).map(|_| ()) // FATREPLACE (SR10253): the index by the whole-file replace where the volume has it (file tail); VFSPUTONE (B964) `put_file` otherwise

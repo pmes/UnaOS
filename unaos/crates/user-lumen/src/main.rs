@@ -259,6 +259,8 @@ struct Hist {
     size: u64,
     created: bool,
     failed: bool,
+    /// SR10299: the list of conversations could not be read; the index is not the folder, and it is read again.
+    unread: bool,
 }
 
 struct App {
@@ -370,7 +372,7 @@ static mut APP: App = App {
     layout_full: true,
     sel: None,
     ai_start: None,
-    hist: Hist { f: Files::None(0), seq: 1, max: 0, size: 0, created: false, failed: false },
+    hist: Hist { f: Files::None(0), seq: 1, max: 0, size: 0, created: false, failed: false, unread: false },
     busy: false,
     cancel: false,
     turn_open: false,
@@ -1266,7 +1268,11 @@ fn hist_load(seq: u32) -> bool {
         if sz > 0 {
             size = sz as u64;
             let r2 = files::read(a.hist.f, path, size - FILE_CAP as u64, fb);
-            got = r2.max(0) as usize;
+            if r2 < 0 {
+                hist_fail(b"load", r2);
+                return false;
+            }
+            got = r2 as usize;
             tail = size > FILE_CAP as u64;
         }
     }
@@ -1324,11 +1330,45 @@ fn write_settings(o: &mut Out<'_>) {
     }
 }
 
+/// SR10299: before the first save of a conversation: its number names NO file, by the volume's own word. A taken number is
+/// passed over; a disk that stays busy is an errno, and nothing is created.
+fn hist_free_seq() -> Result<(), i64> {
+    let a = app();
+    let mut tries = 0;
+    loop {
+        let mut pb = [0u8; 300];
+        let pn = hist_path(a.hist.seq, &mut pb);
+        match files::absent(a.hist.f, &pb[..pn]) {
+            Ok(true) => return Ok(()),
+            Ok(false) if a.hist.seq < history::SEQ_MAX => {
+                side::index().insert(a.hist.seq as u16);
+                a.hist.seq += 1;
+            }
+            Ok(false) => return Err(una_abi::EEXIST),
+            Err(e) if e == una_abi::EAGAIN && tries < BUSY_TRIES => {
+                tries += 1;
+                sleep_ms(BUSY_NAP_MS);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// How often, and how far apart, a busy disk is asked again before the person is told.
+const BUSY_TRIES: u32 = 20;
+const BUSY_NAP_MS: u64 = 50;
+
 /// Append one finished turn to the conversation file (creating it, with its header and settings, on the first).
 fn hist_append(who: Who, text_at: (usize, usize)) {
     let a = app();
     if matches!(a.hist.f, Files::None(_)) || a.hist.failed {
         return;
+    }
+    if !a.hist.created {
+        if let Err(e) = hist_free_seq() {
+            hist_fail(b"create", e);
+            return;
+        }
     }
     let ob = unsafe { &mut *core::ptr::addr_of_mut!(OUTBUF) };
     let n = {
@@ -1489,21 +1529,49 @@ fn hist_init() {
     if matches!(a.hist.f, Files::None(_)) {
         return;
     }
+    hist_index();
+    let ix = side::index();
+    let max = ix.max_seq() as u32;
+    a.hist.max = max;
+    if max > 0 && hist_load(max) {
+        return;
+    }
+    a.hist.seq = ix.next_seq() as u32;
+}
+
+/// The index of the saved conversations and their titles, from the volume.
+fn hist_index() {
+    let a = app();
     let ix = side::index();
     ix.clear();
     // LUMEN2: the index from the directory listing (PATH); else the numbers probed (OPEN, or a kernel without
     // PATH_R_LIST), stopping after eight misses in a row so a trashed conversation leaves no blind spot.
     let mut listed = false;
+    a.hist.unread = false;
     if a.hist.f == Files::Path {
         let h = home();
         let mut dir = [0u8; 300];
         if let Some(dn) = convo::dir_path(&h.b[..h.n], &mut dir) {
             let fb = filebuf();
-            let mut got = 0usize;
+            let (mut got, mut tries) = (0usize, 0u32);
             loop {
                 let r = path_list(&dir[..dn], got as u64, &mut fb[got..]);
+                if r == una_abi::EAGAIN && tries < BUSY_TRIES {
+                    tries += 1;
+                    sleep_ms(BUSY_NAP_MS);
+                    continue;
+                }
                 if r < 0 {
-                    listed = got > 0 || r == una_abi::ENOENT;
+                    listed = r == una_abi::ENOENT && got == 0;
+                    // a refusal is not an empty folder (ENOSYS / EINVAL: a kernel without the listing, probed below)
+                    if !listed && r != una_abi::ENOSYS && r != una_abi::EINVAL {
+                        listed = true;
+                        a.hist.unread = true;
+                        let mut l = Line::new(b":: LUMEN: history list code=");
+                        l.dec(r).put(b" ::");
+                        l.wire();
+                        a.note(if r == una_abi::EAGAIN { b"The disk is busy. Your saved conversations could not be listed: /list tries again." as &[u8] } else { b"Your saved conversations could not be listed: /list tries again." });
+                    }
                     break;
                 }
                 if r == 0 {
@@ -1551,12 +1619,6 @@ fn hist_init() {
             ix.set_title(seq, t);
         }
     }
-    let max = ix.max_seq() as u32;
-    a.hist.max = max;
-    if max > 0 && hist_load(max) {
-        return;
-    }
-    a.hist.seq = ix.next_seq() as u32;
 }
 
 fn new_conversation() {
@@ -1704,6 +1766,16 @@ fn list_conversations() {
         return;
     }
     let ix = side::index();
+    if a.hist.unread {
+        hist_index(); // SR10299: the folder is read again
+        if a.hist.created {
+            ix.insert(a.hist.seq as u16);
+            ix.cur = a.hist.seq as u16;
+        }
+        if a.hist.unread {
+            return; // said by hist_index
+        }
+    }
     if ix.is_empty() {
         a.note(b"no saved conversations yet");
         return;

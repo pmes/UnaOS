@@ -250,7 +250,7 @@ fn poll() {
     #[cfg(target_arch = "x86_64")]
     if let Some(cpu) = crate::arch::smp::worker_cpu(0) {
         if !PROBING.swap(true, Ordering::AcqRel) {
-            crate::arch::sched::spawn_stack("wall-probe", probe_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE); // the render task's stack: the decode ran there
+            crate::arch::sched::spawn_stack("wall-probe", probe_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::STORE_STACK_SIZE); // X86STACKPAPER (SR10335): 27,480 B. the render task's stack: the decode ran there
         }
         return;
     }
@@ -864,7 +864,7 @@ fn veil_login_rebuild_defer() -> bool {
     #[cfg(target_arch = "aarch64")]
     {
         if prev as u32 == LV_RB_IDLE {
-            let _ = crate::arch::sched::spawn("veil-rebuild", veil_rebuild_task, 0, cpu);
+            let _ = crate::arch::sched::spawn_stack("veil-rebuild", veil_rebuild_task, 0, cpu, crate::arch::sched::DEEP_STACK_SIZE); // SR10335
         }
     }
     let _ = prev;

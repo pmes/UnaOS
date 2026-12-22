@@ -1697,9 +1697,9 @@ mod tests2 {
     const READ_ONLY_LEAVES: [&str; 4] = ["HELLO.BIN", "MIDDEN.BIN", "K2OWN.BIN", "K2IMP.BIN"];
     /// Names the aarch64 fixtures handle AS THE KERNEL (`create_in_root` / `create_in_dir` / `open_locate` called
     /// directly), where no ring-3 rule applies; listed so the test still goes red on an unclassified new name.
-    const KERNEL_SIDE_LEAVES: [&str; 16] = [
+    const KERNEL_SIDE_LEAVES: [&str; 20] = [
         "UNAFS.ATR", "PERSF.BIN", "PERSPUB.BIN", "CORRF.BIN", "K3REV.BIN", "K9PA.BIN", "K9PB.BIN", "K5LCK.BIN", "FDF.BIN",
-        "FDFT.BIN", "FMA.BIN", "FMB.BIN", "FMC.BIN", "FMD.BIN", "FME.BIN", "CLK3.BIN",
+        "FDFT.BIN", "FMA.BIN", "FMB.BIN", "FMC.BIN", "FMD.BIN", "FME.BIN", "CLK3.BIN", "ROWKEEP.BIN", "ROWKEEP2.BIN", "~BW00F3.TMP", "ROWKEEP.DIR", // the owner-row witness (SR10299)
     ];
     extern crate std;
     use std::string::String;

@@ -5473,7 +5473,11 @@ static REAPER_SEM: super::sched::Semaphore = super::sched::Semaphore::new(0);
 /// U6: rows in the owner/grants table — one per PRIVATE (owned) file currently tracked. Bounded and
 /// static (the OPEN_FILES idiom). A row is FREE iff `dir_lba == 0` (a real directory entry never sits
 /// at LBA 0 — that is the MBR/boot sector — so 0 is an unambiguous free marker, as in `sys_unlink`).
-const NOWNED: usize = 16;
+///
+/// MASKEDBIND (SR10299): a cache of the rows on the volume, not a limit on owned files. A row that is stored there gives its
+/// place up when nobody has the file open ([`owned_make_room`]) and is read back at the next open ([`rowless`]). At most
+/// [`NOPENFILE`] rows are held by open files.
+const NOWNED: usize = 64;
 /// U6: grantees per owned file. Bounded; a full grant list is `-ENOSPC` on SYS_FGRANT.
 const NFGRANT: usize = 4;
 
@@ -5511,6 +5515,8 @@ struct OwnedFile {
     owner_gen: u64,
     owner_ppid: PrincipalRecord, // K1 M2.3: owner's persistent principal (NONE = anonymous/not-persisted)
     grants: [FileGrant; NFGRANT],
+    /// SR10299: this row, as it stands, is on the volume and its file carries the owned mark: it can be read back.
+    stored: bool,
 }
 
 impl OwnedFile {
@@ -5521,6 +5527,7 @@ impl OwnedFile {
         owner_gen: 0,
         owner_ppid: PrincipalRecord::NONE,
         grants: [FileGrant::EMPTY; NFGRANT],
+        stored: false,
     };
 }
 
@@ -5568,6 +5575,7 @@ fn owned_install_persisted(
     dir_off: u32,
     owner_ppid: PrincipalRecord,
     grants: &[(PrincipalRecord, u32); NFGRANT],
+    stored: bool,
 ) -> bool {
     let mut row_grants = [FileGrant::EMPTY; NFGRANT];
     for (j, &(p, r)) in grants.iter().enumerate() {
@@ -5582,7 +5590,9 @@ fn owned_install_persisted(
         owner_gen: 0,
         owner_ppid,
         grants: row_grants,
+        stored,
     };
+    owned_make_room(dir_lba, dir_off);
     let _irq = IrqGuard::mask_save();
     let mut t = OWNED_FILES.lock();
     for r in t.iter_mut() {
@@ -5614,17 +5624,18 @@ fn owned_set_owner(dir_lba: u64, dir_off: u32, owner_asid: u64, owner_gen: u64, 
     if owner_ppid.kind == PRIN_KERNEL_REPLY {
         return false;
     }
+    owned_make_room(dir_lba, dir_off);
     let _irq = IrqGuard::mask_save();
     let mut t = OWNED_FILES.lock();
     for row in t.iter_mut() {
         if row.dir_lba == dir_lba && row.dir_off == dir_off {
-            *row = OwnedFile { dir_lba, dir_off, owner_asid, owner_gen, owner_ppid, grants: [FileGrant::EMPTY; NFGRANT] };
+            *row = OwnedFile { dir_lba, dir_off, owner_asid, owner_gen, owner_ppid, grants: [FileGrant::EMPTY; NFGRANT], stored: false };
             return true;
         }
     }
     for row in t.iter_mut() {
         if row.dir_lba == 0 {
-            *row = OwnedFile { dir_lba, dir_off, owner_asid, owner_gen, owner_ppid, grants: [FileGrant::EMPTY; NFGRANT] };
+            *row = OwnedFile { dir_lba, dir_off, owner_asid, owner_gen, owner_ppid, grants: [FileGrant::EMPTY; NFGRANT], stored: false };
             return true;
         }
     }
@@ -5869,6 +5880,7 @@ fn owned_grant(
             if !(live_owner || name_owner) {
                 return EACCES;
             }
+            row.stored = false; // SR10299: until this set of grants is written too, the row must stay in RAM
             // F2 (security-review MF1/MF3): a grant slot addresses the target grantee by its LIVE `(asid, gen)`
             // OR — for a slot REBUILT from disk (`asid == OWNER_ASID_PERSISTED`, no live incarnation) — by its
             // persistent principal. Without the ppid arm, a post-reboot revoke/update of a rebuilt grantee (whose
@@ -5969,6 +5981,7 @@ fn owned_restore_grants(dir_lba: u64, dir_off: u32, grants: &[FileGrant; NFGRANT
     for row in t.iter_mut() {
         if row.dir_lba == dir_lba && row.dir_off == dir_off {
             row.grants = *grants;
+            row.stored = false;
             return;
         }
     }
@@ -7488,7 +7501,10 @@ fn sys_write_file(asid: u64, file_id: u64, buf: u64, len: u64) -> i64 {
     // battery, incl. the u10 GROW.BIN fixture), so this path stays byte-identical. Runs AFTER the descriptor
     // republish, OUTSIDE any inner lock (native_persist_grow probes the owner, then snapshots + writes the row
     // under ONE ns — K5 M1). Non-fatal — losing it only weakens the out-of-scope offline-tamper corroboration.
-    let _ = native_persist_grow(dir_lba, dir_off as u32, new_first);
+    let rc = acl_rc(&native_persist_grow_r(dir_lba, dir_off as u32, new_first));
+    if rc != 0 {
+        serial_println!("[acl] grow: the owner row of slot {:#x}+{:#x} keeps its old first cluster rc={}", dir_lba, dir_off, rc);
+    }
     wrote as i64
 }
 
@@ -7920,7 +7936,7 @@ const EXEC_CLOSED_STATUS: i32 = i32::MIN + 1;
 /// showed metal adds ~5.5 KiB of xHCI/fbcon subtree under chains QEMU never takes. 2x the blanket
 /// clears the measured (saturated) 16.4+ KiB with metal margin — the same figure the u7-launch and
 /// input tasks were sized to from their own converging lower bounds.
-const RUN_IMAGE_KSTACK_SIZE: usize = 32 * 1024;
+const RUN_IMAGE_KSTACK_SIZE: usize = 48 * 1024; // PRINTSTACK (SR10335): as `sched::EL0_KSTACK_SIZE`
 
 /// EXEC-1: load an already-read program IMAGE (flat or ELF64) into a fresh EL0 slot, run it to completion
 /// on THIS core, and return its exit status. The synchronous shell `run <path>` entry: the EL1/ASID-0 panel
@@ -9161,7 +9177,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
     // entry is ABSENT and `O_CREAT` is set, create a fresh 0-length entry (which yields the same triple); the
     // create writes only one directory sector (no cluster/FAT touched) and is still a "fallible lookup before
     // any resource claim" — its own failures (name / no-space) return cleanly.
-    if asid != 0 && !desc_open_ok(&fs, &vol, mode, asid, caller_ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: the boot FAT's read / write / create posture (`pathauth_core`), before `open_locate` can create
+    if asid != 0 { let rc = desc_open_ok(&fs, &vol, mode, asid, caller_ppid); if rc != 0 { return rc; } } // PATHAUTH2 (SR10257) 1a: the boot FAT's read / write / create posture (`pathauth_core`), before `open_locate` can create
     let mut created = false; // U6: did THIS open create a NEW name (-> the caller becomes its owner)?
     // DIRNS (SO20): the name may carry `/` components, and this is now the DEFAULT — no knob. The
     // shared resolver walks every component but the last from the volume ROOT, and finds (or, with
@@ -9195,8 +9211,20 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
             let _ = fs.mark_dir_deleted_if(dir_lba, dir_off, None, de.first_cluster());
             return ENOSPC;
         }
-    } else if !owned_access_ok(dir_lba, dir_off as u32, asid, asid_gen, requested, caller_ppid) {
-        return EACCES; // an owned file, and the caller is neither its owner nor a sufficiently-granted principal
+        // SR10299: the file says itself that it is owned, before its row is on the volume ([`rowless`]).
+        if asid != 0 && mode & O_PUBLIC == 0 && caller_ppid.kind != PRIN_NONE && !vol.contains('/') && fs.mark_owned(dir_lba, dir_off, true).is_err() {
+            let _ = fs.mark_dir_deleted_if(dir_lba, dir_off, None, de.first_cluster());
+            owned_clear(dir_lba, dir_off as u32);
+            return EIO;
+        }
+    } else {
+        let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid, &caller_ppid);
+        if rl != 0 {
+            return rl;
+        }
+        if !owned_access_ok(dir_lba, dir_off as u32, asid, asid_gen, requested, caller_ppid) {
+            return EACCES; // an owned file, and the caller is neither its owner nor a sufficiently-granted principal
+        }
     }
     // 3. Claim resources — the GLOBAL open-file refcount FIRST, then a per-task descriptor, then a handle.
     // U11-M2: increment the cross-ASID open-file refcount BEFORE `files_alloc` and remember the ROW it landed on.
@@ -9226,6 +9254,21 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
     // F3-M3: the descriptor is fully bound to the (still-live-under-this-lock) file — the sequence the
     // namespace lock protects is complete. The handle install below touches only per-task handle state.
     drop(ns);
+    // MASKEDBIND (SR10299): a NEW private root file of a named owner gets its durable owner row HERE, before any handle
+    // names it. A row that cannot be written undoes the create: kept, the file would be public after the next boot.
+    // (Before this the persist ran last and its result was thrown away.) `vol` with a `/`: see DIRNS below.
+    if created && asid != 0 && mode & O_PUBLIC == 0 && caller_ppid.kind != PRIN_NONE && !vol.contains('/') {
+        let rc = persist_owner(&fs, &vol, de.first_cluster(), dir_lba, dir_off, caller_ppid); // `vol`: the name ON the volume, which the next boot looks for
+        if rc != 0 {
+            undo_create(&fs, &vol, dir_lba, dir_off, de.first_cluster(), rc);
+            if let Some(fc) = files_free(asid, fid) {
+                queue_chain_free(fc); // R17b
+            }
+            return rc;
+        }
+    } else if !created && caller_ppid.kind != PRIN_NONE && row_owed(dir_lba, dir_off as u32) && owned_owner_ppid(dir_lba, dir_off as u32) == caller_ppid {
+        settle_owed_row(&fs, &vol, de.first_cluster(), dir_lba, dir_off, caller_ppid);
+    }
     // U11: pack the slot's CURRENT generation with `idx + 1` into the file-id (the value word) — so a later
     // free + first-fit reuse of this same slot (bumped gen) makes any handle still carrying this word fail
     // `file_desc_validate`'s gen check (no sibling rebind). `files_alloc` never bumps gen, and the row has a
@@ -9248,12 +9291,8 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
     handle_set_rights(asid, h, rights);
     handle_set(asid, h, file_id);
     // K1 M2.3 / K6 M3: WRITE-THROUGH persist of a NEW private file owned by a NAMED principal, so ownership
-    // SURVIVES REBOOT — now onto the NATIVE unafs attribute volume (the K4-journaled write path), not the
-    // retired UNAFS.ATR sidecar. Runs AFTER the create + owner row + handle are all committed (a fully-
-    // successful private create), OUTSIDE the caller's namespace lock (K5B: native_persist_create takes NO ns —
-    // `native_acl_write`'s own with_unafs MOUNT hold is the serializer). Gated on `caller_ppid.kind != NONE` — the anonymous battery never reaches
-    // the disk here, so the 23-fixture path stays byte-identical. A persist failure is non-fatal: the in-RAM
-    // ACL still enforces THIS boot; only cross-reboot survival is lost (fails closed to PUBLIC at next mount).
+    // SURVIVES REBOOT — onto the NATIVE unafs attribute volume. It now runs ABOVE, before the handle install and outside
+    // the namespace lock (K5B), and a failure undoes the create (MASKEDBIND, SR10299).
     // DIRNS: a PATH-opened file is not persisted by name, and the guard is now unconditional (it was
     // knob-on-only because the path open was). The native ACL rebuild key is an 8.3 ROOT name
     // (`native_persist_create` / `atr_rebuild_into_owned`), so persisting `HOME/UNA/NOTES.TXT` under
@@ -9262,10 +9301,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
     // row of a path-created file lives for THIS BOOT only and reverts to public at the next mount.
     // That residual is LEDGER SO35, stated by LOGIN M2 and unchanged here; it closes when the native
     // volume carries path-keyed owner attributes, which is not this arc.
-    if vol.contains('/') { return h as i64; } // EL0HOME: the path ON THE VOLUME decides (a home-relative leaf is a path there)
-    if created && asid != 0 && mode & O_PUBLIC == 0 && caller_ppid.kind != PRIN_NONE {
-        let _ = native_persist_create(name, de.first_cluster(), dir_lba, dir_off as u32, caller_ppid);
-    }
+    // EL0HOME: the path ON THE VOLUME decides (a home-relative leaf is a path there).
     h as i64
 }
 
@@ -9439,11 +9475,9 @@ fn sys_unlink(handle: u64) -> i64 {
     // (`native_acl_clear`); the sidecar `atr_clear_row` stays as defense in depth for a stale card carrying
     // an un-migrated legacy row of this same file (benign true when no store/row exists — the battery skips
     // both entirely: only a real disk error trips this).
-    if owner_ppid.kind != PRIN_NONE
-        && !(crate::fs::unafs::native_acl_clear(dir_lba, dir_off as u32)
-            && atr_clear_row(&fs, dir_lba, dir_off as u32))
-    {
-        return EIO;
+    let rc = acl_clear_rc(&fs, &owner_ppid, dir_lba, dir_off);
+    if rc != 0 {
+        return rc;
     }
     // F3-M3: the NAMESPACE hold — the whole 0xE5 -> owned_clear -> mark-pending -> descriptor-drop sequence
     // runs atomically against any concurrent sys_open's lookup -> ACL -> incref (same lock). This closes the
@@ -9457,6 +9491,7 @@ fn sys_unlink(handle: u64) -> i64 {
         return ENOENT; // R18 (UNLINKRECYCLED): this descriptor's name was already deleted; the slot may be another file's
     }
     if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
+        owe_row(dir_lba, dir_off as u32); // SR10299: its stored row is gone and the file is not
         return EIO;
     }
     // U6: the name is gone — drop its owner/grants row. FAT may recycle this directory slot for a DIFFERENT
@@ -9625,7 +9660,9 @@ fn sys_fgrant(file_handle: u64, child_handle: u64, rights: u64) -> i64 {
     // IN-RAM read inside native_persist_grants, so an anonymous owner (the whole battery) does ZERO disk
     // I/O here and the sys_fgrant path stays byte-identical — no mount of either volume.
     if rc == 0 {
-        let _ = native_persist_grants(dir_lba, dir_off);
+        // MASKEDBIND (SR10299): the change is in force, but a caller must hear that it was not recorded: a NARROWED grant
+        // left wide on disk comes back wide at the next boot. The call can be repeated.
+        return acl_rc(&native_persist_grants_r(dir_lba, dir_off));
     }
     rc
 }
@@ -9703,7 +9740,8 @@ fn sys_fgrant_revoke_2phase(
             owned_grant(dir_lba, dir_off, owner_asid, owner_gen, grantee_asid, grantee_gen, 0, owner_ppid, grantee_ppid)
         }
         // A real mount/parse failure on a volume that EXISTS: a persisted row may be present and un-narrowable —
-        // fail closed (K3 durable-first: in-RAM grant intact, caller gets -EIO).
+        // fail closed (K3 durable-first: in-RAM grant intact, caller gets -EIO). Busy: nothing changed, ask again.
+        Err(crate::fs::unafs::MountError::Busy) => EAGAIN,
         Err(_) => EIO,
     }
 }
@@ -11084,7 +11122,7 @@ fn uvug_witness(_demo_cpu: usize) {
 
 /// How many concurrently-tracked joinable EL0 threads the kernel holds handles for (the test uses 2). A small
 /// fixed pool; `-EAGAIN` when exhausted (never grown — same discipline as the Proc/handle tables).
-const NTHREAD: usize = 8;
+const NTHREAD: usize = 8; // `kstack::CLASSES` keeps a stack for each
 
 /// One live thread the kernel can be `SYS_THREAD_JOIN`ed on: the owning ASID (only that process's parent may
 /// join) plus the completion `JoinHandle` (an `Arc<Semaphore>` posted in `exit()`). Taken out of the table by
@@ -11163,7 +11201,7 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     // naming: it already means "the thread table is full, try later", which is transient, while this
     // condition is a standing platform limitation until the secondaries drop to EL1. The serial line
     // `spawn_user_thread` emits is what distinguishes them today.
-    if !super::sched::el0_placement_possible(cpu) {
+    if !super::sched::el0_placement_possible(cpu) || !super::kstack::program_room(true) { // SR10306: no guarded stack for it
         return EAGAIN;
     }
     // Claim a tracking slot, retain the shared address space for the new thread, then spawn it. The retain
@@ -16686,7 +16724,7 @@ fn u7_ladder(demo_cpu: usize, ram: bool, disk: bool) {
     // byte-same errno) proven at EL0. Self-cleaning; its own uncounted `:: BANDY-RT: … ::`
     // + `:: BANDY-EQ: … ::` lines. LAST in the chain.
     if disk && crate::fs::battery::ready("BANDY-RT") { bandy_rt_launcher(demo_cpu); }
-    u7stk!("after:bandy_rt"); #[cfg(feature = "witness")] if disk && crate::fs::battery::ready("DIRNS") { dirns_witness(); } if disk && crate::fs::battery::ready("STOR2-MV") { stor2_mv_launcher(demo_cpu); } #[cfg(feature = "witness")] if disk && crate::fs::battery::ready("LFNMV") { lfnmv_launcher(); } // LFNMV (B202): the long-name verdict, straight after the program that measured SYS_RENAME's half of it. STOR-2 (B185): the aarch64 SYS_RENAME witness, AFTER DIRNS so DIRNS keeps its measured dead-last position relative to every fixture it could contend with, and nothing waits on either. DIRNS (LEDGER SO20): the EL0 path-open proof, appended to this statement so no source line moves below it (LEDGER P7). It rides DEAD LAST, after BANDY, and that placement was MEASURED not chosen: parked mid-chain beside RMDIR it cost the leg three witnesses across two runs (ERET-SCRUB first-entry, U6b, the u7fix park margin) and ~5 300 guest lines of the 300 s wall, while the base leg was 126/126 — its FAT directory I/O was contending for the EL0 volume's mount loan and for wall time with fixtures that were still running. Nothing in the chain waits on it here, so the only thing it can now delay is the end of the boot. Self-cleaning at both ends; takes its own `fat::mount()`. Knob-off the `#[cfg]` erases the statement before MIR.
+    u7stk!("after:bandy_rt"); #[cfg(feature = "witness")] if disk && crate::fs::battery::ready("DIRNS") { dirns_witness(); } if disk && crate::fs::battery::ready("STOR2-MV") { stor2_mv_launcher(demo_cpu); } #[cfg(feature = "witness")] if disk && crate::fs::battery::ready("LFNMV") { lfnmv_launcher(); } #[cfg(feature = "witness")] if disk { maskedbind_run(demo_cpu); } // LFNMV (B202): the long-name verdict, straight after the program that measured SYS_RENAME's half of it. STOR-2 (B185): the aarch64 SYS_RENAME witness, AFTER DIRNS so DIRNS keeps its measured dead-last position relative to every fixture it could contend with, and nothing waits on either. DIRNS (LEDGER SO20): the EL0 path-open proof, appended to this statement so no source line moves below it (LEDGER P7). It rides DEAD LAST, after BANDY, and that placement was MEASURED not chosen: parked mid-chain beside RMDIR it cost the leg three witnesses across two runs (ERET-SCRUB first-entry, U6b, the u7fix park margin) and ~5 300 guest lines of the 300 s wall, while the base leg was 126/126 — its FAT directory I/O was contending for the EL0 volume's mount loan and for wall time with fixtures that were still running. Nothing in the chain waits on it here, so the only thing it can now delay is the end of the boot. Self-cleaning at both ends; takes its own `fat::mount()`. Knob-off the `#[cfg]` erases the statement before MIR.
     if disk { crate::fs::battery::close(); } // only what opened it: the quiet boot leaves it for `tests cardladder`
 }
 
@@ -16894,7 +16932,7 @@ const ATR_MAGIC: [u8; 8] = *b"UNAATR1\0";
 const ATR_VERSION: u16 = 1;
 const ATR_HEADER_LEN: usize = 512; // the header owns file sector 0 alone (no row shares its sector)
 const ATR_ROW_STRIDE: usize = 256; // 2 rows per 512-byte sector, none straddling -> 1 row = 1 sector RMW
-const ATR_ROWS: usize = NOWNED; // 16 — the on-disk bound MIRRORS the in-RAM OWNED_FILES bound (no growth)
+const ATR_ROWS: usize = 16; // the on-disk format's own bound (it was the in-RAM OWNED_FILES bound until SR10299)
 const ATR_FILE_LEN: usize = ATR_HEADER_LEN + ATR_ROW_STRIDE * ATR_ROWS; // 4608 bytes
 
 const ATR_FLAG_COMMITTED: u32 = 1 << 0; // header valid+complete (M2 writes it AFTER the rows, at create)
@@ -17959,10 +17997,22 @@ fn native_migrate_from_sidecar(fs: &crate::fs::fat::FatFs) -> usize {
 /// forged owner. Returns the number of rows installed.
 fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> usize {
     let mut installed = 0usize;
-    for row in crate::fs::unafs::native_acl_list() {
-        let Some(owner) = principal_from_native(&row.owner) else {
-            continue; // un-nameable owner -> fail-closed to public
-        };
+    // MASKEDBIND (SR10299): without the list a file from before the owned mark is public for this boot, so a busy disk is asked again.
+    let mut rows = crate::fs::unafs::native_acl_list_r();
+    for _ in 0..4 {
+        if !matches!(rows, Err(crate::fs::unafs::MountError::Busy)) {
+            break;
+        }
+        super::sched::yield_now();
+        rows = crate::fs::unafs::native_acl_list_r();
+    }
+    if let Err(e) = &rows {
+        use crate::fs::unafs::MountError;
+        if !matches!(e, MountError::NoVolume | MountError::NoStorage | MountError::BadSectorSize(_)) {
+            serial_println!("[acl] rebuild: the owner rows were not read err={:?} (each owned file is looked up when it is opened)", e);
+        }
+    }
+    for row in rows.unwrap_or_default() {
         let (rde, rlba, roff) = match fs.find_located(&row.name) {
             Ok(t) => t,
             _ => continue, // name gone -> public
@@ -17970,20 +18020,11 @@ fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> usize {
         if row.first_cluster != 0 && rde.first_cluster() != 0 && row.first_cluster != rde.first_cluster() {
             continue; // slot now holds a DIFFERENT file -> fail-closed
         }
-        let mut grants = [(PrincipalRecord::NONE, 0u32); NFGRANT];
-        for (j, (gk, rv)) in row.grants.iter().enumerate() {
-            if j >= NFGRANT {
-                break;
-            }
-            if let Some(p) = grantee_from_grant_key(gk) {
-                let r = rights_from_native(rv);
-                if r != 0 {
-                    grants[j] = (p, r);
-                }
-            }
-        }
-        if owned_install_persisted(rlba, roff as u32, owner, &grants) {
-            installed += 1;
+        // SR10299: a file from before the mark gets it here, with its row at hand: a later boot that cannot read the rows
+        // then finds it closed instead of public.
+        let marked = fs.mark_owned(rlba, roff, true).is_ok();
+        if install_native_row(&row, rlba, roff as u32, marked) == RowIn::Yes {
+            installed += 1; // an owner this kernel cannot name: no row, and the mark keeps the file closed
         }
     }
     installed
@@ -18031,17 +18072,97 @@ fn native_persist_create(
     dir_off: u32,
     owner_ppid: PrincipalRecord,
 ) -> bool {
+    native_persist_create_r(name, first_cluster, dir_lba, dir_off, owner_ppid).unwrap_or(false)
+}
+
+/// The errno of a durable owner-row write (MASKEDBIND, SR10299): `0` = written, or no volume exists to hold one (the
+/// in-RAM row is all this machine has); `-EAGAIN` = refused for now, nothing changed; `-EIO` = failed.
+fn acl_rc(r: &Result<bool, crate::fs::unafs::MountError>) -> i64 {
+    use crate::fs::unafs::MountError;
+    match r {
+        Ok(true) | Err(MountError::NoVolume | MountError::NoStorage | MountError::BadSectorSize(_)) => 0,
+        Err(MountError::Busy) => EAGAIN,
+        _ => EIO,
+    }
+}
+
+/// Clear a named owner's persisted rows (native, then the legacy sidecar) BEFORE the name goes: `0` or the errno to
+/// return with nothing changed. No I/O for a public or anonymous file.
+fn acl_clear_rc(fs: &crate::fs::fat::FatFs, owner: &PrincipalRecord, dir_lba: u64, dir_off: usize) -> i64 {
+    if owner.kind == PRIN_NONE {
+        return 0;
+    }
+    let rc = acl_rc(&crate::fs::unafs::native_acl_clear_r(dir_lba, dir_off as u32));
+    if rc == 0 && !atr_clear_row(fs, dir_lba, dir_off as u32) {
+        return EIO;
+    }
+    rc
+}
+
+/// Take back a create whose owner row could not be written (the caller returns `rc`): the name goes, then the in-RAM
+/// row, then the chain, `sys_unlink`'s order under one namespace hold. Called with no namespace hold. An opener that got
+/// in meanwhile keeps its bytes until its last close.
+fn undo_create(fs: &crate::fs::fat::FatFs, name: &str, dir_lba: u64, dir_off: usize, first_cluster: u32, rc: i64) {
+    let (mut gone, mut free, mut chain) = (false, false, first_cluster);
+    let mut adm = FreeAdmit::take(); // R17b: with no room the chain stays allocated (lost clusters), and is said
+    for n in 0..4 {
+        if n != 0 {
+            super::sched::yield_now(); // SR10299: whoever holds the card gets to finish
+        }
+        let _ns = ns_lock();
+        let ours = match fs.find_located(name) {
+            Ok((d, l, o)) => l == dir_lba && o == dir_off && !d.is_dir && { chain = d.first_cluster(); true },
+            Err(crate::fs::fat::FatError::NotFound) => false,
+            Err(_) => continue, // not answered: ask again
+        };
+        if !ours {
+            gone = true; // another program deleted it first, with its row and its chain
+            break;
+        }
+        if fs.mark_dir_deleted_if(dir_lba, dir_off, None, chain).is_ok() {
+            owned_clear(dir_lba, dir_off as u32);
+            free = !openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, chain, true);
+            if let (false, true, Some(a)) = (free, chain != 0, adm.take()) {
+                a.keep(); // the opener's last close hands the chain over
+            }
+            gone = true;
+            break;
+        }
+    }
+    if !gone {
+        owe_row(dir_lba, dir_off as u32); // stored when its owner next opens it; until then the mark keeps it closed
+    }
+    if free && chain != 0 {
+        match adm.take() {
+            Some(a) => {
+                a.keep();
+                queue_chain_free(chain);
+            }
+            None => serial_println!("[acl] create file={}: no room to free its chain @cluster {} (left allocated)", name, chain),
+        }
+    }
+    serial_println!("[acl] create file={} rc={} taken back -> {}", name, rc, if gone { "undone" } else { "NOT undone" });
+}
+
+/// [`native_persist_create`] with the mount's own verdict.
+fn native_persist_create_r(
+    name: &str,
+    first_cluster: u32,
+    dir_lba: u64,
+    dir_off: u32,
+    owner_ppid: PrincipalRecord,
+) -> Result<bool, crate::fs::unafs::MountError> {
     if owner_ppid.kind == PRIN_NONE {
-        return true; // anonymous owner — nothing persists (the battery path; no disk touch)
+        return Ok(true); // anonymous owner — nothing persists (the battery path; no disk touch)
     }
     let empty = [(PrincipalRecord::NONE, 0u32); NFGRANT];
     let Some((owner_bytes, _)) = native_project_owner_grants(&owner_ppid, &empty) else {
-        return false; // un-projectable owner (reserved kind) — not persistable, fail-closed
+        return Ok(false); // un-projectable owner (reserved kind) — not persistable, fail-closed
     };
     // K5B: no ns — `native_acl_write`'s own with_unafs MOUNT hold is the serializer (the row is FRESH with an
     // empty grant set, so there is no snapshot/commit coupling for the invariant to fuse; the write itself is
     // one uninterrupted MOUNT hold like every other persister).
-    crate::fs::unafs::native_acl_write(dir_lba, dir_off, name, first_cluster, &owner_bytes, &[])
+    crate::fs::unafs::native_acl_write_r(dir_lba, dir_off, name, first_cluster, &owner_bytes, &[])
 }
 
 /// K6 M3 / K5B: the disk half of the K3 two-phase revoke / the fused re-persist, against the NATIVE store —
@@ -18090,8 +18211,13 @@ fn native_write_grant_row_on(
 /// concurrent two-phase revoke (which commits in-RAM inside ITS hold) cannot be straddled — this persister
 /// runs entirely before or entirely after it, never against a stale in-RAM state. `ns` is NOT taken.
 fn native_persist_grants(dir_lba: u64, dir_off: u32) -> bool {
+    acl_rc(&native_persist_grants_r(dir_lba, dir_off)) == 0
+}
+
+/// [`native_persist_grants`] with the mount's own verdict.
+fn native_persist_grants_r(dir_lba: u64, dir_off: u32) -> Result<bool, crate::fs::unafs::MountError> {
     if owned_owner_ppid(dir_lba, dir_off).kind == PRIN_NONE {
-        return true; // anonymous owner — nothing persists (the battery path; no disk touch, no mount)
+        return Ok(true); // anonymous owner — nothing persists (the battery path; no disk touch, no mount)
     }
     #[cfg(feature = "nsspan")] let _nsspan = NsSpanProbe::new(&NSSPAN_GRANTS); crate::fs::unafs::with_unafs(|fs| { // K5B WATCH probe brackets the fused with_unafs call (ns not taken); newline-neutral inline
         let Some((owner_ppid, grants)) = owned_snapshot_row(dir_lba, dir_off) else {
@@ -18099,7 +18225,6 @@ fn native_persist_grants(dir_lba: u64, dir_off: u32) -> bool {
         };
         native_write_grant_row_on(fs, dir_lba, dir_off, owner_ppid, &grants)
     })
-    .unwrap_or(true) // no volume / no storage: nothing durable exists to refresh (pre-K5B semantics)
 }
 
 /// K6 M3 / K5B: refresh a NAMED-owner file's persisted `first_cluster` after a GROW — the
@@ -18107,8 +18232,13 @@ fn native_persist_grants(dir_lba: u64, dir_off: u32) -> bool {
 /// refreshes fc + the current owner/grants snapshot under ONE `with_unafs` MOUNT hold (the K5B invariant —
 /// snapshot INSIDE the hold, `ns` not taken). No row yet / anonymous -> no-op true.
 fn native_persist_grow(dir_lba: u64, dir_off: u32, new_first: u32) -> bool {
+    acl_rc(&native_persist_grow_r(dir_lba, dir_off, new_first)) == 0
+}
+
+/// [`native_persist_grow`] with the mount's own verdict.
+fn native_persist_grow_r(dir_lba: u64, dir_off: u32, new_first: u32) -> Result<bool, crate::fs::unafs::MountError> {
     if owned_owner_ppid(dir_lba, dir_off).kind == PRIN_NONE {
-        return true; // anonymous owner — the whole battery incl. the u10 GROW.BIN fixture; zero I/O
+        return Ok(true); // anonymous owner — the whole battery incl. the u10 GROW.BIN fixture; zero I/O
     }
     #[cfg(feature = "nsspan")] let _nsspan = NsSpanProbe::new(&NSSPAN_GROW); crate::fs::unafs::with_unafs(|fs| { // K5B WATCH probe brackets the fused with_unafs call (ns not taken); newline-neutral inline
         let Some((owner_ppid, grants)) = owned_snapshot_row(dir_lba, dir_off) else {
@@ -18135,7 +18265,6 @@ fn native_persist_grow(dir_lba: u64, dir_off: u32, new_first: u32) -> bool {
             &grefs,
         )
     })
-    .unwrap_or(true) // no volume / no storage: nothing durable exists to refresh (pre-K5B semantics)
 }
 
 /// BANDY-2: refresh the persisted NAME of an owned file after an in-place rename (bus mv). The FAT
@@ -18148,7 +18277,7 @@ fn native_persist_grow(dir_lba: u64, dir_off: u32, new_first: u32) -> bool {
 /// re-bind, `true` (in-RAM still enforces this boot; cross-reboot fails closed to PUBLIC). Returns
 /// `false` on a real projection/write failure — the caller then CLEARS the stale-named row so a
 /// future same-name file can never adopt it (the K1-F2 re-adoption class, fail-closed).
-fn native_persist_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool {
+fn native_persist_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> Result<bool, crate::fs::unafs::MountError> {
     crate::fs::unafs::with_unafs(|fs| {
         let Some(row) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
             return true; // no persisted row — nothing to re-bind (in-RAM still enforces this boot)
@@ -18165,7 +18294,6 @@ fn native_persist_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool {
             &grefs,
         )
     })
-    .unwrap_or(true) // no volume / no storage: nothing durable exists to re-bind (pre-K5B semantics)
 }
 
 /// K1 M2.4 / K2 / K6 / K7: the REAL-BOOT mount-rebuild hook — restore persisted ownership before EL0
@@ -18190,6 +18318,7 @@ fn atr_maybe_boot_rebuild() {
         return;
     }
     if let Ok(fs) = crate::fs::fat::mount() {
+        sweep_beside(&fs); // SR10299: before the rows are read, so that they meet the files' final names
         let _ = native_migrate_from_sidecar(&fs); // K6: move committed IMAGE_SHA256 rows to native first
         let _ = native_rebuild_into_owned(&fs); // K7: enforce SOLELY from the native store (no legacy fallback)
     }
@@ -22849,6 +22978,10 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
     if de.is_dir {
         return EISDIR;
     }
+    let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid, &ppid);
+    if rl != 0 {
+        return rl;
+    }
     if !owned_access_ok(dir_lba, dir_off as u32, asid, agen, CAP_READ, ppid) {
         return EACCES;
     }
@@ -22896,6 +23029,10 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if sde.is_dir {
         return EISDIR;
     }
+    let rl = rowless(&fs, s_lba, s_off, sde.first_cluster(), asid, &ppid);
+    if rl != 0 {
+        return rl;
+    }
     if !owned_access_ok(s_lba, s_off as u32, asid, agen, CAP_READ, ppid) {
         return EACCES;
     }
@@ -22936,9 +23073,18 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
         let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, new_fc);
         return ENOSPC; // fail CLOSED — never a silently-public "private" copy
     }
+    if asid != 0 && ppid.kind != PRIN_NONE && fs.mark_owned(d_lba, d_off, true).is_err() {
+        let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, new_fc);
+        owned_clear(d_lba, d_off as u32);
+        return EIO; // SR10299: see [`rowless`]
+    }
     drop(ns);
     if asid != 0 && ppid.kind != PRIN_NONE {
-        let _ = native_persist_create(dst, new_fc, d_lba, d_off as u32, ppid);
+        let rc = persist_owner(&fs, dst, new_fc, d_lba, d_off, ppid);
+        if rc != 0 {
+            undo_create(&fs, dst, d_lba, d_off, new_fc, rc);
+            return rc;
+        }
     }
     0
 }
@@ -22963,13 +23109,13 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
 /// AFTER the ns hold drops (the bus_cp create half, sourced from `content` rather than a copied file).
 ///
 /// TRUNCATE (name present): OWNER-ONLY (`owned_unlink_permitted` — a public file is anyone's). It is
-/// implemented as an atomic-by-name DELETE-then-CREATE: the in-lane FAT primitives grow but never
+/// implemented as WRITE-BESIDE-then-SWAP ([`bus_lay`], SR10299): the in-lane FAT primitives grow but never
 /// SHRINK in place, and a delete+recreate BY A GRANTEE would let a content grantee steal ownership —
 /// so, exactly like sys_unlink's owner-only delete authority, a write-truncate of an OWNED file is
 /// owner-only (a write-GRANTEE gets -EACCES; in-place grantee truncate needs a fat.rs shrink
-/// primitive, out of the v1 bus lane — HONEST SCOPE, flagged). The delete half clears the persisted
-/// ACL row DURABLE-FIRST (K1-F2), defers the old chain's free if a concurrent reader holds it open
-/// (never freeing clusters underneath a live open), then the create half re-owns the file to the
+/// primitive, out of the v1 bus lane — HONEST SCOPE, flagged). A refusal at any step before the swap
+/// leaves the old file whole. The swap clears the old persisted ACL row DURABLE-FIRST (K1-F2), defers the old chain's free if a concurrent reader holds it open
+/// (never freeing clusters underneath a live open), and the laid file, taking the name, is owned by the
 /// invoker. A previously-owned file stays owned by its owner; a public file becomes private to the
 /// writer (the sys_open(O_CREAT) private policy, applied uniformly to create and truncate).
 fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &[u8]) -> i64 {
@@ -22988,115 +23134,192 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
         Err(_) => return EIO,
     };
-    // Existence check (advisory — re-verified under the ns hold below before any mutation).
+    // Existence check (advisory — re-verified under the ns hold of the swap).
     let existing = {
-        let ns = ns_lock();
-        let r = match fs.find_located(name) {
-            Ok((de, l, o)) => Some((de.is_dir, de.first_cluster(), l, o)),
-            Err(crate::fs::fat::FatError::NotFound) => None,
-            Err(_) => return EIO,
-        };
-        drop(ns);
-        r
-    };
-    // BANDY-2 lens-2 fix: the grant rows to RESTORE onto the recreated file after a truncate. The
-    // direct-syscall twin (open existing + write) mutates in place and PRESERVES grants — the bus
-    // truncate must reach the same state (a content rewrite is not a revoke). None for a fresh
-    // create or a public/anonymous original (nothing to carry).
-    let mut grant_snap: Option<[FileGrant; NFGRANT]> = None;
-    if asid != 0 && existing.is_none() && !desc_leaf_ok(name, DescWant::Create, None, asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: where an app may create on the boot FAT
-    if let Some((is_dir, cluster, dir_lba, dir_off)) = existing {
-        if is_dir {
-            return EISDIR; // v1: files only, exactly as cat/cp
-        }
-        // TRUNCATE is an owner-only authority (see the doc note): a public file is anyone's.
-        if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
-            return EACCES;
-        }
-        if asid != 0 && !desc_leaf_ok(name, DescWant::Replace, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: "no owner row" never means anyone may replace it
-        let owner_ppid = owned_owner_ppid(dir_lba, dir_off as u32);
-        // Snapshot the FULL grant rows BEFORE the destroy half (lens-2 fix) — restored onto the
-        // recreated file below, then re-persisted. In-RAM read (an inner lock), like owner_ppid.
-        grant_snap = owned_snapshot_grants_full(dir_lba, dir_off as u32);
-        let Some(adm) = FreeAdmit::take() else { return EAGAIN }; let mut queue_after = 0u32; // R17b: room for the old chain's free, before any mutation
-        // Clear the PERSISTED ACL row DURABLE-FIRST — BEFORE the 0xE5 (K1-F2); ns-free (atr_clear_row
-        // re-takes ns, so it can never nest under the hold). A named-owner only; a public file skips
-        // this with zero disk I/O. -EIO aborts if the durable clear did not land (nothing stranded).
-        if owner_ppid.kind != PRIN_NONE
-            && !(crate::fs::unafs::native_acl_clear(dir_lba, dir_off as u32)
-                && atr_clear_row(&fs, dir_lba, dir_off as u32))
-        {
-            return EIO;
-        }
-        // The 0xE5 + owner-row drop + deferred-free arm, atomic against concurrent name ops (ns).
-        let ns = ns_lock(); let mut cur = cluster; // FATREPLACE (SR10253): the chain to free is the one the slot names under THIS hold
+        let _ns = ns_lock();
         match fs.find_located(name) {
-            // The name must still resolve to the SAME slot (no concurrent rename/recycle). A same-slot
-            // hit of the same name is our file (delete-by-name is content-agnostic — fine).
-            Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => { cur = d2.first_cluster(); }
-            Ok(_) => return EIO,                                   // slot moved/recycled — refuse (already public)
-            Err(crate::fs::fat::FatError::NotFound) => return EIO, // raced-deleted between clear and hold
+            Ok((de, l, o)) => {
+                let rl = if de.is_dir { 0 } else { rowless(&fs, l, o, de.first_cluster(), asid, &ppid) };
+                if rl != 0 {
+                    return rl;
+                }
+                // Judged and copied under this hold: once it drops, the row may leave RAM (SR10299).
+                let own = (
+                    owned_unlink_permitted(l, o as u32, asid, agen, ppid)
+                        && (asid == 0 || de.is_dir || desc_leaf_ok(name, DescWant::Replace, Some((l, o as u32)), asid, agen, ppid)), // PATHAUTH2 (SR10257) 1a: "no owner row" never means anyone may replace it
+                    owned_snapshot_grants_full(l, o as u32),
+                    owned_owner_ppid(l, o as u32),
+                );
+                Some((de.is_dir, de.first_cluster(), l, o, own))
+            }
+            Err(crate::fs::fat::FatError::NotFound) => None,
+            Err(crate::fs::fat::FatError::Busy) => return EAGAIN,
             Err(_) => return EIO,
         }
-        if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
-            return EIO;
-        }
-        owned_clear(dir_lba, dir_off as u32);
-        let _ = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur, true) || { if cur != 0 { queue_after = cur; } false }; if cur != 0 { adm.keep(); }
-        drop(ns);
-        if queue_after != 0 {
-            queue_chain_free(queue_after); // R17b: the reaper frees it under the volume lock
-        }
-        // fall through to CREATE (the recreate half)
-    }
-    // CREATE (a fresh file, or the post-truncate recreate) — the bus_cp create half from `content`.
-    let ns = ns_lock();
-    match fs.find_located(name) {
-        Ok(_) => return EEXIST, // raced-created after our delete (a concurrent create won the slot)
-        Err(crate::fs::fat::FatError::NotFound) => {}
-        Err(_) => return EIO,
-    }
-    let (dde, d_lba, d_off) = match fs.create_in_root(name, 0x20) {
-        Ok(t) => t,
-        Err(crate::fs::fat::FatError::Unsupported) => return EINVAL, // not an 8.3 name
-        Err(crate::fs::fat::FatError::NoSpace) => return ENOSPC,
-        Err(_) => return EIO,
     };
-    let mut new_fc = dde.first_cluster();
+    let Some((is_dir, cluster, dir_lba, dir_off, (permitted, grants, old_owner))) = existing else {
+        if asid != 0 && !desc_leaf_ok(name, DescWant::Create, None, asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: where an app may create on the boot FAT
+        return match bus_lay(&fs, name, name, content, asid, agen, ppid, None) {
+            Ok(_) => 0,
+            Err(e) => e,
+        };
+    };
+    if is_dir {
+        return EISDIR; // v1: files only, exactly as cat/cp
+    }
+    // TRUNCATE is an owner-only authority (see the doc note): a public file is anyone's.
+    if !permitted {
+        return EACCES;
+    }
+    if !crate::fs::fat::is_short_name(name) {
+        return EINVAL; // the replacement would need a long name; said while the old file still stands
+    }
+    // The full grant rows go onto the replacement (BANDY-2 lens-2 fix): a content rewrite is not a revoke, and the
+    // direct-syscall twin (open existing + write) keeps them.
+    // SR10299: the new file is laid BESIDE the old one, bytes and owner row, before the old one is touched. Its row already
+    // carries the final name, so nothing has to reach the volume after the old file is gone.
+    let Some(adm) = FreeAdmit::take() else { return EAGAIN }; // R17b: room for the old chain's free, before any mutation
+    static BESIDE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    let mut laid = Err(EEXIST);
+    let mut tmp = alloc::string::String::new();
+    for _ in 0..16 {
+        tmp = alloc::format!("~BW{:04X}.TMP", BESIDE.fetch_add(1, Ordering::Relaxed) & 0xFFFF);
+        laid = bus_lay(&fs, &tmp, name, content, asid, agen, ppid, grants.as_ref());
+        if laid != Err(EEXIST) {
+            break; // EEXIST: another write's, or left by a power cut
+        }
+    }
+    let (n_lba, n_off, n_fc) = match laid {
+        Ok(t) => t,
+        Err(e) => return e, // the old file stands
+    };
+    // The old file's persisted row goes DURABLE-FIRST, before its 0xE5 (K1-F2). Refused: the new file is taken back.
+    let rc = acl_clear_rc(&fs, &old_owner, dir_lba, dir_off);
+    if rc != 0 {
+        bus_unlay(&fs, &tmp, n_lba, n_off, n_fc, ppid, rc);
+        return rc;
+    }
+    // One namespace hold: the old name goes, the new file takes it. In-place 8.3 rename, so its slot (the row's key) stays.
+    let ns = ns_lock();
+    let mut cur = cluster; // FATREPLACE (SR10253): the chain to free is the one the slot names under THIS hold
+    let same = matches!(fs.find_located(name), Ok((d, l, o)) if l == dir_lba && o == dir_off && !d.is_dir && { cur = d.first_cluster(); true });
+    if !same || fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
+        drop(ns);
+        if same && old_owner.kind != PRIN_NONE {
+            owe_row(dir_lba, dir_off as u32); // its stored row is gone and the file is not
+        }
+        bus_unlay(&fs, &tmp, n_lba, n_off, n_fc, ppid, EIO);
+        return EIO;
+    }
+    owned_clear(dir_lba, dir_off as u32);
+    let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur, true);
+    if cur != 0 {
+        adm.keep();
+    }
+    let renamed = (0..4).any(|_| fs.rename_entry(0, &tmp, name).is_ok());
+    if renamed {
+        let _ = fs.mark_beside(n_lba, n_off, false); // left on, it says nothing under this name
+    }
+    drop(ns);
+    if !deferred && cur != 0 {
+        queue_chain_free(cur); // R17b: the reaper frees it under the volume lock
+    }
+    if !renamed {
+        serial_println!("[bus] write file={}: the old file is gone and the new one could not take its name: it is {} until the next boot", name, tmp);
+        return EIO;
+    }
+    0
+}
+
+/// Lay a NEW root file `slot` with `content`, private to the invoker (public for an anonymous or ASID-0 one), and store
+/// its owner row under the name `row_name`. `Ok((dir_lba, dir_off, first_cluster))`; on `Err` nothing is left.
+fn bus_lay(
+    fs: &crate::fs::fat::FatFs,
+    slot: &str,
+    row_name: &str,
+    content: &[u8],
+    asid: u64,
+    agen: u64,
+    ppid: PrincipalRecord,
+    grants: Option<&[FileGrant; NFGRANT]>,
+) -> Result<(u64, usize, u32), i64> {
+    let ns = ns_lock();
+    match fs.find_located(slot) {
+        Ok(_) => return Err(EEXIST),
+        Err(crate::fs::fat::FatError::NotFound) => {}
+        Err(crate::fs::fat::FatError::Busy) => return Err(EAGAIN),
+        Err(_) => return Err(EIO),
+    }
+    let (de, lba, off) = match fs.create_in_root(slot, 0x20) {
+        Ok(t) => t,
+        Err(crate::fs::fat::FatError::Unsupported) => return Err(EINVAL), // not an 8.3 name
+        Err(crate::fs::fat::FatError::NoSpace) => return Err(ENOSPC),
+        Err(crate::fs::fat::FatError::Busy) => return Err(EAGAIN),
+        Err(_) => return Err(EIO),
+    };
+    // SR10299: marked before its first byte, so that what a power cut leaves can be told from a person's file ([`sweep_beside`]).
+    if slot != row_name && fs.mark_beside(lba, off, true).is_err() {
+        let _ = fs.mark_dir_deleted_if(lba, off, None, de.first_cluster());
+        return Err(EIO);
+    }
+    let mut fc = de.first_cluster();
     if !content.is_empty() {
-        match fs.write_grow(dde.first_cluster(), 0, d_lba, d_off, 0, content) {
-            Ok((_, _, fc)) => new_fc = fc,
+        match fs.write_grow(fc, 0, lba, off, 0, content) {
+            Ok((_, _, f)) => fc = f,
             Err(_) => {
-                let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, crate::fs::fat::replace::slot_read(&fs, d_lba, d_off).ok().flatten().map(|(_, f)| f).unwrap_or(0)); // leak-not-dangle
-                return EIO;
+                let first = crate::fs::fat::replace::slot_read(fs, lba, off).ok().flatten().map_or(0, |(_, f)| f);
+                let _ = fs.mark_dir_deleted_if(lba, off, None, first); // leak-not-dangle
+                return Err(EIO);
             }
         }
     }
-    if asid != 0 && !owned_set_owner(d_lba, d_off as u32, asid, agen, ppid) {
-        let _ = fs.mark_dir_deleted_if(d_lba, d_off, None, new_fc);
-        return ENOSPC; // fail CLOSED — never a silently-public "private" file
+    if asid != 0 && !owned_set_owner(lba, off as u32, asid, agen, ppid) {
+        let _ = fs.mark_dir_deleted_if(lba, off, None, fc);
+        return Err(ENOSPC); // fail CLOSED — never a silently-public "private" file
     }
-    // Lens-2 fix: re-install the truncated file's grant snapshot onto the recreated row (the new
-    // slot's location — create may or may not reuse the old slot). Under the SAME ns hold as the
-    // owner install (OWNED_FILES is an inner lock); only meaningful when this create claimed the
-    // owner row above (asid != 0).
-    let had_grants = grant_snap.as_ref().is_some_and(|g| g.iter().any(|fg| fg.rights != 0));
-    if asid != 0 {
-        if let Some(snap) = grant_snap.as_ref() {
-            owned_restore_grants(d_lba, d_off as u32, snap);
-        }
+    let named = asid != 0 && ppid.kind != PRIN_NONE;
+    if named && fs.mark_owned(lba, off, true).is_err() {
+        let _ = fs.mark_dir_deleted_if(lba, off, None, fc);
+        owned_clear(lba, off as u32);
+        return Err(EIO); // SR10299: see [`rowless`]
+    }
+    // Under the SAME ns hold as the owner install (OWNED_FILES is an inner lock).
+    let had_grants = grants.is_some_and(|g| g.iter().any(|fg| fg.rights != 0));
+    if let (true, Some(g)) = (asid != 0, grants) {
+        owned_restore_grants(lba, off as u32, g);
     }
     drop(ns);
-    if asid != 0 && ppid.kind != PRIN_NONE {
-        let _ = native_persist_create(name, new_fc, d_lba, d_off as u32, ppid);
-        // Lens-2 fix: create-persist writes an EMPTY grant set — re-persist the REAL (restored)
-        // grants so the durable row matches the in-RAM state (K5B-fused inside the persist site;
-        // AFTER the ns drop, like every persist).
+    if named {
+        let r = native_persist_create_r(row_name, fc, lba, off as u32, ppid);
+        if no_row_volume(&r) {
+            unmark(fs, slot, lba, off);
+        }
+        let rc = acl_rc(&r);
+        if rc != 0 {
+            undo_create(fs, slot, lba, off, fc, rc);
+            return Err(rc);
+        }
+        // create-persist writes an EMPTY grant set: the restored grants follow, after the ns drop like every persist.
+        // Grants missing on disk only take access away at the next boot.
         if had_grants {
-            let _ = native_persist_grants(d_lba, d_off as u32);
+            let rc = acl_rc(&native_persist_grants_r(lba, off as u32));
+            if rc != 0 {
+                serial_println!("[acl] write file={} rc={}: its grants are kept for this boot only", row_name, rc);
+            }
+        } else if matches!(r, Ok(true)) {
+            owned_stored(lba, off as u32);
         }
     }
-    0
+    Ok((lba, off, fc))
+}
+
+/// Take a [`bus_lay`] back: its stored row (DURABLE-FIRST), then the file.
+fn bus_unlay(fs: &crate::fs::fat::FatFs, slot: &str, lba: u64, off: usize, fc: u32, ppid: PrincipalRecord, rc: i64) {
+    let row = acl_clear_rc(fs, &ppid, lba, off);
+    if row != 0 {
+        serial_println!("[acl] write file={} rc={}: the row of the file taken back stays; the next boot finds no such file", slot, row);
+    }
+    undo_create(fs, slot, lba, off, fc, rc);
 }
 
 /// bus rm: UNLINK a ROOT file by name under the invoker's grants — the sys_unlink twin. DELETE is an
@@ -23130,6 +23353,10 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         if de.is_dir {
             return EISDIR; // v1: files only (rmdir is a later verb)
         }
+        let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid, &ppid);
+        if rl != 0 {
+            return rl;
+        }
         if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
             return EACCES;
         }
@@ -23141,11 +23368,9 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
     let Some(adm) = FreeAdmit::take() else { return EAGAIN }; // R17b: room for the chain's free, before any mutation
     // K1-F2: clear the PERSISTED row DURABLE-FIRST — ns-free (atr_clear_row re-takes ns). -EIO
     // aborts (nothing stranded) if the durable clear did not land. A public file skips it (0 I/O).
-    if owner_ppid.kind != PRIN_NONE
-        && !(crate::fs::unafs::native_acl_clear(dir_lba, dir_off as u32)
-            && atr_clear_row(&fs, dir_lba, dir_off as u32))
-    {
-        return EIO;
+    let rc = acl_clear_rc(&fs, &owner_ppid, dir_lba, dir_off);
+    if rc != 0 {
+        return rc;
     }
     let ns = ns_lock(); let mut cur = cluster; // FATREPLACE (SR10253): the chain to free is the one the slot names under THIS hold
     // TOCTOU re-verify: the name must still map to the SAME slot (no concurrent rename/recycle
@@ -23154,9 +23379,13 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => { cur = d2.first_cluster(); }
         Ok(_) => return EIO,
         Err(crate::fs::fat::FatError::NotFound) => return ENOENT,
-        Err(_) => return EIO,
+        Err(_) => {
+            owe_row(dir_lba, dir_off as u32); // SR10299: its stored row is gone and the file is not
+            return EIO;
+        }
     }
     if fs.mark_dir_deleted_if(dir_lba, dir_off, None, cur).is_err() {
+        owe_row(dir_lba, dir_off as u32);
         return EIO;
     }
     owned_clear(dir_lba, dir_off as u32);
@@ -23199,6 +23428,10 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if sde.is_dir {
         return EISDIR; // v1: files only (directory rename disturbs no `..`, but stays out of scope)
     }
+    let rl = rowless(&fs, s_lba, s_off, sde.first_cluster(), asid, &ppid);
+    if rl != 0 {
+        return rl;
+    }
     if !owned_unlink_permitted(s_lba, s_off as u32, asid, agen, ppid) {
         return EACCES;
     }
@@ -23219,10 +23452,22 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
         Err(_) => return EIO,
     }
     drop(ns);
-    // Re-bind the persisted NAME after the ns drop (K5B). Best-effort; a failure clears the stale
-    // row so a future same-name file can never adopt it (K1-F2). A public file: nothing persisted.
-    if owner_ppid.kind != PRIN_NONE && !native_persist_rename(s_lba, s_off as u32, dst) {
-        let _ = crate::fs::unafs::native_acl_clear(s_lba, s_off as u32);
+    // Re-bind the persisted NAME after the ns drop (K5B). A public file: nothing persisted. MASKEDBIND (SR10299): a
+    // failure takes the rename back, so name and row still agree, and the caller hears it. Only if the name cannot go
+    // back is the stale row cleared, so that no later file of the old name adopts it (K1-F2).
+    if owner_ppid.kind != PRIN_NONE {
+        let rc = acl_rc(&native_persist_rename(s_lba, s_off as u32, dst));
+        if rc != 0 {
+            let ns = ns_lock();
+            let ours = matches!(fs.find_located(dst), Ok((_, l, o)) if l == s_lba && o == s_off);
+            let back = ours && fs.rename_entry(0, dst, src).is_ok();
+            drop(ns);
+            if !back {
+                let _ = crate::fs::unafs::native_acl_clear(s_lba, s_off as u32);
+            }
+            serial_println!("[acl] rename file={} rc={}: its owner row was not renamed -> {}", src, rc, if back { "undone" } else { "NOT undone" });
+            return rc;
+        }
     }
     0
 }
@@ -25748,6 +25993,11 @@ fn stor2mv_report(a0: u64) {
 /// onto the midden by-name arm, which then marks no Proc entry (it has none) and exits the task.
 fn stor2mv_exit(nm: Option<&str>) -> bool {
     let mine = nm == Some("el0-stor2mv");
+    #[cfg(feature = "witness")]
+    if nm == Some("el0-maskbind") {
+        MASKBIND_EXITED.store(true, Ordering::Release);
+        return true;
+    }
     if mine {
         STOR2MV_EXITED.store(true, Ordering::Release);
     }
@@ -26138,7 +26388,7 @@ fn sys_prof(op: u64, buf: u64, len: u64) -> i64 {
 /// table grows, so it can no longer be what stops a storm. A refusal is said on the wire by the valve.
 fn proc_admit() -> bool {
     let running = proc_table_headroom().1;
-    if running >= crate::video::wincap::proc_limit() {
+    if running >= crate::video::wincap::proc_limit() || !super::kstack::program_room(false) { // SR10306: no guarded stack for it
         crate::video::wincap::note_spawn_refused(running);
         return false;
     }
@@ -28131,7 +28381,16 @@ fn openfile_row_name_gone(row: u32) -> bool {
 /// The owner row's cluster corroboration to `first` — `native_persist_grow`'s body inside its one `with_unafs`
 /// hold, with ONE added condition when `only_if_zero`: rewrite only while the row still holds the 0 the swap's
 /// zero step wrote (a file recreated in the slot meanwhile keeps its own row). No row / anonymous: no-op true.
-pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_zero: bool) -> bool {
+pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_zero: bool, marked: bool) -> bool {
+    if marked && owned_row_at(dir_lba, dir_off).is_none() {
+        // SR10299: the row left RAM, or names an owner this system does not know: the stored one is rewritten as it stands.
+        return match stored_row(dir_lba, dir_off) {
+            Ok(None) => true, // lost: the mark keeps the file closed
+            Ok(Some(r)) if only_if_zero && r.first_cluster != 0 => true,
+            Ok(Some(r)) => stored_put(&r, dir_lba, dir_off, &r.name, first) == 0,
+            Err(_) => false,
+        };
+    }
     if owned_owner_ppid(dir_lba, dir_off).kind == PRIN_NONE {
         return true;
     }
@@ -28157,30 +28416,73 @@ pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_
     .unwrap_or(false) // FATREPLACE R12: no UnaFS volume bound for a named owner's row: fail CLOSED
 }
 
-/// A mount-table delete of an owned file: its durable row cleared first (K1-F2's order). Public file: zero I/O.
+/// The row of a slot whose file has moved away: the stored one, then the one in RAM (NAMESPACE held). A row in RAM without a
+/// named owner has no stored one; with none in RAM the stored one is asked for (SR10299: RAM is a cache). `false` = the
+/// stored row stays, and so does the one in RAM.
 pub(crate) fn fat_acl_clear(dir_lba: u64, dir_off: u32) -> bool {
-    if owned_owner_ppid(dir_lba, dir_off).kind == PRIN_NONE {
-        return true;
+    let ram = owned_row_at(dir_lba, dir_off);
+    if !ram.is_some_and(|r| r.owner_ppid.kind == PRIN_NONE) && !crate::fs::unafs::native_acl_clear(dir_lba, dir_off) {
+        return false;
     }
-    crate::fs::unafs::native_acl_clear(dir_lba, dir_off)
+    fat_row_gone(dir_lba, dir_off);
+    true
 }
 
-/// Who owns the slot now, for [`fat_acl_drop`]: 0 = nobody with a durable row.
-pub(crate) fn fat_acl_token(dir_lba: u64, dir_off: u32) -> u64 {
+/// Has the file at the slot a stored row to drop with it ([`fat_acl_drop`])? A marked file's need not be in RAM (SR10299).
+pub(crate) fn fat_acl_token(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: u32) -> bool {
     match owned_row_at(dir_lba, dir_off) {
-        Some(r) if r.owner_ppid.kind != PRIN_NONE => ((r.owner_asid as u64) << 48 | r.owner_gen as u64 & 0xFFFF_FFFF_FFFF) + 1,
-        _ => 0,
+        Some(r) => r.owner_ppid.kind != PRIN_NONE,
+        None => !matches!(fs.owned_mark(dir_lba, dir_off as usize), Ok(false)),
     }
 }
 
-/// The file at the slot was deleted: its durable row goes, unless the slot has another owner by now.
-pub(crate) fn fat_acl_drop(dir_lba: u64, dir_off: u32, token: u64) -> bool {
-    token == 0 || crate::fs::unafs::native_acl_clear_if(dir_lba, dir_off, || fat_acl_token(dir_lba, dir_off) == token)
+/// The file at the slot was deleted and its row in RAM went with the name ([`fat_row_gone`]): its stored row goes, unless the
+/// slot has a new owner by now (a create sets its row in RAM before it stores one). Asked inside the MOUNT hold: RAM only.
+pub(crate) fn fat_acl_drop(dir_lba: u64, dir_off: u32) -> bool {
+    crate::fs::unafs::native_acl_clear_if(dir_lba, dir_off, || owned_row_at(dir_lba, dir_off).is_none())
+}
+
+/// The slot's row in RAM, and what it was owed.
+pub(crate) fn fat_row_gone(dir_lba: u64, dir_off: u32) {
+    owned_clear(dir_lba, dir_off);
+    owed_done(dir_lba, dir_off);
+}
+
+/// `fs::fat::replace::acl_load`'s half: the row of a marked file into RAM (NAMESPACE held). `Err` = -EAGAIN / -EIO.
+pub(crate) fn fat_row_load(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: usize, first: u32) -> Result<Option<bool>, i64> {
+    let marked = fs.owned_mark(dir_lba, dir_off).map_err(|e| if matches!(e, crate::fs::fat::FatError::Busy) { EAGAIN } else { EIO })?;
+    if owned_row_at(dir_lba, dir_off as u32).is_some() {
+        return Ok(Some(marked));
+    }
+    if !marked {
+        return Ok(None);
+    }
+    match stored_row(dir_lba, dir_off as u32)? {
+        Some(row) if row.first_cluster == 0 || first == 0 || row.first_cluster == first => match install_native_row(&row, dir_lba, dir_off as u32, true) {
+            RowIn::Full => Err(EAGAIN),
+            RowIn::Yes | RowIn::Unknown => Ok(Some(true)),
+        },
+        _ => Ok(Some(true)), // lost, or another file's: the mark keeps the file closed
+    }
+}
+
+/// A stored row written again at a slot, owner and grants as they stand. 0, -EAGAIN or -EIO.
+fn stored_put(r: &crate::fs::unafs::NativeAclRow, dir_lba: u64, dir_off: u32, name: &str, first: u32) -> i64 {
+    acl_rc(&crate::fs::unafs::with_unafs(|u| {
+        let g: alloc::vec::Vec<(&[u8], &[u8])> = r.grants.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+        crate::fs::unafs::native_acl_write_on(u, dir_lba, dir_off, name, first, &r.owner, &g)
+    }))
 }
 
 /// A mount-table in-place rename of an owned file: the row's name refreshed (BANDY-2's `native_persist_rename`).
+/// Refused: the row keeps the old name and is owed (SR10299), stored when its owner next opens the file.
 pub(crate) fn fat_acl_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool {
-    native_persist_rename(dir_lba, dir_off, new_name)
+    let rc = acl_rc(&native_persist_rename(dir_lba, dir_off, new_name));
+    if rc != 0 {
+        owe_row(dir_lba, dir_off);
+        serial_println!("[acl] rename to={} rc={}: its owner row is owed", new_name, rc);
+    }
+    rc == 0
 }
 
 // ── FATREPLACE R17b (SR10253) — TAIL-APPENDED: every EL0 chain free on the volume goes through the reaper ─────
@@ -28318,10 +28620,18 @@ fn owned_row_at(dir_lba: u64, dir_off: u32) -> Option<OwnedFile> {
 /// `durable_name`, the rebuild's root-name key; `None` = a destination the rebuild cannot resolve by name, so the
 /// row lives for this boot only, LEDGER SO35's class), then the RAM row (owner, then grants). The old row is NOT
 /// cleared here. `false` = nothing changed (a durable row written before a full RAM table is cleared again).
-pub(crate) fn fat_acl_move(old_lba: u64, old_off: u32, new_lba: u64, new_off: u32, durable_name: Option<&str>, first: u32) -> bool {
+pub(crate) fn fat_acl_move(old_lba: u64, old_off: u32, new_lba: u64, new_off: u32, durable_name: Option<&str>, first: u32, marked: bool) -> bool {
     let Some(row) = owned_row_at(old_lba, old_off) else {
-        return true;
+        // SR10299: a marked file whose row did not come into RAM (its owner is not known here): the stored row is copied as it is.
+        return !marked
+            || match stored_row(old_lba, old_off) {
+                Ok(Some(r)) if r.first_cluster == 0 || first == 0 || r.first_cluster == first => stored_put(&r, new_lba, new_off, durable_name.unwrap_or(&r.name), first) == 0,
+                Ok(_) => true, // lost: the mark moves with the file and keeps it closed
+                Err(_) => false,
+            };
     };
+    let kept_name = if marked && durable_name.is_none() { stored_row(old_lba, old_off).ok().flatten().map(|r| r.name) } else { None };
+    let durable_name = durable_name.or(kept_name.as_deref());
     let mut wrote = false;
     if row.owner_ppid.kind != PRIN_NONE {
         if let Some(name) = durable_name {
@@ -28348,6 +28658,9 @@ pub(crate) fn fat_acl_move(old_lba: u64, old_off: u32, new_lba: u64, new_off: u3
         return false;
     }
     owned_restore_grants(new_lba, new_off, &row.grants);
+    if wrote && row.stored && marked {
+        owned_stored(new_lba, new_off); // the row just written is this one: it may leave RAM again
+    }
     #[cfg(feature = "witness")]
     serial_println!("[fat] move: owner row moved {}:{} -> {}:{}", old_lba, old_off, new_lba, new_off);
     true
@@ -28476,34 +28789,30 @@ pub fn fat_owner_row(source: crate::fs::fat::BlockSource, vol_path: &str, princi
         let any = { let _irq = IrqGuard::mask_save(); OWNED_FILES.lock().iter().any(|r| r.dir_lba != 0) };
         return if root_leaf && any { Row::Unknown } else { Row::None };
     }
-    let any = {
-        let _irq = IrqGuard::mask_save();
-        OWNED_FILES.lock().iter().any(|r| r.dir_lba != 0)
-    };
-    if !any {
-        return Row::None;
-    }
+    // SR10299: an empty table in RAM says nothing: a marked file's row is asked for below.
     let fs = match crate::fs::fat::mount() {
         Ok(fs) => fs,
         Err(_) => return Row::Unknown,
     };
     let mut created = false;
-    let (lba, off) = match crate::fs::vfs::el0_locate(&fs, vol_path, false, &mut created) {
-        Ok((_de, lba, off)) => (lba, off as u32),
+    let (lba, off, first) = match crate::fs::vfs::el0_locate(&fs, vol_path, false, &mut created) {
+        Ok((de, _, _)) if de.is_dir => return Row::None,
+        Ok((de, lba, off)) => (lba, off as u32, de.first_cluster()),
         Err(crate::fs::vfs::El0LocateError::NotFound) => return Row::None,
         Err(_) => return Row::Unknown,
     };
-    let present = {
-        let _irq = IrqGuard::mask_save();
-        OWNED_FILES.lock().iter().any(|r| r.dir_lba == lba && r.dir_off == off)
-    };
-    if !present {
-        return Row::None;
+    match { let _ns = ns_lock(); fat_row_load(&fs, lba, off as usize, first) } {
+        Ok(None) => return Row::None,
+        Ok(Some(_)) => {}
+        Err(_) => return Row::Unknown,
     }
     let asid = current_asid();
     let ppid = current_principal();
     if asid == 0 || asid as usize >= ASID_GEN.len() || attrsurf_principal_of(&ppid) != principal {
         return Row::Refuses;
+    }
+    if owned_row_at(lba, off).is_none() {
+        return if administrator(&ppid) == Some(true) { Row::Admits } else { Row::Refuses }; // a marked file whose row is lost: [`rowless`]
     }
     let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
     if owned_access_ok(lba, off, asid, agen, CAP_READ, ppid) { Row::Admits } else { Row::Refuses }
@@ -28571,12 +28880,17 @@ fn desc_leaf_ok(name: &str, want: DescWant, at: Option<(u64, u32)>, asid: u64, a
 /// `sys_open`'s question, under the caller's `ns` hold, before `open_locate` may create: an existing file → read or
 /// write posture; a missing name with `O_CREAT` → the create posture. A locate failure other than "not found" is left
 /// to `open_locate` to report.
-fn desc_open_ok(fs: &crate::fs::fat::FatFs, vol: &str, mode: u64, asid: u64, ppid: PrincipalRecord) -> bool {
+fn desc_open_ok(fs: &crate::fs::fat::FatFs, vol: &str, mode: u64, asid: u64, ppid: PrincipalRecord) -> i64 {
     let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
     let vp = if vol.starts_with('/') { alloc::string::String::from(vol) } else { alloc::format!("/{}", vol) };
     let mut c0 = false;
-    match crate::fs::vfs::el0_locate(fs, vol, false, &mut c0) {
+    let ok = match crate::fs::vfs::el0_locate(fs, vol, false, &mut c0) {
         Ok((de, l, o)) if !de.is_dir => {
+            // SR10299: judged with its row in RAM. A refusal here is `rowless`'s own errno, -EAGAIN among them.
+            let rl = { let _ns = ns_lock(); rowless(fs, l, o, de.first_cluster(), asid, &ppid) };
+            if rl != 0 {
+                return rl;
+            }
             let want = if mode & (1 | O_CREAT) != 0 { DescWant::Write } else { DescWant::Read };
             desc_verdict(&vp, want, Some((l, o as u32)), asid, agen, ppid, "open")
         }
@@ -28592,7 +28906,8 @@ fn desc_open_ok(fs: &crate::fs::fat::FatFs, vol: &str, mode: u64, asid: u64, ppi
         // the name's shape or its volume (`-EINVAL`, `-ENODEV`, `-ENOTSUP`, `-ENOSPC`): nothing about what a path
         // holds; `open_locate` reports it.
         _ => true,
-    }
+    };
+    if ok { 0 } else { EACCES }
 }
 
 /// PATHAUTH3 (SR10257): may the caller READ the nearest existing component of `vp` (itself included)? Its kind and row
@@ -28658,7 +28973,13 @@ fn bus_ls_as(asid: u64, agen: u64, ppid: PrincipalRecord, text: &mut alloc::vec:
     for de in entries.iter() {
         let name = de.name();
         let reads = match fs.find_located(name) {
-            Ok((_, lba, off)) => owned_access_ok(lba, off as u32, asid, agen, CAP_READ, ppid),
+            Ok((e, lba, off)) => {
+                let rl = if e.is_dir { 0 } else { let _ns = ns_lock(); rowless(&fs, lba, off, e.first_cluster(), asid, &ppid) }; // SR10299: its row in RAM first
+                if rl == EAGAIN {
+                    return EAGAIN;
+                }
+                rl == 0 && owned_access_ok(lba, off as u32, asid, agen, CAP_READ, ppid)
+            }
             Err(_) => false,
         };
         if !pathauth_core::boot_fat_list_entry(name, asid == 0, reads) {
@@ -28702,10 +29023,31 @@ pub fn owned_rows_clear(fs: &crate::fs::fat::FatFs, inside: &dyn Fn(u64) -> bool
         out.extend(OWNED_FILES.lock().iter().filter(|r| r.dir_lba != 0).map(|r| (r.dir_lba, r.dir_off)));
         out
     };
+    // SR10299: the rows that are on the volume only.
+    let mut rows = rows;
+    match crate::fs::unafs::native_acl_slots_r() {
+        Ok(Some(v)) => {
+            for s in v {
+                if !rows.contains(&s) {
+                    rows.push(s);
+                }
+            }
+        }
+        Err(crate::fs::unafs::MountError::NoVolume | crate::fs::unafs::MountError::NoStorage | crate::fs::unafs::MountError::BadSectorSize(_)) => {}
+        Ok(None) | Err(_) => {
+            serial_println!("[heldhome] rows NOT cleared: the stored ones could not be listed");
+            return false;
+        }
+    }
     let mut n = 0u32;
     for (lba, off) in rows.into_iter().filter(|r| inside(r.0)) {
         if !(crate::fs::unafs::native_acl_clear(lba, off) && atr_clear_row(fs, lba, off)) {
             serial_println!("[heldhome] rows NOT cleared lba={} off={}", lba, off);
+            return false;
+        }
+        // The mark goes after the row (SR10299): left on, the file would be closed to its new owner.
+        if fs.mark_owned(lba, off as usize, false).is_err() {
+            serial_println!("[heldhome] mark NOT cleared lba={} off={}", lba, off);
             return false;
         }
         owned_clear(lba, off);
@@ -28713,4 +29055,707 @@ pub fn owned_rows_clear(fs: &crate::fs::fat::FatFs, inside: &dyn Fn(u64) -> bool
     }
     serial_println!("[heldhome] rows cleared={}", n);
     true
+}
+
+// =================================================================================================
+// MASKEDBIND (LEDGER SR10299) — `el0-maskbind`, the ring-3 half of `fs::unafs::maskedbind_fixture`. It calls SYS_STAT("/")
+// until the answer is not -EAGAIN, yielding between tries, and writes its words to its own data page: +0 done, +8 the first
+// answer, +16 the tries, +24 the last answer. +32 is the kernel's: stop now, or, once done, exit.
+// =================================================================================================
+
+#[cfg(feature = "witness")]
+core::arch::global_asm!(
+    r#"
+    .globl __maskbind_blob_start
+__maskbind_blob_start:
+    .balign 4
+    adr  x20, __maskbind_blob_start
+    add  x20, x20, #0x2000                 // the data page
+    mov  x22, xzr                          // tries
+1:
+    mov  x8, #55                           // SYS_STAT("/", 1, out)
+    adr  x0, .Lmaskbind_path
+    mov  x1, #1
+    add  x2, x20, #0x100
+    svc  #0
+    mov  x21, x0
+    add  x22, x22, #1
+    cmp  x22, #1
+    b.ne 2f
+    str  x21, [x20, #8]
+2:
+    str  x22, [x20, #16]
+    str  x21, [x20, #24]
+    cmn  x21, #11                          // -EAGAIN: again
+    b.ne 3f
+    ldr  x9, [x20, #32]
+    cbnz x9, 3f
+    mov  x8, #4                            // SYS_YIELD
+    svc  #0
+    b    1b
+3:
+    dmb  ish
+    mov  x9, #1
+    str  x9, [x20]                         // done
+4:
+    mov  x8, #4
+    svc  #0
+    ldr  x9, [x20, #32]
+    cbz  x9, 4b
+    mov  x8, #2                            // SYS_EXIT(0), routed by name (`stor2mv_exit`)
+    mov  x0, #0
+    svc  #0
+5:  b 5b
+.Lmaskbind_path:
+    .ascii "/"
+    .balign 4
+    .globl __maskbind_blob_end
+__maskbind_blob_end:
+"#
+);
+
+#[cfg(feature = "witness")]
+unsafe extern "C" {
+    static __maskbind_blob_start: u8;
+    static __maskbind_blob_end: u8;
+}
+
+#[cfg(feature = "witness")]
+static MASKBIND_EXITED: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "witness")]
+static MASKBIND_CPU: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// The probe's data page, through the slot's kernel address.
+#[cfg(feature = "witness")]
+struct MaskbindProbe(*mut u64);
+
+#[cfg(feature = "witness")]
+impl crate::fs::unafs::MaskProbe for MaskbindProbe {
+    fn start() -> Option<Self> {
+        let (base, size) = super::uslots::user_region();
+        let bstart = &raw const __maskbind_blob_start as usize;
+        let blen = &raw const __maskbind_blob_end as usize - bstart;
+        assert!(blen <= super::uslots::USER_CODE_SIZE, "MASKEDBIND blob does not fit in a code page");
+        let slot = super::uslots::alloc_user_slot()?;
+        let backing = super::uslots::slot_backing_ptr(slot);
+        unsafe {
+            core::ptr::write_bytes(backing, 0, size);
+            core::ptr::copy_nonoverlapping(bstart as *const u8, backing, blen);
+        }
+        super::cache::icache_sync_range(backing as usize, blen);
+        unsafe { super::uslots::protect_user_slot_code(slot, super::uslots::USER_CODE_SIZE) };
+        MASKBIND_EXITED.store(false, Ordering::Release);
+        let sp = (base + size as u64) & !0xF;
+        super::sched::spawn_user_slot("el0-maskbind", base, sp, super::uslots::slot_ttbr0(slot), MASKBIND_CPU.load(Ordering::Relaxed));
+        Some(Self(unsafe { backing.add(0x2000) } as *mut u64))
+    }
+    fn read(&self) -> crate::fs::unafs::ProbeRead {
+        // SAFETY: the slot stays allocated until the probe exits, and it exits only once `finish` says so.
+        let w = |i: usize| unsafe { core::ptr::read_volatile(self.0.add(i)) };
+        let done = w(0) != 0;
+        core::sync::atomic::fence(Ordering::SeqCst);
+        crate::fs::unafs::ProbeRead { done, first: w(1) as i64, tries: w(2), last: w(3) as i64 }
+    }
+    fn finish(self) {
+        unsafe { core::ptr::write_volatile(self.0.add(4), 1) };
+        core::sync::atomic::fence(Ordering::SeqCst);
+        let _ = wait_while_secs(5, || !MASKBIND_EXITED.load(Ordering::Acquire));
+    }
+}
+
+/// Last in the U7 chain, once a boot.
+#[cfg(feature = "witness")]
+#[inline(never)]
+fn maskedbind_run(demo_cpu: usize) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) || crate::drivers::block::info().is_none() {
+        return;
+    }
+    MASKBIND_CPU.store(demo_cpu, Ordering::Relaxed);
+    crate::fs::unafs::maskedbind_fixture::<MaskbindProbe>();
+    rowkeep_witness();
+}
+
+// ── SR10299: a file whose owner row is missing is CLOSED, not public. FILE-TAIL append. ──
+
+/// Files of this boot whose owner row is owed to the volume (a create that could not be taken back, a row cleared before
+/// a delete that then failed). `(0, 0)` = free. A full list costs the owner the file at the next boot, never its privacy:
+/// the mark on the entry keeps it closed.
+static OWED_ROWS: spin::Mutex<[(u64, u32); 16]> = spin::Mutex::new([(0, 0); 16]);
+
+fn owe_row(dir_lba: u64, dir_off: u32) {
+    let _irq = IrqGuard::mask_save();
+    let mut t = OWED_ROWS.lock();
+    if t.contains(&(dir_lba, dir_off)) {
+        return;
+    }
+    if let Some(e) = t.iter_mut().find(|e| e.0 == 0) {
+        *e = (dir_lba, dir_off);
+    }
+}
+
+fn row_owed(dir_lba: u64, dir_off: u32) -> bool {
+    let _irq = IrqGuard::mask_save();
+    OWED_ROWS.lock().contains(&(dir_lba, dir_off))
+}
+
+/// The owner opens a file whose row is owed: store it, with the grants it has now. Refused: it stays owed, and the open
+/// goes on. Called with no namespace hold. `true`: stored, or no volume could hold it.
+fn settle_owed_row(fs: &crate::fs::fat::FatFs, name: &str, fc: u32, dir_lba: u64, dir_off: usize, ppid: PrincipalRecord) -> bool {
+    let mut rc = persist_owner(fs, name, fc, dir_lba, dir_off, ppid);
+    if rc == 0 {
+        rc = acl_rc(&native_persist_grants_r(dir_lba, dir_off as u32));
+    }
+    if rc == 0 {
+        owed_done(dir_lba, dir_off as u32);
+    }
+    serial_println!("[acl] open file={} rc={}: its missing owner row {}", name, rc, if rc == 0 { "is stored" } else { "is still owed" });
+    rc == 0
+}
+
+/// Store the owner row of a new root file: `0` or an errno. A machine with no volume for rows loses the mark again, so that
+/// its files are not closed to their owner at the next boot. Called with no namespace hold.
+fn persist_owner(fs: &crate::fs::fat::FatFs, name: &str, fc: u32, dir_lba: u64, dir_off: usize, ppid: PrincipalRecord) -> i64 {
+    let r = native_persist_create_r(name, fc, dir_lba, dir_off as u32, ppid);
+    if no_row_volume(&r) {
+        unmark(fs, name, dir_lba, dir_off);
+    }
+    if matches!(r, Ok(true)) {
+        owned_stored(dir_lba, dir_off as u32);
+    }
+    acl_rc(&r)
+}
+
+/// The machine has no volume that could hold an owner row.
+fn no_row_volume(r: &Result<bool, crate::fs::unafs::MountError>) -> bool {
+    use crate::fs::unafs::MountError;
+    matches!(r, Err(MountError::NoVolume | MountError::NoStorage | MountError::BadSectorSize(_)))
+}
+
+/// Take the owned mark off `name`, if it is still the file at this slot.
+fn unmark(fs: &crate::fs::fat::FatFs, name: &str, dir_lba: u64, dir_off: usize) {
+    let _ns = ns_lock();
+    if let Ok((_, l, o)) = fs.find_located(name) {
+        if l == dir_lba && o == dir_off && fs.mark_owned(dir_lba, dir_off, false).is_err() {
+            serial_println!("[acl] create file={}: no volume for its owner row and its mark stays: closed after the next boot", name);
+        }
+    }
+}
+
+/// The gate BEFORE `owned_access_ok` / `owned_unlink_permitted`, for a caller at an existing file, under its namespace hold.
+/// Those read "no row in RAM" as public. Here a file that carries the owned mark and has no row in RAM is looked up on the
+/// volume. `0` = go on: its row is in RAM now, or the file was never owned, or its row is lost and the caller is an
+/// administrator. `-EAGAIN` / `-EIO` = the owner records cannot be read now. `-EACCES` = the row is lost and the file is closed to
+/// ordinary accounts; the shell's `owner` verb gives it an owner again. ASID 0 (the kernel shell, the file browser) reaches it.
+fn rowless(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: usize, fc: u32, asid: u64, ppid: &PrincipalRecord) -> i64 {
+    if asid == 0 || owned_snapshot_grants_full(dir_lba, dir_off as u32).is_some() {
+        return 0;
+    }
+    match fs.owned_mark(dir_lba, dir_off) {
+        Ok(false) => return 0,
+        Ok(true) => {}
+        Err(crate::fs::fat::FatError::Busy) => return EAGAIN,
+        Err(_) => return EIO,
+    }
+    let lost = match stored_row(dir_lba, dir_off as u32) {
+        Err(rc) => {
+            acl_said(dir_lba, dir_off, "the owner records cannot be read now", rc);
+            return rc;
+        }
+        Ok(Some(row)) if row.first_cluster == 0 || fc == 0 || row.first_cluster == fc => {
+            match install_native_row(&row, dir_lba, dir_off as u32, true) {
+                RowIn::Yes => return 0,
+                RowIn::Full => {
+                    acl_said(dir_lba, dir_off, "its owner record was read and no place in RAM is free for it now", EAGAIN);
+                    return EAGAIN;
+                }
+                RowIn::Unknown => "its owner record names an owner this system does not know",
+            }
+        }
+        Ok(Some(_)) => "the owner record at its place is another file's",
+        Ok(None) => "an owned file whose owner record is lost",
+    };
+    let rc = match administrator(ppid) {
+        Some(true) => 0,
+        Some(false) => EACCES,
+        None => EAGAIN, // the user table is in use
+    };
+    acl_said(dir_lba, dir_off, lost, rc);
+    rc
+}
+
+/// The wire's word for a file answered without its owner row: a few a boot.
+fn acl_said(dir_lba: u64, dir_off: usize, why: &str, rc: i64) {
+    static SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    if SAID.fetch_add(1, Ordering::Relaxed) < 16 {
+        let end = if rc == 0 { "opened for an administrator" } else if rc == EACCES { "closed" } else { "ask again" };
+        serial_println!("[acl] lba={} off={}: {} -> {} rc={}", dir_lba, dir_off, why, end, rc);
+    }
+}
+
+/// The owner row stored for this slot. `Err` = it could not be read: `-EAGAIN` for a busy or still locked volume, `-EIO` for one
+/// that is absent or failing. That is never "no row".
+fn stored_row(dir_lba: u64, dir_off: u32) -> Result<Option<crate::fs::unafs::NativeAclRow>, i64> {
+    use crate::fs::unafs::MountError;
+    match crate::fs::unafs::with_unafs_read(|u| crate::fs::unafs::native_acl_read_tri(u, dir_lba, dir_off)) {
+        Ok(Ok(row)) => Ok(row),
+        Err(MountError::Busy | MountError::Fs(::unafs::fs::FileSystemError::KeyRequired)) => Err(EAGAIN),
+        Ok(Err(())) | Err(_) => Err(EIO),
+    }
+}
+
+/// Is this principal the open account of an administrator? `None`: the user table is in use, ask again.
+#[cfg(feature = "login")]
+fn administrator(p: &PrincipalRecord) -> Option<bool> {
+    if p.kind != PRIN_USER {
+        return Some(false);
+    }
+    let s = p.value.get(5..p.len as usize).unwrap_or(&[]);
+    let Some(cut) = s.iter().position(|&c| c == b'#') else { return Some(false) };
+    let uid = s[cut + 1..].iter().try_fold(0u32, |n, &d| n.checked_mul(10)?.checked_add(d.checked_sub(b'0')? as u32));
+    match uid {
+        Some(uid) => crate::fs::users::is_admin(&s[..cut], uid),
+        None => Some(false),
+    }
+}
+#[cfg(not(feature = "login"))]
+fn administrator(_p: &PrincipalRecord) -> Option<bool> {
+    Some(false) // no accounts in this image; the console is ASID 0
+}
+
+/// What became of a row read from the volume.
+#[derive(PartialEq, Eq)]
+enum RowIn {
+    Yes,
+    /// Every row in RAM is held by an open file or is not on the volume.
+    Full,
+    /// Its owner is not a principal this kernel can name.
+    Unknown,
+}
+
+/// One persisted row into `OWNED_FILES`. `stored`: its file carries the mark, so the row may leave RAM again.
+fn install_native_row(row: &crate::fs::unafs::NativeAclRow, dir_lba: u64, dir_off: u32, stored: bool) -> RowIn {
+    let Some(owner) = principal_from_native(&row.owner) else { return RowIn::Unknown };
+    let mut grants = [(PrincipalRecord::NONE, 0u32); NFGRANT];
+    for (j, (gk, rv)) in row.grants.iter().enumerate().take(NFGRANT) {
+        if let Some(p) = grantee_from_grant_key(gk) {
+            let r = rights_from_native(rv);
+            if r != 0 {
+                grants[j] = (p, r);
+            }
+        }
+    }
+    if owned_install_persisted(dir_lba, dir_off, owner, &grants, stored) { RowIn::Yes } else { RowIn::Full }
+}
+
+/// The row of this slot is on the volume as it stands in RAM, and the file carries the mark.
+fn owned_stored(dir_lba: u64, dir_off: u32) {
+    let _irq = IrqGuard::mask_save();
+    if let Some(r) = OWNED_FILES.lock().iter_mut().find(|r| r.dir_lba == dir_lba && r.dir_off == dir_off) {
+        r.stored = true;
+    }
+}
+
+/// Before a row for this slot is placed: if the table is full, one that can be read back leaves it. Called under the namespace
+/// hold (or at boot), where no open of the file that loses its row can be half-way: a file somebody has open keeps its row,
+/// because calls on a handle do not ask [`rowless`].
+fn owned_make_room(dir_lba: u64, dir_off: u32) {
+    for i in 0..NOWNED {
+        let _irq = IrqGuard::mask_save();
+        let (l, o) = {
+            let t = OWNED_FILES.lock();
+            if t.iter().any(|r| r.dir_lba == 0 || (r.dir_lba == dir_lba && r.dir_off == dir_off)) {
+                return;
+            }
+            if !t[i].stored {
+                continue;
+            }
+            (t[i].dir_lba, t[i].dir_off)
+        };
+        if row_owed(l, o) || openfile_is_open(l, o) {
+            continue;
+        }
+        let mut t = OWNED_FILES.lock();
+        if t[i].stored && t[i].dir_lba == l && t[i].dir_off == o {
+            t[i] = OwnedFile::EMPTY;
+            return;
+        }
+    }
+}
+
+/// Does any process have the file at this slot open?
+fn openfile_is_open(dir_lba: u64, dir_off: u32) -> bool {
+    let _irq = IrqGuard::mask_save();
+    OPEN_FILES.lock().iter().any(|r| r.refcount != 0 && r.dir_lba == dir_lba && r.dir_off == dir_off)
+}
+
+/// How a stored owner is named to a person: `user:ann#1001` is "ann". Never the key itself.
+fn owner_word(key: &[u8]) -> alloc::string::String {
+    let text = |b: &[u8]| alloc::string::String::from_utf8_lossy(b).into_owned();
+    if let Some(u) = key.strip_prefix(b"user:") {
+        return text(u.split(|&c| c == b'#').next().unwrap_or(u));
+    }
+    match key.strip_prefix(b"prog:") {
+        Some(p) => alloc::format!("the program {}", text(p)),
+        None => "a program".into(),
+    }
+}
+
+/// What the person reads when a new owner took the place of an old one with permissions given to others. `None`: not known.
+fn dropped_words(grants: Option<usize>) -> alloc::string::String {
+    match grants {
+        Some(0) => alloc::string::String::new(),
+        Some(1) => ". 1 permission given to someone else was dropped".into(),
+        Some(n) => alloc::format!(". {} permissions given to others were dropped", n),
+        None => ". Any permissions given to others were dropped".into(),
+    }
+}
+
+/// The shell's `owner <file> [<user>|none]`: who owns a file of the boot volume, and the administrator's way to give a file whose
+/// owner record is lost an owner again, or to open it to everyone. `path` is absolute. Returns the line for the person.
+pub fn owner_verb(path: &str, to: Option<&str>) -> alloc::string::String {
+    use alloc::format;
+    const LATER: &str = "the owner records cannot be read now. Try again.";
+    if to.is_some() {
+        #[cfg(feature = "login")]
+        if crate::fs::users::admin_authority("file-owner").is_err() {
+            return "owner: only an administrator can change a file's owner".into();
+        }
+    }
+    let vol = match crate::fs::vfs::el0_resolve(path) {
+        Ok(v) => v,
+        Err(crate::fs::vfs::El0LocateError::Busy) => return format!("owner: {}: {}", path, LATER),
+        Err(_) => return format!("owner: {}: not a file of the boot volume", path),
+    };
+    let Ok(fs) = crate::fs::fat::mount() else { return format!("owner: {}: the boot volume cannot be read now. Try again.", path) };
+    let ns = ns_lock();
+    let mut created = false;
+    let (de, lba, off) = match open_locate(&fs, &vol, 0, &mut created) {
+        Ok(t) if !t.0.is_dir => t,
+        Ok(_) => return format!("owner: {}: is a directory", path),
+        Err(ENOENT) => return format!("owner: {}: not found", path),
+        Err(EACCES) => return format!("owner: {}: belongs to the system", path),
+        Err(_) => return format!("owner: {}: the boot volume cannot be read now. Try again.", path),
+    };
+    let Ok(marked) = fs.owned_mark(lba, off) else { return format!("owner: {}: the boot volume cannot be read now. Try again.", path) };
+    let Some(to) = to else {
+        let ram = owned_snapshot_row(lba, off as u32).map(|(p, _)| p);
+        drop(ns);
+        if ram.is_none() && !marked {
+            return format!("{}: no owner; every account can open it", path);
+        }
+        let name = match ram {
+            Some(p) => match native_project_owner_grants(&p, &[(PrincipalRecord::NONE, 0u32); NFGRANT]) {
+                Some((b, _)) => b,
+                None => return format!("{}: owned by a running program", path),
+            },
+            None => match stored_row(lba, off as u32) {
+                Err(_) => return format!("owner: {}: {}", path, LATER),
+                Ok(Some(r)) if r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster() => {
+                    if principal_from_native(&r.owner).is_none() {
+                        return format!("{}: closed, its owner is not known to this system. `owner {} <user>` gives it an owner, `owner {} none` opens it to every account", path, path, path);
+                    }
+                    r.owner
+                }
+                Ok(_) => return format!("{}: closed, its owner record is lost. `owner {} <user>` gives it an owner, `owner {} none` opens it to every account", path, path, path),
+            },
+        };
+        return format!("{}: owned by {}", path, owner_word(&name));
+    };
+    if to == "none" {
+        drop(ns);
+        if !matches!(acl_rc(&crate::fs::unafs::native_acl_clear_r(lba, off as u32)), 0) {
+            return format!("owner: {}: {}", path, LATER);
+        }
+        let _ns = ns_lock();
+        let same = matches!(open_locate(&fs, &vol, 0, &mut created), Ok((_, l, o)) if l == lba && o == off);
+        if !same || fs.mark_owned(lba, off, false).is_err() {
+            return format!("owner: {}: the boot volume could not be written; the file is still closed", path);
+        }
+        owned_clear(lba, off as u32);
+        serial_println!("[acl] owner file={} none -> open to every account", vol);
+        return format!("{}: open to every account", path);
+    }
+    #[cfg(feature = "login")]
+    let who = crate::fs::users::id_of(to.as_bytes()).and_then(|id| user_principal(to.as_bytes(), id));
+    #[cfg(not(feature = "login"))]
+    let who: Option<PrincipalRecord> = None;
+    let Some(who) = who else { return format!("owner: {}: no such user", to) };
+    let grants = match owned_snapshot_row(lba, off as u32) {
+        Some((_, g)) => Some(g.iter().filter(|g| g.1 != 0).count()),
+        None if !marked => Some(0),
+        None => match stored_row(lba, off as u32) {
+            Ok(Some(r)) if r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster() => Some(r.grants.len()),
+            Ok(_) => Some(0),
+            Err(_) => None,
+        },
+    };
+    if fs.mark_owned(lba, off, true).is_err() {
+        return format!("owner: {}: the boot volume could not be written; nothing changed", path);
+    }
+    if !owned_set_owner(lba, off as u32, OWNER_ASID_PERSISTED, 0, who) {
+        return format!("owner: {}: too many owned files are open. Try again.", path);
+    }
+    owe_row(lba, off as u32); // until it is stored: the row stays in RAM and the owner's next open stores it
+    drop(ns);
+    let gone = dropped_words(grants);
+    if !settle_owed_row(&fs, &vol, de.first_cluster(), lba, off, who) {
+        let then = if marked { "it closes again" } else { "it closes to every ordinary account" };
+        return format!("{}: owned by {} for now, but that could not be saved{}. After a restart {}. Run the command again when the disk is free.", path, to, gone, then);
+    }
+    if no_row_volume(&crate::fs::unafs::with_unafs_read(|_| true)) {
+        return format!("{}: this disk cannot keep who owns a file. It is {}'s until this machine restarts; after that every account can open it{}", path, to, gone);
+    }
+    format!("{}: owned by {}{}", path, to, gone)
+}
+
+// ── SR10299: the owner row goes where its file goes. Kernel-side FAT roads (the path table: shell, file browser, Trash). ──
+
+/// The FAT file at this slot is about to be emptied in place: its stored row stops naming a first cluster (the next write gives
+/// the file a new one, and [`rowless`] takes a row for another file's when they differ). `Err` = not written, do not empty it.
+pub fn owned_emptied(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: usize) -> Result<(), i64> {
+    if !fs.owned_mark(dir_lba, dir_off).map_err(|e| if matches!(e, crate::fs::fat::FatError::Busy) { EAGAIN } else { EIO })? {
+        return Ok(());
+    }
+    let Some(r) = stored_row(dir_lba, dir_off as u32)? else { return Ok(()) };
+    let rc = acl_rc(&crate::fs::unafs::with_unafs(|u| {
+        let g: alloc::vec::Vec<(&[u8], &[u8])> = r.grants.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+        crate::fs::unafs::native_acl_write_on(u, dir_lba, dir_off as u32, &r.name, 0, &r.owner, &g)
+    }));
+    if rc == 0 { Ok(()) } else { Err(rc) }
+}
+
+fn owed_done(dir_lba: u64, dir_off: u32) {
+    let _irq = IrqGuard::mask_save();
+    if let Some(e) = OWED_ROWS.lock().iter_mut().find(|e| **e == (dir_lba, dir_off)) {
+        *e = (0, 0);
+    }
+}
+
+/// Is this a name `bus_write` gives the file it lays beside the old one, `~BWxxxx.TMP`?
+fn beside_name(n: &str) -> bool {
+    let b = n.as_bytes();
+    b.len() == 11 && b[..3].eq_ignore_ascii_case(b"~BW") && b[3..7].iter().all(u8::is_ascii_hexdigit) && b[7..].eq_ignore_ascii_case(b".TMP")
+}
+
+/// At boot, what a power cut in a `bus write` left: a root file with such a name AND the beside mark AND the owned mark.
+/// Its owner row, stored after its last byte, carries the name it was for. The old file is gone, or its row is (the write clears
+/// that just before the swap): the swap is finished. The old file stands with its row, or the new one never got a row: the
+/// new one is removed, the old was not touched. A row that cannot be read, or a file no account owns: left alone and said.
+fn sweep_beside(fs: &crate::fs::fat::FatFs) {
+    use crate::fs::fat::FatError;
+    let Ok(entries) = fs.read_root() else { return };
+    for e in entries.iter().filter(|e| !e.is_dir && beside_name(e.name())) {
+        let tmp = e.name();
+        let ns = ns_lock();
+        let Ok((de, lba, off)) = fs.find_located(tmp) else { continue };
+        if de.is_dir || !matches!(fs.beside_mark(lba, off), Ok(true)) {
+            continue; // a person's file, whatever it is called
+        }
+        if !matches!(fs.owned_mark(lba, off), Ok(true)) {
+            serial_println!("[bus] sweep file={}: left by a cut write, no owner says whose -> kept", tmp);
+            continue;
+        }
+        let row = match stored_row(lba, off as u32) {
+            Ok(r) => r,
+            Err(rc) => {
+                serial_println!("[bus] sweep file={} rc={}: its owner row cannot be read now -> kept", tmp, rc);
+                continue;
+            }
+        };
+        // A row that names another first cluster is a former file's of this slot: the file never got its own.
+        let to = row.filter(|r| r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster()).map(|r| r.name);
+        // `Some(old)` = finish the swap (over the old file, if there is one); `None` = remove the new file.
+        let finish = match &to {
+            None => None,
+            Some(n) if n.eq_ignore_ascii_case(tmp) => continue, // renamed to this by a person
+            Some(n) => match fs.find_located(n) {
+                Err(FatError::NotFound) => Some(None),
+                Ok((o, l, f)) if !o.is_dir => match (fs.owned_mark(l, f), stored_row(l, f as u32)) {
+                    (Ok(true), Ok(None)) => Some(Some((l, f, o.first_cluster()))),
+                    (Ok(true), Ok(Some(r))) if r.first_cluster != 0 && o.first_cluster() != 0 && r.first_cluster != o.first_cluster() => {
+                        serial_println!("[bus] sweep file={} for={}: the owner row at that file's place is another file's -> both kept", tmp, n);
+                        continue;
+                    }
+                    (Ok(_), Ok(_)) => None,
+                    _ => continue,
+                },
+                _ => continue,
+            },
+        };
+        let (what, ok, free) = match (finish, &to) {
+            (Some(old), Some(n)) => {
+                let gone = old.map_or(true, |(l, f, _)| fs.mark_dir_deleted(l, f).is_ok());
+                let ok = gone && fs.rename_entry(0, tmp, n).is_ok();
+                if ok {
+                    let _ = fs.mark_beside(lba, off, false);
+                }
+                ("finished", ok, old.map_or(0, |o| if gone { o.2 } else { 0 }))
+            }
+            _ => {
+                // The row first (K1-F2): a refused clear leaves the file for the next boot.
+                let ok = acl_rc(&crate::fs::unafs::native_acl_clear_r(lba, off as u32)) == 0 && fs.mark_dir_deleted(lba, off).is_ok();
+                ("removed", ok, if ok { de.first_cluster() } else { 0 })
+            }
+        };
+        drop(ns);
+        if free != 0 {
+            free_orphan_chain(free);
+        }
+        serial_println!("[bus] sweep file={} for={}: {} ok={}", tmp, to.as_deref().unwrap_or("-"), what, ok as u8);
+    }
+}
+
+/// ROWKEEP (SR10299): an owner row looked up from the volume (present, table full, lost), carried by a long rename, kept by a
+/// truncate to 0; and the boot's sweep of `~BW` files (finish, remove, a person's file). Real volumes, scratch files, removed.
+#[cfg(feature = "witness")]
+#[inline(never)]
+fn rowkeep_witness() {
+    use crate::fs::vfs::{FatBackend, VfsBackend, KERNEL_PRINCIPAL};
+    const WANT: u32 = 0x1FFF;
+    const A: &str = "ROWKEEP.BIN";
+    const B: &str = "Row keep, a longer name.bin";
+    const C: &str = "ROWKEEP2.BIN";
+    const BIT: &str = "~BW00F3.TMP";
+    let p = PrincipalRecord { kind: PRIN_IMAGE_SHA256, len: PRIN_VALUE_LEN as u8, value: [0xA7; PRIN_VALUE_LEN] };
+    let q = PrincipalRecord { kind: PRIN_IMAGE_SHA256, len: PRIN_VALUE_LEN as u8, value: [0x5B; PRIN_VALUE_LEN] };
+    const ASID: u64 = OWNER_ASID_PERSISTED;
+    let Ok(fs) = crate::fs::fat::mount() else { return };
+    let gone = |n: &str| {
+        if let Ok((d, l, o)) = fs.find_located(n) {
+            let _ = crate::fs::unafs::native_acl_clear(l, o as u32);
+            owned_clear(l, o as u32);
+            let _ = fs.delete_located(l, o, d.first_cluster());
+        }
+    };
+    // FIXTURESAFE (SR10275): a name already there (or a failed check) is not ours.
+    if [A, B, C, BIT, "~BW00F1.TMP", "~BW00F2.TMP", "ROWKEEP.DIR"].iter().any(|n| !matches!(fs.find_located(n), Err(crate::fs::fat::FatError::NotFound))) {
+        serial_println!(":: ROWKEEP: a scratch name is taken (left as it is) -> SKIP ::");
+        return;
+    }
+    // `rowless` as a program of `who` meets it, then the row check itself.
+    let ask = |n: &str, who: &PrincipalRecord| -> i64 {
+        let _ns = ns_lock();
+        let Ok((d, l, o)) = fs.find_located(n) else { return ENOENT };
+        let rc = rowless(&fs, l, o, d.first_cluster(), ASID, who);
+        if rc == 0 && !owned_access_ok(l, o as u32, ASID, 1, CAP_READ, *who) { EACCES } else { rc }
+    };
+    let forget = |n: &str| {
+        if let Ok((_, l, o)) = fs.find_located(n) {
+            owned_clear(l, o as u32);
+        }
+    };
+    let mut bits = 0u32;
+    if bus_lay(&fs, A, A, b"one", ASID, 0, p, None).is_ok() {
+        bits |= 1;
+    }
+    forget(A);
+    if ask(A, &p) == 0 && ask(A, &q) == EACCES {
+        bits |= 1 << 1; // the row is on the volume: its owner is let in, another is not
+    }
+    forget(A);
+    let ns = ns_lock();
+    let mut n = 0u32;
+    while n < 2 * NOWNED as u32 && owned_set_owner(0xF00D_0000, n, ASID, 0, p) {
+        n += 1;
+    }
+    drop(ns);
+    if ask(A, &p) == EAGAIN {
+        bits |= 1 << 2; // every place is held by a row that is not on the volume
+    }
+    owned_stored(0xF00D_0000, 0);
+    if ask(A, &p) == 0 {
+        bits |= 1 << 3; // one of them can be read back, so it makes room
+    }
+    for i in 0..n {
+        owned_clear(0xF00D_0000, i);
+    }
+    let vol = FatBackend::new_source("rowkeep", KERNEL_PRINCIPAL, false, crate::fs::fat::BlockSource::Default);
+    let moved = vol.rename(A, B, KERNEL_PRINCIPAL).is_ok();
+    forget(B);
+    if moved && ask(B, &p) == 0 && ask(B, &q) == EACCES {
+        bits |= 1 << 4;
+    }
+    // To another directory and back: the mark and the row are at the file's slot there, and it comes home owned.
+    const D: &str = "ROWKEEP.DIR";
+    let there = "ROWKEEP.DIR/ROWKEEP.BIN";
+    if vol.create(D, crate::fs::vfs::NodeKind::Dir, KERNEL_PRINCIPAL).is_ok() {
+        let out = vol.rename(B, there, KERNEL_PRINCIPAL).is_ok();
+        let held = match fs.find_located(D) {
+            Ok((d, _, _)) => match fs.locate_in_dir(d.first_cluster(), A) {
+                Ok((f, l, o)) => f.size == 3 && matches!(fs.owned_mark(l, o), Ok(true)) && matches!(stored_row(l, o as u32), Ok(Some(_))),
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+        let back = vol.rename(there, A, KERNEL_PRINCIPAL).is_ok() && vol.rename(A, B, KERNEL_PRINCIPAL).is_ok(); // a move takes 8.3 names only
+        forget(B);
+        if out && held && back && ask(B, &p) == 0 && ask(B, &q) == EACCES {
+            bits |= 1 << 11;
+        }
+        let _ = vol.remove_dir(D, KERNEL_PRINCIPAL);
+    }
+    let cut = vol.truncate(B, 0, KERNEL_PRINCIPAL).is_ok() && vol.write(B, 0, b"two!", KERNEL_PRINCIPAL).is_ok();
+    forget(B);
+    if cut && matches!(fs.find_located(B), Ok((d, _, _)) if d.size == 4) && ask(B, &p) == 0 && ask(B, &q) == EACCES {
+        bits |= 1 << 5;
+    }
+    if let Ok((_, l, o)) = fs.find_located(B) {
+        let _ = crate::fs::unafs::native_acl_clear(l, o as u32);
+        owned_clear(l, o as u32);
+    }
+    if ask(B, &p) == EACCES {
+        bits |= 1 << 6; // the row is lost: closed, and nobody here is an administrator
+    }
+    if bus_lay(&fs, "~BW00F1.TMP", C, b"new", ASID, 0, p, None).is_ok() {
+        forget("~BW00F1.TMP");
+        sweep_beside(&fs);
+        if fs.find_located("~BW00F1.TMP").is_err() && matches!(fs.find_located(C), Ok((d, _, _)) if d.size == 3) && ask(C, &p) == 0 {
+            bits |= 1 << 7; // no old file: finished
+        }
+    }
+    if bus_lay(&fs, "~BW00F2.TMP", C, b"newer", ASID, 0, p, None).is_ok() {
+        let laid = fs.find_located("~BW00F2.TMP").map(|(_, l, o)| (l, o));
+        sweep_beside(&fs);
+        if fs.find_located("~BW00F2.TMP").is_err() && matches!(fs.find_located(C), Ok((d, _, _)) if d.size == 3) && ask(C, &p) == 0 {
+            bits |= 1 << 8; // the old file stands with its row: the new one is removed
+        }
+        if let Ok((l, o)) = laid {
+            owned_clear(l, o as u32);
+        }
+    }
+    if bus_lay(&fs, "~BW00F2.TMP", C, b"newer", ASID, 0, p, None).is_ok() {
+        if let (Ok((_, l, o)), Ok((_, tl, to))) = (fs.find_located(C), fs.find_located("~BW00F2.TMP")) {
+            let _ = crate::fs::unafs::native_acl_clear(l, o as u32);
+            owned_clear(l, o as u32);
+            owned_clear(tl, to as u32);
+        }
+        sweep_beside(&fs);
+        if fs.find_located("~BW00F2.TMP").is_err() && matches!(fs.find_located(C), Ok((d, _, _)) if d.size == 5) && ask(C, &p) == 0 {
+            bits |= 1 << 9; // the old file lost its row to the write: finished over it
+        }
+    }
+    if bus_lay(&fs, "~BW00F1.TMP", C, b"stale", ASID, 0, p, None).is_ok() {
+        if let Ok((d, l, o)) = fs.find_located("~BW00F1.TMP") {
+            // The row left by a former file of this slot, which was for A.
+            let stale = crate::fs::unafs::with_unafs(|u| {
+                crate::fs::unafs::native_acl_write_on(u, l, o as u32, A, d.first_cluster() + 1, b"prog:NOBODY.BIN", &[])
+            });
+            owned_clear(l, o as u32);
+            sweep_beside(&fs);
+            if matches!(stale, Ok(true)) && fs.find_located("~BW00F1.TMP").is_err() && fs.find_located(A).is_err() && ask(C, &p) == 0 {
+                bits |= 1 << 12; // not finished under a name that is not its own: removed
+            }
+        }
+    }
+    if fs.create_in_root(BIT, 0x20).is_ok() {
+        sweep_beside(&fs);
+        if fs.find_located(BIT).is_ok() {
+            bits |= 1 << 10; // a person's file of that name
+        }
+    }
+    for n in [A, B, C, BIT, "~BW00F1.TMP", "~BW00F2.TMP"] {
+        gone(n);
+    }
+    serial_println!(":: ROWKEEP: bits={:#x} want={:#x} rows={} -> {} ::", bits, WANT, n, if bits == WANT { "PASS" } else { "FAIL" });
 }

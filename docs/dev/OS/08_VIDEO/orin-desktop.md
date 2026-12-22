@@ -2146,6 +2146,9 @@ is derivable — is documented in
 [`docs/dev/OS/01_BOOT_HAL/arch_arm64.md`](../01_BOOT_HAL/arch_arm64.md) §ORIN-STKDEPTH; §3.13 D4
 carries the ladder-side summary.
 
+> SUPERSEDED (STACKGUARDPAGE, LEDGER SR10306): `_start` puts the Orin's and virt's boot core on a 512 KiB stack of the
+> kernel's own (`arch/aarch64/stackguard.rs` `BOOT_STACK`), and `[stkdepth]` prints the room left as `left=`.
+
 **What is still genuinely unavailable is HEADROOM, and the reason is not the scheduler.**
 The Orin's boot stack is the one UEFI handed the loader and is never switched:
 `crates/bootloader/src/main.rs:1045` calls `kernel_entry` through a transmuted pointer with
@@ -2600,6 +2603,9 @@ stack that `kernel_main -> tegra_early_stop -> tegra_desk_furn` has consumed. It
 `[stkdepth] depth-consumed=… -> DEPTH-CONSUMED`, and `[stkdepth] DEPTH-UNAVAILABLE` with a
 named reason when the anchor is unset or the two reads are not on one descending chain
 (`main.rs:7900-7912`).
+
+> SUPERSEDED (STACKGUARDPAGE, LEDGER SR10306): `_start` puts the Orin's and virt's boot core on a 512 KiB stack of the
+> kernel's own (`arch/aarch64/stackguard.rs` `BOOT_STACK`), and `[stkdepth]` prints the room left as `left=`.
 
 **DEPTH is not HEADROOM, and the distinction is the instrument.** Headroom is genuinely unavailable
 on this board: the Orin boot stack is UEFI's and is never switched, `aarch64-unaos.json` names no

@@ -2,6 +2,8 @@
 pub mod serial;
 pub mod cache;
 pub mod percpu;
+pub mod stackguard; // STACKGUARDPAGE (SR10306): the unmapped page below every kernel stack
+pub mod kstack; // STACKGUARDPAGE (SR10306): the emergency stacks, the static kernel-stack pool, the overrun report
 pub mod memory;
 pub mod pci;
 pub mod exceptions;
@@ -207,6 +209,8 @@ pub fn init() {
     // handler that resolves `percpu::this_cpu()` (the SGI path) always has a valid block. Secondary
     // cores do their own `percpu::init` in `smp::__secondary_rust`.
     percpu::init(0);
+    #[cfg(feature = "baremetal")]
+    mmu_wxn::say_old_vmid(0);
     // Bring up interrupts, mirroring the x86 init order (IDT -> APIC -> timer -> sti):
     //   1. install the exception vectors (and, at EL2, route async exceptions to EL2);
     //   2. bring up the GICv2 (distributor + this core's CPU interface);

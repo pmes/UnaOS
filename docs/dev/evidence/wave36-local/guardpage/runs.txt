@@ -1,0 +1,156 @@
+STACKGUARDPAGE (LEDGER SR10306) — runs, 2026-12-21, code eed30e80e. Guard pages still mapped.
+
+== Pi, ./arroyo kernel8-test 300, full 300.5 s wall, end-of-run marker seen, rc=1: 127/131 required, 14 forbidden hits (22dd6f347's own capture: 125/129, 15)
+missing: K3-mount PASS, [wc-f] twin PASS, [chrome-truth] verdict PASS, [chrome-truth] exhausted=false
+[mmu] vttbr cpu=0 was=0x0 now=0
+[mmu] vttbr cpu=1 was=0x0 now=0
+[mmu] vttbr cpu=3 was=0x0 now=0
+[mmu] vttbr cpu=2 was=0x0 now=0
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12000 min_task=capstone of=16384 task=capstone -> PASS ::
+[stack] emerg cpu=0 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=1 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=2 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=3 on_emerg=1 nested=1 regs=1 resumed=1
+:: STACKEMERG: cores=4 good=4 -> PASS ::
+[stack] pool slots=90 used=5 peak=16 unguarded=0 returned=1
+:: STACKPOOL: placed=4/4 returned=4/4 unguarded_peak=0 -> PASS ::
+[stack] stackstop: not run. `tests stackstop now` runs it, and it stops the machine.
+[tests] launcher waited 1 ms for the boot battery (STACKFIX)
+
+== virt, ./arroyo test-arm 180 (GICv2, one core), rc=0, complete: never reaches the scheduler, prints no :: STACKS: line
+
+== virt, UNAOS_GICV3=1 UNAOS_VIRT_TICK=1 ./arroyo test-arm 120, rc=0, complete. STACKEMERG and STACKPOOL are not registered on this path: not run at EL2
+[mmu] vttbr mpidr=0x0 was=0x0 now=0
+:: WXAUDIT: wxn=1 wx_pages=0 -> PASS ::
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12640 min_task=sec-probe of=16384 task=sec-probe -> PASS ::
+:: CAPSTONE COMPLETE — all 6 sync primitives verified in one boot ::
+
+== Pi, typed (UNAOS_TESTS_AT_BOOT= UNAOS_K8T_ASSERT=0, 100 s wall): tests stackstop, then tests stackstop now. via=test: no real overrun
+[stack] stackstop: not run. `tests stackstop now` runs it, and it stops the machine.
+:: TESTS: stackstop -> SKIP reason=no-verdict ::
+:: TESTS: ran=1 pass=0 fail=0 failed=[] skipped=[stackstop] ::
+:: [midden] cmd="tests stackstop now" -> Host verb=tests ::
+:: TESTS: run stackstop ::
+[stack] stackstop: the machine stops here
+[stack] OVERFLOW task=render:71 stack=0xb0ee00..0xb16e00 size=32768 fault=0xb0dff8 pc=0x2649ec depth=36360 via=test cpu=1 stopped=3/3 -> machine stopped
+UnaOS stopped.
+The kernel task "render" ran past the end of its stack.
+Turn the power off and on to start again.
+:: STACKS: traversed=1 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12016 min_task=capstone of=32768 task=render -> FAIL ::
+[stack] EMERGENCY SPENT cpu=1 sp=0xa0a200 stack=0xa0a000..0xa0e000 pc=0x2656b0 fault=0x803ff0 esr=0xf2005e02 stopped=3/3 -> core halted
+UnaOS stopped.
+The kernel failed again while it was reporting a failure.
+Turn the power off and on to start again.
+
+== after the review: virt, UNAOS_GICV3=1 UNAOS_VIRT_TICK=1 ./arroyo test-arm 120, code c252e853d, rc=0, complete. The fixtures ran with all four cores at EL2
+[mmu] vttbr mpidr=0x1 was=0x0 now=0
+[mmu] vttbr mpidr=0x3 was=0x0 now=0
+(no such line from core 2 in the capture; its next line in the same function, `AP 2 online`, is there)
+[stack] emerg cpu=0 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=1 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=2 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=3 on_emerg=1 nested=1 regs=1 resumed=1
+:: STACKEMERG: cores=4 good=4 -> PASS ::
+[stack] pool slots=90 used=0 peak=6 unguarded=0 returned=1 blame=4/4
+:: STACKPOOL: placed=4/4 returned=4/4 unguarded_peak=0 -> PASS ::
+[mmu] vttbr mpidr=0x0 was=0x0 now=0
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12640 min_task=sec-probe of=16384 task=sec-probe -> PASS ::
+:: CAPSTONE COMPLETE — all 6 sync primitives verified in one boot ::
+Not run on this code: the Pi lane, `tests stackstop now` (the new sentences and the serial-only STACKS line), any Orin or bench Pi.
+
+== Pi, ./arroyo kernel8-test 300, code 4083d7ea7 (before the exec-serialloss merge): full wall, rc=1, 127/131 required, 15 forbidden.
+STACKEMERG, STACKPOOL and :: STACKS: PASS. Reds: K3-mount, chrome-truth, VERDICTS, HELPVERB, VOLUMES, TESTF, ROOTDISK, ROOTDISK2, and the wc-k rollup line that is also missing on exec-stackfix.
+
+== Pi, typed `tests stackstop now` (100 s wall, no spec), the new stop screen, merge 44d8575e9 plus the stop screen change: 640x480 and 1920x1200.
+The glass at the stop: stopscreen-640x480.png, stopscreen-1920x1200.png. via=test: no real overrun. From the 1920x1200 run:
+[stack] OVERFLOW task=render:74 stack=0xd76e00..0xd7ee00 size=32768 fault=0xd75ff8 pc=0x12e9fc depth=36360 via=test cpu=1 stopped=3/3 -> machine stopped
+[stack] EMERGENCY SPENT cpu=1 sp=0xc0a200 stack=0xc0a000..0xc0e000 pc=0x12f924 fault=0xa03ff0 esr=0xf2005e02 stopped=3/3 -> machine stopped
+Not seen on a panel in these two runs: the panic and x86 fault screens with their detail line, the x86 `wc` screen with its countdown, GUARD HIT, 2880x1800, any Orin or bench Pi.
+
+== Pi, 1920x1200, typed, 75 s wall, no spec: a kernel data abort, then (second boot) a panic. c67e97eaa plus the stop-every-core change.
+The glass at the end of the wall: stopscreen-kfault-1920x1200.png, stopscreen-panic-1920x1200.png. Nothing follows either block on serial.
+[stop] kfault: the machine stops here
+[stop] cause=fault cpu=1 stopped=3/3 -> machine stopped
+=== AARCH64 EXCEPTION: SYNCHRONOUS ===
+ESR=0x96000004 (EC=0x25)  ELR=0x2b0f88  FAR=0x800000000000
+UnaOS stopped.
+The kernel hit an error it cannot recover from.
+Turn the power off and on to start again.
+
+[stop] cause=panic cpu=1 stopped=3/3 -> machine stopped
+=== KERNEL PANIC ===
+panicked at crates/kernel/src/shell.rs:5222:13:
+Manual Panic Requested by Architect!
+
+Earlier in the kfault boot three programs faulted at EL0 and only they ended:
+:: EL0 FAULT: task 'el0-wild-write' pid=48 KILLED — EC=0x24 ISS=0x4f ELR=0xa00044 FAR=0x0 ::
+:: EL0 FAULT: task 'el0-code-write' pid=49 KILLED — EC=0x24 ISS=0x4f ELR=0xa0005c FAR=0xa00058 ::
+:: EL0 FAULT: task 'el0-stack-exec' pid=50 KILLED — EC=0x20 ISS=0xf ELR=0xa03ff0 FAR=0xa03ff0 ::
+Not run: a core that does not stop in 100 ms, an SError or FIQ stop, a fault before percpu::init, virt, any Orin or bench Pi.
+
+== THE GUARDS ARMED. Code f8475abd9 (guards 32f7800ab, exec-maskedbind at 184362137). One run each, QEMU.
+
+Pi, 1920x1200, 75 s wall, no spec, typed `tests stackstop now`: a real overrun. The glass: stopscreen-overrun-1920x1200.png.
+[stack] guards armed cpu=1 holes=122 want=122 neighbours=1 regime=el1 page=4096        (and cpu=2, cpu=3)
+[stack] stackstop: running into 0xc8e000
+[stack] OVERFLOW task=sg-scratch:181 stack=0xc8fe00..0xc93e00 size=16384 fault=0xc8ef38 pc=0x46df10 depth=20168 via=sync cpu=1 stopped=3/3 -> machine stopped
+UnaOS stopped.
+The kernel task "sg-scratch" ran past the end of its stack.
+Turn the power off and on to start again.
+
+Pi, the same, typed `tests kfault now`: stopscreen-kfault-1920x1200.png (replaces the one of 5df112cb7).
+[stop] cause=fault cpu=1 stopped=3/3 -> machine stopped
+ESR=0x96000004 (EC=0x25)  ELR=0x32f980  FAR=0x800000000000
+
+Pi, ./arroyo kernel8-test 300: full wall, rc=1, 132 of 136 required, 18 forbidden hits.
+:: STACKGUARD: cores=4 good=4 roots=8 want=122 -> PASS ::
+:: STACKEMERG: cores=4 good=4 -> PASS ::
+:: STACKPOOL: placed=6/6 returned=6/6 unguarded_peak=0 -> PASS ::
+:: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=7 final=0 masked_binds=0 -> PASS ::
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12400 min_task=unafs-rebind of=16384 task=unafs-rebind -> PASS ::
+Missing: K3-mount, chrome-truth (2 rows), ROWKEEP. K3-mount and chrome-truth were red before the arming too (4083d7ea7 above). ROWKEEP is new here:
+:: ROWKEEP: bits=0x179f want=0x1fff rows=64 -> FAIL ::     bits 5, 6 and 11: the file moved to a directory and back, and what follows on it
+The fixture's own mistake, by exec-maskedbind's f2dbfe394 (it moved the file back under a long name), merged after this run; not run again here.
+
+virt, UNAOS_GICV3=1 UNAOS_VIRT_TICK=1 ./arroyo test-arm 120, rc=0, at the merge of exec-maskedbind d1d814372 with one temporary line,
+not committed: 25 s after the drop, a task on core 1 (EL2) waits for an interrupt with no room left on its stack.
+[stack] guards armed cpu=1 holes=122 want=122 neighbours=1 regime=el2 page=4096        (and cpu=2, cpu=3)
+[stack] guards armed cpu=0 holes=122 want=122 neighbours=1 regime=el1 page=4096
+:: STACKGUARD: cores=4 good=4 roots=0 want=122 -> PASS ::
+:: WXAUDIT: wxn=1 wx_pages=0 -> PASS ::
+[stack] OVERFLOW task=sg-scratch:13 stack=0x7d9cae00..0x7d9cee00 size=16384 fault=0x7d9c9f00 pc=0x7d588784 depth=20224 via=irq cpu=1 stopped=3/3 -> machine stopped
+Core 0 is one of the three that stopped.
+
+Pi, ./arroyo kernel8-test 300, code of a713c64cc (pool of 141 slots), rc=1: 133/136 required, 15 forbidden hits, end-of-run marker seen.
+Red: K3-mount FAIL [w=0x1df]; [chrome-truth] defers=33 budget=32 exhausted=true and its verdict line missing; VERDICTS FAIL.
+[stack] guards armed cpu=2 holes=150 want=150 neighbours=1 regime=el1 page=4096
+[stack] guards armed cpu=1 holes=150 want=150 neighbours=1 regime=el1 page=4096
+[stack] guards armed cpu=3 holes=150 want=150 neighbours=1 regime=el1 page=4096
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12720 min_task=capstone of=16384 task=capstone -> PASS ::
+[stack] emerg cpu=0 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=1 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=2 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=3 on_emerg=1 nested=1 regs=1 resumed=1
+:: STACKEMERG: cores=4 good=4 -> PASS ::
+[stack] pool slots=141 used=6 peak=22 programs=11/76 unguarded=0 returned=1 blame=4/4
+:: STACKPOOL: placed=7/7 returned=7/7 peak=22/141 programs=11/76 unguarded_peak=0 -> PASS ::
+[stack] guards armed cpu=0 holes=150 want=150 neighbours=1 regime=el1 page=4096
+:: STACKGUARD: cores=4 good=4 roots=8 want=150 -> PASS ::
+:: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=6 final=0 masked_binds=0 -> PASS ::
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12400 min_task=unafs-rebind of=16384 task=unafs-rebind -> PASS ::
+:: ROWKEEP: bits=0x1fff want=0x1fff rows=64 -> PASS ::
+
+Pi, typed `tests stackstop emergency` (1920x1200; stopscreen-emergency-1920x1200.png):
+[stack] stackstop: the machine stops here
+[serfix] port read=1479019 refused=792 — poll_input declined a held SERIAL_PORT instead of blocking on it (input core survived)
+[stack] EMERGENCY SPENT cpu=1 sp=0xc0d200 stack=0xc0d000..0xc11000 pc=0x286d2c fault=0xa03ff0 esr=0xf2005e02 stopped=3/3 -> machine stopped
+UnaOS stopped.
+The kernel failed while it was handling another failure.
+Turn the power off and on to start again.
+
+Pi, typed `tests stackstop irq`: QEMU raspi4b delivers no timer interrupt, so the machine did not stop:
+[stack] stackstop: no interrupt came in 2 s
+[stack] stackstop: the machine did not stop
+
+Not run: any Orin or bench Pi; virt with the pool of 141 slots; a core's own stack (boot, ap) running out; `tests stackstop irq` with an interrupt on the
+Pi; the refusal of the 65th program or of a thread with no slot; virt without a GICv3; a core that does not stop in 100 ms; the x86 stop for a program fault with no task.

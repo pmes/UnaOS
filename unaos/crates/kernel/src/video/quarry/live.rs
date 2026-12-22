@@ -1431,6 +1431,7 @@ fn launch(path: &str) -> String {
             VfsError::IsADirectory => String::from("is a directory (-EISDIR)"),
             VfsError::Denied => String::from("permission denied (-EACCES)"),
             VfsError::Unsupported => String::from("not supported on this volume (-ENOTSUP)"),
+            VfsError::Backend(crate::fs::vfs::BUSY) => String::from(crate::fs::vfs::BUSY_WORDS),
             VfsError::Backend(s) => alloc::format!("backend: {}", s),
         }
     }

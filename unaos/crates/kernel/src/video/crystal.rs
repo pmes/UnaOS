@@ -1228,6 +1228,24 @@ pub fn selftest() {
     super::quarry::door_selftest();
 }
 
+/// The longest a person waits for the menu to appear or go before it feels slow.
+#[cfg(feature = "witness")]
+const PRESS_MS: u64 = 100;
+
+/// Whether the menu's slot is (or becomes, within 250 ms of `t0`) filled or empty, and how long after `t0` that was seen. A press whose pass meets another core's pass
+/// folds into it (`compgate`), and the holder's re-run does the paint a moment after the press has returned.
+#[cfg(feature = "witness")]
+fn slot_becomes(filled: bool, t0: u64) -> (bool, u64) {
+    while (SLOT.packed() != 0) != filled {
+        let ms = crate::arch::ms().saturating_sub(t0);
+        if ms > 250 {
+            return (false, ms);
+        }
+        core::hint::spin_loop();
+    }
+    (true, crate::arch::ms().saturating_sub(t0))
+}
+
 /// SHARD-PRESS fixture (PA41) — **a press on the crystal, through the LIVE furniture router, puts the
 /// dropdown ON THE GLASS; the next press takes it off again.**
 ///
@@ -1268,22 +1286,24 @@ pub fn routed_selftest() {
     menubar::set_enabled(true);
 
     // Legs 1-2 — the crystal, through the router, and the paint that press owes.
-    let (routed, open_word, opened, painted) = match menubar::crystal_box_abs(pw, ph) {
+    let (routed, open_word, opened, (painted, paint_ms)) = match menubar::crystal_box_abs(pw, ph) {
         Some((cx, cy, cw, ch)) => {
+            let t0 = crate::arch::ms();
             let hit = strip::press_route((cx + cw / 2) as i32, (cy + ch / 2) as i32);
-            (hit, last_press_outcome(), OPEN.load(Ordering::Acquire), SLOT.packed() != 0)
+            (hit, last_press_outcome(), OPEN.load(Ordering::Acquire), slot_becomes(true, t0))
         }
-        None => (false, "no-crystal", false, false),
+        None => (false, "no-crystal", false, (false, 0)),
     };
     let (mw, mh, mx, my) = menu_rect(pw, ph).map(|(x, y, w, h)| (w, h, x, y)).unwrap_or((0, 0, 0, 0));
 
     // Leg 3 — a press outside the OPEN menu dismisses it, and the erase lands. Only reachable when
     // leg 1 opened; otherwise this point belongs to the dock and the fixture declines to press it.
-    let (dismissed_hit, dismiss_word, closed, erased) = if opened {
+    let (dismissed_hit, dismiss_word, closed, (erased, erase_ms)) = if opened {
+        let t0 = crate::arch::ms();
         let hit = strip::press_route((pw - 1) as i32, (ph - 1) as i32);
-        (hit, last_press_outcome(), !OPEN.load(Ordering::Acquire), SLOT.packed() == 0)
+        (hit, last_press_outcome(), !OPEN.load(Ordering::Acquire), slot_becomes(false, t0))
     } else {
-        (false, "not-open", false, false)
+        (false, "not-open", false, (false, 0))
     };
 
     dismiss("routed-selftest");
@@ -1296,13 +1316,15 @@ pub fn routed_selftest() {
         && dismissed_hit
         && dismiss_word == "dismiss"
         && closed
-        && erased;
+        && erased
+        && paint_ms <= PRESS_MS
+        && erase_ms <= PRESS_MS;
     serial_println!(
         ":: SHARD-PRESS: menu={}x{}+{}+{} panel={}x{} routed={}({}) opened={} painted={} \
-         dismissed={}({}) closed={} erased={} :: {} ::",
+         dismissed={}({}) closed={} erased={} paint_ms={} erase_ms={} bound_ms={} :: {} ::",
         mw, mh, mx, my, pw, ph,
         routed, open_word, opened, painted,
-        dismissed_hit, dismiss_word, closed, erased,
+        dismissed_hit, dismiss_word, closed, erased, paint_ms, erase_ms, PRESS_MS,
         if ok { "PASS" } else { "FAIL" }
     );
 }

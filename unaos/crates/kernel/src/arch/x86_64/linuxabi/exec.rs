@@ -57,9 +57,10 @@ pub fn bind(full: &str, who: &str) -> Result<crate::fs::openobj::ObjRef, i64> {
     use crate::fs::vfs::VfsError;
     // Review c10cdcc19 C3 (SR10269): an absent image where the caller may not look answers -EACCES, as the open door
     // does (`hide_absent`): execve of a guessed name in another person's home does not tell present from absent.
-    crate::fs::openobj::open_obj(full, true, false, who).map_err(|e| match e {
+    super::sys::pin(|| crate::fs::openobj::open_obj(full, true, false, who)).map_err(|e| match e {
         VfsError::NoSuchPath => crate::fs::pathauth::hide_absent(&crate::shell::vfs_mount_table(), full, who, -2),
         VfsError::Denied => -13,
+        VfsError::Backend(crate::fs::vfs::BUSY) => -11, // SR10299
         _ => -5,
     })
 }
@@ -68,7 +69,11 @@ pub fn bind(full: &str, who: &str) -> Result<crate::fs::openobj::ObjRef, i64> {
 /// `-E2BIG`, `-EIO`). PATHAUTH3 R2.4: every byte comes from the pinned object, never the name.
 pub fn image(pin: &crate::fs::openobj::ObjRef) -> Result<Image, String> {
     let full = pin.path.clone();
-    let (dir, size, _) = crate::fs::openobj::stat_obj(pin).map_err(|_| alloc::format!("{}: no such file or not readable (-ENOENT)", full))?;
+    let (dir, size, _) = super::sys::pin(|| crate::fs::openobj::stat_obj(pin)).map_err(|e| match super::sys::look_errno(e) {
+        -2 => alloc::format!("{}: no such file or not readable (-ENOENT)", full),
+        -11 => alloc::format!("{}: {} (-EAGAIN)", full, crate::fs::vfs::BUSY_WORDS),
+        _ => alloc::format!("{}: read failed (-EIO)", full),
+    })?;
     if dir {
         return Err(alloc::format!("{}: is a directory (-EISDIR)", full));
     }
@@ -77,7 +82,7 @@ pub fn image(pin: &crate::fs::openobj::ObjRef) -> Result<Image, String> {
         return Err(alloc::format!("{}: size {} out of range (-E2BIG)", full, st.size));
     }
     let mut want = st.size.min(HEAD);
-    let mut head = crate::fs::openobj::read_obj(pin, 0, want as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
+    let mut head = super::sys::pin(|| crate::fs::openobj::read_obj(pin, 0, want as usize)).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
     if (head.len() as u64) < want.min(64) {
         return Err(alloc::format!("{}: short read (-EIO)", full));
     }
@@ -88,7 +93,7 @@ pub fn image(pin: &crate::fs::openobj::ObjRef) -> Result<Image, String> {
         let end = phoff.saturating_add(phnum * 56);
         if end > head.len() as u64 && end <= st.size.min(HEAD_MAX) {
             want = end;
-            head = crate::fs::openobj::read_obj(pin, 0, want as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
+            head = super::sys::pin(|| crate::fs::openobj::read_obj(pin, 0, want as usize)).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
         }
     }
     let read = head.len() as u64;
@@ -190,7 +195,7 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
                 if a >= b {
                     continue;
                 }
-                let bytes = crate::fs::openobj::read_obj(&img.pin, s.off + (a - s.vaddr), (b - a) as usize).map_err(|_| "image read failed")?; // PATHAUTH3 R2.4: the pinned image
+                let bytes = super::sys::pin(|| crate::fs::openobj::read_obj(&img.pin, s.off + (a - s.vaddr), (b - a) as usize)).map_err(|_| "image read failed")?; // PATHAUTH3 R2.4: the pinned image
                 if bytes.len() as u64 != b - a || !asp.copy_out(a, &bytes, true) {
                     return Err("image read failed");
                 }

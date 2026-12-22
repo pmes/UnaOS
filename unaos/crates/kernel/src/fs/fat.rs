@@ -3848,7 +3848,19 @@ impl FatFs {
         };
         // 1. Publish the DESTINATION entry FIRST (crash order). `create_in_dir` writes a fresh
         //    0-cluster entry (its own DIR_MUTATION slot RMW); a full `dst_parent` is an honest NoSpace.
-        let (_, dlba, doff) = self.create_in_dir(dst_parent, new_leaf, attr)?; if !at(src_lba, src_off, dlba, doff) { let _ = self.mark_dir_deleted_if(dlba, doff, format_83(new_leaf).as_ref(), 0); return Err(FatError::Io); } // MOVEWIN R2 (M10): the caller's step between W1 and W2 (the aarch64 owner row's move); refused = the stub withdrawn, nothing named
+        #[cfg(target_arch = "aarch64")]
+        let owned = self.owned_mark(src_lba, src_off)?;
+        let (_, dlba, doff) = self.create_in_dir(dst_parent, new_leaf, attr)?;
+        // SR10299: the owned mark goes on the still EMPTY entry, so no cut leaves an owned file's contents under an unmarked name
+        // (the publish below copies the byte with the rest). Refused: the new entry goes again and nothing has moved.
+        #[cfg(target_arch = "aarch64")]
+        if owned {
+            if let Err(e) = self.mark_owned(dlba, doff, true) {
+                let _ = self.mark_dir_deleted_if(dlba, doff, format_83(new_leaf).as_ref(), 0);
+                return Err(e);
+            }
+        }
+        if !at(src_lba, src_off, dlba, doff) { let _ = self.mark_dir_deleted_if(dlba, doff, format_83(new_leaf).as_ref(), 0); return Err(FatError::Io); } // MOVEWIN R2 (M10): the caller's step between W1 and W2 (the aarch64 owner row's move); refused = the stub withdrawn, nothing named
         // 2+3 (R14) in ONE re-entrant DIR hold: re-read the SOURCE (live, its located name, `head`, its size — a swap that
         //    published in between is never copied into a second name), publish head+size into the destination (a transient
         //    duplicate), then mark the source `0xE5` WITHOUT freeing the chain. On a mismatch the fresh destination is marked
@@ -7648,6 +7660,10 @@ impl FatFs {
         if replace::slot_open(src, a.lba, a.off) || replace::slot_open(src, b.lba, b.off) {
             return Err("open");
         }
+        // SR10299: a marked file's row may be on the volume only; one that cannot be read now leaves the pair as it is.
+        let ma = replace::acl_load(self, src, a.lba, a.off, a.first).map_err(|_| "rows-unread")?;
+        let mb = replace::acl_load(self, src, b.lba, b.off, b.first).map_err(|_| "rows-unread")?;
+        let marked = ma == Some(true) || mb == Some(true);
         let mut rows = replace::acl_rows(src, (kept.lba, kept.off), (ret.lba, ret.off));
         // REVIEW-R1 condition 2b: a root/subfolder file pair where only the ROOT slot is owned keeps the root name. A
         // root slot's row is the durable one (the rebuild resolves root names only, LEDGER SO35); moving it onto the
@@ -7663,7 +7679,7 @@ impl FatFs {
         if rows == 0 || rows == 2 {
             replace::rtrace::step(b'm');
             let key = if kept.parent == root_key { Some(resolve_name83(&kept.name)) } else { None };
-            if !replace::acl_move(src, ret.lba, ret.off, kept.lba, kept.off, key.as_deref(), kept.first) {
+            if !replace::acl_move(src, ret.lba, ret.off, kept.lba, kept.off, key.as_deref(), kept.first, marked) {
                 return Err("acl");
             }
         }
@@ -7836,6 +7852,83 @@ impl FatFs {
             }
             b[off..off + 32].copy_from_slice(&raw);
             self.wr_sector(lba, &b)
+        })
+    }
+}
+
+// ── SR10299: the owned mark. FILE-TAIL append: no line above moves. ──
+
+/// The bit of a directory entry's reserved byte 12 that says "this file has an owner row on the native volume". Bits 3
+/// and 4 are the lowercase flags other systems use; this one no system assigns. A rename and a size publish keep it.
+#[cfg(target_arch = "aarch64")]
+const OWNED_MARK: u8 = 0x40;
+/// The same byte: a file laid beside the one it replaces (`bus write`), not in its place yet. The boot looks for it.
+#[cfg(target_arch = "aarch64")]
+const BESIDE_MARK: u8 = 0x20;
+
+#[cfg(target_arch = "aarch64")]
+impl FatFs {
+    /// Does the entry at (`dir_lba`, `dir_off`) carry the owned mark?
+    pub fn owned_mark(&self, dir_lba: u64, dir_off: usize) -> Result<bool, FatError> {
+        self.entry_mark(dir_lba, dir_off, OWNED_MARK)
+    }
+
+    /// Is this a file laid beside another and not in its place yet?
+    pub fn beside_mark(&self, dir_lba: u64, dir_off: usize) -> Result<bool, FatError> {
+        self.entry_mark(dir_lba, dir_off, BESIDE_MARK)
+    }
+
+    /// Mark this entry as laid beside, or take that mark off.
+    pub fn mark_beside(&self, dir_lba: u64, dir_off: usize, on: bool) -> Result<(), FatError> {
+        self.set_entry_mark(dir_lba, dir_off, BESIDE_MARK, on)
+    }
+
+    fn entry_mark(&self, dir_lba: u64, dir_off: usize, bit: u8) -> Result<bool, FatError> {
+        if dir_off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        let mut buf = [0u8; SECTOR_SIZE];
+        self.rd_sector(dir_lba, &mut buf)?;
+        Ok(buf[dir_off + 12] & bit != 0)
+    }
+
+    /// Set or clear the owned mark, a sector RMW under the directory lock. No write when it already reads so.
+    pub fn mark_owned(&self, dir_lba: u64, dir_off: usize, on: bool) -> Result<(), FatError> {
+        self.set_entry_mark(dir_lba, dir_off, OWNED_MARK, on)
+    }
+
+    fn set_entry_mark(&self, dir_lba: u64, dir_off: usize, bit: u8, on: bool) -> Result<(), FatError> {
+        if dir_off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        with_dir_lock_src(self.source, "set_entry_mark", || {
+            let mut buf = [0u8; SECTOR_SIZE];
+            self.rd_sector(dir_lba, &mut buf)?;
+            let was = buf[dir_off + 12];
+            let now = if on { was | bit } else { was & !bit };
+            if now == was {
+                return Ok(());
+            }
+            buf[dir_off + 12] = now;
+            self.wr_sector(dir_lba, &buf)
+        })
+    }
+}
+
+// ── SR10299: an empty file in place. FILE-TAIL append: no line above moves. ──
+
+impl FatFs {
+    /// Make the file at this slot 0 bytes long, IN PLACE: its name, its attributes and its owned mark stay. `Stale` when the
+    /// slot no longer names `first_cluster`. The chain is NOT freed here: the caller frees it after its NAMESPACE hold, unless
+    /// an open descriptor keeps it (a cut between leaves lost clusters, never a live entry over free ones).
+    pub fn empty_located(&self, dir_lba: u64, dir_off: usize, first_cluster: u32) -> Result<(), FatError> {
+        with_dir_lock_src(self.source, "empty_located", || {
+            let mut buf = [0u8; SECTOR_SIZE];
+            self.rd_sector(dir_lba, &mut buf)?;
+            if !replace::slot_entry_is(&buf, dir_off, None, Some(first_cluster)) {
+                return Err(FatError::Stale);
+            }
+            self.write_dir_entry_fields_mtime(dir_lba, dir_off, 0, 0)
         })
     }
 }

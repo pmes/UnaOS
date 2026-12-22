@@ -1,0 +1,228 @@
+MASKEDBIND (SR10299): the reload's own frames, off the ELF of commit 2 (llvm-objdump, stack adjustments per function).
+
+aarch64 (UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1 ./arroyo kernel8)
+     128  fs::unafs::mount_refresh
+     448  UnaFS::reload          (read_block0 is called from here and has returned before the maps are read)
+    1408  UnaFS::reload_under
+    1984  together. Limit 3152 (MEASURE-R1 condition 8).
+     944  load_committed, the first shared frame
+
+x86 (UNAOS_UNAFS=1 ./arroyo esp-x86)
+     136  fs::unafs::mount_refresh
+     432  UnaFS::reload
+    1376  UnaFS::reload_under
+    1944  together. Limit about 4096 (condition 9).
+
+Static: direct calls only, no interrupt frames.
+
+Login and 16 KiB tasks (review 7), aarch64, off UNAOS_WITNESS=1 UNAOS_PIDESK=1 UNAOS_QUARRY=1 UNAOS_WC=1 UNAOS_LOGIN=1
+./arroyo kernel8. One interrupt is 5776 B more and is not in the figures.
+   15936  argon2 (10944 + g_block 4992)
+   20544  keyboot_unwrap down to argon2 (its own frame is 4112)
+   21520  login-submit, the unlock down to argon2: submit_worker 400, compute 576, keyboot_unwrap. With one interrupt 27296.
+   35024  login-submit, the unlock's slot read when a USB rescue raises a notice whose print composites
+   46096  login-submit, the deepest direct road: a new user's row flushed, the same rescue and print. With one interrupt
+          51872. The stack was 32768, is 65536.
+          (The bind itself runs on unafs-bind when the caller has under 64 KiB of room, so its frames are not here.)
+   23728  status_tick (12000 without the desktop). With one interrupt 29504. The stack was 16384, is 32768.
+   23696  bg_poll (11616 without the desktop). Its aarch64 callers run on u7-launch (65536) and render (32768); no 16 KiB
+          task was found that calls it, so no stack was changed for it.
+   21280  serial_line::emit_src: on the desktop build a print may composite on the printer's stack (LEDGER SR10299,
+          QUEUE PRINTSTACK).
+The deepest leg of each is the shaping of an Indic script in a window title; with it left out emit_src is still 20352.
+
+
+PRINTSTACK (SR10335): every kernel task of the aarch64 desktop image, off the ELF (llvm-objdump, direct calls only; calls through a
+pointer are not followed). `left` = stack - deepest road - one interrupt (5776 B). Floor 6144. A kernel task's exit is taken not to
+tear down a user slot. A print's direct draw (boot context, panic) is left out of a task's road, as is the pass `wm::composite`
+now declines on a small stack. x86-only spawns are left out. Not in either image, so not read: the Orin tasks (jd2-*) and vplay's.
+
+  serial print from a task (`serial_line::emit_src` down)   before 21280   after about 3216
+  EL0 kernel stack 48 KiB, deepest syscall read about 25552
+
+IMAGE 1: UNAOS_WITNESS, TESTS_AT_BOOT, CENSUS, PIDESK, QUARRY (code b51be0af7; the two commits after it move no stack)
+  task                     stack   depth    left
+  unafs-rebind             16384    4016    6592
+  capstone                 16384    3808    6800
+  skill-self               16384    3632    6976
+  m6f-verdict              16384    3616    6992
+  preemptoff-stale         16384    3616    6992
+  cap-rw-w                 16384    3600    7008
+  cap-rw-r1                16384    3600    7008
+  cap-rw-r2                16384    3600    7008
+  u5-launch                16384    3584    7024
+  u4-launch                16384    3568    7040
+  m6b-verdict              16384    3536    7072
+  m6d-verdict              16384    3536    7072
+  cap-mtx-a                16384    3520    7088
+  cap-mtx-b                16384    3520    7088
+  cap-cv                   16384    3520    7088
+  eret-verdict             16384    3520    7088
+  demo                     16384    3504    7104
+  cap-chan                 16384    3504    7104
+  m6e-verdict              16384    3488    7120
+  simmer                   16384    3488    7120
+  preemptoff-stale-after   16384    3472    7136
+  skill-victim             16384    3456    7152
+  skill-detach             16384    3456    7152
+  preemptoff-irqmark       16384    3424    7184
+  pm-load                  16384    3408    7200
+  rx-backstop              16384    3248    7360
+  cap-sem                  16384    3248    7360
+  f2-witness-lk            16384    3120    7488
+  busy-a                   16384    3072    7536
+  busy-b                   16384    3072    7536
+  sleeper                  16384    3040    7568
+  prof2-load               16384    1136    9472
+  m6g-loader               32768   17152    9840
+  unafs-bind               16384     688    9920
+  name                     16384     304   10304
+  drain-kat                16384     304   10304
+  f3-witness-lk            16384      64   10544
+  burst-hot                16384      16   10592
+  f2-witness-ul            16384      16   10592
+  f3-witness-ul            16384      16   10592
+  tlb-warm                 16384       0   10608
+  skill-rerun              16384       0   10608
+  spread                   16384       0   10608
+  pm-hi                    16384       0   10608
+  pm-lo                    16384       0   10608
+  pm-canary                16384       0   10608
+  preemptoff-leak          16384       0   10608
+  preemptoff-after         16384       0   10608
+  stormfatw                32768   16368   10624
+  prefs-apply              32768   16288   10704
+  u6b-launch               32768   12960   14032
+  orphan-reaper            32768   10768   16224
+  u6-launch                32768    6352   20640
+  status-tick              32768    3504   23488
+  render                   98304   60720   31808
+  u7-launch                65536   26064   33696
+  input                    65536   23344   36416
+  usb-pump                 65536   23328   36432
+  wall-probe               65536    4384   55376
+  glass                    65536    4320   55440
+  name                     65536     304   59456
+  tests-src                98304   29760   62768
+  play-probe              163840    4384  153680
+  name                    262144     304  256064
+  (`name` is a spawn whose name is an argument.)
+
+IMAGE 2: UNAOS_WITNESS, PIDESK, QUARRY, LOGIN (an earlier build of the branch; stack sizes as at b51be0af7)
+  task                     stack   depth    left
+  unafs-rebind             16384    4016    6592
+  capstone                 16384    3808    6800
+  preemptoff-stale         16384    3696    6912
+  skill-self               16384    3632    6976
+  m6f-verdict              16384    3616    6992
+  cap-rw-w                 16384    3600    7008
+  cap-rw-r1                16384    3600    7008
+  cap-rw-r2                16384    3600    7008
+  u5-launch                16384    3584    7024
+  u4-launch                16384    3568    7040
+  m6b-verdict              16384    3536    7072
+  m6d-verdict              16384    3536    7072
+  cap-mtx-a                16384    3520    7088
+  cap-mtx-b                16384    3520    7088
+  cap-cv                   16384    3520    7088
+  eret-verdict             16384    3520    7088
+  demo                     16384    3504    7104
+  cap-chan                 16384    3504    7104
+  m6e-verdict              16384    3488    7120
+  simmer                   16384    3488    7120
+  preemptoff-stale-after   16384    3472    7136
+  skill-victim             16384    3456    7152
+  skill-detach             16384    3456    7152
+  preemptoff-irqmark       16384    3424    7184
+  pm-load                  16384    3408    7200
+  rx-backstop              16384    3248    7360
+  cap-sem                  16384    3248    7360
+  f2-witness-lk            16384    3104    7504
+  busy-a                   16384    3072    7536
+  busy-b                   16384    3072    7536
+  sleeper                  16384    3040    7568
+  prof2-load               16384    1136    9472
+  unafs-bind               16384     752    9856
+  m6g-loader               32768   16768   10224
+  name                     16384     128   10480
+  drain-kat                16384     128   10480
+  f3-witness-lk            16384      64   10544
+  stormfatw                32768   16432   10560
+  burst-hot                16384      16   10592
+  f2-witness-ul            16384      16   10592
+  f3-witness-ul            16384      16   10592
+  tlb-warm                 16384       0   10608
+  skill-rerun              16384       0   10608
+  spread                   16384       0   10608
+  pm-hi                    16384       0   10608
+  pm-lo                    16384       0   10608
+  pm-canary                16384       0   10608
+  preemptoff-leak          16384       0   10608
+  preemptoff-after         16384       0   10608
+  prefs-apply              32768   16368   10624
+  jobs-scan                32768   13760   13232
+  u6b-launch               32768   13072   13920
+  orphan-reaper            32768   10864   16128
+  u6-launch                32768    5216   21776
+  close-owed               32768    4768   22224
+  input                    65536   37520   22240
+  usb-pump                 65536   37504   22256
+  u7-launch                65536   36688   23072
+  status-tick              32768    3504   23488
+  login-submit             65536   27840   31920
+  render                   98304   39728   52800
+  wall-probe               65536    4368   55392
+  glass                    65536    3920   55840
+  name                     65536     128   59632
+  play-probe              163840    4368  153696
+  name                    262144     128  256240
+
+Raised because the reading was under the floor or the task runs window passes: render 32 -> 96 KiB, input and usb-pump 32 -> 64,
+stormfatw, jobs-scan, close-owed, veil-rebuild 16 -> 32, EL0 kernel stacks and run-image 32 -> 48. status-tick (32 since the first review) is 23488.
+
+THE THIRD ROUND (code 7a2d4367f). Every figure in this file is a LOWER BOUND: a call through a pointer or a trait object is not read,
+except two kinds joined since: `MountTable`'s calls into every `VfsBackend` verb (26 joined on x86, 15 on aarch64), and on x86 calls
+through the GOT (51216 of 51216). The first x86 list here read none of the GOT calls, which is every call main.rs makes, so its depths
+were too low and `render` and `usb-pump` were not on it; it is replaced by this one. A bind is not counted in a task's own depth: with
+under 64 KiB of room it runs on `unafs-bind`.
+
+x86, off the test-zenbook ELF at d1d814372, one interrupt 520 B, held to a floor of 6144 B (the runtime STACKS line's floor stays 1024):
+  task                 before   stack   depth    left
+  render                32768   65536   46928   18088   (a serial-door line that sets a GIF as the wallpaper)
+  usb-pump              32768   49152   34768   13864
+  wall-probe            32768   49152   35032   13600
+  login-submit          32768   49152   32896   15736
+  prtscr-capture        32768   49152   32800   15832
+  dock-launch           16384   49152   31936   16696
+  xhci-poll             16384   49152   31760   16872
+  net-tick              16384   49152   30136   18496
+  flightrec             16384   49152   30120   18512
+  pointerfeel           16384   49152   29976   18656
+  queuesleep            16384   49152   29776   18856
+  u4x-launch            16384   49152   29640   18992
+  setterwedge-replay    16384   49152   29624   19008
+  prefs-apply           32768   49152   28600   20032
+  appquit               16384   49152   28048   20584
+  winmem-flush          16384   49152   27464   21168
+  fatverb-witness       16384   49152   27256   21376
+  bootlist              16384   49152   25080   23552
+  u7x-launch            32768   49152   37656   10976
+  jobs-read             16384   32768   25552    6696
+  jobs-scan             16384   32768   25528    6720
+  geode                 16384   32768   25120    7128
+  bootlog-flush         16384   32768   24800    7448
+  unafslock-read        16384   32768   24152    8096
+  vugres-park, park2    16384   32768   20568   11680
+  paygo-take            16384   32768   20424   11824
+  perfhud               16384   32768   20352   11896
+  gatesteal-drive       16384   32768   20032   12216
+  selfhost-witness      16384   32768   19176   13072
+  render-watch and the four other watch tasks
+                        16384   32768   14288   17960
+  dock-trash            32768   32768   25112    7136   (not raised)
+  unafslock-death       16384   16384   19840   -3976   (not raised: it dies in its guard page on purpose)
+
+aarch64, Orin image (UNAOS_UNAFS and the image line's other knobs, code 7251bad68 with 184362137): `jd2-console` 37184 B by a click on
+the login form that unlocks the volume; it had 16 KiB, or 32 with `deskcascade`, and has 64 now (22576 left). `orin-render` 29840 of 98304.
+`jobs-scan` 20896, 32 -> 48 KiB. `bootlist` 20448, 16 -> 48. Pi: `prefs-apply` 25920 when a bind was still counted, 20880 without,
+32 -> 48. `m6g-loader` 32 -> 48. vplay's tasks are in no image read, so not read.

@@ -52,12 +52,13 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use super::stackguard::{AP_STACKS, AP_STRIDE};
 use super::{cache, exceptions, gic, percpu, sched, timer};
 
 /// Per-core slot cap for the static arrays (stacks, `CORE_READY`, the enumeration buffer). The Orin
 /// build sizes it to 8 (covers the Nano's 6 cores + headroom, matching `percpu::NUM_CPUS`); QEMU `virt`
 /// keeps 4 (its `-smp 4`). It is `tegra`-gated rather than a flat 8 so the `virt` binary — and thus the
-/// virt-GICv2 serial log — stays **byte-identical** to baseline (the 64 KiB-per-slot `SECONDARY_STACKS`
+/// virt-GICv2 serial log — stays **byte-identical** to baseline (the 64 KiB-per-slot `AP_STACKS`
 /// array would otherwise grow the BSS by 256 KiB and shift every address printed after it). The number
 /// of cores actually brought up is discovered at runtime (redistributor enumeration) and is ≤ this;
 /// unused slots are zeroed BSS. Core 0 is always the BSP.
@@ -112,16 +113,6 @@ static BSP_AFFINITY: AtomicU32 = AtomicU32::new(0);
 static AFF_BY_INDEX: [AtomicU32; MAX_CORES] = [const { AtomicU32::new(0) }; MAX_CORES];
 static N_CORES_PUB: AtomicU32 = AtomicU32::new(0);
 
-/// One secondary's boot/idle stack (64 KiB). AArch64 SP must stay 16-aligned; `align(16)` + a
-/// power-of-two size guarantee it. Lives in BSS (zeroed by the loader). Slot 0 is unused (the BSP has
-/// the firmware's stack); each secondary takes the slot for its **linear index**, computed by
-/// `_secondary_start_virt` from the PSCI context id in x0.
-const SEC_STACK_SIZE: usize = 0x1_0000; // 64 KiB
-#[repr(C, align(16))]
-struct SecStack([u8; SEC_STACK_SIZE]);
-static mut SECONDARY_STACKS: [SecStack; MAX_CORES] =
-    [const { SecStack([0; SEC_STACK_SIZE]) }; MAX_CORES];
-
 /// The BSP's live EL2 state a secondary must replay to run the same identity map with FP enabled and
 /// under the same translation regime. Captured once by `capture_secondary_ctx`, cleaned to the Point of
 /// Coherency, then read by each secondary with its **MMU off** (non-cacheable, straight from PoC —
@@ -170,8 +161,8 @@ core::arch::global_asm!(
         adrp  x1, {stacks}
         add   x1, x1, #:lo12:{stacks}
         mov   x2, #({size} >> 12)
-        lsl   x2, x2, #12            // x2 = SEC_STACK_SIZE
-        madd  x3, x19, x2, x1        // x3 = &SECONDARY_STACKS + index*size
+        lsl   x2, x2, #12            // x2 = AP_STRIDE
+        madd  x3, x19, x2, x1        // x3 = &AP_STACKS + index*size
         add   x3, x3, x2             //   + size  => top of this core's stack
         mov   sp, x3
         // The whole replay below is EL2 (the BSP's regime; SEC_CTX holds *_EL2 registers). PSCI wakes a
@@ -194,10 +185,10 @@ core::arch::global_asm!(
     1:  wfe
         b     1b
     "#,
-    stacks = sym SECONDARY_STACKS,
+    stacks = sym AP_STACKS,
     sec_ctx = sym SEC_CTX,
     entry = sym __secondary_rust_virt,
-    size = const SEC_STACK_SIZE,
+    size = const AP_STRIDE,
     hcr_off = const core::mem::offset_of!(SecondaryCtx, hcr),
     cptr_off = const core::mem::offset_of!(SecondaryCtx, cptr),
 );
@@ -280,12 +271,15 @@ extern "C" fn __secondary_rust_virt(_advisory: u64) -> ! {
         }
     }
     let core = derived; // linear index; indexes the stack / per-CPU block / CORE_READY slot
+    // Per-CPU block reachable via TPIDR_EL2, indexed by the linear core id (the IPI handler resolves its counter
+    // through this). Before the vectors (STACKGUARDPAGE, SR10306): the fault entry finds its stack through TPIDR.
+    percpu::init(core);
     // Per-core VBAR_EL2 (+ HCR_EL2 IMO/FMO/AMO so a physical IRQ taken at EL2 targets EL2) — matches the
     // BSP; installed before IRQs are unmasked.
     exceptions::install();
-    // Per-CPU block reachable via TPIDR_EL2, indexed by the linear core id (the IPI handler resolves its
-    // counter through this).
-    percpu::init(core);
+    // STACKGUARDPAGE (SR10306): this core's own EL2 map has no VMID, but a `tlbi aside1is` or `vaae1is` it issues acts on
+    // the VMID in its VTTBR_EL2: a kernel task here builds program slots (`bg` from a shell job) and tears them down.
+    unsafe { super::mmu_wxn::zero_vmid_at_el2() };
     // This core's GICv3 redistributor (wake + banked Group 1) and its system-register CPU interface —
     // both banked, so the BSP's setup does not cover them. `init_secondary_v3` resolves THIS core's
     // redistributor by matching its MPIDR affinity against GICR_TYPER (the Tegra234 GICR base + stride
@@ -299,6 +293,7 @@ extern "C" fn __secondary_rust_virt(_advisory: u64) -> ! {
         core,
         gic::this_affinity()
     );
+    super::stackguard::check_here();
     // Publish readiness AFTER everything above (Release pairs with the BSP's Acquire): the BSP only
     // sends a BSP → AP ping once this core can actually take it.
     CORE_READY[core].store(true, Ordering::Release);
@@ -369,6 +364,7 @@ extern "C" fn __secondary_rust_virt(_advisory: u64) -> ! {
             stamped,
             sched::el1_core_mask()
         );
+        super::stackguard::check_here();
     }
     timer::arm_this_core_ap();
     // ORIN-APSRUN witness 1 of 2 — THIS core's own periodic CNTP is armed, and the line says at which
@@ -507,6 +503,9 @@ fn capture_secondary_ctx() {
         core::arch::asm!("mrs {}, SCTLR_EL2", out(reg) sctlr, options(nomem, nostack, preserves_flags));
         core::arch::asm!("mrs {}, CPTR_EL2", out(reg) cptr, options(nomem, nostack, preserves_flags));
         core::arch::asm!("mrs {}, HCR_EL2", out(reg) hcr, options(nomem, nostack, preserves_flags));
+        // STACKGUARDPAGE (SR10306): on virt the others do not take the firmware's map, which has no guard pages, but ours.
+        #[cfg(not(feature = "tegra"))]
+        let (mair, tcr, ttbr0, sctlr) = super::boot_virt::el2_regime(hcr, sctlr).unwrap_or((mair, tcr, ttbr0, sctlr));
         core::ptr::write_volatile(
             &raw mut SEC_CTX,
             SecondaryCtx { mair, tcr, ttbr0, sctlr, cptr, hcr },
@@ -577,7 +576,7 @@ fn wait_until(deadline: u64, mut cond: impl FnMut() -> bool) -> bool {
 /// then capture the EL2 regime and publish it — and the secondary stacks — for the MMU-off consumers.
 ///
 /// The secondaries read `SEC_CTX` with their MMU OFF (non-cacheable), so it is cleaned to PoC;
-/// `SECONDARY_STACKS` is clean+invalidated so the loader's *cacheable* BSS-zero lines can't later
+/// `AP_STACKS` is clean+invalidated so the loader's *cacheable* BSS-zero lines can't later
 /// evict-clobber a secondary's MMU-off stack writes (a no-op in QEMU, load-bearing on metal). Both
 /// complete (`dsb sy`) before the first `CPU_ON`.
 #[inline(always)]
@@ -586,10 +585,7 @@ fn publish_secondary_ctx(bsp_aff: u32) {
     gic::enable_sgi(IPI_SGI);
     capture_secondary_ctx();
     cache::clean_range(&raw const SEC_CTX as usize, core::mem::size_of::<SecondaryCtx>());
-    cache::clean_invalidate_range(
-        &raw const SECONDARY_STACKS as usize,
-        core::mem::size_of::<[SecStack; MAX_CORES]>(),
-    );
+    super::stackguard::clean_ap_stacks();
 }
 
 /// Publish the linear-index → affinity table BEFORE any `CPU_ON`, so a woken secondary can recover its
@@ -1093,7 +1089,7 @@ pub fn start_secondaries(dtb_addr: u64, dtb_size: usize, ram_gib_mask: u64) {
 //
 // The SMP-6 legs 21/23 wake cores into the REAL `_secondary_start_virt` entry (the last untested
 // difference vs the acquitted `smpprobe.rs` replica). The real path consumes this module's private
-// publication state (`SEC_CTX`, `SECONDARY_STACKS`, `AFF_BY_INDEX`/`N_CORES_PUB`, `BSP_AFFINITY`)
+// publication state (`SEC_CTX`, `AP_STACKS`, `AFF_BY_INDEX`/`N_CORES_PUB`, `BSP_AFFINITY`)
 // and reports online via the private `CORE_READY` — so the probe needs EXACTLY two things from this
 // module: (a) a publish-only entry that performs the same pre-`CPU_ON` publication
 // the `tegrasmp` `start_secondaries` does (ctx capture + table publication + cache maintenance — it issues
@@ -1118,10 +1114,7 @@ pub fn probe_publish_real_path(aff_by_index: &[u32]) -> u64 {
     gic::enable_sgi(IPI_SGI);
     capture_secondary_ctx();
     cache::clean_range(&raw const SEC_CTX as usize, core::mem::size_of::<SecondaryCtx>());
-    cache::clean_invalidate_range(
-        &raw const SECONDARY_STACKS as usize,
-        core::mem::size_of::<[SecStack; MAX_CORES]>(),
-    );
+    super::stackguard::clean_ap_stacks();
     for (idx, &aff) in aff_by_index.iter().take(n_cores).enumerate() {
         AFF_BY_INDEX[idx].store(aff, Ordering::Relaxed);
     }
@@ -1191,7 +1184,7 @@ pub fn probe_core_online(idx: usize) -> bool {
 //
 //   … enumerated core 5 …   then RAS   The publication block itself died. Nothing to do with an AP:
 //                                      no `CPU_ON` was ever issued. Suspect the `DC CIVAC` sweep over
-//                                      `SECONDARY_STACKS` or `capture_secondary_ctx`. REFUTES H1.
+//                                      `AP_STACKS` or `capture_secondary_ctx`. REFUTES H1.
 //   `:P:`                   then RAS   Publication survived; the very first `CPU_ON` SMC did not
 //                                      return. The fault is inside PSCI/ATF or in the SMC path, on
 //                                      the BSP. NOT our AP entry code. REFUTES H1.

@@ -148,7 +148,8 @@ pub fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     retry_busy(|| sys(next::SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64))
 }
 
-/// Read a whole file (or its first `out.len()` bytes from `offset`) through `f`: bytes read or -errno.
+/// Read a whole file (or its first `out.len()` bytes from `offset`) through `f`: bytes read or -errno. A refusal part way
+/// is the refusal, never a shorter file (SR10299).
 /// `path` is absolute for [`Files::Path`], home-relative for [`Files::Open`].
 pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     match f {
@@ -264,6 +265,17 @@ pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req
             done as i64
         }
         Files::None(e) => e,
+    }
+}
+
+/// Is there no such file? `Ok(true)` only when the volume said ENOENT; a refusal (a busy disk) is `Err`, and nothing may
+/// be created over that name (SR10299).
+pub fn absent(f: Files, path: &[u8]) -> Result<bool, i64> {
+    let mut one = [0u8; 1];
+    match read(f, path, 0, &mut one) {
+        r if r == ENOENT => Ok(true),
+        r if r < 0 => Err(r),
+        _ => Ok(false),
     }
 }
 

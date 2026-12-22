@@ -4813,7 +4813,7 @@ fn owedtail_emit() {
     );
 }
 
-pub fn composite() { let _lag = crate::video::lag::pass(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _k2p = k2p::Flush; if let Some(term) = super::panel_refuse_term() { super::note_panel_write_refused(super::REFUSE_TIER_PASS, term, "wm::composite"); return; } // PANELREFUSE Tier 1 — THE WHOLE PASS DECLINES once the machine is dying. Sited at the TOP OF THE FUNCTION, above the arch split on the two lines below, and that siting is the design's central finding rather than convenience: `composite_pass_half` calls `strip::compose_all` AFTER `composite_inner` returns, and the furniture (dock/menubar/crystal) reaches the glass through its OWN blocking `*WRITER.lock()` without ever consulting `panel_snapshot`. A refusal placed at `panel_snapshot` instead would therefore produce a PARTIAL PAINT — windows suppressed, furniture stamped across the panic backdrop — a screen state no boot has ever produced and no capture in the corpus describes. Refusing above the fork declines `composite_once` -> `composite_pass_half` -> `composite_inner` AND `strip::compose_all` in one place, on both arches: the non-x86 arm below is a bare `composite_once()` with no gate and no decline path of its own, so a check inside the x86 `COMP_GATE` block would leave aarch64 uncovered. It takes NO gate (this is before `COMP_GATE`), holds nothing, clears nothing, and deliberately does NOT set `COMP_PENDING` — nothing is coming to service the damage, and arming a re-drive on a dying machine is a futile wake, not tidiness. Damage stays on the table. LOCKFIX: two atomic loads, no acquire of any kind, so a refused pass cannot leak a hold into a preemption. ⚠ SAME-LINE fold, line-NEUTRAL — `wm.rs` is ~21k lines and a line added here would renumber every panic `Location` below it; the reviewing seat required that cost be CHOSEN, and this is the choice not to pay it. Idiom: `video/fbcon.rs`'s `⚠ SAME-LINE fold` markers. K2P (B671): `_k2p` prints the input-to-photon lines after the pass and its gate (file tail), same-line fold, code before the comment.
+pub fn composite() { let _lag = crate::video::lag::pass(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _k2p = k2p::Flush; if let Some(term) = super::panel_refuse_term() { super::note_panel_write_refused(super::REFUSE_TIER_PASS, term, "wm::composite"); return; } #[cfg(target_arch = "aarch64")] if small_stack_declines() { return; } // PANELREFUSE Tier 1 — THE WHOLE PASS DECLINES once the machine is dying. Sited at the TOP OF THE FUNCTION, above the arch split on the two lines below, and that siting is the design's central finding rather than convenience: `composite_pass_half` calls `strip::compose_all` AFTER `composite_inner` returns, and the furniture (dock/menubar/crystal) reaches the glass through its OWN blocking `*WRITER.lock()` without ever consulting `panel_snapshot`. A refusal placed at `panel_snapshot` instead would therefore produce a PARTIAL PAINT — windows suppressed, furniture stamped across the panic backdrop — a screen state no boot has ever produced and no capture in the corpus describes. Refusing above the fork declines `composite_once` -> `composite_pass_half` -> `composite_inner` AND `strip::compose_all` in one place, on both arches: the non-x86 arm below is a bare `composite_once()` with no gate and no decline path of its own, so a check inside the x86 `COMP_GATE` block would leave aarch64 uncovered. It takes NO gate (this is before `COMP_GATE`), holds nothing, clears nothing, and deliberately does NOT set `COMP_PENDING` — nothing is coming to service the damage, and arming a re-drive on a dying machine is a futile wake, not tidiness. Damage stays on the table. LOCKFIX: two atomic loads, no acquire of any kind, so a refused pass cannot leak a hold into a preemption. ⚠ SAME-LINE fold, line-NEUTRAL — `wm.rs` is ~21k lines and a line added here would renumber every panic `Location` below it; the reviewing seat required that cost be CHOSEN, and this is the choice not to pay it. Idiom: `video/fbcon.rs`'s `⚠ SAME-LINE fold` markers. K2P (B671): `_k2p` prints the input-to-photon lines after the pass and its gate (file tail), same-line fold, code before the comment.
     #[cfg(not(target_arch = "x86_64"))]
     comp_gate_pass(); // COMPGATE — NO LONGER A BARE PASS. The non-x86 arm now runs under this module's own gate: a second entrant on any core FOLDS (its damage stays on the table and is serviced by the holder's re-run) or WAITS bounded, and can never reach `draw_window`'s direct, unclipped, per-pixel front-buffer path. The gate, its preemption hold, its witnesses and its nested-present fixture are at the FILE TAIL — see the COMPGATE ledger there for the mechanism (`decl_lock=73` is same-core re-entrancy by construction, because `STAGE` is per core) and for why the hold is a switch decline rather than an interrupt mask. ⚠ SAME-LINE fold, line-NEUTRAL, on the identical argument the PANELREFUSE fold above states: `wm.rs` is ~25k lines and a line added here renumbers every panic `Location` below it. x86 is untouched — the arm below is byte-for-byte what it was.
     #[cfg(target_arch = "x86_64")]
@@ -23357,14 +23357,26 @@ fn retile_selftest() {
     // four rows up, inside the frame, and the leg reported `painted=false live=false` against a
     // compositor that was painting correctly. The x term was right all along (`+ BORDER` explicit).
     let (bx0, by0) = (before.0 + BORDER(), before.1 + TITLE_H() + BORDER());
-    let painted = read(bx0 + 1, by0 + 1) == b_col;
+    // SR10335: a pass that finds the compositor busy folds into the holder's next round, so its paint lands a little later:
+    // look for up to 250 ms, and print how long it took.
+    let settles = |x: usize, y: usize| {
+        let t0 = crate::arch::ms();
+        loop {
+            let (hit, ms) = (read(x, y) == b_col, crate::arch::ms().saturating_sub(t0));
+            if hit || ms > 250 {
+                return (hit, ms);
+            }
+            core::hint::spin_loop();
+        }
+    };
+    let (painted, paint_ms) = settles(bx0 + 1, by0 + 1);
 
     close(wa);
 
     let after = info_box(wb).unwrap_or(before);
     let moved = after != before;
     // The survivor still reaches the panel at its NEW box...
-    let live_ok = read(after.0 + BORDER() + 1, after.1 + TITLE_H() + BORDER() + 1) == b_col;
+    let (live_ok, live_ms) = settles(after.0 + BORDER() + 1, after.1 + TITLE_H() + BORDER() + 1);
     // ...and its OLD box is RECLAIMED. Three points inside the abandoned content area — desktop
     // where the desktop still owns them, and provably no longer B's paint where furniture does.
     // FURNITURE-OCC: see [`vacated_points`] for why that is the same rule stated for a panel that
@@ -23374,10 +23386,10 @@ fn retile_selftest() {
     let ghost_free = !moved || reclaimed;
     let ok = painted && live_ok && ghost_free;
     serial_println!(
-        "[wc-j] retile survivor={} moved={} painted={} live={} old_desktop={} ({}/3) -> {} covered={}",
+        "[wc-j] retile survivor={} moved={} painted={} live={} old_desktop={} ({}/3) -> {} covered={} paint_ms={} live_ms={}",
         wb, moved, painted, live_ok, ghost_free, clean,
         if ok { "PASS" } else { "FAIL" },
-        covered
+        covered, paint_ms, live_ms
     );
     close(wb);
 }
@@ -33690,7 +33702,7 @@ fn close_owed_host() -> bool {
 fn close_owed_host() -> bool {
     match crate::arch::sched::worker_cpu_apart() {
         Some(cpu) => {
-            let _ = crate::arch::sched::spawn("close-owed", close_owed_task, 0, cpu);
+            let _ = crate::arch::sched::spawn_stack("close-owed", close_owed_task, 0, cpu, crate::arch::sched::DEEP_STACK_SIZE); // SR10335: 5,840 B left of 16 KiB
             true
         }
         None => false,
@@ -34125,4 +34137,39 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
         t.push((owner, g, m));
     }
     prev
+}
+
+// ── PRINTSTACK (LEDGER SR10335): a pass is not run on a stack that cannot hold it. FILE-TAIL append: no line above moves. ──
+
+/// What a pass needs below its caller on aarch64: 19,600 B by direct calls, one interrupt (5,776 B) and the floor
+/// (`stacks::FLOOR`, 6,144 B), rounded up.
+#[cfg(target_arch = "aarch64")]
+const PASS_ROOM: u64 = 32 * 1024;
+
+#[cfg(target_arch = "aarch64")]
+static PASS_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// `true`: this task has less than [`PASS_ROOM`] left, so the pass is left to the `glass` task (64 KiB), which runs it
+/// within its nap. As in a folded pass nothing was cleared: every damage flag is still on the table. With no `glass` task
+/// to do it (early boot, a one-core machine), or outside a task, the pass runs here as before.
+#[cfg(target_arch = "aarch64")]
+fn small_stack_declines() -> bool {
+    let here = 0u8;
+    let sp = &here as *const u8 as u64;
+    let small = crate::arch::without_interrupts(crate::arch::sched::current_stack_bounds)
+        .is_some_and(|(base, top)| sp >= base && sp < top && sp - base < PASS_ROOM);
+    if !small || !super::fbcon::glass_live() {
+        return false;
+    }
+    super::cursor::owe_repaint();
+    PASS_OWED.store(true, core::sync::atomic::Ordering::Release);
+    true
+}
+
+/// The `glass` task's half: one pass for all that were declined since its last look.
+#[cfg(target_arch = "aarch64")]
+pub(super) fn composite_owed() {
+    if PASS_OWED.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        composite();
+    }
 }

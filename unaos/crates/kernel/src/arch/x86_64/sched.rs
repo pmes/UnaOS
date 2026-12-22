@@ -168,7 +168,10 @@ pub const STACK_POISON: u8 = 0xAB;
 /// ran past it both print `high=<size> of <size>`. 15600 is unsaturated and is therefore a real
 /// depth; any FUTURE reading at the size is a floor, and the answer to one is a bigger number plus
 /// the guard's own verdict, never a re-argued guess off a pegged instrument.
-pub const RENDER_PATH_STACK_SIZE: usize = 32 * 1024;
+///
+/// X86STACKPAPER (SR10335): 64 KiB. The numbers above are of ordinary passes; the deepest road by calls is 46,560 B (a line from
+/// the serial door that sets a GIF as the wallpaper).
+pub const RENDER_PATH_STACK_SIZE: usize = 64 * 1024;
 
 /// Preemption quantum, in local-APIC timer ticks. After this many ticks a running task is
 /// preempted and rotated to the back of its run queue. Small so round-robin sharing is visible.
@@ -2493,7 +2496,7 @@ fn spawn_inner_with(
 /// Create a fire-and-forget kernel thread at `priority` on `target_cpu`. The task runs `entry(arg)`
 /// and is freed when `entry` returns; there is no way to wait for it (use `spawn_joinable` for that).
 pub fn spawn(name: &'static str, entry: fn(usize), arg: usize, target_cpu: usize, priority: u8) {
-    spawn_inner(name, entry, arg, target_cpu, priority, TASK_STACK_SIZE, None, None);
+    spawn_inner(name, entry, arg, target_cpu, priority, spawn_stack_size(name), None, None);
 }
 
 /// RENDSTACK — [`spawn`] with a CALLER-SIZED kernel stack: the x86 twin of aarch64's `spawn_stack`,
@@ -9310,7 +9313,8 @@ pub fn spawn_joinable_stack(
 // (one size table for both arches). At the tail: no line above moves.
 
 /// PUMPSTACK — the x86 usb-pump's USABLE stack span (the x86 twin of main.rs's aarch64 `PUMP_PATH_STACK_SIZE`).
-pub const PUMP_PATH_STACK_SIZE: usize = 32 * 1024;
+/// X86STACKPAPER (SR10335): 48 KiB; its deepest road by calls is 33,416 B (a notice's click that opens the file browser).
+pub const PUMP_PATH_STACK_SIZE: usize = STORE_STACK_SIZE;
 
 /// PUMPSTACK — `(name, lifetime high-water, usable size)` of the task CURRENT on this core: RENDSTACK's
 /// [`stack_high_water`] reading, one more caller (`tests::run`'s per-fixture `[tests] fixture=` line). Read with
@@ -10454,7 +10458,7 @@ pub fn singleton_restarts() -> u32 {
 /// UNLOCKSTACK — the Dock's one-shot Trash read (`video/dock.rs` `trash_read_off_pump`); numbers in the block above.
 pub const DOCK_TRASH_STACK_SIZE: usize = 32 * 1024;
 /// UNLOCKSTACK — the flight-recorder worker (`flight_recorder.rs` `worker::spawn_worker`); numbers in the block above.
-pub const FLIGHTREC_STACK_SIZE: usize = 32 * 1024;
+pub const FLIGHTREC_STACK_SIZE: usize = STORE_STACK_SIZE; // X86STACKPAPER (SR10335): 28,792 B by direct calls
 
 // STACKHIGH (witness): `:: STACKHIGH: task=<name> size=<n> high=<n> margin=<n> -> ok|FAIL ::` on `tests stackhigh`, for
 // render / dock-trash / flightrec always (`unseen` when never sampled), `unafs-bind` (BINDSTACKHIGH's reading), and
@@ -10643,4 +10647,53 @@ fn hid_wait_tick(cpu: usize, raw: *const Task) {
         let t = unsafe { &*raw };
         (t.name, t.id)
     });
+}
+
+// ── X86STACKPAPER (LEDGER SR10335): the tasks whose deepest road by direct calls does not fit 16 KiB. FILE-TAIL append. ──
+// Read off the test-zenbook ELF (docs/dev/evidence/wave36-local/maskedbind/frames.txt). Each keeps 6,144 B below that road and one
+// interrupt (520 B). The figures are LOWER bounds: calls through a pointer are not followed, `MountTable`'s to its backends excepted.
+
+/// For a task that can reach the preferences store or the disks from deep inside a window or shell call.
+pub const STORE_STACK_SIZE: usize = 48 * 1024;
+
+/// The tasks spawned through plain [`spawn`] that need more than [`TASK_STACK_SIZE`]: name, stack, deepest road read.
+const DEEP_TASKS: &[(&str, usize, usize)] = &[
+    ("xhci-poll", STORE_STACK_SIZE, 30_744),
+    ("dock-launch", STORE_STACK_SIZE, 30_720),
+    ("net-tick", STORE_STACK_SIZE, 28_904),
+    ("queuesleep", STORE_STACK_SIZE, 28_840),
+    ("u4x-launch", STORE_STACK_SIZE, 28_672),
+    ("pointerfeel", STORE_STACK_SIZE, 28_664),
+    ("setterwedge-replay", STORE_STACK_SIZE, 28_624),
+    ("appquit", STORE_STACK_SIZE, 27_096),
+    ("winmem-flush", STORE_STACK_SIZE, 26_328),
+    ("fatverb-witness", STORE_STACK_SIZE, 26_232),
+    ("jobs-read", 32 * 1024, 25_000),
+    ("jobs-scan", 32 * 1024, 24_752),
+    ("geode", 32 * 1024, 24_440),
+    ("bootlog-flush", 32 * 1024, 24_296),
+    ("unafslock-read", 32 * 1024, 23_952),
+    ("selfhost-witness", 32 * 1024, 19_120),
+    ("perfhud", 32 * 1024, 20_432),
+    ("vugres-park", 32 * 1024, 20_528),
+    ("vugres-park2", 32 * 1024, 20_528),
+    ("paygo-take", 32 * 1024, 20_256),
+    ("gatesteal-drive", 32 * 1024, 20_112),
+    ("render-watch", 32 * 1024, 14_376),
+    ("pump-watch", 32 * 1024, 14_056),
+    ("tests-watch", 32 * 1024, 13_400),
+    ("bootwatch", 32 * 1024, 13_272),
+    ("console-watch", 32 * 1024, 12_984),
+];
+const _: () = {
+    let mut i = 0;
+    while i < DEEP_TASKS.len() {
+        assert!(DEEP_TASKS[i].1 >= DEEP_TASKS[i].2 + 520 + 6_144);
+        i += 1;
+    }
+};
+
+/// The stack [`spawn`] gives the task `name`.
+fn spawn_stack_size(name: &str) -> usize {
+    DEEP_TASKS.iter().find(|t| t.0 == name).map_or(TASK_STACK_SIZE, |t| t.1)
 }

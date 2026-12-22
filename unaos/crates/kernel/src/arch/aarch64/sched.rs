@@ -21,6 +21,7 @@
 //     Like the SGI IPIs, timer delivery is metal-only (QEMU won't deliver it), so on QEMU the APs
 //     run their demo tasks to completion sequentially and on the Pi they interleave (preemption).
 
+use super::kstack::KStack;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -38,7 +39,7 @@ use super::percpu::{self, NUM_CPUS};
 use super::timer;
 
 /// Per-thread kernel stack. 16 KiB matches the x86 scheduler.
-const TASK_STACK_SIZE: usize = 16 * 1024; const STACK_REDZONE: usize = 1024; const STACK_HIGHGUARD: usize = 512; const GUARD_FILL: u8 = 0x5A; static GUARD_LO_REPORTS: AtomicU32 = AtomicU32::new(0); static GUARD_HI_REPORTS: AtomicU32 = AtomicU32::new(0); static GUARD_LO_LAST: AtomicU64 = AtomicU64::new(u64::MAX); static GUARD_HI_LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+const TASK_STACK_SIZE: usize = 16 * 1024; const STACK_REDZONE: usize = super::kstack::ABSORBER; const STACK_HIGHGUARD: usize = super::kstack::HIGH_GUARD; const GUARD_FILL: u8 = 0x5A; static GUARD_LO_REPORTS: AtomicU32 = AtomicU32::new(0); static GUARD_HI_REPORTS: AtomicU32 = AtomicU32::new(0); static GUARD_LO_LAST: AtomicU64 = AtomicU64::new(u64::MAX); static GUARD_HI_LAST: AtomicU64 = AtomicU64::new(u64::MAX);
 
 // =============================================================================================
 // U7STK — the kernel-stack HIGH-WATER instrument (PARITY §6.1b).
@@ -332,9 +333,8 @@ pub struct Task {
     state: AtomicU8,
     /// Saved stack pointer — the whole callee-saved context `switch_context` built lives on the stack.
     ctx_sp: u64,
-    /// Owns the stack memory; freed when the Box is dropped on the Finished path.
-    #[allow(dead_code)]
-    stack: Box<[u8]>,
+    /// Owns the stack memory: a pool slot, or a heap slab when the pool is full. Given back when the Box is dropped.
+    stack: KStack,
     entry: fn(usize),
     arg: usize,
     /// Logical CPU this task is pinned to. Tasks never migrate, so a woken task always returns to
@@ -1875,6 +1875,8 @@ pub const CPU_AUTO: usize = usize::MAX;
 /// Cores registered as online + scheduling (the `CPU_AUTO` placement candidate set). Set by
 /// `mark_online` when the BSP releases an AP into `run`; never cleared (a core stays a candidate).
 static ONLINE_MASK: [AtomicBool; NUM_CPUS] = [const { AtomicBool::new(false) }; NUM_CPUS];
+/// STACKGUARDPAGE (SR10306): does `cpu` run a dispatch loop?
+pub fn dispatches(cpu: usize) -> bool { ONLINE_MASK.get(cpu).is_some_and(|m| m.load(Ordering::Acquire)) }
 
 /// Round-robin cursor for `CPU_AUTO` tie-breaking: when several online cores share the minimum load,
 /// the scan starts at a rotating offset so consecutive auto-placements fan out instead of stacking.
@@ -3658,13 +3660,11 @@ fn spawn_inner(
 ) -> u64 {
     let cpu = pick_cpu(requested_cpu);
     assert!(cpu < NUM_CPUS, "spawn: cpu out of range");
-    let mut stack: Box<[u8]> = alloc::vec![0u8; stack_bytes + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
-    // U7STK: paint before the initial frame is laid down, so `stk_probe`'s low-end scan measures
-    // real touched depth rather than the allocator's zero fill. Witness-gated (see STACK_POISON).
-    #[cfg(feature = "witness")]
-    stack.fill(STACK_POISON);
+    // U7STK: painted by `KStack::new` before the initial frame is laid down (witness; zeroed without it), so
+    // `stk_probe`'s low-end scan measures real touched depth. See STACK_POISON.
+    let mut stack = KStack::new(name, stack_bytes);
     let ctx_sp = build_initial_frame(&mut stack, task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_task(id, name);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id); crate::prof::note_task(id, name);
     let task = Box::new(Task {
         id,
         name,
@@ -3742,6 +3742,10 @@ pub fn spawn(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) -> u6
 /// (`stacks::FLOOR`), which 16 KiB does not hold. The worst of them leaves 13392 B here (24 KiB left 5200, under the floor).
 pub const DEEP_STACK_SIZE: usize = 32 * 1024;
 
+/// PRINTSTACK (LEDGER SR10335) — 64 KiB, for a task that runs window passes on its own stack: `wm::composite` runs in
+/// place only with 32 KiB left below its caller (`wm::PASS_ROOM`), else the `glass` task runs it.
+pub const PASS_STACK_SIZE: usize = 64 * 1024;
+
 /// U7STK — like `spawn`, but with a caller-sized kernel stack instead of the blanket
 /// [`TASK_STACK_SIZE`]. For the ONE task whose measured high-water does not fit 16 KiB: the fixture
 /// cascade's `u7-launch`, whose entry (`syscall::u7_launcher`) is a straight-line chain of ~47
@@ -3812,11 +3816,10 @@ pub fn spawn_user(name: &'static str, user_entry: u64, user_sp: u64, cpu: usize)
 /// STACKFIX (LEDGER SR10277) — the KERNEL stack of an EL0 task (its syscalls and exceptions run on it): 32 KiB, the size
 /// `run`'s programs already had (`RUN_IMAGE_KSTACK_SIZE`), not the kernel tasks' 16. The syscall handler's deepest chain
 /// off the ELF WITHOUT a UnaFS bind (direct calls) is 21488 B; a syscall runs masked, so no interrupt lands on top of it:
-/// about 11 KB left, 8.8 KB with the indirect calls counted (2448 B on `m6g-loader`'s same image-load path). A syscall that
-/// has to BIND the volume does not fit the rule at `fs::unafs::BIND_STACK`: it binds here, `why=masked`. An unkeyed bind
-/// leaves about 1 to 3 KB; a passphrase-keyed one needs about 41.8 KB and overruns into the heap (QUEUE MASKEDBINDSTACK). On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
+/// with the trait calls and the vector counted 25552 B, so 7216 B left. A syscall never BINDS the volume
+/// (`fs::unafs::BIND_STACK`, MASKEDBIND SR10299); the reload it may run instead needs 22400 B and its own two frames. On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
 #[cfg(feature = "aarch64_el0")]
-const EL0_KSTACK_SIZE: usize = 32 * 1024;
+const EL0_KSTACK_SIZE: usize = 48 * 1024; // PRINTSTACK (SR10335): 32 KiB for the pass a present runs in place (`wm::PASS_ROOM`), 16 for the syscall above it
 
 /// Like `spawn_user`, but the task runs in its OWN per-task address space (M6d): `user_ttbr0` is the
 /// slot root `slot_l1_pa | (asid << 48)` from `boot::slot_ttbr0`. `dispatch_next` installs it on
@@ -3886,14 +3889,11 @@ fn spawn_user_inner(
     assert!(cpu < NUM_CPUS, "spawn_user: cpu out of range");
     // BG-SPREAD witness aid — record the decision so the caller can read back where its task landed.
     LAST_USER_PLACEMENT.store(cpu, Ordering::Release);
-    let mut stack: Box<[u8]> = alloc::vec![0u8; stack_bytes + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
-    // EL0STK: paint before the initial frame is laid down — the same U7STK instrument `spawn_inner`
-    // carries, extended to EL0 tasks so their kernel stacks stop being the unpainted gauge (see the
-    // SCOPE note on STACK_POISON). Read back at retirement by `el0_stk_report`.
-    #[cfg(feature = "witness")]
-    stack.fill(STACK_POISON);
+    // EL0STK: painted like a kernel task's (`KStack::new`), so an EL0 task's kernel stack is a gauge too (see the SCOPE
+    // note on STACK_POISON). Read back at retirement by `el0_stk_report`.
+    let mut stack = KStack::new(name, stack_bytes);
     let ctx_sp = build_initial_frame(&mut stack, user_task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_user_task(id, name);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id); crate::prof::note_user_task(id, name);
     let task = Box::new(Task {
         id,
         name,
@@ -4013,13 +4013,11 @@ pub fn spawn_user_thread(
     assert!(cpu < NUM_CPUS, "spawn_user_thread: cpu out of range");
     let done = Arc::new(Semaphore::new(0));
     done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
-    let mut stack: Box<[u8]> = alloc::vec![0u8; EL0_KSTACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
-    // EL0STK: paint — see `spawn_user_inner`. Threads retire through the same `exit()` funnel, so
-    // `el0_stk_report` reads their stacks too; an unpainted one would report zero fill as depth.
-    #[cfg(feature = "witness")]
-    stack.fill(STACK_POISON);
+    // EL0STK: painted — see `spawn_user_inner`. Threads retire through the same `exit()` funnel, so
+    // `el0_stk_report` reads their stacks too.
+    let mut stack = KStack::new(name, EL0_KSTACK_SIZE);
     let ctx_sp = build_initial_frame(&mut stack, user_task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_thread(id, name);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id); crate::prof::note_thread(id, name);
     let task = Box::new(Task {
         id,
         name,
@@ -5398,6 +5396,7 @@ fn spin8_state(cpu: usize) -> (u64, u64) {
 fn dispatch_next(cpu: usize) -> bool {
     spin8(cpu, SPIN8_DISPATCH);
     mask_irq();
+    super::kstack::park_if_stopped(); // STACKGUARDPAGE (SR10306): another core stopped the machine
     // SCHED-7: start each pass with no busy span recorded; the busy branch below overwrites this with
     // the task's measured execution span. An empty pass leaves it 0, so `run()` folds the whole pass
     // (drain + this empty dispatch + the following WFI/poll-spin) in as idle.
@@ -9953,9 +9952,9 @@ fn smpbal_worker(_: usize) {
 /// loaded core". Mirrors `spawn_inner` minus the placement policy/log; used solely by `smpbal_steal_witness`.
 #[cfg(all(feature = "pi", feature = "witness"))]
 fn spawn_stealable_on(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) {
-    let mut stack: Box<[u8]> = alloc::vec![STACK_POISON; TASK_STACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice(); // STACKFIX (SR10277): painted like every other stack (`stacks.rs` reads zero fill as depth)
+    let mut stack = KStack::new(name, TASK_STACK_SIZE);
     let ctx_sp = build_initial_frame(&mut stack, task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id);
     let task = Box::new(Task {
         id,
         name,

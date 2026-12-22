@@ -113,6 +113,7 @@ fn acl_errno(e: crate::fs::vfs::VfsError) -> i64 {
     match e {
         crate::fs::vfs::VfsError::NoSuchPath => -ENOENT,
         crate::fs::vfs::VfsError::Backend("exists") => -EEXIST,
+        crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) => -EAGAIN, // SR10299
         _ => -EACCES,
     }
 }
@@ -155,6 +156,57 @@ fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
     mt.prefixes().iter().any(|x| x.starts_with(pre.as_str()))
 }
 
+/// SR10299: how long one file call of a Linux program waits for a busy volume before it answers `-EAGAIN`.
+pub const BUSY_WAIT_MS: u64 = 5000;
+
+/// Is `e` "the volume is busy", with time left since `t0`? Then the other tasks have run (the volume is bound by one of
+/// them) and the caller looks again, with a NEW mount table: a table keeps what it found when it was made.
+pub fn again(e: &crate::fs::vfs::VfsError, t0: u64) -> bool {
+    if *e != crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) || crate::arch::ms().saturating_sub(t0) >= BUSY_WAIT_MS {
+        return false;
+    }
+    crate::arch::sched::yield_now();
+    true
+}
+
+/// One VFS call, repeated while the volume is busy, at most [`BUSY_WAIT_MS`]. Syscall context only (it yields).
+pub fn vfs<T>(mut f: impl FnMut(&crate::fs::vfs::MountTable) -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
+    let t0 = crate::arch::ms();
+    loop {
+        match f(&crate::fs::bootdisk::live_table()) {
+            Err(e) if again(&e, t0) => {}
+            r => return r,
+        }
+    }
+}
+
+/// [`vfs`] for a step on an open object (`fs::openobj`), which finds its own volume.
+pub fn pin<T>(mut f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
+    let t0 = crate::arch::ms();
+    loop {
+        match f() {
+            Err(e) if again(&e, t0) => {}
+            r => return r,
+        }
+    }
+}
+
+/// A look by path as the program's person: a volume that failed is not a refusal (SR10299).
+fn seen_errno(e: crate::fs::vfs::VfsError) -> i64 {
+    if matches!(e, crate::fs::vfs::VfsError::Backend(_)) { look_errno(e) } else { acl_errno(e) }
+}
+
+/// The errno of a VFS refusal: busy is `-EAGAIN`, whatever the call; every other one is `other`.
+pub fn errno(e: crate::fs::vfs::VfsError, other: i64) -> i64 {
+    if e == crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) { -EAGAIN } else { other }
+}
+
+/// The errno of a refused LOOKUP: a backend that failed did not say the name is absent.
+pub fn look_errno(e: crate::fs::vfs::VfsError) -> i64 {
+    let other = if matches!(e, crate::fs::vfs::VfsError::Backend(_)) { -EIO } else { -ENOENT };
+    errno(e, other)
+}
+
 /// `(is_dir, size)`.
 pub fn stat_full(path: &str, who: &str) -> Result<(bool, u64), i64> {
     stat_meta(path, who).map(|(d, s, _)| (d, s))
@@ -164,10 +216,10 @@ pub fn stat_full(path: &str, who: &str) -> Result<(bool, u64), i64> {
 pub fn stat_meta(path: &str, who: &str) -> Result<(bool, u64, u64), i64> {
     use crate::fs::vfs::NodeKind;
     let mt = crate::fs::bootdisk::live_table();
-    match mt.open_read(path, who) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
+    match vfs(|mt| mt.open_read(path, who)) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
         Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size, s.mtime.unwrap_or(0))),
         Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0, 0)),
-        Err(e) => Err(crate::fs::pathauth::hide_absent(&mt, path, who, acl_errno(e))),
+        Err(e) => Err(crate::fs::pathauth::hide_absent(&mt, path, who, seen_errno(e))),
     }
 }
 
@@ -178,14 +230,15 @@ fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
     let mut v: Vec<(String, bool)> = Vec::new();
     v.push((String::from("."), true));
     v.push((String::from(".."), true));
-    match mt.list_as(path, who) { // PATHAUTH2 (SR10257): as the program's person
+    match vfs(|mt| mt.list_as(path, who)) { // PATHAUTH2 (SR10257): as the program's person
         Ok(es) => {
             for e in es {
                 v.push((e.name, matches!(e.kind, NodeKind::Dir)));
             }
         }
+        Err(crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY)) => return Err(-EAGAIN), // never a short listing
         Err(_) if path == "/" || mount_ancestor(&mt, path) => {}
-        Err(e) => return Err(acl_errno(e)),
+        Err(e) => return Err(seen_errno(e)),
     }
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
     for x in mt.prefixes() {
@@ -199,27 +252,38 @@ fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
     Ok(v)
 }
 
-/// PATHAUTH3 R2.5 (SR10269): the OPEN object's current size (0 if it cannot be read) — by its pin, never its path.
-pub fn obj_size(pin: &crate::fs::openobj::Pin) -> u64 {
-    crate::fs::openobj::stat_obj(pin).map(|s| s.1).unwrap_or(0)
+/// PATHAUTH3 R2.5 (SR10269): the OPEN object's current size, by its pin, never its path; 0 if the object is gone. SR10299: a
+/// volume that did not answer is an errno, never size 0.
+pub fn obj_size(pin_: &crate::fs::openobj::Pin) -> Result<u64, i64> {
+    match pin(|| crate::fs::openobj::stat_obj(pin_)) {
+        Ok(s) => Ok(s.1),
+        Err(e) => match look_errno(e) {
+            n if n == -ENOENT => Ok(0),
+            n => Err(n),
+        },
+    }
 }
 
 /// PATHAUTH3 R2.5 (SR10269): `cnt` bytes of the OPEN object at `off` (short at EOF; `-EIO` on a backend failure,
-/// `-ENOENT` when the object is gone).
-pub fn obj_read(pin: &crate::fs::openobj::Pin, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
+/// `-ENOENT` when the object is gone, `-EAGAIN` on a volume busy past the wait). Empty means end of file and nothing else.
+pub fn obj_read(pin_: &crate::fs::openobj::Pin, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
     if cnt == 0 {
         return Ok(Vec::new());
     }
-    match crate::fs::openobj::read_obj(pin, off, cnt) {
+    match pin(|| crate::fs::openobj::read_obj(pin_, off, cnt)) {
+        Ok(v) if v.is_empty() => match obj_size(pin_)? {
+            size if off < size => Err(-EIO),
+            _ => Ok(v),
+        },
         Ok(v) => Ok(v),
         Err(crate::fs::vfs::VfsError::NoSuchPath) => Err(-ENOENT),
-        Err(_) => Err(-EIO),
+        Err(e) => Err(errno(e, -EIO)),
     }
 }
 
 /// PATHAUTH3 R2.5 (SR10269): bind the object at `full` for the captured principal (read; write too when `write`).
 fn open_pin(full: &str, write: bool, who: &str) -> Result<crate::fs::openobj::ObjRef, i64> {
-    crate::fs::openobj::open_obj(full, true, write, who).map_err(acl_errno)
+    pin(|| crate::fs::openobj::open_obj(full, true, write, who)).map_err(acl_errno)
 }
 
 fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) -> i64 {
@@ -243,7 +307,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 Err(e) => return e,
             };
             // PATHAUTH3 R2.14 (SR10269): the directory object, pinned (a mount point's synthetic ancestor keeps its path).
-            let pin = crate::fs::openobj::open_obj(&full, true, false, &who).unwrap_or_else(|_| crate::fs::openobj::path_pin(&full, &who));
+            let pin = pin(|| crate::fs::openobj::open_obj(&full, true, false, &who)).unwrap_or_else(|_| crate::fs::openobj::path_pin(&full, &who));
             install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0, pin }, fl), 0, cloexec)
         }
         Ok((false, _)) => {
@@ -259,11 +323,11 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if flags & O_TRUNC != 0 && want_write {
                 // PATHAUTH2 (SR10257): truncate IN PLACE as the person (an unlink + create as the kernel dropped the
                 // file's owner and grants rows and made a public kernel-owned file)
-                if let Err(e) = crate::fs::bootdisk::live_table().truncate(&full, 0, &who) {
+                if let Err(e) = vfs(|mt| mt.truncate(&full, 0, &who)) {
                     return acl_errno(e);
                 }
             } // SELFBUILD3: no slurp — read/pread/mmap go to the VFS (and the block cache under it) per call
-            let pin = match crate::fs::openobj::open_obj(&full, acc != 1, acc != 0, &who).map_err(acl_errno) {
+            let pin = match pin(|| crate::fs::openobj::open_obj(&full, acc != 1, acc != 0, &who)).map_err(acl_errno) {
                 Ok(x) => x,
                 Err(e) => return e,
             };
@@ -271,13 +335,13 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
         }
         Err(e) => {
             if e == -EACCES { crate::fs::bootdisk::live_table().say_doubt_at(&full, &who); }
-            if flags & O_CREAT == 0 {
+            if flags & O_CREAT == 0 || e != -ENOENT { // SR10299: nothing is created over a name the volume did not answer for
                 return e;
             }
-            if let Err(e) = crate::fs::bootdisk::live_table().create(&full, NodeKind::File, &who) {
+            if let Err(e) = vfs(|mt| mt.create(&full, NodeKind::File, &who)) {
                 return acl_errno(e); // PATHAUTH2 (SR10257): created AS the person (it carries their row)
             }
-            let pin = match crate::fs::openobj::open_obj(&full, acc != 1, acc != 0, &who).map_err(acl_errno) {
+            let pin = match pin(|| crate::fs::openobj::open_obj(&full, acc != 1, acc != 0, &who)).map_err(acl_errno) {
                 Ok(x) => x,
                 Err(e) => return e,
             };
@@ -316,7 +380,10 @@ fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let (mode, size, ino) = match &*fd::lk(&d.k) {
         Kind::Console => (0o020620u32, 0u64, 1),
-        Kind::File { pin, .. } => (0o100644, obj_size(pin), crate::fs::openobj::ino(pin)), // PATHAUTH3 R2.5/R2.14: the open object
+        Kind::File { pin, .. } => match obj_size(pin) { // PATHAUTH3 R2.5/R2.14: the open object
+            Ok(n) => (0o100644, n, crate::fs::openobj::ino(pin)),
+            Err(e) => return e,
+        },
         Kind::Dir { pin, .. } => (0o040755, 0, crate::fs::openobj::ino(pin)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (super::sys3::mode(x), 0, 3), // SELFBUILD2
@@ -416,18 +483,31 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
             if !*write {
                 return -EBADF;
             }
-            let at = if append { obj_size(pin) as usize } else { off.unwrap_or(*pos) as usize };
+            let at = if append {
+                match obj_size(pin) {
+                    Ok(n) => n as usize,
+                    Err(e) => return e, // an append at a guessed end would write over the file's start
+                }
+            } else {
+                off.unwrap_or(*pos) as usize
+            };
+            let (t0, mut why) = (crate::arch::ms(), -EIO);
             let _ = who; // PATHAUTH3 R2.5: a file write goes as the pin's opener (the principal captured at its open)
             let mut done = 0usize;
             while done < v.len() {
                 let n = (v.len() - done).min(4096);
                 match crate::fs::openobj::write_obj(pin, (at + done) as u64, &v[done..done + n]) { // PATHAUTH3 R2.5: the open object, as its opener
                     Ok(w) if w > 0 => done += w,
+                    Err(e) if again(&e, t0) => {}
+                    Err(e) => {
+                        why = errno(e, -EIO);
+                        break;
+                    }
                     _ => break,
                 }
             }
             if done == 0 {
-                return -EIO;
+                return why;
             }
             let end = at + done;
             if off.is_none() {
@@ -533,7 +613,10 @@ fn do_lseek(p: &mut LinuxProc, fd: u64, off: i64, whence: u64) -> i64 {
             let base = match whence {
                 0 => 0i64,
                 1 => *pos as i64,
-                2 => obj_size(pin) as i64,
+                2 => match obj_size(pin) {
+                    Ok(n) => n as i64,
+                    Err(e) => return e,
+                },
                 _ => return -EINVAL,
             };
             match base.checked_add(off) {
@@ -746,10 +829,12 @@ pub fn mkdir_as(full: &str, who: &str) -> i64 {
     if !crate::fs::pathauth::may_write_at(&mt, full, who, crate::fs::pathauth::Intent::Create) {
         return -EACCES; // PATHAUTH2 (SR10257): authorized first, as the person
     }
-    if stat_full(full, who).is_ok() {
-        return -EEXIST;
+    match stat_full(full, who) {
+        Ok(_) => return -EEXIST,
+        Err(e) if e != -ENOENT => return e,
+        Err(_) => {}
     }
-    match mt.create(full, NodeKind::Dir, who) {
+    match vfs(|mt| mt.create(full, NodeKind::Dir, who)) {
         Ok(_) => 0,
         Err(e) => acl_errno(e),
     }
@@ -768,16 +853,13 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
         Ok(v) => v,
         Err(e) => return e,
     };
-    let mt = crate::fs::bootdisk::live_table();
     if dir != rmdir {
         return if dir { -EISDIR } else { -ENOTDIR };
     }
-    let r = if rmdir { mt.remove_dir(&full, &who) } else { mt.unlink(&full, &who) };
-    match r {
+    match vfs(|mt| if rmdir { mt.remove_dir(&full, &who) } else { mt.unlink(&full, &who) }) {
         Ok(()) => 0,
         Err(crate::fs::vfs::VfsError::Denied) => -EACCES,
-        Err(_) if rmdir => -ENOTEMPTY,
-        Err(_) => -EACCES,
+        Err(e) => errno(e, if rmdir { -ENOTEMPTY } else { -EACCES }),
     }
 }
 
@@ -794,9 +876,9 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     if let Err(e) = stat_full(&f, &p.principal) {
         return e;
     }
-    match mt.rename(&f, &t, &who) {
+    match vfs(|mt| mt.rename(&f, &t, &who)) {
         Ok(()) => 0,
-        Err(_) => -EACCES,
+        Err(e) => errno(e, -EACCES),
     }
 }
 

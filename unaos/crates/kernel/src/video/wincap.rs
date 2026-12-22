@@ -128,6 +128,8 @@ pub fn proc_limit() -> usize {
         return 0;
     }
     let win = win_limit(); // arms the memory term on first use
+    #[cfg(target_arch = "aarch64")]
+    let win = win.min(crate::arch::kstack::PROGRAMS); // SR10306: each program's kernel stack is a guarded slot
     MEM_PROC.load(Relaxed).min(win).min(crate::procslot::SLOT_ID_MAX).max(1) // WINDOWCAP3: memory, never a pool width
 }
 

@@ -98,11 +98,35 @@ pub struct PerCpuData {
     pub ipis: AtomicU64,
     /// Timer ticks taken on THIS core (used once each core arms its own timer).
     pub ticks: AtomicU64,
+    /// STACKGUARDPAGE (SR10306): this core's emergency stack and the words its fault entry saves in.
+    pub emerg: Emerg,
 }
+
+/// What `__vec_sync_el` (exceptions.rs) needs in memory before it has a stack. Offsets are the asm's: `EMERG_*`.
+#[repr(C)]
+pub struct Emerg {
+    /// The end of the emergency stack; 0 = none set, and the entry takes the interrupted stack as it always did.
+    pub top: AtomicU64,
+    /// Its lowest usable address (the first byte above its guard).
+    pub lo: AtomicU64,
+    /// Synchronous faults this core is inside of.
+    pub depth: AtomicU64,
+    save_sp: AtomicU64,
+    save_x1: AtomicU64,
+    save_x2: AtomicU64,
+}
+pub const EMERG_TOP: usize = core::mem::offset_of!(PerCpuData, emerg) + core::mem::offset_of!(Emerg, top);
+pub const EMERG_LO: usize = EMERG_TOP + 8;
+pub const EMERG_DEPTH: usize = EMERG_TOP + 16;
+pub const EMERG_SAVE_SP: usize = EMERG_TOP + 24;
+pub const EMERG_SAVE_X1: usize = EMERG_TOP + 32; // x2 is the next word: the asm stores the pair
+const _: () = assert!(EMERG_SAVE_X1 == core::mem::offset_of!(PerCpuData, emerg) + core::mem::offset_of!(Emerg, save_x1));
+const _: () = assert!(core::mem::offset_of!(Emerg, save_x2) == core::mem::offset_of!(Emerg, save_x1) + 8);
 
 impl PerCpuData {
     const fn new() -> Self {
-        PerCpuData { cpu_index: 0, ipis: AtomicU64::new(0), ticks: AtomicU64::new(0) }
+        const Z: AtomicU64 = AtomicU64::new(0);
+        PerCpuData { cpu_index: 0, ipis: Z, ticks: Z, emerg: Emerg { top: Z, lo: Z, depth: Z, save_sp: Z, save_x1: Z, save_x2: Z } }
     }
 }
 
@@ -117,8 +141,19 @@ pub fn init(cpu_index: usize) {
     unsafe {
         let p = &raw mut PERCPU[cpu_index];
         (*p).cpu_index = cpu_index as u32;
+        // STACKGUARDPAGE (SR10306): set before the pointer is published, so the fault entry that reads it finds a stack.
+        let (lo, top) = super::kstack::emergency_span(cpu_index);
+        (*p).emerg.lo.store(lo, Ordering::Relaxed);
+        (*p).emerg.top.store(top, Ordering::Relaxed);
         write_tpidr(p as u64);
     }
+}
+
+/// STACKGUARDPAGE (SR10306): no block for this core. TPIDR resets UNKNOWN, and the fault entry follows it as soon as
+/// the vectors are installed; 0 sends it to the interrupted stack. For a core that installs vectors with no index yet.
+#[cfg(feature = "smpprobe")]
+pub fn none_yet() {
+    unsafe { write_tpidr(0) };
 }
 
 /// This core's block, via the thread-pointer register (TPIDR_EL1/EL2 per CurrentEL — see `read_tpidr`).
@@ -127,6 +162,12 @@ pub fn init(cpu_index: usize) {
 #[inline]
 pub fn this_cpu() -> &'static PerCpuData {
     unsafe { &*(read_tpidr() as *const PerCpuData) }
+}
+
+/// This core's index, or `NUM_CPUS` before its `init`. For the fault and panic paths, which can come first.
+pub fn index_or_none() -> usize {
+    let p = read_tpidr();
+    (0..NUM_CPUS).find(|&c| unsafe { &raw const PERCPU[c] } as u64 == p).unwrap_or(NUM_CPUS)
 }
 
 /// Another core's block, by index — for the BSP to read an AP's counters (e.g. the IPI smoke test).

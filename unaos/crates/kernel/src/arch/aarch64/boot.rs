@@ -304,6 +304,7 @@ fn build_l1() {
         // and the secondaries copy nothing — they point TTBR0 at this finished table. A refusal writes
         // nothing and leaves WXN off (`tests wxaudit` names why).
         super::mmu_wxn::carve(l1);
+        super::stackguard::punch(l1, 0); // STACKGUARDPAGE (SR10306): the page below every kernel stack
     }
 }
 
@@ -1198,6 +1199,13 @@ drop_to_el1:
     orr   x0, x0, #0x3
     msr   cnthctl_el2, x0
     msr   cntvoff_el2, xzr
+    // VTTBR_EL2 = 0 (STACKGUARDPAGE, SR10306): it resets UNKNOWN, and with EL2 present the EL1&0 TLB entries
+    // are tagged with its VMID even while stage 2 is off; a flush at EL1 reaches only the current VMID, so every
+    // core must run under the same one. The value it held rides out in TPIDR_EL0 (a register, not a store: the
+    // MMU is off here); `mmu_wxn::say_old_vmid` prints it and clears the register.
+    mrs   x0, vttbr_el2
+    msr   tpidr_el0, x0
+    msr   vttbr_el2, xzr
     // CPACR_EL1.FPEN=0b11 (bits [21:20]): the EL1-side FP/SIMD enable.
     mov   x0, #(0b11 << 20)
     msr   cpacr_el1, x0

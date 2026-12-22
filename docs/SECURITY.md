@@ -484,6 +484,13 @@ the EL1 fallback) — no live translation is edited, so no break-before-make is 
 | EL0 data/stack/FB pages (nG) | `0b01` | RW, no-X | RW, no-X | 1/1 | no |
 | EL0 FB info page (nG) | `0b11` | RO, no-X | R, no-X | 1/1 | no |
 
+**OPEN: the two EL2 roots map all RAM writable and executable** (STACKGUARDPAGE, LEDGER SR10306; read, not measured). The carve
+and WXN are the EL1&0 regime's only. virt with a GICv3: `boot_virt::build_el2_root`, the map of cores 1 to 3, which stay at EL2,
+with SCTLR_EL2.WXN cleared because WXN would make that RAM execute-never. Before SR10306 they ran on the firmware's map; whether
+that marked data execute-never was not read. Orin: `mmu_tegra`'s `L1` (`ram_block(pa, 2)` sets no XN bit), older than SR10306, the map of every core until its
+drop to EL1, and of a core that does not drop. Kernel tasks run on these cores; no program runs at EL2 (`el0_pick_cpu_slot`). The Pi
+has no EL2 root. The cure is the same carve on the EL2 root (XN is bit 54, AP[2] read-only).
+
 The EL0 rows are unchanged from M6b-M6d (the transient code page is a data page during the blob copy,
 never W∧X); the shared window is the ASID-0 context and each per-task slot (ASID 1..) maps its own frames
 with the same AP/UXN/PXN.

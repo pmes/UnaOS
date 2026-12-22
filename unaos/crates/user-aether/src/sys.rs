@@ -118,11 +118,7 @@ pub fn read_file(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), 
             if n == 0 && r == ENOSYS {
                 return read_open(path, max);
             }
-            if n == 0 {
-                return Err(r);
-            }
-            v.truncate(n);
-            break;
+            return Err(r); // SR10299: refused part way is refused, never a shorter file
         }
         v.truncate(n + r as usize);
         if r == 0 || (r as usize) < step {

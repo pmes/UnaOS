@@ -46,6 +46,7 @@ pub const HEAP_SHARE: usize = 24576;
 pub const SWN: u64 = 1 << 9;
 const DIRTY: u64 = 1 << 6;
 
+const EIO: i64 = 5;
 const ENOMEM: i64 = 12;
 const EBADF: i64 = 9;
 const EACCES: i64 = 13;
@@ -96,6 +97,8 @@ pub struct Vm {
     /// PATHAUTH3 R1a (SR10269): the captured principal of the process owning this space — a MAP_SHARED writeback writes
     /// as it (copied at fork with the list; empty = no principal: the writeback writes nothing).
     pub who: String,
+    /// SR10299: since when (ms, 0 = not) a file page of this space waits for a busy volume ([`fault`] re-executes until the limit).
+    busy_since: Cell<u64>,
 }
 
 impl Vm {
@@ -342,6 +345,10 @@ pub enum Refuse {
     Budget,
     /// SELFBUILD4: a file page wholly past EOF (SIGBUS).
     Bus,
+    /// SR10299: the file's volume is busy: wait and look again, then SIGBUS.
+    Busy,
+    /// SR10299: the file page could not be read (SIGBUS). Zeros are never installed in its place.
+    Io,
 }
 
 impl AddrSpace {
@@ -422,19 +429,30 @@ impl AddrSpace {
         }
         let bits = Self::prot_bits(v.r, v.w, v.x);
         let file = v.file.clone().map(|p| (p, v.foff + (va - v.start)));
+        let mut page: Vec<u8> = Vec::new();
         if let Some((pin, off)) = &file {
+            // SR10299: the bytes are read first, all of them: a page that could not be read is refused, never zeros.
+            let why = |e| if e == crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) { Refuse::Busy } else { Refuse::Io };
+            let size = crate::fs::openobj::stat_obj(pin).map_err(why)?.1;
             // SELFBUILD4: a page wholly past EOF is SIGBUS (Linux), not zeroes; the page holding EOF reads zero past it.
-            if crate::fs::openobj::stat_obj(pin).is_ok_and(|s| *off >= s.1) {
+            if *off >= size {
                 return Err(Refuse::Bus);
             }
+            let want = (size - off).min(PAGE) as usize;
+            while page.len() < want {
+                let b = crate::fs::openobj::read_obj(pin, off + page.len() as u64, want - page.len()).map_err(why)?;
+                if b.is_empty() {
+                    return Err(Refuse::Io);
+                }
+                page.extend_from_slice(&b);
+            }
+            self.vm.busy_since.set(0);
         }
         let f = self.take_frame(va)?;
-        if let Some((pin, off)) = file {
+        if file.is_some() {
             // Fill BEFORE the PTE goes live: no other thread of the process can see a half-read page.
-            if let Ok(bytes) = crate::fs::openobj::read_obj(&pin, off, PAGE as usize) {
-                let n = bytes.len().min(PAGE as usize);
-                unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, n) };
-            }
+            let n = page.len().min(PAGE as usize);
+            unsafe { core::ptr::copy_nonoverlapping(page.as_ptr(), f as *mut u8, n) };
             FAULTS_FILE.fetch_add(1, Ordering::Relaxed);
         } else {
             FAULTS_ANON.fetch_add(1, Ordering::Relaxed);
@@ -448,7 +466,13 @@ impl AddrSpace {
         if self.vm.vmas.is_empty() {
             return None;
         }
-        self.populate(va, write, false).ok()
+        let t0 = crate::arch::ms();
+        loop {
+            match self.populate(va, write, false) {
+                Err(Refuse::Busy) if crate::arch::ms().saturating_sub(t0) < super::sys::BUSY_WAIT_MS => crate::arch::sched::yield_now(),
+                r => return r.ok(),
+            }
+        }
     }
 
     /// Set the hardware dirty bit after the kernel stored into a user page (MAP_SHARED write-back sees it).
@@ -520,36 +544,71 @@ impl AddrSpace {
     }
 
     /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files. `clear` = clear the dirty bits (msync).
-    pub fn writeback(&self, lo: u64, hi: u64, clear: bool) -> u64 {
-        let who = self.vm.who.clone(); // PATHAUTH3 R1a (SR10269): as the CAPTURED principal, never the live session
+    /// SR10299: a busy volume is waited for ([`super::sys::again`]); a page that could not be written stays DIRTY, is said in
+    /// a line, and makes the answer an errno (`-EAGAIN` busy, `-EIO`). `Ok(pages written)`.
+    pub fn writeback(&self, lo: u64, hi: u64, clear: bool) -> Result<u64, i64> {
+        use crate::fs::vfs::{VfsError};
         let mut n = 0u64;
-        if who.is_empty() {
-            return 0;
+        if self.vm.who.is_empty() {
+            return Ok(0); // PATHAUTH3 R1a (SR10269): no captured principal, nothing is written
         }
+        let mut bad = 0i64;
         let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > lo && v.start < hi).cloned().collect();
         if shared.is_empty() {
-            return 0;
+            return Ok(0);
         }
+        let t0 = crate::arch::ms();
         for v in shared {
             let Some(pin) = v.file.as_ref() else { continue };
             // PATHAUTH3 R2.5 (SR10269): the mapped OBJECT, written as the principal that opened it (captured at the
             // process's start): a logout, a new session or a new file under the name never redirects the bytes.
-            let Ok((_, size, _)) = crate::fs::openobj::stat_obj(pin) else { continue };
-            let st = Sized { size };
-            for (va, e) in self.leaf_range(lo.max(v.start), hi.min(v.end)) {
-                if e & DIRTY == 0 {
+            let dirty: Vec<(u64, u64)> = self.leaf_range(lo.max(v.start), hi.min(v.end)).into_iter().filter(|(_, e)| e & DIRTY != 0).collect();
+            if dirty.is_empty() {
+                continue;
+            }
+            let size = loop {
+                match crate::fs::openobj::stat_obj(pin) {
+                    Ok(s) => break Ok(s.1),
+                    Err(e) if super::sys::again(&e, t0) => {}
+                    Err(e) => break Err(e),
+                }
+            };
+            let (mut lost, mut first) = (0u64, 0u64);
+            let size = match size {
+                Ok(s) => s,
+                Err(e) if !matches!(e, VfsError::Backend(_)) => continue, // the file is gone: its pages have no home
+                Err(e) => {
+                    bad = super::sys::errno(e, -EIO);
+                    serial_println!("[linuxabi] write-back: {} pages of {} not written ({}), kept dirty", dirty.len(), pin.path, bad);
                     continue;
                 }
+            };
+            for (va, e) in dirty {
                 let off = v.foff + (va - v.start);
-                if off < st.size {
-                    let len = (st.size - off).min(PAGE) as usize;
+                if off < size {
+                    let len = (size - off).min(PAGE) as usize;
                     let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
                     let mut done = 0usize;
                     while done < len {
                         match crate::fs::openobj::write_obj(pin, off + done as u64, &bytes[done..]) {
                             Ok(w) if w > 0 => done += w,
-                            _ => break,
+                            Err(e) if super::sys::again(&e, t0) => {}
+                            Err(e) => {
+                                bad = super::sys::errno(e, -EIO);
+                                break;
+                            }
+                            _ => {
+                                bad = -EIO;
+                                break;
+                            }
                         }
+                    }
+                    if done < len {
+                        if lost == 0 {
+                            first = off;
+                        }
+                        lost += 1;
+                        continue; // its dirty bit stays
                     }
                     n += 1;
                 }
@@ -558,15 +617,20 @@ impl AddrSpace {
                     unsafe { *slot &= !DIRTY };
                 }
             }
+            if lost != 0 {
+                serial_println!("[linuxabi] write-back: {} pages of {} from offset {} not written ({}), kept dirty", lost, pin.path, first, bad);
+            }
         }
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
-        n
+        if bad != 0 { Err(bad) } else { Ok(n) }
     }
 
-    /// Exit / execve / free: every MAP_SHARED page goes home.
+    /// Exit / execve / free: every MAP_SHARED page goes home. The space ends here: what could not be written is lost, and said.
     pub(super) fn writeback_all(&self) {
         if self.vm.vmas.iter().any(|v| v.shared && v.file.is_some()) {
-            self.writeback(0, CANON_MAX, false);
+            if let Err(e) = self.writeback(0, CANON_MAX, false) {
+                serial_println!("[linuxabi] write-back at the end of a program failed ({}): the pages named above are LOST", e);
+            }
         }
     }
 }
@@ -612,9 +676,24 @@ pub fn fault(cr2: u64, err: u64) -> bool {
             true
         }
         Err(r) => {
-            if r == Refuse::Bus {
+            if r == Refuse::Busy {
+                // SR10299: re-execute; ring 3 runs with interrupts on, so the tick lets the task that binds the volume in.
+                let (now, since) = (crate::arch::ms().max(1), p.asp.vm.busy_since.get());
+                if since == 0 {
+                    p.asp.vm.busy_since.set(now);
+                }
+                if since == 0 || now.saturating_sub(since) < super::sys::BUSY_WAIT_MS {
+                    return true;
+                }
+            }
+            if matches!(r, Refuse::Bus | Refuse::Busy | Refuse::Io) {
                 FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
-                serial_println!("[linuxabi] fault va={:#x} err={:#x} -> Bus (SIGBUS: file page past EOF)", cr2, err);
+                let what = match r {
+                    Refuse::Bus => "file page past EOF",
+                    Refuse::Busy => "the file's volume stayed busy",
+                    _ => "the file page could not be read",
+                };
+                serial_println!("[linuxabi] fault va={:#x} err={:#x} -> {:?} (SIGBUS: {})", cr2, err, r, what);
             } else if r != Refuse::Budget {
                 serial_println!("[linuxabi] fault va={:#x} err={:#x} -> {:?} (SIGSEGV)", cr2, err, r);
             }
@@ -695,7 +774,10 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         if flags & 0x10 == 0 && p.asp.vm.overlaps(addr, end) {
             return -EEXIST;
         }
-        unmap_range(p, addr, end);
+        let rc = unmap_range(p, addr, end);
+        if rc != 0 {
+            return rc;
+        }
         addr
     } else {
         match p.asp.vm.gap(len, MMAP_BASE, MMAP_LIMIT).or_else(|| p.asp.vm.gap(len, MMAP2_BASE, MMAP2_LIMIT)) {
@@ -715,14 +797,17 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     base as i64
 }
 
-/// Write back, unmap and forget `[lo, hi)`.
-pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) {
-    p.asp.writeback(lo, hi, false);
+/// Write back, unmap and forget `[lo, hi)`. 0, or the errno of a write-back that failed: then nothing was unmapped.
+pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> i64 {
+    if let Err(e) = p.asp.writeback(lo, hi, false) {
+        return e;
+    }
     for (va, _) in p.asp.leaf_range(lo, hi) {
         p.asp.drop_page(va);
     }
     p.asp.vm.remove(lo, hi);
     flush();
+    0
 }
 
 /// `munmap(addr, len)` (11).
@@ -732,8 +817,7 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
     }
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
-    unmap_range(p, addr, end.min(CANON_MAX));
-    0
+    unmap_range(p, addr, end.min(CANON_MAX))
 }
 
 /// Is every page of `[lo, hi)` either inside a VMA or resident (the ELF image, the eager stack)?
@@ -773,7 +857,9 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
     if advice == 4 || advice == 8 {
-        p.asp.writeback(addr, end, true);
+        if let Err(e) = p.asp.writeback(addr, end, true) {
+            return e; // the pages stay: dropping them would lose what the program wrote
+        }
         let vmas: Vec<(u64, u64)> = p.asp.vm.vmas.iter().filter(|v| v.end > addr && v.start < end).map(|v| (v.start.max(addr), v.end.min(end))).collect();
         for (a, b) in vmas {
             for (va, _) in p.asp.leaf_range(a, b) {
@@ -795,9 +881,9 @@ pub fn msync(p: &mut LinuxProc, addr: u64, len: u64, _flags: u64) -> i64 {
     if !p.asp.vm.holes(addr, end).is_empty() {
         return -ENOMEM;
     }
-    p.asp.writeback(addr, end, true);
+    let r = p.asp.writeback(addr, end, true);
     flush();
-    0
+    r.map_or_else(|e| e, |_| 0)
 }
 
 /// `mincore(addr, len, vec)` (27): one byte per page, bit 0 = resident.
@@ -867,7 +953,3 @@ pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
     (total, total.saturating_sub(resident as u64 * PAGE))
 }
 
-/// PATHAUTH3 R2.5: a mapped object's size, as `writeback` reads it.
-struct Sized {
-    size: u64,
-}

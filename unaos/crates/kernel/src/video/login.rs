@@ -2367,7 +2367,7 @@ fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
         repaint();
         #[cfg(target_arch = "x86_64")]
         if let Some(cpu) = worker_core() {
-            crate::arch::sched::spawn_stack("login-submit", submit_worker, 0, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE); // STACKGUARD3 (B832): the bind path's measured 32 KiB (RENDSTACK's rule; the render task ran it before KEYBOOT2 moved it here), never 16 KiB under a masked CARD/MOUNT hold
+            crate::arch::sched::spawn_stack("login-submit", submit_worker, 0, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::STORE_STACK_SIZE); // X86STACKPAPER (SR10335): 32,232 B by direct calls, so 48 KiB. STACKGUARD3 (B832): the bind path's measured 32 KiB (RENDSTACK's rule; the render task ran it before KEYBOOT2 moved it here), never 16 KiB under a masked CARD/MOUNT hold
         }
         kb_spawn_arm(job); return; // KEYBOOT3 (B856): the Pi's `login-submit` spawn (tail; a no-op on x86, which spawned above). LINE-NEUTRAL
     }
@@ -3781,9 +3781,10 @@ fn kb_worker(job: Job) -> Option<usize> {
     }
 }
 
-/// KEYBOOT3: the Pi's unlock bind path's stack (RENDSTACK's measured 32 KiB, as x86's `login-submit`).
+/// KEYBOOT3: the stack of the Pi's `login-submit`. SR10299, off a Pi ELF with the login code (frames.txt): the unlock down to
+/// argon2 is 21520 B, the deepest direct road 46096 B (a user row's flush, a USB rescue, a print that composites).
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
-const KB_ARM_STACK: usize = 32 * 1024;
+const KB_ARM_STACK: usize = 64 * 1024;
 
 /// KEYBOOT3: spawn the Pi's `login-submit` on `kb_worker`'s core (x86 spawned in `dispatch_old` itself).
 fn kb_spawn_arm(job: Job) {

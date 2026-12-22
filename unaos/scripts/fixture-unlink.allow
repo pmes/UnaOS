@@ -208,3 +208,9 @@ fs/heldwit.rs	sweep	unlink	1	HELDHOME self-test (SR10305): the homes of its own 
 fs/heldwit.rs	trash_deep	put_file	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/heldwit.rs	trash_gone	put_file	1	HELDHOME self-test (SR10305): the homes of its own four test accounts and folders it made, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/users.rs	held_rec_drop	delete_located	1	product code a fixture reaches: the record of a set-aside home, when the home has gone back or away
+arch/aarch64/syscall.rs	rowkeep_witness	delete_located	1	ROWKEEP self-test (SR10299): scratch files it made, after it found every name free; compiled only with witness
+arch/aarch64/syscall.rs	rowkeep_witness	rename	4	ROWKEEP self-test (SR10299): scratch files it made, after it found every name free; compiled only with witness
+arch/aarch64/syscall.rs	rowkeep_witness	remove_dir	1	ROWKEEP self-test (SR10299): scratch files it made, after it found every name free; compiled only with witness
+arch/aarch64/syscall.rs	rowkeep_witness	truncate	1	ROWKEEP self-test (SR10299): scratch files it made, after it found every name free; compiled only with witness
+arch/aarch64/syscall.rs	rowkeep_witness	fat::mount	1	ROWKEEP self-test (SR10299): scratch files it made, after it found every name free; compiled only with witness
+arch/aarch64/syscall.rs	free_orphan_chain	fat::mount	1	product code a fixture reaches: the reaper's free of a chain whose name is gone

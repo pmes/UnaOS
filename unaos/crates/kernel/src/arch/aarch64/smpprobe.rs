@@ -576,6 +576,7 @@ fn set_checkpoint(leg: u32) {
 extern "C" fn __smpprobe_leg_rust(leg: u64) -> ! {
     // leg 14: install this core's EL2 vectors (+ HCR IMO/FMO/AMO). The first step past the bare MMU.
     if leg >= 14 {
+        percpu::none_yet(); // STACKGUARDPAGE (SR10306): this core's TPIDR is UNKNOWN until leg 16
         exceptions::install();
     }
     // leg 15 (PRIME SUSPECT): resolve this core's GICR frame and read its GICR_WAKER ONCE. Read-only —
@@ -1372,7 +1373,7 @@ fn run_5core_sequence(ctx: &ProbeCtx) {
 // 0x8000000000000200) BEFORE the first CPU_ON result printed. Exactly TWO differences remain
 // between everything acquitted and the faulting SMP-3 flow, and these legs take them one at a time:
 //
-//   * leg 21 — the REAL `_secondary_start_virt` entry (its code + per-CPU `SECONDARY_STACKS`),
+//   * leg 21 — the REAL `_secondary_start_virt` entry (its code + per-CPU `AP_STACKS`),
 //     ONE core. The probe publishes the real path's inputs through the granted publish-only API
 //     (`smp_virt::probe_publish_real_path` — the exact `start_secondaries` pre-`CPU_ON`
 //     publication; NO `CPU_ON` inside) and observes the real path's own online signal
@@ -1423,8 +1424,8 @@ fn read_checkpoint6(idx: usize) -> u64 {
 #[unsafe(no_mangle)]
 extern "C" fn __smpprobe_leg22_rust(idx: u64) -> ! {
     let idx = (idx as usize) % 6; // defensive: a garbage ctxid must never index out of the slots
+    percpu::init(idx); // before the vectors: the fault entry reads TPIDR (STACKGUARDPAGE, SR10306)
     exceptions::install();
-    percpu::init(idx);
     gic::init_secondary_v3();
     gic::enable_sgi(PROBE_IPI_SGI);
     exceptions::enable_irq();
@@ -1440,7 +1441,7 @@ extern "C" fn __smpprobe_leg22_rust(idx: u64) -> ! {
 
 // The leg-22 woken-core entry stub: the leg-20 prologue with ONE change — the stack is selected
 // PER CORE from `PROBE_STACKS6` by the PSCI context id (x0), exactly how the real
-// `_secondary_start_virt` selects from `SECONDARY_STACKS`. x0 is carried in x19 (a register, never
+// `_secondary_start_virt` selects from `AP_STACKS`. x0 is carried in x19 (a register, never
 // an MMU-off stack spill) into the Rust tail. Wrong-EL parks without a checkpoint, as every leg.
 core::arch::global_asm!(
     r#"
@@ -1521,7 +1522,7 @@ fn smp6_aff_table(ctx: &ProbeCtx, aff_by_index: &mut [u32; 8]) -> usize {
 
 /// Leg 21 — the REAL `_secondary_start_virt` entry, ONE core (the SMP-2/3 target, first non-BSP
 /// `/cpus` core, expected aff 0x00000100). The ONE variable over the acquitted leg 17 is the entry
-/// shape itself: real stub code + the real per-CPU `SECONDARY_STACKS` slot + the real
+/// shape itself: real stub code + the real per-CPU `AP_STACKS` slot + the real
 /// `__secondary_rust_virt` (MMU replay, MPIDR-derived index, full bring-up, AP-online print,
 /// CORE_READY, AP→BSP ping, WFI park). All observation is BSP-side except the real path's own
 /// expected AP print. SMP-3 died before core 1's CPU_ON result printed — this leg alone may name
@@ -1545,7 +1546,7 @@ fn run_real_entry_one(ctx: &ProbeCtx) {
     let target = aff_by_index[1];
 
     // The granted publish-only API: the exact `start_secondaries` pre-CPU_ON publication
-    // (BSP affinity + SGI-0 enable, EL2 ctx capture + clean, SECONDARY_STACKS clean+invalidate,
+    // (BSP affinity + SGI-0 enable, EL2 ctx capture + clean, AP_STACKS clean+invalidate,
     // AFF_BY_INDEX/N_CORES_PUB) — no CPU_ON inside. Returns the REAL entry PA.
     let entry = super::smp_virt::probe_publish_real_path(&aff_by_index[..n_cores]);
     serial_println!(

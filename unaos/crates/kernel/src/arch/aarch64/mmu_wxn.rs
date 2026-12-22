@@ -54,13 +54,13 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 const PAGE: u64 = 0x1000;
-const ADDR: u64 = 0x0000_FFFF_FFFF_F000; // next-level table / output address, bits [47:12]
-const TYPE: u64 = 0b11;
-const BLOCK: u64 = 0b01; // L1/L2 block
-const TABLE: u64 = 0b11; // L1/L2 table, and the L3 PAGE encoding
+pub(super) const ADDR: u64 = 0x0000_FFFF_FFFF_F000; // next-level table / output address, bits [47:12]
+pub(super) const TYPE: u64 = 0b11;
+pub(super) const BLOCK: u64 = 0b01; // L1/L2 block
+pub(super) const TABLE: u64 = 0b11; // L1/L2 table, and the L3 PAGE encoding
 const AP_RO: u64 = 1 << 7; // AP[2]: read-only
 const AP_EL0: u64 = 1 << 6; // AP[1]: EL0 access
-const CONTIG: u64 = 1 << 52;
+pub(super) const CONTIG: u64 = 1 << 52;
 const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
 const T_PXN: u64 = 1 << 59; // PXNTable
@@ -75,7 +75,7 @@ const L2_N: usize = 2;
 const L3_N: usize = 16;
 
 #[repr(C, align(4096))]
-struct Tbl([u64; 512]);
+pub(super) struct Tbl(pub(super) [u64; 512]);
 static mut KIMG_L2: [Tbl; L2_N] = [const { Tbl([0; 512]) }; L2_N];
 static mut KIMG_L3: [Tbl; L3_N] = [const { Tbl([0; 512]) }; L3_N];
 
@@ -419,7 +419,7 @@ unsafe fn walk(table: u64, level: u32, fold: u64, t: &mut Tally) {
 }
 
 /// The leaf mapping `va` under `root` and the table attributes folded down to it, or `None`.
-fn translate(root: u64, va: u64) -> Option<(u64, u64)> {
+pub(super) fn translate(root: u64, va: u64) -> Option<(u64, u64)> {
     let mut table = root;
     let mut fold = 0u64;
     for level in 1..=3u32 {
@@ -523,5 +523,39 @@ pub fn ensure() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
         crate::tests::register("wxaudit", wxaudit_fixture);
+        super::kstack::ensure();
     }
+}
+
+// STACKGUARDPAGE (LEDGER SR10306): one VMID on every core. VTTBR_EL2 resets UNKNOWN; its VMID tags the EL1&0 TLB
+// entries even with stage 2 off, and `tlbi vmalle1` / `tlbi vaae1is` act on the current VMID only. Two cores left
+// under different VMIDs do not hear each other's invalidates.
+
+/// Write 0 to VTTBR_EL2 and say what it held. At EL2: before the EL1&0 flush that arms the regime, and on a secondary
+/// core as it comes up, since it may stay at EL2 and still issue EL1&0 invalidates (the operation takes its VMID there).
+#[cfg(not(feature = "baremetal"))]
+pub unsafe fn zero_vmid_at_el2() {
+    let (was, mpidr): (u64, u64);
+    unsafe {
+        core::arch::asm!(
+            "mrs {w}, vttbr_el2",
+            "msr vttbr_el2, xzr",
+            "isb",
+            "mrs {m}, mpidr_el1",
+            w = out(reg) was,
+            m = out(reg) mpidr,
+            options(nostack, preserves_flags),
+        );
+    }
+    serial_println!("[mmu] vttbr mpidr={:#x} was={:#x} now=0", mpidr & 0xff_ffff, was);
+}
+
+/// The value `boot::drop_to_el1` found in VTTBR_EL2 on this core, once, from the register it was carried in.
+#[cfg(feature = "baremetal")]
+pub fn say_old_vmid(core: usize) {
+    let was: u64;
+    unsafe {
+        core::arch::asm!("mrs {w}, tpidr_el0", "msr tpidr_el0, xzr", w = out(reg) was, options(nomem, nostack, preserves_flags));
+    }
+    serial_println!("[mmu] vttbr cpu={} was={:#x} now=0", core, was);
 }

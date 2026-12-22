@@ -95,9 +95,9 @@ impl Space for KSpace<'_> {
         // (read-authorized) as the process's principal, never stated with none.
         let pin = match &self.main {
             Some(m) if m.path == full => m.clone(),
-            _ => crate::fs::openobj::open_obj(&full, true, false, &self.who).ok()?,
+            _ => super::sys::pin(|| crate::fs::openobj::open_obj(&full, true, false, &self.who)).ok()?,
         };
-        let (dir, size, _) = crate::fs::openobj::stat_obj(&pin).ok()?;
+        let (dir, size, _) = super::sys::pin(|| crate::fs::openobj::stat_obj(&pin)).ok()?;
         if dir {
             return None;
         }
@@ -108,7 +108,7 @@ impl Space for KSpace<'_> {
         let mut done = 0usize;
         while done < buf.len() {
             let want = (buf.len() - done).min(1 << 20);
-            let Ok(b) = crate::fs::openobj::read_obj(f, off + done as u64, want) else { return false };
+            let Ok(b) = super::sys::pin(|| crate::fs::openobj::read_obj(f, off + done as u64, want)) else { return false };
             if b.is_empty() || b.len() > want {
                 return false;
             }
@@ -178,7 +178,7 @@ impl Space for KSpace<'_> {
 /// Does the image at `full` (a VFS path) ask for an interpreter? Only those take the loader path; a static-PIE (ET_DYN, no
 /// PT_INTERP) is still refused by `elf.rs`, as before.
 pub fn wants(pin: &crate::fs::openobj::Pin) -> bool {
-    let Ok(head) = crate::fs::openobj::read_obj(pin, 0, PAGE as usize) else { return false }; // PATHAUTH3 R2.4: the bound image
+    let Ok(head) = super::sys::pin(|| crate::fs::openobj::read_obj(pin, 0, PAGE as usize)) else { return false }; // PATHAUTH3 R2.4: the bound image
     let Ok(eh) = ldso_core::elf::parse(&head, u64::MAX) else { return false };
     eh.phdrs.iter().any(|p| p.ty == ldso_core::elf::PT_INTERP)
 }

@@ -2679,20 +2679,20 @@ pub(crate) fn acl_on(source: BlockSource) -> bool {
 
 /// Before a swap: the row's cluster corroboration to 0 (owner and grants unchanged). `false` = the write failed.
 #[allow(unused_variables)]
-pub(crate) fn acl_zero(source: BlockSource, lba: u64, off: usize) -> bool {
+pub(crate) fn acl_zero(source: BlockSource, lba: u64, off: usize, marked: bool) -> bool {
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
     if acl_on(source) {
-        return crate::arch::syscall::fat_replace_rekey(lba, off as u32, 0, false);
+        return crate::arch::syscall::fat_replace_rekey(lba, off as u32, 0, false, marked);
     }
     true
 }
 
 /// After a swap: the row to `first`, only if it still holds the 0 the swap wrote (compare and write in one hold).
 #[allow(unused_variables)]
-pub(crate) fn acl_rekey(source: BlockSource, lba: u64, off: usize, first: u32) -> bool {
+pub(crate) fn acl_rekey(source: BlockSource, lba: u64, off: usize, first: u32, marked: bool) -> bool {
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
     if acl_on(source) {
-        return crate::arch::syscall::fat_replace_rekey(lba, off as u32, first, true); // R14 (E): the result goes to the caller, which says a refusal
+        return crate::arch::syscall::fat_replace_rekey(lba, off as u32, first, true, marked); // R14 (E): the result goes to the caller, which says a refusal
     }
     true
 }
@@ -2709,20 +2709,20 @@ pub(crate) fn acl_clear(source: BlockSource, lba: u64, off: usize) -> bool {
 
 /// Before a mount-table delete: who owns the slot (0 = no durable row). `acl_drop` takes it once the delete is done.
 #[allow(unused_variables)]
-pub(crate) fn acl_token(source: BlockSource, lba: u64, off: usize) -> u64 {
+pub(crate) fn acl_token(fs: &FatFs, source: BlockSource, lba: u64, off: usize) -> bool {
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
     if acl_on(source) {
-        return crate::arch::syscall::fat_acl_token(lba, off as u32);
+        return crate::arch::syscall::fat_acl_token(fs, lba, off as u32);
     }
-    0
+    false
 }
 
 /// After the delete: the dead file's durable row goes. Cleared earlier, a delete that then failed left a living file with
 /// no owner after the next boot. A cut between the two leaves a row whose name is gone: the rebuild skips it.
 #[allow(unused_variables)]
-pub(crate) fn acl_drop(source: BlockSource, lba: u64, off: usize, token: u64) {
+pub(crate) fn acl_drop(source: BlockSource, lba: u64, off: usize, token: bool) {
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
-    if !crate::arch::syscall::fat_acl_drop(lba, off as u32, token) {
+    if acl_on(source) && token && !crate::arch::syscall::fat_acl_drop(lba, off as u32) {
         serial_println!("[fat] unlink: the deleted file's owner row was not cleared {}:{}", lba, off);
     }
 }
@@ -2741,10 +2741,10 @@ pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &s
 /// Copy the owner row from the old slot to the new one (aarch64 EL0 volume only; everywhere else `true`, no I/O).
 /// `durable_name` = the rebuild's key for the new slot (`None` = this boot only). The old row is the caller's to clear.
 #[allow(unused_variables)]
-pub(crate) fn acl_move(source: BlockSource, old_lba: u64, old_off: usize, new_lba: u64, new_off: usize, durable_name: Option<&str>, first: u32) -> bool {
+pub(crate) fn acl_move(source: BlockSource, old_lba: u64, old_off: usize, new_lba: u64, new_off: usize, durable_name: Option<&str>, first: u32, marked: bool) -> bool {
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
     if acl_on(source) {
-        return crate::arch::syscall::fat_acl_move(old_lba, old_off as u32, new_lba, new_off as u32, durable_name, first);
+        return crate::arch::syscall::fat_acl_move(old_lba, old_off as u32, new_lba, new_off as u32, durable_name, first, marked);
     }
     true
 }
@@ -3210,4 +3210,39 @@ pub fn volume_up() {
     for (name, f) in held {
         crate::tests::register(name, f);
     }
+}
+
+// ── MASKEDBIND x FATREPLACE (SR10299, SR10253) — TAIL-APPENDED: on the EL0 volume the owner rows in RAM are a cache of the
+// stored ones, and a file's own mark says that it has one. Whoever moves, empties or replaces a slot asks for its row first. ──
+
+/// The file at the slot, before its entry is changed (NAMESPACE held): `None` = no owner row, `Some(true)` = the file carries
+/// the owned mark, `Some(false)` = a row of this boot only. The row of a marked file is in RAM afterwards unless it is lost or
+/// names an owner this system does not know. `Err` = it cannot be told now: nothing may be changed.
+pub(crate) fn acl_load(fs: &FatFs, source: BlockSource, lba: u64, off: usize, first: u32) -> Result<Option<bool>, i64> {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_row_load(fs, lba, off, first);
+    }
+    let _ = (fs, source, lba, off, first);
+    Ok(None)
+}
+
+/// The name at the slot is gone (NAMESPACE still held): its row in RAM goes with it, so a file made in the slot later does not
+/// meet it. The stored row goes after the hold ([`acl_drop`]).
+pub(crate) fn acl_gone(source: BlockSource, lba: u64, off: usize) {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        crate::arch::syscall::fat_row_gone(lba, off as u32);
+    }
+    let _ = (source, lba, off);
+}
+
+/// The stored row stops naming the file's old first cluster, before the file does (a truncate to nothing).
+pub(crate) fn acl_emptied(fs: &FatFs, source: BlockSource, lba: u64, off: usize) -> Result<(), i64> {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::owned_emptied(fs, lba, off);
+    }
+    let _ = (fs, source, lba, off);
+    Ok(())
 }

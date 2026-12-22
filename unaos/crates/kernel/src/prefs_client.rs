@@ -1749,9 +1749,10 @@ static APPLY_SEM: crate::arch::sched::Semaphore = crate::arch::sched::Semaphore:
 /// `prefs-apply` has been spawned (once per boot).
 // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): every build (was cfg(busreg)); the applier's once flag. Named in-place hunk
 static APPLIER: AtomicBool = AtomicBool::new(false);
-/// The applier's kernel stack: the store path's measured size (x86 `prefs-watch` runs it on `RENDER_PATH_STACK_SIZE`, 32 KiB).
+/// The applier's kernel stack. 48 KiB (SR10335): the store's rename over a native volume reaches 25,920 B on aarch64 and 27,400 B on
+/// x86, which left 1,072 B of 32 KiB on aarch64 after one interrupt.
 // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): every build (was cfg(busreg)); the applier's stack. Named in-place hunk
-const APPLIER_STACK: usize = 32 * 1024;
+const APPLIER_STACK: usize = 48 * 1024;
 /// The drain gate: one `queued_settle` at a time.
 #[cfg(feature = "busreg")]
 static DRAINING: AtomicBool = AtomicBool::new(false);

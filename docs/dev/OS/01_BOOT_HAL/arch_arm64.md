@@ -11606,6 +11606,9 @@ Stated in the code comment, in the tail block (`main.rs:8028-8080`) and **on the
 capture cannot be read as clearing §5.2 by itself. Three independent reasons, each verified in this
 tree:
 
+> SUPERSEDED (STACKGUARDPAGE, LEDGER SR10306): `_start` puts the Orin's and virt's boot core on a 512 KiB stack of the
+> kernel's own (`arch/aarch64/stackguard.rs` `BOOT_STACK`), and `[stkdepth]` prints the room left as `left=`.
+
 1. **The Orin boot stack is the firmware's and is never switched.** The JM6 drop in
    `arch/aarch64/boot_tegra.rs` does `mov x0, sp; msr sp_el1, x0` precisely so SP is continuous
    across EL2 → EL1 — which is also what makes the two reads subtractable at all.

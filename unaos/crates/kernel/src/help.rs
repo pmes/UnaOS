@@ -46,6 +46,7 @@ pub static DOCS: &[VerbDoc] = &[
     d("write", "files", "create or truncate a file with the given text", "write <path> <text...>", &["write A.TXT hello world"]),
     d("rm", "files", "move files to the Trash (`-r` a directory tree, `-f` quiet on missing); `-P` or `--now` deletes at once and prints what it destroyed; wildcards ok", "rm [-r] [-f] [-P|--now] <path> [path ...]", &["rm OLD.TXT", "rm -r TMPDIR", "rm -P *.TMP"]),
     d("del", "files", "alias of rm", "del [-r] [-f] [-P|--now] <path> [path ...]", &["del OLD.TXT"]),
+    d("owner", "files", "show who owns a file of the boot volume; the administrator can give it an owner, or open it to every account", "owner <file> | owner <file> <user> | owner <file> none", &["owner NOTES.TXT", "owner NOTES.TXT ann", "owner NOTES.TXT none"]),
     d("mkdir", "files", "create a directory", "mkdir <path>", &["mkdir DOCS"]),
     d("md", "files", "alias of mkdir", "md <path>", &["md DOCS"]),
     d("rmdir", "files", "move an EMPTY directory to the Trash; `-P` or `--now` removes it at once", "rmdir [-P|--now] <path>", &["rmdir DOCS", "rmdir -P DOCS"]),

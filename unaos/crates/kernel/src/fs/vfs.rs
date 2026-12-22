@@ -534,7 +534,7 @@ pub const VOLID_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 /// it on eject. A foreign volume's whole authority is its mount entry, so an
 /// unmount is also the revocation of every capability that volume conferred.
 #[derive(Clone)] pub struct MountTable {
-    mounts: Vec<Mount>,
+    mounts: Vec<Mount>, root_busy: bool, // MASKEDBIND (SR10299): no `/` in this table because its volume could not be bound for now
 }
 
 impl Default for MountTable {
@@ -545,8 +545,8 @@ impl Default for MountTable {
 
 impl MountTable {
     #[cfg(not(feature = "uvc"))] pub const fn new() -> Self {
-        Self { mounts: Vec::new() }
-    } #[cfg(feature = "uvc")] pub fn new() -> Self { let mut t = Self { mounts: Vec::new() }; hotplug_attach(&mut t); t } // PTPCAM (rmbp-ledger B687): with the camera knob every table is built WITH the hot-plug volumes registered at `register_hotplug` (file tail) — a PTP camera's `/volumes/<model>`; knob-off this is the old `const fn`. LINE-NEUTRAL fold: this file's panic Locations are line-pinned.
+        Self { mounts: Vec::new(), root_busy: false }
+    } #[cfg(feature = "uvc")] pub fn new() -> Self { let mut t = Self { mounts: Vec::new(), root_busy: false }; hotplug_attach(&mut t); t } // PTPCAM (rmbp-ledger B687): with the camera knob every table is built WITH the hot-plug volumes registered at `register_hotplug` (file tail) — a PTP camera's `/volumes/<model>`; knob-off this is the old `const fn`. LINE-NEUTRAL fold: this file's panic Locations are line-pinned.
 
     /// Bind `backend` at namespace `prefix`. A prefix already present is
     /// replaced (a re-mount). `prefix` is canonicalized: a missing leading `/`
@@ -588,7 +588,7 @@ impl MountTable {
                 }
             }
         }
-        if crate::fs::removable::departed(path) && !best.is_some_and(|b| b.prefix.len() > crate::fs::bootdisk::VOLUMES.len() && b.prefix.starts_with(crate::fs::bootdisk::VOLUMES)) { return Err(VfsError::NoSuchVolume); } let m = best.ok_or(VfsError::NoSuchVolume)?; // crawl B 23: UNPLUG's departed answer, after the walk (LINE-NEUTRAL fold, code first)
+        if crate::fs::removable::departed(path) && !best.is_some_and(|b| b.prefix.len() > crate::fs::bootdisk::VOLUMES.len() && b.prefix.starts_with(crate::fs::bootdisk::VOLUMES)) { return Err(VfsError::NoSuchVolume); } let m = best.ok_or(if self.root_busy { VfsError::Backend(BUSY) } else { VfsError::NoSuchVolume })?; // crawl B 23: UNPLUG's departed answer, after the walk (LINE-NEUTRAL fold, code first)
         // The volume-relative remainder: strip the prefix. Root ("/") keeps the
         // whole path; a named prefix strips it, leaving "" for the mount point
         // itself or "/rest" below it.
@@ -1279,8 +1279,18 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
     use crate::fs::fat::FatError;
     match e {
         FatError::NotFound => VfsError::NoSuchPath,
-        FatError::IsDirectory => VfsError::IsADirectory, FatError::Busy => VfsError::Backend("busy"), // FATREPLACE: Busy is busy (retryable, nothing written), never "mount failed"
+        FatError::IsDirectory => VfsError::IsADirectory,
+        FatError::Busy => VfsError::Backend(BUSY),
         _ => VfsError::Backend(crate::fs::fat::fat_reason(e)),
+    }
+}
+
+/// SR10299: the owner row of a FAT file could not be read or written: the errno the row store answered.
+fn row_err(rc: i64) -> VfsError {
+    match rc {
+        una_abi::EAGAIN => VfsError::Backend(BUSY),
+        una_abi::EBUSY => VfsError::Backend(IN_USE),
+        _ => VfsError::Backend("owner-row"),
     }
 }
 
@@ -1582,17 +1592,19 @@ impl VfsBackend for FatBackend {
             return Ok(()); // no-op
         }
         if size == 0 {
-            // Truncate-to-zero = free the chain + a fresh 0-length entry (the
-            // only shrink fat.rs's PUBLIC surface expresses; there is no in-place
-            // shrink primitive). delete_located marks the slot 0xE5 FIRST, THEN
-            // frees the chain (crash-safe), then a fresh entry reclaims the name.
-            let own = crate::fs::fat::replace::acl_token(self.source, dir_lba, dir_off); let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
-            let held = { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, None, first).map_err(fat_err)?; crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true) }; /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE only over the compared 0xE5 write. R17 (1a): an EL0 descriptor still open on the file keeps its chain to its last close (the replace's defer), never written after a free
-            crate::fs::fat::replace::acl_drop(self.source, dir_lba, dir_off, own); // the durable owner row, only once the delete landed
-            if first != 0 && !held { fs.free_chain(first).map_err(fat_err)?; } // R16: the chain is freed after NAMESPACE drops (its own rule: never across a chain-free)
-            // R17 (2): the create re-locates under NAMESPACE and creates only on NotFound, so an EL0 O_CREAT that landed in the window
-            // cannot give the directory two live entries of one name. A failure between the free and the create leaves the file absent.
-            { let _ns = crate::fs::fat::replace::ns_hold(self.source); match fs.locate_in_dir(parent, &leaf) { Err(crate::fs::fat::FatError::NotFound) => { fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?; } Ok(_) => return Err(VfsError::Backend("exists")), Err(e) => return Err(fat_err(e)) } }
+            // In place (SR10299): the name, the owned mark and the slot its owner row is keyed by all stay. The row stops
+            // naming the old first cluster BEFORE the file does; refused, nothing changed.
+            let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
+            // R16: NAMESPACE only over the row's step and the compared entry write. R17 (1a): an EL0 descriptor still open on
+            // the file keeps the old chain to its last close (the replace's defer), never written after a free.
+            let held = {
+                let ns = crate::fs::fat::replace::ns_hold(self.source);
+                let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend(BUSY))?;
+                crate::fs::fat::replace::acl_emptied(&fs, self.source, dir_lba, dir_off).map_err(row_err)?;
+                fs.empty_located(dir_lba, dir_off, first).map_err(fat_err)?;
+                crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, false)
+            };
+            if first != 0 && !held { fs.free_chain(first).map_err(fat_err)?; } // R16: freed after NAMESPACE drops (never across a chain-free)
             return Ok(());
         }
         if size > cur {
@@ -1617,11 +1629,11 @@ impl VfsBackend for FatBackend {
             return Err(VfsError::IsADirectory); // directory removal is a separate verb
         }
         let name = match crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off) { Ok(Some((n, _))) => n, Ok(None) => return Err(VfsError::NoSuchPath), Err(e) => return Err(fat_err(e)) }; // R14: the located 11 bytes, compared under DIR by the delete
-        let own = crate::fs::fat::replace::acl_token(self.source, dir_lba, dir_off); let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
+        let own = crate::fs::fat::replace::acl_token(&fs, self.source, dir_lba, dir_off); let first = de.first_cluster(); fs.chain_clusters(first).map_err(fat_err)?;
         // PATHAUTH3 R2.5 (SR10269): an entry a Linux descriptor has open keeps its chain until that last close, unless an EL0 descriptor
         // (aarch64) already holds the same chain: one holder frees it, so the open objects are then gone (-ENOENT) instead.
         let pinned = crate::fs::openobj::fat_begin_unlink(self.source, dir_lba, dir_off, first, de.size);
-        let gone = (|| -> Result<bool, VfsError> { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; Ok(crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true)) })(); /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first). R17 (1a): an EL0 descriptor still open on the file keeps the chain to its last close
+        let gone = (|| -> Result<bool, VfsError> { let ns = crate::fs::fat::replace::ns_hold(self.source); let mut adm = crate::fs::fat::replace::admit_old(&ns, dir_lba, dir_off).map_err(|_| VfsError::Backend("busy"))?; fs.mark_dir_deleted_if(dir_lba, dir_off, Some(&name), first).map_err(fat_err)?; crate::fs::fat::replace::acl_gone(self.source, dir_lba, dir_off); Ok(crate::fs::fat::replace::defer_old(&ns, &mut adm, self.source, dir_lba, dir_off, first, true)) })(); /* R18: no `first != 0` short-circuit: an EL0 opener of an EMPTY file has its row marked (name gone) */ // R16: NAMESPACE (aarch64 EL0 volume) only over the compared 0xE5 write; the locate's facts are re-checked there (name, first). R17 (1a): an EL0 descriptor still open on the file keeps the chain to its last close
         let orphan = pinned && crate::fs::openobj::fat_end_unlink(self.source, dir_lba, dir_off, matches!(gone, Ok(false)));
         let held = gone?;
         crate::fs::fat::replace::acl_drop(self.source, dir_lba, dir_off, own); // the durable owner row, only once the delete landed
@@ -1665,21 +1677,34 @@ impl VfsBackend for FatBackend {
         // withdraws the stub and answers `acl` with nothing named. After an error the live names decide (M9): the source
         // not live -> the destination's row is cleared (whatever the source reads); the destination alone -> the source's
         // (the move landed); both -> both rows stay (stricter; the next resolve keeps one name). An in-place rename refreshes the row's name.
-        let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(d, l, o)| (l, o, d.first_cluster())) } else { None };
-        let durable: Option<&str> = if dparent == 0 { Some(&dleaf) } else { None }; // the owner rebuild resolves root names only (LEDGER SO35)
+        let acl = if crate::fs::fat::replace::acl_on(self.source) { fs.locate_in_dir(sparent, &sleaf).ok().map(|(d, l, o)| (l, o, d.first_cluster(), d.is_dir)) } else { None };
+        let to_vol = self.on_volume(to_rel);
+        let mut name: Option<&str> = if dparent == 0 { Some(&dleaf) } else { None }; // the owner rebuild resolves root names only (LEDGER SO35)
         let (mut moved, mut refused): (Option<(u64, usize, u64, usize)>, bool) = (None, false);
+        let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) over the rename's locate and directory writes. MOVEWIN R2 (M10) EXCEPTION to K5B (unafs.rs): the hold also spans the owner store's steps (the row's read, one journaled `native_acl_write`, the clear of the row left behind), so that no file made in a freed slot meets a row in between
+        // SR10299: a marked file's row is brought into RAM first and goes with the file wherever that is (its slot finds it, so
+        // the name is the whole path); a row that cannot be read refuses, and so does a file a program has open.
+        let mut own = None;
+        if let Some((l, o, first, false)) = acl {
+            own = crate::fs::fat::replace::acl_load(&fs, self.source, l, o, first).map_err(row_err)?;
+            if own.is_some() && crate::fs::fat::replace::slot_open(self.source, l, o) {
+                return Err(VfsError::Backend(IN_USE));
+            }
+            if own == Some(true) {
+                name = Some(to_vol.trim_start_matches('/'));
+            }
+        }
         let r = {
             let mut step = |sl: u64, so: usize, dl: u64, dof: usize| -> bool {
-                let Some((_, _, first)) = acl else { return true };
-                if crate::fs::fat::replace::acl_move(self.source, sl, so, dl, dof, durable, first) { moved = Some((sl, so, dl, dof)); true } else { refused = true; false }
+                let (Some((_, _, first, _)), Some(marked)) = (acl, own) else { return true };
+                if crate::fs::fat::replace::acl_move(self.source, sl, so, dl, dof, name, first, marked) { moved = Some((sl, so, dl, dof)); true } else { refused = true; false }
             };
-            let _ns = crate::fs::fat::replace::ns_hold(self.source); // R16: NAMESPACE (aarch64 EL0 volume) over the rename's locate and directory writes. MOVEWIN R2 (M10) EXCEPTION to K5B (unafs.rs): the hold now also spans the owner-store disk writes of the row copy (one journaled `native_acl_write`, and `native_acl_clear` on a failed RAM row); worst span: the directory writes plus that one write and one clear
             if sparent == dparent { fs.rename_entry_at(sparent, &sleaf, &dleaf, &mut step) } else { fs.move_entry_at(sparent, &sleaf, dparent, &dleaf, &mut step) }
         };
         if refused {
             return Err(VfsError::Backend("acl"));
         }
-        if let (Some((sl, so, dl, dof)), Some((_, _, first))) = (moved, acl) {
+        if let (Some((sl, so, dl, dof)), Some((_, _, first, _))) = (moved, acl) {
             let dst = crate::fs::fat::replace::slot_names(&fs, dl, dof, first).unwrap_or(true);
             let src = crate::fs::fat::replace::slot_names(&fs, sl, so, first).unwrap_or(true);
             if !dst {
@@ -1689,7 +1714,7 @@ impl VfsBackend for FatBackend {
             } else if !src {
                 if !crate::fs::fat::replace::acl_clear(self.source, sl, so) { serial_println!("[fat] move: old owner row not cleared {}:{} (the cut-table state: a row on the free source slot)", sl, so); }
             }
-        } else if r.is_ok() && sparent == dparent { if let Some((l, o, _)) = acl { crate::fs::fat::replace::acl_rename(self.source, l, o, &dleaf); } }
+        } else if r.is_ok() && sparent == dparent { if let (Some((l, o, ..)), Some(_)) = (acl, own) { crate::fs::fat::replace::acl_rename(self.source, l, o, name.unwrap_or(&dleaf)); } }
         r.map(|_| ()).map_err(fat_create_err)
     }
 
@@ -1757,8 +1782,8 @@ impl NativeBackend {
 
 /// Map a unafs mount error into the VFS error space.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn unafs_err(_e: crate::fs::unafs::MountError) -> VfsError {
-    VfsError::Backend("unafs-mount")
+fn unafs_err(e: crate::fs::unafs::MountError) -> VfsError {
+    if matches!(e, crate::fs::unafs::MountError::Busy) { VfsError::Backend(BUSY) } else { VfsError::Backend("unafs-mount") }
 }
 
 /// VFS-2: the native WRITE-side ACL evaluator for a resolved live inode `id` —
@@ -4132,7 +4157,7 @@ pub fn el0_resolve(name: &str) -> Result<alloc::borrow::Cow<'_, str>, El0LocateE
     let landed = match mt.resolve(&abs) {
         Ok((b, rel)) if same_storage(b, &el0) => return Ok(Cow::Owned(b.on_volume(rel))),
         Ok((b, _)) => Some(b.volume_name().to_string()),
-        Err(VfsError::NoSuchVolume) => None,
+        Err(VfsError::NoSuchVolume) => None, Err(VfsError::Backend(BUSY)) => if relative { None } else { return Err(El0LocateError::Busy) }, // MASKEDBIND (SR10299): a relative name lands on the EL0 volume whether `/` is native or absent
         Err(_) => return Err(El0LocateError::Io),
     };
     if relative {
@@ -4444,7 +4469,12 @@ impl FatBackend {
             Ok(None) => return kept(VfsError::NoSuchPath),
             Err(e) => return kept(fat_err(e)),
         };
-        if !fr::acl_zero(self.source, lba, off) {
+        // SR10299: a marked file's row may be on the volume only: brought into RAM first, or nothing is replaced.
+        let marked = match { let _ns = fr::ns_hold(self.source); fr::acl_load(&fs, self.source, lba, off, de.first_cluster()) } {
+            Ok(m) => m == Some(true),
+            Err(rc) => return kept(row_err(rc)),
+        };
+        if !fr::acl_zero(self.source, lba, off, marked) {
             return kept(VfsError::Backend("acl"));
         }
         let at = fr::SlotAt { lba, off, name };
@@ -4471,13 +4501,13 @@ impl FatBackend {
                 // matched by name alone after the next boot. `lost` above read the slot back naming `first`. A device
                 // that then keeps this row but loses the earlier publish at a power cut has a row that does not match:
                 // the rebuild installs no owner for that file.
-                if !fr::acl_rekey(self.source, lba, off, first) {
+                if !fr::acl_rekey(self.source, lba, off, first, marked) {
                     serial_println!("[fatreplace] owner row left at 0 (rekey refused) lba={} off={}", lba, off);
                 }
                 ReplaceAnswer { outcome: ReplaceOutcome::Replaced, order, leaked: impl_leaked || leaked_of(&old) }
             }
             Outcome::Kept { why, new } => {
-                if !fr::acl_rekey(self.source, lba, off, de.first_cluster()) {
+                if !fr::acl_rekey(self.source, lba, off, de.first_cluster(), marked) {
                     serial_println!("[fatreplace] owner row left at 0 (rekey refused) lba={} off={}", lba, off);
                 }
                 let e = match why {
@@ -4690,11 +4720,17 @@ pub fn native_obj_open(abs: &str, principal: &str, read: bool, write: bool, on_b
     .map_err(unafs_err)?
 }
 
+/// SR10299: an object whose record is absent is gone; one that could not be read is not.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn obj_gone(e: ::unafs::fs::FileSystemError) -> VfsError {
+    if crate::fs::unafs::is_absent(&e) { VfsError::NoSuchPath } else { VfsError::Backend("unafs-read") }
+}
+
 /// Bytes of the bound native object `id` (authorized at open).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
-        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        let ino = fs.read_inode(id).map_err(obj_gone)?;
         if off >= ino.size || len == 0 {
             return Ok(Vec::new());
         }
@@ -4707,7 +4743,7 @@ pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsErro
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
-        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        let ino = fs.read_inode(id).map_err(obj_gone)?;
         Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }))
     })
     .map_err(unafs_err)?
@@ -4739,7 +4775,7 @@ pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool, abs
             let p = abs.filter(|a| fs.resolve_path(a).ok() == Some(id)); // review C2: the opening path, only while it still names this object
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
         }
-        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        let ino = fs.read_inode(id).map_err(obj_gone)?;
         if matches!(native_kind(ino.kind), NodeKind::Dir) {
             return Err(VfsError::IsADirectory);
         }
@@ -5059,4 +5095,28 @@ pub struct NameId {
     pub kind: NodeKind,
     /// The inode on a native volume; 0 = ask by path.
     pub id: u64,
+}
+
+// ── MASKEDBIND (LEDGER SR10299): the UnaFS volume refused for now. At the tail: no line above moves. ──
+
+/// The [`VfsError::Backend`] word of a disk that is busy for now: nothing changed, ask again (`attrsys::errno_of` -> `-EAGAIN`).
+///
+/// The word is `busy`, the one exec-readside (SR10244) uses for every storage device: after the merge ONE constant stays.
+pub const BUSY: &str = "busy";
+/// What a person is told.
+pub const BUSY_WORDS: &str = "The disk is busy. Try again.";
+/// The backend word for a file that cannot be renamed or moved while a program has it open (`-EBUSY`, SR10299).
+pub const IN_USE: &str = "in-use";
+
+/// The sentence for a person whose rename or move of `path` was refused with [`IN_USE`]; `None` for any other error.
+pub fn in_use_words(e: &VfsError, path: &str) -> Option<String> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    (*e == VfsError::Backend(IN_USE)).then(|| alloc::format!("{} is open in a program. Close it and try again.", name))
+}
+
+impl MountTable {
+    /// This table has no `/` because the root's volume could not be bound for now: a path no mount claims answers [`BUSY`].
+    pub fn root_refused(&mut self) {
+        self.root_busy = true;
+    }
 }
