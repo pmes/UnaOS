@@ -95,3 +95,4 @@ test a_root_write_that_landed_with_an_error_is_counted ... ok
 test one_unreadable_block_fails_one_write ... ok
 test a_closed_volume_shows_the_saved_state ... ok
 test a_cut_after_a_refused_flush_keeps_a_whole_tree ... ok
+== the whole crate at 9e7b973e7: rc=0, 39 results, 284 passed, 0 failed
