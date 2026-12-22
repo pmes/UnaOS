@@ -323,7 +323,8 @@ fn domains_on_volume(own: &Owner) -> Result<Vec<String>, crate::fs::vfs::VfsErro
 /// Why [`read_domain`] refused: the volume refused a READ of the named file (worth the one re-read), or the domain did not parse.
 enum Refused {
     Read(String, crate::fs::vfs::VfsError),
-    Parse,
+    /// The refused bytes' [`fingerprint`] ([`damage_watch`] looks for another).
+    Parse(u64),
 }
 
 /// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err` = refused; a refused read is never "absent".
@@ -331,7 +332,7 @@ fn read_domain(own: &Owner, d: &str) -> Result<Option<PrefTree>, Refused> {
     let p = own.file(d);
     let tmp = alloc::format!("{}.new", p);
     if let Some(t) = read_got(&p).map_err(|e| Refused::Read(p.clone(), e))? {
-        return parse_said(&p, &t).map(Some).map_err(|_| Refused::Parse);
+        return parse_said(&p, &t).map(Some).map_err(|_| Refused::Parse(fingerprint(&t)));
     }
     match read_got(&tmp).map_err(|e| Refused::Read(tmp.clone(), e))?.map(|t| parse_said(&tmp, &t)) {
         Some(Ok(tr)) => {
@@ -347,6 +348,7 @@ fn read_domain(own: &Owner, d: &str) -> Result<Option<PrefTree>, Refused> {
 /// (`false`; [`TREE`] and its [`OWNER`] stay as they were).
 /// A refused READ is asked once here: [`reread`] asks again, paced, and the desktop pass never waits twice.
 fn load_for(own: &Owner) -> bool {
+    let mut damaged: Vec<Damaged> = Vec::new();
     let mut unread_v: Vec<String> = Vec::new();
     let mut tree = PrefTree::new(); crate::fs::rootacl::stamp_store(&store_mt(), &own.dir()); // MACHINESTOREPLANT (rmbp-ledger B1156): the no-session store's folder is stamped before its first read (a home's path is a no-I/O no-op). LINE-NEUTRAL append, code first
     let (mut held_v, mut disk) = (Vec::new(), Vec::new());
@@ -366,9 +368,12 @@ fn load_for(own: &Owner) -> bool {
             }
             Ok(None) => {}
             Err(e) => {
-                if let Refused::Read(p, e) = &e {
-                    unreadable(p, e);
-                    unread_v.push(d.clone());
+                match &e {
+                    Refused::Read(p, e) => {
+                        unreadable(p, e);
+                        unread_v.push(d.clone());
+                    }
+                    Refused::Parse(sum) => damaged.push(Damaged { d: d.clone(), sum: *sum, seen: None }),
                 }
                 held_v.push(d);
             }
@@ -409,14 +414,19 @@ fn load_for(own: &Owner) -> bool {
     let clamped = prefs_core::schema::clamp_tree(&mut tree);
     LOAD_CLAMPED.store(clamped as u32, Ordering::Relaxed);
     serial_println!("[prefs] load clamped={}", clamped);
+    let mut dropped: Vec<(String, usize)> = Vec::new();
     {
         // READSIDE10 (SR10256): the kept changes, the hold lists, the tree and its owner move together (file tail).
-        let kept = KEPT.lock();
+        let mut kept = KEPT.lock();
         if session_user() != own.user {
             drop(kept);
             serial_println!("[prefs] load of {} not taken: the session moved", own.dir());
             return false;
         }
+        for x in &damaged {
+            dropped.push((x.d.clone(), kept_forget(&mut kept, &own.user, &x.d)));
+        }
+        *DAMAGED.lock() = damaged;
         *OWNER.lock() = Some(own.clone());
         LOADED_N.store(tree.len() as u32, Ordering::Relaxed);
         kept_over(&kept, &mut tree, &own.user, None);
@@ -426,6 +436,9 @@ fn load_for(own: &Owner) -> bool {
         *ON_DISK.lock() = disk;
         SAVED_N.store(0, Ordering::Relaxed);
         *TREE.lock() = tree;
+    }
+    for (d, n) in dropped {
+        kept_dropped(&d, n);
     }
     witness(ok);
     if migrate_legacy {
@@ -492,6 +505,7 @@ pub fn service() {
             return;
         }
         let _ = watch_deleted();
+        damage_watch(); // READSIDE11 (SR10256)
     }
 }
 
@@ -503,6 +517,7 @@ static WATCHING: AtomicBool = AtomicBool::new(false);
 fn watch_task(_cpu: usize) {
     crate::video::loginrender::moved(crate::video::loginrender::W_PREFSWATCH);
     let _ = watch_deleted();
+    damage_watch(); // READSIDE11 (SR10256): a damaged file that was fixed or deleted
     WATCHING.store(false, Ordering::Release);
 }
 
@@ -2765,8 +2780,8 @@ fn unset_rule_leg() -> (bool, bool) {
 // A settings file the volume refused to read (busy, or a volume that is not there yet) holds its domain's saves: the file is
 // never written from a tree that did not read it. Before this block the hold lasted until the next login, the refusal of a
 // held save was a serial line only, and the change was applied by its caller and lost. Now:
-//  * [`UNREAD`] names the held domains whose cause is a refused READ (a file that does not PARSE is held as before, until the
-//    person fixes or deletes it). [`service`] asks for them again, first after 1 s, then at doubling gaps up to 8 s.
+//  * [`UNREAD`] names the held domains whose cause is a refused READ (a file that does not PARSE is held until the person fixes
+//    or deletes it, which [`damage_watch`] sees; a change kept for it is dropped, and said, never laid over the fix). [`service`] asks for them again, first after 1 s, then at doubling gaps up to 8 s.
 //  * A change made meanwhile stands in the tree and is KEPT with its user's name ([`keep`]). Once the file is read, the kept
 //    keys, and only those, go over it and the domain is saved ([`kept_over`], [`kept_flush`]). A kept change is RAM: a
 //    restart before the read loses it, and the notice says so.
@@ -2774,7 +2789,7 @@ fn unset_rule_leg() -> (bool, bool) {
 //  * READSIDE11: the tree has an [`OWNER`] (its person and their home), set with it under KEPT. Every path of a load, a save, a
 //    re-read and the watches is the owner's, never "the session's now"; a save is admitted only while the owner is the person
 //    who made the write AND the open session. A write that is not admitted is kept for its person until their next load.
-// Locks: SAVE_LOCK, then KEPT, then OWNER / UNREAD / HELD_D / TREE; no I/O under KEPT or any after it.
+// Locks: SAVE_LOCK, then KEPT, then OWNER / UNREAD / HELD_D / DAMAGED / TREE; no I/O under KEPT or any after it.
 // Wire: `[prefs] kept <ns>.<k> (settings/<d> is not read yet)`, `[prefs] re-read settings/<d> -> <word>`, `[prefs] kept saved settings/<d> keys=<n>`.
 
 struct Kept {
@@ -2820,7 +2835,7 @@ impl Owner {
     }
 }
 
-/// Whom [`TREE`] (and `HELD_D`, `UNREAD`, `ON_DISK`) was loaded for; `None` = no tree is loaded.
+/// Whom [`TREE`] (and `HELD_D`, `UNREAD`, `ON_DISK`, `DAMAGED`) was loaded for; `None` = no tree is loaded.
 static OWNER: crate::sync::Mutex<Option<Owner>> = crate::sync::Mutex::new(None);
 /// A save's refusal when the loaded tree, the writer and the open session are not one person.
 const MOVED: &str = "held: another person's session is open";
@@ -2864,6 +2879,78 @@ fn load_missed(u: &str) {
         }
     }
     PREFS_SEEN.forget();
+}
+
+/// A domain whose file does not parse: the bytes refused, and the last other thing seen in their place (`Some(None)` = gone).
+#[derive(Clone)]
+struct Damaged {
+    d: String,
+    sum: u64,
+    seen: Option<Option<u64>>,
+}
+
+/// READSIDE11 (SR10256, review C2): the damaged files of the loaded tree.
+static DAMAGED: crate::sync::Mutex<Vec<Damaged>> = crate::sync::Mutex::new(Vec::new());
+
+/// FNV-1a.
+fn fingerprint(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, x| (h ^ *x as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// The watch pass's second half: a damaged file that was fixed or deleted is asked for again by [`reread`], which lifts the
+/// hold when it parses or is gone. The same new bytes (or their absence) must be seen on two passes, so a file still being
+/// written is not taken half way.
+fn damage_watch() {
+    let list = DAMAGED.lock().clone();
+    if list.is_empty() {
+        return;
+    }
+    let Some(own) = OWNER.lock().clone() else { return };
+    for x in list {
+        let now = match read_got(&own.file(&x.d)) {
+            Ok(b) => b.map(|b| fingerprint(&b)),
+            Err(_) => continue,
+        };
+        let settled = now != Some(x.sum) && x.seen == Some(now);
+        {
+            let _k = KEPT.lock();
+            if OWNER.lock().as_ref() != Some(&own) {
+                return;
+            }
+            let mut g = DAMAGED.lock();
+            let Some(i) = g.iter().position(|y| y.d == x.d) else { continue };
+            if !held(&x.d) {
+                g.remove(i); // no longer held (a fixture put the lists back)
+                continue;
+            }
+            if !settled {
+                g[i].seen = (now != Some(x.sum)).then_some(now);
+                continue;
+            }
+            g.remove(i);
+            drop(g);
+            UNREAD.lock().push(x.d.clone());
+            REREAD_GAP.store(REREAD_MIN_MS, Ordering::Relaxed);
+            REREAD_AT.store(crate::arch::ms(), Ordering::Relaxed);
+            REREAD_OWED.store(true, Ordering::Release);
+        }
+        serial_println!("[prefs] damaged settings/{} {}: asked again", x.d, if now.is_some() { "changed" } else { "deleted" });
+    }
+}
+
+/// Forget what is kept for `user` in domain `d`. How many.
+fn kept_forget(kept: &mut Vec<Kept>, user: &str, d: &str) -> usize {
+    let n = kept.len();
+    kept.retain(|e| !(e.user == user && prefs_core::files::domain_of(&e.ns, &e.k) == d));
+    n - kept.len()
+}
+
+/// Kept changes dropped because their file turned out damaged: said on the wire and, as an unsaved change, on screen.
+fn kept_dropped(d: &str, n: usize) {
+    if n > 0 {
+        serial_println!("[prefs] kept settings/{} dropped keys={}: the file is damaged", d, n);
+        not_saved(d);
+    }
 }
 
 /// A fixture's hold on [`KEPT`]: what was kept before it is put back, what it kept itself is forgotten.
@@ -2991,9 +3078,9 @@ fn kept_over(kept: &[Kept], t: &mut PrefTree, user: &str, only: Option<&str>) {
 /// so does everything when the open session is not the owner's.
 fn kept_flush() {
     let Some(own) = OWNER.lock().clone() else { return };
-    let (mut ds, mut bad): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let (mut ds, mut bad): (Vec<String>, Vec<(String, usize)>) = (Vec::new(), Vec::new());
     let (seq, old, t0) = {
-        let kept = KEPT.lock();
+        let mut kept = KEPT.lock();
         if OWNER.lock().as_ref() != Some(&own) || session_user() != own.user {
             REREAD_OWED.store(true, Ordering::Release);
             return;
@@ -3007,7 +3094,7 @@ fn kept_flush() {
         ds.retain(|d| {
             let ok = !held(d);
             if !ok {
-                bad.push(d.clone()); // read, and it does not parse
+                bad.push((d.clone(), kept_forget(&mut kept, &own.user, d))); // read, and it does not parse
             }
             ok
         });
@@ -3018,8 +3105,8 @@ fn kept_flush() {
         }
         (KEPT_SEQ.load(Ordering::Relaxed), (*t != old).then_some(old), crate::arch::ms())
     };
-    for d in bad {
-        not_saved(&d);
+    for (d, n) in bad {
+        kept_dropped(&d, n);
     }
     if let Some(old) = old {
         let _ = reload_post(&old, t0);
@@ -3111,20 +3198,25 @@ fn reread() {
     }
     let mut moved = false;
     for d in &owed {
-        let (mut t, word) = match read_domain(&own, d) {
+        let (mut t, bad, word) = match read_domain(&own, d) {
             Err(Refused::Read(..)) => break,
-            Err(Refused::Parse) => (None, "refused: its saves are held; fix or delete it"),
-            Ok(Some(t)) => (Some(t), "read"),
-            Ok(None) => (None, "absent"),
+            Err(Refused::Parse(sum)) => (None, Some(sum), "refused: its saves are held; fix or delete it"),
+            Ok(Some(t)) => (Some(t), None, "read"),
+            Ok(None) => (None, None, "absent"),
         };
+        let mut dropped = 0;
         if let Some(t) = t.as_mut() {
             let _ = prefs_core::schema::clamp_tree(t);
         }
         {
-            let kept = KEPT.lock();
+            let mut kept = KEPT.lock();
             if OWNER.lock().as_ref() != Some(&own) || session_user() != own.user {
                 REREAD_OWED.store(true, Ordering::Release);
                 return; // another session's store now: its own load asked for it
+            }
+            if let Some(sum) = bad {
+                dropped = kept_forget(&mut kept, &own.user, d);
+                DAMAGED.lock().push(Damaged { d: d.clone(), sum, seen: None });
             }
             {
                 // The file's keys, then the changes kept meanwhile; nothing else of the domain is in the tree.
@@ -3143,7 +3235,7 @@ fn reread() {
             if left {
                 KEPT_SAY.store(0, Ordering::Release);
             }
-            if word == "read" || word == "absent" {
+            if bad.is_none() {
                 let mut h = HELD_D.lock();
                 h.retain(|x| x != d);
                 HELD.store(!h.is_empty(), Ordering::Release);
@@ -3153,6 +3245,7 @@ fn reread() {
             on_disk_add(d);
         }
         serial_println!("[prefs] re-read settings/{} -> {}", d, word);
+        kept_dropped(d, dropped);
         moved = true;
     }
     if moved {
@@ -3190,8 +3283,8 @@ fn notice(title: &[u8], line: &[u8]) -> bool {
 
 /// READSIDE11 (SR10256): the QEMU lanes' one drive of this block, on a boot whose root binds after the first load (never on a
 /// flight image, R80). [`arm`](latefix::arm) makes one change while no settings can be read; once the re-read has saved it,
-/// [`run`](latefix::run) reads the file back, then drives the owner rule on its own domain, and cleans up.
-/// `:: PREFSLATE: late=1 saved=1 cross=refused,kept,saved cleaned=1 -> PASS ::`.
+/// [`run`](latefix::run) reads the file back, then drives the owner rule and the damaged file on its own domain, and cleans up.
+/// `:: PREFSLATE: late=1 saved=1 cross=refused,kept,saved damage=held,dropped,lifted cleaned=1 -> PASS ::`.
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 mod latefix {
     use super::*;
@@ -3238,6 +3331,28 @@ mod latefix {
         let untouched = on_file() == Some(1);
         reread();
         let later = on_file() == Some(2) && !kept_here();
+        // Unread, a change kept, and the file turns out damaged; then it is fixed by hand.
+        FIXTURE_QUIET.store(true, Ordering::Release);
+        {
+            let _k = KEPT.lock();
+            HELD_D.lock().push(String::from(D));
+            UNREAD.lock().push(String::from(D));
+        }
+        let bad = b"[fixlate]\nlate = = 3\n";
+        let laid = set(D, K, PrefValue::Int(3)).is_ok() && kept_here() && write_all(&domain_path(D), bad).is_ok();
+        reread();
+        let dropped = laid && !kept_here();
+        let is_held = held(D) && save_domain(D).is_err() && read_all(&domain_path(D)).as_deref() == Some(&bad[..]);
+        let fixed = write_all(&domain_path(D), b"[fixlate]\nlate = 7\n").is_ok();
+        for _ in 0..4 {
+            damage_watch();
+            reread();
+            if !held(D) {
+                break;
+            }
+        }
+        FIXTURE_QUIET.store(false, Ordering::Release);
+        let lifted = fixed && !held(D) && get(D, K) == Some(PrefValue::Int(7)) && on_file() == Some(7);
         let _ = store_mt().unlink(&domain_path(D), crate::fs::vfs::KERNEL_PRINCIPAL);
         let t0 = crate::arch::ms();
         while ON_DISK.lock().iter().any(|x| x == D) && crate::arch::ms().wrapping_sub(t0) < 5_000 {
@@ -3245,11 +3360,11 @@ mod latefix {
         }
         let cleaned = get(D, K).is_none() && read_all(&domain_path(D)).is_none();
         let w = |b: bool, y: &'static str| if b { y } else { "FAIL" };
-        let ok = saved && refused && kept && untouched && later && cleaned;
+        let ok = saved && refused && kept && untouched && later && dropped && is_held && lifted && cleaned;
         serial_println!(
-            ":: PREFSLATE: late=1 saved={} cross={},{},{} cleaned={} -> {} ::",
+            ":: PREFSLATE: late=1 saved={} cross={},{},{} damage={},{},{} cleaned={} -> {} ::",
             saved as u8, w(refused && untouched, "refused"), w(kept, "kept"), w(later, "saved"),
-            cleaned as u8, if ok { "PASS" } else { "FAIL" }
+            w(is_held, "held"), w(dropped, "dropped"), w(lifted, "lifted"), cleaned as u8, if ok { "PASS" } else { "FAIL" }
         );
     }
 }
