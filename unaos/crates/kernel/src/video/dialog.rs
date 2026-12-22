@@ -404,6 +404,29 @@ pub fn answer(a: Answer) {
     open_pending();
 }
 
+/// Log Out: what is up and what waits was put to the person who leaves; the next one sees neither, and neither can block their
+/// dialogs. A question's asker hears no (with no button named, so nothing is kept as an answer); a program's has ended.
+pub fn session_end() {
+    let (d, win) = {
+        let mut g = ST.lock();
+        g.deadline = 0;
+        ([g.cur.take(), g.pend.take()], core::mem::replace(&mut g.win, wm::WIN_NONE))
+    };
+    if win != wm::WIN_NONE {
+        wm::clear_modal_top(win);
+        wm::close(win);
+    }
+    for d in d.into_iter().flatten() {
+        serial_println!("[dialog] ended title={} reason=logout", core::str::from_utf8(d.title()).unwrap_or("?"));
+        LAST_IX.store(NO_BUTTON, Ordering::Relaxed);
+        if let Act::Hook(f) = d.act {
+            // SAFETY: as in [`answer`].
+            if f != 0 { let h: fn(bool) = unsafe { core::mem::transmute::<usize, fn(bool)>(f) }; h(false); }
+        }
+    }
+}
+const NO_BUTTON: u32 = 0xFF;
+
 /// The service (the storage pass): open a pending dialog, slide a sheet, count down, expire.
 pub fn service() {
     open_pending();

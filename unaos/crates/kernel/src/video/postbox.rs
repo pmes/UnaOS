@@ -457,6 +457,8 @@ pub fn session_closed() {
     super::facet::session_end();
     super::dock::session_end();
     super::prtscr::disarm();
+    super::dialog::session_end();
+    let _ = crate::fs::apptrust::take_pending(); // "Open" answered, not opened yet
     WHO.store(0, Ordering::Release);
 }
 
