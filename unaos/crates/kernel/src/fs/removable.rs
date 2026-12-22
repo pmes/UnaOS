@@ -541,6 +541,9 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
 /// Eject's flush: `(sectors written, safe)`. Safe = everything this mount wrote is on the medium and, when this
 /// mount cleared the clean bit, copy 0 reads it set again. An exFAT mount (read-only) has nothing to flush.
 fn flush(v: &RemVol) -> (u32, bool) {
+    if !v.disk.here() {
+        return (0, false); // another disk is in its place, or none: what this mount owed is not written there
+    }
     let mut n = 0u32;
     if fat::dirent_pending() {
         fat::flush_pending_dirent_by("eject");
