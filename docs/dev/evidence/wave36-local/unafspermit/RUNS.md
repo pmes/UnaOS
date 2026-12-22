@@ -65,3 +65,38 @@ permit_frees_equals_what_drop_versions_reports, permitted_and_other_counts_stay_
 RED before and after this evidence (rc=1): 2,746 findings before, 2,745 after. The SR10262 row and the QUEUE rows add
 none; the one that went was QUEUE.md citing SR10262 before its row existed. The branch gate lists this branch as
 unregistered, as before (`docs/dev/exec-branches.txt` is the seat's).
+
+## Review round (the conditions on 1272959a1)
+The runs from 22:20 on 2026-12-21 went beside other sessions' QEMUs with >= 6 GB available (8 for the boot), 6 jobs, on
+the coordinator's word.
+
+| run | sha | result |
+|---|---|---|
+| whole crate suite | 1272959a1, clean | rc=0: 51 result lines, 425 passed, 0 failed, 2 ignored |
+| the three new tests on the OLD crate code, debug build | c8e83b6d6 + the tests | rc=101, 3 failed as intended: `a version that frees nothing was removed`; a panic at fs.rs:3380 (the debug_assert); an old pair named a new version |
+| lib, room_permit, contract_api on the new code, debug build | c8e83b6d6 + the drafts | rc=101: 13/0, 22/0, 5 passed and 1 FAILED (contract_api's pinned Read count, 25 against 26; corrected) |
+| whole crate suite | b37628e8a, clean | rc=0: 51 result lines, 429 passed, 0 failed, 2 ignored |
+| kernel `cargo check`: plain x86, plain aarch64, x86 metal (scripts/image-line.env's list), arm-pi-image, arm-virt-el0, arm-tegra-image | b37628e8a, clean | rc=0 each |
+| kernel `cargo check`: x86-zenbook-image | the same kernel code, before the commits | rc=0 |
+| Pi image, three builds, NO BOOT | b37628e8a (with and without UNAOS_QUARRY), and a first wrong cure | rc=101 at the link: `undefined symbol: _start.1` |
+| Pi image + QEMU raspi4b, 600 s wall | 17c8bade2, clean | the four typed lines `-> PASS`; the lane rc=1 on the base spec (105 of 128 required, forbidden hits below); the full 600.1 s wall ran |
+
+Knobs of the boot: `UNAOS_SELFDIAG=1 UNAOS_PIDESK=1 UNAOS_TESTS_AT_BOOT=`, the four `tests` verbs typed. Lines:
+
+    :: SELFDIAGTRUNC: inplace=ok id=ok rows=ok dotnew=ok -> PASS ::
+    :: FILEVERSIONS: writes=10 kept=8 restore=ok bound=ok v7reader=ok menu=- listed=- restored_via_face=- refused=- -> PASS ::
+    :: SAVEHISTORY: saves=3 versions=3 same=ok oldest=ok swap_versions=0 -> PASS ::
+    :: FULLKEEP: free=12 cp=ok stream=ok nospace=ok oldorder=lost -> PASS ::
+
+- `swap_versions=0` and `oldorder=lost` are the controls: the old save and the old order, run in the same fixture.
+- FULLKEEP runs `StreamOut`, the file half of the export and the shot mask. The export's encoder is x86 only and did not
+  run on a full volume.
+- 17c8bade2 changes prof.rs and mmu_wxn.rs in bare-metal Pi code only; the type-checks above were not repeated on it (the
+  Pi image build compiled it).
+- The base spec's forbidden hits: `K3-mount … [w=0x1df]`, as before this arc, and compositor rows new against runs 2 and 3,
+  which had no desktop: `[wc-g] … -> BLIT` 30, `[wc-d] verify … -> FAIL` 13, `[wc-j] … -> FAIL` 2, `[wc-fv]` 1. All but some
+  `[wc-d]` rows print before serial line 1570; the first typed fixture prints at 3681. Likely the desktop
+  (UNAOS_PIDESK) over the compositor's self-tests on a loaded host, but NO control run without this arc was made.
+- The typed spec is asserted only after a green base spec, so it was NOT asserted; the four lines were read from the
+  serial log.
+- NOT RUN: `./arroyo check` on the tip, any x86 kernel boot, anything on hardware.

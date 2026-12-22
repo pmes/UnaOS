@@ -681,11 +681,25 @@ that nets to zero unless a snapshot pins the old metadata (then the drop frees l
 | (5) restore_version | versions.rs:348 (keeps the replaced contents through version_keep) | the bound is gone; the ring cap as (3): QUEUE row UNAFSPERMIT-RESTORECAP |
 
 ## Not done in this round
-- The seq rule's stale-seq test (a listed seq reused after the ring and the ledger moved) was not written; the rule
-  itself is in version_keep and stale pairs are skipped (`stale_pair_is_skipped`).
+- The stale-seq test: written in the review round below, and red on the old code.
 - FINDING, the fresh charge is not tight. Measured on the review files' volume (512 blocks, a 6-block doc with one
   6-block version; `replace_fresh_on_the_review_volume_never_drops_then_refuses`): the op itself fits from 7 free
   blocks, its charge is 12. So a permit is refused, with nothing removed, on a volume up to 5 blocks (20 KiB) short of
   the charge although the save would have fitted. The charge is taken before the drop, so it also counts the ring
   entry the drop would remove, and it charges metadata against the room above the reserve although metadata may spend
   the reserve. Kept as measured (it errs to "nothing removed"); a tighter charge needs its own measurement.
+
+## Review of 1272959a1: what changed
+- L2: `permit_pick` (one pass, a version that frees nothing is skipped) and `drop_cost` (metadata blocks whose refcount
+  is above 1) replace `permit_prefix` / `permit_freeable`.
+- L1: `StreamOut` (fs/vfs.rs): stream to `<out>.new`, swap a whole file in, remove the partial on failure. Used by the
+  export, the shot mask and `cp -f`. Quarry's copy takes a free name (`unique_name`) and never overwrites.
+- L4: `put_file_atomic` CANNOT keep the ring: its swap puts a new inode under the name. `MountTable::save_file` goes by
+  the crate's `replace_data` (same inode, one transaction) on UnaFS and falls back to `put_file_atomic` elsewhere. Used
+  by TextEdit, the shell's `write` and the EDL save. `mv -f` moves another inode over the name and cannot use it: QUEUE
+  UNLINKRING-SAVE proposes the crate's `rename_over`.
+- Stale seq: `seq_floor` = (root generation + 1) * 2^20, taken by the ledger rebuild and by `version_keep` when the
+  ledger is lost. No format change. OPEN: a volume from before SR154 (no versions flag) with a lost ledger and an empty
+  ring looks like a fresh one, and its count starts at 1.
+- The link: `_start` was declared as a fn (fs/bootdisk.rs) and as data (prof.rs, mmu_wxn.rs); LLVM renamed one when
+  they met in a codegen unit. One declaration now.
