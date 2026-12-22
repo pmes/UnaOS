@@ -23358,7 +23358,7 @@ fn retile_selftest() {
     // compositor that was painting correctly. The x term was right all along (`+ BORDER` explicit).
     let (bx0, by0) = (before.0 + BORDER(), before.1 + TITLE_H() + BORDER());
     // SR10335: a pass that finds the compositor busy folds into the holder's next round, so its paint lands a little later:
-    // look for up to 250 ms, print how long it took, and fail above 100 (`glass` takes a fold no holder served in about 16).
+    // look for up to 250 ms, print how long it took, and fail above 100 (`glass` takes a fold no holder served in about 32).
     let settles = |x: usize, y: usize| {
         let t0 = crate::arch::ms();
         loop {
@@ -34171,8 +34171,13 @@ fn small_stack_declines() -> bool {
 #[cfg(target_arch = "aarch64")]
 pub(super) fn composite_owed() {
     let declined = PASS_OWED.swap(false, core::sync::atomic::Ordering::AcqRel);
-    // Taken only when no pass runs: a holder may still serve it, and a pass started now would only fold again.
-    let folded = COMPGATE_HOLDER_CORE.load(core::sync::atomic::Ordering::Relaxed) == usize::MAX
+    // Taken only when no pass runs and none has begun since the last look (one nap): a busy compositor serves its folds itself, and
+    // one more pass there makes the others fold (one Pi boot: 824 folds for 161, and two fixtures red).
+    static ENTERED_THEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
+    let entered = COMPGATE_ENTERED.load(core::sync::atomic::Ordering::Relaxed) as u64;
+    let still = ENTERED_THEN.swap(entered, core::sync::atomic::Ordering::Relaxed) == entered;
+    let folded = still
+        && COMPGATE_HOLDER_CORE.load(core::sync::atomic::Ordering::Relaxed) == usize::MAX
         && COMPGATE_PENDING.swap(false, core::sync::atomic::Ordering::AcqRel);
     if declined || folded {
         composite();
