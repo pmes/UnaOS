@@ -1000,9 +1000,99 @@ pub fn set_aside_fat(vol_path: &str) -> bool {
     matches!((it.next(), it.next()), (Some(h), Some(l)) if h.eq_ignore_ascii_case(HOME_DIR) && parked_leaf(l))
 }
 
+/// Why a home was set aside (the record's byte).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldWhy {
+    /// Its account was deleted.
+    Deleted,
+    /// It did not match the account that asked for it.
+    NoMatch,
+    /// The one-time binding found no account of its name.
+    NoAccount,
+}
+
+/// What `HCRON/HELDHOME/<uid 8 hex>.<NNN>` remembers of a FAT home that was set aside. `store` 0 = not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldRec {
+    name: [u8; 16],
+    nlen: u8,
+    pub uid: u32,
+    pub store: u64,
+    pub why: HeldWhy,
+    pub time: u64,
+}
+
+impl HeldRec {
+    /// `None` for a name of more than 16 bytes, or none at all.
+    pub fn new(name: &str, uid: u32, store: u64, why: HeldWhy, time: u64) -> Option<HeldRec> {
+        if name.is_empty() || name.len() > 16 {
+            return None;
+        }
+        let mut b = [0u8; 16];
+        b[..name.len()].copy_from_slice(name.as_bytes());
+        Some(HeldRec { name: b, nlen: name.len() as u8, uid, store, why, time })
+    }
+    pub fn name(&self) -> &str {
+        core::str::from_utf8(&self.name[..self.nlen as usize]).unwrap_or("?")
+    }
+}
+
+/// `version 1 | why | name length | 0 | uid u32 | store u64 | time u64 | name [16] | crc32 of the first 40`, LE.
+pub const HELD_REC_LEN: usize = 44;
+
+pub fn held_encode(r: &HeldRec) -> [u8; HELD_REC_LEN] {
+    let mut b = [0u8; HELD_REC_LEN];
+    b[0] = 1;
+    b[1] = match r.why { HeldWhy::Deleted => 1, HeldWhy::NoMatch => 2, HeldWhy::NoAccount => 3 };
+    b[2] = r.nlen;
+    b[4..8].copy_from_slice(&r.uid.to_le_bytes());
+    b[8..16].copy_from_slice(&r.store.to_le_bytes());
+    b[16..24].copy_from_slice(&r.time.to_le_bytes());
+    b[24..40].copy_from_slice(&r.name);
+    let c = crc32_ieee(&b[..40]);
+    b[40..].copy_from_slice(&c.to_le_bytes());
+    b
+}
+
+/// A record's contents; `None` = torn, or not one this kernel wrote (the folder then counts as one without a record).
+pub fn held_decode(b: &[u8]) -> Option<HeldRec> {
+    let u32_ = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    if b.len() != HELD_REC_LEN || b[0] != 1 || u32_(40) != crc32_ieee(&b[..40]) {
+        return None;
+    }
+    let why = match b[1] { 1 => HeldWhy::Deleted, 2 => HeldWhy::NoMatch, 3 => HeldWhy::NoAccount, _ => return None };
+    let name = core::str::from_utf8(b.get(24..24 + b[2] as usize)?).ok()?;
+    let u64_ = |i: usize| u32_(i) as u64 | (u32_(i + 4) as u64) << 32;
+    HeldRec::new(name, u32_(4), u64_(8), why, u64_(16))
+}
+
+/// Does a set-aside home under a live account's uid keep that account from getting a fresh one? Yes when its record
+/// names this users store, or nothing says which store it is from; no when it is another store's.
+pub fn held_blocks(rec: Option<&HeldRec>, live_store: u64) -> bool {
+    rec.is_none_or(|r| r.store == 0 || r.store == live_store)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HELDHOME (SR10305) fault 2: the record keeps the name, the uid and the store; a torn one is no record.
+    #[test]
+    fn a_held_record_remembers_whose_it_was() {
+        let r = HeldRec::new("una", 1002, 0xdead_beef_0102_0304, HeldWhy::Deleted, 1_800_000_000).unwrap();
+        let b = held_encode(&r);
+        assert_eq!(held_decode(&b), Some(r));
+        assert_eq!(held_decode(&b).unwrap().name(), "una");
+        for i in 0..b.len() {
+            let mut t = b;
+            t[i] ^= 0x40;
+            assert_eq!(held_decode(&t), None, "byte {i}");
+        }
+        assert!(held_decode(&b[..43]).is_none() && held_decode(&[]).is_none());
+        assert!(HeldRec::new("", 1, 1, HeldWhy::Deleted, 0).is_none() && HeldRec::new("12345678901234567", 1, 1, HeldWhy::Deleted, 0).is_none());
+        assert!(held_blocks(None, 7) && held_blocks(Some(&r), r.store) && !held_blocks(Some(&r), 7));
+        assert!(held_blocks(Some(&HeldRec { store: 0, ..r }), 7));
+    }
 
     /// HELDHOME (SR10305) fault 1: a set-aside home is closed to every principal, whatever rows it has or lacks.
     #[test]

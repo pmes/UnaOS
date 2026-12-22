@@ -99,7 +99,9 @@ pub fn selftest() {
                 #[cfg(feature = "unafs")]
                 native_seal(&mt, &mut t, uid);
             }
-            let _ = (uid, &mut t);
+            if root != "native" {
+                fat_record(&mut t, uid);
+            }
             let _ = crate::fs::users::delete_user(USER.as_bytes());
         }
         Err(e) => t.leg("user", false, 0, &alloc::format!("could not be made {:?}", e)),
@@ -152,4 +154,27 @@ fn native_seal(mt: &MountTable, t: &mut Tally, uid: u32) {
     t.leg("seal", laid && before && made && got == 0 && name && id && kept, no, &alloc::format!("before=open other_read={} served={} refused={} name_kept={} uid_kept={} files_kept={}", if got == 0 { "refused" } else { "SERVED" }, got, no, name, id, kept));
     sweep(mt, &h);
     sweep(mt, &home);
+}
+
+/// Fault 2: a FAT home that is set aside leaves a record of its name, uid and store, written before the rename; a home
+/// from another users store with the same uid number does not keep the account from a fresh home.
+fn fat_record(t: &mut Tally, uid: u32) {
+    use crate::fs::{heldhome, users};
+    let n = USER.as_bytes();
+    let homed = users::ensure_home(n).is_ok();
+    heldhome::cut_at(heldhome::CUT_PARK);
+    let stopped = !users::pathwit_park(USER, uid);
+    heldhome::cut_at(0);
+    let first = users::heldwit_rec(uid) && users::pathwit_home_and_record(USER).0; // the record landed, the home had not moved
+    let parked = users::pathwit_park(USER, uid);
+    let rec = users::heldwit_parked(uid);
+    let kept = rec.as_ref().is_some_and(|(_, name, ours)| name == USER && *ours);
+    let own = users::ensure_home(n).is_err(); // this store's: no fresh home beside it
+    let _ = users::pathwit_unpark(uid);
+    let again = users::ensure_home(n).is_ok() && users::pathwit_homeuid_plant_store(USER, uid) && users::pathwit_park(USER, uid);
+    let foreign = users::heldwit_parked(uid).is_some_and(|(_, _, ours)| !ours);
+    let fresh = users::ensure_home(n);
+    let _ = users::pathwit_unpark(uid);
+    let ok = homed && stopped && first && parked && kept && own && again && foreign && fresh.is_ok();
+    t.leg("record", ok, own as u32, &alloc::format!("record={} name_and_store_kept={} own_blocks={} foreign_store={} fresh={:?}", if stopped && first { "before-rename" } else { "NOT-FIRST" }, kept, own, foreign, fresh));
 }

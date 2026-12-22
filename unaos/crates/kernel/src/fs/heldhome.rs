@@ -83,3 +83,24 @@ pub fn seal_older(mt: &MountTable) {
         serial_println!("[heldhome] older homes sealed={} failed={}", sealed, failed);
     }
 }
+
+/// A planned stop at a named point, for the witness's power-cut legs: `true` once after [`cut_at`] armed it. Always
+/// `false` in a shipped image.
+pub fn cut(_point: u32) -> bool {
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    return CUT.compare_exchange(_point, 0, core::sync::atomic::Ordering::AcqRel, core::sync::atomic::Ordering::Relaxed).is_ok();
+    #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
+    false
+}
+
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+static CUT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Arm [`cut`] at `point` (0 = disarm).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn cut_at(point: u32) {
+    CUT.store(point, core::sync::atomic::Ordering::Release);
+}
+
+/// FAT: the record of a home being set aside is written, its rename is not.
+pub const CUT_PARK: u32 = 1;
