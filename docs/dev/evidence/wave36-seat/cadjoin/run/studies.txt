@@ -1,0 +1,78 @@
+The ten parts asked for a study at 3d579abcf (release; steel-s235, one flat face fixed, its own weight; h 5, the last two h 3 quarter 3).
+== vugmodel/parts/01-bearing-housing.vug (h 5; fixed [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [extrude cap_start 0 0]]]]]]) 0.0 s
+   REFUSED study zt (line 35) did not mesh: UnsupportedCurve: the edge [edge [operand 0 [operand 0 [operand 0 [operand 0 [operand 1 [swept extrude bo]]]]]] [operand 0 [operand 0 [operand 1 [instance 1 [swept extrude r3]]]]]] is neither a line, a circle nor a crossing of two round faces; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied
+== vugcone/parts/03-pulley-rounded.vug (h 5; fixed [operand 0 [operand 0 [swept revolve p0]]]) 0.0 s
+   REFUSED study zt (line 38) did not mesh: UnsupportedCurve: the edge [edge [operand 0 [operand 0 [blend chamfer [edge [swept revolve p0] [swept revolve p9]]]]] [operand 0 [operand 1 [swept extrude kc]]]] is neither a line, a circle nor a crossing of two round faces; a flat crosses a cone there (a chamfered corner, a bolt head's crown, a keyway in a chamfered bore): this part can be modelled and exported but not yet studied
+== vugthread/parts/04-hex-bolt.vug (h 5; fixed [operand 0 [operand 0 [extrude cap_start 0 0]]]) 0.0 s
+   REFUSED study zt (line 36) did not mesh: UnsupportedCurve: the edge [edge [operand 0 [operand 0 [swept extrude h0]]] [operand 1 [swept revolve q1]]] is neither a line, a circle nor a crossing of two round faces; a flat crosses a cone there (a chamfered corner, a bolt head's crown, a keyway in a chamfered bore): this part can be modelled and exported but not yet studied
+== vugmodel/parts/05-knob.vug (h 5; fixed [operand 0 [operand 0 [extrude cap_start 0 0]]]) 0.0 s
+   REFUSED study zt (line 35) did not mesh: UnsupportedSurface: the face [operand 0 [operand 0 [blend fillet [edge [extrude cap_end 0 0] [swept extrude v0]]]]] is a Torus; the general mesher takes planes, cylinders, cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them, and sphere patches that reach at most one of their two poles
+== vugten/parts/06-mitred-elbow.vug (h 5; fixed [operand 0 [operand 0 [operand 0 [operand 0 [sweep cap_start 0 0]]]]]) 0.0 s
+   REFUSED study zt (line 37) did not mesh: UnsupportedCurve: the edge [edge [operand 0 [operand 0 [operand 0 [operand 0 [swept sweep up.od]]]]] [operand 0 [operand 0 [operand 0 [operand 0 [swept sweep last.od]]]]]] is neither a line, a circle nor a crossing of two round faces; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied
+== vugmodel/parts/06-pipe-elbow.vug (h 5; fixed [operand 0 [operand 0 [operand 0 [operand 0 [sweep cap_start 0 0]]]]]) 0.0 s
+   REFUSED study zt (line 40) did not mesh: UnsupportedSurface: the face [operand 0 [operand 0 [operand 0 [operand 0 [swept sweep turn.od]]]]] is a Torus; the general mesher takes planes, cylinders, cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them, and sphere patches that reach at most one of their two poles
+== vugmodel/parts/07-gearbox-cover.vug (h 5; fixed [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [extrude cap_end 0 0]]]]]]]]]) 0.0 s
+   REFUSED study zt (line 118) did not mesh: UnsupportedCurve: the edge [edge [operand 0 [operand 0 [operand 0 [operand 1 [swept extrude bb]]]]] [operand 0 [operand 1 [swept extrude i1c]]]] is neither a line, a circle nor a crossing of two round faces; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied
+== vugten/parts/09-round-handle.vug (h 5; fixed [operand 0 [operand 0 [swept revolve a0]]]) 0.0 s
+   REFUSED study zt (line 20) did not mesh: UnsupportedSurface: the face [operand 1 [swept revolve tang.point]] is a Cone; the general mesher takes planes, cylinders, cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them, and sphere patches that reach at most one of their two poles
+== vugten/parts/09-tapered-handle.vug (h 5; fixed [operand 0 [operand 0 [extrude cap_start 0 0]]]) 0.0 s
+   REFUSED study zt (line 30) did not mesh: UnsupportedSurface: the face [operand 0 [operand 1 [swept revolve tang.point]]] is a Cone; the general mesher takes planes, cylinders, cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them, and sphere patches that reach at most one of their two poles
+== vugten/parts/10-snap-clip.vug (h 5; fixed [operand 0 [operand 0 [extrude cap_start 0 0]]]) 0.0 s
+   REFUSED study zt (line 29) did not mesh: UnsupportedSurface: the face [operand 0 [corner fillet [vertex [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude n5]] [operand 1 [extrude cap_start 0 0]]]]] is a Torus; the general mesher takes planes, cylinders, cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them, and sphere patches that reach at most one of their two poles
+== vugten/parts/02-bracket.vug (h 3 quarter=3; fixed [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [extrude cap_start 0 0]]]]]]) 38.8 s
+   STUDIED 45413 elements 200832 DOF; meshing: about 27207 to 108828 elements, about 213 to 851 MB, minutes
+   | the highest stress is where a held face or point meets the free part, where the stress does not settle as the mesh is refined; it is not a reliable number: read the stress a little away from it
+   | peak stress 0.03385 MPa away from the sharp inside corners at [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [swept extrude f3]]]]]], [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [swept extrude f2]]]]]], a face and a face and the held face [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [extrude cap_start 0 0]]]]]]
+   | the recovered and reported peaks agree within 3.40 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+   | factor of safety 6942 away from the sharp inside corners at [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [swept extrude f3]]]]]], [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [swept extrude f2]]]]]], a face and a face and the held face [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [extrude cap_start 0 0]]]]]] against yield 235 MPa (steel-s235, recalled): above 1 by more than the patch gap 3.40 % (no coarser mesh was checked): the part, away from those places, does not yield
+   | no figure is given at the places named: round the corner and study again to get the part's figure (it can be higher than this one)
+   | left out: the elements that reach within 2.51 mm of those places (19.8 % of the part's volume, 39.4 % of its strain energy); the stress there grows as the mesh is refined
+   | mesh coarser than asked: 3.292 element edges per quarter turn on [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [blend fillet [edge [extrude cap_start 0 0] [swept extrude f1]]]]]]]], [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [blend fillet [edge [extrude cap_start 0 0] [swept extrude f4]]]]]]]] (4 wanted)
+   | mesh coarser than asked: 3 element edges per quarter turn on a face (4 wanted)
+   | mesh coarser than asked: 3.292 element edges per quarter turn on [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [blend fillet [edge [extrude cap_end 0 0] [swept extrude f4]]]]]]]], [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [blend fillet [edge [extrude cap_end 0 0] [swept extrude f1]]]]]]]] (4 wanted)
+   | mesh coarser than asked: 3 element edges per quarter turn on a face (4 wanted)
+   | mesh coarser than asked: 2.833 element edges per quarter turn on [operand 0 [operand 1 [swept revolve h3.bore]]] (4 wanted)
+   | mesh coarser than asked: 2.633 element edges per quarter turn on [operand 1 [swept revolve h4.bore]] (4 wanted)
+   | mesh coarser than asked: 3.053 element edges per quarter turn on [operand 0 [operand 0 [operand 0 [operand 1 [swept revolve h1.bore]]]]] (4 wanted)
+   | mesh coarser than asked: 2.862 element edges per quarter turn on [operand 0 [operand 0 [operand 1 [swept revolve h2.bore]]]] (4 wanted)
+   | 200832 degrees of freedom, solved in 38.84 s
+== vugmodel/parts/08-hinge-leaf.vug (h 3 quarter=3; fixed [operand 0 [operand 0 [operand 0 [extrude cap_start 0 0]]]]) 22.5 s
+   STUDIED 20972 elements 100044 DOF; meshing: about 12063 to 48252 elements, about 95 to 377 MB, minutes
+   | the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it
+   | peak stress 0.6304 MPa away from the sharp inside corners at [operand 0 [operand 0 [operand 0 [swept extrude w2]]]], [operand 0 [operand 0 [operand 1 [swept extrude z1b]]]] and [operand 0 [operand 1 [swept extrude z2b]]]
+   | the recovered and reported peaks agree within 4.28 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+   | solved as far as the arithmetic allows: the forces balance to 4 parts in 100 billion
+   | factor of safety 372.8 away from the sharp inside corners at [operand 0 [operand 0 [operand 0 [swept extrude w2]]]], [operand 0 [operand 0 [operand 1 [swept extrude z1b]]]] and [operand 0 [operand 1 [swept extrude z2b]]] against yield 235 MPa (steel-s235, recalled): above 1 by more than the patch gap 4.28 % (no coarser mesh was checked): the part, away from those places, does not yield
+   | no figure is given at the places named: round the corner and study again to get the part's figure (it can be higher than this one)
+   | left out: the elements that reach within 1.15 mm of those places (5.86 % of the part's volume, 12.1 % of its strain energy); the stress there grows as the mesh is refined
+   | mesh coarser than asked: 2.994 element edges per quarter turn on a face (4 wanted)
+   | mesh coarser than asked: 2.773 element edges per quarter turn on a face (4 wanted)
+   | mesh coarser than asked: 3.022 element edges per quarter turn on a face (4 wanted)
+   | mesh coarser than asked: 3 element edges per quarter turn on [operand 0 [operand 0 [operand 0 [blend fillet [edge [extrude cap_end 0 0] [swept extrude w1]]]]]] (4 wanted)
+   | mesh coarser than asked: 2.732 element edges per quarter turn on a face (4 wanted)
+   | mesh coarser than asked: 2.793 element edges per quarter turn on a face (4 wanted)
+   | mesh coarser than asked: 1 element edges across on [operand 0 [operand 0 [operand 0 [swept extrude w1]]]], [operand 0 [operand 1 [swept extrude z2b]]], [operand 0 [operand 0 [operand 1 [swept extrude z1b]]]] (2 wanted)
+   | mesh coarser than asked: 3 element edges per quarter turn on [operand 1 [swept revolve sc.csink]] (4 wanted)
+   | mesh coarser than asked: 3 element edges per quarter turn on [operand 1 [instance 1 [swept revolve sc.csink]]] (4 wanted)
+   | mesh coarser than asked: 3 element edges per quarter turn on [operand 1 [instance 2 [swept revolve sc.csink]]] (4 wanted)
+   | mesh coarser than asked: 3.018 element edges per quarter turn on [operand 1 [swept revolve sc.bore]] (4 wanted)
+   | mesh coarser than asked: 3.000 element edges per quarter turn on [operand 1 [instance 1 [swept revolve sc.bore]]] (4 wanted)
+   | mesh coarser than asked: 3.000 element edges per quarter turn on [operand 1 [instance 2 [swept revolve sc.bore]]] (4 wanted)
+   | mesh coarser than asked: 2.746 element edges per quarter turn on a face (4 wanted)
+   | 100044 degrees of freedom, solved in 22.51 s
+
+Every edge and face kind of each part that the mesher asks about (not only the first it refuses):
+vugcone/parts/03-pulley-rounded.vug pul: {"cone face in range": 4, "conic edge (SR1653)": 4, "crossing edge (built, SR1604)": 2, "torus face in range": 2}
+vugmodel/parts/01-bearing-housing.vug flange: {"ellipse edge (SR1632)": 5}
+vugmodel/parts/05-knob.vug knob: {"cone face that comes to a point (SR1688)": 1, "torus face in range": 6, "torus face, axis distance changes over 2x (SR1688)": 6}
+vugmodel/parts/06-pipe-elbow.vug pipe: {"torus face in range": 1, "torus face, axis distance changes over 2x (SR1688)": 1}
+vugmodel/parts/07-gearbox-cover.vug cov: {"ellipse edge (SR1632)": 2}
+vugmodel/parts/08-hinge-leaf.vug leaf: {"cone face in range": 3}
+vugten/parts/02-bracket.vug ang: {}
+vugten/parts/06-mitred-elbow.vug pipe: {"ellipse edge (SR1632)": 2}
+vugten/parts/09-round-handle.vug hd: {"cone face in range": 1, "cone face that comes to a point (SR1688)": 1, "cone/round-hole edge (SR1653)": 2, "sphere face": 1, "torus face in range": 1}
+vugten/parts/09-tapered-handle.vug hd: {"cone face in range": 4, "cone face that comes to a point (SR1688)": 1, "ellipse edge (SR1632)": 2}
+vugten/parts/10-snap-clip.vug lid: {"torus face that comes to a point (SR1688)": 8}
+vugthread/parts/04-hex-bolt.vug head: {"cone face in range": 2, "conic edge (SR1653)": 6, "torus face in range": 1}
