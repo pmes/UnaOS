@@ -7441,7 +7441,7 @@ fn desktop_firmware_activate_maybe() -> bool {
 /// `[u7stk] at=render:pass` probe on the `[sched6]` cadence: when a future arc deepens a render pass
 /// the headroom shrinks on the wire, on the gate, before it shrinks on metal.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
-const RENDER_STACK_SIZE: usize = unaos_kernel::arch::sched::PASS_STACK_SIZE; // PRINTSTACK (SR10335): this task runs window passes
+const RENDER_STACK_SIZE: usize = 96 * 1024; // PRINTSTACK (SR10335): runs window passes, and `tests` typed at the shell: 60,720 B by direct calls (tests-at-boot build)
 
 /// SHELLUP — the render task's pass counter, bumped once per `GUI_CHANNEL.recv()` pass. The census
 /// reads it from ANOTHER core to decide whether the render task is still a tenant; a local could not
