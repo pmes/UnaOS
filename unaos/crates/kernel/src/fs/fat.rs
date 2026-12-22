@@ -816,7 +816,7 @@ fn read_sector(source: BlockSource, lba: u64, buf: &mut [u8; SECTOR_SIZE]) -> Re
 /// USB-WRITE (supersedes PIUSB-27's blanket refusal): a `Usb`-sourced volume routes to the verified
 /// BOT WRITE(10) path (`write_block_usb`, MISSION-gated with an RMW+restore witness); any source
 /// without a verified write path would still be refused here.
-fn write_sector(source: BlockSource, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sector", lba)?; let fx = replace::fx::take(source, lba); if fx & 0x7f == 1 { return Err(FatError::Io); } if fx & 0x7f == 4 { return Err(FatError::Busy); } /* FATREPLACE (SR10253): `tests replace`'s write-fault hook, witness builds only (a constant 0 otherwise) */ // BOOTFATSEAM (B453, R99): the one place every FAT write passes refuses the sacred boot FAT unless `fat_unlock` is held
+fn write_sector(source: BlockSource, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sector", lba)?; let fx = replace::wrhook::take(source, lba); if fx & 0x7f == 1 { return Err(FatError::Io); } if fx & 0x7f == 4 { return Err(FatError::Busy); } /* FATREPLACE (SR10253): `tests replace`'s write-fault hook, witness builds only (a constant 0 otherwise) */ // BOOTFATSEAM (B453, R99): the one place every FAT write passes refuses the sacred boot FAT unless `fat_unlock` is held
     // SDHC-4c: the internal SD card admits a write ONLY inside the reserved extent. Checked BEFORE
     // the block call, so a refused write issues no CMD24 and takes no card lock, however the volume
     // was mounted. Unarmed (the default, and every failure of the reserve pass) => refuses exactly
@@ -840,7 +840,7 @@ fn write_sector(source: BlockSource, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Resul
         #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
         BlockSource::SdMmc => crate::drivers::block::write_block_tegra_sd(lba, buf), #[cfg(all(target_arch = "x86_64", feature = "ahci"))] BlockSource::Ahci(p) => crate::drivers::block::write_block_ahci_port(p, lba, buf), #[cfg(all(target_arch = "x86_64", feature = "nvme"))] BlockSource::Nvme => crate::drivers::block::write_block_nvme(lba, buf), // AHCIBOOT: the block layer IS the refusal; forwarded so one place decides.
     };
-    replace::fx::after(fx); let r = if fx & 0x7f == 2 && r.is_ok() { SECTOR_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); Err(crate::drivers::block::BlockError::Io) } else { r }; /* FATREPLACE: written, then answered an error (err-after) */ if r.is_ok() { SECTOR_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); } r.map_err(|e| match e { // LFNMV2 M2: counted on device Ok, folded onto this line (line-sensitive file)
+    replace::wrhook::after(fx); let r = if fx & 0x7f == 2 && r.is_ok() { SECTOR_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); Err(crate::drivers::block::BlockError::Io) } else { r }; /* FATREPLACE: written, then answered an error (err-after) */ if r.is_ok() { SECTOR_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); } r.map_err(|e| match e { // LFNMV2 M2: counted on device Ok, folded onto this line (line-sensitive file)
         // WEDGE-8 (F3): see `read_sector` — Busy stays Busy so it can be retried, not mourned.
         crate::drivers::block::BlockError::Busy => FatError::Busy,
         _ => FatError::Io,
@@ -917,7 +917,7 @@ fn read_sectors(source: BlockSource, lba: u64, buf: &mut [u8]) -> Result<(), Fat
 /// `MAX_BLOCKS_PER_OP`. The write twin of [`read_sectors`], with the same whole-sector precondition.
 /// Callers reach this ONLY for spans they have proven are fully covered by `buf`, which is what
 /// makes it sound to issue the write with no preceding read.
-fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sectors", lba)?; let fx = replace::fx::take(source, lba); if fx & 0x7f == 1 || fx & 0x7f == 4 { return Err(FatError::Io); } /* FATREPLACE (SR10253): the write-fault hook, as `write_sector` (a run answers Io, as its Busy already did) */ // BOOTFATSEAM (B453, R99): see `write_sector`
+fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sectors", lba)?; let fx = replace::wrhook::take(source, lba); if fx & 0x7f == 1 || fx & 0x7f == 4 { return Err(FatError::Io); } /* FATREPLACE (SR10253): the write-fault hook, as `write_sector` (a run answers Io, as its Busy already did) */ // BOOTFATSEAM (B453, R99): see `write_sector`
     if buf.is_empty() || buf.len() % SECTOR_SIZE != 0 {
         return Err(FatError::Io);
     }
@@ -955,7 +955,7 @@ fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatErr
             #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
             BlockSource::SdMmc => crate::drivers::block::write_blocks_tegra_sd(at, chunk), #[cfg(all(target_arch = "x86_64", feature = "ahci"))] BlockSource::Ahci(p) => crate::drivers::block::write_blocks_ahci_port(p, at, chunk), #[cfg(all(target_arch = "x86_64", feature = "nvme"))] BlockSource::Nvme => crate::drivers::block::write_blocks_nvme(at, chunk), // AHCIBOOT: refuses, as the single-sector twin does.
         };
-        if r.is_ok() { SECTOR_WRITES.fetch_add((take / SECTOR_SIZE) as u64, core::sync::atomic::Ordering::Relaxed); } if off + take >= buf.len() { replace::fx::after(fx); if fx & 0x7f == 2 && r.is_ok() { return Err(FatError::Io); } } r.map_err(|e| if off == 0 && e == crate::drivers::block::BlockError::Busy { FatError::Busy } else { FatError::Io })?; /* BLKBUSY (SR10274): Busy only when the FIRST chunk was refused (nothing written: fatswap_core's Busy contract); a later refusal stays Io */ // LFNMV2 M2: counted on device Ok, folded onto this line. FATREPLACE: the hook's callback after the run's last chunk; err-after = the whole run written, then Io
+        if r.is_ok() { SECTOR_WRITES.fetch_add((take / SECTOR_SIZE) as u64, core::sync::atomic::Ordering::Relaxed); } if off + take >= buf.len() { replace::wrhook::after(fx); if fx & 0x7f == 2 && r.is_ok() { return Err(FatError::Io); } } r.map_err(|e| if off == 0 && e == crate::drivers::block::BlockError::Busy { FatError::Busy } else { FatError::Io })?; /* BLKBUSY (SR10274): Busy only when the FIRST chunk was refused (nothing written: fatswap_core's Busy contract); a later refusal stays Io */ // LFNMV2 M2: counted on device Ok, folded onto this line. FATREPLACE: the hook's callback after the run's last chunk; err-after = the whole run written, then Io
         off += take;
     }
     Ok(())

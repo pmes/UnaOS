@@ -588,7 +588,7 @@ impl ChainVolume for FatSwapVol<'_> {
             Ok(a) => self.adm = a,
             Err(()) => return Err(Fault::Busy),
         }
-        fx::pre_publish(); // R14 witness: dirrace's trigger, before DIR, on both paths
+        wrhook::pre_publish(); // R14 witness: dirrace's trigger, before DIR, on both paths
         #[cfg(all(target_arch = "x86_64", feature = "sdhcblk", feature = "sdw"))]
         if self.fs.source == BlockSource::Sdhc {
             return self.publish_if_pend(at, old, first, size);
@@ -606,7 +606,7 @@ impl ChainVolume for FatSwapVol<'_> {
                 }));
             }
             slot_put(&mut buf, at.off, first, size);
-            fx::publish_mark();
+            wrhook::publish_mark();
             let w = fs.wr_sector(at.lba, &buf);
             FAT_SWAP_SEQ.fetch_add(2, Ordering::SeqCst);
             w?;
@@ -685,7 +685,7 @@ fn barrier_of(source: BlockSource) -> Result<(), Fault<FatError>> {
 /// R18: `gone` = the caller just retired the NAME (an unlink / truncate(0)), not only the chain (a replace): every live
 /// row of the slot is then marked name-gone, so a later `sys_unlink` through one of its descriptors answers ENOENT.
 pub(crate) fn defer_old(ns: &NsHold, adm: &mut AdmHold, source: BlockSource, lba: u64, off: usize, first: u32, gone: bool) -> bool {
-    if fx::hold_take(lba, off, first) {
+    if wrhook::hold_take(lba, off, first) {
         return true;
     }
     #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
@@ -715,7 +715,7 @@ pub(crate) fn admit_old(ns: &NsHold, lba: u64, off: usize) -> Result<AdmHold, ()
 /// an error, 4 answer Busy (nothing written). `after` runs the fixture's callback for the counted index
 /// once the device call returned. Not compiled without `witness`.
 #[cfg(feature = "witness")]
-pub(crate) mod fx {
+pub(crate) mod wrhook {
     use super::BlockSource;
     use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
@@ -851,7 +851,7 @@ pub(crate) mod fx {
 
 /// Knob-off: no hook, no counter.
 #[cfg(not(feature = "witness"))]
-pub(crate) mod fx {
+pub(crate) mod wrhook {
     use super::BlockSource;
     #[inline(always)]
     pub fn take(_source: BlockSource, _lba: u64) -> u8 {
@@ -1095,7 +1095,7 @@ impl EntryVolume for FatSwapVol<'_> {
             buf[off + 20..off + 22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
             buf[off + 26..off + 28].copy_from_slice(&((first & 0xFFFF) as u16).to_le_bytes());
             buf[off + 28..off + 32].copy_from_slice(&size.to_le_bytes());
-            fx::publish_mark();
+            wrhook::publish_mark();
             fs.wr_sector(lba, &buf)?;
             Ok(PublishNew::Done(SlotAt { lba, off, name: n11 }))
         });
@@ -1110,7 +1110,7 @@ impl EntryVolume for FatSwapVol<'_> {
 /// and the trash index writer through `MountTable::replace`. One verdict line.
 #[cfg(feature = "witness")]
 pub mod fixture {
-    use super::{fx, slot_read, FatFs, FatKind, SECTOR_SIZE};
+    use super::{wrhook, slot_read, FatFs, FatKind, SECTOR_SIZE};
     use crate::fs::fat::BlockSource;
     use crate::fs::vfs::{FatBackend, MountTable, Order, ReplaceOpts, ReplaceOutcome, KERNEL_PRINCIPAL};
     use alloc::boxed::Box;
@@ -1230,7 +1230,7 @@ pub mod fixture {
         if fs.read_at(df, ds, 0, &mut v, ds as usize).is_err() || v != old {
             D_MIX.fetch_add(1, Ordering::SeqCst);
         }
-        if i == fx::publish_at() {
+        if i == wrhook::publish_at() {
             let (lba, off) = (D_LBA.load(Ordering::SeqCst), D_OFF.load(Ordering::SeqCst) as usize);
             match fs.write_grow(df, ds, lba, off, ds, b"ZZZZ") {
                 Err(crate::fs::fat::FatError::Stale) => {
@@ -1293,7 +1293,7 @@ pub mod fixture {
     /// THAT task as its waiter (`VOL_WAITER == CON_ID`), then 20 ms more in which it must not finish. A task that never
     /// reached the lock is `nowait` (a FAIL), never a timing-only `blocked`.
     fn contend_cb(i: u32) {
-        if i != fx::publish_at() {
+        if i != wrhook::publish_at() {
             return;
         }
         CON_GO.store(true, Ordering::SeqCst);
@@ -1383,7 +1383,7 @@ pub mod fixture {
     /// lostpub: right after the publish's write (inside DIR, nested), a RAW write puts the pre-publish sector back — a
     /// writer outside the lock. The read-back must then keep the old chain.
     fn lostpub_cb(i: u32) {
-        if i != fx::publish_at() || LP_DONE.load(Ordering::SeqCst) != 0 {
+        if i != wrhook::publish_at() || LP_DONE.load(Ordering::SeqCst) != 0 {
             return;
         }
         if let Some(src) = src() {
@@ -1404,7 +1404,7 @@ pub mod fixture {
     /// stalewriters (c): on the first counted write to the destination directory's first sector (move_entry's create),
     /// a RAW write bumps the SOURCE slot's size by one — the facts move_entry located are now stale.
     fn move_cb(_i: u32) {
-        if MV_DONE.load(Ordering::SeqCst) != 0 || fx::last_lba() != MV_DST.load(Ordering::SeqCst) {
+        if MV_DONE.load(Ordering::SeqCst) != 0 || wrhook::last_lba() != MV_DST.load(Ordering::SeqCst) {
             return;
         }
         if let Some(src) = src() {
@@ -1497,9 +1497,9 @@ pub mod fixture {
             if mt.put_file("/FRMW1/SRC.TXT", body, K).is_ok() {
                 if let Ok((de, sl, _)) = fs.locate_in_dir(dc, "SRC.TXT") {
                     let head = de.first_cluster();
-                    fx::arm(src, fx::CUT, 2, None);
+                    wrhook::arm(src, wrhook::CUT, 2, None);
                     let _ = fs.move_entry(dc, "SRC.TXT", dc, "DST.TXT");
-                    fx::disarm();
+                    wrhook::disarm();
                     let same_sector = fs.locate_in_dir(dc, "DST.TXT").ok().is_none_or(|(_, dl, _)| dl == sl);
                     let n = holds(dc, "SRC.TXT", head) as u32 + holds(dc, "DST.TXT", head) as u32;
                     same = if !same_sector { "nosector" } else { match n { 1 => "one", 2 => "two", _ => "none" } };
@@ -1520,9 +1520,9 @@ pub mod fixture {
             if mt.put_file("/FRMW1/SRC.TXT", body, K).is_ok() {
                 if let Ok((de, sl, _)) = fs.locate_in_dir(dc, "SRC.TXT") {
                     let head = de.first_cluster();
-                    fx::arm(src, fx::ERR, 1, None);
+                    wrhook::arm(src, wrhook::ERR, 1, None);
                     let r = fs.move_entry(dc, "SRC.TXT", dc, "DST.TXT");
-                    fx::disarm();
+                    wrhook::disarm();
                     let d = fs.locate_in_dir(dc, "DST.TXT").ok().map(|(x, _, _)| x.first_cluster());
                     samefail = match (r, d, holds(dc, "SRC.TXT", head)) {
                         (Err(crate::fs::fat::FatError::Io), None, true) => "withdrawn",
@@ -1540,9 +1540,9 @@ pub mod fixture {
             if mt.put_file("/FRMW1/SRC.TXT", body, K).is_ok() {
                 if let Ok((de, sl, _)) = fs.locate_in_dir(dc, "SRC.TXT") {
                     let head = de.first_cluster();
-                    fx::arm(src, fx::ERR_AFTER, 1, None);
+                    wrhook::arm(src, wrhook::ERR_AFTER, 1, None);
                     let r = fs.move_entry(dc, "SRC.TXT", dc, "DST.TXT");
-                    fx::disarm();
+                    wrhook::disarm();
                     let s = holds(dc, "SRC.TXT", head);
                     let d = holds(dc, "DST.TXT", head);
                     sameafter = match (r, s, d) {
@@ -1571,14 +1571,14 @@ pub mod fixture {
                 let Ok((de, _, _)) = fs.locate_in_dir(ac, "SRC.TXT") else { continue };
                 let head = de.first_cluster();
                 if leg == 0 {
-                    fx::arm(src, fx::ERR, 1, None);
+                    wrhook::arm(src, wrhook::ERR, 1, None);
                 } else if leg == 1 {
-                    fx::arm(src, fx::CUT, 2, None);
+                    wrhook::arm(src, wrhook::CUT, 2, None);
                 } else {
-                    fx::arm(src, fx::ERR, 2, None); // R16 (review item 2c): the source retire fails, no cut
+                    wrhook::arm(src, wrhook::ERR, 2, None); // R16 (review item 2c): the source retire fails, no cut
                 }
                 let r = fs.move_entry(ac, "SRC.TXT", bc, "DST.TXT");
-                fx::disarm();
+                wrhook::disarm();
                 let s = holds(ac, "SRC.TXT", head);
                 let d = fs.locate_in_dir(bc, "DST.TXT").ok().map(|(x, _, _)| x.first_cluster());
                 if leg == 0 {
@@ -1651,9 +1651,9 @@ pub mod fixture {
             mt.put_file(&alloc::format!("/FRMWA/{}", s), body, K).ok()?;
             let (de, sl, so) = fs.locate_in_dir(ac, s).ok()?;
             let head = de.first_cluster();
-            fx::arm(src, fx::CUT, 2, None);
+            wrhook::arm(src, wrhook::CUT, 2, None);
             let _ = fs.move_entry(ac, s, bc, d);
-            fx::disarm();
+            wrhook::disarm();
             if holds(ac, s, head) && holds(bc, d, head) { Some((head, sl, so)) } else { None }
         };
         let mut out = ["setup"; 7];
@@ -1763,9 +1763,9 @@ pub mod fixture {
             }
             if let Ok((sde, sl, _)) = fs.locate_in_dir(dc, "SUB") {
                 let head = sde.first_cluster();
-                fx::arm(src, fx::CUT, 1, None);
+                wrhook::arm(src, wrhook::CUT, 1, None);
                 let _ = fs.rename_entry(dc, "SUB", "LongerSubName");
-                fx::disarm();
+                wrhook::disarm();
                 let two = holds(dc, "SUB", head) && fs.locate_in_dir(dc, "LongerSubName").ok().is_some_and(|(d, l, _)| d.first_cluster() == head && l != sl);
                 out[6] = if !two {
                     "nocut"
@@ -1793,9 +1793,9 @@ pub mod fixture {
         // Case 1: ERR at write 1 (claim_run's copy-1 write).
         fs.set_alloc_hint(ca);
         let Some(before) = fat_pair(&fs, sa) else { return "read" };
-        fx::arm(src, fx::ERR, 1, None);
+        wrhook::arm(src, wrhook::ERR, 1, None);
         let r = fs.claim_run(1, None, false);
-        fx::disarm();
+        wrhook::disarm();
         let Some(after) = fat_pair(&fs, sa) else { return "read" };
         if r.is_ok() || after != before {
             if let Ok(run) = r {
@@ -1816,9 +1816,9 @@ pub mod fixture {
         fs.set_alloc_hint(cb);
         let Some(before_b) = fat_pair(&fs, sb) else { return "read" };
         let t_before = (fs.fat_entry_copy(t, 0).ok(), fs.fat_entry_copy(t, 1).ok());
-        fx::arm(src, fx::ERR, 3, None);
+        wrhook::arm(src, wrhook::ERR, 3, None);
         let r = fs.claim_run(1, Some(t), true);
-        fx::disarm();
+        wrhook::disarm();
         let after_b = fat_pair(&fs, sb);
         let t_after = (fs.fat_entry_copy(t, 0).ok(), fs.fat_entry_copy(t, 1).ok());
         let ok = r.is_err() && after_b == Some(before_b) && t_after == t_before;
@@ -1980,9 +1980,9 @@ pub mod fixture {
             return;
         }
         let free0 = free_now(src);
-        fx::arm(src, mode, k, None);
+        wrhook::arm(src, mode, k, None);
         let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
-        fx::disarm();
+        wrhook::disarm();
         t.cases += 1;
         let seen = observe(src);
         let ok = match (&a.outcome, &seen) {
@@ -2037,10 +2037,10 @@ pub mod fixture {
 
         // The clean replace: how many device writes, and at which index the publish goes out.
         let _ = mt.put_file(PATH, &old, K);
-        fx::arm(src, fx::NONE, u32::MAX, None);
+        wrhook::arm(src, wrhook::NONE, u32::MAX, None);
         let a0 = mt.replace(PATH, &new, K, ReplaceOpts::default());
-        let n = fx::disarm();
-        let p = fx::publish_at();
+        let n = wrhook::disarm();
+        let p = wrhook::publish_at();
         let clean_ok = matches!(a0.outcome, ReplaceOutcome::Replaced) && observe(src).ok() == Some(new.clone());
         let order = match a0.order {
             Order::Durable => "durable",
@@ -2049,7 +2049,7 @@ pub mod fixture {
 
         // The fault sweep: every index, four modes.
         let mut t = Tally::default();
-        for mode in [fx::ERR, fx::ERR_AFTER, fx::CUT, fx::BUSY] {
+        for mode in [wrhook::ERR, wrhook::ERR_AFTER, wrhook::CUT, wrhook::BUSY] {
             for k in 0..n {
                 case(&mt, src, mode, k, &mut t);
             }
@@ -2059,12 +2059,12 @@ pub mod fixture {
         const CPATH: &str = "/FRPLC.TXT";
         const CLEAF: &str = "FRPLC.TXT";
         let _ = mt.unlink(CPATH, K);
-        fx::arm(src, fx::NONE, u32::MAX, None);
+        wrhook::arm(src, wrhook::NONE, u32::MAX, None);
         let c0 = mt.replace(CPATH, &new, K, ReplaceOpts::default());
-        let cn = fx::disarm();
+        let cn = wrhook::disarm();
         let create_clean_ok = matches!(c0.outcome, ReplaceOutcome::Replaced) && observe_leaf(src, CLEAF).ok() == Some(new.clone());
         let mut c = Tally::default();
-        for mode in [fx::ERR, fx::ERR_AFTER, fx::CUT, fx::BUSY] {
+        for mode in [wrhook::ERR, wrhook::ERR_AFTER, wrhook::CUT, wrhook::BUSY] {
             for k in 0..cn {
                 let _ = mt.unlink(CPATH, K);
                 if observe_leaf(src, CLEAF) != Err("absent") {
@@ -2073,9 +2073,9 @@ pub mod fixture {
                     continue;
                 }
                 let free0 = free_now(src);
-                fx::arm(src, mode, k, None);
+                wrhook::arm(src, mode, k, None);
                 let a = mt.replace(CPATH, &new, K, ReplaceOpts::default());
-                fx::disarm();
+                wrhook::disarm();
                 c.cases += 1;
                 let seen = observe_leaf(src, CLEAF);
                 let ok = match (&a.outcome, &seen) {
@@ -2117,10 +2117,10 @@ pub mod fixture {
                 D_LBA.store(lba, Ordering::SeqCst);
                 D_OFF.store(off as u32, Ordering::SeqCst);
                 let free0 = free_now(src);
-                fx::hold(lba, off);
-                fx::arm(src, fx::NONE, u32::MAX, Some(reader_cb));
+                wrhook::hold(lba, off);
+                wrhook::arm(src, wrhook::NONE, u32::MAX, Some(reader_cb));
                 let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
-                fx::disarm();
+                wrhook::disarm();
                 if !matches!(a.outcome, ReplaceOutcome::Replaced) || observe(src).ok() != Some(new.clone()) {
                     t.mixed += 1;
                     t.first_bad.get_or_insert_with(|| String::from("reader leg: replace"));
@@ -2130,7 +2130,7 @@ pub mod fixture {
                 if fs.read_at(de.first_cluster(), de.size, 0, &mut v, de.size as usize).is_err() || v != old {
                     D_MIX.fetch_add(1, Ordering::SeqCst);
                 }
-                let held = fx::unhold();
+                let held = wrhook::unhold();
                 if held != 0 {
                     let _ = fs.free_chain(held);
                 } else {
@@ -2147,9 +2147,9 @@ pub mod fixture {
             let _ = mt.put_file(PATH, &old, K);
             CB_AT.store(at, Ordering::SeqCst);
             CONC_OK.store(0, Ordering::SeqCst);
-            fx::arm(src, fx::NONE, u32::MAX, Some(conc_cb));
+            wrhook::arm(src, wrhook::NONE, u32::MAX, Some(conc_cb));
             let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
-            fx::disarm();
+            wrhook::disarm();
             let mut want = old.clone();
             want.extend_from_slice(b"APPEND");
             let ok = CONC_OK.load(Ordering::SeqCst) == 1 && matches!(a.outcome, ReplaceOutcome::Kept(_)) && observe(src).ok() == Some(want);
@@ -2171,9 +2171,9 @@ pub mod fixture {
             CON_NOWAIT.store(0, Ordering::SeqCst);
             CON_ID.store(0, Ordering::SeqCst);
             crate::arch::sched::spawn("frpl-contend", contend_task, 0, cpu, crate::arch::sched::PRIO_NORMAL);
-            fx::arm(src, fx::NONE, u32::MAX, Some(contend_cb));
+            wrhook::arm(src, wrhook::NONE, u32::MAX, Some(contend_cb));
             let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
-            fx::disarm();
+            wrhook::disarm();
             let t0 = crate::arch::ms();
             while !CON_DONE.load(Ordering::SeqCst) && crate::arch::ms().saturating_sub(t0) < 15_000 {
                 crate::hlt();
@@ -2194,9 +2194,9 @@ pub mod fixture {
         // R12 — nametie: an in-place rename between the locate and the publish must make the swap answer Kept.
         let _ = mt.put_file(PATH, &old, K);
         let _ = mt.unlink("/FRPLN.TXT", K);
-        fx::arm(src, fx::NONE, u32::MAX, Some(nametie_cb));
+        wrhook::arm(src, wrhook::NONE, u32::MAX, Some(nametie_cb));
         let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
-        fx::disarm();
+        wrhook::disarm();
         let renamed = mt.read("/FRPLN.TXT", 0, 1 << 20).ok();
         let nametie = matches!(a.outcome, ReplaceOutcome::Kept(_)) && observe(src) == Err("absent") && renamed.as_deref() == Some(&old[..]);
         if let Ok(fs) = crate::fs::fat::mount_source(src) {
@@ -2272,9 +2272,9 @@ pub mod fixture {
                     SC_SPACER.store(15 * 32, Ordering::SeqCst);
                     SC_EARLY.store(eo as u32, Ordering::SeqCst);
                     SC_DONE.store(0, Ordering::SeqCst);
-                    fx::arm(src, fx::NONE, u32::MAX, Some(stagechoice_cb));
+                    wrhook::arm(src, wrhook::NONE, u32::MAX, Some(stagechoice_cb));
                     let a = mt.replace("/FRSCH/FRPLC.TXT", &new, K, ReplaceOpts::default());
-                    fx::disarm();
+                    wrhook::disarm();
                     let at_stage = fs.locate_in_dir(dc, "FRPLC.TXT").ok().is_some_and(|(_, sl, so)| sl != l && so == 0);
                     stagechoice = ok
                         && SC_DONE.load(Ordering::SeqCst) == 1
@@ -2305,9 +2305,9 @@ pub mod fixture {
                         RACE_DONE.store(false, Ordering::SeqCst);
                         RACE_NOREAD.store(0, Ordering::SeqCst);
                         crate::arch::sched::spawn("frpl-racer", racer_task, 0, cpu, crate::arch::sched::PRIO_NORMAL);
-                        fx::arm_pre(Some(dirrace_pre));
+                        wrhook::arm_pre(Some(dirrace_pre));
                         let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
-                        fx::arm_pre(None);
+                        wrhook::arm_pre(None);
                         let t0 = crate::arch::ms();
                         while !RACE_DONE.load(Ordering::SeqCst) && crate::arch::ms().saturating_sub(t0) < 10_000 {
                             crate::hlt();
@@ -2343,9 +2343,9 @@ pub mod fixture {
                     LP_LBA.store(l, Ordering::SeqCst);
                     LP_DONE.store(0, Ordering::SeqCst);
                     let f0 = free_now(src);
-                    fx::arm(src, fx::NONE, u32::MAX, Some(lostpub_cb));
+                    wrhook::arm(src, wrhook::NONE, u32::MAX, Some(lostpub_cb));
                     let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
-                    fx::disarm();
+                    wrhook::disarm();
                     let leaked = f0 - free_now(src);
                     lostpub = match (&a.outcome, observe(src)) {
                         _ if LP_DONE.load(Ordering::SeqCst) == 0 => "nocb",
@@ -2384,9 +2384,9 @@ pub mod fixture {
             if let Ok((de, l, o)) = fs.locate_in_dir(0, LEAF) {
                 let first = de.first_cluster();
                 if let Ok(Some((name, _))) = slot_read(&fs, l, o) {
-                    fx::hold(l, o);
+                    wrhook::hold(l, o);
                     let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
-                    let held = fx::unhold();
+                    let held = wrhook::unhold();
                     let r = fs.delete_located_named(l, o, &name, first);
                     let old_live = fs.chain_clusters(first).is_ok();
                     stale_b = match r {
@@ -2410,9 +2410,9 @@ pub mod fixture {
                 MV_LBA.store(sl, Ordering::SeqCst);
                 MV_OFF.store(so as u32, Ordering::SeqCst);
                 MV_DONE.store(0, Ordering::SeqCst);
-                fx::arm(src, fx::NONE, u32::MAX, Some(move_cb));
+                wrhook::arm(src, wrhook::NONE, u32::MAX, Some(move_cb));
                 let r = fs.move_entry(0, "FRMV.TXT", dc, "FRMV.TXT");
-                fx::disarm();
+                wrhook::disarm();
                 let src_there = fs.locate_in_dir(0, "FRMV.TXT").ok().is_some_and(|(_, l2, o2)| l2 == sl && o2 == so);
                 let dst_absent = fs.locate_in_dir(dc, "FRMV.TXT").is_err();
                 stale_c = match r {
@@ -2582,7 +2582,7 @@ impl FatSwapVol<'_> {
                 return Ok(Err(EntryFacts { first: slot_first(&buf, at.off), size: slot_size(&buf, at.off), is_file: slot_live_file(&buf, at.off) }));
             }
             slot_put(&mut buf, at.off, first, size);
-            fx::publish_mark();
+            wrhook::publish_mark();
             let w = super::write_sector(fs.source, at.lba, &buf);
             FAT_SWAP_SEQ.fetch_add(2, Ordering::SeqCst);
             w?;
@@ -2751,13 +2751,13 @@ pub(crate) mod rtrace {
 //   K  holder 300 ms, bound forced 50 ms        -> -EAGAIN, the old bytes. It shows: the bound spent answers -EAGAIN, and a
 //      busy `stat` is not a missing file. It is refused at that `stat` (one sector, `read_sector`), so it reaches neither
 //      the swap (leg P does) nor the run funnels `read_sectors` / `write_sectors` (leg A does)
-//   P  no holder, bound forced 0, fx BUSY at the swap's publish write -> -EAGAIN, the old bytes
+//   P  no holder, bound forced 0, wrhook BUSY at the swap's publish write -> -EAGAIN, the old bytes
 //   X1 holder 2 s; a KILLABLE contender holding the FAT volume slot parks; the fixture arms its kill once PARK_WAITS moves
 //      -> reaped, then `vol_lock` at once, then no park slot names it
 //   X2 as X1 with the witness hook "skip the kill probe once": the scheduler reaps the parker where it sleeps, holding the
 //      slot, so only the reap backstop (`reap_killed`'s two calls) gives it back
 // Every arch, leg A: the caller holds the loan; a masked `FatBackend::read` -> -EAGAIN (never -EIO), and prefs' strict
-// read -> Err (held, never "absent"). Then `block::busy_census()`. RAII restores the forced bound and the fx state.
+// read -> Err (held, never "absent"). Then `block::busy_census()`. RAII restores the forced bound and the wrhook state.
 #[cfg(feature = "witness")]
 pub mod blkbusy_fixture {
     use crate::fs::fat::BlockSource;
@@ -3054,26 +3054,26 @@ pub mod blkbusy_fixture {
                         fail |= !ok;
                         alloc::format!("{}(res={} old_kept={})", if ok { "ok" } else { "FAIL" }, res, kept)
                     };
-                    // P: no holder; fx Busy at the swap's publish write, the bound forced to 0.
+                    // P: no holder; wrhook Busy at the swap's publish write, the bound forced to 0.
                     let p = if !reset_old(&mt) {
                         alloc::string::String::from("FAIL(reset)")
                     } else {
-                        super::fx::arm(src, super::fx::NONE, u32::MAX, None);
+                        super::wrhook::arm(src, super::wrhook::NONE, u32::MAX, None);
                         let _ = mt.replace(PATH, &new, K, crate::fs::vfs::ReplaceOpts::default());
-                        let _ = super::fx::disarm();
-                        let at = super::fx::publish_at();
+                        let _ = super::wrhook::disarm();
+                        let at = super::wrhook::publish_at();
                         if !reset_old(&mt) {
                             alloc::string::String::from("FAIL(reset2)")
                         } else {
                             struct FxOff;
                             impl Drop for FxOff {
                                 fn drop(&mut self) {
-                                    let _ = super::fx::disarm();
+                                    let _ = super::wrhook::disarm();
                                 }
                             }
                             let res = {
                                 let _f = ParkForce::set(0);
-                                super::fx::arm(src, super::fx::BUSY, at, None);
+                                super::wrhook::arm(src, super::wrhook::BUSY, at, None);
                                 let _x = FxOff;
                                 let _ = leg(cpus, LEG_P, 0, None);
                                 finish(false).0
