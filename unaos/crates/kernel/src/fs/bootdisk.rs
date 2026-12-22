@@ -259,7 +259,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use crate::sync::Mutex;
+use crate::drivers::masklock::MaskedMutex; // AHCIREGLOCK (SR10337): a syscall (interrupts masked) asks for these too, so no holder may be switched out
 
 use crate::drivers::block::BlockDeviceInfo;
 use crate::fs::fat::{self, BlockSource, DirEntry, FatFs};
@@ -529,7 +529,7 @@ pub struct Survey {
 /// the unafs `MOUNT` uses: this cell is touched only by the mount-table builder on the shell/verb
 /// path, never from an interrupt handler, and the walk runs OUTSIDE the lock so a long disk read
 /// never holds it.
-static CACHE: Mutex<Option<Survey>> = Mutex::new(None);
+static CACHE: MaskedMutex<Option<Survey>> = MaskedMutex::new(None);
 
 /// SO38 (X86BIND): the LAST no-root answer, and the present-source fingerprint it was taken under.
 ///
@@ -537,7 +537,7 @@ static CACHE: Mutex<Option<Survey>> = Mutex::new(None);
 /// of this defect. `CACHE` above is for the ANSWER and only ever holds a survey that BOUND a root;
 /// a walk that found none lands here instead, and is reconsidered the moment the machine's disks
 /// change. See [`survey`].
-static PENDING: Mutex<Option<(String, Survey)>> = Mutex::new(None);
+static PENDING: MaskedMutex<Option<(String, Survey)>> = MaskedMutex::new(None);
 
 /// SO38: how many walks answered "no root" before one bound. `0` on every board whose medium is up
 /// before the first verb (the Pi, the Orin) — this counter is the x86 story and it is on the wire.
@@ -2807,7 +2807,7 @@ static ROOT_PASS_CALLS: core::sync::atomic::AtomicU32 = core::sync::atomic::Atom
 
 /// BOOTSLOW — the probes that asked [`root_pass_open`] while the verdict was pending, in first-ask
 /// order. Each is announced once (`root-pass HOLD`) and all are named on the verdict line.
-static ROOT_PASS_HELD: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+static ROOT_PASS_HELD: MaskedMutex<Vec<&'static str>> = MaskedMutex::new(Vec::new());
 
 /// BOOTSLOW — how long the root pass waits for a root before it releases the probes held behind it.
 pub const ROOT_PASS_SETTLE_MS: u64 = 30_000;
@@ -2935,7 +2935,7 @@ pub fn root_pass_fixture() {
     use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     static ARMED: AtomicBool = AtomicBool::new(false);
     static FIRED: AtomicU32 = AtomicU32::new(0);
-    static LAST_FP: Mutex<Option<String>> = Mutex::new(None);
+    static LAST_FP: MaskedMutex<Option<String>> = MaskedMutex::new(None);
     if FIRED.load(Ordering::Relaxed) >= 2 {
         return;
     }
@@ -3088,9 +3088,9 @@ pub fn root_source_now() -> Result<Option<BlockSource>, ()> {
 // unlock re-walks fresh. Neither lock is held across a walk or a bind (CACHE's rule). At the tail: no line above moves.
 
 /// The locked root's walk, keyed on `present_fingerprint()`; answered only while [`keyboot_locked`].
-static KEYHELD: Mutex<Option<(String, Survey)>> = Mutex::new(None);
+static KEYHELD: MaskedMutex<Option<(String, Survey)>> = MaskedMutex::new(None);
 /// The locked root's [`unafs_state`] word, for the source it was asked about.
-static KEYHELD_UNAFS: Mutex<Option<(BlockSource, &'static str)>> = Mutex::new(None);
+static KEYHELD_UNAFS: MaskedMutex<Option<(BlockSource, &'static str)>> = MaskedMutex::new(None);
 /// Either slot holds something (so an unkeyed boot's callers take no lock here).
 static KEYHELD_SET: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 

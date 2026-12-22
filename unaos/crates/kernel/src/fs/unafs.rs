@@ -3030,9 +3030,9 @@ pub mod splitread {
     }
 
     /// The span `mount_on` located per handle (a property of the medium, not of one mount).
-    static SPANS: Mutex<Vec<(block::BlockHandle, PartitionSpan)>> = Mutex::new(Vec::new());
+    static SPANS: crate::drivers::masklock::MaskedMutex<Vec<(block::BlockHandle, PartitionSpan)>> = crate::drivers::masklock::MaskedMutex::new(Vec::new());
     /// The live bound mount's identity; written only inside the MOUNT hold (the :807 fold).
-    static BOUND: Mutex<Option<Bound>> = Mutex::new(None);
+    static BOUND: crate::drivers::masklock::MaskedMutex<Option<Bound>> = crate::drivers::masklock::MaskedMutex::new(None);
     static EPOCH: AtomicU64 = AtomicU64::new(0); pub(super) fn bound_now() -> Option<(block::BlockHandle, PartitionSpan)> { BOUND.lock().as_ref().map(|b| (b.handle, b.span)) } // UNAFSWRITE (B825): the bound mount's medium, for the split commit's write phase (LINE-NEUTRAL)
 
     /// Split reads this boot, the longest MOUNT hold one of them took (us), the medium fetches made
@@ -3389,13 +3389,13 @@ pub mod splitread {
 // =================================================================================================
 
 /// KEYBOOT: the root candidate [`keyboot_probe`] named (the volume [`keyboot_unwrap`] opens).
-static KB_HANDLE: Mutex<Option<block::BlockHandle>> = Mutex::new(None);
+static KB_HANDLE: crate::drivers::masklock::MaskedMutex<Option<block::BlockHandle>> = crate::drivers::masklock::MaskedMutex::new(None);
 /// KEYBOOT: the probe saw a key slot on the root candidate.
 static KB_KEYED: AtomicBool = AtomicBool::new(false);
 /// KEYBOOT: the keyed root was opened with its key this boot.
 static KB_UNLOCKED: AtomicBool = AtomicBool::new(false);
 /// KEYBOOT: the OPEN root's unwrapped data key (wiped on drop) — what a rebind of that root opens it with.
-static KB_KEY: Mutex<Option<::unafs::VolumeKey>> = Mutex::new(None);
+static KB_KEY: crate::drivers::masklock::MaskedMutex<Option<::unafs::VolumeKey>> = crate::drivers::masklock::MaskedMutex::new(None);
 
 /// KEYBOOT: `mount_on`'s open — with the open root's key for THE unlocked root's handle, `UnaFS::mount` otherwise.
 fn keyboot_mount(handle: block::BlockHandle, adapter: BlockAdapter<SdSectorDevice>) -> Result<KernelUnaFS, FileSystemError> {
@@ -3749,7 +3749,7 @@ pub mod diskfull {
     static LAST_TOAST_MS: AtomicU64 = AtomicU64::new(u64::MAX);
     /// A full event waiting for [`after_hold`]: its `free_kb`, `u64::MAX` = none.
     static PEND_KB: AtomicU64 = AtomicU64::new(u64::MAX);
-    static PEND_VOL: crate::sync::Mutex<([u8; 24], usize)> = crate::sync::Mutex::new(([0; 24], 0));
+    static PEND_VOL: crate::drivers::masklock::MaskedMutex<([u8; 24], usize)> = crate::drivers::masklock::MaskedMutex::new(([0; 24], 0));
     /// The root volume's free/total blocks as the last root write left them (0 total = not yet measured).
     static ROOT_FREE: AtomicU64 = AtomicU64::new(0);
     static ROOT_TOTAL: AtomicU64 = AtomicU64::new(0);

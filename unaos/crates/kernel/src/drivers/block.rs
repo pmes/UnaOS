@@ -7,7 +7,7 @@
 // Geometry is published here after SCSI bring-up, and read/write are serviced by locking the xHCI
 // controller.
 
-use crate::sync::Mutex;
+use crate::sync::Mutex; use crate::drivers::masklock::MaskedMutex; // AHCIREGLOCK (SR10337): every disk registry is held masked
 use crate::drivers::xhci::{self, CswStatus, XhciClaimError, XhciLoan};
 
 /// MULTIBLK: the largest number of 512-byte blocks ONE `read_blocks`/`write_blocks` call may carry.
@@ -140,7 +140,7 @@ pub trait BlockDevice {
 }
 
 /// The one registered USB block device (populated by xHCI storage bring-up).
-pub static BLOCK_DEVICE: Mutex<Option<BlockDeviceInfo>> = Mutex::new(None);
+pub static BLOCK_DEVICE: MaskedMutex<Option<BlockDeviceInfo>> = MaskedMutex::new(None);
 
 /// Snapshot of the current block device geometry, if any.
 pub fn info() -> Option<BlockDeviceInfo> {
@@ -201,7 +201,7 @@ pub struct UsbDisk {
 }
 
 /// USBREG: the USB block registry. `MAX_USB_DISKS` entries, index-addressed, holes permitted.
-pub static USB_DISKS: Mutex<[Option<UsbDisk>; MAX_USB_DISKS]> = Mutex::new([None; MAX_USB_DISKS]);
+pub static USB_DISKS: MaskedMutex<[Option<UsbDisk>; MAX_USB_DISKS]> = MaskedMutex::new([None; MAX_USB_DISKS]);
 
 /// USBREG: the registry entry at `ix`, if any.
 pub fn usb_disk(ix: usize) -> Option<UsbDisk> {
@@ -1681,7 +1681,7 @@ pub fn write_blocks_usb_ix(ix: usize, lba: u64, buf: &[u8]) -> Result<(), BlockE
 /// alongside [`BLOCK_DEVICE`] and [`USB_DISKS`]: nothing here ever claims the global, so the
 /// boot volume every existing caller reads through `info()` is untouched. `None` until registration.
 #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
-pub static SDHC_BLOCK_DEVICE: Mutex<Option<BlockDeviceInfo>> = Mutex::new(None);
+pub static SDHC_BLOCK_DEVICE: MaskedMutex<Option<BlockDeviceInfo>> = MaskedMutex::new(None);
 
 /// SDHC-4b: snapshot of the internal SD card's geometry, if one registered.
 #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
@@ -1882,7 +1882,7 @@ pub fn write_blocks_sdhc(lba: u64, buf: &[u8]) -> Result<(), BlockError> {
 /// [`BLOCK_DEVICE`] and [`USB_DISKS`]: nothing here ever claims the global, so the boot volume
 /// every existing caller reads through `info()` is untouched. `None` until registration.
 #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
-pub static TEGRA_SD_BLOCK_DEVICE: Mutex<Option<BlockDeviceInfo>> = Mutex::new(None);
+pub static TEGRA_SD_BLOCK_DEVICE: MaskedMutex<Option<BlockDeviceInfo>> = MaskedMutex::new(None);
 
 /// TEGRA-SDBLK: snapshot of the Orin microSD's geometry, if one registered this boot.
 #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
@@ -2711,8 +2711,8 @@ pub const MAX_AHCI_DISKS: usize = crate::drivers::ahci::MAX_AHCI_DISKS;
 
 /// AHCI: the SATA block registry. Index-addressed, stable for the boot.
 #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
-pub static AHCI_DISKS: Mutex<[Option<AhciDisk>; MAX_AHCI_DISKS]> =
-    Mutex::new([None; MAX_AHCI_DISKS]);
+pub static AHCI_DISKS: MaskedMutex<[Option<AhciDisk>; MAX_AHCI_DISKS]> =
+    MaskedMutex::new([None; MAX_AHCI_DISKS]);
 
 /// AHCI: the registry entry at `ix`, if any.
 #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
@@ -3871,7 +3871,7 @@ pub fn boot_medium_not_sdhc() -> bool {
 
 /// NVME: the published namespace's geometry. Never held across I/O.
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-pub static NVME_DISK: Mutex<Option<BlockDeviceInfo>> = Mutex::new(None);
+pub static NVME_DISK: MaskedMutex<Option<BlockDeviceInfo>> = MaskedMutex::new(None);
 
 /// NVME: publish namespace 1. Refuses a zero-block namespace or a block size outside 512..4096.
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]

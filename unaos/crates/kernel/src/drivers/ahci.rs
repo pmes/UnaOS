@@ -706,7 +706,7 @@ pub fn read_block_at(port_ix: usize, lba: u64, buf: &mut [u8]) -> Result<(), Por
 
 /// How many ports this driver brought up and published.
 pub fn disk_count() -> usize {
-    PORTS.lock().iter().filter(|e| e.is_some()).count()
+    crate::arch::sched::preemptoff::scoped(|| PORTS.lock().iter().filter(|e| e.is_some()).count()) // AHCIREGLOCK (SR10337): no PORTS holder can be switched out
 }
 
 /// Bring up one implemented port, if it holds a plain SATA disk. Returns the registry index it took,
@@ -794,7 +794,7 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
     let id = decode_identity(&idbuf);
 
     let p = AhciPort { num_sectors: id.sectors, lba48: id.lba48, ..p };
-    PORTS.lock()[next_ix] = Some(p);
+    crate::arch::sched::preemptoff::scoped(|| PORTS.lock()[next_ix] = Some(p)); // AHCIREGLOCK (SR10337)
 
     crate::bootlog_println!(
         ":: AHCI: port={} model=\"{}\" sectors={} lba48={} ::",
@@ -826,7 +826,7 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
     } else {
         // Roll the entry back: a disk whose IDENTIFY decoded to zero sectors has no addressable
         // range, so an entry for it would be a device every bound check rejects one call later.
-        PORTS.lock()[next_ix] = None;
+        crate::arch::sched::preemptoff::scoped(|| PORTS.lock()[next_ix] = None); // AHCIREGLOCK (SR10337)
     }
 
     serial_println!(
@@ -1193,11 +1193,11 @@ pub mod dongle {
     /// REAL `T_CMD_MS` fires; then a second read (refused at once: the port is marked); then the port is restarted
     /// and unmarked so the rest of the boot keeps its disk. `None` = no AHCI disk on this machine.
     pub fn bound_probe() -> Option<BoundProbe> {
-        let (ix, port) = {
+        let (ix, port) = crate::arch::sched::preemptoff::scoped(|| {
             let g = PORTS.lock();
             let ix = (0..MAX_AHCI_DISKS).find(|&i| g[i].is_some())?;
-            (ix, g[ix]?.port)
-        };
+            Some((ix, g[ix]?.port))
+        })?;
         let mut buf = [0u8; SECTOR_BYTES];
         let t0 = TIMEOUTS.load(Relaxed);
         FORCE_TIMEOUT_TID.store(crate::arch::sched::current_id().unwrap_or(0), Release);
