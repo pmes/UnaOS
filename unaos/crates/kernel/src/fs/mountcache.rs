@@ -49,7 +49,7 @@ use crate::drivers::block::{MAX_USB_DISKS, USB_DISKS};
 use crate::fs::bootdisk::{Found, Home, Survey};
 use crate::fs::fat::{self, BlockSource, FatError};
 use crate::fs::vfs::MountTable;
-use crate::sync::{Mutex, MutexGuard};
+use crate::sync::{Mutex, Tracked};
 
 /// Moves on every change to a fact the table is built from (USB geometry aside, which has its own).
 static GEN: AtomicU64 = AtomicU64::new(0);
@@ -102,48 +102,6 @@ impl Edge {
 impl Drop for Edge {
     fn drop(&mut self) {
         changed();
-    }
-}
-
-/// A list the table is built from, behind a lock that declares a change when a holder that wrote to it lets go.
-pub struct Tracked<T>(Mutex<T>);
-
-pub struct TrackedGuard<'a, T> {
-    g: Option<MutexGuard<'a, T>>,
-    wrote: bool,
-}
-
-impl<T> Tracked<T> {
-    pub const fn new(v: T) -> Self {
-        Tracked(Mutex::new(v))
-    }
-
-    #[track_caller]
-    pub fn lock(&self) -> TrackedGuard<'_, T> {
-        TrackedGuard { g: Some(self.0.lock()), wrote: false }
-    }
-}
-
-impl<T> core::ops::Deref for TrackedGuard<'_, T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        self.g.as_deref().expect("held until drop")
-    }
-}
-
-impl<T> core::ops::DerefMut for TrackedGuard<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
-        self.wrote = true;
-        self.g.as_deref_mut().expect("held until drop")
-    }
-}
-
-impl<T> Drop for TrackedGuard<'_, T> {
-    fn drop(&mut self) {
-        drop(self.g.take());
-        if self.wrote {
-            changed();
-        }
     }
 }
 
@@ -542,7 +500,7 @@ pub fn selftest() {
         mine.unmount("/boot") && !mine.prefixes().contains(&"/boot") && describe(&table().mt) == was
     };
     let list = {
-        let l = Tracked::new(0u32);
+        let l = Tracked::new(0u32, changed);
         moves(|| *l.lock() += 1) && (0..3).any(|_| !moves(|| assert!(*l.lock() == 1)))
     };
     let legs = [("mid", Some(mid)), ("clone", Some(clone)), ("list", Some(list)), ("usb", usb_leg()), ("swap", swap_leg(root)), ("remount", remount_leg(&mt))];

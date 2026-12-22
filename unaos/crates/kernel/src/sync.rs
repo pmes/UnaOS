@@ -2013,3 +2013,51 @@ impl<T: ?Sized> Mutex<T> {
         }
     }
 }
+
+/// A value behind a lock that says when it was written: a holder that took it mutably calls `wrote` once it has let go.
+pub struct Tracked<T> {
+    value: Mutex<T>,
+    wrote: fn(),
+}
+
+/// What [`Tracked::lock`] hands out.
+pub struct TrackedGuard<'a, T> {
+    held: Option<MutexGuard<'a, T>>,
+    wrote: Option<fn()>,
+    tell: fn(),
+}
+
+impl<T> Tracked<T> {
+    #[track_caller] // the lock is named by where it is made
+    pub const fn new(value: T, wrote: fn()) -> Self {
+        Tracked { value: Mutex::new(value), wrote }
+    }
+
+    #[track_caller]
+    pub fn lock(&self) -> TrackedGuard<'_, T> {
+        TrackedGuard { held: Some(self.value.lock()), wrote: None, tell: self.wrote }
+    }
+}
+
+impl<T> Deref for TrackedGuard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.held.as_deref().expect("held until drop")
+    }
+}
+
+impl<T> DerefMut for TrackedGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.wrote = Some(self.tell);
+        self.held.as_deref_mut().expect("held until drop")
+    }
+}
+
+impl<T> Drop for TrackedGuard<'_, T> {
+    fn drop(&mut self) {
+        drop(self.held.take());
+        if let Some(tell) = self.wrote {
+            tell();
+        }
+    }
+}

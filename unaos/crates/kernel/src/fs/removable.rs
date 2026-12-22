@@ -84,7 +84,7 @@ impl RemVol {
 
 /// The live removable mounts. Touched only from the main loop ([`service`]) and the per-verb table
 /// builder ([`bind`]); never from an interrupt handler.
-static MOUNTED: crate::fs::mountcache::Tracked<Vec<RemVol>> = crate::fs::mountcache::Tracked::new(Vec::new()); // SR10302: every write to it is a change the mount table is rebuilt for
+static MOUNTED: crate::sync::Tracked<Vec<RemVol>> = crate::sync::Tracked::new(Vec::new(), crate::fs::mountcache::changed); // SR10302: every write to it is a change the mount table is rebuilt for
 /// Disks seen but not mountable: `(slot_id, num_blocks)`, so a no-FAT card is said once per insert.
 static REFUSED: Mutex<Vec<(u8, u64)>> = Mutex::new(Vec::new());
 /// The `USB_PUBLISH_GEN` this module last reconciled against. `u64::MAX` = never.
