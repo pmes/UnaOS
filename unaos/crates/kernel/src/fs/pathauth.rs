@@ -1320,17 +1320,19 @@ pub fn glasswit_lift() -> Option<usize> {
 
 // ── sentences ──
 
-/// `<before>"<leaf>"<after>: <why>.`, for a status line or the wire.
+/// `<before>"<leaf>"<after>: <why>.`, for a status line or the wire. A long name is shortened in its middle, so the reason
+/// is on the line (review R8, SR10298).
 pub fn says(s: &pathauth_core::Says, leaf: &str, why: &str) -> alloc::string::String {
-    alloc::format!("{}\"{}\"{}: {}.", s.before, leaf, s.after, why)
+    let (a, b, c) = pathauth_core::shorten(leaf, pathauth_core::STATUS_NAME);
+    alloc::format!("{}\"{}{}{}\"{}: {}.", s.before, a, b, c, s.after, why)
 }
 
-/// [`says`] in a dialog's lines (64 characters): the clause on its own line, a long name cut.
+/// [`says`] in a dialog's lines (64 characters): the clause on its own line.
 pub fn says_dialog(s: &pathauth_core::Says, leaf: &str, why: &str) -> alloc::string::String {
-    let room = s.room();
     let short: alloc::string::String = leaf.chars().map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect();
-    let short = if short.len() > room { alloc::format!("{}...", &short[..room - 3]) } else { short };
-    alloc::format!("{}\"{}\"{}:\n{}.", s.before, short, s.after, why)
+    let (a, b, c) = pathauth_core::shorten(&short, s.room());
+    let (x, y, z) = pathauth_core::shorten(why, pathauth_core::DIALOG_LINE - 1); // a reason that names a path may be long
+    alloc::format!("{}\"{}{}{}\"{}:\n{}{}{}.", s.before, a, b, c, s.after, x, y, z)
 }
 
 // ── a logout ends the person's own jobs ──

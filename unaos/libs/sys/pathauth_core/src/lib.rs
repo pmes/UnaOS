@@ -1067,6 +1067,26 @@ pub const SHOT_NOT_SAVED: &str = "Screenshot not saved";
 pub const VERSION_KEPT: &str = "Version not restored";
 pub const TITLES: [&str; 3] = [REPORT_FAILED, SHOT_NOT_SAVED, VERSION_KEPT];
 
+/// The most characters of a name one status line shows.
+pub const STATUS_NAME: usize = 40;
+
+/// Review R8 (SR10298): `name` in at most `room` characters, as three parts to print together. A longer one loses its middle, so that its start, its end and
+/// its extension stay, and what follows it on the line is never pushed off.
+pub fn shorten(name: &str, room: usize) -> (&str, &str, &str) {
+    let n = name.chars().count();
+    let at = |i: usize| name.char_indices().nth(i).map_or(name.len(), |c| c.0);
+    if n <= room {
+        return (name, "", "");
+    }
+    if room < 8 {
+        return (&name[..at(room)], "", "");
+    }
+    let keep = room - 3;
+    let ext = name.rfind('.').map_or(0, |i| name[i..].chars().count());
+    let tail = if ext + 3 <= keep / 2 { (ext + 3).max(keep / 3) } else { keep / 3 };
+    (&name[..at(keep - tail)], "...", &name[at(n - tail)..])
+}
+
 /// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
 pub fn notice_fits(n: &Notice) -> bool {
     let (lines, width) = match n.surface {
@@ -1176,6 +1196,22 @@ mod tests {
         assert_eq!(why_word("unafs-rename"), None);
         assert_eq!(why_code(-5), "it failed (code 5)");
         assert_eq!(why_code(-9999), WHY_FAILED);
+    }
+
+    /// Review R8. Go-red: cut at the end.
+    #[test]
+    fn a_long_name_loses_its_middle() {
+        let shorten = |n: &str, room| { let p = shorten(n, room); format!("{}{}{}", p.0, p.1, p.2) };
+        assert_eq!(shorten("NOTES.TXT", 40), "NOTES.TXT");
+        let long = "a very long name for a holiday picture that goes on and on 2026-12-22.jpeg";
+        for room in [8, 24, 40, 61] {
+            let s = shorten(long, room);
+            assert_eq!(s.chars().count(), room, "{s}");
+            assert!(room < 24 || (s.starts_with("a very") && s.ends_with(".jpeg") && s.contains("...")), "{s}");
+        }
+        let odd = "\u{e9}".repeat(90);
+        assert_eq!(shorten(&odd, 40).chars().count(), 40);
+        assert_eq!(shorten(&format!("x.{}", "y".repeat(90)), 40).len(), 40);
     }
 
     /// QUARRYPRINCIPAL C1 (SR10298): every bare principal of the kernel is refused as a new account's name.
