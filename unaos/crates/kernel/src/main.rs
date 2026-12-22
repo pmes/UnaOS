@@ -439,7 +439,13 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         #[cfg(feature = "witness")]
         serial_focus_selftest();
 
+        if !online.is_empty() {
+            unaos_kernel::video::fbcon::glass_arm(); // GLASSTASK (SR10335): no task draws what it prints
+        }
         unaos_kernel::arch::sched::start_aps(&online);
+        if !online.is_empty() {
+            unaos_kernel::video::fbcon::glass_start(unaos_kernel::arch::sched::CPU_AUTO);
+        }
 
         // U11-M2b (U11-REAP ORDERING FIX): the deferred-free REAPER is spawned HERE — the first point in
         // the boot where a scheduled core exists — and NOT down in the panel-service block it used to live
@@ -866,6 +872,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // CPU. Prints nothing; the witness/demo paths below still call enable()/start_demo()
         // idempotently.
         unaos_kernel::arch::sched::enable();
+        if !unaos_kernel::arch::smp::online_aps().is_empty() {
+            unaos_kernel::video::fbcon::glass_start(unaos_kernel::arch::sched::CPU_AUTO); // GLASSTASK (SR10335)
+        }
 
         // U2 Part-0c: kernel-side boundary fixtures (no ring 3). Fire a self-NMI through the real
         // IPI path and confirm it was taken on the dedicated NMI IST stack (the honest B3 evidence),
@@ -2527,6 +2536,7 @@ fn tegra_early_stop(boot_info: &'static mut BootInfo) -> ! {
             // xHCI rings/contexts/buffers are live, and the enumerating port is flagged — so a decoded
             // RAS fault ADDR can be matched from the capture alone. No-op with the knob off.
             unaos_kernel::vugras::boot_witness();
+            unaos_kernel::video::fbcon::glass_start(0); // GLASSTASK (SR10335): no task draws what it prints
             #[cfg(not(feature = "deskcascade"))] unaos_kernel::arch::sched::spawn("jd2-console", jd2_console_pump, 0, 0); #[cfg(feature = "deskcascade")] unaos_kernel::arch::sched::spawn_stack("jd2-console", jd2_console_pump, 0, 0, TEGRA_JD2_STACK_SIZE); #[cfg(feature = "tcuprobe")] unaos_kernel::arch::hsp_tegra::tcuprobe_arm(dtb_addr, dtb_size, mmu.ram_gib_mask); // REALDESK-SHELLWIN (A19) — SIZED stack on the cascade knob: phase 2 then mints the shell's own `wm` row and presents it, and `wm::create_at` / `present_outcome_owned` composite from THIS task's stack (orin-render measured `hw=23232` > 16 KiB on the same chain, render4 `[u7stk] orin-render:pass1`), so the knob-on size is 32 KiB (`TEGRA_JD2_STACK_SIZE`, file tail — the `[u7stk] jd2-console:shell-present` line is its measurement); knob-off the statement is the original `spawn` verbatim. ⚠ LINE-NEUTRAL fold.
             serial_println!(":: tegra: JD2 — EL1 console pump task spawned (boot core) ::");
         }
