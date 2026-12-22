@@ -7,6 +7,8 @@
 //! `t=<now> d<disks> u<unlocked> k=<-|8 candidates> s=<-|store> o=<screen>/<adopt>/<migrate><pin>/<ask key><ask store>`
 //! pin (READSIDE4, in the slot round 3's `may_write` digit had) = `0` none, `n` native, `f<rung>v<hex vol>` a FAT volume.
 //! store = `w<walk_busy> r<root> p<root_pass> g<root rung or -> c<native_capable> a<reader><reader> f<rung>,<rung>,<rung>,<rung> n<bound><leaf><writable>`
+//! SEATDISKS (SR10460): a further disk that is there follows the four as `+<rung><its fields>`; a rung is one base-36 digit; `/x<hex>`
+//! at the end names the disks that could not be read.
 //! Answer letters: R Read, D NoDevice, V NoVolume, B Busy, F Failed, X Damaged, N NotStarted, K Keyed, O Foreign.
 
 use super::*;
@@ -32,6 +34,11 @@ fn ac(a: Answer) -> char {
 
 fn ca(c: char) -> Option<Answer> {
     A.iter().find(|x| x.1 == c).map(|x| x.0)
+}
+
+/// A rung's number as one character.
+fn digit(i: u8) -> char {
+    char::from_digit(i as u32, 36).unwrap_or('?')
 }
 
 fn file_enc(o: &mut String, f: File) {
@@ -116,9 +123,7 @@ pub fn encode(p: &Pass, out: &Out) -> String {
             }
             let _ = write!(o, "p{}g", match s.root_pass { RootPass::Waiting => 0, RootPass::Settled => 1, RootPass::NoRootPass => 2 });
             match s.root_rung {
-                Some(i) => {
-                    let _ = write!(o, "{}", i.min(9));
-                }
+                Some(i) => o.push(digit(i)),
                 None => o.push('-'),
             }
             let _ = write!(o, "c{}a", s.native_capable as u8);
@@ -130,13 +135,19 @@ pub fn encode(p: &Pass, out: &Out) -> String {
             }
             o.push('f');
             for (i, r) in s.rungs.iter().enumerate() {
-                if i > 0 {
+                if i >= 4 {
+                    if *r == Rung::NONE {
+                        continue;
+                    }
+                    o.push('+');
+                    o.push(digit(i as u8));
+                } else if i > 0 {
                     o.push(',');
                 }
                 o.push(ac(r.mount));
                 file_enc(&mut o, r.file);
                 o.push(if r.writable { '1' } else { '0' });
-                o.push(if r.kind == RungKind::InternalBoot { 'i' } else { 'r' });
+                o.push(match r.kind { RungKind::InternalBoot => 'i', RungKind::Removable => 'r', RungKind::Volume => 'u' });
                 if r.vol != 0 {
                     let _ = write!(o, "v{:x}", r.vol); // READSIDE4: the volume's identity (absent in older traces: 0)
                 }
@@ -166,19 +177,20 @@ pub fn encode(p: &Pass, out: &Out) -> String {
     match out.adopt {
         Adopt::None => o.push('-'),
         Adopt::Native => o.push('n'),
-        Adopt::Rung(i) => {
-            let _ = write!(o, "{}", i.min(9));
-        }
+        Adopt::Rung(i) => o.push(digit(i)),
     }
     let _ = write!(o, "/{}", out.migrate as u8);
     match out.pin {
         Pin::None => o.push('0'),
         Pin::Native => o.push('n'),
         Pin::Fat { rung, vol } => {
-            let _ = write!(o, "f{}v{:x}", rung.min(9), vol);
+            let _ = write!(o, "f{}v{:x}", digit(rung), vol);
         }
     }
     let _ = write!(o, "/{}{}", out.asks.key as u8, out.asks.store as u8);
+    if out.unread != 0 {
+        let _ = write!(o, "/x{:x}", out.unread);
+    }
     o
 }
 
@@ -226,6 +238,30 @@ impl<'a> Rd<'a> {
             'o' => File::Other,
             _ => return None,
         })
+    }
+    fn hex(&mut self) -> Option<u64> {
+        let st = self.i;
+        while self.b.get(self.i).is_some_and(|c| c.is_ascii_hexdigit()) {
+            self.i += 1;
+        }
+        u64::from_str_radix(core::str::from_utf8(&self.b[st..self.i]).ok()?, 16).ok()
+    }
+    fn rung(&mut self) -> Option<Rung> {
+        let mount = self.ans()?;
+        let file = self.file()?;
+        let writable = self.bit()?;
+        let kind = match self.c()? {
+            'i' => RungKind::InternalBoot,
+            'r' => RungKind::Removable,
+            'u' => RungKind::Volume,
+            _ => return None,
+        };
+        let mut vol = 0u64;
+        if self.b.get(self.i) == Some(&b'v') {
+            self.i += 1;
+            vol = self.hex()?;
+        }
+        Some(Rung { mount, file, writable, kind, vol })
     }
     fn why(&mut self) -> Option<Why> {
         Some(match self.c()? {
@@ -307,7 +343,7 @@ pub fn decode(line: &str) -> Option<(Pass, Out)> {
         r.lit("g")?;
         let root_rung = match r.c()? {
             '-' => None,
-            d => Some(d.to_digit(10)? as u8),
+            d => Some(d.to_digit(36)? as u8),
         };
         r.lit("c")?;
         let native_capable = r.bit()?;
@@ -320,29 +356,17 @@ pub fn decode(line: &str) -> Option<(Pass, Out)> {
             };
         }
         r.lit("f")?;
-        let mut rungs = [Rung::NONE; 4];
-        for (i, x) in rungs.iter_mut().enumerate() {
+        let mut rungs = [Rung::NONE; RUNGS];
+        for (i, x) in rungs[..4].iter_mut().enumerate() {
             if i > 0 {
                 r.lit(",")?;
             }
-            let mount = r.ans()?;
-            let file = r.file()?;
-            let writable = r.bit()?;
-            let kind = match r.c()? {
-                'i' => RungKind::InternalBoot,
-                'r' => RungKind::Removable,
-                _ => return None,
-            };
-            let mut vol = 0u64;
-            if r.b.get(r.i) == Some(&b'v') {
-                r.i += 1;
-                let st = r.i;
-                while r.b.get(r.i).is_some_and(|c| c.is_ascii_hexdigit()) {
-                    r.i += 1;
-                }
-                vol = u64::from_str_radix(core::str::from_utf8(&r.b[st..r.i]).ok()?, 16).ok()?;
-            }
-            *x = Rung { mount, file, writable, kind, vol };
+            *x = r.rung()?;
+        }
+        while r.b.get(r.i) == Some(&b'+') {
+            r.i += 1;
+            let i = r.c()?.to_digit(36)? as usize;
+            *rungs.get_mut(i)? = r.rung()?;
         }
         r.lit("n")?;
         let bound = r.bit()?;
@@ -369,7 +393,7 @@ pub fn decode(line: &str) -> Option<(Pass, Out)> {
     let adopt = match r.c()? {
         '-' => Adopt::None,
         'n' => Adopt::Native,
-        d => Adopt::Rung(d.to_digit(10)? as u8),
+        d => Adopt::Rung(d.to_digit(36)? as u8),
     };
     r.lit("/")?;
     let migrate = r.bit()?;
@@ -377,20 +401,22 @@ pub fn decode(line: &str) -> Option<(Pass, Out)> {
         '0' => Pin::None,
         'n' => Pin::Native,
         'f' => {
-            let rung = r.c()?.to_digit(10)? as u8;
+            let rung = r.c()?.to_digit(36)? as u8;
             r.lit("v")?;
-            let st = r.i;
-            while r.b.get(r.i).is_some_and(|c| c.is_ascii_hexdigit()) {
-                r.i += 1;
-            }
-            Pin::Fat { rung, vol: u64::from_str_radix(core::str::from_utf8(&r.b[st..r.i]).ok()?, 16).ok()? }
+            Pin::Fat { rung, vol: r.hex()? }
         }
         _ => return None,
     };
     r.lit("/")?;
     let key_a = r.bit()?;
     let store_a = r.bit()?;
-    Some((Pass { now, disks, unlocked, key, store }, Out { screen, adopt, migrate, pin, asks: Asks { key: key_a, store: store_a } }))
+    let unread = if r.b[r.i..].starts_with(b"/x") {
+        r.i += 2;
+        r.hex()? as u16
+    } else {
+        0
+    };
+    Some((Pass { now, disks, unlocked, key, store }, Out { screen, adopt, migrate, pin, unread, asks: Asks { key: key_a, store: store_a } }))
 }
 
 /// Replay a trace (one `[seat]` line per printed pass) through a fresh machine. `after_writes` lines

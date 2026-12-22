@@ -62,6 +62,8 @@ pub enum RungKind {
     Removable,
     /// An internal disk's boot FAT (SATA, NVMe): sacred and read-only (R99).
     InternalBoot,
+    /// SEATDISKS (SR10460): a UnaFS volume that is not this boot's: its `/system/USERS.DAT` is read, never written.
+    Volume,
 }
 
 /// One FAT rung of the store ladder. `file` and `writable` are read only when `mount == Read`.
@@ -79,6 +81,19 @@ pub struct Rung {
 impl Rung {
     /// A rung with no disk.
     pub const NONE: Rung = Rung { mount: Answer::NoDevice, file: File::Absent, writable: false, kind: RungKind::Removable, vol: 0 };
+}
+
+/// The disks one boot may be asked: the ladder's four, then the feeder's further fixed disks (SEATDISKS, SR10460: every other
+/// SATA disk, every UnaFS volume nothing bound, a root on no ladder rung). The model checker needs only a few.
+pub const RUNGS: usize = if cfg!(test) { 8 } else { 16 };
+/// SEATDISKS (SR10460): a disk other than the root that has answered nothing but errors this many times, a second apart, no
+/// longer holds the first setup.
+pub const OTHER_TRIES: u8 = 12;
+
+/// SEATDISKS (SR10460): THE rule for which disks the accounts question asks: the root's, and every disk that cannot be taken
+/// out. A removable disk that is not the root is never asked: a stick someone prepared must not become this machine's accounts.
+pub fn asked(removable: bool, is_root: bool) -> bool {
+    is_root || !removable
 }
 
 /// The rungs, in precedence order.
@@ -174,8 +189,8 @@ pub struct Store {
     pub native_capable: bool,
     /// The root grant readers (SATA, NVMe). `NotAsked`: could not be asked this pass.
     pub readers: [Probe<Answer>; 2],
-    /// Global, Sdhc, Ahci, Nvme.
-    pub rungs: [Rung; 4],
+    /// Global, Sdhc, Ahci, Nvme, then the further fixed disks.
+    pub rungs: [Rung; RUNGS],
     pub native: Native,
 }
 
@@ -250,6 +265,9 @@ pub struct Out {
     pub migrate: bool,
     /// On the publishing pass only: the store's volume every later save must find ([`save_target`]).
     pub pin: Pin,
+    /// SEATDISKS (SR10460), on the publishing pass only: the disks (bit = rung) that could not be read; accounts on them are not
+    /// used, and the person is told so.
+    pub unread: u16,
     pub asks: Asks,
 }
 
@@ -274,7 +292,7 @@ pub enum SaveTo {
 /// THE write gate for the store's volume: a FAT save goes only to the pinned rung and only while that rung's volume NOW
 /// (`now[rung]`, the identity of the volume mounted there, `None` = no FAT volume) is the pinned one; nothing pinned
 /// refuses; a native pin writes the native leaf only when that volume is writable here.
-pub fn save_target(pin: Pin, native_writable: bool, now: [Option<u64>; 4]) -> SaveTo {
+pub fn save_target(pin: Pin, native_writable: bool, now: [Option<u64>; RUNGS]) -> SaveTo {
     match pin {
         Pin::None => SaveTo::Refused,
         Pin::Native => {
@@ -285,7 +303,7 @@ pub fn save_target(pin: Pin, native_writable: bool, now: [Option<u64>; 4]) -> Sa
             }
         }
         Pin::Fat { rung, vol } => {
-            if (rung as usize) < 4 && now[rung as usize] == Some(vol) {
+            if (rung as usize) < RUNGS && now[rung as usize] == Some(vol) {
                 SaveTo::Fat(rung, vol)
             } else {
                 SaveTo::Refused
@@ -389,9 +407,13 @@ pub struct Seat {
     screen: Screen,
     done: bool,
     /// The rung read a FAT volume this boot (recorded at the top of every store ask).
-    seen: [bool; 4],
+    seen: [bool; RUNGS],
     /// READSIDE4: the rung answered a read error or damage (Failed, Damaged) this boot.
-    doubted: [bool; 4],
+    doubted: [bool; RUNGS],
+    /// SEATDISKS (SR10460): the rung's accounts file was read (or read as absent) once this boot: such a disk is never given up.
+    good: [bool; RUNGS],
+    /// Failed asks in a row (saturating at [`OTHER_TRIES`]), and ms until the next failure counts.
+    fails: [(u8, u16); RUNGS],
     /// READSIDE4: the found root's native probe answered Read or Keyed this boot, or the keyed root was unlocked.
     root_native_seen: bool,
     /// READSIDE5 (round 5, item 2): a native-capable store ask settled not-native once after the key fold latched an
@@ -412,10 +434,26 @@ enum Decision {
     Wait(Wait),
     NoAnswer,
     Doubt { busy: bool, why: Why },
-    Publish { screen: Screen, adopt: Adopt, migrate: bool, writable: bool, pin: Pin },
+    Publish { screen: Screen, adopt: Adopt, migrate: bool, writable: bool, pin: Pin, unread: u16 },
 }
 
-const DESKTOP: Decision = Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false, pin: Pin::None };
+impl Decision {
+    /// The same publish, naming the disks that could not be read.
+    fn unread(self, bits: u16) -> Decision {
+        match self {
+            Decision::Publish { screen, adopt, migrate, writable, pin, .. } => Decision::Publish { screen, adopt, migrate, writable, pin, unread: bits },
+            d => d,
+        }
+    }
+}
+
+/// SEATDISKS (SR10460): what the disks other than the root's say.
+struct Others {
+    holder: Option<usize>,
+    unread: u16,
+}
+
+const DESKTOP: Decision = Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false, pin: Pin::None, unread: 0 };
 
 fn doubt_of(a: Answer, mk: fn(Answer) -> Why) -> Decision {
     Decision::Doubt { busy: matches!(a, Answer::Busy), why: mk(a) }
@@ -455,8 +493,10 @@ impl Seat {
             acct: Pace::FRESH,
             screen: Screen::Splash(Wait::Disk),
             done: false,
-            seen: [false; 4],
-            doubted: [false; 4],
+            seen: [false; RUNGS],
+            doubted: [false; RUNGS],
+            good: [false; RUNGS],
+            fails: [(0, 0); RUNGS],
             root_native_seen: false,
             flip_asked: false,
             flip_hold: 0,
@@ -521,7 +561,7 @@ impl Seat {
             return Asks { key: false, store: false };
         }
         if mu == 16 {
-            self.doubted = [false; 4]; // M16: the round-5 Retry, which forgave a bad read
+            self.doubted = [false; RUNGS]; // M16: the round-5 Retry, which forgave a bad read
         }
         self.acct = Pace::FRESH;
         if let KeyState::Undecided(ref mut p) = self.key {
@@ -572,23 +612,35 @@ impl Seat {
         if let KeyState::Undecided(ref mut p) = self.key {
             p.advance(dt);
         }
+        for f in self.fails.iter_mut() {
+            f.1 = (f.1 as u64).saturating_sub(dt) as u16;
+        }
         for u in self.unasked.iter_mut().flatten() {
             *u = u.saturating_add(dt).min(BUDGET_MS);
         }
     }
 
     fn out(&self, asks: Asks) -> Out {
-        Out { screen: self.screen, adopt: Adopt::None, migrate: false, pin: Pin::None, asks }
+        Out { screen: self.screen, adopt: Adopt::None, migrate: false, pin: Pin::None, unread: 0, asks }
     }
 
     /// READSIDE4: the history, from EVERY store answer the feeder brings (before any early return of the pass: no disk,
     /// the key gate, the seat, `settle`, a reader not asked).
     fn history(&mut self, s: &Store) {
-        for i in 0..4 {
-            match s.rungs[i].mount {
+        for (i, r) in s.rungs.iter().enumerate() {
+            match r.mount {
                 Answer::Read => self.seen[i] = true,
                 Answer::Failed | Answer::Damaged => self.doubted[i] = true,
                 _ => {}
+            }
+            let clean = r.mount == Answer::Read && matches!(r.file, File::Absent | File::Users(_));
+            let gone = is_absent(r.mount) && (self.seen[i] || self.doubted[i]);
+            if clean || (is_absent(r.mount) && !gone) {
+                self.good[i] |= clean;
+                self.fails[i] = (0, 0);
+            } else if r.mount != Answer::Busy && !(r.mount == Answer::Read && r.file == File::Bad(Answer::Busy)) && self.fails[i].1 == 0 {
+                // a burst of asks (a Retry, the busy budget) is one try
+                self.fails[i] = ((self.fails[i].0 + 1).min(OTHER_TRIES), CADENCE_MS as u16);
             }
         }
         if matches!(s.root, RootSeen::Bound { probe: Answer::Read | Answer::Keyed, .. }) {
@@ -691,7 +743,7 @@ impl Seat {
                     self.screen = Screen::Splash(Wait::Accounts);
                 }
             }
-            Decision::Publish { screen, adopt, migrate, writable, pin } => {
+            Decision::Publish { screen, adopt, migrate, writable, pin, unread } => {
                 // READSIDE4: the pace is not reset here any more — after a publish it is never read again (`done`); the
                 // reset was load-bearing only for the no-store guard that is gone (M1 retired with it)
                 // READSIDE4 D2: no separate no-store guard — a rung that answered and now answers absent is `View::Gone`
@@ -699,7 +751,7 @@ impl Seat {
                 self.done = true;
                 self.screen = screen;
                 self.writable = writable;
-                return Out { screen, adopt, migrate, pin, asks: Asks { key: false, store: false } };
+                return Out { screen, adopt, migrate, pin, unread, asks: Asks { key: false, store: false } };
             }
         }
         self.out(asks(self))
@@ -731,12 +783,12 @@ impl Seat {
 
     /// The chosen FAT store (rung `i`, read): its volume is the pin.
     fn chosen(i: usize, r: &Rung) -> Decision {
-        let pin = Pin::Fat { rung: i as u8, vol: r.vol };
+        let pin = if r.kind == RungKind::Volume { Pin::None } else { Pin::Fat { rung: i as u8, vol: r.vol } };
         match r.file {
-            File::Users(n) if n > 0 => Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: false, writable: r.writable, pin },
+            File::Users(n) if n > 0 => Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: false, writable: r.writable, pin, unread: 0 },
             File::Users(_) | File::Absent => {
                 if r.writable {
-                    Decision::Publish { screen: Screen::FirstUser, adopt: Adopt::Rung(i as u8), migrate: false, writable: true, pin }
+                    Decision::Publish { screen: Screen::FirstUser, adopt: Adopt::Rung(i as u8), migrate: false, writable: true, pin, unread: 0 }
                 } else {
                     Decision::Doubt { busy: false, why: if r.kind == RungKind::InternalBoot { Why::NoSystemVolume } else { Why::StoreReadOnly } }
                 }
@@ -751,29 +803,50 @@ impl Seat {
         self.root_native_seen && matches!(s.root, RootSeen::Bound { probe, .. } if is_absent(probe))
     }
 
-    /// CARDACCOUNTS (SR10438): the one rung other than `root` that holds accounts, asked before any fresh store is offered. A
-    /// disk that may hold them and cannot be read now, or a damaged accounts file, is doubt: never "no accounts". A volume
-    /// that is damaged or not ours holds no store we could read (as in [`key_of`]).
-    fn elsewhere(&self, s: &Store, root: Option<usize>, mu: u8) -> Result<Option<usize>, Decision> {
-        let mut holder = None;
-        for i in (0..4).filter(|i| Some(*i) != root) {
-            match self.view(i, &s.rungs[i], mu) {
-                View::Absent | View::Doubt(Answer::Damaged | Answer::Foreign) => {}
-                View::Doubt(a) => return Err(doubt_of(a, Why::OtherVolume)),
-                View::Gone => return Err(Decision::Doubt { busy: true, why: Why::StoreGone }),
+    /// SEATDISKS (SR10460): this disk has answered nothing but errors for [`OTHER_TRIES`] asks and answers one now. A disk whose
+    /// accounts file was read once this boot is never given up, nor one that is only busy.
+    fn given_up(&self, i: usize, r: &Rung, mu: u8) -> bool {
+        let busy = r.mount == Answer::Busy || (r.mount == Answer::Read && r.file == File::Bad(Answer::Busy));
+        self.fails[i].0 >= OTHER_TRIES && !self.good[i] && !busy && mu != 19 // M19: it held the boot for good
+    }
+
+    /// CARDACCOUNTS (SR10438), SEATDISKS (SR10460): the one disk other than `root` that holds accounts, asked before any fresh
+    /// store is offered. A disk that may hold them and cannot be read now is doubt, never "no accounts", until it is given up;
+    /// one that cannot be read at all (locked, damaged) is not waited for. Both are named to the person ([`Out::unread`]).
+    fn elsewhere(&self, s: &Store, root: Option<usize>, mu: u8) -> Result<Others, Decision> {
+        let mut o = Others { holder: None, unread: 0 };
+        let (mut doubt, mut two) = (None, false);
+        let n = if mu == 20 { 4 } else { RUNGS }; // M20: only the ladder's four were asked
+        for i in (0..n).filter(|i| Some(*i) != root) {
+            let d = match self.view(i, &s.rungs[i], mu) {
+                View::Absent | View::Doubt(Answer::Foreign) => continue,
+                View::Doubt(Answer::Damaged | Answer::Keyed) => {
+                    o.unread |= 1 << i;
+                    continue;
+                }
+                View::Doubt(a) => doubt_of(a, Why::OtherVolume),
+                View::Gone => Decision::Doubt { busy: true, why: Why::StoreGone },
                 View::Read { file, .. } => match file {
-                    File::Bad(a) => return Err(doubt_of(a, Why::OtherVolume)),
-                    File::Other => return Err(Decision::Doubt { busy: false, why: Why::StoreOther }),
+                    File::Bad(a) => doubt_of(a, Why::OtherVolume),
+                    File::Other => Decision::Doubt { busy: false, why: Why::StoreOther },
                     File::Users(n) if n > 0 => {
-                        if holder.replace(i).is_some() {
-                            return Err(Decision::Doubt { busy: false, why: Why::TwoStores });
-                        }
+                        two |= o.holder.replace(i).is_some();
+                        continue;
                     }
-                    _ => {}
+                    _ => continue,
                 },
+            };
+            if self.given_up(i, &s.rungs[i], mu) {
+                o.unread |= 1 << i;
+            } else {
+                doubt.get_or_insert(d);
             }
         }
-        Ok(holder)
+        match doubt {
+            Some(d) => Err(d),
+            None if two => Err(Decision::Doubt { busy: false, why: Why::TwoStores }),
+            None => Ok(o),
+        }
     }
 
     fn decide(&mut self, s: &Store, mu: u8) -> Decision {
@@ -796,19 +869,19 @@ impl Seat {
         if s.native.bound {
             let pin = Pin::Native;
             let migrate_from = match (s.native.leaf, s.root_rung) {
-                (File::Absent, Some(i)) if (i as usize) < 4 => Some(i as usize),
-                (File::Users(0), Some(i)) if (i as usize) < 4 && mu != 18 => Some(i as usize),
+                (File::Absent, Some(i)) if (i as usize) < RUNGS => Some(i as usize),
+                (File::Users(0), Some(i)) if (i as usize) < RUNGS && mu != 18 => Some(i as usize),
                 _ => None,
             };
             match s.native.leaf {
-                File::Users(n) if n > 0 => return Decision::Publish { screen: Screen::Login, adopt: Adopt::Native, migrate: false, writable: s.native.writable, pin },
+                File::Users(n) if n > 0 => return Decision::Publish { screen: Screen::Login, adopt: Adopt::Native, migrate: false, writable: s.native.writable, pin, unread: 0 },
                 File::Absent | File::Users(_) => {}
                 f => return file_doubt(f).unwrap(),
             }
             if let Some(i) = migrate_from {
                 match self.view(i, &s.rungs[i], mu) {
                     View::Read { file: File::Users(n), .. } if n > 0 => {
-                        return Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: s.native.writable, writable: s.native.writable, pin };
+                        return Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: s.native.writable, writable: s.native.writable, pin, unread: 0 };
                     }
                     View::Read { file, .. } => {
                         if let Some(d) = file_doubt(file) {
@@ -822,15 +895,20 @@ impl Seat {
             }
             // CARDACCOUNTS (SR10438): accounts on another disk are used, read-only: with a native root no FAT is written (R99),
             // and the native volume gets no second store.
+            let mut unread = 0;
             if mu != 18 {
                 match self.elsewhere(s, s.root_rung.map(|i| i as usize), mu) {
                     Err(d) => return d,
-                    Ok(Some(i)) => return Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: false, writable: false, pin: Pin::None },
-                    Ok(None) => {}
+                    Ok(o) => {
+                        unread = o.unread;
+                        if let Some(i) = o.holder {
+                            return Decision::Publish { screen: Screen::Login, adopt: Adopt::Rung(i as u8), migrate: false, writable: false, pin: Pin::None, unread };
+                        }
+                    }
                 }
             }
             return if s.native.writable {
-                Decision::Publish { screen: Screen::FirstUser, adopt: Adopt::Native, migrate: false, writable: true, pin }
+                Decision::Publish { screen: Screen::FirstUser, adopt: Adopt::Native, migrate: false, writable: true, pin, unread }
             } else {
                 Decision::Doubt { busy: false, why: Why::NativeReadOnly }
             };
@@ -895,10 +973,10 @@ impl Seat {
             if self.system_gone(s) {
                 return Decision::Doubt { busy: true, why: Why::SystemGone };
             }
-            if let Some(i) = s.root_rung.map(|i| i as usize).filter(|i| *i < 4) {
+            if let Some(i) = s.root_rung.map(|i| i as usize).filter(|i| *i < RUNGS) {
                 if mu == 10 {
                     // M10: the found-root branch adopts the old fold's pick (the first rung reading users)
-                    if let Some(j) = (0..4).find(|j| s.rungs[*j].mount == Answer::Read && matches!(s.rungs[*j].file, File::Users(n) if n > 0)) {
+                    if let Some(j) = (0..RUNGS).find(|j| s.rungs[*j].mount == Answer::Read && matches!(s.rungs[*j].file, File::Users(n) if n > 0)) {
                         return Self::chosen(j, &s.rungs[j]);
                     }
                 }
@@ -907,9 +985,9 @@ impl Seat {
                     // store (M18: the root's rung alone decided, and the first-user form opened beside them)
                     View::Read { file: File::Absent | File::Users(0), .. } if mu != 18 => match self.elsewhere(s, Some(i), mu) {
                         Err(d) => d,
-                        Ok(j) => {
-                            let j = j.unwrap_or(i);
-                            Self::chosen(j, &s.rungs[j])
+                        Ok(o) => {
+                            let j = o.holder.unwrap_or(i);
+                            Self::chosen(j, &s.rungs[j]).unread(o.unread)
                         }
                     },
                     View::Read { .. } => Self::chosen(i, &s.rungs[i]),
@@ -920,20 +998,29 @@ impl Seat {
         }
         // no root found (settled by the root pass, or this machine's wall with no root pass), or a root on no rung: the
         // fold over every rung
-        let mut reads: [Option<usize>; 4] = [None; 4];
-        for i in 0..4 {
+        let mut reads: [Option<usize>; RUNGS] = [None; RUNGS];
+        let (mut given, mut unread) = (None, 0u16);
+        for i in 0..RUNGS {
             if mu == 5 && i == SDHC {
                 continue; // M5: one rung dropped
             }
             match self.view(i, &s.rungs[i], mu) {
                 View::Absent => {}
-                View::Gone => return Decision::Doubt { busy: true, why: Why::StoreGone },
-                View::Doubt(a) => return Self::rung_doubt(a, mu),
-                View::Read { file, .. } => {
-                    if let Some(d) = file_doubt(file) {
-                        return d;
+                v => {
+                    let d = match v {
+                        View::Gone => Some(Decision::Doubt { busy: true, why: Why::StoreGone }),
+                        View::Doubt(a) => Some(Self::rung_doubt(a, mu)),
+                        View::Read { file, .. } => file_doubt(file),
+                        View::Absent => None,
+                    };
+                    match d {
+                        None => reads[i] = Some(i),
+                        Some(d) if self.given_up(i, &s.rungs[i], mu) => {
+                            unread |= 1 << i;
+                            given.get_or_insert(d);
+                        }
+                        Some(d) => return d,
                     }
-                    reads[i] = Some(i);
                 }
             }
         }
@@ -944,12 +1031,12 @@ impl Seat {
         if holders > 1 {
             return Decision::Doubt { busy: false, why: Why::TwoStores };
         }
-        let pick = reads.iter().flatten().find(|i| holds(i))
-            .or_else(|| reads.iter().flatten().find(|i| s.rungs[**i].writable))
-            .or_else(|| reads.iter().flatten().next());
-        match pick {
-            Some(&i) => Self::chosen(i, &s.rungs[i]),
-            None => DESKTOP,
+        let pick = reads.iter().flatten().find(|i| holds(i)).or_else(|| reads.iter().flatten().find(|i| s.rungs[**i].writable));
+        match (pick, given, reads.iter().flatten().next()) {
+            (Some(&i), _, _) => Self::chosen(i, &s.rungs[i]).unread(unread),
+            (None, Some(d), _) => d, // no other disk can be the store: the one that cannot be read is the cause
+            (None, None, Some(&i)) => Self::chosen(i, &s.rungs[i]),
+            (None, None, None) => DESKTOP,
         }
     }
 }
@@ -998,15 +1085,15 @@ pub fn screen_text(w: Why) -> Text {
     };
     let action = match w {
         Why::StoreReadOnly => ("Start UnaOS from a disk it can", "write to."),
-        Why::TwoStores => ("Shut Down, remove the disk you did not", "start from, and start again."),
+        Why::TwoStores => ("Start UnaOS from the disk that holds", "your accounts."),
         Why::Candidate(_) => ("UnaOS asks again every second. If", "it stays, Shut Down and check the disk."),
         Why::NoSystemVolume => ("Install UnaOS on this disk again, or", "start from the UnaOS stick."),
         Why::NativeReadOnly => ("Start a newer UnaOS to create the", "first user."),
         Why::NotOpened => ("Start UnaOS from the internal disk,", "or use a newer UnaOS."),
-        Why::TwoVolumes => ("Shut Down, remove the disk you did not", "start from, and start again."),
+        Why::TwoVolumes => ("Shut Down, and start UnaOS from the", "internal disk."),
         Why::SystemDisk(Answer::Foreign) | Why::Reader(Answer::Foreign) | Why::Store(Answer::Foreign) => ("Start UnaOS from that disk, or use a", "newer UnaOS."),
         Why::SystemDisk(Answer::Keyed) | Why::Reader(Answer::Keyed) => ("Shut Down and start again if the", "unlock form does not open."),
-        Why::OtherVolume(_) => ("Shut Down, remove the other disk,", "and start again."),
+        Why::OtherVolume(a) if a != Answer::Busy => ("UnaOS asks again every second. If", "it stays, Shut Down and start again."),
         Why::SystemDisk(Answer::Damaged) | Why::Reader(Answer::Damaged) | Why::Store(Answer::Damaged) => ("Start from the UnaOS stick to", "reinstall."), // READSIDE6 (decision 4): no repair path exists; never promise one
         Why::SystemDisk(Answer::NotStarted) | Why::Reader(Answer::NotStarted) | Why::Store(Answer::NotStarted) => ("Shut Down, check the disk's", "connection, and start again."),
         Why::SystemDisk(Answer::Failed) | Why::Reader(Answer::Failed) | Why::Store(Answer::Failed) | Why::StoreOther => ("UnaOS asks again every second. If", "it stays, start from the UnaOS stick."),
@@ -1076,7 +1163,8 @@ mod tests {
     /// READSIDE4 D1: THE write gate.
     #[test]
     fn the_save_target() {
-        let now = [Some(1), Some(2), None, None];
+        let mut now = [None; RUNGS];
+        (now[0], now[1]) = (Some(1), Some(2));
         assert_eq!(save_target(Pin::None, true, now), SaveTo::Refused); // nothing pinned = nothing written
         assert_eq!(save_target(Pin::Fat { rung: 1, vol: 2 }, true, now), SaveTo::Fat(1, 2));
         assert_eq!(save_target(Pin::Fat { rung: 1, vol: 1 }, true, now), SaveTo::Refused); // another volume on the rung
@@ -1108,6 +1196,63 @@ mod tests {
         assert_eq!(p, before);
         assert!(published(Screen::Login, true).controls().is_empty());
         assert!(Seat::new().controls().is_empty());
+    }
+
+    /// SEATDISKS (SR10460): one boot of a native root without accounts and one more disk; the screen after `n` seconds.
+    fn beside(i: usize, r: Rung, n: u64) -> Out {
+        let mut rungs = [Rung::NONE; RUNGS];
+        rungs[i] = r;
+        let store = Store {
+            walk_busy: false, root: RootSeen::Bound { probe: Answer::Read, other: crate::presence::Other::No }, root_pass: RootPass::Settled, root_rung: None,
+            native_capable: true, readers: [Probe::Got(Answer::NoDevice); 2], rungs, native: Native { bound: true, leaf: File::Absent, writable: true },
+        };
+        let mut s = Seat::new();
+        let mut asks = Seat::FIRST_ASKS;
+        for t in 0..n {
+            let mut key = [KeyCand::Absent; KEY_CANDS];
+            key[0] = KeyCand::Unkeyed;
+            let p = Pass { now: t * 1000, disks: true, unlocked: false, key: if asks.key { Probe::Got(key) } else { Probe::NotAsked }, store: if asks.store { Probe::Got(store) } else { Probe::NotAsked } };
+            let o = s.step(&p);
+            asks = o.asks;
+            if o.screen.terminal() {
+                return o;
+            }
+        }
+        s.out(asks)
+    }
+
+    #[test]
+    fn a_disk_that_never_reads_does_not_hold_the_first_setup() {
+        let r = |mount, file| Rung { mount, file, writable: false, kind: RungKind::InternalBoot, vol: 7 };
+        for (i, bad) in [(5, r(Answer::Failed, File::Absent)), (1, r(Answer::NotStarted, File::Absent)), (6, r(Answer::Read, File::Bad(Answer::Damaged))), (2, r(Answer::Read, File::Other))] {
+            assert!(matches!(beside(i, bad, OTHER_TRIES as u64).screen, Screen::Unreadable(_)), "{:?}", bad);
+            let o = beside(i, bad, 40);
+            assert_eq!((o.screen, o.pin, o.unread), (Screen::FirstUser, Pin::Native, 1 << i), "{:?}", bad);
+        }
+        // locked or damaged: asking again changes nothing
+        for a in [Answer::Keyed, Answer::Damaged] {
+            let o = beside(5, r(a, File::Absent), 5);
+            assert_eq!((o.screen, o.unread), (Screen::FirstUser, 1 << 5));
+        }
+        // busy is not an error: it is asked for as long as it is busy
+        assert_eq!(beside(5, r(Answer::Busy, File::Absent), 90).screen, Screen::Unreadable(Why::OtherVolume(Answer::Busy)));
+        // a further disk's accounts are used, and nothing is written
+        for kind in [RungKind::InternalBoot, RungKind::Volume] {
+            let o = beside(6, Rung { kind, ..r(Answer::Read, File::Users(1)) }, 5);
+            assert_eq!((o.screen, o.adopt, o.pin, o.unread), (Screen::Login, Adopt::Rung(6), Pin::None, 0));
+        }
+        assert!(asked(false, false) && asked(true, true) && !asked(true, false));
+    }
+
+    /// No accounts screen tells the person to take a disk out.
+    #[test]
+    fn no_screen_advises_removing_a_disk() {
+        for w in all_whys() {
+            let t = screen_text(w);
+            for l in [t.cause.0, t.cause.1, t.action.0, t.action.1] {
+                assert!(!l.to_ascii_lowercase().contains("remove"), "{:?}: {:?}", w, l);
+            }
+        }
     }
 
     fn published(screen: Screen, writable: bool) -> Seat {

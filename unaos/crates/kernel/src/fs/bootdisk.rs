@@ -3355,25 +3355,9 @@ pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
 // `root_settle`'s `settle` call is the machine's now).
 // =================================================================================================
 
-/// The store-ladder rung a FAT root's source is on (Global 0, Sdhc 1, Ahci 2, Nvme 3); `None` for a source no rung
-/// mounts (a second USB registry disk). The first USB disk is the global slot on every bench that has one.
-fn rung_of(src: BlockSource) -> Option<u8> {
-    #[allow(unreachable_patterns)]
-    match src {
-        BlockSource::Default | BlockSource::Usb => Some(0),
-        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
-        BlockSource::Sdhc => Some(1),
-        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
-        BlockSource::Ahci(_) => Some(2),
-        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-        BlockSource::Nvme => Some(3),
-        _ => None,
-    }
-}
-
-/// READSIDE3: (the last walk met busy, the root as seen, the root pass's verdict, the found root's rung). Call after a
+/// READSIDE3: (the last walk met busy, the root as seen, the root pass's verdict, the found root's source). Call after a
 /// fresh bind (`shell::vfs_mount_table`). No disk registered at all: the walk is current and found nothing.
-pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, wholefile_core::seat::RootPass, Option<u8>) {
+pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, wholefile_core::seat::RootPass, Option<BlockSource>) {
     use core::sync::atomic::Ordering::Acquire;
     #[allow(unused_imports)]
     use wholefile_core::presence::{Answer, Other, RootSeen};
@@ -3402,5 +3386,5 @@ pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, wholefile_core:
     let pass = if ROOT_PASS.load(Acquire) != 0 { wholefile_core::seat::RootPass::Settled } else { wholefile_core::seat::RootPass::Waiting };
     #[cfg(not(target_arch = "x86_64"))]
     let pass = wholefile_core::seat::RootPass::NoRootPass; // READSIDE4 D4: no kernel root pass on this arch: the seat machine settles "no root found" by its own wall (30 s from the first disk); compile-only, not shown
-    (LAST_WALK_BUSY.load(Acquire), root, pass, found.and_then(rung_of))
+    (LAST_WALK_BUSY.load(Acquire), root, pass, found)
 }

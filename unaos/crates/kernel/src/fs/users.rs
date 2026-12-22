@@ -178,6 +178,9 @@ pub struct UserRec {
     kdf: u8,
     /// FIRSTUSER (R100): `ROLE_STANDARD` or `ROLE_ADMIN` — the v2 row's byte 115 (inside the CRC span).
     role: u8,
+    /// F11 (SR10462): the create-user form made this row and its password is not chosen yet — byte 116 (inside the CRC span). A
+    /// row that a boot finds so was cut by a power loss: it is no account ([`parse_image`]).
+    half: bool,
 }
 
 impl UserRec {
@@ -192,6 +195,7 @@ impl UserRec {
         iters: 1,
         kdf: KDF_LEGACY,
         role: ROLE_STANDARD,
+        half: false,
     };
 
     pub fn name(&self) -> &[u8] {
@@ -215,6 +219,7 @@ impl UserRec {
         out[110..114].copy_from_slice(&self.iters.to_le_bytes());
         out[114] = self.kdf;
         out[115] = self.role;
+        out[116] = self.half as u8;
         let c = crc32(&out[..USERS_ROW_CRC_SPAN]);
         out[120..124].copy_from_slice(&c.to_le_bytes());
     }
@@ -269,6 +274,7 @@ impl UserRec {
         r.iters = u32::from_le_bytes([b[110], b[111], b[112], b[113]]);
         r.kdf = b[114];
         r.role = if b[115] == ROLE_ADMIN { ROLE_ADMIN } else { ROLE_STANDARD }; // FIRSTUSER (R100): every row written before the role read standard
+        r.half = b[116] == 1 && r.kdf == KDF_UNSET;
         match r.kdf {
             KDF_LEGACY => {}
             KDF_UNSET => {} // LOGIN14: a row whose password is not chosen yet
@@ -399,8 +405,10 @@ pub enum UsersError {
     Refused,
     /// The volume could not be reached or written; the store did not change.
     Volume,
-    /// CARDACCOUNTS (SR10438): another disk holds accounts, or did not answer whether it does: no first account is made.
+    /// CARDACCOUNTS (SR10438): another disk holds accounts: no first account is made.
     Elsewhere,
+    /// F25 (SR10460): another disk is busy, so whether it holds accounts is not known yet.
+    OtherBusy,
     /// SECLOGIN M1: the calibrated iteration count is below the floor; no credential is written.
     WeakKdf,
     /// SECLOGIN M2: the user is the open session's and cannot be deleted while logged in.
@@ -424,6 +432,7 @@ pub fn users_reason(e: UsersError) -> &'static str {
         UsersError::Refused => "refused",
         UsersError::Volume => "volume",
         UsersError::Elsewhere => "accounts-on-another-disk",
+        UsersError::OtherBusy => "another-disk-busy",
         UsersError::WeakKdf => "weak-kdf",
         UsersError::InUse => "in-use",
         UsersError::LastAdmin => "last-admin",
@@ -434,6 +443,9 @@ pub fn users_reason(e: UsersError) -> &'static str {
 /// bytes carried (1 or 2) — a v1 image is returned ALREADY ADOPTED as v2 rows (uid = index + 1,
 /// `kdf = KDF_LEGACY`, `next_uid = count + 1`), which is the migration rule of `multiuser.md` §3.2.
 struct Parsed {
+    /// F11 (SR10462): the half-made account the image also carries. It is not in `rows`: nobody can sign in as it, and it is not
+    /// one of this store's accounts.
+    half: Option<UserRec>,
     ver: u8,
     seq: u16,
     count: u8,
@@ -507,7 +519,17 @@ fn parse_image(img: &[u8]) -> Result<Parsed, UsersError> {
     if next_uid < FIRST_UID {
         next_uid = FIRST_UID;
     }
-    Ok(Parsed { ver, seq, count: count as u8, next_uid, rows })
+    let (mut half, mut kept) = (None, 0);
+    for i in 0..count {
+        if rows[i].half {
+            half = Some(rows[i]);
+        } else {
+            rows[kept] = rows[i];
+            kept += 1;
+        }
+    }
+    rows[kept..].fill(UserRec::EMPTY);
+    Ok(Parsed { half, ver, seq, count: kept as u8, next_uid, rows })
 }
 
 // =========================================================================================
@@ -608,7 +630,7 @@ fn flush(t: &mut Table) -> Result<(), UsersError> {
         return Err(UsersError::Volume);
     }
     let p = parse_image(&back)?;
-    if p.seq != t.seq || p.count != t.count || p.next_uid != t.next_uid {
+    if p.seq != t.seq || p.count + p.half.is_some() as u8 != t.count || p.next_uid != t.next_uid {
         return Err(UsersError::Volume);
     }
     // 3. swap: one directory-slot rename window
@@ -682,6 +704,7 @@ pub fn set_password(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
         r.kdf = KDF_PBKDF2;
         r.iters = iters;
         r.hash = password_hash(&r, password);
+        r.half = false; // F11 (SR10462): the same write that brings the password makes it an account
         let mut t = TABLE.lock();
         if t.kdf_iters == 0 {
             t.kdf_iters = iters; // the measurement this call made off the lock is the boot's count
@@ -749,16 +772,16 @@ pub fn home_of(name: &[u8], out: &mut [u8; HOME_MAX]) -> Option<usize> {
 /// (refused below the floor — a count that only applied here could be edited off the card, so the
 /// parser refuses it too), and its `uid` comes from `next_uid`, which only ever increases.
 pub fn create_user(name: &[u8], password: &[u8]) -> Result<u32, UsersError> {
-    create_row(name, Some(password))
+    create_row(name, Some(password), false)
 }
 
 /// LOGIN14 (R65): a row with NO credential — `kdf = KDF_UNSET`, the password chosen at the first use
 /// (`set_first_password`). `adduser <name>` and the boot's root row are the two callers.
 pub fn create_user_unset(name: &[u8]) -> Result<u32, UsersError> {
-    create_row(name, None)
+    create_row(name, None, false)
 }
 
-fn create_row(name: &[u8], password: Option<&[u8]>) -> Result<u32, UsersError> {
+fn create_row(name: &[u8], password: Option<&[u8]>, half: bool) -> Result<u32, UsersError> {
     if name == ROOT_NAME {
         return Err(root_locked_refusal("create")); // FIRSTUSER (R100): root is a principal, never a row
     }
@@ -772,8 +795,8 @@ fn create_row(name: &[u8], password: Option<&[u8]>) -> Result<u32, UsersError> {
     if reserved_name(name) && !past {
         return Err(UsersError::Reserved);
     }
-    if user_count() == 0 && accounts_elsewhere() {
-        return Err(UsersError::Elsewhere); // CARDACCOUNTS (SR10438): a disk that came after the form
+    if user_count() == 0 {
+        accounts_elsewhere()?; // CARDACCOUNTS (SR10438): a disk that came after the form
     }
     let mut t = TABLE.lock();
     if !t.loaded || !acct_known() { // BUSYACCOUNTS (SR10241): no account change while the store is not known
@@ -811,6 +834,7 @@ fn create_row(name: &[u8], password: Option<&[u8]>) -> Result<u32, UsersError> {
         None => {
             r.kdf = KDF_UNSET;
             r.iters = 1;
+            r.half = half;
         }
     }
     let i = t.count as usize;
@@ -2427,10 +2451,15 @@ fn passwd_commit(name: &[u8], password: &[u8]) -> Result<(), &'static str> {
 
 /// LOGIN14: root adds a user with NO credential; `/home/<name>` is made at once.
 pub fn adduser_commit(name: &[u8]) -> Result<(u32, bool), &'static str> {
+    adduser_as(name, false)
+}
+
+/// `half`: the create-user form's account, marked on the disk until its password is chosen (F11, SR10462).
+fn adduser_as(name: &[u8], half: bool) -> Result<(u32, bool), &'static str> {
     if !privileged() { // FIRSTUSER (R100)
         return Err("not-root");
     }
-    let uid = create_user_unset(name).map_err(adduser_reason)?;
+    let uid = create_row(name, None, half).map_err(adduser_reason)?;
     let created = match ensure_home(name) {
         Ok(v) => v == "created",
         Err(e) => {
@@ -2747,7 +2776,7 @@ fn usersready_fixture() { if crate::tests::defer("usersready", usersready_fixtur
     let mok = m_rmbp == StoreVia::Sdhc && m_qemu == StoreVia::Global && m_none == StoreVia::None && old_mount_rmbp == StoreVia::None;
     serial_println!(
         ":: USERSMOUNT: rmbp-shape={} qemu-shape={} none={} old-mount-on-rmbp={} this-boot via={} -> {} ::",
-        m_rmbp.name(), m_qemu.name(), m_none.name(), old_mount_rmbp.name(), store_via().name(), if mok { "PASS" } else { "FAIL" }
+        m_rmbp.name(), m_qemu.name(), m_none.name(), old_mount_rmbp.name(), store_via(), if mok { "PASS" } else { "FAIL" }
     );
 }
 
@@ -2765,7 +2794,7 @@ fn usersready_fixture() { if crate::tests::defer("usersready", usersready_fixtur
 
 /// The ladder rung the users store mounts from. `None` is "nowhere to ask" — `store_ready` false.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum StoreVia { Global, Sdhc, Ahci, Nvme, None } static STORE_PIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0); static STORE_PIN_FP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); static STORE_MOVE_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); fn store_fp(fs: &FatFs) -> u64 { let (id, n) = fs.volume_fingerprint(); ((id as u64) << 32) | n as u64 } fn store_pin_via() -> Option<StoreVia> { match STORE_PIN.load(core::sync::atomic::Ordering::Acquire) { 1 => Some(StoreVia::Global), 2 => Some(StoreVia::Sdhc), 3 => Some(StoreVia::Ahci), 4 => Some(StoreVia::Nvme), _ => None } } fn store_pin_holds(fs: &FatFs) -> bool { let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire); let got = store_fp(fs); if want == 0 || got == want { return true; } let pin = store_pin_via().map_or("none", |v| v.name()); serial_println!("[users] store={}:{:#x} write-to={}:{:#x} -> refused (STOREMOVE B530: the store's volume is pinned at its first load; ladder={})", pin, want, pin, got, store_via_ladder().name()); false } // STOREMOVE (rmbp-ledger B530): the store's rung AND volume (FAT serial + cluster count) pinned at the first load (`try_load`), read by every later `store_via`; a mount on the pinned rung that finds ANOTHER volume is refused by name
+pub enum StoreVia { Global, Sdhc, Ahci, Nvme, None } static STORE_PIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0); static STORE_PIN_FP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); fn store_fp(fs: &FatFs) -> u64 { let (id, n) = fs.volume_fingerprint(); ((id as u64) << 32) | n as u64 } fn store_pin_holds(fs: &FatFs) -> bool { let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire); let got = store_fp(fs); if want == 0 || got == want { return true; } let pin = store_via(); serial_println!("[users] store={}:{:#x} write-to={}:{:#x} -> refused (STOREMOVE B530: the store's volume is pinned at its first load)", pin, want, pin, got); false } // STOREMOVE (rmbp-ledger B530): the store's rung AND volume (FAT serial + cluster count) pinned at the first load (`try_load`), read by every later `store_via`; a mount on the pinned rung that finds ANOTHER volume is refused by name
 
 impl StoreVia {
     pub fn name(self) -> &'static str {
@@ -2780,24 +2809,26 @@ pub fn store_via_from(global: bool, sdhc: bool, ahci: usize, nvme: bool) -> Stor
     if global { StoreVia::Global } else if sdhc { StoreVia::Sdhc } else if ahci > 0 { StoreVia::Ahci } else if nvme { StoreVia::Nvme } else { StoreVia::None } // READSIDEFIX (SR10249, H3): the NVMe rung last
 }
 
-fn store_via() -> StoreVia { let ladder = store_via_ladder(); match store_pin_via() { Some(p) => { if p != ladder && !STORE_MOVE_SAID.swap(true, core::sync::atomic::Ordering::AcqRel) { serial_println!("[users] store pinned via={} ladder={} -> stays (STOREMOVE B530: the ladder moved after the first load; the store does not)", p.name(), ladder.name()); } p } None => ladder } } fn store_via_ladder() -> StoreVia { // STOREMOVE (B530): the pin first; the ladder (below) only before the first load
-    store_via_from(crate::drivers::block::info().is_some(), sdhc_registered(), ahci_registered(), nvme_registered())
+/// The name of the rung the store is on, for the wire.
+fn store_via() -> &'static str {
+    (STORE_PIN.load(core::sync::atomic::Ordering::Acquire) as usize).checked_sub(1).map_or("none", |i| RUNG_NAMES[i])
 }
 
-/// Mount the store's volume on the rung [`store_via`] names. A rung whose driver this image does not
-/// compile cannot be named by the registry (its `*_registered` reads 0), so the `_` arm is `None` only.
+/// Mount the store's volume: the pinned rung, and only while it holds the pinned volume; with a native seat the root's own FAT
+/// (the copy, and homes set aside before the volume was native). No other disk stands in for it (F22, SR10461): a seat that
+/// is only read, or none yet, has no volume here, so nothing the kernel does by itself can write to a disk it only found.
 fn store_mount() -> Result<FatFs, FatError> {
-    let source = match store_via() {
-        StoreVia::Global => crate::fs::fat::BlockSource::Default,
-        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
-        StoreVia::Sdhc => crate::fs::fat::BlockSource::Sdhc,
-        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
-        StoreVia::Ahci => crate::fs::fat::BlockSource::Ahci(crate::drivers::block::ahci_port_at(0).ok_or(FatError::NoDisk)?),
-        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-        StoreVia::Nvme => crate::fs::fat::BlockSource::Nvme, // READSIDEFIX (SR10249, H3): read-only FAT; an empty store there is the Unreadable "read-only here", never a form that cannot save
-        _ => return Err(FatError::NoDisk),
+    use core::sync::atomic::Ordering::Acquire;
+    let i = match (STORE_PIN.load(Acquire) as usize).checked_sub(1) {
+        Some(i) => i,
+        None if SEAT.load(Acquire) == SEAT_UNAFS => SEAT_ROOT_RUNG.lock().ok_or(FatError::NoDisk)?,
+        None => return Err(FatError::NoDisk),
     };
-    let fs = crate::fs::fat::mount_source(source)?; if !store_pin_holds(&fs) { return Err(FatError::NoDisk); } Ok(fs) // STOREMOVE (B530): another volume on the pinned rung is refused by name
+    let fs = crate::fs::fat::mount_source(rung_source(i).ok_or(FatError::NoDisk)?)?;
+    if !store_pin_holds(&fs) {
+        return Err(FatError::NoDisk); // STOREMOVE (B530): another volume on the pinned rung is refused by name
+    }
+    Ok(fs)
 }
 
 // =========================================================================================
@@ -2919,7 +2950,7 @@ fn usermgmt_verb(verb: &str, args: &[&str], console: &mut crate::console::Consol
 }
 
 /// USERMGMT fixture, ROOT half (`loginst`, x86): runs right after LOGIN-ADDUSER while the root session is
-/// live and `boot13` is the store's only user. Results wait in `UM_ROOT` for the user half's line.
+/// live. On a store that came empty `boot13` is its only user, and the last user is not deleted. Results wait in `UM_ROOT` for the user half's line.
 #[cfg(feature = "loginst")]
 static UM_ROOT: Mutex<(bool, bool, bool, u32, u32)> = Mutex::new((false, false, false, 0, 0)); // (passwd_root_other, deluser_last, deluser_ok, users, deleted)
 
@@ -2934,10 +2965,12 @@ pub fn login_usermgmt_root_fixture() {
         let before = user_count();
         shell_verb("users", &[], &mut con);
         let users = if *USERMGMT_LAST.lock() == "listed" { user_count() as u32 } else { 0 };
-        // the last user is refused: boot13 is alone
+        // the last user is refused: boot13 is alone, unless the store came with accounts (then nothing is asked: SR10467)
         let solo = user_count() == 1;
-        shell_verb("deluser", &["boot13"], &mut con);
-        let last = solo && *USERMGMT_LAST.lock() == "last-user" && id_of(b"boot13").is_some();
+        if solo {
+            shell_verb("deluser", &["boot13"], &mut con);
+        }
+        let last = !solo || (*USERMGMT_LAST.lock() == "last-user" && id_of(b"boot13").is_some());
         // root sets another user's password
         let _ = create_user_unset(N.as_bytes());
         shell_verb("passwd", &[N], &mut con);
@@ -2974,7 +3007,7 @@ pub fn login_usermgmt_fixture() {
         let ok = other && last && del_ok && own && self_refused && cleaned && users >= 1;
         serial_println!(
             ":: USERMGMT: users={} passwd_self={} passwd_root_other={} deluser_last={} deluser_self={} deluser_ok={} -> {} ::",
-            users, if own { "ok" } else { "FAIL" }, if other { "ok" } else { "FAIL" }, if last { "refused" } else { "ACCEPTED" }, if self_refused { "refused" } else { "ACCEPTED" }, deleted, if ok { "PASS" } else { "FAIL —" }
+            users, if own { "ok" } else { "FAIL" }, if other { "ok" } else { "FAIL" }, if users != 1 { "n/a" } else if last { "refused" } else { "ACCEPTED" }, if self_refused { "refused" } else { "ACCEPTED" }, deleted, if ok { "PASS" } else { "FAIL —" }
         );
     }
 }
@@ -3210,7 +3243,11 @@ pub fn installer_create_user(name: &[u8], password: &[u8]) -> Result<(), &'stati
         return Err("not the create-user stage");
     }
     create_user_rules(name, password)?;
-    let made = adduser_commit(name).map_err(|e| if e == "accounts-on-another-disk" { "Another disk may hold accounts. Restart." } else { "Could not create the user" })?;
+    let made = adduser_as(name, true).map_err(|e| match e {
+        "accounts-on-another-disk" => "Another disk holds accounts. Restart.",
+        "another-disk-busy" => "A disk is busy. Try again.",
+        _ => "Could not create the user",
+    })?;
     FIRST_HALF.store(made.0, core::sync::atomic::Ordering::Release);
     mark_admin(name); // FIRSTUSER (R100): the first user is the ADMINISTRATOR — the role rides the password's flush below
     if set_first_password(name, password).is_err() {
@@ -3748,7 +3785,7 @@ fn flush_unafs(t: &mut Table) -> Result<(), UsersError> {
         return Err(UsersError::Volume);
     }
     let p = parse_image(&img[..n])?;
-    if p.seq != t.seq || p.count != t.count || p.next_uid != t.next_uid {
+    if p.seq != t.seq || p.count + p.half.is_some() as u8 != t.count || p.next_uid != t.next_uid {
         return Err(UsersError::Volume);
     }
     Ok(())
@@ -4480,7 +4517,7 @@ fn fresh_store_id() -> u64 {
 /// Settle the store id at load: the header's id; a header with none (an older kernel's image) ADOPTS the mirror
 /// (C10), else a fresh id; `None` (a fresh or refused store) takes a fresh id. The mirror is rewritten when it
 /// differs; the header takes the id at the next flush. `fs`: the store's FAT, `None` when no disk holds one (a native seat
-/// alone). On a native seat the FAT is a copy of its own, so a mirror that is there is left as it is.
+/// alone, or one only read). On a native seat the id is the native file's, and its FAT copy is not written.
 fn store_id_settle(fs: Option<&FatFs>, header: Option<u64>) {
     let hc = fs.and_then(|fs| fat_dir_fc(fs, 0, pathauth_core::HCRON_DIR, false).ok().flatten().map(|fc| (fs, fc)));
     let mirror = hc.and_then(|(fs, fc)| fat_read_in(fs, fc, STOREID_LEAF, 16).ok().flatten()).filter(|b| b.len() == 8).map(|b| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]));
@@ -4493,7 +4530,7 @@ fn store_id_settle(fs: Option<&FatFs>, header: Option<u64>) {
         None => (fresh_store_id(), "new"),
     };
     STORE_ID.store(id, core::sync::atomic::Ordering::Release);
-    let own = SEAT.load(core::sync::atomic::Ordering::Acquire) != SEAT_UNAFS || mirror.is_none();
+    let own = SEAT.load(core::sync::atomic::Ordering::Acquire) != SEAT_UNAFS;
     if let Some(fs) = fs.filter(|fs| own && mirror != Some(id) && fs.write_veto().is_none()) {
         if let Ok(Some(fc)) = fat_dir_fc(fs, 0, pathauth_core::HCRON_DIR, true) {
             if let Ok((de, l, o)) = fs.locate_in_dir(fc, STOREID_LEAF) {
@@ -4502,7 +4539,7 @@ fn store_id_settle(fs: Option<&FatFs>, header: Option<u64>) {
             let _ = fat_write_in(fs, fc, STOREID_LEAF, &id.to_le_bytes());
         }
     }
-    serial_println!("[users] store id={:016x} from={}", id, from);
+    serial_println!("[users] store id={:016x} from={}{}", id, from, if fs.is_none() { " (in memory)" } else { "" });
 }
 
 /// The header id of the store the seat adopted (`Some(None)` = a fresh store), until it is settled.
@@ -4525,7 +4562,7 @@ fn store_settle_owed() {
         }
     };
     store_id_settle(fs.as_ref(), header);
-    if let Some(fs) = &fs {
+    if let Some(fs) = fs.as_ref().filter(|fs| fs.write_veto().is_none() && (SEAT.load(core::sync::atomic::Ordering::Acquire) != SEAT_UNAFS || native_save_ok())) {
         let _ = crate::fs::heldhome::move_recover(fs);
     }
     *STORE_OWED.lock() = None;
@@ -5217,20 +5254,22 @@ use wholefile_core::seat as seatm;
 
 static SEAT_M: Mutex<seatm::Seat> = Mutex::new(seatm::Seat::new());
 static SEAT_ASKS: Mutex<seatm::Asks> = Mutex::new(seatm::Seat::FIRST_ASKS);
-/// The images read this pass (rungs 0..4, native 4): the one the machine adopts is taken from here.
-static SEAT_IMG: Mutex<[Option<alloc::vec::Vec<u8>>; 5]> = Mutex::new([None, None, None, None, None]);
+/// The images read this pass (the rungs, then the native seat's): the one the machine adopts is taken from here.
+type SeatImgs = [Option<alloc::vec::Vec<u8>>; seatm::RUNGS + 1];
+const NO_IMGS: SeatImgs = [const { None }; seatm::RUNGS + 1];
+static SEAT_IMG: Mutex<SeatImgs> = Mutex::new(NO_IMGS);
 /// The key candidates' handles of the last key ask.
 #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 static SEAT_KH: Mutex<[Option<crate::drivers::block::BlockHandle>; seatm::KEY_CANDS]> = Mutex::new([None; seatm::KEY_CANDS]);
 static SEAT_SHOWN: Mutex<Option<seatm::Screen>> = Mutex::new(None);
 /// The found root's rung and each rung's write posture, from the last store ask.
 static SEAT_ROOT_RUNG: Mutex<Option<usize>> = Mutex::new(None);
-static SEAT_RW: Mutex<[bool; 4]> = Mutex::new([false; 4]);
+static SEAT_RW: Mutex<[bool; seatm::RUNGS]> = Mutex::new([false; seatm::RUNGS]);
 
 /// The FAT copy's load line (the shape the login specs pin): the rung, its posture, what it held.
 fn load_line(i: usize, img: Option<&[u8]>, fresh_uid: u32) {
     let veto = if SEAT_RW.lock()[i] { "rw" } else { "ro" };
-    let via = [StoreVia::Global, StoreVia::Sdhc, StoreVia::Ahci, StoreVia::Nvme][i].name();
+    let via = RUNG_NAMES[i];
     match img.and_then(|b| parse_image(b).ok()) {
         None => crate::bootlog_println!("[users] load volume=el0-fat({}) via={} src=none users=0 (fresh store) next_uid={}", veto, via, fresh_uid),
         Some(p) => crate::bootlog_println!(
@@ -5241,7 +5280,7 @@ fn load_line(i: usize, img: Option<&[u8]>, fresh_uid: u32) {
     }
 }
 /// The rungs' answers of the last store ask (the Desktop arm's SKIPPED/FAIL verdict reads them).
-static SEAT_RUNGS: Mutex<[wholefile_core::presence::Answer; 4]> = Mutex::new([wholefile_core::presence::Answer::NoDevice; 4]);
+static SEAT_RUNGS: Mutex<[wholefile_core::presence::Answer; seatm::RUNGS]> = Mutex::new([wholefile_core::presence::Answer::NoDevice; seatm::RUNGS]);
 #[cfg(feature = "witness")]
 static SEAT_TRACE_LAST: Mutex<Option<alloc::string::String>> = Mutex::new(None);
 
@@ -5268,26 +5307,100 @@ fn fat_file_err(e: FatError) -> seatm::File {
     }
 }
 
+/// SEATDISKS (LEDGER SR10460): the disks the accounts question asks, one rung each. 0..4 the ladder as it was; 4 the root when
+/// it is on none of the others (a second USB disk started this machine); 5..8 the other SATA disks; from 8 the UnaFS volumes
+/// of the same fixed disks, which hold accounts too when they are not the one this boot opened.
+const RUNG_NAMES: [&str; seatm::RUNGS] = ["global", "sdhc", "ahci", "nvme", "root-usb", "ahci1", "ahci2", "ahci3", "ahci-unafs", "ahci1-unafs", "ahci2-unafs", "ahci3-unafs", "nvme-unafs", "sdhc-unafs", "global-unafs", "-"];
+const RUNG_ROOT: usize = 4;
+const RUNG_VOLS: usize = 8;
+
+#[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+const _: () = assert!(crate::drivers::block::MAX_AHCI_DISKS <= 4, "SEATDISKS: a SATA disk without a rung is never asked for accounts");
+
+/// The SATA disk of registry entry `ix`.
+fn sata(ix: usize) -> Option<crate::fs::fat::BlockSource> {
+    #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+    {
+        return crate::drivers::block::ahci_port_at(ix).map(crate::fs::fat::BlockSource::Ahci);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = ix;
+        None
+    }
+}
+
+/// The card in the machine's own slot, where it is not the global disk.
+fn own_card() -> Option<crate::fs::fat::BlockSource> {
+    #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
+    if sdhc_registered() {
+        return Some(crate::fs::fat::BlockSource::Sdhc);
+    }
+    #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
+    if crate::drivers::block::tegra_sd_info().is_some() {
+        return Some(crate::fs::fat::BlockSource::SdMmc);
+    }
+    None
+}
+
 /// The FAT source of rung `i` when its registry holds a disk.
 fn rung_source(i: usize) -> Option<crate::fs::fat::BlockSource> {
     match i {
         0 if crate::drivers::block::info().is_some() => Some(crate::fs::fat::BlockSource::Default),
-        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
-        1 if sdhc_registered() => Some(crate::fs::fat::BlockSource::Sdhc),
-        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
-        2 if ahci_registered() > 0 => crate::drivers::block::ahci_port_at(0).map(crate::fs::fat::BlockSource::Ahci),
+        1 => own_card(),
+        2 => sata(0),
         #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
         3 if nvme_registered() => Some(crate::fs::fat::BlockSource::Nvme),
+        RUNG_ROOT => *SEAT_ROOT_SRC.lock(),
+        5..RUNG_VOLS => sata(i - 4),
         _ => None,
     }
 }
 
+/// The disk whose UnaFS volume rung `i` is.
+fn rung_volume(i: usize) -> Option<crate::fs::fat::BlockSource> {
+    match i {
+        RUNG_VOLS..12 => sata(i - RUNG_VOLS),
+        12 => rung_source(3),
+        13 => own_card(),
+        14 => rung_source(0),
+        _ => None,
+    }
+}
+
+/// The root's source while it is on no other rung ([`RUNG_ROOT`]).
+static SEAT_ROOT_SRC: Mutex<Option<crate::fs::fat::BlockSource>> = Mutex::new(None);
+
+/// The rung the found root is on. The first USB disk is the global one wherever that slot holds it.
+fn root_rung_of(src: crate::fs::fat::BlockSource) -> usize {
+    use crate::fs::fat::{source_unit, BlockSource};
+    let same = |s: BlockSource| s == src || (s == BlockSource::Default && src == BlockSource::Usb && source_unit(s) == Some(0));
+    if let Some(i) = (0..RUNG_VOLS).filter(|i| *i != RUNG_ROOT).find(|i| rung_source(*i).is_some_and(same)) {
+        return i;
+    }
+    *SEAT_ROOT_SRC.lock() = Some(src);
+    RUNG_ROOT
+}
+
+/// Is rung `i` asked this boot ([`seatm::asked`])? A root once found stays asked while the walk looks again.
+fn rung_asked(i: usize, src: crate::fs::fat::BlockSource) -> bool {
+    seatm::asked(crate::fs::fat::removable(src), *SEAT_ROOT_RUNG.lock() == Some(i))
+}
+
 fn rung_probe(i: usize) -> (seatm::Rung, Option<alloc::vec::Vec<u8>>) {
     use wholefile_core::presence::Answer;
-    let kind = if i >= 2 { seatm::RungKind::InternalBoot } else { seatm::RungKind::Removable };
-    let Some(src) = rung_source(i) else { return (seatm::Rung { kind, ..seatm::Rung::NONE }, None) };
+    let kind = match i {
+        2 | 3 | 5..RUNG_VOLS => seatm::RungKind::InternalBoot,
+        RUNG_VOLS.. => seatm::RungKind::Volume,
+        _ => seatm::RungKind::Removable,
+    };
+    let none = seatm::Rung { kind, ..seatm::Rung::NONE };
+    if i >= RUNG_VOLS {
+        return volume_probe(i, none);
+    }
+    let Some(src) = rung_source(i).filter(|s| rung_asked(i, *s)) else { return (none, None) };
     match crate::fs::fat::mount_source(src) {
-        Err(e) => (seatm::Rung { mount: crate::fs::fat::answer_of(e), kind, ..seatm::Rung::NONE }, None),
+        Err(e) => (seatm::Rung { mount: crate::fs::fat::answer_of(e), ..none }, None),
         Ok(fs) => {
             let writable = fs.write_veto().is_none();
             let r = read_root_file(&fs, USERS_FILE).and_then(|d| match d {
@@ -5302,6 +5415,33 @@ fn rung_probe(i: usize) -> (seatm::Rung, Option<alloc::vec::Vec<u8>>) {
             (seatm::Rung { mount: Answer::Read, file, writable, kind, vol: store_fp(&fs) }, img) // READSIDE4: the volume identity from THIS mount
         }
     }
+}
+
+/// The accounts file of a UnaFS volume this boot did not open. The opened one is the native seat's own question, so its rung
+/// reads as a volume without accounts.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn volume_probe(i: usize, none: seatm::Rung) -> (seatm::Rung, Option<alloc::vec::Vec<u8>>) {
+    use wholefile_core::presence::Answer;
+    let Some(src) = rung_volume(i).filter(|s| !crate::fs::fat::removable(*s)) else { return (none, None) };
+    let h = crate::fs::fat::handle_of(src);
+    let read = seatm::Rung { mount: Answer::Read, ..none };
+    if crate::fs::unafs::mount_bound_handle() == Some(h) {
+        return (read, None);
+    }
+    for f in [USERS_FILE, USERS_TMP_FILE] {
+        match crate::fs::unafs::read_beside(h, &alloc::format!("/system/{}", f), USERS_IMAGE_MAX) {
+            Ok(Some(b)) => return (seatm::Rung { file: file_of_image(&b), ..read }, Some(b)),
+            Ok(None) => {}
+            Err(a) => return (seatm::Rung { mount: a, ..none }, None),
+        }
+    }
+    (read, None)
+}
+
+#[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+fn volume_probe(i: usize, none: seatm::Rung) -> (seatm::Rung, Option<alloc::vec::Vec<u8>>) {
+    let _ = rung_volume(i);
+    (none, None)
 }
 
 fn leaf_err(w: &str) -> seatm::File {
@@ -5354,20 +5494,28 @@ fn store_probe() -> seatm::Store {
     {
         readers[1] = crate::fs::unafs::nvme_reader_answer().map_or(seatm::Probe::NotAsked, seatm::Probe::Got);
     }
-    let (walk_busy, root, root_pass, root_rung) = crate::fs::bootdisk::root_seen();
-    let mut rungs = [seatm::Rung::NONE; 4];
-    let mut imgs: [Option<alloc::vec::Vec<u8>>; 5] = [None, None, None, None, None];
-    for i in 0..4 {
-        let (r, b) = rung_probe(i);
-        rungs[i] = r;
-        imgs[i] = b;
+    let (walk_busy, root, root_pass, src) = crate::fs::bootdisk::root_seen();
+    let root_rung = src.map(root_rung_of);
+    if root_rung.is_some() {
+        *SEAT_ROOT_RUNG.lock() = root_rung; // READSIDE5 (round 5, item 8): the native seat travels in the machine's `Out::pin`, not in a static beside it
+    }
+    let (mut rungs, mut imgs) = ([seatm::Rung::NONE; seatm::RUNGS], NO_IMGS);
+    for i in 0..RUNG_VOLS {
+        (rungs[i], imgs[i]) = rung_probe(i);
     }
     let (native, nb) = native_probe();
-    imgs[4] = nb;
+    let has = |f: seatm::File| matches!(f, seatm::File::Users(n) if n > 0);
+    // the system's own accounts are there: no other volume is opened for the question
+    if !(native.bound && has(native.leaf)) && !root_rung.is_some_and(|i| has(rungs[i].file)) {
+        for i in RUNG_VOLS..seatm::RUNGS {
+            (rungs[i], imgs[i]) = rung_probe(i);
+        }
+    }
+    imgs[seatm::RUNGS] = nb;
     *SEAT_IMG.lock() = imgs;
-    *SEAT_RUNGS.lock() = [rungs[0].mount, rungs[1].mount, rungs[2].mount, rungs[3].mount];
-    *SEAT_RW.lock() = [rungs[0].writable, rungs[1].writable, rungs[2].writable, rungs[3].writable];
-    *SEAT_ROOT_RUNG.lock() = root_rung.map(|i| i as usize); // READSIDE5 (round 5, item 8): the native seat travels in the machine's `Out::pin`, not in a static beside it
+    *SEAT_RUNGS.lock() = rungs.map(|r| r.mount);
+    *SEAT_RW.lock() = rungs.map(|r| r.writable);
+    let root_rung = root_rung.map(|i| i as u8);
     seatm::Store { walk_busy, root, root_pass, root_rung, native_capable: cfg!(any(target_arch = "aarch64", feature = "unafs")), readers, rungs, native }
 }
 
@@ -5533,9 +5681,9 @@ fn seat_adopt(out: &seatm::Out) {
         KB_HOLD_END.store(crate::arch::ms().max(1), Ordering::Release);
         serial_println!("[keyboot] hold released held_ms={} (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)", crate::arch::ms().saturating_sub(KB_HOLD_T0.load(Ordering::Acquire)));
     }
-    let imgs = core::mem::replace(&mut *SEAT_IMG.lock(), [None, None, None, None, None]);
+    let imgs = core::mem::replace(&mut *SEAT_IMG.lock(), NO_IMGS);
     let (img, native, rung) = match out.adopt {
-        seatm::Adopt::Native => (imgs[4].clone(), matches!(out.pin, seatm::Pin::Native), None),
+        seatm::Adopt::Native => (imgs[seatm::RUNGS].clone(), matches!(out.pin, seatm::Pin::Native), None),
         seatm::Adopt::Rung(i) => (imgs[i as usize].clone(), matches!(out.pin, seatm::Pin::Native), Some(i as usize)), // READSIDE5 (round 5, item 8): the seat IS `out.pin` (Native -> SEAT_UNAFS, Fat -> SEAT_FAT); no second encoding
         seatm::Adopt::None => (None, matches!(out.pin, seatm::Pin::Native), None),
     };
@@ -5552,19 +5700,13 @@ fn seat_adopt(out: &seatm::Out) {
         None => t.next_uid = fresh_uid_base(),
     }
     t.loaded = true;
-    let via = match rung {
-        Some(0) => StoreVia::Global,
-        Some(1) => StoreVia::Sdhc,
-        Some(2) => StoreVia::Ahci,
-        Some(3) => StoreVia::Nvme,
-        _ => StoreVia::None,
-    };
+    let half = img.as_ref().and_then(|b| parse_image(b).ok()).and_then(|p| p.half);
     if let seatm::Pin::Fat { rung: pr, vol } = out.pin {
-        if Some(pr as usize) == rung { store_pin_at(via, vol); }
+        if Some(pr as usize) == rung { store_pin_at(pr as usize, vol); }
     }
     // READSIDE4 D1 (SR10256): the pin is the publishing pass's own volume (the mount that read the adopted image), no
     // second mount that could answer Busy or find another volume (`Out::pin`, `store_pin_at`)
-    let ri = rung.or(*SEAT_ROOT_RUNG.lock()).filter(|i| *i < 4);
+    let ri = rung.or(*SEAT_ROOT_RUNG.lock());
     match (ri, out.adopt) {
         (Some(i), _) if out.adopt != seatm::Adopt::Native || imgs[i].is_some() => load_line(i, imgs[i].as_deref(), t.next_uid),
         (None, seatm::Adopt::Native) => crate::bootlog_println!("[users] load volume=none (no FAT store rung; a native root is bound: its /system/USERS.DAT is the seat) users=0"),
@@ -5581,7 +5723,7 @@ fn seat_adopt(out: &seatm::Out) {
     } else {
         SEAT.store(SEAT_FAT, Ordering::Release);
         if out.pin == seatm::Pin::None {
-            serial_println!("[users] seat store=fat:/USERS.DAT on another disk, read-only (the UnaFS root holds no accounts) ::");
+            serial_println!("[users] seat store={} on another disk, read-only (this system's own disk holds no accounts) ::", rung.map_or("-", |i| RUNG_NAMES[i]));
         } else {
             serial_println!("[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::");
         }
@@ -5590,11 +5732,48 @@ fn seat_adopt(out: &seatm::Out) {
     if let Some(i) = rung.filter(|_| !native) {
         store_place_said(i, matches!(out.pin, seatm::Pin::Fat { .. }) && SEAT_RW.lock()[i]);
     }
+    unread_said(out.unread);
     if let seatm::Pin::Fat { rung: pr, vol } = out.pin {
         store_src_note(rung_source(pr as usize), vol); // PATHAUTH3 R1c (SR10269): the store's volume, from the pin itself
     }
+    if let Some(h) = half {
+        half_gone(&h, out.pin);
+    }
     *STORE_OWED.lock() = Some(img.as_ref().filter(|b| parse_image(b).is_ok()).map(|b| header_store_id(b)));
     store_settle_owed();
+}
+
+/// F11 (SR10462): a power loss cut the create-user form between the account and its password. The account was never one: it was
+/// not counted when the seat asked for accounts, and here it leaves the disk, with the empty home it was given.
+fn half_gone(h: &UserRec, pin: seatm::Pin) {
+    let name = wire_name(h.name());
+    if pin == seatm::Pin::None {
+        serial_println!("[users] half-made account user={} uid={} left out (the disk is only read)", name, h.uid);
+        return;
+    }
+    let mut t = TABLE.lock();
+    let r = flush(&mut t);
+    drop(t);
+    let home = r.is_ok() && half_home_gone(h);
+    serial_println!("[users] half-made account user={} uid={} removed={} home_removed={}", name, h.uid, r.is_ok(), home);
+}
+
+/// Its home, only when it is this uid's and empty.
+fn half_home_gone(h: &UserRec) -> bool {
+    let Ok(leaf) = core::str::from_utf8(h.name()) else { return false };
+    #[cfg(feature = "unafs")]
+    if home_is_native() {
+        let (mt, home) = (crate::fs::bootdisk::live_table(), alloc::format!("{}/{}", HOME_ROOT, leaf));
+        let own = matches!(home_owner_of(&mt, &home), Ok(Some(o)) if o == alloc::format!("user:{}#{}", leaf, h.uid));
+        return own && matches!(mt.read_dir(&home), Ok(l) if l.is_empty()) && mt.remove_dir(&home, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();
+    }
+    let Ok(fs) = store_mount_write() else { return false };
+    let Ok(Some(dir)) = fat_dir_fc(&fs, 0, "HOME", false) else { return false };
+    if !matches!(homeuid_read(&fs, leaf), Ok(Some(r)) if r.uid == h.uid) || fs.remove_dir(dir, leaf).is_err() {
+        return false;
+    }
+    homeuid_unbind(&fs, leaf);
+    true
 }
 
 /// CARDACCOUNTS (SR10438): the accounts came from rung `i`. Said when that is not the system's own disk, or when the disk
@@ -5613,76 +5792,112 @@ fn store_place_said(i: usize, writable: bool) {
     }
 }
 
-/// A rung's disk as a person knows it: its label, else what it is.
+/// A rung's disk as a person knows it: its label, else the name the disk itself gives, else what it is.
 fn disk_words(i: usize) -> alloc::string::String {
-    let label = rung_source(i).and_then(|s| crate::fs::fat::mount_source(s).ok()).map(|f| f.label()).unwrap_or_default();
-    if label.is_empty() {
-        alloc::string::String::from(match i { 1 => "the memory card", 2 | 3 => "the internal disk", _ => "another disk" })
-    } else {
-        label
+    use alloc::string::String;
+    let src = rung_source(i).or_else(|| rung_volume(i));
+    let label = src.filter(|_| i < RUNG_VOLS).and_then(|s| crate::fs::fat::mount_source(s).ok()).map(|f| f.label()).unwrap_or_default();
+    if !label.is_empty() {
+        return label;
+    }
+    if matches!(src, Some(s) if Some(s) == own_card()) {
+        return String::from("the memory card");
+    }
+    let given = src.and_then(crate::fs::fat::source_product).unwrap_or_default();
+    let given = given.trim();
+    if given.is_empty() { String::from(if i == 0 { "another disk" } else { "the internal disk" }) } else { String::from(given) }
+}
+
+/// F25 (SR10460): the disks (bit = rung) that never read: the setup goes on without them, and the person is told, once a disk.
+fn unread_said(bits: u16) {
+    static TOLD: Mutex<alloc::vec::Vec<crate::drivers::block::BlockHandle>> = Mutex::new(alloc::vec::Vec::new());
+    for i in (0..seatm::RUNGS).filter(|i| bits & (1 << i) != 0) {
+        let Some(h) = rung_source(i).or_else(|| rung_volume(i)).map(crate::fs::fat::handle_of) else { continue };
+        {
+            let mut t = TOLD.lock();
+            if t.contains(&h) {
+                continue;
+            }
+            t.push(h);
+        }
+        let line = alloc::format!("A disk in this computer cannot be read: {}. Accounts on it are not used.", disk_words(i));
+        serial_println!("[users] accounts rung={} unread ({})", RUNG_NAMES[i], line);
+        screen_notice(b"Accounts", line.as_bytes());
     }
 }
 
 /// CARDACCOUNTS (SR10438): asked afresh before the first account of an empty store is made, for a disk that came after the
-/// boot's screen: does another disk hold accounts, or not answer whether it does? Then no account is made.
-fn accounts_elsewhere() -> bool {
+/// boot's screen. `Err(Elsewhere)`: another disk holds accounts. `Err(OtherBusy)`: one is busy, which says nothing yet. A disk
+/// that only errs is asked [`CREATE_TRIES`] times and then named and passed over, as at the boot.
+fn accounts_elsewhere() -> Result<(), UsersError> {
     use core::sync::atomic::Ordering::Acquire;
-    use wholefile_core::presence::Answer;
-    let own = STORE_PIN.load(Acquire).checked_sub(1).map(|c| c as usize);
-    for i in (0..4).filter(|i| Some(*i) != own) {
-        let (r, _) = rung_probe(i);
-        let held = match r.mount {
-            Answer::Read => !matches!(r.file, seatm::File::Absent | seatm::File::Users(0)),
-            a => !wholefile_core::presence::is_absent(a) && !matches!(a, Answer::Damaged | Answer::Foreign),
-        };
-        if held {
-            serial_println!("[users] create REFUSED: rung {} answered mount={:?} file={:?} (no account is made beside another store)", i, r.mount, r.file);
-            if matches!(r.file, seatm::File::Users(_)) {
-                screen_notice(b"Accounts", alloc::format!("This computer's accounts are on {}.", disk_words(i)).as_bytes());
+    use wholefile_core::presence::{is_absent, Answer};
+    let own = (STORE_PIN.load(Acquire) as usize).checked_sub(1);
+    let (mut busy, mut unread) = (false, 0u16);
+    for i in (0..seatm::RUNGS).filter(|i| Some(*i) != own) {
+        for turn in 1..=CREATE_TRIES {
+            let (r, _) = rung_probe(i);
+            let bad = match (r.mount, r.file) {
+                (Answer::Read, seatm::File::Absent | seatm::File::Users(0)) | (Answer::Foreign, _) => break,
+                (Answer::Read, seatm::File::Users(_)) => {
+                    serial_println!("[users] create REFUSED: rung {} holds accounts (no account is made beside another store)", RUNG_NAMES[i]);
+                    screen_notice(b"Accounts", alloc::format!("This computer's accounts are on {}.", disk_words(i)).as_bytes());
+                    return Err(UsersError::Elsewhere);
+                }
+                (Answer::Busy, _) | (Answer::Read, seatm::File::Bad(Answer::Busy)) => false,
+                (a, _) if is_absent(a) => break,
+                _ => true,
+            };
+            if turn == CREATE_TRIES {
+                busy |= !bad;
+                unread |= (bad as u16) << i;
             }
-            return true;
         }
     }
-    false
+    unread_said(unread);
+    if busy { Err(UsersError::OtherBusy) } else { Ok(()) }
 }
+const CREATE_TRIES: usize = 3;
 
-/// `:: CARDACCOUNTS: held=<disks whose store has accounts> native=<n> used=<n> screen=<s> -> PASS|FAIL|SKIP ::` when the boot's
+/// `:: CARDACCOUNTS: held=<disks whose store has accounts> native=<n> used=<n> from=<disk> not_asked=<removable disks that are
+/// not the root> unread=<bits> screen=<s> -> PASS|FAIL|SKIP ::` when the boot's
 /// screen is published: accounts that were read are used, never passed over for an empty store.
 #[cfg(feature = "witness")]
-fn cardaccounts_said(imgs: &[Option<alloc::vec::Vec<u8>>; 5], used: Option<&[u8]>, out: &seatm::Out) {
+fn cardaccounts_said(imgs: &SeatImgs, used: Option<&[u8]>, out: &seatm::Out) {
     let users = |b: Option<&[u8]>| b.and_then(|b| parse_image(b).ok()).map_or(0, |p| p.count as usize);
-    let held = imgs[..4].iter().filter(|b| users(b.as_deref()) > 0).count();
-    let (native, used) = (users(imgs[4].as_deref()), users(used));
+    let held: alloc::vec::Vec<&str> = (0..seatm::RUNGS).filter(|i| users(imgs[*i].as_deref()) > 0).map(|i| RUNG_NAMES[i]).collect();
+    let (native, used) = (users(imgs[seatm::RUNGS].as_deref()), users(used));
+    // SEATDISKS (SR10460): a removable disk that is not the root is there and was not asked
+    let passed: alloc::vec::Vec<&str> = (0..RUNG_VOLS).filter(|i| rung_source(*i).is_some_and(|s| !rung_asked(*i, s))).map(|i| RUNG_NAMES[i]).collect();
+    let from = match out.adopt {
+        seatm::Adopt::Rung(i) => RUNG_NAMES[i as usize],
+        seatm::Adopt::Native => "native",
+        seatm::Adopt::None => "none",
+    };
+    let ok = used > 0 && out.screen == seatm::Screen::Login && !passed.contains(&from);
     serial_println!(
-        ":: CARDACCOUNTS: held={} native={} used={} screen={:?} -> {} ::",
-        held, native, used, out.screen,
-        if held + native == 0 { "SKIP" } else if used > 0 && out.screen == seatm::Screen::Login { "PASS" } else { "FAIL" }
+        ":: CARDACCOUNTS: held={:?} native={} used={} from={} not_asked={:?} unread={:#x} screen={:?} -> {} ::",
+        held, native, used, from, passed, out.unread, out.screen,
+        if held.is_empty() && native == 0 { "SKIP" } else if ok { "PASS" } else { "FAIL" }
     );
 }
 
 /// Pin the store to the rung the machine chose (STOREMOVE: every later mount asks this rung and this volume).
-fn store_pin_at(via: StoreVia, vol: u64) {
+fn store_pin_at(rung: usize, vol: u64) {
     use core::sync::atomic::Ordering::{Acquire, Release};
     if STORE_PIN.load(Acquire) != 0 {
         return;
     }
-    let code = match via {
-        StoreVia::Global => 1,
-        StoreVia::Sdhc => 2,
-        StoreVia::Ahci => 3,
-        StoreVia::Nvme => 4,
-        StoreVia::None => return,
-    };
     STORE_PIN_FP.store(vol, Release);
-    STORE_PIN.store(code, Release);
-    serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: chosen by the seat machine from the volume that read the image; every later save asks this rung and this volume)", via.name(), vol);
+    STORE_PIN.store(rung as u8 + 1, Release);
+    serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: chosen by the seat machine from the volume that read the image; every later save asks this rung and this volume)", RUNG_NAMES[rung], vol);
 }
 
 /// The pass after the post-read writes: the published screen from the store as it stands now (`Seat::after_writes`).
 fn seat_stage_now() -> BootStage {
     let users = user_count() as u32;
     let s = SEAT_M.lock().after_writes(users);
-    serial_println!("[seat] after-writes users={} screen={:?}", users, s); if let seatm::Screen::Unreadable(_) = s { seat_act(&seatm::Out { screen: s, adopt: seatm::Adopt::None, migrate: false, pin: seatm::Pin::None, asks: seatm::Asks { key: false, store: false } }); } // READSIDE4 D5: a read-only seat that holds no user opens the accounts screen through `seat_act`'s own arm (cause, wire line, stage `store-unreadable`)
+    serial_println!("[seat] after-writes users={} screen={:?}", users, s); if let seatm::Screen::Unreadable(_) = s { seat_act(&seatm::Out { screen: s, adopt: seatm::Adopt::None, migrate: false, pin: seatm::Pin::None, unread: 0, asks: seatm::Asks { key: false, store: false } }); } // READSIDE4 D5: a read-only seat that holds no user opens the accounts screen through `seat_act`'s own arm (cause, wire line, stage `store-unreadable`)
     match s {
         seatm::Screen::Login | seatm::Screen::Desktop => BootStage::Desktop,
         seatm::Screen::Unreadable(_) => BootStage::Unreadable,
@@ -5712,7 +5927,7 @@ fn seat_desktop() {
 /// successful read before — the store is adopted and seated (`seat_adopt`), so writes are allowed from here.
 fn seat_published() {
     use core::sync::atomic::Ordering;
-    acct_on_known(); crate::fs::bootstep::close("users-load", &alloc::format!("store={} via={} users={}", seat_word(), store_via().name(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
+    acct_on_known(); crate::fs::bootstep::close("users-load", &alloc::format!("store={} via={} users={}", seat_word(), store_via(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
     #[cfg(all(feature = "loginst", feature = "tests-at-boot"))]
     LOGINST_LIVE.store(true, Ordering::Release); // LOGINORDER (B206): the chain is live from here to the end of this arm — the desktop press battery waits for it
     SERVICED.store(true, Ordering::Relaxed); #[cfg(all(feature = "tests-at-boot", feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::video::crystal::loginwindow::register(); crate::video::crystal::login::acct_ring_register(); } // READSIDE7: `tests acctring` beside it. READSIDE5 (item 5): LOGINWINDOW judges the store the seat published, not the empty table of the first screen open
@@ -5751,7 +5966,7 @@ fn store_mount_write() -> Result<FatFs, FatError> {
     use core::sync::atomic::Ordering::Acquire;
     let code = STORE_PIN.load(Acquire);
     let want = STORE_PIN_FP.load(Acquire);
-    if !(1..=4).contains(&code) {
+    if code == 0 {
         serial_println!("[users] save refused: no store pinned (nothing written)");
         return Err(FatError::NoDisk);
     }
@@ -5763,7 +5978,7 @@ fn store_mount_write() -> Result<FatFs, FatError> {
             return Err(FatError::NoDisk);
         }
     };
-    let mut now = [None; 4];
+    let mut now = [None; seatm::RUNGS];
     now[rung as usize] = Some(store_fp(&fs));
     match seatm::save_target(seatm::Pin::Fat { rung, vol: want }, false, now) {
         seatm::SaveTo::Fat(..) => Ok(fs),
@@ -5780,7 +5995,7 @@ fn native_save_ok() -> bool {
     let writable = !crate::fs::unafs::root_read_only();
     #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
     let writable = true;
-    if seatm::save_target(seatm::Pin::Native, writable, [None; 4]) == seatm::SaveTo::Native {
+    if seatm::save_target(seatm::Pin::Native, writable, [None; seatm::RUNGS]) == seatm::SaveTo::Native {
         return true;
     }
     serial_println!("[users] save refused: the native seat is read-only (nothing written)");
