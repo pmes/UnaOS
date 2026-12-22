@@ -441,18 +441,23 @@ fn fat_source_of(pin: &Pin) -> crate::fs::fat::BlockSource {
     }
 }
 
+/// The resolve and the read are one step of the reader fence, as `FatBackend::read`: a replace that frees the chain
+/// meanwhile makes both run again.
 fn fat_read(pin: &Pin, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
-    let (_, cluster, size, dir) = fat_now(pin)?;
-    if dir {
-        return Err(VfsError::IsADirectory);
-    }
-    if off >= size as u64 || len == 0 {
-        return Ok(Vec::new());
-    }
-    let fs = crate::fs::fat::mount_source(fat_source_of(pin)).map_err(|_| VfsError::Backend("io"))?;
-    let mut out = Vec::new();
-    fs.read_at(cluster, size, off as u32, &mut out, len).map_err(|_| VfsError::Backend("io"))?;
-    Ok(out)
+    crate::fs::fat::replace::seq_read(|| {
+        let (_, cluster, size, dir) = fat_now(pin)?;
+        if dir {
+            return Err(VfsError::IsADirectory);
+        }
+        if off >= size as u64 || len == 0 {
+            return Ok(Vec::new());
+        }
+        crate::fs::fat::replace::wrhook::race(); // witness: the pin-race leg's replacer runs here
+        let fs = crate::fs::fat::mount_source(fat_source_of(pin)).map_err(|_| VfsError::Backend("io"))?;
+        let mut out = Vec::new();
+        fs.read_at(cluster, size, off as u32, &mut out, len).map_err(|_| VfsError::Backend("io"))?;
+        Ok(out)
+    })
 }
 
 fn fat_stat(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {

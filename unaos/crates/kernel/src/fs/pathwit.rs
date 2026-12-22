@@ -475,6 +475,8 @@ pub fn selftest() {
         fat_reap_other_instance(&mut t, &mt);
         #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
         pin_race(&mut t, &mt, true);
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        pin_race(&mut t, &mt, false);
         let pp = "/OTHER.BIN";
         let fresh = !exists(&mt, pp);
         if fresh && mt.put_file(pp, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok() && owner_row("OTHER.BIN", true) {
