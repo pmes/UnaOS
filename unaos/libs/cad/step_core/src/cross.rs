@@ -13,7 +13,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use brep_core::{Curve, CylCyl, Frame, Intersection, NurbsCurve, Surface, Tol, Vec3, intersect};
+use brep_core::{ConeCyl, Curve, CylCyl, Frame, Intersection, NurbsCurve, Surface, Tol, Vec3, intersect};
 
 /// The spline's points per cubic at which its deviation is measured.
 const PROBES: usize = 8;
@@ -63,6 +63,41 @@ pub(crate) fn label(off: f64) -> String {
     format!("section of two cylinders; the spline is within {off:.1e} mm of it")
 }
 
+/// CONE-CYL (SR1665): the same of a cylinder's section of a cone.
+pub(crate) fn taper_spline(c: &ConeCyl, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
+    let n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    follow(&|t| c.eval(t), t0, t1, n, tol).map_err(|what| Refusal::Unwritable { what })
+}
+
+pub(crate) fn taper_label(off: f64) -> String {
+    format!("section of a cylinder and a cone; the spline is within {off:.1e} mm of it")
+}
+
+/// The exact section a cylinder and a cone have along `pts`, or what is wrong with it.
+fn taper(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
+    let cs = match intersect(&s[0], &s[1], tol) {
+        Ok(Intersection::Curves(cs)) => cs,
+        Ok(_) => return Err(String::from("INTERSECTION_CURVE of a cylinder and a cone that do not cross")),
+        Err(e) => return Err(format!("INTERSECTION_CURVE of a cylinder and a cone: {e:?}")),
+    };
+    let off = |c: &ConeCyl| pts.iter().map(|p| c.dist(*p)).fold(0.0, f64::max);
+    let best = cs
+        .into_iter()
+        .filter_map(|c| match c {
+            Curve::ConeCyl(c) => Some((off(&c), *c)),
+            _ => None,
+        })
+        .fold(None, |m: Option<(f64, ConeCyl)>, x| if m.is_some_and(|m| m.0 <= x.0) { m } else { Some(x) });
+    match best {
+        Some((off, c)) if off <= tol.lin => {
+            let along = (pts[1] - pts[0]).dot(c.eval(c.param(pts[0])).1) > 0.0;
+            Ok(Curve::ConeCyl(Box::new(if along { c } else { c.turned() })))
+        }
+        Some((off, _)) => Err(format!("INTERSECTION_CURVE whose curve is {off:.1e} mm off its cylinder and cone's section")),
+        None => Err(String::from("INTERSECTION_CURVE of a cylinder and a cone about one axis")),
+    }
+}
+
 /// The two cylinders of a section, the smaller first, each in the frame its face's surface is written in.
 pub(crate) fn cylinders(c: &CylCyl) -> [Surface; 2] {
     [Surface::Cylinder { f: c.f, r: c.r }, Surface::Cylinder { f: c.g, r: c.big }]
@@ -77,6 +112,9 @@ pub(crate) fn guide(spline: &NurbsCurve) -> Vec<Vec3> {
 
 /// The exact section the surfaces have along `pts`, the file's own curve in order (module doc), or what is wrong with it.
 pub(crate) fn exact(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
+    if matches!(s, [Surface::Cylinder { .. }, Surface::Cone { .. }] | [Surface::Cone { .. }, Surface::Cylinder { .. }]) {
+        return taper(pts, s, tol);
+    }
     if !s.iter().all(|x| matches!(x, Surface::Cylinder { .. })) {
         return Err(format!("INTERSECTION_CURVE of a {:?} and a {:?}", s[0].kind(), s[1].kind()));
     }

@@ -2,6 +2,7 @@
 //! VUG-BREP-NURBS-SURF, owed) and `Frame`, the orthonormal placement every curve and surface is written in.
 
 use crate::Refusal;
+use crate::conecyl::ConeCyl;
 use crate::conic::ConeFlat;
 use crate::cylcyl::CylCyl;
 use geom_core::{Degenerate, Vec3};
@@ -62,6 +63,8 @@ pub enum Curve {
     CylCyl(Box<CylCyl>),
     /// CUT-CONE (SR1627): a flat's section of a cone (conic.rs), t the angle about the cone's axis. Boxed for the same reason.
     Conic(Box<ConeFlat>),
+    /// CONE-CYL (SR1665): a cylinder's section of a cone (conecyl.rs), t the angle about the cylinder's axis. Boxed for the same reason.
+    ConeCyl(Box<ConeCyl>),
 }
 
 impl Curve {
@@ -73,6 +76,7 @@ impl Curve {
             Curve::Nurbs(n) => n.point(t),
             Curve::CylCyl(c) => c.point(t),
             Curve::Conic(c) => c.point(t),
+            Curve::ConeCyl(c) => c.point(t),
         }
     }
 
@@ -85,6 +89,7 @@ impl Curve {
             Curve::Nurbs(_) => None,
             Curve::CylCyl(c) => Some(c.eval(t).1),
             Curve::Conic(c) => Some(c.tangent(t)),
+            Curve::ConeCyl(c) => Some(c.eval(t).1),
         }
     }
 
@@ -99,6 +104,7 @@ impl Curve {
             }
             Curve::CylCyl(c) => Some(c.bend()),
             Curve::Conic(c) => Some(c.bend(t0, t1)),
+            Curve::ConeCyl(c) => Some(c.bend(t0, t1)),
         }
     }
 }

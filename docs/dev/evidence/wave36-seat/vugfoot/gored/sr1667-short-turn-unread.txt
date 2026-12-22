@@ -1,0 +1,17 @@
+brep_core/src/fillet/chain.rs
+- UvBox { u0, u1, v0: -PI, v1: -FRAC_PI_2 })
+            } else {
+                (Surface::Cone { f, r0: df
++ UvBox { u0: -u1, u1: -u0, v0: -PI, v1: -FRAC_PI_2 })
+            } else {
+                (Surface::Cone { f, r0: df
+cargo test -p brep_core --test foot_round: exit 101
+test the_foot_moved_and_cut_later ... FAILED
+test every_side_of_a_foot_at_once ... FAILED
+thread 'the_foot_moved_and_cut_later' (29129) panicked at unaos/libs/cad/brep_core/tests/foot_round.rs:52:41:
+thread 'every_side_of_a_foot_at_once' (29128) panicked at unaos/libs/cad/brep_core/tests/foot_round.rs:50:5:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p brep_core --test foot_round`
+called `Result::unwrap()` on an `Err` value: Triangulation { face: Id(58) }
+square r 0.5: 25501.825996832777 vs 25502.720171151963
+restored: sha256 3d68e1903d25d9e0cefd0d90d747fb2bca369e292d70e684ed759a3e71ea5d66

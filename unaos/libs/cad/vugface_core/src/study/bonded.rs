@@ -246,6 +246,8 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         out.extend(coarse_lines(view, &b.mesh, &q.coarse).into_iter().map(own));
     }
     out.extend(temperature(view, s));
+    // THREAD-CALLOUT (SR1671): said here as it is of one body.
+    out.extend(cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id)).and_then(|x| doc_core::thread::study_words(&x.threads)));
     let moves = |b: &SolvedBody| b.answer.result.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Displacement | fea_core::Tripped::Both)).map(|o| o.displacement);
     if let Some(d) = s.solved.bodies.iter().filter_map(moves).max_by(|a, b| a.value.total_cmp(&b.value)) {
         out.push(format!("beyond linear: the largest displacement {} mm passes {} mm (a share of the bodies' size); a linear study assumes small ones", num(d.value), num(d.limit)));

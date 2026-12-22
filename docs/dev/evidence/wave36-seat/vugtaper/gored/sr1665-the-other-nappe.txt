@@ -1,0 +1,25 @@
+brep_core/src/conecyl.rs
+- if !here(&c) {
++ if here(&c) {
+cargo test -p brep_core --test cone_cyl: exit 101
+test a_countersink_into_a_plain_hole ... FAILED
+test a_bore_that_leaves_through_a_leaning_side ... FAILED
+test moved_and_mirrored ... FAILED
+test the_curve_is_on_both_surfaces_and_read_on_either ... FAILED
+test what_is_refused_and_what_it_says ... FAILED
+test countersinks_into_each_other_and_into_a_counterbore ... FAILED
+thread 'a_countersink_into_a_plain_hole' (28155) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:130:99:
+thread 'a_bore_that_leaves_through_a_leaning_side' (28154) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:169:113:
+thread 'moved_and_mirrored' (28158) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:217:166:
+thread 'the_curve_is_on_both_surfaces_and_read_on_either' (28159) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:246:41:
+thread 'what_is_refused_and_what_it_says' (28160) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:303:118:
+thread 'countersinks_into_each_other_and_into_a_counterbore' (28157) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:145:166:
+test result: FAILED. 1 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.40s
+error: test failed, to rerun pass `-p brep_core --test cone_cyl`
+82 3 7 0: NotClosedForm { a: Cylinder, b: Cone }
+1 6.1: NotClosedForm { a: Cylinder, b: Cone }
+called `Result::unwrap()` on an `Err` value: NotClosedForm { a: Cylinder, b: Cone }
+called `Result::unwrap()` on an `Err` value: NotClosedForm { a: Cylinder, b: Cone }
+called `Result::unwrap()` on an `Err` value: NotClosedForm { a: Cylinder, b: Cone }
+6 3 4.2 0: NotClosedForm { a: Cylinder, b: Cone }
+restored: sha256 bb1abd2190cf6914ee2b74a5c0d94bfb013fc204167b125628748912e5aa9793

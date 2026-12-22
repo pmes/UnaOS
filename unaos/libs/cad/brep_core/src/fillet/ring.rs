@@ -139,7 +139,7 @@ fn seg_dist(c: Vec3, a: Vec3, q: Vec3) -> f64 {
 
 /// The nearest and furthest distance from `c0` over the edges of `face` other than `skip` (all in the face's plane):
 /// a line's foot and ends, a circle arc's ends and its points toward and away from `c0` inside the arc.
-fn radial_range(b: &Brep, face: u32, skip: u32, c0: Vec3, tol: Tol) -> Result<Option<(f64, f64)>, Refusal> {
+pub(super) fn radial_range(b: &Brep, face: u32, skip: u32, c0: Vec3, tol: Tol) -> Result<Option<(f64, f64)>, Refusal> {
     let (mut lo, mut hi, mut any) = (f64::INFINITY, f64::NEG_INFINITY, false);
     for lp in b.face_loops(face) {
         for &ce in &b.loops[lp as usize].coedges {

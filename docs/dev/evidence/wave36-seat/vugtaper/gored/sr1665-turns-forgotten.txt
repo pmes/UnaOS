@@ -1,0 +1,10 @@
+brep_core/src/conecyl.rs
+- alloc::vec![at + w, at - w]
++ let _ = (at, w); Vec::new()
+cargo test -p brep_core --test cone_cyl: exit 101
+test a_round_hole_across_a_taper ... FAILED
+thread 'a_round_hole_across_a_taper' (28349) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:207:105:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.72s
+error: test failed, to rerun pass `-p brep_core --test cone_cyl`
+12 -0.05 1.5707963267948966 2.5 0 0: Contact { what: "sub-face sample on a boundary", a: Id(7), b: Id(7) }
+restored: sha256 bb1abd2190cf6914ee2b74a5c0d94bfb013fc204167b125628748912e5aa9793

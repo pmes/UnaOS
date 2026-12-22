@@ -1,0 +1,10 @@
+brep_core/src/lib.rs
+- Some(CYL_TORUS.into())
++ None
+cargo test -p doc_core --test knob: exit 101
+test a_groove_across_a_rounded_rim_says_the_way_that_builds ... FAILED
+thread 'a_groove_across_a_rounded_rim_says_the_way_that_builds' (30545) panicked at unaos/libs/cad/doc_core/tests/knob.rs:17:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p doc_core --test knob`
+line 22, sca: Brep(NotClosedForm { a: Cylinder, b: Torus })
+restored: sha256 300676af4deaaf1dc8bd65828b97f28d8320c81479e7ee506ec54fb1dc521802

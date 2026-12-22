@@ -1,0 +1,10 @@
+brep_core/src/section.rs
+- if s.k == 0.0 || tip(
++ if true || s.k == 0.0 || tip(
+cargo test -p brep_core --test cone_cyl: exit 101
+test countersinks_into_each_other_and_into_a_counterbore ... FAILED
+thread 'countersinks_into_each_other_and_into_a_counterbore' (29188) panicked at unaos/libs/cad/brep_core/tests/cone_cyl.rs:145:166:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.39s
+error: test failed, to rerun pass `-p brep_core --test cone_cyl`
+5 5 8 0: BadRef { what: "cut cylinder loops bound no region" }
+restored: sha256 e848bedd988b07314474cbcbd9c3349358cadf1804288fccb02c9d3e7969246b

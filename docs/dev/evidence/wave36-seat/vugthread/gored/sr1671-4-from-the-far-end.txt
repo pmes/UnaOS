@@ -1,0 +1,10 @@
+doc_core/src/thread.rs
+- let up = (v - uv.v0).abs() <= (v - uv.v1).abs();
++ let up = (v - uv.v0).abs() > (v - uv.v1).abs();
+cargo test -p doc_core --test thread: exit 101
+test a_thread_on_a_shank_and_in_a_hole ... FAILED
+thread 'a_thread_on_a_shank_and_in_a_hole' (15185) panicked at unaos/libs/cad/doc_core/tests/thread.rs:66:5:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+error: test failed, to rerun pass `-p doc_core --test thread`
+from the free end down: ThreadOut { id: "th1", on: "bolt", face: Id(15), text: "M8 x 1.25 - 6g", inside: false, d: 8.0, minor: 6.646835306586815, pitch: 1.25, o: Vec3 { x: 0.0, y: 0.0, z: 6.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, length: 20.0 }
+restored: sha256 ad00c492e5e5552b76e8233c04be9a19891b66e748fa1574aa641202d14879cf

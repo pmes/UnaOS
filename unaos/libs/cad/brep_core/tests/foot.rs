@@ -85,7 +85,9 @@ fn what_bounds_the_round() {
     let reach = 4.0 - 8f64.sqrt();
     assert!(fillet(&bored, &[at(&bored, FRONT)], reach - 0.01, T).is_ok());
     assert!(matches!(fillet(&bored, &[at(&bored, FRONT)], 1.3, T), Err(Refusal::RadiusTooLarge { max, .. }) if (max - reach).abs() < 1e-9));
-    // All four sides: two rounds would meet round the wall's sharp corner.
+    // All four sides, old -> new: refused ("partial") until FOOT-ALL-ROUND (SR1667), built since: the spandrel along the wall's 2 and 10 mm
+    // sides and once round its four corners.
     let four = [FRONT, BACK, [19.0, 10.0, 3.0], [19.0, 20.0, 3.0]].map(|m| at(&b, m));
-    assert!(matches!(fillet(&b, &four, 1.0, T), Err(Refusal::CornerNotBlended { reason: "partial", .. })));
+    let (a, d) = (1.0 - PI / 4.0, (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI)));
+    check("all four sides", &fillet(&b, &four, 1.0, T).unwrap(), volume(&b).unwrap() + a * (24.0 + 2.0 * PI * d));
 }

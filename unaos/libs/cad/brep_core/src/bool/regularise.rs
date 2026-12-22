@@ -57,6 +57,7 @@ pub(super) fn regularise(
     we: &mut Vec<WEdge>,
     own: &mut Vec<Vec<(usize, u32, u32)>>,
     wv: &[WVert],
+    rings: &[u32],
     tol: Tol,
 ) -> Result<Regularised, Refusal> {
     let used: Vec<u32> = {
@@ -71,7 +72,7 @@ pub(super) fn regularise(
         if st.passes as usize > used.len() + 1 {
             return Err(Refusal::BadRef { what: "boolean regularise did not settle" });
         }
-        let b = merge_faces(kept, we, own, tol);
+        let b = merge_faces(kept, we, own, rings, tol);
         let a = merge_edges(kept, we, own, wv, tol);
         st.faces += b;
         st.edges += a;
@@ -83,7 +84,7 @@ pub(super) fn regularise(
 }
 
 /// (B) one pass: every pair of kept subs that share an edge and pass `merge_pair` becomes one sub (pairs disjoint).
-fn merge_faces(kept: &mut Vec<(Sub, bool)>, we: &[WEdge], own: &[Vec<(usize, u32, u32)>], tol: Tol) -> u32 {
+fn merge_faces(kept: &mut Vec<(Sub, bool)>, we: &[WEdge], own: &[Vec<(usize, u32, u32)>], rings: &[u32], tol: Tol) -> u32 {
     let n = kept.len();
     let es: Vec<Vec<u32>> = kept.iter().map(|(s, _)| edges_of(s)).collect();
     let mut count = vec![0u32; we.len()];
@@ -103,7 +104,7 @@ fn merge_faces(kept: &mut Vec<(Sub, bool)>, we: &[WEdge], own: &[Vec<(usize, u32
             if shared.is_empty() {
                 continue;
             }
-            if let Some(m) = merge_pair(&kept[i], &kept[j], &shared, &count, we, own, tol) {
+            if let Some(m) = merge_pair(&kept[i], &kept[j], &shared, &count, we, own, rings, tol) {
                 busy[i] = true;
                 busy[j] = true;
                 done.push((i, j, m));
@@ -136,11 +137,14 @@ fn merge_pair(
     count: &[u32],
     we: &[WEdge],
     own: &[Vec<(usize, u32, u32)>],
+    rings: &[u32],
     tol: Tol,
 ) -> Option<Sub> {
+    // CUT-BAND-FLANGE (SR1655): the circles the road itself laid on a cut wall are no edges of either operand.
+    let ringed = shared.iter().all(|w| rings.contains(w));
     // An operand's own edge between two of its own faces, one in each sub, stays (its topology: a sketch line the person
     // split; extrude and revolve keep it too).
-    for &w in shared {
+    for &w in shared.iter().filter(|_| !ringed) {
         for &(k, f0, f1) in &own[w as usize] {
             if (holds(&a.0, k, f0) && holds(&b.0, k, f1)) || (holds(&a.0, k, f1) && holds(&b.0, k, f0)) {
                 return None;
@@ -164,7 +168,7 @@ fn merge_pair(
     }
     // CUT-CURVED (SR1559): a cut cylinder sub is left as it is (LEFT AS TWO, owed VUG-BREP-MERGE-TRIM).
     if p.trim || q.trim {
-        return None;
+        return if ringed && rp == rq { unringed((p, fp), (q, fq), shared, parts, we) } else { None };
     }
     match (p.surface, q.surface, p.uv, q.uv) {
         (Surface::Plane { f }, Surface::Plane { f: g }, _, _) => {
@@ -254,6 +258,33 @@ fn merge_pair(
         }
         _ => None,
     }
+}
+
+/// CUT-BAND-FLANGE (SR1655): the two sides of a ring as one cut wall: at the ring each one's outer loop runs on into the other's. The
+/// surface, the box's turn and the sample are the cut side's; name and source go to the primary part, as in any merge.
+fn unringed(p: (&Sub, bool), q: (&Sub, bool), shared: &[u32], parts: Vec<(usize, u32)>, we: &[WEdge]) -> Option<Sub> {
+    let (t, b) = if p.0.trim { (p, q) } else { (q, p) };
+    let (Surface::Cylinder { f, .. }, Some(ut), Some(ub)) = (t.0.surface, t.0.uv, b.0.uv) else { return None };
+    // A loop from the end of its run along the ring round to the run's start, and that end and start.
+    let open = |l: &[(u32, bool)]| -> Option<(Vec<(u32, bool)>, u32, u32)> {
+        let n = l.len();
+        let on = |i: usize| shared.contains(&l[i % n].0);
+        let i = (0..n).find(|&i| on(i) && !on(i + 1))? + 1;
+        let row: Vec<(u32, bool)> = (0..n - shared.len()).map(|j| l[(i + j) % n]).collect();
+        (!row.iter().any(|c| shared.contains(&c.0))).then(|| (entry_ends(we, row[0]).0, entry_ends(we, row[row.len() - 1]).1)).map(|(s, e)| (row, s, e))
+    };
+    let (mut lt, mut lb) = (oriented(t.0, t.1), oriented(b.0, b.1));
+    let (mut row, s0, e0) = open(&lt[0])?;
+    let (more, s1, e1) = open(&lb[0])?;
+    if e0 != s1 || e1 != s0 {
+        return None;
+    }
+    row.extend(more);
+    lt[0] = row;
+    lt.extend(lb.drain(1..));
+    let ends = [ub.v0, ub.v1].map(|v| (b.0.surface.point(ub.u0, v) - f.o).dot(f.z));
+    let uv = UvBox { v0: ut.v0.min(ends[0]).min(ends[1]), v1: ut.v1.max(ends[0]).max(ends[1]), ..ut };
+    Some(Sub { k: p.0.k, src: p.0.src, surface: t.0.surface, reversed: t.0.reversed != t.1, uv: Some(uv), loops: lt, sample: t.0.sample, normal: t.0.normal, parts, trim: true })
 }
 
 /// Two working edges on one line or one circle (each one's ends and middle on the other's curve, by Tol.lin).

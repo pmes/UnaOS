@@ -1,7 +1,15 @@
 //! Fillet: the chain road (FILLET-CHAIN, LEDGER SR1524). A tangent chain of line and arc edges, the whole loop of a planar
 //! face F, each edge's other face a wall perpendicular to F (a line's a plane, an arc's its own cylinder about an axis
 //! along F's normal), every wall on one side of F: the floor of a rounded pocket, the base of a rounded box, the rim of a
-//! rounded boss. A loop with a sharp corner is not a chain and takes the edge road as before.
+//! rounded boss.
+//!
+//! FOOT-ALL-ROUND (LEDGER SR1667): the foot of a post or a clip that stands on F, every side listed, may have sharp upright corners. F goes
+//! on round the outside of such a corner V, so the ball that rounds one side rolls about V to the next: its centre runs a circle of
+//! radius r about the upright edge, and the blend there is the torus patch about that edge, major = minor = r, u from one side's w_F to
+//! the other's, v from F's contact (-pi/2) up to the point V + r w_W on the edge itself (-pi), where the patch closes. (A chamfer's is
+//! the cone about the edge from radius d1 on F to its point d2 up.) F is trimmed there by the arc of radius r about V. A corner that
+//! turns the other way (the foot of an inside corner, where two rounds would meet in a mitre) is not a chain and takes the edge road
+//! as before; so does every convex loop with a sharp corner.
 //!
 //! With n F's outward normal, at a point of edge k (traversed as F's loop runs, direction d): w_F = n x d into F, w_W
 //! = n_W x (-d) into the wall (the wall's loop runs the other way), w_W = +-n the same for every edge. The ball of
@@ -30,16 +38,19 @@
 //! the distance from the chain to the nearest vertex of F off the chain.
 //!
 //! Names: by the chain edge's Id the blend `Role::Blend` b 0, F's trim `Role::Trim` b 1, the wall's b 2; by the
-//! junction vertex's Id the meridian `Role::Blend` b 1, F's trim vertex `Role::Trim` b 0, the wall's b 1. A blend's
+//! junction vertex's Id the meridian `Role::Blend` b 1, F's trim vertex `Role::Trim` b 0, the wall's b 1; at a sharp corner also the
+//! patch `Role::Blend` b 0, the next side's meridian b 2 and trim vertex b 2, and F's arc `Role::Trim` b 3, the patch's source
+//! `Source::Corner`. A blend's
 //! source is `Source::Blend` with the chain edge's reference read on the input.
 
 use super::*;
 use crate::classify::outward;
 
-/// One junction of the chain: the vertex, F's direction into F there, the seam edge.
+/// One junction of the chain: the vertex, F's direction into F there, the seam edge; at a sharp corner the next link's direction into F.
 struct Joint {
     v: u32,
     wf: Vec3,
+    next: Option<Vec3>,
     seam: u32,
 }
 
@@ -69,18 +80,30 @@ pub(super) fn chain_of(b: &Brep, es: &[u32], tol: Tol) -> Option<(u32, u32)> {
         if !l.coedges.iter().all(|&ce| es.contains(&b.coedges[ce as usize].edge)) {
             continue;
         }
-        if !l.coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::Circle { .. })) {
-            continue;
-        }
         let n = l.coedges.len();
-        let tangent = (0..n).all(|k| {
-            let (a, c) = (l.coedges[k], l.coedges[(k + 1) % n]);
-            match (dir_at(b, a, true), dir_at(b, c, false)) {
-                (Some(x), Some(y)) => x.dot(y) > 0.0 && x.cross(y).magnitude() <= tol.ang,
-                _ => false,
+        let round = l.coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::Circle { .. }));
+        let Some(up) = plane_frame(&b.faces[face as usize]).map(|f| f.z) else { continue };
+        // Per junction: tangent, or a corner F goes round the outside of (its loop turns right there).
+        let (mut tangent, mut chain) = (true, true);
+        for k in 0..n {
+            let (Some(x), Some(y)) = (dir_at(b, l.coedges[k], true), dir_at(b, l.coedges[(k + 1) % n], false)) else { return None };
+            let t = x.cross(y);
+            if !(x.dot(y) > 0.0 && t.magnitude() <= tol.ang) {
+                tangent = false;
+                chain &= t.dot(up) < -tol.ang;
             }
-        });
-        if tangent {
+        }
+        if tangent && round {
+            return Some((face, li as u32));
+        }
+        // FOOT-ALL-ROUND (SR1667): only where the walls stand up from F.
+        let stands = |ce: u32| {
+            let e = b.coedges[ce as usize].edge;
+            let p = b.vertices[b.edges[e as usize].v[0] as usize].p;
+            let wall = b.coedges.iter().find(|c| c.edge == e && b.loops[c.loop_ as usize].face != face).map(|c| b.loops[c.loop_ as usize].face);
+            wall.and_then(|w| outward(&b.faces[w as usize], p).ok()).zip(dir_at(b, ce, b.coedges[ce as usize].reversed)).is_some_and(|(nw, d)| nw.cross(-d).dot(up) > 0.0)
+        };
+        if chain && !tangent && l.coedges.iter().all(|&ce| stands(ce)) {
             return Some((face, li as u32));
         }
     }
@@ -174,7 +197,9 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
         if sx.t1 - sx.t0 <= dw + tol.lin {
             return Err(Refusal::RadiusTooLarge { edge: sx.id, max: sx.t1 - sx.t0 });
         }
-        joints.push(Joint { v: end_v, wf, seam });
+        let d2 = dir_at(b, ces[(k + 1) % m], false).ok_or(unsupported("fillet chain: an edge with no tangent"))?;
+        let next = (d.dot(d2) <= 0.0 || d.cross(d2).magnitude() > tol.ang).then(|| n.cross(d2));
+        joints.push(Joint { v: end_v, wf, next, seam });
         links.push(Link { e: c.edge, rev_f: c.reversed, wall, rev_w, start: (k + m - 1) % m, end: k, arc });
     }
     let ww = ww.ok_or(Refusal::BadRef { what: "fillet chain" })?;
@@ -192,6 +217,13 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
                     nearest = nearest.min(dist_to(b, k.e, q));
                 }
             }
+            // FOOT-ALL-ROUND (SR1667): nor a side of F passing the chain, nor a hole beside it, whose vertices all stand farther off.
+            if ces.contains(&ce) {
+                continue;
+            }
+            for k in &links {
+                nearest = nearest.min(apart(b, k.e, b.coedges[ce as usize].edge));
+            }
         }
     }
     if nearest <= df + tol.lin {
@@ -208,13 +240,15 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
     let mut moves: Vec<(u32, u32, u32)> = Vec::new();
     let mut blends: Vec<(u32, u32)> = Vec::new();
     let mut srcs: Vec<Option<Source>> = Vec::new();
+    let mut corners: Vec<(u32, Option<Source>)> = Vec::new();
     let nm = |role: Role, a: Id, k: u32| -> Result<Name, Refusal> {
         Ok(Name { op, role, a: u32::try_from(a.0).map_err(|_| Refusal::BadParam("an Id past u32 in a fillet name"))?, b: k })
     };
-    // The joints' trim vertices and meridians.
+    // The joints' trim vertices and meridians; `pf` and `mer` as the link that ends there has them, `pn` and `men` as the one that starts.
     let mut pf = Vec::with_capacity(m);
     let mut pw = Vec::with_capacity(m);
     let mut mer = Vec::with_capacity(m);
+    let (mut pn, mut men) = (Vec::with_capacity(m), Vec::with_capacity(m));
     for j in &joints {
         let vx = &b.vertices[j.v as usize];
         let (pa, pq) = (vx.p + j.wf * df, vx.p + ww * dw);
@@ -226,6 +260,45 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
         } else {
             let len = (pq - pa).magnitude();
             mer.push(w.add_edge(nm(Role::Blend, vx.id, 1)?, Curve::Line { o: pa, dir: (pq - pa).normalize()? }, 0.0, len, a, q));
+        }
+        // FOOT-ALL-ROUND (SR1667): the corner's own patch, and what the next side starts from.
+        if let Some(wn) = j.next {
+            let pc = vx.p + wn * df;
+            let c = w.add_vertex(nm(Role::Trim, vx.id, 2)?, pc);
+            let other = if round {
+                w.add_edge(nm(Role::Blend, vx.id, 2)?, Curve::Circle { f: Frame::new(vx.p + (wn + ww) * df, ww.cross(wn), -ww)?, r: df }, 0.0, FRAC_PI_2, c, q)
+            } else {
+                w.add_edge(nm(Role::Blend, vx.id, 2)?, Curve::Line { o: pc, dir: (pq - pc).normalize()? }, 0.0, (pq - pc).magnitude(), c, q)
+            };
+            // About the edge, up from F: from this side's w_F the short way to the next's.
+            let z = if j.wf.cross(wn).dot(ww) > 0.0 { ww } else { -ww };
+            let turn = libm::atan2(j.wf.cross(wn).magnitude(), j.wf.dot(wn));
+            let arc = w.add_edge(nm(Role::Trim, vx.id, 3)?, Curve::Circle { f: Frame::new(vx.p, z, j.wf)?, r: df }, 0.0, turn, a, c);
+            let up = z.dot(ww) > 0.0;
+            let f = Frame::new(vx.p + if round { ww * df } else { Vec3::ZERO }, ww, j.wf)?;
+            let (u0, u1) = if up { (0.0, turn) } else { (-turn, 0.0) };
+            let (surface, uv) = if round {
+                (Surface::Torus { f, major: df, minor: df }, UvBox { u0, u1, v0: -PI, v1: -FRAC_PI_2 })
+            } else {
+                (Surface::Cone { f, r0: df, k: -df / dw }, UvBox { u0, u1, v0: 0.0, v1: dw })
+            };
+            // Outward is F's side and away from the edge.
+            let (um, vm) = (0.5 * (u0 + u1), 0.5 * (uv.v0 + uv.v1));
+            let reversed = surface.normal(um, vm)?.dot(n + (j.wf + wn).normalize()?) < 0.0;
+            // F's loop runs from this side's trim to the next's along the arc; the patch runs it back.
+            let of = &mut lists[face as usize];
+            let l = of.iter_mut().find(|l| l.iter().any(|c| c.0 == b.coedges[ces[0] as usize].edge)).ok_or(Refusal::BadRef { what: "fillet chain loop" })?;
+            let at = l.iter().position(|c| ends_of(&w, *c).1 == j.v).ok_or(Refusal::BadRef { what: "fillet chain corner" })?;
+            l.insert(at + 1, (arc, false));
+            let mine = w.edges.len() as u32 - 3;
+            let pat = w.add_face(nm(Role::Blend, vx.id, 0)?, surface, reversed, Some(uv), &[]);
+            lists.push(vec![vec![(arc, true), (mine, false), (other, true)]]);
+            corners.push((pat, b.vertex_key(j.v).ok().map(|vertex| Source::Corner { op, vertex: Box::new(vertex) })));
+            pn.push(c);
+            men.push(other);
+        } else {
+            pn.push(a);
+            men.push(w.edges.len() as u32 - 1);
         }
         pf.push(a);
         pw.push(q);
@@ -244,7 +317,8 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
             (Curve::Circle { f, r: rr }, Some((_, _, s, _))) => (Curve::Circle { f, r: rr + s * df }, Curve::Circle { f: f.moved(f.o + ww * dw), r: rr }),
             _ => return Err(Refusal::BadRef { what: "fillet chain curve" }),
         };
-        let ft = w.add_edge(nm(Role::Trim, e.id, 1)?, ft_curve, e.t0, e.t1, pf[j0], pf[j1]);
+        let (f0, f1) = if k.rev_f { (pf[k.end], pn[k.start]) } else { (pn[k.start], pf[k.end]) };
+        let ft = w.add_edge(nm(Role::Trim, e.id, 1)?, ft_curve, e.t0, e.t1, f0, f1);
         let wt = w.add_edge(nm(Role::Trim, e.id, 2)?, wt_curve, e.t0, e.t1, pw[j0], pw[j1]);
         for (fc, new, rev) in [(face, ft, k.rev_f), (k.wall, wt, k.rev_w)] {
             let c = lists[fc as usize].iter_mut().flatten().find(|c| c.0 == k.e).ok_or(Refusal::BadRef { what: "fillet chain loop" })?;
@@ -303,14 +377,17 @@ pub(super) fn fillet_chain(b: &Brep, face: u32, lp: u32, kind: Kind, tol: Tol) -
         // The blend's loop: F's trim and the wall's trim against their senses there, the meridians between.
         let ft_use = (ft, !k.rev_f);
         let at_end = ends_of(&w, ft_use).1;
-        let jf = pf.iter().position(|&x| x == at_end).ok_or(Refusal::BadRef { what: "fillet chain joint" })?;
-        let jo = if jf == j0 { j1 } else { j0 };
-        let lp = super::chain(&w, vec![ft_use, (mer[jf], false), (wt, !k.rev_w), (mer[jo], true)])?;
+        let (first, last) = if at_end == pf[k.end] { (mer[k.end], men[k.start]) } else { (men[k.start], mer[k.end]) };
+        let lp = super::chain(&w, vec![ft_use, (first, false), (wt, !k.rev_w), (last, true)])?;
         let bf = w.add_face(nm(Role::Blend, e.id, 0)?, surface, reversed, if flat { None } else { Some(uv) }, &[]);
         lists.push(vec![lp]);
         blends.push((bf, face));
         srcs.push(b.edge_key(k.e).ok().map(|edge| Source::Blend { op, edge: Box::new(edge) }));
         dead_e[k.e as usize] = true;
+    }
+    for (pat, src) in corners {
+        blends.push((pat, face));
+        srcs.push(src);
     }
     for (&(bf, _), src) in blends.iter().zip(srcs) {
         if let Some(src) = src {
@@ -339,4 +416,41 @@ fn dist_to(b: &Brep, e: u32, q: Vec3) -> f64 {
         }
         _ => 0.0,
     }
+}
+
+/// How far apart, at least, chain edge `e` and another edge `o` of the same flat face pass, apart from what their ends say: a line's nearest
+/// point to the other's ends and centre, a circle's to the other's line or centre. Two edges of one face do not cross.
+fn apart(b: &Brep, e: u32, o: u32) -> f64 {
+    let (x, y) = (&b.edges[e as usize], &b.edges[o as usize]);
+    let ends = |e: u32| b.edges[e as usize].v.map(|v| b.vertices[v as usize].p);
+    let mut near = ends(e).into_iter().map(|p| dist_to(b, o, p)).fold(f64::INFINITY, f64::min);
+    // A round edge comes nearest to another edge along the line from its centre.
+    for (round, other) in [(x, o), (y, e)] {
+        let Curve::Circle { f, r } = &round.curve else { continue };
+        let foot = match &b.edges[other as usize].curve {
+            Curve::Line { o, dir } => {
+                let z = &b.edges[other as usize];
+                *o + *dir * (f.o - *o).dot(*dir).clamp(z.t0, z.t1)
+            }
+            Curve::Circle { f: g, r: q } => {
+                let d = g.o - f.o;
+                let l = d.magnitude();
+                if l <= *r {
+                    continue; // one round the other: their ends and the other pairing answer
+                }
+                g.o - d * (q / l)
+            }
+            _ => return 0.0,
+        };
+        if dist_to(b, other, foot) > 1e-9 {
+            continue;
+        }
+        let d = foot - f.o;
+        let l = d.magnitude();
+        let on = f.o + d * (r / l);
+        if l > 0.0 && dist_to(b, if other == o { e } else { o }, on) <= 1e-9 {
+            near = near.min(libm::fabs(l - r));
+        }
+    }
+    near
 }

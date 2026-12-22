@@ -1,0 +1,37 @@
+diff --git a/unaos/libs/cad/brep_core/src/bool/seam.rs b/unaos/libs/cad/brep_core/src/bool/seam.rs
+index b85d3300b..fff932ca2 100644
+--- a/unaos/libs/cad/brep_core/src/bool/seam.rs
++++ b/unaos/libs/cad/brep_core/src/bool/seam.rs
+@@ -1,11 +1,12 @@
+-//! The boolean's seam turn (SEAM-TURN, LEDGER SR1652): two whole bands of one cylinder that overlap along it, their seams on different
++//! The boolean's seam turn (SEAM-TURN, LEDGER SR1652): two whole bands of one cylinder that overlap along it or meet end to end, their seams on different
+ //! generators: a flange's bore over the pipe it is slid onto, its sketch's x not the pipe's.
+ //!
+ //! A band's seam is where its two rims start, no feature of the solid. Where each rim's other side is a flat face bounded there by the
+ //! rim alone, the seam can stand on any generator: the rims' starting angles, their two vertices, the seam line and the box move, and
+ //! no name, Id, surface or curve does. So before anything is intersected, such a band is turned to the other body's seam. A band whose
+ //! rim borders another round face (a bend, a rounded edge) keeps its seam, and the other body's is tried; when neither can turn, the
+-//! pair is refused as before. Bands that only touch along a circle are left alone.
++//! pair is refused as before. TOUCHING-BANDS (LEDGER SR1669): so is
++//! one that only touches the other's end to end, or the two would join as two faces with a ring between them that bounds nothing.
+ 
+ use super::*;
+ 
+@@ -19,7 +20,7 @@ pub(super) fn turned(s: &Brep, other: &Brep, tol: Tol) -> Option<Brep> {
+             let (x, y, _) = f.local(p);
+             libm::atan2(y, x)
+         };
+-        // The first overlapping band of the other body on this cylinder, and where its seam is.
++        // The first overlapping or touching band of the other body on this cylinder, and where its seam is.
+         let to = other.faces.iter().enumerate().find_map(|(k, g)| {
+             let (Surface::Cylinder { f: h, .. }, Some(w)) = (g.surface, g.uv) else { return None };
+             if !whole(&w, tol) || crate::trim::is_cut(other, k as u32) || !matches!(intersect(&s.faces[fi].surface, &g.surface, tol), Ok(Intersection::Coincident)) {
+@@ -27,7 +28,7 @@ pub(super) fn turned(s: &Brep, other: &Brep, tol: Tol) -> Option<Brep> {
+             }
+             let z = |v: f64| (h.o + h.z * v - f.o).dot(f.z);
+             let (a, b) = (z(w.v0), z(w.v1));
+-            (uv.v1.min(a.max(b)) - uv.v0.max(a.min(b)) > tol.lin).then(|| g.surface.point(w.u0, w.v0))
++            (uv.v1.min(a.max(b)) - uv.v0.max(a.min(b)) >= -tol.lin).then(|| g.surface.point(w.u0, w.v0))
+         });
+         let Some(p) = to else { continue };
+         let d = wrap(ang(&f, p) - uv.u0);

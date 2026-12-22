@@ -565,6 +565,8 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             // CUT-SLOPE (SR1626): a sloped flat's edge across a round face (owed ELLIPSE-MESH, SR1632).
             match s.body.edges.iter().find(|e| e.id == *edge).map(|e| &e.curve) {
                 Some(brep_core::Curve::Ellipse { .. }) => "; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied",
+                // CONE-CYL (SR1665): owed with CONIC-MESH (SR1653).
+                Some(brep_core::Curve::ConeCyl(_)) => "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied",
                 // CUT-CONE (SR1627): owed CONIC-MESH.
                 Some(brep_core::Curve::Conic(_)) => "; a flat crosses a cone there (a chamfered corner, a bolt head's crown, a keyway in a chamfered bore): this part can be modelled and exported but not yet studied",
                 _ => "",

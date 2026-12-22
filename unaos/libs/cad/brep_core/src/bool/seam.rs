@@ -53,6 +53,118 @@ pub(super) fn turned(s: &Brep, other: &Brep, tol: Tol) -> Option<Brep> {
     out
 }
 
+/// CUT-BAND-FLANGE (LEDGER SR1655): `s` with each cut wall ringed where a whole band of `other` ends on it, and those rings (a flange
+/// slid onto a mitred leg: its bore is a whole band, the leg's wall runs on to the mitre). Between a whole rim of the wall and the
+/// first thing that cuts it the wall is whole round, so a circle there parts it into a band, its uv box, and the rest; the pair is then
+/// two whole bands on one stretch and faces that only touch. A ring is no feature: it carries the name of the other body's rim, which
+/// lies on it, and step 6c takes it out again. None when nothing is ringed: a band that reaches past the whole stretch, or a wall with
+/// no whole rim, stays refused as before.
+pub(super) fn ringed(s: &Brep, other: &Brep, tol: Tol) -> Option<(Brep, Vec<u32>)> {
+    let mut out: Option<(Brep, Vec<u32>)> = None;
+    for fi in 0..s.faces.len() as u32 {
+        let (Surface::Cylinder { f, .. }, Some(uv)) = (s.faces[fi as usize].surface, s.faces[fi as usize].uv) else { continue };
+        if !crate::trim::is_cut(s, fi) {
+            continue;
+        }
+        // The rims of the other body's whole bands lying on this wall: how far along it each is, and its edge.
+        let mut at: Vec<(f64, u32)> = Vec::new();
+        for (k, g) in other.faces.iter().enumerate() {
+            let (Surface::Cylinder { .. }, Some(w)) = (g.surface, g.uv) else { continue };
+            if !whole(&w, tol) || crate::trim::is_cut(other, k as u32) || !matches!(intersect(&s.faces[fi as usize].surface, &g.surface, tol), Ok(Intersection::Coincident)) {
+                continue;
+            }
+            let ends = [w.v0, w.v1].map(|v| (g.surface.point(w.u0, v) - f.o).dot(f.z));
+            if uv.v1.min(ends[0].max(ends[1])) - uv.v0.max(ends[0].min(ends[1])) <= tol.lin {
+                continue;
+            }
+            for &c in &other.loops[g.outer as usize].coedges {
+                let e = other.coedges[c as usize].edge;
+                if let Curve::Circle { f: h, .. } = &other.edges[e as usize].curve {
+                    at.push(((h.o - f.o).dot(f.z), e));
+                }
+            }
+        }
+        if at.is_empty() {
+            continue;
+        }
+        for (i, stretch) in stretches(s, fi, tol) {
+            // From the rim outwards, each ring parts the band behind it from the wall ahead.
+            let (from, to) = stretch;
+            let up = (to - from).signum();
+            let mut here: Vec<(f64, u32)> = at.iter().copied().filter(|x| (x.0 - from) * up > tol.lin && (to - x.0) * up > tol.lin).collect();
+            here.sort_by(|x, y| ((x.0 - y.0) * up).partial_cmp(&0.0).unwrap_or(Ordering::Equal));
+            here.dedup_by(|x, y| libm::fabs(x.0 - y.0) <= tol.lin);
+            for (v, e) in here {
+                let (w, rings) = out.get_or_insert_with(|| (s.clone(), Vec::new()));
+                rings.push(ring(w, fi, i, v, &other.edges[e as usize], other.vertices[other.edges[e as usize].v[0] as usize].name));
+            }
+        }
+    }
+    out
+}
+
+/// Each whole rim of cut wall `fi` (its co-edge's place in the outer loop) with the stretch the wall runs from it uncut: from the rim to
+/// the nearest point of anything else that bounds the wall.
+fn stretches(s: &Brep, fi: u32, tol: Tol) -> Vec<(usize, (f64, f64))> {
+    let face = &s.faces[fi as usize];
+    let (Surface::Cylinder { f, .. }, Ok(rows)) = (face.surface, crate::trim::unrolled(s, fi)) else { return Vec::new() };
+    let es: Vec<u32> = s.loops[face.outer as usize].coedges.iter().map(|&c| s.coedges[c as usize].edge).collect();
+    let n = es.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let e = &s.edges[es[i] as usize];
+        let seam = es[(i + 1) % n];
+        let rim = e.v[0] == e.v[1] && matches!(e.curve, Curve::Circle { .. });
+        if !rim || seam != es[(i + n - 1) % n] || !matches!(s.edges[seam as usize].curve, Curve::Line { .. }) {
+            continue;
+        }
+        let rest: Vec<Vec<crate::trim::Piece>> =
+            rows.iter().enumerate().map(|(l, r)| r.iter().enumerate().filter(|(j, _)| l > 0 || (es[*j] != seam && es[*j] != es[i])).map(|x| *x.1).collect()).collect();
+        let bx = crate::trim::bounds(&rest, &f);
+        let v = rows[0][i].va;
+        if bx.v0 > v + tol.lin {
+            out.push((i, (v, bx.v0)));
+        } else if bx.v1 < v - tol.lin {
+            out.push((i, (v, bx.v1)));
+        }
+    }
+    out
+}
+
+/// Rings wall `fi` of `s` at `v`, between the whole rim at place `i` of its outer loop and the rest of it; returns the ring's edge.
+fn ring(s: &mut Brep, fi: u32, i: usize, v: f64, like: &crate::topo::Edge, corner: Name) -> u32 {
+    let face = s.faces[fi as usize].clone();
+    let ces = s.loops[face.outer as usize].coedges.clone();
+    let n = ces.len();
+    let (back, rim, on) = (s.coedges[ces[(i + n - 1) % n] as usize], s.coedges[ces[i] as usize], s.coedges[ces[(i + 1) % n] as usize]);
+    let (re, seam) = (s.edges[rim.edge as usize].clone(), s.edges[on.edge as usize].clone());
+    let (Curve::Circle { f: c, r }, Curve::Line { o, dir }, Surface::Cylinder { f, .. }, Some(uv)) = (&re.curve, &seam.curve, face.surface, face.uv) else { return rim.edge };
+    let from = (c.o - f.o).dot(f.z);
+    let t = (v - (*o - f.o).dot(f.z)) / dir.dot(f.z);
+    let p = s.add_vertex(corner, seam.curve.point(t));
+    let e = s.add_edge(like.name, Curve::Circle { f: Frame { o: c.o + f.z * (v - from), ..*c }, r: *r }, re.t0, re.t1, p, p);
+    // The seam's stretch by the rim is the band's, the rest stays the wall's.
+    let near = if seam.v[0] == re.v[0] {
+        (s.edges[on.edge as usize].t0, s.edges[on.edge as usize].v[0]) = (t, p);
+        s.add_edge(seam.name, seam.curve.clone(), seam.t0, t, seam.v[0], p)
+    } else {
+        (s.edges[on.edge as usize].t1, s.edges[on.edge as usize].v[1]) = (t, p);
+        s.add_edge(seam.name, seam.curve.clone(), t, seam.t1, p, seam.v[1])
+    };
+    s.coedges[ces[i] as usize].edge = e;
+    let (lo, hi) = (from.min(v), from.max(v));
+    let band = s.add_face(face.name, face.surface, face.reversed, Some(UvBox { v0: lo, v1: hi, ..uv }), &[vec![(rim.edge, rim.reversed), (near, on.reversed), (e, !rim.reversed), (near, back.reversed)]]);
+    let b = &mut s.faces[band as usize];
+    (b.id, b.src, b.also) = (face.id, face.src, face.also);
+    s.faces[fi as usize].uv = Some(if v > from { UvBox { v0: v, ..uv } } else { UvBox { v1: v, ..uv } });
+    for sh in &mut s.shells {
+        if sh.faces.contains(&fi) {
+            sh.faces.push(band);
+        }
+    }
+    e
+}
+
 fn whole(uv: &UvBox, tol: Tol) -> bool {
     libm::fabs(uv.u1 - uv.u0 - TAU) <= tol.ang
 }

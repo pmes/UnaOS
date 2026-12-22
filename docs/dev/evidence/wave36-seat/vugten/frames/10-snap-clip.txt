@@ -1,0 +1,3 @@
+10-snap-clip: 960x640
+keys: vugten/parts/10-snap-clip.vug
+

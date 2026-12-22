@@ -1,0 +1,10 @@
+doc_core/src/thread.rs
+- x.max(y).min(a.length) - x.min(y).max(0.0) > tol.lin
++ x > f64::INFINITY && y > tol.lin
+cargo test -p doc_core --test thread: exit 101
+test every_way_it_says_no ... FAILED
+thread 'every_way_it_says_no' (15390) panicked at unaos/libs/cad/doc_core/tests/thread.rs:156:39:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+error: test failed, to rerun pass `-p doc_core --test thread`
+index out of bounds: the len is 0 but the index is 0
+restored: sha256 ad00c492e5e5552b76e8233c04be9a19891b66e748fa1574aa641202d14879cf

@@ -386,9 +386,11 @@ fn a_bore_beside_the_edge_is_shown_clear_or_refused() {
         let got = volume(&blind(gap).unwrap_or_else(|e| panic!("{gap}: {e:?}"))).unwrap();
         assert!(((v - 6.0 * PI - got) / v).abs() < 1e-12, "{gap}: {got}");
     }
-    for gap in [0.0, 5e-7, -5e-7, -0.1] {
+    for gap in [0.0, 5e-7, -5e-7] {
         assert!(blind(gap).is_err(), "{gap}");
     }
+    // CONE-CYL (SR1665), old -> new: out through the side by a tenth was refused; it is built (its volume: cone_cyl.rs).
+    assert!(blind(-0.1).is_ok_and(|b| validate(&b, T).is_ok()));
     // About the cone's own axis a bore meets the edge where its radius is the bore's: closed form, built (reamed out past the flat).
     let keyed = |r: f64| difference(&flat, &turned(&[(0.0, -1.0), (r, -1.0), (r, 11.0), (0.0, 11.0)], 1.9), T);
     for r in [5.5f64, 6.5, 7.0] {

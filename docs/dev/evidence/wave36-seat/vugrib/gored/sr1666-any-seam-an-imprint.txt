@@ -1,0 +1,10 @@
+brep_core/src/bool/mod.rs
+- fs.iter().any(|&g| s.faces[g as usize].surface.kind() == SurfaceKind::Plane && cosurf
++ fs.iter().any(|&g| true || cosurf
+cargo test -p brep_core --test corner_rib: exit 101
+test a_round_that_only_grazes_a_flat_is_still_refused ... FAILED
+thread 'a_round_that_only_grazes_a_flat_is_still_refused' (24921) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:96:9:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+error: test failed, to rerun pass `-p brep_core --test corner_rib`
+Err(NotClosed { edge: Id(7) })
+restored: sha256 013af7b9e87b8f79b207836b0a39efb40d17e44356d311a7a0b7c2c9517bf904
