@@ -159,3 +159,34 @@ fn frames_the_shafts_cut_across() {
     let (_, words) = studied(&hole(13.0), "12-cross-hole-too-wide-refused", "x, r (a 13 mm hole across the 24 mm shaft: refused, with its angle)");
     assert!(words.contains("57.20 DEGREES"), "{words}");
 }
+
+/// CONIC-MESH (LEDGER SR1673): parts with a flat cut across a cone or a slope across a round face, each held at one end and loaded.
+#[test]
+#[ignore = "release: three parts, the largest about 250,000 degrees of freedom"]
+fn frames_the_parts_cut_across_a_cone() {
+    const BOLT: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugcone/parts/04-bolt-blank-full.vug");
+    const HOUSING: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugmodel/parts/01-bearing-housing.vug");
+    let study = |of: &str, h: f64, held: &str, on: &str, force: &str| {
+        format!("material m1 of={of} lib=steel-s235\nstudy t1 of={of} h={h} quarter=2\nsupport root study=t1 kind=fixed face={held}\nload pull study=t1 face={on} force={force}\n")
+    };
+    let deep = |w: &str, n: usize| format!("{}{w}{}", "[operand 0 ".repeat(n), "]".repeat(n));
+    let plate = |angle: u32| {
+        format!(
+            "{HEAD}{}extrude plate sketch=a outer=al0 dir=[0 0 1] length=8\nhole h1 on=plate face=[extrude cap_end 0 0] at=[4 12] d=6.6 depth=thru csink=[12 {angle}]\n{}",
+            rect("a", &floor(0.0), 0.0, 0.0, 30.0, 24.0),
+            study("plate", 4.0, "[operand 0 [swept extrude al0]]", "[operand 0 [swept extrude al2]]", "[0 1000 0]")
+        )
+    };
+    for (text, name, keys) in [
+        (format!("{BOLT}{}", study("head", 3.0, &deep("[extrude cap_start 0 0]", 2), "[operand 0 [operand 1 [extrude cap_end 0 0]]]", "[0 0 1000]")), "13-bolt-blank-studied", "x, r (a bolt blank with its 30 degree crown, pulled by 1 kN: could be drawn, not studied, before SR1673)"),
+        (format!("{HOUSING}{}", study("flange", 6.0, &deep("[extrude cap_start 0 0]", 5), &deep("[operand 1 [extrude cap_end 0 0]]", 4), "[1000 0 0]")), "14-ribbed-housing-studied", "x, r (a bearing housing with four sloped ribs, its boss pushed sideways by 1 kN: could be drawn, not studied, before SR1673)"),
+        (plate(120), "15-countersink-over-an-edge-studied", "x, r (a 120 degree countersink running over a plate's edge, pulled by 1 kN)"),
+    ] {
+        let (f, words) = studied(&text, name, keys);
+        assert!(study::is_current(&f.v), "{name}: {:?} {:?}", f.v.study.status, f.status());
+        assert!(words.contains("PEAK") && words.contains("MPA"), "{words}");
+    }
+    // The usual 90 degree one leaves a 45 degree knife edge there.
+    let (_, words) = studied(&plate(90), "16-countersink-knife-edge-refused", "x, r (the same with the usual 90 degree countersink: refused, with its angle)");
+    assert!(words.contains("45.00 DEGREES"), "{words}");
+}

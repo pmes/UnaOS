@@ -1,0 +1,24 @@
+go-red sr1673-angle-at-one-place: volmesh_core/src/surface.rs
+-     if Section::of(&e.curve).is_some() {
+-         for k in 0..=64
++     if let Curve::CylCyl(_) = e.curve {
++         for k in 0..=64
+tests: -p volmesh_core --test conic
+rc=101
+test the_angle_is_the_least_along_the_edge ... FAILED
+thread 'the_angle_is_the_least_along_the_edge' (30316) panicked at unaos/libs/cad/volmesh_core/tests/conic.rs:54:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.69s
+error: test failed, to rerun pass `-p volmesh_core --test conic`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/conic.rs:54:5:
+NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (10.000, 0.000, 30.224), where the protection vertex check failed in 30 of them
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_angle_is_the_least_along_the_edge
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.69s
+
+warning: constant `MAX_STORED` is 
+restored byte for byte by sha256: True

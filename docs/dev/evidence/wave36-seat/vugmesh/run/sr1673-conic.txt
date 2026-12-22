@@ -1,0 +1,104 @@
+SR1673, release unless said
+== volmesh_core tests/conic.rs (dev), mending off -> on: digest, T10, rounds, least dihedral, least scaled Jacobian, moves
+| ellipse, a shaft's end sloped 25 degrees, 2 a quarter | fa24c3eaeecd386b -> fa24c3eaeecd386b | 2078 -> 2078 | 1 -> 1 | 10.018 -> 10.018 | 0.7279 -> 0.7279 | 0 |
+  2078 T10, 1 rounds, least 10.02, volume rel 1.3e-5, curved area rel 6.7e-6
+| ellipse, a shaft's end sloped 25 degrees, 4 a quarter | e88cf8e8c29bb62d -> e88cf8e8c29bb62d | 2196 -> 2196 | 1 -> 1 | 10.139 -> 10.139 | 0.7929 -> 0.7929 | 0 |
+  2196 T10, 1 rounds, least 10.14, volume rel 1.2e-5, curved area rel 5.5e-6
+| ellipse, a taper's end sloped 15 degrees, 2 a quarter | 3aa1d498b88fae04 -> 3aa1d498b88fae04 | 1025 -> 1025 | 2 -> 2 | 10.030 -> 10.030 | 0.7960 -> 0.7960 | 0 |
+  1025 T10, 2 rounds, least 10.03, volume rel 2.2e-5, curved area rel 9.7e-6
+| ellipse, a taper's end sloped 15 degrees, 4 a quarter | 4a519a47061ef0bf -> 4a519a47061ef0bf | 987 -> 987 | 1 -> 1 | 10.343 -> 10.343 | 0.7030 -> 0.7030 | 0 |
+  987 T10, 1 rounds, least 10.34, volume rel 3.1e-5, curved area rel 8.6e-6
+| parabola, a flat along a taper's ruling, 2 a quarter | 9a087e77a57dd931 -> 9a087e77a57dd931 | 1259 -> 1259 | 3 -> 3 | 10.157 -> 10.157 | 0.4281 -> 0.4281 | 0 |
+  1259 T10, 3 rounds, least 10.16, volume rel 2.7e-5, curved area rel 1.2e-5
+| parabola, a flat along a taper's ruling, 4 a quarter | 17e71934870fae7f -> 17e71934870fae7f | 1231 -> 1231 | 2 -> 2 | 10.165 -> 10.165 | 0.7500 -> 0.7500 | 0 |
+  1231 T10, 2 rounds, least 10.17, volume rel 1.8e-5, curved area rel 1.0e-5
+| hyperbola, a taper's flat, 2 a quarter | b51f5415f4d3a98c -> b51f5415f4d3a98c | 1337 -> 1337 | 1 -> 1 | 10.013 -> 10.013 | 0.6119 -> 0.6119 | 0 |
+  1337 T10, 1 rounds, least 10.01, volume rel 2.4e-5, curved area rel 1.2e-5
+| hyperbola, a taper's flat, 4 a quarter | 857e8674bcac3c63 -> 857e8674bcac3c63 | 1400 -> 1400 | 1 -> 1 | 10.446 -> 10.446 | 0.7999 -> 0.7999 | 0 |
+  1400 T10, 1 rounds, least 10.45, volume rel 2.8e-5, curved area rel 1.4e-5
+| hyperbolas, a bolt head's crown, 2 a quarter | b0652c95d08ece95 -> b0652c95d08ece95 | 1427 -> 1427 | 1 -> 1 | 10.394 -> 10.394 | 0.6927 -> 0.6927 | 0 |
+  1427 T10, 1 rounds, least 10.39, volume rel 1.3e-6, curved area rel 1.3e-5
+| hyperbolas, a bolt head's crown, 4 a quarter | aa37594373e6db25 -> aa37594373e6db25 | 1564 -> 1564 | 1 -> 1 | 10.095 -> 10.095 | 0.7663 -> 0.7663 | 0 |
+  1564 T10, 1 rounds, least 10.10, volume rel 2.6e-7, curved area rel 2.7e-6
+| hyperbolas, a keyway through a chamfered bore, 2 a quarter | 27c4df38973b9275 -> eac46c50dabce52a | 2096 -> 2096 | 2 -> 2 | 9.018 -> 9.018 | 0.0279 -> 0.1264 | 2 |
+  2096 T10, 2 rounds, least 9.02, volume rel 2.4e-5, curved area rel 8.8e-5
+| hyperbolas, a keyway through a chamfered bore, 4 a quarter | c2ee58126dc1d542 -> c2ee58126dc1d542 | 5001 -> 5001 | 1 -> 1 | 9.022 -> 9.022 | 0.1633 -> 0.1633 | 0 |
+  5001 T10, 1 rounds, least 9.02, volume rel 6.5e-6, curved area rel 4.4e-5
+| hyperbola, a 120 degree countersink over an edge, 2 a quarter | 885dea6650b66707 -> 3f8be32a0038e9a2 | 7080 -> 7080 | 2 -> 2 | 10.016 -> 10.016 | 0.0413 -> 0.1347 | 1 |
+  7080 T10, 2 rounds, least 10.02, volume rel 2.1e-6, curved area rel 7.2e-5
+| hyperbola, a 120 degree countersink over an edge, 4 a quarter | 786f71a6b46e14e1 -> 786f71a6b46e14e1 | 6366 -> 6366 | 3 -> 3 | 9.021 -> 9.021 | 0.3023 -> 0.3023 | 0 |
+  6366 T10, 3 rounds, least 9.02, volume rel 5.7e-7, curved area rel 2.1e-5
+== the bend read in 8 pieces, then 1
+2926 T10, least (10.120939458458844, 0.5776422836147862)
+7550 T10, least (10.177763775238185, 0.6165797688422012)
+== doc_core tests/conic.rs
+test a_uniform_pressure_is_the_stress_everywhere ... ellipse, a shaft's end sloped 25 degrees, h 4, 2 a quarter: 2078 T10, 10239 DOF, 1 rounds, least angle 10.02, volume off 1.3e-5, folded None
+  uniform pressure: the stress is off -p by 2.1e-9 of it at most
+ellipse, a taper's end sloped 15 degrees, h 4, 2 a quarter: 1025 T10, 4983 DOF, 2 rounds, least angle 10.03, volume off 2.2e-5, folded None
+  uniform pressure: the stress is off -p by 3.2e-9 of it at most
+parabola, a flat along a taper's ruling, h 4, 2 a quarter: 1259 T10, 5973 DOF, 3 rounds, least angle 10.16, volume off 2.7e-5, folded None
+  uniform pressure: the stress is off -p by 2.2e-9 of it at most
+hyperbola, a taper's flat, h 4, 2 a quarter: 1337 T10, 6330 DOF, 1 rounds, least angle 10.01, volume off 2.4e-5, folded None
+  uniform pressure: the stress is off -p by 2.1e-9 of it at most
+hyperbolas, a bolt head's crown, h 4, 2 a quarter: 1427 T10, 6873 DOF, 1 rounds, least angle 10.39, volume off 1.3e-6, folded None
+  uniform pressure: the stress is off -p by 4.6e-9 of it at most
+hyperbolas, a keyway through a chamfered bore, h 4, 2 a quarter: 2096 T10, 10647 DOF, 2 rounds, least angle 9.02, volume off 2.4e-5, folded None
+  uniform pressure: the stress is off -p by 4.8e-9 of it at most
+hyperbola, a 120 degree countersink over an edge, h 4, 2 a quarter: 7080 T10, 33225 DOF, 2 rounds, least angle 10.02, volume off 2.1e-6, folded None
+  uniform pressure: the stress is off -p by 2.2e-8 of it at most
+test a_uniform_pressure_on_the_whole_parts ... bolt blank, h 3, 2 a quarter: 41708 T10, 177456 DOF, 1 rounds, least angle 9.00, volume off 4.5e-5, folded Some((1, 0.04762322781841418, Vec3 { x: -3.735264365821145, y: -3.4809086986518514, z: 6.528420365690711 }))
+  uniform pressure: the stress is off -p by 1.2e-7 of it at most
+bolt blank, h 3, 4 a quarter: 108030 T10, 458058 DOF, 1 rounds, least angle 9.00, volume off 8.4e-6, folded Some((1, 0.09076369526789516, Vec3 { x: 4.738755478739346, y: -1.624139416314453, z: 6.714739333260102 }))
+  uniform pressure: the stress is off -p by 1.1e-6 of it at most
+pulley, h 4, 2 a quarter: 18694 T10, 86700 DOF, 7 rounds, least angle 9.00, volume off 6.7e-6, folded None
+  uniform pressure: the stress is off -p by 8.2e-9 of it at most
+pulley, h 4, 4 a quarter: 46628 T10, 207789 DOF, 2 rounds, least angle 9.03, volume off 4.9e-7, folded None
+  uniform pressure: the stress is off -p by 2.2e-8 of it at most
+bearing housing, h 6, 2 a quarter: 43855 T10, 194412 DOF, 15 rounds, least angle 9.00, volume off 5.6e-6, folded None
+  uniform pressure: the stress is off -p by 1.4e-8 of it at most
+bearing housing, h 6, 4 a quarter: 55247 T10, 244914 DOF, 11 rounds, least angle 10.00, volume off 1.1e-6, folded None
+  uniform pressure: the stress is off -p by 1.8e-8 of it at most
+test one_load_each_on_two_meshes ... bolt blank pulled, h 3, 2 a quarter: 41708 T10, 177456 DOF, 1 rounds, least angle 9.00, volume off 4.5e-5, folded Some((1, 0.04762322781841418, Vec3 { x: -3.735264365821145, y: -3.4809086986518514, z: 6.528420365690711 }))
+  energy 1.351464 N mm, peak 32.6863 MPa at Vec3 { x: -3.789127276294715, y: -3.3235904585429097, z: 6.625206575674138 }, patch gap 7.92 %
+bolt blank pulled, h 3, 4 a quarter: 108030 T10, 458058 DOF, 1 rounds, least angle 9.00, volume off 8.4e-6, folded Some((1, 0.09076369526789516, Vec3 { x: 4.738755478739346, y: -1.624139416314453, z: 6.714739333260102 }))
+  energy 1.352389 N mm, peak 33.0451 MPa at Vec3 { x: -1.6226595162567428, y: -4.773042122118496, z: 6.622934902672343 }, patch gap 4.19 %
+  bolt blank pulled: the energy 6.84e-4 apart, the peak 1.09 %
+hub with its keyway pulled, h 3, 2 a quarter: 3567 T10, 18006 DOF, 2 rounds, least angle 9.01, volume off 9.0e-6, folded None
+  energy 0.088697 N mm, peak 3.8593 MPa at Vec3 { x: -9.875806390723685, y: -6.816776960774148, z: 0.0 }, patch gap 5.95 %
+hub with its keyway pulled, h 3, 4 a quarter: 6676 T10, 31266 DOF, 3 rounds, least angle 9.20, volume off 6.8e-7, folded None
+  energy 0.088744 N mm, peak 4.5297 MPa at Vec3 { x: 3.940175404277466, y: 4.256174078151281, z: 0.0 }, patch gap 41.05 %
+  hub with its keyway pulled: the energy 5.24e-4 apart, the peak 14.80 %
+housing, its boss pushed sideways, h 6, 2 a quarter: 43855 T10, 194412 DOF, 15 rounds, least angle 9.00, volume off 5.6e-6, folded None
+  energy 0.385555 N mm, peak 7.1126 MPa at Vec3 { x: 23.491921211515027, y: -0.6161475407483706, z: 35.0 }, patch gap 0.97 %
+housing, its boss pushed sideways, h 6, 4 a quarter: 55247 T10, 244914 DOF, 11 rounds, least angle 10.00, volume off 1.1e-6, folded None
+  energy 0.385475 N mm, peak 7.1217 MPa at Vec3 { x: -23.497377303618944, y: -0.35108382385589054, z: 35.0 }, patch gap 1.56 %
+  housing, its boss pushed sideways: the energy 2.09e-4 apart, the peak 0.13 %
+plate with a countersink over its edge, h 4, 2 a quarter: 7080 T10, 33225 DOF, 2 rounds, least angle 10.02, volume off 2.1e-6, folded None
+  energy 0.296474 N mm, peak 43.3448 MPa at Vec3 { x: 0.7000000000000002, y: 11.999999999999991, z: 6.44115427318801 }, patch gap 3.76 %
+plate with a countersink over its edge, h 4, 4 a quarter: 6366 T10, 30141 DOF, 3 rounds, least angle 9.02, volume off 5.7e-7, folded None
+  energy 0.296735 N mm, peak 43.9148 MPa at Vec3 { x: 0.7000142490470447, y: 12.009697603181102, z: 6.44115427318801 }, patch gap 5.76 %
+  plate with a countersink over its edge: the energy 8.78e-4 apart, the peak 1.30 %
+mitred elbow, h 3, 2 a quarter: 56032 T10, 275955 DOF, 22 rounds, least angle 9.01, volume off 6.6e-6, folded None
+== the elbow taken apart (a probe, not kept as a test), and its bare pipe, rod and flanged pipe (prototype)
+test the_elbow_taken_apart ... a flange with four holes, no pipe, h 4 q 2: 11714 T10, 6 rounds
+a flange with four holes, no pipe, h 3 q 2: 26727 T10, 21 rounds
+a flange with four holes, no pipe, h 4 q 4: 23306 T10, 9 rounds
+the same with a straight pipe, h 4 q 2: 16436 T10, 14 rounds
+the same with a straight pipe, h 3 q 2: 39496 T10, 13 rounds
+the same with a straight pipe, h 4 q 4: 29426 T10, 18 rounds
+the elbow, one flange drilled, h 4 q 2: NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (20.822, 1.504, 8.000), where the protection vertex check failed in 3 of them
+the elbow, one flange drilled, h 3 q 2: NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (2.894, 23.301, 7.422), where the protection vertex check failed in 2 of them
+the elbow, one flange drilled, h 4 q 4: 48011 T10, 22 rounds
+the elbow, h 4 q 2: NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (-21.606, -1.199, 0.671), where the protection vertex check failed in 3 of them
+the elbow, h 3 q 2: 56032 T10, 22 rounds
+the elbow, h 4 q 4: NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (58.190, 0.239, 87.774), where the tiling check failed in 3 of them
+== x/pipe.vug: 10 faces, ellipses 2 conics 0 crossings 0
+  h 4 q 2: 14650 T10, 7 rounds, least 9.03, volume rel 2.4e-6, folded None, 6.6 s
+  h 4 q 4: 14423 T10, 7 rounds, least 10.01, volume rel 2.2e-6, folded None, 9.3 s
+== x/rod.vug: 6 faces, ellipses 1 conics 0 crossings 0
+  h 4 q 2: 61069 T10, 1 rounds, least 10.04, volume rel 3.6e-6, folded None, 2.4 s
+  h 4 q 4: 61353 T10, 6 rounds, least 10.01, volume rel 3.5e-6, folded None, 7.0 s
+== x/flanged.vug: 14 faces, ellipses 2 conics 0 crossings 0
+  h 4 q 2: 31912 T10, 10 rounds, least 10.01, volume rel 1.4e-6, folded None, 16.9 s
+  h 4 q 4: 31836 T10, 11 rounds, least 9.05, volume rel 1.3e-6, folded None, 17.8 s
+== SR1604's shafts and keyway, digests the same as before: 20 same of 20

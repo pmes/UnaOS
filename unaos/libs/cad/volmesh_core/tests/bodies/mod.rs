@@ -250,8 +250,9 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
                     }
                     (d <= 1e-9 && t <= e.t1 + 1e-9).then_some(t)
                 }
-                // CROSS-MESH (SR1604): where two round faces cross, by the curve's own parameter.
-                Curve::CylCyl(ref c) => {
+                // CROSS-MESH (SR1604), CONIC-MESH (SR1673): a cut's curved edge, by the curve's own parameter.
+                Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) => {
+                    let c = brep_core::section::Section::of(&e.curve).unwrap();
                     let mut t = c.param(p);
                     while t < e.t0 - 1e-9 {
                         t += TAU;

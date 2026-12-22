@@ -1,0 +1,23 @@
+go-red sr1673-mid-node-on-the-chord: volmesh_core/src/general_curved.rs
+- return body.edges[e as usize].curve.point(0.5 * (ta + tb));
++ return if matches!(body.edges[e as usize].curve, brep_core::Curve::Conic(_)) { straight } else { body.edges[e as usize].curve.point(0.5 * (ta + tb)) };
+tests: -p volmesh_core --test conic
+rc=101
+test a_flat_across_a_round_face_meshes_on_the_exact_curve ... FAILED
+thread 'a_flat_across_a_round_face_meshes_on_the_exact_curve' (25720) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:363:149:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+error: test failed, to rerun pass `-p volmesh_core --test conic`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:363:149:
+ellipse, a taper's end sloped 15 degrees, 2 a quarter: Untagged: boundary triangle 4 resolves to no single face
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_flat_across_a_round_face_meshes_on_the_exact_curve
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixe
+restored byte for byte by sha256: True

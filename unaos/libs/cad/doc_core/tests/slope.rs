@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! CUT-SLOPE (LEDGER SR1626): the bearing housing with four sloped ribs as a document, against its closed form; the words of a
-//! rib's slope, of its copy a quarter round and of the boss it runs into, typed back; and what the mesher says of it.
+//! rib's slope, of its copy a quarter round and of the boss it runs into, typed back; and that the mesher takes it (solved: tests/conic.rs).
 
 use brep_core::{Surface, properties};
 use doc_core::{Tol, read, replay, write};
@@ -75,12 +75,8 @@ fn the_slopes_and_the_boss_keep_their_words() {
             (Surface::Cylinder { r, .. }, None) => assert_eq!(r, 30.0),
             _ => panic!("{w}"),
         }
-        // Not yet studied: the mesher takes line and circle edges only, and says so.
-        let said = match doc_core::solve_study(s, doc_core::Limits::new(400_000, 1 << 30), d.tol) {
-            Err(e) => e.to_string(),
-            Ok(_) => String::from("meshes and solves"),
-        };
-        println!("the mesher: {said}");
-        assert!(said.contains("can be modelled and exported but not yet studied"), "{said}");
+        // CONIC-MESH (SR1673), old -> new: "can be modelled and exported but not yet studied"; solved in tests/conic.rs.
+        let fc = doc_core::forecast_study(s, d.tol).expect("the general road").expect("a forecast, not a refusal");
+        println!("{}", doc_core::forecast_words(&fc));
     }
 }

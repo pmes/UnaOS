@@ -3,10 +3,10 @@
 
 //! CUT-CONE (LEDGER SR1627): the two ordinary parts a flat across a cone stopped, as whole documents against their closed forms: a
 //! V-groove pulley, its bore chamfered at both ends before the keyway; a hex bolt blank with its 30 degree crown. The words of the cut
-//! cone faces typed back, and what the mesher says of them. The countersink over an edge is tests/hole.rs's.
+//! cone faces typed back, and that the mesher takes them. The countersink over an edge is tests/hole.rs's.
 
 use brep_core::{Curve, Surface, properties, tessellate};
-use doc_core::{Doc, Limits, read, replay, solve_study, write};
+use doc_core::{Doc, read, replay, write};
 use std::f64::consts::PI;
 
 const PULLEY: &str = include_str!("../../../../../docs/dev/evidence/wave36-seat/vugcone/parts/03-pulley-full.vug");
@@ -101,9 +101,9 @@ fn the_bolt_blank_with_its_crown() {
     build(BOLT, want);
 }
 
-/// The crown's own cone and the pulley's cut chamfer keep the words a person can type, and a study says what is missing.
+/// The crown's own cone and the pulley's cut chamfer keep the words a person can type, and the mesher takes the part.
 #[test]
-fn the_cut_cones_keep_their_words_and_the_mesher_says_so() {
+fn the_cut_cones_keep_their_words_and_the_mesher_takes_them() {
     for (text, on, word) in [(BOLT, "head", "[operand 1 [swept revolve q1]]"), (PULLEY, "pul", "[operand 0 [operand 0 [blend chamfer [edge [swept revolve p0] [swept revolve p9]]]]]")] {
         let d = read(text).unwrap();
         let r = replay(&d, d.tol);
@@ -113,19 +113,16 @@ fn the_cut_cones_keep_their_words_and_the_mesher_says_so() {
             .expect("a cut cone face");
         let w = doc_core::face_word(&d, &b.face_ref(cone).or_else(|_| b.piece_ref(cone)).unwrap()).unwrap();
         assert_eq!(w, word);
-        let t = format!("{text}material m1 of={on} lib=steel-s235\nstudy t1 of={on} h=3\nload w1 study=t1 face={w} force=[0 0 -10]\n");
+        let t = format!("{text}material m1 of={on} lib=steel-s235\nstudy t1 of={on} h=3 quarter=2\nload w1 study=t1 face={w} force=[0 0 -10]\n");
         let d = read(&t).unwrap_or_else(|e| panic!("{e}"));
         let r = replay(&d, d.tol);
         assert!(r.failures.is_empty(), "{}", r.failures[0]);
         let s = &r.studies[0];
         let fea_core::Load::Force { face, .. } = &s.loads[0].1 else { panic!() };
         assert_eq!(s.body.resolve_face(face).unwrap(), cone, "typed back it is that face");
-        let said = match solve_study(s, Limits::new(400_000, 1 << 30), d.tol) {
-            Err(e) => e.to_string(),
-            Ok(_) => String::from("meshes and solves"),
-        };
-        println!("the mesher: {said}");
-        assert!(said.contains("can be modelled and exported but not yet studied"), "{said}");
+        // CONIC-MESH (SR1673), old -> new: "can be modelled and exported but not yet studied"; solved in tests/conic.rs.
+        let fc = doc_core::forecast_study(s, d.tol).expect("the general road").expect("a forecast, not a refusal");
+        println!("{}", doc_core::forecast_words(&fc));
         assert!(s.body.edges.iter().any(|e| matches!(e.curve, Curve::Conic(_))));
     }
 }

@@ -1,0 +1,28 @@
+go-red sr1673-one-size-for-the-whole-curve: volmesh_core/src/surface.rs
+- const CONIC_PARTS: usize = 8;
++ const CONIC_PARTS: usize = 1;
+tests: -p volmesh_core --test conic
+rc=101
+test the_size_follows_the_bend ... FAILED
+thread 'the_size_follows_the_bend' (29787) panicked at unaos/libs/cad/volmesh_core/tests/conic.rs:67:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.67s
+error: test failed, to rerun pass `-p volmesh_core --test conic`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/conic.rs:67:5:
+7550
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_size_follows_the_bend
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.67s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `
+restored byte for byte by sha256: True

@@ -421,8 +421,7 @@ pub(super) fn local_radius(body: &Brep, s: &SurfMesh, sedge: &BTreeMap<(u32, u32
         if let Some(&(e, ta, tb)) = s.segs.get(&(ga.min(gb), ga.max(gb))) {
             return match body.edges[e as usize].curve {
                 brep_core::Curve::Circle { r, .. } => r,
-                brep_core::Curve::CylCyl(ref c) => crate::surface::cross_radius(c, 0.5 * (ta + tb)),
-                _ => f64::INFINITY,
+                ref c => brep_core::section::Section::of(c).map_or(f64::INFINITY, |c| crate::surface::cross_radius(&c, 0.5 * (ta + tb))),
             };
         }
     }

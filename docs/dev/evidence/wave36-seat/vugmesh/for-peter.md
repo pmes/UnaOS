@@ -68,5 +68,17 @@ where, and gives no figure for a peak that sits on one.
 124 MPa halfway up, where nothing happens. The mesher now puts a point there, and the highest stress is beside the foot of the
 boss, 48 MPa, where a hand calculation says 51.
 
+**A bolt, a pulley with a chamfered bore, and a housing with sloped ribs can be studied.** You could draw them and send them out; the
+study said no wherever a flat cuts across a cone or a slope meets a round boss. All three take under a minute now. To check them we
+squeezed each part equally on every face: whatever its shape, the stress must then be that same pressure everywhere, and it is, to a
+millionth. The bolt's highest stress is in the small round at its neck, 33 MPa when pulled with 1 kN. The screen also names one badly
+shaped piece in that neck, close to the peak; a mesh twice as fine gives the same peak to one percent. Pictures:
+frames/13-bolt-blank-studied.png, 14-ribbed-housing-studied.png and 15-countersink-over-an-edge-studied.png.
+
+**A 90 degree countersink that runs over the edge of a plate is still refused.** It leaves a knife edge of 45 degrees there, and the
+mesher needs 60. The screen says so, and that 120 degrees or wider is studied: frames/16-countersink-knife-edge-refused.png. An elbow
+of pipe with drilled flanges works at some sizes and not at others; the four bolt holes in a narrow flange are what is hard, not
+the mitres.
+
 **What we would do next.** The floor-filleted enclosure still has four flat elements (8.4 degrees; we want 9; it was 6.3). Holes between
 0.4 and half of the shaft, a drill's point, and very sharp corners are each on the list with their figures.

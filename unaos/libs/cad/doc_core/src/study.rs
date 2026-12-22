@@ -560,21 +560,17 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
         ),
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
-            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line, a circle nor a crossing of two round faces{}",
-            s.id, s.line, word_of(s, *edge, "edge"),
-            // CUT-SLOPE (SR1626): a sloped flat's edge across a round face (owed ELLIPSE-MESH, SR1632).
-            match s.body.edges.iter().find(|e| e.id == *edge).map(|e| &e.curve) {
-                Some(brep_core::Curve::Ellipse { .. }) => "; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied",
-                // CUT-CONE (SR1627): owed CONIC-MESH.
-                Some(brep_core::Curve::Conic(_)) => "; a flat crosses a cone there (a chamfered corner, a bolt head's crown, a keyway in a chamfered bore): this part can be modelled and exported but not yet studied",
-                _ => "",
-            }
+            "study {} (line {}) did not mesh: UnsupportedCurve: {} is a free-form curve; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone",
+            s.id, s.line, word_of(s, *edge, "edge")
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
             "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",
             s.id, s.line, word_of(s, *edge, "edge"), volmesh_core::MIN_EDGE_DIHEDRAL_DEG,
             // CUT-CURVED (SR1559): a cut wider than half the shaft (a usual keyway's 80 degrees meshes: SR1570).
-            if cut_at(&s.body, *edge) {
+            // CONIC-MESH (SR1673): a cone's (a countersink over an edge: half its own angle).
+            if on_cone(&s.body, *edge) {
+                String::from("; a cut runs out of a cone there and leaves a knife edge (a countersink that runs over an edge: half its own angle, so 120 degrees or wider is studied): this part can be modelled and exported but not yet studied")
+            } else if cut_at(&s.body, *edge) {
                 alloc::format!(
                     "; the cut's wall meets the shaft at {degrees:.2} degrees; the mesher takes convex edges of {} degrees or more: this part can be modelled and exported but not yet studied",
                     volmesh_core::MIN_EDGE_DIHEDRAL_DEG
@@ -1052,6 +1048,11 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
 #[path = "study_bonded.rs"]
 mod bonded;
 pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, check_bodies};
+
+/// CONIC-MESH (LEDGER SR1673): whether an edge of the body is a flat's across a cone.
+fn on_cone(b: &brep_core::Brep, id: brep_core::Id) -> bool {
+    b.edges.iter().any(|e| e.id == id && matches!(e.curve, brep_core::Curve::Conic(_)))
+}
 
 /// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a
 /// slot's, a part-way flat's), so a mesher refusal there is said as what it means for the part today.

@@ -5,8 +5,8 @@
 use crate::{Entity, MAX_ARC_STEP, MIN_CORNER_DEG, Refusal};
 use alloc::vec;
 use alloc::vec::Vec;
-use brep_core::Frame;
-use brep_core::cylcyl::CylCyl;
+use brep_core::section::Section;
+use brep_core::{Frame, Surface};
 use core::f64::consts::{PI, TAU};
 use geom_core::{
     Arc2, Circle2, CircleCircle, Line2, LineCircle, Predicate, SegSeg2, Segment2, Tol, Vec2, circle_circle2,
@@ -39,10 +39,13 @@ pub(crate) enum Warp {
     /// VOLMESH-SPHERE (SR1566): a meridian in a sphere's stereographic domain (surface.rs `Dom::Stereo`): a 2D line along a
     /// ray whose parameter runs evenly in the colatitude, (that at `from`, that at `to`), so a node sits at tan(half of it).
     Ray(f64, f64),
-    /// CROSS-MESH (LEDGER SR1604): the curve where two round faces cross (brep_core `CylCyl`), drawn in one of them unrolled
-    /// (surface.rs `Dom::Rev`): the edge's parameter from `ta` to `tb`, evenly, `f` the face's own frame, `k` its unrolled
-    /// length per radian (signed), `x0` its place at `ta`. Exact at every parameter.
-    Cross { c: CylCyl, f: Frame, k: f64, x0: f64, ta: f64, tb: f64 },
+    /// CROSS-MESH (LEDGER SR1604), CONIC-MESH (SR1673): the curve a cut leaves on a round face (brep_core `Section`: two
+    /// cylinders' crossing, a flat's ellipse on a cylinder, its conic on a cone), drawn in that face unrolled (surface.rs
+    /// `Dom::Rev`): the edge's parameter from `ta` to `tb`, evenly, `k` the unrolled length per radian (signed), `x0` its place
+    /// at `ta`. Exact at every parameter.
+    Cross { c: Section, on: Surface, k: f64, x0: f64, ta: f64, tb: f64 },
+    /// CONIC-MESH (SR1673): the same edge drawn in the flat face it bounds, `f` that face's 2D frame.
+    Flat { c: Section, f: Frame, ta: f64, tb: f64 },
 }
 
 impl Seg {
@@ -66,9 +69,13 @@ impl Seg {
                             let w = |c: f64| libm::tan(0.5 * c);
                             from + (to - from) * ((w(a + (b - a) * t) - w(a)) / (w(b) - w(a)))
                         }
-                        Some(Warp::Cross { c, f, k, x0, ta, tb }) => {
-                            let (on, te) = (c.on(&f), ta + (tb - ta) * t);
-                            Vec2::new(x0 + k * on.du(ta, te), on.v(te))
+                        Some(Warp::Cross { c, on, k, x0, ta, tb }) => {
+                            let (o, te) = (c.on(on.frame()), ta + (tb - ta) * t);
+                            Vec2::new(x0 + k * o.du(ta, te), crate::surface::s_of(&on, libm::fabs(k), o.v(te)))
+                        }
+                        Some(Warp::Flat { c, f, ta, tb }) => {
+                            let d = c.point(ta + (tb - ta) * t) - f.o;
+                            Vec2::new(d.dot(f.x), d.dot(f.y))
                         }
                         None => from + (to - from) * t,
                     }
@@ -85,9 +92,17 @@ impl Seg {
     }
     /// The direction of travel at `t` (not normalised).
     pub fn tangent(&self, t: f64) -> Vec2 {
-        if let Some(Warp::Cross { c, f, k, ta, tb, .. }) = self.warp {
-            let (du, dv) = c.on(&f).speed(ta + (tb - ta) * t);
-            return Vec2::new(k * du, dv) * (tb - ta);
+        match self.warp {
+            Some(Warp::Cross { c, on, k, ta, tb, .. }) => {
+                let (o, te) = (c.on(on.frame()), ta + (tb - ta) * t);
+                let (du, dv) = o.speed(te);
+                return Vec2::new(k * du, dv * crate::surface::ds_of(&on, libm::fabs(k), o.v(te))) * (tb - ta);
+            }
+            Some(Warp::Flat { c, f, ta, tb }) => {
+                let d = crate::surface::section_at(&c, ta + (tb - ta) * t).1;
+                return Vec2::new(d.dot(f.x), d.dot(f.y)) * (tb - ta);
+            }
+            _ => {}
         }
         match self.curve {
             Curve::Line { from, to } => to - from,
