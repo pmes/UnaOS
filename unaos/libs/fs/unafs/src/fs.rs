@@ -5049,6 +5049,25 @@ impl<D: BlockDevice> UnaFS<D> {
         r.map(|(id, _)| id)
     }
 
+    /// UNLINKRING-SAVE (SR10262, review N1): the room [`rename_over`](Self::rename_over) of these names asks for, in blocks as
+    /// [`free_blocks`](Self::free_blocks) counts them: the very number the verb's own room check uses under a permit, as
+    /// [`replace_fresh_room`](Self::replace_fresh_room) is for its verb. An upper bound, for the volume as it is now: any
+    /// commit in between can change it. The rename itself may still land with less, since its blocks are metadata and may
+    /// spend the reserve. Read only. `NotADirectory` for a parent that is not one, `NotFound` with no `old_name`.
+    pub fn rename_over_room(
+        &mut self,
+        parent_id: u64,
+        old_name: &str,
+        new_parent_id: u64,
+        new_name: &str,
+    ) -> Result<u64, FileSystemError> {
+        self.read_gate()?;
+        if !self.ls(parent_id)?.iter().any(|e| e.name == old_name) {
+            return Err(FileSystemError::NotFound);
+        }
+        self.rename_over_need(parent_id, new_parent_id, new_name, old_name)
+    }
+
     /// UNLINKRING-SAVE (SR10262): [`rename_over`](Self::rename_over)'s room charge, an upper bound read off the committed tree
     /// when room is short: the inode and ledger blocks, both rings with the replaced contents as one, the moved inode's own
     /// extents if the ring pushes them out of its block, and both directories' rewrites. All of it is metadata, charged as

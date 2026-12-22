@@ -112,6 +112,9 @@ fn a_plain_rename_when_the_name_is_free_and_the_refusals_change_nothing() {
     assert!(matches!(fs.rename_over(sc.root, TMP, sc.root, "free.txt", true), Replaced::Landed(i) if i == t));
     assert_eq!(fs.resolve_path("/free.txt").unwrap(), t);
     assert!(fs.versions(t).unwrap().is_empty());
+    assert!(matches!(fs.rename_over_room(sc.root, "none", sc.root, DOC), Err(FileSystemError::NotFound)));
+    assert!(matches!(fs.rename_over_room(t, TMP, sc.root, DOC), Err(FileSystemError::NotADirectory)));
+    assert!(fs.rename_over_room(sc.root, "free.txt", sc.root, "again.txt").unwrap() > 0);
     clean(&mut fs, "free name");
 }
 
@@ -247,6 +250,10 @@ fn a_full_volume_refuses_with_the_old_file_whole() {
         assert!(view(fs, doc) == d0 && view(fs, tmp) == t0, "both files as they were");
         assert_eq!(fs.versions(big).unwrap().len(), 1, "no version was removed");
     }
+    let need = fs.rename_over_room(sc.root, TMP, sc.root, DOC).unwrap();
+    assert!(need > fs.free_blocks(), "the room query names more than there is: {need}");
+    let frees = fs.permit_frees(&RoomPermit::versions([yes])).unwrap().data_free_change;
+    assert!(need <= fs.free_blocks() + frees, "a list that frees the difference is enough");
     let r = fs.with_room_permit(RoomPermit::versions([yes]), |fs| fs.rename_over(sc.root, TMP, sc.root, DOC, true)).unwrap();
     assert!(matches!(r, Replaced::Landed(i) if i == tmp), "{r:?}");
     assert_eq!(fs.last_permitted(), &[yes]);
