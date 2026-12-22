@@ -28621,7 +28621,8 @@ fn sweep_beside(fs: &crate::fs::fat::FatFs) {
                 continue;
             }
         };
-        let to = row.map(|r| r.name);
+        // A row that names another first cluster is a former file's of this slot: the file never got its own.
+        let to = row.filter(|r| r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster()).map(|r| r.name);
         // `Some(old)` = finish the swap (over the old file, if there is one); `None` = remove the new file.
         let finish = match &to {
             None => None,
@@ -28630,6 +28631,10 @@ fn sweep_beside(fs: &crate::fs::fat::FatFs) {
                 Err(FatError::NotFound) => Some(None),
                 Ok((o, l, f)) if !o.is_dir => match (fs.owned_mark(l, f), stored_row(l, f as u32)) {
                     (Ok(true), Ok(None)) => Some(Some((l, f, o.first_cluster()))),
+                    (Ok(true), Ok(Some(r))) if r.first_cluster != 0 && o.first_cluster() != 0 && r.first_cluster != o.first_cluster() => {
+                        serial_println!("[bus] sweep file={} for={}: the owner row at that file's place is another file's -> both kept", tmp, n);
+                        continue;
+                    }
                     (Ok(_), Ok(_)) => None,
                     _ => continue,
                 },
@@ -28665,7 +28670,7 @@ fn sweep_beside(fs: &crate::fs::fat::FatFs) {
 #[inline(never)]
 fn rowkeep_witness() {
     use crate::fs::vfs::{FatBackend, VfsBackend, KERNEL_PRINCIPAL};
-    const WANT: u32 = 0xFFF;
+    const WANT: u32 = 0x1FFF;
     const A: &str = "ROWKEEP.BIN";
     const B: &str = "Row keep, a longer name.bin";
     const C: &str = "ROWKEEP2.BIN";
@@ -28784,6 +28789,19 @@ fn rowkeep_witness() {
         sweep_beside(&fs);
         if fs.find_located("~BW00F2.TMP").is_err() && matches!(fs.find_located(C), Ok((d, _, _)) if d.size == 5) && ask(C, &p) == 0 {
             bits |= 1 << 9; // the old file lost its row to the write: finished over it
+        }
+    }
+    if bus_lay(&fs, "~BW00F1.TMP", C, b"stale", ASID, 0, p, None).is_ok() {
+        if let Ok((d, l, o)) = fs.find_located("~BW00F1.TMP") {
+            // The row left by a former file of this slot, which was for A.
+            let stale = crate::fs::unafs::with_unafs(|u| {
+                crate::fs::unafs::native_acl_write_on(u, l, o as u32, A, d.first_cluster() + 1, b"prog:NOBODY.BIN", &[])
+            });
+            owned_clear(l, o as u32);
+            sweep_beside(&fs);
+            if matches!(stale, Ok(true)) && fs.find_located("~BW00F1.TMP").is_err() && fs.find_located(A).is_err() && ask(C, &p) == 0 {
+                bits |= 1 << 12; // not finished under a name that is not its own: removed
+            }
         }
     }
     if fs.create_in_root(BIT, 0x20).is_ok() {
