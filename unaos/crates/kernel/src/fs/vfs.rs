@@ -2475,12 +2475,16 @@ pub fn vfs2_fat_write_witness() {
         serial_println!(":: VFS2-fat: no FAT filesystem — skipped ::");
         return;
     }
+    // FIXTURESAFE (SR10275): it works in the boot battery's folder only. A volume that came up after the battery looked for
+    // one has no such folder, and its root is a person's.
+    if !crate::fs::battery::is_open() {
+        serial_println!(":: VFS2-fat: -> SKIP reason=no-battery-folder (no volume when the battery began) ::");
+        return;
+    }
     // Foreign volume mounted to the kernel principal (world_readable is a READ posture and does
     // not confer write — the witness writes as the volume principal `kernel`).
     let mut mt = MountTable::new();
-    // FIXTURESAFE (SR10275): in the boot battery's folder while that is open.
-    let dir = if crate::fs::battery::is_open() { crate::fs::battery::DIR } else { "" };
-    mt.mount("/", Box::new(FatBackend::new("fat", KERNEL_PRINCIPAL, true).rooted(dir)));
+    mt.mount("/", Box::new(FatBackend::new("fat", KERNEL_PRINCIPAL, true).rooted(crate::fs::battery::DIR)));
 
     let path = "/VFS2TST.TXT";
     let payload: &[u8] = b"VFS-2 FAT write-path witness bytes\n";

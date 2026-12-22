@@ -8599,8 +8599,11 @@ pub(crate) fn lfnmv_witness(arch: &str, sys_rc: i64, sys_want: i64) {
     if let Ok(Some(veto)) = mt.write_veto(LFNMV_DIR) {
         return serial_println!(":: LFNMV: SKIPPED — {} refuses writes ({}) ({}) ::", LFNMV_DIR, veto, arch);
     }
-    // FIXTURESAFE (SR10275): in the boot battery's folder while that is open (its `SYS_RENAME` leg ran there too).
-    let dir = if crate::fs::battery::is_open() { alloc::format!("{}/{}", LFNMV_DIR, crate::fs::battery::DIR) } else { String::from(LFNMV_DIR) };
+    // FIXTURESAFE (SR10275): in the boot battery's folder only (its `SYS_RENAME` leg ran there too), never the volume's root.
+    if !crate::fs::battery::is_open() {
+        return serial_println!(":: LFNMV: -> SKIP reason=no-battery-folder (no volume when the battery began) ({}) ::", arch);
+    }
+    let dir = alloc::format!("{}/{}", LFNMV_DIR, crate::fs::battery::DIR);
     let dir = dir.as_str();
     let names = |mt: &crate::fs::vfs::MountTable| -> Vec<String> {
         mt.read_dir(dir).map(|rs| rs.into_iter().map(|r| r.name).collect()).unwrap_or_default()
