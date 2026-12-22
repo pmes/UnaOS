@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/trim.rs
+- Some(w) => w.c.on(&fr).v_range(w.ta.min(w.tb), w.ta.max(w.tb)),
++ Some(w) => (w.c.on(&fr).v(w.ta), w.c.on(&fr).v(w.ta)),
+
+red: a_rim_rounded_after_the_cut_is_the_rim_rounded_before_it
+thread 'a_rim_rounded_after_the_cut_is_the_rim_rounded_before_it' panicked at unaos/libs/cad/brep_core/tests/rim_after_cut.rs:68:26:
+shaft hole: Ok(())

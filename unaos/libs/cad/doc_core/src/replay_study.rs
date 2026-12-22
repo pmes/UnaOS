@@ -338,6 +338,10 @@ impl core::fmt::Display for Failure {
             Fault::NotInStudy { body, study } => write!(f, "NotInStudy: body {body} is not one of study {study}'s bodies; add it to the study's of=[...]"),
             Fault::BadFaceWord { name, what } => write!(f, "BadFaceWord: the face word [{name}] does not read: {what}"),
             Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
+            // RIM-AFTER-CUT (SR1691): the room there is, a figure a person can type under.
+            Fault::Brep(brep_core::Refusal::RadiusTooLarge { max, .. }) => {
+                write!(f, "RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under {} mm", crate::f64_text(libm::floor(max * 1e4 + 1e-5) / 1e4))
+            }
             Fault::Thread(w) => write!(f, "Thread: {w}"), // THREAD-CALLOUT (SR1671)
             Fault::Material(e) => write!(f, "Material: {e}"),
             Fault::Upstream(u) => write!(f, "Upstream: waits on {u}, which did not replay"),

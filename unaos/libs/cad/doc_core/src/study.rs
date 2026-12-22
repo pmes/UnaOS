@@ -178,8 +178,8 @@ pub enum StudyFault {
     /// FEAROUNDHOLE (LEDGER SR1409): the caller's watch answered false while the study was in `stage`: no `Solved`, no
     /// partial field, nothing held.
     Stopped { study: String, line: u32, stage: StudyStage },
-    /// FEA-MULTIMATERIAL (SR1587): the study is of `bodies` and the road asked is one body's (this one; a frequency, a
-    /// buckling): never the first body answered alone.
+    /// FEA-MULTIMATERIAL (SR1587): the study is of `bodies` and the road asked is one body's, or a stress study's of a
+    /// frequency or a buckling: never the first body answered alone.
     Several { study: String, line: u32, bodies: Vec<String> },
     /// FEA-MULTIMATERIAL (SR1588): the study's bodies are not glued to each other: volmesh_core's refusal by its own name
     /// (an overlap, a touch on part of a face, ...), `said` the sentence with the bodies and faces as the document writes them.
@@ -534,6 +534,12 @@ fn levels(
     Ok(((c, cmesh, cresult), Some((t, tmesh, tresult))))
 }
 
+/// CHAIN-MITRE (SR1690): whether both faces of `edge` are roundings.
+fn between_rounds(b: &brep_core::Brep, edge: brep_core::Id) -> bool {
+    let on = b.coedges.iter().filter(|c| b.edges[c.edge as usize].id == edge).map(|c| &b.faces[b.loops[c.loop_ as usize].face as usize]);
+    on.clone().count() == 2 && on.into_iter().all(|f| f.name.op == brep_core::OpKind::Fillet)
+}
+
 /// volmesh_core's refusal at the study: `MeshTooCoarse` names its sketch entity (or the body edge, by its durable word)
 /// as the document writes it; every other refusal by volmesh_core's own sentence.
 fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
@@ -563,8 +569,15 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             "study {} (line {}) did not mesh: UnsupportedCurve: {} is {}; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone{}",
             s.id, s.line, word_of(s, *edge, "edge"),
             // CONE-CYL (SR1665), the one curve a cut makes that the mesher does not take yet (SR1653, SR1632 built by SR1673).
-            if taper_cut(s, *edge) { "where a round hole and a cone cross" } else { "a free-form curve" },
-            if taper_cut(s, *edge) { "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied" } else { "" }
+            // CHAIN-MITRE (SR1690; owed SR1693): the ellipse where two rounds meet, refused too until it is known to mesh.
+            if taper_cut(s, *edge) { "where a round hole and a cone cross" } else if between_rounds(&s.body, *edge) { "where two rounded edges meet" } else { "a free-form curve" },
+            if taper_cut(s, *edge) {
+                "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied"
+            } else if between_rounds(&s.body, *edge) {
+                "; two rounded edges meet in a corner there: this part can be modelled and exported but not yet studied; to study it now, leave that rounding out"
+            } else {
+                ""
+            }
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
             "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",
@@ -836,6 +849,57 @@ pub struct KindSolved {
     pub mesh: BodyMesh,
     pub answer: KindAnswer,
     pub check: KindCheck,
+    /// FEA-BONDED-KINDS (SR1706): of a study over several bodies glued together, each one's id and its material's library id; empty:
+    /// one body. The mesh is then the bodies side by side, as [`Solved::mesh`] has them.
+    pub bodies: Vec<[String; 2]>,
+}
+
+impl KindSolved {
+    /// The result's sentences: fea_core's, and of several bodies each named, its mass, and that they are glued.
+    pub fn lines(&self) -> Vec<String> {
+        if self.bodies.is_empty() {
+            return self.answer.lines();
+        }
+        let glued = String::from(fea_core::bonded::GLUED);
+        match &self.answer {
+            KindAnswer::Modal(m) => {
+                let mut out = fea_core::kinds::modal_lines(m);
+                let each: Vec<String> = m
+                    .masses
+                    .iter()
+                    .zip(&self.bodies)
+                    .map(|(b, [of, lib])| {
+                        let g = b.mass * 1e6;
+                        let said = if g < 1000.0 { alloc::format!("{} g", fea_core::kinds::sig4(g)) } else { alloc::format!("{} kg", fea_core::kinds::sig4(g / 1000.0)) };
+                        alloc::format!("{of} {said} ({lib}{})", if b.density.recalled { ", density recalled" } else { "" })
+                    })
+                    .collect();
+                let at = out.len() - 1;
+                out.splice(at..at, [alloc::format!("the masses: {}", each.join(", ")), glued]);
+                out
+            }
+            KindAnswer::Buckling(b) => {
+                let mut out = fea_core::kinds::buckling_lines_of(b, &|i| self.bodies[i][0].clone());
+                out.insert(out.len() - 2, glued);
+                out
+            }
+        }
+    }
+}
+
+/// One mesh and one run of `s`'s kind: one body's, or the bodies' glued together (SR1706).
+fn kind_once(
+    s: &StudyOut,
+    ecap: (u64, Whose),
+    bcap: (u64, Whose),
+    dof_cap: Option<u64>,
+    tol: Tol,
+    tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool,
+) -> Result<(BodyMesh, KindAnswer), Level2> {
+    if !s.others.is_empty() {
+        return bonded::kind(s, ecap, bcap, dof_cap, tol, tell);
+    }
+    mesh_and_run_with(s, s.h, s.quarter, ecap, bcap, dof_cap, tol, tell, &mut |st, w| run_kind(s.kind, st, w))
 }
 
 fn run_kind(kind: fea_core::Kind, st: &Study, w: &mut dyn FnMut(fea_core::Progress) -> bool) -> Result<KindAnswer, FeaError> {
@@ -853,7 +917,7 @@ fn kind_fault(s: &StudyOut, f: StudyFault) -> StudyFault {
         StudyFault::Fea { id, line, error: error @ FeaError::Material(material_core::MaterialError::MaterialField { field: material_core::Field::Density, .. }), .. } => {
             let said = alloc::format!(
                 "{id} (line {line}): the material {} states no density (absent, not invented): a natural frequency needs the mass; choose a material that states one",
-                s.lib
+                core::iter::once((&s.material, &s.lib)).chain(s.others.iter().map(|p| (&p.material, &p.lib))).find(|p| p.0.density().is_err()).map_or(&s.lib, |p| p.1)
             );
             StudyFault::Fea { id, line, error, said }
         }
@@ -886,8 +950,7 @@ pub fn solve_kind_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dy
         }
         let ecap = cap(limits.elements, s.elements);
         let bcap = cap(limits.bytes as u64, s.budget);
-        let kind = s.kind;
-        match mesh_and_run_with(s, s.h, s.quarter, ecap, bcap, None, tol, &mut tell, &mut |st, w| run_kind(kind, st, w)) {
+        match kind_once(s, ecap, bcap, None, tol, &mut tell) {
             Ok(x) => {
                 let _ = tell(StudyStage::Recovering, Some(1.0), String::from("done"));
                 x
@@ -904,7 +967,9 @@ pub fn solve_kind_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dy
     } else {
         check_with(s, &mesh, &answer, limits, tol, Some((limits.check_dofs / KIND_CHECK_SHARE).max(1)), false, watch)
     };
-    Ok(KindSolved { mesh, answer, check })
+    let of = |o: &String, l: &String| [o.clone(), l.clone()];
+    let bodies = if s.others.is_empty() { Vec::new() } else { core::iter::once(of(&s.of, &s.lib)).chain(s.others.iter().map(|p| of(&p.of, &p.lib))).collect() };
+    Ok(KindSolved { mesh, answer, check, bodies })
 }
 
 /// The check of a solved natural-frequency or buckling study ON REQUEST: the same study at twice the element size (and,
@@ -935,18 +1000,30 @@ fn check_with(
     let ecap = cap(limits.elements, s.elements);
     let bcap = cap(limits.bytes as u64, s.budget);
     let mut held = (mesh.mesh().heap_bytes() as u64).saturating_add(answer.bytes() as u64);
-    let kind = s.kind;
-    let level = |c: &StudyOut, dof_cap: Option<u64>, held: u64, tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool| -> Result<(u64, Vec<f64>), String> {
+    let level = |c: &StudyOut, finer: usize, dof_cap: Option<u64>, held: u64, tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool| -> Result<(u64, usize, Vec<f64>), String> {
         let auto_elements = dof_cap.map(|d| (d / 3).max(1)).filter(|&a| a < ecap.0);
         let e = (auto_elements.unwrap_or(ecap.0), ecap.1);
-        match mesh_and_run_with(c, c.h, c.quarter, e, (bcap.0.saturating_sub(held), bcap.1), dof_cap, tol, tell, &mut |st, w| run_kind(kind, st, w)) {
-            Ok((m, a)) => Ok(((m.mesh().heap_bytes() as u64).saturating_add(a.bytes() as u64), a.values())),
+        match kind_once(c, e, (bcap.0.saturating_sub(held), bcap.1), dof_cap, tol, tell) {
+            // SR1706: thin walls set the size whatever h asks, so the coarser mesh can be the same one again: its figures would agree to
+            // every digit and say nothing. fea_core's own rule for a stress (`NotRefined`).
+            Ok((m, a)) => {
+                let n = m.mesh().tets.len();
+                let ratio = libm::cbrt(finer as f64 / n as f64);
+                if ratio < fea_core::MIN_RATIO {
+                    return Err(alloc::format!(
+                        "it came out nearly as fine as the one before it, its elements {ratio:.2} times as large ({} at least wanted), because thin walls or curves set their size; study with a finer h and the two can be compared",
+                        fea_core::MIN_RATIO
+                    ));
+                }
+                Ok(((m.mesh().heap_bytes() as u64).saturating_add(a.bytes() as u64), n, a.values()))
+            }
             Err(Level2::Stopped(_)) => Err(String::from("the check was stopped (k checks it)")),
             Err(Level2::Dofs(d)) => Err(alloc::format!(
                 "the coarser mesh has {d} degrees of freedom, past the {} checked by itself (k checks it)",
                 dof_cap.unwrap_or(0)
             )),
-            Err(Level2::Fault(StudyFault::TooLarge { what: "elements", cap: at, .. })) if Some(at) == auto_elements => Err(alloc::format!(
+            // SR1706: a thin wall that asks for more than that is the same answer (it said "raise the limit").
+            Err(Level2::Fault(StudyFault::TooLarge { what: "elements", cap: at, .. } | StudyFault::Mesh { refusal: MeshRefusal::ThinWall { budget: at, .. }, .. })) if Some(at) == auto_elements => Err(alloc::format!(
                 "the coarser mesh has more than the {} degrees of freedom checked by itself (k checks it)",
                 dof_cap.unwrap_or(0)
             )),
@@ -957,7 +1034,7 @@ fn check_with(
         Ok(c) => c,
         Err(_) => return none(String::from("no coarser mesh can be made of this study")),
     };
-    let (cbytes, coarse) = match level(&c, auto, held, &mut tell) {
+    let (cbytes, n, coarse) = match level(&c, mesh.mesh().tets.len(), auto, held, &mut tell) {
         Ok(x) => x,
         Err(w) => return none(w),
     };
@@ -969,8 +1046,8 @@ fn check_with(
         Ok(t) => t,
         Err(_) => return KindCheck { coarse: Some(coarse), third: None, why: Some(String::from("no third, still coarser mesh can be made")) },
     };
-    match level(&t, None, held, &mut tell) {
-        Ok((_, v)) => KindCheck { coarse: Some(coarse), third: Some(v), why: None },
+    match level(&t, n, None, held, &mut tell) {
+        Ok((_, _, v)) => KindCheck { coarse: Some(coarse), third: Some(v), why: None },
         Err(w) => KindCheck { coarse: Some(coarse), third: None, why: Some(alloc::format!("the third, still coarser mesh: {w}")) },
     }
 }

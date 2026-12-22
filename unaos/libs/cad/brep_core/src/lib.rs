@@ -175,7 +175,7 @@ pub enum Refusal {
     RadiusTooLarge { edge: Id, max: f64 },
     /// VUGBREP3 (SR502): two or more listed edges meet at this vertex and the corner is not blended. VUGBREPCORNER
     /// (SR512) blends the convex box corner (all three edges, three mutually perpendicular planes, one radius or equal
-    /// chamfer distances); `reason` names the rest: "partial" (two of its edges listed), "degree" (not three edges),
+    /// chamfer distances); `reason` names the rest: "partial" (two of its edges listed, and not a run the chain road takes: SR1690), "degree" (not three edges),
     /// "oblique" (not three perpendicular planes), "concave", "unequal-radii" (a chamfer's d1 != d2). The general
     /// vertex blend is VUG-BREP-3-CORNER-UNEQUAL, owed.
     CornerNotBlended { vertex: Id, reason: &'static str },

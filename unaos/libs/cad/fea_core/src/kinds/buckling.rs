@@ -236,11 +236,15 @@ pub struct Buckling {
     pub yield_factor: Option<f64>,
     /// The static peak is singular: whether it yields first cannot be said from it.
     pub yield_withheld: bool,
+    /// FEA-BONDED-KINDS (SR1705): the body of a bonded study `yield_factor` is of, the lowest of any body's; None: one body, or no body
+    /// has a verdict.
+    pub yield_body: Option<usize>,
+    /// Some body's stress does not settle at some place (crate::settled): `yield_factor` is read away from those places, so it says
+    /// that a body yields by then, never that none yields sooner. False on one body, whose rule is `yield_withheld`.
+    pub yield_away: bool,
     /// FEA-NO-BUCKLE (SR1502): the forward search did not settle and the direct check answered (None on every study
     /// whose search settled).
     pub checked: Option<Checked>,
-    /// The static study's result (its stress, its peak, its safety).
-    pub static_result: crate::StudyResult,
     pub iterations: usize,
     pub floor: bool,
     pub dofs: usize,
@@ -299,27 +303,51 @@ fn geometric_element(order: Order, coords: &[Vec3], d: &material_core::Voigt6, u
 /// (FEA-KINDS K1); a mode with over [`LOCAL_SHARE`] of its strain energy at a singular support or an inside corner is
 /// LOCAL. `watch` sees the static stages, then `Stage::Buckles { step }`.
 pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<Buckling, FeaError> {
+    asked(modes, crate::thermal::delta(s).is_some())?;
+    let r = crate::run_watched(s, watch)?;
+    let inside = || crate::peak::inside_edges(s.mesh, 180.0 + crate::peak::INSIDE_CORNER_DEG).iter().flat_map(|c| c.nodes).collect();
+    let mut b = pencil(s, modes, &Loaded { displacement: &r.displacement, held: result_bytes(&r), most: r.cost.bytes, inside: &inside }, watch)?;
+    b.yield_withheld = crate::peak::singular_static(s, &r).is_some();
+    b.yield_factor = if b.yield_withheld { None } else { r.safety.as_ref().ok().and_then(|x| x.factor) };
+    Ok(b)
+}
+
+/// The refusals before anything is solved.
+pub(crate) fn asked(modes: usize, temperature: bool) -> Result<(), FeaError> {
     if modes == 0 || modes > MODES_MAX {
         return Err(FeaError::Modes { asked: modes, max: MODES_MAX });
     }
-    if crate::thermal::delta(s).is_some() {
+    if temperature {
         return Err(FeaError::TemperatureInKind { kind: "a buckling study" });
     }
-    let r = crate::run_watched(s, watch)?;
+    Ok(())
+}
+
+/// What the pencil reads of the static answer it rests on, one body's or a bonded whole's (SR1705).
+pub(crate) struct Loaded<'a> {
+    pub displacement: &'a [Vec3],
+    /// The bytes that answer holds, and the most its solve held.
+    pub held: usize,
+    pub most: usize,
+    /// The nodes of the sharp inside edges.
+    pub inside: &'a dyn Fn() -> Vec<usize>,
+}
+
+/// (K + λ Kg) x = 0 on the static answer `on`: [`run_buckling_watched`] past it. The yield figures are the caller's to fill.
+pub(crate) fn pencil(s: &Study, modes: usize, on: &Loaded, watch: &mut dyn FnMut(Progress) -> bool) -> Result<Buckling, FeaError> {
     let (a, frames) = crate::study::resolved(s)?;
-    let d = constitutive(s.material, s.build.as_ref())?;
+    let d = s.mats()?;
     let elements = a.elements();
     let n = a.dofs();
     let too_large = |bytes: usize| FeaError::TooLarge { elements, dofs: n, bytes, budget: s.budget };
     // The static result is held beside everything that follows.
-    let held_r = result_bytes(&r);
-    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(held_r);
+    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(s.parts.map_or(0, |p| p.bytes)).saturating_add(on.held);
     if base > s.budget {
         return Err(too_large(base));
     }
-    let mut peak = base.max(r.cost.bytes);
+    let mut peak = base.max(on.most);
     let mut asm_watch = |x: f64| watch(Progress { stage: Stage::Assembling, fraction: Some(x), work: None });
-    let asm = assemble_watched(a.order, a.nodes, &a.cells, &d, s.tol, s.budget.saturating_sub(base), &mut asm_watch).map_err(|e| match e {
+    let asm = assemble_mats(a.order, a.nodes, &a.cells, &d, s.tol, s.budget.saturating_sub(base), &mut asm_watch).map_err(|e| match e {
         FeaError::Solve(SolveRefusal::TooLarge { bytes, .. }) => too_large(base.saturating_add(bytes)),
         e => e,
     })?;
@@ -338,11 +366,11 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
     }
     let dmean = diag / n as f64;
     let order = a.order;
-    let u = &r.displacement;
+    let u = on.displacement;
     let (kg, kg_bytes) = scalar_on(&k, &a, s.budget.saturating_sub(held_k), &|b| too_large(held_k.saturating_add(b)), &mut |e, cell, out| {
         let coords: Vec<Vec3> = cell.iter().map(|&i| a.nodes[i]).collect();
         let ue: Vec<f64> = cell.iter().flat_map(|&i| [u[i].x, u[i].y, u[i].z]).collect();
-        geometric_element(order, &coords, &d.value, &ue, e, s.tol, out)
+        geometric_element(order, &coords, d.at(e), &ue, e, s.tol, out)
     })?;
     let held_kkg = held_k.saturating_add(kg_bytes);
     peak = peak.max(held_kkg);
@@ -459,18 +487,15 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
     for (i, nf) in frames.nodes.iter().enumerate() {
         zone_node[i] = nf.hard || nf.edge;
     }
-    for c in crate::peak::inside_edges(s.mesh, 180.0 + crate::peak::INSIDE_CORNER_DEG) {
-        for &i in &c.nodes {
-            if i < nodes {
-                zone_node[i] = true;
-            }
-        }
+    for i in (on.inside)().into_iter().filter(|&i| i < nodes) {
+        zone_node[i] = true;
     }
     // SR1503: the zone in millimetres of the part: an element whose centroid is within LOCAL_ZONE x the thickness of a
     // zone node (the nodes held hard, a suspect roller edge's, an inside edge's).
     let zone: Vec<usize> = if found.is_empty() {
         Vec::new()
     } else {
+        // Of glued bodies the whole's thickness: one shape has one zone, drawn as one body or as several (SR1705).
         let r = LOCAL_ZONE * thickness_of(s.mesh);
         let zn: Vec<Vec3> = (0..nodes).filter(|&i| zone_node[i]).map(|i| a.nodes[i]).collect();
         (0..elements)
@@ -490,7 +515,7 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
         for &e in &zone {
             let cell = a.cell(e);
             let coords: Vec<Vec3> = cell.iter().map(|&i| a.nodes[i]).collect();
-            let ke = crate::stiffness(order, &coords, &d.value, e, s.tol)?;
+            let ke = crate::stiffness(order, &coords, d.at(e), e, s.tol)?;
             let ue: Vec<f64> = cell.iter().flat_map(|&i| [g[i].x, g[i].y, g[i].z]).collect();
             let m3 = ke.n;
             for p in 0..m3 {
@@ -508,17 +533,16 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
         out.push(Buckle { factor: if reversed { -f } else { f }, eta: eig.eta[j], shape: unit_shape(g), share, concentrated: share > LOCAL_SHARE });
     }
     let groups = groups_of(&out.iter().map(|b| b.factor).collect::<Vec<_>>());
-    let singular = crate::peak::singular_static(s, &r).is_some();
-    let yield_factor = if singular { None } else { r.safety.as_ref().ok().and_then(|x| x.factor) };
     Ok(Buckling {
         modes: out,
         groups,
         reversed,
         reversed_unsettled,
-        yield_factor,
-        yield_withheld: singular,
+        yield_factor: None,
+        yield_withheld: false,
+        yield_body: None,
+        yield_away: false,
         checked,
-        static_result: r,
         iterations,
         floor,
         dofs: n,
@@ -530,7 +554,7 @@ pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progr
 /// The bytes a static result holds in its vectors (their capacities): the displacement, the Gauss-point stresses, the
 /// nodal stresses and von Mises, the error estimate's recovered field and element errors, the reactions and the
 /// coarse-mesh flags.
-fn result_bytes(r: &crate::StudyResult) -> usize {
+pub(crate) fn result_bytes(r: &crate::StudyResult) -> usize {
     let e = &r.estimate;
     r.displacement
         .capacity()
@@ -638,6 +662,11 @@ impl Modal {
 
 /// The buckling result's sentences.
 pub fn buckling_lines(b: &Buckling) -> Vec<String> {
+    buckling_lines_of(b, &|i| format!("body {}", i + 1))
+}
+
+/// [`buckling_lines`] of glued bodies (SR1705): `name` gives each its name in the study's order.
+pub fn buckling_lines_of(b: &Buckling, name: &dyn Fn(usize) -> String) -> Vec<String> {
     let mut out = Vec::new();
     // SR1502: the direct check's words (only when the forward search did not settle).
     let how = |c: &Checked| {
@@ -695,8 +724,34 @@ pub fn buckling_lines(b: &Buckling) -> Vec<String> {
     }
     // SR1506: every settled mode is a buckle (nothing is dismissed).
     let first_real = b.modes.first().map(|m| libm::fabs(m.factor));
+    let own = b.yield_body.map(name);
     match (b.yield_factor, first_real, b.reversed) {
         (_, _, true) => {}
+        // SR1705: of several bodies the lowest factor is one body's, and where a place does not settle it is read away from it: enough
+        // to say that body yields first, never enough to say that nothing yields before the buckle.
+        (Some(y), f, false) if own.is_some() && f.or(bracket.map(|c| c.below)).is_some_and(|f| y < f) => {
+            let body = own.as_deref().unwrap_or_default();
+            let read = if b.yield_away { ", read away from the places where the stress does not settle," } else { "" };
+            out.push(format!(
+                "yields first, in {body}: at {} its peak stress{read} reaches its own design strength; {}",
+                times(y),
+                match f {
+                    Some(f) => format!("the whole would buckle at {}", times(f)),
+                    None => format!("the whole does not buckle below {} times these loads", lower4(bracket.map_or(0.0, |c| c.below))),
+                }
+            ));
+        }
+        (y, Some(f), false) if b.yield_away => out.push(format!(
+            "it buckles at {}; whether it yields first cannot be said: a stress does not settle somewhere (a sharp corner, the edge of a held face or of a bond){}",
+            times(f),
+            y.map_or(String::new(), |y| format!("; away from such places the first to yield is {}, at {}", own.as_deref().unwrap_or_default(), times(y)))
+        )),
+        (Some(y), Some(f), false) if own.is_some() => out.push(format!(
+            "it buckles before it yields: it buckles at {}; the peak stress reaches a body's design strength only at {}, in {}",
+            times(f),
+            times(y),
+            own.as_deref().unwrap_or_default()
+        )),
         (None, Some(f), false) if b.yield_withheld => out.push(format!(
             "it buckles at {}; whether it yields first cannot be said from the highest stress, which is where the stress does not settle (a sharp corner or the edge of a held face)",
             times(f)

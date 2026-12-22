@@ -266,6 +266,74 @@ pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> 
     run_on(&t, Some(&c), watch)
 }
 
+/// FEA-BONDED-KINDS (LEDGER SR1704): the bodies as the one study a frequency or a buckling reads, given to `f`. Glued bodies only
+/// (`ContactInKind`): where two bodies touch without being glued, what is pressed changes with the load, so there is no one
+/// stiffness.
+fn as_kind<R>(s: &BondedStudy, kind: &'static str, f: &mut dyn FnMut(&Study) -> Result<R, FeaError>) -> Result<R, FeaError> {
+    if !s.contacts.is_empty() {
+        return Err(FeaError::ContactInKind { kind });
+    }
+    let (mesh, of) = whole(s)?;
+    let parts = parts_of(s, &mesh, of);
+    placed(s, &parts)?;
+    f(&as_one(s, &mesh, &parts))
+}
+
+/// NATURAL FREQUENCIES of bodies glued where they touch, under [`crate::run_modal_watched`]'s rules: each element its own
+/// body's stiffness and density. The shapes are on the whole's numbering.
+pub fn run_modal_watched(s: &BondedStudy, modes: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<crate::Modal, FeaError> {
+    as_kind(s, "a frequency study", &mut |w| crate::run_modal_watched(w, modes, watch))
+}
+
+/// LINEAR BUCKLING of bodies glued where they touch, under [`crate::run_buckling_watched`]'s rules, on [`run_watched`]'s own answer:
+/// each element its body's stiffness and stress. The yield figure is [`BondedResult::lowest`]'s, its body named.
+pub fn run_buckling_watched(s: &BondedStudy, modes: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<crate::Buckling, FeaError> {
+    use crate::kinds;
+    const KIND: &str = "a buckling study";
+    if !s.contacts.is_empty() {
+        return Err(FeaError::ContactInKind { kind: KIND });
+    }
+    kinds::asked(modes, s.loads.iter().any(|l| matches!(l.1, Load::Temperature { .. })))?;
+    let r = run_watched(s, watch)?;
+    let held = r.bodies.iter().map(|b| kinds::result_bytes(&b.result) + b.settled.as_ref().map_or(0, |x| x.skip.capacity())).sum::<usize>();
+    let held = held.saturating_add(r.displacement.capacity().saturating_mul(core::mem::size_of::<Vec3>()));
+    let mut b = as_kind(s, KIND, &mut |w| {
+        let d = w.mats()?;
+        // A sharp inside corner of one body that its bond fills is none; one that two bodies make between them is. The rest of a bond's
+        // edge has no zone, between unlike materials either (owed): it runs the whole length of a layered column and says nothing of
+        // where the bending is.
+        let bonds = bonds_of(s, &d, &vec![[0.0; 6]; s.bodies.len()]);
+        let inside = || {
+            let mut near = Vec::new();
+            for (b, k) in s.bodies.iter().zip(&bonds) {
+                let g = |i: &u32| b.nodes[*i as usize] as usize;
+                for e in crate::settled::body_edges(b.mesh) {
+                    if e.degrees > 180.0 + crate::peak::INSIDE_CORNER_DEG && !e.faces.iter().all(|f| k.glued.contains(f)) {
+                        near.extend(e.nodes.iter().map(g));
+                    }
+                }
+                near.extend(k.corners.iter().flat_map(|c| c.0.iter().map(g)));
+            }
+            near
+        };
+        kinds::pencil(w, modes, &kinds::Loaded { displacement: &r.displacement, held, most: r.cost.bytes, inside: &inside }, watch)
+    })?;
+    let low = r.lowest();
+    (b.yield_factor, b.yield_body) = (low.map(|x| x.1), low.map(|x| x.0));
+    b.yield_away = r.bodies.iter().any(|x| x.settled.is_some() || x.factor().is_none());
+    Ok(b)
+}
+
+/// Every support and load is on a body of the study.
+fn placed(s: &BondedStudy, parts: &Parts) -> Result<(), FeaError> {
+    for (item, list) in [("support", &parts.on_support), ("load", &parts.on_load)] {
+        if list.iter().any(|&b| b >= s.bodies.len()) {
+            return Err(FeaError::BondNodes { body: s.bodies.len(), what: if item == "load" { "a load is on a body past the list" } else { "a support is on a body past the list" } });
+        }
+    }
+    Ok(())
+}
+
 fn parts_of<'a>(s: &'a BondedStudy<'a>, mesh: &VolMesh, of: Vec<u32>) -> Parts<'a> {
     let bytes = mesh.heap_bytes().saturating_add(of.capacity().saturating_mul(2 * core::mem::size_of::<u32>()));
     Parts { bodies: &s.bodies, of, bytes, on_support: s.supports.iter().map(|x| x.0).collect(), on_load: s.loads.iter().map(|x| x.0).collect() }
@@ -290,11 +358,7 @@ fn run_on(s: &BondedStudy, contacts: Option<&Contacts>, watch: &mut dyn FnMut(Pr
     let (mesh, of) = whole(s)?;
     let mut parts = parts_of(s, &mesh, of);
     parts.bytes = parts.bytes.saturating_add(contacts.map_or(0, |c| c.bytes));
-    for (item, list) in [("support", &parts.on_support), ("load", &parts.on_load)] {
-        if list.iter().any(|&b| b >= s.bodies.len()) {
-            return Err(FeaError::BondNodes { body: s.bodies.len(), what: if item == "load" { "a load is on a body past the list" } else { "a support is on a body past the list" } });
-        }
-    }
+    placed(s, &parts)?;
     let mut w = as_one(s, &mesh, &parts);
     w.contacts = contacts;
     crate::study::run_with(

@@ -1,0 +1,3 @@
+pitch-refused: 960x640
+keys: m on the shank, M10x1.1, Enter
+

@@ -10,15 +10,17 @@
 //! WHAT IT CHECKS. A shaft must be the thread's own diameter d; a hole between the minor diameter and the tap drill d - P, both
 //! counted; else it is refused with the figure wanted. The line stands at the BASIC MINOR DIAMETER of the ISO basic profile (its D1),
 //! d - 2 (5/8) (sqrt(3) / 2) P = d - 1.0825 P: the crest of a nut's thread, not a bolt's root, which is deeper (d - 1.2269 P).
-//! `pitch=` absent: the coarse pitch. A fine one is given in mm, and no pitch is coarser than the coarse.
+//! `pitch=` absent: the coarse pitch. A fine one is given in mm and is one of the size's own (THREADS-FINE, LEDGER SR1692: a table recalled
+//! from ISO 261); any other is refused with the ones there are.
 //! `length=`: how much of the face is threaded, from the end nearer the point `at`; absent, all of it.
 //!
-//! THE FIGURES (the sizes and coarse pitches of [`crate::standards`], ISO 262) are RECALLED, not checked against the document, and
+//! THE FIGURES (the sizes and pitches of [`crate::standards`], ISO 262 and ISO 261) are RECALLED, not checked against the documents, and
 //! [`Callout::words`] says so.
 
 use crate::{METRIC, Thread, f64_text};
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use brep_core::{Brep, Id, Surface, SurfaceKind, Tol, Vec3};
 use core::f64::consts::TAU;
 
@@ -74,7 +76,8 @@ impl Callout {
     /// The same, and where its figures are from.
     pub fn words(&self) -> String {
         let (d, p) = self.sizes();
-        format!("{}, minor diameter {} mm (ISO 262; recalled, not checked against the standard)", self.text(), f64_text(libm::round(minor(d, p) * 1e3) / 1e3))
+        let iso = if self.row().is_some_and(|t| t.pitch_mm == p) { "ISO 262" } else { "ISO 261" };
+        format!("{}, minor diameter {} mm ({iso}; recalled, not checked against the standard)", self.text(), f64_text(libm::round(minor(d, p) * 1e3) / 1e3))
     }
 }
 
@@ -115,8 +118,15 @@ pub(crate) fn place(id: &str, on: &str, b: &Brep, f: u32, c: &Callout, tol: Tol)
     }
     let Some(row) = c.row() else { return Err(format!("no size {} in the table (M1.6 to M30)", c.std)) };
     let (d, p) = c.sizes();
-    if !(p > 0.0 && p <= row.pitch_mm + 1e-9) {
-        return Err(format!("{} has no pitch of {} mm; it is more than 0 and at most the coarse {} mm", c.std, f64_text(p), f64_text(row.pitch_mm)));
+    if !core::iter::once(&row.pitch_mm).chain(row.fine()).any(|q| (q - p).abs() <= 1e-9) {
+        let fine: Vec<String> = row.fine().iter().map(|q| f64_text(*q)).collect();
+        return Err(format!(
+            "{} has no pitch of {} mm; it has {} mm (coarse) and {} mm (fine, recalled from ISO 261, not checked against the standard)",
+            c.std,
+            f64_text(p),
+            f64_text(row.pitch_mm),
+            fine.join(", ")
+        ));
     }
     let (inside, wide, low) = (face.reversed, 2.0 * r, minor(d, p));
     let mm = |x: f64| f64_text(libm::round(x * 1e3) / 1e3);

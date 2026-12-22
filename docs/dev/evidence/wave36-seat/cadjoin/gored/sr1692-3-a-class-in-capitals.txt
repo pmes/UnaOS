@@ -1,0 +1,9 @@
+unaos/libs/cad/vugface_core/src/thread.rs
+- raster::class_text(fr, c,
++ raster::text(fr, &c.to_uppercase(),
+
+red: a_class_is_drawn_as_written_and_a_wrong_pitch_refused
+thread 'a_class_is_drawn_as_written_and_a_wrong_pitch_refused' panicked at unaos/libs/cad/vugface_core/tests/thread.rs:205:5:
+assertion `left == right` failed
+  left: (104, 104)
+ right: (96, 96)

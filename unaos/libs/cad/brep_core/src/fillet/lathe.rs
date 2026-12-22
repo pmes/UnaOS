@@ -56,7 +56,7 @@ pub(super) fn lathe(b: &Brep, id: Id, kind: Kind, tol: Tol) -> Result<Brep, Refu
             side.push((face, None, w, far, n));
             continue;
         }
-        let whole = f.uv.is_some_and(|uv| libm::fabs(uv.u1 - uv.u0 - TAU) <= tol.ang) && f.inner.is_empty() && !crate::trim::is_cut(b, face);
+        let whole = f.uv.is_some_and(|uv| libm::fabs(uv.u1 - uv.u0 - TAU) <= tol.ang) && (f.inner.is_empty() || crate::trim::is_cut(b, face));
         let seam = b.loops[f.outer as usize].coedges.iter().map(|&c| b.coedges[c as usize].edge).find(|&x| {
             let x = &b.edges[x as usize];
             matches!(x.curve, Curve::Line { .. }) && x.v.contains(&v)
@@ -66,7 +66,12 @@ pub(super) fn lathe(b: &Brep, id: Id, kind: Kind, tol: Tol) -> Result<Brep, Refu
         };
         let far = b.edges[seam as usize].v.into_iter().find(|&x| x != v).ok_or(Refusal::BadRef { what: "lathe seam" })?;
         let d = b.vertices[far as usize].p - vp;
-        side.push((face, Some(seam), d.normalize()?, d.mag(), crate::classify::outward(f, vp)?));
+        // RIM-AFTER-CUT (SR1691): along a wall something cuts, as far as it is still whole round.
+        let long = match crate::trim::is_cut(b, face) {
+            true => crate::trim::whole_from(b, face, f.surface.frame().local(vp).2, tol)? * crate::trim::Round::of(&f.surface).map_or(1.0, |r| r.slant()),
+            false => d.mag(),
+        };
+        side.push((face, Some(seam), d.normalize()?, long, crate::classify::outward(f, vp)?));
     }
     let (w0, w1, n0) = (side[0].2, side[1].2, side[0].4);
     let fold = n0.dot(w1);

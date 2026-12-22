@@ -8,6 +8,7 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 /// The shortcuts, for `--help`.
@@ -58,65 +59,53 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
 // painter; `?` again turns the page, past the last one it closes; Escape closes it (view.rs `View::help_key`, the head of
 // [`Viewer::key`]); every other key passes, so the face underneath stays live. The table stays the one source.
 
-/// The help overlay while it is open: the page shown (rows `page * panel_fit ..`).
+/// The help overlay while it is open: the page shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Help {
     pub page: usize,
 }
 
+/// FACE-HELP-CLIPPED (LEDGER SR1659): the characters a help line holds at the most. The panel's quarter of a 960-wide frame held 29, 14
+/// of them the key's, and every row was cut there; the help now takes the frame's width up to this and wraps, so each row is whole.
+pub const COLS: usize = 120;
+
 impl Help {
-    /// [`SHORTCUTS`] in its own order as two columns, `<key> <word>`, the key padded to the longest key (capped at half
-    /// of `cols`; a longer key is clipped to it), upper-cased (the bitmap font's case). The panel clips each row to `cols`.
-    pub fn rows(cols: usize) -> Vec<String> {
-        let kw = SHORTCUTS.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0).min((cols / 2).max(1));
-        SHORTCUTS
-            .iter()
-            .map(|(k, what)| {
-                let key: String = k.chars().take(kw).collect();
-                format!("{key:<kw$} {what}").to_uppercase()
-            })
-            .collect()
+    /// The characters a line holds on a frame `width` wide.
+    fn cols(width: u32) -> usize {
+        ((width as usize).saturating_sub(8) / 8).clamp(1, COLS)
     }
 
-    /// The pages [`SHORTCUTS`] takes in the panel on a frame `height` tall (journal.rs `panel_fit` rows a page), at least one.
-    pub fn pages(height: u32) -> usize {
-        SHORTCUTS.len().div_ceil(crate::journal::panel_fit(height)).max(1)
+    /// The help's left edge on a frame `width` wide.
+    pub fn x0(width: u32) -> f32 {
+        (width as f32 - (8 * COLS + 8) as f32).max(0.0)
     }
 
-    /// VUGSTUDYFACE (SR1443): the rows of the table shown: the study screen's [`crate::study::KEYS`] while it is open,
-    /// else [`SHORTCUTS`], in [`Help::rows`]' form.
-    pub fn rows_for(cols: usize, study: bool) -> Vec<String> {
-        if !study {
-            return Help::rows(cols);
-        }
-        let t = crate::study::KEYS;
+    /// The table's pages on a frame `width` x `height`: each row its key, then all its words wrapped beside it (upper-cased, the bitmap
+    /// font's case), never cut and never parted between two pages. `study`: the study screen's [`crate::study::KEYS`] (VUGSTUDYFACE,
+    /// SR1443), else [`SHORTCUTS`].
+    pub fn pages(width: u32, height: u32, study: bool) -> Vec<Vec<String>> {
+        let t = if study { crate::study::KEYS } else { SHORTCUTS };
+        let cols = Help::cols(width);
         let kw = t.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0).min((cols / 2).max(1));
-        t.iter().map(|(k, what)| {
-            let key: String = k.chars().take(kw).collect();
-            format!("{key:<kw$} {what}").to_uppercase()
-        }).collect()
-    }
-
-    /// The pages the shown table takes.
-    pub fn pages_for(height: u32, study: bool) -> usize {
-        let n = if study { crate::study::KEYS.len() } else { SHORTCUTS.len() };
-        n.div_ceil(crate::journal::panel_fit(height)).max(1)
-    }
-
-    /// `?` over the shown table.
-    pub fn next_for(cur: Option<Help>, height: u32, study: bool) -> Option<Help> {
-        match cur {
-            None => Some(Help { page: 0 }),
-            Some(h) if h.page + 1 < Help::pages_for(height, study) => Some(Help { page: h.page + 1 }),
-            Some(_) => None,
+        let fit = crate::journal::panel_fit(height);
+        let mut out: Vec<Vec<String>> = vec![Vec::new()];
+        for (k, what) in t {
+            let (key, words) = (crate::study::wrap(k, kw), crate::study::wrap(what, cols.saturating_sub(kw + 1)));
+            let at = |v: &[String], i: usize| v.get(i).cloned().unwrap_or_default();
+            let row = (0..key.len().max(words.len())).map(|i| format!("{:<kw$} {}", at(&key, i), at(&words, i)).to_uppercase());
+            match out.last_mut() {
+                Some(p) if p.is_empty() || p.len() + row.len() <= fit => p.extend(row),
+                _ => out.push(row.collect()),
+            }
         }
+        out
     }
 
     /// `?`: closed opens the first page, a page turns to the next, the last page closes.
-    pub fn next(cur: Option<Help>, height: u32) -> Option<Help> {
+    pub fn next(cur: Option<Help>, (width, height): (u32, u32), study: bool) -> Option<Help> {
         match cur {
             None => Some(Help { page: 0 }),
-            Some(h) if h.page + 1 < Help::pages(height) => Some(Help { page: h.page + 1 }),
+            Some(h) if h.page + 1 < Help::pages(width, height, study).len() => Some(Help { page: h.page + 1 }),
             Some(_) => None,
         }
     }

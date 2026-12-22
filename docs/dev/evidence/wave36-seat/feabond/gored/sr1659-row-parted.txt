@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/vugface_core/src/help.rs
+- Some(p) if p.is_empty() || p.len() + row.len() <= fit =>
++ Some(p) if p.is_empty() || p.len() < fit =>
+cargo test -p vugface_core --test study_setup key_help
+
+test the_key_help_says_every_row_whole ... FAILED
+thread 'the_key_help_says_every_row_whole' (21554) panicked at unaos/libs/cad/vugface_core/tests/study_setup.rs:234:17:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+640x480: 33 lines
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

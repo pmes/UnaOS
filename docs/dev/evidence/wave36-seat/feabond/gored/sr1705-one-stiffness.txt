@@ -1,0 +1,19 @@
+RED
+unaos/libs/cad/fea_core/src/kinds/buckling.rs
+- geometric_element(order, &coords, d.at(e),
++ geometric_element(order, &coords, d.at(0),
+cargo test -p fea_core --test kinds_bonded_buckling
+
+test a_thin_plate_on_a_block_has_the_zone_of_the_part_they_make ... ok
+test what_a_buckling_of_glued_bodies_refuses ... ok
+test a_layered_column_buckles_at_eulers_load_of_its_transformed_section ... FAILED
+test one_material_glued_is_one_body_and_one_body_is_the_plain_road ... ok
+test the_yield_is_said_with_its_body_and_never_past_what_is_known ... ok
+thread 'a_layered_column_buckles_at_eulers_load_of_its_transformed_section' (18733) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded_buckling.rs:78:9:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.93s
+
++92.777 %
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

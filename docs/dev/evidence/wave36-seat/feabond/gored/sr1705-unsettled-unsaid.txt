@@ -1,0 +1,20 @@
+RED
+unaos/libs/cad/fea_core/src/bonded.rs
+- b.yield_away = r.bodies.iter().any(|x| x.settled.is_some() || x.factor().is_none());
++ 
+cargo test -p fea_core --test kinds_bonded_buckling
+
+test the_yield_is_said_with_its_body_and_never_past_what_is_known ... FAILED
+test what_a_buckling_of_glued_bodies_refuses ... ok
+test a_thin_plate_on_a_block_has_the_zone_of_the_part_they_make ... ok
+test a_layered_column_buckles_at_eulers_load_of_its_transformed_section ... FAILED
+test one_material_glued_is_one_body_and_one_body_is_the_plain_road ... ok
+thread 'the_yield_is_said_with_its_body_and_never_past_what_is_known' (20174) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded_buckling.rs:98:9:
+thread 'a_layered_column_buckles_at_eulers_load_of_its_transformed_section' (20171) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded_buckling.rs:85:5:
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.48s
+
+the clamp
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_layered_column_buckles_at_eulers_load_of_its_transformed_section stdout ----
+restored byte for byte

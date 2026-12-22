@@ -540,6 +540,12 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
             (s, _) => return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() }),
         }
     }
+    // CHAIN-MITRE (SR1690): the ellipse where two rounds meet is refused until such a corner is known to mesh (owed SR1693).
+    for (e, u) in b.edges.iter().zip(&edge_uses(b)) {
+        if matches!(e.curve, Curve::Ellipse { .. }) && u.len() == 2 && u.iter().all(|&(f, _)| b.faces[f as usize].name.op == brep_core::OpKind::Fillet) {
+            return Err(Refusal::UnsupportedCurve { edge: e.id });
+        }
+    }
     for e in &b.edges {
         if !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_)) {
             return Err(Refusal::UnsupportedCurve { edge: e.id });

@@ -1,0 +1,24 @@
+RED
+unaos/libs/cad/fea_core/src/bonded.rs
+- if !s.contacts.is_empty() {
+        return Err(FeaError::ContactInKind { kind: KIND });
++ if false {
+        return Err(FeaError::ContactInKind { kind: KIND });
+cargo test -p fea_core --test kinds_bonded_buckling
+
+test a_thin_plate_on_a_block_has_the_zone_of_the_part_they_make ... ok
+test what_a_buckling_of_glued_bodies_refuses ... FAILED
+test a_layered_column_buckles_at_eulers_load_of_its_transformed_section has been running for over 60 seconds
+test one_material_glued_is_one_body_and_one_body_is_the_plain_road has been running for over 60 seconds
+test the_yield_is_said_with_its_body_and_never_past_what_is_known has been running for over 60 seconds
+test a_layered_column_buckles_at_eulers_load_of_its_transformed_section ... ok
+test one_material_glued_is_one_body_and_one_body_is_the_plain_road ... ok
+test the_yield_is_said_with_its_body_and_never_past_what_is_known ... ok
+thread 'what_a_buckling_of_glued_bodies_refuses' (23933) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded_buckling.rs:181:86:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 91.32s
+
+refused before anything is solved
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

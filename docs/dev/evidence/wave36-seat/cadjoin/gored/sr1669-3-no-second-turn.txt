@@ -1,0 +1,9 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- turned_a.as_ref().and_then(|a| seam::turned(b, a, tol))
++ turned_a.as_ref().and_then(|_| None::<Brep>)
+
+red: a_band_that_overlaps_is_met_before_one_that_touches
+thread 'a_band_that_overlaps_is_met_before_one_that_touches' panicked at unaos/libs/cad/brep_core/tests/merge.rs:606:17:
+assertion `left == right` failed
+  left: 10
+ right: 9

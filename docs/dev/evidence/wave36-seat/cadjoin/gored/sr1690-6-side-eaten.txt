@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- if left <= tol.lin {
++ if left <= -1e9 {
+
+red: what_bounds_it
+thread 'what_bounds_it' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:155:14:
+Err(BadParam("edge parameter range"))

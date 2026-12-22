@@ -176,7 +176,17 @@ fn the_refusals_say_what_to_do() {
         matches!(e.curve, Curve::Circle { .. }) && (b.vertices[e.v[0] as usize].p.z - 30.0).abs() < 1e-9
     });
     let e = b.edges[b.coedges[ce.expect("shoulder circle") as usize].edge as usize].id;
-    assert_eq!(fillet(&b, &[e], 1.0, T), Err(Refusal::Unsupported(brep_core::fillet::FILLET_CUT)));
+    // Old -> new (RIM-AFTER-CUT, SR1691): refused, `FILLET_CUT`; the circle is still whole, and so is the wall for the 5 mm to
+    // the keyway. The step itself is 4 mm wide.
+    assert!(fillet(&b, &[e], 1.0, T).is_ok());
+    assert_eq!(fillet(&b, &[e], 5.5, T).map(|_| ()), Err(Refusal::RadiusTooLarge { edge: e, max: 4.0 }));
+    // Along the keyway's own long edge on the shaft it is refused as before.
+    let long = b.loops[b.faces[f as usize].outer as usize].coedges.iter().chain(b.faces[f as usize].inner.iter().flat_map(|&l| &b.loops[l as usize].coedges)).copied().find(|&c| {
+        let e = &b.edges[b.coedges[c as usize].edge as usize];
+        matches!(e.curve, Curve::Line { .. }) && b.coedges.iter().filter(|x| x.edge == b.coedges[c as usize].edge).any(|x| b.loops[x.loop_ as usize].face != f)
+    });
+    let long = b.edges[b.coedges[long.expect("a long edge") as usize].edge as usize].id;
+    assert_eq!(fillet(&b, &[long], 0.5, T), Err(Refusal::Unsupported(brep_core::fillet::FILLET_CUT)));
     let top = b.faces.iter().find(|x| matches!(x.surface, Surface::Plane { f } if (f.o.z - 60.0).abs() < 1e-9)).expect("top").id;
     assert_eq!(shell(&b, top, 1.0, T), Err(Refusal::Unsupported(brep_core::shell::SHELL_CUT)));
     assert!(brep_core::shell::SHELL_CUT.contains("shell the body first"));

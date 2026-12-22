@@ -1,0 +1,75 @@
+01-layered-bar-frequency: 960x600
+keys: x, r, k on parts/layered-bar-frequency.vug (steel between aluminium, glued, one end held)
+
+RELATIVE MOTION (A
+MODE HAS NO SIZE)
+1 THE MOST
+0.8
+0.6
+0.4
+0.2
+0 NONE
+NOT STRESS: THE
+COLOURS ARE THE
+SHOWN MODE'S MOTION
+AGAINST ITS LARGEST
+MODE 1: 163.9 HZ
+MODE 2: 207.7 HZ
+MODE 3: 1020 HZ
+MODE 4: 1287 HZ
+THE 4 MODES MOVE 80 % OF THE MASS IN X, 80 % IN Y, 0 % IN Z
+THE MASSES: LEFT 13.50 G (AL-6061-T6, DENSITY RECALLED), CORE 78.50 G
+(STEEL-S235, DENSITY RECALLED), RIGHT 13.50 G (AL-6061-T6, DENSITY RECALLED)
+THE BODIES ARE GLUED WHERE THEY TOUCH: NO SLIDING AND NO GAP; THE STRENGTH
+OF THE GLUE ITSELF IS NOT JUDGED
+UNDAMPED, LINEAR, SMALL MOTION; NOT YET: DAMPING, FORCED RESPONSE, FATIGUE,
+HEAT, CONTACT, PLASTICITY
+SHOWN: MODE 1 OF 4, 163.9 HZ
+IT MOVES 61 % OF THE MASS IN X, 0 % IN Y, 0 % IN Z
+THIS FREQUENCY CAN ONLY COME DOWN AS THE MESH IS REFINED
+SOLVER: RESIDUAL 5E-14 OF THE MATRICES
+TRUST: ON THE COARSER MESH (TWICE THE ELEMENT SIZE) THIS FREQUENCY WAS 0.02
+% HIGHER
+DRAWN: ITS LARGEST MOTION SHOWN AS 20 MM (A MODE HAS NO SIZE); [ ] THE OTHER
+MODES
+186069 DEGREES OF FREEDOM, SOLVED IN 172.7 S
+[panel] STUDY T1 OF LEFT, CORE, RIGHT GLUED
+[panel] TOGETHER: NATURAL FREQUENCIES, 4 MODES;
+[panel] ELEMENT SIZE H 2.5 MM, CURVES AT THE
+[panel] MESHER'S OWN COUNT
+[panel] MATERIAL M1: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE
+[panel] 310 MPA, RECALLED); CORE HAS M2:
+[panel] STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA,
+[panel] RECALLED); RIGHT HAS M3: AL-6061-T6 (E
+[panel] 68.9 GPA, POISSON 0.33, YIELD 276 MPA,
+[panel] ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT FOOT-LEFT: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] OF LEFT (PLANE, 25.00
+[panel] MM²)
+[panel] SUPPORT FOOT-CORE: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] OF CORE (PLANE, 50.00
+[panel] MM²)
+[panel] SUPPORT FOOT-RIGHT: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] OF RIGHT (PLANE, 25.00
+[panel] MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+mode 1: 163.9 Hz
+mode 2: 207.7 Hz
+mode 3: 1020 Hz
+mode 4: 1287 Hz
+the 4 modes move 80 % of the mass in x, 80 % in y, 0 % in z
+the masses: left 13.50 g (al-6061-t6, density recalled), core 78.50 g (steel-s235, density recalled), right 13.50 g (al-6061-t6, density recalled)
+the bodies are glued where they touch: no sliding and no gap; the strength of the glue itself is not judged
+undamped, linear, small motion; not yet: damping, forced response, fatigue, heat, contact, plasticity
+shown: mode 1 of 4, 163.9 Hz
+it moves 61 % of the mass in x, 0 % in y, 0 % in z
+this frequency can only come down as the mesh is refined
+solver: residual 5e-14 of the matrices
+trust: on the coarser mesh (twice the element size) this frequency was 0.02 % higher
+drawn: its largest motion shown as 20 mm (a mode has no size); [ ] the other modes
+186069 degrees of freedom, solved in 172.7 s

@@ -28,7 +28,8 @@ Nine now build as first drawn. One, the grip knob, builds another way round. The
 **Threads are a note, not metal.** Point at a shaft or a hole and press `m`. The program offers the standard size that fits, and Enter takes
 it. It draws two thin lines and writes "M10 x 1.5" beside them. If the shaft or hole is the wrong width, it tells you the width it needs. The
 file you send to a shop shows a plain shaft, so tell them the thread. The sizes are from my memory of the standard table; check one before you
-order a tap.
+order a tap. New: a fine pitch the size does not have is refused, and the program lists the ones it has. That list too is from memory, so
+check it the same way. A fit class such as 6g is now drawn beside the size.
 
 **Keys added for these parts**
 
@@ -44,9 +45,19 @@ order a tap.
   study names the edge or face it cannot take. This is now the largest gap.
 - Finger grooves cut through a rounded rim, as above.
 - A collar on a pipe that covers a hole in the pipe's side, or that reaches the mitre.
-- Rounding only some sides of a clip's foot where two of them meet at a corner. Do all of them, or the two that face each other.
-- Rounding the end of a handle after the lanyard hole. Round it first.
+- Rounding a corner where the walls lean, or where a straight side runs into a curved one at an angle.
 - A thread you could print.
+
+**New since then: three things you no longer have to work around**
+- **Rounds that meet at a corner.** The top of a block, a pocket's mouth, a pocket's floor with square corners, or just two or three sides of a
+  post's foot: point at the edges and round them. They meet in a clean line at the corner, as a cutter would leave them. Such a part can be
+  modelled and sent to a shop, but not yet studied for strength; the program says so. `../cadjoin/frames/block-top.png`,
+  `../cadjoin/frames/l-post.png`
+- **Round the end last.** A handle's or a shaft's end can be rounded after the hole or keyway is cut. If the round is too large, it tells
+  you the size to stay under. `../cadjoin/frames/handle-butt-last.png`
+- **Two rods end to end are one rod.** There used to be a stray ring where they met.
+
+A round that would run into a low hole in the wall is refused now. It used to be built wrongly, without a word.
 
 **The trap when typing a document by hand is gone.** A fillet that named the part as it was before a later cut or hole used to be left
 out with nothing said. It is now refused at its line, with the word to write instead. A cut that misses the part, or a boss wholly inside

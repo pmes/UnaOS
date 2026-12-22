@@ -1,0 +1,9 @@
+unaos/libs/cad/vugface_core/src/raster.rs
+- ('²', [6, 1, 2, 7, 0]),
++ ('²', [6, 1, 2, 7, 0]),
+    ('g', [3, 5, 3, 1, 6]),
+
+red: a_class_is_drawn_as_written_and_a_wrong_pitch_refused
+thread 'a_class_is_drawn_as_written_and_a_wrong_pitch_refused' panicked at unaos/libs/cad/vugface_core/tests/thread.rs:212:5:
+assertion failed: "gheabcr".chars().all(|c| !vugface_core::raster::has_glyph(c)) &&
+    "dfo".chars().all(vugface_core::raster::has_glyph)

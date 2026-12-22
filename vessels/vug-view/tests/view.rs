@@ -307,17 +307,18 @@ fn hundred_thousand_triangles_frame_time() {
 #[test]
 fn the_question_key_lists_the_shortcuts_over_a_live_face() {
     assert!(vug_view::SHORTCUTS.iter().any(|(k, _)| *k == "?"), "SHORTCUTS carries the help key's own row");
-    // MODEL-KEYS (SR1649), old -> new: 640x480 held the table's 31 rows on one page -> 34 rows take two there; one page is 640x520.
-    let mut v = Viewer::new(cube_model(), "cube", (640, 520), Preset::Una);
-    assert_eq!((vug_view::Help::pages(480), vug_view::Help::pages(520)), (2, 1), "640x520 holds the table on one page");
-    let probe = |v: &Viewer| raster::render(&v.model, &v.view).pixel(vug_view::journal::panel_x0(640) as u32 + 4, 4);
+    // FACE-HELP-CLIPPED (SR1659), old -> new: each row cut to one line, one page at 640x520 -> every row whole, one page at 1280x800.
+    let mut v = Viewer::new(cube_model(), "cube", (1280, 800), Preset::Una);
+    let count = |w: u32, h: u32| vug_view::Help::pages(w, h, false).len();
+    assert_eq!((count(960, 600), count(1280, 800)), (2, 1), "1280x800 holds the table on one page");
+    let probe = |v: &Viewer| raster::render(&v.model, &v.view).pixel(vug_view::Help::x0(1280) as u32 + 4, 4);
     let closed = probe(&v);
     assert!(v.input(&SMessage::BrowserText("?".into())));
     assert_eq!(v.view.help, Some(vug_view::Help { page: 0 }));
     let ink = rgba(palette_core::TEXT_PRIMARY.1);
     assert_eq!(probe(&v), ink, "the first row's key is painted in the sheet's ink");
     assert_ne!(closed, ink);
-    assert!(vug_view::Help::rows(60)[0].starts_with("H / 0"));
+    assert!(vug_view::Help::pages(1280, 800, false)[0][0].starts_with("H / 0"));
     // The face underneath stays live: `1` turns to the front view and the list stays open.
     let was = v.view.camera;
     assert!(v.key("1"));
@@ -331,7 +332,7 @@ fn the_question_key_lists_the_shortcuts_over_a_live_face() {
     assert_eq!(v.view.help, None, "Escape closes");
     // A short frame pages: `?` walks every page, then closes.
     let mut s = Viewer::new(cube_model(), "cube", (W, H), Preset::Una);
-    let pages = vug_view::Help::pages(H);
+    let pages = count(W, H);
     assert!(pages > 1);
     for p in 0..pages {
         assert!(s.key("?"));

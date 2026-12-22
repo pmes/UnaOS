@@ -85,6 +85,33 @@ pub const METRIC: [Thread; 15] = [
     t("M30", 30.0, 3.5, 31.0, 33.0, 35.0),
 ];
 
+/// The fine pitches (mm) of each size of [`METRIC`], in its order: THREADS-FINE (LEDGER SR1692). RECALLED from ISO 261, not read from the
+/// standard: a check against the printed table is owed. M30's 3 is the one the standard gives in brackets, to be avoided.
+pub const FINE: [&[f64]; 15] = [
+    &[0.2],
+    &[0.25],
+    &[0.35],
+    &[0.35],
+    &[0.5],
+    &[0.5],
+    &[0.75],
+    &[1.0, 0.75],
+    &[1.25, 1.0, 0.75],
+    &[1.5, 1.25, 1.0],
+    &[1.5, 1.25, 1.0],
+    &[1.5, 1.0],
+    &[2.0, 1.5, 1.0],
+    &[2.0, 1.5, 1.0],
+    &[3.0, 2.0, 1.5, 1.0],
+];
+
+impl Thread {
+    /// This size's fine pitches, coarser first ([`FINE`]).
+    pub fn fine(&self) -> &'static [f64] {
+        METRIC.iter().position(|t| t.name == self.name).map_or(&[], |i| FINE[i])
+    }
+}
+
 /// A stated size equals a table value when it is within this (mm): a lookup, not a measurement band.
 const EXACT_MM: f64 = 1e-9;
 

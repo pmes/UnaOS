@@ -188,12 +188,10 @@ fn coaxial_cylinders_of_one_radius_stack_and_cut() {
     // (SR1348), the two side faces one (seams on one generator): the cylinder's 3 faces (was 4).
     let lo = cyl(0.0, 0.0, 0.0, r2, 3.0, 1.0, 0.0);
     check("stacked", &union(&lo, &cyl(0.0, 0.0, 3.0, r2, 4.0, 1.0, 0.0), T).expect("stack"), 28.0 * PI, 36.0 * PI, 3);
-    // Seams 1 rad apart: the shared circle is split at both seams, so each side face's top / bottom is a chain of two
-    // arcs off its uniform u grid; tess.rs (VUGCOINCIDENT 2/2) zips the strip between the chains, and the mesh is
-    // watertight with its volume within chord x area (`check`). SR1348 leaves these two side faces as two (their u
-    // ranges start on different generators; owed VUG-BREP-MERGE-SEAMS): 4 faces, unchanged.
+    // Seams 1 rad apart. Old -> new (TOUCHING-BANDS, SR1669): 4 faces, two of them the side in two parts with a ring between; one seam is
+    // turned to the other's now, so it is the same cylinder: 3.
     let turned = union(&lo, &cyl(0.0, 0.0, 3.0, r2, 4.0, 1.0, 1.0), T).expect("stack, seams apart");
-    check("stacked, seams 1 rad apart", &turned, 28.0 * PI, 36.0 * PI, 4);
+    check("stacked, seams 1 rad apart", &turned, 28.0 * PI, 36.0 * PI, 3);
     // Overlapping z 0..10 and 5..15 (seams on one generator).
     let a = cyl(0.0, 0.0, 0.0, r2, 10.0, 1.0, 0.0);
     let b = cyl(0.0, 0.0, 5.0, r2, 10.0, 1.0, 0.0);

@@ -1,0 +1,16 @@
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- (j.wf + wn) * (1.0 / (1.0 + j.wf.dot(wn)))
++ j.wf
+
+red: a_top_a_mouth_and_a_floor, what_bounds_it, sides_of_a_foot_that_meet_at_a_corner, two_edges_at_one_vertex_meet_in_a_mitre, what_bounds_it_and_what_is_refused
+thread 'a_top_a_mouth_and_a_floor' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:140:80:
+square top: VertexOffCurve { edge: Id(64), vertex: Id(61) }
+thread 'what_bounds_it' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:155:14:
+Err(VertexOffCurve { edge: Id(64), vertex: Id(61) })
+---- sides_of_a_foot_that_meet_at_a_corner stdout ----
+thread 'sides_of_a_foot_that_meet_at_a_corner' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:122:62:
+L [2, 3]: VertexOffCurve { edge: Id(76), vertex: Id(64) }
+thread 'two_edges_at_one_vertex_meet_in_a_mitre' panicked at unaos/libs/cad/brep_core/tests/fillet.rs:193:50:
+called `Result::unwrap()` on an `Err` value: VertexOffCurve { edge: Id(39), vertex: Id(27) }
+thread 'what_bounds_it_and_what_is_refused' panicked at unaos/libs/cad/brep_core/tests/foot_round.rs:144:56:
+called `Result::unwrap()` on an `Err` value: VertexOffCurve { edge: Id(114), vertex: Id(85) }
