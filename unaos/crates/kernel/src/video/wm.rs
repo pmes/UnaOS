@@ -2671,7 +2671,7 @@ pub fn close(id: WinId) -> bool {
         match row_mut(&mut t, id) {
             Some(r) => {
                 let b = outer_box(r); if r.run != 0 { pace_row_leaving(id); } #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] close_owed_clear(id); // CONTINUE-CLOSE-DRAIN (B1129): the owed-close hide ends in the TABLE section that frees the row (file tail). LINE-NEUTRAL append, code first
-                surface::heap_leaving(r); *r = Window::empty();
+                surface::heap_leaving(r); open_count(r, false); *r = Window::empty();
                 b
             }
             None => return false,
@@ -2769,7 +2769,7 @@ pub fn close_owner(owner_asid: u64) -> usize {
                 // row's id is only readable before the clear; `wcn_forget` is one relaxed store.
                 #[cfg(feature = "witness")]
                 wcn_forget(r.id);
-                surface::heap_leaving(r); *r = Window::empty();
+                surface::heap_leaving(r); open_count(r, false); *r = Window::empty();
                 n += 1;
             }
         }
@@ -23816,8 +23816,9 @@ fn create_inner(
     // This is `wcn_forget`'s precedent — WC-N clears its per-slot cell under the table lock, at the
     // point where the id demonstrably names something new, for the same class of reason.
     controls_declined_rearm(id);
+    let first_open = open_count(&row, true); // PANELYIELD (SR10304)
     t.rows[slot] = row; let winid_generation = winid_slot_bump(slot); let _dockstamp = win_stamp_bump(slot); #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] focussteal::hold_under(&mut t, owner_asid); reassert_modal_top(&mut t, id); // FOCUSSTEAL (B698): a held map lands BEHIND the focused window, before the modal's re-assert (file tail; LINE-NEUTRAL append). LOGINZ (B223) — ⚠ SAME-LINE fold, line-NEUTRAL, BEFORE the comment: a row born after the login screen or the set-password alert opened is pushed back under it (flight 15: `win=5/6 z=6..10` covered the input-taker); under the guard, beside the publish, so no pass sees the newcomer on top even once. // DOCKSTAMP — ⚠ SAME-LINE fold, line-NEUTRAL (B94). **THE CLAIM SITE IS WHERE THE STAMP IS MINTED, and it is minted INSIDE the guard, beside the generation.** This is the one line in the kernel at which a window row becomes a window, and the stamp has to be taken here or it is not an allocation order at all: taken later it would order the DISCOVERY of rows, which is precisely the defect DOCKID2 fixed one layer up (a rank that was the arrival of the first reconcile pass to SEE a window, not the window's own arrival). Under the guard rather than after it, on `controls_declined_rearm`'s argument at the top of this block: no painter and no `dock_scan` can observe `t.rows[slot]` until the guard drops, so a row can never be scanned with a stale or zero stamp — publish-then-stamp would open exactly that window, and a row read inside it would sort as UNSTAMPED and take table order, which is the bug. It is bound and dropped rather than used: the value the dock wants is read back from the row's slot by [`win_stamp_of`], so nothing in `create`'s ABI moves and no caller learns a new number. The bump is UNCONDITIONAL here and gated in the callee (the twin at this file's tail), which is `winid_slot_bump`'s own shape and keeps this line one call wide. // WINID — ⚠ SAME-LINE fold, line-NEUTRAL. The slot's reuse generation is bumped WITH the row it publishes, under the same guard, so `gen=` names the tenant the row now holds. Evidence only — it is NOT in the id; see the WINID block at this file's tail for why packing it into `WinId` was refused (WC-B's syscall ABI, `dock`'s `WinId::MAX` sentinels, and F2's own prior ruling on this very question).
-    drop(t); winid_alloc_witness(id, winid_generation, owner_asid, &minted[..minted_len], title_src); #[cfg(all(target_arch = "x86_64", feature = "wc"))] winmemory::note(id, wmem); // WINID + WINTITLE — ⚠ SAME-LINE fold, line-NEUTRAL. AFTER the guard drops, never under it: a `serial_println!` on a routed console asks for a composite and a composite takes `TABLE`. ONE call and ONE line: the title rides the alloc witness rather than a second `serial_println!` beside it, because a second print here costs the furniture its compose passes for the rest of the boot — measured, see `winid_alloc_witness`.
+    drop(t); if first_open { super::fbcon::panel_yield(); } winid_alloc_witness(id, winid_generation, owner_asid, &minted[..minted_len], title_src); #[cfg(all(target_arch = "x86_64", feature = "wc"))] winmemory::note(id, wmem); // WINID + WINTITLE — ⚠ SAME-LINE fold, line-NEUTRAL. AFTER the guard drops, never under it: a `serial_println!` on a routed console asks for a composite and a composite takes `TABLE`. ONE call and ONE line: the title rides the alloc witness rather than a second `serial_println!` beside it, because a second print here costs the furniture its compose passes for the rest of the boot — measured, see `winid_alloc_witness`.
     // WC-D: ids are recycled slot aliases, so a fresh window in a used slot is a DIFFERENT window and
     // deserves its own verdict — clear the one-shot latch here rather than at close, which is the point
     // where the id demonstrably names something new.
@@ -35508,4 +35509,21 @@ fn frame_release(id: WinId, zone: u8) {
     };
     box_changed(boxes.0, boxes.1);
     composite();
+}
+
+/// PANELYIELD (SR10304): the open windows (compat rows aside), kept under TABLE beside the row and read without it by the
+/// console, which prints from places that may hold TABLE.
+static OPEN_ROWS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// `r` enters or leaves the table. `true`: it is the first one open.
+fn open_count(r: &Window, enter: bool) -> bool {
+    use core::sync::atomic::Ordering::SeqCst;
+    if r.compat {
+        return false;
+    }
+    if enter { OPEN_ROWS.fetch_add(1, SeqCst) == 0 } else { OPEN_ROWS.fetch_sub(1, SeqCst); false }
+}
+/// Is any window open?
+#[inline]
+pub fn windows_open() -> bool {
+    OPEN_ROWS.load(core::sync::atomic::Ordering::SeqCst) != 0
 }

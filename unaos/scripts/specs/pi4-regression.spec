@@ -139,6 +139,7 @@ COMPLETE :: BANDY-RT:
 #   * `[wc-d] verify win=1 ... got=0xc0c0c0 want=0xf5f2ea` — `0xc0c0c0` is `fbcon::FG_DEFAULT`, a
 #     console GLYPH, over the quarry window's `0xf5f2ea` paper base. Same mechanism, same window,
 #     same seam. Present on an untouched baseline capture too.
+#     Since PANELYIELD (LEDGER SR10304) fbcon stands down while any window is open, so neither line has this cause left.
 #   * `[wc-c] side-by-side windows=2 drawn=1` — **OPEN, and NOT attributed. Both DONE-gate captures
 #     read `drawn=2`**, so it is not systematic; it is recorded because it was seen three times. The one-shot latches
 #     on the FIRST composite pass that has two real rows, so which pass wins is a timing race, and
@@ -590,6 +591,10 @@ FORBID \[wc-d\] verify .*cause=(source|table-busy|row-changed) reread=no -> RACE
 # SURFHOLD (LEDGER SR10304): a surface freed while a compositor pass may still read it stays out of the heap until that pass ends.
 #   [surf] heap-hold check kept=1 whole=1 after=0 -> PASS
 REQUIRE \[surf\] heap-hold check kept=1 whole=1 after=0 -> PASS
+# PANELYIELD (LEDGER SR10304): the console draws nothing straight on the panel while a window is open. `gaveup` counts the
+# first windows whose create stopped waiting for a line already being drawn.
+#   [fbcon] panel-yield lines=291 gaveup=0 (console lines kept off the panel while a window was on it)
+FORBID \[fbcon\] panel-yield lines=\d+ gaveup=[1-9]
 
 # --- 4a-band. CHROMEBAND (2026-08-25): chrome row fills are clipped to the band, like content.
 # ---    `fill_rect_ceramic` walked the WHOLE box height on every call; on a banded stage (WC-M,
