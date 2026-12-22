@@ -12,9 +12,20 @@
 //! no stage is ever published there) the fixture opens the program's session itself and ends it after. That road is in
 //! this function only, and the function exists under `witness` only: a shipping kernel has no such code. Not covered here: pixels behind translucent edges, a Log Out (`[elessar] exit cause=logout`
 //! is the login lane's), metal.
+/// The fixtures that start a program wait for `/apps`: on a lane with a card in the reader the root pass settles on "none"
+/// before the stick is there.
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+pub fn apps_wait() {
+    let t0 = crate::arch::ms();
+    while crate::shell::vfs_mount_table().stat("/apps").is_err() && crate::arch::ms().saturating_sub(t0) < 60_000 {
+        crate::arch::sched::sleep_ms(500);
+    }
+}
+
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub fn wmcap_selftest() {
     use crate::video::wmcap;
+    apps_wait();
     let mt = crate::shell::vfs_mount_table();
     let full = crate::shell::vfs_path("/apps/BIG.ELF");
     let bytes = mt.stat(&full).ok().and_then(|s| mt.read(&full, 0, s.size as usize).ok().filter(|b| b.len() as u64 == s.size));
@@ -133,7 +144,7 @@ pub fn elessar_selftest() {
     if mine {
         wmcap::begin();
     }
-    let holder = until(20_000, &mut || wmcap::ready() && wmcap::life().0);
+    let holder = until(60_000, &mut || wmcap::ready() && wmcap::life().0);
     say("holder", holder);
     // Who else may ask (BIG.ELF, x86; on aarch64 bits b20..b22 of the window-verb fixture ask the same), and the pin.
     let (mut pin, mut flip) = ("fail", "minted");

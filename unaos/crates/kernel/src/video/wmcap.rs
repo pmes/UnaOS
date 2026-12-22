@@ -296,10 +296,16 @@ mod live {
     /// An exit sooner than this after READY makes the next start wait.
     const QUICK_MS: u64 = 10_000;
     const PASS_MS: u64 = 50;
+    /// A session may open before the volume with `/apps` is bound (a slow stick): until then the image is not missing, and the
+    /// start asks again this often, this long.
+    const VOLUME_ASK_MS: u64 = 2000;
+    const VOLUME_WAIT_MS: u64 = 120_000;
 
     struct Life {
         /// A session is open: the program should run.
         open: bool,
+        /// When it opened.
+        opened: u64,
         /// Starts this session.
         n: u32,
         /// The running program (0 = none).
@@ -318,7 +324,7 @@ mod live {
         taken: u32,
         since: u64,
     }
-    static LIFE: crate::sync::Mutex<Life> = crate::sync::Mutex::new(Life { open: false, n: 0, pid: 0, owner: 0, born: 0, due: 0, delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 });
+    static LIFE: crate::sync::Mutex<Life> = crate::sync::Mutex::new(Life { open: false, opened: 0, n: 0, pid: 0, owner: 0, born: 0, due: 0, delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 });
     static READY_AT: AtomicU64 = AtomicU64::new(0);
     /// Frames the holder took from its mailbox: the ONLY thing that says it is alive.
     static TAKEN: AtomicU32 = AtomicU32::new(0);
@@ -352,7 +358,7 @@ mod live {
     pub fn begin() {
         end("session");
         let mut l = LIFE.lock();
-        *l = Life { open: true, n: 0, pid: 0, owner: 0, born: 0, due: crate::arch::ms().max(1), delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 };
+        *l = Life { open: true, opened: crate::arch::ms(), n: 0, pid: 0, owner: 0, born: 0, due: crate::arch::ms().max(1), delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 };
     }
 
     /// The session closes: no more starts, and the program ends before the session's sweep runs.
@@ -545,6 +551,11 @@ mod live {
         if b.len() as u64 == st.size { Ok((copy, b)) } else { Err("unreadable") }
     }
 
+    /// Is there an `/apps` to look in?
+    fn apps_bound() -> bool {
+        crate::shell::vfs_mount_table().stat("/apps").is_ok()
+    }
+
     fn start(n: u32, delay: u64) {
         // The file is judged again at every session open: a repaired image starts, the same bad one is refused again.
         let got = image().and_then(|(c, b)| judge(&b).map(|d| (c, b, d)).map_err(|(why, d)| {
@@ -560,6 +571,14 @@ mod live {
                 l.born = crate::arch::ms();
                 READY_AT.store(0, Relaxed);
                 exited(&mut l, "no-memory", crate::arch::ms());
+                return;
+            }
+            Err("absent") if !apps_bound() && crate::arch::ms().saturating_sub(l.opened) < VOLUME_WAIT_MS => {
+                if delay != VOLUME_ASK_MS {
+                    serial_println!("[elessar] start waits reason=no-volume");
+                }
+                l.delay = VOLUME_ASK_MS;
+                l.due = crate::arch::ms() + VOLUME_ASK_MS;
                 return;
             }
             Err(why) => {

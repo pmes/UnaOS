@@ -32886,6 +32886,7 @@ pub fn bigwin_selftest() {
     use crate::usermem as um;
     use crate::video::wm::surface;
     let (kzero, quiet, inflight) = bigwin_kernel_legs();
+    crate::video::elessarapp::apps_wait();
     let mt = crate::shell::vfs_mount_table();
     let full = crate::shell::vfs_path("/apps/BIG.ELF");
     let bytes = mt.stat(&full).ok().and_then(|s| mt.read(&full, 0, s.size as usize).ok().filter(|b| b.len() as u64 == s.size));
