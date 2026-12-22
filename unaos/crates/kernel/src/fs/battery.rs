@@ -39,6 +39,8 @@ static STATE: AtomicU32 = AtomicU32::new(IDLE);
 static TOP: AtomicU32 = AtomicU32::new(0);
 /// The launcher task's id + 1 (0 = none).
 static TASK: AtomicU64 = AtomicU64::new(0);
+/// Set while the launcher runs [`at_root`]: it, and the programs it starts then, have the volume's own root.
+static AT_ROOT: AtomicBool = AtomicBool::new(false);
 static WHY: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
 #[cfg(target_arch = "aarch64")]
 static SLOT: SlotVec<AtomicBool> = SlotVec::new_asid(|| AtomicBool::new(false), AtomicBool::new(false));
@@ -50,13 +52,18 @@ fn launcher() -> bool {
     t != 0 && crate::arch::sched::current_id().is_some_and(|id| id + 1 == t)
 }
 
+/// The launcher, outside [`at_root`].
+fn launcher_in() -> bool {
+    launcher() && !AT_ROOT.load(Ordering::Acquire)
+}
+
 fn slot_marked() -> bool {
     SLOT.peek(crate::arch::syscall::battery_row()).is_some_and(|b| b.load(Ordering::Acquire))
 }
 
 /// Would a slot the caller claims now be the battery's? (Without a volume too: its programs get `NoDisk`, not the root.)
 pub fn is_caller() -> bool {
-    matches!(STATE.load(Ordering::Acquire), OPEN | NO_VOLUME) && (launcher() || slot_marked())
+    matches!(STATE.load(Ordering::Acquire), OPEN | NO_VOLUME) && (launcher_in() || slot_marked())
 }
 
 /// A row a battery program had (its mark stays until the slot is claimed again), for BATTERY-SCOPE.
@@ -79,9 +86,9 @@ pub fn slot_claimed(row: usize) {
 pub fn top() -> Result<u32, FatError> {
     match STATE.load(Ordering::Acquire) {
         IDLE => Ok(0),
-        OPEN if launcher() || slot_marked() => Ok(TOP.load(Ordering::Acquire)),
+        OPEN if launcher_in() || slot_marked() => Ok(TOP.load(Ordering::Acquire)),
         OPEN => Ok(0),
-        NO_VOLUME if launcher() || slot_marked() => Err(FatError::NoDisk),
+        NO_VOLUME if launcher_in() || slot_marked() => Err(FatError::NoDisk),
         REFUSED if launcher() => Err(FatError::NoDisk),
         CLOSED if slot_marked() => Err(FatError::NoDisk),
         _ => Ok(0),
@@ -177,11 +184,11 @@ pub fn close() {
     TASK.store(0, Ordering::Release);
 }
 
-/// Run `f` with the volume's own root as directory 0, for a leg that means nothing anywhere else.
+/// Run `f` with the volume's own root as directory 0 for the launcher and the programs `f` starts, for a leg that means
+/// nothing anywhere else. A battery program started before and still alive keeps its mark, so it stays in the folder.
 #[cfg(feature = "k2_leave")]
 pub fn at_root(f: impl FnOnce()) {
-    let (s, t) = (STATE.swap(IDLE, Ordering::AcqRel), TASK.swap(0, Ordering::AcqRel));
+    AT_ROOT.store(true, Ordering::Release);
     f();
-    TASK.store(t, Ordering::Release);
-    STATE.store(s, Ordering::Release);
+    AT_ROOT.store(false, Ordering::Release);
 }
