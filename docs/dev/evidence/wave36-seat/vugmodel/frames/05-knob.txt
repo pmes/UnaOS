@@ -1,0 +1,1 @@
+05-knob.vug: 960x640, the document opened in the face

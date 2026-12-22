@@ -472,7 +472,7 @@ pub(crate) type Holes = alloc::collections::BTreeMap<String, Placed>;
 /// How far a pattern carries the cutter (mm), added to a through hole's length.
 pub(crate) fn travel(kind: &crate::PatternKind, count: u32) -> f64 {
     match kind {
-        crate::PatternKind::Linear { spacing, .. } => libm::fabs(*spacing) * count as f64,
+        crate::PatternKind::Linear { spacing, rows, .. } => libm::fabs(*spacing) * count as f64 + rows.map_or(0.0, |r| libm::fabs(r.spacing) * r.count as f64),
         crate::PatternKind::Circular { .. } => 0.0,
     }
 }

@@ -59,3 +59,13 @@ wave36-seat/vugmodel/parts/01-bearing-housing.vug failures 0
   flange mass 393bc1261106f62a tess 84bf5bdc69ff84af
 wave36-seat/vugmodel/parts/07-gearbox-cover.vug failures 0
   cov mass d6d269954a879dbd tess 050fe15549e2cb35
+wave36-seat/vugmodel/parts/02-bracket.vug failures 0
+  ang mass 43c151fddc2856e8 tess bf59928d3c378ca1
+wave36-seat/vugmodel/parts/03-pulley.vug failures 0
+  pul mass 388ef338c3e5d374 tess aedb716e5e0edf29
+wave36-seat/vugmodel/parts/04-bolt-blank.vug failures 0
+  head mass cd8d69fc26cff8b8 tess e2aff5e1f32e516e
+wave36-seat/vugmodel/parts/05-knob.vug failures 0
+  knob mass ca34b3568e62939a tess 42be77e6a22582be
+wave36-seat/vugmodel/parts/10-snap-clip.vug failures 0
+  lid mass 5ecb3ce8bd7fe425 tess 490fbb009388834a

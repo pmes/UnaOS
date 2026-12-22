@@ -82,6 +82,12 @@ fn what_another_program_may_write_there() {
     assert_eq!(why(&with(&text, &id, |l| l.replace(b, &plane))), "INTERSECTION_CURVE of a Cylinder and a Plane");
     assert_eq!(why(&with(&text, &id, |l| l.replace(&format!(",{b}"), ""))), "INTERSECTION_CURVE with 1 associated geometries");
     assert_eq!(why(&with(&text, &id, |l| l.replace(b, a))), "INTERSECTION_CURVE of two cylinders that do not cross");
+    // Given by PCURVEs (curves in the surfaces' own parameters, which this crate does not read), either place.
+    let last = text.rfind("ENDSEC;").unwrap();
+    let mut p = text.clone();
+    p.insert_str(last, &format!("#999999=PCURVE('',{b},{b});\n"));
+    assert_eq!(why(&with(&p, &id, |l| l.replace(b, "#999999"))), "INTERSECTION_CURVE given by PCURVEs");
+    assert_eq!(why(&with(&p, &id, |l| l.replace(pair, &format!("#999999,{b}")))), "INTERSECTION_CURVE given by PCURVEs");
     // A shaft of another radius: the spline is no longer on the section.
     let grown = with(&text, b, |l| l.replace(",12.0)", ",12.5)"));
     let w = why(&grown);

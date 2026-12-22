@@ -1307,7 +1307,10 @@ fn pattern_step(
         None => return fail(r, line, id, Fault::Upstream(of.clone())),
     };
     let layout = match kind {
-        crate::PatternKind::Linear { dir, spacing } => brep_core::Layout::Linear { dir: bv3(*dir), spacing: *spacing, count },
+        crate::PatternKind::Linear { dir, spacing, rows: None } => brep_core::Layout::Linear { dir: bv3(*dir), spacing: *spacing, count },
+        crate::PatternKind::Linear { dir, spacing, rows: Some(r) } => {
+            brep_core::Layout::Grid { dir: bv3(*dir), spacing: *spacing, count, dir2: bv3(r.dir), spacing2: r.spacing, count2: r.count } // PATTERN-GRID (SR1630)
+        }
         crate::PatternKind::Circular { axis_o, axis_d, angle } => brep_core::Layout::Circular {
             axis_o: bv3(*axis_o),
             axis_d: bv3(*axis_d),

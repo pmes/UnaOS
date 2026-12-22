@@ -26,7 +26,7 @@
 //! face after it. A source two faces answer is `Ambiguous` with the count, never the first match. Minting still
 //! writes a face's `src`, so no word changes. Vertex rings are compared exactly (owed VUG-BREP-MERGE-VERTEX-LIFT).
 //!
-//! VUGSTUDYLIFT (LEDGER SR1386), THE OPERAND LIFT, faces only ([`Brep::face_matches`], the one place): a boolean wraps
+//! VUGSTUDYLIFT (LEDGER SR1386), THE OPERAND LIFT ([`Brep::face_matches`]): a boolean wraps
 //! every kept face's source in its operand (`[operand 0 ..]` for the body it was combined into: doc_core's combine,
 //! `boolean a=`, a pattern's target and a mirror join all stand the body in at operand 0), so a word written before the
 //! boolean names a source no face carries any more. STRICT FIRST: a word resolves exactly as before wherever that
@@ -40,8 +40,11 @@
 //!
 //! A piece word is how a face a boolean SPLIT is named apart (`[piece <src> [touch <src> ..]]`, minted by
 //! [`Brep::piece_ref`] only when it resolves back to its own slot; `face_ref` is unchanged, so a split face still does
-//! not mint a source word). Two pieces with the same source and the same ring are not told apart: neither mints. Edges
-//! and vertices keep the strict rule (owed VUG-BREP-NAMES-EDGE-LIFT).
+//! not mint a source word). Two pieces with the same source and the same ring are not told apart: neither mints.
+//!
+//! EDGE-LIFT (LEDGER SR1631): an edge word is read the same way: as it stands first; if that finds no edge, its two faces (and its end
+//! rings, when it has them) are peeled as a source word is. One edge is the edge, one a boolean cut in two is `Ambiguous` with its
+//! count, none is `SourceGone` naming a source no face carries by either reading, or `NoSuch`. Vertex words keep the strict rule.
 
 use crate::topo::{Brep, Entity, Face, Id, Name, OpKind, Role};
 use alloc::boxed::Box;
@@ -675,6 +678,13 @@ fn peeled(ring: &[Source]) -> Vec<&Source> {
     v
 }
 
+/// EDGE-LIFT (SR1631): a vertex's ring with each source peeled by [`strip0`], in its least rotation again.
+fn peel_ring(v: &VertexRef) -> VertexRef {
+    let mut ring: Vec<Source> = v.ring.iter().map(|s| strip0(s).clone()).collect();
+    least_rotation(&mut ring);
+    VertexRef { ring }
+}
+
 fn src_of(b: &Brep, ce: u32) -> Option<&Source> {
     face_of(b, ce).map(|f| &b.faces[f as usize].src)
 }
@@ -714,6 +724,14 @@ impl Brep {
         let (Some(a), Some(b)) = (face_of(self, us[0]), face_of(self, us[1])) else { return false };
         let (fa, fb) = (&self.faces[a as usize], &self.faces[b as usize]);
         (answers(fa, &faces[0]) && answers(fb, &faces[1])) || (answers(fa, &faces[1]) && answers(fb, &faces[0]))
+    }
+
+    /// EDGE-LIFT (SR1631): [`Brep::pair_answers`] with both sides peeled ([`lifts`]).
+    fn pair_lifts(&self, adj: &Adj, e: u32, faces: &[Source; 2]) -> bool {
+        let Some([a, b]) = adj.uses.get(e as usize).and_then(|u| <[u32; 2]>::try_from(u.as_slice()).ok()) else { return false };
+        let (Some(a), Some(b)) = (face_of(self, a), face_of(self, b)) else { return false };
+        let (fa, fb) = (&self.faces[a as usize], &self.faces[b as usize]);
+        (lifts(fa, &faces[0]) && lifts(fb, &faces[1])) || (lifts(fa, &faces[1]) && lifts(fb, &faces[0]))
     }
 
     /// The ring of vertex `v`: from a co-edge ending at v, the next co-edge of its loop (leaving v), then that edge's
@@ -884,9 +902,9 @@ impl Brep {
         }
     }
 
-    /// Every source named must be on some face of this body; the first missing (in sorted order) is gone.
-    fn present<'a>(&self, srcs: impl Iterator<Item = &'a Source>) -> Result<(), NameRefusal> {
-        let mut missing: Vec<&Source> = srcs.filter(|s| !self.faces.iter().any(|f| answers(f, s))).collect();
+    /// Every source named must be on some face of this body, by the reading `on`; the first missing (in sorted order) is gone.
+    fn present<'a>(&self, srcs: impl Iterator<Item = &'a Source>, on: fn(&Face, &Source) -> bool) -> Result<(), NameRefusal> {
+        let mut missing: Vec<&Source> = srcs.filter(|s| !self.faces.iter().any(|f| on(f, s))).collect();
         missing.sort();
         match missing.first() {
             Some(s) => Err(NameRefusal::SourceGone { src: (*s).clone() }),
@@ -951,14 +969,34 @@ impl Brep {
                 if let Some(ends) = &k.ends {
                     named.extend(ends.iter().flat_map(|v| v.ring.iter()));
                 }
-                self.present(named.into_iter())?;
-                let hits = (0..self.edges.len() as u32)
-                    .filter(|&i| self.pair_answers(adj, i, &k.faces))
-                    .filter(|&i| match &k.ends {
-                        None => true,
-                        Some(e) => self.ends(adj, i).ok().as_ref() == Some(e),
-                    })
-                    .collect();
+                let mut hits: Vec<u32> = Vec::new();
+                if self.present(named.iter().copied(), answers).is_ok() {
+                    hits = (0..self.edges.len() as u32)
+                        .filter(|&i| self.pair_answers(adj, i, &k.faces))
+                        .filter(|&i| match &k.ends {
+                            None => true,
+                            Some(e) => self.ends(adj, i).ok().as_ref() == Some(e),
+                        })
+                        .collect();
+                }
+                // EDGE-LIFT (SR1631): no edge by the word as it stands: the face rule's second reading ([`lifts`]), so an edge word
+                // written before a boolean names its edge after it; an edge the boolean cut in two is `Ambiguous` with its count.
+                if hits.is_empty() {
+                    let want = k.ends.as_ref().map(|e| e.clone().map(|v| peel_ring(&v)));
+                    hits = (0..self.edges.len() as u32)
+                        .filter(|&i| self.pair_lifts(adj, i, &k.faces))
+                        .filter(|&i| match &want {
+                            None => true,
+                            Some([a, b]) => self.ends(adj, i).is_ok_and(|e| {
+                                let e = e.map(|v| peel_ring(&v));
+                                (e[0] == *a && e[1] == *b) || (e[0] == *b && e[1] == *a)
+                            }),
+                        })
+                        .collect();
+                }
+                if hits.is_empty() {
+                    self.present(named.into_iter(), lifts)?; // the face that is gone by both readings, not one a boolean renamed
+                }
                 Self::one(RefKind::Edge, hits)
             }
             _ => Err(Self::wrong(RefKind::Edge, r)),
@@ -975,7 +1013,7 @@ impl Brep {
         match r {
             Ref::Name(n) => Self::one(RefKind::Vertex, (0..self.vertices.len() as u32).filter(|&i| self.vertices[i as usize].name == *n).collect()),
             Ref::Vertex(k) => {
-                self.present(k.ring.iter())?;
+                self.present(k.ring.iter(), answers)?;
                 let hits = (0..self.vertices.len() as u32).filter(|&i| self.ring(adj, i).ok().as_ref() == Some(k)).collect();
                 Self::one(RefKind::Vertex, hits)
             }

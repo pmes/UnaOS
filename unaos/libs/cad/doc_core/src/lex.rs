@@ -830,7 +830,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             let of = st.pattern_of(&ov, line)?;
             let kv = f.req("kind")?;
             let kind = match &kv.val {
-                Val::Word(w) if w == "linear" => PatternKind::Linear { dir: f.nums::<3>("dir")?, spacing: f.f64("spacing")? },
+                Val::Word(w) if w == "linear" => PatternKind::Linear { dir: f.nums::<3>("dir")?, spacing: f.f64("spacing")?, rows: None },
                 Val::Word(w) if w == "circular" => {
                     let axis_o = f.nums::<3>("axis_o")?;
                     let axis_d = f.nums::<3>("axis_d")?;
@@ -850,6 +850,21 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             }
             if n > MAX_PATTERN_COUNT as u64 {
                 return Err(Refusal { line, col: cv.col, what: What::TooManyInstances { count: n, max: MAX_PATTERN_COUNT } });
+            }
+            // PATTERN-GRID (SR1630): the second direction's three keys go together; the whole grid counts against the cap.
+            let mut kind = kind;
+            if let (PatternKind::Linear { rows, .. }, Some(dv)) = (&mut kind, f.opt("dir2")) {
+                let dir = nums::<3>(&dv, "dir2", line)?;
+                let spacing = f.f64("spacing2")?;
+                let rv = f.req("count2")?;
+                let m = int(&rv, "count2", line, f.lin)?;
+                if m == 0 {
+                    return Err(bad(&rv, "count2", line));
+                }
+                if n.saturating_mul(m) > MAX_PATTERN_COUNT as u64 {
+                    return Err(Refusal { line, col: rv.col, what: What::TooManyInstances { count: n.saturating_mul(m), max: MAX_PATTERN_COUNT } });
+                }
+                *rows = Some(crate::Rows { dir, spacing, count: m as u32 });
             }
             f.done()?;
             let id = st.declare(id, line, Kind::Feature, None)?;

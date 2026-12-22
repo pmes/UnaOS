@@ -1,0 +1,42 @@
+load-gate: load 5.37 avail 14395 MB disk 20G at 08:26:19
+
+running 9 tests
+test a_source_word_written_before_a_boolean_names_its_face_through_later_booleans ... ok
+test a_split_or_removed_source_still_refuses_by_name ... ok
+test an_edge_cut_in_two_is_counted_and_a_tool_s_edge_never_stands_in ... FAILED
+test each_piece_of_a_split_face_has_its_own_word ... ok
+test a_piece_word_never_names_the_other_piece ... ok
+test operand_zero_is_peeled_and_operand_one_never_is ... ok
+test an_index_word_a_tool_shares_is_the_bodys_face_and_a_split_one_refuses ... ok
+test an_edge_word_written_before_a_boolean_names_its_edge_after_it ... ok
+test two_pieces_with_one_source_and_one_ring_are_not_named ... ok
+
+failures:
+
+---- an_edge_cut_in_two_is_counted_and_a_tool_s_edge_never_stands_in stdout ----
+
+thread 'an_edge_cut_in_two_is_counted_and_a_tool_s_edge_never_stands_in' (8035) panicked at unaos/libs/cad/brep_core/tests/lift.rs:294:5:
+assertion `left == right` failed
+  left: Err(SourceGone { src: Name(Name { op: Extrude, role: CapEnd, a: 0, b: 0 }) })
+ right: Err(SourceGone { src: Swept { op: Extrude, entity: EntityId(13) } })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    an_edge_cut_in_two_is_counted_and_a_tool_s_edge_never_stands_in
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+    Finished `test` profile [unoptimized] target(s) in 4.08s
+     Running tests/lift.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/brep_core/523e29045e300e35/out/lift-523e29045e300e35)
+error: test failed, to rerun pass `-p brep_core --test lift`

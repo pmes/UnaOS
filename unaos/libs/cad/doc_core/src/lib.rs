@@ -55,6 +55,7 @@
 //!   | statement | keys (writer order) | example |
 //!   |---|---|---|
 //!   | `pattern` linear | `of=<feature> kind=linear dir=[x y z] spacing=<mm> count=<n>` | `pattern p1 of=h1 kind=linear dir=[1 0 0] spacing=18 count=5`: five slots 18 mm apart along x |
+//!   | `pattern` in rows | the same with `dir2=[x y z] spacing2=<mm> count2=<n>` | `... count=3 dir2=[0 1 0] spacing2=20 count2=2`: three across, two rows (PATTERN-GRID, SR1630) |
 //!   | `pattern` circular, a full turn | `of=<feature> kind=circular axis_o=[x y z] axis_d=[x y z] angle=full count=<n>` | `pattern p2 of=h1 kind=circular axis_o=[50 50 0] axis_d=[0 0 1] angle=full count=6`: six holes TAU / 6 apart |
 //!   | `pattern` circular, a step | the same with `angle=<rad>`: the angle FROM ONE INSTANCE TO THE NEXT | `... angle=0.5235987755982988 count=4`: four holes 30 degrees apart (0, 30, 60, 90) |
 //!   | `mirror` | `of=<body> plane_o=[x y z] plane_n=[x y z]` and `as=join` (absent: `as=new`, never written) | `mirror m1 of=half plane_o=[0 0 0] plane_n=[1 0 0] as=join`: the symmetric whole |
@@ -476,9 +477,19 @@ pub const LOAD_KEYS: [&str; 7] = ["force", "pressure", "bearing", "remote", "mom
 #[derive(Clone, Debug, PartialEq)]
 pub enum PatternKind {
     /// Instance k translated by k * spacing along `dir`.
-    Linear { dir: [f64; 3], spacing: f64 },
+    /// PATTERN-GRID (SR1630): with `dir2= spacing2= count2=`, rows of it as well.
+    Linear { dir: [f64; 3], spacing: f64, rows: Option<Rows> },
     /// Instance k rotated about the axis through `axis_o` along `axis_d` by k * `angle` (None, written `full`: TAU / count).
     Circular { axis_o: [f64; 3], axis_d: [f64; 3], angle: Option<f64> },
+}
+
+/// PATTERN-GRID (SR1630): a linear pattern's second direction: `count` rows `spacing` apart along `dir`. The instance in column i of
+/// row j is number 1000 j + i: `[instance 2003 ..]` is the fourth in the third row, whatever the counts are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rows {
+    pub dir: [f64; 3],
+    pub spacing: f64,
+    pub count: u32,
 }
 
 /// VUGPATTERN (SR1351): the largest `count` a pattern statement takes. Each instance is one boolean over the body built

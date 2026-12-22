@@ -422,7 +422,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.head("pattern", id);
             w.w("of", of);
             match kind {
-                PatternKind::Linear { dir, spacing } => {
+                PatternKind::Linear { dir, spacing, .. } => {
                     w.w("kind", "linear");
                     w.arr("dir", dir);
                     w.f("spacing", *spacing);
@@ -438,6 +438,11 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 }
             }
             w.u("count", *count as u64);
+            if let PatternKind::Linear { rows: Some(r), .. } = kind {
+                w.arr("dir2", &r.dir); // PATTERN-GRID (SR1630)
+                w.f("spacing2", r.spacing);
+                w.u("count2", r.count as u64);
+            }
         }
         // SHELL (SR1552)
         Stmt::Shell { id, on, t, open } => {
