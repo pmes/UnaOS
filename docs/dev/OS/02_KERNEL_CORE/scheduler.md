@@ -3754,18 +3754,26 @@ The `[redzone]` report of §2.y is a remark: `u7-launch` printed `LOW-REDZONE TR
 2026-12-14 and no lane went red. `stacks.rs` turns the same guard readings into a verdict:
 
 ```text
-:: STACKS: traversed=<n> entered=<n> min_headroom=<bytes|?> of=<bytes> task=<name> -> PASS|FAIL ::
+:: STACKS: traversed=<n> entered=<n> floor=<bytes> under=<n|?> allowed=<n|?> min_headroom=<bytes|?> of=<bytes> task=<name> -> PASS|FAIL ::
+[stacks] under floor=<bytes>: task=<name> headroom=<bytes> of=<bytes> allow=<NO|QUEUE row>
 ```
 
-FAIL = some task used up its whole absorber (x86: or died in its guard page, five named fixtures excepted). It prints at
-the switch-out that found it and again every 30 s. PASS prints from `serial_ring::mirror_service` whenever a number
-changes, so a build whose main loop never calls that (the Jetson, orin-queue SO41) prints only a FAIL. `min_headroom` is
-read off the `witness` paint. `x86-default.spec` and `pi4-regression.spec` REQUIRE the PASS and FORBID the FAIL and the
+FAIL = some task used up its whole absorber (x86: or died in its guard page, five named fixtures excepted), or some task's
+never-touched stack is under the floor without an entry in `stacks::ALLOW` (empty today; an entry names a QUEUE row). The
+floor is what one interrupt puts on the stack it lands on, plus a margin: aarch64 6144 B (816 B saved by `__vec_irq`, 4960 B
+of handler down to the load heartbeat's print, 368 B margin), x86 1024 B (40 pushed, 480 of handler, 504 margin; its one-off
+wedge reports need about 8.3 KB and meet the guard page). QEMU raspi4b never delivers a timer interrupt, so a reading there
+holds none of it: that is why the floor exists. A FAIL prints at the switch-out that found it and again every 30 s. PASS
+prints when a number changes, from `serial_ring::mirror_service` on x86 and the Pi and from `sched::load_witness_poll` on the
+Orin and virt (the Orin's loop never calls the former, orin-queue SO41). `min_headroom` and `under` are read off the
+`witness` paint. `x86-default.spec` and `pi4-regression.spec` REQUIRE the PASS and FORBID the FAIL and the
 TRAVERSED report. There is still no guard page under an aarch64 task stack (QUEUE STACKGUARDPAGE).
 
 The overrun itself was the UnaFS bind on the caller's stack. The rule, written once at `fs/unafs.rs` `BIND_STACK`: a bind
 never starts with less than 64 KiB of stack below it; a task with less room binds on `unafs-bind` and waits. The wait looks
-by `yield_now` where the timer is not live.
+by `yield_now` where the timer is not live. The rule alone keeps a 32 KiB `u7-launch` whole: the red run had to revert both
+its 64 KiB size (FIX A) and the aarch64 half of the rule. With FIX A alone reverted the bind goes to `unafs-bind`, and the
+launcher's deepest chain without a bind is 24368 B. The size is margin for the launcher's other chains.
 
 ### 2.z The `[u7stk]` gauge only reads where it is CALLED — the tegra reachability inventory and `stk_probe_bounds` (aarch64, orin 13, LEDGER S13)
 

@@ -14,7 +14,8 @@ binds on=task 24, results taken 24, on=caller 0, bind-died 0
 3013: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
 
 == red: the tree as it was (U7_LAUNCH_STACK_SIZE 32 KiB and aarch64 binding on any caller over 16 KiB), verdict kept (kernel8.img 38c4e3fc6756396d)
-   Reverting the size alone would not overrun: the bind rule already takes the bind off a 32 KiB launcher. Its why=no-task word is the mutation's (the shipped rule never sends such a caller there).
+   This run reverted FIX A (the size) AND the aarch64 half of the bind rule. FIX A reverted alone would not go red (not run): the bind rule sends a 32 KiB
+   launcher's bind to unafs-bind, and its deepest static chain without a bind is 24368 B. Its why=no-task word is the mutation's (the shipped rule never sends such a caller there).
 -    (room < BIND_STACK).then_some(span >> 10)
 +    (if cfg!(target_arch = "aarch64") { span <= 16 * 1024 } else { room < BIND_STACK }).then_some(span >> 10)
 -            const U7_LAUNCH_STACK_SIZE: usize = 64 * 1024;
@@ -26,7 +27,7 @@ binds on=task 24, results taken 24, on=caller 0, bind-died 0
 1260: [unafs] bind on=caller stack_kib=32 room_kib=19 task=u7-launch why=no-task (HEAPREGION B854)
 1270: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2ad9e40 low=0x2ad2000 top=0x2ada000 len=32768 used=448 hw=32768 headroom=0
 
-== OPEN: U11-defer fails in both runs, before the first bind (launcher park margin)
+== U11-defer failed in both runs above, before the first bind (settled below)
 serial-pisite.log: :: [u11fix] park margin — B parked 247ms before unlink-GO (parked_out=0), A parked 260ms before read-GO (parked_out=false) and 262ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
 serial-control.log: :: [u11fix] park margin — B parked 320ms before unlink-GO (parked_out=0), A parked 330ms before read-GO (parked_out=false) and 333ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
 serial-task.log: :: [u11fix] park margin — B parked 328ms before unlink-GO (parked_out=0), A parked 338ms before read-GO (parked_out=false) and 341ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
@@ -43,3 +44,41 @@ FAIL tags in the capture: HELPVERB TESTF TSTE VERDICTS X86BIND zeolite. exec/pla
 lockreg-guard dies in its guard page on purpose and is not counted. No UnaFS volume in this lane: no bind ran on x86.
 
 == type-checks (cargo check --release, rc): Pi 0, virt 0, Orin (tegra) 0, x86 (ehcihid,sdhcblk,smolnet,wc,sdwrite) 0
+
+== base: a59c3d93d image, same card contents, 300 s wall (rc=124) (kernel8.img 148fe243fdd5cf92)
+511: :: SCHED: task 'tests-src' -> core 2 (policy: caller-pinned, no-migrate; prio 1) ::
+742: :: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::
+830: :: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+850: :: TESTS: deferred=0 fire=tests at_boot=21 ::
+860: :: [u11fix] park margin — B parked 272ms before unlink-GO (parked_out=0), A parked 287ms before read-GO (parked_out=false) and 290ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS budget=0x8000 ::
+869: :: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+991: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2adae40 low=0x2ad3000 top=0x2adb000 len=32768 used=448 hw=32768 headroom=0
+997: [redzone] cpu=2 LOW-REDZONE TRAVERSED task=69:u7-launch — this task's OWN SP crossed its usable floor into the 1024 B absorber below it; the absorber is EXHAUSTED, so the slab BELOW this stack may already hold a SMASHED parked frame — grow this task's stack NO
+2751: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+
+== why U11-defer failed: tests-src (the tests-at-boot battery) shares core 2 with u7-launch and nothing preempts on raspi4b
+line numbers: U11-defer banner / battery first..last line / verdict
+base 830 / 742..850 PASS (the battery ran beside U11, which has no park)   fix 750 / 754..845 FAIL   red 746 / 751..845 FAIL
+No bind ran before the first release in any run. Why the launcher got to U11-defer before the battery in the fix and red
+boots and after it in the base boot (and in kernel8cert's three captures that have the task) is not known.
+
+== with the floor, the sizes, and the battery held off U11-defer (kernel8.img e64804673076a373), same card contents, 300 s wall (rc=124)
+519: :: SCHED: task 'tests-src' -> core 2 (policy: caller-pinned, no-migrate; prio 1) ::
+528: :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12448 of=16384 task=capstone -> PASS ::
+747: :: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+762: :: [u11fix] park margin — B parked 225ms before unlink-GO (parked_out=0), A parked 234ms before read-GO (parked_out=false) and 237ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS budget=0x8000 ::
+771: :: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+788: :: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::
+883: :: TESTS: deferred=0 fire=tests at_boot=21 ::
+1439: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2b10e10 low=0x2b01000 top=0x2b11000 len=65536 used=496 hw=14608 headroom=50928
+3156: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+1351: :: U11-reap: teardown-last-close reaper FAIL — head=130895 ff_busy=130886 measured=true want_ff=130886 a_w=0x3 b_w=0x0 opened=true unlinked=false read=true done=2 killed=0 cleared=true c1(gone=false,alive=true) c2_alive=true c3(freed=false,reuse=false,rank=true) (want 0x3/0x7/t/t/t/2/0/t/t/t/t/t/t/t) ::
+   The battery (788..883) had moved onto U11-reap (783..1351). U11-reap passed in the base, fix and red boots. So the order was turned
+   round: the launcher now waits for the battery to end before U11-defer (tests.rs battery_wait). NOT RUN in that form: the run budget was spent.
+
+lowest EL0 kernel-stack headroom ([el0stkhw]): el0-midden 17864 of 32768 (was 1472 of 16384). No [stacks] line: no task under the floor.
+
+== chains off the Pi ELF (llvm-objdump, direct calls only, a bind on its own task)
+m6g_loader 17792   aarch64_svc_handler 21488   u6b_launcher 13600   u6_launcher 11456   orphan_reaper 11408
+aarch64_irq_handler (returning paths) 4960 in the first build, 4768 in this one; __vec_irq saves 816 more
+x86: timer_interrupt_handler 160 + prof::sample_x86 320 + 40 pushed; one-off wedge reports up to about 8.3 KB
