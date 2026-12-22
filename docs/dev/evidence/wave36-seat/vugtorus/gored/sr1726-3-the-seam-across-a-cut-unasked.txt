@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- => near::along_wall(l, e, tol),
++ => { let _ = (l, e); Ok(Vec::new()) }
+
+red: a_collar_that_reaches_the_mitre
+panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:202:56:
+slant 0.39, collar 30 to 90, seam 0: Contact { what: "edge meets edge", a: Id(14), b: Id(10) }
+reverted

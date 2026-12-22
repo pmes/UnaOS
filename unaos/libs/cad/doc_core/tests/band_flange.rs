@@ -63,3 +63,25 @@ fn a_flange_straight_onto_each_mitred_leg() {
     let edges = (0..b.edges.len() as u32).filter(|&e| b.edge_ref(e).is_ok()).count();
     assert_eq!(edges, b.edges.len(), "and every edge");
 }
+
+/// COLLAR-OVER-CUT (LEDGER SR1726): a collar slid over a pipe's side hole, typed: the pipe with its hole and the ring; and one whose rim runs
+/// across the mouth.
+#[test]
+fn a_collar_over_a_side_hole_typed() {
+    let pipe = "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint p1 sketch=s1 x=0 y=0\ncircle c1 sketch=s1 centre=p1 r=17\ncircle c2 sketch=s1 centre=p1 r=14\n\
+                extrude pipe sketch=s1 outer=c1 dir=[0 0 1] length=60\nsketch s2 o=[0 0 22] z=[1 0 0] x=[0 1 0]\npoint p2 sketch=s2 x=0 y=0\ncircle c3 sketch=s2 centre=p2 r=3\n\
+                extrude side sketch=s2 outer=c3 dir=[1 0 0] length=30 as=cut into=pipe\n";
+    let vol = |t: &str| {
+        let d = doc_core::read(t).unwrap();
+        let r = doc_core::replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        brep_core::validate(&r.bodies[0].brep, d.tol).unwrap();
+        brep_core::volume(&r.bodies[0].brep).unwrap()
+    };
+    let bare = vol(pipe);
+    for (z, len) in [(15.0, 14.0), (20.0, 12.0)] {
+        let t = format!("{pipe}sketch s3 o=[0 0 {z}] z=[0 0 1] x=[1 0 0]\npoint p3 sketch=s3 x=0 y=0\ncircle c4 sketch=s3 centre=p3 r=24\ncircle c5 sketch=s3 centre=p3 r=17\nextrude collar sketch=s3 outer=c4 dir=[0 0 1] length={len} as=join into=pipe\n");
+        let want = bare + core::f64::consts::PI * (24.0 * 24.0 - 17.0 * 17.0) * len;
+        assert!((vol(&t) - want).abs() <= 1e-12 * want, "{z}");
+    }
+}

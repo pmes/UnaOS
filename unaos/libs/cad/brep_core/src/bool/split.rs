@@ -703,6 +703,35 @@ fn split_cut(
     Ok(())
 }
 
+/// COLLAR-OVER-CUT (LEDGER SR1726): whether point `p` of its cylinder lies inside cut sub-face `s`: read as any cut face is, from its loops.
+pub(super) fn cut_holds(s: &Sub, p: Vec3, we: &[WEdge], tol: Tol) -> Result<bool, Refusal> {
+    let mut b = Brep::new();
+    let name = Name { op: OpKind::Boolean, role: Role::Section, a: 0, b: 0 };
+    let mut at: Vec<(u32, u32)> = Vec::new();
+    let mut corner = |b: &mut Brep, v: u32, p: Vec3| match at.iter().find(|x| x.0 == v) {
+        Some(x) => x.1,
+        None => {
+            at.push((v, b.add_vertex(name, p)));
+            at[at.len() - 1].1
+        }
+    };
+    let loops: Vec<Vec<(u32, bool)>> = s
+        .loops
+        .iter()
+        .map(|l| {
+            l.iter()
+                .map(|&(w, rev)| {
+                    let e = &we[w as usize];
+                    let v = [corner(&mut b, e.v[0], e.curve.point(e.t0)), corner(&mut b, e.v[1], e.curve.point(e.t1))];
+                    (b.add_edge(name, e.curve.clone(), e.t0, e.t1, v[0], v[1]), rev)
+                })
+                .collect()
+        })
+        .collect();
+    let f = b.add_face(name, s.surface, s.reversed, s.uv, &loops);
+    Ok(in_face(&crate::classify::face_geo(&b, f)?, p, tol)? == Where::Inside)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

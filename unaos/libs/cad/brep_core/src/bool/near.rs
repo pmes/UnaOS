@@ -62,6 +62,30 @@ pub(super) fn upright(cf: &Frame, r: f64, s: &Surface, tol: Tol) -> Result<Optio
     Ok(Some(out))
 }
 
+/// COLLAR-OVER-CUT (LEDGER SR1726): where a flat square to the wall `x.g` crosses the mouth `x` of a hole square to that wall: on the ring
+/// the flat has on the wall. `None` for a hole at a slant: no closed form.
+pub(super) fn mouth_at(x: &crate::cylcyl::CylCyl, flat: &Frame, tol: Tol) -> Result<Option<Vec<(f64, bool)>>, Refusal> {
+    if flat.z.cross(x.g.z).mag() > tol.ang {
+        return Ok(None);
+    }
+    let ring = Frame { o: x.g.o + x.g.z * ((flat.o - x.g.o).dot(flat.z) / x.g.z.dot(flat.z)), ..x.g };
+    let Some(at) = upright(&ring, x.big, &Surface::Cylinder { f: x.f, r: x.r }, tol)? else { return Ok(None) };
+    let on = Curve::Circle { f: ring, r: x.big };
+    // The hole comes out on the wall's far side too: that is the other mouth.
+    Ok(Some(at.into_iter().map(|(t, touch)| (on.point(t), touch)).filter(|p| x.dist(p.0) <= tol.lin).map(|(p, touch)| (x.param(p), touch)).collect()))
+}
+
+/// COLLAR-OVER-CUT (SR1726): where a line meets an ellipse's edge or two cylinders': on the ellipse's flat, on the smaller cylinder.
+pub(super) fn along_wall(l: &Curve, e: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Refusal> {
+    let by = match e {
+        Curve::Ellipse { f, .. } => Surface::Plane { f: *f },
+        Curve::CylCyl(x) => Surface::Cylinder { f: x.f, r: x.r },
+        _ => return Ok(Vec::new()),
+    };
+    let Meet::At(ts) = curve_surface(l, &by, tol)? else { return Ok(Vec::new()) };
+    Ok(ts.into_iter().map(|(t, touch)| (l.point(t), touch)).filter(|p| curve_dist(e, p.0) <= tol.lin).collect())
+}
+
 /// A bound on |dP/dt| over [t0, t1]; `None` for a NURBS curve.
 fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
     match c {

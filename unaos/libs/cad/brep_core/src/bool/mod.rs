@@ -434,6 +434,9 @@ fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Refusal> {
             let on = (0..9).all(|i| s.distance(k.point(m + w * (i as f64 - 4.0) / 4.0)) <= tol.lin);
             Ok(if on { Meet::On } else { Meet::Open })
         }
+        // COLLAR-OVER-CUT (SR1726): an edge that lies on the cylinder, and a flat square to the wall across it.
+        (Curve::CylCyl(_), Surface::Cylinder { .. }) if (0..9).all(|i| s.distance(c.point(TAU * i as f64 / 9.0)) <= tol.lin) => Ok(Meet::On),
+        (Curve::CylCyl(x), Surface::Plane { f }) => Ok(near::mouth_at(x, f, tol)?.map_or(Meet::Open, Meet::At)),
         (Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_), _) | (_, Surface::Cone { .. }) => Ok(Meet::Open),
         // CUT-SLOPE (SR1626): a flat meets an ellipse as it does a circle (its half-axes for the radius); a cylinder either holds the
         // whole of it (two of their sections meet in at most eight points) or the edge must be shown to stay clear.
@@ -630,7 +633,7 @@ fn circle_circle3(f1: &Frame, r1: f64, f2: &Frame, r2: f64, tol: Tol) -> Result<
     Ok(ts.into_iter().map(|(t, tg)| (c1.point(t), tg)).filter(|(p, _)| on_circle(f2, r2, *p, tol)).collect())
 }
 
-/// Where two edge curves cross (lines and circles; any other curve kind: none. CUT-CROSS SR1562: a cross section's edge that
+/// Where two edge curves cross (lines and circles, a circle and a cut wall's edge; any other curve kind: none. CUT-CROSS SR1562: a cross section's edge that
 /// meets an edge of the other body comes within Tol of a face that edge borders, and step 3 refuses it there).
 fn edge_cross(c1: &Curve, c2: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Refusal> {
     match (c1, c2) {
@@ -650,14 +653,21 @@ fn edge_cross(c1: &Curve, c2: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Ref
             line_circle3(*o, *dir, f, *r, tol)
         }
         (Curve::Circle { f: f1, r: r1 }, Curve::Circle { f: f2, r: r2 }) => circle_circle3(f1, *r1, f2, *r2, tol),
+        // COLLAR-OVER-CUT (SR1726): a collar's seam, and its rim, across the edge of the cut in the wall it lies on.
+        (l @ Curve::Line { .. }, e @ (Curve::Ellipse { .. } | Curve::CylCyl(_))) | (e @ (Curve::Ellipse { .. } | Curve::CylCyl(_)), l @ Curve::Line { .. }) => near::along_wall(l, e, tol),
+        (Curve::Circle { f, r }, e @ (Curve::Ellipse { .. } | Curve::CylCyl(_))) | (e @ (Curve::Ellipse { .. } | Curve::CylCyl(_)), Curve::Circle { f, r }) => {
+            let Meet::At(ts) = curve_surface(e, &Surface::Plane { f: *f }, tol)? else { return Ok(Vec::new()) };
+            Ok(ts.into_iter().map(|(t, touch)| (e.point(t), touch)).filter(|p| on_circle(f, *r, p.0, tol)).collect())
+        }
         _ => Ok(Vec::new()),
     }
 }
 
 /// A co-surface face pair the road settles (SR1337), or the refusal by name: two faces on one plane; two cylinder
 /// uv-rectangles on one cylinder whose axial overlap is at most Tol.lin (they touch along a circle) or whose u-ranges
-/// are the same set in a common frame (full / full with the seams on one generator, or equal partial ranges).
-fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
+/// are the same set in a common frame (full / full with the seams on one generator, or equal partial ranges). COLLAR-OVER-CUT (SR1726): or
+/// one whole band and one cut wall (`cut`, per face), each printed on the other as two flats are.
+fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refusal> {
     let refuse = |what| Err(contact(what, 0, fa.id, fb.id));
     match (fa.surface, fb.surface) {
         (Surface::Plane { .. }, Surface::Plane { .. }) => Ok(()),
@@ -670,7 +680,10 @@ fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
             if hi - lo <= tol.lin {
                 return Ok(());
             }
-            if cut {
+            if cut[0] != cut[1] && seam::whole(if cut[0] { &u2 } else { &u1 }, tol) {
+                return Ok(());
+            }
+            if cut[0] || cut[1] {
                 return refuse(COSURFACE_CUT);
             }
             let ang = |p: Vec3| {
@@ -688,7 +701,7 @@ fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
                 refuse("partial overlap of coincident cylinder faces")
             }
         }
-        _ if cut => refuse(COSURFACE_CUT),
+        _ if cut[0] || cut[1] => refuse(COSURFACE_CUT),
         _ => refuse("coincident cone, sphere or torus faces"),
     }
 }
@@ -827,7 +840,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             match meet {
                 Intersection::Empty => {}
                 Intersection::Coincident => {
-                    cosurface(&a.faces[fa], &b.faces[fb], crate::trim::is_cut(a, fa as u32) || crate::trim::is_cut(b, fb as u32), tol)?;
+                    cosurface(&a.faces[fa], &b.faces[fb], [crate::trim::is_cut(a, fa as u32), crate::trim::is_cut(b, fb as u32)], tol)?;
                     cosurf.push((fa, fb));
                 }
                 Intersection::Point(p) => {
@@ -1180,7 +1193,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             for s in subs_of(k, fi, &imps[k][fi])? {
                 let mut d = None;
                 for (o, od) in &old {
-                    if sub_holds(&s, o.sample, &we, ops[k].faces[fi].id, tol)? {
+                    if sub_holds(&s, o.sample, &we, tol)? {
                         d = Some(*od);
                         break;
                     }
@@ -1375,7 +1388,7 @@ fn classify(body: &Body, s: &Sub, mine: &Brep, tol: Tol) -> Result<Class, Refusa
 
 /// Whether point `p` (on the sub-face's surface) lies inside the sub-face: its loops in its plane frame by `where2`, or
 /// its uv-rectangle.
-fn sub_holds(s: &Sub, p: Vec3, we: &[WEdge], id: Id, tol: Tol) -> Result<bool, Refusal> {
+fn sub_holds(s: &Sub, p: Vec3, we: &[WEdge], tol: Tol) -> Result<bool, Refusal> {
     match (s.surface, s.uv) {
         (Surface::Plane { f }, _) => {
             let sg = if s.reversed { -1.0 } else { 1.0 };
@@ -1388,7 +1401,7 @@ fn sub_holds(s: &Sub, p: Vec3, we: &[WEdge], id: Id, tol: Tol) -> Result<bool, R
             }
             Ok(where2(&segs, to2(&fr, p), tol)? == Where::Inside)
         }
-        (Surface::Cylinder { .. }, _) if s.trim => Err(contact(COSURFACE_CUT, s.k, id, id)),
+        (Surface::Cylinder { .. }, _) if s.trim => split::cut_holds(s, p, we, tol),
         (Surface::Cylinder { .. }, Some(uv)) => Ok(in_face(&FaceGeo::Box { surface: s.surface, uv }, p, tol)? == Where::Inside),
         _ => Ok(false),
     }

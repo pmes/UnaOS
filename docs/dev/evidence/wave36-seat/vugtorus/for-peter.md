@@ -11,6 +11,9 @@ You can now cut across an edge after you have rounded it. The program used to re
 
 With the knob, all ten ordinary parts now build as first drawn.
 
+**A collar goes anywhere on a pipe.** It may cover a hole in the pipe's side, cover half of it, lie over a keyway, or reach a mitred corner and
+past it. A shaft or pipe can also be sawn off straight through its cross hole. These were refused before.
+
 **How it is checked.** Fifty volumes and surface areas were compared with sums over thin slices of the part. They agree to 14 digits. The parts
 go out as STEP files and come back the same.
 
@@ -23,5 +26,6 @@ one outside.
 **Still refused, in plain words**
 - A hole drilled across a rounded rim from the side. That edge has no exact shape to work with.
 - A flat exactly as deep as a round groove in the same shaft. It gives the two depths, a few thousandths either side, that do work.
+- A collar whose end runs across a hole drilled at a slant.
 - A cut across the bend of a pipe, or across the corner where a foot rounded all round comes to a point.
 - A strength study of a part with such a cut. It can be modelled and sent to a shop.

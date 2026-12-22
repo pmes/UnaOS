@@ -376,6 +376,18 @@ pub fn whole_from(b: &Brep, fi: u32, v: f64, tol: Tol) -> Result<f64, Refusal> {
     Ok(room)
 }
 
+/// COLLAR-OVER-CUT (SR1726): whether cut face `fi` holds the whole line of absolute angle `u` from `v0` to `v1` (its ends may lie on the
+/// face's edges). A line that runs through a joint of its loops is not said to.
+pub fn whole_along(b: &Brep, fi: u32, u: f64, v0: f64, v1: f64, tol: Tol) -> bool {
+    let (Some(uv), Ok(loops)) = (b.faces[fi as usize].uv, unrolled(b, fi)) else { return false };
+    let fr = b.faces[fi as usize].surface.frame();
+    let u = uv.u0 + libm::fmod(libm::fmod(u - uv.u0, TAU) + TAU, TAU);
+    let joint = loops.iter().flatten().any(|p| p.bow.is_some() && libm::fabs(libm::remainder(p.ua - u, TAU)) <= tol.ang);
+    let vs = crossings(&loops, fr, u);
+    let mid = (v0 + v1) * 0.5;
+    !joint && vs.iter().all(|v| *v <= v0 + tol.lin || *v >= v1 - tol.lin) && vs.iter().filter(|v| **v > mid).count() % 2 == 1
+}
+
 /// The bounding box of unrolled loops on a face of frame `fr`.
 pub fn bounds(loops: &[Vec<Piece>], fr: &Frame) -> UvBox {
     let mut bx = UvBox { u0: f64::INFINITY, u1: f64::NEG_INFINITY, v0: f64::INFINITY, v1: f64::NEG_INFINITY };

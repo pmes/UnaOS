@@ -43,7 +43,8 @@ check it the same way. A fit class such as 6g is now drawn beside the size.
 - **A strength study of eight of the ten.** Only the bracket and the hinge leaf can be studied today. The others model and export, and the
   study names the edge or face it cannot take. This is now the largest gap.
 - A hole drilled across a rounded rim from the side. (Cuts down through a rounding build now: `../vugtorus/for-peter.md`.)
-- A collar on a pipe that covers a hole in the pipe's side, or that reaches the mitre.
+- A collar whose end runs across a hole drilled at a slant. (Over a side hole, half over it, or up to a mitre it builds now:
+  `../vugtorus/for-peter.md`.)
 - Rounding a corner where the walls lean, or where a straight side runs into a curved one at an angle.
 - A thread you could print.
 
