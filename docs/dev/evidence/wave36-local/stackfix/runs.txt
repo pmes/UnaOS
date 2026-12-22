@@ -74,7 +74,7 @@ boots and after it in the base boot (and in kernel8cert's three captures that ha
 3156: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
 1351: :: U11-reap: teardown-last-close reaper FAIL — head=130895 ff_busy=130886 measured=true want_ff=130886 a_w=0x3 b_w=0x0 opened=true unlinked=false read=true done=2 killed=0 cleared=true c1(gone=false,alive=true) c2_alive=true c3(freed=false,reuse=false,rank=true) (want 0x3/0x7/t/t/t/2/0/t/t/t/t/t/t/t) ::
    The battery (788..883) had moved onto U11-reap (783..1351). U11-reap passed in the base, fix and red boots. So the order was turned
-   round: the launcher now waits for the battery to end before U11-defer (tests.rs battery_wait). NOT RUN in that form: the run budget was spent.
+   round: the launcher now waits for the battery to end before U11-defer (tests.rs battery_wait). That form ran next (below).
 
 lowest EL0 kernel-stack headroom ([el0stkhw]): el0-midden 17864 of 32768 (was 1472 of 16384). No [stacks] line: no task under the floor.
 
@@ -82,3 +82,56 @@ lowest EL0 kernel-stack headroom ([el0stkhw]): el0-midden 17864 of 32768 (was 14
 m6g_loader 17792   aarch64_svc_handler 21488   u6b_launcher 13600   u6_launcher 11456   orphan_reaper 11408
 aarch64_irq_handler (returning paths) 4960 in the first build, 4768 in this one; __vec_irq saves 816 more
 x86: timer_interrupt_handler 160 + prof::sample_x86 320 + 40 pushed; one-off wedge reports up to about 8.3 KB
+
+== the tip form: the launcher waits for the battery (image of 659069a59, kernel8.img 19cbb72747b56ea0), 300 s wall (rc=124)
+517: :: SCHED: task 'tests-src' -> core 2 (policy: caller-pinned, no-migrate; prio 1) ::
+518: :: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::
+530: :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12448 of=16384 task=capstone -> PASS ::
+531: [flight] ring rolling_kib=1024 pinned_head_kib=64 heap_free_mib=34 captured=41563 (FLIGHTRING B400: the newest 1024 KiB always held, the boot's first 64 KiB pinned)
+601:  FLIGHTRING: reason=floor=false wrapped=true newest=true head=true marker=true tail_live=true prefill=16 ::
+603: :: FLIGHTRING: rolling_kib=192 pinned_kib=64 tail_live=1 prefill_lines=16 wrapped=1 live_wrapped=0 test_lines=3565 -> FAIL ::
+814: :: TESTS: deferred=0 fire=tests at_boot=21 ::
+817: [tests] launcher waited 796 ms for the boot battery (STACKFIX)
+822: :: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+836: :: [u11fix] park margin — B parked 219ms before unlink-GO (parked_out=0), A parked 227ms before read-GO (parked_out=false) and 229ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS budget=0x8000 ::
+847: :: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+859: :: U11-reap: teardown-last-close reaper — A exits holding the last open of an unlinked file; its chain freed by the reaper ::
+887: :: U11-reap: teardown-last-close reaper — A exits holding the unlinked file open, its chain freed by the reaper (all FAT copies) + re-allocatable, no teardown leak -> PASS ::
+2655: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+
+== red on the floor: the same tree, only m6g-loader put back to 16 KiB (kernel8.img a101d03c89b7260d), 300 s wall (rc=124); restored after
+-                vcpu, 32 * 1024,
++                vcpu, 16 * 1024,
+429: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+430: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+514: :: SCHED: task 'tests-src' -> core 2 (policy: caller-pinned, no-migrate; prio 1) ::
+523: [flight] ring rolling_kib=1024 pinned_head_kib=64 heap_free_mib=34 captured=40393 (FLIGHTRING B400: the newest 1024 KiB always held, the boot's first 64 KiB pinned)
+745: :: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::
+758: :: FLIGHTRING: rolling_kib=1024 pinned_kib=64 tail_live=1 prefill_lines=16 wrapped=1 live_wrapped=0 test_lines=14860 -> PASS ::
+837: :: TESTS: deferred=0 fire=tests at_boot=21 ::
+840: [tests] launcher waited 11 ms for the boot battery (STACKFIX)
+848: :: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+861: :: [u11fix] park margin — B parked 316ms before unlink-GO (parked_out=0), A parked 326ms before read-GO (parked_out=false) and 329ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS budget=0x8000 ::
+870: :: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+884: :: U11-reap: teardown-last-close reaper — A exits holding the last open of an unlinked file; its chain freed by the reaper ::
+912: :: U11-reap: teardown-last-close reaper — A exits holding the unlinked file open, its chain freed by the reaper (all FAT copies) + re-allocatable, no teardown leak -> PASS ::
+2862: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+3651: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+3652: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+5997: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+5998: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+8157: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+8158: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+10367: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+10368: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+12395: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+12396: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+14396: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+14397: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+16684: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+16685: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+19157: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+19158: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+21655: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+21656: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+m6g-loader used 16128 B; the direct-call chain without USB is 13680 B, so 2448 B of it came through indirect calls the chain tool does not follow.

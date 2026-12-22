@@ -3812,7 +3812,7 @@ pub fn spawn_user(name: &'static str, user_entry: u64, user_sp: u64, cpu: usize)
 /// STACKFIX (LEDGER SR10277) — the KERNEL stack of an EL0 task (its syscalls and exceptions run on it): 32 KiB, the size
 /// `run`'s programs already had (`RUN_IMAGE_KSTACK_SIZE`), not the kernel tasks' 16. The syscall handler's deepest chain
 /// off the ELF (direct calls, a bind on its own task) is 21488 B and one interrupt adds 5776 (`stacks::FLOOR`): 27264,
-/// 5504 B left. On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
+/// 5504 B left, less what indirect calls add (2448 B on `m6g-loader`'s same image-load path). On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
 #[cfg(feature = "aarch64_el0")]
 const EL0_KSTACK_SIZE: usize = 32 * 1024;
 

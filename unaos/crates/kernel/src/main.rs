@@ -667,10 +667,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // carried onto the boot media), copies it into a fresh M6d slot, and drops it to EL0. The
             // loaded bytes are untrusted — contained by EL0 + per-page perms + the M6b fault-kill net. It
             // doubles as its own verdict. No-op (one skip line) when no SD block device was registered.
-            // STACKFIX (LEDGER SR10277): 32 KiB. Its chain off the ELF (direct calls) is 17792 B: the FAT load (208 + 1904),
-            // then `map_image_into_slot` -> `stamp_machine_store` -> `bootdisk::survey` -> `locate_unafs` (7136 B) and a
-            // sector read's USB rescue with its print. One interrupt adds 5776 B (`stacks::FLOOR`): 23568, 9200 B left. On
-            // 16 KiB it kept 240 B, with no interrupt counted and a 9392 B `prebind` frame since moved to the bind task.
+            // STACKFIX (LEDGER SR10277): 32 KiB. On 16 KiB it kept 256 B on QEMU raspi4b (16128 used, no interrupt in it).
+            // The stack goes to the FAT load and `map_image_into_slot` -> `stamp_machine_store` -> `bootdisk::survey`. Metal
+            // adds a sector read's USB rescue (4112 B, off the ELF) and one interrupt (5776, `stacks::FLOOR`): 26016 of
+            // 32768, 6752 B left. The ELF's direct calls alone give 13680 without USB: 2448 B of the use is indirect calls.
             unaos_kernel::arch::sched::spawn_stack(
                 "m6g-loader",
                 unaos_kernel::arch::syscall::m6g_loader,
