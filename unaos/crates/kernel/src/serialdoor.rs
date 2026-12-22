@@ -46,6 +46,10 @@ mod imp {
     /// DOORSPLIT: the held window's input line after its last key (`window_saw`) — what `adopt` moves.
     static MIRROR: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
 
+    /// The held window's line has text the door did not type (SR10298, review 844881e79 condition 3): it is a person's, and
+    /// the wire's Enter must not run it.
+    static MIXED: AtomicBool = AtomicBool::new(false);
+
     /// `wc_route_event`, every key: was it the door's?
     pub fn note_key(door: bool) {
         DOOR_KEY.store(door, Relaxed);
@@ -72,6 +76,9 @@ mod imp {
     fn steer(c: u8, door: bool, id: u32, wgen: u32, partial: &mut String) -> bool {
         let win = if id != 0 { ((id as u64) << 32) | wgen as u64 } else { 0 };
         if !door {
+            if LINE_AT.load(Acquire) == 1 {
+                MIXED.store(true, Release);
+            }
             return win != 0;
         }
         let mut at = LINE_AT.load(Acquire);
@@ -79,6 +86,7 @@ mod imp {
             at = if win != 0 { 1 } else { 2 };
             LINE_WIN.store(win, Release);
             LINE_AT.store(at, Release);
+            MIXED.store(at == 1 && !partial.is_empty(), Release);
             if at == 1 {
                 let mut m = MIRROR.lock();
                 m.clear();
@@ -86,7 +94,11 @@ mod imp {
             }
             serial_println!("[serialdoor] line route={} at=first-byte win={}:{} -> held", if at == 1 { "window" } else { "headless" }, id, wgen);
         } else if at == 1 && (win == 0 || win != LINE_WIN.load(Acquire)) {
-            let moved = core::mem::take(&mut *MIRROR.lock());
+            let mut moved = core::mem::take(&mut *MIRROR.lock());
+            if MIXED.swap(false, AcqRel) {
+                serial_println!("[serialdoor] adopt dropped bytes={} reason=typed-at-the-glass", moved.len());
+                moved.clear();
+            }
             if win == 0 {
                 partial.clear(); // the gone window's console (torn down already, or about to be)
             }
