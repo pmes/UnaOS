@@ -2966,6 +2966,7 @@ pub fn unafsx86_selftest() {
         w(create), w(write), w(reread), w(owner), w(unlink),
         if pass { "PASS" } else { "FAIL" }
     );
+    crate::arch::syscall::maskedbind_run(); // MASKEDBIND (SR10299)
 }
 
 // =================================================================================================
@@ -6723,4 +6724,90 @@ pub mod execread {
             r.n, bytes, r.first_us, r.last_us, at, r.hold.fills, r.hold.warm
         );
     }
+}
+
+// ── MASKEDBIND's fixture (LEDGER SR10299), both arches. A ring-3 probe calls SYS_STAT on `/` until the answer is not -EAGAIN,
+// yielding between tries; a syscall runs masked, so its use of the mount is the case itself. Leg 1: a transaction is abandoned
+// (a K9 discard) and the probe's first call must reload the mount in place: reloads up, no bind at all. Leg 2: `BIND_LIVE` is
+// held, so no task can bind, and the mount is dropped: the probe must be REFUSED (judged by the counter: a Busy from
+// contention is -11 too), and once `BIND_LIVE` is given back its retry must succeed with no bind of its own. ──
+
+/// What the probe wrote so far: `done` = its last answer was not -EAGAIN, or it was told to stop.
+#[cfg(any(target_arch = "x86_64", feature = "witness"))]
+#[derive(Clone, Copy, Default)]
+pub struct ProbeRead {
+    pub done: bool,
+    pub first: i64,
+    pub tries: u64,
+    pub last: i64,
+}
+
+/// The arch's half: start one probe, read its words, let it exit.
+#[cfg(any(target_arch = "x86_64", feature = "witness"))]
+pub trait MaskProbe {
+    fn start() -> Option<Self>
+    where
+        Self: Sized;
+    fn read(&self) -> ProbeRead;
+    fn finish(self);
+}
+
+#[cfg(any(target_arch = "x86_64", feature = "witness"))]
+fn probe_wait(secs: u64, mut done: impl FnMut() -> bool) -> bool {
+    let t0 = now_ms();
+    while !done() {
+        if now_ms().saturating_sub(t0) > secs * 1000 {
+            return false;
+        }
+        crate::arch::sched::yield_now();
+    }
+    true
+}
+
+/// Run both legs and print `:: MASKEDBIND: .. ::`. Called by a kernel task with interrupts on.
+#[cfg(any(target_arch = "x86_64", feature = "witness"))]
+#[inline(never)]
+pub fn maskedbind_fixture<P: MaskProbe>() {
+    if !matches!(with_unafs(|_| ()), Ok(())) {
+        serial_println!(":: MASKEDBIND: no UnaFS volume bound -> SKIP ::");
+        return;
+    }
+    // Leg 1: the abandoned transaction.
+    let (reloads0, binds0) = (RELOADS.load(Ordering::Acquire), BINDS.load(Ordering::Acquire));
+    let _ = with_unafs(|_| request_mount_discard());
+    let Some(p) = P::start() else {
+        serial_println!(":: MASKEDBIND: no address-space slot for the probe -> SKIP ::");
+        return;
+    };
+    let answered = probe_wait(10, || p.read().done);
+    let one = p.read();
+    p.finish();
+    let reloads = RELOADS.load(Ordering::Acquire).wrapping_sub(reloads0);
+    let rebinds = BINDS.load(Ordering::Acquire).wrapping_sub(binds0);
+    let discard = answered && one.first == 0 && one.last == 0 && reloads >= 1 && rebinds == 0;
+    // Leg 2: the unbound mount.
+    let held = probe_wait(5, || !BIND_LIVE.swap(true, Ordering::AcqRel));
+    let refusals0 = REFUSALS.load(Ordering::Acquire);
+    if held {
+        force_remount();
+    }
+    let (mut two, mut refused) = (ProbeRead::default(), false);
+    let p = if held { P::start() } else { None };
+    if let Some(p) = p {
+        refused = probe_wait(3, || REFUSALS.load(Ordering::Acquire) != refusals0);
+        BIND_LIVE.store(false, Ordering::Release);
+        probe_wait(10, || p.read().done);
+        two = p.read();
+        p.finish();
+    } else if held {
+        BIND_LIVE.store(false, Ordering::Release);
+    }
+    let masked = MASKED_BINDS.load(Ordering::Acquire);
+    let pass = discard && refused && two.done && two.first == una_abi::EAGAIN && two.last == 0 && masked == 0;
+    serial_println!(
+        ":: MASKEDBIND: discard={} reloads={} rebinds={} unbound={} first={} tries={} final={} masked_binds={} -> {} ::",
+        if discard { "ok" } else { "FAIL" }, reloads, rebinds,
+        if refused { "refused" } else { "FAIL" }, two.first, two.tries, two.last, masked,
+        if pass { "PASS" } else { "FAIL" }
+    );
 }

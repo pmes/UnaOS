@@ -2103,6 +2103,8 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
     let sa = shape("absent");
     let so = shape("present-on-other-handle");
     let su = shape("unbuilt");
+    // MASKEDBIND (SR10299): a root that is busy for now is NO `/`, `/lib` or `/apps`, never the FAT volume: `/boot` alone.
+    let sb = shape("busy");
     // `FatBackend::rooted` stores the root in canonical `/`-led component form, so the expectation
     // is derived the same way from the same constant rather than compared to the bare name.
     let apps_root_want = alloc::format!("/{}", crate::fs::fat::APPS_DIR);
@@ -2119,10 +2121,11 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
         && so.0 == "boot"
         && fat_rooted(&so)
         && su.0 == "boot"
-        && fat_rooted(&su);
+        && fat_rooted(&su)
+        && sb.0 == "-" && sb.1 == "boot" && sb.2 == "-" && sb.4 == 1;
     serial_println!(
         ":: HOMESOIL: root rule present=/:{} /boot:{} /apps:{}@{} absent=/:{} other=/:{} unbuilt=/:{} \
-         mounts={} :: {} ::",
+         busy=/:{} mounts={} :: {} ::",
         sp.0,
         sp.1,
         sp.2,
@@ -2130,6 +2133,7 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
         sa.0,
         so.0,
         su.0,
+        sb.0,
         sp.4,
         if leg6 { "PASS" } else { "FAIL" }
     );

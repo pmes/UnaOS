@@ -99,6 +99,10 @@ REQUIRE :: UNAFSX86: root=unafs src=nvme blocks=\d+ gen=\d+ home=/home boot=\S+ 
 REQUIRE \[unafs\] bind_now kat=ok r=ok bound=1 masked=0\b
 REQUIRE :: UNAFSX86-T: root=unafs create=ok write=ok remount-read=ok owner=ok unlink=ok -> PASS ::
 FORBID :: UNAFSX86-T: .*-> (SKIP|FAIL)
+# MASKEDBIND (LEDGER SR10299): the same `tests unafs`, next line: a syscall reloads an abandoned mount in place and never binds one
+REQUIRE :: MASKEDBIND: discard=ok .* masked_binds=0 -> PASS ::
+FORBID :: MASKEDBIND: .*-> (FAIL|SKIP)
+FORBID \[unafs\] bind on=caller .* why=masked
 
 # ── 10. ZENBOOKACP (Z25): the HDA census on q35's intel-hda + hda-duplex (UNAOS_HDA), the drive path skipped ───────────
 REQUIRE \[hw\] skip hda platform=zenbook_um5606w

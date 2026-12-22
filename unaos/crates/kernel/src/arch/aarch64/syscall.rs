@@ -16539,7 +16539,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // byte-same errno) proven at EL0. Self-cleaning; its own uncounted `:: BANDY-RT: … ::`
     // + `:: BANDY-EQ: … ::` lines. LAST in the chain.
     bandy_rt_launcher(demo_cpu);
-    u7stk!("after:bandy_rt"); #[cfg(feature = "witness")] dirns_witness(); stor2_mv_launcher(demo_cpu); #[cfg(feature = "witness")] lfnmv_launcher(); // LFNMV (B202): the long-name verdict, straight after the program that measured SYS_RENAME's half of it. STOR-2 (B185): the aarch64 SYS_RENAME witness, AFTER DIRNS so DIRNS keeps its measured dead-last position relative to every fixture it could contend with, and nothing waits on either. DIRNS (LEDGER SO20): the EL0 path-open proof, appended to this statement so no source line moves below it (LEDGER P7). It rides DEAD LAST, after BANDY, and that placement was MEASURED not chosen: parked mid-chain beside RMDIR it cost the leg three witnesses across two runs (ERET-SCRUB first-entry, U6b, the u7fix park margin) and ~5 300 guest lines of the 300 s wall, while the base leg was 126/126 — its FAT directory I/O was contending for the EL0 volume's mount loan and for wall time with fixtures that were still running. Nothing in the chain waits on it here, so the only thing it can now delay is the end of the boot. Self-cleaning at both ends; takes its own `fat::mount()`. Knob-off the `#[cfg]` erases the statement before MIR.
+    u7stk!("after:bandy_rt"); #[cfg(feature = "witness")] dirns_witness(); stor2_mv_launcher(demo_cpu); #[cfg(feature = "witness")] lfnmv_launcher(); #[cfg(feature = "witness")] maskedbind_run(demo_cpu); // LFNMV (B202): the long-name verdict, straight after the program that measured SYS_RENAME's half of it. STOR-2 (B185): the aarch64 SYS_RENAME witness, AFTER DIRNS so DIRNS keeps its measured dead-last position relative to every fixture it could contend with, and nothing waits on either. DIRNS (LEDGER SO20): the EL0 path-open proof, appended to this statement so no source line moves below it (LEDGER P7). It rides DEAD LAST, after BANDY, and that placement was MEASURED not chosen: parked mid-chain beside RMDIR it cost the leg three witnesses across two runs (ERET-SCRUB first-entry, U6b, the u7fix park margin) and ~5 300 guest lines of the 300 s wall, while the base leg was 126/126 — its FAT directory I/O was contending for the EL0 volume's mount loan and for wall time with fixtures that were still running. Nothing in the chain waits on it here, so the only thing it can now delay is the end of the boot. Self-cleaning at both ends; takes its own `fat::mount()`. Knob-off the `#[cfg]` erases the statement before MIR.
 }
 
 /// F2 M3 witness worker — the `demo_cpu` half of the cross-core FAT_MUTATION stress. `fn(usize)` for
@@ -25634,6 +25634,11 @@ fn stor2mv_report(a0: u64) {
 /// onto the midden by-name arm, which then marks no Proc entry (it has none) and exits the task.
 fn stor2mv_exit(nm: Option<&str>) -> bool {
     let mine = nm == Some("el0-stor2mv");
+    #[cfg(feature = "witness")]
+    if nm == Some("el0-maskbind") {
+        MASKBIND_EXITED.store(true, Ordering::Release);
+        return true;
+    }
     if mine {
         STOR2MV_EXITED.store(true, Ordering::Release);
     }
@@ -27962,4 +27967,122 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < ASID_GEN.len() { ASID_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+// =================================================================================================
+// MASKEDBIND (LEDGER SR10299) — `el0-maskbind`, the ring-3 half of `fs::unafs::maskedbind_fixture`. It calls SYS_STAT("/")
+// until the answer is not -EAGAIN, yielding between tries, and writes its words to its own data page: +0 done, +8 the first
+// answer, +16 the tries, +24 the last answer. +32 is the kernel's: stop now, or, once done, exit.
+// =================================================================================================
+
+#[cfg(feature = "witness")]
+core::arch::global_asm!(
+    r#"
+    .globl __maskbind_blob_start
+__maskbind_blob_start:
+    .balign 4
+    adr  x20, __maskbind_blob_start
+    add  x20, x20, #0x2000                 // the data page
+    mov  x22, xzr                          // tries
+1:
+    mov  x8, #55                           // SYS_STAT("/", 1, out)
+    adr  x0, .Lmaskbind_path
+    mov  x1, #1
+    add  x2, x20, #0x100
+    svc  #0
+    mov  x21, x0
+    add  x22, x22, #1
+    cmp  x22, #1
+    b.ne 2f
+    str  x21, [x20, #8]
+2:
+    str  x22, [x20, #16]
+    str  x21, [x20, #24]
+    cmn  x21, #11                          // -EAGAIN: again
+    b.ne 3f
+    ldr  x9, [x20, #32]
+    cbnz x9, 3f
+    mov  x8, #4                            // SYS_YIELD
+    svc  #0
+    b    1b
+3:
+    dmb  ish
+    mov  x9, #1
+    str  x9, [x20]                         // done
+4:
+    mov  x8, #4
+    svc  #0
+    ldr  x9, [x20, #32]
+    cbz  x9, 4b
+    mov  x8, #2                            // SYS_EXIT(0), routed by name (`stor2mv_exit`)
+    mov  x0, #0
+    svc  #0
+5:  b 5b
+.Lmaskbind_path:
+    .ascii "/"
+    .balign 4
+    .globl __maskbind_blob_end
+__maskbind_blob_end:
+"#
+);
+
+#[cfg(feature = "witness")]
+unsafe extern "C" {
+    static __maskbind_blob_start: u8;
+    static __maskbind_blob_end: u8;
+}
+
+#[cfg(feature = "witness")]
+static MASKBIND_EXITED: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "witness")]
+static MASKBIND_CPU: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// The probe's data page, through the slot's kernel address.
+#[cfg(feature = "witness")]
+struct MaskbindProbe(*mut u64);
+
+#[cfg(feature = "witness")]
+impl crate::fs::unafs::MaskProbe for MaskbindProbe {
+    fn start() -> Option<Self> {
+        let (base, size) = super::uslots::user_region();
+        let bstart = &raw const __maskbind_blob_start as usize;
+        let blen = &raw const __maskbind_blob_end as usize - bstart;
+        assert!(blen <= super::uslots::USER_CODE_SIZE, "MASKEDBIND blob does not fit in a code page");
+        let slot = super::uslots::alloc_user_slot()?;
+        let backing = super::uslots::slot_backing_ptr(slot);
+        unsafe {
+            core::ptr::write_bytes(backing, 0, size);
+            core::ptr::copy_nonoverlapping(bstart as *const u8, backing, blen);
+        }
+        super::cache::icache_sync_range(backing as usize, blen);
+        unsafe { super::uslots::protect_user_slot_code(slot, super::uslots::USER_CODE_SIZE) };
+        MASKBIND_EXITED.store(false, Ordering::Release);
+        let sp = (base + size as u64) & !0xF;
+        super::sched::spawn_user_slot("el0-maskbind", base, sp, super::uslots::slot_ttbr0(slot), MASKBIND_CPU.load(Ordering::Relaxed));
+        Some(Self(unsafe { backing.add(0x2000) } as *mut u64))
+    }
+    fn read(&self) -> crate::fs::unafs::ProbeRead {
+        // SAFETY: the slot stays allocated until the probe exits, and it exits only once `finish` says so.
+        let w = |i: usize| unsafe { core::ptr::read_volatile(self.0.add(i)) };
+        let done = w(0) != 0;
+        core::sync::atomic::fence(Ordering::SeqCst);
+        crate::fs::unafs::ProbeRead { done, first: w(1) as i64, tries: w(2), last: w(3) as i64 }
+    }
+    fn finish(self) {
+        unsafe { core::ptr::write_volatile(self.0.add(4), 1) };
+        core::sync::atomic::fence(Ordering::SeqCst);
+        let _ = wait_while_secs(5, || !MASKBIND_EXITED.load(Ordering::Acquire));
+    }
+}
+
+/// Last in the U7 chain, once a boot.
+#[cfg(feature = "witness")]
+#[inline(never)]
+fn maskedbind_run(demo_cpu: usize) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) || crate::drivers::block::info().is_none() {
+        return;
+    }
+    MASKBIND_CPU.store(demo_cpu, Ordering::Relaxed);
+    crate::fs::unafs::maskedbind_fixture::<MaskbindProbe>();
 }

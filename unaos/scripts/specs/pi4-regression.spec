@@ -2545,6 +2545,9 @@ FORBID :: BOOTLIST: .* -> FAIL ::
 # --- every lane green.
 REQUIRE :: STACKS: traversed=0 entered=[0-9]+ floor=[0-9]+ under=0 allowed=[0-9]+ min_headroom=[0-9]+ min_task=.* of=[0-9]+ task=.* -> PASS ::
 FORBID :: STACKS: .* -> FAIL ::
-# --- A bind with IRQs masked (any syscall) runs on the caller's own small stack: QUEUE MASKEDBINDSTACK.
+# --- MASKEDBIND (LEDGER SR10299): a syscall reloads an abandoned mount in place and never binds one; refused, it asks again.
+# --- The word `masked` has left the bind's own line; `masked_binds` is what counts one.
+REQUIRE :: MASKEDBIND: discard=ok .* masked_binds=0 -> PASS ::
+FORBID :: MASKEDBIND: .*-> (FAIL|SKIP)
 FORBID \[unafs\] bind on=caller .* why=masked
 FORBID \[redzone\] cpu=[0-9]+ LOW-REDZONE TRAVERSED task=
