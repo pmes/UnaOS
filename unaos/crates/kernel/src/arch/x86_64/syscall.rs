@@ -14864,6 +14864,11 @@ pub fn battery_row() -> usize {
 }
 
 /// `fs::battery` is about to delete a file: this arch keeps no ownership row by directory slot (`OWNED_FILES` is by name).
+/// Always true, so a file a battery program still holds open is deleted under it (aarch64 keeps such a file). What stops a
+/// late write: the storage service takes a file by NAME, and once the folder is closed a marked slot's bare name is refused
+/// there (`irqstorage::NO_TOP`); the write-backs queued by cluster (`FLUSH_*`) and by name (`U10_*`) are drained only by
+/// the ladder's own rungs, which are over; the two chain heads the rungs keep are cleared below. That is by reading; no
+/// leg holds a file open across the close.
 pub fn battery_forget(_dir_lba: u64, _dir_off: u32) -> bool {
     true
 }
