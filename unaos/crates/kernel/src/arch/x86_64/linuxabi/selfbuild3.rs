@@ -189,7 +189,8 @@ pub fn maphome() {
         serial_println!(":: MAPHOME: SKIP reason={} ::", why);
         return;
     }
-    let who = super::sys::who();
+    // The kernel's own name: this asks about pages, not permission, and an earlier test can leave everyone else refused.
+    let who = alloc::string::String::from(crate::fs::vfs::KERNEL_PRINCIPAL);
     let path = crate::shell::vfs_path(&alloc::format!("{}maphome.tmp", selfbuild::fx_prefix()));
     let t = crate::shell::vfs_mount_table();
     let len = N * PAGE as usize;
