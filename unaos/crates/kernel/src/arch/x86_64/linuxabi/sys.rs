@@ -499,6 +499,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
                     Ok(w) if w > 0 => done += w,
                     Err(e) => {
                         why = errno(e, -EIO);
+                        write_refused_said((at + done) as u64, n, why);
                         break;
                     }
                     _ => break,
@@ -1156,4 +1157,14 @@ pub fn pathwit_captured_write(path: &str, who: &str) -> i64 {
     };
     let d = Desc::new(Kind::File { path: String::from(path), pos: 0, read: false, write: true, pin }, 0);
     write_desc(&d, b"c", Some(0), who)
+}
+
+/// A refused file write is said (the first 16 of a boot): many programs do not look at the answer of their last writes, and
+/// the file they leave is then short or has a hole that nothing else explains.
+fn write_refused_said(at: u64, len: usize, rc: i64) {
+    static SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    let n = SAID.fetch_add(1, Ordering::Relaxed);
+    if n < 16 {
+        serial_println!("[linuxabi] file write refused at={} len={} rc={} n={}", at, len, rc, n + 1);
+    }
 }

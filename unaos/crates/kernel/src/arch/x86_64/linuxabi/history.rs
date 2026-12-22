@@ -212,7 +212,7 @@ pub fn selftest() {
     if ![&doc, &new, &fresh, &plain, &prog].iter().all(|p| matches!(mt.stat(p), Err(crate::fs::vfs::VfsError::NoSuchPath))) {
         return skip("name-exists");
     }
-    let who = crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from(K));
+    let who = super::sys::who(); // the programs below run as this principal: the files they change are its own
     let body = |b: u8| alloc::vec![b; 8 * PAGE];
     let whole = |p: &str| mt.stat(p).ok().and_then(|s| mt.read(p, 0, s.size as usize).ok()).unwrap_or_default();
     let newest = |want: &[u8]| crate::fs::unafs::with_unafs_read(|fs| crate::fs::unafs::read_version_on(fs, &doc, 0)).is_ok_and(|r| r.is_ok_and(|d| d == want));
@@ -221,7 +221,7 @@ pub fn selftest() {
         && mt.set_attr(&doc, "owner", AttrValue::Str(who.clone()), K).is_ok()
         && mt.save_file(&doc, &body(b'2'), K).is_ok()
         && mt.save_file(&doc, &body(b'3'), K).is_ok()
-        && mt.put_file(&fresh, &body(b'1'), K).is_ok()
+        && mt.put_file(&fresh, &body(b'1'), &who).is_ok()
         && mt.put_file(&plain, &body(b'1'), K).is_ok();
     let mut why = String::new();
     let mut run = |leg: &str, a: &str, b: &str| {
@@ -240,7 +240,7 @@ pub fn selftest() {
     let mut seen = true;
     for (i, leg) in ["wA", "mB", "tC", "fD", "rE"].into_iter().enumerate() {
         let was = whole(&doc);
-        ok = ok && if leg == "rE" { mt.put_file(&new, b"renamed over\n", K).is_ok() && run(leg, &new, &doc) } else { run(leg, &doc, "") };
+        ok = ok && if leg == "rE" { mt.put_file(&new, b"renamed over\n", &who).is_ok() && run(leg, &new, &doc) } else { run(leg, &doc, "") };
         n[i] = mt.version_count(&doc);
         seen = seen && !was.is_empty() && newest(&was) && whole(&doc) != was;
     }
@@ -249,7 +249,7 @@ pub fn selftest() {
     for leg in ["wA", "mB", "tC", "fD"] {
         ok = ok && run(leg, &fresh, "");
     }
-    ok = ok && mt.put_file(&new, b"renamed over\n", K).is_ok() && run("rE", &new, &fresh) && whole(&fresh) == b"renamed over\n";
+    ok = ok && mt.put_file(&new, b"renamed over\n", &who).is_ok() && run("rE", &new, &fresh) && whole(&fresh) == b"renamed over\n";
     let none = mt.version_count(&fresh);
     for i in 0..8 {
         ok = ok && mt.write(&plain, (i * PAGE) as u64, &[b'x'; PAGE], K).is_ok();

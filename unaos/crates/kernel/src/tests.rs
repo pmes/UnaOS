@@ -5660,7 +5660,18 @@ fn trashtoast_empty_leg(home: &str, before: &[alloc::string::String]) -> Option<
     undo::batch_begin();
     let trashed = files.iter().filter(|p| undo::trash(p).is_ok()).count();
     let _ = undo::batch_end();
-    let mine = || -> Vec<String> { crate::fs::trash::entries().unwrap_or_default().into_iter().filter(|e| e.orig.starts_with(&base) && !before.contains(&e.name)).map(|e| e.name).collect() };
+    let mine = || -> Vec<String> {
+        // Another Trash operation (the Dock's read) may be running: a refusal is asked again, for 2 s, never counted as empty.
+        let t0 = crate::arch::ms();
+        let all = loop {
+            match crate::fs::trash::entries() {
+                Ok(v) => break v,
+                Err(_) if crate::arch::ms().wrapping_sub(t0) < 2_000 => {}
+                Err(_) => break Vec::new(),
+            }
+        };
+        all.into_iter().filter(|e| e.orig.starts_with(&base) && !before.contains(&e.name)).map(|e| e.name).collect()
+    };
     let names = mine();
     let before_n = names.len();
     let j0 = undo::depth().0;
