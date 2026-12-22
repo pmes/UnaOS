@@ -421,6 +421,7 @@ fn arm_rows(c: &mut Census, wait: bool) { #[cfg(feature = "pcie2")] arm_pcie_row
     }
     #[cfg(feature = "genet")]
     if let Some(n) = crate::arch::aarch64::genet::netinfo() {
+        c.busy |= n.busy; // GENETLOCK (SR10448): asked again
         c.reg.other += 1;
         push(c, "plat", String::from("genet"), String::from("soc"), String::from("Ethernet controller"), "genet", if n.link_up { "up" } else { "held" });
     }

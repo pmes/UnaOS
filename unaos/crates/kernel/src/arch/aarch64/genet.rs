@@ -106,6 +106,8 @@ pub struct NetInfo {
     pub leased: bool,
     /// `true` if the GENET link reported up at bring-up.
     pub link_up: bool,
+    /// The device was held throughout: `mac` and `link_up` are not known, ask again.
+    pub busy: bool,
 }
 
 /// PI-UI-3: the current GENET interface snapshot for `ifconfig`, or `None` where no bring-up has settled
@@ -1449,18 +1451,42 @@ mod metal {
     }
 
     // ── Raw L2 accessors over the GENET_DEVICE registry (the shared smoltcp Device seam) ──
+    /// GENETLOCK (LEDGER SR10448): netlock's rule for this device. Its holder is a preemptible task (`net9`), so a waiter tries
+    /// and sleeps a tick between tries, up to `ms`; where it may not sleep (masked, preempt-off, off a task) it tries once.
+    /// `None`: the device was held throughout, or there is none.
+    fn nic<R>(ms: u64, f: impl FnOnce(&mut Genet) -> R) -> Result<Option<R>, ()> {
+        let t0 = crate::arch::ms();
+        loop {
+            if let Some(mut g) = GENET_DEVICE.try_lock() {
+                return Ok(g.as_mut().map(f));
+            }
+            let may_sleep = !crate::arch::irqs_masked() && crate::arch::sched::current_id().is_some() && !crate::arch::sched::preemptoff::witness().0;
+            if !may_sleep || crate::arch::ms().saturating_sub(t0) >= ms {
+                return Err(());
+            }
+            crate::arch::sched::sleep_ticks(1);
+        }
+    }
+
+    /// A held device has no frame for this poll; the next one asks again.
     fn raw_rx(out: &mut [u8]) -> Option<usize> {
-        GENET_DEVICE.lock().as_mut().and_then(|n| n.rx_frame_raw(out))
+        nic(0, |n| n.rx_frame_raw(out)).ok().flatten().flatten()
     }
     fn raw_tx(frame: &[u8]) {
         // PI-NET-9: count the replies smoltcp emits (ARP reply / ICMP echo reply) as they cross the
         // wire seam — every outbound frame passes here. Echo *requests* (type 8, our bind_smoltcp ping)
         // and DHCP are NOT counted; only the answers the persistent poll produces bump these.
         net9_classify_tx(frame);
-        if let Some(n) = GENET_DEVICE.lock().as_mut() {
-            n.transmit(frame);
+        if nic(TX_WAIT_MS, |n| n.transmit(frame)).is_err() {
+            let n = TX_HELD.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
+            if n.is_power_of_two() {
+                serial_println!("[genet] frame not sent reason=device-held count={} (its protocol sends it again)", n);
+            }
         }
     }
+    /// The other holder reads two PHY registers; a frame waits that out.
+    const TX_WAIT_MS: u64 = 20;
+    static TX_HELD: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
     // ── PI-NET-9: reply-emission counters (the [net9] witness) ──────────────────────────────────────
     static NET9_ARP: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -1495,8 +1521,9 @@ mod metal {
         use core::sync::atomic::Ordering::Relaxed;
         (NET9_ARP.load(Relaxed), NET9_ICMP.load(Relaxed))
     }
+
     fn link_up() -> bool {
-        GENET_DEVICE.lock().as_ref().map(|n| n.link_up()).unwrap_or(false)
+        nic(200, |n| n.link_up()).ok().flatten().unwrap_or(false)
     }
 
     // ── PI-UI-3: the default gateway the bring-up settled on, for the `ifconfig` shell verb────────────
@@ -1510,9 +1537,10 @@ mod metal {
     pub fn netinfo() -> Option<super::NetInfo> {
         use core::sync::atomic::Ordering::Relaxed;
         let (ip, leased) = crate::net_phy::settled_ipv4()?;
-        let mac = GenetNic::mac().unwrap_or([0u8; 6]);
+        let got = nic(200, |n| (n.mac, n.link_up()));
         let gw = NET_GW.load(Relaxed).to_be_bytes();
-        Some(super::NetInfo { mac, ip, gw, leased, link_up: link_up() })
+        let (mac, link_up) = got.ok().flatten().unwrap_or(([0u8; 6], false));
+        Some(super::NetInfo { mac, ip, gw, leased, link_up, busy: got.is_err() })
     }
 
     // ── The RawNic seam: the shared `net_phy::SmoltcpPhy` moves L2 frames through these ──
@@ -1525,7 +1553,7 @@ mod metal {
             raw_tx(frame)
         }
         fn mac() -> Option<[u8; 6]> {
-            GENET_DEVICE.lock().as_ref().map(|n| n.mac)
+            nic(200, |n| n.mac).ok().flatten()
         }
     }
 
