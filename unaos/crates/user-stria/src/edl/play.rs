@@ -87,7 +87,7 @@ pub struct Sums {
 }
 
 /// STRIAHOME review B1: THE edit's admission arithmetic, checked throughout (release builds wrap: overflow-checks
-/// off). `vids`: each reel's video `(w, h, bytes_per_px, pic_bytes)`; `files`: the reels' cost (`Reel::cost`); `prog`: the
+/// off). `vids`: each reel's video `(w, h, bytes_per_px, pic_bytes)`; `files`: the reels' cost (`Reel::cost`) and the tables their runs hold; `prog`: the
 /// programme size; `raster`: the caller's fitted raster. `None` on any overflow: refused by name, never admitted with a
 /// wrapped figure. SIZES are not judged here: RENDERGUARD (SR1400) is the core's — `Player::open` asks
 /// `Renderer::new` first, which refuses a stated side over `render::MAX_SOURCE_SIDE` as `Error::Size` (the app's own
@@ -199,13 +199,17 @@ impl Player {
         let tl: &Timeline = &st.timeline;
         let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
         let reels = Reels::load(tl, dir, given, room).map_err(|e| refuse(e.reason, e.say))?;
-        let files = reels.reels.iter().try_fold(0usize, |t, r| t.checked_add(r.cost));
         let end = tl.end_playing();
         let steps = timeline_core::schedule::schedule(&tl.playing(), 0..end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), alloc::format!("schedule: {:?}", e)))?;
         // R4.3: R = 4 whenever a mix or a stack is scheduled, else the video tracks (at most 4)
         let mixed = steps.iter().any(|s| s.kind == Kind::Video && (s.vmix.is_some() || s.stack != timeline_core::schedule::NO_STACK));
         let vtracks = tl.tracks.iter().filter(|t| t.kind == Kind::Video).count();
         let runs = if mixed { RUNS_MAX } else { vtracks.clamp(1, RUNS_MAX) };
+        // the reels, and what the runs over them hold: every run is a share of its reel's demuxer (the largest counted),
+        // and the core opens at most two sounds a track (a layer and a crossfade's under layer, render.rs `SoundState`)
+        let sounds = 2 * tl.tracks.iter().filter(|t| t.kind == Kind::Audio).count();
+        let held = reels.reels.iter().map(|r| crate::reader::table_cost(&r.demux, runs + sounds, sounds)).max().unwrap_or(0);
+        let files = reels.reels.iter().try_fold(held, |t, r| t.checked_add(r.cost));
         // the programme size: the first scheduled video reel's (the core's rule, render.rs `Renderer::new`)
         let prog = steps
             .iter()

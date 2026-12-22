@@ -31,8 +31,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 pub(crate) const AARCH64_INTERIM_ROOM: usize = 16 << 20;
 
 /// STRIAHOME R5.1(d): the side allowance every admission adds, an ESTIMATE (not measured until the self-test's
-/// `live_kib=` / `edl_heap_peak_kib=` print it): the demuxer's order tables copied per run (demux_core `Demuxer::share`),
-/// the audio decoder's state (Vorbis setup and codebooks; at most two audio runs open) and the sinc's tables, the
+/// `live_kib=` / `edl_heap_peak_kib=` print it): the audio decoder's state (Vorbis setup and codebooks; at most two audio runs open) and the sinc's tables, the
 /// `run_pcm` / `sound` chunk buffers and the live leg's sound ring. An under-estimate ends in the named oom.
 pub const SIDE: usize = 1 << 20;
 

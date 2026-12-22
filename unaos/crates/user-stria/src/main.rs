@@ -477,6 +477,15 @@ impl Session {
             return Ok(s);
         }
         let d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
+        // three demuxers are held over this open (the picture's, `share`, the sound's own) and one sound
+        let held = held.saturating_add(reader::table_cost(&d, 3, 1));
+        s.need = held.saturating_add(budget::SIDE);
+        if let Err((need, room)) = budget::admit(s.need, room) {
+            return Err(refuse(
+                alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
+                alloc::format!("Its sample tables need {} KiB; the room is {} KiB.", need / 1024, room / 1024),
+            ));
+        }
         s.dur_ms = d.duration_ns() / 1_000_000;
         if let Some(v) = d.video_track().cloned() {
             s.v_codec = media::tok(&v.codec);
@@ -493,7 +502,7 @@ impl Session {
                 ));
             }
             let dec = budget::mul(v.width as usize, v.height as usize).and_then(|n| budget::mul(n, media::bytes_per_px(&v.codec)));
-            let need = dec.and_then(|n| budget::add(held.saturating_add(reader::table_cost(&d)), n)).and_then(|n| budget::add(n, budget::SIDE)).unwrap_or(usize::MAX);
+            let need = dec.and_then(|n| budget::add(held, n)).and_then(|n| budget::add(n, budget::SIDE)).unwrap_or(usize::MAX);
             s.need = need;
             if let Err((need, room)) = budget::admit(need, room) {
                 return Err(refuse(

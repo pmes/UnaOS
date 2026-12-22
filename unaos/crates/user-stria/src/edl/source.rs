@@ -68,7 +68,7 @@ pub struct Reel {
     pub name: String,
     /// The file the reel resolved to (`<dir>/<reel>.MP4|.WEBM|.MKV|.WAV`, the first that exists).
     pub path: String,
-    /// What it takes before any picture is decoded: `Found::cost` and the expanded sample table (0 for a shared reel).
+    /// What it takes before any picture is decoded: `Found::cost` and its own sample table (0 for a shared reel; the runs' are `Player::open`'s).
     pub cost: usize,
     pub demux: Demuxer,
     pub video: Option<VInfo>,
@@ -174,11 +174,13 @@ impl Reels {
                     }
                     let src = found.open().map_err(unread)?;
                     let d = src.demux(room, true).map_err(|e| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e)))?;
-                    let cost = cost.saturating_add(table_cost(&d));
-                    files = files.saturating_add(cost);
-                    if files > room {
-                        return Err(over(files));
+                    // the reel's own table stays; the audio probe below opens (and drops) one share and one sound
+                    let probed = files.saturating_add(cost).saturating_add(table_cost(&d, 2, 1));
+                    if probed > room {
+                        return Err(over(probed));
                     }
+                    let cost = cost.saturating_add(table_cost(&d, 1, 0));
+                    files = files.saturating_add(cost);
                     (d, cost, src.file)
                 }
             };

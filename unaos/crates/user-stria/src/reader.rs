@@ -226,13 +226,17 @@ impl Src {
     }
 }
 
-/// The heap a demuxer's expanded sample table takes, by class: 0 on a paged open (the table is read where it lies).
-pub fn table_cost(d: &Demuxer) -> usize {
-    if d.paged() {
-        return 0;
-    }
-    let n = d.tracks().iter().fold(0u64, |n, t| n.saturating_add(t.sample_count));
-    usize::try_from(n).ok().and_then(|n| budget::mul(n, core::mem::size_of::<demux_core::Sample>())).map_or(usize::MAX, budget::class)
+/// The heap sample tables take, by class. `copies`: the demuxers held over one open (`Demuxer::share` clones an expanded
+/// table whole; a paged open's stays in the file and is shared, 0). `sounds`: the sound decoders held; each collects its
+/// track's samples into a list of its own, on a paged open too (audio_core container.rs `units_of`).
+/// It is asked of an OPEN demuxer: the first table is already allocated, up to demux_core's TABLE_MAX, when it is
+/// admitted (QUEUE STRIAFILECAP; the cap belongs in `OpenOptions`).
+pub fn table_cost(d: &Demuxer, copies: usize, sounds: usize) -> usize {
+    let bytes = |n: u64| usize::try_from(n).ok().and_then(|n| budget::mul(n, core::mem::size_of::<demux_core::Sample>())).map_or(usize::MAX, budget::class);
+    let all = d.tracks().iter().fold(0u64, |n, t| n.saturating_add(t.sample_count));
+    let table = if d.paged() { 0 } else { bytes(all) };
+    let list = d.audio_track().map_or(0, |t| bytes(t.sample_count));
+    copies.saturating_mul(table).saturating_add(sounds.saturating_mul(list))
 }
 
 /// Seek `d` to track `i`'s keyframe at or before `ns`. `Ok(None)`: the track has no keyframe (the cursor at the top).
