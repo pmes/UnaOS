@@ -371,6 +371,8 @@ impl SectorDevice for SdSectorDevice {
     /// otherwise the root flip can reach the medium before the tree it points
     /// at, and commit ordering silently breaks.
     fn flush(&mut self) -> Result<(), SectorError> {
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        writeheal::refuse_flush()?;
         #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let block::BlockHandle::Ahci { port } = self.handle { return block::flush_ahci_port(port).map_err(|e| { note_sector_busy(&e); writeheal::refused(self.handle, &e); SectorError::Io(alloc::string::String::from("ahci: FLUSH CACHE EXT failed")) }); } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if self.handle == block::BlockHandle::Nvme { return block::flush_nvme().map_err(|e| { note_sector_busy(&e); writeheal::refused(self.handle, &e); SectorError::Io(alloc::string::String::from("nvme: FLUSH failed")) }); } // AHCIROOT (B332): a SATA SSD HAS a write cache — this is the real drain the note above demands
         Ok(())
     }
@@ -6857,27 +6859,50 @@ pub mod writeheal {
         OWED.store(NONE, Ordering::Relaxed);
     }
 
+    /// Since when an owed flush holds every save although the mount is open (0 = it does not).
+    static HELD_AT: AtomicU64 = AtomicU64::new(0);
+    const HELD_SAY_MS: u64 = 2_000;
+
+    /// A held flush pauses saving as a closed mount does, and is said as that. [`prove`] asks for it meanwhile.
+    fn held(fs: &KernelUnaFS) {
+        if fs.writes_closed() || !fs.flush_held() {
+            HELD_AT.store(0, Ordering::Relaxed);
+            return;
+        }
+        let now = crate::arch::ms();
+        let since = HELD_AT.load(Ordering::Relaxed);
+        if since == 0 {
+            HELD_AT.store(now, Ordering::Relaxed);
+            PROVE_AT.store(now + STEP_MIN_MS, Ordering::Relaxed);
+            PROVE.store(true, Ordering::Relaxed);
+        } else if now.saturating_sub(since) >= HELD_SAY_MS && TOLD.load(Ordering::Relaxed) != PAUSED {
+            OWED.store(PAUSED, Ordering::Relaxed);
+        }
+    }
+
     /// "Saving works again" is owed once a write landed and the disk said so.
     static PROVE: AtomicBool = AtomicBool::new(false);
     static PROVE_AT: AtomicU64 = AtomicU64::new(0);
 
     fn landed(fs: &KernelUnaFS) {
         if fs.flush_settled() && PROVE.swap(false, Ordering::Relaxed) {
-            OWED.store(WORKS, Ordering::Relaxed);
+            let told = TOLD.load(Ordering::Relaxed);
+            OWED.store(if told == PAUSED || told == READ_ONLY { WORKS } else { NONE }, Ordering::Relaxed); // only to a person who was told
         }
     }
 
-    /// The volume is open and the notice still says it is not: save (an empty commit is a whole save), at most every
+    /// The volume is open and the notice still says it is not, or a flush is held: save (an empty commit is a whole save), at most every
     /// [`STEP_MIN_MS`], so the notice goes without waiting for a person's own save. Never with work of another's staged.
     fn prove(fs: &mut KernelUnaFS) {
         let now = crate::arch::ms();
         if !PROVE.load(Ordering::Relaxed) || !fs.ram_clean() || now < PROVE_AT.load(Ordering::Relaxed) {
             return;
         }
-        PROVE_AT.store(now + STEP_MIN_MS, Ordering::Relaxed);
         if fs.commit().is_ok() {
             landed(fs);
         }
+        let end = crate::arch::ms();
+        PROVE_AT.store(end + STEP_MIN_MS.max((end - now) * 8), Ordering::Relaxed); // a slow refusal is not asked for by every read
         TXN_BUSY.store(false, Ordering::Relaxed); // this save's own, not the caller's
         unsure_take();
     }
@@ -6925,6 +6950,7 @@ pub mod writeheal {
             fs.close_writes();
             read_only("the disk refused several writes in a row");
         }
+        held(fs);
         if !fs.writes_closed() {
             return (false, false);
         }
@@ -6968,7 +6994,7 @@ pub mod writeheal {
     }
 
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
-    pub(super) use probe::refuse;
+    pub(super) use probe::{refuse, refuse_flush};
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
     pub use probe::selftest;
 
@@ -6985,6 +7011,16 @@ pub mod writeheal {
         static AS_BUSY: AtomicBool = AtomicBool::new(false);
         /// Only the writes are refused: the clean-up reads the root record.
         static READS_OK: AtomicBool = AtomicBool::new(false);
+        /// Every flush asked for before a write answers busy, whoever asks.
+        static FLUSH_BUSY: AtomicBool = AtomicBool::new(false);
+
+        pub fn refuse_flush() -> Result<(), SectorError> {
+            if !FLUSH_BUSY.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            super::super::note_sector_busy(&crate::drivers::block::BlockError::Busy);
+            Err(SectorError::Io(String::from("flush refused by tests writeheal")))
+        }
         /// One bit per notice the person would have been shown (`super::words`).
         static TOLD: AtomicU32 = AtomicU32::new(0);
 
@@ -7023,7 +7059,7 @@ pub mod writeheal {
         /// A write and its clean-up fail, three times. Busy: the volume is paused, the file reads as last saved, and it takes
         /// writes again by itself once the disk answers. A disk error that passes: the same. A disk error that stays: the
         /// same reads, but no write until a remount, and the person is told both ends.
-        /// `:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved later_write=ok | burst=8 open=1 | errors latched=1 remount_write=ok told=ro+works -> PASS ::`
+        /// `:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved later_write=ok | burst=8 open=1 | errors latched=1 remount_write=ok told=ro+works | held write=busy paused=1 later_write=ok works=1 -> PASS ::`
         pub fn selftest() {
             const LEAF: &str = "writeheal.tmp";
             let skip = |why: &str| serial_println!(":: WRITEHEAL: SKIP ({}) ::", why);
@@ -7099,13 +7135,28 @@ pub mod writeheal {
             let l2 = write(b"final");
             let r3 = reads(b"final");
             let told = TOLD.load(Ordering::Relaxed);
+
+            // A fresh mount owes a flush. It stays busy: every save waits, and after 2 s the person is told.
+            TOLD.store(0, Ordering::Relaxed);
+            super::super::force_remount();
+            FLUSH_BUSY.store(true, Ordering::Release);
+            let t0 = crate::arch::ms();
+            let mut w4 = "busy";
+            while w4 == "busy" && crate::arch::ms().saturating_sub(t0) < 3_500 {
+                w4 = write(b"held!");
+                crate::arch::sched::sleep_ticks(50);
+            }
+            let paused = TOLD.load(Ordering::Relaxed) == 1 << super::PAUSED && !closed();
+            FLUSH_BUSY.store(false, Ordering::Release);
+            let l4 = until(b"after");
+            let works = TOLD.load(Ordering::Relaxed) & 1 << super::WORKS != 0 && reads(b"after");
             let _ = with_unafs(|fs| fs.unlink(var, LEAF));
             ON.store(false, Ordering::Release);
             let said = told & (1 << super::READ_ONLY | 1 << super::WORKS) == (1 << super::READ_ONLY | 1 << super::WORKS);
-            let ok = w1 == "busy" && c1 && r1 && l1 == "ok" && w2 == "refused" && c2 && r2 && l3 == "ok" && open && latched && l2 == "ok" && r3 && said;
+            let ok = w1 == "busy" && c1 && r1 && l1 == "ok" && w2 == "refused" && c2 && r2 && l3 == "ok" && open && latched && l2 == "ok" && r3 && said && w4 == "busy" && paused && l4 == "ok" && works;
             serial_println!(
-                ":: WRITEHEAL: busy write={} closed={} read={} later_write={} | error write={} closed={} read={} later_write={} | burst={} open={} | errors latched={} remount_write={} told={} -> {} ::",
-                w1, c1 as u8, word(r1), l1, w2, c2 as u8, word(r2), l3, burst, open as u8, latched as u8, l2, if said { "ro+works" } else { "FAIL" }, if ok { "PASS" } else { "FAIL" }
+                ":: WRITEHEAL: busy write={} closed={} read={} later_write={} | error write={} closed={} read={} later_write={} | burst={} open={} | errors latched={} remount_write={} told={} | held write={} paused={} later_write={} works={} -> {} ::",
+                w1, c1 as u8, word(r1), l1, w2, c2 as u8, word(r2), l3, burst, open as u8, latched as u8, l2, if said { "ro+works" } else { "FAIL" }, w4, paused as u8, l4, works as u8, if ok { "PASS" } else { "FAIL" }
             );
         }
 

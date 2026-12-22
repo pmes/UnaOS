@@ -382,6 +382,8 @@ pub struct UnaFS<D: BlockDevice> {
     /// the tree before it, whose blocks this map already counts as free. Nothing is written over them until one is
     /// ([`settle_flush`](Self::settle_flush)). A fresh mount owes it too: it cannot know what the last one left in the cache.
     flush_owed: bool,
+    /// The owed flush was asked for before a write and refused: no write goes on until it is answered.
+    flush_held: bool,
     /// UNAFSWRITE (B825): failed-transaction reloads so far — a staged commit whose RAM was reloaded is lost.
     unwinds: u64,
     /// UNAFSWRITE2 (rmbp-ledger B844): [`hold_fresh`](Self::hold_fresh) is on — `write_fresh` keeps its blocks in RAM.
@@ -675,6 +677,7 @@ impl<D: BlockDevice> UnaFS<D> {
             auto_reopen: true,
             gate_hits: 0,
             flush_owed: true,
+            flush_held: false,
             chunk: None,
         };
 
@@ -809,6 +812,7 @@ impl<D: BlockDevice> UnaFS<D> {
             auto_reopen: true,
             gate_hits: 0,
             flush_owed: true,
+            flush_held: false,
             chunk: None,
         };
 
@@ -3587,6 +3591,11 @@ impl<D: BlockDevice> UnaFS<D> {
         !self.flush_owed
     }
 
+    /// UNWINDPOISON (SR10338): an owed flush the disk refused holds every write.
+    pub fn flush_held(&self) -> bool {
+        self.flush_held
+    }
+
     /// UNWINDPOISON (SR10338): this mount's identity (a remount has another).
     pub fn mount_instance(&self) -> u64 {
         self.instance
@@ -3610,8 +3619,10 @@ impl<D: BlockDevice> UnaFS<D> {
     /// The flush the last root record still owes, before anything is written ([`flush_owed`](Self::flush_owed)).
     fn settle_flush(&mut self) -> Result<(), FileSystemError> {
         if self.flush_owed {
+            self.flush_held = true;
             self.device.flush()?;
             self.flush_owed = false;
+            self.flush_held = false;
         }
         Ok(())
     }
