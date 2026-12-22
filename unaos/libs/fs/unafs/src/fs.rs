@@ -3623,10 +3623,11 @@ impl<D: BlockDevice> UnaFS<D> {
     /// UNAFSPERMIT (SR10262, asked by the cloud seat): what removing `permit`'s listed versions would free, WITHOUT
     /// removing anything — the same arithmetic the room pre-check runs (one function, `permit_pick`), over the whole
     /// list. `data_free_change` is in blocks as a person can use them (the change [`free_blocks`](Self::free_blocks)
-    /// would show: the reserve taken off). It counts the data and ring blocks the listed versions alone reference; the
-    /// removal's own commit rewrites metadata copy-on-write (inode blocks, map leaves), which nets to zero on a volume
-    /// whose old metadata no snapshot pins — with a snapshot the drop can show less (see
-    /// [`DroppedVersions::map_change`]). Read only: the committed tree on a non-Settled instance, like every read.
+    /// would show: the reserve taken off). It counts the DATA blocks the listed versions alone reference, and nothing else:
+    /// not the ring's own store (a long ring kept outside its inode may give back a block or two more), and not what the
+    /// removal's own commit costs (inode blocks, inode-map nodes: written new, the old ones given back unless a snapshot
+    /// pins them). So it is an estimate, not a promise: a drop can show a little more, and on a volume with snapshots
+    /// less (see [`DroppedVersions::map_change`]). Read only: the committed tree on a non-Settled instance, like every read.
     pub fn permit_frees(&mut self, permit: &RoomPermit) -> Result<PermitFrees, FileSystemError> {
         self.read_gate()?;
         let present = self.permit_present(permit.listed())?;
