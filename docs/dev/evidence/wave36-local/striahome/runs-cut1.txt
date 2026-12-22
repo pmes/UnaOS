@@ -209,3 +209,17 @@ rc 1 TRUNCATED (the deferred battery's end marker).
   Unrun: the reasons `underruns` (gap is judged first, so run24 shows the count and not the reason), `late`, `decode`, `pace`
   and `read-fault`; an UNSHOWN end and the kernel's program-said-unshown and floor; a header-stripped film through STRIA.ELF;
   a reel over the cap; a read fault while a reel is probed; aarch64.
+
+ROUND 8 (2026-12-21) — the review of 924cffdd7 (conditions 1-4, STRIAEDLBADPKT and STRIASLOWWORDS built). Same knob line, typed
+tests stria; both lanes rc 1 TRUNCATED (the deferred battery's end marker). Last code commit ad6a93755; both runs at
+6d4223a14 (docs over it).
+  THE RED, run26: run22's mutation (40 ms of spin a packet, the new pull kept; uncommitted, restored). run22 said UNSHOWN;
+  now FAIL `pace`, the ref leg's c_ms 16 of a 33 ms frame. The kernel's close line for the film: underruns=0.
+  :: STRIA: end -> FAIL film=FAIL edl=PASS film_reason=pace frames=12 audio=ok drift_ms=1495 film_gap_ms=267 film_underruns=0 film_shown=12/82 late_max_ms=2824 dropped=70 errs=0 clock=wall film_pic_ms=59/33 film_snd_ms=7 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=5/5 live_pcm=35280/35280 live_hash=same live_late_ms=0/207 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=16 ::
+  :: STRIAAPP: reason=program-said-fail ::
+  THE RUN, run27, no mutation; 2 other QEMUs and load 3.03 / 6.16 / 8.37 at the start, 9.53 / 7.03 / 7.83 at the end.
+  x86-stria.spec: MBENCH PASS 5/5, 0 forbidden. The kernel's close line for the film: underruns=0.
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=81 audio=ok drift_ms=7 film_gap_ms=67 film_underruns=0 film_shown=81/82 late_max_ms=53 dropped=1 errs=0 clock=audio film_pic_ms=22/33 film_snd_ms=5 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=12/12 live_pcm=35280/35280 live_hash=same live_late_ms=-52/114 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=10 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=81 audio=ok drift_ms=7 -> PASS ::
+  Unrun: a damaged packet in a film or an edit, an edit that stops with words, the slow sentence on a window (none of the three
+  can appear in these runs); QUEUE STRIAUNRUNENDS; aarch64.
