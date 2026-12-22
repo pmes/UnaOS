@@ -219,3 +219,25 @@ fn cipher_shape() {
     assert!(c.seal(5, 3584, &block[..1024]).is_err());
     drop(slot);
 }
+
+/// MASKEDBIND (SR10296): a reload keeps the cipher the device carries — no key, no password — and reads block 0 in the clear.
+#[test]
+fn a_reload_of_a_ciphered_volume_needs_no_key() {
+    let w1 = witness("one");
+    let mut fs = UnaFS::format(MemDevice::with_blocks(BLOCKS), 0).unwrap();
+    put(&mut fs, "a.txt", &w1);
+    let plain = medium(fs);
+    let (slot, _words, key) = KeySlot::seal_ciphered(PW, KdfParams::FLOOR, &mut rng()).unwrap();
+    let mut dst = MemDevice::new();
+    encipher(&mut MemDevice::from_bytes(plain), &mut dst, &slot, &key).unwrap();
+    let mut fs = UnaFS::mount_with_key(dst, &key).unwrap();
+    let root = fs.superblock.root_inode;
+    fs.set_autocommit(false);
+    fs.create_file(root, "doomed.txt".into()).unwrap();
+    fs.reload().unwrap();
+    assert!(fs.resolve_path("/doomed.txt").is_err());
+    assert_eq!(fs.key_slot(), Some(&slot));
+    assert_eq!(get(&mut fs, "/a.txt", w1.len()), w1);
+    put(&mut fs, "b.txt", &w1);
+    assert_eq!(count(&medium(fs), &needle("one")), 0, "writes after the reload are still enciphered");
+}

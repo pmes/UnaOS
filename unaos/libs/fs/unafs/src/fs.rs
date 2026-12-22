@@ -731,7 +731,11 @@ impl<D: BlockDevice> UnaFS<D> {
         Self::mount_keyed(device, Some(unlock), None)
     }
 
-    fn mount_keyed(mut device: D, unlock: Option<&crate::keyslot::Unlock<'_>>, key: Option<&crate::keyslot::VolumeKey>) -> Result<Self, FileSystemError> {
+    /// Block 0: the superblock, the key slot, and whether the volume is ciphered. Block 0 is plaintext on every volume,
+    /// cipher installed or not. Shared by the mount and [`reload`](Self::reload); not inlined, so its frame is gone
+    /// before the maps are read.
+    #[inline(never)]
+    fn read_block0(device: &mut D) -> Result<(Superblock, Option<crate::keyslot::KeySlot>, bool), FileSystemError> {
         let mut sb_block = alloc::vec![0u8; BLOCK_SIZE as usize];
         device.read_block(0, &mut sb_block)?;
         // XTS (B689): a ciphered slot sits under a v8 stamp and the layout beneath is v7's; any other pairing
@@ -744,7 +748,11 @@ impl<D: BlockDevice> UnaFS<D> {
             }
             set_stamp(&mut sb_block, crate::superblock::VERSION_PAGED_MAPS);
         }
-        let superblock = Superblock::from_bytes(&sb_block)?;
+        Ok((Superblock::from_bytes(&sb_block)?, key_slot, ciphered))
+    }
+
+    fn mount_keyed(mut device: D, unlock: Option<&crate::keyslot::Unlock<'_>>, key: Option<&crate::keyslot::VolumeKey>) -> Result<Self, FileSystemError> {
+        let (superblock, key_slot, ciphered) = Self::read_block0(&mut device)?;
         if let (Some(slot), None) = (&key_slot, key) {
             let Some(u) = unlock else {
                 return Err(FileSystemError::KeyRequired);
@@ -3448,16 +3456,10 @@ impl<D: BlockDevice> UnaFS<D> {
     fn txn_unwind(&mut self) {
         match Self::load_committed(&mut self.device, &self.superblock) {
             Ok(loaded) => {
-                self.root = loaded.root;
-                self.active_slot = loaded.active_slot;
-                self.imap = loaded.imap;
-                self.imap_tree = loaded.imap_tree;
-                self.refmap = loaded.refmap.carrying(&self.refmap);
-                self.refmap.set_budget(self.map_budget);
-                self.migrate_pending = loaded.migrate;
                 if loaded.grow_lag {
                     self.root_flags |= crate::root::ROOT_FLAG_GROW;
                 }
+                self.adopt(loaded);
             }
             Err(_) => {
                 crate::warnlog::warn(
@@ -3466,12 +3468,61 @@ impl<D: BlockDevice> UnaFS<D> {
                 self.refmap.poison();
             }
         }
+        self.drop_txn();
+    }
+
+    /// Take a loaded committed state whole: root, inode map, refcount map.
+    fn adopt(&mut self, loaded: LoadedState) {
+        self.root = loaded.root;
+        self.active_slot = loaded.active_slot;
+        self.imap = loaded.imap;
+        self.imap_tree = loaded.imap_tree;
+        self.refmap = loaded.refmap.carrying(&self.refmap);
+        self.refmap.set_budget(self.map_budget);
+        self.migrate_pending = loaded.migrate;
+    }
+
+    /// Forget the transaction in RAM.
+    fn drop_txn(&mut self) {
         self.txn_blocks = 0;
         // UNAFSWRITE (B825): a staged commit's RAM is gone — its flip answers `Lost`.
         self.in_flight = false;
         self.fresh_held.clear(); // UNAFSWRITE2 (B844): unreferenced by the reloaded tree — never written
         self.fresh_nodes = 0; // UNAFSWRITE2 (B861)
         self.unwinds = self.unwinds.wrapping_add(1);
+    }
+
+    /// MASKEDBIND (SR10296): bring this mount back to the COMMITTED state on the device without dropping it — what a
+    /// fresh mount would hold, less the reclaim drain. For an owner that wants an open transaction gone and cannot
+    /// afford a mount (the kernel's one shared mount, inside a syscall).
+    ///
+    /// Reads only, block 0 included: a grow that failed may have left the superblock in RAM ahead of the medium. A
+    /// pending reclaim queue stays on the medium for the next mount or snapshot drop. The device and its installed
+    /// cipher, [`set_versioning`](Self::set_versioning), the counters and the map budget are kept; autocommit is on
+    /// again, and a commit staged before the reload answers `Lost`.
+    ///
+    /// `Err`: nothing changed — the open transaction included, so the caller must not use the mount until a later
+    /// reload succeeds.
+    #[inline(never)]
+    pub fn reload(&mut self) -> Result<(), FileSystemError> {
+        let (superblock, key_slot, _) = Self::read_block0(&mut self.device)?;
+        self.reload_under(superblock, key_slot)
+    }
+
+    #[inline(never)]
+    fn reload_under(&mut self, superblock: Superblock, key_slot: Option<crate::keyslot::KeySlot>) -> Result<(), FileSystemError> {
+        let loaded = Self::load_committed(&mut self.device, &superblock)?;
+        self.root_flags = if loaded.grow_lag { crate::root::ROOT_FLAG_GROW } else { 0 };
+        self.rocompat = loaded.root.rocompat();
+        self.adopt(loaded);
+        self.superblock = superblock;
+        self.key_slot = key_slot;
+        self.drop_txn();
+        self.autocommit = true;
+        self.fresh_hold = false;
+        self.again = None;
+        self.chunk = None;
+        Ok(())
     }
 
     /// Drop a retained snapshot by its `generation` stamp (design V2): remove

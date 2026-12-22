@@ -351,3 +351,112 @@ fn commit_stats_count_commits_and_blocks() {
     assert!(s1.blocks_written > s0.blocks_written);
     assert!(s1.last_commit_blocks > 0);
 }
+
+// --- R7: reload — a live mount brought back to the committed state (MASKEDBIND) ---
+
+/// A device whose reads can be made to fail.
+#[derive(Clone)]
+struct Failing {
+    inner: MemDevice,
+    fail: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl BlockDevice for Failing {
+    fn read_block(&mut self, id: u64, buf: &mut [u8]) -> Result<(), unafs::storage::Error> {
+        if self.fail.get() {
+            return Err(unafs::storage::Error::Io("refused".into()));
+        }
+        self.inner.read_block(id, buf)
+    }
+    fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), unafs::storage::Error> {
+        self.inner.write_block(id, buf)
+    }
+    fn block_count(&self) -> u64 {
+        self.inner.block_count()
+    }
+    fn flush(&mut self) -> Result<(), unafs::storage::Error> {
+        self.inner.flush()
+    }
+}
+
+#[test]
+fn reload_drops_the_open_transaction_and_keeps_the_committed_tree() {
+    let mut fs = fresh_fs(5000);
+    let root = fs.superblock.root_inode;
+    let keep = fs.create_file(root, "keep.txt".into()).unwrap();
+    fs.write_data(keep, 0, b"the committed tree").unwrap();
+    let (gen0, free0) = (fs.root_generation(), fs.free_blocks());
+    let commits0 = fs.commit_stats().commits;
+
+    fs.set_autocommit(false);
+    let doomed = fs.create_file(root, "doomed.txt".into()).unwrap();
+    fs.write_data(doomed, 0, &vec![0xEE; 3 * BLOCK_SIZE as usize]).unwrap();
+    fs.write_data(keep, 0, b"OVERWRITTEN").unwrap();
+    let medium = fs.device.as_bytes().to_vec();
+
+    fs.reload().unwrap();
+    assert!(medium == fs.device.as_bytes(), "a reload writes nothing");
+    assert_eq!((fs.root_generation(), fs.free_blocks()), (gen0, free0));
+    assert_eq!(fs.commit_stats().commits, commits0, "the counters are kept");
+    assert!(fs.resolve_path("/doomed.txt").is_err());
+    assert_eq!(fs.read_data(keep, 0, 18).unwrap(), b"the committed tree");
+
+    // Autocommit is on again: the next op lands by itself, and carries nothing of the dropped one.
+    fs.create_file(root, "after.txt".into()).unwrap();
+    assert!(fs.root_generation() > gen0);
+    assert!(fs.fsck(false).unwrap().is_clean());
+    let mut again = UnaFS::mount(fs.device.clone()).unwrap();
+    assert!(again.resolve_path("/after.txt").is_ok());
+    assert!(again.resolve_path("/doomed.txt").is_err());
+}
+
+#[test]
+fn a_commit_staged_before_a_reload_is_lost() {
+    let mut fs = fresh_fs(5000);
+    let root = fs.superblock.root_inode;
+    fs.set_autocommit(false);
+    fs.create_file(root, "staged.txt".into()).unwrap();
+    let s = fs.stage().unwrap().expect("staged");
+    fs.reload().unwrap();
+    assert_eq!(fs.flip(&s).unwrap(), unafs::fs::FlipOutcome::Lost);
+    assert!(fs.resolve_path("/staged.txt").is_err());
+}
+
+#[test]
+fn a_failed_reload_changes_nothing_and_a_later_one_succeeds() {
+    let mut device = MemDevice::new();
+    device.write_block(4999, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
+    let fail = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut fs = UnaFS::format(Failing { inner: device, fail: fail.clone() }, 20).unwrap();
+    let root = fs.superblock.root_inode;
+    let gen0 = fs.root_generation();
+    fs.set_autocommit(false);
+    let open = fs.create_file(root, "open.txt".into()).unwrap();
+    let free = fs.free_blocks();
+
+    fail.set(true);
+    assert!(fs.reload().is_err());
+    fail.set(false);
+    assert_eq!(fs.free_blocks(), free);
+    assert_eq!(fs.resolve_path("/open.txt").unwrap(), open, "the open transaction still stands");
+    assert_eq!(fs.root_generation(), gen0, "and autocommit is still off");
+
+    fs.reload().unwrap();
+    assert!(fs.resolve_path("/open.txt").is_err());
+}
+
+#[test]
+fn a_reload_leaves_the_reclaim_queue_for_the_next_mount() {
+    let mut fs = fresh_fs(5000);
+    let root = fs.superblock.root_inode;
+    let f = fs.create_file(root, "f.txt".into()).unwrap();
+    fs.write_data(f, 0, &vec![1; 2 * BLOCK_SIZE as usize]).unwrap();
+    let g = fs.snapshot_create("s".into(), "kernel".into(), 1).unwrap();
+    fs.unlink(root, "f.txt").unwrap();
+    fs.snapshot_drop_enqueue(g).unwrap();
+    let (gen0, held) = (fs.root_generation(), fs.free_blocks());
+    fs.reload().unwrap();
+    assert_eq!((fs.root_generation(), fs.free_blocks()), (gen0, held), "not drained here");
+    let next = UnaFS::mount(fs.device.clone()).unwrap();
+    assert!(next.free_blocks() > held, "drained by the next mount");
+}

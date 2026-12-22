@@ -207,6 +207,12 @@ impl<S: SectorDevice> BlockAdapter<S> {
         self.base_lba
     }
 
+    /// The sector device under a live mount, for an owner that drops the device's own caches before a
+    /// [`UnaFS::reload`](crate::UnaFS::reload).
+    pub fn device_mut(&mut self) -> &mut S {
+        &mut self.dev
+    }
+
     /// Consume the adapter and return the underlying sector device.
     pub fn into_inner(self) -> S {
         self.dev
