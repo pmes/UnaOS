@@ -822,6 +822,22 @@ pub fn close() {
     );
 }
 
+/// Log Out: the installer asked for, the disk chosen and the warning not answered were the leaver's. The desktop's sweep
+/// closes the window only, and the next person's keys would still answer the screen behind it. A write that is running is
+/// not cut off; its result screen is closed at the next key instead of taking it.
+pub fn session_end() {
+    OPEN_REQ.store(false, Ordering::Relaxed);
+    let st = *STATE.lock();
+    if st == State::Running {
+        LEFT.store(true, Ordering::Release);
+    } else if st != State::Closed {
+        serial_println!("[wc-x] instgui dropped reason=logout");
+        close();
+    }
+}
+/// The session that started the running install has been logged out.
+static LEFT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// INSTALLVERB: ask for the dialog on the next main-loop pass. The shell's `install --gui` calls
 /// this and returns; nothing is created on the caller's stack. Idempotent, and harmless when the
 /// dialog is already up ([`open`] returns on a non-`Closed` state).
@@ -921,6 +937,10 @@ fn halt_machine() -> ! {
 pub fn consume_key(c: u8) -> bool {
     let st = *STATE.lock();
     if st == State::Closed {
+        return false;
+    }
+    if st != State::Running && LEFT.swap(false, Ordering::AcqRel) {
+        close();
         return false;
     }
     #[cfg(feature = "ahciroot")] if install3::key(st, c) { return true; } // INSTALL3 (B342): the SSD screens take the keys while up (`i` on the chooser opens them); halt is offered from every screen: an installer must always be leaveable.

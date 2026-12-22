@@ -145,6 +145,11 @@ pub fn request_open_styled(path: &str, kind: &str) {
     *PENDING_STYLED.lock() = Some((String::from(path), String::from(kind))); STYLED_POSTED.post(); // SVCLATCH (B462)
 }
 static PENDING_STYLED: crate::sync::Mutex<Option<(String, String)>> = crate::sync::Mutex::new(None);
+/// Log Out: a file asked for and not opened yet is not the next person's.
+pub fn session_end() {
+    *PENDING.lock() = None;
+    *PENDING_STYLED.lock() = None;
+}
 
 /// QUARRY2 (B336): open `path` rendered by `kind` — read, sanitise, render, then the one window body.
 pub fn open_styled(path: &str, kind: &str) -> Result<(usize, usize, usize, usize), String> {

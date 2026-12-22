@@ -109,6 +109,11 @@ pub fn request_open(path: &str) {
     *PENDING.lock() = Some(String::from(path)); PENDING_POSTED.post(); // SVCLATCH (B462)
 }
 
+/// Log Out: a file asked for and not opened yet is not the next person's.
+pub fn session_end() {
+    *PENDING.lock() = None;
+}
+
 /// Drain the latch. Chained from `quarry::live::service`.
 pub fn service() {
     let want = PENDING_POSTED.take(&PENDING); // SVCLATCH (B462): no lock on a quiet pass

@@ -455,6 +455,15 @@ pub fn session_end() {
 pub fn session_closed() {
     #[cfg(feature = "facet")]
     super::facet::session_end();
+    #[cfg(feature = "login")]
+    crate::fs::users::prompt_session_end();
+    super::textedit::session_end();
+    super::fileview::session_end();
+    super::settings::session_end();
+    #[cfg(feature = "quarry")]
+    super::quarry::live::session_end();
+    #[cfg(all(target_arch = "x86_64", feature = "instgui"))]
+    super::instgui::session_end();
     super::dock::session_end();
     super::prtscr::disarm();
     super::dialog::session_end();

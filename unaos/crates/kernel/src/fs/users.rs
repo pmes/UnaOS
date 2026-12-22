@@ -2303,6 +2303,11 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
     console.println(&alloc::format!("passwd: new password for {} (not shown; Enter ends it, Ctrl-C cancels):", wire_name(target)));
 }
 
+/// Log Out: a `passwd` or `adduser` question left open is not the next person's to answer; what was typed goes with it.
+pub fn prompt_session_end() {
+    *PROMPT.lock() = PROMPT_IDLE;
+}
+
 /// LOGIN13 M2 — offer a key to the `adduser` prompt. Called FIRST in `main.rs::handle_key`, ahead of the
 /// shell's line editor. `0` = no prompt is live (the key is the shell's); `1` = consumed, nothing to
 /// redraw (a password byte — nothing is echoed, so there is nothing to draw); `2` = consumed and the

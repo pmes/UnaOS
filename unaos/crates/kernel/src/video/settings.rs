@@ -475,6 +475,12 @@ pub fn request_open() {
     OPEN_REQ.store(true, Ordering::Release);
 }
 
+/// Log Out: Settings asked for and not opened yet does not open for the next person.
+pub fn session_end() {
+    OPEN_REQ.store(false, Ordering::Release);
+    AT.store(u32::MAX, Ordering::Release);
+}
+
 /// Drain the open latch and load the store once per login. Chained from `quarry::live::service`.
 pub fn service() {
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]

@@ -165,6 +165,7 @@ fn post_notice(level: u8, pct: u16) {
 /// The two notices are said once each a boot. Log Out makes them owed again: who logs in next has not been told.
 pub fn session_end() {
     DONE_MASK.store(0, Ordering::Relaxed);
+    disarm(); // the first of Restart's or Shut Down's two presses
 }
 
 /// Called from the device-service task beside `status::poll` (never from a composite).

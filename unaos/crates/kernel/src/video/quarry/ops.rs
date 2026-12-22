@@ -265,6 +265,9 @@ const ITEMS: [Item; 13] = [Item::Open, Item::OpenWith, Item::Rename, Item::Delet
 /// first press arms it (uptime seconds + 1), a second within [`EMPTY_WINDOW_S`] empties.
 static EMPTY_ARMED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const EMPTY_WINDOW_S: u64 = 5;
+pub(super) fn session_end() {
+    EMPTY_ARMED.store(0, Ordering::Relaxed);
+}
 /// TRASH (R75) — Shift+Delete = permanent. Quarry's key stream is bare bytes (no modifier), so whatever
 /// owns the modifier state sets this (`ops::set_shift`); until wired, `D` (Shift+d) and the menu row do it.
 static SHIFT_HELD: AtomicBool = AtomicBool::new(false);

@@ -4768,6 +4768,13 @@ pub mod openwith;
 // hooks are the view switcher's dispatch in `q3_key` / `q3_press` / `q3_paint` and its service in `quicklook::service`.
 #[path = "millercols.rs"]
 pub mod millercols;
+
+/// Log Out: a preview asked for, and the first of Empty Trash's two presses, are not the next person's.
+pub fn session_end() {
+    quicklook::session_end();
+    millercols::session_end();
+    ops::session_end();
+}
 // DRAGDROP (rmbp-ledger B440, MACPARITY row 18) — Quarry as the drag session's first participant (`video::dnd`).
 #[path = "dragdrop.rs"]
 pub mod dragdrop;

@@ -67,6 +67,9 @@ pub(super) fn is_open() -> bool {
 fn request(r: Req) {
     *REQ.lock() = Some(r);
 }
+pub(super) fn session_end() {
+    *REQ.lock() = None;
+}
 
 /// The selected list row's path (list focus only), or `None`.
 fn selected() -> Option<String> {
