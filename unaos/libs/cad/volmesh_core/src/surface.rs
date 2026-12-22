@@ -6,8 +6,8 @@
 //!    SR1522: a patch clear of the axis whose distance from it changes by at most `MAX_PATCH_RHO_RATIO`) or a sphere
 //!    patch reaching at most one pole (VOLMESH-SPHERE, SR1566: every node of it lies on one sphere, so a face triangle is
 //!    a Delaunay face only if it is Delaunay ON the sphere, which the stereographic picture gives exactly: `Dom::Stereo`;
-//!    a band clear of both poles is the conformal strip a cone is), every edge a line or a circle, every
-//!    edge's two faces meeting at an angle between their half-planes of at least `MIN_EDGE_DIHEDRAL_DEG`, every face
+//!    a band clear of both poles is the conformal strip a cone is), every edge a line, a circle or the crossing of two round
+//!    faces (CROSS-MESH, SR1604), every edge's two faces meeting at an angle between their half-planes of at least `MIN_EDGE_DIHEDRAL_DEG`, every face
 //!    corner at least `MIN_GENERAL_CORNER_DEG` (SR1570); each refused by name, naming the brep entity.
 //! 2. The 3D size field `Field3`: the far field, per-face sizes by brep Name, the curvature rule on every cylinder face
 //!    and circle edge, the restart point sources general.rs adds; h(x) = min(h_far, min over sources (h_s + (grade - 1)
@@ -17,6 +17,8 @@
 //! 4. FACE meshes by cdt.rs's `refine` (Ruppert, MIN_ANGLE_DEG) in each face's own 2D domain: a plane in its face frame
 //!    (classify.rs's convention: z the outward normal, the outer loop counter-clockwise), a cylinder unrolled
 //!    isometrically to (sigma r u, v) (sigma = -1 on a reversed face, so every loop has the material on its left);
+//!    CROSS-MESH (SR1604): an edge where two round faces cross is a curve in both unrolled faces, a segment whose parameter
+//!    is the edge's own and whose points are the curve's exactly (`profile::Warp::Cross`), so its splits stay dyadic;
 //!    MESH-QUADRIC (SR1522): a cone or torus the same way, (sigma rho u, s(v)) with rho the patch's distance from the
 //!    axis at its middle v and s(v) its CONFORMAL coordinate (`s_of`: angles kept, so the empty-circle test the 3D
 //!    conformity reads holds triangle by triangle), a cone's and a torus's faces then flipped to the Gabriel diagonal in
@@ -30,12 +32,13 @@
 //!    follows, and the face asks a new split further along (a 320 mm wall's floor: its splits walk the edge).
 
 use crate::cdt;
-use crate::profile::{Curve as C2, Loops, Piece, Pieces, Seg};
+use crate::profile::{Curve as C2, Loops, Piece, Pieces, Seg, Warp};
 use crate::size;
 use crate::{Entity, MAX_ARC_STEP, MAX_PATCH_RHO_RATIO, MIN_EDGE_DIHEDRAL_DEG, MIN_GENERAL_CORNER_DEG, Refusal, SizeField, Tri2};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
+use brep_core::cylcyl::CylCyl;
 use brep_core::{Brep, Curve, Frame, Surface, UvBox};
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use geom_core::{Tol, Vec2, Vec3};
@@ -248,6 +251,8 @@ pub(crate) struct FaceDom {
 enum Src {
     Face { surface: Surface, lo: Vec3, hi: Vec3 },
     Circle { f: Frame, r: f64, lo: Vec3, hi: Vec3 },
+    /// CROSS-MESH (SR1604): the edge where two round faces cross.
+    Cross { c: CylCyl, lo: Vec3, hi: Vec3 },
 }
 
 fn box_dist(x: Vec3, lo: Vec3, hi: Vec3) -> f64 {
@@ -265,6 +270,7 @@ impl Src {
                 let rho = libm::hypot(a, b);
                 libm::hypot(rho - r, c).max(box_dist(x, lo, hi))
             }
+            Src::Cross { c, lo, hi } => c.dist(x).max(box_dist(x, lo, hi)),
         }
     }
 }
@@ -348,7 +354,14 @@ impl Field3 {
     }
 }
 
-/// The box of an edge: its ends and, for a circle, 32 samples padded by their sagitta.
+/// CROSS-MESH (LEDGER SR1604): the radius of curvature of the edge where two round faces cross, at `t`.
+pub(crate) fn cross_radius(c: &CylCyl, t: f64) -> f64 {
+    let (_, d1, d2) = c.eval(t);
+    let s = d1.mag();
+    s * s * s / d1.cross(d2).mag()
+}
+
+/// The box of an edge: its ends and, for a curved one, 32 samples padded by their sagitta.
 fn edge_box(c: &Curve, t0: f64, t1: f64) -> (Vec3, Vec3) {
     let p0 = c.point(t0);
     let (mut lo, mut hi) = (p0, p0);
@@ -360,6 +373,11 @@ fn edge_box(c: &Curve, t0: f64, t1: f64) -> (Vec3, Vec3) {
     }
     let pad = match c {
         Curve::Circle { r, .. } => r * (1.0 - libm::cos(PI / 32.0)),
+        // CROSS-MESH (SR1604): a chord over dt leaves the curve by at most bend dt^2 / 8.
+        Curve::CylCyl(c) => {
+            let dt = (t1 - t0) / n as f64;
+            c.bend() * dt * dt / 8.0
+        }
         _ => 0.0,
     };
     let v = Vec3::new(pad, pad, pad);
@@ -388,7 +406,8 @@ fn face_box(b: &Brep, fi: usize) -> (Vec3, Vec3) {
 }
 
 /// VOLMESH-OCTREE-BOX (LEDGER SR1577): the high corner of a box that HOLDS the solid (general.rs's own box samples the
-/// edges, and a full circle or a torus's bulge can pass it): each vertex, each circle edge as its whole circle, each torus
+/// edges, and a full circle or a torus's bulge can pass it): each vertex, each circle edge as its whole circle, a crossing of
+/// two round faces by its padded samples (`edge_box`), each torus
 /// as the whole torus, each sphere patch by `sphere_box`; a plane, cylinder or cone patch lies in the box of its edges.
 /// Padded by `tol`.
 pub(crate) fn solid_hi(b: &Brep, tol: Tol) -> Vec3 {
@@ -399,9 +418,14 @@ pub(crate) fn solid_hi(b: &Brep, tol: Tol) -> Vec3 {
     }
     let cube = |o: Vec3, r: f64| o + Vec3::new(r, r, r);
     for e in &b.edges {
-        if let Curve::Circle { f, r } = e.curve {
-            let w = |n: f64| r * libm::sqrt((1.0 - n * n).max(0.0));
-            take(f.o + Vec3::new(w(f.z.x), w(f.z.y), w(f.z.z)));
+        match e.curve {
+            Curve::Circle { f, r } => {
+                let w = |n: f64| r * libm::sqrt((1.0 - n * n).max(0.0));
+                take(f.o + Vec3::new(w(f.z.x), w(f.z.y), w(f.z.z)));
+            }
+            // CROSS-MESH (SR1604): its sampled box, padded past every chord's sagitta.
+            Curve::CylCyl(_) => take(edge_box(&e.curve, e.t0, e.t1).1),
+            _ => {}
         }
     }
     for face in &b.faces {
@@ -440,15 +464,15 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
         }
     }
     for e in &b.edges {
-        if !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. }) {
+        if !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_)) {
             return Err(Refusal::UnsupportedCurve { edge: e.id });
         }
     }
     Ok(())
 }
 
-/// The angle between each edge's two face half-planes (after the face corners: each refusal reachable on its own).
-pub(crate) fn check_edges(b: &Brep, tol: Tol) -> Result<(), Refusal> {
+/// Each edge's uses: (face, reversed).
+fn edge_uses(b: &Brep) -> Vec<Vec<(u32, bool)>> {
     let mut uses: Vec<Vec<(u32, bool)>> = vec![Vec::new(); b.edges.len()];
     for (fi, _) in b.faces.iter().enumerate() {
         for lp in b.face_loops(fi as u32) {
@@ -458,12 +482,13 @@ pub(crate) fn check_edges(b: &Brep, tol: Tol) -> Result<(), Refusal> {
             }
         }
     }
-    for (ei, e) in b.edges.iter().enumerate() {
-        let u = &uses[ei];
-        if u.len() != 2 || u[0].0 == u[1].0 {
-            continue;
-        }
-        let tm = 0.5 * (e.t0 + e.t1);
+    uses
+}
+
+/// The angle (degrees) between the two face half-planes of `e`, whose uses are `u`: at its middle, and where two round faces
+/// cross (CROSS-MESH, SR1604), where it changes along the edge, the least of 65 places.
+fn edge_degrees(b: &Brep, e: &brep_core::Edge, u: &[(u32, bool)]) -> Result<f64, Refusal> {
+    let at = |tm: f64| -> Result<f64, Refusal> {
         let p = e.curve.point(tm);
         let t = e.curve.tangent(tm).unwrap_or(Vec3::ZERO);
         let w = |(fi, rev): (u32, bool)| -> Result<Vec3, Refusal> {
@@ -485,12 +510,45 @@ pub(crate) fn check_edges(b: &Brep, tol: Tol) -> Result<(), Refusal> {
             n.cross(dir).normalize().map_err(|_| Refusal::Undecidable)
         };
         let (w1, w2) = (w(u[0])?, w(u[1])?);
-        let degrees = libm::acos(w1.dot(w2).clamp(-1.0, 1.0)).to_degrees();
+        Ok(libm::acos(w1.dot(w2).clamp(-1.0, 1.0)).to_degrees())
+    };
+    let mut degrees = at(0.5 * (e.t0 + e.t1))?;
+    if let Curve::CylCyl(_) = e.curve {
+        for k in 0..=64 {
+            degrees = degrees.min(at(e.t0 + (e.t1 - e.t0) * k as f64 / 64.0)?);
+        }
+    }
+    Ok(degrees)
+}
+
+/// The angle between each edge's two face half-planes (after the face corners: each refusal reachable on its own).
+pub(crate) fn check_edges(b: &Brep, tol: Tol) -> Result<(), Refusal> {
+    for (e, u) in b.edges.iter().zip(&edge_uses(b)) {
+        if u.len() != 2 || u[0].0 == u[1].0 {
+            continue;
+        }
+        let degrees = edge_degrees(b, e, u)?;
         if degrees < MIN_EDGE_DIHEDRAL_DEG - tol.ang.to_degrees() {
             return Err(Refusal::SharpEdge { edge: e.id, degrees });
         }
     }
     Ok(())
+}
+
+/// CROSS-MESH (LEDGER SR1604): the sharpest edge where two round faces cross, and its least angle (degrees).
+pub(crate) fn sharpest_cross(b: &Brep) -> Option<(brep_core::Id, f64)> {
+    let uses = edge_uses(b);
+    let mut out: Option<(brep_core::Id, f64)> = None;
+    for (e, u) in b.edges.iter().zip(&uses) {
+        if let (Curve::CylCyl(_), 2) = (&e.curve, u.len()) {
+            if let Ok(d) = edge_degrees(b, e, u) {
+                if out.is_none_or(|x| d < x.1) {
+                    out = Some((e.id, d));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The 3D field (module doc step 2). With no curvature rule, a circle edge whose field size is past r x 45 degrees
@@ -531,13 +589,28 @@ pub(crate) fn resolve(b: &Brep, h: f64, field: &SizeField, tol: Tol) -> Result<F
                 let (lo, hi) = edge_box(&e.curve, e.t0, e.t1);
                 src.push((Src::Circle { f, r, lo, hi }, hs));
             }
+            if let Curve::CylCyl(c) = &e.curve {
+                // CROSS-MESH (SR1604): the edge's own tightest turn, a little under the hole's radius.
+                let r = (0..=64).map(|k| cross_radius(c, e.t0 + (e.t1 - e.t0) * k as f64 / 64.0)).fold(f64::INFINITY, f64::min);
+                let hs = r * FRAC_PI_2 / n as f64;
+                if !(hs > tol.lin) {
+                    return Err(Refusal::SizeBelowTol { size: hs });
+                }
+                let (lo, hi) = edge_box(&e.curve, e.t0, e.t1);
+                src.push((Src::Cross { c: **c, lo, hi }, hs));
+            }
         }
     }
     let min = src.iter().map(|s| s.1).fold(h, f64::min);
     let f3 = Field3 { h_far: h, beta, quarter: field.per_quarter_turn, src, pts: BTreeMap::new(), cell: h, pts_min: f64::INFINITY, min };
     if field.per_quarter_turn.is_none() {
         for e in &b.edges {
-            if let Curve::Circle { r, .. } = e.curve {
+            let r = match &e.curve {
+                Curve::Circle { r, .. } => Some(*r),
+                Curve::CylCyl(c) => Some(c.r),
+                _ => None,
+            };
+            if let Some(r) = r {
                 let at = f3.at(e.curve.point(0.5 * (e.t0 + e.t1)));
                 let max_h = r * MAX_ARC_STEP;
                 if at > max_h + tol.lin {
@@ -551,6 +624,15 @@ pub(crate) fn resolve(b: &Brep, h: f64, field: &SizeField, tol: Tol) -> Result<F
 
 /// An edge's chain parameters (module doc step 3), ascending, the ends exactly t0 and t1.
 pub(crate) fn chain(c: &Curve, t0: f64, t1: f64, f: &Field3, tol: Tol) -> Vec<f64> {
+    // CROSS-MESH (SR1604): its speed changes along it, so the size is asked per unit of parameter.
+    if let Curve::CylCyl(x) = c {
+        let cum = size::cumulative(x.speed() * (t1 - t0), 1.0, f.min, t0, t1, &|t| {
+            let (p, d, _) = x.eval(t);
+            f.at(p) / d.mag()
+        });
+        let n = size::count(cum[cum.len() - 1], Some(t1 - t0), f.quarter, tol);
+        return size::invert(&cum, n, t0, t1);
+    }
     let (len, speed, arc) = match c {
         Curve::Circle { r, .. } => (r * (t1 - t0), *r, Some(t1 - t0)),
         _ => (t1 - t0, 1.0, None),
@@ -599,7 +681,8 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                             let start = libm::atan2(d.y, d.x);
                             (C2::Arc { c: cc, r, start, sweep: (tb - ta) * sg }, Some((start, sg)))
                         }
-                        _ => (C2::Line { from: pa, to: pb }, None),
+                        Curve::Line { .. } => (C2::Line { from: pa, to: pb }, None),
+                        _ => return Err(Refusal::UnsupportedCurve { edge: e.id }),
                     };
                     row.push(Seg { curve, src: EntityId(c.edge), loop_: li as u32, index: si as u32, warp: None });
                     mrow.push(CoMap { edge: c.edge, v: (va, vb), ta, tb, arc });
@@ -633,7 +716,7 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                         let ray = if pa.mag() > pb.mag() { pa } else { pb };
                         let ray = ray / ray.mag();
                         let co = |p: Vec2| 2.0 * libm::atan(p.dot(ray) / (2.0 * r));
-                        (C2::Line { from: pa, to: pb }, None, Some((co(pa), co(pb))))
+                        (C2::Line { from: pa, to: pb }, None, Some(Warp::Ray(co(pa), co(pb))))
                     } else {
                         return Err(Refusal::UnsupportedSurface { face: face.id, kind: surf.kind() });
                     };
@@ -688,6 +771,7 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                             (0.0, Some(libm::fabs(tb - ta) * if d1 > 0.0 { 1.0 } else { -1.0 }))
                         }
                         Curve::Circle { f: cf, .. } => ((tb - ta) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 }, None),
+                        Curve::CylCyl(ref x) => (x.on(&f).du(ta, tb), None),
                         _ => (0.0, None),
                     };
                     let cand = wrap_near(uraw(vpos(va)), uv.u0, uv.u1, tu);
@@ -728,7 +812,12 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                     let (u_s, v_s, v_e) = starts[si];
                     let a2 = Vec2::new(sigma * rho * u_s, s_of(&surf, rho, v_s));
                     let b2 = Vec2::new(sigma * rho * (u_s + du), s_of(&surf, rho, v_e));
-                    row.push(Seg { curve: C2::Line { from: a2, to: b2 }, src: EntityId(edge), loop_: li as u32, index: si as u32, warp: None });
+                    // CROSS-MESH (SR1604): on a cylinder, the only round face such an edge bounds.
+                    let warp = match &b.edges[edge as usize].curve {
+                        Curve::CylCyl(c) => Some(Warp::Cross { c: **c, f, k: sigma * rho, x0: a2.x, ta, tb }),
+                        _ => None,
+                    };
+                    row.push(Seg { curve: C2::Line { from: a2, to: b2 }, src: EntityId(edge), loop_: li as u32, index: si as u32, warp });
                     mrow.push(CoMap { edge, v: it.8, ta, tb, arc: None });
                 }
                 loops.push(row);
@@ -742,15 +831,6 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
 
 /// The smallest corner of a face (degrees) and the vertex there, from its 2D loops (material on the left).
 pub(crate) fn sharpest_corner(fd: &FaceDom) -> Option<(f64, u32, u32)> {
-    let tan = |s: &Seg, at_end: bool| -> Vec2 {
-        match s.curve {
-            C2::Line { from, to } => to - from,
-            C2::Arc { r, start, sweep, .. } => {
-                let t = if at_end { start + sweep } else { start };
-                Vec2::new(-libm::sin(t), libm::cos(t)) * (r * sweep.signum())
-            }
-        }
-    };
     let mut best: Option<(f64, u32, u32)> = None;
     for (l, ms) in fd.loops.iter().zip(&fd.maps) {
         let n = l.len();
@@ -763,7 +843,7 @@ pub(crate) fn sharpest_corner(fd: &FaceDom) -> Option<(f64, u32, u32)> {
                 continue;
             }
             let (a, b) = (&l[i], &l[(i + 1) % n]);
-            let (tin, tout) = (tan(a, true), tan(b, false));
+            let (tin, tout) = (a.tangent(a.range().1), b.tangent(b.range().0));
             let turn = libm::atan2(tin.cross(tout), tin.dot(tout));
             let deg = (PI - turn).to_degrees();
             if best.map_or(true, |x| deg < x.0) {

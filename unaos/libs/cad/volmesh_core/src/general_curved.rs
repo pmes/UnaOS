@@ -337,9 +337,10 @@ pub(super) fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32
 pub(super) fn local_radius(body: &Brep, s: &SurfMesh, sedge: &BTreeMap<(u32, u32), u32>, key: (u32, u32), p: Vec3) -> f64 {
     let Some(&face) = sedge.get(&key) else { return f64::INFINITY };
     if let (Some(ga), Some(gb)) = (key.0.checked_sub(4), key.1.checked_sub(4)) {
-        if let Some(&(e, _, _)) = s.segs.get(&(ga.min(gb), ga.max(gb))) {
+        if let Some(&(e, ta, tb)) = s.segs.get(&(ga.min(gb), ga.max(gb))) {
             return match body.edges[e as usize].curve {
                 brep_core::Curve::Circle { r, .. } => r,
+                brep_core::Curve::CylCyl(ref c) => crate::surface::cross_radius(c, 0.5 * (ta + tb)),
                 _ => f64::INFINITY,
             };
         }

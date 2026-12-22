@@ -1,0 +1,21 @@
+go-red sr1604-a-straight-line-for-the-curve: volmesh_core/src/profile.rs
+- Vec2::new(x0 + k * on.du(ta, te), on.v(te))
++ Vec2::new(x0 + k * on.du(ta, te), from.y + (to.y - from.y) * t + 0.0 * on.v(te))
+rc=101
+thread 'a_cross_drilled_shaft_and_a_round_ended_keyway_mesh_on_the_exact_curve' (1579) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:362:149:
+failures:
+
+---- a_cross_drilled_shaft_and_a_round_ended_keyway_mesh_on_the_exact_curve stdout ----
+
+thread 'a_cross_drilled_shaft_and_a_round_ended_keyway_mesh_on_the_exact_curve' (1579) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:362:149:
+d / D 0.4: TooLarge: the mesh needs 0 elements, the budget is 400000
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_cross_drilled_shaft_and_a_round_ended_keyway_mesh_on_the_exact_curve
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 4.65s
+
+
+restored byte-identical: True sha256 2ef0d35976c0cac568db4ce1473f02733a697fb2f36a14abbf5013130b32a891

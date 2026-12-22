@@ -44,5 +44,26 @@ safety of 5.5. That peak was an accident of that one mesh, and the screen did wa
 An earlier fix to the mesher gives a better mesh, settled to 5 %: the enclosure's peak is 20.6 MPa and its factor of
 safety 13.4. It did not yield then and it does not now. The picture is re-made: vugthin/frames/02-enclosure-studied.png.
 
-**What we would do next.** A few hollow curved parts still end up with one squashed element that has no room to move. They
-are listed with their figures.
+**A shaft with a hole drilled across it can be studied, and so can a keyway with round ends.** Until now you could draw them and
+send them out, and the study said no. Both take a few seconds. For a 20 mm shaft with a 4 mm hole, pulled, the stress beside the
+hole comes out 3.55 times the plain shaft's, and a finer mesh gives the same to a seventh of a percent. We have not checked it
+against the printed charts: nobody here has the book open. Pictures: frames/10-cross-drilled-shaft-studied.png and
+frames/11-round-ended-keyway-studied.png.
+
+**A hole much wider than 0.4 of the shaft is the limit.** At 0.45 to 0.5 it works at some sizes and not at others. When it does not, the
+screen says the hole is too wide and what you can do. Past half the shaft it is refused at once: frames/12-cross-hole-too-wide-refused.png.
+A hole with a drill's point at the bottom still cannot be studied; leave the point off to study the part.
+
+**The cost said before a study is now right.** It used to be far off on parts with small features: one keyed shaft was said to need
+193,000 to 772,000 elements and took 90,000; an enclosure was said to take "tens of minutes or more" and takes two. On every part
+we have, 70 of them, the count now falls inside the range the screen gives.
+
+**Badly squashed elements are put right, and any that are left are said.** Some round parts had elements folded almost flat by the wall
+they lie on. They could give a false peak: a thin rod with a ball end showed 60 MPa halfway down the rod, where nothing happens. It now
+shows 42 MPa at the neck, where the stress really is. The stepped shaft you have seen moves from 76.9 to 71.1 MPa on its coarse mesh and
+now agrees with the finer one; its coarse mesh is also made about ten times quicker. If a folded element is left, the screen says how many and
+where, and gives no figure for a peak that sits on one.
+
+**What we would do next.** The floor-filleted enclosure still has a few flat elements (6.3 degrees; we want 9). A round boss
+at the coarsest setting can keep one folded element on its seam: the screen says so. Holes between 0.4 and half of the shaft, a drill's
+point, and very sharp corners are each on the list with their figures.

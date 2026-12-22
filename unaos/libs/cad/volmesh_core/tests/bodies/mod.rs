@@ -197,7 +197,9 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
         assert!(m.body.faces.iter().any(|x| x.id == bt.face && x.name == f.name), "{name}: Name (the face of the mesh's body)");
         for &n in &bt.nodes {
             let dd = f.surface.distance(m.nodes[n as usize]);
-            assert!(dd <= 1e-9, "{name}: node {n} {dd:e} off its face");
+            // A mid node the road moved off its face (VOLMESH-THIN-FILLET, SR1555) is off by the move it states.
+            let stated = m.moved.iter().find(|o| o.node == n).map_or(0.0, |o| o.off);
+            assert!(dd <= stated + 1e-9, "{name}: node {n} {dd:e} off its face");
         }
         let x: [Vec3; 6] = std::array::from_fn(|k| m.nodes[bt.nodes[k] as usize]);
         let flat = matches!(f.surface, brep_core::Surface::Plane { .. });
@@ -248,6 +250,17 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
                     }
                     (d <= 1e-9 && t <= e.t1 + 1e-9).then_some(t)
                 }
+                // CROSS-MESH (SR1604): where two round faces cross, by the curve's own parameter.
+                Curve::CylCyl(ref c) => {
+                    let mut t = c.param(p);
+                    while t < e.t0 - 1e-9 {
+                        t += TAU;
+                    }
+                    while t > e.t0 + TAU - 1e-9 {
+                        t -= TAU;
+                    }
+                    (c.point(t).dist(p) <= 1e-9 && t <= e.t1 + 1e-9).then_some(t)
+                }
                 _ => None,
             }
         };
@@ -256,7 +269,7 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
             let (pa, pc) = (m.nodes[a as usize], m.nodes[c as usize]);
             if let (Some(ta), Some(tc), Some(_)) = (on(pa), on(pc), on(m.nodes[mid as usize])) {
                 let mut dt = (tc - ta).abs();
-                if matches!(e.curve, Curve::Circle { .. }) && dt > PI {
+                if !matches!(e.curve, Curve::Line { .. }) && dt > PI {
                     dt = TAU - dt;
                 }
                 // A mesh edge of the chain: both ends AND its mid node on the curve (a chord across a face between

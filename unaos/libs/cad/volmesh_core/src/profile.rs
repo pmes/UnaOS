@@ -5,6 +5,8 @@
 use crate::{Entity, MAX_ARC_STEP, MIN_CORNER_DEG, Refusal};
 use alloc::vec;
 use alloc::vec::Vec;
+use brep_core::Frame;
+use brep_core::cylcyl::CylCyl;
 use core::f64::consts::{PI, TAU};
 use geom_core::{
     Arc2, Circle2, CircleCircle, Line2, LineCircle, Predicate, SegSeg2, Segment2, Tol, Vec2, circle_circle2,
@@ -27,9 +29,20 @@ pub(crate) struct Seg {
     pub src: EntityId,
     pub loop_: u32,
     pub index: u32,
+    /// A line whose nodes do not run evenly along it, or whose path between its ends is a curve of a brep face.
+    pub warp: Option<Warp>,
+}
+
+/// How a [`Seg`] whose curve is a line between its ends really runs, its parameter still 0..1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Warp {
     /// VOLMESH-SPHERE (SR1566): a meridian in a sphere's stereographic domain (surface.rs `Dom::Stereo`): a 2D line along a
     /// ray whose parameter runs evenly in the colatitude, (that at `from`, that at `to`), so a node sits at tan(half of it).
-    pub warp: Option<(f64, f64)>,
+    Ray(f64, f64),
+    /// CROSS-MESH (LEDGER SR1604): the curve where two round faces cross (brep_core `CylCyl`), drawn in one of them unrolled
+    /// (surface.rs `Dom::Rev`): the edge's parameter from `ta` to `tb`, evenly, `f` the face's own frame, `k` its unrolled
+    /// length per radian (signed), `x0` its place at `ta`. Exact at every parameter.
+    Cross { c: CylCyl, f: Frame, k: f64, x0: f64, ta: f64, tb: f64 },
 }
 
 impl Seg {
@@ -47,11 +60,18 @@ impl Seg {
                     from
                 } else if t == 1.0 {
                     to
-                } else if let Some((a, b)) = self.warp {
-                    let w = |c: f64| libm::tan(0.5 * c);
-                    from + (to - from) * ((w(a + (b - a) * t) - w(a)) / (w(b) - w(a)))
                 } else {
-                    from + (to - from) * t
+                    match self.warp {
+                        Some(Warp::Ray(a, b)) => {
+                            let w = |c: f64| libm::tan(0.5 * c);
+                            from + (to - from) * ((w(a + (b - a) * t) - w(a)) / (w(b) - w(a)))
+                        }
+                        Some(Warp::Cross { c, f, k, x0, ta, tb }) => {
+                            let (on, te) = (c.on(&f), ta + (tb - ta) * t);
+                            Vec2::new(x0 + k * on.du(ta, te), on.v(te))
+                        }
+                        None => from + (to - from) * t,
+                    }
                 }
             }
             Curve::Arc { c, r, .. } => Vec2::new(c.x + r * libm::cos(t), c.y + r * libm::sin(t)),
@@ -64,7 +84,11 @@ impl Seg {
         self.at(self.range().1)
     }
     /// The direction of travel at `t` (not normalised).
-    fn tangent(&self, t: f64) -> Vec2 {
+    pub fn tangent(&self, t: f64) -> Vec2 {
+        if let Some(Warp::Cross { c, f, k, ta, tb, .. }) = self.warp {
+            let (du, dv) = c.on(&f).speed(ta + (tb - ta) * t);
+            return Vec2::new(k * du, dv) * (tb - ta);
+        }
         match self.curve {
             Curve::Line { from, to } => to - from,
             Curve::Arc { r, sweep, .. } => Vec2::new(-libm::sin(t), libm::cos(t)) * (r * sweep.signum()),

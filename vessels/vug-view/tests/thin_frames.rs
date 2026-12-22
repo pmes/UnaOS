@@ -81,13 +81,13 @@ fn frames_the_thin_walled_enclosure() {
 #[ignore = "release: the filleted enclosure's forecast reads a surface of about 100,000 triangles"]
 fn frames_the_filleted_enclosure_said_and_refused() {
     let said = forecast_frame(FILLETED, "03-filleted-enclosure-forecast", "x, r (the floor-filleted enclosure at h 4, quarter 2: its cost said first)");
-    assert!(said.contains("TENS OF MINUTES OR MORE"), "{said}");
-    let capped = FILLETED.replace("study t1 of=box h=4 quarter=2", "study t1 of=box h=4 quarter=2 elements=400000");
+    assert!(said.contains("ABOUT 67097 TO 268390") && said.contains("MINUTES;"), "{said}"); // SR1617: 534139 to 2136558 was said, 132,610 are made
+    let capped = FILLETED.replace("study t1 of=box h=4 quarter=2", "study t1 of=box h=4 quarter=2 elements=100000");
     assert_ne!(capped, FILLETED);
     let mut f = host(open(&capped));
     f.key("x");
     f.key("r");
     f.run_here();
-    let words = shot(&f, "04-filleted-enclosure-refused", "x, r (the same study with elements=400000: refused before any round, naming its thinnest wall)");
+    let words = shot(&f, "04-filleted-enclosure-refused", "x, r (the same study with elements=100000: refused before any round, naming its thinnest wall)");
     assert!(words.contains("THINWALL"), "{words}");
 }

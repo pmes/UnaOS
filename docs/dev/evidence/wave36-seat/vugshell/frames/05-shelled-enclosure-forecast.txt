@@ -1,7 +1,7 @@
 05-shelled-enclosure-forecast: 960x600
 keys: x, r (the enclosure made by the shell: what its mesh will cost, said first)
 
-screen: solving: meshing: about 72839 to 291358 elements, about 570 to 2277 MB, minutes; the thinnest wall 0.949 mm between [operand 0 [inner [swept extrude 14]]] and [operand 1 [swept extrude 37]] at (77.503, 3.347, 30.935) (Esc stops)
+screen: solving: meshing: about 68845 to 275382 elements, about 538 to 2152 MB, minutes; the thinnest wall 0.949 mm between [operand 0 [inner [swept extrude oa0]]] and [operand 1 [swept extrude ma0]] at (77.503, 3.347, 30.935) (Esc stops)
 document:
 vug-doc version=1 lin=1e-6 ang=1e-9
 sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]

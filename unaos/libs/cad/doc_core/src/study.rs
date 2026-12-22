@@ -556,14 +556,8 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
         ),
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
-            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle{}",
-            s.id, s.line, word_of(s, *edge, "edge"),
-            // CUT-CROSS (SR1562): a cross hole's or a round keyway end's edge (owed CROSS-MESH).
-            if s.body.edges.iter().any(|e| e.id == *edge && matches!(e.curve, brep_core::Curve::CylCyl(_))) {
-                "; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied"
-            } else {
-                ""
-            }
+            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line, a circle nor a crossing of two round faces",
+            s.id, s.line, word_of(s, *edge, "edge")
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
             "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",
@@ -600,6 +594,17 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             let r = MeshRefusal::ThinWall { faces, ids: *ids, gap: *gap, at: *at, h: *h, elements: *elements, budget: *budget };
             alloc::format!("study {} (line {}) did not mesh: {r}", s.id, s.line)
         }
+        // CROSS-MESH (LEDGER SR1604): a hole so wide that its mouth is sharper than the mesher settles.
+        MeshRefusal::NotConforming { .. } => {
+            let wide = match volmesh_core::sharpest_cross(&s.body) {
+                Some((_, degrees)) if degrees < volmesh_core::CROSS_SETTLES_DEG => alloc::format!(
+                    "; the hole is too wide for the shaft to study: where its wall breaks through, the two round faces meet at {degrees:.2} degrees, and the mesher is sure of such an edge only from {} degrees (a hole up to about 0.4 of the shaft's width): make it narrower or try another h; the part can still be modelled and exported",
+                    volmesh_core::CROSS_SETTLES_DEG
+                ),
+                _ => String::new(),
+            };
+            alloc::format!("study {} (line {}) did not mesh: {refusal}{wide}", s.id, s.line)
+        }
         other => alloc::format!("study {} (line {}) did not mesh: {other}", s.id, s.line),
     };
     StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
@@ -618,7 +623,7 @@ fn word_of(s: &StudyOut, id: volmesh_core::Id, kind: &str) -> String {
     };
     match spell_id(s, id) {
         Some(w) => alloc::format!("the {what} {w}"),
-        None => alloc::format!("a {what} of the body no word names alone"),
+        None => alloc::format!("{} {what} of the body no word names alone", if what.starts_with(|c: char| "aeiou".contains(c)) { "an" } else { "a" }),
     }
 }
 

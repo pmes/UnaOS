@@ -1,0 +1,23 @@
+go-red sr1604-angle-at-one-place: volmesh_core/src/surface.rs
+-         for k in 0..=64 {
+            degrees = degrees.min(at(e.t0
++         for k in 0..=0 {
+            degrees = degrees.min(at(e.t0
+rc=101
+thread 'a_hole_too_wide_is_refused_by_its_angle' (31511) panicked at unaos/libs/cad/volmesh_core/tests/cross.rs:65:9:
+failures:
+
+---- a_hole_too_wide_is_refused_by_its_angle stdout ----
+
+thread 'a_hole_too_wide_is_refused_by_its_angle' (31511) panicked at unaos/libs/cad/volmesh_core/tests/cross.rs:65:9:
+r 2: 88.999195898944
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_hole_too_wide_is_refused_by_its_angle
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s
+
+
+restored byte-identical: True sha256 d9d68b03f4b50b46071a16f86054f97dfb0cb29c4c33cc11bbe5f01101e94032

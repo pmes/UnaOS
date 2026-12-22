@@ -134,3 +134,28 @@ fn frames_the_parts_the_mesher_now_takes() {
     let (_, words) = studied(&hollow_ball(), "09-whole-ball-refused", "x, r (a whole ball hollowed out: still refused, with what to do)");
     assert!(words.contains("CUT A WHOLE BALL IN TWO WITH A PLANE AND STUDY ONE HALF"), "{words}");
 }
+
+/// CROSS-MESH (LEDGER SR1604): SR1520's shaft (r 12 x 30, then r 8 x 30) as it stands in the evidence, held at its thick end
+/// and pulled by 1 kN: with `cut` added, or a document that has its cut already.
+fn shaft(doc: &str, cut: &str) -> String {
+    format!("{doc}{cut}material m1 of=sh lib=steel-s235\nstudy t1 of=sh h=4 quarter=4\nsupport root study=t1 kind=fixed face=[swept revolve l6]\nload tip study=t1 face=[swept revolve l2] force=[1000 0 0]\n")
+}
+
+#[test]
+#[ignore = "release: two shafts, about 150,000 degrees of freedom the larger"]
+fn frames_the_shafts_cut_across() {
+    const PLAIN: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/shaft.vug");
+    const KEYWAY: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure/shaft-keyway-round.vug");
+    let hole = |d: f64| shaft(PLAIN, &format!("hole h1 on=sh face=[swept revolve l5] at=[15 0] d={d} depth=thru\n"));
+    for (text, name, keys) in [
+        (hole(6.0), "10-cross-drilled-shaft-studied", "x, r (a 6 mm hole across a 24 mm shaft, pulled by 1 kN: could be drawn, not studied, before SR1604)"),
+        (shaft(KEYWAY, ""), "11-round-ended-keyway-studied", "x, r (a keyway with round ends, pulled by 1 kN: could be drawn, not studied, before SR1604)"),
+    ] {
+        let (f, words) = studied(&text, name, keys);
+        assert!(study::is_current(&f.v), "{name}: {:?} {:?}", f.v.study.status, f.status());
+        assert!(words.contains("PEAK") && words.contains("MPA"), "{words}");
+    }
+    // Refused at once by its angle, 90 - asin(13 / 24) = 57.20 degrees.
+    let (_, words) = studied(&hole(13.0), "12-cross-hole-too-wide-refused", "x, r (a 13 mm hole across the 24 mm shaft: refused, with its angle)");
+    assert!(words.contains("57.20 DEGREES"), "{words}");
+}

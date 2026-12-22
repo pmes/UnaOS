@@ -14,8 +14,8 @@ keys: x, r (vugthin/frames/01 re-made: the lip's faces by the document's words)
 [panel] MM²)
 [panel] + SUPPORT
 [panel] + LOAD
-[panel] SOLVING: MESHING: ABOUT 63649 TO 254596
-[panel] ELEMENTS, ABOUT 498 TO 1990 MB,
+[panel] SOLVING: MESHING: ABOUT 68845 TO 275382
+[panel] ELEMENTS, ABOUT 538 TO 2152 MB,
 [panel] MINUTES; THE THINNEST WALL 0.993 MM
 [panel] BETWEEN [OPERAND 1 [SWEPT EXTRUDE MA0]]
 [panel] AND [OPERAND 1 [SWEPT EXTRUDE NA0]] AT
