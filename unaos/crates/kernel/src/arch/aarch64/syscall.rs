@@ -29137,8 +29137,9 @@ fn desc_open_ok(fs: &crate::fs::fat::FatFs, vol: &str, mode: u64, asid: u64, ppi
     let mut c0 = false;
     let ok = match crate::fs::vfs::el0_locate(fs, vol, false, &mut c0) {
         Ok((de, l, o)) if !de.is_dir => {
-            // SR10299: judged with its row in RAM. A refusal here is `rowless`'s own errno, -EAGAIN among them.
-            let rl = { let _ns = ns_lock(); rowless(fs, l, o, de.first_cluster(), asid, &ppid) };
+            // SR10299: judged with its row in RAM. A refusal here is `rowless`'s own errno, -EAGAIN among them. The lock is the
+            // caller's: taken again here, it stopped the core for good at the first open of an existing file.
+            let rl = rowless(fs, l, o, de.first_cluster(), asid, &ppid);
             if rl != 0 {
                 return rl;
             }
