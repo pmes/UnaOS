@@ -479,6 +479,24 @@ pub fn file_image(budget: usize) -> Option<(Vec<u8>, u64)> {
 static ARMED: AtomicBool = AtomicBool::new(false);
 static ARMED_KIB: AtomicU64 = AtomicU64::new(0);
 
+/// [`arm_once`], and if another core is part way through it, wait until that one is done: at most 2 s, `false` past it.
+pub fn arm_wait() -> bool {
+    arm_once();
+    let t0 = crate::arch::ms();
+    while ARMED_KIB.load(Ordering::Acquire) == 0 {
+        if crate::arch::ms().saturating_sub(t0) >= 2_000 {
+            return false;
+        }
+        // The other one may be a task of this core: give it the core.
+        if crate::arch::sched::current_id().is_some() && !crate::arch::irqs_masked() {
+            crate::arch::sched::yield_now();
+        } else {
+            core::hint::spin_loop();
+        }
+    }
+    true
+}
+
 /// Move the rolling ring onto the heap, sized from memory — once, from the first main-loop service (heap up,
 /// unmasked, not a print context). One line either way.
 pub fn arm_once() {
@@ -507,7 +525,7 @@ pub fn arm_once() {
         }
         None => (BOOT_ROLL / 1024, total().unwrap_or(0)),
     };
-    ARMED_KIB.store(kib as u64, Ordering::Relaxed);
+    ARMED_KIB.store(kib as u64, Ordering::Release);
     serial_println!(
         "[flight] ring rolling_kib={} pinned_head_kib={} heap_free_mib={} captured={}{} (FLIGHTRING B400: the newest {} KiB always held, the boot's first {} KiB pinned)",
         kib,

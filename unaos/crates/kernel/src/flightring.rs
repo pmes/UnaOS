@@ -138,6 +138,10 @@ pub fn ensure_tests() {
 /// `tests flightring`.
 pub fn flightring_selftest() {
     use crate::boot_ring::{HeapRing, PINNED_CAP};
+    // STACKFIX (SR10277): the battery may run before the first main-loop service has grown the ring.
+    if !crate::boot_ring::arm_wait() {
+        serial_println!("[flightring] the ring's growth on another core did not end in 2 s");
+    }
     let kib = crate::boot_ring::rolling_kib();
     let cap = kib * 1024;
     let Some(mut r) = HeapRing::new(PINNED_CAP, cap) else {
