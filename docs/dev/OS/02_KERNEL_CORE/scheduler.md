@@ -3791,10 +3791,10 @@ built is everything that does not make an overrun fatal; **the guard pages are s
 **The fault entry.** A synchronous fault in the kernel (vectors 0x000 and 0x200) enters `__vec_sync_el`, which writes nothing to
 the stack it interrupted. It finds the core's emergency stack (16 KiB, with 4 KiB below it) through TPIDR, using TPIDRRO_EL0 as
 its one free register, and counts how deep the core is in faults. A nested fault stays on the emergency stack. A fifth one, or
-one with SP outside that stack, prints `[stack] EMERGENCY SPENT` once and halts; a fault after that halts without a word, so no
-fault can loop. A handler that returns 1 (the Orin's EC=0 heal, erratum 1941500) resumes on the interrupted stack. A nested
-fault inside the entry itself, before its push, or between its last ELR write and the `eret`, still loses the outer state, as
-it did before. TPIDR must be valid or 0 before the vectors are installed: every core calls `percpu::init` first, the Orin boot
+one with SP outside that stack, prints `[stack] EMERGENCY SPENT` once and stops the machine; a fault after that halts without a
+word, so no fault can loop. A handler that returns 1 (the Orin's EC=0 heal, erratum 1941500) resumes on the interrupted stack. A nested
+fault inside the entry itself still loses the outer state on 24 instructions on the way in (34 when the fault being entered is
+itself nested) and 14 on the way out; `state_lost` knows them by address, and that core stops with a line that says so. TPIDR must be valid or 0 before the vectors are installed: every core calls `percpu::init` first, the Orin boot
 core at the early install. ESR/ELR/FAR are read by CurrentEL: on virt and the Orin the boot core is at EL1 while others are at EL2.
 
 **The pool.** 90 slots: 16 KiB x32, 32 KiB x48, 64 KiB x8, 256 KiB x2, 3792 KiB in all. A slot is `[guard 4096][absorber
@@ -3804,12 +3804,19 @@ task=<name> ..` and is counted. A peak above 0 makes `:: STACKS:` FAIL, on a lan
 On the Pi the pool is a section after `__bss_end`; the link fails if image and stacks reach the heap at 32 MiB.
 
 **VMID.** VTTBR_EL2 resets UNKNOWN and its VMID tags EL1&0 TLB entries with stage 2 off, so every core writes 0 there before
-its EL1 flush and prints what it held (`[mmu] vttbr ..`).
+its EL1 flush and prints what it held (`[mmu] vttbr ..`). A virt or Orin secondary writes it as it comes up at EL2: it may stay
+there, and an EL1&0 invalidate it issues (a program slot built or torn down by a kernel task) acts on its own VMID.
 
 **A stack that ran out stops the machine.** `kstack::overrun` recognises a data abort in a slot's guard page: serial panic mode
 first, then an SGI to the other dispatching cores and up to 100 ms for them to park, then `[stack] OVERFLOW`, then the panic
-screen with the task's name. A core that runs masked parks at its next interrupt or dispatch; `stopped=` says how many had. If
+screen with the task's name (painted only if the console lock is free), then `:: STACKS: .. FAIL` on serial only. The task is
+named only when the interrupted SP is in that slot; otherwise the line is `[stack] GUARD HIT` and the screen blames the kernel. A core that runs masked parks at its next interrupt or dispatch; `stopped=` says how many had. If
 two cores fail at once only the first reports.
+
+**What a stop does to a disk.** A core that parks at once can be between two sectors of a write. To the disk that is a power cut.
+UnaFS is copy-on-write: a commit that did not finish leaves the old root in force. FAT has no journal: a file, its directory entry
+and the allocation table can be left disagreeing. A masked core finishes its syscall, writes included, before it parks. A device
+doing DMA is not stopped.
 
 Fixtures: `tests stackemerg` (a marked breakpoint and a nested one on every dispatching core), `tests stackpool`, and `tests
 stackstop now`, which gives the overrun report with `via=test`, spends the emergency stack and leaves the machine stopped. The
