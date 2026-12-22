@@ -28785,7 +28785,7 @@ fn rowkeep_witness() {
             },
             Err(_) => false,
         };
-        let back = vol.rename(there, B, KERNEL_PRINCIPAL).is_ok();
+        let back = vol.rename(there, A, KERNEL_PRINCIPAL).is_ok() && vol.rename(A, B, KERNEL_PRINCIPAL).is_ok(); // a move takes 8.3 names only
         forget(B);
         if out && held && back && ask(B, &p) == 0 && ask(B, &q) == EACCES {
             bits |= 1 << 11;
