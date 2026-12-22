@@ -30,7 +30,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::AtomicBool;
 
-pub use demux_core::{Packet, ReadAt, Track};
+pub use demux_core::{Packet, ReadAt, ReadFault, Track};
 /// The bare-audio byte source a face's [`Host`] hands back (audio_core's, named here so a face need not link audio_core).
 pub use audio_core::io::Read as AudioRead;
 
@@ -100,7 +100,8 @@ impl Caps {
     };
 
     /// The most memory one thumbnail holds at once, in bytes (C4): the largest of [`Caps::picture_peak`],
-    /// [`Caps::film_peak`] and [`Caps::sound_peak`]. One worker makes one at a time, so this is the worker's peak.
+    /// [`Caps::film_peak`] and [`Caps::sound_peak`]. A face that makes one at a time holds this at
+    /// most; one that makes several keeps them within it together by [`Host::hold`].
     /// At [`Caps::HOST`]: 2 x 32 MiB + 2 x 128 MiB + 256 KiB + the box, about 320 MiB; a small machine lowers the caps.
     pub fn peak_bytes(&self) -> u64 {
         self.picture_peak().max(self.film_peak()).max(self.sound_peak()).max(self.jpeg_peak())

@@ -1,0 +1,17 @@
+THUMB-FIRST-SCREEN (SR1608): the tree at 49f614e92 and this one, run by turns, six times each (handlers/matrix/tests/remake_cost.rs
+thumbfast_first_screens, release, cold files). Seconds until every picture asked for is there. The machine was full: 4.2 of 4 cores
+used, three other programs' work; the makers' threads were given 1.07 cores between the three of them (schedstat).
+The old tree asks for 64 pictures at most: its 1920x1000 screen (153 cells) never fills.
+
+12 MP JPEG, no small picture inside | grid 1920x1000 | new | 153 asked | median 8.38 s (6.84-12.47) | load 5.87 6.05 6.38 5.50 5.13 5.52
+12 MP JPEG, no small picture inside | grid 1920x1000 | old | 64 asked | median 5.61 s (4.43-9.05) | load 5.97 6.15 6.15 6.30 6.09 5.58
+12 MP JPEG, no small picture inside | grid 960x600 | new | 48 asked | median 2.8 s (2.3-3.94) | load 5.77 5.88 5.98 5.50 5.13 5.39
+12 MP JPEG, no small picture inside | grid 960x600 | old | 48 asked | median 4.06 s (3.16-7.41) | load 5.88 6.27 6.34 6.58 6.18 5.58
+12 MP JPEG, no small picture inside | list 280x600 | new | 23 asked | median 1.35 s (1.24-1.78) | load 5.84 5.88 5.98 5.50 5.13 5.39
+12 MP JPEG, no small picture inside | list 280x600 | old | 23 asked | median 2.03 s (1.48-3.65) | load 5.88 6.38 6.34 6.58 6.18 5.72
+PNG screenshots | grid 1920x1000 | new | 153 asked | median 10.39 s (4.77-12.7) | load 6.12 6.40 6.63 5.85 5.40 5.68
+PNG screenshots | grid 1920x1000 | old | 64 asked | median 14.96 s (9.45-16.75) | load 5.97 6.05 5.77 5.64 5.33 5.56
+PNG screenshots | grid 960x600 | new | 48 asked | median 3.45 s (1.96-4.11) | load 6.12 6.34 6.63 5.66 5.34 5.68
+PNG screenshots | grid 960x600 | old | 48 asked | median 8.56 s (6.93-11.38) | load 5.98 5.97 5.82 5.79 5.76 5.58
+PNG screenshots | list 280x600 | new | 23 asked | median 1.23 s (1.06-1.92) | load 6.04 6.20 6.51 5.66 5.34 5.56
+PNG screenshots | list 280x600 | old | 23 asked | median 4.01 s (3.35-5.88) | load 5.97 6.05 5.98 6.03 6.00 5.46

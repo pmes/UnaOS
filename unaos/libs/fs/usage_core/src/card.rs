@@ -54,7 +54,7 @@ pub const GAP: i32 = 6;
 pub const OFFSET: i32 = 14;
 
 /// What a preview of the item would be.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PreviewKind {
     Picture,
     Film,
@@ -63,7 +63,7 @@ pub enum PreviewKind {
 }
 
 /// The ask the face answers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ask {
     pub path: String,
     pub kind: PreviewKind,

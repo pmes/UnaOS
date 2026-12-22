@@ -257,6 +257,11 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, Error> {
                 if idat_done {
                     return Err(Error::Malformed("IDAT chunks not consecutive"));
                 }
+                if !seen_idat {
+                    // THUMB-FIRST-SCREEN (SR1608): once, at most what the file still holds: growing it a chunk at a time
+                    // held up to three times the stream while it was copied over.
+                    idat.try_reserve_exact(len + (bytes.len() - pos)).map_err(|_| Error::OutOfMemory)?;
+                }
                 seen_idat = true;
                 idat.extend_from_slice(data);
             }

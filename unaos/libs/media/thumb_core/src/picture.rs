@@ -72,12 +72,16 @@ fn cover(w: u32, h: u32, caps: &Caps) -> (u32, u32) {
     (a.0.max(b.1), a.1.max(b.0))
 }
 
+/// What any picture's making holds beside its file and its pixels: the decoder's tables and window, the scaler's rows and
+/// the small picture itself.
+const BESIDE: u64 = 512 << 10;
+
 /// The most a scaled decode of a `len`-byte JPEG of `w x h` holds: the file, its coefficients (every one, as a
 /// progressive 4:4:4 file keeps them), the planes and the picture made.
 fn jpeg_hold(len: u64, w: u32, h: u32, caps: &Caps) -> u64 {
     let at = cover(w, h, caps);
     let s = pixel_core::jpeg::scale_for(w, h, at);
-    len + (w as u64 * h as u64 * 6).min(caps.coef_bytes) + w.div_ceil(s) as u64 * h.div_ceil(s) as u64 * 8
+    BESIDE + len + (w as u64 * h as u64 * 6).min(caps.coef_bytes) + w.div_ceil(s) as u64 * h.div_ceil(s) as u64 * 8
 }
 
 fn picture(src: &Arc<Counted>, len: u64, caps: &Caps, host: &mut dyn Host) -> Result<Thumb, Why> {
@@ -109,7 +113,7 @@ fn whole(src: &Arc<Counted>, head: Vec<u8>, len: u64, (w, h): (u32, u32), caps: 
     if len > caps.max_file || w as u64 * h as u64 > caps.max_pixels {
         return Err(Why::TooLarge);
     }
-    host.hold(len * 2 + w as u64 * h as u64 * 8);
+    host.hold(len * 2 + w as u64 * h as u64 * 8 + BESIDE);
     let bytes = rest(src, 0, head, len)?;
     let img = pixel_core::decode_first_frame(&bytes).map_err(why)?;
     drop(bytes);

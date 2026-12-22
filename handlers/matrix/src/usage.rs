@@ -12,11 +12,11 @@
 //! Delete is the ONE Trash (trash_core through the attached vault), refused with no vault. Nothing here deletes.
 //!
 //! AMBERTHUMBS (SR1485, replacing AMBERHOVER SR1380's bus road): the card's and the pictured cells' previews are
-//! answered by [`crate::thumbs::Thumbs`], the host's one worker over thumb_core (the ONE core that decides what a
+//! answered by [`crate::thumbs::Thumbs`], the host's makers over thumb_core (the ONE core that decides what a
 //! file shows), reading through the one checked open. The bus road (Facet's `ImageOpen` / `ImageRender`, Stria's
 //! `MediaPoster`) is gone from the view: it read whole files and decoded at full size, and no picture of a person's
 //! file now leaves this process (C8). FINDERTHUMBS (SR1499): the view is one client of the process's ONE service
-//! (`thumbs::service`), the sidebar's browser another; one worker, one cache. A vault view has no pictures yet (its files are not host files: the UnaOS
+//! (`thumbs::service`), the sidebar's browser another; one budget, one cache. A vault view has no pictures yet (its files are not host files: the UnaOS
 //! face, owed): its cards say their words.
 
 use std::path::PathBuf;
@@ -74,7 +74,7 @@ impl UsageView {
         Ok(UsageView { face: Face::new(usage, w, h), thumbs: None, root: None })
     }
 
-    /// The face's frame pass (AMBERTHUMBS SR1485): the card's and the visible cells' pictures asked of the worker,
+    /// The face's frame pass (AMBERTHUMBS SR1485): the card's and the visible cells' pictures asked of the service,
     /// never waited for. True when something on screen changed (repaint).
     pub fn frame(&mut self) -> bool {
         match self.thumbs.as_mut() {

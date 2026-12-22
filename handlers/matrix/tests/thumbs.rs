@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use matrix::thumbs::{Config, Refused, Thumbs, Watchdog, open_checked, open_regular};
+use matrix::thumbs::{Config, Refused, Thumbs, metered, open_checked, open_regular};
 use matrix::usage::UsageView;
-use thumb_core::Caps;
+use thumb_core::{Caps, ReadAt, ReadFault};
 use usage_core::card::{Ask, Preview, PreviewKind, Previews};
 use usage_core::face::{Input, Target};
 use usage_core::model::Config as UsageConfig;
@@ -118,7 +118,7 @@ fn amberthumbs_host_cell_size_comes_from_the_cache() {
     let s = th.stats();
     assert_eq!((s.runs, s.opens, s.cache_hits), (1, 1, 1), "the cell's picture is the card's, scaled: {s:?}");
     let (used, cap) = th.cache_bytes();
-    assert!(used <= cap && cap == 8 << 20);
+    assert!(used <= cap && cap == 32 << 20);
 }
 
 // ---- C5: never opened ----
@@ -184,23 +184,52 @@ fn amberthumbs_open_races_are_refused() {
     assert!(open_regular(&p).is_ok());
 }
 
-// ---- C2: the deadline is the host's ----
+// ---- C2: the deadline is the host's, and counts what the job spends (SR1613) ----
 
+/// A source whose every read takes `wait` on the disk.
+struct SlowDisk(Duration);
+impl ReadAt for SlowDisk {
+    fn len(&self) -> u64 {
+        1 << 20
+    }
+    fn read_at(&self, _: u64, b: &mut [u8]) -> Result<usize, ReadFault> {
+        std::thread::sleep(self.0);
+        Ok(b.len())
+    }
+}
+
+/// THUMB-DEADLINE-OWN-TIME (LEDGER SR1613; until then a wall clock, `Watchdog`): processor time and waits on the disk
+/// count; time the thread was not running for any other reason does not. No figure here depends on the box's load: the
+/// job's own costs are at least what is asserted, and the pause is not a cost however long it lasts.
 #[test]
-fn amberthumbs_deadline_sets_the_flag() {
-    let dog = Watchdog::new();
+fn amberthumbs_deadline_counts_what_the_job_spends() {
+    let mut b = [0u8; 16];
+    // Off the processor and not reading (as when other programs hold it) for six times the limit: not stopped.
     let f = Arc::new(AtomicBool::new(false));
-    dog.watch(f.clone(), Duration::from_millis(30));
+    let m = metered(Arc::new(vec![0u8; 64]), f.clone(), Duration::from_millis(50));
     std::thread::sleep(Duration::from_millis(300));
-    assert!(f.load(Relaxed), "the deadline set it");
-    assert!(dog.clear());
-    assert_eq!(dog.hits(), 1);
-    let g = Arc::new(AtomicBool::new(false));
-    dog.watch(g.clone(), Duration::from_secs(30));
-    std::thread::sleep(Duration::from_millis(50));
-    assert!(!dog.clear(), "cleared in time");
-    std::thread::sleep(Duration::from_millis(50));
-    assert!(!g.load(Relaxed));
+    m.read_at(0, &mut b).unwrap();
+    assert!(!f.load(Relaxed) && !m.fired(), "a starved job is not a slow one: spent {:?}", m.spent());
+    // Waiting on the disk: stopped once its reads have waited that long.
+    let f = Arc::new(AtomicBool::new(false));
+    let m = metered(Arc::new(SlowDisk(Duration::from_millis(30))), f.clone(), Duration::from_millis(50));
+    m.read_at(0, &mut b).unwrap();
+    m.read_at(0, &mut b).unwrap();
+    assert!(f.load(Relaxed) && m.fired(), "spent {:?}", m.spent());
+    // Working: stopped at the first read after.
+    let f = Arc::new(AtomicBool::new(false));
+    let m = metered(Arc::new(vec![0u8; 64]), f.clone(), Duration::from_millis(20));
+    let mut x = 1u64;
+    while m.spent() <= Duration::from_millis(20) {
+        x = std::hint::black_box(x.wrapping_mul(31));
+    }
+    m.read_at(0, &mut b).unwrap();
+    assert!(m.fired());
+    // Let go of by the face: the flag is up, and it is not the deadline's.
+    let f = Arc::new(AtomicBool::new(true));
+    let m = metered(Arc::new(vec![0u8; 64]), f, Duration::ZERO);
+    m.read_at(0, &mut b).unwrap();
+    assert!(!m.fired());
 }
 
 #[test]
@@ -227,8 +256,11 @@ fn amberthumbs_host_pass_stops_what_is_no_longer_wanted() {
     let big = ask("/big.png", PreviewKind::Picture, 160, 120);
     th.pass();
     assert_eq!(th.preview(&big), Preview::Pending);
+    // Its making has begun (waited for, not slept for: a loaded box starts it when it can).
+    while th.service().started().is_empty() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     // The pointer moves on: the next pass asks only for the small one.
-    std::thread::sleep(Duration::from_millis(20));
     th.pass();
     let small = ask("/small.png", PreviewKind::Picture, 160, 120);
     assert_eq!(th.preview(&small), Preview::Pending);
@@ -236,7 +268,7 @@ fn amberthumbs_host_pass_stops_what_is_no_longer_wanted() {
     assert!(th.settle(LONG));
     let s = th.stats();
     assert_eq!(s.dropped, 1, "the big one stopped and thrown away: {s:?}");
-    assert_eq!(s.max_running, 1);
+    assert!(s.max_running as usize <= Config::default().workers);
     assert!(matches!(answer(&mut th, &small, LONG), Preview::Still { .. }));
 }
 
@@ -329,7 +361,7 @@ fn amberthumbs_live_view_frames_fill_the_card_and_cells() {
     }
     assert!(matches!(v.face.card.as_ref().unwrap().answer, Some(Preview::Still { .. })));
     let s = v.thumbs.as_ref().unwrap().stats();
-    assert_eq!(s.max_running, 1);
+    assert!(s.max_running as usize <= Config::default().workers);
     assert!(s.opens <= asks.len() as u64 + 1, "each picture made once: {s:?}");
     let _ = Caps::HOST;
 }

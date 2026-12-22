@@ -1,0 +1,22 @@
+One run of five each, this tree, load 4.2 to 7.1 (thumbfast_first_screens, thumbfast_dropped_making_still_runs).
+REMAKE | file | let go of 12 ms after it began, it still ran (median of 7, least-most) |
+REMAKE | jpg-12mp.jpg | 32 ms (23-37) |
+REMAKE | jpg-48mp.jpg | 156 ms (135-212) |
+REMAKE | png-screenshot.png | 33 ms (27-35) |
+REMAKE | png-6mp-photo.png | 169 ms (142-208) |
+REMAKE | film-h264-1080p-moov-end.mp4 | 69 ms (63-101) |
+REMAKE | film-h264-4k-phone.mp4 | 475 ms (347-604) |
+REMAKE | raw-24mp-craw.arw | 0 ms (0-24) |
+REMAKE | a folder of 5,000 | screen | asks | first picture | every cell shows one | every one the real one | load |
+REMAKE | 12 MP JPEG, no small picture inside | list 280x600 | 23 | 0.10 s (0.07-0.11) | 0.93 s (0.81-1.08) | 0.93 s (0.81-1.08) | 4.15 |
+REMAKE | 12 MP JPEG, no small picture inside | grid 960x600 | 48 | 0.10 s (0.06-0.17) | 2.11 s (1.93-2.61) | 2.11 s (1.93-2.61) | 4.46 |
+REMAKE | 12 MP JPEG, no small picture inside | grid 1920x1000 | 153 | 0.15 s (0.11-0.18) | 7.59 s (7.29-9.42) | 7.59 s (7.29-9.42) | 4.85 |
+REMAKE | 12 MP JPEG with one | list 280x600 | 23 | 0.01 s (0.00-0.02) | 0.12 s (0.09-0.16) | 1.30 s (1.02-1.53) | 6.04 |
+REMAKE | 12 MP JPEG with one | grid 960x600 | 48 | 0.00 s (0.00-0.01) | 0.20 s (0.14-0.26) | 2.43 s (2.04-2.54) | 6.12 |
+REMAKE | 12 MP JPEG with one | grid 1920x1000 | 153 | 0.01 s (0.01-0.02) | 0.68 s (0.50-1.05) | 8.04 s (5.05-9.91) | 6.64 |
+REMAKE | PNG screenshots | list 280x600 | 23 | 0.06 s (0.06-0.06) | 0.56 s (0.54-0.57) | 0.56 s (0.54-0.57) | 7.08 |
+REMAKE | PNG screenshots | grid 960x600 | 48 | 0.06 s (0.06-0.06) | 1.13 s (1.12-1.17) | 1.13 s (1.12-1.17) | 6.92 |
+REMAKE | PNG screenshots | grid 1920x1000 | 153 | 0.06 s (0.05-0.18) | 4.38 s (3.70-4.61) | 4.38 s (3.70-4.61) | 6.76 |
+REMAKE | 24 MP camera RAW | list 280x600 | 23 | 0.02 s (0.01-0.02) | 0.13 s (0.11-0.18) | 0.13 s (0.11-0.18) | 6.57 |
+REMAKE | 24 MP camera RAW | grid 960x600 | 48 | 0.02 s (0.01-0.04) | 0.25 s (0.22-0.31) | 0.25 s (0.22-0.31) | 6.57 |
+REMAKE | 24 MP camera RAW | grid 1920x1000 | 153 | 0.01 s (0.01-0.04) | 0.88 s (0.84-1.10) | 0.88 s (0.84-1.10) | 6.68 |
