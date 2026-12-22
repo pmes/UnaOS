@@ -3721,3 +3721,45 @@ const _: () = assert!(WIN_INFO_MAGIC_OFF > 0x20 && WIN_INFO_SCALE_X100 + 4 <= WI
 pub const fn win_info_surface_va(info_va: u64, row_page_off: u32) -> Option<u64> {
     if row_page_off == 0 { None } else { Some(info_va + (row_page_off as u64) * 4096) }
 }
+
+// =================================================================================================
+// ELESSAR0 (SHELLPLAT) — the desktop program's ONE syscall and ONE event verb. SYS_SHELL answers only the holder the
+// kernel minted for the pinned image at session open (every op, known or not, is -EACCES for anyone else); verb 30
+// is kernel->program only (-EINVAL from ring 3, OPEN_ARG's rule). Layers are kernel-minted rows (SHELL_OP_LAYER_OPEN).
+// =================================================================================================
+/// `SYS_SHELL(op, a1, a2, a3)` — the window-manager capability's calls (ops `SHELL_OP_*`).
+pub const SYS_SHELL: u64 = 80;
+/// The kernel's events to the desktop program: body `[kind u8][seq u32 LE][payload]`, kinds `SHELL_EV_*`.
+pub const BUS_VERB_SHELL_EVENT: u8 = 30;
+/// Pointer over a holder layer: `[47:32]` the layer's info-page row index (u16), `[31:16]` x, `[15:0]` y (i16, layer px).
+pub const INPUT_EV_LAYER_PTR: u64 = 15;
+pub const SHELL_OP_READY: u64 = 1;
+pub const SHELL_OP_WAKE: u64 = 2;
+pub const SHELL_OP_DISPLAY_GET: u64 = 3;
+pub const SHELL_OP_LAYER_OPEN: u64 = 4;
+pub const SHELL_OP_LAYER_SET: u64 = 5;
+pub const SHELL_OP_LAYER_INPUT: u64 = 6;
+pub const SHELL_OP_POST_LIST: u64 = 7;
+pub const SHELL_OP_POST_READ: u64 = 8;
+pub const SHELL_OP_POST_ACT: u64 = 9;
+pub const SHELL_OP_BADGE: u64 = 10;
+pub const SHELL_OP_TONE: u64 = 11;
+pub const SHELL_BAND_BACKGROUND: u64 = 1;
+pub const SHELL_BAND_EDGE: u64 = 2;
+pub const SHELL_BAND_OVERLAY: u64 = 3;
+pub const SHELL_EV_SESSION: u8 = 1;
+pub const SHELL_EV_RESYNC: u8 = 2;
+pub const SHELL_EV_DISPLAY: u8 = 3;
+pub const SHELL_EV_POST: u8 = 4;
+pub const SHELL_EV_BELL: u8 = 5;
+pub const SHELL_EV_LEVEL: u8 = 6;
+pub const SHELL_EV_ALERT: u8 = 7;
+const _: () = assert!(SYS_SHELL == SYS_MEM_ROOM + 1 && BUS_VERB_SHELL_EVENT == BUS_VERB_PREF_UNSET + 1);
+const _: () = assert!(INPUT_EV_LAYER_PTR == INPUT_EV_SCROLL + 1 && INPUT_EV_TYPE_SHIFT == 48);
+/// Decode an [`INPUT_EV_LAYER_PTR`] event: (layer row index, x, y). `input_ev_payload` keeps only `[31:0]`, so the
+/// layer index needs this decoder.
+#[inline]
+pub const fn input_ev_layer_ptr(ev: u64) -> (u16, i32, i32) {
+    let (x, y) = input_ev_xy(ev & 0xFFFF_FFFF);
+    (((ev >> 32) & 0xFFFF) as u16, x, y)
+}
