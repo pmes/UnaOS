@@ -50,14 +50,20 @@ pub fn home() -> Result<String, i64> {
     Ok(String::from_utf8_lossy(w.home).into_owned())
 }
 
-/// A whole file as text (`Err` the refusal; an absent file is `-ENOENT`).
+/// A whole file as text (`Err` the refusal; an absent file is `-ENOENT`, one past [`FILE_MAX`] `-E2BIG`: a part of a file
+/// is never taken for the file, because the file is written back whole).
 pub fn read_text(path: &str) -> Result<String, i64> {
-    read_file(path.as_bytes(), FILE_MAX).map(|(v, _)| String::from_utf8_lossy(&v).into_owned())
+    let (v, _) = read_file(path.as_bytes(), FILE_MAX + 1)?;
+    if v.len() > FILE_MAX {
+        return Err(una_abi::E2BIG);
+    }
+    Ok(String::from_utf8_lossy(&v).into_owned())
 }
 
-/// Whether `path` names something readable (the downloads' unique-name probe).
+/// Whether `path` may name something (the downloads' unique-name probe): only the volume's own "no such file" makes a
+/// name free, so a busy disk never has a download written over a file (SR10299).
 pub fn exists(path: &str) -> bool {
-    read_file(path.as_bytes(), 1).is_ok()
+    !matches!(read_file(path.as_bytes(), 1), Err(una_abi::ENOENT))
 }
 
 /// Write `data` as the whole of `path` (created with its parents, or truncated): bytes written, or the first

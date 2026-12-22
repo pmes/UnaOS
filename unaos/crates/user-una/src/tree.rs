@@ -242,7 +242,12 @@ impl Tree {
             return Err(una_abi::EINVAL);
         }
         let p = join(dir, name);
-        let r = if stat(&p).is_ok() { Err(una_abi::EEXIST) } else { write_file(&p, &[]).map(|_| ()) };
+        // SR10299: the write truncates, so only the volume's own "no such file" lets it run
+        let r = match stat(&p) {
+            Ok(_) => Err(una_abi::EEXIST),
+            Err(una_abi::ENOENT) => write_file(&p, &[]).map(|_| ()),
+            Err(e) => Err(e),
+        };
         op_wire("newfile", &p, None, r.err().unwrap_or(0), None);
         r?;
         self.rebuild(Some(&p));
@@ -255,7 +260,11 @@ impl Tree {
             return Err(una_abi::EINVAL);
         }
         let p = join(dir, name);
-        let r = if stat(&p).is_ok() { Err(una_abi::EEXIST) } else { mkdir(&p) };
+        let r = match stat(&p) {
+            Ok(_) => Err(una_abi::EEXIST),
+            Err(una_abi::ENOENT) => mkdir(&p),
+            Err(e) => Err(e),
+        };
         op_wire("newdir", &p, None, r.err().unwrap_or(0), None);
         r?;
         self.rebuild(Some(&p));

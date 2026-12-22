@@ -389,7 +389,11 @@ impl trash_core::TrashFs for PathTrash {
         write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {}", errno_word(e), e))
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let mut all = read_file(path, CAT_MAX, true).unwrap_or_default();
+        let mut all = match read_file(path, CAT_MAX, true) {
+            Ok(v) => v,
+            Err(una_abi::ENOENT) => Vec::new(),
+            Err(e) => return Err(alloc::format!("read {} {}", errno_word(e), e)), // SR10299: never rewritten from nothing
+        };
         all.extend_from_slice(bytes);
         self.write_file(path, &all)
     }
