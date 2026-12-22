@@ -108,6 +108,35 @@ pub fn source_done(bit: u32) {
     }
 }
 
+/// KERNEL8CERT (LEDGER SR10267): on a Pi baremetal build WITHOUT `login` (`fs::users` is not compiled) nothing ever
+/// called [`source_done`] and nothing called `census::boot_banner` — both live behind `users::service` (its
+/// `source_done(SRC_LOGIN)` lines; `stage_witness` -> `bootpace::boot_line`), so the linker dropped
+/// `:: TESTS: deferred=` and `:: CENSUS: armed=all` from the bare `./arroyo kernel8-test` image and banner-cert said
+/// MISSING for both. (With `login` the strings link, but `users::service` has no caller on the Pi's panel path either —
+/// pi-queue PILOGINSERVICE.) Once per boot: the census banner is said (no BOOT line will say it on this build) and the
+/// login source is done at once (the `not(loginst)` arm's rule — nothing registers from it), which on a `tests-at-boot`
+/// build runs `ensure_shellux`'s battery in the caller. Pi-only by cfg: x86, virt and Orin are as they were (virt:
+/// pi-queue VIRTLOGINLESS). Called only from [`loginless_task`].
+#[cfg(all(target_arch = "aarch64", feature = "baremetal", not(feature = "login")))]
+pub fn loginless_source() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.load(Ordering::Relaxed) || DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    crate::census::boot_banner();
+    source_done(SRC_LOGIN);
+}
+
+/// KERNEL8CERT3 (SR10267): the one-shot task the Pi spawns beside `input` and `render` (main.rs, the Pi panel spawn
+/// site) to run [`loginless_source`] OFF the render task. The second site (the top of `render_pass`'s loop) held the
+/// panel for the whole battery on QEMU raspi4b — the render task drained and presented nothing while it ran
+/// (`[click2] recv=0` while `sent` climbed). Runs once, then exits.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal", not(feature = "login")))]
+pub fn loginless_task(_: usize) {
+    loginless_source();
+    crate::arch::sched::exit();
+}
+
 /// Run one named fixture (`Some`) or all (`None`); returns how many ran.
 pub fn run(name: Option<&str>) -> usize {
     ensure_shellux(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::sessionwedge::ensure_tests(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::arch::sched::gatesteal2_ensure_tests(); // GATESTEAL (B657): `tests gatesteal` (and sessionwedge/setterwedge, which SKIP without an ignition) are reachable on a leg with no session ignition — the lazy registration rode the render task's desktop-phase roll (same-line fold) GATESTEAL2 (B667): `tests gatesteal2` beside it, same cfg, same reason (same-line fold, code first).
