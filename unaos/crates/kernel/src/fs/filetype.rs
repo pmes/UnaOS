@@ -35,7 +35,7 @@ pub const TYPE_KEY: &str = una_abi::attr_keys::TYPE;
 pub use type_core::{
     by_extension, ext_of, looks_json, looks_markdown, looks_text, APP_JSON, AUDIO_AAC, AUDIO_AIFF, AUDIO_FLAC, AUDIO_MP4, AUDIO_MPEG, AUDIO_OGG,
     AUDIO_WAV, DIRECTORY, EXT_TABLE, GZIP, IMAGE_ARW, IMAGE_BMP, IMAGE_GIF, IMAGE_JPEG, IMAGE_PNG, IMAGE_QOI, IMAGE_SVG, IMAGE_TIFF, IMAGE_WEBP, LINUX_ELF, OCTET, TAR,
-    TEXT_MARKDOWN, TEXT_PLAIN, UNAOS_BIN, UNAOS_ELF, VIDEO_MATROSKA, VIDEO_MP4, VIDEO_WEBM,
+    TEXT_EDL, TEXT_MARKDOWN, TEXT_PLAIN, UNAOS_BIN, UNAOS_ELF, VIDEO_MATROSKA, VIDEO_MP4, VIDEO_WEBM,
 };
 pub const IMAGE_CR2: &str = pixel_core::raw::raw_core::MIME_CR2; // RAWCOLOR (B724): raw_core types a CR2 by its header
 pub const IMAGE_NEF: &str = pixel_core::raw::raw_core::MIME_NEF; // RAWCOLOR (B724): raw_core types a NEF by IFD0's Make
@@ -74,7 +74,7 @@ pub fn sniff(b: &[u8]) -> Option<&'static str> {
 /// overrule a weak answer. Pure.
 pub fn sniff_strength(b: &[u8]) -> Option<(&'static str, bool)> {
     if let Some(m) = sniff_core(b) {
-        let weak = matches!(m, TEXT_MARKDOWN | APP_JSON);
+        let weak = matches!(m, TEXT_MARKDOWN | APP_JSON | TEXT_EDL);
         return Some((m, !weak));
     }
     // Weak, and only for bytes that are not text: an ISO-BMFF head that opens with `free`/`mdat`/…, a bare frame sync.
@@ -108,7 +108,7 @@ fn sniff_core(b: &[u8]) -> Option<&'static str> {
 /// the name says so (a `.md` saved from the editor stays Markdown), else `text/plain`. Pure.
 pub fn saved_text_type(path: &str) -> &'static str {
     match by_extension(path) {
-        Some(m @ (TEXT_MARKDOWN | APP_JSON)) => m,
+        Some(m @ (TEXT_MARKDOWN | APP_JSON | TEXT_EDL)) => m,
         _ => TEXT_PLAIN,
     }
 }
@@ -132,6 +132,8 @@ pub fn type_of_in(mt: &MountTable, path: &str) -> (String, Source) {
             let want = core::cmp::min(s.size, SNIFF_LEN as u64) as usize;
             if let Ok(head) = mt.read(path, 0, want) {
                 if let Some((m, strong)) = sniff_strength(&head) {
+                    // STRIACUT (SR10301): a cut list whose head names no title is plain text by its bytes; its name says what it is.
+                    if m == TEXT_PLAIN && by_extension(path) == Some(TEXT_EDL) { return (String::from(TEXT_EDL), Source::Extension); }
                     // QUARRY2 (B336): the Markdown/JSON shapes are WEAK (a `# comment` config is not a
                     // document) — a name the table types otherwise keeps its table type. OPENERS (B379): so is
                     // every weak shape `sniff_strength` names (a bare frame sync, an ISO head without `ftyp`).

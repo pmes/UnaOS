@@ -1421,7 +1421,9 @@ fn reap_jobs() {}
     target_arch = "x86_64",
     all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0"))
 ))]
-fn launch(path: &str) -> String {
+/// `file`: the argument handed to the program (`argv = [path, file]`), where the arch's spawn takes one.
+fn launch(path: &str, file: Option<&str>) -> String {
+    let _ = file; // the knob-off spawn takes no argument
     use crate::fs::vfs::{NodeKind as NK, VfsError};
     fn why(e: VfsError) -> String {
         match e {
@@ -1535,7 +1537,7 @@ fn launch(path: &str) -> String {
     // (A console program on a build whose render body does not drain the line seam — every aarch64 build
     // today, `dock::LINE_LAUNCH_DRAINED` — still detaches, as every double-click did before M6.)
     let n = bytes.len();
-    match crate::origin::with(crate::origin::Origin::Glass, || { #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] { crate::arch::syscall::spawn_user_image_bg_argv(&bytes, &[path]) } #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::arch::syscall::spawn_user_image_bg(&bytes) } }) { // DIALOG2 (B404): a Quarry double-click is the GLASS's launch. QUARRYLAUNCH (rmbp-ledger B754): with the one-instance gate armed it spawns with argv [path] (`bg <path>`'s shape) so the gate sees it; knob-off the old call; LINE-NEUTRAL fold
+    match crate::origin::with(crate::origin::Origin::Glass, || { #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] { match file { Some(f) => crate::arch::syscall::spawn_user_image_bg_argv(&bytes, &[path, f]), None => crate::arch::syscall::spawn_user_image_bg_argv(&bytes, &[path]) } } #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::arch::syscall::spawn_user_image_bg(&bytes) } }) { // DIALOG2 (B404): a Quarry double-click is the GLASS's launch. QUARRYLAUNCH (rmbp-ledger B754): with the one-instance gate armed it spawns with argv [path] (`bg <path>`'s shape) so the gate sees it; knob-off the old call; LINE-NEUTRAL fold
         Ok((pid, asid, entry)) => {
             // WINTITLE — a double-click launch names its windows exactly as `bg` does; the file
             // manager knows the path, so the window it opens carries the program's name rather than
@@ -1590,7 +1592,7 @@ fn launch(path: &str) -> String {
     target_arch = "aarch64",
     not(any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0"))
 ))]
-fn launch(path: &str) -> String {
+fn launch(path: &str, _file: Option<&str>) -> String {
     serial_println!(
         "[quarry] launch REFUSED path={} reason=no-el0-layer (this aarch64 build has none of `baremetal` / `tegra_el0` / `virt_el0`, so `arch::syscall`/`uslots` are not compiled)",
         path
@@ -4167,7 +4169,7 @@ pub fn launch_selftest() {
         return;
     };
     let before = JOBS.lock().len();
-    let line = launch(path);
+    let line = launch(path, None);
     let after = JOBS.lock().len();
     let started = line.starts_with("started pid");
     let row = JOBS.lock().last().map(|j| (j.pid, j.asid));
@@ -4862,7 +4864,7 @@ fn select_leaf(m: &mut Model, leaf: &str) -> bool {
 /// [`launch`] for the fixture (witness builds only).
 #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))]
 pub fn launch_probe(path: &str) -> String {
-    launch(path)
+    launch(path, None)
 }
 
 // ── SCROLLVIEW (rmbp-ledger B764) — the list pane on wm's one scroll model — TAIL-APPENDED ─────────────────────────
