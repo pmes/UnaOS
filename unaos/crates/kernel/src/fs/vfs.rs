@@ -1974,7 +1974,7 @@ impl NativeBackend {
         let mut kept = false;
         let r = crate::fs::unafs::with_unafs_write(|fs| {
             kept = false; // a rerun of this closure starts over
-            let id = fs.resolve_path(&path).map_err(native_miss)?; // SR10438: a read fault is not absence
+            let id = fs.resolve_path(&path).map_err(native_miss)?; // SR10449: a read fault is not absence
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             let ino = fs.read_inode(id).map_err(native_miss)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
@@ -1994,7 +1994,7 @@ impl NativeBackend {
         let mut kept = false;
         let r = crate::fs::unafs::with_unafs_write(|fs| {
             kept = false; // as `write_kept`
-            let id = fs.resolve_path(&path).map_err(native_miss)?; // SR10438: a read fault is not absence
+            let id = fs.resolve_path(&path).map_err(native_miss)?; // SR10449: a read fault is not absence
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             let ino = fs.read_inode(id).map_err(native_miss)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {

@@ -236,6 +236,7 @@ pub fn on_task_death(f: fn(u64)) {
 
 /// Task `tid` never runs again.
 pub fn task_dead(tid: u64) {
+    crate::tests::task_dead(tid);
     let p = ON_TASK_DEATH.load(core::sync::atomic::Ordering::Acquire);
     if !p.is_null() {
         // SAFETY: the only store is `on_task_death`'s, of an `fn(u64)`.

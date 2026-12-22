@@ -9616,13 +9616,17 @@ pub mod homes {
             let job: Job = alloc::boxed::Box::new(move || {
                 // F18 (SR10445): the job is a line of the login it was asked in. One that has ended gets nothing done and nothing said.
                 let mark = crate::fs::pathauth::LineMark::enter(Some(born));
-                let r = if session_gen() != born { Err(KeptNo::NotAdmin) } else { kept_apply(&l, &choice) };
+                // F26 (SR10465): one that cannot be marked is not done either, and says why.
+                let r = match &mark {
+                    Err(why) => Text::from(*why),
+                    Ok(_) if session_gen() != born => said(Err(KeptNo::NotAdmin)),
+                    Ok(_) => said(kept_apply(&l, &choice)),
+                };
                 wipe(&mut choice);
-                let r = said(r);
-                if mark.is_ok() && session_gen() == born {
+                if session_gen() == born {
                     crate::shelltask::out(&r);
                 } else {
-                    serial_println!("[heldhome] answer dropped: its login is over or its line could not be marked");
+                    serial_println!("[heldhome] answer dropped: its login is over");
                 }
             });
             if let Err(job) = post(job) {

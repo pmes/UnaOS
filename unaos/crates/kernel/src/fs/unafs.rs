@@ -127,7 +127,7 @@ pub struct SdSectorDevice {
     sectors: u64,
     /// BOOT80 (B350): the read-ahead window (one multi-block command's worth of sectors) — armed on
     /// the SD card's handle only, where a command costs what a sector does; window 0 elsewhere.
-    disk: Option<crate::fs::mountcache::DiskId>, /* SR10302: the USB disk it was opened on; it writes to no other */ ra: RaSet, // VFSTXCOST (B522): sixteen such windows, LRU, write-through — see `RaSet` at this file's tail
+    disk: Option<crate::fs::mountcache::DiskId>, /* SR10302: the USB disk it was opened on; it writes to no other */ ro: bool, /* SEATDISKS (SR10460): writes nothing */ ra: RaSet, // VFSTXCOST (B522): sixteen such windows, LRU, write-through — see `RaSet` at this file's tail
 }
 
 /// SDSEAM: the live geometry row for `handle`.
@@ -258,14 +258,14 @@ impl SdSectorDevice {
             #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
             block::BlockHandle::SdMmc => dev.num_blocks, #[cfg(all(target_arch = "x86_64", feature = "ahci"))] block::BlockHandle::Ahci { .. } => dev.num_blocks, #[cfg(all(target_arch = "x86_64", feature = "nvme"))] block::BlockHandle::Nvme => dev.num_blocks, // UNAFSX86: a dedicated per-port row
         };
-        Ok(Self { handle, sectors, disk, ra: RaSet::new(ra_window(handle)) })
+        Ok(Self { handle, sectors, disk, ro: false, ra: RaSet::new(ra_window(handle)) })
     }
 
     /// The handle this device reads, writes and was sized from. Exposed so a caller that built a
     /// device can label its witnesses with the disk it actually names, rather than re-deciding.
     pub fn handle(&self) -> block::BlockHandle {
         self.handle
-    } fn own_disk(&self) -> Result<(), SectorError> { if self.disk.is_some_and(|d| !d.here()) { return Err(SectorError::Io(String::from("the disk was replaced"))); } Ok(()) } // SR10302 (LINE-NEUTRAL)
+    } fn own_disk(&self) -> Result<(), SectorError> { if self.ro { return Err(SectorError::Io(String::from("read-only view"))); } if self.disk.is_some_and(|d| !d.here()) { return Err(SectorError::Io(String::from("the disk was replaced"))); } Ok(()) } // SR10302 (LINE-NEUTRAL)
 }
 
 impl SectorDevice for SdSectorDevice {
@@ -5184,9 +5184,16 @@ static BIND_OUT: Mutex<Option<(u64, Result<alloc::boxed::Box<BoundMount>, MountE
 
 /// `(usable span, room)` of the calling task's stack in bytes: `room` = this frame down to the usable floor.
 fn caller_stack() -> Option<(usize, usize)> {
-    let (lo, hi) = crate::arch::without_interrupts(crate::arch::sched::current_stack_bounds)?;
     let mark = 0u8;
     let sp = core::hint::black_box(&mark) as *const u8 as u64;
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    {
+        let (_, lo, top) = crate::video::panicscreen::log_stack(); // F27 (SR10465): a panic's log runs on a stack of its own
+        if (lo..top).contains(&sp) {
+            return Some(((top - lo) as usize, (sp - lo) as usize));
+        }
+    }
+    let (lo, hi) = crate::arch::without_interrupts(crate::arch::sched::current_stack_bounds)?;
     Some((hi.saturating_sub(lo) as usize, sp.saturating_sub(lo) as usize))
 }
 
@@ -5730,7 +5737,7 @@ pub fn nvme_read_leg(lba: u64, out: &mut [u8]) -> bool {
 fn nvme_lba_open(dev: &block::BlockDeviceInfo) -> Result<SdSectorDevice, MountError> {
     let k = block::nvme_sector_shift().ok_or(MountError::BadSectorSize(dev.block_size))?;
     let sectors = dev.num_blocks.checked_shl(k).ok_or(MountError::BadSectorSize(dev.block_size))?;
-    Ok(SdSectorDevice { handle: block::BlockHandle::Nvme, sectors, disk: None, ra: RaSet::new(ra_window(block::BlockHandle::Nvme)) })
+    Ok(SdSectorDevice { handle: block::BlockHandle::Nvme, sectors, disk: None, ro: false, ra: RaSet::new(ra_window(block::BlockHandle::Nvme)) })
 }
 
 /// NVME4KN: every UnaFS volume on a k > 0 namespace, in GPT entry order, as 512 B view spans.
@@ -8427,4 +8434,29 @@ pub mod writeheal {
             locate_on(mount_bound_handle()?).ok()
         }
     }
+}
+
+/// SEATDISKS (LEDGER SR10460): the whole of the kernel's own file `path` on the UnaFS volume of `handle`, through a view that
+/// writes nothing, for a volume that is NOT the bound one (the caller asked [`mount_bound_handle`]). `Ok(None)`: a volume
+/// without that file, or whose file is not the kernel's. `Err`: what the disk answered ([`answer_of`]).
+pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result<Option<Vec<u8>>, wholefile_core::presence::Answer> {
+    use wholefile_core::presence::Answer;
+    let span = locate_on(handle).map_err(|e| answer_of(&e))?;
+    let mut dev = SdSectorDevice::open_on(handle).map_err(|e| answer_of(&e))?;
+    dev.ro = true;
+    let mut fs = UnaFS::mount(BlockAdapter::for_partition(dev, &span)).map_err(|e| answer_of(&MountError::Fs(e)))?;
+    let id = match fs.resolve_path(path) {
+        Ok(id) => id,
+        Err(FileSystemError::NotFound | FileSystemError::RootMissing | FileSystemError::NotADirectory) => return Ok(None),
+        Err(e) => return Err(answer_of(&MountError::Fs(e))),
+    };
+    let ino = fs.read_inode(id).map_err(|e| answer_of(&MountError::Fs(e)))?;
+    if !matches!(ino.attributes.get("owner"), Some(::unafs::inode::AttributeValue::String(s)) if s == KERNEL_PRINCIPAL) {
+        return Ok(None);
+    }
+    if ino.size > max as u64 {
+        return Err(Answer::Damaged);
+    }
+    let b = fs.read_data(id, 0, ino.size).map_err(|e| answer_of(&MountError::Fs(e)))?;
+    if b.len() as u64 == ino.size { Ok(Some(b)) } else { Err(Answer::Failed) }
 }

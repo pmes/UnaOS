@@ -114,9 +114,16 @@ impl DiskTurn {
         }
     }
 }
+/// F28 (SR10466): the scheduler reaped `tid`: a fixture that died gives its turn back.
+pub fn task_dead(tid: u64) {
+    if DISK_TURN.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        serial_println!("[tests] the disk turn of tid={} is given back (the fixture's task ended)", tid);
+    }
+}
 impl Drop for DiskTurn {
     fn drop(&mut self) {
-        DISK_TURN.store(0, Ordering::Release);
+        let me = crate::arch::sched::current_id().unwrap_or(u64::MAX);
+        let _ = DISK_TURN.compare_exchange(me, 0, Ordering::AcqRel, Ordering::Acquire); // never a later holder's
     }
 }
 

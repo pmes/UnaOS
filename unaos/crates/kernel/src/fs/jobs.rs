@@ -495,7 +495,7 @@ static RESIDENT: crate::sync::Mutex<Option<Resident>> = crate::sync::Mutex::new(
 static READ_BUSY: AtomicBool = AtomicBool::new(false);
 /// The posted read: (`0` = `jobs next`, `1` = the `jobs` items), n, track (`""` = every queue).
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-static READ_REQ: crate::sync::Mutex<Option<(u8, usize, String)>> = crate::sync::Mutex::new(None);
+static READ_REQ: crate::sync::Mutex<Option<(u8, usize, String, u32)>> = crate::sync::Mutex::new(None);
 
 /// Between a read's chunks: on the worker, the core is unmasked and the scheduler runs the rest.
 fn rest(on_worker: bool) {
@@ -623,7 +623,7 @@ fn post(kind: u8, n: usize, track: &str) -> Result<Option<usize>, ()> {
     if READ_BUSY.swap(true, AcqRel) {
         return Err(());
     }
-    *READ_REQ.lock() = Some((kind, n, track.to_string()));
+    *READ_REQ.lock() = Some((kind, n, track.to_string(), crate::fs::pathauth::session_gen()));
     crate::arch::sched::spawn("jobs-read", read_worker, 0, cpu, crate::arch::sched::PRIO_NORMAL);
     Ok(Some(cpu))
 }
@@ -635,8 +635,13 @@ fn post(_kind: u8, _n: usize, _track: &str) -> Result<Option<usize>, ()> {
 
 /// A line the worker answers with: the wire, and the shell transcript (the render pass drains it, never waits).
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-fn say(l: &str) {
+/// JOBSLATELINE (SR10468): the transcript is the open login's, so an answer asked for in one that has ended (`born`) goes to
+/// the wire alone.
+fn say(l: &str, born: u32) {
     serial_println!("{}", l);
+    if crate::fs::pathauth::session_gen() != born {
+        return;
+    }
     crate::shelltask::out(&l.replace('\t', "  "));
 }
 
@@ -644,16 +649,16 @@ fn say(l: &str) {
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 fn read_worker(_: usize) {
     let req = READ_REQ.lock().take();
-    if let Some((kind, n, track)) = req {
+    if let Some((kind, n, track, born)) = req {
         if kind == 0 {
             for l in next_read(n, &track, true) {
-                say(&l);
+                say(&l, born);
             }
         } else {
             let t0 = crate::arch::ms();
             let (items, read, chunks, max_ms) = open_items_at(n, if track.is_empty() { None } else { Some(track.as_str()) }, true);
             for l in item_lines(&items) {
-                say(&l);
+                say(&l, born);
             }
             UI_ITEMS_SHOWN.store(items.len() as u32, Relaxed);
             serial_println!(

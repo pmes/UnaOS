@@ -346,6 +346,11 @@ pub fn arm_cpu(cpu: usize) {
             }
         }
         arm_bsp();
+        #[cfg(feature = "wc")]
+        if let Err(why) = arm_static(crate::video::panicscreen::log_stack().0) {
+            ARM_FAIL.fetch_add(1, Ordering::Relaxed);
+            *ARM_WHY.lock() = why;
+        }
     } else if let Some((g, lo, top)) = super::smp::ap_guard_bounds(cpu) {
         paint(lo, top);
         match arm_static(g) {

@@ -116,6 +116,7 @@ fn first_line(dst: &Buf<LINE_CAP>, args: fmt::Arguments) {
 /// The `#[panic_handler]`'s first statement: the reason (the message's first line) and its file:line.
 pub fn note_panic(info: &core::panic::PanicInfo) {
     if ENTRIES.fetch_add(1, Ordering::AcqRel) == 0 {
+        PANIC_CPU.store(this_cpu(), Ordering::Release);
         UNMASKED.store(!crate::arch::irqs_masked(), Ordering::Relaxed);
         first_line(&REASON, format_args!("{}", info.message()));
         match info.location() {
@@ -128,6 +129,7 @@ pub fn note_panic(info: &core::panic::PanicInfo) {
 /// A fatal CPU fault's first statement (interrupt gates: always masked, so the log says `reason=masked`).
 pub fn note_fault(what: &str, rip: u64, cr2: u64) {
     if ENTRIES.fetch_add(1, Ordering::AcqRel) == 0 {
+        PANIC_CPU.store(this_cpu(), Ordering::Release);
         UNMASKED.store(false, Ordering::Relaxed);
         first_line(&REASON, format_args!("{}", what));
         if cr2 != 0 {
@@ -150,7 +152,7 @@ pub fn note_double_fault(rip: u64, cr2: u64) {
 
 /// `fbcon::panic_screen`'s first statement: detach the console from the glass.
 pub fn seal() {
-    if !SEALED.swap(true, Ordering::AcqRel) {
+    if !SEALED.swap(true, Ordering::AcqRel) && ENTRIES.load(Ordering::Acquire) == 0 {
         PANIC_CPU.store(this_cpu(), Ordering::Relaxed);
     }
 }
@@ -289,18 +291,26 @@ fn heap_free(hz: u64) -> bool {
 /// F17 (SR10446): the log is written on a stack of its own. The panicking task may have little of its own left, and a hit on
 /// its guard page would end the task, with it the restart. Only the first panic comes here ([`FINISHING`]), so one is enough.
 const LOG_STACK_SIZE: usize = 64 * 1024;
+/// Its first page is unmapped at the boot (`stackguard::arm_cpu`; F27, SR10465).
+const LOG_GUARD: usize = 4096;
 #[repr(C, align(4096))]
-struct LogStack(core::cell::UnsafeCell<[u8; LOG_STACK_SIZE]>);
+struct LogStack(core::cell::UnsafeCell<[u8; LOG_GUARD + LOG_STACK_SIZE]>);
 // SAFETY: used by the one core that won FINISHING.
 unsafe impl Sync for LogStack {}
-static LOG_STACK: LogStack = LogStack(core::cell::UnsafeCell::new([0; LOG_STACK_SIZE]));
+static LOG_STACK: LogStack = LogStack(core::cell::UnsafeCell::new([0; LOG_GUARD + LOG_STACK_SIZE]));
+
+/// `(guard page, floor, top)` of the log's stack.
+pub fn log_stack() -> (u64, u64, u64) {
+    let g = LOG_STACK.0.get() as u64;
+    (g, g + LOG_GUARD as u64, g + (LOG_GUARD + LOG_STACK_SIZE) as u64)
+}
 
 extern "C" fn write_log_entry() {
     write_log();
 }
 
 fn on_log_stack(f: extern "C" fn()) {
-    let top = LOG_STACK.0.get() as u64 + LOG_STACK_SIZE as u64;
+    let (_, _, top) = log_stack();
     // SAFETY: `top` is 16-aligned and the end of a mapped buffer nobody else uses; r12 is preserved by the call and holds
     // the old stack pointer, which is put back before anything else runs on the old stack.
     unsafe {
@@ -315,9 +325,10 @@ fn on_log_stack(f: extern "C" fn()) {
     }
 }
 
-/// Is this core inside its fatal path (from the panic's first statement on)?
+/// Is this core inside its fatal path (from the panic's first statement on)? Another core is not, whatever it runs into (F27,
+/// SR10465): only the panicking one may take the ending over.
 pub fn under_way() -> bool {
-    ENTRIES.load(Ordering::Acquire) > 0 && (!sealed() || PANIC_CPU.load(Ordering::Relaxed) == this_cpu())
+    ENTRIES.load(Ordering::Acquire) > 0 && PANIC_CPU.load(Ordering::Acquire) == this_cpu()
 }
 
 /// The panicking task ran out of stack inside its own panic (`stackguard::overflow_exit`, on that task's emptied slab): no log,
