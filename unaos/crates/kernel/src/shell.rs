@@ -9102,6 +9102,10 @@ fn play_plain(console: &mut Console, args: &[&str], path: &str) {
         console.println("usage: play <film or sound> | play stop");
         return;
     };
+    if arg != "stop" && vfs_mount_table().stat(path).is_err() {
+        console.println(&alloc::format!("play: {}: no such file", path));
+        return; // what plays goes on
+    }
     // the one before goes first: one file plays at a time
     let was = BG_JOBS.lock().iter().flatten().find(|j| &j.name[..j.nlen as usize] == STRIA_PATH.as_bytes()).map(|j| j.pid);
     if let Some(pid) = was {
@@ -9109,10 +9113,6 @@ fn play_plain(console: &mut Console, args: &[&str], path: &str) {
     }
     if arg == "stop" {
         console.println(if was.is_some() { "play: stopped" } else { "play: nothing is playing" });
-        return;
-    }
-    if vfs_mount_table().stat(path).is_err() {
-        console.println(&alloc::format!("play: {}: no such file", path));
         return;
     }
     if bg_program(console, STRIA_PATH, &[path]) {
