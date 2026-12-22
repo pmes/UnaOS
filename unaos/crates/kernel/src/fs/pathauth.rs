@@ -747,7 +747,9 @@ pub use pathauth_core::GlassWhy as Refused;
 
 /// See the banner above. A handle is used by one task at a time.
 pub struct Actor {
-    mt: crate::fs::vfs::MountTable,
+    /// Built at the first use ([`mt`](Actor::mt)): building one takes the block registry's lock, and a handle is copied under
+    /// other locks (the player's job).
+    mt: core::cell::OnceCell<crate::fs::vfs::MountTable>,
     who: alloc::string::String,
     /// The login generation a PERSON's handle was made in; `None` for the kernel's, which no logout ends.
     born: Option<u32>,
@@ -802,7 +804,7 @@ impl Actor {
         let (up, session, root): (bool, Option<alloc::string::String>, bool) = (false, None, false);
         match pathauth_core::glass_principal(cfg!(feature = "login"), SCREEN_BUILT, up, session.as_deref(), root) {
             Ok(who) if who == crate::fs::vfs::KERNEL_PRINCIPAL => Ok(Actor::kernel()),
-            Ok(who) => Ok(Actor { mt: crate::shell::vfs_mount_table(), who: alloc::string::String::from(who), born: Some(born) }),
+            Ok(who) => Ok(Actor { mt: core::cell::OnceCell::new(), who: alloc::string::String::from(who), born: Some(born) }),
             Err(why) => {
                 say_glass_refused(why.word(), "-", "-");
                 Err(why)
@@ -822,12 +824,12 @@ impl Actor {
 
     /// The kernel. Every call site outside `fs/` is an entry of `unaos/scripts/glassauth-allow.txt` with its reason.
     pub fn kernel() -> Actor {
-        Actor { mt: crate::shell::vfs_mount_table(), who: alloc::string::String::from(crate::fs::vfs::KERNEL_PRINCIPAL), born: None }
+        Actor { mt: core::cell::OnceCell::new(), who: alloc::string::String::from(crate::fs::vfs::KERNEL_PRINCIPAL), born: None }
     }
 
     /// A handle every verb of which is refused: nobody may act now.
     pub fn refused() -> Actor {
-        Actor { mt: crate::shell::vfs_mount_table(), who: alloc::string::String::from("anon"), born: Some(session_gen().wrapping_sub(1)) }
+        Actor { mt: core::cell::OnceCell::new(), who: alloc::string::String::from("anon"), born: Some(session_gen().wrapping_sub(1)) }
     }
 
     /// The desktop's own upkeep for the logged-in person (the Dock's Trash count): as that person, the lock screen up or
@@ -842,7 +844,7 @@ impl Actor {
         }
         let born = session_gen();
         match session_principal() {
-            Some(who) => Actor { mt: crate::shell::vfs_mount_table(), who, born: Some(born) },
+            Some(who) => Actor { mt: core::cell::OnceCell::new(), who, born: Some(born) },
             None => Actor::refused(),
         }
     }
@@ -861,9 +863,13 @@ impl Actor {
         self.born
     }
 
+    fn mt(&self) -> &crate::fs::vfs::MountTable {
+        self.mt.get_or_init(crate::shell::vfs_mount_table)
+    }
+
     /// A second handle of the same person and session, for a job on another task. It is as ended as this one.
     pub fn again(&self) -> Actor {
-        Actor { mt: crate::shell::vfs_mount_table(), who: self.who.clone(), born: self.born }
+        Actor { mt: core::cell::OnceCell::new(), who: self.who.clone(), born: self.born }
     }
 
     /// Has this person's session ended?
@@ -883,8 +889,8 @@ impl Actor {
     /// An absent name under a folder the person may not list answers as a refusal ([`hide_absent`]).
     fn hide(&self, path: &str, e: VfsError) -> VfsError {
         match e {
-            VfsError::NoSuchPath if hide_absent(&self.mt, path, &self.who, una_abi::ENOENT) == una_abi::EACCES => VfsError::Denied,
-            VfsError::NotADirectory if hide_absent(&self.mt, path, &self.who, una_abi::ENOTDIR) == una_abi::EACCES => VfsError::Denied,
+            VfsError::NoSuchPath if hide_absent(self.mt(), path, &self.who, una_abi::ENOENT) == una_abi::EACCES => VfsError::Denied,
+            VfsError::NotADirectory if hide_absent(self.mt(), path, &self.who, una_abi::ENOTDIR) == una_abi::EACCES => VfsError::Denied,
             e => e,
         }
     }
@@ -893,109 +899,109 @@ impl Actor {
 
     pub fn stat(&self, path: &str) -> Result<crate::fs::vfs::Stat, VfsError> {
         if self.is_kernel() {
-            return self.mt.stat(path);
+            return self.mt().stat(path);
         }
         self.live(path)?;
-        self.mt.open_read(path, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().open_read(path, &self.who).map_err(|e| self.hide(path, e))
     }
 
     pub fn read(&self, path: &str, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
         if self.is_kernel() {
-            return self.mt.read(path, off, len);
+            return self.mt().read(path, off, len);
         }
         self.live(path)?;
-        self.mt.read_as(path, &self.who, off, len, u64::MAX).map(|r| r.1).map_err(|e| self.hide(path, e))
+        self.mt().read_as(path, &self.who, off, len, u64::MAX).map(|r| r.1).map_err(|e| self.hide(path, e))
     }
 
     /// The entries of a folder the principal may read, without the names it may not.
     pub fn read_dir(&self, path: &str) -> Result<Vec<crate::fs::vfs::DirEnt>, VfsError> {
         if self.is_kernel() {
-            return self.mt.read_dir(path);
+            return self.mt().read_dir(path);
         }
         self.live(path)?;
-        self.mt.list_as(path, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().list_as(path, &self.who).map_err(|e| self.hide(path, e))
     }
 
     pub fn get_attr(&self, path: &str, key: &str) -> Result<crate::fs::vfs::AttrValue, VfsError> {
         self.live(path)?;
-        self.mt.get_attr(path, key, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().get_attr(path, key, &self.who).map_err(|e| self.hide(path, e))
     }
 
     pub fn list_attrs(&self, path: &str) -> Result<Vec<(alloc::string::String, crate::fs::vfs::AttrValue)>, VfsError> {
         self.live(path)?;
-        self.mt.list_attrs(path, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().list_attrs(path, &self.who).map_err(|e| self.hide(path, e))
     }
 
     pub fn query(&self, expr: &str) -> Result<Vec<(u64, alloc::string::String)>, VfsError> {
         self.live(expr)?;
-        self.mt.query(expr, &self.who)
+        self.mt().query(expr, &self.who)
     }
 
     // ── writes ──
 
     pub fn create(&self, path: &str, kind: crate::fs::vfs::NodeKind) -> Result<crate::fs::vfs::Stat, VfsError> {
         self.live(path)?;
-        self.mt.create(path, kind, &self.who)
+        self.mt().create(path, kind, &self.who)
     }
 
     pub fn write(&self, path: &str, off: u64, data: &[u8]) -> Result<usize, VfsError> {
         self.live(path)?;
-        self.mt.write(path, off, data, &self.who)
+        self.mt().write(path, off, data, &self.who)
     }
 
     pub fn write_all_at(&self, path: &str, off: u64, data: &[u8]) -> Result<usize, VfsError> {
         self.live(path)?;
-        self.mt.write_all_at(path, off, data, &self.who)
+        self.mt().write_all_at(path, off, data, &self.who)
     }
 
     pub fn put_file(&self, path: &str, data: &[u8]) -> Result<usize, VfsError> {
         self.live(path)?;
-        self.mt.put_file(path, data, &self.who)
+        self.mt().put_file(path, data, &self.who)
     }
 
     pub fn put_file_atomic(&self, path: &str, data: &[u8]) -> Result<bool, VfsError> {
         self.live(path)?;
-        self.mt.put_file_atomic(path, data, &self.who)
+        self.mt().put_file_atomic(path, data, &self.who)
     }
 
     pub fn truncate(&self, path: &str, size: u64) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt.truncate(path, size, &self.who)
+        self.mt().truncate(path, size, &self.who)
     }
 
     pub fn unlink(&self, path: &str) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt.unlink(path, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().unlink(path, &self.who).map_err(|e| self.hide(path, e))
     }
 
     pub fn remove_dir(&self, path: &str) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt.remove_dir(path, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().remove_dir(path, &self.who).map_err(|e| self.hide(path, e))
     }
 
     pub fn rename(&self, from: &str, to: &str) -> Result<(), VfsError> {
         self.live(from)?;
-        self.mt.rename(from, to, &self.who).map_err(|e| self.hide(from, e))
+        self.mt().rename(from, to, &self.who).map_err(|e| self.hide(from, e))
     }
 
     pub fn set_attr(&self, path: &str, key: &str, v: crate::fs::vfs::AttrValue) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt.set_attr(path, key, v, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().set_attr(path, key, v, &self.who).map_err(|e| self.hide(path, e))
     }
 
     pub fn set_attrs(&self, path: &str, kv: &[(alloc::string::String, Option<crate::fs::vfs::AttrValue>)]) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt.set_attrs(path, kv, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().set_attrs(path, kv, &self.who).map_err(|e| self.hide(path, e))
     }
 
     pub fn remove_attr(&self, path: &str, key: &str) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt.remove_attr(path, key, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().remove_attr(path, key, &self.who).map_err(|e| self.hide(path, e))
     }
 
     /// May the principal write `path` (an existing object: change it; an absent one: make it)?
     pub fn may_write(&self, path: &str) -> bool {
-        self.live(path).is_ok() && may_write_at(&self.mt, path, &self.who, Intent::Object)
+        self.live(path).is_ok() && may_write_at(self.mt(), path, &self.who, Intent::Object)
     }
 
     // ── versions: the volume is resolved once, the object found, asked and used in one hold ──
@@ -1004,7 +1010,7 @@ impl Actor {
     pub fn versions(&self, path: &str) -> Result<Vec<(u64, u64, u64)>, VfsError> {
         self.live(path)?;
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-        return crate::fs::unafs::versions_as(&self.mt, path, &self.who).map_err(|e| self.hide(path, e));
+        return crate::fs::unafs::versions_as(self.mt(), path, &self.who).map_err(|e| self.hide(path, e));
         #[allow(unreachable_code)]
         Err(VfsError::Unsupported)
     }
@@ -1013,7 +1019,7 @@ impl Actor {
     pub fn read_version(&self, path: &str, seq: u64) -> Result<Vec<u8>, VfsError> {
         self.live(path)?;
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-        return crate::fs::unafs::read_version_as(&self.mt, path, &self.who, seq).map_err(|e| self.hide(path, e));
+        return crate::fs::unafs::read_version_as(self.mt(), path, &self.who, seq).map_err(|e| self.hide(path, e));
         #[allow(unreachable_code)]
         { let _ = seq; Err(VfsError::Unsupported) }
     }
@@ -1022,76 +1028,76 @@ impl Actor {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     pub fn restore_version(&self, path: &str, seq: u64) -> Result<u64, crate::fs::unafs::RestoreErr> {
         self.live(path)?;
-        crate::fs::unafs::restore_version_as(&self.mt, path, &self.who, seq)
+        crate::fs::unafs::restore_version_as(self.mt(), path, &self.who, seq)
     }
 
     // ── the namespace (names of mounts, never contents) ──
 
     pub fn prefixes(&self) -> Vec<alloc::string::String> {
-        self.mt.prefixes().iter().map(|p| alloc::string::String::from(*p)).collect()
+        self.mt().prefixes().iter().map(|p| alloc::string::String::from(*p)).collect()
     }
 
     pub fn volume_name(&self, path: &str) -> Result<alloc::string::String, VfsError> {
-        self.mt.volume_name(path)
+        self.mt().volume_name(path)
     }
 
     pub fn volume_id(&self, path: &str) -> Result<Option<u64>, VfsError> {
-        self.mt.volume_id(path)
+        self.mt().volume_id(path)
     }
 
     pub fn same_volume(&self, a: &str, b: &str) -> Result<bool, VfsError> {
-        self.mt.same_volume(a, b)
+        self.mt().same_volume(a, b)
     }
 
     pub fn write_veto(&self, path: &str) -> Result<Option<&'static str>, VfsError> {
-        self.mt.write_veto(path)
+        self.mt().write_veto(path)
     }
 
     // ── facts about a file, given only after the principal may read it (what kind it is, what opens it) ──
 
     pub fn type_of(&self, path: &str) -> Result<(alloc::string::String, crate::fs::filetype::Source), VfsError> {
         self.stat(path)?;
-        Ok(crate::fs::filetype::type_of_in(&self.mt, path))
+        Ok(crate::fs::filetype::type_of_in(self.mt(), path))
     }
 
     pub fn opener_for(&self, path: &str, mime: &str) -> Result<(alloc::string::String, &'static str), VfsError> {
         self.stat(path)?;
-        Ok(crate::fs::assoc::opener_for_in(&self.mt, path, mime))
+        Ok(crate::fs::assoc::opener_for_in(self.mt(), path, mime))
     }
 
     /// What the registry calls a type (no path).
     pub fn type_name(&self, mime: &str) -> alloc::string::String {
-        crate::fs::assoc::name_of_in(&self.mt, mime)
+        crate::fs::assoc::name_of_in(self.mt(), mime)
     }
 
     /// Open the first question a program off the system volume needs (`apptrust::launch_gate`); `false`: not to be run now.
     pub fn launch_gate(&self, path: &str) -> bool {
-        self.stat(path).is_ok() && crate::fs::apptrust::launch_gate(&self.mt, path)
+        self.stat(path).is_ok() && crate::fs::apptrust::launch_gate(self.mt(), path)
     }
 
     /// Name the type of a file the principal just wrote.
     pub fn stamp_type(&self, path: &str, mime: &str) -> Result<bool, VfsError> {
         self.live(path)?;
-        crate::fs::filetype::stamp_as_who(&self.mt, path, mime, &self.who)
+        crate::fs::filetype::stamp_as_who(self.mt(), path, mime, &self.who)
     }
 
     /// `stat`'s ctime line, for a path this handle may stat.
     pub fn say_ctime(&self, console: &mut crate::console::Console, path: &str) {
         if self.stat(path).is_ok() {
-            crate::fs::unafstime::stat_ctime_line(console, &self.mt, path);
+            crate::fs::unafstime::stat_ctime_line(console, self.mt(), path);
         }
     }
 
     /// A copy carries its source's type (and, within one volume, its own opener).
     pub fn carry_attrs(&self, src: &str, dst: &str) {
         if !self.ended() {
-            crate::fs::filetype::carry_as(&self.mt, src, dst, &self.who)
+            crate::fs::filetype::carry_as(self.mt(), src, dst, &self.who)
         }
     }
 
     /// The native volume's own spelling of `path`; `None` on any other volume. Names only.
     pub fn native_path(&self, path: &str) -> Option<alloc::string::String> {
-        let (b, rel) = self.mt.resolve(path).ok()?;
+        let (b, rel) = self.mt().resolve(path).ok()?;
         if b.volume_name() != "native" {
             return None;
         }
@@ -1101,40 +1107,40 @@ impl Actor {
 
     /// The programs that open a type (the registry's rows, no file read).
     pub fn registrants(&self, mime: &str) -> Vec<crate::fs::appres::Registrant> {
-        crate::fs::assoc::registrants_in(&self.mt, mime)
+        crate::fs::assoc::registrants_in(self.mt(), mime)
     }
 
     /// Programs seen on other volumes that declare the type.
     pub fn foreign_rows(&self, mime: &str) -> Vec<(crate::fs::appres::Registrant, alloc::string::String)> {
-        crate::fs::apptrust::foreign_rows(&self.mt, mime)
+        crate::fs::apptrust::foreign_rows(self.mt(), mime)
     }
 
     /// Get Info's rows for a file the principal may read.
     pub fn info_rows(&self, path: &str) -> Result<Vec<crate::fs::attrfacts::InfoRow>, VfsError> {
         self.stat(path)?;
-        crate::fs::attrfacts::info_rows(&self.mt, path)
+        crate::fs::attrfacts::info_rows(self.mt(), path)
     }
 
     /// Copy to Apps: the source is read, and the copy written, as the administrator's session (`apptrust::copy_to_apps`).
     pub fn copy_to_apps(&self, src: &str) -> Result<alloc::string::String, &'static str> {
-        crate::fs::apptrust::copy_to_apps(&self.mt, src)
+        crate::fs::apptrust::copy_to_apps(self.mt(), src)
     }
 
     /// `play <name>`'s sample, when the principal may read it.
     pub fn testf_find(&self, name: &str) -> Option<alloc::string::String> {
-        crate::fs::volumes::testf_find(&self.mt, name).filter(|p| self.stat(p).is_ok())
+        crate::fs::volumes::testf_find(self.mt(), name).filter(|p| self.stat(p).is_ok())
     }
 
     /// APPRES's first sight of a program the principal may read.
     pub fn sight(&self, path: &str) {
         if self.is_kernel() || self.stat(path).is_ok() {
-            let _ = crate::fs::appres::sight_in(&self.mt, path);
+            let _ = crate::fs::appres::sight_in(self.mt(), path);
         }
     }
 
     /// The folder's chosen attribute columns.
     pub fn view_of(&self, dir: &str) -> Vec<alloc::string::String> {
-        if self.is_kernel() || self.stat(dir).is_ok() { crate::fs::attrfacts::view_of(&self.mt, dir) } else { Vec::new() }
+        if self.is_kernel() || self.stat(dir).is_ok() { crate::fs::attrfacts::view_of(self.mt(), dir) } else { Vec::new() }
     }
 
     /// Remember them: the machine's own bookkeeping, for a folder the principal may write.
@@ -1142,7 +1148,7 @@ impl Actor {
         if !self.is_kernel() && !self.may_write(dir) {
             return Err(VfsError::Denied);
         }
-        crate::fs::attrfacts::save_view(&self.mt, dir, cols)
+        crate::fs::attrfacts::save_view(self.mt(), dir, cols)
     }
 
     /// Read a file's facts into its attributes: the machine's own bookkeeping, for a file the principal may write.
@@ -1150,20 +1156,20 @@ impl Actor {
         if !self.is_kernel() && !self.may_write(path) {
             return crate::fs::attrfacts::Refresh::NoAttrs;
         }
-        crate::fs::attrfacts::refresh_in(&self.mt, path, force)
+        crate::fs::attrfacts::refresh_in(self.mt(), path, force)
     }
 
     /// A person's edit of one attribute, with its change time, in one transaction.
     pub fn edit_attr(&self, path: &str, key: &str, v: crate::fs::vfs::AttrValue) -> Result<(), VfsError> {
         self.live(path)?;
-        crate::fs::attrfacts::edit_in(&self.mt, path, key, v, &self.who).map_err(|e| self.hide(path, e))
+        crate::fs::attrfacts::edit_in(self.mt(), path, key, v, &self.who).map_err(|e| self.hide(path, e))
     }
 
     // ── words ──
 
     /// Why `e` refused `path`, as a clause a person reads.
     pub fn why(&self, path: &str, e: &VfsError) -> &'static str {
-        if *e == VfsError::Denied && !self.is_kernel() && self.mt.doubt_at(path) {
+        if *e == VfsError::Denied && !self.is_kernel() && self.mt().doubt_at(path) {
             return pathauth_core::WHY_DOUBT;
         }
         Actor::words(e)
