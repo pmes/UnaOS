@@ -16,8 +16,9 @@ Ten ordinary parts, each typed as a document and replayed at 0cf1052b3. The docu
 | 9 tapered handle | round, domed end, blind socket: BUILT. A flat-sided tapered grip: NOT. A lanyard hole across it: NOT | `UnknownKey("taper")`, `UnknownVerb("loft")`; sloped side cuts across rounded corners: `oblique section`; lanyard hole: `NotClosedForm(Cylinder, Cone)` | round only |
 | 10 snap-fit clip | clip on a plate, mirrored to a pair; a clip in one profile with root fillets: BUILT. Root fillet on a clip narrower than its plate: NOT | `Unsupported("fillet end edge along the edge")`; all four sides: `CornerNotBlended("partial")` | clip as wide as the plate |
 
-**Since then** (`run/tried-after.txt`): ranks 1 (across a cylinder), 2, 3, 4, 5 and 6 are built. Still refused: a flat cut across a cone (3, 4;
-SR1627, designed), and ranks 7 to 11.
+**Since then** (`run/tried-after.txt`, then `../vugcone/`): ranks 1 (across a cylinder and a cone), 2, 3, 4, 5, 6 and 7 are built, and of rank 8
+the rounding of a groove's lips (SR1627, SR1650). Still refused: a cut through a rounded rim (8), and ranks 9 to 11. All four sides of a
+clip's foot at once stay refused.
 
 ## The ranking
 

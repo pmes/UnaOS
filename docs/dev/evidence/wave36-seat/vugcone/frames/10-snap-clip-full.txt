@@ -1,0 +1,3 @@
+10-snap-clip-full: 960x640
+keys: vugcone/parts/10-snap-clip-full.vug
+

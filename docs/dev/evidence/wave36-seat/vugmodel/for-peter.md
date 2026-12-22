@@ -1,40 +1,49 @@
 # Ten ordinary parts
 
-I drew ten parts a person would make in their first month, the way they would draw them. Most were refused somewhere. This page says
-which ones now build, with a picture of each. The full list of what was refused, and why, is `gaps.md`.
+I drew ten parts a person would make in their first month, the way they would draw them. Most were refused somewhere. Eight now build
+in full. Two build another way round, said below. The full list of what was refused, and why, is `gaps.md`.
 
-**Builds now**
-- **Flanged bearing housing** with a stepped bore, a circlip groove, four bolts and four ribs sloping up to the boss. A sloped cut
-  across a round face used to be refused everywhere; it is now exact. It can be modelled and exported but not yet studied.
+**Builds in full**
+- **Flanged bearing housing** with a stepped bore, a circlip groove, four bolts and four ribs sloping up to the boss.
   `frames/01-bearing-housing.png`
-- **Gearbox cover** with its pocket, gasket groove, bolt holes, bored boss and two sloped ribs. It can be modelled and exported but not
-  yet studied. `frames/07-gearbox-cover.png`
-- **Hinge leaf** with three countersunk M3 screws and rounded corners. The program refused the screws and blamed the wrong thing.
-  It now also takes a countersink deeper than the sheet it is in. `frames/08-hinge-leaf.png`
-- **Tapered handle.** An extrude can lean its walls: add `taper=1.5` for 1.5 degrees. A minus sign leans them outward. The same word
-  gives a moulded part its draft, inside and out. If the taper would close the shape before its end, the program says how far along
-  that happens and the largest taper that fits. `frames/09-tapered-handle.png`
-- **Pipe elbow** with straight legs and bolted flanges. New: `sweep` carries an outline along a path of straight runs and arcs. It can
-  also cut, for a groove. If a bend is too tight for the outline, the program says by how much. `frames/06-pipe-elbow.png`
+- **V-groove pulley** with hub, keyway, set screw and a chamfered bore. New: the keyway runs through the chamfer, and the lips of the
+  groove can be rounded. `../vugcone/frames/03-pulley-rounded.png`
+- **Hex bolt blank** with a chamfered tip, a rounded neck and, new, the 30 degree crown on its head. No threads.
+  `../vugcone/frames/04-bolt-blank-full.png`
+- **Pipe elbow** with straight legs and bolted flanges. New: the path may have a sharp corner, mitred like a picture frame, and a flange's
+  sketch no longer has to be turned to match the pipe. `frames/06-pipe-elbow.png`, `../vugcone/frames/06-mitred-elbow.png`
+- **Gearbox cover** with its pocket, gasket groove, bolt holes, bored boss and two sloped ribs. `frames/07-gearbox-cover.png`
+- **Hinge leaf** with three countersunk M3 screws and rounded corners. New: a countersink may run over the edge of its face, where the
+  program used to refuse it. `frames/08-hinge-leaf.png`
+- **Tapered handle.** An extrude can lean its walls, in or out; the same word gives a moulded part its draft.
+  `frames/09-tapered-handle.png`
+- **Snap-fit clips** on a lid, one drawn and one mirrored. New: the foot of each clip is rounded, front and back, which is where a clip
+  breaks. All four sides at once is still refused. `../vugcone/frames/10-snap-clip-full.png`
 
-**Builds, with one thing left out**
+**Builds another way round**
 - **Bracket** with a gusset, rounded corners and four holes. Draw the gusset a few millimetres into the bracket. If its edge only
   touches the inside round, it is refused. `frames/02-bracket.png`
-- **V-groove pulley** with hub, keyway and set screw. Not yet: a chamfered bore with the keyway through it. `frames/03-pulley.png`
-- **Hex bolt blank** with a chamfered tip and a rounded neck. Not yet: the 30 degree crown on the head. It is the same missing cut as the
-  pulley's, a flat across a cone. It is designed and is next. No threads. `frames/04-bolt-blank.png`
-- **Grip knob** with a lobed outline, rounded over the top, and an insert hole. Not yet: finger grooves cut through a rim that is
-  already rounded. `frames/05-knob.png`
-- **Snap-fit clips** on a lid, one drawn and one mirrored. Not yet: rounding the foot of a clip narrower than its lid, which is where a
-  clip breaks. `frames/10-snap-clip.png`
+- **Grip knob.** Draw the grip as a lobed outline and round the top. Finger grooves cut through a rim that is already rounded are
+  refused, because that edge has no exact formula. `frames/05-knob.png`
 
-The tapered handle builds, but a lanyard hole drilled across a round taper does not.
+**Three new keys**
 
-**Two smaller things**
-- Holes in a grid: one pattern takes rows as well as columns. Changing the number of rows leaves the others' names alone.
-- You can round an edge after drilling the holes and still call the edge by its plain name.
+| key | what it does |
+|---|---|
+| `,` while pulling | type the distance, a comma, then the taper in degrees: `20,1.5` |
+| `g` over a hole, pocket or boss | repeats it: `4,20` is four at 20 mm; `4,20,3,15` makes three such rows, 15 mm apart |
+| `v` in a sketch | keeps the outline; draw the path in a new sketch, press `v` again, and the outline is swept along it |
 
-**What this needs next.** Parts with a sloped cut across a round face, the housing and the cover here, cannot go through the strength
-study until the mesher learns that edge. Taper, sweep and grids are typed; they have no key on the screen yet.
+**Still refused, in plain words**
+- A round hole across a round taper, such as a lanyard hole through a round handle.
+- A strength study of a part with a flat cut across a round or tapered face: the housing, the cover, the pulley, the bolt and the mitred
+  elbow. They model and export. The mesher has to learn those edges first.
+- A flange straight onto a mitred leg. Draw the flange's length of pipe as its own short line and it works.
+- Threads.
 
-**How it is checked.** The volume of each new shape matches the formula you would use by hand, to 12 digits.
+**One trap when typing a document by hand.** Two edits in a row must follow on: the second one names the first (`on=rr`), not the
+original part. If it names the original, the second edit is left out and nothing is said. The screen always gets this right. A warning
+is owed.
+
+**How it is checked.** The volume of each new shape matches the formula you would use by hand, to 12 digits. The parts drawn before this
+work come out exactly as they did.
