@@ -467,6 +467,8 @@ _feats=""
 # read-only half and prints `:: sdhc: w1 armed=0 ... -> DRYRUN ::` naming the LBA it would have
 # written — so the question "would arming this build write, and where" is answered by a boot that
 # writes nothing. x86_64 only; aarch64 media byte-identical. Default OFF.
+# INSTALLDEMOARM (LEDGER SR10303): the boot self-test writes only in a `tests-at-boot` build; every shipped image runs the
+# DRYRUN half (`w1 armed=0`), `sdw` or not. The write PATH below is unchanged.
 # SDHCRW (rmbp-ledger B166, R59, 2026-09-22) — **DEFAULT-ON NOW, and `UNAOS_SDW=1` decides nothing.**
 # Peter's ruling on the boot volume's default posture is *"read write."* and LAWS §3 reads default-on
 # with a named opt-out, never opt-in — so 4a/4b's ladder rides EVERY x86 image and a plain
@@ -769,6 +771,8 @@ _feats="${_feats}sdw,"
 # builder/src/main.rs. INSTALL4 (rmbp-ledger B619): the knob rides scripts/image-line.env (the `install` verb family
 # on the card, flight 35); the unattended witness (`install_probe_once` -> `run_fixture`/`run_demo`) writes ONLY in a
 # build with `tests-at-boot` (the battery lanes' head `case` exports it), so on media it prints one line and writes nothing.
+# INSTALLDEMOARM (LEDGER SR10303): that holds on EVERY arch, by type: the writers take a `census::TestLane`, and
+# crates/kernel/src/census.rs carries a const assert that fails the build if a non-tests-at-boot image could make one.
 [ -n "${UNAOS_INSTALLDEMO:-}" ] && _feats="${_feats}installdemo,"
 # SMOLNET-DEFAULT: smoltcp is the DEFAULT x86 net stack (2026-07-17, Peter's ruling). The mature
 # smoltcp TCP/IP stack (ROADMAP §1b) carries the shell's ping/arp/ifconfig + the socket syscalls + the

@@ -16354,7 +16354,46 @@ macro_rules! u7stk {
 }
 
 pub fn u7_launcher(demo_cpu: usize) {
-    u7stk!("entry"); #[cfg(feature = "desktop_firmware")] crate::video::desktop_firmware::cascade_claim(); // PIWM: the boot witness cascade claims the panel FIRST, before any launcher below mints or reads a row — the splash hold (a full-panel modal compat row, `SPLASH_BG` 0x060608) does not go up over it, or comes down now if the desktop activated first (`desktop_firmware::cascade_claim`); `arm()` at this chain's end hands the panel back. Knob-off the `#[cfg]` erases the statement. ⚠ LINE-NEUTRAL append.
+    let disk = crate::census::test_lane().is_some();
+    if !disk {
+        CARD_CPU.store(demo_cpu as u32, Ordering::Relaxed);
+        crate::tests::register("cardladder", cardladder_selftest);
+    }
+    u7_ladder(demo_cpu, true, disk);
+}
+
+/// INSTALLDEMOARM (SR10303): the core `tests cardladder` runs its fixtures on (the boot ladder's own).
+static CARD_CPU: AtomicU32 = AtomicU32::new(0);
+
+/// `tests cardladder`: the ladder's disk-WRITING rungs, on the boot ladder's stack size, once per boot. They ran on every
+/// boot of a `witness` image (every Pi image line sets it) and wrote the card with nobody asking.
+fn cardladder_selftest() {
+    static STATE: AtomicU32 = AtomicU32::new(0);
+    // Rows 6-8 are the legs' made-up owners: they clear those rows' mail, names and grants.
+    if let Some(row) = (6..=8usize).find(|r| super::uslots::user_slot_used(*r - 1)) {
+        serial_println!(":: CARDLADDER: -> SKIP reason=programs-running row={} (close the programs you have open and type it again) ::", row);
+        return;
+    }
+    if STATE.swap(1, Ordering::AcqRel) != 0 {
+        serial_println!(":: CARDLADDER: -> SKIP reason=once-per-boot ::");
+        return;
+    }
+    let cpu = CARD_CPU.load(Ordering::Relaxed) as usize;
+    crate::arch::sched::spawn_stack("card-ladder", |c| { u7_ladder(c, false, true); STATE.store(2, Ordering::Release); }, cpu, cpu, 32 * 1024);
+    let dl = crate::arch::ms() + 300_000;
+    while STATE.load(Ordering::Acquire) != 2 && crate::arch::ms() < dl { crate::arch::sched::sleep_ticks(10); }
+    serial_println!(":: CARDLADDER: chain_done={} ::", STATE.load(Ordering::Acquire) == 2);
+}
+
+/// The ladder. `ram` = the rungs that write no medium (every witness boot); `disk` = the rungs that write files on the boot
+/// card (a `TestLane` boot, or `tests cardladder`). Both, in this order, is the battery's ladder unchanged.
+#[inline(never)]
+fn u7_ladder(demo_cpu: usize, ram: bool, disk: bool) {
+    // The typed road (`disk` without `ram`) runs beside a person's programs, on their volumes. It gets the legs whose files
+    // are all in the battery's marked folder. Legs that write the UnaFS volume, drop its snapshots, remount it, fail its
+    // writes on purpose or set the clock run only in a test-lane boot.
+    let lane = ram && disk;
+    u7stk!("entry"); #[cfg(feature = "desktop_firmware")] if ram { crate::video::desktop_firmware::cascade_claim(); } // PIWM: the boot witness cascade claims the panel FIRST, before any launcher below mints or reads a row — the splash hold (a full-panel modal compat row, `SPLASH_BG` 0x060608) does not go up over it, or comes down now if the desktop activated first (`desktop_firmware::cascade_claim`); `arm()` at this chain's end hands the panel back. Knob-off the `#[cfg]` erases the statement. ⚠ LINE-NEUTRAL append.
     // U8, then U9, then U10, ride the SAME kernel task, each strictly after the prior flow (every exit path —
     // PASS, FAIL, or skip — falls through): the ordering gate the *_LAUNCH_DONE statics provide between
     // separately spawned launchers is here the program order of one task. Each launcher's verdict waits on its
@@ -16365,57 +16404,57 @@ pub fn u7_launcher(demo_cpu: usize) {
     // FAT has no UNAFS.ATR at this point (`k1_atr_selftest` creates it LATER in the chain), so the rebuild installs
     // ZERO rows and the battery stays byte-identical; its live effect is on metal (a real power-cycle where a prior
     // boot left a real row). The mechanism is proven by the M3 kernel-side proof + the K2 real-program launcher.
-    atr_maybe_boot_rebuild();
+    if ram { atr_maybe_boot_rebuild(); }
     u7stk!("after:atr_boot_rebuild");
-    u7_run(demo_cpu);
+    if ram { u7_run(demo_cpu); }
     u7stk!("after:u7_run");
-    u8_launcher(demo_cpu);
+    if ram { u8_launcher(demo_cpu); }
     u7stk!("after:u8");
     // FIXTURESAFE (LEDGER SR10275): from here to `battery::close()` every file this task, and every program it starts,
     // names without a leading `/` is in the battery's own folder on the boot FAT, not in its root. Refused (the folder is
     // somebody else's, or could not be checked or made): each file leg prints its SKIP line and does not run.
-    let _ = crate::fs::battery::open();
-    if crate::fs::battery::ready("U9") { u9_launcher(demo_cpu); }
+    if disk { let _ = crate::fs::battery::open(); }
+    if disk && crate::fs::battery::ready("U9") { u9_launcher(demo_cpu); }
     u7stk!("after:u9");
-    if crate::fs::battery::ready("U10") { u10_launcher(demo_cpu); }
+    if disk && crate::fs::battery::ready("U10") { u10_launcher(demo_cpu); }
     u7stk!("after:u10");
-    if crate::fs::battery::ready("U10-create") { u10c_launcher(demo_cpu); }
+    if disk && crate::fs::battery::ready("U10-create") { u10c_launcher(demo_cpu); }
     u7stk!("after:u10c");
-    if crate::fs::battery::ready("U10-delete") { u10d_launcher(demo_cpu); }
+    if disk && crate::fs::battery::ready("U10-delete") { u10d_launcher(demo_cpu); }
     u7stk!("after:u10d");
-    if crate::fs::battery::ready("U11") { u11_launcher(demo_cpu); }
+    if disk && crate::fs::battery::ready("U11") { u11_launcher(demo_cpu); }
     u7stk!("after:u11");
-    if crate::fs::battery::ready("U11-defer") { u11defer_run(demo_cpu); }
+    if disk && crate::fs::battery::ready("U11-defer") { u11defer_run(demo_cpu); }
     u7stk!("after:u11defer");
-    if crate::fs::battery::ready("U11-reuse") { u11reuse_run(); }
+    if disk && crate::fs::battery::ready("U11-reuse") { u11reuse_run(); }
     u7stk!("after:u11reuse");
-    if crate::fs::battery::ready("U11-reap") { u11reap_run(demo_cpu); }
+    if disk && crate::fs::battery::ready("U11-reap") { u11reap_run(demo_cpu); }
     u7stk!("after:u11reap");
-    if crate::fs::battery::ready("U6-grants") { uowner_run(demo_cpu); }
+    if disk && crate::fs::battery::ready("U6-grants") { uowner_run(demo_cpu); }
     #[cfg(feature = "witness")]
-    super::sched::spawn_joinable("battery-scope", battery_scope_task, 0, demo_cpu).join();
+    if disk { super::sched::spawn_joinable("battery-scope", battery_scope_task, 0, demo_cpu).join(); }
     u7stk!("after:uowner");
     // F2 M3: after all 23 fixtures have exited, witness that FAT_MUTATION serializes the FAT-table RMW ACROSS
     // CORES (this task runs on `vcpu`; the worker on `demo_cpu` = online[0], always online). Runs LAST so it can
     // never perturb the fixture battery, and it never touches the disk. Emits its own `F2-witness:` line — NOT a
     // `-> PASS` line, so the 23-fixture count stays byte-equivalent.
-    f2_witness_launcher(demo_cpu);
+    if ram { f2_witness_launcher(demo_cpu); }
     u7stk!("after:f2_witness");
     // F3 M4: the NAMESPACE-lock twin — same discipline (last, in-RAM, no disk, its own `F3-witness:` line).
-    f3_witness_launcher(demo_cpu);
+    if ram { f3_witness_launcher(demo_cpu); }
     u7stk!("after:f3_witness");
     // K1 M1: the on-disk owner/grants (UNAFS.ATR) format + round-trip — runs LAST (its disk I/O can never
     // perturb the 23 fixtures or the witnesses); emits its own `:: K1-atr: ::` line (not a `-> PASS`).
-    if crate::fs::battery::ready("K1-atr") { k1_atr_selftest(); }
+    if disk && crate::fs::battery::ready("K1-atr") { k1_atr_selftest(); }
     u7stk!("after:k1_atr");
     // K1 M3: the two-phase remount-survival proof — persist an owned+granted file, simulate a reboot (rebuild
     // from UNAFS.ATR), and enforce with real stamped principals. Emits its own uncounted `:: K1-persist: … PASS ::`
     // line (the 24th) and fully cleans up. After k1_atr_selftest so it inherits a valid UNAFS.ATR image.
-    if crate::fs::battery::ready("K1-persist") { k1_persist_launcher(); }
+    if lane && crate::fs::battery::ready("K1-persist") { k1_persist_launcher(); }
     u7stk!("after:k1_persist");
     // K1 M4: the fail-closed proof — a TORN on-disk row yields a PUBLIC file at mount (never a forged owner).
     // Its own uncounted `:: K1-corrupt: … PASS ::` line (the 25th); fully self-cleaning.
-    if crate::fs::battery::ready("K1-corrupt") { k1_corrupt_launcher(); }
+    if lane && crate::fs::battery::ready("K1-corrupt") { k1_corrupt_launcher(); }
     u7stk!("after:k1_corrupt");
     // K2 (make-enforcement-LIVE): the end-to-end proof through TWO REAL disk-loaded programs — owner
     // re-admitted by name after the UNAFS.ATR rebuild, impostor refused. Its own uncounted
@@ -16424,10 +16463,10 @@ pub fn u7_launcher(demo_cpu: usize) {
     // can never perturb the 23-fixture battery or the witnesses. The `k2_leave` metal build swaps in the
     // two-boot money-shot (k2_metal_launcher) instead — same slot, ATTENDED Pi bench only.
     #[cfg(not(feature = "k2_leave"))]
-    if crate::fs::battery::ready("K2-liveenf") { k2_liveenf_launcher(demo_cpu); }
+    if lane && crate::fs::battery::ready("K2-liveenf") { k2_liveenf_launcher(demo_cpu); }
     u7stk!("after:k2_liveenf");
     #[cfg(feature = "k2_leave")]
-    k2_metal_road(demo_cpu);
+    if ram { k2_metal_road(demo_cpu); }
     // ELF-1: graduate the loader from flat-binary to minimal static ELF64. Placed HERE, among the
     // real-program loaders (right after K2's by-name spawns), where the FAT volume is freshly mounted and
     // proven — rather than at the very tail, after the unafs write-selftests reshape the card. Loads
@@ -16435,25 +16474,25 @@ pub fn u7_launcher(demo_cpu: usize) {
     // magic), asserts kernel-side that it took the ELF path (2 PT_LOAD segments mapped with per-segment
     // page permissions), then drops it to EL0 and confirms it ran (its SYS_REPORT token arrived, its
     // SYS_WRITE message printed). Its own uncounted `:: ELF1: … ::` line; an honest skip without the fixture.
-    elf1_launcher(demo_cpu);
+    if ram { elf1_launcher(demo_cpu); }
     u7stk!("after:elf1");
     // EXEC-1: prove the panel `run <path>` path — read ELFHELLO.ELF through the VFS mount table and execute
     // it via the NEW `run_user_image` loader entry, asserting a clean `exit=0`. Placed right after ELF-1
     // (same freshly-mounted FAT volume); its own uncounted `:: EXEC1: … ::` line, self-cleaning.
-    exec1_witness(demo_cpu);
+    if ram { exec1_witness(demo_cpu); }
     u7stk!("after:exec1");
     // ELF-2: the EL0-threading test — SYS_THREAD_SPAWN/_JOIN/_EXIT with a shared-memory counter across two
     // worker threads (one co-located, one on a sibling core). In-RAM (no disk), so it can never perturb the
     // fixture battery or the FAT witnesses; its own uncounted `:: EL0: threads test — … ::` line. Placed after
     // ELF-1 (the loader is proven; this exercises the thread primitives on top of the same slot machinery).
-    threads_launcher(demo_cpu);
+    if ram { threads_launcher(demo_cpu); }
     u7stk!("after:threads");
     // ELF-3: give EL0 something to draw on + real sync — SYS_FB_MAP / SYS_FB_PRESENT / SYS_FUTEX. The parent
     // maps a per-process off-screen surface, 2 threads draw halves under futex sync, the parent presents (the
     // kernel checksums + composites through the registered present hook), and the witness self-verifies the
     // drawn bytes against the expected checksum. In-RAM (no disk), so it can never perturb the fixture battery;
     // its own uncounted `:: EL0: fb test — … ::` line. Placed after ELF-2 (the thread primitives it builds on).
-    fb_launcher(demo_cpu);
+    if ram { fb_launcher(demo_cpu); }
     u7stk!("after:fb");
     // UVUG-1: the first REAL EL0 graphics program — the mini-vug. Reads VUG.ELF through the VFS and runs it
     // via the EXEC-1 `run_user_image` path (the same path `run /apps/VUG.ELF` drives at the panel): it maps an
@@ -16462,7 +16501,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // `:: UVUG: frames=300 threads=2 checksum=<hex> ::` witness before exiting 0. Placed after `fb_launcher`
     // (the SYS_FB_* / SYS_FUTEX primitives it builds on are proven, and the futex pool is armed). Its own
     // uncounted `:: EXEC-UVUG: … ::` verdict; an honest skip without the fixture.
-    uvug_witness(demo_cpu);
+    if ram { uvug_witness(demo_cpu); }
     u7stk!("after:uvug");
     // ELF-5: input into EL0 — SYS_INPUT_POLL + the per-process ring + the `user_input_enqueue` router seam.
     // A register-only EL0 program polls its ring empty (-EAGAIN), the launcher injects one KeyDown through
@@ -16470,45 +16509,45 @@ pub fn u7_launcher(demo_cpu: usize) {
     // (no disk), so it can never perturb the fixture battery; its own uncounted `:: EL0: input test — … ::`
     // line. Placed after the EL0 graphics/thread ladder (the primitives it complements are proven). QEMU has
     // no real HID, so the kernel-injected event is what proves the enqueue->drain path (honest by design).
-    input_launcher(demo_cpu);
+    if ram { input_launcher(demo_cpu); }
     u7stk!("after:input");
     // WC-B: the window verbs — SYS_WIN_CREATE/_PRESENT/_MOVE/_CLOSE, happy paths AND refusals, with the
     // presented 128×128 surface self-verified against the kernel-computed checksum (which is what proves
     // the 16-page negotiated mapping actually landed). In-RAM (no disk), and placed AFTER the ELF-3 fb
     // verdict and the UVUG witness have printed, so its presents cannot perturb their counters; its own
     // uncounted `:: EL0: window verbs — … ::` line.
-    wcb_launcher(demo_cpu);
+    if ram { wcb_launcher(demo_cpu); }
     u7stk!("after:wcb");
-    #[cfg(feature = "desktop_firmware")] crate::video::desktop_firmware::arm(); armrouter_witness(); // ARMROUTER witness (once, ungated: the lane without desktop_firmware prints arms=[]). SHELLWIN-PI: the last panel-READING fixture has returned, however it returned, so the desktop may now place furniture on the glass. At the CALLER rather than inside `wcb_launcher` deliberately: that fn has three early SKIP returns (blob oversize, no free slot, already-done), and arming from its tail would let a skipped fixture leave the Pi desktop with no shell window at all and no line saying why. This is the SECOND of the Pi's two desktop questions and it is not `desktop_firmware::activate`'s: that one runs at the GUI handoff and asks "is this a desktop yet?", while the cascade it was called from is still running on the APs. x86 gets the ordering for free because its Kepler takeover happens after the cascade. Minting the shell window ahead of this point put a half-panel row across `[wc-j]`'s vacated-box read-backs, `[wc-f]`'s probe strip and `[clickroute]`'s hit-test: measured, `MBENCH FAIL — 104/108`. ⚠ ONE LINE, paid for by one merged in `wcb_launcher`'s tail commentary.
+    #[cfg(feature = "desktop_firmware")] if ram { crate::video::desktop_firmware::arm(); } if ram { armrouter_witness(); } // ARMROUTER witness (once, ungated: the lane without desktop_firmware prints arms=[]). SHELLWIN-PI: the last panel-READING fixture has returned, however it returned, so the desktop may now place furniture on the glass. At the CALLER rather than inside `wcb_launcher` deliberately: that fn has three early SKIP returns (blob oversize, no free slot, already-done), and arming from its tail would let a skipped fixture leave the Pi desktop with no shell window at all and no line saying why. This is the SECOND of the Pi's two desktop questions and it is not `desktop_firmware::activate`'s: that one runs at the GUI handoff and asks "is this a desktop yet?", while the cascade it was called from is still running on the APs. x86 gets the ordering for free because its Kepler takeover happens after the cascade. Minting the shell window ahead of this point put a half-panel row across `[wc-j]`'s vacated-box read-backs, `[wc-f]`'s probe strip and `[clickroute]`'s hit-test: measured, `MBENCH FAIL — 104/108`. ⚠ ONE LINE, paid for by one merged in `wcb_launcher`'s tail commentary.
     u7stk!("after:pidesk_arm");
     // BGRUN-ST: the background-run contract, headless — bg spawn -> exit -> reap (ELFHELLO), then a
     // kill mid-run (UVUG) proving the confirmed-kill arm reaps the row in place. Placed AFTER the UVUG
     // witness and WC-B (their counters/checksums are already printed, so a partial bg UVUG cannot
     // perturb them); its own `:: BGRUN-ST: … ::` lines, spec-REQUIREd (the round-1 lens showed the
     // interactive excuse did not cover the headless-observable core of the contract).
-    bgrun_witness(demo_cpu);
+    if ram { bgrun_witness(demo_cpu); }
     u7stk!("after:bgrun");
     // K3: the revoke-persist commit-ordering proof — a named-owner file's SYS_FGRANT revoke commits to disk
     // BEFORE the in-RAM removal, so it SURVIVES REBOOT and fails CLOSED on a persist failure. Its own uncounted
     // `:: K3-revoke: … PASS ::` line; fully self-cleaning (leaves no owned row on the metal card).
-    if crate::fs::battery::ready("K3-revoke") { k3_revoke_launcher(); }
+    if lane && crate::fs::battery::ready("K3-revoke") { k3_revoke_launcher(); }
     u7stk!("after:k3_revoke");
     // K5: the revoke/re-persist SMP-window proof — a deterministic interleaving witness that the concurrent
     // full-row re-persist can no longer resurrect a revoked grant (snapshot + disk-narrow + in-RAM commit now
     // span one ns) + the create-serialization gate. Its own uncounted `:: K5-lockspan: … PASS ::` line;
     // self-cleaning (leaves no owned row on the metal card).
-    if crate::fs::battery::ready("K5-lockspan") { k5_lockspan_launcher(); } #[cfg(feature = "nsspan")] nsspan_report(); // K7 WATCH: emit :: NS-SPAN: … :: after K3/K5 drive the sites (newline-neutral inline; knob-off byte-identical)
+    if lane && crate::fs::battery::ready("K5-lockspan") { k5_lockspan_launcher(); } #[cfg(feature = "nsspan")] nsspan_report(); // K7 WATCH: emit :: NS-SPAN: … :: after K3/K5 drive the sites (newline-neutral inline; knob-off byte-identical)
     u7stk!("after:k5_lockspan");
     // K9-PARITY: the mid-staging-failure discard proof — a staged ACL persist that fails PARTWAY leaves no
     // partial-durable row (K3), AND its uncommitted residue can no longer be flushed by a LATER persist's
     // commit (the K9 lens-B residual, now closed in-lane via `with_unafs`'s MOUNT_DISCARD). Its own
     // uncounted `:: K9-parity: … PASS ::` line; self-cleaning (leaves no owned row on the metal card).
-    if crate::fs::battery::ready("K9-parity") { k9_parity_launcher(); }
+    if lane && crate::fs::battery::ready("K9-parity") { k9_parity_launcher(); }
     u7stk!("after:k9_parity");
     // IMAGE_SHA256 code-signing: prove the SHA-256 primitive (FIPS KATs) + that it discriminates program
     // IMAGES, closing the "same 8.3 name = same principal" residual (the loader now mints IMAGE_SHA256). Its
     // own uncounted `:: IMG-SIG: … PASS ::` line; read-only, no disk write.
-    image_sig_selftest();
+    if ram { image_sig_selftest(); }
     u7stk!("after:image_sig");
     // TERM_RING (MIDDEN_CONVERGENCE §3, M2): the terminal-output transport's own witness — the ring
     // refuses exactly the records its drop-NEWEST bound says it must, hands the survivors back in
@@ -16517,37 +16556,37 @@ pub fn u7_launcher(demo_cpu: usize) {
     // the ring against foreign producers for its duration, so it can perturb nothing here; its own
     // uncounted `:: TERMRING: … :: PASS ::` line.
     #[cfg(feature = "witness")]
-    crate::termring::termring_selftest();
+    if ram { crate::termring::termring_selftest(); }
     u7stk!("after:termring");
     // FATDIRS: exercise the new fat.rs directory create/remove seam (create_dir/remove_dir) on the live
     // volume — LAST in the chain (its disk I/O can never perturb the 23 fixtures or the witnesses), fully
     // self-cleaning. Its own uncounted `:: FATDIRS: … PASS ::` line. Unblocks JD7's Orin-panel mkdir/rmdir.
-    if crate::fs::battery::ready("FATDIRS") { fatdirs_launcher(); }
+    if disk && crate::fs::battery::ready("FATDIRS") { fatdirs_launcher(); }
     u7stk!("after:fatdirs");
     // K4-ready: prove the native-attribute projection codec (owner/grants string forms) + the
     // UNAATR1-vs-UNAFS volume-magic discriminator — the deterministic 1:1 mapping K4's migrate-then-delete
     // will use, PINNED + KAT'd ahead of the native unafs mount. Read-only, in-RAM (no disk, no card); its
     // own uncounted `:: K4-ready: … PASS ::` line. LAST in the chain.
-    k4_ready_selftest();
+    if ram { k4_ready_selftest(); }
     u7stk!("after:k4_ready");
     // FATMOVE: exercise the new fat.rs directory-entry rename + cross-directory move seam
     // (rename_entry/move_entry) on the live volume — LAST in the chain (its disk I/O can never
     // perturb the 23 fixtures or the witnesses), fully self-cleaning. Its own uncounted
     // `:: FATMOVE: … PASS ::` line. Unblocks a future jetson `mv` arc (JD10).
-    if crate::fs::battery::ready("FATMOVE") { fatmove_launcher(); }
+    if disk && crate::fs::battery::ready("FATMOVE") { fatmove_launcher(); }
     u7stk!("after:fatmove");
     // CLOCK-3: prove the FAT last-write stamp DERIVES from the unified kernel clock — after a
     // deterministic Manual civil anchor, a freshly created file's on-disk dir-entry date matches the
     // anchor (not the all-zero unset value). Runs LAST in the storage chain (its disk I/O can never
     // perturb the fixtures/witnesses), restores the civil clock to exactly as found, and is fully
     // self-cleaning. Its own uncounted `:: CLOCK3-fat: … PASS ::` line.
-    if crate::fs::battery::ready("CLOCK3-fat") { clock3_fat_launcher(); }
+    if lane && crate::fs::battery::ready("CLOCK3-fat") { clock3_fat_launcher(); }
     u7stk!("after:clock3_fat");
     // BeFS-K3: locate + mount the native unafs partition off the live card and prove the superblock
     // + the read paths (ls/cat byte-verified) + the write seam's bound-check. Read-only by
     // construction — safe here. Its own uncounted `:: K3-mount: … PASS ::` line; an honest skip on
     // media without a unafs partition.
-    crate::fs::unafs::k3_mount_selftest();
+    if ram { crate::fs::unafs::k3_mount_selftest(); }
     u7stk!("after:k3_mount");
     // BeFS-K4: prove the kernel can WRITE the native unafs volume through the single coherent mount,
     // and that the write SURVIVES a genuine remount (create+write -> remount -> byte-verify ->
@@ -16555,7 +16594,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // card is left with only the staged K3 fixtures — runs AFTER k3_mount_selftest so its scratch
     // create/delete never perturbs K3-mount's exact-two-entries `ls`. Its own uncounted
     // `:: K4-write: … PASS ::` line; an honest skip on media without a unafs partition.
-    crate::fs::unafs::k4_write_selftest();
+    if lane { crate::fs::unafs::k4_write_selftest(); }
     u7stk!("after:k4_write");
     // K8a: prove the copy-on-write commit discipline on the live card — root generation advances
     // per mutation, a power cut before the root flip (the autocommit-off crash seam + a genuine
@@ -16563,7 +16602,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // bench counters (CNTPCT ticks + blocks written) are live. Runs AFTER k4_write_selftest,
     // fully self-cleaning (its scratch file is created and deleted inside the witness). Its own
     // uncounted `:: K8a-cow: … PASS ::` line; honest skip on media without a unafs partition.
-    crate::fs::unafs::k8a_cow_selftest();
+    if lane { crate::fs::unafs::k8a_cow_selftest(); }
     u7stk!("after:k8a_cow");
     // K8b: prove retained roots (snapshots) + reclamation on the live card — snapshot the committed
     // tree, overwrite the live file, byte-verify the snapshot's OLD blocks are untouched (never-
@@ -16572,7 +16611,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // power-cut-mid-drain (enqueue-only + genuine remount) converges. Runs AFTER k8a_cow_selftest,
     // fully self-cleaning (its scratch file + snapshots are dropped inside the witness). Its own
     // uncounted `:: K8b-snap: … PASS ::` line; honest skip on media without a unafs partition.
-    crate::fs::unafs::k8b_snap_selftest();
+    if lane { crate::fs::unafs::k8b_snap_selftest(); }
     u7stk!("after:k8b_snap");
     // K8c: prove the snapshot READ path enforces the LIVE object's CURRENT ACL (the "high security"
     // ruling — revocation reaches the past). Owner + grantee read the OLD retained bytes; an impostor
@@ -16580,7 +16619,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // retroactively refuses the snapshot; and a live-deleted object fails closed (no current ACL row)
     // even for its owner. Runs AFTER k8b_snap_selftest, fully self-cleaning. Its own uncounted
     // `:: K8c-snapread: … PASS ::` line; honest skip on media without a unafs partition.
-    crate::fs::unafs::k8c_snapread_selftest();
+    if lane { crate::fs::unafs::k8c_snapread_selftest(); }
     u7stk!("after:k8c_snapread");
     // F2: prove the full mutation set — `rename`, `remove_attribute`, `unlink` — on the live card,
     // each ONE atomic CoW transaction through the single IRQ-masked mount and each durable across a
@@ -16589,60 +16628,60 @@ pub fn u7_launcher(demo_cpu: usize) {
     // Runs AFTER the K8 witnesses so its churn can never perturb their block accounting, and is
     // fully self-cleaning (it creates no directory — the crate has no rmdir). Its own uncounted
     // `:: F2-mutations: … PASS ::` line; honest skip on media without a unafs partition.
-    crate::fs::unafs::f2_mutations_selftest();
+    if lane { crate::fs::unafs::f2_mutations_selftest(); }
     u7stk!("after:f2_mutations");
     // K6: prove the U6 owner/grants ACL round-trips through the native unafs attribute volume (the
     // sidecar's successor) — forward+reverse codec, write+read+clear via the coherent mount. Runs
     // LAST, fully self-cleaning (leaves only the staged K3 fixtures). Its own uncounted
     // `:: K6-migrate: … PASS ::` line; honest skip on media without a unafs partition.
-    if crate::fs::battery::ready("K6-migrate") { k6_migrate_selftest(); }
+    if lane && crate::fs::battery::ready("K6-migrate") { k6_migrate_selftest(); }
     u7stk!("after:k6_migrate");
     // VFS-2 (fold, from commit 76762338): the mount-table WRITE witnesses — a create+write+read-back
     // round-trip through the FAT backend and the native unafs backend. Their own uncounted
     // `:: vfs2-fat: … ::` / `:: vfs2-native: … ::` lines; honest skip when the backing volume is absent.
-    if crate::fs::battery::ready("VFS2-fat") { crate::fs::vfs::vfs2_fat_write_witness(); }
+    if disk && crate::fs::battery::ready("VFS2-fat") { crate::fs::vfs::vfs2_fat_write_witness(); }
     u7stk!("after:vfs2_fat_write");
-    crate::fs::vfs::vfs2_native_write_witness();
-    u7stk!("after:vfs2_native_write"); #[cfg(feature = "witness")] crate::fs::vfs::rmdir_unafs_witness(); // RMDIR-UNAFS (LEDGER SO18) — native directory REMOVAL, the capability VFSROUTE could only refuse. Here, immediately after the native write witness, for that witness's own stated reason: this is the pass that already holds a live writable UnaFS volume reached from a task with a real stack, and this fixture's own `force_remount` drops the shared mount, so it must run AFTER every K8/F2/K6 witness whose block accounting is read off that mount and BEFORE nothing that needs it. Self-cleaning (`k3_mount_selftest` bit5 reds on a leaked fixture). ⚠ LINE-NEUTRAL append: the statement is first and the comment last, so nothing here is commented out, and no new source line moves a `panic::Location` below it in this 20k-line file (LEDGER P7). Body: a FILE-TAIL append in `fs/vfs.rs`. Knob-off the `#[cfg]` erases the statement before MIR.
+    if lane { crate::fs::vfs::vfs2_native_write_witness(); }
+    u7stk!("after:vfs2_native_write"); #[cfg(feature = "witness")] if lane { crate::fs::vfs::rmdir_unafs_witness(); } // RMDIR-UNAFS (LEDGER SO18) — native directory REMOVAL, the capability VFSROUTE could only refuse. Here, immediately after the native write witness, for that witness's own stated reason: this is the pass that already holds a live writable UnaFS volume reached from a task with a real stack, and this fixture's own `force_remount` drops the shared mount, so it must run AFTER every K8/F2/K6 witness whose block accounting is read off that mount and BEFORE nothing that needs it. Self-cleaning (`k3_mount_selftest` bit5 reds on a leaked fixture). ⚠ LINE-NEUTRAL append: the statement is first and the comment last, so nothing here is commented out, and no new source line moves a `panic::Location` below it in this 20k-line file (LEDGER P7). Body: a FILE-TAIL append in `fs/vfs.rs`. Knob-off the `#[cfg]` erases the statement before MIR.
     // VFS-1 (adoption): the routing battery for the seam every path verb now shares — /boot reaches
     // the FAT backend, a bare path reaches native UnaFS, the boundary negatives (/fatty.bin,
     // /usbfoo) stay native, and a read-only backend refuses every mutating verb through the table.
     // Touches no disk except to read; its own uncounted `:: VFS-1: … ::` lines.
-    crate::fs::vfs::vfs1_routing_witness();
+    if ram { crate::fs::vfs::vfs1_routing_witness(); }
     u7stk!("after:vfs1_routing");
     // BANDY-1 M1: the bus v1 subset codec KATs — reply bodies proven byte-compatible with the
     // HOST serializer (tools/bandy-golden captures), native request header+payloads frozen,
     // decode fail-closed at the hard ceiling. Read-only, in-RAM (no disk, no card); its own
     // uncounted `:: BANDY-CODEC: … PASS ::` line. LAST in the chain.
-    crate::bus::bus_codec_selftest();
+    if ram { crate::bus::bus_codec_selftest(); }
     u7stk!("after:bus_codec");
     // BANDY-2 M1: the write-side codec KATs — write/rm/mv request goldens frozen, the typed WRITE
     // [name_len][name][content] payload + empty/at-ceiling content, decode fail-closed. A SIBLING
     // of BANDY-CODEC (the BANDY-1 goldens/witness stay byte-identical). Read-only, in-RAM; its own
     // uncounted `:: BANDY-CODEC2: … PASS ::` line.
-    crate::bus::bus_codec2_selftest(); crate::bus::attr::selftest(); // ATTRSURF: the attribute-verb goldens beside BANDY-2's.
+    if ram { crate::bus::bus_codec2_selftest(); crate::bus::attr::selftest(); } // ATTRSURF: the attribute-verb goldens beside BANDY-2's.
     u7stk!("after:bus_codec2");
     // BANDY-1 M5 (verdict C): the stamping witness — caller-supplied principal rejected, replies
     // stamped with the reserved kernel kind (fail-closed everywhere a grantee/owner can appear),
     // bounded per-ASID mailboxes, gen fence. Drives the PRODUCTION sys_msend_for path with
     // scratch identities; one read-only ls mount, no disk write. Its own uncounted
     // `:: BANDY-STAMP: … PASS ::` line.
-    if crate::fs::battery::ready("BANDY-STAMP") { bandy_stamp_check(); }
+    if ram && crate::fs::battery::ready("BANDY-STAMP") { bandy_stamp_check(); }
     u7stk!("after:bandy_stamp");
     // BANDY-2 lens-2 fix witness: bus write-TRUNCATE preserves grants (the direct twin mutates in
     // place and never touches the grant table — the bus must reach the same state). Drives the
     // production sys_msend_for path with scratch identities; creates + self-cleans GRNT.BIN. Its
     // own uncounted `:: BANDY-GRANT: … PASS ::` line.
-    if crate::fs::battery::ready("BANDY-GRANT") { bandy_grant_check(); }
+    if disk && crate::fs::battery::ready("BANDY-GRANT") { bandy_grant_check(); }
     u7stk!("after:bandy_grant");
     // BANDY-1 M4/M5: the round-trip + equivalence witnesses through the REAL midden program
     // (program #3, Peter's E verdict) — ls/cat/cp parsed at EL0 into typed frames, kernel-
     // fulfilled under the stamped principal; denial equivalence (bus vs direct syscall,
     // byte-same errno) proven at EL0. Self-cleaning; its own uncounted `:: BANDY-RT: … ::`
     // + `:: BANDY-EQ: … ::` lines. LAST in the chain.
-    if crate::fs::battery::ready("BANDY-RT") { bandy_rt_launcher(demo_cpu); }
-    u7stk!("after:bandy_rt"); #[cfg(feature = "witness")] if crate::fs::battery::ready("DIRNS") { dirns_witness(); } if crate::fs::battery::ready("STOR2-MV") { stor2_mv_launcher(demo_cpu); } #[cfg(feature = "witness")] if crate::fs::battery::ready("LFNMV") { lfnmv_launcher(); } // LFNMV (B202): the long-name verdict, straight after the program that measured SYS_RENAME's half of it. STOR-2 (B185): the aarch64 SYS_RENAME witness, AFTER DIRNS so DIRNS keeps its measured dead-last position relative to every fixture it could contend with, and nothing waits on either. DIRNS (LEDGER SO20): the EL0 path-open proof, appended to this statement so no source line moves below it (LEDGER P7). It rides DEAD LAST, after BANDY, and that placement was MEASURED not chosen: parked mid-chain beside RMDIR it cost the leg three witnesses across two runs (ERET-SCRUB first-entry, U6b, the u7fix park margin) and ~5 300 guest lines of the 300 s wall, while the base leg was 126/126 — its FAT directory I/O was contending for the EL0 volume's mount loan and for wall time with fixtures that were still running. Nothing in the chain waits on it here, so the only thing it can now delay is the end of the boot. Self-cleaning at both ends; takes its own `fat::mount()`. Knob-off the `#[cfg]` erases the statement before MIR.
-    crate::fs::battery::close();
+    if disk && crate::fs::battery::ready("BANDY-RT") { bandy_rt_launcher(demo_cpu); }
+    u7stk!("after:bandy_rt"); #[cfg(feature = "witness")] if disk && crate::fs::battery::ready("DIRNS") { dirns_witness(); } if disk && crate::fs::battery::ready("STOR2-MV") { stor2_mv_launcher(demo_cpu); } #[cfg(feature = "witness")] if disk && crate::fs::battery::ready("LFNMV") { lfnmv_launcher(); } // LFNMV (B202): the long-name verdict, straight after the program that measured SYS_RENAME's half of it. STOR-2 (B185): the aarch64 SYS_RENAME witness, AFTER DIRNS so DIRNS keeps its measured dead-last position relative to every fixture it could contend with, and nothing waits on either. DIRNS (LEDGER SO20): the EL0 path-open proof, appended to this statement so no source line moves below it (LEDGER P7). It rides DEAD LAST, after BANDY, and that placement was MEASURED not chosen: parked mid-chain beside RMDIR it cost the leg three witnesses across two runs (ERET-SCRUB first-entry, U6b, the u7fix park margin) and ~5 300 guest lines of the 300 s wall, while the base leg was 126/126 — its FAT directory I/O was contending for the EL0 volume's mount loan and for wall time with fixtures that were still running. Nothing in the chain waits on it here, so the only thing it can now delay is the end of the boot. Self-cleaning at both ends; takes its own `fat::mount()`. Knob-off the `#[cfg]` erases the statement before MIR.
+    if disk { crate::fs::battery::close(); } // only what opened it: the quiet boot leaves it for `tests cardladder`
 }
 
 /// F2 M3 witness worker — the `demo_cpu` half of the cross-core FAT_MUTATION stress. `fn(usize)` for

@@ -3146,7 +3146,9 @@ fn sdw_verdict(
 /// CMD8 identification failure: a first armed flight against a card nobody has characterised, with
 /// an address computation nobody has exercised, has no independent witness to disagree with it.
 fn write_selftest(num_blocks: u64) {
-    let armed = cfg!(feature = "sdw");
+    // INSTALLDEMOARM (SR10303): `sdw` is the DRIVER's write path and is on every shipped x86 image; it is not a person
+    // asking for a test write on whatever card is seated. Without a `TestLane` this is the DRYRUN ladder (reads only).
+    let armed = cfg!(feature = "sdw") && crate::census::test_lane().is_some();
 
     // Card identity and the two static gates, copied out from under the lock so the ladder below
     // holds nothing while it issues bounded commands.

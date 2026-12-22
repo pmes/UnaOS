@@ -4111,7 +4111,7 @@ pub fn probe_once() {
     if crate::drivers::block::info().is_none() {
         return; // storage not brought up yet
     }
-    PROBED.store(true, Ordering::Relaxed); #[cfg(feature = "witness")] fatlfn_witness_once(); #[cfg(feature = "witness")] crate::tests::register("replace", replace::fixture::run); /* FATREPLACE (SR10253): `tests replace` on the pass with a live FAT volume (run here under tests-at-boot) */ // FATLFN: the long-name create fixture rides this one-shot — the only pass in this file that has what it needs (a live block device, a task stack, no driver lock held) and the one the x86 DEFAULT lane reaches. BEFORE the listing below, not after, so its scratch directory is created and torn down before `read_root` counts anything and the printed census is byte-for-byte what it was. ⚠ cfg FOLDED ONTO THE STATEMENT: `probe_once` is compiled into every build while the fixture is `witness`-gated.
+    PROBED.store(true, Ordering::Relaxed); #[cfg(feature = "witness")] crate::tests::register("fatlfn", fatlfn_witness_once); #[cfg(feature = "witness")] crate::tests::register("replace", replace::fixture::run); /* FATREPLACE (SR10253): `tests replace` on the pass with a live FAT volume (run here under tests-at-boot) */ // FATLFN: the long-name create fixture rides this one-shot — the only pass in this file that has what it needs (a live block device, a task stack, no driver lock held) and the one the x86 DEFAULT lane reaches. BEFORE the listing below, not after, so its scratch directory is created and torn down before `read_root` counts anything and the printed census is byte-for-byte what it was. ⚠ cfg FOLDED ONTO THE STATEMENT: `probe_once` is compiled into every build while the fixture is `witness`-gated.
 
     match mount() {
         Ok(fs) => {
@@ -6190,10 +6190,9 @@ fn fatlfn_run(fs: &FatFs) -> Result<String, FatError> {
 ///     scan directly.
 #[cfg(feature = "witness")]
 pub fn fatlfn_witness_once() {
+    // INSTALLDEMOARM (SR10303): registered by `probe_once` (which holds the storage check), so an image without
+    // `tests-at-boot` writes nothing here at boot; it wrote its scratch folder on every `witness` boot. `tests fatlfn`.
     static DONE: AtomicBool = AtomicBool::new(false);
-    if crate::drivers::block::info().is_none() {
-        return; // storage not up yet — `probe_once` has not latched either, so this retries with it
-    }
     if DONE.swap(true, Ordering::Relaxed) {
         return;
     }
