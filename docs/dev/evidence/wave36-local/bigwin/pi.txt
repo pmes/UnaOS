@@ -1,3 +1,6 @@
+# Pi image (./arroyo kernel8, then qemu-system-aarch64 -machine raspi4b by hand, 300 s, SD card image), tree f331985b8. kernel8 rc=1: its artifact check, after the image.
+:: EL0: window verbs — create/present/present_rows/move/close witness=0xfffff surface=128x128 checksum=0xfabe809492cf2325 :: PASS ::
+# earlier:
 # Pi image (./arroyo kernel8, then qemu-system-aarch64 -machine raspi4b, 300 s, SD card image), 686e3db05 less on_panel. kernel8 rc=1: its artifact check, after the image.
 [wc-a] create win=3 asid=0x1 surf=320x200 stride=1280 scale=1x at (216,46) z=4
 [wc-d] verify win=3 surf=320x200 band=none scale=1x at (216,46) panel=640x480 checked=64000 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 nonzero=64000 occluded=0 occ=0/0 cksum=0x978ab28d977d8325 first=none fills=7->7 fact=0/0 desk=9->9 dact=0/0 stable=yes -> PASS

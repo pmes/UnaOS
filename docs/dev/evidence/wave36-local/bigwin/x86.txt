@@ -1,14 +1,17 @@
-# x86 wc lane, UNAOS_WC=1 UNAOS_FACET=1 UNAOS_QUARRY=1 UNAOS_FTDIRX=1 UNAOS_QEMU_FULL=1 ./arroyo test 420, tree 686e3db05, whole wall. Lane rc=1 (FAIL lines of other fixtures, listed at the end).
+# x86 wc lane, UNAOS_WC=1 UNAOS_FACET=1 UNAOS_QUARRY=1 UNAOS_FTDIRX=1 UNAOS_QEMU_FULL=1 ./arroyo test 420, tree f331985b8, whole wall. Lane rc=1 (FAIL lines of other fixtures, at the end).
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,quarry,facet,sdwrite,ftdirx[0m
 :: WINRESIZE: zones=8 strip=true min=160x64 drags=4 clamped=2 drag=true clamp=true minstop=true aspect=true keys=true past=true cursor=ok cursor_shapes=10 -> PASS ::
 :: wc-x86: SYS_WIN_CREATE2 slot=0 win=0 rslot=125 1280x690 flags=0x0 wm_id=2 ::
 :: wc-x86: SYS_WIN_CREATE2 slot=0 win=0 rslot=125 1200x603 flags=0x1 wm_id=2 ::
-[mem] REFUSED name=bg-user slot=0 what=surface 1280x690 pool=frames ask_kb=4096 held_kb=360 room_kb=1024 free_kb=683668 reason=cap n=1 (R90)
 :: wc-x86: SYS_WIN_CREATE2 slot=0 win=0 rslot=125 1280x690 flags=0x0 wm_id=2 ::
 :: wc-x86: SYS_WIN_CREATE2 slot=0 win=0 rslot=125 1200x603 flags=0x1 wm_id=2 ::
-:: RING-3 FAULT: task 'bg-user' KILLED — vec=14 err=0x6 rip=0x100002012c0 cr2=0x10040400000 seg=none ::
-:: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=2 refuse=ok guard=ok quiet=ok inflight=ok leaked_kb=0 -> PASS ::
+:: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=2 refuse=ok guard=ok quiet=ok inflight=ok edge=ok leaked_kb=0 -> PASS ::
 :: VUGPROBE: shadow-drive win=2 tries=8 paced=1 coalesced=1 shadow=true lost=false bound=coalesced>=1,shadow :: PASS ::
 :: MEMROOM: cap=ok global=ok second=ok kdf=- read=- oom=ok elf=ok list=ok vol=fat:ok,unafs:- query=ok kill=ok leaked_kb=0 drift=0 cards=3 pool=frames -> PASS ::
+# [wc-d] verify verdicts: FAIL 2; PASS 41; SKIP (no memory for 8x8 source snapshot) 4 (39 FAIL at 686e3db05, same lane)
+# The FAILs that remain:
+[wc-d] verify win=5 surf=720x480 band=none scale=1x at (325,207) panel=1280x800 checked=345600 bad_cache=208 bad_ram=0 ram_indep=no moved=208 sprite_px=0 edge=1674 nonzero=345600 occluded=0 occ=0/0 cksum=0xfc4e4dc22cf3a385 first=(1040,456) got=0xbcbec2 want=0xffffff fills=166->166 fact=0/0 desk=11->11 dact=0/0 -> FAIL
+[wc-d] verify win=3 surf=765x480 band=none scale=1x at (257,156) panel=1280x800 checked=367200 bad_cache=46206 bad_ram=50203 ram_indep=no moved=3997 sprite_px=0 edge=1723 nonzero=366988 occluded=0 occ=0/0 cksum=0x0f006e202192f01b first=(498,213) got=0xffffff want=0xf5f7fb fills=217->217 fact=0/0 desk=19->19 dact=0/0 -> FAIL
 # FAIL lines by fixture:
       1 APPMENU2:
       1 BATTERY:
@@ -35,14 +38,10 @@
       1 SCROLLVIEW:
       1 SETTINGS-USERS:
       1 SETTINGS:
-      1 SETTINGSMAP:
       1 SHIMMERIDLE:
       1 SOFTY:
       1 STARTSCENE:
       1 TEXTSCALE:
       1 VEILCOST:
       1 VERDICTS:
-     39 [wc-d] verify
       1 selftest
-   kernel features: witness,quarry,facet,ehcihid,kbdwit,sdwrite,sdw,sdhcblk,tests-at-boot,census,wc,smolnet,ftdirx
-⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,quarry,facet,sdwrite,ftdirx

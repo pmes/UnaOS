@@ -1,3 +1,51 @@
+# ISOLATED REDS on f331985b8, x86 wc lane, 300 s wall each, mutations at the end of this block.
+## inflight: the in-flight count ignored in `leave` and `reap_one`: inflight= is the only field that changed.
+:: WINRESIZE: zones=8 strip=true min=160x64 drags=4 clamped=2 drag=true clamp=true minstop=true aspect=true keys=true past=true cursor=ok cursor_shapes=10 -> PASS ::
+:: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=1 refuse=ok guard=ok quiet=ok inflight=fail(freed-while-pinned) edge=ok leaked_kb=0 -> FAIL ::
+# [wc-d] verify verdicts: FAIL 3; LIVE (unverifiable) 1; PASS 43; SKIP (no memory for 8x8 source snapshot) 4
+[wc-d] verify win=2 surf=765x480 band=none scale=1x at (257,156) panel=1280x800 checked=367200 bad_cache=21552 bad_ram=32651 ram_indep=no moved=12317 sprite_px=0 edge=1723 nonzero=366988 occluded=0 occ=0/0 cksum=0x2d178fa1eac6cfd4 first=(261,204) got=0xf5f7fb want=0xc0ccef fills=191->191 fact=0/0 desk=23->23 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=1280x690 band=none scale=1x at (0,34) panel=1280x800 checked=883200 bad_cache=0 bad_ram=75980 ram_indep=no moved=0 sprite_px=0 edge=2658 nonzero=883200 occluded=0 occ=0/0 cksum=0x1103f2484f14cb25 first=(1220,100) got=0x2d2b55 want=0x3060d2 fills=506->506 fact=0/0 desk=57->58 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=765x480 band=none scale=1x at (257,139) panel=1280x800 checked=367200 bad_cache=14491 bad_ram=27479 ram_indep=no moved=30799 sprite_px=0 edge=1723 nonzero=366988 occluded=0 occ=0/0 cksum=0x50bb0baf1b97a399 first=(630,247) got=0xffffff want=0xb9c6cf fills=631->631 fact=0/0 desk=89->90 dact=0/0 -> FAIL
+## sweep: three mutations, three fields: no sweep at slot teardown -> leaked_kb=; the drawn scale never steps -> WINRESIZE past=; on_panel does nothing -> edge=. None of the three code paths feeds another of these fields.
+:: WINRESIZE: zones=8 strip=true min=160x64 drags=4 clamped=2 drag=true clamp=true minstop=true aspect=true keys=true past=false cursor=ok cursor_shapes=10 -> FAIL ::
+[mem] leak slot=0 held_kb=4096 (R90)
+:: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=1 refuse=ok guard=ok quiet=ok inflight=ok edge=fail leaked_kb=4096 -> FAIL ::
+# [wc-d] verify verdicts: FAIL 2; LIVE (unverifiable) 2; PASS 41; SKIP (no memory for 8x8 source snapshot) 4
+[wc-d] verify win=3 surf=765x480 band=none scale=1x at (257,156) panel=1280x800 checked=367200 bad_cache=19309 bad_ram=19989 ram_indep=no moved=12871 sprite_px=0 edge=1723 nonzero=366988 occluded=0 occ=0/0 cksum=0xc3f7e97d8c51163b first=(501,381) got=0xf2f2f2 want=0xffffff fills=291->291 fact=0/0 desk=39->39 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=765x480 band=none scale=1x at (257,139) panel=1280x800 checked=367200 bad_cache=10940 bad_ram=11131 ram_indep=no moved=191 sprite_px=0 edge=1723 nonzero=366988 occluded=0 occ=0/0 cksum=0x0c7c79c02a76b7a5 first=(261,141) got=0xf5f7fb want=0xdcdee2 fills=690->690 fact=0/0 desk=99->100 dact=0/0 -> FAIL
+## pixel: one magenta pixel at content (1, 1) of every CREATE2 row, inside the edge column.
+:: WINRESIZE: zones=8 strip=true min=160x64 drags=4 clamped=2 drag=true clamp=true minstop=true aspect=true keys=true past=true cursor=ok cursor_shapes=10 -> PASS ::
+:: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=2 refuse=ok guard=ok quiet=ok inflight=ok edge=ok leaked_kb=0 -> PASS ::
+# [wc-d] verify verdicts: FAIL 6; LIVE (unverifiable) 1; PASS 40; SKIP (no memory for 8x8 source snapshot) 4
+[wc-d] verify win=6 surf=720x480 band=none scale=1x at (325,207) panel=1280x800 checked=345600 bad_cache=0 bad_ram=48 ram_indep=no moved=48 sprite_px=0 edge=1674 nonzero=345600 occluded=0 occ=0/0 cksum=0x3a776d38c99a9325 first=(1040,624) got=0xbcbec2 want=0xffffff fills=221->221 fact=0/0 desk=21->21 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=765x480 band=none scale=1x at (257,156) panel=1280x800 checked=367200 bad_cache=0 bad_ram=13 ram_indep=no moved=18167 sprite_px=0 edge=1723 nonzero=366988 occluded=0 occ=0/0 cksum=0x787c5ac8bdb76061 first=(286,165) got=0xf1f3f7 want=0xf5f7fb fills=247->247 fact=0/0 desk=28->28 dact=0/0 -> FAIL
+[wc-d] verify win=3 surf=765x480 band=none scale=1x at (257,156) panel=1280x800 checked=367200 bad_cache=15530 bad_ram=10172 ram_indep=no moved=26812 sprite_px=0 edge=1723 nonzero=366988 occluded=0 occ=0/0 cksum=0xc8297e15ec06f194 first=(825,387) got=0x515254 want=0xffffff fills=270->270 fact=0/0 desk=37->37 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=1280x690 band=none scale=1x at (0,34) panel=1280x800 checked=883200 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2658 nonzero=883200 occluded=0 occ=0/0 cksum=0x1103f2484f14cb25 first=(1,35) got=0xff00ff want=0x306091 fills=363->363 fact=0/0 desk=48->48 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=1200x603 band=none scale=1x at (12,87) panel=1280x800 checked=723600 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2404 nonzero=723600 occluded=0 occ=0/0 cksum=0xcd1d57a7f4201fa5 first=(13,88) got=0xff00ff want=0x906031 fills=373->373 fact=0/0 desk=51->51 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=128x128 band=none scale=2x at (12,131) panel=1280x800 checked=65536 bad_cache=1682 bad_ram=1682 ram_indep=no moved=496 sprite_px=0 edge=766 nonzero=65536 occluded=0 occ=0/0 cksum=0xf9acc1e22e3cbb15 first=(266,133) got=0x141a20 want=0x3a4a5a fills=403->403 fact=0/0 desk=58->58 dact=0/0 -> FAIL
+# In `pixel` the first pass over the 1280x690 window excused the planted pixel as occluded (occluded=1, PASS); the next two passes over CREATE2 windows are red with bad=1 at content (1, 1).
+# FAIL lines without the planted colour are the residual of the QUEUE row (a surface or window changing during the read).
+# isolated go-red, applied to a committed tree and undone with `git checkout -- unaos`
+import sys
+B='/home/pmes/src/github.com/pmes/exec/platform/unaos/crates/kernel/src/'
+def ed(p,subs):
+    s=open(B+p).read()
+    for a,b in subs:
+        assert s.count(a)==1,(p,a[:90],s.count(a)); s=s.replace(a,b)
+    open(B+p,'w').write(s)
+W='video/wm.rs'
+m=sys.argv[1]
+if m=='inflight':   # the in-flight count ignored, in the free and in the reap
+    ed(W,[("== RETIRED && blit_quiet_for(r) && r.inflight.load(Ordering::Acquire) == 0 &&","== RETIRED && blit_quiet_for(r) &&"),
+          ("blit_quiet_for(r) && r.inflight.load(Ordering::Acquire) == 0 && acked","blit_quiet_for(r) && acked")])
+elif m=='sweep':    # three mutations, three fields: leaked_kb= (no sweep at teardown), past= (the scale never steps), edge= (on_panel does nothing)
+    ed('arch/x86_64/syscall.rs',[("    crate::video::wm::surface::sweep(s); // BIGWIN","    // MUT sweep")])
+    ed(W,[("r.scale = if past && magnifies(r) {","r.scale = if false && past && magnifies(r) {"),
+          ("fn on_panel(r: &mut Window, pw: usize, ph: usize) {\n","fn on_panel(r: &mut Window, pw: usize, ph: usize) {\n    if pw != 0 { return; } // MUT\n")])
+elif m=='pixel':    # one wrong pixel at content (1, 1) of a CREATE2 row, next to the edge's column
+    ed(W,[("self::desktop::edge_paint(dst, r, ox, oy); }","self::desktop::edge_paint(dst, r, ox, oy); if r.run != 0 && r.x + 1 >= ox && r.y + 1 >= oy && r.y + 1 - oy < dst.info().height { dst.put_pixel(r.x + 1 - ox, r.y + 1 - oy, 0x00FF_00FF); } }")])
+
+# ---- the earlier combined run, 686e3db05 (inflight= and leaked_kb= not attributable in it)
 # One mutated x86 wc run (300 s): no zeroing; quiet always true; in-flight count ignored; CREATE2 rows exempt from the pacer; the surface cap ignored; the guard granule mapped; the replaced run not freed at the present; no sweep at slot teardown. The [mem] leak lines are the last one's.
 [mem] leak slot=0 held_kb=8192 (R90)
 [mem] leak slot=0 held_kb=4096 (R90)
