@@ -369,6 +369,14 @@ fn make_account(name: &str, pw: &Option<List<u8>>, admin: &str) -> Result<To, Ke
     }
 }
 
+/// The last write for a new account failed: take the account away again, so that the same thing can be asked again (its
+/// name would be taken). When that fails too, the account stands without the files, and the person is told what to do.
+fn unmake(to: &To, why: KeptNo) -> KeptNo {
+    let r = users::delete_user(to.name.as_bytes());
+    serial_println!("[heldhome] new account={} last write failed reason={} account_removed={}", to.name, why.reason(), r.is_ok());
+    if r.is_ok() { KeptNo::Undone } else { KeptNo::AccountOnly }
+}
+
 /// The sentence for a finished choice.
 fn done(choice: &Choice, to: &To, folder: &str) -> Text {
     match choice {
@@ -591,10 +599,6 @@ fn native_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Te
         to = make_account(n, pw, admin)?;
     }
     // 6. asked again, then ONE commit: the receiver's row and the new place
-    to.still(admin)?;
-    if cut(CUT_FINAL) {
-        return Err(KeptNo::Unfinished);
-    }
     let mut kv: List<(String, Option<AttributeValue>)> = alloc::vec![(String::from("owner"), Some(AttributeValue::String(to.principal())))];
     kv.extend([KEY_NAME, KEY_ROW, KEY_UID, KEY_STORE, KEY_TIME].map(|k| (String::from(k), None)));
     if let Choice::Trash = choice {
@@ -603,11 +607,20 @@ fn native_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Te
         kv.push((String::from(ATTR_KEY_TRASH_TIME), Some(AttributeValue::Int(crate::clock::unix_now().unwrap_or(0) as i64))));
         kv.push((String::from(ATTR_KEY_TRASH_BY), Some(AttributeValue::String(to.name.clone()))));
     }
-    crate::fs::unafs::relabel_move(&at, Some(&dst), &kv).map_err(|e| match e {
-        "exists" => KeptNo::NameTaken,
-        "write" => KeptNo::Full,
-        _ => KeptNo::Busy,
-    })?;
+    let last = || -> Result<(), KeptNo> {
+        to.still(admin)?;
+        if cut(CUT_FINAL) {
+            return Err(KeptNo::Unfinished);
+        }
+        crate::fs::unafs::relabel_move(&at, Some(&dst), &kv).map_err(|e| match e {
+            "exists" => KeptNo::NameTaken,
+            "write" => KeptNo::Full,
+            _ => KeptNo::Busy,
+        })
+    };
+    if let Err(e) = last() {
+        return Err(if matches!(choice, Choice::New(..)) { unmake(&to, e) } else { e });
+    }
     serial_println!("[heldhome] moved from={} to={} owner={} items={} bytes={} commits=1", at, dst, to.principal(), items, bytes);
     if let Choice::Trash = choice {
         crate::fs::trash::changed();
@@ -820,11 +833,29 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
             to.name.clone()
         }
         Choice::New(n, pw) => {
-            fat_settings_aside(&fs, top)?;
             to = make_account(n, pw, admin)?;
-            to.still(admin)?;
-            users::homeuid_bind(&fs, &to.name, to.uid).map_err(|_| KeptNo::Busy)?;
-            fs.rename_entry(home, &k.leaf, &to.name).map_err(fat_no)?;
+            let mut settings: Option<Text> = None;
+            let mut last = || -> Result<(), KeptNo> {
+                to.still(admin)?;
+                settings = fat_settings_aside(&fs, top)?;
+                users::homeuid_bind(&fs, &to.name, to.uid).map_err(|_| KeptNo::Busy)?;
+                if cut(CUT_FINAL) {
+                    return Err(KeptNo::Unfinished);
+                }
+                fs.rename_entry(home, &k.leaf, &to.name).map(|_| ()).map_err(fat_no)
+            };
+            if let Err(e) = last() {
+                // a rename that answered with an error may still have landed: then the restore is done
+                if !fs.locate_in_dir(home, &to.name).is_ok_and(|(d, _, _)| d.is_dir && d.first_cluster() == top) {
+                    if let Some(s) = settings {
+                        if fs.rename_entry(top, &s, "SETTINGS").is_err() {
+                            serial_println!("[heldhome] settings NOT put back folder={} name={}", k.leaf, s);
+                        }
+                    }
+                    users::homeuid_unbind(&fs, &to.name);
+                    return Err(unmake(&to, e));
+                }
+            }
             users::held_rec_drop(&fs, &k.leaf);
             to.name.clone()
         }
@@ -853,16 +884,18 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
     Ok(done(choice, &to, &leaf))
 }
 
-/// [`native_settings_aside`]'s FAT twin: `SETTINGS` in the folder at `top` becomes `SETTINGS.OLD`.
-fn fat_settings_aside(fs: &FatFs, top: u32) -> Result<(), KeptNo> {
+/// [`native_settings_aside`]'s FAT twin: `SETTINGS` in the folder at `top` becomes `SETTINGS.OLD`. The name it took, if
+/// there was one.
+fn fat_settings_aside(fs: &FatFs, top: u32) -> Result<Option<Text>, KeptNo> {
     use crate::fs::fat::FatError;
     match fs.locate_in_dir(top, "settings") {
-        Err(FatError::NotFound) => return Ok(()),
+        Err(FatError::NotFound) => return Ok(None),
         Ok(_) => {}
         Err(e) => return Err(fat_no(e)),
     }
     let to = (0..100).map(|n| if n == 0 { Text::from("SETTINGS.OLD") } else { alloc::format!("SETTINGS.O{:02}", n) }).find(|l| matches!(fs.locate_in_dir(top, l), Err(FatError::NotFound))).ok_or(KeptNo::NameTaken)?;
-    fs.rename_entry(top, "settings", &to).map(|_| ()).map_err(fat_no)
+    fs.rename_entry(top, "settings", &to).map_err(fat_no)?;
+    Ok(Some(to))
 }
 
 const JOURNAL: &str = "$MOVE";

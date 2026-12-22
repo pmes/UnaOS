@@ -1231,10 +1231,14 @@ pub enum KeptNo {
     HomeClosed,
     /// The change was begun and its end is not known: it is finished or undone at the next start.
     Unfinished,
+    /// New Account: the last write failed after the account was made, and the account was taken away again.
+    Undone,
+    /// The same, but the account could not be taken away: it stands, empty, and Give finishes the restore.
+    AccountOnly,
 }
 
 impl KeptNo {
-    pub const ALL: [KeptNo; 14] = [KeptNo::NotAdmin, KeptNo::Running, KeptNo::Gone, KeptNo::NotOffered, KeptNo::InUse, KeptNo::Damaged, KeptNo::Full, KeptNo::ReadOnly, KeptNo::Busy, KeptNo::NameTaken, KeptNo::NoRoom, KeptNo::NoSuchAccount, KeptNo::HomeClosed, KeptNo::Unfinished];
+    pub const ALL: [KeptNo; 16] = [KeptNo::NotAdmin, KeptNo::Running, KeptNo::Gone, KeptNo::NotOffered, KeptNo::InUse, KeptNo::Damaged, KeptNo::Full, KeptNo::ReadOnly, KeptNo::Busy, KeptNo::NameTaken, KeptNo::NoRoom, KeptNo::NoSuchAccount, KeptNo::HomeClosed, KeptNo::Unfinished, KeptNo::Undone, KeptNo::AccountOnly];
     pub fn words(self) -> &'static str {
         match self {
             KeptNo::NotAdmin => "Only an administrator can do this.",
@@ -1251,6 +1255,8 @@ impl KeptNo {
             KeptNo::NoSuchAccount => "There is no account of that name.",
             KeptNo::HomeClosed => "The home folder of that account is closed.",
             KeptNo::Unfinished => "The move was not finished. Restart to finish it.",
+            KeptNo::Undone => "The files could not be moved. No account was made. Try again.",
+            KeptNo::AccountOnly => "The account was made, but the files were not moved. Use Give.",
         }
     }
     pub fn reason(self) -> &'static str {
@@ -1269,6 +1275,8 @@ impl KeptNo {
             KeptNo::NoSuchAccount => "no-such-account",
             KeptNo::HomeClosed => "home-closed",
             KeptNo::Unfinished => "unfinished",
+            KeptNo::Undone => "undone",
+            KeptNo::AccountOnly => "account-only",
         }
     }
 }

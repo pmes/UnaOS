@@ -4889,6 +4889,13 @@ pub(super) fn homeuid_bind(fs: &FatFs, name: &str, uid: u32) -> Result<(), Users
     homeuid_write(fs, name, uid)
 }
 
+/// Drop `name`'s home record (a restore that was undone).
+pub(super) fn homeuid_unbind(fs: &FatFs, name: &str) {
+    if let Ok(Some(fc)) = homeuid_fc(fs, false) {
+        fat_drop_in(fs, fc, &homeuid_leaf(name));
+    }
+}
+
 /// Remove file `leaf` of the kernel's directory `fc`, if it is there.
 pub(super) fn fat_drop_in(fs: &FatFs, fc: u32, leaf: &str) {
     if let Ok((de, l, o)) = fs.locate_in_dir(fc, leaf) {
