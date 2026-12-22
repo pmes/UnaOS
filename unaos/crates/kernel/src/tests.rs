@@ -3403,12 +3403,12 @@ fn lock2_unlocked(l: (crate::video::wm::WinId, bool)) -> (bool, Option<u64>) {
 // AUDIOMIX (rmbp-ledger B731) — TAIL-APPENDED. `tests audiomix`: the mixer (`audio/mixer.rs`) mixes a 440 and a 660 Hz
 // source for 1 s into the sink's period stream (an offline `Mix`, the speaker untouched), read back FFT-free: zero
 // crossings and peaks show both tones, a half gain and master level 8 halve the peak, mute is silence.
-// `:: AUDIOMIX: sources=2 mixed=ok underruns=0 mute=ok -> PASS|FAIL ::`; a kernel with no audio path says SKIP.
+// `:: AUDIOMIX: sources=2 mixed=ok underruns=0 mute=ok retry=ok -> PASS|FAIL ::`; a kernel with no audio path says SKIP.
 fn audiomix_selftest() {
     #[cfg(any(feature = "uvc", feature = "hda-tone"))]
     crate::audio::mixer::selftest();
     #[cfg(not(any(feature = "uvc", feature = "hda-tone")))]
-    serial_println!(":: AUDIOMIX: sources=0 mixed=- underruns=0 mute=- -> SKIP reason=no-audio-path ::");
+    serial_println!(":: AUDIOMIX: sources=0 mixed=- underruns=0 mute=- retry=- -> SKIP reason=no-audio-path ::");
 }
 
 // STAGEWINDOW (rmbp-ledger B733, BP-boot-17, BP-bar-8) — TAIL-APPENDED, the body of `tests kelfstage`'s cut leg. THE

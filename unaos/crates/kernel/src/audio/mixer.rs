@@ -37,7 +37,7 @@
 //! Wire: `[audio] mix open id= name= rate= ch= bits= gain=` · `[audio] mix sink=<usb|hda> -> ok|refused=<why>` ·
 //! `[audio] close handle= pid= reason= frames= underruns=` · `[audio] source=<player|video|alert> sink=<hda|usb|bt|none>
 //! frames=<n> underruns=<n>` (a kernel source's close) · `[audio] mix sources=<n> period_us=<n> underruns=<n>
-//! master=<n>` · `:: AUDIOMIX: sources=2 mixed=ok underruns=0 mute=ok -> PASS ::` (`tests audiomix`, [`selftest`]).
+//! master=<n>` · `:: AUDIOMIX: sources=2 mixed=ok underruns=0 mute=ok retry=ok -> PASS ::` (`tests audiomix`, [`selftest`]).
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -906,9 +906,12 @@ fn run(tones: &[(u32, u16)], master_q8: u16, mute: bool) -> (Vec<i16>, u32, usiz
 }
 
 /// `tests audiomix`: a 440 and a 660 Hz source for 1 s each alone and together; the sink's period stream read back.
-/// Both present = the sum's zero crossings sit strictly between the two tones' own (880 and 1320 a second) and its
-/// peak exceeds 1.5x one tone's; gain = a half-gain 440 peaks at half; master = level 8 halves it; mute = silence.
+/// Both present = the sum crosses zero 1320 times a second and its peak exceeds 1.5x one tone's (AUDIOMIXZC: two equal
+/// tones sum to 2 sin(2 pi 550 t) cos(2 pi 110 t), 1100 + 220 crossings, never a number between the tones' own 880 and
+/// 1320; a lone 660 crosses as often, and the peak tells the two apart); gain = a half-gain 440 peaks at half; master =
+/// level 8 halves it; mute = silence; retry = [`retry_kat`], its own word.
 pub fn selftest() {
+    let retry = retry_kat();
     let (a, ua, _, xa) = run(&[(440, UNITY)], UNITY, false);
     let (b, ub, _, xb) = run(&[(660, UNITY)], UNITY, false);
     let (ab, uab, n, xab) = run(&[(440, UNITY), (660, UNITY)], UNITY, false);
@@ -918,7 +921,7 @@ pub fn selftest() {
     let (za, zb, zab) = (crossings(&a), crossings(&b), crossings(&ab));
     let (pa, pab, ph, p8) = (peak(&a), peak(&ab), peak(&half), peak(&lv8));
     let near = |x: i32, want: i32| (x - want).abs() <= want / 50 + 2;
-    let freq_ok = za.abs_diff(880) <= 4 && zb.abs_diff(1320) <= 4 && zab > za + 4 && zab + 4 < zb;
+    let freq_ok = za.abs_diff(880) <= 4 && zb.abs_diff(1320) <= 4 && zab.abs_diff(1320) <= 4;
     let both_ok = freq_ok && pab * 2 > pa * 3;
     let gain_ok = near(ph, pa / 2) && near(p8, pa / 2);
     let exact = xa && xb && xab && xh && x8 && xm;
@@ -927,9 +930,9 @@ pub fn selftest() {
     let under = ua + ub + uab + uh + u8_ + um;
     serial_println!("[audio] mix test zc_440={} zc_660={} zc_mix={} peak_440={} peak_mix={} peak_gain_half={} peak_master8={} exact={}", za, zb, zab, pa, pab, ph, p8, exact as u8);
     serial_println!("[audio] mix sources={} period_us={} underruns={} master={}", n, PERIOD_US, under, 16);
-    let pass = n == 2 && mixed && mute_ok && under == 0 && retry_kat();
+    let pass = n == 2 && mixed && mute_ok && under == 0 && retry;
     let ok = |b: bool| if b { "ok" } else { "fail" };
-    serial_println!(":: AUDIOMIX: sources={} mixed={} underruns={} mute={} -> {} ::", n, ok(mixed), under, ok(mute_ok), if pass { "PASS" } else { "FAIL" });
+    serial_println!(":: AUDIOMIX: sources={} mixed={} underruns={} mute={} retry={} -> {} ::", n, ok(mixed), under, ok(mute_ok), ok(retry), if pass { "PASS" } else { "FAIL" });
 }
 
 // ── SINKALL (rmbp-ledger B767): `tests sinkall`'s synthetic Bluetooth leg ─────────────────────────────────────────────
