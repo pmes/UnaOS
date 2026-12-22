@@ -1273,6 +1273,13 @@ pub fn install_nc_window(base: u64, size: u64) -> bool {
             let blk_lo = gib_base + (i as u64) * BLK2;
             let blk_hi = blk_lo + BLK2;
             if blk_lo < base + size && base < blk_hi {
+                // Split into pages for the image's W^X or a stack guard (SR10306): a block here would map those again, uncached.
+                let split = |t: *mut u64| !t.is_null() && is_table_desc(unsafe { t.add(i).read_volatile() });
+                if split(l2) || split(l2_el1) {
+                    serial_println!(":: tegra: NET-4B — block {:#x} is split into 4 KiB pages; cannot map the NC window — REFUSING ::", blk_lo);
+                    ok = false;
+                    continue;
+                }
                 unsafe {
                     l2.add(i).write_volatile(nc_block(blk_lo, el));
                     clean_desc(l2.add(i) as u64);
