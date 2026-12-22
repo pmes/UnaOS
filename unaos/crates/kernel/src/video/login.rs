@@ -1832,19 +1832,19 @@ pub fn refused_alert(reason: &'static str) {
 #[cfg(feature = "loginst")]
 fn notice_fixture() {
     let dwas = crate::video::dialog::headless(true);
-    let held = crate::video::toast::fixture_hold(true);
+    let held = crate::video::postbox::fixture_hold();
     FORM.lock().state = State::Closed;
-    let t0 = crate::video::toast::queued();
+    let t0 = crate::video::postbox::queued();
     let _ = crate::video::dialog::notice(b"Fixture-A", b"first line\nsecond line");
-    let to_toast = crate::video::toast::queued() == t0 + 1 && !crate::video::dialog::is_up();
+    let to_toast = crate::video::postbox::queued() == t0 + 1 && !crate::video::dialog::is_up();
     let _ = crate::video::dialog::notice(b"Storage read-only", b"changes were not saved");
     crate::video::dialog::open_now();
     let to_dialog = crate::video::dialog::is_up();
     crate::video::dialog::answer(crate::video::dialog::Answer::Default);
     let dismissed = !crate::video::dialog::is_up();
     let screen = is_open();
-    crate::video::toast::fixture_drain();
-    crate::video::toast::fixture_hold_restore(held);
+    crate::video::postbox::fixture_drain();
+    crate::video::postbox::fixture_hold_restore(held);
     crate::video::dialog::headless(dwas);
     let ok = to_toast && to_dialog && dismissed && !screen;
     serial_println!(
@@ -2182,7 +2182,7 @@ pub fn notice_typing_fixture() {
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let prev_state = FORM.lock().state;
     let dwas = crate::video::dialog::headless(true);
-    let held = crate::video::toast::fixture_hold(true);
+    let held = crate::video::postbox::fixture_hold();
     let nheld = crate::video::notify::fixture_hold(); // NOTICEFIX (B491): the fixture's card is model-only, never the glass's
     FORM.lock().state = State::Session;
     let _ = crate::video::dialog::notice(b"Storage read-only", b"fixture.elf");
@@ -2207,7 +2207,7 @@ pub fn notice_typing_fixture() {
     crate::video::toast::service();
     let timed_out = !crate::video::toast::showing() && !crate::video::dialog::is_up();
     crate::video::notify::fixture_restore(nheld);
-    crate::video::toast::fixture_hold_restore(held);
+    crate::video::postbox::fixture_hold_restore(held);
     crate::video::dialog::headless(dwas);
     FORM.lock().state = prev_state;
     HEADLESS.store(was, Ordering::Relaxed);

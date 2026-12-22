@@ -216,7 +216,7 @@ static TRASH_TOASTS: AtomicU64 = AtomicU64::new(0);
 
 fn trash_toast(title: &[u8], line: &[u8], seq: u64) {
     TRASH_TOASTS.fetch_add(1, Ordering::Relaxed);
-    let _ = crate::video::notify::post_full(b"Quarry", title, line, b"Undo", crate::video::notify::ACT_UNDO, &seq.to_le_bytes());
+    let _ = crate::video::postbox::post_full(b"Quarry", title, line, b"Undo", crate::video::postbox::ACT_UNDO, &seq.to_le_bytes());
 }
 
 /// Trash toasts posted so far this boot.
@@ -402,7 +402,7 @@ fn why_text(why: &str) -> &'static str {
 
 fn refused_toast(verb: Verb, why: &str, back: bool) {
     let title = alloc::format!("Can't {} {}", if back { "undo" } else { "redo" }, verb.label());
-    let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), why_text(why).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+    let _ = crate::video::postbox::post_full(b"Quarry", title.as_bytes(), why_text(why).as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
 }
 
 /// Re-read the shown folder and say what happened in the status line (Quarry may be closed: then nothing).

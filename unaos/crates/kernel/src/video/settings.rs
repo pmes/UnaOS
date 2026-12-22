@@ -4895,7 +4895,7 @@ fn hw_report_save(c: &crate::hw::Census) -> (Result<(String, usize), String>, bo
             ("Hardware report failed", w.clone(), alloc::format!("The report was not saved ({})", w))
         }
     };
-    let toasted = super::toast::post(title.as_bytes(), body.as_bytes());
+    let toasted = super::postbox::post(title.as_bytes(), body.as_bytes());
     if let Some(mut g) = HW_NOTE.try_lock() {
         *g = note;
     }

@@ -2,16 +2,14 @@
 //!
 //! NOTIFY (rmbp-ledger B418, MACPARITY row 24) — the Mac's notifications: they slide in at the top right under
 //! the bar, STACK (up to [`STACK_MAX`], newest on top), dismiss on a click or after their time, and COLLECT in the
-//! Notification Center the bar's bell opens. The toast (`toast.rs`, DIALOG B395) is this module's transient face:
-//! its queue-only `post` stays the posting front every DIALOG2 notice uses, and its `service` hands the queue here.
+//! Notification Center the bar's bell opens. SHELLPLAT S3 (LEDGER SR10297): the queue every producer posts into, the
+//! session's journal and the actions are `postbox.rs`'s; this file is what paints them, until the desktop program does.
 //!
-//! - **Posting** is QUEUE-ONLY ([`post_full`], [`post_quiet`], `toast::post`, `crate::video::notify`): `try_lock`,
-//!   no heap, no `wm` — safe from a bus verb, a driver's hot-plug path and a fault handler.
 //! - **The stack** is compat overlay rows (`wm::overlay_open`, owner 0): `wm::hit_test` never names them and nothing
 //!   focuses them (R88). A press reaches them through [`press_at`], the first furniture arm of
 //!   `strip::press_route`; it only RECORDS (atomics) and [`service`] acts. A card's action button runs its action; a
 //!   press elsewhere on the card dismisses it; the pointer over a card pauses its timeout.
-//! - **The ring** is the session's last [`RING`] notifications, in memory (nothing outlives a boot), each with its app,
+//! - **The ring** is `postbox`'s journal, in memory (nothing outlives a boot), each entry with its app,
 //!   title, line, time and READ flag (NOTIFYCENTER B622, R116: a card that times out is not gone — the timeout marks
 //!   nothing read). The bar's bell carries the ring's unread count (`menubar::bell_*` read [`unread`], the ring's
 //!   mirror), and a press on it opens the Center: the ring newest first, grouped by app, `Clear` (all), a per-item
@@ -44,29 +42,20 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
+use super::postbox::{self, post_full, s, Note, ACT_ANSWER, ACT_NONE};
 use super::{metrics, theme, wm};
 
 /// Cards visible at once (TOASTCAP B674: DESIGN-LANGUAGE §3.6 "at most 3 stacked", BP-bar-18).
 pub const STACK_MAX: usize = 3;
-/// The session ring the Center lists (NOTIFYCENTER B622: N=64).
-pub const RING: usize = 64;
+/// The fixtures' journal: two posters at a quarter of [`FIX_CAP`] each keep [`RING`] posts.
+const RING: usize = 64;
+const FIX_CAP: usize = 2 * RING;
 /// How long a card stays (TOASTCAP B674: DESIGN-LANGUAGE §3.6 "auto-dismiss after 5 s"; was the toast's 3 s).
 pub const CARD_MS: u64 = 5000;
 /// A hovered card keeps at least this much time once the pointer leaves.
 const HOVER_KEEP_MS: u64 = 1500;
 /// TOASTCAP (B674): the cards waiting for a slot are bounded by the ring (the Center keeps every one of them).
 const WAIT_MAX: usize = RING;
-
-/// No action (a press dismisses).
-pub const ACT_NONE: u8 = 0;
-/// PANICSCREEN's `Show log` (`panicscreen::show_log`).
-pub const ACT_SHOW_LOG: u8 = 1;
-/// Open Quarry at the path in `arg` (a mounted volume).
-pub const ACT_OPEN_DIR: u8 = 2;
-/// A program's own action: `arg` = owner (8 bytes LE) + token (4 bytes LE) + button (1); answered on the dialog bus path.
-pub const ACT_ANSWER: u8 = 3;
-/// NOTIFYCENTER (B622): open the file at the path in `arg` in the image viewer (`facet::request_open`).
-pub const ACT_OPEN_FILE: u8 = 4; pub const ACT_UNDO: u8 = 5; // UNDOMOVE (B716): Quarry's undo of the journal entry whose seq is `arg` (8 bytes LE), `quarry::undo::from_toast`. Same-line fold: notify.rs is in every furniture image.
 
 /// Principia's key (namespace `system`).
 pub const KEY_DND: &str = "notify.dnd";
@@ -87,121 +76,6 @@ const DX_W: usize = 16;
 const DX_X: usize = CW - 12 - DX_W;
 const AGE_X: usize = DX_X - 44;
 
-const AL: usize = 16;
-const TL: usize = 32;
-const LL: usize = 56;
-const BL: usize = 12;
-const XL: usize = 64;
-
-#[derive(Clone, Copy)]
-pub struct Note {
-    app: [u8; AL],
-    al: u8,
-    title: [u8; TL],
-    tl: u8,
-    line: [u8; LL],
-    ll: u8,
-    label: [u8; BL],
-    bl: u8,
-    act: u8,
-    arg: [u8; XL],
-    xl: u8,
-    quiet: bool,
-    seq: u32,
-    at: u64,
-    /// NOTIFYCENTER (B622): seen in the open Center (a card's timeout never sets it).
-    read: bool,
-}
-
-fn put(dst: &mut [u8], src: &[u8], first_line: bool) -> u8 {
-    let mut n = 0;
-    for &b in src.iter() {
-        if n >= dst.len() || (first_line && b == b'\n') {
-            break;
-        }
-        dst[n] = if (0x20..0x7f).contains(&b) { b } else { b'?' };
-        n += 1;
-    }
-    n as u8
-}
-
-impl Note {
-    const EMPTY: Note = Note { app: [0; AL], al: 0, title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; BL], bl: 0, act: 0, arg: [0; XL], xl: 0, quiet: false, seq: 0, at: 0, read: false };
-    fn make(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> Note {
-        let mut n = Note::EMPTY;
-        n.al = put(&mut n.app, app, true);
-        for b in n.app[..n.al as usize].iter_mut() {
-            *b = b.to_ascii_lowercase();
-        }
-        n.tl = put(&mut n.title, title, true);
-        n.ll = put(&mut n.line, line, true);
-        if act != ACT_NONE {
-            n.bl = put(&mut n.label, label, true);
-            n.act = act;
-            let k = arg.len().min(XL);
-            n.arg[..k].copy_from_slice(&arg[..k]);
-            n.xl = k as u8;
-        }
-        n
-    }
-    fn app(&self) -> &[u8] { &self.app[..self.al as usize] }
-    fn title(&self) -> &[u8] { &self.title[..self.tl as usize] }
-    fn line(&self) -> &[u8] { &self.line[..self.ll as usize] }
-    fn label(&self) -> &[u8] { &self.label[..self.bl as usize] }
-    fn arg(&self) -> &[u8] { &self.arg[..self.xl as usize] }
-    fn has_button(&self) -> bool { self.act != ACT_NONE && self.bl > 0 }
-}
-
-fn s(b: &[u8]) -> &str {
-    core::str::from_utf8(b).unwrap_or("?")
-}
-
-// ── the inbound queue (post side: try_lock, no heap) ─────────────────────────────────────────────────────
-
-const IQ: usize = 8;
-struct In {
-    q: [Note; IQ],
-    n: usize,
-}
-static INQ: crate::sync::Mutex<In> = crate::sync::Mutex::new(In { q: [Note::EMPTY; IQ], n: 0 });
-static DROPPED: AtomicU32 = AtomicU32::new(0);
-
-fn enqueue(n: Note) -> bool {
-    let Some(mut g) = INQ.try_lock() else {
-        DROPPED.fetch_add(1, Ordering::Relaxed);
-        return false;
-    };
-    if g.n >= IQ {
-        DROPPED.fetch_add(1, Ordering::Relaxed);
-        return false;
-    }
-    let i = g.n;
-    g.q[i] = n;
-    g.n += 1;
-    true
-}
-
-/// Post a notification (QUEUE ONLY). `app` names the icon (an APPRES key; unknown → the generic icon), `label` +
-/// `act` + `arg` the optional action button ([`ACT_NONE`] = none). `false` when contended or full (counted).
-pub fn post_full(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> bool {
-    enqueue(Note::make(app, title, line, label, act, arg))
-}
-
-/// Post into the Center only (no card): the event already has its own surface on the glass (a dialog).
-pub fn post_quiet(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> bool {
-    let mut n = Note::make(app, title, line, label, act, arg);
-    n.quiet = true;
-    enqueue(n)
-}
-
-/// DISKFULL (rmbp-ledger B699, BP-storage-18): the full-volume toast — `Disk full: <volume> - <n> MB free` (ASCII: a card
-/// carries printable ASCII only, so the sheet's dash is `-`) with an `Open Trash` action that opens Quarry at `trash`.
-/// QUEUE ONLY like every post; the once-a-minute floor is the caller's (`fs::unafs::diskfull::after_hold`).
-pub fn disk_full(vol: &str, free_mb: u64, trash: &str) -> bool {
-    let title = alloc::format!("Disk full: {} - {} MB free", vol, free_mb);
-    post_full(b"system", title.as_bytes(), b"Empty the Trash or delete files to make room.", b"Open Trash", ACT_OPEN_DIR, trash.as_bytes())
-}
-
 // ── the state (the window-safe pass) ─────────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy)]
@@ -219,14 +93,12 @@ struct Card {
 struct St {
     /// `cards[0]` is the newest (top).
     cards: [Option<Card>; STACK_MAX],
-    ring: Vec<Note>,
     center: wm::WinId,
-    seq: u32,
     /// TOASTCAP (B674): posts that found the stack full, oldest first; each shows when a slot frees.
     wait: Vec<Note>,
 }
 
-static ST: crate::sync::Mutex<St> = crate::sync::Mutex::new(St { cards: [None; STACK_MAX], ring: Vec::new(), center: wm::WIN_NONE, seq: 0, wait: Vec::new() });
+static ST: crate::sync::Mutex<St> = crate::sync::Mutex::new(St { cards: [None; STACK_MAX], center: wm::WIN_NONE, wait: Vec::new() });
 static HEADLESS: AtomicBool = AtomicBool::new(false);
 static DND: AtomicBool = AtomicBool::new(false);
 static DND_LOADED: AtomicBool = AtomicBool::new(false);
@@ -614,47 +486,17 @@ fn center_show(st: &mut St, pw: usize, now: u64) -> (usize, usize, usize) {
     if w != wm::WIN_NONE {
         row_unpub(STACK_MAX, w); wm::close(w); // TOASTFLICKER (B815)
     }
-    let (items, apps, shown) = paint_center(&st.ring, now);
+    let mut j = postbox::journal();
+    let (items, apps, shown) = paint_center(&j.v, now);
     for &k in shown.iter() {
-        st.ring[k].read = true;
+        j.v[k].read = true;
     }
-    recount(&st.ring);
+    recount(&j.v);
+    drop(j);
     let (x, y, _, _) = center_rect(pw);
     st.center = open_row(STACK_MAX, x, y); row_pub(STACK_MAX, st.center); // TOASTFLICKER (B815)
     CENTER_OPEN.store(true, Ordering::Release);
     (items, apps, shown.len())
-}
-
-fn run_action(n: &Note) {
-    let what: &str = match n.act {
-        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-        ACT_SHOW_LOG => {
-            super::panicscreen::show_log();
-            "show-log"
-        }
-        ACT_OPEN_DIR => {
-            #[cfg(feature = "quarry")]
-            let ok = super::quarry::live::open_at(s(n.arg()));
-            #[cfg(not(feature = "quarry"))]
-            let ok = false;
-            if ok { "quarry-opened" } else { "quarry-declined" }
-        }
-        ACT_ANSWER => answer_poster(n.arg()), #[cfg(feature = "quarry")] ACT_UNDO => super::quarry::undo::from_toast(n.arg()), // UNDOMOVE (B716): the Trash toast's Undo (same-line fold, code before the comment). REFUSALUI (B468): the bus poster gets INPUT_EV_DIALOG_ANSWER
-        ACT_OPEN_FILE => {
-            // NOTIFYCENTER (B622): the viewer's click-safe latch (drained by its own service pass).
-            #[cfg(feature = "facet")]
-            {
-                super::facet::request_open(s(n.arg()));
-                "viewer-requested"
-            }
-            #[cfg(not(feature = "facet"))]
-            {
-                "viewer-absent"
-            }
-        }
-        _ => "none",
-    };
-    serial_println!("[notify] action {} app={} title={} -> {}", s(n.label()), s(n.app()), s(n.title()), what);
 }
 
 // ── the press router (records only) ──────────────────────────────────────────────────────────────────────
@@ -740,25 +582,6 @@ pub fn press_at(x: i32, y: i32) -> bool {
 
 // ── the service (the storage pass, beside the dialog's) ──────────────────────────────────────────────────
 
-fn take_inbound(out: &mut [Note; IQ + 4]) -> usize {
-    let mut k = 0;
-    while k < 4 {
-        let Some((title, line, ans)) = super::toast::take_full() else { break }; // REFUSALUI (B468): the poster's button rides along
-        let app = crate::fs::appres::key_of_title(&title).unwrap_or_else(|| String::from("system"));
-        out[k] = match ans { Some((label, owner, token, ix)) => Note::make(app.as_bytes(), &title, &line, &label, ACT_ANSWER, &answer_arg(owner, token, ix)), None => Note::make(app.as_bytes(), &title, &line, b"", ACT_NONE, b"") };
-        k += 1;
-    }
-    if let Some(mut g) = INQ.try_lock() {
-        let n = g.n;
-        for i in 0..n {
-            out[k] = g.q[i];
-            k += 1;
-        }
-        g.n = 0;
-    }
-    k
-}
-
 fn dnd_load_service() {
     if DND_LOADED.load(Ordering::Relaxed) || HEADLESS.load(Ordering::Relaxed) {
         return;
@@ -795,21 +618,20 @@ fn pass(now: u64) {
     let headless = HEADLESS.load(Ordering::Relaxed);
     let (pw, ph) = if headless { (1920, 1200) } else { panel() };
     PANEL.store((pw as u64) << 32 | ph as u64, Ordering::Relaxed);
-    let mut inb = [Note::EMPTY; IQ + 4];
-    let k = take_inbound(&mut inb);
+    let inb = postbox::drain();
     let creq = REQ_CENTER.swap(0, Ordering::AcqRel);
     let dis = REQ_DISMISS.swap(0, Ordering::AcqRel);
     let act = REQ_ACT.swap(0, Ordering::AcqRel);
     let idis = REQ_ITEM_DISMISS.swap(0, Ordering::AcqRel);
     let iact = REQ_ITEM_ACT.swap(0, Ordering::AcqRel);
-    let busy = k > 0 || creq != 0 || dis != 0 || act != 0 || idis != 0 || iact != 0 || CENTER_STALE.load(Ordering::Relaxed) || ST.try_lock().map(|g| g.cards.iter().any(|c| c.is_some()) || !g.wait.is_empty()).unwrap_or(true);
+    let busy = !inb.is_empty() || creq != 0 || dis != 0 || act != 0 || idis != 0 || iact != 0 || CENTER_STALE.load(Ordering::Relaxed) || ST.try_lock().map(|g| g.cards.iter().any(|c| c.is_some()) || !g.wait.is_empty()).unwrap_or(true);
     if !busy {
         return;
     }
-    let Some(mut st) = ST.try_lock() else { return };
+    let mut st = ST.lock(); // never held across a wait: this pass and the fixtures are its only takers
     let unread0 = UNREAD.load(Ordering::Relaxed);
     let mut sound: Option<Note> = None;
-    for n in inb[..k].iter_mut() {
+    for n in inb.into_iter() {
         // NOTIFYPANE (B435): the app's cached rule and DND (manual or scheduled), read at post time.
         let dnd_now = super::notifypane::dnd_now();
         let (shown, kept, snd) = prefs_core::notify::route(&super::notifypane::rule_at_post(n.app()), n.quiet, dnd_now);
@@ -818,17 +640,14 @@ fn pass(now: u64) {
             continue;
         }
         if snd && sound.is_none() {
-            sound = Some(*n);
+            sound = Some(n);
         }
-        st.seq = st.seq.wrapping_add(1).max(1);
-        n.seq = st.seq;
-        n.at = now;
-        n.read = false;
-        if st.ring.len() >= RING {
-            st.ring.remove(0);
-        }
-        st.ring.push(*n);
-        recount(&st.ring); // NOTIFYCENTER (B622): the badge is the ring's unread count
+        let n = {
+            let mut j = postbox::journal();
+            let n = j.file(n, now);
+            recount(&j.v); // NOTIFYCENTER (B622): the badge is the journal's unread count
+            n
+        };
         if !headless {
             POSTED.fetch_add(1, Ordering::Relaxed);
         }
@@ -838,7 +657,7 @@ fn pass(now: u64) {
         }
         if wire() { serial_println!("[notify] post app={} title={} dnd={} -> {}", s(n.app()), s(n.title()), dnd_now as u8, if collect { "collected" } else { "banner" }); }
         if !collect {
-            show_card(&mut st, *n, pw, now);
+            show_card(&mut st, n, pw, now);
         }
     }
     if let Some(n) = sound {
@@ -865,18 +684,22 @@ fn pass(now: u64) {
     }
     // NOTIFYCENTER (B622): the open Center's item presses — dismiss one, or run one's action (the Center closes)
     if idis != 0 && CENTER_OPEN.load(Ordering::Relaxed) {
-        if let Some(k) = st.ring.iter().position(|n| n.seq == idis) {
-            let n = st.ring.remove(k);
-            recount(&st.ring);
-            serial_println!("[notify] center dismiss title={} left={}", s(n.title()), st.ring.len());
+        let mut j = postbox::journal();
+        if let Some(k) = j.v.iter().position(|n| n.seq == idis) {
+            let n = j.v.remove(k);
+            recount(&j.v);
+            serial_println!("[notify] center dismiss title={} left={}", s(n.title()), j.v.len());
             CENTER_STALE.store(true, Ordering::Relaxed);
         }
     }
     if iact != 0 && CENTER_OPEN.load(Ordering::Relaxed) {
-        if let Some(k) = st.ring.iter().position(|n| n.seq == iact) {
-            st.ring[k].read = true;
-            recount(&st.ring);
-            let n = st.ring[k];
+        let hit = {
+            let mut j = postbox::journal();
+            let hit = j.v.iter_mut().find(|n| n.seq == iact).map(|n| { n.read = true; *n });
+            recount(&j.v);
+            hit
+        };
+        if let Some(n) = hit {
             center_close(&mut st, "action");
             later = Some(n);
         }
@@ -891,9 +714,13 @@ fn pass(now: u64) {
         2 => center_close(&mut st, "outside"),
         5 => center_close(&mut st, "clock"), // SOFTY3 (B651): the calendar closed, the Center with it
         3 => {
-            let n = st.ring.len();
-            st.ring.clear();
-            recount(&st.ring);
+            let n = {
+                let mut j = postbox::journal();
+                let n = j.v.len();
+                j.v.clear();
+                recount(&j.v);
+                n
+            };
             serial_println!("[notify] clear n={}", n);
             let _ = center_show(&mut st, pw, now);
         }
@@ -944,7 +771,7 @@ fn pass(now: u64) {
     }
     promote(&mut st, pw, now); // TOASTCAP (B674): a freed slot (time, click, action, a closed Center) takes the oldest waiting card
     craft_hover(&st, hot); // MENUSCRAFT (B642): the toast's hover x, repainted on the edge
-    drop(st); if let Some(n) = later { run_action(&n); }
+    drop(st); if let Some(n) = later { postbox::run_action(&n); }
     if UNREAD.load(Ordering::Relaxed) != unread0 && !headless {
         wm::composite(); // the bell's badge is bar chrome: a collected notification still repaints the bar
     }
@@ -952,13 +779,13 @@ fn pass(now: u64) {
 
 // ── `tests notify` (model-only: headless, the real post / service / press code) ──────────────────────────
 
-type Held = ([Option<Card>; STACK_MAX], Vec<Note>, wm::WinId, u32, bool, bool, bool, [u32; STACK_MAX], Vec<Note>);
+type Held = ([Option<Card>; STACK_MAX], postbox::Journal, wm::WinId, u32, bool, bool, bool, [u32; STACK_MAX], Vec<Note>);
 
 fn hold() -> Held {
     super::notifypane::bypass(true, true); // NOTIFYPANE: the fixtures never read the user's rules or schedule
     let mut g = ST.lock();
     let cards = core::mem::replace(&mut g.cards, [None; STACK_MAX]);
-    let ring = core::mem::take(&mut g.ring);
+    let ring = postbox::journal_hold(FIX_CAP);
     let center = core::mem::replace(&mut g.center, wm::WIN_NONE);
     let wait = core::mem::take(&mut g.wait); // TOASTCAP (B674)
     drop(g);
@@ -974,7 +801,7 @@ fn restore(h: Held) {
     {
         let mut g = ST.lock();
         g.cards = h.0;
-        g.ring = h.1;
+        postbox::journal_restore(h.1);
         g.center = h.2;
         g.wait = h.8; // TOASTCAP (B674)
     }
@@ -1015,7 +842,7 @@ pub fn test() {
         posted_ok &= post_full(b"quarry", &[b'N', b'0' + k], b"fixture line", b"", ACT_NONE, b"");
     }
     pass(t0);
-    posted_ok &= super::toast::post(b"Screenshot saved", b"fixture toast");
+    posted_ok &= postbox::post(b"Screenshot saved", b"fixture toast");
     pass(t0);
     let stack = banners();
     let top_ok = top_title_is(b"Screenshot saved");
@@ -1046,23 +873,23 @@ pub fn test() {
     }
     MUTE.store(false, Ordering::Relaxed);
     ST.lock().wait.clear(); // TOASTCAP (B674): the bulk's waiting cards are the ring's (kept there); the legs below count cards
-    let ring_n = ST.lock().ring.len();
-    let ring_last = ST.lock().ring.last().map(|n| n.line() == b"104").unwrap_or(false);
+    let ring_n = postbox::journal().v.len();
+    let ring_last = postbox::journal().v.last().map(|n| n.line() == b"104").unwrap_or(false);
     let ring_ok = ring_n == RING && ring_last;
     let badge_before = unread();
     // (3) the Center: the bell opens it (the items it SHOWS are read), grouped by app, Clear empties it, a press outside
     // closes it
     REQ_CENTER.store(1, Ordering::Release);
     pass(t0 + 200);
-    let (items, apps, rows) = { let g = ST.lock(); center_model(&g.ring) };
-    let first_newest = ST.lock().ring.get(rows.get(1).map(|r| r.1).unwrap_or(0)).map(|n| n.line() == b"104").unwrap_or(false);
-    let read_n = ST.lock().ring.iter().filter(|n| n.read).count();
+    let (items, apps, rows) = center_model(&postbox::journal().v);
+    let first_newest = postbox::journal().v.get(rows.get(1).map(|r| r.1).unwrap_or(0)).map(|n| n.line() == b"104").unwrap_or(false);
+    let read_n = postbox::journal().v.iter().filter(|n| n.read).count();
     let center_ok_a = center_open() && read_n > 0 && unread() as usize == RING - read_n && items == RING && apps >= 2 && first_newest;
     let cr = center_rect(pw);
     let c = clear_rect();
     let clear_press = press_at((cr.0 + metrics::size(c.0 + 4)) as i32, (cr.1 + metrics::size(c.1 + 4)) as i32);
     pass(t0 + 201);
-    let cleared = ST.lock().ring.is_empty() && center_open();
+    let cleared = postbox::journal().v.is_empty() && center_open();
     let outside = press_at(4, (cr.1 + cr.3 + 40) as i32);
     pass(t0 + 202);
     let center_ok = center_ok_a && clear_press && cleared && outside && !center_open();
@@ -1076,18 +903,18 @@ pub fn test() {
     DND.store(true, Ordering::Relaxed);
     let _ = post_full(b"system", b"DND fixture", b"collected", b"", ACT_NONE, b"");
     pass(t_dnd + 1);
-    let dnd_ok = banners() == 0 && unread() == 1 && ST.lock().ring.len() == 1;
+    let dnd_ok = banners() == 0 && unread() == 1 && postbox::journal().v.len() == 1;
     // (5) NOTIFYCENTER (B622, R116): two posts, their cards time out — both KEPT and unread=2; the bell's open marks
     // them read (unread=0); an item's `x` dismisses it; a press outside closes the Center.
     DND.store(false, Ordering::Relaxed);
-    { let mut g = ST.lock(); g.ring.clear(); recount(&g.ring); }
+    { let mut j = postbox::journal(); j.v.clear(); recount(&j.v); }
     let t5 = t_dnd + 10;
     let _ = post_full(b"system", b"Kept one", b"first", b"", ACT_NONE, b"");
     let _ = post_full(b"system", b"Kept two", b"second", b"", ACT_NONE, b"");
     pass(t5);
     let shown2 = banners() == 2;
     pass(t5 + CARD_MS + 1);
-    let center_kept = ST.lock().ring.len();
+    let center_kept = postbox::journal().v.len();
     let unread_kept = unread();
     let kept_ok = shown2 && banners() == 0 && center_kept == 2 && unread_kept == 2;
     REQ_CENTER.store(1, Ordering::Release);
@@ -1098,8 +925,8 @@ pub fn test() {
     let dy = ROW_Y[0].load(Ordering::Relaxed) + ITEM_H / 2;
     let dismiss_ok = press_at((cr.0 + metrics::size(DX_X + DX_W / 2)) as i32, (cr.1 + metrics::size(dy)) as i32) && REQ_ITEM_DISMISS.load(Ordering::Acquire) != 0 && {
         pass(t5 + CARD_MS + 3);
-        let g = ST.lock();
-        let left_oldest = g.ring.len() == 1 && g.ring[0].title() == b"Kept one"; // the newest (row 0) went
+        let j = postbox::journal();
+        let left_oldest = j.v.len() == 1 && j.v[0].title() == b"Kept one"; // the newest (row 0) went
         left_oldest
     };
     let _ = press_at(4, (cr.1 + cr.3 + 40) as i32);
@@ -1115,7 +942,7 @@ pub fn test() {
         if stack_ok { STACK_MAX } else { stack }, w(center_ok), ring_n, w(badge_ok),
         dnd_real as u8, posted, center_kept, unread_kept, if ok { "PASS" } else { "FAIL" },
         w(top_ok), w(posted_ok), w(ring_last), w(press_ok), w(action_ok), w(expire_ok),
-        w(dnd_ok), opened_unread, w(dismiss_ok), if kept { "kept" } else { "MOVED" }, DROPPED.load(Ordering::Relaxed)
+        w(dnd_ok), opened_unread, w(dismiss_ok), if kept { "kept" } else { "MOVED" }, postbox::dropped()
     );
 }
 
@@ -1123,7 +950,7 @@ pub fn test() {
 pub fn toast_fixture() -> bool {
     let h = hold();
     let moved0 = FOCUS_MOVED.load(Ordering::Relaxed);
-    let posted = super::toast::post(b"holocron", b"holocron start: ok\nsecond line dropped");
+    let posted = postbox::post(b"holocron", b"holocron start: ok\nsecond line dropped");
     pass(5_000);
     let up = banners() == 1 && ST.lock().cards[0].map(|c| c.n.line() == b"holocron start: ok").unwrap_or(false);
     pass(5_000 + CARD_MS + 1);
@@ -1143,7 +970,7 @@ pub fn toastcap_selftest() {
     let h = hold();
     DND.store(false, Ordering::Relaxed);
     MUTE.store(true, Ordering::Relaxed);
-    let (d0, shed0, shown0) = (DROPPED.load(Ordering::Relaxed), WAIT_SHED.load(Ordering::Relaxed), SHOWN.load(Ordering::Relaxed));
+    let (d0, shed0, shown0) = (postbox::dropped(), WAIT_SHED.load(Ordering::Relaxed), SHOWN.load(Ordering::Relaxed));
     let t0 = 4_000_000u64;
     let mut posted = 0usize;
     let mut shown_max = 0usize;
@@ -1156,7 +983,7 @@ pub fn toastcap_selftest() {
         shown_max = shown_max.max(banners());
     }
     let queued = ST.lock().wait.len();
-    let in_ring = ST.lock().ring.len();
+    let in_ring = postbox::journal().v.len();
     // hover: the top card at t0+1000 (4000 ms left), held over 4x CARD_MS; it stays, its neighbours time out
     let pk = PANEL.load(Ordering::Relaxed);
     let pw = (pk >> 32) as usize;
@@ -1189,7 +1016,7 @@ pub fn toastcap_selftest() {
     }
     let shown = (SHOWN.load(Ordering::Relaxed) - shown0) as usize;
     let drained = banners() == 0 && ST.lock().wait.is_empty();
-    let dropped = (DROPPED.load(Ordering::Relaxed) - d0) as usize + (WAIT_SHED.load(Ordering::Relaxed) - shed0) as usize + N.saturating_sub(in_ring);
+    let dropped = (postbox::dropped() - d0) as usize + (WAIT_SHED.load(Ordering::Relaxed) - shed0) as usize + N.saturating_sub(in_ring);
     MUTE.store(false, Ordering::Relaxed);
     restore(h);
     let (dialogs, primary_max, ret_ok, esc_ok) = super::dialog::toastcap_leg();
@@ -1215,10 +1042,10 @@ pub fn pane_leg() -> (bool, bool, bool) {
     let t0 = 2_000_000u64;
     let _ = post_full(b"npoff", b"off fixture", b"never shown", b"", ACT_NONE, b"");
     pass(t0);
-    let block = banners() == 0 && ST.lock().ring.is_empty();
+    let block = banners() == 0 && postbox::journal().v.is_empty();
     let _ = post_full(b"npctr", b"center fixture", b"collected", b"", ACT_NONE, b"");
     pass(t0 + 1);
-    let center = banners() == 0 && ST.lock().ring.len() == 1 && unread() == 1;
+    let center = banners() == 0 && postbox::journal().v.len() == 1 && unread() == 1;
     let s0 = super::notifypane::sounds();
     let _ = post_full(b"npsnd", b"sound fixture", b"one", b"", ACT_NONE, b"");
     let _ = post_full(b"npsnd", b"sound fixture", b"two", b"", ACT_NONE, b"");
@@ -1233,29 +1060,6 @@ pub fn pane_leg() -> (bool, bool, bool) {
     pass(t0 + 3 + CARD_MS + 1);
     restore(h);
     (block, center, once && silent)
-}
-
-// ── REFUSALUI (rmbp-ledger B468) — ACT_ANSWER answers the TOAST verb's poster ─────────────────────────────
-
-/// [`ACT_ANSWER`]'s `arg`: owner (8 LE) + token (4 LE) + button (1).
-fn answer_arg(owner: u64, token: u8, ix: u8) -> [u8; 13] {
-    let mut a = [0u8; 13];
-    a[..8].copy_from_slice(&owner.to_le_bytes());
-    a[8..12].copy_from_slice(&(token as u32).to_le_bytes());
-    a[12] = ix;
-    a
-}
-
-/// The card's button was pressed: the poster's answer goes down the dialog's own reply path.
-fn answer_poster(arg: &[u8]) -> &'static str {
-    if arg.len() < 13 {
-        return "answer-none(no-poster)";
-    }
-    let mut o = [0u8; 8];
-    o.copy_from_slice(&arg[..8]);
-    let token = arg[8];
-    super::dialog::toast_answer(u64::from_le_bytes(o), token, arg[12]);
-    "answered"
 }
 
 /// `tests refusalui`'s toast leg over the real pass: the queued TOAST-verb entry shows as a card with the
@@ -1599,8 +1403,9 @@ fn toastflicker_leg() -> (usize, usize, &'static str) {
             restack(&mut g, pw);
         }
         g.wait.retain(|n| n.line() != FIX_LINE);
-        g.ring.retain(|n| n.line() != FIX_LINE);
-        recount(&g.ring);
+        let mut j = postbox::journal();
+        j.v.retain(|n| n.line() != FIX_LINE);
+        recount(&j.v);
     }
     DND.store(dnd0, Ordering::Relaxed);
     super::notifypane::bypass(false, false);

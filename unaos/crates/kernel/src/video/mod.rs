@@ -1253,11 +1253,11 @@ pub mod launcher;
 pub mod player;
 
 /// NOTIFY (B418): post a notification from anywhere (a driver, the net stack, the panic marker) — QUEUE ONLY, no heap,
-/// no `wm`; a no-op on a build without the notification module. `act` is a `notify::ACT_*` code (0 = no button).
+/// no `wm`; a no-op on a build without the notification module. `act` is a `postbox::ACT_*` code (0 = no button).
 #[allow(unused_variables)]
 pub fn notify(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> bool {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    return notify::post_full(app, title, line, label, act, arg);
+    return postbox::post_full(app, title, line, label, act, arg);
     #[allow(unreachable_code)]
     false
 }
@@ -1303,3 +1303,6 @@ pub mod look; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_
 pub mod wmcap;
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod elessarapp;
+// POSTBOX (SHELLPLAT S3): the posts' queue, journal and actions, out of `notify` and `toast`.
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+pub mod postbox;

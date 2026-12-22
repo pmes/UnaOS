@@ -1039,3 +1039,6 @@ FORBID :: BIGWIN: .*FAIL
 # WMCAP (LEDGER SR10297, SHELLPLAT "Elessar" S2, BP-security-19), TAIL-APPENDED: `tests wmcap`, the desktop program's capability. A pin that matches, a flipped byte, no pin; SYS_SHELL, verb 30 and the desktop image's path from a program that holds nothing (BIG.ELF `shell`, each refusal with its control).
 REQUIRE :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
 FORBID :: WMCAP: .*FAIL
+# POSTBOX (LEDGER SR10297, SHELLPLAT "Elessar" S3), TAIL-APPENDED: `tests postbox`, the post journal's bound: one app holds at most a quarter, and loses its own oldest read post first, then its own oldest.
+REQUIRE :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok queue=ok -> PASS ::
+FORBID :: POSTBOX: .*FAIL

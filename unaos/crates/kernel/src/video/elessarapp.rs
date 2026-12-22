@@ -3,6 +3,9 @@
 //! `tests wmcap` (S2, x86 `wc`): the pin judged on bytes, and a program that is not the holder. BIG.ELF's `shell` verb asks
 //! for the powers; the spawn door's refusal is read from its own count, because -EACCES is also what an absent file answers.
 //! On aarch64 the same asks are bits b20..b22 of the window-verb fixture.
+//!
+//! `tests postbox` (S3, both arches): the journal's bound. In a 64-entry journal one noisy app keeps its quarter, 16; the
+//! other app's posts all stay; what the noisy app loses first is its own oldest READ post, then its own oldest.
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub fn wmcap_selftest() {
     use crate::video::wmcap;
@@ -47,5 +50,52 @@ pub fn wmcap_selftest() {
         if on(0x20) { "ok" } else { "fail" },
         b,
         if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+#[cfg(feature = "witness")]
+pub fn postbox_selftest() {
+    use crate::video::postbox as pb;
+    let (inq, live) = (pb::fixture_hold(), pb::journal_hold(64));
+    let mut posted = pb::post_full(b"pbquiet", b"Quiet", b"one", b"", pb::ACT_NONE, b"") & pb::post_full(b"pbquiet", b"Quiet", b"two", b"", pb::ACT_NONE, b"");
+    let file = |read_at: Option<usize>| {
+        let mut j = pb::journal();
+        for n in pb::drain() {
+            j.file(n, 1);
+        }
+        if let Some(k) = read_at {
+            j.v[k].read = true;
+        }
+    };
+    file(None);
+    let mut noisy = |k: u8| {
+        posted &= pb::post_full(b"pbnoisy", b"Noisy", &[b'0' + k / 10, b'0' + k % 10], b"", pb::ACT_NONE, b"");
+    };
+    (0..16).for_each(|k| {
+        noisy(k);
+        file(None);
+    });
+    file(Some(2 + 5)); // the noisy app's sixth post was read
+    noisy(16);
+    file(None);
+    let has = |l: &[u8]| pb::journal().v.iter().any(|n| n.app() == b"pbnoisy" && n.line() == l);
+    let read_first = !has(b"05") && has(b"00");
+    noisy(17);
+    file(None);
+    let then_oldest = !has(b"00") && has(b"01") && has(b"17");
+    let count = |a: &[u8]| pb::journal().v.iter().filter(|n| n.app() == a).count();
+    let (loud, quiet) = (count(b"pbnoisy"), count(b"pbquiet"));
+    // An app named by its title's own words, and the queue's own bound.
+    let named = pb::post(b"nobody knows this title", b"line\nsecond") && pb::drain().first().is_some_and(|n| n.app() == b"system" && n.line() == b"line");
+    let d0 = pb::dropped();
+    let held = (0..pb::IQ + 1).filter(|_| pb::post(b"q", b"q")).count();
+    let queue = held == pb::IQ && pb::dropped() == d0 + 1;
+    pb::journal_restore(live);
+    pb::fixture_hold_restore(inq);
+    let w = |b: bool| if b { "ok" } else { "fail" };
+    let pass = posted && loud == 16 && quiet == 2 && read_first && then_oldest && named && queue;
+    serial_println!(
+        ":: POSTBOX: noisy={} quiet={} read_first={} then_oldest={} named={} queue={} -> {} ::",
+        loud, quiet, w(read_first), w(then_oldest), w(named), w(queue), if pass { "PASS" } else { "FAIL" }
     );
 }
