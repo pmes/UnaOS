@@ -14,3 +14,19 @@ x86 (UNAOS_UNAFS=1 ./arroyo esp-x86)
     1944  together. Limit about 4096 (condition 9).
 
 Static: direct calls only, no interrupt frames.
+
+Login and 16 KiB tasks (review 7), aarch64, off UNAOS_WITNESS=1 UNAOS_PIDESK=1 UNAOS_QUARRY=1 UNAOS_WC=1 UNAOS_LOGIN=1
+./arroyo kernel8. One interrupt is 5776 B more and is not in the figures.
+   15936  argon2 (10944 + g_block 4992)
+   20544  keyboot_unwrap down to argon2 (its own frame is 4112)
+   21520  login-submit, the unlock down to argon2: submit_worker 400, compute 576, keyboot_unwrap. With one interrupt 27296.
+   35024  login-submit, the unlock's slot read when a USB rescue raises a notice whose print composites
+   46096  login-submit, the deepest direct road: a new user's row flushed, the same rescue and print. With one interrupt
+          51872. The stack was 32768, is 65536.
+          (The bind itself runs on unafs-bind when the caller has under 64 KiB of room, so its frames are not here.)
+   23728  status_tick (12000 without the desktop). With one interrupt 29504. The stack was 16384, is 32768.
+   23696  bg_poll (11616 without the desktop). Its aarch64 callers run on u7-launch (65536) and render (32768); no 16 KiB
+          task was found that calls it, so no stack was changed for it.
+   21280  serial_line::emit_src: on the desktop build a print may composite on the printer's stack (LEDGER SR10299,
+          QUEUE PRINTSTACK).
+Of those roads 7600 B is text shaping for Indic scripts; without it emit_src is 20352.

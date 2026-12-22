@@ -1434,7 +1434,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 // PI-UI-2: the 1 Hz status-strip refresh pulse. Co-located on the input core (a
                 // once-a-second wake, off the render core's frame-pacing critical path). Timer-gated
                 // like rx-backstop: its sleep_ticks nap needs the live timer IRQ to wake.
-                unaos_kernel::arch::sched::spawn("status-tick", status_tick, 0, input_cpu);
+                unaos_kernel::arch::sched::spawn_stack("status-tick", status_tick, 0, input_cpu, unaos_kernel::arch::sched::DEEP_STACK_SIZE); // SR10299: 23728 B by direct calls on the desktop build
                 // PIUSB-26: the xHCI event pump on its own ~4 ms cadence (see `usb_pump`). Co-located
                 // on the input core; timer-gated like the neighbours (its `sleep_ticks` nap needs the
                 // live timer IRQ). In QEMU raspi4b (not spawned) the input task's poll-nap still pumps.
