@@ -43,7 +43,7 @@
 | Obsidian | Binary | `obsidian` | none found |
 | Principia | System | `principia` | kernel prefs fulfiller + Settings (`unaos/crates/kernel/src/video/settings.rs`) |
 | Junct | Colab | `junct` | none found |
-| Stria | A/V | `stria` | `APPS/STRIA.ELF`; the kernel Player is gone (STRIACUT SR10301); `unaos/crates/kernel/src/drivers/hda_play.rs`'s decode (`play`) owed B289, STRIACUT Landing 2 |
+| Stria | A/V | `stria` | `APPS/STRIA.ELF`; the kernel Player and the kernel's sound-file decode (`play`, `drivers/hda_play.rs`; B289) are gone (STRIACUT SR10301) |
 | Tabula | Text | `tabula` | `edit_core` in `UNA.ELF`; `video/{fileview,textedit}.rs` |
 | Vairë | Repos | `vaire` | `git_core` (host-linked; kernel use `unverified`) |
 | Vein | AI | `vein` | `vein_ring3` via `LUMEN.ELF`/`DIAG.ELF` |

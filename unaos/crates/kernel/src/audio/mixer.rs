@@ -25,8 +25,8 @@
 //! * **Who pumps** — every source write, every position read and the tone's own loop; no new task. Lock order: OUT
 //!   then MIX, and neither is held across a call into `hda::play` that takes MIX (its liveness probe uses `try_lock`).
 //!
-//! * **SINKALL (rmbp-ledger B767)** — the kernel Player (`hda::play`: a WAV, a coded file, the video player's sound
-//!   through `play-dec`) and the alert are KERNEL sources here ([`open_fmt`] / [`write`] / [`end`] / [`close`], named
+//! * **SINKALL (rmbp-ledger B767)** — the fixtures' tone (`hda::play::fixture_source`; no file is played here since
+//!   STRIACUT SR10301) and the alert are KERNEL sources here ([`open_fmt`] / [`write`] / [`end`] / [`close`], named
 //!   `player` / `video` / `alert`); a kernel source leaves by its opener's [`close`] (it reads the final [`Played`]),
 //!   a ring-3 source by the reap. `hda::play`'s stream has ONE client: this file's HDA output. A third output, the
 //!   A2DP stream (`OUT_BT`, cfg `a2dp`), takes each period through [`to_bt_rate`] (48 -> 44.1 kHz). The master: HDA by

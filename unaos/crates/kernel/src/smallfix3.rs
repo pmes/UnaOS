@@ -96,7 +96,7 @@ pub const ARCS: &[(&str, &str)] = &[
     ("kvblank", "KVBLANK"), ("linuxabi", "LINUXABI"), ("linuxabi2", "LINUXABI2"), ("linuxabi3", "LINUXABI3"),
     ("login-chain", "LOGINST"), ("logout", "LOGINFLOW2"), ("lumen", "LUMENAPP"), ("metrics", "UIMETRICS"),
     ("movevacate", "WINMOVE"), ("name", "EXECNAME"), ("net", "NETRING3"), ("passperiod", "EHCI-HID"),
-    ("play", "PLAYCODEC"), ("playwav", "PULSE"), ("power", "POWERMENU"), ("prof", "PROFILE"),
+    ("playwav", "PULSE"), ("power", "POWERMENU"), ("prof", "PROFILE"),
     ("prof2", "PROFILE2"), ("prtscr", "PRTSCR"), ("ptrdead", "LOCKFIX"), ("quarryops", "QUARRYOPS"),
     ("ring3abi", "RING3ABI2"), ("selfbuild", "SELFBUILD1"), ("shot", "GLASSEYES"), ("smallfix3", "SMALLFIX3"),
     ("sock", "INPUTSTALL2"), ("spawnstorm", "WINDOWCAP3"), ("stackroom", "STACKGUARD2"), ("tste", "TSTE"),

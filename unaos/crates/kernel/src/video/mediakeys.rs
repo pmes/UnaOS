@@ -124,3 +124,37 @@ pub fn service() {
     }
     serial_println!("[media] key={} owner={} delivered={}", name, owner, delivered);
 }
+
+/// `play <file>` / `play stop` at the shell. A film, a sound or an edit opens as a double-click in Quarry opens it; a bare
+/// name the folder lacks is looked up in system/test-f. `stop` is the play / pause key, sent only while the media program
+/// sounds.
+pub fn play_verb(args: &[&str], path: &str, console: &mut crate::console::Console) {
+    let Some(&arg) = args.first() else {
+        console.println("usage: play <film or sound> | play stop");
+        return;
+    };
+    if arg == "stop" {
+        let on = sounding();
+        if on {
+            media_key(1);
+        }
+        console.println(if on { "play: paused" } else { "play: nothing is playing" });
+        return;
+    }
+    let mt = crate::shell::vfs_mount_table();
+    let here = mt.stat(path).is_ok();
+    let found = if here || arg.contains('/') { None } else { crate::fs::volumes::testf_find(&mt, arg) };
+    let path = found.as_deref().unwrap_or(path);
+    if !here && found.is_none() {
+        console.println(&alloc::format!("play: {}: no such file", path));
+        return;
+    }
+    let (mime, _) = crate::fs::filetype::type_of_in(&mt, path);
+    if !(mime.starts_with("audio/") || mime.starts_with("video/") || mime == crate::fs::filetype::TEXT_EDL) {
+        console.println(&alloc::format!("play: {}: not a film or a sound", path));
+        return;
+    }
+    let (opener, _) = crate::fs::assoc::opener_for_in(&mt, path, &mime);
+    let said = super::quarry::live::openers::open(&opener, path, &mime);
+    console.println(&alloc::format!("play: {}", said));
+}
