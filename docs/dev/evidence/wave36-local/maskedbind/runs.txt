@@ -1,0 +1,44 @@
+MASKEDBIND (LEDGER SR10299): the runs. QEMU only; no metal.
+
+Type-check at 875f0dfd5, 933ea2a88 and 46e611e60, all rc=0: Pi (baremetal,skip_xhci,witness,tests-at-boot,census), virt,
+Orin (tegra,ga10bprobe4a), x86 shipping set, x86 + unafs with wc, x86 + unafs without wc.
+Host: cargo test -p unafs --test recovery_logic (13 passed), --test xts (3 passed).
+
+PI, one boot at 46e611e60's code, card with a 4 MiB UnaFS partition, hand-booted, ended by its 300 s wall after the verdicts printed.
+    kernel8.img sha256 64ab7596b44e299fe3356ddad7294da785b8c57deaa6ef3351297322cced4362
+    mount reloaded n=1 last_us=9000 (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)
+    mount reloaded n=2 last_us=9000 (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)
+    bind refused why=masked task=el0-maskbind kick=1 n=1 (MASKEDBIND SR10299)
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=6 final=0 masked_binds=0 -> PASS ::
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12016 min_task=capstone of=16384 task=capstone -> PASS ::
+  mbench pi4-regression.spec: 127 of 130 required. Missing: K3-mount, chrome-truth (2 rows). Red before this branch too.
+  K1, K2, K3-revoke, K4-ready, K4-write, K5, K6, K8a, K8b, K8c, K9 and U11, U11-defer, U11-reuse, U11-reap PASS; K3-mount FAIL [w=0x15f] as before.
+
+X86, `./arroyo test-zenbook 420` at the same code, UNAOS_WITNESS=1. The lane's own typist typed `tests unafs`. It cannot get
+past the recovery-words screen (ZENLANETYPIST), so a second QMP client sent the two events it lacks: Enter 4 s after
+`[login] recovery words shown`, and one click at 964,762 (the Dock's shell) 1.5 s after `[desktop] built at=login`.
+    [unafs] mount reloaded n=1 last_us=6085 (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)
+    [unafs] bind refused why=masked task=maskbind kick=1 n=1 (MASKEDBIND SR10299)
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=4 final=0 masked_binds=0 -> PASS ::
+    :: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=5856 min_task=bootlist of=16384 task=bootlist -> PASS ::
+  STACKS is over every task of the run, the probe's 16 KiB syscall stack included, so the masked reload left at least that much.
+  The lane is rc=1. Two REQUIREs unmet: I8042 (its line says decoded=0 leds=refused -> FAIL; not traced) and WPA2KAT (it prints
+  PASS with a `keyzero=` field the row does not know). Other FAIL lines: S5DRAIN, USBSTOR, PTRPRESS, WCPAR, two [wc-d].
+  S5DRAIN, USBSTOR, WCPAR and [wc-d] FAILs also stand in another branch's lane of the same day. No base run of this lane was made.
+
+RED, one run per arch, both fixes taken out: (1) the discard drops the mount again (`*guard = None`): discard, reloads, rebinds;
+(2) `prebind` no longer refuses and the masked arm is back: unbound, masked_binds.
+  Pi (ended by its wall after the verdict)
+    bind on=caller stack_kib=32 room_kib=28 task=el0-maskbind why=masked (HEAPREGION B854)
+    bind on=caller stack_kib=32 room_kib=28 task=el0-maskbind why=masked (HEAPREGION B854)
+    :: MASKEDBIND: discard=FAIL reloads=0 rebinds=1 unbound=FAIL first=-11 tries=138 final=0 masked_binds=2 -> FAIL ::
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=6232 min_task=el0-maskbind of=32768 task=el0-maskbind -> PASS ::
+  x86 (test-zenbook 200, typed the same way): the probe dies in its guard page, twice
+    [unafs] bind on=caller stack_kib=16 room_kib=14 task=maskbind why=masked (HEAPREGION B854)
+    [lock] released-on-death name=unafs-ticket at=lockowner by=7064@cpu? why=guard poisoned=0
+    [stack] OVERFLOW task=maskbind stack=0x18017c8..0x18057c8 fault=0x1800ff8 rip=0x3adb88d4 via=df -> task halted
+    [unafs] bind on=caller stack_kib=16 room_kib=14 task=maskbind why=masked (HEAPREGION B854)
+    [lock] released-on-death name=unafs-ticket at=lockowner by=7992@cpu? why=guard poisoned=0
+    [stack] OVERFLOW task=maskbind stack=0x18017c8..0x18057c8 fault=0x1800ff8 rip=0x3adb88d4 via=df -> task halted
+    :: MASKEDBIND: discard=FAIL reloads=0 rebinds=2 unbound=FAIL first=-11 tries=904 final=-11 masked_binds=2 -> FAIL ::
+    :: STACKS: traversed=2 entered=0 floor=1024 under=0 allowed=0 min_headroom=1640 min_task=maskbind of=16384 task=maskbind -> FAIL ::

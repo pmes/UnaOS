@@ -3772,11 +3772,16 @@ TRAVERSED report. There is still no guard page under an aarch64 task stack (QUEU
 
 The overrun itself was the UnaFS bind on the caller's stack. The rule, written once at `fs/unafs.rs` `BIND_STACK`: a task
 with interrupts open never starts a bind with less than 64 KiB of stack below it; with less room it binds on `unafs-bind` and
-waits. The wait looks by `yield_now` where the timer is not live. **The rule does not cover a masked caller, and every syscall
-is one** (it cannot park): if the mount was dropped after boot, the next program's syscall binds on its own kernel stack and
-prints `bind on=caller .. why=masked`. On aarch64 (32 KiB, no guard page) an unkeyed bind leaves about 1 to 3 KB and a
-passphrase-keyed one needs about 41.8 KB, so it writes into the heap; on x86 (16 KiB) the task dies in its guard page. Both
-specs forbid the line; the fix is owed (QUEUE MASKEDBINDSTACK). The rule alone keeps a 32 KiB `u7-launch` whole: the red run had to revert both
+waits. The wait looks by `yield_now` where the timer is not live. **A task with interrupts masked, which every syscall is, never
+binds** (MASKEDBIND, LEDGER SR10299): it cannot park, and the bind does not fit the stack it has (on x86 the red run's probe
+dies in its guard page). Two things replace it. (1) An abandoned change (a K9 discard, a Busy abort) no longer unbinds the
+mount: it is marked `stale` and the next hold reloads it in place from the committed superblock (`mount_refresh`,
+`UnaFS::reload`), with 1,984 B of frames of its own on aarch64 and 1,944 B on x86. (2) A syscall that still meets an unbound
+mount (before the first bind, after a disk that did not answer a reload, after a holder's death on x86) is refused on the mask
+alone: a path syscall answers `-EAGAIN`, and `unafs-rebind`, a kernel task, binds for the next try. On x86 with the compositor
+a masked WRITER has taken the split-write ticket in `with_unafs_write` before that refusal and gives it back on the way out;
+no refused caller keeps a ticket or a latch, and none waits. While the root's volume is refused, `/` is absent for that call,
+never the FAT volume. The Pi and Zenbook specs REQUIRE `:: MASKEDBIND: .. masked_binds=0 -> PASS ::`. The rule alone keeps a 32 KiB `u7-launch` whole: the red run had to revert both
 its 64 KiB size (FIX A) and the aarch64 half of the rule. With FIX A alone reverted the bind goes to `unafs-bind`, and the
 launcher's deepest chain without a bind is 24368 B. The size is margin for the launcher's other chains.
 
