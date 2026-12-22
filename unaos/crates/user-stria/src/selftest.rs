@@ -443,8 +443,8 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         return end(&film, &res, None);
     }
     let t_ref = now_ms();
-    let reel = match Found::new(&reel_path).ok().and_then(|f| f.open().ok()).and_then(|s| s.demux(budget::room(), true).ok()) {
-        Some(d) => d,
+    let (reel, reel_file) = match Found::new(&reel_path).ok().and_then(|f| f.open().ok()).and_then(|s| Some((s.demux(budget::room(), true).ok()?, s.file))) {
+        Some(r) => r,
         None => {
             res.fail("reel-path");
             return end(&film, &res, None);
@@ -466,7 +466,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         res.unshown = Some(("offline", c, elapsed()));
         return end(&film, &res, Some(c));
     }
-    let mut p = match crate::open_edl(win, &edl_path, None, Some((reel_path.as_str(), &reel))) {
+    let mut p = match crate::open_edl(win, &edl_path, None, Some((reel_path.as_str(), &reel, reel_file.as_ref()))) {
         Ok(p) => p,
         Err(_) => {
             res.fail("open");
@@ -605,7 +605,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     }
     drop(tap);
     drop(p);
-    drop(reel);
+    drop((reel, reel_file));
     res.sample(3);
     // ---- dims (review B1's go-red): the reviewer's worked case through the admission arithmetic
     let (dims_ok, old_kib) = dims_leg();

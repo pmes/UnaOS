@@ -940,7 +940,7 @@ fn is_edl(path: &str) -> bool {
 
 /// STRIAHOME C4: open the edit at `path` (`room`: the room rule's override) and say so on the wire, or say the refusal
 /// on the wire and the window.
-pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<(&str, &Demuxer)>) -> Result<edl::play::Player, Refusal> {
+pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<reader::Given>) -> Result<edl::play::Player, Refusal> {
     match edl::play::Player::open(path, room, given) {
         Ok(p) => {
             p.open_line();

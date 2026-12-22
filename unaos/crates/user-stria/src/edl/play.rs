@@ -190,8 +190,8 @@ fn refuse(reason: String, say: String) -> Refusal {
 impl Player {
     /// Read the EDL at `path`, load its reels, admit it against the room (`room`: an override of [`budget::room`], the
     /// self-test's room leg) and build the renderer over the whole playing range. `given`: a reel the caller already
-    /// read and demuxed (`(path, demuxer)`), shared, not read again and not counted again.
-    pub fn open(path: &str, room: Option<usize>, given: Option<(&str, &demux_core::Demuxer)>) -> Result<Player, Refusal> {
+    /// read and demuxed (`reader::Given`), shared, not read again and not counted again.
+    pub fn open(path: &str, room: Option<usize>, given: Option<crate::reader::Given>) -> Result<Player, Refusal> {
         let room = room.unwrap_or_else(budget::room);
         let text = crate::sys::read_file(path.as_bytes(), crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e)))?;
         let text = core::str::from_utf8(&text).map_err(|_| refuse(String::from("edl-not-utf8"), String::from("The EDL is not UTF-8 text.")))?;

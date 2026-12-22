@@ -138,6 +138,10 @@ impl FileAt {
     }
 }
 
+/// A reel already open that an EDL open shares instead of reading again (the self-test's): its path, its demuxer and the
+/// file under it, whose fault the open still asks.
+pub type Given<'a> = (&'a str, &'a Demuxer, Option<&'a Arc<FileAt>>);
+
 /// A file found by its path and not yet read: what an open is admitted by.
 pub struct Found {
     path: Vec<u8>,
