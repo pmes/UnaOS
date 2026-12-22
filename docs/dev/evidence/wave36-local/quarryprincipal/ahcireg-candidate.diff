@@ -1,0 +1,40 @@
+diff --git a/unaos/crates/kernel/src/drivers/block.rs b/unaos/crates/kernel/src/drivers/block.rs
+index 6b187f19c..ca10d803e 100644
+--- a/unaos/crates/kernel/src/drivers/block.rs
++++ b/unaos/crates/kernel/src/drivers/block.rs
+@@ -2720,7 +2720,7 @@ pub fn ahci_disk(ix: usize) -> Option<AhciDisk> {
+     if ix >= MAX_AHCI_DISKS {
+         return None;
+     }
+-    AHCI_DISKS.lock()[ix]
++    crate::arch::without_interrupts(|| AHCI_DISKS.lock()[ix])
+ }
+ 
+ /// AHCI: geometry of the SATA disk at `ix`.
+@@ -2738,7 +2738,7 @@ pub fn ahci_info() -> Option<BlockDeviceInfo> {
+ /// AHCI: how many registry entries hold a disk. Counts OCCUPANCY, not the highest index.
+ #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+ pub fn ahci_disk_count() -> usize {
+-    AHCI_DISKS.lock().iter().filter(|e| e.is_some()).count()
++    crate::arch::without_interrupts(|| AHCI_DISKS.lock().iter().filter(|e| e.is_some()).count())
+ }
+ 
+ /// AHCI: publish one SATA disk's geometry at registry index `ix`.
+@@ -2771,7 +2771,7 @@ pub fn register_ahci(ix: usize, port: u8, num_blocks: u64, model: &[u8; 40]) ->
+         vendor: *b"SATA    ",
+         product,
+     };
+-    AHCI_DISKS.lock()[ix] = Some(AhciDisk { info: dev, port });
++    crate::arch::without_interrupts(|| AHCI_DISKS.lock()[ix] = Some(AhciDisk { info: dev, port }));
+     let mib = num_blocks.saturating_mul(SECTOR_BYTES as u64) / (1024 * 1024);
+     crate::bootlog_println!(
+         ":: AHCI: registered port={} as registry index {} — blocks={} ({} MiB) READ-ONLY \
+@@ -2888,7 +2888,7 @@ pub fn ahci_port_at(ix: usize) -> Option<u8> {
+ /// means the same row to a `PartitionRange`, to a `BlockSource` and to a `BlockDeviceId`.
+ #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+ pub fn ahci_ix_of_port(port: u8) -> Option<usize> {
+-    AHCI_DISKS.lock().iter().position(|e| matches!(e, Some(d) if d.port == port))
++    crate::arch::without_interrupts(|| AHCI_DISKS.lock().iter().position(|e| matches!(e, Some(d) if d.port == port)))
+ }
+ 
+ /// AHCIBOOT: geometry of the SATA disk on HBA `port`.

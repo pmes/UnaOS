@@ -1,0 +1,69 @@
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/vm.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/vm.rs
+index 7cb0632cc..a77ca4d49 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/vm.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/vm.rs
+@@ -342,6 +342,8 @@ pub enum Refuse {
+     Budget,
+     /// SELFBUILD4: a file page wholly past EOF (SIGBUS).
+     Bus,
++    /// The file's page could not be read now.
++    Io,
+ }
+ 
+ impl AddrSpace {
+@@ -431,9 +433,22 @@ impl AddrSpace {
+         let f = self.take_frame(va)?;
+         if let Some((pin, off)) = file {
+             // Fill BEFORE the PTE goes live: no other thread of the process can see a half-read page.
+-            if let Ok(bytes) = crate::fs::openobj::read_obj(&pin, off, PAGE as usize) {
+-                let n = bytes.len().min(PAGE as usize);
+-                unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, n) };
++            match crate::fs::openobj::read_obj(&pin, off, PAGE as usize) {
++                Ok(bytes) => {
++                    let n = bytes.len().min(PAGE as usize);
++                    if (n as u64) < PAGE && crate::fs::openobj::stat_obj(&pin).is_ok_and(|s| off + (n as u64) < s.1) {
++                        serial_println!("[linuxabi] page fill short va={:#x} off={:#x} got={}", va, off, n);
++                    }
++                    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, n) };
++                }
++                Err(e) => {
++                    let k = FILL_REFUSED.fetch_add(1, Ordering::Relaxed);
++                    if k < 40 {
++                        serial_println!("[linuxabi] page fill refused va={:#x} off={:#x} n={} err={:?} (before: a zero page was mapped)", va, off, k, e);
++                    }
++                    free_frame(f);
++                    return Err(Refuse::Io);
++                }
+             }
+             FAULTS_FILE.fetch_add(1, Ordering::Relaxed);
+         } else {
+@@ -606,11 +621,14 @@ pub fn fault(cr2: u64, err: u64) -> bool {
+     }
+     match p.asp.populate(va, write, fetch) {
+         Ok(_) => {
++            FILL_SINCE.store(0, Ordering::Relaxed);
+             if low {
+                 flush(); // the supervisor translation (and the split huge entry) may be cached
+             }
+             true
+         }
++        // Back to ring 3, where interrupts are on and the disk's holder can run; the same instruction faults again.
++        Err(Refuse::Io) if fill_again() => true,
+         Err(r) => {
+             if r == Refuse::Bus {
+                 FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
+@@ -871,3 +889,14 @@ pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
+ struct Sized {
+     size: u64,
+ }
++
++static FILL_REFUSED: AtomicU64 = AtomicU64::new(0);
++/// When the current run of refused page fills began (ms; 0 = none).
++static FILL_SINCE: AtomicU64 = AtomicU64::new(0);
++
++/// Try the fill again? For 5 s; after that the fault stands.
++fn fill_again() -> bool {
++    let now = crate::arch::ms().max(1);
++    let since = FILL_SINCE.compare_exchange(0, now, Ordering::AcqRel, Ordering::Acquire).unwrap_or_else(|s| s);
++    since == 0 || now.saturating_sub(since) < 5_000
++}

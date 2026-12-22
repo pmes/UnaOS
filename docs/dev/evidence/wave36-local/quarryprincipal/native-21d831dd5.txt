@@ -1,0 +1,69 @@
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4ebe80 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=12 brk nsys=12
+[pathauth] probe=lnx-logout image=/apps/PROBE.LNX as=user:pawitu#13023889 logout-ended=0 ms=5456 exit=FAULT(vec=14 cr2=0x0) ended-mark=true lifted-at-login=true -> unjudged (the program never got to its ready line: no logout happened while it ran)
+[pathauth] probe=lnx-logout-threads unjudged reason=run (another Linux program is running (one session at a time))
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x476be0 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=12 brk nsys=0
+:: PATHAUTH: root=native holes=0 refused=37 public_ok=17 public_bad=0 absent=3 served=[] unjudged=[lnx-logout,lnx-logout-threads] -> UNJUDGED ::
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x52d8a8 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=102 getuid nsys=42
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x401000 cr2=0x0 vma=none rip_vma=0x401000-0x402000 r-xp path=/apps/SYSKAT3.LNX syscall=102 getuid nsys=0
+[glassauth] reserved-create name=kernel made=false reason=reserved
+[glassauth] probe=reserved-create as=kernel path=kernel -> refused
+[glassauth] reserved-create name=anon made=false reason=reserved
+[glassauth] probe=reserved-create as=kernel path=anon -> refused
+[glassauth] reserved-create name=machine made=false reason=reserved
+[glassauth] probe=reserved-create as=kernel path=machine -> refused
+[glassauth] reserved-create name=system made=false reason=reserved
+[glassauth] probe=reserved-create as=kernel path=system -> refused
+[glassauth] reserved-create name=scratch made=false reason=reserved
+[glassauth] probe=reserved-create as=kernel path=scratch -> refused
+[linuxabi] fault pid=1 vec=14 err=0x7 rip=0x494006 cr2=0x4ec1e2 vma=0x4ec000-0x527000 r--p rip_vma=0x401000-0x4eb000 r-xp path=/apps/TCC.LNX syscall=257 openat nsys=78
+[glassauth] probe=attr-edit-own as=user:gaa#13023890 path=/home/gaa/GA-OWN.TXT -> served
+[glassauth] probe=attr-edit-name as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] refused reason=no-session who=- path=- (said once per boot)
+[glassauth] probe=attr-edit-nobody as=- path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=attr-edit-kernel-account as=user:kernel#13023892 path=/home/gab/GA-SECRET.TXT -> refused
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4c96a0 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=11 munmap nsys=0
+[glassauth] probe=screen -> skip(no-login-screen-is-up-on-this-lane)
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4c96a0 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=11 munmap nsys=0
+[glassauth] probe=cat-other as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=cat-own as=user:gaa#13023890 path=/home/gaa/GA-OWN.TXT -> served
+[glassauth] probe=absent-other as=user:gaa#13023890 path=/home/gab/NO-SUCH.TXT -> hidden
+[glassauth] probe=list-other as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=ql-other as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=info-other as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=open-other as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=view-other as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=wall-other as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=versions-other as=user:gaa#13023890 path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=list-own as=user:gaa#13023890 path=/home/gaa/GA-OWN.TXT -> served
+[glassauth] probe=ql-own as=user:gaa#13023890 path=/home/gaa/GA-OWN.TXT -> served
+[glassauth] probe=open-own as=user:gaa#13023890 path=/home/gaa/GA-OWN.TXT -> served
+[glassauth] refused reason=ended who=user:gaa#13023890 path=/home/gaa/GA-OWN.TXT (said once per boot)
+[glassauth] probe=ended as=user:gaa#13023890 path=/home/gaa/GA-OWN.TXT -> refused
+[glassauth] probe=nobody-cat as=- path=/home/gaa/GA-OWN.TXT -> refused
+[glassauth] probe=nobody-list-other as=- path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=nobody-ql-other as=- path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=nobody-info-other as=- path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=nobody-open-other as=- path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=nobody-view-other as=- path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=nobody-wall-other as=- path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=nobody-versions-other as=- path=/home/gab/GA-SECRET.TXT -> refused
+[glassauth] probe=wire-untracked-none as=user:gaa#13023890 path=- -> refused
+[glassauth] probe=wire-untracked-other as=user:gaa#13023890 path=- -> refused
+[glassauth] lines wire=kernel behind=user:gaa#13023890 after-abort=kernel glass-after=user:gaa#13023890
+[glassauth] probe=wire-kernel as=kernel path=- -> served
+[glassauth] probe=wire-job-mix as=user:gaa#13023890 path=- -> refused
+[glassauth] probe=wire-after-abort as=kernel path=- -> served
+[glassauth] probe=glass-after-abort as=user:gaa#13023890 path=- -> refused
+[glassauth] ended-capture path=/home/gaa/Desktop/SCREEN0.PNG routed=true there=true gone=true told=["You logged out; the unfinished file was removed."]
+[glassauth] probe=ended-capture as=user:gaa#13023890 path=/home/gaa/Desktop/SCREEN0.PNG -> refused
+[glassauth] probe=sector0 -> skip(the-root-is-native)
+[glassauth] ended-screenshot begun=true said="screenshot: stopped: the session was logged out" files=0->0
+[glassauth] probe=ended-screenshot as=user:gaa#13023890 path=/home/gaa/Desktop -> refused
+[glassauth] ended-export start=Ok(48) live=true there=false quiet=true frame=64x48 wait_ms=41 native=true told=["You logged out; the unfinished file was removed."]
+[glassauth] probe=ended-export as=user:gaa#13023890 path=/home/gaa/GA.MP4 -> refused
+[glassauth] ended-export-late start=Ok(50) live=true there=true quiet=true frame=64x48 wait_ms=0 native=true told=["You logged out; the unfinished file was kept."]
+[glassauth] probe=ended-export-late as=user:gaa#13023890 path=/home/gaa/GA.MP4 -> refused
+[glassauth] sound-after live=Some((true, true, false)) (live source, control source, capture still armed)
+[glassauth] probe=sound-after-ended-export as=user:gaa#13023890 path=/home/gaa/GAREEL.EDL -> served
+:: GLASSAUTH: root=native holes=0 refused=34 served=8 skipped=2 cleaned=1 open=[] -> PASS ::
+[glassauth] refused reason=screen who=- path=- (said once per boot)
