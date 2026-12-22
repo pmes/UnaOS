@@ -16,7 +16,7 @@ use geom_core::{Arc2, Vec2, Vec3};
 use sketch_core::{Edge, EntityId, Loop, Profile};
 use std::f64::consts::{PI, TAU};
 use volmesh_core::brep_core::{self, Brep};
-use volmesh_core::{Frame, MeshParams, SizeField, mesh_general};
+use volmesh_core::{Frame, GeneralOptions, MeshParams, SizeField, mesh_general_watched};
 
 fn poly(p: &[(f64, f64)]) -> Profile {
     let n = p.len();
@@ -63,21 +63,100 @@ const PIN_MOVE: f64 = 1e-3;
 #[test]
 #[ignore = "release: four meshes solved, the largest 50,923 T10"]
 fn a_lifted_mesh_gives_the_answer_it_gave() {
-    for (name, b, h, q, grade, held, pulled, force, before) in cases() {
-        let g = mesh_general(&b, &MeshParams { h, max_elements: 2_000_000 }, &SizeField { per_quarter_turn: Some(q), faces: vec![], grade }, T).unwrap();
-        let m = &g.mesh;
-        let lib = material_core::Library::builtin();
-        let mut s = Study::new(m, lib.get("steel-s235").unwrap(), T);
-        s.supports = vec![Support::Fixed { face: name_where(m, held) }];
-        s.loads = vec![Load::Force { face: name_where(m, pulled), total: force }];
-        let r = run(&s).unwrap();
-        let gap = fea_core::peak::patch_gap(&s, &r);
-        let (de, dp) = (r.energy / before.1 - 1.0, r.worst.von_mises / before.2 - 1.0);
-        println!(
-            "{name}: {} T10, least dihedral {:.2}; energy {:.6} N mm ({de:+.1e}), peak {:.4} MPa ({dp:+.1e}), patch gap {:.3} %",
-            m.tets.len(), g.stats.min_dihedral_deg, r.energy, r.worst.von_mises, 100.0 * gap
-        );
-        assert_eq!(m.tets.len(), before.0, "{name}");
-        assert!(dp.abs() < PIN_MOVE.min(gap) && de.abs() < PIN_MOVE.min(gap), "{name}: the answer moved past the mesh's own gap: {de} {dp} against {gap}");
+    for c in cases() {
+        let (name, before) = (c.0, c.8);
+        // The lift alone, then MEND (SR1618, SR1619) against it.
+        let old = solved(&c, false);
+        assert_eq!(old.0, before.0, "{name}");
+        moved(name, (before.1, before.2), &old, PIN_MOVE);
+        moved(&format!("{name}, mended"), (old.1, old.2), &solved(&c, true), PIN_MOVE);
     }
+}
+
+/// (T10, energy, peak, patch gap, least dihedral, least scaled Jacobian, where the peak is).
+type Answer = (usize, f64, f64, f64, f64, f64, Vec3);
+
+fn solved((name, b, h, q, grade, held, pulled, force, _): &Case, mend: bool) -> Answer {
+    let field = SizeField { per_quarter_turn: Some(*q), faces: vec![], grade: *grade };
+    let g = mesh_general_watched(b, &MeshParams { h: *h, max_elements: 2_000_000 }, &field, GeneralOptions { mend, ..GeneralOptions::default() }, T, &mut |_| true).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let m = &g.mesh;
+    let lib = material_core::Library::builtin();
+    let mut s = Study::new(m, lib.get("steel-s235").unwrap(), T);
+    s.supports = vec![Support::Fixed { face: name_where(m, held) }];
+    s.loads = vec![Load::Force { face: name_where(m, pulled), total: *force }];
+    let r = run(&s).unwrap();
+    let least = (0..m.tets.len()).map(|e| volmesh_core::t10_scaled_jacobian(&m.element(e))).fold(f64::INFINITY, f64::min);
+    (m.tets.len(), r.energy, r.worst.von_mises, fea_core::peak::patch_gap(&s, &r), g.stats.min_dihedral_deg, least, r.worst.point)
+}
+
+/// The answer moved from `was` (energy, peak) by less than `most` and than the mesh's own patch gap.
+fn moved(name: &str, was: (f64, f64), a: &Answer, most: f64) {
+    let (de, dp) = (a.1 / was.0 - 1.0, a.2 / was.1 - 1.0);
+    println!(
+        "{name}: {} T10, least dihedral {:.2}, least scaled Jacobian {:.4}; energy {:.6} N mm ({de:+.1e}), peak {:.4} -> {:.4} MPa ({dp:+.1e}), patch gap {:.3} %",
+        a.0, a.4, a.5, a.1, was.1, a.2, 100.0 * a.3
+    );
+    assert!(dp.abs() < most.min(a.3) && de.abs() < most.min(a.3), "{name}: the answer moved past the mesh's own gap: {de} {dp} against {}", a.3);
+}
+
+/// MEND (LEDGER SR1618, SR1619): the other pinned meshes it moves, solved with it and without it: the plate at 4 a quarter turn
+/// and five sphere bodies (volmesh_core tests/sphere.rs). A peak may move by the patch gap the
+/// mesh before it stated, no more, and no gap grows.
+#[test]
+#[ignore = "release: six meshes solved twice"]
+fn a_mended_mesh_gives_the_answer_it_gave() {
+    let block = up(&poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]), 0.0, 10.0);
+    let plate = brep_core::difference(&block, &cyl(20.0, 15.0, 5.0, -1.0, 11.0), T).unwrap();
+    let q = std::f64::consts::FRAC_PI_2;
+    let hole = turned(&[(0.0, 0.0, None), (12.0, 0.0, None), (12.0, 20.0, None), (5.0, 20.0, None), (5.0, 10.0, Some((0.0, 10.0, 5.0, 0.0, -q))), (0.0, 5.0, None)], TAU);
+    let octant = turned(&[(10.0, 0.0, None), (20.0, 0.0, Some((0.0, 0.0, 20.0, 0.0, q))), (0.0, 20.0, None), (0.0, 10.0, Some((0.0, 0.0, 10.0, q, -q)))], q);
+    let knob = |r: f64| {
+        let c = -(100.0 - r * r).sqrt();
+        let a = (c / 10.0).asin();
+        turned(&[(0.0, c - 15.0, None), (r, c - 15.0, None), (r, c, Some((0.0, 0.0, 10.0, a, q - a))), (0.0, 10.0, None)], TAU)
+    };
+    let none = (0, 0.0, 0.0);
+    let cases: Vec<Case> = vec![
+        ("plate minus r 5, q 4", plate, 5.0, 4, 1.3, |x| x.x == 0.0, |x| x.x == 40.0, Vec3::new(30_000.0, 0.0, 0.0), none),
+        ("round-bottomed hole", hole, 3.0, 4, 1.6, |x| x.z.abs() < 1e-9, |x| (x.z - 20.0).abs() < 1e-9, Vec3::new(0.0, 0.0, 10_000.0), none),
+        ("octant h 3", octant.clone(), 3.0, 4, 1.6, |x| x.z.abs() < 1e-9, |x| (x.mag() - 20.0).abs() < 1e-9, Vec3::new(0.0, 0.0, -10_000.0), none),
+        ("octant h 4", octant, 4.0, 4, 1.6, |x| x.z.abs() < 1e-9, |x| (x.mag() - 20.0).abs() < 1e-9, Vec3::new(0.0, 0.0, -10_000.0), none),
+        ("ball on a rod r 3", knob(3.0), 3.0, 2, 1.6, |x| x.z < -24.0, |x| (x.mag() - 10.0).abs() < 1e-9, Vec3::new(0.0, 0.0, 1000.0), none),
+        ("ball on a rod r 1", knob(1.0), 3.0, 2, 1.6, |x| x.z < -24.0, |x| (x.mag() - 10.0).abs() < 1e-9, Vec3::new(0.0, 0.0, 100.0), none),
+    ];
+    for c in &cases {
+        let (old, new) = (solved(c, false), solved(c, true));
+        println!(
+            "{}: T10 {} -> {}, least dihedral {:.2} -> {:.2}, least scaled Jacobian {:.4} -> {:.4}; energy {:.6} -> {:.6} N mm, peak {:.4} -> {:.4} MPa, patch gap {:.2} -> {:.2} %, peak at z {:.3} -> {:.3}",
+            c.0, old.0, new.0, old.4, new.4, old.5, new.5, old.1, new.1, old.2, new.2, 100.0 * old.3, 100.0 * new.3, old.6.z, new.6.z
+        );
+        assert!((new.2 / old.2 - 1.0).abs() < old.3 && (new.1 / old.1 - 1.0).abs() < 1e-3 && new.3 <= old.3 * 1.01, "{}", c.0);
+    }
+    // The thin rod's folded flaps held a false peak: 59.8 MPa halfway down the rod, its own patch gap 50 %. Mended the peak is
+    // at the neck, a sharp inside corner, where the mesh at 4 a quarter turn, which has no folded element, puts it too.
+    let mut fine = cases.into_iter().last().unwrap();
+    let (false_peak, neck) = (solved(&fine, false).6.z, solved(&fine, true).6.z);
+    fine.3 = 4;
+    let finer = solved(&fine, true).6.z;
+    println!("ball on a rod r 1: the peak at z {false_peak:.3}, mended {neck:.3}, at 4 a quarter turn {finer:.3}");
+    assert!(false_peak < -20.0 && (neck - finer).abs() < 0.5);
+}
+
+/// A profile (rho, z), each vertex with the arc (centre rho, centre z, r, start, sweep) that leaves it, turned about z.
+fn turned(p: &[(f64, f64, Option<(f64, f64, f64, f64, f64)>)], angle: f64) -> Brep {
+    let n = p.len();
+    let (mut area, mut edges) = (0.0, Vec::new());
+    for i in 0..n {
+        let ((x0, y0, a), (x1, y1, _)) = (p[i], p[(i + 1) % n]);
+        area += 0.5 * (x0 * y1 - x1 * y0);
+        edges.push(match a {
+            None => Edge::Line { from: Vec2::new(x0, y0), to: Vec2::new(x1, y1), src: EntityId(i as u32) },
+            Some((cx, cy, radius, start, sweep)) => {
+                area += 0.5 * radius * radius * (sweep - sweep.sin());
+                Edge::Arc { arc: Arc2 { centre: Vec2::new(cx, cy), radius, start, sweep }, src: EntityId(i as u32) }
+            }
+        });
+    }
+    let xz = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).unwrap();
+    brep_core::revolve(&Profile { outer: Loop { edges, area }, holes: vec![] }, &xz, Vec2::ZERO, Vec2::new(0.0, 1.0), angle, T).unwrap()
 }

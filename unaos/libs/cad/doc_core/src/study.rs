@@ -979,7 +979,7 @@ pub const FORECAST_SPREAD: u64 = 2;
 
 /// The words a finished mesh is said in: "meshed", and what the mesher had to do that a person should know. VOLMESH-THIN-
 /// FILLET (SR1555): mid nodes moved off a curved face, with their figures. VOLMESH-LIP (SR1565): the boundary splits
-/// withheld to settle the surface.
+/// withheld to settle the surface. SR1619: the elements folded past the mesher's floor.
 pub fn meshed_words(mesh: &BodyMesh) -> String {
     let mut said = String::from("meshed");
     if let Some((n, off, share)) = fea_core::peak::moved_nodes_of(mesh.mesh()) {
@@ -989,6 +989,10 @@ pub fn meshed_words(mesh: &BodyMesh) -> String {
         && g.stats.frozen > 0
     {
         said += &alloc::format!("; {} boundary splits withheld to settle the surface", g.stats.frozen);
+    }
+    if let Some(f) = mesh.mesh().folded() {
+        said += "; ";
+        said += &fea_core::peak::folded_words(&f);
     }
     said
 }

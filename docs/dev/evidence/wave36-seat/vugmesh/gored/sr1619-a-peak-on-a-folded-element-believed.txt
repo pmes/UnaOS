@@ -1,0 +1,26 @@
+go-red sr1619-a-peak-on-a-folded-element-believed: fea_core/src/peak.rs
+-             if least < volmesh_core::MIN_SCALED_JACOBIAN {
++             if least < 0.0 {
+rc=101
+thread 'a_folded_element_is_said_and_a_peak_on_it_earns_no_figure' (18637) panicked at unaos/libs/cad/fea_core/tests/peak_trust.rs:396:5:
+failures:
+
+---- a_folded_element_is_said_and_a_peak_on_it_earns_no_figure stdout ----
+peak 24.8733 at Vec3 { x: 25.0, y: 15.0, z: 15.0 }: [
+    "1 element is folded by the round face it lies on, the worst to 0.008 of its flat shape (0.1 wanted) at (24.839, 15.000, 15.000): the stress there is not reliable",
+    "the recovered and reported peaks agree within 80.3 % on the elements around the peak",
+    "the peak was not checked on a coarser mesh: the automatic check is off; ask for the check",
+]
+
+thread 'a_folded_element_is_said_and_a_peak_on_it_earns_no_figure' (18637) panicked at unaos/libs/cad/fea_core/tests/peak_trust.rs:396:5:
+["1 element is folded by the round face it lies on, the worst to 0.008 of its flat shape (0.1 wanted) at (24.839, 15.000, 15.000): the stress there is not reliable", "the recovered and reported peaks agree within 80.3 % on the elements around the peak", "the peak was not checked on a coarser mesh: the automatic check is off; ask for the check"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_folded_element_is_said_and_a_peak_on_it_earns_no_figure
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 9.42s
+
+
+restored byte-identical: True sha256 bb0b0f0baf8b3985a2d26ec3e54dbe36cca9e5415b2cb2523aa4751602cd676a

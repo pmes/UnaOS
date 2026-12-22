@@ -37,7 +37,8 @@
 //!    sliver of a cylinder face out of the inside (`peel`); an element still under MIN_GENERAL_DIHEDRAL_DEG after both
 //!    adds a source (half its longest edge) and the round restarts, and at MAX_ROUNDS refuses `Aspect` naming it;
 //!    a curved element its surface mid nodes invert has its interior vertices moved until its T10 is positive
-//!    (`untangle`, keeping the floor);
+//!    (`untangle`, keeping the floor); a VALID one still too flat or folded is raised (`mend`, SR1618) or, a flap with no
+//!    free vertex, peeled (`peel_folded`, SR1619);
 //! 8. T10 nodes (a chain segment's mid node the curve's parametric midpoint, a cylinder face edge's the unrolled
 //!    midpoint on the cylinder, else straight), `t10_check` on every element (an inverted curved element adds a source
 //!    and the round restarts), and every boundary triangle named by the face mesh it came from.
@@ -45,8 +46,7 @@
 //! place a round failed.
 
 use crate::del3::{Del, Insert, NONE};
-use crate::quadratic::{TET_EDGES, t10_check, t10_det};
-use crate::rule::tet_points;
+use crate::quadratic::{TET_EDGES, t10_check, t10_scaled_jacobian};
 use crate::stats::dihedrals;
 use crate::surface::{self, Field3, SurfMesh};
 use crate::{
@@ -377,18 +377,20 @@ pub enum Octree {
 /// octree rule ([`Octree::Centre`] by default). VOLMESH-THIN-FILLET (SR1555): `curved_cure`, on by default, peels a flap
 /// its own surface mid nodes invert at any dihedral and relaxes what untangle leaves inverted; off, the road is the one
 /// before SR1555 (the cure's closed cases compare the two). VOLMESH-LIP (SR1565): `max_reconcile`, the chain
-/// reconciliations a round makes before the chains freeze (`crate::MAX_RECONCILE` by default).
+/// reconciliations a round makes before the chains freeze (`crate::MAX_RECONCILE` by default). SR1618, SR1619: `mend`, on by
+/// default, raises valid elements that are too flat or folded; off, the road is the one before it (tests/mend.rs compares).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeneralOptions {
     pub max_rounds: u32,
     pub octree: Octree,
     pub curved_cure: bool,
     pub max_reconcile: u32,
+    pub mend: bool,
 }
 
 impl Default for GeneralOptions {
     fn default() -> Self {
-        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre, curved_cure: true, max_reconcile: crate::MAX_RECONCILE }
+        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre, curved_cure: true, max_reconcile: crate::MAX_RECONCILE, mend: true }
     }
 }
 
@@ -726,7 +728,7 @@ fn one_round(
     hi: Vec3,
     body_volume: f64,
     round: u32,
-    (GeneralOptions { octree, curved_cure: cure, max_reconcile, .. }, inverted_at, cell): (GeneralOptions, &BTreeSet<[i64; 3]>, f64),
+    (GeneralOptions { octree, curved_cure: cure, max_reconcile, mend: mending, .. }, inverted_at, cell): (GeneralOptions, &BTreeSet<[i64; 3]>, f64),
     tol: Tol,
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<Round, Refusal> {
@@ -945,7 +947,7 @@ fn one_round(
     // 7c. Sliver peeling: a chord sliver on a curved face leaves the inside.
     let (peeled, flaps) = peel(body, glue, &s, &d, &mut region, &mut inside, &mut surf, 4 + s.pos.len() as u32, cure)?;
     let peeled_inverted = flaps.len() as u32;
-    let ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
+    let mut ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
     // Surface edges -> their face (the face mesh the triangle came from).
     let mut sedge: BTreeMap<(u32, u32), u32> = BTreeMap::new();
     for (key, &face) in &surf {
@@ -954,7 +956,15 @@ fn one_round(
         }
     }
     // 7d. Untangling: a curved element inverted by its surface mid nodes moves its interior vertices.
-    let untangled = untangle(body, &s, &mut d, &ins, &sedge, 4 + s.pos.len() as u32)?;
+    let first_free = 4 + s.pos.len() as u32;
+    let untangled = untangle(body, &s, &mut d, &ins, &sedge, first_free)?;
+    // 7e. Mending: a valid element still too flat or folded (SR1618, SR1619).
+    let (mut folded, mut mended) = (0, 0);
+    if mending {
+        folded = peel_folded(body, glue, &s, &d, &mut inside, &mut surf, &mut sedge, first_free);
+        ins.retain(|&t| inside[t as usize]);
+        mended = mend(body, &s, &mut d, &ins, &sedge, first_free)?;
+    }
     if ins.len() as u64 > max {
         return Err(Refusal::TooLarge { elements: ins.len() as u64, budget: max });
     }
@@ -1079,7 +1089,7 @@ fn one_round(
                 if !recurs(inverted_at, c, cell) {
                     continue;
                 }
-                match relax(&mut nodes, &tets[e], &mut moved, &rad) {
+                match relax(&mut nodes, &tets[e], &mut moved, &rad, if mending { crate::MIN_SCALED_JACOBIAN } else { 0.0 }) {
                     Ok(ns) => {
                         for n in ns {
                             next.extend(users[&n].iter().copied());
@@ -1173,7 +1183,8 @@ fn one_round(
         quality_inserted: inserted,
         relocated: smoothed,
         untangled,
-        peeled,
+        mended,
+        peeled: peeled + folded,
         peeled_inverted,
         relaxed,
         relax_max,
@@ -1194,69 +1205,19 @@ fn one_round(
 /// is unchanged, so the tetrahedralization stays a tetrahedralization of the same domain (no longer Delaunay, which
 /// nothing after this step reads). Returns the moves made.
 fn relocate(d: &mut Del, ins: &[u32], first_free: u32) -> Result<u32, Refusal> {
-    let mut star: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for &t in ins {
-        for &v in &d.tv[t as usize] {
-            star.entry(v).or_default().push(t);
-        }
-    }
+    let star = stars(d, ins, first_free);
     let worst_of = |d: &Del, ts: &[u32]| -> f64 {
         ts.iter().map(|&t| quality(d.tv[t as usize].map(|v| d.pts[v as usize])).1).fold(180.0, f64::min)
     };
-    let positive = |d: &Del, ts: &[u32]| -> Result<bool, Refusal> {
-        for &t in ts {
-            let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
-            if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    };
-    let mut dirs: Vec<Vec3> = Vec::new();
-    for i in -1i32..=1 {
-        for j in -1i32..=1 {
-            for k in -1i32..=1 {
-                if (i, j, k) != (0, 0, 0) {
-                    let v = Vec3::new(i as f64, j as f64, k as f64);
-                    dirs.push(v / v.mag());
-                }
-            }
-        }
-    }
     let mut moves = 0u32;
     for _sweep in 0..8 {
         let mut changed = false;
         let bad: Vec<u32> = ins.iter().copied().filter(|&t| quality(d.tv[t as usize].map(|v| d.pts[v as usize])).1 < QUALITY_DIHEDRAL_DEG).collect();
         for t in bad {
             for v in d.tv[t as usize] {
-                if v < first_free {
-                    continue;
-                }
-                let ts = star[&v].clone();
+                let Some(ts) = star.get(&v) else { continue };
                 let x0 = d.pts[v as usize];
-                let mut len = 0.0;
-                let mut cnt = 0.0;
-                for &u in &ts {
-                    for &w in &d.tv[u as usize] {
-                        if w != v {
-                            len += (d.pts[w as usize] - x0).mag();
-                            cnt += 1.0;
-                        }
-                    }
-                }
-                let len = len / cnt;
-                let mut best = (worst_of(d, &ts), x0);
-                for step in [0.25, 0.0625, 0.015625, 0.00390625] {
-                    for &dir in &dirs {
-                        let x = best.1 + dir * (step * len);
-                        d.pts[v as usize] = x;
-                        let q = worst_of(d, &ts);
-                        if q > best.0 && positive(d, &ts)? {
-                            best = (q, x);
-                        }
-                    }
-                    d.pts[v as usize] = best.1;
-                }
+                let best = climb(d, ts, v, x0, &|d| worst_of(d, ts), &|d| positive(d, ts))?;
                 if best.1 != x0 {
                     moves += 1;
                     changed = true;
@@ -1297,22 +1258,7 @@ fn peel(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, region: &mut [u
             if !low && !cure {
                 continue;
             }
-            let keys: Vec<[u32; 3]> = (0..4)
-                .map(|i| {
-                    let mut k = [v[(i + 1) % 4], v[(i + 2) % 4], v[(i + 3) % 4]];
-                    k.sort_unstable();
-                    k
-                })
-                .collect();
-            let on: Vec<(usize, u32)> = keys.iter().enumerate().filter_map(|(i, k)| surf.get(k).map(|&f| (i, f))).collect();
-            if on.len() != 2 || on[0].1 != on[1].1 {
-                continue;
-            }
-            let face = on[0].1;
-            // MESH-QUADRIC (SR1522): any curved face (a plane has no chord band).
-            if matches!(body.faces[face as usize].surface, Surface::Plane { .. }) {
-                continue;
-            }
+            let Some((on, others, face)) = flap(body, s, surf, v) else { continue };
             // VOLMESH-BONDED (SR1585): on a face two bodies share it is not peeled but handed to the body whose space it is
             // really in (the chord band lies inside the cylinder): one way only, so the loop ends.
             let to = match glue {
@@ -1325,8 +1271,7 @@ fn peel(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, region: &mut [u
             // SR1555: over the dihedral bound, only a flap its own surface mid nodes invert.
             if !low {
                 let mut se: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-                for o in &on {
-                    let k = keys[o.0];
+                for k in on {
                     for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[0], k[2])] {
                         se.insert((a, b), face);
                     }
@@ -1338,14 +1283,13 @@ fn peel(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, region: &mut [u
                 for (slot, &(i, j)) in TET_EDGES.iter().enumerate() {
                     x[4 + slot] = mid_node(body, s, d, &se, (v[i].min(v[j]), v[i].max(v[j])));
                 }
-                if t10_score(&x) > 0.0 {
+                if t10_scaled_jacobian(&x) > 0.0 {
                     continue;
                 }
             }
             // The other two faces must each border an inside tetrahedron (they become the boundary).
-            let others: Vec<usize> = (0..4).filter(|&i| on.iter().all(|o| o.0 != i)).collect();
-            let ok = others.iter().all(|&i| {
-                faces.get(&keys[i]).is_some_and(|ts| {
+            let ok = others.iter().all(|k| {
+                faces.get(k).is_some_and(|ts| {
                     let n = if ts[0] == t { ts[1] } else { ts[0] };
                     n != NONE && inside[n as usize]
                 })
@@ -1357,11 +1301,11 @@ fn peel(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, region: &mut [u
                 Some(r) => region[t as usize] = r,
                 None => inside[t as usize] = false,
             }
-            for o in &on {
-                surf.remove(&keys[o.0]);
+            for k in on {
+                surf.remove(&k);
             }
-            for &i in &others {
-                surf.insert(keys[i], face);
+            for k in others {
+                surf.insert(k, face);
             }
             count += 1;
             if !low {
@@ -1376,6 +1320,29 @@ fn peel(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, region: &mut [u
     }
 }
 
+/// A chord flap: a tetrahedron `v` two of whose faces are surface triangles of ONE curved face (a plane has no chord band):
+/// (those two, the other two, that face). SR1619: not one whose two surface triangles meet on a brep edge (a cylinder's
+/// seam): peeled, that edge would lose a piece of its chain.
+fn flap(body: &Brep, s: &SurfMesh, surf: &BTreeMap<[u32; 3], u32>, v: [u32; 4]) -> Option<([[u32; 3]; 2], [[u32; 3]; 2], u32)> {
+    let (mut on, mut others) = (Vec::new(), Vec::new());
+    for i in 0..4 {
+        let mut k = [v[(i + 1) % 4], v[(i + 2) % 4], v[(i + 3) % 4]];
+        k.sort_unstable();
+        match surf.get(&k) {
+            Some(&f) => on.push((k, f)),
+            None => others.push(k),
+        }
+    }
+    if on.len() != 2 || on[0].1 != on[1].1 || matches!(body.faces[on[0].1 as usize].surface, Surface::Plane { .. }) {
+        return None;
+    }
+    let e: Vec<u32> = on[0].0.iter().copied().filter(|x| on[1].0.contains(x)).collect();
+    if s.segs.contains_key(&(e[0].min(e[1]) - 4, e[0].max(e[1]) - 4)) {
+        return None;
+    }
+    Some(([on[0].0, on[1].0], [others[0], others[1]], on[0].1))
+}
+
 // VOLMESH-THIN-FILLET (SR1555): the curved half lives in general_curved.rs (a pure move under the file cap).
 #[path = "general_curved.rs"]
 mod curved;
@@ -1384,7 +1351,7 @@ mod curved;
 mod forecast_mod;
 pub(crate) use forecast_mod::{estimate_of, forecast, forecast_on};
 use forecast_mod::estimate;
-use curved::{local_radius, mid_node, relax, t10_score, untangle};
+use curved::{climb, local_radius, mend, mid_node, peel_folded, positive, relax, stars, untangle};
 
 /// VOLMESH-THIN-FILLET (SR1555): the cell of the far field's size a point is in.
 fn cell_of(p: Vec3, cell: f64) -> [i64; 3] {

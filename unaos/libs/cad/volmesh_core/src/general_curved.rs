@@ -16,59 +16,8 @@ pub(super) fn t10_of(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, 
     x
 }
 
-/// The curved element's worst Jacobian, scale-free: the least det J over the corners and the quadrature points of
-/// `t10_check`, over (6 x the straight volume) (1 for a straight element; at or under 0 inverted).
-pub(super) fn t10_score(x: &[Vec3; 10]) -> f64 {
-    let v6 = (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0]));
-    if !(v6 > 0.0) {
-        return -1.0;
-    }
-    let mut m = f64::INFINITY;
-    for l in [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] {
-        m = m.min(t10_det(x, l));
-    }
-    for (l, _) in tet_points() {
-        m = m.min(t10_det(x, l));
-    }
-    m / v6
-}
-
-/// VOLMESH-PLATE-Q2 (LEDGER SR1567): the least scaled Jacobian (`t10_score`) a lift may leave round its vertex. CHOSEN, not
-/// derived: with no floor a lift reached 9 degrees by folding an element of the L 80 mm fillet to 0.0137, and that mesh's
-/// peak stress went from 47.27 to 68.50 MPa; two rules were tried, 0.1 (every lift that mattered kept, that peak 47.26)
-/// and no loss at all (the plate's, the pocket's and the bar's lifts refused).
-const LIFT_MIN_JACOBIAN: f64 = 0.1;
-
-/// UNTANGLING (the curved half of the sliver step): an inside element whose T10, with its mid nodes ON the curved
-/// surface, is inverted at a corner or a quadrature point (a thin element whose edge or face lies on a concave wall,
-/// pushed through by the sagitta) has each of its INTERIOR vertices (whose edges are straight) moved by `relocate`'s
-/// search (26 directions x 4 steps) to raise the least scaled Jacobian (`t10_score`) over the vertex's star, keeping
-/// every star element positive by exact orient3d and its smallest dihedral at or over MIN_GENERAL_DIHEDRAL_DEG; 8
-/// sweeps at most. An element it cannot untangle (no interior vertex, or no move helps) is left to the round's
-/// restart. VOLMESH-PLATE-Q2 (LEDGER SR1567): then each vertex it moved whose star is valid but holds an element under
-/// `BAND_DIHEDRAL_DEG` (9) is searched once more from where it first stood, every star element kept at or over the band; a
-/// place found replaces the one under the band, else that one stays; so does it where the place leaves an element's least
-/// scaled Jacobian under [`LIFT_MIN_JACOBIAN`] that was not already as low. No element that restarts a round is in such a
-/// star, so no round changes. Returns the moves made.
-pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &BTreeMap<(u32, u32), u32>, first_free: u32) -> Result<u32, Refusal> {
-    let mut star: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for &t in ins {
-        for &v in &d.tv[t as usize] {
-            if v >= first_free {
-                star.entry(v).or_default().push(t);
-            }
-        }
-    }
-    let score = |d: &Del, ts: &[u32]| -> f64 { ts.iter().map(|&t| t10_score(&t10_of(body, s, d, sedge, t))).fold(f64::INFINITY, f64::min) };
-    let admissible = |d: &Del, ts: &[u32], least: f64| -> Result<bool, Refusal> {
-        for &t in ts {
-            let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
-            if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 || quality(p).1 < least {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    };
+/// The 26 directions a climb tries: a cube's faces, edges and corners.
+fn directions() -> Vec<Vec3> {
     let mut dirs: Vec<Vec3> = Vec::new();
     for i in -1i32..=1 {
         for j in -1i32..=1 {
@@ -80,38 +29,93 @@ pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedg
             }
         }
     }
-    // The best place for `v` (score, position) from `x0`, every star element at or over `least` degrees.
-    let search = |d: &mut Del, ts: &[u32], v: u32, x0: Vec3, least: f64| -> Result<(f64, Vec3), Refusal> {
-        d.pts[v as usize] = x0;
-        let mut len = 0.0;
-        let mut cnt = 0.0;
-        for &u in ts {
-            for &w in &d.tv[u as usize] {
-                if w != v {
-                    len += (d.pts[w as usize] - x0).mag();
-                    cnt += 1.0;
-                }
+    dirs
+}
+
+/// THE vertex search (relocate, untangle, mend): from `x0`, the best of 26 directions x 4 step lengths (a quarter to 1/256 of
+/// the vertex's mean incident edge), each step from the best place so far, a place taken only when it raises `value` and
+/// `holds`. Returns (that value, that place); `d` is left there.
+pub(super) fn climb(d: &mut Del, ts: &[u32], v: u32, x0: Vec3, value: &dyn Fn(&Del) -> f64, holds: &dyn Fn(&Del) -> Result<bool, Refusal>) -> Result<(f64, Vec3), Refusal> {
+    d.pts[v as usize] = x0;
+    let (mut len, mut cnt) = (0.0, 0.0);
+    for &u in ts {
+        for &w in &d.tv[u as usize] {
+            if w != v {
+                len += (d.pts[w as usize] - x0).mag();
+                cnt += 1.0;
             }
         }
-        let len = len / cnt;
-        let mut best = (score(d, ts), x0);
-        for step in [0.25, 0.0625, 0.015625, 0.00390625] {
-            for &dir in &dirs {
-                let x = best.1 + dir * (step * len);
-                d.pts[v as usize] = x;
-                let q = score(d, ts);
-                if q > best.0 && admissible(d, ts, least)? {
-                    best = (q, x);
-                }
+    }
+    let len = len / cnt;
+    let dirs = directions();
+    let mut best = (value(d), x0);
+    for step in [0.25, 0.0625, 0.015625, 0.00390625] {
+        for &dir in &dirs {
+            let x = best.1 + dir * (step * len);
+            d.pts[v as usize] = x;
+            let q = value(d);
+            if q > best.0 && holds(d)? {
+                best = (q, x);
             }
-            d.pts[v as usize] = best.1;
         }
-        Ok(best)
+        d.pts[v as usize] = best.1;
+    }
+    Ok(best)
+}
+
+/// Whether every tetrahedron of `ts` is positive (del3's exact predicate).
+pub(super) fn positive(d: &Del, ts: &[u32]) -> Result<bool, Refusal> {
+    for &t in ts {
+        let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
+        if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Each free vertex (id `first_free` on) of the tetrahedra `ins` -> those holding it.
+pub(super) fn stars(d: &Del, ins: &[u32], first_free: u32) -> BTreeMap<u32, Vec<u32>> {
+    let mut star: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for &t in ins {
+        for &v in &d.tv[t as usize] {
+            if v >= first_free {
+                star.entry(v).or_default().push(t);
+            }
+        }
+    }
+    star
+}
+
+/// UNTANGLING (the curved half of the sliver step): an inside element whose T10, with its mid nodes ON the curved
+/// surface, is inverted at a corner or a quadrature point (a thin element whose edge or face lies on a concave wall,
+/// pushed through by the sagitta) has each of its INTERIOR vertices (whose edges are straight) moved by `relocate`'s
+/// search (26 directions x 4 steps) to raise the least scaled Jacobian (`t10_scaled_jacobian`) over the vertex's star, keeping
+/// every star element positive by exact orient3d and its smallest dihedral at or over MIN_GENERAL_DIHEDRAL_DEG; 8
+/// sweeps at most. An element it cannot untangle (no interior vertex, or no move helps) is left to the round's
+/// restart. VOLMESH-PLATE-Q2 (LEDGER SR1567): then each vertex it moved whose star is valid but holds an element under
+/// `BAND_DIHEDRAL_DEG` (9) is searched once more from where it first stood, every star element kept at or over the band; a
+/// place found replaces the one under the band, else that one stays; so does it where the place leaves an element's least
+/// scaled Jacobian under `MIN_SCALED_JACOBIAN` that was not already as low. No element that restarts a round is in such a
+/// star, so no round changes. Returns the moves made.
+pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &BTreeMap<(u32, u32), u32>, first_free: u32) -> Result<u32, Refusal> {
+    let star = stars(d, ins, first_free);
+    let score = |d: &Del, ts: &[u32]| -> f64 { ts.iter().map(|&t| t10_scaled_jacobian(&t10_of(body, s, d, sedge, t))).fold(f64::INFINITY, f64::min) };
+    let admissible = |d: &Del, ts: &[u32], least: f64| -> Result<bool, Refusal> {
+        for &t in ts {
+            let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
+            if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 || quality(p).1 < least {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     };
+    // The best place for `v` (score, position) from `x0`, every star element at or over `least` degrees.
+    let search = |d: &mut Del, ts: &[u32], v: u32, x0: Vec3, least: f64| climb(d, ts, v, x0, &|d| score(d, ts), &|d| admissible(d, ts, least));
     let mut first: BTreeMap<u32, Vec3> = BTreeMap::new();
     let mut moves = 0u32;
     for _sweep in 0..8 {
-        let bad: Vec<u32> = ins.iter().copied().filter(|&t| t10_score(&t10_of(body, s, d, sedge, t)) <= 0.0).collect();
+        let bad: Vec<u32> = ins.iter().copied().filter(|&t| t10_scaled_jacobian(&t10_of(body, s, d, sedge, t)) <= 0.0).collect();
         if bad.is_empty() {
             break;
         }
@@ -142,11 +146,136 @@ pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedg
         }
         let best = search(d, ts, v, x0, crate::BAND_DIHEDRAL_DEG)?;
         d.pts[v as usize] = best.1;
-        if !(best.0 >= was.min(LIFT_MIN_JACOBIAN) && admissible(d, ts, crate::BAND_DIHEDRAL_DEG)?) {
+        if !(best.0 >= was.min(crate::MIN_SCALED_JACOBIAN) && admissible(d, ts, crate::BAND_DIHEDRAL_DEG)?) {
             d.pts[v as usize] = at;
         }
     }
     Ok(moves)
+}
+
+/// MEND (LEDGER SR1618, SR1619), after untangle and its lift: what an element that is VALID may still be, too flat (a dihedral
+/// angle under `BAND_DIHEDRAL_DEG` 9) or folded (a scaled Jacobian under `MIN_SCALED_JACOBIAN` 0.1). Measured: every folded
+/// element had its curved face or edge bulging into it and a free vertex too near the wall, and every flat one a free vertex
+/// untangle had left at the road's floor. An element's SHAPE is the least of its two figures over their floors, 1 when
+/// both are met; each free vertex of an element under 1 climbs to raise the least shape round it, 16 sweeps at most. Neither
+/// figure is bought with the other: the least of each round the vertex stays at or over what it was, or over the floor (the
+/// mesh's own least where that is higher), so the mesh's least angle and least scaled Jacobian never fall. A vertex with every
+/// element round it at 1 never moves, so a mesh with no such element is bit for bit; one holding an inverted element is left to
+/// relax and the round's restart. A free vertex is inside one body, so no element crosses a bond. Returns the moves made.
+pub(super) fn mend(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &BTreeMap<(u32, u32), u32>, first_free: u32) -> Result<u32, Refusal> {
+    let (flat, fold) = (crate::BAND_DIHEDRAL_DEG, crate::MIN_SCALED_JACOBIAN);
+    // The least dihedral angle and the least scaled Jacobian of `ts`.
+    let least = |d: &Del, ts: &[u32]| -> (f64, f64) {
+        ts.iter().fold((f64::INFINITY, f64::INFINITY), |(a, j), &t| {
+            let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
+            (a.min(quality(p).1), j.min(t10_scaled_jacobian(&t10_of(body, s, d, sedge, t))))
+        })
+    };
+    let shape = |(a, j): (f64, f64)| (a / flat).min(j / fold).min(1.0);
+    let whole = least(d, ins);
+    let keep = (whole.0.max(flat), whole.1.max(fold));
+    if shape(whole) >= 1.0 {
+        return Ok(0);
+    }
+    let star = stars(d, ins, first_free);
+    let mut moves = 0;
+    for _sweep in 0..16 {
+        let mut near: BTreeSet<u32> = BTreeSet::new();
+        for &t in ins {
+            if shape(least(d, &[t])) < 1.0 {
+                near.extend(d.tv[t as usize].iter().copied().filter(|&v| v >= first_free));
+            }
+        }
+        let mut changed = false;
+        for v in near {
+            let ts = &star[&v];
+            let was = least(d, ts);
+            if !(shape(was) > 0.0 && shape(was) < 1.0) {
+                continue;
+            }
+            let holds = |d: &Del| {
+                let now = least(d, ts);
+                Ok(now.0 >= was.0.min(keep.0) && now.1 >= was.1.min(keep.1) && positive(d, ts)?)
+            };
+            let x0 = d.pts[v as usize];
+            if climb(d, ts, v, x0, &|d| shape(least(d, ts)), &holds)?.1 != x0 {
+                moves += 1;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(moves)
+}
+
+/// SR1619, before mend: a FLAP (four nodes of one curved face, two of its faces that face's surface triangles) that is valid but
+/// folded has no free vertex to move. It is peeled as `peel` peels an inverted one: its inner diagonal becomes an edge of the
+/// surface, its mid node on the face, and every element round that edge must keep `MIN_SCALED_JACOBIAN`, or its own figure if
+/// that was lower; never on a face two glued bodies share. Such an element may be one that WAS inverted, by the flap's own neighbourhood: a round then settles that
+/// restarted before (the stepped shaft at h 4, quarter 2: 14 rounds -> 1). Returns the count.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn peel_folded(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, sedge: &mut BTreeMap<(u32, u32), u32>, first_free: u32) -> u32 {
+    let faces = d.faces();
+    let mut count = 0;
+    for t in d.tets() {
+        let v = d.tv[t as usize];
+        if !inside[t as usize] || v.iter().any(|&x| x < 4 || x >= first_free) {
+            continue;
+        }
+        let Some((on, others, face)) = flap(body, s, surf, v) else { continue };
+        // VOLMESH-BONDED (SR1585): on a face two bodies share there is no outside to peel into.
+        if glue.is_some_and(|g| g.shared(face)) {
+            continue;
+        }
+        let folded = |j: f64| j > 0.0 && j < crate::MIN_SCALED_JACOBIAN;
+        if !folded(t10_scaled_jacobian(&t10_of(body, s, d, sedge, t))) {
+            continue;
+        }
+        let under: Vec<u32> = others
+            .iter()
+            .filter_map(|k| faces.get(k).map(|ts| if ts[0] == t { ts[1] } else { ts[0] }))
+            .filter(|&n| n != NONE && inside[n as usize])
+            .collect();
+        if under.len() != 2 {
+            continue;
+        }
+        // The two new surface triangles share the flap's inner diagonal, an edge of the surface from now on.
+        let mut both = others[0].iter().copied().filter(|x| others[1].contains(x));
+        let (Some(a), Some(b)) = (both.next(), both.next()) else { continue };
+        let key = (a.min(b), a.max(b));
+        if sedge.contains_key(&key) {
+            continue;
+        }
+        // Every inside element round that edge, walked from the flap's two neighbours.
+        let mut ring = under;
+        let mut at = 0;
+        while at < ring.len() {
+            for &n in &d.tn[ring[at] as usize] {
+                if n != NONE && n != t && inside[n as usize] && !ring.contains(&n) && [a, b].iter().all(|x| d.tv[n as usize].contains(x)) {
+                    ring.push(n);
+                }
+            }
+            at += 1;
+        }
+        let was: Vec<f64> = ring.iter().map(|&n| t10_scaled_jacobian(&t10_of(body, s, d, sedge, n))).collect();
+        sedge.insert(key, face);
+        let fine = ring.iter().zip(&was).all(|(&n, &w)| t10_scaled_jacobian(&t10_of(body, s, d, sedge, n)) >= w.min(crate::MIN_SCALED_JACOBIAN));
+        if !fine {
+            sedge.remove(&key);
+            continue;
+        }
+        inside[t as usize] = false;
+        for k in on {
+            surf.remove(&k);
+        }
+        for k in others {
+            surf.insert(k, face);
+        }
+        count += 1;
+    }
+    count
 }
 
 /// The mid node of the tetrahedron edge `key` (del3 ids; surface nodes are id - 4 in the surface mesh).
@@ -229,11 +358,12 @@ pub(super) fn local_radius(body: &Brep, s: &SurfMesh, sedge: &BTreeMap<(u32, u32
 
 /// RELAX one inverted element `tt` (its ten node ids): its CURVED mid nodes (each where it sat on the surface: `moved`'s
 /// record when an earlier element already moved it, else its position) go toward their chord midpoints by the least
-/// fraction, in steps of 1/40, with which the element's scaled Jacobian (`t10_score`) is positive; a node already moved
-/// further by another element stays where it is. A move past `RELAX_MAX_SHARE` of the node's local radius (`rad`) is not
+/// fraction, in steps of 1/40, with which the element's scaled Jacobian (`t10_scaled_jacobian`) is positive; a node already moved
+/// further by another element stays where it is. SR1619: the least fraction that reaches `aim` (`MIN_SCALED_JACOBIAN`) is
+/// taken when no move is past the share, else the one that only makes it positive. A move past `RELAX_MAX_SHARE` of the node's local radius (`rad`) is not
 /// taken: Err(the element's centroid, that move, the radius). Ok(the nodes moved); empty when even the straight element
 /// is not valid (nothing to relax toward).
-pub(super) fn relax(nodes: &mut [Vec3], tt: &[u32; 10], moved: &mut BTreeMap<u32, (Vec3, f64)>, rad: &BTreeMap<u32, f64>) -> Result<Vec<u32>, (Vec3, f64, f64)> {
+pub(super) fn relax(nodes: &mut [Vec3], tt: &[u32; 10], moved: &mut BTreeMap<u32, (Vec3, f64)>, rad: &BTreeMap<u32, f64>, aim: f64) -> Result<Vec<u32>, (Vec3, f64, f64)> {
     let x: [Vec3; 10] = core::array::from_fn(|k| nodes[tt[k] as usize]);
     let mut straight = x;
     let mut surf = x;
@@ -254,18 +384,22 @@ pub(super) fn relax(nodes: &mut [Vec3], tt: &[u32; 10], moved: &mut BTreeMap<u32
         }
         y
     };
-    let Some(y) = (0..=40).rev().map(|k| at(k as f64 / 40.0)).find(|y| t10_score(y) > 0.0) else { return Ok(Vec::new()) };
+    let least = |j: f64| (0..=40).rev().map(|k| at(k as f64 / 40.0)).find(|y| t10_scaled_jacobian(y) > j);
+    // The first move of `y` past the share: (how far, the radius).
+    let past = |y: &[Vec3; 10]| -> Option<(f64, f64)> {
+        (4..10).filter(|&m| y[m] != x[m]).map(|m| ((y[m] - surf[m]).mag(), rad.get(&tt[m]).copied().unwrap_or(f64::INFINITY))).find(|&(off, r)| !(off <= crate::RELAX_MAX_SHARE * r))
+    };
+    let y = match least(aim).filter(|y| past(y).is_none()) {
+        Some(y) => y,
+        None => {
+            let Some(y) = least(0.0) else { return Ok(Vec::new()) };
+            if let Some((off, r)) = past(&y) {
+                return Err(((x[0] + x[1] + x[2] + x[3]) / 4.0, off, r));
+            }
+            y
+        }
+    };
     let mut out = Vec::new();
-    for m in 4..10 {
-        if y[m] == x[m] {
-            continue;
-        }
-        let off = (y[m] - surf[m]).mag();
-        let r = rad.get(&tt[m]).copied().unwrap_or(f64::INFINITY);
-        if !(off <= crate::RELAX_MAX_SHARE * r) {
-            return Err(((x[0] + x[1] + x[2] + x[3]) / 4.0, off, r));
-        }
-    }
     for m in 4..10 {
         if y[m] != x[m] {
             moved.entry(tt[m]).or_insert((surf[m], rad.get(&tt[m]).copied().unwrap_or(f64::INFINITY)));

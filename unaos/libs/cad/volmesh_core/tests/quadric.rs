@@ -36,10 +36,12 @@ fn plane_cylinder() -> Vec<(&'static str, brep_core::Brep, f64, SizeField)> {
 /// bracket 0x96ddd196243d4842 -> 0x735b774cef5c5804 (5,978 -> 6,362; energy 62.1866 -> 62.3205 N mm), the thin plate
 /// 0xd509a47f8fc02760 -> 0x2c37e15b20ff5a39 (1,133 -> 1,379; plane-strain tip -0.869 % -> -0.727 % of strip theory).
 /// VOLMESH-PLATE-Q2 (LEDGER SR1567) moved one: the plate at 2 per quarter turn 0x3fed363995f32b79 -> 0x72aec751c06c19c1
-/// (2,894 T10 both; least dihedral 5.07 -> 9.08; its peak pulled 337.866 -> 337.875 MPa, fea_core tests/lifted.rs).
+/// (2,894 T10 both; least dihedral 5.07 -> 9.08; its peak pulled 337.866 -> 337.875 MPa, fea_core tests/lifted.rs). MEND
+/// (LEDGER SR1619) moved one: the plate at 4 per quarter turn 0x222f2b44337b4b26 -> 0x7a1a3dbf69f485a0 (10,101 T10 both, one
+/// vertex moved; least scaled Jacobian 0.0054 -> 0.147; its solve: fea_core tests/lifted.rs).
 const BASE_DIGESTS: [u64; 11] = [
     0xce155c14d5292a6d,
-    0x222f2b44337b4b26,
+    0x7a1a3dbf69f485a0,
     0x38fb61623bae2fe6,
     0x735b774cef5c5804,
     0x30c9960ffc5f3f89,

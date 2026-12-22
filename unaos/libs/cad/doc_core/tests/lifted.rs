@@ -6,7 +6,7 @@
 //! the lift and must move by less than the mesh's own patch gap. The other moved meshes: fea_core tests/lifted.rs.
 
 use doc_core::{STUDY_GENERAL_GRADE, Tol, read, replay};
-use volmesh_core::{MeshParams, SizeField, mesh_general};
+use volmesh_core::{GeneralOptions, MeshParams, SizeField, mesh_general_watched};
 
 const SHAFT: &str = "vug-doc version=1 lin=1e-6 ang=1e-9
 sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
@@ -48,16 +48,26 @@ fn a_lifted_study_gives_the_answer_it_gave() {
         assert!(r.failures.is_empty(), "{:?}", r.failures.iter().map(|f| f.to_string()).collect::<Vec<_>>());
         let st = r.studies[0].clone();
         let field = SizeField { per_quarter_turn: st.quarter, faces: vec![], grade: STUDY_GENERAL_GRADE };
-        let g = mesh_general(&st.body, &MeshParams { h: st.h, max_elements: 2_000_000 }, &field, Tol::default()).unwrap();
-        let s = st.study(&g.mesh, 6 << 30, Tol::default());
-        let r = fea_core::run(&s).unwrap();
-        let gap = fea_core::peak::patch_gap(&s, &r);
-        let (de, dp) = (r.energy / before.2 - 1.0, r.worst.von_mises / before.3 - 1.0);
-        println!(
-            "{name}: {} T10, {} rounds, least dihedral {:.2}, relaxed {}; energy {:.6} N mm ({de:+.1e}), peak {:.4} MPa ({dp:+.1e}) at ({:.3}, {:.3}, {:.3}), patch gap {:.3} %",
-            g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, g.stats.relaxed, r.energy, r.worst.von_mises, r.worst.point.x, r.worst.point.y, r.worst.point.z, 100.0 * gap
-        );
-        assert_eq!((g.stats.elements, g.stats.rounds), (before.0, before.1), "{name}");
-        assert!(dp.abs() < PIN_MOVE.min(gap) && de.abs() < PIN_MOVE.min(gap), "{name}: the answer moved past the mesh's own gap: {de} {dp} against {gap}");
+        let solved = |mend: bool| {
+            let opts = GeneralOptions { mend, ..GeneralOptions::default() };
+            let g = mesh_general_watched(&st.body, &MeshParams { h: st.h, max_elements: 2_000_000 }, &field, opts, Tol::default(), &mut |_| true).unwrap();
+            let s = st.study(&g.mesh, 6 << 30, Tol::default());
+            let r = fea_core::run(&s).unwrap();
+            let gap = fea_core::peak::patch_gap(&s, &r);
+            println!(
+                "{name}, {}: {} T10, {} rounds, least dihedral {:.2}, relaxed {}, folded {:?}; energy {:.6} N mm, peak {:.4} MPa at ({:.3}, {:.3}, {:.3}), patch gap {:.3} %",
+                if mend { "mended" } else { "before" }, g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, g.stats.relaxed, g.mesh.folded().map(|f| (f.count, f.least)), r.energy, r.worst.von_mises, r.worst.point.x, r.worst.point.y, r.worst.point.z, 100.0 * gap
+            );
+            (g.stats.elements, g.stats.rounds, r.energy, r.worst.von_mises, gap)
+        };
+        let old = solved(false);
+        let (de, dp) = (old.2 / before.2 - 1.0, old.3 / before.3 - 1.0);
+        assert_eq!((old.0, old.1), (before.0, before.1), "{name}");
+        assert!(dp.abs() < PIN_MOVE.min(old.4) && de.abs() < PIN_MOVE.min(old.4), "{name}: the answer moved past the mesh's own gap: {de} {dp} against {}", old.4);
+        // MEND (LEDGER SR1618, SR1619): no more elements or rounds, no worse a patch gap, and the peak within the gap the mesh
+        // before it stated.
+        let new = solved(true);
+        assert!(new.0 <= old.0 && new.1 <= old.1 && new.4 <= old.4 * 1.02, "{name}");
+        assert!((new.3 / old.3 - 1.0).abs() < old.4 && (new.2 / old.2 - 1.0).abs() < 1e-3, "{name}: {old:?} -> {new:?}");
     }
 }

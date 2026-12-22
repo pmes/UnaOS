@@ -1,0 +1,74 @@
+go-red sr1618-one-figure-bought-with-the-other: volmesh_core/src/general_curved.rs
+-                 Ok(now.0 >= was.0.min(keep.0) && now.1 >= was.1.min(keep.1) && positive(d, ts)?)
++                 Ok(now.0 + now.1 + was.0 + was.1 + keep.0 + keep.1 > 0.0 && positive(d, ts)?)
+rc=101
+thread 'ball_ends_domes_and_bands_mesh_on_their_true_spheres' (18731) panicked at unaos/libs/cad/volmesh_core/tests/sphere.rs:130:5:
+failures:
+
+---- ball_ends_domes_and_bands_mesh_on_their_true_spheres stdout ----
+| body | T10 | rounds | least dihedral | volume rel | curved area rel | worst node off its sphere |
+| cap 65 | 6d83eeccd808b413 -> 6d83eeccd808b413 | 668 -> 668 | 2 -> 2 | 10.247 -> 10.247 | 0.8854 -> 0.8854 | 0 |
+cap 65: made 668 / forecast 820 = 0.815
+| cap 65 | 668 | 2 | 10.25 | 8.5e-5 | 4.0e-5 | 3.6e-15 |
+| hemisphere | 6997521195b203c3 -> 6997521195b203c3 | 1477 -> 1477 | 1 -> 1 | 10.004 -> 10.004 | 0.8443 -> 0.8443 | 0 |
+hemisphere: made 1477 / forecast 1520 = 0.972
+| hemisphere | 1477 | 1 | 10.00 | 5.4e-5 | 3.6e-5 | 3.6e-15 |
+| cap 120 | fb9c37f5bd17a3e4 -> fb9c37f5bd17a3e4 | 2508 -> 2508 | 1 -> 1 | 10.016 -> 10.016 | 0.7950 -> 0.7950 | 0 |
+cap 120: made 2508 / forecast 2564 = 0.978
+| cap 120 | 2508 | 1 | 10.02 | 4.3e-5 | 3.2e-5 | 3.6e-15 |
+| cap 120, bottom | f7af1abebdf7555f -> f7af1abebdf7555f | 2509 -> 2509 | 1 -> 1 | 10.874 -> 10.874 | 0.7402 -> 0.7402 | 0 |
+cap 120, bottom: made 2509 / forecast 2564 = 0.979
+| cap 120, bottom | 2509 | 1 | 10.87 | 4.2e-5 | 3.1e-5 | 3.6e-15 |
+| cap 150, bottom | 4dfa2c87be86eb75 -> 4dfa2c87be86eb75 | 3109 -> 3109 | 1 -> 1 | 10.183 -> 10.183 | 0.6792 -> 0.6792 | 0 |
+cap 150, bottom: made 3109 / forecast 3118 = 0.997
+| cap 150, bottom | 3109 | 1 | 10.18 | 4.5e-5 | 3.1e-5 | 3.6e-15 |
+| ball on a rod r 3 | 06879bb79af28dc7 -> 7f0468e01f45476e | 5014 -> 5012 | 1 -> 1 | 10.309 -> 10.309 | 0.0131 -> 0.6319 | 0 |
+ball on a rod r 3: made 5012 / forecast 5405 = 0.927
+| ball on a rod r 3 | 5012 | 1 | 10.31 | 5.8e-5 | 1.0e-4 | 3.6e-15 |
+| ball on a rod r 1 (174 degrees) | d0d2fe99549d9bc3 -> d4f70658df079538 | 7031 -> 7014 | 1 -> 1 | 10.010 -> 10.010 | 0.0083 -> 0.0120 | 0 |
+ball on a rod r 1 (174 degrees): made 7014 / forecast 7412 = 0.946
+| ball on a rod r 1 (174 degrees) | 7014 | 1 | 10.01 | 4.8e-5 | 1.1e-4 | 3.6e-15 |
+| ball-ended pin | 14b57c11d154d3d9 -> 14b57c11d154d3d9 | 5357 -> 5357 | 1 -> 1 | 10.505 -> 10.505 | 0.8181 -> 0.8181 | 0 |
+ball-ended pin: made 5357 / forecast 5699 = 0.940
+| ball-ended pin | 5357 | 1 | 10.51 | 3.3e-5 | 1.0e-4 | 2.7e-15 |
+| band | 63991802e2dc96d1 -> 63991802e2dc96d1 | 1473 -> 1473 | 1 -> 1 | 10.025 -> 10.025 | 0.1439 -> 0.1439 | 0 |
+band: made 1473 / forecast 1725 = 0.854
+| band | 1473 | 1 | 10.03 | 5.2e-5 | 8.4e-5 | 3.6e-15 |
+| round-bottomed hole | 2ee7c0e3681f3cb8 -> 64076f8bfccb1911 | 8214 -> 8214 | 1 -> 1 | 5.003 -> 9.130 | 0.0443 -> 0.1136 | 3 |
+round-bottomed hole: made 8214 / forecast 6460 = 1.272
+| round-bottomed hole | 8214 | 1 | 9.13 | 4.0e-6 | 1.0e-4 | 1.8e-15 |
+| thick sphere's octant | 00d537e36ba526d0 -> 6e8a6d3d0dce94b7 | 2916 -> 2916 | 1 -> 1 | 5.044 -> 9.006 | 0.0699 -> 0.1038 | 13 |
+thick sphere's octant: made 2916 / forecast 2795 = 1.043
+| thick sphere's octant | 2916 | 1 | 9.01 | 4.4e-6 | 3.7e-5 | 7.1e-15 |
+| thick sphere's octant, h 4 | 971a490899effc1c -> f594cafebda657a8 | 2108 -> 2108 | 1 -> 1 | 10.362 -> 10.362 | 0.0896 -> 0.1203 | 1 |
+thick sphere's octant, h 4: made 2108 / forecast 2795 = 0.754
+| thick sphere's octant, h 4 | 2108 | 1 | 10.36 | 8.0e-6 | 9.2e-5 | 7.1e-15 |
+digests [
+    0x6d83eeccd808b413,
+    0x6997521195b203c3,
+    0xfb9c37f5bd17a3e4,
+    0xf7af1abebdf7555f,
+    0x4dfa2c87be86eb75,
+    0x7f0468e01f45476e,
+    0xd4f70658df079538,
+    0x14b57c11d154d3d9,
+    0x63991802e2dc96d1,
+    0x64076f8bfccb1911,
+    0x6e8a6d3d0dce94b7,
+    0xf594cafebda657a8,
+]
+
+thread 'ball_ends_domes_and_bands_mesh_on_their_true_spheres' (18731) panicked at unaos/libs/cad/volmesh_core/tests/sphere.rs:130:5:
+assertion `left == right` failed
+  left: [7891413535648429075, 7608640330945135555, 18130427728465732580, 17847513254825776479, 5618852446626835317, 9152555654530287470, 15345741234056959288, 1492235267511473113, 7176793881866704593, 7207852375662074129, 7965298999950218423, 17695992031297820584]
+ right: [7891413535648429075, 7608640330945135555, 18130427728465732580, 17847513254825776479, 5618852446626835317, 9152555654530287470, 15345741234056959288, 1492235267511473113, 7176793881866704593, 4256662110517230306, 4572010980613985686, 17695992031297820584]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ball_ends_domes_and_bands_mesh_on_their_true_spheres
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.33s
+
+
+restored byte-identical: True sha256 859cb40c74920af0976095a8a88ba3613e4e315fbae85795da59f062691f71f2

@@ -80,6 +80,23 @@ pub fn t10_check(element: u32, x: &[Vec3; 10]) -> Result<f64, Refusal> {
     Ok(v)
 }
 
+/// A T10's SCALED JACOBIAN: the least det J over its corners and every quadrature point of [`t10_check`]'s volume rule, over six
+/// times its straight volume. 1 for a straight element, at or under 0 for an inverted one (-1 when even its corners are flat).
+pub fn t10_scaled_jacobian(x: &[Vec3; 10]) -> f64 {
+    let v6 = (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0]));
+    if !(v6 > 0.0) {
+        return -1.0;
+    }
+    let mut m = f64::INFINITY;
+    for l in [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] {
+        m = m.min(t10_det(x, l));
+    }
+    for (l, _) in tet_points() {
+        m = m.min(t10_det(x, l));
+    }
+    m / v6
+}
+
 /// The area of a 6-node triangle: the 9-point rule over |x_u x x_v| (exact for a flat triangle, whose area
 /// element is a polynomial of degree 2; a curved one is approximated to the rule's error).
 pub fn t6_area(x: &[Vec3; 6]) -> f64 {

@@ -38,8 +38,9 @@ fn q2() -> SizeField {
     SizeField { per_quarter_turn: Some(2), faces: vec![], grade: 1.6 }
 }
 
+/// The road with or without the cure, before MEND (SR1618, SR1619), which the heavy test below adds.
 fn mesh(b: &brep_core::Brep, h: f64, f: &SizeField, rounds: u32, cure: bool) -> Result<volmesh_core::GeneralMesh, Refusal> {
-    let opts = GeneralOptions { max_rounds: rounds, curved_cure: cure, ..GeneralOptions::default() };
+    let opts = GeneralOptions { max_rounds: rounds, curved_cure: cure, mend: false, ..GeneralOptions::default() };
     mesh_general_watched(b, &MeshParams { h, max_elements: 2_000_000 }, f, opts, T, &mut |_| true)
 }
 
@@ -182,26 +183,33 @@ fn the_l_80_mm_long_meshes() {
 }
 
 /// VOLMESH-PLATE-Q2 (LEDGER SR1567): tests/lift.rs's property on the heavy meshes, against the figures before the lift
-/// (de3e3961e). Not cured, owed VOLMESH-UNTANGLE-FLOOR: the shaft at h 4 quarter 2, the L 80 and the enclosure still hold
-/// an element at the road's 5-degree floor (no place in the band, or a place the Jacobian floor refuses).
+/// (de3e3961e), then MEND (LEDGER SR1618, SR1619) against that (`bodies::mended`). VOLMESH-UNTANGLE-FLOOR is closed for the
+/// shaft and the L 80, 5.0 degrees -> 9; the filleted enclosure reaches 6.3 (owed, its vertices have no better place). A
+/// folded flap peeled settles the shaft's round 1: 14 rounds -> 1 at h 4, 5 -> 3 at h 3.
 #[test]
 #[ignore = "release: the shaft three times, the L 80 and the enclosure, each meshed twice"]
-fn the_lift_keeps_every_heavy_mesh() {
+fn the_lift_and_the_mend_keep_every_heavy_mesh() {
     let q4 = SizeField { per_quarter_turn: Some(4), ..q2() };
     let cases = [
-        ("shaft h 4 q 2", revolved_shaft(), 4.0, q2(), (23_003, 14, 5.002324), 0xcc65d6c6e4d94a2a_u64),
-        ("shaft h 3 q 2", revolved_shaft(), 3.0, q2(), (19_059, 5, 5.000450), 0x44dd644230c338c9),
-        ("shaft h 3 q 4", revolved_shaft(), 3.0, q4, (53_489, 2, 10.023748), 0xce0fcd9bea9786d8),
-        ("L 80", l_fillet(2.0, 1.0, 80.0), 4.0, q2(), (29_528, 10, 5.004258), 0x55787c8df1e798e6),
-        ("filleted enclosure", cup(), 4.0, q2(), (132_610, 11, 5.000182), 0x7e59369166a045fb),
+        ("shaft h 4 q 2", revolved_shaft(), 4.0, q2(), (23_003, 14, 5.002324), 0xcc65d6c6e4d94a2a_u64, 0xb5987041b5d82c8c_u64),
+        ("shaft h 3 q 2", revolved_shaft(), 3.0, q2(), (19_059, 5, 5.000450), 0x44dd644230c338c9, 0xc03a05a228ceefa1),
+        ("shaft h 3 q 4", revolved_shaft(), 3.0, q4, (53_489, 2, 10.023748), 0xce0fcd9bea9786d8, 0xce0fcd9bea9786d8),
+        ("L 80", l_fillet(2.0, 1.0, 80.0), 4.0, q2(), (29_528, 10, 5.004258), 0x55787c8df1e798e6, 0x0d17b586823d6cbd),
+        ("bar minus r 2 q 4", bodies::bar_hole(), 5.0, SizeField { per_quarter_turn: Some(4), faces: vec![], grade: 1.3 }, (50_923, 1, 5.010500), 0x1afe357e4cf18e5a, 0xbaf57621a0a0aa26),
+        ("filleted enclosure", cup(), 4.0, q2(), (132_610, 11, 5.000182), 0x7e59369166a045fb, 0x5fbc6dd0862b452e),
     ];
-    for (name, b, h, f, (t10, rounds, least), pin) in cases {
-        let g = mesh(&b, h, &f, volmesh_core::MAX_ROUNDS, true).unwrap_or_else(|e| panic!("{name}: {e}"));
-        println!("{name}: {} T10, {} rounds, least dihedral {least:.4} -> {:.4}, digest {:016x}", g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, bodies::digest(&g.mesh));
-        bodies::inside_the_range_said(name, &b, &MeshParams { h, max_elements: 2_000_000 }, &f, g.stats.elements);
-        assert_eq!((g.stats.elements, g.stats.rounds), (t10, rounds), "{name}: the counts before the lift");
-        assert!(g.stats.min_dihedral_deg >= least - 1e-6, "{name}: {} under {least}", g.stats.min_dihedral_deg);
-        assert_eq!(bodies::digest(&g.mesh), pin, "{name}: the lifted mesh, pinned");
-        assert_eq!(pin, bodies::digest(&mesh(&b, h, &f, volmesh_core::MAX_ROUNDS, true).unwrap().mesh), "{name}: the same mesh twice");
+    let mut got = Vec::new();
+    for (name, b, h, f, (t10, rounds, least), lifted, mended) in cases {
+        let p = MeshParams { h, max_elements: 2_000_000 };
+        let (old, new) = bodies::mended(name, &b, &p, &f);
+        assert_eq!((old.stats.elements, old.stats.rounds), (t10, rounds), "{name}: the counts before the lift");
+        assert!(old.stats.min_dihedral_deg >= least - 1e-6, "{name}: {} under {least}", old.stats.min_dihedral_deg);
+        assert_eq!(bodies::digest(&old.mesh), lifted, "{name}: the lifted mesh, pinned");
+        bodies::inside_the_range_said(name, &b, &p, &f, new.stats.elements);
+        assert!(new.stats.min_dihedral_deg >= if name == "filleted enclosure" { 6.25 } else { volmesh_core::BAND_DIHEDRAL_DEG }, "{name}: {}", new.stats.min_dihedral_deg);
+        assert!(new.mesh.folded().is_none(), "{name}: {:?}", new.mesh.folded());
+        got.push((name, bodies::digest(&new.mesh), mended));
     }
+    println!("{got:#018x?}");
+    assert!(got.iter().all(|g| g.1 == g.2), "the mended meshes, pinned");
 }

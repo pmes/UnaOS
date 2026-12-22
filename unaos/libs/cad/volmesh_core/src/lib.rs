@@ -82,7 +82,7 @@ pub use brep_core::{NameRefusal, Ref, RefKind};
 // dependency (brep_core re-exports geom_core and sketch_core the same way).
 pub use brep_core;
 pub use geom_core::{Tol, Vec2, Vec3};
-pub use quadratic::{t6_area, t10_check, t10_volume};
+pub use quadratic::{t6_area, t10_check, t10_scaled_jacobian, t10_volume};
 pub use sketch_core::{EntityId, Profile};
 pub use bonded::{BodyPart, BondRefusal, BondedMesh, bonded_forecast, mesh_bonded, mesh_bonded_watched}; // VOLMESH-BONDED (SR1585)
 pub use general::mesh_general_rounds;
@@ -158,6 +158,11 @@ pub const MAX_RECONCILE: u32 = 16;
 /// VOLMESH-LIP (LEDGER SR1565): the dihedral angle every element of a mesh whose surface settled by freezing keeps, else
 /// [`Refusal::FrozenBand`]: the 9-degree band tests/general.rs pins over every fixture, not a new one.
 pub const BAND_DIHEDRAL_DEG: f64 = 9.0;
+/// VOLMESH-CURVED-JACOBIAN-FLOOR (LEDGER SR1619): the least scaled Jacobian ([`t10_scaled_jacobian`]) an element should keep:
+/// under it the element is FOLDED, its curved side pushed almost through it, and a study says so ([`VolMesh::folded`]).
+/// CHOSEN, not derived: an element at 0.0137 raised a mesh's peak stress from 47.27 to 68.50 MPa; two rules were tried for
+/// the lift (SR1567), 0.1 (every lift that mattered kept) and no loss at all (three refused).
+pub const MIN_SCALED_JACOBIAN: f64 = 0.1;
 /// The quality pass refines an inside tetrahedron whose circumradius exceeds this many times its shortest edge
 /// (Shewchuk's radius-edge bound for Delaunay refinement, recalled) ...
 pub const RADIUS_EDGE: f64 = 2.0;
@@ -507,6 +512,14 @@ pub struct OffSurface {
     pub radius: f64,
 }
 
+/// VOLMESH-CURVED-JACOBIAN-FLOOR (LEDGER SR1619): what [`VolMesh::folded`] says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Folded {
+    pub count: u32,
+    pub least: f64,
+    pub at: Vec3,
+}
+
 /// VOLMESH-THIN-FILLET (SR1555): the largest move of a mid node off its curved face, as a share of the local radius,
 /// that the general road takes to keep an element valid (measured: at most 2.3 % on the floor-filleted enclosure); a
 /// larger one is not taken, and at the last round is refused `MidNodeMove`.
@@ -530,6 +543,24 @@ impl VolMesh {
     pub fn face_ref(&self, id: Id) -> Result<Ref, NameRefusal> {
         let slot = self.body.faces.iter().position(|f| f.id == id).ok_or(NameRefusal::NoSuch { kind: RefKind::Face })?;
         self.body.face_ref(slot as u32)
+    }
+
+    /// VOLMESH-CURVED-JACOBIAN-FLOOR (LEDGER SR1619): the FOLDED elements, those whose scaled Jacobian is under
+    /// [`MIN_SCALED_JACOBIAN`]: how many, the least, and that element's centroid. None when every element keeps the floor.
+    pub fn folded(&self) -> Option<Folded> {
+        let mut out: Option<Folded> = None;
+        for e in 0..self.tets.len() {
+            let x = self.element(e);
+            let j = t10_scaled_jacobian(&x);
+            if j < MIN_SCALED_JACOBIAN {
+                let f = out.get_or_insert(Folded { count: 0, least: f64::INFINITY, at: Vec3::ZERO });
+                f.count += 1;
+                if j < f.least {
+                    (f.least, f.at) = (j, (x[0] + x[1] + x[2] + x[3]) / 4.0);
+                }
+            }
+        }
+        out
     }
 
     /// VUGSTUDYNAMES (SR1364): the boundary triangles on the body face `slot`, in boundary order.
@@ -948,6 +979,8 @@ pub struct GeneralStats {
     pub peeled: u32,
     /// Interior vertex moves that untangled a curved element its surface mid nodes inverted.
     pub untangled: u32,
+    /// SR1618, SR1619: interior vertex moves that raised a valid element's angle or scaled Jacobian (`mend`).
+    pub mended: u32,
     /// VOLMESH-THIN-FILLET (SR1555): flaps on a curved face that its mid nodes inverted, peeled at any dihedral.
     pub peeled_inverted: u32,
     /// VOLMESH-THIN-FILLET (SR1555): mid nodes moved off their curved face (`VolMesh::moved`), the largest move (mm)
