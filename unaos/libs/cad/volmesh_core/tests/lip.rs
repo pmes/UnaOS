@@ -11,8 +11,12 @@ use volmesh_core::{BAND_DIHEDRAL_DEG, GeneralMesh, GeneralOptions, MAX_RECONCILE
 
 /// The lip wall `l` long at `h` and the study's grade 1.6, the chains frozen after `cap` reconciliations.
 fn mesh(l: f64, h: f64, cap: u32) -> Result<GeneralMesh, Refusal> {
+    mesh_with(l, h, cap, true)
+}
+
+fn mesh_with(l: f64, h: f64, cap: u32, mend: bool) -> Result<GeneralMesh, Refusal> {
     let field = SizeField { per_quarter_turn: None, faces: vec![], grade: 1.6 };
-    let opts = GeneralOptions { max_reconcile: cap, ..GeneralOptions::default() };
+    let opts = GeneralOptions { max_reconcile: cap, mend, ..GeneralOptions::default() };
     mesh_general_watched(&lip_wall(l), &MeshParams { h, max_elements: 2_000_000 }, &field, opts, T, &mut |_| true)
 }
 
@@ -41,14 +45,18 @@ fn a_frozen_surface_conforms_and_says_what_it_withheld() {
 }
 
 /// A frozen mesh with an element under the band is refused by name with the figures, never passed: the 60 mm wall forced
-/// to freeze after 2 (its least dihedral 8.99).
+/// to freeze after 2 (its least dihedral 8.99), on the road without mending. MEND (SR1618) lifts that element, so the same
+/// wall is meshed now, over the band, and says what it withheld.
 #[test]
 fn a_frozen_mesh_under_the_band_is_refused() {
-    let e = mesh(60.0, 3.0, 2).unwrap_err();
+    let e = mesh_with(60.0, 3.0, 2, false).unwrap_err();
     println!("{e}");
     let Refusal::FrozenBand { withheld, degrees, .. } = e else { panic!("{e:?}") };
     assert!(withheld > 0 && degrees < BAND_DIHEDRAL_DEG, "{withheld} {degrees}");
     assert!(e.to_string().contains(&format!("only with {withheld} boundary splits withheld")) && e.to_string().contains("under the 9 degrees"), "{e}");
+    let g = mesh(60.0, 3.0, 2).unwrap();
+    holds("lip wall 60, frozen at 2, mended", 60.0, &g);
+    assert!(g.stats.frozen == withheld && g.stats.mended > 0 && g.stats.min_dihedral_deg >= BAND_DIHEDRAL_DEG, "{}", g.stats);
 }
 
 /// THE CLOSED CASE at the road's own cap: the 320 mm wall at h 4, refused in round 1 before SR1565. Its first round
