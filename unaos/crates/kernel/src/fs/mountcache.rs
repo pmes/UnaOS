@@ -126,7 +126,8 @@ fn locked() -> bool {
 pub fn table() -> Table {
     let at = generation();
     let hot = hot_names();
-    if !locked() {
+    let was_locked = locked();
+    if !was_locked {
         let hit = crate::arch::without_interrupts(|| {
             HELD.lock().as_ref().filter(|h| h.at == at && h.hot == hot).map(|h| (h.mt.clone(), h.root))
         });
@@ -143,7 +144,8 @@ pub fn table() -> Table {
         crate::fs::bootdisk::Verdict::None_(_) => None,
     };
     if let Some(root) = root {
-        if !locked() && hot_names() == hot && generation() == at {
+        // Locked at EITHER end: the build may have answered for the locked root.
+        if !was_locked && !locked() && hot_names() == hot && generation() == at {
             let new = Held { at, hot, mt: mt.clone(), root };
             let old = crate::arch::without_interrupts(|| HELD.lock().replace(new));
             drop(old);
