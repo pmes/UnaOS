@@ -129,6 +129,12 @@ pub fn write(leaf: &str, data: &[u8]) -> Result<(), &'static str> {
 
 /// Publish `data` as `/system/<live>`: stage `/system/<tmp>`, prove it reads back byte-equal and kernel-owned, then
 /// drop the live leaf and rename the temp over it.
+///
+/// NO HISTORY, ON PURPOSE (LEDGER SR10262): these leaves are the accounts (`USERS.DAT`, password hashes) and the Bluetooth
+/// bonds (`BTBOND.DAT`, link keys) on a UnaFS root, and a replaced hash or key must not stay readable as an earlier version.
+/// They keep none only because the live leaf is UNLINKED here before the rename. Never move this to a call that keeps versions
+/// (`MountTable::save_file`, `put_file_atomic`, `rename_over` with `Keep::Person`). `rename_over` with `Keep::Never` would close
+/// the moment with no live leaf and add no version, but it carries a ring the leaf already has.
 pub fn publish(live: &str, tmp: &str, data: &[u8]) -> Result<(), &'static str> {
     write(tmp, data)?;
     match read(tmp, data.len()) {
