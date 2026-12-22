@@ -424,7 +424,7 @@ fn results(
     let contacts = match (w.contacts, &sv.contact) {
         (Some(c), Some(z)) => {
             let own: Vec<BTreeMap<u32, u32>> = s.bodies.iter().map(|b| b.nodes.iter().enumerate().map(|(k, &g)| (g, k as u32)).collect()).collect();
-            contact::results(c, z, a, &sv.u, &|b, g| own[b].get(&(g as u32)).copied().unwrap_or(u32::MAX))?
+            contact::results(c, z, a, &sv.u, s.tol, &|b, g| own[b].get(&(g as u32)).copied().unwrap_or(u32::MAX))?
         }
         _ => Vec::new(),
     };

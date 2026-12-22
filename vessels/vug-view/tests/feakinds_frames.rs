@@ -55,3 +55,13 @@ fn frames_a_plate_whose_loads_swing() {
     let w = shot(&f, "02-plate-on-and-off", "c (the same loads put on and taken off: no new run)");
     assert!(w.contains("fatigue, all loads put on and taken off: factor "));
 }
+
+/// FEA-GRIP (SR1735): the press fit of feamulti/parts, its shaft twisted.
+#[test]
+#[ignore = "release: a sleeve on a shaft, twisted"]
+fn frames_a_twisted_press_fit_says_the_friction_it_needs() {
+    let f = studied("press-fit-twisted.vug");
+    let w = shot(&f, "03-press-fit-twisted", "x, r on parts/press-fit-twisted.vug (a shaft pressed into a held sleeve, twisted with 5 N m)");
+    println!("{w}");
+    assert!(w.contains("contact c1 grips: under a friction coefficient of ") && w.contains("no place slips over "));
+}

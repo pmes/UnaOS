@@ -17,7 +17,7 @@
 //! * THE PASSES ([`MOST_PASSES`]). Solve; open every corner that pulls, close every one that would cross; again, until none
 //!   changes. The settled state is then CHECKED on the answer ([`ContactResult::pull`], [`ContactResult::cross`]).
 //!   A pass that would leave a body loose keeps closed the corners that pull least.
-//! * SMALL SLIDING: a node stays with its partner. Friction is not modelled.
+//! * SMALL SLIDING: a node stays with its partner. Friction is not solved for; what a gripping face needs of it is read (crate::grip).
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -76,6 +76,9 @@ pub struct Corner {
     pub closed: bool,
     /// Its share of the face (mm²).
     pub area: f64,
+    /// FEA-GRIP (SR1735): what a face that grips holds the second body with there, along the face (N; zero where open); None where the faces
+    /// slide or supports hold both sides (they carry their own part of it).
+    pub side: Option<Vec3>,
 }
 
 /// What a contact carries.
@@ -100,9 +103,23 @@ pub struct ContactResult {
     /// and the deepest crossing at an open one (mm; 0: none crosses).
     pub pull: f64,
     pub cross: f64,
+    /// FEA-GRIP (SR1735): the friction coefficient under which the whole of a gripping face would slide (crate::grip); None where the
+    /// faces slide anyway, or cannot slide as one.
+    pub need: Option<f64>,
 }
 
 impl ContactResult {
+    /// FEA-GRIP (SR1735): the highest coefficient any one pressed corner of a gripping face needs not to slip, and where, of the corners
+    /// `read` takes (by their nodes: a stress at the rim does not settle). Infinite where a corner is held along the face
+    /// with nothing pressing it.
+    pub fn worst_need(&self, read: &dyn Fn([u32; 2]) -> bool) -> Option<(f64, Vec3)> {
+        let need = |c: &Corner| {
+            let (t, n) = (c.side?.mag(), c.pressure? * c.area);
+            Some((if t == 0.0 { 0.0 } else { t / n.max(0.0) }, c.at))
+        };
+        self.corners.iter().filter(|c| c.closed && read(c.nodes)).filter_map(need).max_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
     /// The mean pressure over what is pressed (MPa).
     pub fn mean(&self) -> f64 {
         if self.pressed > 0.0 { self.force / self.pressed } else { 0.0 }
@@ -201,6 +218,8 @@ pub(crate) struct Contacts {
     reuse: Reuse,
     /// Each contact's narrowest shared face (mm).
     width: Vec<f64>,
+    /// FEA-GRIP (SR1735): how each contact's bodies may move against each other under their own supports (crate::grip).
+    open: Vec<Vec<crate::grip::Motion>>,
     pub bytes: usize,
 }
 
@@ -357,7 +376,7 @@ impl Contacts {
             }
         }
         let bytes = pairs.capacity() * core::mem::size_of::<Pair>();
-        Ok(Contacts { list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, most_passes: s.most_passes, reuse: s.reuse, width, bytes })
+        Ok(Contacts { list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, most_passes: s.most_passes, reuse: s.reuse, width, open: Vec::new(), bytes })
     }
 
     /// Which side follows at each pair, and in which directions, from the supports' frames; the groups of glued bodies.
@@ -370,6 +389,18 @@ impl Contacts {
             let g = self.group[a.cell(e)[0]] as usize;
             self.first[g] = self.first[g].min(of[e] as usize);
         }
+        // Each group of glued bodies by what its own supports hold.
+        let (mid, size) = support::centre(a);
+        let mut held: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); count];
+        for (i, f) in fr.nodes.iter().enumerate().filter(|(i, _)| self.group[*i] != u32::MAX) {
+            held[self.group[i] as usize].extend(f.d[..f.n].iter().map(|d| (*d, a.nodes[i])));
+        }
+        self.open = (0..self.list.len())
+            .map(|ci| match self.pairs.iter().find(|p| p.contact == ci) {
+                Some(p) if !self.list[ci].slides => crate::grip::between([p.a, p.b].map(|n| &held[self.group[n] as usize][..]), mid, size, tol),
+                _ => Vec::new(),
+            })
+            .collect();
         let (mut follows, mut leads): (BTreeMap<usize, Vec<Vec3>>, BTreeSet<usize>) = Default::default();
         for p in &mut self.pairs {
             let bodies = self.list[p.contact].bodies;
@@ -661,6 +692,8 @@ impl Contacts {
 struct State {
     push: Vec<f64>,
     force: Vec<f64>,
+    /// What a gripping corner holds the second body with along the face (N).
+    side: Vec<Vec3>,
     gap: Vec<f64>,
 }
 
@@ -668,6 +701,7 @@ struct State {
 pub(crate) struct Settled {
     pub push: Vec<f64>,
     force: Vec<f64>,
+    side: Vec<Vec3>,
     gap: Vec<f64>,
     closed: Vec<bool>,
     passes: usize,
@@ -679,6 +713,7 @@ impl Contacts {
     fn read(&self, closed: &[bool], u: &[f64], r: &[f64]) -> State {
         let mut push = vec![0.0f64; u.len()];
         let mut force = vec![0.0f64; self.pairs.len()];
+        let mut side = vec![Vec3::ZERO; self.pairs.len()];
         for mids in [true, false] {
             let mut add: Vec<(usize, Vec3)> = Vec::new();
             for (k, p) in self.pairs.iter().enumerate() {
@@ -689,9 +724,13 @@ impl Contacts {
                 add.push((p.master(), -m));
                 let f = p.sign() * m.dot(p.n);
                 force[k] += f;
+                let t = (m - p.n * m.dot(p.n)) * p.sign();
+                side[k] = side[k] + t;
                 for e in p.ends.into_iter().flatten() {
                     let c = &self.pairs[e];
                     force[e] += 0.5 * f;
+                    // On a round face the corner's own directions are turned from these: carried with the normal, a twist keeps its arm.
+                    side[e] = side[e] + (t - (p.n + c.n) * (t.dot(c.n) / (1.0 + p.n.dot(c.n)))) * 0.5;
                     if closed[e] && c.q.is_some() || c.a == c.b {
                         continue;
                     }
@@ -706,10 +745,11 @@ impl Contacts {
         for (k, f) in force.iter_mut().enumerate() {
             if self.moves(k) && !closed[k] {
                 *f = 0.0;
+                side[k] = Vec3::ZERO;
             }
         }
         let gap = self.pairs.iter().map(|p| (at(u, p.b) - at(u, p.a)).dot(p.n) - p.j).collect();
-        State { push, force, gap }
+        State { push, force, side, gap }
     }
 
     /// A corner whose state the passes change.
@@ -805,7 +845,7 @@ pub(crate) fn settle(s: &Study, a: &Active, fr: &Frames, c: &Contacts, k: SymCsr
             sv.lift += lift;
             sv.bytes = peak;
             sv.factor = None;
-            sv.contact = Some(Box::new(Settled { push: z.push, force: z.force, gap: z.gap, closed, passes: pass, reused, apart }));
+            sv.contact = Some(Box::new(Settled { push: z.push, force: z.force, side: z.side, gap: z.gap, closed, passes: pass, reused, apart }));
             return Ok(sv);
         };
         if let Some(factor) = sv.factor.take().filter(|_| c.reuse != Reuse::Never && pass == 1 && closed.iter().all(|&x| x)) {
@@ -892,13 +932,14 @@ impl Contacts {
 }
 
 /// What each contact carries, from the settled answer `u` (`ContactSlid` past [`MOST_SLIDE`]); `local` gives a whole node's number on a body's own mesh.
-pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], local: &dyn Fn(usize, usize) -> u32) -> Result<Vec<ContactResult>, FeaError> {
+pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], tol: geom_core::Tol, local: &dyn Fn(usize, usize) -> u32) -> Result<Vec<ContactResult>, FeaError> {
     let most = (0..c.pairs.len()).filter(|&i| c.moves(i)).map(|i| z.force[i]).fold(0.0, f64::max);
     c.list
         .iter()
         .enumerate()
         .map(|(ci, x)| {
-            let mut out = ContactResult { bodies: x.bodies, slides: x.slides, over: x.over, corners: Vec::new(), force: 0.0, area: 0.0, pressed: 0.0, passes: z.passes, reused: z.reused, apart: z.apart, pull: 0.0, cross: 0.0 };
+            let mut out = ContactResult { bodies: x.bodies, slides: x.slides, over: x.over, corners: Vec::new(), force: 0.0, area: 0.0, pressed: 0.0, passes: z.passes, reused: z.reused, apart: z.apart, pull: 0.0, cross: 0.0, need: None };
+            let mut held = Vec::new();
             for (i, p) in c.pairs.iter().enumerate().filter(|(_, p)| p.contact == ci && p.ends.is_none()) {
                 let live = c.moves(i);
                 let closed = z.closed[i];
@@ -921,9 +962,14 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], local: &
                         out.cross = out.cross.max(-z.gap[i]);
                     }
                 }
+                let side = (live && !x.slides).then(|| z.side[i]);
+                if let Some(side) = side.filter(|_| closed) {
+                    held.push(crate::grip::Held { at: a.nodes[p.a], n: p.n, press: z.force[i], side });
+                }
                 let pressure = live.then(|| if closed { z.force[i] / p.area } else { 0.0 });
-                out.corners.push(Corner { at: a.nodes[p.a], nodes: [local(x.bodies[0], p.a), local(x.bodies[1], p.b)], pressure, gap: if closed { 0.0 } else { z.gap[i] }, closed, area: p.area });
+                out.corners.push(Corner { at: a.nodes[p.a], nodes: [local(x.bodies[0], p.a), local(x.bodies[1], p.b)], pressure, gap: if closed { 0.0 } else { z.gap[i] }, closed, area: p.area, side });
             }
+            out.need = crate::grip::whole_need(&held, &c.open[ci], tol);
             Ok(out)
         })
         .collect()

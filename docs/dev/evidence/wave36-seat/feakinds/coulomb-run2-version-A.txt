@@ -1,0 +1,57 @@
+=== mu 0
+-- load tolerance 1e-6
+3 cells a half width, Envelope, reuse Cheaper: 1.2 s
+  peak 284.47 against 289.58 MPa (-1.76 %), pressed to x 1.000 against 1
+6 cells a half width, Envelope, reuse Cheaper: 4.1 s
+  peak 287.52 against 289.58 MPa (-0.71 %), pressed to x 1.000 against 1
+12 cells a half width, Envelope, reuse Cheaper: 12.5 s
+  peak 287.72 against 289.58 MPa (-0.64 %), pressed to x 1.000 against 1
+=== mu 0.1
+-- load tolerance 1e-6
+  FRICTION mu 0.1: 12 passes, 11 with a new matrix, 1 load only; pressed 8, stuck 2, slid 6; friction carried 6.335 N
+3 cells a half width, Envelope, reuse Cheaper: 4.2 s
+  peak 289.27 against 289.58 MPa (-0.10 %), pressed to x 1.000 against 1
+  FRICTION mu 0.1: 13 passes, 11 with a new matrix, 2 load only; pressed 14, stuck 4, slid 10; friction carried 3.199 N
+6 cells a half width, Envelope, reuse Cheaper: 10.8 s
+  peak 292.24 against 289.58 MPa (+0.92 %), pressed to x 1.000 against 1
+  FRICTION mu 0.1: 14 passes, 13 with a new matrix, 1 load only; pressed 26, stuck 6, slid 20; friction carried 1.638 N
+12 cells a half width, Envelope, reuse Cheaper: 23.3 s
+  peak 292.17 against 289.58 MPa (+0.90 %), pressed to x 1.000 against 1
+-- load tolerance 1e-3
+  FRICTION mu 0.1: 11 passes, 11 with a new matrix, 0 load only; pressed 8, stuck 2, slid 6; friction carried 6.335 N
+3 cells a half width, Envelope, reuse Cheaper: 2.2 s
+  peak 289.28 against 289.58 MPa (-0.10 %), pressed to x 1.000 against 1
+  FRICTION mu 0.1: 11 passes, 11 with a new matrix, 0 load only; pressed 14, stuck 4, slid 10; friction carried 3.164 N
+6 cells a half width, Envelope, reuse Cheaper: 9.3 s
+  peak 292.12 against 289.58 MPa (+0.88 %), pressed to x 1.000 against 1
+  FRICTION mu 0.1: 13 passes, 13 with a new matrix, 0 load only; pressed 26, stuck 6, slid 20; friction carried 1.634 N
+12 cells a half width, Envelope, reuse Cheaper: 23.9 s
+  peak 292.16 against 289.58 MPa (+0.89 %), pressed to x 1.000 against 1
+=== mu 0.3
+-- load tolerance 1e-6
+  FRICTION mu 0.3: 12 passes, 10 with a new matrix, 2 load only; pressed 8, stuck 6, slid 2; friction carried 9.911 N
+3 cells a half width, Envelope, reuse Cheaper: 2.7 s
+  peak 288.53 against 289.58 MPa (-0.36 %), pressed to x 1.000 against 1
+  FRICTION mu 0.3: 13 passes, 12 with a new matrix, 1 load only; pressed 14, stuck 10, slid 4; friction carried 4.951 N
+6 cells a half width, Envelope, reuse Cheaper: 10.2 s
+  peak 291.31 against 289.58 MPa (+0.60 %), pressed to x 1.000 against 1
+  FRICTION mu 0.3: 15 passes, 14 with a new matrix, 1 load only; pressed 26, stuck 16, slid 10; friction carried 2.571 N
+12 cells a half width, Envelope, reuse Cheaper: 27.2 s
+  peak 291.63 against 289.58 MPa (+0.71 %), pressed to x 1.000 against 1
+-- load tolerance 1e-3
+  FRICTION mu 0.3: 10 passes, 10 with a new matrix, 0 load only; pressed 8, stuck 6, slid 2; friction carried 9.305 N
+3 cells a half width, Envelope, reuse Cheaper: 2.0 s
+  peak 288.36 against 289.58 MPa (-0.42 %), pressed to x 1.000 against 1
+  FRICTION mu 0.3: 12 passes, 12 with a new matrix, 0 load only; pressed 14, stuck 10, slid 4; friction carried 4.956 N
+6 cells a half width, Envelope, reuse Cheaper: 7.1 s
+  peak 291.31 against 289.58 MPa (+0.60 %), pressed to x 1.000 against 1
+  FRICTION mu 0.3: 14 passes, 14 with a new matrix, 0 load only; pressed 26, stuck 16, slid 10; friction carried 2.571 N
+12 cells a half width, Envelope, reuse Cheaper: 25.1 s
+  peak 291.63 against 289.58 MPa (+0.71 %), pressed to x 1.000 against 1
+=== PIN JOINT mu 0
+PIN 28188 DOF 6 passes 15.8 s; pressed 46.46 of 188.49, force 2104.08, highest Some((117.04170387787086, Vec3 { x: -4.981269098369657, y: 0.43238659741896174, z: 0.0 }))
+  lug peak 98.079
+  pin peak 44.779
+  top peak 22.534
+  foot peak 28.806
+=== PIN JOINT mu 0.05

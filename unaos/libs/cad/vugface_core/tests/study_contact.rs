@@ -45,7 +45,10 @@ fn a_press_fit_says_its_pressure_how_it_holds_and_lames_figure() {
     assert!(f.rows()[0].contains("study t1 of shaft, sleeve:") && f.rows()[0].contains("; contact c1: shaft and sleeve grip each other, 0.02 mm of interference on the diameter"));
     let has = |w: &str| assert!(l.iter().any(|x| x.contains(w)), "no {w:?}");
     has("contact c1 between shaft and sleeve: the whole face is pressed; pressure 25.");
-    has("contact c1 grips: nothing slides where it is pressed, so its pressure varies along the face; whether friction can hold a push or a twist that size is not judged");
+    // FEA-GRIP (SR1735)
+    has("contact c1 grips: its face cannot slide as one, for the supports or its own shape stop it");
+    has("; no place far enough from its rim is left to read (its rim left out: the stress there does not settle)");
+    has("between the two, places slip and pass their load on; the study holds c1 fast and says nothing of what happens once it slips. Compare with the coefficient of your two surfaces: none is held here");
     has("to compare, Lame's figure for the interference of c1 alone, ends free and no friction: 25.49 MPa everywhere, hoop stress -67.98 MPa in shaft and 66.28 MPa at the inside of sleeve");
     has("no coarser mesh was checked for the pressure of c1");
     has("degrees of freedom, solved directly (envelope Cholesky); the contact settled in 1 pass; ");
@@ -185,4 +188,23 @@ fn j_on_a_flat_face_asks_no_figure_and_says_what_it_cannot_do() {
     f.keys(&["x", "j"]);
     println!("{}", status(&f));
     assert!(status(&f).contains("not changed: ") && status(&f).contains("part of a face"), "{}", status(&f));
+}
+
+/// FEA-GRIP (SR1735): a block pressed on another and pushed sideways, 65 N over 700: 0.09286, and the worst place by its own.
+#[test]
+fn a_grip_says_the_friction_it_needs() {
+    let sq = |s: &str, z: f64| rect(s, 10.0, 10.0).replace("o=[0 0 0]", &format!("o=[0 0 {z}]"));
+    let text = format!(
+        "{HEAD}{}{}extrude low sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nextrude high sketch=s2 outer=s2l1 dir=[0 0 1] length=4\nmaterial m1 of=low lib=steel-s235\n\
+         material m2 of=high lib=al-6061-t6\nstudy t1 of=[low high] h=2.5\nsupport foot study=t1 kind=fixed face=[extrude cap_start 0 0] body=low\n\
+         load down study=t1 face=[extrude cap_end 0 0] body=high pressure=7\nload across study=t1 face=[extrude cap_end 0 0] body=high force=[65 0 0]\ncontact c1 study=t1 of=[low high]\n",
+        sq("s1", 0.0),
+        sq("s2", 10.0)
+    );
+    let (f, l) = lines(&text);
+    let x = l.iter().find(|x| x.starts_with("contact c1 grips: ")).expect("the grip's line");
+    assert!(x.starts_with("contact c1 grips: under a friction coefficient of 0.0928") || x.starts_with("contact c1 grips: under a friction coefficient of 0.0929"), "{x}");
+    assert!(x.contains(" the whole face slides; no place slips over 0.") && x.contains(") mm needs (its rim left out"), "{x}");
+    let c = &f.v.study.shown.as_ref().unwrap().solved.contacts[0];
+    assert!(c.worst.unwrap().0 >= c.answer.need.unwrap() * 0.5);
 }

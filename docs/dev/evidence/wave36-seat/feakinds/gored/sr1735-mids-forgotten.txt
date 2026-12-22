@@ -1,0 +1,17 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- (1.0 + p.n.dot(c.n)))) * 0.5;
++ (1.0 + p.n.dot(c.n)))) * 0.0;
+cargo test -p fea_core --test grip
+
+test a_face_that_slides_or_opens_whole_says_none ... ok
+test a_block_twisted_needs_the_least_of_all_slidings ... ok
+test a_block_pushed_sideways_needs_the_push_over_the_press ... FAILED
+test a_sliding_the_supports_stop_is_not_counted ... FAILED
+test a_shaft_pulled_through_its_sleeve ... FAILED
+thread 'a_block_pushed_sideways_needs_the_push_over_the_press' (22381) panicked at unaos/libs/cad/fea_core/tests/grip.rs:101:5:
+thread 'a_sliding_the_supports_stop_is_not_counted' (22388) panicked at unaos/libs/cad/fea_core/tests/grip.rs:175:5:
+thread 'a_shaft_pulled_through_its_sleeve' (22384) panicked at unaos/libs/cad/fea_core/tests/grip.rs:52:5:
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.67s
+
+restored byte for byte

@@ -66,6 +66,7 @@ pub mod peak;
 pub mod kinds;
 pub mod reaction; // FEA-REACTIONS (SR1517)
 pub mod thermal; // FEA-THERMAL (SR1518)
+mod grip; // FEA-GRIP (SR1735)
 pub mod fatigue; // FEA-FATIGUE (SR1731)
 
 mod result;

@@ -114,3 +114,6 @@ wave36-seat/feabond/parts/layered-column-buckling.vug failures 0
   right mass bf0d894af7ccba21 tess 4588df45efcb7645
 wave36-seat/feakinds/parts/plate-swinging.vug failures 0
   plate mass cc3858f52cc90c4f tess a30cf797261e473c
+wave36-seat/feakinds/parts/press-fit-twisted.vug failures 0
+  shaft mass 3caf5967fb75befc tess 427dc9edde190221
+  sleeve mass c126db06fd04be6f tess 650e5cee093a91f5

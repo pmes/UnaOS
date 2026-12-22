@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- (t - (p.n + c.n) * (t.dot(c.n) / (1.0 + p.n.dot(c.n)))) * 0.5
++ t * 0.5
+cargo test -p doc_core --test study_grip a_shaft_twisted
+
+test a_shaft_twisted_and_pulled_in_its_sleeve ... FAILED
+thread 'a_shaft_twisted_and_pulled_in_its_sleeve' (22611) panicked at unaos/libs/cad/doc_core/tests/study_grip.rs:45:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 21.95s
+
+restored byte for byte

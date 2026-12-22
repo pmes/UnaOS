@@ -1,0 +1,19 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch shafts o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point shafto sketch=shafts x=0 y=0
+circle shaftb sketch=shafts centre=shafto r=8
+circle shafti sketch=shafts centre=shafto r=4
+extrude shaft sketch=shafts outer=shaftb dir=[0 0 1] length=14
+sketch sleeves o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point sleeveo sketch=sleeves x=0 y=0
+circle sleeveb sketch=sleeves centre=sleeveo r=12
+circle sleevei sketch=sleeves centre=sleeveo r=8
+extrude sleeve sketch=sleeves outer=sleeveb dir=[0 0 1] length=14
+material m1 of=shaft lib=steel-s235
+material m2 of=sleeve lib=al-6061-t6
+study t1 of=[shaft sleeve] h=4 quarter=4
+support out study=t1 kind=cylinder face=[swept extrude sleeveb] radial=no axial=yes tangential=yes
+support p1 study=t1 kind=point at=[12 0 0] axes=[x y]
+support p2 study=t1 kind=point at=[-12 0 0] axes=[y]
+load twist study=t1 face=[extrude cap_end 0 0] body=shaft moment=[0 0 5000]
+contact c1 study=t1 of=[shaft sleeve] interference=0.02

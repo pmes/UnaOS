@@ -1,0 +1,284 @@
+=== mu 0
+load-gate: load 5.70 avail 14346 MB at 21:04:11
+5 | layout_core = { path = "unaos/libs/web/layout_core" }
+help: consider removing the workspace dependency `layout_core`
+6 | taffy = { version = "0.15", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "...
+help: consider removing the workspace dependency `taffy`
+63 | const MAX_STORED: usize = 65535;
+620 |             let mut run = || -> Result<(Solution, usize), FeaError> {
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running tests/contact.rs (
+running 2 tests
+test a_hertz_line_reads_its_peak_and_its_width ... 2 bodies, 8325 DOF
+2 cells a half width, Auto, reuse Cheaper: 0.5 s
+  contact [0, 1]: 0.625 of 20 mm2 pressed, 113.7166 N, 10 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.5e-16
+  9 of 10 passes from the first one's factor, 1.8e-12 mm off the whole solve; 21 MB
+  peak 279.86 against 289.58 MPa (-3.36 %), pressed to x 1.000 against 1
+ok
+test a_pin_pushed_sideways_settles_to_one_answer_from_either_start ... 2 bodies, 2925 DOF
+over 0, push None: from closed, then from open
+  contact [0, 1]: 43.19668849640054 of 94.24732035578297 mm2 pressed, 3544.3711 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 5.4e-16
+  contact [0, 1]: 43.19668849640054 of 94.24732035578297 mm2 pressed, 3544.3711 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 5.4e-16
+  the two answers differ by 0.0e0 of the largest move
+2 bodies, 2925 DOF
+over -0.01, push None: from closed, then from open
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 1203.9442 N, 2 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 1.8e-16
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 1203.9442 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 1.8e-16
+  the two answers differ by 0.0e0 of the largest move
+2 bodies, 2925 DOF
+over 0.002, push None: from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 4142.7986 N, 2 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 9.8e-17
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 4142.7986 N, 2 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 9.8e-17
+  the two answers differ by 0.0e0 of the largest move
+2 bodies, 2925 DOF
+over 0, push Some(500.0): from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 682.2446 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 7.4e-15
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 682.2446 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 7.4e-15
+  the two answers differ by 0.0e0 of the largest move
+  highest 19.22 MPa at Vec3 { x: 10.0, y: 0.0, z: 0.0 }
+2 bodies, 2925 DOF
+over -0.01, push Some(500.0): from closed, then from open
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 549.5259 N, 5 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 4.2e-15
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 549.5259 N, 5 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 4.2e-15
+  the two answers differ by 0.0e0 of the largest move
+  highest 26.85 MPa at Vec3 { x: 10.0, y: 0.0, z: 0.0 }
+ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 1.58s
+=== mu 1e-9
+load-gate: load 5.70 avail 14314 MB at 21:04:13
+5 | layout_core = { path = "unaos/libs/web/layout_core" }
+help: consider removing the workspace dependency `layout_core`
+6 | taffy = { version = "0.15", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "...
+help: consider removing the workspace dependency `taffy`
+63 | const MAX_STORED: usize = 65535;
+620 |             let mut run = || -> Result<(Solution, usize), FeaError> {
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running tests/contact.rs (
+running 2 tests
+test a_hertz_line_reads_its_peak_and_its_width ... 2 bodies, 8325 DOF
+  FRICTION mu 0.000000001: 10 passes, 10 with a new matrix, 0 load only; pressed 6, stuck 0, slid 6; friction carried 0.000 N
+2 cells a half width, Auto, reuse Cheaper: 1.3 s
+  contact [0, 1]: 0.625 of 20 mm2 pressed, 113.7166 N, 10 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 6.7e-16
+  0 of 10 passes from the first one's factor, 0.0e0 mm off the whole solve; 21 MB
+  peak 279.85 against 289.58 MPa (-3.36 %), pressed to x 1.000 against 1
+ok
+test a_pin_pushed_sideways_settles_to_one_answer_from_either_start ... 2 bodies, 2925 DOF
+  FRICTION mu 0.000000001: 3 passes, 3 with a new matrix, 0 load only; pressed 12, stuck 0, slid 12; friction carried 0.000 N
+  FRICTION mu 0.000000001: 5 passes, 5 with a new matrix, 0 load only; pressed 12, stuck 0, slid 12; friction carried 0.000 N
+over 0, push None: from closed, then from open
+  contact [0, 1]: 43.19668849640054 of 94.24732035578297 mm2 pressed, 3519.9592 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 1.3e-16
+  contact [0, 1]: 43.19668849640054 of 94.24732035578297 mm2 pressed, 3519.9592 N, 5 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 1.3e-16
+  the two answers differ by 5.6e-12 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 0.000000001: 5 passes, 5 with a new matrix, 0 load only; pressed 8, stuck 0, slid 8; friction carried 0.000 N
+  FRICTION mu 0.000000001: 7 passes, 7 with a new matrix, 0 load only; pressed 8, stuck 0, slid 8; friction carried 0.000 N
+over -0.01, push None: from closed, then from open
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 1180.9100 N, 5 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 1.2e-16
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 1180.9100 N, 7 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 1.2e-16
+  the two answers differ by 0.0e0 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 0.000000001: 2 passes, 2 with a new matrix, 0 load only; pressed 14, stuck 0, slid 14; friction carried 0.000 N
+  FRICTION mu 0.000000001: 3 passes, 3 with a new matrix, 0 load only; pressed 14, stuck 0, slid 14; friction carried 0.000 N
+over 0.002, push None: from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 4116.3263 N, 2 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 4.0e-16
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 4116.3263 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.0e-16
+  the two answers differ by 8.5e-11 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 0.000000001: 4 passes, 4 with a new matrix, 0 load only; pressed 14, stuck 0, slid 14; friction carried 0.000 N
+  FRICTION mu 0.000000001: 4 passes, 4 with a new matrix, 0 load only; pressed 14, stuck 0, slid 14; friction carried 0.000 N
+over 0, push Some(500.0): from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 687.5792 N, 4 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 3.2e-14
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 687.5792 N, 4 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 3.2e-14
+  the two answers differ by 0.0e0 of the largest move
+  highest 19.62 MPa at Vec3 { x: 10.0, y: 0.0, z: 3.0 }
+2 bodies, 2925 DOF
+  FRICTION mu 0.000000001: 11 passes, 11 with a new matrix, 0 load only; pressed 8, stuck 0, slid 8; friction carried 0.000 N
+  FRICTION mu 0.000000001: 11 passes, 11 with a new matrix, 0 load only; pressed 8, stuck 0, slid 8; friction carried 0.000 N
+over -0.01, push Some(500.0): from closed, then from open
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 553.4258 N, 11 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 6.5e-15
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 553.4258 N, 11 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 6.5e-15
+  the two answers differ by 0.0e0 of the largest move
+  highest 27.37 MPa at Vec3 { x: 10.0, y: 0.0, z: 3.0 }
+ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 3.13s
+=== mu 0.1
+load-gate: load 5.97 avail 14979 MB at 21:05:31
+5 | layout_core = { path = "unaos/libs/web/layout_core" }
+help: consider removing the workspace dependency `layout_core`
+6 | taffy = { version = "0.15", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "...
+help: consider removing the workspace dependency `taffy`
+63 | const MAX_STORED: usize = 65535;
+620 |             let mut run = || -> Result<(Solution, usize), FeaError> {
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running tests/contact.rs (
+running 2 tests
+test a_hertz_line_reads_its_peak_and_its_width ... 2 bodies, 8325 DOF
+  FRICTION mu 0.1: 11 passes, 10 with a new matrix, 1 load only; pressed 6, stuck 2, slid 4; friction carried 8.397 N
+2 cells a half width, Auto, reuse Cheaper: 1.7 s
+  contact [0, 1]: 0.625 of 20 mm2 pressed, 113.7166 N, 11 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 5.3e-16
+  0 of 11 passes from the first one's factor, 0.0e0 mm off the whole solve; 21 MB
+  peak 283.67 against 289.58 MPa (-2.04 %), pressed to x 1.000 against 1
+ok
+test a_pin_pushed_sideways_settles_to_one_answer_from_either_start ... 2 bodies, 2925 DOF
+  FRICTION mu 0.1: 12 passes, 4 with a new matrix, 8 load only; pressed 12, stuck 1, slid 11; friction carried 324.714 N
+  FRICTION mu 0.1: 12 passes, 5 with a new matrix, 7 load only; pressed 12, stuck 1, slid 11; friction carried 324.714 N
+over 0, push None: from closed, then from open
+  contact [0, 1]: 43.19668849640054 of 94.24732035578297 mm2 pressed, 3478.2639 N, 12 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 1.3e-16
+  contact [0, 1]: 43.19668849640054 of 94.24732035578297 mm2 pressed, 3478.2639 N, 12 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.1e-16
+  the two answers differ by 1.8e-7 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 0.1: 10 passes, 5 with a new matrix, 5 load only; pressed 8, stuck 0, slid 8; friction carried 109.500 N
+  FRICTION mu 0.1: 12 passes, 7 with a new matrix, 5 load only; pressed 8, stuck 0, slid 8; friction carried 110.101 N
+over -0.01, push None: from closed, then from open
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 1162.2864 N, 10 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 3.3e-16
+  contact [0, 1]: 27.488801770436705 of 94.24732035578297 mm2 pressed, 1162.1812 N, 12 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.9e-16
+  the two answers differ by 4.9e-11 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 0.1: 13 passes, 5 with a new matrix, 8 load only; pressed 14, stuck 2, slid 12; friction carried 382.059 N
+  FRICTION mu 0.1: 14 passes, 6 with a new matrix, 8 load only; pressed 14, stuck 2, slid 12; friction carried 382.059 N
+over 0.002, push None: from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 4080.7220 N, 13 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 7.0e-16
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 4080.7220 N, 14 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 6.4e-16
+  the two answers differ by 5.1e-9 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 0.1: 11 passes, 4 with a new matrix, 7 load only; pressed 14, stuck 2, slid 12; friction carried 59.083 N
+  FRICTION mu 0.1: 11 passes, 4 with a new matrix, 7 load only; pressed 14, stuck 2, slid 12; friction carried 59.083 N
+over 0, push Some(500.0): from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 644.4291 N, 11 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 3.2e-14
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 644.4291 N, 11 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 3.2e-14
+  the two answers differ by 0.0e0 of the largest move
+  highest 17.48 MPa at Vec3 { x: 10.0, y: 0.0, z: 3.0 }
+2 bodies, 2925 DOF
+thread 'a_pin_pushed_sideways_settles_to_one_answer_from_either_start' (32414) panicked at unaos/libs/cad/fea_core/tests/contact.rs:208:27:
+called `Result::unwrap()` on an `Err` value: ContactNotSettled { passes: 40, flips: 11 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+failures:
+failures:
+    a_pin_pushed_sideways_settles_to_one_answer_from_either_start
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 14.81s
+error: test failed, to rerun pass `-p fea_core --test contact`
+=== mu 0.3
+load-gate: load 5.94 avail 14910 MB at 21:06:01
+5 | layout_core = { path = "unaos/libs/web/layout_core" }
+help: consider removing the workspace dependency `layout_core`
+6 | taffy = { version = "0.15", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "...
+help: consider removing the workspace dependency `taffy`
+63 | const MAX_STORED: usize = 65535;
+620 |             let mut run = || -> Result<(Solution, usize), FeaError> {
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running tests/contact.rs (
+running 2 tests
+test a_hertz_line_reads_its_peak_and_its_width ... 2 bodies, 8325 DOF
+  FRICTION mu 0.3: 11 passes, 10 with a new matrix, 1 load only; pressed 6, stuck 4, slid 2; friction carried 14.125 N
+2 cells a half width, Auto, reuse Cheaper: 1.5 s
+  contact [0, 1]: 0.625 of 20 mm2 pressed, 113.7166 N, 11 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 5.7e-16
+  0 of 11 passes from the first one's factor, 0.0e0 mm off the whole solve; 21 MB
+  peak 284.75 against 289.58 MPa (-1.67 %), pressed to x 1.000 against 1
+ok
+test a_pin_pushed_sideways_settles_to_one_answer_from_either_start ... 2 bodies, 2925 DOF
+thread 'a_pin_pushed_sideways_settles_to_one_answer_from_either_start' (1940) panicked at unaos/libs/cad/fea_core/tests/contact.rs:208:27:
+called `Result::unwrap()` on an `Err` value: ContactNotSettled { passes: 40, flips: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+failures:
+failures:
+    a_pin_pushed_sideways_settles_to_one_answer_from_either_start
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 10.74s
+error: test failed, to rerun pass `-p fea_core --test contact`
+=== mu 1000
+load-gate: load 5.63 avail 14753 MB at 21:06:27
+5 | layout_core = { path = "unaos/libs/web/layout_core" }
+help: consider removing the workspace dependency `layout_core`
+6 | taffy = { version = "0.15", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "...
+help: consider removing the workspace dependency `taffy`
+63 | const MAX_STORED: usize = 65535;
+620 |             let mut run = || -> Result<(Solution, usize), FeaError> {
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running tests/contact.rs (
+running 2 tests
+test a_hertz_line_reads_its_peak_and_its_width ... 2 bodies, 8325 DOF
+  FRICTION mu 1000: 10 passes, 10 with a new matrix, 0 load only; pressed 6, stuck 6, slid 0; friction carried 18.093 N
+2 cells a half width, Auto, reuse Cheaper: 1.3 s
+  contact [0, 1]: 0.625 of 20 mm2 pressed, 113.7166 N, 10 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 7.2e-16
+  0 of 10 passes from the first one's factor, 0.0e0 mm off the whole solve; 21 MB
+  peak 283.63 against 289.58 MPa (-2.05 %), pressed to x 1.000 against 1
+ok
+test a_pin_pushed_sideways_settles_to_one_answer_from_either_start ... 2 bodies, 2925 DOF
+  FRICTION mu 1000: 3 passes, 3 with a new matrix, 0 load only; pressed 14, stuck 14, slid 0; friction carried 2271.261 N
+  FRICTION mu 1000: 3 passes, 3 with a new matrix, 0 load only; pressed 14, stuck 14, slid 0; friction carried 2271.261 N
+over 0, push None: from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 2976.1324 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 3.0e-16
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 2976.1324 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 3.0e-16
+  the two answers differ by 0.0e0 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 1000: 3 passes, 3 with a new matrix, 0 load only; pressed 10, stuck 10, slid 0; friction carried 1763.037 N
+  FRICTION mu 1000: 3 passes, 3 with a new matrix, 0 load only; pressed 10, stuck 10, slid 0; friction carried 1763.037 N
+over -0.01, push None: from closed, then from open
+  contact [0, 1]: 35.34274513341862 of 94.24732035578297 mm2 pressed, 668.8016 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.6e-16
+  contact [0, 1]: 35.34274513341862 of 94.24732035578297 mm2 pressed, 668.8016 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.6e-16
+  the two answers differ by 0.0e0 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 1000: 2 passes, 2 with a new matrix, 0 load only; pressed 14, stuck 14, slid 0; friction carried 2195.258 N
+  FRICTION mu 1000: 2 passes, 2 with a new matrix, 0 load only; pressed 14, stuck 14, slid 0; friction carried 2195.258 N
+over 0.002, push None: from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 3630.3959 N, 2 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.9e-16
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 3630.3959 N, 2 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.9e-16
+  the two answers differ by 0.0e0 of the largest move
+2 bodies, 2925 DOF
+  FRICTION mu 1000: 3 passes, 3 with a new matrix, 0 load only; pressed 14, stuck 14, slid 0; friction carried 308.719 N
+  FRICTION mu 1000: 3 passes, 3 with a new matrix, 0 load only; pressed 14, stuck 14, slid 0; friction carried 308.719 N
+over 0, push Some(500.0): from closed, then from open
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 358.8602 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.9e-15
+  contact [0, 1]: 51.05063185938245 of 94.24732035578297 mm2 pressed, 358.8602 N, 3 passes; strongest pull 0.0e0 of the largest force, deepest crossing 0.0e0 mm
+  road Envelope None, 0 iterations, fell back false, balance 2.9e-15
+  the two answers differ by 0.0e0 of the largest move
+thread 'a_pin_pushed_sideways_settles_to_one_answer_from_either_start' (3840) panicked at unaos/libs/cad/fea_core/tests/contact.rs:225:13:
+pressed ahead, open behind
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+failures:
+failures:
+    a_pin_pushed_sideways_settles_to_one_answer_from_either_start
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.10s
+error: test failed, to rerun pass `-p fea_core --test contact`
