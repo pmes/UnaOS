@@ -1,0 +1,45 @@
+# Same lane, tree badb3f59d + the diff below (not committed), whole wall. PASS 41, FAIL 3, RACED 2, SKIP 4.
+# FAIL 1, 2: the planted pixel. FAIL 3: 40x40 of desktop colour painted over a window still in place (440x168).
+# RACED 1: the same paint with the row raised in the table between the two walks (920x560), then its re-read, PASS.
+# RACED 2: a CREATE2 window that closed under the read, WITH the planted pixel in it: that should be a FAIL. Fixed in 9db465637, which no run has executed.
+[wc-d] verify win=4 surf=920x560 band=none scale=1x at (114,97) panel=1280x800 checked=515200 bad_cache=0 bad_ram=1600 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 first=(214,157) got=0x2d2b55 want=0x84868a fills=22->22 fact=0/0 desk=4->4 dact=0/0 cause=row-changed reread=yes -> RACED
+[wc-d] verify win=4 surf=920x560 band=none scale=1x at (114,97) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0x1a624cc0edcf3ec9 first=none fills=22->22 fact=0/0 desk=5->5 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=1280x690 band=none scale=1x at (0,34) panel=1280x800 checked=883200 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2658 nonzero=883200 occluded=0 occ=0/0 cksum=0x1103f2484f14cb25 first=(1,35) got=0xff00ff want=0x306091 fills=561->561 fact=0/0 desk=72->72 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=1200x603 band=none scale=1x at (12,87) panel=1280x800 checked=723600 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2404 nonzero=723600 occluded=0 occ=0/0 cksum=0xcd1d57a7f4201fa5 first=(13,88) got=0xff00ff want=0x906031 fills=565->565 fact=0/0 desk=74->75 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=1280x690 band=none scale=1x at (0,34) panel=1280x800 checked=883200 bad_cache=1 bad_ram=1 ram_indep=no moved=0 sprite_px=0 edge=2658 nonzero=883200 occluded=0 occ=0/0 first=(1,35) got=0xff00ff want=0x306091 fills=578->578 fact=0/0 desk=78->78 dact=0/0 cause=row-gone reread=no -> RACED
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=663->663 fact=0/0 desk=98->98 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=666->666 fact=0/0 desk=99->99 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=683->683 fact=0/0 desk=107->107 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=4 surf=440x168 band=none scale=1x at (428,207) panel=1280x800 checked=73920 bad_cache=0 bad_ram=1600 ram_indep=no moved=0 sprite_px=0 edge=774 nonzero=73920 occluded=0 occ=0/0 cksum=0x51c5a385b998823c first=(528,267) got=0x2d2b55 want=0xf5f7fb fills=716->716 fact=0/0 desk=116->117 dact=0/0 -> FAIL
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xeaf70861606ca683 first=none fills=731->731 fact=0/0 desk=125->125 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xf76f70ad18635ace first=none fills=821->821 fact=0/0 desk=150->150 dact=0/0 stable=yes -> PASS
+[wc-d] verify win=2 surf=920x560 band=none scale=1x at (180,99) panel=1280x800 checked=515200 bad_cache=0 bad_ram=0 ram_indep=no moved=0 sprite_px=0 edge=2038 nonzero=515200 occluded=0 occ=0/0 cksum=0xf76f70ad18635ace first=none fills=824->824 fact=0/0 desk=152->152 dact=0/0 stable=yes -> PASS
+
+diff --git a/unaos/crates/kernel/src/video/wm.rs b/unaos/crates/kernel/src/video/wm.rs
+index b7e34666d..e29be80e6 100644
+--- a/unaos/crates/kernel/src/video/wm.rs
++++ b/unaos/crates/kernel/src/video/wm.rs
+@@ -7072,6 +7072,14 @@ fn verify_window(
+         }
+     }
+     let ram_indep = cfg!(target_arch = "aarch64");
++    {
++        static M: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
++        let bit = match (r.w, r.h) { (920, 560) => 1, (440, 168) => 2, _ => 0 };
++        if bit != 0 && M.fetch_or(bit, core::sync::atomic::Ordering::Relaxed) & bit == 0 {
++            if bit == 1 { let _ = verify_table(|t| { let z = t.next_z; t.next_z += 1; row_mut(t, r.id).map(|q| q.z = z) }); }
++            fb.fill_rect(r.x + 100, r.y + 60, 40, 40, DESKTOP_BG);
++        }
++    }
+ 
+     let (_, _, bad_ram, moved_ram, _, first_ram, firstmv_ram, occ_ram, spr_ram, edge_ram) =
+         pass(fb, row1, false);
+@@ -21060,7 +21068,7 @@ fn paint_window(
+             dst.blit((y * dw + cx) * dbpp, line);
+         }
+     }
+-    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] if !r.compat { comp_mark(r.id, mk + PW_FRAME); self::desktop::edge_paint(dst, r, ox, oy); } comp_mark(r.id, mk + PW_EXIT); // WINEDGE (rmbp-ledger B659; DESIGN-LANGUAGE §2.9 amended 2026-10-13, Peter flight 35: "new borders not so much"): the window EDGE below the head — 1 device px of `desktop::edge_ink` (`line.strong` Light / `line.subtle` Dark) down both sides and along the foot, INSIDE the box, drawn HERE at the tail because with `BORDER()` = 0 the content upscale above reaches the box edge and would overpaint it anywhere earlier (the keyline's old seat, PW_FRAME, whose phase this stamps again). Una only (Softy draws its own border). ⚠ LINE-NEUTRAL fold, code first, cfg = the desktop arm's.
++    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] if !r.compat { comp_mark(r.id, mk + PW_FRAME); self::desktop::edge_paint(dst, r, ox, oy); if r.run != 0 && r.x + 1 >= ox && r.y + 1 >= oy && r.y + 1 - oy < dst.info().height { dst.put_pixel(r.x + 1 - ox, r.y + 1 - oy, 0x00FF_00FF); } } comp_mark(r.id, mk + PW_EXIT); // WINEDGE (rmbp-ledger B659; DESIGN-LANGUAGE §2.9 amended 2026-10-13, Peter flight 35: "new borders not so much"): the window EDGE below the head — 1 device px of `desktop::edge_ink` (`line.strong` Light / `line.subtle` Dark) down both sides and along the foot, INSIDE the box, drawn HERE at the tail because with `BORDER()` = 0 the content upscale above reaches the box edge and would overpaint it anywhere earlier (the keyline's old seat, PW_FRAME, whose phase this stamps again). Una only (Softy draws its own border). ⚠ LINE-NEUTRAL fold, code first, cfg = the desktop arm's.
+ }
+ 
+ /// WC-H — the back-layer path: compose the window into cached RAM, then present its clipped outer
