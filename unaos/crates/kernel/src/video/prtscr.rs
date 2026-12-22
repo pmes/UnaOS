@@ -805,6 +805,7 @@ fn fat_errno(e: FatError) -> &'static str {
         FatError::NoSpace => "-ENOSPC",
         FatError::OutOfVolume => "-EIO",
         FatError::Busy => "-EAGAIN",
+        FatError::HalfMoved => "-EIO",
     }
 }
 

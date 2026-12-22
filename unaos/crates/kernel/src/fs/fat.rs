@@ -99,6 +99,9 @@ pub enum FatError {
     /// The RMW wrappers ([`with_fat_lock_src`]/[`with_dir_lock_src`]) retry it OUTSIDE the masked
     /// span; exhaustion surfaces as `-EAGAIN` — the caller may retry, nothing was mutated.
     Busy,
+    /// SR10299: a move whose old entry could not be removed, nor seen again (or the new one not taken back): both names may be on the
+    /// disk, on one cluster chain.
+    HalfMoved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3822,11 +3825,13 @@ impl FatFs {
         }
         // Preserve the source's exact attribute byte (read-only/hidden/system/archive) — a faithful
         // move. A plain read of the source slot; the mutations below take their own DIR_MUTATION locks.
-        let attr = {
+        let mut src_name = [0u8; 12]; // the 8.3 name and the attribute byte
+        {
             let mut sbuf = [0u8; SECTOR_SIZE];
             self.rd_sector(src_lba, &mut sbuf)?;
-            sbuf[src_off + 11]
-        };
+            src_name.copy_from_slice(&sbuf[src_off..src_off + 12]);
+        }
+        let attr = src_name[11];
         // 1. Publish the DESTINATION entry FIRST (crash order). `create_in_dir` writes a fresh
         //    0-cluster entry (its own DIR_MUTATION slot RMW); a full `dst_parent` is an honest NoSpace.
         #[cfg(target_arch = "aarch64")]
@@ -3850,7 +3855,26 @@ impl FatFs {
         // 3. LAST: mark the SOURCE entry deleted (`0xE5`) WITHOUT freeing the chain — the chain stays
         //    live under the destination name. This is the genuinely-new "unlink-keep-chain" step
         //    (`mark_dir_deleted`, NOT `delete_located`, which would `free_chain`).
-        self.mark_dir_deleted(src_lba, src_off)?;
+        // SR10299: a removal that reports an error may still have landed, so the old entry is read again. Still there: the new one
+        // goes and nothing has moved. Gone: the file has moved. Not readable: both stay (taking the new one back could lose the
+        // file) and the caller is told.
+        if let Err(e) = self.mark_dir_deleted(src_lba, src_off) {
+            let live = with_dir_lock_src(self.source, "move_entry", || {
+                let mut sbuf = [0u8; SECTOR_SIZE];
+                self.rd_sector(src_lba, &mut sbuf)?;
+                Ok(sbuf[src_off..src_off + 11] == src_name[..11])
+            });
+            let left = match live {
+                Ok(true) if self.mark_dir_deleted(dlba, doff).is_ok() => return Err(e),
+                Ok(true) => "both",
+                Ok(false) => "new",
+                Err(_) => "unknown",
+            };
+            serial_println!("[fat] move: removing the old entry of {} failed ({:?}), left={}", new_leaf, e, left);
+            if left != "new" {
+                return Err(FatError::HalfMoved);
+            }
+        }
         // Re-read the finished destination entry so the returned DirEntry is what a reader sees.
         match self.locate_in_dir(dst_parent, new_leaf) {
             Ok(t) => Ok(t),

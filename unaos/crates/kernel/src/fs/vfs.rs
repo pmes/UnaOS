@@ -1225,6 +1225,7 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
         FatError::NotFound => VfsError::NoSuchPath,
         FatError::IsDirectory => VfsError::IsADirectory,
         FatError::Busy => VfsError::Backend(BUSY),
+        FatError::HalfMoved => VfsError::Backend(HALF_MOVED),
         _ => VfsError::Backend(crate::fs::fat::fat_reason(e)),
     }
 }
@@ -4152,10 +4153,20 @@ pub const BUSY_WORDS: &str = "The disk is busy. Try again.";
 /// The backend word for a file that cannot be renamed or moved while a program has it open (`-EBUSY`, SR10299).
 pub const IN_USE: &str = "in-use";
 
-/// The sentence for a person whose rename or move of `path` was refused with [`IN_USE`]; `None` for any other error.
+/// The backend word for a move that may have left the file under both names (`-EIO`, SR10299).
+pub const HALF_MOVED: &str = "half-moved";
+
+/// The sentence for a person whose rename or move of `path` ended in [`IN_USE`] or [`HALF_MOVED`]; `None` for any other error.
 pub fn in_use_words(e: &VfsError, path: &str) -> Option<String> {
     let name = path.rsplit('/').next().unwrap_or(path);
-    (*e == VfsError::Backend(IN_USE)).then(|| alloc::format!("{} is open in a program. Close it and try again.", name))
+    match e {
+        VfsError::Backend(IN_USE) => Some(alloc::format!("{} is open in a program. Close it and try again.", name)),
+        VfsError::Backend(HALF_MOVED) => Some(alloc::format!(
+            "The disk failed while {} was being moved. It may now be in both places, as one file: deleting either one damages the other. Copy it to another disk first.",
+            name
+        )),
+        _ => None,
+    }
 }
 
 impl MountTable {

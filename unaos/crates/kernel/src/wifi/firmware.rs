@@ -299,6 +299,7 @@ fn reason(e: FatError) -> &'static str {
         FatError::NoSpace => "no free space",
         FatError::OutOfVolume => "derived LBA outside the volume extent",
         FatError::Busy => "storage driver busy (controller loan held)",
+        FatError::HalfMoved => "a move did not finish",
     }
 }
 
