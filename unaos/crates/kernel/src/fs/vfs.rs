@@ -4041,17 +4041,34 @@ impl MountTable {
             let _ = self.unlink(&tmp, principal);
             return Err(e);
         }
+        self.swap_in(&tmp, path, principal)
+    }
+
+    /// The swap itself: the finished `tmp` becomes `path`. The old file is unlinked, then the temp renamed over its name. An
+    /// unlink that failed with the old file still there drops the temp and leaves `path` as it was; a rename failure after it
+    /// leaves the temp (it is then the only copy). A volume with no rename gets the temp's bytes copied to `path`, then the
+    /// temp dropped: `Ok(false)`. The old file's attributes and kept versions go with it.
+    pub fn swap_in(&self, tmp: &str, path: &str, principal: &str) -> Result<bool, VfsError> {
         if let Err(e) = self.unlink(path, principal) {
             if self.stat(path).is_ok() {
-                let _ = self.unlink(&tmp, principal);
+                let _ = self.unlink(tmp, principal);
                 return Err(e);
             }
         }
-        match self.rename(&tmp, path, principal) {
+        match self.rename(tmp, path, principal) {
             Ok(()) => Ok(true),
             Err(VfsError::Unsupported) => {
-                self.put_file(path, data, principal)?;
-                let _ = self.unlink(&tmp, principal);
+                self.put_file(path, &[], principal)?;
+                let size = self.stat(tmp)?.size;
+                let mut off = 0u64;
+                while off < size {
+                    let piece = self.read(tmp, off, (size - off).min(64 * 1024) as usize)?;
+                    if piece.is_empty() {
+                        return Err(VfsError::Backend("short-read"));
+                    }
+                    off += self.write_all_at(path, off, &piece, principal)? as u64;
+                }
+                let _ = self.unlink(tmp, principal);
                 Ok(false)
             }
             Err(e) => Err(e),
@@ -4112,5 +4129,37 @@ impl MountTable {
             serial_println!("[vfs] machine store refused path={} principal={} (B1174: the kernel and the administrator write the machine store, on every volume kind)", vol, principal);
         }
         Err(VfsError::Denied)
+    }
+}
+
+// UNAFSPERMIT (SR10262, review L1) — TAIL-APPENDED. A writer that STREAMS a file (the export, a shot's mask, `cp -f`) cannot
+// hand `put_file_atomic` its bytes. It used to unlink the old file first and stream into its name, so a volume that filled
+// half way left the person with neither file. It streams into `<path>.new` instead and swaps only a finished file in.
+/// A file being streamed beside the one it will replace. `path` is not touched before [`finish`](Self::finish).
+pub struct StreamOut {
+    path: String,
+    /// Where the bytes go ([`MountTable::write_all_at`]).
+    pub tmp: String,
+}
+
+impl StreamOut {
+    /// `<path>.new` created empty (a leftover one replaced). A directory at `path` is refused.
+    pub fn begin(mt: &MountTable, path: &str, principal: &str) -> Result<StreamOut, VfsError> {
+        if mt.stat(path).is_ok_and(|s| s.kind == NodeKind::Dir) {
+            return Err(VfsError::IsADirectory);
+        }
+        let tmp = alloc::format!("{}.new", path);
+        mt.put_file(&tmp, &[], principal)?;
+        Ok(StreamOut { path: String::from(path), tmp })
+    }
+
+    /// Every byte is written: swap it in ([`MountTable::swap_in`]).
+    pub fn finish(self, mt: &MountTable, principal: &str) -> Result<(), VfsError> {
+        mt.swap_in(&self.tmp, &self.path, principal).map(|_| ())
+    }
+
+    /// The stream failed: the partial goes, the old file is as it was.
+    pub fn abandon(self, mt: &MountTable, principal: &str) {
+        let _ = mt.unlink(&self.tmp, principal);
     }
 }

@@ -733,9 +733,7 @@ fn fs_cp(console: &mut Console, src: &str, dst: &str, force: bool) {
                 return console.println(&alloc::format!(
                     "cp: {}: file exists (-EEXIST); use cp -f to overwrite", dpath));
             }
-            if let Err(e) = mt.unlink(&dpath, SHELL_PRINCIPAL) {
-                return vfs_fail(console, "cp", &dpath, e);
-            }
+            return cp_over(console, &mt, &spath, &dpath, st.size);
         }
         Err(VfsError::NoSuchPath) => {}
         Err(e) => return vfs_fail(console, "cp", &dpath, e),
@@ -745,8 +743,32 @@ fn fs_cp(console: &mut Console, src: &str, dst: &str, force: bool) {
     }
     match vfs_copy_bytes(&mt, &spath, &dpath, st.size) {
         Ok(n) => vfs_say(console, &alloc::format!("copied {} -> {} ({} bytes)", spath, dpath, n)),
-        Err(msg) => console.println(&alloc::format!("cp: {}", msg)),
+        Err(msg) => {
+            let _ = mt.unlink(&dpath, SHELL_PRINCIPAL); // UNAFSPERMIT (SR10262, L1): the name did not exist; no half copy stays under it
+            console.println(&alloc::format!("cp: {}", msg));
+        }
     }
+}
+
+/// UNAFSPERMIT (SR10262, L1): `cp -f` over the existing file `dpath`. The copy is made beside it and swapped in only when it is
+/// whole, so a volume that fills half way (or a source that ends early) leaves the old file.
+fn cp_over(console: &mut Console, mt: &crate::fs::vfs::MountTable, spath: &str, dpath: &str, size: u64) {
+    let out = match crate::fs::vfs::StreamOut::begin(mt, dpath, SHELL_PRINCIPAL) {
+        Ok(o) => o,
+        Err(e) => return vfs_fail(console, "cp", dpath, e),
+    };
+    let short = match vfs_copy_bytes(mt, spath, &out.tmp, size) {
+        Ok(n) if n == size => {
+            return match out.finish(mt, SHELL_PRINCIPAL) {
+                Ok(()) => vfs_say(console, &alloc::format!("copied {} -> {} ({} bytes)", spath, dpath, n)),
+                Err(e) => vfs_fail(console, "cp", dpath, e),
+            };
+        }
+        Ok(n) => alloc::format!("{}: only {} of {} bytes copied", spath, n, size),
+        Err(msg) => msg,
+    };
+    out.abandon(mt, SHELL_PRINCIPAL);
+    console.println(&alloc::format!("cp: {}; {} is unchanged", short, dpath));
 }
 
 /// VFSROUTE: the write gate asked about an already-resolved path (the multi-path verbs `cp`/`mv`
@@ -9070,4 +9092,70 @@ fn fatverb_worker(_: usize) {
         crate::arch::sched::sleep_ms(1);
     }
     FATVERB_ON_WORKER.store(false, Ordering::Relaxed);
+}
+
+// UNAFSPERMIT (SR10262, review L1) — TAIL-APPENDED. `tests fullkeep`: on the UnaFS root filled to a few blocks, `cp -f` over an
+// existing file (the shell verb itself) and a streamed replace that runs out of room ([`crate::fs::vfs::StreamOut`], the file half
+// of the export and the shot mask; no encoder here) leave the old file whole and no `.new` behind. The control runs the ORDER THEY
+// HAD (the old file unlinked first, then streamed) on the same full volume: it must LOSE the old file, or the scene shows nothing.
+// `:: FULLKEEP: free=<blocks> cp=ok stream=ok nospace=ok oldorder=lost -> PASS|FAIL|SKIP ::` (SKIP: a root that is not UnaFS, or one
+// with more room than a fixture should fill).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn fullkeep_selftest() {
+    use crate::fs::vfs::{StreamOut, VfsError};
+    const FILL_MAX: u64 = 8192; // 32 MiB
+    const K: &str = SHELL_PRINCIPAL;
+    const BLK: usize = ::unafs::BLOCK_SIZE as usize;
+    let mt = vfs_mount_table();
+    let free = || crate::fs::unafs::with_unafs(|fs| fs.free_blocks()).unwrap_or(u64::MAX);
+    let skip = |why: &str| serial_println!(":: FULLKEEP: free=- cp=- stream=- nospace=- oldorder=- -> SKIP reason={} ::", why);
+    if !crate::bootwit::root_is_unafs(&mt) {
+        return skip("root-not-unafs");
+    }
+    if free() > FILL_MAX {
+        return skip("root-too-large-to-fill");
+    }
+    let (src, dst, out, old, fill) = ("/FK-SRC.BIN", "/FK-DST.BIN", "/FK-OUT.BIN", "/FK-OLD.BIN", "/FK-FILL.BIN");
+    let was: &[u8] = b"the file that was there";
+    let clean = || {
+        for p in [src, dst, out, old, fill, "/FK-DST.BIN.new", "/FK-OUT.BIN.new"] {
+            let _ = mt.unlink(p, K);
+        }
+    };
+    clean();
+    let body = alloc::vec![0x5au8; 40 * BLK];
+    let mut laid = mt.put_file(src, &body, K).is_ok() && [dst, out, old].iter().all(|p| mt.put_file(p, was, K).is_ok());
+    laid = laid && mt.put_file(fill, &[], K).is_ok();
+    // Appends keep no version, so the filler costs exactly its bytes; 12 blocks stay free, less than the 40 a copy needs.
+    let mut at = 0u64;
+    while laid && free() > 12 {
+        let n = (free() - 12).min(16) as usize;
+        match mt.write_all_at(fill, at, &body[..n * BLK], K) {
+            Ok(w) => at += w as u64,
+            Err(_) => break,
+        }
+    }
+    let left = free();
+    let kept = |p: &str, tmp: &str| mt.read(p, 0, 64).is_ok_and(|d| d == was) && matches!(mt.stat(tmp), Err(VfsError::NoSuchPath));
+    let mut console = Console::new();
+    fs_cp(&mut console, src, dst, true);
+    let cp = kept(dst, "/FK-DST.BIN.new");
+    let mut full = false;
+    let mut stream = false;
+    if let Ok(o) = StreamOut::begin(&mt, out, K) {
+        full = matches!(mt.write_all_at(&o.tmp, 0, &body, K), Err(VfsError::Backend(w)) if w == crate::fs::unafs::diskfull::NOSPACE);
+        o.abandon(&mt, K);
+        stream = kept(out, "/FK-OUT.BIN.new");
+    }
+    // The control: the order before this arc's fix.
+    let refused = mt.put_file(old, &[], K).is_ok() && mt.write_all_at(old, 0, &body, K).is_err();
+    let _ = mt.unlink(old, K);
+    let lost = refused && mt.stat(old).is_err();
+    clean();
+    let ok = |b: bool| if b { "ok" } else { "FAIL" };
+    let pass = laid && left <= 12 && cp && stream && full && lost;
+    serial_println!(
+        ":: FULLKEEP: free={} cp={} stream={} nospace={} oldorder={} -> {} ::",
+        left, ok(cp), ok(stream), ok(full), if lost { "lost" } else { "KEPT" }, if pass { "PASS" } else { "FAIL" }
+    );
 }

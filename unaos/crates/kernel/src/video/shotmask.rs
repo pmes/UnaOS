@@ -406,12 +406,29 @@ fn undo(u: Undo) {
 // ── THE MASK FILE ────────────────────────────────────────────────────────────────────────────────────
 
 /// Encode the mask (white masked, black scored) at the panel's size and write it through the mount table.
-/// Returns the bytes written.
+/// Returns the bytes written. UNAFSPERMIT (SR10262, L1): streamed into `<path>.new` and swapped in when whole; any failure
+/// removes the partial and leaves the mask that was there.
 fn write_mask(path: &str, dir: &str, m: &[MaskRect], pw: usize, ph: usize) -> Result<usize, String> {
     let mt = crate::shell::vfs_mount_table();
     let p = crate::fs::vfs::KERNEL_PRINCIPAL;
     let _ = mt.create(dir, crate::fs::vfs::NodeKind::Dir, p);
-    mt.put_file(path, &[], p).map_err(|e| format!("create {}: {:?}", path, e))?; // VFSPUTREST (rmbp-ledger B969): put_file empty, the pieces by write_all_at
+    let file = crate::fs::vfs::StreamOut::begin(&mt, path, p).map_err(|e| format!("create {}: {:?}", path, e))?;
+    match stream_mask(&mt, &file.tmp, m, pw, ph) {
+        Ok(n) => {
+            file.finish(&mt, p).map_err(|e| format!("replace {}: {:?}", path, e))?;
+            let _ = crate::fs::filetype::stamp_as_in(&mt, path, crate::fs::filetype::IMAGE_PNG);
+            Ok(n)
+        }
+        Err(e) => {
+            file.abandon(&mt, p);
+            Err(e)
+        }
+    }
+}
+
+/// The mask's pixels as PNG pieces into the existing empty file `path`.
+fn stream_mask(mt: &crate::fs::vfs::MountTable, path: &str, m: &[MaskRect], pw: usize, ph: usize) -> Result<usize, String> {
+    let p = crate::fs::vfs::KERNEL_PRINCIPAL;
     let mut enc = PngEncoder::new(pw as u32, ph as u32).map_err(|e| format!("encoder {:?}", e))?;
     let mut row: Vec<u8> = Vec::new();
     if row.try_reserve_exact(pw * 3).is_err() {
@@ -439,7 +456,6 @@ fn write_mask(path: &str, dir: &str, m: &[MaskRect], pw: usize, ph: usize) -> Re
     if !enc.verified() {
         return Err(String::from("mask encode did not verify"));
     }
-    let _ = crate::fs::filetype::stamp_as_in(&mt, path, crate::fs::filetype::IMAGE_PNG);
     Ok(at)
 }
 
