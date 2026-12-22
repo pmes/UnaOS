@@ -8,6 +8,7 @@
 mod study_common;
 
 use study_common::*;
+use vugface_core::view::{Button, Input};
 
 fn evidence() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/vugtorus")
@@ -35,4 +36,20 @@ fn frames_the_rounding_tool_s_words() {
     f.key("Return");
     assert!(f.v.fillet.as_ref().is_some_and(|t| t.note.is_some()));
     shot(&f, "edge-tool-too-large");
+}
+
+/// CUT-TORUS (SR1721): the grip knob as a person first draws it, a keyway run up into a shoulder's round, bolt holes through a boss's foot
+/// round.
+#[test]
+#[ignore = "writes frames"]
+fn frames_cuts_across_a_rounding() {
+    for (p, from, to) in [("knob-as-first-drawn", (480.0, 320.0), (480.0, 380.0)), ("keyway-into-shoulder", (480.0, 320.0), (330.0, 320.0)), ("holes-in-foot-round", (480.0, 320.0), (440.0, 250.0))] {
+        let text = std::fs::read_to_string(evidence().join(format!("parts/{p}.vug"))).expect("the part");
+        let mut f = open_at(&text, (960, 640));
+        assert!(f.v.design.journal.faults.is_empty(), "{p}");
+        f.v.input(&f.m, Input::Press { button: Button::Middle, mods: 0, x: from.0, y: from.1 });
+        f.v.input(&f.m, Input::Move { x: to.0, y: to.1 });
+        f.v.input(&f.m, Input::Release { x: to.0, y: to.1 });
+        shot(&f, p);
+    }
 }

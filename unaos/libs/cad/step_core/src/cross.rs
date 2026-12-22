@@ -13,7 +13,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use brep_core::{ConeCyl, Curve, CylCyl, Frame, Intersection, NurbsCurve, Surface, Tol, Vec3, intersect};
+use brep_core::{ConeCyl, Curve, CylCyl, Frame, Intersection, NurbsCurve, Surface, Tol, TorusCut, Vec3, intersect};
 
 /// The spline's points per cubic at which its deviation is measured.
 const PROBES: usize = 8;
@@ -98,6 +98,45 @@ fn taper(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
     }
 }
 
+/// CUT-TORUS (SR1722): the same of a flat's, or a parallel round cut's, section of a torus.
+pub(crate) fn ring_spline(c: &TorusCut, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
+    let n = c.pieces(t0, t1).len() * 4;
+    let at = |t: f64| {
+        let (p, d) = c.eval(t);
+        (p, d, Vec3::ZERO)
+    };
+    follow(&at, t0, t1, n, tol).map_err(|what| Refusal::Unwritable { what })
+}
+
+pub(crate) fn ring_label(off: f64) -> String {
+    format!("section of a torus; the spline is within {off:.1e} mm of it")
+}
+
+/// The exact section a torus and a flat or a cylinder have along `pts`, or what is wrong with it.
+fn ring(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
+    let cs = match intersect(&s[0], &s[1], tol) {
+        Ok(Intersection::Curves(cs)) => cs,
+        Ok(_) => return Err(String::from("INTERSECTION_CURVE of a torus and a surface that do not cross")),
+        Err(e) => return Err(format!("INTERSECTION_CURVE of a torus: {e:?}")),
+    };
+    let mut best: Option<(f64, TorusCut)> = None;
+    for c in cs {
+        let Curve::Torus(c) = c else { return Err(String::from("INTERSECTION_CURVE of a torus and a surface that meet in circles")) };
+        let off = pts.iter().map(|p| c.dist(*p)).fold(0.0, f64::max);
+        if best.map_or(true, |b| off < b.0) {
+            best = Some((off, *c));
+        }
+    }
+    match best {
+        Some((off, c)) if off <= tol.lin => {
+            let along = (pts[1] - pts[0]).dot(c.eval(c.param(pts[0])).1) > 0.0;
+            Ok(Curve::Torus(Box::new(if along { c } else { c.turned() })))
+        }
+        Some((off, _)) => Err(format!("INTERSECTION_CURVE whose curve is {off:.1e} mm off its torus's section")),
+        None => Err(String::from("INTERSECTION_CURVE of a torus with no section")),
+    }
+}
+
 /// The two cylinders of a section, the smaller first, each in the frame its face's surface is written in.
 pub(crate) fn cylinders(c: &CylCyl) -> [Surface; 2] {
     [Surface::Cylinder { f: c.f, r: c.r }, Surface::Cylinder { f: c.g, r: c.big }]
@@ -114,6 +153,10 @@ pub(crate) fn guide(spline: &NurbsCurve) -> Vec<Vec3> {
 pub(crate) fn exact(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
     if matches!(s, [Surface::Cylinder { .. }, Surface::Cone { .. }] | [Surface::Cone { .. }, Surface::Cylinder { .. }]) {
         return taper(pts, s, tol);
+    }
+    // CUT-TORUS (SR1722)
+    if matches!(s, [Surface::Torus { .. }, Surface::Plane { .. } | Surface::Cylinder { .. }] | [Surface::Plane { .. } | Surface::Cylinder { .. }, Surface::Torus { .. }]) {
+        return ring(pts, s, tol);
     }
     if !s.iter().all(|x| matches!(x, Surface::Cylinder { .. })) {
         return Err(format!("INTERSECTION_CURVE of a {:?} and a {:?}", s[0].kind(), s[1].kind()));

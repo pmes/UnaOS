@@ -1,7 +1,7 @@
 # Ten ordinary parts
 
 I drew ten parts a person would make in their first month, the way they would first draw them. At the start most were refused somewhere.
-Nine now build as first drawn. One, the grip knob, builds another way round. The full list, with the program's own words, is `gaps.md`.
+All ten now build as first drawn. The full list, with the program's own words, is `gaps.md`.
 
 **Builds as first drawn**
 - **Flanged bearing housing** with a stepped bore, a circlip groove, four bolts and four ribs sloping up to the boss.
@@ -21,9 +21,8 @@ Nine now build as first drawn. One, the grip knob, builds another way round. The
 - **Snap-fit clips** on a lid. New: the foot of each clip is rounded on all four sides at once, which is where a clip breaks.
   `../vugten/frames/10-snap-clip.png`
 
-**Builds another way round**
-- **Grip knob.** Draw the grip as a lobed outline, extrude it, and round the top last. Finger grooves cut through a rim that is already
-  rounded are refused, and the refusal now tells you this. `frames/05-knob.png`
+- **Grip knob**, turned, its rim rounded, then finger grooves cut down its side. New: it builds as first drawn; it used to have to be drawn
+  another way. `../vugtorus/frames/knob-as-first-drawn.png`
 
 **Threads are a note, not metal.** Point at a shaft or a hole and press `m`. The program offers the standard size that fits, and Enter takes
 it. It draws two thin lines and writes "M10 x 1.5" beside them. If the shaft or hole is the wrong width, it tells you the width it needs. The
@@ -43,7 +42,7 @@ check it the same way. A fit class such as 6g is now drawn beside the size.
 **Still refused, in plain words**
 - **A strength study of eight of the ten.** Only the bracket and the hinge leaf can be studied today. The others model and export, and the
   study names the edge or face it cannot take. This is now the largest gap.
-- Finger grooves cut through a rounded rim, as above.
+- A hole drilled across a rounded rim from the side. (Cuts down through a rounding build now: `../vugtorus/for-peter.md`.)
 - A collar on a pipe that covers a hole in the pipe's side, or that reaches the mitre.
 - Rounding a corner where the walls lean, or where a straight side runs into a curved one at an angle.
 - A thread you could print.

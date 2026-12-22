@@ -4,7 +4,7 @@ Ten ordinary parts, each typed as a document the way a person would first draw i
 79b91b6e4 (`../vugten/run/`). "Whole" means: as first drawn, with no refusal, the body valid, watertight at 0.3, 0.1 and 0.03 mm, and out as
 STEP and back with the same volume to 13 digits.
 
-## Today: nine whole, one another way round
+## Today: ten whole
 
 | part | as first drawn | now | what is still refused near it, in the program's own words |
 |---|---|---|---|
@@ -12,7 +12,7 @@ STEP and back with the same volume to 13 digits.
 | 2 bracket with a gusset | inside round, rounded corners, 4 holes, the gusset drawn to the corner itself | WHOLE, 28,935.909 mm3, `../vugten/parts/02-bracket.vug` (SR1666), to the bit the solid of the gusset drawn 3 mm in | |
 | 3 pulley with a V groove | hub, keyway through a chamfered bore, set screw, the groove's lips rounded | WHOLE, 48,820.884 mm3, `../vugcone/parts/03-pulley-rounded.vug` | |
 | 4 hex-head bolt | hex head with its 30 degree crown, neck round, tip chamfer, M10 thread | WHOLE, 4,535.430 mm3, `../vugthread/parts/04-hex-bolt.vug` (SR1671); the thread is a note, not cut | a thread on an earlier feature's name, not the body's: `WrongTarget("shank")` |
-| 5 knob with a plain grip | domed knob, insert hole, finger grooves cut through the rounded rim | ANOTHER WAY ROUND, 20,335.692 mm3, `parts/05-knob.vug`: the lobed outline extruded, its edge rounded last | "a round cut or boss crosses a rounded rim or a bend, which is not built yet; for a grip, draw the outline with its finger grooves, extrude it, and round its edge last; for a hole, keep it clear of the rounding" (SR1670) |
+| 5 knob with a plain grip | domed knob, insert hole, finger grooves cut through the rounded rim | WHOLE, as first drawn since SR1721, `../vugtorus/parts/knob-as-first-drawn.vug`; the other way round, 20,335.692 mm3, `parts/05-knob.vug`, still builds | a cross hole through the rounded rim: "a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is not built; keep it clear of the rounding, or make the rounding smaller" |
 | 6 pipe elbow | legs, a mitred corner, a bolted flange straight on each leg | WHOLE, 69,815.739 mm3, `../vugten/parts/06-mitred-elbow.vug` (SR1655); with a bend, `parts/06-pipe-elbow.vug` | a leg joined by hand to a bare bend: `NotClosedForm { a: Plane, b: Torus }`; sweep the legs and the bend as one path |
 | 7 gearbox cover | pocket, gasket groove, bolts, bored boss, 2 sloped ribs | WHOLE, 131,385.385 mm3, `parts/07-gearbox-cover.vug` | |
 | 8 hinge leaf | knuckles, pin hole, 3 countersunk M3 screws, rounded corners | WHOLE, 5,050.970 mm3, `parts/08-hinge-leaf.vug` | |
@@ -44,8 +44,8 @@ now in `../vugten/run/tried.txt`.
 
 ## The ranking
 
-Built since: ranks 1 to 7, 9 and 10, 11 as a note, and of rank 8 the rounding of a groove's lips. Left: a cut through a rounded rim (8),
-and a thread that is cut (11).
+Built since: ranks 1 to 7, 9 and 10, 11 as a note, and of rank 8 the rounding of a groove's lips. The cut through a
+rounded rim (8) is built since SR1721. Left: a thread that is cut (11).
 
 A part counts when its ordinary version is refused outright ("stops"), or builds only by a detour ("detour").
 
