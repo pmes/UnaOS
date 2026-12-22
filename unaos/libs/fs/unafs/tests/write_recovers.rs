@@ -23,6 +23,8 @@ struct Knobs {
     /// Refuse exactly one read: the one after this many. Negative = none.
     refuse_after: Rc<Cell<i32>>,
     reads: Rc<Cell<u32>>,
+    /// Refuse exactly one flush: the one after this many. Negative = none.
+    flush_after: Rc<Cell<i32>>,
 }
 
 #[derive(Clone)]
@@ -49,6 +51,11 @@ impl BlockDevice for Flaky {
         self.0.borrow().block_count()
     }
     fn flush(&mut self) -> Result<(), Error> {
+        let n = self.1.flush_after.get();
+        self.1.flush_after.set((n - 1).max(-1));
+        if n == 0 {
+            return Err(Error::Io("flush refused".into()));
+        }
         self.0.borrow_mut().flush()
     }
 }
@@ -56,6 +63,7 @@ impl BlockDevice for Flaky {
 fn volume() -> (UnaFS<Flaky>, Flaky, u64) {
     let d = Flaky(Rc::new(RefCell::new(MemDevice::new())), Knobs::default());
     d.1.refuse_after.set(-1);
+    d.1.flush_after.set(-1);
     d.0.borrow_mut().write_block(3999, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
     let mut fs = UnaFS::format(d.clone(), 20).unwrap();
     let id = fs.create_file(fs.superblock.root_inode, "keep.txt".into()).unwrap();
@@ -126,4 +134,24 @@ fn one_unreadable_block_fails_one_write() {
         assert!(UnaFS::mount(d).unwrap().fsck(false).unwrap().is_clean());
     }
     assert!(failed > 0, "no write failed: the case was not reached");
+}
+
+/// The root record is on the disk and the flush after it is refused: the operation LANDED. It is counted (the kernel runs
+/// a call again only when no commit was counted), the mount goes on from it, and nothing is applied twice.
+#[test]
+fn a_refused_flush_after_the_root_is_a_landed_commit() {
+    let (mut fs, d, _) = volume();
+    let root = fs.superblock.root_inode;
+    let before = fs.commit_stats().commits;
+    d.1.flush_after.set(1); // the first is the barrier before the root record
+    let r = fs.create_file(root, "once.txt".into());
+    assert_eq!(d.1.flush_after.get(), -1, "the flush after the root was not reached");
+    assert!(r.is_err(), "the disk did not say the bytes are out of its cache");
+    assert_eq!(fs.commit_stats().commits, before + 1, "the landed commit was not counted");
+    assert!(fs.resolve_path("/once.txt").is_ok());
+    assert!(!fs.writes_closed());
+    fs.create_file(root, "next.txt".into()).unwrap();
+    let mut fs = UnaFS::mount(d).unwrap();
+    assert!(fs.resolve_path("/once.txt").is_ok() && fs.resolve_path("/next.txt").is_ok());
+    assert!(fs.fsck(false).unwrap().is_clean());
 }

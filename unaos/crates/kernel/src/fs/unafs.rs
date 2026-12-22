@@ -373,6 +373,20 @@ impl SectorDevice for SdSectorDevice {
         #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let block::BlockHandle::Ahci { port } = self.handle { return block::flush_ahci_port(port).map_err(|e| { note_sector_busy(&e); SectorError::Io(alloc::string::String::from("ahci: FLUSH CACHE EXT failed")) }); } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if self.handle == block::BlockHandle::Nvme { return block::flush_nvme().map_err(|_| SectorError::Io(alloc::string::String::from("nvme: FLUSH failed"))); } // AHCIROOT (B332): a SATA SSD HAS a write cache — this is the real drain the note above demands
         Ok(())
     }
+
+    /// UNWINDPOISON (SR10338): the flush after a root record that landed. A busy port or controller is asked again within a
+    /// bound (`block::landed`), then it is a failed flush. Never latched as busy: nothing is run again for it.
+    fn flush_landed(&mut self) -> Result<(), SectorError> {
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+        if let block::BlockHandle::Ahci { port } = self.handle {
+            return block::landed(|| block::flush_ahci_port(port)).map_err(|_| SectorError::Io(String::from("ahci: FLUSH CACHE EXT failed")));
+        }
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        if self.handle == block::BlockHandle::Nvme {
+            return block::landed(block::flush_nvme).map_err(|_| SectorError::Io(String::from("nvme: FLUSH failed")));
+        }
+        self.flush()
+    }
 }
 
 /// Why a UnaFS mount attempt failed.
@@ -4294,7 +4308,7 @@ pub mod splitwrite {
                     LOST.fetch_add(1, Ordering::Relaxed);
                     ("lost", None)
                 }
-                Flip::Err(e) => return Err(MountError::Fs(e)), // the flip failed and unwound: nothing landed
+                Flip::Err(e) => return Err(MountError::Fs(e)), // the root did not land and was unwound, or it landed and the flush after it failed: never run again
             };
             if write_ms >= LINE_MS || name != "ok" {
                 serial_println!("[unafs] commit staged_blocks={} write_ms={} held_us={} flip={}", s.blocks(), write_ms, held, name);

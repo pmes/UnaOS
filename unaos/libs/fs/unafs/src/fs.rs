@@ -1254,8 +1254,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// (the root never flipped), so a half-relocated map never leaks into
     /// the next attempt.
     fn commit_inner(&mut self) -> Result<(), FileSystemError> {
+        let gen0 = self.root.generation;
         let r = self.commit_body();
-        if r.is_err() {
+        if r.is_err() && self.root.generation == gen0 {
             self.txn_unwind();
         }
         r
@@ -1415,10 +1416,6 @@ impl<D: BlockDevice> UnaFS<D> {
     fn commit_flip(&mut self, new_root: RootRecord, slot: RootSlot) -> Result<(), FileSystemError> {
         // 5. The atomic point: ONE 512 B write to the INACTIVE slot.
         crate::root::write_slot(&mut self.device, slot, &new_root)?;
-        // Same contract as the pre-flip barrier above: decorative where every
-        // write is already synchronous-to-medium; MANDATORY-real on any
-        // future cached/queued device.
-        self.device.flush()?;
 
         // 6. The new tree is the committed tree.
         self.fresh_held.clear(); // UNAFSWRITE2 (B844): the held blocks are on the medium and now reachable
@@ -1432,6 +1429,13 @@ impl<D: BlockDevice> UnaFS<D> {
         self.stats.last_commit_blocks = self.txn_blocks;
         self.txn_blocks = 0;
         self.in_flight = false;
+
+        // UNWINDPOISON (SR10338): from here the commit has LANDED, whatever the flush says: it is counted above, so no
+        // caller runs the operation a second time. An error = the disk did not say the bytes left its cache.
+        // Same contract as the pre-flip barrier above: decorative where every
+        // write is already synchronous-to-medium; MANDATORY-real on any
+        // future cached/queued device.
+        self.device.flush_landed()?;
         Ok(())
     }
 
@@ -1494,7 +1498,9 @@ impl<D: BlockDevice> UnaFS<D> {
         match self.commit_flip(s.root, s.slot) {
             Ok(()) => Ok(FlipOutcome::Landed),
             Err(e) => {
-                self.txn_unwind();
+                if self.root.generation == s.base_gen {
+                    self.txn_unwind(); // the root did not land (UNWINDPOISON SR10338: past it there is nothing to undo)
+                }
                 Err(e)
             }
         }

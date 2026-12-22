@@ -3253,7 +3253,7 @@ pub fn write_sectors_granted(grant: &WriteGrant, lba: u64, buf: &[u8]) -> Result
         if abs >= dev.num_blocks {
             return Err(BlockError::BadLba);
         }
-        ahci_started(i > 0, || crate::drivers::ahci::write_block_at(ix, abs, &buf[i * bs..(i + 1) * bs]).map_err(ahci_err))?;
+        started_step(i > 0, || crate::drivers::ahci::write_block_at(ix, abs, &buf[i * bs..(i + 1) * bs]).map_err(ahci_err))?;
     }
     Ok(())
 }
@@ -3748,7 +3748,7 @@ pub fn ahci_port_write(port: u8, lba: u64, buf: &[u8]) -> Result<(), BlockError>
     write_sectors_granted(&g, lba, buf)?;
     let mut rb = [0u8; SECTOR_BYTES];
     for i in 0..n as usize {
-        ahci_started(true, || read_block_ahci_port(port, lba + i as u64, &mut rb))?;
+        started_step(true, || read_block_ahci_port(port, lba + i as u64, &mut rb))?;
         if rb[..] != buf[i * SECTOR_BYTES..(i + 1) * SECTOR_BYTES] {
             serial_println!(":: [ahci] write readback MISMATCH port={} lba={} — the medium does not hold what was written ::", port, lba + i as u64);
             return Err(BlockError::Io);
@@ -6011,19 +6011,20 @@ fn ahci_err(e: crate::drivers::ahci::PortErr) -> BlockError {
 }
 
 /// How long a write that already put a sector on the disk waits for the port to finish.
-#[cfg(all(target_arch = "x86_64", feature = "ahci-write"))]
-const AHCI_STARTED_MS: u64 = 1_500;
+#[cfg(target_arch = "x86_64")]
+const STARTED_MS: u64 = 1_500;
 
-/// One step of a SATA write. `Busy` promises that NOTHING was written, so only the first sector may answer it. Once a
-/// sector is on the disk (`started`) a busy port is asked again for [`AHCI_STARTED_MS`], then it is a failed write: a root
+/// One step of a disk write. `Busy` promises that NOTHING was written, so only the first sector may answer it. Once a
+/// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`], then it is a failed write: a root
 /// record that landed must never be reported as one that did not, or the whole operation would be applied twice.
-#[cfg(all(target_arch = "x86_64", feature = "ahci-write"))]
-fn ahci_started<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError>) -> Result<R, BlockError> {
+#[cfg(target_arch = "x86_64")]
+#[allow(dead_code)]
+fn started_step<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError>) -> Result<R, BlockError> {
     let t0 = crate::arch::now_cycles();
     loop {
         match step() {
             Err(BlockError::Busy) if started => {
-                if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(AHCI_STARTED_MS) {
+                if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(STARTED_MS) {
                     return Err(BlockError::Io);
                 }
                 core::hint::spin_loop();
@@ -6031,4 +6032,12 @@ fn ahci_started<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError
             r => return r,
         }
     }
+}
+
+/// UNWINDPOISON (SR10338): one step AFTER a root record landed (its flush): a busy disk is asked again for [`STARTED_MS`],
+/// then the step failed. Never `Busy`.
+#[cfg(target_arch = "x86_64")]
+#[allow(dead_code)]
+pub fn landed(step: impl FnMut() -> Result<(), BlockError>) -> Result<(), BlockError> {
+    started_step(true, step)
 }
