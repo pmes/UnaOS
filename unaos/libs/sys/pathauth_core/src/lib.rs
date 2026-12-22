@@ -186,6 +186,9 @@ pub fn boot_fat_read(vol_path: &str, is_dir: bool, principal: &str, row: Row) ->
     if kernel_only(vol_path) {
         return Verdict::Deny("kernel-only");
     }
+    if set_aside_fat(vol_path) {
+        return Verdict::Deny("set-aside"); // HELDHOME (SR10305): whatever rows it has
+    }
     match row {
         Row::Refuses => return Verdict::Deny("owner-row"),
         Row::Unknown => return Verdict::Deny("owner-row-unknown"),
@@ -427,7 +430,7 @@ pub fn owner_write(row: Option<&str>, p: &str, want: Want) -> Verdict {
 /// PATHAUTH3 R2.1 (SR10269): `true` when a `grants:<p>` row may permit a write the owner row refused. Never on a
 /// scratch row: a grantee of someone's scratch entry is not its owner.
 pub fn grants_count(row: Option<&str>) -> bool {
-    row != Some(SCRATCH_OWNER)
+    row != Some(SCRATCH_OWNER) && row != Some(SEALED_OWNER)
 }
 
 /// PATHAUTH3 R1b (SR10269): the row that governs an object — its own `owner` row, else its nearest ancestor's. The
@@ -624,6 +627,9 @@ pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>) 
     if kernel_only(vol_path) {
         return Some(Verdict::Deny("kernel-only"));
     }
+    if set_aside_fat(vol_path) {
+        return Some(Verdict::Deny("set-aside"));
+    }
     match comps(vol_path).next() {
         Some(f) if f.eq_ignore_ascii_case(HOME_DIR) => Some(if session_only(principal, session) {
             Verdict::Permit("session-home")
@@ -772,6 +778,9 @@ pub fn boot_fat_write(vol_path: &str, principal: &str, row: Row, fixtures: &[&st
     if kernel_only(vol_path) {
         return Verdict::Deny("kernel-only");
     }
+    if set_aside_fat(vol_path) {
+        return Verdict::Deny("set-aside"); // HELDHOME (SR10305): whatever rows it has
+    }
     match row {
         Row::Admits => Verdict::Permit("owner-row"),
         Row::Refuses => Verdict::Deny("owner-row"),
@@ -792,6 +801,9 @@ pub fn boot_fat_create(vol_path: &str, principal: &str, fixtures: &[&str]) -> Ve
     }
     if kernel_only(vol_path) {
         return Verdict::Deny("kernel-only");
+    }
+    if set_aside_fat(vol_path) {
+        return Verdict::Deny("set-aside"); // HELDHOME (SR10305): whatever rows it has
     }
     if own_fat_home(vol_path, principal) {
         return Verdict::Permit("own-home");
@@ -957,9 +969,60 @@ pub fn notice_fits(n: &Notice) -> bool {
         && n.text.split('\n').all(|l| !l.is_empty() && ascii(l) && len(l) <= width)
 }
 
+// ======================================================================================================================
+// HELDHOME (LEDGER SR10305) — a home folder that was set aside is closed to every principal but the kernel.
+// ======================================================================================================================
+
+/// The owner value of a set-aside home's top folder on a native root. No principal is spelled `sealed`, it does not read
+/// publicly, and grants never count under it. Unlike every other row it governs the WHOLE tree below it: an object
+/// inside that carries a row of its own is governed by the seal, not by that row (`unafs::effective_row`).
+pub const SEALED_OWNER: &str = "sealed";
+/// The longest climb that looks for a seal above an object (a longer one, or a cycle, is a doubt).
+pub const SEAL_WALK_MAX: usize = 512;
+
+/// Is `leaf` the name of a set-aside FAT home, `<uid as 8 hex>.<NNN>`? (An account name has no `.`.)
+pub fn parked_leaf(leaf: &str) -> bool {
+    parked_uid(leaf).is_some()
+}
+
+/// The uid a set-aside FAT home's name carries.
+pub fn parked_uid(leaf: &str) -> Option<u32> {
+    let (uid, n) = leaf.split_once('.')?;
+    if uid.len() != 8 || n.len() != 3 || !uid.bytes().all(|b| b.is_ascii_hexdigit()) || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    u32::from_str_radix(uid, 16).ok()
+}
+
+/// Is the volume path a set-aside FAT home, or inside one? Decided before any owner row is looked at.
+pub fn set_aside_fat(vol_path: &str) -> bool {
+    let mut it = comps(vol_path);
+    matches!((it.next(), it.next()), (Some(h), Some(l)) if h.eq_ignore_ascii_case(HOME_DIR) && parked_leaf(l))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HELDHOME (SR10305) fault 1: a set-aside home is closed to every principal, whatever rows it has or lacks.
+    #[test]
+    fn a_set_aside_home_is_sealed() {
+        for p in ["/HOME/000003EA.000", "/HOME/000003EA.000/notes.txt", "/home/000003ea.017/a/b"] {
+            for row in [Row::None, Row::Admits, Row::Refuses, Row::Unknown] {
+                assert!(!boot_fat_read(p, false, "user:una#1002", row).permitted(), "{p} {row:?}");
+                assert!(!boot_fat_write(p, "user:una#1002", row, &[]).permitted(), "{p} {row:?}");
+            }
+            assert!(!boot_fat_create(p, "user:una#1002", &[]).permitted());
+            assert!(!foreign_fat_read(p, "user:una#1002", Some("user:una#1002")).unwrap().permitted());
+        }
+        for l in ["una", "000003EA", "000003EA.00", "000003EA.0000", "00003EA.000", "000003EG.000", "000003EA.0A0", "+00003EA.000"] {
+            assert!(!parked_leaf(l), "{l}");
+        }
+        assert_eq!(parked_uid("000003EA.000"), Some(1002));
+        assert!(!owner_reads_public(Some(SEALED_OWNER)) && !grants_count(Some(SEALED_OWNER)));
+        assert!(!owner_write(Some(SEALED_OWNER), "user:una#1002", Want::Modify).permitted());
+        assert!(owner_write(Some(SEALED_OWNER), "kernel", Want::Modify).permitted());
+    }
 
     /// Review dfa26850e C3: every notice fits the surface that shows it (nothing is cut).
     #[test]

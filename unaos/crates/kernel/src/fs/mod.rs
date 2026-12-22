@@ -209,3 +209,9 @@ pub mod pathwit;
 pub mod pathauth;
 /// APPTRUST (B467): a program sighted on a removable volume is not a registrant until the user says so.
 pub mod apptrust;
+/// HELDHOME (LEDGER SR10305): set-aside home folders — closed, remembered, and given back by an administrator.
+#[cfg(feature = "login")]
+pub mod heldhome;
+/// HELDHOME (LEDGER SR10305): `tests heldhome` — test code, compiled into test images only.
+#[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
+pub mod heldwit;

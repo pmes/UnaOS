@@ -25,7 +25,7 @@ pub const TREES: [&str; 4] = ["/system", "/system/types", "/apps", "/lib"];
 /// that cannot decide (Doubt) is not system here; `native_write_authz` then refuses it on the same walk.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn system_owned(fs: &mut crate::fs::unafs::KernelUnaFS, ino: &::unafs::inode::Inode) -> bool {
-    crate::fs::unafs::effective_row(fs, ino, None).owner().as_deref() == Some(SYSTEM_OWNER)
+    crate::fs::unafs::unsealed_row(fs, ino, None).owner().as_deref() == Some(SYSTEM_OWNER)
 }
 
 /// Is the live object `id` system-owned? (`create`'s parent: an admin's new object takes no personal owner row.)
@@ -49,8 +49,8 @@ pub fn admin_principal(principal: &str) -> bool {
 /// `native_write_authz`'s question for a non-kernel `principal` on `ino`: `None` = not system-owned (the ordinary
 /// owner/grants rule answers); `Some(Ok)` = the administrator; `Some(Err(Denied))` = everyone else, said once.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn write_verdict(fs: &mut crate::fs::unafs::KernelUnaFS, ino: &::unafs::inode::Inode, principal: &str) -> Option<Result<(), VfsError>> {
-    if !system_owned(fs, ino) {
+pub fn write_verdict(fs: &mut crate::fs::unafs::KernelUnaFS, ino: &::unafs::inode::Inode, principal: &str, path: Option<&str>) -> Option<Result<(), VfsError>> {
+    if crate::fs::unafs::effective_row(fs, ino, path).owner().as_deref() != Some(SYSTEM_OWNER) { // HELDHOME (SR10305): with the seal question
         return None;
     }
     if admin_principal(principal) {

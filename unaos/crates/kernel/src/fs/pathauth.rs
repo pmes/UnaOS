@@ -441,6 +441,8 @@ fn stamp_trees(mt: &crate::fs::vfs::MountTable) -> Result<(usize, usize, usize, 
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     if mt.volume_id("/var").ok().flatten() == Some(crate::fs::vfs::NATIVE_VOL) {
         orphans_ready(mt);
+        #[cfg(all(feature = "login", feature = "unafs"))]
+        crate::fs::heldhome::seal_older(mt); // HELDHOME (SR10305)
     }
     // `/var/log`: a listing that fails or overflows is healed by holding the whole directory aside (a fresh one is
     // `machine`); then each direct entry: row-less → `machine`; another row → held as `.held-<k>`; no free held name →

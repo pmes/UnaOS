@@ -3325,7 +3325,9 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
                         serial_println!("[users] home=/home/{} NOT held reason=no-free-name (refused)", leaf);
                         return Some(Err(UsersError::Volume));
                     };
-                    if mt.rename(&child, &held, KERNEL_PRINCIPAL).is_err() || mt.create(&child, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
+                    // HELDHOME (SR10305): closed, recorded and moved in ONE commit; a failure leaves it where it was, asked again at the next login
+                    let was_uid = row.as_deref().map(home_owner_uid).and_then(|u| u.parse().ok()).or_else(|| id_of(name)).unwrap_or(0);
+                    if crate::fs::heldhome::set_aside(&child, Some(&held), leaf, row.as_deref(), was_uid).is_err() || mt.create(&child, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
                         serial_println!("[users] home=/home/{} NOT held reason=native-rename (refused)", leaf);
                         return Some(Err(UsersError::Volume));
                     }
@@ -4730,4 +4732,9 @@ static HOME_FAIL_ONCE: core::sync::atomic::AtomicBool = core::sync::atomic::Atom
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub fn pathwit_home_fail_once() {
     HOME_FAIL_ONCE.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// HELDHOME (LEDGER SR10305): this users store's id, for the record of a home that is set aside.
+pub fn store_id_now() -> u64 {
+    store_id()
 }
