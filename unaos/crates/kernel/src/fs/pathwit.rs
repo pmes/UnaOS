@@ -1115,6 +1115,14 @@ fn session_legs(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
             }
             let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         }
+        // Review dfa26850e C5 home-retry: the first `ensure_home` of a login fails, the second answers; the home is open.
+        crate::fs::users::pathwit_home_fail_once();
+        if crate::fs::users::login(WIT_USER, &made.pw).is_ok() {
+            let open = !crate::fs::pathauth::home_unverified(&me);
+            let _ = crate::fs::users::logout();
+            serial_println!("[pathauth] probe=home-retry first=failed home-open={} -> {}", open, if open { "served (one busy moment does not close the home)" } else { "REFUSED (control broken)" });
+            control(t, "home-retry", open, "op=login");
+        }
         // C4 card-at-lock: a medium attached while a session is open is that session's (the lock screen keeps the
         // session open, C4; this lane builds no lock screen, so the session is open and not locked).
         if crate::fs::users::login(WIT_USER, &made.pw).is_ok() {

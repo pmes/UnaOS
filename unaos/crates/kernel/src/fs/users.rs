@@ -875,7 +875,7 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     // M2: `/home/<name>` exists from the first login on — created here, on the EL0 FAT volume. A volume
     // that cannot take the write (read-only, vetoed) still opens the session: the home is owed, not the
     // login, and the witness line names the refusal.
-    let mut home_unset: Option<UsersError> = None; crate::fs::pathauth::home_unverified_set(Some(alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id))); linux_begin_for(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); /* review C6: the ended mark is lifted; review dfa26850e C2: only after the new unverified mark is set */ if ensure_home(name).map_err(|e| home_unset = Some(e)).is_ok() { crate::fs::pathauth::home_unverified_set(None); } if let Some(e) = home_unset {
+    crate::fs::pathauth::home_unverified_set(Some(alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id))); linux_begin_for(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); /* review C6: the ended mark is lifted; review dfa26850e C2: only after the new unverified mark is set */ let home_unset = login_home(name, id).err(); if home_unset.is_none() { crate::fs::pathauth::home_unverified_set(None); } if let Some(e) = home_unset {
         serial_println!("[users] home=/home/{} NOT created reason={} volume={}", core::str::from_utf8(name).unwrap_or("?"), users_reason(e), store_mount().map(|f| f.volume_fingerprint().0).unwrap_or(0)); home_unverified_begin(name, id); // SECLOGIN M6: the serial, 0 when the volume itself could not be mounted. Review B2 (SR10269): the home is not granted by name this session
     }
     {
@@ -4696,4 +4696,38 @@ pub fn pathwit_park(name: &str, uid: u32) -> bool {
     let Ok(fs) = store_mount() else { return false };
     let Ok(Some(home)) = fat_dir_fc(&fs, 0, "HOME", false) else { return false };
     fat_park_home(&fs, home, name, uid).is_ok()
+}
+
+/// Review dfa26850e C5 (SR10269): `ensure_home` at login, asked once more after [`HOME_RETRY_MS`] when it fails: a
+/// store that was busy for a moment must not close the person's home for the session. The caller has marked the home
+/// unverified first and clears the mark only on `Ok`. A fault another try cannot help (`home_fault_stands`) is not retried.
+fn login_home(name: &[u8], id: u32) -> Result<&'static str, UsersError> {
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    let first = if HOME_FAIL_ONCE.swap(false, core::sync::atomic::Ordering::AcqRel) { Err(UsersError::Volume) } else { ensure_home(name) };
+    #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
+    let first = ensure_home(name);
+    let Err(e) = first else { return first };
+    if !home_is_native() && home_fault_stands(name, id) {
+        return Err(e);
+    }
+    let t0 = crate::arch::ms();
+    let mut turns = 0u32; // the clock may not move with interrupts masked: the wait is bounded by turns too
+    while crate::arch::ms().saturating_sub(t0) < HOME_RETRY_MS && turns < 2_000_000 {
+        crate::arch::sched::yield_now();
+        turns += 1;
+    }
+    let second = ensure_home(name);
+    serial_println!("[users] home=/home/{} retried first={} second={}", core::str::from_utf8(name).unwrap_or("?"), users_reason(e), match &second { Ok(v) => *v, Err(e) => users_reason(*e) });
+    second
+}
+
+const HOME_RETRY_MS: u64 = 200;
+
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+static HOME_FAIL_ONCE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The witness's `home-retry` leg: the next login's first `ensure_home` fails.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_home_fail_once() {
+    HOME_FAIL_ONCE.store(true, core::sync::atomic::Ordering::Release);
 }
