@@ -5,8 +5,9 @@
 // sink both faces link, and its header names this program. What is here is what a platform owes it: files written through
 // SYS_PATH_WRITE, the room, and the keys while it runs.
 //
-// `export [<folder>] [<words>]` on the entry line, or `stria export <edl> [<folder>] [<words>]`: the words are export_core's
-// one table; the folder is `<the edit's name>-export` beside the edit when none is given; both marks set, their range. The
+// `export [<folder>] [<words>]` on the entry line, or `stria export <edl> [<folder> | <file>] [<words>]`: the words are export_core's
+// one table; the folder is `<the edit's name>-export` beside the edit when none is given; both marks set, their range. A name
+// that ends in .mp4 or .mkv is ONE file, the movie with its sound in it (the kernel's `nle export <edl> <out>`). The
 // edit stands still while it runs, so the export has the memory its pictures had. Escape stops it.
 //
 // The volume's free space is not asked before it starts: no call answers it to a program (QUEUE STRIAEXPORTFREE). A volume
@@ -66,28 +67,41 @@ impl demux_core::build::Sink for File {
     }
 }
 
-/// The export's folder.
+/// The export's folder; or, `one`, the movie file `dir` names itself.
 struct Folder {
     dir: String,
+    one: bool,
     req: Rc<RefCell<Vec<u8>>>,
+}
+
+impl Folder {
+    fn at(&self, name: &str) -> String {
+        if self.one { self.dir.clone() } else { alloc::format!("{}/{}", self.dir, name) }
+    }
+}
+
+/// The container of a name that is one movie file.
+fn movie(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1;
+    ["mp4", "mkv"].into_iter().find(|e| ext.eq_ignore_ascii_case(e))
 }
 
 impl Files for Folder {
     type Error = i64;
     type File = File;
     fn create(&mut self, name: &str) -> Result<File, i64> {
-        let mut f = File { path: alloc::format!("{}/{}", self.dir, name), end: 0, req: self.req.clone() };
+        let mut f = File { path: self.at(name), end: 0, req: self.req.clone() };
         f.put(0, &[], true)?;
         Ok(f)
     }
     fn remove(&mut self, name: &str) -> Result<(), i64> {
-        match unlink(alloc::format!("{}/{}", self.dir, name).as_bytes()) {
+        match unlink(self.at(name).as_bytes()) {
             n if n < 0 && n != una_abi::ENOENT => Err(n),
             _ => Ok(()),
         }
     }
     fn len(&mut self, name: &str) -> Option<u64> {
-        crate::sys::stat_size(alloc::format!("{}/{}", self.dir, name).as_bytes()).ok()
+        crate::sys::stat_size(self.at(name).as_bytes()).ok()
     }
 }
 
@@ -164,8 +178,20 @@ pub fn run(e: &mut Edit, win: &mut Win, line: &str) -> End {
 
 /// The export itself: its folder, what it wrote, the reels that were silent.
 fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(String, Report, u32), String> {
-    let typed: Vec<&str> = line.split_ascii_whitespace().skip(1).collect();
+    let mut typed: Vec<&str> = line.split_ascii_whitespace().skip(1).collect();
+    if typed.first().is_some_and(|n| movie(n) == Some("mkv")) {
+        typed.push("mkv"); // the name says the container, as the word would
+    }
     let mut c = words::parse(&typed, &PRESETS, Road::Face, None).map_err(|r| alloc::format!("{}", r))?;
+    let one = c.dir.as_deref().is_some_and(|d| movie(d).is_some());
+    if one {
+        if c.video != "h264" {
+            return Err(alloc::format!("{} is not one file: name a folder", c.video));
+        }
+        if c.audio == AudioOut::Wav {
+            c.audio = AudioOut::Mp4; // the sound goes into the movie, as it was
+        }
+    }
     let tl = &e.p.st.timeline;
     let (tb, end) = (tl.tb, tl.end_playing());
     let marked = if c.all { None } else { tl.export_range() };
@@ -202,7 +228,7 @@ fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(Str
     }
     let mut req = Vec::new();
     req.resize(una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX, 0u8);
-    let files = Folder { dir: dir.clone(), req: Rc::new(RefCell::new(req)) };
+    let files = Folder { dir: dir.clone(), one, req: Rc::new(RefCell::new(req)) };
     let o = Options { chapters, reels, ..c.options(tb) };
     match pass(e, win, w, &range, Export::new(files, o, tb), (passes - 1, passes)) {
         Ok((rep, silent)) => Ok((dir, rep, silent)),
