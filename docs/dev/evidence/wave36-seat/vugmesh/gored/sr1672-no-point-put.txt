@@ -1,0 +1,40 @@
+go-red sr1672-no-point-put: volmesh_core/src/general_curved.rs
+-     if asked.is_empty() {
++     if !asked.is_empty() || asked.is_empty() {
+tests: -p volmesh_core --test seam --test mend --test sphere
+rc=101
+test mending_only_ever_raises ... FAILED
+thread 'mending_only_ever_raises' (15780) panicked at unaos/libs/cad/volmesh_core/tests/mend.rs:36:9:
+  left: (Some(Folded { count: 1, least: 0.008464185241969466, at: Vec3 { x: 24.838783906106435, y: 15.0, z: 15.0 } }), 0)
+ right: (None, 1)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.38s
+test a_flap_on_a_seam_is_raised_and_the_surface_keeps_every_bit ... FAILED
+test a_flap_on_a_shared_face_is_raised_and_both_sides_keep_every_bit ... FAILED
+thread 'a_flap_on_a_seam_is_raised_and_the_surface_keeps_every_bit' (15907) panicked at unaos/libs/cad/volmesh_core/tests/seam.rs:53:9:
+thread 'a_flap_on_a_shared_face_is_raised_and_both_sides_keep_every_bit' (15908) panicked at unaos/libs/cad/volmesh_core/tests/seam.rs:80:9:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+test ball_ends_domes_and_bands_mesh_on_their_true_spheres ... FAILED
+thread 'ball_ends_domes_and_bands_mesh_on_their_true_spheres' (15918) panicked at unaos/libs/cad/volmesh_core/tests/sphere.rs:130:5:
+  left: [7891413535648429075, 7608640330945135555, 18130427728465732580, 17847513254825776479, 5618852446626835317, 9152555654530287470, 15345741234056959288, 1492235267511473113, 7176793881866704593, 4256662110517230306, 4572010980613985686, 17695992031297820584]
+ right: [7891413535648429075, 7608640330945135555, 18130427728465732580, 17847513254825776479, 5618852446626835317, 9152555654530287470, 11115471548489865105, 1492235267511473113, 7176793881866704593, 4256662110517230306, 4572010980613985686, 17695992031297820584]
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.02s
+error: test failed, to rerun pass `-p volmesh_core --test mend`
+error: test failed, to rerun pass `-p volmesh_core --test seam`
+error: test failed, to rerun pass `-p volmesh_core --test sphere`
+error: 3 targets failed:
+panicked at unaos/libs/cad/volmesh_core/tests/mend.rs:36:9:
+assertion `left == right` failed: boss q 2
+  left: (Some(Folded { count: 1, least: 0.008464185241969466, at: Vec3 { x: 24.838783906106435, y: 15.0, z: 15.0 } }), 0)
+ right: (None, 1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    mending_only_ever_raises
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.38s
+
+
+running 2 tests
+test a_flap_on_a_seam
+restored byte for byte by sha256: True

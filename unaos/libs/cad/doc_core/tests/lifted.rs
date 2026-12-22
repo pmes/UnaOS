@@ -58,13 +58,13 @@ fn a_lifted_study_gives_the_answer_it_gave() {
                 "{name}, {}: {} T10, {} rounds, least dihedral {:.2}, relaxed {}, folded {:?}; energy {:.6} N mm, peak {:.4} MPa at ({:.3}, {:.3}, {:.3}), patch gap {:.3} %",
                 if mend { "mended" } else { "before" }, g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, g.stats.relaxed, g.mesh.folded().map(|f| (f.count, f.least)), r.energy, r.worst.von_mises, r.worst.point.x, r.worst.point.y, r.worst.point.z, 100.0 * gap
             );
-            (g.stats.elements, g.stats.rounds, r.energy, r.worst.von_mises, gap)
+            (g.stats.elements as i32 - g.stats.put_elements, g.stats.rounds as i32, r.energy, r.worst.von_mises, gap)
         };
         let old = solved(false);
         let (de, dp) = (old.2 / before.2 - 1.0, old.3 / before.3 - 1.0);
-        assert_eq!((old.0, old.1), (before.0, before.1), "{name}");
+        assert_eq!((old.0, old.1), (before.0 as i32, before.1 as i32), "{name}");
         assert!(dp.abs() < PIN_MOVE.min(old.4) && de.abs() < PIN_MOVE.min(old.4), "{name}: the answer moved past the mesh's own gap: {de} {dp} against {}", old.4);
-        // MEND (LEDGER SR1618, SR1619): no more elements or rounds, no worse a patch gap, and the peak within the gap the mesh
+        // MEND (LEDGER SR1618, SR1619): no more elements (but those of the points it put, SR1672) or rounds, no worse a patch gap, and the peak within the gap the mesh
         // before it stated.
         let new = solved(true);
         assert!(new.0 <= old.0 && new.1 <= old.1 && new.4 <= old.4 * 1.02, "{name}");

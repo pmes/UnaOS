@@ -994,6 +994,10 @@ pub struct GeneralStats {
     pub untangled: u32,
     /// SR1618, SR1619: interior vertex moves that raised a valid element's angle or scaled Jacobian (`mend`).
     pub mended: u32,
+    /// SEAM-FLAP (LEDGER SR1672): the points put under elements nothing free could raise (`curved::under`).
+    pub put: u32,
+    /// The elements those points added (each leaves as many as the faces of the hole it was put in).
+    pub put_elements: i32,
     /// VOLMESH-THIN-FILLET (SR1555): flaps on a curved face that its mid nodes inverted, peeled at any dihedral.
     pub peeled_inverted: u32,
     /// VOLMESH-THIN-FILLET (SR1555): mid nodes moved off their curved face (`VolMesh::moved`), the largest move (mm)

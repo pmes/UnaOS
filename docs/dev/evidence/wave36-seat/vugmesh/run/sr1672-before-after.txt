@@ -1,0 +1,65 @@
+SR1672, release, figures as printed. Points off (the road before) against on.
+boss q2: 3298 T10, 1 rounds, least dihedral 10.178 -> 10.178
+boss q4: 10037 T10, 1 rounds, least dihedral 10.094 -> 10.094
+boss r 5, q 4: folded None -> None, 10037 T10 -> 10037, 0 put, 30c9960ffc5f3f89 -> 30c9960ffc5f3f89, least (10.094364456811874, 0.7322716743504334)
+boss r 5: folded Some(Folded { count: 1, least: 0.008464185241969466, at: Vec3 { x: 24.838783906106435, y: 15.0, z: 15.0 } }) -> None, 3295 T10 -> 3298, 1 put, 1827ca98eb64f7fb -> e371f408f522f74b, least (10.177610633799592, 0.22897451212143594)
+cylinder r 6: folded Some(Folded { count: 1, least: 0.01168325265734182, at: Vec3 { x: 5.737630360270341, y: -5.551115123125783e-16, z: 14.000000000000004 } }) -> None, 309 T10 -> 315, 1 put, ef7ac1ad8c3f6b00 -> c9d853924510ab6c, least (10.406499032980332, 0.6718840938124692)
+h 4 q 2: folded [(0, 1.0), (0, 1.0)] -> [(0, 1.0), (0, 1.0)], 1520 T10 -> 1520, 0 put
+h 4 q 4: folded [(1, 0.001996863436317549), (0, 1.0)] -> [(0, 1.0), (0, 1.0)], 4992 T10 -> 4999, 1 put
+| lip wall 40 | c18bd671be8269f1 -> ee435ffe54988652 | 7786 -> 7790 | 3 -> 3 | 7.279 -> 10.125 | 1.0000 -> 1.0000 | 0 |
+| ball on a rod r 3 | 06879bb79af28dc7 -> 7f0468e01f45476e | 5014 -> 5012 | 1 -> 1 | 10.309 -> 10.309 | 0.0131 -> 0.6319 | 0 |
+| ball on a rod r 3 | 5012 | 1 | 10.31 | 5.8e-5 | 1.0e-4 | 3.6e-15 |
+| ball on a rod r 1 (174 degrees) | d0d2fe99549d9bc3 -> 9a42167b26b31791 | 7031 -> 7017 | 1 -> 1 | 10.010 -> 10.010 | 0.0083 -> 0.6033 | 0 |
+| ball on a rod r 1 (174 degrees) | 7017 | 1 | 10.01 | 4.8e-5 | 1.1e-4 | 3.6e-15 |
+| shaft h 4 q 2 | cc65d6c6e4d94a2a -> b5987041b5d82c8c | 23003 -> 17164 | 14 -> 1 | 5.005 -> 9.003 | 0.0586 -> 0.1033 | 10 |
+| shaft h 3 q 2 | 44dd644230c338c9 -> c03a05a228ceefa1 | 19059 -> 18324 | 5 -> 3 | 8.710 -> 9.000 | 0.0403 -> 0.1067 | 3 |
+| shaft h 3 q 4 | ce0fcd9bea9786d8 -> ce0fcd9bea9786d8 | 53489 -> 53489 | 2 -> 2 | 10.024 -> 10.024 | 0.1662 -> 0.1662 | 0 |
+| L 80 | 55787c8df1e798e6 -> 0d17b586823d6cbd | 29528 -> 29528 | 10 -> 10 | 5.008 -> 9.003 | 0.0328 -> 0.1025 | 28 |
+| bar minus r 2 q 4 | 1afe357e4cf18e5a -> baf57621a0a0aa26 | 50923 -> 50923 | 1 -> 1 | 9.027 -> 9.027 | 0.0048 -> 0.1170 | 5 |
+| filleted enclosure | 7e59369166a045fb -> a6169028707feb8f | 132610 -> 132633 | 11 -> 11 | 5.000 -> 8.378 | 0.0005 -> 0.1004 | 159 |
+flap: 3295 T10, energy 0.937651, peak 124.3667 at Vec3 { x: 25.0, y: 15.0, z: 15.0 }, gap 80.29 %, least J 0.0085
+point: 3298 T10, energy 0.937654, peak 48.3337 at Vec3 { x: 15.213266760374541, y: 13.555290723825458, z: 11.05757704692237 }, gap 16.71 %, least J 0.2290
+ball on a rod r 3: T10 5014 -> 5012, least dihedral 10.31 -> 10.31, least scaled Jacobian 0.0131 -> 0.6319; energy 1.504313 -> 1.504334 N mm, peak 46.7365 -> 46.6898 MPa, patch gap 17.87 -> 17.93 %, peak at z -10.289 -> -10.289
+ball on a rod r 1: T10 7031 -> 7017, least dihedral 10.01 -> 10.01, least scaled Jacobian 0.0083 -> 0.6033; energy 0.122285 -> 0.122288 N mm, peak 59.8008 -> 41.8731 MPa, patch gap 50.29 -> 19.60 %, peak at z -24.163 -> -10.177
+ball on a rod r 1: the peak at z -24.163, mended -10.177, at 4 a quarter turn -10.046
+shaft h 3 quarter 2, before: 50579 T10, 6 rounds, least dihedral 9.00, relaxed 0, folded Some((27, 0.011878632344684734)); energy 4.545288 N mm, peak 70.7241 MPa at (30.633, -0.171, -8.068), patch gap 15.560 %
+shaft h 3 quarter 2, mended: 44549 T10, 1 rounds, least dihedral 9.00, relaxed 0, folded None; energy 4.545025 N mm, peak 71.1127 MPa at (30.731, -0.736, -8.003), patch gap 10.659 %
+shaft h 4 quarter 2, before: 27565 T10, 8 rounds, least dihedral 9.00, relaxed 0, folded Some((25, 0.01697373699055713)); energy 4.542856 N mm, peak 76.9030 MPa at (30.304, -1.507, -8.144), patch gap 27.682 %
+shaft h 4 quarter 2, mended: 22802 T10, 1 rounds, least dihedral 9.00, relaxed 0, folded None; energy 4.542520 N mm, peak 71.1341 MPa at (30.731, -0.736, -8.003), patch gap 9.849 %
+filleted enclosure, before: 132610 T10, 11 rounds, least dihedral 5.00, relaxed 8, folded Some((32, 0.0004947460750439805)); energy 1.264384 N mm, peak 22.3209 MPa at (36.260, 2.036, 2.735), patch gap 13.175 %
+filleted enclosure, mended: 132633 T10, 11 rounds, least dihedral 8.38, relaxed 8, folded None; energy 1.264384 N mm, peak 22.3586 MPa at (36.260, 2.036, 2.735), patch gap 13.291 %
+3600 DOF, solved directly (envelope Cholesky): pressure 25.933 on average (23.917 to 28.319); Lame 25.493, hoop -67.98 and 66.28; coarser None
+3600 DOF, solved directly (envelope Cholesky): pressure 25.532 on average (24.721 to 26.462); Lame 25.493, hoop -67.98 and 66.28; coarser None
+9663 DOF, solved directly (envelope Cholesky): pressure 25.873 on average (20.499 to 28.244); Lame 25.493, hoop -67.98 and 66.28; coarser Some([25.909886222401383, 27.951107520661797])
+shaft: highest at a node 79.01, at a Gauss point 79.59; Some(2.974442485061211)
+sleeve: highest at a node 89.46, at a Gauss point 90.31; Some(3.1756000514183063)
+9663 DOF, solved directly (envelope Cholesky): pressure 25.511 on average (24.808 to 26.231); Lame 25.493, hoop -67.98 and 66.28; coarser Some([25.528669573408266, 26.32027272688536])
+slides false: pressure 10.7534 to 10.7608 MPa, mean 10.7579, Lame 10.7579
+slides true: pressure 10.7525 to 10.7614 MPa, mean 10.7579, Lame 10.7579
+== SR1604's shafts again (tests/cross.rs), mending off -> on with points
+| body | nodes | T10 | dihedral min | curved nodes | worst off surface | brep volume rel | mesh volume rel | rounds | ms |
+| boss r 5, its rim chamfered 1 x 1 (was refused) | 15430 | 10042 | 10.09 | 204 | 1.9e-15 | 4.3e-16 | 3.5e-6 | 1 | 992 | curved area rel 1.1e-4
+| d / D 0.1, 2 a quarter, grade 1.6 | 89c2c827c9416bc0 -> 4c92d4f41fa93280 | 16290 -> 16290 | 3 -> 3 | 5.006 -> 9.000 | 0.0186 -> 0.1003 | 16 |
+| d / D 0.1, 4 a quarter, grade 1.3 | 05d6588808b3b9fa -> 199fc7ab6415f2f1 | 125037 -> 125037 | 5 -> 5 | 5.039 -> 9.009 | 0.0212 -> 0.1159 | 10 |
+| d / D 0.1, 4 a quarter, grade 1.6 | bf8e0d41d7bbcbac -> 9817c85d2830378d | 58944 -> 58944 | 3 -> 3 | 9.002 -> 9.002 | 0.0472 -> 0.1343 | 4 |
+| d / D 0.2, 2 a quarter, grade 1.6 | 55e6efc3a708b20c -> cb3b48658b0914a9 | 10408 -> 10408 | 7 -> 7 | 9.005 -> 9.005 | 0.0029 -> 0.1068 | 9 |
+| d / D 0.2, 4 a quarter, grade 1.3 | b38a468396688dcf -> 14c832064b213a82 | 51398 -> 51398 | 1 -> 1 | 10.030 -> 10.030 | 0.0231 -> 0.1511 | 1 |
+| d / D 0.2, 4 a quarter, grade 1.6 | 77e94717af218e52 -> 77e94717af218e52 | 28949 -> 28949 | 15 -> 15 | 9.006 -> 9.006 | 0.1273 -> 0.1273 | 0 |
+| d / D 0.3, 2 a quarter, grade 1.6 | 496c95a9682981da -> a1bc41a984c14bc3 | 8185 -> 8185 | 6 -> 6 | 9.002 -> 9.002 | 0.0200 -> 0.1001 | 2 |
+| d / D 0.3, 4 a quarter, grade 1.3 | 430ff56db97d309f -> 82595728d0454cb7 | 32632 -> 32632 | 2 -> 2 | 9.033 -> 9.033 | 0.0595 -> 0.2403 | 1 |
+| d / D 0.3, 4 a quarter, grade 1.6 | 9e7a6cd420f9fe96 -> b2805cbb6e69737a | 15723 -> 15723 | 7 -> 7 | 10.123 -> 10.123 | 0.0657 -> 0.1298 | 2 |
+| d / D 0.4 | e506a911f2996814 -> 74a40f62427b41c9 | 7335 -> 7335 | 9 -> 9 | 10.098 -> 10.098 | 0.0791 -> 0.1061 | 2 |
+| d / D 0.4, 2 a quarter, grade 1.6 | e506a911f2996814 -> 74a40f62427b41c9 | 7335 -> 7335 | 9 -> 9 | 10.098 -> 10.098 | 0.0791 -> 0.1061 | 2 |
+| d / D 0.4, 4 a quarter, grade 1.3 | 52483ea25fcc2e37 -> 52483ea25fcc2e37 | 19446 -> 19446 | 5 -> 5 | 10.073 -> 10.073 | 0.1336 -> 0.1336 | 0 |
+| d / D 0.4, 4 a quarter, grade 1.6 | 07275ab2242709ad -> c9dd0079bff663d1 | 13794 -> 13794 | 17 -> 17 | 10.010 -> 10.010 | 0.0266 -> 0.1596 | 1 |
+| off centre 2, 2 a quarter, grade 1.6 | 799818bb29523cbb -> 0f8b7b1527a98865 | 11517 -> 11517 | 4 -> 4 | 9.003 -> 9.003 | 0.0228 -> 0.1046 | 4 |
+| off centre 2, 4 a quarter, grade 1.3 | 71b9dc835730f261 -> 7096ba0d7e0923e3 | 51753 -> 51762 | 2 -> 2 | 7.679 -> 9.035 | 0.0368 -> 0.1022 | 2 |
+| off centre 2, 4 a quarter, grade 1.6 | 5dbb9a7c09c32258 -> 1e141673c7bdd1a0 | 27888 -> 27888 | 2 -> 2 | 10.009 -> 10.009 | 0.0225 -> 0.2086 | 2 |
+| ring torus R 10 r 2 at 4 per quarter | 30785 | 20447 | 10.04 | 21216 | 2.7e-15 | 4.9e-15 | 4.0e-5 | 1 | 2383 | curved area rel 2.1e-5
+| ring torus R 10 r 2 | 3762 | 2123 | 10.24 | 5268 | 2.7e-15 | 4.9e-15 | 7.5e-4 | 1 | 336 | curved area rel 3.9e-4
+| round-ended keyway | c1e9275c078545d4 -> 239ed4d7ea6d79cf | 9131 -> 9131 | 5 -> 5 | 9.005 -> 9.005 | 0.0396 -> 0.2596 | 2 |
+| rounded pocket, floor filleted r 2 (FILLET-CHAIN) | 65495 | 46958 | 9.01 | 1116 | 3.8e-15 | 3.6e-16 | 2.3e-6 | 1 | 7372 | curved area rel 1.7e-4
+| stepped shaft (cone chamfer, torus fillet) | 56827 | 40272 | 9.00 | 4362 | 2.4e-15 | 1.6e-15 | 5.8e-7 | 3 | 6378 | curved area rel 1.2e-4
+| tilt 75, 2 a quarter, grade 1.6 | 01d9fe8ffb997517 -> c01083b37e2b8fb9 | 11835 -> 11835 | 8 -> 8 | 9.002 -> 9.002 | 0.0254 -> 0.1048 | 3 |
+| tilt 75, 4 a quarter, grade 1.3 | 8067a9ee63145688 -> ca0218921cbf1337 | 56319 -> 56319 | 6 -> 6 | 9.148 -> 9.148 | 0.0681 -> 0.1201 | 2 |
+| tilt 75, 4 a quarter, grade 1.6 | abc5a4a48c83e2c9 -> a53904551094e93e | 29939 -> 29939 | 9 -> 9 | 5.035 -> 9.005 | 0.0311 -> 0.1000 | 6 |

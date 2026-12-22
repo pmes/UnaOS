@@ -31,10 +31,9 @@ fn mending_only_ever_raises() {
     ];
     for (name, b, h, f) in cases {
         let (_, g) = mended(name, &b, &MeshParams { h, max_elements: 2_000_000 }, &f);
-        // Not cured, owed VOLMESH-SEAM-FLAP: a flap whose two triangles meet on the cylinder's seam has no free vertex, and
-        // peeled it would take a piece out of the seam's chain. The mesh says so.
-        let seam = g.mesh.folded().map(|f| (f.count, (f.least * 1e4).round() / 1e4));
-        assert_eq!(seam, if name == "boss q 2" { Some((1, 0.0085)) } else { None }, "{name}");
+        // SEAM-FLAP (SR1672): the boss at q 2 kept one, 0.0085, on its cylinder's seam; a point under it raises it (tests/seam.rs). The 40 mm lip wall's 7.28
+        // degrees had nothing free to move in its 1 mm lip: a point there makes it 10.13.
+        assert_eq!((g.mesh.folded(), g.stats.put), (None, u32::from(name == "boss q 2" || name == "lip wall 40")), "{name}");
         verify(name, &b, &g);
     }
 }

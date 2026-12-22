@@ -5,7 +5,7 @@ VON MISES STRESS
 (MPA)
 ABOVE 86.91 MPA
 72.09 MPA
-57.26 MPA
+57.27 MPA
 42.44 MPA
 27.62 MPA
 12.80 MPA
@@ -29,16 +29,16 @@ TO COMPARE, LAME'S FIGURE FOR THE INTERFERENCE OF C1 ALONE, ENDS FREE AND NO
 FRICTION: 25.49 MPA EVERYWHERE, HOOP STRESS -67.98 MPA IN SHAFT AND 66.28
 MPA AT THE INSIDE OF SLEEVE
 ON THE COARSER MESH THE AVERAGE PRESSURE OF C1 WAS 26.55 MPA (0.22 % AWAY)
-AND ITS HIGHEST 29.46 MPA (1.08 % AWAY)
+AND ITS HIGHEST 29.46 MPA (1.09 % AWAY)
 SHAFT: PEAK STRESS 79.01 MPA AWAY FROM THE RIM OF THE CONTACT ON [SWEPT
 EXTRUDE SHAFTB]
-SHAFT: 1 ELEMENT IS FOLDED BY THE ROUND FACE IT LIES ON, THE WORST TO 0.003
-OF ITS FLAT SHAPE (0.1 WANTED) AT (-4.649, 6.394, 6.899): THE STRESS THERE
-IS NOT RELIABLE
 SHAFT: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 1.93 % ON THE ELEMENTS
 AROUND THE PEAK
-SHAFT: THE PEAK CHANGED BY 0.84 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON
-LINES 1-21 OF 49: PAGEDOWN / PAGEUP
+SHAFT: THE PEAK CHANGED BY 1.77 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON
+AVERAGE 1.91 TIMES AS LARGE
+SHAFT: THE PEAK IS ESTIMATED TO BE WITHIN 1.93 % OF THE CONVERGED VALUE
+SHAFT: FACTOR OF SAFETY 2.974 AWAY FROM THE RIM OF THE CONTACT ON [SWEPT
+LINES 1-21 OF 46: PAGEDOWN / PAGEUP
 [panel] STUDY T1 OF SHAFT, SLEEVE: ELEMENT SIZE
 [panel] H 4 MM, 4 SEGMENTS PER QUARTER TURN OF
 [panel] A CURVE; CONTACT C1: SHAFT AND SLEEVE
@@ -68,11 +68,10 @@ the lowest factor of safety is 2.974 in shaft away from the rim of the contact o
 contact c1 between shaft and sleeve: the whole face is pressed; pressure 26.49 MPa on average, 14.60 to 29.78 MPa along the pressed part, highest at (-5.953, -5.344, 1.679) mm; 13314 N in all
 contact c1 grips: nothing slides where it is pressed, so its pressure varies along the face; whether friction can hold a push or a twist that size is not judged
 to compare, Lame's figure for the interference of c1 alone, ends free and no friction: 25.49 MPa everywhere, hoop stress -67.98 MPa in shaft and 66.28 MPa at the inside of sleeve
-on the coarser mesh the average pressure of c1 was 26.55 MPa (0.22 % away) and its highest 29.46 MPa (1.08 % away)
+on the coarser mesh the average pressure of c1 was 26.55 MPa (0.22 % away) and its highest 29.46 MPa (1.09 % away)
 shaft: peak stress 79.01 MPa away from the rim of the contact on [swept extrude shaftb]
-shaft: 1 element is folded by the round face it lies on, the worst to 0.003 of its flat shape (0.1 wanted) at (-4.649, 6.394, 6.899): the stress there is not reliable
 shaft: the recovered and reported peaks agree within 1.93 % on the elements around the peak
-shaft: the peak changed by 0.84 % from a coarser mesh whose elements are on average 1.92 times as large
+shaft: the peak changed by 1.77 % from a coarser mesh whose elements are on average 1.91 times as large
 shaft: the peak is estimated to be within 1.93 % of the converged value
 shaft: factor of safety 2.974 away from the rim of the contact on [swept extrude shaftb] against yield 235 MPa (steel-s235, recalled): above 1 by more than the estimate 1.93 %: shaft, away from those places, does not yield
 shaft: no figure is given at the places named
@@ -84,5 +83,5 @@ sleeve: the peak changed by 1.91 % from a coarser mesh whose elements are on ave
 sleeve: the peak is estimated to be within 4.15 % of the converged value
 sleeve: factor of safety 3.176 away from the rim of the contact on [swept extrude sleevei] against yield 276 MPa (al-6061-t6, recalled): above 1 by more than the estimate 4.15 %: sleeve, away from those places, does not yield
 sleeve: no figure is given at the places named
-sleeve: left out: the elements that reach within 1.44 mm of those places (26.2 % of sleeve's volume, 32.3 % of its strain energy); the stress there grows as the mesh is refined
-26526 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 4.302 s in all
+sleeve: left out: the elements that reach within 1.44 mm of those places (26.3 % of sleeve's volume, 32.4 % of its strain energy); the stress there grows as the mesh is refined
+26547 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 4.027 s in all

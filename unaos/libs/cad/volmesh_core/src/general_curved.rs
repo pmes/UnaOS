@@ -163,17 +163,9 @@ pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedg
 /// element round it at 1 never moves, so a mesh with no such element is bit for bit; one holding an inverted element is left to
 /// relax and the round's restart. A free vertex is inside one body, so no element crosses a bond. Returns the moves made.
 pub(super) fn mend(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &BTreeMap<(u32, u32), u32>, first_free: u32) -> Result<u32, Refusal> {
-    let (flat, fold) = (crate::BAND_DIHEDRAL_DEG, crate::MIN_SCALED_JACOBIAN);
-    // The least dihedral angle and the least scaled Jacobian of `ts`.
-    let least = |d: &Del, ts: &[u32]| -> (f64, f64) {
-        ts.iter().fold((f64::INFINITY, f64::INFINITY), |(a, j), &t| {
-            let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
-            (a.min(quality(p).1), j.min(t10_scaled_jacobian(&t10_of(body, s, d, sedge, t))))
-        })
-    };
-    let shape = |(a, j): (f64, f64)| (a / flat).min(j / fold).min(1.0);
+    let least = |d: &Del, ts: &[u32]| least(body, s, d, sedge, ts);
     let whole = least(d, ins);
-    let keep = (whole.0.max(flat), whole.1.max(fold));
+    let keep = (whole.0.max(crate::BAND_DIHEDRAL_DEG), whole.1.max(crate::MIN_SCALED_JACOBIAN));
     if shape(whole) >= 1.0 {
         return Ok(0);
     }
@@ -276,6 +268,95 @@ pub(super) fn peel_folded(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &De
         count += 1;
     }
     count
+}
+
+/// The least dihedral angle and the least scaled Jacobian of `ts`.
+fn least(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32>, ts: &[u32]) -> (f64, f64) {
+    ts.iter().fold((f64::INFINITY, f64::INFINITY), |(a, j), &t| {
+        let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
+        (a.min(quality(p).1), j.min(t10_scaled_jacobian(&t10_of(body, s, d, sedge, t))))
+    })
+}
+
+/// The SHAPE of those two: the least of each over its floor, 1 when both are met.
+fn shape((a, j): (f64, f64)) -> f64 {
+    (a / crate::BAND_DIHEDRAL_DEG).min(j / crate::MIN_SCALED_JACOBIAN).min(1.0)
+}
+
+/// SEAM-FLAP (LEDGER SR1672): a POINT UNDER an element too flat or folded that nothing free can raise. Where all its nodes lie on
+/// the surface and it cannot be peeled (a flap across a cylinder's seam, an edge of the part; one on a face two glued bodies
+/// share), one point is put beside it by the quality pass's own constrained insertion, so no surface triangle, seam or
+/// shared face changes, and `climb` moves that point. Tried from the element's centre toward each inside neighbour's and their mean, the best
+/// is kept, and only if the element's place is better than the element was and no figure there falls below what it was, or its floor (the
+/// mesh's own least where that is higher: `mend`'s rule). `any`: the elements that do have a free vertex too, for the second call, after
+/// mend left them. An element that restarts the round (inverted, or under
+/// `MIN_GENERAL_DIHEDRAL_DEG`) is left to it, so no round changes. Each try works on a copy of the tetrahedra: the elements that ask
+/// are few (at most 12 on any body measured) and where none does nothing is touched. Returns the points put.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn under(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &mut Del, region: &mut Vec<u32>, inside: &mut Vec<bool>, surf: &BTreeMap<[u32; 3], u32>, sedge: &BTreeMap<(u32, u32), u32>, first_free: u32, any: bool) -> Result<u32, Refusal> {
+    let low = |q: (f64, f64)| q.0 >= MIN_GENERAL_DIHEDRAL_DEG && q.1 > 0.0 && shape(q) < 1.0;
+    let ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
+    let pinned = |d: &Del, t: u32| d.tv[t as usize].iter().all(|&v| v < first_free);
+    let asked: Vec<u32> = ins.iter().copied().filter(|&t| (any || pinned(d, t)) && low(least(body, s, d, sedge, &[t]))).collect();
+    if asked.is_empty() {
+        return Ok(0);
+    }
+    let whole = least(body, s, d, sedge, &ins);
+    let keep = (whole.0.max(crate::BAND_DIHEDRAL_DEG), whole.1.max(crate::MIN_SCALED_JACOBIAN));
+    let mut put = 0;
+    for t in asked {
+        // An insertion before this one may have taken the element or used its slot again.
+        if !d.alive[t as usize] || !inside[t as usize] || !any && !pinned(d, t) {
+            continue;
+        }
+        let was = least(body, s, d, sedge, &[t]);
+        if !low(was) {
+            continue;
+        }
+        let was = shape(was);
+        let mine = |u: u32| inside[u as usize] && (glue.is_none() || region[u as usize] == region[t as usize]);
+        let centre = |t: u32| d.tv[t as usize].iter().fold(Vec3::ZERO, |a, &v| a + d.pts[v as usize]) / 4.0;
+        let at = centre(t);
+        let mut toward: Vec<Vec3> = d.tn[t as usize].iter().filter(|&&n| n != NONE && mine(n)).map(|&n| centre(n)).collect();
+        if toward.len() > 1 {
+            toward.push(toward.iter().fold(Vec3::ZERO, |a, &p| a + p) / toward.len() as f64);
+        }
+        let tries = core::iter::once(at).chain(toward.iter().flat_map(|&q| [0.25, 0.5, 0.75, 1.0].map(|a| at + (q - at) * a)));
+        let mut best: Option<(f64, Del)> = None;
+        for p in tries {
+            let mut e = d.clone();
+            let Ok(home) = e.locate(p) else { continue };
+            if !mine(home) {
+                continue;
+            }
+            let Insert::New(v) = e.insert_constrained(p, surf)? else { continue };
+            let fresh = e.fresh.clone();
+            let gone = |u: u32| !e.alive[u as usize] || fresh.contains(&u);
+            if !gone(t) {
+                continue;
+            }
+            let old: Vec<u32> = d.tets().filter(|&u| inside[u as usize] && gone(u)).collect();
+            let had = least(body, s, d, sedge, &old);
+            let x0 = e.pts[v as usize];
+            climb(&mut e, &fresh, v, x0, &|e| shape(least(body, s, e, sedge, &fresh)), &|e| positive(e, &fresh))?;
+            let now = least(body, s, &e, sedge, &fresh);
+            let better = shape(now) > best.as_ref().map_or(was, |b| b.0);
+            if better && now.0 >= had.0.min(keep.0) && now.1 >= had.1.min(keep.1) {
+                best = Some((shape(now), e));
+            }
+        }
+        let Some((_, e)) = best else { continue };
+        let own = region.get(t as usize).copied();
+        *d = e;
+        inside.resize(d.tv.len(), false);
+        d.fresh.iter().for_each(|&u| inside[u as usize] = true);
+        if let Some(r) = own {
+            region.resize(d.tv.len(), 0);
+            d.fresh.iter().for_each(|&u| region[u as usize] = r);
+        }
+        put += 1;
+    }
+    Ok(put)
 }
 
 /// The mid node of the tetrahedron edge `key` (del3 ids; surface nodes are id - 4 in the surface mesh).

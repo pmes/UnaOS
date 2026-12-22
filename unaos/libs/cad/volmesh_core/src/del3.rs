@@ -48,6 +48,7 @@ pub(crate) enum Insert {
     Blocked,
 }
 
+#[derive(Clone)]
 pub(crate) struct Del {
     pub pts: Vec<Vec3>,
     pub tv: Vec<[u32; 4]>,

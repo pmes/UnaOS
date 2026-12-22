@@ -76,9 +76,13 @@ fn a_lifted_mesh_gives_the_answer_it_gave() {
 /// (T10, energy, peak, patch gap, least dihedral, least scaled Jacobian, where the peak is).
 type Answer = (usize, f64, f64, f64, f64, f64, Vec3);
 
-fn solved((name, b, h, q, grade, held, pulled, force, _): &Case, mend: bool) -> Answer {
+fn solved(c: &Case, mend: bool) -> Answer {
+    solved_by(c, GeneralOptions { mend, ..GeneralOptions::default() })
+}
+
+fn solved_by((name, b, h, q, grade, held, pulled, force, _): &Case, opts: GeneralOptions) -> Answer {
     let field = SizeField { per_quarter_turn: Some(*q), faces: vec![], grade: *grade };
-    let g = mesh_general_watched(b, &MeshParams { h: *h, max_elements: 2_000_000 }, &field, GeneralOptions { mend, ..GeneralOptions::default() }, T, &mut |_| true).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let g = mesh_general_watched(b, &MeshParams { h: *h, max_elements: 2_000_000 }, &field, opts, T, &mut |_| true).unwrap_or_else(|e| panic!("{name}: {e}"));
     let m = &g.mesh;
     let lib = material_core::Library::builtin();
     let mut s = Study::new(m, lib.get("steel-s235").unwrap(), T);
@@ -140,6 +144,25 @@ fn a_mended_mesh_gives_the_answer_it_gave() {
     let finer = solved(&fine, true).6.z;
     println!("ball on a rod r 1: the peak at z {false_peak:.3}, mended {neck:.3}, at 4 a quarter turn {finer:.3}");
     assert!(false_peak < -20.0 && (neck - finer).abs() < 0.5);
+}
+
+/// SEAM-FLAP (LEDGER SR1672): the r 5 boss, 10 long on its plate, at 2 a quarter turn, pushed sideways with 500 N at its top.
+/// The folded flap on its seam held the highest stress, 124.37 MPa halfway up, where a cantilever has half its root's. With a
+/// point under it the peak is beside the root, 48.33 MPa (M / W there 50.93), and nothing else moves: the energy by 3e-6.
+#[test]
+fn the_boss_s_peak_is_at_its_root() {
+    let block = up(&poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]), 0.0, 10.0);
+    let body = brep_core::union(&block, &cyl(20.0, 15.0, 5.0, 5.0, 20.0), T).unwrap();
+    let c: Case = ("boss", body, 5.0, 2, 1.3, |x| x.z == 0.0, |x| x.z == 20.0, Vec3::new(500.0, 0.0, 0.0), (0, 0.0, 0.0));
+    let [flap, point] = [false, true].map(|points| {
+        let a = solved_by(&c, GeneralOptions { points, ..GeneralOptions::default() });
+        println!("points {points}: {} T10, energy {:.6}, peak {:.4} at z {:.3}, patch gap {:.2} %, least J {:.4}", a.0, a.1, a.2, a.6.z, 100.0 * a.3, a.5);
+        a
+    });
+    let root = 500.0 * 10.0 / (PI * 125.0 / 4.0);
+    assert!((flap.6.z - 15.0).abs() < 1e-9 && flap.2 > 2.0 * root && flap.3 > 0.5, "the false peak: {flap:?}");
+    assert!(point.6.z < 12.0 && (point.2 / root - 1.0).abs() < point.3 && point.3 < 0.2, "{point:?}");
+    assert!((point.1 / flap.1 - 1.0).abs() < 1e-5);
 }
 
 /// A profile (rho, z), each vertex with the arc (centre rho, centre z, r, start, sweep) that leaves it, turned about z.

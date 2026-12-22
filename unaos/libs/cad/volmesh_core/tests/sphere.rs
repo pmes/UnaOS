@@ -133,7 +133,8 @@ fn ball_ends_domes_and_bands_mesh_on_their_true_spheres() {
 /// Each mesh above at 720616c48 (VOLMESH-OCTREE-BOX, SR1577, must not move them). MEND (SR1618, SR1619) moved five: the ball on a
 /// rod r 3 0x06879bb79af28dc7 (5,014 T10 -> 5,012) and r 1 0xd0d2fe99549d9bc3 (7,031 -> 7,014), folded flaps peeled; the
 /// round-bottomed hole 0x2ee7c0e3681f3cb8 and the octant 0x00d537e36ba526d0, both 5.0 degrees -> over 9; the octant at h 4
-/// 0x971a490899effc1c, one folded element. Their solves: fea_core tests/lifted.rs.
+/// 0x971a490899effc1c, one folded element. SEAM-FLAP (SR1672) moved one: the ball on a rod r 1, 0xd4f70658df079538 (7,014 T10 ->
+/// 7,017), a point under the folded flap on its seam. Their solves: fea_core tests/lifted.rs.
 const DIGESTS: [u64; 12] = [
     0x6d83eeccd808b413,
     0x6997521195b203c3,
@@ -141,7 +142,7 @@ const DIGESTS: [u64; 12] = [
     0xf7af1abebdf7555f,
     0x4dfa2c87be86eb75,
     0x7f0468e01f45476e,
-    0xd4f70658df079538,
+    0x9a42167b26b31791,
     0x14b57c11d154d3d9,
     0x63991802e2dc96d1,
     0x3b12b3a3023e7ae2,

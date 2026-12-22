@@ -26,7 +26,7 @@ fn the_lift_changes_no_count_and_lowers_no_angle() {
         ("square pocket", square_pocket(), flat(), (1705, 1, 10.915742), false),
         ("thin plate", thin(), flat(), (1379, 2, 10.231566), false),
         ("plate q8", plate_hole(), q(8), (33648, 3, 10.027959), false),
-        ("boss q2", boss(), q(2), (3295, 1, 10.177611), false),
+        ("boss q2", boss(), q(2), (3298, 1, 10.177611), false), // 3,295 before the point under its seam flap (SR1672)
         ("fillet q2", filleted(), q(2), (2372, 1, 10.018247), false),
         ("plate q2", plate_hole(), q(2), (2894, 1, 5.073712), true),
         ("round pocket q2", round_pocket(), q(2), (4097, 2, 5.005095), true),

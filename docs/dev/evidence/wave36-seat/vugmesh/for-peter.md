@@ -64,6 +64,9 @@ shows 42 MPa at the neck, where the stress really is. The stepped shaft you have
 now agrees with the finer one; its coarse mesh is also made about ten times quicker. If a folded element is left, the screen says how many and
 where, and gives no figure for a peak that sits on one.
 
-**What we would do next.** The floor-filleted enclosure still has a few flat elements (6.3 degrees; we want 9). A round boss
-at the coarsest setting can keep one folded element on its seam: the screen says so. Holes between 0.4 and half of the shaft, a drill's
-point, and very sharp corners are each on the list with their figures.
+**No folded piece is left on any part we have.** A round boss at the coarsest setting kept one on its seam. Pushed sideways, it showed
+124 MPa halfway up, where nothing happens. The mesher now puts a point there, and the highest stress is beside the foot of the
+boss, 48 MPa, where a hand calculation says 51.
+
+**What we would do next.** The floor-filleted enclosure still has four flat elements (8.4 degrees; we want 9; it was 6.3). Holes between
+0.4 and half of the shaft, a drill's point, and very sharp corners are each on the list with their figures.

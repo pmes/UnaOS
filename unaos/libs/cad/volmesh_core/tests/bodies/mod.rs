@@ -366,7 +366,8 @@ pub fn mended(name: &str, b: &Brep, p: &volmesh_core::MeshParams, f: &volmesh_co
         "| {name} | {:016x} -> {:016x} | {} -> {} | {} -> {} | {:.3} -> {:.3} | {:.4} -> {:.4} | {} |",
         digest(&old.mesh), digest(&new.mesh), old.stats.elements, new.stats.elements, old.stats.rounds, new.stats.rounds, w.0, n.0, w.1, n.1, new.stats.mended
     );
-    assert!(new.stats.elements <= old.stats.elements && new.stats.rounds <= old.stats.rounds, "{name}: the counts");
+    // SEAM-FLAP (SR1672): the only elements mending may add are those of the points it says it put.
+    assert!(new.stats.elements as i32 <= old.stats.elements as i32 + new.stats.put_elements && new.mesh.corners <= old.mesh.corners + new.stats.put && new.stats.rounds <= old.stats.rounds, "{name}: the counts");
     assert!(n.0 >= w.0 - 1e-9 && n.1 >= w.1 - 1e-12, "{name}: {w:?} -> {n:?}");
     if w.0 >= BAND_DIHEDRAL_DEG && w.1 >= MIN_SCALED_JACOBIAN && old.stats.rounds == 1 {
         assert_eq!(digest(&old.mesh), digest(&new.mesh), "{name}: nothing to mend");

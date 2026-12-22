@@ -38,7 +38,7 @@
 //!    adds a source (half its longest edge) and the round restarts, and at MAX_ROUNDS refuses `Aspect` naming it;
 //!    a curved element its surface mid nodes invert has its interior vertices moved until its T10 is positive
 //!    (`untangle`, keeping the floor); a VALID one still too flat or folded is raised (`mend`, SR1618) or, a flap with no
-//!    free vertex, peeled (`peel_folded`, SR1619);
+//!    free vertex, peeled (`peel_folded`, SR1619) or given one (`under`, SR1672);
 //! 8. T10 nodes (a chain segment's mid node the curve's parametric midpoint, a cylinder face edge's the unrolled
 //!    midpoint on the cylinder, else straight), `t10_check` on every element (an inverted curved element adds a source
 //!    and the round restarts), and every boundary triangle named by the face mesh it came from.
@@ -379,6 +379,7 @@ pub enum Octree {
 /// before SR1555 (the cure's closed cases compare the two). VOLMESH-LIP (SR1565): `max_reconcile`, the chain
 /// reconciliations a round makes before the chains freeze (`crate::MAX_RECONCILE` by default). SR1618, SR1619: `mend`, on by
 /// default, raises valid elements that are too flat or folded; off, the road is the one before it (tests/mend.rs compares).
+/// SR1672: `points`, on by default, puts a free point where mending has nothing free to move (tests/seam.rs compares).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeneralOptions {
     pub max_rounds: u32,
@@ -386,11 +387,12 @@ pub struct GeneralOptions {
     pub curved_cure: bool,
     pub max_reconcile: u32,
     pub mend: bool,
+    pub points: bool,
 }
 
 impl Default for GeneralOptions {
     fn default() -> Self {
-        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre, curved_cure: true, max_reconcile: crate::MAX_RECONCILE, mend: true }
+        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre, curved_cure: true, max_reconcile: crate::MAX_RECONCILE, mend: true, points: true }
     }
 }
 
@@ -728,7 +730,7 @@ fn one_round(
     hi: Vec3,
     body_volume: f64,
     round: u32,
-    (GeneralOptions { octree, curved_cure: cure, max_reconcile, mend: mending, .. }, inverted_at, cell): (GeneralOptions, &BTreeSet<[i64; 3]>, f64),
+    (GeneralOptions { octree, curved_cure: cure, max_reconcile, mend: mending, points, .. }, inverted_at, cell): (GeneralOptions, &BTreeSet<[i64; 3]>, f64),
     tol: Tol,
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<Round, Refusal> {
@@ -959,11 +961,27 @@ fn one_round(
     let first_free = 4 + s.pos.len() as u32;
     let untangled = untangle(body, &s, &mut d, &ins, &sedge, first_free)?;
     // 7e. Mending: a valid element still too flat or folded (SR1618, SR1619).
-    let (mut folded, mut mended) = (0, 0);
+    let (mut folded, mut mended, mut put, mut put_elements) = (0, 0, 0, 0);
     if mending {
         folded = peel_folded(body, glue, &s, &d, &mut inside, &mut surf, &mut sedge, first_free);
         ins.retain(|&t| inside[t as usize]);
-        mended = mend(body, &s, &mut d, &ins, &sedge, first_free)?;
+        // 7f. A point under what nothing free can raise, and again round what mending leaves (SEAM-FLAP, SR1672).
+        for call in 0..5 {
+            if points {
+                let more = under(body, glue, &s, &mut d, &mut region, &mut inside, &surf, &sedge, first_free, call > 0)?;
+                if more == 0 && call > 0 {
+                    break;
+                }
+                let had = ins.len();
+                ins = d.tets().filter(|&t| inside[t as usize]).collect();
+                put += more;
+                put_elements += ins.len() as i32 - had as i32;
+            }
+            mended += mend(body, &s, &mut d, &ins, &sedge, first_free)?;
+            if !points {
+                break;
+            }
+        }
     }
     if ins.len() as u64 > max {
         return Err(Refusal::TooLarge { elements: ins.len() as u64, budget: max });
@@ -1184,6 +1202,8 @@ fn one_round(
         relocated: smoothed,
         untangled,
         mended,
+        put,
+        put_elements,
         peeled: peeled + folded,
         peeled_inverted,
         relaxed,
@@ -1351,7 +1371,7 @@ mod curved;
 mod forecast_mod;
 pub(crate) use forecast_mod::{estimate_of, forecast, forecast_on};
 use forecast_mod::estimate;
-use curved::{climb, local_radius, mend, mid_node, peel_folded, positive, relax, stars, untangle};
+use curved::{climb, local_radius, mend, mid_node, peel_folded, positive, relax, stars, under, untangle};
 
 /// VOLMESH-THIN-FILLET (SR1555): the cell of the far field's size a point is in.
 fn cell_of(p: Vec3, cell: f64) -> [i64; 3] {

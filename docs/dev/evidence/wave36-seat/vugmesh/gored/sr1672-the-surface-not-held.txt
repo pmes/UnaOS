@@ -1,0 +1,33 @@
+go-red sr1672-the-surface-not-held: volmesh_core/src/general_curved.rs
+- e.insert_constrained(p, surf)?
++ e.insert(p)?
+tests: -p volmesh_core --test seam --test mend --test sphere
+rc=101
+test mending_only_ever_raises ... FAILED
+thread 'mending_only_ever_raises' (16726) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:362:149:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.80s
+test a_flap_on_a_shared_face_is_raised_and_both_sides_keep_every_bit ... FAILED
+thread 'a_flap_on_a_shared_face_is_raised_and_both_sides_keep_every_bit' (16806) panicked at unaos/libs/cad/volmesh_core/tests/seam.rs:71:114:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+test ball_ends_domes_and_bands_mesh_on_their_true_spheres ... FAILED
+thread 'ball_ends_domes_and_bands_mesh_on_their_true_spheres' (16816) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:362:149:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+error: test failed, to rerun pass `-p volmesh_core --test mend`
+error: test failed, to rerun pass `-p volmesh_core --test seam`
+error: test failed, to rerun pass `-p volmesh_core --test sphere`
+error: 3 targets failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:362:149:
+lip wall 40: Undecidable: an exact predicate could not decide a configuration
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    mending_only_ever_raises
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.80s
+
+
+running 2 tests
+test a_flap_on_a_shared_face_is_raised_and_both_sides_keep_every_bit ... FAILED
+test a_flap_on_a_seam_is_raised_and_t
+restored byte for byte by sha256: True
