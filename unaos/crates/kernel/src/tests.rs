@@ -206,6 +206,25 @@ pub fn run(name: Option<&str>) -> usize {
     ran
 }
 
+/// INSTALLDEMOARM (SR10303): the typed words that write the boot volume, and what each writes where. Said where the person
+/// typed, before the first write.
+const SAYS: [(&str, &str); 2] = [
+    ("cardladder", "tests cardladder: makes the folder /BOOTTEST on the boot volume, writes test files in it, then removes it"),
+    ("fatlfn", "tests fatlfn: makes the folder /LFNTEST on the boot volume, writes test files in it and leaves it there; the next run replaces it"),
+];
+
+fn say_writes(args: &[&str], console: &mut Console) {
+    let Some(want) = args.first() else { return };
+    #[cfg(all(target_arch = "aarch64", feature = "desktop_firmware"))]
+    if crate::arch::sched::current_name() == Some("tests-fx") { return; } // said on the console it was typed on
+    for (n, line) in SAYS {
+        if (*want == n || *want == "all") && registered(n) {
+            console.println(line);
+            serial_println!("[tests] {}", line);
+        }
+    }
+}
+
 /// The `tests` shell verb: `tests` (usage and the list, runs nothing) · `tests all` · `tests <name>` · `tests list`.
 pub fn shell_verb(args: &[&str], console: &mut Console) {
     #[cfg(feature = "login")]
@@ -213,7 +232,7 @@ pub fn shell_verb(args: &[&str], console: &mut Console) {
         console.println("tests: refused — finish first-boot setup (root password, then create a user) before the desktop suite runs");
         return;
     }
-    #[cfg(all(target_arch = "aarch64", feature = "desktop_firmware"))] { if typed_child::hand(args, console) { return; } } ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_lumen(); ensure_netring3(); ensure_netclock(); crate::pwwire::ensure_tests(); // CONSOLEFIX (B365): `tests pwwire`, `tests notice`. LUMENBIN: `tests lumen`. NETRING3: `tests net` (merge10 fold). NETCLOCK/ARMNET (merge12 fold)
+    say_writes(args, console); #[cfg(all(target_arch = "aarch64", feature = "desktop_firmware"))] { if typed_child::hand(args, console) { return; } } ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_lumen(); ensure_netring3(); ensure_netclock(); crate::pwwire::ensure_tests(); // CONSOLEFIX (B365): `tests pwwire`, `tests notice`. LUMENBIN: `tests lumen`. NETRING3: `tests net` (merge10 fold). NETCLOCK/ARMNET (merge12 fold)
     ensure_ring3win(); ensure_ring3abi(); ensure_elfbss(); crate::smallfix3::ensure(); crate::smallfix4::ensure(); crate::smallfix5::ensure(); crate::smallfix6::ensure(); crate::smallfix7::ensure(); crate::shelltask::ensure_tests(); crate::serialdoor::ensure_tests(); crate::hidstall::ensure(); ensure_fpu(); #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))] { crate::video::cursor::cursorshape::ensure(); } /* CURSORSHAPE: the module is gated so (cursor.rs tail); ARMVIRT found the ungated call reds every aarch64 kernel without el0 */ // SHELLTASK (B458): `tests shelltask`. SMALLFIX3 (B416): `tests smallfix3`. RING3WIN, RING3ABI2 (merge12 fold)
     ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); crate::fs::filetype::ensure_tests(); #[cfg(target_arch = "x86_64")] crate::loaderstage::ensure_tests(); crate::soundopeners::ensure(); // LOADERSTALL (B490): `tests loader`. FILETYPE (B307): `tests filetype`.
     ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_usbnet(); ensure_kvblank8(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::wm::k2p::ensure_tests(); // K2P (B671): `tests k2p` — 200 synthetic reports through the input-to-photon carriers (`video/wm.rs` tail). LINE-NEUTRAL append, code before the comment. 

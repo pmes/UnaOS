@@ -6194,6 +6194,7 @@ pub fn fatlfn_witness_once() {
     // `tests-at-boot` writes nothing here at boot; it wrote its scratch folder on every `witness` boot. `tests fatlfn`.
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
+        serial_println!(":: FAT-LFN: -> SKIP reason=once-per-boot ::");
         return;
     }
     let fs = match mount() {
