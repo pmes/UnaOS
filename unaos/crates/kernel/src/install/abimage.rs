@@ -790,6 +790,9 @@ pub fn stage_from_in(src: &MountTable, vol: &str) -> Result<Staged, &'static str
 
 /// The pane's Remove on a set-aside image: [`unstage`] (`KERNEL.NEW`, the records and the sidecar go).
 pub fn remove_set_aside() -> Result<(), &'static str> {
+    #[cfg(feature = "login")]
+    let r = crate::fs::users::admin_authority("unstage").and_then(|()| unstage()); // review R1 (SR10298): it picks the next boot's kernel
+    #[cfg(not(feature = "login"))]
     let r = unstage();
     match r {
         Ok(()) => serial_println!("[update] ui remove -> removed"),

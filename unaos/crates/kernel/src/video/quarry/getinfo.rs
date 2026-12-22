@@ -9,9 +9,10 @@
 //! the right-click menu (`Get Info`), the `i` key, or Cmd-I (`Action::GetInfo`); Esc or any press dismisses.
 //! A volume without typed attributes (FAT) says so. Read-only: the edit is the column's (`attrcols`).
 
+use crate::fs::pathauth::Actor;
 use super::*;
 use crate::fs::attrfacts as af;
-use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
+use crate::fs::vfs::VfsError;
 use core::sync::atomic::AtomicBool;
 
 struct Panel {
@@ -44,20 +45,28 @@ pub fn dismiss() {
     UP.store(false, Ordering::Release);
 }
 
+/// `path` as the person at the glass sees it, or why not.
+fn look(path: &str) -> Result<(Actor, crate::fs::vfs::Stat), &'static str> {
+    let a = Actor::person().map_err(|w| w.clause())?;
+    let st = a.stat(path).map_err(|e| a.why(path, &e))?;
+    Ok((a, st))
+}
+
 /// Open the inspector for `path` (no Quarry lock held). Prints `[getinfo] path=… attrs=<n>` and one line per row.
 pub fn open(path: &str) {
-    let mt = crate::shell::vfs_mount_table();
-    let st = match mt.stat(path) {
-        Ok(s) => s,
-        Err(e) => {
-            serial_println!("[getinfo] path={} refused={:?}", path, e);
+    // QUARRYPRINCIPAL C5 (SR10298): as the person
+    let (mt, st) = match look(path) {
+        Ok(t) => t,
+        Err(why) => {
+            serial_println!("[getinfo] path={} refused={}", path, why);
+            super::ops::say(crate::fs::pathauth::says(&pathauth_core::NO_INFO, &super::leaf(path), why));
             return;
         }
     };
     let kind = if matches!(st.kind, NodeKind::Dir) { "folder" } else { "file" };
     let when = st.mtime.map(stamp).unwrap_or_else(|| String::from("-")); // CLOCKPAINTERS (B719): the panel's dates are the locale's
     let head = alloc::format!("{}  {} bytes  modified {}", kind, st.size, when);
-    let (mut rows, note) = match af::info_rows(&mt, path) {
+    let (mut rows, note) = match mt.info_rows(path) {
         Ok(r) => (r, None),
         Err(VfsError::Unsupported) => (Vec::new(), Some("this volume carries no typed attributes (FAT)")),
         Err(_) => (Vec::new(), Some("attributes unreadable")),
@@ -72,7 +81,6 @@ pub fn open(path: &str) {
     for r in rows.iter() {
         serial_println!("[getinfo]   {} ({}) = {} changed={}", r.key, r.ty, r.val, r.when.map(af::fmt_when).unwrap_or_else(|| String::from("-")));
     }
-    let _ = KERNEL_PRINCIPAL;
     *PANEL.lock() = Some(Panel { path: String::from(path), head, rows, note, versions: None, refused: Vec::new() });
     UP.store(true, Ordering::Release);
 }
@@ -125,15 +133,15 @@ pub(super) fn paint(m: &Model, px: &mut [u32]) {
 
 /// QUARRYVERSIONS (B732): open the inspector on the versions of the FILE at `path` (no Quarry lock held).
 pub fn open_versions(path: &str) {
-    let mt = crate::shell::vfs_mount_table();
-    let st = match mt.stat(path) {
-        Ok(s) if !matches!(s.kind, NodeKind::Dir) => s,
+    let st = match look(path) {
+        Ok((_, s)) if !matches!(s.kind, NodeKind::Dir) => s,
         Ok(_) => {
             serial_println!("[quarry] versions path={} refused=folder", path);
             return;
         }
-        Err(e) => {
-            serial_println!("[quarry] versions path={} refused={:?}", path, e);
+        Err(why) => {
+            serial_println!("[quarry] versions path={} refused={}", path, why);
+            super::ops::say(crate::fs::pathauth::says(&pathauth_core::NO_INFO, &super::leaf(path), why));
             return;
         }
     };
@@ -260,4 +268,10 @@ fn paint_versions(m: &Model, px: &mut [u32], p: &Panel, v: &[(u64, u64, u64)]) {
             text(px, g, bx + PAD(), top + g.ts, label.as_bytes(), (bx + bw).min(clip), if off { theme::text_disabled() } else { theme::text_primary() });
         }
     }
+}
+
+/// `tests glassauth`: does Get Info have anything to show for `path`?
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_look(path: &str) -> bool {
+    look(path).is_ok()
 }

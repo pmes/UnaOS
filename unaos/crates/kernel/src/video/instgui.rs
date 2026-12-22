@@ -720,6 +720,19 @@ fn repaint() {
     }
 }
 
+/// QUARRYPRINCIPAL review R1 (SR10298): both writes of this window are the administrator's, asked at the press that would
+/// write. Refused: the Done screen says nothing was written and the wire line names the reason. A machine with no
+/// administrator yet (the installer's own boot) goes ahead.
+fn admin_go() -> bool {
+    #[cfg(feature = "login")]
+    if crate::fs::users::admin_authority("install-window").is_err() {
+        *STATE.lock() = State::Done(false);
+        repaint();
+        return false;
+    }
+    true
+}
+
 // ------------------------------------------------------------------- verbs --
 
 /// Open the installer window (called from `desktop_uefi::activate` when the `instgui`
@@ -1030,6 +1043,9 @@ pub fn consume_key(c: u8) -> bool {
                 repaint();
                 return true;
             };
+            if !admin_go() {
+                return true;
+            }
             *STATE.lock() = State::Running;
             repaint();
             crate::census_println!(
@@ -1113,6 +1129,9 @@ pub fn consume_key(c: u8) -> bool {
                 );
                 *STATE.lock() = State::Census;
                 repaint();
+                return true;
+            }
+            if !admin_go() {
                 return true;
             }
             *STATE.lock() = State::Running;

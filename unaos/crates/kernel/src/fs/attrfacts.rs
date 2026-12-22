@@ -408,7 +408,7 @@ pub fn selftest() {
     }
     // 2 — Quarry's columns.
     #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-    let cols: Result<usize, String> = crate::video::quarry::live::attrcols::selftest_columns(&mt, dir);
+    let cols: Result<usize, String> = crate::video::quarry::live::attrcols::selftest_columns(&crate::fs::pathauth::Actor::kernel(), dir);
     #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     let cols: Result<usize, String> = Err(String::from("skip(no quarry in this build)"));
     // 3 — edit in place: doc:title, then una:type re-routing the opener.

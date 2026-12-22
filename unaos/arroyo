@@ -9490,6 +9490,7 @@ BRACEPY
     local _krc=0
     check_kernel_cfg || _krc=1
     bash "$WORKSPACE_DIR/scripts/genetfs-gate.sh" || _krc=1   # PATHAUTH3 (SR10269): no image line carries the principal-free /fs routes
+    bash "$WORKSPACE_DIR/scripts/glassauth-gate.sh" || _krc=1 # QUARRYPRINCIPAL (SR10298): the desktop and the shell reach files as the person
 
     # GATE-USER: the ring-3 crates, per arch, AFTER the kernel legs. Ordering is deliberate — the kernel
     # is what most edits touch, so its diagnostics stay at the top of the scrollback; and a userspace stub
@@ -15171,7 +15172,7 @@ jobs_image() {
 # plants GATEREVIEW's table proved each gate catches) in a scratch copy of the tree, runs that gate through
 # `_gates_one` there, and needs a non-zero rc whose log names the plant. Witness (host):
 #   GATEPATH selftest: plants=<n> caught=<n> -> PASS
-GATES_SET="charter:unaos/scripts/charter-check.sh arch:unaos/scripts/arch-check.py attrkeys:unaos/scripts/attrkeys-check.py status:tools/status-check.py prefs:tools/prefs-schema-check.py appearance:unaos/scripts/appearance-check.py deps:tools/deps-audit/run.py knob:unaos/scripts/knob-hygiene.sh verbs:unaos/scripts/verb-roots.sh banner:unaos/scripts/banner-cert.sh k8reach:unaos/scripts/k8-reach.py sanity:unaos/scripts/sanity-legs.py image-line:unaos/scripts/knob-parity.sh knob-parity-orin:unaos/scripts/knob-parity.sh knob-parity-pi:unaos/scripts/knob-parity.sh mbench-selftest:unaos/scripts/mbench.py specscore:unaos/scripts/orin-specscore.py blueprint:unaos/scripts/blueprint-check.py nonet:unaos/scripts/nonet-check.py nonetreach:unaos/scripts/nonet-reach.py neutral:tools/neutral-check.py firmware:tools/firmware-census.py locktype:unaos/scripts/lock-type.py oneface:unaos/scripts/oneface-check.py kernelwall:unaos/scripts/kernelwall-check.py knob-parity-zenbook:unaos/scripts/knob-parity.sh speccov:unaos/scripts/spec-coverage.sh"
+GATES_SET="glassauth:unaos/scripts/glassauth-gate.sh charter:unaos/scripts/charter-check.sh arch:unaos/scripts/arch-check.py attrkeys:unaos/scripts/attrkeys-check.py status:tools/status-check.py prefs:tools/prefs-schema-check.py appearance:unaos/scripts/appearance-check.py deps:tools/deps-audit/run.py knob:unaos/scripts/knob-hygiene.sh verbs:unaos/scripts/verb-roots.sh banner:unaos/scripts/banner-cert.sh k8reach:unaos/scripts/k8-reach.py sanity:unaos/scripts/sanity-legs.py image-line:unaos/scripts/knob-parity.sh knob-parity-orin:unaos/scripts/knob-parity.sh knob-parity-pi:unaos/scripts/knob-parity.sh mbench-selftest:unaos/scripts/mbench.py specscore:unaos/scripts/orin-specscore.py blueprint:unaos/scripts/blueprint-check.py nonet:unaos/scripts/nonet-check.py nonetreach:unaos/scripts/nonet-reach.py neutral:tools/neutral-check.py firmware:tools/firmware-census.py locktype:unaos/scripts/lock-type.py oneface:unaos/scripts/oneface-check.py kernelwall:unaos/scripts/kernelwall-check.py knob-parity-zenbook:unaos/scripts/knob-parity.sh speccov:unaos/scripts/spec-coverage.sh"
 # NEUTRAL (SR166 GATENEUTRAL, BP-shape-4, R16): no board name (orin/rmbp/pi4/jetson/tegra word parts) in an identifier or a
 # string of a shared kernel file (crates/kernel/src minus arch/); comments, `feature = "…"` gates, arch board-module paths
 # and ledger/round citations excepted; the ruled exceptions are tools/neutral.allow, one row + reason each, shrink-only.
@@ -15206,6 +15207,8 @@ GATES_SET="charter:unaos/scripts/charter-check.sh arch:unaos/scripts/arch-check.
 # `mbench --self-test` was reachable only through `check`'s GATE-HOSTTESTS (behind the cargo legs) and
 # `orin-specscore.py` through NOTHING — `grep -c orin-specscore unaos/arroyo` was 0. Both write their fixtures
 # through tempfile, so TMPDIR is pinned into the tree's own target/ (LAWS: never /tmp on this bench).
+# GLASSAUTH (LEDGER SR10298): every road in video/**, shell.rs and drivers/hda_play.rs that carries the kernel's authority to a
+# file is a counted row, with its reason, of scripts/glassauth-allow.txt; everything else goes through fs::pathauth::Actor.
 _gates_one() { # $1 = repo root, $2 = gate name, $3 = log; prints the summary line, returns the gate's rc
     local R="$1" n="$2" log="$3" p rc=0 e
     p="$(printf '%s\n' $GATES_SET | awk -F: -v n="$n" '$1==n{print $2}')"
@@ -15239,6 +15242,7 @@ _gates_one() { # $1 = repo root, $2 = gate name, $3 = log; prints the summary li
 _gates_plant() { # $1 = scratch repo root, $2 = gate: plants the defect, prints the token its log must name
     local C="$1" K="$1/unaos/crates/kernel/src"
     case "$2" in
+        glassauth)  printf '//! CHARTER: Kernel — owed\nuse crate::shell::vfs_mount_table as t;\nuse crate::fs::attrsys::*;\npub fn p(x: &str) { let _ = t().read(x, 0, 1); let _ = vfs_mount_table(); }\n' > "$K/video/zz_gateplant_glassauth.rs"; echo zz_gateplant_glassauth ;; # GLASSAUTH (SR10298): an aliased table, a glob import and a direct call
         charter)    printf '//! CHARTER: Kernel — owed\npub fn p(h: &str) -> alloc::string::String { alloc::format!("{}.Recents", h) }\n' > "$K/video/zz_gateplant_charter.rs"; echo Recents ;;
         arch)       printf '//! CHARTER: Kernel — owed\npub fn p(home: &str) -> alloc::string::String { alloc::format!("{home}/.zzgateplant") }\n' > "$K/video/zz_gateplant_arch.rs"; echo zzgateplant ;;
         attrkeys)   printf 'pub const P: &str = "media:zzgateplant";\n' > "$K/video/zz_gateplant_attr.rs"; echo zzgateplant ;;

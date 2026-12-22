@@ -1,0 +1,11 @@
+x86 QEMU, native root, c215aae7c, 2026-12-22 (qemu-s1grn): hung before tests pathauth on the disk registry lock (QUEUE AHCIREGLOCK); stopped by hand; judged nothing. First and last lock lines:
+
+[lock] held-too-long name=unafs.rs:567 at=unafs.rs:794 by=16@cpu5 ms=65 released=1
+[lock] spin-wait name=unafs.rs:567 at=unafs.rs:794 waiter=16@cpu5 on=29@cpu4 ms=23
+[lock] held-too-long name=block.rs:2715 at=block.rs:2723 by=43@cpu4 ms=43167 waiters=3
+[lock] held-too-long name=unafs.rs:567 at=unafs.rs:794 by=44@cpu4 ms=43165 waiters=0
+...
+[lock] held-too-long name=block.rs:2715 at=block.rs:2723 by=43@cpu4 ms=523410 waiters=3
+[lock] held-too-long name=unafs.rs:567 at=unafs.rs:794 by=44@cpu4 ms=523408 waiters=0
+[lock] spin-wait name=block.rs:2715 at=block.rs:2891 waiter=18@cpu1 on=43@cpu4 ms=520393
+[lock] spin-wait name=block.rs:2715 at=block.rs:2723 waiter=16@cpu5 on=43@cpu4 ms=482495

@@ -80,7 +80,7 @@ pub fn info_lines(path: &str) -> Vec<String> {
     if name.contains('/') || !prefs_core::files::valid_domain(name) {
         return Vec::new();
     }
-    let mt = crate::shell::vfs_mount_table();
+    let Ok(mt) = crate::fs::pathauth::Actor::person() else { return Vec::new() }; // QUARRYPRINCIPAL C5 (SR10298): as the person
     let Ok(st) = mt.stat(path) else { return Vec::new() };
     let Some(text) = mt.read(path, 0, (st.size as usize).min(64 * 1024)).ok().and_then(|b| String::from_utf8(b).ok()) else {
         return Vec::new();

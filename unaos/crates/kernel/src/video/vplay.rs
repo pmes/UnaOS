@@ -44,6 +44,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use crate::fs::pathauth::Actor;
 use demux_core::{colour::Colour, Codec, Demuxer};
 use timeline_core::face::perform::Plan; // STRIAUNITEDK (SR10259): what a face performs after an answer, the core's
 
@@ -131,8 +132,12 @@ fn facts_of(d: &Demuxer) -> Option<Facts> {
 
 /// The whole file (the demuxer takes the bytes). I/O: a job's, never the router's.
 pub(crate) fn read_all(path: &str) -> Result<Vec<u8>, String> {
-    let mt = crate::shell::vfs_mount_table();
-    let st = mt.stat(path).map_err(|e| alloc::format!("stat: {:?}", e))?;
+    read_all_as(&Actor::kernel(), path) // the machine's own fixtures (`player.rs`); every road a person starts passes its handle
+}
+
+/// [`read_all`] as `mt`'s principal (QUARRYPRINCIPAL C4, SR10298).
+pub(crate) fn read_all_as(mt: &Actor, path: &str) -> Result<Vec<u8>, String> {
+    let st = mt.stat(path).map_err(|e| String::from(mt.why(path, &e)))?;
     if st.size > FILE_CAP {
         return Err(alloc::format!("file {} bytes over the {} cap", st.size, FILE_CAP));
     }
@@ -140,7 +145,7 @@ pub(crate) fn read_all(path: &str) -> Result<Vec<u8>, String> {
     out.try_reserve_exact(st.size as usize).map_err(|_| String::from("out of memory"))?;
     while (out.len() as u64) < st.size {
         let want = ((st.size - out.len() as u64) as usize).min(256 * 1024);
-        let got = mt.read(path, out.len() as u64, want).map_err(|e| alloc::format!("read: {:?}", e))?;
+        let got = mt.read(path, out.len() as u64, want).map_err(|e| String::from(mt.why(path, &e)))?;
         if got.is_empty() {
             break;
         }
@@ -362,6 +367,8 @@ fn blit_place(dst: &mut [u32], stride: usize, x: usize, y: usize, bw: usize, bh:
 
 struct Job {
     jid: u32,
+    /// Who plays (QUARRYPRINCIPAL C4, SR10298): every read of the job is this principal's. `Err`: nobody was at the glass.
+    who: Result<Actor, String>,
     path: String,
     facts: Option<Facts>,
     queue: VecDeque<Frame>,
@@ -446,13 +453,30 @@ pub fn start(path: &str) -> u32 {
     start_at(path, 0)
 }
 
+/// [`start`] as `a`'s principal (the export's own handle).
+pub fn start_as(a: &Actor, path: &str) -> u32 {
+    start_who(Ok(a.again()), path, 0)
+}
+
+/// The live job's handle: the principal its file was opened as.
+pub(crate) fn job_actor() -> Result<Actor, String> {
+    match JOB.lock().as_ref() {
+        Some(j) => j.who.as_ref().map(Actor::again).map_err(|e| e.clone()),
+        None => Actor::at_glass(),
+    }
+}
+
 /// VPLAYAUDIO (B475): **start playing `path`'s pictures at `ms`** — the job seeks to the last keyframe at or before
 /// it (`Demuxer::seek`, the container's own table), decodes the frames before `ms` without queueing them, and the
 /// clock starts at `ms`.
 pub fn start_at(path: &str, ms: u64) -> u32 {
+    start_who(Actor::at_glass(), path, ms)
+}
+
+fn start_who(who: Result<Actor, String>, path: &str, ms: u64) -> u32 {
     stop();
     let jid = GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-    *JOB.lock() = Some(Job { jid, path: String::from(path), facts: None, queue: VecDeque::new(), decoded: 0, err: None, eos: false, sound: None, seek_ms: ms, sched: JobSched::Pending });
+    *JOB.lock() = Some(Job { jid, who, path: String::from(path), facts: None, queue: VecDeque::new(), decoded: 0, err: None, eos: false, sound: None, seek_ms: ms, sched: JobSched::Pending });
     let t = now();
     *PLAY.lock() = Play { open_ms: t, wall_ms: t, media_ms: ms, ..Play::new() }; knobs_latch(); shuttle_latch(path); // STRIAKSHUTTLE (SR9061): the shuttle rate this job plays at (file tail). KERNELSCALEONEARM (rmbp-ledger B980): the `vid` queue depth and filter apply from this job start (file tail)
     PAUSED.store(false, Ordering::Release);
@@ -580,8 +604,8 @@ pub fn first_frame_into(dst: &mut [u32], w: usize, vh: usize) -> bool {
 fn job_task(arg: usize) {
     let jid = arg as u32;
     let paint = stack_paint();
-    let (path, seek_ms) = match JOB.lock().as_ref() {
-        Some(j) if j.jid == jid => (j.path.clone(), j.seek_ms),
+    let (path, seek_ms, who) = match JOB.lock().as_ref() {
+        Some(j) if j.jid == jid => (j.path.clone(), j.seek_ms, j.who.as_ref().map(Actor::again).map_err(|e| e.clone())),
         _ => return job_exit(jid, paint, "superseded", 0, 0),
     };
     serial_println!("[vplay] job run jid={} cpu={} wait_ms={}", jid, crate::arch::percpu::this_cpu().cpu_index, now().saturating_sub(SPAWN_MS.load(Ordering::Acquire)));
@@ -590,7 +614,7 @@ fn job_task(arg: usize) {
             j.err = Some(e);
         }
     };
-    let bytes = match read_all(&path) {
+    let bytes = match who.and_then(|a| read_all_as(&a, &path)) {
         Ok(b) => b,
         Err(e) => {
             fail(e);
@@ -785,8 +809,8 @@ const SHARE_WAIT_MS: u64 = 3_000;
 
 /// `play-dec`'s last door: a Matroska/WebM file `audio_core` does not sniff, opened with no picture job — one read,
 /// the same `open_demuxed`. `None` for anything else (the play is refused by audio_core's own reason).
-pub fn container_audio(path: &str) -> Option<Box<dyn audio_core::Source>> {
-    let bytes = read_all(path).ok()?;
+pub fn container_audio(a: &Actor, path: &str) -> Option<Box<dyn audio_core::Source>> {
+    let bytes = read_all_as(a, path).ok()?;
     if demux_core::probe(&bytes) != Some(demux_core::Format::Matroska) {
         return None;
     }
@@ -797,6 +821,7 @@ pub fn container_audio(path: &str) -> Option<Box<dyn audio_core::Source>> {
 
 struct Poster {
     jid: u32,
+    who: Result<Actor, String>,
     path: String,
     facts: Option<Facts>,
     frame: Option<Frame>,
@@ -813,7 +838,8 @@ static POSTER_FRESH: AtomicBool = AtomicBool::new(false);
 pub fn poster(path: &str, dst: &mut [u32], stride: usize, x: usize, y: usize, bw: usize, bh: usize) -> Option<(Option<Facts>, Option<String>, bool)> {
     {
         let g = POSTER.lock();
-        if let Some(p) = g.as_ref().filter(|p| p.path == path) {
+        if let Some(p) = g.as_ref().filter(|p| p.path == path && p.who.as_ref().is_ok_and(|a| !a.ended())) { // QUARRYPRINCIPAL C4 (SR10298): the next person asks again
+
             if !p.done {
                 return None;
             }
@@ -822,7 +848,7 @@ pub fn poster(path: &str, dst: &mut [u32], stride: usize, x: usize, y: usize, bw
         }
     }
     let jid = POSTER_GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-    *POSTER.lock() = Some(Poster { jid, path: String::from(path), facts: None, frame: None, err: None, done: false });
+    *POSTER.lock() = Some(Poster { jid, who: Actor::at_glass(), path: String::from(path), facts: None, frame: None, err: None, done: false });
     spawn("vposter", poster_task, jid, path);
     None
 }
@@ -835,10 +861,10 @@ pub fn poster_fresh() -> bool {
 fn poster_task(arg: usize) {
     let jid = arg as u32;
     let paint = stack_paint();
-    let Some(path) = POSTER.lock().as_ref().filter(|p| p.jid == jid).map(|p| p.path.clone()) else { return };
+    let Some((path, who)) = POSTER.lock().as_ref().filter(|p| p.jid == jid).map(|p| (p.path.clone(), p.who.as_ref().map(Actor::again).map_err(|e| e.clone()))) else { return };
     let t0 = now();
     let r: Result<(Option<Facts>, Option<Frame>), String> = (|| {
-        let mut d = Demuxer::open(read_all(&path)?).map_err(|e| alloc::format!("{}", e))?;
+        let mut d = Demuxer::open(read_all_as(&who?, &path)?).map_err(|e| alloc::format!("{}", e))?;
         open_colour(&mut d, false); let vt = d.video_track().cloned().ok_or_else(|| String::from("no video track"))?;
         let f = facts_of(&d);
         let mut pic = Pic::new(&vt)?;
@@ -1007,14 +1033,14 @@ pub fn shown() -> Vec<(i64, u32)> {
 fn edl_task(arg: usize) {
     let jid = arg as u32;
     let paint = stack_paint();
-    let (path, seek_ms) = match JOB.lock().as_ref() {
-        Some(j) if j.jid == jid => (j.path.clone(), j.seek_ms),
+    let (path, seek_ms, who) = match JOB.lock().as_ref() {
+        Some(j) if j.jid == jid => (j.path.clone(), j.seek_ms, j.who.as_ref().map(Actor::again).map_err(|e| e.clone())),
         _ => return job_exit(jid, paint, "superseded", 0, 0),
     };
     serial_println!("[vplay] job run jid={} cpu={} wait_ms={} mode=edl", jid, crate::arch::percpu::this_cpu().cpu_index, now().saturating_sub(SPAWN_MS.load(Ordering::Acquire)));
     *NLE.lock() = None;
     let mut rep = EdlReport::default();
-    let r = edl_run(jid, &path, seek_ms, &mut rep); snd::close(&mut rep); let r = super::export::finish(jid, r); // NLE6EXPORT (rmbp-ledger B959): an Encode job's MP4 muxed and written once its sound closed (video/export.rs). NLE6MIXAUDIO (rmbp-ledger B953): every source closed, on every path (file tail)
+    let r = who.map_err(|e| ("read-refused", Some(e))).and_then(|a| edl_run(&a, jid, &path, seek_ms, &mut rep)); snd::close(&mut rep); let r = super::export::finish(jid, r); // NLE6EXPORT (rmbp-ledger B959): an Encode job's MP4 muxed and written once its sound closed (video/export.rs). NLE6MIXAUDIO (rmbp-ledger B953): every source closed, on every path (file tail)
     serial_println!(
         "[nle] job exit frames={} seeks={} runup={} gaps={} mixed={} mix_seeks={} refused={} mix_us_max={} swaps={} standin={}",
         rep.frames, rep.seeks, rep.runup, rep.gaps, rep.mixed, rep.mix_seeks, rep.mix_refused, rep.mix_us_max, rep.swaps, rep.stand_in_frames
@@ -1041,20 +1067,19 @@ fn edl_task(arg: usize) {
 
 /// The EDL job's body (see the section head). `Err((why, reason))`: `reason` is the Player's info line, `None` when the
 /// job was superseded.
-fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<(), (&'static str, Option<String>)> {
+fn edl_run(mt: &Actor, jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<(), (&'static str, Option<String>)> {
     use timeline_core::Kind;
-    let bytes = read_all(path).map_err(|e| ("read-refused", Some(e)))?;
+    let bytes = read_all_as(mt, path).map_err(|e| ("read-refused", Some(e)))?;
     let text = core::str::from_utf8(&bytes).map_err(|_| ("edl-refused", Some(String::from("the EDL is not UTF-8 text"))))?;
     let st = timeline_core::editor::EditorState::open(text, 25).map_err(|e| ("edl-refused", Some(alloc::format!("edl: {}", e))))?; let st = edit_seed(jid, path, st); // NLE6KEYS (rmbp-ledger B961): the Player's one editor state survives the job's restarts (file tail)
     let tl = &st.timeline;
     let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
-    let mt = crate::shell::vfs_mount_table();
     speed_note(tl); let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: Vec::new(), seqs: Vec::new() }; // STRIAKSPEED (SR9012): a rated clip plays (video through src_at, audio at the effective rate); the SR829 refusal is gone, and with it STRIAKFREEZE's (SR9008) narrowed `rated_unheld` refusal // STRIAKTITLE (LEDGER SR9009): the titles beside the reels // STRIAKSEQ (LEDGER SR9065): none opened yet (file tail)
     for s in &tl.sources {
         if let Some(t) = &s.title { reels.titles.push((s.id, t.clone(), timeline_core::view::title_look(tl, s.id))); continue; } let Some(rp) = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| mt.stat(p).is_ok()) else { // STRIAKTITLE (LEDGER SR9009): a title is no file: drawn by `title_card` (file tail)
-            if seq_open(&mut reels, dir, s)? { continue; } return Err(("reel-missing", Some(alloc::format!("no file for reel {} beside the EDL ({}/{}.MP4|.WEBM|.MKV|.WAV)", s.reel, dir, s.reel)))); // STRIAKSEQ (LEDGER SR9065): no movie file, a reel directory of numbered frames (file tail)
+            if seq_open(mt, &mut reels, dir, s)? { continue; } return Err(("reel-missing", Some(alloc::format!("no file for reel {} beside the EDL ({}/{}.MP4|.WEBM|.MKV|.WAV)", s.reel, dir, s.reel)))); // STRIAKSEQ (LEDGER SR9065): no movie file, a reel directory of numbered frames (file tail)
         };
-        let mut d = { let b = read_all(&rp).map_err(|e| ("read-refused", Some(e)))?; if demux_core::wav::is_wav(&b) { Demuxer::open_wav(b) } else { Demuxer::open(b) } }.map_err(|e| ("demux-refused", Some(alloc::format!("{}: {}", rp, e))))?; // STRIAWAVVALIDBITSNEXT (SR982): a WAV reel by its own door, the host editor's Media::open rule (Demuxer::open stays WAV-blind); snd plays its PCM track
+        let mut d = { let b = read_all_as(mt, &rp).map_err(|e| ("read-refused", Some(e)))?; if demux_core::wav::is_wav(&b) { Demuxer::open_wav(b) } else { Demuxer::open(b) } }.map_err(|e| ("demux-refused", Some(alloc::format!("{}: {}", rp, e))))?; // STRIAWAVVALIDBITSNEXT (SR982): a WAV reel by its own door, the host editor's Media::open rule (Demuxer::open stays WAV-blind); snd plays its PCM track
         open_colour(&mut d, true); let v = d.video_track().and_then(|t| d.track_index(t.id).map(|i| (i, t.clone()))).map(|(i, t)| (i, t, origin(&d, i)));
         let a = d.audio_track().and_then(|t| d.track_index(t.id)).map(|i| (i, origin(&d, i)));
         serial_println!(
@@ -2378,7 +2403,7 @@ pub fn edl_stem(path: &str) -> &str {
 /// export.rs `write_file`; the bytes written, or `refused(<why>)`.
 fn edit_save(path: &str, tl: &timeline_core::Timeline) -> String {
     match timeline_core::edl::write(tl, edl_stem(path)) {
-        Ok(text) => match super::export::write_file(path, text.as_bytes()) {
+        Ok(text) => match job_actor().and_then(|a| super::export::write_file(&a, path, text.as_bytes())) {
             Ok(n) => alloc::format!("{}", n),
             Err(e) => alloc::format!("refused({})", e),
         },
@@ -4330,6 +4355,8 @@ fn peaks_open(reels: &Reels, src: timeline_core::SourceId, room: u64) -> Result<
 /// One sequence reel: its directory, the pattern `<width digits><suffix>`, the file numbers `first..=last` and the
 /// upright size of its first file.
 struct SeqReel {
+    /// The job's principal (QUARRYPRINCIPAL C4, SR10298).
+    who: Actor,
     id: timeline_core::SourceId,
     dir: String,
     width: usize,
@@ -4367,9 +4394,8 @@ impl Reels {
 /// Open source `s` as a sequence reel from `<dir>/<REEL>/`: `Ok(false)` when there is no such directory (the caller's
 /// `reel-missing` stands). Refused by name: no frame file, an EDL length past the files (`seq-length`), a first file that
 /// is not its suffix's format or does not decode.
-fn seq_open(reels: &mut Reels, dir: &str, s: &timeline_core::Source) -> Result<bool, (&'static str, Option<String>)> {
+fn seq_open(mt: &Actor, reels: &mut Reels, dir: &str, s: &timeline_core::Source) -> Result<bool, (&'static str, Option<String>)> {
     let sd = alloc::format!("{}/{}", dir, s.reel);
-    let mt = crate::shell::vfs_mount_table();
     let Ok(ents) = mt.read_dir(&sd) else { return Ok(false) };
     let names: Vec<&str> = ents.iter().filter(|e| matches!(e.kind, crate::fs::vfs::NodeKind::File)).map(|e| e.name.as_str()).collect();
     let Some((width, suffix)) = timeline_core::seq::dir_shape(names.iter().copied()) else {
@@ -4382,12 +4408,12 @@ fn seq_open(reels: &mut Reels, dir: &str, s: &timeline_core::Source) -> Result<b
     if first == u64::MAX {
         return Err(("seq-refused", Some(alloc::format!("reel {}: no frame file in {}/", s.reel, sd))));
     }
-    let mut q = SeqReel { id: s.id, dir: sd, width, suffix, first, last, w: 0, h: 0, hold: false, bad: crate::sync::Mutex::new(Vec::new()), rate: timeline_core::seq::rate_tick(timeline_core::seq::source_rate(s), reels.tb).map_err(|()| ("seq-rate", Some(alloc::format!("reel {}: its rate is too fine for the timeline's tick", s.reel))))? }; // STRIAKSEQHOLD (LEDGER SR9176): hold off until the model's `seq_holes` folds (NLE-SEQ-KERNEL-HOLDFIELD) (file tail); STRIAKSEQRATE (LEDGER SR9125): the source's rate folded on the tick (file tail)
+    let mut q = SeqReel { who: mt.again(), id: s.id, dir: sd, width, suffix, first, last, w: 0, h: 0, hold: false, bad: crate::sync::Mutex::new(Vec::new()), rate: timeline_core::seq::rate_tick(timeline_core::seq::source_rate(s), reels.tb).map_err(|()| ("seq-rate", Some(alloc::format!("reel {}: its rate is too fine for the timeline's tick", s.reel))))? }; // STRIAKSEQHOLD (LEDGER SR9176): hold off until the model's `seq_holes` folds (NLE-SEQ-KERNEL-HOLDFIELD) (file tail); STRIAKSEQRATE (LEDGER SR9125): the source's rate folded on the tick (file tail)
     if s.duration > q.ticks() { // STRIAKSEQRATE (LEDGER SR9125): ticks at the reel's rate (file tail)
         return Err(("seq-length", Some(alloc::format!("reel {}: the EDL says {} ticks, {}/ holds files {}..={} ({}; a sequence plays one file a tick{})", s.reel, s.duration, q.dir, first, last, q.len(), q.rate.map(|_| alloc::format!(", at{} {} ticks", seq_rate_note(&q), q.ticks())).unwrap_or_default())))); // STRIAKSEQRATE (LEDGER SR9125): the rate it plays at, when set (file tail)
     }
     let p = q.path(first);
-    let bytes = read_all(&p).map_err(|e| ("read-refused", Some(alloc::format!("{}: {}", p, e))))?;
+    let bytes = read_all_as(mt, &p).map_err(|e| ("read-refused", Some(alloc::format!("{}: {}", p, e))))?;
     let (fmt, name) = timeline_core::seq::format(&q.suffix).ok_or_else(|| ("seq-refused", Some(alloc::format!("{}: not a sequence frame format", p))))?;
     if pixel_core::sniff(&bytes) != Some(fmt) {
         return Err(("seq-refused", Some(alloc::format!("{}: not a {} file", p, name))));
@@ -4437,8 +4463,8 @@ static SEQ_KEPT: crate::sync::Mutex<Vec<(String, timeline_core::seq::Kept<Vec<u3
 static SEQ_KEPT_LOW: AtomicBool = AtomicBool::new(false);
 
 /// The file at `p`: `(present, stamp)` from ONE stat; the stamp is `None` when the file is gone or its medium keeps no mtime.
-fn seq_stamp(p: &str) -> (bool, Option<(u64, u64)>) {
-    match crate::shell::vfs_mount_table().stat(p) {
+fn seq_stamp(a: &Actor, p: &str) -> (bool, Option<(u64, u64)>) {
+    match a.stat(p) {
         Ok(st) => (true, st.mtime.map(|m| (st.size, m))),
         Err(_) => (false, None),
     }
@@ -5128,7 +5154,7 @@ fn edit_unchanged(line: String) {
 /// File number `n` of reel `q` as the Player tries it after `tries` failures: `n` under refuse, else timeline_core's hold pick
 /// over present files not in the reel's bad set (`seq::hold_next`, STRIAKSEQHOLDDECODE SR9188); `None`: give up.
 fn seq_hold_pick(q: &SeqReel, n: u64, tries: usize) -> Option<u64> {
-    let m = timeline_core::seq::hold_next(n, q.first, q.last, q.hold, tries, |m| seq_stamp(&q.path(m)).0, |m| q.bad.lock().contains(&m))?;
+    let m = timeline_core::seq::hold_next(n, q.first, q.last, q.hold, tries, |m| seq_stamp(&q.who, &q.path(m)).0, |m| q.bad.lock().contains(&m))?;
     if m != n {
         serial_println!("[nle] seq hold reel {} frame {} -> {}", q.id.0, n, m);
     }
@@ -5226,14 +5252,14 @@ fn seq_hold_frame(q: &SeqReel, id: timeline_core::SourceId, n0: u64) -> Result<(
 /// else the file read and decoded upright and kept; a file gone `seq-frame-missing`, else `read-refused` / `decode-refused`.
 fn seq_file_frame(q: &SeqReel, id: timeline_core::SourceId, n: u64) -> Result<(usize, usize, Px, Option<u32>), (&'static str, Option<String>)> {
     let p = q.path(n);
-    let (here, stamp) = seq_stamp(&p);
+    let (here, stamp) = seq_stamp(&q.who, &p);
     if let Some(f) = seq_kept_get(&q.dir, n, stamp) {
         return Ok(f);
     }
     if !here {
         return Err(("seq-frame-missing", Some(alloc::format!("reel {} frame {} missing ({})", id.0, n, p))));
     }
-    let bytes = read_all(&p).map_err(|e| ("read-refused", Some(alloc::format!("{}: {}", p, e))))?;
+    let bytes = read_all_as(&q.who, &p).map_err(|e| ("read-refused", Some(alloc::format!("{}: {}", p, e))))?;
     let img = timeline_core::seq::decode(&bytes).map_err(|e| ("decode-refused", Some(alloc::format!("reel {} frame {} ({}): {:?}", id.0, n, p, e))))?;
     Ok(seq_kept_put(&q.dir, n, stamp, img.width, img.height, pack(&img.rgba)))
 }

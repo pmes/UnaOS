@@ -931,8 +931,15 @@ fn open_file(path: &str, dir: bool) -> String {
         super::quarry::request_open();
         return alloc::format!("quarry (a folder; Quarry opens at its own start) path={}", path);
     }
-    let (mime, _) = crate::fs::filetype::type_of(path);
-    let (opener, _) = crate::fs::assoc::opener_for(path, &mime);
+    // QUARRYPRINCIPAL C4 (SR10298): what the file is, asked as the person
+    let asked = crate::fs::pathauth::Actor::person().map_err(|w| w.clause()).and_then(|a| match a.type_of(path).and_then(|(m, _)| a.opener_for(path, &m).map(|(o, _)| (m, o))) {
+        Ok(t) => Ok(t),
+        Err(e) => Err(a.why(path, &e)),
+    });
+    let (mime, opener) = match asked {
+        Ok(t) => t,
+        Err(why) => return crate::fs::pathauth::says(&pathauth_core::NOT_OPENED, &path.rsplit('/').next().unwrap_or(path), why),
+    };
     let eff = super::quarry::live::openers::effective(&opener, path);
     if eff == "none" {
         return alloc::format!("no opener type={} path={}", mime, path);

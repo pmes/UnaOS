@@ -92,7 +92,7 @@ const HEAD: usize = 4096;
 
 /// Read `path` whole (bounded by Facet's non-PNG cap) when the decoder takes its head.
 fn read_taken(path: &str) -> Option<Vec<u8>> {
-    let mt = crate::shell::vfs_mount_table();
+    let mt = crate::fs::pathauth::Actor::person().ok()?; // QUARRYPRINCIPAL C4 (SR10298): as the person
     let head = mt.read(path, 0, HEAD).ok()?;
     if !decoder().takes(&head) {
         return None;

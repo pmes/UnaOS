@@ -1,0 +1,10 @@
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4025c0 cr2=0x0 vma=none rip_vma=0x401000-0x4eb000 r-xp path=/apps/TCC.LNX syscall=1 write nsys=0
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4555d4 cr2=0x0 vma=none rip_vma=0x401000-0x45d000 r-xp path=/apps/RUST.LNX syscall=1 write nsys=0
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4c96a0 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=1 write nsys=0
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4c96a0 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=1 write nsys=0
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x401008 cr2=0x0 vma=none rip_vma=0x401000-0x402000 r-xp path=/apps/SYSKAT5.LNX syscall=1 write nsys=0
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x478013 cr2=0x25ffff vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=1 write nsys=0
+[pathauth] probe=lnx-logout image=/apps/PROBE.LNX as=user:pawitu#13023889 logout-ended=0 ms=111 exit=FAULT(vec=14 cr2=0x25ffff) ended-mark=true lifted-at-login=true -> REFUSED (control broken)
+[pathauth] probe=lnx-logout op=logout -> REFUSED (control broken)
+[pathauth] probe=lnx-logout-threads as=user:pawitu#13023889 threads=2 ready=true logout-ended=1 ms=64 exit=SIG9 -> refused (every thread ended with the session)
+:: PATHAUTH: root=native holes=0 refused=38 public_ok=17 public_bad=1 absent=3 served=[] -> FAIL ::

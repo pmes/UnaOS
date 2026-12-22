@@ -460,7 +460,7 @@ pub fn note_opened(path: &str) {
     }
     // FSEARCHICONS (B760): the opened file's stored type, read once per OPEN (the same mount-table read the
     // dispatch's `assoc::override_refusal` makes), so its Files row paints it with no read per keystroke.
-    if let Ok(crate::fs::vfs::AttrValue::Str(m)) = crate::shell::vfs_mount_table().get_attr(path, TYPE_KEY, crate::fs::vfs::KERNEL_PRINCIPAL) {
+    if let Some(crate::fs::vfs::AttrValue::Str(m)) = crate::fs::pathauth::Actor::person().ok().and_then(|a| a.get_attr(path, TYPE_KEY).ok()) { // QUARRYPRINCIPAL C5 (SR10298): as the person
         note_type(path, &m);
     }
 }

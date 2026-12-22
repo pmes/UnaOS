@@ -471,6 +471,29 @@ fn load_for(own: &Owner) -> bool {
 /// PREFSKERNEL M3: values the last load clamped into their schema range.
 static LOAD_CLAMPED: AtomicU32 = AtomicU32::new(0);
 
+/// SR10298 (review 844881e79): the login generation whose settings the tree holds, moved only once a load has ENDED. A
+/// logout moves the generation, so from that moment nothing of the last person's answers [`loaded_now`]. `u64::MAX`: none.
+static LOADED_GEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
+/// Loads under way.
+static LOADING: AtomicU32 = AtomicU32::new(0);
+
+/// The tree holds `u`'s settings. Said for the login of now only while that login is still `u`'s.
+fn loaded_mark(u: &str) {
+    let now = crate::fs::pathauth::session_gen(); // read before the name
+    let mut wb = [0u8; WHO_BUF];
+    if user_name_in(&mut wb).unwrap_or("") == u {
+        LOADED_GEN.store(now as u64, Ordering::Release);
+    }
+}
+
+/// `users::logout`, before the session closes: a decision not yet saved is saved as the person who made it. One that could
+/// not be saved waits for that person's next login ([`Queued`]) and never answers for the next ([`decision_value`]).
+pub fn session_ending() {
+    if DECIDE_OWED.load(Ordering::Acquire) {
+        let _ = decisions_flush();
+    }
+}
+
 /// Load once per login (and once with no session). Cheap when nothing changed.
 pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { return; } PREFS_SEEN.mark(sk, true); // SESSIONGEN (B462): the session and this load's state are unchanged since the last compare — one load, no lock. READSIDE10: done = ASKED; a refused READ is asked again by [`reread`]
     let mut wb = [0u8; WHO_BUF];
@@ -478,14 +501,16 @@ pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { re
     let (fresh, was) = { // PREFSRELOAD (B763): `was` = a tree was loaded for another session (a login or logout moved SESSION_GEN) — that switch is diffed and posted below (LINE-NEUTRAL fold)
         let mut g = LOADED_FOR.lock();
         if g.as_deref() != Some(u) {
-            let was = g.is_some(); *g = Some(String::from(u));
+            let was = g.is_some(); *g = Some(String::from(u)); LOADING.fetch_add(1, Ordering::AcqRel);
             (true, was)
         } else {
             (false, false)
         }
     };
     if fresh {
-        let (t0, old) = (crate::arch::ms(), if was { Some(TREE.lock().clone()) } else { None }); DECIDE_OWED.store(true, Ordering::Release); if !load_for(&Owner::of(u)) { load_missed(u); return; } if let Some(old) = old { let _ = reload_post(&old, t0); } // PREFSRELOAD (B763): the old session's tree against the new store, one PrefChanged per differing key (same-line fold, code first)
+        let (t0, old) = (crate::arch::ms(), if was { Some(TREE.lock().clone()) } else { None }); DECIDE_OWED.store(true, Ordering::Release); if !load_for(&Owner::of(u)) { LOADING.fetch_sub(1, Ordering::AcqRel); load_missed(u); return; } loaded_mark(u); LOADING.fetch_sub(1, Ordering::AcqRel); if let Some(old) = old { let _ = reload_post(&old, t0); } // PREFSRELOAD (B763): the old session's tree against the new store, one PrefChanged per differing key (same-line fold, code first)
+    } else if LOADING.load(Ordering::Acquire) == 0 {
+        loaded_mark(u); // the same person again: the tree in memory is theirs
     }
 }
 
@@ -637,6 +662,13 @@ pub fn read_file() -> Option<Result<PrefTree, prefs_core::ParseError>> {
 }
 
 // ── Get / set / list ─────────────────────────────────────────────────────────────────────────
+
+/// Does the tree in memory hold the settings of the person logged in now (and not yet the last one's)? No I/O.
+pub fn loaded_now() -> bool {
+    let mut wb = [0u8; WHO_BUF];
+    let u = user_name_in(&mut wb).unwrap_or("");
+    LOADED_GEN.load(Ordering::Acquire) == crate::fs::pathauth::session_gen() as u64 && LOADED_FOR.lock().as_deref() == Some(u)
+}
 
 /// The value of `ns`/`key`, or `None`. Never does I/O.
 pub fn get(ns: &str, k: &str) -> Option<PrefValue> {

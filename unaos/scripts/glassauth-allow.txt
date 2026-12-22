@@ -1,0 +1,182 @@
+# glassauth-allow.txt: the roads of the desktop, the shell and the sound player that carry the KERNEL's authority to a file,
+# each with its reason (QUARRYPRINCIPAL, LEDGER SR10298). Read by glassauth-gate.sh:   <path>|<fn>|<token>|<count>|<reason>
+# K1..K12, R1, R8: docs/SECURITY.md, "What the desktop still does as the kernel".
+drivers/hda_play.rs|fixture_drop|table|1|a fixture: its own files, or volume names; no person's file is shown
+drivers/hda_play.rs|fixture_file|table|1|a fixture: its own files, or volume names; no person's file is shown
+drivers/hda_play.rs|open_facts|Actor::kernel|1|a fixture's decoder facts, on files it made
+drivers/hda_play.rs|selftest_codecs|table|1|a fixture: its own files, or volume names; no person's file is shown
+drivers/hda_play.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+fs/assoc.rs|<module>|principal|1|the import
+fs/assoc.rs|build_stamped|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|build_stamped|table|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|create_grouped|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|cycle_preferred_in|principal|1|a comparison: with no accounts in the build the console is the kernel; anyone else without a session asks `admin_authority`
+fs/assoc.rs|ensure_dirs|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|opener_for|table|1|fixtures ask it (`tests quicklook`); the desktop asks `Actor::opener_for`
+fs/assoc.rs|openertrust_selftest|principal|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|openertrust_selftest|table|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|override_refusal|table|1|the words of a refused override, for a file `openers::act` has asked about as the person first
+fs/assoc.rs|owe|table|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|root_takes_attrs|principal|1|asks whether the root keeps typed attributes at all; no file is shown
+fs/assoc.rs|seed_in|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|selftest|principal|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|selftest|table|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|set_preferred_in|principal|3|the machine's default app for a type: reached from `assoc --all` and a wire line (`line_admin`), and the pane with no person (`admin_authority`)
+fs/assoc.rs|shell_verb|table|1|reads the registry; who typed the line is `Actor::for_line`
+fs/assoc.rs|stamp_invalidate_for|principal|1|the type registry under /system/filetypes: the machine's own records, built and read by the kernel
+fs/assoc.rs|stamp_selftest|principal|2|a fixture: files it makes itself, and the registry
+fs/assoc.rs|stamp_selftest|table|1|a fixture: files it makes itself, and the registry
+fs/assoc.rs|str_attr|principal|1|reads one attribute: a registry object's, or `una:preferred` of a file `Actor::opener_for` has asked about first
+fs/assoc.rs|view_service|table|1|reads the registry for the File Types pane; the change is made as `Actor::person`
+fs/trash.rs|<module>|principal|2|the import, and the fixtures' short name for it
+fs/trash.rs|mt|table|1|the fixtures' table; the Trash itself goes through `Actor`
+fs/trash.rs|plant_begin|principal|1|a fixture: files it makes itself, and the registry
+fs/trash.rs|selftest|principal|2|a fixture: files it makes itself, and the registry
+fs/trash.rs|trash_at|principal|1|the name written in the item's record when nobody is logged in; no authority
+fs/trash.rs|watching|Actor::upkeep|1|the Dock's count, as the person logged in, the lock screen up or not
+shell.rs|<module>|table|1|a compile-time message that names the function
+shell.rs|df_report|Actor::kernel|1|K7: how full a volume is counts every file; only the sum is shown
+shell.rs|df_report|table|1|K7: the mounts, their names and sizes
+shell.rs|dispatch_command|fat-mount|1|K7: `lsusb` prints the stick's volume facts, no file
+shell.rs|is_file|fat-mount|1|the exec probe's bind stamp (EXEC_BIND); the file is asked for as the person
+shell.rs|layout_mv_witness|principal|2|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|layout_mv_witness|table|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|lfnmv_witness|principal|4|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|lfnmv_witness|table|3|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|listed|principal|4|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|listed|table|5|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|listed|unafs|4|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|read_back|table|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|storm_fat_writer|fat-mount|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|unafs_verb_snapcat|unafs|1|condition 7: `snapshot_read` asks the live ACL for `a.who()` in the same hold
+shell.rs|unafs_verb_snapdrop|unafs|1|behind `snap_authority`: an administrator or the wire
+shell.rs|unafs_verb_snapls|unafs|1|condition 7: `read_authz` is asked for `a.who()` in the same hold
+shell.rs|unafs_verb_snaps|unafs|1|K11: the snapshot index: ids and names of snapshots, no path
+shell.rs|unafs_verb_snap|principal|1|the retained root's creator field; an administrator or the wire makes it
+shell.rs|unafs_verb_snap|unafs|1|behind `snap_authority`: an administrator or the wire
+shell.rs|verdict|fat-mount|3|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|verdict|principal|6|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|verdict|table|5|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|vfs_aclsym_witness|table|2|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|vfs_err|glob|1|the error enum's variants; no function comes with them
+shell.rs|vfs_ls_collect_as|table|1|the mount prefixes; the entries are read through `a`
+shell.rs|vfs_ls_collect|Actor::kernel|1|K10: the kernel wrapper for boot listings and fixtures
+shell.rs|vfs_mount_table|table|2|K10: the constructor
+shell.rs|volume_identity_is_medium_derived|principal|3|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|volume_identity_is_medium_derived|table|2|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|x86bind_test|table|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|x86bind_witness|table|1|a boot witness: which volume is the root
+video/colour.rs|from_file|table|1|K4 (R8): the machine's own display profile, a machine pref
+video/export.rs|start|Actor::kernel|1|K12: the wrapper player.rs's fixtures call; every other caller uses `start_as`
+video/export.rs|start|bare-start|1|condition 9: the definition
+video/facet.rs|imgview_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/facet_anim.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/facet_raw.rs|selftest|Actor::kernel|1|a fixture: its own files, or volume names; no person's file is shown
+video/facet_raw.rs|selftest|principal|1|a fixture: its own files, or volume names; no person's file is shown
+video/facet_raw.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/filesearch.rs|attr_answer|unafs|4|each hit is asked for as the person (`read_authz_at`, `who`) before it is kept
+video/filesearch.rs|native_root|table|1|K7: the root volume's name
+video/filesearch.rs|section|table|1|every hit is then asked for as the person (`open_read`)
+video/filesearch.rs|section|unafs|1|the name index; every hit is then asked for as the person (`open_read`)
+video/fileview.rs|open_as|table|1|reads as the principal it is given (`read_as`)
+video/fileview.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/launcher.rs|programs|table|1|K5: `/apps`, the system tree
+video/launcher.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/loginwindow.rs|resolve|principal|1|K3: one icon attribute per home, before anyone logs in
+video/loginwindow.rs|resolve|table|1|K3: one icon attribute per home, before anyone logs in
+video/panicscreen.rs|boot_number|principal|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|boot_number|table|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|ensure_dir|principal|2|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|ensure_dir|table|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|next_boot_service|principal|3|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|next_boot_service|table|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|read_small|table|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|root_native|table|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|test|principal|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|test|table|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|write_log|principal|3|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/panicscreen.rs|write_log|table|1|K2: the machine's own crash log; a person reads it through `fileview::open_as`
+video/player.rs|attr_facts|principal|3|R1: length and codec for the panel; the media itself is opened as the person (a guarded file)
+video/player.rs|attr_facts|table|1|R1: length and codec for the panel; the media itself is opened as the person (a guarded file)
+video/player.rs|bitrate_verdict|export::start|1|condition 9: one of the five fixture exports
+video/player.rs|coded_tables|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|drag_leg|read_all|1|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|export_aac_leg|export::start|1|condition 9: one of the five fixture exports
+video/player.rs|export_aac_leg|read_all|1|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|export_verdict|export::start|1|condition 9: one of the five fixture exports
+video/player.rs|export_verdict|read_all|1|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|fixture|principal|2|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|fixture|table|3|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|keys_leg|read_all|1|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|mkv_verdict|export::start|1|condition 9: one of the five fixture exports
+video/player.rs|mkv_verdict|read_all|2|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|row_bars|read_all|1|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|size_keys|read_all|2|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|size_leg|export::start|1|condition 9: one of the five fixture exports
+video/player.rs|size_leg|principal|2|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|size_leg|read_all|2|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|size_leg|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/player.rs|wants|type-of|1|R1: is it a video; the media itself is opened as the person (a guarded file)
+video/prtscr.rs|home_owner|principal|2|K8: the owner row of the home the kernel's own capture is filed in
+video/prtscr.rs|home_owner|table|1|K8: the owner row of the home the kernel's own capture is filed in
+video/prtscr.rs|mount_capture_target|fat-mount|2|K8: on a FAT root the kernel picks the volume; the person cannot steer the path
+video/prtscr.rs|native_readback|table|1|the capture selftest: its own file's size
+video/prtscr.rs|native_root|table|1|K7: the root volume's name
+video/quarry/columns.rs|<module>|principal|1|the import the two fixtures below use
+video/quarry/columns.rs|drop|principal|2|a fixture's guard: it takes away the files it made
+video/quarry/columns.rs|drop|table|1|a fixture's guard: it takes away the files it made
+video/quarry/columns.rs|leg_disk|Actor::kernel|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/columns.rs|leg_disk|table|2|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/columns.rs|leg_types|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/columns.rs|quarryio_selftest|principal|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/columns.rs|quarryio_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/columns.rs|relist_leg|principal|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/columns.rs|relist_leg|table|2|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/dragdrop.rs|droptypes_probe|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/dragdrop.rs|mkfile|principal|2|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/dragdrop.rs|mkfile|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/dragdrop.rs|selftest2|table|3|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/dragdrop.rs|selftest|principal|2|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/dragdrop.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/folderview.rs|selftest|Actor::kernel|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/live.rs|fileopen_selftest|principal|3|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/live.rs|fileopen_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/live.rs|launch_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/live.rs|mount_prefixes|table|1|K7: the mount prefixes
+video/quarry/live.rs|quarry3_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/live.rs|stamp_selftest|fat-mount|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/live.rs|stamp_selftest|principal|7|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/live.rs|stamp_selftest|table|2|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/live.rs|vol_selftest|table|3|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/livedir.rs|selftest|principal|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/livedir.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/millercols.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/ops.rs|remtrash_legs|principal|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/ops.rs|remtrash_legs|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/ops.rs|restore_refused_now|unafs|1|is the volume read-only: a flag, no path
+video/quarry/ops.rs|selftest|Actor::kernel|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/ops.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/quarry/quicklook.rs|preview_set|type-of|2|a fixture: its own files, or volume names; no person's file is shown
+video/renderwedge.rs|run_bounded|fixture-mark|1|asks whether the fixture that called it is marked
+video/renderwedge.rs|tramp|fixture-mark|1|a marked fixture's bounded leg keeps the mark; an image without `witness` never marks
+video/settings.rs|hwtab2_probe|principal|1|a fixture: its own files, or volume names; no person's file is shown
+video/settings.rs|hwtab2_probe|table|2|a fixture: its own files, or volume names; no person's file is shown
+video/settings.rs|run_in|table|1|K6: OS image staging, behind the administrator gate
+video/settings.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/settings.rs|service|table|1|K6: OS image staging, behind the administrator gate
+video/shotmask.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/shotmask.rs|verify|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/text.rs|glyphs_want_tail|table|1|K1: the system's font trees, read before any session
+video/text.rs|late_pass|table|1|K1: the system's font trees, read before any session
+video/text.rs|late_queue|table|1|K1: the system's font trees, read before any session
+video/text.rs|load|table|1|K1: the system's font trees, read before any session
+video/text.rs|read_face|table|1|K1: the system's font trees, read before any session
+video/text.rs|service|table|1|K1: the system's font trees, read before any session
+video/text.rs|volume_face|table|1|K1: the system's font trees, read before any session
+video/textedit.rs|selftest|principal|1|a fixture: its own files, or volume names; no person's file is shown
+video/textedit.rs|selftest|table|4|a fixture: its own files, or volume names; no person's file is shown
+video/vplay.rs|nleplan_fixture|read_all|1|a fixture: its own files, or volume names; no person's file is shown
+video/vplay.rs|read_all|Actor::kernel|1|K12: the wrapper player.rs's fixtures call; the job reads through `read_all_as`
+video/vplay.rs|read_all|read_all|1|K12: the definition
+video/wallpaper.rs|load_default|Actor::kernel|1|K9: the machine's own /WALL.PNG
+video/wallpaper.rs|probe|table|1|K9: is any volume mounted yet

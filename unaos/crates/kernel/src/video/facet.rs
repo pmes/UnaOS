@@ -374,7 +374,7 @@ struct Span {
 /// A failed read surfaces as `None`, i.e. as `InflateError::TruncatedInput`, and is also recorded in
 /// `io_error` so the refusal line can name the VFS's own words instead of the decoder's guess.
 struct IdatSource<'a> {
-    mt: &'a crate::fs::vfs::MountTable,
+    mt: &'a crate::fs::pathauth::Actor,
     path: &'a str,
     spans: &'a [Span],
     /// Index of the span being read.
@@ -388,7 +388,7 @@ struct IdatSource<'a> {
 }
 
 impl<'a> IdatSource<'a> {
-    fn new(mt: &'a crate::fs::vfs::MountTable, path: &'a str, spans: &'a [Span]) -> Self {
+    fn new(mt: &'a crate::fs::pathauth::Actor, path: &'a str, spans: &'a [Span]) -> Self {
         Self { mt, path, spans, span: 0, done: 0, buf: Vec::new(), at: 0, io_error: None }
     }
 
@@ -781,7 +781,7 @@ pub fn parse_ihdr(d: &[u8]) -> Result<Ihdr, FacetError> {
 /// by [`MAX_IDAT`], and a chunk whose length would run past the end of the file is a truncation
 /// rather than a seek into nothing.
 fn index_chunks(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &crate::fs::pathauth::Actor,
     path: &str,
     size: u64,
 ) -> Result<(Ihdr, Vec<Span>, Vec<u8>, Option<Span>), FacetError> {
@@ -1194,7 +1194,7 @@ fn siblings(path: &str) -> (String, Vec<(String, Option<crate::fs::vfs::VfsTime>
     let cut = path.rfind('/').unwrap_or(0);
     let dir = if cut == 0 { String::from("/") } else { String::from(&path[..cut]) };
     let mut v: Vec<(String, Option<crate::fs::vfs::VfsTime>)> = Vec::new();
-    if let Ok(ents) = crate::shell::vfs_mount_table().read_dir(&dir) {
+    if let Ok(ents) = crate::fs::pathauth::Actor::person().map_err(crate::fs::vfs::VfsError::from).and_then(|a| a.read_dir(&dir)) {
         for e in ents {
             if matches!(e.kind, crate::fs::vfs::NodeKind::File) && is_png_name(&e.name) {
                 v.push((e.name, e.mtime));
@@ -1407,7 +1407,7 @@ pub fn open_path(path: &str) {
 /// [`open_path`]'s body, so every failure is one `?` and the caller owns the wire format.
 fn open_inner(path: &str) -> Result<Opened, FacetError> {
     let t0 = crate::arch::ms();
-    let mt = crate::shell::vfs_mount_table();
+    let mt = crate::fs::pathauth::Actor::at_glass().map_err(FacetError::Vfs)?; // QUARRYPRINCIPAL C4 (SR10298): as the person
     let st = mt.stat(path).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     if matches!(st.kind, crate::fs::vfs::NodeKind::Dir) {
         return Err(FacetError::Vfs(String::from("eisdir")));
@@ -1537,7 +1537,7 @@ fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize,
 const MAX_FOREIGN: u64 = 16 * 1024 * 1024;
 
 /// Is `path` something other than a PNG (first eight bytes are not the signature)?
-fn is_foreign(mt: &crate::fs::vfs::MountTable, path: &str) -> Result<bool, FacetError> {
+fn is_foreign(mt: &crate::fs::pathauth::Actor, path: &str) -> Result<bool, FacetError> {
     let head = mt.read(path, 0, 8).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     Ok(head.len() < 8 || head[..8] != SIGNATURE)
 }
@@ -1547,7 +1547,7 @@ fn is_foreign(mt: &crate::fs::vfs::MountTable, path: &str) -> Result<bool, Facet
 /// box-reduce the RGBA by `fit`'s integer `k` into `0xFFRRGGBB` base pixels. Alpha is dropped, exactly
 /// as the PNG path drops it. Returns `(synthetic Ihdr: depth 8 colour 6, k, out_w, out_h, px)`.
 fn decode_foreign(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &crate::fs::pathauth::Actor,
     path: &str,
     size: u64,
     bw: usize,
@@ -2035,40 +2035,39 @@ fn zlib_stored(raw: &[u8]) -> Vec<u8> {
 // the `IdatSource`) with the window half dropped, so the wallpaper path shares every filter and every
 // refusal with the viewer instead of growing a second PNG reader. `cap` bounds the FILE (the brief's
 // 4 MB); `bw x bh` bounds the decode. Returns `(pixels 0x00RRGGBB, out_w, out_h, src_w, src_h)`.
-pub fn decode_file(
-    path: &str,
-    cap: u64,
-    bw: usize,
-    bh: usize,
-) -> Result<(Vec<u32>, usize, usize, u32, u32), FacetError> {
-    let mt = crate::shell::vfs_mount_table();
+pub fn decode_file(path: &str, cap: u64, bw: usize, bh: usize) -> Result<(Vec<u32>, usize, usize, u32, u32), FacetError> {
+    decode_file_as(&crate::fs::pathauth::Actor::at_glass().map_err(FacetError::Vfs)?, path, cap, bw, bh) // QUARRYPRINCIPAL C4 (SR10298): as the person
+}
+
+/// [`decode_file`] as `mt`'s principal.
+pub fn decode_file_as(mt: &crate::fs::pathauth::Actor, path: &str, cap: u64, bw: usize, bh: usize) -> Result<(Vec<u32>, usize, usize, u32, u32), FacetError> {
     let st = mt.stat(path).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     if matches!(st.kind, crate::fs::vfs::NodeKind::Dir) {
         return Err(FacetError::Vfs(String::from("eisdir")));
     }
-    if st.size == 0 || (st.size > cap.min(MAX_FILE) && !raw::takes(&mt, path, st.size)) {
+    if st.size == 0 || (st.size > cap.min(MAX_FILE) && !raw::takes(mt, path, st.size)) {
         return Err(FacetError::Size(st.size));
     }
     // RAWCORE (B444): a camera raw's FAST path — its embedded JPEG (Quick Look, the wallpaper), never the strip.
-    if raw::takes(&mt, path, st.size) {
-        let (ihdr, _k, out_w, out_h, px) = raw::preview(&mt, path, st.size, bw, bh)?;
+    if raw::takes(mt, path, st.size) {
+        let (ihdr, _k, out_w, out_h, px) = raw::preview(mt, path, st.size, bw, bh)?;
         return Ok((px, out_w, out_h, ihdr.width, ihdr.height));
     }
     // FACETANIM (B358): a non-PNG picture (JPEG, GIF, WebP, ...) is its FIRST FRAME only —
     // `decode_first_frame` never composites (or keeps) frames 1..N of an animation.
-    if is_foreign(&mt, path)? {
-        let (ihdr, _k, out_w, out_h, px) = decode_foreign(&mt, path, st.size, bw, bh)?;
+    if is_foreign(mt, path)? {
+        let (ihdr, _k, out_w, out_h, px) = decode_foreign(mt, path, st.size, bw, bh)?;
         return Ok((px, out_w, out_h, ihdr.width, ihdr.height));
     }
-    let (ihdr, spans, palette, iccp) = index_chunks(&mt, path, st.size)?;
+    let (ihdr, spans, palette, iccp) = index_chunks(mt, path, st.size)?;
     let (k, out_w, out_h) = fit(ihdr.width, ihdr.height, bw, bh).ok_or(FacetError::NoWindow("fit"))?;
     let mut px: Vec<u32> = Vec::new();
     if px.try_reserve_exact(out_w * out_h).is_err() {
         return Err(FacetError::OutOfMemory(out_w * out_h * 4));
     }
     px.resize(out_w * out_h, 0);
-    let mut src = IdatSource::new(&mt, path, &spans);
-    let ic = png_icc_xf(&mt, path, iccp); // KERNEL-PNG16-ICC (LEDGER SR380)
+    let mut src = IdatSource::new(mt, path, &spans);
+    let ic = png_icc_xf(mt, path, iccp); // KERNEL-PNG16-ICC (LEDGER SR380)
     let x16 = ic.xf.as_ref().filter(|_| ihdr.depth == 16 && !ihdr.interlaced);
     let r = decode_into(ihdr, &palette, &mut src, k, out_w, out_h, &mut px, x16);
     match (r, src.io_error.take()) {
@@ -2279,7 +2278,7 @@ struct PngIcc {
 
 /// Read the iCCP span, inflate it by pixel_core's rule, build the transform once (an unreadable or broken iCCP is
 /// dropped as pixel_core drops it: `srgb bytes=0`).
-fn png_icc_xf(mt: &crate::fs::vfs::MountTable, path: &str, iccp: Option<Span>) -> PngIcc {
+fn png_icc_xf(mt: &crate::fs::pathauth::Actor, path: &str, iccp: Option<Span>) -> PngIcc {
     let t0 = crate::arch::ms();
     let icc = iccp.and_then(|s| mt.read(path, s.off, s.len).ok()).and_then(|d| pixel_core::png::iccp_profile(&d));
     let n = icc.as_ref().map_or(0, |p| p.len());

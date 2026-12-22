@@ -139,11 +139,11 @@ fn clean(raw: &[u8]) -> Result<Vec<u8>, String> {
 
 fn read_file(path: &str) -> Result<Vec<u8>, String> {
     use crate::fs::vfs::{NodeKind, VfsError};
-    let mt = crate::shell::vfs_mount_table();
+    let mt = crate::fs::pathauth::Actor::at_glass()?; // QUARRYPRINCIPAL C4 (SR10298): as the person
     let st = match mt.stat(path) {
         Ok(s) => s,
         Err(VfsError::NoSuchPath) => return Ok(Vec::new()), // a NEW file: the first save creates it
-        Err(e) => return Err(alloc::format!("vfs: {:?}", e)),
+        Err(e) => return Err(String::from(mt.why(path, &e))),
     };
     if matches!(st.kind, NodeKind::Dir) {
         return Err(String::from("is a directory"));
@@ -158,7 +158,7 @@ fn read_file(path: &str) -> Result<Vec<u8>, String> {
     }
     while out.len() < want {
         let n = core::cmp::min(CHUNK, want - out.len());
-        let got = mt.read(path, out.len() as u64, n).map_err(|e| alloc::format!("vfs: {:?}", e))?;
+        let got = mt.read(path, out.len() as u64, n).map_err(|e| String::from(mt.why(path, &e)))?;
         if got.is_empty() {
             break;
         }
@@ -461,29 +461,39 @@ fn run(op: Op) -> bool {
     true
 }
 
+/// The save's bytes, as the person at the glass (QUARRYPRINCIPAL C6, SR10298).
+fn write_as_person(path: &str, text: &[u8]) -> Result<(), String> {
+    use crate::fs::vfs::NodeKind;
+    let a = crate::fs::pathauth::Actor::at_glass()?;
+    if matches!(a.stat(path), Ok(s) if matches!(s.kind, NodeKind::Dir)) {
+        return Err(String::from(pathauth_core::WHY_FOLDER));
+    }
+    let pref = match a.get_attr(path, crate::fs::assoc::PREFERRED_KEY) { // FILETYPE (B307): the save re-creates the file; a per-file opener choice survives it
+        Ok(v) => Some(v),
+        Err(crate::fs::vfs::VfsError::Backend("no-attr") | crate::fs::vfs::VfsError::Unsupported | crate::fs::vfs::VfsError::NoSuchPath) => None,
+        Err(e) => return Err(String::from(a.why(path, &e))), // BUSYLEFT (SR10242): refused before any write, never a save that drops una:preferred
+    };
+    a.put_file_atomic(path, text).map_err(|e| String::from(a.why(path, &e)))?; // VFSPUTSWEEP (B983): `.new`, read back, swapped
+    if let Some(v) = pref { let _ = a.set_attr(path, crate::fs::assoc::PREFERRED_KEY, v); }
+    let _ = a.stamp_type(path, crate::fs::filetype::saved_text_type(path)); // FILETYPE (B307): a saved document is text/plain (QUARRY2: or the Markdown/JSON its name says)
+    Ok(())
+}
+
 /// The Ctrl-S path. Returns `(bytes, lines, edits)` written. `print`: emit the witness line.
 pub fn save(print: bool) -> Result<(usize, usize, usize), String> {
-    use crate::fs::vfs::NodeKind;
     let id = WIN.load(Ordering::Relaxed);
     let (path, text, edits) = {
         let g = STATE.lock();
         let st = g.as_ref().ok_or_else(|| String::from("no editor open"))?;
         (st.path.clone(), st.text.clone(), st.edits)
     };
-    let mt = crate::shell::vfs_mount_table();
-    if matches!(mt.stat(&path), Ok(s) if matches!(s.kind, NodeKind::Dir)) {
-        return Err(String::from("is a directory"));
+    let r = write_as_person(&path, &text);
+    if let Err(why) = &r {
+        #[cfg(feature = "login")]
+        let _ = crate::video::dialog::notice(b"Not saved", crate::fs::pathauth::says_dialog(&pathauth_core::NOT_SAVED, leaf_of(&path), why).as_bytes());
+        return Err(crate::fs::pathauth::says(&pathauth_core::NOT_SAVED, leaf_of(&path), why));
     }
-    let p = crate::fs::vfs::KERNEL_PRINCIPAL;
-    let pref = match mt.get_attr(&path, crate::fs::assoc::PREFERRED_KEY, p) { // FILETYPE (B307): the save re-creates the file; a per-file opener choice survives it
-        Ok(v) => Some(v),
-        Err(crate::fs::vfs::VfsError::Backend("no-attr") | crate::fs::vfs::VfsError::Unsupported | crate::fs::vfs::VfsError::NoSuchPath) => None,
-        Err(e) => return Err(alloc::format!("the file's opener choice could not be read ({:?}); not saved — try again", e)), // BUSYLEFT (SR10242): refused before any write, never a save that drops una:preferred
-    };
-    mt.put_file_atomic(&path, &text, p).map_err(|e| alloc::format!("write: {:?}", e))?; // VFSPUTSWEEP (B983): `.new`, read back, swapped
-    if let Some(v) = pref { let _ = mt.set_attr(&path, crate::fs::assoc::PREFERRED_KEY, v, p); }
     let off = text.len();
-    let _ = crate::fs::filetype::stamp_as_in(&mt, &path, crate::fs::filetype::saved_text_type(&path)); // FILETYPE (B307): a saved document is text/plain (QUARRY2: or the Markdown/JSON its name says)
     let lines = text.iter().filter(|&&b| b == b'\n').count() + (text.last().map_or(0, |&b| (b != b'\n') as usize));
     let retitle = {
         let mut g = STATE.lock();
@@ -778,4 +788,10 @@ fn close_hook(_id: wm::WinId, surf: usize) {
         crate::video::dialog::unsaved_declare(OWNER, b"", false); // DIALOG2, as `close`: nothing of ours is unsaved any more
     }
     drop(st);
+}
+
+/// `tests glassauth`.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_read(path: &str) -> Result<Vec<u8>, String> {
+    read_file(path)
 }

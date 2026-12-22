@@ -1335,7 +1335,7 @@ static SHOW_SYNC: AtomicU64 = AtomicU64::new(0);
 fn pre_read(path: &str) -> Pre {
     let trash = super::columns::is_trash(path);
     super::columns::io_note(); // QUARRYIO (B660): the resolve reads the folder's attributes
-    let view = super::folderview::resolve(&crate::shell::vfs_mount_table(), path);
+    let view = super::folderview::resolve_now(path);
     Pre { path: String::from(path), trash, view }
 }
 

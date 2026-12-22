@@ -291,6 +291,13 @@ pub fn name_ok(n: &[u8]) -> bool {
     n.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
+/// QUARRYPRINCIPAL C1 (LEDGER SR10298): a name the kernel itself acts under (`pathauth_core::RESERVED_NAMES`, host
+/// tested). Asked wherever a NEW account is made, never by the store's parser: an account that already carries such a
+/// name keeps logging in (its principal is `user:<name>#<uid>`, which matches none of them).
+pub fn reserved_name(n: &[u8]) -> bool {
+    pathauth_core::reserved_name(n)
+}
+
 /// The credential digest for a row, by the row's own `kdf`: the legacy v1 `sha256(salt || password)`
 /// (one compression per guess — the whole of what B157 gap (1) measured) or PBKDF2-HMAC-SHA256 at the
 /// row's own `iters` (`hash::pbkdf2_hmac_sha256`, `2 * iters` compressions). A row's cost is the
@@ -381,6 +388,8 @@ pub enum UsersError {
     Truncated,
     /// The name is not a valid user name (see [`name_ok`]).
     BadName,
+    /// QUARRYPRINCIPAL C1 (SR10298): a new account may not take a name the kernel uses as a principal ([`reserved_name`]).
+    Reserved,
     /// A user of that name already exists.
     Exists,
     /// The table is full.
@@ -394,6 +403,8 @@ pub enum UsersError {
     WeakKdf,
     /// SECLOGIN M2: the user is the open session's and cannot be deleted while logged in.
     InUse,
+    /// Review 844881e79, condition 4 (SR10298): the machine's only administrator is not deleted.
+    LastAdmin,
 }
 
 pub fn users_reason(e: UsersError) -> &'static str {
@@ -405,12 +416,14 @@ pub fn users_reason(e: UsersError) -> &'static str {
         UsersError::TooMany => "too-many",
         UsersError::Truncated => "truncated",
         UsersError::BadName => "bad-name",
+        UsersError::Reserved => "reserved",
         UsersError::Exists => "exists",
         UsersError::Full => "full",
         UsersError::Refused => "refused",
         UsersError::Volume => "volume",
         UsersError::WeakKdf => "weak-kdf",
         UsersError::InUse => "in-use",
+        UsersError::LastAdmin => "last-admin",
     }
 }
 
@@ -749,6 +762,13 @@ fn create_row(name: &[u8], password: Option<&[u8]>) -> Result<u32, UsersError> {
     if !name_ok(name) {
         return Err(UsersError::BadName);
     }
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    let past = RESERVED_PAST.swap(false, core::sync::atomic::Ordering::AcqRel);
+    #[cfg(not(all(feature = "witness", feature = "tests-at-boot")))]
+    let past = false;
+    if reserved_name(name) && !past {
+        return Err(UsersError::Reserved);
+    }
     let mut t = TABLE.lock();
     if !t.loaded || !acct_known() { // BUSYACCOUNTS (SR10241): no account change while the store is not known
         return Err(UsersError::Volume);
@@ -984,7 +1004,7 @@ fn epoch_proof(name: &[u8]) -> &'static str {
 pub fn logout() -> (usize, usize) {
     // SECLOGIN M3: the session's programs are ENDED first (windows closed, then killed through the close
     // box's own path), THEN the stamps — a program cannot outlive the session that started it.
-    #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
+    stop_jobs(); crate::prefs::session_ending(); #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
     {
         let mut s = SESSION_LOCAL.lock();
         s.1 = 0;
@@ -997,6 +1017,11 @@ pub fn logout() -> (usize, usize) {
     // deliberately prints nothing on the SYS_OPEN path, which is hot.
     if root { serial_println!("[users] root session closed ended={} windows={} (R63: root's programs are ended; the next session is a user's, from the login screen)", ended, windows); } serial_println!("[users] logout epoch={} ended={} windows={} (SO37: stamps from the closed session are refused; M3: its programs are ended first)", arch_session_epoch(), ended, windows);
     crate::fs::openobj::reap(); crate::fs::pathauth::home_unverified_set(None); // PATHAUTH3 R2.5 (SR10269): orphans the ended programs held; review B2: the unverified mark ends with the session
+    // Review 844881e79, condition 1 (SR10298): what the closed session left waiting to run goes with it.
+    *PROMPT.lock() = PROMPT_IDLE;
+    crate::shelltask::session_ended();
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    crate::video::dock::session_ended();
     (ended, windows)
 }
 
@@ -1532,6 +1557,9 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> { delete_user_as(name
     let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else {
         return Err(UsersError::Refused);
     };
+    if !pathauth_core::leaves_an_admin(t.rows[i].role == ROLE_ADMIN, admins_in(&t)) {
+        return Err(UsersError::LastAdmin);
+    }
     let saved = t.rows;
     let uid = t.rows[i].uid; if only.is_some_and(|u| u != uid) { return Err(UsersError::Refused); }
     // PATHAUTH3 R2.10 (SR10269): the FAT home and its record go FIRST (parked in place, under TABLE), so a later user
@@ -2090,10 +2118,12 @@ struct Prompt {
     olen: usize,
     /// The current password verified: the commit re-keys the ring.
     rekey: bool,
+    /// The login generation the prompt was opened in: it ends with that login (review 844881e79, condition 1; SR10298).
+    born: u32,
 }
 
 /// The idle prompt — every exit path writes this back, which is what zeroes both entries.
-const PROMPT_IDLE: Prompt = Prompt { live: false, stage: 0, name: [0; NAME_MAX], nlen: 0, a: [0; PW_MAX], alen: 0, b: [0; PW_MAX], blen: 0, over: false, o: [0; PW_MAX], olen: 0, rekey: false };
+const PROMPT_IDLE: Prompt = Prompt { live: false, stage: 0, name: [0; NAME_MAX], nlen: 0, a: [0; PW_MAX], alen: 0, b: [0; PW_MAX], blen: 0, over: false, o: [0; PW_MAX], olen: 0, rekey: false, born: 0 };
 
 static PROMPT: Mutex<Prompt> = Mutex::new(PROMPT_IDLE);
 
@@ -2125,6 +2155,9 @@ fn wire_name(n: &[u8]) -> &str {
 fn adduser_refuse(name: &[u8], reason: &'static str, console: &mut crate::console::Console) {
     *ADDUSER_LAST.lock() = reason;
     serial_println!("[users] adduser REFUSED user={} reason={}", wire_name(name), reason);
+    if reason == "reserved" {
+        return console.println(&alloc::format!("adduser: {}: that name is reserved by the system; choose another", wire_name(name)));
+    }
     console.println(&alloc::format!("adduser: {} not added (reason={})", wire_name(name), reason));
 }
 
@@ -2160,6 +2193,9 @@ fn adduser_begin(args: &[&str], console: &mut crate::console::Console) {
     }
     if !name_ok(nb) {
         return adduser_refuse(nb, "bad-name", console);
+    }
+    if reserved_name(nb) {
+        return adduser_refuse(nb, "reserved", console);
     }
     if id_of(nb).is_some() {
         return adduser_refuse(nb, "exists", console);
@@ -2218,6 +2254,7 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
         let mut p = PROMPT.lock();
         *p = PROMPT_IDLE;
         p.live = true;
+        p.born = crate::fs::pathauth::session_gen();
         p.stage = if ask_old { 0 } else { 1 };
         p.name = [0; NAME_MAX];
         p.name[..target.len()].copy_from_slice(target);
@@ -2242,6 +2279,10 @@ pub fn prompt_key(c: u8, console: &mut crate::console::Console) -> u8 {
     if let Some(r) = crate::fs::heldhome::ask_key(c, console) { return r; } // HELDHOME (SR10305): `homes` asked its question
     let mut p = PROMPT.lock();
     if !p.live {
+        return 0;
+    }
+    if p.born != crate::fs::pathauth::session_gen() {
+        *p = PROMPT_IDLE;
         return 0;
     }
     match c {
@@ -3206,6 +3247,9 @@ pub fn create_user_rules(name: &[u8], password: &[u8]) -> Result<(), &'static st
     if name == ROOT_NAME {
         return Err("root is taken");
     }
+    if reserved_name(name) {
+        return Err("That name is reserved by the system");
+    }
     if password.is_empty() {
         return Err("Type a password");
     }
@@ -3412,8 +3456,7 @@ pub fn set_role(name: &[u8], role: Role) -> Result<(), UsersError> {
         return Err(UsersError::Volume);
     }
     let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else { return Err(UsersError::Refused) };
-    let admins = (0..t.count as usize).filter(|&j| t.rows[j].role == ROLE_ADMIN).count();
-    if role == Role::Standard && t.rows[i].role == ROLE_ADMIN && admins <= 1 {
+    if role == Role::Standard && !pathauth_core::leaves_an_admin(t.rows[i].role == ROLE_ADMIN, admins_in(&t)) {
         return Err(UsersError::Refused);
     }
     let saved = t.rows[i];
@@ -3429,6 +3472,10 @@ pub fn set_role(name: &[u8], role: Role) -> Result<(), UsersError> {
             Err(e)
         }
     }
+}
+
+fn admins_in(t: &Table) -> usize {
+    (0..t.count as usize).filter(|&j| t.rows[j].role == ROLE_ADMIN && t.rows[j].name() != ROOT_NAME).count()
 }
 
 /// The first administrator's name (the store's order), copied into `out`.
@@ -3477,7 +3524,9 @@ pub fn admin_authority(action: &str) -> Result<(), &'static str> {
 }
 
 /// R77 -> R100 at the store's load: a store with root's row, or with users and no administrator, promotes its
-/// first user to administrator and drops root's row (root locked). Idempotent; the RAM table is R100's this boot
+/// first user to administrator and drops root's row (root locked). Review 844881e79, condition 4 (SR10298): with no root
+/// row the first user is promoted only while no account was ever deleted (else it is not the machine's first, and the
+/// load says so and changes nothing), and whoever is promoted is told at their next login. Idempotent; the RAM table is R100's this boot
 /// even when the card refuses the write (`persisted=0`: the next write carries it).
 pub fn migrate_r100() {
     static REG: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -3493,7 +3542,15 @@ pub fn migrate_r100() {
     if root_i.is_none() && (admin_i.is_some() || first_i.is_none()) {
         return;
     }
+    if let (None, Some(i)) = (root_i, first_i) {
+        if !pathauth_core::first_is_the_first(t.rows[i].uid, t.next_uid, cnt) {
+            drop(t);
+            serial_println!("[users] no administrator in the store and accounts were deleted: nobody is promoted (SR10298)");
+            return;
+        }
+    }
     let pick = admin_i.or(first_i);
+    let made = if admin_i.is_none() { pick.map(|i| t.rows[i].uid) } else { None };
     let mut ab = [0u8; NAME_MAX];
     let mut al = 0;
     if let Some(i) = pick {
@@ -3511,6 +3568,9 @@ pub fn migrate_r100() {
     }
     let persisted = flush(&mut t).is_ok();
     drop(t);
+    if let Some(uid) = made {
+        STOPPED.lock().push((uid, &pathauth_core::ADMIN_MADE));
+    }
     FU_MIGRATED.store(true, core::sync::atomic::Ordering::Release);
     serial_println!(
         "[users] migrated R77->R100 admin={} root=locked persisted={} (R100: the first user is the administrator; root has no row)",
@@ -4655,6 +4715,96 @@ static HOME_FAIL_ONCE: core::sync::atomic::AtomicBool = core::sync::atomic::Atom
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub fn pathwit_home_fail_once() {
     HOME_FAIL_ONCE.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// QUARRYPRINCIPAL C1 (SR10298), `tests glassauth` (test images only): one account made past [`reserved_name`], as a
+/// machine that had such an account before the rule.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+static RESERVED_PAST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_create_reserved(name: &[u8], password: &[u8]) -> Result<u32, UsersError> {
+    RESERVED_PAST.store(true, core::sync::atomic::Ordering::Release);
+    let r = create_user(name, password);
+    RESERVED_PAST.store(false, core::sync::atomic::Ordering::Release);
+    r
+}
+
+// ── QUARRYPRINCIPAL C6 (LEDGER SR10298): a logout ends the person's export and screenshot before anything else closes ──
+// They write as the person, so they are ended while the person's session still stands. Bounded: 2000 ms in total (a seat
+// decision the owner may overrule); one frame of a very large export can outlast it, and then the unfinished file is kept
+// and the notice says so. The outcome is told at that person's next login, from memory: a restart in between loses it.
+
+const STOP_BOUND_MS: u64 = 2000;
+/// The bound; `tests glassauth` sets 0 for its timed-out leg.
+static STOP_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(STOP_BOUND_MS);
+/// `(uid, notice)`: what to tell whom.
+static STOPPED: Mutex<alloc::vec::Vec<(u32, &'static pathauth_core::Notice)>> = Mutex::new(alloc::vec::Vec::new());
+
+/// Called first by [`logout`]. The root session's jobs (uid 0, before the first login) end like anyone's (review R10); only
+/// with nobody logged in at all is there nothing to end.
+fn stop_jobs() {
+    let named = { let s = SESSION_LOCAL.lock(); (s.1 != 0).then_some(s.2) };
+    let uid = match named { Some(u) => u, None if root_session() => 0, None => return };
+    let (g, dl) = (crate::fs::pathauth::session_gen(), crate::arch::ms() + STOP_MS.load(core::sync::atomic::Ordering::Relaxed));
+    let mut told: alloc::vec::Vec<&'static pathauth_core::Notice> = alloc::vec::Vec::new();
+    #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))]
+    {
+        use crate::fs::pathauth::Ended;
+        match crate::video::export::end_for_logout(g, dl) {
+            Some(Ended::NoFile) => told.push(&pathauth_core::EXPORT_STOPPED),
+            Some(Ended::Removed) => told.push(&pathauth_core::EXPORT_REMOVED),
+            Some(Ended::Kept) => told.push(&pathauth_core::EXPORT_KEPT),
+            None => {}
+        }
+    }
+    {
+        use crate::fs::pathauth::Ended;
+        match crate::video::prtscr::end_for_logout(g, dl) {
+            Some(Ended::NoFile) => told.push(&pathauth_core::SHOT_STOPPED),
+            Some(Ended::Removed) => told.push(&pathauth_core::SHOT_REMOVED),
+            Some(Ended::Kept) => told.push(&pathauth_core::SHOT_KEPT),
+            None => {}
+        }
+    }
+    if !told.is_empty() {
+        let mut t = STOPPED.lock();
+        for n in told {
+            t.retain(|r| r.0 != uid || r.1.title != n.title);
+            t.push((uid, n));
+        }
+    }
+}
+
+/// The login of the person whose job was ended says it, once. Nobody logs in as uid 0 again (root is locked), so what the
+/// root session's logout ended is told to the next person who logs in.
+pub fn stopped_say() {
+    let uid = { let s = SESSION_LOCAL.lock(); if s.1 == 0 { return } s.2 };
+    let mine: alloc::vec::Vec<&'static pathauth_core::Notice> = {
+        let mut t = STOPPED.lock();
+        let m = t.iter().filter(|r| r.0 == uid || r.0 == 0).map(|r| r.1).collect();
+        t.retain(|r| r.0 != uid && r.0 != 0);
+        m
+    };
+    for n in mine {
+        serial_println!("[users] told uid={} \"{}\" \"{}\"", uid, n.title, n.text);
+        #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+        let _ = crate::video::toast::post(n.title.as_bytes(), n.text.as_bytes());
+    }
+}
+
+/// `tests glassauth`: the bound for the timed-out leg (`None` puts the real one back).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_stop_ms(ms: Option<u64>) {
+    STOP_MS.store(ms.unwrap_or(STOP_BOUND_MS), core::sync::atomic::Ordering::Relaxed);
+}
+
+/// `tests glassauth`: what the next login of `uid` would be told, taken.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn glasswit_told(uid: u32) -> alloc::vec::Vec<&'static str> {
+    let mut t = STOPPED.lock();
+    let m = t.iter().filter(|r| r.0 == uid).map(|r| r.1.text).collect();
+    t.retain(|r| r.0 != uid);
+    m
 }
 
 /// PATHWALL (SR10311): [`login`] for `tests pathauth` (test images only).

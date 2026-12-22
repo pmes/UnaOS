@@ -39,7 +39,8 @@ use core::cmp::Ordering as CmpOrd;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use super::{fill, join, mtime_field, size_field, text, theme, DirEnt, Geom, Model, NodeKind, Rect, VfsTime, MODEL, PAD};
-use crate::fs::vfs::{AttrValue, MountTable, VfsError, KERNEL_PRINCIPAL};
+use crate::fs::pathauth::Actor;
+use crate::fs::vfs::{AttrValue, VfsError, KERNEL_PRINCIPAL};
 
 /// The preference namespace.
 pub const NS: &str = "quarry";
@@ -337,13 +338,13 @@ pub(super) fn header_hit(c: &Cols, sx: usize) -> Option<Col> {
 
 /// The listing's type for `path` (`name` its leaf): the attribute when `attrs`, the table, the sniff
 /// while `sniffs` lasts, else unknown. Returns the MIME string.
-fn listing_mime(mt: &MountTable, path: &str, e: &DirEnt, attrs: bool, sniffs: &mut usize) -> String {
+fn listing_mime(mt: &Actor, path: &str, e: &DirEnt, attrs: bool, sniffs: &mut usize) -> String {
     use crate::fs::filetype as ft;
     if matches!(e.kind, NodeKind::Dir) {
         return String::from(ft::DIRECTORY);
     }
     if attrs {
-        if let Ok(AttrValue::Str(m)) = mt.get_attr(path, ft::TYPE_KEY, KERNEL_PRINCIPAL) {
+        if let Ok(AttrValue::Str(m)) = mt.get_attr(path, ft::TYPE_KEY) {
             if !m.is_empty() {
                 return m;
             }
@@ -367,13 +368,13 @@ fn listing_mime(mt: &MountTable, path: &str, e: &DirEnt, attrs: bool, sniffs: &m
 /// Is `cwd` the session user's Trash? SMALLFIX4 (TRASHCORE fold): the ONE rule, `trash_core::is_trash_folder`.
 pub fn is_trash(cwd: &str) -> bool {
     io_note(); // QUARRYIO (B660): the mount table is a probe
-    trash_core::is_trash_folder(&crate::fs::trash::Mt::new(crate::shell::vfs_mount_table()), cwd, &crate::fs::trash::home_base())
+    crate::fs::trash::is_trash(cwd)
 }
 
 /// Compute the facts for `list` in directory `cwd`. `origins` = the Trash's `(name, origin)` pairs
 /// when the directory is the Trash (empty otherwise).
-pub fn compute_meta(mt: &MountTable, cwd: &str, list: &[DirEnt], origins: &[(String, String)]) -> Vec<RowMeta> {
-    let attrs = !matches!(mt.list_attrs(cwd, KERNEL_PRINCIPAL), Err(VfsError::Unsupported));
+pub fn compute_meta(mt: &Actor, cwd: &str, list: &[DirEnt], origins: &[(String, String)]) -> Vec<RowMeta> {
+    let attrs = !matches!(mt.list_attrs(cwd), Err(VfsError::Unsupported));
     let mut sniffs = 0usize;
     let mut names: Vec<(String, String)> = Vec::new();
     list.iter().map(|e| row_meta(mt, cwd, e, attrs, &mut sniffs, &mut names, origins)).collect()
@@ -382,14 +383,14 @@ pub fn compute_meta(mt: &MountTable, cwd: &str, list: &[DirEnt], origins: &[(Str
 /// One row's facts — I/O: the `una:type` attribute, the sniff, APPRES's first sight of a program, the registry's type
 /// name (`names` caches those per listing; `sniffs` counts toward [`SNIFF_CAP`]). QUARRYIO (B660): called only with
 /// no Quarry lock held ([`facts_pass`]) or off the window (the fixtures).
-fn row_meta(mt: &MountTable, cwd: &str, e: &DirEnt, attrs: bool, sniffs: &mut usize, names: &mut Vec<(String, String)>, origins: &[(String, String)]) -> RowMeta {
+fn row_meta(mt: &Actor, cwd: &str, e: &DirEnt, attrs: bool, sniffs: &mut usize, names: &mut Vec<(String, String)>, origins: &[(String, String)]) -> RowMeta {
     let path = join(cwd, &e.name);
     let mime = listing_mime(mt, &path, e, attrs, sniffs);
-    if mime == crate::fs::filetype::UNAOS_ELF { let _ = crate::fs::appres::sight_in(mt, &path); } // APPRES (B398): first sight of a program in a listing
+    if mime == crate::fs::filetype::UNAOS_ELF { mt.sight(&path); } // APPRES (B398): first sight of a program in a listing
     let type_name = match names.iter().find(|(m, _)| *m == mime) {
         Some((_, n)) => n.clone(),
         None => {
-            let n = crate::fs::assoc::name_of_in(mt, &mime);
+            let n = mt.type_name(&mime);
             names.push((mime.clone(), n.clone()));
             n
         }
@@ -588,10 +589,13 @@ pub(super) fn facts_pass() -> bool {
     };
     // 2. The reads, with NO Quarry lock held.
     let _svc = ServiceMark::new();
-    let mt = crate::shell::vfs_mount_table();
+    let Ok(mt) = Actor::person() else {
+        FACTS_POSTED.store(false, Ordering::Release); // QUARRYPRINCIPAL C3 (SR10298): nobody at the glass; the next listing posts it again
+        return false;
+    };
     io_note();
     if let Some(files) = files {
-        let attrs = !matches!(mt.list_attrs(&cwd, KERNEL_PRINCIPAL), Err(VfsError::Unsupported));
+        let attrs = !matches!(mt.list_attrs(&cwd), Err(VfsError::Unsupported));
         let origins: Vec<(String, String)> = if trash {
             crate::fs::trash::entries().inspect_err(|_| crate::video::quarry::live::ops::trash_unread()).unwrap_or_default().into_iter().map(|e| (e.name, e.orig)).collect()
         } else {
@@ -1185,20 +1189,19 @@ const DISK_BOUND_MS: u64 = 10_000;
 /// trashed file's row carries its origin. `Ok(None)` = no volume (SKIP). Runs on its own task under
 /// [`DISK_BOUND_MS`] ([`crate::video::renderwedge::run_bounded`]); the file is a [`Scratch`].
 fn leg_disk() -> Result<Option<(String, String)>, String> {
-    let mt = crate::shell::vfs_mount_table();
+    let mt = Actor::kernel();
     let home = crate::fs::trash::home_base();
     let dir = [home.as_str(), "/home"].iter().copied().find(|d| matches!(mt.stat(d), Ok(s) if matches!(s.kind, NodeKind::Dir)));
     let Some(dir) = dir else { return Ok(None) };
-    let k = KERNEL_PRINCIPAL;
     let md = join(dir, "Q2NOTE.MD");
     // FIXTURESAFE (SR10275): a Q2NOTE.MD already in the home (the person's) skips the leg and is left as it is; before, it
     // was written over and then unlinked. `Scratch` releases only the file this run made.
-    if crate::fs::fixture::taken(&mt, &md) {
-        serial_println!("[quarry2] disk leg -> SKIP reason={}", crate::fs::fixture::taken_why(&mt, &md));
+    if crate::fs::fixture::taken(&crate::shell::vfs_mount_table(), &md) {
+        serial_println!("[quarry2] disk leg -> SKIP reason={}", crate::fs::fixture::taken_why(&crate::shell::vfs_mount_table(), &md));
         return Ok(None);
     }
     let body = b"# QUARRY2\n- a list\n";
-    let put = mt.put_file(&md, body, k); // VFSPUTREST (rmbp-ledger B969): the ONE VFS whole-file writer
+    let put = mt.put_file(&md, body); // VFSPUTREST (rmbp-ledger B969): the ONE VFS whole-file writer
     let mut scratch = Scratch { md: md.clone(), trashed: None }; // from here, every exit releases the file
     put.map_err(|e| alloc::format!("put {}: {:?}", md, e))?;
     let list = alloc::vec![DirEnt { name: String::from("Q2NOTE.MD"), kind: NodeKind::File, size: body.len() as u64, mtime: None }];

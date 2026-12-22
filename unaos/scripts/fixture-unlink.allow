@@ -219,3 +219,16 @@ arch/aarch64/syscall.rs	rowkeep_witness	remove_dir	1	ROWKEEP self-test (SR10299)
 arch/aarch64/syscall.rs	rowkeep_witness	truncate	1	ROWKEEP self-test (SR10299): scratch files it made, after it found every name free; compiled only with witness
 arch/aarch64/syscall.rs	rowkeep_witness	fat::mount	1	ROWKEEP self-test (SR10299): scratch files it made, after it found every name free; compiled only with witness
 arch/aarch64/syscall.rs	free_orphan_chain	fat::mount	1	product code a fixture reaches: the reaper's free of a chain whose name is gone
+fs/glasswit.rs	attr_edit	put_file	2	GLASSAUTH (test images only): files in the homes of the run's own accounts; /home/kernel only when empty and after this run made that account
+fs/glasswit.rs	attr_edit	remove_dir	1	GLASSAUTH (test images only): files in the homes of the run's own accounts; /home/kernel only when empty and after this run made that account
+fs/glasswit.rs	attr_edit	unlink	1	GLASSAUTH (test images only): files in the homes of the run's own accounts; /home/kernel only when empty and after this run made that account
+fs/glasswit.rs	clear_dir	remove_dir	1	GLASSAUTH (test images only): called only on /home/gaa and /home/gab, the homes of the run's own accounts
+fs/glasswit.rs	clear_dir	unlink	1	GLASSAUTH (test images only): called only on /home/gaa and /home/gab, the homes of the run's own accounts
+fs/glasswit.rs	exports	put_file	2	GLASSAUTH (test images only): files in the home of the run's own account
+fs/glasswit.rs	exports	unlink	1	GLASSAUTH (test images only): files in the home of the run's own account
+fs/glasswit.rs	fat_desk	put_file	1	GLASSAUTH (test images only): a name already there SKIPs the leg; the file unlinked is the one the leg wrote
+fs/glasswit.rs	fat_desk	unlink	1	GLASSAUTH (test images only): a name already there SKIPs the leg; the file unlinked is the one the leg wrote
+fs/glasswit.rs	people	put_file	2	GLASSAUTH (test images only): files in the homes of the run's own accounts
+fs/glasswit.rs	reviewed	put_file	2	GLASSAUTH (test images only): files in the homes of the run's own accounts
+fs/glasswit.rs	reviewed	unlink	1	GLASSAUTH (test images only): files in the homes of the run's own accounts
+fs/glasswit.rs	selftest	remove_dir	1	GLASSAUTH (test images only): the homes of the two throw-away accounts this run made (gaa, gab), before the accounts are deleted

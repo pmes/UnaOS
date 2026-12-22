@@ -88,6 +88,12 @@ fn sweep(mt: &MountTable, p: &str) {
     }
 }
 
+/// The Trash's I/O as whoever is logged in now; nobody: refused.
+fn the_trash() -> crate::fs::trash::Mt {
+    use crate::fs::pathauth::Actor;
+    crate::fs::trash::Mt(Actor::person().unwrap_or_else(|_| Actor::refused()))
+}
+
 pub fn selftest() {
     let mt = crate::shell::vfs_mount_table();
     let root = mt.volume_name("/").unwrap_or_else(|_| String::from("-"));
@@ -111,6 +117,8 @@ pub fn selftest() {
         serial_println!(":: HELDHOME: root={} -> SKIP reason=empty-users-store-or-open-session (a test account is never the first user) ::", root);
         return;
     }
+    let _ = crate::fs::pathauth::glasswit_lift(); // the Trash legs act as real people, never as a fixture ([`the_trash`])
+    crate::fs::pathauth::GLASSWIT_DOWN.store(crate::fs::users::screen_up(), core::sync::atomic::Ordering::Release);
     let mut t = Tally { legs: 0, refused: 0, failed: String::new() };
     for n in [USER, ADM, OLD, NEW] {
         let _ = crate::fs::users::delete_user(n.as_bytes());
@@ -157,6 +165,7 @@ pub fn selftest() {
         }
         Err(e) => t.leg("user", false, 0, &alloc::format!("could not be made {:?}", e)),
     }
+    crate::fs::pathauth::GLASSWIT_DOWN.store(false, core::sync::atomic::Ordering::Release);
     if t.failed.is_empty() {
         serial_println!(":: HELDHOME: legs={} refused={} -> PASS :: root={} ::", t.legs, t.refused, root);
     } else {
@@ -255,7 +264,7 @@ fn trash_deep(mt: &MountTable, t: &mut Tally) {
         ok = ok && mt.create(&p, NodeKind::Dir, K).is_ok() && mt.put_file(&alloc::format!("{}/F.TXT", p), b"x", K).is_ok();
         p.push_str("/D");
     }
-    let r = trash_core::empty(&mut crate::fs::trash::Mt::new(crate::shell::vfs_mount_table()), &home);
+    let r = trash_core::empty(&mut the_trash(), &home);
     let gone = mt.stat(&top).is_err();
     t.leg("trash", ok && r == Ok(1) && gone, 0, &alloc::format!("depth=20 laid={} emptied={:?} gone={}", ok, r, gone));
     sweep(mt, &td);
@@ -268,7 +277,7 @@ fn trash_gone(mt: &MountTable, t: &mut Tally) {
     let td = trash_core::trash_dir(&home);
     let f = alloc::format!("{}/LEFT.TXT", td);
     let laid = made && !users::root_session() && mt.create(&td, NodeKind::Dir, K).is_ok() && mt.put_file(&f, b"x", K).is_ok();
-    let r = trash_core::empty(&mut crate::fs::trash::Mt::new(crate::shell::vfs_mount_table()), &home);
+    let r = trash_core::empty(&mut the_trash(), &home);
     let there = mt.stat(&f).is_ok();
     t.leg("trash-gone", laid && r.is_err() && there, 1, &alloc::format!("laid={} session=none emptied={:?} file={}", laid, r, if there { "stays" } else { "GONE" }));
     sweep(mt, &td);
@@ -565,7 +574,7 @@ fn new_leg(mt: &MountTable, t: &mut Tally, was: Option<u32>, taken: bool, made: 
 
 fn trash_leg(mt: &MountTable, t: &mut Tally, laid: bool, r: Result<String, KeptNo>) {
     let home = home_path(mt, ADM);
-    let mut tm = crate::fs::trash::Mt::new(crate::shell::vfs_mount_table());
+    let mut tm = the_trash();
     let there = mt.read_dir(&trash_core::trash_dir(&home)).unwrap_or_default().iter().any(|e| e.name.starts_with("Files from") || e.name.eq_ignore_ascii_case("EARLIER.001"));
     let emptied = trash_core::empty(&mut tm, &home);
     let ok = laid && r.is_ok() && there && matches!(emptied, Ok(n) if n >= 1) && kept_named(OLD).is_none();

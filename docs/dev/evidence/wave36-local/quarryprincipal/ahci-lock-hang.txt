@@ -1,0 +1,6 @@
+[lock] held-too-long name=unafs.rs:567 at=unafs.rs:794 by=28@cpu2 ms=57 released=1
+[lock] held-too-long name=block.rs:2715 at=block.rs:2891 by=49@cpu4 ms=47277 waiters=3
+[lock] held-too-long name=unafs.rs:567 at=unafs.rs:794 by=50@cpu4 ms=47276 waiters=0
+[lock] held-too-long name=block.rs:2715 at=block.rs:2891 by=49@cpu4 ms=107470 waiters=3
+[lock] held-too-long name=unafs.rs:567 at=unafs.rs:794 by=50@cpu4 ms=107468 waiters=0
+[lock] held-too-long name=block.rs:2715 at=block.rs:2891 by=49@cpu4 ms=168045 waiters=3

@@ -184,7 +184,12 @@ pub fn type_of(path: &str) -> (String, Source) {
 /// Write `una:type = mime` on `path`. `Ok(true)` stamped, `Ok(false)` the volume takes no attributes
 /// (FAT: the skip is printed once per call, never silent).
 pub fn stamp_as_in(mt: &MountTable, path: &str, mime: &str) -> Result<bool, VfsError> {
-    match mt.set_attr(path, TYPE_KEY, AttrValue::Str(String::from(mime)), KERNEL_PRINCIPAL) {
+    stamp_as_who(mt, path, mime, KERNEL_PRINCIPAL)
+}
+
+/// [`stamp_as_in`] as `who` (QUARRYPRINCIPAL C6, SR10298: a person's file is stamped as the person).
+pub fn stamp_as_who(mt: &MountTable, path: &str, mime: &str, who: &str) -> Result<bool, VfsError> {
+    match mt.set_attr(path, TYPE_KEY, AttrValue::Str(String::from(mime)), who) {
         Ok(()) => {
             serial_println!("[filetype] stamp path={} type={}", path, mime);
             Ok(true)
@@ -225,8 +230,13 @@ pub fn stamp(path: &str) -> bool {
 /// `una:preferred` too WITHIN one volume (a per-file opener choice belongs to the file); across volumes it is
 /// stripped (OPENERTRUST B447). Silent when there is nothing to carry or the destination takes no attributes.
 pub fn carry_in(mt: &MountTable, src: &str, dst: &str) {
+    carry_as(mt, src, dst, KERNEL_PRINCIPAL)
+}
+
+/// [`carry_in`] as `who` (QUARRYPRINCIPAL C7, SR10298).
+pub fn carry_as(mt: &MountTable, src: &str, dst: &str, who: &str) {
     for k in [TYPE_KEY, crate::fs::assoc::PREFERRED_KEY] {
-        let got = mt.get_attr(src, k, KERNEL_PRINCIPAL);
+        let got = mt.get_attr(src, k, who);
         if let Err(e) = &got {
             if !matches!(e, VfsError::Backend("no-attr") | VfsError::Unsupported | VfsError::NoSuchPath) {
                 serial_println!("[filetype] carry=fail reason=unreadable key={} {} -> {} ({})", k, src, dst, crate::fs::attrsys::refusal(e)); // BUSYLEFT (SR10242): the loss is said, never silent
@@ -239,7 +249,7 @@ pub fn carry_in(mt: &MountTable, src: &str, dst: &str) {
                 serial_println!("[filetype] carry=strip key={} reason=foreign-volume {} -> {}", k, src, dst);
                 continue;
             }
-            match mt.set_attr(dst, k, v, KERNEL_PRINCIPAL) {
+            match mt.set_attr(dst, k, v, who) {
                 Ok(()) => serial_println!("[filetype] carry {} {} -> {}", k, src, dst),
                 Err(VfsError::Unsupported) => serial_println!("[filetype] carry=skip reason=enotsup key={} dst={}", k, dst),
                 Err(_) => {}
@@ -258,22 +268,25 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
         console.println("usage: file [-s] <path>...   (type and the leg that decided it; -s stamps una:type)");
         return;
     }
-    let mt = crate::shell::vfs_mount_table();
+    let mt = match crate::fs::pathauth::Actor::for_line() { // QUARRYPRINCIPAL C6 (SR10298): whoever typed the line
+        Ok(a) => a,
+        Err(w) => return console.println(&alloc::format!("file: {} (-EACCES)", w.clause())),
+    };
     for a in rest {
         let path = crate::shell::vfs_path(a);
         if let Err(e) = mt.stat(&path) {
             console.println(&alloc::format!("file: {}: {}", path, crate::fs::attrsys::refusal(&e)));
             continue;
         }
-        let (m, src) = type_of_in(&mt, &path);
+        let (m, src) = match mt.type_of(&path) { Ok(t) => t, Err(_) => continue };
         let line = alloc::format!("{}: {} {}", path, m, src.name());
         console.println(&line);
         serial_println!("[filetype] file {}", line);
         if do_stamp && src != Source::Attribute {
-            let checked = type_of_checked(&mt, &path); // BUSYLEFT (SR10242): the stamp decides only from reads that succeeded
+            let checked = mt.type_of_checked(&path); // BUSYLEFT (SR10242): the stamp decides only from reads that succeeded
             let r = match checked {
                 Err(_) => "skip (a read failed: nothing stamped)",
-                Ok((cm, _)) => match stamp_as_in(&mt, &path, &cm) {
+                Ok((cm, _)) => match mt.stamp_type(&path, &cm) {
                     Ok(true) => "stamped",
                     Ok(false) => "skip (this volume carries no typed attributes, -ENOTSUP)",
                     Err(_) => "failed",

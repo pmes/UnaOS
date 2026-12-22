@@ -423,6 +423,14 @@ fn confirm() {
         (port, token, layout, dry)
     };
     super::repaint();
+    #[cfg(feature = "login")]
+    if !dry && crate::fs::users::admin_authority("install-window").is_err() { // QUARRYPRINCIPAL review R1 (SR10298)
+        if let Some(m) = M.lock().as_mut() {
+            m.outcome = Some((false, false, String::from("an administrator can install UnaOS")));
+            m.go(Screen::Result);
+        }
+        return super::repaint();
+    }
     serial_println!(
         "[install3] confirm ahci:{} esp={} MiB p2={} confirmation={} dry_run={}",
         port,

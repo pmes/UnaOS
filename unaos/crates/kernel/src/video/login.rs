@@ -757,7 +757,7 @@ fn close_into_session() {
     crate::loginfurn::desktop_bare("session"); // LOGINFURN (R88): no console, no shell, no STAT at login — the user opens what they want
     take_down();
     FORM.lock().state = State::Session;
-    crate::fs::assoc::owe();
+    crate::fs::assoc::owe(); crate::fs::users::stopped_say(); // QUARRYPRINCIPAL C6 (SR10298): an export or a screenshot the last logout ended
     crate::video::desktopbuild::build("login ok"); #[cfg(target_arch = "x86_64")] { let _ = crate::video::wm::fbdirect::expose_all("desktop-built"); } // FBDIRECT (B536): the desktop's first pass repaints any direct-paint band left from the login screen. DESKTOPBUILT (B387, R93): the desktop — bar with its battery, dock with its pins, the wallpaper (rearmed by the build) — is BUILT here and painted in one pass
     #[cfg(feature = "unafs")]
     crate::fs::jobs::owe(); // JOBSCAN (B497): the scan is owed — a worker task, after the bar, one directory per chunk. UNAOSVOLUME (B427, R93): the one `[jobs] volume=/jobs records=<n> …` line — a count, no test (R80)

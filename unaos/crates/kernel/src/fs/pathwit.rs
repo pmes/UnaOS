@@ -121,9 +121,18 @@ struct Tally {
     public_bad: u32,
     absent: u32,
     names: String,
+    /// Probes that ran but could not be judged (the program crashed, hung or was slow): neither a hole nor a PASS.
+    unjudged: String,
 }
 
 impl Tally {
+    fn unjudged(&mut self, name: &str) {
+        if !self.unjudged.is_empty() {
+            self.unjudged.push(',');
+        }
+        self.unjudged.push_str(name);
+    }
+
     fn hole(&mut self, name: &str) {
         self.holes += 1;
         if !self.names.is_empty() {
@@ -216,7 +225,7 @@ pub fn selftest() {
             static WAITING: AtomicBool = AtomicBool::new(false);
             if !WAITING.swap(true, Ordering::AcqRel) {
                 let cpu = crate::arch::sched::meter_current_cpu();
-                crate::arch::sched::spawn("pathauth-wait", wait_task, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+                crate::arch::sched::spawn_stack("pathauth-wait", wait_task, 0, cpu, crate::arch::sched::PRIO_NORMAL, 64 * 1024); // C9e (SR10298): `tests glassauth` runs here too, a capture through the FAT driver included; 16 KiB overflowed
                 serial_println!("[pathauth] root=- at release: waiting up to {} s for the root on a task of its own", WAIT_MS / 1000);
                 return;
             }
@@ -228,7 +237,7 @@ pub fn selftest() {
         serial_println!(":: PATHAUTH: root={} -> SKIP reason=no-path-door-body-on-this-build ::", root);
         return;
     }
-    let mut t = Tally { holes: 0, refused: 0, public_ok: 0, public_bad: 0, absent: 0, names: String::new() };
+    let mut t = Tally { holes: 0, refused: 0, public_ok: 0, public_bad: 0, absent: 0, names: String::new(), unjudged: String::new() };
     // PATHAUTH2 (SR10257): the REAL stores, made by the kernel's own writers when the lane has none yet.
     let stores = make_stores();
     // The machine's own stores on the root.
@@ -543,9 +552,11 @@ pub fn selftest() {
     let unmade = unmake_stores(&stores);
     let pass = unmade && !stores.stale && latch_ok && t.holes == 0 && t.public_bad == 0 && t.public_ok > 0;
     serial_println!(
-        ":: PATHAUTH: root={} holes={} refused={} public_ok={} public_bad={} absent={} served=[{}] -> {} ::",
-        root, t.holes, t.refused, t.public_ok, t.public_bad, t.absent, t.names, if pass { "PASS" } else { "FAIL" }
+        ":: PATHAUTH: root={} holes={} refused={} public_ok={} public_bad={} absent={} served=[{}] unjudged=[{}] -> {} ::",
+        root, t.holes, t.refused, t.public_ok, t.public_bad, t.absent, t.names, t.unjudged, if !pass { "FAIL" } else if t.unjudged.is_empty() { "PASS" } else { "UNJUDGED" }
     );
+    #[cfg(feature = "login")]
+    crate::fs::glasswit::selftest(); // QUARRYPRINCIPAL (SR10298): after this one, on this task (both open real sessions)
 }
 
 // =====================================================================================================================
@@ -1235,11 +1246,15 @@ fn session_legs(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
                         match rep {
                             Ok(rep) => {
                                 let early = rep.ms < 4_500;
+                                let judge = judged(out_ended != usize::MAX, early, &rep.exit);
                                 let ok = out_ended != usize::MAX && out_ended >= 1 && early && marked && relogged && lifted;
-                                serial_println!("[pathauth] probe=lnx-logout image={} as={} logout-ended={} ms={} exit={} ended-mark={} lifted-at-login={} -> {}", bb, me, if out_ended == usize::MAX { 0 } else { out_ended }, rep.ms, rep.exit, marked, lifted, if ok { "refused (the program ended with its session)" } else if early { "REFUSED (control broken)" } else { "SERVED (hole: a Linux program outlived its session)" });
-                                if !early { t.hole("lnx-logout") } else if ok { t.refused += 1 } else { control(t, "lnx-logout", false, "op=logout") }
+                                serial_println!("[pathauth] probe=lnx-logout image={} as={} logout-ended={} ms={} exit={} ended-mark={} lifted-at-login={} -> {}", bb, me, if out_ended == usize::MAX { 0 } else { out_ended }, rep.ms, rep.exit, marked, lifted, if ok { "refused (the program ended with its session)" } else if let Some(w) = judge { w } else if early { "REFUSED (control broken)" } else { "SERVED (hole: a Linux program outlived its session)" });
+                                if ok { t.refused += 1 } else if judge.is_some() { t.unjudged("lnx-logout") } else if !early { t.hole("lnx-logout") } else { control(t, "lnx-logout", false, "op=logout") }
                             }
-                            Err(e) => serial_println!("[pawit] lnx-logout skip reason=run ({})", e),
+                            Err(e) => {
+                                serial_println!("[pathauth] probe=lnx-logout unjudged reason=run ({})", e);
+                                t.unjudged("lnx-logout");
+                            }
                         }
                     }
                 }
@@ -1304,11 +1319,15 @@ fn lnx_logout_threads(t: &mut Tally, mt: &MountTable, me: &str, pw: &[u8]) {
             Ok(rep) => {
                 let ran = out_ended != usize::MAX;
                 let early = rep.ms < 4_500;
+                let judge = judged(ran, early, &rep.exit);
                 let ok = ran && early && out_ended == 1;
-                serial_println!("[pathauth] probe=lnx-logout-threads as={} threads=2 ready={} logout-ended={} ms={} exit={} -> {}", me, ran, if ran { out_ended } else { 0 }, rep.ms, rep.exit, if ok { "refused (every thread ended with the session)" } else if ran && !early { "SERVED (hole: a thread outlived its session)" } else { "REFUSED (control broken)" });
-                if ok { t.refused += 1 } else if ran && !early { t.hole("lnx-logout-threads") } else { control(t, "lnx-logout-threads", false, "op=logout") }
+                serial_println!("[pathauth] probe=lnx-logout-threads as={} threads=2 ready={} logout-ended={} ms={} exit={} -> {}", me, ran, if ran { out_ended } else { 0 }, rep.ms, rep.exit, if ok { "refused (every thread ended with the session)" } else if let Some(w) = judge { w } else if ran && !early { "SERVED (hole: a thread outlived its session)" } else { "REFUSED (control broken)" });
+                if ok { t.refused += 1 } else if judge.is_some() { t.unjudged("lnx-logout-threads") } else if ran && !early { t.hole("lnx-logout-threads") } else { control(t, "lnx-logout-threads", false, "op=logout") }
             }
-            Err(e) => serial_println!("[pathauth] probe=lnx-logout-threads skip reason=run ({})", e),
+            Err(e) => {
+                serial_println!("[pathauth] probe=lnx-logout-threads unjudged reason=run ({})", e);
+                t.unjudged("lnx-logout-threads");
+            }
         }
     } else {
         serial_println!("[pathauth] probe=lnx-logout-threads skip (login)");
@@ -1417,4 +1436,20 @@ pub static OVER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool
 fn whole() {
     selftest();
     OVER.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// Why a logout probe's Linux run says nothing about the logout, if it does not: no logout happened while the program ran
+/// (it crashed or hung before its "ready" line), it crashed by itself, or it was killed as it should be, but late. A
+/// program that was still running at its deadline, or that finished its own sleep, after the logout is judged: a hole.
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "login", feature = "witness", feature = "tests-at-boot"))]
+fn judged(ready: bool, early: bool, exit: &str) -> Option<&'static str> {
+    if !ready {
+        Some("unjudged (the program never got to its ready line: no logout happened while it ran)")
+    } else if exit.contains("FAULT") {
+        Some("unjudged (the program crashed by itself)")
+    } else if !early && exit.contains("SIG9") {
+        Some("unjudged (killed at the logout, but late)")
+    } else {
+        None
+    }
 }

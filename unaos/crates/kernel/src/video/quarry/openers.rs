@@ -67,11 +67,20 @@ pub(super) fn act(opener: String, path: String, mime: String) -> Act {
 
 /// THE dispatch: run opener `id` on `path` (of type `mime`). Returns the path-bar line.
 pub fn open(id: &str, path: &str, mime: &str) -> String {
+    // QUARRYPRINCIPAL C4 (SR10298): THE one router asks first, before any route is taken: may the person read this file?
+    let a = match crate::fs::pathauth::Actor::person().map_err(|w| w.clause()).and_then(|a| match a.stat(path) { Ok(_) => Ok(a), Err(e) => Err(a.why(path, &e)) }) {
+        Ok(a) => a,
+        Err(why) => {
+            serial_println!("[quarry] open path={} type={} opener={} -> REFUSED ({})", path, mime, id, why);
+            let played = id == "play" || id == "player";
+            return crate::fs::pathauth::says(if played { &pathauth_core::NOT_PLAYED } else { &pathauth_core::NOT_OPENED }, &super::leaf(path), why);
+        }
+    };
     let leaf = super::leaf(path); if let Some(why) = crate::fs::assoc::override_refusal(path, mime) { let _ = crate::video::dialog::refused(crate::video::dialog::WHAT_OPENER, why.as_bytes()); } // REFUSALUI (B468): the person opened it — the refused override is shown, once
     super::attrcols::queue_open(path); #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::launcher::filesearch::note_opened(path); // FILESEARCH (B741): the opener keeps the recent list (LINE-NEUTRAL fold, code before comment). ATTRCOLUMNS (B402): an opened file's facts are refreshed on the next service pass
     match id {
         "launch" => {
-            if !crate::fs::apptrust::launch_gate(&crate::shell::vfs_mount_table(), path) { return alloc::format!("{} is not on the system volume: answer the question first", leaf); } // APPTRUST2 (B478): a foreign program opened directly asks first
+            if !a.launch_gate(path) { return alloc::format!("{} is not on the system volume: answer the question first", leaf); } // APPTRUST2 (B478): a foreign program opened directly asks first
             // Reap first, then test the ceiling (rmbp-7 QUARRY) — moved here unchanged from run_act.
             super::reap_jobs();
             if JOBS.lock().len() >= MAX_JOBS {

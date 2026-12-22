@@ -3373,6 +3373,7 @@ fn dp_launch(i: usize) -> &'static str {
             None => "editor-no-home",
         },
         _ if dp_is_direct(i) => dp_direct_post(i), _ if dp_is_window(i) => dp_window_post(i), _ => { // DOCKSHELL2 (rmbp-ledger B621): a word-verb pin whose verb opens a KERNEL window (activity, settings) posts that window's open, drained on the render pass (`dp_window_service`), never a shell window; the verb arm below is left for a console program only. DOCKSHELL (rmbp-ledger B555): a ring-3 pin whose verb is a PROGRAM PATH spawns it directly (the service pass, `dp_direct_service`), never a shell window; only a word verb (activity, settings) still rides the shell seam below
+            owed_stamp();
             DP_VERB_OWED.fetch_or(1 << i, Ordering::AcqRel);
             post_launch(PinnedApp::Shell); // the verb needs a shell window to run in; a live one just raises
             "verb-posted"
@@ -3383,6 +3384,7 @@ fn dp_launch(i: usize) -> &'static str {
 /// Drained by the render body that owns the shell `Console` AFTER its shell launch arm: the verb line of
 /// the next owed ring-3 table app, or `None`.
 pub fn take_verb_launch() -> Option<&'static str> {
+    owed_drop_stale();
     if let Some(l) = take_line_launch() { crate::video::toast::note_glass(l); return Some(l); } // DIALOG (B395): a glass launch, armed for the spawn's provenance. RING3ABI2 M6 (B333): a posted shell line (Quarry's `run <path>`) first
     let m = DP_VERB_OWED.load(Ordering::Acquire);
     let i = (DP_FIRST_EXTRA..DP_PINS.len()).find(|&i| m & (1 << i) != 0)?;
@@ -3605,6 +3607,7 @@ pub fn post_line_launch(line: &str) -> bool { if let Some(r) = line_direct(line)
             }
         }
     };
+    owed_stamp();
     *LINE_SLOT.lock() = Some(interned);
     LINE_OWED.store(true, Ordering::Release);
     post_launch(PinnedApp::Shell);
@@ -4672,8 +4675,7 @@ pub(crate) fn dnd_app_at(x: i32, y: i32, paths: &[alloc::string::String]) -> Opt
         let opener = if app.path.starts_with("builtin:") { key.clone() } else { app.path.clone() };
         #[cfg(feature = "quarry")] if !crate::video::quarry::live::openers::available(&opener) { return None; }
         #[cfg(not(feature = "quarry"))] { let _ = &opener; return None; } // no file manager, no opener to hand a drop to
-        let mt = crate::shell::vfs_mount_table();
-        paths.iter().all(|p| dnd_takes(&app.doctypes, &crate::fs::filetype::type_of_in(&mt, p).0)).then_some((key, opener))
+        paths.iter().all(|p| dnd_takes(&app.doctypes, &crate::video::dnd::type_seen(p))).then_some((key, opener))
     })();
     *DND_APP_MEMO.lock() = Some((id, paths[0].clone(), paths.len(), ans.clone()));
     ans.map(|(k, o)| (id, k, o))
@@ -4853,6 +4855,36 @@ static PIN_LANE_SAID: AtomicBool = AtomicBool::new(false);
 // verb_posted=<n> -> PASS|FAIL|SKIP ::`.
 // =================================================================================================
 
+/// QUARRYPRINCIPAL, review 844881e79 condition 1 (SR10298): the login generation of the last launch posted here. A press
+/// posts and a later pass performs; a press never starts a program in the next person's session.
+static OWED_GEN: AtomicU32 = AtomicU32::new(0);
+
+fn owed_stamp() {
+    owed_drop_stale(); // what an ended login left is not carried under this one's stamp
+    OWED_GEN.store(crate::fs::pathauth::session_gen(), Ordering::Release);
+}
+
+/// Drop every owed launch when the login that posted them is over.
+fn owed_drop_stale() {
+    if OWED_GEN.load(Ordering::Acquire) == crate::fs::pathauth::session_gen() {
+        return;
+    }
+    let bits = DP_VERB_OWED.swap(0, Ordering::AcqRel) | DP_DIRECT_OWED.swap(0, Ordering::AcqRel);
+    let line = LINE_OWED.swap(false, Ordering::AcqRel);
+    let path = DP_PATH_FLAG.swap(false, Ordering::AcqRel);
+    *LINE_SLOT.lock() = None;
+    *DP_PATH_OWED.lock() = None;
+    if bits != 0 || line || path {
+        serial_println!("[dock] owed launches dropped pins={:#x} line={} path={} reason=session-ended", bits, line as u8, path as u8);
+    }
+}
+
+/// `users::logout`, once the generation has moved.
+pub fn session_ended() {
+    owed_drop_stale();
+    DP_WINDOW_OWED.store(0, Ordering::Release);
+}
+
 /// Path pins owed a direct launch (bit = table index); set by the press, taken by the service pass.
 static DP_DIRECT_OWED: AtomicU32 = AtomicU32::new(0);
 /// Path pins whose last launch was direct (read once by DOCK2's first-window line).
@@ -4871,6 +4903,7 @@ fn dp_is_direct(i: usize) -> bool {
 
 /// POST a direct launch of path pin `i` (click router: never perform). No shell launch is posted.
 fn dp_direct_post(i: usize) -> &'static str {
+    owed_stamp();
     DP_DIRECT_OWED.fetch_or(1 << i, Ordering::AcqRel);
     "direct-posted"
 }
@@ -4892,6 +4925,7 @@ fn dp_direct_take() -> Option<usize> {
 
 /// Every owed direct launch, in table order.
 fn dp_direct_drain(on: &str) {
+    owed_drop_stale();
     while let Some(i) = dp_direct_take() {
         let _ = dp_path_launch(Some(i), DP_PINS[i].verb, on);
     }
@@ -4933,12 +4967,12 @@ fn dp_path_launch(pin: Option<usize>, path: &str, on: &str) -> Result<(u64, u64)
         serial_println!("[dock] direct app={} path={} on={} -> refused={}", name, path, on, why);
         Err(why)
     };
-    let mt = crate::shell::vfs_mount_table();
+    let mt = match crate::fs::pathauth::Actor::person() { Ok(a) => a, Err(w) => return refuse(w.word()) }; // QUARRYPRINCIPAL C5 (SR10298): as the person
     let st = match mt.stat(path) { Ok(s) => s, Err(_) => return refuse("stat") };
     if matches!(st.kind, NodeKind::Dir) { return refuse("is-a-directory"); }
     if st.size == 0 { return refuse("empty"); }
     if st.size > crate::arch::syscall::user_image_cap() as u64 { return refuse("over-image-cap"); }
-    if !crate::fs::apptrust::launch_gate(&mt, path) { return refuse("apptrust"); } // SHELLTRUST (B527): a foreign program posts the ask; nothing runs
+    if !mt.launch_gate(path) { return refuse("apptrust"); } // SHELLTRUST (B527): a foreign program posts the ask; nothing runs
     let bytes = match mt.read(path, 0, st.size as usize) { Ok(b) => b, Err(_) => return refuse("read") };
     if bytes.len() as u64 != st.size { return refuse("short-read"); }
     if !(bytes.len() >= 20 && bytes[0..4] == [0x7F, b'E', b'L', b'F'] && bytes[4] == 2 && bytes[5] == 1 && u16::from_le_bytes([bytes[18], bytes[19]]) == 62) {
@@ -5135,6 +5169,7 @@ fn line_direct(line: &str) -> Option<bool> {
     let how = match (DP_FIRST_EXTRA..DP_PINS.len()).find(|&i| dp_is_direct(i) && DP_PINS[i].verb.eq_ignore_ascii_case(l)) {
         Some(i) => dp_direct_post(i),
         None => {
+            owed_stamp();
             *DP_PATH_OWED.lock() = Some(alloc::string::String::from(l));
             DP_PATH_FLAG.store(true, Ordering::Release);
             "direct-posted"
@@ -5350,12 +5385,12 @@ fn dp_new_launch(i: usize, path: &str, on: &str) -> Result<(u64, u64), &'static 
         serial_println!("[dock] direct app={} path={} on={} new=1 -> refused={}", name, path, on, why);
         Err(why)
     };
-    let mt = crate::shell::vfs_mount_table();
+    let mt = match crate::fs::pathauth::Actor::person() { Ok(a) => a, Err(w) => return refuse(w.word()) }; // QUARRYPRINCIPAL C5 (SR10298): as the person
     let st = match mt.stat(path) { Ok(s) => s, Err(_) => return refuse("stat") };
     if matches!(st.kind, NodeKind::Dir) { return refuse("is-a-directory"); }
     if st.size == 0 { return refuse("empty"); }
     if st.size > crate::arch::syscall::user_image_cap() as u64 { return refuse("over-image-cap"); }
-    if !crate::fs::apptrust::launch_gate(&mt, path) { return refuse("apptrust"); }
+    if !mt.launch_gate(path) { return refuse("apptrust"); }
     let bytes = match mt.read(path, 0, st.size as usize) { Ok(b) => b, Err(_) => return refuse("read") };
     if bytes.len() as u64 != st.size { return refuse("short-read"); }
     if !(bytes.len() >= 20 && bytes[0..4] == [0x7F, b'E', b'L', b'F'] && bytes[4] == 2 && bytes[5] == 1 && u16::from_le_bytes([bytes[18], bytes[19]]) == 183) {

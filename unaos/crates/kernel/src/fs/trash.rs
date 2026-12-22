@@ -18,20 +18,21 @@
 //!
 //! Each op prints `[trash] store=attrs|index op=trash|restore|empty path= ok= reason= core=trash_core`.
 
+use crate::fs::pathauth::Actor;
 use crate::fs::vfs::{AttrValue, MountTable, NodeKind, KERNEL_PRINCIPAL};
 use alloc::string::String;
 use alloc::vec::Vec;
 use trash_core::{Attr, Ctx, Node, TrashFs, ATTR_KEY_TRASH_ORIGIN, INDEX, TRASH_QUERY};
 pub use trash_core::{Entry, Store};
 
-const P: &str = KERNEL_PRINCIPAL;
+const P: &str = KERNEL_PRINCIPAL; // the fixtures below
 
 fn mt() -> MountTable {
     crate::shell::vfs_mount_table()
 }
 
 fn err_s(e: crate::fs::vfs::VfsError) -> String {
-    alloc::format!("{:?}", e)
+    String::from(Actor::words(&e))
 }
 
 fn session_user() -> Option<String> {
@@ -58,49 +59,31 @@ pub fn trash_dir() -> String {
     trash_core::trash_dir(&home_base())
 }
 
+/// Is `cwd` the session's Trash folder, by any of its spellings? A question about names (QUARRYPRINCIPAL C3, SR10298).
+pub fn is_trash(cwd: &str) -> bool {
+    trash_core::is_trash_folder(&Mt(watching()), cwd, &home_base())
+}
+
+fn index_path() -> String {
+    trash_core::join(&trash_dir(), INDEX)
+}
+
 use trash_core::{join, leaf, parent};
 
 /// `trash_core`'s I/O seam over the kernel mount table (FAT and UnaFS homes alike).
-pub struct Mt(pub MountTable, Option<String>);
+pub struct Mt(pub Actor);
 
-impl Mt {
-    /// The seam for work the person logged in NOW begins: every step asks that it is still they.
-    pub fn new(mt: MountTable) -> Mt {
-        Mt(mt, crate::fs::pathauth::session_principal())
-    }
+/// Who the Trash acts as, on a native root and on a FAT one (QUARRYPRINCIPAL C6 and review R4, SR10298): the one rule
+/// (`Actor::for_line`): the kernel for a line of the serial wire and for a fixture, else whoever is at the glass; nobody
+/// there, or the screen up: refused. On a FAT the person's right is C10's (`Actor::hand`): their home, and their medium. A person's handle ends
+/// with their session, so work they began goes on neither as the kernel nor as the next person (HELDHOME SR10305).
+fn acting() -> Actor {
+    Actor::for_line().unwrap_or_else(|_| Actor::refused())
 }
 
-/// PATHAUTH2 (SR10257): who the Trash acts AS — the logged-in person on a native root (their ACL decides where an item
-/// may go back to and what may be emptied); the kernel only with no session (the console's own Trash in `/home`, which
-/// is `machine`, so no program plants into it) and on a FAT root (no ACL there: `pathauth_core::under_home` in
-/// `trash_core::restore` is the guard).
-///
-/// HELDHOME (SR10305): with nobody logged in and no console session (a login or logout under way, the login screen) it
-/// is NOBODY, and so is anyone but the person who began it: the operation answers `busy`. Work that a person began
-/// does not go on as the kernel, or as the next person, after they left.
-fn acting(m: &Mt) -> Result<String, String> {
-    let person = crate::fs::pathauth::session_principal();
-    if person != m.1 || (person.is_none() && !console_session()) {
-        return Err(String::from("busy"));
-    }
-    Ok(match person {
-        Some(p) if matches!(m.0.volume_name("/"), Ok(v) if v == "native") => p,
-        _ => String::from(KERNEL_PRINCIPAL),
-    })
-}
-
-/// Is this the machine's own console, booted to and never logged out of or into?
-fn console_session() -> bool {
-    #[cfg(feature = "login")]
-    {
-        #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
-        if crate::arch::syscall::session_name(&mut [0u8; 32]).is_some() {
-            return false; // a login is under way: the session is there, its uid is not yet
-        }
-        return crate::fs::users::root_session();
-    }
-    #[cfg(not(feature = "login"))]
-    true
+/// [`acting`] for what the desktop reads by itself (the Dock's count of the Trash), the lock screen up or not.
+fn watching() -> Actor {
+    Actor::upkeep()
 }
 
 impl TrashFs for Mt {
@@ -112,11 +95,11 @@ impl TrashFs for Mt {
         }
     }
     fn mkdir(&mut self, path: &str) -> Result<(), String> {
-        self.0.create(path, NodeKind::Dir, &acting(self)?).map(|_| ()).map_err(err_s)
+        self.0.create(path, NodeKind::Dir).map(|_| ()).map_err(err_s)
     }
     fn rename(&mut self, src: &str, dst: &str) -> Result<(), String> {
         let before = crate::fs::fat::sector_write_count();
-        let r = self.0.rename(src, dst, &acting(self)?);
+        let r = self.0.rename(src, dst);
         if crate::fs::fat::is_long_name(leaf(dst)) {
             serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", src, dst, r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(before));
         }
@@ -127,10 +110,10 @@ impl TrashFs for Mt {
             Attr::Str(s) => AttrValue::Str(s),
             Attr::Int(i) => AttrValue::Int(i),
         };
-        self.0.set_attr(path, key, v, &acting(self)?).map_err(err_s)
+        self.0.set_attr(path, key, v).map_err(err_s)
     }
     fn get_attr(&mut self, path: &str, key: &str) -> Result<Option<Attr>, String> {
-        match self.0.get_attr(path, key, &acting(self)?) {
+        match self.0.get_attr(path, key) {
             Ok(AttrValue::Str(s)) => Ok(Some(Attr::Str(s))),
             Ok(AttrValue::Int(i)) => Ok(Some(Attr::Int(i))),
             Ok(_) => Ok(None), // a value of another type is not a Trash record
@@ -139,21 +122,19 @@ impl TrashFs for Mt {
         }
     }
     fn remove_attr(&mut self, path: &str, key: &str) {
-        if let Ok(a) = acting(self) {
-            let _ = self.0.remove_attr(path, key, &a);
-        }
+        let _ = self.0.remove_attr(path, key);
     }
     fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String> {
-        self.0.query(q, &acting(self)?).map_err(err_s) // BUSYLEFT (SR10242): a failed query is never an empty Trash
+        self.0.query(q).map_err(err_s) // BUSYLEFT (SR10242): a failed query is never an empty Trash
     }
     fn list(&mut self, dir: &str) -> Result<Vec<String>, String> {
         Ok(self.0.read_dir(dir).map_err(err_s)?.into_iter().map(|e| e.name).collect())
     }
     fn unlink(&mut self, path: &str) -> Result<(), String> {
-        self.0.unlink(path, &acting(self)?).map_err(err_s)
+        self.0.unlink(path).map_err(err_s)
     }
     fn rmdir(&mut self, path: &str) -> Result<(), String> {
-        self.0.remove_dir(path, &acting(self)?).map_err(err_s)
+        self.0.remove_dir(path).map_err(err_s)
     }
     /// The whole file in memory (the trait's plain read; the index itself is read by [`read_pieces`](Self::read_pieces)).
     fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> {
@@ -171,18 +152,18 @@ impl TrashFs for Mt {
         })
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        write_whole(&self.0, path, bytes, &acting(self)?).map(|_| ()) // FATREPLACE (SR10253): the index by the whole-file replace where the volume has it (file tail); VFSPUTONE (B964) `put_file` otherwise. READSIDE (SR10244): a failure says what became of the old index
+        self.0.write_whole(path, bytes).map(|_| ()) // FATREPLACE (SR10253): the index by the whole-file replace where the volume has it (file tail); VFSPUTONE (B964) `put_file` otherwise. READSIDE (SR10244): a failure says what became of the old index
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let off = match self.0.stat(path) {
             Ok(st) => st.size,
             Err(crate::fs::vfs::VfsError::NoSuchPath) => { // READSIDEFIX (SR10249, F3): only a true absence creates
-                self.0.create(path, NodeKind::File, &acting(self)?).map_err(err_s)?;
+                self.0.create(path, NodeKind::File).map_err(err_s)?;
                 0
             }
             Err(e) => return Err(err_s(e)), // an unreadable stat is the error, never "absent"
         };
-        self.0.write_all_at(path, off, bytes, &acting(self)?).map(|_| ()).map_err(err_s) // VFSPUTREST (rmbp-ledger B969): the append completes or says `short-write`
+        self.0.write_all_at(path, off, bytes).map(|_| ()).map_err(err_s) // VFSPUTREST (rmbp-ledger B969): the append completes or says `short-write`
     }
     fn case_insensitive(&self) -> bool {
         true // FAT homes fold case; the kernel has always compared Trash names without it
@@ -196,7 +177,7 @@ impl TrashFs for Mt {
 /// objects an identity, else the `.index` fallback.
 /// BUSYLEFT (SR10242): a home that cannot be stat'ed is `Err`, never the index store.
 pub fn store() -> Result<Store, String> {
-    trash_core::store(&mut Mt::new(mt()), &home_base())
+    trash_core::store(&mut Mt(watching()), &home_base())
 }
 
 /// The store's word for a line on the wire or a column: `unreadable` when the home could not be stat'ed.
@@ -219,13 +200,13 @@ fn log(op: &str, path: &str, r: &Result<(), String>) {
 /// What the Trash holds, or why it could not be read (READSIDE10 SR10256: an unreadable Trash is never an empty one).
 pub fn entries() -> Result<Vec<Entry>, String> {
     let _one = one_op(OP_READ_MS)?;
-    trash_core::entries(&mut Mt::new(mt()), &home_base())
+    trash_core::entries(&mut Mt(watching()), &home_base())
 }
 
 /// How many items the Trash holds, or why it could not be read.
 pub fn count() -> Result<usize, String> {
     let _one = one_op(OP_READ_MS)?;
-    trash_core::count(&mut Mt::new(mt()), &home_base())
+    trash_core::count(&mut Mt(watching()), &home_base())
 }
 
 /// The sentence for a person when the Trash could not be read (at most 56 characters: a card's line).
@@ -250,7 +231,7 @@ pub fn trash(path: &str) -> Result<String, String> {
 fn trash_at(home: &str, path: &str) -> Result<String, String> {
     let user = session_user().unwrap_or_else(|| String::from(KERNEL_PRINCIPAL));
     let cx = Ctx { home, user: &user, now: crate::clock::unix_now().unwrap_or(0) };
-    let r = if crate::fs::removable::on_removable(path) { Err(String::from(NO_TRASH_REASON)) } else { one_op(OP_CHANGE_MS).and_then(|_one| trash_core::trash(&mut Mt::new(mt()), &cx, path)) }; // REMFAT (SR10272): a removable card has no Trash — refused by the mount record, nothing moved; logged and TRASH_GEN bumped below like every trash op
+    let r = if crate::fs::removable::on_removable(path) { Err(String::from(NO_TRASH_REASON)) } else { one_op(OP_CHANGE_MS).and_then(|_one| trash_core::trash(&mut Mt(acting()), &cx, path)) }; // REMFAT (SR10272): a removable card has no Trash — refused by the mount record, nothing moved; logged and TRASH_GEN bumped below like every trash op
     log("trash", path, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
@@ -262,7 +243,7 @@ pub fn restore(name: &str) -> Result<String, String> {
 
 /// FIXTURESAFE (SR10275): [`restore`] out of the Trash of `home`.
 fn restore_at(home: &str, name: &str) -> Result<String, String> {
-    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::restore(&mut Mt::new(mt()), home, name));
+    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::restore(&mut Mt(acting()), home, name));
     log("restore", name, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
@@ -276,7 +257,7 @@ pub fn empty() -> Result<usize, String> {
 /// folder, never on the person's.
 fn empty_at(home: &str) -> Result<usize, String> {
     let td = trash_core::trash_dir(home);
-    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::empty(&mut Mt::new(mt()), home));
+    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::empty(&mut Mt(acting()), home));
     log("empty", &td, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
@@ -325,11 +306,15 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
 /// itself, already in the Trash) is NOT deleted: the line says why and names `rm -P`, the one immediate delete.
 /// Returns how many targets went to the Trash.
 pub fn rm_to_trash(console: &mut crate::console::Console, verb: &str, paths: &[String], recursive: bool, force: bool, dir_only: bool) -> usize {
-    let t = mt();
+    let t = acting();
     let mut moved = 0usize;
     for p in paths {
         let st = match t.stat(p) {
             Ok(st) => st,
+            Err(crate::fs::vfs::VfsError::Denied) => {
+                console.println(&alloc::format!("{}: {}: permission denied (-EACCES)", verb, p));
+                continue;
+            }
             Err(_) => {
                 if !force {
                     console.println(&alloc::format!("{}: {}: not found (-ENOENT)", verb, p));
@@ -439,7 +424,7 @@ fn listed(t: &MountTable, dir: &str, name: &str) -> bool {
 pub fn selftest() {
     let t = mt();
     let base = home_base();
-    if t.stat(&base).is_err() && t.create(&base, NodeKind::Dir, P).is_err() {
+    if t.stat(&base).is_err() && t.create(&base, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
         serial_println!(":: TRASH: base={} reason=no-home -> SKIP ::", base);
         return;
     }
@@ -456,7 +441,7 @@ pub fn selftest() {
         }
     };
     let home = String::from(fx.dir());
-    let s = match trash_core::store(&mut Mt::new(mt()), &home) {
+    let s = match trash_core::store(&mut Mt(watching()), &home) {
         Ok(s) => s,
         Err(e) => {
             let _ = fx.close(&t);
@@ -467,7 +452,7 @@ pub fn selftest() {
     };
     let td = trash_core::trash_dir(&home);
     let ix = trash_core::join(&td, INDEX);
-    let ents = || trash_core::entries(&mut Mt::new(mt()), &home);
+    let ents = || trash_core::entries(&mut Mt(watching()), &home);
     let name = "TRASHFX.TXT";
     let moved = "TRASHFX2.TXT";
     let path = join(&home, name);
@@ -509,7 +494,7 @@ pub fn selftest() {
         let rs = restore_at(&home, n);
         let back = rs.is_ok() && listed(&t, &home, name) && !listed(&t, &td, n) && ents().is_ok_and(|v| v.is_empty()) && t.read(&path, 0, 16).map(|b| b == b"trash me").unwrap_or(false);
         let same = match s {
-            Store::Attrs => t.stat(&path).ok().and_then(|st| st.id) == id0 && t.get_attr(&path, ATTR_KEY_TRASH_ORIGIN, P).is_err(),
+            Store::Attrs => t.stat(&path).ok().and_then(|st| st.id) == id0 && t.get_attr(&path, ATTR_KEY_TRASH_ORIGIN, KERNEL_PRINCIPAL).is_err(),
             Store::Index => true,
         };
         if back && same {
@@ -575,7 +560,7 @@ pub fn generation() -> u64 {
 
 /// The bytes of the tree at `p` (a file's size; a folder walked whole, with a list instead of recursion). HELDHOME
 /// (SR10305): was cut at 6 levels, so the Empty Trash question named too small a size.
-fn tree_bytes(t: &MountTable, p: &str) -> u64 {
+fn tree_bytes(t: &Actor, p: &str) -> u64 {
     let mut todo: Vec<String> = alloc::vec![String::from(p)];
     let (mut bytes, mut dirs) = (0u64, 0usize);
     while let Some(p) = todo.pop() {
@@ -598,7 +583,7 @@ fn tree_bytes(t: &MountTable, p: &str) -> u64 {
 /// What the Trash holds: `(items, bytes)` — trash_core's listing, each entry's tree measured where it lies. A Trash too long
 /// to list is counted, its bytes `0` (not measured); `Err` = it could not be read.
 pub fn usage() -> Result<(usize, u64), String> {
-    let t = mt();
+    let t = watching();
     let td = trash_dir();
     let es = match entries() {
         Ok(es) => es,
@@ -671,7 +656,7 @@ fn one_op(wait_ms: u64) -> Result<OneOp, String> {
 /// used). Called inside [`one_op`], so no Trash operation writes it meanwhile. A size that moved all the same (a program
 /// writing the file itself), or a piece that came short, starts it over (`each(None)`), three tries, then busy.
 /// `Ok(false)` = no such file.
-fn read_in_pieces(mt: &MountTable, path: &str, each: &mut dyn FnMut(Option<&[u8]>)) -> Result<bool, crate::fs::vfs::VfsError> {
+fn read_in_pieces(mt: &Actor, path: &str, each: &mut dyn FnMut(Option<&[u8]>)) -> Result<bool, crate::fs::vfs::VfsError> {
     use crate::fs::vfs::VfsError;
     'again: for _ in 0..3 {
         each(None);
@@ -934,10 +919,10 @@ pub fn trashwrite_selftest() {
 /// shape: `(items, bytes, ms)`.
 pub fn purge_counted(names: &[String]) -> Result<(usize, u64, u64), String> {
     let t0 = crate::arch::ms();
-    let t = mt();
+    let t = acting();
     let td = trash_dir();
     let bytes = names.iter().map(|n| tree_bytes(&t, &join(&td, n))).sum();
-    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::purge(&mut Mt::new(mt()), &home_base(), names));
+    let r = one_op(OP_CHANGE_MS).and_then(|_one| trash_core::purge(&mut Mt(acting()), &home_base(), names));
     log("purge", &td, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let n = r?;
     let ms = crate::arch::ms().saturating_sub(t0);

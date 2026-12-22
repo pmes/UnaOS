@@ -17,6 +17,7 @@
 use alloc::vec::Vec;
 use alloc::string::String;
 use crate::console::Console;
+use crate::fs::pathauth::Actor;
 // VFSROUTE: the three FAT types this file used to name everywhere are down to ONE consumer — the
 // x86 exec probe (`fat_path_is_file` + `open_read_volume`), which must bind the program source
 // itself so `fatverb_storage_witness` has two independent producers to compare. Every verb sees
@@ -424,19 +425,32 @@ const _: () = {
 // FATVERB established. It is asked BEFORE a multi-step verb starts, so a read-only volume yields a
 // whole refusal instead of a half-finished mutation and an opaque I/O error several sectors in.
 
-/// The principal every shell verb acts as. The shell runs at kernel authority — it is the console
-/// of the machine, not a tenant — so it passes [`crate::fs::vfs::KERNEL_PRINCIPAL`] to every ACL
-/// check. Named once here rather than spelled at forty call sites.
-const SHELL_PRINCIPAL: &str = crate::fs::vfs::KERNEL_PRINCIPAL;
+/// QUARRYPRINCIPAL C7 (SR10298): whoever typed the line, or the line that says why nobody may act. The serial wire is the
+/// machine's own console and acts as the kernel (a seat decision); a line typed at the glass acts as the person.
+fn line_actor(verb: &str, path: &str) -> Result<Actor, String> {
+    Actor::for_line().map_err(|w| {
+        let next = match w {
+            pathauth_core::GlassWhy::Screen => "unlock it first",
+            pathauth_core::GlassWhy::NoSession => "log in first",
+            pathauth_core::GlassWhy::Ended => "type it again",
+        };
+        alloc::format!("{}: {}: {}; {} (-EACCES)", verb, path, w.clause(), next)
+    })
+}
+
+/// [`line_actor`] for the resolvers that answer with a path or nothing (completion, a bare name): refused reads nothing.
+fn line_or_nobody() -> Actor {
+    Actor::for_line().unwrap_or_else(|_| Actor::refused())
+}
 
 /// VFSROUTE: build the live namespace and resolve ONE typed argument in it, for a READ verb.
 ///
 /// Returns the table (the caller keeps it, so a recursive walk builds it once) and the absolute
 /// path. `Err` is the operator line, already tagged with the reason: an unbound reserved volume
 /// (VFS-4's `-ENODEV`, the P44 misdirection) or a namespace with nothing mounted at all.
-fn vfs_read_target(verb: &str, arg: &str) -> Result<(crate::fs::vfs::MountTable, String), String> {
-    let mt = vfs_mount_table();
+fn vfs_read_target(verb: &str, arg: &str) -> Result<(Actor, String), String> {
     let path = vfs_path(arg);
+    let mt = line_actor(verb, &path)?;
     if let Some(vol) = unmounted_reserved_volume(&mt.prefixes(), &path) {
         return Err(alloc::format!("{}: {}: volume {} not mounted (-ENODEV)", verb, path, vol));
     }
@@ -454,7 +468,7 @@ fn vfs_read_target(verb: &str, arg: &str) -> Result<(crate::fs::vfs::MountTable,
 
 /// VFSROUTE: the READ-verb front door — resolve, or print the refusal and give up.
 fn vfs_read_open(console: &mut Console, verb: &str, arg: &str)
-    -> Option<(crate::fs::vfs::MountTable, String)>
+    -> Option<(Actor, String)>
 {
     match vfs_read_target(verb, arg) {
         Ok(t) => Some(t),
@@ -476,7 +490,7 @@ fn vfs_read_open(console: &mut Console, verb: &str, arg: &str)
 /// be. On a machine with two writable volumes in one namespace that is the difference between
 /// gating the volume you are about to write and gating a different one.
 fn vfs_write_open(console: &mut Console, verb: &str, arg: &str)
-    -> Option<(crate::fs::vfs::MountTable, String)>
+    -> Option<(Actor, String)>
 {
     let (mt, path) = match vfs_read_target(verb, arg) {
         Ok(t) => t,
@@ -511,6 +525,9 @@ fn vfs_write_open(console: &mut Console, verb: &str, arg: &str)
 
 /// VFSROUTE: the one refusal renderer — `verb: path: reason`, the shell's errno house style.
 fn vfs_fail(console: &mut Console, verb: &str, path: &str, e: crate::fs::vfs::VfsError) {
+    if e == crate::fs::vfs::VfsError::Denied && Actor::for_line().is_ok_and(|a| a.why(path, &e) == pathauth_core::WHY_DOUBT) {
+        return vfs_say(console, &alloc::format!("{}: {}: {} (-EACCES)", verb, path, pathauth_core::WHY_DOUBT));
+    }
     vfs_say(console, &alloc::format!("{}: {}: {}", verb, path, vfs_err(e)));
 }
 
@@ -538,7 +555,7 @@ fn vfs_join(dir: &str, leaf: &str) -> String {
 
 /// VFSROUTE: is `path` a directory in the namespace? (`false` for anything that does not resolve —
 /// the callers that ask this are deciding a destination shape, not reporting an error.)
-fn vfs_is_dir(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
+fn vfs_is_dir(mt: &Actor, path: &str) -> bool {
     matches!(mt.stat(path), Ok(st) if matches!(st.kind, crate::fs::vfs::NodeKind::Dir))
 }
 
@@ -549,7 +566,7 @@ fn fs_touch(console: &mut Console, arg: &str) {
     let Some((mt, path)) = vfs_write_open(console, "touch", arg) else { return };
     match mt.stat(&path) {
         Ok(_) => vfs_say(console, &path), // already exists — idempotent, print the path
-        Err(VfsError::NoSuchPath) => match mt.create(&path, NodeKind::File, SHELL_PRINCIPAL) {
+        Err(VfsError::NoSuchPath) => match mt.create(&path, NodeKind::File) {
             Ok(_) => vfs_say(console, &path),
             Err(e) => vfs_fail(console, "touch", &path, e),
         },
@@ -569,7 +586,7 @@ fn fs_write(console: &mut Console, arg: &str, data: &[u8]) {
     if vfs_is_dir(&mt, &path) {
         return console.println(&alloc::format!("write: {}: is a directory (-EISDIR)", path));
     }
-    match mt.put_file(&path, data, SHELL_PRINCIPAL) { // VFSPUTSWEEP (B983): unlink + create + every byte
+    match mt.put_file(&path, data) { // VFSPUTSWEEP (B983): unlink + create + every byte
         Ok(0) => vfs_say(console, &alloc::format!("wrote 0 bytes to {}", path)),
         Ok(n) => vfs_say(console, &alloc::format!("wrote {} bytes to {} ({} bytes)", n, path, n)),
         Err(e) => vfs_fail(console, "write", &path, e),
@@ -586,7 +603,7 @@ fn fs_append(console: &mut Console, arg: &str, data: &[u8]) {
             return console.println(&alloc::format!("append: {}: is a directory (-EISDIR)", path)),
         Ok(st) => st.size,
         Err(VfsError::NoSuchPath) => {
-            if let Err(e) = mt.create(&path, NodeKind::File, SHELL_PRINCIPAL) {
+            if let Err(e) = mt.create(&path, NodeKind::File) {
                 return vfs_fail(console, "append", &path, e);
             }
             0
@@ -597,7 +614,7 @@ fn fs_append(console: &mut Console, arg: &str, data: &[u8]) {
         return vfs_say(console, &alloc::format!(
             "appended 0 bytes to {} ({} bytes)", path, offset));
     }
-    match mt.write(&path, offset, data, SHELL_PRINCIPAL) {
+    match mt.write(&path, offset, data) {
         Ok(n) => vfs_say(console, &alloc::format!(
             "appended {} bytes to {} ({} bytes)", n, path, offset + n as u64)),
         Err(e) => vfs_fail(console, "append", &path, e),
@@ -610,7 +627,7 @@ fn fs_append(console: &mut Console, arg: &str, data: &[u8]) {
 pub(crate) fn fs_rm(console: &mut Console, arg: &str, force: bool) { // TRASHRM (B692): pub(crate) so `tests trash` drives `rm -P`'s body
     use crate::fs::vfs::VfsError;
     let Some((mt, path)) = vfs_write_open(console, "rm", arg) else { return };
-    match mt.unlink(&path, SHELL_PRINCIPAL) {
+    match mt.unlink(&path) {
         Ok(()) => vfs_say(console, &alloc::format!("removed {}", path)),
         Err(VfsError::NoSuchPath) => {
             if !force {
@@ -626,7 +643,7 @@ pub(crate) fn fs_rm(console: &mut Console, arg: &str, force: bool) { // TRASHRM 
 fn fs_mkdir(console: &mut Console, arg: &str) {
     use crate::fs::vfs::{NodeKind, VfsError};
     let Some((mt, path)) = vfs_write_open(console, "mkdir", arg) else { return };
-    match mt.create(&path, NodeKind::Dir, SHELL_PRINCIPAL) {
+    match mt.create(&path, NodeKind::Dir) {
         Ok(_) => vfs_say(console, &alloc::format!("created directory {}", path)),
         Err(VfsError::Backend("exists")) =>
             console.println(&alloc::format!("mkdir: {}: file exists (-EEXIST)", path)),
@@ -651,7 +668,7 @@ fn fs_rmdir(console: &mut Console, arg: &str) {
     if path == "/" {
         return console.println("rmdir: /: cannot remove the root directory (-EBUSY)");
     }
-    match mt.remove_dir(&path, SHELL_PRINCIPAL) {
+    match mt.remove_dir(&path) {
         Ok(()) => vfs_say(console, &alloc::format!("removed directory {}", path)),
         Err(VfsError::Backend("not-empty")) =>
             console.println(&alloc::format!("rmdir: {}: directory not empty (-ENOTEMPTY)", path)),
@@ -668,7 +685,7 @@ fn fs_rmdir(console: &mut Console, arg: &str) {
 /// moves bytes between the native volume and the FAT card. The pre-VFSROUTE verb could not — it held
 /// ONE `FatFs` and both ends had to be on it.
 fn vfs_copy_bytes(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Actor,
     src: &str,
     dst: &str,
     size: u64,
@@ -684,14 +701,14 @@ fn vfs_copy_bytes(
             break; // the source ended early (malformed) — copy what it holds, honestly
         }
         let wrote = mt
-            .write(dst, off, &buf, SHELL_PRINCIPAL)
+            .write(dst, off, &buf)
             .map_err(|e| alloc::format!("{}: {}", dst, vfs_err(e)))?;
         off += wrote as u64;
         if wrote < buf.len() {
             break; // short write — report what landed rather than looping forever
         }
     }
-    crate::fs::filetype::carry_in(mt, src, dst); Ok(off) // FILETYPE (B307): `una:type`/`una:preferred` travel with the bytes (rename keeps them by inode; a copy must carry them). ⚠ SAME-LINE fold.
+    mt.carry_attrs(src, dst); Ok(off) // FILETYPE (B307): `una:type`/`una:preferred` travel with the bytes (rename keeps them by inode; a copy must carry them). ⚠ SAME-LINE fold.
 }
 
 /// JD8 `cp <src> <dst>`: copy a FILE. `cp FILE DIR/` lands as `DIR/<leaf>`. JD14: no-clobber is the
@@ -733,14 +750,14 @@ fn fs_cp(console: &mut Console, src: &str, dst: &str, force: bool) {
                 return console.println(&alloc::format!(
                     "cp: {}: file exists (-EEXIST); use cp -f to overwrite", dpath));
             }
-            if let Err(e) = mt.unlink(&dpath, SHELL_PRINCIPAL) {
+            if let Err(e) = mt.unlink(&dpath) {
                 return vfs_fail(console, "cp", &dpath, e);
             }
         }
         Err(VfsError::NoSuchPath) => {}
         Err(e) => return vfs_fail(console, "cp", &dpath, e),
     }
-    if let Err(e) = mt.create(&dpath, NodeKind::File, SHELL_PRINCIPAL) {
+    if let Err(e) = mt.create(&dpath, NodeKind::File) {
         return vfs_fail(console, "cp", &dpath, e);
     }
     match vfs_copy_bytes(&mt, &spath, &dpath, st.size) {
@@ -753,7 +770,7 @@ fn fs_cp(console: &mut Console, src: &str, dst: &str, force: bool) {
 /// gate their DESTINATION, which `vfs_write_open` cannot do because it resolves a typed argument).
 fn vfs_gate_ok(
     console: &mut Console,
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Actor,
     verb: &str,
     path: &str,
 ) -> bool {
@@ -785,7 +802,7 @@ fn vfs_gate_ok(
 /// Depth-capped at [`CP_MAX_DEPTH`] (`-ELOOP`). SNAPSHOT per level: the listing is captured before
 /// any mutation, so copying as we go never invalidates the walk.
 fn cp_tree(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Actor,
     src: &str,
     dst: &str,
     depth: u32,
@@ -804,13 +821,13 @@ fn cp_tree(
         let child_dst = vfs_join(dst, &r.name);
         match r.kind {
             NodeKind::Dir => {
-                mt.create(&child_dst, NodeKind::Dir, SHELL_PRINCIPAL)
+                mt.create(&child_dst, NodeKind::Dir)
                     .map_err(|e| alloc::format!("{}: {}", child_dst, vfs_err(e)))?;
                 stats.dirs += 1;
                 cp_tree(mt, &child_src, &child_dst, depth + 1, stats)?;
             }
             NodeKind::File => {
-                mt.create(&child_dst, NodeKind::File, SHELL_PRINCIPAL)
+                mt.create(&child_dst, NodeKind::File)
                     .map_err(|e| alloc::format!("{}: {}", child_dst, vfs_err(e)))?;
                 let n = vfs_copy_bytes(mt, &child_src, &child_dst, r.size)?;
                 stats.files += 1;
@@ -857,7 +874,7 @@ fn fs_cp_recursive(console: &mut Console, src: &str, dst: &str, force: bool) {
         Err(VfsError::NoSuchPath) => {}
         Err(e) => return vfs_fail(console, "cp", &dpath, e),
     }
-    if let Err(e) = mt.create(&dpath, NodeKind::Dir, SHELL_PRINCIPAL) {
+    if let Err(e) = mt.create(&dpath, NodeKind::Dir) {
         return vfs_fail(console, "cp", &dpath, e);
     }
     let mut stats = CpStats { dirs: 1, files: 0, bytes: 0 };
@@ -879,7 +896,7 @@ fn fs_cp_recursive(console: &mut Console, src: &str, dst: &str, force: bool) {
 /// SNAPSHOT-then-delete: the listing is captured before any mutation and each child is addressed BY
 /// NAME, so deleting as we go never invalidates the walk.
 fn rm_tree(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Actor,
     dir: &str,
     depth: u32,
     stats: &mut RmStats,
@@ -894,14 +911,14 @@ fn rm_tree(
         .map_err(|e| alloc::format!("{}: {}", dir, vfs_err(e)))?;
     for r in rows.iter().filter(|r| matches!(r.kind, NodeKind::File)) {
         let child = vfs_join(dir, &r.name);
-        mt.unlink(&child, SHELL_PRINCIPAL)
+        mt.unlink(&child)
             .map_err(|e| alloc::format!("{}: {}", child, vfs_err(e)))?;
         stats.files += 1;
     }
     for r in rows.iter().filter(|r| matches!(r.kind, NodeKind::Dir)) {
         let child = vfs_join(dir, &r.name);
         rm_tree(mt, &child, depth + 1, stats)?;
-        mt.remove_dir(&child, SHELL_PRINCIPAL)
+        mt.remove_dir(&child)
             .map_err(|e| alloc::format!("{}: {}", child, vfs_err(e)))?;
         stats.dirs += 1;
     }
@@ -928,14 +945,14 @@ fn fs_rm_recursive(console: &mut Console, arg: &str, force: bool) {
         Err(e) => return vfs_fail(console, "rm", &path, e),
     };
     if matches!(st.kind, NodeKind::File) {
-        return match mt.unlink(&path, SHELL_PRINCIPAL) {
+        return match mt.unlink(&path) {
             Ok(()) => vfs_say(console, &alloc::format!("removed {}", path)),
             Err(e) => vfs_fail(console, "rm", &path, e),
         };
     }
     let mut stats = RmStats { dirs: 0, files: 0 };
     match rm_tree(&mt, &path, 1, &mut stats) {
-        Ok(()) => match mt.remove_dir(&path, SHELL_PRINCIPAL) {
+        Ok(()) => match mt.remove_dir(&path) {
             Ok(()) => {
                 stats.dirs += 1;
                 vfs_say(console, &alloc::format!(
@@ -1043,11 +1060,11 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
                 // A DIRECTORY destination is tree-replaced (JD15), which is only possible on a
                 // volume whose backend implements `remove_dir` — one that does not says so.
                 let removed = match d.kind {
-                    NodeKind::File => mt.unlink(&dpath, SHELL_PRINCIPAL),
+                    NodeKind::File => mt.unlink(&dpath),
                     NodeKind::Dir => {
                         let mut st = RmStats { dirs: 0, files: 0 };
                         match rm_tree(&mt, &dpath, 1, &mut st) {
-                            Ok(()) => mt.remove_dir(&dpath, SHELL_PRINCIPAL),
+                            Ok(()) => mt.remove_dir(&dpath),
                             Err(msg) => {
                                 return console.println(&alloc::format!(
                                     "mv: -f: overwrite (remove existing) failed: {}", msg));
@@ -1065,7 +1082,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
         }
     }
     let lfn_before = crate::fs::fat::sector_write_count(); // LFNMV2 M1/M2
-    let lfn_r = mt.rename(&spath, &dpath, SHELL_PRINCIPAL);
+    let lfn_r = mt.rename(&spath, &dpath);
     if crate::fs::fat::is_long_name(dpath.rsplit('/').next().unwrap_or("")) {
         // LFNMV2 M1: always on, no `witness` gate — the operator's own `mv` prints what reached the device.
         serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", spath, dpath, lfn_r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(lfn_before));
@@ -1117,7 +1134,7 @@ fn vfs_cat(console: &mut Console, arg: &str) {
 /// `hexdump`, `wc` and `grep`, wearing the caller's verb name so the error lines stay in house
 /// style. Returns the table, the absolute path and its size.
 fn vfs_file_target(console: &mut Console, verb: &str, arg: &str)
-    -> Option<(crate::fs::vfs::MountTable, String, u64)>
+    -> Option<(Actor, String, u64)>
 {
     use crate::fs::vfs::NodeKind;
     let (mt, path) = vfs_read_open(console, verb, arg)?;
@@ -1285,7 +1302,7 @@ fn fs_stat(console: &mut Console, arg: &str) {
     console.println(&alloc::format!(
         "  kind:   {}", if matches!(st.kind, NodeKind::Dir) { "dir" } else { "file" }));
     console.println(&alloc::format!("  size:   {} byte(s)", st.size)); console.println(&match st.id { Some(id) => alloc::format!("  id:     {}", id), None => String::from("  id:     - (this volume exposes no object id)") }); if let Some(t) = st.mtime { console.println(&alloc::format!("  epoch:  {} (unix seconds)", t)); } // ATTRSURF (B294): the object's identity and its mtime as the number SYS_STAT returns. ⚠ SAME-LINE fold.
-    console.println(&alloc::format!("  mtime:  {}", vfs_mtime_field(mtime.as_ref()).trim())); crate::fs::unafstime::stat_ctime_line(console, &mt, &path);
+    console.println(&alloc::format!("  mtime:  {}", vfs_mtime_field(mtime.as_ref()).trim())); mt.say_ctime(console, &path);
     if path == "/" {
         console.println("  entry:  the volume root has no directory entry of its own");
     }
@@ -1303,7 +1320,7 @@ struct FindStats {
 /// already-printed hits standing.
 fn find_walk(
     console: &mut Console,
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Actor,
     dir: &str,
     pat: &str,
     depth: u32,
@@ -1370,7 +1387,7 @@ struct DuStats {
 /// JD18: total bytes of the subtree rooted at `dir` — the sum of every descendant FILE's size.
 /// Depth-capped at [`CP_MAX_DEPTH`]; a read error stops with an errno-tagged path.
 fn du_subtree(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Actor,
     dir: &str,
     depth: u32,
     stats: &mut DuStats,
@@ -1444,7 +1461,7 @@ fn fs_du(console: &mut Console, arg: &str) {
 /// VFSROUTE: read a bounded run of a file in windows, feeding `sink` — the streaming core `wc` and
 /// `grep` share, so neither holds a whole file. Returns the number of bytes scanned.
 fn scan_file(
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Actor,
     path: &str,
     size: u64,
     mut sink: impl FnMut(&[u8]),
@@ -1467,7 +1484,7 @@ fn scan_file(
 /// BASICS: resolve one path argument to a readable FILE for `wc`/`grep`, wearing the caller's verb
 /// name so the error lines stay in house style.
 fn scan_target(console: &mut Console, verb: &str, arg: &str)
-    -> Option<(crate::fs::vfs::MountTable, String, u64)>
+    -> Option<(Actor, String, u64)>
 {
     vfs_file_target(console, verb, arg)
 }
@@ -1488,7 +1505,7 @@ fn scan_target(console: &mut Console, verb: &str, arg: &str)
 /// slack, so the footer names the method rather than letting a reader assume a block-accurate figure.
 fn df_report(console: &mut Console, verb: &str) {
     let mt = vfs_mount_table();
-    let rows = mt.rows();
+    let rows = mt.rows(); let whole = Actor::kernel(); // QUARRYPRINCIPAL C7 (SR10298): how full a volume is counts every file on it; only the sum is shown
     if rows.is_empty() {
         console.println(&alloc::format!("{}: no filesystem mounted (-ENODEV)", verb));
         serial_println!(
@@ -1509,7 +1526,7 @@ fn df_report(console: &mut Console, verb: &str) {
             Some((_, u, f, d)) => (*u, *f, *d),
             None => {
                 let mut st = DuStats { files: 0, dirs: 0 };
-                let u = du_subtree(&mt, prefix, 0, &mut st).unwrap_or(0);
+                let u = du_subtree(&whole, prefix, 0, &mut st).unwrap_or(0);
                 tallied.push((String::from(*name), u, st.files, st.dirs));
                 (u, st.files, st.dirs)
             }
@@ -1559,7 +1576,7 @@ enum Glob {
 }
 
 /// VFSROUTE: the glob expander (see [`Glob`]). `path` is already absolute and normalized.
-fn vfs_glob(mt: &crate::fs::vfs::MountTable, path: &str) -> Glob {
+fn vfs_glob(mt: &Actor, path: &str) -> Glob {
     let leaf = vfs_leaf(path);
     if leaf.is_empty() || !has_glob(leaf) {
         return Glob::Literal(String::from(path));
@@ -1611,7 +1628,11 @@ fn vfs_print_rows(console: &mut Console, rows: &[crate::fs::vfs::DirEnt], long: 
 /// the verb renders panel-only on the bench, so a headless capture gets the same content.
 fn vfs_ls(console: &mut Console, arg: &str, long: bool) {
     let path = vfs_path(arg);
-    match vfs_ls_collect(&path) {
+    let a = match line_actor("ls", &path) {
+        Ok(a) => a,
+        Err(m) => return console.println(&m),
+    };
+    match vfs_ls_collect_as(&a, &path).map_err(|e| e.1) {
         Ok((is_dir, rows)) => {
             let (files, dirs) = vfs_print_rows(console, &rows, long);
             if is_dir {
@@ -1688,7 +1709,7 @@ fn cat_globbed(console: &mut Console, arg: &str) {
 /// any mutation runs, so a wildcard operation never invalidates its own list.
 fn expand_sources(
     console: &mut Console,
-    mt: &crate::fs::vfs::MountTable,
+    mt: &Actor,
     verb: &str,
     sources: &[&str],
 ) -> Vec<String> {
@@ -1711,7 +1732,7 @@ fn expand_sources(
 /// JD12 `rm` with wildcards: each arg a target or a trailing glob. SNAPSHOT-then-delete. A
 /// no-match wildcard is quiet under `-f` (POSIX `rm -f *.none` is silent).
 fn rm_globbed(console: &mut Console, args: &[&str], recursive: bool, force: bool) {
-    let mt = vfs_mount_table();
+    let mt = match line_actor("rm", ".") { Ok(a) => a, Err(m) => return console.println(&m) };
     for a in args {
         match vfs_glob(&mt, &vfs_path(a)) {
             Glob::Literal(p) =>
@@ -1734,7 +1755,7 @@ fn rm_globbed(console: &mut Console, args: &[&str], recursive: bool, force: bool
 /// JD12 `cp` with wildcards / multiple sources. With more than one source the destination MUST be
 /// an existing directory (several files can only land INTO a directory). SNAPSHOT-then-copy.
 fn cp_globbed(console: &mut Console, sources: &[&str], dst: &str, recursive: bool, force: bool) {
-    let mt = vfs_mount_table();
+    let mt = match line_actor("cp", dst) { Ok(a) => a, Err(m) => return console.println(&m) };
     let srcs = expand_sources(console, &mt, "cp", sources);
     if srcs.is_empty() {
         return; // every pattern was empty (each already reported "no match")
@@ -1754,7 +1775,7 @@ fn cp_globbed(console: &mut Console, sources: &[&str], dst: &str, recursive: boo
 /// JD12 `mv` with wildcards / multiple sources. With more than one source the destination MUST be
 /// an existing directory. SNAPSHOT-then-move.
 fn mv_globbed(console: &mut Console, sources: &[&str], dst: &str, force: bool) {
-    let mt = vfs_mount_table();
+    let mt = match line_actor("mv", dst) { Ok(a) => a, Err(m) => return console.println(&m) };
     let srcs = expand_sources(console, &mt, "mv", sources);
     if srcs.is_empty() {
         return;
@@ -1892,13 +1913,20 @@ fn parse_wallclock(args: &[&str]) -> Option<crate::clock::WallTime> {
 /// volumes report failures in one vocabulary instead of three.
 #[allow(clippy::type_complexity)]
 pub(crate) fn vfs_ls_collect(path: &str) -> Result<(bool, Vec<crate::fs::vfs::DirEnt>), String> {
-    use crate::fs::vfs::{DirEnt, NodeKind};
+    vfs_ls_collect_as(&crate::fs::pathauth::Actor::kernel(), path).map_err(|e| e.1)
+}
+
+/// QUARRYPRINCIPAL C3 (SR10298): [`vfs_ls_collect`] as `a`: a folder it may not read is refused, and a name in it that it
+/// may not read is not listed. The error carries the VFS's own word beside the text (`None`: the volume is not mounted).
+#[allow(clippy::type_complexity)]
+pub(crate) fn vfs_ls_collect_as(a: &crate::fs::pathauth::Actor, path: &str) -> Result<(bool, Vec<crate::fs::vfs::DirEnt>), (Option<crate::fs::vfs::VfsError>, String)> {
+    use crate::fs::vfs::{DirEnt, NodeKind, VfsError};
     let mt = vfs_mount_table(); let orig = path; let ra = crate::fs::rootdisk::unalias(&mt, path); let path: &str = ra.as_deref().unwrap_or(path); // ROOTDISK (B390, R94): `/volumes/UnaOS/…` lists as `/…` (one directory, two paths)
     // VFS-4: a path naming a reserved volume that is not currently bound reports the VOLUME as
     // missing, not a bare -ENOENT off the native root. `ls` shares the guard the mutating `mount`
     // verb has had since VFS-4 rather than re-deriving it.
     if let Some(vol) = unmounted_reserved_volume(&mt.prefixes(), path) {
-        return Err(alloc::format!("volume {} not mounted (-ENODEV)", vol));
+        return Err((None, alloc::format!("volume {} not mounted (-ENODEV)", vol)));
     }
     // HOMESOIL (orin 22): the CHILD NAMES `path` gets purely from the mount table — the first
     // component of every mount prefix that lives strictly below it. `/boot` and `/volumes` when
@@ -1927,15 +1955,17 @@ pub(crate) fn vfs_ls_collect(path: &str) -> Result<(bool, Vec<crate::fs::vfs::Di
         }
     }
 
-    let st = match mt.stat(path) {
+    let st = match a.stat(path) {
         Ok(st) => st,
         // HOMESOIL: `/volumes` is an ANCESTOR of mount points and not a mount itself, so no backend
         // can stat it — and answering `-ENOENT` for a directory whose children are mounted and
         // browsable would be a lie. A path that no backend has but that at least one mount hangs
         // under lists exactly those mounts, and nothing else.
         Err(e) => {
-            if synth.is_empty() {
-                return Err(alloc::format!("{}: {}", path, vfs_err(e)));
+            // QUARRYPRINCIPAL C3: only a name no backend HAS is an ancestor of mounts; a refusal stays a refusal.
+            if synth.is_empty() || !(a.is_kernel() || matches!(e, VfsError::NoSuchPath | VfsError::NoSuchVolume)) {
+                let s = alloc::format!("{}: {}", path, vfs_err(e.clone()));
+                return Err((Some(e), s));
             }
             let mut rows: Vec<DirEnt> = synth
                 .iter()
@@ -1959,9 +1989,10 @@ pub(crate) fn vfs_ls_collect(path: &str) -> Result<(bool, Vec<crate::fs::vfs::Di
             mtime: None,
         }]));
     }
-    let mut rows = mt
-        .read_dir(path)
-        .map_err(|e| alloc::format!("{}: {}", path, vfs_err(e)))?;
+    let mut rows = a.read_dir(path).map_err(|e| {
+        let s = alloc::format!("{}: {}", path, vfs_err(e.clone()));
+        (Some(e), s)
+    })?;
     for name in synth.iter() {
         if !rows.iter().any(|r| &r.name == name) {
             rows.push(DirEnt {
@@ -2338,7 +2369,7 @@ impl midden_core::Volume for FatVolume {
         // namespace because this probe must keep binding `mount_program_source()` and STAMPING
         // [`EXEC_BIND`] (the FATVERB witness reads that stamp); x86's `/` IS the volume root, so
         // `/APPS/VUG.ELF` on the volume and `/apps/VUG.ELF` in the namespace are one file.
-        let from_cwd = vfs_path(name); let _ = &fs; let ns = vfs_mount_table(); let ns_file = |p: &str| matches!(ns.stat(p), Ok(st) if !matches!(st.kind, crate::fs::vfs::NodeKind::Dir)); // ROOTDISK2 (B401, R94): the probe asks the NAMESPACE (cwd, then EXEC_ROOT) — `/apps` is a UnaFS directory on the card; the bind above still stamps EXEC_BIND
+        let from_cwd = vfs_path(name); let _ = &fs; let ns = line_or_nobody(); let ns_file = |p: &str| matches!(ns.stat(p), Ok(st) if !matches!(st.kind, crate::fs::vfs::NodeKind::Dir)); // ROOTDISK2 (B401, R94): the probe asks the NAMESPACE (cwd, then EXEC_ROOT) — `/apps` is a UnaFS directory on the card; the bind above still stamps EXEC_BIND
         if ns_file(&from_cwd) {
             return true;
         }
@@ -3517,8 +3548,8 @@ fn shell_relics_native_witness() {
                 let native = vfs_join("/", XV);
                 let far = vfs_join(&far_prefix, XV);
                 let scrub = || {
-                    let _ = mt.unlink(&native, SHELL_PRINCIPAL);
-                    let _ = mt.unlink(&far, SHELL_PRINCIPAL);
+                    let _ = mt.unlink(&native, crate::fs::vfs::KERNEL_PRINCIPAL);
+                    let _ = mt.unlink(&far, crate::fs::vfs::KERNEL_PRINCIPAL);
                 };
                 // THE PREMISE, ASSERTED: two volumes, and the table says so. If this ever answers
                 // `true` the leg is testing a same-volume move and must red, not quietly pass.
@@ -3528,7 +3559,7 @@ fn shell_relics_native_witness() {
 
                 // ── direction 1: native root -> the far volume ──────────────────────────────────
                 let staged_out = say(&|c: &mut Console| fs_write(c, &native, BODY));
-                let out_seam = mt.rename(&native, &far, SHELL_PRINCIPAL) == Err(VfsError::Unsupported);
+                let out_seam = mt.rename(&native, &far, crate::fs::vfs::KERNEL_PRINCIPAL) == Err(VfsError::Unsupported);
                 let said_out = say(&|c: &mut Console| fs_mv(c, &native, &far, false));
                 let out_refused = said_out.contains("cross-volume");
                 let out_src_intact =
@@ -3539,7 +3570,7 @@ fn shell_relics_native_witness() {
                 // ── direction 2: the far volume -> the native root ─────────────────────────────
                 let staged_back = say(&|c: &mut Console| fs_write(c, &far, BODY));
                 let back_staged = read_back(&far).as_deref() == Some(BODY);
-                let back_seam = mt.rename(&far, &native, SHELL_PRINCIPAL) == Err(VfsError::Unsupported);
+                let back_seam = mt.rename(&far, &native, crate::fs::vfs::KERNEL_PRINCIPAL) == Err(VfsError::Unsupported);
                 let said_back = say(&|c: &mut Console| fs_mv(c, &far, &native, false));
                 let back_refused = said_back.contains("cross-volume");
                 let back_src_intact =
@@ -3850,7 +3881,7 @@ pub fn vfsroute_witness() {
     // has no directory removal, so `NativeBackend` inherits the default there too. Before VFSROUTE
     // that keystroke walked fat.rs looking for the name on the BOOT PARTITION — the silent
     // fall-through this arc exists to delete.
-    let fat_attr = mt.remove_attr("/boot/VFSROUTE.TXT", "k", SHELL_PRINCIPAL);
+    let fat_attr = mt.remove_attr("/boot/VFSROUTE.TXT", "k", crate::fs::vfs::KERNEL_PRINCIPAL);
     let fat_refused = fat_attr == Err(VfsError::Unsupported);
     // FIXTURESAFE (SR10275): the probe expects a refusal, but a FAT root implements `remove_dir`, so a /VFSROUTE.DIR the
     // person keeps is never sent one: the leg prints SKIP (below) and the name is left as it is.
@@ -3860,7 +3891,7 @@ pub fn vfsroute_witness() {
         Err(VfsError::NoSuchVolume) => Some(String::from("no-such-volume name=/VFSROUTE.DIR (nothing is mounted at the root, so there is nothing to ask)")),
         Err(e) => Some(alloc::format!("check-failed name=/VFSROUTE.DIR err={:?}", e)),
     };
-    let native_rmdir = if rmdir_skip.is_some() { Err(VfsError::NoSuchPath) } else { mt.remove_dir("/VFSROUTE.DIR", SHELL_PRINCIPAL) };
+    let native_rmdir = if rmdir_skip.is_some() { Err(VfsError::NoSuchPath) } else { mt.remove_dir("/VFSROUTE.DIR", crate::fs::vfs::KERNEL_PRINCIPAL) };
     // On a board whose root volume IS a FAT mount, `remove_dir` is implemented and answers about the
     // object (`NoSuchPath`) rather than about the capability; on a native root it is the capability
     // refusal. Both are typed errors from the volume that owns the path, which is the property.
@@ -4317,7 +4348,7 @@ pub fn layout_mv_witness() {
     let scrub = || {
         for dir in [BOOT, APPS] {
             for leaf in [N1, N2, N3] {
-                let _ = mt.unlink(&vfs_join(dir, leaf), SHELL_PRINCIPAL);
+                let _ = mt.unlink(&vfs_join(dir, leaf), crate::fs::vfs::KERNEL_PRINCIPAL);
             }
         }
     };
@@ -4337,7 +4368,7 @@ pub fn layout_mv_witness() {
     // rather than convicted, which is precisely the kind of un-exercised half this leg exists to
     // rule out.
     let stage = |dir: &str, leaf: &str| {
-        mt.create(&vfs_join(dir, leaf), NodeKind::File, SHELL_PRINCIPAL)
+        mt.create(&vfs_join(dir, leaf), NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL)
     };
 
     // ── direction 1: /boot -> /apps. The bug wrote the leaf to the VOLUME ROOT and said "moved".
@@ -5106,6 +5137,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
     // what the operator typed — including the line the shell is about to refuse. A record taken
     // after `plan` would hold only the commands that worked, which is the opposite of what anyone
     // reads a history for.
+    let _line = match crate::fs::pathauth::LineMark::enter((!crate::fs::pathauth::wire_now()).then(crate::fs::pathauth::session_gen)) { Ok(m) => m, Err(why) => { console.println(&alloc::format!("shell: {}", why)); return false; } }; // SR10298: a queued line's own mark (shelltask.rs) stands
     history_record(cmd_line); if crate::help::intercept(cmd_line, console) { return false; } // HELPVERB (R75): `help [verb]`, `man <verb>`, `<verb> --help` — help.rs; LINE-NEUTRAL fold.
     let facts = midden_facts();
     let mut vol = FatVolume;
@@ -5296,7 +5328,10 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
             // stored cwd is the normalized namespace path — a path string, not a cached chain head,
             // so a swapped card can only ever produce an honest `-ENOENT`.
             let path = vfs_path(args.first().copied().unwrap_or("/"));
-            let mt = vfs_mount_table();
+            let mt = match line_actor("cd", &path) {
+                Ok(a) => a,
+                Err(m) => { console.println(&m); return took_screen; }
+            };
             if let Some(vol) = unmounted_reserved_volume(&mt.prefixes(), &path) {
                 console.println(&alloc::format!(
                     "cd: {}: volume {} not mounted (-ENODEV)", path, vol));
@@ -5509,7 +5544,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
             // quiet, and a no-match wildcard is quiet); bundled short flags parse (`rm -rf DIR`). TRASHRM (B692, R130): without `-P`/`--now` every target MOVES to the Trash (fs::trash::rm_to_trash, Quarry's Delete body); `-P` (bundles too: `-rP`) or `--now` is the ONE immediate delete — the JD6/JD13 bodies below, which print each path they destroyed.
             let now = args.iter().any(|a| *a == "--now" || (a.len() > 1 && a.starts_with('-') && a[1..].bytes().all(|b| b.is_ascii_alphabetic()) && a.contains('P'))); let args: Vec<&str> = args.iter().copied().filter(|a| *a != "--now").collect(); let (recursive, force, _no_clobber, paths) = split_flags(&args);
             if paths.is_empty() {
-                console.println_styled(crate::video::theme::TERM_RED, "usage: rm [-r] [-f] [-P|--now] <path> [path ...]"); } else if !now { let mt = vfs_mount_table(); let mut targets: Vec<String> = Vec::new(); for a in &paths { match vfs_glob(&mt, &vfs_path(a)) { Glob::Literal(p) => targets.push(p), Glob::Matched { parent, rows } => { if rows.is_empty() && !force { console.println(&alloc::format!("rm: {}: no match", a)); } targets.extend(rows.iter().map(|r| vfs_join(&parent, &r.name))); } } } crate::fs::trash::rm_to_trash(console, "rm", &targets, recursive, force, false);
+                console.println_styled(crate::video::theme::TERM_RED, "usage: rm [-r] [-f] [-P|--now] <path> [path ...]"); } else if !now { let mt = match line_actor("rm", paths[0]) { Ok(a) => a, Err(m) => { console.println(&m); return took_screen; } }; let mut targets: Vec<String> = Vec::new(); for a in &paths { match vfs_glob(&mt, &vfs_path(a)) { Glob::Literal(p) => targets.push(p), Glob::Matched { parent, rows } => { if rows.is_empty() && !force { console.println(&alloc::format!("rm: {}: no match", a)); } targets.extend(rows.iter().map(|r| vfs_join(&parent, &r.name))); } } } crate::fs::trash::rm_to_trash(console, "rm", &targets, recursive, force, false);
             } else if !paths.iter().any(|a| has_glob(a)) { console.println("rm -P: deleting now, NOT to the Trash:");
                 // No wildcard: delete each literal target (a single non-recursive/non-force arg is
                 // byte-identical to pre-JD14).
@@ -5647,7 +5682,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
         // is, which is what `df` answers and what `df`/`mount` already print. A bare `fdisk` is a
         // usage line, not a listing — there is no partition EDITOR here, and a verb that silently
         // did the read-only half of an interactive tool would be teaching the wrong reflex.
-        #[cfg(feature = "installdemo")] "install" => { if args.first().copied() == Some("ssd") { #[cfg(all(target_arch = "x86_64", feature = "ahci"))] crate::install::selfinstall::verb(&mut |s: &str| console.println(s), &args[1..]); #[cfg(not(all(target_arch = "x86_64", feature = "ahci")))] console.println("install ssd: this build has no SATA driver (UNAOS_AHCI=1)"); } else { install_verb(console, &args); } } #[cfg(feature = "installdemo")] "uninstall" => crate::install::uninstall::verb(&mut |s: &str| console.println(s), &args), #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] "stage" => { #[cfg(feature = "login")] let auth = crate::fs::users::admin_authority("stage"); #[cfg(not(feature = "login"))] let auth: Result<(), &str> = Ok(()); match auth { Ok(()) => crate::install::abimage::verb(&mut |s: &str| console.println(s), &args), Err(w) => console.println(&alloc::format!("stage: refused ({}) — the administrator stages a kernel image (R100); nothing staged", w)) } } "fdisk" => { // INSTALLVERB (rmbp-ledger B89 fourth rung, B91): the OPERATOR path to PARTINSTALL. `install` alone is a read-only census over every registered disk carrying the refusal each partition would give; `install <disk> <slot> [--as-esp]` installs into that ONE partition through `install::partition::install_into_partition`. There is NO whole-disk spelling — the block at this file's tail says why the grammar refuses to admit one (R25). ⚠ SAME-LINE fold, LINE-NEUTRAL: `shell.rs` is compiled into every image and one added source line would move every `panic::Location` record below it (LEDGER P7); the body is a FILE-TAIL append, where nothing below it can move. Knob-off (`installdemo` absent) this arm is `cfg`-erased and `midden_core::HOST_VERBS` does not carry the word either, so the image is byte-identical.
+        #[cfg(feature = "installdemo")] "install" => { if args.first().copied() == Some("ssd") { #[cfg(all(target_arch = "x86_64", feature = "ahci"))] crate::install::selfinstall::verb(&mut |s: &str| console.println(s), &args[1..]); #[cfg(not(all(target_arch = "x86_64", feature = "ahci")))] console.println("install ssd: this build has no SATA driver (UNAOS_AHCI=1)"); } else { install_verb(console, &args); } } #[cfg(feature = "installdemo")] "uninstall" => crate::install::uninstall::verb(&mut |s: &str| console.println(s), &args), #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] "stage" => { #[cfg(feature = "login")] let auth = crate::fs::users::admin_authority("stage"); #[cfg(not(feature = "login"))] let auth: Result<(), &str> = Ok(()); match auth { Ok(()) => match args.first().map(|p| line_actor("stage", p).and_then(|a| a.stat(p).map_err(|e| alloc::format!("stage: {}: {}", p, Actor::words(&e))))) { Some(Err(l)) => console.println(&l), _ => crate::install::abimage::verb(&mut |s: &str| console.println(s), &args) }, /* S15 (SR10298): the image is one this person may see */ Err(w) => console.println(&alloc::format!("stage: refused ({}) — the administrator stages a kernel image (R100); nothing staged", w)) } } "fdisk" => { // INSTALLVERB (rmbp-ledger B89 fourth rung, B91): the OPERATOR path to PARTINSTALL. `install` alone is a read-only census over every registered disk carrying the refusal each partition would give; `install <disk> <slot> [--as-esp]` installs into that ONE partition through `install::partition::install_into_partition`. There is NO whole-disk spelling — the block at this file's tail says why the grammar refuses to admit one (R25). ⚠ SAME-LINE fold, LINE-NEUTRAL: `shell.rs` is compiled into every image and one added source line would move every `panic::Location` record below it (LEDGER P7); the body is a FILE-TAIL append, where nothing below it can move. Knob-off (`installdemo` absent) this arm is `cfg`-erased and `midden_core::HOST_VERBS` does not carry the word either, so the image is byte-identical.
             if args.first().copied() != Some("-l") {
                 console.println_styled(crate::video::theme::TERM_RED, "usage: fdisk -l  (list block devices; no partition editor here)");
                 return took_screen;
@@ -5752,7 +5787,10 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
             let lba_in = field("if=").and_then(|v| parse_num(v));
             let lba_out = field("of=").and_then(|v| parse_num(v));
             let byte = field("byte=").and_then(parse_byte);
+            // Review R1 (SR10298): a raw block is under every file's rights, so reading one is the administrator's too.
+            let may = if lba_in.is_some() || lba_out.is_some() { line_admin("dd") } else { Ok(()) };
             match (lba_in, lba_out, byte) {
+                _ if may.is_err() => console.println(&may.unwrap_err()),
                 (Some(lba), None, _) => {
                     let mut buf = [0u8; 512];
                     match crate::drivers::block::read_block(lba, &mut buf) {
@@ -6382,7 +6420,9 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
             // the driver-claim traffic). See `storm_fat_writer` for the two legs and their honesty
             // rules. Armed AFTER the burst so the census lines above describe the fleet alone.
             #[cfg(target_arch = "aarch64")]
-            if fatw {
+            if let (true, Err(m)) = (fatw, line_admin("storm fat")) { // review R1 (SR10298): its raw leg writes a sector of the stick
+                console.println(&m);
+            } else if fatw {
                 crate::arch::sched::spawn_stack("stormfatw", storm_fat_writer, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::DEEP_STACK_SIZE); // SR10335: 16,432 B by direct calls
                 console.println("storm: fat writer armed — watch :: STORM: fatw lines on serial");
             }
@@ -6545,7 +6585,10 @@ fn read_el0_image(console: &mut Console, verb: &str, path: &str) -> Option<alloc
     let t_entry = crate::arch::now_cycles();
 
     let path = &vfs_path(path)[..];
-    let mt = vfs_mount_table();
+    let mt = match line_actor(verb, path) {
+        Ok(a) => a,
+        Err(m) => { console.println(&m); return None; }
+    };
     #[cfg(target_arch = "x86_64")]
     let t_mount = crate::arch::now_cycles();
     if let Some(vol) = unmounted_reserved_volume(&mt.prefixes(), path) {
@@ -6652,7 +6695,7 @@ fn cyc_to_us(dt: u64) -> u64 {
 fn run_program(console: &mut Console, path: &str, rest: &[&str]) {
     let Some(bytes) = read_el0_image(console, "run", path) else {
         return;
-    }; let canon = vfs_path(path); if !crate::fs::apptrust::launch_gate(&vfs_mount_table(), &canon) { serial_println!("[run] refused=apptrust path={}", canon); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("[run] refused=apptrust path={}", canon)); return; } let mut argv = alloc::vec![path]; argv.extend_from_slice(rest); run_image(console, path, bytes, &argv) } #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))] fn run_image(console: &mut Console, path: &str, bytes: alloc::vec::Vec<u8>, argv: &[&str]) { // EXECNAME (B322) — ⚠ SAME-LINE fold, line-NEUTRAL: `run` is split at its read so the bare-name launch (bare_exec, a foreground program) runs the bytes it already read through this SAME body; `run <path>` is unchanged.
+    }; let canon = vfs_path(path); if !line_or_nobody().launch_gate(&canon) { serial_println!("[run] refused=apptrust path={}", canon); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("[run] refused=apptrust path={}", canon)); return; } let mut argv = alloc::vec![path]; argv.extend_from_slice(rest); run_image(console, path, bytes, &argv) } #[cfg(any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))] fn run_image(console: &mut Console, path: &str, bytes: alloc::vec::Vec<u8>, argv: &[&str]) { // EXECNAME (B322) — ⚠ SAME-LINE fold, line-NEUTRAL: `run` is split at its read so the bare-name launch (bare_exec, a foreground program) runs the bytes it already read through this SAME body; `run <path>` is unchanged.
     // Hand the bytes to the kernel loader: map into a fresh user slot, run co-located, wait (bounded 5 s) for
     // the program to exit or fault. The image length + entry are reported for the witness.
     let n = bytes.len();
@@ -6998,7 +7041,7 @@ fn bg_program(console: &mut Console, path: &str, rest: &[&str]) -> bool {
     let Some(bytes) = read_el0_image(console, "bg", path) else {
         return false;
     };
-    let canon = vfs_path(path); if !crate::fs::apptrust::launch_gate(&vfs_mount_table(), &canon) { serial_println!("[bg] refused=apptrust path={}", canon); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("[bg] refused=apptrust path={}", canon)); return false; } let mut argv = alloc::vec![path];
+    let canon = vfs_path(path); if !line_or_nobody().launch_gate(&canon) { serial_println!("[bg] refused=apptrust path={}", canon); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("[bg] refused=apptrust path={}", canon)); return false; } let mut argv = alloc::vec![path];
     argv.extend_from_slice(rest);
     bg_image(console, path, &bytes, &argv).is_some()
 }
@@ -7231,7 +7274,7 @@ const EXEC_ROOT: &str = "/apps";
 #[cfg(all(feature = "aarch64_el0", target_arch = "aarch64"))]
 fn exec_resolve(name: &str) -> Option<String> {
     use crate::fs::vfs::NodeKind;
-    let mt = vfs_mount_table();
+    let mt = line_or_nobody();
     let probe = |p: String| -> Option<String> {
         match mt.stat(&p) {
             Ok(st) if !matches!(st.kind, NodeKind::Dir) => Some(p),
@@ -7266,7 +7309,7 @@ fn exec_canon(path: &str) -> String {
         Some(i) => (&path[..i], &path[i + 1..]),
         None => return String::from(path),
     };
-    if let Ok(rows) = vfs_mount_table().read_dir(dir) {
+    if let Ok(rows) = line_or_nobody().read_dir(dir) {
         if let Some(row) = rows.iter().find(|r| r.name.eq_ignore_ascii_case(leaf)) {
             return normalize_path(dir, &row.name);
         }
@@ -7295,7 +7338,7 @@ fn bare_exec_reresolve(console: &mut Console, typed: &str, name: &str) -> Option
     // VFSROUTE: the re-resolve asks the NAMESPACE, like every other verb path. The independent
     // handle the FATVERB witness compares against is the exec PROBE (`FatVolume::is_file`), which is
     // deliberately left binding `mount_program_source` directly — see its note.
-    let mt = vfs_mount_table();
+    let mt = line_or_nobody();
     if mt.prefixes().is_empty() {
         console.println(&alloc::format!("{}: the volume went away before it could be started", typed));
         serial_println!(":: BAREXEC: {} (typed '{}') — REFUSED: volume vanished after resolution ::", name, typed);
@@ -7431,7 +7474,7 @@ fn bare_exec(console: &mut Console, typed: &str, name: &str, args: &[String]) ->
     // The ELF64 / little-endian / e_machine pre-checks already ran inside `read_el0_image` (the
     // arch's own twin, so EM_X86_64 there and EM_AARCH64 here), which named any of them; the kernel
     // loader re-validates from scratch regardless.
-    let gate = vfs_path(&load_path); if !crate::fs::apptrust::launch_gate(&vfs_mount_table(), &gate) { serial_println!(":: BAREXEC: {} (typed '{}') — REFUSED: apptrust path={} ::", canon, typed, gate); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("{}: refused=apptrust path={}", typed, gate)); return true; } if !exec_detaches(&bytes, &canon, typed) { serial_println!("[bg] spawn path={} bytes={} pid=foreground", load_path, bytes.len()); run_image(console, &canon, bytes, &argv); return true; } let n = bytes.len(); // EXECNAME (B322, R82): the program decides — a window or a resident server detaches below, anything else runs in the foreground through `run`'s own body. RING3ABI2 M2 (B333): the detached launch is `bg`'s own body (`bg_image`), so `bg`, `run` and a bare name share one path and carry the same argv.
+    let gate = vfs_path(&load_path); if !line_or_nobody().launch_gate(&gate) { serial_println!(":: BAREXEC: {} (typed '{}') — REFUSED: apptrust path={} ::", canon, typed, gate); console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("{}: refused=apptrust path={}", typed, gate)); return true; } if !exec_detaches(&bytes, &canon, typed) { serial_println!("[bg] spawn path={} bytes={} pid=foreground", load_path, bytes.len()); run_image(console, &canon, bytes, &argv); return true; } let n = bytes.len(); // EXECNAME (B322, R82): the program decides — a window or a resident server detaches below, anything else runs in the foreground through `run`'s own body. RING3ABI2 M2 (B333): the detached launch is `bg`'s own body (`bg_image`), so `bg`, `run` and a bare name share one path and carry the same argv.
     crate::prof::launching(&canon); match bg_image(console, &canon, &bytes, &argv) {
         Some((pid, slot, entry)) => {
             serial_println!(
@@ -7596,13 +7639,13 @@ const RESERVED_VOLUME_PREFIXES: &[&str] = &["/boot"];
 /// prefix set, return that prefix. Boundary-matched exactly as the resolver is
 /// (§4): `/usb` and `/usb/…` name the volume, but `/usbfoo` does NOT (it is a
 /// native-root name and legitimately resolves there).
-fn unmounted_reserved_volume(mounted: &[&str], path: &str) -> Option<&'static str> {
+fn unmounted_reserved_volume<S: AsRef<str>>(mounted: &[S], path: &str) -> Option<&'static str> {
     for &pfx in RESERVED_VOLUME_PREFIXES {
         let claims = path == pfx
             || (path.len() > pfx.len()
                 && path.starts_with(pfx)
                 && path.as_bytes()[pfx.len()] == b'/');
-        if claims && !mounted.iter().any(|m| *m == pfx) {
+        if claims && !mounted.iter().any(|m| m.as_ref() == pfx) {
             return Some(pfx);
         }
     }
@@ -7672,7 +7715,7 @@ fn vfs_cmd(console: &mut Console, args: &[&str]) {
 /// the VOLUME that has no attributes, not the architecture).
 fn setfattr_x(console: &mut Console, key: &str, path: &str) {
     let Some((mt, path)) = vfs_write_open(console, "setfattr", path) else { return };
-    match mt.remove_attr(&path, key, SHELL_PRINCIPAL) {
+    match mt.remove_attr(&path, key) {
         Ok(()) => vfs_say(console, &alloc::format!("setfattr: removed '{}' from {}", key, path)),
         Err(e) => vfs_say(console, &alloc::format!(
             "setfattr: {}: {}: {}", path, key, vfs_err(e))),
@@ -7778,12 +7821,28 @@ fn unafs_verb_snaps() -> alloc::vec::Vec<String> {
     }
 }
 
+/// QUARRYPRINCIPAL C7, review R1 (SR10298): an administrator's line, or the machine console's. Asked by every verb that
+/// reaches a whole volume and not a file: a retained root (`snap`), a raw block (`dd`), an install, the sources' unpack.
+/// The serial wire passes unasked only in a bench image (`witness`): in any other, whoever holds a cable is asked for an
+/// administrator's session like a person at the glass (review 844881e79, condition 3; a seat rule the owner may overrule).
+pub(crate) fn line_admin(verb: &str) -> Result<(), String> {
+    if line_actor(verb, "/")?.is_kernel() && (cfg!(feature = "witness") || !crate::fs::pathauth::wire_now()) {
+        return Ok(());
+    }
+    #[cfg(feature = "login")]
+    crate::fs::users::admin_authority(verb).map_err(|w| alloc::format!("{}: refused ({}): an administrator can do this (-EACCES)", verb, w))?;
+    Ok(())
+}
+
 /// `snap create <name>`: retain the current committed tree as a snapshot. The shell
 /// is a kernel-authority surface, so the creator principal is "kernel"
 /// (owner-or-kernel destructive authority — a later `usnapdrop` from this
 /// surface is always permitted). Returns the generation stamp.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn unafs_verb_snap(name: &str) -> String {
+    if let Err(m) = line_admin("snap create") {
+        return m;
+    }
     let ts = { #[cfg(target_arch = "aarch64")] { crate::arch::timer::cntpct() } #[cfg(not(target_arch = "aarch64"))] { crate::arch::now_cycles() } }; // UNAFSX86: the arch's free-running counter on both (CNTPCT / TSC), the same unit class as before
     match crate::fs::unafs::with_unafs(|fs| {
         fs.snapshot_create(name.into(), "kernel".into(), ts)
@@ -7799,6 +7858,9 @@ fn unafs_verb_snap(name: &str) -> String {
 /// eagerly, freeing only blocks no live/retained root still reaches.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn unafs_verb_snapdrop(generation: u64) -> String {
+    if let Err(m) = line_admin("snap drop") {
+        return m;
+    }
     match crate::fs::unafs::with_unafs(|fs| {
         fs.snapshot_drop(generation)
             .map_err(|e| alloc::format!("{:?}", e))
@@ -7817,7 +7879,11 @@ fn unafs_verb_snapdrop(generation: u64) -> String {
 /// fails closed, symmetrically with the file read (lens A fold).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn unafs_verb_snapls(generation: u64, path: &str) -> alloc::vec::Vec<String> {
-    use crate::fs::unafs::{read_authz, ReadAuthz, KERNEL_PRINCIPAL};
+    use crate::fs::unafs::{read_authz, ReadAuthz};
+    let a = match line_actor("snap ls", path) {
+        Ok(a) => a,
+        Err(m) => return alloc::vec![m],
+    };
     let out = crate::fs::unafs::with_unafs_read(|fs| {
         // Resolve the directory's logical id in the snapshot (scoped: the view
         // borrows fs; release it so the ACL check can re-borrow).
@@ -7835,7 +7901,7 @@ fn unafs_verb_snapls(generation: u64, path: &str) -> alloc::vec::Vec<String> {
             }
         };
         // CURRENT-ACL on the live directory — the same evaluator as usnapcat.
-        match read_authz(fs, dir_id, KERNEL_PRINCIPAL) {
+        match read_authz(fs, dir_id, a.who()) {
             ReadAuthz::Permit => {}
             ReadAuthz::DenyNoLiveObject => {
                 return alloc::vec![alloc::format!(
@@ -7875,13 +7941,16 @@ fn unafs_verb_snapls(generation: u64, path: &str) -> alloc::vec::Vec<String> {
 }
 
 /// `snap cat <gen> <path>`: read a file from a retained snapshot under the LIVE
-/// object's CURRENT ACL (K8c high-security ruling). The shell runs at kernel
-/// authority, so it reads any LIVE object — but a file DELETED from the live
+/// object's CURRENT ACL (K8c high-security ruling), as whoever typed the line; a file DELETED from the live
 /// tree fails closed (no current ACL row), and that refusal is reported plainly.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn unafs_verb_snapcat(generation: u64, path: &str) -> String {
-    use crate::fs::unafs::{ReadAuthz, SnapReadResult, KERNEL_PRINCIPAL};
-    match crate::fs::unafs::snapshot_read(generation, path, KERNEL_PRINCIPAL) {
+    use crate::fs::unafs::{ReadAuthz, SnapReadResult};
+    let a = match line_actor("snap cat", path) {
+        Ok(a) => a,
+        Err(m) => return m,
+    };
+    match crate::fs::unafs::snapshot_read(generation, path, a.who()) {
         Ok(SnapReadResult::Ok(bytes)) => {
             // Print the retained bytes as UTF-8 where possible, else a byte count.
             match core::str::from_utf8(&bytes) {
@@ -8491,6 +8560,10 @@ fn install_verb(console: &mut Console, args: &[&str]) {
         serial_println!(":: INSTALLVERB: too many words — refused ::");
         return;
     }
+    if let Err(m) = line_admin("install") { // review R1 (SR10298)
+        serial_println!(":: INSTALLVERB: disk={} slot={} refused: not an administrator; nothing written ::", name, slot);
+        return console.println(&m);
+    }
     install_into(console, name, id, slot, as_esp);
 }
 
@@ -8626,11 +8699,11 @@ pub(crate) fn lfnmv_witness(arch: &str, sys_rc: i64, sys_want: i64) {
     let before = names(&mt);
     let sys_untouched = !before.iter().any(|n| longish(n));
     let scrub = |mt: &crate::fs::vfs::MountTable, extra: &[String]| {
-        for leaf in [LFNMV_SRC, LFNMV_LONG] {
-            let _ = mt.unlink(&vfs_join(dir, leaf), SHELL_PRINCIPAL);
+        for leaf in [LFNMV_SRC, LFNMV_LONG, LFNMV_SYS_LONG] {
+            let _ = mt.unlink(&vfs_join(dir, leaf), crate::fs::vfs::KERNEL_PRINCIPAL);
         }
         for leaf in extra {
-            let _ = mt.unlink(&vfs_join(dir, leaf), SHELL_PRINCIPAL);
+            let _ = mt.unlink(&vfs_join(dir, leaf), crate::fs::vfs::KERNEL_PRINCIPAL);
         }
     };
     // FIXTURESAFE (SR10275): nothing already in /boot is unlinked. Before, every LONGNA* file there and the three probe
@@ -8642,8 +8715,8 @@ pub(crate) fn lfnmv_witness(arch: &str, sys_rc: i64, sys_want: i64) {
     // (2) THE SHELL LEG: stage an 8.3 file with known bytes, then the operator's `mv` to a long name.
     let src = vfs_join(dir, LFNMV_SRC);
     let dst = vfs_join(dir, LFNMV_LONG);
-    let staged = mt.create(&src, NodeKind::File, SHELL_PRINCIPAL).is_ok()
-        && matches!(mt.write(&src, 0, LFNMV_BYTES, SHELL_PRINCIPAL), Ok(n) if n == LFNMV_BYTES.len());
+    let staged = mt.create(&src, NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok()
+        && matches!(mt.write(&src, 0, LFNMV_BYTES, crate::fs::vfs::KERNEL_PRINCIPAL), Ok(n) if n == LFNMV_BYTES.len());
     let snap1 = names(&mt);
     let said = if staged {
         witness_capture(|c| fs_mv(c, &src, &dst, false)).join(" | ")
@@ -8757,7 +8830,7 @@ fn shell_fetch(args: &[&str], console: &mut Console) {
     let mut buf = [0u8; nf::FETCH_CHUNK];
     let mut head: Vec<u8> = Vec::new();
     let (mut status, mut body, mut next_prog) = (0u16, 0usize, nf::FETCH_PROGRESS);
-    let mut dest: Option<(crate::fs::vfs::MountTable, String)> = None;
+    let mut dest: Option<(Actor, String)> = None;
     let mut write_fail = false;
     let mut timed_out = false;
     'rx: while sent == rb.len() {
@@ -8786,10 +8859,17 @@ fn shell_fetch(args: &[&str], console: &mut Console) {
                         alloc::format!("/home/{}/Desktop/{}", user.as_deref().unwrap_or("user"), nf::basename(url.path))
                     }
                 };
-                let mt = vfs_mount_table();
                 let path = vfs_path(&arg);
-                let _ = mt.unlink(&path, SHELL_PRINCIPAL);
-                if let Err(e) = mt.create(&path, NodeKind::File, SHELL_PRINCIPAL) {
+                let mt = match line_actor("fetch", &path) {
+                    Ok(a) => a,
+                    Err(m) => {
+                        console.println(&m);
+                        write_fail = true;
+                        break 'rx;
+                    }
+                };
+                let _ = mt.unlink(&path);
+                if let Err(e) = mt.create(&path, NodeKind::File) {
                     vfs_fail(console, "fetch", &path, e);
                     write_fail = true;
                     break 'rx;
@@ -8829,7 +8909,7 @@ fn shell_fetch(args: &[&str], console: &mut Console) {
 /// NETFETCH: land one body slice — printable ASCII to the console for `fetch -`, else a VFS write at
 /// `off`. `false` on a failed write (the caller stops; `write_fail` is set).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-fn fetch_body(console: &mut Console, data: &[u8], dest: &mut Option<(crate::fs::vfs::MountTable, String)>,
+fn fetch_body(console: &mut Console, data: &[u8], dest: &mut Option<(Actor, String)>,
               to_console: bool, off: usize, write_fail: &mut bool) -> bool {
     if to_console {
         let text: String = data.iter().filter_map(|&b| match b {
@@ -8839,7 +8919,7 @@ fn fetch_body(console: &mut Console, data: &[u8], dest: &mut Option<(crate::fs::
         return true;
     }
     if let Some((mt, path)) = dest {
-        if let Err(e) = mt.write(path, off as u64, data, SHELL_PRINCIPAL) {
+        if let Err(e) = mt.write(path, off as u64, data) {
             vfs_fail(console, "fetch", path, e);
             *write_fail = true;
             return false;
@@ -8859,7 +8939,7 @@ pub(crate) fn verb_names() -> Vec<&'static str> {
 /// SHELLUX: the directory entries `(name, is_dir)` of `dir` as typed (`""` = the cwd), resolved by the same `vfs_path` every verb uses and read through the mount table.
 pub(crate) fn complete_ls(dir: &str) -> Vec<(String, bool)> {
     let path = vfs_path(if dir.is_empty() { "." } else { dir });
-    match vfs_mount_table().read_dir(&path) {
+    match line_or_nobody().read_dir(&path) {
         Ok(v) => v.into_iter().map(|e| (e.name, matches!(e.kind, crate::fs::vfs::NodeKind::Dir))).collect(),
         Err(_) => Vec::new(),
     }
@@ -8907,6 +8987,9 @@ fn shell_src(args: &[&str], console: &mut Console) {
                 say("src: refused — finish first-boot setup before writing the system volume");
                 return;
             }
+            if let Err(m) = if dry { Ok(()) } else { line_admin("src extract") } { // review R1 (SR10298): it writes the system volume
+                return say(&m);
+            }
             let _ = extract::extract(dry, &mut say);
         }
         Some("status") => extract::status(&mut say),
@@ -8943,7 +9026,7 @@ fn setfattr_cmd(console: &mut Console, args: &[&str]) {
     };
     let Some((mt, path)) = vfs_write_open(console, "setfattr", args[0]) else { return };
     let shown = value.render();
-    match mt.set_attr(&path, key, value, SHELL_PRINCIPAL) {
+    match mt.set_attr(&path, key, value) {
         Ok(()) => vfs_say(console, &alloc::format!("setfattr: {}: {} = {}", path, key, shown)),
         Err(e) => vfs_say(console, &alloc::format!("setfattr: {}: {}: {}", path, key, crate::fs::attrsys::refusal(&e))),
     }
@@ -8957,11 +9040,11 @@ fn getfattr_cmd(console: &mut Console, args: &[&str]) {
     };
     let Some((mt, path)) = vfs_read_open(console, "getfattr", target) else { return };
     match args.get(1) {
-        Some(&key) => match mt.get_attr(&path, key, SHELL_PRINCIPAL) {
+        Some(&key) => match mt.get_attr(&path, key) {
             Ok(v) => vfs_say(console, &alloc::format!("{}: {}", key, v.render())),
             Err(e) => vfs_say(console, &alloc::format!("getfattr: {}: {}: {}", path, key, crate::fs::attrsys::refusal(&e))),
         },
-        None => match mt.list_attrs(&path, SHELL_PRINCIPAL) {
+        None => match mt.list_attrs(&path) {
             Ok(rows) if rows.is_empty() => vfs_say(console, &alloc::format!("getfattr: {}: no attributes", path)),
             Ok(rows) => {
                 for (k, v) in rows {
@@ -8982,11 +9065,11 @@ fn query_cmd(console: &mut Console, args: &[&str]) {
         return;
     }
     let expr = args.join(" ");
-    let mt = vfs_mount_table();
+    let mt = match line_actor("query", "/") { Ok(a) => a, Err(m) => return vfs_say(console, &m) };
     if mt.prefixes().is_empty() {
         return vfs_say(console, "query: no filesystem mounted (-ENODEV)");
     }
-    match mt.query(&expr, SHELL_PRINCIPAL) {
+    match mt.query(&expr) {
         Ok(hits) => {
             for (id, p) in &hits {
                 vfs_say(console, &alloc::format!("{} {}", id, p));
@@ -9021,7 +9104,7 @@ fn exec_detaches(bytes: &[u8], canon: &str, typed: &str) -> bool {
 /// spelling (a case-insensitive backend matched the probe; the listing holds the name as stored).
 /// `None` = the namespace no longer has it; the caller falls back to the core's string.
 fn exec_display_path(name: &str) -> Option<String> {
-    let mt = vfs_mount_table();
+    let mt = line_or_nobody();
     let is_file = |p: &str| matches!(mt.stat(p), Ok(st) if !matches!(st.kind, crate::fs::vfs::NodeKind::Dir));
     let from_cwd = vfs_path(name);
     let hit = if is_file(&from_cwd) {
@@ -9139,4 +9222,11 @@ fn fatverb_worker(_: usize) {
         crate::arch::sched::sleep_ms(1);
     }
     FATVERB_ON_WORKER.store(false, Ordering::Relaxed);
+}
+
+/// `tests glassauth`: the `cat` door for `arg`: its first bytes, or the line `cat` prints.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_cat(arg: &str) -> Result<Vec<u8>, String> {
+    let (a, path) = vfs_read_target("cat", arg)?;
+    a.read(&path, 0, 16).map_err(|e| alloc::format!("cat: {}: {}", path, vfs_err(e)))
 }

@@ -135,7 +135,7 @@ pub fn register(name: &'static str, f: fn()) {
     #[cfg(feature = "tests-at-boot")]
     {
         AT_BOOT.fetch_add(1, Ordering::Relaxed);
-        call(name, f);
+        { let _k = crate::fs::pathauth::FixtureMark::boot(); call(name, f); } // QUARRYPRINCIPAL C2 (SR10298): the fixture's own body acts as the kernel
     }
     #[cfg(not(feature = "tests-at-boot"))]
     {
@@ -259,7 +259,7 @@ pub fn run(name: Option<&str>) -> usize {
         if let Some(want) = name { if want != n { continue; } }
         serial_println!(":: TESTS: run {} ::", n);
         *CUR.lock() = n;
-        crate::serial_line::tail_arm(); let vb = verdicts(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _fx = crate::allocator::census::fx_enter(n); /* FIXTURERETAIN (B1017): the fixture's >= 64 KiB blocks are `fx:<n>` in the census (LINE-NEUTRAL) */ call(n, f); skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
+        crate::serial_line::tail_arm(); let vb = verdicts(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _fx = crate::allocator::census::fx_enter(n); /* FIXTURERETAIN (B1017): the fixture's >= 64 KiB blocks are `fx:<n>` in the census (LINE-NEUTRAL) */ { let _l = crate::fs::pathauth::LineLift::enter(); let _k = crate::fs::pathauth::FixtureMark::typed(); /* QUARRYPRINCIPAL C2 (SR10298) */ call(n, f); } skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
         if RUN_GEN.load(Ordering::Acquire) == my_gen { *CUR.lock() = ""; } // BOOTLIST (B817): a superseded run leaves CUR to the run that replaced it (LINE-NEUTRAL)
         ran += 1;
     }
@@ -290,8 +290,34 @@ fn say_writes(args: &[&str], console: &mut Console) {
     }
 }
 
+/// May this line start a fixture (review 844881e79, condition 2; SR10298)? A fixture runs as the kernel, and some write raw
+/// blocks: an administrator's, or the machine console's. With nobody logged in the answer is `admin_authority`'s: yes only
+/// on a machine that has no administrator yet.
+pub(crate) fn may_start() -> Result<(), alloc::string::String> {
+    use crate::fs::pathauth::{Actor, Refused};
+    match Actor::for_line() {
+        Ok(_) => crate::shell::line_admin("tests"),
+        Err(Refused::Ended) => Err(format!("tests: {}; type it again (-EACCES)", Refused::Ended.clause())),
+        #[cfg(feature = "login")]
+        Err(_) => crate::fs::users::admin_authority("tests").map_err(|w| format!("tests: refused ({}): an administrator can do this (-EACCES)", w)),
+        #[cfg(not(feature = "login"))]
+        Err(w) => Err(format!("tests: refused ({}) (-EACCES)", w.word())),
+    }
+}
+
 /// The `tests` shell verb: `tests` (usage and the list, runs nothing) · `tests all` · `tests <name>` · `tests list`.
 pub fn shell_verb(args: &[&str], console: &mut Console) {
+    if args.first().copied() != Some("list") {
+        if let Err(m) = may_start() {
+            return console.println(&m);
+        }
+    }
+    run_verb(args, console);
+}
+
+/// [`shell_verb`] once the right is asked, and the machine's own list (`/boot/TESTS.LIST`, which only the kernel and an
+/// administrator can write), which is no person's line.
+fn run_verb(args: &[&str], console: &mut Console) {
     #[cfg(feature = "login")]
     if !crate::fs::users::desktop_allowed() {
         console.println("tests: refused — finish first-boot setup (root password, then create a user) before the desktop suite runs");
@@ -7083,7 +7109,7 @@ pub mod bootlist {
     fn exec_tests(words: &[String]) {
         let args: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
         let mut con = crate::console::Console::new();
-        super::shell_verb(&args, &mut con);
+        super::run_verb(&args, &mut con);
     }
 
     /// What holds the list before its next fixture: the lock, the login screen, a `tests` the seat typed.
@@ -8664,7 +8690,8 @@ mod typed_child {
     /// The child's stack, `bootlist-fx`'s size.
     const STACK: usize = 64 * 1024;
     /// The words the child runs; written by [`hand`] before the spawn, taken once by [`child`].
-    static WORDS: crate::sync::Mutex<Option<Vec<String>>> = crate::sync::Mutex::new(None);
+    /// With them, the login generation the line was typed in (SR10298): the run is that login's.
+    static WORDS: crate::sync::Mutex<Option<(Vec<String>, Option<u32>)>> = crate::sync::Mutex::new(None);
     /// A typed run is live on `tests-fx`.
     static LIVE: AtomicBool = AtomicBool::new(false);
 
@@ -8677,7 +8704,7 @@ mod typed_child {
             console.println("tests: a typed run is already on its own task (tests-fx)");
             return true;
         }
-        *WORDS.lock() = Some(args.iter().map(|a| String::from(*a)).collect());
+        *WORDS.lock() = Some((args.iter().map(|a| String::from(*a)).collect(), crate::fs::pathauth::line_session()));
         serial_println!("[tests] typed run handed to task=tests-fx words={}", args.join(" "));
         console.println("tests: running on its own task (tests-fx); the verdicts are on the wire");
         super::bootlist_arm::go("tests-fx", child, 0, Some(STACK));
@@ -8686,10 +8713,15 @@ mod typed_child {
 
     /// The `tests-fx` child: the typed words through `shell_verb` on a scratch console.
     fn child(_arg: usize) {
-        let words = WORDS.lock().take().unwrap_or_default();
+        let (words, typed) = WORDS.lock().take().unwrap_or_default();
         let args: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
         let mut con = crate::console::Console::new();
-        super::shell_verb(&args, &mut con);
+        let line = crate::fs::pathauth::LineMark::enter(typed);
+        if line.is_err() || crate::fs::pathauth::line_ended() {
+            serial_println!("[tests] typed run dropped reason=session-ended");
+        } else {
+            super::run_verb(&args, &mut con);
+        }
         LIVE.store(false, Release);
     }
 }
@@ -9027,7 +9059,7 @@ pub fn root_release(verdict: &str) {
         serial_println!("[tests] release n={} verdict={} at={}ms held={} :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::", held.len(), verdict, crate::arch::ms(), names);
         for (n, f) in held {
             AT_BOOT.fetch_add(1, Ordering::Relaxed);
-            call(n, f);
+            { let _k = crate::fs::pathauth::FixtureMark::boot(); call(n, f); }
         }
     }
     #[cfg(not(target_arch = "x86_64"))]

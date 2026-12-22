@@ -98,13 +98,64 @@ pub fn opener_for_in(mt: &MountTable, path: &str, mime: &str) -> (String, &'stat
         }
     }
     if let Some(v) = reg_attr(mt, mime, PREFERRED_KEY) { // FILETYPES2 (B513): the published registry only
-        let op = appres::opener_of_preferred(mt, &v);
-        if !crate::fs::apptrust::is_foreign(mt, &op) { return (op, "db"); } // APPTRUST (B467): the registry's choice never names a program off the system volume
+        // APPTRUST (B467): the registry's choice never names a program off the system volume; review 844881e79, condition 5
+        // (SR10298): nor one in a home, whoever stored it and whenever: only a registrant of the type.
+        match trusted_override_in(mt, &v, mime) {
+            Some(op) => return (op, "db"),
+            None => refused_wire(&obj, &v, mime),
+        }
     }
     match registrants_in(mt, mime).into_iter().next() {
         Some(r) => (r.opener, "registrant"),
         None => (String::from("none"), "none"),
     }
+}
+
+// QUARRYPRINCIPAL review R3 (SR10298) — the default app for a type is each person's own choice, kept with their settings
+// (`system.opener.<type>`, the `general` domain of `<home>/settings`; a program cannot set it, `prefs_core::cap`). The
+// registry's `una:preferred` is the machine's: what a person who chose nothing gets, changed by an administrator only.
+
+/// The settings key of `mime` (a key segment takes no `/` or `.`, so it is spelled as a decision's is, hash and all).
+fn choice_key(mime: &str) -> String {
+    let k = crate::prefs::decision_key("opener", mime);
+    alloc::format!("opener.{}", k.rsplit('.').next().unwrap_or("x"))
+}
+
+/// `who`'s own app for `mime`: only a person's, only once their settings are the ones in memory, and only while it names
+/// a REGISTRANT of the type (the stored text is not trusted to be one).
+fn choice_of(mt: &MountTable, who: &str, mime: &str) -> Option<String> {
+    if !who.starts_with("user:") || !crate::prefs::loaded_now() {
+        return None;
+    }
+    trusted_override_in(mt, &crate::prefs::text(&choice_key(mime))?, mime)
+}
+
+/// [`opener_for_in`] for `who`: the file's own override, then the person's choice for the type (`person`), then the
+/// machine's answer.
+pub fn opener_as(mt: &MountTable, who: &str, path: &str, mime: &str) -> (String, &'static str) {
+    let (op, src) = opener_for_in(mt, path, mime);
+    match choice_of(mt, who, mime) {
+        Some(p) if src != "override" => (p, "person"),
+        _ => (op, src),
+    }
+}
+
+/// The person logged in opens `mime` with `app` from now on (`None`: with the machine's default again).
+fn choose_in(mt: &MountTable, mime: &str, app: Option<&str>) -> Result<String, &'static str> {
+    let key = choice_key(mime);
+    let Some(app) = app else {
+        return crate::prefs::unset(crate::prefs::NS, &key).map(|_| String::from("default")).map_err(|_| "your settings could not be saved");
+    };
+    let r = registrants_in(mt, mime).into_iter().find(|r| r.opener == app || r.signature == app).ok_or("that app does not open this type")?;
+    crate::prefs::set(crate::prefs::NS, &key, prefs_core::PrefValue::Str(r.preferred_value())).map_err(|_| "your settings could not be saved")?;
+    serial_println!("[filetypes] person type={} app={} key={}", mime, r.opener, key);
+    Ok(r.opener)
+}
+
+/// `tests glassauth`: the person logged in chooses.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub(crate) fn glasswit_choose(mt: &MountTable, mime: &str, app: &str) -> Result<String, &'static str> {
+    choose_in(mt, mime, Some(app))
 }
 
 /// [`opener_for_in`] over a fresh mount table.
@@ -518,14 +569,20 @@ pub fn set_preferred_in(mt: &MountTable, mime: &str, v: &str) -> Result<String, 
 }
 
 /// `assoc` — every known type, its opener and the source. `assoc <mime>` — that one row with its registrants.
-/// `assoc <mime> <app>` — set the type's preferred app in the registry (an ordinary attribute write).
+/// `assoc <mime> <app>` — the app YOU open the type with (your settings); `assoc <mime> --default` drops that choice.
+/// `assoc --all <mime> <app>` — the machine's default, an administrator's to change. A line of the serial wire has no
+/// person, so there `assoc <mime> <app>` is the machine's too.
 pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
+    let who = match crate::fs::pathauth::Actor::for_line() {
+        Ok(a) => a,
+        Err(w) => return console.println(&alloc::format!("assoc: {} (-EACCES)", w.clause())),
+    };
     seed_once();
     let mt = crate::shell::vfs_mount_table();
     let row = |mime: &str| -> String {
         // `object_path` as the "file" argument: the registry object is skipped as an override, so this reads
         // db-or-registrant.
-        let (op, src) = opener_for_in(&mt, &object_path(mime), mime);
+        let (op, src) = opener_as(&mt, who.who(), &object_path(mime), mime);
         alloc::format!("{:<26} {:<12} {:<10} {} ({}) [{}]", mime, op, src, name_of_in(&mt, mime), icon_of_in(&mt, mime), extensions_in(&mt, mime))
     };
     match args {
@@ -542,10 +599,25 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
                 console.println(&alloc::format!("  open with: {} ({}) {}", r.name, r.opener, if r.signature.is_empty() { "-" } else { &r.signature }));
             }
         }
-        [mime, app, ..] => match set_preferred_in(&mt, mime, app) {
+        ["--all"] | ["--all", _] => console.println("usage: assoc --all <type> <app>"),
+        [mime, app] if !who.is_kernel() && *mime != "--all" => {
+            if who.ended() || !who.who().starts_with("user:") {
+                return console.println(&alloc::format!("assoc: {}: log in to choose your app (-EACCES)", mime));
+            }
+            match choose_in(&mt, mime, if *app == "--default" { None } else { Some(app) }) {
+                Ok(_) => console.println(&row(mime)),
+                Err(w) => console.println(&alloc::format!("assoc: {}: {}: {}", mime, app, w)),
+            }
+        }
+        [_, "--default"] => console.println("assoc: --default drops a person's choice; the machine's default is an app: assoc --all <type> <app>"),
+        ["--all", mime, app, ..] | [mime, app, ..] if trusted_override_in(&mt, app, mime).is_none() => console.println(&alloc::format!("assoc: {}: {}: that app does not open this type", mime, app)),
+        ["--all", mime, app, ..] | [mime, app, ..] => match crate::shell::line_admin("assoc --all").map(|()| set_preferred_in(&mt, mime, app)) {
+            Err(m) => console.println(&m),
+            Ok(r) => match r {
             Ok(_) => console.println(&row(mime)),
             Err(VfsError::Unsupported) => console.println(&alloc::format!("assoc: {}: the root carries no typed attributes, the registrants decide (-ENOTSUP)", mime)),
             Err(e) => console.println(&alloc::format!("assoc: {}: {}", object_path(mime), crate::fs::attrsys::refusal(&e))),
+            },
         },
     }
 }
@@ -566,14 +638,18 @@ pub struct TypeRow {
     pub registrants: usize,
 }
 
-static VIEW: crate::sync::Mutex<Vec<TypeRow>> = crate::sync::Mutex::new(Vec::new());
+/// The rows and the login generation they were read in: they carry a person's own choices, so another session's read empty.
+static VIEW: crate::sync::Mutex<(u32, Vec<TypeRow>)> = crate::sync::Mutex::new((0, Vec::new()));
 static VIEW_OWED: AtomicBool = AtomicBool::new(false);
 /// Row index + 1 whose preferred app the pane asked to advance (0 = none).
 static CYCLE_OWED: AtomicUsize = AtomicUsize::new(0);
+/// The login generation of that press.
+static CYCLE_GEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// The pane's rows (a snapshot; no I/O).
 pub fn view() -> Vec<TypeRow> {
-    VIEW.lock().clone()
+    let v = VIEW.lock();
+    if v.0 == crate::fs::pathauth::session_gen() { v.1.clone() } else { Vec::new() }
 }
 
 /// Ask the service pass to (re)read the rows.
@@ -583,15 +659,17 @@ pub fn owe_view() {
 
 /// Ask the service pass to hand row `i`'s type to its next registrant.
 pub fn owe_cycle(i: usize) {
+    CYCLE_GEN.store(crate::fs::pathauth::session_gen(), Ordering::Release);
     CYCLE_OWED.store(i + 1, Ordering::Release);
 }
 
-fn rows_in(mt: &MountTable) -> Vec<TypeRow> {
+fn rows_in(mt: &MountTable, who: &str) -> Vec<TypeRow> {
     let mut v: Vec<TypeRow> = known_types_in(mt)
         .into_iter()
         .map(|mime| {
             let regs = registrants_in(mt, &mime);
-            let preferred = reg_attr(mt, &mime, PREFERRED_KEY).or_else(|| regs.first().map(|r| r.preferred_value())).unwrap_or_default();
+            let own = choice_of(mt, who, &mime).and_then(|op| regs.iter().find(|r| r.opener == op).map(|r| r.preferred_value()));
+            let preferred = own.or_else(|| reg_attr(mt, &mime, PREFERRED_KEY).filter(|v| trusted_override_in(mt, v, &mime).is_some())).or_else(|| regs.first().map(|r| r.preferred_value())).unwrap_or_default();
             let op = appres::opener_of_preferred(mt, &preferred);
             let preferred_name = regs.iter().find(|r| r.opener == op).map(|r| r.name.clone()).unwrap_or_else(|| preferred.clone());
             TypeRow {
@@ -609,14 +687,22 @@ fn rows_in(mt: &MountTable) -> Vec<TypeRow> {
     v
 }
 
-/// Advance `mime`'s preferred app to the registrant after the current one (wrapping). The new opener, or why not.
-pub fn cycle_preferred_in(mt: &MountTable, mime: &str) -> Result<String, &'static str> {
+/// Advance the person's app for `mime` to the registrant after the current one (wrapping). The new opener, or why not.
+/// With no person (no accounts in this build, or none made yet) it is the machine's default, asked of `admin_authority`.
+fn cycle_preferred_in(mt: &MountTable, who: &str, mime: &str) -> Result<String, &'static str> {
     let regs = registrants_in(mt, mime);
     if regs.is_empty() {
         return Err("no-registrant");
     }
-    let (cur, _) = opener_for_in(mt, &object_path(mime), mime);
+    let (cur, _) = opener_as(mt, who, &object_path(mime), mime);
     let i = regs.iter().position(|r| r.opener == cur).map(|i| (i + 1) % regs.len()).unwrap_or(0);
+    if who.starts_with("user:") {
+        return choose_in(mt, mime, Some(&regs[i].opener));
+    }
+    #[cfg(feature = "login")]
+    if who != KERNEL_PRINCIPAL {
+        crate::fs::users::admin_authority("assoc")?;
+    }
     set_preferred_in(mt, mime, &regs[i].opener).map(|_| regs[i].opener.clone()).map_err(|_| "write-refused")
 }
 
@@ -628,15 +714,17 @@ pub fn view_service() -> bool {
         return false;
     }
     let mt = crate::shell::vfs_mount_table();
-    if c != 0 {
-        let mime = VIEW.lock().get(c - 1).map(|r| r.mime.clone());
+    let now = crate::fs::pathauth::session_gen();
+    let who = crate::fs::pathauth::Actor::person().map_or_else(|_| String::new(), |a| String::from(a.who())); // "": the machine's rows, no change
+    if c != 0 && !who.is_empty() && CYCLE_GEN.load(Ordering::Acquire) == now {
+        let mime = VIEW.lock().1.get(c - 1).map(|r| r.mime.clone());
         if let Some(m) = mime {
-            let r = cycle_preferred_in(&mt, &m);
+            let r = cycle_preferred_in(&mt, &who, &m);
             serial_println!("[filetypes] pane type={} preferred={} via=settings", m, match &r { Ok(o) => o.as_str(), Err(w) => w });
         }
     }
-    let rows = rows_in(&mt);
-    *VIEW.lock() = rows;
+    let rows = rows_in(&mt, &who);
+    *VIEW.lock() = (now, rows);
     true
 }
 

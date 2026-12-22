@@ -123,15 +123,16 @@ pub(super) fn refresh(force: bool) {
         return;
     }
     GEN.store(vg, Ordering::Relaxed);
-    let mt = crate::shell::vfs_mount_table();
+    let mt = crate::fs::pathauth::Actor::person().ok(); // QUARRYPRINCIPAL C3 (SR10298): as the person; nobody: no favourite is there
+    let is_dir = |p: &str| mt.as_ref().is_some_and(|a| matches!(a.stat(p), Ok(s) if matches!(s.kind, crate::fs::vfs::NodeKind::Dir)));
     let mut rows: Vec<Ent> = Vec::new();
     rows.push(Ent { label: String::from("Favorites"), path: String::new(), removable: false, present: false });
     for (l, p) in favorites().iter() {
-        let present = matches!(mt.stat(p), Ok(s) if matches!(s.kind, crate::fs::vfs::NodeKind::Dir));
+        let present = is_dir(p);
         rows.push(Ent { label: String::from(*l), path: p.clone(), removable: false, present });
     }
     for p in super::dragdrop::user_favorites() { // DRAGDROP (B440): the folders the user dropped on Favorites (Principia's `system.quarry.favorites`)
-        let present = matches!(mt.stat(&p), Ok(s) if matches!(s.kind, crate::fs::vfs::NodeKind::Dir));
+        let present = is_dir(&p);
         rows.push(Ent { label: String::from(p.rsplit('/').next().unwrap_or(&p)), path: p, removable: false, present });
     }
     rows.push(Ent { label: String::from("Locations"), path: String::new(), removable: false, present: false });
@@ -204,8 +205,12 @@ pub(super) fn press(m: &mut Model, sx: usize, sy: usize) -> Option<Act> {
     }
     let w = r.w.saturating_sub(if view(&g).is_some() { super::SBW() } else { 0 }); // SIDEBARWHEEL (B792): the glyph sits left of the gutter
     if e.removable && sx >= r.x + w - g.row_h() && sx < r.x + w {
-        let ok = crate::fs::removable::eject(&e.label);
-        serial_println!("[quarry3] eject volume={} -> {}", e.label, if ok { "ok" } else { "not-mounted" });
+        let r = crate::fs::removable::eject_as_person(&e.label);
+        serial_println!("[quarry3] eject volume={} -> {}", e.label, r.err().unwrap_or("ok"));
+        if let Err(why) = r {
+            m.status = Some(crate::fs::pathauth::says(&pathauth_core::NOT_EJECTED, &e.label, why));
+            return Some(Act::None);
+        }
         m.invalidate();
         m.reload_roots();
         if m.cwd.starts_with(&e.path) {

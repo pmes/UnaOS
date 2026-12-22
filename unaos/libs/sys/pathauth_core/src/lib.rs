@@ -176,6 +176,14 @@ pub fn user_name_of(principal: &str) -> Option<&str> {
     if name.is_empty() { None } else { Some(name) }
 }
 
+/// QUARRYPRINCIPAL C1 (LEDGER SR10298): the names the kernel acts or stamps rows under. No new account may take one.
+pub const RESERVED_NAMES: [&str; 5] = ["kernel", "anon", MACHINE_OWNER, SYSTEM_OWNER, SCRATCH_OWNER];
+
+/// Is `n` (an account name as typed) one of [`RESERVED_NAMES`], whatever its case?
+pub fn reserved_name(n: &[u8]) -> bool {
+    RESERVED_NAMES.iter().any(|r| r.as_bytes().eq_ignore_ascii_case(n))
+}
+
 /// The boot FAT's read posture (see the module note). `vol_path` is the volume path (`/`-led), `is_dir` whether it
 /// names a directory, `principal` the asking principal (never the kernel's: the caller short-circuits that), `row` the
 /// file's descriptor owner row as the descriptor surface answered it for that principal.
@@ -619,8 +627,10 @@ pub fn session_only(principal: &str, session: Option<&str>) -> bool {
 
 /// PATHAUTH3 R1c (SR10269): a read on a foreign (not the boot, not the store) FAT volume. `None` = the mount's own
 /// posture answers. The kernel-only set refuses; anything under `HOME` (any case) reads only for the active session's
-/// user (a name on another card names another machine's user).
-pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>) -> Option<Verdict> {
+/// user (a name on another card names another machine's user). FIXEDREADS (SR10298): `disk_admin` is `Some(admin)` on a
+/// disk that is fixed, or whose kind is not known: there a home is a person's this machine cannot name, and only an
+/// administrator reads it. `None`: a medium the session's own person put in.
+pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>, disk_admin: Option<bool>) -> Option<Verdict> {
     if principal == "kernel" {
         return Some(Verdict::Permit("kernel"));
     }
@@ -634,6 +644,7 @@ pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>) 
         return Some(Verdict::Deny("set-aside"));
     }
     match comps(vol_path).next() {
+        Some(f) if f.eq_ignore_ascii_case(HOME_DIR) && disk_admin == Some(false) => Some(Verdict::Deny("foreign-home")),
         Some(f) if f.eq_ignore_ascii_case(HOME_DIR) => Some(if session_only(principal, session) {
             Verdict::Permit("session-home")
         } else {
@@ -977,7 +988,153 @@ pub const CARD_IN_USE: Notice = Notice {
     surface: Surface::Dialog,
     fill: ("", 0),
 };
-pub const NOTICES: [&Notice; 10] = [&HOME_CLOSED, &HOME_CLOSED_STANDING, &HOME_CLOSED_ASIDE, &FILES_ASIDE, &FILES_ADDED, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE];
+// QUARRYPRINCIPAL C6 (SR10298): what a login says when the logout before it stopped a job. "removed" only after an unlink
+// that succeeded; "stopped" alone when the job had made no file.
+const fn stopped(title: &'static str, text: &'static str) -> Notice {
+    Notice { title, text, surface: Surface::Toast, fill: ("", 0) }
+}
+pub const EXPORT_STOPPED: Notice = stopped("Export stopped", "An export was stopped when you logged out.");
+pub const EXPORT_REMOVED: Notice = stopped("Export stopped", "You logged out; the unfinished file was removed.");
+pub const EXPORT_KEPT: Notice = stopped("Export stopped", "You logged out; the unfinished file was kept.");
+pub const SHOT_STOPPED: Notice = stopped("Screenshot stopped", "A screenshot was stopped when you logged out.");
+pub const SHOT_REMOVED: Notice = stopped("Screenshot stopped", "You logged out; the unfinished file was removed.");
+pub const SHOT_KEPT: Notice = stopped("Screenshot stopped", "You logged out; the unfinished file was kept.");
+/// Told to the account a store's load made the administrator (R100), at its next login.
+pub const ADMIN_MADE: Notice = stopped("Administrator", "Your account now manages this computer.");
+
+pub const NOTICES: [&Notice; 17] = [
+    &HOME_CLOSED, &HOME_CLOSED_STANDING, &HOME_CLOSED_ASIDE, &FILES_ASIDE, &FILES_ADDED, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE,
+    &EXPORT_STOPPED, &EXPORT_REMOVED, &EXPORT_KEPT, &SHOT_STOPPED, &SHOT_REMOVED, &SHOT_KEPT, &ADMIN_MADE,
+];
+
+/// A refusal that names one file: `<before>"<leaf>"<after>: <why>.` On one line in a status bar; in a dialog the clause
+/// goes on the second line and the name is cut to [`Says::room`].
+pub struct Says {
+    pub before: &'static str,
+    pub after: &'static str,
+}
+impl Says {
+    /// The most characters of the name a dialog's first line takes.
+    pub const fn room(&self) -> usize {
+        DIALOG_LINE - 3 - self.before.len() - self.after.len()
+    }
+}
+pub const NOT_CHANGED: Says = Says { before: "", after: " wasn't changed" };
+pub const NOT_TRASHED: Says = Says { before: "", after: " wasn't moved to the Trash" };
+pub const NOT_SAVED: Says = Says { before: "", after: " wasn't saved" };
+pub const NOT_COPIED: Says = Says { before: "Nothing was copied to ", after: "" };
+pub const NOT_OPENED: Says = Says { before: "", after: " can't be opened" };
+pub const NOT_PLAYED: Says = Says { before: "", after: " can't be played" };
+pub const NOT_LISTED: Says = Says { before: "You can't see what's in ", after: "" };
+pub const NO_LOOK: Says = Says { before: "Quick Look can't show ", after: "" };
+pub const NO_INFO: Says = Says { before: "Info about ", after: " isn't available" };
+pub const NOT_EXPORTED: Says = Says { before: "The export wasn't saved to ", after: "" };
+pub const NOT_EJECTED: Says = Says { before: "", after: " wasn't ejected" };
+pub const NOT_RESTORED: Says = Says { before: "", after: " wasn't put back" };
+pub const SAYS: [&Says; 12] = [&NOT_CHANGED, &NOT_TRASHED, &NOT_SAVED, &NOT_COPIED, &NOT_OPENED, &NOT_PLAYED, &NOT_LISTED, &NO_LOOK, &NO_INFO, &NOT_EXPORTED, &NOT_EJECTED, &NOT_RESTORED];
+
+/// Every clause that says why.
+pub const WHY_PERMISSION: &str = "you don't have permission";
+pub const WHY_DOUBT: &str = "its permissions could not be checked";
+pub const WHY_ABSENT: &str = "it is not there";
+pub const WHY_VOLUME: &str = "this volume does not allow it";
+pub const WHY_FOLDER: &str = "it is a folder";
+pub const WHY_NOT_FOLDER: &str = "it is not a folder";
+pub const WHY_TAKEN: &str = "the name is taken";
+pub const WHY_DISK: &str = "the disk reported an error";
+pub const WHY_FULL: &str = "the disk is full";
+pub const WHY_BUSY: &str = "it is in use; try again";
+/// The volume could not be asked (SR10244, SR10299): not the same as a file a program holds open.
+pub const WHY_DISK_BUSY: &str = "the disk is busy; try again";
+pub const WHY_OPEN: &str = "it is open in a program";
+pub const WHY_TWO_NAMES: &str = "it may be under both names; delete neither";
+pub const WHY_MEMORY: &str = "there is not enough memory";
+pub const WHY_NOT_EMPTY: &str = "the folder is not empty";
+pub const WHY_NO_ATTR: &str = "it has no such attribute";
+pub const WHY_BAD_ATTR: &str = "that attribute name or value can't be used";
+pub const WHY_LONG: &str = "the value is too long";
+pub const WHY_SHORT: &str = "only part of it was written";
+pub const WHY_READ_BACK: &str = "the disk did not keep what was written";
+pub const WHY_UNREAD: &str = "it could not be read";
+pub const WHY_NOT_OPEN: &str = "the disk could not be opened";
+pub const WHY_DAMAGED: &str = "the disk's file table is damaged";
+pub const WHY_BAD_NAME: &str = "that name can't be used";
+pub const WHY_DEEP: &str = "it holds too many folders inside each other";
+pub const WHY_ITSELF: &str = "a folder can't go into itself";
+pub const WHY_GONE: &str = "the disk is no longer attached";
+pub const WHY_OTHERS: &str = "it belongs to another session";
+/// Why a kept version of a file was not put back.
+pub const WHY_VERSION_READONLY: &str = "a newer UnaOS made this volume; read-only here";
+pub const WHY_VERSION_DAMAGED: &str = "part of that version is damaged";
+pub const WHY_VERSION_REFUSED: &str = "the file system refused the restore";
+pub const WHY_NO_VERSIONS: &str = "this volume keeps no versions";
+pub const WHY_VERSION_GONE: &str = "that version is no longer kept";
+/// Quarry changes files only inside the person's home (`video/quarry/ops.rs`, `ns_check`).
+pub const WHY_OUTSIDE: &str = "it is outside your home folder";
+pub const WHY_HOME: &str = "your home folder itself can't be changed";
+pub const WHY_DOTS: &str = "its path leaves your home folder";
+pub const WHYS: [&str; 37] = [WHY_DISK_BUSY, WHY_OPEN, WHY_TWO_NAMES, WHY_MEMORY,
+    WHY_PERMISSION, WHY_DOUBT, WHY_ABSENT, WHY_VOLUME, WHY_FOLDER, WHY_NOT_FOLDER, WHY_TAKEN, WHY_DISK, WHY_GONE, WHY_OTHERS,
+    WHY_FULL, WHY_BUSY, WHY_NOT_EMPTY, WHY_NO_ATTR, WHY_BAD_ATTR, WHY_LONG, WHY_SHORT, WHY_READ_BACK, WHY_UNREAD, WHY_NOT_OPEN,
+    WHY_DAMAGED, WHY_BAD_NAME, WHY_DEEP, WHY_ITSELF, WHY_FAILED, WHY_VERSION_READONLY, WHY_VERSION_DAMAGED,
+    WHY_VERSION_REFUSED, WHY_NO_VERSIONS, WHY_VERSION_GONE, WHY_OUTSIDE, WHY_HOME, WHY_DOTS,
+];
+
+/// QUARRYPRINCIPAL review R9 (SR10298): a backend's own reason word (`VfsError::Backend`), or a file operation's, and the
+/// clause a person reads for it. A word with no row is said as its code ([`why_code`]), never as another one's reason.
+pub const WHY_WORDS: [(&str, &str); 33] = [
+    ("in-use", WHY_OPEN), ("half-moved", WHY_TWO_NAMES), ("no-memory", WHY_MEMORY), ("no memory to hold it", WHY_MEMORY),
+    ("unafs-damaged", WHY_DAMAGED), ("unafs-versions", WHY_UNREAD), ("short-read", WHY_UNREAD), ("read-only", WHY_VOLUME), ("owner-row", WHY_DOUBT),
+    ("exists", WHY_TAKEN), ("not-empty", WHY_NOT_EMPTY), ("no-attr", WHY_NO_ATTR), ("bad-key", WHY_BAD_ATTR),
+    ("bad-mime", WHY_BAD_ATTR), ("bad-query", WHY_BAD_ATTR), ("attr-too-big", WHY_LONG), ("nospace", WHY_FULL),
+    ("busy", WHY_DISK_BUSY), ("staged", WHY_BUSY), ("short-write", WHY_SHORT), ("read-back", WHY_READ_BACK), ("io", WHY_DISK),
+    ("block I/O error", WHY_DISK), ("unafs-read", WHY_UNREAD), ("unafs-getattr", WHY_UNREAD), ("unafs-mount", WHY_NOT_OPEN),
+    ("inode-gone", WHY_ABSENT), ("no USB block device", WHY_GONE), ("corrupt FAT chain", WHY_DAMAGED),
+    ("unsupported sector geometry", WHY_VOLUME), ("bad-name", WHY_BAD_NAME), ("too-deep", WHY_DEEP), ("into-itself", WHY_ITSELF),
+];
+
+pub fn why_word(word: &str) -> Option<&'static str> {
+    WHY_WORDS.iter().find(|r| r.0 == word).map(|r| r.1)
+}
+
+pub const WHY_FAILED: &str = "it failed";
+/// The clause of an error nothing above names, by its number (the errno without its sign).
+pub const WHY_CODES: [(i64, &str); 4] = [(5, "it failed (code 5)"), (22, "it failed (code 22)"), (28, "it failed (code 28)"), (61, "it failed (code 61)")];
+
+pub fn why_code(errno: i64) -> &'static str {
+    let n = if errno < 0 { -errno } else { errno };
+    WHY_CODES.iter().find(|r| r.0 == n).map_or(WHY_FAILED, |r| r.1)
+}
+
+/// What failed, where no file is named: a dialog's first line or a status line's start (`<lead>: <why>.`) ...
+pub const ATTR_NOT_CHANGED: &str = "The attribute wasn't changed";
+pub const VERSION_NOT_RESTORED: &str = "The version wasn't restored";
+pub const LEADS: [&str; 2] = [ATTR_NOT_CHANGED, VERSION_NOT_RESTORED];
+/// ... and a toast's title, whose line is `<why>.`
+pub const REPORT_FAILED: &str = "Hardware report failed";
+pub const SHOT_NOT_SAVED: &str = "Screenshot not saved";
+pub const VERSION_KEPT: &str = "Version not restored";
+pub const TITLES: [&str; 3] = [REPORT_FAILED, SHOT_NOT_SAVED, VERSION_KEPT];
+
+/// The most characters of a name one status line shows.
+pub const STATUS_NAME: usize = 40;
+
+/// Review R8 (SR10298): `name` in at most `room` characters, as three parts to print together. A longer one loses its middle, so that its start, its end and
+/// its extension stay, and what follows it on the line is never pushed off.
+pub fn shorten(name: &str, room: usize) -> (&str, &str, &str) {
+    let n = name.chars().count();
+    let at = |i: usize| name.char_indices().nth(i).map_or(name.len(), |c| c.0);
+    if n <= room {
+        return (name, "", "");
+    }
+    if room < 8 {
+        return (&name[..at(room)], "", "");
+    }
+    let keep = room - 3;
+    let ext = name.rfind('.').map_or(0, |i| name[i..].chars().count());
+    let tail = if ext + 3 <= keep / 2 { (ext + 3).max(keep / 3) } else { keep / 3 };
+    (&name[..at(keep - tail)], "...", &name[at(n - tail)..])
+}
 
 /// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
 pub fn notice_fits(n: &Notice) -> bool {
@@ -1421,9 +1578,86 @@ pub fn move_fix(rec: &MoveRec, old: Option<u32>, new: Option<u32>, sound: bool) 
     }
 }
 
+// ── QUARRYPRINCIPAL C2 (LEDGER SR10298): who a line or a press at the glass acts as ──────────────────────────────────
+
+/// Why the glass has no principal to act as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GlassWhy {
+    /// The login or lock screen is up.
+    Screen,
+    /// Nobody is logged in.
+    NoSession,
+    /// The shell line was typed in a login that is over ([`line_live`]).
+    Ended,
+}
+
+impl GlassWhy {
+    /// The wire's word.
+    pub fn word(self) -> &'static str {
+        match self {
+            GlassWhy::Screen => "screen",
+            GlassWhy::NoSession => "no-session",
+            GlassWhy::Ended => "ended",
+        }
+    }
+    /// The words a person reads.
+    pub fn clause(self) -> &'static str {
+        match self {
+            GlassWhy::Screen => "the screen is locked",
+            GlassWhy::NoSession => "no one is logged in",
+            GlassWhy::Ended => "it was typed before a logout",
+        }
+    }
+}
+
+/// The principal of the person at the glass. A build with no accounts, or with no login screen, has one console: the
+/// machine's own, and it is the kernel. Otherwise: nobody while the screen is up, then the session's
+/// `user:<name>#<uid>`, then `anon` in the root session, else nobody.
+pub fn glass_principal(login_built: bool, screen_built: bool, screen_up: bool, session: Option<&str>, root_live: bool) -> Result<&str, GlassWhy> {
+    if !login_built || !screen_built {
+        return Ok("kernel");
+    }
+    if screen_up {
+        return Err(GlassWhy::Screen);
+    }
+    match session {
+        Some(s) => Ok(s),
+        None if root_live => Ok("anon"),
+        None => Err(GlassWhy::NoSession),
+    }
+}
+
+/// May a shell line typed in login generation `typed` still act, now that the generation is `now`? `None`: a line of the
+/// serial wire, which is the machine's console and no person's, so no logout ends it (review 844881e79, condition 1).
+pub fn line_live(typed: Option<u32>, now: u32) -> bool {
+    typed.is_none_or(|t| t == now)
+}
+
+/// May an account lose its administrator's role, or be deleted, on a machine with `admins` administrators? Never the only
+/// one (review 844881e79, condition 4).
+pub fn leaves_an_admin(is_admin: bool, admins: usize) -> bool {
+    !is_admin || admins > 1
+}
+
+/// A store with accounts and no administrator: is its first account the machine's first, which R100 makes the
+/// administrator? Uids are given in order and never again, so it is when no account was ever deleted. After a deletion
+/// the account that is left is somebody else, and no load promotes it.
+pub fn first_is_the_first(first_uid: u32, next_uid: u32, accounts: usize) -> bool {
+    next_uid.checked_sub(first_uid).is_some_and(|given| given as usize == accounts)
+}
+
+/// The wire mark's rest value: no line of the serial wire is running.
+pub const WIRE_NONE: u64 = u64::MAX;
+
+/// Is `cur` the task running a wire line? An unknown task (`None`), the rest value and id 0 never are.
+pub fn is_wire(mark: u64, cur: Option<u64>) -> bool {
+    mark != WIRE_NONE && mark != 0 && cur == Some(mark)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::format;
 
     const KF: KeptFacts = KeptFacts { native: false, store: 7, live_store: 7, uid_live: true, home_standing: false, accounts: 2, max_accounts: 8, admin_home_open: true };
 
@@ -1535,7 +1769,7 @@ mod tests {
     #[test]
     fn a_set_aside_home_is_sealed() {
         for p in ["/APPS/../HOME/00AB12CD.000/x", "/HOME/./00AB12CD.000/x", "/..", "."] {
-            assert!(!foreign_fat_read(p, "user:una#1002", Some("user:una#1002")).unwrap().permitted(), "{p}");
+            assert!(!foreign_fat_read(p, "user:una#1002", Some("user:una#1002"), None).unwrap().permitted(), "{p}");
         }
         for p in ["/HOME/000003EA.000", "/HOME/000003EA.000/notes.txt", "/home/000003ea.017/a/b"] {
             for row in [Row::None, Row::Admits, Row::Refuses, Row::Unknown] {
@@ -1543,7 +1777,7 @@ mod tests {
                 assert!(!boot_fat_write(p, "user:una#1002", row, &[]).permitted(), "{p} {row:?}");
             }
             assert!(!boot_fat_create(p, "user:una#1002", &[]).permitted());
-            assert!(!foreign_fat_read(p, "user:una#1002", Some("user:una#1002")).unwrap().permitted());
+            assert!(!foreign_fat_read(p, "user:una#1002", Some("user:una#1002"), None).unwrap().permitted());
         }
         for l in ["una", "000003EA", "000003EA.00", "000003EA.0000", "00003EA.000", "000003EG.000", "000003EA.0A0", "+00003EA.000"] {
             assert!(!parked_leaf(l), "{l}");
@@ -1557,12 +1791,108 @@ mod tests {
     /// Review dfa26850e C3: every notice fits the surface that shows it (nothing is cut).
     #[test]
     fn c3_every_notice_fits_its_surface() {
+        for s in SAYS {
+            assert!(s.room() >= 24, "{}...{}", s.before, s.after);
+        }
+        for w in WHYS.iter().copied().chain([GlassWhy::Screen.clause(), GlassWhy::NoSession.clause(), GlassWhy::Ended.clause()]) {
+            assert!(w.is_ascii() && w.len() < TOAST_LINE, "{}", w);
+        }
+        for l in LEADS {
+            assert!(l.is_ascii() && l.len() < DIALOG_LINE, "{}", l);
+        }
+        for l in TITLES {
+            assert!(l.is_ascii() && l.len() <= NOTICE_TITLE, "{}", l);
+        }
+        for (n, w) in WHY_CODES {
+            assert!(w.contains(&format!("(code {})", n)) && w.len() < TOAST_LINE, "{}", w);
+        }
         for n in NOTICES {
             assert!(notice_fits(n), "{:?} \"{}\" does not fit: {}", n.surface, n.title, n.text);
             assert!(n.fill.0.is_empty() || n.text.contains(n.fill.0), "\"{}\" has no {}", n.title, n.fill.0);
         }
         let cut = Notice { title: "x", text: "Your home folder could not be checked, so it is not opened this session.", surface: Surface::Dialog, fill: ("", 0) };
         assert!(!notice_fits(&cut));
+    }
+
+    /// Review R9: a word with a clause has one that is under the fit test; one without is said by its number.
+    #[test]
+    fn every_reason_has_its_own_words() {
+        for (word, why) in WHY_WORDS {
+            assert!(WHYS.contains(&why), "{word}: \"{why}\" is not under the fit test");
+            assert_eq!(why_word(word), Some(why), "{word} is listed twice");
+        }
+        assert_eq!(why_word("nospace"), Some(WHY_FULL));
+        assert_eq!(why_word("unafs-rename"), None);
+        assert_eq!(why_code(-5), "it failed (code 5)");
+        assert_eq!(why_code(-9999), WHY_FAILED);
+    }
+
+    /// Review 844881e79, condition 1. Go-red: answer `true`.
+    #[test]
+    fn a_line_ends_with_the_login_it_was_typed_in() {
+        assert!(line_live(Some(7), 7) && !line_live(Some(7), 8) && !line_live(Some(7), 9));
+        assert!(line_live(None, 7) && line_live(None, 8), "the serial wire's");
+    }
+
+    /// Review 844881e79, condition 4. Go-red: answer `true`.
+    #[test]
+    fn a_machine_keeps_its_administrator() {
+        assert!(!leaves_an_admin(true, 1) && leaves_an_admin(true, 2) && leaves_an_admin(false, 1) && leaves_an_admin(false, 0));
+        assert!(first_is_the_first(40, 41, 1) && first_is_the_first(40, 43, 3));
+        assert!(!first_is_the_first(41, 42 + 1, 1), "a later account was deleted");
+        assert!(!first_is_the_first(40, 43, 2) && !first_is_the_first(9, 3, 1));
+    }
+
+    /// Review R8. Go-red: cut at the end.
+    #[test]
+    fn a_long_name_loses_its_middle() {
+        let shorten = |n: &str, room| { let p = shorten(n, room); format!("{}{}{}", p.0, p.1, p.2) };
+        assert_eq!(shorten("NOTES.TXT", 40), "NOTES.TXT");
+        let long = "a very long name for a holiday picture that goes on and on 2026-12-22.jpeg";
+        for room in [8, 24, 40, 61] {
+            let s = shorten(long, room);
+            assert_eq!(s.chars().count(), room, "{s}");
+            assert!(room < 24 || (s.starts_with("a very") && s.ends_with(".jpeg") && s.contains("...")), "{s}");
+        }
+        let odd = "\u{e9}".repeat(90);
+        assert_eq!(shorten(&odd, 40).chars().count(), 40);
+        assert_eq!(shorten(&format!("x.{}", "y".repeat(90)), 40).len(), 40);
+    }
+
+    /// QUARRYPRINCIPAL C1 (SR10298): every bare principal of the kernel is refused as a new account's name.
+    #[test]
+    fn no_new_account_takes_a_principals_name() {
+        for n in ["kernel", "anon", "machine", "system", "scratch", "Kernel", "SYSTEM"] {
+            assert!(reserved_name(n.as_bytes()), "{n}");
+        }
+        for n in ["una", "kernel1", "kerne", "root", "systems", ""] {
+            assert!(!reserved_name(n.as_bytes()), "{n}");
+        }
+        for n in [MACHINE_OWNER, SYSTEM_OWNER, SCRATCH_OWNER] {
+            assert!(reserved_name(n.as_bytes()));
+        }
+    }
+
+    /// QUARRYPRINCIPAL C2 (SR10298): the six arms, and the two builds whose console is the machine's.
+    #[test]
+    fn the_glass_is_the_person() {
+        let g = glass_principal;
+        assert_eq!(g(false, true, false, None, false), Ok("kernel"));
+        assert_eq!(g(true, false, false, Some(UNA), false), Ok("kernel"));
+        assert_eq!(g(true, false, true, None, false), Ok("kernel"));
+        assert_eq!(g(true, true, true, Some(UNA), true), Err(GlassWhy::Screen));
+        assert_eq!(g(true, true, false, Some(UNA), true), Ok(UNA));
+        assert_eq!(g(true, true, false, None, true), Ok("anon"));
+        assert_eq!(g(true, true, false, None, false), Err(GlassWhy::NoSession));
+    }
+
+    /// QUARRYPRINCIPAL C2 (SR10298): the mark fails closed.
+    #[test]
+    fn only_the_marked_task_is_the_wire() {
+        for (m, c) in [(WIRE_NONE, Some(5)), (WIRE_NONE, None), (0, Some(0)), (0, None), (5, None), (5, Some(6)), (WIRE_NONE, Some(WIRE_NONE))] {
+            assert!(!is_wire(m, c), "{m} {c:?}");
+        }
+        assert!(is_wire(5, Some(5)));
     }
 
     const ANON: &str = "anon";
@@ -1810,13 +2140,13 @@ mod tests2 {
         assert_eq!(fat_home_verdict(None, 7, false), FatHome::Adopt);
         assert_eq!(fat_home_verdict(None, 7, true), FatHome::Hold);
         let a = "user:alice#5";
-        assert!(foreign_fat_read("/HOME/ALICE/F.TXT", a, Some(a)).unwrap().permitted());
-        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", "user:alice#9", Some(a)).unwrap().permitted());
-        assert!(!foreign_fat_read("/home/bob/x", "anon", Some(a)).unwrap().permitted());
-        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", a, None).unwrap().permitted());
-        assert!(!foreign_fat_read("/USERS.DAT", a, Some(a)).unwrap().permitted());
-        assert!(foreign_fat_read("/HOME/X", "kernel", None).unwrap().permitted());
-        assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a)).is_none());
+        assert!(foreign_fat_read("/HOME/ALICE/F.TXT", a, Some(a), None).unwrap().permitted());
+        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", "user:alice#9", Some(a), None).unwrap().permitted());
+        assert!(!foreign_fat_read("/home/bob/x", "anon", Some(a), None).unwrap().permitted());
+        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", a, None, None).unwrap().permitted());
+        assert!(!foreign_fat_read("/USERS.DAT", a, Some(a), None).unwrap().permitted());
+        assert!(foreign_fat_read("/HOME/X", "kernel", None, None).unwrap().permitted());
+        assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a), None).is_none());
         assert!(session_only(a, Some(a)) && !session_only(a, None));
     }
 
@@ -2081,5 +2411,102 @@ mod tests_b2 {
         assert!(home_unverified_gate(pubr, true).permitted());
         let own_row = boot_fat_read("/HOME/ANN/x.txt", false, me, Row::Admits);
         assert!(home_unverified_gate(own_row, true).permitted());
+    }
+}
+
+// QUARRYPRINCIPAL C10 (LEDGER SR10298) — what the person at the glass may change on a FAT volume.
+
+/// A FAT volume as the desktop meets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FatDesk {
+    /// The boot FAT, or the volume the accounts live on: only the person's own home.
+    System,
+    /// Another medium. `mine`: bound to THIS session. `fixed`: an internal disk (or one of unknown kind), which binds to
+    /// whoever logs in and so says nothing about whose it is. `admin`: the session is an administrator's.
+    Medium { mine: bool, fixed: bool, admin: bool },
+}
+
+/// May the person `principal` change (or make) `vol_path` through the desktop's own surfaces? A FAT keeps no owner rows and
+/// its mount writes as the kernel only, so the desktop asks this first and then writes as the kernel. A program is never
+/// asked this: the path door and the descriptors keep their own postures. `exists`: the name is there now.
+pub fn desk_fat_write(vol: FatDesk, vol_path: &str, principal: &str, session: Option<&str>, row: Row, exists: bool) -> Verdict {
+    if !session_only(principal, session) {
+        return Verdict::Deny("not-the-session");
+    }
+    match vol {
+        FatDesk::System if exists => boot_fat_write(vol_path, principal, row, &[]),
+        FatDesk::System => boot_fat_create(vol_path, principal, &[]),
+        FatDesk::Medium { mine: false, .. } => Verdict::Deny("card-not-mine"),
+        // Review R2 (SR10298): another disk's /EFI, /KERNEL.ELF, /APPS and homes are an administrator's to change.
+        FatDesk::Medium { fixed: true, admin: false, .. } => Verdict::Deny("fixed-disk"),
+        FatDesk::Medium { fixed, admin, .. } => {
+            if vol_path.split('/').any(|c| c == "." || c == "..") {
+                return Verdict::Deny("doubt");
+            }
+            foreign_fat_read(vol_path, principal, session, fixed.then_some(admin)).unwrap_or(Verdict::Permit("card-own-session"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_desk_fat {
+    use super::*;
+
+    /// FIXEDREADS. Go-red: drop the `disk_admin == Some(false)` arm.
+    #[test]
+    fn a_home_on_another_fixed_disk_is_an_administrators_to_read() {
+        let me = "user:ann#7";
+        let r = |p: &str, who: &str, d| foreign_fat_read(p, who, Some(me), d);
+        for p in ["/HOME", "/home/bob/X.TXT", "/HOME/ann/X.TXT", "//Home/bob"] {
+            assert!(!r(p, me, Some(false)).unwrap().permitted(), "standard: {p}");
+            assert!(r(p, me, Some(true)).unwrap().permitted(), "administrator: {p}");
+            assert!(!r(p, "user:bob#8", Some(true)).unwrap().permitted(), "not the session's: {p}");
+            assert!(r(p, me, None).unwrap().permitted(), "their own medium: {p}");
+        }
+        for d in [None, Some(false), Some(true)] {
+            assert!(!r("/USERS.DAT", me, d).unwrap().permitted(), "the kernel's, on any disk");
+            assert!(r("/PHOTOS/A.JPG", me, d).is_none(), "the rest stays readable");
+        }
+    }
+
+    /// Review R2. Go-red: drop the `fixed: true, admin: false` arm.
+    #[test]
+    fn a_fixed_disk_is_an_administrators() {
+        let me = "user:ann#7";
+        let w = |mine, fixed, admin, p: &str, e| desk_fat_write(FatDesk::Medium { mine, fixed, admin }, p, me, Some(me), Row::None, e).permitted();
+        for e in [false, true] {
+            for p in ["/EFI/BOOT/BOOTX64.EFI", "/KERNEL.ELF", "/APPS/VUG.ELF", "/HOME/bob/x", "/HOME/ann/x", "/DATA.TXT"] {
+                assert!(!w(true, true, false, p, e), "standard, fixed: {p}");
+                assert!(w(true, true, true, p, e), "administrator, fixed: {p}");
+                assert!(w(true, false, false, p, e), "standard, removable: {p}");
+                assert!(!w(false, true, true, p, e), "administrator, bound to no session of theirs: {p}");
+            }
+            assert!(!w(true, true, true, "/HCRON/USERS.DAT", e), "the accounts store is the kernel's on any disk");
+        }
+    }
+
+    #[test]
+    fn the_person_writes_their_card_and_their_home_only() {
+        let (me, other) = ("user:ann#7", "user:bob#8");
+        let w = |v, p: &str, who: &str, s: Option<&str>, e| desk_fat_write(v, p, who, s, Row::None, e).permitted();
+        let mine = FatDesk::Medium { mine: true, fixed: false, admin: false };
+        for e in [false, true] {
+            assert!(w(mine, "/DCIM/A.JPG", me, Some(me), e));
+            assert!(w(mine, "/HOME/bob/x", me, Some(me), e)); // another machine's name on a card: the session's, as reads are
+            assert!(!w(FatDesk::Medium { mine: false, fixed: false, admin: true }, "/DCIM/A.JPG", me, Some(me), e));
+            assert!(!w(mine, "/HCRON/USERS.DAT", me, Some(me), e));
+            assert!(!w(mine, "/a/../HCRON/X", me, Some(me), e));
+            for v in [mine, FatDesk::System] {
+                assert!(!w(v, "/HOME/ann/x", me, None, e));
+                assert!(!w(v, "/HOME/ann/x", me, Some(other), e));
+                assert!(!w(v, "/HOME/ann/x", "anon", Some(me), e));
+            }
+            assert!(w(FatDesk::System, "/HOME/ANN/Desktop/x.png", me, Some(me), e));
+            for p in ["/HOME/bob/x", "/HOME/ann", "/KERNEL.ELF", "/APPS/VUG.ELF", "/HCRON/USERS.DAT", "/NEW.TXT", "/"] {
+                assert!(!w(FatDesk::System, p, me, Some(me), e), "{p}");
+            }
+        }
+        assert!(!desk_fat_write(FatDesk::System, "/HOME/ann/x", me, Some(me), Row::Refuses, true).permitted());
+        assert!(!desk_fat_write(FatDesk::System, "/HOME/ann/x", me, Some(me), Row::Unknown, true).permitted());
     }
 }

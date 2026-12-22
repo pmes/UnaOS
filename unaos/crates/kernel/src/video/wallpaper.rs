@@ -22,6 +22,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use crate::fs::pathauth::Actor;
 use crate::video::wm::DESKTOP_BG;
 use crate::video::framebuffer::FrameBuffer;
 
@@ -292,6 +293,9 @@ fn probe(cpu: Option<usize>) {
     }
 }
 
+/// The machine's own backdrop, on the root of the boot volume.
+const MACHINE_WALL: &str = "/WALL.PNG";
+
 /// `~/Desktop/WALL.PNG` then `/WALL.PNG`; the first that exists is loaded.
 pub fn load_default() -> bool {
     let mut cands: Vec<String> = Vec::new();
@@ -307,24 +311,30 @@ pub fn load_default() -> bool {
             }
         }
     }
-    cands.push(String::from("/WALL.PNG"));
-    let mt = crate::shell::vfs_mount_table();
-    for p in cands {
-        if mt.stat(&p).is_ok() {
-            return load(&p).is_ok();
+    // QUARRYPRINCIPAL C4 (SR10298): the person's own picture as the person, the machine's default as the kernel
+    if let Ok(a) = Actor::person() {
+        for p in cands {
+            if a.stat(&p).is_ok() {
+                return load_as(&a, &p).is_ok();
+            }
         }
     }
-    false
+    let k = Actor::kernel();
+    k.stat(MACHINE_WALL).is_ok() && load_as(&k, MACHINE_WALL).is_ok()
 }
 
-/// Decode `path` and make it the backdrop. Emits the witness line either way.
+/// Decode `path`, read as the person at the glass, and make it the backdrop. Emits the witness line either way.
 pub fn load(path: &str) -> Result<(), String> {
+    load_as(&Actor::at_glass()?, path)
+}
+
+fn load_as(a: &Actor, path: &str) -> Result<(), String> {
     let t0 = crate::arch::ms(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::WALLPAPER); // MEMLINE2 (B821): the picture is tagged for the owner census. LINE-NEUTRAL append, code first
     let Some(pi) = crate::video::panel_info_nonblocking() else {
         return Err(String::from("panel busy"));
     };
     let (pw, ph) = (pi.width, pi.height);
-    let (px, sw, sh, iw, ih) = match crate::video::facet::decode_file(path, CAP, pw, ph) {
+    let (px, sw, sh, iw, ih) = match crate::video::facet::decode_file_as(a, path, CAP, pw, ph) {
         Ok(t) => t,
         Err(e) => {
             let why = e.reason();

@@ -275,6 +275,13 @@ pub trait VfsBackend: Send + Sync {
         Err(VfsError::Unsupported)
     }
 
+    /// QUARRYPRINCIPAL C10 (SR10298): asked only by a person's `pathauth::Actor`, never for a program: may this person change
+    /// (or make) `rel` on a volume whose mount writes as the kernel only (`pathauth_core::desk_fat_write`)? `false`:
+    /// [`authorize_write`](Self::authorize_write) alone answers.
+    fn desk_write(&self, _rel: &str, _principal: &str) -> bool {
+        false
+    }
+
     /// Create a new node (`NodeKind::File` or `NodeKind::Dir`) at `rel`. The
     /// parent directory must exist; the leaf must not (a backend may reject an
     /// existing name with [`VfsError::Backend`]). Returns the new node's stat.
@@ -1280,6 +1287,7 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
     match e {
         FatError::NotFound => VfsError::NoSuchPath,
         FatError::IsDirectory => VfsError::IsADirectory,
+        FatError::NoSpace => VfsError::Backend("nospace"), // review R9 (SR10298): a full FAT says so (-ENOSPC), as a full UnaFS does
         FatError::Busy => VfsError::Backend(BUSY),
         FatError::HalfMoved => VfsError::Backend(HALF_MOVED),
         _ => VfsError::Backend(crate::fs::fat::fat_reason(e)),
@@ -1334,6 +1342,10 @@ fn fat_create_err(e: crate::fs::fat::FatError) -> VfsError {
 /// deliberately not consulted for writes). The direct callers reproduce the first check and not the
 /// second.
 impl VfsBackend for FatBackend {
+    fn desk_write(&self, rel: &str, principal: &str) -> bool {
+        self.desk_admits(rel, principal) // QUARRYPRINCIPAL C10 (SR10298)
+    }
+
     fn fat_slot(&self, rel: &str) -> Option<Result<FatSlot, VfsError>> { Some(self.fat_slot_of(rel)) } fn fat_pin_write(&self, rel: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { self.fat_pin_write_of(rel, w) } fn volume_name(&self) -> &str { // PATHAUTH3 R2.6 (SR10269)
         &self.volume
     } fn replace(&self, rel: &str, data: &[u8], principal: &str, opts: ReplaceOpts) -> ReplaceAnswer { self.replace_whole(rel, data, principal, opts) } fn fat_source(&self) -> Option<crate::fs::fat::BlockSource> { Some(self.source) } // FATREPLACE (SR10253): the chain swap (file tail). LINE-NEUTRAL fold
@@ -1783,7 +1795,7 @@ impl NativeBackend {
 
 /// Map a unafs mount error into the VFS error space.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn unafs_err(e: crate::fs::unafs::MountError) -> VfsError {
+pub(super) fn unafs_err(e: crate::fs::unafs::MountError) -> VfsError {
     match e {
         crate::fs::unafs::MountError::Busy => STORAGE_BUSY, // BUSYKERNEL (SR10235): UnaFS's own restart budget spent — retryable (-EAGAIN), never -EIO
         _ => VfsError::Backend("unafs-mount"),
@@ -3794,7 +3806,7 @@ fn attr_key_guard(key: &str, principal: &str) -> Result<(), VfsError> {
 
 /// The native READ gate for a resolved inode — `unafs::read_authz`, the SYS_OPEN evaluator.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn native_read_gate(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, path: Option<&str>) -> Result<(), VfsError> {
+pub(super) fn native_read_gate(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, path: Option<&str>) -> Result<(), VfsError> {
     match crate::fs::unafs::read_authz_at(fs, id, principal, path) { // review C2 (SR10269): with the path
         crate::fs::unafs::ReadAuthz::Permit => Ok(()),
         _ => Err(VfsError::Denied),
@@ -4412,7 +4424,7 @@ pub fn is_busy(e: &VfsError) -> bool {
 
 /// x86: one read-side backend call, asked ONCE (THE ONE-WAIT RULE above: the block layer has already waited).
 #[cfg(not(target_arch = "aarch64"))]
-fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
+pub(super) fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
     static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
     if inject_hit(path) {
         return Err(fat_err(crate::fs::fat::FatError::Busy)); // as a refused FAT claim arrives, so the fixtures cross the real mapping
@@ -4425,7 +4437,7 @@ fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, Vf
 }
 
 #[cfg(target_arch = "aarch64")]
-use arm_wait::vfs_busy;
+pub(super) use arm_wait::vfs_busy;
 #[cfg(target_arch = "aarch64")]
 pub use arm_wait::{pausable, span_hold_drop, span_hold_take};
 #[cfg(all(target_arch = "aarch64", feature = "witness"))]
@@ -4447,7 +4459,7 @@ mod arm_wait {
     }
 
     /// One read-side backend call with a storage-busy answer retried (see the block comment).
-    pub(super) fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
+    pub(in crate::fs) fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
         use core::sync::atomic::Ordering::Relaxed;
         let injected = core::cell::Cell::new(false); // the fixture's own busy answers never take the once-lines below: they are for a REAL busy
         let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), busy_pause, is_busy, || {
@@ -4657,7 +4669,7 @@ impl MountTable {
 
 /// A UnaFS miss: only `NotFound` / `RootMissing` (`resolve_path`'s miss) or a path through a file is absence; every other failure (storage, codec, inode) is a read error.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn native_miss(e: ::unafs::fs::FileSystemError) -> VfsError {
+pub(super) fn native_miss(e: ::unafs::fs::FileSystemError) -> VfsError {
     match e {
         ::unafs::fs::FileSystemError::NotFound | ::unafs::fs::FileSystemError::RootMissing | ::unafs::fs::FileSystemError::NotADirectory => VfsError::NoSuchPath, // READSIDE (SR10244): `resolve_path` answers a missing name `RootMissing` (fs/unafs.rs `is_absent` knows it), a path through a file names nothing
         ::unafs::fs::FileSystemError::CorruptVolume(_) => VfsError::Backend("unafs-damaged"), _ => VfsError::Backend("unafs-read"), // READSIDEFIX (SR10249, F4): the crate's lookup calls a name whose inode is not in the map damage; said as damage (sysleaf's word `damaged`, the accounts screen's cause), never absence
@@ -5249,7 +5261,7 @@ impl FatBackend {
             return None;
         }
         let vol = self.on_volume(rel);
-        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None).is_some_and(|v| matches!(v.reason(), "foreign-home" | "set-aside" | "doubt")); // HELDHOME (SR10305): a set-aside home too, or the mount's own posture (everyone reads) answered for it
+        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None, None).is_some_and(|v| matches!(v.reason(), "foreign-home" | "set-aside" | "doubt")); // HELDHOME (SR10305): a set-aside home too, or the mount's own posture (everyone reads) answered for it
         if !under_home {
             return None;
         }
@@ -5258,7 +5270,7 @@ impl FatBackend {
             return Some(self.boot_read(rel, principal));
         }
         let session = crate::fs::pathauth::session_principal();
-        let v = pathauth_core::foreign_fat_read(&vol, principal, session.as_deref())?;
+        let v = pathauth_core::foreign_fat_read(&vol, principal, session.as_deref(), self.disk_admin(principal))?;
         if v.permitted() {
             Some(Ok(()))
         } else {
@@ -5270,6 +5282,18 @@ impl FatBackend {
 
 // PATHAUTH3 R2.2 (LEDGER SR10269): the volume-bind gate of a FAT backend over a `/volumes` medium.
 impl FatBackend {
+    /// `Some(administrator?)` when this volume is on a fixed disk, or one whose kind is not known to be removable (review
+    /// R2; SR10298); `None` for a removable medium.
+    fn disk_admin(&self, principal: &str) -> Option<bool> {
+        if crate::fs::volbind::kind_of(crate::fs::volbind::Key::Src(self.source), principal).is_some_and(|(k, _)| k == crate::fs::volbind::Kind::Removable) {
+            return None;
+        }
+        #[cfg(feature = "login")]
+        return Some(crate::fs::users::admin_session());
+        #[cfg(not(feature = "login"))]
+        Some(false)
+    }
+
     /// `None` = this medium has no instance (the boot FAT, an unbound path) or the store volume (R2.0 answer 2).
     fn bind_check(&self, principal: &str) -> Option<Result<(), VfsError>> {
         if self.boot {
@@ -5603,7 +5627,7 @@ fn native_say_doubt(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: 
 
 /// [`native_write_authz`] for a door that is changing the object now.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn native_write_or_say(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, want: pathauth_core::Want, path: Option<&str>) -> Result<(), VfsError> {
+pub(crate) fn native_write_or_say(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, principal: &str, want: pathauth_core::Want, path: Option<&str>) -> Result<(), VfsError> {
     let r = native_write_authz(fs, id, principal, want, path);
     if r == Err(VfsError::Denied) {
         native_say_doubt(fs, id, principal, path);
@@ -5736,5 +5760,59 @@ impl MountTable {
     /// This table has no `/` because the root's volume could not be bound for now: a path no mount claims answers [`BUSY`].
     pub fn root_refused(&mut self) {
         self.root_busy = true;
+    }
+}
+
+impl MountTable {
+    /// QUARRYPRINCIPAL C2 (SR10298): could the row that governs `path` not be decided (a Doubt), so that a refusal there
+    /// is "its permissions could not be checked" and not "you don't have permission"? Asked for the words only.
+    pub fn doubt_at(&self, path: &str) -> bool {
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        if self.volume_id(path).ok().flatten() == Some(NATIVE_VOL) {
+            if let Ok(abs) = native_volume_abs(self, path) {
+                return crate::fs::unafs::with_unafs_read(|fs| {
+                    let Ok(id) = fs.resolve_path(&abs) else { return false };
+                    let Ok(ino) = fs.read_inode(id) else { return false };
+                    matches!(crate::fs::unafs::effective_row(fs, &ino, Some(&abs)), crate::fs::unafs::EffRow::Doubt)
+                })
+                .unwrap_or(false);
+            }
+        }
+        let _ = path;
+        false
+    }
+}
+
+// QUARRYPRINCIPAL C10 (LEDGER SR10298) — the desktop's writes on a FAT volume, for a person (`pathauth::Actor::hand`).
+impl FatBackend {
+    /// `pathauth_core::desk_fat_write` with this volume's facts. A volume bound to no session is not the person's.
+    fn desk_admits(&self, rel: &str, principal: &str) -> bool {
+        let vol = self.on_volume(rel);
+        #[cfg(feature = "login")]
+        let store = !self.boot && crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs));
+        #[cfg(not(feature = "login"))]
+        let store = false;
+        let session = crate::fs::pathauth::session_principal();
+        let (kind, row, exists) = if self.boot || store {
+            let exists = match self.stat(rel) {
+                Ok(_) => true,
+                Err(VfsError::NoSuchPath) => false,
+                Err(_) => return false,
+            };
+            (pathauth_core::FatDesk::System, crate::fs::pathauth::owner_row(self.source, &vol, principal), exists)
+        } else {
+            let mine = matches!(self.bind_check(principal), Some(Ok(())));
+            let disk = self.disk_admin(principal);
+            (pathauth_core::FatDesk::Medium { mine, fixed: disk.is_some(), admin: disk == Some(true) }, pathauth_core::Row::None, true)
+        };
+        let v = pathauth_core::desk_fat_write(kind, &vol, principal, session.as_deref(), row, exists);
+        crate::fs::pathauth::home_gate(v, principal).permitted()
+    }
+}
+
+impl MountTable {
+    /// The volume's [`VfsBackend::desk_write`] at `path`.
+    pub fn desk_write(&self, path: &str, principal: &str) -> bool {
+        self.resolve(path).is_ok_and(|(b, rel)| b.desk_write(rel, principal))
     }
 }

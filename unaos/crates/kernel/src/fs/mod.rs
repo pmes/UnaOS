@@ -207,6 +207,9 @@ pub mod sysleaf;
 /// PATHAUTH (LEDGER SR10251): `tests pathauth`, the ring-3 path door asked for the machine's private files as a program.
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))] // PATHAUTH3 (SR10257): test code, compiled into test images only
 pub mod pathwit;
+/// QUARRYPRINCIPAL (LEDGER SR10298): `tests glassauth`, the desktop's own file surfaces act as the person logged in.
+#[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
+pub mod glasswit;
 /// PATHAUTH (LEDGER SR10251): the ONE body of the ring-3 path door on both arches, always as the caller.
 pub mod pathauth;
 /// APPTRUST (B467): a program sighted on a removable volume is not a registrant until the user says so.

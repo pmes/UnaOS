@@ -13,6 +13,7 @@
 //! Wire: `[quarry] openwith path=<p> type=<m> registrants=<n> default=<opener>` on open,
 //! `[quarry] openwith pick=<opener> path=<p>` on a pick.
 
+use crate::fs::pathauth::Actor;
 use super::*;
 use crate::fs::appres::Registrant;
 use core::sync::atomic::AtomicBool;
@@ -41,19 +42,33 @@ pub fn dismiss() {
     UP.store(false, Ordering::Release);
 }
 
+fn asked(a: &Actor, path: &str) -> Result<(String, Vec<Registrant>, String), crate::fs::vfs::VfsError> {
+    let (mime, _) = a.type_of(path)?;
+    let (default, _) = a.opener_for(path, &mime)?;
+    let rows = a.registrants(&mime);
+    Ok((mime, rows, default))
+}
+
 /// The registrants of `path`'s type and the default opener (no Quarry lock held). Pure apart from the VFS reads.
 pub fn candidates(path: &str) -> (String, Vec<Registrant>, String) {
-    let mt = crate::shell::vfs_mount_table();
-    let (mime, _) = crate::fs::filetype::type_of_in(&mt, path);
-    let rows = crate::fs::assoc::registrants_in(&mt, &mime);
-    let (default, _) = crate::fs::assoc::opener_for_in(&mt, path, &mime);
-    (mime, rows, default)
+    // QUARRYPRINCIPAL C5 (SR10298): as the person; a file they may not read has no type and no opener to offer
+    match Actor::person() {
+        Ok(a) => asked(&a, path).unwrap_or_default(),
+        Err(_) => Default::default(),
+    }
 }
 
 /// Open the list for `path` at source point (`x`, `y`) — the context menu's origin.
 pub fn open(path: &str, x: usize, y: usize) {
-    let (mime, rows, default) = candidates(path);
-    let foreign = crate::fs::apptrust::foreign_rows(&crate::shell::vfs_mount_table(), &mime);
+    let got = Actor::person().map_err(|w| w.clause()).and_then(|a| match asked(&a, path) { Ok(t) => Ok((a, t)), Err(e) => Err(a.why(path, &e)) });
+    let (a, (mime, rows, default)) = match got {
+        Ok(t) => t,
+        Err(why) => {
+            super::ops::say(crate::fs::pathauth::says(&pathauth_core::NOT_OPENED, &super::leaf(path), why));
+            return;
+        }
+    };
+    let foreign = a.foreign_rows(&mime);
     serial_println!("[quarry] openwith path={} type={} registrants={} default={} foreign={}", path, mime, rows.len(), default, foreign.len());
     *LIST.lock() = Some(List { x, y, path: String::from(path), mime, rows, default, foreign });
     UP.store(true, Ordering::Release);
@@ -149,7 +164,7 @@ pub fn service() {
         serial_println!("[apptrust] open prog={} file={} granted=session", a.prog, a.file);
         a.prog.clone()
     } else {
-        match crate::fs::apptrust::copy_to_apps(&crate::shell::vfs_mount_table(), &a.prog) {
+        match Actor::person().map_err(|w| w.word()).and_then(|p| p.copy_to_apps(&a.prog)) {
             Ok(dst) => dst,
             Err(_) => return,
         }

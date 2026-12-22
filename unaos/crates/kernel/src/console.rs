@@ -66,6 +66,8 @@ pub struct Console {
     /// SHELLTASK (B458) — a PRODUCER console: the `shell-job` task's. `println` appends to `shelltask::out` (the
     /// render pass places it in the shell window's console) and nothing is drained here. `false` everywhere else.
     task_out: bool,
+    /// The login generation `current_input` was typed in ([`Self::line_for_session`]).
+    line_gen: u32,
 }
 
 impl Console {
@@ -85,6 +87,21 @@ impl Console {
             new_lines: 0,
             clear_abs: 0,
             task_out: false,
+            line_gen: crate::fs::pathauth::session_gen(),
+        }
+    }
+
+    /// Before a key reaches the line: what was typed in a login that is over goes, so the next person's Enter never runs
+    /// it (review 844881e79, condition 1; SR10298).
+    pub fn line_for_session(&mut self) {
+        let now = crate::fs::pathauth::session_gen();
+        if self.line_gen != now {
+            self.line_gen = now;
+            if !self.current_input.is_empty() {
+                self.current_input.clear();
+                self.sel = crate::video::termsel::LineSel::new();
+                crate::pwwire::note_line("");
+            }
         }
     }
 

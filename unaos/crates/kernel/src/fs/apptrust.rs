@@ -203,10 +203,8 @@ fn leaf(p: &str) -> &str {
 pub fn copy_principal() -> Result<String, &'static str> {
     #[cfg(not(feature = "login"))] { Err("no-admin-session") } // no session store without `login`
     #[cfg(feature = "login")] {
-    let mut nb = [0u8; crate::fs::users::NAME_MAX];
-    let Some(n) = crate::fs::users::whoami(&mut nb) else { return Err("no-admin-session") };
-    let name = core::str::from_utf8(&nb[..n]).map_err(|_| "no-admin-session")?;
-    let p = alloc::format!("user:{}", name);
+    // QUARRYPRINCIPAL C1 (SR10298): the full principal, `user:<name>#<uid>`.
+    let p = crate::fs::pathauth::session_principal().ok_or("no-admin-session")?;
     if crate::fs::rootacl::admin_principal(&p) { Ok(p) } else { Err("not-admin") }
     }
 }
@@ -232,7 +230,7 @@ pub fn copy_to_apps(mt: &MountTable, src: &str) -> Result<String, &'static str> 
             return Err(say(why));
         }
     };
-    let st = mt.stat(src).map_err(|_| say("no-source"))?;
+    let st = mt.open_read(src, &who).map_err(|_| say("no-source"))?; // QUARRYPRINCIPAL C5 (SR10298): the source is read as the same person
     if !matches!(st.kind, NodeKind::File) {
         return Err(say("not-a-file"));
     }
@@ -240,7 +238,7 @@ pub fn copy_to_apps(mt: &MountTable, src: &str) -> Result<String, &'static str> 
     if mt.stat(&dst).is_ok() {
         return Err(say("exists"));
     }
-    let bytes = mt.read(src, 0, st.size as usize).map_err(|_| say("read"))?;
+    let (st, bytes) = mt.read_as(src, &who, 0, st.size as usize, u64::MAX).map_err(|_| say("read"))?;
     if bytes.len() as u64 != st.size {
         return Err(say("short-read"));
     }

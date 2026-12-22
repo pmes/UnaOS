@@ -29,7 +29,8 @@
 
 use super::columns::{ColState, SortKey, Widths, COLS, DEFAULT_WIDTHS, NS};
 use super::*;
-use crate::fs::vfs::{AttrValue, MountTable, VfsError, KERNEL_PRINCIPAL};
+use crate::fs::pathauth::Actor;
+use crate::fs::vfs::{AttrValue, VfsError};
 use crate::video::winmenu;
 use core::sync::atomic::AtomicU32;
 
@@ -195,18 +196,26 @@ fn parent(p: &str) -> Option<&str> {
     }
 }
 
+/// QUARRYPRINCIPAL C3 (SR10298): [`resolve`] as the person at the glass; the default view when there is none.
+pub fn resolve_now(dir: &str) -> (View, String, bool) {
+    match Actor::person() {
+        Ok(a) => resolve(&a, dir),
+        Err(_) => (default_view(), String::from("default"), false),
+    }
+}
+
 /// Resolve `dir`'s view: `(view, source, writable)` — the source is `own`, `inherit:<dir>` or `default`, and
 /// `writable` says the folder takes attributes (a FAT folder is `false` and is never written).
-pub fn resolve(mt: &MountTable, dir: &str) -> (View, String, bool) {
+pub fn resolve(mt: &Actor, dir: &str) -> (View, String, bool) {
     let mut v = default_view();
     let mut writable = false;
     let mut cur = Some(dir);
     for depth in 0..WALK_MAX {
         let Some(d) = cur else { break };
-        match mt.list_attrs(d, KERNEL_PRINCIPAL) {
+        match mt.list_attrs(d) {
             Ok(attrs) => {
                 if depth == 0 {
-                    writable = true;
+                    writable = mt.may_write(d); // QUARRYPRINCIPAL C3: a folder that is not theirs keeps no view of theirs
                 }
                 if overlay(&mut v, &attrs) > 0 {
                     let src = if depth == 0 { String::from("own") } else { alloc::format!("inherit:{}", d) };
@@ -225,21 +234,21 @@ pub fn resolve(mt: &MountTable, dir: &str) -> (View, String, bool) {
 }
 
 /// Write `v` onto `dir` (one transaction). The caller has checked the folder takes attributes.
-fn save(mt: &MountTable, dir: &str, v: &View) -> Result<(), VfsError> {
+fn save(mt: &Actor, dir: &str, v: &View) -> Result<(), VfsError> {
     let kv = [
         (String::from(MODE), Some(AttrValue::Str(v.mode.clone()))),
         (String::from(COLUMNS), Some(AttrValue::Str(enc_columns(&v.widths)))),
         (String::from(SORT), Some(AttrValue::Str(enc_sort(v)))),
         (String::from(FRAME), v.frame.map(|f| AttrValue::Str(enc_frame(f)))),
     ];
-    mt.set_attrs(dir, &kv, KERNEL_PRINCIPAL)
+    mt.set_attrs(dir, &kv)
 }
 
 /// Remove the folder's view keys (and ATTRCOLUMNS' `una:view`): the folder inherits again.
-fn clear(mt: &MountTable, dir: &str) -> Result<(), VfsError> {
+fn clear(mt: &Actor, dir: &str) -> Result<(), VfsError> {
     let mut kv: Vec<(String, Option<AttrValue>)> = KEYS.iter().map(|k| (String::from(*k), None)).collect();
     kv.push((String::from(crate::fs::attrfacts::VIEW), None));
-    mt.set_attrs(dir, &kv, KERNEL_PRINCIPAL)
+    mt.set_attrs(dir, &kv)
 }
 
 fn cols_n(trash: bool) -> usize {
@@ -349,7 +358,7 @@ pub(super) fn enter(cwd: &str) {
     };
     let pre = super::livedir::pre_view(cwd); // RELISTREAD (B853): an install's resolve, read off every Quarry lock
     if pre.is_none() { super::columns::io_note(); } // QUARRYIO (B660): the resolve reads the folder's attributes
-    let (v, src, writable) = pre.unwrap_or_else(|| resolve(&crate::shell::vfs_mount_table(), cwd));
+    let (v, src, writable) = pre.unwrap_or_else(|| resolve_now(cwd));
     {
         let mut st = COLS.lock();
         st.widths = v.widths;
@@ -424,7 +433,7 @@ fn drain() {
     if batch.is_empty() {
         return;
     }
-    let mt = crate::shell::vfs_mount_table();
+    let Ok(mt) = Actor::person() else { return }; // nobody at the glass: the change is dropped
     for (dir, v) in batch.iter() {
         let r = save(&mt, dir, v);
         serial_println!(
@@ -535,7 +544,7 @@ fn reset() {
         f.pending.retain(|(p, _)| *p != d);
         (d, f.writable)
     };
-    let r = if writable { Some(clear(&crate::shell::vfs_mount_table(), &dir)) } else { None };
+    let r = if writable { Some(Actor::person().map_err(VfsError::from).and_then(|a| clear(&a, &dir))) } else { None };
     serial_println!(
         "[folderview] menu reset dir={} cleared={}",
         dir,
@@ -596,11 +605,11 @@ fn leg_codec() -> Result<(), &'static str> {
 /// resolves `writable=0` (no write is attempted on it). Every key is restored. R80: run only when asked.
 pub fn selftest() {
     let codec = leg_codec();
-    let mt = crate::shell::vfs_mount_table();
+    let mt = Actor::kernel();
     let dir = crate::fs::volumes::TESTF_DIRS.iter().copied().find(|d| mt.stat(d).is_ok());
     let fat = ["/volumes/boot", "/boot"].iter().copied().find(|d| mt.stat(d).is_ok());
     let fat_writable = fat.map(|d| resolve(&mt, d).2 as u32).unwrap_or(0);
-    let Some(dir) = dir.filter(|d| !matches!(mt.list_attrs(d, KERNEL_PRINCIPAL), Err(VfsError::Unsupported))) else {
+    let Some(dir) = dir.filter(|d| !matches!(mt.list_attrs(d), Err(VfsError::Unsupported))) else {
         serial_println!(
             ":: FOLDERVIEW: codec={} fat_writable={} -> SKIP :: reason=no-unafs-test-folder ::",
             if codec.is_ok() { "ok" } else { "FAIL" }, fat_writable
@@ -608,7 +617,7 @@ pub fn selftest() {
         return;
     };
     let old: Vec<(String, Option<AttrValue>)> =
-        KEYS.iter().map(|k| (String::from(*k), mt.get_attr(dir, k, KERNEL_PRINCIPAL).ok())).collect();
+        KEYS.iter().map(|k| (String::from(*k), mt.get_attr(dir, k).ok())).collect();
     let mut want = default_view();
     want.mode = String::from("icons");
     want.sort = SortKey::Size;
@@ -624,7 +633,7 @@ pub fn selftest() {
     let cleared = clear(&mt, dir).is_ok();
     let (after, after_src, _) = resolve(&mt, dir);
     let reset_ok = cleared && after_src != "own" && after.frame != want.frame;
-    let _ = mt.set_attrs(dir, &old, KERNEL_PRINCIPAL);
+    let _ = mt.set_attrs(dir, &old);
     let (fr, restored) = match crate::video::panel_info_nonblocking() {
         Some(i) => {
             let (x, y) = clamp_frame(own.frame.unwrap_or((0, 0, 0, 0)), i.width, i.height);

@@ -254,13 +254,16 @@ mod imp {
         tid: AtomicU64,
         what: &'static str,
         t0: u64,
+        fixture: bool,
     }
 
     fn tramp<R: Send + 'static>(arg: usize) {
         // SAFETY: `arg` is the `Arc::into_raw` [`run_bounded`] handed this task — one strong count, ours.
         let s: Arc<Shared<R>> = unsafe { Arc::from_raw(arg as *const Shared<R>) };
         s.tid.store(crate::sync::here_tid(), Release);
+        let _k = crate::fs::pathauth::FixtureMark::leg(s.fixture); // QUARRYPRINCIPAL C2 (SR10298): a fixture's leg acts as the fixture
         let r = (s.f)();
+        drop(_k);
         *s.out.lock() = Some(r);
         s.done.store(true, Release);
         if s.abandoned.load(Acquire) {
@@ -285,7 +288,7 @@ mod imp {
     /// `tests` fixture on the shell job), never the render task. On timeout the job keeps its task — nothing can
     /// pull it out of a spin — and LOCKREG names what it holds and waits on (`[lock] task=<tid> …`).
     pub fn run_bounded<R: Send + 'static>(what: &'static str, f: fn() -> R, bound_ms: u64) -> Bounded<R> {
-        let s = Arc::new(Shared { f, out: crate::sync::Mutex::new(None), done: AtomicBool::new(false), abandoned: AtomicBool::new(false), tid: AtomicU64::new(0), what, t0: crate::arch::ms() });
+        let s = Arc::new(Shared { f, out: crate::sync::Mutex::new(None), done: AtomicBool::new(false), abandoned: AtomicBool::new(false), tid: AtomicU64::new(0), what, t0: crate::arch::ms(), fixture: crate::fs::pathauth::FixtureMark::held() });
         let raw = Arc::into_raw(s.clone()) as usize;
         crate::arch::sched::spawn_stack(what, tramp::<R>, raw, job_cpu(), crate::arch::sched::PRIO_NORMAL, JOB_STACK);
         let t0 = crate::arch::ms();

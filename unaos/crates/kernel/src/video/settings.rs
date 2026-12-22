@@ -366,6 +366,13 @@ fn witness(ok: bool) {
     );
 }
 
+fn under_screen() -> bool {
+    #[cfg(feature = "login")]
+    return crate::fs::users::screen_up();
+    #[cfg(not(feature = "login"))]
+    false
+}
+
 /// Load the store for the session user and apply the keys it carries.
 fn load_for_login() {
     // SETTINGSSUB (B802): no subscribe here — the queue is on from the first service pass (`bus_subscribe_once`) and a logout never turns it off
@@ -496,7 +503,7 @@ pub fn service() {
         // character at Enter is never read as the reset.
         if fresh { LOAD_DONE.store(false, Ordering::Release); LOGIN_AT.store(crate::arch::ms().max(1), Ordering::Release); }
         let at = LOGIN_AT.load(Ordering::Acquire);
-        if at != 0 && crate::arch::ms().saturating_sub(at) >= SAFE_SETTLE_MS {
+        if at != 0 && crate::arch::ms().saturating_sub(at) >= SAFE_SETTLE_MS && !under_screen() { // QUARRYPRINCIPAL C4 (SR10298): the picture is read as the person, so the load waits for the screen to drop
             LOGIN_AT.store(0, Ordering::Release);
             { let _s = super::loginrender::stamp(super::loginrender::W_S_LOAD); load_for_login(); } // KVMLAT2 (B579)
             LOAD_DONE.store(true, Ordering::Release);
@@ -3297,7 +3304,7 @@ fn paint_filetypes(st: &mut State) {
     txt2(st, TRACK_X, FT_FAV_ROW, &alloc::format!("{} added (drag a folder onto Quarry's sidebar)", favs));
     let v = crate::fs::assoc::view();
     let preferred = v.iter().filter(|r| !r.preferred.is_empty()).count();
-    txt2(st, LABEL_X, 0, &alloc::format!("File types ({}, {} with an app). Click a type to change its app:", v.len(), preferred));
+    txt2(st, LABEL_X, 0, &alloc::format!("File types ({}, {} with an app). Click a type to change your app:", v.len(), preferred));
     if v.is_empty() { crate::fs::assoc::owe_view(); txt2(st, LABEL_X, 1, "Reading /system/filetypes ..."); return; }
     let first = ft_first(v.len());
     let shown = v.len().saturating_sub(first).min(FT_ROWS);
@@ -4932,14 +4939,12 @@ fn hw_report_text(c: &crate::hw::Census) -> String {
 }
 
 /// HWTAB2 (B759): write the report through the VFS (VFSPUTSWEEP B983: `MountTable::put_file_atomic`, `.new` written, read
-/// back and swapped). `Ok((path, bytes))`, or the refusal as `-E<errno>`.
+/// back and swapped). `Ok((path, bytes))`, or why not, as a clause.
 fn hw_report_write(c: &crate::hw::Census) -> Result<(String, usize), String> {
-    use crate::fs::vfs::KERNEL_PRINCIPAL as P;
     let path = hw_report_path();
     let body = hw_report_text(c);
-    let why = |e: crate::fs::vfs::VfsError| alloc::format!("-E{}", crate::fs::attrsys::errno_of(&e).unsigned_abs());
-    let mt = crate::shell::vfs_mount_table();
-    mt.put_file_atomic(&path, body.as_bytes(), P).map_err(why)?;
+    let a = crate::fs::pathauth::Actor::at_glass()?; // QUARRYPRINCIPAL C6 (SR10298): as the person
+    a.put_file_atomic(&path, body.as_bytes()).map_err(|e| String::from(a.why(&path, &e)))?;
     Ok((path, body.len()))
 }
 
@@ -4954,7 +4959,7 @@ fn hw_report_save(c: &crate::hw::Census) -> (Result<(String, usize), String>, bo
         }
         Err(w) => {
             serial_println!("[hw] report path={} devices={} -> refused why={}", hw_report_path(), c.rows.len(), w);
-            ("Hardware report failed", w.clone(), alloc::format!("The report was not saved ({})", w))
+            (pathauth_core::REPORT_FAILED, alloc::format!("{}.", w), crate::fs::pathauth::says(&pathauth_core::NOT_SAVED, HW_REPORT_NAME, w))
         }
     };
     let toasted = super::toast::post(title.as_bytes(), body.as_bytes());
