@@ -16,3 +16,4 @@ kind leaves by, so a tagged PNG's, JPEG's or RAW preview's thumbnail is right to
 - A profile that is not one, or that icc_core refuses, leaves the picture as decoded, as Facet does.
 Not covered: a wide-gamut picture that says so by `nclx` code points and holds no profile (some AVIFs); and the picture a camera's JPEG shows
 for a moment before its own thumbnail is made (THUMB-EXIF-SMALL), which is not converted. Owed: HEIF-NCLX-WIDE.
+Converting a 160 x 120 thumbnail takes 0.25 ms (release, median of 50), the profile read and its tables built each time.

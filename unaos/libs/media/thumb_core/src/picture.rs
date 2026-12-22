@@ -147,7 +147,10 @@ fn raw(src: &Arc<Counted>, head: Vec<u8>, len: u64, caps: &Caps, host: &mut dyn 
     if src.cancelled() {
         return Err(Why::Cancelled);
     }
+    // STILL-TIFF (SR1702): no camera made it, or its directory lies behind what was read (libtiff writes it last).
+    let plain = info.as_ref().is_none_or(|i| i.strip.is_none() && i.fmt == pixel_core::raw::raw_core::Fmt::Tiff);
     let made = match sensor {
+        _ if plain => tiff(src, head, len, caps, host),
         Some(s) => whole(src, head, len, s, caps, host),
         None => Err(Why::Unreadable),
     };
@@ -156,6 +159,30 @@ fn raw(src: &Arc<Counted>, head: Vec<u8>, len: u64, caps: &Caps, host: &mut dyn 
         (Err(w), Ok((t, _))) if w != Why::Cancelled => Ok(t),
         (made, _) => made,
     }
+}
+
+/// A plain TIFF, read whole within the picture caps: one that is a scan or an export, or holds no picture that will do.
+fn tiff(src: &Arc<Counted>, head: Vec<u8>, len: u64, caps: &Caps, host: &mut dyn Host) -> Result<Thumb, Why> {
+    use still_core::tiff;
+    if len > caps.max_file {
+        return Err(Why::TooLarge);
+    }
+    host.hold(len + BESIDE);
+    let bytes = rest(src, 0, head, len)?;
+    if !tiff::is_tiff(&bytes) {
+        return Err(Why::Unreadable);
+    }
+    let ((w, h), more) = (tiff::size(&bytes).map_err(why)?, tiff::holds(&bytes).map_err(why)?);
+    if w as u64 * h as u64 > caps.max_pixels || len + more > caps.picture_peak() {
+        return Err(Why::TooLarge);
+    }
+    host.hold(len + more + BESIDE);
+    let img = tiff::decode(&bytes).map_err(why)?;
+    drop(bytes);
+    if src.cancelled() {
+        return Err(Why::Cancelled);
+    }
+    boxed(&img, (w, h), caps)
 }
 
 /// The preview a RAW names, made into the box, and whether it will do for the picture: it covers the box's fit of the

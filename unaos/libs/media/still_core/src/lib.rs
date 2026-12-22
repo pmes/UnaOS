@@ -6,7 +6,8 @@
 //! CHARTER: Facet — shared-core
 //!
 //! pixel_core is linked by the kernel and holds what the kernel shows. A format only a handler needs lives here, over
-//! pixel_core's own decoders, and gives pixel_core's [`Image`] and [`Error`]: icons and cursors ([`ico`]).
+//! pixel_core's own decoders, and gives pixel_core's [`Image`] and [`Error`]: icons and cursors ([`ico`]) and,
+//! under the feature `tiff`, TIFF (`tiff`, STILL-TIFF SR1702), which a browser does not show and so does not link.
 //!
 //! Every size and offset in a file is checked against the bytes in hand before memory is taken for it.
 
@@ -16,5 +17,7 @@
 extern crate alloc;
 
 pub mod ico;
+#[cfg(feature = "tiff")]
+pub mod tiff;
 
 pub use pixel_core::{Error, Image};

@@ -4363,6 +4363,7 @@ dependencies = [
 name = "still_core"
 version = "0.1.0"
 dependencies = [
+ "pdf_core",
  "pixel_core",
 ]
 
@@ -4615,6 +4616,7 @@ dependencies = [
  "icc_core",
  "pdf_core",
  "pixel_core",
+ "still_core",
  "timeline_core",
  "yuv_core",
 ]

@@ -8,3 +8,11 @@ description = "AETHER-ICO (SR1700): the still-picture formats beside pixel_core 
 [dependencies]
 # The PNG and BMP decoders an icon's pictures go through, the crate's Image and Error: THE still-image core.
 pixel_core = { path = "../pixel_core" }
+# STILL-TIFF (SR1702): THE LZW, CCITT and predictor decoders, which a PDF and a TIFF share. They would lie better in a leaf both link;
+# that gives pdf_core a dependency and moves unaos/crates/user-aether/Cargo.lock: owed, STRIP-CODECS-LEAF.
+pdf_core = { path = "../../web/pdf_core", default-features = false, optional = true }
+
+[features]
+default = []
+# TIFF, for Facet and the thumbnails. Aether leaves it off: Chromium shows no TIFF.
+tiff = ["dep:pdf_core"]

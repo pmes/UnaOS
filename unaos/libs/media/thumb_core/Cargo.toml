@@ -19,6 +19,8 @@ timeline_core = { path = "../timeline_core", default-features = false }
 yuv_core = { path = "../yuv_core" }
 # HEIF-ICC (SR1699): THE colour engine; a tagged picture's thumbnail is converted once it is small. Under pdf_core already.
 icc_core = { path = "../icc_core" }
+# STILL-TIFF (SR1702): a plain TIFF, Facet's reader. Its pdf_core is here already.
+still_core = { path = "../still_core", features = ["tiff"] }
 # THUMB-PDF (SR1642): a PDF's first page, by Aether's ONE PDF core (no_std).
 pdf_core = { path = "../../web/pdf_core", default-features = false }
 

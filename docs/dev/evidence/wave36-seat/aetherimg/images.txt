@@ -41,3 +41,16 @@ Over 797 whole image files on this machine `image` read two that pixel_core does
 
 Staying behind: `image` as a dev-dependency of facet, pixel_core and jpegenc_core, the independent second reader their tests compare with.
 Owed: EYES-IMAGE-OUT (tools/eyes opens PNG with it; tools/aethervideo-check holds, cuts and writes with it; about 60 lines on pixel_core).
+
+STILL-TIFF (SR1702): a plain TIFF opens in Facet and has a picture in the Finder. Aether does not link it (feature `tiff`, off by default).
+tests/tiff.rs holds 29 small files of one picture (make-tiff.sh). 28 are read, one (floating point) is refused by its name. Against
+ImageMagick's pixels: 26 the same, two (16-bit grey, a 16-bit palette) 1 of 255 apart at most, where 16 bits become 8.
+The Finder's thumbnail (matrix remake_cost, release, median of 5, load 5 to 6):
+  file                                          bytes       ms                    read         reads   held at most
+  A4 at 300 dpi, black and white, group 4       136,462     89 (88-91)            the file     6       36.9 MB
+  12 MP, LZW                                    24,094,774  514 (508-519)         the file     737     74.9 MB
+  6 MP, uncompressed                            20,250,484  111 (108-123)         the file     619     48.3 MB
+It is read whole: over 32 MB, or over the pixels any picture may have, it keeps its icon.
+Refused by name: BigTIFF, floating point, Lab, YCbCr but in JPEG, a JPEG or an LZW of the old kind. A camera's RAW stays raw_core's.
+LZW, CCITT and the predictor are pdf_core's. Owed for the bench: STRIP-CODECS-LEAF, those three in a small core that pdf_core and still_core
+both link. It gives pdf_core a dependency, so unaos/crates/user-aether/Cargo.lock moves and the four legs are needed.

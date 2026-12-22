@@ -24,3 +24,11 @@ G23 the mask read from the wrong end: RED rc=101 ico_is_chromiums_picture | 'dib
 G24 a size not held to the bytes there are: RED rc=101 ico_every_lie_is_refused_before_memory_is_taken | 'range end index 639016 out of range for slice of length 768' | reverted, sha256 7a52a2570777 unchanged
 G25 a cursor's hot spot taken for a depth: RED rc=101 ico_is_chromiums_picture | 'cursor-two: ((11, d), 672a48e1b1189176), Chromium ((11, d), c4c9ee0de7ef9371)' | reverted, sha256 ad352630b2e4 unchanged
 G26 a cut JPEG not tried again: RED rc=101 images::cut_jpeg_tests::a_jpeg_cut_short_shows_what_came | 'assertion `left == right` failed\n  left: (48, 32)' | reverted, sha256 5d293d33aa91 unchanged
+G27 the predictor not undone: RED rc=101 tiff_pictures | 'assertion `left == right` failed: assoc\n  left: 12657631654152068210' | reverted, sha256 4fa2cccc5a91 unchanged
+G28 a JPEG strip of R, G and B taken for YCbCr: RED rc=101 tiff_jpeg_of_rgb_by_any_name | 'rgb-jpeg: 2' | reverted, sha256 4fa2cccc5a91 unchanged
+G29 a plane put in the first one's place: RED rc=101 tiff_pictures | 'assertion `left == right` failed: planar\n  left: 18293876224415388402' | reverted, sha256 4fa2cccc5a91 unchanged
+G30 a size no file so short could hold: RED rc=101 tiff_every_lie_is_refused_before_memory_is_taken | 'assertion `left == right` failed\n  left: Ok((60000, 43))' | reverted, sha256 4fa2cccc5a91 unchanged
+G31 a camera's RAW taken for a scan: RED rc=101 tiff_what_is_not_read_is_named | 'assertion failed: !tiff::is_tiff(&raw) &&' | reverted, sha256 4fa2cccc5a91 unchanged
+G32 bits filled from the low end read from the high: RED rc=101 tiff_pictures | 'lsb: unsupported: CCITT uncompressed mode' | reverted, sha256 4fa2cccc5a91 unchanged
+G33 a plain TIFF left to the RAW road: RED rc=101 thumbtiff_a_plain_one_is_its_picture | 'Nothing(Unreadable)' | reverted, sha256 5dba217b040c unchanged
+G34 a TIFF shown as it lies: RED rc=101 source::tests::plain_tiffs_open | 'assertion `left == right` failed: orient\n  left: ("tiff", 61, 43)' | reverted, sha256 71eba86b0e89 unchanged
