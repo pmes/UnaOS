@@ -21,6 +21,8 @@ preference decision (LAWS §Handler manifest)"). Nothing below decides a prefere
   only its domain's file; a file the user deletes resets that domain at the next service read (prefs.rs header).
   The service pass runs from the desktop's pass, or from the store's own (`prefs::tick`) when none has run for 3 s: an image
   without Quarry reads and saves its settings too.
+  The tick never masks interrupts for it, and it ends at the first refused read. A write that finds another save running is
+  kept and saved by the next pass (READSIDE13, SR10256).
 - **One clamp, one fulfiller** (PREFSKERNEL B345). `prefs::set` validates through `prefs_core::schema::check`
   (clamped values answered `clamped=true`); `prefs::bus_fulfil` (prefs.rs:848) is a thin call into
   `prefs_core::wire::fulfil` — one body for the kernel, the host and the reference tree. A load clamps out-of-range
