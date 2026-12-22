@@ -181,15 +181,28 @@ pub fn legacy_path() -> String {
 // ── VFS helpers (mount table, kernel principal) ─────────────────────────────────────────────────
 
 fn read_all(p: &str) -> Option<Vec<u8>> {
+    read_tri(p).ok().flatten()
+}
+
+/// [`read_all`] with the answer kept apart: `Ok(None)` = no such file, `Err` = it could not be read (SR10299: a busy disk is
+/// not "no settings"; `Unsupported` = over [`READ_MAX`]).
+fn read_tri(p: &str) -> Result<Option<Vec<u8>>, crate::fs::vfs::VfsError> {
     let mt = store_mt();
-    let st = mt.stat(p).ok()?; if machine_refused(&mt, p) { return None; } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail). LINE-NEUTRAL append, code first
+    let st = match mt.stat(p) { Ok(st) => st, Err(e) if absent(&e) => return Ok(None), Err(e) => return Err(e) }; if machine_refused(&mt, p) { return Ok(None); } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail). LINE-NEUTRAL append, code first
     if st.size as usize > READ_MAX {
-        return None;
+        return Err(crate::fs::vfs::VfsError::Unsupported);
     }
     if st.size == 0 {
-        return Some(Vec::new());
+        return Ok(Some(Vec::new()));
     }
-    mt.read(p, 0, st.size as usize).ok()
+    let b = mt.read(p, 0, st.size as usize)?;
+    if b.len() as u64 != st.size { Err(crate::fs::vfs::VfsError::Backend("short read")) } else { Ok(Some(b)) }
+}
+
+/// The store answered, and there is no such file.
+fn absent(e: &crate::fs::vfs::VfsError) -> bool {
+    use crate::fs::vfs::VfsError as E;
+    matches!(e, E::NoSuchPath | E::NoSuchVolume | E::NotADirectory)
 }
 
 fn write_all(p: &str, b: &[u8]) -> Result<(), String> {
@@ -225,7 +238,7 @@ static WATCH_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::
 const WATCH_EVERY_MS: u64 = 2000;
 
 fn held(d: &str) -> bool {
-    HELD_D.lock().iter().any(|h| h == d)
+    UNREAD.load(Ordering::Acquire) || HELD_D.lock().iter().any(|h| h == d)
 }
 
 fn on_disk_add(d: &str) {
@@ -285,9 +298,16 @@ fn parse_said(p: &str, text: &[u8]) -> Result<PrefTree, prefs_core::ParseError> 
 
 /// The domains in `<home>/settings` (a `<d>.new` alone counts: its swap was interrupted).
 fn domains_on_volume() -> Vec<String> {
+    domains_read().unwrap_or_default()
+}
+
+/// [`domains_on_volume`]; `Err` = the folder could not be read (SR10299), an absent folder is an empty list.
+fn domains_read() -> Result<Vec<String>, crate::fs::vfs::VfsError> {
     let mut v: Vec<String> = Vec::new();
-    if let Ok(ents) = store_mt().read_dir(&path()) {
-        for e in ents {
+    match store_mt().read_dir(&path()) {
+        Err(e) if absent(&e) => {}
+        Err(e) => return Err(e),
+        Ok(ents) => for e in ents {
             if !matches!(e.kind, crate::fs::vfs::NodeKind::File) {
                 continue;
             }
@@ -297,16 +317,18 @@ fn domains_on_volume() -> Vec<String> {
             }
         }
     }
-    v
+    Ok(v)
 }
 
-/// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err` = refused.
-fn read_domain(d: &str) -> Result<Option<PrefTree>, ()> {
+/// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err(None)` = refused (its text or its size),
+/// `Err(Some)` = it could not be read.
+fn read_domain(d: &str) -> Result<Option<PrefTree>, Option<crate::fs::vfs::VfsError>> {
     let p = domain_path(d);
     let tmp = alloc::format!("{}.new", p);
-    match read_all(&p) {
-        Some(t) => parse_said(&p, &t).map(Some).map_err(|_| ()),
-        None => match read_all(&tmp).map(|t| parse_said(&tmp, &t)) {
+    let unread = |e| if e == crate::fs::vfs::VfsError::Unsupported { None } else { Some(e) };
+    match read_tri(&p).map_err(unread)? {
+        Some(t) => parse_said(&p, &t).map(Some).map_err(|_| None),
+        None => match read_tri(&tmp).map_err(unread)?.map(|t| parse_said(&tmp, &t)) {
             Some(Ok(tr)) => {
                 serial_println!("[prefs] adopted {} (the swap was interrupted)", tmp);
                 Ok(Some(tr))
@@ -316,25 +338,55 @@ fn read_domain(d: &str) -> Result<Option<PrefTree>, ()> {
     }
 }
 
+/// The session's files could not be read (a busy disk, SR10299): the tree is empty, every save is held, and
+/// [`ensure_loaded`] tries again. Never "no settings": the next save would write defaults over the person's files.
+static UNREAD: AtomicBool = AtomicBool::new(false);
+/// Not before this, in ms, for the login generation in [`UNREAD_GEN`].
+static UNREAD_NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static UNREAD_GEN: AtomicU32 = AtomicU32::new(0);
+/// What the consumers last heard: the tree before the first failed load, diffed against the one that succeeds.
+static UNREAD_OLD: crate::sync::Mutex<Option<PrefTree>> = crate::sync::Mutex::new(None);
+
+/// [`load`] could not read the store.
+fn load_unread(what: &str, e: crate::fs::vfs::VfsError) -> bool {
+    let busy = e == crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY);
+    let again = UNREAD.swap(true, Ordering::AcqRel);
+    if !again || !busy {
+        serial_println!("[prefs] not read: {} {:?}; every save is held until it is", what, e);
+    }
+    let old = core::mem::replace(&mut *TREE.lock(), PrefTree::new());
+    UNREAD_OLD.lock().get_or_insert(old);
+    ON_DISK.lock().clear();
+    UNREAD_GEN.store(session_gen(), Ordering::Relaxed);
+    UNREAD_NEXT.store(crate::arch::ms() + if busy { 250 } else { 5000 }, Ordering::Release);
+    *LOADED_FOR.lock() = None;
+    PREFS_SEEN.forget();
+    false
+}
+
 /// Read every domain file into the tree (or migrate the old single file, once), then the private-store import.
-fn load() {
+/// `false` = the store could not be read ([`load_unread`]).
+fn load() -> bool {
     let mut tree = PrefTree::new(); crate::fs::rootacl::stamp_store(&store_mt(), &path()); // MACHINESTOREPLANT (rmbp-ledger B1156): the no-session store's folder is stamped before its first read (a home's path is a no-I/O no-op). LINE-NEUTRAL append, code first
     let (mut held_v, mut disk) = (Vec::new(), Vec::new());
-    for d in domains_on_volume() {
+    let domains = match domains_read() { Ok(v) => v, Err(e) => return load_unread(&path(), e) };
+    for d in domains {
         match read_domain(&d) {
             Ok(Some(t)) => {
                 prefs_core::files::merge(&mut tree, &t);
                 disk.push(d);
             }
             Ok(None) => {}
-            Err(()) => held_v.push(d),
+            Err(None) => held_v.push(d),
+            Err(Some(e)) => return load_unread(&d, e),
         }
     }
     // R98: the old single file, migrated ONCE — only when no domain file exists yet.
     let mut migrate_legacy = false;
     if disk.is_empty() && held_v.is_empty() {
         let lp = legacy_path();
-        if let Some(t) = read_all(&lp) {
+        let old = match read_tri(&lp) { Ok(o) => o, Err(crate::fs::vfs::VfsError::Unsupported) => None, Err(e) => return load_unread(&lp, e) };
+        if let Some(t) = old {
             match parse_said(&lp, &t) {
                 Ok(tr) => {
                     tree = tr;
@@ -359,6 +411,7 @@ fn load() {
     LOADED_N.store(tree.len() as u32, Ordering::Relaxed);
     SAVED_N.store(0, Ordering::Relaxed);
     *TREE.lock() = tree;
+    UNREAD.store(false, Ordering::Release);
     witness(ok);
     if migrate_legacy {
         let saved = save();
@@ -376,13 +429,14 @@ fn load() {
     } else if clamped > 0 {
         let _ = save();
     }
+    true
 }
 
 /// PREFSKERNEL M3: values the last load clamped into their schema range.
 static LOAD_CLAMPED: AtomicU32 = AtomicU32::new(0);
 
 /// Load once per login (and once with no session). Cheap when nothing changed.
-pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { return; } PREFS_SEEN.mark(sk, true); // SESSIONGEN (B462): the session and this load's state are unchanged since the last compare — one load, no lock
+pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() || (UNREAD.load(Ordering::Acquire) && UNREAD_GEN.load(Ordering::Relaxed) == session_gen() && crate::arch::ms() < UNREAD_NEXT.load(Ordering::Acquire)) { return; } PREFS_SEEN.mark(sk, true); // SESSIONGEN (B462): the session and this load's state are unchanged since the last compare — one load, no lock
     let mut wb = [0u8; WHO_BUF];
     let u = user_name_in(&mut wb).unwrap_or(""); // PERFREVIEW F3 (B443): compared on the stack; a String only when the session changed
     let (fresh, was) = { // PREFSRELOAD (B763): `was` = a tree was loaded for another session (a login or logout moved SESSION_GEN) — that switch is diffed and posted below (LINE-NEUTRAL fold)
@@ -395,7 +449,7 @@ pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { re
         }
     };
     if fresh {
-        let (t0, old) = (crate::arch::ms(), if was { Some(TREE.lock().clone()) } else { None }); load(); if let Some(old) = old { let _ = reload_post(&old, t0); } // PREFSRELOAD (B763): the old session's tree against the new store, one PrefChanged per differing key (same-line fold, code first)
+        let (t0, old) = (crate::arch::ms(), if was { Some(TREE.lock().clone()) } else { None }); if !load() { return; } let old = UNREAD_OLD.lock().take().or(old); if let Some(old) = old { let _ = reload_post(&old, t0); } // PREFSRELOAD (B763): the old session's tree against the new store, one PrefChanged per differing key (same-line fold, code first)
     }
 }
 
@@ -439,7 +493,7 @@ fn watch_task(_cpu: usize) {
 fn watch_deleted() -> Vec<String> {
     let Some(_g) = SAVE_LOCK.try_lock() else { return Vec::new() };
     let mt = store_mt(); say_stat_once(&mt); // DONGLEBOOT (B658): the store's own volume, never a mount-table build per pass (LINE-NEUTRAL fold, code first)
-    let gone: Vec<String> = ON_DISK.lock().iter().filter(|d| mt.stat(&domain_path(d)).is_err() && mt.stat(&alloc::format!("{}.new", domain_path(d))).is_err()).cloned().collect(); let mut cleared: Vec<(String, String)> = Vec::new(); // PREFSDELETED (B755): the keys a delete clears (LINE-NEUTRAL fold, code first)
+    let gone: Vec<String> = ON_DISK.lock().iter().filter(|d| [domain_path(d), alloc::format!("{}.new", domain_path(d))].iter().all(|p| mt.stat(p).is_err_and(|e| e == crate::fs::vfs::VfsError::NoSuchPath))).cloned().collect(); let mut cleared: Vec<(String, String)> = Vec::new(); // PREFSDELETED (B755): the keys a delete clears (LINE-NEUTRAL fold, code first)
     for d in &gone {
         let keys = prefs_core::files::clear(&mut TREE.lock(), d);
         ON_DISK.lock().retain(|x| x != d);
@@ -477,6 +531,10 @@ pub fn save() -> Result<usize, String> {
 /// R98: write ONE domain's file by the swap (`<d>.new`, read back, parse = the domain's tree, rename) —
 /// human-readable, the auto-saved line on top and the schema's description above each key. `Ok(keys)`.
 pub fn save_domain(d: &str) -> Result<usize, String> {
+    if UNREAD.load(Ordering::Acquire) {
+        serial_println!("[prefs] save held: settings/{} not read yet", d);
+        return Err(String::from(crate::fs::vfs::BUSY_WORDS));
+    }
     if held(d) {
         serial_println!("[prefs] save held: settings/{} was refused at load; fix or delete it", d);
         return Err(alloc::format!("held: settings/{} was refused at load", d));
@@ -1567,6 +1625,9 @@ pub fn decisions_flush() -> usize {
             Err(e) => serial_println!("[decision] persist key={} ok=0 why={} (kept in RAM for this boot)", k, e),
         }
     }
+    if UNREAD.load(Ordering::Acquire) && !DECIDE_Q.lock().is_empty() {
+        DECIDE_OWED.store(true, Ordering::Release); // SR10299: the store was not read yet, so the save was held; the next pass asks again
+    }
     if n > 0 {
         serial_println!("[decision] persist n={} ok=1", n);
     }
@@ -1629,7 +1690,7 @@ pub fn reload_from_store() -> usize {
     let old = core::mem::replace(&mut *TREE.lock(), PrefTree::new()); // PREFSDELETED (B755): the tree before the reload, diffed after it (LINE-NEUTRAL fold, code first)
     *LOADED_FOR.lock() = None;
     PREFS_SEEN.forget();
-    ensure_loaded(); let _ = reload_post(&old, t0); // PREFSDELETED (B755): one PrefChanged per key the reload moved (file tail). LINE-NEUTRAL fold, code first.
+    ensure_loaded(); if UNREAD.load(Ordering::Acquire) { *UNREAD_OLD.lock() = Some(old); return 0; } let _ = reload_post(&old, t0); // PREFSDELETED (B755): one PrefChanged per key the reload moved (file tail). LINE-NEUTRAL fold, code first.
     TREE.lock().len()
 }
 
@@ -1817,7 +1878,7 @@ pub fn deleted_counts() -> (usize, usize) {
 pub fn reload_session(old: &PrefTree) -> usize {
     let t0 = crate::arch::ms();
     ensure_loaded();
-    load();
+    if !load() { return 0; }
     reload_post(old, t0)
 }
 
@@ -1847,15 +1908,19 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
     let dir = alloc::format!("/{}", prefs_core::files::DIR);
     let p = alloc::format!("{}/{}", dir, d);
     let _g = SAVE_LOCK.lock();
-    let mut t = match read_all(&p) {
-        Some(b) => match parse_said(&p, &b) {
+    let mut t = match read_tri(&p) {
+        Ok(Some(b)) => match parse_said(&p, &b) {
             Ok(t) => t,
             Err(_) => {
                 serial_println!("[prefs] machine settings/{} refused: not mirrored", d);
                 return;
             }
         },
-        None => PrefTree::new(),
+        Ok(None) => PrefTree::new(),
+        Err(e) => {
+            serial_println!("[prefs] machine settings/{} not read: {:?}: not mirrored", d, e);
+            return;
+        }
     };
     if t.get(ns, k) == v {
         serial_println!("[prefs] machine settings/{} {}.{}={} wrote=0", d, ns, k, shown);
