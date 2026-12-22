@@ -3737,6 +3737,11 @@ pub fn spawn(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) -> u6
     spawn_inner(name, entry, arg, cpu, PRIO_NORMAL, None, TASK_STACK_SIZE)
 }
 
+/// STACKFIX (LEDGER SR10277) — 24 KiB, for `u6-launch`, `u6b-launch` and `orphan-reaper`: 11456, 13600 and 11408 B off the
+/// ELF (direct calls; a FAT write and the USB rescue only metal takes), and 5776 B more for one interrupt
+/// (`stacks::FLOOR`), which 16 KiB does not hold. The worst of them leaves 5200 B here.
+pub const DEEP_STACK_SIZE: usize = 24 * 1024;
+
 /// U7STK — like `spawn`, but with a caller-sized kernel stack instead of the blanket
 /// [`TASK_STACK_SIZE`]. For the ONE task whose measured high-water does not fit 16 KiB: the fixture
 /// cascade's `u7-launch`, whose entry (`syscall::u7_launcher`) is a straight-line chain of ~47
@@ -3801,8 +3806,15 @@ pub fn spawn_auto(name: &'static str, entry: fn(usize), arg: usize) -> u64 {
 /// CAPABILITY: it reaches into `super::uslots`, the per-board user-MMU facade. Pi, Orin, and (JV1) virt.
 #[cfg(feature = "aarch64_el0")]
 pub fn spawn_user(name: &'static str, user_entry: u64, user_sp: u64, cpu: usize) -> u64 {
-    spawn_user_inner(name, user_entry, user_sp, super::uslots::boot_ttbr0(), cpu, TASK_STACK_SIZE)
+    spawn_user_inner(name, user_entry, user_sp, super::uslots::boot_ttbr0(), cpu, EL0_KSTACK_SIZE)
 }
+
+/// STACKFIX (LEDGER SR10277) — the KERNEL stack of an EL0 task (its syscalls and exceptions run on it): 32 KiB, the size
+/// `run`'s programs already had (`RUN_IMAGE_KSTACK_SIZE`), not the kernel tasks' 16. The syscall handler's deepest chain
+/// off the ELF (direct calls, a bind on its own task) is 21488 B and one interrupt adds 5776 (`stacks::FLOOR`): 27264,
+/// 5504 B left. On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
+#[cfg(feature = "aarch64_el0")]
+const EL0_KSTACK_SIZE: usize = 32 * 1024;
 
 /// Like `spawn_user`, but the task runs in its OWN per-task address space (M6d): `user_ttbr0` is the
 /// slot root `slot_l1_pa | (asid << 48)` from `boot::slot_ttbr0`. `dispatch_next` installs it on
@@ -3816,7 +3828,7 @@ pub fn spawn_user_slot(
     user_ttbr0: u64,
     cpu: usize,
 ) -> u64 {
-    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, TASK_STACK_SIZE)
+    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, EL0_KSTACK_SIZE)
 }
 
 /// EL0STK — `spawn_stack`'s EL0 twin: like `spawn_user_slot`, but with a caller-sized KERNEL stack for
@@ -3999,7 +4011,7 @@ pub fn spawn_user_thread(
     assert!(cpu < NUM_CPUS, "spawn_user_thread: cpu out of range");
     let done = Arc::new(Semaphore::new(0));
     done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
-    let mut stack: Box<[u8]> = alloc::vec![0u8; TASK_STACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
+    let mut stack: Box<[u8]> = alloc::vec![0u8; EL0_KSTACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
     // EL0STK: paint — see `spawn_user_inner`. Threads retire through the same `exit()` funnel, so
     // `el0_stk_report` reads their stacks too; an unpainted one would report zero fill as depth.
     #[cfg(feature = "witness")]

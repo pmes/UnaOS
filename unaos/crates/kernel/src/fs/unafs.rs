@@ -4580,7 +4580,7 @@ fn prebind_now() -> Result<(), MountError> {
                 if g.is_none() {
                     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
                     splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); }
-                    *g = Some(m);
+                    *g = Some(*m);
                     None
                 } else {
                     Some(m)
@@ -4661,7 +4661,7 @@ static BIND: Mutex<()> = Mutex::new(());
 static BIND_GEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static BIND_LIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// The bind task's result, tagged with its generation; a result of a superseded generation is dropped.
-static BIND_OUT: Mutex<Option<(u64, Result<BoundMount, MountError>)>> = Mutex::new(None);
+static BIND_OUT: Mutex<Option<(u64, Result<alloc::boxed::Box<BoundMount>, MountError>)>> = Mutex::new(None);
 
 /// `(usable span, room)` of the calling task's stack in bytes: `room` = this frame down to the usable floor.
 fn caller_stack() -> Option<(usize, usize)> {
@@ -4683,7 +4683,7 @@ fn small_caller() -> Option<usize> {
 }
 
 /// Take the result of generation `bgen` (the generation) (masked short take; a stale result is dropped outside the hold).
-fn bind_take(bgen: u64) -> Option<Result<BoundMount, MountError>> {
+fn bind_take(bgen: u64) -> Option<Result<alloc::boxed::Box<BoundMount>, MountError>> {
     let got = crate::arch::without_interrupts(|| BIND_OUT.lock().take());
     match got {
         Some((g, r)) if g == bgen => Some(r),
@@ -4737,9 +4737,16 @@ fn run_done() {
     RUN_DONE.store(true, Ordering::Release);
 }
 
+/// The bind, its result boxed. Never inlined (STACKFIX, SR10277): the by-value mount moves of [`bind_mount`] cost a
+/// 9392 B frame in [`prebind`] that a caller paid even when the bind ran on the task; here only the binding stack pays.
+#[inline(never)]
+fn bind_boxed() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
+    bind_mount().map(alloc::boxed::Box::new)
+}
+
 /// The bind, on the caller or on a sized task. Wire once per bind: `[unafs] bind on=<task|caller> stack_kib=<n> ..
 /// task=<the caller>`.
-fn bind_sized() -> Result<BoundMount, MountError> {
+fn bind_sized() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
     let bgen = BIND_GEN.load(Ordering::Acquire);
     if let Some(r) = bind_take(bgen) {
         return r; // a task that outlived its join finished meanwhile: its bind is this bind
@@ -4752,7 +4759,7 @@ fn bind_sized() -> Result<BoundMount, MountError> {
         let (span, room) = caller_stack().unwrap_or((0, 0));
         let why = if room >= BIND_STACK { "room" } else if crate::arch::irqs_masked() { "masked" } else { "no-task" };
         serial_println!("[unafs] bind on=caller stack_kib={} room_kib={} task={} why={} (HEAPREGION B854)", span >> 10, room >> 10, crate::arch::sched::current_name().unwrap_or("-"), why);
-        return bind_mount();
+        return bind_boxed();
     };
     let bgen = BIND_GEN.fetch_add(1, Ordering::AcqRel) + 1;
     BIND_LIVE.store(true, Ordering::Release);
@@ -4769,7 +4776,7 @@ fn bind_sized() -> Result<BoundMount, MountError> {
 
 /// `unafs-bind`: one `bind_mount` on the sized stack, the result posted under its generation.
 fn bind_task(bgen: usize) {
-    bind_live_own(); let r = bind_mount(); bind_high_note();
+    bind_live_own(); let r = bind_boxed(); bind_high_note();
     let stale = crate::arch::without_interrupts(|| BIND_OUT.lock().replace((bgen as u64, r)));
     drop(stale);
     BIND_TID.store(0, Ordering::Release); BIND_LIVE.store(false, Ordering::Release);
@@ -5602,7 +5609,11 @@ pub fn unafs_leg() -> &'static str {
 #[track_caller]
 pub fn bind_now() -> Result<(), MountError> {
     if crate::arch::sched::current_id().is_none() {
-        return with_unafs(|_| ());
+        #[inline(never)] // STACKFIX (SR10277): the in-hold bind's frame stays off a task's [`bind_now`]
+        fn no_task() -> Result<(), MountError> {
+            with_unafs(|_| ())
+        }
+        return no_task();
     }
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget();

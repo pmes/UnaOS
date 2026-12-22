@@ -455,10 +455,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // registered at this point, so the reaper can never be placed on the not-yet-scheduling BSP. It
         // blocks on `REAPER_SEM` until something is queued, so an early spawn costs an idle task and no
         // duty cycle. Unconditional (no framebuffer gate): a panel-less boot has teardown orphans too.
-        unaos_kernel::arch::sched::spawn_auto(
+        unaos_kernel::arch::sched::spawn_stack(
             "orphan-reaper",
             unaos_kernel::arch::syscall::orphan_reaper,
-            0,
+            0, unaos_kernel::arch::sched::CPU_AUTO, unaos_kernel::arch::sched::DEEP_STACK_SIZE,
         );
 
         // M6g Part B: probe the microSD (EMMC2 first, legacy SDHCI fallback) and register it as the block
@@ -667,11 +667,15 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // carried onto the boot media), copies it into a fresh M6d slot, and drops it to EL0. The
             // loaded bytes are untrusted — contained by EL0 + per-page perms + the M6b fault-kill net. It
             // doubles as its own verdict. No-op (one skip line) when no SD block device was registered.
-            unaos_kernel::arch::sched::spawn(
+            // STACKFIX (LEDGER SR10277): 32 KiB. Its chain off the ELF (direct calls) is 17792 B: the FAT load (208 + 1904),
+            // then `map_image_into_slot` -> `stamp_machine_store` -> `bootdisk::survey` -> `locate_unafs` (7136 B) and a
+            // sector read's USB rescue with its print. One interrupt adds 5776 B (`stacks::FLOOR`): 23568, 9200 B left. On
+            // 16 KiB it kept 240 B, with no interrupt counted and a 9392 B `prebind` frame since moved to the bind task.
+            unaos_kernel::arch::sched::spawn_stack(
                 "m6g-loader",
                 unaos_kernel::arch::syscall::m6g_loader,
                 0,
-                vcpu,
+                vcpu, 32 * 1024,
             );
 
             // U4: the process model + per-process handle table — sys_spawn (returns a HANDLE) + sys_wait
@@ -717,11 +721,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // handles, off the reserved console index), prints AGAIN (the console cap survived the spawns), and
             // reaps both by handle. Gated after U5 for the same reason U5 gates after U4 — the 8 slots free as
             // the prior fixtures exit. Fully QEMU-verifiable (its children load off the SD, like U4).
-            unaos_kernel::arch::sched::spawn(
+            unaos_kernel::arch::sched::spawn_stack(
                 "u6-launch",
                 unaos_kernel::arch::syscall::u6_launcher,
                 cpu,
-                vcpu,
+                vcpu, unaos_kernel::arch::sched::DEEP_STACK_SIZE,
             );
 
             // U6b: real File handles — SYS_OPEN/SYS_READ routed through the object table, making U6a's `File`
@@ -733,11 +737,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // the bytes, then proves the SYS_READ CHECK denies both a no-CAP_READ File (rights arm) and a
             // non-File Socket (kind arm) with -EACCES. Gated after U6 for the same reason U6 gates after U5 —
             // the 8 slots free as the prior fixtures exit. Fully QEMU-verifiable (reads the SD, like U4/U6).
-            unaos_kernel::arch::sched::spawn(
+            unaos_kernel::arch::sched::spawn_stack(
                 "u6b-launch",
                 unaos_kernel::arch::syscall::u6b_launcher,
                 cpu,
-                vcpu,
+                vcpu, unaos_kernel::arch::sched::DEEP_STACK_SIZE,
             );
 
             // U7: cross-process capability transfer — the first CROSS-process op on the object table. A
