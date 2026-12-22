@@ -130,12 +130,16 @@ pub fn loginless_source() {
 /// STACKFIX (LEDGER SR10277): the EL0 launcher waits here, before its fixtures that park a program on a sleep budget
 /// (U11-defer, U11-reap), until the battery above is over. The two share a core and on QEMU raspi4b nothing preempts: a
 /// battery that got the core at one of the launcher's yields kept it for over a second while the parked program counted
-/// its budget out on another core (`B parked 1095ms .. parked_out=1`, FAIL). Yields; 30 s at most (a Pi with no panel
-/// never spawns the battery's task).
+/// its budget out on another core (`B parked 1095ms .. parked_out=1`, FAIL). Yields; 30 s at most, and not at all on a boot
+/// that spawns no battery task ([`battery_expect`] not called: no panel, or an image that stops before the panel path).
 #[cfg(target_arch = "aarch64")]
 pub fn battery_wait() {
     #[cfg(all(feature = "baremetal", feature = "tests-at-boot", not(feature = "login")))]
     {
+        if !BATTERY_EXPECTED.load(Ordering::Acquire) {
+            serial_println!("[tests] launcher waited 0 ms: no boot battery on this boot (STACKFIX)");
+            return;
+        }
         let t0 = crate::arch::ms();
         while !BATTERY_OVER.load(Ordering::Acquire) {
             if crate::arch::ms().wrapping_sub(t0) > 30_000 {
@@ -144,10 +148,19 @@ pub fn battery_wait() {
             }
             crate::arch::sched::yield_now();
         }
+        serial_println!("[tests] launcher waited {} ms for the boot battery (STACKFIX)", crate::arch::ms().wrapping_sub(t0));
     }
 }
 #[cfg(all(target_arch = "aarch64", feature = "baremetal", not(feature = "login")))]
 static BATTERY_OVER: AtomicBool = AtomicBool::new(false);
+/// This boot will spawn [`loginless_task`]. Said by main.rs before it spawns the launcher, which can get to
+/// [`battery_wait`] before the battery's task exists.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal", not(feature = "login")))]
+static BATTERY_EXPECTED: AtomicBool = AtomicBool::new(false);
+#[cfg(all(target_arch = "aarch64", feature = "baremetal", not(feature = "login")))]
+pub fn battery_expect() {
+    BATTERY_EXPECTED.store(true, Ordering::Release);
+}
 
 /// KERNEL8CERT3 (SR10267): the one-shot task the Pi spawns beside `input` and `render` (main.rs, the Pi panel spawn
 /// site) to run [`loginless_source`] OFF the render task. The second site (the top of `render_pass`'s loop) held the

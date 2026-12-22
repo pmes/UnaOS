@@ -776,6 +776,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // task traverses its absorber again. The cost is 32 KiB of heap for one task.
             //
             const U7_LAUNCH_STACK_SIZE: usize = 64 * 1024;
+            // STACKFIX (LEDGER SR10277): `tests-src` is spawned below when there is a panel (an AP is online here already),
+            // unless this image stops in the boot-log or usb-debug loop first. The launcher waits for it only then.
+            #[cfg(all(feature = "baremetal", not(any(feature = "login", feature = "bootlog", feature = "usbdebug"))))]
+            if framebuffer_addr != 0 {
+                unaos_kernel::tests::battery_expect();
+            }
             unaos_kernel::arch::sched::spawn_stack(
                 "u7-launch",
                 unaos_kernel::arch::syscall::u7_launcher,
