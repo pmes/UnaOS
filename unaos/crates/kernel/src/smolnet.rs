@@ -195,7 +195,7 @@ fn pump(mac: [u8; 6], our_ip: [u8; 4], target: [u8; 4], count: u16, stop_on_arp:
     // NETCLOCK M2: real clock, polled when this interface's `poll_delay` runs out or a frame waits; capped by the wall.
     let deadline = now_ms() + (PING_BASE_MS + PING_PER_MS * count as i64).min(PING_MAX_MS);
     let mut next_poll: i64 = 0;
-    wait_from(deadline);
+    let claim = wait_from(deadline);
 
     loop {
         let now = now_ms();
@@ -244,7 +244,7 @@ fn pump(mac: [u8; 6], our_ip: [u8; 4], target: [u8; 4], count: u16, stop_on_arp:
         }
     }
 
-    wait_over(deadline);
+    wait_over(claim, deadline);
     PumpResult { mac: dev.obs.snoop, sent, received }
 }
 
@@ -504,6 +504,9 @@ impl StackLock {
     /// Every way in first frees the sockets of the rows that ended, and the kernel-owned ones of reaped tasks, so no caller ever sees a dead owner's socket.
     fn try_lock(&self) -> Option<crate::sync::MutexGuard<'_, Option<SmolStack>>> {
         let mut g = self.0.try_lock()?;
+        if self.0.take_poison() {
+            stack_broken(&mut g);
+        }
         if ROWS_GONE.iter().any(|w| w.load(Ordering::Acquire) != 0) {
             for (i, w) in ROWS_GONE.iter().enumerate() {
                 let mut bits = w.swap(0, Ordering::AcqRel);
@@ -528,6 +531,28 @@ impl StackLock {
 
 /// Handle rows whose program ended and whose sockets are not freed yet, one bit per row (`procslot::SHARED_ROW` included).
 static ROWS_GONE: [AtomicU32; crate::procslot::SHARED_ROW / 32 + 1] = [const { AtomicU32::new(0) }; crate::procslot::SHARED_ROW / 32 + 1];
+
+/// SR10439: the last holder was ended in the middle of a poll, so nothing in the stack can be trusted. Every socket goes (its
+/// generation moves on, so each old handle is refused) and [`service_poll`] builds a new stack, which asks for its lease again.
+fn stack_broken(g: &mut Option<SmolStack>) {
+    core::mem::forget(g.take()); // half-changed: its own Drop would walk it
+    for i in 0..=NSOCK {
+        // SAFETY: under `STACK`, and the only borrower was the stack forgotten above. Written, not assigned: no Drop runs.
+        unsafe { core::ptr::write(core::ptr::addr_of_mut!(SOCK_SET_STORAGE).cast::<SocketStorage<'static>>().add(i), SocketStorage::EMPTY) };
+    }
+    for sid in 0..NSOCK {
+        KERNEL_TID[sid].store(0, Ordering::Release);
+        LOOKUP[sid].store(0, Ordering::Release);
+        SOCK_GEN[sid].fetch_add(1, Ordering::AcqRel);
+    }
+    LEASED.store(false, Ordering::Relaxed);
+    NEXT_POLL_MS.store(0, Ordering::Relaxed);
+    REBUILD.store(true, Ordering::Release);
+    serial_println!("[net] the socket stack was left half-changed by an ended task: all sockets closed, a new stack is built");
+}
+
+/// The stack was dropped by [`stack_broken`]: [`service_poll`] builds the next one.
+static REBUILD: AtomicBool = AtomicBool::new(false);
 
 /// One tick off the core between two tries. Under a preempt-off span (ZEOLITEHOG SR10256: never a sleep there) and off a task
 /// (the boot path) it is one spin.
@@ -699,22 +724,36 @@ fn dhcp_apply(stack: &mut SmolStack, cidr: Ipv4Cidr, router: Option<Ipv4Address>
     );
 }
 
-/// Until when somebody waits for a reply through smoltcp on the e1000's one receive ring; 0 = nobody. A time, not a count: a
-/// task killed in its wait clears nothing.
-static WAIT_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+/// Until when each waiter waits for a reply through smoltcp on the e1000's one receive ring; 0 = a free place. Times, not a
+/// count: a task killed in its wait clears nothing, and its place is free again when its time has passed. One place each
+/// (SR10439): a wait that ends clears its own claim, never another's.
+static WAIT_UNTIL_MS: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+/// The latest end among waiters that found every place taken: never cleared early.
+static WAIT_MORE_MS: AtomicI64 = AtomicI64::new(0);
 
 /// `e1000::service_net` asks: are the frames in the ring a waiter's?
 pub fn waiting() -> bool {
-    now_ms() < WAIT_UNTIL_MS.load(Ordering::Acquire)
+    let now = now_ms();
+    WAIT_UNTIL_MS.iter().chain([&WAIT_MORE_MS]).any(|w| now < w.load(Ordering::Acquire))
 }
 
-/// A wait to `deadline` begins; [`wait_over`] ends it unless a later one began meanwhile.
-fn wait_from(deadline: i64) {
-    WAIT_UNTIL_MS.fetch_max(deadline, Ordering::AcqRel);
+/// A wait to `deadline` begins; [`wait_over`] ends it with the place this returns.
+fn wait_from(deadline: i64) -> Option<usize> {
+    let now = now_ms();
+    let free = WAIT_UNTIL_MS.iter().position(|w| {
+        let had = w.load(Ordering::Acquire);
+        had <= now && w.compare_exchange(had, deadline, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    });
+    if free.is_none() {
+        WAIT_MORE_MS.fetch_max(deadline, Ordering::AcqRel);
+    }
+    free
 }
 
-fn wait_over(deadline: i64) {
-    let _ = WAIT_UNTIL_MS.compare_exchange(deadline, 0, Ordering::AcqRel, Ordering::Acquire);
+fn wait_over(claim: Option<usize>, deadline: i64) {
+    if let Some(i) = claim {
+        let _ = WAIT_UNTIL_MS[i].compare_exchange(deadline, 0, Ordering::AcqRel, Ordering::Acquire); // passed and taken again: another's
+    }
 }
 
 /// NETCLOCK M2: a socket just queued data or opened a connection — the next gated poll is due now.
@@ -768,9 +807,9 @@ fn poll_now(stack: &mut SmolStack) {
 /// cleans up and returns, and the syscall boundary retires it. Nothing in the loop spins for a lock a task on this core may hold.
 fn pump_until<T>(budget_ms: i64, check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
     let deadline = now_ms() + budget_ms;
-    wait_from(deadline);
+    let claim = wait_from(deadline);
     let r = pump_to(deadline, budget_ms, check);
-    wait_over(deadline);
+    wait_over(claim, deadline);
     r
 }
 
@@ -812,6 +851,9 @@ pub fn service_poll() { #[cfg(feature = "wifi")] if crate::drivers::mt7925::down
         return;
     }
     let Some(mut g) = STACK.try_lock() else { return };
+    if g.is_none() && REBUILD.load(Ordering::Acquire) && ensure_stack(&mut g) {
+        REBUILD.store(false, Ordering::Release);
+    }
     let Some(stack) = g.as_mut() else { return };
     poll_now(stack);
     if now_ms() < DHCP_UNTIL_MS.load(Ordering::Relaxed) || !DHCP_ATTEMPTED.load(Ordering::Relaxed) { // LEASERENEW (B888): the drain no longer stops at the first lease (a renewal's Configured, a lost lease's Deconfigured); `dhcp_event`'s `stack.dhcp?` is the check that a socket still answers (LINE-NEUTRAL)
@@ -1039,6 +1081,12 @@ pub fn stack_close(sid: usize) {
     let mut g = STACK.lock();
     if let Some(stack) = g.as_mut() { close_in(stack, sid); }
 }
+/// Close the kernel's own socket if the slot still holds it: slot and generation (SR10439).
+fn close_own(s: Sock) {
+    let mut g = STACK.lock();
+    if let Some(stack) = g.as_mut().filter(|stack| live(stack, s).is_some()) { close_in(stack, s.sid); }
+}
+
 fn close_in(stack: &mut SmolStack, sid: usize) {
     if let Some(Some((handle, _, kind))) = stack.reg.get(sid).copied() {
         stack.sockets.remove(handle);
@@ -2105,7 +2153,7 @@ pub fn resolve(host: &str) -> Option<[u8; 4]> {
     let server = dns_server();
     let (s, txid) = lookup_open()?;
     let Some(q) = crate::net_dns::Lookup::new(host, server, txid) else {
-        stack_close(s.sid);
+        close_own(s);
         return None;
     };
     let mut got = None;
@@ -2130,7 +2178,7 @@ pub fn resolve(host: &str) -> Option<[u8; 4]> {
             break;
         }
     }
-    stack_close(s.sid);
+    close_own(s);
     match got {
         Some(crate::net_dns::Dns::Resolved(ip)) => Some(ip),
         _ => None, // malformed / no A record / server error — the caller falls back
