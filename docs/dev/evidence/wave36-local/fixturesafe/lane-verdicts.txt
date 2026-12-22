@@ -1,0 +1,45 @@
+# UNAOS_USB2=sf UNAOS_WC=1 UNAOS_FACET=1 UNAOS_QUARRY=1 UNAOS_FTDIRX=1 UNAOS_QEMU_FULL=1 ./arroyo test 300, at 6c26079eb; full 300 s; lane rc=1 (the lane's own FAIL lines, list at the end)
+:: TSTE: shell.relics.renamed -> PASS ::
+:: TSTE: shell.relics.help -> PASS ::
+:: TSTE: shell.relics.write_raw -> PASS ::
+:: UNPLUG: detached=0 enodev=0 panics=0 windows_marked=0 replug=- eject=- -> SKIP :: reason=no-removable-fat-volume (UNAOS_USB2=sf) ::
+:: FAT-LFN: artifact left on the medium for the HOST-SIDE read-back: /LFNTEST/Screenshot 2026-09-22 at 17.31.02.png (8.3 alias SCREEN~1.PNG) — a real VFAT driver must list both spellings; the next boot's pre-teardown removes it ::
+:: FAT-LFN: created=Screenshot 2026-09-22 at 17.31.02.png slots=3 alias=SCREEN~1.PNG readback=ok alias_readback=ok checksum=ok torn_k=2 orphans_ignored=ok -> PASS ::
+:: FAT-LFN-DEL: deleted=Deleted - this run crosses a sector boundary on purpose.txt alias=DELETE~1.TXT slots=5 sectors=2 clusters=2 pred=scan tombstoned=6/6 readback=gone alias_gone=ok orphans=0 -> PASS ::
+:: FAT-LFN-MV: renamed=Rename me - long to longer.txt => Renamed - a longer long name that needs more slots.txt slots=3=>5 moved=yes readback=ok old_gone=yes chain=kept old_tombstoned=4/4 | in_place=In place A.txt => In place Bb.txt kept_slot=yes | to_83=In place Bb.txt => SHORT.TXT long_name=none:yes run_tombstoned=2/2 | refused=ok orphans=0 -> PASS ::
+:: FAT-LFN-MV: end state left in /LFNTEST for the HOST-SIDE read-back — a real VFAT driver must list `Renamed - a longer long name that needs more slots.txt` and `SHORT.TXT`, must NOT list `Rename me - long to longer.txt`, `In place A.txt`, `In place Bb.txt` or `Deleted - this run crosses a sector boundary on purpose.txt`, and must count zero orphan component slots ::
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+:: ATTRSURF: set=0 get=0 list=0 query=0 denied=0 reason=no-unafs-volume -> SKIP ::
+:: TSTE: vfsroute.route -> PASS ::
+:: TSTE: vfsroute.samevol -> PASS ::
+:: TSTE: vfsroute.ls -> PASS ::
+:: TSTE: vfsroute.cat -> PASS ::
+:: TSTE: vfsroute.stat -> PASS ::
+:: TSTE: vfsroute.refuse -> PASS ::
+:: TSTE: vfsroute.alias -> PASS ::
+:: TSTE: layout.volid -> PASS ::
+:: TSTE: layout.apps -> PASS ::
+:: LFNMV: sys_rename_long=-ENOENT shell_mv_long=ok alias_leak=false readback=ok (x86_64: SYS_RENAME LFNMV.TMP -> LongNameViaSysRename.txt refused before any write; shell mv /boot/LFNMV.TMP -> /boot/LongNameViaShellMv.txt listed under the long name only, source gone) -> PASS ::
+:: FILEOPEN: root=viewer home=editor windows=2 staged=11 -> PASS ::
+:: TEXTEDIT: path=/home/TEXTEDIT.TMP bytes=40 lines=1 edits=40 saved=40 -> PASS ::
+:: QUARRYOPS: ops=[mkdir,rename,copy,delete] ok=4 refused=2 -> PASS ::
+:: UNAFSTIME: hook=0 mtime=- ctime=- reason=no-unafs-volume -> SKIP ::
+:: TRASH: store=index trashed=2 restored=1 emptied=1 query_ok=3 -> PASS ::
+:: TRASH: quarry=1 midden=1 listed=2 restored=2 paths=ok now_flag=destroyed -> PASS :: planted=kept trash_item=kept ::
+:: SETTINGSMAP: keys=49 rows=46 orphans=0 unrowed=0 search=ok(Dock pins:2) -> PASS :: live=ok owners_same=1 keys=87/87 gets_other=0 table=ok(103/103)
+:: UNDOMOVE: pushed=4 undone=4 redone=4 refused=1 leftovers=0 -> PASS ::
+:: UNDOKEYS: undo=ok redo=ok zoom_consumed=ok codes=51/52 -> PASS :: table=crispy renamed=true cmd_z=undo cmd_shift_z=redo control_ring=1 chord=consumed zoom_step=true release=0x3d chord_ring=0 leftovers=0 ring3=skip
+:: TRASHTOAST: items=3 toasts=1 undone=3 empty=ok -> PASS :: dnd=ok
+:: SETTINGSMAP: keys=49 rows=46 orphans=0 unrowed=0 search=ok(Dock pins:2) -> PASS :: live=ok owners_same=1 keys=87/87 gets_other=0 table=ok(103/103)
+:: SETTINGSMAP: reload leg key=system.locale.first_day changed=1 arrived=1 wrote=ok -> PASS :: reload=ok ::
+:: SETTINGSMAP: switch leg key=system.display.idle_min changed=1 frames=1 gen_reads=0 wrote=ok -> PASS :: switch=ok ::
+:: SETTINGSMAP: ring leg subscriber=held changed=2 queued=0 on=1 look=hit locale=hit look_gets=na locale_gets=na -> PASS :: ring=owned ::
+:: SETTINGSMAP: tabs leg tab=Hardware switch=2 prefchanged=na -> PASS :: tab_scroll=ok probes_rule=live ::
+:: TEXTSCALE2: shell=skip(no-shell-window) cell=16->25 aether=skip(no-aether-knob) set=1 -> SKIP ::
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+:: IMGVIEW: path=/home/IVTEST/IVTESTB.PNG WxH=16x16 zoom=100 fit=0 browse_n=2 colour=pal -> PASS ::
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=150 fit=1 browse_n=2 colour=rgba pal=1 refusal-window=1 -> PASS ::
+:: TESTS: deferred=0 fire=tests at_boot=144 ::
+# FAIL names besides the [wc-d] verify lines (all 33 also appear in earlier runs of other trees)
+ APPMENU2 BATTERY BEZEL BRIGHTKEYS BRIGHTSTEP CONSOLEPICK DESKTOPCRAFT DOCKID DOCKPINS HELPVERB I8042 INPUTSTALL LOGINRENDER MENUBATT NOTELEMETRY NOTIFY OPENERS PERFHUD POWER-UI PREFS-FIXTURE PUMPWEDGE QUARRYHOVER SCROLLVIEW SETTINGS SETTINGS-USERS SHIMMERIDLE SOFTY STARFIELD STARTSCENE TEXTSCALE VEILCOST VERDICTS 

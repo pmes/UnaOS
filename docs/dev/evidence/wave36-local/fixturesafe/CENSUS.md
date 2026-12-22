@@ -1,0 +1,125 @@
+# FIXTURESAFE (SR10275): census of test fixtures that destroy files
+
+86 rows: fixtures that delete, overwrite or reset something by a fixed name. 72 are fixed and 14 are left, each with its reason.
+
+## How it was read
+
+A script found 370 names in the `tests` registry and 683 functions named selftest, witness or fixture, over both
+architectures. It followed calls from those to an unlink, remove_dir, put_file, tree delete, Trash empty, snapshot drop,
+truncate or rename, which gave 187 file and function pairs. Those pairs were read by hand; the other fixtures were not.
+The gate (`unaos/scripts/fixture-unlink-gate.sh`) then found fixtures the script had missed, and they are included.
+A row can stand for several legs. Paths are under `unaos/crates/kernel/src/`. Line numbers are from the last code commit.
+
+"Own folder" means `fs/fixture.rs` made it by an exclusive create: a taken name prints `-> SKIP reason=folder-exists`
+and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name as it found it.
+
+## Fixed
+
+| Fixture | file:line | What it destroys | Volume | Now |
+|---|---|---|---|---|
+| TRASH | fs/trash.rs:368 | emptied the Trash three times; unlinked TRASHFX.TXT | home | own folder TRASHFX holds a Trash of its own |
+| TRASHRM | fs/trash.rs:312 | emptied the Trash; unlinked QRMFX.TXT, MRMFX.TXT, NOWFX.TXT | home | own folder RMFX; planted-file leg |
+| UNAFSTIME | fs/unafstime.rs:113 | unlinked TIMEFX.TXT | home | own folder TIMEFX |
+| TRASHTOAST | tests.rs:4598 | deleted the TrashToastTest tree | home | own folder |
+| TRASHTOAST empty leg | tests.rs:5406 | emptied the Trash | home | own folder TTEMPTY; purges only its own three items |
+| QUARRYOPS | video/quarry/ops.rs:1030 | deleted the QOPSTMP tree; sent a delete of the home, expecting a refusal | home | own folder; the home refusal is asked of the guard |
+| UNPLUG | tests.rs:1829 | unlinked UNPLUG.TMP; wrote into it; left NEW.TMP | card under test | own folder UNPLUGFX |
+| FATREPLACE and movewin | fs/fat/replace.rs:1852 | put_file, unlink and bent entries at 9 root names; unlinked DST.TXT and SRC.TXT in folders it had not made | boot FAT (`/` or `/boot`) | SKIP when any name exists. Its fault legs cut writes on the volume under test, so it stays witness-only |
+| SELFBUILD1 | arch/x86_64/linuxabi/selfbuild.rs:88 | unlinked and wrote hello.lnx, hellop.lnx | home | own folder SELFBLD1 |
+| SELFBUILD2 | arch/x86_64/linuxabi/selfbuild2.rs:112 | wrote over kat2.tmp | home | own folder SELFBLD2 |
+| SELFBUILD3 | arch/x86_64/linuxabi/selfbuild3.rs:160 | wrote over kat3.tmp and its output | home | own folder SELFBLD3 |
+| SELFBUILD4 | arch/x86_64/linuxabi/selfbuild4.rs:203 | unlinked hello4.lnx; wrote over kat4.tmp | home | own folder SELFBLD4 |
+| SELFBUILD5 | arch/x86_64/linuxabi/selfbuild5.rs:140 | unlinked rust2.lnx | home | own folder SELFBLD5 |
+| SELFBUILD6 | arch/x86_64/linuxabi/selfbuild6.rs:127 | unlinked hello6.lnx, pm6.lnx | home | own folder SELFBLD6 |
+| PLAYWAV, PUMPHDA, SINKALL | drivers/hda_play.rs:416 | wrote over TEST.WAV and unlinked it | home or `/` | own folder PLAYFX |
+| APPTRUST | fs/apptrust.rs:372 | wrote over and unlinked its probe objects and /apps/APTCOPY.TMP, APTANON.TMP | `/system`, `/apps` | exclusive creates; removes only what it made |
+| OPENERTRUST | fs/assoc.rs:762 | unlinked OTPROBE.TXT, OTCOPY.TXT | `/system` and every writable volume | own folder OTFX on each |
+| FILETYPES sticky leg | fs/assoc.rs:642 | unlinked FTPROBE.TXT | `/system` | own folder FTFX |
+| ATTRSURF | fs/attrsys.rs:291 | unlinked ATTRSURF.T | home | own folder ATTRFX |
+| FILETYPE | fs/filetype.rs:276 | unlinked its case files; left the text/plain default set | home | own folder FTYPEFX; the default is put back |
+| SDWRITE | fs/bootdisk.rs:2290 | an existing SDWRITE.TXT was already left alone, reported as FAIL | card root | SKIP name-exists |
+| NAMEINDEX | fs/nameindex.rs:104 | unlinked NameIndexKat.txt, nikat-moved.txt | `/var` | SKIP name-exists |
+| NAMEINDEXTX | fs/nameindex.rs:226 | emptied the nixtx tree | `/var` | own folder nixtx |
+| ROOTACL | fs/rootacl.rs:121 | unlinked .rootacl-scratch, .rootacl-anon | `/system/types` | SKIP name-exists |
+| MACHINESTORE | fs/rootacl.rs:214 | anon write probe aimed at the `general` store; unlinked its probe names | `/settings` | probe aims at its own file; SKIP name-exists |
+| K4-write | fs/unafs.rs:1695 | unlinked K4TEST.TXT | native root | SKIP name-exists |
+| K8a-cow | fs/unafs.rs:1835 | unlinked K8CUT.TXT | native root | SKIP name-exists |
+| K8b-snap | fs/unafs.rs:2012 | dropped EVERY snapshot on the volume; unlinked K8BSNAP.TXT | native root | SKIP when a snapshot or the name exists |
+| K8c-snapread | fs/unafs.rs:2245 | dropped EVERY snapshot on the volume; unlinked K8CSNAP.TXT | native root | SKIP when a snapshot or the name exists |
+| F2-mutations | fs/unafs.rs:2452 | unlinked F2SRC, F2DST, F2OTHER.TXT | native root | SKIP name-exists |
+| UNAFSX86-T | fs/unafs.rs:2742 | wrote over and unlinked unafsx86.tst | `/home` | SKIP name-exists |
+| UNAFSLOCK write leg | fs/unafs.rs:4365 | wrote into and unlinked unafslock.tmp | `/var` | SKIP name-exists |
+| VFS2-fat | fs/vfs.rs:2449 | unlinked VFS2TST.TXT | boot FAT (`/` or `/boot`) | SKIP name-exists |
+| VFS2-native | fs/vfs.rs:2532 | unlinked vfs2ntv.txt | native root | SKIP name-exists |
+| RMDIR-UNAFS | fs/vfs.rs:2897 | emptied and removed RMDIRW | native root | SKIP folder-exists |
+| TSTE layout.mv | shell.rs:4263 | unlinked LAYMV1/2/3.TMP | `/boot`, `/apps` | SKIP name-exists |
+| LFNMV | shell.rs:8581 | unlinked every LONGNA* file and three more names | `/boot` | SKIP name-exists; LONGNA* names stay |
+| TSTE vfsroute.touch | shell.rs:4623 | removed VFSR1.TXT | `/` | SKIP name-exists |
+| TSTE vfsroute.refuse | shell.rs:3674 | sent a remove_dir to VFSROUTE.DIR | `/` | SKIP name-exists |
+| TSTE shell.relics | shell.rs:3374 | wrote over, moved over and removed RELIC1-3.TXT; unlinked XVOL.TXT | `/` and one more volume | SKIP name-exists |
+| SELFDIAG | selfdiag.rs:245 | wrote over its tree and left it behind | `/var/tmp` or `/boot` | own folder |
+| UNAAPP | unaapp.rs:167 | unlinked and re-laid fix.rs, fix2.txt, moved.txt | `/var/tmp/una` | own folder |
+| UNAAPP trash leg | unaapp.rs:239 | unlinked unatrash.txt from the Trash | home | own folder; a taken Trash name answers skip |
+| UNAAPP acl leg | unaapp.rs:195 | sent an anon truncating write to UNAPROBE.TXT | `/apps` | a taken name answers skip |
+| IMGVIEW | video/facet.rs:2114 | unlinked IVTESTA/B/C.PNG | home | own folder IVTEST |
+| FACET raw | video/facet_raw.rs:254 | unlinked RAWTEST*.ARW | home | own folder RAWTEST; reads from RAM when taken |
+| PANICSCREEN | video/panicscreen.rs:552 | wrote over and unlinked panic.probe | `/var/log` | exclusive create |
+| QUARRYLIVE | video/quarry/livedir.rs:345 | deleted the QLIVETMP tree | home | own folder |
+| FILEOPEN | video/quarry/live.rs:4410 | unlinked FILEOPEN.TXT | `/` and home | exclusive creates |
+| FILEVERSIONS face | tests.rs:3118 | wrote over and deleted VersionsFace.txt and its versions | home | a taken name answers skip |
+| TEXTEDIT | video/textedit.rs:607 | saved over and unlinked TEXTEDIT.TMP | first writable volume | a taken name is passed over |
+| WINDOW2 fixed20m | window2.rs:152 | wrote over and unlinked window2-fixed20m.lnx | home | a taken name answers skip |
+| HWTAB2 report probe | video/settings.rs:5022 | saved over a hardware report | home | a taken name answers skip |
+| DIRNS (aarch64) | arch/aarch64/syscall.rs:24885 | unlinked DIRNS.TXT and the DIRNSD tree | boot FAT (`/` or `/boot`) | SKIP name-exists |
+| DIRNS (x86) | arch/x86_64/syscall.rs:24130 | unlinked the DIRNSD tree | boot FAT (`/` or `/boot`) | SKIP name-exists |
+| UNAFSGROW leg 2 | fs/unafsgrow.rs:35 | unlinked unafsgrow.img, wrote it, left it | `/var/tmp` | a taken name runs the leg in RAM |
+| UNINSTALL | install/uninstall.rs:298 | uninstalled an app named uninstfx | `/apps` | SKIP name-exists |
+| UNDOMOVE | tests.rs:2104 | deleted the UndoMoveTest tree | home | SKIP folder-exists |
+| UNDOKEYS | tests.rs:4694 | deleted the UndoKeysTest tree | home | SKIP folder-exists |
+| QUARRYIO | video/quarry/columns.rs:748 | deleted the QIOTMP tree | home | SKIP folder-exists |
+| QUARRY2 disk leg | video/quarry/columns.rs:1187 | wrote over and unlinked Q2NOTE.MD | home | a taken name skips the leg |
+| DRAGDROP | video/quarry/dragdrop.rs:398 | deleted the DragDropTest tree | home | SKIP folder-exists |
+| DRAGDROP2 | video/quarry/dragdrop.rs:613 | deleted the DragDrop2Test tree | home | SKIP folder-exists |
+| FATGROW | fs/fat.rs:4921 | emptied and removed FGROWDIR | boot FAT (`/` or `/boot`) | SKIP folder-exists |
+| FAT-LFN, FAT-LFN-DEL, FAT-LFN-MV | fs/fat.rs:6033 | emptied and removed LFNTEST | boot FAT (`/` or `/boot`) | SKIP folder-exists. It leaves LFNTEST by design, so a card that keeps it SKIPs from the second boot |
+| ABIMAGE | install/abimage.rs:496 | dropped a pending staged kernel (STAGE, NEW, SIDECAR, SHUTDOWN) | ESP | SKIP name-exists |
+| KELFSTAGE | tests.rs:2408 | dropped a pending staged kernel | ESP | SKIP name-exists |
+| HCRON round-trip | fs/holocron.rs:1555 | wrote over and unlinked HCRNTEST.DAT | boot FAT (`/` or `/boot`) `/HCRON` | SKIP name-exists |
+| STORM fat writer (`storm n fat`) | shell.rs:6836 | wrote over and deleted STORMW.TMP | USB stick | SKIP name-exists |
+| SETTINGSMAP font leg | tests.rs:6308 | left an unset preference stored | preferences | an unset key goes back to unset |
+| PREFSCLIENT | prefs_client.rs:453 | left an unset idle minutes stored | preferences | an unset key goes back to unset |
+| PREFCHANGED | prefchanged_fx.rs:56 | left an unset idle minutes stored | preferences | an unset key goes back to unset |
+
+## Left
+
+| Fixture | file:line | What it destroys | Volume | Why it is left |
+|---|---|---|---|---|
+| PLAYER; NLE (`fixture` at :1336) | video/player.rs:835 | writes over and unlinks PLAYERFX.WAV; NLE writes over its reel .MP4 names and NLEFX.EDL | home or `/` | GUARDED FILE: needs the owner of player.rs. On the `tests` verb, so this is the live hazard that remains |
+| NLE size leg | video/player.rs:2026 | writes over and unlinks its reel, edl and output names | home or `/` | GUARDED FILE: needs the owner |
+| PREFS-FIXTURE | prefs.rs:890 | writes over the `general` preferences file, then restores the saved bytes | preferences | witness-only. A cut in between loses the restore. Needs a fixture preferences store |
+| PREFS-UNSET | prefs.rs:1957 | writes over or removes preference domain files, then restores the saved bytes | preferences | witness-only, as above |
+| PREFS-UNSET-BUS | prefs.rs:2159 | as above | preferences | witness-only, as above |
+| PREFS-UNSET machine and road legs | prefs.rs:2385 | as above, session and machine files | preferences | witness-only, as above |
+| SETTINGSFILES | prefs.rs:998 | removes settings/sftest | preferences | witness-only; the domain is the fixture's own |
+| PREFSCAP | prefs.rs:1151 | removes settings/pcaptest | preferences | witness-only; the domain is the fixture's own |
+| AUTOLOCK preference legs | tests.rs:4926 | deletes the lock preferences domain, then restores its bytes; two sibling legs store an unset key | preferences | runs only in a session holding the fixture credential |
+| Ring-3 boot battery (x86) | arch/x86_64/syscall.rs:22259 | deletes FRESH, DELME, DEFER, GROW, STOR1-3, WRFOR.BIN; S9G.BIN | boot FAT (`/` or `/boot`) | compiled only under `witness` and run only at boot; no `tests` verb reaches it. A witness image on a person's card deletes these names |
+| Ring-3 boot battery (aarch64) | arch/aarch64/syscall.rs:18271 | deletes about 25 fixed .BIN names and FDSUB, FDR0, FMSUB, FMDIR | boot FAT (`/` or `/boot`) | compiled only under `witness` and run only at boot; as above |
+| home-acl, epoch, ident | arch/aarch64/syscall.rs:24769 | opens a fixed name with create, then deletes it | boot FAT (`/` or `/boot`) | compiled only under `loginst`, the QEMU login image |
+| login chain (12 fixtures) | fs/users.rs:1332 | creates, changes and removes accounts in the users store | users store | compiled only under `loginst`, the QEMU login image |
+| install engine fixture | install/partition.rs:1224 | partitions and formats a scratch disk | a second disk | needs the `installdemo` knob. On x86 it also needs `tests-at-boot`; on aarch64 it does not. Owed: the same condition on aarch64 |
+
+## Read and harmless
+
+- RAM or mock volumes only: DISKFULL, QSTAMP, VFS-1, MTPWRITE (an emulated phone), UNAFSGROW leg 1, the xts, keyring,
+  filesearch and geodebackup format checks.
+- ROOTDISK2 removes only the probe folder its own create made. SONDEREC writes the next free name. UPDATEUI already skipped
+  when a stage existed. USERSREADY and HOMEPRIV do not delete or overwrite.
+- `resetq` and `resetfollow` already put an unset preference back to unset.
+- Product code reached from fixtures (the shell verbs, screenshots, the bond, users and preferences stores, the uninstaller)
+  is listed in `unaos/scripts/fixture-unlink.allow`.
+
+## What the gate does not see
+
+It works on tokens inside one file. A helper in another file, a closure handed to `register`, a rename over a name, a
+truncate, a raw `.write(` and the two ring-3 boot batteries are outside it.
