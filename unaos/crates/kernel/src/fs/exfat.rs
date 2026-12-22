@@ -38,6 +38,7 @@ use exfat_core::{Error, SectorRead, Volume};
 use crate::sync::Mutex;
 
 use crate::fs::fat::BlockSource;
+use crate::fs::mountcache::DiskId;
 use crate::fs::vfs::{volid_mix, DirEnt, NodeKind, Stat, VfsBackend, VfsError, VfsTime, VOLID_SEED};
 
 /// One USB registry entry, read through xHCI in chunks the staging buffer holds.
@@ -60,12 +61,10 @@ impl SectorRead for UsbDev {
     }
 }
 
-/// A mounted volume, keyed by the registry entry AND the enumerator's identity, so a replug (a new
-/// slot) or a different disk on a reused index never reads through a stale geometry.
+/// A mounted volume, keyed by the very disk ([`DiskId`]), so a replug or another disk on a reused index and slot,
+/// also one of the same size, never reads through a stale geometry.
 struct Cached {
-    ix: usize,
-    slot_id: u8,
-    num_blocks: u64,
+    disk: DiskId,
     vol: Arc<Volume>,
 }
 
@@ -83,19 +82,23 @@ fn ix_of(source: BlockSource) -> Option<usize> {
 /// The volume on USB registry entry `ix`: from the cache when the same disk is still there, else
 /// located (superfloppy, GPT, MBR) and mounted. No lock is held across a sector read.
 fn mount_ix(ix: usize) -> Result<Arc<Volume>, Error> {
+    let disk = crate::fs::mountcache::usb_id(ix).ok_or(Error::Io)?;
     let d = crate::drivers::block::usb_info_ix(ix).ok_or(Error::Io)?;
     if d.block_size != exfat_core::SECTOR as u32 {
         return Err(Error::Unsupported);
     }
-    if let Some(c) = CACHE.lock().iter().find(|c| c.ix == ix && c.slot_id == d.slot_id && c.num_blocks == d.num_blocks) {
+    if let Some(c) = CACHE.lock().iter().find(|c| c.disk == disk) {
         return Ok(c.vol.clone());
     }
     let dev = UsbDev { ix };
     let (lba, blocks, _slot) = exfat_core::locate(&dev, d.num_blocks)?;
     let vol = Arc::new(Volume::mount(&dev, lba, blocks)?);
+    if !disk.here() {
+        return Err(Error::Busy); // the disk was swapped under the mount: nothing read here is kept
+    }
     let mut c = CACHE.lock();
-    c.retain(|c| c.ix != ix);
-    c.push(Cached { ix, slot_id: d.slot_id, num_blocks: d.num_blocks, vol: vol.clone() });
+    c.retain(|c| c.disk.here() && c.disk.ix != ix);
+    c.push(Cached { disk, vol: vol.clone() });
     Ok(vol)
 }
 
