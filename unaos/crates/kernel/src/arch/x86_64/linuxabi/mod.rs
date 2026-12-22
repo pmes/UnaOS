@@ -1224,7 +1224,8 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
 ///
 /// Every pass asks the leader AND every other thread (review dfa26850e C1: each thread has its own kill switch, and a
 /// threaded program's siblings outlive a reaped leader). A process is left while it is live and `thread::proc_reaped`
-/// does not say every task of it is gone. Its `lp` lock is only tried (a syscall may hold it): a miss counts as left.
+/// does not say every task of it is gone. Whose it is is read outside its `lp` lock, which a syscall may hold for as long
+/// as the disk keeps it waiting (LNXZEROPAGE SR10336).
 /// Returns (distinct processes asked, processes left at the bound).
 pub fn end_for(closing: &str) -> (usize, usize) {
     x86_64::instructions::interrupts::without_interrupts(|| {
@@ -1239,14 +1240,10 @@ pub fn end_for(closing: &str) -> (usize, usize) {
         let mut left = 0usize;
         for i in proc::snapshot().iter().filter(|i| i.is_live() && !thread::proc_reaped(i)) {
             if !asked.contains(&i.pid) {
-                match i.lp.try_lock() {
-                    Some(lp) if lp.principal != closing => continue,
-                    Some(_) => asked.push(i.pid),
-                    None => {
-                        left += 1; // whose it is is not known yet: asked again on the next pass
-                        continue;
-                    }
+                if i.owner != closing {
+                    continue;
                 }
+                asked.push(i.pid);
             }
             left += 1;
             i.kill.request();

@@ -41,6 +41,8 @@ pub struct ProcInfo {
     pub freed: AtomicBool,
     pub kill: Arc<crate::arch::sched::KillSwitch>,
     pub lp: Arc<crate::sync::Mutex<LinuxProc>>,
+    /// LNXZEROPAGE (SR10336): `LinuxProc::principal`, which never changes, readable while a syscall holds `lp` for the disk.
+    pub owner: String,
 }
 
 impl ProcInfo {
@@ -111,6 +113,7 @@ pub fn make_info(
     lp_fill: impl FnOnce(AddrSpace) -> LinuxProc,
 ) -> Arc<ProcInfo> {
     let pml4 = asp.pml4;
+    let lp = lp_fill(asp);
     Arc::new(ProcInfo {
         pid,
         pml4,
@@ -122,7 +125,8 @@ pub fn make_info(
         reaped: AtomicBool::new(false),
         freed: AtomicBool::new(false),
         kill,
-        lp: Arc::new(crate::sync::Mutex::new(lp_fill(asp))),
+        owner: lp.principal.clone(),
+        lp: Arc::new(crate::sync::Mutex::new(lp)),
     })
 }
 
