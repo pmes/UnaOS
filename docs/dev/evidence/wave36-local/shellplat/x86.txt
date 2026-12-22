@@ -1,189 +1,149 @@
-# SHELLPLAT Elessar after the review of ced2eab78: the clean x86 login lane at the code tip 265d78dc3.
-# UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_LOGINST=1 UNAOS_FACET=1 UNAOS_QUARRY=1 UNAOS_FTDIRX=1 UNAOS_QEMU_FULL=1 ./arroyo test 540: whole wall; the lane is rc=1 on other fixtures (their names at the end).
-# ⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,login,loginst,tests-at-boot,census,smolnet,wc,quarry,facet,sdwrite,ftdirx
-2711: :: TOASTCAP: dialogs=8 primary_max=1 return=ok esc=ok -> PASS ::
-2726: [notify] action Undo app=program title=Program -> answered
-3145: [postbox] filed seq=21 app=pointerfeel title=Trackpad test
-3146: [postbox] filed seq=22 app=trash title=Trash emptied
-3173: [bezel] level kind=brightness level=13/16 src=readback sent=0
-3175: [bezel] level kind=volume level=9/16 src=model sent=0
-3176: [bezel] level kind=mute level=9/16 src=model sent=0
-3177: :: BEZEL: brightness=ok volume=ok mute=ok scale=shared -> PASS :: keys=1 slider_sync=1
-5189: [postbox] filed seq=23 app=system title=bg-user needs more memory
-5190: [postbox] filed seq=24 app=system title=bg-user needs more memory
-5191: [postbox] filed seq=25 app=system title=bg-user ran out of memory and cl
-5192: [postbox] filed seq=26 app=system title=bg-user ran out of memory and cl
-5227: :: PUMPWEDGE: age_ms=2038 last_step=root-pass holder=- rehome=none deaths=0 -> FAIL :: pump=16@cpu5 passes=2 wedges=2 bound_ms=2000 heap_holder=none heap_spin_ms=0
-5228: [lock] task=16 holds=[] waits=none (PUMPWEDGE: the usb-pump, stopped)
-5243: [postbox] filed seq=27 app=system title=Dock
-5683: [users] logout epoch=29 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
-5694: [users] logout epoch=30 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
-5705: [users] logout epoch=31 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
-5719: [users] logout epoch=32 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
-5731: :: PATHAUTH: root=boot holes=0 refused=19 public_ok=8 public_bad=0 absent=6 served=[] -> PASS ::
-5754: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=c9b728049405d5b7cfaa36fdd3b7401ab8442e8aee548cfe5594e34c665e6ef4
-5757: [elessar] ready font=inter
-5758: [notifypane] rules apps=3 dnd=0 dnd_window=0-0
-5764: [layer] open win=0 340x64 wm_id=3
-5781: [layer] open win=2 340x64 wm_id=6
-5783: [layer] open win=3 340x64 wm_id=7
-5784: [notify] post app=pointerfeel title=Trackpad test dnd=0 -> banner
-5785: [notify] post app=trash title=Trash emptied dnd=0 -> banner
-5786: [notify] post app=system title=bg-user needs more memory dnd=0 -> banner
-5787: [notify] post app=system title=bg-user needs more memory dnd=0 -> banner
-5788: [notify] post app=system title=bg-user ran out of memory and cl dnd=0 -> banner
-5789: [notify] post app=system title=bg-user ran out of memory and cl dnd=0 -> banner
-5790: [notify] post app=system title=Dock dnd=0 -> banner
-5791: [notify] queued title=bg-user needs more memory waiting=4
-5792: [notify] queued title=bg-user ran out of memory and cl waiting=4
-5793: [notify] queued title=bg-user ran out of memory and cl waiting=4
-5794: [notify] queued title=Dock waiting=4
-5795: [notify] show win=0 slot=0 app=system title=bg-user needs more memory line=It asked for 1 MB, past its own limit. ms=5000
-5796: [notify] show win=2 slot=1 app=trash title=Trash emptied line=0 items, 0 bytes erased ms=5000
-5797: [notify] show win=3 slot=2 app=pointerfeel title=Trackpad test line=Move one finger on the trackpad for 5 seconds ms=5000
-5894: [postbox] filed seq=28 app=system title=bg-user needs more memory
-5897: [notify] post app=system title=bg-user needs more memory dnd=0 -> banner
-5898: [notify] queued title=bg-user needs more memory waiting=5
-5922: :: BIGWIN: wc=1 grant=1280x656 grow=1280x656 back=1200x574 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=1 refuse=ok guard=ok quiet=ok inflight=ok edge=ok leaked_kb=0 -> PASS ::
-5930: :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
-5931: [postbox] filed seq=29 app=system title=bg-user stopped: fault:14:0x1000
-5932: [elessar] test leg=holder ok=1
-5933: [elessar] refused op=layer-input reason=locked
-5935: [elessar] refused op=post-read reason=locked
-5936: [elessar] refused op=post-act reason=locked
-5937: [elessar] refused op=post-act reason=no-press
-5938: [elessar] test leg=locked ok=1
-5946: [elessar] test leg=refusals ok=1
-5947: [notifypane] rules apps=3 dnd=0 dnd_window=0-0
-5976: [postbox] filed seq=30 app=elfixture title=One
-5977: [notify] closed by=timeout title=bg-user needs more memory
-5978: [notify] toast close reason=timeout after_ms=5011
-5979: [notify] closed by=timeout title=Trash emptied
-5980: [notify] toast close reason=timeout after_ms=5011
-5981: [notify] closed by=timeout title=Trackpad test
-5982: [notify] toast close reason=timeout after_ms=5011
-5983: [notifypane] rules apps=4 dnd=0 dnd_window=0-0
-5985: [layer] open win=0 340x64 wm_id=3
-5986: [postbox] filed seq=31 app=elfixture title=Two
-5987: [postbox] filed seq=32 app=elfixture title=Thr
-5988: [postbox] filed seq=33 app=elfixture title=Fou
-5990: [notify] post app=elfixture title=One dnd=0 -> banner
-5991: [notify] show win=0 slot=0 app=elfixture title=One line=A line of the desktop program's test ms=5000
-5993: [layer] open win=1 340x64 wm_id=5
-5999: [layer] open win=2 340x64 wm_id=6
-6000: [notify] post app=elfixture title=Two dnd=0 -> banner
-6001: [notify] post app=elfixture title=Thr dnd=0 -> banner
-6002: [notify] post app=elfixture title=Fou dnd=0 -> banner
-6003: [notify] queued title=Fou waiting=1
-6004: [notify] show win=1 slot=0 app=elfixture title=Thr line=A line of the desktop program's test ms=5000
-6005: [notify] show win=2 slot=1 app=elfixture title=Two line=A line of the desktop program's test ms=5000
-6006: [elessar] test leg=stack ok=1
-6012: [elessar] test leg=readback ok=1
-6013: [elessar] test leg=words ok=1
-6015: [notify] action Open app=elfixture title=One -> answer-none(no-poster)
-6016: [layer] open win=0 340x64 wm_id=3
-6017: [notify] closed by=button title=One
-6018: [notify] show win=0 slot=0 app=elfixture title=Fou line=A line of the desktop program's test ms=5000
-6019: [elessar] test leg=press ok=1
-6048: [notify] closed by=timeout title=Thr
-6049: [notify] toast close reason=timeout after_ms=5003
-6050: [notify] closed by=timeout title=Two
-6051: [notify] toast close reason=timeout after_ms=5003
-6059: [notify] closed by=timeout title=Fou
-6060: [notify] toast close reason=timeout after_ms=5010
-6061: [layer] open win=0 360x460 wm_id=3
-6075: [notify] center open items=4 unread=3 apps=1 shown=4 by=clock
-6079: [notify] center close by=clock
-6081: [layer] open win=0 360x460 wm_id=3
-6082: [notify] center open items=4 unread=0 apps=1 shown=4 by=clock
-6084: [notify] center close by=outside
-6086: [elessar] test leg=center ok=1
-6087: [postbox] filed seq=34 app=elfixture title=Gap
-6088: [postbox] filed seq=35 app=elfixture title=Gap
-6097: [elessar] exit cause=hang uptime_ms=12541
-6102: [elessar] start n=2 delay_ms=0 path=/apps/ELESSAR.ELF sha256=c9b728049405d5b7cfaa36fdd3b7401ab8442e8aee548cfe5594e34c665e6ef4
-6104: [elessar] ready font=inter
-6105: [notifypane] rules apps=1 dnd=0 dnd_window=0-0
-6106: [notify] post app=elfixture title=One dnd=0 -> collected
-6107: [notify] post app=elfixture title=Two dnd=0 -> collected
-6108: [notify] post app=elfixture title=Thr dnd=0 -> collected
-6109: [notify] post app=elfixture title=Fou dnd=0 -> collected
-6110: [notify] post app=elfixture title=Gap dnd=0 -> collected
-6111: [notify] post app=elfixture title=Gap dnd=0 -> collected
-6112: [elessar] test leg=hang ok=1
-6122: [elessar] test leg=gap ok=1
-6123: [bezel] level kind=brightness level=12/16 src=readback sent=1
-6124: [layer] open win=0 200x200 wm_id=3
-6126: [bezel] show kind=brightness level=12/16 ms=1500 win=0
-6132: [elessar] test leg=bezel ok=1
-6134: [bezel] faded kind=brightness after_ms=1504
-6136: [elessar] test leg=alert ok=1
-6137: [notifypane] rules apps=2 dnd=0 dnd_window=0-0
-6138: [notifypane] rules apps=3 dnd=0 dnd_window=0-0
-6139: [notifypane] rules apps=4 dnd=0 dnd_window=0-0
-6140: [postbox] filed seq=36 app=eloff title=Rule
-6141: [notify] post app=eloff title=Rule dnd=0 -> blocked(allow=0)
-6142: [postbox] filed seq=37 app=elctr title=Rule
-6144: [notify] post app=elctr title=Rule dnd=0 -> collected
-6147: [postbox] filed seq=38 app=elmute title=Rule
-6148: [layer] open win=0 340x64 wm_id=3
-6152: [notify] post app=elmute title=Rule dnd=0 -> banner
-6153: [notify] show win=0 slot=0 app=elmute title=Rule line=a rule's post ms=5000
-6286: :: PUMPWEDGE: age_ms=2067 last_step=net holder=- rehome=wedge(pump=211@cpu2) deaths=1 -> FAIL :: pump=211@cpu2 passes=1405 wedges=3 bound_ms=2000 heap_holder=none heap_spin_ms=0
-6287: [lock] task=211 holds=[] waits=none (PUMPWEDGE: the usb-pump, stopped)
-6330: [notify] closed by=timeout title=Rule
-6331: [notify] toast close reason=timeout after_ms=11504
-6332: [notifypane] rules apps=4 dnd=1 dnd_window=0-0
-6333: [postbox] filed seq=39 app=eldnd title=Rule
-6334: [notifypane] rules apps=5 dnd=1 dnd_window=0-0
-6335: [notify] post app=eldnd title=Rule dnd=1 -> collected
-6337: [notifypane] rules apps=5 dnd=0 dnd_window=0-0
-6338: [elessar] test leg=rules ok=1
-6339: [elessar] test leg=hover ok=1
-6340: [notifypane] set notify.elsave.allow=false taken=1 saved=0
-6341: [notifypane] rules apps=6 dnd=0 dnd_window=0-0
-6342: [elessar] alert title=Choice not saved
-6344: [postbox] filed seq=40 app=elsave title=Rule
-6345: [notify] post app=elsave title=Rule dnd=0 -> blocked(allow=0)
-6346: [elessar] test leg=unsaved ok=1
-6347: [notifypane] rules apps=9 dnd=0 dnd_window=0-0
-6348: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2086 readback=72 wrong=0 words=102 gone=ok end=ok
-6351: [elessar] exit cause=logout uptime_ms=14530
-6352: [postbox] forgotten posts=9 waiting=1 reason=logout
-6353: [users] logout epoch=33 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
-6479: [login] submit on=worker NO OUTCOME after 15000 ms — the form is released (INPUTSTALL M5)
-6567: [login] submit on=worker NO OUTCOME after 15000 ms — the form is released (INPUTSTALL M5)
-6665: [login] session open user=una
-6696: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=c9b728049405d5b7cfaa36fdd3b7401ab8442e8aee548cfe5594e34c665e6ef4
-6701: [elessar] ready font=inter
-6702: [notifypane] rules apps=0 dnd=0 dnd_window=0-0
-6704: [postbox] filed seq=41 app=ellogin title=One
-6705: [postbox] filed seq=42 app=ellogin title=Two
-6706: [postbox] filed seq=43 app=ellogin title=Thr
-6707: [postbox] filed seq=44 app=ellogin title=Fou
-6708: [notifypane] rules apps=1 dnd=0 dnd_window=0-0
-6711: [layer] open win=0 340x64 wm_id=1
-6727: [layer] open win=1 340x64 wm_id=3
-6728: [layer] open win=2 340x64 wm_id=4
-6732: [postbox] filed seq=45 app=ellogin title=Late
-6734: [elessar] exit cause=logout uptime_ms=193
-6735: [postbox] forgotten posts=5 waiting=0 reason=logout
-6737: [users] logout epoch=34 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
-6785: [login] session open user=una
-6802: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=c9b728049405d5b7cfaa36fdd3b7401ab8442e8aee548cfe5594e34c665e6ef4
-6810: [elessar] ready font=inter
-6811: [notifypane] rules apps=0 dnd=0 dnd_window=0-0
-6835: :: ELESSAR-LOGIN: login=ok start=ok cards=ok logout=ok order=ok relogin=ok restart=ok kept=0 -> PASS :: rows=0 posts=0 waiting=0
-# before the root bound: the login fixtures
-1104: :: LOGIN-PRESS: win=1 at=(644,404) behind_named=true screen_down_routed=false screen_up=true up_at_window=true up_at_corner=true gone_after_logout=true logged_in=true after_login_routed=false -> FAIL — ::
-1244: :: LOGIN-CONTROL: route=wc_click_route_at win=1 round_trip=true outside_consumed=true outside_quiet=true pw_press=true pw_focus=true nm_press=true nm_focus=true rows=2 row_picked=true button_press=true opened=true logout=true screen_back=true back_press=true back_focus=true answered=7 swallowed=3 -> PASS ::
-1291: :: LOGIN-SCREEN: window=no esc_kept=true wrong_kept=true opened=true passes_through=true logout=true back_after_logout=true second_login=true logins=4 close_box_refused=true close_route=refused reopened=true heals=1 ignition=true control=true -> PASS ::
-1312: :: SCREENLOCK: user=una locked=1 windows_kept=0 wrong=ACCEPTED unlock=FAIL furniture_reignited=0 -> FAIL — ::
-1413: :: FIRSTBOOT-LOGIN: user=una screen_first=true root_wrong=refused wrong=refused opened=true desktop_bare=false -> FAIL — ::
-1444: :: LOGOUT: alert_open=true alert_ok_closes=true session=true screen_back_empty=true relogin=true desktop_bare=true -> PASS ::
-1614: :: LOGIN-PRESS: win=1 at=(644,404) behind_named=true screen_down_routed=false screen_up=true up_at_window=true up_at_corner=true gone_after_logout=true logged_in=true after_login_routed=false -> FAIL — ::
-1737: :: LOGIN-CONTROL: route=wc_click_route_at win=1 round_trip=true outside_consumed=true outside_quiet=true pw_press=true pw_focus=true nm_press=true nm_focus=true rows=2 row_picked=true button_press=true opened=true logout=true screen_back=true back_press=true back_focus=true answered=14 swallowed=6 -> PASS ::
+# The clean x86 login lane at the code tip 245dcf9a7, after the review of d20f456d0.
+# UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_LOGINST=1 UNAOS_FACET=1 UNAOS_QUARRY=1 UNAOS_FTDIRX=1 UNAOS_QEMU_FULL=1 ./arroyo test 570: whole wall; the lane is rc=1 on other fixtures (their names at the end).
+# kernel features: witness,quarry,facet,ehcihid,kbdwit,sdwrite,sdw,sdhcblk,login,loginst,tests-at-boot,census,wc,smolnet,ftdirx
+863: [users] login ok user=umg1 id=1275428 principal=user:umg1#1275428
+880: [users] logout epoch=2 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+899: [users] login ok user=una id=1275120 principal=user:una#1275120
+904: [users] logout epoch=4 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+912: [users] login ok user=hard1 id=1275429 principal=user:hard1#1275429
+914: [users] logout epoch=5 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+938: [users] login ok user=una id=1275120 principal=user:una#1275120
+940: [users] logout epoch=6 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+970: [users] logout epoch=7 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1042: [users] login ok user=una id=1275120 principal=user:una#1275120
+1043: [login] submit kdf_ms=464 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+1044: [login] session open user=una
+1047: :: PUMPWEDGE: age_ms=7520 last_step=store-services holder=- rehome=none deaths=0 -> SEEN :: pump=16@cpu5 passes=1 wedges=1 bound_ms=2000 heap_holder=none heap_spin_ms=0 fixture=1
+1105: [users] logout epoch=8 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1108: :: LOGIN-PRESS: win=1 at=(644,404) behind_named=true screen_down_routed=false screen_up=true up_at_window=true up_at_corner=true gone_after_logout=true logged_in=true after_login_routed=false -> FAIL — ::
+1227: [users] login ok user=una id=1275120 principal=user:una#1275120
+1228: [login] submit kdf_ms=447 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+1229: [login] session open user=una
+1235: [users] logout epoch=9 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1249: :: LOGIN-CONTROL: route=wc_click_route_at win=1 round_trip=true outside_consumed=true outside_quiet=true pw_press=true pw_focus=true nm_press=true nm_focus=true rows=2 row_picked=true button_press=true opened=true logout=true screen_back=true back_press=true back_focus=true answered=7 swallowed=3 -> PASS ::
+1250: [users] logout epoch=10 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1260: [login] submit kdf_ms=439 adduser_ms=0 on=render input_blocked_ms=439 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1264: [users] login ok user=una id=1275120 principal=user:una#1275120
+1265: [login] submit kdf_ms=440 adduser_ms=0 on=render input_blocked_ms=440 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1266: [login] session open user=una
+1271: [users] logout epoch=11 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1283: [users] login ok user=una id=1275120 principal=user:una#1275120
+1284: [login] submit kdf_ms=435 adduser_ms=0 on=render input_blocked_ms=435 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1285: [login] session open user=una
+1289: [users] logout epoch=12 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1295: :: LOGIN-SCREEN: window=no esc_kept=true wrong_kept=true opened=true passes_through=true logout=true back_after_logout=true second_login=true logins=4 close_box_refused=true close_route=refused reopened=true heals=1 ignition=true control=true -> PASS ::
+1303: [users] login ok user=una id=1275120 principal=user:una#1275120
+1304: [login] submit kdf_ms=429 adduser_ms=0 on=render input_blocked_ms=429 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1305: [login] session open user=una
+1315: [users] logout epoch=13 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1316: :: SCREENLOCK: user=una locked=1 windows_kept=0 wrong=ACCEPTED unlock=FAIL furniture_reignited=0 -> FAIL — ::
+1360: [login] submit kdf_ms=0 adduser_ms=0 on=worker input_blocked_ms=0 kind=root masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+1384: [login] submit kdf_ms=437 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+1403: [users] login ok user=una id=1275120 principal=user:una#1275120
+1404: [login] submit kdf_ms=437 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+1405: [login] session open user=una
+1409: :: FIRSTBOOT-LOGIN: user=una screen_first=true root_wrong=refused wrong=refused opened=true desktop_bare=false -> FAIL — ::
+1415: [users] logout epoch=14 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1418: [users] login ok user=una id=1275120 principal=user:una#1275120
+1420: [users] logout epoch=15 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1433: [users] login ok user=una id=1275120 principal=user:una#1275120
+1434: [login] submit kdf_ms=441 adduser_ms=0 on=render input_blocked_ms=441 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1435: [login] session open user=una
+1439: [users] logout epoch=16 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1440: :: LOGOUT: alert_open=true alert_ok_closes=true session=true screen_back_empty=true relogin=true desktop_bare=true -> PASS ::
+1465: [users] login ok user=umg1 id=1275434 principal=user:umg1#1275434
+1483: [users] logout epoch=17 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1499: [users] login ok user=una id=1275120 principal=user:una#1275120
+1504: [users] logout epoch=19 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1512: [users] login ok user=hard1 id=1275435 principal=user:hard1#1275435
+1514: [users] logout epoch=20 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1541: [users] login ok user=una id=1275120 principal=user:una#1275120
+1543: [users] logout epoch=21 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1553: [users] logout epoch=22 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1596: [users] login ok user=una id=1275120 principal=user:una#1275120
+1600: [login] submit kdf_ms=443 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+1602: [login] session open user=una
+1608: [users] logout epoch=23 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1611: :: LOGIN-PRESS: win=1 at=(644,404) behind_named=true screen_down_routed=false screen_up=true up_at_window=true up_at_corner=true gone_after_logout=true logged_in=true after_login_routed=false -> FAIL — ::
+1717: [users] login ok user=una id=1275120 principal=user:una#1275120
+1718: [login] submit kdf_ms=443 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+1719: [login] session open user=una
+1725: [users] logout epoch=24 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1738: :: LOGIN-CONTROL: route=wc_click_route_at win=1 round_trip=true outside_consumed=true outside_quiet=true pw_press=true pw_focus=true nm_press=true nm_focus=true rows=2 row_picked=true button_press=true opened=true logout=true screen_back=true back_press=true back_focus=true answered=14 swallowed=6 -> PASS ::
+1739: [users] logout epoch=25 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1749: [login] submit kdf_ms=439 adduser_ms=0 on=render input_blocked_ms=439 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1756: [users] login ok user=una id=1275120 principal=user:una#1275120
+1757: [login] submit kdf_ms=434 adduser_ms=0 on=render input_blocked_ms=434 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1758: [login] session open user=una
+1763: [users] logout epoch=26 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1774: [users] login ok user=una id=1275120 principal=user:una#1275120
+1775: [login] submit kdf_ms=435 adduser_ms=0 on=render input_blocked_ms=435 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1776: [login] session open user=una
+1780: [users] logout epoch=27 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
 1786: :: LOGIN-SCREEN: window=no esc_kept=true wrong_kept=true opened=true passes_through=true logout=true back_after_logout=true second_login=true logins=11 close_box_refused=true close_route=refused reopened=true heals=2 ignition=true control=true -> PASS ::
-1808: :: SCREENLOCK: user=una locked=1 windows_kept=0 wrong=ACCEPTED unlock=FAIL furniture_reignited=0 -> FAIL — ::
-# every FAIL name
-APPMENU2 BRIGHTKEYS CONSOLEPICK DESKTOPBUILT DESKTOPCRAFT DOCKGONE DOCKPIN DOCKPINS DOCKRUN FILEOPEN FIRSTBOOT-LOGIN FIXTURERETAIN FLIGHTRING GATESTEAL GLASSFIX2 HELPF1 HELPSEARCH HELPVERB I8042 INSTALLBARE LOGIN-ADDUSER LOGIN-BOOTROOT LOGIN-PRESS LOGIN-ROOTOUT LOGINFURN MACHINE-KEY-UNSET NOTELEMETRY OVERLAYS POWER-UI PREFS-FIXTURE PREFS-UNSET PREFS-UNSET-BUS PREFSCAP PUMPWEDGE REASK SCREENLOCK SCROLLVIEW SETTINGS SETTINGS-USERS SETTINGSFILES SETTINGSMAP SHIMMERIDLE STARTSCENE TESTF TEXTEDIT TEXTSCALE2 TRASHTOAST TSTE UNDOKEYS UNDOMOVE USERMGMT VEILCOST VERDICTS X86BIND
+1793: [users] login ok user=una id=1275120 principal=user:una#1275120
+1794: [login] submit kdf_ms=436 adduser_ms=0 on=render input_blocked_ms=436 kind=user masked_ms=0 masked_by=- on_cpu=5 pump_cpu=5
+1795: [login] session open user=una
+1805: [users] logout epoch=28 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+1806: :: SCREENLOCK: user=una locked=1 windows_kept=0 wrong=ACCEPTED unlock=FAIL furniture_reignited=0 -> FAIL — ::
+1810: :: LOGINFURN: reason=windows=1 first_owner=0x1 services=0 first_self= bare=12 prefill=none ::
+1812: :: LOGINFURN: at_login windows=1 login_items=0 services=0 console_prefill_lines=none ring_tail_lines=48 -> FAIL :: console=unopened (ring_tail_lines = what the console's prefill replays when it opens: the current boot's tail in the one ring)
+2283: :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=ok queue=ok rate=ok reserve=ok -> PASS ::
+2297: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+2704: :: TOASTCAP: dialogs=8 primary_max=1 return=ok esc=ok -> PASS ::
+3163: :: BEZEL: brightness=ok volume=ok mute=ok scale=shared -> PASS :: keys=1 slider_sync=1
+3174: :: DOCKGONE: -> SKIP :: reason=no-desktop (the furniture is built at login)
+4176: :: DOCKRUN: -> SKIP :: reason=no-desktop (the furniture is built at login)
+5172: :: PUMPWEDGE: age_ms=2059 last_step=root-pass holder=- rehome=none deaths=0 -> FAIL :: pump=16@cpu5 passes=2 wedges=2 bound_ms=2000 heap_holder=none heap_spin_ms=0
+5623: [users] login ok user=pawitu id=1275440 principal=user:pawitu#1275440
+5626: [users] logout epoch=29 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+5630: [users] login ok user=pawitu id=1275440 principal=user:pawitu#1275440
+5632: [users] logout epoch=30 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+5639: [users] login ok user=pawitu id=1275440 principal=user:pawitu#1275440
+5641: [users] logout epoch=31 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+5649: [users] login ok user=pawitu id=1275440 principal=user:pawitu#1275440
+5656: [users] logout epoch=32 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+5660: :: PATHAUTH: root=boot holes=0 refused=19 public_ok=8 public_bad=0 absent=6 served=[] -> PASS ::
+5749: :: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=1 refuse=ok guard=ok quiet=ok inflight=ok edge=ok leaked_kb=0 -> PASS ::
+5760: :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
+5768: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=c9b728049405d5b7cfaa36fdd3b7401ab8442e8aee548cfe5594e34c665e6ef4
+5769: [elessar] ready font=inter
+5893: [elessar] exit cause=hang uptime_ms=7530
+5898: [elessar] start n=2 delay_ms=0 path=/apps/ELESSAR.ELF sha256=c9b728049405d5b7cfaa36fdd3b7401ab8442e8aee548cfe5594e34c665e6ef4
+5901: [elessar] ready font=inter
+6086: :: PUMPWEDGE: age_ms=2239 last_step=net holder=- rehome=wedge(pump=210@cpu2) deaths=1 -> FAIL :: pump=210@cpu2 passes=1305 wedges=3 bound_ms=2000 heap_holder=none heap_spin_ms=0
+6137: [elessar] exit cause=fixture uptime_ms=14453
+6138: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2110 readback=72 wrong=0 words=102 gone=ok end=ok
+6143: [postbox] forgotten posts=10 waiting=0 reason=logout
+6144: [users] logout epoch=33 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6147: [dialog] ended title=Home folder set aside reason=logout
+6148: [dialog] ended title=Card in use reason=logout
+6259: [login] submit on=worker NO OUTCOME after 15000 ms — the form is released (INPUTSTALL M5)
+6347: [login] submit on=worker NO OUTCOME after 15000 ms — the form is released (INPUTSTALL M5)
+6454: [login] submit on=worker NO OUTCOME after 0 ms — the form is released (INPUTSTALL M5)
+6472: [login] submit n=10 kind=user came late -> dropped (the form had given up on it)
+6475: [login] submit kdf_ms=191 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6495: [users] login ok user=elother id=1275444 principal=user:elother#1275444
+6498: [login] submit kdf_ms=201 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6499: [login] session open user=elother
+6530: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=c9b728049405d5b7cfaa36fdd3b7401ab8442e8aee548cfe5594e34c665e6ef4
+6540: [elessar] ready font=inter
+6570: [facet] refuse path=/volumes/UNAOS SDHC4/HOME/elother/ELSTORED.PNG reason=pixel_core-unknown-format
+6606: [elessar] exit cause=logout uptime_ms=273
+6607: [postbox] forgotten posts=5 waiting=1 reason=logout
+6609: [users] logout epoch=34 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6611: [dialog] ended title=Storage read-only reason=logout
+6652: [prtscr] saved path=/home/elother/Desktop/SCREEN0.PNG bytes=164898 -> toast
+6672: [users] login ok user=una id=1275120 principal=user:una#1275120
+6673: [login] submit kdf_ms=476 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6674: [login] session open user=una
+6679: [postbox] forgotten posts=1 waiting=0 reason=another-person
+6696: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=c9b728049405d5b7cfaa36fdd3b7401ab8442e8aee548cfe5594e34c665e6ef4
+6703: [elessar] ready font=inter
+6737: [facet] refuse path=/volumes/UNAOS SDHC4/HOME/elother/ELSTORED.PNG reason=vfs-eacces
+6767: :: ELESSAR-LOGIN: slow=ok login=ok start=ok cards=ok logout=ok order=ok dialogs=ok shot=ok relogin=ok restart=ok kept=0 stored=ok -> PASS :: rows=0 posts=0 waiting=0 shot_of=Some(1275445)/1275445 opens=Some("pixel_core-unknown-format")/Some("vfs-eacces")
+6772: [elessar] test account elother deleted=1
+6774: :: DOCKGONE: vacates=0 paints=0 present=1 ends=2 ends_px=35620 -> PASS ::
+6793: :: DOCKRUN: tiles=8 running=1 pinned=7 raise=ok quit=ok menu_drawn=1 -> PASS ::
+# every FAIL name (none that the lane at 265d78dc3 did not have; DOCKGONE and DOCKRUN are gone from it)
+APPMENU2 BRIGHTKEYS CONSOLEPICK DESKTOPBUILT DESKTOPCRAFT DOCKPIN DOCKPINS FILEOPEN FIRSTBOOT-LOGIN FIXTURERETAIN FLIGHTRING GATESTEAL GLASSFIX2 HELPF1 HELPSEARCH HELPVERB I8042 INSTALLBARE LOGIN-ADDUSER LOGIN-BOOTROOT LOGIN-PRESS LOGIN-ROOTOUT LOGINFURN MACHINE-KEY-UNSET NOTELEMETRY OVERLAYS POWER-UI PREFS-FIXTURE PREFS-UNSET PREFS-UNSET-BUS PREFSCAP PUMPWEDGE REASK SCREENLOCK SCROLLVIEW SETTINGS SETTINGS-USERS SETTINGSFILES SETTINGSMAP SHIMMERIDLE STARTSCENE TESTF TEXTEDIT TEXTSCALE2 TRASHTOAST TSTE UNDOKEYS UNDOMOVE USERMGMT VEILCOST VERDICTS X86BIND

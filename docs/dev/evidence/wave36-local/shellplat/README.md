@@ -2,10 +2,10 @@
 
 | file | what it is |
 |---|---|
-| x86.txt | the x86 login lane after the review of ced2eab78 (265d78dc3): a real login, start, Log Out, second login |
+| x86.txt | the x86 login lane after the review of d20f456d0 (245dcf9a7): a slow submit, one person's login, start, Log Out, another person's login |
 | x86-base.txt | the lane at 1077e7560, ead218435 and 4f0fa5173 (before the review): every FAIL name of base and tip, and how far each is explained |
-| pi.txt | the Pi image at 265d78dc3, booted by hand in raspi4b, its FAIL lines and its deepest kernel stacks |
-| gored.txt | eight kernels with one mutation each (after the review), the three with several (before it), the pin gate, and the fields never seen red |
+| pi.txt | the Pi image at 245dcf9a7, booted by hand in raspi4b, its FAIL lines and its deepest kernel stacks |
+| gored.txt | three x86 kernels after the review of d20f456d0, eight kernels with one mutation each (after the first review), the three with several (before it), the pin gate, and the fields never seen red |
 | typecheck.txt | rc and feature list of the thirteen sets; host tests |
 
 Runs before the tip that failed and what they led to: e90202950 on the Pi (the postbox leg panicked: it read a queue it held),
@@ -26,6 +26,14 @@ masked by a UDP receive: QUEUE), and LOGINFURN: it counts LOGIN-PRESS's own 64x6
 land. Green now and red there: LOGIN-SCREEN, LOGIN-CONTROL, LOGOUT, BEZEL, TOASTCAP, BIGWIN. LOGIN-PRESS, SCREENLOCK and
 FIRSTBOOT-LOGIN get past the sign-in now and fail further on; SCREENLOCK's `wrong=ACCEPTED` is its label for "not refused as
 expected": its Tab reaches the power row, so no password was submitted at all.
+
+After the review of d20f456d0 four x86 lanes and one Pi boot ran (the budget): kernels a, b and c of gored.txt and the clean lane.
+Kernel b gave no result: the lane stopped at a deadlock between the usb-pump and a ring-3 UDP receive on one core (QUEUE; not this
+job's code), so its two mutations shared kernel c with two more. The clean lane can meet the same deadlock; it did not. Lane a also
+showed DOCKRUN `quit=no`, a card opening in the closed window's row: the test's order, cured in 245dcf9a7. FAIL names of the clean
+lane: none that 265d78dc3 did not have, DOCKGONE and DOCKRUN gone.
+The Pi boot: ELESSAR, POSTBOX and LAYERS PASS; one FAIL that 265d78dc3 did not have, MEMROOM `elf=`: its leg counts the whole pool and
+the desktop program's card opened inside it (QUEUE).
 
 ## Departures from DESIGN.md and CONDITIONS-R3.md
 
@@ -58,3 +66,6 @@ expected": its Tab reaches the power row, so no password was submitted at all.
 23. After the review: `[notify] show` and `[bezel] show` do not carry the old `focus=`, `src=` and `by=` fields, which the program
     cannot know; `[notify] switch from=center to=` is printed by the kernel's `layers.rs`.
 24. After the review: review items 9 and 11 are one commit (83d915ca9): the restored behaviour lives in the code that moved.
+25. After the review of d20f456d0: a password worker does not hand its session to the render task to open; it claims its submit's number
+    and opens it itself, so the slow opening stays off the render task. A submit that has claimed is waited for past the 15 s.
+26. After the review of d20f456d0: "Open Trash" is a QUEUE row (Quarry's own reads take an `Actor` on exec-quarryprincipal).

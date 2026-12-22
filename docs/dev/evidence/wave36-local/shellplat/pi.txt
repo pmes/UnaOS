@@ -1,248 +1,58 @@
-# The Pi image at the code tip 265d78dc3 (UNAOS_PIDESK UNAOS_QUARRY UNAOS_LOGIN UNAOS_WITNESS UNAOS_TESTS_AT_BOOT UNAOS_CENSUS), raspi4b by hand, 300 s wall, qemu rc=124 (the wall)
-935: [notify] action Undo app=asks title=Asks -> answered
-937: [notify] action Undo app=asks title=Asks -> answer-none(the program that asked has ended)
-938: :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=ok queue=ok rate=ok reserve=ok -> PASS ::
-947: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
-954: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=80bd84b653dffe6e7773020862e8ab222f88fea8b67656aaed8c7a371a9302a4
-955: [elessar] ready font=bitmap
-956: [elessar] test leg=holder ok=1
-957: [elessar] refused op=layer-input reason=locked
-958: [elessar] refused op=post-read reason=locked
-959: [elessar] refused op=post-act reason=locked
-960: [elessar] refused op=post-act reason=no-press
-961: [elessar] test leg=locked ok=1
-962: [notifypane] rules apps=0 dnd=0 dnd_window=0-0
-964: [elessar] test leg=refusals ok=1
-965: [notifypane] rules apps=0 dnd=0 dnd_window=0-0
-966: [postbox] filed seq=21 app=elfixture title=One
-968: [postbox] filed seq=22 app=elfixture title=Two
-969: [postbox] filed seq=23 app=elfixture title=Thr
-970: [postbox] filed seq=24 app=elfixture title=Fou
-971: [notifypane] rules apps=1 dnd=0 dnd_window=0-0
-975: [layer] open win=0 340x64 wm_id=3
-978: [layer] open win=1 340x64 wm_id=4
-980: [layer] open win=2 340x64 wm_id=5
-986: [notify] post app=elfixture title=One dnd=0 -> banner
-987: [notify] post app=elfixture title=Two dnd=0 -> banner
-988: [notify] post app=elfixture title=Thr dnd=0 -> banner
-989: [notify] post app=elfixture title=Fou dnd=0 -> banner
-990: [notify] queued title=Fou waiting=1
-991: [notify] show win=0 slot=0 app=elfixture title=Thr line=A line of the desktop program's test ms=5000
-992: [notify] show win=1 slot=1 app=elfixture title=Two line=A line of the desktop program's test ms=5000
-993: [notify] show win=2 slot=2 app=elfixture title=One line=A line of the desktop program's test ms=5000
-994: [elessar] test leg=stack ok=1
-1015: [elessar] test leg=readback ok=1
-1016: [elessar] test leg=words ok=1
-1017: [notify] action Open app=elfixture title=One -> answer-none(no-poster)
-1025: [layer] open win=2 340x64 wm_id=5
-1026: [notify] closed by=button title=One
-1027: [notify] show win=2 slot=0 app=elfixture title=Fou line=A line of the desktop program's test ms=5000
-1028: [elessar] test leg=press ok=1
-1201: :: EL0: window verbs — create/present/present_rows/move/close witness=0x7fffff surface=128x128 checksum=0xfabe809492cf2325 :: PASS ::
-1400: [notify] closed by=press title=Two
-1529: [notify] closed by=timeout title=Thr
-1530: [notify] toast close reason=timeout after_ms=5000
-1533: [notify] closed by=timeout title=Fou
-1534: [notify] toast close reason=timeout after_ms=5000
-1535: [layer] open win=0 360x460 wm_id=3
-1536: [notify] center open items=4 unread=3 apps=1 shown=4 by=clock
-1538: [notify] center close by=clock
-1539: [layer] open win=0 360x460 wm_id=3
-1540: [notify] center open items=4 unread=0 apps=1 shown=4 by=clock
-1542: [notify] center close by=outside
-1543: [elessar] test leg=center ok=1
-1545: [postbox] filed seq=25 app=elfixture title=Gap
-1546: [postbox] filed seq=26 app=elfixture title=Gap
-1583: [elessar] exit cause=hang uptime_ms=8073
-1669: [elessar] start n=2 delay_ms=0 path=/apps/ELESSAR.ELF sha256=80bd84b653dffe6e7773020862e8ab222f88fea8b67656aaed8c7a371a9302a4
-1686: [elessar] ready font=bitmap
-1687: [elessar] test leg=hang ok=1
-1688: [notifypane] rules apps=1 dnd=0 dnd_window=0-0
-1689: [notify] post app=elfixture title=One dnd=0 -> collected
-1690: [notify] post app=elfixture title=Two dnd=0 -> collected
-1691: [notify] post app=elfixture title=Thr dnd=0 -> collected
-1692: [notify] post app=elfixture title=Fou dnd=0 -> collected
-1693: [notify] post app=elfixture title=Gap dnd=0 -> collected
-1694: [notify] post app=elfixture title=Gap dnd=0 -> collected
-1705: [elessar] test leg=gap ok=1
-1706: [bezel] level kind=brightness level=12/16 src=readback sent=1
-1707: [layer] open win=0 200x200 wm_id=3
-1708: [bezel] show kind=brightness level=12/16 ms=1500 win=0
-1720: [elessar] test leg=bezel ok=1
-1723: [bezel] faded kind=brightness after_ms=1500
-1725: [elessar] test leg=alert ok=1
-1726: [notifypane] rules apps=2 dnd=0 dnd_window=0-0
-1727: [notifypane] rules apps=3 dnd=0 dnd_window=0-0
-1728: [notifypane] rules apps=4 dnd=0 dnd_window=0-0
-1729: [postbox] filed seq=27 app=eloff title=Rule
-1730: [notify] post app=eloff title=Rule dnd=0 -> blocked(allow=0)
-1732: [postbox] filed seq=28 app=elctr title=Rule
-1734: [notify] post app=elctr title=Rule dnd=0 -> collected
-1735: [postbox] filed seq=29 app=elmute title=Rule
-1736: [layer] open win=0 340x64 wm_id=3
-1747: [notify] post app=elmute title=Rule dnd=0 -> banner
-1748: [notify] show win=0 slot=0 app=elmute title=Rule line=a rule's post ms=5000
-1774: [notify] closed by=timeout title=Rule
-1775: [notify] toast close reason=timeout after_ms=11496
-1776: [notifypane] rules apps=4 dnd=1 dnd_window=0-0
-1777: [postbox] filed seq=30 app=eldnd title=Rule
-1778: [notifypane] rules apps=5 dnd=1 dnd_window=0-0
-1779: [notify] post app=eldnd title=Rule dnd=1 -> collected
-1780: [notifypane] rules apps=5 dnd=0 dnd_window=0-0
-1781: [elessar] test leg=rules ok=1
-1782: [elessar] test leg=hover ok=1
-1783: [notifypane] set notify.elsave.allow=false taken=1 saved=0
-1784: [notifypane] rules apps=6 dnd=0 dnd_window=0-0
-1785: [elessar] alert title=Choice not saved
-1786: [postbox] filed seq=31 app=elsave title=Rule
-1787: [notify] post app=elsave title=Rule dnd=0 -> blocked(allow=0)
-1788: [elessar] test leg=unsaved ok=1
-1791: [elessar] exit cause=fixture uptime_ms=14455
-1792: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2302 readback=72 wrong=0 words=74 gone=ok end=ok
-1798: [postbox] filed seq=32 app=system title=bg-user needs more memory
-1799: [postbox] filed seq=33 app=system title=bg-user needs more memory
-1800: [postbox] filed seq=34 app=system title=bg-user ran out of memory and cl
-1801: [postbox] filed seq=35 app=system title=bg-user ran out of memory and cl
-# every FAIL line
-1215: [wc-fv] focus-vis at (214,155) a=0xff2020 b=0x20ff20 stack=0x20ff20/true raise=0xff2020/true shell=0xf5f7fb/false reraise=0x20ff20/true -> FAIL
-1233: :: LOGINZ: modal_z=2147483683 rival_z=36 create_verdict=4 after_create=1 raised_modal_z=2147483683 raised_rival_z=37 after_raise=1 unpinned_rival_above=0 -> FAIL ::
-1264: [wc-i] reopen closed=6 reopened=6 survivor=7 both=false reopen=true survivor_px=false -> FAIL
-1324: [wc-iso] close-iso base_k=true base_f=false closed=1/true isolate=0x20c080/true forced=0xffffff/false table_visible=true refuse=0/true ctrls min=true zoom=true close=true
-1453: [clickroute] hit-test at (215,156) inside=true topmost=true raise=true outside=true miss=(2,2) hidden=true shell=skip bare=skip hit=false deliver=false wake=false corner=
-1618: :: WINRESIZE: zones=2 strip=true min=160x64 drags=0 clamped=0 drag=false clamp=false minstop=false aspect=false keys=true past=true cursor=fail cursor_shapes=10 -> FAIL :
-6855: :: RMDIR-UNAFS: native directory removal -> FAIL (mkdir=false file=false notempty=Err(NoSuchPath) child=false notdir=false root=false emptied=false denied=Err(NoSuchPath)
-# kernel stacks over 12000 of 16384 bytes (the program itself printed no peak in this boot)
-399: [u7stk] at=after:atr_boot_rebuild task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-483: [u7stk] at=after:u7_run task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-490: [u7stk] at=after:u8 task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-495: [u7stk] at=after:u9 task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-500: [u7stk] at=after:u10 task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-505: [u7stk] at=after:u10c task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-511: [u7stk] at=after:u10d task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-516: [u7stk] at=after:u11 task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-636: [u7stk] at=after:u11defer task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-646: [u7stk] at=after:u11reuse task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-657: [el0stkhw] task=93:bg-user len=16384 hw=13472 headroom=2912 loguard=0
-982: [u7stk] at=after:u11reap task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-1000: [u7stk] at=after:uowner task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-1006: [u7stk] at=after:f2_witness task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-1012: [u7stk] at=after:f3_witness task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-1014: [u7stk] at=after:k1_atr task=69:u7-launch sp=0x2adde40 low=0x2ad6000 top=0x2ade000 len=32768 used=448 hw=13168 headroom=19600
-1037: [el0stkhw] task=105:el0-k2own len=16384 hw=13168 headroom=3216 loguard=0
-1081: [el0stkhw] task=113:el0-fb len=16384 hw=12352 headroom=4032 loguard=0
-1153: [el0stkhw] task=116:shell-run len=32768 hw=13472 headroom=19296 loguard=0
-1199: [el0stkhw] task=120:el0-wcb len=16384 hw=13056 headroom=3328 loguard=0
-1581: [el0stkhw] task=98:bg-user len=16384 hw=14256 headroom=2128 loguard=0
-1796: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-1829: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-1986: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-2009: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-2157: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-2186: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-2336: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-2353: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-2497: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-2519: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-2675: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-2729: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-2867: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-2904: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-3035: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-3068: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-3205: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-3241: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-3373: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-3406: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-3527: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-3567: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-3679: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-3716: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-3835: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-3883: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-4007: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-4072: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-4192: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-4251: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-4355: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-4425: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-4532: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-4606: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-4710: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-4790: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-4881: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-4959: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-5051: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-5135: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-5230: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-5319: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-5404: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-5494: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-5583: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-5662: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-5750: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-5832: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-5993: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-6306: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-6442: [el0stkhw] task=172:bg-user len=16384 hw=13480 headroom=2904 loguard=0
-6454: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-6643: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-6769: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-6990: [el0stkhw] task=173:el0-midden len=16384 hw=13968 headroom=2416 loguard=0
-6994: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-7156: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-7445: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-7582: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-7908: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-8030: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-8353: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-8472: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-8783: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-8892: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-9248: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-9336: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-9688: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-9777: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-10184: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-10285: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-10700: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-10803: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-11201: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-11284: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-11749: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-11802: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-12295: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-12326: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-12778: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-12804: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-13213: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-13242: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-13672: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-13699: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-14170: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-14172: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-14645: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-14649: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-15121: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-15126: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-15602: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-15631: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-16150: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-16183: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-16671: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-16728: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-17183: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-17241: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-17681: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-17722: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-18175: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-18250: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-18702: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-18809: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-19204: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-19286: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-19653: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
-19760: [u7stk] at=render:pass task=97:render sp=0x2ab1470 low=0x2aaa400 top=0x2ab2400 len=32768 used=3984 hw=14944 headroom=17824
-20131: [u7stk] at=pumppath:pass task=96:input sp=0x256cab0 low=0x2565000 top=0x256d000 len=32768 used=1360 hw=13688 headroom=19080
+# The Pi image at the code tip 245dcf9a7 (UNAOS_PIDESK UNAOS_QUARRY UNAOS_LOGIN UNAOS_WITNESS UNAOS_TESTS_AT_BOOT UNAOS_CENSUS), raspi4b by hand, 300 s wall, qemu rc=124 (the wall)
+923: :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=ok queue=ok rate=ok reserve=ok -> PASS ::
+932: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+935: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=80bd84b653dffe6e7773020862e8ab222f88fea8b67656aaed8c7a371a9302a4
+943: [elessar] ready font=bitmap
+944: [elessar] test leg=holder ok=1
+946: [elessar] refused op=layer-input reason=locked
+947: [elessar] refused op=post-read reason=locked
+948: [elessar] refused op=post-act reason=locked
+949: [elessar] refused op=post-act reason=no-press
+950: [elessar] test leg=locked ok=1
+970: [elessar] test leg=refusals ok=1
+1000: [elessar] test leg=stack ok=1
+1017: [elessar] test leg=readback ok=1
+1018: [elessar] test leg=words ok=1
+1030: [elessar] test leg=press ok=1
+1527: [elessar] test leg=center ok=1
+1673: [elessar] exit cause=hang uptime_ms=7865
+1676: [elessar] start n=2 delay_ms=0 path=/apps/ELESSAR.ELF sha256=80bd84b653dffe6e7773020862e8ab222f88fea8b67656aaed8c7a371a9302a4
+1678: [elessar] ready font=bitmap
+1679: [elessar] test leg=hang ok=1
+1688: [elessar] test leg=gap ok=1
+1710: [elessar] test leg=bezel ok=1
+1714: [elessar] test leg=alert ok=1
+1763: [elessar] test leg=rules ok=1
+1764: [elessar] test leg=hover ok=1
+1767: [elessar] alert title=Choice not saved
+1770: [elessar] test leg=unsaved ok=1
+1773: [elessar] exit cause=fixture uptime_ms=14454
+1774: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2303 readback=72 wrong=0 words=74 gone=ok end=ok
+# every FAIL / fault line
+350: :: EL0 FAULT: task 'el0-wild-write' pid=48 KILLED — EC=0x24 ISS=0x4f ELR=0xe00044 FAR=0x0 ::
+354: :: EL0 FAULT: task 'el0-stack-exec' pid=50 KILLED — EC=0x20 ISS=0xf ELR=0xe03ff0 FAR=0xe03ff0 ::
+1207: [wc-fv] focus-vis at (214,155) a=0xff2020 b=0x20ff20 stack=0x20ff20/true raise=0xff2020/true shell=0xf5f7fb/false reraise=0x20ff20/true -> FAIL
+1224: :: LOGINZ: modal_z=2147483683 rival_z=36 create_verdict=4 after_create=1 raised_modal_z=2147483683 raised_rival_z=37 after_raise=1 unpinned_rival_above=0 -> FAIL ::
+1245: [wc-i] reopen closed=6 reopened=6 survivor=7 both=false reopen=true survivor_px=false -> FAIL
+1305: [wc-iso] close-iso base_k=true base_f=false closed=1/true isolate=0x20c080/true forced=0xffffff/false table_visible=true refuse=0/true ctrls min=true zoom=true close=true park=parked-visible/0x2d2b55/true restore=true/0x20c080/true uncover=true reaped=true -> FAIL owner_sibling_up=true
+1433: [clickroute] hit-test at (215,156) inside=true topmost=true raise=true outside=true miss=(2,2) hidden=true shell=skip bare=skip hit=false deliver=false wake=false corner=true close=true closereal=true -> FAIL hidden_owner=0xffffff03
+1597: :: WINRESIZE: zones=2 strip=true min=160x64 drags=0 clamped=0 drag=false clamp=false minstop=false aspect=false keys=true past=true cursor=fail cursor_shapes=10 -> FAIL ::
+1706: :: EL0 FAULT: task 'bg-user' pid=131 KILLED — EC=0x24 ISS=0x4f ELR=0x7840200014 FAR=0x0 ::
+5989: :: MEMROOM: cap=ok global=ok second=ok kdf=- read=- oom=ok elf=FAIL list=ok vol=fat:ok,unafs:ok query=ok kill=ok leaked_kb=0 drift=0 cards=4 pool=frames -> FAIL ::
+6941: :: RMDIR-UNAFS: native directory removal -> FAIL (mkdir=false file=false notempty=Err(NoSuchPath) child=false notdir=false root=false emptied=false denied=Err(NoSuchPath) survived=false removed=Err(NoSuchPath) gone=true durable=true) ::
+# deepest kernel stacks (peak bytes of length)
+u7stk u7-launch 32768 of 32768
+el0stkhw bg-user 14208 of 16384
+el0stkhw el0-midden 13872 of 16384
+el0stkhw el0-k2own 13072 of 16384
+el0stkhw el0-wcb 13056 of 16384
+el0stkhw el0-fb 12352 of 16384
+el0stkhw el0-stor2mv 11640 of 16384
+el0stkhw el0-u6bfile 10560 of 16384
+el0stkhw el0-u9write 10560 of 16384
+el0stkhw el0-u10grow 10560 of 16384
+el0stkhw el0-u10create 10560 of 16384
+el0stkhw el0-u10delete 10560 of 16384
 # an earlier boot, kernel 1 of gored.txt: the program killed after a neighbour's stack overran into its slab
 1503: [redzone] cpu=3 HIGH-GUARD entered task=98:bg-user — a NEIGHBOUR's overrun crossed into this stack's slab from ABOVE; the 512 B guard ABSORBED it, the parked frame is intact and this task IS resumed. The overflower names itself on its own [redzone] LOW-REDZONE line
 1504: :: EL0 FAULT: task 'bg-user' pid=98 KILLED — EC=0x20 ISS=0xf ELR=0x0 FAR=0x0 ::

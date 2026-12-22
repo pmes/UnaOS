@@ -34,5 +34,9 @@ Reading:
   second login landed, the desktop was built and all five passed. So the tip's code can pass them: whether the later login
   lands differs from run to run. None of the four clean tip runs had it, the base's one run did. Whether this branch made it
   rarer is NOT known; the mutations were not chosen to rule themselves out as the cause.
+- DOCKGONE and DOCKRUN, found after the review of d20f456d0: at the base LOGIN-PRESS and the fixtures after it read the form before the
+  password worker had answered and logged out; the late sign-in then opened a session nobody closed, and its desktop stood when the dock's
+  two ran. Since 6a28e55a2 the fixtures wait, and since 9a72f75e6 a given-up sign-in opens nothing. Both now say SKIP without a desktop
+  and run at the end of `tests elessar-login`, on one: PASS (x86.txt).
 - PUMPWEDGE's extra lines (root-pass, net): likely this job's fixtures, which run on the pump and wait there. Not isolated.
 - SOCK-2 failed in one tip run of four. Cause not known.
