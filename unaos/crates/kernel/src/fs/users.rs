@@ -4781,9 +4781,11 @@ static STOP_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::n
 /// `(uid, notice)`: what to tell whom.
 static STOPPED: Mutex<alloc::vec::Vec<(u32, &'static pathauth_core::Notice)>> = Mutex::new(alloc::vec::Vec::new());
 
-/// Called first by [`logout`].
+/// Called first by [`logout`]. The root session's jobs (uid 0, before the first login) end like anyone's (review R10); only
+/// with nobody logged in at all is there nothing to end.
 fn stop_jobs() {
-    let uid = { let s = SESSION_LOCAL.lock(); if s.1 == 0 { return } s.2 };
+    let named = { let s = SESSION_LOCAL.lock(); (s.1 != 0).then_some(s.2) };
+    let uid = match named { Some(u) => u, None if root_session() => 0, None => return };
     let (g, dl) = (crate::fs::pathauth::session_gen(), crate::arch::ms() + STOP_MS.load(core::sync::atomic::Ordering::Relaxed));
     let mut told: alloc::vec::Vec<&'static pathauth_core::Notice> = alloc::vec::Vec::new();
     #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))]
@@ -4814,13 +4816,14 @@ fn stop_jobs() {
     }
 }
 
-/// The login of the person whose job was ended says it, once.
+/// The login of the person whose job was ended says it, once. Nobody logs in as uid 0 again (root is locked), so what the
+/// root session's logout ended is told to the next person who logs in.
 pub fn stopped_say() {
     let uid = { let s = SESSION_LOCAL.lock(); if s.1 == 0 { return } s.2 };
     let mine: alloc::vec::Vec<&'static pathauth_core::Notice> = {
         let mut t = STOPPED.lock();
-        let m = t.iter().filter(|r| r.0 == uid).map(|r| r.1).collect();
-        t.retain(|r| r.0 != uid);
+        let m = t.iter().filter(|r| r.0 == uid || r.0 == 0).map(|r| r.1).collect();
+        t.retain(|r| r.0 != uid && r.0 != 0);
         m
     };
     for n in mine {
