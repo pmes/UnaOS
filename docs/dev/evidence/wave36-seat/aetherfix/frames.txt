@@ -1,0 +1,27 @@
+AETHER-FRAME-LIVE-VALUE (SR1740): what is typed or set in a control of a page inside a page is drawn.
+
+The cause: a nested document is painted from a copy of itself in an arena of its own, and every reader of live state asked "is this node
+in the page's arena?" and took no for "it has no state": js::control_value, js::option_selectedness, controls::file_names,
+canvas::element_bitmap, render focus_of, and in dom/select.rs the focus and form states.
+The cure: while a copy is laid out and painted, frames::original says which page node each copied node stands for, and those readers ask it.
+Nothing is written into the copy (its `value` attribute would make `[value]` match, which Chromium does not do). Writers are unchanged.
+
+Measured, each content shown as a page of its own and in a frame of the same size, driven the same way in both:
+                                                                                                          before     now
+  value, textarea, password, colour, checkbox, radio, select, canvas, focus ring and caret, a selection,
+  :focus, :checked, :indeterminate, :placeholder-shown, :invalid                                          15 differ  the same to the byte
+  a file input's file name (added with the cure; H3 is its red)                                           -          the same to the byte
+  every key of a typing run: three letters, Left, Backspace, Home, blur; in an input, a textarea, a form   differ     the same to the byte
+Chromium 158 (frames-chromium.py: 14 of the 15, not the radio button, and typed text, with the caret made invisible): page and frame are the
+same to the byte in all 15.
+
+The five conditions of the seat's MEASURE:
+1 a frame in a frame: a_frame_in_a_frame. Every copy is taken from the page's arena, whatever the depth, so one step finds the page's node.
+2 the map is cleared by Drop, on every way out: a_copy_stands_for_nothing_afterwards, a panic among them. A field taken out between two paints
+  and another put in its place: a_field_taken_out_leaves_nothing. The map is made from the live tree at every paint and never outlives it.
+3 no script-visible path is added. Read: js/mod.rs, js/controls.rs, js/window.rs, js/frames.rs, js/events.rs. frames::original answers only while a
+  copy is being painted, and no script runs then. What scripts could already see across frames was read for SR1741: leaks.txt.
+4 a caret blinking in the page lays out no frame's boxes; one in a frame lays out that document alone and damages that frame's box alone:
+  a_blinking_caret_paints_its_own_document (the other frame holds 200 paragraphs).
+5 go-reds H1 to H10 and H12, one or more a reader. H11 (the page's own focus taken for a frame's) changed nothing that shows: the list of
+  documents to paint again is then empty. It is not counted.

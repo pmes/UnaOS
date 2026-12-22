@@ -104,7 +104,12 @@ pub fn root_of(id: usize) -> usize {
 /// The shadow-including root is the main document (the top context's: where the page's own script
 /// elements run — a nested document's scripts run in its context's realm, `js/frames.rs`).
 pub fn in_main_document(id: usize) -> bool {
-    with_doc(|d| crate::dom::shadow::shadow_including_root(d, NodeId(id)).0) == main_doc()
+    root_document(id) == main_doc()
+}
+
+/// The node's shadow-including root: a document's node when it is in one.
+pub(crate) fn root_document(id: usize) -> usize {
+    with_doc(|d| crate::dom::shadow::shadow_including_root(d, NodeId(id)).0)
 }
 
 /// Connected: the shadow-including root is a document with a browsing context — the main document,

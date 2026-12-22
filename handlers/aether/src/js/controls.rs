@@ -2623,10 +2623,8 @@ fn file_names_reset() {
 /// `input.files`), in order; empty when none is set or `node` is not this page's (layout and tests also run over
 /// documents no script saw: `control_value`'s guard). Read by the render's file status before the `value` stand-in.
 pub fn file_names(node: &crate::dom::NodeRef) -> Vec<String> {
-    if !page(|p| super::is_page_node(p, node)) {
-        return Vec::new();
-    }
-    FILE_NAMES.with(|n| n.borrow().get(&node.id().0).cloned()).unwrap_or_default()
+    let Some(id) = super::state_id(node) else { return Vec::new() };
+    FILE_NAMES.with(|n| n.borrow().get(&id).cloned()).unwrap_or_default()
 }
 
 /// AETHERFILECHOSENJSFILES (SR706): a file input's `value` in the filename mode (HTML §4.10.5.4): `C:\fakepath\` and the

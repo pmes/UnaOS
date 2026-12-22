@@ -356,8 +356,8 @@ fn typed_after_a_sheet_came() {
     }
 }
 
-/// A field in an iframe always lays out: its document is cascaded on its own road, which keeps no record to ask. (That the
-/// frame's picture then lacks the typed text is older than this: its snapshot carries no live values, AETHER-FRAME-LIVE-VALUE.)
+/// A field in an iframe always lays out: its document is cascaded on its own road, which keeps no record to ask. (What the
+/// frame then shows is held in tests/frame_values.rs.)
 #[test]
 fn typed_in_a_frame() {
     let mut e = load(r#"<!doctype html><html><body><iframe id="i" srcdoc="<input id='f' placeholder='p'>"></iframe></body></html>"#, true);

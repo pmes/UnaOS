@@ -265,6 +265,9 @@ impl Element for El<'_> {
         if self.featureless() {
             return false;
         }
+        if let Some(is) = original_state(self, s) {
+            return is;
+        }
         match s {
             ElementState::Hover => is_hovered(self.doc, self.id),
             ElementState::Focus | ElementState::FocusVisible | ElementState::FocusWithin => {
@@ -323,6 +326,18 @@ fn is_hovered(doc: &Document, id: NodeId) -> bool {
         let h = h.borrow();
         h.0 != 0 && h.0 == doc as *const Document as usize && h.1.contains(&id)
     })
+}
+
+/// AETHER-FRAME-LIVE-VALUE (SR1740): a nested document is cascaded on a copy. The states a person or a script gives an
+/// element are the original's, asked there. The top layer (`:popover-open`, `:modal`, `:fullscreen`) is the page's alone.
+fn original_state(el: &El<'_>, s: ElementState) -> Option<bool> {
+    use ElementState as S;
+    if !matches!(s, S::Focus | S::FocusVisible | S::FocusWithin | S::Checked | S::Indeterminate | S::Valid | S::Invalid | S::InRange | S::OutOfRange | S::PlaceholderShown) {
+        return None;
+    }
+    let id = NodeId(crate::frames::original(el.doc, el.id.0)?);
+    let page = crate::js::PAGE.with(|p| p.try_borrow().ok()?.doc.clone())?;
+    Some(page.with_doc(|doc, _| El { doc, id, ..*el }.state(s)))
 }
 
 /// Is `doc` the page's own document (the arena the script lane's state — focus, the top layer — refers to)?
