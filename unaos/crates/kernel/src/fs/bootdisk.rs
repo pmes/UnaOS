@@ -1431,7 +1431,7 @@ pub fn bind(mt: &mut crate::fs::vfs::MountTable) {
     }
 
     let Some(found) = s.root.filter(crate::fs::mountcache::root_here) else { return }; // SR10302: another disk where the root was is not the root
-    bind_root(mt, found.source, keyheld_unafs(found.source), announce); #[cfg(feature = "sdwritefx")] sdwrite_fixture(mt, found.source); // SDWRITE (A60): the metal fixture, armed by UNAOS_SDWRITE=1, on the root this call just bound.
+    bind_root(mt, found.source, keyheld_unafs(found.source), announce); crate::fs::bootfat::arm_if_native(mt, found.source, announce); #[cfg(feature = "sdwritefx")] sdwrite_fixture(mt, found.source); // SDWRITE (A60): the metal fixture, armed by UNAOS_SDWRITE=1, on the root this call just bound.
     // CARDROOT (B123): `/volumes/data`, and it hangs HERE rather than inside [`bind_root`] for a
     // reason leg 6 states in its own words. `unafsroot_selftest` drives `bind_root` FOUR times at
     // HEAP-UP with a scratch table, on the premise that it is "table shape ONLY … touch no disk
@@ -1528,7 +1528,7 @@ pub(crate) fn bind_root(
 
     let boot = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src);
     let boot_rw = !boot.read_only();
-    mt.mount("/boot", alloc::boxed::Box::new(boot)); let native_root = crate::fs::rootdisk::apps_on_root(native_root); if !native_root { crate::fs::rootdisk::bind_lib(mt, src, announce); } else { crate::fs::bootfat::arm_on(src, announce); if announce { crate::fs::rootdisk::announce_native(src); } } // ROOTDISK2 (B401, R94): on a native root `/apps` and `/lib` are the UnaFS volume's own directories — no FAT mounts, no links
+    mt.mount("/boot", alloc::boxed::Box::new(boot)); let native_root = crate::fs::rootdisk::apps_on_root(native_root); if !native_root { crate::fs::rootdisk::bind_lib(mt, src, announce); } else { if announce { crate::fs::rootdisk::announce_native(src); } } // ROOTDISK2 (B401, R94): on a native root `/apps` and `/lib` are the UnaFS volume's own directories — no FAT mounts, no links
     if !native_root { mt.mount(
         "/apps",
         alloc::boxed::Box::new(
@@ -2078,10 +2078,10 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
             .unwrap_or_else(|_| String::from("-"));
         (name("/"), name("/boot"), name("/apps"), apps_root, mt.prefixes().len())
     };
-    let sp = shape("present");
+    let gate = crate::fs::bootfat::armed_for(); let sp = shape("present");
     let sa = shape("absent");
     let so = shape("present-on-other-handle");
-    let su = shape("unbuilt");
+    let su = shape("unbuilt"); let gate_kept = crate::fs::bootfat::armed_for() == gate; // BOOTFATLEAK (SR10302): a scratch table arms nothing
     // `FatBackend::rooted` stores the root in canonical `/`-led component form, so the expectation
     // is derived the same way from the same constant rather than compared to the bare name.
     let apps_root_want = alloc::format!("/{}", crate::fs::fat::APPS_DIR);
@@ -2091,7 +2091,7 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
     // ROOTDISK2 (B401, R94): an x86 native root carries `/apps` and `/lib` as its OWN directories — `/apps` resolves
     // on the native root and only `/` and `/boot` are mounted; aarch64's native root keeps the FAT program source.
     let native_owns = |s: &(String, String, String, String, usize)| s.1 == "boot" && s.2 == "native" && s.4 == 2;
-    let leg6 = sp.0 == ROOT_WHEN_PRESENT
+    let leg6 = gate_kept && sp.0 == ROOT_WHEN_PRESENT
         && (if crate::fs::rootdisk::apps_on_root(sp.0 == "native") { native_owns(&sp) } else { fat_rooted(&sp) })
         && sa.0 == "boot"
         && fat_rooted(&sa)
@@ -2100,8 +2100,9 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
         && su.0 == "boot"
         && fat_rooted(&su);
     serial_println!(
-        ":: HOMESOIL: root rule present=/:{} /boot:{} /apps:{}@{} absent=/:{} other=/:{} unbuilt=/:{} \
+        ":: HOMESOIL: root rule gate_kept={} present=/:{} /boot:{} /apps:{}@{} absent=/:{} other=/:{} unbuilt=/:{} \
          mounts={} :: {} ::",
+        gate_kept,
         sp.0,
         sp.1,
         sp.2,
