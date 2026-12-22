@@ -167,8 +167,8 @@ pub fn heap_busy() -> bool {
 // leaves `used` where it found it and the cost unseen). [`high_note`] runs on every granted allocation, inside the heap
 // lock, so a plain load/compare/store is serialised by that lock (no locked RMW on the hot path); [`heap_high_reset`]
 // takes the same lock to open a window at the current `used`. Frees do not lower it: it is a high-water, read by
-// [`heap_high`]. The desktop family only (the one reader is `video::desktopbuild`): a build without the desktop links
-// none of it, and the alloc line above compiles as it did. At the tail: no line above moves.
+// [`heap_high`]. Two readers: `video::desktopbuild` and `tests memroom`, so it is built wherever that
+// module is (the cfg below); elsewhere the alloc line above compiles as it did. At the tail: no line above moves.
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 static HEAP_HIGH: AtomicUsize = AtomicUsize::new(0);
 
