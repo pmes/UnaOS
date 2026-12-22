@@ -47,7 +47,7 @@ pub fn service() {
             OWED.store(false, Ordering::Release);
             return;
         }
-        Err(_) => return, // no `/` in this table (the root's bind was refused for now, MASKEDBIND SR10296): ask again next pass
+        Err(_) => return, // no `/` in this table (the root's bind was refused for now, MASKEDBIND SR10299): ask again next pass
     }
     if !STARTED.swap(true, Ordering::AcqRel) {
         match crate::fs::unafs::with_unafs_read(|fs| fs.name_index_ready()) {

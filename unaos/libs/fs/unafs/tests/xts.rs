@@ -220,7 +220,7 @@ fn cipher_shape() {
     drop(slot);
 }
 
-/// MASKEDBIND (SR10296): a reload keeps the cipher the device carries — no key, no password — and reads block 0 in the clear.
+/// MASKEDBIND (SR10299): a reload keeps the cipher the device carries — no key, no password — and reads block 0 in the clear.
 #[test]
 fn a_reload_of_a_ciphered_volume_needs_no_key() {
     let w1 = witness("one");

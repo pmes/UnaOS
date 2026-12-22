@@ -9125,7 +9125,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
     // F3-M3: the descriptor is fully bound to the (still-live-under-this-lock) file — the sequence the
     // namespace lock protects is complete. The handle install below touches only per-task handle state.
     drop(ns);
-    // MASKEDBIND (SR10296): a NEW private root file of a named owner gets its durable owner row HERE, before any handle
+    // MASKEDBIND (SR10299): a NEW private root file of a named owner gets its durable owner row HERE, before any handle
     // names it. A row that cannot be written undoes the create: kept, the file would be public after the next boot.
     // (Before this the persist ran last and its result was thrown away.) `vol` with a `/`: see DIRNS below.
     if created && asid != 0 && mode & O_PUBLIC == 0 && caller_ppid.kind != PRIN_NONE && !vol.contains('/') {
@@ -9161,7 +9161,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
     handle_set(asid, h, file_id);
     // K1 M2.3 / K6 M3: WRITE-THROUGH persist of a NEW private file owned by a NAMED principal, so ownership
     // SURVIVES REBOOT — onto the NATIVE unafs attribute volume. It now runs ABOVE, before the handle install and outside
-    // the namespace lock (K5B), and a failure undoes the create (MASKEDBIND, SR10296).
+    // the namespace lock (K5B), and a failure undoes the create (MASKEDBIND, SR10299).
     // DIRNS: a PATH-opened file is not persisted by name, and the guard is now unconditional (it was
     // knob-on-only because the path open was). The native ACL rebuild key is an 8.3 ROOT name
     // (`native_persist_create` / `atr_rebuild_into_owned`), so persisting `HOME/UNA/NOTES.TXT` under
@@ -9521,7 +9521,7 @@ fn sys_fgrant(file_handle: u64, child_handle: u64, rights: u64) -> i64 {
     // IN-RAM read inside native_persist_grants, so an anonymous owner (the whole battery) does ZERO disk
     // I/O here and the sys_fgrant path stays byte-identical — no mount of either volume.
     if rc == 0 {
-        // MASKEDBIND (SR10296): the change is in force, but a caller must hear that it was not recorded: a NARROWED grant
+        // MASKEDBIND (SR10299): the change is in force, but a caller must hear that it was not recorded: a NARROWED grant
         // left wide on disk comes back wide at the next boot. The call can be repeated.
         return acl_rc(&native_persist_grants_r(dir_lba, dir_off));
     }
@@ -17811,7 +17811,7 @@ fn native_migrate_from_sidecar(fs: &crate::fs::fat::FatFs) -> usize {
 /// forged owner. Returns the number of rows installed.
 fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> usize {
     let mut installed = 0usize;
-    // MASKEDBIND (SR10296): an unread list means every owned file is public for this boot, so a busy disk is asked again.
+    // MASKEDBIND (SR10299): an unread list means every owned file is public for this boot, so a busy disk is asked again.
     let mut rows = crate::fs::unafs::native_acl_list_r();
     for _ in 0..4 {
         if !matches!(rows, Err(crate::fs::unafs::MountError::Busy)) {
@@ -17901,7 +17901,7 @@ fn native_persist_create(
     native_persist_create_r(name, first_cluster, dir_lba, dir_off, owner_ppid).unwrap_or(false)
 }
 
-/// The errno of a durable owner-row write (MASKEDBIND, SR10296): `0` = written, or no volume exists to hold one (the
+/// The errno of a durable owner-row write (MASKEDBIND, SR10299): `0` = written, or no volume exists to hold one (the
 /// in-RAM row is all this machine has); `-EAGAIN` = refused for now, nothing changed; `-EIO` = failed.
 fn acl_rc(r: &Result<bool, crate::fs::unafs::MountError>) -> i64 {
     use crate::fs::unafs::MountError;
@@ -23106,7 +23106,7 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
         Err(_) => return EIO,
     }
     drop(ns);
-    // Re-bind the persisted NAME after the ns drop (K5B). A public file: nothing persisted. MASKEDBIND (SR10296): a
+    // Re-bind the persisted NAME after the ns drop (K5B). A public file: nothing persisted. MASKEDBIND (SR10299): a
     // failure takes the rename back, so name and row still agree, and the caller hears it. Only if the name cannot go
     // back is the stale row cleared, so that no later file of the old name adopts it (K1-F2).
     if owner_ppid.kind != PRIN_NONE {

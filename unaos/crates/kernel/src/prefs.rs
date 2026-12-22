@@ -1300,7 +1300,7 @@ fn store_mt() -> crate::fs::vfs::MountTable {
         if matches!(crate::fs::bootdisk::locate(), crate::fs::bootdisk::Verdict::Bound(_)) {
             let p = path();
             let Ok(vol) = mt.volume_name(&p) else {
-                return mt; // no `/` in this table (the root's bind was refused for now, MASKEDBIND SR10296): decide on a later one
+                return mt; // no `/` in this table (the root's bind was refused for now, MASKEDBIND SR10299): decide on a later one
             };
             let native = vol == "native";
             let alone = mt.prefixes().iter().filter(|q| **q != "/").all(|q| !(p == *q || (p.starts_with(*q) && p.as_bytes().get(q.len()) == Some(&b'/'))));
