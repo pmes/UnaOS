@@ -111,9 +111,9 @@ pub mod key {
     pub const QUARRY_FAVORITES: &str = "quarry.favorites"; pub const A11Y_REDUCE_MOTION: &str = "accessibility.reduce_motion"; pub const A11Y_INCREASE_CONTRAST: &str = "accessibility.increase_contrast"; pub const A11Y_CURSOR_SIZE: &str = "accessibility.cursor_size"; pub const A11Y_TEXT_SIZE: &str = "accessibility.text_size"; pub const LOOK: &str = "look"; pub const NOTIFY_DND: &str = "notify.dnd"; pub const NOTIFY_DND_FROM: &str = "notify.dnd_from"; pub const NOTIFY_DND_UNTIL: &str = "notify.dnd_until"; pub const PRIVACY_REMEMBER: &str = "privacy.remember"; pub const LOCALE_TZ: &str = "locale.tz"; pub const LOCALE_REGION: &str = "locale.region"; pub const LOCALE_FIRST_DAY: &str = "locale.first_day"; pub const ALL: [&str; 49] = [BRIGHTNESS, IDLE_MIN, WALLPAPER, VOLUME, MUTE, POINTER, LOWBAT_PCT, DOCK_PINS, SETTINGS_TAB, FONT, FONT_SIZE, LOGIN_ITEMS, DISPLAY_MODE, DOCK_POSITION, DOCK_AUTOHIDE, APPEARANCE_MODE, APPEARANCE_ACCENT, APPEARANCE_HIGHLIGHT, TP_SPEED, TP_TAP, TP_NATURAL, TP_SECONDARY, TP_THREE_DRAG, QUARRY_FAVORITES, A11Y_REDUCE_MOTION, A11Y_INCREASE_CONTRAST, A11Y_CURSOR_SIZE, A11Y_TEXT_SIZE, LOOK, NOTIFY_DND, NOTIFY_DND_FROM, NOTIFY_DND_UNTIL, PRIVACY_REMEMBER, LOCALE_TZ, LOCALE_REGION, LOCALE_FIRST_DAY, A11Y_CVD, A11Y_INVERT, A11Y_ZOOM, A11Y_ZOOM_FOLLOW, A11Y_SHOW_PERF, LOCK_AFTER_IDLE_MIN, LOCK_ON_LID, LOCK_ON_SLEEP, KBD_LAYOUT, KBD_COMPOSE, AUDIO_OUTPUT, A11Y_SHIMMER, A11Y_REDUCE_TRANSPARENCY]; pub const AUDIO_OUTPUT: &str = "audio.output"; pub const KBD_LAYOUT: &str = "keyboard.layout"; pub const KBD_COMPOSE: &str = "keyboard.compose"; pub const A11Y_CVD: &str = "accessibility.cvd"; pub const A11Y_INVERT: &str = "accessibility.invert"; pub const A11Y_ZOOM: &str = "accessibility.zoom"; pub const A11Y_ZOOM_FOLLOW: &str = "accessibility.zoom_follow"; pub const A11Y_SHOW_PERF: &str = "accessibility.show_performance"; pub const LOCK_AFTER_IDLE_MIN: &str = "lock.after_idle_min"; pub const LOCK_ON_LID: &str = "lock.on_lid"; pub const LOCK_ON_SLEEP: &str = "lock.on_sleep"; pub const DISPLAY_ICC: &str = "display.icc"; pub const A11Y_SHIMMER: &str = "accessibility.shimmer"; pub const A11Y_REDUCE_TRANSPARENCY: &str = "accessibility.reduce_transparency"; // VEIL-REDUCE-ROW (rmbp-ledger B1128): A11Y_REDUCE_TRANSPARENCY, IN ALL since VEIL-REDUCE-FACE (rmbp-ledger B1134) gave it Settings > Accessibility row 1 (its check beside Increase contrast). DISPLAYICCFILE (rmbp-ledger B972): DISPLAY_ICC, the absolute path of an installed display profile `video::colour::latch` takes over the EDID, OUT of ALL until DISPLAY-ICC-FACE gives it a Settings row (ALL is the keys Settings rows; `settings::selftest_map` reds an unrowed one). TZLOCALE (B701): the three system.locale.* keys, Settings > Date & Time's rows. REASK (B681): PRIVACY_REMEMBER, Settings > Privacy's row (does a new answer get kept). SETTINGSMAP (B673): the keys Settings owns a row for (LOOK = prefs_core::appearance::LOOK_KEY, NOTIFY_* = notify/notifypane's, held equal by `tests settingsmap`) and ALL, the iterable table of every key here (LINE-NEUTRAL fold, code first). A11YPANE (B655): the Accessibility pane's four keys (LINE-NEUTRAL fold, code first: this file is lexed into every image)
 }
 
-static TREE: crate::sync::Mutex<PrefTree> = crate::sync::Mutex::new(PrefTree::new());
+static TREE: short::Mutex<PrefTree> = short::Mutex::new(PrefTree::new());
 /// The session user the tree was loaded for (`None` = never loaded; `Some("")` = no session).
-static LOADED_FOR: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
+static LOADED_FOR: short::Mutex<Option<String>> = short::Mutex::new(None);
 static LOADED_N: AtomicU32 = AtomicU32::new(0);
 static SAVED_N: AtomicU32 = AtomicU32::new(0);
 /// The file on disk was refused at load: saves are held so it is never overwritten.
@@ -130,7 +130,7 @@ pub(crate) fn user_name_in(buf: &mut [u8; WHO_BUF]) -> Option<&str> {
     #[cfg(feature = "login")]
     {
         let mut nm = [0u8; crate::fs::users::NAME_MAX];
-        let n = crate::fs::users::whoami(&mut nm)?.min(WHO_BUF);
+        let n = short::held(|| crate::fs::users::whoami(&mut nm))?.min(WHO_BUF);
         buf[..n].copy_from_slice(&nm[..n]);
         return core::str::from_utf8(&buf[..n]).ok();
     }
@@ -216,15 +216,15 @@ fn ensure_dirs(own: &Owner) {
 // ── SETTINGSFILES state ─────────────────────────────────────────────────────────────────────────
 
 /// Domains whose file refused at load: their saves are HELD so the user's file is never overwritten.
-static HELD_D: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+static HELD_D: short::Mutex<Vec<String>> = short::Mutex::new(Vec::new());
 /// Domains whose file is on the volume (at the last load / save) — the reset-on-delete watch list.
-static ON_DISK: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+static ON_DISK: short::Mutex<Vec<String>> = short::Mutex::new(Vec::new());
 /// Who made the write in flight when it was not the domain's own pane (the `pref` verb, the fixture).
-static BY: crate::sync::Mutex<Option<&'static str>> = crate::sync::Mutex::new(None);
+static BY: short::Mutex<Option<&'static str>> = short::Mutex::new(None);
 /// One save (or the delete watch) at a time: the swap's unlink window must not read as a user delete.
 static SAVE_LOCK: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 /// The programs' declared stanzas (`PrefDeclare`, `app.<name>.*`).
-static DECLARED: crate::sync::Mutex<prefs_core::declare::Registry> = crate::sync::Mutex::new(prefs_core::declare::Registry::new());
+static DECLARED: short::Mutex<prefs_core::declare::Registry> = short::Mutex::new(prefs_core::declare::Registry::new());
 /// The old single file was migrated at this boot.
 static MIGRATED: AtomicBool = AtomicBool::new(false);
 static WATCH_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -346,7 +346,7 @@ fn read_domain(own: &Owner, d: &str) -> Result<Option<PrefTree>, Refused> {
 /// Read every domain file into the tree (or migrate the old single file, once), then the private-store import.
 /// READSIDE11 (SR10256): every path is `own`'s, and nothing is taken when the open session is no longer `own` at the end
 /// (`false`; [`TREE`] and its [`OWNER`] stay as they were).
-/// A refused READ is asked once here: [`reread`] asks again, paced, and the desktop pass never waits twice.
+/// A refused READ is asked once here and ends the reading: [`reread`] asks again, paced, and the pass never waits twice.
 fn load_for(own: &Owner) -> bool {
     let mut damaged: Vec<Damaged> = Vec::new();
     let mut unread_v: Vec<String> = Vec::new();
@@ -360,7 +360,13 @@ fn load_for(own: &Owner) -> bool {
         held_v.push(String::from(HOLD_ALL));
         Vec::new()
     });
+    let mut stop = false; // READSIDE13 (SR10256): the first refused read ends the reading, the rest are unread too
     for d in listed {
+        if stop {
+            unread_v.push(d.clone());
+            held_v.push(d);
+            continue;
+        }
         match read_domain(own, &d) {
             Ok(Some(t)) => {
                 prefs_core::files::merge(&mut tree, &t);
@@ -372,6 +378,7 @@ fn load_for(own: &Owner) -> bool {
                     Refused::Read(p, e) => {
                         unreadable(p, e);
                         unread_v.push(d.clone());
+                        stop = true;
                     }
                     Refused::Parse(sum) => damaged.push(Damaged { d: d.clone(), sum: *sum, seen: None }),
                 }
@@ -484,14 +491,15 @@ pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { re
 
 /// The desktop service passes call this (settings, dock): the per-login load happens here, off the
 /// click paths — and the SETTINGSFILES delete watch, and REASK's (B681) owed decisions (persisted off the press route).
-pub fn service() { if SERVICING.swap(true, Ordering::AcqRel) { return; } SERVICE_MS.store(crate::arch::ms().max(1), Ordering::Release); service_pass(); SERVICING.store(false, Ordering::Release); } // READSIDE12 (SR10256): one pass at a time, stamped for [`tick`]
+pub fn service() { if defer_masked() { return; } service_now(); }
+fn service_now() { if SERVICING.swap(true, Ordering::AcqRel) { return; } SERVICE_MS.store(crate::arch::ms().max(1), Ordering::Release); service_pass(); SERVICING.store(false, Ordering::Release); } // READSIDE12 (SR10256): one pass at a time, stamped for [`tick`]
 fn service_pass() {
     ensure_loaded();
     if DECIDE_OWED.load(Ordering::Acquire) {
         let _ = decisions_flush();
     }
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))] latefix::arm();
-    reread_pass(); // READSIDE10 (SR10256): the paced re-read, the kept changes, the notice (file tail)
+    mirror_owed(); reread_pass(); // READSIDE10 (SR10256): the paced re-read, the kept changes, the notice (file tail)
     let now = crate::arch::ms();
     if now.saturating_sub(WATCH_MS.load(Ordering::Relaxed)) >= WATCH_EVERY_MS {
         WATCH_MS.store(now, Ordering::Relaxed);
@@ -528,7 +536,7 @@ fn watch_deleted() -> Vec<String> {
     let Some(_g) = SAVE_LOCK.try_lock() else { return Vec::new() };
     let Some(own) = OWNER.lock().clone() else { return Vec::new() }; // READSIDE11 (SR10256): the watch list is the tree's owner's, so its paths are too (was the open session's: another person's folder at a login)
     let mt = store_mt(); say_stat_once(&mt); // DONGLEBOOT (B658): the store's own volume, never a mount-table build per pass (LINE-NEUTRAL fold, code first)
-    let gone: Vec<String> = ON_DISK.lock().iter().filter(|d| matches!(mt.stat(&own.file(d)), Err(crate::fs::vfs::VfsError::NoSuchPath)) && matches!(mt.stat(&alloc::format!("{}.new", own.file(d))), Err(crate::fs::vfs::VfsError::NoSuchPath))).cloned().collect(); let mut cleared: Vec<(String, String)> = Vec::new(); // BUSYKERNEL (SR10235): deleted only when BOTH names are absent — an unreadable stat is not the user's delete. PREFSDELETED (B755): the keys a delete clears let mut cleared: Vec<(String, String)> = Vec::new(); // PREFSDELETED (B755): the keys a delete clears (LINE-NEUTRAL fold, code first)
+    let gone = gone_files(&mt, &own); let mut cleared: Vec<(String, String)> = Vec::new(); // BUSYKERNEL (SR10235): deleted only when BOTH names are absent — an unreadable stat is not the user's delete. PREFSDELETED (B755): the keys a delete clears let mut cleared: Vec<(String, String)> = Vec::new(); // PREFSDELETED (B755): the keys a delete clears (LINE-NEUTRAL fold, code first)
     let kept_g = KEPT.lock(); // KEPT: the tree and its owner stand still
     if OWNER.lock().as_ref() != Some(&own) {
         return Vec::new();
@@ -583,7 +591,7 @@ pub fn save_domain(d: &str) -> Result<usize, String> {
 /// ends during the write itself still gets its own values in its own file.
 fn save_domain_of(who: &str, d: &str) -> Result<usize, String> {
     let _ = admit(who, d)?;
-    let _g = SAVE_LOCK.lock();
+    let Some(_g) = save_turn() else { return Err(String::from(SAVING)) }; // READSIDE13 (SR10256): never an endless spin
     let (own, want) = admit(who, d)?; // again: SAVE_LOCK may have waited over another person's login
     let by = by_of(d);
     let text = prefs_core::files::render(d, &want, &now_iso(), &by, &doc_of);
@@ -730,7 +738,7 @@ impl prefs_core::wire::Persist for KernelPersist {
             Some(d) => {
                 let mut r = Err(String::from(MOVED));
                 for _ in 0..2 {
-                    match keep(&self.who, &d, &self.key.0, &self.key.1, self.val.as_ref()) {
+                    match keep(&self.who, &d, &self.key.0, &self.key.1, self.val.as_ref(), false) {
                         Keep::No => {}
                         k => {
                             self.away = matches!(k, Keep::Away);
@@ -738,6 +746,10 @@ impl prefs_core::wire::Persist for KernelPersist {
                         }
                     }
                     r = save_domain_of(&self.who, &d);
+                    // READSIDE13: another save holds the turn and cannot be waited out here: the pass saves this change.
+                    if matches!(&r, Err(e) if e == SAVING) && !matches!(keep(&self.who, &d, &self.key.0, &self.key.1, self.val.as_ref(), true), Keep::No) {
+                        return Ok(());
+                    }
                     if !matches!(&r, Err(e) if e == MOVED) {
                         break;
                     }
@@ -1583,7 +1595,7 @@ struct Queued {
 }
 
 /// Decisions given and not yet persisted, answered by [`decided`] at once.
-static DECIDE_Q: crate::sync::Mutex<Vec<Queued>> = crate::sync::Mutex::new(Vec::new());
+static DECIDE_Q: short::Mutex<Vec<Queued>> = short::Mutex::new(Vec::new());
 /// The queue holds a decision the store has not seen ([`service`] persists it).
 static DECIDE_OWED: AtomicBool = AtomicBool::new(false);
 /// A fixture's civil second (`0` = the live clock). CONSOLEFIX M1: a fixture never sets the live clock — `tests reask`
@@ -1775,7 +1787,7 @@ pub fn revoke(key: &str) -> bool {
     };
     let mut kp = KernelPersist::new(who, NS, key); // READSIDE11: the one write road (the tree's owner, the kept removal)
     let old = kp.with_tree(|t| t.remove(NS, key));
-    let kept = old.is_none() && kp.real == Some(true) && !matches!(keep(&kp.who, &prefs_core::files::domain_of(NS, key), NS, key, None), Keep::No);
+    let kept = old.is_none() && kp.real == Some(true) && !matches!(keep(&kp.who, &prefs_core::files::domain_of(NS, key), NS, key, None, false), Keep::No);
     if old.is_some() || kp.real == Some(false) {
         if kp.save().is_err() {
             kp.with_tree(|t| {
@@ -1851,7 +1863,7 @@ pub(crate) fn default_applied(ns: &str, k: &str) -> Option<prefs_core::schema::A
 fn post_changes(changes: &[(String, String, Option<prefs_core::schema::Applied>)]) -> usize {
     for (ns, k, a) in changes {
         #[cfg(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))]
-        crate::prefs_client::on_changed(ns, k, a.as_ref()); // the `changed()` cfg: no bus on this build, no frame
+        short::held(|| crate::prefs_client::on_changed(ns, k, a.as_ref())); // the `changed()` cfg: no bus on this build, no frame
         let _ = (ns, k, a); machine_mirror(ns, k, a.as_ref().map(|x| &x.value)); // VEIL-REDUCE-BOOT-STORE (rmbp-ledger B1140): a session switch catches the machine copy up (file tail). LINE-NEUTRAL append, code first
     }
     changes.len()
@@ -2021,7 +2033,7 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
     let d = prefs_core::files::domain_of(ns, k);
     let dir = alloc::format!("/{}", prefs_core::files::DIR);
     let p = alloc::format!("{}/{}", dir, d);
-    let _g = SAVE_LOCK.lock();
+    let Some(_g) = save_turn() else { MIRROR_OWED.store(true, Ordering::Release); return }; // READSIDE13: the pass mirrors it
     let mut t = match read_got(&p) {
         Ok(Some(b)) => match parse_said(&p, &b) {
             Ok(t) => t,
@@ -2101,7 +2113,7 @@ pub fn unset(ns: &str, k: &str) -> Result<bool, SetError> {
     let mut kp = KernelPersist::new(who, ns, k);
     let old = kp.with_tree(|t| t.remove(ns, k));
     if old.is_none() && kp.real == Some(true) {
-        if !matches!(keep(&kp.who, &prefs_core::files::domain_of(ns, k), ns, k, None), Keep::No) {
+        if !matches!(keep(&kp.who, &prefs_core::files::domain_of(ns, k), ns, k, None, false), Keep::No) {
             return Ok(true); // READSIDE10: its file is not read yet, so whether it holds the key is not known: the unset is kept
         }
         serial_println!("[prefs] unset {}.{} ok=1 was=unset", ns, k);
@@ -2815,7 +2827,7 @@ impl Owner {
         #[cfg(feature = "login")]
         let home = {
             let mut hb = [0u8; crate::fs::users::HOME_MAX];
-            let n = if user.is_empty() { None } else { crate::fs::users::home_of(user.as_bytes(), &mut hb) };
+            let n = if user.is_empty() { None } else { short::held(|| crate::fs::users::home_of(user.as_bytes(), &mut hb)) };
             n.and_then(|n| core::str::from_utf8(&hb[..n]).ok()).map(|h| String::from(h.trim_end_matches('/'))).unwrap_or_default()
         };
         #[cfg(not(feature = "login"))]
@@ -2837,7 +2849,7 @@ impl Owner {
 }
 
 /// Whom [`TREE`] (and `HELD_D`, `UNREAD`, `ON_DISK`, `DAMAGED`) was loaded for; `None` = no tree is loaded.
-static OWNER: crate::sync::Mutex<Option<Owner>> = crate::sync::Mutex::new(None);
+static OWNER: short::Mutex<Option<Owner>> = short::Mutex::new(None);
 /// A save's refusal when the loaded tree, the writer and the open session are not one person.
 const MOVED: &str = "held: another person's session is open";
 
@@ -2891,7 +2903,7 @@ struct Damaged {
 }
 
 /// READSIDE11 (SR10256, review C2): the damaged files of the loaded tree.
-static DAMAGED: crate::sync::Mutex<Vec<Damaged>> = crate::sync::Mutex::new(Vec::new());
+static DAMAGED: short::Mutex<Vec<Damaged>> = short::Mutex::new(Vec::new());
 
 /// FNV-1a.
 fn fingerprint(b: &[u8]) -> u64 {
@@ -2910,7 +2922,7 @@ fn damage_watch() {
     for x in list {
         let now = match read_got(&own.file(&x.d)) {
             Ok(b) => b.map(|b| fingerprint(&b)),
-            Err(_) => continue,
+            Err(_) => return, // READSIDE13: the device refused; the next pass asks again
         };
         let settled = now != Some(x.sum) && x.seen == Some(now);
         {
@@ -2972,12 +2984,12 @@ impl Drop for KeptHold {
 }
 
 /// The changes made while their file was not read.
-static KEPT: crate::sync::Mutex<Vec<Kept>> = crate::sync::Mutex::new(Vec::new());
+static KEPT: short::Mutex<Vec<Kept>> = short::Mutex::new(Vec::new());
 static KEPT_SEQ: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// More distinct keys than this are not kept: the save is refused and said.
 const KEPT_MAX: usize = 512;
 /// The held domains (or [`HOLD_ALL`]) whose cause is a refused READ: a subset of `HELD_D`.
-static UNREAD: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+static UNREAD: short::Mutex<Vec<String>> = short::Mutex::new(Vec::new());
 /// Something waits for [`reread`] (an unread file, or a kept change not saved yet): the service pass's one load.
 static REREAD_OWED: AtomicBool = AtomicBool::new(false);
 static REREADING: AtomicBool = AtomicBool::new(false);
@@ -2988,7 +3000,7 @@ const REREAD_MAX_MS: u64 = 8_000;
 /// The kept notice: 0 = not due, 1 = due, 2 = said for this hold.
 static KEPT_SAY: AtomicU32 = AtomicU32::new(0);
 /// The domain a save was refused for, until it is said; at most one notice a minute.
-static NOT_SAVED: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
+static NOT_SAVED: short::Mutex<Option<String>> = short::Mutex::new(None);
 static NOT_SAVED_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 fn unread(d: &str) -> bool {
@@ -3019,10 +3031,12 @@ enum Keep {
 
 /// Keep `who`'s change (`None` = an unset) when it cannot be saved yet. On [`Keep::No`] the tree is made to hold the change
 /// first (a re-read may have replaced it since the write).
-fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>) -> Keep {
+/// READSIDE13: `turn` = keep it whatever the domain's state: the save's turn was not to be had.
+fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>, turn: bool) -> Keep {
     let mut g = KEPT.lock();
     let away = !owner_is(who) || session_user() != who;
-    let wait = away || unread(d);
+    let not_read = unread(d);
+    let wait = away || not_read || turn;
     if wait {
         let old = g.iter().position(|e| e.user == who && e.ns == ns && e.k == k);
         if old.is_none() && g.len() >= KEPT_MAX {
@@ -3033,7 +3047,7 @@ fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>) -> Keep {
             Some(i) => g[i] = e,
             None => g.push(e),
         }
-        if away {
+        if away || !not_read {
             REREAD_OWED.store(true, Ordering::Release);
         } else {
             let _ = KEPT_SAY.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed);
@@ -3054,7 +3068,7 @@ fn keep(who: &str, d: &str, ns: &str, k: &str, v: Option<&PrefValue>) -> Keep {
         return Keep::Away;
     }
     if wait {
-        serial_println!("[prefs] kept {}.{} (settings/{} is not read yet)", ns, k, d);
+        serial_println!("[prefs] kept {}.{} (settings/{} {})", ns, k, d, if not_read { "is not read yet" } else { "is being saved: the next pass saves this" });
         return Keep::Unread;
     }
     Keep::No
@@ -3274,7 +3288,7 @@ fn notices() {
 /// One card (NOTIFY's stack); a build without the desktop has no screen to say it on, the serial lines stand alone there.
 fn notice(title: &[u8], line: &[u8]) -> bool {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    return crate::video::notify::post_full(b"system", title, line, b"", crate::video::notify::ACT_NONE, &[]);
+    return short::held(|| crate::video::notify::post_full(b"system", title, line, b"", crate::video::notify::ACT_NONE, &[]));
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     {
         let _ = (title, line);
@@ -3386,6 +3400,10 @@ static TICK_SAID: AtomicBool = AtomicBool::new(false);
 /// One pass if none ran for [`TICK_IDLE_MS`] (counted from the first tick while there was none).
 pub fn tick() {
     let last = SERVICE_MS.load(Ordering::Acquire);
+    if DUE.swap(false, Ordering::AcqRel) {
+        service_now();
+        return;
+    }
     if last == 0 {
         let _ = SERVICE_MS.compare_exchange(0, crate::arch::ms().max(1), Ordering::AcqRel, Ordering::Relaxed);
         return;
@@ -3396,15 +3414,11 @@ pub fn tick() {
     if !TICK_SAID.swap(true, Ordering::AcqRel) {
         serial_println!("[prefs] service from=own-pass last_ms={} (no desktop pass for {} ms)", last, TICK_IDLE_MS);
     }
-    // aarch64: masked, the shape of a path syscall there. The locks below are raw spins that a masked syscall and the
-    // higher-priority render task also take, so a holder must not be preempted on their core.
-    #[cfg(target_arch = "aarch64")]
-    crate::arch::without_interrupts(service);
-    #[cfg(not(target_arch = "aarch64"))]
-    service();
+    service_now(); // READSIDE13: never masked by this caller; the locks are [`short`]'s and [`save_turn`]'s
 }
 
 fn tick_task(_: usize) {
+    TICK_LIVE.store(true, Ordering::Release);
     loop {
         #[cfg(target_arch = "x86_64")]
         crate::arch::sched::sleep_ms(500);
@@ -3431,4 +3445,153 @@ pub fn tick_spawn(fallback: usize) {
     {
         let _ = crate::arch::sched::spawn_stack("prefs-tick", tick_task, 0, crate::arch::sched::CPU_AUTO, 64 * 1024);
     }
+}
+
+// ══════════ READSIDE13 (SR10256) — the pass runs with interrupts open ══════════
+//
+// On the Pi the pass above ran in ONE masked stretch, because a masked syscall or a higher-priority task that spun on one of
+// this file's locks while its holder was preempted on the same core would spin for ever. A slow card then held the core for as
+// long as the pass read. Now no lock of this file can be waited for that way, so the pass needs no mask:
+//  * the short locks ([`short::Mutex`]: everything but SAVE_LOCK, no I/O under any) hold off preemption while they are held;
+//  * SAVE_LOCK, held across I/O, is taken by a try with a bound ([`save_turn`]). A change that gets no turn is KEPT and the
+//    next pass saves it; a machine mirror that gets none is owed to the next pass ([`mirror_owed`]).
+// The two locks of others the pass takes for a moment (the users table, the notice queue, a subscriber's mailbox) are taken
+// inside [`short::held`].
+
+/// This file's short locks: a holder is never preempted, so nobody on its core can spin on it.
+mod short {
+    pub fn held<R>(f: impl FnOnce() -> R) -> R {
+        crate::arch::sched::preemptoff::scoped(f)
+    }
+
+    struct Off {
+        #[cfg(target_arch = "x86_64")]
+        h: Option<crate::arch::sched::preemptoff::Held>,
+        #[cfg(not(target_arch = "x86_64"))]
+        _h: crate::arch::sched::PreemptHold,
+    }
+
+    impl Off {
+        #[track_caller]
+        fn take() -> Off {
+            #[cfg(target_arch = "x86_64")]
+            return Off { h: Some(crate::arch::sched::preemptoff::hold()) };
+            #[cfg(not(target_arch = "x86_64"))]
+            return Off { _h: crate::arch::without_interrupts(crate::arch::sched::preempt_hold) };
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    impl Drop for Off {
+        fn drop(&mut self) {
+            if let Some(h) = self.h.take() {
+                crate::arch::sched::preemptoff::put(h);
+            }
+        }
+    }
+
+    pub struct Mutex<T>(crate::sync::Mutex<T>);
+
+    /// Fields drop in order: the lock first, then the hold.
+    pub struct Guard<'a, T> {
+        g: crate::sync::MutexGuard<'a, T>,
+        _off: Off,
+    }
+
+    impl<T> Mutex<T> {
+        #[track_caller]
+        pub const fn new(v: T) -> Self {
+            Mutex(crate::sync::Mutex::new(v))
+        }
+        #[track_caller]
+        pub fn lock(&self) -> Guard<'_, T> {
+            let off = Off::take();
+            Guard { g: self.0.lock(), _off: off }
+        }
+        #[track_caller]
+        pub fn try_lock(&self) -> Option<Guard<'_, T>> {
+            let off = Off::take();
+            self.0.try_lock().map(|g| Guard { g, _off: off })
+        }
+    }
+
+    impl<T> core::ops::Deref for Guard<'_, T> {
+        type Target = T;
+        fn deref(&self) -> &T {
+            &self.g
+        }
+    }
+
+    impl<T> core::ops::DerefMut for Guard<'_, T> {
+        fn deref_mut(&mut self) -> &mut T {
+            &mut self.g
+        }
+    }
+}
+
+/// A save's refusal when another save held the turn past the bound.
+const SAVING: &str = "busy: another save is running";
+/// How long a save waits for its turn: a caller whose core cannot run the holder meanwhile, and any other.
+const TURN_MASKED_MS: u64 = 20;
+const TURN_MS: u64 = 1_000;
+
+/// SAVE_LOCK, or `None` past the bound (the holder may be a task this very core preempted).
+fn save_turn() -> Option<crate::sync::MutexGuard<'static, ()>> {
+    let t0 = crate::arch::ms();
+    let bound = if crate::arch::irqs_masked() || crate::arch::sched::preemptoff::witness().0 { TURN_MASKED_MS } else { TURN_MS };
+    loop {
+        if let Some(g) = SAVE_LOCK.try_lock() {
+            return Some(g);
+        }
+        if crate::arch::ms().saturating_sub(t0) >= bound {
+            return None;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+/// The files of the watch list that are gone (the file and its `.new`). The first refused `stat` ends the look: the device is
+/// busy and the next pass asks again.
+fn gone_files(mt: &crate::fs::vfs::MountTable, own: &Owner) -> Vec<String> {
+    use crate::fs::vfs::VfsError::NoSuchPath;
+    let list = ON_DISK.lock().clone();
+    let mut gone = Vec::new();
+    for d in list {
+        match mt.stat(&own.file(&d)) {
+            Ok(_) => continue,
+            Err(NoSuchPath) => {}
+            Err(_) => break,
+        }
+        match mt.stat(&alloc::format!("{}.new", own.file(&d))) {
+            Ok(_) => {}
+            Err(NoSuchPath) => gone.push(d),
+            Err(_) => break,
+        }
+    }
+    gone
+}
+
+/// A machine mirror found no turn: every machine key is mirrored again from the tree by the next pass.
+static MIRROR_OWED: AtomicBool = AtomicBool::new(false);
+
+fn mirror_owed() {
+    if MIRROR_OWED.swap(false, Ordering::AcqRel) {
+        for k in MACHINE_KEYS {
+            machine_mirror(NS, k, get(NS, k).as_ref());
+        }
+    }
+}
+
+/// A masked caller asked for a pass: [`tick_task`] runs it at its next look (at most half a second).
+static DUE: AtomicBool = AtomicBool::new(false);
+static TICK_LIVE: AtomicBool = AtomicBool::new(false);
+
+/// aarch64: a pass asked for with interrupts masked (a strip press, inside a syscall) goes to the tick's task when there is
+/// one. x86's desktop pass runs unmasked and its reads are on a worker core already.
+fn defer_masked() -> bool {
+    let d = cfg!(target_arch = "aarch64") && crate::arch::irqs_masked() && TICK_LIVE.load(Ordering::Acquire);
+    if d {
+        DUE.store(true, Ordering::Release);
+    }
+    d
 }
