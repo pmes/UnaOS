@@ -104,16 +104,25 @@ pub fn postbox_selftest() {
     let (loud, quiet) = (count(b"pbnoisy"), count(b"pbquiet"));
     // An app named by its title's own words, and the queue's own bound.
     let named = pb::post(b"nobody knows this title", b"line\nsecond") && pb::fixture_take().first().is_some_and(|n| n.app() == b"system" && n.line() == b"line");
+    // A button's answer goes to the program that asked; one that has its slot since is told nothing.
+    let head = crate::video::dialog::headless(true);
+    let asks = pb::post_answer(b"Asks", b"line", b"Undo", 0x4242, 7, 0);
+    let answer = pb::fixture_take().pop().is_some_and(|mut n| {
+        let live = pb::run_action(&n);
+        pb::fixture_other_tenant(&mut n);
+        asks && live == "answered" && pb::run_action(&n).starts_with("answer-none")
+    });
+    crate::video::dialog::headless(head);
     let d0 = pb::dropped();
     let held = (0..pb::IQ + 1).filter(|_| pb::post(b"q", b"q")).count();
     let queue = held == pb::IQ && pb::dropped() == d0 + 1;
     pb::journal_restore(live);
     pb::fixture_hold_restore(inq);
     let w = |b: bool| if b { "ok" } else { "fail" };
-    let pass = posted && loud == 16 && quiet == 2 && read_first && then_oldest && named && queue;
+    let pass = posted && loud == 16 && quiet == 2 && read_first && then_oldest && named && answer && queue;
     serial_println!(
-        ":: POSTBOX: noisy={} quiet={} read_first={} then_oldest={} named={} queue={} -> {} ::",
-        loud, quiet, w(read_first), w(then_oldest), w(named), w(queue), if pass { "PASS" } else { "FAIL" }
+        ":: POSTBOX: noisy={} quiet={} read_first={} then_oldest={} named={} answer={} queue={} -> {} ::",
+        loud, quiet, w(read_first), w(then_oldest), w(named), w(answer), w(queue), if pass { "PASS" } else { "FAIL" }
     );
 }
 

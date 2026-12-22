@@ -23,7 +23,7 @@ pub const ACT_NONE: u8 = 0;
 pub const ACT_SHOW_LOG: u8 = 1;
 /// Open Quarry at the path in `arg` (a mounted volume).
 pub const ACT_OPEN_DIR: u8 = 2;
-/// A program's own action: `arg` = owner (8 bytes LE) + token (4 bytes LE) + button (1); answered on the dialog bus path.
+/// A program's own action: `arg` is [`answer_arg`]'s; answered on the dialog bus path, to the program that asked or to nobody.
 pub const ACT_ANSWER: u8 = 3;
 /// NOTIFYCENTER (B622): open the file at the path in `arg` in the image viewer (`facet::request_open`).
 pub const ACT_OPEN_FILE: u8 = 4;
@@ -161,7 +161,15 @@ pub fn post(title: &[u8], body: &[u8]) -> bool {
 /// REFUSALUI (B468): a notice that carries the bus poster's default button: pressing it answers `owner` with
 /// `INPUT_EV_DIALOG_ANSWER` (`token`, button `ix`).
 pub fn post_answer(title: &[u8], body: &[u8], label: &[u8], owner: u64, token: u8, ix: u8) -> bool {
-    enqueue(Note::make(b"", title, body, label, if label.is_empty() { ACT_NONE } else { ACT_ANSWER }, &answer_arg(owner, token, ix)))
+    enqueue(Note::make(b"", title, body, label, if label.is_empty() { ACT_NONE } else { ACT_ANSWER }, &answer_arg(owner, tenancy(owner), token, ix)))
+}
+
+/// Which program `owner` (a compositor owner key) is now: its slot's generation, which no later program in that slot has.
+pub fn tenancy(owner: u64) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::syscall::slot_gen((owner as usize).wrapping_sub(1));
+    #[cfg(target_arch = "aarch64")]
+    crate::arch::syscall::slot_gen(owner as usize)
 }
 
 /// DISKFULL (rmbp-ledger B699, BP-storage-18): the full-volume toast — `Disk full: <volume> - <n> MB free` (ASCII: a card
@@ -194,6 +202,12 @@ fn take_queue() -> Vec<Note> {
         n.set_app(app.as_bytes());
     }
     v
+}
+
+/// A fixture's stale answer: `n` as if the program that posted it had ended and another had its slot.
+#[cfg(feature = "witness")]
+pub fn fixture_other_tenant(n: &mut Note) {
+    n.arg[8] ^= 1;
 }
 
 /// Posts waiting (a fixture counts its own).
@@ -486,7 +500,7 @@ pub fn service() {
     if seq != 0 {
         let n = journal().v.iter().find(|n| n.seq == seq).copied();
         if let Some(n) = n.filter(|n| n.who == WHO.load(Ordering::Acquire)) {
-            run_action(&n);
+            let _ = run_action(&n);
         }
     }
     if BAR_STALE.swap(false, Ordering::AcqRel) {
@@ -612,8 +626,8 @@ pub fn display_service() {
 // ── what a post's button does ────────────────────────────────────────────────────────────────────────────
 
 /// Run `n`'s action (no journal lock held: undo writes the disk, Quarry takes its model, both repaint).
-pub fn run_action(n: &Note) {
-    let what: &str = match n.act {
+pub fn run_action(n: &Note) -> &'static str {
+    let what: &'static str = match n.act {
         #[cfg(all(target_arch = "x86_64", feature = "wc"))]
         ACT_SHOW_LOG => {
             super::panicscreen::show_log();
@@ -644,24 +658,23 @@ pub fn run_action(n: &Note) {
         _ => "none",
     };
     serial_println!("[notify] action {} app={} title={} -> {}", s(n.label()), s(n.app()), s(n.title()), what);
+    what
 }
 
-/// [`ACT_ANSWER`]'s `arg`: owner (8 LE) + token (4 LE) + button (1).
-fn answer_arg(owner: u64, token: u8, ix: u8) -> [u8; 13] {
-    let mut a = [0u8; 13];
+/// [`ACT_ANSWER`]'s `arg`: owner (8 LE) + its [`tenancy`] (8 LE) + token (1) + button (1).
+fn answer_arg(owner: u64, tenancy: u64, token: u8, ix: u8) -> [u8; 18] {
+    let mut a = [0u8; 18];
     a[..8].copy_from_slice(&owner.to_le_bytes());
-    a[8..12].copy_from_slice(&(token as u32).to_le_bytes());
-    a[12] = ix;
+    a[8..16].copy_from_slice(&tenancy.to_le_bytes());
+    (a[16], a[17]) = (token, ix);
     a
 }
 
 /// The card's button was pressed: the poster's answer goes down the dialog's own reply path.
 fn answer_poster(arg: &[u8]) -> &'static str {
-    let Some(o) = arg.get(..8).and_then(|b| <[u8; 8]>::try_from(b).ok()).filter(|_| arg.len() >= 13) else {
-        return "answer-none(no-poster)";
-    };
-    super::dialog::toast_answer(u64::from_le_bytes(o), arg[8], arg[12]);
-    "answered"
+    let Some(a) = arg.first_chunk::<18>() else { return "answer-none(no-poster)" };
+    let at = |k: usize| u64::from_le_bytes(core::array::from_fn(|i| a[k + i]));
+    if super::dialog::toast_answer(at(0), at(8), a[16], a[17]) { "answered" } else { "answer-none(the program that asked has ended)" }
 }
 
 // ── glass-launch provenance (`Program stopped` is a dialog only for a program launched from the glass) ──

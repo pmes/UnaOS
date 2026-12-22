@@ -88,6 +88,8 @@ pub struct Dlg {
     pub cancel: Option<u8>,
     /// The owner app's asid (`0` = free-standing, blocks nobody).
     pub owner: u64,
+    /// Which program `owner` was when it asked (`postbox::tenancy`): a later one in its slot is not answered.
+    tenancy: u64,
     /// SHEET: the owner window it slides from (`WIN_NONE` = free-standing).
     pub sheet_win: wm::WinId,
     /// The countdown (`0` = none): the default answers itself on expiry.
@@ -117,7 +119,7 @@ impl Dlg {
     /// A dialog with `message` and up to three `\n`-separated informative lines; buttons left to right, the
     /// LAST is the default.
     pub fn new(icon: Icon, title: &[u8], message: &[u8], info: &[u8], btn: &[&[u8]]) -> Dlg {
-        let mut d = Dlg { icon, msg: [0; ML], ml: 0, info: [[0; ML]; IL], il: [0; IL], bl: [[0; BL]; 3], bll: [0; 3], nb: 0, cancel: None, owner: 0, sheet_win: wm::WIN_NONE, countdown_s: 0, user: false, act: Act::None, ttl: [0; TL], tl: 0, screen: false };
+        let mut d = Dlg { icon, msg: [0; ML], ml: 0, info: [[0; ML]; IL], il: [0; IL], bl: [[0; BL]; 3], bll: [0; 3], nb: 0, cancel: None, owner: 0, tenancy: 0, sheet_win: wm::WIN_NONE, countdown_s: 0, user: false, act: Act::None, ttl: [0; TL], tl: 0, screen: false };
         let n = title.len().min(TL);
         for (i, &b) in title[..n].iter().enumerate() {
             d.ttl[i] = if (0x20..0x7f).contains(&b) { b } else { b'?' };
@@ -391,7 +393,9 @@ pub fn answer(a: Answer) {
             // SAFETY: only `Act::Hook` producers store here, always a valid `fn(bool)` cast to `usize`.
             if f != 0 { let h: fn(bool) = unsafe { core::mem::transmute::<usize, fn(bool)>(f) }; h(ok); }
         }
-        Act::Reply(token) => reply(d.owner, token, ix, word),
+        Act::Reply(token) => {
+            let _ = reply(d.owner, d.tenancy, token, ix, word);
+        }
         Act::EditClose => {
             serial_println!("[dialog] answer={} button={} title={}", word, core::str::from_utf8(d.btn(ix)).unwrap_or("?"), core::str::from_utf8(d.title()).unwrap_or("?"));
             crate::video::textedit::close_answer(ix);
@@ -767,6 +771,7 @@ pub fn bus_fulfil(verb: u8, owner: u64, body: &[u8]) -> i64 {
     }
     let mut d = Dlg::new(Icon::Caution, title, r.message, r.info, &r.buttons[..(r.nb.max(1) as usize)]);
     d.owner = owner;
+    d.tenancy = super::postbox::tenancy(owner);
     d.act = Act::Reply(r.token);
     if verb == una_abi::BUS_VERB_SHEET {
         d.sheet_win = front_of(owner);
@@ -784,8 +789,13 @@ fn front_of(owner: u64) -> wm::WinId {
 
 static REPLIED: AtomicU32 = AtomicU32::new(0);
 
-/// Deliver a bus dialog's answer to its poster's input ring (by identity, never to the focused slot).
-fn reply(owner: u64, token: u8, ix: u8, word: &str) {
+/// Deliver a bus dialog's answer to its poster's input ring (by identity, never to the focused slot). `false` = the program
+/// that asked has ended; whoever has its slot now is told nothing.
+fn reply(owner: u64, tenancy: u64, token: u8, ix: u8, word: &str) -> bool {
+    if super::postbox::tenancy(owner) != tenancy {
+        serial_println!("[dialog] answer={} button={} token={} owner={} refused=poster-ended", word, ix, token, owner);
+        return false;
+    }
     let ev = una_abi::dialog_answer_pack(token, ix);
     let user = owner != 0 && owner < wm::KERNEL_OWNER_BASE;
     #[cfg(target_arch = "x86_64")]
@@ -796,6 +806,7 @@ fn reply(owner: u64, token: u8, ix: u8, word: &str) {
     let delivered = { let _ = (user, ev); false };
     REPLIED.fetch_add(1, Ordering::Relaxed);
     serial_println!("[dialog] answer={} button={} token={} owner={} delivered={}", word, ix, token, owner, delivered as u8);
+    true
 }
 
 /// DIALOG2's model-only proof for `tests notice`: (errors routed to the dialog, information routed to the toast,
@@ -1059,8 +1070,8 @@ pub fn reask_forget() {
 
 /// NOTIFY's `ACT_ANSWER`: the TOAST verb's button was pressed — the poster gets `INPUT_EV_DIALOG_ANSWER` on its own
 /// ring (by identity, never the focused slot), exactly as an alert's answer.
-pub fn toast_answer(owner: u64, token: u8, ix: u8) {
-    reply(owner, token, ix, "ok");
+pub fn toast_answer(owner: u64, tenancy: u64, token: u8, ix: u8) -> bool {
+    reply(owner, tenancy, token, ix, "ok")
 }
 
 /// `tests refusalui` (R80: run only when asked; model-only, headless):
