@@ -625,3 +625,67 @@ Round 3 (3cf79efdd) measured PASS with these conditions; they bind the build and
 Runs (binding): the go-red test red at commit 1, then green; `cargo test --release -p unafs` once at the last commit;
 the named mutation ("the removal ignores the list") once; the selfdiag test of item 5 once; the kernel FILEVERSIONS
 leg (K1) once on its lane. No other mutations, no repeats.
+
+# BUILD (round 3 conditions as built, the seat's additions, review 6's places)
+
+Built on exec-unafsreplace, ee3215633 to b893f9da8 (the last code commit; line numbers are read there) plus the
+evidence commit. The public API is final at ae566be2e.
+
+## Conditions 1-11, where they are
+1. replace_fresh's charge (`replace_fresh_need`, fs.rs:3873): data + ROOM_MARGIN_REPLACE_FRESH + every spilled
+   attribute (`attr_spills`, the same encoder `create_file_with_attrs_inner` uses) + the new inode's extent spill (its
+   inline room after inline attributes, at worst one extent per data block) + the carried ring's store + the parent
+   directory's rewrite. `room_threshold_per_verb` sweeps a base with a 240-char-name directory at >= 0.9 of the
+   reserve; "no NoSpace after a landed permitted drop" holds there (asserted per run).
+2. The empty prefix with the op still short: `debug_assert!` (fs.rs:3380), NoSpace, nothing removed, no loop.
+3. SEAT: a chunked write (`chunk_span` split it) REFUSES a permit: only replace_data, replace_fresh and the unsplit
+   write_data (`whole`, fs.rs:3291) carry one. Round 3's "sized for the whole data.len()" for the split path is
+   DROPPED. Test: `split_write_refuses_a_permit`.
+4. `drop_versions` -> `DroppedVersions { map_change: i64, data_free_change: u64, removed }`; the negative map_change
+   case: `drop_versions_map_change_can_be_negative` (a snapshot pins the removed blocks).
+5. SEAT: selfdiag.rs:150-151 is the in-place form (truncate to 0 or create, then write_all_at), as x86 `path_write_as`;
+   `tests selfdiagtrunc` (selfdiag.rs tail) checks the object id, the owner and `grants:` rows and an untouched
+   `<path>.new`.
+6. SEAT: trash.rs:136 (the trash index) is NOT moved: the index file is used only on volumes with no object identity
+   (FAT), where nothing was masked, and a temp copy can fail on a full volume after the move already happened.
+7. What put_file_atomic costs the stores it now serves (bootwit :176/:192/:216, prefs :196, shell :572, panicscreen
+   :474, bthid :2489, export :314, quarry ops :1307): the whole new size is needed while the old file still exists
+   (`<path>.new` is written and read back first). On a full volume the old copy is KEPT and the store says nothing
+   beyond the `[fs] full` line and the toast. bootwit's boot.last unchanged means the next boot reuses its number
+   (its witness and diag file overwrite this boot's under the same n). put_file_atomic's swap is unlink then rename
+   (fs/vfs.rs:4044-4050): the old file's kept versions are released with it (place 4 below).
+8. C7/C8 (panicscreen): the panic marker (:397) stays put_file; boot.last (:474) is atomic. Read: heap_free
+   (panicscreen.rs:337) waits for the heap (budget hz/20) and LOCKREG's release_task (:354) frees the dying task's
+   locks first; the swap adds one format! and a 24-byte read-back, inside that budget.
+9. QUEUE: the two streaming writers (export.rs:289, shotmask.rs:414): row filed (QUEUE §3, UNAFSPERMIT-F1).
+10. The ring cap's push under a permit: counted in versions_dropped, never versions_permitted
+    (`replace_fresh_keeps_the_replaced_contents_as_newest`: carried entries keep their seq, the ledger row moves to
+    the new id). replace_fresh now KEEPS the replaced data blocks, so a volume that saves this way fills faster
+    (rustdoc on replace_fresh).
+11. `./arroyo check` ran once, on f9ffeaef3's tree (RUNS.md).
+
+## The seat's addition: permit_frees
+`permit_frees(&mut self, &RoomPermit) -> Result<PermitFrees, FileSystemError>` (fs.rs:3555), PermitFrees
+{ data_free_change, live, stale }. One function holds the arithmetic (`permit_freeable`, fs.rs:3519), called by the
+pre-check (`permit_prefix`, fs.rs:3502) and by permit_frees. The drop's own commit rewrites metadata copy-on-write;
+that nets to zero unless a snapshot pins the old metadata (then the drop frees less: DroppedVersions::map_change).
+
+## Review 6: every place a kept version is removed, and who says yes
+| place | site (HEAD) | this round |
+|---|---|---|
+| (1) room drop, every leg incl. the split op's fresh_hold leg (64e44bd3b fs.rs:3227 `own`) | nospace_room fs.rs:3353 | COVERED: removes only listed versions, only inside a permit |
+| (2) the 10 % bound (64e44bd3b versions.rs:444-448) | deleted | removes nothing; P2's :3525 is replace_data_once (corrected in R2-13) |
+| (3) the ring cap of 8 | version_keep versions.rs:432 | COUNTED (versions_dropped), NOT covered: QUEUE row UNAFSPERMIT-RINGCAP |
+| (4a) whole ring released with a replaced-fresh inode | replace_fresh_once -> versions_carry versions.rs:488 | COVERED: the ring is carried, nothing released |
+| (4b) whole ring released with an unlinked inode, and through put_file_atomic's unlink-then-rename | unlink fs.rs:4568 -> release_inode fs.rs:4625 -> versions_release versions.rs:512 | NOT counted, NOT covered: QUEUE row UNAFSPERMIT-UNLINKRING |
+| (5) restore_version | versions.rs:348 (keeps the replaced contents through version_keep) | the bound is gone; the ring cap as (3): QUEUE row UNAFSPERMIT-RESTORECAP |
+
+## Not done in this round
+- The seq rule's stale-seq test (a listed seq reused after the ring and the ledger moved) was not written; the rule
+  itself is in version_keep and stale pairs are skipped (`stale_pair_is_skipped`).
+- FINDING, the fresh charge is not tight. Measured on the review files' volume (512 blocks, a 6-block doc with one
+  6-block version; `replace_fresh_on_the_review_volume_never_drops_then_refuses`): the op itself fits from 7 free
+  blocks, its charge is 12. So a permit is refused, with nothing removed, on a volume up to 5 blocks (20 KiB) short of
+  the charge although the save would have fitted. The charge is taken before the drop, so it also counts the ring
+  entry the drop would remove, and it charges metadata against the room above the reserve although metadata may spend
+  the reserve. Kept as measured (it errs to "nothing removed"); a tighter charge needs its own measurement.
