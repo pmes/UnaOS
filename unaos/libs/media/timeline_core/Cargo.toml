@@ -37,3 +37,6 @@ oracle = []
 [dev-dependencies]
 # AUDIO-RUNS-BY-EDGE (LEDGER SR1449): the per-tick oracle compare, in this crate's tests only (never in a normal build).
 timeline_core = { path = ".", features = ["oracle"] }
+# STRIACUT (LEDGER SR10301): tests/kernel_fixtures.rs decodes the kernel Player's fixture reels (VP8, AV1). Test-only.
+vp8_core = { path = "../vp8_core" }
+av1_core = { path = "../av1_core" }
