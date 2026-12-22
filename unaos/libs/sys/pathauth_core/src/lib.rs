@@ -1258,8 +1258,8 @@ impl KeptNo {
             KeptNo::NoSuchAccount => "There is no account of that name.",
             KeptNo::HomeClosed => "The home folder of that account is closed.",
             KeptNo::Unfinished => "The move was not finished. Restart to finish it.",
-            KeptNo::Undone => "The files could not be moved. No account was made. Try again.",
-            KeptNo::AccountOnly => "The account was made, but the files were not moved. Use Give.",
+            KeptNo::Undone => "Nothing was moved and no account was made. Try again.",
+            KeptNo::AccountOnly => "The account was made without the files. Use Give for them.",
         }
     }
     pub fn reason(self) -> &'static str {
