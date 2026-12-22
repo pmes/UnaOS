@@ -1943,9 +1943,11 @@ fn ring_refused_words() {
 }
 
 /// The keyring words waiting for a desktop to be drawn on (`m_kib`; 0 = none).
+#[cfg(feature = "lumen")]
 static KEYRING_WORDS: AtomicU32 = AtomicU32::new(0);
 
 /// Post the waiting keyring words as one notice (called when the desktop is built, and at unlock). One line on the wire.
+#[cfg(feature = "lumen")]
 pub fn post_keyring_words() {
     let m = KEYRING_WORDS.swap(0, Ordering::AcqRel);
     if m == 0 {
