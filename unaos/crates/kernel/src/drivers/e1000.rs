@@ -1234,12 +1234,10 @@ pub fn service_net() {
     // hermetic slirp never connects in, so it prints an honest PENDING note and keeps listening cheaply.
     #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
     if nic_present() && ladder_armed() { crate::smolnet::witness_tick6(); } #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] crate::smolnet::service_poll(); // NETCLOCK (B335): the stack's idle service — one poll when smoltcp's `poll_delay` ran out or a frame waits, never per pass; LINE-NEUTRAL same-line append
-    // SOCK-8 (knob-on): the smoltcp DNS client — one-shot, resolves `pool.ntp.org` via the DHCP-provided
-    // DNS server (gateway fallback). Runs before the SNTP witness (which reuses the resolver). Same
-    // post-guard discipline (its UDP pump short-locks NET_DEVICE per ring op). Under slirp the resolve may
-    // succeed (10.0.2.3 forwards to the host); otherwise it prints the honest `no answer` note.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick_dns(); } // INPUTSTALL2 M3 (B388): inline only on the e1000; with no e1000 the ladder runs on `net-tick` ([`witness_ladder`]), never inside the usb-pump loop
+    // SOCK-8 (the DNS client's rung) is not here: `net-tick` runs it ([`witness_ladder`]) with or without an e1000. Its two
+    // questions wait 2 s when nobody answers, and this pass is the `usb-pump` loop, which also feeds the sound output and
+    // reads the keys: a 210 ms clip that opened just before the wait was called stalled, with no frame played (NETDEVLOCK
+    // SR10339, `PLAYCODEC` Opus, `[lag] stall … pump=net pump_ms=2022.4`).
     // SNTPDRV M3: the SNTP hang-off is RETIRED from this driver tick — a NIC driver only moves frames.
     // The client is driven by `crate::net_tick::service_tick()` from the scheduler's 5 s periodic hook
     // (main.rs, beside `emit_load_witness`), so changing the NIC (e1000 / USB Ethernet) cannot lose the clock.
@@ -1374,7 +1372,11 @@ pub fn tx_room() -> Option<bool> {
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn witness_ladder() {
     static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    if nic_present() || !ladder_armed() || !crate::boot::services_gate("net") {
+    if !ladder_armed() || !crate::boot::services_gate("net") {
+        return;
+    }
+    crate::smolnet::witness_tick_dns(); // the one rung an e1000 boot runs here too: its lookup, like the clock's, is no pump's wait
+    if nic_present() {
         return;
     }
     if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
@@ -1384,7 +1386,6 @@ pub fn witness_ladder() {
     crate::smolnet::witness_tick2();
     crate::smolnet::witness_tick3();
     crate::smolnet::witness_tick6();
-    crate::smolnet::witness_tick_dns();
 }
 
 /// INPUTSTALL2 M4 (rmbp-ledger B388, R80 — the seat's ruling): the SOCK ladder is a TEST, so it never runs at

@@ -2153,15 +2153,13 @@ fn lookup_open() -> Option<(Sock, u16)> {
 
 /// True once the SOCK-8 boot DNS witness has run (one-shot).
 static WITNESS_DNS_DONE: AtomicBool = AtomicBool::new(false);
-/// service_net call counter — settle past the SOCK-5 DHCP lease (so `dns_server()` sees the leased DNS) but
-/// before the SNTP witness, which reuses the resolver.
+/// `net-tick` passes (5 s each) since `tests sock` — settle past the SOCK-5 DHCP lease, so `dns_server()` sees the leased DNS.
 static WITNESS_DNS_TICKS: AtomicU32 = AtomicU32::new(0);
-/// Warm up past SOCK-6's witness (WARMUP 56) + the DHCP lease, and ahead of the SNTP witness (WARMUP 72).
-const WITNESS_DNS_WARMUP: u32 = 64;
+const WITNESS_DNS_WARMUP: u32 = 2;
 
 /// SOCK-8 boot DNS witness: knob-on, one-shot — resolve `pool.ntp.org` through the shared DNS client and
-/// emit the witness line. Runs on the BSP main loop from `service_net`, AFTER the NET_DEVICE guard drops
-/// (the UDP pump re-locks NET_DEVICE per ring op). Under hermetic slirp the resolve may SUCCEED (10.0.2.3
+/// emit the witness line. Runs on `net-tick` (`e1000::witness_ladder`), never in the usb-pump loop: the
+/// lookup sleeps up to 2 s. Under hermetic slirp the resolve may SUCCEED (10.0.2.3
 /// forwards to the host resolver) — captured as the live-resolve witness; if it times out, the honest
 /// `no answer` line prints instead. Either way the mission stays green. No-op once done / no NIC.
 pub fn witness_tick_dns() {
