@@ -87,3 +87,39 @@ Earlier in the kfault boot three programs faulted at EL0 and only they ended:
 :: EL0 FAULT: task 'el0-code-write' pid=49 KILLED — EC=0x24 ISS=0x4f ELR=0xa0005c FAR=0xa00058 ::
 :: EL0 FAULT: task 'el0-stack-exec' pid=50 KILLED — EC=0x20 ISS=0xf ELR=0xa03ff0 FAR=0xa03ff0 ::
 Not run: a core that does not stop in 100 ms, an SError or FIQ stop, a fault before percpu::init, virt, any Orin or bench Pi.
+
+== THE GUARDS ARMED. Code f8475abd9 (guards 32f7800ab, exec-maskedbind at 184362137). One run each, QEMU.
+
+Pi, 1920x1200, 75 s wall, no spec, typed `tests stackstop now`: a real overrun. The glass: stopscreen-overrun-1920x1200.png.
+[stack] guards armed cpu=1 holes=122 want=122 neighbours=1 regime=el1 page=4096        (and cpu=2, cpu=3)
+[stack] stackstop: running into 0xc8e000
+[stack] OVERFLOW task=sg-scratch:181 stack=0xc8fe00..0xc93e00 size=16384 fault=0xc8ef38 pc=0x46df10 depth=20168 via=sync cpu=1 stopped=3/3 -> machine stopped
+UnaOS stopped.
+The kernel task "sg-scratch" ran past the end of its stack.
+Turn the power off and on to start again.
+
+Pi, the same, typed `tests kfault now`: stopscreen-kfault-1920x1200.png (replaces the one of 5df112cb7).
+[stop] cause=fault cpu=1 stopped=3/3 -> machine stopped
+ESR=0x96000004 (EC=0x25)  ELR=0x32f980  FAR=0x800000000000
+
+Pi, ./arroyo kernel8-test 300: full wall, rc=1, 132 of 136 required, 18 forbidden hits.
+:: STACKGUARD: cores=4 good=4 roots=8 want=122 -> PASS ::
+:: STACKEMERG: cores=4 good=4 -> PASS ::
+:: STACKPOOL: placed=6/6 returned=6/6 unguarded_peak=0 -> PASS ::
+:: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=7 final=0 masked_binds=0 -> PASS ::
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12400 min_task=unafs-rebind of=16384 task=unafs-rebind -> PASS ::
+Missing: K3-mount, chrome-truth (2 rows), ROWKEEP. K3-mount and chrome-truth were red before the arming too (4083d7ea7 above). ROWKEEP is new here:
+:: ROWKEEP: bits=0x179f want=0x1fff rows=64 -> FAIL ::     bits 5, 6 and 11: the file moved to a directory and back, and what follows on it
+Not looked into: the bits came with exec-maskedbind's last commits (a6788ad19), and no lane of that branch at those commits was read.
+
+virt, UNAOS_GICV3=1 UNAOS_VIRT_TICK=1 ./arroyo test-arm 120, rc=0, at the merge of exec-maskedbind d1d814372 with one temporary line,
+not committed: 25 s after the drop, a task on core 1 (EL2) waits for an interrupt with no room left on its stack.
+[stack] guards armed cpu=1 holes=122 want=122 neighbours=1 regime=el2 page=4096        (and cpu=2, cpu=3)
+[stack] guards armed cpu=0 holes=122 want=122 neighbours=1 regime=el1 page=4096
+:: STACKGUARD: cores=4 good=4 roots=0 want=122 -> PASS ::
+:: WXAUDIT: wxn=1 wx_pages=0 -> PASS ::
+[stack] OVERFLOW task=sg-scratch:13 stack=0x7d9cae00..0x7d9cee00 size=16384 fault=0x7d9c9f00 pc=0x7d588784 depth=20224 via=irq cpu=1 stopped=3/3 -> machine stopped
+Core 0 is one of the three that stopped.
+
+Not run: any Orin or bench Pi; a core's own stack (boot, ap) running out; `tests stackstop irq` and `emergency` typed; virt without a GICv3 on this code;
+a core that does not stop in 100 ms; the x86 stop for a program fault with no task.
