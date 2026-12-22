@@ -1224,6 +1224,7 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
     match e {
         FatError::NotFound => VfsError::NoSuchPath,
         FatError::IsDirectory => VfsError::IsADirectory,
+        FatError::Busy => VfsError::Backend(BUSY),
         _ => VfsError::Backend(crate::fs::fat::fat_reason(e)),
     }
 }
@@ -4139,7 +4140,9 @@ impl MountTable {
 // ── MASKEDBIND (LEDGER SR10299): the UnaFS volume refused for now. At the tail: no line above moves. ──
 
 /// The [`VfsError::Backend`] word of a disk that is busy for now: nothing changed, ask again (`attrsys::errno_of` -> `-EAGAIN`).
-pub const BUSY: &str = "unafs-busy";
+///
+/// The word is `busy`, the one exec-readside (SR10244) uses for every storage device: after the merge ONE constant stays.
+pub const BUSY: &str = "busy";
 /// What a person is told.
 pub const BUSY_WORDS: &str = "The disk is busy. Try again.";
 
