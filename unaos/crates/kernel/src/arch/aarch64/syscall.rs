@@ -4567,6 +4567,28 @@ fn current_asid() -> u64 {
     ttbr0 >> 48
 }
 
+/// The slot row `fs::battery` asks about: the caller's ASID (0 for a kernel task).
+pub fn battery_row() -> usize {
+    current_asid() as usize
+}
+
+/// `fs::battery` is about to delete the file whose entry is at (`dir_lba`, `dir_off`): drop its ownership rows, on the
+/// medium first (an old row must not meet a new file in the same slot). False while a program still holds it open.
+pub fn battery_forget(dir_lba: u64, dir_off: u32) -> bool {
+    let open = {
+        let _irq = IrqGuard::mask_save();
+        OPEN_FILES.lock().iter().any(|r| r.refcount != 0 && !r.unlink_pending && r.dir_lba == dir_lba && r.dir_off == dir_off)
+    };
+    if open || !crate::fs::unafs::native_acl_clear(dir_lba, dir_off) {
+        return false;
+    }
+    owned_clear(dir_lba, dir_off);
+    true
+}
+
+/// `fs::battery` is closing its folder. This arch keeps no cluster of a battery file across legs.
+pub fn battery_closed() {}
+
 /// Claim the first Empty slot in `HANDLES[asid]`, storing `value` (CAS 0->value), and return its index — the
 /// handle `sys_spawn` / `sys_cap_grant` return to EL0. `None` if the table is full (-> `-EAGAIN`, never grow
 /// it). Mirrors `proc_reserve`. `asid` is always in range (0..=USER_SLOTS from a 16-bit TTBR0 ASID with
@@ -9079,8 +9101,8 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
         return EACCES;
     }
     // 2. Read-only lookups — nothing claimed yet, so each failure returns cleanly.
-    let vol = match crate::fs::vfs::el0_resolve(name) { Ok(v) => v, Err(e) => return el0_errno(e) }; if machine_store_open_refused(&vol, mode, &caller_ppid) { return EACCES; } // MACHINESTOREFATROOT (rmbp-ledger B1160): a RW/O_CREAT open in the machine store on the EL0 FAT is ROOTACL's refusal, before mount and any claim (file tail). LINE-NEUTRAL append, code first. EL0HOME (SR184): the name through the mount table -> its path on the EL0 FAT volume (table built and dropped here, no lock held)
-    let fs = match crate::fs::fat::mount() {
+    let vol = if crate::fs::battery::owns(name) { alloc::borrow::Cow::Borrowed(name) } else { match crate::fs::vfs::el0_resolve(name) { Ok(v) => v, Err(e) => return el0_errno(e) } }; if machine_store_open_refused(&vol, mode, &caller_ppid) { return EACCES; } // MACHINESTOREFATROOT (rmbp-ledger B1160): a RW/O_CREAT open in the machine store on the EL0 FAT is ROOTACL's refusal, before mount and any claim (file tail). LINE-NEUTRAL append, code first. EL0HOME (SR184): the name through the mount table -> its path on the EL0 FAT volume (table built and dropped here, no lock held)
+    let fs = match crate::fs::battery::mount_for(name) {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
@@ -9353,7 +9375,7 @@ fn sys_unlink(handle: u64) -> i64 {
     }
     if openfile_row_name_gone(open_row) { return ENOENT; } // R18: before the ACL clear too (name_gone only ever turns true; re-checked under NAMESPACE)
     let Some(adm) = FreeAdmit::take() else { return EAGAIN }; // R17b: no room for one more chain free -> refused before any mutation
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
@@ -16314,23 +16336,27 @@ pub fn u7_launcher(demo_cpu: usize) {
     u7stk!("after:u7_run");
     u8_launcher(demo_cpu);
     u7stk!("after:u8");
-    u9_launcher(demo_cpu);
+    // FIXTURESAFE (LEDGER SR10275): from here to `battery::close()` every file this task, and every program it starts,
+    // names without a leading `/` is in the battery's own folder on the boot FAT, not in its root. Refused (the folder is
+    // somebody else's, or could not be checked or made): each file leg prints its SKIP line and does not run.
+    let _ = crate::fs::battery::open();
+    if crate::fs::battery::ready("U9") { u9_launcher(demo_cpu); }
     u7stk!("after:u9");
-    u10_launcher(demo_cpu);
+    if crate::fs::battery::ready("U10") { u10_launcher(demo_cpu); }
     u7stk!("after:u10");
-    u10c_launcher(demo_cpu);
+    if crate::fs::battery::ready("U10-create") { u10c_launcher(demo_cpu); }
     u7stk!("after:u10c");
-    u10d_launcher(demo_cpu);
+    if crate::fs::battery::ready("U10-delete") { u10d_launcher(demo_cpu); }
     u7stk!("after:u10d");
-    u11_launcher(demo_cpu);
+    if crate::fs::battery::ready("U11") { u11_launcher(demo_cpu); }
     u7stk!("after:u11");
-    u11defer_run(demo_cpu);
+    if crate::fs::battery::ready("U11-defer") { u11defer_run(demo_cpu); }
     u7stk!("after:u11defer");
-    u11reuse_run();
+    if crate::fs::battery::ready("U11-reuse") { u11reuse_run(); }
     u7stk!("after:u11reuse");
-    u11reap_run(demo_cpu);
+    if crate::fs::battery::ready("U11-reap") { u11reap_run(demo_cpu); }
     u7stk!("after:u11reap");
-    uowner_run(demo_cpu);
+    if crate::fs::battery::ready("U6-grants") { uowner_run(demo_cpu); }
     u7stk!("after:uowner");
     // F2 M3: after all 23 fixtures have exited, witness that FAT_MUTATION serializes the FAT-table RMW ACROSS
     // CORES (this task runs on `vcpu`; the worker on `demo_cpu` = online[0], always online). Runs LAST so it can
@@ -16343,16 +16369,16 @@ pub fn u7_launcher(demo_cpu: usize) {
     u7stk!("after:f3_witness");
     // K1 M1: the on-disk owner/grants (UNAFS.ATR) format + round-trip — runs LAST (its disk I/O can never
     // perturb the 23 fixtures or the witnesses); emits its own `:: K1-atr: ::` line (not a `-> PASS`).
-    k1_atr_selftest();
+    if crate::fs::battery::ready("K1-atr") { k1_atr_selftest(); }
     u7stk!("after:k1_atr");
     // K1 M3: the two-phase remount-survival proof — persist an owned+granted file, simulate a reboot (rebuild
     // from UNAFS.ATR), and enforce with real stamped principals. Emits its own uncounted `:: K1-persist: … PASS ::`
     // line (the 24th) and fully cleans up. After k1_atr_selftest so it inherits a valid UNAFS.ATR image.
-    k1_persist_launcher();
+    if crate::fs::battery::ready("K1-persist") { k1_persist_launcher(); }
     u7stk!("after:k1_persist");
     // K1 M4: the fail-closed proof — a TORN on-disk row yields a PUBLIC file at mount (never a forged owner).
     // Its own uncounted `:: K1-corrupt: … PASS ::` line (the 25th); fully self-cleaning.
-    k1_corrupt_launcher();
+    if crate::fs::battery::ready("K1-corrupt") { k1_corrupt_launcher(); }
     u7stk!("after:k1_corrupt");
     // K2 (make-enforcement-LIVE): the end-to-end proof through TWO REAL disk-loaded programs — owner
     // re-admitted by name after the UNAFS.ATR rebuild, impostor refused. Its own uncounted
@@ -16361,10 +16387,10 @@ pub fn u7_launcher(demo_cpu: usize) {
     // can never perturb the 23-fixture battery or the witnesses. The `k2_leave` metal build swaps in the
     // two-boot money-shot (k2_metal_launcher) instead — same slot, ATTENDED Pi bench only.
     #[cfg(not(feature = "k2_leave"))]
-    k2_liveenf_launcher(demo_cpu);
+    if crate::fs::battery::ready("K2-liveenf") { k2_liveenf_launcher(demo_cpu); }
     u7stk!("after:k2_liveenf");
     #[cfg(feature = "k2_leave")]
-    k2_metal_launcher(demo_cpu);
+    k2_metal_road(demo_cpu);
     // ELF-1: graduate the loader from flat-binary to minimal static ELF64. Placed HERE, among the
     // real-program loaders (right after K2's by-name spawns), where the FAT volume is freshly mounted and
     // proven — rather than at the very tail, after the unafs write-selftests reshape the card. Loads
@@ -16428,19 +16454,19 @@ pub fn u7_launcher(demo_cpu: usize) {
     // K3: the revoke-persist commit-ordering proof — a named-owner file's SYS_FGRANT revoke commits to disk
     // BEFORE the in-RAM removal, so it SURVIVES REBOOT and fails CLOSED on a persist failure. Its own uncounted
     // `:: K3-revoke: … PASS ::` line; fully self-cleaning (leaves no owned row on the metal card).
-    k3_revoke_launcher();
+    if crate::fs::battery::ready("K3-revoke") { k3_revoke_launcher(); }
     u7stk!("after:k3_revoke");
     // K5: the revoke/re-persist SMP-window proof — a deterministic interleaving witness that the concurrent
     // full-row re-persist can no longer resurrect a revoked grant (snapshot + disk-narrow + in-RAM commit now
     // span one ns) + the create-serialization gate. Its own uncounted `:: K5-lockspan: … PASS ::` line;
     // self-cleaning (leaves no owned row on the metal card).
-    k5_lockspan_launcher(); #[cfg(feature = "nsspan")] nsspan_report(); // K7 WATCH: emit :: NS-SPAN: … :: after K3/K5 drive the sites (newline-neutral inline; knob-off byte-identical)
+    if crate::fs::battery::ready("K5-lockspan") { k5_lockspan_launcher(); } #[cfg(feature = "nsspan")] nsspan_report(); // K7 WATCH: emit :: NS-SPAN: … :: after K3/K5 drive the sites (newline-neutral inline; knob-off byte-identical)
     u7stk!("after:k5_lockspan");
     // K9-PARITY: the mid-staging-failure discard proof — a staged ACL persist that fails PARTWAY leaves no
     // partial-durable row (K3), AND its uncommitted residue can no longer be flushed by a LATER persist's
     // commit (the K9 lens-B residual, now closed in-lane via `with_unafs`'s MOUNT_DISCARD). Its own
     // uncounted `:: K9-parity: … PASS ::` line; self-cleaning (leaves no owned row on the metal card).
-    k9_parity_launcher();
+    if crate::fs::battery::ready("K9-parity") { k9_parity_launcher(); }
     u7stk!("after:k9_parity");
     // IMAGE_SHA256 code-signing: prove the SHA-256 primitive (FIPS KATs) + that it discriminates program
     // IMAGES, closing the "same 8.3 name = same principal" residual (the loader now mints IMAGE_SHA256). Its
@@ -16459,7 +16485,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // FATDIRS: exercise the new fat.rs directory create/remove seam (create_dir/remove_dir) on the live
     // volume — LAST in the chain (its disk I/O can never perturb the 23 fixtures or the witnesses), fully
     // self-cleaning. Its own uncounted `:: FATDIRS: … PASS ::` line. Unblocks JD7's Orin-panel mkdir/rmdir.
-    fatdirs_launcher();
+    if crate::fs::battery::ready("FATDIRS") { fatdirs_launcher(); }
     u7stk!("after:fatdirs");
     // K4-ready: prove the native-attribute projection codec (owner/grants string forms) + the
     // UNAATR1-vs-UNAFS volume-magic discriminator — the deterministic 1:1 mapping K4's migrate-then-delete
@@ -16471,14 +16497,14 @@ pub fn u7_launcher(demo_cpu: usize) {
     // (rename_entry/move_entry) on the live volume — LAST in the chain (its disk I/O can never
     // perturb the 23 fixtures or the witnesses), fully self-cleaning. Its own uncounted
     // `:: FATMOVE: … PASS ::` line. Unblocks a future jetson `mv` arc (JD10).
-    fatmove_launcher();
+    if crate::fs::battery::ready("FATMOVE") { fatmove_launcher(); }
     u7stk!("after:fatmove");
     // CLOCK-3: prove the FAT last-write stamp DERIVES from the unified kernel clock — after a
     // deterministic Manual civil anchor, a freshly created file's on-disk dir-entry date matches the
     // anchor (not the all-zero unset value). Runs LAST in the storage chain (its disk I/O can never
     // perturb the fixtures/witnesses), restores the civil clock to exactly as found, and is fully
     // self-cleaning. Its own uncounted `:: CLOCK3-fat: … PASS ::` line.
-    clock3_fat_launcher();
+    if crate::fs::battery::ready("CLOCK3-fat") { clock3_fat_launcher(); }
     u7stk!("after:clock3_fat");
     // BeFS-K3: locate + mount the native unafs partition off the live card and prove the superblock
     // + the read paths (ls/cat byte-verified) + the write seam's bound-check. Read-only by
@@ -16532,12 +16558,12 @@ pub fn u7_launcher(demo_cpu: usize) {
     // sidecar's successor) — forward+reverse codec, write+read+clear via the coherent mount. Runs
     // LAST, fully self-cleaning (leaves only the staged K3 fixtures). Its own uncounted
     // `:: K6-migrate: … PASS ::` line; honest skip on media without a unafs partition.
-    k6_migrate_selftest();
+    if crate::fs::battery::ready("K6-migrate") { k6_migrate_selftest(); }
     u7stk!("after:k6_migrate");
     // VFS-2 (fold, from commit 76762338): the mount-table WRITE witnesses — a create+write+read-back
     // round-trip through the FAT backend and the native unafs backend. Their own uncounted
     // `:: vfs2-fat: … ::` / `:: vfs2-native: … ::` lines; honest skip when the backing volume is absent.
-    crate::fs::vfs::vfs2_fat_write_witness();
+    if crate::fs::battery::ready("VFS2-fat") { crate::fs::vfs::vfs2_fat_write_witness(); }
     u7stk!("after:vfs2_fat_write");
     crate::fs::vfs::vfs2_native_write_witness();
     u7stk!("after:vfs2_native_write"); #[cfg(feature = "witness")] crate::fs::vfs::rmdir_unafs_witness(); // RMDIR-UNAFS (LEDGER SO18) — native directory REMOVAL, the capability VFSROUTE could only refuse. Here, immediately after the native write witness, for that witness's own stated reason: this is the pass that already holds a live writable UnaFS volume reached from a task with a real stack, and this fixture's own `force_remount` drops the shared mount, so it must run AFTER every K8/F2/K6 witness whose block accounting is read off that mount and BEFORE nothing that needs it. Self-cleaning (`k3_mount_selftest` bit5 reds on a leaked fixture). ⚠ LINE-NEUTRAL append: the statement is first and the comment last, so nothing here is commented out, and no new source line moves a `panic::Location` below it in this 20k-line file (LEDGER P7). Body: a FILE-TAIL append in `fs/vfs.rs`. Knob-off the `#[cfg]` erases the statement before MIR.
@@ -16564,21 +16590,22 @@ pub fn u7_launcher(demo_cpu: usize) {
     // bounded per-ASID mailboxes, gen fence. Drives the PRODUCTION sys_msend_for path with
     // scratch identities; one read-only ls mount, no disk write. Its own uncounted
     // `:: BANDY-STAMP: … PASS ::` line.
-    bandy_stamp_check();
+    if crate::fs::battery::ready("BANDY-STAMP") { bandy_stamp_check(); }
     u7stk!("after:bandy_stamp");
     // BANDY-2 lens-2 fix witness: bus write-TRUNCATE preserves grants (the direct twin mutates in
     // place and never touches the grant table — the bus must reach the same state). Drives the
     // production sys_msend_for path with scratch identities; creates + self-cleans GRNT.BIN. Its
     // own uncounted `:: BANDY-GRANT: … PASS ::` line.
-    bandy_grant_check();
+    if crate::fs::battery::ready("BANDY-GRANT") { bandy_grant_check(); }
     u7stk!("after:bandy_grant");
     // BANDY-1 M4/M5: the round-trip + equivalence witnesses through the REAL midden program
     // (program #3, Peter's E verdict) — ls/cat/cp parsed at EL0 into typed frames, kernel-
     // fulfilled under the stamped principal; denial equivalence (bus vs direct syscall,
     // byte-same errno) proven at EL0. Self-cleaning; its own uncounted `:: BANDY-RT: … ::`
     // + `:: BANDY-EQ: … ::` lines. LAST in the chain.
-    bandy_rt_launcher(demo_cpu);
-    u7stk!("after:bandy_rt"); #[cfg(feature = "witness")] dirns_witness(); stor2_mv_launcher(demo_cpu); #[cfg(feature = "witness")] lfnmv_launcher(); // LFNMV (B202): the long-name verdict, straight after the program that measured SYS_RENAME's half of it. STOR-2 (B185): the aarch64 SYS_RENAME witness, AFTER DIRNS so DIRNS keeps its measured dead-last position relative to every fixture it could contend with, and nothing waits on either. DIRNS (LEDGER SO20): the EL0 path-open proof, appended to this statement so no source line moves below it (LEDGER P7). It rides DEAD LAST, after BANDY, and that placement was MEASURED not chosen: parked mid-chain beside RMDIR it cost the leg three witnesses across two runs (ERET-SCRUB first-entry, U6b, the u7fix park margin) and ~5 300 guest lines of the 300 s wall, while the base leg was 126/126 — its FAT directory I/O was contending for the EL0 volume's mount loan and for wall time with fixtures that were still running. Nothing in the chain waits on it here, so the only thing it can now delay is the end of the boot. Self-cleaning at both ends; takes its own `fat::mount()`. Knob-off the `#[cfg]` erases the statement before MIR.
+    if crate::fs::battery::ready("BANDY-RT") { bandy_rt_launcher(demo_cpu); }
+    u7stk!("after:bandy_rt"); #[cfg(feature = "witness")] if crate::fs::battery::ready("DIRNS") { dirns_witness(); } if crate::fs::battery::ready("STOR2-MV") { stor2_mv_launcher(demo_cpu); } #[cfg(feature = "witness")] if crate::fs::battery::ready("LFNMV") { lfnmv_launcher(); } // LFNMV (B202): the long-name verdict, straight after the program that measured SYS_RENAME's half of it. STOR-2 (B185): the aarch64 SYS_RENAME witness, AFTER DIRNS so DIRNS keeps its measured dead-last position relative to every fixture it could contend with, and nothing waits on either. DIRNS (LEDGER SO20): the EL0 path-open proof, appended to this statement so no source line moves below it (LEDGER P7). It rides DEAD LAST, after BANDY, and that placement was MEASURED not chosen: parked mid-chain beside RMDIR it cost the leg three witnesses across two runs (ERET-SCRUB first-entry, U6b, the u7fix park margin) and ~5 300 guest lines of the 300 s wall, while the base leg was 126/126 — its FAT directory I/O was contending for the EL0 volume's mount loan and for wall time with fixtures that were still running. Nothing in the chain waits on it here, so the only thing it can now delay is the end of the boot. Self-cleaning at both ends; takes its own `fat::mount()`. Knob-off the `#[cfg]` erases the statement before MIR.
+    crate::fs::battery::close();
 }
 
 /// F2 M3 witness worker — the `demo_cpu` half of the cross-core FAT_MUTATION stress. `fn(usize)` for
@@ -18231,7 +18258,7 @@ fn k1_atr_selftest() {
     // ---- Part B: on-disk reserved-file helpers on the real volume ---------------------------------------
     let mut disk_note = "no SD";
     if crate::drivers::block::info().is_some() {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => {
                 let live = atr_live_binding(&fs);
                 match atr_ensure(&fs, &live) {
@@ -18271,7 +18298,7 @@ const K1PERSIST_ALL: u32 = 0x3FFF; // all 14 assertions (12 + F2: rebuilt-grant 
 fn k1_persist_cleanup() {
     slot_ppid_clear(K1P_SA_OWN);
     slot_ppid_clear(K1P_SA_GRT);
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         for name in [K1P_OWNER, K1P_PUBLIC] {
             if let Ok((de, lba, off)) = fs.find_located(name) {
                 let _ = crate::fs::unafs::native_acl_clear(lba, off as u32); // K6: native store
@@ -18291,7 +18318,7 @@ fn k1_persist_cleanup() {
 /// Returns a bitmask of the assertions that held; PASS iff `== K1PERSIST_ALL`. Fully self-cleaning.
 fn k1_persist_check() -> u32 {
     let mut w = 0u32;
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return 0,
     };
@@ -18346,7 +18373,7 @@ fn k1_persist_check() -> u32 {
     // ---- Phase 2: simulate a reboot (drop the in-RAM ACL), remount BOTH volumes, rebuild, enforce ----
     owned_clear(lba, off as u32); // the in-RAM ACL is gone across a power-cycle
     crate::fs::unafs::force_remount(); // the unafs mount is re-read from disk too (a genuine remount)
-    let fs2 = match crate::fs::fat::mount() {
+    let fs2 = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             k1_persist_cleanup();
@@ -18449,7 +18476,7 @@ fn k1_persist_launcher() {
         return; // no SD -> the proof writes real files; skip silently (the control-path discipline)
     }
     // Pre-flight: a stale image (scratch files present from an interrupted run) would confound create/rebuild.
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if fs.find_in_root(K1P_OWNER).is_ok() || fs.find_in_root(K1P_PUBLIC).is_ok() {
             k1_persist_cleanup();
         }
@@ -18470,7 +18497,7 @@ const K1C_FILE: &str = "CORRF.BIN";
 /// guarantee no corrupt row lingers on the stateful metal card) + clear the scratch stamp.
 fn k1_corrupt_cleanup() {
     slot_ppid_clear(K1P_SA_OWN);
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if let Ok((de, lba, off)) = fs.find_located(K1C_FILE) {
             owned_clear(lba, off as u32);
             let _ = crate::fs::unafs::native_acl_clear(lba, off as u32); // K7-F1: belt-and-braces (a bug-path migration must not persist)
@@ -18499,7 +18526,7 @@ fn k1_corrupt_cleanup() {
 /// DENY). No install-to-OWNED_FILES vehicle exists anywhere in the fixture. Kernel-side + deterministic;
 /// self-cleaning. `true` iff fail-closed held.
 fn k1_corrupt_check() -> bool {
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return false,
     };
@@ -18535,7 +18562,7 @@ fn k1_corrupt_check() -> bool {
 
     // Reboot sim -> drive the PRODUCTION migration pass (fresh mount, the boot idiom) over the torn row.
     // Bad CRC -> `atr_parse_row` None -> the row is skipped fail-closed: nothing to migrate, nothing to adopt.
-    let fs2 = match crate::fs::fat::mount() {
+    let fs2 = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             k1_corrupt_cleanup();
@@ -18610,7 +18637,7 @@ fn k1_corrupt_launcher() {
     if crate::drivers::block::info().is_none() {
         return; // no SD -> skip silently
     }
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if fs.find_in_root(K1C_FILE).is_ok() {
             k1_corrupt_cleanup(); // a stale scratch file from an interrupted run
         }
@@ -18638,7 +18665,7 @@ fn k3_revoke_cleanup() {
     slot_ppid_clear(K3_SA_GRT);
     slot_ppid_clear(K3_SA_GR2);
     K3_TEST_FAIL_PERSIST.store(false, Ordering::Relaxed); // belt-and-braces: never leave the fault knob set
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if let Ok((de, lba, off)) = fs.find_located(K3_FILE) {
             let _ = crate::fs::unafs::native_acl_clear(lba, off as u32); // K6: native store
             let _ = atr_clear_row(&fs, lba, off as u32); // legacy sidecar (stale-card defense)
@@ -18656,7 +18683,7 @@ fn k3_revoke_cleanup() {
 /// disk never silently diverge. Returns a bitmask; PASS iff `== K3REVOKE_ALL`. Fully self-cleaning.
 fn k3_revoke_check() -> u32 {
     let mut w = 0u32;
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return 0,
     };
@@ -18696,7 +18723,7 @@ fn k3_revoke_check() -> u32 {
     // ---- Phase 2: simulate a reboot — rebuild purely from the NATIVE store; BOTH grantees admitted ----
     owned_clear(lba, off as u32);
     crate::fs::unafs::force_remount();
-    let fs2 = match crate::fs::fat::mount() {
+    let fs2 = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             k3_revoke_cleanup();
@@ -18726,7 +18753,7 @@ fn k3_revoke_check() -> u32 {
     // ---- Phase 4: simulate a SECOND reboot — the revoke SURVIVED (the retired fail-OPEN residual) ----
     owned_clear(rlba, roff);
     crate::fs::unafs::force_remount();
-    let fs3 = match crate::fs::fat::mount() {
+    let fs3 = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             k3_revoke_cleanup();
@@ -18775,7 +18802,7 @@ fn k3_revoke_launcher() {
     if crate::drivers::block::info().is_none() {
         return; // no SD -> the proof writes real files; skip silently
     }
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if fs.find_in_root(K3_FILE).is_ok() {
             k3_revoke_cleanup(); // a stale scratch file from an interrupted run
         }
@@ -18804,7 +18831,7 @@ const K9PARITY_ALL: u32 = 0x7F; // all 7 assertions
 fn k9_parity_cleanup() {
     slot_ppid_clear(K9_SA_OWN);
     crate::fs::unafs::TEST_FAIL_MIDSTAGE.store(false, Ordering::Relaxed); // never leave the fault knob set
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         for name in [K9_FILE_A, K9_FILE_B] {
             if let Ok((de, lba, off)) = fs.find_located(name) {
                 let _ = crate::fs::unafs::native_acl_clear(lba, off as u32);
@@ -18823,7 +18850,7 @@ fn k9_parity_cleanup() {
 /// Returns a bitmask; PASS iff `== K9PARITY_ALL`. Fully self-cleaning.
 fn k9_parity_check() -> u32 {
     let mut w = 0u32;
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return 0,
     };
@@ -18871,7 +18898,7 @@ fn k9_parity_check() -> u32 {
     owned_clear(la, oa as u32);
     owned_clear(lb, ob as u32);
     crate::fs::unafs::force_remount();
-    let fs2 = match crate::fs::fat::mount() {
+    let fs2 = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             k9_parity_cleanup();
@@ -18928,7 +18955,7 @@ fn k9_parity_launcher() {
     if crate::drivers::block::info().is_none() {
         return; // no SD -> the proof writes real files; skip silently
     }
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if fs.find_in_root(K9_FILE_A).is_ok() || fs.find_in_root(K9_FILE_B).is_ok() {
             k9_parity_cleanup(); // stale scratch files from an interrupted run
         }
@@ -18960,7 +18987,7 @@ fn k5_lockspan_cleanup() {
     slot_ppid_clear(K5_SA_OWN);
     slot_ppid_clear(K5_SA_GRT);
     slot_ppid_clear(K5_SA_GR2);
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if let Ok((de, lba, off)) = fs.find_located(K5_FILE) {
             let _ = crate::fs::unafs::native_acl_clear(lba, off as u32); // K6: native store
             let _ = atr_clear_row(&fs, lba, off as u32); // legacy sidecar (stale-card defense)
@@ -18976,7 +19003,7 @@ fn k5_lockspan_cleanup() {
 fn k5_reboot_resolve(dir_lba: u64, dir_off: u32) -> Option<(u64, u32)> {
     owned_clear(dir_lba, dir_off);
     crate::fs::unafs::force_remount();
-    let fs = crate::fs::fat::mount().ok()?;
+    let fs = crate::fs::battery::mount().ok()?;
     let _ = native_rebuild_into_owned(&fs);
     let (_, l, o) = fs.find_located(K5_FILE).ok()?;
     Some((l, o as u32))
@@ -18989,7 +19016,7 @@ fn k5_reboot_resolve(dir_lba: u64, dir_off: u32) -> Option<(u64, u32)> {
 /// Self-cleaning.
 fn k5_lockspan_check() -> u32 {
     let mut w = 0u32;
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return 0,
     };
@@ -19096,7 +19123,7 @@ fn k5_lockspan_launcher() {
     if crate::drivers::block::info().is_none() {
         return; // no SD -> the proof writes real files; skip silently
     }
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if fs.find_in_root(K5_FILE).is_ok() {
             k5_lockspan_cleanup(); // a stale scratch file from an interrupted run
         }
@@ -19438,7 +19465,7 @@ fn k6_migrate_selftest() {
     // ---- M2: boot-time migration, native-before-delete (plant sidecar rows, migrate, converge) ----
     // Drive `native_migrate_from_sidecar` end-to-end in QEMU: the real boot pass is a no-op here (the
     // sidecar is empty at the head of u7_launcher), so plant synthetic rows and exercise the migration.
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         let img_owner = PrincipalRecord::image_of(b"k6-migrate-image-bytes");
         let leg_owner = PrincipalRecord::program_name("K6LEG.BIN");
         let empty = [(PrincipalRecord::NONE, 0u32); NFGRANT];
@@ -19527,7 +19554,7 @@ fn fatdirs_cleanup(fs: &crate::fs::fat::FatFs) {
 /// `== FATDIRS_ALL`). Kernel-task context, so block I/O is legal. Fully self-cleaning.
 fn fatdirs_check() -> u32 {
     let mut w = 0u32;
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return 0,
     };
@@ -19553,7 +19580,7 @@ fn fatdirs_check() -> u32 {
         for e in &entries {
             match e.name() {
                 "." => dot = e.is_dir && e.first_cluster() == child,
-                ".." => dotdot = e.is_dir && e.first_cluster() == 0,
+                ".." => dotdot = e.is_dir && e.first_cluster() == fs.top(), // 0 at the volume root (FIXTURESAFE: else the battery's folder)
                 _ => other = true,
             }
         }
@@ -19689,7 +19716,7 @@ fn fatmove_cleanup(fs: &crate::fs::fat::FatFs) {
 fn fatmove_check() -> u32 {
     use crate::fs::fat::FatError;
     let mut w = 0u32;
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return 0,
     };
@@ -19861,7 +19888,7 @@ const CLOCK3_ALL: u32 = 0x7; // three assertions: created, date-derived-from-anc
 
 fn clock3_check() -> u32 {
     let mut w = 0u32;
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return 0,
     };
@@ -19971,7 +19998,7 @@ fn k2_report(value: u64) {
 /// Runs at every exit path so the stateful metal card leaves nothing that would deny the file on the next
 /// real boot once the gate is live.
 fn k2_cleanup() {
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if let Ok((de, lba, off)) = fs.find_located(K2_PRIV_NAME) {
             let _ = crate::fs::unafs::native_acl_clear(lba, off as u32); // K6: native store
             let _ = atr_clear_row(&fs, lba, off as u32); // legacy sidecar (stale-card defense)
@@ -20065,12 +20092,14 @@ fn k2_liveenf_launcher(demo_cpu: usize) {
     // program later went missing (a partial re-flash) after an interrupted run left K2PRIV.BIN, a program-presence
     // early-return would strand that reinstalled row forever — violating the self-clean invariant. Cleaning the
     // stale file unconditionally here neutralizes it (the reinstall-able case is exactly file-present).
-    match crate::fs::fat::mount() {
+    match crate::fs::battery::mount() {
         Ok(fs) => {
             if fs.find_in_root(K2_PRIV_NAME).is_ok() {
                 k2_cleanup(); // a stale private file from an interrupted run (+ its boot-reinstalled owner row)
             }
-            if fs.find_in_root(K2_OWN_NAME).is_err() || fs.find_in_root(K2_IMP_NAME).is_err() {
+            // The two programs are staged in the volume's root, not in the battery's folder.
+            let staged = crate::fs::fat::mount().is_ok_and(|r| r.find_in_root(K2_OWN_NAME).is_ok() && r.find_in_root(K2_IMP_NAME).is_ok());
+            if !staged {
                 serial_println!(":: K2-liveenf: K2OWN.BIN/K2IMP.BIN not on card — live-enforcement demo skipped ::");
                 return;
             }
@@ -20101,7 +20130,7 @@ fn k2_liveenf_launcher(demo_cpu: usize) {
     }
 
     // Locate the created file + confirm the in-RAM owner row records the owner's PERSISTENT principal.
-    let fs2 = match crate::fs::fat::mount() {
+    let fs2 = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             k2_cleanup();
@@ -20130,7 +20159,7 @@ fn k2_liveenf_launcher(demo_cpu: usize) {
     //      the NATIVE store (K6 M3: the production create/grow persists wrote native) ----
     owned_clear(priv_lba, priv_off);
     crate::fs::unafs::force_remount();
-    let fs3 = match crate::fs::fat::mount() {
+    let fs3 = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             k2_cleanup();
@@ -20174,7 +20203,7 @@ fn k2_liveenf_launcher(demo_cpu: usize) {
     k2_cleanup();
     // K3 (fold): match NotFound specifically — the file is genuinely GONE — rather than `.is_err()`, which a
     // transient read error would also satisfy and so overclaim "self-cleaned" on a double-EIO corner.
-    let cleaned = match crate::fs::fat::mount() {
+    let cleaned = match crate::fs::battery::mount() {
         Ok(fs) => matches!(fs.find_in_root(K2_PRIV_NAME), Err(crate::fs::fat::FatError::NotFound)),
         Err(_) => false,
     };
@@ -20200,6 +20229,18 @@ fn k2_liveenf_launcher(demo_cpu: usize) {
 /// `atr_maybe_boot_rebuild` at the head of `u7_launcher` has already reinstalled the row across the real
 /// power-cycle — verify + clean). Chained from `u7_launcher` in place of `k2_liveenf_launcher` in this build.
 #[cfg(feature = "k2_leave")]
+fn k2_metal_road(demo_cpu: usize) {
+    // FIXTURESAFE (LEDGER SR10275): the one file leg that must act in the FAT ROOT. Its subject is what the boot rebuild at
+    // the head of `u7_launcher` does after a power cut, and that rebuild looks its rows' names up in the root. It creates
+    // and deletes /K2PRIV.BIN there, so it runs only where tests at boot were asked for.
+    if !cfg!(feature = "tests-at-boot") {
+        serial_println!(":: K2-metal: -> SKIP reason=acts-at-fat-root name=/{} (this leg runs only on a tests-at-boot build) ::", K2_PRIV_NAME);
+        return;
+    }
+    crate::fs::battery::at_root(|| k2_metal_launcher(demo_cpu));
+}
+
+#[cfg(feature = "k2_leave")]
 fn k2_metal_launcher(demo_cpu: usize) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
@@ -20208,7 +20249,7 @@ fn k2_metal_launcher(demo_cpu: usize) {
     if crate::drivers::block::info().is_none() {
         return; // no SD -> skip silently
     }
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => return,
     };
@@ -20218,10 +20259,13 @@ fn k2_metal_launcher(demo_cpu: usize) {
     }
     // The row survives a power-cycle as K2PRIV.BIN on disk: absent = the FIRST boot (leave it); present = the
     // SECOND boot (the boot rebuild reinstalled the row — verify it survived). Dispatch on that single bit.
-    if fs.find_in_root(K2_PRIV_NAME).is_ok() {
-        k2_metal_verify(demo_cpu);
-    } else {
-        k2_metal_leave(demo_cpu);
+    // FIXTURESAFE (SR10275): a file of that name is boot 1's only when its ownership row names the owner program's image;
+    // any other one is the person's, and a lookup that failed is not "absent".
+    match fs.find_located(K2_PRIV_NAME) {
+        Ok((_, l, o)) if image_principal_of_file(K2_OWN_NAME).is_some_and(|p| owned_owner_ppid(l, o as u32) == p) => k2_metal_verify(demo_cpu),
+        Err(crate::fs::fat::FatError::NotFound) => k2_metal_leave(demo_cpu),
+        Ok(_) => serial_println!(":: K2-metal: -> SKIP reason=name-exists name=/{} (not owned by K2OWN.BIN) {} ::", K2_PRIV_NAME, crate::fs::fixture::LEFTOVER),
+        Err(e) => serial_println!(":: K2-metal: -> SKIP reason=check-failed name=/{} err={:?} ::", K2_PRIV_NAME, e),
     }
 }
 
@@ -20241,7 +20285,7 @@ fn k2_metal_leave(demo_cpu: usize) {
         return;
     };
     let own_w = K2_OWN_WITNESS.load(Ordering::Acquire);
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             serial_println!(":: K2-metal: remount failed — boot-1 leave aborted (re-prep card) ::");
@@ -20285,7 +20329,7 @@ fn k2_metal_verify(demo_cpu: usize) {
         serial_println!(":: K2-metal: BOOT-2 cannot hash K2OWN.BIN image ::");
         return;
     };
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(_) => {
             serial_println!(":: K2-metal: BOOT-2 remount failed ::");
@@ -20323,7 +20367,7 @@ fn k2_metal_verify(demo_cpu: usize) {
     k2_cleanup();
     // K3 (fold): match NotFound specifically (the file is genuinely GONE) — a transient read error must not
     // masquerade as "self-cleaned".
-    let cleaned = match crate::fs::fat::mount() {
+    let cleaned = match crate::fs::battery::mount() {
         Ok(f) => matches!(f.find_in_root(K2_PRIV_NAME), Err(crate::fs::fat::FatError::NotFound)),
         Err(_) => false,
     };
@@ -20717,7 +20761,7 @@ fn u9_build() -> Option<U7Fix> {
 /// offset-aware FAT reader — the "raw re-read" the launcher uses to prove the on-disk bytes changed. `None` on
 /// any mount/read failure or a short read. Independent of any FILE_OFFSET sidecar (it re-derives everything).
 fn u9_read16(fc: u32, size: u32, off: u32) -> Option<[u8; 16]> {
-    let fs = crate::fs::fat::mount().ok()?;
+    let fs = crate::fs::battery::mount().ok()?;
     let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
     fs.read_at(fc, size, off, &mut v, 16).ok()?;
     if v.len() < 16 {
@@ -20798,7 +20842,7 @@ fn u9_launcher(demo_cpu: usize) {
     }
     // Pre-flight the ONE fallible disk lookup — SCRATCH.BIN's chain head + size — BEFORE allocating a slot
     // (the U6b discipline: fallible lookups first, resource alloc last, so a lookup failure leaks nothing).
-    let (fc, pre_size) = match crate::fs::fat::mount()
+    let (fc, pre_size) = match crate::fs::battery::mount()
         .and_then(|fs| fs.find_in_root(U9_SCRATCH_NAME).map(|de| (de.first_cluster(), de.size, de.is_dir)))
     {
         Ok((fc, sz, false)) => (fc, sz),
@@ -20839,7 +20883,7 @@ fn u9_launcher(demo_cpu: usize) {
     // Kernel-side "the write actually hit the disk" checks: re-read SCRATCH.BIN from a fresh mount. The size
     // must be UNCHANGED (in-place — never grew), the bytes at the offset must now equal the written pattern,
     // and they must differ from the pre-image (a real change, not a coincidence).
-    let post = crate::fs::fat::mount()
+    let post = crate::fs::battery::mount()
         .ok()
         .and_then(|fs| fs.find_in_root(U9_SCRATCH_NAME).ok())
         .map(|de| (de.first_cluster(), de.size));
@@ -20922,7 +20966,7 @@ fn u10_build() -> Option<U7Fix> {
 /// across ALL `num_fats` copies — the "one-FAT write is a corrupt volume" invariant, verified end to end. `false`
 /// on any mount / walk / read failure. Independent of any descriptor sidecar (it re-derives everything).
 fn u10_fats_consistent(first_cluster: u32) -> bool {
-    let Ok(fs) = crate::fs::fat::mount() else {
+    let Ok(fs) = crate::fs::battery::mount() else {
         return false;
     };
     let Ok(chain) = fs.chain_clusters(first_cluster) else {
@@ -20969,7 +21013,7 @@ fn u10_launcher(demo_cpu: usize) {
     }
     // Pre-flight the ONE fallible disk lookup — GROW.BIN's chain head + planted size — BEFORE allocating a slot
     // (the U6b/U9 discipline: fallible lookups first, resource alloc last, so a lookup failure leaks nothing).
-    let pre_size = match crate::fs::fat::mount()
+    let pre_size = match crate::fs::battery::mount()
         .and_then(|fs| fs.find_in_root(U10_GROW_NAME).map(|de| (de.first_cluster(), de.size, de.is_dir)))
     {
         Ok((_fc, sz, false)) => sz,
@@ -21006,7 +21050,7 @@ fn u10_launcher(demo_cpu: usize) {
     // have GROWN to U10_GROW_NEW_SIZE (and past the pre-size), the bytes at the grow offset must equal the
     // appended pattern, the original first cluster must still hold the planted filler, and both FAT copies must
     // agree along the now-2-cluster chain.
-    let post = crate::fs::fat::mount()
+    let post = crate::fs::battery::mount()
         .ok()
         .and_then(|fs| fs.find_in_root(U10_GROW_NAME).ok())
         .map(|de| (de.first_cluster(), de.size));
@@ -21099,7 +21143,7 @@ fn u10c_launcher(demo_cpu: usize) {
     // Pre-flight: the volume must mount, and FRESH.BIN must be ABSENT (so a PASS proves a real create). A stale
     // FRESH.BIN (should never happen — kernel8 rebuilds the image) would make the create an idempotent open; log
     // and skip rather than report a misleading PASS.
-    match crate::fs::fat::mount() {
+    match crate::fs::battery::mount() {
         Ok(fs) => {
             if fs.find_in_root(U10C_NAME).is_ok() {
                 serial_println!(
@@ -21129,7 +21173,7 @@ fn u10c_launcher(demo_cpu: usize) {
 
     // Kernel-side "the create actually hit the disk" checks: re-mount and find FRESH.BIN. It must EXIST with the
     // written size + content, a valid first cluster (grew from 0), and be the ONLY such entry (idempotent create).
-    let (exists, size_ok, content_ok, single, fc_ok) = match crate::fs::fat::mount() {
+    let (exists, size_ok, content_ok, single, fc_ok) = match crate::fs::battery::mount() {
         Ok(fs) => match fs.find_in_root(U10C_NAME) {
             Ok(de) => {
                 let fc = de.first_cluster();
@@ -21227,7 +21271,7 @@ fn u10d_launcher(demo_cpu: usize) {
     }
     // Pre-flight: mount, require DELME.BIN ABSENT, and snapshot the first-free cluster (what the fixture's write
     // will allocate). A stale DELME.BIN would confound the re-allocatability proof; log and skip.
-    let f0 = match crate::fs::fat::mount() {
+    let f0 = match crate::fs::battery::mount() {
         Ok(fs) => {
             if fs.find_in_root(U10D_NAME).is_ok() {
                 serial_println!(
@@ -21265,7 +21309,7 @@ fn u10d_launcher(demo_cpu: usize) {
 
     // Kernel-side "the delete actually hit the disk" checks: re-mount, and verify DELME.BIN is GONE, its data
     // cluster `f0` is free in ALL FAT copies, and the first-free cluster is again `f0` (re-allocatable).
-    let (gone, freed, reusable) = match crate::fs::fat::mount() {
+    let (gone, freed, reusable) = match crate::fs::battery::mount() {
         Ok(fs) => {
             let gone = fs.find_in_root(U10D_NAME).is_err();
             let nf = fs.num_fats();
@@ -21385,7 +21429,7 @@ fn u11_launcher(demo_cpu: usize) {
     }
     // Pre-flight: mount and require both demo files ABSENT (fresh image). A stale A11/B11 would confound the
     // on-disk gone/present checks; log and skip.
-    match crate::fs::fat::mount() {
+    match crate::fs::battery::mount() {
         Ok(fs) => {
             if fs.find_in_root(U11_A_NAME).is_ok() || fs.find_in_root(U11_B_NAME).is_ok() {
                 serial_println!(
@@ -21419,7 +21463,7 @@ fn u11_launcher(demo_cpu: usize) {
 
     // Kernel-side on-disk checks: A11.BIN was unlinked (GONE) and B11.BIN was created + kept, with its written
     // content intact (PRESENT) — the close→re-open→read round-trip really returned B11's bytes off disk.
-    let (a_gone, b_present) = match crate::fs::fat::mount() {
+    let (a_gone, b_present) = match crate::fs::battery::mount() {
         Ok(fs) => {
             let a_gone = fs.find_in_root(U11_A_NAME).is_err();
             let b_present = match fs.find_in_root(U11_B_NAME) {
@@ -21530,7 +21574,7 @@ fn u11defer_run(demo_cpu: usize) {
     // first-free is NOT the chain head — predicting the head from a first-fit snapshot taken before the spawn
     // is unsound (any other allocator running in that window moves the file elsewhere). The head is MEASURED
     // from the on-disk name after A reports A_OPENED; see the capture below.
-    match crate::fs::fat::mount() {
+    match crate::fs::battery::mount() {
         Ok(fs) => {
             // U11FIX (self-heal): DEFER.BIN is created by THIS demo and by nothing else, and a PASSing run
             // leaves it unlinked — so a copy found here can only be the residue of a prior run that FAILED
@@ -21600,7 +21644,7 @@ fn u11defer_run(demo_cpu: usize) {
     // unlink GO — the launcher has not released it yet (next statement), so no unlink can race this mount.
     // `ff_busy` is the lowest free cluster in that SAME snapshot, i.e. while the chain is still allocated; it is
     // what CHECKPOINT-3's rank check is measured against (see there).
-    let (f0, ff_busy, measured) = match crate::fs::fat::mount() {
+    let (f0, ff_busy, measured) = match crate::fs::battery::mount() {
         Ok(fs) => match fs.find_located(U11DEFER_NAME) {
             Ok((de, _, _)) => {
                 let head = de.first_cluster();
@@ -21614,7 +21658,7 @@ fn u11defer_run(demo_cpu: usize) {
 
     // Fresh-mount FAT snapshot: is DEFER.BIN's measured chain head `f0` still allocated in ALL FAT copies?
     let chain_allocated = || -> bool {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => {
                 let nf = fs.num_fats();
                 let mut all = true;
@@ -21643,7 +21687,7 @@ fn u11defer_run(demo_cpu: usize) {
     u11defer_release_go(b.slot, 0x3000);
     // Edge 2: wait for B_UNLINKED; CHECKPOINT-1 — the NAME is gone on disk, but the chain is STILL allocated.
     let b_unlinked = wait_flag(&U11DEFER_B_UNLINKED_F, 5);
-    let name_gone_c1 = match crate::fs::fat::mount() {
+    let name_gone_c1 = match crate::fs::battery::mount() {
         Ok(fs) => fs.find_in_root(U11DEFER_NAME).is_err(),
         Err(_) => false,
     };
@@ -21702,7 +21746,7 @@ fn u11defer_run(demo_cpu: usize) {
     // original assertion, recovered exactly).
     let want_ff = if ff_busy < f0 { ff_busy } else { f0 };
     let _ = wait_while_secs(2, || !free_work_idle()); // R17b: A's last close queues the chain; the reaper frees it
-    let (freed_c3, reusable_c3) = match crate::fs::fat::mount() {
+    let (freed_c3, reusable_c3) = match crate::fs::battery::mount() {
         Ok(fs) => {
             let nf = fs.num_fats();
             let mut freed = true;
@@ -21775,7 +21819,7 @@ fn u11defer_run(demo_cpu: usize) {
 fn u11defer_check_double_orphan() -> bool {
     const A: u64 = 6; // scratch ASID row (every demo fixture torn down by now — the gen-rebind check's convention)
     clear_files_row(A);
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(_) => return false,
     };
@@ -21846,7 +21890,7 @@ fn u11defer_check_double_orphan() -> bool {
     let _ = wait_while_secs(2, || !free_work_idle()); // R18: the reaper frees both before the check
     // 5. Fresh mount: BOTH cF and cG must be free in ALL FAT copies (re-allocatable). Before the fix the earlier
     //    head (cF) leaks -> its entry stays nonzero -> `false`.
-    let fs2 = match crate::fs::fat::mount() {
+    let fs2 = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(_) => return false,
     };
@@ -21878,7 +21922,7 @@ fn u11reuse_run() {
         return; // no SD -> the check creates real files; skip silently
     }
     // Pre-flight: require the scratch files ABSENT (a stale image would confound `create_in_root`'s slot reuse).
-    match crate::fs::fat::mount() {
+    match crate::fs::battery::mount() {
         Ok(fs) => {
             if fs.find_in_root("SLTF.BIN").is_ok() || fs.find_in_root("SLTG.BIN").is_ok() {
                 serial_println!(
@@ -21980,7 +22024,7 @@ fn u11reap_run(demo_cpu: usize) {
     // first-free is NOT the chain head — predicting the head from a first-fit snapshot taken before the spawn
     // is unsound (any other allocator running in that window moves the file elsewhere). The head is MEASURED
     // from the on-disk name after A reports A_OPENED; see the capture below.
-    match crate::fs::fat::mount() {
+    match crate::fs::battery::mount() {
         Ok(fs) => {
             if fs.find_in_root(U11REAP_NAME).is_ok() {
                 serial_println!(
@@ -22027,7 +22071,7 @@ fn u11reap_run(demo_cpu: usize) {
     // unlink GO — the launcher has not released it yet (next statement), so no unlink can race this mount.
     // `ff_busy` is the lowest free cluster in that SAME snapshot, i.e. while the chain is still allocated; it is
     // what CHECKPOINT-3's rank check is measured against (see there).
-    let (f0, ff_busy, measured) = match crate::fs::fat::mount() {
+    let (f0, ff_busy, measured) = match crate::fs::battery::mount() {
         Ok(fs) => match fs.find_located(U11REAP_NAME) {
             Ok((de, _, _)) => {
                 let head = de.first_cluster();
@@ -22041,7 +22085,7 @@ fn u11reap_run(demo_cpu: usize) {
 
     // Fresh-mount FAT snapshot: is DEFER2.BIN's measured chain head `f0` still allocated in ALL FAT copies?
     let chain_allocated = || -> bool {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => {
                 let nf = fs.num_fats();
                 let mut all = true;
@@ -22063,7 +22107,7 @@ fn u11reap_run(demo_cpu: usize) {
     u11defer_release_go(b.slot, 0x3000);
     // Edge 2: wait for B_UNLINKED; CHECKPOINT-1 — the NAME is gone on disk, but the chain is STILL allocated.
     let b_unlinked = wait_flag(&U11REAP_B_UNLINKED_F, 5);
-    let name_gone_c1 = match crate::fs::fat::mount() {
+    let name_gone_c1 = match crate::fs::battery::mount() {
         Ok(fs) => fs.find_in_root(U11REAP_NAME).is_err(),
         Err(_) => false,
     };
@@ -22104,7 +22148,7 @@ fn u11reap_run(demo_cpu: usize) {
         let dstart = super::timer::cntpct();
         let ddeadline = 5 * super::timer::cntfrq();
         loop {
-            let snap = match crate::fs::fat::mount() {
+            let snap = match crate::fs::battery::mount() {
                 Ok(fs) => {
                     let nf = fs.num_fats();
                     let mut freed = true;
@@ -22279,7 +22323,7 @@ fn uowner_run(demo_cpu: usize) {
     }
     // Pre-flight: require OWNED.BIN ABSENT (a stale copy would already carry an owner-less entry the create path
     // would refuse to duplicate, confounding the demo).
-    match crate::fs::fat::mount() {
+    match crate::fs::battery::mount() {
         Ok(fs) => {
             if fs.find_in_root(UOWNER_NAME).is_ok() {
                 serial_println!(":: U6-grants: OWNED.BIN already present pre-demo (stale image) — grants demo skipped ::");
@@ -22372,7 +22416,7 @@ fn uowner_run(demo_cpu: usize) {
 
     // Kernel-side: OWNED.BIN persists on disk (A never unlinked it; only its owner row was cleared at A's
     // teardown -> the file reverted to public). This confirms the private create actually landed on the card.
-    let on_disk = match crate::fs::fat::mount() {
+    let on_disk = match crate::fs::battery::mount() {
         Ok(fs) => fs.find_in_root(UOWNER_NAME).is_ok(),
         Err(_) => false,
     };
@@ -22656,7 +22700,7 @@ fn bus_sanitize(b: u8) -> u8 {
 /// denial leg — FAT root listing is public exactly as the in-kernel shell's ls is (names are not
 /// ACL-protected; content is, at cat/open). Truncates honestly at BUS_LS_TEXT_MAX.
 fn bus_ls(text: &mut alloc::vec::Vec<u8>) -> i64 {
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
@@ -22705,7 +22749,7 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
     if name.eq_ignore_ascii_case(ATR_NAME) {
         return EACCES; // the kernel owns the ACL store — mirror sys_open's outright deny
     }
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
@@ -22748,7 +22792,7 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
@@ -22845,7 +22889,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
     if content.len() > BUS_CP_MAX {
         return E2BIG; // v1's honest write ceiling
     }
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
@@ -22970,7 +23014,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
     if name.eq_ignore_ascii_case(ATR_NAME) {
         return EACCES;
     }
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
@@ -23038,7 +23082,7 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(crate::fs::fat::FatError::NoDisk) => return ENODEV,
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
@@ -23409,7 +23453,7 @@ fn bandy_grant_check() {
     let mut f = [0u8; 128];
     let n = bandy_build_write(GRNT_NAME, C1, 1, &mut f);
     let (st, _) = send(owner_asid, owner_gen, owner, &f[..n]);
-    let loc1 = crate::fs::fat::mount().ok().and_then(|fs| fs.find_located(GRNT_NAME).ok());
+    let loc1 = crate::fs::battery::mount().ok().and_then(|fs| fs.find_located(GRNT_NAME).ok());
     if st == 0 {
         if let Some((_, l, o)) = loc1 {
             if owned_owner_ppid(l, o as u32) == owner {
@@ -23433,7 +23477,7 @@ fn bandy_grant_check() {
         // is exactly C2 (shorter than C1: a genuine truncate, not a stale-tail overwrite).
         let n2 = bandy_build_write(GRNT_NAME, C2, 3, &mut f);
         let (st2, _) = send(owner_asid, owner_gen, owner, &f[..n2]);
-        let loc2 = crate::fs::fat::mount().ok().and_then(|fs| fs.find_located(GRNT_NAME).ok());
+        let loc2 = crate::fs::battery::mount().ok().and_then(|fs| fs.find_located(GRNT_NAME).ok());
         if st2 == 0 {
             if let Some((de2, _, _)) = &loc2 {
                 if de2.size as usize == C2.len() {
@@ -23469,7 +23513,7 @@ fn bandy_grant_check() {
     let mut rf = [0u8; 128];
     let rn = crate::bus::build_request(crate::bus::BUS_VERB_RM, 4, GRNT_NAME.as_bytes(), &mut rf);
     let (rst, _) = send(owner_asid, owner_gen, owner, &rf[..rn]);
-    let gone = crate::fs::fat::mount()
+    let gone = crate::fs::battery::mount()
         .map(|fs| matches!(fs.find_in_root(GRNT_NAME), Err(crate::fs::fat::FatError::NotFound)))
         .unwrap_or(false);
     if rst == 0 && gone {
@@ -23584,7 +23628,7 @@ fn bandy_report(value: u64) {
 
 /// Delete one bandy fixture file + its ACL rows (native + legacy sidecar + in-RAM). Idempotent.
 fn bandy_cleanup_one(name: &str) {
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         if let Ok((de, lba, off)) = fs.find_located(name) {
             let _ = crate::fs::unafs::native_acl_clear(lba, off as u32);
             let _ = atr_clear_row(&fs, lba, off as u32);
@@ -23626,11 +23670,11 @@ fn bandy_rt_launcher(demo_cpu: usize) {
     // Pre-flight: midden must be on the card; stale fixtures from an interrupted run cleaned
     // FIRST (the K2 lesson: clean before any presence early-return, so nothing is stranded).
     bandy_cleanup();
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(fs) => fs,
         Err(_) => return,
     };
-    if fs.find_in_root(MIDDEN_NAME).is_err() {
+    if !crate::fs::fat::mount().is_ok_and(|r| r.find_in_root(MIDDEN_NAME).is_ok()) { // staged in the root, not the battery's folder
         serial_println!(":: BANDY-RT: MIDDEN.BIN not on card — bus round-trip demo skipped ::");
         return;
     }
@@ -23708,7 +23752,7 @@ fn bandy_rt_launcher(demo_cpu: usize) {
     }
     // bit2: the bus cp landed a BYTE-EXACT copy (kernel-side verify of MIDCPY.TXT), and it is
     // PRIVATE to midden's stamped principal (the owner row the bus create recorded).
-    if let Ok(fs2) = crate::fs::fat::mount() {
+    if let Ok(fs2) = crate::fs::battery::mount() {
         if let Ok((de, lba, off)) = fs2.find_located(MIDCPY_NAME) {
             let mut back: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
             if de.size as usize == MIDTXT_CONTENT.len()
@@ -23726,7 +23770,7 @@ fn bandy_rt_launcher(demo_cpu: usize) {
     // still present AND still owned by the foreign principal (a stale-owner strand / same-name
     // re-adoption would be the K1-F2 failure class), AND the denied `mv` never created STOLEN.BIN.
     // midden also self-cleaned its OWN write-side files (WRT/MVA/MVB all gone by construction).
-    let acl_intact = match crate::fs::fat::mount() {
+    let acl_intact = match crate::fs::battery::mount() {
         Ok(fsi) => {
             let buspriv_foreign = matches!(
                 fsi.find_located(BUSPRIV_NAME),
@@ -23743,7 +23787,7 @@ fn bandy_rt_launcher(demo_cpu: usize) {
 
     // Cleanup so the STATEFUL metal card accumulates nothing.
     bandy_cleanup();
-    let cleaned = match crate::fs::fat::mount() {
+    let cleaned = match crate::fs::battery::mount() {
         Ok(fs3) => {
             matches!(fs3.find_in_root(MIDCPY_NAME), Err(crate::fs::fat::FatError::NotFound))
                 && matches!(fs3.find_in_root(BUSPRIV_NAME), Err(crate::fs::fat::FatError::NotFound))
@@ -24892,7 +24936,7 @@ pub fn dirns_witness() {
     if DONE.swap(true, Ordering::Relaxed) {
         return;
     }
-    let fs = match crate::fs::fat::mount() {
+    let fs = match crate::fs::battery::mount() {
         Ok(f) => f,
         Err(e) => {
             serial_println!(":: DIRNS: no EL0 FAT volume ({:?}) — honest skip ::", e);
@@ -25658,7 +25702,7 @@ fn stor2_mv_launcher(demo_cpu: usize) {
     let w = if (word >> 16) & 0xFFFF == 0x5332 { word & 0xFFFF } else { 0 };
     let _ = wait_while_secs(2, || !(files_row_is_clear(fix.asid) && handle_row_is_clear(fix.asid)));
     let cleared = files_row_is_clear(fix.asid) && handle_row_is_clear(fix.asid);
-    let vacant = match crate::fs::fat::mount() {
+    let vacant = match crate::fs::battery::mount() {
         Ok(fs) => fs.find_in_root(S2MV_NAME_A).is_err() && fs.find_in_root(S2MV_NAME_B).is_err(),
         Err(_) => false,
     };
@@ -26037,6 +26081,7 @@ fn win_table_grow(t: &mut alloc::vec::Vec<WinEntry>) -> Option<usize> {
 /// `alloc_user_slot`, process context) — the input router and the dispatch paths never allocate.
 pub fn slot_tables_warm(asid: u64) {
     let a = asid as usize;
+    crate::fs::battery::slot_claimed(a); // FIXTURESAFE (SR10275): is this slot the boot battery's?
     HANDLES.warm(a);
     HANDLE_RIGHTS.warm(a);
     HANDLE_KIND.warm(a);

@@ -204,3 +204,5 @@ pub mod sysleaf;
 pub mod apptrust;
 /// FIXTURESAFE (SR10275): the one way a `tests` fixture touches a volume a person owns (its own fresh folder, exclusive creates, removes only what it made).
 pub mod fixture;
+/// FIXTURESAFE (SR10275): the folder the ring-3 boot battery works in, and which mounts and slots see it as the volume root.
+pub mod battery;

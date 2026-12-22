@@ -880,6 +880,8 @@ impl FatSwapVol<'_> {
     fn dir_start(&self, dir: u32) -> Option<u32> {
         if dir != 0 {
             Some(dir)
+        } else if self.fs.top != 0 {
+            Some(self.fs.top)
         } else if self.fs.kind == FatKind::Fat32 {
             Some(self.fs.root_cluster)
         } else {

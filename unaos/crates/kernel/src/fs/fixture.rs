@@ -15,12 +15,15 @@
 //!   name is refused and keeps its bytes, never overwritten;
 //! * it removes only the names it made ([`Fx::remove`], [`Fx::close`]), then its folder if that is empty;
 //! * a name the code under test made inside the folder is recorded with [`Fx::own`] before it may be removed;
+//! * a folder a killed run leaves is taken back only by its marker ([`marked_open`]: [`MARK`], written first, holding the
+//!   fixture's own text); any other folder of that name is left as it is and the fixture SKIPs;
 //! * it never empties the Trash: a Trash fixture trashes and restores, or removes, only its own items.
 //!
 //! The creates are exclusive because both writable backends refuse an existing name (`FAT`'s create and UnaFS's
 //! create answer an error for a taken name); the fixture never asks for anything else. That holds for the MOUNT TABLE's
 //! create only: a fixture on a raw `FatFs` checks with [`taken_fat`] first.
 
+use crate::fs::fat::{FatError, FatFs};
 use crate::fs::vfs::{MountTable, NodeKind, VfsError, KERNEL_PRINCIPAL};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -51,7 +54,6 @@ pub fn taken(t: &MountTable, path: &str) -> bool {
 /// [`taken`] for a fixture that works below the mount table, on a mounted `FatFs`: `name` in the directory whose first
 /// cluster is `dir` (0 = the root). Needed all the more there: `FatFs::create_dir` and `create_in_dir` do NOT refuse an
 /// existing name, they add a second entry of the same name; the caller's check is the only guard.
-#[cfg(feature = "witness")]
 pub fn taken_fat(fs: &crate::fs::fat::FatFs, dir: u32, name: &str) -> bool {
     match fs.locate_in_dir(dir, name) {
         Err(crate::fs::fat::FatError::NotFound) => false,
@@ -65,6 +67,101 @@ pub fn taken_fat(fs: &crate::fs::fat::FatFs, dir: u32, name: &str) -> bool {
 
 /// What a SKIP for a taken name tells the person: whose it may be, and that this fixture SKIPs until it is gone.
 pub const LEFTOVER: &str = "(yours, or left by a stopped run: remove it to run this test)";
+
+/// The marker: the first file a marked folder gets, holding [`mark_text`] of its fixture. It is what lets a later boot
+/// tell a folder a killed boot left from a folder of the person's with the same name.
+pub const MARK: &str = "OWNER.TAG";
+
+fn mark_text(tag: &str) -> String {
+    alloc::format!("UnaOS test folder, emptied and removed by the kernel: {}\n", tag)
+}
+
+/// The first cluster of root folder `name` when it is a folder holding [`MARK`] with `tag`'s text, else `None`.
+pub fn marked(fs: &FatFs, name: &str, tag: &str) -> Option<u32> {
+    let (de, _, _) = fs.locate_in_dir(0, name).ok()?;
+    let c = de.first_cluster();
+    if !de.is_dir || c < 2 {
+        return None;
+    }
+    let (m, _, _) = fs.locate_in_dir(c, MARK).ok()?;
+    let want = mark_text(tag);
+    let mut b = Vec::new();
+    let read = !m.is_dir && m.size as usize == want.len() && fs.read_at(m.first_cluster(), m.size, 0, &mut b, want.len()).is_ok();
+    (read && b[..] == *want.as_bytes()).then_some(c)
+}
+
+/// Make root folder `name` and write its marker before anything else goes in. The caller has found the name free
+/// ([`taken_fat`]). A marker that would not write takes the new, empty folder back out.
+pub fn marked_make(fs: &FatFs, name: &str, tag: &str) -> Result<u32, FatError> {
+    let c = fs.create_dir(0, name)?.0.first_cluster();
+    if c < 2 {
+        return Err(FatError::BadChain);
+    }
+    let text = mark_text(tag);
+    let wrote = fs.create_in_dir(c, MARK, 0x20).and_then(|(de, l, o)| fs.write_grow(de.first_cluster(), de.size, l, o, 0, text.as_bytes()));
+    match wrote {
+        Ok((n, _, _)) if n == text.len() => Ok(c),
+        r => {
+            if let Ok((de, l, o)) = fs.locate_in_dir(c, MARK) {
+                let _ = fs.delete_located(l, o, de.first_cluster());
+            }
+            let _ = fs.remove_dir(0, name);
+            Err(r.err().unwrap_or(FatError::Io))
+        }
+    }
+}
+
+/// Remove everything in folder `dir` of a marked folder (its marker stays unless `mark` is false). `forget(lba, off)` is
+/// asked about each file first: it drops what else is kept about the slot, and `false` leaves the file (still open).
+/// True when nothing is left.
+fn empty_dir(fs: &FatFs, dir: u32, mark: bool, depth: u32, forget: &mut dyn FnMut(u64, u32) -> bool) -> bool {
+    let Ok(list) = fs.read_dir(dir) else { return false };
+    let mut ok = true;
+    for e in list {
+        let n = e.name();
+        if n == "." || n == ".." || (mark && n.eq_ignore_ascii_case(MARK)) {
+            continue;
+        }
+        let Ok((de, l, o)) = fs.locate_in_dir(dir, n) else {
+            ok = false;
+            continue;
+        };
+        let c = de.first_cluster();
+        ok &= if de.is_dir && c >= 2 {
+            c != dir && depth < 4 && empty_dir(fs, c, false, depth + 1, forget) && fs.remove_dir(dir, n).is_ok()
+        } else {
+            forget(l, o as u32) && fs.delete_located(l, o, c).is_ok() // a file, or a folder entry that owns no cluster
+        };
+    }
+    ok
+}
+
+/// Root folder `name` for a fixture that works below the mount table: made with its marker, or, when a stopped run left
+/// it and the marker is `tag`'s, emptied and used again (`true`). `Err(reason)` is the SKIP's reason and nothing was
+/// touched: any other folder or file of that name, or a check that failed (never read as absent).
+pub fn marked_open(fs: &FatFs, name: &str, tag: &str, forget: &mut dyn FnMut(u64, u32) -> bool) -> Result<(u32, bool), String> {
+    if let Some(v) = fs.write_veto() {
+        return Err(alloc::format!("read-only path=/{} ({})", name, v));
+    }
+    match fs.locate_in_dir(0, name) {
+        Err(FatError::NotFound) => match marked_make(fs, name, tag) {
+            Ok(c) => Ok((c, false)),
+            Err(e) => Err(alloc::format!("folder-not-made path=/{} err={:?}", name, e)),
+        },
+        Err(e) => Err(alloc::format!("folder-check-failed path=/{} err={:?}", name, e)),
+        Ok(_) => match marked(fs, name, tag) {
+            None => Err(alloc::format!("folder-exists path=/{} (no {} of this test in it) {}", name, MARK, LEFTOVER)),
+            Some(c) if empty_dir(fs, c, true, 0, forget) => Ok((c, true)),
+            Some(_) => Err(alloc::format!("leftover-not-emptied path=/{}", name)),
+        },
+    }
+}
+
+/// Empty and remove a marked folder, the marker last. Nothing is touched when the marker is not `tag`'s.
+pub fn marked_close(fs: &FatFs, name: &str, tag: &str, forget: &mut dyn FnMut(u64, u32) -> bool) -> bool {
+    let Some(c) = marked(fs, name, tag) else { return false };
+    empty_dir(fs, c, true, 0, forget) && empty_dir(fs, c, false, 0, &mut |_, _| true) && fs.remove_dir(0, name).is_ok()
+}
 
 /// A fixture's own folder and the names it made in it.
 pub struct Fx {

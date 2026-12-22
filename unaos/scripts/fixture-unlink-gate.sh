@@ -25,8 +25,7 @@
 # function is not covered by the old row, and a row whose call is gone does not linger.
 #
 # WHAT IT DOES NOT SEE. Token level only: a helper in ANOTHER file, a closure handed to `register`, a helper called
-# as a method, a raw `.write(` / `.write_all_at(`, and the ring-3 boot batteries (`*_launcher`, `*_run`,
-# `*_cleanup` in both syscall.rs) are outside it, and any mention of `fx` in the call's own
+# as a method and a raw `.write(` / `.write_all_at(` are outside it, and any mention of `fx` in the call's own
 # statement counts as the helper's folder. The census (docs/dev/evidence/wave36-local/fixturesafe/CENSUS.md)
 # is the hand reading behind the rows.
 #
@@ -36,12 +35,18 @@
 # read-only inputs), and every table name must still be in player.rs. Not seen: a listed stem given a new extension, or a
 # name built from pieces.
 #
+# THE BOOT BATTERY. The ring-3 programs of `u7_launcher` (aarch64) and `u9x_launcher` (x86) use fixed names, in a folder of
+# their own (`fs/battery.rs`). What holds that is which volume root their code mounts: a fn either of them reaches in its
+# own file (any depth, by a bare call) that calls `fat::mount()` instead of `battery::mount()` is a finding, unless it is in
+# the allow file with the sink word `fat::mount`. Not seen: a leg in another file (vfs2, FATGROW, LFNMV), and what the
+# ring-3 programs themselves are given (`SYS_OPEN` asks `battery::mount_for`).
+#
 # THE CONTROLS. A scan that matched nothing would read as a clean tree. Controls run over an in-memory synthetic
 # file before any verdict, through the same functions the tree goes through: ten MUST fire (a bare unlink, a
 # `delete_tree`, `trash::empty()` two same-file calls below a fixture, a sink in a fn with `;` in its signature's array
 # types, each of rename / truncate / write_whole, and a fn known only by `register`, `register_root` and
 # `defer_polled`), five MUST NOT (the sink in a comment, in a string, through `fx.`, a Vec's `truncate(n)`, in a fn no fixture reaches), and
-# four drive the count path (a right row, a second call, a gone call, no row), and four the name table. A control that
+# four drive the count path (a right row, a second call, a gone call, no row), four the name table and three the battery's mounts. A control that
 # misbehaves exits 2: a gate that gave no verdict is not a pass.
 #
 # Exit: 0 clean, 1 finding(s), 2 no verdict (a control failed or the tree was not found).
@@ -133,6 +138,36 @@ def innermost(fns, pos):
             best = f
     return best
 
+def reached(text, fns, seed):
+    """`seed` and, at every depth, the same-file fns it reaches by a bare call (`name(…)` or `module::name(…)`, not a method)."""
+    names, got = {f[0] for f in fns}, set(seed)
+    while True:
+        called = set()
+        for f in fns:
+            if f[0] in got:
+                for c in re.finditer(r'(?:(?<![.:\w])|(?<![\w:])(?:[a-z_][a-z0-9_]*::)+)([a-z_][a-z0-9_]*)\s*[(,)]', text[f[1]:f[2]]):
+                    if c.group(1) in names and c.group(1) not in got:
+                        called.add(c.group(1))
+        if not called:
+            return got
+        got |= called
+
+BATTERY = {'u7_launcher', 'u9x_launcher'}  # the two arches' boot batteries, by the fn that opens the folder
+ROOT_MOUNT = re.compile(r'\bfat::mount\(\)')
+def battery_scan(files):
+    """A boot battery's fn (any depth, same file) that mounts the volume's own ROOT instead of `battery::mount()`."""
+    found = []
+    for rel, src in files.items():
+        if not any('fn %s(' % b in src for b in BATTERY):
+            continue
+        text = strip(src); fns = functions(text)
+        got = reached(text, fns, BATTERY & {f[0] for f in fns})
+        for m in ROOT_MOUNT.finditer(text):
+            f = innermost(fns, m.start())
+            if f and f[0] in got:
+                found.append((rel, f[0], 'fat::mount', text.count('\n', 0, m.start()) + 1))
+    return found
+
 def scan(files, registered):
     """files: {rel: text}. Returns [(rel, fn, sink, line)] for sink calls in fixture functions not via the helper."""
     found = []
@@ -141,19 +176,8 @@ def scan(files, registered):
             continue
         text = strip(src)
         fns = functions(text)
-        names = {f[0] for f in fns}
         fixture = {f[0] for f in fns if NAME_FIX.search(f[0]) or f[0] in registered}
-        # every depth: the same-file fns a fixture reaches by a bare call (`name(…)` or `module::name(…)`, not a method)
-        while True:
-            called = set()
-            for f in fns:
-                if f[0] in fixture:
-                    for c in re.finditer(r'(?:(?<![.:\w])|(?<![\w:])(?:[a-z_][a-z0-9_]*::)+)([a-z_][a-z0-9_]*)\s*[(,)]', text[f[1]:f[2]]):
-                        if c.group(1) in names and c.group(1) not in fixture:
-                            called.add(c.group(1))
-            if not called:
-                break
-            fixture |= called
+        fixture = reached(text, fns, fixture)
         for m in SINK_RE.finditer(text):
             f = innermost(fns, m.start())
             if f is None or f[0] not in fixture:
@@ -187,7 +211,7 @@ def judge(found, allow):
         if k in allow:
             allow[k][1] += 1; allow[k][3].append(line)
             continue
-        out.append('%s:%d: fixture fn `%s` calls `%s` on a path not made by fs::fixture::Fx (allow-list it with a reason, or use Fx)' % (rel, line, fn, sink))
+        out.append('%s:%d: fixture fn `%s` calls `%s`, not through fs::fixture::Fx / fs::battery (allow-list it with a reason, or use the helper)' % (rel, line, fn, sink))
     for k, (n, hits, want, lines) in allow.items():
         if hits != want:
             out.append('%s:%d: fixture fn `%s` calls `%s` %d time(s) (lines %s), %s:%d allows %d' % (k[0], lines[-1] if lines else 0, k[1], k[2], hits, ','.join(map(str, lines)) or '-', os.path.basename(allow_path), n, want))
@@ -210,6 +234,8 @@ def names_check(tests_src, player_src):
     out += ['tests.rs WRITES lists `%s`, which video/player.rs does not name' % t for t in sorted(table) if t.split('.')[0] not in stems]
     return out
 
+B = 'fn u7_launcher(c: usize) { leg_a(c); }\nfn leg_a(c: usize) { let fs = crate::fs::fat::mount(); }\nfn leg_b() { let _ = crate::fs::fat::mount(); }\n'
+batt = [('a root mount', B, 1), ('the folder', B.replace('fat::mount(); }', 'battery::mount(); }'), 0), ('a leg not reached', B.replace('leg_a(c); }', '}'), 0)]
 # ---- controls --------------------------------------------------------------------------------------------
 CTRL = '''
 fn bare_selftest() { let _ = mt.unlink("/A", K); }
@@ -256,7 +282,9 @@ P = '// "NLEOLD.MP4"\nput("/home/PLAYERFX.WAV"); r("NLEFXA"); open("TEST.WAV");'
 names = [('a match', P, 0), ('a new file name', P + 'put("{}/OTHER.EDL");', 1), ('a new stem', P + 'leg("NLEFXZ");', 1), ('a name gone', P.replace('NLEFXA', 'x'), 1)]
 for name, src, want in names:
     if len(names_check(T, src)) != want: bad.append('NAMES CONTROL wrong: %s' % name)
-n_ctrl = len(want_fire) + len(must_not) + len(counts) + len(names)
+for name, src, want in batt:
+    if len(battery_scan({'b.rs': src})) != want: bad.append('BATTERY CONTROL wrong: %s' % name)
+n_ctrl = len(want_fire) + len(must_not) + len(counts) + len(names) + len(batt)
 if bad:
     for b in bad: print('fixture-unlink: CONTROL FAILED — ' + b)
     print('fixture-unlink: NO VERDICT (rc=2)')
@@ -271,7 +299,7 @@ for d, _, fs in os.walk(root):
         if f.endswith('.rs'):
             p = os.path.join(d, f)
             files[os.path.relpath(p, root)] = open(p, encoding='utf-8', errors='replace').read()
-found = scan(files, registered_in(files))
+found = scan(files, registered_in(files)) + battery_scan(files)
 
 allow, findings = {}, []
 try:

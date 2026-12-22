@@ -539,7 +539,7 @@ pub struct FatFs {
     /// (see [`parse_bpb`]), so `part_lba .. part_lba + vol_sectors` is a sub-range of the partition.
     /// Every sector access this file makes is checked against it by [`FatFs::in_extent`] — that check,
     /// not the arithmetic, is what makes a FAT on partition 1 incapable of reaching partition 2.
-    vol_sectors: u64, pub(crate) ns_pub: bool, // FATREPLACE R16: `write_grow`'s publish takes the aarch64 EL0 volume's NAMESPACE around itself (a FatBackend write/truncate sets it; EL0 callers that already hold NAMESPACE never do)
+    vol_sectors: u64, top: u32, pub(crate) ns_pub: bool, // FATREPLACE R16: `write_grow`'s publish takes the aarch64 EL0 volume's NAMESPACE around itself (a FatBackend write/truncate sets it; EL0 callers that already hold NAMESPACE never do)
     /// PARTITION (GR9): the MBR primary slot this volume was mounted from (1..=4), or 0 for a volume
     /// that did not come from an MBR entry (a superfloppy at LBA 0, or a GPT partition). Carried for
     /// the mount witness and `describe()` only; nothing keys behaviour off it.
@@ -1583,7 +1583,7 @@ fn parse_bpb(
         source,
         // PARTITION (GR9): the volume's own extent. `tot_sec` — proven above to fit the disk, to fit
         // the 32-bit LBA space, and (when this came from a partition entry) to fit the partition.
-        vol_sectors: tot_sec as u64, ns_pub: false,
+        vol_sectors: tot_sec as u64, top: 0, ns_pub: false,
         part_slot,
         range,
     })
@@ -2606,8 +2606,24 @@ impl FatFs {
         Ok(out)
     }
 
+    /// FIXTURESAFE (LEDGER SR10275): this volume with directory 0 (the "root" of every by-name call here) standing for the
+    /// folder whose first cluster is `dir`. The boot battery's mounts are made this way (`fs::battery`), so its fixed names
+    /// are names in its own folder. `dir` 0 is the volume's own root, which every other mount is.
+    pub fn rooted_in(mut self, dir: u32) -> FatFs {
+        self.top = dir;
+        self
+    }
+
+    /// The first cluster [`FatFs::rooted_in`] set; 0 for the volume's own root (what a `..` into it stores).
+    pub fn top(&self) -> u32 {
+        self.top
+    }
+
     /// List the root directory. FAT32 follows the root cluster chain; FAT16 reads its fixed region.
     pub fn read_root(&self) -> Result<alloc::vec::Vec<DirEntry>, FatError> {
+        if self.top != 0 {
+            return self.read_dir_chain(self.top);
+        }
         match self.kind {
             FatKind::Fat32 => self.read_dir_chain(self.root_cluster),
             FatKind::Fat16 => self.read_fixed_root16(),
@@ -3141,6 +3157,9 @@ impl FatFs {
     /// location is what [`FatFs::write_dir_entry_fields`] read-modify-writes to publish a grown `size` / a new
     /// `first_cluster`. Read-only; `NotFound` if the entry is absent.
     pub fn find_located(&self, name: &str) -> Result<(DirEntry, u64, usize), FatError> {
+        if self.top != 0 {
+            return self.locate_in_dir_chain(self.top, name);
+        }
         match self.kind {
             FatKind::Fat32 => self.locate_in_dir_chain(self.root_cluster, name),
             FatKind::Fat16 => self.locate_in_fixed_root16(name),
@@ -3577,7 +3596,7 @@ impl FatFs {
         let child = self.alloc_cluster()?;
         // 2. Initialize `.`/`..` in the child. MUST complete before the parent link (crash order). On
         //    failure, release the just-claimed cluster so nothing leaks.
-        if let Err(e) = self.init_subdir_cluster(child, parent_first_cluster) {
+        if let Err(e) = self.init_subdir_cluster(child, if parent_first_cluster == 0 { self.top } else { parent_first_cluster }) {
             let _ = self.set_fat_entry(child, 0);
             return Err(e);
         }
@@ -3854,6 +3873,9 @@ impl FatFs {
     /// FORMAT time by `BPB_RootEntCnt` and living BEFORE the data region, with no FAT entry of its own and
     /// nowhere to grow into — it answers `NoSpace` forever, and no driver can do otherwise.
     fn find_free_root_slot(&self) -> Result<(u64, usize), FatError> {
+        if self.top != 0 {
+            return self.free_slot_in_dir_chain(self.top);
+        }
         match self.kind {
             FatKind::Fat32 => self.free_slot_in_dir_chain(self.root_cluster),
             FatKind::Fat16 => self.free_slot_in_fixed_root16(),
@@ -4970,7 +4992,7 @@ fn fatgrow_run(fs: FatFs) -> Result<String, FatError> {
     }
 
     // (6) The durability + census pass, on a FRESH mount so nothing in memory can answer for disk.
-    let fs2 = mount()?;
+    let fs2 = crate::fs::battery::mount()?;
     let (de2, _, _) = fs2.locate_in_dir(0, FATGROW_DIR)?;
     let dir2 = de2.first_cluster();
     let entries = fs2.read_dir(dir2)?;
@@ -5038,7 +5060,7 @@ pub fn fatgrow_witness_once() {
     // FIXTURESAFE (SR10275): /FGROWDIR is this run's own or the witness SKIPs; a folder of that name already there (the
     // person's, or a stopped run's) is left as it is. Before, it was emptied and removed first.
     // A check that failed is not "absent": it SKIPs too, and a mount that failed runs nothing.
-    let vol = mount();
+    let vol = crate::fs::battery::mount();
     if vol.as_ref().is_ok_and(|fs| crate::fs::fixture::taken_fat(fs, 0, FATGROW_DIR)) {
         serial_println!(":: FATGROW: -> SKIP reason=folder-exists path=/{} (yours, or left by a stopped run: remove it to run this test) ::", FATGROW_DIR);
         return;
@@ -5596,6 +5618,7 @@ impl FatFs {
     /// locator cannot disagree about which region a create is landing in.
     fn dir_start(&self, first_cluster: u32) -> Option<u32> {
         match (first_cluster, self.kind) {
+            (0, _) if self.top != 0 => Some(self.top),
             (0, FatKind::Fat32) => Some(self.root_cluster),
             (0, FatKind::Fat16) => None,
             (c, _) => Some(c),

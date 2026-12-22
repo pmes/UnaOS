@@ -4,7 +4,7 @@
 # The census behind every row: docs/dev/evidence/wave36-local/fixturesafe/CENSUS.md.
 #
 # --- the fixture removes only what it made, after an exists-check SKIP (no Fx object in the statement) ---
-arch/aarch64/syscall.rs	dirns_scrub	remove_dir	2	DIRNS: a taken /DIRNS.TXT or /DIRNSD (or a failed check) SKIPs; each delete runs only when this run's own open or mkdir made the name
+arch/aarch64/syscall.rs	dirns_scrub	remove_dir	2	DIRNS: works in the boot battery's folder (fs/battery.rs) and SKIPs on a taken name there; each delete runs only when this run's own open or mkdir made the name
 fs/bootdisk.rs	sdwrite_fixture	unlink	5	SDWRITE: /SDWRITE.TXT present SKIPs; every unlink follows the fixture's own exclusive create of that name
 fs/fat/replace.rs	case	put_file	1	FATREPLACE (on every image line): run() SKIPs when any of OWN_ROOT_NAMES exists; the names it writes are its own
 fs/fat/replace.rs	movewin	put_file	4	FATREPLACE movewin: DST.TXT / SRC.TXT inside FRMW1 / FRMWA / FRMWB, folders checked absent by run() and again just before this fixture makes them (raw create_dir refuses nothing)
@@ -34,7 +34,7 @@ fs/unafsgrow.rs	persist	unlink	1	UNAFSGROW: an existing /var/tmp/unafsgrow.img s
 fs/vfs.rs	rmdir_unafs_witness	remove_dir	6	RMDIR-UNAFS: /RMDIRW present SKIPs; the removals are of the run's own folder, as the legs under test
 fs/vfs.rs	rmdir_unafs_witness	unlink	2	RMDIR-UNAFS: the run's own INSIDE.TXT (made_file)
 fs/vfs.rs	vfs1_routing_witness	unlink	1	VFS-1 leg 4: a MockBackend read-only table, nothing on a volume
-fs/vfs.rs	vfs2_fat_write_witness	unlink	3	VFS2-fat: /VFS2TST.TXT present SKIPs; the run's own file
+fs/vfs.rs	vfs2_fat_write_witness	unlink	3	VFS2-fat: works in the boot battery's folder and SKIPs when VFS2TST.TXT is there; the run's own file
 fs/vfs.rs	vfs2_native_write_witness	unlink	3	VFS2-native: /vfs2ntv.txt present SKIPs; the run's own file
 selfdiag.rs	run_fixture	put_file	5	SELFDIAG: every path is under the folder selftest made fresh with Fx::open
 selfdiag.rs	run_fixture	unlink	1	SELFDIAG: the ~dgn temp under the run's own fresh folder
@@ -101,15 +101,15 @@ shell.rs	storm_fat_writer	delete_located	2	STORM: SKIPs when STORMW.TMP is alrea
 arch/aarch64/syscall.rs	home_acl_fixture	delete_located	1	LEFT loginst-only (never on boot media): opens its name O_CREAT, then deletes it; QEMU image only
 arch/aarch64/syscall.rs	session_epoch_fixture	delete_located	1	LEFT loginst-only (never on boot media): as home_acl_fixture
 arch/aarch64/syscall.rs	ident_fixture	delete_located	1	LEFT loginst-only (never on boot media): as home_acl_fixture
-arch/aarch64/syscall.rs	dirns_scrub	delete_located	1	DIRNS: a taken /DIRNS.TXT or /DIRNSD (or a failed check) SKIPs; each delete runs only when this run's own open or mkdir made the name
-arch/aarch64/syscall.rs	dirns_witness	delete_located	1	DIRNS: a taken /DIRNS.TXT or /DIRNSD (or a failed check) SKIPs; each delete runs only when this run's own open or mkdir made the name
+arch/aarch64/syscall.rs	dirns_scrub	delete_located	1	DIRNS: works in the boot battery's folder (fs/battery.rs) and SKIPs on a taken name there; each delete runs only when this run's own open or mkdir made the name
+arch/aarch64/syscall.rs	dirns_witness	delete_located	1	DIRNS: works in the boot battery's folder (fs/battery.rs) and SKIPs on a taken name there; each delete runs only when this run's own open or mkdir made the name
 arch/x86_64/syscall.rs	path_write_as	unlink	1	product code a fixture reaches: SYS_PATH_WRITE's unlink verb
-arch/x86_64/syscall.rs	u10_drain_create_grow_delete	delete_located	1	`tests ladder` (on every x86 image line): ladder_selftest SKIPs the whole chain when DELME.BIN / DEFER.BIN or any other of its names exists
-arch/x86_64/syscall.rs	u10_drain_delete	delete_located	1	`tests ladder`: the deferred unlink of the chain's own names; ladder_selftest SKIPs when one exists
-arch/x86_64/syscall.rs	u10x_preflight_grow_file	delete_located	1	`tests ladder`: re-plants GROW.BIN; ladder_selftest SKIPs when it is not the image's own plant (size and first 8 bytes)
-arch/x86_64/syscall.rs	u10_preflight_absent	delete_located	1	`tests ladder`: clears its names before each program; ladder_selftest SKIPs when one exists (a FRESH.BIN byte for byte its own is the last run's)
-fs/fat.rs	fatgrow_teardown	delete_located	1	FATGROW: SKIPs when /FGROWDIR exists, so this empties only its own folder
-fs/fat.rs	fatgrow_teardown	remove_dir	1	FATGROW: SKIPs when /FGROWDIR exists, so this removes only its own folder
+arch/x86_64/syscall.rs	u10_drain_create_grow_delete	delete_located	1	`tests ladder`: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/x86_64/syscall.rs	u10_drain_delete	delete_located	1	`tests ladder`: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/x86_64/syscall.rs	u10x_preflight_grow_file	delete_located	1	`tests ladder`: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+arch/x86_64/syscall.rs	u10_preflight_absent	delete_located	1	`tests ladder`: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount)
+fs/fat.rs	fatgrow_teardown	delete_located	1	FATGROW: works in the boot battery's folder and SKIPs when FGROWDIR is there, so this is only its own folder
+fs/fat.rs	fatgrow_teardown	remove_dir	1	FATGROW: works in the boot battery's folder and SKIPs when FGROWDIR is there, so this is only its own folder
 fs/fat.rs	fatlfn_teardown	delete_located	1	FAT-LFN: SKIPs when /LFNTEST exists, so this empties only its own folder
 fs/fat.rs	fatlfn_teardown	remove_dir	1	FAT-LFN: SKIPs when /LFNTEST exists, so this removes only its own folder
 fs/fat.rs	lfn2_del	delete_located	1	FAT-LFN-DEL: the file it made itself inside /LFNTEST, run only when FAT-LFN made that folder
@@ -146,3 +146,8 @@ video/quarry/ops.rs	op_rename	rename	1	product code the Quarry fixtures drive on
 video/player.rs	size_leg	put_file	1	GUARDED FILE (player.rs), no check of its own; tests::call runs `tests player` / `tests nle` only when none of the names in tests.rs WRITES is in /home or /, and removes those names after. NLE: <reel>.MP4 and <stem>.EDL (NLEFXE/NLEFXG; NLESZ*, NLEPX*)
 video/player.rs	size_leg	unlink	1	GUARDED FILE (player.rs), no check of its own; tests::call runs `tests player` / `tests nle` only when none of the names in tests.rs WRITES is in /home or /, and removes those names after. NLE: NLESZA.MP4, before the refused export
 tests.rs	call	unlink	1	the wrapper itself: removes only WRITES names that were checked absent just before the fixture ran
+arch/aarch64/syscall.rs	load_program_into_slot	fat::mount	1	reads a program image: the programs are staged in the volume root, not in the battery's folder
+arch/aarch64/syscall.rs	image_principal_of_file	fat::mount	1	reads a staged program image to hash it (the root, as above)
+arch/aarch64/syscall.rs	atr_maybe_boot_rebuild	fat::mount	1	the boot's own ownership rebuild for the volume root, run before the battery opens its folder
+arch/aarch64/syscall.rs	k2_liveenf_launcher	fat::mount	1	read only: are K2OWN.BIN and K2IMP.BIN staged in the root
+arch/aarch64/syscall.rs	bandy_rt_launcher	fat::mount	1	read only: is MIDDEN.BIN staged in the root

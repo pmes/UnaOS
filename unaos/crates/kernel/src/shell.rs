@@ -8587,8 +8587,11 @@ pub(crate) fn lfnmv_witness(arch: &str, sys_rc: i64, sys_want: i64) {
     if let Ok(Some(veto)) = mt.write_veto(LFNMV_DIR) {
         return serial_println!(":: LFNMV: SKIPPED — {} refuses writes ({}) ({}) ::", LFNMV_DIR, veto, arch);
     }
+    // FIXTURESAFE (SR10275): in the boot battery's folder while that is open (its `SYS_RENAME` leg ran there too).
+    let dir = if crate::fs::battery::is_open() { alloc::format!("{}/{}", LFNMV_DIR, crate::fs::battery::DIR) } else { String::from(LFNMV_DIR) };
+    let dir = dir.as_str();
     let names = |mt: &crate::fs::vfs::MountTable| -> Vec<String> {
-        mt.read_dir(LFNMV_DIR).map(|rs| rs.into_iter().map(|r| r.name).collect()).unwrap_or_default()
+        mt.read_dir(dir).map(|rs| rs.into_iter().map(|r| r.name).collect()).unwrap_or_default()
     };
     // Both long names and every alias FAT would mint for them start `LONGNA` (6 characters, `~n`).
     let longish = |n: &str| n.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("LONGNA"));
@@ -8597,21 +8600,21 @@ pub(crate) fn lfnmv_witness(arch: &str, sys_rc: i64, sys_want: i64) {
     let sys_untouched = !before.iter().any(|n| longish(n));
     let scrub = |mt: &crate::fs::vfs::MountTable, extra: &[String]| {
         for leaf in [LFNMV_SRC, LFNMV_LONG] {
-            let _ = mt.unlink(&vfs_join(LFNMV_DIR, leaf), SHELL_PRINCIPAL);
+            let _ = mt.unlink(&vfs_join(dir, leaf), SHELL_PRINCIPAL);
         }
         for leaf in extra {
-            let _ = mt.unlink(&vfs_join(LFNMV_DIR, leaf), SHELL_PRINCIPAL);
+            let _ = mt.unlink(&vfs_join(dir, leaf), SHELL_PRINCIPAL);
         }
     };
     // FIXTURESAFE (SR10275): nothing already in /boot is unlinked. Before, every LONGNA* file there and the three probe
     // names were unlinked first. A LONGNA* name present now still reds `sys_untouched` (it may be the SYS_RENAME leg's
     // residue), and is left as it is; the shell leg's two names are this run's own or the witness SKIPs.
     if let Some(n) = before.iter().find(|n| [LFNMV_SRC, LFNMV_LONG].iter().any(|l| n.eq_ignore_ascii_case(l))) {
-        return serial_println!(":: LFNMV: -> SKIP reason=name-exists name={}/{} ({}) (yours, or left by a stopped run: remove it to run this test) ::", LFNMV_DIR, n, arch);
+        return serial_println!(":: LFNMV: -> SKIP reason=name-exists name={}/{} ({}) (yours, or left by a stopped run: remove it to run this test) ::", dir, n, arch);
     }
     // (2) THE SHELL LEG: stage an 8.3 file with known bytes, then the operator's `mv` to a long name.
-    let src = vfs_join(LFNMV_DIR, LFNMV_SRC);
-    let dst = vfs_join(LFNMV_DIR, LFNMV_LONG);
+    let src = vfs_join(dir, LFNMV_SRC);
+    let dst = vfs_join(dir, LFNMV_LONG);
     let staged = mt.create(&src, NodeKind::File, SHELL_PRINCIPAL).is_ok()
         && matches!(mt.write(&src, 0, LFNMV_BYTES, SHELL_PRINCIPAL), Ok(n) if n == LFNMV_BYTES.len());
     let snap1 = names(&mt);

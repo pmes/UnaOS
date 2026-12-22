@@ -14858,6 +14858,22 @@ fn caller_row() -> usize {
     crate::arch::memory::current_slot().unwrap_or(SHARED_ROW)
 }
 
+/// The slot row `fs::battery` asks about.
+pub fn battery_row() -> usize {
+    caller_row()
+}
+
+/// `fs::battery` is about to delete a file: this arch keeps no ownership row by directory slot (`OWNED_FILES` is by name).
+pub fn battery_forget(_dir_lba: u64, _dir_off: u32) -> bool {
+    true
+}
+
+/// `fs::battery` is closing its folder: the two planted files' chain heads name clusters that are about to be freed.
+pub fn battery_closed() {
+    SCRATCH_CLUSTER.store(0, Ordering::Release);
+    GROW_CLUSTER.store(0, Ordering::Release);
+}
+
 /// The enforcement CHECK, at the SINGLE lookup point every handle-consuming path goes through. Resolve
 /// `idx` against the caller's own (`row`) table, then require the handle carry every bit in `req`. Returns
 /// the general target on success. `NoHandle` for out-of-range/Empty/`RESERVING` (a reserving placeholder is
@@ -21669,7 +21685,7 @@ fn u9x_check_revoked_write() -> bool {
 /// mount/read failure or a short read. Independent of any FILE_OFFSET sidecar (re-derives everything from a
 /// fresh mount). The aarch64 `u9_read16` twin.
 fn u9x_read16(fc: u32, size: u32, off: u32) -> Option<[u8; 16]> {
-    let fs = crate::fs::fat::mount().ok()?;
+    let fs = crate::fs::battery::mount().ok()?;
     let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
     fs.read_at(fc, size, off, &mut v, 16).ok()?;
     if v.len() < 16 {
@@ -21748,6 +21764,16 @@ fn u9x_launcher(demo_cpu: usize) {
     if crate::drivers::block::info().is_none() {
         return;
     }
+    // FIXTURESAFE (LEDGER SR10275): from here to the end of the chain every file this task, and every program it starts,
+    // names without a leading `/` is in the battery's own folder on the boot FAT, not in its root. Refused (the folder is
+    // somebody else's, or could not be checked or made): the chain stops here and says so. Without a FAT volume
+    // (`HELLO_STAGED` false) no rung reaches the disk and none is mounted for this.
+    if HELLO_STAGED.load(Ordering::Acquire) && !crate::fs::battery::open() {
+        let _ = crate::fs::battery::ready("LADDER");
+        crate::fs::battery::close();
+        LADDER_DONE.store(true, Ordering::Release);
+        return;
+    }
     // U9x M2: pre-flight SCRATCH.BIN's chain head + size + the pre-image bytes at the write offset from a FRESH
     // mount at IF=1, and publish the cluster (Release) BEFORE spawning the fixture so its RW `sys_open` records
     // it as the flush target. GATED on `HELLO_STAGED` — the BSP's "a FAT volume mounted" signal (set by
@@ -21756,7 +21782,7 @@ fn u9x_launcher(demo_cpu: usize) {
     // the staged/wstage length the flush drives `write_at` with); any mismatch drops to in-memory mode rather
     // than flushing against an inconsistent size. Best-effort — never fail the demo for a missing on-disk file.
     let (fc, pre_size, pre) = if HELLO_STAGED.load(Ordering::Acquire) {
-        match crate::fs::fat::mount().ok().and_then(|fs| fs.find_in_root(U9X_SCRATCH_NAME).ok()) {
+        match crate::fs::battery::mount().ok().and_then(|fs| fs.find_in_root(U9X_SCRATCH_NAME).ok()) {
             Some(de)
                 if !de.is_dir && de.first_cluster() != 0 && de.size == U9X_SCRATCH_SIZE as u32 =>
             {
@@ -21771,7 +21797,7 @@ fn u9x_launcher(demo_cpu: usize) {
                 // QEMU never hits this (each run starts from a fresh image). Best-effort: a failed
                 // restore leaves `pre` as-is and the verdict stays honest (FAILs on sector_changed).
                 if pre == Some(U9X_PATTERN) {
-                    if let Ok(fs) = crate::fs::fat::mount() {
+                    if let Ok(fs) = crate::fs::battery::mount() {
                         let seed = [U9X_SCRATCH_FILL; 16];
                         let restored = fs
                             .write_at(fc, de.size, U9X_WRITE_OFFSET, &seed)
@@ -21836,7 +21862,7 @@ fn u9x_launcher(demo_cpu: usize) {
     // must be UNCHANGED. A drain I/O timeout (the AP could not drive the xHCI BOT pump) fails `flushed` — bounded,
     // never a hang. `flushed` also demands the queue drained empty and no entry was dropped on a full queue.
     let (flushed, sector_changed, size_unchanged) = if disk_backed && cleared {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => {
                 // S3 (irqstorage): with the write routed THROUGH the storage service task, the fixture's
                 // SYS_WRITE persisted SYNCHRONOUSLY in-syscall — so the disk ALREADY holds the pattern
@@ -21911,6 +21937,7 @@ fn u9x_launcher(demo_cpu: usize) {
     // is free for U10. The U10 chain (grow -> create -> delete) ends by chaining U11x, and EVERY U10 launcher
     // chains the next on ALL paths (skip/stale/no-slot included), so a U10 skip can never strand U11x.
     u10x_launcher(demo_cpu);
+    crate::fs::battery::close(); // a rung that gave up before the chain's last line leaves the folder to this (else a no-op)
 }
 
 /// Build the U10 GROW fixture slot — the `u9x_build` shape for the `u10x-grow` blob (allocate, scrub the WHOLE
@@ -22007,7 +22034,7 @@ fn u10x_run(demo_cpu: usize) {
     // the grow: size 528, the appended pattern, the original 0xC1 cluster intact, the chain the right length with
     // all FAT copies agreeing. A drain I/O timeout fails `drained` — bounded, never a hang.
     let (drained, grew_ok) = if disk_backed && cleared {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => {
                 // S4d: knob-off drains exactly one deferred Grow op; knob-on the grow already persisted
                 // in-syscall, so the queue is EMPTY (count 0) and `u10x_ondisk_grow_ok` reads the state the
@@ -22059,7 +22086,7 @@ fn u10x_run(demo_cpu: usize) {
 /// proof can pass again across reboots. QEMU always starts from a fresh image, so the heal path only runs on
 /// metal re-runs. Uses only pub `fat.rs` primitives (`find_located`/`delete_located`/`create_in_root`/`write_grow`).
 fn u10x_preflight_grow_file() -> u32 {
-    let Ok(fs) = crate::fs::fat::mount() else {
+    let Ok(fs) = crate::fs::battery::mount() else {
         return 0;
     };
     // If GROW.BIN is already the pristine 512-byte plant (fresh QEMU image, or an already-healed card), use it.
@@ -22218,7 +22245,7 @@ fn u10cx_run(demo_cpu: usize) {
     // pre-flight held) is folded into the pass instead: a FAT-present demo must actually prove on disk.
     let disk_present = HELLO_STAGED.load(Ordering::Acquire);
     let (drained, created_ok) = if disk_present && cleared {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => {
                 // S4d: knob-off drains exactly one deferred CreateGrow op; knob-on the create+grow already
                 // persisted in-syscall (S4a/S4b), so the queue is EMPTY (count 0) and `u10cx_ondisk_create_ok`
@@ -22257,7 +22284,7 @@ fn u10cx_run(demo_cpu: usize) {
 /// iff a FAT volume mounted AND the name is now absent. Uses only pub `fat.rs` primitives; QEMU always starts
 /// from a fresh image, so the delete only runs on metal re-runs.
 fn u10_preflight_absent(name: &str) -> bool {
-    let Ok(fs) = crate::fs::fat::mount() else {
+    let Ok(fs) = crate::fs::battery::mount() else {
         return false;
     };
     if let Ok((de, lba, off)) = fs.find_located(name) {
@@ -22347,7 +22374,7 @@ fn u10dx_run(demo_cpu: usize) {
     }
     // Pre-flight at IF=1: DELME.BIN absent (self-heal), then snapshot the first free cluster the drain will use.
     let (ready, f0) = if HELLO_STAGED.load(Ordering::Acquire) && u10_preflight_absent(U10D_NAME) {
-        match crate::fs::fat::mount().ok().and_then(|fs| fs.first_free_cluster().ok()) {
+        match crate::fs::battery::mount().ok().and_then(|fs| fs.first_free_cluster().ok()) {
             Some(c) => (true, c),
             None => (false, 0),
         }
@@ -22385,7 +22412,7 @@ fn u10dx_run(demo_cpu: usize) {
     // must prove the delete on disk.
     let disk_present = HELLO_STAGED.load(Ordering::Acquire);
     let (drained, deleted_ok) = if disk_present && cleared {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => {
                 // S4d: knob-off drains exactly one deferred CreateGrowDelete op; knob-on the create+grow
                 // persisted in-syscall (S4a/S4b) and the DELETE ran synchronously at the fixture's last close
@@ -22619,7 +22646,7 @@ fn u11m2_phase(srow: usize, demo_cpu: usize, via_teardown: bool, want_done: u32)
     // Pre-flight at IF=1 (disk mode): DEFER.BIN absent (self-heal a persistent card) + snapshot the first free
     // cluster the drain's create+grow will deterministically allocate (the u10dx_run discipline).
     let (ready, f0) = if disk_present && u10_preflight_absent(U11M2_NAME) {
-        match crate::fs::fat::mount().ok().and_then(|fs| fs.first_free_cluster().ok()) {
+        match crate::fs::battery::mount().ok().and_then(|fs| fs.first_free_cluster().ok()) {
             Some(c) => (true, c),
             None => (false, 0),
         }
@@ -22752,7 +22779,7 @@ fn u11m2_phase(srow: usize, demo_cpu: usize, via_teardown: bool, want_done: u32)
     // disk: DEFER.BIN GONE, its cluster `f0` freed in every FAT copy + re-allocatable, and the name
     // re-creatable (`DYN_DELETED_G` clear).
     let (drained, deleted_ok) = if disk_present {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => {
                 let (drained, _count) = u10_drain_verdict(&fs);
                 let ok = u10dx_ondisk_delete_ok(&fs, U11M2_NAME, f0)
@@ -23546,7 +23573,7 @@ fn u11m2_launcher(demo_cpu: usize) {
     #[cfg(feature = "irqstorage")]
     s6_witness_launcher(demo_cpu);
     // U6x: chain the owner/grants ACL demo (program order, the u9x->..->u11m2 idiom; the LAST demo in the chain).
-    u6gx_launcher(demo_cpu); stor1_name_launcher(demo_cpu); stor1_mv_launcher(demo_cpu); stor2_mv_launcher(demo_cpu); #[cfg(feature = "witness")] lfnmv_launcher(); stor1_wr_launcher(demo_cpu); busx86_midden_launcher(demo_cpu); crate::bus::bus_codec_selftest(); crate::bus::bus_codec2_selftest(); crate::bus::attr::selftest(); busx86_stamp_check(); LADDER_DONE.store(true, Ordering::Release); // BUSX86 M3 — the ring-3 midden runs HERE, last of the RING-3 ladder and BEFORE the kernel-side witnesses, for a reason each of them states: `busx86_stamp_check` drives scratch row 7 and BUMPS its `SLOT_GEN`, and it is allowed to only because "the ring-3 ladder is done by now" — so the ladder must actually be done, which puts M3 ahead of it and not after. It is also chained after `u6gx_launcher` because it needs u6gx's two slots and cores BACK. BUSX86 — THE KATS NOW RUN ON THIS ARCH TOO, which is half of what "one module on both arches" has to mean: a shared codec whose goldens are only ever asserted on the Pi is a shared codec on paper. `bus_codec_selftest` / `bus_codec2_selftest` are `crate::bus`'s own frozen UnaOS-NATIVE v1 witnesses (request + both reply shapes, typed ls/cat/cp and write/rm/mv payloads, fail-closed decode at the 4 KiB body ceiling) — read-only, in-RAM, no disk and no card, so they are safe anywhere; `busx86_stamp_check` is the x86 transport/stamping witness that drives the PRODUCTION `busx_msend_for` path. UNCONDITIONAL and LAST in the chain, both mirroring the aarch64 call site: last because a codec KAT asserts nothing about the machine's state and must not perturb a fixture that does, unconditional because `arroyo test`'s default x86 lane carries no `witness` feature and a KAT nobody runs on the default medium is the SPECROWS shape. ⚠ SAME-LINE fold — see the `use` line's note.
+    u6gx_launcher(demo_cpu); stor1_name_launcher(demo_cpu); stor1_mv_launcher(demo_cpu); stor2_mv_launcher(demo_cpu); #[cfg(feature = "witness")] lfnmv_launcher(); stor1_wr_launcher(demo_cpu); busx86_midden_launcher(demo_cpu); crate::bus::bus_codec_selftest(); crate::bus::bus_codec2_selftest(); crate::bus::attr::selftest(); busx86_stamp_check(); crate::fs::battery::close(); LADDER_DONE.store(true, Ordering::Release); // BUSX86 M3 — the ring-3 midden runs HERE, last of the RING-3 ladder and BEFORE the kernel-side witnesses, for a reason each of them states: `busx86_stamp_check` drives scratch row 7 and BUMPS its `SLOT_GEN`, and it is allowed to only because "the ring-3 ladder is done by now" — so the ladder must actually be done, which puts M3 ahead of it and not after. It is also chained after `u6gx_launcher` because it needs u6gx's two slots and cores BACK. BUSX86 — THE KATS NOW RUN ON THIS ARCH TOO, which is half of what "one module on both arches" has to mean: a shared codec whose goldens are only ever asserted on the Pi is a shared codec on paper. `bus_codec_selftest` / `bus_codec2_selftest` are `crate::bus`'s own frozen UnaOS-NATIVE v1 witnesses (request + both reply shapes, typed ls/cat/cp and write/rm/mv payloads, fail-closed decode at the 4 KiB body ceiling) — read-only, in-RAM, no disk and no card, so they are safe anywhere; `busx86_stamp_check` is the x86 transport/stamping witness that drives the PRODUCTION `busx_msend_for` path. UNCONDITIONAL and LAST in the chain, both mirroring the aarch64 call site: last because a codec KAT asserts nothing about the machine's state and must not perturb a fixture that does, unconditional because `arroyo test`'s default x86 lane carries no `witness` feature and a KAT nobody runs on the default medium is the SPECROWS shape. ⚠ SAME-LINE fold — see the `use` line's note.
 }
 
 /// Build a U6x fixture slot at a given entry symbol — the `u7x_build`/`u11m2_build` shape (allocate a private
@@ -23738,7 +23765,7 @@ fn u6gx_launcher(_demo_cpu: usize) {
     // knob-on the delete ran SYNCHRONOUSLY at B's last close, so `count == 0` (nothing enqueued); knob-off exactly
     // A's OWNED.BIN delete op replayed. Either way `released` now requires the drain verdict, not just a lenient sweep.
     let drain_ok = if disk_present {
-        match crate::fs::fat::mount() {
+        match crate::fs::battery::mount() {
             Ok(fs) => u10_drain_verdict(&fs).0,
             Err(_) => false,
         }
@@ -24131,15 +24158,15 @@ fn dirns_witness() {
     use crate::drivers::xhci::irqstorage as st;
     // Gate: the namespace on x86 lives behind the service task. Off / no FAT -> silent skip, exactly
     // as S7/S8 do, so the knob-off chain stays byte-identical.
-    if !s4_sync_storage() {
+    if !s4_sync_storage() || !crate::fs::battery::is_open() {
         return;
     }
     const ABS: &str = "/README.TXT"; // the S7 target, reached here by ABSOLUTE path
-    const DIR1: &str = "/DIRNSD";
-    const DIR2: &str = "/DIRNSD/SUB";
-    const NESTED: &str = "/DIRNSD/SUB/DEEP.TXT";
-    const FRESH: &str = "/DIRNSD/SUB/NEW.TXT";
-    const ESCAPE: &str = "/DIRNSD/SUB/../../README.TXT";
+    const DIR1: &str = "/BOOTTEST/DIRNSD"; // FIXTURESAFE (SR10275): `fs::battery::DIR`, the boot battery's folder
+    const DIR2: &str = "/BOOTTEST/DIRNSD/SUB";
+    const NESTED: &str = "/BOOTTEST/DIRNSD/SUB/DEEP.TXT";
+    const FRESH: &str = "/BOOTTEST/DIRNSD/SUB/NEW.TXT";
+    const ESCAPE: &str = "/BOOTTEST/DIRNSD/SUB/../../README.TXT";
     const BODY: [u8; 20] = *b"DIRNS-NESTED-PAYLOAD";
 
     // --- setup: build the tree through the service task (roster row 3, the single writer). ---------
@@ -24152,7 +24179,7 @@ fn dirns_witness() {
     // FIXTURESAFE (SR10275): a card that holds /DIRNSD (the person's, or a prior boot's) SKIPs the witness and keeps it;
     // before, its DEEP.TXT and NEW.TXT were deleted and the folders removed first. The closing scrub is of this run's tree.
     // A mount or a check that failed is not "absent": it SKIPs too.
-    if crate::fs::fat::mount().map(|fs| crate::fs::fixture::taken_fat(&fs, 0, "DIRNSD")).unwrap_or(true) {
+    if crate::fs::battery::mount().map(|fs| crate::fs::fixture::taken_fat(&fs, 0, "DIRNSD")).unwrap_or(true) {
         serial_println!(":: DIRNS: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", DIR1);
         return;
     }
@@ -24203,14 +24230,14 @@ fn dirns_witness() {
     // build creates DEEP.TXT in the ROOT and then reads it back from the ROOT, self-consistently. So
     // the leg also asserts the leaf is NOT reachable as a bare root name. Under the mutation that
     // stat succeeds and `nested` goes FAIL, which is what the leg is for.
-    let root_alias = unsafe { st::submit_stat(b"DEEP.TXT") } >= 0;
+    let root_alias = unsafe { st::submit_stat(b"/DEEP.TXT") } >= 0;
     let nested_ok =
         setup_ok && h_n >= 0 && n_size == BODY.len() as u32 && n_name_ok && n_read_ok && !root_alias;
 
     // --- leg 3: ocreat — O_CREAT by path lands the leaf in its PARENT, not in the root. ------------
     let h_c = sys_open_dynamic(r, FRESH, O_CREAT);
     let in_parent = unsafe { st::submit_stat(FRESH.as_bytes()) } >= 0;
-    let in_root = unsafe { st::submit_stat(b"NEW.TXT") } >= 0; // must NOT have landed here
+    let in_root = unsafe { st::submit_stat(b"/NEW.TXT") } >= 0; // must NOT have landed here
     let ocreat_ok = h_c >= 0 && in_parent && !in_root;
 
     // --- leg 4: escape — `..` refused, and the boot-wide guard count MOVED. ------------------------
@@ -26249,7 +26276,7 @@ fn busx86_midden_launcher(_demo_cpu: usize) {
     // `.Lbxm_phase1_done` note): O owns OTHER.BIN and HOLDS it while M runs every leg that needs
     // another row's live file; then O LETS GO, freeing the third and last writable-staging slot; only
     // then does M make the copy and read it back, which needs three slots at once.
-    let fs = crate::fs::fat::mount().ok();
+    let fs = crate::fs::battery::mount().ok();
     let mut replayed = 0u32;
     let seq_ok = busxm_wait_sig(o.slot, 1) && {
         busxm_set_go(m.slot, 1);
@@ -26900,7 +26927,7 @@ fn stor1_name_launcher(demo_cpu: usize) {
     }
     let cleared = files_row_is_clear(f.slot) && handle_row_is_clear(f.slot);
     let mut replayed = 0u32;
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         while u10_flush_drain_one(&fs).is_some() {
             replayed += 1;
         }
@@ -27655,7 +27682,7 @@ fn stor1_mv_launcher(demo_cpu: usize) {
         crate::arch::sched::yield_now();
     }
     let handshook = s1n_read(f.slot, S1MV_SIG_OFF) >= 1;
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         while u10_flush_drain_one(&fs).is_some() {
             replayed += 1;
         }
@@ -27677,7 +27704,7 @@ fn stor1_mv_launcher(demo_cpu: usize) {
         crate::arch::sched::yield_now();
     }
     let cleared = files_row_is_clear(f.slot) && handle_row_is_clear(f.slot);
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         while u10_flush_drain_one(&fs).is_some() {
             replayed += 1;
         }
@@ -28571,7 +28598,7 @@ fn stor1_wr_launcher(demo_cpu: usize) {
     }
     let cleared = files_row_is_clear(f.slot) && handle_row_is_clear(f.slot);
     let mut replayed = 0u32;
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         while u10_flush_drain_one(&fs).is_some() {
             replayed += 1;
         }
@@ -28585,7 +28612,7 @@ fn stor1_wr_launcher(demo_cpu: usize) {
     let _ = created_entry_destroy(other, sf as usize, true);
     clear_files_row(other);
     crate::arch::memory::free_user_space_by_cr3(crate::arch::memory::slot_cr3(other));
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         while u10_flush_drain_one(&fs).is_some() {
             replayed += 1;
         }
@@ -29264,7 +29291,7 @@ fn stor2_mv_launcher(demo_cpu: usize) {
         crate::arch::sched::yield_now();
     }
     let handshook = s1n_read(f.slot, S2MV_SIG_OFF) >= 1;
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         while u10_flush_drain_one(&fs).is_some() {
             replayed += 1;
         }
@@ -29286,7 +29313,7 @@ fn stor2_mv_launcher(demo_cpu: usize) {
         crate::arch::sched::yield_now();
     }
     let cleared = files_row_is_clear(f.slot) && handle_row_is_clear(f.slot);
-    if let Ok(fs) = crate::fs::fat::mount() {
+    if let Ok(fs) = crate::fs::battery::mount() {
         while u10_flush_drain_one(&fs).is_some() {
             replayed += 1;
         }
@@ -30372,6 +30399,7 @@ fn proc_reserve_grow() -> Option<usize> {
 /// WINDOWCAP3: allocate every per-slot sidecar row of slot `s` at its claim (`memory::alloc_user_space`,
 /// process context) — an ISR or the input router indexing a claimed slot never allocates.
 pub fn slot_tables_warm(s: usize) {
+    crate::fs::battery::slot_claimed(s); // FIXTURESAFE (SR10275): is this slot the boot battery's?
     SLOT_DETACHED.warm(s);
     #[cfg(feature = "wc")]
     SLOT_NO_AUTOFOCUS.warm(s);
@@ -30619,59 +30647,9 @@ fn ladder_register() {
     }
 }
 
-/// FIXTURESAFE (LEDGER SR10275): the chain's rungs create, write over and DELETE these names in the boot FAT's root with
-/// no check of their own (`u10_preflight_absent` deletes a file it finds). Asked once, before the first rung: any of the
-/// run's own names there, or a planted file (GROW / SCRATCH / S8W.BIN) that is not the image's own bytes, SKIPs the
-/// whole chain. A volume that cannot be read SKIPs too; no FAT volume at all lets the chain run without its disk legs.
-#[cfg(feature = "witness")]
-fn ladder_name_taken() -> Option<&'static str> {
-    use crate::fs::fat::FatError;
-    let fs = match crate::fs::fat::mount() {
-        Ok(fs) => fs,
-        Err(FatError::NoDisk) | Err(FatError::NotFat) => return None,
-        Err(_) => return Some("(the volume could not be read)"),
-    };
-    for n in [U10C_NAME, U10D_NAME, U11M2_NAME, U6GX_NAME, "MIDDEN.BIN", "OTHER.BIN", "COPY.BIN", S1N_NAME, S1N_NAME2, S1N_NAME3, S1WR_FOREIGN, "S9G.BIN"] {
-        // FRESH.BIN is the one file a finished chain leaves: byte for byte that file, it is the last run's, not a person's
-        if n == U10C_NAME {
-            let mut b = alloc::vec::Vec::new();
-            let left = fs.locate_in_dir(0, n).is_ok_and(|(de, _, _)| !de.is_dir && de.size == U10C_WRITTEN
-                && fs.read_at(de.first_cluster(), de.size, 0, &mut b, U10C_WRITTEN as usize).is_ok());
-            if left && b[..] == U10C_PATTERN[..] {
-                continue;
-            }
-        }
-        if crate::fs::fixture::taken_fat(&fs, 0, n) {
-            return Some(n);
-        }
-    }
-    // (name, the plant's size, the size a finished run leaves, an offset of 8 bytes no rung changes, the plant's fill)
-    for (n, size, grown, at, fill) in [(U10_GROW_NAME, U10_GROW_PLANTED_SIZE, 528, 0, U10_GROW_FILLER), (U9X_SCRATCH_NAME, 1024, 1024, 1016, 0xEE), ("S8W.BIN", 64, 64, 0, 0xA5)] {
-        match fs.locate_in_dir(0, n) {
-            Err(FatError::NotFound) => {}
-            Ok((de, _, _)) if !de.is_dir && (de.size == size || de.size == grown) => {
-                let mut b = alloc::vec::Vec::new();
-                if fs.read_at(de.first_cluster(), de.size, at, &mut b, 8).is_err() || b.len() != 8 || b.iter().any(|&x| x != fill) {
-                    return Some(n);
-                }
-            }
-            _ => return Some(n),
-        }
-    }
-    None
-}
-#[cfg(not(feature = "witness"))]
-fn ladder_name_taken() -> Option<&'static str> {
-    None
-}
-
 /// `tests ladder`: fire the U7x chain once per boot (its rungs hold one-shot slots and gates) and wait,
 /// bounded, for its last line.
 pub fn ladder_selftest() {
-    if let Some(n) = ladder_name_taken() {
-        serial_println!(":: LADDER: -> SKIP reason=name-exists name=/{} {} ::", n, crate::fs::fixture::LEFTOVER);
-        return;
-    }
     static FIRED: AtomicBool = AtomicBool::new(false);
     if FIRED.swap(true, Ordering::AcqRel) {
         serial_println!(":: LADDER: skipped reason=once-per-boot (the U7x..APPMENU chain's rungs are one-shot) ::");

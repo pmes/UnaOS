@@ -2478,7 +2478,9 @@ pub fn vfs2_fat_write_witness() {
     // Foreign volume mounted to the kernel principal (world_readable is a READ posture and does
     // not confer write — the witness writes as the volume principal `kernel`).
     let mut mt = MountTable::new();
-    mt.mount("/", Box::new(FatBackend::new("fat", KERNEL_PRINCIPAL, true)));
+    // FIXTURESAFE (SR10275): in the boot battery's folder while that is open.
+    let dir = if crate::fs::battery::is_open() { crate::fs::battery::DIR } else { "" };
+    mt.mount("/", Box::new(FatBackend::new("fat", KERNEL_PRINCIPAL, true).rooted(dir)));
 
     let path = "/VFS2TST.TXT";
     let payload: &[u8] = b"VFS-2 FAT write-path witness bytes\n";

@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Kernel — fs-core (FIXTURESAFE, LEDGER SR10275: the ring-3 boot battery's own folder on the boot FAT)
+//!
+//! The battery (aarch64 `u7_launcher`, at every boot of a `witness` image; x86 `tests ladder`) creates, writes over and
+//! deletes about forty fixed 8.3 names, from ring 3 and from the kernel. They were names in the FAT root, where a file of
+//! the person's with one of them was lost. The names are written into the ring-3 programs, so the names stay and the
+//! DIRECTORY moves: for the battery, directory 0 of the volume is [`DIR`] (`FatFs::rooted_in`).
+//!
+//! Who sees the folder as the root: the launcher's own task ([`open`] records it), and the address-space slots claimed
+//! while it is open by that task or by a slot already marked (a child the battery's program spawns). Nobody else: every
+//! other task's `fat::mount()` and every other program's names are unchanged. An ABSOLUTE name is never the battery's:
+//! it goes to the volume's real root ([`mount_for`]), as do the loaders, which read the staged programs from there.
+//!
+//! The folder is made and taken back by the marker rule in `fs::fixture` ([`fixture::marked_open`]). While it cannot be
+//! had, [`ready`] prints one SKIP line for each leg and the leg does not run.
+
+use crate::fs::fat::{self, FatError, FatFs};
+use crate::fs::fixture;
+use crate::procslot::SlotVec;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+/// The folder's name in the FAT root.
+pub const DIR: &str = "BOOTTEST";
+const TAG: &str = "ring-3 boot battery";
+
+const IDLE: u32 = 0;
+const OPEN: u32 = 1;
+/// No FAT volume at all: the legs run and make their own no-volume decision.
+const NO_VOLUME: u32 = 2;
+const REFUSED: u32 = 3;
+const CLOSED: u32 = 4;
+static STATE: AtomicU32 = AtomicU32::new(IDLE);
+/// The folder's first cluster while [`OPEN`].
+static TOP: AtomicU32 = AtomicU32::new(0);
+/// The launcher task's id + 1 (0 = none).
+static TASK: AtomicU64 = AtomicU64::new(0);
+static WHY: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
+#[cfg(target_arch = "aarch64")]
+static SLOT: SlotVec<AtomicBool> = SlotVec::new_asid(|| AtomicBool::new(false), AtomicBool::new(false));
+#[cfg(not(target_arch = "aarch64"))]
+static SLOT: SlotVec<AtomicBool> = SlotVec::new(|| AtomicBool::new(false), AtomicBool::new(false));
+
+fn launcher() -> bool {
+    let t = TASK.load(Ordering::Acquire);
+    t != 0 && crate::arch::sched::current_id().is_some_and(|id| id + 1 == t)
+}
+
+fn slot_marked() -> bool {
+    SLOT.peek(crate::arch::syscall::battery_row()).is_some_and(|b| b.load(Ordering::Acquire))
+}
+
+/// A slot was claimed (both arches' `slot_tables_warm`, before it can be dispatched): is it the battery's?
+pub fn slot_claimed(row: usize) {
+    SLOT.warm(row);
+    let ours = STATE.load(Ordering::Acquire) == OPEN && (launcher() || slot_marked());
+    if let Some(b) = SLOT.peek(row) {
+        b.store(ours, Ordering::Release);
+    }
+}
+
+/// The first cluster the caller's names resolve from: 0 for everyone but the battery.
+/// `Err` for a battery program that outlived its folder: its bare names must not fall back to the real root.
+pub fn top() -> Result<u32, FatError> {
+    match STATE.load(Ordering::Acquire) {
+        IDLE => Ok(0),
+        OPEN if launcher() || slot_marked() => Ok(TOP.load(Ordering::Acquire)),
+        OPEN => Ok(0),
+        REFUSED if launcher() => Err(FatError::NoDisk),
+        CLOSED if slot_marked() => Err(FatError::NoDisk),
+        _ => Ok(0),
+    }
+}
+
+/// `fat::mount()`, with the battery's folder as directory 0 when the caller is the battery.
+pub fn mount() -> Result<FatFs, FatError> {
+    let top = top()?;
+    fat::mount().map(|fs| fs.rooted_in(top))
+}
+
+/// [`mount`] for one name a program gave: an absolute one is on the volume's real root.
+pub fn mount_for(name: &str) -> Result<FatFs, FatError> {
+    if name.starts_with('/') { fat::mount() } else { mount() }
+}
+
+/// Is `name` a bare name of the battery's (so neither a session's home nor the mount table has a say in it)?
+pub fn owns(name: &str) -> bool {
+    !name.starts_with('/') && !matches!(top(), Ok(0))
+}
+
+pub fn is_open() -> bool {
+    STATE.load(Ordering::Acquire) == OPEN
+}
+
+/// Called by the launcher task before its first file leg. False: the folder was refused, the line says why.
+pub fn open() -> bool {
+    if STATE.load(Ordering::Acquire) != IDLE {
+        return STATE.load(Ordering::Acquire) != REFUSED;
+    }
+    let state = match fat::mount() {
+        Err(FatError::NoDisk) | Err(FatError::NotFat) => NO_VOLUME,
+        Err(e) => refuse(alloc::format!("volume-not-read err={:?}", e)),
+        Ok(fs) => match fixture::marked_open(&fs, DIR, TAG, &mut crate::arch::syscall::battery_forget) {
+            Err(why) => refuse(why),
+            Ok((c, again)) => {
+                // Copies of staged files the legs name; read from the root, never written there.
+                let mut put: Vec<(&str, Vec<u8>)> = alloc::vec![("SCRATCH.BIN", alloc::vec![0xEE; 1024]), ("GROW.BIN", alloc::vec![0xC1; 512])];
+                #[cfg(all(target_arch = "x86_64", feature = "irqstorage"))]
+                put.push(("S8W.BIN", alloc::vec![0xA5; 64]));
+                for n in ["HELLO.BIN", #[cfg(all(target_arch = "x86_64", feature = "irqstorage"))] "README.TXT"] {
+                    let mut b = Vec::new();
+                    if fs.find_in_root(n).is_ok_and(|de| de.size <= 65536 && fs.read_file(&de, &mut b, 65536).is_ok()) {
+                        put.push((n, b));
+                    }
+                }
+                let fs = fs.rooted_in(c);
+                let made = put.iter().filter(|(n, b)| seed(&fs, n, b)).count();
+                TOP.store(c, Ordering::Release);
+                serial_println!(":: BATTERY: folder=/{} reclaimed={} files={}/{} -> open ::", DIR, if again { "yes" } else { "no" }, made, put.len());
+                OPEN
+            }
+        },
+    };
+    TASK.store(crate::arch::sched::current_id().map_or(0, |id| id + 1), Ordering::Release);
+    STATE.store(state, Ordering::Release);
+    state != REFUSED
+}
+
+fn refuse(why: String) -> u32 {
+    serial_println!(":: BATTERY: -> SKIP reason={} ::", why);
+    *WHY.lock() = why;
+    REFUSED
+}
+
+fn seed(fs: &FatFs, name: &str, bytes: &[u8]) -> bool {
+    fs.create_in_root(name, 0x20)
+        .and_then(|(de, l, o)| fs.write_grow(de.first_cluster(), de.size, l, o, 0, bytes))
+        .is_ok_and(|(n, _, _)| n == bytes.len())
+}
+
+/// May `leg` run? Prints its SKIP line when the folder was refused.
+pub fn ready(leg: &str) -> bool {
+    if STATE.load(Ordering::Acquire) != REFUSED {
+        return true;
+    }
+    serial_println!(":: {}: -> SKIP reason=no-battery-folder ({}) ::", leg, *WHY.lock());
+    false
+}
+
+/// Called by the launcher task after its last file leg: empty and remove the folder. A file still open keeps the folder
+/// and its marker, so the next boot takes it back.
+pub fn close() {
+    if STATE.swap(CLOSED, Ordering::AcqRel) == OPEN {
+        crate::arch::syscall::battery_closed();
+        let gone = fat::mount().is_ok_and(|fs| fixture::marked_close(&fs, DIR, TAG, &mut crate::arch::syscall::battery_forget));
+        serial_println!(":: BATTERY: folder=/{} removed={} ::", DIR, if gone { "yes" } else { "no (the next boot takes it back by its marker)" });
+    }
+    TASK.store(0, Ordering::Release);
+}
+
+/// Run `f` with the volume's own root as directory 0, for a leg that means nothing anywhere else.
+#[cfg(feature = "k2_leave")]
+pub fn at_root(f: impl FnOnce()) {
+    let (s, t) = (STATE.swap(IDLE, Ordering::AcqRel), TASK.swap(0, Ordering::AcqRel));
+    f();
+    TASK.store(t, Ordering::Release);
+    STATE.store(s, Ordering::Release);
+}
