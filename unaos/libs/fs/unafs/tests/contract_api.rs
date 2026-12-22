@@ -114,6 +114,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("truncate_data", Mutate),
     ("replace_data", Mutate),
     ("replace_fresh", Mutate),
+    ("rename_over", Mutate), // UNLINKRING-SAVE (SR10262)
     ("mkdir", Mutate),
     ("create_file", Mutate),
     ("create_files_batch", Mutate),
@@ -169,7 +170,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 40), (Read, 26), (Accessor, 21), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 41), (Read, 26), (Accessor, 21), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -996,6 +997,10 @@ fn mutations(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, MutOp)> {
             o => Err(format!("{o:?}")),
         })),
         ("replace_fresh", Box::new(move |fs: &mut UnaFS<Dev>| match fs.replace_fresh(root, DOC, &new_attrs(), b"x") {
+            Replaced::NotLanded { cause: FileSystemError::MustRemount, unwound: false } => Ok(()),
+            o => Err(format!("{o:?}")),
+        })),
+        ("rename_over", Box::new(move |fs: &mut UnaFS<Dev>| match fs.rename_over(root, "other.txt", root, DOC, true) {
             Replaced::NotLanded { cause: FileSystemError::MustRemount, unwound: false } => Ok(()),
             o => Err(format!("{o:?}")),
         })),

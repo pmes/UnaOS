@@ -4079,7 +4079,8 @@ impl<D: BlockDevice> UnaFS<D> {
         // kept version there — their references move, so the release below frees neither.
         let old_id = old_inode.as_ref().map(|(_, id)| *id);
         if let Some((mut inode, old_id)) = old_inode {
-            self.versions_carry(&mut inode, new_id)?;
+            let keep = self.versioning;
+            self.versions_carry(&mut inode, new_id, keep)?;
             self.release_inode(&inode, old_id)?;
         }
         Ok((new_id, old_id))
@@ -4869,11 +4870,35 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     fn rename_staged(&mut self, parent_id: u64, old_name: &str, new_parent_id: u64, new_name: &str) -> Result<(), FileSystemError> {
-        let same_dir = parent_id == new_parent_id;
-        if same_dir && old_name == new_name {
+        if parent_id == new_parent_id && old_name == new_name {
             return Ok(());
         }
+        let (_moved, _) = self.rename_once(parent_id, old_name, new_parent_id, new_name, None)?;
+        self.maybe_commit()?;
+        #[cfg(feature = "std")]
+        self.renamed_event(_moved, old_name, new_name);
+        Ok(())
+    }
 
+    #[cfg(feature = "std")]
+    fn renamed_event(&mut self, id: u64, old_name: &str, new_name: &str) {
+        let msg = SMessage::FileEvent { path: format!("inode:{}", id), event: format!("Renamed:{}->{}", old_name, new_name) };
+        let _ = self.publish("system/fs/change", msg);
+    }
+
+    /// The body [`rename`](Self::rename) and [`rename_over`](Self::rename_over) share, staged only: the entry moved, the
+    /// inode's parent and name, the name facts. `over`: `None` = an existing `new_name` is `FileExists`; `Some(keep)` = an
+    /// existing FILE there is replaced, its ring carried to the moved inode and, with `keep`, its contents added to it.
+    /// Returns the moved inode id and the replaced one. The two entries are never the same one (the callers answer that).
+    fn rename_once(
+        &mut self,
+        parent_id: u64,
+        old_name: &str,
+        new_parent_id: u64,
+        new_name: &str,
+        over: Option<bool>,
+    ) -> Result<(u64, Option<u64>), FileSystemError> {
+        let same_dir = parent_id == new_parent_id;
         let mut src_entries = self.ls(parent_id)?;
         let pos = src_entries
             .iter()
@@ -4881,26 +4906,44 @@ impl<D: BlockDevice> UnaFS<D> {
             .ok_or(FileSystemError::NotFound)?;
         let moved = src_entries[pos].clone();
 
-        if same_dir {
-            if src_entries.iter().any(|e| e.name == new_name) {
-                return Err(FileSystemError::FileExists);
-            }
+        // `ls` also validates that the destination IS a directory.
+        let taken = if same_dir {
+            src_entries.iter().find(|e| e.name == new_name).cloned()
         } else {
-            // `ls` also validates that the destination IS a directory.
             let dst_entries = self.ls(new_parent_id)?;
-            if dst_entries.iter().any(|e| e.name == new_name) {
+            dst_entries.into_iter().find(|e| e.name == new_name)
+        };
+        if let Some(d) = &taken {
+            if over.is_none() {
                 return Err(FileSystemError::FileExists);
             }
-            if moved.kind == FileKind::Directory
-                && (moved.inode_id == new_parent_id
-                    || self.is_descendant_of(new_parent_id, moved.inode_id)?)
-            {
-                return Err(FileSystemError::DirectoryLoop);
+            match (moved.kind, d.kind) {
+                (FileKind::File, FileKind::File) => {}
+                (_, FileKind::Directory) => return Err(FileSystemError::IsADirectory),
+                (FileKind::Directory, _) => return Err(FileSystemError::NotADirectory),
+                _ => return Err(FileSystemError::NotFound), // a symlink on either side: no contents to keep or carry to
             }
         }
+        if !same_dir
+            && moved.kind == FileKind::Directory
+            && (moved.inode_id == new_parent_id
+                || self.is_descendant_of(new_parent_id, moved.inode_id)?)
+        {
+            return Err(FileSystemError::DirectoryLoop);
+        }
+        let replaced = match &taken {
+            Some(d) => {
+                let inode = self.read_inode(d.inode_id)?;
+                let facts = self.unlink_facts(&inode, d.inode_id, new_name)?;
+                self.index_apply(&facts, &[])?;
+                Some(inode)
+            }
+            None => None,
+        };
 
         if same_dir {
             src_entries[pos].name = new_name.into();
+            src_entries.retain(|e| e.name != new_name || e.inode_id == moved.inode_id);
             src_entries.sort_by(|a, b| a.name.cmp(&b.name));
             let data = crate::codec::serialize(&src_entries)?;
             self.rewrite_data_inner(parent_id, &data)?;
@@ -4910,6 +4953,7 @@ impl<D: BlockDevice> UnaFS<D> {
             self.rewrite_data_inner(parent_id, &src_data)?;
 
             let mut dst_entries = self.ls(new_parent_id)?;
+            dst_entries.retain(|e| e.name != new_name);
             dst_entries.push(DirEntry {
                 name: new_name.into(),
                 inode_id: moved.inode_id,
@@ -4934,19 +4978,98 @@ impl<D: BlockDevice> UnaFS<D> {
             let (gone, born) = (self.name_facts(moved.inode_id, old_name), self.name_facts(moved.inode_id, new_name));
             self.index_apply(&gone, &born)?;
         }
-
-        self.maybe_commit()?;
-
-        #[cfg(feature = "std")]
-        {
-            let msg = SMessage::FileEvent {
-                path: format!("inode:{}", moved.inode_id),
-                event: format!("Renamed:{}->{}", old_name, new_name),
-            };
-            let _ = self.publish("system/fs/change", msg);
+        // UNLINKRING-SAVE (SR10262): the replaced file released AFTER the link, its ring moved first (as `replace_fresh`).
+        let old_id = replaced.as_ref().map(|i| i.id);
+        if let Some(mut old) = replaced {
+            self.versions_carry(&mut old, moved.inode_id, over == Some(true))?;
+            let id = old.id;
+            self.release_inode(&old, id)?;
         }
+        Ok((moved.inode_id, old_id))
+    }
 
-        Ok(())
+    /// UNLINKRING-SAVE (SR10262): [`rename`](Self::rename) that may land ON an existing file, whose history the moved file
+    /// INHERITS. In ONE transaction the entry `old_name` of `parent_id` becomes `new_name` of `new_parent_id`; when a file
+    /// was there, its version ring moves to the moved inode, with `keep_version` its contents become the newest kept
+    /// version, and its inode is released. With no such name this is `rename`. `Landed` / `Staged` carry the moved inode's
+    /// id, which does not change; the replaced file's id is invalid from then on. The moved file keeps its own attributes;
+    /// the replaced file's go with its inode (a caller whose access rows live there moves them first).
+    ///
+    /// A POWER CUT at any point leaves one of two states, whole: both names as they were, each with its own ring, or
+    /// `new_name` holding the moved file with the ring that includes the replaced contents, and `old_name` gone. There is no
+    /// state in which `new_name` is absent, or holds a file without the history it had. Under a permit the removal of the
+    /// listed versions is a commit of its own before it ([`with_room_permit`](Self::with_room_permit)).
+    ///
+    /// The ring: the replaced file's entries keep their numbers. When the moved file has versions of its own, both rings
+    /// become one, oldest number first (an entry whose number the moved file already uses gets a new one). Past the cap of 8
+    /// the oldest go, counted in `versions_dropped`. `keep_version = false` is for a store that must not grow a history: the
+    /// contents replaced are released, an existing ring is still carried.
+    ///
+    /// Room: metadata only (the directories, the inode, the ring), which may spend the metadata reserve, so it lands on a
+    /// volume too full for data. When even that is short: `NotLanded` with `NoSpace`, both files as they were, unless the
+    /// call runs inside [`with_room_permit`](Self::with_room_permit) and the listed versions make the room.
+    ///
+    /// Refusals (`NotLanded`): `NotFound` (no `old_name`; or a symlink on either side), `IsADirectory` (`new_name` is one),
+    /// `NotADirectory` (a directory over a file), `DirectoryLoop`, `MustRemount`, `ReadOnly`. Onto its own name: nothing
+    /// changes, `Landed` (`Staged` with autocommit off).
+    pub fn rename_over(
+        &mut self,
+        parent_id: u64,
+        old_name: &str,
+        new_parent_id: u64,
+        new_name: &str,
+        keep_version: bool,
+    ) -> Replaced<u64> {
+        let r = self.replace_txn(|fs, own| {
+            fs.chunk = None; // as `replace_fresh`: a driver's chunk cursor never outlives into a replace
+            if parent_id == new_parent_id && old_name == new_name {
+                let entries = fs.ls(parent_id)?;
+                let id = entries.iter().find(|e| e.name == old_name).ok_or(FileSystemError::NotFound)?.inode_id;
+                own.made = Some((id, None));
+                own.commit = fs.autocommit.then_some(Landing::Landed); // nothing to commit
+                return Ok(());
+            }
+            fs.nospace_room(|fs| fs.rename_over_need(parent_id, new_parent_id, new_name, old_name), true, |fs| {
+                own.made = None;
+                own.commit = None;
+                own.made = Some(fs.rename_once(parent_id, old_name, new_parent_id, new_name, Some(keep_version))?);
+                fs.own_commit(&mut own.commit)
+            })
+        });
+        #[cfg(feature = "std")]
+        if let Replaced::Landed((id, old)) = &r {
+            if let Some(old) = old {
+                let msg = SMessage::FileEvent { path: format!("inode:{}", old), event: format!("Unlinked:{}", new_name) };
+                let _ = self.publish("system/fs/change", msg);
+            }
+            if parent_id != new_parent_id || old_name != new_name {
+                self.renamed_event(*id, old_name, new_name);
+            }
+        }
+        r.map(|(id, _)| id)
+    }
+
+    /// UNLINKRING-SAVE (SR10262): [`rename_over`](Self::rename_over)'s room charge, an upper bound read off the committed tree
+    /// when room is short: the inode and ledger blocks, both rings with the replaced contents as one, the moved inode's own
+    /// extents if the ring pushes them out of its block, and both directories' rewrites. All of it is metadata, charged as
+    /// data is (above the reserve), so a permit is refused rather than spent for nothing.
+    fn rename_over_need(&mut self, parent_id: u64, new_parent_id: u64, new_name: &str, old_name: &str) -> Result<u64, FileSystemError> {
+        let blocks = |n: usize| (n as u64).div_ceil(BLOCK_SIZE);
+        let mut need = ROOM_MARGIN_REPLACE_FRESH;
+        let mut ring = Vec::new();
+        for (dir, name, moved) in [(parent_id, old_name, true), (new_parent_id, new_name, false)] {
+            let (entries, size) = (self.ls(dir)?, self.read_inode(dir)?.size);
+            need = need.saturating_add(blocks((size as usize).saturating_add(new_name.len() + 64))).saturating_add(1);
+            let Some(e) = entries.iter().find(|e| e.name == name && e.kind == FileKind::File) else { continue };
+            let inode = self.read_inode(e.inode_id)?;
+            ring.extend(versions::decode_ring(&inode.versions)?);
+            if moved {
+                need = need.saturating_add(blocks(crate::codec::serialize(&inode.chunks)?.len()));
+            } else {
+                ring.push(versions::VersionEntry { seq: u64::MAX, mtime: 0, size: inode.size, kept: 0, extents: inode.chunks });
+            }
+        }
+        Ok(need.saturating_add(blocks(versions::encode_ring(&ring).len())))
     }
 
     /// Remove attribute `key` from `inode_id`: the inline or spilled value

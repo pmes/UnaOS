@@ -488,20 +488,40 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(removed)
     }
 
-    /// UNAFSPERMIT (SR10262, R3-C-1, condition 10): `replace_fresh`'s carry — `old`'s ring moves to the new inode
-    /// `new_id` (entries keep their seq; the ledger row moves to the new id), and while versioning is on `old`'s
-    /// contents become the newest kept version there (references MOVE: `old.chunks` is emptied, so releasing `old`
-    /// frees neither). Under the ring cap the push removes that file's own oldest version, counted in
-    /// `versions_dropped`, never `versions_permitted`. `old.versions` is emptied too.
-    pub(crate) fn versions_carry(&mut self, old: &mut Inode, new_id: u64) -> Result<(), FileSystemError> {
-        let ring = decode_ring(&old.versions)?;
-        let keep = self.versioning && old.kind == FileKind::File && (old.size > 0 || !old.chunks.is_empty());
-        if ring.is_empty() && !keep {
+    /// UNAFSPERMIT (SR10262, R3-C-1, condition 10): the carry of `replace_fresh` and `rename_over` — `old`'s ring moves to
+    /// the inode `new_id` (entries keep their seq; the ledger row moves to the new id), and with `keep` `old`'s contents
+    /// become the newest kept version there (references MOVE: `old.chunks` is emptied, so releasing `old` frees neither).
+    /// Versions `new_id` already has (`rename_over` only) are merged in, oldest seq first; an `old` entry whose seq is taken
+    /// there gets a new number, so an (inode, seq) pair names one version. Past the ring cap that file's own oldest versions
+    /// go, counted in `versions_dropped`, never `versions_permitted`. `old.versions` is emptied too.
+    pub(crate) fn versions_carry(&mut self, old: &mut Inode, new_id: u64, keep: bool) -> Result<(), FileSystemError> {
+        let theirs = decode_ring(&old.versions)?;
+        let keep = keep && old.kind == FileKind::File && (old.size > 0 || !old.chunks.is_empty());
+        if theirs.is_empty() && !keep {
             return Ok(());
         }
         let mut new = self.read_inode(new_id)?;
-        new.versions = core::mem::take(&mut old.versions);
+        let mut ring = decode_ring(&new.versions)?;
         let mut ledger = self.version_ledger()?;
+        let taken: Vec<u64> = ring.iter().map(|e| e.seq).collect();
+        for mut e in theirs {
+            if taken.contains(&e.seq) {
+                if ledger.next_seq == 1 {
+                    ledger.next_seq = self.seq_floor(); // a lost ledger, as in `version_keep`
+                }
+                e.seq = ring.iter().map(|x| x.seq.saturating_add(1)).fold(ledger.next_seq, u64::max);
+                ledger.next_seq = e.seq.saturating_add(1);
+            }
+            ring.push(e);
+        }
+        ring.sort_by_key(|e| e.seq);
+        while ring.len() > RING_MAX {
+            let gone = ring.remove(0);
+            self.txn_versions_dropped += 1;
+            self.decref_extents(&gone.extents);
+        }
+        old.versions = Vec::new();
+        new.versions = encode_ring(&ring);
         ledger.set_row(old.id, &[]);
         ledger.set_row(new_id, &ring);
         self.put_ledger(&ledger)?;
