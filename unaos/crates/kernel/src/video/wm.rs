@@ -34997,13 +34997,18 @@ pub mod surface {
         let g = BlitGuard::enter();
         crate::allocator::surfhold::hold(p as usize, 4096 * 4, FORGIVE_SEQ.load(Ordering::Acquire));
         drop(v);
-        let kept = crate::allocator::surfhold::release(blit_quiet_since).0 - before;
+        let kept = crate::allocator::surfhold::release(blit_quiet_since).0.saturating_sub(before);
         // Past the link in its first words the block is as the owner left it.
         let whole = kept == 1 && (8..4096).all(|i| unsafe { p.add(i).read_volatile() } == 0x00A5_5AC3);
         drop(g);
         let quiet = blit_quiet();
         let after = crate::allocator::surfhold::release(blit_quiet_since).0.saturating_sub(before);
-        let word = if kept != 1 || !whole { "FAIL" } else if after == 0 { "PASS" } else if !quiet { "UNJUDGED (another pass)" } else { "FAIL" };
+        if kept == 1 && whole && after != 0 && !quiet {
+            // Another pass is running, so the block is rightly still kept: ask again at the next pass end.
+            DONE.store(false, Ordering::Release);
+            return;
+        }
+        let word = if kept == 1 && whole && after == 0 { "PASS" } else { "FAIL" };
         serial_println!("[surf] heap-hold check kept={} whole={} after={} -> {}", kept, whole as u8, after, word);
     }
 
