@@ -32878,12 +32878,13 @@ hello!</pre>
         assert_eq!(got, "1111001111" .to_string() + "1false1true1falsetrue");
     }
 
-    /// AETHERAUDITJSSMALLFIXES (SR1263): restyle scope (condition of the seat's MEASURE): typing into a page whose sheets use
-    /// no validity state restyles SCOPED (one per keystroke, never whole); a sheet that uses `:invalid` cascades whole.
+    /// AETHERAUDITJSSMALLFIXES (SR1263): restyle scope (condition of the seat's MEASURE): typing into a page whose sheets do not
+    /// read a value restyles nothing (AETHER-TYPED-RELAYOUT SR1696; one scoped restyle a key before), one that reads
+    /// `:placeholder-shown` restyles SCOPED, never whole; a sheet that uses `:invalid` cascades whole.
     #[test]
     fn audit_small_validity_restyle_scope() {
         crate::perf::set_scoped(true);
-        for (css, scoped, whole) in [("p { color: red }", 2, 0), ("input:invalid { color: red }", 0, 2)] {
+        for (css, scoped, whole) in [("p { color: red }", 0, 0), ("input:placeholder-shown { color: red }", 2, 0), ("input:invalid { color: red }", 0, 2)] {
             let mut e = damage_rects_engine(&format!("<style>{css}</style><input id=\"i\" required><p>x</p>"));
             e.tick();
             e.render_frame();

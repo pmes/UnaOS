@@ -11,3 +11,24 @@ last stop before it wraps, both measured in Chromium 158, and changed the tests 
   tab_order_follows_tabindex            one step outside the document between the last stop and the first
   focus_ring_paints_from_the_theme      its page has one stop, so Shift+Tab leaves it and a second one comes back
 The tests now pin the order: nothing opens or clicks while the key goes down, and the step outside.
+
+B (SR1696), a real slowdown. tests/perf_paint.rs twenty_keystrokes: SR1263 (1b58dbe44, 2026-12-01) made every typed character mark the page as
+changed, so that `:placeholder-shown` and validity follow it. Every key then laid the page out, whether or not a sheet reads the value.
+On the test's page of 206 elements, at most a key (load 5.75):  laid out  painted
+  before SR1263 (the pin of SR132)                                    0  8 or fewer
+  at 419d3716d                                                      204  25
+  now                                                                 0  6
+Now a key lays out only when one of these holds (handlers/aether/src/css/typed.rs):
+  1 a selector of the last cascade reads the value, or cannot be said not to: `[value]` in any form, :placeholder-shown, :valid, :invalid,
+    :in-range, :out-of-range, :required, :optional, :autofill, and whatever css_core cannot bound (:has(), :dir(), :lang(), ::part, ::slotted).
+    :user-valid, :user-invalid and :blank are not known to css_core: a rule with one matches nothing, before and now
+  2 no cascade is on record (@container pages, a page not yet laid out), or the DOM or a sheet has changed since the one that is
+  3 the field has dir=auto; 4 it is in a frame's document; 5 the document has a shadow tree
+A field's own box never depends on its typed value: `field-sizing` is not read anywhere, layout_core tree.rs `control_intrinsic` sizes from
+attributes and font, and `DomNode::control_value` is read by the direction alone (tree.rs `dir_auto_value_strong`).
+`set_control_value` has three callers, all edits of text (typing and paste, an edit key, a number field's arrow keys). Checking a box and
+picking an option or a file go other ways and are not touched.
+Pin old -> new: engine_tests audit_small_validity_restyle_scope, `p { color: red }` page, scoped restyles of two keys 2 -> 0 (it is this
+cost); a `:placeholder-shown` page is added beside it and has the 2.
+Older, seen on the way, not cured: a character typed in an iframe's field is not painted, by a whole relayout either, because
+frames::snapshot carries no live values. Owed: AETHER-FRAME-LIVE-VALUE.
