@@ -47,6 +47,14 @@ pub fn set_aside(from: &str, to: Option<&str>, name: &str, was: Option<&str>, ui
     crate::fs::unafs::relabel_move(from, to, &kv)
 }
 
+/// Undo [`set_aside`]: `held` goes back to `to` with the owner row it had, in one commit.
+#[cfg(feature = "unafs")]
+pub fn unset_aside(held: &str, to: &str, row: Option<&str>) -> Result<(), &'static str> {
+    let mut kv: alloc::vec::Vec<(String, Option<AttributeValue>)> = alloc::vec![(String::from("owner"), row.map(|r| AttributeValue::String(String::from(r))))];
+    kv.extend([KEY_NAME, KEY_ROW, KEY_UID, KEY_STORE, KEY_TIME].map(|k| (String::from(k), None)));
+    crate::fs::unafs::relabel_move(held, Some(to), &kv)
+}
+
 /// The boot's own step (`pathauth::stamp_trees`): close every home an earlier kernel set aside without a seal. A folder
 /// that cannot be closed is said on the wire and tried again at the next boot.
 #[cfg(feature = "unafs")]

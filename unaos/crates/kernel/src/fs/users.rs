@@ -1609,6 +1609,10 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
     // of the same name never inherits them; a failed flush puts both back.
     let native = seat_with(&mut t) == SEAT_UNAFS;
     let parked = if native { None } else { delete_park_home(name, uid)? };
+    #[cfg(feature = "unafs")]
+    let sealed = if native { delete_seal_home(name, uid)? } else { None }; // HELDHOME (SR10305): a home everyone could read is closed with its account
+    #[cfg(not(feature = "unafs"))]
+    let sealed: Option<()> = None;
     let n = t.count as usize;
     for j in i..n - 1 {
         t.rows[j] = t.rows[j + 1];
@@ -1618,7 +1622,7 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
     match flush(&mut t) {
         Ok(()) => {
             serial_println!("[users] delete user={} uid={} home={} (slot {} freed; uid never reissued, next_uid={})", core::str::from_utf8(name).unwrap_or("?"), uid, parked.as_ref().map_or("none", |p| p.parked.as_str()), i, t.next_uid);
-            DELETED_HOME.store(if native { 1 } else if parked.is_some() { 2 } else { 0 }, core::sync::atomic::Ordering::Release); // HELDHOME (SR10305)
+            DELETED_HOME.store(if native && sealed.is_none() { 1 } else if sealed.is_some() || parked.is_some() { 2 } else { 0 }, core::sync::atomic::Ordering::Release); // HELDHOME (SR10305)
             Ok(uid)
         }
         Err(e) => {
@@ -1626,6 +1630,10 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
             t.count += 1;
             if let Some(p) = parked.as_ref() {
                 delete_unpark_home(p);
+            }
+            #[cfg(feature = "unafs")]
+            if let Some(held) = sealed.as_ref() {
+                delete_unseal_home(name, &held.0, held.1.as_deref());
             }
             serial_println!("[users] delete rolled-back name={}", core::str::from_utf8(name).unwrap_or("?"));
             Err(e)
@@ -4942,4 +4950,40 @@ static SESSION_UID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU3
 
 pub fn session_uid() -> Option<u32> {
     Some(SESSION_UID.load(core::sync::atomic::Ordering::Acquire)).filter(|&u| u != 0)
+}
+
+/// HELDHOME (SR10305): the native home of an account being deleted. A home with no owner row (or one everyone reads by)
+/// would stay readable by every account: it is set aside, sealed, before the account goes. One under its own person's
+/// row stays where it is (that uid is never issued again). `Err`: it could not be asked or closed, so nothing is deleted.
+#[cfg(feature = "unafs")]
+fn delete_seal_home(name: &[u8], uid: u32) -> Result<Option<(alloc::string::String, Option<alloc::string::String>)>, UsersError> {
+    use crate::fs::vfs::VfsError;
+    let leaf = core::str::from_utf8(name).map_err(|_| UsersError::BadName)?;
+    let refuse = |why: &str| {
+        serial_println!("[users] delete refused reason={} name={}", why, leaf);
+        UsersError::Volume
+    };
+    let mt = crate::shell::vfs_mount_table();
+    let home = alloc::format!("{}/{}", HOME_ROOT, leaf);
+    match mt.stat(&home) {
+        Err(VfsError::NoSuchPath) => return Ok(None),
+        Err(_) => return Err(refuse("home-lookup")),
+        Ok(_) => {}
+    }
+    let row = home_owner_of(&mt, &home).map_err(|_| refuse("home-row"))?;
+    if !pathauth_core::owner_reads_public(row.as_deref()) {
+        return Ok(None);
+    }
+    let held = (0..100).map(|k| alloc::format!("{}/.held-{}-{}", HOME_ROOT, leaf, k)).find(|h| mt.stat(h).is_err()).ok_or_else(|| refuse("homes-full"))?;
+    crate::fs::heldhome::set_aside(&home, Some(&held), leaf, row.as_deref(), uid).map_err(|_| refuse("home-seal"))?;
+    serial_println!("[users] home={} held={} row={} (its account is deleted; everyone could read it)", home, held, row.as_deref().unwrap_or("none"));
+    Ok(Some((held, row)))
+}
+
+/// A delete that failed after [`delete_seal_home`]: the home goes back under its name with the row it had. Where it cannot go back it stays set aside, and `homes` lists it.
+#[cfg(feature = "unafs")]
+fn delete_unseal_home(name: &[u8], held: &str, row: Option<&str>) {
+    let Ok(leaf) = core::str::from_utf8(name) else { return };
+    let r = crate::fs::heldhome::unset_aside(held, &alloc::format!("{}/{}", HOME_ROOT, leaf), row);
+    serial_println!("[users] home={} restored={} reason={}", held, r.is_ok(), r.err().unwrap_or("-"));
 }
