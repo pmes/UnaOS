@@ -2179,7 +2179,7 @@ fn undomove_selftest() {
     }
     // The person's Trash as it was: an item already there (one trashed from an earlier folder of this name included) is
     // never restored, deleted or counted. The run's own items are the ones added since, from inside `base/`.
-    let before_run: alloc::vec::Vec<String> = crate::fs::trash::entries().into_iter().map(|e| e.name).collect();
+    let before_run: alloc::vec::Vec<alloc::string::String> = crate::fs::trash::entries().into_iter().map(|e| e.name).collect();
     let inside = format!("{}/", base);
     let run_made = |e: &crate::fs::trash::Entry| e.orig.starts_with(&inside) && !before_run.contains(&e.name);
     let saved = undo::fixture_take();
