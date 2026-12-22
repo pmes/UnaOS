@@ -777,6 +777,7 @@ pub fn reopen_after_logout() {
         refused_alert(reason);
         return;
     }
+    drop_submit();
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::desktopbuild::logout_census(); crate::video::wmcap::end("logout") /* ELESSAR (SR10297): the desktop program ends before the session's sweep */; users::logout(); crate::video::postbox::session_closed(); // MEMLINE-LOGOUT (B1032): the census's BEFORE at the Log Out's first line (the session as held). LINE-NEUTRAL append, code first
     take_down(); // LOGOUTUI: an alert left up by an earlier refusal goes with the session (no-op with no window)
     let (closed, kernel) = wm::close_all_furniture(); // LOGOUTDESK (R69): the desktop closes down COMPLETELY — every row, kernel furniture included
@@ -787,6 +788,26 @@ pub fn reopen_after_logout() {
     FORM.lock().state = State::Closed;
     serial_println!("[login] logged out — screen returns");
     open();
+}
+
+/// Log Out: a submit in flight was the leaver's (an unlock, a new password from Settings) and is given up with the session:
+/// its worker may begin nothing, and its outcome is dropped. One that has begun to open a session is not given up: the
+/// person at the screen typed a right password, and the outcome signs them in.
+fn drop_submit() {
+    let n = loop {
+        let l = LIVE.load(Ordering::Acquire);
+        if l == 0 || (l & 1 != 0 && OPENS.load(Ordering::Acquire)) {
+            return;
+        }
+        if LIVE.compare_exchange(l, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            break l >> 1;
+        }
+    };
+    let _ = WORK.lock().take();
+    let _ = DONE.lock().take();
+    kb_released();
+    BUSY.store(false, Ordering::Release);
+    serial_println!("[login] submit n={} dropped reason=logout", n);
 }
 
 pub fn is_open() -> bool {
@@ -1090,16 +1111,23 @@ fn submit_setpw() {
 /// INPUTSTALL M5: the set-password form's outcome, applied on the render task (the worker computed it).
 fn apply_setpw(n: &[u8], login_after: bool, written: Result<(), &'static str>, session: bool) {
     let who = core::str::from_utf8(n).unwrap_or("?");
+    // Its form may be gone, and a locked screen or the login screen up in its place: neither is this outcome's to take down.
+    let form = setpw_form();
     if let Err(reason) = written {
         serial_println!("[login] set-password user={} NOT written reason={} (the form stays)", who, reason);
+        if !form {
+            return;
+        }
         let mut f = FORM.lock();
         f.message = if reason == "bad-old-password" { "Current password is wrong" } else { "Could not save the password" }; // SETTINGSREKEY
         clear_passwords(&mut f);
         return;
     }
     if !login_after {
-        take_down();
-        FORM.lock().state = State::Closed;
+        if form {
+            take_down();
+            FORM.lock().state = State::Closed;
+        }
         serial_println!("[login] set-password screen closed user={} (the root desktop continues)", who);
         if n == users::ROOT_NAME {
             users::installer_root_password_set(); // FIRSTBOOT (R77): the Installer advances — create-user, or the desktop
@@ -1797,6 +1825,51 @@ pub mod late {
         }
         word
     }
+
+    /// The screen is up with nobody logged in, and is again after it. `name` unlocks, then changes the password, and Log Out
+    /// comes while the worker computes. `ok` = the late outcome left the login screen up, with its keys, and wrote nothing.
+    pub fn logout_leg(name: &[u8], password: &[u8]) -> &'static str {
+        for setpw in [false, true] {
+            let mut turn = false;
+            for _ in 0..6 {
+                if !sign_in(name, password) {
+                    return "no-login";
+                }
+                let up = if setpw { let _ = open_change_password(name); setpw_form() } else { lock() };
+                if !up {
+                    reopen_after_logout();
+                    return "no-form";
+                }
+                let slow = NUMBER.load(Ordering::Acquire) + 1;
+                HOLD.store(slow, Ordering::Release);
+                let feed = |s: &[u8]| s.iter().for_each(|&b| { let _ = consume_key(b); });
+                feed(password);
+                if setpw {
+                    feed(b"\tin-flight-pw\tin-flight-pw");
+                }
+                feed(b"\n");
+                turn = wait(SUBMIT_BOUND_MS, || CHECKED.load(Ordering::Acquire) == slow);
+                reopen_after_logout();
+                HOLD.store(0, Ordering::Release);
+                let ended = !turn || wait(SUBMIT_BOUND_MS, || ENDED.load(Ordering::Acquire) == slow);
+                settle();
+                if !is_open() || users::session_key() != 0 || !consume_key(b'x') {
+                    open(); // nobody is logged in and no screen is up: the rest of the lane needs one
+                    return if setpw { "setpw-down" } else { "unlock-down" };
+                }
+                if !ended {
+                    return "stuck";
+                }
+                if turn {
+                    break; // else another fixture kept the worker's core: again
+                }
+            }
+            if !turn {
+                return "no-turn";
+            }
+        }
+        if users::verify(name, password) { "ok" } else { "written" }
+    }
 }
 /// Return, and its answer.
 #[cfg(feature = "loginst")]
@@ -2020,6 +2093,10 @@ fn submit_unlock(n: &[u8], p: &[u8]) {
 
 /// INPUTSTALL M5: the lock screen's outcome, applied on the render task.
 fn apply_unlock(n: &[u8], verified: bool) {
+    if !LOCKED.load(Ordering::Relaxed) || !session_is(n) {
+        serial_println!("[login] unlock dropped user={} reason=session-gone", core::str::from_utf8(n).unwrap_or("?"));
+        return;
+    }
     if !verified { crate::video::lock::wrong(WIN.load(Ordering::Relaxed)); // AUTOLOCK (B712): counted, the card shakes (video/lock.rs). LINE-NEUTRAL fold, code first.
         serial_println!("[login] denied user={} (locked; one answer for every refusal)", core::str::from_utf8(n).unwrap_or("?"));
         let mut f = FORM.lock();
@@ -2419,6 +2496,8 @@ const SUBMIT_BOUND_MS: u64 = 15_000;
 /// BP-security-20: the submit the form waits for, `number << 1 | begun`; 0 = none. Only the live number's worker may begin
 /// what lasts (a session, a written password), and only its outcome is applied. Once begun, the form waits it out.
 static LIVE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// The live submit opens a session when it is right (a sign-in, not an unlock or a password change).
+static OPENS: AtomicBool = AtomicBool::new(false);
 /// The last number given.
 static NUMBER: AtomicU32 = AtomicU32::new(0);
 
@@ -2429,6 +2508,12 @@ fn live(n: u32) -> bool {
 fn claim(n: u32) -> bool {
     let w = (n as u64) << 1;
     n == 0 || LIVE.compare_exchange(w, w | 1, Ordering::AcqRel, Ordering::Acquire).is_ok()
+}
+
+/// The open session is `n`'s.
+fn session_is(n: &[u8]) -> bool {
+    let mut nb = [0u8; users::NAME_MAX];
+    matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == n)
 }
 
 /// Submits said on the wire.
@@ -2458,6 +2543,8 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
     match w.job {
         Job::SetPw { login_after, chg } => {
             let t = ms();
+            #[cfg(feature = "loginst")]
+            late::hold(w.n);
             let written = if claim(w.n) { setpw_change(n, p, &w.old[..w.olen], chg) } else { Err("given-up") }; // SETTINGSREKEY (B483): verify -> write -> re-key, as `passwd`
             let kdf1 = ms().saturating_sub(t);
             let t = ms();
@@ -2487,7 +2574,10 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
         }
         Job::VolUnlock { words } => kb_compute(w, words), Job::Unlock => { // KEYBOOT (B688): the Argon2id of the unlock runs here, on the worker
             let t = ms();
-            let verified = users::verify(n, p); #[cfg(feature = "lumen")] if verified && claim(w.n) { crate::keyring::ring_login(n, p); } // RINGLOGIN (B465): the screen's unlock opens the ring again
+            let verified = users::verify(n, p);
+            #[cfg(feature = "loginst")]
+            late::hold(w.n);
+            #[cfg(feature = "lumen")] if verified && claim(w.n) { crate::keyring::ring_login(n, p); } // RINGLOGIN (B465): the screen's unlock opens the ring again
             (Outcome::Unlock { verified }, ms().saturating_sub(t), 0)
         }
     }
@@ -2496,6 +2586,12 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
 /// The render task's half: apply an outcome exactly as the inline submit used to.
 fn apply(d: &Done) {
     let n = &d.name[..d.nlen];
+    if matches!(d.out, Outcome::SetPw { session: true, .. } | Outcome::Create { session: true, .. } | Outcome::User { session: true, .. }) && !session_is(n) {
+        // The session it opened has been logged out since: the screen that is up stays up.
+        serial_println!("[login] submit kind={} dropped reason=session-gone", outcome_word(&d.out));
+        clear_passwords(&mut FORM.lock());
+        return;
+    }
     match d.out {
         Outcome::SetPw { login_after, written, session } => apply_setpw(n, login_after, written, session),
         Outcome::Create { made, session } => apply_create(n, made, session),
@@ -2543,6 +2639,7 @@ fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
         let _ = DONE.lock().take(); kb_woke_clear(); // a late outcome of a released submit is never applied to this one. KEYBOOT4 (B864): nor labelled by its late wake (LINE-NEUTRAL, body at the tail)
         BUSY_T0_MS.store(t0, Ordering::Relaxed);
         w.n = NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+        OPENS.store(matches!(job, Job::User | Job::Create | Job::Root | Job::SetPw { login_after: true, .. }), Ordering::Release);
         LIVE.store((w.n as u64) << 1, Ordering::Release);
         *WORK.lock() = Some(w);
         // SAFETY: a plain store into our own local; volatile so the scrub of the password copy is not elided.

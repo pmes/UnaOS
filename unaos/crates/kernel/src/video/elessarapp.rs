@@ -14,7 +14,8 @@
 //! is `tests elessar-login`'s), metal.
 //!
 //! `tests elessar-login` (x86, `loginst`), two accounts. `slow`: a right password given up on, then another person's wrong one:
-//! nobody is signed in. Then one person signs in, the program starts, three cards and an unshown post are on their way, a dialog
+//! nobody is signed in. `inflight`: Log Out while an unlock, then a password change, is on the worker: the login screen stays
+//! up and the password is the old one. Then one person signs in, the program starts, three cards and an unshown post are on their way, a dialog
 //! is up, a screenshot is being written, Log Out; nothing of it is left (no layer, no holder, no post, no dialog), the
 //! screenshot's post is still theirs (`shot`), and the other person's session shows none of it (`kept`: one post is filed as if
 //! it had crossed). `stored`: a post's own "Open" reads as whoever is logged in, and as nobody when nobody is.
@@ -398,6 +399,7 @@ pub fn login_selftest() {
     let made = crate::fs::users::create_user(A.0, A.1).is_ok();
     login::reopen_after_logout();
     let slow = login::late::leg(B.0, B.1, A.0, b"not-theirs");
+    let inflight = if made { login::late::logout_leg(A.0, A.1) } else { "no-user" };
     let first = made && login::sign_in(A.0, A.1);
     let start = first && until(90_000, &mut || running());
     let cards = start && [b"One", b"Two", b"Thr", b"Fou"].iter().all(|t| post(&t[..])) && until(5_000, &mut || mine() == 4 && layers::open_rows() == 3);
@@ -439,10 +441,10 @@ pub fn login_selftest() {
     let stored = put && own.is_some() && !denied(&own) && nobody && denied(&others);
     facet::close();
     let w = |b: bool| if b { "ok" } else { "fail" };
-    let pass = slow == "ok" && first && start && cards && late && out && order && dialogs && shot && second && again && !kept && stored;
+    let pass = slow == "ok" && inflight == "ok" && first && start && cards && late && out && order && dialogs && shot && second && again && !kept && stored;
     serial_println!(
-        ":: ELESSAR-LOGIN: slow={} login={} start={} cards={} logout={} order={} dialogs={} shot={} relogin={} restart={} kept={} stored={} -> {} :: rows={} posts={} waiting={} shot_of={:?}/{} opens={:?}/{:?}",
-        slow, w(first), w(start), w(cards), w(out), w(order), w(dialogs), w(shot), w(second), w(again), kept as u8, w(stored), if pass { "PASS" } else { "FAIL" },
+        ":: ELESSAR-LOGIN: slow={} inflight={} login={} start={} cards={} logout={} order={} dialogs={} shot={} relogin={} restart={} kept={} stored={} -> {} :: rows={} posts={} waiting={} shot_of={:?}/{} opens={:?}/{:?}",
+        slow, inflight, w(first), w(start), w(cards), w(out), w(order), w(dialogs), w(shot), w(second), w(again), kept as u8, w(stored), if pass { "PASS" } else { "FAIL" },
         rows, posts, waiting, whose, who, own, others
     );
     let gone = crate::fs::users::delete_user(A.0).is_ok();

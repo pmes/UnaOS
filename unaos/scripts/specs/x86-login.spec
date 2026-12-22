@@ -480,7 +480,7 @@ FORBID :: FIRSTBOOT: .* -> incoherent
 FORBID :: FIRSTBOOT: witness chain HELD
 # ELESSAR (LEDGER SR10297, SHELLPLAT "Elessar" S8, BP-video-43), TAIL-APPENDED: `tests elessar`, the real desktop program over the real posts, layers, presses, bell, bezel and hang watch.
 REQUIRE :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=[01] hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS ::
-REQUIRE :: ELESSAR-LOGIN: slow=ok login=ok start=ok cards=ok logout=ok order=ok dialogs=ok shot=ok relogin=ok restart=ok kept=0 stored=ok -> PASS ::
+REQUIRE :: ELESSAR-LOGIN: slow=ok inflight=ok login=ok start=ok cards=ok logout=ok order=ok dialogs=ok shot=ok relogin=ok restart=ok kept=0 stored=ok -> PASS ::
 # The dock's two, at that test's end, on the desktop its second session built (before a login they SKIP).
 REQUIRE :: DOCKGONE: vacates=0 .* -> PASS ::
 REQUIRE :: DOCKRUN: .* menu_drawn=1 -> PASS ::
