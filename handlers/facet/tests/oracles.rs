@@ -113,7 +113,16 @@ fn edits_are_non_destructive_and_export_png() {
     let n = f.export(h, out.to_str().unwrap(), bandy::signals::FacetFormat::Png, false).unwrap();
     assert_eq!(n, std::fs::metadata(&out).unwrap().len());
     assert!(f.export(h, out.to_str().unwrap(), bandy::signals::FacetFormat::Png, false).is_err(), "no silent overwrite");
-    assert!(f.export(h, out.to_str().unwrap(), bandy::signals::FacetFormat::Jpeg, true).is_err(), "JPEG export owed");
+    // JPEG-WRITE (SR1641): the JPEG reads back by the oracle at the edited size, near the picture over white.
+    let jpg = dir.path().join("e.jpg");
+    let n = f.export(h, jpg.to_str().unwrap(), bandy::signals::FacetFormat::Jpeg, false).unwrap();
+    let file = std::fs::read(&jpg).unwrap();
+    assert_eq!((n, &file[..3]), (file.len() as u64, &[0xFF, 0xD8, 0xFF][..]));
+    let (got, want) = (oracle_decode(&file), f.baked(h).unwrap());
+    assert_eq!((got.width, got.height), (want.width, want.height));
+    let white = |p: &[u8], i: usize| (p[i] as i64 * p[3] as i64 + 255 * (255 - p[3] as i64)) / 255;
+    let off: i64 = got.rgba.chunks(4).zip(want.rgba.chunks(4)).flat_map(|(g, w)| (0..3).map(move |i| (g[i] as i64 - white(w, i)).abs())).sum();
+    assert!(off / (got.rgba.len() as i64 / 4 * 3) <= 6, "mean error {off}");
     assert_eq!(oracle_decode(&std::fs::read(&out).unwrap()), f.baked(h).unwrap());
     // Reset: back to the original, and the reset itself undoes.
     f.edit(h, &Reset).unwrap();

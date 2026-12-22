@@ -8,7 +8,7 @@
 //! facet info   <file>
 //! facet render <file> --out shot.png [--width W --height H] [--zoom fit|actual|<percent>]
 //!              [--rotate 0|90|180|270] [--flip-h] [--flip-v] [--pan X,Y] [EDITS]
-//! facet export <file> --out edited.png [--overwrite] [EDITS]
+//! facet export <file> --out edited.png|edited.jpg [--overwrite] [EDITS]
 //! facet diff   <a.png> <b.png> [--max-delta N] [--min-psnr DB]
 //!
 //! EDITS (applied in the order given, non-destructively, then baked):
@@ -25,7 +25,7 @@ use facet::Facet;
 fn usage() -> ! {
     eprintln!(
         "usage: facet info <file>\n       facet render <file> --out <png> [--width W --height H] [--zoom fit|actual|N] \
-         [--rotate DEG] [--flip-h] [--flip-v] [--pan X,Y] [edits]\n       facet export <file> --out <png> [--overwrite] [edits]\n       \
+         [--rotate DEG] [--flip-h] [--flip-v] [--pan X,Y] [edits]\n       facet export <file> --out <png|jpg> [--overwrite] [edits]\n       \
          facet diff <a.png> <b.png> [--max-delta N] [--min-psnr DB]\nedits: --crop X,Y,W,H --turn N --mirror h|v --resize WxH --adjust B,C"
     );
     std::process::exit(2)
@@ -186,7 +186,10 @@ fn main() {
         "export" => {
             let out = a.out.clone().unwrap_or_else(|| die("export needs --out"));
             let (mut f, h) = open_edited(&a);
-            let n = f.export(h, &out, FacetFormat::Png, a.overwrite).unwrap_or_else(|e| die(e));
+            // The name says which: `.jpg` / `.jpeg` a JPEG (JPEG-WRITE SR1641), anything else a PNG.
+            let ext = std::path::Path::new(&out).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+            let format = if matches!(ext.as_deref(), Some("jpg" | "jpeg")) { FacetFormat::Jpeg } else { FacetFormat::Png };
+            let n = f.export(h, &out, format, a.overwrite).unwrap_or_else(|e| die(e));
             println!("{out}: {n} bytes");
         }
         "diff" => {

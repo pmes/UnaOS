@@ -1,0 +1,3 @@
+G1 a printed table entry transposed: RED rc=101 jpegwrite_the_printed_tables | assertion `left == right` failed: table 0 place 40   left: 87 | reverted, sha256 a77cb70f838d unchanged
+G2 restart without the predictor reset: RED rc=101 jpegwrite_restart_intervals | assertion `left == right` failed: Half every 1   left: (200, 90, [63, 63, 87, 255, 65, 65, 89, 255, 66, 66, 90, 255, 65, 65, 89, 255, 65, 65, 89, 255, 67, 67, 91, 255, 67, 67, 91, 255, 65, 65, 89, 255 | reverted, sha256 a77cb70f838d unchanged
+G3 stuffing off: RED rc=101 jpegwrite_the_hard_blocks | an unstuffed 0xFF note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace | reverted, sha256 a77cb70f838d unchanged

@@ -49,6 +49,7 @@ members = [
     "unaos/libs/media/vp8_core",
     "unaos/libs/media/av1_core",
     "unaos/libs/media/yuv_core", # AV1COLOURONE (SR340): Stria's ONE integer YCbCr->RGB kernel (gneiss_pal, av1_core, the kernel through av1_core); no_std, no alloc, zero deps
+    "unaos/libs/media/jpegenc_core", # JPEG-WRITE (SR1641): THE JPEG writer (baseline, 4:2:0 / 4:4:4, the picture's own Huffman tables, integer) Facet's export links; no_std, its one dep yuv_core; the kernel does not link it
     "unaos/libs/media/icc_core", # PDFICC (SR358): Facet's ONE ICC engine (v2/v4 matrix/TRC + lut8/lut16/mAB to sRGB; Facet, Aether <img>, pdf_core /ICCBased + JPX colr); no_std, its one dep libm
     "unaos/libs/media/vp9_core", # VP9CORE (SR116): the from-spec VP9 decoder (profiles 0 and 2) Stria links beside vp8_core; no_std, zero deps
     "unaos/libs/media/h264_core", # H264CORE (SR133): the from-spec H.264/AVC decoder (Baseline/Main/High 8-bit 4:2:0) Stria links beside vp9_core; no_std, zero deps

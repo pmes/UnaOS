@@ -40,6 +40,8 @@ use source::ImageSource;
 pub const MAX_FILE_BYTES: u64 = 512 << 20;
 /// The largest render viewport on either axis.
 pub const MAX_VIEWPORT: u32 = 4096;
+/// The quality a JPEG is exported at (JPEG-WRITE SR1641).
+pub const JPEG_QUALITY: u8 = 92;
 
 /// One open picture.
 struct OpenImage {
@@ -204,18 +206,21 @@ impl Facet {
         Ok(view::render(img.baked(), view, width, height, view::FIELD))
     }
 
-    /// Bake and write the picture to `path`. Answers the bytes written.
+    /// Bake and write the picture to `path`: a PNG is exact; a JPEG is quality [`JPEG_QUALITY`] with colour at half size
+    /// (4:2:0), much smaller and not exact. Answers the bytes written.
     pub fn export(&mut self, handle: u64, path: &str, format: FacetFormat, overwrite: bool) -> Result<u64, String> {
-        if format == FacetFormat::Jpeg {
-            return Err("JPEG export is owed: UnaOS has no JPEG encoder yet (PNG only)".into());
-        }
         let p = Path::new(path);
         if p.exists() && !overwrite {
             return Err(format!("{path}: exists (set overwrite to replace it)"));
         }
         let img = self.get(handle)?;
         let baked = img.baked();
-        let bytes = png::encode(baked.width, baked.height, &baked.rgba);
+        let bytes = match format {
+            FacetFormat::Png => png::encode(baked.width, baked.height, &baked.rgba),
+            // JPEG-WRITE (LEDGER SR1641): a photograph's settings; what is see-through becomes white.
+            FacetFormat::Jpeg => jpegenc_core::encode(baked.width, baked.height, &baked.rgba, &jpegenc_core::Options::new(JPEG_QUALITY, jpegenc_core::Chroma::Half))
+                .map_err(|e| format!("{path}: a JPEG cannot hold {} x {} ({e:?})", baked.width, baked.height))?,
+        };
         // Atomic (SAVEDIALOG, SR364: FACET-SAVEVERB): gneiss_pal's ONE writer — `<path>.part`, then rename over the target.
         gneiss_pal::fs::save_bytes(p, &bytes).map_err(|e| format!("{path}: {e}"))?;
         Ok(bytes.len() as u64)

@@ -1064,7 +1064,7 @@ pub enum FacetZoom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FacetFormat {
     Png,
-    /// Owed: no UnaOS JPEG encoder exists yet; Facet answers `ImageError` naming the gap.
+    /// Baseline JPEG by jpegenc_core (SR1641): quality 92, colour at half size (4:2:0), see-through parts white.
     Jpeg,
 }
 
