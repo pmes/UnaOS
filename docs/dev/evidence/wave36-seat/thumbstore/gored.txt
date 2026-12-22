@@ -1,0 +1,32 @@
+G1 the folder share is said at its own level too
+  change: unaos/libs/fs/usage_core/src/card.rs: 'Some(p) if Some(p) != level =>' -> 'Some(p) =>'
+  red=True rc=101 failed=['usagehover_the_share_of_its_own_folder_is_exact_and_absent_at_its_own_level'] ['panicked at unaos/libs/fs/usage_core/tests/hover.rs:98:5:\n250 KB · 75% of Media · 77% of this view · 3% of the disk']
+  restored byte-identical=True
+G2 r ignores the card
+  change: unaos/libs/fs/usage_core/src/face.rs: 'Some(c) => self.place_of(c.item.target).map(String::from),\n                        None => match' -> 'Some(_) => self.selected.iter().next().cloned(),\n                        None => match'
+  red=True rc=101 failed=['usagehover_r_reveals_the_item_whose_card_shows', 'usagehover_the_keyboard_reaches_every_rows_card_and_an_open_card_follows'] ['panicked at unaos/libs/fs/usage_core/tests/hover.rs:121:5:\nassertion `left == right` failed']
+  restored byte-identical=True
+G3 a reveal is not kept inside the content
+  change: unaos/libs/fs/usage_core/src/browse.rs: 'scroll: scroll.clamp(0, end) }' -> 'scroll: scroll.min(i32::MAX.max(end)) }'
+  red=True rc=101 failed=['usagehover_reveal_shows_the_row_whole_in_the_list_and_the_grid'] ['panicked at unaos/libs/fs/usage_core/tests/hover.rs:212:13:\nList 4998: Reveal { row: 4998, scroll: 134659 }']
+  restored byte-identical=True
+G4 a missing item answers a neighbour
+  change: unaos/libs/fs/usage_core/src/browse.rs: 'rows.iter().position(|r| r.path == path)?' -> 'rows.iter().position(|r| r.path == path).unwrap_or(0)'
+  red=True rc=101 failed=['usagehover_reveal_shows_the_row_whole_in_the_list_and_the_grid'] ['panicked at unaos/libs/fs/usage_core/tests/hover.rs:223:5:\nassertion `left == right` failed']
+  restored byte-identical=True
+G5 the keyboard cannot rest on a row with no path
+  change: unaos/libs/fs/usage_core/src/face.rs: 'if self.selected.is_empty() { self.key_row().map(|r| self.rows[r].target) } else' -> 'if self.selected.is_empty() { None } else'
+  red=True rc=101 failed=['usagehover_the_keyboard_reaches_every_rows_card_and_an_open_card_follows'] ['panicked at unaos/libs/fs/usage_core/tests/hover.rs:164:54:\nno card at row 1']
+  restored byte-identical=True
+G6 an open card does not follow the keyboard
+  change: unaos/libs/fs/usage_core/src/face.rs: 'if follow {' -> 'if follow && false {'
+  red=True rc=101 failed=['usagehover_the_keyboard_reaches_every_rows_card_and_an_open_card_follows'] ['panicked at unaos/libs/fs/usage_core/tests/hover.rs:164:54:\nno card at row 1']
+  restored byte-identical=True
+G7 an unknown kind is guessed
+  change: unaos/libs/fs/usage_core/src/words.rs: '(_, Some(e)) => format!("A kind of file UnaOS does not know ({e})"),' -> '(_, Some(e)) => format!("File ({e})"),'
+  red=True rc=101 failed=['usagehover_the_kind_line_is_type_cores_table'] ['panicked at unaos/libs/fs/usage_core/tests/hover.rs:63:9:\nassertion `left == right` failed: draft.odt']
+  restored byte-identical=True
+G8 an overtaken view does not say so
+  change: unaos/libs/fs/usage_core/src/face.rs: 'if self.stale.is_some() {\n            s.push_str(SEP);' -> 'if false {\n            s.push_str(SEP);'
+  red=True rc=101 failed=['usagehover_an_overtaken_view_says_so'] ['panicked at unaos/libs/fs/usage_core/tests/hover.rs:243:5:\nassertion `left == right` failed']
+  restored byte-identical=True
