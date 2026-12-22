@@ -3849,8 +3849,8 @@ impl FatFs {
         // 2. Publish the SHARED chain head + size into the destination entry (DIR_MUTATION RMW). BOTH
         //    the source and destination names now point at the same chain (a transient duplicate).
         if let Err(e) = self.write_dir_entry_fields(dlba, doff, head, src_de.size) {
-            let _ = self.mark_dir_deleted(dlba, doff); // the entry only, never the chain: it is the old name's
-            return Err(e);
+            // The entry only, never the chain: it is the old name's. Not removed: the write may have landed, so both names may hold it.
+            return Err(if self.mark_dir_deleted(dlba, doff).is_ok() { e } else { FatError::HalfMoved });
         }
         // 3. LAST: mark the SOURCE entry deleted (`0xE5`) WITHOUT freeing the chain — the chain stays
         //    live under the destination name. This is the genuinely-new "unlink-keep-chain" step
