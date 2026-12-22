@@ -12,23 +12,27 @@ use super::*;
 
 // ---- VUGFACEDEVIATIONLIVE (SR558): the solid statements, for the deviation map too ----
 
+/// SWEEP-PATH (SR1629): the sketches a feature (read through `bare`) is made from: an extrude's or revolve's outline, a sweep's
+/// outline and its path; none for any other statement. THE rule for "a feature uses this sketch".
+pub(super) fn sketches_of(s: &Stmt) -> Vec<&str> {
+    match s {
+        Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } => [sketch.as_str()].to_vec(),
+        Stmt::Sweep { sketch, path, .. } => [sketch.as_str(), path.as_str()].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
 /// The statements doc_core's `replay` feeds into solids, in document order: every extrude / revolve and fillet /
 /// chamfer, and each sketch an extrude / revolve names with its entities and constraints (its solve, its profiles and
 /// its frame). An Op (replay feeds it to the Program only), the machine, a scan and a sketch no feature names are not:
 /// an edit of those changes no solid (deviation.rs `follow` re-measures only when this list, or the Tol, changes).
 pub fn solid_stmts(doc: &Doc) -> Vec<Stmt> {
-    let named: Vec<&str> = doc
-        .stmts
-        .iter()
-        .filter_map(|s| match bare(s) { // VUGFACEBODIES (SR1340): a combining / driven feature names its sketch too
-            Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } => Some(sketch.as_str()),
-            _ => None,
-        })
-        .collect();
+    // VUGFACEBODIES (SR1340): a combining / driven feature names its sketch too; SWEEP-PATH (SR1629): a sweep its path as well.
+    let named: Vec<&str> = doc.stmts.iter().flat_map(|s| sketches_of(bare(s))).collect();
     doc.stmts
         .iter()
         .filter(|s| match bare(s) { // VUGFACEBODIES (SR1340): a cut, a join, a boolean and a driven feature feed a solid
-            Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Boolean { .. } => true,
+            Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Sweep { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Boolean { .. } => true,
             Stmt::Pattern { .. } | Stmt::Mirror { .. } => true, // VUGPATTERN (SR1351): a refused count names its line and keeps the body
             Stmt::Shell { .. } | Stmt::Hole { .. } => true, // SHELL (SR1552): an edit that feeds a solid; VUG-HOLE-FEATURE (SR1560)
             Stmt::Sketch { id: sk, .. }
@@ -86,16 +90,70 @@ impl Journal {
         let mut stmts = self.doc.stmts.clone();
         let id = free(&stmts, |n| format!("h{}", n + 1));
         stmts.insert(at, Stmt::Hole { id: id.clone(), on, face, hole });
+        self.adopt_new(id, at, stmts)
+    }
+
+    /// MODEL-KEYS (SR1649): the grid tool's commit: a `pattern p<n>` of the feature `of` after the frozen features, as
+    /// [`Journal::record_hole`].
+    pub fn record_grid(&mut self, of: String, kind: doc_core::PatternKind, count: u32) -> Result<super::Regen, String> {
+        let at = self.closed.min(self.doc.stmts.len());
+        let mut stmts = self.doc.stmts.clone();
+        let id = free(&stmts, |n| format!("p{}", n + 1));
+        stmts.insert(at, Stmt::Pattern { id: id.clone(), of, kind, count });
+        self.adopt_new(id, at, stmts)
+    }
+
+    /// MODEL-KEYS (SR1649): the open sketch kept as it stands, closed with no feature, for a sweep's outline: its id and the name of
+    /// `edge` in it. The document's text does not change; the next sketch opens after it.
+    pub fn keep_sketch(&mut self, edge: EntityId) -> Option<(String, String)> {
+        let open = self.open.take()?;
+        self.closed = self.doc.stmts.len();
+        Some((open.sketch.clone(), open.ent(edge)))
+    }
+
+    /// The open sketch's id.
+    pub fn open_id(&self) -> Option<&str> {
+        self.open.as_ref().map(|o| o.sketch.as_str())
+    }
+
+    /// MODEL-KEYS (SR1649): the sweep's commit: `sweep w<n> sketch= outer= path=<the open sketch>` behind the face's sketch, the path.
+    pub fn record_sweep(&mut self, path: &SketchFace, sketch: &str, outer: &str) -> Result<super::Regen, String> {
+        let (mut stmts, open, _) = self.compose(path, None)?;
+        let id = free(&stmts, |n| format!("w{}", n + 1));
+        stmts.push(Stmt::Sweep { id: id.clone(), sketch: sketch.to_string(), outer: outer.to_string(), path: open.sketch });
+        let at = stmts.len() - 1;
+        self.adopt_new(id, at, stmts)
+    }
+
+    /// A new feature's document made the journal's, or the sentence of the feature's own fault (else the first failure's).
+    fn adopt_new(&mut self, id: String, at: usize, stmts: Vec<Stmt>) -> Result<super::Regen, String> {
         let cand = Doc { tol: self.doc.tol, stmts, lines: Vec::new() };
         if let Some(f) = doc_core::replay(&cand, cand.tol).failures.iter().find(|f| f.id == id) {
             return Err(match &f.fault {
                 doc_core::Fault::Hole(w) => w.to_string(),
+                doc_core::Fault::Brep(r) if r.sentence().is_some() => r.sentence().unwrap_or_default(), // MODEL-KEYS (SR1649)
+                doc_core::Fault::Brep(brep_core::Refusal::Unsupported(w)) => w.to_string(),
+                doc_core::Fault::Instance { k, fault } => instance_words(*k, fault),
                 _ => f.to_string(),
             });
         }
         let r = self.adopt(cand)?;
         self.cursor = at;
         Ok(r)
+    }
+}
+
+/// MODEL-KEYS (SR1649): why instance `k` (1000 row + place, brep_core's numbering) of a pattern was not made, as a sentence.
+fn instance_words(k: u32, fault: &doc_core::Fault) -> String {
+    let (row, place) = (k / 1000 + 1, k % 1000 + 1);
+    let which = if row > 1 { format!("number {place} in row {row}") } else { format!("number {place}") };
+    match fault {
+        doc_core::Fault::Missed => format!("{which} misses the body; have fewer of them, or bring them closer"),
+        doc_core::Fault::MultipleSolids { solids } => format!("{which} leaves the body in {solids} pieces, and a body is one piece"),
+        doc_core::Fault::EmptyBody => format!("{which} takes away the whole body"),
+        doc_core::Fault::Brep(brep_core::Refusal::Contact { .. }) => format!("{which} only just touches another or an edge of the body; change the spacing a little"),
+        doc_core::Fault::Brep(brep_core::Refusal::Unsupported(w)) => format!("{which}: {w}"),
+        f => format!("{which} could not be made ({f:?})"),
     }
 }
 

@@ -454,9 +454,9 @@ fn one_sketch_in_two_features_resolves_per_body_or_refuses_by_name() {
     // (the start caps on the sketch plane, the side planes) is coincident. Until VUGFLUSHFOLD (SR1344) the combine
     // refused `Flush` at its own line and the fillet was `Upstream`; brep_core now settles coincident faces (SR1337), so
     // the combine succeeds and the fillet's word is resolved against the combined body. MEASURED per case:
-    // - both: join V = 40 30 10 (4.2e-16), cut V = 40 30 5 (1.5e-16); the combined body's faces carry operand sources,
-    //   so the bare W12 names a source on no face: `SourceGone("swept extrude l1")` at the fillet's line, by name;
-    //   the word a face mints for the edge at (40, 0) (edge_word of brep_core's edge_ref) is OP0, operand 0's.
+    // - both: join V = 40 30 10 (4.2e-16), cut V = 40 30 5 (1.5e-16); the word a face mints for the edge at (40, 0)
+    //   (edge_word of brep_core's edge_ref) is OP0, operand 0's. The bare W12 is OP0's edge too (EDGE-LIFT, SR1631; it
+    //   refused `SourceGone("swept extrude l1")` before), never operand 1's, though both operands carry l1 and l2.
     // - CUT: OP0 RESOLVES to the intended edge (z 5..10) and the r 2 fillet removes (1 - pi/4) 2^2 5 (rel 0).
     // - JOIN: VUGMERGEEDGE (SR1348) re-merges the edge the union split at the pad's corner (40, 0, 5) (a vertex only
     //   its two faces meet at): the joined body is the pad itself (6 faces, 12 edges, 8 vertices), the face mints OP0
@@ -476,11 +476,15 @@ fn one_sketch_in_two_features_resolves_per_body_or_refuses_by_name() {
             let r = replay(&d, d.tol);
             (d, r)
         };
-        let (fd, fr) = fillet(W12);
-        assert_eq!(fr.failures.len(), 1, "{tail}: {:?}", fr.failures);
-        assert_eq!((fr.failures[0].line, fr.failures[0].id.as_str()), (fd.line(fd.stmts.len() - 1), "f1"), "{tail}");
-        assert!(matches!(&fr.failures[0].fault, Fault::SourceGone { source, .. } if source == "swept extrude l1"), "{tail}: {:?}", fr.failures);
+        let (_, fr) = fillet(W12);
         let (od, or) = fillet(OP0);
+        assert!(fr.failures.is_empty(), "{tail}: {:?}", fr.failures);
+        assert_eq!(solid(&fr, "f1"), solid(&or, "f1"), "{tail}: the bare word is operand 0's edge");
+        // A source no face carries is still refused at the fillet's line, by name.
+        let (gd, gr) = fillet("[edge [swept extrude l2] [swept revolve l1]]");
+        assert_eq!(gr.failures.len(), 1, "{tail}: {:?}", gr.failures);
+        assert_eq!((gr.failures[0].line, gr.failures[0].id.as_str()), (gd.line(gd.stmts.len() - 1), "f1"), "{tail}");
+        assert!(matches!(&gr.failures[0].fault, Fault::SourceGone { source, .. } if source == "swept revolve l1"), "{tail}: {:?}", gr.failures);
         if z0 == 5.0 {
             assert_eq!(word_at(&d, &r, "e2", [p3(40.0, 0.0, 5.0), p3(40.0, 0.0, 10.0)]), OP0);
             assert!(or.failures.is_empty(), "{:?}", or.failures);

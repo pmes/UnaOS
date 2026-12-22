@@ -1,0 +1,11 @@
+brep_core/src/sweep.rs
+- if lean != 0.0 && length <= needs + tol.lin {
++ if false {
+cargo test -p brep_core --test sweep_path: exit 101
+test a_mitred_corner_is_the_centroid_s_path ... FAILED
+thread 'a_mitred_corner_is_the_centroid_s_path' (7160) panicked at unaos/libs/cad/brep_core/tests/sweep_path.rs:163:5:
+assertion failed: matches!(short(34.0, [90.0, 90.0]), Err(Refusal::SweepRun { length, needs })
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.46s
+error: test failed, to rerun pass `-p brep_core --test sweep_path`
+assertion failed: matches!(short(34.0, [90.0, 90.0]), Err(Refusal::SweepRun { length, needs })
+restored: sha256 096f7fe29c8cd281b28294a7e7fc9e50cc0e9e75e6ee9e27cdeca78e99c2071e

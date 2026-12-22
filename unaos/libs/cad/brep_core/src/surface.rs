@@ -11,6 +11,7 @@
 //! lies the other way sets `Face::reversed`.
 
 use crate::Refusal;
+use crate::conic::ConeFlat;
 use crate::curve::{Curve, Frame};
 use crate::cylcyl::{CylCyl, MIN_WALL_RATIO, THIN_WALL};
 use geom_core::{
@@ -186,8 +187,8 @@ fn rank(k: SurfaceKind) -> u8 {
 /// pair of cylinder, cone, sphere and torus (`coaxial`: circles, or the shared apex). A cone face lies on ONE nappe
 /// (radius r0 + k v >= 0, where `distance` is exact), geom_core's cone is the double cone: a closed curve on the other
 /// nappe is dropped here (a plane past the apex is `Empty`; of a hyperbola the far branch), lines through the apex
-/// are kept whole. A parabola or hyperbola section refuses `Unsupported` by name (no such edge curve; owed
-/// VUG-BREP-CONIC-EDGES). A tangent contact, or a contact on the common axis beside circles, refuses
+/// are kept whole. CUT-CONE (SR1627): every other flat's section of a cone, ellipse, parabola or hyperbola, is one curve kind
+/// (`Curve::Conic`, conic.rs), its parameter the angle about the cone's axis. A tangent contact, or a contact on the common axis beside circles, refuses
 /// `Undecided { a, b, why }`. Every other pair or configuration (a cylinder breaking out through another's side, equal radii crossing, non-coaxial pairs, a plane oblique to a
 /// torus) is `NotClosedForm` by name (VUG-BREP-SSI owed, marching).
 pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Refusal> {
@@ -215,8 +216,14 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
         (Surface::Plane { f: p }, Surface::Sphere { f: s, r }) => {
             lift(plane_sphere(&plane_of(p), &geom_core::Sphere { centre: s.o, radius: *r }, tol), p, a, b)
         }
-        (Surface::Plane { f: p }, Surface::Cone { .. }) => {
-            lift(plane_cone(&plane_of(p), &cone_of(b)?, tol).map_err(refuse)?, p, a, b)
+        (Surface::Plane { f: p }, Surface::Cone { f, r0, k }) => {
+            let m = plane_cone(&plane_of(p), &cone_of(b)?, tol).map_err(refuse)?;
+            // geom_core settles the kind; an oblique one is written as the cone's own section (conic.rs).
+            if matches!(&m, SurfaceMeet::Curves(cs) if cs.iter().any(|c| matches!(c, Conic::Ellipse(_) | Conic::Parabola(_) | Conic::Hyperbola(_)))) {
+                let c = ConeFlat { f: *f, r0: *r0, k: *k, p: *p };
+                return Ok(if c.exists() { Intersection::Curves(vec![Curve::Conic(Box::new(c))]) } else { Intersection::Empty });
+            }
+            lift(m, p, a, b)
         }
         (Surface::Plane { f: p }, Surface::Torus { f: t, major, minor }) => {
             let tor = geom_core::Torus::new(t.o, t.z, *major, *minor)?;
@@ -322,8 +329,8 @@ fn lift(m: SurfaceMeet, hint: &Frame, a: &Surface, b: &Surface) -> Result<Inters
                 Curve::Circle { f: Frame::new(k.centre, k.normal, x)?, r: k.radius }
             }
             Conic::Ellipse(e) => Curve::Ellipse { f: Frame::new(e.centre, e.normal, e.major)?, a: e.a, b: e.b },
-            Conic::Parabola(_) => return Err(Refusal::Unsupported("parabola section (no parabola edge curve)")),
-            Conic::Hyperbola(_) => return Err(Refusal::Unsupported("hyperbola section (no hyperbola edge curve)")),
+            // Only a flat and a cone meet in these, and `intersect` has answered that pair.
+            Conic::Parabola(_) | Conic::Hyperbola(_) => return Err(Refusal::BadRef { what: "a cone section lifted as another curve" }),
         });
     }
     Ok(if out.is_empty() { Intersection::Empty } else { Intersection::Curves(out) })

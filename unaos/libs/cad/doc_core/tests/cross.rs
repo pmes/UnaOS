@@ -108,6 +108,83 @@ fn the_words_land_on_their_faces() {
     }
 }
 
+/// MOUTH (LEDGER SR1633): the two mouths of a hole through a shaft lie between the same two faces. The one the hole was drilled from is
+/// `[mouth 1 ..]`, the far one `[mouth 2 ..]`; each typed back is its own edge, after a later hole too, and when the other mouth is cut
+/// away. A rounding typed on one reaches the sentence that says why not, where before the word named two edges.
+#[test]
+fn each_mouth_of_a_through_hole_has_its_word() {
+    let mean = |b: &brep_core::Brep, e: u32| {
+        let e = &b.edges[e as usize];
+        (0..8).map(|i| e.curve.point(e.t0 + (e.t1 - e.t0) * i as f64 / 8.0)).fold(brep_core::Vec3::ZERO, |a, p| a + p * 0.125)
+    };
+    let mouths = |b: &brep_core::Brep| -> Vec<u32> { (0..b.edges.len() as u32).filter(|&e| matches!(b.edges[e as usize].curve, brep_core::Curve::CylCyl(_))).collect() };
+    let of = |text: &str| {
+        let d = doc(text);
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        (r.bodies[0].brep.clone(), d)
+    };
+    for at in ["15 20", "15 90", "15 200", "9.5 -37"] {
+        let hole = |depth: &str| format!("{SHAFT}hole h1 on=sh face={ON} at=[{at}] d=4 depth={depth}\n");
+        let (blind, bd) = of(&hole("5"));
+        let near = mouths(&blind);
+        assert_eq!(near.len(), 1);
+        // One mouth: the plain word, as before.
+        assert_eq!(doc_core::edge_word(&bd, &blind.edge_ref(near[0]).unwrap()).unwrap(), "[edge [operand 0 [swept revolve l5]] [operand 1 [swept revolve h1.bore]]]");
+        let from = mean(&blind, near[0]);
+        let (b, d) = of(&hole("thru"));
+        let two = mouths(&b);
+        assert_eq!(two.len(), 2);
+        let mut words: Vec<(String, u32)> = two.iter().map(|&e| (doc_core::edge_word(&d, &b.edge_ref(e).unwrap()).unwrap(), e)).collect();
+        words.sort();
+        for (k, (w, e)) in words.iter().enumerate() {
+            assert_eq!(*w, format!("[mouth {} [edge [operand 0 [swept revolve l5]] [operand 1 [swept revolve h1.bore]]]]", k + 1));
+            let drilled_from = mean(&b, *e).dist(from) < 1.0;
+            assert_eq!(drilled_from, k == 0, "at {at}: mouth 1 is where the drill went in");
+            // Typed back, on the hole and after a later one.
+            for later in ["", "hole h2 on=sh face=[swept revolve l3] at=[45 30] d=5 depth=thru\n"] {
+                let on = if later.is_empty() { "h1" } else { "h2" };
+                let t = format!("{}{later}fillet rt on={on} edges=[{w}] r=0.5\n", hole("thru"));
+                let x = doc(&t);
+                let r = replay(&x, x.tol);
+                assert!(r.failures[0].to_string().contains(brep_core::fillet::FILLET_CUT), "{}", r.failures[0]);
+            }
+        }
+    }
+    // The far side milled away to a flat: the first mouth keeps its word and there is no second.
+    let hole = format!("{SHAFT}hole h1 on=sh face={ON} at=[15 90] d=4 depth=thru\n");
+    let (b, _) = of(&hole);
+    let into = b.faces.iter().find_map(|f| matches!(f.surface, brep_core::Surface::Cylinder { r, .. } if r == 2.0).then(|| f.surface.frame().z)).unwrap();
+    let edge = |k: u32| brep_core::Ref::from_word_with(&format!("[mouth {k} [edge [swept revolve l5] [operand 1 [swept revolve h1.bore]]]]"), &|w| {
+        b.faces.iter().find_map(|f| match brep_core::strip0(&f.src) {
+            brep_core::Source::Swept { entity, .. } if w == "l5" && matches!(f.surface, brep_core::Surface::Cylinder { r, .. } if r == 12.0) => Some(*entity),
+            brep_core::Source::Operand { of, .. } if w == "h1.bore" => match &**of {
+                brep_core::Source::Swept { entity, .. } => Some(*entity),
+                _ => None,
+            },
+            _ => None,
+        })
+    }).unwrap();
+    let first = mean(&b, b.resolve_edge(&edge(1)).unwrap());
+    let q = [(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)];
+    let edges = (0..4).map(|i| sketch_core::Edge::Line { from: brep_core::Vec2::new(q[i].0, q[i].1), to: brep_core::Vec2::new(q[(i + 1) % 4].0, q[(i + 1) % 4].1), src: sketch_core::EntityId(900 + i as u32) }).collect();
+    let p = sketch_core::Profile { outer: sketch_core::Loop { edges, area: 1600.0 }, holes: vec![] };
+    let f = brep_core::Frame::new(brep_core::Vec3::X * 15.0 + into * 6.0, into, brep_core::Vec3::X).unwrap();
+    let cut = brep_core::difference(&b, &brep_core::extrude(&p, &f, into, 20.0, brep_core::Tol::DEFAULT).unwrap(), brep_core::Tol::DEFAULT).unwrap();
+    assert!(mean(&cut, cut.resolve_edge(&edge(1)).unwrap()).dist(first) < 1e-9);
+    assert_eq!(cut.resolve_edge(&edge(2)), Err(brep_core::NameRefusal::NoSuch { kind: brep_core::RefKind::Edge }));
+    // Drilled on the shaft's own seam, the near mouth is two arcs and neither has a word; the far one's plain word is its own by its ends.
+    // Both as before.
+    let (b, _) = of(&format!("{SHAFT}hole h1 on=sh face={ON} at=[15 0] d=4 depth=thru\n"));
+    let split = mouths(&b);
+    assert_eq!(split.len(), 3);
+    let words = |ok: bool| split.iter().filter(|&&e| b.edge_ref(e).is_ok() == ok).count();
+    assert_eq!((words(true), words(false)), (1, 2));
+    for bad in ["[mouth 3 [edge [swept revolve l5] [operand 1 [swept revolve h1.bore]]]]", "[mouth 1 [swept revolve l5]]"] {
+        assert!(read(&format!("{hole}fillet rt on=h1 edges=[{bad}] r=0.5\n")).is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn what_a_round_face_refuses() {
     let says = |rest: &str| {

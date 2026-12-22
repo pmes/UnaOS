@@ -409,13 +409,15 @@ impl Design {
                 self.pull_preview();
                 return Some(true);
             }
-            if !type_into(&mut self.pull_text, ch, back) {
+            // MODEL-KEYS (SR1649): a comma after the distance starts the taper in degrees, by the edge tool's pair road.
+            if !crate::journal::type_pair(&mut self.pull_text, ch, back, true) {
                 return None;
             }
-            if let Ok(v) = self.pull_text.parse::<f64>() {
+            if let Some((v, taper)) = crate::journal::parse_pair(&self.pull_text) {
                 if v.is_finite() {
                     if let Some(p) = self.pull.as_mut() {
                         p.distance = v;
+                        p.taper = taper;
                     }
                     self.pull_preview();
                 }
@@ -496,12 +498,21 @@ impl Design {
         }
         let mut all: Vec<brep_core::Brep> = self.body.as_ref().map(|b| b.breps.clone()).unwrap_or_default();
         let Some(pull) = self.pull.as_mut() else { return };
-        pull.preview = match extrude::extrude(&pull.profile, &pull.plane, pull.distance, geom_core::Tol::DEFAULT) {
+        pull.preview = match extrude::extrude_leaning(&pull.profile, &pull.plane, pull.distance, pull.taper, geom_core::Tol::DEFAULT) {
             Ok(b) => {
+                if let Some(c) = self.combine.as_mut().filter(|_| pull.taper.is_some()) {
+                    c.refused = None;
+                }
                 all.push(b);
                 Body::from_breps(all, geom_core::Tol::DEFAULT).ok()
             }
-            Err(_) => None,
+            Err(r) => {
+                // MODEL-KEYS (SR1649): a taper that closes the shape is said at the pull.
+                if let Some(c) = self.combine.as_mut().filter(|_| pull.taper.is_some()) {
+                    c.refused = Some(r.sentence().unwrap_or_else(|| crate::sketch::refusal_word(&format!("{r:?}"))));
+                }
+                None
+            }
         };
     }
 
@@ -537,6 +548,9 @@ impl Design {
                 }
             }
             return;
+        }
+        if self.pull.as_ref().is_some_and(|p| p.taper.is_some() && p.preview.is_none()) {
+            return; // MODEL-KEYS (SR1649): refused in a sentence at the pull, which stays open
         }
         self.combine = None;
         if let Some(pull) = self.pull.take() {

@@ -1,0 +1,116 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=12 y=0
+point s1p2 sketch=s1 x=108 y=0
+line ol0 sketch=s1 a=s1p1 b=s1p2
+point s1p4 sketch=s1 x=108 y=12
+arc oa0 sketch=s1 centre=s1p4 r=12 start=-1.5707963267948966 end=0
+point s1p5 sketch=s1 x=120 y=12
+point s1p6 sketch=s1 x=120 y=68
+line ol1 sketch=s1 a=s1p5 b=s1p6
+point s1p8 sketch=s1 x=108 y=68
+arc oa1 sketch=s1 centre=s1p8 r=12 start=0 end=1.5707963267948966
+point s1p9 sketch=s1 x=108 y=80
+point s1p10 sketch=s1 x=12 y=80
+line ol2 sketch=s1 a=s1p9 b=s1p10
+point s1p12 sketch=s1 x=12 y=68
+arc oa2 sketch=s1 centre=s1p12 r=12 start=1.5707963267948966 end=3.141592653589793
+point s1p13 sketch=s1 x=0 y=68
+point s1p14 sketch=s1 x=0 y=12
+line ol3 sketch=s1 a=s1p13 b=s1p14
+point s1p16 sketch=s1 x=12 y=12
+arc oa3 sketch=s1 centre=s1p16 r=12 start=3.141592653589793 end=4.71238898038469
+extrude cov sketch=s1 outer=ol0 dir=[0 0 1] length=20
+hole b1 on=cov face=[extrude cap_start 0 0] at=[6 20] d=5.5 depth=thru
+pattern bx of=b1 kind=linear dir=[1 0 0] spacing=108 count=2
+hole b2 on=cov face=[extrude cap_start 0 0] at=[6 60] d=5.5 depth=thru
+pattern bx2 of=b2 kind=linear dir=[1 0 0] spacing=108 count=2
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p1 sketch=s2 x=24 y=16
+point s2p2 sketch=s2 x=96 y=16
+line cl0 sketch=s2 a=s2p1 b=s2p2
+point s2p4 sketch=s2 x=96 y=24
+arc ca0 sketch=s2 centre=s2p4 r=8 start=-1.5707963267948966 end=0
+point s2p5 sketch=s2 x=104 y=24
+point s2p6 sketch=s2 x=104 y=56
+line cl1 sketch=s2 a=s2p5 b=s2p6
+point s2p8 sketch=s2 x=96 y=56
+arc ca1 sketch=s2 centre=s2p8 r=8 start=0 end=1.5707963267948966
+point s2p9 sketch=s2 x=96 y=64
+point s2p10 sketch=s2 x=24 y=64
+line cl2 sketch=s2 a=s2p9 b=s2p10
+point s2p12 sketch=s2 x=24 y=56
+arc ca2 sketch=s2 centre=s2p12 r=8 start=1.5707963267948966 end=3.141592653589793
+point s2p13 sketch=s2 x=16 y=56
+point s2p14 sketch=s2 x=16 y=24
+line cl3 sketch=s2 a=s2p13 b=s2p14
+point s2p16 sketch=s2 x=24 y=24
+arc ca3 sketch=s2 centre=s2p16 r=8 start=3.141592653589793 end=4.71238898038469
+extrude pk sketch=s2 outer=cl0 dir=[0 0 1] length=14 as=cut into=cov
+sketch s3 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s3p1 sketch=s3 x=19 y=10
+point s3p2 sketch=s3 x=101 y=10
+line gl0 sketch=s3 a=s3p1 b=s3p2
+point s3p4 sketch=s3 x=101 y=19
+arc ga0 sketch=s3 centre=s3p4 r=9 start=-1.5707963267948966 end=0
+point s3p5 sketch=s3 x=110 y=19
+point s3p6 sketch=s3 x=110 y=61
+line gl1 sketch=s3 a=s3p5 b=s3p6
+point s3p8 sketch=s3 x=101 y=61
+arc ga1 sketch=s3 centre=s3p8 r=9 start=0 end=1.5707963267948966
+point s3p9 sketch=s3 x=101 y=70
+point s3p10 sketch=s3 x=19 y=70
+line gl2 sketch=s3 a=s3p9 b=s3p10
+point s3p12 sketch=s3 x=19 y=61
+arc ga2 sketch=s3 centre=s3p12 r=9 start=1.5707963267948966 end=3.141592653589793
+point s3p13 sketch=s3 x=10 y=61
+point s3p14 sketch=s3 x=10 y=19
+line gl3 sketch=s3 a=s3p13 b=s3p14
+point s3p16 sketch=s3 x=19 y=19
+arc ga3 sketch=s3 centre=s3p16 r=9 start=3.141592653589793 end=4.71238898038469
+point s3p17 sketch=s3 x=19 y=13
+point s3p18 sketch=s3 x=101 y=13
+line hl0 sketch=s3 a=s3p17 b=s3p18
+point s3p20 sketch=s3 x=101 y=19
+arc ha0 sketch=s3 centre=s3p20 r=6 start=-1.5707963267948966 end=0
+point s3p21 sketch=s3 x=107 y=19
+point s3p22 sketch=s3 x=107 y=61
+line hl1 sketch=s3 a=s3p21 b=s3p22
+point s3p24 sketch=s3 x=101 y=61
+arc ha1 sketch=s3 centre=s3p24 r=6 start=0 end=1.5707963267948966
+point s3p25 sketch=s3 x=101 y=67
+point s3p26 sketch=s3 x=19 y=67
+line hl2 sketch=s3 a=s3p25 b=s3p26
+point s3p28 sketch=s3 x=19 y=61
+arc ha2 sketch=s3 centre=s3p28 r=6 start=1.5707963267948966 end=3.141592653589793
+point s3p29 sketch=s3 x=13 y=61
+point s3p30 sketch=s3 x=13 y=19
+line hl3 sketch=s3 a=s3p29 b=s3p30
+point s3p32 sketch=s3 x=19 y=19
+arc ha3 sketch=s3 centre=s3p32 r=6 start=3.141592653589793 end=4.71238898038469
+extrude gr sketch=s3 outer=gl0 dir=[0 0 1] length=2 as=cut into=cov
+sketch s4 o=[0 0 20] z=[0 0 1] x=[1 0 0]
+point s4p1 sketch=s4 x=60 y=40
+circle bb sketch=s4 centre=s4p1 r=18
+extrude bss sketch=s4 outer=bb dir=[0 0 1] length=10 as=join into=cov
+hole sb on=cov face=[operand 1 [extrude cap_end 0 0]] at=[60 40] d=20 depth=thru cbore=[28 8]
+sketch r1 o=[60 43 0] z=[0 -1 0] x=[1 0 0]
+point r1p1 sketch=r1 x=15 y=18
+point r1p2 sketch=r1 x=40 y=18
+point r1p3 sketch=r1 x=40 y=20
+point r1p4 sketch=r1 x=15 y=29
+line i1a sketch=r1 a=r1p1 b=r1p2
+line i1b sketch=r1 a=r1p2 b=r1p3
+line i1c sketch=r1 a=r1p3 b=r1p4
+line i1d sketch=r1 a=r1p4 b=r1p1
+extrude rib1 sketch=r1 outer=i1a dir=[0 1 0] length=6 as=join into=cov
+sketch r2 o=[60 37 0] z=[0 1 0] x=[-1 0 0]
+point r2p1 sketch=r2 x=15 y=18
+point r2p2 sketch=r2 x=40 y=18
+point r2p3 sketch=r2 x=40 y=20
+point r2p4 sketch=r2 x=15 y=29
+line i2a sketch=r2 a=r2p1 b=r2p2
+line i2b sketch=r2 a=r2p2 b=r2p3
+line i2c sketch=r2 a=r2p3 b=r2p4
+line i2d sketch=r2 a=r2p4 b=r2p1
+extrude rib2 sketch=r2 outer=i2a dir=[0 -1 0] length=6 as=join into=cov

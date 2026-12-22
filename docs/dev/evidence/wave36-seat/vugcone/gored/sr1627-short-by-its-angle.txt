@@ -1,0 +1,13 @@
+brep_core/src/bool/mod.rs
+- t1 - t0 < 1.0 && c.point(t0).dist(c.point(t1)) <= tol.lin
++ t1 - t0 <= 1e-3
+cargo test -p brep_core --test cone_cut: exit 101
+test a_flat_almost_through_the_tip_is_refused_and_the_margin_is_measured ... FAILED
+test a_flat_along_the_axis_cuts_the_cap_off ... FAILED
+thread 'a_flat_almost_through_the_tip_is_refused_and_the_margin_is_measured' (13190) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:314:34:
+thread 'a_flat_along_the_axis_cuts_the_cap_off' (13191) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:155:117:
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+error: test failed, to rerun pass `-p brep_core --test cone_cut`
+called `Result::unwrap()` on an `Err` value: NotClosed { edge: Id(4) }
+called `Result::unwrap()` on an `Err` value: NotClosed { edge: Id(3) }
+restored: sha256 0b433dc14646205983d78fe228cd41ca15545090a40d1852cc5a3be41907316c

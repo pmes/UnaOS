@@ -1,0 +1,36 @@
+brep_core/src/mass.rs
+- m.add(x, (e - fr.z * s.k) * (sgn / slant)
++ m.add(x, e * (sgn / slant)
+cargo test -p brep_core --test cone_cut: exit 101
+test a_flat_almost_through_the_tip_is_refused_and_the_margin_is_measured ... FAILED
+test a_flat_along_the_axis_cuts_the_cap_off ... FAILED
+test a_bolt_head_s_crown ... FAILED
+test a_countersink_over_an_edge_and_over_a_corner ... FAILED
+test a_flat_parallel_to_a_ruling_is_the_parabola_from_both_sides ... FAILED
+test an_oblique_flat_leaves_the_big_cone_less_the_oblique_one ... FAILED
+test a_keyway_through_a_chamfered_bore ... FAILED
+test what_is_still_refused_after_the_cut ... FAILED
+test a_bore_beside_the_edge_is_shown_clear_or_refused ... FAILED
+thread 'a_flat_almost_through_the_tip_is_refused_and_the_margin_is_measured' (13096) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:317:9:
+assertion failed: (got / want - 1.0).abs() <= 1e-12
+thread 'a_flat_along_the_axis_cuts_the_cap_off' (13097) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:55:5:
+thread 'a_bolt_head_s_crown' (13093) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:55:5:
+thread 'a_countersink_over_an_edge_and_over_a_corner' (13095) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:55:5:
+thread 'a_flat_parallel_to_a_ruling_is_the_parabola_from_both_sides' (13098) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:55:5:
+thread 'an_oblique_flat_leaves_the_big_cone_less_the_oblique_one' (13100) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:55:5:
+thread 'a_keyway_through_a_chamfered_bore' (13099) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:55:5:
+thread 'what_is_still_refused_after_the_cut' (13103) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:388:5:
+assertion failed: (volume(&m).unwrap() / v - 1.0).abs() < 1e-14 &&
+thread 'a_bore_beside_the_edge_is_shown_clear_or_refused' (13094) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:368:9:
+test result: FAILED. 2 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+error: test failed, to rerun pass `-p brep_core --test cone_cut`
+assertion failed: (got / want - 1.0).abs() <= 1e-12
+r 10 to 6, flat at 9: 1653.4163286442358 vs 1637.3564725654523
+crown: 904.2437075298926 vs 930.5268659086682
+over the edge, seam 0: 23489.284914451528 vs 23571.225749693233
+parabola at 0.5: 1752.4556774304288 vs 1578.6814971178324
+oblique 2, seam 0: 1221.6978083271274 vs 1210.4179587974763
+keyed hub: 7289.7104370657335 vs 7387.0729170023
+assertion failed: (volume(&m).unwrap() / v - 1.0).abs() < 1e-14 &&
+reamed 5.5: 764.4245391638725 vs 754.244535723424
+restored: sha256 b924d01708efafece10547dfd46915be9c1b65bb8da1b3773c298c07f318a00a

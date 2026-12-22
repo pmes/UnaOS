@@ -255,12 +255,21 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.w("sketch", sketch);
             cons(w, c);
         }
-        Stmt::Extrude { id, sketch, outer, dir, length } => {
+        Stmt::Extrude { id, sketch, outer, dir, length, taper } => {
             w.head("extrude", id);
             w.w("sketch", sketch);
             w.w("outer", outer);
             w.arr("dir", dir);
             w.f("length", *length);
+            if let Some(t) = taper {
+                w.f("taper", *t);
+            }
+        }
+        Stmt::Sweep { id, sketch, outer, path } => {
+            w.head("sweep", id);
+            w.w("sketch", sketch);
+            w.w("outer", outer);
+            w.w("path", path);
         }
         Stmt::Revolve { id, sketch, outer, axis_o, axis_d, angle } => {
             w.head("revolve", id);
@@ -415,7 +424,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.head("pattern", id);
             w.w("of", of);
             match kind {
-                PatternKind::Linear { dir, spacing } => {
+                PatternKind::Linear { dir, spacing, .. } => {
                     w.w("kind", "linear");
                     w.arr("dir", dir);
                     w.f("spacing", *spacing);
@@ -431,6 +440,11 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 }
             }
             w.u("count", *count as u64);
+            if let PatternKind::Linear { rows: Some(r), .. } = kind {
+                w.arr("dir2", &r.dir); // PATTERN-GRID (SR1630)
+                w.f("spacing2", r.spacing);
+                w.u("count2", r.count as u64);
+            }
         }
         // SHELL (SR1552)
         Stmt::Shell { id, on, t, open } => {

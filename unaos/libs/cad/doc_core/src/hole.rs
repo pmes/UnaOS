@@ -97,7 +97,8 @@ pub enum Seg {
 
 const SEGS: [(Seg, &str); 6] = [(Seg::Bore, "bore"), (Seg::Cbore, "cbore"), (Seg::CboreFloor, "cbore-floor"), (Seg::Csink, "csink"), (Seg::Bottom, "bottom"), (Seg::Point, "point")];
 
-/// A synthetic EntityId's base: above every statement index, below the gone placeholders (`replay::GONE`).
+/// A synthetic EntityId's base: above every statement index, below a sweep's walls (`sweep::BASE`) and the gone placeholders
+/// (`replay::GONE`).
 const BASE: u32 = 1 << 30;
 /// The mouth and a through hole's far end: segments the body never keeps, with no word.
 const UNNAMED: u32 = 7;
@@ -112,9 +113,16 @@ pub fn seg_id(at: usize, seg: Seg) -> u32 {
     raw_id(at, seg as u32)
 }
 
-/// The index of the statement that declares EntityId `i`: itself, or the hole statement's for a segment's.
+/// The index of the statement that declares EntityId `i`: itself, the hole statement's for a segment's, or the later of the two
+/// entities a sweep's wall is of (SR1629).
 pub(crate) fn declared_at(i: u32) -> usize {
-    if i >= BASE { ((i - BASE) / 8) as usize } else { i as usize }
+    if i >= crate::sweep::BASE {
+        crate::sweep::declared_at(i)
+    } else if i >= BASE {
+        ((i - BASE) / 8) as usize
+    } else {
+        i as usize
+    }
 }
 
 /// The segments a hole statement has, each with its word (`<id>.<segment>`) and EntityId.
@@ -165,11 +173,11 @@ impl core::fmt::Display for HoleFault {
                     Fault::MultipleSolids { solids } => write!(f, "the hole cuts the body into {solids} pieces, and a body is one piece; move it or make it smaller"),
                     _ if sink => write!(
                         f,
-                        "the countersink runs over the edge of its face or into another hole, which is not built yet; keep it whole on the face, or use a counterbore ({fault:?})"
+                        "the countersink runs into another hole or a rounded edge, which is not built yet; keep it clear of them, or use a counterbore ({fault:?})"
                     ),
-                    // SR1603: a cone across a face (a circle or a hyperbola of it) is not built.
+                    // SR1603: a cone across a face up to its point is not built (CUT-CONE SR1627: brep_core `trim::ON_TIP`).
                     Fault::Brep(brep_core::Refusal::Unsupported(_)) if *pointed => f.write_str(
-                        "the drill's point comes out through a face of the body or into another hole, which is not built yet; make the hole shallower, drill through (depth=thru), or leave tip= out",
+                        "the drill's point runs out through the side of the body or into another hole, which is not built yet; move the hole, drill through (depth=thru), or leave tip= out",
                     ),
                     Fault::Brep(brep_core::Refusal::Contact { what, .. }) => {
                         write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")
@@ -177,7 +185,7 @@ impl core::fmt::Display for HoleFault {
                     Fault::Brep(brep_core::Refusal::NotClosedForm { .. }) => {
                         write!(f, "the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it ({fault:?})")
                     }
-                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::cylcyl::THIN_WALL].contains(why) => f.write_str(why),
+                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::boolean::SLOPE_NEAR, brep_core::cylcyl::THIN_WALL].contains(why) => f.write_str(why),
                     other => write!(f, "the hole could not be cut ({other:?}); move it or change its size"),
                 }
             }
@@ -221,7 +229,7 @@ pub(crate) fn opening_sketch(doc: &crate::Doc, on: &str) -> Option<Frame> {
     loop {
         match find(body)? {
             Stmt::Boolean { a, .. } => body = a,
-            Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } => {
+            Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } | Stmt::Sweep { sketch, .. } => {
                 let Stmt::Sketch { o, z, x, .. } = find(sketch)? else { return None };
                 let v = |a: &[f64; 3]| brep_core::Vec3::new(a[0], a[1], a[2]);
                 return Frame::new(v(o), v(z), v(x)).ok();
@@ -247,6 +255,24 @@ pub fn at_of(doc: &crate::Doc, on: &str, b: &Brep, f: u32, p: brep_core::Vec3) -
     let Surface::Plane { f: pf } = &fc.surface else { return None };
     let (x, y, _) = at_frame(opening_sketch(doc, on), pf, doc.tol).local(p);
     Some([x, y])
+}
+
+/// MODEL-KEYS (SR1649): the x and y a hole of body `on` is laid out in, for a grid of it: those `at=` is read in on a face parallel to the
+/// body's opening sketch, else the hole's own (`seam` its frame's x, `axis` its bore's, the wall's own surface carries both).
+pub fn layout(doc: &crate::Doc, on: &str, seam: brep_core::Vec3, axis: brep_core::Vec3) -> [brep_core::Vec3; 2] {
+    match opening_sketch(doc, on).filter(|s| s.z.cross(axis).mag() <= doc.tol.ang) {
+        Some(s) => [s.x, s.y],
+        None => [seam, seam.cross(axis)],
+    }
+}
+
+/// MODEL-KEYS (SR1649): whether hole statement `s` stands on a round face of its body (`b`, the body as it is now).
+pub fn on_round(doc: &crate::Doc, s: &Stmt, b: &Brep) -> bool {
+    let Some((_, _, face, _)) = hole_of(s) else { return false };
+    let ids = crate::replay::Ids::of(doc);
+    let look = |x: &str| ids.index(x).map_or(crate::replay::Look::Gone, crate::replay::Look::Entity);
+    let on = crate::replay::read_word(face, &look).ok().and_then(|(r, _)| b.resolve_face(&r).ok());
+    on.is_some_and(|f| matches!(b.faces[f as usize].surface, Surface::Cylinder { .. }))
 }
 
 /// The hole statement at index `stmt` placed on face slot `f` of `body` (`face` the word as written, for sentences;
@@ -464,7 +490,7 @@ pub(crate) type Holes = alloc::collections::BTreeMap<String, Placed>;
 /// How far a pattern carries the cutter (mm), added to a through hole's length.
 pub(crate) fn travel(kind: &crate::PatternKind, count: u32) -> f64 {
     match kind {
-        crate::PatternKind::Linear { spacing, .. } => libm::fabs(*spacing) * count as f64,
+        crate::PatternKind::Linear { spacing, rows, .. } => libm::fabs(*spacing) * count as f64 + rows.map_or(0.0, |r| libm::fabs(r.spacing) * r.count as f64),
         crate::PatternKind::Circular { .. } => 0.0,
     }
 }

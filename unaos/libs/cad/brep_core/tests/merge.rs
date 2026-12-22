@@ -346,7 +346,7 @@ fn shift(b: &mut Brep, d: Vec3) {
         match &mut e.curve {
             Curve::Line { o, .. } => *o = *o + d,
             Curve::Circle { f, .. } | Curve::Ellipse { f, .. } => f.o = f.o + d,
-            Curve::Nurbs(_) | Curve::CylCyl(_) => panic!(),
+            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) => panic!(),
         }
     }
     for f in &mut b.faces {

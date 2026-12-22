@@ -735,14 +735,21 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             st.ents.insert(name.clone(), st.at); // VUGDOCNAMES (SR1339)
             with_id(s, name)
         }
-        "extrude" | "revolve" => {
+        "extrude" | "revolve" | "sweep" => {
             let id = need_id(tid, line, vcol)?;
             let sketch = f.target(st, "sketch", Kind::Sketch)?;
             let outer = f.entity(st, "outer", &sketch)?;
             let s = if verb == "extrude" {
                 let dir = f.nums::<3>("dir")?;
                 let length = f.f64("length")?;
-                Stmt::Extrude { id: String::new(), sketch, outer, dir, length }
+                let taper = match f.opt("taper") {
+                    Some(v) => Some(num(&v, "taper", line)?), // EXTRUDE-TAPER (SR1628)
+                    None => None,
+                };
+                Stmt::Extrude { id: String::new(), sketch, outer, dir, length, taper }
+            } else if verb == "sweep" {
+                let path = f.target(st, "path", Kind::Sketch)?; // SWEEP-PATH (SR1629)
+                Stmt::Sweep { id: String::new(), sketch, outer, path }
             } else {
                 let axis_o = f.nums::<2>("axis_o")?;
                 let axis_d = f.nums::<2>("axis_d")?;
@@ -765,6 +772,12 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             };
             f.done()?;
             let name = st.declare(id, line, Kind::Feature, None)?;
+            if let Stmt::Sweep { sketch, path, .. } = &s {
+                let of = |k: &str| st.ents.iter().filter(|(e, _)| matches!(st.decls.get(*e), Some((Kind::Entity, Some(x))) if x == k)).map(|(e, i)| (e.clone(), *i)).collect::<Vec<_>>();
+                for (w, k) in crate::sweep::words(&of(sketch), &of(path)) {
+                    st.ents.insert(w, k); // the sweep's walls are words from here on
+                }
+            }
             match (op, into) {
                 (Some(op), Some(into)) => {
                     st.combining.insert(name.clone(), into.clone()); // VUGPATTERN (SR1351): a pattern may name it
@@ -818,7 +831,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             let of = st.pattern_of(&ov, line)?;
             let kv = f.req("kind")?;
             let kind = match &kv.val {
-                Val::Word(w) if w == "linear" => PatternKind::Linear { dir: f.nums::<3>("dir")?, spacing: f.f64("spacing")? },
+                Val::Word(w) if w == "linear" => PatternKind::Linear { dir: f.nums::<3>("dir")?, spacing: f.f64("spacing")?, rows: None },
                 Val::Word(w) if w == "circular" => {
                     let axis_o = f.nums::<3>("axis_o")?;
                     let axis_d = f.nums::<3>("axis_d")?;
@@ -838,6 +851,21 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             }
             if n > MAX_PATTERN_COUNT as u64 {
                 return Err(Refusal { line, col: cv.col, what: What::TooManyInstances { count: n, max: MAX_PATTERN_COUNT } });
+            }
+            // PATTERN-GRID (SR1630): the second direction's three keys go together; the whole grid counts against the cap.
+            let mut kind = kind;
+            if let (PatternKind::Linear { rows, .. }, Some(dv)) = (&mut kind, f.opt("dir2")) {
+                let dir = nums::<3>(&dv, "dir2", line)?;
+                let spacing = f.f64("spacing2")?;
+                let rv = f.req("count2")?;
+                let m = int(&rv, "count2", line, f.lin)?;
+                if m == 0 {
+                    return Err(bad(&rv, "count2", line));
+                }
+                if n.saturating_mul(m) > MAX_PATTERN_COUNT as u64 {
+                    return Err(Refusal { line, col: rv.col, what: What::TooManyInstances { count: n.saturating_mul(m), max: MAX_PATTERN_COUNT } });
+                }
+                *rows = Some(crate::Rows { dir, spacing, count: m as u32 });
             }
             f.done()?;
             let id = st.declare(id, line, Kind::Feature, None)?;
@@ -1197,7 +1225,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 35] = [
+const VERBS: [&str; 36] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
@@ -1205,6 +1233,7 @@ const VERBS: [&str; 35] = [
     "shell", // SHELL (SR1552)
     "hole", // VUG-HOLE-FEATURE (SR1560)
     "contact", // FEA-CONTACT (SR1636)
+    "sweep", // SWEEP-PATH (SR1629)
 ];
 
 /// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,
@@ -1247,6 +1276,7 @@ fn with_id(mut s: Stmt, name: String) -> Stmt {
         | Stmt::Circle { id, .. }
         | Stmt::Arc { id, .. }
         | Stmt::Extrude { id, .. }
+        | Stmt::Sweep { id, .. }
         | Stmt::Revolve { id, .. } => *id = name,
         _ => {}
     }

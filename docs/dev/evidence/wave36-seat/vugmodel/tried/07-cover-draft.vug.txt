@@ -1,0 +1,24 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=12.0 y=0
+point s1p2 sketch=s1 x=108.0 y=0
+line ol0 sketch=s1 a=s1p1 b=s1p2
+point s1p4 sketch=s1 x=108.0 y=12.0
+arc oa0 sketch=s1 centre=s1p4 r=12.0 start=-1.570796326795 end=0
+point s1p5 sketch=s1 x=120.0 y=12.0
+point s1p6 sketch=s1 x=120.0 y=68.0
+line ol1 sketch=s1 a=s1p5 b=s1p6
+point s1p8 sketch=s1 x=108.0 y=68.0
+arc oa1 sketch=s1 centre=s1p8 r=12.0 start=0 end=1.570796326795
+point s1p9 sketch=s1 x=108.0 y=80.0
+point s1p10 sketch=s1 x=12.0 y=80.0
+line ol2 sketch=s1 a=s1p9 b=s1p10
+point s1p12 sketch=s1 x=12.0 y=68.0
+arc oa2 sketch=s1 centre=s1p12 r=12.0 start=1.570796326795 end=3.14159265359
+point s1p13 sketch=s1 x=0 y=68.0
+point s1p14 sketch=s1 x=0 y=12.0
+line ol3 sketch=s1 a=s1p13 b=s1p14
+point s1p16 sketch=s1 x=12.0 y=12.0
+arc oa3 sketch=s1 centre=s1p16 r=12.0 start=3.14159265359 end=4.712388980385
+extrude cov sketch=s1 outer=ol0 dir=[0 0 1.0] length=20.0
+draft dr on=cov faces=all deg=2

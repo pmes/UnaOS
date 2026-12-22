@@ -1,0 +1,24 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1.0 0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=10.0 y=0
+line k0 sketch=s1 a=s1p1 b=s1p2
+point s1p4 sketch=s1 x=10.0 y=6.0
+line k1 sketch=s1 a=s1p2 b=s1p4
+point s1p6 sketch=s1 x=20.0 y=6.0
+line k2 sketch=s1 a=s1p4 b=s1p6
+point s1p8 sketch=s1 x=20.0 y=20.0
+line k3 sketch=s1 a=s1p6 b=s1p8
+point s1p10 sketch=s1 x=16.0 y=20.0
+arc k4 sketch=s1 centre=s1p10 r=4.0 start=0 end=1.570796326795
+point s1p11 sketch=s1 x=16.0 y=24.0
+point s1p12 sketch=s1 x=0 y=24.0
+line k5 sketch=s1 a=s1p11 b=s1p12
+line k6 sketch=s1 a=s1p12 b=s1p1
+revolve knob sketch=s1 outer=k0 axis_o=[0 0] axis_d=[0 1.0] angle=6.283185307179586
+sketch s2 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=23.0 y=0
+circle sc sketch=s2 centre=s2p1 r=5.0
+extrude sca sketch=s2 outer=sc dir=[0 0 1.0] length=30.0 as=cut into=knob
+pattern grip of=sca kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=8
+hole insert on=knob face=[swept revolve k0] at=[0 0] d=8 depth=12 tip=118

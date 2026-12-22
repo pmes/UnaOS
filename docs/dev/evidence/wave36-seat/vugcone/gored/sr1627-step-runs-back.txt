@@ -1,0 +1,13 @@
+step_core/src/conic.rs
+- if along { c } else { c.turned() }
++ if along { c } else { c }
+cargo test -p step_core --test cone_cut: exit 101
+test a_flat_a_hair_off_a_ruling_is_followed_by_whatever_follows_it ... FAILED
+test each_conic_comes_back ... FAILED
+thread 'a_flat_a_hair_off_a_ruling_is_followed_by_whatever_follows_it' (13535) panicked at unaos/libs/cad/step_core/tests/cone_cut.rs:85:39:
+thread 'each_conic_comes_back' (13536) panicked at unaos/libs/cad/step_core/tests/cone_cut.rs:52:54:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+error: test failed, to rerun pass `-p step_core --test cone_cut`
+called `Result::unwrap()` on an `Err` value: Unsupported { entity: "ADVANCED_FACE (seamless periodic face)", instance: 95 }
+hyperbola: Unsupported { entity: "ADVANCED_FACE (trimmed curved face)", instance: 75 }
+restored: sha256 531ecf8615a10715d2fe1a690b71dd704ae4615fc512777c0c7f0baf13175165

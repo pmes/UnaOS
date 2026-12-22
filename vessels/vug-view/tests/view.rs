@@ -307,8 +307,9 @@ fn hundred_thousand_triangles_frame_time() {
 #[test]
 fn the_question_key_lists_the_shortcuts_over_a_live_face() {
     assert!(vug_view::SHORTCUTS.iter().any(|(k, _)| *k == "?"), "SHORTCUTS carries the help key's own row");
-    let mut v = Viewer::new(cube_model(), "cube", (640, 480), Preset::Una);
-    assert_eq!(vug_view::Help::pages(480), 1, "640x480 holds the table on one page");
+    // MODEL-KEYS (SR1649), old -> new: 640x480 held the table's 31 rows on one page -> 34 rows take two there; one page is 640x520.
+    let mut v = Viewer::new(cube_model(), "cube", (640, 520), Preset::Una);
+    assert_eq!((vug_view::Help::pages(480), vug_view::Help::pages(520)), (2, 1), "640x520 holds the table on one page");
     let probe = |v: &Viewer| raster::render(&v.model, &v.view).pixel(vug_view::journal::panel_x0(640) as u32 + 4, 4);
     let closed = probe(&v);
     assert!(v.input(&SMessage::BrowserText("?".into())));

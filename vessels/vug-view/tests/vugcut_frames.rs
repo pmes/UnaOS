@@ -111,3 +111,17 @@ fn frames_the_cross_drilled_shaft() {
     assert!(f.v.design.body.is_some());
     println!("{}", shot(&f, &committed(), "shaft-cross-keyway", "parts/shaft-cross-keyway.vug"));
 }
+
+/// SR1627, SR1650, SR1651: the parts that build in full since CUT-CONE (vugcone/parts), as modelled.
+#[test]
+#[ignore = "writes the committed frames"]
+fn frames_the_parts_in_full() {
+    let cone = evidence().join("../vugcone");
+    for part in ["03-pulley-rounded", "04-bolt-blank-full", "06-mitred-elbow", "10-snap-clip-full"] {
+        let text = std::fs::read_to_string(cone.join(format!("parts/{part}.vug"))).expect("the part");
+        let f = host(open_at(&text, (960, 640)));
+        assert!(f.v.design.body.is_some(), "{part}");
+        std::fs::create_dir_all(cone.join("frames")).unwrap();
+        println!("{}", shot(&f, &cone.join("frames"), part, &format!("vugcone/parts/{part}.vug")));
+    }
+}

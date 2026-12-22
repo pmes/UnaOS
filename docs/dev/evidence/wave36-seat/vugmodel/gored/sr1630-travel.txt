@@ -1,0 +1,55 @@
+load-gate: load 5.46 avail 12526 MB disk 20G at 08:28:21
+
+running 14 tests
+test a_mirror_as_new_is_a_second_body_with_the_same_volume_and_the_reflected_centroid ... ok
+test a_linear_row_of_holes_has_the_closed_form_volume ... ok
+test a_mirrored_half_bracket_joins_into_the_whole_with_no_seam_and_both_holes_named ... ok
+test a_pattern_of_a_failed_feature_waits_on_it ... ok
+test a_row_up_a_step_still_goes_through ... FAILED
+test diff_names_a_count_a_spacing_and_an_angle_change ... ok
+test every_reader_refusal_names_its_line_and_column ... ok
+test a_drilled_hole_goes_in_a_grid_and_a_fillet_typed_after_it_takes_the_plain_word ... ok
+test replay_names_the_instance_that_touches_misses_or_reaches_a_full_turn ... ok
+test an_integer_slot_takes_an_expression_within_lin_of_a_whole_number_and_refuses_the_rest_by_name ... ok
+test the_statements_round_trip_byte_for_byte ... ok
+test six_holes_on_a_bolt_circle_and_eight_by_override_with_the_text_untouched ... ok
+test fillets_on_instances_0_2_and_5_follow_their_holes_through_counts_8_4_and_6 ... ok
+test a_grid_is_typed_built_named_diffed_and_capped ... ok
+
+failures:
+
+---- a_row_up_a_step_still_goes_through stdout ----
+through the plate and through the tower: V 118533.17081325945 want 118020.79662823843 rel 4.341388972614567e-3
+
+thread 'a_row_up_a_step_still_goes_through' (12135) panicked at unaos/libs/cad/doc_core/tests/pattern.rs:68:5:
+through the plate and through the tower: 118533.17081325945 vs 118020.79662823843
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_row_up_a_step_still_goes_through
+
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+warning: unused variable: `rows`
+   --> unaos/libs/cad/doc_core/src/hole.rs:475:47
+    |
+475 |         crate::PatternKind::Linear { spacing, rows, .. } => libm::fabs(*spacing) * count as f64,
+    |                                               ^^^^ help: try ignoring the field: `rows: _`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `doc_core` (lib) generated 1 warning (run `cargo fix --lib -p doc_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 3.84s
+     Running tests/pattern.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/doc_core/563da99eaa041179/out/pattern-563da99eaa041179)
+error: test failed, to rerun pass `-p doc_core --test pattern`

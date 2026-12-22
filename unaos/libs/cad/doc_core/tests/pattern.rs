@@ -405,3 +405,65 @@ fn the_statements_round_trip_byte_for_byte() {
         }
     }
 }
+
+// ---- PATTERN-GRID (SR1630) ----
+
+fn grid(nx: &str, ny: &str) -> String {
+    format!("{HEAD}{}pattern g of=h1 kind=linear dir=[-1 0 0] spacing=20 count={nx} dir2=[0 1 0] spacing2=15 count2={ny}\n", plate_and_hole())
+}
+
+#[test]
+fn a_grid_is_typed_built_named_diffed_and_capped() {
+    let d = doc(&grid("3", "4"));
+    check("3 x 4 holes", body_volume(&replay(&d, d.tol), "plate"), holes(12.0));
+    // The hole in column 1 of row 2, by its word, whatever the counts are.
+    let f = |nx: &str, ny: &str| {
+        let d = doc(&format!("{}fillet r on=g edges=[[edge [operand 0 [extrude cap_end 0 0]] [operand 1 [instance 2001 [swept extrude hc]]]]] r=1\n", grid(nx, ny)));
+        replay(&d, d.tol)
+    };
+    for (nx, ny, n) in [("3", "4", 12.0), ("2", "3", 6.0), ("4", "3", 12.0)] {
+        let r = f(nx, ny);
+        check(&format!("{nx} x {ny}, one rounded"), body_volume(&r, "plate"), holes(n) - rim_cut(3.0, 1.0));
+        let at = blends(&r, "r");
+        assert!(at.len() == 1 && (at[0].0 - 45.0).hypot(at[0].1 - 80.0) < 1e-12, "{at:?}");
+    }
+    assert_eq!(f("3", "2").failures.len(), 1, "no third row, no such hole");
+    assert_eq!(diff(&d, &doc(&grid("3", "5"))).text(), "~ pattern g count2: 4 -> 5\n");
+    let refused = |t: String| read(&t).unwrap_err().what;
+    assert_eq!(refused(grid("11", "10")), What::TooManyInstances { count: 110, max: doc_core::MAX_PATTERN_COUNT });
+    assert_eq!(refused(grid("3", "0")), What::BadValue { key: "count2".into() });
+    assert_eq!(refused(grid("3", "4").replace(" count2=4", "")), What::MissingKey("count2"));
+    assert_eq!(refused(grid("3", "4").replace(" spacing2=15", "")), What::MissingKey("spacing2"));
+    assert_eq!(refused(grid("3", "4").replace(" dir2=[0 1 0]", "")), What::UnknownKey("spacing2".into()));
+}
+
+#[test]
+fn a_drilled_hole_goes_in_a_grid_and_a_fillet_typed_after_it_takes_the_plain_word() {
+    let base = plate_and_hole();
+    let plate = &base[..base.find("sketch s2").unwrap()];
+    let d = doc(&format!(
+        "{HEAD}{plate}hole h on=plate face=[extrude cap_end 0 0] at=[30 30] d=6 depth=thru\n\
+         pattern g of=h kind=linear dir=[1 0 0] spacing=20 count=3 dir2=[0 1 0] spacing2=20 count2=2\n\
+         fillet r on=g edges=[[edge [swept extrude l1] [swept extrude l2]]] r=5\n"
+    ));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    check("grid of drilled holes, a corner rounded", body_volume(&r, "plate"), holes(6.0) - (4.0 - PI) * 25.0 * 10.0 / 4.0);
+}
+
+/// A row that climbs from the plate to the top of a tower on it: the through cutter is long enough to go through both.
+#[test]
+fn a_row_up_a_step_still_goes_through() {
+    let base = plate_and_hole();
+    let plate = &base[..base.find("sketch s2").unwrap()];
+    let d = doc(&format!(
+        "{HEAD}{plate}sketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]\npoint a2 sketch=s2 x=80 y=40\npoint b2 sketch=s2 x=100 y=40\n\
+         point c2 sketch=s2 x=100 y=60\npoint d2 sketch=s2 x=80 y=60\nline t1 sketch=s2 a=a2 b=b2\nline t2 sketch=s2 a=b2 b=c2\n\
+         line t3 sketch=s2 a=c2 b=d2\nline t4 sketch=s2 a=d2 b=a2\nextrude tower sketch=s2 outer=t1 dir=[0 0 1] length=50 as=join into=plate\n\
+         hole h on=plate face=[operand 0 [extrude cap_end 0 0]] at=[6 50] d=6 depth=thru\n\
+         pattern g of=h kind=linear dir=[0 1 0] spacing=20 count=1 dir2=[84 0 245] spacing2=259 count2=2\n"
+    ));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    check("through the plate and through the tower", body_volume(&r, "plate"), 100000.0 + 20.0 * 20.0 * 50.0 - PI * 9.0 * (10.0 + 60.0));
+}

@@ -1,0 +1,10 @@
+brep_core/src/tess.rs
+- if !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? =>
++ if false && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? =>
+cargo test -p brep_core --test cone_cut: exit 101
+test a_flat_almost_through_the_tip_is_refused_and_the_margin_is_measured ... FAILED
+thread 'a_flat_almost_through_the_tip_is_refused_and_the_margin_is_measured' (13452) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:57:60:
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+error: test failed, to rerun pass `-p brep_core --test cone_cut`
+a flat milled to a pointed roof's rim at 0.3: Triangulation { face: Id(17) }
+restored: sha256 94238827f1f847cce827912f707edb6675a7d763e1c34ce2b408c41df32046c9

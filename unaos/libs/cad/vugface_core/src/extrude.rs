@@ -29,6 +29,13 @@ pub fn extrude(p: &Profile, plane: &Frame, distance: f64, tol: brep_core::Tol) -
     brep_core::extrude(p, plane, dir, distance.abs(), tol)
 }
 
+/// MODEL-KEYS (LEDGER SR1649): [`extrude`] with its walls leaning `taper` degrees into the material (`None`: the plain one).
+pub fn extrude_leaning(p: &Profile, plane: &Frame, distance: f64, taper: Option<f64>, tol: brep_core::Tol) -> Result<Brep, Refusal> {
+    let Some(deg) = taper else { return extrude(p, plane, distance, tol) };
+    let dir = if distance < 0.0 { -plane.z } else { plane.z };
+    brep_core::extrude_tapered(p, plane, dir, distance.abs(), deg.to_radians(), tol)
+}
+
 /// The chord a Brep is tessellated to: a thousandth of its vertex bounds' diagonal, never under 1e-3 mm.
 pub(crate) fn chord_for(b: &Brep) -> f64 {
     let mut lo = [f64::INFINITY; 3];
@@ -103,6 +110,8 @@ pub struct Pull {
     pub plane: Frame,
     pub centroid: [f64; 3],
     pub distance: f64,
+    /// MODEL-KEYS (SR1649): the taper typed after the distance (degrees, the statement's `taper=`).
+    pub taper: Option<f64>,
     pub start: (f64, f64),
     pub preview: Option<Body>,
 }

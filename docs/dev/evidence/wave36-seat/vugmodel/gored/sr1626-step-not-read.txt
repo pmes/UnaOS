@@ -1,0 +1,37 @@
+load-gate: load 3.59 avail 15084 MB disk 22G at 08:14:07
+
+running 5 tests
+test a_sloped_cut_across_a_round_face_comes_back ... FAILED
+test a_countersink_in_a_thin_sheet_comes_back ... ok
+test a_tapered_extrude_comes_back ... ok
+test a_swept_part_comes_back ... ok
+test a_taper_s_slope_comes_back_to_the_bit ... ok
+
+failures:
+
+---- a_sloped_cut_across_a_round_face_comes_back stdout ----
+
+thread 'a_sloped_cut_across_a_round_face_comes_back' (27343) panicked at unaos/libs/cad/step_core/tests/model.rs:26:31:
+called `Result::unwrap()` on an `Err` value: Unsupported { entity: "ADVANCED_FACE (trimmed curved face)", instance: 73 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_sloped_cut_across_a_round_face_comes_back
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+   Compiling step_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/step_core)
+    Finished `test` profile [unoptimized] target(s) in 3.45s
+     Running tests/model.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/step_core/158d90b194796c13/out/model-158d90b194796c13)
+error: test failed, to rerun pass `-p step_core --test model`

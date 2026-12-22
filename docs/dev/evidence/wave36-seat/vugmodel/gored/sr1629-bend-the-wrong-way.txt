@@ -1,0 +1,54 @@
+load-gate: load 4.92 avail 14611 MB disk 23G at 07:55:57
+
+running 4 tests
+test each_wall_and_end_has_its_own_word ... FAILED
+test an_outline_of_every_kind_off_the_path_is_pappus ... FAILED
+test what_a_sweep_does_not_take_is_said ... FAILED
+test a_pipe_with_legs_is_pappus ... FAILED
+
+failures:
+
+---- each_wall_and_end_has_its_own_word stdout ----
+
+thread 'each_wall_and_end_has_its_own_word' (29824) panicked at unaos/libs/cad/brep_core/tests/sweep_path.rs:140:76:
+called `Result::unwrap()` on an `Err` value: BadRef { what: "sweep ring vertex" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- an_outline_of_every_kind_off_the_path_is_pappus stdout ----
+
+thread 'an_outline_of_every_kind_off_the_path_is_pappus' (29823) panicked at unaos/libs/cad/brep_core/tests/sweep_path.rs:93:44:
+trapezium 90: BadRef { what: "sweep ring vertex" }
+
+---- what_a_sweep_does_not_take_is_said stdout ----
+
+thread 'what_a_sweep_does_not_take_is_said' (29825) panicked at unaos/libs/cad/brep_core/tests/sweep_path.rs:168:26:
+called `Result::unwrap()` on an `Err` value: BadRef { what: "sweep ring vertex" }
+
+---- a_pipe_with_legs_is_pappus stdout ----
+straight: 11686.72467135396 want 11686.724671354037
+
+thread 'a_pipe_with_legs_is_pappus' (29822) panicked at unaos/libs/cad/brep_core/tests/sweep_path.rs:93:44:
+elbow 90: BadRef { what: "sweep ring vertex" }
+
+
+failures:
+    a_pipe_with_legs_is_pappus
+    an_outline_of_every_kind_off_the_path_is_pappus
+    each_wall_and_end_has_its_own_word
+    what_a_sweep_does_not_take_is_said
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+    Finished `test` profile [unoptimized] target(s) in 5.34s
+     Running tests/sweep_path.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/brep_core/f5ab7f4a4bae9ae9/out/sweep_path-f5ab7f4a4bae9ae9)
+error: test failed, to rerun pass `-p brep_core --test sweep_path`

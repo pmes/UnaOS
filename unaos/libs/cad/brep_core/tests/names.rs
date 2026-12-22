@@ -118,7 +118,7 @@ fn moved(mut b: Brep, d: Vec3) -> Brep {
         match &mut e.curve {
             Curve::Line { o, .. } => *o = *o + d,
             Curve::Circle { f, .. } | Curve::Ellipse { f, .. } => f.o = f.o + d,
-            Curve::Nurbs(_) | Curve::CylCyl(_) => panic!("no NURBS edge here"),
+            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) => panic!("no NURBS edge here"),
         }
     }
     for f in &mut b.faces {
@@ -457,7 +457,7 @@ fn words_round_trip_and_are_stable() {
         .unwrap();
     assert_eq!(twelve.face_ref(corner as u32).unwrap().to_word(), "[corner fillet [vertex [extrude cap_start 0 0] [swept extrude 4] [swept extrude 1]]]");
     // Name words: doc_core's spellings, copied from doc_core/src/lib.rs:429-447 (OP_KINDS, ROLES); D2 deletes that copy.
-    let ops = [("extrude", OpKind::Extrude), ("revolve", OpKind::Revolve), ("boolean", OpKind::Boolean), ("import", OpKind::Import), ("fillet", OpKind::Fillet), ("chamfer", OpKind::Chamfer)];
+    let ops = [("extrude", OpKind::Extrude), ("revolve", OpKind::Revolve), ("boolean", OpKind::Boolean), ("import", OpKind::Import), ("fillet", OpKind::Fillet), ("chamfer", OpKind::Chamfer), ("sweep", OpKind::Sweep)];
     let roles = [("cap_start", Role::CapStart), ("cap_end", Role::CapEnd), ("side", Role::Side), ("seam", Role::Seam), ("sweep", Role::Sweep), ("section", Role::Section), ("entity", Role::Entity), ("blend", Role::Blend), ("trim", Role::Trim)];
     assert_eq!(OP_WORDS, ops);
     assert_eq!(ROLE_WORDS, roles);

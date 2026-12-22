@@ -527,7 +527,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
             _ => {}
         }
         let id = match s {
-            Stmt::Extrude { id, .. } | Stmt::Revolve { id, .. } => id,
+            Stmt::Extrude { id, .. } | Stmt::Revolve { id, .. } | Stmt::Sweep { id, .. } => id,
             _ => continue,
         };
         match sweep(s, &by_id, &work, bt, &ids) {
@@ -766,6 +766,11 @@ pub(crate) struct Ids {
 }
 
 impl Ids {
+    /// The entity an id word names.
+    pub(crate) fn index(&self, word: &str) -> Option<u32> {
+        self.ix.get(word).copied()
+    }
+
     pub(crate) fn of(doc: &Doc) -> Ids {
         let mut ids = Ids { ix: BTreeMap::new(), names: BTreeMap::new() };
         for (i, s) in doc.stmts.iter().enumerate() {
@@ -776,6 +781,12 @@ impl Ids {
             // VUG-HOLE-FEATURE (SR1560): a hole's faces, `<id>.bore` and the rest.
             if let Stmt::Hole { id, hole, .. } = s.plain() {
                 for (w, k) in crate::hole::words(id, i, hole) {
+                    ids.ix.insert(w.clone(), k);
+                    ids.names.insert(k, w);
+                }
+            }
+            if let Stmt::Sweep { sketch, path, .. } = s.unwrapped() {
+                for (w, k) in crate::sweep::words(&crate::sweep::entities(doc, sketch), &crate::sweep::entities(doc, path)) {
                     ids.ix.insert(w.clone(), k);
                     ids.names.insert(k, w);
                 }
@@ -1089,7 +1100,10 @@ impl core::fmt::Debug for Fault {
             Fault::Diverged => f.write_str("Diverged"),
             Fault::NoProfile { .. } => f.write_str("NoProfile"),
             Fault::Upstream(u) => write!(f, "Upstream({:?})", u),
-            Fault::Brep(e) => write!(f, "Brep({:?})", e),
+            Fault::Brep(e) => match e.sentence() {
+                Some(s) => write!(f, "Brep: {s}"), // EXTRUDE-TAPER (SR1628)
+                None => write!(f, "Brep({:?})", e),
+            },
             Fault::Make(e) => write!(f, "Make({:?})", e),
             Fault::NoMachine => f.write_str("NoMachine"),
             Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
@@ -1128,9 +1142,19 @@ fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
         Err(f) => return Some(Err(f)),
     };
     let got = match s {
+        Stmt::Extrude { dir, length, taper: Some(t), .. } => brep_core::extrude_tapered(&p, &frame, bv3(*dir), *length, t.to_radians(), tol),
         Stmt::Extrude { dir, length, .. } => brep_core::extrude(&p, &frame, bv3(*dir), *length, tol),
         Stmt::Revolve { axis_o, axis_d, angle, .. } => {
             brep_core::revolve(&p, &frame, bv2(axis_o[0], axis_o[1]), bv2(axis_d[0], axis_d[1]), *angle, tol)
+        }
+        Stmt::Sweep { path, .. } => {
+            // SWEEP-PATH (SR1629)
+            let pw = &work[*by_id.get(path)?];
+            if pw.solved.is_none() {
+                return Some(Err(Fault::Upstream(path.clone())));
+            }
+            let (o, z, x) = pw.frame;
+            Frame::new(bv3(o), bv3(z), bv3(x)).and_then(|pf| crate::sweep::build(&p, &frame, &pw.sk, &pf, &|e| ids.ix.get(&pw.name_of(e)).copied(), tol))
         }
         _ => return Some(Err(Fault::NotSweep)),
     };
@@ -1141,7 +1165,7 @@ fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
 /// profile and its sketch frame (None when the sketch is absent), or the fault.
 fn swept(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids: &Ids) -> Option<Result<(sketch_core::Profile, Frame), Fault>> {
     let (sketch, outer) = match s {
-        Stmt::Extrude { sketch, outer, .. } | Stmt::Revolve { sketch, outer, .. } => (sketch, outer),
+        Stmt::Extrude { sketch, outer, .. } | Stmt::Revolve { sketch, outer, .. } | Stmt::Sweep { sketch, outer, .. } => (sketch, outer),
         _ => return Some(Err(Fault::NotSweep)),
     };
     let wk = &work[*by_id.get(sketch)?];
@@ -1316,7 +1340,10 @@ fn pattern_step(
         None => return fail(r, line, id, Fault::Upstream(of.clone())),
     };
     let layout = match kind {
-        crate::PatternKind::Linear { dir, spacing } => brep_core::Layout::Linear { dir: bv3(*dir), spacing: *spacing, count },
+        crate::PatternKind::Linear { dir, spacing, rows: None } => brep_core::Layout::Linear { dir: bv3(*dir), spacing: *spacing, count },
+        crate::PatternKind::Linear { dir, spacing, rows: Some(r) } => {
+            brep_core::Layout::Grid { dir: bv3(*dir), spacing: *spacing, count, dir2: bv3(r.dir), spacing2: r.spacing, count2: r.count } // PATTERN-GRID (SR1630)
+        }
         crate::PatternKind::Circular { axis_o, axis_d, angle } => brep_core::Layout::Circular {
             axis_o: bv3(*axis_o),
             axis_d: bv3(*axis_d),

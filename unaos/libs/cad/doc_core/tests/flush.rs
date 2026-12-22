@@ -98,6 +98,14 @@ fn every_refusal_sr1337_added_reaches_the_document_by_name_at_its_line() {
              extrude e2 sketch=c2 outer=c2o dir=[0 0 1] length=10 as=join into=e1\n"
         )
     };
+    let halves = |x: &str| {
+        let half = |s: &str, o: &str, x: &str| format!("sketch {s} o=[{o}] z=[0 0 1] x=[{x}]\npoint {s}p sketch={s} x=0 y=0\npoint {s}a sketch={s} x=2 y=0\npoint {s}b sketch={s} x=-2 y=0\narc {s}o sketch={s} centre={s}p r=2 start=0 end=3.141592653589793\nline {s}l sketch={s} a={s}b b={s}a\n");
+        format!(
+            "{}extrude e1 sketch=c1 outer=c1o dir=[0 0 1] length=10\n{}extrude e2 sketch=c2 outer=c2o dir=[0 0 1] length=10 as=join into=e1\n",
+            half("c1", "0 0 0", "1 0 0"),
+            half("c2", "0 0 5", x)
+        )
+    };
     // (what, the document's statements before the spare body, the refusing statement's opening words, its id, the
     // bodies replay keeps (MEASURED), the refusal).
     let cases: [(&str, String, &str, &str, &[&str], fn(&Refusal) -> bool); 8] = [
@@ -110,9 +118,9 @@ fn every_refusal_sr1337_added_reaches_the_document_by_name_at_its_line() {
         ("edge-only join", format!("{}{}{}", plate(), rect("s2", 0.0, 40.0, 30.0, 50.0, 40.0), ex("side", "s2", "s2l1", "10", " as=join into=plate")), "extrude side", "side", &["spare"], |r| matches!(r, Refusal::CoEdgeCount { uses: 4, .. })),
         ("edge-only boolean", format!("{}{}{}boolean u op=union a=plate b=side\n", plate(), rect("s2", 0.0, 40.0, 30.0, 50.0, 40.0), ex("side", "s2", "s2l1", "10", "")), "boolean u", "u", &["spare"], |r| matches!(r, Refusal::CoEdgeCount { uses: 4, .. })),
         ("corner-only join", format!("{}{}{}", plate(), rect("s2", 10.0, 40.0, 30.0, 50.0, 40.0), ex("corner", "s2", "s2l1", "10", " as=join into=plate")), "extrude corner", "corner", &["spare"], |r| matches!(r, Refusal::Contact { what: "solids meet at a vertex", .. })),
-        // Equal coaxial cylinders overlapping, drawn in sketches whose x axes are turned 90 degrees: the seams lie on
-        // different generators.
-        ("coaxial cylinders, turned sketches", coax("0 1 0"), "extrude e2", "e2", &["spare"], |r| matches!(r, Refusal::Contact { what: "partial overlap of coincident cylinder faces", .. })),
+        // Equal coaxial half cylinders overlapping, drawn in sketches whose x axes are turned 90 degrees (whole ones build since
+        // SEAM-TURN, SR1652: the second control below).
+        ("coaxial half cylinders, turned sketches", halves("0 1 0"), "extrude e2", "e2", &["spare"], |r| matches!(r, Refusal::Contact { what: "partial overlap of coincident cylinder faces", .. })),
         // A rod r 2 lying on the plate's top face (axis along x at z = 12): tangent along a line.
         ("rod lying on the plate", format!("{}{lying}", plate()), "extrude rod", "rod", &["spare"], |r| matches!(r, Refusal::Contact { what: "edge tangent to face", .. })),
     ];
@@ -137,13 +145,15 @@ fn every_refusal_sr1337_added_reaches_the_document_by_name_at_its_line() {
             assert!(format!("{:?}", f.fault).contains(sliver), "{:?}", f.fault);
         }
     }
-    // The control: the same coaxial pair drawn in sketches with ONE x axis (seams on one generator) joins: r 2 over
+    // The controls: a whole coaxial pair drawn in sketches with ONE x axis (seams on one generator), or turned, joins: r 2 over
     // z 0..15, V = 60 pi.
-    let d = canonical(&format!("{HEAD}{}", coax("1 0 0")));
-    let r = replay(&d, d.tol);
-    assert!(r.failures.is_empty(), "{:?}", r.failures);
-    let v = properties(&r.bodies[0].brep, d.tol).expect("mass").volume;
-    assert!(rel(v, 60.0 * PI) <= PIN, "{v}");
+    for x in ["1 0 0", "0 1 0"] {
+        let d = canonical(&format!("{HEAD}{}", coax(x)));
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+        let v = properties(&r.bodies[0].brep, d.tol).expect("mass").volume;
+        assert!(rel(v, 60.0 * PI) <= PIN, "{v}");
+    }
 }
 
 // ---- (e): the through hole a person writes is a fixture ----

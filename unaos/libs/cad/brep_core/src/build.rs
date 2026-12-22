@@ -29,7 +29,46 @@ use core::f64::consts::{FRAC_PI_2, PI, TAU};
 pub(crate) enum Seg2 {
     Line(Vec2, Vec2),
     Arc(Arc2),
+    /// CUT-SLOPE (SR1626): an ellipse's arc, where a flat slopes across a cylinder; a sketch never holds one.
+    Oval(Oval2),
+    /// CUT-CONE (SR1627): a flat's section of a cone, seen in the flat (conic2.rs); a sketch never holds one.
+    Conic(crate::conic2::Conic2),
 }
+
+/// CUT-SLOPE (SR1626): the arc c + x cos t + y sin t, t from `start` over the signed `sweep`; x and y the half-axes as vectors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Oval2 {
+    pub c: Vec2,
+    pub x: Vec2,
+    pub y: Vec2,
+    pub start: f64,
+    pub sweep: f64,
+}
+
+impl Oval2 {
+    pub(crate) fn at(&self, t: f64) -> Vec2 {
+        self.c + self.x * libm::cos(t) + self.y * libm::sin(t)
+    }
+    /// The way of travel at t (not unit).
+    pub(crate) fn way(&self, t: f64) -> Vec2 {
+        (self.y * libm::cos(t) - self.x * libm::sin(t)) * self.sweep.signum()
+    }
+    /// A vector from the centre in the frame where the ellipse is the unit circle.
+    pub(crate) fn unit(&self, v: Vec2) -> Vec2 {
+        let d = self.x.cross(self.y);
+        Vec2::new(v.cross(self.y) / d, self.x.cross(v) / d)
+    }
+    /// The shorter half-axis: a length in the unit frame times it is at most the length in the plane.
+    pub(crate) fn thin(&self) -> f64 {
+        self.x.mag().min(self.y.mag())
+    }
+    pub(crate) fn wide(&self) -> f64 {
+        self.x.mag().max(self.y.mag())
+    }
+}
+
+/// CUT-SLOPE (SR1626): what a builder says of an ellipse in a profile (no reader makes one).
+pub(crate) const NO_OVAL: Refusal = Refusal::Unsupported("an ellipse in a profile");
 
 fn polar(c: Vec2, r: f64, a: f64) -> Vec2 {
     Vec2::new(c.x + r * libm::cos(a), c.y + r * libm::sin(a))
@@ -51,18 +90,24 @@ impl Seg2 {
         match self {
             Seg2::Line(a, _) => *a,
             Seg2::Arc(k) => polar(k.centre, k.radius, k.start),
+            Seg2::Oval(k) => k.at(k.start),
+            Seg2::Conic(k) => k.at(k.start),
         }
     }
     pub(crate) fn end(&self) -> Vec2 {
         match self {
             Seg2::Line(_, b) => *b,
             Seg2::Arc(k) => polar(k.centre, k.radius, k.start + k.sweep),
+            Seg2::Oval(k) => k.at(k.start + k.sweep),
+            Seg2::Conic(k) => k.at(k.start + k.sweep),
         }
     }
     fn reversed(&self) -> Seg2 {
         match self {
             Seg2::Line(a, b) => Seg2::Line(*b, *a),
             Seg2::Arc(k) => Seg2::Arc(Arc2 { start: k.start + k.sweep, sweep: -k.sweep, ..*k }),
+            Seg2::Oval(k) => Seg2::Oval(Oval2 { start: k.start + k.sweep, sweep: -k.sweep, ..*k }),
+            Seg2::Conic(k) => Seg2::Conic(crate::conic2::Conic2 { start: k.start + k.sweep, sweep: -k.sweep, ..*k }),
         }
     }
     /// The segment's share of the loop's signed area (Green): the chord's shoelace term, plus the circular segment
@@ -72,10 +117,13 @@ impl Seg2 {
         match self {
             Seg2::Line(..) => chord,
             Seg2::Arc(k) => chord + k.radius * k.radius * 0.5 * (k.sweep - libm::sin(k.sweep)),
+            // The unit circle's segment, stretched by the half-axes' area.
+            Seg2::Oval(k) => chord + k.x.cross(k.y) * 0.5 * (k.sweep - libm::sin(k.sweep)),
+            Seg2::Conic(k) => k.area_term(),
         }
     }
     /// The image under q -> ((q − o)·ex, (q − o)·ey), with (ex, ey) orthonormal (det ±1).
-    fn mapped(&self, o: Vec2, ex: Vec2, ey: Vec2) -> Seg2 {
+    pub(crate) fn mapped(&self, o: Vec2, ex: Vec2, ey: Vec2) -> Seg2 {
         let m = |q: Vec2| Vec2::new((q - o).dot(ex), (q - o).dot(ey));
         match self {
             Seg2::Line(a, b) => Seg2::Line(m(*a), m(*b)),
@@ -84,11 +132,16 @@ impl Seg2 {
                 let start = libm::atan2(d.dot(ey), d.dot(ex));
                 Seg2::Arc(Arc2 { centre: m(k.centre), radius: k.radius, start, sweep: k.sweep * ex.cross(ey) })
             }
+            Seg2::Oval(k) => {
+                let v = |a: Vec2| Vec2::new(a.dot(ex), a.dot(ey));
+                Seg2::Oval(Oval2 { c: m(k.c), x: v(k.x), y: v(k.y), ..*k })
+            }
+            Seg2::Conic(k) => Seg2::Conic(k.mapped(o, ex, ey)),
         }
     }
 }
 
-fn reverse_loop(l: &[Seg2]) -> Vec<Seg2> {
+pub(crate) fn reverse_loop(l: &[Seg2]) -> Vec<Seg2> {
     l.iter().rev().map(Seg2::reversed).collect()
 }
 
@@ -146,6 +199,7 @@ pub(crate) fn check_loops(loops: &[Vec<Seg2>], tol: Tol) -> Result<(), Refusal> 
                         return Err(Refusal::BadParam("profile arc sweep"));
                     }
                 }
+                Seg2::Oval(_) | Seg2::Conic(_) => return Err(NO_OVAL),
             }
         }
         for i in 0..l.len() {
@@ -177,6 +231,7 @@ fn seg_edge(b: &mut Brep, name: Name, s: &Seg2, pf: &Frame, va: u32, vb: u32) ->
             let (v0, v1) = if fwd { (va, vb) } else { (vb, va) };
             Ok((b.add_edge(name, Curve::Circle { f, r: k.radius }, t0, t1, v0, v1), fwd))
         }
+        Seg2::Oval(_) | Seg2::Conic(_) => Err(NO_OVAL),
     }
 }
 
@@ -190,7 +245,7 @@ fn nm(op: OpKind, role: Role, a: usize, b: usize) -> Name {
 pub fn extrude(profile: &Profile, frame: &Frame, dir: Vec3, length: f64, tol: Tol) -> Result<Brep, Refusal> {
     let (loops, srcs) = loops_of(profile);
     check_loops(&loops, tol)?;
-    extrude_loops(&loops, Some(&srcs), frame, dir, length, tol)
+    extrude_loops(&loops, Some(&srcs), frame, dir, length, None, tol)
 }
 
 pub(crate) fn extrude_loops(
@@ -199,6 +254,8 @@ pub(crate) fn extrude_loops(
     frame: &Frame,
     dir: Vec3,
     length: f64,
+    // EXTRUDE-TAPER (SR1628): the tangent of the walls' lean into the material (taper.rs); None: upright.
+    lean: Option<f64>,
     tol: Tol,
 ) -> Result<Brep, Refusal> {
     const OP: OpKind = OpKind::Extrude;
@@ -228,6 +285,10 @@ pub(crate) fn extrude_loops(
     }
     let off = d * length;
     let top = w.moved(w.o + off);
+    let far = match lean {
+        Some(k) => crate::taper::offset(&loops, length * k, k, length, tol)?,
+        None => loops.clone(),
+    };
     let mut b = Brep::new();
 
     let mut vb: Vec<Vec<u32>> = Vec::new();
@@ -236,7 +297,7 @@ pub(crate) fn extrude_loops(
         let row = l.iter().enumerate().map(|(j, s)| b.add_vertex(nm(OP, Role::CapStart, li, j), w.at(s.start().x, s.start().y, 0.0)));
         vb.push(row.collect());
     }
-    for (li, l) in loops.iter().enumerate() {
+    for (li, l) in far.iter().enumerate() {
         let row = l.iter().enumerate().map(|(j, s)| b.add_vertex(nm(OP, Role::CapEnd, li, j), top.at(s.start().x, s.start().y, 0.0)));
         vt.push(row.collect());
     }
@@ -252,7 +313,7 @@ pub(crate) fn extrude_loops(
         }
         eb.push(row);
     }
-    for (li, l) in loops.iter().enumerate() {
+    for (li, l) in far.iter().enumerate() {
         let n = l.len();
         let mut row = Vec::new();
         for (j, s) in l.iter().enumerate() {
@@ -264,7 +325,14 @@ pub(crate) fn extrude_loops(
         let mut row = Vec::new();
         for (j, s) in l.iter().enumerate() {
             let o = w.at(s.start().x, s.start().y, 0.0);
-            row.push(b.add_edge(nm(OP, Role::Sweep, li, j), Curve::Line { o, dir: d }, 0.0, length, vb[li][j], vt[li][j]));
+            let (dir, len) = if lean.is_some() {
+                let e = far[li][j].start();
+                let run = top.at(e.x, e.y, 0.0) - o;
+                (run.normalize()?, run.mag())
+            } else {
+                (d, length)
+            };
+            row.push(b.add_edge(nm(OP, Role::Sweep, li, j), Curve::Line { o, dir }, 0.0, len, vb[li][j], vt[li][j]));
         }
         ev.push(row);
     }
@@ -287,15 +355,34 @@ pub(crate) fn extrude_loops(
                 Seg2::Line(p, q) => {
                     let a = w.at(p.x, p.y, 0.0);
                     let t = (w.at(q.x, q.y, 0.0) - a).normalize()?;
-                    let z = t.cross(d).normalize()?;
+                    // Up the wall: d, leaning into the material (d x t).
+                    let up = lean.map_or(d, |k| d + d.cross(t) * k);
+                    let mut z = t.cross(up).normalize()?;
+                    if lean.is_some() {
+                        z = z.normalize()?; // a leaning normal, settled: normalising it again (a file's reader) gives it back
+                    }
                     (Surface::Plane { f: Frame { o: a, x: t, y: z.cross(t), z } }, false, None)
                 }
                 Seg2::Arc(k) => {
                     let f = w.moved(w.at(k.centre.x, k.centre.y, 0.0));
                     let (u0, u1) = if k.sweep > 0.0 { (k.start, k.start + k.sweep) } else { (k.start + k.sweep, k.start) };
                     let uv = UvBox { u0, u1, v0: 0.0, v1: off.dot(w.z) };
-                    (Surface::Cylinder { f, r: k.radius }, k.sweep < 0.0, Some(uv))
+                    let (s, uv) = match lean.map(|m| if k.sweep > 0.0 { -m } else { m }) {
+                        None => (Surface::Cylinder { f, r: k.radius }, uv),
+                        // A narrowing cone is written from the other end (u and v both turned: the same normal), its radius
+                        // rising along v as STEP's CONICAL_SURFACE has it, so a file gives back the same numbers.
+                        Some(m) if m < 0.0 => (
+                            Surface::Cone { f: Frame { o: f.o, x: f.x, y: -f.y, z: -f.z }, r0: k.radius, k: -m },
+                            {
+                                let u = if -u1 <= -PI { TAU - u1 } else { -u1 };
+                                UvBox { u0: u, u1: u + (u1 - u0), v0: -uv.v1, v1: 0.0 }
+                            },
+                        ),
+                        Some(m) => (Surface::Cone { f, r0: k.radius, k: m }, uv),
+                    };
+                    (s, k.sweep < 0.0, Some(uv))
                 }
+                Seg2::Oval(_) | Seg2::Conic(_) => return Err(NO_OVAL),
             };
             let f = b.add_face(nm(OP, Role::Side, li, j), surface, reversed, uv, &lp);
             stamp(&mut b, f, OP, &srcs, li, j);
@@ -355,6 +442,7 @@ fn kind(s: &Seg2, tol: Tol) -> Kind {
                 Kind::Torus
             }
         }
+        Seg2::Oval(_) | Seg2::Conic(_) => Kind::Torus, // never: `check_loops` refused it
     }
 }
 
@@ -378,6 +466,11 @@ fn rho_range(s: &Seg2, axis_o: Vec2, perp: Vec2) -> (f64, f64) {
         }
     }
     (lo, hi)
+}
+
+/// SWEEP-PATH (SR1629): the least and greatest q . `along` over every segment.
+pub(crate) fn reach_along(loops: &[Vec<Seg2>], along: Vec2) -> (f64, f64) {
+    loops.iter().flatten().map(|s| rho_range(s, Vec2::new(0.0, 0.0), along)).fold((f64::INFINITY, f64::NEG_INFINITY), |m, r| (m.0.min(r.0), m.1.max(r.1)))
 }
 
 pub(crate) fn revolve_loops(
@@ -616,6 +709,7 @@ pub(crate) fn revolve_loops(
                     let m = c.start + c.sweep * 0.5;
                     Vec2::new(-libm::sin(m), libm::cos(m)) * if c.sweep > 0.0 { 1.0 } else { -1.0 }
                 }
+                Seg2::Oval(_) | Seg2::Conic(_) => return Err(NO_OVAL),
             };
             let th = alpha * 0.5;
             let n_out = e_rho(th) * tm.y - d3 * tm.x;

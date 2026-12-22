@@ -62,3 +62,33 @@ wave36-seat/vugthin/measure/shaft-study-q2.vug failures 0
   sh mass a7cfc7cce7db9c89 tess 5c5a700d6035b858
 wave36-seat/vugcut/parts/shaft-cross-keyway.vug failures 0
   part mass 4855eae1102d01ac tess 0dc314738f122150
+wave36-seat/vugmodel/parts/08-hinge-leaf.vug failures 0
+  leaf mass e97557d1ad5cf469 tess 068f1838e3909c32
+wave36-seat/vugmodel/parts/09-tapered-handle.vug failures 0
+  hd mass 49647462d01c76c0 tess 3581d164889a6f39
+wave36-seat/vugmodel/parts/06-pipe-elbow.vug failures 0
+  pipe mass 8e2d0f1fb86d20e2 tess b20fd6d731747659
+wave36-seat/vugmodel/parts/01-bearing-housing.vug failures 0
+  flange mass 393bc1261106f62a tess 84bf5bdc69ff84af
+wave36-seat/vugmodel/parts/07-gearbox-cover.vug failures 0
+  cov mass d6d269954a879dbd tess 050fe15549e2cb35
+wave36-seat/vugmodel/parts/02-bracket.vug failures 0
+  ang mass 43c151fddc2856e8 tess bf59928d3c378ca1
+wave36-seat/vugmodel/parts/03-pulley.vug failures 0
+  pul mass 388ef338c3e5d374 tess aedb716e5e0edf29
+wave36-seat/vugmodel/parts/04-bolt-blank.vug failures 0
+  head mass cd8d69fc26cff8b8 tess e2aff5e1f32e516e
+wave36-seat/vugmodel/parts/05-knob.vug failures 0
+  knob mass ca34b3568e62939a tess 42be77e6a22582be
+wave36-seat/vugmodel/parts/10-snap-clip.vug failures 0
+  lid mass 5ecb3ce8bd7fe425 tess 490fbb009388834a
+wave36-seat/vugcone/parts/03-pulley-full.vug failures 0
+  pul mass 8664c37fbc688c5c tess 0ff0d4287158ba63
+wave36-seat/vugcone/parts/04-bolt-blank-full.vug failures 0
+  head mass 6e304528455dfcb5 tess 7cca25bf9d36b7ec
+wave36-seat/vugcone/parts/03-pulley-rounded.vug failures 0
+  pul mass 57c97e5ebbf84a32 tess ee0cec5fb5da4cc6
+wave36-seat/vugcone/parts/10-snap-clip-full.vug failures 0
+  lid mass e3acb8a135d546b0 tess f46e673bd7083af6
+wave36-seat/vugcone/parts/06-mitred-elbow.vug failures 0
+  pipe mass a2a7576994b72db5 tess 87bd0cbd248acd06

@@ -192,7 +192,7 @@ fn study_sweep(doc: &Doc, of: &str, by_id: &BTreeMap<String, usize>, work: &[Wor
     let s = doc.stmts.iter().map(|x| x.plain()).find(|x| x.id() == Some(of))?;
     let (profile, frame) = swept(s, by_id, work, tol, ids)?.ok()?;
     match s {
-        Stmt::Extrude { dir, length, .. } => Some(StudySweep::Extrude { profile, frame, dir: bv3(*dir), length: *length }),
+        Stmt::Extrude { dir, length, taper: None, .. } => Some(StudySweep::Extrude { profile, frame, dir: bv3(*dir), length: *length }),
         Stmt::Revolve { axis_o, axis_d, angle, .. } => {
             Some(StudySweep::Revolve { profile, frame, axis_o: bv2(axis_o[0], axis_o[1]), axis_d: bv2(axis_d[0], axis_d[1]), angle: *angle })
         }

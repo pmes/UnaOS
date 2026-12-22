@@ -46,12 +46,28 @@ pub enum Layout {
     Linear { dir: Vec3, spacing: f64, count: u32 },
     /// Instance k rotated by k steps about the axis through `axis_o` along `axis_d`.
     Circular { axis_o: Vec3, axis_d: Vec3, step: Step, count: u32 },
+    /// PATTERN-GRID (LEDGER SR1630): `count` columns along `dir` and `count2` rows along `dir2`: the instance in column i of row j
+    /// translated by i spacing along dir and j spacing2 along dir2, the rows one after another. Its number, and its word, is
+    /// j [`ROW`] + i, so changing either count renames nothing.
+    Grid { dir: Vec3, spacing: f64, count: u32, dir2: Vec3, spacing2: f64, count2: u32 },
 }
+
+/// PATTERN-GRID (SR1630): what a row adds to a grid instance's number; a row holds fewer instances than this.
+pub const ROW: u32 = 1000;
 
 impl Layout {
     pub fn count(&self) -> u32 {
         match self {
             Layout::Linear { count, .. } | Layout::Circular { count, .. } => *count,
+            Layout::Grid { count, count2, .. } => count.saturating_mul(*count2),
+        }
+    }
+
+    /// The number the `n`th instance is named by (`n` itself but in a grid).
+    pub fn number(&self, n: u32) -> u32 {
+        match self {
+            Layout::Grid { count, .. } => n / count * ROW + n % count,
+            _ => n,
         }
     }
 }
@@ -91,13 +107,18 @@ pub enum PatternRefusal {
 /// The motion of instance `k` (k >= 1), or the layout refusal.
 fn motion(layout: &Layout, k: u32, tol: Tol) -> Result<Transform, PatternRefusal> {
     let bad = PatternRefusal::Layout;
+    let along = |dir: Vec3, spacing: f64| {
+        let d = dir.normalize().map_err(|e| bad(Refusal::Degenerate(e)))?;
+        if !spacing.is_finite() || !(libm::fabs(spacing) > tol.lin) {
+            return Err(bad(Refusal::BadParam("pattern spacing")));
+        }
+        Ok(d)
+    };
     match *layout {
-        Layout::Linear { dir, spacing, .. } => {
-            let d = dir.normalize().map_err(|e| bad(Refusal::Degenerate(e)))?;
-            if !spacing.is_finite() || !(libm::fabs(spacing) > tol.lin) {
-                return Err(bad(Refusal::BadParam("pattern spacing")));
-            }
-            Ok(Transform::from_translation(d * (spacing * k as f64)))
+        Layout::Linear { dir, spacing, .. } => Ok(Transform::from_translation(along(dir, spacing)? * (spacing * k as f64))),
+        Layout::Grid { dir, spacing, count, dir2, spacing2, .. } => {
+            let (i, j) = (k % count, k / count);
+            Ok(Transform::from_translation(along(dir, spacing)? * (spacing * i as f64) + along(dir2, spacing2)? * (spacing2 * j as f64)))
         }
         Layout::Circular { axis_o, axis_d, step, count } => {
             let a = match step {
@@ -135,8 +156,11 @@ fn check(layout: &Layout, tol: Tol) -> Result<(), PatternRefusal> {
                 return Err(PatternRefusal::FullTurn { max });
             }
         }
-    } else if let Layout::Linear { .. } = layout {
+    } else {
         motion(layout, 1, tol)?;
+    }
+    if matches!(layout, Layout::Grid { count, .. } if *count >= ROW) {
+        return Err(bad(Refusal::BadParam("a grid row of 1000 or more")));
     }
     Ok(())
 }
@@ -169,14 +193,14 @@ pub fn pattern(target: &Brep, tool: &Brep, op: Op, layout: &Layout, from: u32, t
         } else {
             let mut t = tool.transformed(&motion(layout, k, tol)?).map_err(PatternRefusal::Layout)?;
             for f in t.faces.iter_mut() {
-                f.src = wrap_instance(&f.src, k);
+                f.src = wrap_instance(&f.src, layout.number(k));
                 for a in f.also.iter_mut() {
-                    *a = wrap_instance(a, k);
+                    *a = wrap_instance(a, layout.number(k));
                 }
             }
             t
         };
-        let fault = |why| PatternRefusal::Instance { k, why };
+        let fault = |why| PatternRefusal::Instance { k: layout.number(k), why };
         let (mut b, r) = combine(&acc, &inst, op, tol).map_err(|e| fault(InstanceFault::Boolean(e)))?;
         if b.solids.is_empty() {
             return Err(fault(InstanceFault::Empty));

@@ -1,0 +1,10 @@
+brep_core/src/conic.rs
+- (len > 1.2 * gap(x, y) && len > 1e-12)
++ (false && gap(x, y) > 0.0)
+cargo test -p brep_core --test cone_cut: exit 101
+test a_flat_along_the_axis_cuts_the_cap_off ... FAILED
+thread 'a_flat_along_the_axis_cuts_the_cap_off' (13747) panicked at unaos/libs/cad/brep_core/tests/cone_cut.rs:55:5:
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.19s
+error: test failed, to rerun pass `-p brep_core --test cone_cut`
+r 10 to a point's blunting, flat at 1: 747.160785245934 vs 747.1607852482058
+restored: sha256 05ff3c15c6a1223de953daf9e2833352aeac1daa0847d7b7fccde3f04e146df9

@@ -246,3 +246,50 @@ fn two_pieces_with_one_source_and_one_ring_are_not_named() {
     assert_eq!(g.piece_ref(l), amb);
     assert_eq!(g.piece_ref(r), amb);
 }
+
+// ---- EDGE-LIFT (SR1631) ----
+
+/// The edges whose two ends satisfy `at`.
+fn edges_where(b: &Brep, at: impl Fn(Vec3) -> bool) -> Vec<u32> {
+    (0..b.edges.len() as u32).filter(|&e| b.edges[e as usize].v.iter().all(|&v| at(b.vertices[v as usize].p))).collect()
+}
+
+fn edge(a: Source, b: Source) -> Ref {
+    Ref::Edge(brep_core::EdgeRef { faces: [a, b], ends: None })
+}
+
+#[test]
+fn an_edge_word_written_before_a_boolean_names_its_edge_after_it() {
+    let d_top = |b: &Brep| edges_where(b, |p| p.x == 0.0 && p.z == 4.0);
+    let word = edge(cap_end(), swept(13));
+    assert_eq!(plate().resolve_edge(&word), Ok(d_top(&plate())[0]));
+    let mut b = plate();
+    for (what, tool, join) in [("pocket", bx(30.0, 5.0, 2.0, 35.0, 10.0, 6.0, 10), false), ("boss", bx(10.0, 5.0, 3.0, 15.0, 10.0, 8.0, 10), true)] {
+        b = if join { union(&b, &tool, T).unwrap() } else { difference(&b, &tool, T).unwrap() };
+        // Both tools carry the plate's own entities: an edge of theirs is never the answer.
+        let want = d_top(&b);
+        assert_eq!(want.len(), 1);
+        assert_eq!(b.resolve_edge(&word), Ok(want[0]), "after the {what}");
+        // The word the edge has now, read on the plate without the boolean.
+        let now = b.edge_ref(want[0]).unwrap();
+        assert_eq!(plate().resolve_edge(&now), Ok(d_top(&plate())[0]), "without the {what}");
+    }
+}
+
+#[test]
+fn an_edge_cut_in_two_is_counted_and_a_tool_s_edge_never_stands_in() {
+    // The groove cuts the top's edge along y = 0 in two.
+    let g = difference(&plate(), &groove(15.0, 25.0, 20), T).unwrap();
+    assert_eq!(g.resolve_edge(&edge(cap_end(), swept(10))), Err(NameRefusal::Ambiguous { kind: RefKind::Edge, count: 2 }));
+    // Its end word, minted on one half, names that half after a boolean elsewhere.
+    let left = edges_where(&g, |p| p.y == 0.0 && p.z == 4.0 && p.x < 20.0);
+    let word = g.edge_ref(left[0]).unwrap();
+    assert!(matches!(&word, Ref::Edge(e) if e.ends.is_some()), "{word:?}");
+    let more = difference(&g, &bx(30.0, 5.0, 2.0, 35.0, 10.0, 6.0, 40), T).unwrap();
+    assert_eq!(more.resolve_edge(&word), Ok(edges_where(&more, |p| p.y == 0.0 && p.z == 4.0 && p.x < 20.0)[0]));
+    // A groove wall's edge by the tool's plain word: no body edge has it, and the tool's is not offered.
+    assert_eq!(g.resolve_edge(&edge(swept(23), swept(20))), Err(NameRefusal::SourceGone { src: swept(20) }));
+    // Cut away: the face that is gone is the one named, not the top the boolean renamed.
+    let trimmed = difference(&plate(), &bx(-1.0, -1.0, -1.0, 5.0, 21.0, 6.0, 50), T).unwrap();
+    assert_eq!(trimmed.resolve_edge(&edge(cap_end(), swept(13))), Err(NameRefusal::SourceGone { src: swept(13) }));
+}

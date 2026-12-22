@@ -1,0 +1,38 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=12.0 y=0
+point s1p2 sketch=s1 x=108.0 y=0
+line ol0 sketch=s1 a=s1p1 b=s1p2
+point s1p4 sketch=s1 x=108.0 y=12.0
+arc oa0 sketch=s1 centre=s1p4 r=12.0 start=-1.570796326795 end=0
+point s1p5 sketch=s1 x=120.0 y=12.0
+point s1p6 sketch=s1 x=120.0 y=68.0
+line ol1 sketch=s1 a=s1p5 b=s1p6
+point s1p8 sketch=s1 x=108.0 y=68.0
+arc oa1 sketch=s1 centre=s1p8 r=12.0 start=0 end=1.570796326795
+point s1p9 sketch=s1 x=108.0 y=80.0
+point s1p10 sketch=s1 x=12.0 y=80.0
+line ol2 sketch=s1 a=s1p9 b=s1p10
+point s1p12 sketch=s1 x=12.0 y=68.0
+arc oa2 sketch=s1 centre=s1p12 r=12.0 start=1.570796326795 end=3.14159265359
+point s1p13 sketch=s1 x=0 y=68.0
+point s1p14 sketch=s1 x=0 y=12.0
+line ol3 sketch=s1 a=s1p13 b=s1p14
+point s1p16 sketch=s1 x=12.0 y=12.0
+arc oa3 sketch=s1 centre=s1p16 r=12.0 start=3.14159265359 end=4.712388980385
+extrude cov sketch=s1 outer=ol0 dir=[0 0 1.0] length=20.0
+sketch s4 o=[0 0 20.0] z=[0 0 1.0] x=[1.0 0 0]
+point s4p1 sketch=s4 x=60.0 y=40.0
+circle bb sketch=s4 centre=s4p1 r=18.0
+extrude bss sketch=s4 outer=bb dir=[0 0 1.0] length=10.0 as=join into=cov
+hole sb on=cov face=[operand 1 [extrude cap_end 0 0]] at=[60 40] d=20 depth=thru cbore=[28 8]
+sketch s7 o=[60.0 37.0 0] z=[0 -1.0 0] x=[1.0 0 0]
+point s7p1 sketch=s7 x=15.0 y=18.0
+point s7p2 sketch=s7 x=50.0 y=18.0
+point s7p3 sketch=s7 x=50.0 y=20.5
+point s7p4 sketch=s7 x=15.0 y=29.0
+line ia sketch=s7 a=s7p1 b=s7p2
+line ib sketch=s7 a=s7p2 b=s7p3
+line ic sketch=s7 a=s7p3 b=s7p4
+line id sketch=s7 a=s7p4 b=s7p1
+extrude rib sketch=s7 outer=ia dir=[0 1.0 0] length=6.0 as=join into=cov

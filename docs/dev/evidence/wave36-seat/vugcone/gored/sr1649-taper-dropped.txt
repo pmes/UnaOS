@@ -1,0 +1,13 @@
+vugface_core/src/journal/mod.rs
+- taper: p.taper };
++ taper: None };
+cargo test -p vugface_core --test model_keys: exit 101
+test a_comma_in_a_pull_leans_the_walls ... FAILED
+test a_leaning_pocket_cut_into_a_plate ... FAILED
+thread 'a_comma_in_a_pull_leans_the_walls' (18155) panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:55:5:
+thread 'a_leaning_pocket_cut_into_a_plate' (18157) panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:93:5:
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+error: test failed, to rerun pass `-p vugface_core --test model_keys`
+vug-doc version=1 lin=1e-6 ang=1e-9
+vug-doc version=1 lin=1e-6 ang=1e-9
+restored: sha256 c224036d81bc3f8946f9a29ba7c46fa6de2fdc55c260603f8dda939956c2f5ce

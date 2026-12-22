@@ -1,0 +1,3 @@
+06-mitred-elbow: 960x640
+keys: vugcone/parts/06-mitred-elbow.vug
+

@@ -1,0 +1,15 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle eo sketch=s1 centre=s1p1 r=17.0
+point s1p2 sketch=s1 x=0 y=0
+circle ei sketch=s1 centre=s1p2 r=14.0
+extrude tube sketch=s1 outer=eo dir=[0 0 1.0] length=60.0
+sketch s2 o=[0 -30.0 0] z=[0 -1.0 0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=-40.0 y=-10.0
+point s2p2 sketch=s2 x=40.0 y=70.0
+point s2p3 sketch=s2 x=-40.0 y=70.0
+line m0 sketch=s2 a=s2p1 b=s2p2
+line m1 sketch=s2 a=s2p2 b=s2p3
+line m2 sketch=s2 a=s2p3 b=s2p1
+extrude mit sketch=s2 outer=m0 dir=[0 1.0 0] length=60.0 as=cut into=tube

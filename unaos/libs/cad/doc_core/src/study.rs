@@ -560,8 +560,15 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
         ),
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
-            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line, a circle nor a crossing of two round faces",
-            s.id, s.line, word_of(s, *edge, "edge")
+            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line, a circle nor a crossing of two round faces{}",
+            s.id, s.line, word_of(s, *edge, "edge"),
+            // CUT-SLOPE (SR1626): a sloped flat's edge across a round face (owed ELLIPSE-MESH, SR1632).
+            match s.body.edges.iter().find(|e| e.id == *edge).map(|e| &e.curve) {
+                Some(brep_core::Curve::Ellipse { .. }) => "; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied",
+                // CUT-CONE (SR1627): owed CONIC-MESH.
+                Some(brep_core::Curve::Conic(_)) => "; a flat crosses a cone there (a chamfered corner, a bolt head's crown, a keyway in a chamfered bore): this part can be modelled and exported but not yet studied",
+                _ => "",
+            }
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
             "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",

@@ -1,0 +1,14 @@
+brep_core/src/fillet/mod.rs
+- along < -tol.ang && !convex
++ false
+cargo test -p brep_core --test foot: exit 101
+test what_bounds_the_round ... FAILED
+test the_foot_of_a_narrow_wall_rounds_to_its_closed_form ... FAILED
+thread 'what_bounds_the_round' (26625) panicked at unaos/libs/cad/brep_core/tests/foot.rs:72:5:
+assertion failed: fillet(&near, &[at(&near, FRONT)], 2.9, T).is_ok()
+thread 'the_foot_of_a_narrow_wall_rounds_to_its_closed_form' (26624) panicked at unaos/libs/cad/brep_core/tests/foot.rs:52:54:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p brep_core --test foot`
+assertion failed: fillet(&near, &[at(&near, FRONT)], 2.9, T).is_ok()
+called `Result::unwrap()` on an `Err` value: Unsupported("fillet end edge along the edge")
+restored: sha256 a8336af040bcc61b849d2255d2096a2d7e6b49953b1d3f4ae1b135c272e8b270

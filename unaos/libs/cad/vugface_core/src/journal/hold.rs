@@ -120,7 +120,7 @@ impl Journal {
         let own = text.lines().nth(i + 1)?.to_string();
         let news: Vec<String> = match fault {
             Fault::NoProfile { loops } => {
-                let (Stmt::Extrude { outer, .. } | Stmt::Revolve { outer, .. }) = bare(self.doc.stmts.get(i)?) else { return None }; // VUGFACEBODIES (SR1340)
+                let (Stmt::Extrude { outer, .. } | Stmt::Revolve { outer, .. } | Stmt::Sweep { outer, .. }) = bare(self.doc.stmts.get(i)?) else { return None }; // VUGFACEBODIES (SR1340)
                 loops.iter().filter(|l| *l != outer).map(|l| renamed(&own, &[(outer.clone(), l.clone())])).collect()
             }
             Fault::NoSuchEdge { name, edges } | Fault::AmbiguousEdge { name, edges, .. } => {

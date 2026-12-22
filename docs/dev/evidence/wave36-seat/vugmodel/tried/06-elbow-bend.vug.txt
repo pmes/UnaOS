@@ -1,0 +1,7 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=50.0 y=0
+circle eo sketch=s1 centre=s1p1 r=17.0
+point s1p2 sketch=s1 x=50.0 y=0
+circle ei sketch=s1 centre=s1p2 r=14.0
+revolve elb sketch=s1 outer=eo axis_o=[0 0] axis_d=[0 1.0] angle=1.5707963267948966
