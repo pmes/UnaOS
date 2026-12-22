@@ -108,7 +108,11 @@ pub(super) fn draft_key<X: Face>(view: &mut View<X>, mut d: Draft, k: &str, fk: 
     }
     let st = steps(&d.what);
     let Some(step) = st.get(d.step).copied() else { return false };
+    if k == "j" && matches!(d.what, What::Contact { .. }) {
+        return bonded::next_joint(view, d, step);
+    }
     match step {
+        Step::Said => fk == Some(FieldKey::Enter) && next_step(view),
         Step::Face | Step::Point => {
             if fk == Some(FieldKey::Enter) && d.replaces.is_some() {
                 return next_step(view);
@@ -195,6 +199,7 @@ pub(super) fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey
         ("K", _) => Some(run(view, Some(true))),
         ("v", _) => Some(toggle_deformed(view)),
         ("g", _) => Some(bonded::glue_next(view)), // FEA-MULTIMATERIAL (SR1588)
+        ("j", _) => Some(bonded::join(view)), // FACE-CONTACT-KEY (SR1658)
         ("n", _) => Some(toggle_forces(view)),
         // FEA-KINDS (SR1495): the previous / next mode of a natural-frequency or buckling result.
         ("[", _) | ("]", _) if kind_current(view) => {

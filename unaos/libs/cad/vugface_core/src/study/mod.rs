@@ -101,6 +101,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("n", "on a stress result: the force each support carries, in newtons, and their balance (n again: the stress)"),
     ("k / Shift+k", "check the peak on a coarser mesh / with a third level too"),
     ("g", "glue the next body that has a material into the study (after the last one: its first body alone)"),
+    ("j", "glued, a press fit or a slide, for the two touching bodies under the pointer (j again: the next); type the interference in mm (a minus is a clearance), Enter sets it"),
     ("[ / ]", "on a natural-frequency or buckling result: the previous / next mode"),
     ("PageDown / PageUp", "the result's sentences, when they do not all fit (the last line says how many more)"),
     ("click", "pick the face or point asked for; on a result, pin the reading under the pointer"),
@@ -220,6 +221,9 @@ pub enum What {
     Load(LoadKind),
     /// The study row: h, then the segments per quarter turn; FEA-KINDS (SR1495): the kind and its modes.
     Study { h: f64, quarter: Option<u32>, kind: Option<doc_core::StudyKind>, modes: Option<u32> },
+    /// FACE-CONTACT-KEY (SR1658): how two touching bodies hold each other: glued (`slides` None: no statement), gripping or
+    /// sliding; `fit` the mm on the diameter of the `round` face they share (over zero an interference, under it a clearance).
+    Contact { of: [String; 2], slides: Option<bool>, fit: f64, round: bool },
 }
 
 /// One step of a draft.
@@ -233,6 +237,8 @@ pub enum Step {
     Vector(&'static str, &'static str),
     /// One number and its unit, named.
     Number(&'static str, &'static str),
+    /// Nothing to type: Enter takes what the prompt says.
+    Said,
 }
 
 /// A running job as the screen shows it.

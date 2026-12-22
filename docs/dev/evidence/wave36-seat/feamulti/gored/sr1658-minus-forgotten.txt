@@ -1,0 +1,19 @@
+RED
+unaos/libs/cad/vugface_core/src/study/bonded.rs
+- clearance: (fit < 0.0).then_some(-fit) };
++ clearance: None };
+cargo test -p vugface_core --test study_contact -- j_
+
+test j_on_a_flat_face_asks_no_figure_and_says_what_it_cannot_do ... ok
+test j_keeps_the_expression_of_a_figure_left_as_it_was ... ok
+test j_goes_from_glued_to_a_press_fit_to_sliding_and_back ... FAILED
+test j_takes_the_pair_under_the_pointer ... ok
+thread 'j_goes_from_glued_to_a_press_fit_to_sliding_and_back' (1060) panicked at unaos/libs/cad/vugface_core/tests/study_contact.rs:116:5:
+assertion `left == right` failed: 
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.05s
+
+assertion `left == right` failed: 
+  left: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch shafts o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint shafto sketch=shafts x=0 y=0\ncircle shaftb sketch=shafts centre=shafto r=8\ncircle shafti sketch=shafts centre=shafto r=4\nextrude shaft sketch=shafts outer=shaftb dir=[0 0 1] length=3\nsketch sleeves o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint sleeveo sketch=sleeves x=0 y=0\ncircle sleeveb sketch=sleeves centre=sleeveo r=12\ncircle sleevei sketch=sleeves centre=sleeveo r=8\nextrude sleeve sketch=sleeves outer=sleeveb dir=[0 0 1] length=3\nmaterial m1 of=shaft lib=steel-s235\nmaterial m2 of=sleeve lib=al-6061-t6\nstudy t1 of=[shaft sleeve] h=4 quarter=2\nsupport b1 study=t1 kind=roller face=[extrude cap_start 0 0] body=shaft\nsupport b2 study=t1 kind=roller face=[extrude cap_start 0 0] body=sleeve\nsupport p1 study=t1 kind=point at=[4 0 0] axes=[x y]\nsupport p3 study=t1 kind=point at=[8 0 3] axes=[y]\nsupport p2 study=t1 kind=point at=[12 0 0] axes=[y]\ncontact c1 study=t1 of=[shaft sleeve] kind=slide\n"
+ right: "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch shafts o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint shafto sketch=shafts x=0 y=0\ncircle shaftb sketch=shafts centre=shafto r=8\ncircle shafti sketch=shafts centre=shafto r=4\nextrude shaft sketch=shafts outer=shaftb dir=[0 0 1] length=3\nsketch sleeves o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint sleeveo sketch=sleeves x=0 y=0\ncircle sleeveb sketch=sleeves centre=sleeveo r=12\ncircle sleevei sketch=sleeves centre=sleeveo r=8\nextrude sleeve sketch=sleeves outer=sleeveb dir=[0 0 1] length=3\nmaterial m1 of=shaft lib=steel-s235\nmaterial m2 of=sleeve lib=al-6061-t6\nstudy t1 of=[shaft sleeve] h=4 quarter=2\nsupport b1 study=t1 kind=roller face=[extrude cap_start 0 0] body=shaft\nsupport b2 study=t1 kind=roller face=[extrude cap_start 0 0] body=sleeve\nsupport p1 study=t1 kind=point at=[4 0 0] axes=[x y]\nsupport p3 study=t1 kind=point at=[8 0 3] axes=[y]\nsupport p2 study=t1 kind=point at=[12 0 0] axes=[y]\ncontact c1 study=t1 of=[shaft sleeve] kind=slide clearance=0.05\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+restored byte for byte

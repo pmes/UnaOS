@@ -55,6 +55,32 @@ pub(super) fn shown(bodies: &[SolvedBody]) -> usize {
     low.map(|x| x.0).or_else(high).unwrap_or(0)
 }
 
+/// FACE-CONTACT-KEY (SR1658): two bodies of a study that touch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Touch {
+    /// The two in the study's order.
+    pub bodies: [usize; 2],
+    /// Each face they share, by its Id on either body.
+    pub faces: Vec<[brep_core::Id; 2]>,
+    /// One of them is round: an interference or a clearance has a diameter to be measured on.
+    pub round: bool,
+}
+
+/// Every two bodies of `s` that touch, by the mesher's own reading of them before a mesh (`bonded_touching`), and its refusal.
+pub fn touching(s: &StudyOut, tol: Tol) -> Result<Vec<Touch>, StudyFault> {
+    let parts: Vec<&brep_core::Brep> = core::iter::once(&s.body).chain(s.others.iter().map(|p| &p.body)).collect();
+    let mut out: Vec<Touch> = Vec::new();
+    for (bodies, face) in volmesh_core::bonded_touching(&parts, tol).map_err(|e| fault(s, e))? {
+        let at = out.iter().position(|t| t.bodies == bodies).unwrap_or_else(|| {
+            out.push(Touch { bodies, faces: Vec::new(), round: false });
+            out.len() - 1
+        });
+        out[at].faces.push(face);
+        out[at].round |= parts[bodies[0]].faces.iter().any(|f| f.id == face[0] && f.surface.kind() == brep_core::SurfaceKind::Cylinder);
+    }
+    Ok(out)
+}
+
 /// `s` on the mesh `m` (its bodies in `s`'s order) under a byte budget.
 fn study<'a>(s: &'a StudyOut, m: &'a BondedMesh, budget: usize, tol: Tol) -> BondedStudy<'a> {
     let mats = core::iter::once(&s.material).chain(s.others.iter().map(|p| &p.material));

@@ -138,6 +138,7 @@ pub fn steps(w: &What) -> Vec<Step> {
             Step::Flags(&["natural frequencies", "buckling"]),
             Step::Number("modes (0: the default, 6 or 1)", ""),
         ],
+        What::Contact { slides, round, .. } => vec![if slides.is_some() && *round { Step::Number(bonded::FIT, "mm") } else { Step::Said }],
         What::Support(k) => match k {
             SupportKind::Fixed | SupportKind::Roller => vec![Step::Face],
             SupportKind::Cylinder { .. } => vec![Step::Face, Step::Flags(&["radial", "axial", "tangential"])],
@@ -233,6 +234,7 @@ pub(super) fn value_text(w: &What, step: Step) -> String {
         (What::Load(LoadKind::Force(f) | LoadKind::Bearing(f) | LoadKind::Moment(f) | LoadKind::Gravity(f)), Step::Vector(..)) => v(f),
         (What::Load(LoadKind::Remote { force, .. }), Step::Vector(..)) => v(force),
         (What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p)), Step::Number(..)) => plain(*p),
+        (What::Contact { fit, .. }, Step::Number(..)) if *fit != 0.0 => plain(*fit),
         _ => String::new(),
     }
 }
@@ -258,6 +260,10 @@ pub(super) fn apply_value(w: &mut What, step: Step, text: &str) -> Result<(), St
             }
         }
         Step::Number(name, unit) => {
+            if let (What::Contact { fit, .. }, true) = (&mut *w, n.is_empty()) {
+                *fit = 0.0; // Nothing typed: neither tight nor loose.
+                return Ok(());
+            }
             if n.len() != 1 || !n[0].is_finite() {
                 return Err(format!("{name}: type one number{}", if unit.is_empty() { String::new() } else { format!(" ({unit})") }));
             }
@@ -284,6 +290,7 @@ pub(super) fn apply_value(w: &mut What, step: Step, text: &str) -> Result<(), St
                     *quarter = if n[0] == 0.0 { None } else { Some(n[0] as u32) };
                 }
                 What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p)) => *p = n[0],
+                What::Contact { fit, .. } => *fit = n[0],
                 _ => {}
             }
         }
@@ -304,6 +311,9 @@ pub(super) fn set_point(w: &mut What, p: [f64; 3]) {
 pub fn prompt(d: &Draft) -> String {
     let st = steps(&d.what);
     let Some(step) = st.get(d.step) else { return String::new() };
+    if let What::Contact { .. } = d.what {
+        return bonded::joint_prompt(d, *step);
+    }
     let keep = if d.replaces.is_some() { " (Enter keeps it)" } else { "" };
     match step {
         Step::Face => format!("click a face for the {}{keep}; Esc cancels", draft_name(&d.what)),
@@ -314,6 +324,7 @@ pub fn prompt(d: &Draft) -> String {
             format!("{}: Up / Down choose, Left / Right toggle, Enter next", parts.join(", "))
         }
         Step::Vector(name, unit) => format!("{name} ({unit}, three numbers): {}_ ; Enter next, Esc cancels", d.text),
+        Step::Said => String::new(),
         Step::Number(name, unit) => format!("{name}{}: {}_ ; Enter next, Esc cancels", if unit.is_empty() { String::new() } else { format!(" ({unit})") }, d.text),
     }
 }
@@ -323,6 +334,7 @@ pub(super) fn draft_name(w: &What) -> String {
         What::Support(k) => format!("{} support", k.word()),
         What::Load(k) => format!("{} load", k.key()),
         What::Study { .. } => "study".into(),
+        What::Contact { .. } => "contact".into(),
     }
 }
 
@@ -348,6 +360,9 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     if let What::Study { .. } = d.what {
         return finish_study(view, d);
     }
+    if let What::Contact { .. } = d.what {
+        return bonded::finish_joint(view, d);
+    }
     let Some((_, sid, _, _, _)) = current(view) else { return false };
     let mut stmts = doc.stmts.clone();
     // FEA-MULTIMATERIAL (SR1588): the picked face's body, said only in a study over several.
@@ -361,7 +376,7 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "load"));
             Stmt::Load { id, study: sid.clone(), kind: k.clone(), face: if matches!(k, LoadKind::Gravity(_) | LoadKind::Temperature(_)) { None } else { d.face.clone() } }
         }
-        What::Study { .. } => return false,
+        What::Study { .. } | What::Contact { .. } => return false,
     };
     match d.replaces {
         Some(i) if i < stmts.len() => stmts[i] = stmt.with_more(on),

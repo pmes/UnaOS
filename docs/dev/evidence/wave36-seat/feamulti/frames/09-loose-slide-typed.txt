@@ -1,0 +1,93 @@
+09-loose-slide-typed: 960x600
+keys: ..., Enter, r, then j, j, -0.05 (the same pair, sliding and 0.05 mm loose, before Enter)
+
+VON MISES STRESS
+(MPA)
+ABOVE 86.96 MPA
+72.13 MPA
+57.30 MPA
+42.46 MPA
+27.63 MPA
+12.80 MPA
+PEAK 79.01 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+THE LOWEST FACTOR OF SAFETY IS 2.974 IN SHAFT AWAY FROM THE RIM OF THE
+CONTACT ON [SWEPT EXTRUDE SHAFTB]
+CONTACT C1 BETWEEN SHAFT AND SLEEVE: THE WHOLE FACE IS PRESSED; PRESSURE
+26.49 MPA ON AVERAGE, 14.60 TO 29.78 MPA ALONG THE PRESSED PART, HIGHEST AT
+(-5.953, -5.344, 1.679) MM; 13314 N IN ALL
+CONTACT C1 GRIPS: NOTHING SLIDES WHERE IT IS PRESSED, SO ITS PRESSURE VARIES
+ALONG THE FACE; WHETHER FRICTION CAN HOLD A PUSH OR A TWIST THAT SIZE IS NOT
+JUDGED
+TO COMPARE, LAME'S FIGURE FOR THE INTERFERENCE OF C1 ALONE, ENDS FREE AND NO
+FRICTION: 25.49 MPA EVERYWHERE, HOOP STRESS -67.98 MPA IN SHAFT AND 66.28
+MPA AT THE INSIDE OF SLEEVE
+ON THE COARSER MESH THE AVERAGE PRESSURE OF C1 WAS 26.55 MPA (0.22 % AWAY)
+AND ITS HIGHEST 29.46 MPA (1.09 % AWAY)
+SHAFT: PEAK STRESS 79.01 MPA AWAY FROM THE RIM OF THE CONTACT ON [SWEPT
+EXTRUDE SHAFTB]
+SHAFT: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 1.93 % ON THE ELEMENTS
+AROUND THE PEAK
+SHAFT: THE PEAK CHANGED BY 0.84 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON
+AVERAGE 1.92 TIMES AS LARGE
+SHAFT: THE PEAK IS ESTIMATED TO BE WITHIN 1.93 % OF THE CONVERGED VALUE
+SHAFT: FACTOR OF SAFETY 2.974 AWAY FROM THE RIM OF THE CONTACT ON [SWEPT
+LINES 1-21 OF 46: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF SHAFT, SLEEVE: ELEMENT SIZE
+[panel] H 4 MM, 4 SEGMENTS PER QUARTER TURN OF
+[panel] A CURVE; CONTACT C1: SHAFT AND SLEEVE
+[panel] GRIP EACH OTHER, 0.02 MM OF
+[panel] INTERFERENCE ON THE DIAMETER
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED); SLEEVE HAS M2:
+[panel] AL-6061-T6 (E 68.9 GPA, POISSON 0.33,
+[panel] YIELD 276 MPA, ULTIMATE 310 MPA,
+[panel] RECALLED)
+[panel] SUPPORT B1: ROLLER ON [EXTRUDE
+[panel] CAP_START 0 0] OF SHAFT (PLANE, 150.7
+[panel] MM²)
+[panel] SUPPORT B2: ROLLER ON [EXTRUDE
+[panel] CAP_START 0 0] OF SLEEVE (PLANE, 251.2
+[panel] MM²)
+[panel] SUPPORT P1: POINT AT [4 0 0] MM HOLDING
+[panel] X Y
+[panel] SUPPORT P2: POINT AT [12 0 0] MM
+[panel] HOLDING Y
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] SHAFT AND SLEEVE SLIDE ON EACH OTHER
+[panel] AND MAY PART WHERE THEY TOUCH;
+[panel] INTERFERENCE ON THE DIAMETER (MM; A
+[panel] MINUS IS A CLEARANCE, NOTHING TYPED IS
+[panel] NEITHER): -0.05_ ; ENTER SETS IT, J:
+[panel] GLUED, ESC CANCELS
+
+every line of the result:
+the lowest factor of safety is 2.974 in shaft away from the rim of the contact on [swept extrude shaftb]
+contact c1 between shaft and sleeve: the whole face is pressed; pressure 26.49 MPa on average, 14.60 to 29.78 MPa along the pressed part, highest at (-5.953, -5.344, 1.679) mm; 13314 N in all
+contact c1 grips: nothing slides where it is pressed, so its pressure varies along the face; whether friction can hold a push or a twist that size is not judged
+to compare, Lame's figure for the interference of c1 alone, ends free and no friction: 25.49 MPa everywhere, hoop stress -67.98 MPa in shaft and 66.28 MPa at the inside of sleeve
+on the coarser mesh the average pressure of c1 was 26.55 MPa (0.22 % away) and its highest 29.46 MPa (1.09 % away)
+shaft: peak stress 79.01 MPa away from the rim of the contact on [swept extrude shaftb]
+shaft: the recovered and reported peaks agree within 1.93 % on the elements around the peak
+shaft: the peak changed by 0.84 % from a coarser mesh whose elements are on average 1.92 times as large
+shaft: the peak is estimated to be within 1.93 % of the converged value
+shaft: factor of safety 2.974 away from the rim of the contact on [swept extrude shaftb] against yield 235 MPa (steel-s235, recalled): above 1 by more than the estimate 1.93 %: shaft, away from those places, does not yield
+shaft: no figure is given at the places named
+shaft: left out: the elements that reach within 1.44 mm of those places (21.8 % of shaft's volume, 15.5 % of its strain energy); the stress there grows as the mesh is refined
+shaft: mesh coarser than asked: 3.676 element edges per quarter turn on [swept extrude shafti] (4 wanted)
+sleeve: peak stress 86.96 MPa away from the rim of the contact on [swept extrude sleevei]
+sleeve: the recovered and reported peaks agree within 4.73 % on the elements around the peak
+sleeve: the peak changed by 1.85 % from a coarser mesh whose elements are on average 1.43 times as large
+sleeve: the peak is estimated to be within 4.73 % of the converged value
+sleeve: factor of safety 3.174 away from the rim of the contact on [swept extrude sleevei] against yield 276 MPa (al-6061-t6, recalled): above 1 by more than the estimate 4.73 %: sleeve, away from those places, does not yield
+sleeve: no figure is given at the places named
+sleeve: left out: the elements that reach within 1.44 mm of those places (26.2 % of sleeve's volume, 32.3 % of its strain energy); the stress there grows as the mesh is refined
+26526 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 3.315 s in all

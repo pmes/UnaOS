@@ -1,0 +1,32 @@
+08-press-fit-typed: 960x600
+keys: x, the pointer on the sleeve, j, 0.02 (parts/press-fit.vug without its contact)
+
+[panel] STUDY T1 OF SHAFT, SLEEVE GLUED
+[panel] TOGETHER: ELEMENT SIZE H 4 MM, 4
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED); SLEEVE HAS M2:
+[panel] AL-6061-T6 (E 68.9 GPA, POISSON 0.33,
+[panel] YIELD 276 MPA, ULTIMATE 310 MPA,
+[panel] RECALLED)
+[panel] SUPPORT B1: ROLLER ON [EXTRUDE
+[panel] CAP_START 0 0] OF SHAFT (PLANE, 150.7
+[panel] MM²)
+[panel] SUPPORT B2: ROLLER ON [EXTRUDE
+[panel] CAP_START 0 0] OF SLEEVE (PLANE, 251.2
+[panel] MM²)
+[panel] SUPPORT P1: POINT AT [4 0 0] MM HOLDING
+[panel] X Y
+[panel] SUPPORT P2: POINT AT [12 0 0] MM
+[panel] HOLDING Y
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] SHAFT AND SLEEVE GRIP EACH OTHER (A
+[panel] PRESS FIT) WHERE THEY TOUCH;
+[panel] INTERFERENCE ON THE DIAMETER (MM; A
+[panel] MINUS IS A CLEARANCE, NOTHING TYPED IS
+[panel] NEITHER): 0.02_ ; ENTER SETS IT, J:
+[panel] SLIDE, ESC CANCELS
+[panel] [SWEPT EXTRUDE SLEEVEB]: CYLINDER,
+[panel] 753.9 MM²

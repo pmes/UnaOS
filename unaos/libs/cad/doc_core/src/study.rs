@@ -1035,7 +1035,7 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
 // FEA-MULTIMATERIAL (SR1588): a study over several bodies, in its own file.
 #[path = "study_bonded.rs"]
 mod bonded;
-pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, check_bodies};
+pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching};
 
 /// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a
 /// slot's, a part-way flat's), so a mesher refusal there is said as what it means for the part today.

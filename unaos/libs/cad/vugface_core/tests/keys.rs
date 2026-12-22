@@ -108,7 +108,7 @@ fn vugfacekeynames_help_spellings_unchanged() {
     assert_eq!(col(vugface_core::help::SHORTCUTS), ["h / 0", "1", "3", "7", "p", "l / c / a", "e", "o", "d", "Esc", "click", "middle / right drag", "Alt+drag", "wheel / pinch", "f / Shift+f", "w", "b", "i", "Tab", "Enter / Backspace", "Escape", "PageDown / PageUp", "r", "t", "u / U", "Up / Down, Delete, Enter", "s / Cmd+S", "Cmd+Shift+S", "d (outside a sketch)", "x", "?"]);
     // FEA-KINDS (SR1495): one row added, "[ / ]" (the modes of a natural-frequency or buckling result); every spelling
     // before it unchanged. FEA-REACTIONS (SR1517): one row added, "n" (the force each support carries), after "v"; every
-    // other spelling unchanged.
-    assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "n", "k / Shift+k", "g", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
+    // other spelling unchanged. FACE-CONTACT-KEY (SR1658): one row added, "j" (how two touching bodies hold), after "g".
+    assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "n", "k / Shift+k", "g", "j", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
     assert_eq!(col(vugface_core::study::SHADOWS), ["r", "Up / Down", "Delete / BackSpace", "Enter", "Esc", "Tab", "PageDown / PageUp"]);
 }

@@ -140,6 +140,148 @@ pub(super) fn glue_next<X: Face>(view: &mut View<X>) -> bool {
     after_commit(view, r)
 }
 
+// ---- FACE-CONTACT-KEY (SR1658): `j`, how two touching bodies hold each other. The document's `contact` is the only store. ----
+
+/// What the figure is.
+pub(super) const FIT: &str = "interference on the diameter";
+
+/// `j`: the pair under the pointer (of several it touches, the one whose shared face is nearest; the study's only pair wherever
+/// the pointer is) taken into the number entry: a contact at its own figure, a glued pair as a press fit.
+pub(super) fn join<X: Face>(view: &mut View<X>) -> bool {
+    let no = |view: &mut View<X>, w: String| {
+        view.study.status = Some((w, true));
+        true
+    };
+    let doc = view.design.journal.doc.clone();
+    let Some((_, id, ..)) = current(view) else { return no(view, "no study yet: Enter makes one, g glues a body to it, then j".into()) };
+    if more(&doc, &id).is_empty() {
+        return no(view, "the study holds one body: g glues the next one in, then j says how the two hold each other".into());
+    }
+    let Some(c) = cache(view) else { return false };
+    let Some(s) = c.studies.iter().find(|s| s.id == id).cloned() else {
+        // A statement of the study that does not read: said as it is.
+        let mine = |f: &str| f == id || doc.stmts.iter().any(|s| s.id() == Some(f) && matches!(s.plain(), Stmt::Contact { study, .. } | Stmt::Support { study, .. } | Stmt::Load { study, .. } if *study == id));
+        let why = c.failures.iter().find(|(f, _)| mine(f)).map_or_else(|| format!("study {id} did not replay"), |(_, w)| w.clone());
+        return no(view, format!("not changed: {why}"));
+    };
+    let mut touch = match doc_core::touching(&s, doc.tol) {
+        Ok(t) => t,
+        Err(e) => return no(view, format!("not changed: {}", refusal_words(&e).trim_start_matches("cannot run: "))),
+    };
+    let names = s.bodies();
+    let (x, y) = view.cursor;
+    let under = view.design.body.as_ref().and_then(|b| view.hit(&b.model, x, y).and_then(|(p, t)| Some((p, b.face_of.get(t as usize)?.0))));
+    let on = under.and_then(|(p, k)| Some((p, k, names.iter().position(|n| Some(n) == c.bodies.get(k as usize))?)));
+    let at = match on {
+        Some((p, k, me)) => {
+            touch.retain(|t| t.bodies.contains(&me));
+            let side = |t: &doc_core::Touch| usize::from(t.bodies[1] == me);
+            let far = |t: &doc_core::Touch| t.faces.iter().map(|f| from_face(view, k, f[side(t)], p)).fold(f64::INFINITY, f64::min);
+            (0..touch.len()).min_by(|&a, &b| far(&touch[a]).total_cmp(&far(&touch[b])))
+        }
+        None => (touch.len() == 1).then_some(0),
+    };
+    let Some(t) = at.map(|i| touch.swap_remove(i)) else {
+        return no(view, "point at one of two bodies that touch, then j says how they hold each other".into());
+    };
+    let pair = t.bodies.map(|b| names[b].clone());
+    let held = doc.stmts.iter().enumerate().find_map(|(i, s)| match s.plain() {
+        Stmt::Contact { study, of, slides, interference, clearance, .. } if *study == id && of.iter().all(|b| pair.contains(b)) => {
+            Some((i, of.clone(), *slides, interference.unwrap_or(0.0) - clearance.unwrap_or(0.0)))
+        }
+        _ => None,
+    });
+    let (of, slides, fit, replaces) = match held {
+        Some((i, of, slides, fit)) => (of, slides, fit, Some(i)),
+        None => (pair, false, 0.0, None),
+    };
+    view.study.status = None;
+    view.study.mode = Mode::Draft(Draft { what: What::Contact { of, slides: Some(slides), fit, round: t.round }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces });
+    enter_step(view);
+    true
+}
+
+/// How far `p` is from the drawn face `id` of body `k`, by its triangles' corners and middles (mm).
+fn from_face<X: Face>(view: &View<X>, k: u32, id: Id, p: Vec3) -> f64 {
+    let Some(b) = view.design.body.as_ref() else { return f64::INFINITY };
+    let (pos, idx) = (b.model.positions(), b.model.indices());
+    let v = |i: u32| Vec3::new(pos[3 * i as usize], pos[3 * i as usize + 1], pos[3 * i as usize + 2]);
+    let mut out = f64::INFINITY;
+    for t in (0..b.face_of.len()).filter(|&t| b.face_of[t] == (k, id)) {
+        let c = [v(idx[3 * t]), v(idx[3 * t + 1]), v(idx[3 * t + 2])];
+        for q in [c[0], c[1], c[2], (c[0] + c[1] + c[2]) * (1.0 / 3.0)] {
+            out = out.min((q - p).magnitude() as f64);
+        }
+    }
+    out
+}
+
+/// `j` in the entry: grip, slide, glued, grip again; what is typed goes along. Nothing is written before Enter.
+pub(super) fn next_joint<X: Face>(view: &mut View<X>, mut d: Draft, step: Step) -> bool {
+    if let Step::Number(..) = step {
+        if let Err(e) = apply_value(&mut d.what, step, &d.text.clone()) {
+            view.study.status = Some((e, true));
+            return true;
+        }
+    }
+    if let What::Contact { slides, .. } = &mut d.what {
+        *slides = match *slides {
+            Some(false) => Some(true),
+            Some(true) => None,
+            None => Some(false),
+        };
+    }
+    view.study.status = None;
+    view.study.mode = Mode::Draft(d);
+    enter_step(view);
+    true
+}
+
+/// The entry's line.
+pub(super) fn joint_prompt(d: &Draft, step: Step) -> String {
+    let What::Contact { of: [a, b], slides, round, .. } = &d.what else { return String::new() };
+    let (how, next) = match slides {
+        Some(false) => ("grip each other (a press fit)", "slide"),
+        Some(true) => ("slide on each other and may part", "glued"),
+        None => ("are glued", "a press fit"),
+    };
+    let figure = match step {
+        Step::Number(name, unit) => format!("; {name} ({unit}; a minus is a clearance, nothing typed is neither): {}_", d.text),
+        _ if slides.is_some() && !round => "; the face they share is flat, so it has no diameter for an interference".to_string(),
+        _ => String::new(),
+    };
+    format!("{a} and {b} {how} where they touch{figure} ; Enter sets it, j: {next}, Esc cancels")
+}
+
+/// Enter: the `contact` statement made, changed or (glued) taken out; ONE snapshot. A figure left as it was keeps the
+/// expression it is written with.
+pub(super) fn finish_joint<X: Face>(view: &mut View<X>, d: Draft) -> bool {
+    let What::Contact { of, slides, fit, .. } = d.what else { return false };
+    let Some((_, study, ..)) = current(view) else { return false };
+    let doc = view.design.journal.doc.clone();
+    let mut stmts = doc.stmts.clone();
+    let was = d.replaces.and_then(|i| doc.stmts.get(i).map(|s| (i, s.clone())));
+    let Some(slides) = slides else {
+        if let Some((i, _)) = was {
+            stmts.remove(i);
+            let r = commit(view, stmts);
+            return after_commit(view, r);
+        }
+        return after_commit(view, Ok(()));
+    };
+    let id = was.as_ref().and_then(|(_, s)| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "c"));
+    let new = Stmt::Contact { id, study, of, slides, interference: (fit > 0.0).then_some(fit), clearance: (fit < 0.0).then_some(-fit) };
+    match was {
+        Some((i, Stmt::Driven { stmt, exprs })) if matches!((&*stmt, &new), (Stmt::Contact { interference: a, clearance: b, .. }, Stmt::Contact { interference: c, clearance: e, .. }) if a == c && b == e) => {
+            stmts[i] = Stmt::Driven { stmt: alloc::boxed::Box::new(new), exprs };
+        }
+        Some((i, _)) => stmts[i] = new,
+        None => stmts.push(new),
+    }
+    let r = commit(view, stmts);
+    after_commit(view, r)
+}
+
 /// The nodes drawn at the top colour and never read as a figure: every body's own (`left_out`).
 pub(super) fn zone(s: &Solved) -> Vec<bool> {
     let mut out = Vec::new();

@@ -504,6 +504,14 @@ pub fn bonded_forecast(bodies: &[&Brep], params: &MeshParams, field: &SizeField,
     general::forecast_on(&glue.arena, Some(&glue), params, start, tol).map_err(BondRefusal::Mesh)
 }
 
+/// FACE-CONTACT-KEY (LEDGER SR1658): every face two of `bodies` share: the two bodies in their order, and its Id on each.
+/// `Glue`'s own reading of them, before any mesh, and its refusals.
+pub fn bonded_touching(bodies: &[&Brep], tol: Tol) -> Result<Vec<([usize; 2], [Id; 2])>, BondRefusal> {
+    let g = Glue::new(bodies, tol)?;
+    let id = |s: (usize, u32)| bodies[s.0].faces[s.1 as usize].id;
+    Ok(g.sides.iter().filter_map(|(a, z)| z.map(|z| (*a, z))).map(|(a, z)| if a.0 < z.0 { ([a.0, z.0], [id(a), id(z)]) } else { ([z.0, a.0], [id(z), id(a)]) }).collect())
+}
+
 /// The glue and the road's start on it: each body read by the general road's own checks first, then the arena's field,
 /// face domains and box (every body's together).
 fn glued<'a>(bodies: &'a [&'a Brep], params: &MeshParams, field: &SizeField, tol: Tol) -> Result<(Glue<'a>, general::Start), BondRefusal> {
