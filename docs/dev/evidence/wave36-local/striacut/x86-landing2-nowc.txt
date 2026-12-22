@@ -1,0 +1,70 @@
+:: TESTS: deferred=63 fire=tests at_boot=0 ::
+:: TESTS: run stria ::
+[striaapp] bytes=3653256 entry=0x200000 segs=3 stack=262144 note_flags=Some(1)
+[appres] sighted /apps/STRIA.ELF volume=boot trust=root
+[appres] sight path=/apps/STRIA.ELF res=yes source=elf attrs=0 on=none sig=org.unaos.stria
+[wm] launch-name owner=1 path=/apps/STRIA.ELF name=stria via=appres armed=1
+:: STRIA: open path=/system/test-f/TEST.WEBM tracks=v:vp8 a:vorbis dur_ms=2744 size=320x240 bytes=219229 need_kib=1922 room_kib=61503 ::
+[audio] mix resample id=1 rate=44100->48000 ch=2 taps=32 table_ms=50 -> sinc
+[audio] mix sources=1 period_us=10000 underruns=0 master=100
+[audio] mix open id=1 name=ring3 pid=15 rate=44100 ch=2 bits=16 gain=256
+[audio] open pid=15 rate=44100 ch=2 bits=16 -> ok handle=1
+:: STRIA: audio handle=1 rate=44100 underruns=0 state=open ::
+[audio] mix sink=hda -> ok
+[audio] arm handle=1 eff_rate=48000 resampled=0 -> ok
+[audio] close handle=1 pid=15 name=ring3 reason=drained frames=121024 underruns=0
+[audio] mix sources=0 period_us=10000 underruns=0 master=100
+:: STRIA: reader path=/system/test-f/TEST.WEBM blocks=7 ms=282 ::
+:: STRIA: edl reel STRIAREL path=/system/test-f/STRIAREL.WEBM v=vp8 a=vorbis ::
+:: STRIA: open path=/system/test-f/STRIAEDL.EDL edl=1 tracks=v1a1 reels=1 dur_ms=800 size=320x240 rate=44100 need_kib=11914 room_kib=60729 ::
+[audio] mix resample id=2 rate=44100->48000 ch=2 taps=32 table_ms=58 -> sinc
+[audio] mix sources=1 period_us=10000 underruns=0 master=100
+[audio] mix open id=2 name=ring3 pid=15 rate=44100 ch=2 bits=16 gain=256
+[audio] open pid=15 rate=44100 ch=2 bits=16 -> ok handle=2
+:: STRIA: edl audio handle=2 rate=44100 state=open ::
+[audio] close handle=1 pid=0 reason=close frames=132000 underruns=9
+[audio] mix sink=hda -> ok
+[audio] arm handle=2 eff_rate=48000 resampled=0 -> ok
+[audio] close handle=2 pid=15 name=ring3 reason=drained frames=35280 underruns=0
+[audio] mix sources=0 period_us=10000 underruns=0 master=100
+:: STRIA: edl end shown=3 dropped=17 refusals=0 damaged=0 clock=audio ::
+:: STRIA: reader path=/system/test-f/STRIAREL.WEBM blocks=7 ms=332 ::
+:: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=2050 -> refused ::
+:: STRIA: edl reel STRIAREL path=/system/test-f/STRIAREL.WEBM v=vp8 a=vorbis ::
+:: STRIA: reader path=/system/test-f/STRIAREL.WEBM blocks=7 ms=178 ::
+:: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room need_kib=12250 room_kib=1024 ::
+:: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=320 room_kib=4 ::
+:: STRIA: reader path=/system/test-f/TEST.WAV blocks=1 ms=7 ::
+:: STRIA: sound leg WAV frames=12719 from_middle=6369 ::
+:: STRIA: reader path=/system/test-f/TEST.FLAC blocks=1 ms=10 ::
+:: STRIA: sound leg FLAC frames=12719 from_middle=6369 ::
+:: STRIA: reader path=/system/test-f/TEST.OPUS blocks=1 ms=6 ::
+:: STRIA: sound leg OPUS frames=13844 from_middle=6932 ::
+:: STRIA: reader path=/system/test-f/TEST.OGG blocks=1 ms=8 ::
+:: STRIA: sound leg OGG frames=15435 from_middle=7718 ::
+:: STRIA: reader path=/system/test-f/TEST.MP3 blocks=1 ms=8 ::
+:: STRIA: sound leg MP3 frames=11025 from_middle=5513 ::
+:: STRIA: reader path=/system/test-f/TEST.AAC blocks=1 ms=14 ::
+:: STRIA: sound leg AAC frames=14336 from_middle=7192 ::
+:: STRIA: reader path=/system/test-f/TEST.M4A blocks=1 ms=15 ::
+:: STRIA: sound leg M4A frames=12701 from_middle=6351 ::
+:: STRIA: reader path=/system/test-f/TEST.AIF blocks=6 ms=226 ::
+:: STRIA: sound leg AIF frames=45632 from_middle=22833 ::
+:: STRIA: end -> FAIL film=FAIL edl=FAIL edl_reason=face-write film_reason=pace frames=12 audio=ok drift_ms=927 film_gap_ms=267 film_underruns=0 film_shown=12/82 late_max_ms=1202 dropped=70 errs=0 clock=audio film_pic_ms=30/33 film_snd_ms=11 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=3/3 live_pcm=35280/35280 live_hash=same live_late_ms=0/354 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused sound=8/8 face=- save=- export=- edl_clock=audio window=960x540 edl_heap_peak_kib=4704 brk_kib=2136/4980/7392/7392/7392 live_kib=0/438/493/192/192 c_ms=26 ::
+[striaapp] pid=15 slot=0 entry=0x10000200000 clip=/system/test-f/TEST.WEBM sight_ms=185 spawn_ms=84 report_ms=13299 wait_ms=45000 kill=killed, row reaped tail=Some("FAIL film=FAIL edl=FAIL edl_reason=face-write film_reason=pace frames=12 audio=ok drift_ms=927 film_gap_ms=267 film_unde")
+:: STRIAAPP: reason=program-said-fail ::
+:: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=12 audio=ok drift_ms=927 -> FAIL ::
+:: TESTS: ran=1 pass=22 fail=2 failed=[stria] skipped=[] ::
+:: TESTS: sinkall -> NOT-FOUND :: no fixture registered by that name (`tests list` names them; a boot verdict is not a fixture) ::
+:: TESTS: ran=0 pass=0 fail=0 failed=[] skipped=[] ::
+:: TESTS: run playwav ::
+[audio] mix sources=1 period_us=10000 underruns=0 master=100
+[audio] mix open id=3 name=player rate=48000 ch=2 bits=16 gain=256
+[audio] close handle=2 pid=0 reason=close frames=38400 underruns=31
+[audio] mix sink=hda -> ok
+[audio] arm handle=3 eff_rate=48000 resampled=0 -> ok
+[audio] source=player sink=hda frames=96000 underruns=0
+[audio] mix sources=0 period_us=10000 underruns=0 master=100
+[play] done source=player sink=hda written=96000 played=96000 underruns=0 drained=1
+:: PLAYWAV: path=tone rate=48000 ch=2 bits=16 secs=2.0 under=0 -> PASS :: frames=96000 played=96000 done=1 ::
+:: TESTS: ran=1 pass=4 fail=0 failed=[] skipped=[] ::
