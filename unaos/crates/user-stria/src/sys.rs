@@ -334,12 +334,18 @@ fn path_act(path: &[u8], flags: u16, to: &[u8]) -> i64 {
 
 /// Remove the file at `path`.
 pub fn unlink(path: &[u8]) -> i64 {
-    path_act(path, una_abi::PATH_W_UNLINK, &[])
+    while_busy(|| path_act(path, una_abi::PATH_W_UNLINK, &[]))
 }
 
 /// Rename `from` to `to` (one native UnaFS volume, `to` absent: una-abi's `PATH_W_RENAME`; FAT answers -ENOTSUP).
 pub fn rename(from: &[u8], to: &[u8]) -> i64 {
-    path_act(from, una_abi::PATH_W_RENAME, to)
+    let mut asked = 0;
+    let r = while_busy(|| {
+        asked += 1;
+        path_act(from, una_abi::PATH_W_RENAME, to)
+    });
+    // refused as busy and done all the same: asked again, `from` is gone
+    if r == una_abi::ENOENT && asked > 1 && stat_size(to).is_ok() { 0 } else { r }
 }
 
 /// `path`'s attributes as SYS_ATTR_LIST's rows (`[key_len u16][key][value wire]`), or -errno (-ENOTSUP: a volume without
@@ -380,11 +386,25 @@ fn put(path: &[u8], at: u64, new: bool, data: &[u8]) -> Result<(), i64> {
         return Err(una_abi::ENOMEM);
     }
     req.resize(PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX, 0u8);
-    match vein_ring3::files::append(vein_ring3::files::Files::Path, path, at, new, data, &mut req) {
-        n if n < 0 => Err(n),
-        n if n as usize != data.len() => Err(una_abi::EIO),
-        _ => Ok(()),
+    write_at(path, at, new, data, &mut req)
+}
+
+/// `data` at `at` of `path` (`new`: made or emptied first, `at` 0), a request at a time through `req`; each is asked again
+/// while the disk is busy ([`while_busy`]): the same bytes at the same place, so a second ask changes nothing.
+pub fn write_at(path: &[u8], at: u64, new: bool, data: &[u8], req: &mut [u8]) -> Result<(), i64> {
+    let mut done = 0usize;
+    while done < data.len() || (new && done == 0 && data.is_empty()) {
+        let piece = &data[done..data.len().min(done + PATH_IO_MAX)];
+        match while_busy(|| vein_ring3::files::append(vein_ring3::files::Files::Path, path, at + done as u64, new && done == 0, piece, req)) {
+            n if n < 0 => return Err(n),
+            n if n as usize != piece.len() => return Err(una_abi::EIO),
+            _ => done += piece.len(),
+        }
+        if data.is_empty() {
+            break;
+        }
     }
+    Ok(())
 }
 
 /// The classic handle verbs: SYS_OPEN (read-only) + SYS_READ until short.

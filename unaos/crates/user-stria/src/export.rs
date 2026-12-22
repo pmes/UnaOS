@@ -44,13 +44,7 @@ pub struct File {
 
 impl File {
     fn put(&mut self, off: u64, bytes: &[u8], new: bool) -> Result<(), i64> {
-        let n = vein_ring3::files::append(vein_ring3::files::Files::Path, self.path.as_bytes(), off, new, bytes, &mut self.req.borrow_mut());
-        if n < 0 {
-            return Err(n);
-        }
-        if n as usize != bytes.len() {
-            return Err(una_abi::EIO);
-        }
+        crate::sys::write_at(self.path.as_bytes(), off, new, bytes, &mut self.req.borrow_mut())?;
         self.end = self.end.max(off + bytes.len() as u64);
         Ok(())
     }
