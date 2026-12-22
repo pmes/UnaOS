@@ -687,7 +687,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 "m6g-loader",
                 unaos_kernel::arch::syscall::m6g_loader,
                 0,
-                vcpu, 32 * 1024,
+                vcpu, 48 * 1024, // SR10335: 20,976 B with the mount table's calls followed left 6,016 of 32 KiB
             );
 
             // U4: the process model + per-process handle table — sys_spawn (returns a HANDLE) + sys_wait
