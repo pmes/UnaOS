@@ -2978,6 +2978,7 @@ pub fn unafsx86_selftest() {
         w(create), w(write), w(reread), w(owner), w(unlink),
         if pass { "PASS" } else { "FAIL" }
     );
+    #[cfg(target_arch = "x86_64")] // aarch64 runs it at the end of its own chain (`u7_launcher`)
     crate::arch::syscall::maskedbind_run(); // MASKEDBIND (SR10299)
 }
 
