@@ -41,3 +41,19 @@ Turn the power off and on to start again.
 UnaOS stopped.
 The kernel failed again while it was reporting a failure.
 Turn the power off and on to start again.
+
+== after the review: virt, UNAOS_GICV3=1 UNAOS_VIRT_TICK=1 ./arroyo test-arm 120, code c252e853d, rc=0, complete. The fixtures ran with all four cores at EL2
+[mmu] vttbr mpidr=0x1 was=0x0 now=0
+[mmu] vttbr mpidr=0x3 was=0x0 now=0
+(no such line from core 2 in the capture; its next line in the same function, `AP 2 online`, is there)
+[stack] emerg cpu=0 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=1 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=2 on_emerg=1 nested=1 regs=1 resumed=1
+[stack] emerg cpu=3 on_emerg=1 nested=1 regs=1 resumed=1
+:: STACKEMERG: cores=4 good=4 -> PASS ::
+[stack] pool slots=90 used=0 peak=6 unguarded=0 returned=1 blame=4/4
+:: STACKPOOL: placed=4/4 returned=4/4 unguarded_peak=0 -> PASS ::
+[mmu] vttbr mpidr=0x0 was=0x0 now=0
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12640 min_task=sec-probe of=16384 task=sec-probe -> PASS ::
+:: CAPSTONE COMPLETE — all 6 sync primitives verified in one boot ::
+Not run on this code: the Pi lane, `tests stackstop now` (the new sentences and the serial-only STACKS line), any Orin or bench Pi.
