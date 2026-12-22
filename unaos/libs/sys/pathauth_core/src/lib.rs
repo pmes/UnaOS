@@ -1643,3 +1643,64 @@ mod tests_b2 {
         assert!(home_unverified_gate(own_row, true).permitted());
     }
 }
+
+// QUARRYPRINCIPAL C10 (LEDGER SR10298) — what the person at the glass may change on a FAT volume.
+
+/// A FAT volume as the desktop meets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FatDesk {
+    /// The boot FAT, or the volume the accounts live on: only the person's own home.
+    System,
+    /// Another medium (a stick, a card, a second disk), and whether it is bound to THIS session.
+    Medium { mine: bool },
+}
+
+/// May the person `principal` change (or make) `vol_path` through the desktop's own surfaces? A FAT keeps no owner rows and
+/// its mount writes as the kernel only, so the desktop asks this first and then writes as the kernel. A program is never
+/// asked this: the path door and the descriptors keep their own postures. `exists`: the name is there now.
+pub fn desk_fat_write(vol: FatDesk, vol_path: &str, principal: &str, session: Option<&str>, row: Row, exists: bool) -> Verdict {
+    if !session_only(principal, session) {
+        return Verdict::Deny("not-the-session");
+    }
+    match vol {
+        FatDesk::System if exists => boot_fat_write(vol_path, principal, row, &[]),
+        FatDesk::System => boot_fat_create(vol_path, principal, &[]),
+        FatDesk::Medium { mine: false } => Verdict::Deny("card-not-mine"),
+        FatDesk::Medium { mine: true } => {
+            if vol_path.split('/').any(|c| c == "." || c == "..") {
+                return Verdict::Deny("doubt");
+            }
+            foreign_fat_read(vol_path, principal, session).unwrap_or(Verdict::Permit("card-own-session"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_desk_fat {
+    use super::*;
+
+    #[test]
+    fn the_person_writes_their_card_and_their_home_only() {
+        let (me, other) = ("user:ann#7", "user:bob#8");
+        let w = |v, p: &str, who: &str, s: Option<&str>, e| desk_fat_write(v, p, who, s, Row::None, e).permitted();
+        let mine = FatDesk::Medium { mine: true };
+        for e in [false, true] {
+            assert!(w(mine, "/DCIM/A.JPG", me, Some(me), e));
+            assert!(w(mine, "/HOME/bob/x", me, Some(me), e)); // another machine's name on a card: the session's, as reads are
+            assert!(!w(FatDesk::Medium { mine: false }, "/DCIM/A.JPG", me, Some(me), e));
+            assert!(!w(mine, "/HCRON/USERS.DAT", me, Some(me), e));
+            assert!(!w(mine, "/a/../HCRON/X", me, Some(me), e));
+            for v in [mine, FatDesk::System] {
+                assert!(!w(v, "/HOME/ann/x", me, None, e));
+                assert!(!w(v, "/HOME/ann/x", me, Some(other), e));
+                assert!(!w(v, "/HOME/ann/x", "anon", Some(me), e));
+            }
+            assert!(w(FatDesk::System, "/HOME/ANN/Desktop/x.png", me, Some(me), e));
+            for p in ["/HOME/bob/x", "/HOME/ann", "/KERNEL.ELF", "/APPS/VUG.ELF", "/HCRON/USERS.DAT", "/NEW.TXT", "/"] {
+                assert!(!w(FatDesk::System, p, me, Some(me), e), "{p}");
+            }
+        }
+        assert!(!desk_fat_write(FatDesk::System, "/HOME/ann/x", me, Some(me), Row::Refuses, true).permitted());
+        assert!(!desk_fat_write(FatDesk::System, "/HOME/ann/x", me, Some(me), Row::Unknown, true).permitted());
+    }
+}

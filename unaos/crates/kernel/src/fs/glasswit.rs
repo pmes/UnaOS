@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use crate::fs::users;
 #[allow(unused_imports)]
-use crate::fs::vfs::{AttrValue, MountTable, NodeKind, KERNEL_PRINCIPAL};
+use crate::fs::vfs::{VfsError, AttrValue, MountTable, NodeKind, KERNEL_PRINCIPAL};
 
 const A: &[u8] = b"gaa";
 const B: &[u8] = b"gab";
@@ -118,11 +118,19 @@ pub fn selftest() {
     screen(&mut t, &p);
     people(&mut t, &mt, root == "native", &p);
     lines(&mut t, &p);
+    if root != "native" {
+        fat_desk(&mut t, &mt, &p);
+    }
     captures(&mut t, &mt, root == "native", &p);
     exports(&mut t, &mt, root == "native", &p);
     crate::fs::pathauth::GLASSWIT_DOWN.store(false, core::sync::atomic::Ordering::Release);
     for d in ["/home/gaa", "/home/gab"] {
         clear_dir(&mt, d, 0);
+    }
+    if root != "native" {
+        for d in ["/home/gaa/Desktop", "/home/gaa", "/home/gab"] {
+            let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+        }
     }
     let cleaned = [A, B].iter().all(|n| users::delete_user(n).is_ok() && users::id_of(n).is_none());
     let pass = t.holes == 0 && t.served > 0 && cleaned;
@@ -350,6 +358,23 @@ fn lines(t: &mut Tally, p: &Pair) {
     });
     if ran.is_none() {
         t.skip("wire-job", "login");
+    }
+}
+
+/// The FAT lane keeps the accounts on the SD card and boots from another FAT volume, whose `/home` has no folder for a
+/// person of this run: make them (the capture and export legs write there), then `fat-desk`: the person writes their own
+/// home on a FAT root, and not another's, a system name, or the root.
+fn fat_desk(t: &mut Tally, mt: &MountTable, p: &Pair) {
+    use crate::fs::vfs::NodeKind::Dir;
+    for d in ["/home", "/home/gaa", "/home/gab"] {
+        let _ = mt.create(d, Dir, KERNEL_PRINCIPAL);
+    }
+    for (leg, f, own) in [("fat-desk-own", "/home/gaa/GADESK.TXT", true), ("fat-desk-other", "/home/gab/GADESK.TXT", false), ("fat-desk-root", "/GADESK.TXT", false), ("fat-desk-apps", "/APPS/GADESK.TXT", false)] {
+        let r = as_user(A, &p.pw, || crate::fs::pathauth::Actor::person().map_err(VfsError::from).and_then(|a| a.put_file(f, b"glassauth\n")));
+        let there = mt.stat(f).is_ok();
+        serial_println!("[glassauth] {} put={:?} there={}", leg, r, there);
+        t.probe(leg, &p.a, f, if there { "served" } else { "refused" }, own);
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
     }
 }
 

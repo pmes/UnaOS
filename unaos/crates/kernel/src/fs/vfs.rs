@@ -275,6 +275,13 @@ pub trait VfsBackend {
         Err(VfsError::Unsupported)
     }
 
+    /// QUARRYPRINCIPAL C10 (SR10298): asked only by a person's `pathauth::Actor`, never for a program: may this person change
+    /// (or make) `rel` on a volume whose mount writes as the kernel only (`pathauth_core::desk_fat_write`)? `false`:
+    /// [`authorize_write`](Self::authorize_write) alone answers.
+    fn desk_write(&self, _rel: &str, _principal: &str) -> bool {
+        false
+    }
+
     /// Create a new node (`NodeKind::File` or `NodeKind::Dir`) at `rel`. The
     /// parent directory must exist; the leaf must not (a backend may reject an
     /// existing name with [`VfsError::Backend`]). Returns the new node's stat.
@@ -1323,6 +1330,10 @@ fn fat_create_err(e: crate::fs::fat::FatError) -> VfsError {
 /// deliberately not consulted for writes). The direct callers reproduce the first check and not the
 /// second.
 impl VfsBackend for FatBackend {
+    fn desk_write(&self, rel: &str, principal: &str) -> bool {
+        self.desk_admits(rel, principal) // QUARRYPRINCIPAL C10 (SR10298)
+    }
+
     fn fat_slot(&self, rel: &str) -> Option<Result<FatSlot, VfsError>> { Some(self.fat_slot_of(rel)) } fn fat_pin_write(&self, rel: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> { self.fat_pin_write_of(rel, w) } fn volume_name(&self) -> &str { // PATHAUTH3 R2.6 (SR10269)
         &self.volume
     }
@@ -4653,5 +4664,38 @@ impl MountTable {
         }
         let _ = path;
         false
+    }
+}
+
+// QUARRYPRINCIPAL C10 (LEDGER SR10298) — the desktop's writes on a FAT volume, for a person (`pathauth::Actor::hand`).
+impl FatBackend {
+    /// `pathauth_core::desk_fat_write` with this volume's facts. A volume bound to no session is not the person's.
+    fn desk_admits(&self, rel: &str, principal: &str) -> bool {
+        let vol = self.on_volume(rel);
+        #[cfg(feature = "login")]
+        let store = !self.boot && crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs));
+        #[cfg(not(feature = "login"))]
+        let store = false;
+        let session = crate::fs::pathauth::session_principal();
+        let (kind, row, exists) = if self.boot || store {
+            let exists = match self.stat(rel) {
+                Ok(_) => true,
+                Err(VfsError::NoSuchPath) => false,
+                Err(_) => return false,
+            };
+            (pathauth_core::FatDesk::System, crate::fs::pathauth::owner_row(self.source, &vol, principal), exists)
+        } else {
+            let mine = matches!(self.bind_check(principal), Some(Ok(())));
+            (pathauth_core::FatDesk::Medium { mine }, pathauth_core::Row::None, true)
+        };
+        let v = pathauth_core::desk_fat_write(kind, &vol, principal, session.as_deref(), row, exists);
+        crate::fs::pathauth::home_gate(v, principal).permitted()
+    }
+}
+
+impl MountTable {
+    /// The volume's [`VfsBackend::desk_write`] at `path`.
+    pub fn desk_write(&self, path: &str, principal: &str) -> bool {
+        self.resolve(path).is_ok_and(|(b, rel)| b.desk_write(rel, principal))
     }
 }

@@ -2924,6 +2924,7 @@ pub fn glasswit_park() -> Result<(String, bool), String> {
         IN_FLIGHT.store(false, Ordering::Release);
         Err(why)
     };
+    set_rect(0, 0, 0, 0, 0); // the whole panel, whatever region a fixture asked for last
     let mut job = match begin_as(Actor::person()) {
         Ok(j) => j,
         Err(e) => return shut(e.sentence()),

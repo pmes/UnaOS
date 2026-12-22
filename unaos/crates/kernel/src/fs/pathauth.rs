@@ -939,49 +939,60 @@ impl Actor {
 
     // ── writes ──
 
+    /// The principal a change of `path` is made as. A FAT mount writes as the kernel only, so there the person's right is
+    /// asked first (`MountTable::desk_write`: their own home on the system volumes, a medium bound to their session) and
+    /// the write then goes out as the kernel; refused, or on any other volume, it is the person and the volume answers.
+    fn hand(&self, path: &str) -> &str {
+        if !self.is_kernel() && self.mt().desk_write(path, &self.who) {
+            return crate::fs::vfs::KERNEL_PRINCIPAL;
+        }
+        &self.who
+    }
+
     pub fn create(&self, path: &str, kind: crate::fs::vfs::NodeKind) -> Result<crate::fs::vfs::Stat, VfsError> {
         self.live(path)?;
-        self.mt().create(path, kind, &self.who)
+        self.mt().create(path, kind, self.hand(path))
     }
 
     pub fn write(&self, path: &str, off: u64, data: &[u8]) -> Result<usize, VfsError> {
         self.live(path)?;
-        self.mt().write(path, off, data, &self.who)
+        self.mt().write(path, off, data, self.hand(path))
     }
 
     pub fn write_all_at(&self, path: &str, off: u64, data: &[u8]) -> Result<usize, VfsError> {
         self.live(path)?;
-        self.mt().write_all_at(path, off, data, &self.who)
+        self.mt().write_all_at(path, off, data, self.hand(path))
     }
 
     pub fn put_file(&self, path: &str, data: &[u8]) -> Result<usize, VfsError> {
         self.live(path)?;
-        self.mt().put_file(path, data, &self.who)
+        self.mt().put_file(path, data, self.hand(path))
     }
 
     pub fn put_file_atomic(&self, path: &str, data: &[u8]) -> Result<bool, VfsError> {
         self.live(path)?;
-        self.mt().put_file_atomic(path, data, &self.who)
+        self.mt().put_file_atomic(path, data, self.hand(path))
     }
 
     pub fn truncate(&self, path: &str, size: u64) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt().truncate(path, size, &self.who)
+        self.mt().truncate(path, size, self.hand(path))
     }
 
     pub fn unlink(&self, path: &str) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt().unlink(path, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().unlink(path, self.hand(path)).map_err(|e| self.hide(path, e))
     }
 
     pub fn remove_dir(&self, path: &str) -> Result<(), VfsError> {
         self.live(path)?;
-        self.mt().remove_dir(path, &self.who).map_err(|e| self.hide(path, e))
+        self.mt().remove_dir(path, self.hand(path)).map_err(|e| self.hide(path, e))
     }
 
     pub fn rename(&self, from: &str, to: &str) -> Result<(), VfsError> {
         self.live(from)?;
-        self.mt().rename(from, to, &self.who).map_err(|e| self.hide(from, e))
+        let who = if self.hand(from) == self.hand(to) { self.hand(to) } else { &self.who };
+        self.mt().rename(from, to, who).map_err(|e| self.hide(from, e))
     }
 
     pub fn set_attr(&self, path: &str, key: &str, v: crate::fs::vfs::AttrValue) -> Result<(), VfsError> {
@@ -1001,7 +1012,12 @@ impl Actor {
 
     /// May the principal write `path` (an existing object: change it; an absent one: make it)?
     pub fn may_write(&self, path: &str) -> bool {
-        self.live(path).is_ok() && may_write_at(self.mt(), path, &self.who, Intent::Object)
+        if self.live(path).is_err() {
+            return false;
+        }
+        let dir = self.mt().stat(path).is_ok_and(|s| s.kind == crate::fs::vfs::NodeKind::Dir);
+        let at = if dir { alloc::format!("{}/-", path.trim_end_matches('/')) } else { alloc::string::String::from(path) };
+        (!self.is_kernel() && self.mt().desk_write(&at, &self.who)) || may_write_at(self.mt(), path, &self.who, Intent::Object)
     }
 
     // ── versions: the volume is resolved once, the object found, asked and used in one hold ──

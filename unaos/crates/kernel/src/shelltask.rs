@@ -616,7 +616,7 @@ mod imp {
     pub fn glasswit_lines() -> Result<[String; 4], &'static str> {
         let wait = |f: &dyn Fn() -> bool| {
             let t0 = crate::arch::ms();
-            while !f() && crate::arch::ms().saturating_sub(t0) < 8_000 {
+            while !f() && crate::arch::ms().saturating_sub(t0) < 25_000 {
                 crate::arch::sched::sleep_ms(2);
             }
             f()
