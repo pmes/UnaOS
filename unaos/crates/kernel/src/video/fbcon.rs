@@ -513,6 +513,7 @@ pub fn init(fb_addr: u64, fb_len: usize, info: FrameBufferInfo) {
     // (the window row, if any, is left to `wm`; nothing here can composite).
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     CONSOLE_WIN.store(wm::WIN_NONE, Ordering::Relaxed);
+    super::stopscreen::publish(fb_addr as usize, fb_len, info);
     crate::arch::without_interrupts(|| {
         let mut c = FBCON.lock();
         #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
@@ -2100,11 +2101,10 @@ pub fn panel_console_window_closed(id: wm::WinId) -> bool {
     unrouted
 }
 
-/// Repaint the screen as a panic backdrop (dark red) and home the cursor, so the panic message
-/// that follows is unmissable on hardware. Best-effort: `try_lock` to avoid hanging if the lock
-/// was held when the panic fired. Re-enables the serial mirror first (the GUI may have detached
-/// it) so the panic text that `serial_println!` emits next lands on this red backdrop.
-pub fn panic_screen() {
+/// The stop screen: take the glass from whoever had it and paint `what` happened in words a person reads (`stopscreen`),
+/// with `detail` below for whoever repairs it. What is printed after this goes to serial only. On x86 `wc`, `panicscreen`
+/// paints its own noted reason instead. The words need no lock; the console's route is dropped if its lock is free.
+pub fn panic_screen(what: core::fmt::Arguments, detail: core::fmt::Arguments) {
     // PANELOWN — the panic RECLAIMS the panel, stated before anything else is attempted: everything
     // below is best-effort on a dying machine (`FBCON.try_lock()`), so a capture reads the seizure
     // even from a boot whose backdrop never painted. One added statement, no lock held, no
@@ -2153,12 +2153,17 @@ pub fn panic_screen() {
                 c.fg = crate::video::theme::CONSOLE_BRIGHT;
                 c.col = 0;
                 c.row = 0;
-                // The panic backdrop covers the FULL panel even when the videocap lever caps the
-                // text viewport (the message itself renders within the capped viewport).
-                c.full_fb().fill_screen(PANIC_BG);
-                c.full_fb().flush_all(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] super::panicscreen::draw_panic(c.full_fb()); // PANICSCREEN (B406): the one plain screen over the fill
             }
         }
+    });
+    crate::arch::without_interrupts(|| {
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+        {
+            let _ = (what, detail);
+            super::panicscreen::draw_panic(&super::stopscreen::panel());
+        }
+        #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+        super::stopscreen::stop(what, detail);
     });
 }
 
@@ -3609,6 +3614,9 @@ pub fn detach_bare() {
 
 /// `_print`'s first gate: the GUI holds fbcon off — except a bare-detached console that is routed into a window.
 fn gui_held() -> bool {
+    if super::stopscreen::up() {
+        return true;
+    }
     if !GUI_ACTIVE.load(Ordering::Relaxed) {
         return false;
     }

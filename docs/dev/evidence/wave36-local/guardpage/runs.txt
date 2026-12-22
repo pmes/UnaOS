@@ -57,3 +57,12 @@ Turn the power off and on to start again.
 :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12640 min_task=sec-probe of=16384 task=sec-probe -> PASS ::
 :: CAPSTONE COMPLETE — all 6 sync primitives verified in one boot ::
 Not run on this code: the Pi lane, `tests stackstop now` (the new sentences and the serial-only STACKS line), any Orin or bench Pi.
+
+== Pi, ./arroyo kernel8-test 300, code 4083d7ea7 (before the exec-serialloss merge): full wall, rc=1, 127/131 required, 15 forbidden.
+STACKEMERG, STACKPOOL and :: STACKS: PASS. Reds: K3-mount, chrome-truth, VERDICTS, HELPVERB, VOLUMES, TESTF, ROOTDISK, ROOTDISK2, and the wc-k rollup line that is also missing on exec-stackfix.
+
+== Pi, typed `tests stackstop now` (100 s wall, no spec), the new stop screen, merge 44d8575e9 plus the stop screen change: 640x480 and 1920x1200.
+The glass at the stop: stopscreen-640x480.png, stopscreen-1920x1200.png. via=test: no real overrun. From the 1920x1200 run:
+[stack] OVERFLOW task=render:74 stack=0xd76e00..0xd7ee00 size=32768 fault=0xd75ff8 pc=0x12e9fc depth=36360 via=test cpu=1 stopped=3/3 -> machine stopped
+[stack] EMERGENCY SPENT cpu=1 sp=0xc0a200 stack=0xc0a000..0xc0e000 pc=0x12f924 fault=0xa03ff0 esr=0xf2005e02 stopped=3/3 -> machine stopped
+Not seen on a panel: the panic and x86 fault screens with their detail line, the x86 `wc` screen with its countdown, GUARD HIT, 2880x1800, any Orin or bench Pi.

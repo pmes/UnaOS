@@ -65,11 +65,17 @@ extern "C" fn aarch64_emergency_spent(sp: u64) -> ! {
     let (stopped, of) = stop_others();
     let (lo, hi) = emergency_span(cpu);
     serial_println!("[stack] EMERGENCY SPENT cpu={} sp={:#x} stack={:#x}..{:#x} pc={:#x} fault={:#x} esr={:#x} stopped={}/{} -> machine stopped", cpu, sp, lo, hi, elr, far, esr, stopped, of);
-    crate::video::fbcon::panic_screen();
-    serial_println!("UnaOS stopped.");
-    serial_println!("The kernel failed while it was handling another failure.");
-    serial_println!("Turn the power off and on to start again.");
+    screen(format_args!("The kernel failed while it was handling another failure."));
     halt()
+}
+
+/// The words on the glass, and the same words on serial (`boot-leg.sh` looks for the first).
+fn screen(what: core::fmt::Arguments) {
+    use crate::video::stopscreen::{HEAD, RESTART};
+    crate::video::fbcon::panic_screen(what, format_args!(""));
+    serial_println!("{}", HEAD);
+    serial_println!("{}", what);
+    serial_println!("{}", RESTART);
 }
 
 // ── The pool ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -361,17 +367,11 @@ fn stop_for((name, id, lo, hi): (&'static str, u64, u64, u64), pc: u64, far: u64
     let (stopped, of) = stop_others();
     if !ran_out(lo, hi, sp) {
         serial_println!("[stack] GUARD HIT slot={}:{} fault={:#x} pc={:#x} sp={:#x} via={} cpu={} stopped={}/{} -> machine stopped", name, id, far, pc, sp, via, cpu_now(), stopped, of);
-        crate::video::fbcon::panic_screen();
-        serial_println!("UnaOS stopped.");
-        serial_println!("The kernel reached into memory it must not use.");
-        serial_println!("Turn the power off and on to start again.");
+        screen(format_args!("The kernel reached into memory it must not use."));
         return;
     }
     serial_println!("[stack] OVERFLOW task={}:{} stack={:#x}..{:#x} size={} fault={:#x} pc={:#x} depth={} via={} cpu={} stopped={}/{} -> machine stopped", name, id, lo, hi, hi - lo, far, pc, hi.wrapping_sub(far), via, cpu_now(), stopped, of);
-    crate::video::fbcon::panic_screen();
-    serial_println!("UnaOS stopped.");
-    serial_println!("The kernel task \"{}\" ran past the end of its stack.", name);
-    serial_println!("Turn the power off and on to start again.");
+    screen(format_args!("The kernel task \"{}\" ran past the end of its stack.", name));
     // Last, and on serial only (`stacks::out`). It takes a lock the task may have died holding; the screen is up by then.
     crate::stacks::breached(name, id, (hi - lo) as usize, 3);
 }

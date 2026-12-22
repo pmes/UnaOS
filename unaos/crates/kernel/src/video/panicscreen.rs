@@ -7,8 +7,8 @@
 //! glass at its own death — no handler can run here, so the kernel is the only owner there can be.
 //!
 //! * ONE PLAIN SCREEN. `fbcon::panic_screen` (every fatal path's first glass act) calls [`seal`] and then
-//!   [`draw`]: the panel's dark neutral (`PANEL_BG`), `UnaOS stopped.` and `It will restart in 10 s.` in large
-//!   type, the one-line reason and its file:line in small type below. SEALED, `fbcon::_print` paints nothing
+//!   [`draw`]: the panel's dark neutral (`PANEL_BG`), `UnaOS stopped.`, `It will restart in 10 s.`, then the
+//!   one-line reason and its file:line in a dimmer ink, laid out by `stopscreen`. SEALED, `fbcon::_print` paints nothing
 //!   more — the panic text and the other cores' rollups go to the serial wire only — and the panicking core's
 //!   lines are CAPTURED ([`capture`]) for the log.
 //! * THE LOG. [`finish`] (in place of `hlt_loop` on every fatal path) writes the captured text and the last
@@ -38,9 +38,6 @@ const LOG_EXT: &str = "txt";
 /// The DIALOG's title (its `Show log` answer is routed back here by title).
 pub const DLG_TITLE: &[u8] = b"Last session";
 
-const BG: u32 = super::PANEL_BG;
-const INK: u32 = super::theme::PANIC_INK;
-const INK_SMALL: u32 = super::theme::PANIC_INK_SMALL;
 const TEXT_CAP: usize = 16 * 1024;
 const TAIL_CAP: usize = 64 * 1024;
 const FILE_CAP: usize = TEXT_CAP + TAIL_CAP + 1024;
@@ -171,37 +168,7 @@ pub fn draw_panic(fb: &FrameBuffer) { let fb = &super::zoom::panic_glass(*fb); /
     draw(fb, REASON.get(), AT.get(), if HOLD { None } else { Some(COUNTDOWN_S) });
 }
 
-// ── the painter (bitmap atlas only: no font cache, no lock, no heap) ─────────────────────────────────
-
-fn glyphs(fb: &FrameBuffer, s: &[u8], x: usize, y: usize, k: usize, ink: u32, bold: bool) {
-    use super::font;
-    let cw = font::CELL_W * k;
-    for (i, &ch) in s.iter().enumerate() {
-        let cx = x + i * cw;
-        if cx + cw > fb.width() {
-            break;
-        }
-        for (ry, row) in font::glyph(ch, bold, font::Face::Body).iter().enumerate() {
-            for (rx, &a) in row.iter().enumerate() {
-                if a == 0 {
-                    continue;
-                }
-                let c = font::blend(BG, ink, a);
-                for dy in 0..k {
-                    for dx in 0..k {
-                        fb.put_pixel(cx + rx * k + dx, y + ry * k + dy, c);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn centred(fb: &FrameBuffer, s: &[u8], y: usize, k: usize, ink: u32, bold: bool) {
-    let w = s.len() * super::font::CELL_W * k;
-    let x = fb.width().saturating_sub(w) / 2;
-    glyphs(fb, s, x, y, k, ink, bold);
-}
+// ── the words (`stopscreen` lays them out: no font cache, no lock, no heap) ─────────────────────────
 
 /// The countdown line: `It will restart in <s> s.` (`None`: the bench hold's words).
 fn count_line(out: &mut [u8; 64], secs: Option<u32>) -> usize {
@@ -216,8 +183,9 @@ fn count_line(out: &mut [u8; 64], secs: Option<u32>) -> usize {
             }
             out[n] = b'0' + (s % 10) as u8;
             n += 1;
-            out[n..n + 4].copy_from_slice(b" s. ");
-            n + 4
+            out[n..n + 3].copy_from_slice(b" s.");
+            out[n + 3..].fill(b' ');
+            b.len() + 5 // the same length for 10 and for 9: the block stays where it is
         }
         None => {
             let h: &[u8] = b"Held for the bench: press the power button.";
@@ -227,52 +195,22 @@ fn count_line(out: &mut [u8; 64], secs: Option<u32>) -> usize {
     }
 }
 
-fn scales(fb: &FrameBuffer) -> (usize, usize) {
-    let big = (fb.width() / 640).clamp(2, 5);
-    let small = (fb.width() / 1600).clamp(1, 2);
-    (big, small)
-}
-
-fn line_y(fb: &FrameBuffer, row: usize) -> usize {
-    let (big, small) = scales(fb);
-    let ch = super::font::CELL_H;
-    let top = fb.height() * 2 / 5;
-    match row {
-        0 => top,
-        1 => top + ch * big * 3 / 2,
-        2 => top + ch * big * 3 + ch * small,
-        _ => top + ch * big * 3 + ch * small * 5 / 2,
-    }
-}
-
-/// The whole screen: background, headline, countdown, reason and where.
-pub fn draw(fb: &FrameBuffer, reason: &[u8], at: &[u8], secs: Option<u32>) {
-    if !fb.is_ready() {
-        return;
-    }
-    let (big, small) = scales(fb);
-    fb.fill_screen(BG);
-    centred(fb, b"UnaOS stopped.", line_y(fb, 0), big, INK, true);
+/// The whole screen (headline, countdown, reason and where), or with `only` that paragraph of it.
+fn paint(fb: &FrameBuffer, reason: &[u8], at: &[u8], secs: Option<u32>, only: Option<usize>) {
     let mut l = [0u8; 64];
     let n = count_line(&mut l, secs);
-    centred(fb, &l[..n], line_y(fb, 1), big, INK, false);
-    centred(fb, reason, line_y(fb, 2), small, INK_SMALL, false);
-    centred(fb, at, line_y(fb, 3), small, INK_SMALL, false);
-    fb.flush_all();
+    super::stopscreen::block(fb, &[super::stopscreen::HEAD.as_bytes(), &l[..n], reason, at], 2, only);
+}
+
+pub fn draw(fb: &FrameBuffer, reason: &[u8], at: &[u8], secs: Option<u32>) {
+    paint(fb, reason, at, secs, None);
 }
 
 /// Repaint the countdown line alone (the rest of the screen holds still).
 fn draw_count(secs: u32) {
     let Some(g) = PANEL.try_lock() else { return };
     let Some(fb) = *g else { return };
-    let (big, _) = scales(&fb);
-    let y = line_y(&fb, 1);
-    let h = super::font::CELL_H * big;
-    fb.fill_rect(0, y, fb.width(), h, BG);
-    let mut l = [0u8; 64];
-    let n = count_line(&mut l, Some(secs));
-    centred(&fb, &l[..n], y, big, INK, false);
-    fb.flush_rect(0, y, fb.width(), h);
+    paint(&fb, REASON.get(), AT.get(), Some(secs), Some(1));
 }
 
 // ── the terminal: log, countdown, restart ─────────────────────────────────────────────────────────

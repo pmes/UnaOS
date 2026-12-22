@@ -524,12 +524,9 @@ extern "x86-interrupt" fn page_fault_handler(
     // atomic store — no lock, never cleared, idempotent — so it is safe from this context and
     // re-entrant (a fault inside the drain re-enters it harmlessly). See review-m3b-draft.md §5/C2.
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::panicscreen::note_fault("page fault in the kernel", stack_frame.instruction_pointer.as_u64(), cr2); crate::serial_ring::enter_panic_mode(); // PANICSCREEN (B406): the reason line, first
-    // FBCON-PACE F1: un-route the console BEFORE printing. These terminals never panic, so
-    // neither of panic's two mirrors fires, and a routed console would HOLD every line after
-    // the first (pace gate) on a machine about to hlt forever — fault name on the glass,
-    // fault details lost. panic_screen() clears the route and arms the panic mirror, so the
-    // diagnostics below reach the panel directly, compositor-free and lock-free.
-    crate::video::fbcon::panic_screen();
+    // FBCON-PACE F1: these terminals never panic, so the stop screen is painted here, compositor-free and lock-free,
+    // with the fault's name and addresses on it. The diagnostics below go to serial only.
+    crate::video::fbcon::panic_screen(format_args!("{}", crate::video::stopscreen::ERROR), format_args!("page fault in the kernel, rip={:#x} addr={:#x}", stack_frame.instruction_pointer.as_u64(), cr2));
     serial_println!("EXCEPTION: PAGE FAULT");
     serial_println!("Accessed Address: {:#x}", cr2);
     serial_println!("Error Code: {:?}", error_code);
@@ -548,7 +545,7 @@ extern "x86-interrupt" fn general_protection_fault_handler(
         }
     }
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::panicscreen::note_fault("general protection fault in the kernel", stack_frame.instruction_pointer.as_u64(), 0); crate::serial_ring::enter_panic_mode(); // PFWIRE — drain the fault to serial; see page_fault_handler. PANICSCREEN (B406): the reason line, first
-    crate::video::fbcon::panic_screen(); // FBCON-PACE F1 — see page_fault_handler.
+    crate::video::fbcon::panic_screen(format_args!("{}", crate::video::stopscreen::ERROR), format_args!("general protection fault in the kernel, rip={:#x}", stack_frame.instruction_pointer.as_u64())); // FBCON-PACE F1 — see page_fault_handler.
     serial_println!("EXCEPTION: GENERAL PROTECTION FAULT");
     serial_println!("Error Code: {:?}", error_code);
     serial_println!("{:#?}", stack_frame);
@@ -559,7 +556,7 @@ extern "x86-interrupt" fn general_protection_fault_handler(
 /// error-code / no-error-code handler below stays a two-line dispatcher.
 fn fatal_fault(what: &str, vec: u8, err: u64, stack_frame: &InterruptStackFrame) -> ! {
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::panicscreen::note_fault(what, stack_frame.instruction_pointer.as_u64(), 0); crate::serial_ring::enter_panic_mode(); // PFWIRE — drain the fault to serial; see page_fault_handler. PANICSCREEN (B406): the reason line, first
-    crate::video::fbcon::panic_screen(); // FBCON-PACE F1 — see page_fault_handler.
+    crate::video::fbcon::panic_screen(format_args!("{}", crate::video::stopscreen::ERROR), format_args!("{}, rip={:#x}", what, stack_frame.instruction_pointer.as_u64())); // FBCON-PACE F1 — see page_fault_handler.
     serial_println!("EXCEPTION: {} (vec={}, err={:#x})", what, vec, err);
     serial_println!("{:#?}", stack_frame);
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::panicscreen::finish(); #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] crate::hlt_loop(); // PANICSCREEN (B406)
@@ -681,7 +678,7 @@ extern "x86-interrupt" fn machine_check_handler(stack_frame: InterruptStackFrame
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::panicscreen::note_fault("machine check", stack_frame.instruction_pointer.as_u64(), 0); crate::serial_ring::enter_panic_mode(); // PANICSCREEN (B406): the reason line, first
     // FBCON-PACE F1 (see page_fault_handler). GS-free contract preserved: panic_screen touches
     // only fbcon statics, no GS-relative access.
-    crate::video::fbcon::panic_screen();
+    crate::video::fbcon::panic_screen(format_args!("{}", crate::video::stopscreen::ERROR), format_args!("machine check, rip={:#x}", stack_frame.instruction_pointer.as_u64()));
     serial_println!("EXCEPTION: MACHINE CHECK (#MC, vec={})", VEC_MC);
     serial_println!("{:#?}", stack_frame);
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::panicscreen::finish(); #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] crate::hlt_loop(); // PANICSCREEN (B406)
