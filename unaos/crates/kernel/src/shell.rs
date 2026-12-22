@@ -6335,7 +6335,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
             // rules. Armed AFTER the burst so the census lines above describe the fleet alone.
             #[cfg(target_arch = "aarch64")]
             if fatw {
-                crate::arch::sched::spawn_auto("stormfatw", storm_fat_writer, 0);
+                crate::arch::sched::spawn_stack("stormfatw", storm_fat_writer, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::DEEP_STACK_SIZE); // SR10335: 16,432 B by direct calls
                 console.println("storm: fat writer armed — watch :: STORM: fatw lines on serial");
             }
             // STORM-X86: `fat` is PARSED on x86 and then REFUSED OUT LOUD. It is not silently

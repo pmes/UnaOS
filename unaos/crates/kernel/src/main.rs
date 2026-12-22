@@ -7441,7 +7441,7 @@ fn desktop_firmware_activate_maybe() -> bool {
 /// `[u7stk] at=render:pass` probe on the `[sched6]` cadence: when a future arc deepens a render pass
 /// the headroom shrinks on the wire, on the gate, before it shrinks on metal.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
-const RENDER_STACK_SIZE: usize = 32 * 1024;
+const RENDER_STACK_SIZE: usize = unaos_kernel::arch::sched::PASS_STACK_SIZE; // PRINTSTACK (SR10335): this task runs window passes
 
 /// SHELLUP — the render task's pass counter, bumped once per `GUI_CHANNEL.recv()` pass. The census
 /// reads it from ANOTHER core to decide whether the render task is still a tenant; a local could not
@@ -7698,7 +7698,7 @@ fn shellup_census_maybe() {
 /// charges every kernel task in the system for one path's frame. Cost here is 16 KiB of heap each,
 /// for two tasks, once.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
-const PUMP_PATH_STACK_SIZE: usize = 32 * 1024;
+const PUMP_PATH_STACK_SIZE: usize = unaos_kernel::arch::sched::PASS_STACK_SIZE; // PRINTSTACK (SR10335): these tasks run window passes
 
 /// STACKPOOL — the `[u7stk] at=pumppath:pass` witness, rate-limited to ~5 s. Called from the tail of
 /// `pump_usb_into_gui`, i.e. from BOTH tasks `PUMP_PATH_STACK_SIZE` sizes, which is the point: on
@@ -8775,7 +8775,7 @@ fn tegra_render_arm() -> bool {
     // tegra. The `[u7stk]` gauge SATURATES (`hw=len headroom=0` is a lower bound, never a depth), so
     // the flight's reading says "at least 16 KiB", not "16 KiB" — 32 KiB is the next power of two,
     // and the next `[u7stk]` line is what says whether it fits.
-    const RENDER_STACK_SIZE: usize = 32 * 1024;
+    const RENDER_STACK_SIZE: usize = unaos_kernel::arch::sched::PASS_STACK_SIZE; // PRINTSTACK (SR10335): this task runs window passes
     let tid = unaos_kernel::arch::sched::spawn_stack(
         "orin-render",
         orin_render_service,

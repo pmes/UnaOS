@@ -7820,7 +7820,7 @@ const EXEC_CLOSED_STATUS: i32 = i32::MIN + 1;
 /// showed metal adds ~5.5 KiB of xHCI/fbcon subtree under chains QEMU never takes. 2x the blanket
 /// clears the measured (saturated) 16.4+ KiB with metal margin — the same figure the u7-launch and
 /// input tasks were sized to from their own converging lower bounds.
-const RUN_IMAGE_KSTACK_SIZE: usize = 32 * 1024;
+const RUN_IMAGE_KSTACK_SIZE: usize = 48 * 1024; // PRINTSTACK (SR10335): as `sched::EL0_KSTACK_SIZE`
 
 /// EXEC-1: load an already-read program IMAGE (flat or ELF64) into a fresh EL0 slot, run it to completion
 /// on THIS core, and return its exit status. The synchronous shell `run <path>` entry: the EL1/ASID-0 panel

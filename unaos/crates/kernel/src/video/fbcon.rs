@@ -3989,11 +3989,19 @@ pub fn glass_start(cpu: usize) {
     crate::arch::sched::spawn_stack("glass", glass_task, 0, cpu, crate::arch::sched::PRIO_NORMAL, GLASS_STACK_SIZE);
 }
 
+/// Is the `glass` task running?
+#[cfg(target_arch = "aarch64")]
+pub(super) fn glass_live() -> bool {
+    GLASS_LIVE.load(Ordering::Acquire)
+}
+
 fn glass_task(_: usize) {
     GLASS_LIVE.store(true, Ordering::Release);
     loop {
         glass_draw();
         console_service(); // the rows a paced present still owes
+        #[cfg(target_arch = "aarch64")]
+        super::wm::composite_owed();
         #[cfg(target_arch = "x86_64")]
         crate::arch::sched::sleep_ms(16);
         #[cfg(target_arch = "aarch64")]

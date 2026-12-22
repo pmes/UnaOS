@@ -864,7 +864,7 @@ fn veil_login_rebuild_defer() -> bool {
     #[cfg(target_arch = "aarch64")]
     {
         if prev as u32 == LV_RB_IDLE {
-            let _ = crate::arch::sched::spawn("veil-rebuild", veil_rebuild_task, 0, cpu);
+            let _ = crate::arch::sched::spawn_stack("veil-rebuild", veil_rebuild_task, 0, cpu, crate::arch::sched::DEEP_STACK_SIZE); // SR10335
         }
     }
     let _ = prev;

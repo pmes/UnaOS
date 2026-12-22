@@ -3742,6 +3742,10 @@ pub fn spawn(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) -> u6
 /// (`stacks::FLOOR`), which 16 KiB does not hold. The worst of them leaves 13392 B here (24 KiB left 5200, under the floor).
 pub const DEEP_STACK_SIZE: usize = 32 * 1024;
 
+/// PRINTSTACK (LEDGER SR10335) — 64 KiB, for a task that runs window passes on its own stack: `wm::composite` runs in
+/// place only with 32 KiB left below its caller (`wm::PASS_ROOM`), else the `glass` task runs it.
+pub const PASS_STACK_SIZE: usize = 64 * 1024;
+
 /// U7STK — like `spawn`, but with a caller-sized kernel stack instead of the blanket
 /// [`TASK_STACK_SIZE`]. For the ONE task whose measured high-water does not fit 16 KiB: the fixture
 /// cascade's `u7-launch`, whose entry (`syscall::u7_launcher`) is a straight-line chain of ~47
@@ -3815,7 +3819,7 @@ pub fn spawn_user(name: &'static str, user_entry: u64, user_sp: u64, cpu: usize)
 /// with the trait calls and the vector counted 25552 B, so 7216 B left. A syscall never BINDS the volume
 /// (`fs::unafs::BIND_STACK`, MASKEDBIND SR10299); the reload it may run instead needs 22400 B and its own two frames. On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
 #[cfg(feature = "aarch64_el0")]
-const EL0_KSTACK_SIZE: usize = 32 * 1024;
+const EL0_KSTACK_SIZE: usize = 48 * 1024; // PRINTSTACK (SR10335): 32 KiB for the pass a present runs in place (`wm::PASS_ROOM`), 16 for the syscall above it
 
 /// Like `spawn_user`, but the task runs in its OWN per-task address space (M6d): `user_ttbr0` is the
 /// slot root `slot_l1_pa | (asid << 48)` from `boot::slot_ttbr0`. `dispatch_next` installs it on

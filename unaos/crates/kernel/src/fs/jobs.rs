@@ -930,7 +930,7 @@ fn spawn_scan(cpu: usize) {
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 fn spawn_scan(cpu: usize) {
-    let _ = crate::arch::sched::spawn("jobs-scan", worker, 0, cpu);
+    let _ = crate::arch::sched::spawn_stack("jobs-scan", worker, 0, cpu, crate::arch::sched::DEEP_STACK_SIZE); // SR10335
 }
 
 /// JOBS-INLINE-ARM: the worker's nap of about `ms`.
