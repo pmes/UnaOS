@@ -119,14 +119,19 @@ pub fn selftest() {
         Ok(uid) => {
             if root == "native" {
                 #[cfg(feature = "unafs")]
-                native_seal(&mt, &mut t, uid);
+                {
+                    native_seal(&mt, &mut t, uid);
+                    native_trees(&mt, &mut t);
+                    native_deluser(&mt, &mut t);
+                }
             }
-            trash_deep(&mt, &mut t);
+            trash_gone(&mt, &mut t);
             if root != "native" {
                 fat_record(&mut t, uid);
             }
             match admin_open(&mut t) {
                 Some(pw) => {
+                    trash_deep(&mt, &mut t);
                     if root == "native" {
                         #[cfg(feature = "unafs")]
                         native_restore(&mt, &mut t, uid, &pw);
@@ -240,12 +245,8 @@ fn fat_deluser(t: &mut Tally, uid: u32) {
 /// Fault 5: a folder 20 levels deep in a Trash is emptied, with everything in it. The folder is laid in the Trash itself
 /// (a FAT moves no folder there yet).
 fn trash_deep(mt: &MountTable, t: &mut Tally) {
-    if crate::fs::pathauth::session_principal().is_some() {
-        serial_println!("[heldhome] trash skip (a session is open: the Trash acts as that person)");
-        return;
-    }
-    let made = crate::fs::users::ensure_home(USER.as_bytes()).is_ok();
-    let home = home_path(mt, USER);
+    let made = crate::fs::users::ensure_home(ADM.as_bytes()).is_ok(); // the person logged in: the Trash acts as they
+    let home = home_path(mt, ADM);
     let td = trash_core::trash_dir(&home);
     let mut ok = made && mt.create(&td, NodeKind::Dir, K).is_ok();
     let top = alloc::format!("{}/DEEP", td);
@@ -258,6 +259,115 @@ fn trash_deep(mt: &MountTable, t: &mut Tally) {
     let gone = mt.stat(&top).is_err();
     t.leg("trash", ok && r == Ok(1) && gone, 0, &alloc::format!("depth=20 laid={} emptied={:?} gone={}", ok, r, gone));
     sweep(mt, &td);
+}
+
+/// Review 8: with nobody logged in, the Trash does nothing (it acted as the kernel).
+fn trash_gone(mt: &MountTable, t: &mut Tally) {
+    let made = crate::fs::users::ensure_home(USER.as_bytes()).is_ok();
+    let home = home_path(mt, USER);
+    let td = trash_core::trash_dir(&home);
+    let f = alloc::format!("{}/LEFT.TXT", td);
+    let laid = made && !users::root_session() && mt.create(&td, NodeKind::Dir, K).is_ok() && mt.put_file(&f, b"x", K).is_ok();
+    let r = trash_core::empty(&mut crate::fs::trash::Mt::new(crate::shell::vfs_mount_table()), &home);
+    let there = mt.stat(&f).is_ok();
+    t.leg("trash-gone", laid && r.is_err() && there, 1, &alloc::format!("laid={} session=none emptied={:?} file={}", laid, r, if there { "stays" } else { "GONE" }));
+    sweep(mt, &td);
+}
+
+/// Review 4: a kernel tree an earlier kernel held aside with no seal is read by everyone until the boot's pass.
+#[cfg(feature = "unafs")]
+fn native_trees(mt: &MountTable, t: &mut Tally) {
+    let d = "/.held-heldwt-0";
+    let f = alloc::format!("{}/open.txt", d);
+    let laid = mt.create(d, NodeKind::Dir, K).is_ok() && mt.remove_attr(d, "owner", K).map_or(true, |_| true) && mt.put_file(&f, b"open", K).is_ok();
+    let before = reads(&f, STRANGER);
+    crate::fs::pathauth::seal_held_trees(mt);
+    let (got, no) = opened(&[f], &["anon", STRANGER]);
+    t.leg("trees", laid && before && got == 0, no, &alloc::format!("laid={} before={} other_read={}", laid, if before { "open" } else { "closed" }, if got == 0 { "refused" } else { "SERVED" }));
+    sweep(mt, d);
+}
+
+/// Review 6: a home with no owner row is closed when its account is deleted, not when somebody gives it back.
+#[cfg(feature = "unafs")]
+fn native_deluser(mt: &MountTable, t: &mut Tally) {
+    let made = users::create_user_unset(OLD.as_bytes()).is_ok() && users::ensure_home(OLD.as_bytes()).is_ok();
+    let home = alloc::format!("/home/{}", OLD);
+    let laid = made && mt.put_file(&alloc::format!("{}/open.txt", home), b"open", K).is_ok() && mt.remove_attr(&home, "owner", K).is_ok();
+    let before = reads(&alloc::format!("{}/open.txt", home), STRANGER);
+    let gone = users::delete_user(OLD.as_bytes()).is_ok();
+    let words = users::deleted_home_words();
+    let held = mt.read_dir("/home").unwrap_or_default().into_iter().map(|e| e.name).find(|n| n.starts_with(&alloc::format!(".held-{}-", OLD)));
+    let at = held.as_ref().map_or(home.clone(), |h| alloc::format!("/home/{}", h));
+    let f = alloc::format!("{}/open.txt", at);
+    let kept = mt.stat(&f).is_ok();
+    let (got, no) = opened(&[f], &["anon", STRANGER]);
+    let ok = laid && before && gone && held.is_some() && kept && got == 0 && words == pathauth_core::HOME_WAS_SET_ASIDE;
+    t.leg("deluser-open", ok, no, &alloc::format!("before={} after={} files_kept={} said=\"{}\"", if before { "open" } else { "closed" }, if got == 0 { "refused" } else { "SERVED" }, kept, words));
+    sweep(mt, &at);
+}
+
+/// Review 2: a search that walks (every FAT root; a native one until its index is ready) shows the person logged in
+/// their own files and nothing of the kept folder `leaf` or of another person's home.
+fn search_leg(mt: &MountTable, t: &mut Tally) {
+    let own = home_path(mt, ADM);
+    let base = String::from(own.rsplit_once('/').map_or("/", |x| x.0));
+    let mine = alloc::format!("{}/HWOWN.TXT", own);
+    let theirs = alloc::format!("{}/HWOWN2.TXT", home_path(mt, USER));
+    let laid = mt.put_file(&mine, b"m", K).is_ok() && users::ensure_home(USER.as_bytes()).is_ok() && mt.put_file(&theirs, b"t", K).is_ok();
+    let kept = kept_named(OLD).map(|k| alloc::format!("{}/{}", base, k.leaf));
+    let who = crate::fs::search::asker();
+    let count = |v: &[String]| {
+        let own = v.iter().any(|p| p.eq_ignore_ascii_case(&mine));
+        (own, v.iter().filter(|p| kept.as_ref().is_some_and(|k| p.starts_with(k.as_str())) || p.eq_ignore_ascii_case(&theirs)).count())
+    };
+    let roots = [base.clone()];
+    let walk: Vec<String> = crate::fs::search::snapshot_from(&roots, crate::fs::search::SNAP_BUDGET, &who).hits.into_iter().map(|h| h.path).collect();
+    let (own1, bad1) = count(&walk);
+    #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    let quarry = Some(count(&crate::video::quarry::toolbar::heldwit_walk(&base, "TXT", &who)));
+    #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
+    let quarry: Option<(bool, usize)> = None;
+    let t0 = crate::arch::ms();
+    let whole = crate::fs::search::snapshot(crate::fs::search::SNAP_BUDGET);
+    let ms = crate::arch::ms().saturating_sub(t0);
+    let ok = laid && kept.is_some() && own1 && bad1 == 0 && quarry.map_or(true, |q| q.0 && q.1 == 0);
+    let word = |q: (bool, usize)| alloc::format!("own={} others={}", if q.0 { "shown" } else { "MISSING" }, q.1);
+    t.leg("search", ok, 0, &alloc::format!("laid={} kept={} launcher=[{}] quarry=[{}] whole_names={} whole_ms={}", laid, kept.is_some(), word((own1, bad1)), quarry.map_or(String::from("not in this build"), word), whole.hits.len(), ms));
+    let _ = mt.unlink(&mine, K);
+    let _ = mt.unlink(&theirs, K);
+}
+
+/// Review 3: the last write of New Account fails: no account is left, the folder is still kept with its settings folder
+/// where it was, and its own sentence is said. The caller asks the same thing again.
+fn new_fail(mt: &MountTable, t: &mut Tally, new: impl Fn() -> Result<String, KeptNo>) {
+    hh::cut_at(hh::CUT_FINAL);
+    let r = new();
+    hh::cut_at(0);
+    let none = users::id_of(NEW.as_bytes()).is_none();
+    let base = String::from(home_path(mt, ADM).rsplit_once('/').map_or("/", |x| x.0));
+    let k = kept_named(OLD);
+    let native = users::home_is_native_now();
+    let settings = k.as_ref().is_some_and(|k| native || mt.stat(&alloc::format!("{}/{}/settings/LOGIN.TXT", base, k.leaf)).is_ok());
+    t.leg("new-fail", r == Err(KeptNo::Undone) && none && k.is_some() && settings, 0, &alloc::format!("account={} folder={} settings={} said=\"{}\"", if none { "none" } else { "LEFT" }, if k.is_some() { "kept" } else { "LOST" }, if settings { "in-place" } else { "MOVED" }, r.map_or_else(|e| String::from(e.words()), |s| s)));
+}
+
+/// The record: a folder taken by the administrator themselves is in it, and only the kernel reads its file.
+fn log_leg(mt: &MountTable, t: &mut Tally) {
+    let own = home_path(mt, ADM);
+    let laid = lay_old(mt).is_some();
+    let r = kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::Give(String::from(ADM)))).unwrap_or(Err(KeptNo::Gone));
+    let text = hh::record_read().unwrap_or_default();
+    let has = |s: &str| text.lines().any(|l| l.ends_with(s));
+    let own_line = has("heldad took the files of heldol for their own account.");
+    let others = has("heldad gave the files of heldol to heldwt.") && has("The entry above did not finish.");
+    let file = if users::home_is_native_now() { String::from("/system/HOMES.LOG") } else { alloc::format!("{}/HCRON/HELDHOME/HOMES.LOG", own.rsplit_once("/HOME/").map_or("", |x| x.0)) };
+    let there = mt.stat(&file).is_ok();
+    let me = crate::fs::search::asker();
+    let (got, no) = opened(&[file], &["anon", STRANGER, &me]);
+    t.leg("log", laid && r.is_ok() && own_line && others && there && got == 0, no, &alloc::format!("own={} others={} file={} read_by_others={}", if own_line { "written" } else { "MISSING" }, if others { "written" } else { "MISSING" }, if there { "there" } else { "MISSING" }, got));
+    for d in ["Files from heldol", "EARLIER.001"] {
+        sweep(mt, &alloc::format!("{}/{}", own, d));
+    }
 }
 
 // ---- giving a kept home back -------------------------------------------------------------------------------------------
@@ -382,6 +492,7 @@ fn native_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
         }
     };
     t.leg("check", laid && parent && name && mended && got == 0, no + 2, &alloc::format!("wrong_parent={} wrong_name={} left_closed={}", if parent { "refused" } else { "TAKEN" }, if name { "refused" } else { "TAKEN" }, got == 0));
+    search_leg(mt, t);
     // step 5: stopped in the strip, stopped before the last commit: closed to everyone. Then done: the receiver's only
     let (mut closed, mut refused) = (true, 0);
     for c in [hh::CUT_STRIP, hh::CUT_FINAL] {
@@ -411,12 +522,14 @@ fn native_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
     let new = || kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::New(String::from(NEW), Some(pw.to_vec())))).unwrap_or(Err(KeptNo::Gone));
     let taken = new() == Err(KeptNo::NameTaken) && users::id_of(NEW.as_bytes()).is_none();
     sweep(mt, &alloc::format!("/home/{}", NEW));
+    new_fail(mt, t, new);
     let made = new();
     new_leg(mt, t, was, taken, made);
     // step 9
     let laid = lay_old(mt).is_some();
     let r = kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::Trash)).unwrap_or(Err(KeptNo::Gone));
     trash_leg(mt, t, laid, r);
+    log_leg(mt, t);
 }
 
 fn new_leg(mt: &MountTable, t: &mut Tally, was: Option<u32>, taken: bool, made: Result<String, KeptNo>) {
@@ -493,6 +606,7 @@ fn fat_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
     }
     t.leg("check", laid && looped && twice, 2, &alloc::format!("loop={} twice={}", if looped { "refused" } else { "TAKEN" }, if twice { "refused" } else { "TAKEN" }));
 
+    search_leg(mt, t);
     // step 7: a folder move cut after each of its writes, then the recovery the next start runs
     let mine_fc = fs.locate_in_dir(homes, USER).map(|e| e.0.first_cluster()).unwrap_or(0);
     let (mut each, mut dots, mut kept_all) = (String::new(), true, true);
@@ -534,11 +648,13 @@ fn fat_restore(mt: &MountTable, t: &mut Tally, uid: u32, pw: &[u8]) {
     let planted = fs.create_dir(homes, NEW).is_ok();
     let taken = planted && new(NEW) == Err(KeptNo::NameTaken) && users::id_of(NEW.as_bytes()).is_none();
     let _ = fs.remove_dir(homes, NEW);
+    new_fail(mt, t, || new(NEW));
     let made = new(NEW);
     new_leg(mt, t, was, taken, made);
     let laid = lay_old(mt).is_some();
     let r = kept_named(OLD).map(|k| hh::kept_apply(&k.leaf, Choice::Trash)).unwrap_or(Err(KeptNo::Gone));
     trash_leg(mt, t, laid, r);
+    log_leg(mt, t);
 }
 
 /// Step 10: the questions as Settings posts them.
