@@ -298,9 +298,56 @@ struct Out {
     said: &'static str,
     /// NLE4BKERNEL (rmbp-ledger B896): the BT output's ONE rate converter (48 -> 44.1 kHz), built once per boot before OUT.
     rs: Option<Sinc>,
+    retry: Retry,
 }
+
+/// ALERTRETRY (LEDGER SR10450): when a dead output may be opened again. The HDA door says yes at once and the stream dies on
+/// the next service tick, so a sound that could not play was opened again on every pump, without end. After a failure the next
+/// try waits 250 ms, then twice as long each time, up to 30 s. An output that played a frame clears it, and so does another
+/// output becoming the wanted one.
+struct Retry {
+    kind: u8,
+    fails: u32,
+    at_ms: i64,
+}
+
+impl Retry {
+    const NEW: Retry = Retry { kind: OUT_NONE, fails: 0, at_ms: 0 };
+    const FIRST_MS: i64 = 250;
+    const MAX_MS: i64 = 30_000;
+
+    /// Output `kind` did not come up, or was lost: how long the next try waits.
+    fn failed(&mut self, kind: u8, now: i64) -> i64 {
+        if self.kind != kind {
+            *self = Retry { kind, ..Retry::NEW };
+        }
+        let wait = (Self::FIRST_MS << self.fails.min(7)).min(Self::MAX_MS);
+        self.fails += 1;
+        self.at_ms = now + wait;
+        wait
+    }
+
+    fn due(&self, kind: u8, now: i64) -> bool {
+        self.fails == 0 || self.kind != kind || now >= self.at_ms
+    }
+}
+
+/// One failed output, one line, so at most one line a step.
+fn retry_later(o: &mut Out, kind: u8) {
+    let wait = o.retry.failed(kind, crate::clock::stack_ms());
+    serial_println!("[audio] mix sink={} did not start: fails={} next_try_ms={}", kind_name(kind), o.retry.fails, wait);
+}
+
+/// The rule itself, for `tests audiomix`: the steps, the ceiling, a change of output.
+fn retry_kat() -> bool {
+    let mut r = Retry::NEW;
+    let steps: Vec<i64> = (0..9).map(|_| r.failed(OUT_HDA, 1_000)).collect();
+    steps[..] == [250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]
+        && !r.due(OUT_HDA, 30_999) && r.due(OUT_HDA, 31_000) && r.due(OUT_USB, 1_000) && r.failed(OUT_USB, 1_000) == 250
+}
+
 static OUT: crate::sync::Mutex<Out> =
-    crate::sync::Mutex::new(Out { kind: OUT_NONE, hda: 0, draining: false, delivered: 0, pend: Vec::new(), pend_off: 0, said: "", rs: None });
+    crate::sync::Mutex::new(Out { kind: OUT_NONE, hda: 0, draining: false, delivered: 0, pend: Vec::new(), pend_off: 0, said: "", rs: None, retry: Retry::NEW });
 /// The sink's play position in emitted frames (the A/V clock's base), refreshed by every pump.
 static SINK_PLAYED: AtomicU64 = AtomicU64::new(0);
 
@@ -463,7 +510,9 @@ fn deliver(o: &mut Out) -> bool {
             if took != una_abi::EAGAIN && took != 0 {
                 // the kernel player took the HDA stream (its `start` bumped the epoch): the handle is gone
                 serial_println!("[audio] mix sink=hda lost errno={} (superseded)", took);
+                let kind = o.kind;
                 release(o);
+                retry_later(o, kind);
             }
             return false;
         }
@@ -510,6 +559,9 @@ pub fn pump() {
     let mut buf = [0i16; PERIOD_FRAMES * 2];
     for _ in 0..64 {
         let q = queued(o);
+        if o.retry.fails != 0 && o.kind != OUT_NONE && q < o.delivered {
+            o.retry = Retry::NEW; // a frame was played: this output works
+        }
         {
             let mut m = MIX.lock();
             let p = m.emitted.saturating_sub(q);
@@ -538,8 +590,17 @@ pub fn pump() {
         if o.kind != want || (o.kind == OUT_HDA && o.draining) {
             release(o);
         }
-        if o.kind == OUT_NONE && (want == OUT_NONE || !acquire(o, want)) {
-            return;
+        if o.retry.fails != 0 && o.retry.kind != want {
+            o.retry = Retry::NEW; // another output is wanted now
+        }
+        if o.kind == OUT_NONE {
+            if want == OUT_NONE || !o.retry.due(want, crate::clock::stack_ms()) {
+                return;
+            }
+            if !acquire(o, want) {
+                retry_later(o, want);
+                return;
+            }
         }
         if o.pend_off < o.pend.len() && !deliver(o) {
             return;
@@ -866,7 +927,7 @@ pub fn selftest() {
     let under = ua + ub + uab + uh + u8_ + um;
     serial_println!("[audio] mix test zc_440={} zc_660={} zc_mix={} peak_440={} peak_mix={} peak_gain_half={} peak_master8={} exact={}", za, zb, zab, pa, pab, ph, p8, exact as u8);
     serial_println!("[audio] mix sources={} period_us={} underruns={} master={}", n, PERIOD_US, under, 16);
-    let pass = n == 2 && mixed && mute_ok && under == 0;
+    let pass = n == 2 && mixed && mute_ok && under == 0 && retry_kat();
     let ok = |b: bool| if b { "ok" } else { "fail" };
     serial_println!(":: AUDIOMIX: sources={} mixed={} underruns={} mute={} -> {} ::", n, ok(mixed), under, ok(mute_ok), if pass { "PASS" } else { "FAIL" });
 }
