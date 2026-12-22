@@ -32,6 +32,7 @@ pub struct Text {
 
 fn read(path: &str) -> Option<Vec<u8>> {
     let mut v: Vec<u8> = Vec::new();
+    let mut tries = 0;
     loop {
         let (n, step) = (v.len(), files::next::PATH_IO_MAX);
         if n >= FACE_MAX || v.try_reserve(step).is_err() {
@@ -39,12 +40,20 @@ fn read(path: &str) -> Option<Vec<u8>> {
         }
         v.resize(n + step, 0);
         let r = files::path_read(path.as_bytes(), n as u64, &mut v[n..]);
-        if r < 0 {
-            return None;
-        }
-        v.truncate(n + r as usize);
-        if (r as usize) < step {
+        v.truncate(n + r.max(0) as usize);
+        if r == 0 {
             return (!v.is_empty()).then_some(v);
+        }
+        if r < 0 {
+            // A stick that is busy at the start of a session answers so once or twice; a file that is not there, at once.
+            if r == una_abi::ENOENT || tries == 5 {
+                if r != una_abi::ENOENT {
+                    vein_ring3::sys::write(alloc::format!("[elessar] face path={} at={} errno={}\n", path, n, r).as_bytes());
+                }
+                return None;
+            }
+            tries += 1;
+            vein_ring3::sys::sleep_ms(50);
         }
     }
 }

@@ -95,6 +95,8 @@ impl Shell {
     pub fn sync(&mut self, list: Vec<Item>, mut rule: impl FnMut(&[u8]) -> Rule, dnd: bool, now: u64) -> Vec<Fx> {
         let mut fx = Vec::new();
         self.items = list;
+        let items = &self.items;
+        self.wait.retain(|w| items.iter().any(|i| i.seq == w.seq)); // cleared or trimmed before its turn: nothing to show
         let gap = core::mem::take(&mut self.gap);
         let new: Vec<Item> = self.items.iter().filter(|i| i.seq > self.last).cloned().collect();
         let mut tone = false;
@@ -308,6 +310,17 @@ mod tests {
             let fx = s.sync(vec![item(1, "a", 0), item(2, "a", wire::P_SHOWN), item(3, "a", 0)], |_| DEFAULT, false, 0);
             assert_eq!(fx, vec![Fx::Tone, Fx::Shown(3)]);
         }
+    }
+
+    #[test]
+    fn a_post_gone_from_the_journal_does_not_wait_for_a_card() {
+        let mut s = Shell::new(false);
+        s.sync((1..=6).map(|k| item(k, "a", 0)).collect(), |_| DEFAULT, false, 0);
+        assert_eq!((seqs(&s), s.waiting()), (vec![3, 2, 1], 3));
+        s.sync(vec![item(1, "a", 0), item(5, "a", 0)], |_| DEFAULT, false, 1);
+        assert_eq!((seqs(&s), s.waiting()), (vec![3, 2, 1], 1), "a card on the glass stays its time");
+        s.tick(1_000_000, None);
+        assert_eq!(seqs(&s), vec![5]);
     }
 
     #[test]
