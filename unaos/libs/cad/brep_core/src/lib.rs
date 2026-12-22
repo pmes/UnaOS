@@ -59,6 +59,8 @@ pub mod build;
 #[path = "bool/mod.rs"]
 pub mod boolean;
 pub mod classify;
+pub mod conic; // CUT-CONE (SR1627): a flat's section of a cone
+mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 mod earcut;
@@ -73,8 +75,11 @@ pub mod names;
 pub mod primitives;
 mod quad;
 // SHELL (SR1552): a wall thickness from a body.
+pub mod section; // CUT-SLOPE (SR1626): the curved edges of a cut cylinder face, read one way
 pub mod shell;
 pub mod surface;
+pub mod sweep; // SWEEP-PATH (SR1629): a profile carried along a path
+pub mod taper; // EXTRUDE-TAPER (SR1628): an extrude whose walls lean
 pub mod tess;
 pub mod topo;
 pub mod trim; // CUT-CURVED (SR1559): a cut cylinder face's region
@@ -83,13 +88,16 @@ pub mod validate;
 pub use boolean::{Op, Regularised, combine, difference, faces_named, intersection, select, union};
 pub use build::{extrude, revolve};
 pub use classify::{Class, Where, point_in_solid};
+pub use conic::ConeFlat;
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
-pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, Step, pattern}; // VUGPATTERN (SR1350)
+pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
 pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal, answers, strip0}; // VUGSTUDYLIFT (SR1386): strip0
+pub use sweep::sweep;
+pub use taper::extrude_tapered;
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};
 pub use topo::{Brep, CoEdge, Edge, Entity, Face, Id, Loop, Name, OpKind, Role, Shell, Solid, UvBox, Vertex};
@@ -181,9 +189,42 @@ pub enum Refusal {
     ShellCollapse { a: Id, b: Id, length: f64, t: f64 },
     /// A face whose inside copy is not built: a cone or a sphere.
     ShellFace { face: Id, kind: SurfaceKind },
+    /// EXTRUDE-TAPER (LEDGER SR1628): the leaning walls use themselves up `depth` mm along, at or before the extrude's end:
+    /// `what` happens there; `max` (radians) is the taper that does so just at the end.
+    TaperCloses { what: &'static str, depth: f64, max: f64 },
+    /// SWEEP-PATH (LEDGER SR1629): a bend of `radius` in the path, and the profile reaches `reach` toward its centre.
+    SweepBend { radius: f64, reach: f64 },
+    /// SWEEP-MITRE (SR1651): a straight run of the path of `length` mm whose mitred corners take `needs` mm of it on one side.
+    SweepRun { length: f64, needs: f64 },
     /// The chosen open face cannot be opened: `why` is "not planar", "has a hole", "tangent to a neighbour" or "not a face
     /// of the body".
     ShellOpen { face: Id, why: &'static str },
+}
+
+impl Refusal {
+    /// The refusal as a sentence that says what to do, for the ones that carry a figure (the `Unsupported` ones of the same
+    /// modules are sentences already).
+    pub fn sentence(&self) -> Option<alloc::string::String> {
+        let mm = |x: f64| libm::floor(x * 1e3) / 1e3;
+        match self {
+            Refusal::TaperCloses { what, depth, max } => Some(alloc::format!(
+                "the taper closes {} mm along, where {what}; make the extrude shorter than that, or the taper less than {} degrees",
+                mm(*depth),
+                mm(max.to_degrees())
+            )),
+            Refusal::SweepRun { length, needs } => Some(alloc::format!(
+                "a straight run of {} mm in the path is too short for its corners, which take {} mm of it on one side of the profile; make the run longer than that, or the corners less sharp",
+                libm::round(length * 1e3) / 1e3,
+                libm::round(needs * 1e3) / 1e3
+            )),
+            Refusal::SweepBend { radius, reach } => Some(alloc::format!(
+                "a bend of radius {} mm in the path is tighter than the profile, which reaches {} mm toward its centre; make the bend's radius more than that",
+                mm(*radius),
+                libm::ceil(*reach * 1e3 - 1e-6) / 1e3
+            )),
+            _ => None,
+        }
+    }
 }
 
 impl From<geom_core::Degenerate> for Refusal {

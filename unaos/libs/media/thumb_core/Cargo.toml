@@ -17,11 +17,13 @@ demux_core = { path = "../demux_core" }
 audio_core = { path = "../audio_core" }
 timeline_core = { path = "../timeline_core", default-features = false }
 yuv_core = { path = "../yuv_core" }
+# THUMB-PDF (SR1642): a PDF's first page, by Aether's ONE PDF core (no_std).
+pdf_core = { path = "../../web/pdf_core", default-features = false }
 
 [dev-dependencies]
 # The host's decoders (the face's `Host` in the tests: `dsp::video::decoder_for`, `dsp::file_at::Reader`) over the
 # committed vectors only (demux_core's WPT films, audio_core's Chromium sounds): nothing staged, nothing fetched.
-gneiss_pal = { path = "../../../../libs/gneiss_pal" }
+gneiss_pal = { path = "../../../../libs/gneiss_pal", features = ["av1", "hevc"] } # both for THUMB-HEIC's stills (SR1680)
 pixel_core = { path = "../pixel_core" }
 # NOCUES-CALLERS (SR1527): the generated 2-hour cue-less WebM (demux_core::testkit, SR1488), a dev edge only.
 demux_core = { path = "../demux_core", features = ["testkit"] }

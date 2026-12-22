@@ -214,7 +214,7 @@ fn a_load_before_the_first_cluster_reads_the_first_cluster_with_no_probe() {
     let first = d.try_next_packet().unwrap().unwrap();
     assert_eq!((first.track, first.pts, first.keyframe), (1, 0, true), "2 h 8 Mb/s: the cursor at the film's first picture");
 }
-const PLAIN_CALLS: u64 = 2;
-const PLAIN_BYTES: u64 = 65_536;
-const WEBM8_CALLS: u64 = 27;
-const WEBM8_BYTES: u64 = 884_736;
+const PLAIN_CALLS: u64 = 3;
+const PLAIN_BYTES: u64 = 45_056;
+const WEBM8_CALLS: u64 = 52;
+const WEBM8_BYTES: u64 = 188_416; // SR1681; plain 2 / 65,536 and this 27 / 884,736 before

@@ -108,6 +108,83 @@ fn the_words_land_on_their_faces() {
     }
 }
 
+/// MOUTH (LEDGER SR1633): the two mouths of a hole through a shaft lie between the same two faces. The one the hole was drilled from is
+/// `[mouth 1 ..]`, the far one `[mouth 2 ..]`; each typed back is its own edge, after a later hole too, and when the other mouth is cut
+/// away. A rounding typed on one reaches the sentence that says why not, where before the word named two edges.
+#[test]
+fn each_mouth_of_a_through_hole_has_its_word() {
+    let mean = |b: &brep_core::Brep, e: u32| {
+        let e = &b.edges[e as usize];
+        (0..8).map(|i| e.curve.point(e.t0 + (e.t1 - e.t0) * i as f64 / 8.0)).fold(brep_core::Vec3::ZERO, |a, p| a + p * 0.125)
+    };
+    let mouths = |b: &brep_core::Brep| -> Vec<u32> { (0..b.edges.len() as u32).filter(|&e| matches!(b.edges[e as usize].curve, brep_core::Curve::CylCyl(_))).collect() };
+    let of = |text: &str| {
+        let d = doc(text);
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        (r.bodies[0].brep.clone(), d)
+    };
+    for at in ["15 20", "15 90", "15 200", "9.5 -37"] {
+        let hole = |depth: &str| format!("{SHAFT}hole h1 on=sh face={ON} at=[{at}] d=4 depth={depth}\n");
+        let (blind, bd) = of(&hole("5"));
+        let near = mouths(&blind);
+        assert_eq!(near.len(), 1);
+        // One mouth: the plain word, as before.
+        assert_eq!(doc_core::edge_word(&bd, &blind.edge_ref(near[0]).unwrap()).unwrap(), "[edge [operand 0 [swept revolve l5]] [operand 1 [swept revolve h1.bore]]]");
+        let from = mean(&blind, near[0]);
+        let (b, d) = of(&hole("thru"));
+        let two = mouths(&b);
+        assert_eq!(two.len(), 2);
+        let mut words: Vec<(String, u32)> = two.iter().map(|&e| (doc_core::edge_word(&d, &b.edge_ref(e).unwrap()).unwrap(), e)).collect();
+        words.sort();
+        for (k, (w, e)) in words.iter().enumerate() {
+            assert_eq!(*w, format!("[mouth {} [edge [operand 0 [swept revolve l5]] [operand 1 [swept revolve h1.bore]]]]", k + 1));
+            let drilled_from = mean(&b, *e).dist(from) < 1.0;
+            assert_eq!(drilled_from, k == 0, "at {at}: mouth 1 is where the drill went in");
+            // Typed back, on the hole and after a later one.
+            for later in ["", "hole h2 on=sh face=[swept revolve l3] at=[45 30] d=5 depth=thru\n"] {
+                let on = if later.is_empty() { "h1" } else { "h2" };
+                let t = format!("{}{later}fillet rt on={on} edges=[{w}] r=0.5\n", hole("thru"));
+                let x = doc(&t);
+                let r = replay(&x, x.tol);
+                assert!(r.failures[0].to_string().contains(brep_core::fillet::FILLET_CUT), "{}", r.failures[0]);
+            }
+        }
+    }
+    // The far side milled away to a flat: the first mouth keeps its word and there is no second.
+    let hole = format!("{SHAFT}hole h1 on=sh face={ON} at=[15 90] d=4 depth=thru\n");
+    let (b, _) = of(&hole);
+    let into = b.faces.iter().find_map(|f| matches!(f.surface, brep_core::Surface::Cylinder { r, .. } if r == 2.0).then(|| f.surface.frame().z)).unwrap();
+    let edge = |k: u32| brep_core::Ref::from_word_with(&format!("[mouth {k} [edge [swept revolve l5] [operand 1 [swept revolve h1.bore]]]]"), &|w| {
+        b.faces.iter().find_map(|f| match brep_core::strip0(&f.src) {
+            brep_core::Source::Swept { entity, .. } if w == "l5" && matches!(f.surface, brep_core::Surface::Cylinder { r, .. } if r == 12.0) => Some(*entity),
+            brep_core::Source::Operand { of, .. } if w == "h1.bore" => match &**of {
+                brep_core::Source::Swept { entity, .. } => Some(*entity),
+                _ => None,
+            },
+            _ => None,
+        })
+    }).unwrap();
+    let first = mean(&b, b.resolve_edge(&edge(1)).unwrap());
+    let q = [(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)];
+    let edges = (0..4).map(|i| sketch_core::Edge::Line { from: brep_core::Vec2::new(q[i].0, q[i].1), to: brep_core::Vec2::new(q[(i + 1) % 4].0, q[(i + 1) % 4].1), src: sketch_core::EntityId(900 + i as u32) }).collect();
+    let p = sketch_core::Profile { outer: sketch_core::Loop { edges, area: 1600.0 }, holes: vec![] };
+    let f = brep_core::Frame::new(brep_core::Vec3::X * 15.0 + into * 6.0, into, brep_core::Vec3::X).unwrap();
+    let cut = brep_core::difference(&b, &brep_core::extrude(&p, &f, into, 20.0, brep_core::Tol::DEFAULT).unwrap(), brep_core::Tol::DEFAULT).unwrap();
+    assert!(mean(&cut, cut.resolve_edge(&edge(1)).unwrap()).dist(first) < 1e-9);
+    assert_eq!(cut.resolve_edge(&edge(2)), Err(brep_core::NameRefusal::NoSuch { kind: brep_core::RefKind::Edge }));
+    // Drilled on the shaft's own seam, the near mouth is two arcs and neither has a word; the far one's plain word is its own by its ends.
+    // Both as before.
+    let (b, _) = of(&format!("{SHAFT}hole h1 on=sh face={ON} at=[15 0] d=4 depth=thru\n"));
+    let split = mouths(&b);
+    assert_eq!(split.len(), 3);
+    let words = |ok: bool| split.iter().filter(|&&e| b.edge_ref(e).is_ok() == ok).count();
+    assert_eq!((words(true), words(false)), (1, 2));
+    for bad in ["[mouth 3 [edge [swept revolve l5] [operand 1 [swept revolve h1.bore]]]]", "[mouth 1 [swept revolve l5]]"] {
+        assert!(read(&format!("{hole}fillet rt on=h1 edges=[{bad}] r=0.5\n")).is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn what_a_round_face_refuses() {
     let says = |rest: &str| {
@@ -130,9 +207,10 @@ fn what_a_round_face_refuses() {
     }
 }
 
-/// SR1520's two refused documents, and what the study says of one.
+/// SR1520's two refused documents, built; and a hole across the shaft, refused by the mesher until CROSS-MESH (SR1604), now
+/// forecast.
 #[test]
-fn sr1520_s_refused_shafts_are_built_and_say_they_are_not_studied() {
+fn sr1520_s_refused_shafts_are_built_and_a_cross_hole_is_studied() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure");
     let read = |f: &str| read(&std::fs::read_to_string(root.join(f)).unwrap()).unwrap();
     let vol = |d: &Doc| {
@@ -144,21 +222,16 @@ fn sr1520_s_refused_shafts_are_built_and_say_they_are_not_studied() {
     // The keyway: 16 between the end centres, half width 2, floor at 9.5.
     let straight = 16.0 * (2.0 * 140f64.sqrt() + 144.0 * (2.0f64 / 12.0).asin() - 4.0 * 9.5);
     assert!((vol(&read("shaft-keyway-round.vug")) - straight - to_floor(12.0, 2.0, 2.5)).abs() <= 1e-12 * V0);
-    let hole = format!("{SHAFT}hole h1 on=sh face={ON} at=[15 0] d=4 depth=thru\nmaterial m1 of=sh lib=steel-s235\nstudy t1 of=sh h=4\nsupport root study=t1 kind=fixed face=[swept revolve l6]\nload tip study=t1 face=[swept revolve l2] force=[1000 0 0]\n");
+    let hole = format!("{SHAFT}hole h1 on=sh face={ON} at=[15 0] d=4 depth=thru\nmaterial m1 of=sh lib=steel-s235\nstudy t1 of=sh h=4 quarter=2\nsupport root study=t1 kind=fixed face=[swept revolve l6]\nload tip study=t1 face=[swept revolve l2] force=[1000 0 0]\n");
     let d = doc(&hole);
     let r = replay(&d, d.tol);
     assert!(r.failures.is_empty(), "{:?}", r.failures);
-    let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), d.tol) {
-        Err(e) => e.to_string(),
-        Ok(_) => panic!("the mesher takes no such edge"),
-    };
-    println!("{said}");
-    assert!(said.contains("did not mesh: UnsupportedCurve: "));
-    assert!(said.ends_with("is neither a line nor a circle; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied"));
+    let fc = doc_core::forecast_study(&r.studies[0], d.tol).expect("the general road").expect("a forecast, not a refusal");
+    println!("{}", doc_core::forecast_words(&fc));
 }
 
 /// KEYWAY-END-CORNERS (LEDGER SR1601) in the document: the cutter a body of its own, its edges rounded, then taken from the
-/// shaft. The volumes are brep_core tests/cross.rs's; here the road, and what the mesher says of each (measured).
+/// shaft. The volumes are brep_core tests/cross.rs's; here the road, and that the mesher takes each.
 #[test]
 fn a_keyway_with_a_root_radius_in_the_document() {
     let sketch = "sketch s2 o=[0 0 13] z=[0 0 1] x=[1 0 0]
@@ -197,15 +270,13 @@ arc k4 sketch=s2 centre=kl r=2 start=1.5707963267948966 end=4.71238898038469
     };
     let upright = (0..=n).map(|i| g(i) * if i == 0 || i == n { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 }).sum::<f64>() * FRAC_PI_2 / (3 * n) as f64;
     let square_want = 16.0 * a - 4.0 * upright - spandrel * 2.0 * (15.0 + 3.0) - 4.0 * q * q * q * (1.0 - PI / 6.0);
-    // The square one was refused at its corner sphere until the mesher took spheres (SR1566); now at the edge the shaft and a
-    // corner cross in (CROSS-MESH, SR1604).
-    for (what, lines, edges, want, mesher) in [("round ends", round, floor.clone(), round_want, "this part can be modelled and exported but not yet studied"), ("square, every edge", square, format!("{floor} {up}"), square_want, "is neither a line nor a circle; two round faces cross there")] {
+    for (what, lines, edges, want) in [("round ends", round, floor.clone(), round_want), ("square, every edge", square, format!("{floor} {up}"), square_want)] {
         let text = format!(
             "{SHAFT}{sketch}{lines}extrude kw sketch=s2 outer=k1 dir=[0 0 -1] length=3.5
 fillet kf on=kw edges=[{edges}] r={q}
 boolean out op=difference a=sh b=kw
 material m1 of=out lib=steel-s235
-study t1 of=out h=4
+study t1 of=out h=4 quarter=2
 support root study=t1 kind=fixed face=[operand 0 [swept revolve l6]]
 load tip study=t1 face=[operand 0 [swept revolve l2]] force=[1000 0 0]
 "
@@ -217,11 +288,105 @@ load tip study=t1 face=[operand 0 [swept revolve l2]] force=[1000 0 0]
         let gone = V0 - properties(&b.brep, d.tol).unwrap().volume;
         println!("{what}: removes {gone} want {want}");
         assert!((gone - want).abs() <= 1e-12 * V0, "{what}: {gone} vs {want}");
-        let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(60_000, 1 << 30), d.tol) {
-            Err(e) => e.to_string(),
-            Ok(_) => String::from("meshes and solves"),
-        };
-        println!("{what}, the mesher: {said}");
-        assert!(said.contains(mesher), "{said}");
+        // CROSS-MESH (SR1604): both are taken by the mesher now (studied in release: `the_cross_parts_study`).
+        let fc = doc_core::forecast_study(&r.studies[0], d.tol).expect("the general road").expect("a forecast");
+        println!("{what}: {}", doc_core::forecast_words(&fc));
+        if std::env::var_os("SOLVE").is_some() {
+            solved(what, &text);
+        }
+    }
+}
+
+/// A plain bar of radius `big`, `l` long, a hole `d` wide through its middle, held at one end, 1 kN pulled at the other.
+fn bar_text(l: f64, big: f64, d: f64, h: f64, quarter: u32) -> String {
+    let bar = SHAFT
+        .replace("point c sketch=s1 x=60 y=8\npoint d sketch=s1 x=30 y=8\npoint e sketch=s1 x=30 y=12\n", &format!("point c sketch=s1 x=60 y={big}\n"))
+        .replace("line l3 sketch=s1 a=c b=d\nline l4 sketch=s1 a=d b=e\nline l5 sketch=s1 a=e b=f\n", "line l5 sketch=s1 a=c b=f\n")
+        .replace("x=60", &format!("x={l}"))
+        .replace("y=12", &format!("y={big}"));
+    format!(
+        "{bar}hole h1 on=sh face={ON} at=[{} 0] d={d} depth=thru\nmaterial m1 of=sh lib=steel-s235\nstudy t1 of=sh h={h} quarter={quarter}\nsupport root study=t1 kind=fixed face=[swept revolve l6]\nload tip study=t1 face=[swept revolve l2] force=[1000 0 0]\n",
+        l / 2.0
+    )
+}
+
+/// The study of `text`, its figures printed.
+fn solved(what: &str, text: &str) -> doc_core::Solved {
+    let d = read(text).unwrap_or_else(|e| panic!("{what}: {e}\n{text}"));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{what}: {}", r.failures[0]);
+    let t0 = std::time::Instant::now();
+    let s = doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 31), d.tol).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let m = s.mesh.mesh();
+    println!("{what}: {} DOF, {:.1} s; {}; {}", 3 * m.nodes.len(), t0.elapsed().as_secs_f64(), doc_core::meshed_words(&s.mesh), s.mesh);
+    println!("  highest stress {:.4} MPa at ({:.3}, {:.3}, {:.3}), patch gap {:.4}", s.peak.peak, s.peak.at.x, s.peak.at.y, s.peak.at.z, s.peak.patch_gap);
+    s.peak.sentences().iter().for_each(|x| println!("  {x}"));
+    s
+}
+
+/// CROSS-MESH (LEDGER SR1604), release: A CROSS-DRILLED SHAFT IN TENSION, D 20, d 4, 60 long, 1 kN. Held to what is exact, the mean
+/// axial stress away from the hole against F / A, and to the agreement of two meshes on the concentration at the hole's wall;
+/// NOT to a chart. RECALLED, from no document at hand: Peterson's chart for a round bar with a cross hole in tension reads about
+/// 2.5 to 2.7 on the net section at d / D 0.2, and Heywood's fit for a flat plate, 2 + (1 - d / D)^3, is 2.51.
+#[test]
+#[ignore = "release: 153,000 and 259,000 degrees of freedom, one at a time, about 700 MB"]
+fn a_cross_drilled_shaft_in_tension() {
+    let (big, w) = (10.0f64, 2.0f64);
+    let gross = 1000.0 / (PI * big * big);
+    let net = 1000.0 / (PI * big * big - 2.0 * (w * (big * big - w * w).sqrt() + big * big * (w / big).asin()));
+    let mut kt = Vec::new();
+    for q in [4, 6] {
+        let s = solved(&format!("d 4 across D 20, {q} a quarter turn"), &bar_text(60.0, big, 2.0 * w, 4.0, q));
+        let m = s.mesh.mesh();
+        let xx = |i: usize| s.result.nodal_stress[i][0];
+        let far: Vec<usize> = (0..m.nodes.len()).filter(|&i| (m.nodes[i].x - 48.0).abs() < 1.5).collect();
+        let mean = far.iter().map(|&i| xx(i)).sum::<f64>() / far.len() as f64;
+        let top = (0..m.nodes.len()).max_by(|&a, &b| xx(a).total_cmp(&xx(b))).unwrap();
+        let p = m.nodes[top];
+        println!(
+            "  axial: mean at x 48 {mean:.5} against F / A {gross:.5}; greatest {:.4} at ({:.3}, {:.3}, {:.3}): {:.3} on the gross section, {:.3} on the net",
+            xx(top), p.x, p.y, p.z, xx(top) / gross, xx(top) / net
+        );
+        assert!((mean / gross - 1.0).abs() < 0.01, "{mean} against {gross}");
+        assert!((((p.x - 30.0).powi(2) + p.y * p.y).sqrt() - w).abs() < 1e-6 && (p.x - 30.0).abs() < 0.5, "at the hole's side: {p:?}");
+        assert!(m.folded().is_none() && s.peak.singular.is_none());
+        kt.push((xx(top) / gross, s.peak.patch_gap));
+    }
+    println!("  the two meshes {:.4} and {:.4}: {:.2} % apart, the coarser one's patch gap {:.2} %", kt[0].0, kt[1].0, 100.0 * (kt[0].0 / kt[1].0 - 1.0).abs(), 100.0 * kt[0].1);
+    assert!((kt[0].0 / kt[1].0 - 1.0).abs() < kt[0].1, "{kt:?}");
+}
+
+/// Release: the parts CROSS-MESH opened, each studied through its document: SR1520's shaft with a cross hole, with a blind and a
+/// counterbored one, and its round-ended keyway.
+#[test]
+#[ignore = "release: four studies of the SR1520 shaft"]
+fn the_cross_parts_study() {
+    // A hole nearly half the shaft wide says why it did not settle.
+    let wide = doc(&bar_text(40.0, 10.0, 9.6, 4.0, 2));
+    let r = replay(&wide, wide.tol);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), wide.tol) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("at h 4 it does not settle"),
+    };
+    println!("{said}");
+    assert!(said.contains("did not mesh: NotConforming: ") && said.contains("; the hole is too wide for the shaft to study: where its wall breaks through") && said.contains("the two round faces meet at 61.31 degrees, and the mesher is sure of such an edge only from 66 degrees"), "{said}");
+    let study = "material m1 of=sh lib=steel-s235\nstudy t1 of=sh h=4 quarter=2\nsupport root study=t1 kind=fixed face=[swept revolve l6]\nload tip study=t1 face=[swept revolve l2] force=[1000 0 0]\n";
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure");
+    let keyway = std::fs::read_to_string(root.join("shaft-keyway-round.vug")).unwrap();
+    let hole = |rest: &str| format!("{SHAFT}hole h1 on=sh face={ON} at=[15 0] {rest}\n{study}");
+    for (what, text) in [
+        ("through, d 4", hole("d=4 depth=thru")),
+        ("blind, d 4 x 8", hole("d=4 depth=8")),
+        ("counterbored", hole("d=3 depth=thru cbore=[6 4]")),
+        ("round-ended keyway", format!("{keyway}{study}")),
+    ] {
+        let s = solved(what, &text);
+        // Away from the shoulder and the cut, on the r 8 end, the mean axial stress is F / A.
+        let m = s.mesh.mesh();
+        let far: Vec<usize> = (0..m.nodes.len()).filter(|&i| (m.nodes[i].x - 48.0).abs() < 2.0).collect();
+        let (mean, want) = (far.iter().map(|&i| s.result.nodal_stress[i][0]).sum::<f64>() / far.len() as f64, 1000.0 / (64.0 * PI));
+        println!("  mean axial at x 48 {mean:.4} against {want:.4}");
+        assert!((mean / want - 1.0).abs() < 0.01 && m.folded().is_none());
     }
 }

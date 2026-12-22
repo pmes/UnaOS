@@ -351,6 +351,14 @@ impl inflate::ByteSource for SliceSource<'_> {
         self.pos += 1;
         b
     }
+    #[inline]
+    fn ahead(&self) -> &[u8] {
+        self.data.get(self.pos..).unwrap_or(&[])
+    }
+    #[inline]
+    fn skip(&mut self, n: usize) {
+        self.pos += n;
+    }
 }
 
 /// A [`inflate::Sink`] that keeps the first `cap` bytes and counts (but drops) any excess, so a
@@ -361,11 +369,18 @@ pub(crate) struct CappedSink {
 }
 
 impl inflate::Sink for CappedSink {
+    const TAKES_ALL: bool = true;
     #[inline]
     fn push(&mut self, byte: u8) -> Result<(), ()> {
         if self.out.len() < self.cap {
             self.out.push(byte);
         }
+        Ok(())
+    }
+    #[inline]
+    fn push_slice(&mut self, bytes: &[u8]) -> Result<(), ()> {
+        let n = bytes.len().min(self.cap - self.out.len());
+        self.out.extend_from_slice(&bytes[..n]);
         Ok(())
     }
 }

@@ -40,6 +40,8 @@ use source::ImageSource;
 pub const MAX_FILE_BYTES: u64 = 512 << 20;
 /// The largest render viewport on either axis.
 pub const MAX_VIEWPORT: u32 = 4096;
+/// The quality a JPEG is exported at (JPEG-WRITE SR1641) unless another is asked for ([`Facet::export_jpeg`]).
+pub const JPEG_QUALITY: u8 = 92;
 
 /// One open picture.
 struct OpenImage {
@@ -204,18 +206,35 @@ impl Facet {
         Ok(view::render(img.baked(), view, width, height, view::FIELD))
     }
 
-    /// Bake and write the picture to `path`. Answers the bytes written.
+    /// Bake and write the picture to `path`: a PNG is exact; a JPEG is quality [`JPEG_QUALITY`] with colour at half size
+    /// (4:2:0), much smaller and not exact. Answers the bytes written.
     pub fn export(&mut self, handle: u64, path: &str, format: FacetFormat, overwrite: bool) -> Result<u64, String> {
-        if format == FacetFormat::Jpeg {
-            return Err("JPEG export is owed: UnaOS has no JPEG encoder yet (PNG only)".into());
+        match format {
+            FacetFormat::Png => self.write(handle, path, overwrite, |r| Ok(png::encode(r.width, r.height, &r.rgba))),
+            FacetFormat::Jpeg => self.export_jpeg(handle, path, JPEG_QUALITY, overwrite),
         }
+    }
+
+    /// FACET-EXPORT-QUALITY (LEDGER SR1685): [`Facet::export`] as a JPEG of `quality` 1..=100 (libjpeg's scale); colour at half
+    /// size, at full size when 100 is asked for, as Aether's canvas keeps it. Any other figure is refused.
+    pub fn export_jpeg(&mut self, handle: u64, path: &str, quality: u8, overwrite: bool) -> Result<u64, String> {
+        use jpegenc_core::{Chroma, Options, encode};
+        if !(1..=100).contains(&quality) {
+            return Err(format!("{path}: a JPEG's quality is 1 to 100, not {quality}"));
+        }
+        // JPEG-WRITE (LEDGER SR1641): a photograph's settings; what is see-through becomes white.
+        let o = Options::new(quality, if quality == 100 { Chroma::Full } else { Chroma::Half });
+        self.write(handle, path, overwrite, |r| encode(r.width, r.height, &r.rgba, &o).map_err(|e| format!("{path}: a JPEG cannot hold {} x {} ({e:?})", r.width, r.height)))
+    }
+
+    /// The one way a picture leaves: the overwrite check, the edits baked, `encode`, the atomic writer.
+    fn write(&mut self, handle: u64, path: &str, overwrite: bool, encode: impl FnOnce(&Raster) -> Result<Vec<u8>, String>) -> Result<u64, String> {
         let p = Path::new(path);
         if p.exists() && !overwrite {
             return Err(format!("{path}: exists (set overwrite to replace it)"));
         }
         let img = self.get(handle)?;
-        let baked = img.baked();
-        let bytes = png::encode(baked.width, baked.height, &baked.rgba);
+        let bytes = encode(&img.baked())?;
         // Atomic (SAVEDIALOG, SR364: FACET-SAVEVERB): gneiss_pal's ONE writer — `<path>.part`, then rename over the target.
         gneiss_pal::fs::save_bytes(p, &bytes).map_err(|e| format!("{path}: {e}"))?;
         Ok(bytes.len() as u64)

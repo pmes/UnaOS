@@ -1,0 +1,12 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1.0 0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=25.0 y=0
+point s1p3 sketch=s1 x=25.0 y=3.0
+point s1p4 sketch=s1 x=0 y=3.0
+line w0 sketch=s1 a=s1p1 b=s1p2
+line w1 sketch=s1 a=s1p2 b=s1p3
+line w2 sketch=s1 a=s1p3 b=s1p4
+line w3 sketch=s1 a=s1p4 b=s1p1
+extrude leaf sketch=s1 outer=w0 dir=[0 1.0 0] length=60.0
+hole sc on=leaf face=[swept extrude w2] at=[8 10] d=3.4 depth=thru csink=[6 90]

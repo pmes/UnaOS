@@ -241,6 +241,13 @@ impl Coding {
     }
 }
 
+/// The size and component count a codestream (raw, or anywhere in a JP2 file) states, read from its SIZ alone.
+pub fn stated(data: &[u8]) -> Option<(usize, usize, usize)> {
+    let at = data.windows(4).position(|w| w == [0xFF, 0x4F, 0xFF, 0x51])?;
+    let s = siz(data.get(at + 6..)?).ok()?;
+    Some((s.x1 - s.x0, s.y1 - s.y0, s.comps.len()))
+}
+
 fn siz(s: &[u8]) -> Result<Siz, Error> {
     let rsiz = be16(s, 0)?;
     if rsiz & 0x8000 != 0 {

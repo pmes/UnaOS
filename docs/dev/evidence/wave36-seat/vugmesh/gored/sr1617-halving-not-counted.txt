@@ -1,0 +1,22 @@
+go-red sr1617-halving-not-counted: volmesh_core/src/forecast.rs
+-         sum += leaves;
++         sum += len * len * len / (h * h * h) + 0.0 * leaves;
+rc=101
+thread 'the_count_made_is_inside_the_range_said' (15087) panicked at unaos/libs/cad/volmesh_core/tests/forecast.rs:68:9:
+failures:
+
+---- the_count_made_is_inside_the_range_said stdout ----
+bar: made 2697 / forecast 960 = 2.809 (132 ms); walls []
+
+thread 'the_count_made_is_inside_the_range_said' (15087) panicked at unaos/libs/cad/volmesh_core/tests/forecast.rs:68:9:
+bar: 2697 made, 480 to 1920 said
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_count_made_is_inside_the_range_said
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+
+
+restored byte-identical: True sha256 2110997dd6756ebe2eb352388bc427d8e62431f8ded1ab4f114c3ac5c687c0eb

@@ -1,0 +1,16 @@
+vugface_core/src/journal/edit.rs
+- sketch: sketch.to_string(), outer: outer.to_string(), path: open.sketch }
++ sketch: open.sketch, outer: outer.to_string(), path: sketch.to_string() }
+cargo test -p vugface_core --test model_keys: exit 101
+test a_path_that_cannot_be_swept_is_said_and_stays_open ... FAILED
+test v_keeps_an_outline_and_sweeps_it_along_the_next_sketch ... FAILED
+thread 'a_path_that_cannot_be_swept_is_said_and_stays_open' (18904) panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:261:5:
+thread 'v_keeps_an_outline_and_sweeps_it_along_the_next_sketch' (18907) panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:236:5:
+assertion `left == right` failed: swept
+  left: Some(Outline { sketch: "s1", outer: "sc", note: Some("line 13, w1: Upstream: waits on sc, which did not replay") })
+ right: None
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
+error: test failed, to rerun pass `-p vugface_core --test model_keys`
+line 12, w1: Upstream: waits on sc, which did not replay
+assertion `left == right` failed: swept
+restored: sha256 29e3dc21e174e82a091955685e3f3aed8cb38d0344222e978780a3d45687b95b

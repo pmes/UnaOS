@@ -26,7 +26,36 @@ use db::{FaceInfo, Style};
 use font_core::Font;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The installed faces the CSS generic families name, as file bytes: what a document that leaves its fonts out is drawn
+/// with (Aether's PDF view, Matrix's thumbnails; moved here from Aether by THUMB-PDF, LEDGER SR1642). Upright, regular.
+pub struct GenericFaces {
+    pub sans: Option<Arc<[u8]>>,
+    pub mono: Option<Arc<[u8]>>,
+    pub serif: Option<Arc<[u8]>>,
+}
+
+/// THE [`GenericFaces`] of this machine, read once.
+pub fn generic_faces() -> &'static GenericFaces {
+    static FACES: OnceLock<GenericFaces> = OnceLock::new();
+    FACES.get_or_init(|| GenericFaces { sans: face_file("sans-serif"), mono: face_file("monospace"), serif: face_file("serif") })
+}
+
+/// One installed face's file for a generic family (a collection's first face only: the bytes alone name no other).
+fn face_file(generic: &str) -> Option<Arc<[u8]>> {
+    let db = db::db();
+    let i = match db.resolve_family(generic) {
+        Some(fam) => db.select(&fam, Style::default()).map(|(i, _, _)| i),
+        None => None,
+    }
+    .or_else(|| db.fallback_order().first().copied())?;
+    let f = db.faces.get(i)?;
+    if f.index != 0 {
+        return None;
+    }
+    std::fs::read(&f.path).ok().map(Arc::from)
+}
 
 /// One loaded face, alive for the process (faces are font-global, not page-scoped).
 pub struct Face {

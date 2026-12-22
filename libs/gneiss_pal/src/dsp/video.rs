@@ -166,37 +166,10 @@ pub fn reorder_depth(track: &Track) -> Option<u32> {
     }
 }
 
-/// NLEPROBEHDRWIRE (LEDGER SR305): the bitstream's colour of a video track, read by its codec core from the track's decoder
-/// configuration — what `Demuxer::fill_colour` takes as the fallback for what the container did not say (NLEPROBEHDR SR226;
-/// demux_core links no decoder, the [`reorder_depth`] shape). H.264 → `h264_core::ps::avcc_sps`'s VUI (only when
-/// video_signal_type is present); AV1 → `av1_core::image::stream_codes` (the av1C configOBUs, else `first`'s in-band sequence header, AV1INBANDCOLOUR SR366) mapped by `Colour::from_av1` (KERNELCOLOUR B952; color_config, plus the METADATA OBUs' content light
-/// levels and mastering display) when the `av1` feature is on; VP9 → `vp9_core::header::header_codes` (the first key frame's
-/// color_space / color_range, AV1INBANDSIZE SR379's VP9-INBAND-COLOUR). Anything else → `None` (HEVC-VUI is owed: hevc_core's SPS
-/// carries the VUI colour, but its hvcC SPS reader is still the depth's own walk). Both of Stria's opens pass it by name
-/// beside [`reorder_depth`].
-pub fn colour_of(track: &Track, first: &[u8]) -> Option<super::demux::colour::Colour> {
-    use super::demux::colour::Colour;
-    match &track.codec {
-        Codec::Avc => {
-            let s = h264_core::ps::avcc_sps(&track.config)?;
-            if !s.video_signal_type {
-                return None;
-            }
-            Some(Colour {
-                primaries: s.colour_primaries,
-                transfer: s.transfer_characteristics,
-                matrix: s.matrix_coefficients,
-                full_range: Some(s.full_range),
-                mastering: None,
-                light: None,
-            })
-        }
-        #[cfg(feature = "av1")]
-        Codec::Av1 => av1_core::image::stream_codes(&track.config, first).map(|(c, l, m)| Colour::from_av1(c, l, m)), // KERNELCOLOUR (B952): the one mapping, the kernel Player's too; AV1INBANDCOLOUR (SR366): `first` the track's first sample
-        Codec::Vp9 => vp9_core::header::header_codes(first).map(|(primaries, transfer, matrix, full)| Colour { primaries, transfer, matrix, full_range: Some(full), mastering: None, light: None }), // AV1INBANDSIZE (SR379): VP9-INBAND-COLOUR, host only (the kernel decodes no VP9)
-        _ => None,
-    }
-}
+/// NLEPROBEHDRWIRE (LEDGER SR305): the bitstream's colour of a video track, what `Demuxer::fill_colour` takes for what the
+/// container did not say. COLOUR-OF-ONE-ROAD (SR1583): trackcolour_core's one function, ring-3 Stria's too (AV1 when the
+/// `av1` feature is on). Both of Stria's opens pass it by name beside [`reorder_depth`].
+pub use trackcolour_core::colour_of;
 
 /// AV1PLAYERCOLOUR (LEDGER SR347): the chroma upsampling a video track's frames convert with ([`Frame::to_rgba_colour`]'s
 /// `chroma`), the [`colour_of`] dispatch shape: AV1 -> `Chroma::Bilinear` (9-3-3-1, the kernel Player's `colour_rgba_av1`, so

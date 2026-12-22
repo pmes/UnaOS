@@ -1,0 +1,22 @@
+[package]
+name = "trackcolour_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "The colour a video track's own bitstream states, for demux_core's fill_colour: one dispatch over the codec cores, called by the host's gneiss_pal and by ring-3 Stria."
+
+# COLOUR-OF-ONE-ROAD (LEDGER SR1583). CHARTER: Stria — shared-core. `#![no_std]`, `#![forbid(unsafe_code)]`. It exists because
+# demux_core links no decoder and the codec cores link no demuxer: this is the one crate above both. The kernel does not
+# link it. A caller takes the features of the decoders it already links.
+[dependencies]
+demux_core = { path = "../demux_core" }
+vp9_core = { path = "../vp9_core" }
+av1_core = { path = "../av1_core", optional = true }
+h264_core = { path = "../h264_core", optional = true }
+
+[features]
+default = []
+# AV1's arm (`av1_core::image::stream_codes`); without it an AV1 track answers `None`.
+av1 = ["dep:av1_core"]
+# H.264's arm (`h264_core::ps::avcc_sps`); without it an AVC track answers `None`.
+h264 = ["dep:h264_core"]

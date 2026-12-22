@@ -1,0 +1,59 @@
+THUMB-DC-ONLY (SR1646): the thumbnail's own scaled JPEG decode, pixel_core decode_draft. Release; the pictures are ffmpeg's and ImageMagick's generators.
+
+1. decode_scaled (every caller but thumb_core) against decode_draft (thumb_core alone), both with the many-code AC step; dB, worst and mean are at the BOX, after the
+   average, over RGB. "Against the whole decode" is the picture a full decode and the same average give. (thumbmoreprobe draft, median of 11, load 6.6.)
+jpg-12mp.jpg: exact 61.1 ms, draft 38.5 ms | draft against exact at 160x120: 40.4 dB, worst 32, mean 0.74 | against the whole decode: exact 45.3 dB worst 16, draft 38.3 dB worst 34
+jpg-12mp-prog.jpg: exact 203.4 ms, draft 12.6 ms | draft against exact at 160x120: 40.6 dB, worst 32, mean 0.72 | against the whole decode: exact 47.2 dB worst 15, draft 38.8 dB worst 34
+jpg-48mp.jpg: exact 138.2 ms, draft 84.6 ms | draft against exact at 160x120: 49.2 dB, worst 10, mean 0.28 | against the whole decode: exact 47.9 dB worst 6, draft 45.0 dB worst 12
+p-6mp.jpg: exact 17.5 ms, draft 11.9 ms | draft against exact at 160x106: 41.4 dB, worst 27, mean 0.55 | against the whole decode: exact 39.0 dB worst 47, draft 36.8 dB worst 42
+p-bars.jpg: exact 11.8 ms, draft 7.0 ms | draft against exact at 160x120: 40.8 dB, worst 56, mean 0.26 | against the whole decode: exact 41.5 dB worst 20, draft 37.9 dB worst 53
+p-film4k.jpg: exact 15.5 ms, draft 10.7 ms | draft against exact at 160x90: 42.0 dB, worst 36, mean 0.53 | against the whole decode: exact 55.2 dB worst 4, draft 42.3 dB worst 35
+p-gradients.jpg: exact 80.9 ms, draft 58.7 ms | draft against exact at 160x120: 43.6 dB, worst 9, mean 0.94 | against the whole decode: exact 42.8 dB worst 10, draft 40.6 dB worst 11
+p-plasma.jpg: exact 21.1 ms, draft 14.6 ms | draft against exact at 160x120: 53.0 dB, worst 2, mean 0.24 | against the whole decode: exact 54.5 dB worst 2, draft 52.0 dB worst 3
+p-screen.jpg: exact 46.8 ms, draft 38.9 ms | draft against exact at 55x120: 50.7 dB, worst 9, mean 0.21 | against the whole decode: exact 46.3 dB worst 13, draft 45.0 dB worst 14
+   THE FINAL THUMBNAIL IS THE DRAFT, also where a photo's own small picture was shown first (SR1609): that is replaced by this one, once, and nothing replaces this one.
+   The draft differs only for photos of more than 2,560 pixels a side or so in 4:2:0 (the colour must cover the box at 1/16), and in progressive files' cut last row and column.
+   Worst over all: 40.4 dB, one sample 56 of 255 (the edge between two pure colour bars), mean under 1.
+
+2. 48 photos by 3 makers through thumb_core::make, before (7954f4c59) and after by turns (thumbmoreprobe grid, median of 5):
+   48 x jpg-12mp.jpg by 3 makers: median 1.54 s least 1.43
+     draft 48 x jpg-12mp.jpg by 3 makers: median 0.77 s least 0.71
+   48 x jpg-12mp-prog.jpg by 3 makers: median 5.59 s least 5.11
+     draft 48 x jpg-12mp-prog.jpg by 3 makers: median 0.42 s least 0.37
+   48 x jpg-12mp.jpg by 3 makers: median 1.26 s least 1.15
+     draft 48 x jpg-12mp.jpg by 3 makers: median 0.61 s least 0.57
+   48 x jpg-12mp-prog.jpg by 3 makers: median 4.78 s least 4.66
+     draft 48 x jpg-12mp-prog.jpg by 3 makers: median 0.34 s least 0.31
+   48 x jpg-12mp.jpg by 3 makers: median 1.17 s least 1.08
+     draft 48 x jpg-12mp.jpg by 3 makers: median 0.55 s least 0.52
+   48 x jpg-12mp-prog.jpg by 3 makers: median 4.67 s least 4.57
+     draft 48 x jpg-12mp-prog.jpg by 3 makers: median 0.32 s least 0.32
+
+3. The product's first screens (matrix tests/remake_cost.rs thumbfast_first_screens, median of 5 a line), three runs:
+   REMAKE | a folder of 5,000 | screen | asks | first picture | every cell shows one | every one the real one | load |
+   REMAKE | 12 MP JPEG, no small picture inside | list 280x600 | 23 | 0.08 s (0.07-0.12) | 0.63 s (0.52-0.76) | 0.63 s (0.52-0.76) | 5.23 |
+   REMAKE | 12 MP JPEG, no small picture inside | grid 960x600 | 48 | 0.08 s (0.07-0.15) | 1.45 s (1.43-1.89) | 1.45 s (1.43-1.89) | 5.37 |
+   REMAKE | 12 MP JPEG, no small picture inside | grid 1920x1000 | 153 | 0.10 s (0.06-0.12) | 2.43 s (2.27-4.92) | 2.43 s (2.27-4.92) | 5.58 |
+   REMAKE | 12 MP JPEG with one | list 280x600 | 23 | 0.00 s (0.00-0.01) | 0.05 s (0.04-0.07) | 0.35 s (0.31-0.42) | 5.95 |
+   REMAKE | 12 MP JPEG with one | grid 960x600 | 48 | 0.00 s (0.00-0.01) | 0.14 s (0.12-0.19) | 0.73 s (0.69-0.81) | 5.95 |
+   REMAKE | 12 MP JPEG with one | grid 1920x1000 | 153 | 0.01 s (0.00-0.01) | 0.53 s (0.46-0.92) | 2.81 s (2.49-4.79) | 5.95 |
+   REMAKE | 12 MP JPEG, no small picture inside | list 280x600 | 23 | 0.04 s (0.04-0.05) | 0.35 s (0.32-0.37) | 0.35 s (0.32-0.37) | 5.60 |
+   REMAKE | 12 MP JPEG, no small picture inside | grid 960x600 | 48 | 0.04 s (0.04-0.05) | 0.70 s (0.65-0.74) | 0.70 s (0.65-0.74) | 5.39 |
+   REMAKE | 12 MP JPEG, no small picture inside | grid 1920x1000 | 153 | 0.05 s (0.04-0.06) | 2.33 s (2.19-2.73) | 2.33 s (2.19-2.73) | 5.36 |
+   REMAKE | 12 MP JPEG with one | list 280x600 | 23 | 0.00 s (0.00-0.00) | 0.09 s (0.06-0.09) | 0.45 s (0.41-0.46) | 5.23 |
+   REMAKE | 12 MP JPEG with one | grid 960x600 | 48 | 0.01 s (0.00-0.01) | 0.14 s (0.11-0.21) | 0.78 s (0.74-0.97) | 5.29 |
+   REMAKE | 12 MP JPEG with one | grid 1920x1000 | 153 | 0.00 s (0.00-0.00) | 0.74 s (0.54-0.89) | 4.53 s (2.43-5.14) | 5.29 |
+   REMAKE | 12 MP JPEG, no small picture inside | list 280x600 | 23 | 0.07 s (0.04-0.08) | 0.47 s (0.34-0.53) | 0.47 s (0.34-0.53) | 6.04 |
+   REMAKE | 12 MP JPEG, no small picture inside | grid 960x600 | 48 | 0.07 s (0.05-0.08) | 0.87 s (0.70-1.04) | 0.87 s (0.70-1.04) | 5.96 |
+   REMAKE | 12 MP JPEG, no small picture inside | grid 1920x1000 | 153 | 0.03 s (0.03-0.04) | 1.56 s (1.54-1.71) | 1.56 s (1.54-1.71) | 6.12 |
+   REMAKE | 12 MP JPEG with one | list 280x600 | 23 | 0.00 s (0.00-0.00) | 0.05 s (0.03-0.07) | 0.29 s (0.24-0.30) | 5.71 |
+   REMAKE | 12 MP JPEG with one | grid 960x600 | 48 | 0.00 s (0.00-0.00) | 0.12 s (0.11-0.18) | 0.62 s (0.59-0.70) | 5.71 |
+   REMAKE | 12 MP JPEG with one | grid 1920x1000 | 153 | 0.01 s (0.01-0.01) | 0.79 s (0.46-0.88) | 3.12 s (2.40-4.54) | 5.57 |
+   Before (thumbfast/first-screens.txt, load 4.2 to 6.6): list 0.93 s, grid 2.11, large window 7.59; with a small picture inside, the real ones: 1.30, 2.43, 8.04.
+   A grid of 48: 0.70, 0.87 and 1.45 s in the three runs: under 1 s in two of three with other programs running.
+
+4. Size in the kernel wall's unit (its own script's size_of): pixel_core 231,419 -> 235,831 (+4,412): code +1,802 (jpeg.rs 29,464 -> 29,895,
+   jpeg/skip.rs new 1,310, jpeg/scaled.rs 7,736 -> 7,797), tests +2,610 (tests/jpeg_draft.rs 2,574, scaled_tests.rs +36). The design said +1,365 of code.
+   demux_core (SR1644) 466,593 -> 470,314 (+3,721): code +1,122, its test 2,599. No unsafe; the tables, 36 KiB, are on the heap, once a scan.
+
+5. As designed and tried first: dc-only.patch beside this file (the scratch version, with a switch to compare; not what is in the tree).

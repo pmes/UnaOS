@@ -113,12 +113,55 @@ fn edits_are_non_destructive_and_export_png() {
     let n = f.export(h, out.to_str().unwrap(), bandy::signals::FacetFormat::Png, false).unwrap();
     assert_eq!(n, std::fs::metadata(&out).unwrap().len());
     assert!(f.export(h, out.to_str().unwrap(), bandy::signals::FacetFormat::Png, false).is_err(), "no silent overwrite");
-    assert!(f.export(h, out.to_str().unwrap(), bandy::signals::FacetFormat::Jpeg, true).is_err(), "JPEG export owed");
+    // JPEG-WRITE (SR1641): the JPEG reads back by the oracle at the edited size, near the picture over white.
+    let jpg = dir.path().join("e.jpg");
+    let n = f.export(h, jpg.to_str().unwrap(), bandy::signals::FacetFormat::Jpeg, false).unwrap();
+    let file = std::fs::read(&jpg).unwrap();
+    assert_eq!((n, &file[..3]), (file.len() as u64, &[0xFF, 0xD8, 0xFF][..]));
+    let (got, want) = (oracle_decode(&file), f.baked(h).unwrap());
+    assert_eq!((got.width, got.height), (want.width, want.height));
+    let white = |p: &[u8], i: usize| (p[i] as i64 * p[3] as i64 + 255 * (255 - p[3] as i64)) / 255;
+    let off: i64 = got.rgba.chunks(4).zip(want.rgba.chunks(4)).flat_map(|(g, w)| (0..3).map(move |i| (g[i] as i64 - white(w, i)).abs())).sum();
+    assert!(off / (got.rgba.len() as i64 / 4 * 3) <= 6, "mean error {off}");
     assert_eq!(oracle_decode(&std::fs::read(&out).unwrap()), f.baked(h).unwrap());
     // Reset: back to the original, and the reset itself undoes.
     f.edit(h, &Reset).unwrap();
     assert_eq!(f.baked(h).unwrap(), original);
     assert_eq!(f.edit(h, &Undo).unwrap().edits, 4);
+}
+
+/// FACET-EXPORT-QUALITY (LEDGER SR1685): the figure asked for is the file's: larger and nearer the picture as it rises, the
+/// default's own bytes at 92, colour whole at 100; a figure that is none, and one for a PNG, refused before a file is made.
+#[test]
+fn facet_export_quality() {
+    let fx = suite_dir().join("fixtures/card.png");
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str], out: &str| {
+        let o = dir.path().join(out);
+        let r = std::process::Command::new(env!("CARGO_BIN_EXE_facet")).arg("export").arg(&fx).arg("--out").arg(&o).args(args).output().unwrap();
+        (r.status.success(), std::fs::read(&o).ok(), String::from_utf8_lossy(&r.stderr).into_owned())
+    };
+    let at = |q: &str| run(&["--quality", q, "--resize", "480x320"], &format!("q{q}.jpg")).1.unwrap();
+    let plain = run(&["--resize", "480x320"], "plain.jpg").1.unwrap();
+    assert_eq!(at("92"), plain);
+    let files = ["10", "50", "80", "92", "100"].map(at);
+    assert!(files.windows(2).all(|w| w[0].len() < w[1].len()), "{:?}", files.each_ref().map(Vec::len));
+    // The first component's sampling, in SOF0: 2 x 2 but for 100.
+    let sampling = |f: &[u8]| f[f.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap() + 11];
+    assert_eq!(files.each_ref().map(|f| sampling(f)), [0x22, 0x22, 0x22, 0x22, 0x11]);
+    for (args, out, says) in [
+        (&["--quality", "0"][..], "a.jpg", "1 to 100"),
+        (&["--quality", "101"][..], "b.jpg", "1 to 100"),
+        (&["--quality", "300"][..], "c.jpg", "1 to 100"),
+        (&["--quality", "good"][..], "d.jpg", "1 to 100"),
+        (&["--quality", "90"][..], "e.png", "a PNG is exact"),
+    ] {
+        let (ok, file, err) = run(args, out);
+        assert!(!ok && file.is_none() && err.contains(says), "{args:?} {out}: {err}");
+    }
+    let mut f = facet::Facet::new();
+    let (h, _) = f.open(fx.to_str().unwrap()).unwrap();
+    assert!(f.export_jpeg(h, dir.path().join("z.jpg").to_str().unwrap(), 0, false).is_err());
 }
 
 #[test]

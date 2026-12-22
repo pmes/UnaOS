@@ -1,0 +1,26 @@
+go-red sr1617-lower-bound-for-the-field: volmesh_core/src/forecast.rs
+- let h = f.at(c).max(f.min);
++ let h = (f.at(c) - f.beta * len * 0.8660254037844386).max(f.min);
+rc=101
+thread 'the_count_made_is_inside_the_range_said' (13101) panicked at unaos/libs/cad/volmesh_core/tests/forecast.rs:68:9:
+failures:
+
+---- the_count_made_is_inside_the_range_said stdout ----
+bar: made 2697 / forecast 3933 = 0.686 (148 ms); walls []
+plate minus r5: made 10101 / forecast 19055 = 0.530 (144 ms); walls []
+Kirsch quarter t5: made 3280 / forecast 3044 = 1.078 (202 ms); walls [(5.0, 7.5)]
+L bracket: made 6362 / forecast 8415 = 0.756 (192 ms); walls [(2.0141865142159965, 3.0212797713239947), (2.033500507531027, 3.0502507612965406)]
+boss r5: made 10037 / forecast 20549 = 0.488 (243 ms); walls []
+
+thread 'the_count_made_is_inside_the_range_said' (13101) panicked at unaos/libs/cad/volmesh_core/tests/forecast.rs:68:9:
+boss r5: 10037 made, 10274 to 41098 said
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_count_made_is_inside_the_range_said
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.50s
+
+
+restored byte-identical: True sha256 2110997dd6756ebe2eb352388bc427d8e62431f8ded1ab4f114c3ac5c687c0eb

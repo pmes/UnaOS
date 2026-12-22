@@ -1,8 +1,7 @@
 //! VOLMESH-SPHERE (LEDGER SR1566): the general road on sphere faces reaching at most one of the sphere's poles: a ball
 //! end, a dome, a ball on a rod, a round-bottomed hole (the stereographic picture from the far pole), a band (the conformal
 //! strip). Each body against its closed-form volume, every node on its true sphere, the generic checks of tests/bodies
-//! `verify`. Every body whose sphere is convex keeps the 9-degree band; a hollow one may hold an untangled element at the
-//! road's floor (owed VOLMESH-UNTANGLE-FLOOR), pinned as that. The stress on such meshes: fea_core tests/sphere.rs.
+//! `verify`. Every body keeps the 9-degree band, the hollow ones since MEND (SR1618). The stress on such meshes: fea_core tests/sphere.rs.
 
 mod bodies;
 mod common;
@@ -94,28 +93,29 @@ fn sphere_nodes_off(b: &brep_core::Brep, g: &GeneralMesh) -> (usize, f64) {
 
 #[test]
 fn ball_ends_domes_and_bands_mesh_on_their_true_spheres() {
-    // (name, (body, volume), h, pieces per quarter turn, convex)
+    // (name, (body, volume), h, pieces per quarter turn)
     let cases = [
-        ("cap 65", cap(65.0, true), 3.0, 2, true),
-        ("hemisphere", cap(90.0, true), 3.0, 4, true),
-        ("cap 120", cap(120.0, true), 3.0, 4, true),
-        ("cap 120, bottom", cap(120.0, false), 3.0, 4, true),
-        ("cap 150, bottom", cap(150.0, false), 3.0, 4, true),
-        ("ball on a rod r 3", knob(3.0), 3.0, 2, true),
-        ("ball on a rod r 1 (174 degrees)", knob(1.0), 3.0, 2, true),
-        ("ball-ended pin", pin(), 3.0, 4, true),
-        ("band", band(), 4.0, 2, true),
-        ("round-bottomed hole", hole(), 3.0, 4, false),
-        ("thick sphere's octant", octant(), 3.0, 4, false),
-        ("thick sphere's octant, h 4", octant(), 4.0, 4, false),
+        ("cap 65", cap(65.0, true), 3.0, 2),
+        ("hemisphere", cap(90.0, true), 3.0, 4),
+        ("cap 120", cap(120.0, true), 3.0, 4),
+        ("cap 120, bottom", cap(120.0, false), 3.0, 4),
+        ("cap 150, bottom", cap(150.0, false), 3.0, 4),
+        ("ball on a rod r 3", knob(3.0), 3.0, 2),
+        ("ball on a rod r 1 (174 degrees)", knob(1.0), 3.0, 2),
+        ("ball-ended pin", pin(), 3.0, 4),
+        ("band", band(), 4.0, 2),
+        ("round-bottomed hole", hole(), 3.0, 4),
+        ("thick sphere's octant", octant(), 3.0, 4),
+        ("thick sphere's octant, h 4", octant(), 4.0, 4),
     ];
     let mut got = Vec::new();
     println!("| body | T10 | rounds | least dihedral | volume rel | curved area rel | worst node off its sphere |");
-    for (name, (b, exact), h, q, convex) in cases {
+    for (name, (b, exact), h, q) in cases {
         let v = brep_core::properties(&b, T).unwrap().volume;
         assert!(((v - exact) / exact).abs() < 1e-9, "{name}: brep {v} against {exact}");
         let f = SizeField { per_quarter_turn: Some(q), faces: vec![], grade: 1.6 };
-        let g = mesh_general(&b, &MeshParams { h, max_elements: 400_000 }, &f, T).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (_, g) = mended(name, &b, &MeshParams { h, max_elements: 400_000 }, &f);
+        inside_the_range_said(name, &b, &MeshParams { h, max_elements: 400_000 }, &f, g.stats.elements);
         let r = verify(name, &b, &g);
         let (n, off) = sphere_nodes_off(&b, &g);
         let vr = ((g.stats.volume - exact) / exact).abs();
@@ -124,27 +124,29 @@ fn ball_ends_domes_and_bands_mesh_on_their_true_spheres() {
         assert!(n > 0 && off < 1e-12, "{name}: {off:e}");
         assert!(vr < PIN_VOLUME && r.curved_area_worst < PIN_AREA, "{name}: {vr:e} {:e}", r.curved_area_worst);
         assert!(g.stats.rounds <= 2, "{name}: {} rounds", g.stats.rounds);
-        assert!(g.stats.min_dihedral_deg >= if convex { BAND_DIHEDRAL_DEG } else { volmesh_core::MIN_GENERAL_DIHEDRAL_DEG }, "{name}: {}", g.stats.min_dihedral_deg);
-        assert!(convex || g.stats.min_dihedral_deg >= BAND_DIHEDRAL_DEG || g.stats.untangled > 0, "{name}: only an untangled vertex is under the band");
+        assert!(g.stats.min_dihedral_deg >= BAND_DIHEDRAL_DEG, "{name}: {}", g.stats.min_dihedral_deg);
     }
     println!("digests {got:#018x?}");
     assert_eq!(got.as_slice(), DIGESTS.as_slice());
 }
 
-/// Each mesh above at 720616c48 (VOLMESH-OCTREE-BOX, SR1577, must not move them).
+/// Each mesh above at 720616c48 (VOLMESH-OCTREE-BOX, SR1577, must not move them). MEND (SR1618, SR1619) moved five: the ball on a
+/// rod r 3 0x06879bb79af28dc7 (5,014 T10 -> 5,012) and r 1 0xd0d2fe99549d9bc3 (7,031 -> 7,014), folded flaps peeled; the
+/// round-bottomed hole 0x2ee7c0e3681f3cb8 and the octant 0x00d537e36ba526d0, both 5.0 degrees -> over 9; the octant at h 4
+/// 0x971a490899effc1c, one folded element. Their solves: fea_core tests/lifted.rs.
 const DIGESTS: [u64; 12] = [
     0x6d83eeccd808b413,
     0x6997521195b203c3,
     0xfb9c37f5bd17a3e4,
     0xf7af1abebdf7555f,
     0x4dfa2c87be86eb75,
-    0x06879bb79af28dc7,
-    0xd0d2fe99549d9bc3,
+    0x7f0468e01f45476e,
+    0xd4f70658df079538,
     0x14b57c11d154d3d9,
     0x63991802e2dc96d1,
-    0x2ee7c0e3681f3cb8,
-    0x00d537e36ba526d0,
-    0x971a490899effc1c,
+    0x3b12b3a3023e7ae2,
+    0x3f730bc368ae9596,
+    0xf594cafebda657a8,
 ];
 
 /// The T10 surface's own error (measured: evidence sr1566.md), 2 pieces per quarter turn the coarsest here.

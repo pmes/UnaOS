@@ -160,3 +160,29 @@ fn a_frozen_mesh_is_said() {
     assert_eq!(meshed_words(&BodyMesh::General(frozen.clone())), format!("meshed; {} boundary splits withheld to settle the surface", frozen.stats.frozen));
     assert_eq!(meshed_words(&BodyMesh::General(settled)), "meshed");
 }
+
+/// FORECAST-LOW-BOUND (LEDGER SR1617), release: every document of the evidence that is studied by the general road, and the
+/// keyed shaft at the size where 386,254 was said and 90,287 made: the count made is inside the range said.
+#[test]
+#[ignore = "release: nine studied documents meshed, the largest about 130,000 T10"]
+fn every_studied_document_is_inside_its_forecast() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/dev/evidence/wave36-seat");
+    let doc = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
+    let keyed = doc("vugcut/parts/keyed-shaft-study.vug");
+    let finer: String = keyed.lines().map(|l| if l.starts_with("study ") { "study t1 of=sh h=2 quarter=4\n".into() } else { format!("{l}\n") }).collect();
+    let mut docs = vec![(String::from("keyed shaft, h 2, 4 a quarter"), finer), (String::from("keyed shaft"), keyed)];
+    for f in ["vugcut/parts/radial-slot-study", "vugcut/parts/plate-hole-tension", "vugthin/measure/shaft-study-q2", "vugnext/sr1522/shaft-study-q4", "vugnext/sr1520-measure/bracket-full", "vugnext/sr1520-measure/encl-study", "vugnext/sr1524/encl-chain-study"] {
+        docs.push((f.into(), doc(&format!("{f}.vug"))));
+    }
+    for (name, text) in docs {
+        let r = replay(&read(&text).unwrap(), Tol::default());
+        assert!(r.failures.is_empty(), "{name}: {}", r.failures[0]);
+        let s = &r.studies[0];
+        let n = doc_core::forecast_study(s, Tol::default()).expect("the general road").expect("a forecast").elements;
+        let field = volmesh_core::SizeField { per_quarter_turn: s.quarter, faces: vec![], grade: doc_core::STUDY_GENERAL_GRADE };
+        let g = volmesh_core::mesh_general(&s.body, &volmesh_core::MeshParams { h: s.h, max_elements: 2_000_000 }, &field, Tol::default()).unwrap();
+        let made = g.stats.elements as u64;
+        println!("{name}: made {made} / forecast {n} = {:.3}", made as f64 / n as f64);
+        assert!((n / doc_core::FORECAST_SPREAD..=n * doc_core::FORECAST_SPREAD).contains(&made), "{name}: {made} made, forecast {n}");
+    }
+}

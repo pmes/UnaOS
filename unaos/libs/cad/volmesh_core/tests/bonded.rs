@@ -26,19 +26,8 @@ fn meshed(name: &str, bodies: &[&Brep], h: f64, q: Option<u32>) -> BondedMesh {
         m.bodies.iter().map(|b| b.mesh.tets.len()).collect::<Vec<_>>(), fc.elements, m.nodes, m.stats.rounds, m.stats.min_dihedral_deg, m.stats.max_dihedral_deg, m.log
     );
     assert_eq!(n as u32, m.stats.elements);
-    // The forecast's own spread, except at h 3: 10 / 3 is no whole number of elements and the interior octree goes one
-    // level finer than the field (owed VOLMESH-TIE); one bar alone is as far past its own forecast there.
-    let of = |b: &[&Brep]| -> f64 {
-        let g = volmesh_core::mesh_general(b[0], &p, &field(q), T).unwrap();
-        g.stats.elements as f64 / volmesh_core::general_forecast(b[0], &p, &field(q), T).unwrap().elements as f64
-    };
-    if h == 3.0 {
-        let (one, both) = (of(bodies), n as f64 / fc.elements as f64);
-        println!("  h 3: one bar {one:.2} times its forecast, both {both:.2}");
-        assert!(both < 1.1 * one);
-    } else {
-        assert!((fc.elements / 2..=2 * fc.elements).contains(&(n as u64)), "{name}: the forecast's own spread");
-    }
+    // The range the forecast says, h 3 too (SR1617: the octree's halving there is counted, not guessed).
+    assert!((fc.elements / 2..=2 * fc.elements).contains(&(n as u64)), "{name}: {n} made, forecast {}", fc.elements);
     check(name, bodies, &m);
     m
 }

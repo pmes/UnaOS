@@ -17,6 +17,8 @@
 //! * `c` opens the outdated-first list (the candidates), where clicks pick what to remove and Delete hands the PLAN
 //!   to the platform; `v` shows a file's kept versions; `m` colours by kind or by age; `h` cycles how the hidden
 //!   parts show;
+//! * `i` shows the card of what is selected or rested on by the keyboard, and it follows Up and Down; `r` asks the platform to
+//!   show the item in the file browser ([`Effect::Reveal`]): the one whose card shows, else the selection (SR1594);
 //! * Delete on a selection asks the platform to move it to the Trash ([`Effect::Trash`]): the face removes NOTHING;
 //!   the Finder's own interlocked road (`confirmed`) and trash_core do, after the person confirms.
 //!
@@ -204,6 +206,9 @@ pub struct Face {
     pub cands: Vec<Candidate>,
     /// Candidates picked for removal, in the order picked.
     pub picked: Vec<usize>,
+    /// USAGE-CANDIDATES-KEYS (SR1615): where the keyboard stands in the outdated list, and whether a key moved it there
+    /// (then it is framed) or a click left it there.
+    cand_at: Option<(usize, bool)>,
     /// The card on screen, if any.
     pub card: Option<Card>,
     /// How long the pointer rests before the card shows (the face's to set).
@@ -212,6 +217,8 @@ pub struct Face {
     hover_since: u64,
     hover_at: (i32, i32),
     hover_rect: Rect,
+    /// USAGE-HOVER (SR1594): the disk has moved on since this view was made (the words of what was found gone).
+    pub stale: Option<String>,
     /// AMBERTHUMBS (SR1484): the pictured cells' answers by path, with the area each was asked at (cells.rs).
     pub(crate) pics: alloc::collections::BTreeMap<String, (Rect, Option<Preview>)>,
 }
@@ -236,12 +243,14 @@ impl Face {
             rows: Vec::new(),
             cands,
             picked: Vec::new(),
+            cand_at: None,
             card: None,
             dwell_ms: 500,
             now_ms: 0,
             hover_since: 0,
             hover_at: (0, 0),
             hover_rect: Rect::default(),
+            stale: None,
             pics: alloc::collections::BTreeMap::new(),
         };
         f.relayout();
@@ -511,9 +520,11 @@ impl Face {
     /// One event in; what the platform should do out.
     pub fn input(&mut self, ev: Input) -> Vec<Effect> {
         let mut fx = Vec::new();
+        // USAGE-HOVER (SR1594): a card opened by the key follows the keyboard's row.
+        let follow = matches!(ev, Input::Key(Key::Up | Key::Down, _)) && self.card.as_ref().is_some_and(|c| c.by_key);
         // Anything but a pointer move, the clock or the card's own keys closes the card and restarts the rest.
         match ev {
-            Input::Move { .. } | Input::Tick { .. } | Input::Key(Key::Char('i'), _) | Input::Key(Key::Esc, _) => {}
+            Input::Move { .. } | Input::Tick { .. } | Input::Key(Key::Char('i' | 'r'), _) | Input::Key(Key::Esc, _) => {}
             _ => {
                 self.card = None;
                 self.hover_since = self.now_ms;
@@ -603,22 +614,34 @@ impl Face {
                         }
                         Panel::Candidates => {
                             if let Some(r) = self.row_at(y) {
-                                match self.picked.iter().position(|&p| p == r) {
-                                    Some(k) => {
-                                        self.picked.remove(k);
-                                    }
-                                    None => self.picked.push(r),
-                                }
+                                self.pick(r);
+                                self.cand_at = Some((r, false));
                             }
                         }
                         Panel::Versions(_) => {}
                     }
                 }
             }
+            // USAGE-CANDIDATES-KEYS (SR1615): while the outdated list shows, its keys are its own (they moved the hidden
+            // list's selection, and Enter went into a folder nobody saw). Only rows on the screen are reached.
+            Input::Key(k @ (Key::Up | Key::Down | Key::Enter | Key::Char(' ')), _) if self.panel == Panel::Candidates => {
+                let n = self.cands.len().min((self.pane_rect().h.max(0) / ROW) as usize);
+                let at = self.cand_at.map(|c| c.0).filter(|&r| r < n);
+                let to = match (k, at) {
+                    (Key::Down, Some(r)) => Some((r + 1).min(n - 1)),
+                    (Key::Up, Some(r)) => Some(r.saturating_sub(1)),
+                    (Key::Up | Key::Down, None) => (n > 0).then_some(0),
+                    (_, Some(r)) => {
+                        self.pick(r);
+                        Some(r)
+                    }
+                    (_, None) => None,
+                };
+                self.cand_at = to.map(|r| (r, true));
+            }
             Input::Key(k, mods) => match k {
                 Key::Enter => {
-                    let t = self.single_selected_target();
-                    if let Some(t) = t {
+                    if let Some(t) = self.key_target() {
                         self.drill(t);
                     }
                 }
@@ -628,14 +651,8 @@ impl Face {
                 Key::Char('i') => {
                     if self.card.is_some() {
                         self.card = None;
-                    } else if let Some(t) = self.single_selected_target() {
-                        let found = self.cells.iter().filter(|c| c.item.target == t).max_by_key(|c| c.cell.depth).map(|c| (c.item.clone(), c.cell.rect));
-                        let pr = self.pane_rect();
-                        let row = self.rows.iter().position(|r| r.target == t).map(|i| (self.rows[i].clone(), Rect::new(pr.x, pr.y + i as i32 * ROW, pr.w, ROW)));
-                        if let Some((it, r)) = found.or(row) {
-                            let anchor = if r.x >= pr.x && pr.w > 0 { (pr.x, r.y) } else { r.centre() };
-                            self.show_card(it, anchor, r, true);
-                        }
+                    } else {
+                        self.show_key_card();
                     }
                 }
                 Key::Back | Key::Esc => {
@@ -647,7 +664,7 @@ impl Face {
                 }
                 Key::Up | Key::Down => {
                     if !self.rows.is_empty() {
-                        let cur = self.rows.iter().position(|r| self.path_of(r.target).is_some_and(|p| self.selected.contains(p)));
+                        let cur = self.key_row().or_else(|| self.rows.iter().position(|r| self.path_of(r.target).is_some_and(|p| self.selected.contains(p))));
                         let n = self.rows.len();
                         let next = match (k, cur) {
                             (Key::Down, Some(c)) => (c + 1).min(n - 1),
@@ -655,8 +672,20 @@ impl Face {
                             _ => 0,
                         };
                         let p = self.path_of(self.rows[next].target).map(String::from);
+                        // USAGE-HOVER (SR1594): a row with no path (a part of the disk, a file's kept versions) cannot be
+                        // selected; the keyboard rests on it as the pointer would, so the status line and the card say it.
+                        if p.is_none() {
+                            let r = self.row_rect(next);
+                            (self.hover_at, self.hover_rect) = ((r.x, r.y), r);
+                            self.hover = Some(self.rows[next].clone());
+                        } else if self.hover.as_ref().is_some_and(|h| self.path_of(h.target).is_none()) {
+                            self.hover = None;
+                        }
                         self.select(p, Mods { shift: mods.shift, cmd: false });
                         self.anchor = Some(next);
+                        if follow {
+                            self.show_key_card();
+                        }
                     }
                 }
                 Key::Delete => match self.panel {
@@ -674,6 +703,7 @@ impl Face {
                 },
                 Key::Char('c') => {
                     self.panel = if self.panel == Panel::Candidates { Panel::List } else { Panel::Candidates };
+                    self.cand_at = None;
                 }
                 Key::Char('m') => {
                     self.mode = if self.mode == Mode::Kind { Mode::Age } else { Mode::Kind };
@@ -684,12 +714,20 @@ impl Face {
                         Show::Separate => Show::Off,
                         Show::Off => Show::Inline,
                     };
+                    self.anchor = None;
                     self.relayout();
                 }
                 Key::Char('r') => {
-                    if let Some(p) = self.selected.iter().next() {
-                        fx.push(Effect::Reveal(p.clone()));
-                    }
+                    // USAGE-HOVER (SR1594): the item whose card shows (a part of the disk has no place to open), else the
+                    // selection.
+                    let p = match &self.card {
+                        Some(c) => self.place_of(c.item.target).map(String::from),
+                        None => match self.key_row() {
+                            Some(r) if self.selected.is_empty() => self.place_of(self.rows[r].target).map(String::from),
+                            _ => self.selected.iter().next().cloned(),
+                        },
+                    };
+                    fx.extend(p.map(Effect::Reveal));
                 }
                 Key::Char('v') => {
                     if let Some(Target::Node(i)) = self.single_selected_target() {
@@ -705,12 +743,74 @@ impl Face {
         fx
     }
 
+    /// Candidate `r` picked, or put back.
+    fn pick(&mut self, r: usize) {
+        match self.picked.iter().position(|&p| p == r) {
+            Some(k) => {
+                self.picked.remove(k);
+            }
+            None => self.picked.push(r),
+        }
+    }
+
+    /// The outdated list's row the keyboard is on (framed), if a key put it there.
+    pub fn candidate_row(&self) -> Option<usize> {
+        self.cand_at.filter(|c| c.1).map(|c| c.0)
+    }
+
     /// Show the card for `item` near `anchor`, describing `cell`.
     fn show_card(&mut self, item: Item, anchor: (i32, i32), cell: Rect, by_key: bool) {
-        let content = card::content(&self.usage, &item, self.level_total());
+        let level = match self.level() {
+            Level::Node(n) => Some(n),
+            Level::Versions => None,
+        };
+        let content = card::content_at(&self.usage, &item, self.level_total(), level);
         let layout = card::layout(&content, self.w);
         let rect = card::place(anchor, layout.w, layout.h, cell, Rect::new(0, 0, self.w, self.h));
         self.card = Some(Card { item, content, layout, rect, cell, answer: None, asks: 0, by_key });
+    }
+
+    /// The keyboard's row in the list, while it still is one.
+    fn key_row(&self) -> Option<usize> {
+        self.anchor.filter(|&r| r < self.rows.len() && self.path_of(self.rows[r].target).is_none_or(|p| self.selected.contains(p)))
+    }
+
+    /// What Enter, `i` and `r` act on: the one selected item, else the keyboard's row when it has no path to select.
+    fn key_target(&self) -> Option<Target> {
+        if self.selected.is_empty() { self.key_row().map(|r| self.rows[r].target) } else { self.single_selected_target() }
+    }
+
+    fn row_rect(&self, i: usize) -> Rect {
+        let pr = self.pane_rect();
+        Rect::new(pr.x, pr.y + i as i32 * ROW, pr.w, ROW)
+    }
+
+    /// The card of [`Face::key_target`], at its cell in the map, else at its row.
+    fn show_key_card(&mut self) {
+        let Some(t) = self.key_target() else { return };
+        let found = self.cells.iter().filter(|c| c.item.target == t).max_by_key(|c| c.cell.depth).map(|c| (c.item.clone(), c.cell.rect));
+        let row = self.rows.iter().position(|r| r.target == t).map(|i| (self.rows[i].clone(), self.row_rect(i)));
+        if let Some((it, r)) = found.or(row) {
+            let pr = self.pane_rect();
+            let anchor = if r.x >= pr.x && pr.w > 0 { (pr.x, r.y) } else { r.centre() };
+            self.show_card(it, anchor, r, true);
+        }
+    }
+
+    /// Where a target is on the disk (what a reveal opens): its own path, or the file its kept versions belong to.
+    fn place_of(&self, t: Target) -> Option<&str> {
+        match t {
+            Target::VersionFile(i) => Some(self.usage.vfiles[i].path.as_str()),
+            t => self.path_of(t),
+        }
+    }
+
+    /// USAGE-HOVER (SR1594): `path` was not where this view saw it. The view says it is out of date from here on, in
+    /// its top bar and, while nothing is pointed at, its status line; it keeps showing what it measured.
+    pub fn mark_stale(&mut self, path: &str) {
+        self.stale = Some(words::gone(words::name_of(path)));
+        self.card = None;
+        self.hover = None;
     }
 
     /// The face's frame pass: ask the preview hook for the card on screen, until it answers (Pending asks again
@@ -731,13 +831,17 @@ impl Face {
     fn poll_card(&mut self, previews: &mut dyn Previews) -> bool {
         let Some(c) = self.card.as_mut() else { return false };
         let (Some(kind), Some(path)) = (c.content.kind, c.content.path.clone()) else { return false };
-        if matches!(c.answer, Some(ref a) if *a != Preview::Pending) {
-            return false;
-        }
         let (bw, bh) = if c.layout.boxr.w > 0 { (c.layout.boxr.w as u32, c.layout.boxr.h as u32) } else { (card::BOX_W, card::BOX_H) };
         let ask = Ask { path, kind, max_w: bw, max_h: bh, max_bytes: MAX_BYTES, max_lines: MAX_LINES };
+        let had = matches!(c.answer, Some(ref a) if *a != Preview::Pending);
+        if had && !previews.more(&ask) {
+            return false;
+        }
         c.asks += 1;
         let a = card::accept(&ask, previews.preview(&ask));
+        if had && a == Preview::Pending {
+            return false;
+        }
         let changed = c.answer.as_ref() != Some(&a);
         c.answer = Some(a);
         changed
@@ -794,6 +898,9 @@ impl Face {
             }
             return (v, SEP);
         }
+        if let Some(w) = &self.stale {
+            return (alloc::vec![s(w.clone(), false)], SEP);
+        }
         if !self.selected.is_empty() {
             let sum: u64 = self.selected.iter().filter_map(|p| self.usage.find(p)).map(|i| self.usage.nodes[i].blocks).sum();
             return (alloc::vec![s(format!("{} selected", self.selected.len()), true), s(words::blocks(sum, unit), true)], SEP);
@@ -824,6 +931,10 @@ impl Face {
                 Level::Node(i) => s.push_str(&self.node_label(*i)),
                 Level::Versions => s.push_str(words::part(Class::Versions)),
             }
+        }
+        if self.stale.is_some() {
+            s.push_str(SEP);
+            s.push_str(words::OUT_OF_DATE);
         }
         s
     }
@@ -1064,6 +1175,13 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
                         fill(&mut px, w, h, Rect::new(pr.x + 1, y, 3, ROW), rgba(p::STATUS_CRITICAL));
                     }
                     fill(&mut px, w, h, Rect::new(pr.x + 6, y + ROW - 1, pr.w - 12, 1), tok(p::LINE_SUBTLE, d));
+                    if f.candidate_row() == Some(k) {
+                        // The keyboard's frame, over the picked band, clear of its red edge.
+                        let (r, ink) = (Rect::new(pr.x + 4, y, pr.w - 4, ROW), rgba(p::ACCENTS[0]));
+                        for e in [Rect::new(r.x, r.y, r.w, 2), Rect::new(r.x, r.y + r.h - 2, r.w, 2), Rect::new(r.x + r.w - 2, r.y, 2, r.h), Rect::new(r.x, r.y, 2, r.h)] {
+                            fill(&mut px, w, h, e, ink);
+                        }
+                    }
                 }
             }
             Panel::Versions(i) => {

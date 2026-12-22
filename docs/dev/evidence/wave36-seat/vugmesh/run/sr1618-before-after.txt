@@ -1,0 +1,57 @@
+== light meshes (dev, tests/mend.rs), before -> mended: digest, T10, rounds, least dihedral, least scaled Jacobian, moves
+| bar | ce155c14d5292a6d -> ce155c14d5292a6d | 2697 -> 2697 | 1 -> 1 | 10.188 -> 10.188 | 1.0000 -> 1.0000 | 0 |
+| plate q 4 | 222f2b44337b4b26 -> 7a1a3dbf69f485a0 | 10101 -> 10101 | 2 -> 2 | 10.167 -> 10.167 | 0.0054 -> 0.1469 | 1 |
+| Kirsch quarter | 38fb61623bae2fe6 -> 38fb61623bae2fe6 | 3280 -> 3280 | 3 -> 3 | 10.047 -> 10.047 | 0.6373 -> 0.6373 | 0 |
+| L bracket | 735b774cef5c5804 -> 735b774cef5c5804 | 6362 -> 6362 | 2 -> 2 | 10.010 -> 10.010 | 1.0000 -> 1.0000 | 0 |
+| boss q 4 | 30c9960ffc5f3f89 -> 30c9960ffc5f3f89 | 10037 -> 10037 | 1 -> 1 | 10.094 -> 10.094 | 0.7323 -> 0.7323 | 0 |
+| fillet q 4 | 3a031e3524b9c01d -> 3a031e3524b9c01d | 5645 -> 5645 | 1 -> 1 | 10.048 -> 10.048 | 0.8643 -> 0.8643 | 0 |
+| round pocket q 4 | 25ae5ba36d63d153 -> 25ae5ba36d63d153 | 10623 -> 10623 | 2 -> 2 | 10.008 -> 10.008 | 0.3519 -> 0.3519 | 0 |
+| square pocket | 201c151e4b9561e2 -> 201c151e4b9561e2 | 1705 -> 1705 | 1 -> 1 | 10.916 -> 10.916 | 1.0000 -> 1.0000 | 0 |
+| thin plate | 2c37e15b20ff5a39 -> 2c37e15b20ff5a39 | 1379 -> 1379 | 2 -> 2 | 10.232 -> 10.232 | 1.0000 -> 1.0000 | 0 |
+| plate q 2 | 72aec751c06c19c1 -> 72aec751c06c19c1 | 2894 -> 2894 | 1 -> 1 | 9.082 -> 9.082 | 0.1871 -> 0.1871 | 0 |
+| round pocket q 2 | 408960bbd6c98a1a -> 408960bbd6c98a1a | 4097 -> 4097 | 2 -> 2 | 9.029 -> 9.029 | 0.1352 -> 0.1352 | 0 |
+| boss q 2 | ec2d4bf19a65c562 -> 1827ca98eb64f7fb | 3295 -> 3295 | 1 -> 1 | 10.178 -> 10.178 | 0.0085 -> 0.0085 | 1 |
+| lip wall 40 | c18bd671be8269f1 -> c18bd671be8269f1 | 7786 -> 7786 | 3 -> 3 | 7.279 -> 7.279 | 1.0000 -> 1.0000 | 0 |
+== spheres (tests/sphere.rs)
+| ball on a rod r 1 (174 degrees) | d0d2fe99549d9bc3 -> d4f70658df079538 | 7031 -> 7014 | 1 -> 1 | 10.010 -> 10.010 | 0.0083 -> 0.0120 | 0 |
+| ball on a rod r 3 | 06879bb79af28dc7 -> 7f0468e01f45476e | 5014 -> 5012 | 1 -> 1 | 10.309 -> 10.309 | 0.0131 -> 0.6319 | 0 |
+| ball-ended pin | 14b57c11d154d3d9 -> 14b57c11d154d3d9 | 5357 -> 5357 | 1 -> 1 | 10.505 -> 10.505 | 0.8181 -> 0.8181 | 0 |
+| band | 63991802e2dc96d1 -> 63991802e2dc96d1 | 1473 -> 1473 | 1 -> 1 | 10.025 -> 10.025 | 0.1439 -> 0.1439 | 0 |
+| bar minus r 2 q 4 | 1afe357e4cf18e5a -> baf57621a0a0aa26 | 50923 -> 50923 | 1 -> 1 | 9.027 -> 9.027 | 0.0048 -> 0.1170 | 5 |
+| cap 120 | fb9c37f5bd17a3e4 -> fb9c37f5bd17a3e4 | 2508 -> 2508 | 1 -> 1 | 10.016 -> 10.016 | 0.7950 -> 0.7950 | 0 |
+| cap 120, bottom | f7af1abebdf7555f -> f7af1abebdf7555f | 2509 -> 2509 | 1 -> 1 | 10.874 -> 10.874 | 0.7402 -> 0.7402 | 0 |
+| cap 150, bottom | 4dfa2c87be86eb75 -> 4dfa2c87be86eb75 | 3109 -> 3109 | 1 -> 1 | 10.183 -> 10.183 | 0.6792 -> 0.6792 | 0 |
+| cap 65 | 6d83eeccd808b413 -> 6d83eeccd808b413 | 668 -> 668 | 2 -> 2 | 10.247 -> 10.247 | 0.8854 -> 0.8854 | 0 |
+| hemisphere | 6997521195b203c3 -> 6997521195b203c3 | 1477 -> 1477 | 1 -> 1 | 10.004 -> 10.004 | 0.8443 -> 0.8443 | 0 |
+| round-bottomed hole | 2ee7c0e3681f3cb8 -> 3b12b3a3023e7ae2 | 8214 -> 8214 | 1 -> 1 | 5.003 -> 9.774 | 0.0443 -> 0.1016 | 3 |
+| thick sphere's octant | 00d537e36ba526d0 -> 3f730bc368ae9596 | 2916 -> 2916 | 1 -> 1 | 5.044 -> 9.103 | 0.0699 -> 0.1035 | 10 |
+| thick sphere's octant, h 4 | 971a490899effc1c -> f594cafebda657a8 | 2108 -> 2108 | 1 -> 1 | 10.362 -> 10.362 | 0.0896 -> 0.1203 | 1 |
+== heavy (release, tests/thin_fillet.rs)
+| shaft h 4 q 2 | cc65d6c6e4d94a2a -> b5987041b5d82c8c | 23003 -> 17164 | 14 -> 1 | 5.005 -> 9.003 | 0.0586 -> 0.1033 | 10 |
+| shaft h 3 q 2 | 44dd644230c338c9 -> c03a05a228ceefa1 | 19059 -> 18324 | 5 -> 3 | 8.710 -> 9.000 | 0.0403 -> 0.1067 | 3 |
+| shaft h 3 q 4 | ce0fcd9bea9786d8 -> ce0fcd9bea9786d8 | 53489 -> 53489 | 2 -> 2 | 10.024 -> 10.024 | 0.1662 -> 0.1662 | 0 |
+| L 80 | 55787c8df1e798e6 -> 0d17b586823d6cbd | 29528 -> 29528 | 10 -> 10 | 5.008 -> 9.003 | 0.0328 -> 0.1025 | 28 |
+| filleted enclosure | 7e59369166a045fb -> 5fbc6dd0862b452e | 132610 -> 132610 | 11 -> 11 | 5.000 -> 6.300 | 0.0005 -> 0.1004 | 140 |
+== solved (release, fea_core tests/lifted.rs)
+plate minus r 5, q 2: 2894 T10, least dihedral 9.08, least scaled Jacobian 0.1871; energy 347.476777 N mm (+1.9e-5), peak 337.8657 -> 337.8750 MPa (+2.7e-5), patch gap 9.036 %
+plate minus r 5, q 2, mended: 2894 T10, least dihedral 9.08, least scaled Jacobian 0.1871; energy 347.476777 N mm (+0.0e0), peak 337.8750 -> 337.8750 MPa (+0.0e0), patch gap 9.036 %
+round pocket r 5, q 2: 4097 T10, least dihedral 9.03, least scaled Jacobian 0.1352; energy 312.728211 N mm (+1.2e-6), peak 303.4250 -> 303.4253 MPa (+1.0e-6), patch gap 9.630 %
+round pocket r 5, q 2, mended: 4097 T10, least dihedral 9.03, least scaled Jacobian 0.1352; energy 312.728211 N mm (+0.0e0), peak 303.4253 -> 303.4253 MPa (+0.0e0), patch gap 9.630 %
+bar minus r 2, q 4: 50923 T10, least dihedral 9.03, least scaled Jacobian 0.0048; energy 28.711064 N mm (-6.6e-9), peak 268.7197 -> 268.7197 MPa (+2.5e-8), patch gap 11.117 %
+bar minus r 2, q 4, mended: 50923 T10, least dihedral 9.03, least scaled Jacobian 0.1170; energy 28.711064 N mm (-1.1e-9), peak 268.7197 -> 268.7197 MPa (+3.8e-8), patch gap 11.117 %
+L 80, q 2: 29528 T10, least dihedral 5.01, least scaled Jacobian 0.0328; energy 6.533093 N mm (+9.7e-7), peak 47.2724 -> 47.2642 MPa (-1.7e-4), patch gap 15.355 %
+L 80, q 2, mended: 29528 T10, least dihedral 9.00, least scaled Jacobian 0.1025; energy 6.533096 N mm (+4.5e-7), peak 47.2642 -> 47.2715 MPa (+1.5e-4), patch gap 14.091 %
+plate minus r 5, q 4: T10 10101 -> 10101, least dihedral 10.17 -> 10.17, least scaled Jacobian 0.0054 -> 0.1469; energy 348.177079 -> 348.177169 N mm, peak 355.0427 -> 355.0428 MPa, patch gap 3.19 -> 3.19 %, peak at z 8.650 -> 8.650
+round-bottomed hole: T10 8214 -> 8214, least dihedral 5.00 -> 9.77, least scaled Jacobian 0.0443 -> 0.1016; energy 12.023138 -> 12.023135 N mm, peak 40.3014 -> 40.3014 MPa, patch gap 4.46 -> 4.46 %, peak at z 9.460 -> 9.460
+octant h 3: T10 2916 -> 2916, least dihedral 5.04 -> 9.10, least scaled Jacobian 0.0699 -> 0.1035; energy 7.433550 -> 7.433552 N mm, peak 93.6462 -> 93.6462 MPa, patch gap 10.87 -> 10.87 %, peak at z 0.000 -> 0.000
+octant h 4: T10 2108 -> 2108, least dihedral 10.36 -> 10.36, least scaled Jacobian 0.0896 -> 0.1203; energy 7.428711 -> 7.428704 N mm, peak 72.5409 -> 72.5409 MPa, patch gap 8.03 -> 8.03 %, peak at z 0.000 -> 0.000
+ball on a rod r 3: T10 5014 -> 5012, least dihedral 10.31 -> 10.31, least scaled Jacobian 0.0131 -> 0.6319; energy 1.504313 -> 1.504334 N mm, peak 46.7365 -> 46.6898 MPa, patch gap 17.87 -> 17.93 %, peak at z -10.289 -> -10.289
+ball on a rod r 1: T10 7031 -> 7014, least dihedral 10.01 -> 10.01, least scaled Jacobian 0.0083 -> 0.0120; energy 0.122285 -> 0.122288 N mm, peak 59.8008 -> 41.8732 MPa, patch gap 50.29 -> 19.60 %, peak at z -24.163 -> -10.177
+ball on a rod r 1: the peak at z -24.163, mended -10.177, at 4 a quarter turn -10.046
+== the documents (release, doc_core tests/lifted.rs)
+shaft h 3 quarter 2, before: 50579 T10, 6 rounds, least dihedral 9.00, relaxed 0, folded Some((27, 0.011878632344684734)); energy 4.545288 N mm, peak 70.7241 MPa at (30.633, -0.171, -8.068), patch gap 15.560 %
+shaft h 3 quarter 2, mended: 44549 T10, 1 rounds, least dihedral 9.00, relaxed 0, folded None; energy 4.545025 N mm, peak 71.1127 MPa at (30.731, -0.736, -8.003), patch gap 10.659 %
+shaft h 4 quarter 2, before: 27565 T10, 8 rounds, least dihedral 9.00, relaxed 0, folded Some((25, 0.01697373699055713)); energy 4.542856 N mm, peak 76.9030 MPa at (30.304, -1.507, -8.144), patch gap 27.682 %
+shaft h 4 quarter 2, mended: 22802 T10, 1 rounds, least dihedral 9.00, relaxed 0, folded None; energy 4.542520 N mm, peak 71.1341 MPa at (30.731, -0.736, -8.003), patch gap 9.849 %
+filleted enclosure, before: 132610 T10, 11 rounds, least dihedral 5.00, relaxed 8, folded Some((32, 0.0004947460750439805)); energy 1.264384 N mm, peak 22.3209 MPa at (36.260, 2.036, 2.735), patch gap 13.175 %
+filleted enclosure, mended: 132610 T10, 11 rounds, least dihedral 6.30, relaxed 8, folded None; energy 1.264383 N mm, peak 22.3586 MPa at (36.260, 2.036, 2.735), patch gap 13.291 %

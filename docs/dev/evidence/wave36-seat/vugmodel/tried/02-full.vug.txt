@@ -1,0 +1,33 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1.0 0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=60.0 y=0
+point s1p3 sketch=s1 x=60.0 y=6.0
+point s1p4 sketch=s1 x=6.0 y=6.0
+point s1p5 sketch=s1 x=6.0 y=50.0
+point s1p6 sketch=s1 x=0 y=50.0
+line f0 sketch=s1 a=s1p1 b=s1p2
+line f1 sketch=s1 a=s1p2 b=s1p3
+line f2 sketch=s1 a=s1p3 b=s1p4
+line f3 sketch=s1 a=s1p4 b=s1p5
+line f4 sketch=s1 a=s1p5 b=s1p6
+line f5 sketch=s1 a=s1p6 b=s1p1
+extrude ang sketch=s1 outer=f0 dir=[0 1.0 0] length=40.0
+fillet cor on=ang edges=[[edge [swept extrude f1] [extrude cap_start 0 0]] [edge [swept extrude f1] [extrude cap_end 0 0]] [edge [swept extrude f4] [extrude cap_start 0 0]] [edge [swept extrude f4] [extrude cap_end 0 0]]] r=6
+fillet inr on=cor edges=[[edge [swept extrude f2] [swept extrude f3]]] r=5
+sketch s2 o=[0 17.0 0] z=[0 -1.0 0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=3.0 y=3.0
+point s2p2 sketch=s2 x=46.0 y=3.0
+point s2p3 sketch=s2 x=46.0 y=6.0
+point s2p4 sketch=s2 x=6.0 y=46.0
+point s2p5 sketch=s2 x=3.0 y=46.0
+line g0 sketch=s2 a=s2p1 b=s2p2
+line g1 sketch=s2 a=s2p2 b=s2p3
+line g2 sketch=s2 a=s2p3 b=s2p4
+line g3 sketch=s2 a=s2p4 b=s2p5
+line g4 sketch=s2 a=s2p5 b=s2p1
+extrude rib sketch=s2 outer=g1 dir=[0 1.0 0] length=6.0 as=join into=ang
+hole h1 on=ang face=[swept extrude f2] at=[14 8] d=6.6 depth=thru
+hole h2 on=ang face=[swept extrude f2] at=[14 32] d=6.6 depth=thru
+hole h3 on=ang face=[swept extrude f3] at=[34 8] d=6.6 depth=thru
+hole h4 on=ang face=[swept extrude f3] at=[34 32] d=6.6 depth=thru

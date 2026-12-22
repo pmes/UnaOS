@@ -1,0 +1,5 @@
+load-gate: load 5.99 avail 14920 MB at 04:14:10
+REMAKE | pdf-text-1-page.pdf | 205590 | page 1 93x120 ink 5367 | 16.7 (15.8-20.7) ms | peak 1.2 MB |
+REMAKE | pdf-text-1000-pages.pdf | 5510128 | page 1 93x120 ink 5367 | 36.4 (31.9-67.1) ms | peak 23.2 MB |
+REMAKE | pdf-scan-12mp.pdf | 2878563 | page 1 160x120 ink 18470 | 443.7 (382.6-683.4) ms | peak 136.4 MB |
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s

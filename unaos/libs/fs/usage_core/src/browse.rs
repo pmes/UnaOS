@@ -34,8 +34,10 @@ use crate::treemap::Rect;
 pub const SETTLE_MS: u64 = 80;
 /// The host's dwell: a row's card shows once the pointer or the focus has rested on it this long (the usage view's).
 pub const DWELL_MS: u64 = 500;
-/// The most asks one browser makes in a pass.
-pub const MAX_ASKS: usize = 64;
+/// The most asks one browser makes in a pass: every picture a viewport can show. A grid on a 3840 x 2160 screen has 680
+/// cells, on 1920 x 1000 it has 153. THUMB-FIRST-SCREEN (LEDGER SR1608): at 64, taken of ALL the visible items whether
+/// answered or not, a window with more never showed the rest.
+pub const MAX_ASKS: usize = 1024;
 
 /// The list's row, its indent a depth, its picture (at the name's start) and the gap before the name.
 pub const ROW_H: i32 = 27;
@@ -117,6 +119,7 @@ pub fn glyph_of(name: &str, kind: matrix_core::Kind) -> Glyph {
             Some(PreviewKind::Film) => Glyph::Film,
             Some(PreviewKind::Sound) => Glyph::Sound,
             Some(PreviewKind::Text) => Glyph::Text,
+            Some(PreviewKind::Page) => Glyph::File,
             None if type_core::by_extension(name).is_some_and(|m| m.contains("zip") || m.contains("tar") || m.contains("compress") || m.contains("7z")) => Glyph::Archive,
             None => Glyph::File,
         },
@@ -126,7 +129,7 @@ pub fn glyph_of(name: &str, kind: matrix_core::Kind) -> Glyph {
 /// What a row or cell shows in its picture's place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shows {
-    /// A picture (a picture's or a film's file), its glyph until the picture arrives.
+    /// A picture (a picture's, a film's or a document's file), its glyph until the picture arrives.
     Picture(PreviewKind, Glyph),
     /// A glyph only.
     Glyph(Glyph),
@@ -136,7 +139,7 @@ pub enum Shows {
 pub fn shows(name: &str, kind: matrix_core::Kind) -> Shows {
     let g = glyph_of(name, kind);
     match (kind, kind_of(name)) {
-        (matrix_core::Kind::File, Some(k @ (PreviewKind::Picture | PreviewKind::Film))) => Shows::Picture(k, g),
+        (matrix_core::Kind::File, Some(k)) if k.pictured() => Shows::Picture(k, g),
         _ => Shows::Glyph(g),
     }
 }
@@ -229,6 +232,33 @@ pub fn visible(mode: Mode, view: View, n: usize) -> Range<usize> {
     first.min(n)..last
 }
 
+/// How tall `n` items are, unscrolled.
+pub fn content_h(mode: Mode, w: i32, n: usize) -> i32 {
+    match mode {
+        Mode::List => n as i32 * ROW_H,
+        Mode::Grid => (n as i32 + grid_columns(w) - 1) / grid_columns(w) * CELL,
+    }
+}
+
+/// USAGE-REVEAL (LEDGER SR1594; R140: "it should integrate with the file browser"): where an item another view asked to
+/// show is in this one: its row, and the scroll that shows it whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reveal {
+    pub row: usize,
+    pub scroll: i32,
+}
+
+/// Where `path` is among `rows`: None when it is not one of them (never a neighbour). The scroll stays when the row
+/// is already whole on screen, else centres it, inside the content's two ends.
+pub fn reveal(rows: &[Row], path: &str, mode: Mode, view: View) -> Option<Reveal> {
+    let row = rows.iter().position(|r| r.path == path)?;
+    let r = item_rect(mode, view.w, row);
+    let whole = r.y >= view.scroll && r.y + r.h <= view.scroll + view.h;
+    let end = (content_h(mode, view.w, rows.len()) - view.h).max(0);
+    let scroll = if whole { view.scroll } else { r.y + r.h / 2 - view.h / 2 };
+    Some(Reveal { row, scroll: scroll.clamp(0, end) })
+}
+
 /// A row of the browser: its path (the one a preview is asked for), its name, its kind and its depth (list).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -277,6 +307,8 @@ pub struct Browse {
     card: Option<(usize, bool)>,
     /// Escape closed the card of the row rested on: it stays closed until the rest moves.
     dismissed: bool,
+    /// USAGE-REVEAL (SR1594): the selected row (the keyboard's focus, or what was revealed).
+    selected: Option<usize>,
 }
 
 impl Browse {
@@ -300,6 +332,20 @@ impl Browse {
     /// The keyboard's focus is on `row` at `ms`.
     pub fn focus(&mut self, row: Option<usize>, ms: u64) {
         self.rest_on(row, ms, true);
+        self.selected = row;
+    }
+
+    /// USAGE-REVEAL (SR1594): another view opened the browser on `row` (a [`reveal`]) at `ms`: the viewport moved, the
+    /// row is selected and has the focus, so its card opens after the dwell as any focused row's does.
+    pub fn reveal(&mut self, row: usize, ms: u64) {
+        self.scrolled(ms);
+        self.rest = None;
+        self.focus(Some(row), ms);
+    }
+
+    /// The selected row.
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
     }
 
     fn rest_on(&mut self, row: Option<usize>, ms: u64, by_key: bool) {

@@ -1,0 +1,48 @@
+// THROWAWAY (SR1593, for THUMB-PDF): never committed. A PDF's first page at the card's size: a page of text in an
+// unembedded font (drawn with Inter as the fallback), and a page that is one 12 MP photo (a scan). Cold file.
+mod common;
+use common::*;
+use pdf_core::doc::Document;
+use pdf_core::font::{Fallback, GlyphSink};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+struct C; static NOW: AtomicUsize = AtomicUsize::new(0); static PEAK: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for C {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { let n = NOW.fetch_add(l.size(), Relaxed) + l.size(); PEAK.fetch_max(n, Relaxed); unsafe { System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { NOW.fetch_sub(l.size(), Relaxed); unsafe { System.dealloc(p, l) } }
+}
+#[global_allocator] static A: C = C;
+#[test] #[ignore]
+fn thumbprobe_pdf() {
+    let d = std::path::PathBuf::from(std::env::var("REMAKE_DIR").unwrap());
+    let inter = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../fonts/inter/InterVariable.ttf")).unwrap();
+    let mut text = String::from("BT /F1 10 Tf 12 TL 50 740 Td\n");
+    for i in 0..56 { text += &format!("(Line {i} of an ordinary letter, about as long as a printed line of text usually is.) Tj T*\n"); }
+    text += "ET";
+    let doc = |pages: usize| { let mut b = PdfBuilder::new(1); let kids: String = (0..pages).map(|i| format!("{} 0 R ", 10 + i)).collect();
+        b.obj(1, "<< /Type /Catalog /Pages 2 0 R >>").obj(2, &format!("<< /Type /Pages /Kids [{kids}] /Count {pages} /MediaBox [0 0 612 792] >>"));
+        b.obj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        for i in 0..pages { b.obj(10 + i as u32, &format!("<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /Contents {} 0 R >>", 10_000 + i)); b.stream(10_000 + i as u32, "", text.as_bytes()); }
+        b };
+    let jpg = std::fs::read(d.join("jpg-12mp.jpg")).unwrap();
+    let mut scan = PdfBuilder::new(1);
+    scan.obj(1, "<< /Type /Catalog /Pages 2 0 R >>").obj(2, "<< /Type /Pages /Kids [5 0 R] /Count 1 /MediaBox [0 0 792 594] >>")
+        .obj(5, "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /I 6 0 R >> >> /Contents 3 0 R >>").stream(3, "", b"q 792 0 0 594 0 0 cm /I Do Q")
+        .stream(6, "/Type /XObject /Subtype /Image /Width 4032 /Height 3024 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode", &jpg);
+    for (name, bytes) in [("pdf-text-1-page", doc(1).classic()), ("pdf-text-1000-pages", doc(1000).classic()), ("pdf-scan-12mp", scan.classic())] {
+        let p = d.join(format!("{name}.pdfx")); std::fs::write(&p, &bytes).unwrap();
+        let mut t5 = Vec::new(); let (mut peak, mut wh, mut ink) = (0, (0, 0), 0);
+        for _ in 0..5 {
+            assert!(std::process::Command::new("dd").args([&format!("of={}", p.display()), "oflag=nocache", "conv=notrunc,fdatasync", "count=0", "status=none"]).status().unwrap().success());
+            let base = NOW.load(Relaxed); PEAK.store(base, Relaxed); let t = std::time::Instant::now();
+            let b = std::fs::read(&p).unwrap(); let doc = Document::parse(&b).unwrap(); let page = &doc.pages().unwrap()[0];
+            let mut s = GlyphSink::new(&doc, Fallback { sans: Some(&inter), mono: None, serif: None });
+            let dpi = 72.0 * (160.0 / (page.crop_box[2] - page.crop_box[0])).min(120.0 / (page.crop_box[3] - page.crop_box[1]));
+            let r = page.render(&doc, dpi, &mut s).unwrap();
+            t5.push(t.elapsed()); peak = peak.max(PEAK.load(Relaxed) - base); wh = (r.pixmap.w, r.pixmap.h); ink = r.pixmap.data.chunks(4).filter(|p| p[0] < 250).count();
+        }
+        t5.sort();
+        println!("REMAKE | {name}.pdf | {} | page 1 {}x{} ink {ink} | {:.1} ({:.1}-{:.1}) ms | peak {:.1} MB |", bytes.len(), wh.0, wh.1, t5[2].as_secs_f64()*1e3, t5[0].as_secs_f64()*1e3, t5[4].as_secs_f64()*1e3, peak as f64/1e6);
+        std::fs::remove_file(&p).unwrap();
+    }
+}

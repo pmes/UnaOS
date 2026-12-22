@@ -1,0 +1,54 @@
+load-gate: load 5.34 avail 14313 MB disk 20G at 08:26:24
+
+running 11 tests
+test a_half_hole_on_the_seam_joined_with_its_mirror_is_pinned ... ok
+test a_half_bracket_joined_with_its_mirror_has_no_seam_face_and_twice_the_volume ... ok
+test a_bolt_circle_of_bosses_joined_has_the_closed_form_volume ... ok
+test a_row_of_five_slots_has_the_closed_form_volume ... ok
+test an_instance_that_misses_splits_or_empties_refuses_with_its_index ... ok
+test six_then_eight_holes_on_a_bolt_circle_have_the_closed_form_volume_and_a_pattern_of_one_is_the_plain_cut ... ok
+test a_reference_to_an_instance_survives_the_count_going_up_and_down_and_the_angle_changing ... ok
+test the_instance_and_mirror_words_round_trip_and_refuse_by_name ... ok
+test touching_instances_refuse_tangent_faces_by_instance_and_overlapping_ones_merge_or_refuse_by_name ... ok
+test a_grid_of_holes_has_the_closed_form_volume_and_each_keeps_its_number_when_either_count_changes ... FAILED
+test the_cost_of_6_24_and_96_holes_is_printed ... ok
+
+failures:
+
+---- a_grid_of_holes_has_the_closed_form_volume_and_each_keeps_its_number_when_either_count_changes stdout ----
+4 x 3: V 96607.07993412319 want 96607.07993412303 rel 1.6569289499401993e-15
+
+thread 'a_grid_of_holes_has_the_closed_form_volume_and_each_keeps_its_number_when_either_count_changes' (8418) panicked at unaos/libs/cad/brep_core/tests/pattern.rs:147:21:
+assertion `left == right` failed
+  left: Ok(10)
+ right: Err(SourceGone { src: Operand { k: 1, of: Instance { k: 4, of: Swept { op: Extrude, entity: EntityId(9) } } } })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_grid_of_holes_has_the_closed_form_volume_and_each_keeps_its_number_when_either_count_changes
+
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.50s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling brep_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/brep_core)
+warning: unused variable: `count`
+  --> unaos/libs/cad/brep_core/src/pattern.rs:69:28
+   |
+69 |             Layout::Grid { count, .. } => n,
+   |                            ^^^^^ help: try ignoring the field: `count: _`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `brep_core` (lib) generated 1 warning (run `cargo fix --lib -p brep_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 3.80s
+     Running tests/pattern.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/brep_core/fb06af6b75c22805/out/pattern-fb06af6b75c22805)
+error: test failed, to rerun pass `-p brep_core --test pattern`

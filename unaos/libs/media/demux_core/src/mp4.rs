@@ -219,7 +219,7 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::Read
     }
     let mv = f.region(moov.start, moov.end - moov.start, "moov")?; // DEMUX-READ-SPANS (SR1423): the moov, one region
     let moov_rel = rel(&moov);
-    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel)?;
+    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel, f.room())?;
 
     // Fragments, in file order. DEMUX-TORN-MOOF (SR1405): the LAST one is dropped whole when its samples run past the
     // whole file (the tear cut its mdat, or came right after its moof); an earlier one past the end refuses as before.
@@ -230,7 +230,7 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::Read
             before = traks.iter().map(|t| t.samples.len()).collect();
         }
         let mf = f.region(m.start, m.end - m.start, "moof")?;
-        parse_moof(&mf, &rel(m), &mut traks, &trex, m.start)?;
+        parse_moof(&mf, &rel(m), &mut traks, &trex, m.start, f.room())?;
     }
     if traks.iter().zip(&before).any(|(t, &b)| t.samples[b..].iter().any(|s| s.offset + s.size as u64 > whole as u64)) {
         for (t, &b) in traks.iter_mut().zip(&before) {
@@ -256,12 +256,13 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::Read
 }
 
 /// `moov`: `mvhd`, `mvex` (`trex`, `mehd`) and every `trak` — read once, by the full open and the index open alike.
-fn parse_moov(data: &[u8], moov: &BoxHeader) -> Result<Moov, Error> {
-    parse_moov_with(data, moov, true)
+fn parse_moov(data: &[u8], moov: &BoxHeader, room: crate::Room) -> Result<Moov, Error> {
+    parse_moov_with(data, moov, Some(room))
 }
 
-/// `table`: false for a paged open's skeleton (DEMUX-READ-TABLE SR1476): every trak read but its sample table.
-fn parse_moov_with(data: &[u8], moov: &BoxHeader, table: bool) -> Result<Moov, Error> {
+/// `table`: the sample tables' room; `None` for a paged open's skeleton (DEMUX-READ-TABLE SR1476): every trak read but its
+/// sample table.
+fn parse_moov_with(data: &[u8], moov: &BoxHeader, table: Option<crate::Room>) -> Result<Moov, Error> {
     let moov_kids = children(data, moov)?;
 
     let mvhd = child(&moov_kids, b"mvhd").ok_or(Error::Invalid("no mvhd box"))?;
@@ -304,7 +305,13 @@ fn parse_moov_with(data: &[u8], moov: &BoxHeader, table: bool) -> Result<Moov, E
     }
 
     let mut traks: Vec<TrakState> = Vec::new();
+    if let Some(room) = table {
+        // STRIATABLECAP (SR1580): every table's count summed first, so a refusal allocates none of them
+        let n = moov_kids.iter().filter(|b| &b.kind == b"trak").fold(0usize, |n, b| n.saturating_add(stated_table(data, b).unwrap_or(0)));
+        room.take(0, n)?;
+    }
     for b in moov_kids.iter().filter(|b| &b.kind == b"trak") {
+        let table = table.map(|r| r.after(held(&traks))); // STRIATABLECAP (SR1580): one room over every track
         traks.push(parse_trak(data, b, movie_ts, table)?);
     }
     Ok(Moov { movie_ts, movie_dur, trex, fragment_dur, traks })
@@ -345,7 +352,7 @@ fn apply_smpb(data: &[u8], moov: &BoxHeader, traks: &mut [TrakState], firsts: Op
     }
 }
 
-fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32, table: bool) -> Result<TrakState, Error> {
+fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32, table: Option<crate::Room>) -> Result<TrakState, Error> {
     let kids = children(data, trak)?;
     let tkhd = child(&kids, b"tkhd").ok_or(Error::Invalid("trak without tkhd"))?;
     let mut r = body(data, tkhd);
@@ -445,7 +452,7 @@ fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32, table: bool) -> Resu
         parse_stsd(data, stsd, &mut track)?;
     }
 
-    let samples = if table { build_table(data, &stbl, shift)? } else { Vec::new() }; // DEMUX-READ-TABLE (SR1476)
+    let samples = match table { Some(room) => build_table(data, &stbl, shift, room)?, None => Vec::new() }; // DEMUX-READ-TABLE (SR1476)
     let next_dts = match samples.last() {
         Some(s) => s.dts.checked_add(s.duration as i64).ok_or(Error::Invalid(OVER_TIME))?, // DEMUX-LYING (SR1422)
         None => 0,
@@ -656,7 +663,7 @@ pub(crate) fn parse_esds(b: &[u8]) -> Result<(u8, Vec<u8>, (u32, u32, u32)), Err
 }
 
 /// Expand stts/ctts/stsc/stsz/stco/stss into a decode-order sample table.
-fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample>, Error> {
+fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64, room: crate::Room) -> Result<Vec<Sample>, Error> {
     // Sizes.
     let mut sizes: Vec<u32> = Vec::new();
     if let Some(b) = child(stbl, b"stsz") {
@@ -664,7 +671,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
         full(&mut r)?;
         let fixed = r.u32()?;
         let n = r.u32()? as usize;
-        crate::table_room(0, n)?; // DEMUX-LYING (SR1422): a fixed-size count is backed by no bytes: capped before `vec!`
+        room.take(0, n)?; // DEMUX-LYING (SR1422): a fixed-size count is backed by no bytes: capped before `vec!`
         if fixed != 0 {
             sizes = alloc::vec![fixed; n];
         } else {
@@ -682,7 +689,7 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
         r.skip(3)?;
         let field = r.u8()?;
         let n = r.u32()? as usize;
-        crate::table_room(0, n)?; // DEMUX-LYING (SR1422)
+        room.take(0, n)?; // DEMUX-LYING (SR1422)
         match field {
             4 => {
                 let mut i = 0;
@@ -868,9 +875,55 @@ fn build_table(data: &[u8], stbl: &[BoxHeader], shift: i64) -> Result<Vec<Sample
     Ok(out)
 }
 
+/// STRIATABLECAP (SR1580): the sample count a `trak`'s `stsz` / `stz2` states; `None` when the walk to it fails (the table's
+/// own parse then names why).
+fn stated_table(data: &[u8], trak: &BoxHeader) -> Option<usize> {
+    let mut at = *trak;
+    for k in [b"mdia", b"minf", b"stbl"] {
+        at = *child(&children(data, &at).ok()?, k)?;
+    }
+    let kids = children(data, &at).ok()?;
+    let mut r = body(data, child(&kids, b"stsz").or_else(|| child(&kids, b"stz2"))?);
+    r.skip(8).ok()?;
+    r.u32().ok().map(|n| n as usize)
+}
+
+/// STRIATABLECAP (SR1580): the samples a moof's runs state on the tracks the moov declares; `None` when a run's count is not
+/// backed by its box, or the walk fails (the parse then names why).
+fn stated_runs(data: &[u8], kids: &[BoxHeader], traks: &[TrakState]) -> Option<usize> {
+    let mut n = 0usize;
+    for traf in kids.iter().filter(|b| &b.kind == b"traf") {
+        let tk = children(data, traf).ok()?;
+        let mut r = body(data, child(&tk, b"tfhd")?);
+        full(&mut r).ok()?;
+        let id = r.u32().ok()?;
+        if !traks.iter().any(|t| t.track.id == id) {
+            continue;
+        }
+        for trun in tk.iter().filter(|b| &b.kind == b"trun") {
+            let mut r = body(data, trun);
+            let (_, fl) = full(&mut r).ok()?;
+            let count = r.u32().ok()? as usize;
+            let per = (fl & 0xF00).count_ones() as usize;
+            if count.saturating_mul(per * 4) > r.remaining() {
+                return None;
+            }
+            n = n.saturating_add(count);
+        }
+    }
+    Some(n)
+}
+
+/// The samples every track holds (STRIATABLECAP SR1580).
+fn held(traks: &[TrakState]) -> usize {
+    traks.iter().map(|t| t.samples.len()).sum()
+}
+
 /// `at`: the moof's offset in the file (DEMUX-READ-SPANS SR1423: `moof` is a region's, positions relative to it).
-fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Trex], at: usize) -> Result<(), Error> {
+fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Trex], at: usize, room: crate::Room) -> Result<(), Error> {
     let kids = children(data, moof)?;
+    // STRIATABLECAP (SR1580): every run's count summed first, so a refusal allocates none of this fragment's
+    room.take(held(traks), stated_runs(data, &kids, traks).unwrap_or(0))?;
     let mut prev_traf_end: Option<u64> = None;
     for traf in kids.iter().filter(|b| &b.kind == b"traf") {
         let tk = children(data, traf)?;
@@ -918,7 +971,8 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
             if (count as usize).saturating_mul(per * 4) > r.remaining() {
                 return Err(Error::Truncated);
             }
-            crate::table_room(traks[ti].samples.len(), count as usize)?; // DEMUX-LYING (SR1422): a trun with no per-sample field is backed by no bytes
+            room.take(held(traks), count as usize)?; // DEMUX-LYING (SR1422): a trun with no per-sample field is backed by no bytes
+            traks[ti].samples.reserve(count as usize); // STRIATABLECAP (SR1580): the run at once, not by doubling
             for k in 0..count {
                 let dur = if tf & 0x100 != 0 { r.u32()? } else { def_dur };
                 let size = if tf & 0x200 != 0 { r.u32()? } else { def_size };
@@ -1019,7 +1073,7 @@ pub(crate) fn parse_index(f: &mut Fetch) -> Result<Option<IndexedOpen>, Error> {
     let Some(moov) = child(&top, b"moov").copied() else { return Ok(None) };
     let mv = f.region(moov.start, moov.end - moov.start, "moov")?;
     let moov_rel = rel(&moov);
-    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel)?;
+    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel, f.room())?;
     if traks.iter().any(|t| !t.samples.is_empty()) {
         return Ok(None);
     }
@@ -1169,7 +1223,7 @@ pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize) -> Re
             if !crate::fragment::moof_has_tfdt(&r)? {
                 return Err(Error::Unsupported("a fragment without tfdt cannot be read by the index"));
             }
-            parse_moof(&r, &rel(&b), &mut traks, &sp.trex, b.start)?;
+            parse_moof(&r, &rel(&b), &mut traks, &sp.trex, b.start, f.room())?;
         }
         p = b.end;
     }
@@ -1293,7 +1347,7 @@ fn qt_chapters(f: &mut Fetch, data: &[u8], moov: &BoxHeader) -> Result<Vec<(i64,
     let moov = rel(moov);
     let Ok(kids) = children(data, &moov) else { return Ok(out) };
     let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(data, t)) else { return Ok(out) };
-    let Ok(mut m) = parse_moov(data, &moov) else { return Ok(out) };
+    let Ok(mut m) = parse_moov(data, &moov, f.room()) else { return Ok(out) };
     let top = match boxes_partial(f) { Ok(t) => t, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return Ok(out) }; // NLE-FROM-MEDIA-AT (SR1529): a read fault is the answer
     qt_moofs(f, &top, &mut m)?; // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
     let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return Ok(out) };
@@ -1330,7 +1384,7 @@ fn chap_ref(data: &[u8], trak: &BoxHeader) -> Option<u32> {
 fn qt_moofs(f: &mut Fetch, top: &[BoxHeader], m: &mut Moov) -> Result<(), Error> {
     for b in top.iter().filter(|b| &b.kind == b"moof") {
         let r = match f.region(b.start, b.end - b.start, "moof") { Ok(r) => r, Err(e @ Error::Read(_)) => return Err(e), Err(_) => break }; // NLE-FROM-MEDIA-AT (SR1529)
-        if parse_moof(&r, &rel(b), &mut m.traks, &m.trex, b.start).is_err() {
+        if parse_moof(&r, &rel(b), &mut m.traks, &m.trex, b.start, f.room()).is_err() {
             break;
         }
     }
@@ -1377,7 +1431,7 @@ pub(crate) fn pts_of(dts: i64, cto: i64, shift: i64) -> Result<i64, Error> {
 // ---- DEMUX-READ-SPANS (LEDGER SR1423): the file walk through the window (named tail block) ----
 
 /// The box whose header starts at `p` of the file (inside `[.., to)`), its header read through the window.
-fn head_at(f: &mut Fetch, p: usize, to: usize) -> Result<BoxHeader, Error> {
+pub(crate) fn head_at(f: &mut Fetch, p: usize, to: usize) -> Result<BoxHeader, Error> {
     box_head(f.get(p, (to - p).min(32))?, p, to)
 }
 
@@ -1396,7 +1450,7 @@ pub(crate) const NOT_A_MOOF: &str = "the index names a position that holds no mo
 fn parse_paged(f: &mut Fetch, moov: &BoxHeader, src: &dyn crate::ReadAt) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
     let (sk, refs) = crate::table_at::skeleton(f, moov, f.head_max())?;
     let sk_moov = BoxHeader { kind: *b"moov", start: 0, body: 8, end: sk.len() };
-    let Moov { movie_ts, movie_dur, fragment_dur, mut traks, .. } = parse_moov_with(&sk, &sk_moov, false)?;
+    let Moov { movie_ts, movie_dur, fragment_dur, mut traks, .. } = parse_moov_with(&sk, &sk_moov, None)?;
     let shifts: Vec<i64> = traks.iter().map(|t| t.shift).collect();
     let tables = crate::table_at::tables(&sk, &sk_moov, &refs, &shifts, src)?;
     let firsts: Vec<i64> = tables.iter().map(|t| if t.n == 0 { 0 } else { t.min_pts }).collect();

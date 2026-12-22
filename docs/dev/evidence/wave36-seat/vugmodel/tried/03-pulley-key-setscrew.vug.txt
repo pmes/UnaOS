@@ -1,0 +1,34 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1.0 0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=5.0 y=0
+point s1p2 sketch=s1 x=30.0 y=0
+point s1p3 sketch=s1 x=30.0 y=5.0
+point s1p4 sketch=s1 x=20.0 y=8.639702342662
+point s1p5 sketch=s1 x=20.0 y=11.360297657338
+point s1p6 sketch=s1 x=30.0 y=15.0
+point s1p7 sketch=s1 x=30.0 y=20.0
+point s1p8 sketch=s1 x=12.0 y=20.0
+point s1p9 sketch=s1 x=12.0 y=32.0
+point s1p10 sketch=s1 x=5.0 y=32.0
+line p0 sketch=s1 a=s1p1 b=s1p2
+line p1 sketch=s1 a=s1p2 b=s1p3
+line p2 sketch=s1 a=s1p3 b=s1p4
+line p3 sketch=s1 a=s1p4 b=s1p5
+line p4 sketch=s1 a=s1p5 b=s1p6
+line p5 sketch=s1 a=s1p6 b=s1p7
+line p6 sketch=s1 a=s1p7 b=s1p8
+line p7 sketch=s1 a=s1p8 b=s1p9
+line p8 sketch=s1 a=s1p9 b=s1p10
+line p9 sketch=s1 a=s1p10 b=s1p1
+revolve pul sketch=s1 outer=p0 axis_o=[0 0] axis_d=[0 1.0] angle=6.283185307179586
+sketch s2 o=[0 0 -1.0] z=[0 0 1.0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=0 y=-1.5
+point s2p2 sketch=s2 x=6.4 y=-1.5
+point s2p3 sketch=s2 x=6.4 y=1.5
+point s2p4 sketch=s2 x=0 y=1.5
+line ka sketch=s2 a=s2p1 b=s2p2
+line kb sketch=s2 a=s2p2 b=s2p3
+line kc sketch=s2 a=s2p3 b=s2p4
+line kd sketch=s2 a=s2p4 b=s2p1
+extrude kw sketch=s2 outer=ka dir=[0 0 1.0] length=40.0 as=cut into=pul
+hole ss on=pul face=[swept revolve p7] at=[26 90] d=4 depth=8

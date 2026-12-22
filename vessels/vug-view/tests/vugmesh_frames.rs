@@ -89,13 +89,13 @@ fn frames_the_walls_in_the_documents_words() {
     let shelled = shelled_enclosure();
     let (w, _) = forecast_frame(&shelled, "05-shelled-enclosure-forecast", "x, r (vugshell/frames/05 re-made: the enclosure made by the shell, its wall in the document's words)");
     assert!(w.contains("the thinnest wall 0.949 mm between [") && entities_by_id(&w, &shelled), "{w}");
-    let capped = FILLETED.replace("study t1 of=box h=4 quarter=2", "study t1 of=box h=4 quarter=2 elements=400000");
+    let capped = FILLETED.replace("study t1 of=box h=4 quarter=2", "study t1 of=box h=4 quarter=2 elements=100000");
     assert_ne!(capped, FILLETED);
     let mut f = host(open(&capped));
     f.key("x");
     f.key("r");
     f.run_here();
-    let words = shot(&f, "04-filleted-enclosure-refused", "x, r (vugthin/frames/04 re-made: elements=400000 refused before any round, its wall in the document's words)");
+    let words = shot(&f, "04-filleted-enclosure-refused", "x, r (vugthin/frames/04 re-made: elements=100000 refused before any round, its wall in the document's words)");
     for s in f.status() {
         println!("{s}");
         if let Some(t) = s.split("ThinWall: the wall between ").nth(1) {

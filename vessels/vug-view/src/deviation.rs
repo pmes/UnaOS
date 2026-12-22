@@ -335,7 +335,7 @@ pub struct Source {
 
 /// `JournalEmpty` unless `doc` has a statement that makes a body; any other refusal is [`design`]'s, by line.
 fn journal_body(doc: &Doc) -> Result<(), String> {
-    if doc.stmts.iter().any(|s| matches!(crate::journal::bare(s), Stmt::Extrude { .. } | Stmt::Revolve { .. })) { Ok(()) } else { Err(JOURNAL_EMPTY.to_string()) } // VUGFACEBODIES (SR1340): a driven / combined feature makes a body
+    if doc.stmts.iter().any(|s| matches!(crate::journal::bare(s), Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Sweep { .. })) { Ok(()) } else { Err(JOURNAL_EMPTY.to_string()) } // VUGFACEBODIES (SR1340): a driven / combined feature makes a body
 }
 
 /// A journal map on: the body cleared, so the scan is drawn in the band's colours; off: the journal's body back.

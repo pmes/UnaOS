@@ -82,7 +82,7 @@ pub use brep_core::{NameRefusal, Ref, RefKind};
 // dependency (brep_core re-exports geom_core and sketch_core the same way).
 pub use brep_core;
 pub use geom_core::{Tol, Vec2, Vec3};
-pub use quadratic::{t6_area, t10_check, t10_volume};
+pub use quadratic::{t6_area, t10_check, t10_scaled_jacobian, t10_volume};
 pub use sketch_core::{EntityId, Profile};
 pub use bonded::{BodyPart, BondRefusal, BondedMesh, bonded_forecast, bonded_touching, mesh_bonded, mesh_bonded_watched}; // VOLMESH-BONDED (SR1585)
 pub use general::mesh_general_rounds;
@@ -145,6 +145,13 @@ pub const ESTIMATE_SLACK: f64 = 2.0;
 /// one round inside the 9-degree band (least 10.00, 10.16, 10.71); at 55 it never settles (32 rounds) and at 45 its
 /// edge's chain grows past 500 nodes in round 1 (owed VOLMESH-SHARP-45): a keyway's 80.41-degree wall edge is taken.
 pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 60.0;
+/// CROSS-MESH (LEDGER SR1604): from this least angle on, an edge where two round faces cross settled on every mesh tried. The
+/// angle changes along such an edge and is least at the hole's sides, 90 - asin(d / D) degrees on a hole d square across a
+/// shaft D. MEASURED (release, D 20, h 4, 2 and 4 a quarter turn, grades 1.6 and 1.3): d / D 0.1 to 0.4 (84.3 to 66.4 degrees)
+/// all settle; from 0.45 (63.3) to 0.5 (60.0) it is by the size: at h 4 three of ten tried settle, at h 3 both tried
+/// (the same input always gives the same answer: tests/cross.rs asks twice). The road takes them all to
+/// [`MIN_EDGE_DIHEDRAL_DEG`]; under this figure a `NotConforming` is said to be the hole's width (owed VOLMESH-CROSS-SHARP).
+pub const CROSS_SETTLES_DEG: f64 = 66.0;
 /// VOLMESH-SHARP-KEYWAY (LEDGER SR1570): the sharpest face corner the GENERAL road takes (the swept road and cdt.rs keep
 /// [`MIN_CORNER_DEG`], Ruppert's 2D input bound). MEASURED (release, grade 1.6, a part-way flat's end wall): 36 .. 60
 /// degrees mesh in one or two rounds inside the 9-degree band at h 5 and h 2.5; at 35 an exact predicate cannot decide
@@ -158,6 +165,11 @@ pub const MAX_RECONCILE: u32 = 16;
 /// VOLMESH-LIP (LEDGER SR1565): the dihedral angle every element of a mesh whose surface settled by freezing keeps, else
 /// [`Refusal::FrozenBand`]: the 9-degree band tests/general.rs pins over every fixture, not a new one.
 pub const BAND_DIHEDRAL_DEG: f64 = 9.0;
+/// VOLMESH-CURVED-JACOBIAN-FLOOR (LEDGER SR1619): the least scaled Jacobian ([`t10_scaled_jacobian`]) an element should keep:
+/// under it the element is FOLDED, its curved side pushed almost through it, and a study says so ([`VolMesh::folded`]).
+/// CHOSEN, not derived: an element at 0.0137 raised a mesh's peak stress from 47.27 to 68.50 MPa; two rules were tried for
+/// the lift (SR1567), 0.1 (every lift that mattered kept) and no loss at all (three refused).
+pub const MIN_SCALED_JACOBIAN: f64 = 0.1;
 /// The quality pass refines an inside tetrahedron whose circumradius exceeds this many times its shortest edge
 /// (Shewchuk's radius-edge bound for Delaunay refinement, recalled) ...
 pub const RADIUS_EDGE: f64 = 2.0;
@@ -326,7 +338,7 @@ pub enum Refusal {
     /// [`MAX_PATCH_RHO_RATIO`] (MESH-QUADRIC, SR1522, built the rest of VOLMESH-GENERAL-QUADRIC), or a curved face
     /// with no uv rectangle.
     UnsupportedSurface { face: Id, kind: SurfaceKind },
-    /// An edge that is neither a line nor a circle (an ellipse or a NURBS curve).
+    /// An edge that is not a line, a circle or the crossing of two round faces (an ellipse or a NURBS curve).
     UnsupportedCurve { edge: Id },
     /// The two faces at this edge meet at `degrees` between their half-planes, under [`MIN_EDGE_DIHEDRAL_DEG`].
     SharpEdge { edge: Id, degrees: f64 },
@@ -408,7 +420,7 @@ impl fmt::Display for Refusal {
                 write!(f, "UnsupportedSurface: face {:?} is a {:?}; {}", face, kind, surfaces_taken(*kind))
             }
             Refusal::UnsupportedCurve { edge } => {
-                write!(f, "UnsupportedCurve: edge {:?} is neither a line nor a circle", edge)
+                write!(f, "UnsupportedCurve: edge {:?} is neither a line, a circle nor a crossing of two round faces", edge)
             }
             Refusal::SharpEdge { edge, degrees } => write!(
                 f,
@@ -507,6 +519,14 @@ pub struct OffSurface {
     pub radius: f64,
 }
 
+/// VOLMESH-CURVED-JACOBIAN-FLOOR (LEDGER SR1619): what [`VolMesh::folded`] says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Folded {
+    pub count: u32,
+    pub least: f64,
+    pub at: Vec3,
+}
+
 /// VOLMESH-THIN-FILLET (SR1555): the largest move of a mid node off its curved face, as a share of the local radius,
 /// that the general road takes to keep an element valid (measured: at most 2.3 % on the floor-filleted enclosure); a
 /// larger one is not taken, and at the last round is refused `MidNodeMove`.
@@ -530,6 +550,24 @@ impl VolMesh {
     pub fn face_ref(&self, id: Id) -> Result<Ref, NameRefusal> {
         let slot = self.body.faces.iter().position(|f| f.id == id).ok_or(NameRefusal::NoSuch { kind: RefKind::Face })?;
         self.body.face_ref(slot as u32)
+    }
+
+    /// VOLMESH-CURVED-JACOBIAN-FLOOR (LEDGER SR1619): the FOLDED elements, those whose scaled Jacobian is under
+    /// [`MIN_SCALED_JACOBIAN`]: how many, the least, and that element's centroid. None when every element keeps the floor.
+    pub fn folded(&self) -> Option<Folded> {
+        let mut out: Option<Folded> = None;
+        for e in 0..self.tets.len() {
+            let x = self.element(e);
+            let j = t10_scaled_jacobian(&x);
+            if j < MIN_SCALED_JACOBIAN {
+                let f = out.get_or_insert(Folded { count: 0, least: f64::INFINITY, at: Vec3::ZERO });
+                f.count += 1;
+                if j < f.least {
+                    (f.least, f.at) = (j, (x[0] + x[1] + x[2] + x[3]) / 4.0);
+                }
+            }
+        }
+        out
     }
 
     /// VUGSTUDYNAMES (SR1364): the boundary triangles on the body face `slot`, in boundary order.
@@ -854,6 +892,12 @@ pub fn general_estimate(body: &Brep, params: &MeshParams, field: &SizeField, tol
     general::estimate_of(body, params, field, tol)
 }
 
+/// CROSS-MESH (LEDGER SR1604): the sharpest edge of `body` where two round faces cross (a cross hole's mouth, a keyway's round
+/// end) and its least angle in degrees; None when it has none. A caller says by it why such a part did not settle.
+pub fn sharpest_cross(body: &Brep) -> Option<(Id, f64)> {
+    surface::sharpest_cross(body)
+}
+
 /// VOLMESH-FORECAST (LEDGER SR1542): what a general mesh will cost, said BEFORE its first round ([`general_forecast`]):
 /// the element estimate with the walls the protection check reads on the first surface in the size field, and those walls,
 /// the thinnest first. An estimate, never a promise: the faces say "about".
@@ -948,6 +992,8 @@ pub struct GeneralStats {
     pub peeled: u32,
     /// Interior vertex moves that untangled a curved element its surface mid nodes inverted.
     pub untangled: u32,
+    /// SR1618, SR1619: interior vertex moves that raised a valid element's angle or scaled Jacobian (`mend`).
+    pub mended: u32,
     /// VOLMESH-THIN-FILLET (SR1555): flaps on a curved face that its mid nodes inverted, peeled at any dihedral.
     pub peeled_inverted: u32,
     /// VOLMESH-THIN-FILLET (SR1555): mid nodes moved off their curved face (`VolMesh::moved`), the largest move (mm)

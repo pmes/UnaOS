@@ -17,7 +17,7 @@
 //!   `line_circle2`.
 
 use crate::Refusal;
-use crate::build::Seg2;
+use crate::build::{Oval2, Seg2};
 use crate::curve::{Curve, Frame};
 use geom_core::{
     Arc2, Circle2, Cylinder, Line, Line2, LineCircle, LineCylinder, LineLine2, LinePlane, LineRevolution, Plane, Predicate, Tol, Vec2,
@@ -56,7 +56,7 @@ pub(crate) enum FaceGeo {
     Box { surface: Surface, uv: UvBox },
     /// A curved face with no uv box (not built by this crate).
     Other,
-    /// CUT-CURVED (SR1559): a cut cylinder face, its loops unrolled (`trim::unrolled`) and its region's cells.
+    /// CUT-CURVED (SR1559): a cut cylinder face (or cone face, SR1627), its loops unrolled (`trim::unrolled`) and its region's cells.
     Trimmed { surface: Surface, pieces: Vec<Vec<crate::trim::Piece>>, cells: Vec<UvBox> },
 }
 
@@ -91,6 +91,13 @@ pub(crate) fn seg2(f: &Frame, c: &Curve, ta: f64, tb: f64) -> Result<Seg2, Refus
             let d = to2(f, c.point(ta)) - centre;
             Ok(Seg2::Arc(Arc2 { centre, radius: *r, start: libm::atan2(d.y, d.x), sweep: (tb - ta) * s }))
         }
+        // CUT-SLOPE (SR1626)
+        Curve::Ellipse { f: cf, a, b } => {
+            let v = |d: Vec3| Vec2::new(d.dot(f.x), d.dot(f.y));
+            Ok(Seg2::Oval(Oval2 { c: to2(f, cf.o), x: v(cf.x) * *a, y: v(cf.y) * *b, start: ta, sweep: tb - ta }))
+        }
+        // CUT-CONE (SR1627): over the weight D of conic.rs the section's point is affine in cos t and sin t: a projective circle.
+        Curve::Conic(k) => Ok(Seg2::Conic(k.seen(f, ta, tb - ta))),
         _ => Err(Refusal::Unsupported("ellipse or NURBS edge on a planar face in a boolean")),
     }
 }
@@ -112,7 +119,7 @@ pub(crate) fn face_geo(b: &Brep, fi: u32) -> Result<FaceGeo, Refusal> {
     if crate::trim::is_cut(b, fi) {
         let loops = crate::trim::unrolled(b, fi)?;
         // CUT-CROSS (SR1562): a face with a cross section is read from its pieces, not from cells.
-        let cells = if crate::trim::has_bow(b, fi) { Vec::new() } else { crate::trim::cells_of(&loops)? };
+        let cells = if crate::trim::is_traced(b, fi) { Vec::new() } else { crate::trim::cells_of(&loops)? };
         return Ok(FaceGeo::Trimmed { surface: face.surface, pieces: loops, cells });
     }
     Ok(match face.uv {
@@ -126,7 +133,7 @@ fn arc_rel(k: &Arc2, th: f64) -> f64 {
     if k.sweep >= 0.0 { wrap(th - k.start) } else { wrap(k.start - th) }
 }
 
-fn seg_dist(s: &Seg2, q: Vec2) -> f64 {
+pub(crate) fn seg_dist(s: &Seg2, q: Vec2) -> f64 {
     match s {
         Seg2::Line(a, b) => {
             let d = *b - *a;
@@ -142,7 +149,27 @@ fn seg_dist(s: &Seg2, q: Vec2) -> f64 {
                 (q - s.start()).mag().min((q - s.end()).mag())
             }
         }
+        Seg2::Oval(k) => oval_dist(k, q),
+        Seg2::Conic(k) => k.dist(q),
     }
+}
+
+/// CUT-SLOPE (SR1626): the angle of `t` along an ellipse's arc from its start, in its sweep sense, in [0, 2 pi).
+fn oval_rel(k: &Oval2, t: f64) -> f64 {
+    if k.sweep >= 0.0 { wrap(t - k.start) } else { wrap(k.start - t) }
+}
+
+/// CUT-SLOPE (SR1626): the distance to an ellipse's arc: its ends, and its nearest point from the point's own angle, moved along
+/// the tangent until it settles (exact near the curve, which is where it is asked within Tol).
+fn oval_dist(k: &Oval2, q: Vec2) -> f64 {
+    let v = k.unit(q - k.c);
+    let mut t = libm::atan2(v.y, v.x);
+    for _ in 0..4 {
+        let d = k.y * libm::cos(t) - k.x * libm::sin(t);
+        t += (q - k.at(t)).dot(d) / d.dot(d);
+    }
+    let ends = (q - k.at(k.start)).mag().min((q - k.at(k.start + k.sweep)).mag());
+    if oval_rel(k, t) <= libm::fabs(k.sweep) { ends.min((q - k.at(t)).mag()) } else { ends }
 }
 
 fn sign(p: Predicate) -> Option<i8> {
@@ -230,6 +257,48 @@ fn ray_hits(seg: &Seg2, q: Vec2, d: Vec2, tol: Tol, out: &mut Vec<f64>) -> bool 
             }
             clean
         }
+        // CUT-SLOPE (SR1626): the arc's rules on the unit circle of the ellipse's own frame, where the ray keeps its parameter; the
+        // bands are Tol.lin in the plane at least.
+        Seg2::Oval(k) => {
+            let (p, e) = (k.unit(q - k.c), k.unit(d));
+            let (tl, l2) = (tol.lin / k.thin(), e.dot(e));
+            let mid = -p.dot(e) / l2;
+            let h = (p + e * mid).mag();
+            let near = |t: f64| {
+                let (rel, tu) = (oval_rel(k, t), tl);
+                let end = rel <= tu || rel >= TAU - tu || libm::fabs(rel - libm::fabs(k.sweep)) <= tu;
+                (rel <= libm::fabs(k.sweep), end)
+            };
+            let ang = |s: f64| {
+                let x = p + e * s;
+                libm::atan2(x.y, x.x)
+            };
+            if h > 1.0 + tl {
+                return true;
+            }
+            if h >= 1.0 - tl {
+                let (on, end) = near(ang(mid));
+                return !(mid > -tol.lin && (on || end));
+            }
+            let half = libm::sqrt((1.0 - h * h) / l2);
+            let mut clean = true;
+            for s in [mid - half, mid + half] {
+                if s <= -tol.lin {
+                    continue;
+                }
+                let (on, end) = near(ang(s));
+                if s <= tol.lin {
+                    clean &= !(on || end);
+                    continue;
+                }
+                clean &= !end;
+                if on {
+                    out.push(s);
+                }
+            }
+            clean
+        }
+        Seg2::Conic(k) => k.ray(q, d, tol, out),
     }
 }
 
@@ -260,6 +329,8 @@ pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
     let len = |s: &Seg2| match s {
         Seg2::Line(a, b) => (*b - *a).mag(),
         Seg2::Arc(k) => k.radius * libm::fabs(k.sweep),
+        Seg2::Oval(k) => k.wide() * libm::fabs(k.sweep),
+        Seg2::Conic(k) => k.len(),
     };
     let mut order: Vec<usize> = (0..segs.len()).filter(|&i| len(&segs[i]) > tol.lin).collect();
     order.sort_by(|&x, &y| len(&segs[y]).partial_cmp(&len(&segs[x])).unwrap_or(core::cmp::Ordering::Equal));
@@ -276,6 +347,16 @@ pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
                     let th = k.start + k.sweep * fr;
                     let e = Vec2::new(libm::cos(th), libm::sin(th));
                     (k.centre + e * k.radius, if k.sweep > 0.0 { -e } else { e })
+                }
+                Seg2::Oval(k) => {
+                    let t = k.start + k.sweep * fr;
+                    let w = k.way(t);
+                    (k.at(t), Vec2::new(-w.y, w.x) * (1.0 / w.mag()))
+                }
+                Seg2::Conic(k) => {
+                    let t = k.start + k.sweep * fr;
+                    let w = k.way(t);
+                    (k.at(t), Vec2::new(-w.y, w.x) * (1.0 / w.mag()))
                 }
             };
             hits.clear();
@@ -316,6 +397,14 @@ pub(crate) fn start_angle(s: &Seg2) -> f64 {
             let th = k.start + if k.sweep > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 };
             libm::atan2(libm::sin(th), libm::cos(th))
         }
+        Seg2::Oval(k) => {
+            let w = k.way(k.start);
+            libm::atan2(w.y, w.x)
+        }
+        Seg2::Conic(k) => {
+            let w = k.way(k.start);
+            libm::atan2(w.y, w.x)
+        }
     }
 }
 
@@ -347,20 +436,25 @@ fn in_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refusal> 
 
 /// MESH-QUADRIC (LEDGER SR1522): a point on a cone, sphere or torus face against its uv box, the cylinder's rule with
 /// each band in the surface's own measure: u's band `tol.lin` over the point's distance from the axis (a point on the
-/// axis is a pole or an apex: `Undecidable`), v's `tol.lin` along a cone's axis or over a sphere's or tube's radius,
+/// axis is a pole or an apex: `Undecidable`, but for an apex past the end of a cone face, which is `Outside`), v's `tol.lin` along a cone's axis or over a sphere's or tube's radius,
 /// a torus's v unwrapped like u.
 fn in_rev_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refusal> {
     let (a, b, _) = s.frame().local(p);
     let rho = libm::hypot(a, b);
-    if rho <= tol.lin {
-        return Err(Refusal::Undecidable);
-    }
     let tv = match *s {
         Surface::Sphere { r, .. } => tol.lin / r,
         Surface::Torus { minor, .. } => tol.lin / minor,
         Surface::Cone { .. } => tol.lin,
         _ => return Err(Refusal::Unsupported("a uv box on a plane")),
     };
+    if rho <= tol.lin {
+        // CSINK-TIP (SR1625): a cone face that stops short of its apex does not hold it, whatever its u.
+        let v = s.uv_raw(p).1;
+        if matches!(s, Surface::Cone { .. }) && (v < uv.v0 - tv || v > uv.v1 + tv) {
+            return Ok(Where::Outside);
+        }
+        return Err(Refusal::Undecidable);
+    }
     let tu = tol.lin / rho;
     let (mut u, mut v) = s.uv_raw(p);
     while u < uv.u0 - tu {
@@ -398,22 +492,25 @@ pub(crate) fn in_face(g: &FaceGeo, p: Vec3, tol: Tol) -> Result<Where, Refusal> 
     }
 }
 
-/// CUT-CURVED (LEDGER SR1559): a point on a cut cylinder face's surface against its region: within Tol.lin of a loop
+/// CUT-CURVED (LEDGER SR1559): a point on a cut cylinder or cone face's surface against its region: within Tol.lin of a loop
 /// piece (unrolled, measured in millimetres on the cylinder) is `Boundary`, else `Inside` when a cell holds it (each
 /// u tried at its three turns, so the seam's two sides are one), else `Outside`.
 fn in_cut(s: &Surface, pieces: &[Vec<crate::trim::Piece>], cells: &[UvBox], p: Vec3, tol: Tol) -> Result<Where, Refusal> {
-    let Surface::Cylinder { f, r } = *s else { return Err(Refusal::BadRef { what: "cut face on another surface" }) };
-    let (a, b, v) = f.local(p);
+    let rd = crate::trim::Round::of(s).ok_or(Refusal::BadRef { what: "cut face on another surface" })?;
+    let (a, b, v) = rd.f.local(p);
+    if rd.at(v) <= tol.lin {
+        return Ok(Where::Outside); // the cone's tip, or its other nappe: no cut face reaches it (trim.rs ON_TIP)
+    }
     let u = libm::atan2(b, a);
     let cands = [u, u + TAU, u - TAU, u + 2.0 * TAU];
     for &uc in &cands {
-        if pieces.iter().flatten().any(|q| crate::trim::piece_dist(q, &f, r, uc, v) <= tol.lin) {
+        if pieces.iter().flatten().any(|q| crate::trim::piece_dist(q, &rd, uc, v) <= tol.lin) {
             return Ok(Where::Boundary);
         }
     }
-    if pieces.iter().flatten().any(|q| q.bow.is_some()) {
+    if cells.is_empty() {
         for &uc in &cands {
-            if crate::trim::holds(pieces, &f, r, uc, v, tol).ok_or(Refusal::Undecidable)? {
+            if crate::trim::holds(pieces, &rd, uc, v, tol).ok_or(Refusal::Undecidable)? {
                 return Ok(Where::Inside);
             }
         }

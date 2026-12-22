@@ -1,0 +1,10 @@
+vugface_core/src/grid.rs
+- all > MAX_PATTERN_COUNT as u64
++ all > 1_000_000
+cargo test -p vugface_core --test model_keys: exit 101
+test g_repeats_a_cut_and_says_what_it_cannot ... FAILED
+thread 'g_repeats_a_cut_and_says_what_it_cannot' (18637) panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:161:38:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.11s
+error: test failed, to rerun pass `-p vugface_core --test model_keys`
+the tool stays open
+restored: sha256 7d7647a72f3cea1d7b7594c73239244f3ab260da33f0c17618094cfa72d5f341

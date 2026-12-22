@@ -11,7 +11,9 @@ gtk = ["dep:gtk4", "dep:glib"]
 anyhow = "1.0"
 bandy = { path = "../../libs/bandy" }
 elessar = { path = "../../libs/elessar" }
-gneiss_pal = { path = "../../libs/gneiss_pal" }
+# THUMB-HOST-CODECS (LEDGER SR1643): a film's poster needs its decoder: a phone's HEVC and a web film's AV1 beside the
+# H.264, VP8 and VP9 that are always there (the tree's own cores, no crate from outside; about 1 MB of code).
+gneiss_pal = { path = "../../libs/gneiss_pal", features = ["av1", "hevc"] }
 gtk4 = { version = "0.11.4", features = ["v4_12"], optional = true }
 glib = { version = "0.22", optional = true }
 async-channel = "2.5"
@@ -30,10 +32,18 @@ usage_core = { path = "../../unaos/libs/fs/usage_core", features = ["unafs"] }
 # AMBERTHUMBS (SR1485): the by-size view's pictures. thumb_core decides what a file shows (no_std, shared); rustix's
 # safe `open` gives the one checked open its O_NOFOLLOW / O_NONBLOCK / O_NOATIME (the same crate and features Stria links).
 thumb_core = { path = "../../unaos/libs/media/thumb_core" }
-rustix = { version = "1.1", features = ["fs"] }
+# THUMB-PDF (SR1642): the installed faces a PDF without its own fonts is drawn with (text_host's ONE lookup, Aether's too).
+text_host = { path = "../../libs/text_host" }
+rustix = { version = "1.1", features = ["fs", "time"] }
 
 [dev-dependencies]
 tempfile = "3"
 # FINDERTHUMBS (SR1500): the browser frames for Peter draw their words with font_core and the repo's Inter.
 font_core = { path = "../../unaos/libs/text/font_core" }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+# THUMB-REMAKE-COST (SR1593): the measure writes its own camera RAW with raw_core's in-tree writer; a dev edge only.
+raw_core = { path = "../../unaos/libs/media/raw_core" }
+# THUMB-EXIF-SMALL (SR1609): the tests write photos with an EXIF block (thumb_core's tests/common/embed.rs); a dev edge only.
+pixel_core = { path = "../../unaos/libs/media/pixel_core" }
+# THUMB-PDF (SR1642): the tests write their PDFs with pdf_core's own test writer (its tests/common, by path); a dev edge only.
+pdf_core = { path = "../../unaos/libs/web/pdf_core" }

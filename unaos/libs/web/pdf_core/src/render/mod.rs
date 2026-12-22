@@ -16,6 +16,7 @@
 //! the text rendering mode, and Type 3 glyph procedures to run; the recorder [`TextLog`] returns none.
 
 pub mod blend;
+pub mod bounds;
 pub mod colour;
 pub mod function;
 pub mod group;
@@ -34,10 +35,12 @@ use svg_core::stroke::stroke_polys;
 
 pub use svg_core::raster::Pixmap;
 
+pub use self::bounds::{Bounds, Watch};
+
 use self::colour::{Colour, ColourSpace};
 use self::image::Img;
 use self::state::{GState, TextMatrices, TextState, refuse};
-use crate::content::{Op, ops};
+use crate::content::{Op, each};
 use crate::doc::{Document, Page};
 use crate::object::{Dict, Object, Stream};
 use crate::{Error, MAX_DEPTH};
@@ -123,6 +126,17 @@ impl TextSink for TextLog {
 impl Page {
     /// Render the page's CropBox at `dpi` (72 = one pixel per point), /Rotate applied clockwise.
     pub fn render(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink) -> Result<Rendered, Error> {
+        self.paint(doc, dpi, sink, None)
+    }
+
+    /// THUMB-PDF (LEDGER SR1642): [`Page::render`] within `bounds`, for a small picture of the page: it stops when told,
+    /// says what an image will hold before it is taken, makes a JPEG image at the size it is drawn, and NAMES in
+    /// [`Rendered::refused`] whatever it could not draw: with nothing there, the page is all on the paper.
+    pub fn render_within(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink, bounds: Bounds<'_>) -> Result<Rendered, Error> {
+        self.paint(doc, dpi, sink, Some(bounds))
+    }
+
+    fn paint(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink, bounds: Option<Bounds<'_>>) -> Result<Rendered, Error> {
         let s = dpi / 72.0;
         if !(s > 0.0 && s.is_finite()) {
             return Err(Error::Unsupported("render dpi"));
@@ -154,8 +168,9 @@ impl Page {
             refused: Vec::new(),
             sink,
             depth: 0,
+            bounds,
         };
-        it.run(&ops(&self.contents)); it.annots(self, base);
+        it.run(&self.contents); it.annots(self, base);
         Ok(Rendered { pixmap: it.canvas, refused: it.refused })
     }
 
@@ -182,7 +197,7 @@ pub fn png(p: &Pixmap) -> Result<Vec<u8>, &'static str> {
     pixel_core::png::encode::encode_rgba(p.w as u32, p.h as u32, &p.to_straight()).map_err(|_| "png encode")
 }
 
-struct Interp<'d, 's> {
+struct Interp<'d, 's, 'b> {
     doc: &'d Document,
     canvas: Pixmap,
     gs: GState,
@@ -201,6 +216,8 @@ struct Interp<'d, 's> {
     refused: Vec<&'static str>,
     sink: &'s mut dyn TextSink,
     depth: usize,
+    /// What a small picture is made within (none: the full render).
+    bounds: Option<Bounds<'b>>,
 }
 
 fn nums(op: &Op) -> Vec<f64> {
@@ -223,10 +240,13 @@ fn matrix(doc: &Document, o: Option<&Object>) -> Option<Transform> {
     (v.len() == 6).then(|| Transform::new(v[0], v[1], v[2], v[3], v[4], v[5]))
 }
 
-impl Interp<'_, '_> {
-    fn run(&mut self, list: &[Op]) {
-        for op in list {
-            self.op(op);
+impl Interp<'_, '_, '_> {
+    fn run(&mut self, content: &[u8]) {
+        for op in each(content) {
+            if self.stopped() {
+                return;
+            }
+            self.op(&op);
         }
     }
 
@@ -317,8 +337,9 @@ impl Interp<'_, '_> {
             // --- colour (§8.6.8)
             b"CS" | b"cs" => {
                 if let Some(o) = op.operands.first() {
-                    if let Some(sp) = ColourSpace::parse(o, &self.res, self.doc) {
-                        *self.colour_mut(op.operator == b"CS") = Colour::of(sp);
+                    match ColourSpace::parse(o, &self.res, self.doc) {
+                        Some(sp) => *self.colour_mut(op.operator == b"CS") = Colour::of(sp),
+                        None => self.lost("colour space"),
                     }
                 }
             }
@@ -350,9 +371,8 @@ impl Interp<'_, '_> {
                     match s.dict.name(b"Subtype") {
                         Some(b"Form") => self.form(&s),
                         Some(b"Image") => {
-                            if let Some(img) = image::xobject(&s, &self.res, self.doc) {
-                                self.draw_image(img);
-                            }
+                            let img = image::xobject(&s, &self.res, self.doc, &mut bounds::fit(&mut self.bounds, &self.gs.ctm, (self.canvas.w, self.canvas.h)));
+                            self.draw_image(img);
                         }
                         _ => {}
                     }
@@ -360,9 +380,8 @@ impl Interp<'_, '_> {
             }
             b"BI" => {
                 if let (Some(Object::Dict(d)), Some(Object::String(data))) = (op.operands.first(), op.operands.get(1)) {
-                    if let Some(img) = image::inline(d, data, &self.res, self.doc) {
-                        self.draw_image(img);
-                    }
+                    let img = image::inline(d, data, &self.res, self.doc, &mut bounds::fit(&mut self.bounds, &self.gs.ctm, (self.canvas.w, self.canvas.h)));
+                    self.draw_image(img);
                 }
             }
             // --- text (§9.3, §9.4)
@@ -451,8 +470,11 @@ impl Interp<'_, '_> {
     fn shader(&mut self, stroke: bool) -> Option<Shader> {
         let col = if stroke { &self.gs.stroke } else { &self.gs.fill };
         if let Some(p) = col.pattern.clone() {
-            let o = self.resource(b"Pattern", &p)?;
-            return shading::pattern(&o, self.gs.base, &self.res, self.doc, &mut self.refused);
+            let sh = self.resource(b"Pattern", &p).and_then(|o| shading::pattern(&o, self.gs.base, &self.res, self.doc, &mut self.refused));
+            if sh.is_none() {
+                self.lost("pattern");
+            }
+            return sh;
         }
         if matches!(*col.space, ColourSpace::Pattern(_)) {
             return None;
@@ -492,6 +514,9 @@ impl Interp<'_, '_> {
     fn stroke_user(&mut self, path: &Path, ts: &Transform) {
         let Some(sh) = self.shader(true) else { return };
         let st = self.gs.stroke_style(ts);
+        if self.too_many_dashes(path, &st, ts) {
+            return self.lost("dash");
+        }
         let polys = stroke_polys(path, &st, ts);
         if let Some(c) = fill_polys(&polys, FillRule::NonZero, self.canvas.w, self.canvas.h, true) {
             self.paint(c, &sh, self.gs.stroke_alpha);
@@ -535,7 +560,7 @@ impl Interp<'_, '_> {
     /// `sh`: the shading over the current clip (its /BBox when it has one), in shading space = the CTM.
     fn shade(&mut self, o: &Object) {
         let ctm = self.gs.ctm;
-        let Some(p) = shading::shading(o, ctm, &self.res, self.doc, &mut self.refused) else { return };
+        let Some(p) = shading::shading(o, ctm, &self.res, self.doc, &mut self.refused) else { return self.lost("shading") };
         let area = match p.bbox {
             Some(b) => rect_path(b[0], b[1], b[2] - b[0], b[3] - b[1]).transform(&ctm),
             None => rect_path(0.0, 0.0, self.canvas.w as f64, self.canvas.h as f64),
@@ -544,7 +569,8 @@ impl Interp<'_, '_> {
     }
 
     /// An image fills the unit square of user space (§8.3.4): image row 0 at the top (y = 1).
-    fn draw_image(&mut self, img: Img) {
+    fn draw_image(&mut self, img: Option<Img>) {
+        let Some(img) = img else { return self.lost("image") };
         let ctm = self.gs.ctm;
         let polys = rect_path(0.0, 0.0, 1.0, 1.0).transform(&ctm).flatten(FLATTEN_TOL);
         let Some(mut c) = fill_polys(&polys, FillRule::NonZero, self.canvas.w, self.canvas.h, true) else { return };
@@ -586,7 +612,7 @@ impl Interp<'_, '_> {
                 return self.group(s, &g);
             }
         }
-        let Some((m, bbox, data, res)) = self.form_parts(s) else { return };
+        let Some((m, bbox, data, res)) = self.form_parts(s) else { return self.lost("form") };
         self.nested(m, bbox, &data, res);
     }
 
@@ -609,8 +635,8 @@ impl Interp<'_, '_> {
     /// Run a content stream (a form or a Type 3 glyph) under `m` x CTM, isolated: the graphics state, the path, the
     /// text matrices and the resources come back as they were.
     fn nested(&mut self, m: Transform, bbox: Option<[f64; 4]>, data: &[u8], res: Dict) {
-        if self.depth >= MAX_FORM_DEPTH {
-            return;
+        if self.depth >= MAX_FORM_DEPTH || self.bounds.as_ref().is_some_and(|b| data.len() > b.max_content) {
+            return self.lost("form");
         }
         let saved_gs = self.gs.clone();
         let saved_stack = self.stack.len();
@@ -626,7 +652,7 @@ impl Interp<'_, '_> {
         self.gs.base = self.gs.ctm;
         let saved_res = core::mem::replace(&mut self.res, res);
         self.depth += 1;
-        self.run(&ops(data));
+        self.run(data);
         self.depth -= 1;
         self.res = saved_res;
         self.stack.truncate(saved_stack);
@@ -685,7 +711,7 @@ impl Interp<'_, '_> {
 /// PDFFORMS (SR326): the page's annotations AFTER its content (§12.5.5), each from the page's default graphics state
 /// with the CTM = the page's initial CTM x A (`crate::annots::appearance::placement`), through the ONE form-XObject
 /// path (`form`: its /Matrix, its /BBox clip, its resources).
-impl Interp<'_, '_> {
+impl Interp<'_, '_, '_> {
     fn annots(&mut self, page: &Page, base: Transform) {
         self.stack.clear();
         for (a, s) in crate::annots::appearance::painted(page, self.doc) {

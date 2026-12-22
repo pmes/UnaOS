@@ -2,8 +2,8 @@
 //! person can act on.
 //!
 //! `general_forecast` runs the road's own set-up, ONE surface mesh and the protection check, puts the walls it finds in
-//! the field, then the a-priori estimate. An estimate, never a promise: its ratio to the real count is pinned below over
-//! the eleven pinned meshes of tests/quadric.rs (and, in the evidence, the three SR1520 parts).
+//! the field, then the a-priori estimate. The count made is held inside the range said (SR1617), over the eleven pinned
+//! meshes of tests/quadric.rs and nine more here, the heavy ones in tests/thin_fillet.rs and tests/sphere.rs.
 
 mod bodies;
 mod common;
@@ -32,27 +32,42 @@ fn eleven() -> Vec<(&'static str, brep_core::Brep, f64, SizeField)> {
     ]
 }
 
-/// Measured over the eleven (dev and release alike: the counts are bit for bit): the forecast over the real count.
-/// Measured 0.489 (round pocket) .. 0.881 (fillet r3) here; on the SR1520 parts 1.16 .. 1.94 (the evidence's
-/// forecast-parts.txt): the faces say "about N/2 to 2N" (doc_core `FORECAST_SPREAD`).
-const PIN_RATIO: (f64, f64) = (0.45, 0.95);
+/// Flat, thin, sharp, long, and round bodies meshed as the studies mesh them (grade 1.6), and at the default grade.
+fn more() -> Vec<(&'static str, brep_core::Brep, f64, SizeField)> {
+    let f = |n: Option<u32>, grade: f64| SizeField { per_quarter_turn: n, faces: vec![], grade };
+    vec![
+        ("bar h 3", bar(), 3.0, f(None, 1.3)),
+        ("bracket h 3", bracket(), 3.0, f(None, 1.6)),
+        ("fillet r3 q2", filleted(), 5.0, f(Some(2), 1.3)),
+        ("boss r5 q2", boss(), 5.0, f(Some(2), 1.6)),
+        ("round pocket r5 q2", round_pocket(), 5.0, f(Some(2), 1.3)),
+        ("wedge 60", wedge(60.0), 5.0, f(None, 1.3)),
+        ("wedge 80", wedge(80.0), 5.0, f(None, 1.6)),
+        ("part-way flat 40", part_flat(40.0), 5.0, f(None, 1.3)),
+        ("lip wall 40", lip_wall(40.0), 4.0, f(None, 1.6)),
+    ]
+}
 
+/// FORECAST-LOW-BOUND (LEDGER SR1617): the count made lies inside the range the forecast SAYS, N / 2 to 2 N (doc_core
+/// `FORECAST_SPREAD`), on every mesh here; measured over them, and over the heavy and studied ones of the evidence
+/// (docs/dev/evidence/wave36-seat/vugmesh/sr1617.md), made / forecast 0.51 .. 1.77.
 #[test]
-fn the_forecast_is_about_the_real_count() {
+fn the_count_made_is_inside_the_range_said() {
     let (mut lo, mut hi) = (f64::INFINITY, 0.0f64);
-    for (name, b, h, f) in eleven() {
+    for (name, b, h, f) in eleven().into_iter().chain(more()) {
         let p = MeshParams { h, max_elements: 2_000_000 };
         let t = Instant::now();
         let fc = general_forecast(&b, &p, &f, T).unwrap();
         let ms = t.elapsed().as_secs_f64() * 1e3;
         let g = mesh_general(&b, &p, &f, T).unwrap();
-        let r = fc.elements as f64 / g.stats.elements as f64;
+        let made = g.stats.elements as u64;
+        let r = made as f64 / fc.elements as f64;
         lo = lo.min(r);
         hi = hi.max(r);
-        println!("{name}: forecast {} / real {} = {r:.3} ({ms:.0} ms); walls {:?}", fc.elements, g.stats.elements, fc.walls.iter().map(|w| (w.gap, w.h)).collect::<Vec<_>>());
+        println!("{name}: made {made} / forecast {} = {r:.3} ({ms:.0} ms); walls {:?}", fc.elements, fc.walls.iter().map(|w| (w.gap, w.h)).collect::<Vec<_>>());
+        assert!((fc.elements / 2..=2 * fc.elements).contains(&made), "{name}: {made} made, {} to {} said", fc.elements / 2, 2 * fc.elements);
     }
-    println!("ratio {lo:.3} .. {hi:.3}");
-    assert!(lo >= PIN_RATIO.0 && hi <= PIN_RATIO.1, "ratio {lo} .. {hi}");
+    println!("made / forecast {lo:.3} .. {hi:.3}");
 }
 
 /// A wall the forecast reads names both faces by their durable words, how thick, where, and the size it needs; past the

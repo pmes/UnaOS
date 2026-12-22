@@ -19,6 +19,7 @@
 
 extern crate alloc;
 
+mod conic; // CUT-CONE (SR1627): a flat across a cone
 mod cross;
 pub mod p21;
 mod read;

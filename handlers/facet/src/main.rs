@@ -8,7 +8,7 @@
 //! facet info   <file>
 //! facet render <file> --out shot.png [--width W --height H] [--zoom fit|actual|<percent>]
 //!              [--rotate 0|90|180|270] [--flip-h] [--flip-v] [--pan X,Y] [EDITS]
-//! facet export <file> --out edited.png [--overwrite] [EDITS]
+//! facet export <file> --out edited.png|edited.jpg [--quality 1..100] [--overwrite] [EDITS]
 //! facet diff   <a.png> <b.png> [--max-delta N] [--min-psnr DB]
 //!
 //! EDITS (applied in the order given, non-destructively, then baked):
@@ -25,7 +25,7 @@ use facet::Facet;
 fn usage() -> ! {
     eprintln!(
         "usage: facet info <file>\n       facet render <file> --out <png> [--width W --height H] [--zoom fit|actual|N] \
-         [--rotate DEG] [--flip-h] [--flip-v] [--pan X,Y] [edits]\n       facet export <file> --out <png> [--overwrite] [edits]\n       \
+         [--rotate DEG] [--flip-h] [--flip-v] [--pan X,Y] [edits]\n       facet export <file> --out <png|jpg> [--quality 1..100] [--overwrite] [edits]\n       \
          facet diff <a.png> <b.png> [--max-delta N] [--min-psnr DB]\nedits: --crop X,Y,W,H --turn N --mirror h|v --resize WxH --adjust B,C"
     );
     std::process::exit(2)
@@ -53,6 +53,8 @@ struct Args {
     view: FacetView,
     edits: Vec<FacetEdit>,
     overwrite: bool,
+    /// A JPEG export's (FACET-EXPORT-QUALITY SR1685).
+    quality: Option<u8>,
     max_delta: Option<u8>,
     min_psnr: Option<f64>,
 }
@@ -67,6 +69,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Args {
         view: FacetView::default(),
         edits: Vec::new(),
         overwrite: false,
+        quality: None,
         max_delta: None,
         min_psnr: None,
     };
@@ -123,6 +126,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Args {
                 a.edits.push(FacetEdit::Adjust { brightness: v[0], contrast: v[1] });
             }
             "--overwrite" => a.overwrite = true,
+            "--quality" => a.quality = Some(val("--quality").parse().ok().filter(|q| (1..=100).contains(q)).unwrap_or_else(|| die("--quality: 1 to 100"))),
             "--max-delta" => a.max_delta = Some(val("--max-delta").parse().unwrap_or_else(|_| die("--max-delta"))),
             "--min-psnr" => a.min_psnr = Some(val("--min-psnr").parse().unwrap_or_else(|_| die("--min-psnr"))),
             s if s.starts_with("--") => die(format!("unknown flag {s}")),
@@ -186,7 +190,15 @@ fn main() {
         "export" => {
             let out = a.out.clone().unwrap_or_else(|| die("export needs --out"));
             let (mut f, h) = open_edited(&a);
-            let n = f.export(h, &out, FacetFormat::Png, a.overwrite).unwrap_or_else(|e| die(e));
+            // The name says which: `.jpg` / `.jpeg` a JPEG (JPEG-WRITE SR1641), anything else a PNG.
+            let ext = std::path::Path::new(&out).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+            let format = if matches!(ext.as_deref(), Some("jpg" | "jpeg")) { FacetFormat::Jpeg } else { FacetFormat::Png };
+            let n = match (a.quality, format) {
+                (Some(q), FacetFormat::Jpeg) => f.export_jpeg(h, &out, q, a.overwrite),
+                (Some(_), FacetFormat::Png) => die("--quality is a JPEG's (--out something.jpg): a PNG is exact"),
+                (None, _) => f.export(h, &out, format, a.overwrite),
+            }
+            .unwrap_or_else(|e| die(e));
             println!("{out}: {n} bytes");
         }
         "diff" => {

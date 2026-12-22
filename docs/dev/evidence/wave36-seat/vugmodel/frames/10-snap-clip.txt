@@ -1,0 +1,1 @@
+10-snap-clip.vug: 960x640, the document opened in the face

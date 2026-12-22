@@ -2,8 +2,8 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! The thumbnails a face has made, in MEMORY ONLY (nothing is written to disk: the scan must not change the volume it
-//! measures), at most [`Cache::cap`] bytes of pictures. Keyed by path, length and modification time, so a file edited in
-//! place is a new key and gets a new picture; [`Cache::forget`] drops a path the scan no longer has. A refusal is kept
+//! measures), at most [`Cache::cap`] bytes of pictures. Keyed by path, length, modification time and the volume's change
+//! number, so a file edited in place is a new key and gets a new picture; [`Cache::forget`] drops a path the scan no longer has. A refusal is kept
 //! too (it costs [`NOTHING_BYTES`]), so a file that has no picture is not read again. The oldest goes first; the one
 //! pinned (the card's item) never goes.
 
@@ -21,6 +21,10 @@ pub struct Key {
     pub path: String,
     pub len: u64,
     pub mtime_ns: i128,
+    /// THUMB-CACHE (LEDGER SR1611): a number the volume moves on every write and a program cannot set back (a host's
+    /// ctime; UnaFS's own once its version API stands). Length and modification time alone called a file rewritten to
+    /// the same length with its old date restored the same picture.
+    pub change: i128,
 }
 
 /// The cache.
@@ -43,6 +47,11 @@ impl Cache {
     /// The cap, in bytes.
     pub fn cap(&self) -> usize {
         self.cap
+    }
+    /// Another cap (a face's room changed): the oldest go until it holds.
+    pub fn set_cap(&mut self, cap: usize) {
+        self.cap = cap;
+        self.fit(0);
     }
     /// The bytes held.
     pub fn used(&self) -> usize {
@@ -75,6 +84,15 @@ impl Cache {
         if c > self.cap {
             return;
         }
+        if !self.fit(c) {
+            return;
+        }
+        self.seq += 1;
+        self.used += c;
+        self.map.insert(k, (self.seq, t));
+    }
+    /// The oldest go, never the pinned one, until `c` more bytes fit; false when they cannot.
+    fn fit(&mut self, c: usize) -> bool {
         while self.used + c > self.cap {
             let old = self.map.iter().filter(|e| Some(e.0) != self.pinned.as_ref()).min_by_key(|e| (e.1).0).map(|e| e.0.clone());
             match old {
@@ -83,12 +101,10 @@ impl Cache {
                         self.used -= cost(&t);
                     }
                 }
-                None => return,
+                None => return false,
             }
         }
-        self.seq += 1;
-        self.used += c;
-        self.map.insert(k, (self.seq, t));
+        true
     }
     /// Drop every answer for `path` (the scan no longer has it, or it changed).
     pub fn forget(&mut self, path: &str) {

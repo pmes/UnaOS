@@ -1,0 +1,88 @@
+== the sweep (release, volmesh_core tests/cross.rs), before -> mended: digest, T10, rounds, least dihedral, least scaled Jacobian, moves
+| d / D 0.1, 2 a quarter, grade 1.6 | 89c2c827c9416bc0 -> 4c92d4f41fa93280 | 16290 -> 16290 | 3 -> 3 | 5.006 -> 9.000 | 0.0186 -> 0.1003 | 16 |
+d / D 0.1, 2 a quarter, grade 1.6: 3 rounds, volume rel 1.2e-5, curved area rel 1.0e-4, sharpest crossing 84.26 degrees
+| d / D 0.1, 4 a quarter, grade 1.6 | bf8e0d41d7bbcbac -> 9817c85d2830378d | 58944 -> 58944 | 3 -> 3 | 9.002 -> 9.002 | 0.0472 -> 0.1343 | 4 |
+d / D 0.1, 4 a quarter, grade 1.6: 3 rounds, volume rel 1.1e-5, curved area rel 6.6e-6, sharpest crossing 84.26 degrees
+| d / D 0.1, 4 a quarter, grade 1.3 | 05d6588808b3b9fa -> 199fc7ab6415f2f1 | 125037 -> 125037 | 5 -> 5 | 5.039 -> 9.009 | 0.0212 -> 0.1159 | 10 |
+d / D 0.1, 4 a quarter, grade 1.3: 5 rounds, volume rel 7.9e-6, curved area rel 8.0e-6, sharpest crossing 84.26 degrees
+| d / D 0.2, 2 a quarter, grade 1.6 | 55e6efc3a708b20c -> cb3b48658b0914a9 | 10408 -> 10408 | 7 -> 7 | 9.005 -> 9.005 | 0.0029 -> 0.1068 | 9 |
+d / D 0.2, 2 a quarter, grade 1.6: 7 rounds, volume rel 8.7e-6, curved area rel 1.0e-4, sharpest crossing 78.46 degrees
+| d / D 0.2, 4 a quarter, grade 1.6 | 77e94717af218e52 -> 77e94717af218e52 | 28949 -> 28949 | 15 -> 15 | 9.006 -> 9.006 | 0.1273 -> 0.1273 | 0 |
+d / D 0.2, 4 a quarter, grade 1.6: 15 rounds, volume rel 1.2e-5, curved area rel 6.2e-6, sharpest crossing 78.46 degrees
+| d / D 0.2, 4 a quarter, grade 1.3 | b38a468396688dcf -> 14c832064b213a82 | 51398 -> 51398 | 1 -> 1 | 10.030 -> 10.030 | 0.0231 -> 0.1511 | 1 |
+d / D 0.2, 4 a quarter, grade 1.3: 1 rounds, volume rel 8.5e-6, curved area rel 6.7e-6, sharpest crossing 78.46 degrees
+| d / D 0.3, 2 a quarter, grade 1.6 | 496c95a9682981da -> a1bc41a984c14bc3 | 8185 -> 8185 | 6 -> 6 | 9.002 -> 9.002 | 0.0200 -> 0.1001 | 2 |
+d / D 0.3, 2 a quarter, grade 1.6: 6 rounds, volume rel 2.4e-6, curved area rel 1.1e-4, sharpest crossing 72.54 degrees
+| d / D 0.3, 4 a quarter, grade 1.6 | 9e7a6cd420f9fe96 -> b2805cbb6e69737a | 15723 -> 15723 | 7 -> 7 | 10.123 -> 10.123 | 0.0657 -> 0.1298 | 2 |
+d / D 0.3, 4 a quarter, grade 1.6: 7 rounds, volume rel 9.6e-6, curved area rel 6.2e-6, sharpest crossing 72.54 degrees
+| d / D 0.3, 4 a quarter, grade 1.3 | 430ff56db97d309f -> 82595728d0454cb7 | 32632 -> 32632 | 2 -> 2 | 9.033 -> 9.033 | 0.0595 -> 0.2403 | 1 |
+d / D 0.3, 4 a quarter, grade 1.3: 2 rounds, volume rel 8.2e-6, curved area rel 6.6e-6, sharpest crossing 72.54 degrees
+| d / D 0.4, 2 a quarter, grade 1.6 | e506a911f2996814 -> 74a40f62427b41c9 | 7335 -> 7335 | 9 -> 9 | 10.098 -> 10.098 | 0.0791 -> 0.1061 | 2 |
+d / D 0.4, 2 a quarter, grade 1.6: 9 rounds, volume rel 6.6e-6, curved area rel 9.3e-5, sharpest crossing 66.42 degrees
+| d / D 0.4, 4 a quarter, grade 1.6 | 07275ab2242709ad -> c9dd0079bff663d1 | 13794 -> 13794 | 17 -> 17 | 10.010 -> 10.010 | 0.0266 -> 0.1596 | 1 |
+d / D 0.4, 4 a quarter, grade 1.6: 17 rounds, volume rel 1.0e-5, curved area rel 6.0e-6, sharpest crossing 66.42 degrees
+| d / D 0.4, 4 a quarter, grade 1.3 | 52483ea25fcc2e37 -> 52483ea25fcc2e37 | 19446 -> 19446 | 5 -> 5 | 10.073 -> 10.073 | 0.1336 -> 0.1336 | 0 |
+d / D 0.4, 4 a quarter, grade 1.3: 5 rounds, volume rel 8.4e-6, curved area rel 6.5e-6, sharpest crossing 66.42 degrees
+| off centre 2, 2 a quarter, grade 1.6 | 799818bb29523cbb -> 0f8b7b1527a98865 | 11517 -> 11517 | 4 -> 4 | 9.003 -> 9.003 | 0.0228 -> 0.1046 | 4 |
+off centre 2, 2 a quarter, grade 1.6: 4 rounds, volume rel 8.2e-6, curved area rel 9.5e-5, sharpest crossing 66.42 degrees
+| off centre 2, 4 a quarter, grade 1.6 | 5dbb9a7c09c32258 -> 1e141673c7bdd1a0 | 27888 -> 27888 | 2 -> 2 | 10.009 -> 10.009 | 0.0225 -> 0.2086 | 2 |
+off centre 2, 4 a quarter, grade 1.6: 2 rounds, volume rel 1.0e-5, curved area rel 6.4e-6, sharpest crossing 66.42 degrees
+| off centre 2, 4 a quarter, grade 1.3 | 71b9dc835730f261 -> 5359b1301b2894fd | 51753 -> 51753 | 2 -> 2 | 7.679 -> 7.679 | 0.0368 -> 0.1022 | 2 |
+off centre 2, 4 a quarter, grade 1.3: 2 rounds, volume rel 7.8e-6, curved area rel 6.4e-6, sharpest crossing 66.42 degrees
+| tilt 75, 2 a quarter, grade 1.6 | 01d9fe8ffb997517 -> c01083b37e2b8fb9 | 11835 -> 11835 | 8 -> 8 | 9.002 -> 9.002 | 0.0254 -> 0.1048 | 3 |
+tilt 75, 2 a quarter, grade 1.6: 8 rounds, volume rel 9.3e-6, curved area rel 9.6e-5, sharpest crossing 73.64 degrees
+| tilt 75, 4 a quarter, grade 1.6 | abc5a4a48c83e2c9 -> a53904551094e93e | 29939 -> 29939 | 9 -> 9 | 5.035 -> 9.005 | 0.0311 -> 0.1000 | 6 |
+tilt 75, 4 a quarter, grade 1.6: 9 rounds, volume rel 1.1e-5, curved area rel 6.5e-6, sharpest crossing 73.64 degrees
+| tilt 75, 4 a quarter, grade 1.3 | 8067a9ee63145688 -> ca0218921cbf1337 | 56319 -> 56319 | 6 -> 6 | 9.148 -> 9.148 | 0.0681 -> 0.1201 | 2 |
+tilt 75, 4 a quarter, grade 1.3: 6 rounds, volume rel 7.5e-6, curved area rel 6.1e-6, sharpest crossing 73.64 degrees
+d / D 0.45, 2 a quarter, grade 1.6: Ok(35c32aa9e5794edd)
+d / D 0.45, 4 a quarter, grade 1.6: Ok(12ac54f26c910eb2)
+d / D 0.45, 4 a quarter, grade 1.3: Err(NotConforming { rounds: 20, at: Vec3 { x: 18.913506000096667, y: -4.36686738843465, z: 8.02150458950846 }, check: "protection vertex", times: 8 })
+d / D 0.5, 2 a quarter, grade 1.6: Err(NotConforming { rounds: 20, at: Vec3 { x: 18.139009932181484, y: -5.3939215467007875, z: -8.266330585671149 }, check: "protection vertex", times: 11 })
+d / D 0.5, 4 a quarter, grade 1.6: Err(NotConforming { rounds: 20, at: Vec3 { x: 18.553269759012306, y: -5.154089132196168, z: 8.55696812497749 }, check: "protection vertex", times: 14 })
+d / D 0.5, 4 a quarter, grade 1.3: Err(NotConforming { rounds: 20, at: Vec3 { x: 19.28947418182504, y: 4.917253516730331, z: 8.285314419614116 }, check: "protection vertex", times: 16 })
+== a cross-drilled shaft in tension, and the parts (release, doc_core tests/cross.rs)
+test a_cross_drilled_shaft_in_tension ... d 4 across D 20, 4 a quarter turn: 122808 DOF, 16.2 s; meshed; general mesh: 40936 nodes (5405 corners), 28430 T10, dihedral 9.00 .. 169.18 deg, min face angle 21.10 deg, volume 18599.262151 mm3 (body 18599.491509); 9 round(s), 298 quality insertions, 100 relocations, 3 peeled, 7 untangling moves, 105 bad left
+  highest stress 10.8612 MPa at (29.944, 1.999, 8.695), patch gap 0.0530
+  the recovered and reported peaks agree within 5.30 % on the elements around the peak
+  the peak was not checked on a coarser mesh: that mesh would be past the automatic limit of 20000 degrees of freedom; ask for the check
+  axial: mean at x 48 3.18410 against F / A 3.18310; greatest 11.3035 at (29.973, -2.000, -8.814): 3.551 on the gross section, 2.653 on the net
+d 4 across D 20, 6 a quarter turn: 258777 DOF, 33.5 s; meshed; general mesh: 86259 nodes (11358 corners), 60138 T10, dihedral 10.03 .. 167.46 deg, min face angle 20.18 deg, volume 18599.446282 mm3 (body 18599.491509); 3 round(s), 427 quality insertions, 76 relocations, 1 peeled, 0 untangling moves, 85 bad left
+  highest stress 10.7164 MPa at (29.972, -2.000, -9.163), patch gap 0.0151
+  the recovered and reported peaks agree within 1.51 % on the elements around the peak
+  the peak was not checked on a coarser mesh: that mesh would be past the automatic limit of 20000 degrees of freedom; ask for the check
+  axial: mean at x 48 3.18935 against F / A 3.18310; greatest 11.3188 at (30.090, -1.998, 8.387): 3.556 on the gross section, 2.656 on the net
+  the two meshes 3.5511 and 3.5559: 0.14 % apart, the coarser one's patch gap 5.30 %
+round ends: 169527 DOF, 24.4 s; meshed; general mesh: 56509 nodes (7467 corners), 39525 T10, dihedral 9.00 .. 167.04 deg, min face angle 20.24 deg, volume 19418.304907 mm3 (body 19418.571542); 5 round(s), 288 quality insertions, 47 relocations, 9 peeled, 41 untangling moves, 113 bad left
+  highest stress 7.1109 MPa at (31.103, 7.991, -0.388), patch gap 0.1609
+  the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it
+square, every edge: 179418 DOF, 25.3 s; meshed; general mesh: 59806 nodes (7899 corners), 41799 T10, dihedral 9.00 .. 166.69 deg, min face angle 20.84 deg, volume 19449.421706 mm3 (body 19449.675333); 3 round(s), 286 quality insertions, 61 relocations, 5 peeled, 32 untangling moves, 116 bad left
+  highest stress 7.3142 MPa at (31.112, -6.765, 4.270), patch gap 0.1758
+  the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it
+test the_cross_parts_study ... through, d 4: 53859 DOF, 5.9 s; meshed; general mesh: 17953 nodes (2446 corners), 12047 T10, dihedral 9.00 .. 166.64 deg, min face angle 21.99 deg, volume 19302.789786 mm3 (body 19302.996129); 5 round(s), 138 quality insertions, 14 relocations, 4 peeled, 20 untangling moves, 59 bad left
+  highest stress 7.1704 MPa at (15.141, -1.995, 0.284), patch gap 0.1335
+  the recovered and reported peaks agree within 13.4 % on the elements around the peak
+  the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+  mean axial at x 48 4.9725 against 4.9736
+blind, d 4 x 8: 40464 DOF, 4.7 s; meshed; general mesh: 13488 nodes (1867 corners), 8969 T10, dihedral 9.00 .. 167.32 deg, min face angle 20.47 deg, volume 19503.275892 mm3 (body 19503.532626); 5 round(s), 115 quality insertions, 29 relocations, 4 peeled, 18 untangling moves, 72 bad left
+  highest stress 7.8688 MPa at (30.724, -6.394, -4.808), patch gap 0.1444
+  the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it
+  mean axial at x 48 4.9726 against 4.9736
+counterbored: 64635 DOF, 7.9 s; meshed; general mesh: 21545 nodes (2891 corners), 14697 T10, dihedral 9.00 .. 165.32 deg, min face angle 20.89 deg, volume 19351.655409 mm3 (body 19351.906992); 8 round(s), 148 quality insertions, 14 relocations, 7 peeled, 13 untangling moves, 38 bad left
+  highest stress 8.1429 MPa at (15.147, 1.493, 7.133), patch gap 0.1410
+  the recovered and reported peaks agree within 14.1 % on the elements around the peak
+  the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+  mean axial at x 48 4.9726 against 4.9736
+round-ended keyway: 33036 DOF, 3.7 s; meshed; general mesh: 11012 nodes (1566 corners), 7137 T10, dihedral 8.13 .. 167.22 deg, min face angle 22.50 deg, volume 19415.966669 mm3 (body 19416.218184); 3 round(s), 94 quality insertions, 58 relocations, 2 peeled, 3 untangling moves, 41 bad left
+  highest stress 7.1249 MPa at (31.115, -6.297, 4.934), patch gap 0.1806
+  the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it
+  mean axial at x 48 4.9726 against 4.9736
+== wide holes through the document, grade 1.6 (length, d, h, quarter: rounds, T10)
+40 10 4 2: meshed and solved (its first run through solve_study)
+40 10 4 4: NotConforming, 32 rounds, 6.5 s
+40 9.8 4 2: NotConforming, 4.9 s
+40 9.6 4 2: NotConforming, 5.8 s
+40 9.9 5 2: NotConforming, 5.6 s
+40 10 3 2: 1 round, 8,590 T10
+40 9.5 3 2: 8 rounds, 9,088 T10
+30 9.9 4 3: NotConforming, 6.3 s

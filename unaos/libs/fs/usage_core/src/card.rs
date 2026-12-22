@@ -54,16 +54,25 @@ pub const GAP: i32 = 6;
 pub const OFFSET: i32 = 14;
 
 /// What a preview of the item would be.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PreviewKind {
     Picture,
     Film,
     Sound,
     Text,
+    /// THUMB-PDF (LEDGER SR1642): a document whose first page is its picture (a PDF).
+    Page,
+}
+
+impl PreviewKind {
+    /// Its preview is a picture: the card gives it the top, a cell and a row their place for one.
+    pub fn pictured(self) -> bool {
+        matches!(self, PreviewKind::Picture | PreviewKind::Film | PreviewKind::Page)
+    }
 }
 
 /// The ask the face answers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ask {
     pub path: String,
     pub kind: PreviewKind,
@@ -88,6 +97,9 @@ pub enum Preview {
     Pending,
     /// A picture, or a film's poster frame with the film's length.
     Still { still: Still, length_ns: Option<u64> },
+    /// THUMB-HEIC (LEDGER SR1680): a photo by the small picture its camera stored in it. The final answer; the card's kind
+    /// line says so ([`words::own_small`]), since it can be older than an edited photo.
+    Stored(Still),
     /// A sound's length.
     Length(u64),
     /// AMBERTHUMBS (SR1484): a sound's strip (one height 0..=255 a window, at most `max_w` of them) and its length.
@@ -104,6 +116,12 @@ pub trait Previews {
     /// AMBERTHUMBS (SR1484): a frame pass begins; the asks that follow are everything still wanted (a face stops the
     /// work for anything not asked again).
     fn pass(&mut self) {}
+    /// THUMB-EXIF-SMALL (LEDGER SR1609): true while the last answer to `ask` is a first picture only (a photo's own
+    /// small one) and the real one is on its way: a view that keeps answers asks again until this is false, so a first
+    /// picture is never the last. The default: every answer is the final one.
+    fn more(&self, _ask: &Ask) -> bool {
+        false
+    }
 }
 
 /// The kind of preview a file named `name` would have, from type_core's one table.
@@ -117,15 +135,22 @@ pub fn kind_of(name: &str) -> Option<PreviewKind> {
         Some(PreviewKind::Sound)
     } else if m.starts_with("text/") || m == "application/json" || m.contains("markdown") {
         Some(PreviewKind::Text)
+    } else if m == "application/pdf" {
+        Some(PreviewKind::Page)
     } else {
         None
     }
 }
 
+/// THUMB-HEIC (SR1680): a photo of a format that can carry a small picture a thumbnail ends on ([`Preview::Stored`]).
+fn stores_small(name: &str) -> bool {
+    matches!(type_core::by_extension(name), Some("image/heic" | "image/heif" | "image/avif"))
+}
+
 /// The answer the core keeps: a still larger than asked, or with the wrong byte count, is refused (None).
 pub fn accept(ask: &Ask, p: Preview) -> Preview {
     match p {
-        Preview::Still { ref still, .. }
+        Preview::Still { ref still, .. } | Preview::Stored(ref still)
             if still.w == 0 || still.h == 0 || still.w > ask.max_w || still.h > ask.max_h || still.rgba.len() != (still.w * still.h * 4) as usize =>
         {
             Preview::None
@@ -156,7 +181,7 @@ pub struct Content {
 impl Content {
     /// The preview box sits at the TOP (a picture, a film: the picture is the context).
     pub fn box_top(&self) -> bool {
-        matches!(self.kind, Some(PreviewKind::Picture | PreviewKind::Film))
+        self.kind.is_some_and(PreviewKind::pictured)
     }
     /// AMBERTHUMBS (SR1484): a strip row is reserved under the lines (a sound).
     pub fn strip(&self) -> bool {
@@ -167,6 +192,8 @@ impl Content {
         match self.kind {
             Some(PreviewKind::Film | PreviewKind::Sound) => 1,
             Some(PreviewKind::Text) => MAX_LINES as usize,
+            // The kind line grows by one when the picture is the photo's own small one (`paint`).
+            Some(PreviewKind::Picture) if self.path.as_deref().is_some_and(stores_small) => 1,
             _ => 0,
         }
     }
@@ -232,8 +259,31 @@ fn versions_lines(u: &Usage, name: &str, vs: &[crate::model::VersionView], held:
     Content { title: format!("Kept versions of {name}"), facts, kind: None, path: None }
 }
 
-/// What the card says about `item`, shown in a view whose items hold `view_total` blocks.
+/// What the card says about `item`, an item of the level shown (`view_total` blocks): its folder IS the view, so only
+/// the view's share is said ([`content_at`] with the item's own folder as the level).
 pub fn content(u: &Usage, item: &Item, view_total: u64) -> Content {
+    let level = match item.target {
+        Target::Node(i) | Target::Own(i) => u.nodes[i].parent,
+        _ => None,
+    };
+    content_at(u, item, view_total, level)
+}
+
+/// USAGE-HOVER (SR1594): "44% of Documents \u{b7} ", the item's exact share of its own folder's blocks; nothing when that
+/// folder is the `level` shown (the view's share says it) or the item has no folder.
+fn folder_share(u: &Usage, i: usize, level: Option<usize>) -> String {
+    match u.nodes[i].parent {
+        Some(p) if Some(p) != level => {
+            let f = &u.nodes[p];
+            format!("{} of {} \u{00b7} ", words::share(u.nodes[i].blocks, f.blocks), if f.is_trash { "the Trash" } else { f.name.as_str() })
+        }
+        _ => String::new(),
+    }
+}
+
+/// What the card says about `item` in a view of the folder `level` (None: a view of no folder) whose items hold
+/// `view_total` blocks: an item drawn inside a folder of the view also says its share of that folder (SR1594).
+pub fn content_at(u: &Usage, item: &Item, view_total: u64, level: Option<usize>) -> Content {
     let unit = u.unit();
     let now = u.config.now;
     let sz = |n: u64| words::blocks(n, unit);
@@ -287,10 +337,10 @@ pub fn content(u: &Usage, item: &Item, view_total: u64) -> Content {
                 };
             }
             let title = if n.is_trash { String::from("Trash") } else if n.name.is_empty() { String::from(if u.parts.is_some() { "This disk" } else { "This folder" }) } else { n.name.clone() };
-            let mut facts = alloc::vec![parent_words(u, &n.path)];
+            let mut facts = alloc::vec![words::kind_line(&n.name, n.kind), parent_words(u, &n.path)];
             // A file's own sub-cell (its versions drawn beside it) speaks for the whole file.
             let weight = if matches!(item.target, Target::Own(_)) { n.blocks } else { item.weight };
-            let mut share = format!("{} \u{00b7} {} of this view", sz(n.blocks), words::share(weight, view_total));
+            let mut share = format!("{} \u{00b7} {}{} of this view", sz(n.blocks), folder_share(u, i, level), words::share(weight, view_total));
             if let Some(p) = u.parts {
                 share.push_str(&format!(" \u{00b7} {} of the disk", words::share(n.blocks, p.block_count)));
             }
@@ -396,7 +446,7 @@ pub fn content_of_entry(u: &Usage, facts: &crate::held::Facts, path: &str) -> Co
     let vers: u64 = facts.versions.iter().map(|v| v.kept).sum();
     let blocks = facts.own.count().saturating_add(vers);
     let in_trash = u.trash_dirs.iter().any(|t| path.starts_with(t.path.as_str()) && path[t.path.len()..].starts_with('/'));
-    let mut lines = alloc::vec![parent_words(u, path)];
+    let mut lines = alloc::vec![words::kind_line(name, kind), parent_words(u, path)];
     let mut share = format!("{} \u{00b7} {} of this view", words::blocks(blocks, u.unit()), words::share(blocks, total));
     if let Some(p) = u.parts {
         share.push_str(&format!(" \u{00b7} {} of the disk", words::share(blocks, p.block_count)));
@@ -547,7 +597,7 @@ pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, dark: bool, labe
         if answer != Some(&Preview::None) {
             fill(&mut px, w, h, b, tok(p::SURFACE_SUNKEN, dark));
         }
-        if let Some(Preview::Still { still, .. }) = answer {
+        if let Some(Preview::Still { still, .. } | Preview::Stored(still)) = answer {
             // Centred, 1:1, never stretched.
             let (sw, sh) = (still.w as i32, still.h as i32);
             let (ox, oy) = (b.x + (b.w - sw) / 2, b.y + (b.h - sh) / 2);
@@ -588,7 +638,12 @@ pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, dark: bool, labe
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink, clip);
         y += LINE;
     }
-    for line in &l.facts {
+    // THUMB-HEIC (SR1680): the kind line (a file's first fact) says whose picture this is; the line it grows by is reserved.
+    let own: Option<Vec<String>> = matches!(answer, Some(Preview::Stored(_))).then(|| {
+        let facts = c.facts.iter().enumerate().flat_map(|(i, f)| if i == 0 { wrap(&words::own_small(f), l.chars) } else { wrap(f, l.chars) });
+        facts.take(l.facts.len() + l.reserved).collect()
+    });
+    for line in own.as_ref().unwrap_or(&l.facts) {
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink2, clip);
         y += LINE;
     }

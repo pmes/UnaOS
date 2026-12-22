@@ -106,9 +106,8 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
     Ok(Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: 1, icc: None, text: Vec::new() })
 }
 
-/// HEIFONE (SR303): one coded image item to straight RGBA through its codec's core — the per-codec tile fn
-/// [`decode_heif`]'s compositor calls for a primary item and for every grid tile. `fallback` is the grid's `colr` for a
-/// tile that carries none.
+/// HEIFONE (SR303): one coded image item to straight RGBA through its codec's core — what [`decode_heif`]'s compositor
+/// calls for a primary item and for every grid tile. `fallback` is the grid's `colr` for a tile that carries none.
 #[cfg(any(feature = "hevc", feature = "av1"))]
 fn heif_tile(
     h: &demux_core::heif::Heif,
@@ -116,14 +115,21 @@ fn heif_tile(
     item: &demux_core::heif::Item,
     fallback: Option<demux_core::heif::Nclx>,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
+    decode_heif_item(item, &h.data(bytes, item).map_err(heic_demux_err)?, fallback)
+}
+
+/// THUMB-HEIC (SR1680): `item`, an `hvc1` or `av01` one, whose coded bytes are `data`, to straight RGBA: `(width, height,
+/// rgba)`. None of its transforms are applied. [`decode_heif`]'s tiles and thumb_core's (`Host::still`) both.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+pub fn decode_heif_item(item: &demux_core::heif::Item, data: &[u8], fallback: Option<demux_core::heif::Nclx>) -> Result<(u32, u32, Vec<u8>), Error> {
     use demux_core::heif::ItemKind;
     match item.kind {
         #[cfg(feature = "hevc")]
-        ItemKind::Hvc1 => heic_tile(h, bytes, item, fallback),
+        ItemKind::Hvc1 => heic_tile(data, item, fallback),
         #[cfg(not(feature = "hevc"))]
         ItemKind::Hvc1 => Err(Error::Unsupported("heif: hvc1 needs gneiss_pal's hevc feature")),
         #[cfg(feature = "av1")]
-        ItemKind::Av01 => avif_tile(h, bytes, item, fallback),
+        ItemKind::Av01 => avif_tile(data, item, fallback),
         #[cfg(not(feature = "av1"))]
         ItemKind::Av01 => Err(Error::Unsupported("heif: av01 needs gneiss_pal's av1 feature")),
         _ => Err(Error::Unsupported("heif: grid tile is not an hvc1 / av01 item")),
@@ -135,8 +141,7 @@ fn heif_tile(
 /// `planes_to_rgba` with bilinear chroma — the pixels av1_core's retired `decode_avif` gave, byte for byte.
 #[cfg(feature = "av1")]
 fn avif_tile(
-    h: &demux_core::heif::Heif,
-    bytes: &[u8],
+    data: &[u8],
     item: &demux_core::heif::Item,
     fallback: Option<demux_core::heif::Nclx>,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
@@ -146,8 +151,7 @@ fn avif_tile(
         heic_dims(w, ht)?;
     }
     let nclx = item.nclx.or(fallback).map(|n| (n.colour_primaries, n.transfer_characteristics, n.matrix_coefficients, n.full_range));
-    let data = h.data(bytes, item).map_err(heic_demux_err)?;
-    let p = decode_item_planes(&data, item.av1c.as_deref(), ispe, nclx, Filters::default()).map_err(avif_err)?;
+    let p = decode_item_planes(data, item.av1c.as_deref(), ispe, nclx, Filters::default()).map_err(avif_err)?;
     heic_dims(p.width, p.height)?;
     let img = planes_to_rgba(&p, Upsampling::Bilinear);
     Ok((img.w, img.h, img.rgba))
@@ -166,8 +170,7 @@ fn avif_err(e: av1_core::Error) -> Error {
 /// one `to_rgba_colour` with the item's `colr` (COLOURONE SR328). `fallback` is the grid's `colr` for a tile that carries none.
 #[cfg(feature = "hevc")]
 fn heic_tile(
-    h: &demux_core::heif::Heif,
-    bytes: &[u8],
+    data: &[u8],
     item: &demux_core::heif::Item,
     fallback: Option<demux_core::heif::Nclx>,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
@@ -178,7 +181,7 @@ fn heic_tile(
     }
     let nclx = item.nclx.or(fallback);
     d.configure_hvcc(rec).map_err(heic_hevc_err)?;
-    d.decode_sample(&h.data(bytes, item).map_err(heic_demux_err)?).map_err(heic_hevc_err)?;
+    d.decode_sample(data).map_err(heic_hevc_err)?;
     d.flush();
     let mut frames = d.take_frames();
     if frames.len() != 1 {

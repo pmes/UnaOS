@@ -26,7 +26,7 @@
 //! face after it. A source two faces answer is `Ambiguous` with the count, never the first match. Minting still
 //! writes a face's `src`, so no word changes. Vertex rings are compared exactly (owed VUG-BREP-MERGE-VERTEX-LIFT).
 //!
-//! VUGSTUDYLIFT (LEDGER SR1386), THE OPERAND LIFT, faces only ([`Brep::face_matches`], the one place): a boolean wraps
+//! VUGSTUDYLIFT (LEDGER SR1386), THE OPERAND LIFT ([`Brep::face_matches`]): a boolean wraps
 //! every kept face's source in its operand (`[operand 0 ..]` for the body it was combined into: doc_core's combine,
 //! `boolean a=`, a pattern's target and a mirror join all stand the body in at operand 0), so a word written before the
 //! boolean names a source no face carries any more. STRICT FIRST: a word resolves exactly as before wherever that
@@ -40,9 +40,19 @@
 //!
 //! A piece word is how a face a boolean SPLIT is named apart (`[piece <src> [touch <src> ..]]`, minted by
 //! [`Brep::piece_ref`] only when it resolves back to its own slot; `face_ref` is unchanged, so a split face still does
-//! not mint a source word). Two pieces with the same source and the same ring are not told apart: neither mints. Edges
-//! and vertices keep the strict rule (owed VUG-BREP-NAMES-EDGE-LIFT).
+//! not mint a source word). Two pieces with the same source and the same ring are not told apart: neither mints.
+//!
+//! EDGE-LIFT (LEDGER SR1631): an edge word is read the same way: as it stands first; if that finds no edge, its two faces (and its end
+//! rings, when it has them) are peeled as a source word is. One edge is the edge, one a boolean cut in two is `Ambiguous` with its
+//! count, none is `SourceGone` naming a source no face carries by either reading, or `NoSuch`. Vertex words keep the strict rule.
+//!
+//! MOUTH (LEDGER SR1633): the two mouths of one hole drilled through a round face lie between the same two faces with the same ends, so
+//! no edge word tells them apart. `[mouth 1 <edge>]` is the first along the hole's own axis (its wall's, the way it was cut),
+//! `[mouth 2 <edge>]` the second: read off each edge's own curve, so a mouth keeps its number when the other is cut away. The faces are
+//! read as an edge word's are. Minted only where the plain edge word is `Ambiguous`.
 
+use crate::curve::Curve;
+use crate::surface::Surface;
 use crate::topo::{Brep, Entity, Face, Id, Name, OpKind, Role};
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -51,13 +61,14 @@ use sketch_core::EntityId;
 
 /// The words of an `OpKind`, ONE spelling each. Interim copy of doc_core's `OP_KINDS` (doc_core/src/lib.rs:429-436),
 /// byte-identical (pinned by tests/names.rs); doc_core retires its copy onto this one in arc D2.
-pub const OP_WORDS: [(&str, OpKind); 6] = [
+pub const OP_WORDS: [(&str, OpKind); 7] = [
     ("extrude", OpKind::Extrude),
     ("revolve", OpKind::Revolve),
     ("boolean", OpKind::Boolean),
     ("import", OpKind::Import),
     ("fillet", OpKind::Fillet),
     ("chamfer", OpKind::Chamfer),
+    ("sweep", OpKind::Sweep), // SWEEP-PATH (SR1629)
 ];
 
 /// The words of a `Role`. Interim copy of doc_core's `ROLES` (doc_core/src/lib.rs:437-447); retired there in D2.
@@ -124,6 +135,9 @@ pub enum Ref {
     /// VUGSTUDYLIFT (SR1386): one piece of a face a boolean split: the faces `of` names, told apart by `ring`, the
     /// sources of the faces it shares an edge with (sorted, no repeats). Word `[piece <src> [touch <src> ..]]`.
     Piece { of: Source, ring: Vec<Source> },
+    /// MOUTH (SR1633): of a round face's edges with a hole through it, the first (`k` 1) or second (2) along the hole. The edge is its
+    /// two faces alone. Word `[mouth <k> [edge <src> <src>]]`.
+    Mouth { k: u32, edge: EdgeRef },
 }
 
 /// The kind of entity a reference names.
@@ -467,7 +481,7 @@ impl R<'_> {
                 arity(2)?;
                 Ok(Source::Inner { of: Box::new(self.src(&xs[1])?) })
             }
-            "edge" | "vertex" | "piece" => Err(WordRefusal { at, what: "not a face source" }),
+            "edge" | "vertex" | "piece" | "mouth" => Err(WordRefusal { at, what: "not a face source" }),
             _ => Err(WordRefusal { at, what: "unknown tag" }),
         }
     }
@@ -530,6 +544,23 @@ impl R<'_> {
         ring.dedup();
         Ok(Ref::Piece { of, ring })
     }
+    /// MOUTH (SR1633): `[mouth <1|2> [edge <src> <src>]]`.
+    fn mouth(&self, n: &Node) -> Result<Ref, WordRefusal> {
+        let (la, xs) = list(n)?;
+        if xs.len() != 3 {
+            return Err(WordRefusal { at: la, what: "arity" });
+        }
+        let w = word(&xs[1])?;
+        let k = number(&w)?;
+        if k != 1 && k != 2 {
+            return Err(WordRefusal { at: w.0, what: "a hole has mouths 1 and 2" });
+        }
+        let edge = self.edge(&xs[2])?;
+        if edge.ends.is_some() {
+            return Err(WordRefusal { at: xs[2].at(), what: "a mouth is named by its two faces alone" });
+        }
+        Ok(Ref::Mouth { k, edge })
+    }
     fn reference(&self, n: &Node) -> Result<Ref, WordRefusal> {
         let (at, t) = tag(n)?;
         if of_word(&OP_WORDS, t).is_some() {
@@ -539,6 +570,7 @@ impl R<'_> {
             "edge" => Ok(Ref::Edge(self.edge(n)?)),
             "vertex" => Ok(Ref::Vertex(self.vertex(n)?)),
             "piece" => self.piece(n), // VUGSTUDYLIFT (SR1386)
+            "mouth" => self.mouth(n), // MOUTH (SR1633)
             "swept" | "operand" | "blend" | "corner" | "instance" | "mirror" | "inner" => Ok(Ref::Face(self.src(n)?)), // VUGPATTERN (SR1350); SHELL (SR1552): inner
             _ => Err(WordRefusal { at, what: "unknown tag" }),
         }
@@ -580,6 +612,11 @@ impl Ref {
                 }
                 w.out.push_str("]]");
             }
+            Ref::Mouth { k, edge } => {
+                w.out.push_str(&alloc::format!("[mouth {k} "));
+                w.edge(edge);
+                w.out.push(']');
+            }
         }
         w.out
     }
@@ -599,7 +636,7 @@ impl Ref {
         match self {
             Ref::Name(_) => None,
             Ref::Face(_) | Ref::Piece { .. } => Some(RefKind::Face),
-            Ref::Edge(_) => Some(RefKind::Edge),
+            Ref::Edge(_) | Ref::Mouth { .. } => Some(RefKind::Edge),
             Ref::Vertex(_) => Some(RefKind::Vertex),
         }
     }
@@ -674,6 +711,13 @@ fn peeled(ring: &[Source]) -> Vec<&Source> {
     v
 }
 
+/// EDGE-LIFT (SR1631): a vertex's ring with each source peeled by [`strip0`], in its least rotation again.
+fn peel_ring(v: &VertexRef) -> VertexRef {
+    let mut ring: Vec<Source> = v.ring.iter().map(|s| strip0(s).clone()).collect();
+    least_rotation(&mut ring);
+    VertexRef { ring }
+}
+
 fn src_of(b: &Brep, ce: u32) -> Option<&Source> {
     face_of(b, ce).map(|f| &b.faces[f as usize].src)
 }
@@ -713,6 +757,14 @@ impl Brep {
         let (Some(a), Some(b)) = (face_of(self, us[0]), face_of(self, us[1])) else { return false };
         let (fa, fb) = (&self.faces[a as usize], &self.faces[b as usize]);
         (answers(fa, &faces[0]) && answers(fb, &faces[1])) || (answers(fa, &faces[1]) && answers(fb, &faces[0]))
+    }
+
+    /// EDGE-LIFT (SR1631): [`Brep::pair_answers`] with both sides peeled ([`lifts`]).
+    fn pair_lifts(&self, adj: &Adj, e: u32, faces: &[Source; 2]) -> bool {
+        let Some([a, b]) = adj.uses.get(e as usize).and_then(|u| <[u32; 2]>::try_from(u.as_slice()).ok()) else { return false };
+        let (Some(a), Some(b)) = (face_of(self, a), face_of(self, b)) else { return false };
+        let (fa, fb) = (&self.faces[a as usize], &self.faces[b as usize]);
+        (lifts(fa, &faces[0]) && lifts(fb, &faces[1])) || (lifts(fa, &faces[1]) && lifts(fb, &faces[0]))
     }
 
     /// The ring of vertex `v`: from a co-edge ending at v, the next co-edge of its loop (leaving v), then that edge's
@@ -852,7 +904,26 @@ impl Brep {
         if edge as usize >= self.edges.len() {
             return Err(NameRefusal::NoSuch { kind: RefKind::Edge });
         }
-        self.edge_key(edge).map(Ref::Edge)
+        match self.edge_key(edge) {
+            Err(e @ NameRefusal::Ambiguous { .. }) => self.mouth_ref(edge).ok_or(e), // MOUTH (SR1633)
+            k => k.map(Ref::Edge),
+        }
+    }
+
+    /// MOUTH (SR1633): which mouth of its hole edge `e` is, 1 or 2 along the hole wall's own axis; None for any other edge.
+    fn mouth_of(&self, adj: &Adj, e: u32) -> Option<u32> {
+        let Curve::CylCyl(c) = &self.edges.get(e as usize)?.curve else { return None };
+        let wall = adj.uses.get(e as usize)?.iter().filter_map(|&u| face_of(self, u)).find_map(|f| match self.faces[f as usize].surface {
+            Surface::Cylinder { f, r } if r == c.r && libm::fabs(f.z.dot(c.f.z)) > 0.5 && f.z.cross(c.f.z).mag() < 1e-6 => Some(f),
+            _ => None,
+        })?;
+        Some(if c.far == (wall.z.dot(c.f.z) > 0.0) { 2 } else { 1 })
+    }
+
+    fn mouth_ref(&self, e: u32) -> Option<Ref> {
+        let adj = Adj::of(self);
+        let r = Ref::Mouth { k: self.mouth_of(&adj, e)?, edge: EdgeRef { faces: self.pair(&adj, e).ok()?, ends: None } };
+        (self.resolve_edge_in(&adj, &r) == Ok(e)).then_some(r)
     }
 
     /// The persistent reference of vertex slot `vertex`: the ring of face sources around it.
@@ -883,9 +954,9 @@ impl Brep {
         }
     }
 
-    /// Every source named must be on some face of this body; the first missing (in sorted order) is gone.
-    fn present<'a>(&self, srcs: impl Iterator<Item = &'a Source>) -> Result<(), NameRefusal> {
-        let mut missing: Vec<&Source> = srcs.filter(|s| !self.faces.iter().any(|f| answers(f, s))).collect();
+    /// Every source named must be on some face of this body, by the reading `on`; the first missing (in sorted order) is gone.
+    fn present<'a>(&self, srcs: impl Iterator<Item = &'a Source>, on: fn(&Face, &Source) -> bool) -> Result<(), NameRefusal> {
+        let mut missing: Vec<&Source> = srcs.filter(|s| !self.faces.iter().any(|f| on(f, s))).collect();
         missing.sort();
         match missing.first() {
             Some(s) => Err(NameRefusal::SourceGone { src: (*s).clone() }),
@@ -950,14 +1021,46 @@ impl Brep {
                 if let Some(ends) = &k.ends {
                     named.extend(ends.iter().flat_map(|v| v.ring.iter()));
                 }
-                self.present(named.into_iter())?;
-                let hits = (0..self.edges.len() as u32)
-                    .filter(|&i| self.pair_answers(adj, i, &k.faces))
-                    .filter(|&i| match &k.ends {
-                        None => true,
-                        Some(e) => self.ends(adj, i).ok().as_ref() == Some(e),
-                    })
-                    .collect();
+                let mut hits: Vec<u32> = Vec::new();
+                if self.present(named.iter().copied(), answers).is_ok() {
+                    hits = (0..self.edges.len() as u32)
+                        .filter(|&i| self.pair_answers(adj, i, &k.faces))
+                        .filter(|&i| match &k.ends {
+                            None => true,
+                            Some(e) => self.ends(adj, i).ok().as_ref() == Some(e),
+                        })
+                        .collect();
+                }
+                // EDGE-LIFT (SR1631): no edge by the word as it stands: the face rule's second reading ([`lifts`]), so an edge word
+                // written before a boolean names its edge after it; an edge the boolean cut in two is `Ambiguous` with its count.
+                if hits.is_empty() {
+                    let want = k.ends.as_ref().map(|e| e.clone().map(|v| peel_ring(&v)));
+                    hits = (0..self.edges.len() as u32)
+                        .filter(|&i| self.pair_lifts(adj, i, &k.faces))
+                        .filter(|&i| match &want {
+                            None => true,
+                            Some([a, b]) => self.ends(adj, i).is_ok_and(|e| {
+                                let e = e.map(|v| peel_ring(&v));
+                                (e[0] == *a && e[1] == *b) || (e[0] == *b && e[1] == *a)
+                            }),
+                        })
+                        .collect();
+                }
+                if hits.is_empty() {
+                    self.present(named.into_iter(), lifts)?; // the face that is gone by both readings, not one a boolean renamed
+                }
+                Self::one(RefKind::Edge, hits)
+            }
+            // MOUTH (SR1633): the faces by the edge word's two readings, then the hole's own side.
+            Ref::Mouth { k, edge } => {
+                let by = |on: &dyn Fn(u32) -> bool| -> Vec<u32> { (0..self.edges.len() as u32).filter(|&i| on(i) && self.mouth_of(adj, i) == Some(*k)).collect() };
+                let mut hits = by(&|i| self.pair_answers(adj, i, &edge.faces));
+                if hits.is_empty() {
+                    hits = by(&|i| self.pair_lifts(adj, i, &edge.faces));
+                }
+                if hits.is_empty() {
+                    self.present(edge.faces.iter(), lifts)?;
+                }
                 Self::one(RefKind::Edge, hits)
             }
             _ => Err(Self::wrong(RefKind::Edge, r)),
@@ -974,7 +1077,7 @@ impl Brep {
         match r {
             Ref::Name(n) => Self::one(RefKind::Vertex, (0..self.vertices.len() as u32).filter(|&i| self.vertices[i as usize].name == *n).collect()),
             Ref::Vertex(k) => {
-                self.present(k.ring.iter())?;
+                self.present(k.ring.iter(), answers)?;
                 let hits = (0..self.vertices.len() as u32).filter(|&i| self.ring(adj, i).ok().as_ref() == Some(k)).collect();
                 Self::one(RefKind::Vertex, hits)
             }

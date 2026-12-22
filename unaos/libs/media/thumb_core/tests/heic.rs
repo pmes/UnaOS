@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//! THUMB-HEIC (LEDGER SR1680): a phone's photo as a thumbnail. The small picture stored in it is the final one when it
+//! covers the box and has the photo's shape, turned as the photo is; else the photo is made tile by tile and must be what
+//! the whole decode, made small, is. Every file is written here around gneiss_pal's hand-assembled pictures: no phone's
+//! file is in the tree.
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use common::{Probe, TestHost};
+use demux_core::heif::build::{self, ItemSpec};
+use gneiss_pal::dsp::image::{avif_kat, decode_heif, heic_kat};
+use thumb_core::{Caps, Kind, Rgba, Thumb, Why, make, quick, scale};
+
+const SMALL_BOX: Caps = Caps { box_w: 40, box_h: 40, ..Caps::HOST };
+
+fn flag() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(false))
+}
+fn probe(b: Vec<u8>) -> Arc<Probe> {
+    Probe::new(Arc::new(b), u64::MAX, flag())
+}
+/// What it shows and how many pictures were decoded for it.
+fn shown(b: &[u8], caps: &Caps) -> (Thumb, u64) {
+    let mut h = TestHost::new();
+    let t = make(Kind::Picture, probe(b.to_vec()), caps, &flag(), &mut h);
+    (t, h.decodes.load(Relaxed))
+}
+/// The whole photo decoded as Facet does, made small: what the tile by tile road must give.
+fn whole(b: &[u8], caps: &Caps) -> Rgba {
+    let i = decode_heif(b).unwrap();
+    scale::into_box(i.width, i.height, &i.rgba, caps.box_w, caps.box_h).unwrap()
+}
+fn still(t: Thumb) -> Rgba {
+    match t {
+        Thumb::Still { pic, length_ns: None } => pic,
+        o => panic!("{o:?}"),
+    }
+}
+/// A photo of `cols x rows` tiles of 64 x 48, flat and patterned ones in turn, cut to `w x h`; `props` are its own.
+fn photo(cols: u8, rows: u8, w: u32, h: u32, props: Vec<Vec<u8>>, more: Vec<ItemSpec>, small: &[(u32, u32)]) -> Vec<u8> {
+    let n = cols as u32 * rows as u32;
+    let mut own = vec![build::ispe(w, h)];
+    own.extend(props);
+    let mut v = vec![ItemSpec { kind: *b"grid", data: build::grid_data(rows, cols, w, h), props: own, dimg: (2..n + 2).collect(), construction: 1 }];
+    v.extend((0..n).map(|i| heic_kat::tile(i % 3 != 0, vec![])));
+    v.extend(more);
+    build::still_with_small(1, &v, small)
+}
+/// A small picture unlike the photo: the pattern alone, 64 x 48.
+fn small() -> ItemSpec {
+    heic_kat::tile(true, vec![])
+}
+
+#[test]
+fn thumbheic_the_stored_picture_is_the_final_one() {
+    let alone = decode_heif(&heic_kat::pcm_heic()).unwrap();
+    for (angle, orientation) in [(0u8, 1u8), (1, 8), (2, 3), (3, 6)] {
+        let f = photo(4, 4, 250, 190, vec![build::irot(angle)], vec![small()], &[(18, 1)]);
+        let (t, decodes) = shown(&f, &SMALL_BOX);
+        let Thumb::Stored(p) = t else { panic!("{t:?}") };
+        // The photo's size decides the picture's; the small one is made that size, then turned.
+        let (w, h) = if angle & 1 == 1 { scale::fitted(190, 250, 40, 40) } else { scale::fitted(250, 190, 40, 40) };
+        assert_eq!((p.w, p.h), (w, h));
+        let (sw, sh) = if angle & 1 == 1 { (h, w) } else { (w, h) };
+        let s = scale::into_size(alone.width, alone.height, &alone.rgba, sw, sh).unwrap();
+        assert_eq!(p.rgba, pixel_core::orient_rgba(s.w, s.h, &s.rgba, orientation).2, "turned {angle}");
+        assert_eq!(decodes, 1, "the photo itself is left alone");
+    }
+}
+
+#[test]
+fn thumbheic_only_a_stored_picture_that_will_do() {
+    let square = build::clap((190, 1), (190, 1), (0, 1), (0, 1));
+    let mut broken = small();
+    broken.data.truncate(40);
+    let mirrored = photo(4, 4, 250, 190, vec![build::imir(0)], vec![small()], &[(18, 1)]);
+    for (why, f, caps) in [
+        ("there is none", photo(4, 4, 250, 190, vec![], vec![], &[]), SMALL_BOX),
+        ("it is another picture's", photo(4, 4, 250, 190, vec![], vec![small()], &[(18, 2)]), SMALL_BOX),
+        ("it does not cover the box", photo(4, 4, 250, 190, vec![], vec![small()], &[(18, 1)]), Caps::HOST),
+        ("the photo was cut to another shape", photo(4, 4, 250, 190, vec![square], vec![small()], &[(18, 1)]), SMALL_BOX),
+        ("it does not decode", photo(4, 4, 250, 190, vec![], vec![broken], &[(18, 1)]), SMALL_BOX),
+    ] {
+        assert!(still(shown(&f, &caps).0) == whole(&f, &caps), "{why}");
+    }
+    assert_eq!(shown(&mirrored, &SMALL_BOX), (Thumb::Nothing(Why::NoPicture), 0));
+}
+
+#[test]
+fn thumbheic_tile_by_tile_is_the_whole_made_small() {
+    for (cols, rows, w, h, props) in [
+        (2, 2, 120, 90, vec![]),
+        (8, 6, 500, 280, vec![build::irot(3)]),
+        (8, 6, 500, 280, vec![build::clap((301, 1), (201, 1), (-7, 1), (3, 1)), build::irot(1)]),
+        (1, 9, 64, 432, vec![]),
+    ] {
+        let f = photo(cols, rows, w, h, props, vec![], &[]);
+        for caps in [Caps::HOST, SMALL_BOX] {
+            assert!(still(shown(&f, &caps).0) == whole(&f, &caps), "{w}x{h}: byte for byte");
+        }
+    }
+    // One coded picture, no grid; and AVIF's codec, one picture and a grid.
+    for f in [heic_kat::pcm_heic(), heic_kat::main10_heic(), avif_kat::pixi_avif(), avif_kat::white_avif(), avif_kat::grid_2x2_avif()] {
+        assert_eq!(still(shown(&f, &Caps::HOST).0), whole(&f, &Caps::HOST));
+    }
+}
+
+#[test]
+fn thumbheic_reads_and_holds_only_what_it_shows() {
+    // A phone's photo is megabytes: here 70 MB of padding, over every file cap.
+    let mut f = photo(4, 4, 250, 190, vec![], vec![small()], &[(18, 1)]);
+    let boxes = f.len() as u64;
+    f.extend(build::bx(b"free", &vec![0; 70 << 20]));
+    let src = probe(f);
+    let t = make(Kind::Picture, src.clone(), &SMALL_BOX, &flag(), &mut TestHost::new());
+    assert!(matches!(t, Thumb::Stored(_)), "{t:?}");
+    let read = src.bytes.load(Relaxed);
+    println!("MEASURE {read} B in {} reads of a file whose boxes and pictures are {boxes} B", src.reads.load(Relaxed));
+    assert!(read < 100 << 10, "{read}");
+    assert_eq!(quick(Kind::Picture, src.clone(), &Caps::HOST, (40, 40), &flag()), None);
+    assert_eq!(src.bytes.load(Relaxed) - read, 64, "nothing to show at once: known from its first bytes");
+
+    // What a crop leaves out is not decoded, and one tile is held at a time.
+    let f = photo(8, 6, 512, 288, vec![build::clap((64, 1), (48, 1), (0, 1), (0, 1))], vec![], &[]);
+    let mut h = TestHost::new();
+    still(make(Kind::Picture, probe(f), &Caps::HOST, &flag(), &mut h));
+    assert_eq!(h.decodes.load(Relaxed), 4, "the four in the middle");
+    assert!(h.held < 700 << 10, "{}", h.held);
+}
+
+#[test]
+fn thumbheic_stops_within_a_tile() {
+    let f = photo(8, 6, 512, 288, vec![], vec![], &[]);
+    let fl = flag();
+    let src = Probe::new(Arc::new(f), 12, fl.clone());
+    let mut h = TestHost::new();
+    assert_eq!(make(Kind::Picture, src.clone(), &Caps::HOST, &fl, &mut h), Thumb::Nothing(Why::Cancelled));
+    assert_eq!(src.after.load(Relaxed), 0);
+    assert!((1..12).contains(&h.decodes.load(Relaxed)));
+}
+
+#[test]
+fn thumbheic_what_lies_shows_nothing() {
+    let nothing = |f: &[u8], caps: &Caps, w: Why| assert_eq!(shown(f, caps).0, Thumb::Nothing(w));
+    let grid = |cols: u8, rows: u8, w, h, dimg: Vec<u32>| {
+        let g = ItemSpec { kind: *b"grid", data: build::grid_data(rows, cols, w, h), props: vec![build::ispe(w, h)], dimg, construction: 1 };
+        build::still(1, &[g, heic_kat::tile(false, vec![])])
+    };
+    nothing(&grid(2, 2, 120, 90, vec![2, 2, 2]), &Caps::HOST, Why::Unreadable); // a tile short
+    nothing(&grid(2, 1, 120, 90, vec![2, 2]), &Caps::HOST, Why::Unreadable); // they do not cover it
+    nothing(&grid(2, 1, 120, 40, vec![2, 9]), &Caps::HOST, Why::Unreadable); // one is not there
+    nothing(&grid(1, 1, u32::MAX, u32::MAX, vec![2]), &Caps::HOST, Why::Unreadable);
+    nothing(&grid(1, 1, 60, 40, vec![1]), &Caps::HOST, Why::NoPicture); // itself
+    // A side past the scaler's, a picture past what any may hold, a coded item larger than a file may be.
+    let long = ItemSpec { kind: *b"grid", data: build::grid_data(1, 2, 70_000, 40), props: vec![], dimg: vec![2, 2], construction: 1 };
+    let mut wide = heic_kat::tile(false, vec![]);
+    wide.props[1] = build::ispe(40_000, 48);
+    nothing(&build::still(1, &[long, wide]), &Caps::HOST, Why::TooLarge);
+    nothing(&heic_kat::pcm_heic(), &Caps { max_pixels: 1 << 10, max_file: 4 << 10, ..Caps::HOST }, Why::TooLarge);
+    nothing(&heic_kat::pcm_heic(), &Caps { max_file: 1 << 10, ..Caps::HOST }, Why::TooLarge);
+    let jpeg = ItemSpec { kind: *b"jpeg", data: b"x".to_vec(), props: vec![build::ispe(1, 1)], ..Default::default() };
+    nothing(&build::still(1, &[jpeg]), &Caps::HOST, Why::NoPicture);
+    // Cut anywhere: a picture or none, never a panic.
+    let f = photo(2, 2, 120, 90, vec![], vec![small()], &[(6, 1)]);
+    for n in (0..f.len()).step_by(37) {
+        assert!(matches!(shown(&f[..n], &SMALL_BOX).0, Thumb::Nothing(_)), "{n}");
+    }
+}

@@ -1,0 +1,33 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=16.0 y=0
+arc v0 sketch=s1 centre=s1p1 r=5.0 start=-1.186472599248 end=1.186472599248
+point s1p2 sketch=s1 x=20.874119674649 y=12.051678613255
+arc u0 sketch=s1 centre=s1p2 r=8.0 start=3.002317605538 end=4.328065252838
+point s1p3 sketch=s1 x=8.0 y=13.856406460551
+arc v1 sketch=s1 centre=s1p3 r=5.0 start=-0.139275048052 end=2.233670150445
+point s1p4 sketch=s1 x=0 y=24.103357226511
+arc u1 sketch=s1 centre=s1p4 r=8.0 start=-2.233670150445 end=-0.907922503145
+point s1p5 sketch=s1 x=-8.0 y=13.856406460551
+arc v2 sketch=s1 centre=s1p5 r=5.0 start=0.907922503145 end=3.280867701642
+point s1p6 sketch=s1 x=-20.874119674649 y=12.051678613255
+arc u2 sketch=s1 centre=s1p6 r=8.0 start=-1.186472599248 end=0.139275048052
+point s1p7 sketch=s1 x=-16.0 y=0
+arc v3 sketch=s1 centre=s1p7 r=5.0 start=1.955120054341 end=4.328065252838
+point s1p8 sketch=s1 x=-20.874119674649 y=-12.051678613255
+arc u3 sketch=s1 centre=s1p8 r=8.0 start=-0.139275048052 end=1.186472599248
+point s1p9 sketch=s1 x=-8.0 y=-13.856406460551
+arc v4 sketch=s1 centre=s1p9 r=5.0 start=3.002317605538 end=5.375262804035
+point s1p10 sketch=s1 x=0 y=-24.103357226511
+arc u4 sketch=s1 centre=s1p10 r=8.0 start=0.907922503145 end=2.233670150445
+point s1p11 sketch=s1 x=8.0 y=-13.856406460551
+arc v5 sketch=s1 centre=s1p11 r=5.0 start=-2.233670150445 end=0.139275048052
+point s1p12 sketch=s1 x=20.874119674649 y=-12.051678613255
+arc u5 sketch=s1 centre=s1p12 r=8.0 start=1.955120054341 end=3.280867701642
+extrude knob sketch=s1 outer=v0 dir=[0 0 1.0] length=18.0
+fillet top on=knob edges=[[edge [extrude cap_end 0 0] [swept extrude v0]] [edge [extrude cap_end 0 0] [swept extrude v1]] [edge [extrude cap_end 0 0] [swept extrude v2]] [edge [extrude cap_end 0 0] [swept extrude v3]] [edge [extrude cap_end 0 0] [swept extrude v4]] [edge [extrude cap_end 0 0] [swept extrude v5]] [edge [extrude cap_end 0 0] [swept extrude u0]] [edge [extrude cap_end 0 0] [swept extrude u1]] [edge [extrude cap_end 0 0] [swept extrude u2]] [edge [extrude cap_end 0 0] [swept extrude u3]] [edge [extrude cap_end 0 0] [swept extrude u4]] [edge [extrude cap_end 0 0] [swept extrude u5]]] r=3
+sketch s2 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=0 y=0
+circle stm sketch=s2 centre=s2p1 r=10.0
+extrude stem sketch=s2 outer=stm dir=[0 0 -1.0] length=6.0 as=join into=knob
+hole ins on=knob face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=8 depth=14 tip=118

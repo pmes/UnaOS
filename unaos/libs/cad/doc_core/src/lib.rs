@@ -55,6 +55,7 @@
 //!   | statement | keys (writer order) | example |
 //!   |---|---|---|
 //!   | `pattern` linear | `of=<feature> kind=linear dir=[x y z] spacing=<mm> count=<n>` | `pattern p1 of=h1 kind=linear dir=[1 0 0] spacing=18 count=5`: five slots 18 mm apart along x |
+//!   | `pattern` in rows | the same with `dir2=[x y z] spacing2=<mm> count2=<n>` | `... count=3 dir2=[0 1 0] spacing2=20 count2=2`: three across, two rows (PATTERN-GRID, SR1630) |
 //!   | `pattern` circular, a full turn | `of=<feature> kind=circular axis_o=[x y z] axis_d=[x y z] angle=full count=<n>` | `pattern p2 of=h1 kind=circular axis_o=[50 50 0] axis_d=[0 0 1] angle=full count=6`: six holes TAU / 6 apart |
 //!   | `pattern` circular, a step | the same with `angle=<rad>`: the angle FROM ONE INSTANCE TO THE NEXT | `... angle=0.5235987755982988 count=4`: four holes 30 degrees apart (0, 30, 60, 90) |
 //!   | `mirror` | `of=<body> plane_o=[x y z] plane_n=[x y z]` and `as=join` (absent: `as=new`, never written) | `mirror m1 of=half plane_o=[0 0 0] plane_n=[1 0 0] as=join`: the symmetric whole |
@@ -89,6 +90,9 @@
 //!   the study touch without being glued. They grip (no sliding while pressed) unless `kind=slide`; the interference or the
 //!   clearance is on the DIAMETER of the round face they share ([`Stmt::Contact`]).
 //! * VUG-HOLE-FEATURE (SR1560): [`Stmt::Hole`], a plain, counterbored or countersunk hole in one statement ([`hole`]).
+//! * EXTRUDE-TAPER (SR1628): `extrude ... taper=<degrees>`, every wall leaning into the material. SWEEP-PATH (SR1629):
+//!   `sweep <id> sketch= outer= path=<sketch>`, a profile along straight runs and arcs; it takes `as=` / `into=` like an
+//!   extrude; its walls are the words `[swept sweep <path entity>.<outline entity>]` ([`sweep`]).
 //! * VUGSTUDYSOLVE (SR1371): [`solve_study`] — a [`StudyOut`] meshed (volmesh_core's swept road when the body still is one
 //!   sweep, else the general road) and solved by fea_core under the CALLER's [`Limits`] (the machine's element count and
 //!   bytes, the mesh's heap included), each capped further by the document's optional `elements=` / `budget=`; a refusal
@@ -128,6 +132,7 @@ mod replay;
 pub mod standards;
 mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
+pub mod sweep; // SWEEP-PATH (SR1629)
 mod write;
 
 pub use diff::{Diff, Entry, Field, HEADER_ID, diff};
@@ -286,10 +291,15 @@ pub enum Stmt {
     /// CCW from `start` to `end` (radians).
     Arc { id: String, sketch: String, centre: String, r: f64, start: f64, end: f64 },
     Constraint { id: String, sketch: String, c: Cons },
-    /// The profile of the sketch whose outer loop holds the entity `outer`, along `dir` by `length`.
-    Extrude { id: String, sketch: String, outer: String, dir: [f64; 3], length: f64 },
+    /// The profile of the sketch whose outer loop holds the entity `outer`, along `dir` by `length`; `taper=<degrees>`
+    /// (EXTRUDE-TAPER, SR1628; absent: upright walls): every wall leans into the material by it toward the far end, so the
+    /// outline narrows and its holes widen; negative, the other way.
+    Extrude { id: String, sketch: String, outer: String, dir: [f64; 3], length: f64, taper: Option<f64> },
     /// The profile selected by `outer`, about the sketch-plane axis (`axis_o`, `axis_d`) by `angle` radians.
     Revolve { id: String, sketch: String, outer: String, axis_o: [f64; 2], axis_d: [f64; 2], angle: f64 },
+    /// SWEEP-PATH (SR1629): `sweep <id> sketch=<s> outer=<entity> path=<sketch>`: the profile selected by `outer` carried square
+    /// along the lines and arcs of the sketch `path`, one open chain that starts on the profile's plane.
+    Sweep { id: String, sketch: String, outer: String, path: String },
     Machine(MachineStmt),
     Axis(Axis),
     Tool(Tool),
@@ -483,9 +493,19 @@ pub const LOAD_KEYS: [&str; 7] = ["force", "pressure", "bearing", "remote", "mom
 #[derive(Clone, Debug, PartialEq)]
 pub enum PatternKind {
     /// Instance k translated by k * spacing along `dir`.
-    Linear { dir: [f64; 3], spacing: f64 },
+    /// PATTERN-GRID (SR1630): with `dir2= spacing2= count2=`, rows of it as well.
+    Linear { dir: [f64; 3], spacing: f64, rows: Option<Rows> },
     /// Instance k rotated about the axis through `axis_o` along `axis_d` by k * `angle` (None, written `full`: TAU / count).
     Circular { axis_o: [f64; 3], axis_d: [f64; 3], angle: Option<f64> },
+}
+
+/// PATTERN-GRID (SR1630): a linear pattern's second direction: `count` rows `spacing` apart along `dir`. The instance in column i of
+/// row j is number 1000 j + i: `[instance 2003 ..]` is the fourth in the third row, whatever the counts are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rows {
+    pub dir: [f64; 3],
+    pub spacing: f64,
+    pub count: u32,
 }
 
 /// VUGPATTERN (SR1351): the largest `count` a pattern statement takes. Each instance is one boolean over the body built
@@ -535,6 +555,14 @@ impl Stmt {
         if more.is_empty() { self } else { Stmt::Bodies { stmt: Box::new(self), more } }
     }
 
+    /// SWEEP-PATH (SR1629): the feature itself: under a [`Stmt::Driven`] and a [`Stmt::Combined`].
+    pub(crate) fn unwrapped(&self) -> &Stmt {
+        match self.plain() {
+            Stmt::Combined { feature, .. } => feature,
+            s => s,
+        }
+    }
+
     /// The statement's text id (axis / tool / stock / fixture have none: they are the machine's).
     pub fn id(&self) -> Option<&str> {
         match self {
@@ -546,6 +574,7 @@ impl Stmt {
             | Stmt::Constraint { id, .. }
             | Stmt::Extrude { id, .. }
             | Stmt::Revolve { id, .. }
+            | Stmt::Sweep { id, .. }
             | Stmt::Op { id, .. }
             | Stmt::Scan { id, .. } | Stmt::Fillet { id, .. } | Stmt::Chamfer { id, .. } => Some(id), // VUGFACEFILLET (SR511)
             Stmt::Machine(m) => Some(&m.id),
@@ -582,6 +611,7 @@ impl Stmt {
             Stmt::Extrude { sketch, outer, .. } | Stmt::Revolve { sketch, outer, .. } => {
                 alloc::vec![sketch.as_str(), outer.as_str()]
             }
+            Stmt::Sweep { sketch, outer, path, .. } => alloc::vec![sketch.as_str(), outer.as_str(), path.as_str()], // SWEEP-PATH (SR1629)
             Stmt::Constraint { sketch, c, .. } => {
                 let mut v: Vec<&str> = alloc::vec![sketch.as_str()];
                 match c {

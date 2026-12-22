@@ -560,13 +560,14 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
         ),
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
-            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle{}",
+            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line, a circle nor a crossing of two round faces{}",
             s.id, s.line, word_of(s, *edge, "edge"),
-            // CUT-CROSS (SR1562): a cross hole's or a round keyway end's edge (owed CROSS-MESH).
-            if s.body.edges.iter().any(|e| e.id == *edge && matches!(e.curve, brep_core::Curve::CylCyl(_))) {
-                "; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied"
-            } else {
-                ""
+            // CUT-SLOPE (SR1626): a sloped flat's edge across a round face (owed ELLIPSE-MESH, SR1632).
+            match s.body.edges.iter().find(|e| e.id == *edge).map(|e| &e.curve) {
+                Some(brep_core::Curve::Ellipse { .. }) => "; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied",
+                // CUT-CONE (SR1627): owed CONIC-MESH.
+                Some(brep_core::Curve::Conic(_)) => "; a flat crosses a cone there (a chamfered corner, a bolt head's crown, a keyway in a chamfered bore): this part can be modelled and exported but not yet studied",
+                _ => "",
             }
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
@@ -604,6 +605,17 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             let r = MeshRefusal::ThinWall { faces, ids: *ids, gap: *gap, at: *at, h: *h, elements: *elements, budget: *budget };
             alloc::format!("study {} (line {}) did not mesh: {r}", s.id, s.line)
         }
+        // CROSS-MESH (LEDGER SR1604): a hole so wide that its mouth is sharper than the mesher settles.
+        MeshRefusal::NotConforming { .. } => {
+            let wide = match volmesh_core::sharpest_cross(&s.body) {
+                Some((_, degrees)) if degrees < volmesh_core::CROSS_SETTLES_DEG => alloc::format!(
+                    "; the hole is too wide for the shaft to study: where its wall breaks through, the two round faces meet at {degrees:.2} degrees, and the mesher is sure of such an edge only from {} degrees (a hole up to about 0.4 of the shaft's width): make it narrower or try another h; the part can still be modelled and exported",
+                    volmesh_core::CROSS_SETTLES_DEG
+                ),
+                _ => String::new(),
+            };
+            alloc::format!("study {} (line {}) did not mesh: {refusal}{wide}", s.id, s.line)
+        }
         other => alloc::format!("study {} (line {}) did not mesh: {other}", s.id, s.line),
     };
     StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
@@ -622,7 +634,7 @@ fn word_of(s: &StudyOut, id: volmesh_core::Id, kind: &str) -> String {
     };
     match spell_id(s, id) {
         Some(w) => alloc::format!("the {what} {w}"),
-        None => alloc::format!("a {what} of the body no word names alone"),
+        None => alloc::format!("{} {what} of the body no word names alone", if what.starts_with(|c: char| "aeiou".contains(c)) { "an" } else { "a" }),
     }
 }
 
@@ -976,14 +988,14 @@ pub const FORECAST_BYTES_PER_ELEMENT: f64 = 8192.0;
 /// VOLMESH-FORECAST (LEDGER SR1542): seconds per element to mesh and solve, the slowest measured in release (the enclosure:
 /// 89 s for 68,991 T10; the bracket 0.41 ms, the shaft 0.45 ms); an unoptimised build is about ten times slower.
 pub const FORECAST_SECONDS_PER_ELEMENT: f64 = 1.3e-3;
-/// VOLMESH-FORECAST (LEDGER SR1542): how far the real count may lie from the forecast, either way: measured, the forecast
-/// is 0.489 .. 0.881 of the real count over volmesh_core's eleven pinned meshes (tests/forecast.rs) and 1.16 (the stepped
-/// shaft), 1.85 (the enclosure), 1.94 (the bracket) on the SR1520 parts: the real count lies in N / 2 .. 2 N.
+/// VOLMESH-FORECAST (LEDGER SR1542): how far the count made may lie from the forecast, either way: N / 2 to 2 N. FORECAST-LOW-
+/// BOUND (LEDGER SR1617): the range holds on every pinned mesh (volmesh_core tests/forecast.rs, sphere.rs, thin_fillet.rs and
+/// bonded.rs) and every studied document of the evidence (tests/study_thin.rs): made / forecast 0.51 .. 1.77 there.
 pub const FORECAST_SPREAD: u64 = 2;
 
 /// The words a finished mesh is said in: "meshed", and what the mesher had to do that a person should know. VOLMESH-THIN-
 /// FILLET (SR1555): mid nodes moved off a curved face, with their figures. VOLMESH-LIP (SR1565): the boundary splits
-/// withheld to settle the surface.
+/// withheld to settle the surface. SR1619: the elements folded past the mesher's floor.
 pub fn meshed_words(mesh: &BodyMesh) -> String {
     let mut said = String::from("meshed");
     if let Some((n, off, share)) = fea_core::peak::moved_nodes_of(mesh.mesh()) {
@@ -993,6 +1005,10 @@ pub fn meshed_words(mesh: &BodyMesh) -> String {
         && g.stats.frozen > 0
     {
         said += &alloc::format!("; {} boundary splits withheld to settle the surface", g.stats.frozen);
+    }
+    if let Some(f) = mesh.mesh().folded() {
+        said += "; ";
+        said += &fea_core::peak::folded_words(&f);
     }
     said
 }

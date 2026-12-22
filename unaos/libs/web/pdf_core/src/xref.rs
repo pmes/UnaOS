@@ -6,6 +6,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use crate::filters;
 use crate::lexer::{Lexer, Token, find, is_delim, is_white, rfind};
@@ -54,10 +55,15 @@ pub struct Loaded {
 
 /// The offset after the last `startxref` in the file's last 1024 bytes.
 pub fn find_startxref(buf: &[u8]) -> Option<usize> {
+    find_startxref_in(buf, buf.len())
+}
+
+/// [`find_startxref`] in the end of a file of `len` bytes (SR1683).
+pub(crate) fn find_startxref_in(buf: &[u8], len: usize) -> Option<usize> {
     let from = buf.len().saturating_sub(1024);
     let at = rfind(&buf[from..], b"startxref")? + from;
     match Lexer::at(buf, at + 9).next() {
-        Some(Token::Int(n)) if n >= 0 && (n as u64) < buf.len() as u64 => Some(n as usize),
+        Some(Token::Int(n)) if n >= 0 && (n as u64) < len as u64 => Some(n as usize),
         _ => None,
     }
 }
@@ -69,7 +75,19 @@ const MAX_SECTIONS: usize = 4096;
 /// merged map keeps its newer entry. A broken newest section is an error (the caller reconstructs); a broken older
 /// section ends the chain.
 pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
+    load_within(buf, &Cell::new(usize::MAX))
+}
+
+/// THUMB-PDF (LEDGER SR1642): [`load`] whose xref streams together decode to at most what `left` holds, taken from it.
+pub(crate) fn load_within(buf: &[u8], left: &Cell<usize>) -> Result<Loaded, Error> {
     let start = find_startxref(buf).ok_or(Error::Syntax("no startxref", buf.len()))?;
+    // To the end of the file a section is never cut.
+    load_with(start, buf.len(), &mut |off| section_in(buf, off, left, true)?.ok_or(Error::Missing))
+}
+
+/// THE walk over the sections from `start` of a file of `len` bytes, each as `section` reads it (SR1683: from the bytes in
+/// hand, or a source).
+pub(crate) fn load_with(start: usize, len: usize, section: &mut dyn FnMut(usize) -> Result<Section, Error>) -> Result<Loaded, Error> {
     let mut entries = BTreeMap::new();
     let mut trailer = Dict::new();
     let mut kind = XrefKind::Table;
@@ -80,7 +98,7 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
         if !visited.insert(off) || visited.len() > MAX_SECTIONS {
             break;
         }
-        let (mut map, tr, is_stream) = match section(buf, off) {
+        let (mut map, tr, is_stream) = match section(off) {
             Ok(s) => s,
             Err(e) if first => return Err(e),
             Err(_) => break,
@@ -88,7 +106,7 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
         // §7.5.8.4 hybrid file: the hidden xref stream supplies what the table leaves free.
         if let Some(x) = tr.int(b"XRefStm") {
             if x >= 0 && visited.insert(x as usize) {
-                if let Ok((hidden, _, _)) = section(buf, x as usize) {
+                if let Ok((hidden, _, _)) = section(x as usize) {
                     for (num, e) in hidden {
                         match map.get(&num) {
                             None | Some(XrefEntry::Free) => {
@@ -115,16 +133,17 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
                 trailer.insert(k.to_vec(), v.clone());
             }
         }
-        next = tr.int(b"Prev").filter(|&p| p >= 0 && (p as u64) < buf.len() as u64).map(|p| p as usize);
+        next = tr.int(b"Prev").filter(|&p| p >= 0 && (p as u64) < len as u64).map(|p| p as usize);
         first = false;
     }
     Ok(Loaded { entries, trailer, kind })
 }
 
-type Section = (BTreeMap<u32, XrefEntry>, Dict, bool);
+pub(crate) type Section = (BTreeMap<u32, XrefEntry>, Dict, bool);
 
-/// One section at `off`: a classic table and its trailer, or an xref stream and its dictionary.
-fn section(buf: &[u8], off: usize) -> Result<Section, Error> {
+/// One section at `off`: a classic table and its trailer, or an xref stream and its dictionary. `None` when `buf` does not
+/// reach the file's end (`to_end`) and may have cut it (SR1683).
+pub(crate) fn section_in(buf: &[u8], off: usize, left: &Cell<usize>, to_end: bool) -> Result<Option<Section>, Error> {
     if off >= buf.len() {
         return Err(Error::Syntax("xref offset past the end", off));
     }
@@ -133,15 +152,19 @@ fn section(buf: &[u8], off: usize) -> Result<Section, Error> {
     if buf[lx.pos..].starts_with(b"xref") {
         lx.pos += 4;
         let (map, tr) = table(&mut lx)?;
-        return Ok((map, tr, false));
+        // A dictionary cut short still reads as one: whole when something follows it.
+        return Ok((to_end || lx.next().is_some()).then_some((map, tr, false)));
     }
     let (_, obj) = parse_indirect(buf, lx.pos, &mut |_| None)?;
     let Object::Stream(s) = obj else { return Err(Error::Syntax("startxref names neither xref nor a stream", off)) };
     if s.dict.name(b"Type") != Some(&b"XRef"[..]) {
         return Err(Error::Syntax("xref stream without /Type /XRef", off));
     }
-    let map = stream_entries(&s)?;
-    Ok((map, s.dict, true))
+    if !to_end && s.dict.int(b"Length") != Some(s.data.len() as i64) {
+        return Ok(None);
+    }
+    let map = stream_entries(&s, left)?;
+    Ok(Some((map, s.dict, true)))
 }
 
 /// §7.5.4: subsections `start count`, then `count` entries `offset gen n|f`. Read as tokens, so 19- and 21-byte
@@ -188,8 +211,9 @@ fn table(lx: &mut Lexer<'_>) -> Result<(BTreeMap<u32, XrefEntry>, Dict), Error> 
 }
 
 /// §7.5.8.2-3: the rows of an xref stream (/W field widths, /Index subsections).
-fn stream_entries(s: &crate::object::Stream) -> Result<BTreeMap<u32, XrefEntry>, Error> {
-    let data = filters::decode(s, &|o| o.clone())?.data;
+fn stream_entries(s: &crate::object::Stream, left: &Cell<usize>) -> Result<BTreeMap<u32, XrefEntry>, Error> {
+    let data = filters::decode_within(s, &|o| o.clone(), left.get())?.data;
+    left.set(left.get().saturating_sub(data.len()));
     let w: Vec<usize> = s
         .dict
         .get(b"W")

@@ -95,8 +95,10 @@ fn planar_loop(b: &Brep, face: u32, lp: u32, c: Vec3, m: &mut Moments) -> Result
             Curve::Circle { .. } | Curve::Ellipse { .. } => FRAC_PI_4,
             Curve::Nurbs(_) => return Err(Refusal::Unsupported("NURBS edge on a planar face")),
             Curve::CylCyl(_) => return Err(Refusal::Unsupported("a cylinder / cylinder section on a planar face")),
+            // CUT-CONE (SR1627): its own pieces, below.
+            Curve::Conic(_) => f64::INFINITY,
         };
-        for (p0, p1) in pieces(ta, tb, max) {
+        let mut piece = |p0: f64, p1: f64| {
             for (t, w) in nodes16(p0, p1) {
                 let pt = e.curve.point(t);
                 let d = e.curve.tangent(t).unwrap_or(Vec3::ZERO);
@@ -106,6 +108,13 @@ fn planar_loop(b: &Brep, face: u32, lp: u32, c: Vec3, m: &mut Moments) -> Result
                     m.add(o + x * sig + y * tt - c, n, w * dt * wi);
                 }
             }
+        };
+        if let Curve::Conic(q) = &e.curve {
+            q.pieces(ta, tb).into_iter().for_each(|(p0, p1)| piece(p0, p1));
+            continue;
+        }
+        for (p0, p1) in pieces(ta, tb, max) {
+            piece(p0, p1);
         }
     }
     Ok(())
@@ -136,22 +145,30 @@ fn curved(b: &Brep, face: u32, c: Vec3, m: &mut Moments) -> Result<(), Refusal> 
 /// CUT-CROSS (SR1562): a cylinder face with cross-section edges by Green's theorem in its own (u, v): with the region on the
 /// loops' left, the double integral of g is minus the loop integral of (the integral of g over v up to the curve) du. The
 /// inner integral is 4-point Gauss (g has degree <= 3 in v: exact); a line has du = 0; an arc is taken on pieces of at most
-/// pi/4 and a cross section on `CylCyl::piece`. A reversed face's loops run the other way round.
+/// pi/4 and a section on `Section::pieces`. A reversed face's loops run the other way round. CUT-CONE (SR1627): on a cone the radius
+/// is r0 + k v and n dA = (e - k z) (r0 + k v) du dv, so g has degree <= 4 in v: still exact.
 fn traced(b: &Brep, face: u32, loops: &[Vec<crate::trim::Piece>], c: Vec3, m: &mut Moments) -> Result<(), Refusal> {
     let f = &b.faces[face as usize];
-    let Surface::Cylinder { f: fr, r } = f.surface else { return Err(Refusal::Unsupported("trimmed curved face")) };
+    let Some(s) = crate::trim::Round::of(&f.surface) else { return Err(Refusal::Unsupported("trimmed curved face")) };
+    let (fr, slant) = (s.f, s.slant());
     let sgn = if f.reversed { -1.0 } else { 1.0 };
     // The inner integral starts at the loops' first point, so the figure does not depend on how the uv box was written.
     let from = loops.iter().flatten().next().map_or(0.0, |p| p.va);
     let mut upto = |e: Vec3, v: f64, w: f64| {
         for (vi, wi) in nodes4(from, v) {
-            m.add(fr.o + e * r + fr.z * vi - c, e * sgn, -sgn * w * wi * r);
+            let r = s.at(vi);
+            let x = fr.o + e * r + fr.z * vi - c;
+            if s.k == 0.0 {
+                m.add(x, e * sgn, -sgn * w * wi * r);
+            } else {
+                m.add(x, (e - fr.z * s.k) * (sgn / slant), -sgn * w * wi * r * slant);
+            }
         }
     };
     for p in loops.iter().flatten() {
         if let Some(w) = p.bow {
             let on = w.c.on(&fr);
-            for (t0, t1) in pieces(w.ta, w.tb, w.c.piece()) {
+            for (t0, t1) in w.c.pieces(w.ta, w.tb) {
                 for (t, wt) in nodes16(t0, t1) {
                     upto(on.out(t), on.v(t), wt * on.speed(t).0);
                 }

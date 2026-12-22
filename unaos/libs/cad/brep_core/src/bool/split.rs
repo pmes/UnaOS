@@ -2,7 +2,8 @@
 //! (moved unchanged out of src/bool.rs by VUGCUT, LEDGER SR1559: the file was past the 1,500-line cap).
 
 use super::*;
-use crate::trim::{Bow, Piece, cycle_holds, signed_area};
+use crate::section::Section;
+use crate::trim::{Bow, Piece, Round, cycle_holds, signed_area};
 
 /// The sub-faces of operand `k`'s face `fi`, split by its sections and imprints.
 #[allow(clippy::too_many_arguments)]
@@ -44,8 +45,9 @@ pub(super) fn face_subs(
             }
             FaceGeo::Other => return Err(Refusal::Unsupported("trimmed curved face")),
             // CUT-CROSS (SR1562): one with a cross section, sampled inside its pieces.
-            FaceGeo::Trimmed { surface: surface @ Surface::Cylinder { f, r }, pieces, cells } if cells.is_empty() => {
-                let (um, vm) = crate::trim::sample(pieces, f, *r, tol)?;
+            FaceGeo::Trimmed { surface, pieces, cells } if cells.is_empty() => {
+                let rd = Round::of(surface).ok_or(Refusal::BadRef { what: "cut face on another surface" })?;
+                let (um, vm) = crate::trim::sample(pieces, &rd, tol)?;
                 let sgn = if face.reversed { -1.0 } else { 1.0 };
                 (surface.point(um, vm), surface.normal(um, vm)? * sgn)
             }
@@ -69,6 +71,11 @@ pub(super) fn face_subs(
     match (face.surface, face.uv) {
         (Surface::Plane { .. }, _) => split_planar(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
         (Surface::Cylinder { .. }, Some(_)) => split_cylinder(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
+        // CUT-CONE (SR1627): whole rings keep the band road; any other section, or a face already cut, takes the cut road.
+        (Surface::Cone { f, .. }, Some(uv)) if matches!(g, FaceGeo::Trimmed { .. }) || !extra.iter().all(|&w| spans(&we[w as usize], &f, uv, tol)) => {
+            split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?
+        }
+        (Surface::Cone { .. }, Some(uv)) => split_cone(face, k, fi, uv, &bound, &extra, we, tol, &mut subs)?,
         _ => return Err(Refusal::Unsupported("split of a cone, sphere or torus face")),
     }
     Ok(subs)
@@ -175,7 +182,7 @@ fn split_cylinder(
                 let zb = (e.curve.point(e.t1) - f.o).dot(f.z);
                 libm::fabs(za.min(zb) - uv.v0) > tol.lin || libm::fabs(za.max(zb) - uv.v1) > tol.lin
             }
-            Curve::CylCyl(_) => true,
+            Curve::CylCyl(_) | Curve::Ellipse { .. } => true,
             _ => false,
         }
     };
@@ -242,15 +249,69 @@ fn split_cylinder(
     Ok(())
 }
 
+/// CSINK-TIP (SR1625): whether an edge is a ring about a cone's axis right across the face's turn.
+fn spans(e: &WEdge, f: &Frame, uv: UvBox, tol: Tol) -> bool {
+    matches!(&e.curve, Curve::Circle { f: cf, .. } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(libm::fabs(e.t1 - e.t0) - (uv.u1 - uv.u0)) <= tol.lin / e.curve.point(e.t0).dist(cf.o))
+}
+
+/// CSINK-TIP (SR1625): a cone face split by rings right across it into bands, each its own uv box (the rings are circles about
+/// the axis: bool/mod.rs `whole_ring`), its loop by [`cell_loop`].
+#[allow(clippy::too_many_arguments)]
+fn split_cone(face: &Face, k: usize, fi: usize, uv: UvBox, bound: &[u32], secs: &[u32], we: &[WEdge], tol: Tol, subs: &mut Vec<Sub>) -> Result<(), Refusal> {
+    let s = face.surface;
+    let f = *s.frame();
+    let mut vs = vec![uv.v0, uv.v1];
+    for &w in secs {
+        let e = &we[w as usize];
+        match &e.curve {
+            Curve::Circle { f: cf, .. } if spans(e, &f, uv, tol) => vs.push(f.local(cf.o).2),
+            _ => return Err(Refusal::Unsupported(ON_CONE)),
+        }
+    }
+    vs.sort_by(|x, y| x.partial_cmp(y).unwrap_or(Ordering::Equal));
+    vs.dedup_by(|x, y| libm::fabs(*x - *y) <= tol.lin);
+    let cand: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
+    let sgn = if face.reversed { -1.0 } else { 1.0 };
+    for w in vs.windows(2) {
+        let cell = UvBox { v0: w[0], v1: w[1], ..uv };
+        let (um, vm) = ((uv.u0 + uv.u1) * 0.5, (w[0] + w[1]) * 0.5);
+        subs.push(Sub {
+            k,
+            src: fi as u32,
+            surface: s,
+            reversed: face.reversed,
+            uv: Some(cell),
+            loops: vec![cell_loop(s, uv, cell, face.reversed, &cand, we, tol)?],
+            sample: s.point(um, vm),
+            normal: s.normal(um, vm)? * sgn,
+            parts: Vec::new(),
+            trim: false,
+        });
+    }
+    Ok(())
+}
+
 /// THE loop of a cylinder face's uv cell `cell` (VUGMERGEEDGE, LEDGER SR1348: moved out of `split_cylinder` unchanged,
 /// so the merge of two co-cylinder faces in step 6c builds its loop the same way): counter-clockwise about S_u x S_v,
 /// +u, +v, -u, -v, each side the chain of pieces of `cand` along it; reversed with the face. `uv` is the face's own
 /// box (its u0 anchors the angle of a piece).
 pub(super) fn cell_loop(s: Surface, uv: UvBox, cell: UvBox, reversed: bool, cand: &[u32], we: &[WEdge], tol: Tol) -> Result<Vec<(u32, bool)>, Refusal> {
-    let Surface::Cylinder { f, r } = s else { return Err(Refusal::BadRef { what: "cylinder cell of another surface" }) };
-    let tu = tol.lin / r;
+    // CSINK-TIP (SR1625): a cone's cell is the same, its radius r0 + k v and its rulings sqrt(1 + k^2) long per unit of v.
+    let (f, r0, slope) = match s {
+        Surface::Cylinder { f, r } => (f, r, 0.0),
+        Surface::Cone { f, r0, k } => (f, r0, k),
+        _ => return Err(Refusal::BadRef { what: "cylinder cell of another surface" }),
+    };
+    // CUT-CONE (SR1627): a cell that comes to the tip has no angle there to be within Tol of (the quotient was infinite, and the
+    // turns below never ended): its rim's is used, and its side at the tip is no piece at all.
+    let (ra, rb) = (r0 + slope * cell.v0, r0 + slope * cell.v1);
+    let tu = tol.lin / if slope == 0.0 { r0 } else if ra.min(rb) > tol.lin { ra.min(rb) } else { ra.max(rb) };
     let side = |ua: f64, va: f64, ub: f64, vb: f64| -> Result<Vec<(u32, bool)>, Refusal> {
         let along_u = libm::fabs(vb - va) <= tol.lin;
+        let r = r0 + slope * va;
+        if along_u && r <= tol.lin {
+            return Ok(Vec::new());
+        }
         let mut hits: Vec<(f64, u32, bool)> = Vec::new();
         let mut total = 0.0;
         for &w in cand {
@@ -286,7 +347,7 @@ pub(super) fn cell_loop(s: Surface, uv: UvBox, cell: UvBox, reversed: bool, cand
             hits.push((key, w, tg.dot(dir) < 0.0));
             total += len;
         }
-        let want = if along_u { libm::fabs(ub - ua) * r } else { libm::fabs(vb - va) };
+        let want = if along_u { libm::fabs(ub - ua) * r } else { libm::fabs(vb - va) * libm::sqrt(1.0 + slope * slope) };
         if hits.is_empty() || libm::fabs(total - want) > tol.lin * (hits.len() + 1) as f64 {
             return Err(Refusal::Unsupported("pierced curved face boundary off the cut grid"));
         }
@@ -365,12 +426,15 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
 /// CUT-CURVED (LEDGER SR1559): a cylinder face cut part way (a keyway, a slot, a flat ending along a shaft), or a face
 /// already cut, split by THE dart arrangement in its unrolled plane (U = r (u - u0), v: millimetres, an isometry).
 /// Every piece lies along the axis (a line, vertical) or around it (a coaxial circle, horizontal), else the cut is
-/// refused `oblique cut on a curved face` as before; CUT-CROSS (SR1562): or it is a cross section (cylcyl.rs), whose tangent,
+/// refused `oblique cut on a curved face` as before; CUT-CROSS (SR1562): or it is a cross section (cylcyl.rs) or a sloped flat's ellipse (section.rs), whose tangent,
 /// area, containment and sample point trim.rs reads on the exact curve. The darts' order at a vertex reads only their start directions, so
 /// the seam's two sides need no special case; each cycle is then placed by walking its pieces' advances from an arc's
 /// midpoint (whose angle is never the seam's): one that does not come back to its start goes round the axis and is
 /// refused [`crate::trim::WINDS`]. Holes join the smallest positive cycle holding them (tried at U and U -+ 2 pi r).
 /// Each kept sub-face is cut (`trim`), its uv the bounding box of its cycle.
+/// CUT-CONE (SR1627): a cone face takes the same road, a ruling where a cylinder has a line along its axis, a flat's section
+/// (conic.rs) beside the others, U = r (u - u0) at the face's largest radius r: no isometry now, but one stretch of the plane for
+/// every dart at a vertex, which keeps their order; areas are compared, never quoted. Refused where it reaches the tip.
 #[allow(clippy::too_many_arguments)]
 fn split_cut(
     src: &Brep,
@@ -384,9 +448,13 @@ fn split_cut(
     subs: &mut Vec<Sub>,
 ) -> Result<(), Refusal> {
     let face = &src.faces[fi];
-    let (Surface::Cylinder { f, r }, Some(uv)) = (face.surface, face.uv) else {
+    let (Some(rd), Some(uv)) = (Round::of(&face.surface), face.uv) else {
         return Err(Refusal::BadRef { what: "cylinder split of another face" });
     };
+    if rd.at(uv.v0).min(rd.at(uv.v1)) <= tol.lin {
+        return Err(Refusal::Unsupported(crate::trim::ON_TIP));
+    }
+    let (f, r) = (rd.f, rd.wide(&uv));
     let s = face.surface;
     let ws: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
     let nd = ws.len() * 2;
@@ -403,22 +471,22 @@ fn split_cut(
     };
     // Per piece: its u advance (forward), v at its start and end, an arc's midpoint u, the u from its start to there, and a
     // cross section's curve (CUT-CROSS, SR1562).
-    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<CylCyl>)> = Vec::with_capacity(ws.len());
+    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<Section>)> = Vec::with_capacity(ws.len());
     for &w in &ws {
         let e = &we[w as usize];
         let z = |t: f64| (e.curve.point(t) - f.o).dot(f.z);
         match &e.curve {
-            Curve::Line { dir, .. } if dir.cross(f.z).mag() <= tol.ang => info.push((0.0, z(e.t0), z(e.t1), None, 0.0, None)),
-            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - r) <= tol.lin => {
+            Curve::Line { dir, .. } if if rd.k == 0.0 { dir.cross(f.z).mag() <= tol.ang } else { [e.t0, e.t1].iter().all(|&t| s.distance(e.curve.point(t)) <= tol.lin) } => info.push((0.0, z(e.t0), z(e.t1), None, 0.0, None)),
+            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - rd.at((cf.o - f.o).dot(f.z))) <= tol.lin => {
                 let adv = (e.t1 - e.t0) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 };
                 let v = (cf.o - f.o).dot(f.z);
                 info.push((adv, v, v, Some(u_of(e.curve.point((e.t0 + e.t1) * 0.5))), adv * 0.5, None));
             }
-            Curve::CylCyl(c) => {
+            c => {
+                let c = Section::of(c).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
                 let (on, tm) = (c.on(&f), (e.t0 + e.t1) * 0.5);
-                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(**c)));
+                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(c)));
             }
-            _ => return Err(Refusal::Unsupported("oblique cut on a curved face")),
         }
     }
     // The darts' start directions (positions are placed per cycle below).
@@ -442,7 +510,8 @@ fn split_cut(
         });
         from.push(if d % 2 == 0 { w.v[0] } else { w.v[1] });
     }
-    let bowed = info.iter().any(|x| x.5.is_some());
+    // A cone's cycles are always read as trim.rs's pieces.
+    let bowed = rd.k != 0.0 || info.iter().any(|x| x.5.is_some());
     let cycles = arrange(&heads, &from, k, face.id, tol)?;
     // Each cycle placed in the unrolled plane.
     let period = TAU * r;
@@ -454,7 +523,7 @@ fn split_cut(
         let mut pts: Vec<Vec2> = Vec::with_capacity(cyc.len() + 1);
         let mut at = Vec2::new(0.0, match segs[cyc[0]] {
             Seg2::Line(a, _) => a.y,
-            Seg2::Arc(_) => 0.0,
+            _ => 0.0,
         });
         let mut anchor: Option<f64> = None;
         for &d in cyc {
@@ -516,7 +585,7 @@ fn split_cut(
             let mut inside = false;
             for sh in [0.0, period, -period] {
                 let q = q + Vec2::new(sh, 0.0);
-                let there = if bowed { cycle_holds(&rows[p], &f, r, uv.u0 + q.x / r, q.y, tol)? } else { where2(&placed[p], q, tol)? == Where::Inside };
+                let there = if bowed { cycle_holds(&rows[p], &rd, uv.u0 + q.x / r, q.y, tol)? } else { where2(&placed[p], q, tol)? == Where::Inside };
                 if there {
                     inside = true;
                 }
@@ -547,7 +616,7 @@ fn split_cut(
             }
         }
         let (us, vs) = if bowed {
-            crate::trim::sample(&row, &f, r, tol)?
+            crate::trim::sample(&row, &rd, tol)?
         } else {
             let q = inner_point(&region, tol)?;
             (uv.u0 + q.x / r, q.y)

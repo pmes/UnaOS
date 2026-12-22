@@ -217,11 +217,11 @@ fn fault_name(f: &Fault) -> String {
         Fault::NoSuchFace { name: n, .. } => format!("no-such-face({})", n),
         Fault::AmbiguousFace { name: n, .. } => format!("ambiguous-face({})", n),
         Fault::BadFaceWord { name: n, what } => format!("bad-face-word({}: {})", n, what),
+        Fault::Hole(w) => format!("hole({w})"), // VUG-HOLE-FEATURE (SR1560)
         // FEA-MULTIMATERIAL (SR1587): a face word in a study over several bodies.
         Fault::FaceOnSeveral { name: n, .. } => format!("face-on-several({})", n),
         Fault::FaceOnNone { name: n, .. } => format!("face-on-none({})", n),
         Fault::NotInStudy { body, .. } => format!("not-in-study({})", body),
-        Fault::Hole(w) => format!("hole({w})"), // VUG-HOLE-FEATURE (SR1560)
     }
 }
 

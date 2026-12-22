@@ -127,6 +127,42 @@ fn six_then_eight_holes_on_a_bolt_circle_have_the_closed_form_volume_and_a_patte
     assert_eq!(one, combine(&p, &bolt_tool(), Op::Difference, T).unwrap().0, "a pattern of one is the plain cut, bit for bit");
 }
 
+// ---- PATTERN-GRID (SR1630) ----
+
+#[test]
+fn a_grid_of_holes_has_the_closed_form_volume_and_each_keeps_its_number_when_either_count_changes() {
+    let p = plate(100.0, 100.0, 10.0);
+    let tool = cyl(15.0, 20.0, 3.0, -1.0, 12.0);
+    let grid = |count, count2| Layout::Grid { dir: Vec3::X, spacing: 18.0, count, dir2: Vec3::Y * 2.0, spacing2: 25.0, count2 };
+    for (nx, ny) in [(4u32, 3u32), (2, 3), (4, 2), (1, 3), (5, 1)] {
+        let b = run(&p, &tool, Op::Difference, &grid(nx, ny));
+        check(&format!("{nx} x {ny}"), &b, 100000.0 - (nx * ny) as f64 * PI * 90.0);
+        for j in 0..4u32 {
+            for i in 0..5u32 {
+                let f = b.resolve_face(&Ref::Face(wall(1000 * j + i)));
+                if i < nx && j < ny {
+                    let (x, y) = axis_xy(&b, f.unwrap());
+                    assert!((x - 15.0 - 18.0 * i as f64).hypot(y - 20.0 - 25.0 * j as f64) <= 1e-12, "column {i} row {j} of {nx} x {ny}");
+                } else {
+                    assert_eq!(f, Err(NameRefusal::SourceGone { src: wall(1000 * j + i) }));
+                }
+            }
+        }
+    }
+    // One row is the plain linear pattern, bit for bit.
+    assert_eq!(run(&p, &tool, Op::Difference, &grid(5, 1)), run(&p, &tool, Op::Difference, &Layout::Linear { dir: Vec3::X, spacing: 18.0, count: 5 }));
+    // The hole that misses the plate is named by its row and column.
+    match pattern(&p, &tool, Op::Difference, &grid(2, 6), 0, T) {
+        Err(PatternRefusal::Instance { k: 4000, .. }) => {}
+        r => panic!("row 4 runs off the plate: {:?}", r.map(|_| ())),
+    }
+    for (spacing2, dir2) in [(0.0, Vec3::Y), (f64::NAN, Vec3::Y), (5.0, Vec3::ZERO)] {
+        let l = Layout::Grid { dir: Vec3::X, spacing: 18.0, count: 2, dir2, spacing2, count2: 2 };
+        assert!(matches!(pattern(&p, &tool, Op::Difference, &l, 0, T), Err(PatternRefusal::Layout(_))), "{spacing2} {dir2:?}");
+    }
+    assert!(matches!(pattern(&p, &tool, Op::Difference, &grid(1000, 1), 0, T), Err(PatternRefusal::Layout(_))), "a row holds under 1000");
+}
+
 // ---- P-b: a row of slots ----
 
 #[test]

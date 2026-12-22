@@ -1,0 +1,10 @@
+brep_core/src/names.rs
+- hits = by(&|i| self.pair_lifts(adj, i, &edge.faces));
++ hits = Vec::new();
+cargo test -p doc_core --test cross: exit 101
+test each_mouth_of_a_through_hole_has_its_word ... FAILED
+thread 'each_mouth_of_a_through_hole_has_its_word' (9448) panicked at unaos/libs/cad/doc_core/tests/cross.rs:150:17:
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+error: test failed, to rerun pass `-p doc_core --test cross`
+line 18, rt: NoSuchEdge("mouth 1 [edge [operand 0 [swept revolve l5]] [operand 1 [swept revolve h1.bore]]]")
+restored: sha256 437cee416d33c85470eb4c9e7c11ef7e17186669691949f31617cc5008790944

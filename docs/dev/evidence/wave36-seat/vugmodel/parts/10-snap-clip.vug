@@ -1,0 +1,26 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=40 y=0
+point s1p3 sketch=s1 x=40 y=30
+point s1p4 sketch=s1 x=0 y=30
+line x0 sketch=s1 a=s1p1 b=s1p2
+line x1 sketch=s1 a=s1p2 b=s1p3
+line x2 sketch=s1 a=s1p3 b=s1p4
+line x3 sketch=s1 a=s1p4 b=s1p1
+extrude lid sketch=s1 outer=x0 dir=[0 0 1] length=3
+sketch s2 o=[0 10 0] z=[0 -1 0] x=[1 0 0]
+point s2p1 sketch=s2 x=5 y=3
+point s2p2 sketch=s2 x=8 y=3
+point s2p3 sketch=s2 x=8 y=24
+point s2p4 sketch=s2 x=10 y=26
+point s2p5 sketch=s2 x=6 y=34
+point s2p6 sketch=s2 x=5 y=34
+line n0 sketch=s2 a=s2p1 b=s2p2
+line n1 sketch=s2 a=s2p2 b=s2p3
+line n2 sketch=s2 a=s2p3 b=s2p4
+line n3 sketch=s2 a=s2p4 b=s2p5
+line n4 sketch=s2 a=s2p5 b=s2p6
+line n5 sketch=s2 a=s2p6 b=s2p1
+extrude clip sketch=s2 outer=n0 dir=[0 1 0] length=10 as=join into=lid
+mirror two of=lid plane_o=[40 0 0] plane_n=[1 0 0] as=join

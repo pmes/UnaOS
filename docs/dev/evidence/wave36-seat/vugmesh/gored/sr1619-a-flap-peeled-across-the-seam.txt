@@ -1,0 +1,42 @@
+go-red sr1619-a-flap-peeled-across-the-seam: volmesh_core/src/general.rs
+-     if s.segs.contains_key(&(e[0].min(e[1]) - 4, e[0].max(e[1]) - 4)) {
++     if false && s.segs.contains_key(&(e[0].min(e[1]) - 4, e[0].max(e[1]) - 4)) {
+rc=101
+thread 'ball_ends_domes_and_bands_mesh_on_their_true_spheres' (18225) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:268:9:
+failures:
+
+---- ball_ends_domes_and_bands_mesh_on_their_true_spheres stdout ----
+| body | T10 | rounds | least dihedral | volume rel | curved area rel | worst node off its sphere |
+| cap 65 | 6d83eeccd808b413 -> 6d83eeccd808b413 | 668 -> 668 | 2 -> 2 | 10.247 -> 10.247 | 0.8854 -> 0.8854 | 0 |
+cap 65: made 668 / forecast 820 = 0.815
+| cap 65 | 668 | 2 | 10.25 | 8.5e-5 | 4.0e-5 | 3.6e-15 |
+| hemisphere | 6997521195b203c3 -> 6997521195b203c3 | 1477 -> 1477 | 1 -> 1 | 10.004 -> 10.004 | 0.8443 -> 0.8443 | 0 |
+hemisphere: made 1477 / forecast 1520 = 0.972
+| hemisphere | 1477 | 1 | 10.00 | 5.4e-5 | 3.6e-5 | 3.6e-15 |
+| cap 120 | fb9c37f5bd17a3e4 -> fb9c37f5bd17a3e4 | 2508 -> 2508 | 1 -> 1 | 10.016 -> 10.016 | 0.7950 -> 0.7950 | 0 |
+cap 120: made 2508 / forecast 2564 = 0.978
+| cap 120 | 2508 | 1 | 10.02 | 4.3e-5 | 3.2e-5 | 3.6e-15 |
+| cap 120, bottom | f7af1abebdf7555f -> f7af1abebdf7555f | 2509 -> 2509 | 1 -> 1 | 10.874 -> 10.874 | 0.7402 -> 0.7402 | 0 |
+cap 120, bottom: made 2509 / forecast 2564 = 0.979
+| cap 120, bottom | 2509 | 1 | 10.87 | 4.2e-5 | 3.1e-5 | 3.6e-15 |
+| cap 150, bottom | 4dfa2c87be86eb75 -> 4dfa2c87be86eb75 | 3109 -> 3109 | 1 -> 1 | 10.183 -> 10.183 | 0.6792 -> 0.6792 | 0 |
+cap 150, bottom: made 3109 / forecast 3118 = 0.997
+| cap 150, bottom | 3109 | 1 | 10.18 | 4.5e-5 | 3.1e-5 | 3.6e-15 |
+| ball on a rod r 3 | 06879bb79af28dc7 -> 7f0468e01f45476e | 5014 -> 5012 | 1 -> 1 | 10.309 -> 10.309 | 0.0131 -> 0.6319 | 0 |
+ball on a rod r 3: made 5012 / forecast 5405 = 0.927
+| ball on a rod r 3 | 5012 | 1 | 10.31 | 5.8e-5 | 1.0e-4 | 3.6e-15 |
+| ball on a rod r 1 (174 degrees) | d0d2fe99549d9bc3 -> 8d7ecaf3cda38281 | 7031 -> 7013 | 1 -> 1 | 10.010 -> 10.010 | 0.0083 -> 0.6033 | 0 |
+ball on a rod r 1 (174 degrees): made 7013 / forecast 7412 = 0.946
+
+thread 'ball_ends_domes_and_bands_mesh_on_their_true_spheres' (18225) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:268:9:
+ball on a rod r 1 (174 degrees): edge Id(4) covered 14.250000000000004 of 15.000000000000002
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ball_ends_domes_and_bands_mesh_on_their_true_spheres
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.26s
+
+
+restored byte-identical: True sha256 5667d189909a59887f5d7adeeb8a55a1a880940557957d1418a0007f658dcc81

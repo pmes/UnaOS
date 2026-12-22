@@ -147,7 +147,7 @@ fn open_sketch(doc: &Doc) -> Option<usize> {
     // VUGFACEBODIES (SR1340): read through `bare`: a driven sketch, and an extrude / revolve under `as=` or driven, count.
     let j = doc.stmts.iter().rposition(|s| matches!(bare(s), Stmt::Sketch { .. }))?;
     let id = doc.stmts[j].id()?;
-    let used = doc.stmts.iter().any(|s| matches!(bare(s), Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } if sketch == id));
+    let used = doc.stmts.iter().any(|s| edit::sketches_of(bare(s)).contains(&id)); // SWEEP-PATH (SR1629): a sweep uses two
     if used { None } else { Some(j) }
 }
 
@@ -458,7 +458,7 @@ impl Journal {
                 let z = [p.plane.z.x, p.plane.z.y, p.plane.z.z];
                 let dir = if p.distance < 0.0 { z.map(|c| -c) } else { z };
                 let id = free(&stmts, |n| format!("x{n}"));
-                let feature = Stmt::Extrude { id, sketch: open.sketch.clone(), outer: open.ent(src), dir, length: c.length };
+                let feature = Stmt::Extrude { id, sketch: open.sketch.clone(), outer: open.ent(src), dir, length: c.length, taper: p.taper }; // MODEL-KEYS (SR1649): the typed taper
                 stmts.push(match c.into {
                     Some((op, into)) => Stmt::Combined { feature: alloc::boxed::Box::new(feature), op, into },
                     None => feature,

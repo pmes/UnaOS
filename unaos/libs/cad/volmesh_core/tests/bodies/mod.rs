@@ -197,7 +197,9 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
         assert!(m.body.faces.iter().any(|x| x.id == bt.face && x.name == f.name), "{name}: Name (the face of the mesh's body)");
         for &n in &bt.nodes {
             let dd = f.surface.distance(m.nodes[n as usize]);
-            assert!(dd <= 1e-9, "{name}: node {n} {dd:e} off its face");
+            // A mid node the road moved off its face (VOLMESH-THIN-FILLET, SR1555) is off by the move it states.
+            let stated = m.moved.iter().find(|o| o.node == n).map_or(0.0, |o| o.off);
+            assert!(dd <= stated + 1e-9, "{name}: node {n} {dd:e} off its face");
         }
         let x: [Vec3; 6] = std::array::from_fn(|k| m.nodes[bt.nodes[k] as usize]);
         let flat = matches!(f.surface, brep_core::Surface::Plane { .. });
@@ -248,6 +250,17 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
                     }
                     (d <= 1e-9 && t <= e.t1 + 1e-9).then_some(t)
                 }
+                // CROSS-MESH (SR1604): where two round faces cross, by the curve's own parameter.
+                Curve::CylCyl(ref c) => {
+                    let mut t = c.param(p);
+                    while t < e.t0 - 1e-9 {
+                        t += TAU;
+                    }
+                    while t > e.t0 + TAU - 1e-9 {
+                        t -= TAU;
+                    }
+                    (c.point(t).dist(p) <= 1e-9 && t <= e.t1 + 1e-9).then_some(t)
+                }
                 _ => None,
             }
         };
@@ -256,7 +269,7 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
             let (pa, pc) = (m.nodes[a as usize], m.nodes[c as usize]);
             if let (Some(ta), Some(tc), Some(_)) = (on(pa), on(pc), on(m.nodes[mid as usize])) {
                 let mut dt = (tc - ta).abs();
-                if matches!(e.curve, Curve::Circle { .. }) && dt > PI {
+                if !matches!(e.curve, Curve::Line { .. }) && dt > PI {
                     dt = TAU - dt;
                 }
                 // A mesh edge of the chain: both ends AND its mid node on the curve (a chord across a face between
@@ -317,4 +330,47 @@ pub fn lip_wall(l: f64) -> Brep {
 /// The bar 10 x 10 x 30 minus a through hole r 2 (tests/general.rs's untangling body): V = 3000 - 120 pi.
 pub fn bar_hole() -> Brep {
     brep_core::difference(&boxb(0.0, 0.0, 0.0, 10.0, 10.0, 30.0), &cyl(5.0, 5.0, 2.0, -5.0, 35.0), T).unwrap()
+}
+
+/// FORECAST-LOW-BOUND (LEDGER SR1617): `made` tetrahedra lie inside the range the forecast says, N / 2 to 2 N.
+pub fn inside_the_range_said(name: &str, b: &Brep, p: &volmesh_core::MeshParams, f: &volmesh_core::SizeField, made: u32) {
+    let n = volmesh_core::general_forecast(b, p, f, T).unwrap_or_else(|e| panic!("{name}: {e}")).elements;
+    println!("{name}: made {made} / forecast {n} = {:.3}", made as f64 / n as f64);
+    assert!((n / 2..=2 * n).contains(&(made as u64)), "{name}: {made} made, {} to {} said", n / 2, 2 * n);
+}
+
+/// The least dihedral angle (degrees) of a mesh's corner tetrahedra and its least scaled Jacobian.
+pub fn least(m: &VolMesh) -> (f64, f64) {
+    let mut out = (f64::INFINITY, f64::INFINITY);
+    for e in 0..m.tets.len() {
+        let x = m.element(e);
+        out.1 = out.1.min(volmesh_core::t10_scaled_jacobian(&x));
+        for (i, j, k, l) in [(0, 1, 2, 3), (1, 2, 0, 3), (0, 2, 1, 3), (0, 3, 1, 2), (1, 3, 0, 2), (2, 3, 0, 1)] {
+            let a = (x[j] - x[i]).normalize().unwrap();
+            let off = |q: Vec3| ((q - x[i]) - a * (q - x[i]).dot(a)).normalize().unwrap();
+            out.0 = out.0.min(off(x[k]).dot(off(x[l])).clamp(-1.0, 1.0).acos().to_degrees());
+        }
+    }
+    out
+}
+
+/// THE PROPERTY of mending (LEDGER SR1618, SR1619): the mesh with it against the mesh without it: no more elements or
+/// rounds, no lower least angle, no lower least scaled Jacobian, and the same mesh bit for bit when nothing was under
+/// either floor. Returns (without, with).
+pub fn mended(name: &str, b: &Brep, p: &volmesh_core::MeshParams, f: &volmesh_core::SizeField) -> (GeneralMesh, GeneralMesh) {
+    use volmesh_core::{BAND_DIHEDRAL_DEG, GeneralOptions, MIN_SCALED_JACOBIAN, mesh_general_watched};
+    let run = |mend: bool| mesh_general_watched(b, p, f, GeneralOptions { mend, ..GeneralOptions::default() }, T, &mut |_| true).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let (old, new) = (run(false), run(true));
+    let (w, n) = (least(&old.mesh), least(&new.mesh));
+    println!(
+        "| {name} | {:016x} -> {:016x} | {} -> {} | {} -> {} | {:.3} -> {:.3} | {:.4} -> {:.4} | {} |",
+        digest(&old.mesh), digest(&new.mesh), old.stats.elements, new.stats.elements, old.stats.rounds, new.stats.rounds, w.0, n.0, w.1, n.1, new.stats.mended
+    );
+    assert!(new.stats.elements <= old.stats.elements && new.stats.rounds <= old.stats.rounds, "{name}: the counts");
+    assert!(n.0 >= w.0 - 1e-9 && n.1 >= w.1 - 1e-12, "{name}: {w:?} -> {n:?}");
+    if w.0 >= BAND_DIHEDRAL_DEG && w.1 >= MIN_SCALED_JACOBIAN && old.stats.rounds == 1 {
+        assert_eq!(digest(&old.mesh), digest(&new.mesh), "{name}: nothing to mend");
+    }
+    assert_eq!(new.mesh.folded().is_some(), n.1 < MIN_SCALED_JACOBIAN, "{name}: folded elements are said");
+    (old, new)
 }

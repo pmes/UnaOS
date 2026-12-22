@@ -66,6 +66,9 @@ pub enum Singular {
     SmallLoad { at: Vec3, area: f64 },
     /// Three levels: the peak's observed rate `p` is at most [`GROWS_P`].
     Grows { p: f64 },
+    /// VOLMESH-CURVED-JACOBIAN-FLOOR (SR1619): the peak node is on an element folded past the mesher's floor (its scaled
+    /// Jacobian `least`, at `at`).
+    Folded { at: Vec3, least: f64 },
 }
 
 /// Why the peak was not checked on a coarser mesh (the caller's reasons; the words are built here).
@@ -117,6 +120,8 @@ pub struct PeakTrust {
     /// (`VolMesh::moved`): (how many, the largest move in mm, the largest as a share of its local radius), and how many of
     /// them are on the elements holding the peak node; None when none moved.
     pub moved: Option<Moved>,
+    /// VOLMESH-CURVED-JACOBIAN-FLOOR (SR1619): the mesh's folded elements (`VolMesh::folded`); None when none is, or on T4.
+    pub folded: Option<volmesh_core::Folded>,
 }
 
 /// VOLMESH-THIN-FILLET (SR1555): what [`PeakTrust::moved`] says.
@@ -277,6 +282,16 @@ pub fn singular_static(s: &Study, r: &StudyResult) -> Option<Singular> {
             return Some(Singular::SmallLoad { at: w.point, area });
         }
     }
+    // SR1619: an element folded by the round face it lies on.
+    if r.order == Order::T10 {
+        for (e, _) in s.mesh.tets.iter().enumerate().filter(|(_, t)| t.contains(&(w.node as u32))) {
+            let x = s.mesh.element(e);
+            let least = volmesh_core::t10_scaled_jacobian(&x);
+            if least < volmesh_core::MIN_SCALED_JACOBIAN {
+                return Some(Singular::Folded { at: (x[0] + x[1] + x[2] + x[3]) / 4.0, least });
+            }
+        }
+    }
     None
 }
 
@@ -344,7 +359,7 @@ pub fn peak_trust(fine: Level, companion: Companion) -> PeakTrust {
             },
         },
     };
-    PeakTrust { peak: r.worst.von_mises, at: r.worst.point, patch_gap, singular, check, moved: moved_nodes(fine.study, r) }
+    PeakTrust { peak: r.worst.von_mises, at: r.worst.point, patch_gap, singular, check, moved: moved_nodes(fine.study, r), folded: if r.order == Order::T10 { fine.study.mesh.folded() } else { None } }
 }
 
 /// A relative figure as a percentage with the shown digits (two decimals below 10 %, one above), rounded UP when the
@@ -354,6 +369,21 @@ pub fn percent(x: f64, up: bool) -> String {
     let scale = if v < 10.0 { 100.0 } else { 10.0 };
     let shown = if up { libm::ceil(v * scale - 1e-9) / scale } else { libm::round(v * scale) / scale };
     if v < 10.0 { format!("{shown:.2} %") } else { format!("{shown:.1} %") }
+}
+
+/// VOLMESH-CURVED-JACOBIAN-FLOOR (SR1619): THE sentence for a mesh's folded elements.
+pub fn folded_words(f: &volmesh_core::Folded) -> String {
+    format!(
+        "{} element{} folded by the round face {} on, the worst to {:.3} of its flat shape ({} wanted) at ({:.3}, {:.3}, {:.3}): the stress there is not reliable",
+        f.count,
+        if f.count == 1 { " is" } else { "s are" },
+        if f.count == 1 { "it lies" } else { "they lie" },
+        f.least,
+        volmesh_core::MIN_SCALED_JACOBIAN,
+        f.at.x,
+        f.at.y,
+        f.at.z
+    )
 }
 
 impl PeakTrust {
@@ -376,6 +406,9 @@ impl PeakTrust {
                 ));
             }
         }
+        if let Some(f) = self.folded {
+            out.push(folded_words(&f));
+        }
         if let Some(s) = self.singular {
             out.push(String::from(match s {
                 Singular::InsideCorner { .. } => {
@@ -386,6 +419,9 @@ impl PeakTrust {
                 }
                 Singular::SmallLoad { .. } => {
                     "the highest stress is under a load on a face smaller than one element, where the stress grows as the mesh is refined; it is not a reliable number: spread the load over a larger face or read the stress a little away from it"
+                }
+                Singular::Folded { .. } => {
+                    "the highest stress is on a folded element, where the stress is not reliable; it is not a reliable number: use a finer h or more element edges per quarter turn (quarter=) there"
                 }
                 Singular::Grows { .. } => {
                     "the highest stress grew each time the mesh was refined and does not settle; it is not a reliable number: round any sharp corner there or read the stress a little away from it"

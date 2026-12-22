@@ -1,0 +1,48 @@
+load-gate: load 5.83 avail 13525 MB disk 20G at 08:27:19
+
+running 13 tests
+test a_mirror_as_new_is_a_second_body_with_the_same_volume_and_the_reflected_centroid ... ok
+test a_linear_row_of_holes_has_the_closed_form_volume ... ok
+test a_pattern_of_a_failed_feature_waits_on_it ... ok
+test a_mirrored_half_bracket_joins_into_the_whole_with_no_seam_and_both_holes_named ... ok
+test diff_names_a_count_a_spacing_and_an_angle_change ... ok
+test every_reader_refusal_names_its_line_and_column ... ok
+test a_drilled_hole_goes_in_a_grid_and_a_fillet_typed_after_it_takes_the_plain_word ... ok
+test an_integer_slot_takes_an_expression_within_lin_of_a_whole_number_and_refuses_the_rest_by_name ... ok
+test replay_names_the_instance_that_touches_misses_or_reaches_a_full_turn ... ok
+test the_statements_round_trip_byte_for_byte ... ok
+test six_holes_on_a_bolt_circle_and_eight_by_override_with_the_text_untouched ... ok
+test fillets_on_instances_0_2_and_5_follow_their_holes_through_counts_8_4_and_6 ... ok
+test a_grid_is_typed_built_named_diffed_and_capped ... FAILED
+
+failures:
+
+---- a_grid_is_typed_built_named_diffed_and_capped stdout ----
+3 x 4 holes: V 96607.07993412329 want 96607.07993412303 rel 2.711338281720326e-15
+3 x 4, one rounded: V 96602.733599248 want 96602.73359924769 rel 3.16337031479287e-15
+2 x 3, one rounded: V 98299.1936321865 want 98299.19363218617 rel 3.404850415200644e-15
+4 x 3, one rounded: V 96602.73359924815 want 96602.73359924769 rel 4.820373813017706e-15
+
+thread 'a_grid_is_typed_built_named_diffed_and_capped' (10991) panicked at unaos/libs/cad/doc_core/tests/pattern.rs:432:40:
+called `Result::unwrap_err()` on an `Ok` value: Doc { tol: Tol { lin: 1e-6, ang: 1e-9 }, stmts: [Sketch { id: "s1", o: [0.0, 0.0, 0.0], z: [0.0, 0.0, 1.0], x: [1.0, 0.0, 0.0] }, Point { id: "a", sketch: "s1", at: [0.0, 0.0] }, Point { id: "b", sketch: "s1", at: [100.0, 0.0] }, Point { id: "c", sketch: "s1", at: [100.0, 100.0] }, Point { id: "d", sketch: "s1", at: [0.0, 100.0] }, Line { id: "l1", sketch: "s1", a: "a", b: "b" }, Line { id: "l2", sketch: "s1", a: "b", b: "c" }, Line { id: "l3", sketch: "s1", a: "c", b: "d" }, Line { id: "l4", sketch: "s1", a: "d", b: "a" }, Extrude { id: "plate", sketch: "s1", outer: "l1", dir: [0.0, 0.0, 1.0], length: 10.0, taper: None }, Sketch { id: "s2", o: [0.0, 0.0, -1.0], z: [0.0, 0.0, 1.0], x: [1.0, 0.0, 0.0] }, Point { id: "hp", sketch: "s2", at: [65.0, 50.0] }, Circle { id: "hc", sketch: "s2", centre: "hp", r: 3.0 }, Combined { feature: Extrude { id: "h1", sketch: "s2", outer: "hc", dir: [0.0, 0.0, 1.0], length: 12.0, taper: None }, op: Difference, into: "plate" }, Pattern { id: "g", of: "h1", kind: Linear { dir: [-1.0, 0.0, 0.0], spacing: 20.0, rows: Some(Rows { dir: [0.0, 1.0, 0.0], spacing: 15.0, count: 10 }) }, count: 11 }], lines: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_grid_is_typed_built_named_diffed_and_capped
+
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.76s
+     Running tests/pattern.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut4/debug/build/doc_core/563da99eaa041179/out/pattern-563da99eaa041179)
+error: test failed, to rerun pass `-p doc_core --test pattern`

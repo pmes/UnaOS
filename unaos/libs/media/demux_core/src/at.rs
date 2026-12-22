@@ -11,7 +11,8 @@
 //!
 //! - **Reads.** A walk over the top level of a file (MP4 boxes, Matroska Segment and Cluster children, WAV chunks)
 //!   reads headers through the window. A sequential request refills it with [`READ_AHEAD`] (32 KiB, one ring-3
-//!   `SYS_PATH_READ`), and a jump past a payload or to an index position refills it with [`PEEK`] (512 B). A whole
+//!   `SYS_PATH_READ`), and a jump past a payload or to an index position refills it with [`PEEK`] (512 B). Inside a Matroska
+//!   Cluster, where every block is a jump or none, a refill grows while the walk goes on (SR1681, `WALK_START`). A whole
 //!   header element (moov, a moof, sidx, mfra, Info, Tracks, Cues, ...) is read as one region, at most
 //!   [`OpenOptions::head_max`] bytes, and parsed by the same slice parsers a memory open uses.
 //! - **Faults.** A fault refuses the whole operation (an open, a span load, a packet): [`ReadFault::Busy`] is the face's
@@ -85,9 +86,33 @@ impl ReadAt for Vec<u8> {
 pub const READ_AHEAD: usize = 32 * 1024;
 /// A refill after a jump (past a payload, to an index position): enough for any header and a block's lace table head.
 pub const PEEK: usize = 512;
+/// DEMUX-MKV-WALK-READS (LEDGER SR1681): a refill after a jump inside a Matroska Cluster. While the walk then goes on (from
+/// inside the window, or from at most this far past it) each refill is twice the last, to [`READ_AHEAD`].
+///
+/// Whole plays, calls / bytes / times the file's size (docs/dev/evidence/wave36-seat/thumbheic/mkv-reads.txt):
+/// | file | the rule before | starting at 512 B | at 2 KiB | at 4 KiB |
+/// |---|---|---|---|---|
+/// | H.264 12 Mb/s + AAC | 2,471 / 70.1 MB / 2.17 | 3,026 / 33.6 / 1.04 | 2,440 / 33.9 / 1.05 | 2,437 / 35.1 / 1.09 |
+/// | H.264 1.5 Mb/s + Opus | 396 / 11.9 MB / 2.92 | 784 / 5.7 / 1.39 | 782 / 6.6 / 1.62 | 515 / 8.2 / 2.00 |
+/// | Opus alone | 12,010 / 9.7 MB / 2.73 | 585 / 8.3 / 2.33 | 440 / 8.1 / 2.28 | 440 / 8.1 / 2.28 |
+/// The low bit rate makes 39 calls a second for 20: a loss where one call costs more than about 5 ms.
+pub(crate) const WALK_START: usize = 2 * 1024;
+/// How much larger each refill of a walk that goes on is than the last.
+const WALK_GROWS: usize = 2;
+/// The first ask of a block's head: its track, time and flags, and a lace's count (12 B at most). A lace table behind it is
+/// asked for again, to [`PEEK`] and then to its cap. Asked for as [`PEEK`] it ended past the window at every small block
+/// (Opus alone: one call a packet).
+pub(crate) const BLOCK_HEAD: usize = 16;
+/// How many samples ahead [`crate::Demuxer`]'s packets look for the end of what one refill of [`READ_AHEAD`] will serve
+/// (the smallest packets there are, 128 B, fill it).
+const REFILL_LOOK: usize = 256;
 /// The default cap on one header element read whole (moov, moof, sidx, mfra, Cues, ...): a 2-hour film's moov is
 /// 6.2 MB.
 pub const HEAD_MAX: u64 = 64 << 20;
+/// STRIATABLECAP (LEDGER SR1580): the default [`OpenOptions::table_max`]: 256 MiB, 4,793,490 samples. CHOSEN, not derived: a
+/// 2-hour film holds 517,500 samples (29 MB), and 12 hours of 60 fps picture with 48 kHz AAC (107 samples a second) hold
+/// 4,617,000 (259 MB), inside it.
+pub const TABLE_CAP: u64 = 256 << 20;
 
 /// DEMUX-READ-SPANS (SR1423): what a face may bound on an open over a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +138,16 @@ pub struct OpenOptions {
     /// that expands the whole table, for a test that compares against it ([`crate::Demuxer::paged`]). A memory open
     /// (`Demuxer::open` over bytes) is unchanged by it: its table is in hand.
     pub paged_table: bool,
+    /// STRIATABLECAP (LEDGER SR1580): the most bytes of sample table ([`crate::Sample`], 56 B each) an open holds expanded,
+    /// ALL tracks together, checked before anything a stated count sizes is allocated; past it the open (or, on an indexed
+    /// open, the read that would grow the window) is refused as [`Error::TooBig`] naming `sample table`. [`TABLE_CAP`] by
+    /// default. A face with a small heap divides its room by the PEAK while the table is built (its lists grow, then are
+    /// merged into one), in bytes asked of the heap (measured: tests/table_cap.rs): 1.0 x the table for one track and 2.0 x
+    /// for several when a file states its counts at once; at most 3.1 x for a table gathered fragment by fragment or block
+    /// by block. So `table_max = room / 4`; `room / 5` on a heap that rounds a block up to a power of two (by arithmetic).
+    /// A paged table ([`OpenOptions::paged_table`]) is not held and is not charged. Above 1 GiB ([`crate::TABLE_MAX`]
+    /// samples) it has no effect.
+    pub table_max: u64,
     /// SR1476: the pages of 32 KiB a paged table keeps per list per track between reads ([`crate::table_at::PAGE_CACHE`]).
     pub page_cache: u32,
 }
@@ -126,14 +161,15 @@ pub const LAST_SCAN: u64 = 8 << 20;
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE }
+        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, table_max: TABLE_CAP, page_cache: crate::table_at::PAGE_CACHE }
     }
 }
 
 /// TABLE-DEFAULT (LEDGER SR1509): the options of an open over bytes in hand (`Demuxer::open*` over a `Vec`): the table is
 /// expanded whole, as before the default turned paged (the bytes are held anyway; nothing to page).
+/// STRIATABLECAP (SR1580): these opens take no options, so their table keeps the old ceiling, 1 GiB, now over all tracks.
 pub(crate) fn mem_opts() -> OpenOptions {
-    OpenOptions { paged_table: false, ..OpenOptions::default() }
+    OpenOptions { paged_table: false, table_max: u64::MAX, ..OpenOptions::default() }
 }
 
 /// THE loop over the contract: `buf` filled from `offset`, in [`READ_AHEAD`] asks, short reads looped. The range is
@@ -196,22 +232,27 @@ pub(crate) struct Fetch<'a> {
     mem: Option<&'a [u8]>,
     len: usize,
     head_max: u64,
+    room: crate::Room,
     win_at: usize,
     win: Vec<u8>,
+    /// SR1681: the size of the last refill of a Cluster's walk; None before the first Cluster and in every other format.
+    walk: Option<usize>,
 }
 
 impl<'a> Fetch<'a> {
     /// Over bytes in hand (the slice API: chapters, probe).
     pub(crate) fn slice(b: &'a [u8]) -> Fetch<'a> {
-        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, win_at: 0, win: Vec::new() }
+        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, room: crate::Room::new(0, u64::MAX), win_at: 0, win: Vec::new(), walk: None }
     }
-    /// Over a source: borrowed when it is one slice, else through the window.
-    pub(crate) fn source(src: &'a dyn ReadAt, head_max: u64) -> Result<Fetch<'a>, Error> {
+    /// Over a source: borrowed when it is one slice, else through the window. `held`: the samples the demuxer already
+    /// keeps while this parse adds more (STRIATABLECAP SR1580: the table's room is what is left).
+    pub(crate) fn source(src: &'a dyn ReadAt, opts: &OpenOptions, held: usize) -> Result<Fetch<'a>, Error> {
+        let (head_max, room) = (opts.head_max, crate::Room::new(held, opts.table_max));
         if let Some(b) = src.as_slice() {
-            return Ok(Fetch::slice(b));
+            return Ok(Fetch { room, ..Fetch::slice(b) });
         }
         let len = usize::try_from(src.len()).map_err(|_| Error::TooBig { what: "file", asked: src.len(), cap: usize::MAX as u64 })?;
-        Ok(Fetch { src: Some(src), mem: None, len, head_max, win_at: 0, win: Vec::new() })
+        Ok(Fetch { src: Some(src), mem: None, len, head_max, room, win_at: 0, win: Vec::new(), walk: None })
     }
     pub(crate) fn len(&self) -> usize {
         self.len
@@ -220,9 +261,17 @@ impl<'a> Fetch<'a> {
     pub(crate) fn head_max(&self) -> u64 {
         self.head_max
     }
+    /// STRIATABLECAP (SR1580): the room this parse has for samples.
+    pub(crate) fn room(&self) -> crate::Room {
+        self.room
+    }
     /// True over bytes in hand: every check that costs a read stays eager there.
     pub(crate) fn is_mem(&self) -> bool {
         self.mem.is_some()
+    }
+    /// SR1681: from here on the file is walked by a Cluster's rule ([`WALK_START`]).
+    pub(crate) fn walk_cluster(&mut self) {
+        self.walk.get_or_insert(WALK_START);
     }
     /// `n` bytes at `off` (`n <= READ_AHEAD`); `Truncated` past the end.
     pub(crate) fn get(&mut self, off: usize, n: usize) -> Result<&[u8], Error> {
@@ -235,7 +284,16 @@ impl<'a> Fetch<'a> {
             let win_end = self.win_at + self.win.len();
             // a request within READ_AHEAD past the window's end continues a walk: a whole refill; a jump peeks
             let sequential = self.win.is_empty() && off == 0 || off >= win_end && off - win_end <= READ_AHEAD;
-            let want = if sequential { READ_AHEAD } else { PEEK }.max(n).min(self.len - off);
+            let refill = match &mut self.walk {
+                None if sequential => READ_AHEAD,
+                None => PEEK,
+                Some(last) => {
+                    let on = !self.win.is_empty() && off >= self.win_at && off <= win_end + WALK_START;
+                    *last = if on { (*last * WALK_GROWS).min(READ_AHEAD) } else { WALK_START };
+                    *last
+                }
+            };
+            let want = refill.max(n).min(self.len - off);
             self.win.clear();
             self.win.resize(want, 0);
             self.win_at = off;
@@ -329,7 +387,9 @@ impl crate::Demuxer {
     /// DEMUX-READ-SPANS (SR1425): the next packet of the cursor, naming a read fault: `Ok(None)` at the end; `Err` leaves
     /// the cursor where it was (a Busy is asked again by calling again). Over a face's source the cursor keeps one
     /// read-ahead of [`READ_AHEAD`] PER TRACK: a sample inside its track's is copied out, a sample of at most 32 KiB outside
-    /// it refills it at the sample's offset, a larger sample is read straight into its packet.
+    /// it refills it at the sample's offset, a larger sample is read straight into its packet. Of a Matroska, whose tracks lie
+    /// interleaved, any track's read-ahead serves a sample inside it, and a refill ends with the last coming sample it
+    /// holds whole (SR1681: it read 32 KiB of picture for every small packet of sound).
     pub fn try_next_packet(&mut self) -> Result<Option<crate::Packet>, Error> {
         if self.paged.is_some() {
             return self.paged_next(); // DEMUX-READ-TABLE (SR1476): the k-way merge over the paged tables
@@ -356,10 +416,18 @@ impl crate::Demuxer {
                     if self.win.len() < self.tracks.len() {
                         self.win.resize_with(self.tracks.len(), || (0, Vec::new()));
                     }
-                    let (at, buf) = &mut self.win[s.track_index];
                     let end = s.offset.checked_add(n as u64).ok_or(Error::Truncated)?;
+                    let one = matches!(self.format, crate::Format::Matroska | crate::Format::WebM);
+                    let held = |w: &(u64, Vec<u8>)| s.offset >= w.0 && end <= w.0 + w.1.len() as u64;
+                    let track = if one { self.win.iter().position(held).unwrap_or(s.track_index) } else { s.track_index };
+                    let coming = if one { self.order.get(self.pos..).unwrap_or(&[]) } else { &[] };
+                    let (at, buf) = &mut self.win[track];
                     if s.offset < *at || end > *at + buf.len() as u64 {
-                        let want = (READ_AHEAD as u64).min(src.len().saturating_sub(s.offset)).max(n as u64) as usize;
+                        let mut want = (READ_AHEAD as u64).min(src.len().saturating_sub(s.offset)).max(n as u64) as usize;
+                        if one {
+                            let fits = |x: &crate::Sample| (x.offset.checked_sub(s.offset)? as usize).checked_add(x.size as usize).filter(|&e| e <= want);
+                            want = coming.iter().take(REFILL_LOOK).filter_map(fits).max().unwrap_or(0).max(n);
+                        }
                         buf.clear();
                         buf.resize(want, 0);
                         *at = s.offset;
@@ -395,7 +463,7 @@ impl crate::Demuxer {
         }
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,
-            None if self.lazy.is_some() => match self.read_span(0) {
+            None if self.lazy.is_some() => match self.read_span(0, 0) {
                 Ok(per) => match per.get(track_index).and_then(|v| v.first()) {
                     Some(s) => *s,
                     None => return Ok(None),

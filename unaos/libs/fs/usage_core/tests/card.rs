@@ -110,7 +110,7 @@ fn c1_the_words_per_kind() {
     assert_eq!(c.content.title, "holiday-2019.mp4");
     assert_eq!(
         c.content.facts,
-        ["In /home/una/Media", "250 KB \u{b7} 77% of this view \u{b7} 3% of the disk", "Changed 3 years ago", "Frees 250 KB once the Trash is emptied."]
+        ["Film (MP4)", "In /home/una/Media", "250 KB \u{b7} 77% of this view \u{b7} 3% of the disk", "Changed 3 years ago", "Frees 250 KB once the Trash is emptied."]
     );
     assert_eq!(c.content.kind, Some(PreviewKind::Film));
     assert!(c.content.box_top() && c.layout.boxr.w == 160 && c.layout.boxr.h == 120 && c.layout.reserved == 1);
@@ -156,14 +156,16 @@ fn c1_the_words_per_kind() {
     }
 }
 
-const PINNED_NOTES: [&str; 5] = [
+const PINNED_NOTES: [&str; 6] = [
+    "Text (TXT)",
     "In /home/una/Documents",
     "29 KB \u{b7} 44% of this view \u{b7} under 1% of the disk",
     "Changed today",
     "+2 kept versions holding 8 KB",
     "Frees 29 KB once the Trash is emptied.",
 ];
-const PINNED_FOLDER: [&str; 6] = [
+const PINNED_FOLDER: [&str; 7] = [
+    "Folder",
     "In /home/una",
     "74 KB \u{b7} 1% of this view \u{b7} 1% of the disk",
     "3 items",
@@ -171,7 +173,8 @@ const PINNED_FOLDER: [&str; 6] = [
     "Changed between 40 days ago and today",
     "Frees 74 KB once the Trash is emptied.",
 ];
-const PINNED_TRASHED: [&str; 5] = [
+const PINNED_TRASHED: [&str; 6] = [
+    "Picture (PNG)",
     "In /home/una/.Trash",
     "25 KB \u{b7} 43% of this view \u{b7} under 1% of the disk",
     "Changed 3 months ago",
@@ -404,6 +407,7 @@ impl Previews for Synth {
                 Preview::Still { still: Still { w, h, rgba }, length_ns: Some(2_537_000_000_000) }
             }
             PreviewKind::Sound => Preview::Length(203_000_000_000),
+            PreviewKind::Page => Preview::None,
             PreviewKind::Text => Preview::Lines(vec![
                 "Notes for Thursday".into(),
                 "- call the plumber about the kitchen tap".into(),
@@ -485,4 +489,43 @@ fn hover_frames() {
         shot(&f, name, "the pointer near this corner: the card opens where it fits, off the thing it describes", &mut text);
     }
     std::fs::write(dir.join("cards-table.md"), lines.join("\n") + "\n").unwrap();
+}
+
+/// THUMB-HEIC (LEDGER SR1680): a photo shown by the small picture its camera stored says so in its kind line. The line that
+/// takes was reserved: the card's size is the same before the answer, with that one and with the photo's own.
+#[test]
+fn thumbheic_the_card_says_whose_picture_it_is() {
+    struct Said(Vec<(String, i32)>);
+    impl Text for Said {
+        fn text(&mut self, _: &mut [u8], _: u32, _: u32, s: &str, _: i32, b: i32, _: [u8; 4], _: (i32, i32)) {
+            self.0.push((s.to_string(), b));
+        }
+    }
+    let of = |name: &str| card::Content {
+        title: name.into(),
+        facts: vec![usage_core::words::kind_line(name, usage_core::NodeKind::File), "In Photos".into()],
+        kind: card::kind_of(name),
+        path: Some(name.into()),
+    };
+    let still = Still { w: 4, h: 3, rgba: vec![9; 48] };
+    let c = of("trip/IMG_1.HEIC");
+    let l = card::layout(&c, W);
+    let said = |answer: Option<Preview>| {
+        let mut t = Said(Vec::new());
+        let px = card::paint(&c, &l, answer.as_ref(), false, Some(&mut t));
+        assert_eq!(px.len() as i32, l.w * l.h * 4);
+        assert!(t.0.iter().all(|x| x.1 < l.h - card::PAD), "inside the card");
+        (t.0.into_iter().map(|x| x.0).collect::<Vec<_>>(), px)
+    };
+    let (before, _) = said(None);
+    assert_eq!(before, ["trip/IMG_1.HEIC", "Picture (HEIC)", "In Photos"]);
+    let (own, a) = said(Some(Preview::Still { still: still.clone(), length_ns: None }));
+    assert_eq!(own, before);
+    let (stored, b) = said(Some(Preview::Stored(still.clone())));
+    assert_eq!(stored, ["trip/IMG_1.HEIC", "Picture (HEIC), from the photo\u{2019}s own small", "picture", "In Photos"]);
+    assert_eq!(a, b, "the picture itself is drawn alike");
+    // Only a photo that can carry one has the line kept for it; a stored picture larger than asked is refused as any is.
+    assert_eq!((of("a.heif").reserved(), of("a.avif").reserved(), of("a.jpg").reserved()), (1, 1, 0));
+    let ask = Ask { path: "a.heic".into(), kind: PreviewKind::Picture, max_w: 3, max_h: 3, max_bytes: 0, max_lines: 0 };
+    assert_eq!(card::accept(&ask, Preview::Stored(still)), Preview::None);
 }

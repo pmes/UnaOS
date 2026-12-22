@@ -1,0 +1,57 @@
+bar: made 2697 / forecast 3933 = 0.686 (144 ms); walls []
+plate minus r5: made 10101 / forecast 9624 = 1.050 (138 ms); walls []
+Kirsch quarter t5: made 3280 / forecast 2708 = 1.211 (259 ms); walls [(5.0, 7.5)]
+L bracket: made 6362 / forecast 8415 = 0.756 (142 ms); walls [(2.0141865142159965, 3.0212797713239947), (2.033500507531027, 3.0502507612965406)]
+boss r5: made 10037 / forecast 10490 = 0.957 (275 ms); walls []
+fillet r3: made 5645 / forecast 5087 = 1.110 (123 ms); walls []
+round pocket r5: made 10623 / forecast 9317 = 1.140 (201 ms); walls []
+square pocket: made 1705 / forecast 1056 = 1.615 (63 ms); walls []
+thin 20x10x1: made 1379 / forecast 1229 = 1.122 (12 ms); walls [(1.0, 1.5)]
+plate minus r5 q2: made 2894 / forecast 2584 = 1.120 (84 ms); walls []
+plate minus r5 q8: made 33648 / forecast 31180 = 1.079 (487 ms); walls []
+bar h 3: made 22783 / forecast 31458 = 0.724 (282 ms); walls []
+bracket h 3: made 9907 / forecast 8415 = 1.177 (357 ms); walls []
+fillet r3 q2: made 2372 / forecast 1822 = 1.302 (71 ms); walls []
+boss r5 q2: made 2393 / forecast 1818 = 1.316 (89 ms); walls []
+round pocket r5 q2: made 4097 / forecast 2857 = 1.434 (110 ms); walls []
+wedge 60: made 1793 / forecast 1315 = 1.363 (58 ms); walls []
+wedge 80: made 2065 / forecast 1469 = 1.406 (53 ms); walls []
+part-way flat 40: made 2046 / forecast 1456 = 1.405 (66 ms); walls []
+lip wall 40: made 7786 / forecast 6231 = 1.250 (111 ms); walls [(1.0, 1.5), (1.0, 1.5), (2.0, 3.0), (2.0, 3.0)]
+made / forecast 0.686 .. 1.615
+bars h 5: [585, 585] elements, forecast 1967, 1943 nodes, 1 rounds, dihedral 10.62 .. 162.67, log []
+--
+bars h 4: [1064, 1077] elements, forecast 1967, 3466 nodes, 1 rounds, dihedral 10.44 .. 163.96, log []
+--
+pin in a plate, 2 a quarter: [6178, 358] elements, forecast 9216, 9764 nodes, 1 rounds, dihedral 6.85 .. 167.10, log []
+--
+bars h 3: [5366, 5434] elements, forecast 15729, 15483 nodes, 1 rounds, dihedral 10.07 .. 164.28, log []
+--
+pin in a plate, 4 a quarter: [7942, 1194] elements, forecast 10560, 13366 nodes, 1 rounds, dihedral 5.02 .. 174.62, log []
+three layers: [1098, 1047, 2346] elements, forecast 5462, 6935 nodes, 1 rounds, dihedral 10.01 .. 166.24, log []
+--
+blind insert: [1658, 202] elements, forecast 3073, 2934 nodes, 1 rounds, dihedral 10.17 .. 164.93, log []
+--
+pin, h 3.5: [7301, 443] elements, forecast 9216, 11684 nodes, 3 rounds, dihedral 5.00 .. 172.49, log [("tiling", 2, 1.7258581401134392), ("sliver", 1, 1.9543398999264252)]
+sleeve on a shaft: [1037, 1152] elements, forecast 1379, 3554 nodes, 3 rounds, dihedral 10.20 .. 163.56, log [("tiling", 4, 1.9103416311841699), ("tiling", 8, 1.7090766561656558)]
+cap 65: made 668 / forecast 820 = 0.815
+hemisphere: made 1477 / forecast 1520 = 0.972
+cap 120: made 2508 / forecast 2564 = 0.978
+cap 120, bottom: made 2509 / forecast 2564 = 0.979
+cap 150, bottom: made 3109 / forecast 3118 = 0.997
+ball on a rod r 3: made 5014 / forecast 5405 = 0.928
+ball on a rod r 1 (174 degrees): made 7031 / forecast 7412 = 0.949
+ball-ended pin: made 5357 / forecast 5699 = 0.940
+band: made 1473 / forecast 1725 = 0.854
+round-bottomed hole: made 8214 / forecast 6460 = 1.272
+thick sphere's octant: made 2916 / forecast 2795 = 1.043
+thick sphere's octant, h 4: made 2108 / forecast 2795 = 0.754
+keyed shaft, h 2, 4 a quarter: made 90287 / forecast 75402 = 1.197
+keyed shaft: made 30060 / forecast 18724 = 1.605
+vugcut/parts/radial-slot-study: made 27119 / forecast 18511 = 1.465
+vugcut/parts/plate-hole-tension: made 11118 / forecast 9212 = 1.207
+vugthin/measure/shaft-study-q2: made 50579 / forecast 45453 = 1.113
+vugnext/sr1522/shaft-study-q4: made 83619 / forecast 75630 = 1.106
+vugnext/sr1520-measure/bracket-full: made 35032 / forecast 37857 = 0.925
+vugnext/sr1520-measure/encl-study: made 69897 / forecast 137691 = 0.508
+vugnext/sr1524/encl-chain-study: made 132610 / forecast 134195 = 0.988

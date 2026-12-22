@@ -1,0 +1,12 @@
+A PDF's first page as a thumbnail (matrix tests/remake_cost.rs thumbremakecost_per_kind, release, cold file, median of 5, two runs; load 5 to 6).
+The "before" is the probe of the same files through pdf_core as it was (no bound, one pixel sampled a point).
+
+file                                   size      before              now                    peak before -> now
+a page of text, its font left out      0.2 MB    16 ms               21 / 23 ms             1.0 -> 1.2 MB
+1,000 such pages                       0.7 MB    40 ms               20 / 32 ms             8.1 -> 1.8 MB
+a real one-page specification (fonts)  39 KB     21 ms               28 / 22 ms             0.7 -> 3.0 MB (three faces lent)
+one 12 MP scan                         2.9 MB    413 ms              79 / 89 ms             134 -> 19 MB
+twelve such scans                      34.6 MB   (406-461 ms)        no picture: over the 32 MB a file may be; nothing read
+the same page of text, no faces        0.2 MB    2.4 ms, a WHITE page   no picture: 3,686 of 3,686 letters lost
+
+A 12 MP scan is said to the budget as 130 MB and held 8 (baseline) or 40 MB (progressive) in the test's own files; so three scans run two at a time.

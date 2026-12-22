@@ -200,11 +200,13 @@ fn a_hole_that_breaks_out_overlaps_or_runs_deep_is_built_right_or_said() {
     removes("deeper than the plate is through", &format!("hole h1 on=plate face={TOP} at=[30 20] d=6.6 depth=25\n"), PI * r * r * 10.0);
     removes("exactly as deep is through", &format!("hole h1 on=plate face={TOP} at=[30 20] d=6.6 depth=10\n"), PI * r * r * 10.0);
     removes("a wider hole on the same axis", &format!("hole h1 on=plate face={TOP} at=[30 20] d=6.6 depth=thru\nhole h2 on=plate face={TOP} at=[30 20] d=11 depth=4\n"), PI * (r * r * 6.0 + 5.5 * 5.5 * 4.0));
-    let s = refused(&format!("hole h1 on=plate face={TOP} at=[4 30] d=6.6 depth=thru csink=[12 90]\n"));
-    assert!(s.starts_with("line 12, h1: Hole: the countersink runs over the edge of its face or into another hole, which is not built yet; keep it whole on the face, or use a counterbore ("), "{s}");
+    // CUT-CONE (SR1627), old -> new: "the countersink runs over the edge of its face or into another hole ..." -> over an edge it is
+    // built; into another hole it is still refused, in a sentence that no longer blames the edge.
+    let past = |q: f64| q.powi(3) / 3.0 * (4.0 / q).acos() - 8.0 / 3.0 * q * (q * q - 16.0).sqrt() + 64.0 / 3.0 * ((q + (q * q - 16.0).sqrt()) / 4.0).ln();
+    removes("countersink over the plate's edge", &format!("hole h1 on=plate face={TOP} at=[4 30] d=6.6 depth=thru csink=[12 90]\n"), PI * 2.7 * (36.0 + 6.0 * r + r * r) / 3.0 + PI * r * r * 7.3 - past(6.0));
     let d = doc(&format!("{PLATE}hole h1 on=plate face={TOP} at=[30 30] d=6.6 depth=thru\nhole h2 on=plate face={TOP} at=[36 30] d=6.6 depth=thru csink=[12 90]\n"));
     let f = replay(&d, d.tol).failures;
-    assert!(f.len() == 1 && f[0].line == 13 && f[0].to_string().contains("the countersink runs over the edge of its face or into another hole"), "{f:?}");
+    assert!(f.len() == 1 && f[0].line == 13 && f[0].to_string().contains("the countersink runs into another hole or a rounded edge, which is not built yet"), "{f:?}");
 }
 
 #[test]
@@ -309,15 +311,38 @@ fn a_drill_s_point() {
     for (rest, says) in [
         ("d=6.6 depth=7 tip=40", "the drill's point is 40 degrees; it must be between 60 and 170 (118 is usual, 135 for hard metal; leave tip= out for a flat bottom)"),
         ("d=6.6 depth=7 tip=180", "the drill's point is 180 degrees; it must be between 60 and 170 (118 is usual, 135 for hard metal; leave tip= out for a flat bottom)"),
-        ("d=6.6 depth=9 tip=118", "the drill's point comes out through a face of the body or into another hole, which is not built yet; make the hole shallower, drill through (depth=thru), or leave tip= out"),
     ] {
         let s = refused(&h(rest));
         assert!(s.ends_with(says), "{s}");
     }
+    // CUT-CONE (SR1627), old -> new: a point coming out below was refused ("the drill's point comes out through a face of the body
+    // ...") -> built: the drill's hole less what of its point is past the plate. Out through the side it is refused as before.
+    let high = r / 59f64.to_radians().tan();
+    removes("the point through the far face", &h("d=6.6 depth=9 tip=118"), PI * r * r * 9.0 + point(118.0) * (1.0 - ((high - 1.0) / high).powi(3)));
+    let s = refused(&format!("hole h1 on=plate face={TOP} at=[2 20] d=6.6 depth=7 tip=118\n"));
+    assert!(s.ends_with("the drill's point runs out through the side of the body or into another hole, which is not built yet; move the hole, drill through (depth=thru), or leave tip= out"), "{s}");
     let e = read(&format!("{PLATE}{}", h("d=6 depth=thru tip=118"))).unwrap_err();
     assert_eq!(e.what, What::HoleKeys("a drill's point is the end of a blind hole: give depth=<mm>, or leave tip= out"));
     let Some(Stmt::Hole { hole, .. }) = d.stmts.iter().find(|s| matches!(s, Stmt::Hole { .. })) else { panic!() };
     assert_eq!(hole_words(hole), "6.6 mm 7 mm deep and a 118 degree point below that");
+}
+
+/// CSINK-TIP (SR1625): countersinks in the 3 mm and the 1 mm sheet, by the document: the 6 mm, 90 degree screw head whose
+/// cone's tip lies on the far face was refused as running over an edge it is nowhere near.
+#[test]
+fn a_countersink_in_a_thin_sheet() {
+    for (thick, deg) in [(3.0, 90.0), (2.5, 90.0), (1.0, 90.0), (3.0, 82.0)] {
+        let text = PLATE.replace("length=10", &format!("length={}", doc_core::f64_text(thick)));
+        let d = doc(&format!("{text}hole h1 on=plate face={TOP} at=[30 20] d=3.4 depth=thru csink=[6 {}]\n", doc_core::f64_text(deg)));
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        let hc = sink_depth(3.0, 1.7, deg);
+        let tan = (deg.to_radians() / 2.0).tan();
+        let want = if thick > hc { frustum(3.0, 1.7, deg) + PI * 1.7 * 1.7 * (thick - hc) } else { frustum(3.0, 3.0 - thick * tan, deg) };
+        let got = 6000.0 * thick - properties(&r.bodies[0].brep, d.tol).unwrap().volume;
+        println!("{thick} mm sheet, {deg} degrees: removes {got} want {want}");
+        assert!(((got - want) / (6000.0 * thick)).abs() <= PIN);
+    }
 }
 
 /// What the mesher says of a drill's point (condition 5: measured, not fixed).
