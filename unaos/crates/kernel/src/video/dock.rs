@@ -3174,6 +3174,9 @@ pub fn menu_press(x: i32, y: i32) -> bool {
 /// the menu, press Quit, see the tile leave.
 #[cfg(feature = "witness")]
 pub fn dockrun_selftest() {
+    if no_desktop("DOCKRUN") {
+        return;
+    }
     static SURF: [u32; 64] = [crate::video::theme::fixture::SKY; 64];
     const OWNER: u64 = 0xD2D1;
     let census = |rows: &mut Model| -> Option<(usize, usize, usize, Layout)> {
@@ -4767,12 +4770,26 @@ fn dockgone_register() {
     }
 }
 
+/// The dock's own fixtures need one on the glass: a login build has none until a session's desktop is built.
+fn no_desktop(what: &str) -> bool {
+    #[cfg(feature = "login")]
+    if !super::desktopbuild::built() {
+        serial_println!(":: {}: -> SKIP :: reason=no-desktop (the furniture is built at login)", what);
+        return true;
+    }
+    let _ = what;
+    false
+}
+
 /// `tests dockgone` — 180 simulated seconds of the dock's service passes (one per second: the owed-pass taker
 /// and `wm::service_damage`, with a forced dock pass every 20 s), then: no whole-strip vacate with the session
 /// open, the strip painted (slot holds a signature and the rect the registry reports), and the ends arithmetic
 /// on flight 27's own rects (the 10-tile dock 2770 at +55 shrinking to the 9-tile 2496 at +192: two 137-px ends,
 /// 35620 px, neither touching the new strip).
-fn dockgone_selftest() {
+pub fn dockgone_selftest() {
+    if no_desktop("DOCKGONE") {
+        return;
+    }
     let (g0, p0) = (GONE.load(Ordering::Relaxed), PAINTS.load(Ordering::Relaxed));
     for s in 0..180u32 {
         if s % 20 == 0 {
