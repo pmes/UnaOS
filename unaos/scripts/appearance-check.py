@@ -15,6 +15,10 @@
 # roles over the core; an allow row for one of them is keyed `../../../user-<name>/src/theme.rs`. The core itself is a
 # CONTROL: fewer than CORE_MIN colour literals read there is no verdict (exit 2) — the core moved or the scanner broke.
 #
+# STOP SCREEN (SR10373): the screen a dead machine shows is the kernel's own and links no palette, so its two inks stand in
+# `video/stopscreen.rs` (STOP_INKS, one `pub const` each) and `video/theme.rs` takes them from there. Those two definitions are
+# the only literals taken out of the scan; either one gone is no verdict (exit 2).
+#
 # HOW IT DECIDES. Scope = crates/kernel/src/video/**/*.rs, plus the listed painters, plus RING3. Comments and string/char
 # literals are stripped first. A COLOUR LITERAL is any of:
 #   (a) a hex literal, underscores dropped and any integer suffix (`u32`, `u64`, …) ignored, whose digits
@@ -195,13 +199,24 @@ def sink_calls(text):
     t = strip(text)
     return sorted({m.group(1) for m in SINK_CALL.finditer(t) if not re.search(r'\bfn\s+$', t[max(0, m.start() - 8):m.start()])})
 
+STOP = 'video/stopscreen.rs'
+STOP_INKS = ('PANIC_INK', 'PANIC_INK_SMALL')
+
+def stop_inks(text):
+    """The stop screen's source without its two ink definitions, and how many of them it had."""
+    n = 0
+    for k in STOP_INKS:
+        text, c = re.subn(r'(?m)^pub const %s: u32 = 0x[0-9A-Fa-f_]+;$' % k, '', text)
+        n += c
+    return text, n
+
 def judge(tree, painters):
     """tree: {path under crates/kernel/src: source}; painters: listed paths. -> (hits{path: [...]}, unlisted, missing)."""
     hits, unlisted = {}, []
     for path in sorted(tree):
         vid = path.startswith('video/')
         if vid or path in painters:
-            h = scan_text(tree[path])
+            h = scan_text(stop_inks(tree[path])[0] if path == STOP else tree[path])
             if h:
                 hits[path] = h
         elif sink_calls(tree[path]):
@@ -219,6 +234,10 @@ PAINTER_PLANTS = [
      'a sink definition, a comment, a string'),
     ({'regs.rs': 'const R: u32 = 0x0012_3456;'}, [], 0, 0, 0, 'a non-painter outside video/ is not scanned'),
     ({}, ['gone.rs'], 0, 0, 1, 'a listed painter that is gone'),
+    ({STOP: 'pub const PANIC_INK: u32 = 0x00EC_ECEE;\npub const PANIC_INK_SMALL: u32 = 0x00A0_A0A6;'}, [], 0, 0, 0,
+     'the stop screen\'s two inks'),
+    ({STOP: 'pub const PANIC_INK: u32 = 0x00EC_ECEE;\nconst GLOW: u32 = 0x0012_3456;', 'video/a.rs': 'pub const PANIC_INK: u32 = 0x00EC_ECEE;'}, [], 2, 0, 0,
+     'a third colour in the stop screen, an ink outside it'),
     ({'video/theme.rs': 'pub const X: u32 = 0x0012_3456;\npub use palette_core::LIGHT;'}, [], 1, 0, 0,
      'PALETTECORE: video/theme.rs is scanned (no exemption)'),
 ]
@@ -284,6 +303,9 @@ def main():
             if nm.endswith('.rs'):
                 p = os.path.join(root, nm)
                 tree[os.path.relpath(p, src).replace(os.sep, '/')] = open(p, encoding='utf-8', errors='replace').read()
+    if stop_inks(tree.get(STOP, ''))[1] != len(STOP_INKS):
+        print(f'appearance-check: CONTROL: {STOP} does not define {", ".join(STOP_INKS)} once each — no verdict')
+        return 2
     raw, unlisted, missing = judge(tree, painters)
     # PALETTECORE (B559): the ring-3 theme files join the scope (keyed under crates/kernel/src's parent's parent so the
     # allow-row path below resolves to `../../../user-<name>/src/theme.rs`); a missing one is a missing painter.

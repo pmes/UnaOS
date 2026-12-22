@@ -623,8 +623,7 @@ pub use palette_core::BEZEL_FACE;
 pub use palette_core::BEZEL_EDGE;
 pub use palette_core::BEZEL_INK;
 pub use palette_core::BEZEL_DIM;
-pub use palette_core::PANIC_INK;
-pub use palette_core::PANIC_INK_SMALL;
+pub use super::stopscreen::{PANIC_INK, PANIC_INK_SMALL}; // the kernel's stop screen holds them (SR10373)
 // SESSIONWEDGE (B525): the PUMPWEDGE band painted over the panel while the usb-pump is wedged (fixed-look, like PANIC).
 pub use palette_core::WEDGE_BAND;
 pub use palette_core::WEDGE_INK;

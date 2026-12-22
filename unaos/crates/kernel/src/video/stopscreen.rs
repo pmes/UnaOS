@@ -22,8 +22,11 @@ pub const ERROR: &str = "The kernel hit an error it cannot recover from.";
 pub const RESTART: &str = "Turn the power off and on to start again.";
 
 const BG: u32 = super::PANEL_BG;
-const INK: u32 = palette_core::PANIC_INK;
-const DIM: u32 = palette_core::PANIC_INK_SMALL;
+/// The two inks. They stand here because the stop screen is the kernel's and names no palette; `video::theme` takes them from here.
+pub const PANIC_INK: u32 = 0x00EC_ECEE;
+pub const PANIC_INK_SMALL: u32 = 0x00A0_A0A6;
+const INK: u32 = PANIC_INK;
+const DIM: u32 = PANIC_INK_SMALL;
 
 /// The console's panel: base, length, width, height, stride, bytes a pixel, format.
 static PANEL: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
