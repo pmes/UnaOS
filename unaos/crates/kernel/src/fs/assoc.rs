@@ -98,8 +98,12 @@ pub fn opener_for_in(mt: &MountTable, path: &str, mime: &str) -> (String, &'stat
         }
     }
     if let Some(v) = reg_attr(mt, mime, PREFERRED_KEY) { // FILETYPES2 (B513): the published registry only
-        let op = appres::opener_of_preferred(mt, &v);
-        if !crate::fs::apptrust::is_foreign(mt, &op) { return (op, "db"); } // APPTRUST (B467): the registry's choice never names a program off the system volume
+        // APPTRUST (B467): the registry's choice never names a program off the system volume; review 844881e79, condition 5
+        // (SR10298): nor one in a home, whoever stored it and whenever: only a registrant of the type.
+        match trusted_override_in(mt, &v, mime) {
+            Some(op) => return (op, "db"),
+            None => refused_wire(&obj, &v, mime),
+        }
     }
     match registrants_in(mt, mime).into_iter().next() {
         Some(r) => (r.opener, "registrant"),
@@ -593,6 +597,7 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
             }
         }
         [_, "--default"] => console.println("assoc: --default drops a person's choice; the machine's default is an app: assoc --all <type> <app>"),
+        ["--all", mime, app, ..] | [mime, app, ..] if trusted_override_in(&mt, app, mime).is_none() => console.println(&alloc::format!("assoc: {}: {}: that app does not open this type", mime, app)),
         ["--all", mime, app, ..] | [mime, app, ..] => match crate::shell::line_admin("assoc --all").map(|()| set_preferred_in(&mt, mime, app)) {
             Err(m) => console.println(&m),
             Ok(r) => match r {
@@ -651,7 +656,7 @@ fn rows_in(mt: &MountTable, who: &str) -> Vec<TypeRow> {
         .map(|mime| {
             let regs = registrants_in(mt, &mime);
             let own = choice_of(mt, who, &mime).and_then(|op| regs.iter().find(|r| r.opener == op).map(|r| r.preferred_value()));
-            let preferred = own.or_else(|| reg_attr(mt, &mime, PREFERRED_KEY)).or_else(|| regs.first().map(|r| r.preferred_value())).unwrap_or_default();
+            let preferred = own.or_else(|| reg_attr(mt, &mime, PREFERRED_KEY).filter(|v| trusted_override_in(mt, v, &mime).is_some())).or_else(|| regs.first().map(|r| r.preferred_value())).unwrap_or_default();
             let op = appres::opener_of_preferred(mt, &preferred);
             let preferred_name = regs.iter().find(|r| r.opener == op).map(|r| r.name.clone()).unwrap_or_else(|| preferred.clone());
             TypeRow {
