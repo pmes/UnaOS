@@ -3293,6 +3293,7 @@ impl<D: BlockDevice> UnaFS<D> {
     fn write_data_staged(&mut self, inode_id: u64, offset: u64, data: &[u8]) -> Result<(), FileSystemError> {
         let (at, part) = self.chunk_span(inode_id, offset, data)?; // UNAFSWRITE3 HELDCAP (B872): this run's part
         let need = (part.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(ROOM_MARGIN_WRITE_DATA);
+        let need = self.room_need(offset.saturating_add(data.len() as u64), need);
         // UNAFSPERMIT (SR10262, condition 3): a write `chunk_span` split carries no permit (a drop for chunk 1 could not
         // cover chunk 2).
         let whole = at == 0 && part.len() == data.len();
@@ -3406,6 +3407,12 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         let r1 = op(self);
         self.no_space_or_fault(r1)
+    }
+
+    /// UNAFSPERMIT (SR10262, review): the charge of an op that leaves a file `end` bytes long. Past the volume's own size
+    /// the op answers `NoSpace` whatever room is made, so no room is enough: `u64::MAX`, and nothing is removed for it.
+    fn room_need(&self, end: u64, need: u64) -> u64 {
+        if end > self.volume_bytes() { u64::MAX } else { need }
     }
 
     /// UNAFSCONTRACT2 (SR10246) / UNAFSCONTRACT5 (SR10261): a drop commit's failure as the caller's answer — its doubt
@@ -3658,6 +3665,7 @@ impl<D: BlockDevice> UnaFS<D> {
     fn truncate_data_staged(&mut self, inode_id: u64, new_size: u64) -> Result<(), FileSystemError> {
         let size = self.read_inode(inode_id)?.size;
         let need = new_size.saturating_sub(size).div_ceil(BLOCK_SIZE).saturating_add(ROOM_MARGIN_TRUNCATE);
+        let need = self.room_need(new_size, need);
         self.nospace_room(|_| Ok(need), true, |fs| fs.truncate_data_once(inode_id, new_size))
     }
 

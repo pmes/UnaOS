@@ -764,3 +764,24 @@ fn a_snapshot_never_makes_the_drop_land_and_the_save_refuse() {
         assert!(dropped > 0, "split={split}: no run reached the drop");
     }
 }
+
+/// Review: a write or a truncate past the volume's own end answers `NoSpace` with room free. Inside a permit that is a
+/// plain refusal (nothing removed, no panic in a debug build), whatever room there is.
+#[test]
+fn past_the_volumes_end_is_a_plain_refusal() {
+    for left in [2u64, 200] {
+        let mut fs = vol(512);
+        let root = fs.superblock().root_inode;
+        let doc = fs.create_file(root, "doc".into()).unwrap();
+        fs.write_data(doc, 0, &content(1, 4 * BLK)).unwrap();
+        fs.write_data(doc, 0, &content(2, 4 * BLK)).unwrap();
+        fill_to(&mut fs, left);
+        let listed = kept(&mut fs, &[doc]);
+        let end = 512 * BLOCK_SIZE;
+        let w = fs.with_room_permit(RoomPermit::versions(listed.clone()), |fs| fs.write_data(doc, end, b"x")).unwrap();
+        assert!(matches!(w, Err(FileSystemError::NoSpace)), "left={left}: {w:?}");
+        let t = fs.with_room_permit(RoomPermit::versions(listed.clone()), |fs| fs.truncate_data(doc, end + 1)).unwrap();
+        assert!(matches!(t, Err(FileSystemError::NoSpace)), "left={left}: {t:?}");
+        assert_eq!(kept(&mut fs, &[doc]), listed, "left={left}");
+    }
+}
