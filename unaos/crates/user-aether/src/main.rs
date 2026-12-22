@@ -24,7 +24,7 @@
 // KEYS. Up/Down scroll a line (20 px), the wheel three, PageUp/PageDown (and Space) a window less one line,
 // Home/End (and Cmd/Ctrl+Home/End) the top and the bottom. Esc, or the window's close, exits.
 //
-// WIRE. `:: AETHER: start src=<path|open|none> bytes=<n> font=<dejavu-sans font_kib=<n>|font8x8 font_why=<w>> ::`
+// WIRE. `:: AETHER: start src=<path|open|none> bytes=<n> font=<dejavu-sans font_kib=<n> faces=<n>[ missing=<face>:<absent|read|parse>:<code>,…]|font8x8 font_why=<w>> ::`
 // once, then after the first paint ONE report the kernel's `tests aether` reads at the console seam (aether.rs):
 // `:: AETHER: page <path> -> PASS|FAIL painted=<n> lines=<n> blocks=<n> elements=<n> rules=<n> doc_h=<n> ms=<n> ::`
 // — `painted` the window's pixels that differ from the canvas colour, `lines` the line boxes of the page; PASS when
@@ -458,8 +458,12 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
     let twin = alloc::format!("/boot{}", path);
     let tries: [&str; 2] = [path, if path.starts_with("/system/") { twin.as_str() } else { "" }];
     for t in tries.iter().filter(|t| !t.is_empty()) {
-        match sys::read_file(t.as_bytes(), PAGE_MAX) {
-            Ok((v, _)) if !v.is_empty() => return Ok((pdf::widen(t, v), String::from(*t))), // PDF4KERNEL (B999): a PDF past PAGE_MAX
+        let r = match vein_ring3::files::read_whole(t.as_bytes(), PAGE_MAX) {
+            Err(e) if e == una_abi::E2BIG => pdf::widen(t), // PDF4KERNEL (B999): a PDF past PAGE_MAX; else refused whole (SR10236)
+            r => r,
+        };
+        match r {
+            Ok(v) if !v.is_empty() => return Ok((v, String::from(*t))),
             Ok(_) => {}
             Err(e) => {
                 if err == 0 {
@@ -785,7 +789,7 @@ pub extern "C" fn _start() -> ! {
     let mut read_err = 0i64;
     let mut bytes: Vec<u8> = Vec::new();
     for p in PAGES {
-        match sys::read_file(p, PAGE_MAX) {
+        match vein_ring3::files::read_whole_src(p, PAGE_MAX) {
             Ok((v, s)) if !v.is_empty() => {
                 bytes = v;
                 src = Some(s);
@@ -814,6 +818,14 @@ pub extern "C" fn _start() -> ! {
     match &why {
         None => {
             l.put(b" font=").put(txt.name()).put(b" font_kib=").dec((txt.bytes / 1024) as i64).put(b" faces=").dec(txt.faces as i64);
+            // AETHERFONT (LEDGER SR10231): a face that did not load is named with its reason, never dropped in silence.
+            let mut first = true;
+            for (k, m) in txt.missing.iter().enumerate() {
+                if let Some(w) = m {
+                    l.put(if first { b" missing=" } else { b"," }).put(txt::Txt::face_name(k)).put(b":").put(w.name()).put(b":").dec(w.code());
+                    first = false;
+                }
+            }
         }
         Some(w) => {
             l.put(b" font=font8x8 font_why=").put(w.name()).put(b" font_code=").dec(w.code());

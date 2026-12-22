@@ -1,0 +1,56 @@
+== run w3 ==
+-- tree: HEAD a2042ab18bfb629e793bb1ed975fb4b5a4e0f86d; git diff at run start: 113 lines --
+-- machine load (uptime at start, at end; any qemu running listed under the first line) --
+ 15:59:40 up 21:23,  1 user,  load average: 0.90, 1.66, 1.88
+ 16:15:54 up 21:40,  1 user,  load average: 1.54, 1.41, 1.58
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (the x86 lane carries standing unrelated FAIL lines on the base; completion is read from the sidecar) --
+rc=1
+-- sidecar serial-w3.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.6
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/apstack/unaos/scripts/specs/x86-test.spec
+sha=a2042ab1-d888b4c
+label=test
+completion=complete
+complete_line=6291
+artifact=/home/pmes/src/github.com/pmes/exec/apstack/unaos/target/x86_64_esp
+log_bytes=1001345
+log_sha256=ba5c564aa4525f013f3e0c937985de0356a8f270c0aee4b547b300ca4a47675b
+-- awk: KELF, [stack] room kind=ap, [stack] OVERFLOW, [stack] ap-room, KERNEL PANIC, [apstk] grow (witness runs, not idle) --
+108: [ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xcf4c48 pg=3317
+281: [apstk] grow cpu=1 high=3184 of 65536 was=0 site=finished tid=1 name=u1a-hello entry_used=0
+283: [apstk] grow cpu=1 high=3888 of 65536 was=3184 site=finished tid=2 name=u1b-wild-write entry_used=0
+302: [apstk] grow cpu=1 high=4032 of 65536 was=3888 site=reap-ready tid=9 name=u3.5-spinner entry_used=528
+417: [apstk] grow cpu=4 high=3888 of 65536 was=3184 site=finished tid=13 name=serwit-burst entry_used=0
+419: [apstk] grow cpu=2 high=3888 of 65536 was=3184 site=finished tid=11 name=serwit-burst entry_used=0
+430: [apstk] grow cpu=3 high=3888 of 65536 was=3184 site=finished tid=12 name=serwit-burst entry_used=0
+432: [apstk] grow cpu=5 high=3888 of 65536 was=3184 site=finished tid=14 name=serwit-burst entry_used=0
+682: [stack] room kind=ap1 high=4032 of 65536 left=61504 guard=0x3cafc000
+684: [stack] room kind=ap2 high=3888 of 65536 left=61648 guard=0x3cb0d000
+685: [stack] room kind=ap3 high=3888 of 65536 left=61648 guard=0x3cb1e000
+686: [stack] room kind=ap4 high=3888 of 65536 left=61648 guard=0x3cb2f000
+687: [stack] room kind=ap5 high=3888 of 65536 left=61648 guard=0x3cb40000
+851: [stack] OVERFLOW task=lockreg-guard stack=0x3679008..0x367d008 fault=0x3678ca8 rip=0x3c2adca6 via=df -> task halted
+859: [apstk] grow cpu=2 high=4032 of 65536 was=3888 site=finished tid=26 name=lockreg-heap entry_used=0
+2639: [apstk] grow cpu=3 high=5936 of 65536 was=3888 site=reap-ready tid=83 name=bg-user entry_used=528
+2924: [apstk] grow cpu=5 high=16040 of 65536 was=3888 site=reap-ready tid=85 name=bg-user entry_used=528
+3842: [apstk] grow cpu=1 high=12328 of 65536 was=4032 site=reap-ready tid=115 name=user-thread entry_used=528
+5652: [apstk] grow cpu=3 high=13800 of 65536 was=5936 site=reap-ready tid=170 name=bg-user entry_used=528
+-- killed-task reaps: awk '[task] terminate' with cause=kill --
+299: [task] terminate id=9 name=- cause=kill freed_kb=0 windows=0
+1904: [task] terminate id=40 name=aether cause=kill freed_kb=12996 windows=1
+2637: [task] terminate id=83 name=aether cause=kill freed_kb=4224 windows=1
+2922: [task] terminate id=85 name=VUG cause=kill freed_kb=0 windows=1
+3744: [task] terminate id=106 name=STAT cause=kill freed_kb=0 windows=1
+3841: [task] terminate id=115 name=VUG cause=kill freed_kb=0 windows=1
+3895: [task] terminate id=116 name=PULSE cause=kill freed_kb=0 windows=1
+5643: [task] terminate id=169 name=STAT cause=kill freed_kb=0 windows=1
+5651: [task] terminate id=170 name=- cause=kill freed_kb=0 windows=1
+6001: [task] terminate id=182 name=aether cause=kill freed_kb=11568 windows=1
+-- completion line 6291 --
+6291: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::

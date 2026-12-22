@@ -589,11 +589,12 @@ pub fn probe() {
     };
     let bar0 = match take(bus, slot, func, vend, devid) {
         Some(b) => b,
-        None => return,
+        None => { DECLINED.store(true, Ordering::Release); return } // READSIDEFIX (SR10249): a controller seen and not taken is not "no NVMe"
     };
     let c = match bring_up(bus, slot, func, vend, devid, bar0) {
         Some(c) => c,
         None => {
+            DECLINED.store(true, Ordering::Release); // READSIDEFIX (SR10249): a controller seen and not brought up is a disk that did not start
             serial_println!("[nvme] bdf {}:{}.{} not brought up — no namespace published", bus, slot, func);
             return;
         }
@@ -905,3 +906,7 @@ fn cq_wait(may_sleep: bool) {
         serial_println!("[nvme] irq wait off why=no-wakes waits={} — completions back on the spin", waits);
     }
 }
+
+/// READSIDEFIX (LEDGER SR10249, F2): an NVMe controller was found and not taken or not brought up (no namespace published).
+/// The accounts seat reads it as a disk that exists and did not start (doubt), never as "no NVMe".
+pub static DECLINED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

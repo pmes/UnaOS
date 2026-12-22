@@ -576,18 +576,22 @@ fn fat_reap(source: crate::fs::fat::BlockSource, cluster: u32, inst: u32, fp: (u
         serial_println!("[openobj] fat orphan dropped reason=instance-gone");
         return;
     }
-    // FATREPLACE (SR10253): the free is a FAT write, so it takes the volume lock; busy = asked again at the next quiet point.
-    let Some(_vl) = crate::fs::fat::replace::vol_lock("orphan-reap", source) else {
+    // Busy (the volume lock, the mount or the free itself): the record goes back and is asked again at the next quiet point,
+    // never dropped with its clusters (join review 3 and 4). ONE try at the lock: this runs at the end of a Linux syscall,
+    // interrupts masked, and must not wait for the lock's holder.
+    let again = || {
         crate::arch::without_interrupts(|| REAP.lock().push(Reap::Fat(source, cluster, inst, fp)));
         REAP_PENDING.store(true, core::sync::atomic::Ordering::Release);
-        return;
     };
+    let Some(_vl) = crate::fs::fat::replace::vol_try_lock(source) else { return again() };
     match crate::fs::fat::mount_source(source) {
         Ok(fs) if fs.volume_fingerprint() != fp => serial_println!("[openobj] fat orphan dropped reason=medium-changed"),
         Ok(fs) => match fs.free_chain(cluster) {
             Ok(c) => serial_println!("[openobj] fat orphan freed clusters={}", c.len()),
-            Err(_) => serial_println!("[openobj] fat orphan dropped reason=chain"),
+            Err(crate::fs::fat::FatError::Busy) => again(),
+            Err(e) => serial_println!("[openobj] fat orphan dropped reason=chain err={:?}", e),
         },
+        Err(crate::fs::fat::FatError::Busy) => again(),
         Err(_) => serial_println!("[openobj] fat orphan dropped reason=volume-gone"),
     }
 }

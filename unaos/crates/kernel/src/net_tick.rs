@@ -293,6 +293,14 @@ pub fn scope(who: Who) -> Scope {
     Scope(None)
 }
 
+/// READSIDE13 (SR10256): the reaped task `tid`'s open scope (its guard's drop never ran). Atomics only.
+pub fn scope_release_dead(tid: u64) {
+    let k = tid.wrapping_add(1).max(1); // [`task_key`]'s
+    for t in SCOPE_TASK.iter() {
+        let _ = t.compare_exchange(k, 0, Ordering::AcqRel, Ordering::Relaxed);
+    }
+}
+
 /// The idle window `tests idlenet` watches (`tests idlenet <secs>` overrides, 1..=3600).
 pub const IDLE_WINDOW_S: u64 = 60;
 

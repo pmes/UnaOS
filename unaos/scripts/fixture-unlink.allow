@@ -36,6 +36,10 @@ fs/vfs.rs	rmdir_unafs_witness	unlink	2	RMDIR-UNAFS: the run's own INSIDE.TXT (ma
 fs/vfs.rs	vfs1_routing_witness	unlink	1	VFS-1 leg 4: a MockBackend read-only table, nothing on a volume
 fs/vfs.rs	vfs2_fat_write_witness	unlink	3	VFS2-fat: works in the boot battery's folder and SKIPs when VFS2TST.TXT is there; the run's own file
 fs/vfs.rs	vfs2_native_write_witness	unlink	3	VFS2-native: /vfs2ntv.txt present SKIPs; the run's own file
+fs/vfs.rs	busyread_body	put_file	2	BUSYREAD: busyrd.tmp present SKIPs; the run's own file, whole then written over
+fs/vfs.rs	busyread_body	unlink	1	BUSYREAD: busyrd.tmp present SKIPs; the run's own file
+fs/vfs.rs	busyread_arm	put_file	1	BUSYREAD: called by busyread_body only, after its check; the run's own file laid again
+fs/vfs.rs	busyread_arm	unlink	1	BUSYREAD: called by busyread_body only, after its check; the run's own file
 selfdiag.rs	run_fixture	put_file	5	SELFDIAG: every path is under the folder selftest made fresh with Fx::open
 selfdiag.rs	run_fixture	unlink	1	SELFDIAG: the ~dgn temp under the run's own fresh folder
 shell.rs	layout_mv_witness	unlink	1	TSTE layout.mv: any LAYMV1/2/3.TMP present SKIPs; the scrub removes the run's own probes
@@ -73,7 +77,8 @@ video/quarry/ops.rs	op_delete	delete_tree	1	Quarry's Delete verb, reached from f
 fs/geodew.rs	backup	unlink	1	GEODEW backup: removes the partial archive this backup itself wrote (product path)
 install/abimage.rs	drop_file	unlink	1	the A/B slot's own file on the ESP; the fixtures that reach it (ABIMAGE, KELFSTAGE, UPDATEUI) SKIP when any slot file exists
 install/uninstall.rs	uninstall_as	unlink	2	the uninstaller itself; UNINSTALL SKIPs when an app named uninstfx already exists
-prefs.rs	load	unlink	2	prefs' loader (product) removing a stale domain file, also reached from the prefs fixtures
+prefs.rs	load_for	unlink	2	prefs' loader (product) removing a stale domain file, also reached from the prefs fixtures
+prefs.rs	run	unlink	1	PREFSLATE (tests-at-boot images only): settings/fixlate, the domain its own late change made; the name cannot be asked first (the leg begins while no settings can be read)
 prefs.rs	write_all	put_file	1	prefs' one store writer (product)
 sonde.rs	record_selftest	put_file	1	SONDEREC (sonderec feature): put_file on the next FREE name it found (never an existing one)
 video/panicscreen.rs	boot_number	put_file	1	panic screen boot counter (product); the `tests` path calls it with claim=false, which never writes
@@ -143,7 +148,7 @@ video/player.rs	size_leg	unlink	1	GUARDED FILE (player.rs), no check of its own;
 tests.rs	call	unlink	1	the wrapper itself: removes only WRITES names that were checked absent just before the fixture ran
 arch/aarch64/syscall.rs	load_program_into_slot	fat::mount	1	reads a program image: the programs are staged in the volume root, not in the battery's folder
 arch/aarch64/syscall.rs	image_principal_of_file	fat::mount	1	reads a staged program image to hash it (the root, as above)
-arch/aarch64/syscall.rs	atr_maybe_boot_rebuild	fat::mount	1	the boot's own ownership rebuild for the volume root, run before the battery opens its folder
+arch/aarch64/syscall.rs	acl_probe	fat::mount	1	the boot's own ownership rebuild for the volume root, run before the battery opens its folder
 arch/aarch64/syscall.rs	k2_liveenf_launcher	fat::mount	1	read only: are K2OWN.BIN and K2IMP.BIN staged in the root
 arch/aarch64/syscall.rs	bandy_rt_launcher	fat::mount	1	read only: is MIDDEN.BIN staged in the root
 arch/aarch64/syscall.rs	k1_persist_cleanup	delete_located	1	Pi card ladder: a name in the boot battery's own folder (fs/battery.rs; the fn mounts through battery::mount); not on the typed road
@@ -186,7 +191,7 @@ fs/trash.rs	remtrash_selftest	remove_dir	2	REMTRASH: only names in `made` and th
 fs/trash.rs	remtrash_selftest	unlink	1	REMTRASH: only names in `made` and the two folders this run made by exclusive create
 fs/trash.rs	trashwrite_selftest	unlink	1	TRASHWRITE: /FRPLTR.IDX, after the name-exists SKIP
 fs/trash.rs	trashwrite_selftest	write_whole	2	TRASHWRITE: /FRPLTR.IDX, after the name-exists SKIP
-fs/trash.rs	write_whole	put_file	1	product code a fixture reaches: the Trash index's whole-file write
+fs/trash.rs	write_whole	put_file_said	1	product code a fixture reaches: the Trash index's whole-file write
 fs/users.rs	fat_park_home	delete_located	1	product code a fixture reaches: the parked home's own uid record
 fs/users.rs	fat_write_in	delete_located	1	product code a fixture reaches: the accounts store's own records in its system folder
 fs/users.rs	store_id_settle	delete_located	1	product code a fixture reaches: the accounts store's id mirror

@@ -600,8 +600,12 @@ pub fn survey() -> Survey {
         if *seen != fp { UNREAD_RUN.store(0, core::sync::atomic::Ordering::Relaxed); } // another set of disks: its silent walks are counted from none
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
-    if let Some(v) = keyheld_take(&fp) { *PENDING.lock() = None; return v; } let mut v = walk_and_witness(); unread_walked(v.unread); if keyboot_locked() { *PENDING.lock() = None; keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
-    unread_hold(&mut v); if v.root.is_some() {
+    if let Some(v) = keyheld_take(&fp) { *PENDING.lock() = None; return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let mut v = walk_and_witness(); unread_walked(v.unread); if keyboot_locked() { *PENDING.lock() = None; keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
+    // BUSYJOIN (SR10237), BUSYACCOUNTS (SR10241): the accounts seat waits while the last walk met a busy disk, or while a root
+    // waits for a silent one. The answer itself is asked again on [`unread_due`]'s pace: it is kept, never settled.
+    let (busy, held) = (walk_met_busy(b0), unread_hold(&mut v));
+    LAST_WALK_BUSY.store(busy || held, core::sync::atomic::Ordering::Release);
+    if v.root.is_some() {
         *PENDING.lock() = None;
         *CACHE.lock() = Some(v.clone()); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
     } else {
@@ -972,7 +976,7 @@ fn walk_and_witness() -> Survey {
             any_disk = true;
         }
         if fat::source_present(*src) && fat::source_unit(*src).is_some() && usb.of(*src).is_none() { unread = true; continue; } // SR10302: a USB disk published after `usb` was read has no identity here; the walk is made again
-        let fs = match fat::mount_source(*src) { Ok(fs) => fs, Err(e) => { unread |= fat::source_present(*src) && !matches!(e, fat::FatError::NotFat | fat::FatError::Unsupported | fat::FatError::NoDisk); continue } };
+        let fs = match fat::mount_source(*src) { Ok(fs) => fs, Err(e) => { walk_busy(&e); unread |= fat::source_present(*src) && !matches!(e, fat::FatError::NotFat | fat::FatError::Unsupported | fat::FatError::NoDisk); continue } };
         let vol_id = fs.volume_fingerprint().0; clusters.push((*src, fs.volume_fingerprint().1));
         // DEDUPE BY DEVICE, before the walk and before the mount: on the tegra build one card is
         // published under BOTH `Default` and `Usb` (module docs §"One disk can wear two names").
@@ -992,7 +996,7 @@ fn walk_and_witness() -> Survey {
         }
         unafs.push(unafs_present(*src));
         let mut hits: Vec<Hit> = Vec::new();
-        if let Ok(rows) = fs.read_root() {
+        if let Ok(rows) = fs.read_root().map_err(|e| walk_busy(&e)) {
             if !walk_rows(&fs, "", 0, &rows, &mut budget, &mut candidates, &mut hits) {
                 cap_hit = true;
             }
@@ -1124,7 +1128,7 @@ fn walk_rows(
             if depth + 1 >= MAX_DEPTH {
                 continue;
             }
-            let Ok(sub) = fs.read_dir(de.first_cluster()) else { continue };
+            let Ok(sub) = fs.read_dir(de.first_cluster()).map_err(|e| walk_busy(&e)) else { continue };
             if !walk_rows(fs, &path, depth + 1, &sub, budget, candidates, hits) {
                 return false;
             }
@@ -1161,7 +1165,7 @@ fn window_offset_in(fs: &FatFs, de: &DirEntry) -> Option<u32> {
 /// address to a file offset on both shapes.
 fn offset_of(fs: &FatFs, de: &DirEntry, addr: usize, len: usize) -> Option<u32> {
     let mut head: Vec<u8> = Vec::new();
-    fs.read_at(de.first_cluster(), de.size, 0, &mut head, 64).ok()?;
+    fs.read_at(de.first_cluster(), de.size, 0, &mut head, 64).map_err(|e| walk_busy(&e)).ok()?;
     if head.len() < 64 {
         return None;
     }
@@ -1203,7 +1207,7 @@ fn offset_of(fs: &FatFs, de: &DirEntry, addr: usize, len: usize) -> Option<u32> 
         &mut phdrs,
         usize::try_from(table_len).ok()?,
     )
-    .ok()?;
+    .map_err(|e| walk_busy(&e)).ok()?;
     if (phdrs.len() as u64) < table_len {
         return None;
     }
@@ -1241,7 +1245,7 @@ fn offset_of(fs: &FatFs, de: &DirEntry, addr: usize, len: usize) -> Option<u32> 
 /// Read the window out of the file and compare it, byte for byte, with the window in RAM.
 fn compare_window(fs: &FatFs, de: &DirEntry, file_off: u32) -> bool {
     let mut buf: Vec<u8> = Vec::new();
-    if fs.read_at(de.first_cluster(), de.size, file_off, &mut buf, WINDOW).is_err() {
+    if fs.read_at(de.first_cluster(), de.size, file_off, &mut buf, WINDOW).map_err(|e| walk_busy(&e)).is_err() {
         return false;
     }
     buf.len() == WINDOW && buf.as_slice() == window_mem()
@@ -1258,7 +1262,7 @@ fn compare_window(fs: &FatFs, de: &DirEntry, file_off: u32) -> bool {
 fn compare_stamp(fs: &FatFs, de: &DirEntry) -> bool {
     let Some(off) = offset_of(fs, de, stamp_addr(), STAMP_LEN) else { return false };
     let mut buf: Vec<u8> = Vec::new();
-    if fs.read_at(de.first_cluster(), de.size, off, &mut buf, STAMP_LEN).is_err() {
+    if fs.read_at(de.first_cluster(), de.size, off, &mut buf, STAMP_LEN).map_err(|e| walk_busy(&e)).is_err() {
         return false;
     }
     buf.len() == STAMP_LEN && buf.as_slice() == stamp_mem()
@@ -1298,23 +1302,41 @@ fn unafs_state(_src: BlockSource) -> &'static str {
         use crate::fs::unafs::MountError;
         #[cfg(all(target_arch = "x86_64", any(feature = "ahciroot", feature = "nvme")))]
         use crate::fs::unafs::RootBind;
-        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { match crate::fs::unafs::bind_root_try(crate::drivers::block::BlockHandle::Ahci { port }) { RootBind::Rides => return "present", RootBind::Refused => return "busy", RootBind::No => {} } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { match crate::fs::unafs::bind_root_try(crate::drivers::block::BlockHandle::Nvme) { RootBind::Rides => return "present", RootBind::Refused => return "busy", RootBind::No => {} } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
+        probe_note(wholefile_core::presence::Answer::Failed, wholefile_core::presence::Other::No); // READSIDEFIX (SR10249): until something below answers
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { match crate::fs::unafs::bind_root_try(crate::drivers::block::BlockHandle::Ahci { port }) { RootBind::Rides => { probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::No); return "present" }, RootBind::Refused => { probe_note(wholefile_core::presence::Answer::Busy, wholefile_core::presence::Other::No); return "busy" }, RootBind::No => {} } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { match crate::fs::unafs::bind_root_try(crate::drivers::block::BlockHandle::Nvme) { RootBind::Rides => { probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::No); return "present" }, RootBind::Refused => { probe_note(wholefile_core::presence::Answer::Busy, wholefile_core::presence::Other::No); return "busy" }, RootBind::No => {} } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
         let handle = fat::handle_of(_src);
         match crate::fs::unafs::carries_volume(handle) {
             Some(true) => {}
             None => {
                 // The disk did not answer, which says nothing about a volume on it.
-                return if crate::fs::unafs::root_rides(handle) { "present" } else { "busy" };
+                if crate::fs::unafs::root_rides(handle) {
+                    probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::No);
+                    return "present";
+                }
+                probe_note(wholefile_core::presence::Answer::Busy, wholefile_core::presence::Other::No);
+                return "busy";
             }
-            Some(false) => return "absent",
+            Some(false) => {
+                // The accounts seat needs the reason, in the ONE absence test's words (READSIDEFIX SR10249).
+                if let Err(e) = crate::fs::unafs::locate_on(handle) {
+                    native_probe_absent(&e);
+                }
+                return "absent";
+            }
         }
         // The disk HAS a volume. Force the shared bind, then ask which disk it settled on.
         let r = crate::fs::unafs::bind_now(); if crate::fs::unafs::mount_bound_handle().is_none() { crate::fs::mountcache::changed(); } // PATHREADCOST (SR10302): the bind did not land; this table is not held, the next ask binds again
         if crate::fs::unafs::root_rides(handle) {
+            probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::No);
             "present"
-        } else if crate::fs::unafs::mount_bound_handle().is_none() && matches!(r, Ok(()) | Err(MountError::Busy)) {
-            "busy"
+        } else if crate::fs::unafs::mount_bound_handle().is_none() {
+            // READSIDEFIX (SR10249): bound nothing: the boot disk's OWN answer, never Global's.
+            let (a, o) = crate::fs::unafs::boot_disk_unbound(handle, &r);
+            probe_note(a, o);
+            probe_said(handle, a, o);
+            if matches!(r, Ok(()) | Err(MountError::Busy)) { "busy" } else { "present-on-other-handle" }
         } else {
+            probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::Rides); // another disk's volume holds the shared mount
             "present-on-other-handle"
         }
     }
@@ -2549,7 +2571,7 @@ pub fn ahciboot_selftest() {
         // BY CONTENT: `volume_serials` walks the superfloppy BPB, every GPT entry and every MBR slot
         // and parses each candidate's BPB off the medium. It is the same candidate set `mount_source`
         // trusts, so a volume named here is a volume the mount path can bind.
-        let serials = fat::volume_serials(src);
+        let serials = fat::volume_serials(src).unwrap_or_default(); // BUSYKERNEL (SR10235): a census count only (an unreadable disk counts 0 here; the guards refuse it)
         let (label, vol_id) = match fat::mount_source(src) {
             Ok(fs) => (sanitize_label(&fs.label_raw()).0, fs.volume_fingerprint().0),
             Err(_) => (String::from("-"), 0),
@@ -2944,7 +2966,7 @@ fn held_names() -> String {
 
 /// BOOTSLOW — the fixture's hold: longer than the `root-bind d=` bound `x86-wc.spec` pins (`d=\d{1,3}ms`,
 /// under one second), so a fixture that runs AHEAD of the root pass cannot fit under it.
-#[cfg(feature = "witness")]
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // READSIDE5 (item 4): R80/R86 — never on a flight image
 const ROOT_PASS_FIXTURE_HOLD_MS: u64 = 1_200;
 
 /// BOOTSLOW — the root-pass FIXTURE (witness only): a synthetic probe that does not serve the root,
@@ -2962,7 +2984,7 @@ const ROOT_PASS_FIXTURE_HOLD_MS: u64 = 1_200;
 /// Its own line names the verdict it saw when it ran: `verdict=bound` is the correct ordering;
 /// `verdict=pending` is a held probe that ran before the root and is FORBIDDEN in `x86-wc.spec`.
 /// Fires at most twice per boot, so a gate that never holds cannot turn it into a stall loop.
-#[cfg(feature = "witness")]
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))] // READSIDE5 (item 4): the 1200 ms spin runs only where the fixtures run at boot (the QEMU lanes)
 pub fn root_pass_fixture() {
     use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     static ARMED: AtomicBool = AtomicBool::new(false);
@@ -3214,15 +3236,16 @@ fn unread_due() -> bool {
 /// A root once cached is the root for the whole boot, so one found while another disk was busy could be a second stick
 /// that carries this kernel, taken before the boot disk answered. It waits for up to [`UNREAD_WAITS`] such walks (3.5 s
 /// with the pauses above), unless it carries the serial the loader read off the boot volume.
-fn unread_hold(v: &mut Survey) {
+fn unread_hold(v: &mut Survey) -> bool {
     const UNREAD_WAITS: u32 = 3;
     let walks = UNREAD_RUN.load(core::sync::atomic::Ordering::Relaxed);
-    let Some(f) = v.root.as_ref().filter(|_| v.unread && walks <= UNREAD_WAITS) else { return };
+    let Some(f) = v.root.as_ref().filter(|_| v.unread && walks <= UNREAD_WAITS) else { return false };
     if crate::fs::mountcache::serial_counts(f.vol_id) && f.vol_id == crate::drivers::block::boot_volume_serial() {
-        return;
+        return false;
     }
     serial_println!("[vfs] root waits source={} walk={} of {} why=another-disk-did-not-answer ::", f.source.name(), walks, UNREAD_WAITS);
     (v.root, v.root_files, v.reason) = (None, 0, Some(NoRoot::DiskSilent));
+    true
 }
 
 /// Is `path` on `fs` this very kernel (the walk's own comparison)? A read that fails reads as no.
@@ -3231,4 +3254,153 @@ pub fn carries_kernel(fs: &FatFs, path: &str) -> Result<bool, fat::FatError> {
     let (mut budget, mut candidates, mut hits) = (MAX_ENTRIES, 0, Vec::new());
     walk_rows(fs, "", 0, &rows, &mut budget, &mut candidates, &mut hits);
     Ok(hits.iter().any(|h| h.path == path))
+}
+
+// ── BUSYJOIN (LEDGER SR10237) — TAIL-APPENDED: a busy disk is not "not a root" ───────────────────────────────────────
+// The walk skipped a disk whose mount probe, root or subdirectory read, or candidate read answered `FatError::Busy` (a
+// masked claim meeting another holder: transient by design) and `survey` then cached the walk: "no root" in PENDING until
+// the set of present disks changed, or a root bound to a LATER disk carrying this kernel in CACHE for the whole boot. Every
+// such read now passes its error through `walk_busy`, which counts a Busy (only Busy: a permanent Io or BadChain must not
+// force a re-walk on every verb), and `survey` caches nothing from a walk during which the count moved. A count moved by
+// a concurrent walk only costs one more walk (the safe direction). Wire, once per boot:
+// `[vfs] root survey met a busy disk n=<busy reads> -> not cached (walked again on the next call)`.
+static WALK_BUSY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WALK_BUSY_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Count `e` when it is a Busy answer (the walk's reads call this on every error).
+fn walk_busy(e: &fat::FatError) {
+    if *e == fat::FatError::Busy {
+        WALK_BUSY.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Did a Busy answer land since `b0` (the count read before the walk)? Says so once per boot.
+fn walk_met_busy(b0: u32) -> bool {
+    let n = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed).wrapping_sub(b0);
+    if n == 0 {
+        return false;
+    }
+    if !WALK_BUSY_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        serial_println!("[vfs] root survey met a busy disk n={} -> not cached (walked again on the next call)", n);
+    }
+    true
+}
+
+// ── BUSYACCOUNTS (LEDGER SR10241) — TAIL-APPENDED: is the root decision SETTLED? ─────────────────────────────────────────
+// The accounts seat (fs/users.rs `seat_with`) takes the FAT copy as THE store only when this boot has decided that `/` is
+// not native — never because a read failed. A walk that met busy (`survey`'s early return) caches nothing, a PENDING
+// "no root" is trusted only at the fingerprint it was written for, and the native probe of the last bind
+// (`unafs_state`) must have been conclusive: `present`, or a READ "no UnaFS volume" with every cfg'd grant reader
+// (AHCIROOT, NVMe) answering absence conclusively. Anything else is "not settled": the seat waits (and, past the busy
+// budget, the safe screen holds). The KEYHELD branch of `survey` sits before the busy check: READSIDE4, the seat machine
+// (`wholefile_core::seat`) asks no store while its key gate holds (Held, or a candidate in doubt), so no store ask meets it.
+
+/// READSIDEFIX (SR10249): the last bind's native probe of the boot disk (`None` = never ran) and what stood in its way.
+static NATIVE_PROBE: Mutex<Option<(wholefile_core::presence::Answer, wholefile_core::presence::Other)>> = Mutex::new(None);
+/// The last `survey` walk met a busy disk (nothing was cached by it).
+static LAST_WALK_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn probe_note(a: wholefile_core::presence::Answer, o: wholefile_core::presence::Other) {
+    *NATIVE_PROBE.lock() = Some((a, o));
+}
+
+/// The boot disk's volume bound nothing: said once per distinct answer.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn probe_said(h: crate::drivers::block::BlockHandle, a: wholefile_core::presence::Answer, o: wholefile_core::presence::Other) {
+    static SAID: Mutex<Option<(wholefile_core::presence::Answer, wholefile_core::presence::Other)>> = Mutex::new(None);
+    let mut g = SAID.lock();
+    if *g != Some((a, o)) {
+        *g = Some((a, o));
+        drop(g);
+        serial_println!("[vfs] native volume on the boot disk handle={:?} not bound: answer={:?} in-the-way={:?} (READSIDEFIX: the boot disk's own answer)", h, a, o);
+    }
+}
+
+
+
+/// The boot disk's native locate failed: its answer in the ONE absence test's words (absence settles; doubt waits).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_probe_absent(e: &crate::fs::unafs::MountError) {
+    probe_note(crate::fs::unafs::answer_of(e), wholefile_core::presence::Other::No);
+}
+
+/// The wire word for an unsettled root (the accounts UNREADABLE line's `at=`, and the screen's cause).
+pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
+    use wholefile_core::presence::Why;
+    match w {
+        Why::Busy => "root-walk-busy",
+        Why::Searching => "root-searching",
+        Why::SystemDisk(_) => "system-disk",
+        Why::NotOpened => "system-volume-not-opened",
+        Why::Reader(_) => "grant-reader",
+        Why::OtherVolume(_) => "other-volume",
+        Why::TwoVolumes => "two-volumes",
+        Why::Binding => "root-binding",
+        Why::Store(_) => "store",
+        Why::StoreReadOnly => "store-read-only",
+        Why::Unasked => "reader-unasked",
+        Why::StoreGone => "store-gone",
+        Why::StoreOther => "store-other",
+        Why::NoSystemVolume => "no-system-volume",
+        Why::NativeReadOnly => "native-read-only",
+        Why::Candidate(_) => "candidate",
+        Why::SystemGone => "system-gone",
+        Why::TwoStores => "two-stores",
+    }
+}
+
+// =================================================================================================
+// READSIDE3 (LEDGER SR10256) — TAIL-APPENDED: what the root walk found, as DATA for `wholefile_core::seat` (no decision:
+// `root_settle`'s `settle` call is the machine's now).
+// =================================================================================================
+
+/// The store-ladder rung a FAT root's source is on (Global 0, Sdhc 1, Ahci 2, Nvme 3); `None` for a source no rung
+/// mounts (a second USB registry disk). The first USB disk is the global slot on every bench that has one.
+fn rung_of(src: BlockSource) -> Option<u8> {
+    #[allow(unreachable_patterns)]
+    match src {
+        BlockSource::Default | BlockSource::Usb => Some(0),
+        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
+        BlockSource::Sdhc => Some(1),
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        BlockSource::Ahci(_) => Some(2),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        BlockSource::Nvme => Some(3),
+        _ => None,
+    }
+}
+
+/// READSIDE3: (the last walk met busy, the root as seen, the root pass's verdict, the found root's rung). Call after a
+/// fresh bind (`shell::vfs_mount_table`). No disk registered at all: the walk is current and found nothing.
+pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, wholefile_core::seat::RootPass, Option<u8>) {
+    use core::sync::atomic::Ordering::Acquire;
+    #[allow(unused_imports)]
+    use wholefile_core::presence::{Answer, Other, RootSeen};
+    let found = CACHE.lock().as_ref().and_then(|s| s.root.as_ref().map(|f| f.source));
+    let root = match found {
+        Some(_) => {
+            #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+            {
+                match *NATIVE_PROBE.lock() {
+                    None => RootSeen::Unknown,
+                    Some((probe, other)) => RootSeen::Bound { probe, other },
+                }
+            }
+            #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+            {
+                RootSeen::Bound { probe: Answer::NoVolume, other: Other::No } // no native volume can be bound by this build
+            }
+        }
+        None => {
+            let fp = present_fingerprint();
+            let none_present = !fat::live_sources().into_iter().any(fat::source_present);
+            if none_present || matches!(PENDING.lock().as_ref(), Some((seen, _)) if *seen == fp) { RootSeen::NoneCurrent } else { RootSeen::Unknown }
+        }
+    };
+    #[cfg(target_arch = "x86_64")]
+    let pass = if ROOT_PASS.load(Acquire) != 0 { wholefile_core::seat::RootPass::Settled } else { wholefile_core::seat::RootPass::Waiting };
+    #[cfg(not(target_arch = "x86_64"))]
+    let pass = wholefile_core::seat::RootPass::NoRootPass; // READSIDE4 D4: no kernel root pass on this arch: the seat machine settles "no root found" by its own wall (30 s from the first disk); compile-only, not shown
+    (LAST_WALK_BUSY.load(Acquire), root, pass, found.and_then(rung_of))
 }

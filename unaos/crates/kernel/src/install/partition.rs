@@ -621,7 +621,7 @@ pub fn mint_grant(
 pub fn sata_is_boot_device(h: block::BlockHandle) -> bool {
     let block::BlockHandle::Ahci { port } = h else { return false };
     let Some(boot) = super::selfguard::boot_volume_serial() else { return false };
-    crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Ahci(port)).contains(&boot)
+    crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Ahci(port)).map_or(true, |v| v.contains(&boot)) // BUSYKERNEL (SR10235): an unreadable disk cannot be proven not the boot disk — refused
 }
 
 /// AHCIWRITE: the three-valued witness for [`sata_is_boot_device`]. `disarmed` is its own answer and
@@ -632,10 +632,10 @@ fn sata_boot_verdict(port: u8) -> &'static str {
     match super::selfguard::boot_volume_serial() {
         None => "disarmed",
         Some(b) => {
-            if crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Ahci(port)).contains(&b) {
-                "boot-device"
-            } else {
-                "eligible"
+            match crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Ahci(port)) {
+                Err(_) => "unreadable", // BUSYKERNEL (SR10235): refused by `sata_is_boot_device`
+                Ok(v) if v.contains(&b) => "boot-device",
+                Ok(_) => "eligible",
             }
         }
     }

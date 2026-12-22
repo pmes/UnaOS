@@ -197,6 +197,7 @@ pub extern "C" fn _start() -> ! {
         Verify::Ready => None,
         Verify::NoProvider => Some(&b"no-provider"[..]),
         Verify::NoTrustStore => Some(&b"no-trust-store"[..]),
+        Verify::TrustUnreadable => Some(&b"trust-store-unreadable"[..]),
         Verify::NoClock => Some(&b"clock-unset"[..]),
     };
     if let Some(w) = why {

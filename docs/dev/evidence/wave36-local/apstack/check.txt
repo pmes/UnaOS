@@ -1,0 +1,146 @@
+APSTACK (SR10238) — cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check, whole, to its end, on exec-apstack ed8a68bc1 (fix d46b55717), clean tree (git status --short: 0 lines).
+Full log: 93775 lines; colour codes stripped. Exit: rc=1
+
+-- kernel cfg legs: every '  · <leg> (slot n) <s> rc=<n>' line (98 legs; non-zero: 0) --
+  · x86-all (slot 0) 58.2s rc=0
+  · arm-pi (slot 0) 53.0s rc=0
+  · arm-tegra (slot 0) 28.8s rc=0
+  · x86-vsyncpace (slot 0) 55.0s rc=0
+  · x86-ioapic (slot 0) 46.3s rc=0
+  · x86-netring3 (slot 0) 50.1s rc=0
+  · x86-selfdiag (slot 0) 50.5s rc=0
+  · arm-tegra-el0 (slot 0) 45.4s rc=0
+  · arm-tegra-net6 (slot 0) 45.2s rc=0
+  · arm-tegra-el1ap (slot 0) 45.3s rc=0
+  · arm-tegra-apsrun (slot 0) 45.4s rc=0
+  · arm-tegra-simmer (slot 0) 27.2s rc=0
+  · arm-tegra-xusbfw (slot 0) 27.2s rc=0
+  · arm-tegra-smpmark (slot 0) 27.0s rc=0
+  · arm-tegra-orindesk (slot 0) 27.0s rc=0
+  · arm-tegra-jd1dc (slot 0) 27.0s rc=0
+  · arm-tegra-jd1dc-beam (slot 0) 27.3s rc=0
+  · arm-tegra-desk (slot 0) 49.7s rc=0
+  · arm-tegra-seam (slot 0) 49.2s rc=0
+  · arm-tegra-orinclick (slot 0) 45.1s rc=0
+  · arm-tegra-conwin (slot 0) 49.1s rc=0
+  · arm-tegra-render (slot 0) 50.3s rc=0
+  · arm-tegra-selfup (slot 0) 27.4s rc=0
+  · arm-tegra-orinwdt (slot 0) 27.2s rc=0
+  · arm-tegra-orinrx (slot 0) 27.3s rc=0
+  · arm-tegra-tcuprobe (slot 0) 27.1s rc=0
+  · arm-tegra-tcurx (slot 0) 27.1s rc=0
+  · arm-tegra-bsptick (slot 0) 24.7s rc=0
+  · arm-tegra-conwin-tenant (slot 0) 46.4s rc=0
+  · arm-tegra-tenant (slot 0) 43.9s rc=0
+  · arm-tegra-conwin-tenant-input (slot 0) 52.0s rc=0
+  · arm-tegra-bsprun (slot 0) 29.9s rc=0
+  · arm-tegra-bsprun-el0 (slot 0) 46.7s rc=0
+  · arm-tegra-supstate (slot 0) 27.1s rc=0
+  · arm-tegra-supstate-el0 (slot 0) 48.5s rc=0
+  · arm-tegra-supstate-el0-click (slot 0) 47.3s rc=0
+  · arm-tegra-supstate-el0-desk (slot 0) 49.4s rc=0
+  · arm-tegra-ga10bprobe1 (slot 0) 27.1s rc=0
+  · arm-tegra-ga10bprobe2 (slot 0) 27.1s rc=0
+  · arm-tegra-ga10bprobe3 (slot 0) 27.1s rc=0
+  · arm-tegra-ga10bprobe3b (slot 0) 27.0s rc=0
+  · arm-tegra-ga10bprobe4a (slot 0) 27.0s rc=0
+  · arm-tegra-ga10bprobe4b (slot 0) 27.2s rc=0
+  · arm-tegra-ga10bprobe4c (slot 0) 27.0s rc=0
+  · arm-tegra-ga10bprobe4d (slot 0) 27.0s rc=0
+  · arm-tegra-ga10bprobe4e (slot 0) 27.2s rc=0
+  · arm-tegra-ga10bprobe4f (slot 0) 26.9s rc=0
+  · arm-ga10bprobe5 (slot 0) 26.2s rc=0
+  · arm-tegra-ga10bprobe5a (slot 0) 27.0s rc=0
+  · arm-tegra-ga10bprobe5e (slot 0) 27.2s rc=0
+  · arm-tegra-ga10bprobe5b (slot 0) 27.0s rc=0
+  · arm-tegra-ga10bprobe5d (slot 0) 27.3s rc=0
+  · arm-tegra-ga10bprobe5s (slot 0) 27.2s rc=0
+  · arm-tegra-ga10bprobe5m (slot 0) 27.1s rc=0
+  · arm-tegra-ga10bprobe5g (slot 0) 27.3s rc=0
+  · arm-tegra-ladder (slot 0) 49.0s rc=0
+  · arm-tegra-furn (slot 0) 48.8s rc=0
+  · arm-tegra-fbconpar (slot 0) 27.1s rc=0
+  · arm-tegra-fbconpar-cross (slot 0) 46.8s rc=0
+  · arm-desk-noel0 (slot 0) 46.1s rc=0
+  · arm-virt-el0 (slot 0) 46.5s rc=0
+  · arm-virt-apps-min (slot 0) 51.5s rc=0
+  · arm-virt-apps-nosd (slot 0) 50.7s rc=0
+  · arm-virt-net6 (slot 0) 46.8s rc=0
+  · arm-virt-net6-ring3 (slot 0) 44.4s rc=0
+  · arm-virt-sntp6 (slot 0) 48.1s rc=0
+  · arm-virt-tick (slot 0) 44.2s rc=0
+  · arm-tegra-furn-vpar-smpmark (slot 0) 49.1s rc=0
+  · arm-tegra-supstate-el0-smpmark (slot 0) 45.2s rc=0
+  · arm-tegra-el0-jd1dc (slot 0) 45.6s rc=0
+  · arm-tegra-sdmmcwrite (slot 0) 27.0s rc=0
+  · arm-tegra-sdwrite (slot 0) 26.7s rc=0
+  · arm-tegra-sdwritefx (slot 0) 27.1s rc=0
+  · arm-virt-sdwrite (slot 0) 26.4s rc=0
+  · x86-sdw-ro (slot 0) 46.5s rc=0
+  · arm-tegra-sdw-ro (slot 0) 26.8s rc=0
+  · arm-pi-sdw-ro (slot 0) 50.3s rc=0
+  · arm-tegra-bsprun-nowitness (slot 0) 26.4s rc=0
+  · arm-tegra-bsprun-el0-nowitness (slot 0) 44.6s rc=0
+  · arm-pi-nowitness (slot 0) 48.4s rc=0
+  · arm-net5-virt (slot 0) 26.6s rc=0
+  · x86-nousblun (slot 0) 45.0s rc=0
+  · x86-all-nowitness (slot 0) 50.6s rc=0
+  · arm-tegra-image (slot 0) 49.6s rc=0
+  · arm-pi-image (slot 0) 50.2s rc=0
+  · x86-image (slot 0) 48.8s rc=0
+  · arm-tegra-image-supstate (slot 0) 49.8s rc=0
+  · x86-zenbook-image (slot 0) 56.5s rc=0
+  · x86-mix-0 (slot 0) 56.2s rc=0
+  · x86-mix-1 (slot 0) 56.9s rc=0
+  · x86-mix-2 (slot 0) 57.5s rc=0
+  · x86-mix-3 (slot 0) 56.4s rc=0
+  · x86-mix-4 (slot 0) 50.6s rc=0
+  · x86-mix-5 (slot 0) 55.9s rc=0
+  · x86-mix-6 (slot 0) 50.3s rc=0
+  · x86-mix-7 (slot 0) 55.5s rc=0
+  · x86-mix-8 (slot 0) 50.2s rc=0
+  · x86-mix-9 (slot 0) 46.2s rc=0
+
+-- verdict lines --
+✅ EL0 user blob: 51 bytes
+✅ x86_64 OK
+✅ aarch64 OK
+✅ bootloader OK
+✅ knob→leg coverage OK (every aarch64-qualified feature is named by a leg; known holes allowlisted with owners)
+✅ knob→builder wiring OK (every x86-leg-named knob is read by the media builder)
+✅ knob-parity OK (every default-on arroyo feature is pushed by the x86 media builder)
+✅ kernel cfg coverage OK (98 legs)
+✅ userspace x86_64 OK (15 crates)
+✅ userspace aarch64 OK (11 crates)
+✅ midden_core tests OK
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+
+-- red gates, each with its own lines --
+GATE-HOSTTESTS (inherited: network download):
+curl: (22) The requested URL returned error: 429
+curl: (22) The requested URL returned error: 429
+thread 'flac_in_mp4_and_matroska_is_exact' (1738972) panicked at libs/gneiss_pal/tests/audio_track.rs:65:13:
+sfx.flac: download from https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.flac failed, curl exit Some(22)
+thread 'mp3_in_mp4_with_the_lame_edit_equals_the_file_decode' (1738973) panicked at libs/gneiss_pal/tests/audio_track.rs:65:13:
+sfx.mp3: download from https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.mp3 failed, curl exit Some(22)
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.80s
+  ❌ a root-workspace host test suite FAILED
+GATE-FAMILY (inherited):
+GATE-FAMILY FAILED — a platform-split symbol family changed.
+
+@@ -1,4 +1,7 @@
++current	2	current pi_current
+ fault_handler	2	aarch64_fault_handler tegra_fault_handler
+ on_block	2	on_block pi_on_block
++release	2	pi_release release
+ render_service	3	orin_render_service render_service x86_render_service
+ run_bsp	2	run_bsp run_bsp_tegra
++sample	2	sample sample_x86
+
+A "+" line is a family that GREW or APPEARED: one more per-platform copy of a job that
+GATE-ROOTS (inherited: crates/user-linux-rust):
+GATE-ROOTS FAILED — binary target(s) that no leg of `./arroyo check` names: crates/user-linux-rust
+status, deps (inherited):
+gate=status rc=1 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 24 failing
+GATES: 25 run 23 green -> FAIL  (logs: target/gates/)

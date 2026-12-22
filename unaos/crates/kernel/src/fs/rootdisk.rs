@@ -263,12 +263,14 @@ impl Programs {
     /// callers spell the staged upper-case 8.3 names, and a FAT `APPS/` answers either way).
     pub fn find_app(&self, name: &str) -> Result<AppEnt, ()> {
         let exact = alloc::format!("{}/{}", APPS_POINT, name);
-        let path = if self.mt.stat(&exact).is_ok() {
-            exact
-        } else {
-            let rows = self.mt.read_dir(APPS_POINT).map_err(|_| ())?;
-            let hit = rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)).ok_or(())?;
-            alloc::format!("{}/{}", APPS_POINT, hit.name)
+        let path = match self.mt.stat(&exact) { // BUSYLEFT (SR10242): only an ABSENT exact name falls to the case-blind scan (a failed stat could pick another spelling)
+            Ok(_) => exact,
+            Err(crate::fs::vfs::VfsError::NoSuchPath) => {
+                let rows = self.mt.read_dir(APPS_POINT).map_err(|_| ())?;
+                let hit = rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)).ok_or(())?;
+                alloc::format!("{}/{}", APPS_POINT, hit.name)
+            }
+            Err(_) => return Err(()),
         };
         let st = self.mt.stat(&path).map_err(|_| ())?;
         Ok(AppEnt { size: st.size.min(u32::MAX as u64) as u32, is_dir: matches!(st.kind, NodeKind::Dir), path })

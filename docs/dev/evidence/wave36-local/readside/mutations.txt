@@ -1,0 +1,110 @@
+READSIDE (SR10244) host mutations, each applied alone to the tip in a throwaway worktree, run, restored (gen/mut.py).
+
+busyjoin M1: unaos/libs/fs/wholefile_core/src/lib.rs
+  - return Err(Refusal::Long { at, asked: want, got: n });
+        }
+        got += n;
+  + return Err(Refusal::Long { at, asked: want, got: n });
+        }
+        got += n;
+        if n < want { break; } // MUTATION: a short answer taken as
+  cargo test -p wholefile_core: rc=101
+  test tests::oversize_found_by_one_probe_never_a_cut_ok ... FAILED
+  test tests::stat_floor_short_is_refused_and_growth_is_read ... FAILED
+  test tests::unknown_size_error_mid_file_is_a_refusal ... FAILED
+  test tests::small_answers_are_continued_never_the_end ... FAILED
+  test result: FAILED. 27 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+busyjoin M2: unaos/libs/fs/wholefile_core/src/lib.rs
+  - if let Some(s) = size.known() {
+        if (v.len() as u64) < s {
+  + if let Some(s) = size.known().filter(|_| false) {
+        if (v.len() as u64) < s {
+  cargo test -p wholefile_core: rc=101
+  test tests::a_file_shorter_than_declared_is_short ... FAILED
+  test tests::short_read_is_never_end_of_file ... FAILED
+  test tests::stat_floor_short_is_refused_and_growth_is_read ... FAILED
+  test result: FAILED. 28 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+busyjoin M3: unaos/libs/fs/wholefile_core/src/lib.rs
+  - Some(_) if n >= max => return Err(Refusal::TooBig { size: n as u64 + 1, max }),
+  + Some(_) if n >= max => break,
+  cargo test -p wholefile_core: rc=101
+  test tests::oversize_found_by_one_probe_never_a_cut_ok ... FAILED
+  test result: FAILED. 30 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+busyjoin M4: unaos/libs/fs/wholefile_core/src/lib.rs
+  - let Some(now) = now_ms() else { break };
+  + let now = now_ms().unwrap_or(t0);
+  cargo test -p wholefile_core: rc=101
+  test tests::no_clock_no_retry_and_a_clock_lost_mid_loop_stops ... FAILED
+  test result: FAILED. 30 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+busyjoin M7b: unaos/libs/sys/vein_ring3/src/files.rs
+  - pub fn read_whole_from<S: wf::ReadAt<Err = i64> + ?Sized>(src: &mut S, max: usize, hint: Option<u64>) -> Result<Vec<u8>, i64> {
+    let mut v: Vec<u8>
+  + pub fn read_whole_from<S: wf::ReadAt<Err = i64> + ?Sized>(src: &mut S, max: usize, hint: Option<u64>) -> Result<Vec<u8>, i64> {
+    let mut src = Retr
+  cargo test -p vein_ring3: rc=101
+  test files::tests::a_kernel_retried_verb_is_asked_once ... FAILED
+  test files::tests::a_verb_the_kernel_does_not_retry_is_retried_on_ring_threes_budget ... FAILED
+  test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+busyjoin M8: unaos/libs/fs/trash_core/src/lib.rs
+  - fs.read_file(&index_path(home)).map_err(|why| format!("trash index unreadable: {why}"))?.unwrap_or_default()
+  + fs.read_file(&index_path(home)).ok().flatten().unwrap_or_default()
+  cargo test -p trash_core: rc=101
+  test restore_with_an_unreadable_index_says_so ... FAILED
+  test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+busyaccounts M1: unaos/libs/fs/wholefile_core/src/deferred.rs
+  - if now.saturating_sub(t0) >= self.budget.ms || self.tries > self.budget.tries {
+  + if false {
+  cargo test -p wholefile_core: rc=101
+  test deferred::tests::a_later_busy_never_re_arms_the_spent_budget ... FAILED
+  test deferred::tests::busy_past_the_budget_is_unreadable_and_paced ... FAILED
+  test deferred::tests::recovery_resets_everything ... FAILED
+  test deferred::tests::the_try_cap_ends_the_wait_too ... FAILED
+  test deferred::tests::wall_only_budget_for_a_pauseless_caller ... FAILED
+  test result: FAILED. 26 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+busyaccounts M2: unaos/libs/fs/wholefile_core/src/deferred.rs
+  - Outcome::Ok => {
+                *self = Deferred::new(self.budget, self.cadence_ms);
+                Phase::Known
+            }
+            Outcome::
+  + Outcome::Ok => {
+                Phase::Known
+            }
+            Outcome::Error => self.spent(now),
+            Outcome::Busy => {
+  cargo test -p wholefile_core: rc=101
+  test deferred::tests::recovery_resets_everything ... FAILED
+  test result: FAILED. 30 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+busyleft 1: unaos/libs/fs/trash_core/src/lib.rs
+  - match fs.stat(home)? {
+  + match fs.stat(home).ok().flatten() {
+  cargo test -p trash_core: rc=101
+  test unreadable_stat_attr_query_are_never_absent ... FAILED
+  test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+busyleft 2: unaos/libs/fs/unafs/src/adapter.rs
+  - adapter.read_block(0, &mut buf).map_err(|e| PartError::Device(storage_to_sector(e)))?;
+  + if adapter.read_block(0, &mut buf).is_err() { continue; }
+  cargo test -p unafs: rc=101
+  test locate_refuses_an_unreadable_partition ... FAILED
+  test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tree after all restores (git status --short): clean
+
+readside R1 (this re-cut's own fix): handlers/matrix/src/trash.rs, `FileSystemError::RootMissing | ` removed from the
+three Vault classifiers (stat, get_attr, read_file), i.e. the source branches' form
+  cargo test -p matrix --lib: rc=101
+  test trash::tests::trash_query_rename_restore_empty ... FAILED
+  test trash::tests::refusals ... FAILED
+  test result: FAILED. 20 passed; 2 failed (restored; git status clean)
+Not applicable: busyjoin M5, M6, M9 (the save rule, left out); busyjoin M7 (not host-reachable, as recorded); the 8
+busyapps mutations of the pre-join files.rs (that reader was replaced by the wholefile_core one; its rules are M1..M4).
+busykernel m1 (the VFS retry removed) is a QEMU mutation: see run-m1.

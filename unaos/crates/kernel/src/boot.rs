@@ -77,7 +77,7 @@ pub fn phase() -> Phase {
             return Phase::Setter;
         }
         match users::boot_stage() {
-            users::BootStage::Installer => Phase::Setter,
+            users::BootStage::Installer | users::BootStage::Unreadable => Phase::Setter, // BUSYACCOUNTS (SR10241): the safe stage is not the Desktop
             users::BootStage::Desktop => {
                 if users::boot2_resolved() {
                     Phase::LoginScreen

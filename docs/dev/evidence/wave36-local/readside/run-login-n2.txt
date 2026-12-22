@@ -1,0 +1,31 @@
+READSIDE (SR10244) capture login-n2 — login lane, no injection, TIP 81139ca21, fresh card
+command: env: UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD 81139ca211a4892fb4ee89fac90ef7237cda3786; git status --short lines: 0
+fresh card: target/sdcard.img removed before the run
+load and other QEMU at start, then the end:
+  Wed Dec  2 13:21:48 UTC 2026
+   06:21:48 up 1 day, 11:46,  1 user,  load average: 2.61, 3.56, 3.63
+  qemu at start:
+  Wed Dec  2 13:28:44 UTC 2026
+   06:28:44 up 1 day, 11:53,  1 user,  load average: 8.28, 9.61, 6.54
+arroyo: rc=1
+sidecar (/home/pmes/src/github.com/pmes/exec/scratch/readside/runs/serial-login-n2.log.run):
+  mode=full
+  wall=300.7
+  cap=300
+  spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+  sha=81139ca2
+  completion=complete
+  complete_line=3094
+  log_bytes=395067
+  log_sha256=e6d51bca73df75878bdd8c415a48a7eeb42911e9211a99b83cfe75ee66526790
+lines in capture: 4111
+awk lines (index() on: [acctbusy] :: ACCTBUSY: accounts :: FIRSTBOOT: :: BUSYREAD: busyread permits [vfs] busy [users] load [users] seat stage-resolve sub=published PANIC stack overflow), in order:
+[users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=13992384
+[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+:: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+:: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+[users] stage-resolve sub=published why=store-has-users at_ms=29472
+:: BUSYREAD: -> SKIP reason=no-root ::
+[vfs] busyread permits_free=16 (BUSYACCOUNTS: every permit given back after the span)
+:: BOT: park rollup accounts=0 parked=0 refused=0 backoff_refused=0 pass_refused=0 aborts=0 capped=3614 yields=0 pump_refused=0 anon=0 ladder_max=6 surrender_max=2 cycle_max_ms=45000 dead_max=8 pass_ms=10000 pass_pump_ms=2000 reprobes=0 dead_forgiven=0 reprobe_ms=60000 result=CENSUS ::

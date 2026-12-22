@@ -43,4 +43,9 @@ dependencies = [
  "tls_core",
  "una-abi",
  "vein_core",
+ "wholefile_core",
 ]
+
+[[package]]
+name = "wholefile_core"
+version = "0.1.0"

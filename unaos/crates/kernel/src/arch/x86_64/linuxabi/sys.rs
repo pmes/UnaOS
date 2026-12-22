@@ -169,7 +169,9 @@ pub fn again(e: &crate::fs::vfs::VfsError, t0: u64) -> bool {
     true
 }
 
-/// One VFS call, repeated while the volume is busy, at most [`BUSY_WAIT_MS`]. Syscall context only (it yields).
+/// One VFS call, repeated while the volume is busy, at most [`BUSY_WAIT_MS`]. THE ONE-WAIT RULE (fs/vfs.rs, SR10256): a busy
+/// DEVICE is waited for by the block layer's park, inside the call; this deadline runs from before the first ask, so it
+/// holds that park too. What it adds is a volume that is not bound yet, which no park covers. Syscall context only (it yields).
 pub fn vfs<T>(mut f: impl FnMut(&crate::fs::vfs::MountTable) -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
     let t0 = crate::arch::ms();
     loop {
@@ -295,6 +297,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     };
     let acc = flags & 3;
     let want_write = acc != 0 || flags & O_TRUNC != 0;
+    let _park = (want_write || flags & O_CREAT != 0).then(crate::drivers::block::ParkScope::open); // READSIDE10: this open may change the volume
     let fl = (flags as u32) & (fd::O_NONBLOCK | O_APPEND);
     let cloexec = flags & O_CLOEXEC != 0;
     match stat_full(&full, &p.principal) {
@@ -483,6 +486,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
             if !*write {
                 return -EBADF;
             }
+            let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
             let at = if append {
                 match obj_size(pin) {
                     Ok(n) => n as usize,
@@ -808,10 +812,17 @@ fn do_access(p: &LinuxProc, dirfd: i64, path_va: u64, mode: u64) -> i64 {
     if let Err(e) = stat_full(&full, &p.principal) {
         return e;
     }
-    if mode & 2 != 0 && !crate::fs::pathauth::may_write_at(&crate::fs::bootdisk::live_table(), &full, &p.principal, crate::fs::pathauth::Intent::Object) {
-        return -EACCES; // PATHAUTH2 (SR10257)
+    if mode & 2 != 0 {
+        if let Err(e) = may_write(&full, &p.principal, crate::fs::pathauth::Intent::Object) {
+            return e; // PATHAUTH2 (SR10257)
+        }
     }
     0
+}
+
+/// Does the program's person hold WRITE there? `-EACCES`, or `-EAGAIN` for a volume that stayed busy (never a refusal).
+fn may_write(full: &str, who: &str, intent: crate::fs::pathauth::Intent) -> Result<(), i64> {
+    vfs(|mt| crate::fs::pathauth::may_write(mt, full, who, intent)).map_err(|e| errno(e, -EACCES))
 }
 
 fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
@@ -825,9 +836,9 @@ fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
 /// `mkdir` of the absolute `full` as `who` (the witness's `mkdir-exists-eexist` leg asks it directly).
 pub fn mkdir_as(full: &str, who: &str) -> i64 {
     use crate::fs::vfs::NodeKind;
-    let mt = crate::fs::bootdisk::live_table();
-    if !crate::fs::pathauth::may_write_at(&mt, full, who, crate::fs::pathauth::Intent::Create) {
-        return -EACCES; // PATHAUTH2 (SR10257): authorized first, as the person
+    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+    if let Err(e) = may_write(full, who, crate::fs::pathauth::Intent::Create) {
+        return e; // PATHAUTH2 (SR10257): authorized first, as the person
     }
     match stat_full(full, who) {
         Ok(_) => return -EEXIST,
@@ -846,8 +857,9 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
         Err(e) => return e,
     };
     let who = p.principal.clone();
-    if !crate::fs::pathauth::may_write_at(&crate::fs::bootdisk::live_table(), &full, &who, crate::fs::pathauth::Intent::Object) {
-        return -EACCES; // PATHAUTH2 (SR10257)
+    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+    if let Err(e) = may_write(&full, &who, crate::fs::pathauth::Intent::Object) {
+        return e; // PATHAUTH2 (SR10257)
     }
     let (dir, _) = match stat_full(&full, &p.principal) {
         Ok(v) => v,
@@ -869,9 +881,9 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
         (Ok(f), Ok(t)) => (f, t),
         (Err(e), _) | (_, Err(e)) => return e,
     };
-    let mt = crate::fs::bootdisk::live_table();
-    if !crate::fs::pathauth::may_write_at(&mt, &f, &who, crate::fs::pathauth::Intent::Object) || !crate::fs::pathauth::may_write_at(&mt, &t, &who, crate::fs::pathauth::Intent::Create) {
-        return -EACCES; // PATHAUTH2 (SR10257)
+    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+    if let Err(e) = may_write(&f, &who, crate::fs::pathauth::Intent::Object).and_then(|()| may_write(&t, &who, crate::fs::pathauth::Intent::Create)) {
+        return e; // PATHAUTH2 (SR10257)
     }
     if let Err(e) = stat_full(&f, &p.principal) {
         return e;

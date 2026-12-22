@@ -1,0 +1,60 @@
+READSIDE (SR10244) capture inst-b2 — installdemo lane on the BASE d63dae472
+command: env: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 ./arroyo test 600
+tree: HEAD d63dae472b97ae8c0bd284df2a1fbd25bbaabf61; git status --short lines: 0
+load and other QEMU at start, then the end:
+  Wed Dec  2 11:33:19 UTC 2026
+   04:33:19 up 1 day,  9:57,  1 user,  load average: 4.87, 4.14, 3.37
+  qemu at start:
+  Wed Dec  2 11:44:00 UTC 2026
+   04:44:00 up 1 day, 10:08,  1 user,  load average: 5.48, 4.17, 3.62
+arroyo: rc=1
+sidecar (/home/pmes/src/github.com/pmes/exec/scratch/readside/runs/serial-inst-b2.log.run):
+  mode=full
+  wall=630.5
+  cap=600
+  spec=/home/pmes/src/github.com/pmes/exec/readside-base/unaos/scripts/specs/x86-test.spec
+  sha=d63dae47
+  completion=truncated
+  complete_line=-
+  log_bytes=462185
+  log_sha256=438ebfe696b8aa69e0e9bd1c6dccfec7aa2bde0a1962177990dc08c77652a537
+lines in capture: 4537
+awk lines (index() on: STOR1-MV: STOR2-MV: 100%*(stor PANIC stack overflow), in order:
+:: STOR1-MV: rename — SYS_RENAME(src_name, dst_name), the ABI matched from the Pi's bus `mv` (two names, owner-only, create-new-only) so one program is written once for both arches ::
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,322,401880,13718398,1644,60244] q=[0,0,0,1,0,0] steal=1/1263209 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,342,403323,13718398,1664,75249] q=[0,0,0,1,0,0] steal=1/1283227 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[0,362,404762,13718398,1684,90254] q=[0,0,0,1,0,0] steal=1/1303247 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[0,382,406209,13718398,1704,105259] q=[0,0,0,1,0,0] steal=1/1323266 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=94% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,402,407655,13718398,1724,120264] q=[0,0,0,1,0,0] steal=1/1343284 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,422,409102,13718398,1744,135272] q=[0,0,0,1,0,0] steal=1/1363305 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,442,410546,13718398,1764,150277] q=[0,0,0,1,0,0] steal=1/1383324 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[0,462,411985,13718398,1784,165282] q=[0,0,0,1,0,0] steal=1/1403343 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,482,413434,13718398,1804,180287] q=[0,0,0,1,0,0] steal=1/1423362 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,502,414884,13718398,1824,195292] q=[0,0,0,1,0,0] steal=1/1443381 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[0,522,416332,13718398,1844,210294] q=[0,0,0,1,0,0] steal=1/1463398 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,543,417852,13718398,1865,226037] q=[0,0,0,1,0,0] steal=1/1484411 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[0,563,419299,13718398,1885,241042] q=[0,0,0,1,0,0] steal=1/1504430 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[0,583,420743,13718398,1905,256047] q=[0,0,0,1,0,0] steal=1/1524449 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,603,422178,13718398,1925,271052] q=[0,0,0,1,0,0] steal=1/1544467 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,623,423624,13718398,1945,286057] q=[0,0,0,1,0,0] steal=1/1564487 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,643,425071,13718398,1965,301062] q=[0,0,0,1,0,0] steal=1/1584506 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,663,426519,13718398,1985,316064] q=[0,0,0,1,0,0] steal=1/1604523 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,683,427967,13718398,2005,331069] q=[0,0,0,1,0,0] steal=1/1624543 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[0,703,429414,13718398,2025,346074] q=[0,0,0,1,0,0] steal=1/1644561 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[0,723,430856,13718398,2045,361078] q=[0,0,0,1,0,0] steal=1/1664580 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,743,432301,13718398,2065,376083] q=[0,0,0,1,0,0] steal=1/1684599 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[0,763,433749,13718398,2085,391088] q=[0,0,0,1,0,0] steal=1/1704618 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=100% sw=[0,785,435224,13718398,2105,1290517] q=[0,0,0,2,0,0] steal=1/1720172 asgen=179/100
+[schedx86] load c0=0% c1=5% c2=95% c3=100%*(stor1-mv) c4=0% c5=100% sw=[0,817,436663,13718398,2125,3449752] q=[0,0,0,2,0,0] steal=1/1735248 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=100% sw=[0,843,438113,13718398,2146,5637960] q=[0,0,0,2,0,0] steal=1/1750323 asgen=179/100
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=100% sw=[0,875,439568,13718398,2166,6976384] q=[0,0,0,2,0,0] steal=1/1765485 asgen=179/100
+[schedx86] load c0=0% c1=1% c2=95% c3=100%*(stor1-mv) c4=0% c5=100% sw=[2,907,441069,13718398,2187,7034597] q=[0,0,0,3,0,0] steal=1/1782283 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[2,927,442452,13718398,2207,7045952] q=[0,0,0,3,0,0] steal=1/1800837 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[2,947,443810,13718398,2227,7060943] q=[0,0,0,3,0,0] steal=1/1820847 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=94% c3=100%*(stor1-mv) c4=0% c5=0% sw=[2,967,445224,13718398,2247,7075943] q=[0,0,0,3,0,0] steal=1/1840866 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=94% c3=100%*(stor1-mv) c4=0% c5=0% sw=[2,987,446599,13718398,2267,7090943] q=[0,0,0,3,0,0] steal=1/1860885 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=0% sw=[2,1007,447949,13718398,2287,7105943] q=[0,0,0,3,0,0] steal=1/1880903 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[2,1027,449344,13718398,2307,7120943] q=[0,0,0,3,0,0] steal=1/1900920 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[2,1047,450739,13718398,2327,7135943] q=[0,0,0,3,0,0] steal=1/1920937 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=95% c3=100%*(stor1-mv) c4=0% c5=1% sw=[2,1067,452108,13718398,2347,7150940] q=[0,0,1,3,0,0] steal=1/1940954 asgen=235/132
+[schedx86] load c0=0% c1=0% c2=94% c3=100%*(stor1-mv) c4=0% c5=1% sw=[2,1087,453499,13718398,2367,7165940] q=[0,0,0,3,0,0] steal=1/1960973 asgen=235/132

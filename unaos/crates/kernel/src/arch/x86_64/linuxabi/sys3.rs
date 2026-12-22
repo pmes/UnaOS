@@ -217,6 +217,7 @@ fn set_len(pin: &crate::fs::openobj::Pin, len: u64, cur: &mut Vec<u8>) -> i64 {
     if len > MAX_FILE {
         return -EFBIG;
     }
+    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
     match sys::pin(|| crate::fs::openobj::truncate_obj(pin, len)) {
         Ok(()) => {}
         Err(VfsError::Denied) => return -EACCES, // PATHAUTH2 (SR10257): the volume refused the person

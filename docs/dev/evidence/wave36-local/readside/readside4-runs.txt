@@ -1,0 +1,632 @@
+READSIDE4 (LEDGER SR10256, round 4) — the QEMU captures, x86 only. aarch64: compile-checked only (`./arroyo check`); no
+aarch64 boot was run, and nothing aarch64 is shown here (NoRootPass, the machine's own wall, Restart on the Pi).
+Every run: one lane at a time from this session, each behind a gate that waited for no qemu-system of any seat and >= 6 GB
+available (other seats' QEMUs and builds ran between my lanes: the load is printed in each section). Serial logs read
+with awk index(). Each lane states two things separately: the seat marker (the line the lane exists to show) and arroyo's
+completion (sidecar `completion=`). A capture that did not reach its completion line is not counted as a pass, whatever
+its marker says.
+Tips: d05571324 (Restart commit) for L1a L1b L2 D Z1 Z2 ACCTR ACCTS TB; d61340942 (the arroyo Restart done-marker) for D2 LW2
+ACCTR2. Base: d63dae472 (worktree scratch/readside3/base) for L1base1 L1base2. Every tip [seat] trace that was committed
+(traces/x86-*.txt, bbf8f18f6) replays on the host with the same outputs (every_captured_qemu_trace_replays, 10 files).
+
+SUMMARY (what a person sees; seat marker; completion)
+  L1a, L1b  d05571324 login lane, fresh card: the first-user form, on the GLOBAL boot volume (the root the kernel bound at
+            ~27-29 s; o=F/0); marker 1/1; completion=complete (spec rc=1: the FAIL set below).
+  L1base1/2 d63dae472 the same lane on the base: the store pinned on the CARD before any root was known, the fixture's
+            adduser landed, login screen users=1; installer marker 0 (base never shows the form); completion=complete.
+  L2        d05571324 UNAOS_ACCTBUSY=fat:35000: "The disk is busy." with the three controls painted (n=3, focus=retry),
+            closed by itself when the store read, then the first-user form; :: ACCTBUSY: ... desktop_while=0
+            first_user_while=0 past_wall=1 recovered=1 -> PASS; completion=complete.
+  D         d05571324 NOT EVIDENCE of its subject: the builder keeps an existing target/sdcard.img under UNAOS_SDCARD_BLANK
+            (builder/src/main.rs:2421, it still prints "left BLANK"), so the card carried the FAT the earlier lanes staged
+            and the seat put the first-user form on it. Rerun as D2.
+  D2        d61340942 sdcard.img removed first; blank card, zeroed stick: root-pass NONE, every rung NoVolume/NoDevice,
+            "[users] no accounts store on any disk", FIRSTBOOT stage=desktop (R77); marker 1; completion=truncated at
+            300 s (the desktop path; READSIDE3's D was truncated the same way) — marker observed, not a pass.
+  LW2       d61340942 blank card; stick = a copy of L1base2's card (USERS.DAT holding one user): the seat read users=1
+            on the stick (o=I/0, pinned via=global), FIRSTBOOT stage=login-screen users=1 -> coherent, the login screen
+            opened as boot 2's session. The :: LOGINWINDOW: line itself reads users=0 -> FAIL: `tests loginwindow` is
+            registered (and, under tests-at-boot, run) once, at the first screen open (~3 s), long before the seat
+            publishes (~35 s at the tip). UNSHOWN: a LOGINWINDOW line with users>0 at the tip. completion=truncated.
+  Z1        d05571324 test-zenbook: native root, the first-user form (o=F/n); marker [keyboot] root keyed 1;
+            completion=truncated (the zenbook lane's COMPLETE line never prints, on base too: READSIDE3 Z1/Z1base/Z2).
+  Z2        d05571324 test-zenbook BOOT2: the keyed root unlocked by password, seat users=1 from native, the boot-2
+            login screen; "login ok" 0 (as in READSIDE3); completion=truncated.
+  ACCTR     d05571324 test-zenbook ACCT=1: busy screen, controls painted n=3; Return -> "[seat] retry",
+            "retry via=key -> asked again"; Tab+Return -> "restart via=key (... power::reboot)", "[pwrreboot] FADT
+            RESET_REG ... 0xcf9 value=0xf — writing", and the machine booted again (the screen re-opened 10 s later).
+            Lane marker "[pwrreboot] reboot verb invoked" = 0: that line is bootlog_println (the ring) and never reaches
+            serial before the reset — the marker was wrong, fixed in d61340942. completion=truncated.
+  ACCTR2    d61340942 the same under the fixed marker: the typist saw "retry via=key" at +12.9 s and "restart via=key" at
+            +17.1 s; FADT reset written; the screen re-opened on the next boot. marker 1; completion=truncated.
+  ACCTS     d05571324 test-zenbook ACCT=shutdown: busy screen, Tab Tab Return -> "shutdown via=key (... power::shutdown)",
+            "[pwrshutoff] x86 mechanism: ACPI S5", ":: ACPI: S5 poweroff ..." is the last serial line; QEMU stayed up to the
+            201 s wall, so completion=truncated. marker 1.
+  TB        d05571324 `./arroyo twoboot`: FAIL. Boot 1's root is the internal AHCI boot FAT (ahci5, read-only, R99) with
+            no UnaFS volume, so the seat opened Unreadable(NoSystemVolume) — "This disk has no UnaOS system volume to
+            keep accounts on." — at 4.6 s (design table row 9) instead of the first-user form; the typist saw no form,
+            boot 2 did not run. Earlier twoboot runs (run-twoboot*.txt, before the seat machine) put the store on the card
+            while the root was on the internal disk. THIS IS A BEHAVIOUR CHANGE: twoboot's image no longer reaches the
+            form. Not resolved here (QUEUE).
+
+DIMIDLE / DHCPRENEW / STARFIELD, tip against base (the four L1 runs; the full FAIL tag sets are in the sections below)
+  FAIL tags only at the tip (both tip runs, neither base run): DIMIDLE, LOGINWINDOW.
+  DHCPRENEW: FAIL reason=no-reacquire in all four (tip and base) — not this branch's.
+  STARFIELD gen_ms against its 400 ms bound (load avg 1/5/15 min at lane start):
+    L1a 423 FAIL (1.19 1.86 1.61) · L1b 276 PASS (1.01 1.20 1.52) · L1base1 288 PASS (0.39 0.85 1.31) ·
+    L1base2 436 FAIL (1.25 1.73 1.90) · L2 413 FAIL · D2 349 PASS · LW2 506 FAIL (2.97 3.30 3.23)
+    One FAIL and one PASS on each side: not separable from load on these runs.
+  DIMIDLE: the FAIL follows the block stack's timing, not the tree. block:up at 29.3 / 27.1 s (tip) vs 43.5 / 45.9 s (base).
+    When the root binds early, `root_pass_fixture` (bootdisk.rs:2930, a 1200 ms spin on the device-service pass) runs
+    between DIMIDLE's injected wake (woke_at 33607) and the key's drain; the 1 s test threshold blanks the panel again
+    (blanked_at 34820 = woke + 1213 ms) and the key is swallowed while blanked -> FAIL. Every run here and in READSIDE3
+    with verdict=bound failed DIMIDLE (L1a, L1b, READSIDE3 L1pre); every one with verdict=none passed (L1base1/2,
+    READSIDE3 L1). UNSHOWN: the base with an early block stack (no base run here bound early).
+  LOGINWINDOW at L1: users=0 at the tip as in READSIDE3's L1 — the fixture's adduser/deluser run before storage is up
+    ("deluser REFUSED ... reason=storage-not-up"); see LW2 for the login screen with a user.
+
+The ACCTCTL headless fixture (login.rs acct_ctl_fixture, inside `tests notice`) did not run in any lane: `tests notice`
+registers only when the `tests` verb is typed (tests.rs:149), and no lane types it. The three controls are shown instead
+by ACCTR/ACCTR2/ACCTS with real keys through QMP.
+
+PER-LANE SECTIONS (generated by scratch/readside3/sections4.sh from runs4/<lane>.out and .serial.log; the FAIL tag sets of the four L1 runs follow the sections)
+
+== L1a
+lane=L1a marker=[login] installer: first-user form open
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 10:51:46 UTC 2026
+ 03:51:46 up 24 min,  1 user,  load average: 1.19, 1.86, 1.61
+⚡ test: the run REACHED its completion marker (serial.log line 3114); full wall 300.6s.
+arroyo: rc=1
+wall=300.6
+sha=d0557132
+completion=complete
+complete_line=3114
+log_sha256=b3443dcc3c025781e5e8c7506a72a085dfcd4a21b2691c2674d5aa63addbf3cc
+marker '[login] installer: first-user form open' lines: 1
+-- the seat's lines and the screens (awk index on the serial log):
+[pwrreboot] FADT RESET_REG discovered at boot: space=SystemIO addr=0xcf9 value=0xf — the reboot verb will write this
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: STARFIELD: gen_ms=423 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=119 -> FAIL ::
+:: LOGINWINDOW: users=0 avatars=0 attr=0 power_row=ok keys=FAIL sleep=armed -> FAIL ::
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: X86BIND: root=global:/KERNEL.ELF serial=0xacf5de2e by=content bootinfo=0xfabe1afd agrees=no mounts=6 layout=true -> PASS ::
+[users] store pinned via=global vol=0xacf5de2e0001e83e (STOREMOVE B530: chosen by the seat machine from the volume that read the image; every later save asks this rung and this volume)
+[users] load volume=el0-fat(rw) via=global src=none users=0 (fresh store) next_uid=16005979
+:: BOOTLOG: [   29274 ms] block:up ::
+[vfs] root-pass fixture n=1 held_ms=1200 at=33619ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+:: DIMIDLE: idle_min=10 blanked_at_ms=34820 woke_at_ms=33607 wake_key_swallowed=1 -> FAIL ::
+[seat] after-writes users=0 screen=FirstUser
+:: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+[login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+:: DHCPRENEW: first=0 renewed=1 changed=0 -> FAIL reason=no-reacquire ::
+
+== L1b
+lane=L1b marker=[login] installer: first-user form open
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 11:10:08 UTC 2026
+ 04:10:08 up 42 min,  1 user,  load average: 1.01, 1.20, 1.52
+⚡ test: the run REACHED its completion marker (serial.log line 3170); full wall 300.5s.
+arroyo: rc=1
+wall=300.5
+sha=d0557132
+completion=complete
+complete_line=3170
+log_sha256=0367bdb009e6b591e5380e892b5a6f265a2e1380c7465b03b57fdef128b6129d
+marker '[login] installer: first-user form open' lines: 1
+-- the seat's lines and the screens (awk index on the serial log):
+[pwrreboot] FADT RESET_REG discovered at boot: space=SystemIO addr=0xcf9 value=0xf — the reboot verb will write this
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: STARFIELD: gen_ms=276 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=79 -> PASS ::
+:: LOGINWINDOW: users=0 avatars=0 attr=0 power_row=ok keys=FAIL sleep=armed -> FAIL ::
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: X86BIND: root=global:/KERNEL.ELF serial=0xe989ceb9 by=content bootinfo=0xfabe1afd agrees=no mounts=6 layout=true -> PASS ::
+[users] store pinned via=global vol=0xe989ceb90001e83e (STOREMOVE B530: chosen by the seat machine from the volume that read the image; every later save asks this rung and this volume)
+[users] load volume=el0-fat(rw) via=global src=none users=0 (fresh store) next_uid=9410048
+:: BOOTLOG: [   27110 ms] block:up ::
+[vfs] root-pass fixture n=1 held_ms=1200 at=31375ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+:: DIMIDLE: idle_min=10 blanked_at_ms=32576 woke_at_ms=31366 wake_key_swallowed=1 -> FAIL ::
+[seat] after-writes users=0 screen=FirstUser
+:: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+[login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> FAIL reason=no-reacquire ::
+
+== L1base1
+lane=L1base1 marker=[login] installer: first-user form open
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD d63dae472b97ae8c0bd284df2a1fbd25bbaabf61; git status --short lines: 0
+Mon Dec 14 11:15:16 UTC 2026
+ 04:15:16 up 48 min,  1 user,  load average: 0.39, 0.85, 1.31
+⚡ test: the run REACHED its completion marker (serial.log line 3107); full wall 300.6s.
+arroyo: rc=1
+wall=300.6
+sha=d63dae47
+completion=complete
+complete_line=3107
+log_sha256=9641172ad31272e20ecfd1622665a3ee95488a850b1c7205520a944b25694ea1
+marker '[login] installer: first-user form open' lines: 0
+-- the seat's lines and the screens (awk index on the serial log):
+[pwrreboot] FADT RESET_REG discovered at boot: space=SystemIO addr=0xcf9 value=0xf — the reboot verb will write this
+[users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+[users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=115428
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: STARFIELD: gen_ms=288 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=183 -> PASS ::
+:: LOGINWINDOW: users=1 avatars=1 attr=0 power_row=ok keys=ok sleep=armed -> PASS ::
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+[login] installer: stage=login-screen (R86: the login dialog only; the desktop ignites at the first login)
+[login] boot 2: the login screen is the boot session (R64/R65/R77: root is not the assumed login; the desktop is built when a session opens)
+:: DHCPRENEW: first=0 renewed=1 changed=0 -> FAIL reason=no-reacquire ::
+[vfs] root-pass fixture n=1 held_ms=1200 at=42235ms verdict=none :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+:: DIMIDLE: idle_min=10 blanked_at_ms=43436 woke_at_ms=43438 wake_key_swallowed=1 -> PASS ::
+:: BOOTLOG: [   43520 ms] block:up ::
+:: X86BIND: root=global:/KERNEL.ELF serial=0x01596d76 by=content bootinfo=0xfabe1afd agrees=no mounts=6 layout=true -> PASS ::
+
+== L1base2
+lane=L1base2 marker=[login] installer: first-user form open
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD d63dae472b97ae8c0bd284df2a1fbd25bbaabf61; git status --short lines: 0
+Mon Dec 14 12:02:19 UTC 2026
+ 05:02:19 up  1:35,  1 user,  load average: 1.25, 1.73, 1.90
+⚡ test: the run REACHED its completion marker (serial.log line 3094); full wall 300.7s.
+arroyo: rc=1
+wall=300.7
+sha=d63dae47
+completion=complete
+complete_line=3094
+log_sha256=a7a45d2fc481551c02e7f37f33e1c2cde0ddd4f7b06cb296ab1d4bc20d334845
+marker '[login] installer: first-user form open' lines: 0
+-- the seat's lines and the screens (awk index on the serial log):
+[pwrreboot] FADT RESET_REG discovered at boot: space=SystemIO addr=0xcf9 value=0xf — the reboot verb will write this
+[users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+[users] load volume=el0-fat(rw) via=sdhc src=dat users=1 seq=2 ver=2 next_uid=115429 legacy_rows=0
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: STARFIELD: gen_ms=436 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=111 -> FAIL ::
+:: LOGINWINDOW: users=1 avatars=1 attr=0 power_row=ok keys=ok sleep=armed -> PASS ::
+:: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+[login] installer: stage=login-screen (R86: the login dialog only; the desktop ignites at the first login)
+[login] boot 2: the login screen is the boot session (R64/R65/R77: root is not the assumed login; the desktop is built when a session opens)
+:: DHCPRENEW: first=0 renewed=2 changed=0 -> FAIL reason=no-reacquire ::
+[vfs] root-pass fixture n=1 held_ms=1200 at=44604ms verdict=none :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+:: DIMIDLE: idle_min=10 blanked_at_ms=45804 woke_at_ms=45807 wake_key_swallowed=1 -> PASS ::
+:: BOOTLOG: [   45890 ms] block:up ::
+:: X86BIND: root=global:/KERNEL.ELF serial=0xad5e9079 by=content bootinfo=0xfabe1afd agrees=no mounts=6 layout=true -> PASS ::
+
+== L2
+lane=L2 marker=:: ACCTBUSY:
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 UNAOS_ACCTBUSY=fat:35000 ./arroyo test 300
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 12:19:10 UTC 2026
+ 05:19:10 up  1:52,  1 user,  load average: 1.35, 1.35, 1.69
+⚡ test: the run REACHED its completion marker (serial.log line 3218); full wall 300.7s.
+arroyo: rc=1
+wall=300.7
+sha=d0557132
+completion=complete
+complete_line=3218
+log_sha256=fa489187846dff94767d436b104ffb67dfdf8bfd7c1fa352ee528c2ae4c5128f
+marker ':: ACCTBUSY:' lines: 1
+-- the seat's lines and the screens (awk index on the serial log):
+[pwrreboot] FADT RESET_REG discovered at boot: space=SystemIO addr=0xcf9 value=0xf — the reboot verb will write this
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: STARFIELD: gen_ms=413 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=117 -> FAIL ::
+:: LOGINWINDOW: users=0 avatars=0 attr=0 power_row=ok keys=FAIL sleep=armed -> FAIL ::
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: X86BIND: root=global:/KERNEL.ELF serial=0xf22ee322 by=content bootinfo=0xfabe1afd agrees=no mounts=6 layout=true -> PASS ::
+:: BOOTLOG: [   28675 ms] block:up ::
+[users] accounts UNREADABLE store=fat at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+:: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+[login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads)
+[vfs] root-pass fixture n=1 held_ms=1200 at=33095ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+:: DIMIDLE: idle_min=10 blanked_at_ms=34296 woke_at_ms=33043 wake_key_swallowed=1 -> FAIL ::
+[login] accounts screen closed (the store reads again)
+[users] store pinned via=global vol=0xf22ee3220001e83e (STOREMOVE B530: chosen by the seat machine from the volume that read the image; every later save asks this rung and this volume)
+[users] load volume=el0-fat(rw) via=global src=none users=0 (fresh store) next_uid=2727825
+:: ACCTBUSY: read=fat injected_ms=35000 unreadable_ms=30292 passes=1 stage_while=unreadable desktop_while=0 first_user_while=0 past_wall=1 recovered=1 -> PASS ::
+[seat] after-writes users=0 screen=FirstUser
+:: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+[login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+:: DHCPRENEW: first=86400 renewed=1 changed=0 -> PASS ::
+
+== D
+lane=D marker=[users] no accounts store on any disk
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_SDCARD_BLANK=1 UNAOS_FATIMG=/home/pmes/src/github.com/pmes/exec/scratch/readside3/zero-stick.img UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 12:49:32 UTC 2026
+ 05:49:32 up  2:22,  1 user,  load average: 1.10, 1.12, 1.40
+⚡ test: the run REACHED its completion marker (serial.log line 3065); full wall 300.8s.
+arroyo: rc=1
+wall=300.8
+sha=d0557132
+completion=complete
+complete_line=3065
+log_sha256=407eaf0e8195869ce712fdd3e46cee55c64a8e25766158c851449cf541be430e
+marker '[users] no accounts store on any disk' lines: 0
+-- the seat's lines and the screens (awk index on the serial log):
+[pwrreboot] FADT RESET_REG discovered at boot: space=SystemIO addr=0xcf9 value=0xf — the reboot verb will write this
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: STARFIELD: gen_ms=370 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=96 -> PASS ::
+:: LOGINWINDOW: users=0 avatars=0 attr=0 power_row=ok keys=FAIL sleep=armed -> FAIL ::
+:: BOOTLOG: [   30818 ms] block:up ::
+:: DIMIDLE: idle_min=10 blanked_at_ms=31291 woke_at_ms=31294 wake_key_swallowed=1 -> PASS ::
+[users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: chosen by the seat machine from the volume that read the image; every later save asks this rung and this volume)
+[users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=13019005
+[users] store pinned via=sdhc ladder=global -> stays (STOREMOVE B530: the ladder moved after the first load; the store does not)
+[vfs] root-pass fixture n=1 held_ms=1200 at=35720ms verdict=none :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[seat] after-writes users=0 screen=FirstUser
+:: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+[login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> FAIL reason=no-reacquire ::
+:: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=1 layout=false -> FAIL ::
+
+== D2
+lane=D2 marker=[users] no accounts store on any disk
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 UNAOS_SDCARD_BLANK=1 UNAOS_FATIMG=/home/pmes/src/github.com/pmes/exec/scratch/readside3/zero-stick.img ./arroyo test 300
+tree: HEAD d61340942b81dfe75ce913ceb7748642da78f047; git status --short lines: 0
+Mon Dec 14 15:04:42 UTC 2026
+ 08:04:42 up  4:37,  1 user,  load average: 1.12, 1.55, 2.38
+arroyo: rc=1
+wall=300.7
+sha=d6134094
+completion=truncated
+complete_line=-
+log_sha256=969a19263e4ed3fa53b5d1b404a4634d0af6e01402a90f601587ccbe86a9085f
+marker '[users] no accounts store on any disk' lines: 1
+-- the seat's lines and the screens (awk index on the serial log):
+[pwrreboot] FADT RESET_REG discovered at boot: space=SystemIO addr=0xcf9 value=0xf — the reboot verb will write this
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: STARFIELD: gen_ms=349 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=62 -> PASS ::
+:: LOGINWINDOW: users=0 avatars=0 attr=0 power_row=ok keys=FAIL sleep=armed -> FAIL ::
+:: BOOTLOG: [   29981 ms] block:up ::
+:: DIMIDLE: idle_min=10 blanked_at_ms=30458 woke_at_ms=30460 wake_key_swallowed=1 -> PASS ::
+:: FIRSTBOOT: stage=desktop root=locked users=0 desktop_ignited=true why=no-store -> coherent ::
+[login] installer: stage=desktop (R77: the desktop ignites)
+[users] no accounts store on any disk (rungs=[NoVolume, NoVolume, NoDevice, NoDevice]) — store unavailable this boot (R77: the desktop)
+[vfs] root-pass fixture n=1 held_ms=1200 at=49305ms verdict=none :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+:: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=0 layout=false -> FAIL ::
+
+== LW2
+lane=LW2 marker=:: LOGINWINDOW:
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 UNAOS_SDCARD_BLANK=1 UNAOS_FATIMG=/home/pmes/src/github.com/pmes/exec/scratch/readside3/runs4/LW2-stick.img ./arroyo test 300
+tree: HEAD d61340942b81dfe75ce913ceb7748642da78f047; git status --short lines: 0
+Mon Dec 14 15:15:02 UTC 2026
+ 08:15:02 up  4:47,  1 user,  load average: 2.97, 3.30, 3.23
+arroyo: rc=1
+wall=300.6
+sha=d6134094
+completion=truncated
+complete_line=-
+log_sha256=d5a77f5d241d8fd865836c6c9304e3028d7d0670168b4075afdb61e86e0ba1df
+marker ':: LOGINWINDOW:' lines: 1
+-- the seat's lines and the screens (awk index on the serial log):
+[pwrreboot] FADT RESET_REG discovered at boot: space=SystemIO addr=0xcf9 value=0xf — the reboot verb will write this
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> SKIP reason=no-stack ::
+:: STARFIELD: gen_ms=506 stars=2997 lensed=ok streams=3991 zircon=ok(facets=17) beam=ok shimmer_us=187 -> FAIL ::
+:: LOGINWINDOW: users=0 avatars=0 attr=0 power_row=ok keys=FAIL sleep=armed -> FAIL ::
+:: BOOTLOG: [   30505 ms] block:up ::
+:: DIMIDLE: idle_min=10 blanked_at_ms=30976 woke_at_ms=30978 wake_key_swallowed=1 -> PASS ::
+[users] store pinned via=global vol=0x4c43344300001fe7 (STOREMOVE B530: chosen by the seat machine from the volume that read the image; every later save asks this rung and this volume)
+[users] load volume=el0-fat(rw) via=global src=dat users=1 seq=3 ver=2 next_uid=115429 legacy_rows=0
+[vfs] root-pass fixture n=1 held_ms=1200 at=35692ms verdict=none :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[seat] after-writes users=1 screen=Login
+:: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+[login] installer: stage=login-screen (R86: the login dialog only; the desktop ignites at the first login)
+[login] boot 2: the login screen is the boot session (R64/R65/R77: root is not the assumed login; the desktop is built when a session opens)
+:: DHCPRENEW: first=0 renewed=0 changed=0 -> FAIL reason=no-reacquire ::
+:: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=1 layout=false -> FAIL ::
+
+== Z1
+lane=Z1 marker=[keyboot] root keyed user=una
+command: env  ./arroyo test-zenbook 240
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 13:21:31 UTC 2026
+ 06:21:31 up  2:54,  1 user,  load average: 3.15, 3.04, 2.73
+arroyo: rc=1
+wall=241.3
+sha=d0557132
+completion=truncated
+complete_line=-
+log_sha256=52b259360966ba623eea943c95f465f9a320a09a0a4ce4b70fc1793559ad1379
+marker '[keyboot] root keyed user=una' lines: 1
+-- the seat's lines and the screens (awk index on the serial log):
+[13:25:11Z] [vfs] root-pass fixture n=1 held_ms=1200 at=2436ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[13:25:11Z] [seat] after-writes users=0 screen=FirstUser
+[13:25:11Z] :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[13:25:11Z] [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+[13:25:11Z] [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+[13:25:12Z] :: BOOTLOG: [    4076 ms] block:up ::
+
+== Z2
+lane=Z2 marker=[users] login ok user=una
+command: env UNAOS_ZENBOOK_BOOT2=1 ./arroyo test-zenbook 240
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 13:36:40 UTC 2026
+ 06:36:40 up  3:09,  1 user,  load average: 2.52, 4.32, 4.71
+arroyo: rc=1
+wall=241.0
+sha=d0557132
+completion=truncated
+complete_line=-
+log_sha256=427d7c84b36518524909f902dfbf1e3964ba6de820010408186a893706557ac9
+marker '[users] login ok user=una' lines: 0
+-- the seat's lines and the screens (awk index on the serial log):
+[13:37:10Z] [vfs] root-pass fixture n=1 held_ms=1200 at=1959ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[13:37:10Z] :: BOOTLOG: [    3587 ms] block:up ::
+[13:37:15Z] [keyboot] root unlocked handle=nvme via=password bound=now (the data key lives only with the open root, in RAM, wiped on drop)
+[13:37:15Z] [seat] after-writes users=1 screen=Login
+[13:37:15Z] :: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+[13:37:15Z] [login] installer: stage=login-screen (R86: the login dialog only; the desktop ignites at the first login)
+[13:37:15Z] [login] boot 2: the login screen is the boot session (R64/R65/R77: root is not the assumed login; the desktop is built when a session opens)
+
+== ACCTR
+lane=ACCTR marker=[pwrreboot] reboot verb invoked
+command: env UNAOS_ZENBOOK_ACCT=1 ./arroyo test-zenbook 200
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 13:45:04 UTC 2026
+ 06:45:04 up  3:17,  1 user,  load average: 1.33, 2.71, 3.84
+arroyo: rc=1
+wall=201.3
+sha=d0557132
+completion=truncated
+complete_line=-
+log_sha256=c1d2a920b9b1ca8371a15eb5ae827938fded3cf7517ae604ca52217b4723eff7
+marker '[pwrreboot] reboot verb invoked' lines: 0
+-- the seat's lines and the screens (awk index on the serial log):
+[13:48:36Z] [vfs] root-pass fixture n=1 held_ms=1200 at=2392ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[13:48:36Z] :: BOOTLOG: [    3748 ms] block:up ::
+[13:48:38Z] [users] accounts UNREADABLE store=unafs at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+[13:48:38Z] :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[13:48:38Z] [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+[13:48:38Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[13:48:38Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads)
+[13:48:42Z] [seat] retry
+[13:48:42Z] [login] accounts screen retry via=key -> asked again (key=0 store=1)
+[13:48:46Z] [login] accounts screen restart via=key (the ordinary reboot road: power::reboot)
+[pwrreboot] FADT RESET_REG space=SystemIO addr=0xcf9 value=0xf — writing
+[13:48:54Z] [vfs] root-pass fixture n=1 held_ms=1200 at=2015ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[13:48:54Z] :: BOOTLOG: [    3375 ms] block:up ::
+[13:48:56Z] [users] accounts UNREADABLE store=unafs at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+[13:48:56Z] :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[13:48:56Z] [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+[13:48:56Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[13:48:56Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads)
+
+== ACCTR2
+lane=ACCTR2 marker=[login] accounts screen restart via=key
+command: env UNAOS_ZENBOOK_ACCT=1 ./arroyo test-zenbook 200
+tree: HEAD d61340942b81dfe75ce913ceb7748642da78f047; git status --short lines: 0
+Mon Dec 14 15:20:12 UTC 2026
+ 08:20:12 up  4:53,  1 user,  load average: 1.36, 2.45, 2.93
+arroyo: rc=1
+wall=201.0
+sha=d6134094
+completion=truncated
+complete_line=-
+log_sha256=e35831e664a72552d669cc5c3991e8db4bf32b27321f401aea524449c5877bec
+marker '[login] accounts screen restart via=key' lines: 1
+-- the seat's lines and the screens (awk index on the serial log):
+[15:23:24Z] [vfs] root-pass fixture n=1 held_ms=1200 at=1897ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[15:23:24Z] :: BOOTLOG: [    3233 ms] block:up ::
+[15:23:26Z] [users] accounts UNREADABLE store=unafs at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+[15:23:26Z] :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[15:23:26Z] [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+[15:23:26Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[15:23:26Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads)
+[15:23:30Z] [seat] retry
+[15:23:30Z] [login] accounts screen retry via=key -> asked again (key=0 store=1)
+[15:23:34Z] [login] accounts screen restart via=key (the ordinary reboot road: power::reboot)
+[pwrreboot] FADT RESET_REG space=SystemIO addr=0xcf9 value=0xf — writing
+[15:23:41Z] [vfs] root-pass fixture n=1 held_ms=1200 at=1824ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[15:23:41Z] :: BOOTLOG: [    3152 ms] block:up ::
+[15:23:43Z] [users] accounts UNREADABLE store=unafs at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+[15:23:43Z] :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[15:23:43Z] [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+[15:23:43Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[15:23:43Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads)
+
+== ACCTS
+lane=ACCTS marker=[login] accounts screen shutdown via=key
+command: env UNAOS_ZENBOOK_ACCT=shutdown ./arroyo test-zenbook 200
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 14:17:10 UTC 2026
+ 07:17:10 up  3:50,  1 user,  load average: 0.89, 1.16, 2.29
+arroyo: rc=1
+wall=201.0
+sha=d0557132
+completion=truncated
+complete_line=-
+log_sha256=5be947144f4a28fd1d77572fb052418ec895f8337b567968d0789b9e8111fed8
+marker '[login] accounts screen shutdown via=key' lines: 1
+-- the seat's lines and the screens (awk index on the serial log):
+[14:17:36Z] [vfs] root-pass fixture n=1 held_ms=1200 at=2340ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[14:17:44Z] [users] accounts UNREADABLE store=unafs at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+[14:17:44Z] :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[14:17:44Z] [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+[14:17:44Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[14:17:44Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads)
+[14:17:44Z] :: BOOTLOG: [   11327 ms] block:up ::
+[14:17:48Z] [login] accounts screen shutdown via=key (the ordinary clean power-off: power::shutdown)
+[14:17:48Z] [pwrshutoff] x86 mechanism: ACPI S5 (acpi_power::poweroff)
+[14:17:48Z] :: ACPI: S5 poweroff slp_typa=0x0 slp_typb=0x0 pm1a=0x604 pm1b=0x0 sci_en=1 ::
+
+== TB
+lane=TB marker=TWOBOOT:
+command: env  ./arroyo twoboot
+tree: HEAD d05571324440f6ad2a43e97da7d950ee616782b6; git status --short lines: 0
+Mon Dec 14 14:49:32 UTC 2026
+ 07:49:32 up  4:22,  1 user,  load average: 2.17, 2.53, 2.95
+arroyo: rc=1
+wall=61.0
+sha=d0557132
+completion=truncated
+complete_line=-
+log_sha256=edcc0eef34a2670b599f69a78cc02cb7b1593bbb2eb9cdb1df71da8f69f98126
+marker 'TWOBOOT:' lines: 0
+-- the seat's lines and the screens (awk index on the serial log):
+[14:52:21Z] [vfs] root-pass fixture n=1 held_ms=1200 at=3398ms verdict=bound :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+[14:52:21Z] [users] accounts UNREADABLE store=fat at=no-system-volume (no desktop, no first-user form, no account change; asked again every 1000 ms)
+[14:52:21Z] :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[14:52:21Z] [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+[14:52:21Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[14:52:21Z] [login] accounts screen open state=unreadable cause="This disk has no UnaOS system volume to keep accounts on." action="Install UnaOS on this disk again, or start from the UnaOS stick." controls=retry,restart,shutdown (no form, no desktop; it close
+[14:52:21Z] :: BOOTLOG: [    4944 ms] block:up ::
+
+FAIL TAG SETS (count tag; awk index($0,"FAIL") on each serial log, tag = the :: NAME: or [tag] of the line)
+-- L1a
+  1 :: APPMENU2:
+  1 :: BEZEL:
+  1 :: BOOTLIST:
+  1 :: BRIGHTKEYS:
+  1 :: BRIGHTSTEP:
+  1 :: CONSOLEPICK:
+  1 :: DHCPRENEW:
+  1 :: DIMIDLE:
+  1 :: DOCKGONE:
+  1 :: FIRSTUSER:
+  1 :: HELPF1:
+  1 :: HELPSEARCH:
+  1 :: HELPVERB:
+  1 :: I8042:
+  1 :: KEYCHARS:
+  1 :: LOGINWINDOW:
+  1 :: MACHINE-KEY-UNSET:
+  1 :: POWER-UI:
+  1 :: PREFS-FIXTURE:
+  1 :: PREFS-UNSET-BUS:
+  1 :: PREFS-UNSET:
+  1 :: PREFSCAP:
+  1 :: PWRDRAIN:
+  1 :: REASK:
+  1 :: SCROLLVIEW:
+  1 :: SETTINGS-USERS:
+  1 :: SETTINGS:
+  1 :: SETTINGSFILES:
+  4 :: SETTINGSMAP:
+  1 :: SHOTMENU:
+  1 :: STARFIELD:
+  1 :: TEXTSCALE2:
+  1 :: TOASTCAP:
+  1 :: VERDICTS:
+  11 [wc-d] 
+  1 other 
+-- L1b
+  1 :: APPMENU2:
+  1 :: BEZEL:
+  1 :: BOOTLIST:
+  1 :: BRIGHTKEYS:
+  1 :: BRIGHTSTEP:
+  1 :: CONSOLEPICK:
+  1 :: DHCPRENEW:
+  1 :: DIMIDLE:
+  1 :: DOCKGONE:
+  1 :: FIRSTUSER:
+  1 :: HELPF1:
+  1 :: HELPSEARCH:
+  1 :: HELPVERB:
+  1 :: I8042:
+  1 :: KEYCHARS:
+  1 :: LOGINWINDOW:
+  1 :: MACHINE-KEY-UNSET:
+  1 :: POWER-UI:
+  1 :: PREFS-FIXTURE:
+  1 :: PREFS-UNSET-BUS:
+  1 :: PREFS-UNSET:
+  1 :: PREFSCAP:
+  1 :: REASK:
+  1 :: SCROLLVIEW:
+  1 :: SETTINGS-USERS:
+  1 :: SETTINGS:
+  1 :: SETTINGSFILES:
+  4 :: SETTINGSMAP:
+  1 :: SHOTMENU:
+  1 :: SINKDRAIN:
+  1 :: TEXTSCALE2:
+  1 :: TOASTCAP:
+  1 :: VERDICTS:
+  15 [wc-d] 
+  1 [xhci] 
+  1 other 
+-- L1base1
+  1 :: APPMENU2:
+  1 :: BEZEL:
+  2 :: BOOTLIST:
+  1 :: BRIGHTKEYS:
+  1 :: BRIGHTSTEP:
+  1 :: CONSOLEPICK:
+  1 :: DHCPRENEW:
+  1 :: DOCKGONE:
+  2 :: FIRSTUSER:
+  1 :: HELPF1:
+  1 :: HELPSEARCH:
+  1 :: HELPVERB:
+  1 :: I8042:
+  1 :: KEYCHARS:
+  1 :: MACHINE-KEY-UNSET:
+  1 :: POWER-UI:
+  1 :: PREFS-FIXTURE:
+  1 :: PREFS-UNSET-BUS:
+  1 :: PREFS-UNSET:
+  1 :: PREFSCAP:
+  1 :: PWRDRAIN:
+  1 :: REASK:
+  1 :: SCROLLVIEW:
+  1 :: SETTINGS-USERS:
+  1 :: SETTINGS:
+  1 :: SETTINGSFILES:
+  4 :: SETTINGSMAP:
+  1 :: SHOTMENU:
+  1 :: TESTF:
+  1 :: TEXTSCALE2:
+  1 :: TOASTCAP:
+  1 :: VERDICTS:
+  16 [wc-d] 
+  1 [xhci] 
+  1 other 
+-- L1base2
+  1 :: APPMENU2:
+  1 :: BEZEL:
+  1 :: BOOTLIST:
+  1 :: BRIGHTKEYS:
+  1 :: BRIGHTSTEP:
+  1 :: CONSOLEPICK:
+  1 :: DHCPRENEW:
+  1 :: DOCKGONE:
+  1 :: FIRSTUSER:
+  1 :: HELPF1:
+  1 :: HELPSEARCH:
+  1 :: HELPVERB:
+  1 :: I8042:
+  1 :: KEYCHARS:
+  1 :: MACHINE-KEY-UNSET:
+  1 :: POWER-UI:
+  1 :: PREFS-FIXTURE:
+  1 :: PREFS-UNSET-BUS:
+  1 :: PREFS-UNSET:
+  1 :: PREFSCAP:
+  1 :: REASK:
+  1 :: S5DRAIN:
+  1 :: SCROLLVIEW:
+  1 :: SETTINGS-USERS:
+  1 :: SETTINGS:
+  1 :: SETTINGSFILES:
+  4 :: SETTINGSMAP:
+  1 :: SHOTMENU:
+  1 :: STARFIELD:
+  1 :: TESTF:
+  1 :: TEXTSCALE2:
+  1 :: TOASTCAP:
+  1 :: VERDICTS:
+  13 [wc-d] 
+  1 other 

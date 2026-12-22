@@ -1144,7 +1144,7 @@ const BM_SUBSTITUTED: u8 = 2;
 /// machine that boots from a device the kernel has no driver for, which is exactly the QEMU harness:
 /// the boot ESP is a separate `ide-hd` and the kernel's `Default` is the `usb-storage` stick.
 #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
-const BM_UNPROVEN: u8 = 3;
+const BM_UNPROVEN: u8 = 3; const BM_HELD: u8 = 4; // BUSYACCOUNTS (SR10241): the Sdhc card carries the boot serial and the Default slot could not be read — refused, re-evaluated (LINE-NEUTRAL fold)
 
 /// FRGUARD: the cached verdict on the CURRENT occupant of the global slot. Deriving it costs sector
 /// READS (`fat::volume_serials` walks LBA 0, the GPT spans and every MBR partition start), which must
@@ -1212,8 +1212,8 @@ pub fn boot_volume_serial() -> u32 {
 #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
 pub fn evaluate_boot_medium_once() {
     use core::sync::atomic::Ordering;
-    if BOOT_MEDIUM_VERDICT.load(Ordering::Acquire) != BM_UNKNOWN {
-        return; // already derived for this occupant
+    if !matches!(BOOT_MEDIUM_VERDICT.load(Ordering::Acquire), BM_UNKNOWN | BM_HELD) {
+        return; // already derived for this occupant (BUSYACCOUNTS: a HELD verdict is asked again)
     }
     let boot_serial = BOOT_VOLUME_SERIAL.load(Ordering::Acquire);
     if boot_serial == 0 || sdhc_info().is_none() || info().is_none() {
@@ -1221,8 +1221,8 @@ pub fn evaluate_boot_medium_once() {
     }
     let glob = info().map(|d| d.num_blocks).unwrap_or(0);
     let canon = sdhc_info().map(|d| d.num_blocks).unwrap_or(0);
-    let on_default = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Default);
-    if on_default.contains(&boot_serial) {
+    let def = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Default); let on_default = def.clone().unwrap_or_default(); // BUSYACCOUNTS (SR10241): an unreadable Default slot still asks the Sdhc proof below (it must never become "writable" by a read error)
+    if def.is_ok() && on_default.contains(&boot_serial) {
         BOOT_MEDIUM_VERDICT.store(BM_MATCH, Ordering::Release);
         serial_println!(
             ":: FRGUARD: Default slot (blocks={}) CARRIES the boot volume serial 0x{:08x} — it is the \
@@ -1235,7 +1235,8 @@ pub fn evaluate_boot_medium_once() {
     // legitimately boot from a device the block layer cannot reach (no driver for it), in which case
     // nothing here is a substitution and refusing would be a guess. Refuse only when the boot volume
     // is POSITIVELY located on the other handle — that is a proof, not an absence of one.
-    let on_sdhc = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Sdhc);
+    let Ok(on_sdhc) = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Sdhc) else { return }; // BUSYKERNEL (SR10235): unreadable — no verdict latched this pass
+    if def.is_err() { BOOT_MEDIUM_VERDICT.store(if on_sdhc.contains(&boot_serial) { BM_HELD } else { BM_UNKNOWN }, Ordering::Release); return; } // BUSYACCOUNTS (SR10241): the boot volume is on Sdhc and the Default slot could not be read: Default writes REFUSED this pass (HELD, asked again), never latched either way
     if on_sdhc.contains(&boot_serial) {
         BOOT_MEDIUM_VERDICT.store(BM_SUBSTITUTED, Ordering::Release);
         serial_println!(
@@ -1275,7 +1276,7 @@ pub fn default_writable() -> bool {
     // other handle. BM_UNKNOWN (not yet derived) and BM_UNPROVEN (boot medium unreachable) both fail
     // OPEN — the arc's law is that this guard never silently kills the recorder, and neither state is
     // evidence of a substitution.
-    BOOT_MEDIUM_VERDICT.load(Ordering::Acquire) != BM_SUBSTITUTED
+    !matches!(BOOT_MEDIUM_VERDICT.load(Ordering::Acquire), BM_SUBSTITUTED | BM_HELD) // BUSYACCOUNTS (SR10241): HELD refuses too
 }
 
 /// USBFALL F1: targets without ANY canonical backend outside the global slot (x86 without `sdhcblk`,
@@ -3815,7 +3816,8 @@ pub fn pin_boot_medium_once() {
     if sdhc_info().is_none() {
         return; // no card registered yet; asked again next pass
     }
-    if !crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Sdhc).contains(&serial) {
+    let Ok(on_sdhc) = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Sdhc) else { return }; // BUSYKERNEL (SR10235): unreadable — not latched, asked again next pass
+    if !on_sdhc.contains(&serial) {
         BOOT_PIN.store(2, core::sync::atomic::Ordering::Release);
         serial_println!("[block] boot medium=not-sdhc serial=0x{:08x}; usb index 0 may hold the global slot (legacy)", serial);
         return;
@@ -5901,9 +5903,24 @@ pub fn note_swap_leaked(path: &str) {
 
 /// BLKBUSY: a ring-3 TRUNC (or kernel `put_file`) answered by the chain swap (the fixture's leg W reads it moved).
 pub fn note_trunc_swap() {
-    PARK_TRUNC_SWAPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    #[cfg(target_arch = "x86_64")]
+    if park_me().is_some_and(|t| t == SWAP_WATCH.load(core::sync::atomic::Ordering::Acquire)) {
+        PARK_TRUNC_SWAPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
 }
-pub fn trunc_swaps() -> u32 {
+/// The task whose swaps are counted (0 = none): any other task's save must not answer for the fixture's (HOG12: swaps=3).
+#[cfg(target_arch = "x86_64")]
+static SWAP_WATCH: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// BLKBUSY fixture: count the CURRENT task's swaps from 0.
+#[cfg(target_arch = "x86_64")]
+pub fn trunc_swaps_watch_me() {
+    PARK_TRUNC_SWAPS.store(0, core::sync::atomic::Ordering::Relaxed);
+    SWAP_WATCH.store(park_me().unwrap_or(0), core::sync::atomic::Ordering::Release);
+}
+/// BLKBUSY fixture: the watched task's swaps; the watch ends.
+#[cfg(target_arch = "x86_64")]
+pub fn trunc_swaps_taken() -> u32 {
+    SWAP_WATCH.store(0, core::sync::atomic::Ordering::Release);
     PARK_TRUNC_SWAPS.load(core::sync::atomic::Ordering::Relaxed)
 }
 

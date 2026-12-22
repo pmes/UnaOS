@@ -1,0 +1,6 @@
+# READSIDE4: the [seat] lines of run D2 at d6134094, cut from its serial log with awk 'index($0,"[seat] ")'. Blank card, zeroed stick: no store on any disk, the desktop.
+[seat] t=2735 d1 u0 k=- s=- o=Sd/-/00/10
+[seat] t=29455 d1 u0 k=........ s=- o=Sd/-/00/11
+[seat] t=29460 d1 u0 k=........ s=w0rCp0g-c0aDDfDa0r,Va0r,Da0i,Da0in0a0 o=Ss/-/00/11
+[seat] t=29987 d1 u0 k=........ s=w0rCp0g-c0aDDfVa0r,Va0r,Da0i,Da0in0a0 o=Ss/-/00/11
+[seat] t=35776 d1 u0 k=........ s=w0rCp1g-c0aDDfVa0r,Va0r,Da0i,Da0in0a0 o=D/-/00/00

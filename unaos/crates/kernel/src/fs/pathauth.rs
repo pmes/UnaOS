@@ -98,16 +98,16 @@ pub(crate) fn write_in(mt: &crate::fs::vfs::MountTable, path: &str, flags: u16, 
     // PATHAUTH2 (SR10257) 1e: AUTHORIZE FIRST, every sub-verb. Before anything is said about `path` (its kind, its size,
     // whether it exists) the caller must hold WRITE where the verb acts: the path when it exists, else its nearest
     // existing ancestor (where a create or MKDIRS lands). An unauthorized caller gets `-EACCES` whatever the path holds.
-    if !may_write_at(mt, path, who, Intent::Object) {
-        if let Err(e) = mt.stat(path) {
-            if crate::fs::vfs::is_busy(&e) {
-                return errno(e); // BLKBUSY (SR10274): a device with no answer is not a refusal (and says nothing about the path)
-            }
-        }
-        return una_abi::EACCES;
+    // A device with no answer is not a refusal (BLKBUSY SR10274, READSIDE SR10244), for the rename's destination too: it is
+    // `-EAGAIN`, from the asks themselves, and says nothing about the path.
+    if let Err(e) = may_write(mt, path, who, Intent::Object) {
+        return if crate::fs::vfs::is_busy(&e) { errno(e) } else { una_abi::EACCES };
     }
-    if flags == una_abi::PATH_W_RENAME && !may_write_at(mt, core::str::from_utf8(data).unwrap_or("/"), who, Intent::Create) {
-        return una_abi::EACCES; // the destination's directory is asked too, before EEXIST / ENOENT can answer
+    if flags == una_abi::PATH_W_RENAME {
+        // the destination's directory is asked too, before EEXIST / ENOENT can answer
+        if let Err(e) = may_write(mt, core::str::from_utf8(data).unwrap_or("/"), who, Intent::Create) {
+            return if crate::fs::vfs::is_busy(&e) { errno(e) } else { una_abi::EACCES };
+        }
     }
     #[cfg(feature = "selfdiag")]
     face_forget(path); // LUMENFAST (B507): the file changes; the resident copy no longer stands for it
@@ -135,11 +135,12 @@ pub(crate) fn write_in(mt: &crate::fs::vfs::MountTable, path: &str, flags: u16, 
             match mt.stat(d) {
                 Ok(st) if st.kind == NodeKind::Dir => {}
                 Ok(_) => return una_abi::ENOTDIR,
-                Err(_) => {
+                Err(VfsError::NoSuchPath) => {
                     if let Err(e) = mt.create(d, NodeKind::Dir, who) {
                         return errno(e);
                     }
                 }
+                Err(e) => return errno(e), // BUSYKERNEL (SR10235): unreadable is not absent
             }
             i += k + 1;
         }
@@ -156,8 +157,8 @@ pub(crate) fn write_in(mt: &crate::fs::vfs::MountTable, path: &str, flags: u16, 
                 Some(Err(e)) => return errno(e),
                 None => mt.truncate(path, 0, who).map(|_| ()),
             },
-            Err(e) if crate::fs::vfs::is_busy(&e) => return errno(e), // BLKBUSY: a busy stat is not a missing file
-            Err(_) => mt.create(path, NodeKind::File, who).map(|_| ()),
+            Err(VfsError::NoSuchPath) => mt.create(path, NodeKind::File, who).map(|_| ()),
+            Err(e) => return errno(e), // READSIDE (SR10244) + BLKBUSY (SR10274): an unreadable or busy stat is not a missing file
         };
         if let Err(e) = made {
             return errno(e);
@@ -172,11 +173,20 @@ pub(crate) fn write_in(mt: &crate::fs::vfs::MountTable, path: &str, flags: u16, 
     }
     let mut done = 0usize;
     while done < data.len() {
-        match mt.write(path, off + done as u64, &data[done..], who) {
-            Ok(0) => return una_abi::EIO,
-            Ok(w) => done += w,
-            Err(e) => return errno(e),
+        let e = match mt.write(path, off + done as u64, &data[done..], who) {
+            Ok(0) => una_abi::EIO,
+            Ok(w) => {
+                done += w;
+                continue;
+            }
+            Err(e) => errno(e),
+        };
+        if flags & una_abi::PATH_W_TRUNC != 0 {
+            // READSIDE (SR10244): the old bytes are gone (truncated in place, or the file is new). Said here, and ring 3
+            // reports a refused TRUNC write as "the file may be cut", never "kept".
+            serial_println!("[pathwrite] path={} TRUNC write refused at {} errno={} after the truncate: the file may be cut", path, done, e);
         }
+        return e;
     }
     done as i64
 }
@@ -185,14 +195,32 @@ pub(crate) fn write_in(mt: &crate::fs::vfs::MountTable, path: &str, flags: u16, 
 /// ancestor (`pathauth_core::nearest_existing`)? The volume's own write posture answers (`MountTable::authorize_write`:
 /// the machine-store and kernel-record wall, then the backend's ACL).
 pub fn may_write_at(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, intent: Intent) -> bool {
+    may_write(mt, path, who, intent).is_ok()
+}
+
+/// [`may_write_at`] with the refusal's reason. A busy answer to any `stat` it asks is the answer: taken for "absent" it
+/// moved the question to an ancestor, another object (join review 4, SR10256).
+pub fn may_write(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, intent: Intent) -> Result<(), crate::fs::vfs::VfsError> {
+    let mut busy = None;
+    let mut there = |p: &str| match mt.stat(p) {
+        Ok(_) => true,
+        Err(e) if crate::fs::vfs::is_busy(&e) => {
+            busy = Some(e);
+            true // stop here: the answer below is the busy one
+        }
+        Err(_) => false,
+    };
     // PATHAUTH3 R2.1 (SR10269): what the verb does there. An existing object of an `Object` verb is Modified; an
     // absent one (or a `Create`'s parent) is Entered at the nearest existing ancestor.
     let (at, want) = match intent {
-        Intent::Object if mt.stat(path).is_ok() => (path, pathauth_core::Want::Modify),
-        Intent::Object => (pathauth_core::nearest_existing(path, |p| mt.stat(p).is_ok()), pathauth_core::Want::Enter),
-        Intent::Create => (pathauth_core::nearest_existing(parent_of(path), |p| mt.stat(p).is_ok()), pathauth_core::Want::Enter),
+        Intent::Object if there(path) => (path, pathauth_core::Want::Modify),
+        Intent::Object => (pathauth_core::nearest_existing(path, &mut there), pathauth_core::Want::Enter),
+        Intent::Create => (pathauth_core::nearest_existing(parent_of(path), &mut there), pathauth_core::Want::Enter),
     };
-    mt.authorize_write(at, who, want).is_ok()
+    match busy {
+        Some(e) => Err(e),
+        None => mt.authorize_write(at, who, want),
+    }
 }
 
 /// PATHAUTH3 R2.1 (SR10269): the intent a door's authorize-first question carries to [`may_write_at`].
@@ -219,7 +247,17 @@ pub fn hide_absent(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, e: i6
     if (e != una_abi::ENOENT && e != una_abi::ENOTDIR) || who == crate::fs::vfs::KERNEL_PRINCIPAL { // PATHAUTH3: a file mid-path is the same oracle
         return e;
     }
-    let at = pathauth_core::nearest_existing(path, |p| mt.stat(p).is_ok());
+    let mut busy = false; // a busy ancestor is not an absent one: a farther, readable one must not answer for it
+    let at = pathauth_core::nearest_existing(path, |p| match mt.stat(p) {
+        Ok(_) => true,
+        Err(e) => {
+            busy = crate::fs::vfs::is_busy(&e);
+            busy
+        }
+    });
+    if busy {
+        return una_abi::EAGAIN;
+    }
     if mt.open_read(at, who).is_ok() { e } else { una_abi::EACCES }
 }
 

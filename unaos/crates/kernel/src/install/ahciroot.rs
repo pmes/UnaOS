@@ -44,22 +44,29 @@ static ROOT_NONE: Fact = Fact::new(0);
 
 /// The UnaFS partition `(first, last)` of the disk on `port` when the disk is judged OURS.
 pub fn ours_unafs_part(port: u8) -> Option<(u64, u64)> {
-    let sel = block::ahci_info_port(port)?.id(BlockHandle::Ahci { port });
-    let p = super::selfinstall::probe(sel, port).ok()?;
+    ours_unafs_part_r(port).ok().flatten()
+}
+
+/// BUSYACCOUNTS (SR10241): [`ours_unafs_part`] with a READ failure kept apart from "not ours": `Err(())` when a probe,
+/// the bind or the census could not be read; `Ok(None)` only for a disk read and judged not ours.
+pub fn ours_unafs_part_r(port: u8) -> Result<Option<(u64, u64)>, ()> {
+    let Some(info) = block::ahci_info_port(port) else { return Ok(None) };
+    let sel = info.id(BlockHandle::Ahci { port });
+    let p = super::selfinstall::probe(sel, port).map_err(|_| ())?;
     // INSTALL4 (B619): or a STRANGER's disk the beside install wrote — its one UnaFS partition is ours by
     // content (no other OS writes a UnaFS superblock) AND by type (UNAFS); the root grant is that extent only.
     let beside = matches!(p.verdict, super::selfinstall::Verdict::Stranger(_)) && p.unafs_present;
     if !(matches!(p.verdict, super::selfinstall::Verdict::Ours) && p.unafs_present) && !beside {
-        return None;
+        return Ok(None);
     }
-    let t = super::BlockTarget::bind_id(sel).ok()?;
-    let c = super::partition::census(&t).ok()?;
+    let t = super::BlockTarget::bind_id(sel).map_err(|_| ())?;
+    let c = super::partition::census(&t).map_err(|_| ())?;
     let rows: alloc::vec::Vec<_> = c.rows.iter().filter(|r| r.content == super::partition::Content::UnaFs).collect();
     // Exactly one UnaFS partition: two would make "the root" a guess.
     if rows.len() != 1 || (beside && !rows[0].entry.is_unafs_type()) {
-        return None;
+        return Ok(None);
     }
-    Some((rows[0].entry.first_lba, rows[0].entry.last_lba))
+    Ok(Some((rows[0].entry.first_lba, rows[0].entry.last_lba)))
 }
 
 /// The port the boot's root grant names, if it was minted. Never probes.
@@ -87,17 +94,19 @@ pub fn ensure_root_grant() -> Option<u8> {
         crate::fs::mountcache::changed(); return None; // SR10302: asked again until the slot is free. An installer or a test holds the slot; the root is not taken from under it
     }
     let mut seen = 0usize;
+    let mut unread = false; // BUSYACCOUNTS (SR10241): a disk whose probe could not be READ is not "not ours"
     for ix in 0..block::MAX_AHCI_DISKS {
         let Some(d) = block::ahci_disk(ix) else { continue };
         seen += 1;
-        let Some((first, last)) = ours_unafs_part(d.port) else { continue };
+        let Some((first, last)) = (match ours_unafs_part_r(d.port) { Ok(v) => v, Err(()) => { unread = true; None } }) else { continue };
         let Some(g) = super::partition::mint_root_grant(d.port, first, last) else { continue };
         if block::hold_ahci_grant_for_boot(g) {
             ROOT_PORT.set(d.port as u32 + 1);
             return Some(d.port);
         }
+        unread = true; HOLD_REFUSED.store(true, Ordering::Release); // BUSYACCOUNTS (SR10241): an OURS disk whose grant could not be held is not "none ours". READSIDE3 (SR10256): remembered as a refused hold (busy), never a read error
     }
-    if seen > 0 {
+    if seen > 0 && !unread {
         ROOT_NONE.set(1); // DONGLEBOOT (B658): walked, none ours — remembered until an install writes one
     }
     None
@@ -238,4 +247,41 @@ pub fn ahciw_selftest() {
         if restored { "ok" } else { "FAIL" },
         if pass { "PASS" } else { "FAIL" }
     );
+}
+
+
+// =================================================================================================
+// READSIDE3 (LEDGER SR10256) — TAIL-APPENDED: the SATA root reader, asked AFRESH (review3 findings 2 and 3b).
+// =================================================================================================
+/// The last grant walk found an OURS disk whose grant hold was refused (the slot held elsewhere): busy, not a read error.
+static HOLD_REFUSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The SATA root reader for `wholefile_core::seat`: the grant re-asked; with the grant live and the shared mount not on
+/// that port, the bind attempted THIS pass; then the bind's own answer. `None` = could not be asked this pass.
+pub fn reader_answer() -> Option<wholefile_core::presence::Answer> {
+    use wholefile_core::presence::Answer;
+    HOLD_REFUSED.store(false, Ordering::Release);
+    if let Some(port) = ensure_root_grant() {
+        let h = BlockHandle::Ahci { port };
+        if crate::fs::unafs::mount_bound_handle() != Some(h) {
+            let _ = bind_ssd_root(port);
+        }
+        return crate::fs::unafs::granted_answer_opt(h);
+    }
+    if cfg!(feature = "root-prefer-sdhc") {
+        return Some(Answer::NoVolume);
+    }
+    if crate::drivers::ahci::DECLINED.load(Ordering::Acquire) != 0 {
+        return Some(Answer::NotStarted);
+    }
+    if ROOT_NONE.is() {
+        return Some(Answer::NoVolume);
+    }
+    if (0..block::MAX_AHCI_DISKS).all(|ix| block::ahci_disk(ix).is_none()) {
+        return Some(Answer::NoDevice);
+    }
+    if block::ahci_live_grant().is_some() || HOLD_REFUSED.load(Ordering::Acquire) {
+        return Some(Answer::Busy); // an installer or a test holds the slot: transient
+    }
+    Some(Answer::Failed) // a disk whose partition probe could not be read
 }

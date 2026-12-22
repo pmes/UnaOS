@@ -30,26 +30,12 @@ pub const CAT_MAX: usize = 64 * 1024;
 /// The largest document the editor opens: the whole file sits in edit_core's original buffer.
 pub const EDIT_MAX: usize = 1024 * 1024;
 
-pub struct Stat {
-    pub kind: u32,
-    pub size: u64,
-    pub id: u64,
-    pub flags: u32,
-}
+/// `SYS_STAT`'s record — the ONE stat (`vein_ring3::files::stat`, busy asked again within its budget; BUSYAPPS LEDGER
+/// SR10236: the private copy that stood here is gone).
+pub use vein_ring3::files::Stat;
 
 pub fn stat(path: &str) -> Result<Stat, i64> {
-    let mut st = [0u8; una_abi::USER_STAT_LEN];
-    let r = sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
-    if r < 0 {
-        return Err(r);
-    }
-    let u32_at = |o: usize| u32::from_le_bytes([st[o], st[o + 1], st[o + 2], st[o + 3]]);
-    let u64_at = |o: usize| {
-        let mut b = [0u8; 8];
-        b.copy_from_slice(&st[o..o + 8]);
-        u64::from_le_bytes(b)
-    };
-    Ok(Stat { kind: u32_at(0), flags: u32_at(4), size: u64_at(8), id: u64_at(16) })
+    files::stat(path.as_bytes())
 }
 
 /// `p` resolved against `cwd`: absolute, `.`/`..`/empty components folded (`..` stops at `/`).
@@ -125,29 +111,17 @@ fn path_req(path: &str, flags: u16, offset: u64, data: &[u8]) -> Option<Vec<u8>>
     Some(r)
 }
 
-/// A directory's entry names (a directory keeps its trailing `/`).
+/// A directory's entry names (a directory keeps its trailing `/`): the whole listing (`vein_ring3::files::list_whole`,
+/// over CAT_MAX is `-E2BIG`, never a cut listing — BUSYAPPS SR10236).
 pub fn list(path: &str) -> Result<Vec<String>, i64> {
-    let mut all = Vec::new();
-    let mut buf = alloc::vec![0u8; 4096];
-    loop {
-        let req = path_req(path, una_abi::PATH_R_LIST, all.len() as u64, &[]).ok_or(una_abi::EINVAL)?;
-        let r = sys(una_abi::SYS_PATH_READ, req.as_ptr() as u64, req.len() as u64, buf.as_mut_ptr() as u64, buf.len() as u64);
-        if r < 0 {
-            return Err(r);
-        }
-        if r == 0 {
-            break;
-        }
-        all.extend_from_slice(&buf[..r as usize]);
-        if all.len() > CAT_MAX {
-            break;
-        }
-    }
+    let all = files::list_whole(path.as_bytes(), CAT_MAX)?;
     let text = String::from_utf8_lossy(&all).into_owned();
     Ok(text.split('\n').filter(|l| !l.is_empty()).map(String::from).collect())
 }
 
-/// The whole file, up to `max` bytes. `Err(E2BIG)` when the file is longer than `max` and `strict`.
+/// The whole file, at most `max` bytes (`vein_ring3::files`, BUSYAPPS LEDGER SR10236). `strict`: the WHOLE file or the
+/// refusal (`-E2BIG` over `max`), never a part. Not `strict`: a declared PREFIX read — the first `max` bytes (fewer
+/// only at the end of the file), for callers that show or sniff a head (console `cat`, git's HEAD / refs / config).
 /// FATREPLACE (LEDGER SR10253): the Trash index (`trash_core::INDEX`), which the kernel replaces whole, is re-read when
 /// its `stat` (size, id, mtime) differs before and after the chunked read (at most 3 tries, then -EAGAIN), so ring 3
 /// never takes an old prefix with a new suffix. On FAT the stat compares size and mtime only (no id; a 2 s mtime;
@@ -166,52 +140,36 @@ pub fn read_file(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
     Err(una_abi::EAGAIN)
 }
 
-/// `(size, id, mtime)` from `SYS_STAT`, for [`read_file`]'s re-read rule.
+/// `(size, id, mtime)` from `SYS_STAT` (`vein_ring3::files::stat`), for [`read_file`]'s re-read rule.
 fn stat_mark(path: &str) -> Result<(u64, u64, u64), i64> {
-    let mut st = [0u8; una_abi::USER_STAT_LEN];
-    let r = sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
-    if r < 0 {
-        return Err(r);
-    }
-    let u64_at = |o: usize| {
-        let mut b = [0u8; 8];
-        b.copy_from_slice(&st[o..o + 8]);
-        u64::from_le_bytes(b)
-    };
-    Ok((u64_at(8), u64_at(16), u64_at(24)))
+    let st = files::stat(path.as_bytes())?;
+    Ok((st.size, st.id, st.mtime))
 }
 
+/// One read: `strict` is `vein_ring3::files::read_whole`, else the declared prefix.
 fn read_file_once(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
-    let mut out = Vec::new();
-    let mut buf = alloc::vec![0u8; 4096];
-    loop {
-        let r = files::path_read(path.as_bytes(), out.len() as u64, &mut buf);
-        if r < 0 {
-            return Err(r);
-        }
-        if r == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..r as usize]);
-        if out.len() >= max {
-            if strict {
-                return Err(una_abi::E2BIG);
-            }
-            break;
-        }
+    if strict {
+        return files::read_whole(path.as_bytes(), max);
     }
+    let mut out = alloc::vec![0u8; max];
+    let n = files::read(files::Files::Path, path.as_bytes(), 0, &mut out);
+    if n < 0 {
+        return Err(n);
+    }
+    out.truncate(n as usize);
     Ok(out)
 }
 
 /// Write `data` as the whole file at `path`: the first request truncates (or creates) it, each later one
-/// writes its chunk at its offset. Bytes written, or the first -errno.
+/// writes its chunk at its offset. Bytes written, or the first -errno. READSIDE (SR10244): after any refusal the file may
+/// be cut; every caller says so (the safe replace is a later step).
 pub fn write_file(path: &str, data: &[u8]) -> Result<usize, i64> {
     let mut done = 0usize;
     loop {
         let step = (data.len() - done).min(una_abi::PATH_IO_MAX);
         let flags = if done == 0 { una_abi::PATH_W_TRUNC } else { 0 };
         let req = path_req(path, flags, done as u64, &data[done..done + step]).ok_or(una_abi::EINVAL)?;
-        let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+        let r = files::path_write1(&req, req.len()); // READSIDE10 (SR10256): a busy volume is asked again, 2 s at most
         if r < 0 {
             return Err(r);
         }
@@ -228,7 +186,7 @@ pub fn write_file(path: &str, data: &[u8]) -> Result<usize, i64> {
 /// UNAIDE2 (LEDGER SR111): remove the file at `path` — one SYS_PATH_WRITE with PATH_W_UNLINK (empty data, offset 0).
 pub fn unlink(path: &str) -> Result<(), i64> {
     let req = path_req(path, una_abi::PATH_W_UNLINK, 0, &[]).ok_or(una_abi::EINVAL)?;
-    let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+    let r = files::path_write1(&req, req.len());
     if r < 0 {
         Err(r)
     } else {
@@ -242,7 +200,7 @@ pub fn unlink(path: &str) -> Result<(), i64> {
 pub fn mkdir(dir: &str) -> Result<(), i64> {
     let keep = alloc::format!("{}/.keep", dir.trim_end_matches('/'));
     let req = path_req(&keep, una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS, 0, &[]).ok_or(una_abi::EINVAL)?;
-    let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+    let r = files::path_write1(&req, req.len());
     if r < 0 {
         return Err(r);
     }
@@ -280,7 +238,7 @@ pub fn rename(from: &str, to: &str) -> Result<(), i64> {
         return Err(una_abi::EINVAL);
     }
     let req = path_req(from, una_abi::PATH_W_RENAME, 0, to.as_bytes()).ok_or(una_abi::EINVAL)?;
-    let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
+    let r = files::path_write1(&req, req.len());
     if r < 0 {
         Err(r)
     } else {
@@ -331,25 +289,34 @@ fn attr_set(path: &str, key: &str, tag: u8, payload: &[u8]) -> Result<(), i64> {
 }
 
 /// RING3RENAME: one typed attribute read (SYS_ATTR_GET): `(tag, payload)`, or `None` when absent / unreadable.
-fn attr_get(path: &str, key: &str) -> Option<(u8, Vec<u8>)> {
+/// BUSYLEFT (SR10242): `Ok(None)` for an absent key (`-ENODATA`), a volume without attributes (`-ENOTSUP`) or an absent
+/// object (`-ENOENT`); any other refusal is `Err(errno)`, never "no attribute".
+fn attr_get(path: &str, key: &str) -> Result<Option<(u8, Vec<u8>)>, i64> {
     let mut req = alloc::vec![0u8; una_abi::ATTR_REQ_HDR_LEN + path.len() + key.len()];
-    let n = una_abi::attr_req_build(path.as_bytes(), key.as_bytes(), &[], &mut req)?;
+    let Some(n) = una_abi::attr_req_build(path.as_bytes(), key.as_bytes(), &[], &mut req) else { return Err(una_abi::EINVAL) };
     let mut out = alloc::vec![0u8; una_abi::ATTR_WIRE_HDR_LEN + una_abi::ATTR_VALUE_MAX];
     let r = sys(una_abi::SYS_ATTR_GET, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, out.len() as u64);
-    if r < 0 {
-        return None;
+    if r == una_abi::ENODATA || r == una_abi::ENOTSUP || r == una_abi::ENOENT {
+        return Ok(None);
     }
-    let (tag, p, _) = una_abi::attr_wire_parse(&out[..(r as usize).min(out.len())]).ok()?;
-    Some((tag, p.to_vec()))
+    if r < 0 {
+        return Err(r);
+    }
+    let Ok((tag, p, _)) = una_abi::attr_wire_parse(&out[..(r as usize).min(out.len())]) else { return Err(una_abi::EIO) };
+    Ok(Some((tag, p.to_vec())))
 }
 
 /// RING3RENAME: every `(id, path)` SYS_QUERY answers for `q` (una-abi's QUERY reply: `[id u64][path_len u16][path]`).
-fn query(q: &str) -> Vec<(u64, String)> {
+/// BUSYLEFT (SR10242): `-ENOTSUP` (a volume without attributes) answers nothing; any other refusal is `Err(errno)`.
+fn query(q: &str) -> Result<Vec<(u64, String)>, i64> {
     let mut out = alloc::vec![0u8; una_abi::ATTR_OUT_MAX];
     let r = sys(una_abi::SYS_QUERY, q.as_ptr() as u64, q.len() as u64, out.as_mut_ptr() as u64, out.len() as u64);
     let mut v = Vec::new();
-    if r <= 0 {
-        return v;
+    if r == 0 || r == una_abi::ENOTSUP {
+        return Ok(v);
+    }
+    if r < 0 {
+        return Err(r);
     }
     let b = &out[..(r as usize).min(out.len())];
     let mut o = 0usize;
@@ -367,7 +334,7 @@ fn query(q: &str) -> Vec<(u64, String)> {
         }
         o += pl;
     }
-    v
+    Ok(v)
 }
 
 /// RING3RENAME: trash_core's I/O seam over this program's doors — the Trash rule itself (where, the collision name,
@@ -375,8 +342,12 @@ fn query(q: &str) -> Vec<(u64, String)> {
 pub struct PathTrash;
 
 impl trash_core::TrashFs for PathTrash {
-    fn stat(&mut self, path: &str) -> Option<trash_core::Node> {
-        stat(path).ok().map(|s| trash_core::Node { dir: s.kind == 1, id: if s.flags & una_abi::STAT_HAS_ID != 0 { Some(s.id) } else { None } })
+    fn stat(&mut self, path: &str) -> Result<Option<trash_core::Node>, String> {
+        match stat(path) {
+            Ok(s) => Ok(Some(trash_core::Node { dir: s.kind == 1, id: if s.flags & una_abi::STAT_HAS_ID != 0 { Some(s.id) } else { None } })),
+            Err(e) if e == una_abi::ENOENT || e == una_abi::ENOTDIR => Ok(None),
+            Err(e) => Err(alloc::format!("stat {} {}", errno_word(e), e)), // BUSYLEFT (SR10242): never "absent"
+        }
     }
     fn mkdir(&mut self, path: &str) -> Result<(), String> {
         mkdir(path).map_err(|e| alloc::format!("mkdir {} {}", errno_word(e), e))
@@ -391,20 +362,21 @@ impl trash_core::TrashFs for PathTrash {
         };
         r.map_err(|e| alloc::format!("attr {} {}", errno_word(e), e))
     }
-    fn get_attr(&mut self, path: &str, key: &str) -> Option<trash_core::Attr> {
-        match attr_get(path, key)? {
-            (una_abi::ATTR_TAG_STR, p) => String::from_utf8(p).ok().map(trash_core::Attr::Str),
-            (una_abi::ATTR_TAG_INT, p) if p.len() == 8 => {
+    fn get_attr(&mut self, path: &str, key: &str) -> Result<Option<trash_core::Attr>, String> {
+        let got = attr_get(path, key).map_err(|e| alloc::format!("attr {} {}", errno_word(e), e))?; // BUSYLEFT (SR10242)
+        Ok(match got {
+            Some((una_abi::ATTR_TAG_STR, p)) => String::from_utf8(p).ok().map(trash_core::Attr::Str),
+            Some((una_abi::ATTR_TAG_INT, p)) if p.len() == 8 => {
                 let mut w = [0u8; 8];
                 w.copy_from_slice(&p);
                 Some(trash_core::Attr::Int(i64::from_le_bytes(w)))
             }
             _ => None,
-        }
+        })
     }
     fn remove_attr(&mut self, _path: &str, _key: &str) {}
-    fn query(&mut self, q: &str) -> Vec<(u64, String)> {
-        query(q)
+    fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String> {
+        query(q).map_err(|e| alloc::format!("query {} {}", errno_word(e), e))
     }
     fn list(&mut self, dir: &str) -> Result<Vec<String>, String> {
         list(dir).map(|v| v.into_iter().map(|n| String::from(n.trim_end_matches('/'))).collect()).map_err(|e| alloc::format!("list {} {}", errno_word(e), e))
@@ -415,23 +387,30 @@ impl trash_core::TrashFs for PathTrash {
     fn rmdir(&mut self, path: &str) -> Result<(), String> {
         Err(alloc::format!("rmdir {}: ring 3 has no directory-removal door", path))
     }
-    fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
-        read_file(path, CAT_MAX, true).ok()
+    /// BUSYJOIN (SR10237): absent (`-ENOENT`) is `Ok(None)`; any other refusal is the error trash_core hands the person.
+    fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match read_file(path, CAT_MAX, true) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e == una_abi::ENOENT => Ok(None),
+            Err(e) => Err(alloc::format!("read {} {}", errno_word(e), e)),
+        }
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         if trash_core::leaf(path) == trash_core::INDEX {
             return Err(alloc::format!("write {}: the kernel owns the Trash index (one writer, FATREPLACE SR10253)", path));
         }
-        write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {}", errno_word(e), e))
+        write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {} (the file may be cut)", errno_word(e), e)) // READSIDE (SR10244): never "kept"
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         if trash_core::leaf(path) == trash_core::INDEX {
             return Err(alloc::format!("append {}: the kernel owns the Trash index (one writer, FATREPLACE SR10253)", path));
         }
+        // BUSYAPPS (SR10236): only an ABSENT index starts empty; any other refusal writes nothing (before, a busy read
+        // emptied the Trash index on the next append).
         let mut all = match read_file(path, CAT_MAX, true) {
-            Ok(v) => v,
-            Err(una_abi::ENOENT) => Vec::new(),
-            Err(e) => return Err(alloc::format!("read {} {}", errno_word(e), e)), // SR10299: never rewritten from nothing
+            Ok(b) => b,
+            Err(e) if e == una_abi::ENOENT => Vec::new(),
+            Err(e) => return Err(alloc::format!("read {} {}", errno_word(e), e)),
         };
         all.extend_from_slice(bytes);
         self.write_file(path, &all)

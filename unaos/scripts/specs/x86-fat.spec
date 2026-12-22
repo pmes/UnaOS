@@ -363,6 +363,14 @@ REQUIRE :: MOUNTCACHE: reads=64/64 held=true builds=[0-9]+ changes=[0-9]+ forced
 FORBID :: MOUNTCACHE: .* -> (FAIL|SKIP)
 REQUIRE :: PREFSBUSY: strict=err loan=true -> PASS ::
 FORBID :: PREFSBUSY: .* -> (FAIL|SKIP)
+# READSIDE8 (LEDGER SR10256): a FatError::Busy keeps its one word through fat_err and is -EAGAIN;
+# READSIDE9 (the ONE-WAIT rule): the x86 VFS asks ONCE and adds no wait of its own (the wait is the block layer's park: the BLKBUSY lines).
+REQUIRE :: BUSYWORD: word=.* fat=1 native=1 eagain=1 wait=block asks=1 ms=[0-9]+ vollock=once clear=1 -> PASS ::
+# BLKBUSY (LEDGER SR10274): that one wait itself, a ring-3 path syscall's body parked behind a held device (fs/fat/replace.rs tail).
+# READSIDE10: each leg by name (a skipped or failed leg cannot sit under a PASS), and no SKIP on this lane (6 CPUs, a FAT volume).
+REQUIRE :: BLKBUSY-FX: A=ok\(.*\) R=ok\(.*\) W=ok\(.*\) K=ok\(.*\) P=ok\(.*\) X1=ok\(.*\) X2=ok\(.*\) -> PASS ::
+FORBID :: BLKBUSY(-FX)?: .*-> FAIL
+FORBID :: BLKBUSY-FX: .*-> SKIP
 # R14 (D1): the x86 directory lock is real and the tripwire counts inside it at depth 0, so a roster overlap
 # report on this lane is a second directory or FAT writer outside the lock.
 FORBID :: FATRACE:

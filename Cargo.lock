@@ -5324,6 +5324,7 @@ dependencies = [
  "memmap2",
  "thiserror 2.0.21",
  "una-abi",
+ "wholefile_core",
 ]
 
 [[package]]
@@ -5536,6 +5537,7 @@ dependencies = [
  "tls_core",
  "una-abi",
  "vein_core",
+ "wholefile_core",
 ]
 
 [[package]]
@@ -5925,6 +5927,10 @@ checksum = "bae2f2b2b816647a1cab1acc91f5bd20812d53cb344382635ec2181940c8034f"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "wholefile_core"
+version = "0.1.0"
 
 [[package]]
 name = "wifi_core"

@@ -19,7 +19,7 @@
 //
 // CAP. [`MAX_BYTES`] = `net::BODY_MAX` (4 MiB), ONE const: the host's 64 MiB (`handlers/aether/src/pdf/mod.rs`
 // MAX_BYTES, a std crate) is unreachable here — heap.rs's largest size class is 8 MiB and pdf_core keeps its own copy
-// of the body (PDF4-KERNEL-CAP owed). A volume read stops at `PAGE_MAX` (1 MiB): [`widen`] re-reads a `%PDF-` file that
+// of the body (PDF4-KERNEL-CAP owed). A volume read stops at `PAGE_MAX` (1 MiB): [`widen`] re-reads a `%PDF-` file over
 // filled it, up to the cap.
 //
 // NAMED DUPLICATION (PDF4-KERNEL-ONE owed): [`is_pdf`] and the stack geometry (GAP, BACKDROP, the tops, `page_at`,
@@ -58,16 +58,19 @@ pub fn is_pdf(ctype: &str, bytes: &[u8]) -> bool {
     t == "application/pdf" || t == "application/x-pdf" || (t != "text/html" && bytes.starts_with(b"%PDF-"))
 }
 
-/// A volume read of `path` that filled `PAGE_MAX` and sniffs as a PDF, re-read up to one byte past [`MAX_BYTES`] (so an
-/// oversized file is refused by name, never opened truncated); any other read is returned as it came.
-pub fn widen(path: &str, v: Vec<u8>) -> Vec<u8> {
-    if v.len() < crate::PAGE_MAX || !v.starts_with(b"%PDF-") {
-        return v;
+/// A volume file over `PAGE_MAX` (its read answered `-E2BIG`): when its first bytes sniff as a PDF, the whole file up to
+/// [`MAX_BYTES`] (over that is `-E2BIG` by name, never opened truncated); any other file stays `-E2BIG` — a page is
+/// shown whole or refused, never cut (BUSYAPPS LEDGER SR10236).
+pub fn widen(path: &str) -> Result<Vec<u8>, i64> {
+    let mut head = [0u8; 5];
+    let n = vein_ring3::files::read(vein_ring3::files::Files::Path, path.as_bytes(), 0, &mut head);
+    if n < 0 {
+        return Err(n);
     }
-    match crate::sys::read_file(path.as_bytes(), MAX_BYTES + 1) {
-        Ok((w, _)) if w.len() > v.len() => w,
-        _ => v,
+    if head[..n as usize] != b"%PDF-"[..] {
+        return Err(una_abi::E2BIG);
     }
+    vein_ring3::files::read_whole(path.as_bytes(), MAX_BYTES)
 }
 
 /// pdf_core's refusal, named for the wire.

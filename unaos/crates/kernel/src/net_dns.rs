@@ -204,6 +204,17 @@ pub fn parse_a(pkt: &[u8], txid: u16) -> Dns {
     Dns::NoAnswer
 }
 
+/// READSIDE13 (SR10256): is `reply` the answer to `query` (a [`build_query`] datagram)? The same transaction id and the one
+/// question echoed, its name compared without case. A reply without its question is not taken: nothing says whose it is.
+pub fn answers(reply: &[u8], query: &[u8]) -> bool {
+    query.len() > HDR_LEN
+        && reply.len() >= query.len()
+        && reply[..2] == query[..2]
+        && reply[2] & 0x80 != 0
+        && reply[4..6] == query[4..6]
+        && reply[HDR_LEN..query.len()].eq_ignore_ascii_case(&query[HDR_LEN..])
+}
+
 /// Build a well-formed DNS A-record REPLY for a query whose QNAME is `host`, into `out`, returning its
 /// length — the deterministic-gate fixture (mirrors pi/genet's `build_a_response`, but stack-only / no
 /// `alloc` so it is arch-neutral and usable from any gate). QR=1 RD=1 RA=1 + `rcode`; `ancount` answer

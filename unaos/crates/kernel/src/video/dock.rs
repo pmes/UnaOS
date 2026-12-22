@@ -3814,6 +3814,8 @@ static TRASH_FULL: AtomicBool = AtomicBool::new(false);
 /// the glyph and the Empty Trash confirm read them, the router never reads the volume. (It was the 2 s poll's clock.)
 static TRASH_POLLED: AtomicU64 = AtomicU64::new(0);
 static TRASH_BYTES: AtomicU64 = AtomicU64::new(0);
+/// READSIDE10 (SR10256): when to read the Trash again after a read that was refused (ms; 0 = the last read was answered).
+static TRASH_UNREAD_UNTIL: AtomicU64 = AtomicU64::new(0);
 static TRASH_OPEN_OWED: AtomicBool = AtomicBool::new(false);
 static REVEAL_OWED: crate::sync::Mutex<Option<alloc::string::String>> = crate::sync::Mutex::new(None);
 static POSITION: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
@@ -4167,8 +4169,8 @@ fn dock2_service(now: u64) {
 /// Quarry opens, the position/auto-hide save.
 fn dock2_store_service() {
     let now = crate::arch::ms();
-    let tgen = crate::fs::trash::generation(); let tseen = TRASH_SEEN.load(Ordering::Relaxed); let _ = now;
-    if tgen != tseen && !TRASH_READER.load(Ordering::Acquire) { TRASH_SEEN.store(tgen, Ordering::Relaxed);
+    let tgen = crate::fs::trash::generation(); let tseen = TRASH_SEEN.load(Ordering::Relaxed); let unread = TRASH_UNREAD_UNTIL.load(Ordering::Relaxed);
+    if (tgen != tseen || (unread != 0 && now >= unread)) && !TRASH_READER.load(Ordering::Acquire) { TRASH_SEEN.store(tgen, Ordering::Relaxed);
         if !trash_read_off_pump(tseen == u64::MAX) { trash_read(tseen == u64::MAX, "pump"); } // HIDSTALL2 (B509): the read runs on a worker core, off the hid pump's
     }
     let reveal = REVEAL_OWED.lock().take();
@@ -4203,7 +4205,16 @@ static TRASH_READER: AtomicBool = AtomicBool::new(false);
 /// The Trash's full/empty read, its glass relight and its line.
 fn trash_read(first: bool, on: &str) {
     let t0 = crate::arch::ms();
-    let (items, bytes) = crate::fs::trash::usage(); // TRASHBATCHDOCK (B762): the count and bytes, one walk, for the glyph and the confirm
+    let (items, bytes) = match crate::fs::trash::usage() { // TRASHBATCHDOCK (B762): the count and bytes, one walk, for the glyph and the confirm
+        Ok(u) => u,
+        Err(e) => {
+            // READSIDE10 (SR10256): unreadable is not empty: the glyph and the count stay, the read is asked again.
+            TRASH_UNREAD_UNTIL.store(crate::arch::ms() + 5_000, Ordering::Relaxed);
+            serial_println!("[dock] trash state unreadable: {} (kept full={}; asked again in 5 s)", e, TRASH_FULL.load(Ordering::Relaxed) as u8);
+            return;
+        }
+    };
+    TRASH_UNREAD_UNTIL.store(0, Ordering::Relaxed);
     let full = items > 0;
     TRASH_BYTES.store(bytes, Ordering::Relaxed);
     let moved = TRASH_POLLED.swap(items as u64, Ordering::Relaxed) != items as u64;
@@ -4473,6 +4484,11 @@ static EMPTY_OWED: AtomicBool = AtomicBool::new(false);
 /// The Trash menu's one item: the confirm (DIALOG's alert, Cancel left, Empty Trash the default on the right). It names
 /// what goes (TRASHBATCHDOCK B762): the count and bytes the off-pump read left (`TRASH_POLLED`, `TRASH_BYTES`).
 fn empty_trash_ask() {
+    if TRASH_UNREAD_UNTIL.load(Ordering::Relaxed) != 0 {
+        trash_notice(crate::fs::trash::UNREADABLE_WORDS); // READSIDE10 (SR10256): no confirm over a count nobody could read
+        serial_println!("[dock] menu empty-trash asked=0 (unreadable)");
+        return;
+    }
     let n = TRASH_POLLED.load(Ordering::Relaxed);
     let msg = alloc::format!("Permanently erase {} {} ({}) in the Trash?", n, if n == 1 { "item" } else { "items" }, size_words(TRASH_BYTES.load(Ordering::Relaxed)));
     let mut d = crate::video::dialog::Dlg::new(crate::video::dialog::Icon::Caution, b"Trash", msg.as_bytes(), b"You can't undo this action.", &[b"Cancel", b"Empty Trash"]);
@@ -4491,8 +4507,14 @@ fn empty_trash_answer(ok: bool) {
 fn empty_trash_service() {
     if !EMPTY_OWED.swap(false, Ordering::AcqRel) { return; }
     if let Err(e) = empty_trash_now() {
-        serial_println!("[dock] menu empty-trash answer=ok removed=0 error={}", e);
+        serial_println!("[dock] menu empty-trash answer=ok error={}", e);
+        trash_notice(crate::fs::trash::empty_words(&e));
     }
+}
+
+/// READSIDE10 (SR10256): a refused Empty, said on a card.
+fn trash_notice(line: &str) {
+    let _ = crate::video::notify::post_full(b"Trash", b"Trash not emptied", line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
 }
 
 /// Toasts `Trash emptied` posted this boot — `tests trashtoast`'s `empty=` leg.

@@ -14,25 +14,61 @@
 //!   surface has no mkdir.
 //!
 //! Neither present ⇒ [`Files::None`] and the caller says "history off" with the reason.
+//!
+//! BUSYAPPS (LEDGER SR10236): this module is also THE ring-3 file reader every UnaOS app links ([`read_whole`],
+//! [`read_whole_into`], [`list_whole`], [`stat`], [`read_at`], and [`read`] / [`size`] / [`exists`] fixed in place).
+//! BUSYJOIN (LEDGER SR10237), carried by READSIDE (LEDGER SR10244): the RULES those stand on — what ends a file, what is
+//! an error, oversize, the stat floor — live in ONE place, `wholefile_core`
+//! (unaos/libs/fs/wholefile_core), the crate the kernel's mount table links too; this module keeps only the syscalls,
+//! ring 3's errno numbers, its one -EAGAIN policy ([`BUSY_RETRY_MS`]), and the wipe. A whole-file SAVE is still each app's
+//! create-or-truncate call plus appends ([`append`] with `create`): a refusal after the first call leaves the file cut,
+//! and every caller says so; the safe replace is a later step (the SAFE-SAVE plan, S5/S7).
 
 use crate::sys::{now_ms, sleep_ms, sys};
-use una_abi::{EAGAIN, ENOENT, ENOSYS, ENOTDIR, O_CREAT, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_SEEK, SYS_WRITE};
+use alloc::vec::Vec;
+use una_abi::{EAGAIN, ENOENT, ENOSYS, O_CREAT, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_SEEK, SYS_WRITE};
+use wholefile_core as wf;
 
-/// BLKBUSY (SR10274): how long a call answered -EAGAIN (the storage device stayed busy past the kernel's own wait;
-/// nothing was written) is re-tried: 20 ms apart, for 2 s of `SYS_GETINFO` time (`now_ms`, through the per-arch
-/// `GETINFO_TICK_HZ`), with a 100-try backstop. On QEMU raspi4b the ticks are frozen and `SYS_SLEEP_MS` is a yield, so
-/// only the backstop bounds it there and the retry is nearly instant (stated in SR10274).
-const BUSY_RETRY_MS: u64 = 2000;
-const BUSY_RETRY_SLEEP_MS: u64 = 20;
-const BUSY_RETRY_MAX: u32 = 100;
+/// BLKBUSY (SR10274), READSIDE9 (SR10256): THE ring-3 policy for -EAGAIN (the storage device stayed busy; nothing was written),
+/// the only one: the call again 20 ms apart until 2 s of `SYS_GETINFO` time have passed SINCE ITS FIRST ASK, with a 100-try
+/// backstop. The clock starts before the first ask, so a call the kernel already waited on for that long (x86's park, ~6 s) is
+/// not asked again: there is one sleeping wait on the road, the kernel's or this one. This one serves the calls the kernel
+/// answers at once (SYS_STAT, the handle verbs, a UnaFS root, aarch64 writes: PARK-ARM). On QEMU raspi4b the ticks are frozen
+/// and `SYS_SLEEP_MS` is a yield, so only the backstop bounds it there and the retry is nearly instant (stated in SR10274).
+pub const BUSY_RETRY_MS: u64 = 2000;
+pub const BUSY_RETRY_SLEEP_MS: u64 = 20;
+pub const BUSY_RETRY_MAX: u32 = 100;
 
-/// BLKBUSY: `call` again while it answers -EAGAIN, within the bound above; the last answer.
-fn retry_busy(mut call: impl FnMut() -> i64) -> i64 {
-    let t0 = now_ms();
+/// The clock and the pause of [`retry_busy`] (a fake on the host).
+trait Pace {
+    fn now_ms(&self) -> u64;
+    fn sleep_ms(&self, ms: u64);
+}
+
+/// SYS_GETINFO's ticks and SYS_SLEEP_MS.
+struct SysPace;
+
+impl Pace for SysPace {
+    fn now_ms(&self) -> u64 {
+        now_ms()
+    }
+    fn sleep_ms(&self, ms: u64) {
+        sleep_ms(ms)
+    }
+}
+
+/// `call` again while it answers -EAGAIN, within the bound above; the last answer. Only for a call that is safe to repeat
+/// identically (never a rename: one that landed and answered busy would be asked into `-ENOENT`).
+fn retry_busy(call: impl FnMut() -> i64) -> i64 {
+    retry_busy_on(&SysPace, call)
+}
+
+fn retry_busy_on<P: Pace>(p: &P, mut call: impl FnMut() -> i64) -> i64 {
+    let t0 = p.now_ms();
     let mut r = call();
     let mut n = 0u32;
-    while r == EAGAIN && n < BUSY_RETRY_MAX && now_ms().saturating_sub(t0) < BUSY_RETRY_MS {
-        sleep_ms(BUSY_RETRY_SLEEP_MS);
+    while r == EAGAIN && n < BUSY_RETRY_MAX && p.now_ms().saturating_sub(t0) < BUSY_RETRY_MS {
+        p.sleep_ms(BUSY_RETRY_SLEEP_MS);
         r = call();
         n += 1;
     }
@@ -142,104 +178,375 @@ fn path_req(path: &[u8], flags: u16, offset: u64, data: &[u8], req: &mut [u8]) -
 
 /// `SYS_PATH_READ` one call: bytes read (0 = EOF) or -errno.
 pub fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
-    let mut req = [0u8; next::PATH_IO_HDR_LEN + next::PATH_IO_PATH_MAX];
-    let Some(n) = path_req(path, 0, offset, &[], &mut req) else { return una_abi::EINVAL };
-    let cap = out.len().min(next::PATH_IO_MAX);
-    retry_busy(|| sys(next::SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64))
+    path_read_flags(path, 0, offset, out)
 }
 
-/// Read a whole file (or its first `out.len()` bytes from `offset`) through `f`: bytes read or -errno. A refusal part way
-/// is the refusal, never a shorter file (SR10299).
-/// `path` is absolute for [`Files::Path`], home-relative for [`Files::Open`].
-pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
-    match f {
-        Files::Path => {
-            let mut got = 0usize;
-            while got < out.len() {
-                let r = path_read(path, offset + got as u64, &mut out[got..]);
-                if r < 0 {
-                    return r; // BLKBUSY (SR10274): an errno after some bytes is the errno, never a short count reported as success
-                }
-                if r == 0 {
-                    break;
-                }
-                got += r as usize;
-            }
-            got as i64
-        }
-        Files::Open => {
-            let h = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0, 0);
-            if h < 0 {
-                return h;
-            }
-            if offset > 0 {
-                let s = sys(SYS_SEEK, h as u64, offset, 0, 0);
+/// `SYS_PATH_READ` one call with request `flags` (0 = the file's bytes, `PATH_R_LIST` = a directory listing).
+fn path_read_flags(path: &[u8], flags: u16, offset: u64, out: &mut [u8]) -> i64 {
+    let mut req = [0u8; next::PATH_IO_HDR_LEN + next::PATH_IO_PATH_MAX];
+    let Some(n) = path_req(path, flags, offset, &[], &mut req) else { return una_abi::EINVAL };
+    let cap = out.len().min(next::PATH_IO_MAX);
+    let mut ask = || sys(next::SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64);
+    // aarch64 (PARK-ARM): the kernel's VFS wait has always run on this verb, so its -EAGAIN is final: asked once.
+    if cfg!(target_arch = "aarch64") { ask() } else { retry_busy(ask) }
+}
+
+// ---- BUSYAPPS (SR10236) + BUSYJOIN (SR10237): the ONE ring-3 reader, standing on wholefile_core ---------------------
+//
+// Every UnaOS app reads a file through the functions below; no app keeps a read loop of its own. The RULES are
+// wholefile_core's (one crate for both rings): a zero read is the only end of a file; a whole-file read is the whole file
+// or an error; over the caller's bound is `-E2BIG`; on the PATH surface a file shorter than its SYS_STAT size is `-EIO`;
+// a busy answer has ONE sleeping wait on its road (`retry_busy` above says which side has it).
+//
+// What stays HERE, each caller-only:
+// * the syscalls (SYS_PATH_READ / SYS_PATH_WRITE / SYS_STAT / the handle verbs) and ring 3's errno numbers (`map`);
+// * the -EAGAIN policy ([`retry_busy`]) and which calls it covers: every one here but a rename;
+// * the surface choice (SYS_PATH_READ first, the handle verbs only on `-ENOSYS`, the stat hint only on PATH: on aarch64
+//   without `selfdiag` two different files can stand behind one name);
+// * `wipe` (a volatile zero needs `unsafe`, which wholefile_core forbids).
+
+/// SYS_PATH_READ on an absolute path (`flags` 0, or `PATH_R_LIST` for a listing).
+struct PathSrc<'a> {
+    path: &'a [u8],
+    flags: u16,
+}
+
+impl wf::ReadAt for PathSrc<'_> {
+    type Err = i64;
+    fn read_at(&mut self, off: u64, out: &mut [u8]) -> Result<usize, i64> {
+        let r = path_read_flags(self.path, self.flags, off, out);
+        if r < 0 { Err(r) } else { Ok(r as usize) }
+    }
+}
+
+/// An open SYS_OPEN handle read positionally: SYS_SEEK to `off` whenever the handle's position is not known to be `off`
+/// (always after a refusal), so asking again after a busy answer is idempotent.
+struct Handle {
+    h: i64,
+    pos: Option<u64>,
+}
+
+impl wf::ReadAt for Handle {
+    type Err = i64;
+    fn read_at(&mut self, off: u64, out: &mut [u8]) -> Result<usize, i64> {
+        let k = retry_busy(|| {
+            if self.pos != Some(off) {
+                let s = sys(SYS_SEEK, self.h as u64, off, 0, 0);
                 if s < 0 {
-                    sys(SYS_CLOSE, h as u64, 0, 0, 0);
+                    self.pos = None;
                     return s;
                 }
             }
-            let mut got = 0usize;
-            while got < out.len() {
-                let k = retry_busy(|| sys(SYS_READ, h as u64, out[got..].as_mut_ptr() as u64, (out.len() - got) as u64, 0));
-                if k < 0 {
-                    sys(SYS_CLOSE, h as u64, 0, 0, 0);
-                    return k; // BLKBUSY (SR10274): the errno, never the bytes so far as success
-                }
-                if k == 0 {
-                    break;
-                }
-                got += k as usize;
+            let k = sys(SYS_READ, self.h as u64, out.as_mut_ptr() as u64, out.len() as u64, 0);
+            self.pos = if k < 0 { None } else { Some(off + k as u64) };
+            k
+        });
+        if k < 0 { Err(k) } else { Ok(k as usize) }
+    }
+}
+
+/// The handle surface.
+fn open_src(path: &[u8]) -> Result<Handle, i64> {
+    let h = retry_busy(|| sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0, 0));
+    if h < 0 {
+        return Err(h);
+    }
+    Ok(Handle { h, pos: Some(0) })
+}
+
+fn close(s: Handle) {
+    sys(SYS_CLOSE, s.h as u64, 0, 0, 0);
+}
+
+/// A read refusal in ring 3's errno numbers: over the bound `-E2BIG`, cut short or a lying answer `-EIO`, no memory
+/// `-ENOMEM`, the source's own errno otherwise — except `-ENOENT` past offset 0 (the file went away mid-read), which is
+/// `-EIO`, so `-ENOENT` from these functions always means "absent from the start".
+fn map(r: wf::Refusal<i64>) -> i64 {
+    match r {
+        wf::Refusal::TooBig { .. } => una_abi::E2BIG,
+        wf::Refusal::Short { .. } | wf::Refusal::Long { .. } => una_abi::EIO,
+        wf::Refusal::NoMemory { .. } => una_abi::ENOMEM,
+        wf::Refusal::Failed { at, err } if err == ENOENT && at > 0 => una_abi::EIO,
+        wf::Refusal::Failed { err, .. } => err,
+    }
+}
+
+/// Zero `b` so a refused read leaves no secret bytes behind (HOLOCRON's store, the key file).
+fn wipe(b: &mut [u8]) {
+    for x in b.iter_mut() {
+        // SAFETY: a valid, aligned, exclusive reference.
+        unsafe { core::ptr::write_volatile(x, 0) };
+    }
+}
+
+/// Fill `out` from `off` (wholefile_core's `fill_at`: fewer bytes than `out.len()` ONLY at the end of the file).
+pub fn fill_at<S: wf::ReadAt<Err = i64> + ?Sized>(src: &mut S, off: u64, out: &mut [u8]) -> Result<usize, i64> {
+    wf::fill_at(src, off, out).map_err(map)
+}
+
+fn size_of(hint: Option<u64>) -> wf::Size {
+    match hint {
+        Some(s) => wf::Size::AtLeast(s),
+        None => wf::Size::Unknown,
+    }
+}
+
+/// The whole file through `src` (wholefile_core's `read_to_end`, at most `max` bytes, `hint` = a SYS_STAT size: the one
+/// allocation and the floor). A refused read's buffer is wiped before it is dropped.
+pub fn read_whole_from<S: wf::ReadAt<Err = i64> + ?Sized>(src: &mut S, max: usize, hint: Option<u64>) -> Result<Vec<u8>, i64> {
+    let mut v: Vec<u8> = Vec::new();
+    match wf::read_to_end(src, &mut v, size_of(hint), max, next::PATH_IO_MAX) {
+        Ok(()) => Ok(v),
+        Err(r) => {
+            let cap = v.capacity();
+            v.resize(cap, 0);
+            wipe(&mut v);
+            Err(map(r))
+        }
+    }
+}
+
+/// The whole file through `src` into `out` (no heap; wholefile_core's `read_into`). On `Err` `out` is wiped.
+pub fn read_whole_into_from<S: wf::ReadAt<Err = i64> + ?Sized>(src: &mut S, out: &mut [u8], hint: Option<u64>) -> Result<usize, i64> {
+    let r = wf::read_into(src, out, size_of(hint)).map_err(map);
+    if r.is_err() {
+        wipe(out);
+    }
+    r
+}
+
+/// `SYS_STAT`'s record (`una_abi::UserStat`): kind 0 file / 1 directory, flags (`STAT_HAS_ID`, `STAT_HAS_MTIME`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stat {
+    pub kind: u32,
+    pub flags: u32,
+    pub size: u64,
+    pub id: u64,
+    pub mtime: u64,
+}
+
+/// `SYS_STAT(path)` (absolute). The kernel answers a busy device at once on this verb, so [`retry_busy`] is its one wait.
+pub fn stat(path: &[u8]) -> Result<Stat, i64> {
+    let mut st = [0u8; una_abi::USER_STAT_LEN];
+    let r = retry_busy(|| sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0));
+    if r < 0 {
+        return Err(r);
+    }
+    let u32_at = |o: usize| u32::from_le_bytes([st[o], st[o + 1], st[o + 2], st[o + 3]]);
+    let u64_at = |o: usize| {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&st[o..o + 8]);
+        u64::from_le_bytes(b)
+    };
+    Ok(Stat { kind: u32_at(0), flags: u32_at(4), size: u64_at(8), id: u64_at(16), mtime: u64_at(24) })
+}
+
+/// Which surface answered a whole-file read (an app's start line says it: `src=path` / `src=open`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Path,
+    Open,
+}
+
+impl Surface {
+    pub fn as_str(self) -> &'static [u8] {
+        match self {
+            Surface::Path => b"path",
+            Surface::Open => b"open",
+        }
+    }
+}
+
+/// Whether SYS_PATH_READ serves `path` (`Ok(true)`), is absent from this kernel (`Ok(false)`: use the handle verbs), or
+/// refused it (`Err`).
+fn path_surface(path: &[u8]) -> Result<bool, i64> {
+    let mut one = [0u8; 1];
+    let r = path_read(path, 0, &mut one);
+    if r == ENOSYS {
+        return Ok(false);
+    }
+    if r < 0 {
+        return Err(r);
+    }
+    Ok(true)
+}
+
+/// The SYS_STAT size hint for a PATH read: `Err(-EISDIR)` for a directory, `None` when the stat is refused (the read
+/// then decides).
+fn path_hint(path: &[u8]) -> Result<Option<u64>, i64> {
+    match stat(path) {
+        Ok(s) if s.kind == 1 => Err(una_abi::EISDIR),
+        Ok(s) => Ok(Some(s.size)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// THE whole-file read: all of `path` (absolute), at most `max` bytes, or the refusal (see the rules above).
+pub fn read_whole(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
+    read_whole_src(path, max).map(|(v, _)| v)
+}
+
+/// [`read_whole`] and the surface that answered.
+pub fn read_whole_src(path: &[u8], max: usize) -> Result<(Vec<u8>, Surface), i64> {
+    if path_surface(path)? {
+        let hint = path_hint(path)?;
+        let v = read_whole_from(&mut PathSrc { path, flags: 0 }, max, hint)?;
+        return Ok((v, Surface::Path));
+    }
+    let mut h = open_src(path)?;
+    let r = read_whole_from(&mut h, max, None);
+    close(h);
+    r.map(|v| (v, Surface::Open))
+}
+
+/// [`read_whole`] into the caller's buffer (no heap copy): the length, or the refusal (`-E2BIG` when it does not fit).
+/// On a refusal `out` is wiped.
+pub fn read_whole_into(path: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    let r = (|| {
+        if path_surface(path)? {
+            let hint = path_hint(path)?;
+            return read_whole_into_from(&mut PathSrc { path, flags: 0 }, out, hint);
+        }
+        let mut h = open_src(path)?;
+        let r = read_whole_into_from(&mut h, out, None);
+        close(h);
+        r
+    })();
+    if r.is_err() {
+        wipe(out);
+    }
+    r
+}
+
+/// A whole directory listing (`PATH_R_LIST`: names `\n`-joined, a directory with a trailing `/`), at most `max` bytes
+/// (`-E2BIG` past it, never a cut listing). PATH surface only: the handle verbs have no listing.
+pub fn list_whole(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
+    read_whole_from(&mut PathSrc { path, flags: una_abi::PATH_R_LIST }, max, None)
+}
+
+/// One SYS_PATH_READ at `offset`: bytes read (0 = EOF) or -errno, for a caller with its
+/// own positional loop over wholefile_core's rule (diag_core's `ReadAt`).
+pub fn read_at(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
+    path_read(path, offset, out)
+}
+
+/// Read `out.len()` bytes of `path` from `offset` through `f`: the bytes read — fewer than `out.len()` ONLY at the end
+/// of the file — or -errno (never the bytes so far). `path` is absolute for [`Files::Path`], home-relative for
+/// [`Files::Open`].
+pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
+    let r = match f {
+        Files::Path => fill_at(&mut PathSrc { path, flags: 0 }, offset, out),
+        Files::Open => {
+            let mut h = match open_src(path) {
+                Ok(h) => h,
+                Err(e) => return e,
+            };
+            let r = fill_at(&mut h, offset, out);
+            close(h);
+            r
+        }
+        Files::None(e) => return e,
+    };
+    match r {
+        Ok(n) => n as i64,
+        Err(e) => e,
+    }
+}
+
+/// The size of a file, or -errno: SYS_STAT on PATH; on OPEN (no stat for a relative path) read through to the end in
+/// `scratch`-sized steps, any refusal an error.
+pub fn size(f: Files, path: &[u8], scratch: &mut [u8]) -> i64 {
+    match f {
+        Files::Path => match stat(path) {
+            Ok(s) if s.kind == 1 => una_abi::EISDIR,
+            Ok(s) => s.size as i64,
+            Err(e) => e,
+        },
+        Files::Open => {
+            if scratch.is_empty() {
+                return una_abi::EINVAL;
             }
-            sys(SYS_CLOSE, h as u64, 0, 0, 0);
-            got as i64
+            let mut h = match open_src(path) {
+                Ok(h) => h,
+                Err(e) => return e,
+            };
+            let mut off = 0u64;
+            let r = loop {
+                match fill_at(&mut h, off, scratch) {
+                    Ok(n) => {
+                        off += n as u64;
+                        if n < scratch.len() {
+                            break off as i64;
+                        }
+                    }
+                    Err(e) => break e,
+                }
+            };
+            close(h);
+            r
         }
         Files::None(e) => e,
     }
 }
 
-/// The size of a file: read it through to the end in `scratch`-sized steps (neither surface has a
-/// stat for a relative path). -errno if absent.
-pub fn size(f: Files, path: &[u8], scratch: &mut [u8]) -> i64 {
-    let mut off = 0u64;
-    loop {
-        let r = read(f, path, off, scratch);
+/// One SYS_PATH_WRITE of the built request `req[..n]`, the identical request asked again on `-EAGAIN` (busykernel R7:
+/// the kernel never repeats a write; repeating the identical request is safe). READSIDE10 (SR10256): THE one road to
+/// SYS_PATH_WRITE for every ring-3 program. Two requests are not plain repeats: a rename is asked once (one that landed and
+/// answered busy would be asked into `-ENOENT`), and an unlink that finds nothing AFTER a busy answer has landed (0).
+pub fn path_write1(req: &[u8], n: usize) -> i64 {
+    write1_on(req, |f| retry_busy(f), &mut || sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0))
+}
+
+fn write1_on(req: &[u8], retry: impl FnOnce(&mut dyn FnMut() -> i64) -> i64, call: &mut dyn FnMut() -> i64) -> i64 {
+    let flags = if req.len() >= 4 { u16::from_le_bytes([req[2], req[3]]) } else { 0 };
+    if flags & una_abi::PATH_W_RENAME != 0 {
+        return call();
+    }
+    let mut asks = 0u32;
+    let r = retry(&mut || {
+        asks += 1;
+        call()
+    });
+    if r == ENOENT && asks > 1 && flags & una_abi::PATH_W_UNLINK != 0 { 0 } else { r }
+}
+
+/// The PATH arm of [`append`], its one write injected (`write1` = one SYS_PATH_WRITE of the request, -EAGAIN asked again
+/// by [`path_write1`]). READSIDEFIX (LEDGER SR10249, F5b): every request is OFFSET-ADDRESSED — the first of a create is
+/// TRUNC at 0, each later one is at `offset + done` — so a request replayed after a busy answer (even one whose write had
+/// landed) rewrites the same bytes at the same offset: replay never duplicates or shifts a byte. Callers read for this:
+/// Midden `write_at` (main.rs: history rewrite TRUNC 0, append at `hist_size`, `history -c` TRUNC empty) and Lumen's
+/// history (`append` at `a.hist.size`, the rewrite TRUNC 0, the trash folder's empty marker); none re-reads a size
+/// between a refused call and its retry.
+fn path_append(path: &[u8], offset: u64, create: bool, data: &[u8], req: &mut [u8], write1: &mut dyn FnMut(&[u8]) -> i64) -> i64 {
+    let mut done = 0usize;
+    while done < data.len() || (create && done == 0 && data.is_empty()) {
+        let step = (data.len() - done).min(next::PATH_IO_MAX).min(req.len().saturating_sub(next::PATH_IO_HDR_LEN + path.len()));
+        let first = done == 0 && create;
+        let flags = if first { next::PATH_W_TRUNC | next::PATH_W_MKDIRS } else { 0 };
+        let at = if first { 0 } else { offset + done as u64 };
+        let Some(n) = path_req(path, flags, at, &data[done..done + step], req) else { return una_abi::EINVAL };
+        let r = write1(&req[..n]);
         if r < 0 {
-            return r; // BLKBUSY (SR10274): an errno part-way is the errno, never a short size
+            return r;
         }
-        off += r as u64;
-        if (r as usize) < scratch.len() {
-            return off as i64;
+        if r == 0 && step > 0 {
+            return una_abi::EIO;
+        }
+        done += r as usize;
+        if data.is_empty() {
+            break;
         }
     }
+    done as i64
 }
 
 /// Write `data` at `offset` (= the current size: an append), creating the file (and, on PATH, its parent
-/// directories) when `create`. Bytes written or -errno.
+/// directories) when `create`. Bytes written or -errno. With `create` on PATH the first call is CREATE-OR-TRUNCATE: a
+/// refusal of any later call leaves the file cut (READSIDE SR10244: until the safe replace lands, a caller that rewrites
+/// a whole file this way reports a refusal as "the file may be cut", never as "kept").
 pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req: &mut [u8]) -> i64 {
     match f {
-        Files::Path => {
-            let mut done = 0usize;
-            while done < data.len() || (create && done == 0 && data.is_empty()) {
-                let step = (data.len() - done).min(next::PATH_IO_MAX).min(req.len().saturating_sub(next::PATH_IO_HDR_LEN + path.len()));
-                let first = done == 0 && create;
-                let flags = if first { next::PATH_W_TRUNC | next::PATH_W_MKDIRS } else { 0 };
-                let at = if first { 0 } else { offset + done as u64 };
-                let Some(n) = path_req(path, flags, at, &data[done..done + step], req) else { return una_abi::EINVAL };
-                let r = retry_busy(|| sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0)); // BLKBUSY (SR10274): a refused TRUNC mutated nothing (the swap kept the old file); a refused later chunk reuses the clusters it linked
-                if r < 0 {
-                    return r;
-                }
-                if r == 0 && step > 0 {
-                    return una_abi::EIO;
-                }
-                done += r as usize;
-                if data.is_empty() {
-                    break;
-                }
-            }
-            done as i64
-        }
+        Files::Path => path_append(path, offset, create, data, req, &mut |q: &[u8]| path_write1(q, q.len())),
         Files::Open => {
             let mode = 1 | if create { O_CREAT } else { 0 };
             let h = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, mode, 0);
@@ -268,26 +575,213 @@ pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req
     }
 }
 
-/// Is there no such file? `Ok(true)` only when the volume said ENOENT; a refusal (a busy disk) is `Err`, and nothing may
-/// be created over that name (SR10299).
-pub fn absent(f: Files, path: &[u8]) -> Result<bool, i64> {
-    let mut one = [0u8; 1];
-    match read(f, path, 0, &mut one) {
-        r if r == ENOENT => Ok(true),
-        r if r < 0 => Err(r),
-        _ => Ok(false),
-    }
-}
-
-/// Does the file exist? BLKBUSY (SR10274): only ENOENT / ENOTDIR (and no file surface) answer false, so a device that stayed
-/// busy (-EAGAIN after the retry) is never read as an absent file.
-pub fn exists(f: Files, path: &[u8]) -> bool {
-    if matches!(f, Files::None(_)) {
-        return false;
-    }
+/// Does the file exist? `Ok(false)` only for `-ENOENT`; any other refusal is `Err` — a read error is never "absent".
+pub fn exists(f: Files, path: &[u8]) -> Result<bool, i64> {
     let mut one = [0u8; 1];
     let r = read(f, path, 0, &mut one);
-    r >= 0 || (r != ENOENT && r != ENOTDIR)
+    if r >= 0 {
+        return Ok(true);
+    }
+    if r == ENOENT {
+        return Ok(false);
+    }
+    Err(r)
+}
+
+#[cfg(test)]
+mod tests {
+    //! BUSYJOIN (LEDGER SR10237): what is caller-only here — the errno map, which verbs ring 3 retries, the wipe. The
+    //! rules themselves are tested in wholefile_core.
+    use super::*;
+    use core::cell::Cell;
+    use una_abi::{E2BIG, EIO};
+
+    struct Clock<'a> {
+        t: &'a Cell<u64>,
+        pauses: Cell<u32>,
+    }
+
+    impl Pace for Clock<'_> {
+        fn now_ms(&self) -> u64 {
+            self.t.get()
+        }
+        fn sleep_ms(&self, ms: u64) {
+            self.pauses.set(self.pauses.get() + 1);
+            self.t.set(self.t.get() + ms);
+        }
+    }
+
+    fn src<'a>(f: &'a [u8], busy: &'a Cell<u32>, asks: &'a Cell<u32>) -> wf::FnRead<impl FnMut(u64, &mut [u8]) -> Result<usize, i64> + 'a> {
+        wf::FnRead(move |off: u64, out: &mut [u8]| {
+            asks.set(asks.get() + 1);
+            if busy.get() > 0 {
+                busy.set(busy.get() - 1);
+                return Err(EAGAIN);
+            }
+            let off = (off as usize).min(f.len());
+            let n = out.len().min(f.len() - off);
+            out[..n].copy_from_slice(&f[off..off + n]);
+            Ok(n)
+        })
+    }
+
+    #[test]
+    fn the_reader_itself_never_asks_a_busy_source_again() {
+        // the policy is per syscall (`retry_busy`); nothing above it adds a second one
+        let f = alloc::vec![7u8; 100];
+        let (busy, asks) = (Cell::new(1), Cell::new(0));
+        assert_eq!(read_whole_from(&mut src(&f, &busy, &asks), 1 << 20, None), Err(EAGAIN));
+        assert_eq!(asks.get(), 1);
+    }
+
+    #[test]
+    fn a_call_the_kernel_waited_on_is_asked_once() {
+        // x86's park: the call itself took 6 s and answered -EAGAIN; the clock started before it
+        let t = Cell::new(5);
+        let c = Clock { t: &t, pauses: Cell::new(0) };
+        let mut asks = 0;
+        assert_eq!(retry_busy_on(&c, || { asks += 1; t.set(t.get() + 6000); EAGAIN }), EAGAIN);
+        assert_eq!((asks, c.pauses.get()), (1, 0));
+    }
+
+    #[test]
+    fn a_call_refused_at_once_is_asked_for_two_seconds() {
+        let t = Cell::new(0);
+        let c = Clock { t: &t, pauses: Cell::new(0) };
+        let mut left = 3;
+        assert_eq!(retry_busy_on(&c, || if left > 0 { left -= 1; EAGAIN } else { 7 }), 7);
+        assert_eq!((c.pauses.get(), t.get()), (3, 60));
+        let t = Cell::new(0);
+        let c = Clock { t: &t, pauses: Cell::new(0) };
+        assert_eq!(retry_busy_on(&c, || EAGAIN), EAGAIN);
+        assert_eq!(t.get(), BUSY_RETRY_MS);
+        assert_eq!(retry_busy_on(&c, || EIO), EIO); // any other answer stands
+    }
+
+    #[test]
+    fn a_rename_is_asked_once_and_a_landed_unlink_is_done() {
+        // The kernel's side: busy first, then what a request that HAD landed finds.
+        let run = |flags: u16| {
+            let mut req = [0u8; 16];
+            req[2..4].copy_from_slice(&flags.to_le_bytes());
+            let t = Cell::new(0);
+            let c = Clock { t: &t, pauses: Cell::new(0) };
+            let mut asks = 0;
+            let r = write1_on(&req, |f| retry_busy_on(&c, f), &mut || { asks += 1; if asks == 1 { EAGAIN } else { ENOENT } });
+            (r, asks)
+        };
+        assert_eq!(run(una_abi::PATH_W_RENAME), (EAGAIN, 1));
+        assert_eq!(run(una_abi::PATH_W_UNLINK), (0, 2));
+        assert_eq!(run(una_abi::PATH_W_TRUNC), (ENOENT, 2));
+    }
+
+    #[test]
+    fn a_frozen_clock_ends_at_the_try_cap() {
+        struct Frozen(Cell<u32>);
+        impl Pace for Frozen {
+            fn now_ms(&self) -> u64 {
+                9
+            }
+            fn sleep_ms(&self, _: u64) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let c = Frozen(Cell::new(0));
+        assert_eq!(retry_busy_on(&c, || EAGAIN), EAGAIN);
+        assert_eq!(c.0.get(), BUSY_RETRY_MAX);
+    }
+
+    #[test]
+    fn refusals_in_ring_threes_errno_numbers() {
+        assert_eq!(map(wf::Refusal::TooBig { size: 9, max: 8 }), E2BIG);
+        assert_eq!(map(wf::Refusal::Short { got: 1, size: 2 }), EIO);
+        assert_eq!(map(wf::Refusal::Long { at: 0, asked: 1, got: 2 }), EIO);
+        assert_eq!(map(wf::Refusal::NoMemory { size: 1 }), una_abi::ENOMEM);
+        assert_eq!(map(wf::Refusal::Failed { at: 0, err: ENOENT }), ENOENT);
+        assert_eq!(map(wf::Refusal::Failed { at: 5, err: ENOENT }), EIO); // gone mid-read is not "absent"
+        assert_eq!(map(wf::Refusal::Failed { at: 5, err: EAGAIN }), EAGAIN);
+    }
+
+    /// READSIDEFIX (SR10249, F5b): a model volume that applies a SYS_PATH_WRITE request (TRUNC / offset write).
+    fn apply(file: &mut alloc::vec::Vec<u8>, q: &[u8]) -> i64 {
+        let plen = u16::from_le_bytes([q[0], q[1]]) as usize;
+        let flags = u16::from_le_bytes([q[2], q[3]]);
+        let mut o = [0u8; 8];
+        o.copy_from_slice(&q[8..16]);
+        let off = u64::from_le_bytes(o) as usize;
+        let data = &q[next::PATH_IO_HDR_LEN + plen..];
+        if flags & next::PATH_W_TRUNC != 0 {
+            file.clear();
+        }
+        if file.len() < off + data.len() {
+            file.resize(off + data.len(), 0);
+        }
+        file[off..off + data.len()].copy_from_slice(data);
+        data.len() as i64
+    }
+
+    #[test]
+    fn a_replayed_path_write_is_the_same_request_and_never_duplicates() {
+        let data: alloc::vec::Vec<u8> = (0..(next::PATH_IO_MAX * 2 + 100)).map(|i| i as u8).collect();
+        let mut req = alloc::vec![0u8; next::PATH_IO_HDR_LEN + 64 + next::PATH_IO_MAX];
+        // the reference: every request lands once
+        let mut once = alloc::vec::Vec::new();
+        assert_eq!(path_append(b"/h/x", 0, true, &data, &mut req, &mut |q| apply(&mut once, q)), data.len() as i64);
+        assert_eq!(once, data); // the model, independent of the loop: the file is exactly the data
+        // the worst case: every request LANDS and then answers -EAGAIN once; the retry layer replays it
+        let mut file = alloc::vec::Vec::new();
+        let mut seen: alloc::vec::Vec<alloc::vec::Vec<u8>> = alloc::vec::Vec::new();
+        let t = Cell::new(0);
+        let c = Clock { t: &t, pauses: Cell::new(0) };
+        let mut write1 = |q: &[u8]| {
+            let mut first = true;
+            retry_busy_on(&c, || {
+                let r = apply(&mut file, q);
+                seen.push(q.to_vec());
+                if core::mem::take(&mut first) { EAGAIN } else { r }
+            })
+        };
+        assert_eq!(path_append(b"/h/x", 0, true, &data, &mut req, &mut write1), data.len() as i64);
+        assert_eq!(file, once); // no byte duplicated or shifted
+        for pair in seen.chunks(2) {
+            assert_eq!(pair[0], pair[1]); // the replay is the identical request (same flags, same offset, same bytes)
+        }
+        // an append at a remembered offset, replayed, ends identical too
+        let mut a = once.clone();
+        let mut b = once.clone();
+        let tail = b"tail bytes";
+        let n = once.len() as u64;
+        let _ = path_append(b"/h/x", n, false, tail, &mut req, &mut |q| apply(&mut a, q));
+        let mut again = true;
+        let _ = path_append(b"/h/x", n, false, tail, &mut req, &mut |q| {
+            let r = apply(&mut b, q);
+            if core::mem::take(&mut again) {
+                let _ = apply(&mut b, q); // landed twice (the replay)
+            }
+            r
+        });
+        assert_eq!(a, b);
+        let mut want = once.clone();
+        want.extend_from_slice(tail);
+        assert_eq!(a, want);
+    }
+
+    #[test]
+    fn a_refused_read_leaves_no_bytes_behind() {
+        let f = alloc::vec![0xA5u8; 50_000];
+        let mut inner = wf::FnRead(|off: u64, out: &mut [u8]| {
+            if off >= 40_000 {
+                return Err(EIO);
+            }
+            let n = out.len().min(f.len() - off as usize);
+            out[..n].copy_from_slice(&f[off as usize..off as usize + n]);
+            Ok(n)
+        });
+        let mut out = alloc::vec![0u8; 60_000];
+        assert_eq!(read_whole_into_from(&mut inner, &mut out, None), Err(EIO));
+        assert!(out.iter().all(|&b| b == 0));
+    }
+
 }
 
 // ---- VUGF2 S1: the whole-file save as ONE kernel call (PATH_W_REPLACE), its answer, and the whole-file read ----

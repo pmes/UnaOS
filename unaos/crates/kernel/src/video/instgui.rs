@@ -225,8 +225,7 @@ fn devices(out: &mut [Option<Row>; 2]) -> usize {
 }
 
 fn is_boot(id: block::BlockDeviceId) -> bool {
-    use crate::install::selfguard::{classify, Verdict};
-    classify(id) == Verdict::BootDevice
+    crate::install::selfguard::refuses(id) // BUSYKERNEL (SR10235): the engine's own refusal (boot device OR unreadable), so the chooser never offers a disk the engine refuses
 }
 
 /// INSTALL-SELF: the first row the operator is allowed to choose, or `None` when every attached disk

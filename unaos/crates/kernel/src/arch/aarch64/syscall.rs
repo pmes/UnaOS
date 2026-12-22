@@ -5143,13 +5143,13 @@ fn free_orphan_chain(first_cluster: u32) -> Reap { // R18: Freed / Requeued / Or
         Err(crate::fs::fat::FatError::Busy) => {
             if deferred_free_push_tail(first_cluster, true) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
-                    "U11-defer: deferred free of chain @cluster {} — storage busy at mount, requeued for the next reaper pass",
+                    "U11-defer: deferred free of chain @cluster {} — device busy at mount, requeued for the next reaper pass",
                     first_cluster
                 );
                 return Reap::Requeued;
             } else {
                 serial_println!(
-                    "U11-defer: deferred free of chain @cluster {} — storage busy at mount but queue full, orphaned (leak)",
+                    "U11-defer: deferred free of chain @cluster {} — device busy at mount but queue full, orphaned (leak)",
                     first_cluster
                 );
             }
@@ -5177,14 +5177,14 @@ fn free_orphan_chain(first_cluster: u32) -> Reap { // R18: Freed / Requeued / Or
         Err(crate::fs::fat::FatError::Busy) => {
             if deferred_free_push_tail(first_cluster, true) { // R18: at the TAIL, so the next pop is another head
                 serial_println!(
-                    "U11-defer: deferred free of chain @cluster {} — storage busy, requeued for the next reaper pass",
+                    "U11-defer: deferred free of chain @cluster {} — device busy, requeued for the next reaper pass",
                     first_cluster
                 );
                 return Reap::Requeued;
             } else {
                 // Queue full: nothing left to retry with, so fall back to the honest leak log.
                 serial_println!(
-                    "U11-defer: deferred free of chain @cluster {} — storage busy but queue full, orphaned (leak)",
+                    "U11-defer: deferred free of chain @cluster {} — device busy but queue full, orphaned (leak)",
                     first_cluster
                 );
             }
@@ -5597,8 +5597,7 @@ fn owned_install_persisted(
     let mut t = OWNED_FILES.lock();
     for r in t.iter_mut() {
         if r.dir_lba == dir_lba && r.dir_off == dir_off {
-            *r = new;
-            return true;
+            return false; // BUSYLEFT (SR10242): a row already in RAM is never overwritten by a rebuild (a re-ask runs while programs run)
         }
     }
     for r in t.iter_mut() {
@@ -5692,7 +5691,7 @@ fn owned_access_ok(
             return false; // owned, and the caller is neither owner nor sufficiently granted (live or by-name)
         }
     }
-    true // no owner row -> PUBLIC (pre-existing / host-created / O_PUBLIC create)
+    !wholefile_core::presence::hold_refuses(acl_held(), wholefile_core::presence::Target { governed: true, exists: true, has_row: false }) // no owner row -> PUBLIC (pre-existing / host-created / O_PUBLIC create); BUSYLEFT (SR10242) / READSIDEFIX (SR10249): REFUSED while held — a FAT file with no row is exactly what the hold refuses
 }
 
 /// U6: drop the owner/grants row for `(dir_lba, dir_off)` — called at SYS_UNLINK (the name is gone; the
@@ -5785,7 +5784,7 @@ fn owned_unlink_permitted(dir_lba: u64, dir_off: u32, asid: u64, caller_gen: u64
                 && row.owner_ppid == caller_ppid;
         }
     }
-    true // public (no owner row) -> the pre-U6 CAP_WRITE-gated unlink applies
+    !wholefile_core::presence::hold_refuses(acl_held(), wholefile_core::presence::Target { governed: true, exists: true, has_row: false }) // public (no owner row) -> the pre-U6 CAP_WRITE-gated unlink applies; BUSYLEFT (SR10242) / READSIDEFIX (SR10249): REFUSED while held
 }
 
 // =============================================================================================
@@ -7715,6 +7714,7 @@ enum SpawnErr {
 /// Map a load failure to the errno sys_spawn returns to EL0.
 fn spawn_errno(e: &SpawnErr) -> i64 {
     match e {
+        SpawnErr::NoMount(crate::fs::fat::FatError::Busy) | SpawnErr::ReadErr(_, crate::fs::fat::FatError::Busy) => EAGAIN, // BUSYKERNEL (SR10235): a busy medium is retryable, never -ENODEV / -EIO
         SpawnErr::NoMount(_) => ENODEV,
         SpawnErr::NoFile(_) => ENOENT,
         SpawnErr::BadSize(_, _) => E2BIG,
@@ -7750,10 +7750,15 @@ fn load_program_into_slot(name: &str) -> Result<Loaded, SpawnErr> {
     // `HELLO.BIN` in `APPS/` the kernel loaded the program fine and every EL0 `SYS_OPEN` of it
     // answered -ENOENT. So they stay where EL0 can name them, and this loader reaches them there.
     // The order still means "a program is an APPS/ program if one exists by that name".
-    let de = fs
-        .find_app(name)
-        .or_else(|_| fs.find_in_root(name))
-        .map_err(|_| SpawnErr::NoFile(kind))?;
+    let de = match fs.find_app(name) { // BUSYKERNEL (SR10235): the root copy only when `APPS/<name>` is ABSENT — an unreadable APPS/ never launches a different binary
+        Ok(de) => de,
+        Err(crate::fs::fat::FatError::NotFound) => match fs.find_in_root(name) {
+            Ok(de) => de,
+            Err(crate::fs::fat::FatError::NotFound) => return Err(SpawnErr::NoFile(kind)),
+            Err(e) => return Err(SpawnErr::ReadErr(kind, e)),
+        },
+        Err(e) => return Err(SpawnErr::ReadErr(kind, e)),
+    };
     // Read the WHOLE on-disk image, bounded by the slot's user window (the U2 truncation lesson: `read_file`
     // caps at min(de.size, cap), so a post-read length check could never SEE an oversize file — it would
     // silently truncate then run it; gate on `de.size` up front). The cap is the 16 KiB WINDOW, not one code
@@ -7768,6 +7773,9 @@ fn load_program_into_slot(name: &str) -> Result<Loaded, SpawnErr> {
     fs.read_file(&de, &mut bytes, cap).map_err(|e| SpawnErr::ReadErr(kind, e))?;
     if bytes.is_empty() {
         return Err(SpawnErr::Empty(kind));
+    }
+    if bytes.len() != de.size as usize {
+        return Err(SpawnErr::ReadErr(kind, crate::fs::fat::FatError::Io)); // BUSYKERNEL (SR10235): a chain shorter than the entry is a read error, never a truncated program run
     }
 
     // ELF-1/EXEC-1: hand the read bytes to the shared MAPPER (`map_image_into_slot`) — it dispatches on the
@@ -9129,6 +9137,7 @@ use una_abi::O_PUBLIC;
 /// full), `-EISDIR` (a directory), `-EMFILE` (open-file table full), `-EAGAIN` (handle table full). Flat root,
 /// one volume — scope by design.
 fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
+    acl_reask(); // BUSYLEFT (SR10242): a held native ACL store is asked again first (no lock held)
     let asid = current_asid();
     // K1 M2.3: the caller's persistent principal, snapshotted HERE (before any OWNED_FILES/NAMESPACE hold) so
     // SLOT_PPID is never nested under those locks. Recorded as the owner on a private create (persist), and read
@@ -9223,7 +9232,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
             return rl;
         }
         if !owned_access_ok(dir_lba, dir_off as u32, asid, asid_gen, requested, caller_ppid) {
-            return EACCES; // an owned file, and the caller is neither its owner nor a sufficiently-granted principal
+            return acl_refused(dir_lba, dir_off as u32); // BUSYLEFT (SR10242): -EIO when held with no row; an owned file, and the caller is neither its owner nor a sufficiently-granted principal
         }
     }
     // 3. Claim resources — the GLOBAL open-file refcount FIRST, then a per-task descriptor, then a handle.
@@ -9417,6 +9426,7 @@ fn sys_seek(handle: u64, offset: u64) -> i64 {
 ///     ANOTHER process still holds the file open, the refcount stays > 0: the chain is left ALLOCATED (a live
 ///     descriptor there keeps reading its original bytes) until that process's last `SYS_CLOSE` frees it.
 fn sys_unlink(handle: u64) -> i64 {
+    acl_reask(); // BUSYLEFT (SR10242)
     let asid = current_asid();
     // The CHECK: File + CAP_WRITE, or -EACCES (identical to sys_write's gate — delete is a mutation).
     let file_id = match handle_resolve(asid, handle, CAP_WRITE) {
@@ -9447,7 +9457,7 @@ fn sys_unlink(handle: u64) -> i64 {
     // persisted file (its live incarnation is gone). NONE for the anonymous battery -> the branch is inert.
     let caller_ppid = current_principal();
     if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, asid_gen, caller_ppid) {
-        return EACCES;
+        return acl_refused(dir_lba, dir_off as u32); // BUSYLEFT (SR10242)
     }
     if openfile_row_name_gone(open_row) { return ENOENT; } // R18: before the ACL clear too (name_gone only ever turns true; re-checked under NAMESPACE)
     let Some(adm) = FreeAdmit::take() else { return EAGAIN }; // R17b: no room for one more chain free -> refused before any mutation
@@ -9573,6 +9583,7 @@ fn sys_close(handle: u64) -> i64 {
 /// `-ENOSPC` (the file's grant list is full). A File handle needs NO right here (`req = 0`) — ownership, not
 /// the handle's rights, is the gate; you must merely hold the file open to name it.
 fn sys_fgrant(file_handle: u64, child_handle: u64, rights: u64) -> i64 {
+    acl_reask(); // BUSYLEFT (SR10242)
     let asid = current_asid();
     let asid_gen = ASID_GEN[asid as usize].load(Ordering::Acquire);
     // The FILE: a live File handle the caller holds; decode + validate its descriptor (range/USED/generation),
@@ -9595,7 +9606,7 @@ fn sys_fgrant(file_handle: u64, child_handle: u64, rights: u64) -> i64 {
     // on its own persisted file. NONE for the anonymous battery -> inert.
     let caller_ppid = current_principal();
     if !owned_is_owner(dir_lba, dir_off, asid, asid_gen, caller_ppid) {
-        return EACCES;
+        return acl_refused(dir_lba, dir_off); // BUSYLEFT (SR10242)
     }
     // The GRANTEE: named owner-scoped by a Child handle the caller holds (the sys_xfer idiom — EL0 never
     // supplies a raw pid/ASID). Resolve child -> pid -> the recipient's live ASID + generation, exactly as
@@ -9734,9 +9745,7 @@ fn sys_fgrant_revoke_2phase(
         // Media without a unafs volume / no block device: no native row can exist (create-persist fails the same
         // way), so there is nothing durable to diverge from — commit in-RAM, the pre-K5B semantics for this media
         // class (the same error split native_acl_clear uses).
-        Err(crate::fs::unafs::MountError::NoVolume
-        | crate::fs::unafs::MountError::NoStorage
-        | crate::fs::unafs::MountError::BadSectorSize(_)) => {
+        Err(ref m) if crate::fs::unafs::store_absent(m) => { // BUSYLEFT (SR10242): the one absence test
             owned_grant(dir_lba, dir_off, owner_asid, owner_gen, grantee_asid, grantee_gen, 0, owner_ppid, grantee_ppid)
         }
         // A real mount/parse failure on a volume that EXISTS: a persisted row may be present and un-narrowable —
@@ -17966,8 +17975,8 @@ fn native_migrate_from_sidecar(fs: &crate::fs::fat::FatFs) -> usize {
             continue; // native write failed -> DO NOT delete the sidecar row (both-copies -> re-run)
         }
         // Step 2: read back + verify each principal reverses to the SAME record (independent re-projection).
-        let Some(back) = crate::fs::unafs::native_acl_read(row.dir_lba, row.dir_off) else {
-            continue;
+        let Ok(Some(back)) = crate::fs::unafs::native_acl_read(row.dir_lba, row.dir_off) else {
+            continue; // BUSYLEFT (SR10242): an unreadable read-back is no verify — the sidecar row stays
         };
         if principal_from_native(&back.owner) != Some(row.owner) || back.name != name {
             continue; // verify failed -> keep the sidecar row (never delete an unverified migration)
@@ -17995,27 +18004,30 @@ fn native_migrate_from_sidecar(fs: &crate::fs::fat::FatFs) -> usize {
 /// corroborate `first_cluster` when both are nonzero, and install with the NO-LIVE-OWNER sentinel.
 /// FAIL-CLOSED throughout: an unparseable owner / name-gone / cluster-mismatch yields PUBLIC, never a
 /// forged owner. Returns the number of rows installed.
-fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> usize {
+/// BUSYLEFT (SR10242): `Err` when the store, a row or the FAT directory could not be read — never "no rows" (that made
+/// every owned file PUBLIC for the boot). The caller decides: the boot sets the hold, a fixture reads its result.
+fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> Result<usize, crate::fs::unafs::AclUnreadable> {
+    let rows = crate::fs::unafs::native_acl_scan()?;
+    acl_install_rows(fs, rows)
+}
+
+/// BUSYLEFT (SR10242): install scanned rows — the one install step of the boot rebuild and the re-ask (the re-ask runs
+/// it under NAMESPACE, so its `find_located` re-validates each row against unlinks that finished after the scan).
+/// A row whose name is gone or whose slot holds another file is skipped (SECURITY's doubt rule); a directory that
+/// cannot be read is `Err`; a key already in RAM is never overwritten.
+fn acl_install_rows(
+    fs: &crate::fs::fat::FatFs,
+    rows: alloc::vec::Vec<crate::fs::unafs::NativeAclRow>,
+) -> Result<usize, crate::fs::unafs::AclUnreadable> {
     let mut installed = 0usize;
-    // MASKEDBIND (SR10299): without the list a file from before the owned mark is public for this boot, so a busy disk is asked again.
-    let mut rows = crate::fs::unafs::native_acl_list_r();
-    for _ in 0..4 {
-        if !matches!(rows, Err(crate::fs::unafs::MountError::Busy)) {
-            break;
-        }
-        super::sched::yield_now();
-        rows = crate::fs::unafs::native_acl_list_r();
-    }
-    if let Err(e) = &rows {
-        use crate::fs::unafs::MountError;
-        if !matches!(e, MountError::NoVolume | MountError::NoStorage | MountError::BadSectorSize(_)) {
-            serial_println!("[acl] rebuild: the owner rows were not read err={:?} (each owned file is looked up when it is opened)", e);
-        }
-    }
-    for row in rows.unwrap_or_default() {
+    for row in rows {
         let (rde, rlba, roff) = match fs.find_located(&row.name) {
             Ok(t) => t,
-            _ => continue, // name gone -> public
+            Err(crate::fs::fat::FatError::NotFound) => continue, // name gone -> public
+            Err(e) => {
+                let busy = matches!(e, crate::fs::fat::FatError::Busy);
+                return Err(crate::fs::unafs::AclUnreadable { busy, at: "fat-dir", answer: crate::fs::fat::answer_of(e), located: true }); // READSIDEFIX (SR10249): rows were scanned: the store exists
+            }
         };
         if row.first_cluster != 0 && rde.first_cluster() != 0 && row.first_cluster != rde.first_cluster() {
             continue; // slot now holds a DIFFERENT file -> fail-closed
@@ -18027,7 +18039,7 @@ fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> usize {
             installed += 1; // an owner this kernel cannot name: no row, and the mark keeps the file closed
         }
     }
-    installed
+    Ok(installed)
 }
 
 // =====================================================================================================
@@ -18186,8 +18198,10 @@ fn native_write_grant_row_on(
     if K3_TEST_FAIL_PERSIST.load(Ordering::Relaxed) {
         return false; // K3: test-only synthetic durable-write failure (fixture-set, self-clearing)
     }
-    let Some(existing) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
-        return true; // no persisted row — nothing to update (in-RAM still enforces this boot)
+    let existing = match crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) {
+        Ok(Some(r)) => r,
+        Ok(None) => return true, // no persisted row — nothing to update (in-RAM still enforces this boot)
+        Err(_) => return false, // BUSYLEFT (SR10242): an unreadable row is not "never persisted" — the persist fails (a revoke answers -EIO, K3)
     };
     let Some((owner_bytes, gv)) = native_project_owner_grants(&owner_ppid, grants) else {
         return false;
@@ -18247,8 +18261,10 @@ fn native_persist_grow_r(dir_lba: u64, dir_off: u32, new_first: u32) -> Result<b
         if owner_ppid.kind == PRIN_NONE {
             return true; // owner went anonymous under the race — nothing persists
         }
-        let Some(existing) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
-            return true; // never persisted (create-persist failed) — in-RAM still holds this boot
+        let existing = match crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) {
+            Ok(Some(r)) => r,
+            Ok(None) => return true, // never persisted (create-persist failed) — in-RAM still holds this boot
+            Err(_) => return false, // BUSYLEFT (SR10242): unreadable is not "never persisted"
         };
         let Some((owner_bytes, gv)) = native_project_owner_grants(&owner_ppid, &grants) else {
             return false;
@@ -18279,8 +18295,10 @@ fn native_persist_grow_r(dir_lba: u64, dir_off: u32, new_first: u32) -> Result<b
 /// future same-name file can never adopt it (the K1-F2 re-adoption class, fail-closed).
 fn native_persist_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> Result<bool, crate::fs::unafs::MountError> {
     crate::fs::unafs::with_unafs(|fs| {
-        let Some(row) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
-            return true; // no persisted row — nothing to re-bind (in-RAM still enforces this boot)
+        let row = match crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) {
+            Ok(Some(r)) => r,
+            Ok(None) => return true, // no persisted row — nothing to re-bind (in-RAM still enforces this boot)
+            Err(_) => return native_rename_from_ram(fs, dir_lba, dir_off, new_name), // BUSYLEFT (SR10242): rewritten from the in-RAM row, never deleted because a read failed
         };
         let grefs: alloc::vec::Vec<(&[u8], &[u8])> =
             row.grants.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
@@ -18311,17 +18329,7 @@ fn native_persist_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> Result<b
 /// The MECHANISM is proven independently by the K6 witness + the K1/K2/K3/K5 launchers.
 #[inline(never)] // U7STK (PARITY §6.1b): keep this launcher's locals in ITS OWN frame — see u7_launcher
 fn atr_maybe_boot_rebuild() {
-    if !by_name_spawn_multivalued() {
-        return; // cross-reboot enforcement gated off (single-program world) -> no rebuild, no I/O
-    }
-    if crate::drivers::block::info().is_none() {
-        return;
-    }
-    if let Ok(fs) = crate::fs::fat::mount() {
-        sweep_beside(&fs); // SR10299: before the rows are read, so that they meet the files' final names
-        let _ = native_migrate_from_sidecar(&fs); // K6: move committed IMAGE_SHA256 rows to native first
-        let _ = native_rebuild_into_owned(&fs); // K7: enforce SOLELY from the native store (no legacy fallback)
-    }
+    acl_ask(crate::arch::ms(), true); // READSIDEFIX (SR10249): the ONE asker (gate, probe, decision: wholefile_core::presence::AclStore; file tail)
 }
 
 /// K1 M1 — the disk half of the round-trip: write ONE synthetic row via the single-row `write_at` path
@@ -18591,7 +18599,7 @@ fn k1_persist_check() -> u32 {
             return w;
         }
     };
-    if native_rebuild_into_owned(&fs2) >= 1 {
+    if native_rebuild_into_owned(&fs2).is_ok_and(|n| n >= 1) {
         w |= 1 << 1; // the rebuild re-installed the persisted row FROM THE NATIVE STORE (K6 M3)
     }
     let (rlba, roff) = match fs2.find_located(K1P_OWNER) {
@@ -18784,7 +18792,7 @@ fn k1_corrupt_check() -> bool {
     // Row-scoped fail-closed assertions (deliberately NOT the global migrated count, which on a stale
     // metal card could legitimately be nonzero for OTHER rows the boot pass transiently missed):
     // (1) nothing landed in the NATIVE store for this key (the torn row did not migrate);
-    let native_clean = crate::fs::unafs::native_acl_read(lba, off as u32).is_none();
+    let native_clean = matches!(crate::fs::unafs::native_acl_read(lba, off as u32), Ok(None)); // BUSYLEFT (SR10242): unreadable is not clean
     // (2) THE K7-F1 LEAK CHECK: OWNED_FILES gained NO owner from any sidecar input — the file is PUBLIC.
     let no_owner = owned_owner_ppid(lba, off as u32).kind == PRIN_NONE;
     // (3) enforcement agrees: an ANONYMOUS caller is ADMITTED (a forged/adopted owner would DENY).
@@ -19120,7 +19128,7 @@ fn k9_parity_check() -> u32 {
     // A's durable row survived the whole sequence.
     if let Ok((_d, rla, roa)) = fs2.find_located(K9_FILE_A) {
         if owned_owner_ppid(rla, roa as u32).kind != PRIN_NONE
-            && crate::fs::unafs::native_acl_read(rla, roa as u32).is_some()
+            && matches!(crate::fs::unafs::native_acl_read(rla, roa as u32), Ok(Some(_)))
         {
             w |= 1 << 3; // A's committed row intact — the discard never touched committed state (K3)
         }
@@ -19134,7 +19142,7 @@ fn k9_parity_check() -> u32 {
         }
     };
     if owned_owner_ppid(rlb, rob).kind == PRIN_NONE
-        && crate::fs::unafs::native_acl_read(rlb, rob).is_none()
+        && matches!(crate::fs::unafs::native_acl_read(rlb, rob), Ok(None))
     {
         w |= 1 << 4; // NO partial-durable row for B — the K9 lens-B residual is CLOSED
     }
@@ -19144,7 +19152,7 @@ fn k9_parity_check() -> u32 {
     if native_persist_create(K9_FILE_B, 0, rlb, rob, p_own) {
         w |= 1 << 5; // clean persist of B succeeds after the recovery
     }
-    if let Some(row) = crate::fs::unafs::native_acl_read(rlb, rob) {
+    if let Ok(Some(row)) = crate::fs::unafs::native_acl_read(rlb, rob) {
         if !row.owner.is_empty() {
             w |= 1 << 6; // and reads back as the intended row (exactly the owner just set, no garbage)
         }
@@ -19655,7 +19663,7 @@ fn k6_migrate_selftest() {
 
     // bit3: read the row back and reverse-project — owner == fresh mint, grant == (grantee, R),
     // name/first_cluster preserved (proof the native store carries the durable ACL end-to-end).
-    if let Some(row) = crate::fs::unafs::native_acl_read(K6_SCRATCH_LBA, K6_SCRATCH_OFF) {
+    if let Ok(Some(row)) = crate::fs::unafs::native_acl_read(K6_SCRATCH_LBA, K6_SCRATCH_OFF) {
         let owner_ok = principal_from_native(&row.owner) == Some(img);
         let key_ok = row.name == "K6OWN.BIN" && row.first_cluster == 0x123;
         let grant_ok = row.grants.len() == 1
@@ -19669,7 +19677,7 @@ fn k6_migrate_selftest() {
     // bit4: clear the row (self-clean) — the read now returns None (delete durable through the mount).
     let cleared = crate::fs::unafs::native_acl_clear(K6_SCRATCH_LBA, K6_SCRATCH_OFF);
     crate::fs::unafs::force_remount();
-    if cleared && crate::fs::unafs::native_acl_read(K6_SCRATCH_LBA, K6_SCRATCH_OFF).is_none() {
+    if cleared && matches!(crate::fs::unafs::native_acl_read(K6_SCRATCH_LBA, K6_SCRATCH_OFF), Ok(None)) {
         w |= 1 << 4;
     }
 
@@ -19695,7 +19703,7 @@ fn k6_migrate_selftest() {
             // sidecar row is gone, and the legacy PROGRAM_NAME sidecar row STAYS (un-migrated). K7: a
             // retained legacy row no longer ENFORCES (the boot fallback rebuild is deleted) — it simply
             // persists inertly until a card re-prep clears it; this witness proves migration leaves it be.
-            let img_native_ok = crate::fs::unafs::native_acl_read(K6_IMG_LBA, K6_IMG_OFF)
+            let img_native_ok = crate::fs::unafs::native_acl_read(K6_IMG_LBA, K6_IMG_OFF).ok().flatten()
                 .is_some_and(|r| principal_from_native(&r.owner) == Some(img_owner));
             let img_sidecar_gone = atr_row_first_cluster(&fs, K6_IMG_LBA, K6_IMG_OFF).is_none();
             let leg_sidecar_stays = atr_row_first_cluster(&fs, K6_LEG_LBA, K6_LEG_OFF).is_some();
@@ -19706,11 +19714,11 @@ fn k6_migrate_selftest() {
             // (the crash-after-native-write-before-sidecar-delete window: never neither). A re-run
             // converges — migrates it again, re-clears the sidecar, native still reverse-equal (idempotent).
             let p3 = atr_persist_row(&fs, imgn, 0x55, 0, K6_IMG_LBA, K6_IMG_OFF, img_owner, &empty);
-            let both_copies = crate::fs::unafs::native_acl_read(K6_IMG_LBA, K6_IMG_OFF).is_some()
+            let both_copies = matches!(crate::fs::unafs::native_acl_read(K6_IMG_LBA, K6_IMG_OFF), Ok(Some(_)))
                 && atr_row_first_cluster(&fs, K6_IMG_LBA, K6_IMG_OFF).is_some();
             let n2 = native_migrate_from_sidecar(&fs);
             let converged = atr_row_first_cluster(&fs, K6_IMG_LBA, K6_IMG_OFF).is_none()
-                && crate::fs::unafs::native_acl_read(K6_IMG_LBA, K6_IMG_OFF)
+                && crate::fs::unafs::native_acl_read(K6_IMG_LBA, K6_IMG_OFF).ok().flatten()
                     .is_some_and(|r| principal_from_native(&r.owner) == Some(img_owner));
             if p3 && both_copies && n2 == 1 && converged {
                 w |= 1 << 6;
@@ -20238,7 +20246,7 @@ fn k2_run_program(name: &str, taskname: &'static str, demo_cpu: usize, want: u32
 /// nonzero match against the directory entry means the grow re-persisted.
 /// Read-only (the launcher is single-context here — no EL0 program runs during a rebuild step).
 fn k2_persisted_first_cluster(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: u32) -> Option<u32> {
-    if let Some(row) = crate::fs::unafs::native_acl_read(dir_lba, dir_off) {
+    if let Ok(Some(row)) = crate::fs::unafs::native_acl_read(dir_lba, dir_off) {
         return Some(row.first_cluster);
     }
     atr_row_first_cluster(fs, dir_lba, dir_off)
@@ -20377,7 +20385,7 @@ fn k2_liveenf_launcher(demo_cpu: usize) {
             return;
         }
     };
-    if native_rebuild_into_owned(&fs3) >= 1 {
+    if native_rebuild_into_owned(&fs3).is_ok_and(|n| n >= 1) {
         w |= 1 << 2; // bit2: the persisted row survived to disk + rebuilt at mount
     }
     if owned_owner_ppid(priv_lba, priv_off) == p_own {
@@ -22960,6 +22968,7 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
     if asid != 0 && (pathauth_core::kernel_only(name)) {
         return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
     }
+    acl_reask(); // BUSYLEFT (SR10242)
     if name.eq_ignore_ascii_case(ATR_NAME) {
         return EACCES; // the kernel owns the ACL store — mirror sys_open's outright deny
     }
@@ -22983,7 +22992,7 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
         return rl;
     }
     if !owned_access_ok(dir_lba, dir_off as u32, asid, agen, CAP_READ, ppid) {
-        return EACCES;
+        return acl_refused(dir_lba, dir_off as u32); // BUSYLEFT (SR10242)
     }
     if asid != 0 && !desc_leaf_ok(name, DescWant::Read, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     let mut raw: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
@@ -23011,6 +23020,7 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if asid != 0 && (pathauth_core::kernel_only(src) || pathauth_core::kernel_only(dst)) {
         return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
     }
+    acl_reask(); // BUSYLEFT (SR10242). READSIDEFIX (SR10249): no blanket refusal — the source is checked by its row below, the destination is a new name
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
@@ -23034,7 +23044,7 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
         return rl;
     }
     if !owned_access_ok(s_lba, s_off as u32, asid, agen, CAP_READ, ppid) {
-        return EACCES;
+        return acl_refused(s_lba, s_off as u32); // BUSYLEFT (SR10242)
     }
     if asid != 0 && (!desc_leaf_ok(src, DescWant::Read, Some((s_lba, s_off as u32)), asid, agen, ppid) || !desc_leaf_ok(dst, DescWant::Create, None, asid, agen, ppid)) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     if sde.size as usize > BUS_CP_MAX {
@@ -23122,6 +23132,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
     if asid != 0 && (pathauth_core::kernel_only(name)) {
         return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
     }
+    acl_reask(); // BUSYLEFT (SR10242). READSIDEFIX (SR10249): no blanket refusal — an existing file is checked by its row (owned_unlink_permitted) before any delete half; a new name is not a file whose owner is unknown
     if asid != 0 && machine_store_open_refused(name, O_CREAT, &ppid) { return EACCES; } if name.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES; // the kernel owns the ACL store — never a writable name
     }
@@ -23332,6 +23343,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
     if asid != 0 && (pathauth_core::kernel_only(name)) {
         return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
     }
+    acl_reask(); // BUSYLEFT (SR10242)
     if name.eq_ignore_ascii_case(ATR_NAME) {
         return EACCES;
     }
@@ -23358,7 +23370,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
             return rl;
         }
         if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
-            return EACCES;
+            return acl_refused(dir_lba, dir_off as u32); // BUSYLEFT (SR10242)
         }
         if asid != 0 && !desc_leaf_ok(name, DescWant::Replace, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a
         let owner_ppid = owned_owner_ppid(dir_lba, dir_off as u32);
@@ -23410,6 +23422,7 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if asid != 0 && (pathauth_core::kernel_only(src) || pathauth_core::kernel_only(dst)) {
         return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
     }
+    acl_reask(); // BUSYLEFT (SR10242)
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
@@ -23433,7 +23446,7 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
         return rl;
     }
     if !owned_unlink_permitted(s_lba, s_off as u32, asid, agen, ppid) {
-        return EACCES;
+        return acl_refused(s_lba, s_off as u32); // BUSYLEFT (SR10242)
     }
     if asid != 0 && (!desc_leaf_ok(src, DescWant::Replace, Some((s_lba, s_off as u32)), asid, agen, ppid) || !desc_leaf_ok(dst, DescWant::Create, None, asid, agen, ppid)) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     // Destination must be absent (create-new-only target — no silent overwrite).
@@ -23849,7 +23862,7 @@ fn bandy_grant_check() {
             }
             // bit5: the DURABLE half — the re-persisted native row carries the restored grant
             // (create-persist alone would have written an empty set).
-            if let Some(row) = crate::fs::unafs::native_acl_read(l2, o2 as u32) {
+            if let Ok(Some(row)) = crate::fs::unafs::native_acl_read(l2, o2 as u32) {
                 if row.grants.iter().any(|(k, _)| k.as_slice() == b"grants:prog:BANDYGRT") {
                     w |= 1 << 5;
                 }
@@ -25151,6 +25164,8 @@ fn open_locate(
     if crate::fs::vfs::el0_path_leaf(name).eq_ignore_ascii_case(ATR_NAME) || kernel_owned_leaf_path(name) { // SECLOGIN M4 — the credential file (USERS.DAT/USERS.NEW) is kernel-owned exactly as the ACL store is: no EL0 open resolves it, wherever in the tree it is named
         return Err(EACCES); // the kernel's own ACL store, wherever it is named (K1 M4's rule, path form)
     }
+    // READSIDEFIX (SR10249): a NEW name is created while held (it is not a file whose owner is unknown); an existing
+    // name opens by its row (owned_access_ok refuses one with no row while held).
     crate::fs::vfs::el0_locate(fs, name, mode & O_CREAT != 0, created).map_err(el0_errno)
 }
 
@@ -26570,7 +26585,9 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
     let principal = attrsurf_principal_of(&current_principal());
-    match crate::fs::pathauth::fulfil(nr, &inb, &principal, cap) {
+    acl_reask(); // READSIDEFIX (SR10249): this surface can meet the hold, so it asks again first (the one pacing)
+    if acl_held() { if let Some(e) = pathio_held(nr, &inb) { return e; } } // READSIDEFIX (SR10249): only a FILE on the EL0 FAT volume whose owner row is unknown (file tail)
+    match crate::fs::vfs::pausable(|| crate::fs::pathauth::fulfil(nr, &inb, &principal, cap)) { // BUSYKERNEL (SR10235): no lock held here — the pause permit for the VFS busy retry (fs/vfs.rs `vfs_busy`; the pause re-masks for this SVC's epilogue)
         Ok((out, ret)) => {
             if !out.is_empty() && copy_to_user(a2, &out, out.len()).is_err() {
                 return EFAULT;
@@ -28312,6 +28329,239 @@ pub fn slot_gen(row: usize) -> u64 {
     if row < ASID_GEN.len() { ASID_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
 }
 
+// =====================================================================================================
+// BUSYLEFT (LEDGER SR10242) — the native ACL store's HELD state; READSIDEFIX (LEDGER SR10249, F1) — made exactly as wide
+// as the doubt. The decision is pure and host-tested: `wholefile_core::presence` (the ONE absence test and `AclStore`).
+// ABSENCE NEVER HOLDS: no block device (the rebuild is owed and runs at the first ACL syscall after a device registers,
+// before that syscall reads the table), no FAT volume, no partition table the UnaFS parser accepts, no UnaFS volume, no
+// magic. DOUBT HOLDS: busy, a device error, a corrupt record, a key not yet given; a store shown to exist that later reads
+// "no volume" stays held. A volume this build cannot open (FOREIGN) is held for the boot, said, never re-asked (D4). While held exactly a FILE on the
+// EL0 FAT volume with no owner row in RAM is refused (`-EIO`, never an ACL `-EACCES`) on every surface that can reach
+// one; new names, directories, files with a known owner and other volumes are not. Every such syscall asks again first
+// (`acl_reask`, the one `wholefile_core::Deferred` pacing). Only `acl_ask` changes the state. The kernel's own EL1 paths
+// never consult the table (always allowed, SECURITY.md K6). THE aarch64 WIRING IS COMPILE-CHECKED ONLY (no aarch64 lane
+// ran in READSIDEFIX); the pi lane's witness lines are in docs/dev/QUEUE.md. Design + measure:
+// docs/dev/evidence/wave36-local/readside/readsidefix-design.md.
+// =====================================================================================================
+
+/// BUSYLEFT (SR10242): the native ACL store is HELD: files on the EL0 FAT volume with no row in RAM are refused. A
+/// mirror of `ACL_STORE.held()` for the hot path under OWNED_FILES (READSIDEFIX SR10249: only `acl_ask` writes it).
+static ACL_HELD_ALL: AtomicBool = AtomicBool::new(false);
+/// READSIDEFIX (LEDGER SR10249, F1): the store's state and the ONE re-ask pacing — the pure decision
+/// `wholefile_core::presence::AclStore` (absence never holds; doubt holds until a read; foreign is said, not held; no device
+/// is owed until one registers). Taken only around `ask_due` / `answer`, never across I/O.
+static ACL_STORE: crate::sync::Mutex<wholefile_core::presence::AclStore> = crate::sync::Mutex::new(wholefile_core::presence::AclStore::new());
+/// READSIDEFIX (SR10249): the last Deferred phase said while held (0 none, 1 waiting, 2 unreadable), so each change is said once.
+static ACL_SAID: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// READSIDEFIX (SR10249): `tests aclhold`'s injected answer (0 = none; else 1 + the answer's index). Set and cleared only by
+/// the witness fixture; never set on a flight image.
+static ACL_INJECT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// BUSYLEFT (SR10242): is the native ACL store held (unread)?
+fn acl_held() -> bool {
+    ACL_HELD_ALL.load(Ordering::Acquire)
+}
+
+const ACL_ANSWERS: [wholefile_core::presence::Answer; 7] = {
+    use wholefile_core::presence::Answer::*;
+    [Read, NoDevice, NoVolume, Busy, Failed, Keyed, Foreign]
+};
+
+/// READSIDEFIX (SR10249): one probe of the native ACL store: (answer, located, where, rows installed). The gate
+/// (`by_name_spawn_multivalued`) answers NoVolume (settled, never asked again: the single-program world keeps no rows); no
+/// block device answers NoDevice (owed); a FAT mount refusal is the FAT's answer (never "located"); the native scan's and
+/// the install's failures carry their own answer and `located`. Rows are installed under NAMESPACE (each re-resolved
+/// there, so an unlink that finished after the scan is seen); a key already in RAM is never overwritten. `boot`: the K6
+/// sidecar migration runs on the boot ask only.
+fn acl_probe(boot: bool) -> (wholefile_core::presence::Answer, bool, &'static str, usize) {
+    use wholefile_core::presence::Answer;
+    if !by_name_spawn_multivalued() {
+        return (Answer::NoVolume, false, "gated-off", 0); // cross-reboot enforcement gated off: no rebuild, no I/O
+    }
+    match ACL_INJECT.load(Ordering::Acquire) {
+        0 => {}
+        n => return (ACL_ANSWERS[(n as usize - 1).min(6)], true, "injected", 0),
+    }
+    if crate::drivers::block::info().is_none() {
+        return (Answer::NoDevice, false, "no-device", 0);
+    }
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(e) => return (crate::fs::fat::answer_of(e), false, "fat-mount", 0),
+    };
+    if boot {
+        sweep_beside(&fs); // SR10299: before the rows are read, so that they meet the files' final names
+        let _ = native_migrate_from_sidecar(&fs); // K6: move committed IMAGE_SHA256 rows to native first
+    }
+    let rows = match crate::fs::unafs::native_acl_scan() { // K7: enforce SOLELY from the native store (no legacy fallback)
+        Ok(r) => r,
+        Err(u) => return (u.answer, u.located, u.at, 0),
+    };
+    let _ns = ns_lock();
+    match acl_install_rows(&fs, rows) {
+        Ok(n) => (Answer::Read, true, "rows", n),
+        Err(u) => (u.answer, u.located, u.at, 0),
+    }
+}
+
+/// READSIDEFIX (LEDGER SR10249, F1): THE asker of the native ACL store — the boot rebuild, every held re-ask, and the
+/// rebuild owed to a device that registered after the launcher. Probe (no store lock held), then one decision, then one
+/// wire line per change.
+fn acl_ask(now: u64, boot: bool) {
+    use wholefile_core::presence::AclSaid;
+    use wholefile_core::Phase;
+    let was_owed = ACL_STORE.lock().state() == wholefile_core::presence::AclState::NoDevice;
+    let (a, located, at, n) = acl_probe(boot);
+    let said = {
+        let mut st = ACL_STORE.lock();
+        let r = st.answer(now, a, located);
+        ACL_HELD_ALL.store(st.held(), Ordering::Release);
+        r
+    };
+    match said {
+        AclSaid::Rows { released: true } => {
+            ACL_SAID.store(0, Ordering::Relaxed);
+            serial_println!("[acl] native store readable again rows={} -> released (no reboot)", n);
+        }
+        AclSaid::Rows { released: false } if was_owed => serial_println!("[acl] block device appeared -> native store rebuilt rows={}", n),
+        AclSaid::Rows { released: false } => serial_println!("[acl] native store read rows={} (nothing held)", n),
+        AclSaid::NoStore => serial_println!("[acl] no native store at={} answer={:?} -> nothing held", at, a),
+        AclSaid::NoDevice => serial_println!("[acl] native store owed: no block device yet -> nothing held; rebuilt when a device appears"),
+        AclSaid::Foreign => serial_println!("[acl] native store foreign at={} -> this build cannot open it; held FOR THIS BOOT: files on the EL0 volume with no owner row are refused (the rows that could protect them cannot be read); new names, known owners and other volumes are not; not asked again (it cannot change this boot)", at), // READSIDEFIX (SR10249, D4): on doubt no access, never public
+        AclSaid::Held { first: true, phase } => {
+            ACL_SAID.store(if phase == Phase::Waiting { 1 } else { 2 }, Ordering::Relaxed);
+            serial_println!("[acl] native store unreadable at={} answer={:?} -> held (files on the EL0 volume with no owner row refused; new names, files with a known owner and other volumes are not; asked again)", at, a);
+        }
+        AclSaid::Held { first: false, phase } => {
+            let code = if phase == Phase::Waiting { 1 } else { 2 };
+            if ACL_SAID.swap(code, Ordering::Relaxed) != code {
+                serial_println!("[acl] re-ask at={} answer={:?} -> still held ({})", at, a, if code == 1 { "waiting" } else { "unreadable; asked every 1000 ms" });
+            }
+        }
+    }
+}
+
+/// BUSYLEFT (SR10242): the errno of a refusal on `(dir_lba, dir_off)`: `-EIO` when the file has NO row and the store is
+/// held (the storage could not be read), else the ACL's own `-EACCES`.
+fn acl_refused(dir_lba: u64, dir_off: u32) -> i64 {
+    if wholefile_core::presence::hold_refuses(acl_held(), wholefile_core::presence::Target { governed: true, exists: true, has_row: owned_has_row(dir_lba, dir_off) }) {
+        return EIO;
+    }
+    EACCES
+}
+
+/// BUSYLEFT (SR10242): does `(dir_lba, dir_off)` have a row in RAM?
+fn owned_has_row(dir_lba: u64, dir_off: u32) -> bool {
+    let _irq = IrqGuard::mask_save();
+    let t = OWNED_FILES.lock();
+    t.iter().any(|r| r.dir_lba == dir_lba && r.dir_off == dir_off)
+}
+
+/// READSIDEFIX (SR10249): ask the native store again when the one decision says it is due — held and the pacing is due,
+/// or owed and a block device is present now. Called FIRST in every syscall that can meet the hold (SYS_OPEN, SYS_UNLINK,
+/// SYS_FGRANT, the bus verbs, SYS_PATH_*), with no lock held.
+fn acl_reask() {
+    let now = crate::arch::ms();
+    let due = ACL_STORE.lock().ask_due(now, crate::drivers::block::info().is_some());
+    if due {
+        acl_ask(now, false);
+    }
+}
+
+/// READSIDEFIX (SR10249): would the hold refuse the path `p` (a `SYS_PATH_*` name)? Only a FILE on the EL0 FAT volume
+/// (`fat::mount()`, the `Default` source the owner rows are keyed on) whose owner row is not in RAM. Another volume, a
+/// new name, a directory or a name the EL0 walk calls invalid is never refused; a name that cannot be looked up is
+/// (`-EIO`: whether it is a file with an unknown owner cannot be told).
+fn acl_path_refused(p: &str) -> bool {
+    use crate::fs::vfs::El0LocateError;
+    let mt = crate::shell::vfs_mount_table();
+    let el0 = crate::fs::vfs::FatBackend::new_source("el0", crate::fs::vfs::KERNEL_PRINCIPAL, false, crate::fs::fat::BlockSource::Default);
+    let on = match mt.resolve(p) {
+        Ok((b, rel)) if crate::fs::vfs::same_storage(b, &el0) => b.on_volume(rel),
+        Ok(_) | Err(crate::fs::vfs::VfsError::NoSuchVolume) => return false, // not governed by the owner rows
+        Err(_) => return true,
+    };
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(e) => return !crate::fs::fat::store_absent(e),
+    };
+    let mut created = false;
+    match crate::fs::vfs::el0_locate(&fs, &on, false, &mut created) {
+        Ok((de, lba, off)) => !de.is_dir && wholefile_core::presence::hold_refuses(true, wholefile_core::presence::Target { governed: true, exists: true, has_row: owned_has_row(lba, off as u32) }),
+        Err(El0LocateError::NotFound) | Err(El0LocateError::Invalid) | Err(El0LocateError::NotADirectory) => false,
+        Err(_) => true,
+    }
+}
+
+/// READSIDEFIX (SR10249): `sys_pathio`'s held check — the request's path and, for a rename, its destination. `Some(-EIO)`
+/// when the hold refuses either.
+fn pathio_held(nr: u64, inb: &[u8]) -> Option<i64> {
+    let h = una_abi::PATH_IO_HDR_LEN;
+    if inb.len() < h {
+        return None; // malformed: path_fulfil answers EINVAL
+    }
+    let plen = u16::from_le_bytes([inb[0], inb[1]]) as usize;
+    let flags = u16::from_le_bytes([inb[2], inb[3]]);
+    let path = core::str::from_utf8(inb.get(h..h + plen)?).ok()?;
+    if path != "/" && acl_path_refused(path) {
+        return Some(EIO);
+    }
+    if nr == una_abi::SYS_PATH_WRITE && flags == una_abi::PATH_W_RENAME {
+        let to = core::str::from_utf8(&inb[h + plen..]).ok()?;
+        if acl_path_refused(to) {
+            return Some(EIO);
+        }
+    }
+    None
+}
+
+/// READSIDEFIX (SR10249): `tests aclhold` (aarch64, witness) — the REAL asker and refusal path with an injected answer: a
+/// located Failed holds; a FAT key with no row is refused `-EIO`, a new name on the EL0 volume is not; an injected Read
+/// releases; the store's state before the fixture is put back. `:: ACLHOLD: ... -> PASS|FAIL ::`.
+#[cfg(feature = "witness")]
+pub fn aclhold_selftest() {
+    use wholefile_core::presence::Answer;
+    let saved = *ACL_STORE.lock();
+    let saved_held = acl_held();
+    let idx = |a: Answer| ACL_ANSWERS.iter().position(|x| *x == a).unwrap_or(4) as u8 + 1;
+    *ACL_STORE.lock() = wholefile_core::presence::AclStore::new();
+    ACL_INJECT.store(idx(Answer::Failed), Ordering::Release);
+    acl_ask(crate::arch::ms(), false);
+    let held = acl_held();
+    let norow = acl_refused(0xFFFF_FFF0, 0x1E0) == EIO; // a key no row can have
+    let newname = !acl_path_refused("/ACLHOLD9.NEW");
+    ACL_INJECT.store(idx(Answer::Read), Ordering::Release);
+    acl_ask(crate::arch::ms() + 1_000_000, false);
+    let released = !acl_held();
+    ACL_INJECT.store(0, Ordering::Release);
+    *ACL_STORE.lock() = saved;
+    ACL_HELD_ALL.store(saved_held, Ordering::Release);
+    let pass = held && norow && newname && released;
+    serial_println!(
+        ":: ACLHOLD: held={} norow={} newname={} released={} -> {} ::",
+        held as u8,
+        if norow { "EIO" } else { "allowed" },
+        if newname { "allowed" } else { "REFUSED" },
+        released as u8,
+        if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+/// BUSYLEFT (SR10242): the rename persist when the stored row could not be read — the row is rewritten from the
+/// IN-RAM snapshot (owner + grants; fc 0 = no corroboration, the documented offline-tamper scope) inside the caller's
+/// `with_unafs` hold, so nothing is built from the failed read and the durable row is never deleted because of it.
+fn native_rename_from_ram(fs: &mut crate::fs::unafs::KernelUnaFS, dir_lba: u64, dir_off: u32, new_name: &str) -> bool {
+    let Some((owner_ppid, grants)) = owned_snapshot_row(dir_lba, dir_off) else {
+        return false;
+    };
+    let Some((owner_bytes, gv)) = native_project_owner_grants(&owner_ppid, &grants) else {
+        return false;
+    };
+    let grefs: alloc::vec::Vec<(&[u8], &[u8])> = gv.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+    serial_println!("[acl] rename persist key={:#x}:{:#x} stored row unreadable -> rewritten from the in-RAM row", dir_lba, dir_off);
+    crate::fs::unafs::native_acl_write_on(fs, dir_lba, dir_off, new_name, 0, &owner_bytes, &grefs)
+}
+
 // ── FATREPLACE (LEDGER SR10253) — TAIL-APPENDED: the EL0 FAT volume's half of a whole-file replace ──────────────
 // `fs::fat::replace` (the kernel's `fatswap_core` device) asks these for the things only this file owns: the
 // NAMESPACE hold, the open-file table's deferred free, and the owner rows. Used only when the replace's volume is
@@ -28401,7 +28651,7 @@ pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_
         if owner_ppid.kind == PRIN_NONE {
             return true;
         }
-        let Some(existing) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
+        let Ok(Some(existing)) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
             return false; // FATREPLACE R12: a named owner's row that cannot be read fails CLOSED (the replace answers Kept("acl"))
         };
         if only_if_zero && existing.first_cluster != 0 {
@@ -28486,8 +28736,9 @@ pub(crate) fn fat_acl_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool
 }
 
 // ── FATREPLACE R17b (SR10253) — TAIL-APPENDED: every EL0 chain free on the volume goes through the reaper ─────
-// The SVC handler runs IRQ-masked from exception entry to its epilogue, so no syscall may take the FAT volume lock
-// (its rule: never held masked). Every chain free an EL0 path used to run inline (sys_unlink, sys_close,
+// The SVC handler runs IRQ-masked from exception entry to its epilogue, so no syscall may WAIT for the FAT volume lock:
+// its holder may sleep. (READSIDE10, SR10256: the one road that takes it is `SYS_PATH_WRITE`, through the mount table; it
+// tries for about 2 ms and answers -EAGAIN, and ring 3 asks again.) A chain free has no such answer to give: every one an EL0 path used to run inline (sys_unlink, sys_close,
 // sys_revoke, sys_open's unwinds, bus_write's truncate, bus_rm) is pushed onto `DEFERRED_FREE` instead, and the
 // orphan reaper frees it holding the volume lock (lock order there: volume slot, then FAT_MUTATION; it never
 // holds NAMESPACE). Teardown already pushed.
@@ -29297,10 +29548,11 @@ fn acl_said(dir_lba: u64, dir_off: usize, why: &str, rc: i64) {
 /// that is absent or failing. That is never "no row".
 fn stored_row(dir_lba: u64, dir_off: u32) -> Result<Option<crate::fs::unafs::NativeAclRow>, i64> {
     use crate::fs::unafs::MountError;
-    match crate::fs::unafs::with_unafs_read(|u| crate::fs::unafs::native_acl_read_tri(u, dir_lba, dir_off)) {
+    match crate::fs::unafs::with_unafs_read(|u| crate::fs::unafs::native_acl_read_on(u, dir_lba, dir_off)) {
         Ok(Ok(row)) => Ok(row),
         Err(MountError::Busy | MountError::Fs(::unafs::fs::FileSystemError::KeyRequired)) => Err(EAGAIN),
-        Ok(Err(())) | Err(_) => Err(EIO),
+        Ok(Err(u)) => Err(if u.busy { EAGAIN } else { EIO }),
+        Err(_) => Err(EIO),
     }
 }
 

@@ -34,6 +34,7 @@ cryptocore = ["tls", "tls_core/cryptocore", "dep:crypto_core"]
 
 [dependencies]
 una-abi = { path = "../../../crates/una-abi" }
+wholefile_core = { path = "../../fs/wholefile_core" } # BUSYJOIN (SR10237): the ONE whole-file read and busy-retry rule (the kernel links it too)
 vein_core = { path = "../vein_core", default-features = false, optional = true }
 tls_core = { path = "../tls_core", optional = true }
 # HOLOCRON2 (rmbp-ledger B355): the key comes from Holocron first — its frame codec and the consumer rule

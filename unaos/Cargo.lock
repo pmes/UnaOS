@@ -541,6 +541,7 @@ dependencies = [
  "crypto_core",
  "libm",
  "thiserror",
+ "wholefile_core",
 ]
 
 [[package]]
@@ -606,6 +607,7 @@ dependencies = [
  "vein_core",
  "volatile 0.6.1",
  "vp8_core",
+ "wholefile_core",
  "wifi_core",
  "x86_64",
  "yuv_core",
@@ -647,6 +649,10 @@ version = "0.1.0"
 dependencies = [
  "yuv_core",
 ]
+
+[[package]]
+name = "wholefile_core"
+version = "0.1.0"
 
 [[package]]
 name = "wifi_core"

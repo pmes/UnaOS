@@ -1,0 +1,56 @@
+READSIDEFIX (SR10249) capture login-l5 — the x86 login lane on a fresh card, second-review tip 30b6d2682
+command: env: UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD 30b6d26828f9e61cc22bd352a0215e904600cf3a; git status --short lines: 0
+load and other QEMU at start, then the end:
+  Wed Dec  2 23:45:02 UTC 2026
+   16:45:02 up 1 day, 22:09,  1 user,  load average: 4.79, 6.08, 6.60
+  qemu at start:
+  577030 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  588385 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  Wed Dec  2 23:51:37 UTC 2026
+   16:51:37 up 1 day, 22:15,  1 user,  load average: 3.39, 4.63, 5.82
+arroyo: rc=1
+sidecar:
+  mode=full
+  completion_at=-
+  grace=20
+  wall=300.7
+  cap=300
+  spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+  sha=30b6d268
+  label=test
+  completion=complete
+  complete_line=3097
+  artifact=/home/pmes/src/github.com/pmes/exec/readside/unaos/target/x86_64_esp
+  log_bytes=402400
+  log_sha256=6cc6b02b1ffb0422ab337909744d382eda5cc84378c579315a2eaf4d557f1517
+lines in capture: 4170
+awk lines (index() on each of: [users] load [users] seat :: FIRSTBOOT: stage-resolve sub=published accounts UNREADABLE state=unreadable accounts readable :: ACCTBUSY: [acctbusy] root-wait :: BUSYREAD: PANIC stack overflow), in order:
+[users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=1168609
+[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+:: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+:: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+[users] stage-resolve sub=published why=store-has-users at_ms=30958
+:: BUSYREAD: -> SKIP reason=no-root ::
+
+spec replay: python3 unaos/scripts/mbench.py --replay <capture> --spec unaos/scripts/specs/x86-test.spec
+  ❌ FORBID hit @ line 742: :: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+  ❌ FORBID hit @ line 742: :: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+  ❌ FORBID hit @ line 786: :: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+  ✅ REQUIRE    :: SDHCPOST: posture (sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=rw reason=none|sdw-ro=1 wp-pin=unread write-path=unread -> sdhc=ro reason=opt-out)
+  ✅ REQUIRE    :: SDHCBLK: FAT mounted READ-(WRITE|ONLY) on the internal SD card
+  ✅ REQUIRE    :: SDHC4C: tally fat-mutations-on-sdhc=[0-9]+ permits=[0-9]+ refusals=[0-9]+ (sectors=[0-9]+ armed=1 posture=rw|cmd24=[0-9]+ armed=1 ::)
+  ❌ FORBID*    -> FAIL
+       50 hit(s), first @ line 742: :: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+  ❌ FORBID*    FAIL ::
+       35 hit(s), first @ line 742: :: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+  ❌ FORBID*    PANIC
+       1 hit(s), first @ line 786: :: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+  ✅ FORBID*    -> FLICKER
+  ✅ FORBID     :: SDHCPOST: posture sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=ro
+  ✅ FORBID     :: ACCTBUSY: .* -> FAIL
+  ❌ MBENCH FAIL — 3/3 required witnesses, 86 forbidden hit(s), 4170 lines scanned [full wall 300.7s]
+  (* = default FORBID, always on)
+rc=1
+
+Reading: fresh card, the store read at boot (users=0), the lane's loginst chain creates a user before stage-resolve (users=1: login screen); FAIL families the same as READSIDE's n0/n2 (the [wc-d] verify lines differ only in checksums: 15 here, 15 on the base n0, 13 on n2). BUSYREAD SKIP no-root: the lane's own timing (F5a).

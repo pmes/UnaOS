@@ -98,7 +98,7 @@ pub enum FatError {
     /// lock (that wait is the F3 deadlock), and an unmasked one already waited its bounded budget.
     /// The RMW wrappers ([`with_fat_lock_src`]/[`with_dir_lock_src`]) retry it OUTSIDE the masked
     /// span; exhaustion surfaces as `-EAGAIN` — the caller may retry, nothing was mutated.
-    Busy, Stale, // FATREPLACE (SR10253): `Stale` = a size/chain publish refused because the entry no longer names the chain the writer started from (a replace landed); nothing was published
+    Busy, NoMemory, Stale, // FATREPLACE (SR10253): `Stale` = a size/chain publish refused because the entry no longer names the chain the writer started from (a replace landed); nothing was published. `NoMemory` (BUSYACCOUNTS SR10241) = the buffer for a whole-file read could not be allocated: retryable, never "unsupported"/"oversize"
     /// SR10299: a move whose old entry could not be removed, nor seen again (or the new one not taken back): both names may be on the
     /// disk, on one cluster chain.
     HalfMoved,
@@ -909,7 +909,7 @@ fn read_sectors(source: BlockSource, lba: u64, buf: &mut [u8]) -> Result<(), Fat
         };
         match r {
             Ok(n) if n == take => { #[cfg(all(feature = "fatperf", target_arch = "aarch64"))] crate::fs::fatperf::note_sectors((take / SECTOR_SIZE) as u64); } // FATFIX M2: read funnel #2
-            Err(crate::drivers::block::BlockError::Busy) => return Err(FatError::Busy), _ => return Err(FatError::Io), // short read == error, exactly as `read_sector`. BLKBUSY (SR10274): Busy stays Busy anywhere in the run (a read mutates nothing), so it reaches ring 3 as -EAGAIN, never -EIO. LINE-NEUTRAL
+            Err(crate::drivers::block::BlockError::Busy) => return Err(FatError::Busy), _ => return Err(FatError::Io), // short read == error, exactly as `read_sector`. AETHERFONT (SR10231): Busy stays Busy, as `read_sector` keeps it — retryable; it reached ring 3 as -EIO (LINE-NEUTRAL fold, code first)
         }
         off += take;
     }
@@ -1687,8 +1687,17 @@ pub fn mount_source(source: BlockSource) -> Result<FatFs, FatError> {
     // 2) GPT: an "EFI PART" header at LBA 1 (LBA 0 is a protective MBR). Checked BEFORE the MBR scan
     //    because a GPT disk's protective MBR entry (type 0xEE, start LBA 1) would otherwise be
     //    misread as a classic partition and send us to parse a BPB at the GPT header sector.
-    if let Ok(fs) = scan_gpt(dev_blocks, source) {
-        return Ok(fs);
+    // BUSYKERNEL (SR10235): a candidate that could not be READ is remembered; when nothing mounts, that read error is
+    // the answer (Busy first), never "no FAT volume" — a busy probe read as absent sent the stores to an empty start.
+    // BUSYLEFT (SR10242): an unreadable GPT table or candidate is the ANSWER at once — never a fall-through to the MBR
+    // scan or to the next partition (the wrong FAT could become the store the system writes).
+    match scan_gpt(dev_blocks, source) {
+        Ok(fs) => return Ok(fs),
+        Err(FatError::NotFat) => {}
+        Err(e) => {
+            serial_println!("[fat] probe handle={:?} gpt unreadable ({:?}) -> refused, the MBR scan not tried", handle_of(source), e); // BUSYLEFT (SR10242): said
+            return Err(e);
+        }
     }
 
     // 3) MBR-partitioned — the UnaOS layout of record: partition 1 = ESP (FAT), partition 2 = UnaFS.
@@ -1702,8 +1711,9 @@ pub fn mount_source(source: BlockSource) -> Result<FatFs, FatError> {
     if let Some(t) = table {
         for p in t.iter() {
             let mut pbs = [0u8; SECTOR_SIZE];
-            if read_sector(source, p.start_lba, &mut pbs).is_err() {
-                continue;
+            if let Err(e) = read_sector(source, p.start_lba, &mut pbs) {
+                serial_println!("[fat] probe handle={:?} mbr slot={} lba={} unreadable ({:?}) -> refused, never the next partition", handle_of(source), p.slot, p.start_lba, e); // BUSYLEFT (SR10242): an unreadable candidate stops the walk (slot order decides which FAT is the volume)
+                return Err(e);
             }
             let range = crate::drivers::block::PartitionRange::new(handle_of(source), &p);
             if let Ok(fs) = parse_bpb(&pbs, p.start_lba, dev_blocks, Some(range), p.slot, source) {
@@ -1810,7 +1820,7 @@ fn mbr_volume_starts(sec: &[u8; SECTOR_SIZE], dev_blocks: u64) -> alloc::vec::Ve
 /// through the same [`parse_bpb`] gates the mount path trusts. Errors degrade to "fewer serials
 /// found", never to a panic; the caller treats an empty result as "no FAT here, cannot be the boot
 /// device".
-pub fn volume_serials(source: BlockSource) -> alloc::vec::Vec<u32> {
+pub fn volume_serials(source: BlockSource) -> Result<alloc::vec::Vec<u32>, FatError> { // BUSYKERNEL (SR10235): any read error in the walk is `Err` — an unreadable disk is never "no FAT here"
     let mut out: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
     let dev = match source {
         BlockSource::Default => crate::drivers::block::info(),
@@ -1823,16 +1833,14 @@ pub fn volume_serials(source: BlockSource) -> alloc::vec::Vec<u32> {
         #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
         BlockSource::SdMmc => crate::drivers::block::tegra_sd_info(), #[cfg(all(target_arch = "x86_64", feature = "ahci"))] BlockSource::Ahci(p) => crate::drivers::block::ahci_info_port(p), #[cfg(all(target_arch = "x86_64", feature = "nvme"))] BlockSource::Nvme => crate::drivers::block::nvme_info(),
     };
-    let Some(dev) = dev else { return out };
+    let Some(dev) = dev else { return Ok(out) };
     if dev.block_size != SECTOR_SIZE as u32 {
-        return out;
+        return Ok(out);
     }
     let dev_blocks = dev.num_blocks;
 
     let mut sec = [0u8; SECTOR_SIZE];
-    if read_sector(source, 0, &mut sec).is_err() {
-        return out;
-    }
+    read_sector(source, 0, &mut sec)?;
 
     // 1) Superfloppy: LBA 0 is itself the BPB.
     //
@@ -1848,18 +1856,16 @@ pub fn volume_serials(source: BlockSource) -> alloc::vec::Vec<u32> {
 
     // 2) + 3) Every partition start either table names.
     let mut starts: alloc::vec::Vec<u64> =
-        gpt_volume_spans(dev_blocks, source).into_iter().map(|(s, _)| s).collect();
+        gpt_volume_spans(dev_blocks, source)?.into_iter().map(|(s, _)| s).collect();
     starts.extend_from_slice(&mbr_volume_starts(&sec, dev_blocks));
     for start in starts {
         let mut pbs = [0u8; SECTOR_SIZE];
-        if read_sector(source, start, &mut pbs).is_err() {
-            continue;
-        }
+        read_sector(source, start, &mut pbs)?;
         if let Ok(fs) = parse_bpb(&pbs, start, dev_blocks, None, 0, source) {
             push_unique(&mut out, fs.vol_id);
         }
     }
-    out
+    Ok(out)
 }
 
 /// BOOTROOT (orin 22): does a DEVICE exist behind this [`BlockSource`] at all?
@@ -1915,7 +1921,7 @@ pub fn locate_boot_volume(serial: u32) -> Option<BlockSource> {
     // a runtime fact). `live_sources` is `ALL_SOURCES` with the USB rung expanded over the registry,
     // so on a one-disk machine it yields the identical list in the identical order.
     for src in live_sources() {
-        if volume_serials(src).iter().any(|v| *v == serial) {
+        if volume_serials(src).is_ok_and(|v| v.contains(&serial)) {
             return Some(src);
         }
     }
@@ -2019,10 +2025,11 @@ fn push_unique(out: &mut alloc::vec::Vec<u32>, v: u32) {
 /// if there is no GPT or no FAT partition. Read-only; the scan is bounded (≤128 entries), and only
 /// entry sizes that divide a 512-byte sector (128 / 256) are handled so no entry straddles a read.
 fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
-    for (first_lba, sectors) in gpt_volume_spans(dev_blocks, source) {
+    for (first_lba, sectors) in gpt_volume_spans(dev_blocks, source)? {
         let mut pbs = [0u8; SECTOR_SIZE];
-        if read_sector(source, first_lba, &mut pbs).is_err() {
-            continue;
+        if let Err(e) = read_sector(source, first_lba, &mut pbs) {
+            serial_println!("[fat] probe handle={:?} gpt lba={} unreadable ({:?}) -> refused, never the next partition", handle_of(source), first_lba, e); // BUSYLEFT (SR10242): an unreadable candidate is the answer, never skipped for the next
+            return Err(e);
         }
         // PARTITION (GR9): bounded by the GPT entry's own extent, exactly as the MBR branch is
         // bounded by the primary entry's — a GPT partition is no more entitled to overrun into its
@@ -2053,11 +2060,12 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
 /// bound the volume by its partition. Both are on-disk claims: an entry whose `last < first`, or
 /// whose extent runs past the device, is SKIPPED rather than clamped — the same rule the MBR decoder
 /// applies, for the same reason.
-fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> alloc::vec::Vec<(u64, u64)> {
+fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> Result<alloc::vec::Vec<(u64, u64)>, FatError> { // BUSYKERNEL (SR10235): a read failure in the table is `Err`, never "no GPT"
     let mut out = alloc::vec::Vec::new();
     if dev_blocks < 3 {
-        return out;
+        return Ok(out);
     }
+    let mut read_err: Option<FatError> = None;
     // AHCIROOT (rmbp-ledger B332): THE reader is amber_core's (`gpt::read_table_with`) — header CRC and
     // bounds, array CRC, every in-use entry inside the usable range — the same function the installer,
     // the AHCI census and the host tools ask. A table that does not validate yields NO spans; before
@@ -2066,14 +2074,18 @@ fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> alloc::vec::Vec<(u6
     let table = amber_core::gpt::read_table_with(dev_blocks, |lba, buf: &mut [u8]| {
         let mut s = [0u8; SECTOR_SIZE];
         for (i, chunk) in buf.chunks_mut(SECTOR_SIZE).enumerate() {
-            if read_sector(source, lba + i as u64, &mut s).is_err() {
+            if let Err(e) = read_sector(source, lba + i as u64, &mut s) {
+                read_err = Some(e);
                 return false;
             }
             chunk.copy_from_slice(&s[..chunk.len()]);
         }
         true
     });
-    let Ok(table) = table else { return out };
+    if let Some(e) = read_err {
+        return Err(e);
+    }
+    let Ok(table) = table else { return Ok(out) };
     for (_slot, e) in table.entries.iter().take(128) {
         // PARTITION (GR9): `last_lba` is INCLUSIVE in the UEFI entry format, so the length is
         // `last - first + 1`. A reversed pair or an extent past the medium drops the entry, never a clamp.
@@ -2110,7 +2122,7 @@ fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> alloc::vec::Vec<(u6
     //
     //
     //
-    out
+    Ok(out)
 }
 
 impl FatFs {
@@ -2389,7 +2401,7 @@ impl FatFs {
                     buf[within..within + 4].copy_from_slice(&v.to_le_bytes());
                 }
             }
-            if let Err(e) = self.wr_sector(lba, &buf) { return Err(self.fat_word_rollback(sec, within, &olds[..=f as usize], e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
+            if let Err(e) = self.wr_sector(lba, &buf) { if f == 0 && e == FatError::Busy { return Err(e); } /* READSIDE9 (SR10256): copy 0's claim refused = nothing written: a retry (`with_fat_lock_src`), never a rollback on the same busy device, which answered Io */ return Err(self.fat_word_rollback(sec, within, &olds[..=f as usize], e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
             FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // SDHCMULTI2
         }
         Ok(())
@@ -4746,7 +4758,7 @@ pub fn fat_reason(e: FatError) -> &'static str {
         FatError::NotFat => "no FAT partition/BPB found",
         FatError::BadChain => "corrupt FAT chain",
         FatError::NotFound => "entry not found",
-        FatError::IsDirectory => "is a directory",
+        FatError::IsDirectory => "is a directory", FatError::Busy => "busy", FatError::NoMemory => "no memory to hold it", // AETHERFONT (SR10231): the retryable refusal named, never "mount failed"; attrsys::errno_of maps it to -EAGAIN (LINE-NEUTRAL fold)
         FatError::Stale => "the entry names another chain (replaced); nothing published", _ => "mount failed", // FATREPLACE (SR10253): Stale its own words
     }
 }
@@ -7057,6 +7069,7 @@ impl FatFs {
             }
             if run.is_empty() { return Err(FatError::NoSpace); }
             let lk = if link_now { tail } else { None };
+            let undone = core::cell::Cell::new(false); // BUSYKERNEL (SR10235) + FATREPLACE R14: a busy AFTER a write, every copy rolled back: answered busy, never re-run
             self.fsinfo_unknown(); let ok = with_fat_lock_src(self.source, "claim_run", || -> Result<bool, FatError> {
                 let sec_of = |cl: u32| cl as u64 * eb / SECTOR_SIZE as u64;
                 let lo = sec_of(run[0]);
@@ -7069,7 +7082,7 @@ impl FatFs {
                 for &cl in run.iter() {
                     let w = at(cl);
                     let cur = match self.kind { FatKind::Fat16 => u16le(&sb, w) as u32, FatKind::Fat32 => u32le(&sb, w) & 0x0FFF_FFFF };
-                    if cur != 0 { return Ok(false); } // lost the race
+                    if cur != 0 { return Ok(false); } // lost the race (a re-run after busy finds this claim's entries free again: nothing of it was written)
                 }
                 let orig = sb.clone(); let put = |sb: &mut [u8], cl: u32, v: u32| { // R14 (B): `orig` = the span before, for the rollback
                     let w = at(cl);
@@ -7086,13 +7099,20 @@ impl FatFs {
                 if let Some(t) = lk {
                     if self.valid_cluster(t) && sec_of(t) >= lo && sec_of(t) <= hi { put(&mut sb, t, run[0]); } else { tail_sep = Some(t); }
                 }
+                // THE CHECK that tells "nothing was written" from "something was": a `Busy` from `wr_sectors` for copy 0. `write_sectors`
+                // answers Busy only when its FIRST chunk's claim was refused, and copy 0 is this claim's first write: `with_fat_lock_src`
+                // re-runs the closure. Any later failure (busy included) is rolled back and NOT re-run: busy when every copy reads as before, else Io.
+                let undo = |copies: u32, e: FatError| -> Result<bool, FatError> {
+                    match self.fat_span_rollback(lo, &orig, copies, e) { FatError::Busy => { undone.set(true); Ok(false) } e => Err(e) }
+                };
                 for f in 0..self.num_fats as u64 {
-                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) { return Err(self.fat_span_rollback(lo, &orig, f as u32 + 1, e)); } // R14 (B)
+                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) { if f == 0 && e == FatError::Busy { return Err(e); } return undo(f as u32 + 1, e); } // R14 (B)
                     FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 }
-                if let Some(t) = tail_sep { if let Err(e) = self.set_fat_entry_inner(t, run[0]) { return Err(self.fat_span_rollback(lo, &orig, self.num_fats as u32, e)); } } // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
+                if let Some(t) = tail_sep { if let Err(e) = self.set_fat_entry_inner(t, run[0]) { return undo(self.num_fats as u32, e); } } // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
                 Ok(true)
             })?;
+            if undone.get() { return Err(FatError::Busy); }
             if ok {
                 let l = *run.last().unwrap();
                 ALLOC_HINT.store(if l + 1 >= last { 2 } else { l + 1 }, Ordering::Relaxed);
@@ -7141,6 +7161,59 @@ fn push_nvme_sources(_out: &mut alloc::vec::Vec<BlockSource>) {}
 pub fn preemptoff_span_probe() -> ((bool, bool), (bool, bool)) {
     let probe = || (!crate::arch::irqs_masked(), crate::arch::sched::preemptoff::witness().0);
     (with_fat_lock(probe), with_dir_lock(probe))
+}
+
+// ── BUSYKERNEL (LEDGER SR10235) — TAIL-APPENDED: the whole-file read on a FAT handle ───────────────────────────────────
+// For the stores that read before any mount table exists (users' bare-boot ladder, holocron's FAT store): the same
+// `wholefile_core::read_whole` rule the mount table's `MountTable::read_whole` uses, over this handle's `read_at`. No
+// busy retry here (ONE layer, fs/vfs.rs): these callers are service-pass loads that do not latch on an error and are
+// asked again next pass, so a Busy is handed up as Busy.
+impl FatFs {
+    /// The whole of the file `de` (at most `max` bytes), or the refusal: never a part. A directory is `IsDirectory`.
+    pub fn read_whole(&self, de: &DirEntry, max: usize) -> Result<alloc::vec::Vec<u8>, wholefile_core::Refusal<FatError>> {
+        if de.is_dir {
+            return Err(wholefile_core::Refusal::Failed { at: 0, err: FatError::IsDirectory });
+        }
+        let (fc, size) = (de.first_cluster(), de.size);
+        let mut src = wholefile_core::FnSource(|off: u64, len: usize| {
+            let mut out = alloc::vec::Vec::new();
+            self.read_at(fc, size, off as u32, &mut out, len).map(|()| out)
+        });
+        wholefile_core::read_whole(&mut src, size as u64, max, (size as usize).max(1))
+    }
+}
+
+/// BUSYKERNEL: a whole-file refusal in this file's error space — `TooBig` is `Unsupported` (not ours to adopt), a short
+/// or long answer is `Io`, the source's own error passes through (Busy stays Busy).
+pub fn whole_err(r: wholefile_core::Refusal<FatError>) -> FatError {
+    match r {
+        wholefile_core::Refusal::TooBig { .. } => FatError::Unsupported, wholefile_core::Refusal::NoMemory { .. } => FatError::NoMemory, // BUSYACCOUNTS (SR10241): no room to hold it is a retryable refusal (was Unsupported = "oversize": users.rs seeded an empty store from it)
+        wholefile_core::Refusal::Short { .. } | wholefile_core::Refusal::Long { .. } => FatError::Io,
+        wholefile_core::Refusal::Failed { err, .. } => err,
+    }
+}
+
+// =================================================================================================
+// READSIDEFIX (LEDGER SR10249) — TAIL-APPENDED: a FAT mount's refusal in the ONE absence test's words
+// (`wholefile_core::presence`): no disk and no FAT volume are absence, busy is busy, a FAT this build does not mount is
+// foreign, everything else a volume that is there and did not read. Used by the accounts store (`users::acct_mount_err`)
+// and the aarch64 native ACL rebuild.
+// =================================================================================================
+pub fn answer_of(e: FatError) -> wholefile_core::presence::Answer {
+    use wholefile_core::presence::Answer;
+    match e {
+        FatError::NoDisk => Answer::NoDevice,
+        FatError::NotFat => Answer::NoVolume,
+        FatError::Busy => Answer::Busy,
+        FatError::Unsupported => Answer::Foreign,
+        FatError::BadChain | FatError::OutOfVolume => Answer::Damaged, // READSIDEFIX (SR10249, D5): a chain that read and is wrong is damage, not a read error
+        _ => Answer::Failed,
+    }
+}
+
+/// The ONE absence test for a FAT store: `presence(answer_of(e)) == Absent`.
+pub fn store_absent(e: FatError) -> bool {
+    wholefile_core::presence::is_absent(answer_of(e))
 }
 
 // FATREPLACE (LEDGER SR10253): the kernel half of `fatswap_core`'s chain swap — a CHILD module, so it calls the

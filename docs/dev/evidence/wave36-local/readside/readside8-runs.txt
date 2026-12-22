@@ -1,0 +1,54 @@
+READSIDE8 (LEDGER SR10256, the join with exec-fatreplace 7b3ecf991): the runs. Excerpts from scratch/readside3/r8.
+
+== compile at 892f9e637 (the last code commit), clean tree
+x86 plain (ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite) rc=0
+x86 lane set (witness,login,wc,unafs,nvme,ahci,ahciroot,sdhcblk,loginst,tests-at-boot,ehcihid,kbdwit) rc=0
+aarch64 (login,desktop_firmware,witness,tests-at-boot) rc=0
+user-una, x86 ring-3 target, rc=0
+
+== host at 892f9e637
+release seat:: rc=0
+test seat::trace::tests::every_captured_qemu_trace_replays ... ok
+test result: ok. 13 passed; 0 failed; 2 ignored; 0 measured; 48 filtered out; finished in 102.85s
+trash_core (test strings changed) rc=0: 10 passed
+unafs --test adapter (test strings changed) rc=0: 11 passed
+
+== the spelling red: STORAGE_BUSY put back to "storage busy" in the tree at 892f9e637, fat_err untouched
+command: env UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300
+tree: HEAD 892f9e637dd396d02f6affa26136ba1c25b6af5a; git status --short lines: 1
+arroyo: rc=1
+completion=complete
+:: BUSYWORD: word=Backend("busy") fat=0 native=1 eagain=1 retried=0:n=0 vollock=SLEPT after=1 -> FAIL ::
+(vollock reads SLEPT only because the word is not recognised; that term has no red of its own.)
+A first red run (WORDRED, cap 120 s) was truncated before the root pass's verdict released the fixture, and printed no line.
+
+== the FAT lane at 892f9e637: FAT8
+command: env UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300
+tree: HEAD 892f9e637dd396d02f6affa26136ba1c25b6af5a; git status --short lines: 0
+arroyo: rc=1
+completion=complete
+:: BUSYWORD: word=Backend("busy") fat=1 native=1 eagain=1 retried=1:n=3 vollock=refused after=1 -> PASS ::
+:: BUSYREAD: -> SKIP reason=no-root ::
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+FAIL lines: the six base reds of exec-fatreplace's r17b/r18 lanes (VERDICTS, HELPVERB, TSTE, X86BIND, zeolite, TESTF) plus:
+:: PWRDRAIN: FAIL — filled=64 lines=65 bytes=4433 want_bytes=4352 residue=11 dropped=0 ::
+(PWRDRAIN is registered in docs/dev/FIXTURE_FLAKES.md; not re-run.)
+
+== the accounts lane at 892f9e637: ACCT9
+command: env UNAOS_ZENBOOK_ACCT=1 ./arroyo test-zenbook 200
+tree: HEAD 892f9e637dd396d02f6affa26136ba1c25b6af5a; git status --short lines: 0
+arroyo: rc=1
+completion=truncated
+[01:34:44Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[01:34:44Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440)) queued_presses_dropped=0
+[01:34:48Z] [login] accounts screen retry via=click -> asked again (key=0 store=1)
+[01:34:49Z] [login] accounts screen asking again (the screen stays up; action line "Asking again…"; Retry inactive)
+[01:34:51Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440)) queued_presses_dropped=0
+[01:34:51Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[01:34:53Z] [login] accounts screen restart via=click (the ordinary reboot road: power::reboot)
+[01:35:14Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[01:35:14Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440)) queued_presses_dropped=0
+[01:35:19Z] [login] accounts screen shutdown via=click (the ordinary clean power-off: power::shutdown)
+FAIL lines: USBSTOR, S5DRAIN and WCPAR, the kinds ACCT8 printed.
+
+NOT RUN: any aarch64 boot; BUSYREAD's own legs (this lane binds no root: SKIP); a busy injected into claim_run; a replace racing read_index; user-una.

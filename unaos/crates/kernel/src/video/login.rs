@@ -163,7 +163,7 @@ enum State {
     /// LOGIN14: the set-password form is up for `Form::name` (root's at boot, a user's at first login).
     SetPw,
     /// FIRSTBOOT (R77): the create-user form — name, password, retype — the Installer's second screen.
-    CreateUser, Unlock, Words, // KEYBOOT (B688): the keyed root's pre-boot unlock form; the recovery words shown once (this file's tail)
+    CreateUser, Unlock, Words, Unreadable, // BUSYACCOUNTS (SR10241): the accounts store cannot be read — a message, nothing to type. KEYBOOT (B688): the keyed root's pre-boot unlock form; the recovery words shown once (this file's tail)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -494,7 +494,7 @@ fn repaint() {
     CIVIL_MIN.store(crate::clock::try_unix_now().map_or(u64::MAX, |u| u / 60), Ordering::Relaxed); // CLOCKPAINTERS (B719): the minute this paint shows (`civil_tick`)
     fill(px, 0, 0, W, H(), theme::surface_window());
     // DESKTOPCRAFT (B631): no inner 1 px frame — the window's own chrome (rounded head, shadowed band) is the card's edge.
-    if matches!(f.state, State::Unlock | State::Words) { kb_paint(px, &f); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if f.state == State::CreateUser { // KEYBOOT (B688): the unlock and words forms (this file's tail)
+    if f.state == State::Unreadable { unreadable_paint(px); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if matches!(f.state, State::Unlock | State::Words) { kb_paint(px, &f); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if f.state == State::CreateUser { // KEYBOOT (B688): the unlock and words forms (this file's tail)
         // FIRSTBOOT (R77): "Create your account" — name, password, retype, Create.
         text(px, LX, gy(14), b"Create your administrator account", theme::text_primary()); // FIRSTUSER (R100): the first user is the administrator
         craft_rule(px, LX, gy(36), W - 2 * LX); // DESKTOPCRAFT (B631): a one-device-px hairline (was a 2 px frame line)
@@ -668,7 +668,7 @@ pub fn open_create_user() {
 fn open_as(state: State) {
     {
         let mut f = FORM.lock();
-        if f.state == State::Open || f.state == State::SetPw || f.state == State::CreateUser || f.state == State::Unlock || f.state == State::Words { // KEYBOOT (B688): the two forms are screens too
+        if f.state == State::Open || f.state == State::SetPw || f.state == State::CreateUser || f.state == State::Unlock || f.state == State::Words || f.state == State::Unreadable { // KEYBOOT (B688): the two forms are screens too
             return;
         }
         f.state = state;
@@ -681,7 +681,7 @@ fn open_as(state: State) {
         f.message = "";
         f.windowed = false;
     }
-    if state == State::Open { let _ = super::loginwindow::resolve(); super::loginwindow::register(); ARMED.store(false, Ordering::Relaxed); } veil_reduce_boot(); // VEIL-REDUCE-BOOT-STORE (rmbp-ledger B1140): the machine copy latched before any login (file tail). LOGINWINDOW (B430): each user's `una:icon` read once per opening; `tests loginwindow`
+    if state == State::Open { let _ = super::loginwindow::resolve(); #[cfg(not(feature = "tests-at-boot"))] super::loginwindow::register(); ARMED.store(false, Ordering::Relaxed); } veil_reduce_boot(); // READSIDE5 (item 5): under tests-at-boot `tests loginwindow` runs from `users::seat_published`, once the store is read. VEIL-REDUCE-BOOT-STORE (rmbp-ledger B1140): the machine copy latched before any login (file tail). LOGINWINDOW (B430): each user's `una:icon` read once per opening; `tests loginwindow`
     MISS_SAID.store(false, Ordering::Relaxed); // LOGINFLOW — the one miss line is per OPEN, not per boot
     KEY_SAID.store(false, Ordering::Relaxed); // LOGIN13 M3 — and so is the one key line
     if HEADLESS.load(Ordering::Relaxed) {
@@ -712,7 +712,7 @@ fn open_as(state: State) {
     // argument gives the login screen a close box and gives a one-click route to a machine with no
     // screen, no console and a swallowed keyboard. The fixture's CLOSE leg measures it every witness
     // boot, against a control row that differs only here.
-    let title: &[u8] = if LOCKED.load(Ordering::Relaxed) { b"Locked" } else if state == State::SetPw { b"Set password" } else if state == State::Unlock { b"Unlock" } else if state == State::CreateUser { b"Create account" } else { b"Log in" }; *CARD_TITLE.lock() = title;
+    let title: &[u8] = if LOCKED.load(Ordering::Relaxed) { b"Locked" } else if state == State::SetPw { b"Set password" } else if state == State::Unlock { b"Unlock" } else if state == State::CreateUser { b"Create account" } else if state == State::Unreadable { b"Accounts" } else { b"Log in" }; *CARD_TITLE.lock() = title;
     let id = wm::create_at_native(OWNER, surf, sw * super::super::metrics::size(CARD_CAP.load(Ordering::Relaxed)) * 4, sw as u32, sh as u32, (sw * 4) as u32, title, ox + wm::BORDER(), oy + wm::TITLE_H() + wm::BORDER()); super::super::metrics::leaked_surf_retire(&SURF_AT, "login"); // RETIREDRAIN (rmbp-ledger B1055) / RETIREDRAINREST (B1060): the close-drain door is inside `metrics::leaked_surf_retire` (metrics.rs file tail); a refused wait leaves the block for the next re-mint
     if id == wm::WIN_NONE {
         FORM.lock().windowed = false;
@@ -790,7 +790,7 @@ pub fn reopen_after_logout() {
 }
 
 pub fn is_open() -> bool {
-    let s = FORM.lock().state; matches!(s, State::Open | State::SetPw | State::CreateUser | State::Unlock | State::Words) // KEYBOOT (B688): the unlock and words forms take every key and press. DIALOG2 (B404): the Alert state is deleted — a notice is the dialog or a toast, never the screen
+    let s = FORM.lock().state; matches!(s, State::Open | State::SetPw | State::CreateUser | State::Unlock | State::Words | State::Unreadable) // KEYBOOT (B688): the unlock and words forms take every key and press. DIALOG2 (B404): the Alert state is deleted — a notice is the dialog or a toast, never the screen
 }
 
 /// SO36 + SO44 — **the screen's answer to a PRESS, and it is the same answer everywhere.**
@@ -844,7 +844,7 @@ pub fn is_open() -> bool {
 pub fn press_swallow(x: i32, y: i32) -> bool {
     if !is_open() {
         return false; // DIALOG2: no session notice lives here any more (the dialog answers its own presses)
-    }
+    } if FORM.lock().state == State::Unreadable { acct_press(x, y); return true; } // BUSYACCOUNTS (SR10241): every press is the screen's; READSIDE4 (SR10256): a press on Retry, Restart or Shut Down presses it (this file's tail), every other press does nothing. LINE-NEUTRAL fold
     // LOGINCLOSE — the same belt [`consume_key`] runs, for the same reason and one layer earlier: a
     // press routed into a screen that is not on the glass is a press into nothing, and the row's
     // geometry is exactly what [`local_of`] is about to read.
@@ -956,7 +956,7 @@ fn heal_if_row_gone() -> bool {
 pub fn consume_key(c: u8) -> bool {
     if !is_open() {
         return false;
-    }
+    } if FORM.lock().state == State::Unreadable { acct_key(c); return true; } // BUSYACCOUNTS (SR10241): every key is the screen's (no form, no submit); READSIDE4 (SR10256): Tab/Left/Right move between Retry, Restart and Shut Down, Return or Space presses (this file's tail). LINE-NEUTRAL fold
     // LOGINCLOSE — ahead of reading the key, because a key read into a screen that is not on the glass
     // is a key typed into nothing. See [`heal_if_row_gone`]; on every ordinary press this is one
     // mutex take and one relaxed load, and it answers `false`.
@@ -2172,7 +2172,7 @@ pub fn notice_typing_fixture() {
         if typed { "ok" } else { "lost" }, if modal { "screen" } else { "none" }, if flash { "yes" } else { "none" }, if ok { "PASS" } else { "FAIL" }
     );
     dialog_fixture();
-    dialog2_fixture();
+    dialog2_fixture(); acct_ctl_fixture(); // READSIDE4 (SR10256): the accounts screen's three controls, headless (this file's tail)
 }
 
 /// DIALOG M4 (B395): `tests notice`'s second line — the alert widget's anatomy, the default on the right, Esc,
@@ -3512,8 +3512,8 @@ pub fn consume_char(ch: char) -> bool {
     let mut b = [0u8; 4];
     let enc = ch.encode_utf8(&mut b).as_bytes();
     let st = FORM.lock().state;
-    if st == State::Words || (st == State::Unlock && KB.lock().recovery) {
-        return true; // the words screen swallows every key; the recovery words are ASCII
+    if st == State::Words || st == State::Unreadable || (st == State::Unlock && KB.lock().recovery) {
+        return true; // the words screen swallows every key; the recovery words are ASCII. READSIDE7: the accounts screen fills no field
     }
     {
         let mut g = FORM.lock();
@@ -4193,4 +4193,294 @@ fn veil_reduce_boot() {
     let r0 = crate::video::crystal::login_reduce(); let n = crate::video::settings::a11y_load("machine"); let moved = (crate::video::crystal::login_reduce() != r0) as u8; // A11Y-BOOT-SET (rmbp-ledger B1147): the one road latches every consumer, Reduce transparency included
     serial_println!("[veil] login reduce_transparency={} a={} via=machine moved={}", crate::video::crystal::login_reduce() as u8, crate::video::crystal::veil::Look::login().a, moved);
     serial_println!("[veil] login a11y via=machine keys={} moved={} text_px={}", crate::prefs::MACHINE_KEYS.len(), n, crate::prefs::int(crate::prefs::key::FONT_SIZE, 9, 32).unwrap_or(13)); // A11Y-BOOT-SET (rmbp-ledger B1147). A11Y-BOOT-TEXT (rmbp-ledger B1153): text_px = the mirrored display.font_size `text::follow_prefs` restyles to
+}
+
+// ── BUSYACCOUNTS (LEDGER SR10241) — TAIL-APPENDED: the accounts-unreadable screen ─────────────────────────────────────
+// `fs::users` opens it when the accounts store is THERE and cannot be read (past the busy budget, or a hard error). It
+// says so, takes every key and press, and is taken down by `fs::users` the moment a read succeeds (then the real store's
+// stage). READSIDE4 (SR10256; Peter 2026-12-14): exactly three controls, Retry, Restart, Shut Down (this file's tail); nothing creates, skips or bypasses accounts.
+
+/// Open the unreadable screen (once; a screen already up stays).
+pub fn open_unreadable() {
+    let dropped = acct_enter(); ACCT_PAINT_SAID.store(false, Ordering::Relaxed); open_as(State::Unreadable); // READSIDE4: the screen opens with Retry holding the keyboard. READSIDE6 (decision 6): presses queued before this open never press a control
+    let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249): the cause the screen shows, on the wire too
+    let act = crate::fs::users::unreadable_text().filter(|t| !t.keeps_trying).map(|t| t.action); // READSIDE3 (SR10256): the action a lasting cause gives, on the wire too
+    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers={:?} queued_presses_dropped={}", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1), { let c = |i: u8| acct_panel_center(i).unwrap_or((-1, -1)); (c(0), c(1), c(2)) }, dropped);
+    repaint();
+}
+
+/// Take the unreadable screen down (the store read). A no-op for any other screen.
+pub fn close_unreadable(why: &str) {
+    if FORM.lock().state != State::Unreadable {
+        return;
+    }
+    take_down();
+    FORM.lock().state = State::Closed;
+    serial_println!("[login] accounts screen closed ({})", why); // READSIDE6 (decision 2): the close line says why
+}
+
+fn unreadable_paint(px: &mut [u32]) {
+    // READSIDE3 (SR10256): every line from `wholefile_core::seat::screen_text` (one table, true for the cause shown): the
+    // "continues by itself" sentence only for a cause that can end by itself; a lasting cause says what to do instead.
+    let t = crate::fs::users::unreadable_text();
+    let title: &[u8] = t.map_or(b"Accounts cannot be read", |t| t.title.as_bytes());
+    text(px, LX, gy(14), title, theme::text_primary());
+    craft_rule(px, LX, gy(36), W - 2 * LX);
+    let (c1, c2) = crate::fs::users::unreadable_cause();
+    text(px, LX, gy(60), c1, theme::text_primary());
+    text(px, LX, gy(84), c2, theme::text_primary());
+    match t {
+        _ if crate::fs::users::accounts_asking() => text(px, LX, gy(116), "Asking again…".as_bytes(), theme::text_secondary()), // READSIDE6 (decision 2)
+        Some(t) if !t.keeps_trying => { text(px, LX, gy(116), t.action.0.as_bytes(), theme::text_secondary());
+            text(px, LX, gy(140), t.action.1.as_bytes(), theme::text_secondary());
+        }
+        _ => {
+            text(px, LX, gy(116), b"UnaOS keeps trying and continues by", theme::text_secondary());
+            text(px, LX, gy(140), b"itself when it can read them.", theme::text_secondary());
+        }
+    }
+    text(px, LX, gy(198), b"No account is created or changed here.", theme::text_secondary());
+    acct_paint(px); // READSIDE4 (SR10256): Retry, Restart, Shut Down
+}
+
+// ── READSIDE4 (LEDGER SR10256) — TAIL-APPENDED: the accounts screen's three controls ─────────────────────────────────
+// Peter's ruling (2026-12-14): "keep retry and shut down, add restart." The controls and what a press asks are the seat
+// machine's (`wholefile_core::seat::CONTROLS`, `Seat::press`); this file paints them and takes the keys and presses.
+// Retry asks the seat machine for a pass now; Restart is the kernel's ordinary reboot road (`power::reboot`, the road
+// the desktop's Restart takes); Shut Down the ordinary power-off (`power::shutdown`). No confirm: this screen has no
+// session to lose; on the Pi Shut Down halts without cutting power (aarch64 compile-only). Keyboard: Retry has it when
+// the screen opens; Tab (Shift-Tab arrives as the same Tab byte: una-abi has no distinct code) and Right move on, Left
+// moves back (wrapping); Return or Space presses. Pointer: each control's rect (ONE accessor, `acct_rect`, for paint
+// and press). Wire: `[login] accounts screen <retry|restart|shutdown> via=<key|click>`.
+
+/// The control holding the keyboard: an index into `seat::CONTROLS`.
+static AFOCUS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// HEADLESS model: the control pressed last (index + 1); said, not done.
+static ACCT_PICKED: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// The paint line is said once per opening.
+static ACCT_PAINT_SAID: AtomicBool = AtomicBool::new(false);
+const ACC_N: u8 = wholefile_core::seat::CONTROLS.len() as u8;
+const ACC_W: usize = 112;
+const ACC_GAP: usize = 12;
+
+fn acct_label(c: wholefile_core::seat::Control) -> &'static [u8] {
+    match c {
+        wholefile_core::seat::Control::Retry => b"Retry",
+        wholefile_core::seat::Control::Restart => b"Restart",
+        wholefile_core::seat::Control::ShutDown => b"Shut Down",
+    }
+}
+
+fn acct_word(c: wholefile_core::seat::Control) -> &'static str {
+    match c {
+        wholefile_core::seat::Control::Retry => "retry",
+        wholefile_core::seat::Control::Restart => "restart",
+        wholefile_core::seat::Control::ShutDown => "shutdown",
+    }
+}
+
+/// THE rect of control `i` (surface pixels): one row under the text, on the power row's band.
+fn acct_rect(i: u8) -> (usize, usize, usize, usize) {
+    let n = ACC_N as usize;
+    let x0 = (W - (n * ACC_W + (n - 1) * ACC_GAP)) / 2;
+    (x0 + i as usize * (ACC_W + ACC_GAP), PWR_Y(), ACC_W, PWR_H())
+}
+
+/// The control under a surface point.
+fn acct_at(lx: i32, ly: i32) -> Option<u8> {
+    (0..ACC_N).find(|i| {
+        let (x, y, w, h) = acct_rect(*i);
+        lx >= x as i32 && ly >= y as i32 && lx < (x + w) as i32 && ly < (y + h) as i32
+    })
+}
+
+fn acct_paint(px: &mut [u32]) {
+    let k = AFOCUS.load(Ordering::Relaxed);
+    for (i, c) in wholefile_core::seat::CONTROLS.iter().enumerate() {
+        let (x, y, w, h) = acct_rect(i as u8);
+        craft_box(px, x, y, w, h, Craft::Button, k == i as u8); // the kit's button; the keyboard ring is the accent focus ring
+        let l = acct_label(*c);
+        let tw = super::super::metrics::ladvance(l, false, FACE);
+        text_to(px, x + w.saturating_sub(tw) / 2, y + h.saturating_sub(CELL()) / 2, l, if i == 0 && crate::fs::users::accounts_asking() { theme::text_disabled() } else { theme::text_primary() }, x + w); // READSIDE7: Retry is inactive while asking
+    }
+    if !ACCT_PAINT_SAID.swap(true, Ordering::Relaxed) {
+        let r = |i: u8| acct_rect(i);
+        serial_println!("[login] accounts screen controls painted n={} retry={:?} restart={:?} shutdown={:?} focus={}", ACC_N, r(0), r(1), r(2), acct_word(wholefile_core::seat::CONTROLS[k as usize % ACC_N as usize]));
+    }
+}
+
+/// READSIDE5 (round 5, item 6): control `i`'s centre in PANEL pixels — `local_of`'s inverse (the window's origin, the
+/// logical layout's physical edge, the window's integer upscale), printed on the painted line so a lane's pointer can
+/// press exactly what was painted. `None` with no window (headless).
+fn acct_panel_center(i: u8) -> Option<(i32, i32)> {
+    let id = WIN.load(Ordering::Relaxed);
+    if id == wm::WIN_NONE {
+        return None;
+    }
+    let info = wm::info(id)?;
+    let s = info.scale.max(1) as i32;
+    let (x, y, w, h) = acct_rect(i);
+    let m = |v: usize| super::super::metrics::edge(v) as i32 * s;
+    Some((info.x as i32 + m(x + w / 2), info.y as i32 + m(y + h / 2)))
+}
+
+/// A press on the accounts screen (screen coordinates): a control's rect presses it; anything else does nothing.
+fn acct_press(x: i32, y: i32) {
+    if let Some(i) = local_of(x, y).and_then(|(lx, ly)| acct_at(lx, ly)) {
+        AFOCUS.store(i, Ordering::Relaxed);
+        acct_fire(i, "click");
+    }
+}
+
+/// A key on the accounts screen.
+fn acct_key(c: u8) {
+    match c {
+        b'\t' | una_abi::KEY_LEFT | una_abi::KEY_RIGHT => {
+            let k = AFOCUS.load(Ordering::Relaxed) % ACC_N;
+            AFOCUS.store(if c == una_abi::KEY_LEFT { (k + ACC_N - 1) % ACC_N } else { (k + 1) % ACC_N }, Ordering::Relaxed);
+            if !HEADLESS.load(Ordering::Relaxed) {
+                repaint();
+            }
+        }
+        b'\n' | b'\r' | b' ' => acct_fire(AFOCUS.load(Ordering::Relaxed), "key"),
+        _ => {}
+    }
+}
+
+/// Press control `i` (an index into `seat::CONTROLS`).
+fn acct_fire(i: u8, via: &str) {
+    let c = wholefile_core::seat::CONTROLS[(i % ACC_N) as usize];
+    ACCT_PICKED.store(i + 1, Ordering::Relaxed);
+    if HEADLESS.load(Ordering::Relaxed) {
+        serial_println!("[login] accounts screen {} via={} (headless: said, not done)", acct_word(c), via);
+        return;
+    }
+    crate::fs::users::seat_press(c, via);
+}
+
+/// `tests notice`'s accounts-screen leg (headless; the form is saved and restored): the three rects inside the card,
+/// each a press target of its own; a press on each rect presses it; Return presses Retry (focused first), Tab moves to
+/// Restart, Return presses it, Tab moves to Shut Down, Return presses it, Left moves back to Restart. Said, not done:
+/// nothing is retried, restarted or powered off.
+fn acct_ctl_fixture() {
+    let was = HEADLESS.swap(true, Ordering::Relaxed);
+    let prev = FORM.lock().state;
+    FORM.lock().state = State::Unreadable;
+    let f0 = AFOCUS.swap(0, Ordering::Relaxed);
+    let inside = |i: u8| {
+        let (x, y, w, h) = acct_rect(i);
+        w > 0 && x + w <= W && y + h <= H() && acct_at((x + w / 2) as i32, (y + h / 2) as i32) == Some(i)
+    };
+    let press = |i: u8| {
+        let (x, y, w, h) = acct_rect(i);
+        ACCT_PICKED.store(0, Ordering::Relaxed);
+        if let Some(j) = acct_at((x + w / 2) as i32, (y + h / 2) as i32) {
+            acct_fire(j, "click");
+        }
+        ACCT_PICKED.load(Ordering::Relaxed) == i + 1
+    };
+    let rect = [inside(0) && press(0), inside(1) && press(1), inside(2) && press(2)];
+    let apart = acct_at(2, 2).is_none();
+    AFOCUS.store(0, Ordering::Relaxed);
+    let mut keys = true;
+    for want in 1..=3u8 {
+        ACCT_PICKED.store(0, Ordering::Relaxed);
+        acct_key(b'\r');
+        keys &= ACCT_PICKED.load(Ordering::Relaxed) == want;
+        acct_key(b'\t');
+    }
+    keys &= AFOCUS.load(Ordering::Relaxed) == 0; // Tab wrapped from Shut Down to Retry
+    acct_key(una_abi::KEY_LEFT);
+    keys &= AFOCUS.load(Ordering::Relaxed) == 2; // Left wraps back to Shut Down
+    FORM.lock().state = prev;
+    AFOCUS.store(f0, Ordering::Relaxed);
+    HEADLESS.store(was, Ordering::Relaxed);
+    let ok = rect.iter().all(|b| *b) && apart && keys && ACC_N == 3;
+    serial_println!(":: ACCTCTL: controls={} retry_rect={} restart_rect={} shutdown_rect={} keys={} -> {} ::", ACC_N, rect[0] as u8, rect[1] as u8, rect[2] as u8, keys as u8, if ok { "PASS" } else { "FAIL" });
+}
+
+/// READSIDE6 (SR10256 round 6, decision 2): the seat is asking again (Retry, or a busy answer inside the budget): the
+/// accounts screen stays up, its action line says "Asking again…", and the wire says so. A no-op for any other screen.
+pub fn asking_again() {
+    if FORM.lock().state != State::Unreadable {
+        return;
+    }
+    serial_println!("[login] accounts screen asking again (the screen stays up; action line \"Asking again…\"; Retry inactive)");
+    repaint();
+}
+
+/// READSIDE7 (review7 condition 3): the accounts screen's ENTRY, only on the step from another screen to it. The presses
+/// still queued from before (a primary-button press, a key press) become `Event::None` in their own slots and Retry takes
+/// the keyboard. A re-open of a screen already up (back from "Asking again…", a new cause) changes neither: a press the
+/// person made on the visible screen is kept, and so is the focus they moved. Returns the presses dropped.
+fn acct_enter() -> usize {
+    if FORM.lock().state == State::Unreadable {
+        return 0;
+    }
+    let dropped = crate::pal::neuter_queued_presses();
+    AFOCUS.store(0, Ordering::Relaxed);
+    dropped
+}
+
+/// Register `tests acctring` (once). Under tests-at-boot it runs from `users::seat_published`, beside `tests loginwindow`.
+pub fn acct_ring_register() {
+    static REG: AtomicBool = AtomicBool::new(false);
+    if !REG.swap(true, Ordering::AcqRel) {
+        crate::tests::register("acctring", acct_ring_fixture);
+    }
+}
+
+/// `tests acctring` (READSIDE7, review7 condition 4), headless, on the one event ring. Interrupts are off throughout, and
+/// entries already queued are set aside and put back (`pal::ring_fixture`).
+/// (1) From another screen, push Button(1), Button(0), Key('\r'), KeyUp('\r'), MouseAbsolute and an Action, then run
+///     the screen's entry (`acct_enter`, the step `open_unreadable` takes). Two presses are dropped, the ring keeps its
+///     length, and the other four are intact in their slots and in order.
+/// (2) With the screen up, a Key('\r') pushed after the open and taken off the ring through `consume_key` presses
+///     Retry (said, not done).
+/// (3) With the screen already up and the focus moved to Shut Down, the same six and a re-entry: nothing is dropped
+///     and the focus stays.
+fn acct_ring_fixture() {
+    use crate::pal::Event as E;
+    let was = HEADLESS.swap(true, Ordering::Relaxed);
+    let prev = FORM.lock().state;
+    let f0 = AFOCUS.load(Ordering::Relaxed);
+    let six = [E::Button(1), E::Button(0), E::Key(b'\r'), E::KeyUp(b'\r'), E::MouseAbsolute { x: 5, y: 7 }, E::Action(crate::video::keymap::Action::Screenshot)];
+    let kept = [E::None, E::Button(0), E::None, E::KeyUp(b'\r'), E::MouseAbsolute { x: 5, y: 7 }, E::Action(crate::video::keymap::Action::Screenshot)];
+    let drain = || {
+        let mut got = [E::None; 6];
+        let mut n = 0usize;
+        while let Some(e) = crate::pal::ring_pop_raw() {
+            if n < 6 { got[n] = e; }
+            n += 1;
+        }
+        (got, n)
+    };
+    let (d1, len1, order1, fired, d2, order2, focus_kept) = crate::pal::ring_fixture(|| {
+        FORM.lock().state = State::Closed;
+        let pushed1 = six.iter().all(|e| crate::pal::ring_push_raw(*e));
+        let d1 = acct_enter();
+        FORM.lock().state = State::Unreadable; // what `open_as` sets next
+        let len1 = crate::pal::ring_len();
+        let (got1, n1) = drain();
+        let order1 = pushed1 && n1 == 6 && got1 == kept;
+        ACCT_PICKED.store(0, Ordering::Relaxed);
+        let fired = crate::pal::ring_push_raw(E::Key(b'\r'))
+            && matches!(crate::pal::ring_pop_raw(), Some(E::Key(c)) if consume_key(c))
+            && ACCT_PICKED.load(Ordering::Relaxed) == 1;
+        AFOCUS.store(2, Ordering::Relaxed); // the person Tabbed to Shut Down on the visible screen
+        let pushed2 = six.iter().all(|e| crate::pal::ring_push_raw(*e));
+        let d2 = acct_enter();
+        let (got2, n2) = drain();
+        let order2 = pushed2 && n2 == 6 && got2 == six;
+        (d1, len1, order1, fired, d2, order2, AFOCUS.load(Ordering::Relaxed) == 2)
+    });
+    FORM.lock().state = prev;
+    AFOCUS.store(f0, Ordering::Relaxed);
+    ACCT_PICKED.store(0, Ordering::Relaxed);
+    HEADLESS.store(was, Ordering::Relaxed);
+    let ok = d1 == 2 && len1 == 6 && order1 && fired && d2 == 0 && order2 && focus_kept;
+    serial_println!(
+        ":: ACCTRING: dropped={} len={} rest_in_order={} key_after_open_fires={} already_up_dropped={} already_up_intact={} focus_kept={} -> {} ::",
+        d1, len1, order1 as u8, fired as u8, d2, order2 as u8, focus_kept as u8, if ok { "PASS" } else { "FAIL" }
+    );
 }

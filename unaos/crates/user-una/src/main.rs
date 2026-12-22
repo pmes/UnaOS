@@ -373,11 +373,11 @@ impl App {
                     self.open_path(&p);
                     alloc::format!("created {}", name)
                 }
-                Err(e) => alloc::format!("new file: {} {}", fs::errno_word(e), e),
+                Err(e) => new_err_said("new file", &name, e),
             },
             tree::Op::NewDir => match self.tree.new_dir(&a.base, &name) {
                 Ok(_) => alloc::format!("folder {} made", name),
-                Err(e) => alloc::format!("new folder: {} {}", fs::errno_word(e), e),
+                Err(e) => new_err_said("new folder", &name, e),
             },
             tree::Op::Rename => match self.tree.rename(&a.base, &name) {
                 Ok(to) => {
@@ -1129,3 +1129,12 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 #[used]
 #[link_section = ".note.unaos.app"]
 static APP_NOTE: una_abi::AppNote = una_abi::AppNote::new(una_abi::APP_FLAG_WINDOWED);
+
+/// READSIDEFIX (LEDGER SR10249, F3): the status line for a refused new file or folder, in words a person can act on.
+fn new_err_said(what: &str, name: &str, e: tree::NewErr) -> String {
+    match e {
+        tree::NewErr::Exists => alloc::format!("{}: {} already exists", what, name),
+        tree::NewErr::Unknown(n) => alloc::format!("{}: could not tell whether {} exists ({} {}); nothing was created", what, name, fs::errno_word(n), n),
+        tree::NewErr::Make(n) => alloc::format!("{}: {} {}", what, fs::errno_word(n), n),
+    }
+}

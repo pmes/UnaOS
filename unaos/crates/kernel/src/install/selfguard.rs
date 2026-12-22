@@ -90,6 +90,9 @@ pub enum Verdict {
     /// The guard is armed and this candidate carries a FAT volume whose serial IS the boot serial: it
     /// is the device we booted from, or a byte clone of it. Never selectable, never erased.
     BootDevice,
+    /// BUSYKERNEL (SR10235): the guard is armed and this candidate could not be READ (busy or failing): it cannot be
+    /// proven not to be the boot device, so it is refused exactly as [`Verdict::BootDevice`] is. Never cached.
+    Unreadable,
 }
 
 /// One evaluated candidate, cached so the per-frame installer repaint costs nothing.
@@ -144,7 +147,8 @@ fn signature(live: &[Cd]) -> u64 {
 fn scan(cache: &mut Option<(u64, alloc::vec::Vec<Cand>)>) {
     let live = live();
     let sig = signature(&live);
-    if cache.as_ref().map(|&(s, _)| s) == Some(sig) {
+    let stale = STALE_AT.load(core::sync::atomic::Ordering::Relaxed);
+    if cache.as_ref().map(|&(s, _)| s) == Some(sig) && (stale == 0 || crate::arch::ms().saturating_sub(stale) < 1000) {
         return;
     }
 
@@ -152,24 +156,21 @@ fn scan(cache: &mut Option<(u64, alloc::vec::Vec<Cand>)>) {
     let mut cands: alloc::vec::Vec<Cand> = alloc::vec::Vec::new();
     for &(usb, slot_id, num_blocks, port) in &live {
         let source = source_of(usb, port);
-        let serials = match boot {
+        let read = match boot {
             // Disarmed: do not touch the candidates at all. A guard that cannot decide anything has
             // no business reading sectors to prove it.
-            None => alloc::vec::Vec::new(),
+            None => Ok(alloc::vec::Vec::new()),
             Some(_) => fat::volume_serials(source),
         };
-        let verdict = match boot {
-            None => Verdict::Disarmed,
-            Some(b) if serials.contains(&b) => Verdict::BootDevice,
-            Some(_) => Verdict::Eligible,
-        };
+        let verdict = decide_read(boot, &read); // BUSYKERNEL (SR10235): an unreadable disk is `Unreadable` (refused), never "no FAT -> Eligible"
+        let serials = read.unwrap_or_default();
         cands.push(Cand { usb, slot_id, num_blocks, serials, verdict, port });
     }
 
     // The witness. One line per candidate at list-build time, so the log says what the operator's
     // screen is about to say — and, when the guard excludes something, WHY, in a form that can be
     // read against the media by hand.
-    let excluded = cands.iter().filter(|c| c.verdict == Verdict::BootDevice).count(); census(&cands, boot); // SELFGUARD-AHCI: the census + per-candidate classify witness, emitted from the SAME scan that fills the cache every `classify` reads — so the log's list and the installer's list cannot be two different lists.
+    let excluded = cands.iter().filter(|c| c.verdict == Verdict::BootDevice).count(); let unreadable = cands.iter().any(|c| c.verdict == Verdict::Unreadable); census(&cands, boot); // BUSYKERNEL (SR10235): `unreadable` = this scan is not cached // SELFGUARD-AHCI: the census + per-candidate classify witness, emitted from the SAME scan that fills the cache every `classify` reads — so the log's list and the installer's list cannot be two different lists.
     for c in &cands {
         let handle = label(c.usb, c.port);
         match c.verdict {
@@ -186,6 +187,10 @@ fn scan(cache: &mut Option<(u64, alloc::vec::Vec<Cand>)>) {
             ),
             Verdict::Eligible if c.serials.is_empty() => serial_println!(
                 ":: install: candidate {}/slot{} ({} sectors) — no FAT volume, cannot be the boot device, ELIGIBLE ::",
+                handle, c.slot_id, c.num_blocks
+            ),
+            Verdict::Unreadable => serial_println!(
+                ":: install: candidate {}/slot{} ({} sectors) UNREADABLE — cannot prove it is not the boot device, EXCLUDED ::",
                 handle, c.slot_id, c.num_blocks
             ),
             Verdict::Eligible => serial_println!(
@@ -210,8 +215,14 @@ fn scan(cache: &mut Option<(u64, alloc::vec::Vec<Cand>)>) {
         );
     }
 
+    // BUSYKERNEL (SR10235): a scan holding an Unreadable candidate is served but marked stale, so the next classify at
+    // least a second later reads the media again (the installer repaints per frame: not every frame).
+    STALE_AT.store(if unreadable { crate::arch::ms().max(1) } else { 0 }, core::sync::atomic::Ordering::Relaxed);
     *cache = Some((sig, cands));
 }
+
+/// BUSYKERNEL (SR10235): when the cached scan holds an Unreadable candidate, the ms it was taken (0 = not stale).
+static STALE_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// The guard's verdict for one candidate target disk. Cheap: reads the cache, re-scanning only when
 /// the block registry has changed since the last scan.
@@ -241,7 +252,7 @@ pub fn classify(id: BlockDeviceId) -> Verdict {
 /// caller may have a different one); the engine cannot. If this returns true the engine writes
 /// nothing and says so.
 pub fn refuses(id: BlockDeviceId) -> bool {
-    classify(id) == Verdict::BootDevice
+    matches!(classify(id), Verdict::BootDevice | Verdict::Unreadable) // BUSYKERNEL (SR10235): an unreadable disk is refused too
 }
 
 /// Force the next verdict to re-read the media. For the selftest leg, which needs a scan it can
@@ -281,7 +292,7 @@ pub fn live_media_leg() {
     let mut excluded = 0usize;
     for &(usb, slot_id, num_blocks, port) in &live {
         let source = source_of(usb, port);
-        let serials = fat::volume_serials(source);
+        let serials = fat::volume_serials(source).unwrap_or_default(); // BUSYKERNEL (SR10235): a witness count; the verdict below says Unreadable
         let handle = handle_of(usb, port);
         let verdict = classify(BlockDeviceId { handle, slot_id, num_blocks });
         if !serials.is_empty() {
@@ -319,7 +330,7 @@ pub fn live_media_leg() {
     // device no matter what the bootloader reports, and the whole arc is inert.
     for &(usb, slot_id, num_blocks, port) in &live {
         let source = source_of(usb, port);
-        let serials = fat::volume_serials(source);
+        let serials = fat::volume_serials(source).unwrap_or_default(); // BUSYKERNEL (SR10235): unreadable = nothing to swap
         let Some(&first) = serials.first() else { continue };
         let swapped = decide(Some(first), &serials);
         if swapped == Verdict::BootDevice {
@@ -351,6 +362,16 @@ pub fn decide(boot: Option<u32>, serials: &[u32]) -> Verdict {
         None => Verdict::Disarmed,
         Some(b) if serials.contains(&b) => Verdict::BootDevice,
         Some(_) => Verdict::Eligible,
+    }
+}
+
+/// BUSYKERNEL (SR10235): [`decide`] over what the read of the candidate gave — the rule [`scan`] applies. An armed
+/// guard that could not read the disk answers [`Verdict::Unreadable`] (refused); disarmed stays disarmed.
+pub fn decide_read(boot: Option<u32>, read: &Result<alloc::vec::Vec<u32>, fat::FatError>) -> Verdict {
+    match (boot, read) {
+        (None, _) => Verdict::Disarmed,
+        (Some(_), Err(_)) => Verdict::Unreadable,
+        (Some(_), Ok(serials)) => decide(boot, serials),
     }
 }
 
@@ -396,6 +417,10 @@ pub fn selftest() {
     }
     // Clone collision: TWO candidates carrying the boot serial => both BootDevice. The rule is
     // per-candidate, so refusing both is not a special case — it is the absence of one.
+    // BUSYKERNEL (SR10235): an armed guard that could not read the disk refuses it (busy or failing), never Eligible.
+    if decide_read(Some(0x1234_5678), &Err(fat::FatError::Busy)) != Verdict::Unreadable || decide_read(Some(0x1234_5678), &Err(fat::FatError::Io)) != Verdict::Unreadable || decide_read(None, &Err(fat::FatError::Busy)) != Verdict::Disarmed || decide_read(Some(0x1234_5678), &Ok(alloc::vec::Vec::new())) != Verdict::Eligible {
+        fails += 1;
+    }
     let clone_a = decide(Some(0x0BAD_C0DE), &[0x0BAD_C0DE]);
     let clone_b = decide(Some(0x0BAD_C0DE), &[0x0BAD_C0DE, 0x9999_9999]);
     if clone_a != Verdict::BootDevice || clone_b != Verdict::BootDevice {
@@ -404,7 +429,7 @@ pub fn selftest() {
 
     if fails == 0 {
         serial_println!(
-            ":: INSTALL-SELF: guard decision table (disarmed / match / multi-volume match / no-match / no-FAT / 0-sentinel / clone) => PASS ::"
+            ":: INSTALL-SELF: guard decision table (disarmed / match / multi-volume match / no-match / no-FAT / 0-sentinel / unreadable / clone) => PASS ::"
         );
     } else {
         serial_println!(":: INSTALL-SELF: guard decision table => FAIL ({} cases) ::", fails);
@@ -432,6 +457,7 @@ pub fn selftest() {
                 let handle = handle_of(usb, port);
                 let id = BlockDeviceId { handle, slot_id, num_blocks };
                 if !fat::volume_serials(source_of(usb, port))
+                    .unwrap_or_default() // BUSYKERNEL (SR10235): a witness count
                     .is_empty()
                 {
                     fat_seen += 1;
@@ -689,6 +715,7 @@ fn census(cands: &[Cand], boot: Option<u32>) {
         let (verdict, reason) = match c.verdict {
             Verdict::Disarmed => ("Disarmed", "no-boot-volume-serial-in-bootinfo"),
             Verdict::BootDevice => ("INSTALL-SELF", "carries-the-boot-volume-serial"),
+            Verdict::Unreadable => ("INSTALL-SELF", "unreadable"), // BUSYKERNEL (SR10235)
             Verdict::Eligible if c.serials.is_empty() => ("Eligible", "no-FAT-volume-on-this-disk"),
             Verdict::Eligible => ("Eligible", "no-FAT-volume-carries-the-boot-serial"),
         };

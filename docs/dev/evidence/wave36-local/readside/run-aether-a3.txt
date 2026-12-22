@@ -1,0 +1,67 @@
+READSIDEFIX (SR10249) capture aether-a3 — the x86 aether lane on the second-review tip 30b6d2682
+command: env: UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 900
+tree: HEAD 30b6d26828f9e61cc22bd352a0215e904600cf3a; git status --short lines: 0
+load and other QEMU at start, then the end:
+  Wed Dec  2 23:28:05 UTC 2026
+   16:28:05 up 1 day, 21:52,  1 user,  load average: 3.59, 6.03, 6.51
+  qemu at start:
+  454973 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  520348 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  525081 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  Wed Dec  2 23:45:02 UTC 2026
+   16:45:02 up 1 day, 22:09,  1 user,  load average: 4.79, 6.08, 6.60
+arroyo: rc=1
+sidecar:
+  mode=full
+  completion_at=-
+  grace=20
+  wall=900.8
+  cap=900
+  spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+  sha=30b6d268
+  label=test
+  completion=complete
+  complete_line=6416
+  artifact=/home/pmes/src/github.com/pmes/exec/readside/unaos/target/x86_64_esp
+  log_bytes=1014118
+  log_sha256=2b31466a059518392286d8b84d7db81bdbb96e3f7407c237e7dd76e55ee089ae
+lines in capture: 9510
+awk lines (index() on each of: :: AETHER: start :: BUSYREAD: busyread permits [vfs] busy [users] seat accounts UNREADABLE PANIC stack overflow), in order:
+[vfs] busy -> retried n=1 ms=2 ok=1 op=stat path=/system/fonts/DejaVuSansMono.ttf
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: BUSYREAD: target=/busyrd.tmp in_task=1 permit=1 preemptoff=0 holds=0 whole=ok retry=ok:n=3 spent=busy:ms=2013 stat=busy leaf=error overwrite=ok heldlock=refused:holds=1 -> PASS ::
+[vfs] busyread permits_free=16 (BUSYACCOUNTS: every permit given back after the span)
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+
+spec replay: python3 unaos/scripts/mbench.py --replay <capture> --spec unaos/scripts/specs/x86-aether.spec
+  ❌ FORBID hit @ line 751: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ❌ FORBID hit @ line 751: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ✅ REQUIRE    :: AETHER: pdf -> PASS pages=2 page=1/2 dpi=
+  ✅ REQUIRE    :: AETHERPDF: tail=.* -> PASS ::
+  ✅ REQUIRE    :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
+  ✅ REQUIRE    :: AETHER: wheel -> PASS panel=60 page=0 ink=
+  ✅ REQUIRE    :: AETHERPANEL: w1=.* -> PASS ::
+  ✅ REQUIRE    :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+  ✅ REQUIRE    :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+  ✅ REQUIRE    :: AETHER: start src=path bytes=\d+ font=dejavu-sans font_kib=\d+ faces=4 ::
+  ✅ REQUIRE    :: BUSYREAD: target=\S+ in_task=1 permit=1 preemptoff=0 holds=\S+ whole=ok retry=ok:n=\d+ spent=busy:ms=\d+ stat=busy leaf=error overwrite=ok heldlock=refused:holds=\S+ -> PASS ::
+  ❌ FORBID*    -> FAIL
+       70 hit(s), first @ line 751: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ❌ FORBID*    FAIL ::
+       31 hit(s), first @ line 751: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ✅ FORBID*    PANIC
+  ✅ FORBID*    -> FLICKER
+  ✅ FORBID     :: AETHERPDF: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHERAPP: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHERPANEL: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHER: radius -> FAIL
+  ✅ FORBID     :: AETHER: justify -> FAIL
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+  ✅ FORBID     :: AETHER: start .*(missing=|font=font8x8|faces=[0-3] )
+  ❌ MBENCH FAIL — 11/11 required witnesses, 101 forbidden hit(s), 9510 lines scanned [full wall 900.8s]
+  (* = default FORBID, always on)
+rc=1
+
+Reading: 11/11 required witnesses incl. BUSYREAD PASS; the forbidden hits are the lane's inherited families (as a1/a2).

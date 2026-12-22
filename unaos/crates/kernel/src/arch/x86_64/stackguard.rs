@@ -751,3 +751,30 @@ pub fn nmi_catch_up(rip: u64, rflags: u64) {
     }
     tlb_catch_up(cpu);
 }
+
+// ── APSTACK (SR10238): the AP stack's room after a killed-task reap ─────────────────────────────────────
+//
+// `sched::reap_killed` runs in scheduler context on this AP's static stack (IF=0) and is the deepest thing
+// that stack carries: `wm::close`'s composite pass and chrome text drawing measured 16040 B (aetherlane w3),
+// past the 16 KiB the stack had, which is five `#DF` panics in the captures. The stack is now 64 KiB; this
+// line keeps the next sizing problem visible before it is a panic. One paint scan per reap (~10 a boot).
+
+/// The deepest high mark already said, per AP (0 = nothing past the old size yet).
+static AP_REAP_PEAK: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
+/// The AP stack size before SR10238: a reap deeper than this would have panicked.
+const AP_OLD_SIZE: u64 = 16 * 1024;
+
+/// After a reap on an AP: when this AP's painted high mark is past the old 16 KiB and deeper than any it
+/// said before, one line. The BSP (firmware stack, no `ap_guard_bounds`) is skipped.
+pub fn ap_reap_room(tid: u64) {
+    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+    let Some((_, lo, top)) = super::smp::ap_guard_bounds(cpu) else { return };
+    if APS_ARMED.load(Ordering::Acquire) & (1 << cpu) == 0 {
+        return; // not painted: no high mark to read
+    }
+    let h = high_mark(lo, top).unwrap_or(top - lo);
+    if h > AP_OLD_SIZE && h > AP_REAP_PEAK[cpu].load(Ordering::Relaxed) {
+        AP_REAP_PEAK[cpu].store(h, Ordering::Relaxed);
+        serial_println!("[stack] ap-room cpu={} high={} of {} site=reap tid={} (deeper than the old 16384)", cpu, h, top - lo, tid);
+    }
+}

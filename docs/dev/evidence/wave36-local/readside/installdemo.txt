@@ -1,0 +1,33 @@
+READSIDE (SR10244) — the installdemo lane, base against tip, three captures each (the chase the brief asked for).
+
+Lane: UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 ./arroyo test 600, one QEMU at a time, no other
+QEMU on the machine at any start (load average at the starts 1.19 to 5.48, in each run-inst-*.txt; other processes on the machine, no other QEMU). BASE = exec-keeper d63dae472 (a
+detached worktree, clean); TIP = this branch's code tip 615db2712 (clean; the docs commits after it change no code).
+
+| capture | tree | completion | STOR1-MV verdict | `[schedx86]` lines with c3=100%*(stor1-mv) | with c3=100%*(stor2-mv) |
+|---|---|---|---|---|---|
+| b1 | base d63dae472 | truncated (wall 640.7 s) | none | 39 | 0 |
+| b2 | base d63dae472 | truncated (wall 630.5 s) | none | 37 | 0 |
+| b3 | base d63dae472 | truncated (wall 618.1 s) | none | 22 | 0 |
+| t1 | tip 615db2712 | truncated (wall 640.3 s) | FAIL [w=0x3f/0x7f] entries_gone=false | 34 | 11 |
+| t2 | tip 615db2712 | truncated (wall 614.6 s) | FAIL [w=0x3f/0x7f] entries_gone=false | 34 | 10 |
+| t3 | tip 615db2712 | truncated (wall 602.9 s) | FAIL [w=0x3f/0x7f] entries_gone=false | 35 | 10 |
+
+No PANIC and no stack overflow in any of the six. (Counts by awk index() on the copied captures; run-inst-*.txt hold the lines.)
+
+Reading, numbers only:
+- The rate did not change: 3 of 3 base captures and 3 of 3 tip captures fail to complete. In all six the ring-3 `stor1-mv`
+  program holds CPU 3 at 100% with its switch count frozen (`sw=[...]` 4th field constant across every load line, e.g.
+  b1 15022727, t1 17308322) while CPU 2 yields at 94-98%; that state starts at line 2534..2779 of the captures.
+- The base captures end inside that state. The tip captures leave it shortly before the wall (t1: last stor1-mv spin line
+  4354, the STOR1-MV FAIL at 4362 of 4602), print the same FAIL line exec-busyleft's k1..k3 printed (`w=0x3f`: bit 6, the
+  cleanup's second unlink, missing; `entries_gone=false`: STOR3.BIN still live in the created table; `replayed=0`), and
+  then `stor2-mv` spins the same way. The base captures end inside the first spin, so whether the base would print the
+  same FAIL line later is not measured. The tip's FAIL is consistent with the base's hang: the failure is there before
+  any read-side change. (The re-cut does change what a FAT write answers when the disk is busy, Busy instead of Io, and
+  the U10 drain writes through FAT; `replayed=0` says the drain replayed nothing in the tip captures.)
+- So the busyleft observation is not this arc's: on exec-keeper d63dae472 the lane fails every time, before any read-side
+  change. On busyleft's own line (off a2042ab18) it failed 3 of 4 times on the tip and passed on its one base capture
+  (kb, base 3a665d662, which already carried busykernel..busyaccounts), so that line was intermittent and this one is not.
+- Not determined: why the program never leaves its loop for so long (STOR1-MV's FAIL line does not print rc[12], the
+  second unlink's own answer). QUEUE line STOR1MV-HANG carries it.

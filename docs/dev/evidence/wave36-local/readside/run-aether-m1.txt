@@ -1,0 +1,82 @@
+READSIDEFIX (SR10249) capture aether-m1 — busykernel m1 (vfs_busy's pause refused: no retry) on the aether lane, READSIDEFIX code tip f8aeb63b3 + m1.diff, reverted after
+command: env: UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 900
+tree: HEAD f8aeb63b3116dd0a45085e3467674b095bb11a49; git status --short lines: 1
+load and other QEMU at start, then the end:
+  Wed Dec  2 17:19:21 UTC 2026
+   10:19:21 up 1 day, 15:43,  1 user,  load average: 5.56, 6.91, 7.05
+  qemu at start:
+  3727320 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,i
+  Wed Dec  2 17:36:22 UTC 2026
+   10:36:22 up 1 day, 16:00,  1 user,  load average: 6.58, 7.10, 7.45
+arroyo: rc=1
+sidecar:
+  mode=full
+  completion_at=-
+  grace=20
+  wall=900.8
+  cap=900
+  spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+  sha=f8aeb63b-df7f215
+  label=test
+  completion=complete
+  complete_line=6395
+  artifact=/home/pmes/src/github.com/pmes/exec/readside/unaos/target/x86_64_esp
+  log_bytes=1013947
+  log_sha256=49ee8d5632720de76eaa10a82946a9d25c061662f232e8807568efce6c711b95
+lines in capture: 9497
+awk lines (index() on each of: :: AETHER: start :: BUSYREAD: busyread permits [vfs] busy PANIC stack overflow), in order:
+:: BUSYREAD: target=/busyrd.tmp in_task=1 permit=1 preemptoff=0 holds=0 whole=ok retry=busy:n=0 spent=busy:ms=0 stat=busy leaf=error overwrite=ok heldlock=refused:holds=1 -> FAIL ::
+[vfs] busyread permits_free=16 (BUSYACCOUNTS: every permit given back after the span)
+[vfs] busy -> not retried (permit=1 in_task=1 preemptoff=0 holds=0) op=read path=/system/fonts/DejaVuSansMono-Bold.ttf
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1769 faces=3 missing=dejavu-mono-bold:read:-11 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+
+spec replay: python3 unaos/scripts/mbench.py --replay <capture> --spec unaos/scripts/specs/x86-aether.spec
+  ❌ FORBID hit @ line 752: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ❌ FORBID hit @ line 752: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ❌ FORBID hit @ line 1833: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1769 faces=3 missing=dejavu-mono-bold:read:-11 ::
+  ✅ REQUIRE    :: AETHER: pdf -> PASS pages=2 page=1/2 dpi=
+  ✅ REQUIRE    :: AETHERPDF: tail=.* -> PASS ::
+  ✅ REQUIRE    :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
+  ✅ REQUIRE    :: AETHER: wheel -> PASS panel=60 page=0 ink=
+  ✅ REQUIRE    :: AETHERPANEL: w1=.* -> PASS ::
+  ✅ REQUIRE    :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+  ✅ REQUIRE    :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+  ✅ REQUIRE    :: AETHER: start src=path bytes=\d+ font=dejavu-sans font_kib=\d+ faces=4 ::
+  ❌ REQUIRE    :: BUSYREAD: target=\S+ in_task=1 permit=1 preemptoff=0 holds=\S+ whole=ok retry=ok:n=\d+ spent=busy:ms=\d+ stat=busy leaf=error overwrite=ok heldlock=refused:holds=\S+ -> PASS ::
+  ❌ FORBID*    -> FAIL
+       75 hit(s), first @ line 752: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ❌ FORBID*    FAIL ::
+       31 hit(s), first @ line 752: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ✅ FORBID*    PANIC
+  ✅ FORBID*    -> FLICKER
+  ✅ FORBID     :: AETHERPDF: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHERAPP: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHERPANEL: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHER: radius -> FAIL
+  ✅ FORBID     :: AETHER: justify -> FAIL
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+  ❌ FORBID     :: AETHER: start .*(missing=|font=font8x8|faces=[0-3] )
+  ❌ MBENCH FAIL — 10/11 required witnesses, 107 forbidden hit(s), 9497 lines scanned [full wall 900.8s]
+       FIRST-SHORTFALL x86-aether.spec:87 REQUIRE :: BUSYREAD: target=\S+ in_task=1 permit=1 preemptoff=0 holds=\S+ whole=ok retry=ok:n=\d+ spent=busy:ms=\d+ stat=busy leaf=error overwrite=ok heldlock=refused:holds=\S+ -> PASS ::
+  (* = default FORBID, always on)
+rc=1
+
+the mutation (applied before the run, reverted after: 0 dirty code lines):
+diff --git a/unaos/crates/kernel/src/fs/vfs.rs b/unaos/crates/kernel/src/fs/vfs.rs
+index 2ccf2a543..b22b1f4ce 100644
+--- a/unaos/crates/kernel/src/fs/vfs.rs
++++ b/unaos/crates/kernel/src/fs/vfs.rs
+@@ -4198,7 +4198,7 @@ pub fn is_busy(e: &VfsError) -> bool {
+ fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
+     use core::sync::atomic::Ordering::Relaxed;
+     let injected = core::cell::Cell::new(false); // the fixture's own busy answers never take the once-lines below: they are for a REAL busy
+-    let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), busy_pause, is_busy, || {
++    let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), || false, is_busy, || {
+         if inject_hit(path) {
+             injected.set(true);
+             return Err(STORAGE_BUSY);
+
+Reading: the mutation is RED on the lane where the unmutated fixture PASSes (run-aether-a2.txt): BUSYREAD -> FAIL with retry=busy:n=0 spent=busy:ms=0, and a REAL busy went unretried: [vfs] busy -> not retried ... DejaVuSansMono-Bold.ttf and Aether started with faces=3 missing=dejavu-mono-bold:read:-11 (FORBIDden). REQUIRE BUSYREAD unmet (10/11).

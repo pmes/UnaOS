@@ -12,8 +12,9 @@
 # boot step) and video/login.rs (`open_as`); the login window is the `State::Open` form, so its open line says
 # `power_row=1` (the create-user form of boot 1 says `power_row=0`).
 
-# The store boot 1 wrote, adopted.
-REQUIRE \[users\] load volume=el0-fat\(rw\) via=\S+ src=dat users=[1-9]
+# The store boot 1 wrote, adopted. READSIDE5 (SR10256 round 5): boots 1-2 boot the installed machine's system disk (GPT ESP
+# + UnaFS, scripts/twoboot.sh), so the store is the native seat's /system/USERS.DAT (R99), read back from the same disk.
+REQUIRE \[users\] seat store=unafs:/system/USERS\.DAT src=unafs users=[1-9]
 # RESOLVEHANG's step, begun AND ended.
 REQUIRE \[boot\] step=stage-resolve end
 REQUIRE :: FIRSTBOOT: stage=login-screen root=locked users=[1-9]\d* desktop_ignited=false why=store-has-users -> coherent ::

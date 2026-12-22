@@ -88,20 +88,28 @@ impl KSpace<'_> {
 impl Space for KSpace<'_> {
     type File = crate::fs::openobj::ObjRef;
 
-    fn open(&mut self, path: &[u8]) -> Option<(crate::fs::openobj::ObjRef, u64)> {
-        let p = core::str::from_utf8(path).ok()?;
+    /// BUSYLEFT (SR10242): only an ABSENT candidate moves the search on; a stat that fails stops the load (a busy
+    /// `/lib/libX.so` used to load `libX.so` from a later directory).
+    fn open(&mut self, path: &[u8]) -> Result<Option<(crate::fs::openobj::ObjRef, u64)>, String> {
+        use crate::fs::vfs::VfsError;
+        let Ok(p) = core::str::from_utf8(path) else { return Ok(None) };
         let full = crate::shell::vfs_path(p);
         // PATHAUTH3 R2.4 (SR10269): the main image is the object bound before the reset; any other object is opened
         // (read-authorized) as the process's principal, never stated with none.
         let pin = match &self.main {
             Some(m) if m.path == full => m.clone(),
-            _ => super::sys::pin(|| crate::fs::openobj::open_obj(&full, true, false, &self.who)).ok()?,
+            _ => match super::sys::pin(|| crate::fs::openobj::open_obj(&full, true, false, &self.who)) {
+                Ok(x) => x,
+                // Nothing there, or nothing this person may see: the search goes on. A read that failed stops the load.
+                Err(VfsError::NoSuchPath | VfsError::NoSuchVolume | VfsError::NotADirectory | VfsError::Denied) => return Ok(None),
+                Err(e) => return Err(alloc::format!("{}: unreadable ({:?})", full, e)),
+            },
         };
-        let (dir, size, _) = super::sys::pin(|| crate::fs::openobj::stat_obj(&pin)).ok()?;
+        let (dir, size, _) = super::sys::pin(|| crate::fs::openobj::stat_obj(&pin)).map_err(|e| alloc::format!("{}: unreadable ({:?})", full, e))?;
         if dir {
-            return None;
+            return Ok(None);
         }
-        Some((pin, size))
+        Ok(Some((pin, size)))
     }
 
     fn read_file(&mut self, f: &crate::fs::openobj::ObjRef, off: u64, buf: &mut [u8]) -> bool {

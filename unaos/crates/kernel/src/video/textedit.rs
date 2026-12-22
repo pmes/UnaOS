@@ -475,7 +475,11 @@ pub fn save(print: bool) -> Result<(usize, usize, usize), String> {
         return Err(String::from("is a directory"));
     }
     let p = crate::fs::vfs::KERNEL_PRINCIPAL;
-    let pref = mt.get_attr(&path, crate::fs::assoc::PREFERRED_KEY, p).ok(); // FILETYPE (B307): the save re-creates the file; a per-file opener choice survives it
+    let pref = match mt.get_attr(&path, crate::fs::assoc::PREFERRED_KEY, p) { // FILETYPE (B307): the save re-creates the file; a per-file opener choice survives it
+        Ok(v) => Some(v),
+        Err(crate::fs::vfs::VfsError::Backend("no-attr") | crate::fs::vfs::VfsError::Unsupported | crate::fs::vfs::VfsError::NoSuchPath) => None,
+        Err(e) => return Err(alloc::format!("the file's opener choice could not be read ({:?}); not saved — try again", e)), // BUSYLEFT (SR10242): refused before any write, never a save that drops una:preferred
+    };
     mt.put_file_atomic(&path, &text, p).map_err(|e| alloc::format!("write: {:?}", e))?; // VFSPUTSWEEP (B983): `.new`, read back, swapped
     if let Some(v) = pref { let _ = mt.set_attr(&path, crate::fs::assoc::PREFERRED_KEY, v, p); }
     let off = text.len();

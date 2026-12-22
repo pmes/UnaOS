@@ -16,7 +16,7 @@
 #   FIXTURE FUNCTION: a fn whose name ends `selftest`/`_witness`/`witness_once`, or contains `fixture`,
 #   or is the last path segment of a `register("…", path)`, `register_root`, `defer`, `defer_fast` or `defer_polled` in the tree; plus any
 #   fn in the SAME FILE that such a fn names bare, called or handed on as a value, at any depth (`tx_clear`, `leg_disk`).
-#   SINKS: `.unlink(`, `.remove_dir(`, `.put_file(`, `delete_tree(`, `op_delete(`, `trash::empty(`,
+#   SINKS: `.unlink(`, `.remove_dir(`, `.put_file(` (and `.put_file_said(`), `delete_tree(`, `op_delete(`, `trash::empty(`,
 #   `empty_counted(`, `empty_trash_now(`, `snapshot_drop(`, `delete_located(`, `unstage(`, and the three that destroy
 #   without unlinking: `.rename(` (over a name), `.truncate(` with a path and a size, `write_whole(`.
 #   `fs/fixture.rs` itself is the helper and is not scanned.
@@ -60,7 +60,7 @@ ALLOW="${FIXTURE_UNLINK_ALLOW:-$HERE/fixture-unlink.allow}"
 python3 - "$ROOT" "$ALLOW" <<'PY'
 import os, re, sys
 root, allow_path = sys.argv[1], sys.argv[2]
-SINKS = [r'\.unlink\(', r'\.remove_dir\(', r'\.put_file\(', r'\bdelete_tree\(', r'\bop_delete\(',
+SINKS = [r'\.unlink\(', r'\.remove_dir\(', r'\.put_file(?:_said)?\(', r'\bdelete_tree\(', r'\bop_delete\(',
          r'\btrash::empty\(', r'\bempty_counted\(', r'\bempty_trash_now\(', r'\bsnapshot_drop\(', r'\bdelete_located\(', r'\bunstage\(',
          r'\.rename\(', r'\.truncate\(', r'\bwrite_whole\(']
 SINK_RE = re.compile('|'.join(SINKS))

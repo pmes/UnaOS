@@ -396,6 +396,15 @@ fn ensure_unafsx86() {
 fn ensure_attr() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) { register_root("attr", crate::fs::attrsys::selftest); } // ROOTHOLD (SR9860): reads the root volume, held to the root pass's verdict under tests-at-boot
+    #[cfg(feature = "witness")]
+    {
+        static BUSYREAD: AtomicBool = AtomicBool::new(false);
+        if !BUSYREAD.swap(true, Ordering::AcqRel) {
+            register_root("busyread", crate::fs::vfs::busyread_selftest); // BUSYKERNEL (SR10235): the busy-read fault injection on the root volume (fs/vfs.rs tail)
+            #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+            register_root("aclhold", crate::arch::syscall::aclhold_selftest); // READSIDEFIX (SR10249): the native ACL hold with an injected answer (arch/aarch64/syscall.rs tail)
+        }
+    }
     ensure_volumes(); // VOLUMES (B366): `tests volumes`, `tests testf`
 }
 
@@ -2280,7 +2289,13 @@ fn undomove_selftest() {
     }
     // The person's Trash as it was: an item already there (one trashed from an earlier folder of this name included) is
     // never restored, deleted or counted. The run's own items are the ones added since, from inside `base/`.
-    let before_run: alloc::vec::Vec<alloc::string::String> = crate::fs::trash::entries().into_iter().map(|e| e.name).collect();
+    let before_run: alloc::vec::Vec<alloc::string::String> = match crate::fs::trash::entries() {
+        Ok(v) => v.into_iter().map(|e| e.name).collect(),
+        Err(why) => {
+            serial_println!(":: UNDOMOVE: -> SKIP reason=trash-unreadable({}) ::", why); // whose item is whose cannot be told
+            return;
+        }
+    };
     let inside = format!("{}/", base);
     let run_made = |e: &crate::fs::trash::Entry| e.orig.starts_with(&inside) && !before_run.contains(&e.name);
     let saved = undo::fixture_take();
@@ -2310,7 +2325,7 @@ fn undomove_selftest() {
     let before = undo::depth().0;
     let refused = (filled && undo::undo() == Err("not-empty") && undo::depth().0 + 1 == before && at(&nf)) as u32;
     // clean-up: the trashed file out of the Trash, then the scratch tree
-    for e in crate::fs::trash::entries().into_iter().filter(|e| made_base && run_made(e)) {
+    for e in crate::fs::trash::entries().unwrap_or_default().into_iter().filter(|e| made_base && run_made(e)) {
         if crate::fs::trash::restore(&e.name).is_ok() {
             let _ = ops::op_delete(&e.orig);
         }
@@ -2318,7 +2333,7 @@ fn undomove_selftest() {
     if made_base {
         let _ = ops::op_delete(&base);
     }
-    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| run_made(e)).count();
+    let leftovers = at(&base) as usize + crate::fs::trash::entries().unwrap_or_default().iter().filter(|e| run_made(e)).count();
     undo::fixture_put(saved);
     serial_println!("[undomove] made={} verbs={} fwd={} back={} fwd_again={} filled={} base={}", made, verbs_ok, fwd1, back_ok, fwd2, filled, base);
     let pass = pushed == 4 && fwd1 && undone == 4 && back_ok && redone == 4 && fwd2 && refused == 1 && leftovers == 0;
@@ -2582,11 +2597,11 @@ fn kelfstage_selftest() {
         serial_println!(":: KELFSTAGE: -> SKIP reason={} (an image is staged; the fixture leaves it) ::", n);
         return;
     }
-    let before = abimage::kelf_record();
+    let before = abimage::kelf_record().ok().flatten(); // BUSYLEFT (SR10242): an unreadable record fails the legs below
     let a_before = before.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A));
     let src = alloc::format!("/boot/{}", abslot::ELF);
     let staged = abimage::stage_image(&src);
-    let rec = abimage::kelf_record();
+    let rec = abimage::kelf_record().ok().flatten();
     // The bytes the stage left as KERNEL.NEW, read back whole: the B row must be THEIR sha256 and pass the loader's check.
     let new_bytes = {
         let mt = crate::shell::vfs_mount_table();
@@ -2641,8 +2656,10 @@ fn kelfstage_selftest() {
     let d = abslot::decide(None, Some(abslot::REC_TRIAL));
     let fallback_ok = case_ok == 5 && d.slot == abslot::Slot::Elf && d.why == abslot::Why::Normal;
     let cleaned = abimage::unstage().is_ok();
-    let after = abimage::kelf_record();
+    let after_r = abimage::kelf_record();
+    let after = after_r.clone().ok().flatten();
     let unstaged_ok = cleaned
+        && after_r.is_ok()
         && after.as_deref().map_or(true, |r| kelfsha::find(r, kelfsha::SLOT_B).is_none())
         && after.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A)) == a_before;
     serial_println!(
@@ -2656,8 +2673,8 @@ fn kelfstage_selftest() {
     let pass = rows == 2 && rows_ok && promoted_ok && fallback_ok && unstaged_ok && cut.pass();
     let w = |b: bool| if b { "ok" } else { "bad" };
     serial_println!(
-        ":: KELFSTAGE: rows={} promoted_row={} fallback_trial={} cuts={} halts={} healed={}/{} keyed={} -> {} ::",
-        rows, w(rows_ok && promoted_ok), w(fallback_ok && unstaged_ok), cut.cuts, cut.halts, cut.healed, cut.cuts, w(cut.keyed), if pass { "PASS" } else { "FAIL" }
+        ":: KELFSTAGE: rows={} promoted_row={} fallback_trial={} cuts={} halts={} healed={}/{} keyed={} unreadable={} -> {} ::",
+        rows, w(rows_ok && promoted_ok), w(fallback_ok && unstaged_ok), cut.cuts, cut.halts, cut.healed, cut.cuts, w(cut.keyed), w(cut.unreadable), if pass { "PASS" } else { "FAIL" }
     );
 }
 
@@ -3439,6 +3456,8 @@ struct RamEsp {
     torn: bool,
     dead: bool,
     tore: bool,
+    /// BUSYLEFT (SR10242): a name whose stat / read answers an error (a busy device) instead of its bytes.
+    bad: Option<&'static str>,
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
@@ -3467,12 +3486,18 @@ impl RamEsp {
 
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
 impl crate::install::abimage::Esp for RamEsp {
-    fn has(&mut self, name: &str) -> bool {
-        self.at(name).is_some()
+    fn has(&mut self, name: &str) -> Result<bool, &'static str> {
+        if self.bad.is_some_and(|b| b.eq_ignore_ascii_case(name)) {
+            return Err("esp-unreadable");
+        }
+        Ok(self.at(name).is_some())
     }
-    fn get(&mut self, name: &str) -> Option<alloc::vec::Vec<u8>> {
+    fn get(&mut self, name: &str) -> Result<Option<alloc::vec::Vec<u8>>, &'static str> {
+        if self.bad.is_some_and(|b| b.eq_ignore_ascii_case(name)) {
+            return Err("esp-unreadable");
+        }
         let max = crate::install::abimage::kelfsha::MAX;
-        self.file(name).map(|b| b[..b.len().min(max)].to_vec())
+        Ok(self.file(name).map(|b| b[..b.len().min(max)].to_vec()))
     }
     fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         if !self.dead && self.budget == 0 && self.torn {
@@ -3563,12 +3588,14 @@ struct KelfCuts {
     healed: u32,
     keyed: bool,
     done: bool,
+    /// BUSYLEFT (SR10242): an unreadable record or name stops the promotion and the heal with the directory unchanged.
+    unreadable: bool,
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
 impl KelfCuts {
     fn pass(&self) -> bool {
-        self.done && self.cuts > 0 && self.halts == 0 && self.healed == self.cuts && self.keyed
+        self.done && self.cuts > 0 && self.halts == 0 && self.healed == self.cuts && self.keyed && self.unreadable
     }
 }
 
@@ -3608,8 +3635,10 @@ fn kelfstage_cuts() -> KelfCuts {
         torn: false,
         dead: false,
         tore: false,
+        bad: None,
     };
-    let mut out = KelfCuts { cuts: 0, halts: 0, healed: 0, keyed, done: false };
+    let unreadable = kelfstage_unreadable(&seed);
+    let mut out = KelfCuts { cuts: 0, halts: 0, healed: 0, keyed, done: false, unreadable };
     for k in 0..32u32 {
         for tear in [false, true] {
             let mut e = seed.clone();
@@ -4785,7 +4814,14 @@ fn trashtoast_selftest() {
     };
     let base = String::from(fx.dir());
     // the person's Trash as it was: an item already there is never restored, deleted or counted by this fixture
-    let before: Vec<String> = crate::fs::trash::entries().into_iter().map(|e| e.name).collect();
+    let before: Vec<String> = match crate::fs::trash::entries() {
+        Ok(v) => v.into_iter().map(|e| e.name).collect(),
+        Err(why) => {
+            let _ = fx.close(&t);
+            serial_println!(":: TRASHTOAST: items=0 toasts=0 undone=0 empty=- -> SKIP reason=trash-unreadable({}) ::", why);
+            return;
+        }
+    };
     let saved = undo::fixture_take();
     let files: Vec<String> = ["ONE.TXT", "TWO.TXT", "THREE.TXT"].iter().map(|n| format!("{}/{}", base, n)).collect();
     let solo = format!("{}/SOLO.TXT", base);
@@ -4830,12 +4866,12 @@ fn trashtoast_selftest() {
     // into its folder, and then the folder goes (its contents are the fixture's own files)
     let inside = format!("{}/", base);
     let own = |e: &crate::fs::trash::Entry| e.orig.starts_with(&inside) && !before.contains(&e.name);
-    for e in crate::fs::trash::entries().into_iter().filter(|e| own(e)) {
+    for e in crate::fs::trash::entries().unwrap_or_default().into_iter().filter(|e| own(e)) {
         let _ = crate::fs::trash::restore(&e.name);
     }
     fx.own_tree(&t);
     let _ = fx.close(&t);
-    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| own(e)).count();
+    let leftovers = at(&base) as usize + crate::fs::trash::entries().unwrap_or_default().iter().filter(|e| own(e)).count();
     let empty = trashtoast_empty_leg(&home, &before); // TRASHBATCHDOCK (B762): the dock's Empty Trash, at the END (file tail)
     undo::fixture_put(saved);
     serial_println!("[trashtoast] made={} entries={} gone={} pressed={} single={} leftovers={} base={} dnd_toasts={} dnd_entries={} dnd_gone={} dnd_undone={} dnd_single={}", made, entries, gone, pressed, single, leftovers, base, d_toasts, d_entries, d_gone, d_undone, d_single);
@@ -5598,7 +5634,7 @@ fn trashtoast_empty_leg(home: &str, before: &[alloc::string::String]) -> Option<
     undo::batch_begin();
     let trashed = files.iter().filter(|p| undo::trash(p).is_ok()).count();
     let _ = undo::batch_end();
-    let mine = || -> Vec<String> { crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base) && !before.contains(&e.name)).map(|e| e.name).collect() };
+    let mine = || -> Vec<String> { crate::fs::trash::entries().unwrap_or_default().into_iter().filter(|e| e.orig.starts_with(&base) && !before.contains(&e.name)).map(|e| e.name).collect() };
     let names = mine();
     let before_n = names.len();
     let j0 = undo::depth().0;
@@ -9004,3 +9040,30 @@ static PATHWIT_APPS: crate::fs::pathwit::Apps = crate::fs::pathwit::Apps {
     search: |q| crate::fs::search::query(q, 8).unwrap_or_default().into_iter().map(|h| h.path).collect(),
     restore: |n| crate::fs::trash::restore(n).map(|_| ()),
 };
+
+/// BUSYLEFT (SR10242) — `tests kelfstage`'s unreadable leg (file tail): on the passed-trial seed, a stat or read that
+/// fails for KELF.SHA, KELF.SHA.NEW or KERNEL.NEW makes `promote_on`, and for those or KERNEL.ELF makes `heal_on` (on
+/// the torn state: no KERNEL.ELF, KERNEL.NEW present) answer `Err` with the RAM directory byte-identical — never a
+/// promotion without its record, never a heal that renamed on a read it could not make.
+#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
+fn kelfstage_unreadable(seed: &RamEsp) -> bool {
+    use crate::install::abimage::{self, kelfsha};
+    use crate::install::abslot;
+    let names: [&'static str; 4] = [kelfsha::NAME, kelfsha::NEXT, abslot::ELF, abslot::NEW];
+    let mut torn = seed.clone();
+    torn.files.retain(|(n, _)| !n.eq_ignore_ascii_case(abslot::ELF));
+    let mut ok = true;
+    for bad in names {
+        let mut e = seed.clone();
+        e.bad = Some(bad);
+        let p = abimage::promote_on(&mut e);
+        let p_ok = bad == abslot::ELF || (p.is_err() && e.files == seed.files); // the promotion never READS KERNEL.ELF (it renames it): that name is the heal's
+        let mut h = torn.clone();
+        h.bad = Some(bad);
+        let r = abimage::heal_on(&mut h);
+        let h_ok = r.is_err() && h.files == torn.files;
+        serial_println!("[kelfstage] unreadable name={} promote={} heal={} -> {}", bad, if bad == abslot::ELF { "-" } else if p.is_err() { "refused" } else { "RAN" }, if r.is_err() { "refused" } else { "RAN" }, if p_ok && h_ok { "ok" } else { "WRONG" });
+        ok &= p_ok && h_ok;
+    }
+    ok
+}

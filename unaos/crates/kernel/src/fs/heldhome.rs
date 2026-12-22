@@ -996,7 +996,7 @@ fn fat_move(fs: &FatFs, home: u32, old: &str, top: u32, acct: &str, trash: bool,
     }
 }
 
-/// Finish or undo a folder move that was cut (`users::try_load`, before any login; and before any new restore). The
+/// Finish or undo a folder move that was cut (`users::store_settle_owed`, before any login; and before any new restore). The
 /// journal is trusted for nothing that can be looked at: the first clusters are compared, the folder must name itself,
 /// only a name of a set-aside home's shape is ever marked deleted, and no cluster is freed. `false`: it has to wait; new
 /// restores are refused and the receiver's home stays closed (deleting there would free clusters the old name holds).

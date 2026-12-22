@@ -39,9 +39,10 @@ pub(crate) fn mkdirs(mt: &MountTable, p: &str, who: &str) -> Result<(), VfsError
         match mt.stat(d) {
             Ok(st) if st.kind == NodeKind::Dir => {}
             Ok(_) => return Err(VfsError::NotADirectory),
-            Err(_) => {
+            Err(VfsError::NoSuchPath) => {
                 mt.create(d, NodeKind::Dir, who)?;
             }
+            Err(e) => return Err(e), // BUSYKERNEL (SR10235): unreadable is not absent
         }
         i += k + 1;
     }

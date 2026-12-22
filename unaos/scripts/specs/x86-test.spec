@@ -225,3 +225,9 @@ REQUIRE :: SDHCPOST: posture (sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=rw
 REQUIRE :: SDHCBLK: FAT mounted READ-(WRITE|ONLY) on the internal SD card
 REQUIRE :: SDHC4C: tally fat-mutations-on-sdhc=[0-9]+ permits=[0-9]+ refusals=[0-9]+ (sectors=[0-9]+ armed=1 posture=rw|cmd24=[0-9]+ armed=1 ::)
 FORBID :: SDHCPOST: posture sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=ro
+
+# --- READSIDE (LEDGER SR10244), the accounts half of BUSYACCOUNTS (SR10241) ---------------------------------------------
+# `UNAOS_ACCTBUSY=<fat|seat>:<ms>` (witness QEMU builds only) answers the accounts read busy; fs/users.rs then holds the
+# Unreadable stage (no desktop, no first-user form, no account change) until a read succeeds, and says one verdict line.
+# A run without the knob prints none; a run with it must never print FAIL.
+FORBID :: ACCTBUSY: .* -> FAIL

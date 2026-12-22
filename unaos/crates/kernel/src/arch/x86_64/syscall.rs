@@ -2498,7 +2498,7 @@ pub fn record_ring3_kill(name: &str, vec: u8, err: u64, cr2: u64) { #[cfg(featur
     // SINKHOLE-1 (zeolite): the DNS resolver fixture is well-behaved (register + its own RW data pages —
     // the file/recv/response buffers). A kill is a real zeolite bug — its own counter, never the U1b
     // `killed_unexpected` count. Not in PROCS, so the launcher times out to FAIL on `ZEOLITE_DONE`.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+    #[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
     if name == "zeolite-resolver" {
         ZEOLITE_KILLED.fetch_add(1, Ordering::AcqRel);
         return;
@@ -2880,7 +2880,7 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
                     SOCK3_WITNESS.store(a0 as u32, Ordering::Release);
                     SOCK3_DONE.fetch_add(1, Ordering::AcqRel);
                 }
-                #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+                #[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
                 Some("zeolite-resolver") => {
                     // SINKHOLE-1: the DNS resolver fixture conveys its 8-bit witness bitmask as its exit
                     // STATUS (by name, the same idiom). `ZEOLITE_DONE` gates the launcher's read. Knob-off /
@@ -9264,13 +9264,13 @@ fn sock_id_pack(sid: usize) -> u64 {
 /// `(gen, sid)` is validated against the LIVE registry (`smolnet::sock_valid`: present, owner-matched,
 /// generation-matched) — so a stale handle to a freed+reused slot is rejected, no rebind (the U11x fence).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-fn socket_id_of(row: usize, handle: u64, req: u32) -> Result<usize, i64> {
+fn socket_id_of(row: usize, handle: u64, req: u32) -> Result<crate::smolnet::Sock, i64> {
     match handle_resolve(row, handle, req) {
         Ok(HandleTarget::Socket(raw)) => {
             let sid = ((raw & 0xFFFF_FFFF) as usize).checked_sub(1).ok_or(EACCES)?; // undo the +1 bias
             let generation = (raw >> 32) as u32;
             if crate::smolnet::sock_valid(row, sid, generation) {
-                Ok(sid)
+                Ok(crate::smolnet::Sock::of(row, sid, generation)) // READSIDE13 (SR10256): the call asks for all three again on every pass of its wait
             } else {
                 Err(EACCES) // stale (freed+reused), foreign, or free registry slot
             }
@@ -10982,7 +10982,7 @@ pub fn u2_probe_once() {
     }
     let sp = USER_BASE + USER_WINDOW_PAGES * PAGE_SIZE - 16;
     serial_println!(":: U2: HELLO.BIN loaded from FAT ({} bytes) -> ring 3 ::", bytes.len());
-    crate::arch::sched::spawn_user("u2-hello", USER_BASE, sp, cpu);
+    crate::arch::sched::spawn_user_preemptible("u2-hello", USER_BASE, sp, cpu, 0, alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new())); // ZEOLITEHOG (SR10256): a program read from the disk never runs masked (dispatch installs the kernel CR3 for 0). LINE-NEUTRAL
     // Async verdict on a sibling core if available (else the same AP, FIFO after u2-hello): reports
     // the loaded program's clean exit without blocking the interactive main loop.
     let vcpu = crate::arch::smp::worker_cpu(1).unwrap_or(cpu);
@@ -13598,11 +13598,13 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
         // Only ever created knob-on with the service up; fail closed defensively if the service is somehow
         // not ready (never reached — open refuses the dynamic path unless `s4_sync_storage()`).
         if !crate::drivers::xhci::irqstorage::service_ready() {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return EIO;
         }
         let mut namebuf = [0u8; MAX_NAME];
         let nl = dyn_name_get(row, idx, &mut namebuf);
         if nl == 0 {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return EIO; // FILE_DYNLEN said dynamic but the name is empty — a kernel bug; fail closed
         }
         let name = &namebuf[..nl];
@@ -13618,6 +13620,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
                 )
             };
             if n < 0 {
+                read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235): the claimed range goes back — a failed read never moves the offset past bytes it did not deliver
                 // Fail the WHOLE read closed on ANY live I/O error — the disk is the source of truth (matching
                 // S2/S3 + service_read_file/created_read_live, which all EIO the whole read). NEVER report a
                 // masked partial: `done` bytes may already be in `buf`, but the offset was CAS-advanced by the
@@ -13632,6 +13635,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
             // CFU-1: push this chunk out through the WRITE seam. `[buf+done, buf+done+got)` is a subrange
             // of the destination validated before the CAS claim above, so this re-check cannot fail here.
             if let Err(e) = copy_to_user(buf + done as u64, &kbuf[..got]) {
+                read_unclaim(row, idx, offset, want, done);
                 return e;
             }
             done += got;
@@ -13639,6 +13643,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
                 break; // short read — stop (the next SYS_READ resumes from the advanced offset)
             }
         }
+        read_unclaim(row, idx, offset, want, done); // a short live read hands back the undelivered tail
         return done as i64;
     }
     // S2/S3 (irqstorage): a staged descriptor reads the LIVE volume through the storage service task,
@@ -13666,6 +13671,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
                 )
             };
             if n < 0 {
+                read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
                 return EIO;
             }
             // LEDGERED (STOR-1 review note N1): the offset was CAS-advanced by `want` above, but a live
@@ -13675,14 +13681,17 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
             // where a live grow makes the on-disk size diverge from the descriptor's captured size.
             let got = (n as usize).min(want);
             if got == 0 {
+                read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
                 return 0; // live EOF / short read
             }
             // CFU-1: copy the fetched bytes out through the WRITE seam — the submitter's CR3 is
             // re-installed on resume, so the user window is mapped again. `got <= want`, a subrange of the
             // destination validated before the CAS claim, so this re-check cannot fail here.
             if let Err(e) = copy_to_user(buf, &kbuf[..got]) {
+                read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
                 return e;
             }
+            read_unclaim(row, idx, offset, want, got); // BUSYKERNEL (SR10235): a short live read hands back the tail
             return got as i64;
         }
     }
@@ -13706,6 +13715,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
         let mut kbuf = [0u8; PAGE_SIZE as usize];
         let n = unsafe { created_read_live(row, idx, offset, kbuf.as_mut_ptr(), want) };
         if n < 0 {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return EIO; // a live created-file read failure -> fail closed (the disk is the source of truth)
         }
         // As S2/S3 (N1): the offset was CAS-advanced by `want`; a live short read delivers `got <= want`. BENIGN
@@ -13713,13 +13723,16 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
         // bumping FILE_SIZE; a sibling captures size <= the source's already-synced size), so `got == want` here.
         let got = (n as usize).min(want);
         if got == 0 {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return 0; // live EOF / short read
         }
         // CFU-1: copy the created-file bytes out through the WRITE seam (`got <= want`, a subrange of the
         // destination validated before the CAS claim — cannot fail here).
         if let Err(e) = copy_to_user(buf, &kbuf[..got]) {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return e;
         }
+        read_unclaim(row, idx, offset, want, got); // BUSYKERNEL (SR10235): a short live read hands back the tail
         return got as i64;
     }
     // U9x: serve from the descriptor's WRITABLE staging buffer if it has one (a RW open — so a read-back
@@ -20374,7 +20387,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
     note(
         &mut ok,
         step,
-        socket_id_of(A, 2, CAP_WRITE) == Ok(sid),
+        socket_id_of(A, 2, CAP_WRITE).map(|s| s.slot()) == Ok(sid),
         "a_resolves",
     ); // A owns + resolves its socket
 
@@ -20388,7 +20401,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
     note(
         &mut ok,
         step,
-        hb >= 0 && socket_id_of(B, hb as u64, CAP_WRITE) == Ok(sid),
+        hb >= 0 && socket_id_of(B, hb as u64, CAP_WRITE).map(|s| s.slot()) == Ok(sid),
         "b_resolves_moved",
     );
     // 4. A's original handle is DEAD: its owner is now B, so the cross-row handle is -EACCES.
@@ -20432,7 +20445,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
     note(
         &mut ok,
         step,
-        hb >= 0 && socket_id_of(B, hb as u64, CAP_WRITE) == Ok(sid),
+        hb >= 0 && socket_id_of(B, hb as u64, CAP_WRITE).map(|s| s.slot()) == Ok(sid),
         "b_undisturbed",
     ); // B undisturbed — still the owner
     if hc >= 0 {
@@ -20489,7 +20502,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
     note(
         &mut ok,
         step,
-        socket_id_of(A, 5, CAP_WRITE) == Ok(sid2),
+        socket_id_of(A, 5, CAP_WRITE).map(|s| s.slot()) == Ok(sid2),
         "new_tenant_live",
     );
     // THE FENCE: same slot, same owner, same rights — the ONLY term that differs from the control is the
@@ -20763,7 +20776,7 @@ fn sock4_launcher(_demo_cpu: usize) {
 // the match (M2) is label-boundary suffix (a blocked base domain sinkholes its subdomains).
 // =============================================================================
 
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 core::arch::global_asm!(
     r#"
     .globl unaos_user_zeolite_blob_start
@@ -21333,7 +21346,7 @@ unaos_user_zeolite_blob_end:
 "#
 );
 
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 unsafe extern "C" {
     static unaos_user_zeolite_blob_start: u8;
     static unaos_user_zeolite_blob_end: u8;
@@ -21341,16 +21354,16 @@ unsafe extern "C" {
 }
 
 /// The zeolite resolver fixture's witness bitmask (its exit status), routed by name in `SYS_EXIT`.
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 static ZEOLITE_WITNESS: AtomicU32 = AtomicU32::new(0);
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 static ZEOLITE_DONE: AtomicU32 = AtomicU32::new(0);
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 static ZEOLITE_KILLED: AtomicU32 = AtomicU32::new(0);
 
 /// Build the zeolite fixture slot (the sock2 shape): allocate a private slot, scrub the whole window,
 /// copy the blob into its RX-RO code page. `None` on slot-alloc failure.
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 fn zeolite_build() -> Option<U7xFix> {
     let slot = crate::arch::memory::alloc_user_space()?;
     let bstart = &raw const unaos_user_zeolite_blob_start as usize;
@@ -21376,7 +21389,7 @@ fn zeolite_build() -> Option<U7xFix> {
 /// on this large-stack task; build + spawn the `zeolite-resolver` fixture; wait (bounded) for its witness
 /// exit + socket teardown; print two verdict lines — the composition/forward leg (proves hermetically)
 /// and the sinkhole-serve leg (OK under the `dns` injector, PENDING under hermetic slirp).
-#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+#[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
 fn zeolite_launcher(demo_cpu: usize) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
@@ -21583,8 +21596,8 @@ fn u8x_launcher(demo_cpu: usize) {
     // SINKHOLE-1 (zeolite, knob-on, x86-only): chain the ring-3 DNS resolver / sinkhole demo LAST, so its
     // lines land after every other demo. It gates on a NIC internally, so no-NIC configs skip cleanly.
     // Knob-off / aarch64 never emit its lines.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    zeolite_launcher(demo_cpu);
+    #[cfg(all(feature = "smolnet", feature = "witness", target_arch = "x86_64"))]
+    if cfg!(feature = "tests-at-boot") { zeolite_launcher(demo_cpu); } // ZEOLITEHOG (SR10256): the image lines arm `witness`, so the boot run needs the QEMU lanes' knob too
 #[cfg(all(feature = "witness", feature = "wc"))] { crate::video::winmenu::shotmenu_selftest(); } } // SHOTMENU — SO2's TYPEFACE HALF, and this is the LAST STATEMENT OF THE WHOLE DEMO CHAIN, which is the only place on the boot it can work. It opens the app menu through `strip::press_route` and then leaves it DOWN — no dismiss, no close, no focus restore — so `UNAOS_QMP_SHOT`'s screendump at `UNAOS_QMP_WAIT` (arroyo default `secs - 3`) photographs a desktop with the drop-down ON it. The SO2 ledger row has owed "a capture taken with a drop-down open" since render8; every capture since missed it because `winmenu::selftest` cleans up after itself, so by the time the camera fires there is nothing to photograph. WHY HERE AND NOT AT THE WITNESS LADDER'S TAIL, measured rather than reasoned: the first cut folded this call after `dock::apppin_selftest()` at `winx_launcher`'s tail, and the capture came back EMPTY — the wire says `:: SHOTMENU: … aligned=true :: PASS ::` and then, fourteen lines later, `[winmenu] dismiss reason=app-owner-change kind=app owner=1`, because `winx_launcher` is merely the FIRST of ten launchers on this task and the eight ring-3 demos after it (`winx2`/`winx3`/`winx7`/`winx8`/`pulsew`/`sock2-4`/`zeolite`) each spawn windows that take focus. An app-owner change dismisses an open dropdown on the next composite, so the ladder's tail is not late enough — only the chain's tail is. The last focus-moving event on the boot is the final `[dock] tile remove … reason=close` of the ring-3 sweep, which lands BEFORE `zeolite_launcher` prints, so from this statement to the shot the desktop is quiescent. OUTSIDE the `smolnet` cfg above it — folded onto the closing brace rather than onto `zeolite_launcher`'s line — so a no-NIC x86 build still takes the capture; it carries `witness` + `wc` of its own because `video/mod.rs:902` gates `pub mod winmenu` on `wc`. ⚠ SAME-LINE fold, line-NEUTRAL: `syscall.rs` panic `Location`s embed line numbers and this function's brace is the one place a call can be appended without renumbering anything below it.
 
 /// Build the U9x fixture slot — the `u8x_build` shape for the U9x blob (allocate, scrub the WHOLE window, copy
@@ -32796,4 +32809,15 @@ impl crate::fs::unafs::MaskProbe for MaskbindProbe {
 #[cfg(feature = "unafs")]
 pub fn maskedbind_run() {
     crate::fs::unafs::maskedbind_fixture::<MaskbindProbe>();
+}
+
+// BUSYKERNEL (LEDGER SR10235) — `sys_read`'s irqstorage arms claim `[offset, offset+want)` by CAS before reading; a read
+// that fails or delivers fewer bytes hands the undelivered part back here, so the next SYS_READ starts at the first byte
+// not delivered (it skipped them before). A no-op when a SHARED_ROW sibling has already claimed past the range (the U7x
+// note: concurrent readers own disjoint ranges; the offset is then theirs to move).
+#[cfg(feature = "irqstorage")]
+fn read_unclaim(row: usize, idx: usize, offset: u32, want: usize, delivered: usize) {
+    if delivered < want {
+        let _ = FILE_OFFSET[row][idx].compare_exchange(offset + want as u32, offset + delivered as u32, Ordering::AcqRel, Ordering::Acquire);
+    }
 }

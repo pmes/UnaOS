@@ -1,0 +1,47 @@
+READSIDE7 (LEDGER SR10256 round 7, review7) — the runs, once each. Excerpts cut with awk index() from scratch/readside3/r7.
+
+== by name, release, retry_does_nothing_while_asking_red_first, before commit (tree = ad21ca2b6's wholefile_core), rc=0
+ASKING M17 -> RED states=807 Some(("SAFETY", "the controls on Splash(Accounts) are [] or a press changed the machine", [Choice { dt: 29000, noise: None, arrive: None, unlock: false, verdict: false, retry: false }, Choice { dt: 999, noise: None, arrive: None, u
+ASKING fixed -> green states=2220
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 62 filtered out; finished in 0.04s
+
+== go-red for condition 3: lane RING1 at ad21ca2b6 (acct_enter without the transition gate)
+lane=RING1 marker=:: ACCTRING:
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 UNAOS_SDCARD_BLANK=1 UNAOS_FATIMG=/home/pmes/src/github.com/pmes/exec/scratch/readside3/r7/RING1-stick.img ./arroyo test 300
+tree: HEAD ad21ca2b64562efac41a1500b3f83759699ed329; git status --short lines: 1
+arroyo: rc=1
+completion=truncated
+:: LOGINWINDOW: users=1 avatars=1 attr=0 power_row=ok keys=ok sleep=armed -> PASS ::
+[login] accounts screen retry via=key (headless: said, not done)
+:: ACCTRING: dropped=2 len=6 rest_in_order=1 key_after_open_fires=1 already_up_dropped=2 already_up_intact=0 focus_kept=0 -> FAIL ::
+
+== kernel check at be2269801 (the last code commit): x86 (witness,login,wc,unafs,nvme,ahci,ahciroot,sdhcblk,loginst,tests-at-boot,ehcihid,kbdwit) rc=0 errors=0; aarch64 (login,desktop_firmware,witness,tests-at-boot) rc=0 errors=0; no warning on a line this round touched
+
+== release seat:: at be2269801, rc=0
+DEFECT D1 noises=Some(["PinBusy"]) -> green states=342
+DEFECT D1 noises=None -> green states=502822
+DEFECT D2 noises=Some(["RungFailed", "RungNotFat"]) -> green states=6496
+DEFECT D2 noises=None -> green states=39965
+DEFECT D3 noises=Some(["KeyFailed", "RootFlip"]) -> green states=3836
+DEFECT D3 noises=None -> green states=42224
+DEFECT D3b noises=Some(["RootFlip"]) -> green states=11496
+DEFECT D3b noises=None -> green states=42224
+DEFECT D4 noises=Some([]) -> green states=489
+DEFECT D4 noises=None -> green states=408526
+FLIP M15 -> RED states=60 Some(("SAFETY", "published (Login, Rung(1), write Fat(1, 2)), the world holds (Login, Native, write Native)", [Choice { dt: 999, noise: None, arrive: None, unlock: false, verdict: false, retry: false }, Choice { dt: 1000, noise: None,
+ASKING M17 -> RED states=785 Some(("SAFETY", "the controls on Splash(Accounts) are [] or a press changed the machine", [Choice { dt: 29000, noise: None, arrive: None, unlock: false, verdict: false, retry: false }, Choice { dt: 1000, noise: None, arrive: None, 
+ASKING fixed -> green states=2220
+RETRY M16 -> RED states=135 Some(("SAFETY", "published (Desktop, None, write None), the world holds (Login, Rung(1), write Fat(1, 2))", [Choice { dt: 999, noise: None, arrive: None, unlock: false, verdict: false, retry: false }, Choice { dt: 1, noise: None, ar
+test seat::trace::tests::every_captured_qemu_trace_replays ... ok
+test result: ok. 13 passed; 0 failed; 2 ignored; 0 measured; 48 filtered out; finished in 95.83s
+(M17 stops at 807 states by name and 785 here, on the same seat.rs: the search stops at the first violation, and its order follows HashMap iteration.)
+
+== the lane at be2269801: RING2
+lane=RING2 marker=:: ACCTRING:
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 UNAOS_SDCARD_BLANK=1 UNAOS_FATIMG=/home/pmes/src/github.com/pmes/exec/scratch/readside3/r7/RING2-stick.img ./arroyo test 300
+tree: HEAD be2269801378b4f39cb71235876cb4a4d0b80236; git status --short lines: 1
+arroyo: rc=1
+completion=truncated
+:: LOGINWINDOW: users=1 avatars=1 attr=0 power_row=ok keys=ok sleep=armed -> PASS ::
+[login] accounts screen retry via=key (headless: said, not done)
+:: ACCTRING: dropped=2 len=6 rest_in_order=1 key_after_open_fires=1 already_up_dropped=0 already_up_intact=1 focus_kept=1 -> PASS ::

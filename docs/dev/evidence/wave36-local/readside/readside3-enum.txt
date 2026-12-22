@@ -1,0 +1,25 @@
+READSIDE3 (SR10256) — the enumeration and the mutations, on 70437e585 (clean tree), host x86_64, release build
+command: CARGO_TARGET_DIR=<exec>/target-readside cargo test --release -p wholefile_core -- --include-ignored --nocapture ; rc=0
+abstraction: dt in {1, 999, 1000, 29000} ms per pass; at most one transient per pass (busy on a rung / the root probe / a reader / the native leaf / a key candidate; a root walk busy or stale; a reader that could not be asked); late disks arrive before the root wall (one at a time or all at once); the unlock typed while its form is up; probes the machine did not ask are NotAsked; states deduplicated on the machine with its clock origin dropped (every clock an age saturating at its wall); depth 12 is a bound, not a fixpoint
+test seat::tests::every_screen_text_has_an_action_or_keeps_trying ... ok
+test seat::tests::the_key_fold ... ok
+test seat::tests::the_pass_after_the_writes ... ok
+test seat::trace::tests::every_captured_qemu_trace_replays ... ok
+test seat::trace::tests::a_trace_replays_and_a_wrong_output_is_caught ... ok
+test seat::trace::tests::every_checker_pass_roundtrips ... ok
+SEATCHECK named: worlds=36 states=171246 transitions=4945167 sequences=54775224922280 depth=8 dts=[1, 999, 1000, 29000]
+test seat::check::enumerate_named_worlds ... ok
+MUTATION M1 pace not reset on a settled answer -> CAUGHT property=LIVENESS world="aarch64 usb.img, no FAT anywhere (R77 desktop)" detail=LIVENESS: settled inputs end at Splash(Accounts), expected Desktop states_before=149272 sequence=[Choice { dt: 1, noise: None, arrive: None, unlock: false }, Choice { dt: 1, noise: None, arrive: None, unlock: false }, Choice { dt: 1, noise: WalkBusy, arrive: None, unlock: false }]
+MUTATION M2 NotAsked reader read as Busy -> CAUGHT property=LIVENESS world="zenbook: NVMe grant reader never askable" detail=TRUTH on the settled run: Reader(Busy) states_before=178542 sequence=[]
+test seat::check::enumerate_every_world has been running for over 60 seconds
+test seat::check::every_mutation_is_caught has been running for over 60 seconds
+MUTATION M3 Desktop at the wall without the seat -> CAUGHT property=LIVENESS world="NVMe-only boot: native root via reader, no FAT rung, accounts native" detail=LIVENESS: settled inputs end at Desktop, expected Login states_before=369684 sequence=[Choice { dt: 1, noise: None, arrive: None, unlock: false }, Choice { dt: 29000, noise: None, arrive: None, unlock: false }]
+MUTATION M4 Unreadable latched as terminal -> CAUGHT property=LIVENESS world="fat-root first boot (global FAT, no native)" detail=LIVENESS: settled inputs end at Unreadable(Busy), expected FirstUser states_before=81 sequence=[Choice { dt: 1, noise: None, arrive: None, unlock: false }, Choice { dt: 999, noise: None, arrive: None, unlock: false }, Choice { dt: 999, noise: RungBusy(0), arrive: None, unlock: false }, Choice { dt: 29000, noise: WalkBusy, arrive: None, unlock: false }]
+MUTATION M5 the Sdhc rung dropped -> CAUGHT property=LIVENESS world="non-FAT stick in Global, accounts on the card, root never found" detail=LIVENESS: settled inputs end at Desktop, expected Login states_before=87853 sequence=[]
+MUTATION M6 the old ladder (first registered rung) -> CAUGHT property=LIVENESS world="non-FAT stick in Global, accounts on the card, root on the card" detail=LIVENESS: settled inputs end at Desktop, expected Login states_before=80578 sequence=[]
+MUTATION M7 key fold stops at the first failure -> CAUGHT property=LIVENESS world="keyed root behind a flaky first candidate (finding 5)" detail=LIVENESS: settled inputs end at Unreadable(SystemDisk(Keyed)), expected Unlock(3) states_before=453056 sequence=[]
+test seat::check::every_mutation_is_caught ... ok
+SEATCHECK all: worlds=928 states=27550223 transitions=2085847361 sequences=76522767950613319858776 depth=12 dts=[1, 999, 1000, 29000]
+test seat::check::enumerate_every_world ... ok
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 357.29s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

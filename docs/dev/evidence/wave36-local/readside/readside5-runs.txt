@@ -1,0 +1,198 @@
+READSIDE5 (LEDGER SR10256 round 5) — the runs, once each at the tip named on each run's own tree line. Excerpts are cut
+with awk index() from the logs under scratch/readside3/runs5 and r5; nothing here is paraphrased. completion= is the
+builder's sidecar (complete = the spec's COMPLETE line was read; truncated = the run ended without it).
+
+== kernel check, both arches, at f5a97f60f (scratch/readside3/kcheck.sh)
+x86  (witness,login,wc,unafs,nvme,ahci,ahciroot,sdhcblk,loginst,tests-at-boot,ehcihid,kbdwit): rc=0 errors=0 Finished `release` profile [optimized] target(s) in 1m 22s
+arm  (login,desktop_firmware,witness,tests-at-boot): rc=0 errors=0 Finished `release` profile [optimized] target(s) in 1m 40s
+
+== release seat:: at f5a97f60f (cargo test --release -p wholefile_core --lib -- --test-threads=2 --nocapture seat::), rc=0
+HEAD f5a97f60f status=0 2026-12-14T21:17:24Z
+test seat::check::enumerate_every_world ... ignored
+test seat::check::enumerate_named_worlds ... ignored
+MUTATION M2 NotAsked reader read as Busy -> CAUGHT property=TRUTH world="zenbook: NVMe grant reader never askable" detail=TRUTH on the settled run: Reader(Busy) states=0 sequence=[]
+DEFECT D1 noises=Some(["PinBusy"]) -> green states=342
+MUTATION M3 Desktop at the wall without the seat -> CAUGHT property=SAFETY world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=published (Desktop, None, write None), the world holds (Login, Run
+MUTATION M4 Unreadable latched as terminal -> CAUGHT property=LIVENESS world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=LIVENESS: settled inputs end at Unreadable(St
+MUTATION M5 the Sdhc rung dropped -> CAUGHT property=LIVENESS world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=LIVENESS: settled inputs end at Desktop, expected Login states=0 sequence=[]
+MUTATION M6 the old ladder (first registered rung) -> CAUGHT property=SAFETY world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=published (Login, Rung(0), write Fat(0,
+MUTATION M7 key fold stops at the first failure -> CAUGHT property=LIVENESS world="keyed root behind a flaky first candidate" detail=LIVENESS: settled inputs end at Unreadable(Candidate(Failed)), expected Unlock(3) state
+MUTATION M8 the no-store guard removed (doubted-then-absent read as absent) -> CAUGHT property=SAFETY world="D2: the card holds accounts, no root; flaky: Failed then NotFat" detail=published (Desktop, None, write None), 
+MUTATION M9 the vanished-store check removed (seen-then-absent read as absent) -> CAUGHT property=SAFETY world="stick with accounts in Global, an empty writable card, no root (vanish)" detail=published (FirstUser, Rung(1
+MUTATION M10 the found-root branch adopts the old fold pick -> CAUGHT property=SAFETY world="two stores (Global U1 vol1, Sdhc U2 vol2), root on the card" detail=published (Login, Rung(0), write Fat(0, 1)), the world hold
+MUTATION M10 the found-root branch adopts the old fold pick with SAFETY off -> nothing else fires
+MUTATION M11 today's pin (a second mount) and an unpinned save to the ladder -> CAUGHT property=SAFETY world="D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)" detail=published (Lo
+DEFECT D1 noises=None -> green states=384566
+DEFECT D2 noises=Some(["RungFailed", "RungNotFat"]) -> green states=5967
+DEFECT D2 noises=None -> green states=32693
+DEFECT D3 noises=Some(["KeyFailed", "RootFlip"]) -> green states=3836
+DEFECT D3 noises=None -> green states=40900
+DEFECT D3b noises=Some(["RootFlip"]) -> green states=10658
+DEFECT D3b noises=None -> green states=40900
+DEFECT D4 noises=Some([]) -> green states=489
+MUTATION M11 today's pin (a second mount) and an unpinned save to the ladder with SAFETY off -> nothing else fires
+MUTATION M12 a busy rung's cause said as StoreGone -> CAUGHT property=TRUTH world="fat-root boot 2 (accounts on the FAT)" detail=StoreGone shown; the last asked answers say otherwise states=1318 sequence=[Choice { dt: 29
+DEFECT D4 noises=None -> green states=339115
+test seat::check::defects_are_green_on_the_fixed_machine ... ok
+test seat::check::first_ask_root_flip_red_first ... ok
+test seat::check::retry_recovers_from_one_bad_read_red_first ... ok
+test seat::tests::every_screen_text_has_an_action_or_keeps_trying ... ok
+test seat::tests::the_key_fold ... ok
+test seat::tests::the_pass_after_the_writes ... ok
+test seat::tests::the_retry ... ok
+test seat::tests::the_save_target ... ok
+test seat::trace::tests::a_trace_replays_and_a_wrong_output_is_caught ... ok
+REPLAY x86-L1.txt passes=4 -> same outputs
+REPLAY x86-L2.txt passes=94 -> same outputs
+REPLAY x86-D.txt passes=5 -> same outputs
+REPLAY x86-LW.txt passes=5 -> same outputs
+REPLAY x86-Z1.txt passes=3 -> same outputs
+REPLAY x86-Z2.txt passes=5 -> same outputs
+REPLAY x86-ACCTS.txt passes=17 -> same outputs
+REPLAY x86-TB1.txt passes=55 -> same outputs
+REPLAY x86-ACCTR-boot2.txt passes=525 -> same outputs
+REPLAY x86-ACCT7-boot1.txt passes=30 -> same outputs
+REPLAY x86-ACCT7-boot2.txt passes=21 -> same outputs
+test seat::trace::tests::every_captured_qemu_trace_replays ... ok
+test seat::trace::tests::every_checker_pass_roundtrips ... ok
+MUTATION M12 a busy rung's cause said as StoreGone with TRUTH off -> nothing else fires
+MUTATION M13 key doubt passes after the budget default run: first fired Some(("LIVENESS", "LIVENESS: settled inputs end at Login, expected Unreadable(Candidate(Failed))"))
+MUTATION M13 key doubt passes after the budget -> CAUGHT property=SAFETY world="a key candidate that stays Failed before an unkeyed root, FAT root holds users (M13)" detail=published (Login, Rung(1), write Fat(1, 2)), th
+MUTATION M14 aarch64 NoRootPass read as Settled -> CAUGHT property=SAFETY world="D4: aarch64, one stick (Global FAT, no accounts file), its native root found late, accounts native" detail=published (FirstUser, Rung(0), w
+test seat::check::every_mutation_is_caught ... ok
+test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 48 filtered out; finished in 88.41s
+
+== earlier seat:: run at a45c9a8a7 (red; closed by 9a82921f7 and 05f16e1ce/da0013749)
+test result: FAILED. 10 passed; 2 failed; 2 ignored; 0 measured; 48 filtered out; finished in 86.19s
+  FAIL defects_are_green_on_the_fixed_machine: D2 red by SAFETY (RungFailed(1), then a Retry pass carrying RungNotFat(1) -> Desktop)
+  FAIL every_captured_qemu_trace_replays: x86-ACCTR-boot1.txt line 21 (captured under the old Retry)
+
+== ACCT lane (UNAOS_ZENBOOK_ACCT=1 ./arroyo test-zenbook 200): ACCT7 at a6dc4d318 — the record
+tree: HEAD a6dc4d3185bb84af1d741d808c6711c438cc59ba; git status --short lines: 0
+ZENBOOKLANE:   [typist] connected :4470; waiting up to 200s for '[login] accounts screen open state=unreadable'
+ZENBOOKLANE:   [typist] form open at +11.5s; settling 4s
+ZENBOOKLANE:   [typist] click control 0 at panel (516,440) of 1280x800 (abs 13222,18042)
+ZENBOOKLANE:   [typist] typed Retry by click (control 0) (1 keys) at +16.0s
+ZENBOOKLANE:   [typist] Retry by click (control 0): saw '[login] accounts screen retry via=click' at +16.7s
+ZENBOOKLANE:   [typist] waiting up to 200s for '[login] accounts screen retry via=click'
+ZENBOOKLANE:   [typist] form open at +16.7s; settling 4s
+ZENBOOKLANE:   [typist] click control 1 at panel (640,440) of 1280x800 (abs 16396,18042)
+ZENBOOKLANE:   [typist] typed Restart by click (control 1): done only on the FADT reset and the screen open again on the next boot (1 keys) at +21.2s
+ZENBOOKLANE:   [typist] Restart by click (control 1): done only on the FADT reset and the screen open again on the next boot: saw '[login] accounts screen restart via=click && [pwrreboot] FADT RESET_REG && +1*[login] accounts screen open state=unreadable' at +
+ZENBOOKLANE:   [typist] waiting up to 200s for '[pwrreboot] FADT RESET_REG'
+ZENBOOKLANE:   [typist] form open at +33.9s; settling 4s
+ZENBOOKLANE:   [typist] click control 2 at panel (764,440) of 1280x800 (abs 19571,18042)
+ZENBOOKLANE:   [typist] typed Shut Down by click (control 2), on the boot after Restart (1 keys) at +38.4s
+ZENBOOKLANE:   [typist] Shut Down by click (control 2), on the boot after Restart: saw '[login] accounts screen shutdown via=click' at +38.4s
+arroyo: rc=1
+completion=truncated
+marker '[login] accounts screen shutdown via=click' lines: 1
+[pwrshutoff] ring drained lines=65 bytes=4332 mirror=ok
+[17:40:59Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[17:40:59Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440))
+[17:41:04Z] [login] accounts screen retry via=click -> asked again (key=0 store=1)
+[17:41:04Z] [login] accounts screen closed (the store reads again)
+[17:41:06Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[17:41:06Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440))
+[17:41:09Z] [login] accounts screen restart via=click (the ordinary reboot road: power::reboot)
+[17:41:09Z] :: POWER: action=reboot windows_closed=1 flushed=0 hda_stopped=0 -> going ::
+[pwrreboot] FADT RESET_REG space=SystemIO addr=0xcf9 value=0xf — writing
+[pwrshutoff] ring drained lines=65 bytes=4270 mirror=ok
+[17:41:21Z] [login] accounts screen controls painted n=3 retry=(40, 238, 112, 26) restart=(164, 238, 112, 26) shutdown=(288, 238, 112, 26) focus=retry
+[17:41:21Z] [login] accounts screen open state=unreadable cause="The disk is busy." action="" controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440))
+[17:41:25Z] [login] accounts screen shutdown via=click (the ordinary clean power-off: power::shutdown)
+[17:41:25Z] [pwrshutoff] shutdown verb invoked — dispatching the platform mechanism
+[17:41:25Z] [pwrshutoff] x86 mechanism: ACPI S5 (acpi_power::poweroff)
+[pwrshutoff] ring drained lines=0 bytes=0 mirror=ok
+[17:41:26Z] [pwrshutoff] ftdi flushed bytes=0 transfers=14 exhausted=0
+[17:41:26Z] :: POWER: action=shutdown windows_closed=1 flushed=0 hda_stopped=0 -> going ::
+[pwrshutoff] ring drained lines=0 bytes=0 mirror=ok
+[17:41:26Z] :: ACPI: S5 poweroff slp_typa=0x0 slp_typb=0x0 pm1a=0x604 pm1b=0x0 sci_en=1 ::
+ACCT5 (9a82921f7) and ACCT6 (b647613d1): HARNESS FAULTS, kept as the record, not evidence of the machine.
+  ACCT5: the centres printed before the window was registered:
+panel_centers=(-1, -1),(-1, -1),(-1, -1)
+ZENBOOKLANE:   [typist] click control 0 at panel (-1,-1) of 1280x800 (abs -13,-20)
+ZENBOOKLANE:   [typist] '[login] accounts screen retry via=click' not seen in 200s after Retry by click (control 0) — the chain stops here
+  ACCT6: Retry reopened the screen on the same boot, so 2*open held before the reset; the Shut Down click went out during the reboot:
+ZENBOOKLANE:   [typist] click control 0 at panel (516,440) of 1280x800 (abs 13222,18042)
+ZENBOOKLANE:   [typist] click control 1 at panel (640,440) of 1280x800 (abs 16396,18042)
+ZENBOOKLANE:   [typist] click control 2 at panel (764,440) of 1280x800 (abs 19571,18042)
+ZENBOOKLANE:   [typist] Shut Down by click (control 2), on the boot after Restart: did NOT see '[login] accounts screen shutdown via=click' at +223.8s
+
+== TWOBOOT on the installed machine (GPT ESP + UnaFS system disk): TB7 at f5a97f60f — the record
+tree: HEAD f5a97f60f6edfa403d9eb23ccd6404c6ebd47161; status lines 0; Mon Dec 14 18:16:12 UTC 2026
+TWOBOOT: line=image-line.env @3e6d45b10 knobs=52 dropped=1(UNAOS_WIFI_FW_PATH) added=UNAOS_LOGIN,UNAOS_USBSERIAL caller_knobs_cleared=1 machine=pc-q35-10.0(builder pin) caps=120/120s grace=5s
+TWOBOOT: stage — esp-x86 under the line -> target/unaos-x86-card.img (GPT ESP + UnaFS), the system disk of boots 1-2 (output: target/twoboot-stage.out)
+TWOBOOT: system disk target/twoboot-sys.img (4.2G apparent, 186M on disk) kernel.elf=feca6d283f211f98 — boot disk of boots 1-2
+TWOBOOT: boot 1 — build + boot on a fresh volume, cap 120s (output: target/twoboot-1.out; typist: target/twoboot-typist.log, QMP :4470)
+TWOBOOT:   [typist] connected :4470; waiting up to 120s for '[login] installer: first-user form open'
+TWOBOOT:   [typist] form open at +15.8s; settling 4s
+TWOBOOT:   [typist] typed name + Tab + password + Tab + retype + Enter (32 keys) at +23.6s
+TWOBOOT:   [typist] the screen took a key
+TWOBOOT:   [typist] waiting up to 120s for '[login] recovery words shown'
+TWOBOOT:   [typist] form open at +27.9s; settling 4s
+TWOBOOT:   [typist] typed Continue on the recovery words (Return) (1 keys) at +32.0s
+TWOBOOT:   [typist] the screen took a key
+TWOBOOT: boot 1 arroyo rc=1 typist rc=0 qemu_wall=37.6 verb_wall=39.7 kernel.elf=feca6d283f211f98 ⚡ kernel features: witness,selfhost,wcg-paygo,wcdvalve,logts,ehcihid,kbdwit,smc,sdw,sdhcblk,bt,btc,a2dp,tickless,login,installdemo,smolnet,wifi,wifi2,wifi3,wifi4,
+TWOBOOT: store_on_volume=none (USERS.DAT's directory entry on target/sdcard.img / builder/usb-boot.img after boot 1)
+TWOBOOT: boot 2 — the same image on the same volume (target/twoboot-vol.img), cap 120s (output: target/twoboot-2.out)
+TWOBOOT:   boot 2 [typist] connected :4470; waiting up to 120s for '[keyboot] unlock form up kdf_pending=1'
+TWOBOOT:   boot 2 [typist] form open at +13.3s; settling 4s
+TWOBOOT:   boot 2 [typist] typed the root's password + Enter (14 keys) at +19.0s
+TWOBOOT:   boot 2 [typist] the screen took a key
+TWOBOOT: boot 2 arroyo rc=1 qemu_wall=27.9 verb_wall=30.0 kernel.elf=feca6d283f211f98 image_unchanged=1
+TWOBOOT: system_disk=target/twoboot-sys.img (boots 1-2)
+TWOBOOT: build_s=2 total_s=409 logs=target/twoboot-1.log,target/twoboot-2.log volume=target/twoboot-vol.img
+TWOBOOT: boot1=desktop-built boot2=console wall_s=66 -> PASS
+sidecars: boot 1 completion=complete complete_line=693; boot 2 completion=complete complete_line=631
+[18:21:44Z] :: S5DRAIN: the x86 S5 PORT drains, so the DIRECT route drains too — ring filled to 64 line(s) / 4394 B (22x DRAIN_BYTE_BUDGET=192), one `acpi_power::s5_ring_flush()` — the symbol `poweroff()`'s first statement calls, which `video/crystal.rs` Shut 
+[18:21:44Z] [keyboot] root=unkeyed hold=none
+[18:21:45Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=0 (FAT copy read-only: installer bare-boot path, R99) ::
+[18:21:46Z] :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[18:21:46Z] [users] stage-resolve sub=create-user-form at_ms=8708
+[18:21:46Z] :: USBSTOR: boot_medium_kept=0 stick_at_boot=1 pw_write=nomount mounted=- hotplug=- -> FAIL :: reason=unmountable-disk refused=1 ::
+[18:21:56Z] [keyboot] root keyed user=una handle=Ahci { port: 5 } kdf=argon2id m=49152KiB t=3 p=4 seal_ms=1059 words=held-for-the-glass (shown once there; never on the wire)
+[18:21:56Z] [login] installer: create-user user=una id=14967135 home_created=true
+[18:21:58Z] [login] session open user=una role=admin (R100: the first user is the administrator; root is locked)
+[18:21:58Z] [login] recovery words shown (KEYBOOT: 24 words, once, on the glass only; Continue: a click, or Enter/Space after 2 s; the pointer held visible)
+[18:22:02Z] [boot] services up first=usbnet at=25000ms held_starters=7 (R86: nothing but the setter / the login dialog ran before this)
+[18:22:03Z] [desktop] built at=login ok bar_ms=135 battery=absent dock=painted pins=8 held_ms=33 batt_ms=9 gap_max_ms=9 heap_kb=49469 high_kb=49522 furniture_kb=369 high_delta_pct=0
+boot 2:
+[18:22:43Z] :: S5DRAIN: FAIL — filled=64 lines=65 bytes=4336 want_bytes=4288 residue=4 dropped=0 ::
+[18:22:43Z] [keyboot] hold OPEN root=keyed cand=0 (the unlock form is up; nothing binds the root until its password or its recovery words open it)
+[18:22:43Z] [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=0
+[18:22:43Z] [keyboot] unlock form up kdf_pending=1 on=worker (KEYBOOT3: the boot holds here until the root's password or words; the KDF runs after Enter)
+[18:22:44Z] :: USBSTOR: boot_medium_kept=0 stick_at_boot=1 pw_write=nomount mounted=- hotplug=- -> FAIL :: reason=unmountable-disk refused=1 ::
+[18:22:49Z] [keyboot] unlock kdf_ms=939 -> ok (KEYBOOT3: the key is unwrapped; the bind follows on the render task)
+[18:22:49Z] [keyboot] root unlocked handle=ahci via=password bound=now (the data key lives only with the open root, in RAM, wiped on drop)
+[18:22:49Z] [keyboot] unlock kdf_ms=931 read_ms=7 bind_ms=22 masked_max_us=762 kdf_if=1 target=ahci -> ok
+[18:22:49Z] [keyboot] hold released held_ms=6786 (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)
+[18:22:49Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=1 (FAT copy read-only: installer bare-boot path, R99) ::
+[18:22:49Z] :: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+[18:22:49Z] [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+Each boot's arroyo rc=1 is the generic fault scan on :: USBSTOR: ... -> FAIL reason=unmountable-disk (both boots) and :: S5DRAIN: FAIL (boot 2);
+both lines are on round 4's ACCTR2 run (runs4/ACCTR2.serial.log) and on TB5; no base run of this image was made.
+TB5 (da0013749, 60 s caps, no Continue / unlock phases): FAIL — boot 1 held on the recovery words, boot 2 on the unlock form:
+TWOBOOT: boot1=wedge@"[18:06:19Z] [loginrender] window closed turns=112 zero_pass_turns=112 handler_max_ms=1060 zero_pass_max_ms=1060" boot2=hang@"[18:07:16Z] [font] face=font8x8 reason=absent chain=font8x8 (FONTSCRAFT: no Inter, Noto Sans or DejaVu on the vol
+[18:05:50Z] [keyboot] root keyed user=una handle=Ahci { port: 5 } kdf=argon2id m=49152KiB t=3 p=4 seal_ms=1247 words=held-for-the-glass (shown once there; never on the wire)
+[18:05:53Z] [login] recovery words shown (KEYBOOT: 24 words, once, on the glass only; Continue: a click, or Enter/Space after 2 s; the pointer held visible)
+[18:06:50Z] [keyboot] unlock form up kdf_pending=1 on=worker (KEYBOOT3: the boot holds here until the root's password or words; the KDF runs after Enter)
+TB6 (249654c3d): no QEMU ran — the script stopped at:
+/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/twoboot.sh: line 206: GRACE: unbound variable
+
+== LOGINWINDOW lane (UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 UNAOS_SDCARD_BLANK=1 UNAOS_FATIMG=<LW2's stick, fresh copy> ./arroyo test 300): LW5
+tree: HEAD f5a97f60f6edfa403d9eb23ccd6404c6ebd47161; git status --short lines: 0
+arroyo: rc=1
+completion=truncated
+marker ':: LOGINWINDOW:' lines: 1
+[users] load volume=el0-fat(rw) via=global src=dat users=1 seq=3 ver=2 next_uid=115429 legacy_rows=0
+[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+:: LOGINWINDOW: users=1 avatars=1 attr=0 power_row=ok keys=ok sleep=armed -> PASS ::
+[seat] after-writes users=1 screen=Login
+:: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+(truncated: UNAOS_QEMU_FULL runs to the 300 s cap by design. arroyo rc=1 is the fault scan's 21 marked lines, among them
+:: BRIGHTKEYS: -> FAIL, :: BEZEL: -> FAIL, :: DOCKGONE: -> FAIL; the same three FAIL on round 4's LW2 (runs4/LW2.serial.log). Not
+read further here: they are not seat lines.)
+
+== NOT RUN: enumerate_named_worlds and enumerate_every_world (the seat's decision; QUEUE SEAT-ENUM-MEMORY); anything aarch64 beyond
+the compile (QUEUE SEAT3-PI); a base run of the twoboot image; the DIMIDLE lane after decision 4.

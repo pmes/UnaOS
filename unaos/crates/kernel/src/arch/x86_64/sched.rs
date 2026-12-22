@@ -2703,7 +2703,10 @@ pub fn spawn_user_in_space(
     target_cpu: usize,
     user_cr3: u64,
 ) -> u64 {
-    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, false, None)
+    // ZEOLITEHOG (SR10256): a private space is always preemptible (IF=1 in ring 3): masked was U1a's rule, kept by every later
+    // caller, and one polling program then owned its CPU. Only the shared window (`user_cr3 == 0`, the U1 witness fixtures,
+    // which share one stack and run one after another) is still cooperative.
+    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, user_cr3 != 0, None)
 }
 
 /// U3.5: like `spawn_user_in_space`, but the task drops to ring 3 PREEMPTIBLE (RFLAGS.IF set, so the
@@ -2723,9 +2726,8 @@ pub fn spawn_user_preemptible(
 }
 
 /// Shared ring-3 spawn: build the user task (cooperative or `preemptible`, with an optional external
-/// `kill` handshake), enqueue it on `target_cpu`, and poke that CPU. `spawn_user_in_space` (hence
-/// `spawn_user` and every U1a/U1b/U2/U2.5/U3 caller) passes `preemptible=false, kill=None`, so those
-/// tasks are built byte-identically to before U3.5.
+/// `kill` handshake), enqueue it on `target_cpu`, and poke that CPU. `spawn_user_in_space` passes `kill=None`, and
+/// `preemptible` for a private space; `spawn_user` (the shared window) stays cooperative.
 fn spawn_user_inner(
     name: &'static str,
     user_entry: u64,
@@ -6601,7 +6603,7 @@ fn run() -> ! {
 /// Teardown MIRRORS `exit`: restore the kernel CR3 first (this task ran under its own CR3, which is
 /// still live on this core; that `mov cr3` full-flush retires the slot's user TLB entries) BEFORE the
 /// slot is freed, so no core is left standing on a dead or reused root.
-fn reap_killed(task: Box<Task>) {
+fn reap_killed(task: Box<Task>) { let tid = task.id; // APSTACK (SR10238): named on the `[stack] ap-room` line at the tail. LINE-NEUTRAL fold, code first
     // WINX-7: post the completion here too. A REAPED task never runs `exit()` — the scheduler drops
     // it where it stands — so without this a joiner parked on a killed thread would wait forever,
     // which is the one way a `kill` could leave a process MORE stuck than before it was killed.
@@ -6649,14 +6651,15 @@ fn reap_killed(task: Box<Task>) {
     crate::video::wm::drain_release_dead(task.id);
     // BLKBUSY (SR10274): a reaped parker's FAT volume slot and park-scope slot go back, silently (counted, never printed).
     let vol_freed = crate::fs::fat::replace::release_dead_quiet(task.id);
-    crate::drivers::block::park_release_dead(task.id, vol_freed);
+    crate::drivers::block::park_release_dead(task.id, vol_freed); #[cfg(feature = "smolnet")] { crate::smolnet::release_dead(task.id); crate::net_tick::scope_release_dead(task.id); } // READSIDE13 (SR10256): its kernel-owned sockets and its open network scope
+    crate::fs::trash::op_release_dead(task.id); // READSIDE13: its turn at the Trash
     drop(task); // frees the kstack; the interrupt frame on it is abandoned
     // TEARDOWN-1: reach the siblings the doom above just named. A worker parked on the frame barrier its
     // now-dead parent will never release is the whole point: it is woken here, through the futex's own
     // wake path, and retires at its next syscall return. Called AFTER the drop so no Box and no lock is
     // held; legal in this context for the same reason `park_blocked`/`drain_due_sleepers` are — the
     // scheduler context takes the sleeper/bucket locks and re-readies outside them, in that order.
-    let _ = kill_wake_parked();
+    let _ = kill_wake_parked(); super::stackguard::ap_reap_room(tid); // APSTACK (SR10238): this AP's high mark after the reap, said once per new peak past the old 16 KiB. LINE-NEUTRAL fold, code first
 }
 
 /// TEARDOWN-1: is the task running on THIS core carrying an ARMED kill? Two atomic loads on the fast

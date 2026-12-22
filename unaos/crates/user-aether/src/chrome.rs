@@ -70,7 +70,7 @@
 // chrome the chrome hit-tests it (the hand over a tab or a button, the text beam over the address field) and the
 // page hovers nothing; below it the position is rewritten into page px and main.rs's M3 dispatch runs unchanged.
 //
-// WIRE. `:: AETHER: store home=<h|none> bookmarks=<n> history=<n> code=<rc> ::` at start;
+// WIRE. `:: AETHER: store home=<h|none> bookmarks=<n> history=<n> code=<rc> history_code=<rc> ::` at start;
 // `:: AETHER: tab -> PASS how=<new|close|select> tabs=<n> active=<k> ::`;
 // `:: AETHER: omnibox -> PASS how=<enter|esc> kind=<path|file|url|search> text=<t> ::` (the nav line follows);
 // `:: AETHER: zoom -> PASS pct=<p> w=<lw> h=<lh> ::`; `:: AETHER: bookmark -> PASS on=<0|1> n=<n> saved=<rc> ::`;
@@ -245,7 +245,8 @@ pub struct Chrome {
     url: String,
     bookmarks: bookmarks::Bookmarks,
     visits: Vec<(String, String)>,
-    /// SR10299: why the bookmarks / history file is not in memory (0 = it is, or there is none). Not written while set.
+    /// SR10299, BUSYAPPS (SR10236): why the bookmarks / history file is not in memory (0 = it is, or there is none). Both are
+    /// written back WHOLE from memory, so neither is written while this is set; the save reads it again first.
     marks_unread: i64,
     visits_unread: i64,
     downloads: downloads::DownloadList,
@@ -551,7 +552,7 @@ pub fn start(app: &mut App, page: &Page) {
     let mut l = Line::new(b":: AETHER: store home=");
     l.put(app.ch.home.as_deref().map(str::as_bytes).unwrap_or(b"none" as &[u8]));
     l.put(b" bookmarks=").dec(app.ch.bookmarks.items().len() as i64).put(b" history=").dec(app.ch.visits.len() as i64);
-    l.put(b" code=").dec(code).put(b" ::");
+    l.put(b" code=").dec(code).put(b" history_code=").dec(app.ch.visits_unread).put(b" ::");
     l.wire();
     prefs(app, true); // AETHERSIDETABS2 (SR143): where the tabs stand, before the first paint
     loaded(app, page, true);
@@ -591,7 +592,13 @@ pub fn loaded(app: &mut App, page: &Page, read: bool) {
     app.ch.strip.update(id, Some(&title), Some(&url), Some(false));
     if read && !url.is_empty() {
         store::visit(&mut app.ch.visits, &url, &title);
-        let _ = app.ch.save_visits();
+        let rc = app.ch.save_visits();
+        if rc < 0 && app.ch.visits_unread == 0 {
+            // READSIDE (SR10244): a refused write is create-or-truncate plus appends: said, never "kept".
+            let mut l = Line::new(b":: AETHER: history not saved code=");
+            l.dec(rc).put(b" (history.tsv may be cut until the next visit) ::");
+            l.wire();
+        }
     }
     app.ch.url = url;
     app.dirty = true;
@@ -899,7 +906,23 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
         }
     };
     let dir = alloc::format!("{}{}", home, store::DOWNLOADS);
-    let name = downloads::unique_name(&downloads::file_name(None, &url), |n| store::exists(&alloc::format!("{}/{}", dir, n)));
+    // SR10236: a probe that is neither "absent" nor "there" ends the search (unique_name stops on the first false) and
+    // refuses the download with its code, so no name is written over and no refusal repeats forever.
+    let probe_err = Cell::new(0i64);
+    let name = downloads::unique_name(&downloads::file_name(None, &url), |n| match store::exists(&alloc::format!("{}/{}", dir, n)) {
+        Ok(there) => there,
+        Err(e) => {
+            if probe_err.get() == 0 {
+                probe_err.set(e);
+            }
+            false
+        }
+    });
+    if probe_err.get() != 0 {
+        fail(&mut l, b"probe", probe_err.get());
+        app.flash(alloc::format!("download: cannot check {} ({})", name, probe_err.get()));
+        return;
+    }
     let to = alloc::format!("{}/{}", dir, name);
     let rc = store::write(&to, &bytes);
     let id = app.ch.next_dl;
@@ -909,14 +932,14 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
     if rc >= 0 {
         d.received = bytes.len() as u64;
     } else {
-        d.error = Some(alloc::format!("write refused ({})", rc));
+        d.error = Some(alloc::format!("write refused ({}); the file on the Desktop may be cut", rc)); // READSIDE (SR10244)
     }
     app.ch.downloads.upsert(d);
     l.put(if rc >= 0 { b"PASS" as &[u8] } else { b"FAIL reason=write-refused" }).put(b" how=").put(how);
     l.put(b" name=").put(cut(name.as_bytes(), 48)).put(b" bytes=").dec(bytes.len() as i64).put(b" to=").put(cut(to.as_bytes(), 72)).put(b" rc=").dec(rc);
     l.put(b" ::");
     l.wire();
-    app.flash(if rc >= 0 { alloc::format!("saved {} to Desktop", name) } else { alloc::format!("download refused ({})", rc) });
+    app.flash(if rc >= 0 { alloc::format!("saved {} to Desktop", name) } else { alloc::format!("download refused ({}); {} may be cut", rc, name) });
 }
 
 // ---- the omnibox ----------------------------------------------------------------------------------------------

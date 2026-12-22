@@ -287,7 +287,7 @@ impl fetchseq::Io for Elf<'_> {
         match setup.verify() {
             Verify::Ready => {}
             Verify::NoProvider => return Err(Gate::NoProvider),
-            Verify::NoTrustStore => return Err(Gate::NoTrustStore(setup.trust_fail.map_or(0, |f| f.errno()))),
+            Verify::NoTrustStore | Verify::TrustUnreadable => return Err(Gate::NoTrustStore(setup.trust_fail.map_or(0, |f| f.errno()))), // BUSYACCOUNTS (SR10241): the gate carries the reader's errno, so an unreadable store already says so
             Verify::NoClock => return Err(Gate::NoClock(una_abi::EAGAIN)),
         }
         setup.context().map(|_| ()).ok_or(Gate::NoContext)

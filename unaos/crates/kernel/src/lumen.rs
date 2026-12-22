@@ -38,8 +38,8 @@ fn session() -> (&'static str, KeyState) {
         None => KeyState::None,
         Some(path) => {
             let mut out = alloc::vec::Vec::new();
-            if crate::fs::attrsys::do_stat(path.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL, &mut out) != 0 || out.len() < 8 {
-                KeyState::None
+            let r = crate::fs::attrsys::do_stat(path.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL, &mut out);
+            if r == una_abi::ENOENT || r == una_abi::ENOTDIR { KeyState::None } else if r != 0 || out.len() < 8 { KeyState::Unreadable // BUSYJOIN (SR10237): only an absent key file is "no key"; a stat that failed (busy, I/O) or a short record is "unreadable" (vein_core prefs.rs), never "set vein.key_file"
             } else if u32::from_le_bytes([out[4], out[5], out[6], out[7]]) & una_abi::STAT_HAS_ID != 0 {
                 KeyState::UnaFs
             } else {
@@ -49,7 +49,7 @@ fn session() -> (&'static str, KeyState) {
     };
     let prov = lit("provider");
     // VEINTLS (SR36): the program's `TlsSetup::verify` over the kernel's view — a trust store on the volume and a set clock (the provider is linked or the image does not build).
-    let verify = if crate::fs::attrsys::do_stat(b"/system/trust/roots.pem", crate::fs::vfs::KERNEL_PRINCIPAL, &mut alloc::vec::Vec::new()) != 0 { rules::Verify::NoTrustStore } else if crate::clock::unix_now().map_or(true, |t| (t as i64) < 1_790_985_600) { rules::Verify::NoClock } else { rules::Verify::Ready };
+    let trust_r = crate::fs::attrsys::do_stat(b"/system/trust/roots.pem", crate::fs::vfs::KERNEL_PRINCIPAL, &mut alloc::vec::Vec::new()); let verify = if trust_r == una_abi::ENOENT || trust_r == una_abi::ENOTDIR { rules::Verify::NoTrustStore } else if trust_r != 0 { rules::Verify::TrustUnreadable /* BUSYACCOUNTS (SR10241): unreadable is not "no trust store" */ } else if crate::clock::unix_now().map_or(true, |t| (t as i64) < 1_790_985_600) { rules::Verify::NoClock } else { rules::Verify::Ready };
     let ep_s = s("endpoint");
     let ep = match ep_s.as_deref() {
         None | Some("") => Some(rules::DEFAULT_ENDPOINT),

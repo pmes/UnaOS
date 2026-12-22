@@ -1,0 +1,67 @@
+READSIDE10 (LEDGER SR10256 round 10): the five conditions of the review of 60dc7b967.
+Commits: c2929ee23 (1 prefs), 618e85514 (2 masked wait, aarch64 stat), 159a1a395 (3 ring-3 savers), 5dec9750b (4 fixture and spec),
+6a6bfefe1 (5 Trash; the last code commit).
+
+TYPE-CHECKS (cargo check, rc=0 each)
+at 6a6bfefe1's content: x86 metal. The same content but for one module path in quarry/columns.rs: x86 plain, x86 lane, aarch64 with and
+without witness, user-una, trash_core --tests. At 159a1a395: vein_ring3 --lib --tests, user-aether, holocron, diag, lumen, midden.
+The new host tests (vein_ring3, trash_core) were type-checked, not run.
+
+RUN: ./arroyo test-fat sf 300, UNAOS_QEMU_FULL=1, once, at 6a6bfefe1, tree clean. rc=1. Sidecar:
+mode=full
+completion_at=-
+grace=20
+wall=301.4
+cap=300
+spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+sha=6a6bfefe
+label=test
+completion=complete
+complete_line=1750
+artifact=/home/pmes/src/github.com/pmes/exec/readside/unaos/target/x86_64_esp
+log_bytes=262764
+log_sha256=ac6e7c1a21bb269c329afaf7b372782ec7512c6f9f867cf35b12eea5d961b83f
+
+SERIAL LINES, verbatim:
+:: VERDICTS: before_deferred=43 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+:: HELPVERB: verbs=105 documented=103 missing=[nle,vid] groups=8 -> FAIL ::
+:: TRASH: base=/home reason=no-home -> SKIP ::
+:: TSTE: vfsroute.refuse -> FAIL (got fat_remove_attr=Err(NoSuchVolume) root_remove_dir=Err(NoSuchVolume) root_vol=?) ::
+:: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=1 layout=false -> FAIL ::
+:: BUSYWORD: word=Backend("busy") fat=1 native=1 eagain=1 wait=block asks=1 ms=0 vollock=once clear=1 -> PASS ::
+:: BUSYREAD: -> SKIP reason=no-root ::
+:: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=90 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+:: BLKBUSY-FX: A=ok(errno=-11 prefs=novolume run_read=busy run_write=busy loan=true) R=ok(res=40960 waited_ms=297 scope=true) W=ok(res=4096 waited_ms=298 swaps=1) K=ok(res=-11 old_kept=true) P=ok(res=-11 publish_at=3 old_kept=true) X1=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=true old_kept=true) X2=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=false old_kept=true) -> PASS ::
+:: BLKBUSY: waits=6 max_ms=298 refused=0 forced=2 killed=1 released=2 declined=0 leaked=0 -> PASS ::
+
+x86-fat.spec, its red lines (the set of round 9's capture FAT10 scored the same way; only two counters and line numbers differ):
+❌ FORBID hit @ line 1097: :: VERDICTS: before_deferred=43 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+❌ FORBID hit @ line 1097: :: VERDICTS: before_deferred=43 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+❌ FORBID hit @ line 1497: :: DMG-REFUSE: fewer than 3 free window rows once the owner has its own — the prober's two plus a free row to probe -EBADF with do not fit (occupied=0x01) — refusal witness NOT RUN ::
+❌ FORBID hit @ line 1543: :: [fatverb] storage settle: waited=30000ms settled=ceiling handles=global=absent sdhc=present :: on=worker
+❌ FORBID hit @ line 1553: :: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=1 layout=false -> FAIL ::
+❌ REQUIRE    U9x: real File writes.*-> PASS
+❌ REQUIRE    U10: file growth.*-> PASS
+❌ REQUIRE    U10c: file create.*-> PASS
+❌ REQUIRE    U10d: file delete.*-> PASS
+❌ REQUIRE    U11x: open-file lifecycle.*-> PASS
+❌ REQUIRE    U11m2:.*-> PASS
+❌ REQUIRE    U6gx: UnaFS owner/grants.*-> PASS
+❌ REQUIRE    DMG-REFUSE:.*19/19 probes.*witness OK
+❌ REQUIRE    :: WINX-8: VUG\.ELF end-to-end — loaded \(entry 0x[0-9a-fA-F]+\) \+ windowed \+ [0-9]+ presents with 2 ring-3 thread\(s\), killed \+ row reaped by the kill \(free [0-9]+->[0-9]+/[0-9]+, exited [0-9]+->[0-9]+\), teardown clean -> PASS ::
+❌ REQUIRE    :: \[fatverb\] storage settle: waited=[0-9]+ms settled=found handles=global=(present|absent) sdhc=(present|absent|unbuilt) ::
+❌ REQUIRE    :: X86BIND: root=global:/KERNEL\.ELF serial=0x[0-9a-f]+ by=[a-z]+ bootinfo=0x[0-9a-f]+ agrees=(yes|no) mounts=[0-9]+ layout=true -> PASS ::
+❌ REQUIRE    \[vfs\] root mount / = fat boot volume source=[a-z-]+ rw=(yes|no) ::
+❌ REQUIRE    \[vfs\] boot mount /boot = fat boot volume source=[a-z-]+ rw=(yes|no) ::
+❌ REQUIRE    \[vfs\] apps mount /apps = fat boot volume source=[a-z-]+ rooted=[A-Z0-9]+ ::
+❌ REQUIRE    \[vfs\] volume mounted /volumes/.+ source=[a-z-]+ rw=(yes|no) ::
+❌ FORBID*    -> FAIL
+❌ FORBID*    FAIL ::
+❌ FORBID     DMG-REFUSE:.*NOT RUN
+❌ FORBID     :: \[fatverb\] storage settle: .* settled=ceiling
+❌ FORBID     :: X86BIND: root=-
+❌ MBENCH FAIL — 28/43 required witnesses, 12 forbidden hit(s), 2752 lines scanned, 13 unreachable FORBID(s) [full wall 301.4s]
+
+NOT DRIVEN BY THIS RUN: the prefs re-read, kept changes and cards; the Linux-ABI parks; path_write1's retry; the Trash refusal, its
+cards and the read in pieces (no home on this lane); BUSYREAD (no root); all aarch64; all metal.

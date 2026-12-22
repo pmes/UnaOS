@@ -1,0 +1,7 @@
+# READSIDE4: the [seat] lines of run Z2 at d0557132, cut from its serial log with awk 'index($0,"[seat] ")'. test-zenbook BOOT2: keyed native root unlocked, the login screen.
+[13:37:08Z] [seat] t=1611 d1 u0 k=- s=- o=Sd/-/00/10
+[13:37:08Z] [seat] t=1848 d1 u0 k=K....... s=- o=L0/-/00/00
+[13:37:10Z] [seat] t=3161 d1 u0 k=- s=- o=L0/-/00/00
+[13:37:15Z] [seat] t=8402 d1 u1 k=- s=- o=L0/-/00/01
+[13:37:15Z] [seat] t=8403 d1 u1 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1rv4c43344300001fe7,Da0i,Ra0ive1249eae0003f01en1u11 o=I/n/0n/00
+[13:37:15Z] [seat] after-writes users=1 screen=Login
