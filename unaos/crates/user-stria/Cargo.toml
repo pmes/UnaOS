@@ -55,6 +55,8 @@ vein_ring3 = { path = "../../libs/sys/vein_ring3", default-features = false }
 # demux_core are already linked. font_core: the title cards' faces (DejaVu off the volume; font8x8 when none is staged).
 timeline_core = { path = "../../libs/media/timeline_core", default-features = false, features = ["render"] }
 font_core = { path = "../../libs/text/font_core" }
+# STRIACUT (SR10301): image-sequence files (src/edl/seq.rs sniffs them); already in timeline_core's closure.
+pixel_core = { path = "../../libs/media/pixel_core" }
 
 [features]
 default = ["av1", "h264"]

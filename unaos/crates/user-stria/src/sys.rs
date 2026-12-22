@@ -120,6 +120,31 @@ fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     sys(SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64)
 }
 
+/// The names in the folder at `path` (`PATH_R_LIST`: served inside the caller's own home), folders left out.
+pub fn list_dir(path: &[u8]) -> Result<Vec<alloc::string::String>, i64> {
+    if path.is_empty() || path.len() > PATH_IO_PATH_MAX {
+        return Err(una_abi::EINVAL);
+    }
+    let mut req = [0u8; PATH_IO_HDR_LEN + PATH_IO_PATH_MAX];
+    req[0..2].copy_from_slice(&(path.len() as u16).to_le_bytes());
+    req[2..4].copy_from_slice(&una_abi::PATH_R_LIST.to_le_bytes());
+    req[16..16 + path.len()].copy_from_slice(path);
+    let (mut all, mut buf) = (Vec::new(), alloc::vec![0u8; PATH_IO_MAX]);
+    while all.len() < LIST_MAX {
+        req[8..16].copy_from_slice(&(all.len() as u64).to_le_bytes());
+        match sys(SYS_PATH_READ, req.as_ptr() as u64, (PATH_IO_HDR_LEN + path.len()) as u64, buf.as_mut_ptr() as u64, PATH_IO_MAX as u64) {
+            0 => break,
+            n if n < 0 => return Err(n),
+            n => all.extend_from_slice(&buf[..(n as usize).min(PATH_IO_MAX)]),
+        }
+    }
+    let text = alloc::string::String::from_utf8_lossy(&all);
+    Ok(text.split('\n').filter(|n| !n.is_empty() && !n.ends_with('/')).map(alloc::string::String::from).collect())
+}
+
+/// The most of a listing that is read.
+const LIST_MAX: usize = 1 << 20;
+
 /// How many times one chunk is asked again after a refusal (20, 40, … ms apart: 720 ms at most per chunk).
 const READ_RETRIES: u64 = 8;
 

@@ -135,6 +135,18 @@ impl Scan {
         let Some(mut r) = self.pic.take() else {
             let key = view::thumb_want(&p.st.timeline, l, &|s, k| self.thumbs.get(&(s, k)).map(|e| e.1.as_ref().map(|s| s.width as i64)))?;
             let goal = p.st.timeline.tb.to_ns(key.1);
+            if let Some((n, w, h)) = p.reels.seq(key.0).and_then(|q| Some((timeline_core::seq::file_at(q.facts().first, u64::try_from(key.1).ok()?, q.facts().rate)?, q.w, q.h))) {
+                if budget::room() < (w as usize * h as usize).saturating_mul(12).saturating_add(p.adm.need) {
+                    if idle {
+                        self.keep(key, None);
+                    }
+                    return idle.then_some(false);
+                }
+                let fit = p.st.timeline.source(key.0).map_or(SizePolicy::Letterbox, |s| s.size_policy);
+                let still = p.reels.seq_read(key.0, n, 0).ok().and_then(|(width, height, rgba)| head(&Still { width, height, rgba }, p.prog(), fit));
+                self.keep(key, still);
+                return Some(true);
+            }
             let v = p.reels.get(key.0).and_then(|r| r.video.as_ref()).map(|v| (v.track.width as usize, v.track.height as usize, media::bytes_per_px(&v.track.codec), v.pic_bytes));
             let Some((w, h, per, pic)) = v else {
                 self.keep(key, None); // a title, or a reel with sound alone
@@ -174,7 +186,7 @@ impl Scan {
             return Some(false);
         }
         let fit = p.st.timeline.source(r.key.0).map_or(SizePolicy::Letterbox, |s| s.size_policy);
-        let still = r.last.and_then(|pic| head(&pic, p.prog(), fit));
+        let still = r.last.and_then(|pic| head(&whole(&pic)?, p.prog(), fit));
         self.keep(r.key, still);
         Some(true)
     }
@@ -253,17 +265,22 @@ impl Scan {
 }
 
 /// `pic` as a clip's head (`view::head_size` of the programme) by the reel's size policy.
-fn head(pic: &Pic, prog: (u32, u32), fit: SizePolicy) -> Option<Still> {
+fn head(pic: &Still, prog: (u32, u32), fit: SizePolicy) -> Option<Still> {
     let (tw, th) = view::head_size(prog.0, prog.1)?;
+    let mut c = Canvas::new(tw, th, Order::Rgba);
+    c.blit_policy(pic, 0, 0, tw, th, fit);
+    Some(Still { width: tw, height: th, rgba: c.px })
+}
+
+/// A decoded picture's colours.
+fn whole(pic: &Pic) -> Option<Still> {
     let (width, height) = pic.size();
     let n = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
     let mut rgba = Vec::new();
     rgba.try_reserve_exact(n).ok()?;
     rgba.resize(n, 0);
     pic.rgba_into(&mut rgba);
-    let mut c = Canvas::new(tw, th, Order::Rgba);
-    c.blit_policy(&Still { width, height, rgba }, 0, 0, tw, th, fit);
-    Some(Still { width: tw, height: th, rgba: c.px })
+    Some(Still { width, height, rgba })
 }
 
 /// Source `src`'s sound opened for its waveform within `room` bytes, and the buckets its stated length asks. `Ok(None)`: no

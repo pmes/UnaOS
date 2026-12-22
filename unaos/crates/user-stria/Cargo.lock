@@ -89,6 +89,7 @@ dependencies = [
  "font8x8",
  "font_core",
  "h264_core",
+ "pixel_core",
  "timeline_core",
  "una-abi",
  "vein_ring3",

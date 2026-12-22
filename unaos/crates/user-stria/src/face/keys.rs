@@ -279,6 +279,38 @@ impl Edit {
         self.done(plan, w);
     }
 
+    /// The next rate for the selected clip's image sequence (`seq::rerate`, the ladder both faces step through).
+    fn seqrate(&mut self, w: &str) {
+        use timeline_core::EditError;
+        let ed = &mut self.p.st;
+        let at = ed.playhead;
+        let r = match ed.selected() {
+            None => Err(EditError::NoClip),
+            Some(c) => match (ed.timeline.source(c.src).cloned(), self.p.reels.seq(c.src)) {
+                (None, _) => Err(EditError::NoSource),
+                (Some(s), None) => {
+                    self.f.notes.error = Some(alloc::format!("seqrate: {} is not an image sequence", s.reel));
+                    return;
+                }
+                (Some(s), Some(q)) => match timeline_core::seq::rerate(timeline_core::seq::source_rate(&s), None, q.files(), ed.timeline.tb) {
+                    Ok(Some((rate, dur))) => ed.set_seq_rate(c.src, rate, dur),
+                    Ok(None) => Ok(()),
+                    Err(()) => {
+                        self.f.notes.error = Some(alloc::format!("seqrate: too fine for {}", s.reel));
+                        return;
+                    }
+                },
+            },
+        };
+        let r = Some(r);
+        let plan = perform::verb(&r, ed, at, matches!(r, Some(Ok(()))));
+        match &r {
+            Some(Err(why)) => self.f.notes.error = Some(timeline_core::editor::refusal_note(w, why)),
+            _ => super::notes::acted(&mut self.f.notes, ed, w, true, None),
+        }
+        self.done(plan, w);
+    }
+
     /// The words timeline_core leaves to the platform.
     fn platform(&mut self, p: Plat, w: &str) {
         match p {
@@ -311,6 +343,7 @@ impl Edit {
                     self.f.notes.set(Some(alloc::format!("save: {}", super::name(&self.p.path))));
                 }
             }
+            Plat::SeqRate if w.trim() == "seqrate" => self.seqrate(w),
             Plat::Loop | Plat::SeqRate | Plat::Open | Plat::Document | Plat::Export | Plat::Sequence | Plat::Measure | Plat::Proxy | Plat::Still | Plat::Bin => self.f.notes.error = Some(face::not_here_note(w)),
         }
     }

@@ -5,8 +5,7 @@
 // read at an offset (reader.rs) and demuxed ONCE each (demux_core; a run takes a `Demuxer::share`, one parse), the
 // pictures decoded by the app's ONE codec match (`media::VDec::decode_pic`), the sound by audio_core's container door
 // (`container::open_demuxed` + its own seek, which primes the decoder itself), the title cards drawn by font_core over
-// DejaVu off the volume (the font8x8 grid when none is staged). Image sequences are refused by name in Cut 1 (ring 3
-// has no directory listing). The arithmetic of the index is the host's (handlers/stria nle.rs `Sources`) and the kernel
+// DejaVu off the volume (the font8x8 grid when none is staged). The image sequences are seq.rs's. The arithmetic of the index is the host's (handlers/stria nle.rs `Sources`) and the kernel
 // Player's (vplay.rs `Reels`): whole ticks with 1 µs of slack; a keyframe before `origin + t`.
 
 use alloc::boxed::Box;
@@ -22,6 +21,7 @@ use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle}
 
 use crate::media::{self, Planes, VDec};
 use crate::reader::{seek, table_cost, FileAt, Found, Given};
+use super::seq::Seq;
 use crate::Line;
 
 /// A picture the core holds: the planes behind one `Rc`, so `peeked` / `last` clones never copy them, and the time it is
@@ -111,6 +111,7 @@ pub struct Reel {
 pub struct Reels {
     pub tb: Timebase,
     pub reels: Vec<Reel>,
+    pub seqs: Vec<Seq>,
     pub titles: Option<Titles>,
     pub damaged: Damaged,
 }
@@ -121,7 +122,7 @@ pub struct OpenErr {
     pub say: String,
 }
 
-fn err(reason: String, say: String) -> OpenErr {
+pub(super) fn err(reason: String, say: String) -> OpenErr {
     OpenErr { reason, say }
 }
 
@@ -166,14 +167,15 @@ impl Reels {
     /// by x86's APPFAULT kill or an oom. A stated size is the core's to judge (RENDERGUARD SR1400, `play::guard_probe`);
     /// `media::pic_cost` here is checked (an overflow is `usize::MAX`, over any room).
     pub fn load(tl: &Timeline, dir: &str, given: Option<Given>, room: usize) -> Result<Reels, OpenErr> {
-        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: None, damaged: Damaged::default() };
+        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), seqs: Vec::new(), titles: None, damaged: Damaged::default() };
         let mut files = 0usize; // the reels opened so far, by cost
         for s in &tl.sources {
             if s.title.is_some() {
                 continue; // a title is no file: `title` draws it
             }
             if s.seq_path.is_some() {
-                return Err(err(alloc::format!("sequence-unsupported reel={}", s.reel), alloc::format!("Reel {} is an image sequence: not read in this version.", s.reel)));
+                reels.seqs.extend(Seq::open(s, dir, tl.tb)?);
+                continue;
             }
             let mut codes = alloc::string::String::new(); // each probe's refusal, for the reason line
             let found = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| match crate::sys::stat_size(p.as_bytes()) {
@@ -181,9 +183,9 @@ impl Reels {
                 Err(e) => { codes.push_str(&alloc::format!("{}{}", if codes.is_empty() { "" } else { "," }, e)); false }
             });
             let Some(path) = found else {
-                let d = alloc::format!("{}/{}", dir, s.reel);
-                if crate::sys::stat_size(d.as_bytes()) == Err(una_abi::EISDIR) {
-                    return Err(err(alloc::format!("sequence-unsupported reel={}", s.reel), alloc::format!("Reel {} is an image sequence: not read in this version.", s.reel)));
+                if let Some(q) = Seq::open(s, dir, tl.tb)? {
+                    reels.seqs.push(q);
+                    continue;
                 }
                 return Err(err(alloc::format!("reel-missing reel={} codes={}", s.reel, codes), alloc::format!("No file for reel {} beside the EDL.", s.reel)));
             };
@@ -271,6 +273,32 @@ impl Reels {
     pub fn get(&self, id: SourceId) -> Option<&Reel> {
         self.reels.iter().find(|r| r.id == id)
     }
+    pub fn seq(&self, id: SourceId) -> Option<&Seq> {
+        self.seqs.iter().find(|q| q.id == id)
+    }
+    fn seq_mut(&mut self, id: SourceId) -> Option<&mut Seq> {
+        self.seqs.iter_mut().find(|q| q.id == id)
+    }
+    /// The model's rates and hole policies, and the bytes `spare` the sequences' kept pictures share.
+    pub fn sync(&mut self, tl: &Timeline, spare: usize) {
+        let each = (spare / self.seqs.len().max(1)).min(super::seq::KEPT_BYTES);
+        for q in &mut self.seqs {
+            if let Some(s) = tl.source(q.id) {
+                q.sync(s, tl.tb);
+            }
+            q.cap(each);
+        }
+    }
+    /// The picture reels, as the admission counts them: `(w, h, bytes a pixel its decoder holds, one picture)`. A sequence's
+    /// decoder is a file read whole and its picture made.
+    pub fn pictures(&self) -> Vec<(u32, u32, usize, usize)> {
+        let films = self.reels.iter().filter_map(|r| r.video.as_ref()).map(|v| (v.track.width, v.track.height, media::bytes_per_px(&v.track.codec), v.pic_bytes));
+        films.chain(self.seqs.iter().map(|q| (q.w, q.h, 8, crate::budget::class(q.w as usize * q.h as usize * 4)))).collect()
+    }
+    /// Reel `id`'s picture size.
+    pub fn size(&self, id: SourceId) -> Option<(u32, u32)> {
+        self.seq(id).map(|q| (q.w, q.h)).or_else(|| self.get(id)?.video.as_ref().map(|v| (v.track.width, v.track.height)))
+    }
     fn get_mut(&mut self, id: SourceId) -> Option<&mut Reel> {
         self.reels.iter_mut().find(|r| r.id == id)
     }
@@ -280,6 +308,9 @@ impl Reels {
 // too; the face keeps its stream map and origins. (STRIAHOME's kept copy of this arithmetic is deleted.)
 impl SourceIndex for Reels {
     fn duration(&self, src: SourceId) -> Option<i64> {
+        if let Some(q) = self.seq(src) {
+            return Some(q.ticks());
+        }
         let r = self.get(src)?;
         let tracks: Vec<usize> = [r.video.as_ref().map(|v| v.i), r.audio.as_ref().map(|a| a.i)].into_iter().flatten().collect();
         Some(demux_core::key::whole_ticks(self.tb, demux_core::key::duration_ns(&r.demux, &tracks)?))
@@ -474,6 +505,9 @@ impl Source for Reels {
     type V = VRun;
     type A = ARun;
     fn facts(&self, _tl: &Timeline, src: SourceId) -> Option<Facts> {
+        if let Some(q) = self.seq(src) {
+            return Some(Facts { video: None, audio: None, seq: Some(q.facts()) });
+        }
         let r = self.get(src)?;
         let video = r.video.as_ref().map(|v| VideoFacts { w: v.track.width, h: v.track.height, origin_ns: v.origin, pic_bytes: v.pic_bytes });
         let audio = r.audio.as_ref().map(|a| AudioFacts { rate: a.rate, channels: a.channels, origin_ns: a.origin, preroll: a.preroll });
@@ -521,23 +555,23 @@ impl Source for Reels {
     fn title(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         self.titles().card(text, style, w, h)
     }
-    fn seq_usable(&self, _: SourceId, _: u64) -> bool {
-        false
+    fn seq_usable(&self, src: SourceId, n: u64) -> bool {
+        self.seq(src).is_some_and(|q| !q.skipped(n) && q.exists(n))
     }
-    fn seq_exists(&self, _: SourceId, _: u64) -> bool {
-        false
+    fn seq_exists(&self, src: SourceId, n: u64) -> bool {
+        self.seq(src).is_some_and(|q| q.exists(n))
     }
-    fn seq_skipped(&self, _: SourceId, _: u64) -> bool {
-        false
+    fn seq_skipped(&self, src: SourceId, n: u64) -> bool {
+        self.seq(src).is_some_and(|q| q.skipped(n))
     }
-    fn seq_skip(&mut self, _: SourceId, _: u64, _: &Error) -> bool {
-        false
+    fn seq_skip(&mut self, src: SourceId, n: u64, e: &Error) -> bool {
+        self.seq_mut(src).is_some_and(|q| q.skip(n, e))
     }
-    fn seq_kept(&mut self, _: SourceId, _: u64, _: usize) -> Option<(u32, u32, Vec<u8>)> {
-        None
+    fn seq_kept(&mut self, src: SourceId, n: u64, _: usize) -> Option<(u32, u32, Vec<u8>)> {
+        self.seq_mut(src)?.kept(n)
     }
-    fn seq_read(&mut self, _: SourceId, _: u64, _: usize) -> Result<(u32, u32, Vec<u8>), Error> {
-        Err(Error::Decode(String::from("image sequences are not read in Cut 1")))
+    fn seq_read(&mut self, src: SourceId, n: u64, _: usize) -> Result<(u32, u32, Vec<u8>), Error> {
+        self.seq_mut(src).ok_or(Error::NoSource(src))?.read(n)
     }
     fn event(&mut self, e: Event) {
         match e {

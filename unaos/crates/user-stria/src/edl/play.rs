@@ -256,7 +256,7 @@ impl Player {
         let st = EditorState::open(text, 25).map_err(|e| refuse(alloc::format!("edl-refused ({:?})", e), alloc::format!("edl: {:?}", e)))?;
         let tl: &Timeline = &st.timeline;
         let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
-        let reels = Reels::load(tl, dir, given, room).map_err(|e| refuse(e.reason, e.say))?;
+        let mut reels = Reels::load(tl, dir, given, room).map_err(|e| refuse(e.reason, e.say))?;
         let end = tl.end_playing();
         let (steps, runs, files) = weigh(tl, end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), alloc::format!("schedule: {:?}", e)))?;
         // the programme size: the first scheduled video reel's (the core's rule, render.rs `Renderer::new`)
@@ -264,7 +264,7 @@ impl Player {
             .iter()
             .filter(|s| s.kind == Kind::Video)
             .filter_map(|s| s.src)
-            .find_map(|id| reels.get(id).and_then(|r| r.video.as_ref()).map(|v| (v.track.width, v.track.height)))
+            .find_map(|id| reels.size(id))
             .filter(|&(w, h)| w > 0 && h > 0)
             .unwrap_or(pic);
         let raster = raster_for(prog, pic);
@@ -272,7 +272,7 @@ impl Player {
         // renderer at a 1 x 1 raster with no budget (its `admit` reads every scheduled reel's facts before any buffer;
         // the black frame is 4 bytes), so a crafted size is refused by the core's `Error::Size` before the app's sums.
         guard_probe(tl, end, &reels)?;
-        let vids: Vec<(u32, u32, usize, usize)> = reels.reels.iter().filter_map(|r| r.video.as_ref()).map(|v| (v.track.width, v.track.height, media::bytes_per_px(&v.track.codec), v.pic_bytes)).collect();
+        let vids: Vec<(u32, u32, usize, usize)> = reels.pictures();
         // review B1: checked sums; a sum that would wrap is refused by name
         let Some(sm) = files.and_then(|f| sums(f, &vids, runs, prog, raster)) else {
             return Err(refuse(
@@ -300,6 +300,7 @@ impl Player {
                 r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(render_refusal)?;
             }
         }
+        reels.sync(tl, room.saturating_sub(need));
         let tb = tl.tb;
         let built = played(tl);
         let adm = Admission { need, room, budget_b, runs, raster };
@@ -403,6 +404,7 @@ impl Player {
             return self.go(self.st.playhead);
         }
         self.built = now;
+        self.reels.sync(&self.st.timeline, self.adm.room.saturating_sub(self.adm.need));
         self.end = self.st.timeline.end_playing();
         if let Ok((_, runs, Some(files))) = weigh(&self.st.timeline, self.end, &self.reels) {
             (self.adm.runs, self.parts.files) = (runs, files);
