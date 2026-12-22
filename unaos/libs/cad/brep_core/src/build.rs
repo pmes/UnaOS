@@ -33,6 +33,8 @@ pub(crate) enum Seg2 {
     Oval(Oval2),
     /// CUT-CONE (SR1627): a flat's section of a cone, seen in the flat (conic2.rs); a sketch never holds one.
     Conic(crate::conic2::Conic2),
+    /// CUT-TORUS (SR1721): a flat's section of a torus (torcut.rs).
+    Ring(crate::torcut::Seen),
 }
 
 /// CUT-SLOPE (SR1626): the arc c + x cos t + y sin t, t from `start` over the signed `sweep`; x and y the half-axes as vectors.
@@ -92,6 +94,7 @@ impl Seg2 {
             Seg2::Arc(k) => polar(k.centre, k.radius, k.start),
             Seg2::Oval(k) => k.at(k.start),
             Seg2::Conic(k) => k.at(k.start),
+            Seg2::Ring(k) => k.at(k.start),
         }
     }
     pub(crate) fn end(&self) -> Vec2 {
@@ -100,6 +103,7 @@ impl Seg2 {
             Seg2::Arc(k) => polar(k.centre, k.radius, k.start + k.sweep),
             Seg2::Oval(k) => k.at(k.start + k.sweep),
             Seg2::Conic(k) => k.at(k.start + k.sweep),
+            Seg2::Ring(k) => k.at(k.start + k.sweep),
         }
     }
     fn reversed(&self) -> Seg2 {
@@ -108,6 +112,7 @@ impl Seg2 {
             Seg2::Arc(k) => Seg2::Arc(Arc2 { start: k.start + k.sweep, sweep: -k.sweep, ..*k }),
             Seg2::Oval(k) => Seg2::Oval(Oval2 { start: k.start + k.sweep, sweep: -k.sweep, ..*k }),
             Seg2::Conic(k) => Seg2::Conic(crate::conic2::Conic2 { start: k.start + k.sweep, sweep: -k.sweep, ..*k }),
+            Seg2::Ring(k) => Seg2::Ring(crate::torcut::Seen { start: k.start + k.sweep, sweep: -k.sweep, ..*k }),
         }
     }
     /// The segment's share of the loop's signed area (Green): the chord's shoelace term, plus the circular segment
@@ -120,6 +125,7 @@ impl Seg2 {
             // The unit circle's segment, stretched by the half-axes' area.
             Seg2::Oval(k) => chord + k.x.cross(k.y) * 0.5 * (k.sweep - libm::sin(k.sweep)),
             Seg2::Conic(k) => k.area_term(),
+            Seg2::Ring(k) => k.area_term(),
         }
     }
     /// The image under q -> ((q − o)·ex, (q − o)·ey), with (ex, ey) orthonormal (det ±1).
@@ -137,6 +143,7 @@ impl Seg2 {
                 Seg2::Oval(Oval2 { c: m(k.c), x: v(k.x), y: v(k.y), ..*k })
             }
             Seg2::Conic(k) => Seg2::Conic(k.mapped(o, ex, ey)),
+            Seg2::Ring(k) => Seg2::Ring(k.mapped(o, ex, ey)),
         }
     }
 }
@@ -199,7 +206,7 @@ pub(crate) fn check_loops(loops: &[Vec<Seg2>], tol: Tol) -> Result<(), Refusal> 
                         return Err(Refusal::BadParam("profile arc sweep"));
                     }
                 }
-                Seg2::Oval(_) | Seg2::Conic(_) => return Err(NO_OVAL),
+                Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => return Err(NO_OVAL),
             }
         }
         for i in 0..l.len() {
@@ -231,7 +238,7 @@ fn seg_edge(b: &mut Brep, name: Name, s: &Seg2, pf: &Frame, va: u32, vb: u32) ->
             let (v0, v1) = if fwd { (va, vb) } else { (vb, va) };
             Ok((b.add_edge(name, Curve::Circle { f, r: k.radius }, t0, t1, v0, v1), fwd))
         }
-        Seg2::Oval(_) | Seg2::Conic(_) => Err(NO_OVAL),
+        Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => Err(NO_OVAL),
     }
 }
 
@@ -382,7 +389,7 @@ pub(crate) fn extrude_loops(
                     };
                     (s, k.sweep < 0.0, Some(uv))
                 }
-                Seg2::Oval(_) | Seg2::Conic(_) => return Err(NO_OVAL),
+                Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => return Err(NO_OVAL),
             };
             let f = b.add_face(nm(OP, Role::Side, li, j), surface, reversed, uv, &lp);
             stamp(&mut b, f, OP, &srcs, li, j);
@@ -442,7 +449,7 @@ fn kind(s: &Seg2, tol: Tol) -> Kind {
                 Kind::Torus
             }
         }
-        Seg2::Oval(_) | Seg2::Conic(_) => Kind::Torus, // never: `check_loops` refused it
+        Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => Kind::Torus, // never: `check_loops` refused it
     }
 }
 
@@ -709,7 +716,7 @@ pub(crate) fn revolve_loops(
                     let m = c.start + c.sweep * 0.5;
                     Vec2::new(-libm::sin(m), libm::cos(m)) * if c.sweep > 0.0 { 1.0 } else { -1.0 }
                 }
-                Seg2::Oval(_) | Seg2::Conic(_) => return Err(NO_OVAL),
+                Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => return Err(NO_OVAL),
             };
             let th = alpha * 0.5;
             let n_out = e_rho(th) * tm.y - d3 * tm.x;

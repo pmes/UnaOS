@@ -151,15 +151,26 @@ fn curved(b: &Brep, face: u32, c: Vec3, m: &mut Moments) -> Result<(), Refusal> 
 /// loops' left, the double integral of g is minus the loop integral of (the integral of g over v up to the curve) du. The
 /// inner integral is 4-point Gauss (g has degree <= 3 in v: exact); a line has du = 0; an arc is taken on pieces of at most
 /// pi/4 and a section on `Section::pieces`. A reversed face's loops run the other way round. CUT-CONE (SR1627): on a cone the radius
-/// is r0 + k v and n dA = (e - k z) (r0 + k v) du dv, so g has degree <= 4 in v: still exact.
+/// is r0 + k v and n dA = (e - k z) (r0 + k v) du dv, so g has degree <= 4 in v: still exact. CUT-TORUS (SR1721): on a torus the inner
+/// integral is the 16-point rule's, as a whole torus face's is.
 fn traced(b: &Brep, face: u32, loops: &[Vec<crate::trim::Piece>], c: Vec3, m: &mut Moments) -> Result<(), Refusal> {
     let f = &b.faces[face as usize];
-    let Some(s) = crate::trim::Round::of(&f.surface) else { return Err(Refusal::Unsupported("trimmed curved face")) };
+    let Some(s) = f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv)) else { return Err(Refusal::Unsupported("trimmed curved face")) };
     let (fr, slant) = (s.f, s.slant());
     let sgn = if f.reversed { -1.0 } else { 1.0 };
     // The inner integral starts at the loops' first point, so the figure does not depend on how the uv box was written.
     let from = loops.iter().flatten().next().map_or(0.0, |p| p.va);
     let mut upto = |e: Vec3, v: f64, w: f64| {
+        if s.m > 0.0 {
+            // CUT-TORUS (SR1721): v is an angle: 16 points a piece of at most pi/4, n dA = (e cos v + z sin v) rho m du dv.
+            for (v0, v1) in pieces(from, v, FRAC_PI_4) {
+                for (vi, wi) in nodes16(v0, v1) {
+                    let (cv, sv, r) = (libm::cos(vi), libm::sin(vi), s.at(vi));
+                    m.add(fr.o + e * r + fr.z * (s.m * sv) - c, (e * cv + fr.z * sv) * sgn, -sgn * w * wi * r * s.m);
+                }
+            }
+            return;
+        }
         for (vi, wi) in nodes4(from, v) {
             let r = s.at(vi);
             let x = fr.o + e * r + fr.z * vi - c;

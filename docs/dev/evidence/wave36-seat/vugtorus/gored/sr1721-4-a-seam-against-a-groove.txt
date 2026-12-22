@@ -1,0 +1,12 @@
+unaos/libs/cad/brep_core/src/bool/near.rs
+- if libm::fabs(cf.z.dot(f.z)) > tol.ang {
++ if true {
+
+red: circles_stay_circles, grooves_across_a_rounded_rim, holes_through_a_foot_round
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:385:97:
+called `Result::unwrap()` on an `Err` value: Unsupported("an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first"
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:233:134:
+round 3, groove 0: Unsupported("an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:216:42:
+a hole r 2 at 14, seam 0: Unsupported("an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+reverted

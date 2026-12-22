@@ -17,8 +17,8 @@
 //! sine, SIGNED, times a smooth factor: the root changes sign where the curve turns back, and the curve is smooth through it.
 //!
 //! WHERE IT CROSSES ITSELF. A form whose two zeros meet from outside (a flat as far from the centre as the ring's inner side) makes the
-//! curve a figure of eight: no parameter is smooth there. An arc that keeps clear of the place is as good as any other; one that comes
-//! within [`PINCH`] of it is refused with the figures to stay under or over ([`TorusCut::pinched`]).
+//! curve a figure of eight: no parameter is smooth there. An arc that keeps clear of the place is as good as any other; a cut whose
+//! faces hold the place is refused with the figures to stay under or over ([`TorusCut::crossings`]).
 //!
 //! A round cut whose axis is not parallel has four roots of a quartic at each angle and no such form: refused, `surface::intersect`.
 
@@ -28,13 +28,10 @@ use crate::surface::{Surface, SurfaceKind};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
-use geom_core::{Tol, Vec3};
+use geom_core::{Line, LineRevolution, Tol, Vec2, Vec3, line_revolution};
 
 /// How near its crossing place a self-crossing curve is taken, as a part of the tube's radius: in the cut's depth.
 pub const PINCH: f64 = 1e-3;
-
-/// How near in the parameter an arc must pass the place for [`PINCH`] to refuse it.
-const PASSES: f64 = 0.1;
 
 /// The other surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -389,11 +386,12 @@ impl TorusCut {
         out
     }
 
-    /// WHERE IT CROSSES ITSELF (module doc): the refusal for an arc that comes within [`PINCH`] of the place, its figures the distance of
-    /// the flat from the ring's centre, or of the round cut's nearer or farther side from its axis.
-    pub fn pinched(&self, t0: f64, t1: f64) -> Option<Refusal> {
+    /// WHERE IT CROSSES ITSELF, or comes within [`PINCH`] of it (module doc): the parameters, each with its refusal, whose figures are the
+    /// distance of the flat from the ring's centre, or of the round cut's nearer or farther side from its axis.
+    pub fn crossings(&self) -> Vec<(f64, Refusal)> {
         let k = self.fixed();
         let (mj, mn, slack) = (self.major, self.minor, self.minor * PINCH);
+        let mut out = Vec::new();
         for (i, f) in k.fs[..k.n].iter().enumerate() {
             let gap = libm::fabs(f.c) - f.d;
             // Positive all round but for the place: the other kind is a cut that only grazes the ring.
@@ -401,20 +399,15 @@ impl TorusCut {
                 continue;
             }
             let at = libm::atan2(f.q, f.p) + PI;
-            for t in [self.at_v(at, false), self.at_v(at, true)] {
-                let mid = (t0 + t1) * 0.5;
-                if libm::fabs(near(t, mid) - mid) > libm::fabs(t1 - t0) * 0.5 + PASSES {
-                    continue;
-                }
-                let d = match self.by {
-                    Cutter::Flat(_) => mj * k.k.0 - mn,
-                    Cutter::Round(..) if i == 0 => mj + mn,
-                    Cutter::Round(..) => mj - mn,
-                };
-                return Some(Refusal::CrossesItself { under: (d - slack).max(0.0), over: d + slack });
-            }
+            let d = match self.by {
+                Cutter::Flat(_) => mj * k.k.0 - mn,
+                Cutter::Round(..) if i == 0 => mj + mn,
+                Cutter::Round(..) => mj - mn,
+            };
+            let said = Refusal::CrossesItself { under: (d - slack).max(0.0), over: d + slack };
+            out.extend([(self.at_v(at, false), said.clone()), (self.at_v(at, true), said)]);
         }
-        None
+        out
     }
 
     /// A bound on |dP/dt| over [t0, t1], infinite where the arc runs through a rough place: v moves at most half the run a unit of t, each
@@ -691,5 +684,160 @@ impl On {
         }
         let ts = ts.into_iter().map(|t| t0 + wrap(t - t0)).filter(|t| *t < t1);
         ts.chain([t0, t1]).map(|t| self.v(t)).fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(v), m.1.max(v)))
+    }
+}
+
+/// An arc of a flat's section, from `start` over `sweep`, seen in a frame `f` of that flat: a planar face's boundary (build.rs `Seg2`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Seen {
+    pub c: TorusCut,
+    pub f: Frame,
+    pub start: f64,
+    pub sweep: f64,
+}
+
+impl Seen {
+    fn flat(&self, d: Vec3) -> Vec2 {
+        Vec2::new(d.dot(self.f.x), d.dot(self.f.y))
+    }
+    fn up(&self, q: Vec2) -> Vec3 {
+        self.f.o + self.f.x * q.x + self.f.y * q.y
+    }
+    pub fn at(&self, t: f64) -> Vec2 {
+        self.flat(self.c.point(t) - self.f.o)
+    }
+    /// The way it runs at t.
+    pub fn way(&self, t: f64) -> Vec2 {
+        self.flat(self.c.eval(t).1) * self.sweep.signum()
+    }
+    fn range(&self) -> (f64, f64) {
+        (self.start.min(self.start + self.sweep), self.start.max(self.start + self.sweep))
+    }
+    pub fn dist(&self, q: Vec2) -> f64 {
+        let (t0, t1) = self.range();
+        self.c.arc_dist(t0, t1, self.up(q))
+    }
+    /// About its length: sixteen chords.
+    pub fn len(&self) -> f64 {
+        let at = |i: i32| self.c.point(self.start + self.sweep * i as f64 / 16.0);
+        (0..16).map(|i| at(i).dist(at(i + 1))).sum()
+    }
+    /// Its share of a loop's signed area: half of the integral of q x dq.
+    pub fn area_term(&self) -> f64 {
+        let k = self.c.fixed();
+        let mut a = 0.0;
+        for (t0, t1) in self.c.pieces(self.start, self.start + self.sweep) {
+            for (t, w) in crate::quad::nodes16(t0, t1) {
+                let (p, d) = self.c.eval_at(&k, t);
+                a += w * 0.5 * self.flat(p - self.f.o).cross(self.flat(d));
+            }
+        }
+        a
+    }
+    /// As `Seg2::mapped`.
+    pub fn mapped(&self, o: Vec2, ex: Vec2, ey: Vec2) -> Seen {
+        let v = |e: Vec2| self.f.x * e.x + self.f.y * e.y;
+        Seen { f: Frame { o: self.up(o), x: v(ex), y: v(ey), z: v(ex).cross(v(ey)) }, ..*self }
+    }
+    /// classify.rs `ray_hits` for this arc: where the ray meets the torus (geom_core's `line_revolution`), the ones that lie on the arc.
+    pub fn ray(&self, q: Vec2, d: Vec2, tol: Tol, out: &mut Vec<f64>) -> bool {
+        let ring = self.c.surfaces()[0];
+        let (o, w) = (self.up(q), self.f.x * d.x + self.f.y * d.y);
+        let (Ok(l), Some(rev)) = (Line::new(o, w), ring.revolution()) else { return false };
+        let LineRevolution::Hits(hits) = line_revolution(&l, &rev, tol) else { return false };
+        let (t0, t1) = self.range();
+        let (a, b) = (self.c.point(t0), self.c.point(t1));
+        let mut clean = true;
+        for (s, touch) in hits {
+            if s <= -tol.lin {
+                continue;
+            }
+            let p = o + l.dir * s;
+            let end = p.dist(a) <= tol.lin || p.dist(b) <= tol.lin;
+            let on = end || self.c.arc_dist(t0, t1, p) <= tol.lin;
+            if s <= tol.lin || touch {
+                clean &= !on;
+                continue;
+            }
+            clean &= !end;
+            if on {
+                out.push(s);
+            }
+        }
+        clean
+    }
+}
+
+/// How the section `c` meets the surface `s`, through the curves `c`'s own flat or cylinder and `s` have (lines and circles) against the
+/// ring: the parameters, each `true` where they only touch; `None` where those curves have no closed form against it; `Some(None)` where
+/// `c` lies on `s`.
+pub(crate) fn meets(c: &TorusCut, s: &Surface, tol: Tol) -> Result<Option<Option<Vec<(f64, bool)>>>, Refusal> {
+    use crate::surface::{Intersection, intersect};
+    if (0..9).all(|i| s.distance(c.point(TAU * i as f64 / 9.0)) <= tol.lin) {
+        return Ok(Some(None));
+    }
+    let [ring, by] = c.surfaces();
+    let cs = match (s, intersect(&by, s, tol)) {
+        (Surface::Plane { .. } | Surface::Cylinder { .. }, Ok(Intersection::Curves(cs))) => cs,
+        (Surface::Plane { .. } | Surface::Cylinder { .. }, Ok(Intersection::Empty)) => Vec::new(),
+        _ => return Ok(None),
+    };
+    let k = c.fixed();
+    let mut out = Vec::new();
+    for m in cs {
+        let Some(hits) = pierces(&m, &ring, tol)? else { return Ok(None) };
+        for (t, touch) in hits.into_iter().flatten() {
+            let p = m.point(t);
+            let at = c.param_at(&k, p);
+            if c.eval_at(&k, at).0.dist(p) <= tol.lin {
+                out.push((at, touch));
+            }
+        }
+    }
+    Ok(Some(Some(out)))
+}
+
+/// How a line or a circle meets a torus, answered as [`meets`]: a line by geom_core's `line_revolution`; a circle square to the axis meets
+/// the two circles the ring has at its height; any other circle lies on it or is not answered.
+pub(crate) fn pierces(c: &Curve, s: &Surface, tol: Tol) -> Result<Option<Option<Vec<(f64, bool)>>>, Refusal> {
+    let Surface::Torus { f, major, minor } = *s else { return Ok(None) };
+    match c {
+        Curve::Line { o, dir } => {
+            let rev = s.revolution().ok_or(Refusal::BadRef { what: "a torus with no ring" })?;
+            let LineRevolution::Hits(h) = line_revolution(&Line::new(*o, *dir)?, &rev, tol) else { return Ok(None) };
+            // A ring narrower than its tube: geom_core's also has its inside, which no face has.
+            Ok(Some(Some(h.into_iter().filter(|h| s.distance(*o + *dir * h.0) <= tol.lin).collect())))
+        }
+        Curve::Circle { f: cf, r } => {
+            if (0..9).all(|i| s.distance(c.point(TAU * i as f64 / 9.0)) <= tol.lin) {
+                return Ok(Some(None));
+            }
+            if cf.z.cross(f.z).mag() > tol.ang {
+                return Ok(None);
+            }
+            let z = f.local(cf.o).2;
+            let (cx, cy, _) = cf.local(f.o + f.z * z);
+            let mut out = Vec::new();
+            if libm::fabs(z) < minor + tol.lin {
+                let h = libm::sqrt(((minor - z) * (minor + z)).max(0.0));
+                // Within Tol of the tube's top the two are one, and the circle runs along it.
+                let flat = minor - libm::fabs(z) <= tol.lin;
+                for rho in [major + h, major - h] {
+                    if rho <= tol.lin {
+                        continue;
+                    }
+                    use geom_core::{Circle2, CircleCircle, circle_circle2};
+                    let own = Circle2::new(Vec2::new(0.0, 0.0), *r)?;
+                    let ang = |q: Vec2| libm::atan2(q.y, q.x);
+                    match circle_circle2(&own, &Circle2::new(Vec2::new(cx, cy), rho)?, tol) {
+                        CircleCircle::Two(p, q) => out.extend([(ang(p), flat), (ang(q), flat)]),
+                        CircleCircle::Tangent(p) => out.push((ang(p), true)),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Some(Some(out)))
+        }
+        _ => Ok(None),
     }
 }

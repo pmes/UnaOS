@@ -579,6 +579,8 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
                 Some(brep_core::Curve::ConeCyl(_)) => "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied",
                 // CUT-CONE (SR1627): owed CONIC-MESH.
                 Some(brep_core::Curve::Conic(_)) => "; a flat crosses a cone there (a chamfered corner, a bolt head's crown, a keyway in a chamfered bore): this part can be modelled and exported but not yet studied",
+                // CUT-TORUS (SR1721): owed RING-EDGE-MESH (SR1725).
+                Some(brep_core::Curve::Torus(_)) => "; a cut runs across a rounded edge there (a keyway into a shoulder's round, a hole through a foot's round): this part can be modelled and exported but not yet studied; to study it now, leave that rounding out",
                 _ => "",
             }
         ),

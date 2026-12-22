@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/split.rs
+- Curve::ConeCyl(_) | Curve::Torus(_) => true,
++ Curve::ConeCyl(_) => true,
+
+red: holes_through_a_foot_round
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:216:42:
+a hole r 2 at 12.5, seam 1: Unsupported("oblique cut on a curved face")
+reverted

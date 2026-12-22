@@ -51,7 +51,8 @@ fn base_step(b: &Brep, chord: f64) -> Result<f64, Refusal> {
         if let Curve::Nurbs(_) = e.curve {
             return Err(Refusal::Unsupported("NURBS edge tessellation"));
         }
-        if let Curve::Conic(_) = e.curve {
+        // CUT-TORUS (SR1721): its own pieces too ([`section_nodes`]).
+        if let Curve::Conic(_) | Curve::Torus(_) = e.curve {
             continue;
         }
         if let Some(r) = e.curve.max_radius(e.t0, e.t1) {
@@ -106,6 +107,9 @@ fn coedge_nodes(b: &Brep, es: &[Vec<u32>], ce: u32) -> Vec<u32> {
 /// narrow end, and [`unroll`] halves an inside edge until it is narrower than a step, which it never is beside a wider boundary edge.
 fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec<f64>> {
     let e = &b.edges[ei as usize];
+    if let Curve::Torus(c) = &e.curve {
+        return Some(ring_nodes(b, ei, c, n, step, sag));
+    }
     let cones: Vec<crate::trim::Round> = b
         .coedges
         .iter()
@@ -138,6 +142,39 @@ fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec
         }
     }
     Some(out)
+}
+
+/// CUT-TORUS (SR1721): the same of a section of a torus: `n` even pieces, each halved until its chord leaves the curve by at most `sag` and
+/// no two nodes stand more than a step apart about the axis of either face, nor about the tube.
+fn ring_nodes(b: &Brep, ei: u32, c: &crate::torcut::TorusCut, n: usize, step: f64, sag: f64) -> Vec<f64> {
+    let e = &b.edges[ei as usize];
+    let faces: Vec<crate::trim::Round> = b
+        .coedges
+        .iter()
+        .filter(|x| x.edge == ei)
+        .map(|x| &b.faces[b.loops[x.loop_ as usize].face as usize])
+        .filter_map(|f| f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv)))
+        .collect();
+    let ons: Vec<(f64, crate::torcut::On)> = faces.iter().map(|r| (r.m, c.on(&r.f))).collect();
+    let coarse = |x: f64, y: f64| {
+        let m = c.point((x + y) * 0.5);
+        (c.point(x) + c.point(y)).dist(m * 2.0) > 2.0 * sag
+            || ons.iter().any(|(m, on)| libm::fabs(on.du(x, y)) > step * 0.999 || *m > 0.0 && libm::fabs(on.v(y) - on.v(x)) > step * 0.999)
+    };
+    let mut out = vec![e.t0];
+    for k in 0..n {
+        let at = |k: usize| if k == n { e.t1 } else { e.t0 + (e.t1 - e.t0) * k as f64 / n as f64 };
+        let mut todo = vec![(at(k), at(k + 1), 0)];
+        while let Some((x, y, d)) = todo.pop() {
+            if d < 24 && coarse(x, y) {
+                let m = (x + y) * 0.5;
+                todo.extend([(m, y, d + 1), (x, m, d + 1)]);
+            } else {
+                out.push(y);
+            }
+        }
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -242,6 +279,13 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
                     face_of.push(f.id);
                 }
             }
+            // CUT-TORUS (SR1721): the same of a whole rounding beside a cut that ends on its rim (refused before: its grid has no such node).
+            (s @ Surface::Torus { .. }, Some(uv)) if crate::trim::Round::face(&s, &uv).is_some_and(|r| r.slim(&uv) > tol.lin) && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
+                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord)? {
+                    tris.push(t);
+                    face_of.push(f.id);
+                }
+            }
             (s, Some(uv)) => {
                 let nu = pieces(uv.u1 - uv.u0, step)?;
                 let nv = match s {
@@ -323,11 +367,15 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
     Ok(Tessellation { mesh: Mesh { positions: pos, triangles: tris }, face_of, chord })
 }
 
-/// CUT-CONE (SR1627): whether every boundary node of a whole cone face lies on the uniform grid [`pass`] lays over it.
+/// CUT-CONE (SR1627), CUT-TORUS (SR1721): whether every boundary node of a whole cone or torus face lies on the uniform grid [`pass`] lays over it.
 #[allow(clippy::too_many_arguments)]
 fn on_grid(b: &Brep, fi: u32, s: &Surface, uv: &UvBox, es: &[Vec<u32>], pos: &[Vec3], step: f64, tol: Tol) -> Result<bool, Refusal> {
     let nu = pieces(uv.u1 - uv.u0, step)?;
-    let grid: Vec<Vec3> = (0..=nu).flat_map(|i| [uv.v0, uv.v1].map(|v| s.point(uv.u0 + (uv.u1 - uv.u0) * i as f64 / nu as f64, v))).collect();
+    let mut grid: Vec<Vec3> = (0..=nu).flat_map(|i| [uv.v0, uv.v1].map(|v| s.point(uv.u0 + (uv.u1 - uv.u0) * i as f64 / nu as f64, v))).collect();
+    if let Surface::Torus { .. } = s {
+        let nv = pieces(uv.v1 - uv.v0, step)?;
+        grid.extend((1..nv).flat_map(|j| [uv.u0, uv.u1].map(|u| s.point(u, uv.v0 + (uv.v1 - uv.v0) * j as f64 / nv as f64))));
+    }
     let mut bn: Vec<u32> = b.face_loops(fi).flat_map(|lp| b.loops[lp as usize].coedges.iter()).flat_map(|&ce| es[b.coedges[ce as usize].edge as usize].iter().copied()).collect();
     bn.sort_unstable();
     bn.dedup();
@@ -430,7 +478,9 @@ fn narrow(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>
 #[allow(clippy::too_many_arguments)]
 fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, chord: f64) -> Result<Vec<[u32; 3]>, PassErr> {
     let id = b.faces[fi as usize].id;
-    let (Some(rd), Some(uv)) = (crate::trim::Round::of(s), b.faces[fi as usize].uv) else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
+    let Some((rd, uv)) = b.faces[fi as usize].uv.and_then(|uv| crate::trim::Round::face(s, &uv).map(|r| (r, uv))) else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
+    // The plane's other side: v itself, or on a torus m v (CUT-TORUS SR1721).
+    let tall = if rd.m > 0.0 { rd.m } else { 1.0 };
     let (f, r) = (rd.f, rd.wide(&uv));
     let w = if reversed { -r } else { r };
     // Local nodes: a seam's node stands at two places of the plane.
@@ -442,9 +492,14 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
         for (&ce, p) in b.loops[lp as usize].coedges.iter().zip(&row) {
             let nodes = coedge_nodes(b, es, ce);
             for (k, &n) in nodes[..nodes.len() - 1].iter().enumerate() {
-                let (x, y, z) = f.local(pos[n as usize]);
+                let (x, y, mut z) = f.local(pos[n as usize]);
+                if rd.m > 0.0 {
+                    // A side of the box is straight here to the bit.
+                    z = tall * if p.bow.is_none() && (k == 0 || p.va == p.vb) { p.va } else { rd.v_of(pos[n as usize]) };
+                }
                 let u = match p.bow {
                     _ if k == 0 => p.ua,
+                    None if rd.m > 0.0 && p.ua == p.ub => p.ua,
                     None => {
                         let near = p.ua + (p.ub - p.ua) * k as f64 / (nodes.len() - 1) as f64;
                         let a = libm::atan2(y, x);
@@ -470,7 +525,9 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
         EarFail::Stuck => Refusal::Triangulation { face: id },
     })?;
     let wide = r * step * (1.0 + 1e-9);
-    narrow(&mut tri, &at, &fixed, wide);
+    // On a torus the plane is not squeezed: a triangle is kept short both ways.
+    let deep = if rd.m > 0.0 { rd.m * step * (1.0 + 1e-9) } else { f64::INFINITY };
+    narrow(&mut tri, &at, &fixed, if rd.m > 0.0 { f64::INFINITY } else { wide });
     loop {
         let mut mids: BTreeMap<(u32, u32), u32> = BTreeMap::new();
         let mut out: Vec<[u32; 3]> = Vec::with_capacity(tri.len());
@@ -479,12 +536,12 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
             for k in 0..3 {
                 let (i, j) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
                 let (p, q) = (at[i as usize].1, at[j as usize].1);
-                if fixed.contains(&(i, j)) || libm::fabs(p.x - q.x) <= wide {
+                if fixed.contains(&(i, j)) || libm::fabs(p.x - q.x) <= wide && libm::fabs(p.y - q.y) <= deep {
                     continue;
                 }
                 m[k] = Some(*mids.entry((i, j)).or_insert_with(|| {
                     let c = (p + q) * 0.5;
-                    pos.push(s.point(c.x / w, c.y));
+                    pos.push(s.point(c.x / w, c.y / tall));
                     at.push(((pos.len() - 1) as u32, c));
                     (at.len() - 1) as u32
                 }));

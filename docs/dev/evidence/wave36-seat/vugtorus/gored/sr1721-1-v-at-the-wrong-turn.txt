@@ -1,0 +1,10 @@
+unaos/libs/cad/brep_core/src/section.rs
+- lift: c.lift + TAU * libm::round((s.vm - v) / TAU)
++ lift: c.lift
+
+red: a_flat_as_deep_as_a_groove, holes_through_a_foot_round
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:364:45:
+8.002: NotClosed { edge: Id(9) }
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:112:5:
+a hole r 2 at 14, seam 0: 34310.89503999606 42529.783146401154
+reverted

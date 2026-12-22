@@ -261,22 +261,22 @@ fn where_it_crosses_itself() {
             if c.dist(Vec3::new(d, (100.0 - d * d).sqrt(), 0.0)) > 1e-6 {
                 continue;
             }
-            assert_eq!(c.pinched(lo, hi), None, "{d}");
-            let whole = c.pinched(0.0, TAU);
-            let said = whole.as_ref().and_then(|r| r.sentence()).unwrap_or_default();
+            let all = c.crossings();
+            assert!(all.iter().all(|(t, _)| (0..3).all(|k| !(lo - 0.1..hi + 0.1).contains(&(t + TAU * (k as f64 - 1.0))))), "{d}: {lo} {hi} {all:?}");
+            let said = all[0].1.sentence().unwrap_or_default();
             assert_eq!(said, "the edge of the cut would run where it crosses itself on the rounded edge; keep the flat, or the side of the round cut, less than 5.998 mm or more than 6.002 mm from the middle of the ring that rounds it");
         }
     }
     // The figures are what builds: just under and just over, none is refused.
     for d in [5.998, 6.002] {
         for c in cuts(&ring, &Surface::Plane { f: Frame::new(Vec3::X * d, Vec3::X, Vec3::Y).unwrap() }) {
-            assert_eq!(c.pinched(0.0, TAU), None, "{d}");
+            assert_eq!(c.crossings(), [], "{d}");
         }
     }
     // A groove's own two such places: its near side on the ring's inner side, its far side on the outer.
     for (l, r, near) in [(9.0, 3.0, 6.0), (4.0, 10.0, 6.0), (7.0, 3.0, 10.0)] {
         let by = Surface::Cylinder { f: Frame::new(Vec3::X * l, Vec3::Z, Vec3::Y).unwrap(), r };
-        let got: Vec<_> = cuts(&ring, &by).iter().filter_map(|c| c.pinched(0.0, TAU)).collect();
+        let got: Vec<_> = cuts(&ring, &by).iter().filter_map(|c| c.crossings().pop().map(|x| x.1)).collect();
         assert!(!got.is_empty() && got.iter().all(|r| matches!(r, Refusal::CrossesItself { under, over } if (under - near + 0.002).abs() < 1e-12 && (over - near - 0.002).abs() < 1e-12)), "{l} {r}: {got:?}");
     }
 }

@@ -173,7 +173,10 @@ impl core::fmt::Display for HoleFault {
                     Fault::MultipleSolids { solids } => write!(f, "the hole cuts the body into {solids} pieces, and a body is one piece; move it or make it smaller"),
                     // CONE-CYL (SR1665): what the section of a cone with a round face says itself.
                     Fault::Brep(brep_core::Refusal::Unsupported(why))
-                        if [brep_core::conecyl::THROUGH_TIP, brep_core::conecyl::BREAKS_OUT, brep_core::conecyl::ALONG_SIDE, brep_core::conecyl::TWO_SLOPES, brep_core::boolean::TAPER_NEAR].contains(why) => f.write_str(why),
+                        if [brep_core::conecyl::THROUGH_TIP, brep_core::conecyl::BREAKS_OUT, brep_core::conecyl::ALONG_SIDE, brep_core::conecyl::TWO_SLOPES, brep_core::boolean::TAPER_NEAR,
+                            // CUT-TORUS (SR1721): and what a cut across a rounding says.
+                            brep_core::trim::WHOLE_TUBE, brep_core::trim::ON_AXIS, brep_core::boolean::RING_NEAR].contains(why) => f.write_str(why),
+                    Fault::Brep(r @ brep_core::Refusal::CrossesItself { .. }) => f.write_str(&r.sentence().unwrap_or_default()),
                     _ if sink => write!(
                         f,
                         "the countersink runs into a rounded edge or another face in a way that is not built yet; keep it clear of it, or use a counterbore ({fault:?})"

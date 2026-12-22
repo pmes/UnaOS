@@ -110,7 +110,7 @@ mod near;
 mod regularise;
 mod seam; // SEAM-TURN (SR1652)
 mod split;
-pub use near::{CONE_NEAR, CROSS_NEAR, SLOPE_NEAR, TAPER_NEAR};
+pub use near::{CONE_NEAR, CROSS_NEAR, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
 use near::{clear_of, face_clear, misses};
 use regularise::regularise;
 use split::face_subs;
@@ -330,7 +330,11 @@ enum Meet {
 /// Edge curve x surface in closed form: line / plane, line / cylinder, circle / plane, and circle / cylinder through
 /// `surface::intersect` (the circle read as the cylinder of its own axis).
 fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Refusal> {
+    let told = |m: Option<Option<Vec<(f64, bool)>>>| Ok(m.map_or(Meet::Open, |m| m.map_or(Meet::On, Meet::At)));
     match (c, s) {
+        // CUT-TORUS (SR1721): torcut.rs answers for a rounding, and for an edge on one.
+        (Curve::Torus(k), _) => told(crate::torcut::meets(k, s, tol)?),
+        (_, Surface::Torus { .. }) => told(crate::torcut::pierces(c, s, tol)?),
         // VUGBREPSWAP (SR492): geom_core's `line_plane` (the edge's `dir` is unit, so its `t` is the curve parameter).
         (Curve::Line { o, dir }, Surface::Plane { f }) => {
             Ok(match line_plane(&Line::new(*o, *dir)?, &Plane::from_point_normal(f.o, f.z)?, tol) {
@@ -357,6 +361,9 @@ fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Refusal> {
             })
         }
         (Curve::Circle { f: cf, r }, Surface::Cylinder { .. }) => {
+            if let Some(at) = near::upright(cf, *r, s, tol)? {
+                return Ok(Meet::At(at));
+            }
             if matches!(s, Surface::Cylinder { f, .. } if cf.z.cross(f.z).mag() > tol.ang) {
                 return Ok(Meet::Open);
             }
@@ -472,6 +479,7 @@ fn edge_meets(
     let meet = curve_surface(&e.curve, &face.surface, tol)?;
     if let Meet::Open = meet {
         let why = match (&face.surface, &e.curve) {
+            (_, Curve::Torus(_)) | (Surface::Torus { .. }, _) => near::RING_NEAR, // CUT-TORUS (SR1721)
             (_, Curve::ConeCyl(_)) => TAPER_NEAR,
             (Surface::Cone { .. }, _) => ON_CONE,
             (_, Curve::Ellipse { .. }) => SLOPE_NEAR,
@@ -550,7 +558,7 @@ fn curve_param(c: &Curve, p: Vec3) -> f64 {
 /// The parameter of a point on an edge's curve, in the edge's own range (a circle's angle unwrapped from t0).
 fn edge_param(c: &Curve, t0: f64, p: Vec3) -> f64 {
     match c {
-        Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) => t0 + wrap(curve_param(c, p) - t0),
+        Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) => t0 + wrap(curve_param(c, p) - t0),
         _ => curve_param(c, p),
     }
 }
@@ -830,10 +838,29 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Intersection::Curves(cs) => {
                     let ok = |s: &Surface| matches!(s, Surface::Plane { .. } | Surface::Cylinder { .. });
                     for c in cs {
-                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) = c {
+                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) = c {
                             // CUT-CROSS (SR1562): the far plane of a tilted hole's cutter meets the shaft's endless
                             // cylinder, not the shaft: such a section crosses nothing.
                             if misses(&c, &fbox[0][fa], &fbox[1][fb], tol) {
+                                continue;
+                            }
+                        }
+                        // CUT-TORUS (SR1721): any section of a rounding by a flat or a cylinder (but its own rim, below).
+                        if near::ring_pair(sa, sb) {
+                            let rim = if ok(sa) { is_rim(b, fb, &fedges[1], &c, tol) } else { is_rim(a, fa, &fedges[0], &c, tol) };
+                            if !rim {
+                                if apart() {
+                                    continue;
+                                }
+                                if let Curve::Torus(k) = &c {
+                                    for (t, said) in k.crossings() {
+                                        if in_face(&geo[0][fa], k.point(t), tol)? != Where::Outside && in_face(&geo[1][fb], k.point(t), tol)? != Where::Outside {
+                                            return Err(said);
+                                        }
+                                    }
+                                }
+                                sects.push((fa, fb, c));
+                                met[fa][fb] = true;
                                 continue;
                             }
                         }
@@ -861,10 +888,6 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                             }
                             if apart() {
                                 break;
-                            }
-                            // CUT-TORUS (SR1720): the edge is known; the face it cuts is not built yet.
-                            if let Curve::Torus(_) = c {
-                                return Err(Refusal::NotClosedForm { a: sa.kind(), b: sb.kind() });
                             }
                             // CSINK-TIP (SR1625): a whole ring of a cone face (a countersink deeper than its plate).
                             let ring = |f: &Face, o: &Surface| ok(o) && whole_ring(f, &c, tol);
@@ -966,7 +989,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
         let mut spans: Vec<(f64, f64, u32, u32)> = Vec::new();
         let round = match c {
             Curve::Conic(k) => k.closed(), // a parabola or hyperbola is a line to this step: it runs in and out
-            _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_)),
+            _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_)),
         };
         if round {
             if pts.is_empty() {
@@ -985,7 +1008,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
         let (ida, idb) = (a.faces[fa].id, b.faces[fb].id);
         for (t0, t1, v0, v1) in spans {
             // CUT-CONE (SR1627): near the cone's tip a section turns through next to no angle along its whole length: by length there.
-            let short = if let Curve::Conic(_) = c { t1 - t0 < 1.0 && c.point(t0).dist(c.point(t1)) <= tol.lin } else { t1 - t0 <= param_tol(c, tol) };
+            let short = if let Curve::Conic(_) | Curve::Torus(_) = c { t1 - t0 < 1.0 && c.point(t0).dist(c.point(t1)) <= tol.lin } else { t1 - t0 <= param_tol(c, tol) };
             if short {
                 continue;
             }
@@ -1017,6 +1040,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Curve::Conic(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::CylCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::ConeCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
+                Curve::Torus(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 _ => (t0, t1),
             };

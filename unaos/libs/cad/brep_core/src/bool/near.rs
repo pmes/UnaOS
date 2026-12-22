@@ -30,6 +30,38 @@ pub const CONE_NEAR: &str = "the edge of a flat cut across a cone runs into, or 
 pub const TAPER_NEAR: &str = "the edge where a round hole meets a countersink or a taper runs into, or within the tolerance of, a face of the \
                               other body; that cut is not built yet: move it clear of the edge, or make that cut first";
 
+/// CUT-TORUS (SR1721): the same of an edge on a rounding, or of any edge of one body against a rounding of the other.
+pub const RING_NEAR: &str = "an edge runs into, or within the tolerance of, a rounded edge of the other body, where no exact point is known: \
+                             that cut is not built yet: move it clear of the rounding, or round after the cut";
+
+/// CUT-TORUS (SR1721): whether a face pair is a torus and a flat or a cylinder.
+pub(super) fn ring_pair(a: &Surface, b: &Surface) -> bool {
+    use SurfaceKind::{Cylinder, Plane, Torus};
+    matches!((a.kind(), b.kind()), (Torus, Plane | Cylinder) | (Plane | Cylinder, Torus))
+}
+
+/// CUT-TORUS (SR1721): where a circle standing along a cylinder's axis (a rounding's seam against a groove beside it) meets the cylinder:
+/// on the lines its flat cuts from it. `None` for a circle that stands any other way.
+pub(super) fn upright(cf: &Frame, r: f64, s: &Surface, tol: Tol) -> Result<Option<Vec<(f64, bool)>>, Refusal> {
+    let Surface::Cylinder { f, .. } = s else { return Ok(None) };
+    if libm::fabs(cf.z.dot(f.z)) > tol.ang {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    if let Intersection::Curves(ls) = intersect(&Surface::Plane { f: *cf }, s, tol)? {
+        let one = ls.len() == 1;
+        for l in ls {
+            if let Curve::Line { o, dir } = l {
+                for (p, touch) in line_circle3(o, dir, cf, r, tol)? {
+                    let (x, y, _) = cf.local(p);
+                    out.push((libm::atan2(y, x), touch || one));
+                }
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
 /// A bound on |dP/dt| over [t0, t1]; `None` for a NURBS curve.
 fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
     match c {
