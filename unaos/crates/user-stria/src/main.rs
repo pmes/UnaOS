@@ -57,7 +57,7 @@
 //   `:: STRIA: frame n=<n> pts_ms=<p> late_ms=<l> ::` every 30th picture shown
 //   `:: STRIA: end -> PASS|FAIL|UNSHOWN frames=<n> audio=<ok|gaps|none> drift_ms=<n> film_gap_ms=<n> film_underruns=<n> film_shown=<shown>/<pictures> late_max_ms=<n> dropped=<n> errs=<n> clock=<audio|wall> film_pic_ms=<n>/<frame> film_snd_ms=<n> ::`
 //   (the first 120 bytes after `-> ` are what the kernel's reader keeps: the three judged numbers come before the rest;
-//   <pictures> counts those that did not decode, `errs` too, and any of them is a FAIL, reason `decode`;
+//   <pictures> counts those that did not decode, `errs` too; under the self-test any of them is a FAIL, reason `decode`;
 //   `audio=gaps`: the sound ran with more underruns than the floor allows; UNSHOWN, said by the self-test alone: only the ratio
 //   or the lateness missed, and its ref leg, a decoder with no player around it, took longer per picture than one lasts:
 //   the machine, not the player. film_pic_ms / film_snd_ms: the wall time a picture cost, its pictures' half (read,
@@ -850,7 +850,8 @@ impl Session {
             ("FAIL", Some("no-frame"))
         } else if !self.has_video() && self.audio_frames == 0 {
             ("FAIL", Some("no-sound"))
-        } else if self.errs > 0 {
+        } else if self.errs > 0 && selftest::ARMED.load(core::sync::atomic::Ordering::Relaxed) {
+            // the staged film has no damage; a person's film may, and is judged by its gaps and its count
             ("FAIL", Some("decode"))
         } else if gap > FLOOR_GAP_MS {
             ("FAIL", Some("gap"))
