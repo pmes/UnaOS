@@ -32,5 +32,5 @@ Pins old -> new, calls and bytes only: spans_nocues plain (2, 65,536) -> (3, 45,
 [(2, 65,536), (6, 67,584) x 3] -> [(3, 45,056), (7, 62,976) x 3]; lead's cursor (34, 1,114,112) -> (69, 293,344); spans_heap's bound on a cold
 seek at 1 Mb/s 60 -> 80 calls (worst 50 -> 71). Stria's media_at pins and thumb_core's did not move.
 
-demux_core's public API is unchanged. Kernel wall's unit: 470,314 at 27a27ae8f, 473,533 after SR1680, 481,116 now: code +1,044 for this row
+demux_core's public API is unchanged. Kernel wall's unit: 470,314 at 27a27ae8f, 473,533 after SR1680, 481,107 now: code +1,044 for this row
 (at.rs 8,181 -> 9,105, mkv.rs 29,587 -> 29,707), its test the rest.

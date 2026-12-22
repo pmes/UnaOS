@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched; a JPEG decoded at 1/2, 1/4 or 1/8, the smallest still covering the box; a camera RAW's own preview the same way, developed only when it has none that will do; a phone's HEIC by the small picture stored in it, else tile by tile ([`heif`]) | the head (facts) first, then the file whole, within the caps; of a RAW its preview's bytes only, of a HEIC its boxes and the pictures wanted |
 //! | [`Kind::Film`] | its poster ([`poster::rule`], the first picture of the first [`poster::SAMPLES`] samples) and its length | the container's index and up to that many samples, never the file |
-//! | [`Kind::Page`] | a PDF's first page, whole and as it is, else nothing ([`page`]) | the file whole, within the caps |
+//! | [`Kind::Page`] | a PDF's first page, whole and as it is, else nothing ([`page`]) | the cross-reference and what that page needs, within the caps |
 //! | [`Kind::Sound`] | a waveform strip of [`Caps::windows`] short windows spread over it ([`strip`]), and its length | the index and the windows, never the file |
 //!
 //! Anything refused, over a cap, cancelled or unreadable is [`Thumb::Nothing`]: the card says its words and draws no
@@ -134,7 +134,7 @@ impl Caps {
         let frames = self.max_pixels.saturating_mul(4).saturating_mul(2);
         self.max_file.saturating_mul(2).saturating_add(frames).saturating_add(self.head).saturating_add(self.boxed())
     }
-    /// A document's (SR1642): an image in it takes the thumbnail no further than [`Caps::picture_peak`]; without one, what
+    /// A document's (SR1642; what is read of a larger one, SR1683): an image in it takes the thumbnail no further than [`Caps::picture_peak`]; without one, what
     /// [`Caps::page_beside`] says of a file at its cap.
     pub fn page_peak(&self) -> u64 {
         self.page_beside(self.max_file).max(self.picture_peak())
