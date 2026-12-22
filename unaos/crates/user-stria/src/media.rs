@@ -107,6 +107,31 @@ impl Dst<'_> {
         Some(fr)
     }
 
+    /// Straight RGBA (`w x h`) at its own size, centred over black, a side larger than the rect cropped centred (moved from the
+    /// kernel's vplay.rs `adopt_rows`). What was drawn of it; `None`: nothing to draw.
+    pub fn adopt_rgba(&mut self, rgba: &[u8], w: usize, h: usize) -> Option<(usize, usize)> {
+        let px = rgba.as_chunks::<4>().0;
+        if w == 0 || h == 0 || self.w == 0 || self.h == 0 || px.len() != w * h || self.px.len() < (self.h - 1) * self.stride + self.w {
+            return None;
+        }
+        let (dw, dh) = (w.min(self.w), h.min(self.h));
+        let (ox, oy, sx, sy) = ((self.w - dw) / 2, (self.h - dh) / 2, (w - dw) / 2, (h - dh) / 2);
+        for y in 0..self.h {
+            let row = &mut self.px[y * self.stride..y * self.stride + self.w];
+            if y < oy || y >= oy + dh {
+                row.fill(OPAQUE);
+                continue;
+            }
+            row[..ox].fill(OPAQUE);
+            row[ox + dw..].fill(OPAQUE);
+            let from = (sy + y - oy) * w + sx;
+            for (d, c) in row[ox..ox + dw].iter_mut().zip(&px[from..from + dw]) {
+                *d = OPAQUE | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+            }
+        }
+        Some((dw, dh))
+    }
+
     /// Straight RGBA (`w x h`) letterboxed in, nearest-sampled by the ONE scaler.
     pub fn place_rgba(&mut self, rgba: &[u8], w: usize, h: usize) {
         let src = rgba.as_chunks::<4>().0;

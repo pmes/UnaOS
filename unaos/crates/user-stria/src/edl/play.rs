@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 use timeline_core::editor::EditorState;
 use timeline_core::render::{self, Budget, FrameSink, Options, PcmSink, Renderer, Sound, Video};
 use timeline_core::view::fnv1a;
-use timeline_core::{Kind, Timebase, Timeline};
+use timeline_core::{Kind, SizePolicy, Timebase, Timeline};
 use una_abi::{AUDIO_POS_PLAYED, AUDIO_RATE_MAX, AUDIO_RATE_MIN, AUDIO_WRITE_MAX, EAGAIN, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE};
 
 use super::source::Reels;
@@ -67,6 +67,28 @@ pub fn raster_for(prog: (u32, u32), pic: (u32, u32)) -> Option<(u32, u32)> {
     (pic.0 > 0 && pic.1 > 0 && pic.0 < prog.0 && pic.1 < prog.1).then_some(pic)
 }
 
+/// Does a clip of `tl` ask for its reel's own size?
+fn adopts(tl: &Timeline) -> bool {
+    let own = |c: &timeline_core::Clip| tl.source(c.src).is_some_and(|s| s.size_policy == SizePolicy::Adopt);
+    tl.tracks.iter().filter(|t| t.kind == Kind::Video).any(|t| t.clips.iter().any(own))
+}
+
+/// The raster an edit is played at and its admission sums. The core fits every reel into a caller's raster, `Adopt` as
+/// Letterbox, so an edit with a reel shown at its own size is played at the programme's when `room` holds that; when it does
+/// not, that reel is letterboxed, and the wire says so.
+fn fitted(tl: &Timeline, p: &Parts, runs: usize, pic: (u32, u32), room: usize) -> (Option<(u32, u32)>, Option<Sums>) {
+    let raster = raster_for(p.prog, pic);
+    if raster.is_some() && adopts(tl) {
+        let own = sums(p.files, &p.vids, runs, p.prog, None);
+        let need = own.as_ref().map_or(usize::MAX, |s| s.need);
+        if budget::admit(need, room).is_ok() {
+            return (None, own);
+        }
+        Line::new(b":: STRIA: edl adopt shown=letterbox need_kib=").dec((need / 1024) as i64).put(b" room_kib=").dec((room / 1024) as i64).put(b" ::").wire();
+    }
+    (raster, sums(p.files, &p.vids, runs, p.prog, raster))
+}
+
 /// What the admission counts of `tl` over its open reels: the decode runs at once (R4.3: 4 whenever a mix or a stack is
 /// scheduled, else the video tracks, at most 4), the bytes outside the core (every reel's cost, what the runs hold of the
 /// largest table, the face's own share; `None` on overflow), and the steps.
@@ -97,6 +119,8 @@ struct Parts {
     files: usize,
     vids: Vec<(u32, u32, usize, usize)>,
     prog: (u32, u32),
+    /// The window's picture area.
+    pic: (u32, u32),
 }
 
 /// The open's admission (R2.5, R4.3, R5.1, R5.3 with the measurer's condition 4): what it named and what it found.
@@ -220,6 +244,8 @@ pub struct Player {
     sound_end: bool,
     pub gain: i32,
     parts: Parts,
+    /// The size policy the last picture was drawn by, as the wire last said it.
+    fit_said: SizePolicy,
     /// The export's budget ([`Player::lend`]).
     lent_b: usize,
     /// One picture is owed while paused: a seek, a resize or an edit changed what stands under the playhead.
@@ -269,14 +295,15 @@ impl Player {
             .find_map(|id| reels.size(id))
             .filter(|&(w, h)| w > 0 && h > 0)
             .unwrap_or(pic);
-        let raster = raster_for(prog, pic);
         // RENDERGUARD (SR1400): the sizes and counts the reels state are the CORE's to judge. `guard_probe` builds the
         // renderer at a 1 x 1 raster with no budget (its `admit` reads every scheduled reel's facts before any buffer;
         // the black frame is 4 bytes), so a crafted size is refused by the core's `Error::Size` before the app's sums.
         guard_probe(tl, end, &reels)?;
         let vids: Vec<(u32, u32, usize, usize)> = reels.pictures();
         // review B1: checked sums; a sum that would wrap is refused by name
-        let Some(sm) = files.and_then(|f| sums(f, &vids, runs, prog, raster)) else {
+        let parts = Parts { files: files.unwrap_or(usize::MAX), vids, prog, pic };
+        let (raster, sm) = fitted(tl, &parts, runs, pic, room);
+        let Some(sm) = sm else {
             return Err(refuse(
                 alloc::format!("over-room need_kib=overflow room_kib={}", room / 1024),
                 alloc::format!("The edit needs more memory than can be counted; the room is {} KiB.", room / 1024),
@@ -330,7 +357,8 @@ impl Player {
             finished: None,
             sound_end: false,
             gain: 256,
-            parts: Parts { files: files.unwrap_or(0), vids, prog },
+            parts,
+            fit_said: SizePolicy::Letterbox,
             lent_b: 0,
             still: false,
             rate: 1,
@@ -377,12 +405,13 @@ impl Player {
     /// The window's picture area is `pic` now: the raster follows it when the room admits the change (else the pictures are
     /// scaled as they were), and a still picture is drawn again.
     pub fn resized(&mut self, pic: (u32, u32)) {
-        let raster = raster_for(self.parts.prog, pic);
+        self.parts.pic = pic;
         self.still = true;
+        let (raster, sm) = fitted(&self.st.timeline, &self.parts, self.adm.runs, pic, self.adm.room);
         if raster == self.opt.raster {
             return;
         }
-        let Some(sm) = sums(self.parts.files, &self.parts.vids, self.adm.runs, self.parts.prog, raster) else { return };
+        let Some(sm) = sm else { return };
         if budget::admit(sm.need, self.adm.room).is_err() {
             return;
         }
@@ -411,8 +440,8 @@ impl Player {
         self.end = self.st.timeline.end_playing();
         if let Ok((_, runs, Some(files))) = weigh(&self.st.timeline, self.end, &self.reels) {
             (self.adm.runs, self.parts.files) = (runs, files);
-            if let Some(sm) = sums(files, &self.parts.vids, runs, self.parts.prog, self.opt.raster) {
-                self.adm.need = sm.need;
+            if let (raster, Some(sm)) = fitted(&self.st.timeline, &self.parts, runs, self.parts.pic, self.adm.room) {
+                (self.opt.raster, self.adm.raster, self.adm.need) = (raster, raster, sm.need);
                 self.adm.budget_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack);
             }
         }
@@ -502,7 +531,7 @@ impl Player {
                 return true;
             }
         };
-        let mut sink = WinOut { win, tap: None, shown: false };
+        let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: None, shown: false };
         let v = r.video(&mut self.reels, Some(t), &mut sink);
         let shown = sink.shown;
         self.r = r;
@@ -643,7 +672,7 @@ impl Player {
         self.now_t = self.clock(now);
         self.st.seek(self.now_t);
         let before = self.r.report().dropped;
-        let mut sink = WinOut { win, tap: self.tap.as_mut(), shown: false };
+        let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: self.tap.as_mut(), shown: false };
         let v = self.r.video(&mut self.reels, Some(self.now_t), &mut sink);
         let shown = sink.shown;
         self.dropped += self.r.report().dropped - before;
@@ -728,8 +757,20 @@ impl crate::Play for Player {
 /// The window's sink: the picture fitted into the window's picture rect, its rows presented.
 struct WinOut<'a> {
     win: &'a mut Win,
+    tl: &'a Timeline,
+    said: &'a mut SizePolicy,
     tap: Option<&'a mut Tap>,
     shown: bool,
+}
+
+impl WinOut<'_> {
+    /// The reel tick `at` shows and its size policy: the clip on the highest video track the schedule shows (moved from the
+    /// kernel's vplay.rs `present_policy`, NLESIZEPOLICY).
+    fn policy(&self, at: i64) -> Option<(&str, SizePolicy)> {
+        let (t, c) = timeline_core::schedule::top(self.tl, Kind::Video, at)?;
+        let s = self.tl.source(self.tl.tracks[t].clips[c].src)?;
+        Some((&s.reel, s.size_policy))
+    }
 }
 
 impl FrameSink for WinOut<'_> {
@@ -738,7 +779,26 @@ impl FrameSink for WinOut<'_> {
             t.frames.push((out_t, fnv1a(rgba)));
             t.at_ms.push(crate::sys::now_ms());
         }
-        self.win.dst().place_rgba(rgba, w as usize, h as usize);
+        // a reel shown at its own size is not scaled; Fill and Stretch are the core's, into the programme's picture
+        let (reel, fit) = self.policy(out_t).map_or((String::new(), SizePolicy::Letterbox), |(r, f)| (String::from(r), f));
+        let (w, h, mut dst) = (w as usize, h as usize, self.win.dst());
+        let bx = (dst.w, dst.h);
+        let own = if fit == SizePolicy::Adopt { dst.adopt_rgba(rgba, w, h) } else { None };
+        if own.is_none() {
+            dst.place_rgba(rgba, w, h);
+        }
+        if core::mem::replace(self.said, fit) != fit {
+            let (dw, dh) = own.unwrap_or_else(|| {
+                let r = yuv_core::scale::fit(w.max(1), h.max(1), bx.0.max(1), bx.1.max(1));
+                (r.w, r.h)
+            });
+            let mut l = Line::new(b":: STRIA: edl present fit=");
+            l.put(fit.name().as_bytes()).put(b" reel=").put(reel.as_bytes());
+            for (word, (a, b)) in [(b" frame=" as &[u8], (w, h)), (b" box=", bx), (b" drawn=", (dw, dh))] {
+                l.put(word).dec(a as i64).put(b"x").dec(b as i64);
+            }
+            l.put(b" ::").wire();
+        }
         self.win.present_rows(0, self.win.pic_h());
         self.shown = true;
     }
