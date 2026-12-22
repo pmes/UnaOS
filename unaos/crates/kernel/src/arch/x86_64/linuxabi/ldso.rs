@@ -88,7 +88,7 @@ impl Space for KSpace<'_> {
         use crate::fs::vfs::NodeKind;
         let p = core::str::from_utf8(path).ok()?;
         let full = crate::shell::vfs_path(p);
-        let st = crate::shell::vfs_mount_table().stat(&full).ok()?;
+        let st = super::sys::vfs(|mt| mt.stat(&full)).ok()?;
         if matches!(st.kind, NodeKind::Dir) {
             return None;
         }
@@ -96,11 +96,10 @@ impl Space for KSpace<'_> {
     }
 
     fn read_file(&mut self, f: &Arc<String>, off: u64, buf: &mut [u8]) -> bool {
-        let mt = crate::shell::vfs_mount_table();
         let mut done = 0usize;
         while done < buf.len() {
             let want = (buf.len() - done).min(1 << 20);
-            let Ok(b) = mt.read(f, off + done as u64, want) else { return false };
+            let Ok(b) = super::sys::vfs(|mt| mt.read(f, off + done as u64, want)) else { return false };
             if b.is_empty() || b.len() > want {
                 return false;
             }
@@ -170,8 +169,7 @@ impl Space for KSpace<'_> {
 /// Does the image at `full` (a VFS path) ask for an interpreter? Only those take the loader path; a static-PIE (ET_DYN, no
 /// PT_INTERP) is still refused by `elf.rs`, as before.
 pub fn wants(full: &str) -> bool {
-    let mt = crate::shell::vfs_mount_table();
-    let Ok(head) = mt.read(full, 0, PAGE as usize) else { return false };
+    let Ok(head) = super::sys::vfs(|mt| mt.read(full, 0, PAGE as usize)) else { return false };
     let Ok(eh) = ldso_core::elf::parse(&head, u64::MAX) else { return false };
     eh.phdrs.iter().any(|p| p.ty == ldso_core::elf::PT_INTERP)
 }
