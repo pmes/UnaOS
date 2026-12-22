@@ -108,10 +108,14 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
 /// flat's edge on the shaft): the blend roads take a cylinder face only as its whole uv rectangle.
 pub const FILLET_CUT: &str = "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot";
 
-/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`].
+/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`], but for a rim still whole round (SR1691).
 fn cut_guard(b: &Brep, edges: &[Id]) -> Result<(), Refusal> {
     for &id in edges {
         let Some(ei) = b.edges.iter().position(|e| e.id == id) else { continue };
+        // RIM-AFTER-CUT (SR1691): a rim that is still a whole circle takes its road, which asks how far its wall is whole from there.
+        if matches!(b.edges[ei].curve, Curve::Circle { .. }) && b.edges[ei].v[0] == b.edges[ei].v[1] {
+            continue;
+        }
         for c in b.coedges.iter().filter(|c| c.edge as usize == ei) {
             if crate::trim::is_cut(b, b.loops[c.loop_ as usize].face) {
                 return Err(Refusal::Unsupported(FILLET_CUT));

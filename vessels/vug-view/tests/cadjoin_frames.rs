@@ -9,6 +9,7 @@ mod study_common;
 
 use study_common::*;
 use vugface_core::study;
+use vugface_core::view::{Button, Input};
 
 fn evidence() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/cadjoin")
@@ -48,4 +49,19 @@ fn frames_the_rounds_that_meet() {
     let said = f.status().join(" ");
     assert!(said.contains("two rounded edges meet in a corner there") && said.contains("leave that rounding out"), "{said}");
     println!("{}", shot(&f, "block-top-not-studied", "parts/block-top.vug with a study; x, r"));
+}
+
+/// RIM-AFTER-CUT (SR1691): the ten parts' round handle, its butt rounded after the lanyard hole, seen from the butt.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_rim_after_the_hole() {
+    let mut f = open_at(&part("handle-butt-last"), (960, 640));
+    assert!(f.v.design.journal.faults.is_empty());
+    // Turned and then moved up with the middle button, until the end that was rounded last shows.
+    for (mods, y) in [(0, 420.0), (vugface_core::keys::SHIFT, 170.0)] {
+        f.v.input(&f.m, Input::Press { button: Button::Middle, mods, x: 480.0, y: 320.0 });
+        f.v.input(&f.m, Input::Move { x: 480.0, y });
+        f.v.input(&f.m, Input::Release { x: 480.0, y });
+    }
+    println!("{}", shot(&f, "handle-butt-last", "parts/handle-butt-last.vug, turned and moved with the middle button"));
 }

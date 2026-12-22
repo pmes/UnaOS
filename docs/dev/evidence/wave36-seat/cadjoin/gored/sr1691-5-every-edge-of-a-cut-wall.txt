@@ -1,0 +1,9 @@
+unaos/libs/cad/brep_core/src/fillet/mod.rs
+- if matches!(b.edges[ei].curve, Curve::Circle { .. }) && b.edges[ei].v[0] == b.edges[ei].v[1] {
++ if true {
+
+red: the_refusals_say_what_to_do
+thread 'the_refusals_say_what_to_do' panicked at unaos/libs/cad/brep_core/tests/keyway.rs:189:5:
+assertion `left == right` failed
+  left: Err(NotClosedForm { a: Cylinder, b: Plane })
+ right: Err(Unsupported("fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot"))

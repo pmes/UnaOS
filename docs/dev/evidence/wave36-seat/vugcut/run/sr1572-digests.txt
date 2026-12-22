@@ -108,3 +108,5 @@ wave36-seat/cadjoin/parts/block-top.vug failures 0
   b mass 69683ee248adc75c tess 20f6d6cbce580277
 wave36-seat/cadjoin/parts/l-post.vug failures 0
   b mass e4ec196d611754cd tess 26efa4ae7c889876
+wave36-seat/cadjoin/parts/handle-butt-last.vug failures 0
+  hd mass 5ffa8f6541a4bf02 tess d99e580bd5f016fc

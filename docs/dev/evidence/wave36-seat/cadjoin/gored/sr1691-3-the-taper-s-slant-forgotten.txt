@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/fillet/lathe.rs
+- .map_or(1.0, |r| r.slant())
++ .map_or(1.0, |_| 1.0)
+
+red: a_rim_rounded_after_the_cut_is_the_rim_rounded_before_it
+thread 'a_rim_rounded_after_the_cut_is_the_rim_rounded_before_it' panicked at unaos/libs/cad/brep_core/tests/rim_after_cut.rs:67:68:
+taper hole: 8.561242977525355 8.571937851123733
