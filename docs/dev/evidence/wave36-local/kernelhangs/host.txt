@@ -14,3 +14,37 @@ test the_next_write_lands_once_the_disk_answers ... ok
 test one_unreadable_block_fails_one_write ... FAILED
 test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
 red1 = reopen_writes not called; red2 = no handling of one unreadable block
+
+Added after the review of d6d5d0868.
+== red3: the refused flush after the root record is a failed commit, as at d6d5d0868
+test a_refusing_disk_is_not_a_full_disk ... ok
+test a_refused_flush_after_the_root_is_a_landed_commit ... FAILED
+test the_next_write_lands_once_the_disk_answers ... ok
+test one_unreadable_block_fails_one_write ... ok
+assertion `left == right` failed: the landed commit was not counted
+  left: 0
+ right: 1
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+== green, F1
+test the_next_write_lands_once_the_disk_answers ... ok
+test a_refusing_disk_is_not_a_full_disk ... ok
+test a_refused_flush_after_the_root_is_a_landed_commit ... ok
+test one_unreadable_block_fails_one_write ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+== red4: a closed volume keeps the failed save in RAM
+test a_refusing_disk_is_not_a_full_disk ... ok
+test the_next_write_lands_once_the_disk_answers ... ok
+test a_refused_flush_after_the_root_is_a_landed_commit ... ok
+test a_closed_volume_shows_the_saved_state ... FAILED
+test one_unreadable_block_fails_one_write ... ok
+assertion `left == right` failed: write 2: a save that failed is shown
+  left: [108, 111, 115, 116, 32, 115, 97, 118, 101]
+ right: [99, 111, 109, 109, 105, 116, 116, 101, 100]
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+== green, F8
+test the_next_write_lands_once_the_disk_answers ... ok
+test a_refusing_disk_is_not_a_full_disk ... ok
+test a_refused_flush_after_the_root_is_a_landed_commit ... ok
+test one_unreadable_block_fails_one_write ... ok
+test a_closed_volume_shows_the_saved_state ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s

@@ -14,3 +14,10 @@ nvme CTRL, sdhc CARD, emmc2 CARD, volbind INST, openobj OPEN and REAP, AHCI_LIVE
 KB_PENDING KB_REPORT KB_RAM KB_RAM_MOUNT BIND_OUT WROTE WARM WORST      already masked or try-only
 unafs.rs BIND ROWCACHE                                                 try_lock only
 fat.rs FAT_MUTATION DIR_MUTATION                                       preemption off at each take
+
+Added after the review of d6d5d0868. Storage locks that are still a plain Mutex by declaration:
+smart.rs DISKS; removable.rs (8 statics); exfat.rs CACHE; volbind.rs INST; volumes.rs WITHDRAWN; vfs.rs HOTPLUG;
+install/selfguard.rs CACHE; ptpfs.rs; openobj.rs OPEN and REAP; block.rs AHCI_LIVE_GRANT and NVME_ROOT_GRANT;
+nvme.rs CTRL; ahci.rs PORTS; sdhc.rs and emmc2.rs CARD; unafs.rs KB_PENDING KB_REPORT KB_RAM KB_RAM_MOUNT BIND_OUT
+WROTE WARM. The list is the reviewer's. "already masked or try-only" above is by the takes read, not by the type.
+What each masked hold does: masked-holds.txt.
