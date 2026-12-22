@@ -361,6 +361,10 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
             Ok(plan) => (full, plan),
             Err(e) => {
                 serial_println!("[linuxabi] execve {}: dynamic load failed after reset ({}) — process ends", full, e);
+                let why = if e.contains("(-EIO)") { super::vm::Refuse::Io.sentence() } else if e.contains("(-EAGAIN)") { super::vm::Refuse::Busy.sentence() } else { None };
+                if let Some(t) = why {
+                    super::fd::out_push(t.as_bytes()); // LNXZEROPAGE (SR10336): the program cannot be told any more; the person is
+                }
                 return -ENOEXEC;
             }
         },

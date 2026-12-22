@@ -352,11 +352,30 @@ pub enum Refuse {
     Busy,
     /// LNXZEROPAGE (SR10336): the disk did not give the page's bytes (SIGBUS): nothing was mapped.
     Io,
+    /// The file became shorter while the page was read (SIGBUS): nothing was mapped.
+    Short,
+    /// The mapped file is not there any more (SIGBUS): nothing was mapped.
+    Gone,
 }
 
 impl Refuse {
     fn disk(e: crate::fs::vfs::VfsError) -> Refuse {
-        if crate::fs::vfs::is_busy(&e) { Refuse::Busy } else { Refuse::Io }
+        match e {
+            _ if is_busy(&e) => Refuse::Busy,
+            crate::fs::vfs::VfsError::NoSuchPath => Refuse::Gone,
+            _ => Refuse::Io,
+        }
+    }
+
+    /// Why the program had to end, as its own terminal shows it. `None` = not the disk's or a file's doing.
+    pub(super) fn sentence(self) -> Option<&'static str> {
+        Some(match self {
+            Refuse::Io => "This program was stopped: a file it needs could not be read from the disk.\n",
+            Refuse::Busy => "This program was stopped: the disk stayed busy for too long.\n",
+            Refuse::Short => "This program was stopped: a file it was using became shorter.\n",
+            Refuse::Gone => "This program was stopped: a file it was using is no longer there.\n",
+            _ => return None,
+        })
     }
 }
 
@@ -461,7 +480,7 @@ impl AddrSpace {
                     }
                     r => {
                         free_frame(f);
-                        return Err(r.err().map_or(Refuse::Io, Refuse::disk));
+                        return Err(r.err().map_or(Refuse::Short, Refuse::disk));
                     }
                 }
             }
@@ -482,7 +501,7 @@ impl AddrSpace {
             Ok(x) => Some(x),
             Err(r) => {
                 match r {
-                    Refuse::Io => self.vm.disk.set(-EIO),
+                    Refuse::Io | Refuse::Short | Refuse::Gone => self.vm.disk.set(-EIO),
                     Refuse::Busy => self.vm.disk.set(-EAGAIN),
                     _ => {}
                 }
@@ -687,17 +706,19 @@ pub fn fault(cr2: u64, err: u64) -> bool {
     drop(w);
     crate::arch::sched::kill_check_current(); // a program being ended goes here, with nothing held
     if let Some(info) = super::proc::cur_info() {
-        disk_gone(info.pid, cr2, err, "the disk stayed busy");
+        disk_gone(info.pid, cr2, err, Refuse::Busy);
     }
     false
 }
 
-/// LNXZEROPAGE (SR10336): the program ends by SIGBUS because its page could not be read: said on the wire and to the person.
-fn disk_gone(pid: u32, cr2: u64, err: u64, why: &str) {
+/// LNXZEROPAGE (SR10336): the program ends by SIGBUS because the file did not give its page: said on the wire and to the person.
+fn disk_gone(pid: u32, cr2: u64, err: u64, why: Refuse) {
     FAULT_SIG.store(((pid as u64) << 8) | 7, Ordering::Release);
     super::filewait::ENDED.fetch_add(1, Ordering::Relaxed);
-    serial_println!("[linuxabi] fault va={:#x} err={:#x} -> disk (SIGBUS: {}; no page was mapped)", cr2, err, why);
-    super::fd::out_push(b"This program was stopped: part of it could not be read from the disk.\n");
+    serial_println!("[linuxabi] fault va={:#x} err={:#x} -> disk (SIGBUS: {:?}; no page was mapped)", cr2, err, why);
+    if let Some(t) = why.sentence() {
+        super::fd::out_push(t.as_bytes());
+    }
 }
 
 /// One ask about a ring-3 page fault: `Answer(true)` = resolved (or retry: another thread of the process holds its lock),
@@ -739,8 +760,8 @@ fn ask(cr2: u64, err: u64) -> Ask {
         }
         Err(Refuse::Busy) => Ask::Busy,
         Err(r) => {
-            if r == Refuse::Io {
-                disk_gone(info.pid, cr2, err, "the page could not be read");
+            if r.sentence().is_some() {
+                disk_gone(info.pid, cr2, err, r);
             } else if r == Refuse::Bus {
                 FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
                 serial_println!("[linuxabi] fault va={:#x} err={:#x} -> Bus (SIGBUS: file page past EOF)", cr2, err);
