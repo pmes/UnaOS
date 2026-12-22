@@ -13,8 +13,11 @@
 //! this function only, and the function exists under `witness` only: a shipping kernel has no such code. Not covered here: pixels behind translucent edges, a Log Out (`[elessar] exit cause=logout`
 //! is `tests elessar-login`'s), metal.
 //!
-//! `tests elessar-login` (x86, `loginst`): a person signs in at the screen, the program starts, three cards and an unshown post
-//! are on their way, Log Out; nothing of it is left (no layer, no holder, no post), and the next session shows none of it.
+//! `tests elessar-login` (x86, `loginst`), two accounts. `slow`: a right password given up on, then another person's wrong one:
+//! nobody is signed in. Then one person signs in, the program starts, three cards and an unshown post are on their way, a dialog
+//! is up, a screenshot is being written, Log Out; nothing of it is left (no layer, no holder, no post, no dialog), the
+//! screenshot's post is still theirs (`shot`), and the other person's session shows none of it (`kept`: one post is filed as if
+//! it had crossed). `stored`: a post's own "Open" reads as whoever is logged in, and as nobody when nobody is.
 
 /// The fixtures that start a program wait for `/apps`: on a lane with a card in the reader the root pass settles on "none"
 /// before the stick is there. Then for `tests pathauth`, whose own sessions would end the one these run in.
@@ -359,8 +362,10 @@ pub fn elessar_selftest() {
 #[cfg(all(feature = "witness", feature = "loginst", target_arch = "x86_64"))]
 pub fn login_selftest() {
     use crate::video::{crystal::login, postbox as pb, wm::layers, wmcap};
-    const NAME: &[u8] = b"una";
-    const PW: &[u8] = b"correct-horse";
+    use crate::video::{dialog, facet, prtscr};
+    // The first session is another person's; the second is the lane's own account's, and stays open.
+    const A: (&[u8], &[u8]) = (b"elother", b"elother-pw");
+    const B: (&[u8], &[u8]) = (b"una", b"correct-horse");
     apps_wait();
     let until = |bound: u64, f: &mut dyn FnMut() -> bool| -> bool {
         let t0 = crate::arch::ms();
@@ -377,25 +382,73 @@ pub fn login_selftest() {
     let running = || crate::video::desktopbuild::built() && wmcap::session_open() && wmcap::ready() && wmcap::life().0;
     let post = |t: &[u8]| pb::post_full(b"ellogin", t, b"the first session's", b"", pb::ACT_NONE, b"");
     let mine = || pb::journal().v.iter().filter(|p| p.app() == b"ellogin").count();
+    // A stored "Open" of `path`, run by its own service pass: why the viewer refused it ("" = it opened).
+    let open = |path: &str| {
+        *facet::LAST_WHY.lock() = None;
+        let _ = pb::post_full(b"elstored", b"Stored", b"an open", b"Open", pb::ACT_OPEN_FILE, path.as_bytes());
+        let seq = || pb::journal().v.iter().filter(|p| p.app() == b"elstored").map(|p| p.seq).last();
+        let _ = until(5_000, &mut || seq().is_some()) && seq().is_some_and(pb::act) && until(20_000, &mut || {
+            facet::service();
+            facet::LAST_WHY.lock().is_some()
+        });
+        facet::LAST_WHY.lock().clone()
+    };
     pb::strays(true);
+    let _ = crate::fs::users::delete_user(A.0); // a run that did not come to its end
+    let made = crate::fs::users::create_user(A.0, A.1).is_ok();
     login::reopen_after_logout();
-    let first = login::sign_in(NAME, PW);
+    let slow = login::late::leg(B.0, B.1, A.0, b"not-theirs");
+    let first = made && login::sign_in(A.0, A.1);
     let start = first && until(90_000, &mut || running());
     let cards = start && [b"One", b"Two", b"Thr", b"Fou"].iter().all(|t| post(&t[..])) && until(5_000, &mut || mine() == 4 && layers::open_rows() == 3);
+    // Theirs to read, and no picture: any reason but the permission's.
+    // Their home is `/home/elother`, or on a FAT lane on the accounts' own volume.
+    let mt = crate::shell::vfs_mount_table();
+    let homes = mt.prefixes().into_iter().filter(|p| *p != "/").map(|p| alloc::format!("{}/HOME/elother", p));
+    let home = core::iter::once(crate::fs::trash::home_base()).chain(homes).find(|h| mt.stat(h).is_ok()).unwrap_or_default();
+    let file = alloc::format!("{}/ELSTORED.PNG", home);
+    let put = !home.is_empty() && mt.put_file(&file, b"no picture", crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();
+    drop(mt);
+    let own = open(&file);
+    let who = pb::person();
+    let asked = dialog::notice(b"Storage read-only", b"of the first session");
+    dialog::open_now();
+    let asked = asked && dialog::is_up();
+    prtscr::request();
+    let shooting = until(30_000, &mut || prtscr::capturing());
     let late = post(b"Late"); // in the queue as the session closes
     let (epoch, _) = wmcap::epochs();
     login::reopen_after_logout();
     let (rows, posts, waiting) = (layers::open_rows(), mine(), pb::queued());
+    let dialogs = asked && !dialog::is_up() && !dialog::pending(b"Storage read-only");
+    let nobody = crate::fs::pathauth::at_glass().is_err();
     let out = rows == 0 && wmcap::holder().is_none() && posts == 0 && waiting == 0 && !wmcap::session_open() && login::is_open();
     let order = wmcap::epochs().1 == epoch && wmcap::epochs().0 != epoch; // ended while its session was still open
-    let second = login::sign_in(NAME, PW);
+    // The capture went on without its session: its post is still the person's who pressed.
+    let mut whose = None;
+    let shot = shooting && until(90_000, &mut || {
+        whose = pb::waiting_for(b"Screenshot saved");
+        whose.is_some()
+    }) && whose == Some(who) && who != 0;
+    pb::fixture_crossed(who, b"ellogin", b"Crossed");
+    let second = login::sign_in(B.0, B.1);
     let again = second && until(90_000, &mut || running()) && wmcap::life().1 == 1;
     let kept = until(3_000, &mut || mine() != 0 || layers::open_rows() != 0);
+    let others = open(&file);
+    let denied = |r: &Option<alloc::string::String>| r.as_deref() == Some("vfs-eacces");
+    let stored = put && own.is_some() && !denied(&own) && nobody && denied(&others);
+    facet::close();
     pb::strays(false);
     let w = |b: bool| if b { "ok" } else { "fail" };
-    let pass = first && start && cards && late && out && order && second && again && !kept;
+    let pass = slow == "ok" && first && start && cards && late && out && order && dialogs && shot && second && again && !kept && stored;
     serial_println!(
-        ":: ELESSAR-LOGIN: login={} start={} cards={} logout={} order={} relogin={} restart={} kept={} -> {} :: rows={} posts={} waiting={}",
-        w(first), w(start), w(cards), w(out), w(order), w(second), w(again), kept as u8, if pass { "PASS" } else { "FAIL" }, rows, posts, waiting
+        ":: ELESSAR-LOGIN: slow={} login={} start={} cards={} logout={} order={} dialogs={} shot={} relogin={} restart={} kept={} stored={} -> {} :: rows={} posts={} waiting={} shot_of={:?}/{} opens={:?}/{:?}",
+        slow, w(first), w(start), w(cards), w(out), w(order), w(dialogs), w(shot), w(second), w(again), kept as u8, w(stored), if pass { "PASS" } else { "FAIL" },
+        rows, posts, waiting, whose, who, own, others
     );
+    let gone = crate::fs::users::delete_user(A.0).is_ok();
+    serial_println!("[elessar] test account elother deleted={}", gone as u8);
+    // The dock's fixtures, on a desktop: before a login they have none (`dock::no_desktop`).
+    crate::video::dock::dockgone_selftest();
+    crate::video::dock::dockrun_selftest();
 }
