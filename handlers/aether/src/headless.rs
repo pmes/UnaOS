@@ -112,9 +112,8 @@ pub async fn render_headless_with(
     for px in rgba.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
-    let img = image::RgbaImage::from_raw(w, h, rgba)
-        .ok_or_else(|| anyhow::anyhow!("surface size mismatch: {}x{}", w, h))?;
-    img.save(out)?;
+    let png = pixel_core::png::encode::encode_rgba(w, h, &rgba).map_err(|e| anyhow::anyhow!("the {w}x{h} surface as a PNG: {e:?}"))?;
+    std::fs::write(out, png)?;
 
     let snapshot = crate::ledger::snapshot();
     snapshot.dump_to_file(ledger_path)?;

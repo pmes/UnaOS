@@ -4,11 +4,12 @@
 //! (or sequence header) matrix.
 
 use crate::cdf::CdfContext;
-use crate::decode::{Dec, FrameState, ToolStats};
+use crate::decode::{Dec, FrameState, Plane, ToolStats};
 use crate::obu::*;
 use crate::refs::{RefFrame, RefStore};
 use crate::tables::*;
 use crate::{Error, Result};
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -105,7 +106,8 @@ impl Decoder {
     }
 
     /// Decode every OBU in `data`; returns the shown frames in output order. With
-    /// `first_only` it stops after the first shown frame.
+    /// `first_only` it stops after the first shown frame and keeps nothing of it for frames after (a still's decoder is
+    /// done with then).
     pub fn decode(&mut self, data: &[u8], first_only: bool) -> Result<Vec<Planes>> {
         let obus = split_obus(data)?;
         let mut out = Vec::new();
@@ -155,7 +157,7 @@ impl Decoder {
                             return Err(Error::Invalid("missing tile group"));
                         }
                     }
-                    if let Some(p) = self.decode_frame(&s, &hdr, &groups)? {
+                    if let Some(p) = self.decode_frame(&s, &hdr, &groups, first_only && hdr.show_frame)? {
                         out.push(p);
                         if first_only {
                             return Ok(out);
@@ -190,11 +192,12 @@ impl Decoder {
         fh.render_width = f.render_width;
         fh.render_height = f.render_height;
         fh.order_hint = f.order_hint;
-        Ok(output_planes(seq, &fh, &f.planes, ToolStats::default(), self.filters))
+        Ok(output_planes(seq, &fh, Cow::Borrowed(&f.planes), ToolStats::default(), self.filters))
     }
 
-    /// Decode one frame (header already parsed) from its tile groups; returns the output if shown.
-    fn decode_frame(&mut self, seq: &SequenceHeader, hdr: &FrameHeader, groups: &[&[u8]]) -> Result<Option<Planes>> {
+    /// Decode one frame (header already parsed) from its tile groups; returns the output if shown. The `last` one wanted is
+    /// not kept to predict from (AVIF-SPEED SR1703).
+    fn decode_frame(&mut self, seq: &SequenceHeader, hdr: &FrameHeader, groups: &[&[u8]], last: bool) -> Result<Option<Planes>> {
         let mut fs = FrameState::new(seq, hdr);
         // the frame CDFs: init_non_coeff_cdfs + init_coeff_cdfs, or load_cdfs(prev)
         let frame_cdf = match hdr.prev_frame {
@@ -228,8 +231,12 @@ impl Decoder {
         }
         // frame_end_update_cdf (§7.4)
         let final_cdf = if !hdr.disable_frame_end_update_cdf { saved_cdf.unwrap_or(frame_cdf) } else { frame_cdf };
+        fs.palette_colors = [Vec::new(), Vec::new()]; // read by the blocks beside, all decoded: 32 bytes a 4 x 4 (SR1703)
         // decode_frame_wrapup (§7.4): post filters
         let lr = postfilter(hdr, &mut fs, self.filters);
+        if last {
+            return Ok(Some(output_planes(seq, hdr, Cow::Owned(lr), fs.stats, self.filters)));
+        }
         // motion field motion vector storage (§7.19)
         let n = fs.mi_rows * fs.mi_cols;
         let mut mf_ref_frames = vec![NONE as i8; n];
@@ -255,7 +262,7 @@ impl Decoder {
         }
         let cc = &seq.color_config;
         let stats = fs.stats.clone();
-        let out = if hdr.show_frame { Some(output_planes(seq, hdr, &lr, stats, self.filters)) } else { None };
+        let out = if hdr.show_frame { Some(output_planes(seq, hdr, Cow::Borrowed(&lr), stats, self.filters)) } else { None };
         // reference frame update process (§7.20)
         if hdr.refresh_frame_flags != 0 {
             let rf = Arc::new(RefFrame {
@@ -358,42 +365,55 @@ impl StreamDecoder {
     }
 }
 
-/// decode_frame_wrapup (§7.4) steps 1–5: deblock → CDEF → superres upscaling → loop restoration.
-fn postfilter(hdr: &FrameHeader, fs: &mut FrameState, filters: Filters) -> [crate::decode::Plane; 3] {
+/// decode_frame_wrapup (§7.4) steps 1–5: deblock → CDEF → superres upscaling → loop restoration. AVIF-SPEED (SR1703):
+/// each step takes the planes the one before it is done with; `fs` keeps none.
+fn postfilter(hdr: &FrameHeader, fs: &mut FrameState, filters: Filters) -> [Plane; 3] {
     if filters.deblock && (hdr.loop_filter_level[0] != 0 || hdr.loop_filter_level[1] != 0) {
         crate::loopfilter::loop_filter_frame(fs, hdr);
     }
-    let cdef_planes = if filters.cdef {
-        crate::cdef::cdef_frame(fs, hdr)
-    } else {
-        [fs.planes[0].clone(), fs.planes[1].clone(), fs.planes[2].clone()]
-    };
-    let up_cdef = crate::superres::upscale(fs, hdr, &cdef_planes);
-    if filters.restoration && hdr.uses_lr {
-        let up_cur = crate::superres::upscale(fs, hdr, &fs.planes);
-        crate::restoration::lr_frame(fs, hdr, &up_cur, &up_cdef)
-    } else {
-        up_cdef
+    let up = |fs: &FrameState, p: [Plane; 3]| if hdr.use_superres { crate::superres::upscale(fs, hdr, &p) } else { p };
+    let restores = filters.restoration && hdr.uses_lr;
+    let cdef_planes = filters.cdef.then(|| crate::cdef::cdef_frame(fs, hdr));
+    let cur = core::mem::replace(&mut fs.planes, core::array::from_fn(|_| Plane::new(0, 0)));
+    match cdef_planes {
+        Some(c) if restores => crate::restoration::lr_frame(fs, hdr, &up(fs, cur), &up(fs, c)),
+        Some(c) => {
+            drop(cur);
+            up(fs, c)
+        }
+        None => {
+            let cur = up(fs, cur);
+            if restores { crate::restoration::lr_frame(fs, hdr, &cur, &cur) } else { cur }
+        }
     }
 }
 
-/// The output process (§7.18): crop the planes to UpscaledWidth x FrameHeight.
-fn output_planes(seq: &SequenceHeader, hdr: &FrameHeader, lr: &[crate::decode::Plane; 3], stats: ToolStats, filters: Filters) -> Planes {
+/// The output process (§7.18): crop the planes to UpscaledWidth x FrameHeight, in their own memory when they are given up.
+fn output_planes(seq: &SequenceHeader, hdr: &FrameHeader, lr: Cow<[Plane; 3]>, stats: ToolStats, filters: Filters) -> Planes {
     let cc = &seq.color_config;
     let w = hdr.upscaled_width;
     let h = hdr.frame_height;
     let (ssx, ssy) = (cc.subsampling_x, cc.subsampling_y);
-    let crop = |p: &crate::decode::Plane, pw: u32, ph: u32| -> Vec<u16> {
-        let mut v = Vec::with_capacity((pw * ph) as usize);
-        for y in 0..ph as usize {
-            v.extend_from_slice(&p.data[y * p.stride..y * p.stride + pw as usize]);
-        }
-        v
+    let size = |i: usize| match i {
+        0 => (w as usize, h as usize),
+        _ if cc.mono_chrome => (0, 0),
+        _ => (((w + ssx) >> ssx) as usize, ((h + ssy) >> ssy) as usize),
     };
-    let (cw, ch) = ((w + ssx) >> ssx, (h + ssy) >> ssy);
-    let mut y = crop(&lr[0], w, h);
-    let mut u = if cc.mono_chrome { Vec::new() } else { crop(&lr[1], cw, ch) };
-    let mut v = if cc.mono_chrome { Vec::new() } else { crop(&lr[2], cw, ch) };
+    let mut i = 0..3;
+    let [mut y, mut u, mut v] = match lr {
+        Cow::Borrowed(p) => core::array::from_fn(|i| {
+            let (pw, ph) = size(i);
+            let mut v = Vec::with_capacity(pw * ph);
+            (0..ph).for_each(|y| v.extend_from_slice(&p[i].data[y * p[i].stride..][..pw]));
+            v
+        }),
+        Cow::Owned(p) => p.map(|mut p| {
+            let (pw, ph) = size(i.next().unwrap_or(0));
+            (1..ph).for_each(|y| p.data.copy_within(y * p.stride..y * p.stride + pw, y * pw));
+            p.data.truncate(pw * ph);
+            p.data
+        }),
+    };
     let mut stats = stats;
     if seq.film_grain_params_present && hdr.film_grain.apply_grain && filters.film_grain {
         crate::filmgrain::apply(&hdr.film_grain, cc.bit_depth, cc.mono_chrome, ssx, ssy, cc.matrix_coefficients, w as usize, h as usize, &mut y, &mut u, &mut v);

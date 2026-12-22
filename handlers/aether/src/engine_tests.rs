@@ -457,11 +457,11 @@ mod tests {
             None, Some(&fixture), &out, &ledger_path,
         ).await.unwrap();
 
-        let img = image::open(&out).unwrap().to_rgba8();
+        let img = crate::images::decode_raster(&std::fs::read(&out).unwrap()).unwrap();
         assert_eq!((img.width(), img.height()), (w, h));
-        let first = *img.get_pixel(0, 0);
+        let first = img.get_pixel(0, 0);
         assert!(
-            img.pixels().any(|p| *p != first),
+            img.enumerate_pixels().any(|(_, _, p)| p != first),
             "rendered PNG must not be a single flat color"
         );
         let ledger_text = std::fs::read_to_string(&ledger_path).unwrap();
@@ -590,11 +590,11 @@ mod tests {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##;
         let img = crate::images::decode_svg(svg).expect("svg must decode");
         assert_eq!((img.width(), img.height()), (10, 10));
-        assert_eq!(img.get_pixel(5, 5).0, [255, 0, 0, 255]);
+        assert_eq!(img.get_pixel(5, 5), [255, 0, 0, 255]);
 
         let uri = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='%2300ff00'/></svg>";
         let img = crate::images::get(uri).expect("plain svg data uri must decode");
-        assert_eq!(img.get_pixel(1, 1).0, [0, 255, 0, 255]);
+        assert_eq!(img.get_pixel(1, 1), [0, 255, 0, 255]);
     }
 
     /// AETHERHOVER (SR67): a render with no pointer matches no `:hover` (and `:focus` never matches);
@@ -2028,15 +2028,8 @@ mod tests {
     fn test_image_decode_channel_order_matches_across_formats() {
         use base64::Engine as _;
         let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
-        let blue = image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 255, 255]));
-
-        let mut png = std::io::Cursor::new(Vec::new());
-        blue.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        let mut jpg = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(blue.clone())
-            .to_rgb8()
-            .write_to(&mut jpg, image::ImageFormat::Jpeg)
-            .unwrap();
+        let png = crate::images::raster::png(8, 8, |_, _| [0, 0, 255, 255]);
+        let jpg = jpegenc_core::encode(8, 8, &[0, 0, 255, 255].repeat(64), &jpegenc_core::Options::new(75, jpegenc_core::Chroma::Half)).unwrap();
         let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>\
                     <rect width='8' height='8' fill='#0000ff'/></svg>";
 
@@ -2046,8 +2039,8 @@ mod tests {
                <img id="j" style="width:20px;height:20px" src="data:image/jpeg;base64,{}">
                <img id="s" style="width:20px;height:20px" src="data:image/svg+xml;base64,{}">
                </body></html>"#,
-            b64(png.get_ref()),
-            b64(jpg.get_ref()),
+            b64(&png),
+            b64(&jpg),
             b64(svg),
         );
         let mut tree = layout::compute_layout(&dom::parse_html(&html));
@@ -2079,12 +2072,10 @@ mod tests {
     #[test]
     fn test_paint_translates_with_scroll() {
         use base64::Engine as _;
-        let blue = image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 255, 255]));
-        let mut png = std::io::Cursor::new(Vec::new());
-        blue.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = crate::images::raster::png(8, 8, |_, _| [0, 0, 255, 255]);
         let src = format!(
             "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(png.get_ref())
+            base64::engine::general_purpose::STANDARD.encode(&png)
         );
         let html = format!(
             r#"<html><body style="margin:0">
@@ -4246,10 +4237,8 @@ mod tests {
     #[test]
     fn image_input_paints_src() {
         use base64::Engine as _;
-        let blue = image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 255, 255]));
-        let mut png = std::io::Cursor::new(Vec::new());
-        blue.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        let src = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.get_ref()));
+        let png = crate::images::raster::png(8, 8, |_, _| [0, 0, 255, 255]);
+        let src = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
         let html = format!(
             r#"<!doctype html><html><body>
             <div><input type="image" id="n" src="{src}"></div>
@@ -18263,9 +18252,8 @@ hello!</pre>
     /// A 3x2 PNG as a data: URL.
     fn img_load_png_3x2() -> String {
         use base64::Engine as _;
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 0, 255, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+        let png = crate::images::raster::png(3, 2, |_, _| [0, 0, 255, 255]);
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
     }
 
     /// AETHERIMGLOADEVENT (SR1217): `new Image().onload` with a data: GIF fires once, after the setter returned, with
@@ -18756,9 +18744,8 @@ hello!</pre>
     /// AETHERIMGNATURALSRCSET (SR1222): a solid PNG of `w` x `h` as a data: URL.
     fn img_natural_png(w: u32, h: u32) -> String {
         use base64::Engine as _;
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 255, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+        let png = crate::images::raster::png(w, h, |_, _| [0, 0, 255, 255]);
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
     }
 
     /// AETHERIMGNATURALSRCSET (SR1222): `srcset` x descriptors, w descriptors with `sizes`, and a `<picture>` whose `media`
@@ -20799,7 +20786,7 @@ hello!</pre>
         crate::js::window::set_device_pixel_ratio(2.0);
         crate::images::set_page("https://e.test/page", Vec::new());
         assert_eq!(crate::images::img_source_density(img.as_node(), crate::images::SELECTION_VIEWPORT), Some(("b.png".to_string(), 2.0)), "nothing stored: the 2x");
-        crate::images::set_page("https://e.test/page", vec![("https://e.test/a.png".to_string(), image::RgbaImage::new(5, 5))]);
+        crate::images::set_page("https://e.test/page", vec![("https://e.test/a.png".to_string(), crate::images::Raster::new(5, 5))]);
         assert_eq!(crate::images::img_source_density(img.as_node(), crate::images::SELECTION_VIEWPORT), Some(("a.png".to_string(), 1.0)), "the stored 1x stays");
         crate::js::window::set_device_pixel_ratio(1.0);
     }
@@ -20812,7 +20799,7 @@ hello!</pre>
         let img = doc.select("img").unwrap().next().unwrap();
         crate::images::set_page("https://e.test/page", Vec::new());
         assert_eq!(crate::images::img_source_density(img.as_node(), crate::images::SELECTION_VIEWPORT), Some(("b.png".to_string(), 1.0)), "nothing stored: the 1x pick");
-        crate::images::set_page("https://e.test/page", vec![("https://e.test/a.png".to_string(), image::RgbaImage::new(6, 4))]);
+        crate::images::set_page("https://e.test/page", vec![("https://e.test/a.png".to_string(), crate::images::Raster::new(6, 4))]);
         assert_eq!(crate::images::img_source_density(img.as_node(), crate::images::SELECTION_VIEWPORT), Some(("a.png".to_string(), 2.0)), "the stored 2x sibling");
     }
 
@@ -20823,9 +20810,8 @@ hello!</pre>
     async fn img_density_dpr_shell_road_fetches_2x_at_zoom200() {
         use std::io::{BufRead, Write};
         let png = |w: u32, h: u32| {
-            let mut out = std::io::Cursor::new(Vec::new());
-            image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 255, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
-            out.into_inner()
+            let out = crate::images::raster::png(w, h, |_, _| [0, 0, 255, 255]);
+            out
         };
         let (a, b) = (png(5, 5), png(6, 4));
         let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"><img id=\"x\" srcset=\"/a.png 1x, /b.png 2x\"></body></html>";
@@ -21596,9 +21582,8 @@ hello!</pre>
         let files: std::collections::HashMap<String, Vec<u8>> = files
             .iter()
             .map(|(p, w, h, c)| {
-                let mut out = std::io::Cursor::new(Vec::new());
-                image::RgbaImage::from_pixel(*w, *h, image::Rgba([c[0], c[1], c[2], 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
-                (p.to_string(), out.into_inner())
+                let out = crate::images::raster::png(*w, *h, |_, _| [c[0], c[1], c[2], 255]);
+                (p.to_string(), out)
             })
             .collect();
         let files = std::sync::Arc::new(files);
@@ -25307,9 +25292,8 @@ hello!</pre>
     /// AETHERCSSIMAGESETCURSOR (SR1259): a `w` x `h` PNG data: url whose pixel (x, y) is `f(x, y)`.
     fn isc_png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> String {
         use base64::Engine as _;
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(f(x, y))).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+        let png = crate::images::raster::png(w, h, f);
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
     }
 
     const ISC_R: [u8; 4] = [255, 0, 0, 255];
@@ -32878,12 +32862,13 @@ hello!</pre>
         assert_eq!(got, "1111001111" .to_string() + "1false1true1falsetrue");
     }
 
-    /// AETHERAUDITJSSMALLFIXES (SR1263): restyle scope (condition of the seat's MEASURE): typing into a page whose sheets use
-    /// no validity state restyles SCOPED (one per keystroke, never whole); a sheet that uses `:invalid` cascades whole.
+    /// AETHERAUDITJSSMALLFIXES (SR1263): restyle scope (condition of the seat's MEASURE): typing into a page whose sheets do not
+    /// read a value restyles nothing (AETHER-TYPED-RELAYOUT SR1696; one scoped restyle a key before), one that reads
+    /// `:placeholder-shown` restyles SCOPED, never whole; a sheet that uses `:invalid` cascades whole.
     #[test]
     fn audit_small_validity_restyle_scope() {
         crate::perf::set_scoped(true);
-        for (css, scoped, whole) in [("p { color: red }", 2, 0), ("input:invalid { color: red }", 0, 2)] {
+        for (css, scoped, whole) in [("p { color: red }", 0, 0), ("input:placeholder-shown { color: red }", 2, 0), ("input:invalid { color: red }", 0, 2)] {
             let mut e = damage_rects_engine(&format!("<style>{css}</style><input id=\"i\" required><p>x</p>"));
             e.tick();
             e.render_frame();

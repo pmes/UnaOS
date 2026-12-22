@@ -6,7 +6,7 @@
 
 use crate::layout::{AetherHost, LayoutTree};
 
-pub(crate) mod anim;
+pub(crate) mod anim; pub(crate) mod typed;
 use taffy::prelude::*;
 use taffy::style::{FlexDirection, LengthPercentage, LengthPercentageAuto};
 
@@ -844,7 +844,7 @@ fn apply_stylesheets_with(
                 sheets: sheets.to_vec(),
                 viewport: (vw, vh),
                 env: env.clone(),
-                version,
+                version, value_read: typed::reads(&rules.invalidation()), quiet: version,
                 hover: hover.to_vec(),
                 focused,
                 pointer_focus: pf,
@@ -1019,7 +1019,7 @@ struct StyleCache {
     pointer_focus: bool,
     /// AETHERTOP (SR146): the top-layer generation (js/toplayer.rs) the cascade read `:popover-open` / `:modal` /
     /// `:fullscreen` at.
-    toplayer_gen: u64,
+    toplayer_gen: u64, value_read: bool, quiet: u64, // AETHER-TYPED-RELAYOUT (SR1696): css/typed.rs
     els: std::collections::HashMap<html_core::NodeId, CachedEl>,
 }
 

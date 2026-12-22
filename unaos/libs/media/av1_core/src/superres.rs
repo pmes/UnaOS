@@ -6,12 +6,8 @@ use crate::decode::{round2, FrameState, Plane};
 use crate::obu::FrameHeader;
 use crate::tables::*;
 
-/// Upscale `input` (CurrFrame or CdefFrame) to UpscaledWidth. Returns the input when
-/// use_superres is 0.
+/// Upscale `input` (CurrFrame or CdefFrame) to UpscaledWidth, when use_superres is 1.
 pub fn upscale(fs: &FrameState, h: &FrameHeader, input: &[Plane; 3]) -> [Plane; 3] {
-    if !h.use_superres {
-        return [input[0].clone(), input[1].clone(), input[2].clone()];
-    }
     let maxv = (1i64 << fs.bit_depth) - 1;
     let mk = |plane: usize| -> Plane {
         let (sub_x, _) = if plane == 0 { (0, 0) } else { (fs.ss_x, fs.ss_y) };

@@ -205,10 +205,7 @@ fn layout_fires_media_poster_and_paints_the_first_frame() {
 #[test]
 fn poster_attribute_wins_until_playback() {
     // A 2x2 PNG poster (solid red) as a data: URI — decoded synchronously at paint.
-    let mut png = Vec::new();
-    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255])))
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .unwrap();
+    let png = crate::images::raster::png(2, 2, |_, _| [255, 0, 0, 255]);
     use base64::Engine as _;
     let uri = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
     let (syn, mut rx, _fake) = bus();

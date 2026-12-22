@@ -3140,7 +3140,7 @@ impl AetherEngine {
     /// whose image is in the store (a miss is asked once through `render::css_image_res`) and at most 128x128 (browsers'
     /// cap). None = the keyword `cursor()` stands. Delivery to the shell is owed (AETHER-CURSOR-URL-DELIVER: the bus
     /// carries a cursor name).
-    pub fn cursor_image(&self) -> Option<(std::rc::Rc<image::RgbaImage>, (u32, u32))> {
+    pub fn cursor_image(&self) -> Option<(std::rc::Rc<crate::images::Raster>, (u32, u32))> {
         let _pg = js::scope(&self.js_engine);
         let tree = self.layout_tree.as_ref()?;
         let set: Vec<(&crate::dom::NodeRef, &[(String, f32, f32)])> =

@@ -390,9 +390,11 @@ fn col_kind(t: usize) -> u8 {
     }
 }
 
-/// The 2D inverse transform (§7.13.3) of `dequant` (row-major, stride 64) into `residual`
-/// (row-major, stride 64).
-pub fn inverse_transform_2d(dequant: &[i32], residual: &mut [i32], tx_sz: usize, tx_type: usize, lossless: bool, bit_depth: u32) {
+/// The 2D inverse transform (§7.13.3) of `dequant` (row-major, 32 columns and rows at most, `stride` apart) into
+/// `residual` (row-major, the block's width apart). AVIF-SPEED (SR1703): of `dequant` only the first `rows` rows are
+/// read: the rest are zeros, and a row of zeros is one of zeros after any of these transforms.
+#[allow(clippy::too_many_arguments)]
+pub fn inverse_transform_2d(dequant: &[i32], stride: usize, rows: usize, residual: &mut [i32], tx_sz: usize, tx_type: usize, lossless: bool, bit_depth: u32) {
     let log2w = TX_WIDTH_LOG2[tx_sz] as u32;
     let log2h = TX_HEIGHT_LOG2[tx_sz] as u32;
     let w = 1usize << log2w;
@@ -404,10 +406,12 @@ pub fn inverse_transform_2d(dequant: &[i32], residual: &mut [i32], tx_sz: usize,
     let mut t = [0i32; 64];
     let rk = row_kind(tx_type);
     let ck = col_kind(tx_type);
-    for i in 0..h {
-        for j in 0..w {
-            t[j] = if i < 32 && j < 32 { dequant[i * 64 + j] } else { 0 };
-        }
+    let some = rows.min(h).min(32);
+    residual[some * w..h * w].fill(0);
+    for i in 0..some {
+        let n = w.min(32);
+        t[..n].copy_from_slice(&dequant[i * stride..][..n]);
+        t[n..].fill(0);
         if (log2w as i32 - log2h as i32).abs() == 1 {
             for j in 0..w {
                 t[j] = round2(t[j] as i64 * 2896, 12) as i32;
@@ -423,20 +427,18 @@ pub fn inverse_transform_2d(dequant: &[i32], residual: &mut [i32], tx_sz: usize,
         } else {
             tx.identity(log2w);
         }
-        for j in 0..w {
-            residual[i * 64 + j] = round2(t[j] as i64, row_shift) as i32;
+        for (r, &t) in residual[i * w..][..w].iter_mut().zip(&t) {
+            *r = round2(t as i64, row_shift) as i32;
         }
     }
     let lo = -(1i32 << (col_clamp_range - 1));
     let hi = (1i32 << (col_clamp_range - 1)) - 1;
-    for i in 0..h {
-        for j in 0..w {
-            residual[i * 64 + j] = residual[i * 64 + j].clamp(lo, hi);
-        }
+    for r in &mut residual[..some * w] {
+        *r = (*r).clamp(lo, hi);
     }
     for j in 0..w {
         for i in 0..h {
-            t[i] = residual[i * 64 + j];
+            t[i] = residual[i * w + j];
         }
         let mut tx = Tx { t: &mut t, r: col_clamp_range };
         if lossless {
@@ -449,7 +451,7 @@ pub fn inverse_transform_2d(dequant: &[i32], residual: &mut [i32], tx_sz: usize,
             tx.identity(log2h);
         }
         for i in 0..h {
-            residual[i * 64 + j] = round2(t[i] as i64, col_shift) as i32;
+            residual[i * w + j] = round2(t[i] as i64, col_shift) as i32;
         }
     }
 }
@@ -498,9 +500,12 @@ impl<'a, 'f> Dec<'a, 'f> {
         let flip_ud = matches!(t, FLIPADST_DCT | FLIPADST_ADST | V_FLIPADST | FLIPADST_FLIPADST);
         let flip_lr = matches!(t, DCT_FLIPADST | ADST_FLIPADST | H_FLIPADST | FLIPADST_FLIPADST);
         let bd = self.fs.bit_depth;
-        let mut dequant = alloc::vec![0i32; 64 * 64];
         let dcq = self.get_dc_quant(plane) as i64;
         let acq = self.get_ac_quant(plane) as i64;
+        // AVIF-SPEED (SR1703): as large as the block, not as the largest there is.
+        let (dequant, residual) = self.block.split_at_mut(32 * 32);
+        dequant[..th * tw].fill(0);
+        let mut rows = 0;
         let qm_level = if self.hdr.using_qmatrix { self.hdr.seg_qm_level[plane][self.segment_id] } else { 15 };
         let lim = 1i64 << (7 + bd);
         for i in 0..th {
@@ -518,18 +523,18 @@ impl<'a, 'f> Dec<'a, 'f> {
                 let dq = qv as i64 * q2;
                 let sign: i64 = if dq < 0 { -1 } else { 1 };
                 let dq2 = sign * ((dq.abs() & 0xFFFFFF) / dq_denom);
-                dequant[i * 64 + j] = dq2.clamp(-lim, lim - 1) as i32;
+                dequant[i * tw + j] = dq2.clamp(-lim, lim - 1) as i32;
+                rows = i + 1;
             }
         }
-        let mut residual = alloc::vec![0i32; 64 * 64];
-        inverse_transform_2d(&dequant, &mut residual, tx_sz, t, self.lossless, bd);
+        inverse_transform_2d(dequant, tw, rows, residual, tx_sz, t, self.lossless, bd);
         let maxv = (1i32 << bd) - 1;
         let p = &mut self.fs.planes[plane];
         for i in 0..h {
             for j in 0..w {
                 let xx = if flip_lr { w - j - 1 } else { j };
                 let yy = if flip_ud { h - i - 1 } else { i };
-                let v = p.get(x + xx, y + yy) as i32 + residual[i * 64 + j];
+                let v = p.get(x + xx, y + yy) as i32 + residual[i * w + j];
                 p.set(x + xx, y + yy, v.clamp(0, maxv) as u16);
             }
         }
@@ -593,11 +598,35 @@ mod tests {
         let mut deq = [0i32; 64 * 64];
         deq[0] = 4 * 16; // pre-scale shift 2 on rows
         let mut res = [0i32; 64 * 64];
-        inverse_transform_2d(&deq, &mut res, TX_4X4, DCT_DCT, true, 8);
+        inverse_transform_2d(&deq, 64, 32, &mut res, TX_4X4, DCT_DCT, true, 8);
         let v = res[0];
         for i in 0..4 {
             for j in 0..4 {
-                assert_eq!(res[i * 64 + j], v);
+                assert_eq!(res[i * 4 + j], v);
+            }
+        }
+    }
+
+    /// AVIF-SPEED (SR1703): rows not read are rows of zeros: the same residual whether they are left out or worked through.
+    #[test]
+    pub(crate) fn avifspeed_empty_rows_left_out() {
+        for tx_sz in 0..TX_WIDTH_LOG2.len() {
+            let (w, h) = (1usize << TX_WIDTH_LOG2[tx_sz], 1usize << TX_HEIGHT_LOG2[tx_sz]);
+            let (tw, th) = (w.min(32), h.min(32));
+            for tx_type in 0..16 {
+                if (w > 16 || h > 16) && !matches!(tx_type, DCT_DCT | IDTX) || (w > 32 || h > 32) && tx_type != DCT_DCT {
+                    continue; // there is no such block
+                }
+                for rows in [0, 1, 2, th / 2, th] {
+                    let mut deq = [0i32; 32 * 32];
+                    for (i, d) in deq[..rows * tw].iter_mut().enumerate() {
+                        *d = (i as i32 * 7919 % 4001 - 2000) * if i % 3 == 0 { 0 } else { 8 };
+                    }
+                    let (mut all, mut some) = ([1i32; 64 * 64], [2i32; 64 * 64]);
+                    inverse_transform_2d(&deq, tw, th, &mut all, tx_sz, tx_type, false, 8);
+                    inverse_transform_2d(&deq, tw, rows, &mut some, tx_sz, tx_type, false, 8);
+                    assert!(all[..w * h] == some[..w * h], "{tx_sz} {tx_type} {rows}");
+                }
             }
         }
     }

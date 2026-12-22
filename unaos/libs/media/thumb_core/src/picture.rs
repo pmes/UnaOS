@@ -147,7 +147,10 @@ fn raw(src: &Arc<Counted>, head: Vec<u8>, len: u64, caps: &Caps, host: &mut dyn 
     if src.cancelled() {
         return Err(Why::Cancelled);
     }
+    // STILL-TIFF (SR1702): no camera made it, or its directory lies behind what was read (libtiff writes it last).
+    let plain = info.as_ref().is_none_or(|i| i.strip.is_none() && i.fmt == pixel_core::raw::raw_core::Fmt::Tiff);
     let made = match sensor {
+        _ if plain => tiff(src, head, len, caps, host),
         Some(s) => whole(src, head, len, s, caps, host),
         None => Err(Why::Unreadable),
     };
@@ -156,6 +159,30 @@ fn raw(src: &Arc<Counted>, head: Vec<u8>, len: u64, caps: &Caps, host: &mut dyn 
         (Err(w), Ok((t, _))) if w != Why::Cancelled => Ok(t),
         (made, _) => made,
     }
+}
+
+/// A plain TIFF, read whole within the picture caps: one that is a scan or an export, or holds no picture that will do.
+fn tiff(src: &Arc<Counted>, head: Vec<u8>, len: u64, caps: &Caps, host: &mut dyn Host) -> Result<Thumb, Why> {
+    use still_core::tiff;
+    if len > caps.max_file {
+        return Err(Why::TooLarge);
+    }
+    host.hold(len + BESIDE);
+    let bytes = rest(src, 0, head, len)?;
+    if !tiff::is_tiff(&bytes) {
+        return Err(Why::Unreadable);
+    }
+    let ((w, h), more) = (tiff::size(&bytes).map_err(why)?, tiff::holds(&bytes).map_err(why)?);
+    if w as u64 * h as u64 > caps.max_pixels || len + more > caps.picture_peak() {
+        return Err(Why::TooLarge);
+    }
+    host.hold(len + more + BESIDE);
+    let img = tiff::decode(&bytes).map_err(why)?;
+    drop(bytes);
+    if src.cancelled() {
+        return Err(Why::Cancelled);
+    }
+    boxed(&img, (w, h), caps)
 }
 
 /// The preview a RAW names, made into the box, and whether it will do for the picture: it covers the box's fit of the
@@ -225,6 +252,11 @@ pub(crate) fn boxed(img: &pixel_core::Image, (w, h): (u32, u32), caps: &Caps) ->
     let (dw, dh) = if turned { (fh, fw) } else { (fw, fh) };
     let (dw, dh) = (dw.min(img.width), dh.min(img.height));
     let pic = scale::into_size(img.width, img.height, &img.rgba, dw, dh).ok_or(Why::Unreadable)?;
-    let (w, h, rgba) = pixel_core::orient_rgba(pic.w, pic.h, &pic.rgba, o);
+    let (w, h, mut rgba) = pixel_core::orient_rgba(pic.w, pic.h, &pic.rgba, o);
+    // HEIF-ICC (SR1699): what it holds is in its profile's colours, whatever the format. One that icc_core refuses is
+    // shown as it is, as Facet shows it.
+    if let Some(p) = &img.icc {
+        let _ = icc_core::apply_icc_to_srgb(p, &mut rgba);
+    }
     Ok(Thumb::Still { pic: Rgba { w, h, rgba }, length_ns: None })
 }

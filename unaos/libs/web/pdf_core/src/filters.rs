@@ -254,7 +254,8 @@ pub fn lzw(data: &[u8], early: bool) -> Result<Vec<u8>, Error> {
     lzw_within(data, early, MAX_DECODED)
 }
 
-fn lzw_within(data: &[u8], early: bool, most: usize) -> Result<Vec<u8>, Error> {
+/// [`lzw`] of at most `most` bytes, more refused as [`Error::TooLarge`]: a TIFF's strip, whose length is known (STILL-TIFF SR1702).
+pub fn lzw_within(data: &[u8], early: bool, most: usize) -> Result<Vec<u8>, Error> {
     #[derive(Clone, Copy)]
     struct E {
         prefix: u16,

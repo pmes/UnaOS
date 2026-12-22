@@ -69,6 +69,11 @@ fn thumbheic_the_stored_picture_is_the_final_one() {
         assert_eq!(p.rgba, pixel_core::orient_rgba(s.w, s.h, &s.rgba, orientation).2, "turned {angle}");
         assert_eq!(decodes, 1, "the photo itself is left alone");
     }
+    // A mirrored photo's small picture is mirrored with it (HEIF-IMIR SR1698).
+    let f = photo(4, 4, 250, 190, vec![build::imir(1)], vec![small()], &[(18, 1)]);
+    let Thumb::Stored(p) = shown(&f, &SMALL_BOX).0 else { panic!() };
+    let s = scale::into_size(alone.width, alone.height, &alone.rgba, p.w, p.h).unwrap();
+    assert_eq!(p.rgba, pixel_core::orient_rgba(s.w, s.h, &s.rgba, 2).2);
 }
 
 #[test]
@@ -76,7 +81,6 @@ fn thumbheic_only_a_stored_picture_that_will_do() {
     let square = build::clap((190, 1), (190, 1), (0, 1), (0, 1));
     let mut broken = small();
     broken.data.truncate(40);
-    let mirrored = photo(4, 4, 250, 190, vec![build::imir(0)], vec![small()], &[(18, 1)]);
     for (why, f, caps) in [
         ("there is none", photo(4, 4, 250, 190, vec![], vec![], &[]), SMALL_BOX),
         ("it is another picture's", photo(4, 4, 250, 190, vec![], vec![small()], &[(18, 2)]), SMALL_BOX),
@@ -86,7 +90,6 @@ fn thumbheic_only_a_stored_picture_that_will_do() {
     ] {
         assert!(still(shown(&f, &caps).0) == whole(&f, &caps), "{why}");
     }
-    assert_eq!(shown(&mirrored, &SMALL_BOX), (Thumb::Nothing(Why::NoPicture), 0));
 }
 
 #[test]
@@ -96,6 +99,10 @@ fn thumbheic_tile_by_tile_is_the_whole_made_small() {
         (8, 6, 500, 280, vec![build::irot(3)]),
         (8, 6, 500, 280, vec![build::clap((301, 1), (201, 1), (-7, 1), (3, 1)), build::irot(1)]),
         (1, 9, 64, 432, vec![]),
+        // HEIF-IMIR (SR1698): mirrored either way, before and after a turn and a cut.
+        (4, 4, 250, 190, vec![build::imir(0)]),
+        (4, 4, 250, 190, vec![build::irot(1), build::imir(1)]),
+        (8, 6, 500, 280, vec![build::imir(1), build::clap((301, 1), (201, 1), (-7, 1), (3, 1)), build::irot(3)]),
     ] {
         let f = photo(cols, rows, w, h, props, vec![], &[]);
         for caps in [Caps::HOST, SMALL_BOX] {
@@ -168,4 +175,79 @@ fn thumbheic_what_lies_shows_nothing() {
     for n in (0..f.len()).step_by(37) {
         assert!(matches!(shown(&f[..n], &SMALL_BOX).0, Thumb::Nothing(_)), "{n}");
     }
+}
+
+/// A phone's colours: Display P3's three, as its profile states them, and sRGB's curve.
+fn p3() -> Vec<u8> {
+    let curve = icc_core::kat::para(3, &[2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045]);
+    icc_core::kat::matrix_trc_v2([[0.51512, 0.2412, -0.00105], [0.29198, 0.69225, 0.04189], [0.1571, 0.06657, 0.78407]], curve)
+}
+
+/// HEIF-ICC (SR1699): a tagged picture's thumbnail is its small picture in sRGB, whichever road made it.
+#[test]
+fn heificc_the_small_picture_is_converted() {
+    let srgb = |mut p: Rgba, icc: &[u8]| {
+        assert_eq!(icc_core::apply_icc_to_srgb(icc, &mut p.rgba), Ok(icc_core::Applied::Converted));
+        p
+    };
+    let small_of = |b: &[u8]| match shown(b, &SMALL_BOX).0 {
+        Thumb::Still { pic, .. } | Thumb::Stored(pic) => pic,
+        o => panic!("{o:?}"),
+    };
+    let of = |props: Vec<Vec<u8>>, stored: bool| {
+        let (more, small): (_, &[(u32, u32)]) = if stored { (vec![small()], &[(18, 1)]) } else { (vec![], &[]) };
+        photo(4, 4, 250, 190, props, more, small)
+    };
+    for stored in [false, true] {
+        let (plain, tagged) = (small_of(&of(vec![build::irot(1)], stored)), small_of(&of(vec![build::irot(1), build::prof(&p3())], stored)));
+        assert!(plain != tagged, "it shows");
+        assert!(tagged == srgb(plain.clone(), &p3()), "stored: {stored}");
+        // sRGB's own profile, and one that is not a profile, leave it alone.
+        for icc in [icc_core::kat::srgb_v2(), b"not a profile".to_vec()] {
+            assert!(small_of(&of(vec![build::irot(1), build::prof(&icc)], stored)) == plain);
+        }
+    }
+    // Only the tiles say it; and one coded picture, no grid.
+    let mut tiles = vec![ItemSpec { kind: *b"grid", data: build::grid_data(1, 2, 120, 48), props: vec![build::ispe(120, 48)], dimg: vec![2, 3], construction: 1 }];
+    let without = [tiles.clone(), vec![heic_kat::tile(true, vec![]), heic_kat::tile(false, vec![])]].concat();
+    tiles.extend([heic_kat::tile(true, vec![build::prof(&p3())]), heic_kat::tile(false, vec![build::prof(&p3())])]);
+    assert!(small_of(&build::still(1, &tiles)) == srgb(small_of(&build::still(1, &without)), &p3()));
+    let one = build::still(1, &[heic_kat::tile(true, vec![build::prof(&p3())])]);
+    assert!(small_of(&one) == srgb(small_of(&heic_kat::pcm_heic()), &p3()));
+    // Facet's decode names the profile and leaves the converting to its caller.
+    assert_eq!((decode_heif(&one).unwrap().icc, decode_heif(&heic_kat::pcm_heic()).unwrap().icc), (Some(p3()), None));
+    // Made small and then converted, against converted and then made small: what the cheap order costs.
+    let mut full = decode_heif(&one).unwrap();
+    icc_core::apply_icc_to_srgb(&p3(), &mut full.rgba).unwrap();
+    let full = scale::into_box(full.width, full.height, &full.rgba, 40, 40).unwrap();
+    let most = full.rgba.iter().zip(&small_of(&one).rgba).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(most <= 8, "{most} of 255, on hard edges");
+}
+
+/// The same for a PNG with a profile: every picture's small one leaves by the one door.
+#[test]
+fn heificc_a_tagged_png() {
+    let px: Vec<u8> = (0..64 * 48u32).flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 5) as u8, 90, 255]).collect();
+    let png = pixel_core::png::encode::encode_rgba(64, 48, &px).unwrap();
+    let mut body = b"iCCPp\0\0".to_vec();
+    body.extend(pixel_core::deflate::compress(&p3()).unwrap());
+    let mut tagged = png[..33].to_vec();
+    tagged.extend((body.len() as u32 - 4).to_be_bytes());
+    let crc = pixel_core::png::encode::crc32(&body);
+    tagged.extend(body);
+    tagged.extend(crc.to_be_bytes());
+    tagged.extend(&png[33..]);
+    let (plain, got) = (still(shown(&png, &SMALL_BOX).0), still(shown(&tagged, &SMALL_BOX).0));
+    let mut want = plain.rgba.clone();
+    icc_core::apply_icc_to_srgb(&p3(), &mut want).unwrap();
+    assert!(got.rgba == want && want != plain.rgba);
+}
+
+#[test]
+#[ignore = "a measurement: what converting a small picture costs"]
+fn heificc_cost() {
+    let mut px = vec![90u8; 160 * 120 * 4];
+    let mut t: Vec<u128> = (0..50).map(|_| { let t = std::time::Instant::now(); icc_core::apply_icc_to_srgb(&p3(), &mut px).unwrap(); t.elapsed().as_micros() }).collect();
+    t.sort();
+    println!("HEIFICC 160 x 120: {} us (median of 50; {} to {})", t[25], t[0], t[49]);
 }

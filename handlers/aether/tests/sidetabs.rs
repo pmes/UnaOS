@@ -191,9 +191,8 @@ fn the_group_and_move_wire_round_trips_through_the_model() {
 fn the_favicon_decodes_to_the_strip_tile() {
     use aether::chrome::sidetabs::{favicon_tile, FAVICON_PX};
     // A 32 px PNG icon, left half red, right half blue — through the engine's own decoder (pixel_core).
-    let icon = image::RgbaImage::from_fn(32, 32, |x, _| if x < 16 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 0, 255, 255]) });
-    let mut png = Vec::new();
-    icon.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let icon: Vec<u8> = (0..32 * 32).flat_map(|i| if i % 32 < 16 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
+    let png = pixel_core::png::encode::encode_rgba(32, 32, &icon).unwrap();
     let decoded = aether::images::decode_raster(&png).expect("the PNG decodes");
     let (w, h) = decoded.dimensions();
     let tile = favicon_tile(w, h, decoded.as_raw()).expect("a tile");
