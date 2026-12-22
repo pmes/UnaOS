@@ -70,17 +70,19 @@ use trash_core::{join, leaf, parent};
 pub struct Mt(pub MountTable);
 
 impl Mt {
-    fn read_all(&self, p: &str) -> Vec<u8> {
+    /// The whole file, or `None` when it could not be read to its end: the index is written back whole (SR10299).
+    fn read_all(&self, p: &str) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         let mut off = 0u64;
-        while let Ok(c) = self.0.read(p, off, 16 * 1024) {
+        loop {
+            let c = self.0.read(p, off, 16 * 1024).ok()?;
             if c.is_empty() {
                 break;
             }
             off += c.len() as u64;
             out.extend_from_slice(&c);
         }
-        out
+        Some(out)
     }
 }
 
@@ -130,7 +132,7 @@ impl TrashFs for Mt {
     }
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
         self.0.stat(path).ok()?;
-        Some(self.read_all(path))
+        self.read_all(path)
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.0.put_file(path, bytes, P).map(|_| ()).map_err(err_s) // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer

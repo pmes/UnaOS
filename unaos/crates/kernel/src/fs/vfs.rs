@@ -521,7 +521,7 @@ struct Mount {
 /// it on eject. A foreign volume's whole authority is its mount entry, so an
 /// unmount is also the revocation of every capability that volume conferred.
 pub struct MountTable {
-    mounts: Vec<Mount>,
+    mounts: Vec<Mount>, root_busy: bool, // MASKEDBIND (SR10299): no `/` in this table because its volume could not be bound for now
 }
 
 impl Default for MountTable {
@@ -532,8 +532,8 @@ impl Default for MountTable {
 
 impl MountTable {
     #[cfg(not(feature = "uvc"))] pub const fn new() -> Self {
-        Self { mounts: Vec::new() }
-    } #[cfg(feature = "uvc")] pub fn new() -> Self { let mut t = Self { mounts: Vec::new() }; hotplug_attach(&mut t); t } // PTPCAM (rmbp-ledger B687): with the camera knob every table is built WITH the hot-plug volumes registered at `register_hotplug` (file tail) — a PTP camera's `/volumes/<model>`; knob-off this is the old `const fn`. LINE-NEUTRAL fold: this file's panic Locations are line-pinned.
+        Self { mounts: Vec::new(), root_busy: false }
+    } #[cfg(feature = "uvc")] pub fn new() -> Self { let mut t = Self { mounts: Vec::new(), root_busy: false }; hotplug_attach(&mut t); t } // PTPCAM (rmbp-ledger B687): with the camera knob every table is built WITH the hot-plug volumes registered at `register_hotplug` (file tail) — a PTP camera's `/volumes/<model>`; knob-off this is the old `const fn`. LINE-NEUTRAL fold: this file's panic Locations are line-pinned.
 
     /// Bind `backend` at namespace `prefix`. A prefix already present is
     /// replaced (a re-mount). `prefix` is canonicalized: a missing leading `/`
@@ -575,7 +575,7 @@ impl MountTable {
                 }
             }
         }
-        if crate::fs::removable::departed(path) && !best.is_some_and(|b| b.prefix.len() > crate::fs::bootdisk::VOLUMES.len() && b.prefix.starts_with(crate::fs::bootdisk::VOLUMES)) { return Err(VfsError::NoSuchVolume); } let m = best.ok_or(VfsError::NoSuchVolume)?; // crawl B 23: UNPLUG's departed answer, after the walk (LINE-NEUTRAL fold, code first)
+        if crate::fs::removable::departed(path) && !best.is_some_and(|b| b.prefix.len() > crate::fs::bootdisk::VOLUMES.len() && b.prefix.starts_with(crate::fs::bootdisk::VOLUMES)) { return Err(VfsError::NoSuchVolume); } let m = best.ok_or(if self.root_busy { VfsError::Backend(BUSY) } else { VfsError::NoSuchVolume })?; // crawl B 23: UNPLUG's departed answer, after the walk (LINE-NEUTRAL fold, code first)
         // The volume-relative remainder: strip the prefix. Root ("/") keeps the
         // whole path; a named prefix strips it, leaving "" for the mount point
         // itself or "/rest" below it.
@@ -1224,8 +1224,15 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
     match e {
         FatError::NotFound => VfsError::NoSuchPath,
         FatError::IsDirectory => VfsError::IsADirectory,
+        FatError::Busy => VfsError::Backend(BUSY),
         _ => VfsError::Backend(crate::fs::fat::fat_reason(e)),
     }
+}
+
+/// SR10299: the owner row of a FAT file could not be read or written: the errno the row store answered.
+#[cfg(feature = "aarch64_el0")]
+fn row_err(rc: i64) -> VfsError {
+    if rc == una_abi::EAGAIN { VfsError::Backend(BUSY) } else { VfsError::Backend("owner-row") }
 }
 
 /// VFS-2: map a FAT *create*-path error. `Unsupported` here means the name is
@@ -1508,12 +1515,13 @@ impl VfsBackend for FatBackend {
             return Ok(()); // no-op
         }
         if size == 0 {
-            // Truncate-to-zero = free the chain + a fresh 0-length entry (the
-            // only shrink fat.rs's PUBLIC surface expresses; there is no in-place
-            // shrink primitive). delete_located marks the slot 0xE5 FIRST, THEN
-            // frees the chain (crash-safe), then a fresh entry reclaims the name.
-            fs.delete_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
-            fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?;
+            // In place (SR10299): the name, the owned mark and the slot its owner row is keyed by all stay. The row stops
+            // naming the old first cluster BEFORE the file does; refused, nothing changed.
+            #[cfg(feature = "aarch64_el0")]
+            if self.source == crate::fs::fat::BlockSource::Default {
+                crate::arch::syscall::owned_emptied(&fs, dir_lba, dir_off).map_err(row_err)?;
+            }
+            fs.empty_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
             return Ok(());
         }
         if size > cur {
@@ -1569,12 +1577,26 @@ impl VfsBackend for FatBackend {
         }
         // Same parent -> rename in place (files AND dirs); across parents -> move (the seam refuses
         // a DIRECTORY source with IsDirectory, because its `..` would need rewriting).
-        let r = if sparent == dparent {
-            fs.rename_entry(sparent, &sleaf, &dleaf)
-        } else {
-            fs.move_entry(sparent, &sleaf, dparent, &dleaf)
+        let go = || {
+            if sparent == dparent {
+                fs.rename_entry(sparent, &sleaf, &dleaf)
+            } else {
+                fs.move_entry(sparent, &sleaf, dparent, &dleaf)
+            }
         };
-        r.map(|_| ()).map_err(fat_create_err)
+        // SR10299: whoever moves a slot moves its owner row with it, or refuses.
+        #[cfg(feature = "aarch64_el0")]
+        if self.source == crate::fs::fat::BlockSource::Default {
+            let (de, lba, off) = fs.locate_in_dir(sparent, &sleaf).map_err(fat_err)?;
+            if !de.is_dir {
+                let to = self.on_volume(to_rel);
+                return match crate::arch::syscall::owned_rename(&fs, (lba, off), to.trim_start_matches('/'), go) {
+                    Ok(r) => r.map(|_| ()).map_err(fat_create_err),
+                    Err(rc) => Err(row_err(rc)),
+                };
+            }
+        }
+        go().map(|_| ()).map_err(fat_create_err)
     }
 
     fn volume_bytes(&self) -> Option<u64> {
@@ -1628,8 +1650,8 @@ impl NativeBackend {
 
 /// Map a unafs mount error into the VFS error space.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn unafs_err(_e: crate::fs::unafs::MountError) -> VfsError {
-    VfsError::Backend("unafs-mount")
+fn unafs_err(e: crate::fs::unafs::MountError) -> VfsError {
+    if matches!(e, crate::fs::unafs::MountError::Busy) { VfsError::Backend(BUSY) } else { VfsError::Backend("unafs-mount") }
 }
 
 /// VFS-2: the native WRITE-side ACL evaluator for a resolved live inode `id` —
@@ -3949,7 +3971,7 @@ pub fn el0_resolve(name: &str) -> Result<alloc::borrow::Cow<'_, str>, El0LocateE
     let landed = match mt.resolve(&abs) {
         Ok((b, rel)) if same_storage(b, &el0) => return Ok(Cow::Owned(b.on_volume(rel))),
         Ok((b, _)) => Some(b.volume_name().to_string()),
-        Err(VfsError::NoSuchVolume) => None,
+        Err(VfsError::NoSuchVolume) => None, Err(VfsError::Backend(BUSY)) => if relative { None } else { return Err(El0LocateError::Busy) }, // MASKEDBIND (SR10299): a relative name lands on the EL0 volume whether `/` is native or absent
         Err(_) => return Err(El0LocateError::Io),
     };
     if relative {
@@ -4112,5 +4134,21 @@ impl MountTable {
             serial_println!("[vfs] machine store refused path={} principal={} (B1174: the kernel and the administrator write the machine store, on every volume kind)", vol, principal);
         }
         Err(VfsError::Denied)
+    }
+}
+
+// ── MASKEDBIND (LEDGER SR10299): the UnaFS volume refused for now. At the tail: no line above moves. ──
+
+/// The [`VfsError::Backend`] word of a disk that is busy for now: nothing changed, ask again (`attrsys::errno_of` -> `-EAGAIN`).
+///
+/// The word is `busy`, the one exec-readside (SR10244) uses for every storage device: after the merge ONE constant stays.
+pub const BUSY: &str = "busy";
+/// What a person is told.
+pub const BUSY_WORDS: &str = "The disk is busy. Try again.";
+
+impl MountTable {
+    /// This table has no `/` because the root's volume could not be bound for now: a path no mount claims answers [`BUSY`].
+    pub fn root_refused(&mut self) {
+        self.root_busy = true;
     }
 }

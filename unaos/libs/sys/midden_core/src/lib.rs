@@ -266,7 +266,7 @@ pub const HOST_VERBS: &[(&str, Avail)] = &[
     ("touch", Avail::Always), ("append", Avail::Always), ("rm", Avail::Always),
     ("del", Avail::Always), ("mkdir", Avail::Always), ("md", Avail::Always),
     ("rmdir", Avail::Always), ("rd", Avail::Always),
-    ("cp", Avail::Always), ("copy", Avail::Always), ("mv", Avail::Always),
+    ("cp", Avail::Always), ("copy", Avail::Always), ("mv", Avail::Always), ("owner", Avail::Always),
     ("move", Avail::Always), ("ren", Avail::Always), ("rename", Avail::Always),
     ("sync", Avail::Always), ("write", Avail::Always),
     // PRTSCR: capture the panel to `SCREEN<n>.PNG` at the volume root. Always - the VERB is one

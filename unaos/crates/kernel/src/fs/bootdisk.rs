@@ -1277,7 +1277,8 @@ fn u64le(b: &[u8], o: usize) -> u64 {
 
 /// Is there a native UnaFS volume on the disk we matched, and can `/` honestly be it?
 ///
-/// `present` / `absent` / `present-on-other-handle` / `unbuilt`. The third value states the K4
+/// `present` / `absent` / `present-on-other-handle` / `busy` / `unbuilt`. `busy` (MASKEDBIND, SR10299): the volume could not
+/// be bound for now and nothing says where `/` is, so [`bind_root`] mounts none for this call. The third value states the K4
 /// write-coherence hazard as a fact instead of risking it: the shared `unafs::MOUNT` is
 /// handle-DISCOVERING (UNAFSBIND, `fs/unafs.rs`) — it probes `bind_probe_candidates()` in enum order
 /// and `Global` wins outright whenever it holds a volume — so on a machine where two disks carry
@@ -1289,16 +1290,27 @@ fn u64le(b: &[u8], o: usize) -> u64 {
 fn unafs_state(_src: BlockSource) -> &'static str {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     {
-        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { if crate::install::ahciroot::bind_ssd_root(port) { return "present"; } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { if crate::fs::unafs::bind_root_on(crate::drivers::block::BlockHandle::Nvme) { return "present"; } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
+        use crate::fs::unafs::MountError;
+        #[cfg(all(target_arch = "x86_64", any(feature = "ahciroot", feature = "nvme")))]
+        use crate::fs::unafs::RootBind;
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { match crate::fs::unafs::bind_root_try(crate::drivers::block::BlockHandle::Ahci { port }) { RootBind::Rides => return "present", RootBind::Refused => return "busy", RootBind::No => {} } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { match crate::fs::unafs::bind_root_try(crate::drivers::block::BlockHandle::Nvme) { RootBind::Rides => return "present", RootBind::Refused => return "busy", RootBind::No => {} } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
         let handle = fat::handle_of(_src);
-        if crate::fs::unafs::locate_on(handle).is_err() {
-            return "absent";
+        match crate::fs::unafs::locate_on(handle) {
+            Ok(_) => {}
+            Err(MountError::Busy | MountError::Part(::unafs::adapter::PartError::Device(_))) => {
+                // The disk did not answer, which says nothing about a volume on it.
+                return if crate::fs::unafs::root_rides(handle) { "present" } else { "busy" };
+            }
+            Err(_) => return "absent",
         }
         // The disk HAS a volume. Force the shared bind, then ask which disk it settled on.
-        let _ = crate::fs::unafs::bind_now();
-        match crate::fs::unafs::mount_bound_handle() {
-            Some(h) if h == handle => "present",
-            _ => "present-on-other-handle",
+        let r = crate::fs::unafs::bind_now();
+        if crate::fs::unafs::root_rides(handle) {
+            "present"
+        } else if crate::fs::unafs::mount_bound_handle().is_none() && matches!(r, Ok(()) | Err(MountError::Busy)) {
+            "busy"
+        } else {
+            "present-on-other-handle"
         }
     }
     #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
@@ -1512,7 +1524,16 @@ pub(crate) fn bind_root(
             );
         }
     } #[cfg(all(any(target_arch = "aarch64", feature = "unafs"), feature = "sdwrite"))] if native_root { native_root_mount(mt, src, announce); } // SDWRITE (A60), second finding: the native arm samples the backend it MOUNTS, not the BlockSource. See `native_root_mount` at the file tail.
-    if !native_root {
+    // MASKEDBIND (SR10299): the native volume could not be bound for now. No `/` for this call (its paths answer -EAGAIN),
+    // never the FAT volume in its place, and none of `/apps` and `/lib`, which a native root carries itself.
+    let busy = unafs == "busy";
+    if busy {
+        mt.root_refused();
+        if announce {
+            serial_println!("[vfs] root mount / = none unafs=busy source={} ::", src.name());
+        }
+    }
+    if !native_root && !busy {
         let be = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src);
         let rw = !be.read_only();
         mt.mount("/", alloc::boxed::Box::new(be));
@@ -1524,11 +1545,11 @@ pub(crate) fn bind_root(
             );
         }
     }
-    #[cfg(feature = "unafs")] if announce { unafsx86_witness(src, native_root); } // UNAFSX86 (B298): ONE line naming which root this disk got
+    #[cfg(feature = "unafs")] if announce && !busy { unafsx86_witness(src, native_root); } // UNAFSX86 (B298): ONE line naming which root this disk got
 
     let boot = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src);
     let boot_rw = !boot.read_only();
-    mt.mount("/boot", alloc::boxed::Box::new(boot)); let native_root = crate::fs::rootdisk::apps_on_root(native_root); if !native_root { crate::fs::rootdisk::bind_lib(mt, src, announce); } else { crate::fs::bootfat::arm_on(src, announce); if announce { crate::fs::rootdisk::announce_native(src); } } // ROOTDISK2 (B401, R94): on a native root `/apps` and `/lib` are the UnaFS volume's own directories — no FAT mounts, no links
+    mt.mount("/boot", alloc::boxed::Box::new(boot)); if busy { return; } let native_root = crate::fs::rootdisk::apps_on_root(native_root); if !native_root { crate::fs::rootdisk::bind_lib(mt, src, announce); } else { crate::fs::bootfat::arm_on(src, announce); if announce { crate::fs::rootdisk::announce_native(src); } } // ROOTDISK2 (B401, R94): on a native root `/apps` and `/lib` are the UnaFS volume's own directories — no FAT mounts, no links
     if !native_root { mt.mount(
         "/apps",
         alloc::boxed::Box::new(
@@ -2082,6 +2103,8 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
     let sa = shape("absent");
     let so = shape("present-on-other-handle");
     let su = shape("unbuilt");
+    // MASKEDBIND (SR10299): a root that is busy for now is NO `/`, `/lib` or `/apps`, never the FAT volume: `/boot` alone.
+    let sb = shape("busy");
     // `FatBackend::rooted` stores the root in canonical `/`-led component form, so the expectation
     // is derived the same way from the same constant rather than compared to the bare name.
     let apps_root_want = alloc::format!("/{}", crate::fs::fat::APPS_DIR);
@@ -2098,10 +2121,11 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
         && so.0 == "boot"
         && fat_rooted(&so)
         && su.0 == "boot"
-        && fat_rooted(&su);
+        && fat_rooted(&su)
+        && sb.0 == "-" && sb.1 == "boot" && sb.2 == "-" && sb.4 == 1;
     serial_println!(
         ":: HOMESOIL: root rule present=/:{} /boot:{} /apps:{}@{} absent=/:{} other=/:{} unbuilt=/:{} \
-         mounts={} :: {} ::",
+         busy=/:{} mounts={} :: {} ::",
         sp.0,
         sp.1,
         sp.2,
@@ -2109,6 +2133,7 @@ pub fn unafsroot_selftest() { if crate::tests::defer("unafsroot", unafsroot_self
         sa.0,
         so.0,
         su.0,
+        sb.0,
         sp.4,
         if leg6 { "PASS" } else { "FAIL" }
     );
@@ -3135,6 +3160,9 @@ fn keyheld_unafs(src: BlockSource) -> &'static str {
         }
     }
     let w = unafs_state(src);
+    if w == "busy" {
+        return w; // MASKEDBIND (SR10299): an answer for this call only; held, it would take `/` away until the unlock
+    }
     KEYHELD_SET.store(true, core::sync::atomic::Ordering::Release);
     *KEYHELD_UNAFS.lock() = Some((src, w));
     w

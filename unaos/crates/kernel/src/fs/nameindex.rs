@@ -41,9 +41,13 @@ pub fn service() {
     if !OWED.load(Ordering::Acquire) {
         return;
     }
-    if !native_root() {
-        OWED.store(false, Ordering::Release);
-        return;
+    match crate::shell::vfs_mount_table().volume_name("/").map(|n| n == "native") {
+        Ok(true) => {}
+        Ok(false) => {
+            OWED.store(false, Ordering::Release);
+            return;
+        }
+        Err(_) => return, // no `/` in this table (the root's bind was refused for now, MASKEDBIND SR10299): ask again next pass
     }
     if !STARTED.swap(true, Ordering::AcqRel) {
         match crate::fs::unafs::with_unafs_read(|fs| fs.name_index_ready()) {

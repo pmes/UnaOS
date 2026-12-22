@@ -5450,6 +5450,17 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                 Some(name) => fs_append(console, name, args[1..].join(" ").as_bytes()),
             }
         },
+        "owner" => match args.len() {
+            // SR10299 (LEDGER): a file whose owner record is lost is closed to ordinary accounts; this is the way back.
+            #[cfg(feature = "aarch64_el0")]
+            1 | 2 => match vfs_read_target("owner", args[0]) {
+                Ok((_, path)) => console.println(&crate::arch::syscall::owner_verb(&path, args.get(1).copied())),
+                Err(msg) => console.println(&msg),
+            },
+            #[cfg(not(feature = "aarch64_el0"))]
+            1 | 2 => console.println("owner: not needed on this machine: the volume keeps each file's owner with the file"),
+            _ => console.println("usage: owner <file> | owner <file> <user> | owner <file> none"),
+        },
         "rm" | "del" => {
             // JD6: delete a file in any reachable dir (a directory is -EISDIR; use `rmdir`). JD12: takes
             // multiple targets and expands trailing wildcards — `rm <path...>`, `rm *.TMP`. JD13: `-r`/`-R`
@@ -6335,7 +6346,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
             // rules. Armed AFTER the burst so the census lines above describe the fleet alone.
             #[cfg(target_arch = "aarch64")]
             if fatw {
-                crate::arch::sched::spawn_auto("stormfatw", storm_fat_writer, 0);
+                crate::arch::sched::spawn_stack("stormfatw", storm_fat_writer, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::DEEP_STACK_SIZE); // SR10335: 16,432 B by direct calls
                 console.println("storm: fat writer armed — watch :: STORM: fatw lines on serial");
             }
             // STORM-X86: `fat` is PARSED on x86 and then REFUSED OUT LOUD. It is not silently
@@ -7487,6 +7498,7 @@ fn vfs_err(e: crate::fs::vfs::VfsError) -> String {
         IsADirectory => String::from("is a directory (-EISDIR)"),
         Denied => String::from("permission denied (-EACCES)"),
         Unsupported => String::from("operation not supported on this volume (-ENOTSUP)"),
+        Backend(crate::fs::vfs::BUSY) => alloc::format!("{} (-EAGAIN)", crate::fs::vfs::BUSY_WORDS),
         Backend(s) => alloc::format!("backend error: {}", s),
     }
 }

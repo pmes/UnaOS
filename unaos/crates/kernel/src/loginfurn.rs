@@ -104,7 +104,7 @@ pub fn console_prefill(id: crate::video::wm::WinId, rows: usize, retained_rows: 
     );
 }
 
-/// Paint `bytes` (whole lines) into the console through `fbcon::_print` under ONE present. Returns (lines, painted).
+/// Paint `bytes` (whole lines) into the console, on this stack, under ONE present. Returns (lines, painted).
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub fn console_replay(bytes: &[u8]) -> (usize, u64) {
     use crate::video::fbcon;
@@ -125,7 +125,7 @@ pub fn console_replay(bytes: &[u8]) -> (usize, u64) {
             Ok(s) => s,
             Err(e) => core::str::from_utf8(&line[..e.valid_up_to()]).unwrap_or(""),
         };
-        fbcon::_print(format_args!("{}\n", s));
+        fbcon::replay_line(s);
         lines += 1;
     }
     let painted = tap.absorbed.load(Relaxed).saturating_sub(a0);

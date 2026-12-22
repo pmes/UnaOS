@@ -32610,3 +32610,101 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
 }
+
+// =================================================================================================
+// MASKEDBIND (LEDGER SR10299) — `maskbind`, the ring-3 half of `fs::unafs::maskedbind_fixture` (the aarch64 twin has the
+// layout): SYS_STAT("/") until the answer is not -EAGAIN; +0x2000 done, first, tries, last, and the kernel's stop/exit word.
+// =================================================================================================
+
+#[cfg(feature = "unafs")]
+core::arch::global_asm!(
+    r#"
+    .globl unaos_user_maskbind_blob_start
+unaos_user_maskbind_blob_start:
+    lea r15, [rip + unaos_user_maskbind_blob_start]
+    add r15, 0x2000
+    xor r12, r12
+1:
+    mov rax, 55
+    lea rdi, [rip + .Lmaskbind_path]
+    mov rsi, 1
+    lea rdx, [r15 + 0x100]
+    syscall
+    mov r13, rax
+    inc r12
+    cmp r12, 1
+    jne 2f
+    mov qword ptr [r15 + 8], r13
+2:
+    mov qword ptr [r15 + 16], r12
+    mov qword ptr [r15 + 24], r13
+    cmp r13, -11
+    jne 3f
+    cmp qword ptr [r15 + 32], 0
+    jne 3f
+    mov rax, 4
+    syscall
+    jmp 1b
+3:
+    mov qword ptr [r15], 1
+4:
+    mov rax, 4
+    syscall
+    cmp qword ptr [r15 + 32], 0
+    je 4b
+    mov rax, 2
+    xor rdi, rdi
+    syscall
+5:
+    jmp 5b
+.Lmaskbind_path:
+    .ascii "/"
+    .globl unaos_user_maskbind_blob_end
+unaos_user_maskbind_blob_end:
+"#
+);
+
+#[cfg(feature = "unafs")]
+unsafe extern "C" {
+    static unaos_user_maskbind_blob_start: u8;
+    static unaos_user_maskbind_blob_end: u8;
+}
+
+/// The probe's address-space slot.
+#[cfg(feature = "unafs")]
+struct MaskbindProbe(usize);
+
+#[cfg(feature = "unafs")]
+impl crate::fs::unafs::MaskProbe for MaskbindProbe {
+    fn start() -> Option<Self> {
+        let slot = crate::arch::memory::alloc_user_space()?;
+        let bstart = &raw const unaos_user_maskbind_blob_start as usize;
+        let blen = &raw const unaos_user_maskbind_blob_end as usize - bstart;
+        assert!(blen as u64 <= PAGE_SIZE, "MASKEDBIND blob does not fit in a code page");
+        let backing = crate::arch::memory::slot_backing_ptr(slot);
+        unsafe {
+            core::ptr::write_bytes(backing, 0, (USER_WINDOW_PAGES * PAGE_SIZE) as usize);
+            core::ptr::copy_nonoverlapping(bstart as *const u8, backing, blen);
+        }
+        let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(0);
+        crate::arch::sched::spawn_user_in_space("maskbind", USER_BASE, USER_BASE + USER_WINDOW_PAGES * PAGE_SIZE - 16, cpu, crate::arch::memory::slot_cr3(slot));
+        Some(Self(slot))
+    }
+    fn read(&self) -> crate::fs::unafs::ProbeRead {
+        let w = |i: usize| s1n_read(self.0, 0x2000 + i * 8);
+        crate::fs::unafs::ProbeRead { done: w(0) != 0, first: w(1) as i64, tries: w(2), last: w(3) as i64 }
+    }
+    fn finish(self) {
+        s1mv_write(self.0, 0x2020, 1); // it exits at its next look; the exit gives the slot back
+        let t = crate::arch::ticks() + 100;
+        while crate::arch::ticks() < t {
+            crate::arch::sched::yield_now();
+        }
+    }
+}
+
+/// `tests unafs`, after its own line.
+#[cfg(feature = "unafs")]
+pub fn maskedbind_run() {
+    crate::fs::unafs::maskedbind_fixture::<MaskbindProbe>();
+}

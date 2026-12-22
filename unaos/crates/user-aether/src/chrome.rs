@@ -245,6 +245,9 @@ pub struct Chrome {
     url: String,
     bookmarks: bookmarks::Bookmarks,
     visits: Vec<(String, String)>,
+    /// SR10299: why the bookmarks / history file is not in memory (0 = it is, or there is none). Not written while set.
+    marks_unread: i64,
+    visits_unread: i64,
     downloads: downloads::DownloadList,
     next_dl: u64,
     home: Option<String>,
@@ -279,6 +282,8 @@ impl Chrome {
             url: String::new(),
             bookmarks: bookmarks::Bookmarks::new(),
             visits: Vec::new(),
+            marks_unread: 0,
+            visits_unread: 0,
             downloads: downloads::DownloadList::default(),
             next_dl: 1,
             home: None,
@@ -373,14 +378,62 @@ impl Chrome {
         self.home.as_ref().map(|h| alloc::format!("{}{}{}", h, store::DATA_DIR, leaf))
     }
 
-    fn save_bookmarks(&self) -> i64 {
+    /// Read the bookmarks file, unless it is in memory already: its entries first, then those made here meanwhile.
+    /// The read's code (`-ENOENT`: no such file yet, which is not a refusal).
+    fn read_bookmarks(&mut self) -> i64 {
+        let Some(p) = self.file(store::BOOKMARKS) else { return una_abi::ENOENT };
+        let rc = match store::read_text(&p) {
+            Ok(t) => {
+                let mine = core::mem::replace(&mut self.bookmarks, bookmarks::Bookmarks::parse(&t));
+                for b in mine.items() {
+                    if !self.bookmarks.contains(&b.url) {
+                        self.bookmarks.toggle(&b.url, &b.title);
+                    }
+                }
+                0
+            }
+            Err(e) => e,
+        };
+        self.marks_unread = if rc == una_abi::ENOENT { 0 } else { rc };
+        rc
+    }
+
+    /// The same for the visits: this window's are the newest.
+    fn read_visits(&mut self) {
+        let Some(p) = self.file(store::HISTORY) else { return };
+        self.visits_unread = match store::read_text(&p) {
+            Ok(t) => {
+                let mine = core::mem::replace(&mut self.visits, store::visits_parse(&t));
+                for (u, t) in &mine {
+                    store::visit(&mut self.visits, u, t);
+                }
+                0
+            }
+            Err(una_abi::ENOENT) => 0,
+            Err(e) => e,
+        };
+    }
+
+    fn save_bookmarks(&mut self) -> i64 {
+        if self.marks_unread != 0 {
+            self.read_bookmarks();
+        }
+        if self.marks_unread != 0 {
+            return self.marks_unread; // never over a file that was not read
+        }
         match self.file(store::BOOKMARKS) {
             Some(p) => store::write(&p, self.bookmarks.serialize().as_bytes()),
             None => una_abi::ENOENT,
         }
     }
 
-    fn save_visits(&self) -> i64 {
+    fn save_visits(&mut self) -> i64 {
+        if self.visits_unread != 0 {
+            self.read_visits();
+        }
+        if self.visits_unread != 0 {
+            return self.visits_unread;
+        }
         match self.file(store::HISTORY) {
             Some(p) => store::write(&p, store::visits_serialize(&self.visits).as_bytes()),
             None => una_abi::ENOENT,
@@ -488,16 +541,9 @@ pub fn start(app: &mut App, page: &Page) {
     };
     app.ch.home = home;
     let mut code = code;
-    if let Some(p) = app.ch.file(store::BOOKMARKS) {
-        match store::read_text(&p) {
-            Ok(t) => app.ch.bookmarks = bookmarks::Bookmarks::parse(&t),
-            Err(e) => code = e,
-        }
-    }
-    if let Some(p) = app.ch.file(store::HISTORY) {
-        if let Ok(t) = store::read_text(&p) {
-            app.ch.visits = store::visits_parse(&t);
-        }
+    if app.ch.home.is_some() {
+        code = app.ch.read_bookmarks();
+        app.ch.read_visits();
     }
     if let Some(t) = crate::theme::pref_text("aether.search") {
         app.ch.search = t;
@@ -795,12 +841,20 @@ fn bookmark(app: &mut App, page: &Page) {
         Line::new(b":: AETHER: bookmark -> FAIL reason=newtab ::").wire();
         return;
     }
+    if app.ch.marks_unread != 0 {
+        app.ch.read_bookmarks(); // SR10299: so that the toggle knows whether this page is in the file
+    }
     let on = app.ch.bookmarks.toggle(&url, &title_of(page));
     let rc = app.ch.save_bookmarks();
     let mut l = Line::new(b":: AETHER: bookmark -> PASS on=");
     l.dec(on as i64).put(b" n=").dec(app.ch.bookmarks.items().len() as i64).put(b" saved=").dec(rc).put(b" ::");
     l.wire();
-    app.flash(String::from(if on { "bookmarked" } else { "bookmark removed" }));
+    app.flash(String::from(match (rc, on) {
+        (una_abi::EAGAIN, _) => "The disk is busy. The bookmark is not saved yet.",
+        (r, _) if r < 0 && app.ch.home.is_some() => "The bookmark could not be saved.",
+        (_, true) => "bookmarked",
+        _ => "bookmark removed",
+    }));
 }
 
 /// The MIME type a volume path's extension names, for `downloads::renderable` (no extension: none, rendered).

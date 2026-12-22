@@ -117,7 +117,8 @@ pub fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     sys(next::SYS_PATH_READ, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, cap as u64)
 }
 
-/// Read a whole file (or its first `out.len()` bytes from `offset`) through `f`: bytes read or -errno.
+/// Read a whole file (or its first `out.len()` bytes from `offset`) through `f`: bytes read or -errno. A refusal part way
+/// is the refusal, never a shorter file (SR10299).
 /// `path` is absolute for [`Files::Path`], home-relative for [`Files::Open`].
 pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     match f {
@@ -126,7 +127,7 @@ pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
             while got < out.len() {
                 let r = path_read(path, offset + got as u64, &mut out[got..]);
                 if r < 0 {
-                    return if got == 0 { r } else { got as i64 };
+                    return r;
                 }
                 if r == 0 {
                     break;
@@ -150,7 +151,11 @@ pub fn read(f: Files, path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
             let mut got = 0usize;
             while got < out.len() {
                 let k = sys(SYS_READ, h as u64, out[got..].as_mut_ptr() as u64, (out.len() - got) as u64, 0);
-                if k <= 0 {
+                if k < 0 {
+                    sys(SYS_CLOSE, h as u64, 0, 0, 0);
+                    return k;
+                }
+                if k == 0 {
                     break;
                 }
                 got += k as usize;
@@ -169,7 +174,7 @@ pub fn size(f: Files, path: &[u8], scratch: &mut [u8]) -> i64 {
     loop {
         let r = read(f, path, off, scratch);
         if r < 0 {
-            return if off == 0 { r } else { off as i64 };
+            return r;
         }
         off += r as u64;
         if (r as usize) < scratch.len() {
@@ -232,7 +237,18 @@ pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req
     }
 }
 
-/// Does the file exist (a read of one byte answers anything but ENOENT)?
+/// Is there no such file? `Ok(true)` only when the volume said ENOENT; a refusal (a busy disk) is `Err`, and nothing may
+/// be created over that name (SR10299).
+pub fn absent(f: Files, path: &[u8]) -> Result<bool, i64> {
+    let mut one = [0u8; 1];
+    match read(f, path, 0, &mut one) {
+        r if r == ENOENT => Ok(true),
+        r if r < 0 => Err(r),
+        _ => Ok(false),
+    }
+}
+
+/// Can the file be read (a read of one byte is not refused)? Not the opposite of [`absent`].
 pub fn exists(f: Files, path: &[u8]) -> bool {
     let mut one = [0u8; 1];
     let r = read(f, path, 0, &mut one);

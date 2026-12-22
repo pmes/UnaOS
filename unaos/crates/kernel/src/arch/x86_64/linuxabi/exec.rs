@@ -53,8 +53,11 @@ pub struct Image {
 pub fn image(path: &str) -> Result<Image, String> {
     use crate::fs::vfs::NodeKind;
     let full = crate::shell::vfs_path(path);
-    let mt = crate::shell::vfs_mount_table();
-    let st = mt.stat(&full).map_err(|_| alloc::format!("{}: no such file (-ENOENT)", full))?;
+    let st = super::sys::vfs(|mt| mt.stat(&full)).map_err(|e| match super::sys::look_errno(e) {
+        -2 => alloc::format!("{}: no such file (-ENOENT)", full),
+        -11 => alloc::format!("{}: {} (-EAGAIN)", full, crate::fs::vfs::BUSY_WORDS),
+        _ => alloc::format!("{}: read failed (-EIO)", full),
+    })?;
     if matches!(st.kind, NodeKind::Dir) {
         return Err(alloc::format!("{}: is a directory (-EISDIR)", full));
     }
@@ -62,7 +65,7 @@ pub fn image(path: &str) -> Result<Image, String> {
         return Err(alloc::format!("{}: size {} out of range (-E2BIG)", full, st.size));
     }
     let mut want = st.size.min(HEAD);
-    let mut head = mt.read(&full, 0, want as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
+    let mut head = super::sys::vfs(|mt| mt.read(&full, 0, want as usize)).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
     if (head.len() as u64) < want.min(64) {
         return Err(alloc::format!("{}: short read (-EIO)", full));
     }
@@ -73,7 +76,7 @@ pub fn image(path: &str) -> Result<Image, String> {
         let end = phoff.saturating_add(phnum * 56);
         if end > head.len() as u64 && end <= st.size.min(HEAD_MAX) {
             want = end;
-            head = mt.read(&full, 0, want as usize).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
+            head = super::sys::vfs(|mt| mt.read(&full, 0, want as usize)).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
         }
     }
     let read = head.len() as u64;
@@ -125,7 +128,6 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
         }
     };
     let file = Arc::new(img.full.clone());
-    let mt = crate::shell::vfs_mount_table();
     let (mut lazy, mut eager, mut vmas) = (0u64, 0u64, 0u64);
     let mut run: Option<(Kind, u64, u64)> = None; // (kind, start, end)
     let flush_run = |asp: &mut AddrSpace, run: &mut Option<(Kind, u64, u64)>, vmas: &mut u64| {
@@ -172,7 +174,7 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
                 if a >= b {
                     continue;
                 }
-                let bytes = mt.read(&img.full, s.off + (a - s.vaddr), (b - a) as usize).map_err(|_| "image read failed")?;
+                let bytes = super::sys::vfs(|mt| mt.read(&img.full, s.off + (a - s.vaddr), (b - a) as usize)).map_err(|_| "image read failed")?;
                 if bytes.len() as u64 != b - a || !asp.copy_out(a, &bytes, true) {
                     return Err("image read failed");
                 }

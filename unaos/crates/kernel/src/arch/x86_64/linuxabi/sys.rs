@@ -125,14 +125,48 @@ fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
     mt.prefixes().iter().any(|x| x.starts_with(pre.as_str()))
 }
 
+/// SR10299: how long one file call of a Linux program waits for a busy volume before it answers `-EAGAIN`.
+pub const BUSY_WAIT_MS: u64 = 5000;
+
+/// Is `e` "the volume is busy", with time left since `t0`? Then the other tasks have run (the volume is bound by one of
+/// them) and the caller looks again, with a NEW mount table: a table keeps what it found when it was made.
+pub fn again(e: &crate::fs::vfs::VfsError, t0: u64) -> bool {
+    if *e != crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) || crate::arch::ms().saturating_sub(t0) >= BUSY_WAIT_MS {
+        return false;
+    }
+    crate::arch::sched::yield_now();
+    true
+}
+
+/// One VFS call, repeated while the volume is busy, at most [`BUSY_WAIT_MS`]. Syscall context only (it yields).
+pub fn vfs<T>(mut f: impl FnMut(&crate::fs::vfs::MountTable) -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
+    let t0 = crate::arch::ms();
+    loop {
+        match f(&crate::shell::vfs_mount_table()) {
+            Err(e) if again(&e, t0) => {}
+            r => return r,
+        }
+    }
+}
+
+/// The errno of a VFS refusal: busy is `-EAGAIN`, whatever the call; every other one is `other`.
+pub fn errno(e: crate::fs::vfs::VfsError, other: i64) -> i64 {
+    if e == crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) { -EAGAIN } else { other }
+}
+
+/// The errno of a refused LOOKUP: a backend that failed did not say the name is absent.
+pub fn look_errno(e: crate::fs::vfs::VfsError) -> i64 {
+    let other = if matches!(e, crate::fs::vfs::VfsError::Backend(_)) { -EIO } else { -ENOENT };
+    errno(e, other)
+}
+
 /// `(is_dir, size)`.
 pub fn stat_full(path: &str) -> Result<(bool, u64), i64> {
     use crate::fs::vfs::NodeKind;
-    let mt = crate::shell::vfs_mount_table();
-    match mt.stat(path) {
+    match vfs(|mt| mt.stat(path)) {
         Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size)),
-        Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0)),
-        Err(_) => Err(-ENOENT),
+        Err(_) if path == "/" || mount_ancestor(&crate::shell::vfs_mount_table(), path) => Ok((true, 0)),
+        Err(e) => Err(look_errno(e)),
     }
 }
 
@@ -143,14 +177,15 @@ fn list_dir(path: &str) -> Result<Vec<(String, bool)>, i64> {
     let mut v: Vec<(String, bool)> = Vec::new();
     v.push((String::from("."), true));
     v.push((String::from(".."), true));
-    match mt.read_dir(path) {
+    match vfs(|mt| mt.read_dir(path)) {
         Ok(es) => {
             for e in es {
                 v.push((e.name, matches!(e.kind, NodeKind::Dir)));
             }
         }
+        Err(crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY)) => return Err(-EAGAIN), // never a short listing
         Err(_) if path == "/" || mount_ancestor(&mt, path) => {}
-        Err(_) => return Err(-ENOENT),
+        Err(e) => return Err(look_errno(e)),
     }
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
     for x in mt.prefixes() {
@@ -165,18 +200,29 @@ fn list_dir(path: &str) -> Result<Vec<(String, bool)>, i64> {
 }
 
 /// SELFBUILD3: a file's CURRENT size as the VFS reports it (every description sees the same file; 0 if it vanished).
-pub fn fsize(path: &str) -> u64 {
-    crate::shell::vfs_mount_table().stat(path).map(|s| s.size).unwrap_or(0)
+/// SR10299: a volume that did not answer is an errno, never size 0.
+pub fn fsize(path: &str) -> Result<u64, i64> {
+    match vfs(|mt| mt.stat(path)) {
+        Ok(s) => Ok(s.size),
+        Err(e) => match look_errno(e) {
+            n if n == -ENOENT => Ok(0),
+            n => Err(n),
+        },
+    }
 }
 
-/// SELFBUILD3: `cnt` bytes of `path` at `off` straight from the VFS (short at EOF; `Err(-EIO)` on a backend failure).
+/// SELFBUILD3: `cnt` bytes of `path` at `off` straight from the VFS (short at EOF; `Err(-EIO)` on a backend failure,
+/// `Err(-EAGAIN)` on a volume busy past the wait). Empty means end of file and nothing else.
 pub fn file_read(path: &str, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
-    let size = fsize(path);
+    let size = fsize(path)?;
     if off >= size || cnt == 0 {
         return Ok(Vec::new());
     }
     let n = (cnt as u64).min(size - off) as usize;
-    crate::shell::vfs_mount_table().read(path, off, n).map_err(|_| -EIO)
+    match vfs(|mt| mt.read(path, off, n)) {
+        Ok(v) if v.is_empty() => Err(-EIO),
+        r => r.map_err(|e| errno(e, -EIO)),
+    }
 }
 
 fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) -> i64 {
@@ -211,23 +257,22 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 return -EACCES;
             }
             if flags & O_TRUNC != 0 && want_write {
-                let mt = crate::shell::vfs_mount_table();
-                let _ = mt.unlink(&full, KERNEL_PRINCIPAL);
-                if mt.create(&full, NodeKind::File, KERNEL_PRINCIPAL).is_err() {
-                    return -EACCES;
+                // SR10299: emptied in place. Unlink + create lost the file when the second half was refused.
+                if let Err(e) = vfs(|mt| mt.truncate(&full, 0, KERNEL_PRINCIPAL)) {
+                    return errno(e, -EACCES);
                 }
             } // SELFBUILD3: no slurp — read/pread/mmap go to the VFS (and the block cache under it) per call
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
         }
         Err(e) => {
-            if flags & O_CREAT == 0 {
+            if flags & O_CREAT == 0 || e != -ENOENT {
                 return e;
             }
             if !may_write(&full) {
                 return -EACCES;
             }
-            if crate::shell::vfs_mount_table().create(&full, NodeKind::File, KERNEL_PRINCIPAL).is_err() {
-                return -EACCES;
+            if let Err(e) = vfs(|mt| mt.create(&full, NodeKind::File, KERNEL_PRINCIPAL)) {
+                return errno(e, -EACCES);
             }
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
         }
@@ -268,7 +313,10 @@ fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let (mode, size, ino) = match &*fd::lk(&d.k) {
         Kind::Console => (0o020620u32, 0u64, 1),
-        Kind::File { path, .. } => (0o100644, fsize(path), ino_of(path)),
+        Kind::File { path, .. } => match fsize(path) {
+            Ok(n) => (0o100644, n, ino_of(path)),
+            Err(e) => return e,
+        },
         Kind::Dir { path, .. } => (0o040755, 0, ino_of(path)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (super::sys3::mode(x), 0, 3), // SELFBUILD2
@@ -369,18 +417,31 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>) -> i64 {
             if !*write {
                 return -EBADF;
             }
-            let at = if append { fsize(path) as usize } else { off.unwrap_or(*pos) as usize };
-            let mt = crate::shell::vfs_mount_table();
+            let at = if append {
+                match fsize(path) {
+                    Ok(n) => n as usize,
+                    Err(e) => return e, // an append at a guessed end would write over the file's start
+                }
+            } else {
+                off.unwrap_or(*pos) as usize
+            };
+            let mut mt = crate::shell::vfs_mount_table();
+            let (t0, mut why) = (crate::arch::ms(), -EIO);
             let mut done = 0usize;
             while done < v.len() {
                 let n = (v.len() - done).min(4096);
                 match mt.write(path, (at + done) as u64, &v[done..done + n], KERNEL_PRINCIPAL) {
                     Ok(w) if w > 0 => done += w,
+                    Err(e) if again(&e, t0) => mt = crate::shell::vfs_mount_table(),
+                    Err(e) => {
+                        why = errno(e, -EIO);
+                        break;
+                    }
                     _ => break,
                 }
             }
             if done == 0 {
-                return -EIO;
+                return why;
             }
             let end = at + done;
             if off.is_none() {
@@ -486,7 +547,10 @@ fn do_lseek(p: &mut LinuxProc, fd: u64, off: i64, whence: u64) -> i64 {
             let base = match whence {
                 0 => 0i64,
                 1 => *pos as i64,
-                2 => fsize(path) as i64,
+                2 => match fsize(path) {
+                    Ok(n) => n as i64,
+                    Err(e) => return e,
+                },
                 _ => return -EINVAL,
             };
             match base.checked_add(off) {
@@ -693,12 +757,14 @@ fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
     if !may_write(&full) {
         return -EACCES;
     }
-    if stat_full(&full).is_ok() {
-        return -EEXIST;
+    match stat_full(&full) {
+        Ok(_) => return -EEXIST,
+        Err(e) if e != -ENOENT => return e,
+        Err(_) => {}
     }
-    match crate::shell::vfs_mount_table().create(&full, NodeKind::Dir, KERNEL_PRINCIPAL) {
+    match vfs(|mt| mt.create(&full, NodeKind::Dir, KERNEL_PRINCIPAL)) {
         Ok(_) => 0,
-        Err(_) => -ENOENT,
+        Err(e) => errno(e, -ENOENT),
     }
 }
 
@@ -715,15 +781,12 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
         Ok(v) => v,
         Err(e) => return e,
     };
-    let mt = crate::shell::vfs_mount_table();
     if dir != rmdir {
         return if dir { -EISDIR } else { -ENOTDIR };
     }
-    let r = if rmdir { mt.remove_dir(&full, KERNEL_PRINCIPAL) } else { mt.unlink(&full, KERNEL_PRINCIPAL) };
-    match r {
+    match vfs(|mt| if rmdir { mt.remove_dir(&full, KERNEL_PRINCIPAL) } else { mt.unlink(&full, KERNEL_PRINCIPAL) }) {
         Ok(()) => 0,
-        Err(_) if rmdir => -ENOTEMPTY,
-        Err(_) => -EACCES,
+        Err(e) => errno(e, if rmdir { -ENOTEMPTY } else { -EACCES }),
     }
 }
 
@@ -739,9 +802,9 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     if let Err(e) = stat_full(&f) {
         return e;
     }
-    match crate::shell::vfs_mount_table().rename(&f, &t, KERNEL_PRINCIPAL) {
+    match vfs(|mt| mt.rename(&f, &t, KERNEL_PRINCIPAL)) {
         Ok(()) => 0,
-        Err(_) => -EACCES,
+        Err(e) => errno(e, -EACCES),
     }
 }
 

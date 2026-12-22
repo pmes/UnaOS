@@ -156,7 +156,7 @@ fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64), i64> {
     let k = fd::lk(&d.k);
     Ok(match &*k {
         Kind::Console => (0o020620, 0, 1),
-        Kind::File { path, .. } => (0o100644, sys::fsize(path), sys::ino_of(path)),
+        Kind::File { path, .. } => (0o100644, sys::fsize(path)?, sys::ino_of(path)),
         Kind::Dir { path, .. } => (0o040755, 0, sys::ino_of(path)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (mode(x), 0, 3),
@@ -220,16 +220,15 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
     if !sys::may_write(path) {
         return -EACCES;
     }
-    let mt = crate::shell::vfs_mount_table();
-    match mt.truncate(path, len, KERNEL_PRINCIPAL) {
+    match sys::vfs(|mt| mt.truncate(path, len, KERNEL_PRINCIPAL)) {
         Ok(()) => {}
         Err(VfsError::Unsupported) => {
             // No in-place shrink/grow on this backend: rewrite. Shrink = empty the file, write the kept prefix back;
             // grow = write zeros from the old end.
             let old = cur.len() as u64;
             let (from, bytes): (u64, Vec<u8>) = if len < old {
-                if mt.truncate(path, 0, KERNEL_PRINCIPAL).is_err() {
-                    return -EIO;
+                if let Err(e) = sys::vfs(|mt| mt.truncate(path, 0, KERNEL_PRINCIPAL)) {
+                    return sys::errno(e, -EIO);
                 }
                 (0, cur[..len as usize].to_vec())
             } else {
@@ -238,13 +237,14 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
             let mut done = 0usize;
             while done < bytes.len() {
                 let n = (bytes.len() - done).min(4096);
-                match mt.write(path, from + done as u64, &bytes[done..done + n], KERNEL_PRINCIPAL) {
+                match sys::vfs(|mt| mt.write(path, from + done as u64, &bytes[done..done + n], KERNEL_PRINCIPAL)) {
                     Ok(w) if w > 0 => done += w,
+                    Err(e) => return sys::errno(e, -EIO),
                     _ => return -EIO,
                 }
             }
         }
-        Err(_) => return -EIO,
+        Err(e) => return sys::errno(e, -EIO),
     }
     cur.resize(len as usize, 0);
     0
@@ -259,7 +259,10 @@ fn ftruncate(p: &mut LinuxProc, fdn: u64, len: i64) -> i64 {
     match &mut *k {
         Kind::File { path, write: true, .. } => {
             let path = path.clone();
-            let mut cur = prefix(&path, len as u64); // SELFBUILD3: no slurped copy — the kept prefix from the VFS
+            let mut cur = match prefix(&path, len as u64) { // SELFBUILD3: no slurped copy — the kept prefix from the VFS
+                Ok(c) => c,
+                Err(e) => return e,
+            };
             set_len(&path, len as u64, &mut cur)
         }
         Kind::File { .. } => -EINVAL, // not open for writing
@@ -275,10 +278,13 @@ fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
         Ok(f) => f,
         Err(e) => return e,
     };
-    let mt = crate::shell::vfs_mount_table();
-    let Ok(st) = mt.stat(&full) else { return -ENOENT };
-    let _ = (mt, st);
-    let mut cur = prefix(&full, len as u64);
+    if let Err(e) = sys::vfs(|mt| mt.stat(&full)) {
+        return sys::look_errno(e);
+    }
+    let mut cur = match prefix(&full, len as u64) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
     set_len(&full, len as u64, &mut cur)
 }
 
@@ -298,11 +304,17 @@ fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 
     match &mut *k {
         Kind::File { path, write: true, .. } => {
             let path = path.clone();
-            let size = sys::fsize(&path);
+            let size = match sys::fsize(&path) {
+                Ok(n) => n,
+                Err(e) => return e,
+            };
             if end <= size {
                 return 0;
             }
-            let mut cur = prefix(&path, end);
+            let mut cur = match prefix(&path, end) {
+                Ok(c) => c,
+                Err(e) => return e,
+            };
             set_len(&path, end, &mut cur)
         }
         Kind::File { .. } => -EBADF,
@@ -578,12 +590,13 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
 }
 
 /// SELFBUILD3: what `set_len` needs to know of the file — its bytes up to `len` when shrinking (the prefix a rewrite keeps), else a
-/// zero buffer of the current size (only its LENGTH is read on the grow path).
-fn prefix(path: &str, len: u64) -> Vec<u8> {
-    let size = sys::fsize(path);
-    if len < size {
-        sys::file_read(path, 0, size as usize).unwrap_or_default()
-    } else {
-        alloc::vec![0u8; size as usize]
+/// zero buffer of the current size (only its LENGTH is read on the grow path). `Err`: the file could not be read whole, and
+/// is not rewritten from what was not read.
+fn prefix(path: &str, len: u64) -> Result<Vec<u8>, i64> {
+    let size = sys::fsize(path)?;
+    if len >= size {
+        return Ok(alloc::vec![0u8; size as usize]);
     }
+    let v = sys::file_read(path, 0, size as usize)?;
+    if v.len() as u64 == size { Ok(v) } else { Err(-EIO) }
 }

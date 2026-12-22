@@ -439,7 +439,13 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         #[cfg(feature = "witness")]
         serial_focus_selftest();
 
+        if !online.is_empty() {
+            unaos_kernel::video::fbcon::glass_arm(); // GLASSTASK (SR10335): no task draws what it prints
+        }
         unaos_kernel::arch::sched::start_aps(&online);
+        if !online.is_empty() {
+            unaos_kernel::video::fbcon::glass_start(unaos_kernel::arch::sched::CPU_AUTO);
+        }
 
         // U11-M2b (U11-REAP ORDERING FIX): the deferred-free REAPER is spawned HERE — the first point in
         // the boot where a scheduled core exists — and NOT down in the panel-service block it used to live
@@ -866,6 +872,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // CPU. Prints nothing; the witness/demo paths below still call enable()/start_demo()
         // idempotently.
         unaos_kernel::arch::sched::enable();
+        if !unaos_kernel::arch::smp::online_aps().is_empty() {
+            unaos_kernel::video::fbcon::glass_start(unaos_kernel::arch::sched::CPU_AUTO); // GLASSTASK (SR10335)
+        }
 
         // U2 Part-0c: kernel-side boundary fixtures (no ring 3). Fire a self-NMI through the real
         // IPI path and confirm it was taken on the dedicated NMI IST stack (the honest B3 evidence),
@@ -1434,7 +1443,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 // PI-UI-2: the 1 Hz status-strip refresh pulse. Co-located on the input core (a
                 // once-a-second wake, off the render core's frame-pacing critical path). Timer-gated
                 // like rx-backstop: its sleep_ticks nap needs the live timer IRQ to wake.
-                unaos_kernel::arch::sched::spawn("status-tick", status_tick, 0, input_cpu);
+                unaos_kernel::arch::sched::spawn_stack("status-tick", status_tick, 0, input_cpu, unaos_kernel::arch::sched::DEEP_STACK_SIZE); // SR10299: 23728 B by direct calls on the desktop build
                 // PIUSB-26: the xHCI event pump on its own ~4 ms cadence (see `usb_pump`). Co-located
                 // on the input core; timer-gated like the neighbours (its `sleep_ticks` nap needs the
                 // live timer IRQ). In QEMU raspi4b (not spawned) the input task's poll-nap still pumps.
@@ -2527,6 +2536,7 @@ fn tegra_early_stop(boot_info: &'static mut BootInfo) -> ! {
             // xHCI rings/contexts/buffers are live, and the enumerating port is flagged — so a decoded
             // RAS fault ADDR can be matched from the capture alone. No-op with the knob off.
             unaos_kernel::vugras::boot_witness();
+            unaos_kernel::video::fbcon::glass_start(0); // GLASSTASK (SR10335): no task draws what it prints
             #[cfg(not(feature = "deskcascade"))] unaos_kernel::arch::sched::spawn("jd2-console", jd2_console_pump, 0, 0); #[cfg(feature = "deskcascade")] unaos_kernel::arch::sched::spawn_stack("jd2-console", jd2_console_pump, 0, 0, TEGRA_JD2_STACK_SIZE); #[cfg(feature = "tcuprobe")] unaos_kernel::arch::hsp_tegra::tcuprobe_arm(dtb_addr, dtb_size, mmu.ram_gib_mask); // REALDESK-SHELLWIN (A19) — SIZED stack on the cascade knob: phase 2 then mints the shell's own `wm` row and presents it, and `wm::create_at` / `present_outcome_owned` composite from THIS task's stack (orin-render measured `hw=23232` > 16 KiB on the same chain, render4 `[u7stk] orin-render:pass1`), so the knob-on size is 32 KiB (`TEGRA_JD2_STACK_SIZE`, file tail — the `[u7stk] jd2-console:shell-present` line is its measurement); knob-off the statement is the original `spawn` verbatim. ⚠ LINE-NEUTRAL fold.
             serial_println!(":: tegra: JD2 — EL1 console pump task spawned (boot core) ::");
         }
@@ -7438,7 +7448,7 @@ fn desktop_firmware_activate_maybe() -> bool {
 /// `[u7stk] at=render:pass` probe on the `[sched6]` cadence: when a future arc deepens a render pass
 /// the headroom shrinks on the wire, on the gate, before it shrinks on metal.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
-const RENDER_STACK_SIZE: usize = 32 * 1024;
+const RENDER_STACK_SIZE: usize = 96 * 1024; // PRINTSTACK (SR10335): runs window passes, and `tests` typed at the shell: 60,720 B by direct calls (tests-at-boot build)
 
 /// SHELLUP — the render task's pass counter, bumped once per `GUI_CHANNEL.recv()` pass. The census
 /// reads it from ANOTHER core to decide whether the render task is still a tenant; a local could not
@@ -7695,7 +7705,7 @@ fn shellup_census_maybe() {
 /// charges every kernel task in the system for one path's frame. Cost here is 16 KiB of heap each,
 /// for two tasks, once.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
-const PUMP_PATH_STACK_SIZE: usize = 32 * 1024;
+const PUMP_PATH_STACK_SIZE: usize = unaos_kernel::arch::sched::PASS_STACK_SIZE; // PRINTSTACK (SR10335): these tasks run window passes
 
 /// STACKPOOL — the `[u7stk] at=pumppath:pass` witness, rate-limited to ~5 s. Called from the tail of
 /// `pump_usb_into_gui`, i.e. from BOTH tasks `PUMP_PATH_STACK_SIZE` sizes, which is the point: on
@@ -8772,7 +8782,7 @@ fn tegra_render_arm() -> bool {
     // tegra. The `[u7stk]` gauge SATURATES (`hw=len headroom=0` is a lower bound, never a depth), so
     // the flight's reading says "at least 16 KiB", not "16 KiB" — 32 KiB is the next power of two,
     // and the next `[u7stk]` line is what says whether it fits.
-    const RENDER_STACK_SIZE: usize = 32 * 1024;
+    const RENDER_STACK_SIZE: usize = unaos_kernel::arch::sched::PASS_STACK_SIZE; // PRINTSTACK (SR10335): this task runs window passes
     let tid = unaos_kernel::arch::sched::spawn_stack(
         "orin-render",
         orin_render_service,

@@ -41,10 +41,9 @@ pub fn readlink(p: &mut LinuxProc, nr: u64, a: [u64; 6]) -> i64 {
     }
     match super::sys::resolve(p, dirfd, path) {
         Ok(full) => {
-            if crate::shell::vfs_mount_table().stat(&full).is_ok() || full == "/" {
-                -EINVAL
-            } else {
-                -ENOENT
+            match super::sys::vfs(|mt| mt.stat(&full)) {
+                Err(e) if full != "/" => super::sys::look_errno(e),
+                _ => -EINVAL,
             }
         }
         Err(e) => e,
@@ -111,8 +110,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
             // chmod / fchmodat: the VFS keeps no mode bits — accepted when the path exists
             let (dirfd, path) = if nr == 90 { (super::sys::AT_FDCWD, a[0]) } else { (a[0] as i64, a[1]) };
             match super::sys::resolve(p, dirfd, path) {
-                Ok(full) if crate::shell::vfs_mount_table().stat(&full).is_ok() => 0,
-                Ok(_) => -ENOENT,
+                Ok(full) => super::sys::vfs(|mt| mt.stat(&full)).map_or_else(super::sys::look_errno, |_| 0),
                 Err(e) => e,
             }
         }

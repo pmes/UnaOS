@@ -3781,9 +3781,10 @@ fn kb_worker(job: Job) -> Option<usize> {
     }
 }
 
-/// KEYBOOT3: the Pi's unlock bind path's stack (RENDSTACK's measured 32 KiB, as x86's `login-submit`).
+/// KEYBOOT3: the stack of the Pi's `login-submit`. SR10299, off a Pi ELF with the login code (frames.txt): the unlock down to
+/// argon2 is 21520 B, the deepest direct road 46096 B (a user row's flush, a USB rescue, a print that composites).
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
-const KB_ARM_STACK: usize = 32 * 1024;
+const KB_ARM_STACK: usize = 64 * 1024;
 
 /// KEYBOOT3: spawn the Pi's `login-submit` on `kb_worker`'s core (x86 spawned in `dispatch_old` itself).
 fn kb_spawn_arm(job: Job) {

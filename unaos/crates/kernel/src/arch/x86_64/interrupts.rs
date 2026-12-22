@@ -470,11 +470,17 @@ unsafe fn ring3_fault_kill(vec: u8, err: u64, rip: u64, cr2: u64) -> ! {
         // with IF=0, so drain the diagnostic to serial the same way the CPL-0 handlers do. The
         // RECOVERABLE kill below (task killed, kernel continues) is deliberately NOT armed: it must
         // leave the serial path on its normal Mutex. See page_fault_handler / review §5.
+        #[cfg(feature = "wc")]
+        crate::video::panicscreen::note_fault("a program fault with no task", rip, cr2);
         crate::serial_ring::enter_panic_mode();
+        crate::video::fbcon::panic_screen(format_args!("{}", crate::video::stopscreen::ERROR), format_args!("a program fault with no task, rip={:#x} addr={:#x}", rip, cr2));
         serial_println!(
             ":: RING-3 FAULT from CPL3 with NO current task — vec={} err={:#x} rip={:#x} cr2={:#x} (kernel bug) ::",
             vec, err, rip, cr2
         );
+        #[cfg(feature = "wc")]
+        crate::video::panicscreen::finish();
+        #[cfg(not(feature = "wc"))]
         crate::hlt_loop();
     };
     serial_println!(

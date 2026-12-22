@@ -718,25 +718,90 @@ pub fn _print(args: core::fmt::Arguments) {
             return;
         }
     }
+    // GLASSTASK (SR10335): the line is queued, and the `glass` task draws it. The printing task never draws or composites.
+    if glass_takes() {
+        if !glass_put(args) {
+            tap.drop_line();
+            PANEL_UNANNOUNCED.fetch_add(1, Ordering::Relaxed);
+        } else {
+            tap.absorb();
+        }
+        return;
+    }
+    // One caller is left: the boot context before the `glass` task runs (no task, its own large stack).
+    paint_direct(Text::Args(args));
+}
+
+/// GLASSTASK — draw on the CALLER's stack, charging the tap: for the boot context, and the console replay (whose caller
+/// composites anyway). A print must not come here: see [`glass_takes`].
+fn paint_direct(text: Text) {
+    let tap = &crate::serial_ring::TAP_FBCON;
+    match draw_now(text) {
+        Drawn::Painted => tap.absorb(),
+        Drawn::Nothing => tap.suppress(),
+        // THE DROP. `try_lock` lost to a printer on another core (or an IRQ printer nested on this one) and this line
+        // will never appear on the panel. Counted, and said on the panel ([`PANEL_UNANNOUNCED`]) and the wire.
+        Drawn::Busy => {
+            tap.drop_line();
+            PANEL_UNANNOUNCED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// LOGINFURN's replay: one line, drawn now on the caller's stack, for a console window that was just opened or scrolled.
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+pub fn replay_line(line: &str) {
+    if console_takes_glyphs() {
+        crate::serial_ring::TAP_FBCON.submit(); // a line to the tap like any other: each outcome below charges one
+        paint_direct(Text::Args(format_args!("{}\n", line)));
+    }
+}
+
+/// What is to be drawn: a formatted line, or bytes out of the glass ring.
+#[derive(Clone, Copy)]
+enum Text<'a> {
+    Args(core::fmt::Arguments<'a>),
+    Bytes(&'a [u8]),
+}
+
+/// What [`draw_now`] did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    Painted,
+    /// The console is not up, or there was nothing to paint.
+    Nothing,
+    /// `FBCON` was held by someone else: not one pixel of this text was drawn.
+    Busy,
+}
+
+/// Lay the text out, paint it and present it, here and now. This is the deep road (glyph shaping, the compositor); only
+/// the `glass` task and [`paint_direct`] take it.
+#[inline(never)]
+fn draw_now(text: Text) -> Drawn {
     // PANEL-DEFER (x86; aarch64 under ORIN-DEFER): mirror through the split layout/paint path when the
     // draw target is VRAM (no cached-RAM shadow) and we are not on the panic path. See `panel_mirror`.
     #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "orindefer")))] // ORIN-DEFER — THE PORT. This is the one gate that kept the whole split layout/paint path x86-only; every callee below already compiled on aarch64. See the `orindefer` note in Cargo.toml. ⚠ SAME-LINE attribute widening.
     if defer_route_open() { defer_note_seen(); // ORIN-DEFER — the panic gate, arch-split at the file tail. On x86 this IS `!PANIC_MIRROR.load(Relaxed)`, unchanged byte for byte. It is not that on aarch64, and PANICARM did not make it one: `PANIC_MIRROR` is written on this arch too now, but INSIDE `panic_screen`, whereas the aarch64 arm reads `serial_ring::in_panic_mode()` — set by the `#[panic_handler]` BEFORE `panic_screen()` and before its first `serial_println!`, so it is true EARLIER and is true as well for a panic that never reaches `panic_screen`. Routing PANIC output through the split path is the one case the x86 design excludes by name, so each arm takes the signal that closes that window widest. Then: one charge per line reaching the armed route, taken BEFORE it decides, so `seen` is the denominator every other counter is read against and the census fires even on a boot where the split path never once won. The census latch is set before its print, so the nested `_print` that print causes cannot re-enter it. ⚠ SAME-LINE fold.
         let mut sink = PanelSink::new();
-        let _ = core::fmt::Write::write_fmt(&mut sink, args);
+        match text {
+            Text::Args(a) => {
+                let _ = core::fmt::Write::write_fmt(&mut sink, a);
+            }
+            Text::Bytes(b) => sink.push(b),
+        }
         if sink.finish() {
             // The split path owned this line, or there was nothing to paint at all.
             if sink.split {
-                tap.absorb(); defer_note_split(); // ORIN-DEFER — the split path OWNED this line: layout masked, pixels unmasked. ⚠ SAME-LINE fold.
+                defer_note_split(); // ORIN-DEFER — the split path OWNED this line: layout masked, pixels unmasked. ⚠ SAME-LINE fold.
             } else {
-                tap.suppress(); defer_note_empty(); // ORIN-DEFER — nothing to paint at all (control-only line). ⚠ SAME-LINE fold.
+                defer_note_empty(); // ORIN-DEFER — nothing to paint at all (control-only line). ⚠ SAME-LINE fold.
             }
-            return;
+            return if sink.split { Drawn::Painted } else { Drawn::Nothing };
         }
         // The route was decided against the split path on the FIRST flush — before any pixel was
         // painted — so the line is still untouched and the classic path can render all of it.
     }
-    defer_note_classic(); print_masked(args); // ORIN-DEFER — the line fell back to the fully-masked classic route (console not ready, shadow attached, or `FBCON` contended on the FIRST chunk, before any pixel was painted). Self-guarded on the same `defer_route_open()` the block above tests, so panic lines are not counted and the ledger identity `split + empty + classic <= seen` holds by construction. ⚠ SAME-LINE fold.
+    defer_note_classic(); print_masked(text) // ORIN-DEFER — the line fell back to the fully-masked classic route (console not ready, shadow attached, or `FBCON` contended on the FIRST chunk, before any pixel was painted). Self-guarded on the same `defer_route_open()` the block above tests, so panic lines are not counted and the ledger identity `split + empty + classic <= seen` holds by construction. ⚠ SAME-LINE fold.
 }
 
 /// CONSOLE-WINDOW — declare the console window damaged so the compositor presents the glyphs that
@@ -1272,8 +1337,7 @@ pub fn console_present_suspend(_on: bool) {}
 
 /// The classic mirror: format straight into the console with interrupts masked for the whole
 /// line. Kept verbatim for the PANIC path and for aarch64.
-fn print_masked(args: core::fmt::Arguments) {
-    let tap = &crate::serial_ring::TAP_FBCON;
+fn print_masked(text: Text) -> Drawn {
     let mut drew = false;
     let mut ready = false;
     let mut band = None;
@@ -1291,7 +1355,12 @@ fn print_masked(args: core::fmt::Arguments) {
                         format_args!("[fbcon] {} line(s) missed the panel\n", missed),
                     );
                 }
-                let _ = core::fmt::Write::write_fmt(&mut Sink { con: &mut c }, args);
+                match text {
+                    Text::Args(a) => {
+                        let _ = core::fmt::Write::write_fmt(&mut Sink { con: &mut c }, a);
+                    }
+                    Text::Bytes(b) => b.iter().for_each(|&b| c.write_byte(b)),
+                }
                 // Clean just the freshly-drawn rows out to RAM (no-op off the Pi). fbcon pokes
                 // pixels directly rather than via `blit`, so this is what keeps the boot log visible
                 // on the HVS-scanned framebuffer — but only the touched rows, not the whole surface.
@@ -1308,22 +1377,15 @@ fn print_masked(args: core::fmt::Arguments) {
     // line that moved no pixel. It now asks the pacing gate to retire whatever an earlier line left
     // owed and adds nothing of its own; `pend_take` answering `Owed::Nothing` presents nothing at all.
     if drew {
-        tap.absorb();
         match band {
             Some(b) => route_present_rows(b),
             None => route_present_pending(),
         }
+        Drawn::Painted
     } else if ready {
-        // Lock taken, console not up yet. Declined by policy, not lost.
-        tap.suppress();
+        Drawn::Nothing // lock taken, console not up yet: declined by policy, not lost
     } else {
-        // THE DROP. `try_lock` lost to a printer on another core (or an IRQ printer nested on this
-        // one) and this line will never appear on the panel. It is legitimately lost — see the tap
-        // discipline in `serial_ring`: painting a deferred backlog would put glyph work inside the
-        // masked critical section PANEL-DEFER exists to keep short, and a mirror that can stall the
-        // primary wire is worse than one that drops. But it is no longer lost SILENTLY.
-        tap.drop_line();
-        PANEL_UNANNOUNCED.fetch_add(1, Ordering::Relaxed);
+        Drawn::Busy // `paint_direct` counts the drop; the `glass` task keeps the text and tries again
     }
 }
 
@@ -1399,6 +1461,16 @@ impl PanelSink {
             decided: false,
             band: (0, 0),
             routed: false,
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.buf[self.n] = b;
+            self.n += 1;
+            if self.n == CHUNK {
+                self.flush();
+            }
         }
     }
 
@@ -1524,13 +1596,7 @@ impl PanelSink {
 #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "orindefer")))] // ORIN-DEFER. ⚠ SAME-LINE attribute widening.
 impl core::fmt::Write for PanelSink {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        for &b in s.as_bytes() {
-            self.buf[self.n] = b;
-            self.n += 1;
-            if self.n == CHUNK {
-                self.flush();
-            }
-        }
+        self.push(s.as_bytes());
         Ok(())
     }
 }
@@ -1553,6 +1619,12 @@ pub fn milestone(ms: u64, tag: &str) {
         // The ring still records every milestone (the `bootlog` shell verb shows them), serial
         // still carries them, and a panic bypasses this via its own red backdrop + PANIC_MIRROR.
         if crate::splash::active() {
+            return;
+        }
+        if glass_takes() { // GLASSTASK (SR10335): a milestone is a print like any other
+            if !glass_put(format_args!(":: [{:>8} ms] {} ::\n", ms, tag)) {
+                PANEL_UNANNOUNCED.fetch_add(1, Ordering::Relaxed);
+            }
             return;
         }
         let mut band = None;
@@ -1608,6 +1680,7 @@ impl core::fmt::Write for Sink<'_> {
 /// [`console_service`]. No-op unless the console is routed into a window, so aarch64 and every x86
 /// build without `wc` reach the store exactly as before.
 pub fn detach() {
+    glass_sync();
     console_flush();
     GUI_ACTIVE.store(true, Ordering::Relaxed);
     // PANELOWN — THE ONE HANDOVER THE PROSE AT THE HEAD OF `video/mod.rs` IS ABOUT: "fbcon during
@@ -1627,6 +1700,7 @@ pub fn detach() {
 /// USB-debug boot mode a clean screen so the (post-boot) hot-plug enumeration and live input aren't
 /// buried under the boot spam on serial-less hardware. No-op if the console isn't ready.
 pub fn clear() {
+    glass_forget();
     crate::arch::without_interrupts(|| {
         if let Some(mut c) = FBCON.try_lock() {
             if c.ready {
@@ -2388,6 +2462,9 @@ static PANEL_MIRROR_HOLD: AtomicBool = AtomicBool::new(false);
 /// DESKHOLD — arm the hold described above. Called by `desktop_firmware::activate`'s DESKTOP-CLEAR.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))] // PARFB
 pub fn panel_mirror_hold(on: bool) {
+    if on {
+        glass_sync(); // what was printed before the hold is drawn before it, not over the desktop
+    }
     PANEL_MIRROR_HOLD.store(on, Ordering::Relaxed);
 }
 
@@ -3614,7 +3691,9 @@ pub fn detach_bare() {
 
 /// `_print`'s first gate: the GUI holds fbcon off — except a bare-detached console that is routed into a window.
 fn gui_held() -> bool {
-    if super::stopscreen::up() {
+    // A machine that is stopping prints to serial only: drawing a line here takes more stack than an emergency stack has,
+    // and the stop screen would wipe it.
+    if super::stopscreen::up() || crate::serial_ring::in_panic_mode() {
         return true;
     }
     if !GUI_ACTIVE.load(Ordering::Relaxed) {
@@ -3728,4 +3807,203 @@ pub(crate) fn route_leg_probe() -> Option<bool> {
         IRQ_HELD.fetch_sub(1, Ordering::Relaxed);
     }
     Some(held)
+}
+
+// ══ GLASSTASK (LEDGER SR10335) — a print queues its text; one task draws it ═════════════════════════════════════════════
+//
+// A line printed by any task used to be drawn on that task's own stack: glyphs, and with the console in a window a whole
+// composite, 21280 B of direct calls on the aarch64 desktop build against 16 KiB stacks. Now `_print` copies the text into
+// a fixed ring and returns: no allocation, no sleep, no wake (a print may come from inside the scheduler), interrupts
+// masked for the copy only. `glass` looks at the ring every 16 ms (each pass where no timer tick arrives) and draws.
+//
+// Who still draws in place: the boot context until `glass` runs. A TASK never does, from `glass_arm` on, even before
+// `glass` has run: its text waits in the ring. A stop draws no console text at all, waiting or new: its glass is the stop
+// screen, which needs neither this ring nor `glass`, and the text is on serial ([`gui_held`]).
+//
+// A full ring drops the whole line and counts it: the tap's `dropped=` on the wire and one "[fbcon] N line(s) missed the
+// panel" on the glass when the drawing catches up. The wire itself never depends on any of this.
+
+const GLASS_RING: usize = 64 * 1024;
+/// Tries for the ring's lock, whose holder copies one line at most.
+const GLASS_SPINS: u32 = 1 << 14;
+/// Bytes drawn between two looks at the ring: at most [`CHUNK`], so that a contended console refuses all of them or none.
+const GLASS_STEP: usize = 16;
+/// `glass`'s stack. Measured: docs/dev/evidence/wave36-local/maskedbind/frames.txt.
+pub const GLASS_STACK_SIZE: usize = 64 * 1024;
+
+struct GlassRing {
+    b: [u8; GLASS_RING],
+    /// Bytes ever written and ever taken, both wrapping; their difference is what waits.
+    head: usize,
+    tail: usize,
+    full: bool,
+}
+
+impl core::fmt::Write for GlassRing {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        if self.head.wrapping_sub(self.tail) + s.len() > GLASS_RING {
+            self.full = true;
+            return Err(core::fmt::Error);
+        }
+        for &b in s.as_bytes() {
+            self.b[self.head % GLASS_RING] = b;
+            self.head = self.head.wrapping_add(1);
+        }
+        Ok(())
+    }
+}
+
+static GLASS: Mutex<GlassRing> = Mutex::new(GlassRing { b: [0; GLASS_RING], head: 0, tail: 0, full: false });
+/// Tasks queue from here on.
+static GLASS_ARMED: AtomicBool = AtomicBool::new(false);
+/// `glass` has run: everybody queues.
+static GLASS_LIVE: AtomicBool = AtomicBool::new(false);
+/// One drawer at a time: `glass`, or the caller of [`glass_sync`].
+static GLASS_DRAWING: AtomicBool = AtomicBool::new(false);
+
+fn glass_panicking() -> bool {
+    #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    if PANIC_MIRROR.load(Ordering::Relaxed) {
+        return true;
+    }
+    crate::serial_ring::in_panic_mode()
+}
+
+/// Must this print queue its text? Read before the per-CPU block exists, so [`GLASS_ARMED`] comes first.
+fn glass_takes() -> bool {
+    GLASS_ARMED.load(Ordering::Acquire)
+        && !glass_panicking()
+        && (GLASS_LIVE.load(Ordering::Acquire) || crate::arch::sched::current_id().is_some())
+}
+
+fn glass_ring<R>(f: impl FnOnce(&mut GlassRing) -> R) -> Option<R> {
+    crate::arch::without_interrupts(|| {
+        for _ in 0..GLASS_SPINS {
+            if let Some(mut r) = GLASS.try_lock() {
+                return Some(f(&mut r));
+            }
+            core::hint::spin_loop();
+        }
+        None
+    })
+}
+
+/// The whole line, or nothing and `false`.
+fn glass_put(args: core::fmt::Arguments) -> bool {
+    glass_ring(|r| {
+        let start = r.head;
+        let _ = core::fmt::Write::write_fmt(r, args);
+        if core::mem::take(&mut r.full) {
+            r.head = start;
+            return false;
+        }
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// Up to [`GLASS_STEP`] waiting bytes, still in the ring, and where they start.
+fn glass_peek(out: &mut [u8; GLASS_STEP]) -> (usize, usize) {
+    glass_ring(|r| {
+        let n = r.head.wrapping_sub(r.tail).min(GLASS_STEP);
+        for (i, o) in out[..n].iter_mut().enumerate() {
+            *o = r.b[r.tail.wrapping_add(i) % GLASS_RING];
+        }
+        (n, r.tail)
+    })
+    .unwrap_or((0, 0))
+}
+
+/// Draw what waits. Stops at a panic, a hold of the panel or a contended console: the text stays for the next pass.
+fn glass_draw() {
+    if GLASS_DRAWING.swap(true, Ordering::Acquire) {
+        return;
+    }
+    let mut buf = [0u8; GLASS_STEP];
+    loop {
+        if glass_panicking() {
+            break;
+        }
+        if !console_takes_glyphs() {
+            glass_forget(); // the GUI has the panel: what was not drawn by now is on the wire only, as every later line
+            break;
+        }
+        let (n, at) = glass_peek(&mut buf);
+        if n == 0 {
+            break;
+        }
+        let missed = PANEL_UNANNOUNCED.swap(0, Ordering::Relaxed);
+        if missed > 0 && draw_now(Text::Args(format_args!("[fbcon] {} line(s) missed the panel\n", missed))) == Drawn::Busy {
+            PANEL_UNANNOUNCED.fetch_add(missed, Ordering::Relaxed);
+            break;
+        }
+        if draw_now(Text::Bytes(&buf[..n])) == Drawn::Busy {
+            break;
+        }
+        glass_ring(|r| {
+            if r.tail == at {
+                r.tail = at.wrapping_add(n); // else `glass_forget` emptied the ring under us
+            }
+        });
+    }
+    GLASS_DRAWING.store(false, Ordering::Release);
+}
+
+/// Drop what waits.
+fn glass_forget() {
+    glass_ring(|r| r.tail = r.head);
+}
+
+/// Draw everything that waits before going on, 100 ms at most. For the boot context, at the moments the panel changes hands.
+fn glass_sync() {
+    if !GLASS_ARMED.load(Ordering::Acquire) || !console_takes_glyphs() {
+        return;
+    }
+    let t0 = crate::arch::ms();
+    loop {
+        glass_draw();
+        let left = glass_ring(|r| r.head != r.tail).unwrap_or(true) || GLASS_DRAWING.load(Ordering::Acquire);
+        if !left || glass_panicking() || crate::arch::ms().saturating_sub(t0) > 100 {
+            return;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+/// The scheduler is about to run tasks: from here on none of them draws. Call when the per-CPU block is up.
+pub fn glass_arm() {
+    GLASS_ARMED.store(true, Ordering::Release);
+}
+
+/// Start the task that draws. `cpu` must run a dispatch loop.
+pub fn glass_start(cpu: usize) {
+    glass_arm();
+    #[cfg(target_arch = "aarch64")]
+    crate::arch::sched::spawn_stack("glass", glass_task, 0, cpu, GLASS_STACK_SIZE);
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::sched::spawn_stack("glass", glass_task, 0, cpu, crate::arch::sched::PRIO_NORMAL, GLASS_STACK_SIZE);
+}
+
+/// Is the `glass` task running?
+#[cfg(target_arch = "aarch64")]
+pub(super) fn glass_live() -> bool {
+    GLASS_LIVE.load(Ordering::Acquire)
+}
+
+fn glass_task(_: usize) {
+    GLASS_LIVE.store(true, Ordering::Release);
+    loop {
+        glass_draw();
+        console_service(); // the rows a paced present still owes
+        #[cfg(target_arch = "aarch64")]
+        super::wm::composite_owed();
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::sleep_ms(16);
+        #[cfg(target_arch = "aarch64")]
+        if crate::arch::timer::is_live() || crate::arch::timer::this_core_has_local_tick() {
+            crate::arch::sched::sleep_ticks(4); // 16 ms at 250 Hz
+        } else {
+            crate::arch::sched::yield_now(); // no tick would wake a sleeper here (QEMU raspi4b)
+        }
+    }
 }

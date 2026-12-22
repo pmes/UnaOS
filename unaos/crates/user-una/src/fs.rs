@@ -89,7 +89,7 @@ pub fn errno_text(e: i64) -> &'static str {
         una_abi::EACCES => "EACCES (refused by the ownership ACL for this program's principal, or APPTRUST: answer the Open question first)",
         una_abi::E2BIG => "E2BIG (the image exceeds the user window, or the words exceed the args page)",
         una_abi::ENOEXEC => "ENOEXEC (not an ELF64 program for this machine)",
-        una_abi::EAGAIN => "EAGAIN (the loader refused: process table or memory's limit)",
+        una_abi::EAGAIN => "EAGAIN (busy: the disk, the process table or memory. Try again)",
         una_abi::EIO => "EIO (short read)",
         una_abi::ENOENT => "ENOENT (no such file or directory)",
         una_abi::EISDIR => "EISDIR (a directory: use ls)",
@@ -389,7 +389,11 @@ impl trash_core::TrashFs for PathTrash {
         write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {}", errno_word(e), e))
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let mut all = read_file(path, CAT_MAX, true).unwrap_or_default();
+        let mut all = match read_file(path, CAT_MAX, true) {
+            Ok(v) => v,
+            Err(una_abi::ENOENT) => Vec::new(),
+            Err(e) => return Err(alloc::format!("read {} {}", errno_word(e), e)), // SR10299: never rewritten from nothing
+        };
         all.extend_from_slice(bytes);
         self.write_file(path, &all)
     }

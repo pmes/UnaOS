@@ -1,0 +1,93 @@
+MASKEDBIND (LEDGER SR10299): the runs. QEMU only; no metal.
+
+Type-check at 875f0dfd5, 933ea2a88 and 46e611e60, all rc=0: Pi (baremetal,skip_xhci,witness,tests-at-boot,census), virt,
+Orin (tegra,ga10bprobe4a), x86 shipping set, x86 + unafs with wc, x86 + unafs without wc.
+Host: cargo test -p unafs --test recovery_logic (13 passed), --test xts (3 passed).
+
+PI, one boot at 46e611e60's code, card with a 4 MiB UnaFS partition, hand-booted, ended by its 300 s wall after the verdicts printed.
+    kernel8.img sha256 64ab7596b44e299fe3356ddad7294da785b8c57deaa6ef3351297322cced4362
+    mount reloaded n=1 last_us=9000 (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)
+    mount reloaded n=2 last_us=9000 (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)
+    bind refused why=masked task=el0-maskbind kick=1 n=1 (MASKEDBIND SR10299)
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=6 final=0 masked_binds=0 -> PASS ::
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12016 min_task=capstone of=16384 task=capstone -> PASS ::
+  mbench pi4-regression.spec: 127 of 130 required. Missing: K3-mount, chrome-truth (2 rows). Red before this branch too.
+  K1, K2, K3-revoke, K4-ready, K4-write, K5, K6, K8a, K8b, K8c, K9 and U11, U11-defer, U11-reuse, U11-reap PASS; K3-mount FAIL [w=0x15f] as before.
+
+X86, `./arroyo test-zenbook 420` at the same code, UNAOS_WITNESS=1. The lane's own typist typed `tests unafs`. It cannot get
+past the recovery-words screen (ZENLANETYPIST), so a second QMP client sent the two events it lacks: Enter 4 s after
+`[login] recovery words shown`, and one click at 964,762 (the Dock's shell) 1.5 s after `[desktop] built at=login`.
+    [unafs] mount reloaded n=1 last_us=6085 (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)
+    [unafs] bind refused why=masked task=maskbind kick=1 n=1 (MASKEDBIND SR10299)
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=4 final=0 masked_binds=0 -> PASS ::
+    :: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=5856 min_task=bootlist of=16384 task=bootlist -> PASS ::
+  STACKS is over every task of the run, the probe's 16 KiB syscall stack included, so the masked reload left at least that much.
+  The lane is rc=1. Two REQUIREs unmet: I8042 (its line says decoded=0 leds=refused -> FAIL; not traced) and WPA2KAT (it prints
+  PASS with a `keyzero=` field the row does not know). Other FAIL lines: S5DRAIN, USBSTOR, PTRPRESS, WCPAR, two [wc-d].
+  S5DRAIN, USBSTOR, WCPAR and [wc-d] FAILs also stand in another branch's lane of the same day. A base run is below.
+
+RED, one run per arch, both fixes taken out: (1) the discard drops the mount again (`*guard = None`): discard, reloads, rebinds;
+(2) `prebind` no longer refuses and the masked arm is back: unbound, masked_binds.
+  Pi (ended by its wall after the verdict)
+    bind on=caller stack_kib=32 room_kib=28 task=el0-maskbind why=masked (HEAPREGION B854)
+    bind on=caller stack_kib=32 room_kib=28 task=el0-maskbind why=masked (HEAPREGION B854)
+    :: MASKEDBIND: discard=FAIL reloads=0 rebinds=1 unbound=FAIL first=-11 tries=138 final=0 masked_binds=2 -> FAIL ::
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=6232 min_task=el0-maskbind of=32768 task=el0-maskbind -> PASS ::
+  x86 (test-zenbook 200, typed the same way): the probe dies in its guard page, twice
+    [unafs] bind on=caller stack_kib=16 room_kib=14 task=maskbind why=masked (HEAPREGION B854)
+    [lock] released-on-death name=unafs-ticket at=lockowner by=7064@cpu? why=guard poisoned=0
+    [stack] OVERFLOW task=maskbind stack=0x18017c8..0x18057c8 fault=0x1800ff8 rip=0x3adb88d4 via=df -> task halted
+    [unafs] bind on=caller stack_kib=16 room_kib=14 task=maskbind why=masked (HEAPREGION B854)
+    [lock] released-on-death name=unafs-ticket at=lockowner by=7992@cpu? why=guard poisoned=0
+    [stack] OVERFLOW task=maskbind stack=0x18017c8..0x18057c8 fault=0x1800ff8 rip=0x3adb88d4 via=df -> task halted
+    :: MASKEDBIND: discard=FAIL reloads=0 rebinds=2 unbound=FAIL first=-11 tries=904 final=-11 masked_binds=2 -> FAIL ::
+    :: STACKS: traversed=2 entered=0 floor=1024 under=0 allowed=0 min_headroom=1640 min_task=maskbind of=16384 task=maskbind -> FAIL ::
+
+AFTER THE REVIEW (code d83a33d16). Type-check rc=0: the six sets above, x86 + unafs + wc + login + linuxabi, and user-lumen,
+user-aether, user-una, user-midden (x86_64-unknown-none). The red runs were not repeated.
+
+PI, one boot, same card layout, ended by its 300 s wall after the verdicts. kernel8.img sha256
+e327c351a244909ddf4b827d5ece4ea208e4fc1c07a8d933f5ee028529cc203c
+    mount reloaded n=1 last_us=11000 .. n=2 last_us=12000 (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=7 final=0 masked_binds=0 -> PASS ::
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12368 min_task=unafs-rebind of=16384 task=unafs-rebind -> PASS ::
+  mbench pi4-regression.spec: 127 of 130 required, the same rows missing and the same forbidden lines hit as at 46e611e60.
+  This image has no login code: login-submit's 64 KiB has a static reading only.
+
+X86, `./arroyo test-zenbook 420`, typed as above, rc=1, 36 of 38 required (I8042 and WPA2KAT missing, as before).
+    [unafs] mount reloaded n=1 last_us=7222 (MASKEDBIND SR10299: an abandoned change dropped, the mount kept)
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=3 final=0 masked_binds=0 -> PASS ::
+    :: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=5952 min_task=bootlist of=16384 task=bootlist -> PASS ::
+
+X86 BASE, the same lane at 22dd6f347 (before this branch), rc=1:
+    :: I8042: init=ready irq=routed transport=ps2 table=ok inject=e0,1d,e0,9d mods=00,00 decoded=0 dropped=0 leds=refused typematic=set -> FAIL ::
+  The I8042 line is the same to the letter, so it is the base's. Also FAIL on the base: WPA2KAT's row, S5DRAIN, USBSTOR, WCPAR,
+  [wc-d], PTRPRESS, INPUTSTALL, and NVME (rw=bad:rbatch), which passes on this branch. The host was loaded in both runs.
+
+NOT RUN: every busy road changed after the review (prefs held, bus write's swap refused, Linux EAGAIN, SIGBUS and lost
+write-back, owed rows, a marked file with no row, the ring 3 programs), and the bind task given up. No fixture makes them happen.
+
+
+PRINTSTACK AND THE CONFIRM REVIEW (code 9ba7bd3e4). Type-check rc=0 at that code: the six sets above and x86 + unafs + wc + login + linuxabi.
+
+PI, one boot at 9ba7bd3e4, desktop image (WITNESS TESTS_AT_BOOT CENSUS PIDESK QUARRY), same card layout, ended by its 300 s wall after the
+verdicts printed. kernel8.img sha256 ab7f176aa66e33b8434e3fbacc080c9e36d08f2a36ca8eb3a5357455f56d2e95
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12288 min_task=bootlist-probe of=16384 task=bootlist-probe -> PASS ::
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=7 final=0 masked_binds=0 -> PASS ::
+    :: ROWKEEP: bits=0x7ff want=0x7ff rows=64 -> PASS ::
+  Screen dumps: at 4 s the boot log is on the full-screen console; at 12 s the desktop is up and the console window holds text.
+  mbench pi4-regression.spec 127 of 131. Missing: U11-defer, u11fix, K3-mount, wc-fv. The same image at de2a95b2d (one boot) misses the same
+  four, and ROWKEEP, which it does not have; it also hits every line this one hits, and one more (dragperf). U11-defer passes in the image
+  without a desktop: here its launcher waits 34 to 68 s, past the programs' 32 s parks. The host was loaded in all runs.
+  Two earlier boots of this round read SERWIT-2 FAIL (the console replay charged the tap with no submit; fixed, 4c49f9bb4) and SHARD-PRESS
+  painted=false (the press folded into a pass on another core; the fixture now looks for up to 250 ms, 9ba7bd3e4).
+
+X86, `./arroyo test-zenbook 420` at 9ba7bd3e4, rc=1.
+    :: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=5888 min_task=bootlist of=16384 task=bootlist -> PASS ::
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=13 final=0 masked_binds=0 -> PASS ::
+  Missing: NVME (rw=bad:rbatch), I8042, WPA2KAT, the three the base lane above misses. This build does not mirror the log to the glass; the
+  dump shows the shell on the desktop.
+
+HAS IT BEEN OVERRUNNING: no run shows it. In every capture of this branch STACKS reads traversed=0 entered=0, and the least a 16 KiB
+aarch64 task had left is 12016 B, on the images before the fix too (desktop with login 12064, capstone; desktop 12064, capstone). In
+those images the console had become a window or livecon held the prints. The one open shape, before livecon arms, has no capture.
