@@ -1,0 +1,45 @@
+STACKFIX (LEDGER SR10277) — runs, 2026-12-21
+
+Pi, image built at 2788e57f7 (./arroyo kernel8 with UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1, rc=0), 128 MB card
+image with a 4 MB UnaFS volume, qemu-system-aarch64 -machine raspi4b by hand under timeout 300 (rc=124: the wall ended it).
+
+== with the fix (kernel8.img b0cc4832cb1c9c14)
+529: :: STACKS: traversed=0 entered=0 min_headroom=240 of=16384 task=m6g-loader -> PASS ::
+1316: [unafs] bind on=task stack_kib=64 caller_kib=64 task=u7-launch (HEAPREGION B854)
+1324: [unafs] bind on=task stack_kib=64 high_kib=25 rule_kib=64 (BINDLIVE B873: the rule is 2x high, rounded up to 16 KiB)
+binds on=task 24, results taken 24, on=caller 0, bind-died 0
+1332: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2ae2e40 low=0x2ad3000 top=0x2ae3000 len=65536 used=448 hw=19424 headroom=46112
+2557: [u7stk] at=after:k3_mount task=69:u7-launch sp=0x2ae2e40 low=0x2ad3000 top=0x2ae3000 len=65536 used=448 hw=20656 headroom=44880
+2991: [u7stk] at=after:bandy_rt task=69:u7-launch sp=0x2ae2e40 low=0x2ad3000 top=0x2ae3000 len=65536 used=448 hw=20656 headroom=44880
+3013: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+
+== red: the tree as it was (U7_LAUNCH_STACK_SIZE 32 KiB and aarch64 binding on any caller over 16 KiB), verdict kept (kernel8.img 38c4e3fc6756396d)
+   Reverting the size alone would not overrun: the bind rule already takes the bind off a 32 KiB launcher. Its why=no-task word is the mutation's (the shipped rule never sends such a caller there).
+-    (room < BIND_STACK).then_some(span >> 10)
++    (if cfg!(target_arch = "aarch64") { span <= 16 * 1024 } else { room < BIND_STACK }).then_some(span >> 10)
+-            const U7_LAUNCH_STACK_SIZE: usize = 64 * 1024;
++            const U7_LAUNCH_STACK_SIZE: usize = 32 * 1024;
+526: :: STACKS: traversed=0 entered=0 min_headroom=240 of=16384 task=m6g-loader -> PASS ::
+1278: :: STACKS: traversed=1 entered=0 min_headroom=240 of=32768 task=u7-launch -> FAIL ::
+1279: [redzone] cpu=2 LOW-REDZONE TRAVERSED task=69:u7-launch — this task's OWN SP crossed its usable floor into the 1024 B absorber below it; the absorber is EXHAUSTED, so the slab BELOW this stack may already hold a SMASHED parked frame — grow this task's stack NOW
+1506: :: STACKS: traversed=1 entered=0 min_headroom=0 of=32768 task=u7-launch -> FAIL ::
+1260: [unafs] bind on=caller stack_kib=32 room_kib=19 task=u7-launch why=no-task (HEAPREGION B854)
+1270: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2ad9e40 low=0x2ad2000 top=0x2ada000 len=32768 used=448 hw=32768 headroom=0
+
+== OPEN: U11-defer fails in both runs, before the first bind (launcher park margin)
+serial-pisite.log: :: [u11fix] park margin — B parked 247ms before unlink-GO (parked_out=0), A parked 260ms before read-GO (parked_out=false) and 262ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-control.log: :: [u11fix] park margin — B parked 320ms before unlink-GO (parked_out=0), A parked 330ms before read-GO (parked_out=false) and 333ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-task.log: :: [u11fix] park margin — B parked 328ms before unlink-GO (parked_out=0), A parked 338ms before read-GO (parked_out=false) and 341ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-wcf.log: :: [u11fix] park margin — B parked 283ms before unlink-GO (parked_out=0), A parked 294ms before read-GO (parked_out=false) and 297ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-pi-p6.log: :: [u11fix] park margin — B parked 254ms before unlink-GO (parked_out=0), A parked 262ms before read-GO (parked_out=false) and 266ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-pi-fix.log: :: [u11fix] park margin — B parked 1095ms before unlink-GO (parked_out=1), A parked 1109ms before read-GO (parked_out=true) and 6110ms before close-GO (parked_out=true); park primitive=SYS_SLEEP_MS bu
+serial-pi-red.log: :: [u11fix] park margin — B parked 1047ms before unlink-GO (parked_out=1), A parked 6051ms before read-GO (parked_out=false) and 6053ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS 
+
+== x86, ./arroyo test 300 (complete at +124.7 s; rc=1 on rows this arc does not touch)
+785: :: STACKS: traversed=0 entered=0 min_headroom=12800 of=16384 task=u1a-hello -> PASS ::
+1093: [stack] OVERFLOW task=lockreg-guard stack=0x3d46800..0x3d4a800 fault=0x3d45c48 rip=0x3ce39e16 via=df -> task halted
+1781: :: STACKS: traversed=0 entered=0 min_headroom=5600 of=16384 task=winx-app -> PASS ::
+FAIL tags in the capture: HELPVERB TESTF TSTE VERDICTS X86BIND zeolite. exec/platform's x86 captures of the same day carry the same six (plus U2 and others).
+lockreg-guard dies in its guard page on purpose and is not counted. No UnaFS volume in this lane: no bind ran on x86.
+
+== type-checks (cargo check --release, rc): Pi 0, virt 0, Orin (tegra) 0, x86 (ehcihid,sdhcblk,smolnet,wc,sdwrite) 0

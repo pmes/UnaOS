@@ -9,7 +9,8 @@
 //! `traversed` = tasks that used up the whole absorber below their stack (aarch64 `STACK_REDZONE`, 1 KiB; x86
 //! `STACK_GUARD`'s mapped part, or a guard-page death): FAIL, and `task=` names the first of them. `entered` = tasks that
 //! crossed their floor and were absorbed: a sizing alarm, not a FAIL. `min_headroom` = the fewest never-touched bytes any
-//! task has left so far (`task=` its name, `of=` its usable stack), read off the `witness` paint; `?` without the paint.
+//! task has left so far, read off the `witness` paint (`?` without it). `task=` / `of=` are that task and its usable stack
+//! on a PASS, the first traverser and its stack on a FAIL (whose `min_headroom` is still the lowest of any task).
 //!
 //! Both schedulers call [`switched_out`] on the task that just left the core, beside the guard reading they already take.
 //! Its cost is one byte read per switch: the byte a task must have touched to beat the minimum. Only a task that did is

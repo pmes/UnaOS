@@ -3748,6 +3748,25 @@ banked into a neighbour. A `LOW-REDZONE TRAVERSED`, or any refusal carrying
 sends the sizes up again, and `higuard=2` is additionally the first direct
 identification of a *victim* this kernel has ever been able to make.
 
+### 2.y.1 STACKFIX — the verdict over both guards, and the bind's stack rule (both arches, LEDGER SR10277)
+
+The `[redzone]` report of §2.y is a remark: `u7-launch` printed `LOW-REDZONE TRAVERSED` on every carded Pi boot from
+2026-12-14 and no lane went red. `stacks.rs` turns the same guard readings into a verdict:
+
+```text
+:: STACKS: traversed=<n> entered=<n> min_headroom=<bytes|?> of=<bytes> task=<name> -> PASS|FAIL ::
+```
+
+FAIL = some task used up its whole absorber (x86: or died in its guard page, five named fixtures excepted). It prints at
+the switch-out that found it and again every 30 s. PASS prints from `serial_ring::mirror_service` whenever a number
+changes, so a build whose main loop never calls that (the Jetson, orin-queue SO41) prints only a FAIL. `min_headroom` is
+read off the `witness` paint. `x86-default.spec` and `pi4-regression.spec` REQUIRE the PASS and FORBID the FAIL and the
+TRAVERSED report. There is still no guard page under an aarch64 task stack (QUEUE STACKGUARDPAGE).
+
+The overrun itself was the UnaFS bind on the caller's stack. The rule, written once at `fs/unafs.rs` `BIND_STACK`: a bind
+never starts with less than 64 KiB of stack below it; a task with less room binds on `unafs-bind` and waits. The wait looks
+by `yield_now` where the timer is not live.
+
 ### 2.z The `[u7stk]` gauge only reads where it is CALLED — the tegra reachability inventory and `stk_probe_bounds` (aarch64, orin 13, LEDGER S13)
 
 The poison-scan gauge of §2.x is two functions and a macro, and a board only gets a reading at a
