@@ -6551,7 +6551,7 @@ pub fn read_authz_at(fs: &mut KernelUnaFS, live_id: u64, principal: &str, path: 
 fn read_verdict(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, principal: &str, path: Option<&str>) -> ReadAuthz {
     let eff = effective_row(fs, ino, path);
     if let EffRow::Doubt = eff {
-        serial_println!("[pathauth] read refused id={} principal={} reason=doubt", ino.id, principal); crate::fs::pathauth::say_doubt(ino.id, principal); // review C2: said in words
+        serial_println!("[pathauth] read refused id={} principal={} reason=doubt", ino.id, principal);  // review dfa26850e C4c: silent here (a stat, a listing and a search ask this rule too); the opening doors say it (`vfs::native_say_doubt`)
         return ReadAuthz::DenyAcl;
     }
     let owner = eff.owner();

@@ -333,6 +333,30 @@ pub fn selftest() {
                 Err(_) => serial_println!("[pathauth] probe=home-parked-refuses skip (could not make the user)"),
             }
         }
+        // Review dfa26850e C4d (SR10269) unpark-record-fails: a rollback whose record write fails leaves the home parked
+        // under its uid, and the next login makes no fresh empty home beside it.
+        #[cfg(feature = "login")]
+        if stores.user {
+            let rn: &[u8] = b"pawitrf";
+            let _ = crate::fs::users::delete_user(rn);
+            match crate::fs::users::create_user_unset(rn) {
+                Ok(ruid) => {
+                    let homed = crate::fs::users::ensure_home(rn).is_ok();
+                    crate::fs::users::pathwit_flush_fail_once();
+                    crate::fs::users::pathwit_unpark_rec_fail_once();
+                    let failed = crate::fs::users::delete_user(rn).is_err();
+                    let next = crate::fs::users::ensure_home(rn);
+                    let (at_name, _) = crate::fs::users::pathwit_home_and_record("pawitrf");
+                    let parked = crate::fs::users::pathwit_unpark(ruid) == 1;
+                    let ok = homed && failed && next.is_err() && !at_name && parked;
+                    serial_println!("[pathauth] probe=unpark-record-fails delete-failed={} next-login={:?} home-at-name={} parked={} -> {}", failed, next, at_name, parked, if ok { "refused (the home stays parked; no fresh one)" } else if next.is_ok() || at_name { "SERVED (hole: a fresh empty home beside the held one)" } else { "REFUSED (control broken)" });
+                    if ok { t.refused += 1 } else if next.is_ok() || at_name { t.hole("unpark-record-fails") } else { control(&mut t, "unpark-record-fails", false, "op=delete-user") }
+                    let _ = crate::fs::users::delete_user(rn);
+                    let _ = crate::fs::users::pathwit_unpark(ruid);
+                }
+                Err(_) => serial_println!("[pathauth] probe=unpark-record-fails skip (could not make the user)"),
+            }
+        }
         // PATHAUTH3 R2.7 (SR10269) boot-root-list: a program's listing of the boot FAT root shows no kernel-only name.
         {
             let all = mt.read_dir("/").unwrap_or_default();

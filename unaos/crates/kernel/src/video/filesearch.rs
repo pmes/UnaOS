@@ -513,6 +513,7 @@ pub fn section(q: &str, walk: &[search::Hit]) -> Vec<Row> {
         // PATHAUTH3 R2.7 (SR10269): a hit is shown only when the session (or anon) may read it.
         let who = crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from("anon"));
         let mt = crate::shell::vfs_mount_table();
+        let _quiet = crate::fs::pathauth::QuietDoubts::hold(); // review dfa26850e C4c: nobody opened these
         a.rows.retain(|r| mt.open_read(&r.path, &who).is_ok());
     }
     let us = crate::hidstall::now_us().saturating_sub(t0);

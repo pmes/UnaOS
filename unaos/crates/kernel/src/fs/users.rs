@@ -4555,24 +4555,40 @@ fn delete_park_home(name: &[u8], uid: u32) -> Result<Option<Parked>, UsersError>
     Ok(Some(Parked { leaf: alloc::string::String::from(leaf), parked, record }))
 }
 
-/// R2.10 step 4: a failed flush puts the home back under its name and rewrites its record.
+/// R2.10 step 4: a failed flush puts the home back under its name. Review dfa26850e C4d: the record is written FIRST, and
+/// the home is renamed only when it landed. A home back at its name without its record would be held as nobody's at the
+/// next login and a fresh empty one made beside it; a home still parked under its uid refuses the fresh one
+/// (`parked_home_refuse`). Whenever the home stays parked, the person is told where it is.
 fn delete_unpark_home(p: &Parked) {
-    let Ok(fs) = store_mount() else { return };
-    let Ok((de, _, _)) = fs.locate_in_dir(0, "HOME") else { return };
-    let home_fc = de.first_cluster();
-    let back = fs.rename_entry(home_fc, &p.parked, &p.leaf).is_ok();
-    let rec = match (&p.record, homeuid_fc(&fs, true)) {
-        (Some(b), Ok(Some(fc))) => fat_write_in(&fs, fc, &homeuid_leaf(&p.leaf), b).is_ok(),
-        (None, _) => true,
-        _ => false,
-    };
-    serial_println!("[users] home=HOME/{} restored={} record={}", p.leaf, back, rec);
-    if !(back && rec) {
-        // Review C8 (SR10269): the rollback could not put the home back. Said on the glass; `ensure_home` refuses to
-        // make this user a fresh home while the parked one is there.
+    let r = unpark_home(p);
+    serial_println!("[users] home=HOME/{} restored={} reason={}", p.leaf, r.is_ok(), r.err().unwrap_or("-"));
+    if r.is_err() {
         let n = &pathauth_core::HOME_ASIDE;
         screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &p.parked).as_bytes());
     }
+}
+
+fn unpark_home(p: &Parked) -> Result<(), &'static str> {
+    let fs = store_mount().map_err(|_| "store-unavailable")?;
+    let (de, _, _) = fs.locate_in_dir(0, "HOME").map_err(|_| "home-lookup")?;
+    if let Some(b) = &p.record {
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        if UNPARK_REC_FAIL.swap(false, core::sync::atomic::Ordering::AcqRel) {
+            return Err("record");
+        }
+        let fc = homeuid_fc(&fs, true).ok().flatten().ok_or("record")?;
+        fat_write_in(&fs, fc, &homeuid_leaf(&p.leaf), b).map_err(|_| "record")?;
+    }
+    fs.rename_entry(de.first_cluster(), &p.parked, &p.leaf).map(|_| ()).map_err(|_| "rename")
+}
+
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+static UNPARK_REC_FAIL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The witness's `unpark-record-fails` leg: the next rollback cannot write the home's record.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_unpark_rec_fail_once() {
+    UNPARK_REC_FAIL.store(true, core::sync::atomic::Ordering::Release);
 }
 
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
@@ -4606,7 +4622,40 @@ fn home_unverified_begin(name: &[u8], id: u32) {
     let who = alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id);
     serial_println!("[users] home=/home/{} unverified principal={} (own-home refused this session)", core::str::from_utf8(name).unwrap_or("?"), who);
     crate::fs::pathauth::home_unverified_set(Some(who));
-    screen_notice(pathauth_core::HOME_CLOSED.title.as_bytes(), pathauth_core::HOME_CLOSED.text.as_bytes());
+    if home_is_native() {
+        return; // review dfa26850e C4a: a native home is governed by its owner rows and is still served
+    }
+    let standing = home_fault_stands(name, id);
+    let n = if standing { &pathauth_core::HOME_CLOSED_STANDING } else { &pathauth_core::HOME_CLOSED };
+    serial_println!("[users] home notice standing={} title=\"{}\"", standing, n.title);
+    screen_notice(n.title.as_bytes(), n.text.as_bytes());
+}
+
+/// Is `/home` on a native root (`ensure_home_native`'s own test)?
+fn home_is_native() -> bool {
+    #[cfg(feature = "unafs")]
+    return crate::shell::vfs_mount_table().volume_name("/").is_ok_and(|v| v == "native");
+    #[cfg(not(feature = "unafs"))]
+    false
+}
+
+/// Review dfa26850e C4b: would another login fail the same way? The store takes no writes, or this user's home is
+/// parked and no home stands at its name. A store that does not answer is not a standing fault.
+fn home_fault_stands(name: &[u8], uid: u32) -> bool {
+    let (Ok(fs), Ok(leaf)) = (store_mount(), core::str::from_utf8(name)) else { return false };
+    if fs.write_veto().is_some() {
+        return true;
+    }
+    let Ok((de, _, _)) = fs.locate_in_dir(0, "HOME") else { return false };
+    let home_fc = de.first_cluster();
+    matches!(fs.locate_in_dir(home_fc, leaf), Err(FatError::NotFound)) && parked_home_of(&fs, home_fc, uid).is_ok_and(|p| p.is_some())
+}
+
+/// The name of a parked home of `uid` in `HOME`, if any.
+fn parked_home_of(fs: &FatFs, home_fc: u32, uid: u32) -> Result<Option<alloc::string::String>, UsersError> {
+    let stem = alloc::format!("{:08X}.", uid);
+    let ents = fs.read_dir(home_fc).map_err(map_fat)?;
+    Ok(ents.iter().find(|e| e.is_dir && e.name().len() == 12 && e.name().to_ascii_uppercase().starts_with(&stem)).map(|e| alloc::string::String::from(e.name())))
 }
 
 /// Review B2 witness: plant raw `bytes` as `HCRON/HOMEUID/<NAME>` on the store volume (a record the judge cannot read).
@@ -4634,10 +4683,8 @@ fn linux_begin_for(principal: &str) {
 /// parked home of a live uid is normally that user's own data; a home held from ANOTHER store with the same uid number
 /// parks under the same name and is refused too (the leaf does not name its store). `Err(Volume)`, one serial line.
 fn parked_home_refuse(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<(), UsersError> {
-    let stem = alloc::format!("{:08X}.", uid);
-    let ents = fs.read_dir(home_fc).map_err(map_fat)?;
-    if let Some(e) = ents.iter().find(|e| e.is_dir && e.name().len() == 12 && e.name().to_ascii_uppercase().starts_with(&stem)) {
-        serial_println!("[users] home=HOME/{} refused reason=parked-home-of-this-uid parked=HOME/{}", leaf, e.name());
+    if let Some(p) = parked_home_of(fs, home_fc, uid)? {
+        serial_println!("[users] home=HOME/{} refused reason=parked-home-of-this-uid parked=HOME/{}", leaf, p);
         return Err(UsersError::Volume);
     }
     Ok(())

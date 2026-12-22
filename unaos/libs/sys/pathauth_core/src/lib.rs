@@ -902,6 +902,13 @@ pub const HOME_CLOSED: Notice = Notice {
     surface: Surface::Dialog,
     fill: ("", 0),
 };
+/// [`HOME_CLOSED`] when another login cannot help: this person's home is parked, or the store takes no writes (C4b).
+pub const HOME_CLOSED_STANDING: Notice = Notice {
+    title: "Home folder not opened",
+    text: "Your home folder could not be opened, so it stays closed.\nNothing in it was changed. Logging in again will not help.\nAn administrator of this computer can check it.",
+    surface: Surface::Dialog,
+    fill: ("", 0),
+};
 pub const FILE_CLOSED: Notice = Notice {
     title: "File not opened",
     text: "UnaOS could not tell who this file belongs to.\nIt was left as it is.\nAn administrator of this computer can check it.",
@@ -934,7 +941,7 @@ pub const CARD_IN_USE: Notice = Notice {
     surface: Surface::Dialog,
     fill: ("", 0),
 };
-pub const NOTICES: [&Notice; 6] = [&HOME_CLOSED, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE];
+pub const NOTICES: [&Notice; 7] = [&HOME_CLOSED, &HOME_CLOSED_STANDING, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE];
 
 /// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
 pub fn notice_fits(n: &Notice) -> bool {

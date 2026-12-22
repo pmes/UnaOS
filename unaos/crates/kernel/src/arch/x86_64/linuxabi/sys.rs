@@ -270,6 +270,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0, pin }, fl), 0, cloexec)
         }
         Err(e) => {
+            if e == -EACCES { crate::shell::vfs_mount_table().say_doubt_at(&full, &who); }
             if flags & O_CREAT == 0 {
                 return e;
             }
