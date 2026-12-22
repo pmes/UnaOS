@@ -1443,9 +1443,9 @@ impl core::fmt::Write for LineBuf {
 /// ("this core is dispatching"), i.e. structurally rather than evidentially.
 ///
 /// WHY THE SNAPSHOT IS TAKEN WITH INTERRUPTS MASKED (R1/H1) — this is a correctness requirement, not
-/// tidiness. `run_queue_len` acquires `RUN_QUEUES[c]`, a plain `crate::sync::Mutex` with NO IRQ masking, and
-/// its own doc names it a WEDGE-4 `<W1>` hazard site. This witness runs from `x86_render_service` — a
-/// PREEMPTIBLE task on the core that owns the panel — so unmasked it would be a permanent, silent
+/// tidiness. `run_queue_len` takes `RUN_QUEUES[c]` through `rq_masked` since RQMASK (SR10310), one queue at a time;
+/// the mask here covers the whole snapshot. This witness runs from `x86_render_service` — a
+/// PREEMPTIBLE task on the core that owns the panel — so a hold taken unmasked would be a permanent, silent
 /// self-deadlock waiting to happen: preempt the render task while it holds `RUN_QUEUES[1]`, and `run()`
 /// on the same core then needs that identical lock at IF=0 to requeue the very task that holds it.
 /// Nothing breaks the cycle, nothing panics, and because this witness is emitted FROM the dead task,
@@ -1632,7 +1632,7 @@ pub fn emit_load_witness(tag: &str) {
 /// `mh == 0` means the floor was. Anything else is a joint result and must be reported as one.
 ///
 /// SNAPSHOT DISCIPLINE is `emit_load_witness`'s, verbatim and for its reasons: the scan takes
-/// `RUN_QUEUES[c]` (a plain `crate::sync::Mutex` with no IRQ masking) from a preemptible task on the render
+/// `RUN_QUEUES[c]` (a plain `crate::sync::Mutex`; masked per hold only by `rq_masked`) from a preemptible task on the render
 /// core, so it runs inside `without_interrupts` or it is a latent self-deadlock. Bounded: `n <=
 /// MAX_CPUS` iterations of one relaxed load plus one lock held across a walk of `NUM_PRIORITIES`
 /// short deques, taken and released one at a time, no allocation and no UART inside. The census walks
@@ -2206,7 +2206,8 @@ fn rq_masked<R>(cpu: usize, f: impl FnOnce(&mut RunQueue) -> R) -> R {
 /// WEDGE-4 probe (x86 half of the cross-arch W4 candidate, relayed r23s1q). `RUN_QUEUES`' doc says
 /// the lock is "held only briefly" — but briefly is not the same as ATOMICALLY. The dispatcher
 /// (`run`) and `timer_preempt` both operate with IF=0, while the spawn/wake paths (`spawn_inner`,
-/// `spawn_user_inner`, `make_ready`) acquire a queue lock with IF possibly 1. A quantum expiry
+/// `spawn_user_inner`, `make_ready`) acquired a queue lock with IF possibly 1 until RQMASK (SR10310) sent every
+/// such caller through [`rq_masked`]; the probe stays to name a new one. A quantum expiry
 /// landing inside one of those unmasked critical sections switches the holder out MID-HOLD; the
 /// scheduler context then takes `RUN_QUEUES[cpu].lock()` IRQ-masked and spins on a lock whose
 /// holder can only ever run again through this very dispatcher. Permanent, silent, no panic —
@@ -6853,8 +6854,8 @@ fn drain_due_sleepers(cpu: usize) {
 /// pre-reserved by `RunQueue::with_capacity`) before any AP can reach them. Call once on the BSP
 /// after the heap is up and after SMP verification.
 pub fn init() {
-    for q in RUN_QUEUES.iter() {
-        let _ = q.lock().len();
+    for c in 0..RUN_QUEUES.len() {
+        let _ = rq_masked(c, |q| q.len());
     }
     // WINX-7: reserve every futex bucket's waiter capacity here, on the BSP, before any AP can reach
     // `run()` and therefore before any task can park on one. Doing it at the first `futex_wait`
@@ -6869,8 +6870,8 @@ pub fn run_queue_len(cpu: usize) -> usize {
         return 0;
     }
     // WEDGE-4 `<W1>` window: the shell's status readout and the sched selftest call this from task
-    // context (IF possibly 1) — the same unmasked-acquisition class as the spawn paths, found by the
-    // pi seat's seven-site sweep (their two extras were also fixture/witness acquisitions).
+    // context (IF possibly 1) — the same class as the spawn paths, found by the pi seat's seven-site
+    // sweep (their two extras were also fixture/witness acquisitions). Masked by `rq_masked` since RQMASK.
     #[cfg(feature = "wedge2")]
     let w4cpu = percpu::this_cpu().cpu_index as usize;
     #[cfg(feature = "wedge2")]
