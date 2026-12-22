@@ -55,12 +55,14 @@ fn a_frozen_mesh_under_the_band_is_refused() {
 /// freezes; the sizes that round's protection check adds let the later rounds settle by themselves, so the finished mesh
 /// withholds nothing.
 #[test]
-#[ignore = "release: the 320 mm lip wall at h 4, about 4 minutes"]
+#[ignore = "release: the 320 mm lip wall at h 4, about 40 s"]
 fn the_long_lip_wall_meshes() {
     let t0 = std::time::Instant::now();
     let g = mesh(320.0, 4.0, MAX_RECONCILE).unwrap();
     holds("lip wall 320", 320.0, &g);
     println!("{:.1} s, {:?}", t0.elapsed().as_secs_f64(), g.log);
     assert_eq!((g.stats.elements, g.stats.frozen), (62_537, 0), "the measured mesh");
+    // VOLMESH-OCTREE-BOX (SR1577): the same mesh, bit for bit, as when the octree walked the whole 320 mm cube.
+    assert_eq!(digest(&g.mesh), 0x1110846989959483);
     assert!(g.stats.min_dihedral_deg >= BAND_DIHEDRAL_DEG, "{}", g.stats.min_dihedral_deg);
 }

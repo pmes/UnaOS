@@ -208,6 +208,13 @@ fn estimate(b: &Brep, glue: Option<&Glue>, f: &Field3, lo: Vec3, hi: Vec3, tol: 
 /// The interior points (module doc step 3), in the octree's depth-first order. Positions are integers in units of
 /// 2^-DEPTH of the root cube's side, converted by ONE formula, so a leaf's centre and a smaller leaf's corner at the same
 /// place are the same point bit for bit (and deduplicated on the integers).
+///
+/// VOLMESH-OCTREE-BOX (LEDGER SR1577): the root is the CUBE of the body's longest side, most of it empty for a long part. A
+/// cell whose low corner is past the solid's own box (`surface::solid_hi`) on an axis is dropped whole. EXACT: every point
+/// that cell or any cell under it can offer has integer coordinates at or over the low corner's, `at` is monotone in them
+/// (one product by a positive unit, one sum), so each lies past the box, outside the solid, and `point_in_solid` would have
+/// refused it; the points kept, and their order, are the same bits. The low side needs no test: no cell starts under it.
+/// With `glue` the box is the union of the bodies' own, and `where_in` refuses a point outside every one of them.
 fn interior(b: &Brep, glue: Option<&Glue>, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usize, octree: Octree, tol: Tol) -> Result<Vec<Vec3>, Refusal> {
     const DEPTH: u32 = 40;
     let side = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z);
@@ -215,7 +222,15 @@ fn interior(b: &Brep, glue: Option<&Glue>, f: &Field3, grid: &BallGrid, lo: Vec3
     let at = |k: [u64; 3]| lo + Vec3::new(k[0] as f64 * unit, k[1] as f64 * unit, k[2] as f64 * unit);
     let mut leaves: Vec<([u64; 3], u64)> = Vec::new();
     let mut stack: Vec<([u64; 3], u64)> = vec![([0, 0, 0], 1u64 << DEPTH)];
+    let top = match glue {
+        None => surface::solid_hi(b, tol),
+        Some(g) => g.parts.iter().map(|p| surface::solid_hi(p, tol)).fold(lo, |t, p| Vec3::new(t.x.max(p.x), t.y.max(p.y), t.z.max(p.z))),
+    };
     while let Some((o, s)) = stack.pop() {
+        let low = at(o);
+        if low.x > top.x || low.y > top.y || low.z > top.z {
+            continue;
+        }
         let c = at([o[0] + s / 2, o[1] + s / 2, o[2] + s / 2]);
         let len = s as f64 * unit;
         let h = match octree {
@@ -553,6 +568,14 @@ pub(crate) fn setup(body: &Brep, params: &MeshParams, field: &SizeField, tol: To
     surface::check_edges(body, tol)?;
     let vpos: Vec<Vec3> = body.vertices.iter().map(|v| v.p).collect();
     let (mut lo, mut hi) = bbox(&vpos);
+    // VOLMESH-SPHERE (SR1566): a sphere patch's bulge, past its edges.
+    for face in &body.faces {
+        if let (s @ Surface::Sphere { .. }, Some(uv)) = (face.surface, face.uv) {
+            let (a, b) = surface::sphere_box(&s, &uv);
+            lo = Vec3::new(lo.x.min(a.x), lo.y.min(a.y), lo.z.min(a.z));
+            hi = Vec3::new(hi.x.max(b.x), hi.y.max(b.y), hi.z.max(b.z));
+        }
+    }
     for e in &body.edges {
         for k in 0..=16 {
             let p = e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / 16.0);
@@ -819,7 +842,7 @@ fn one_round(
     // mesh is the one it was, bit for bit (the seat's condition); applied to every body it moves three of tests/quadric.rs's
     // eleven pinned meshes (the plate minus r 5 at 4 pieces per quarter turn 10,101 -> 9,290 tetrahedra, the plate at 8,
     // the round pocket), each by a tiling restart it no longer needs: owed VOLMESH-NEAR-TIE for the seat to rule.
-    let quadric = body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Torus { .. }));
+    let quadric = body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }));
     let mut taken = vec![!quadric; s.tris.len()];
     let near = |a: u32, b: u32, c: u32, x: u32| {
         let bl = tri_ball(s.pos[a as usize], s.pos[b as usize], s.pos[c as usize]);

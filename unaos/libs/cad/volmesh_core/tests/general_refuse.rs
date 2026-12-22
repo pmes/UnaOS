@@ -21,13 +21,14 @@ fn bodies_outside_the_road_refuse_by_name() {
     println!("{}", r.unwrap_err());
     // No solid.
     assert_eq!(mesh_general(&brep_core::Brep::new(), &params(5.0), &SizeField::new(), T).unwrap_err(), Refusal::EmptyBody);
-    // A sphere face (MESH-QUADRIC SR1522: was a cone face, a chamfered boss rim's frustum, which the road now meshes:
-    // tests/quadric.rs).
+    // A whole ball: a sphere face reaching both its poles (VOLMESH-SPHERE, SR1566: one reaching one pole is taken), and
+    // the refusal says what to do.
     let ball = brep_core::primitives::sphere(5.0, T).unwrap();
     let r = mesh_general(&ball, &params(3.0), &SizeField::new(), T);
     let Err(e @ Refusal::UnsupportedSurface { kind: SurfaceKind::Sphere, face }) = r else { panic!("{r:?}") };
     assert!(ball.faces.iter().any(|f| f.id == face));
     println!("{e}");
+    assert!(e.to_string().ends_with("sphere patches that reach at most one of their two poles; cut a whole ball in two with a plane and study one half"), "{e}");
 }
 
 /// Face corners are read before edge dihedrals, so each is reached on its own body: a prism whose profile has a 30

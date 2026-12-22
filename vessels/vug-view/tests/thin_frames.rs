@@ -71,8 +71,10 @@ fn frames_the_thin_walled_enclosure() {
     f.run_here();
     assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
     let words = shot(&f, "02-enclosure-studied", "x, r (the 2 mm-walled enclosure with its 1 mm lip, studied end to end)");
-    // The peak is mesh-sensitive and the screen says so (the seat's condition: the honest answer is that sentence).
-    assert!(words.contains("77.1 %"), "{words}");
+    // Old -> new: peak 50.26 MPa, patch gap 77.1 % -> 20.57 MPa, 5.18 %. VOLMESH-THIN-FILLET (SR1555, 89545a104) moved it: it
+    // peels one element its own curved mid nodes had folded, the rounds after it differ, and the old mesh's peak spot is gone
+    // (with that cure off this tree still reads 50.260 and 77.10: docs/dev/evidence/wave36-seat/vugmesh/stale-frame.md).
+    assert!(words.contains("PEAK 20.57 MPA") && words.contains("WITHIN 5.18 %"), "{words}");
 }
 
 #[test]

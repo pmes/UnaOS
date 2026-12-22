@@ -1,0 +1,47 @@
+go-red sr1577-box-too-small: volmesh_core/src/general.rs
+- let top = surface::solid_hi(b, tol);
++ let top = surface::solid_hi(b, tol) - Vec3::new(3.0, 3.0, 3.0);
+rc=101
+thread 'plane_and_cylinder_meshes_are_unchanged' (27392) panicked at unaos/libs/cad/volmesh_core/tests/quadric.rs:64:5:
+failures:
+
+---- plane_and_cylinder_meshes_are_unchanged stdout ----
+bar: digest 0xce155c14d5292a6d (2697 tetrahedra)
+plate minus r5: digest 0xae42be97973e3f38 (9383 tetrahedra)
+Kirsch quarter t5: digest 0x38fb61623bae2fe6 (3280 tetrahedra)
+L bracket: digest 0xb23418975f28b40c (6335 tetrahedra)
+boss r5: digest 0x29fea38c57d252e4 (9708 tetrahedra)
+fillet r3: digest 0xab7f9557a514435e (5181 tetrahedra)
+round pocket r5: digest 0xfb9bd03788728d1e (9533 tetrahedra)
+square pocket: digest 0x201c151e4b9561e2 (1705 tetrahedra)
+thin 20x10x1: digest 0xe5d1a4bddab85b31 (1299 tetrahedra)
+plate minus r5 q2: digest 0x367010bacf8f6f14 (2881 tetrahedra)
+plate minus r5 q8: digest 0x1c7f594e4e7e9d1c (28609 tetrahedra)
+pins: [
+    0xce155c14d5292a6d,
+    0xae42be97973e3f38,
+    0x38fb61623bae2fe6,
+    0xb23418975f28b40c,
+    0x29fea38c57d252e4,
+    0xab7f9557a514435e,
+    0xfb9bd03788728d1e,
+    0x201c151e4b9561e2,
+    0xe5d1a4bddab85b31,
+    0x367010bacf8f6f14,
+    0x1c7f594e4e7e9d1c,
+]
+
+thread 'plane_and_cylinder_meshes_are_unchanged' (27392) panicked at unaos/libs/cad/volmesh_core/tests/quadric.rs:64:5:
+assertion `left == right` failed
+  left: [14849876590869424749, 12556808269349142328, 4105982559814299622, 12840915475955758092, 3026035822803702500, 12357760106192192350, 18130313661841050910, 2313747528422875618, 16560198440143313713, 3922653669971947284, 2053458147963477276]
+ right: [14849876590869424749, 2463235093116439334, 4105982559814299622, 8312368709559408644, 3515505979542159241, 4180218092728205341, 2715208382824042835, 2313747528422875618, 3186263042899794489, 8263761520206027201, 6061655163874899662]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    plane_and_cylinder_meshes_are_unchanged
+
+test result: FAILED. 4 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 48.96s
+
+
+restored byte-identical: True sha256 32a74239bf0a488c26f355efd532666f928969349843af502b40235a67ba9b16

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! WHAT A PERSON SEES CHANGED BY VOLMESH-LIP AND VOLMESH-SPHERE (LEDGER SR1565, SR1566): parts the study refused before,
+//! studied: a 320 mm wall with a lip; a ball-ended pin on a square foot, pressed on its ball; a round-bottomed hole; and
+//! the one ball still refused, with the sentence that says what to do. Each frame is the study screen painted by the face
+//! core's own `raster::render`, written with its words file to docs/dev/evidence/wave36-seat/vugmesh/frames/. Release:
+//! `cargo test --release -p vug-view --test vugmesh_solid_frames -- --ignored`.
+
+#[path = "../../../unaos/libs/cad/vugface_core/tests/study_common/mod.rs"]
+mod study_common;
+
+use study_common::*;
+use vugface_core::study;
+
+const HEAD: &str = "vug-doc version=1 lin=1e-6 ang=1e-9\n";
+
+/// A closed loop in sketch `s`: its points `<s>p0 ..` and entities `<s>l0 ..`, a line from each point to the next, or an
+/// arc (centre x, y, r, start, end) where one is given.
+fn outline(s: &str, plane: &str, p: &[(f64, f64, Option<(f64, f64, f64, f64, f64)>)]) -> String {
+    let n = p.len();
+    let mut t = format!("sketch {s} {plane}\n");
+    for (i, (x, y, _)) in p.iter().enumerate() {
+        t += &format!("point {s}p{i} sketch={s} x={x} y={y}\n");
+    }
+    for (i, (_, _, a)) in p.iter().enumerate() {
+        t += &match a {
+            None => format!("line {s}l{i} sketch={s} a={s}p{i} b={s}p{}\n", (i + 1) % n),
+            Some((x, y, r, a0, a1)) => format!("point {s}c{i} sketch={s} x={x} y={y}\narc {s}l{i} sketch={s} centre={s}c{i} r={r} start={a0} end={a1}\n"),
+        };
+    }
+    t
+}
+
+fn rect(s: &str, plane: &str, x0: f64, y0: f64, x1: f64, y1: f64) -> String {
+    outline(s, plane, &[(x0, y0, None), (x1, y0, None), (x1, y1, None), (x0, y1, None)])
+}
+
+fn turned(id: &str, s: &str, rest: &str) -> String {
+    format!("revolve {id} sketch={s} outer={s}l0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586{rest}\n")
+}
+
+/// Sketch planes: the floor plane at height `z`, and the upright plane whose y is the part's z.
+fn floor(z: f64) -> String {
+    format!("o=[0 0 {z}] z=[0 0 1] x=[1 0 0]")
+}
+const UPRIGHT: &str = "o=[0 0 0] z=[0 -1 0] x=[1 0 0]";
+
+const Q: f64 = std::f64::consts::FRAC_PI_2;
+
+/// The wall 320 long, 2 thick and 10 tall on a 10 wide floor, a 1 mm lip 3 tall on it; one end held, 1 kN on the other.
+fn lip_wall() -> String {
+    format!(
+        "{HEAD}{}extrude part sketch=a outer=al0 dir=[0 0 1] length=2\n{}extrude wall sketch=b outer=bl0 dir=[0 0 1] length=8 as=join into=part\n{}extrude lip sketch=c outer=cl0 dir=[0 0 1] length=3 as=join into=part\n\
+         material m1 of=part lib=al-6061-t6\nstudy t1 of=part h=4\nsupport end study=t1 kind=fixed face=[operand 0 [operand 0 [swept extrude al3]]]\nload pull study=t1 face=[operand 0 [operand 0 [swept extrude al1]]] force=[1000 0 0]\n",
+        rect("a", &floor(0.0), 0.0, 0.0, 320.0, 10.0),
+        rect("b", &floor(2.0), 0.0, 0.0, 320.0, 2.0),
+        rect("c", &floor(10.0), 0.0, 1.0, 320.0, 2.0),
+    )
+}
+
+/// A pin r 5 with a ball end, 25 mm above its square foot, 100 MPa on the ball.
+fn ball_pin() -> String {
+    format!(
+        "{HEAD}{}extrude part sketch=a outer=al0 dir=[0 0 1] length=10\n{}{}material m1 of=part lib=steel-s235\nstudy t1 of=part h=4 quarter=4\nsupport base study=t1 kind=fixed face=[operand 0 [extrude cap_start 0 0]]\nload tip study=t1 face=[operand 1 [swept revolve bl2]] pressure=100\n",
+        rect("a", &floor(0.0), -12.0, -12.0, 12.0, 12.0),
+        outline("b", UPRIGHT, &[(0.0, 5.0, None), (5.0, 5.0, None), (5.0, 30.0, Some((0.0, 30.0, 5.0, 0.0, Q))), (0.0, 35.0, None)]),
+        turned("pin", "b", " as=join into=part"),
+    )
+}
+
+/// A block 24 x 24 x 20 with a round-bottomed hole r 5, 15 deep, 50 MPa on its round bottom.
+fn round_hole() -> String {
+    format!(
+        "{HEAD}{}extrude part sketch=a outer=al0 dir=[0 0 1] length=20\n{}{}material m1 of=part lib=steel-s235\nstudy t1 of=part h=4 quarter=4\nsupport base study=t1 kind=fixed face=[operand 0 [extrude cap_start 0 0]]\nload seat study=t1 face=[operand 1 [swept revolve bl0]] pressure=50\n",
+        rect("a", &floor(0.0), -12.0, -12.0, 12.0, 12.0),
+        outline("b", UPRIGHT, &[(0.0, 5.0, Some((0.0, 10.0, 5.0, -Q, 0.0))), (5.0, 10.0, None), (5.0, 22.0, None), (0.0, 22.0, None)]),
+        turned("drill", "b", " as=cut into=part"),
+    )
+}
+
+/// The same block with a whole ball r 5 hollowed out of its middle.
+fn hollow_ball() -> String {
+    format!(
+        "{HEAD}{}extrude part sketch=a outer=al0 dir=[0 0 1] length=20\n{}{}material m1 of=part lib=steel-s235\nstudy t1 of=part h=4 quarter=4\nsupport base study=t1 kind=fixed face=[operand 0 [extrude cap_start 0 0]]\nload top study=t1 face=[operand 0 [extrude cap_end 0 0]] force=[0 0 -1000]\n",
+        rect("a", &floor(0.0), -12.0, -12.0, 12.0, 12.0),
+        outline("b", UPRIGHT, &[(0.0, 5.0, Some((0.0, 10.0, 5.0, -Q, Q))), (0.0, 15.0, None)]),
+        turned("ball", "b", " as=cut into=part"),
+    )
+}
+
+/// Write the frame and its words (thin_frames.rs's shape); the words as one line in capitals for the checks.
+fn shot(f: &F, name: &str, keys: &str) -> String {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/vugmesh/frames");
+    std::fs::create_dir_all(&dir).expect("the frames folder");
+    let fr = f.frame();
+    std::fs::write(dir.join(format!("{name}.png")), pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png")).expect("write png");
+    let mut runs = study::layout(&f.v).runs;
+    let panel = |x: f32| x >= study::panel_x0(fr.width);
+    runs.sort_by(|a, b| panel(a.x).cmp(&panel(b.x)).then(a.y.total_cmp(&b.y)));
+    let mut words = format!("{name}: {}x{}\nkeys: {keys}\n\n", fr.width, fr.height);
+    for r in &runs {
+        words += &format!("{}{}\n", if panel(r.x) { "[panel] " } else { "" }, r.text);
+    }
+    std::fs::write(dir.join(format!("{name}.txt")), &words).expect("write words");
+    words.replace("[panel] ", "").replace('\n', " ").to_uppercase()
+}
+
+fn studied(text: &str, name: &str, keys: &str) -> (F, String) {
+    let mut f = open(text);
+    f.v.study.limits = vug_view::study::STUDY_LIMITS;
+    f.key("x");
+    f.key("r");
+    let t = std::time::Instant::now();
+    f.run_here();
+    let words = shot(&f, name, keys);
+    println!("{name}: {:.1} s\n{words}", t.elapsed().as_secs_f64());
+    (f, words)
+}
+
+#[test]
+#[ignore = "release: four parts, the lip wall about 300,000 degrees of freedom"]
+fn frames_the_parts_the_mesher_now_takes() {
+    let cases = [
+        (ball_pin(), "07-ball-ended-pin-studied", "x, r (a pin with a ball end on a square foot, 100 MPa on the ball: refused before SR1566)"),
+        (round_hole(), "08-round-bottomed-hole-studied", "x, r (a round-bottomed hole, 50 MPa on its bottom: refused before SR1566)"),
+        (lip_wall(), "06-lip-wall-studied", "x, r (a 320 mm wall with a 1 mm lip, pulled by 1 kN: refused before SR1565)"),
+    ];
+    for (text, name, keys) in &cases {
+        let (f, words) = studied(text, name, keys);
+        assert!(study::is_current(&f.v), "{name}: {:?} {:?}", f.v.study.status, f.status());
+        assert!(words.contains("PEAK") && words.contains("MPA"), "{words}");
+    }
+    let (_, words) = studied(&hollow_ball(), "09-whole-ball-refused", "x, r (a whole ball hollowed out: still refused, with what to do)");
+    assert!(words.contains("CUT A WHOLE BALL IN TWO WITH A PLANE AND STUDY ONE HALF"), "{words}");
+}

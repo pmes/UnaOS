@@ -25,6 +25,9 @@ It matters. On an L-shaped bracket the stress at a sharp corner read 45, 57 and 
 little way off it held at 34. The same bracket with the corner rounded at 3 mm really reads 55. So the 34 is not the
 rounded part's figure, and the screen says that too.
 
+The two enclosures shown before are the same case: they read "does not yield" with sharp corners at the lip and nothing said of
+them. Their factors stand (13.42 and 12.37) and now name those corners.
+
 It also gives an answer where there was none. A clamped bar's highest stress is always at its clamp, so it used to get no
 safety figure at all; now the clamp is named and the rest is judged.
 

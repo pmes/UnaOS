@@ -3,9 +3,10 @@
 //!
 //! The surface the general mesh conforms to, built from the brep FIRST, so its sharp features are exact by construction:
 //! 1. The body read: one solid, every face a plane or a uv-rectangle on a cylinder, cone or ring torus (MESH-QUADRIC,
-//!    SR1522: a patch clear of the axis whose distance from it changes by at most `MAX_PATCH_RHO_RATIO`; a sphere is
-//!    refused: every node of it lies on one sphere, so a face triangle is a Delaunay face only if it is Delaunay ON the
-//!    sphere, which no unrolled domain gives), every edge a line or a circle, every
+//!    SR1522: a patch clear of the axis whose distance from it changes by at most `MAX_PATCH_RHO_RATIO`) or a sphere
+//!    patch reaching at most one pole (VOLMESH-SPHERE, SR1566: every node of it lies on one sphere, so a face triangle is
+//!    a Delaunay face only if it is Delaunay ON the sphere, which the stereographic picture gives exactly: `Dom::Stereo`;
+//!    a band clear of both poles is the conformal strip a cone is), every edge a line or a circle, every
 //!    edge's two faces meeting at an angle between their half-planes of at least `MIN_EDGE_DIHEDRAL_DEG`, every face
 //!    corner at least `MIN_GENERAL_CORNER_DEG` (SR1570); each refused by name, naming the brep entity.
 //! 2. The 3D size field `Field3`: the far field, per-face sizes by brep Name, the curvature rule on every cylinder face
@@ -47,6 +48,53 @@ pub(crate) enum Dom {
     Plane { f: Frame },
     /// MESH-QUADRIC (SR1522): (sigma rho u, s(v)) on a surface of revolution of frame f (a cylinder: rho its r, s = v).
     Rev { rho: f64, sigma: f64, surface: Surface },
+    /// VOLMESH-SPHERE (SR1566): a sphere patch from the pole it reaches: the stereographic picture from the FAR pole, that
+    /// pole's own the origin and unit scale there. Circles stay circles, so the 2D empty circle is the sphere's own and the
+    /// face's Delaunay triangles are the 3D Delaunay's. `z` +1 when the pole reached is v = +pi/2, else -1; `turn` the sense of
+    /// u seen with the material outward-facing (sigma z).
+    Stereo { f: Frame, r: f64, z: f64, turn: f64 },
+}
+
+/// VOLMESH-SPHERE (SR1566): how a sphere patch is unrolled, or None (refused): clear of both poles within
+/// `MAX_PATCH_RHO_RATIO` the conformal strip (`s_of`: Mercator); else the stereographic picture from the pole it reaches,
+/// or lies nearer, out to `MAX_CAP_DEG` from it; a patch reaching both poles has no such picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SphereRoad {
+    Strip,
+    Cap { z: f64 },
+}
+
+pub(crate) fn sphere_road(surface: &Surface, uv: &UvBox, tol: Tol) -> Option<SphereRoad> {
+    let (lo, hi) = rho_range(surface, uv);
+    if lo > tol.lin && hi <= MAX_PATCH_RHO_RATIO * lo {
+        return Some(SphereRoad::Strip);
+    }
+    let z = if uv.v0 + uv.v1 >= 0.0 { 1.0 } else { -1.0 };
+    let far = if z > 0.0 { FRAC_PI_2 - uv.v0 } else { FRAC_PI_2 + uv.v1 };
+    (far <= crate::MAX_CAP_DEG.to_radians() + tol.ang).then_some(SphereRoad::Cap { z })
+}
+
+/// VOLMESH-SPHERE (SR1566): a box holding a sphere patch (its edges need not: a band's bulge between them does not show).
+pub(crate) fn sphere_box(surface: &Surface, uv: &UvBox) -> (Vec3, Vec3) {
+    const N: usize = 32;
+    let r = match *surface {
+        Surface::Sphere { r, .. } => r,
+        _ => 0.0,
+    };
+    let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = -lo;
+    for i in 0..=N {
+        for j in 0..=N {
+            let p = surface.point(uv.u0 + (uv.u1 - uv.u0) * i as f64 / N as f64, uv.v0 + (uv.v1 - uv.v0) * j as f64 / N as f64);
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+    }
+    // Between samples at most half a step in each angle: r (1 - cos of the two together).
+    let step = 0.5 * ((uv.u1 - uv.u0).max(uv.v1 - uv.v0)) / N as f64;
+    let pad = r * (1.0 - libm::cos(2.0 * step));
+    let v = Vec3::new(pad, pad, pad);
+    (lo - v, hi + v)
 }
 
 /// MESH-QUADRIC (SR1522): the patch's second 2D coordinate at v, and its inverse: the CONFORMAL (isothermal) coordinate
@@ -68,6 +116,7 @@ pub(crate) fn s_of(surface: &Surface, rho_ref: f64, v: f64) -> f64 {
             let w = if libm::fabs(v0) >= PI { libm::copysign(0.5 * p, v0) } else { c * libm::atan(a * libm::tan(0.5 * v0)) };
             rho_ref * (w + p * n)
         }
+        Surface::Sphere { .. } => rho_ref * libm::atanh(libm::sin(v)),
         _ => v,
     }
 }
@@ -83,6 +132,7 @@ fn v_of(surface: &Surface, rho_ref: f64, s: f64) -> f64 {
             let w0 = w - p * n;
             2.0 * libm::atan(libm::tan(w0 / c) / a) + TAU * n
         }
+        Surface::Sphere { .. } => libm::asin(libm::tanh(s / rho_ref)),
         _ => s,
     }
 }
@@ -130,6 +180,18 @@ impl Dom {
         match *self {
             Dom::Plane { f } => f.o + f.x * q.x + f.y * q.y,
             Dom::Rev { rho, sigma, surface, .. } => surface.point(q.x / (sigma * rho), v_of(&surface, rho, q.y)),
+            Dom::Stereo { f, r, z, turn } => {
+                let k = 1.0 / self.scale(q);
+                f.o + f.x * (k * q.x) + f.y * (k * turn * q.y) + f.z * (z * r * (2.0 * k - 1.0))
+            }
+        }
+    }
+    /// The domain's length over the surface's at `q` (the size field is asked in the domain): 1, but the stereographic
+    /// picture's 1 + |q|^2 / (4 r^2).
+    fn scale(&self, q: Vec2) -> f64 {
+        match *self {
+            Dom::Stereo { r, .. } => 1.0 + q.mag_sq() / (4.0 * r * r),
+            _ => 1.0,
         }
     }
     fn to2(&self, p: Vec3) -> Vec2 {
@@ -139,6 +201,10 @@ impl Dom {
                 Vec2::new(d.dot(f.x), d.dot(f.y))
             }
             Dom::Rev { rho, surface, .. } => Vec2::new(0.0, s_of(&surface, rho, surface.uv_raw(p).1)),
+            Dom::Stereo { f, r, z, turn } => {
+                let (a, b, c) = f.local(p);
+                Vec2::new(a, turn * b) * (2.0 * r / (r + z * c))
+            }
         }
     }
 }
@@ -148,6 +214,8 @@ impl Dom {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CoMap {
     pub edge: u32,
+    /// Its brep vertices, in traversal order.
+    v: (u32, u32),
     ta: f64,
     tb: f64,
     /// None: a 2D line, t2 the fraction 0..1 along the traversal; Some((start, s)): a 2D arc, t2 = start + (te - ta) s.
@@ -300,6 +368,9 @@ fn edge_box(c: &Curve, t0: f64, t1: f64) -> (Vec3, Vec3) {
 
 fn face_box(b: &Brep, fi: usize) -> (Vec3, Vec3) {
     let mut out: Option<(Vec3, Vec3)> = None;
+    if let (s @ Surface::Sphere { .. }, Some(uv)) = (b.faces[fi].surface, b.faces[fi].uv) {
+        return sphere_box(&s, &uv);
+    }
     for lp in b.face_loops(fi as u32) {
         for &ce in &b.loops[lp as usize].coedges {
             let e = &b.edges[b.coedges[ce as usize].edge as usize];
@@ -314,6 +385,34 @@ fn face_box(b: &Brep, fi: usize) -> (Vec3, Vec3) {
         }
     }
     out.unwrap_or((Vec3::ZERO, Vec3::ZERO))
+}
+
+/// VOLMESH-OCTREE-BOX (LEDGER SR1577): the high corner of a box that HOLDS the solid (general.rs's own box samples the
+/// edges, and a full circle or a torus's bulge can pass it): each vertex, each circle edge as its whole circle, each torus
+/// as the whole torus, each sphere patch by `sphere_box`; a plane, cylinder or cone patch lies in the box of its edges.
+/// Padded by `tol`.
+pub(crate) fn solid_hi(b: &Brep, tol: Tol) -> Vec3 {
+    let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut take = |p: Vec3| hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    for v in &b.vertices {
+        take(v.p);
+    }
+    let cube = |o: Vec3, r: f64| o + Vec3::new(r, r, r);
+    for e in &b.edges {
+        if let Curve::Circle { f, r } = e.curve {
+            let w = |n: f64| r * libm::sqrt((1.0 - n * n).max(0.0));
+            take(f.o + Vec3::new(w(f.z.x), w(f.z.y), w(f.z.z)));
+        }
+    }
+    for face in &b.faces {
+        match (face.surface, face.uv) {
+            (Surface::Torus { f, major, minor, .. }, _) => take(cube(f.o, major + minor)),
+            (s @ Surface::Sphere { .. }, Some(uv)) => take(sphere_box(&s, &uv).1),
+            (Surface::Sphere { f, r }, None) => take(cube(f.o, r)),
+            _ => {}
+        }
+    }
+    cube(hi, tol.lin)
 }
 
 /// The body read (module doc step 1).
@@ -336,6 +435,7 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
                     return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() });
                 }
             }
+            (s @ Surface::Sphere { .. }, Some(uv)) if sphere_road(&s, &uv, tol).is_some() => {}
             (s, _) => return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() }),
         }
     }
@@ -501,8 +601,44 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                         }
                         _ => (C2::Line { from: pa, to: pb }, None),
                     };
-                    row.push(Seg { curve, src: EntityId(c.edge), loop_: li as u32, index: si as u32 });
-                    mrow.push(CoMap { edge: c.edge, ta, tb, arc });
+                    row.push(Seg { curve, src: EntityId(c.edge), loop_: li as u32, index: si as u32, warp: None });
+                    mrow.push(CoMap { edge: c.edge, v: (va, vb), ta, tb, arc });
+                }
+                loops.push(row);
+                maps.push(mrow);
+            }
+            Ok(FaceDom { dom, loops, maps })
+        }
+        // VOLMESH-SPHERE (SR1566): a patch reaching a pole, in its stereographic picture: a parallel an arc about the
+        // origin, a meridian a ray (its nodes even in the colatitude: `Seg::warp`), the pole the origin.
+        (surf @ Surface::Sphere { f, r }, Some(uv)) if matches!(sphere_road(&surf, &uv, tol), Some(SphereRoad::Cap { .. })) => {
+            let z = if uv.v0 + uv.v1 >= 0.0 { 1.0 } else { -1.0 };
+            let dom = Dom::Stereo { f, r, z, turn: s * z };
+            for (li, lp) in b.face_loops(fi as u32).enumerate() {
+                let mut row = Vec::new();
+                let mut mrow = Vec::new();
+                for (si, &ce) in b.loops[lp as usize].coedges.iter().enumerate() {
+                    let c = b.coedges[ce as usize];
+                    let e = &b.edges[c.edge as usize];
+                    let (ta, tb) = b.coedge_range(ce);
+                    let (va, vb) = b.coedge_ends(ce);
+                    let (pa, pb) = (dom.to2(vpos(va)), dom.to2(vpos(vb)));
+                    let Curve::Circle { f: cf, .. } = e.curve else { return Err(Refusal::UnsupportedCurve { edge: e.id }) };
+                    let along = cf.z.dot(f.z);
+                    let (curve, arc, warp) = if libm::fabs(along) > 1.0 - tol.ang {
+                        let sg = s * z * along.signum();
+                        let start = libm::atan2(pa.y, pa.x);
+                        (C2::Arc { c: Vec2::ZERO, r: pa.mag(), start, sweep: (tb - ta) * sg }, Some((start, sg)), None)
+                    } else if libm::fabs(along) < tol.ang && (cf.o - f.o).mag() <= tol.lin {
+                        let ray = if pa.mag() > pb.mag() { pa } else { pb };
+                        let ray = ray / ray.mag();
+                        let co = |p: Vec2| 2.0 * libm::atan(p.dot(ray) / (2.0 * r));
+                        (C2::Line { from: pa, to: pb }, None, Some((co(pa), co(pb))))
+                    } else {
+                        return Err(Refusal::UnsupportedSurface { face: face.id, kind: surf.kind() });
+                    };
+                    row.push(Seg { curve, src: EntityId(c.edge), loop_: li as u32, index: si as u32, warp });
+                    mrow.push(CoMap { edge: c.edge, v: (va, vb), ta, tb, arc });
                 }
                 loops.push(row);
                 maps.push(mrow);
@@ -555,7 +691,7 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                         _ => (0.0, None),
                     };
                     let cand = wrap_near(uraw(vpos(va)), uv.u0, uv.u1, tu);
-                    info.push((c.edge, ta, tb, du, cand, vcand(vpos(va)), vcand(vpos(vb)), dv));
+                    info.push((c.edge, ta, tb, du, cand, vcand(vpos(va)), vcand(vpos(vb)), dv, (va, vb)));
                 }
                 let near = |cs: &[f64], x: f64| cs.iter().copied().min_by(|a, b| libm::fabs(a - x).total_cmp(&libm::fabs(b - x))).unwrap_or(x);
                 let mut starts: Option<Vec<(f64, f64, f64)>> = None;
@@ -592,8 +728,8 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                     let (u_s, v_s, v_e) = starts[si];
                     let a2 = Vec2::new(sigma * rho * u_s, s_of(&surf, rho, v_s));
                     let b2 = Vec2::new(sigma * rho * (u_s + du), s_of(&surf, rho, v_e));
-                    row.push(Seg { curve: C2::Line { from: a2, to: b2 }, src: EntityId(edge), loop_: li as u32, index: si as u32 });
-                    mrow.push(CoMap { edge, ta, tb, arc: None });
+                    row.push(Seg { curve: C2::Line { from: a2, to: b2 }, src: EntityId(edge), loop_: li as u32, index: si as u32, warp: None });
+                    mrow.push(CoMap { edge, v: it.8, ta, tb, arc: None });
                 }
                 loops.push(row);
                 maps.push(mrow);
@@ -616,12 +752,16 @@ pub(crate) fn sharpest_corner(fd: &FaceDom) -> Option<(f64, u32, u32)> {
         }
     };
     let mut best: Option<(f64, u32, u32)> = None;
-    for l in &fd.loops {
+    for (l, ms) in fd.loops.iter().zip(&fd.maps) {
         let n = l.len();
         if n < 2 {
             continue;
         }
         for i in 0..n {
+            // VOLMESH-SPHERE (SR1566): a seam run out to the pole and back turns there on material all round: no corner.
+            if ms[i].edge == ms[(i + 1) % n].edge && matches!(fd.dom, Dom::Stereo { .. }) {
+                continue;
+            }
             let (a, b) = (&l[i], &l[(i + 1) % n]);
             let (tin, tout) = (tan(a, true), tan(b, false));
             let turn = libm::atan2(tin.cross(tout), tin.dot(tout));
@@ -710,7 +850,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         for (fi, fd) in doms.iter().enumerate() {
             let pieces = pieces(fd, &chains);
             let dom = fd.dom;
-            let size = |q: Vec2| f.at(dom.lift(q));
+            let size = |q: Vec2| f.at(dom.lift(q)) * dom.scale(q);
             let (tri, held) = cdt::refine_held(&fd.loops, &pieces, cdt::Size::Point(&size), budget, 1, frozen, tol)?;
             withheld += held;
             for be in &tri.boundary {
@@ -852,6 +992,9 @@ fn gabriel(tris: &[[u32; 3]], q: &[Vec2], p: &[Vec3]) -> Vec<[u32; 3]> {
 
 /// The initial boundary pieces of a face from the chains: every chain node of every co-edge in traversal order.
 fn pieces(fd: &FaceDom, chains: &[Vec<f64>]) -> Pieces {
+    if matches!(fd.dom, Dom::Stereo { .. }) {
+        return cap_pieces(fd, chains);
+    }
     let mut nodes = Vec::new();
     let mut list = Vec::new();
     for (li, l) in fd.loops.iter().enumerate() {
@@ -872,7 +1015,46 @@ fn pieces(fd: &FaceDom, chains: &[Vec<f64>]) -> Pieces {
         let n = row.len() as u32;
         for (j, &(si, a2, b2)) in row.iter().enumerate() {
             let j = j as u32;
-            list.push(Piece { a: first + j, b: first + (j + 1) % n, li: li as u32, si, t0: a2, t1: b2 });
+            list.push(Piece { a: first + j, b: first + (j + 1) % n, li: li as u32, si, t0: a2, t1: b2, slit: false });
+        }
+    }
+    Pieces { nodes, list }
+}
+
+/// VOLMESH-SPHERE (SR1566): `pieces` in a stereographic picture, where a full-turn cap's seam is one ray used twice: each
+/// edge once (its second use a slit), one node per brep vertex.
+fn cap_pieces(fd: &FaceDom, chains: &[Vec<f64>]) -> Pieces {
+    let uses = |edge: u32| fd.maps.iter().flatten().filter(|m| m.edge == edge).count();
+    let mut nodes: Vec<Vec2> = Vec::new();
+    let mut list = Vec::new();
+    let mut at: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut seen: Vec<u32> = Vec::new();
+    for (li, l) in fd.loops.iter().enumerate() {
+        for (si, seg) in l.iter().enumerate() {
+            let m = &fd.maps[li][si];
+            if seen.contains(&m.edge) {
+                continue;
+            }
+            seen.push(m.edge);
+            let mut ts: Vec<f64> = chains[m.edge as usize].clone();
+            if m.ta > m.tb {
+                ts.reverse();
+            }
+            let mut ids: Vec<u32> = Vec::with_capacity(ts.len());
+            for (k, &t) in ts.iter().enumerate() {
+                let end = if k == 0 { Some(m.v.0) } else if k + 1 == ts.len() { Some(m.v.1) } else { None };
+                let mut fresh = || {
+                    nodes.push(seg.at(m.t2(t)));
+                    (nodes.len() - 1) as u32
+                };
+                ids.push(match end {
+                    Some(v) => *at.entry(v).or_insert_with(fresh),
+                    None => fresh(),
+                });
+            }
+            for (w, t) in ids.windows(2).zip(ts.windows(2)) {
+                list.push(Piece { a: w[0], b: w[1], li: li as u32, si: si as u32, t0: m.t2(t[0]), t1: m.t2(t[1]), slit: uses(m.edge) > 1 });
+            }
         }
     }
     Pieces { nodes, list }

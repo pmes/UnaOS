@@ -1,0 +1,22 @@
+go-red sr1566-seam-not-a-slit: volmesh_core/src/cdt.rs
+- s != NONE && !self.subs[s as usize].slit
++ s != NONE
+rc=101
+thread 'ball_ends_domes_and_bands_mesh_on_their_true_spheres' (32309) panicked at unaos/libs/cad/volmesh_core/tests/sphere.rs:117:102:
+failures:
+
+---- ball_ends_domes_and_bands_mesh_on_their_true_spheres stdout ----
+| body | T10 | rounds | least dihedral | volume rel | curved area rel | worst node off its sphere |
+
+thread 'ball_ends_domes_and_bands_mesh_on_their_true_spheres' (32309) panicked at unaos/libs/cad/volmesh_core/tests/sphere.rs:117:102:
+cap 65: Undecidable: an exact predicate could not decide a configuration
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ball_ends_domes_and_bands_mesh_on_their_true_spheres
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+
+restored byte-identical: True sha256 a7e7279d6ca56c2955416fae109b2a4b1f9787c138287bfac12c10cbcc8fb784

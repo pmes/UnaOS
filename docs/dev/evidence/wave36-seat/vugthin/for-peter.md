@@ -13,6 +13,7 @@ Each time the program tried to fit its small pieces into the lip, it fixed one s
 - Before a test starts, the screen says what it will cost: "about 63649 to 254596 elements, about 498 to 1990 MB, minutes;
   the thinnest wall 0.993 mm between ... and ...". It is a range on purpose: the real count has always landed inside it.
   Picture: frames/01-enclosure-forecast.png.
+- (Corrected later: the figure is 13.4, not 5.5; the old peak was an accident of that mesh, as its 77 % warned. See vugmesh/for-peter.md.)
 - The enclosure tested end to end: it does not yield (factor of safety 5.5 against aluminium 6061-T6's yield). The screen also
   says its peak stress is not a firm number: the stress around the peak varies by up to 77 % between neighbouring pieces. That
   sentence is the honest answer. On a second, equally valid mesh the peak moved from 50 to 27 MPa.
