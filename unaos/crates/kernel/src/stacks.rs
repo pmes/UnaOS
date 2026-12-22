@@ -202,7 +202,7 @@ fn chain(name: &str, usable: &[u8]) {
         return;
     }
     // No allocation: scheduler context, IRQs masked, and the task that just left may hold the heap lock.
-    let at = poll as usize as u64;
+    let at = poll as *const () as usize as u64;
     let (mut ra, mut n) = ([0u64; 48], 0);
     let mut i = free.next_multiple_of(8);
     while i + 8 <= usable.len() && n < ra.len() {

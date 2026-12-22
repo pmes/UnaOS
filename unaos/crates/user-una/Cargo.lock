@@ -53,6 +53,9 @@ version = "0.1.0"
 [[package]]
 name = "pathauth_core"
 version = "0.1.0"
+dependencies = [
+ "una-abi",
+]
 
 [[package]]
 name = "pixel_core"

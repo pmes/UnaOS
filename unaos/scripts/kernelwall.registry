@@ -196,7 +196,7 @@ file fs/openobj.rs KERNEL size=16169 mods=0 mentions=0 tokens=0 ledger=SR10269 -
 file fs/pathauth.rs KERNEL size=21566 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
 file fs/pathwit.rs KERNEL size=52653 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=4300 mods=0 mentions=0 tokens=0 ledger=SR10312 -- a removable volume is bound to the session present when it was connected
-file stacks.rs KERNEL size=6138 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
+file stacks.rs KERNEL size=6148 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
 file fs/mod.rs KERNEL size=1303 mods=36 mentions=0 tokens=0 ledger=SR10313 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
