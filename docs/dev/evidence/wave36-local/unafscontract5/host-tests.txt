@@ -1,0 +1,124 @@
+UNAFSCONTRACT5 (SR10261) — host tests.
+
+## The crate suite, release, with the heavy feature (every test file incl. the reviewer's, one --skip)
+# tip e75c471b5 dirty=0 2026-12-14T06:06:14-07:00
+# cmd: cargo test --offline --release -p unafs --features review5-heavy --no-fail-fast -- --test-threads=2 --skip r5_notlanded_after_a_version_drop_landed
+     Running unittests src/lib.rs (target/release/build/unafs/c616ec2846601a04/out/unafs-c616ec2846601a04)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/adapter.rs (target/release/build/unafs/2c81f2449f9ad469/out/adapter-2c81f2449f9ad469)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/attrkeys_pin.rs (target/release/build/unafs/c13521d383acb519/out/attrkeys_pin-c13521d383acb519)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/batch_logic.rs (target/release/build/unafs/236205c514d0ce0e/out/batch_logic-236205c514d0ce0e)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/boot80_logic.rs (target/release/build/unafs/7095953990edd418/out/boot80_logic-7095953990edd418)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/btree_kats.rs (target/release/build/unafs/ac1d3e085947b263/out/btree_kats-ac1d3e085947b263)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/btree_logic.rs (target/release/build/unafs/4167991740c68510/out/btree_logic-4167991740c68510)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
+     Running tests/codec_fuzz.rs (target/release/build/unafs/11acb3c0d230b853/out/codec_fuzz-11acb3c0d230b853)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/codec_oracle.rs (target/release/build/unafs/178dac182deca4d4/out/codec_oracle-178dac182deca4d4)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/codec_volume.rs (target/release/build/unafs/05c8d53eac4e6a92/out/codec_volume-05c8d53eac4e6a92)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/commit_split.rs (target/release/build/unafs/29ce5d5ef5be2d95/out/commit_split-29ce5d5ef5be2d95)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running tests/contract_api.rs (target/release/build/unafs/08b979f5585988e9/out/contract_api-08b979f5585988e9)
+test result_types_have_no_unclassified_public_route ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/core_logic.rs (target/release/build/unafs/d7010aff1cb9ee42/out/core_logic-d7010aff1cb9ee42)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/extent_indirection.rs (target/release/build/unafs/b50c66267074e9d4/out/extent_indirection-b50c66267074e9d4)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+     Running tests/fault_kinds.rs (target/release/build/unafs/dc9aca7c24114e2f/out/fault_kinds-dc9aca7c24114e2f)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 176.17s
+     Running tests/find_names.rs (target/release/build/unafs/d99f147cd7fb97bf/out/find_names-d99f147cd7fb97bf)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/format_entry.rs (target/release/build/unafs/520bf3664eaba6d7/out/format_entry-520bf3664eaba6d7)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/genesis.rs (target/release/build/unafs/4d32f3f9cced8a95/out/genesis-4d32f3f9cced8a95)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/grow_logic.rs (target/release/build/unafs/ca78d810a25747bc/out/grow_logic-ca78d810a25747bc)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/hostile_volume.rs (target/release/build/unafs/4b91418787d8e2f5/out/hostile_volume-4b91418787d8e2f5)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/index_logic.rs (target/release/build/unafs/5ff8f146b2c98e22/out/index_logic-5ff8f146b2c98e22)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+     Running tests/kat_vectors.rs (target/release/build/unafs/e90ecab6b84735ba/out/kat_vectors-e90ecab6b84735ba)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/map_bench.rs (target/release/build/unafs/42795076ceffc84c/out/map_bench-42795076ceffc84c)
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.55s
+     Running tests/map_tree.rs (target/release/build/unafs/50b3a61f41b3b720/out/map_tree-50b3a61f41b3b720)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+     Running tests/migration_logic.rs (target/release/build/unafs/93c8a53fbcb2fa83/out/migration_logic-93c8a53fbcb2fa83)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/mutation_logic.rs (target/release/build/unafs/d97c644bf9f5d2ad/out/mutation_logic-d97c644bf9f5d2ad)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/name_index.rs (target/release/build/unafs/196d7a398521b8be/out/name_index-196d7a398521b8be)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/path_logic.rs (target/release/build/unafs/1f71e96ce91fde69/out/path_logic-1f71e96ce91fde69)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/query_kats.rs (target/release/build/unafs/5fcfe1d9154a80ce/out/query_kats-5fcfe1d9154a80ce)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests/recovery_logic.rs (target/release/build/unafs/689c7320e2db817b/out/recovery_logic-689c7320e2db817b)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/refmap_two_level.rs (target/release/build/unafs/a08a813483fb1feb/out/refmap_two_level-a08a813483fb1feb)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.07s
+     Running tests/replace_cache.rs (target/release/build/unafs/087cd86c84fb866b/out/replace_cache-087cd86c84fb866b)
+test result_ops_write_through_and_write_back_every_write_and_flush ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+     Running tests/replace_logic.rs (target/release/build/unafs/22b4796753180372/out/replace_logic-22b4796753180372)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1104.51s
+     Running tests/replace_review.rs (target/release/build/unafs/3a4b86bc853cc8cd/out/replace_review-3a4b86bc853cc8cd)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 201.32s
+     Running tests/replace_review2.rs (target/release/build/unafs/150715c6afe2ab45/out/replace_review2-150715c6afe2ab45)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/replace_review3.rs (target/release/build/unafs/c8bd5406ef04a9b0/out/replace_review3-c8bd5406ef04a9b0)
+test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.26s
+     Running tests/reserve_logic.rs (target/release/build/unafs/d4c589b09bd22d7f/out/reserve_logic-d4c589b09bd22d7f)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/snapshot_logic.rs (target/release/build/unafs/4d749f84b3c2515b/out/snapshot_logic-4d749f84b3c2515b)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/snapshot_read.rs (target/release/build/unafs/47b4953fb0ef038c/out/snapshot_read-47b4953fb0ef038c)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/soul_logic.rs (target/release/build/unafs/92be7a6996159a2e/out/soul_logic-92be7a6996159a2e)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/time_logic.rs (target/release/build/unafs/599b07c708d6a583/out/time_logic-599b07c708d6a583)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/tree_logic.rs (target/release/build/unafs/73e69dc14c0db175/out/tree_logic-73e69dc14c0db175)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/versions.rs (target/release/build/unafs/a7dfe2ee8f82c670/out/versions-a7dfe2ee8f82c670)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests/xts.rs (target/release/build/unafs/503161acb718d24c/out/xts-503161acb718d24c)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+     Running tests/zz_review4_faults.rs (target/release/build/unafs/13f205a9f4b564b7/out/zz_review4_faults-13f205a9f4b564b7)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 322.28s
+     Running tests/zz_review5_bench.rs (target/release/build/unafs/c5604d18b7d943f1/out/zz_review5_bench-c5604d18b7d943f1)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+     Running tests/zz_review5_faults.rs (target/release/build/unafs/7ca5cde3835e6aae/out/zz_review5_faults-7ca5cde3835e6aae)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 354.15s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+SUM: 50 result lines, passed=400 failed=0 ignored=2
+rc=0
+
+## Which stage runs what
+- debug leg (`./arroyo check`: `cargo test -p unafs`): every file but zz_review5_faults.rs (gated by the empty
+  review5-heavy feature); zz_review5_bench.rs runs there with the X8, X10+X11, X12 killers and
+  bench5_notlanded_after_a_version_drop_tells_the_count; fault_kinds.rs with m16_a_held_block_is_in_the_doubts_identity
+  (M16 now red in the quick stage). zz_review4's five heavy tests stay ignored in debug as before.
+- heavy (release) stage: `cargo test --release -p unafs --features review5-heavy -- --skip r5_notlanded_after_a_version_drop_landed`
+  (this file's run above), and the mutation pass's heavy stage.
+
+## X15 is dead: a panic planted in the branch at the base code 734772117 never fired
+# x15 plant at 734772117 + panic; 2026-12-14T07:17:09-07:00
+plant: fs.rs look(), 'if self.carried.is_some() { return Err(Unsettled::Neither); }' -> panic!("X15-PLANT...")
+The whole crate suite in release, the reviewer's file copied in, nothing skipped:
+SUM: 48 result lines, passed=393 failed=2
+failed: r5_at_risk_is_answered_for_a_volume_that_is_whole r5_notlanded_after_a_version_drop_landed  (the two review-5 reds of the base)
+X15-PLANT lines in the log: 0
+rc=101
+The branch no longer exists: `carried` now holds only the landed commit's identity and look() answers
+active==old through it (Landed by its identity, never NotLanded).
+No test catches a panic around a resolve (catch_unwind / should_panic appear only in codec_fuzz.rs), so a firing plant would fail its test and print its message; the two failures print their own assertions.

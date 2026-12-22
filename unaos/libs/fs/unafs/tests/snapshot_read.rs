@@ -48,7 +48,7 @@ const NEW: &[u8] = &[0xB2u8; 3 * 4096];
 #[test]
 fn view_reads_old_bytes_after_live_overwrite() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "f.bin".into()).unwrap();
     fs.write_data(id, 0, OLD).unwrap();
 
@@ -74,7 +74,7 @@ fn view_reads_old_bytes_after_live_overwrite() {
 #[test]
 fn view_reads_old_bytes_after_live_delete() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "gone.bin".into()).unwrap();
     fs.write_data(id, 0, OLD).unwrap();
 
@@ -97,7 +97,7 @@ fn view_reads_old_bytes_after_live_delete() {
 #[test]
 fn view_reads_attrs_as_of_snapshot() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "a.txt".into()).unwrap();
     fs.set_attribute(id, "owner".into(), AttributeValue::String("alice".into()))
         .unwrap();
@@ -130,7 +130,7 @@ fn view_reads_attrs_as_of_snapshot() {
 #[test]
 fn view_cannot_observe_post_snapshot_changes() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     fs.create_file(root, "old.txt".into()).unwrap();
 
     let snap_gen = fs.snapshot_create("before".into(), "alice".into(), 1).unwrap();
@@ -150,7 +150,7 @@ fn view_cannot_observe_post_snapshot_changes() {
 #[test]
 fn reads_do_not_perturb_ledger_or_root() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "f.bin".into()).unwrap();
     fs.write_data(id, 0, OLD).unwrap();
     let snap_gen = fs.snapshot_create("before".into(), "alice".into(), 1).unwrap();
@@ -179,7 +179,7 @@ fn reads_do_not_perturb_ledger_or_root() {
 #[test]
 fn view_of_dropped_snapshot_fails_closed() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "f.bin".into()).unwrap();
     fs.write_data(id, 0, OLD).unwrap();
     let snap_gen = fs.snapshot_create("before".into(), "alice".into(), 1).unwrap();

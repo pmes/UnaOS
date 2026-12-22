@@ -365,7 +365,7 @@ fn ensure_shellux() {
     #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))]
     {
         static LDONE: AtomicBool = AtomicBool::new(false);
-        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); register("selfbuild", crate::arch::linuxabi::selfbuild::selftest); register("selfbuild2", crate::arch::linuxabi::selfbuild2::selftest); register("selfbuild3", crate::arch::linuxabi::selfbuild3::selftest); register("selfbuild4", crate::arch::linuxabi::selfbuild4::selftest); register("selfbuild5", crate::arch::linuxabi::selfbuild5::selftest); register("selfbuild6", crate::arch::linuxabi::selfbuild6::selftest); }
+        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); register("selfbuild", crate::arch::linuxabi::selfbuild::selftest); register("selfbuild2", crate::arch::linuxabi::selfbuild2::selftest); register("selfbuild3", crate::arch::linuxabi::selfbuild3::selftest); register("selfbuild4", crate::arch::linuxabi::selfbuild4::selftest); register("selfbuild5", crate::arch::linuxabi::selfbuild5::selftest); register("selfbuild6", crate::arch::linuxabi::selfbuild6::selftest); #[cfg(feature = "unafs")] register("linuxhistory", crate::arch::x86_64::linuxabi::history::selftest); }
     }
     #[cfg(all(feature = "witness", target_arch = "x86_64"))]
     {
@@ -413,7 +413,7 @@ fn ensure_unafsx86() {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     {
         static GROW: AtomicBool = AtomicBool::new(false);
-        if !GROW.swap(true, Ordering::AcqRel) { register("unafsgrow", crate::fs::unafsgrow::selftest); register("diskfull", diskfull_selftest); register("fileversions", fileversions_selftest); register("geodebackup", geodebackup_selftest); } // UNAFSGROW (B347) M4: the native module's builds (aarch64 always, x86 under `unafs`)
+        if !GROW.swap(true, Ordering::AcqRel) { register("unafsgrow", crate::fs::unafsgrow::selftest); register("diskfull", diskfull_selftest); register("fileversions", fileversions_selftest); register("fullkeep", crate::shell::fullkeep_selftest); register("renameover", crate::shell::renameover_selftest); #[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] register("savehistory", crate::video::textedit::savehistory_selftest); register("geodebackup", geodebackup_selftest); } // UNAFSGROW (B347) M4: the native module's builds (aarch64 always, x86 under `unafs`)
     }
 }
 
@@ -1036,10 +1036,10 @@ fn xts_selftest() {
         Ok(f) => f,
         Err(_) => return fail("format refused"),
     };
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let wrote = fs.create_file(root, "a.txt".into()).and_then(|id| fs.write_data(id, 0, &w1)).is_ok();
-    let plain = core::mem::take(&mut fs.device).into_bytes();
-    drop(fs);
+    let plain = fs.into_device().into_bytes();
+    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
     let (slot, words, vkey) = match KeySlot::seal_ciphered(PW, KdfParams::FLOOR, &mut |b: &mut [u8]| {
         let _ = crate::rand::drbg_fill(b);
     }) {
@@ -1057,8 +1057,8 @@ fn xts_selftest() {
     let (mut first, mut raw2) = (false, alloc::vec::Vec::new());
     if let Ok(mut m) = UnaFS::mount_with(MemDevice::from_bytes(raw.clone()), &rc) {
         first = read(&mut m, "/a.txt", &w1) && m.create_file(root, "b.txt".into()).and_then(|id| m.write_data(id, 0, &w2)).is_ok();
-        raw2 = m.device.as_bytes().to_vec();
-        m.device = MemDevice::new();
+        raw2 = m.device().as_bytes().to_vec();
+        drop(m.into_device()); // UNAFSCONTRACT3 (SR10250): the device is crate-private
     }
     let second = UnaFS::mount_with(MemDevice::from_bytes(raw2.clone()), &rc)
         .is_ok_and(|mut m| read(&mut m, "/a.txt", &w1) && read(&mut m, "/b.txt", &w2) && m.fsck(false).is_ok_and(|r| r.is_clean()));
@@ -2165,7 +2165,7 @@ pub fn diskfull_selftest() {
     const VOL: &str = "diskfull-ram";
     let fail = |why: &str| serial_println!(":: DISKFULL: enospc=0 panics=0 tx_rolled=0 after_delete=no toasts=0 -> FAIL ({}) ::", why);
     let Ok(mut fs) = UnaFS::format(MemDevice::with_blocks(DF_BLOCKS), 0) else { return fail("format of the RAM volume failed") };
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     diskfull::reset();
     // 1. fill to the low line
     let chunk = alloc::vec![0x5au8; (DF_FILE * BLOCK_SIZE) as usize];
@@ -2188,8 +2188,8 @@ pub fn diskfull_selftest() {
     let toast1 = diskfull::after_hold();
     // 3. the rollback: re-mount from the committed root, as the root's discard does
     let residue = free0.saturating_sub(fs.free_blocks());
-    let dev = core::mem::take(&mut fs.device);
-    drop(fs);
+    let dev = fs.into_device();
+    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
     let Ok(mut fs) = UnaFS::mount(dev) else { return fail("re-mount after the full write failed") };
     let size0 = fs.read_inode(over).map(|i| i.size).unwrap_or(u64::MAX);
     let fsck = fs.fsck(false).is_ok_and(|rep| rep.is_clean());
@@ -2198,8 +2198,8 @@ pub fn diskfull_selftest() {
     let r2 = diskfull::write_or_full(&mut fs, VOL, over, 0, &big);
     let repeat = r2.as_ref().err().map(crate::fs::attrsys::errno_of) == Some(una_abi::ENOSPC);
     let toast2 = diskfull::after_hold();
-    let dev = core::mem::take(&mut fs.device);
-    drop(fs);
+    let dev = fs.into_device();
+    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
     let Ok(mut fs) = UnaFS::mount(dev) else { return fail("re-mount after the repeat write failed") };
     // 5. delete, then the same write lands
     let mut deleted = 0usize;
@@ -2505,8 +2505,8 @@ fn mtpphone_selftest() {
 // (`fs::unafs::versions_arm` = the bound mount's policy, `versions_on` / `read_version_on` / `restore_version_on`).
 // writes: ten writes of /doc.txt keep 8 versions with their bytes (the ring's cap); restore: version 7 becomes
 // the contents and the replaced contents are the newest version; bound: a 60-block file written three times
-// passes 10 % of the volume, so the oldest versions anywhere (the doc's) go first and the kept blocks fit the
-// bound; v7reader: the stamp is still 7 and a plain mount (no versioning: the older readers' view) opens the
+// passes 10 % of the volume, and (UNAFSPERMIT SR10262, R2-5) the bound is REPORTED: nothing is removed, every
+// version stays; v7reader: the stamp is still 7 and a plain mount (no versioning: the older readers' view) opens the
 // image, reads the kept version and fscks clean. `[fs] version inode= kept= bytes=` comes from the seam.
 // `:: FILEVERSIONS: writes=10 kept=8 restore=ok bound=ok v7reader=ok -> PASS|FAIL ::`
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -2523,7 +2523,7 @@ fn fileversions_selftest() {
         }
     };
     versions_arm(&mut fs);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let mut writes = 0u32;
     if let Ok(id) = fs.create_file(root, "doc.txt".into()) {
         for i in 0..10u8 {
@@ -2537,7 +2537,7 @@ fn fileversions_selftest() {
         && fs.resolve_path("/doc.txt").and_then(|id| fs.read_data(id, 0, 5000)).is_ok_and(|d| d == content(1, 5000))
         && read_version_on(&mut fs, "/doc.txt", 0).is_ok_and(|d| d == content(9, 5000))
         && fs.fsck(false).is_ok_and(|r| r.is_clean());
-    // bound: 60 blocks x 2 kept versions = 120 > 102 — the doc's versions (the oldest) go, then the big file's first.
+    // bound: 60 blocks x 2 kept versions = 120 > 102 — reported, nothing removed (UNAFSPERMIT SR10262, R2-5).
     let big = alloc::vec![0x5au8; 60 * BLOCK_SIZE as usize];
     let mut wrote_big = fs.create_file(root, "big.bin".into()).is_ok();
     for t in 0..3u8 {
@@ -2547,19 +2547,19 @@ fn fileversions_selftest() {
     }
     let ledger_kept = fs.version_ledger().map(|l| l.kept()).unwrap_or(u64::MAX);
     let bound = wrote_big
-        && ledger_kept <= fs.version_bound_blocks()
-        && versions_on(&mut fs, "/doc.txt").is_ok_and(|v| v.is_empty())
-        && versions_on(&mut fs, "/big.bin").is_ok_and(|v| v.len() == 1)
+        && ledger_kept > fs.version_bound_blocks()
+        && versions_on(&mut fs, "/doc.txt").is_ok_and(|v| v.len() == 8)
+        && versions_on(&mut fs, "/big.bin").is_ok_and(|v| v.len() == 2)
         && fs.fsck(false).is_ok_and(|r| r.is_clean());
     // v7reader: stamp 7; a plain mount opens it, reads the kept version, fscks clean.
-    let raw = fs.device.as_bytes().to_vec();
+    let raw = fs.device().as_bytes().to_vec();
     drop(fs);
     let stamped = raw.len() > 9 && &raw[0..5] == b"UNAFS" && u32::from_le_bytes([raw[5], raw[6], raw[7], raw[8]]) == 7;
     let v7reader = stamped
         && UnaFS::mount(MemDevice::from_bytes(raw)).is_ok_and(|mut m| {
             !m.versioning()
                 && read_version_on(&mut m, "/big.bin", 0).is_ok_and(|d| d.len() == big.len() && d[0] == 1)
-                && m.fsck(false).is_ok_and(|r| r.is_clean() && r.versions == 1)
+                && m.fsck(false).is_ok_and(|r| r.is_clean() && r.versions == 10)
         });
     let face = fileversions_face(); let pass = writes == 10 && kept == 8 && bytes_ok && restore && bound && v7reader && face.0; // QUARRYVERSIONS (B732): the Quarry face's legs (`fileversions_face`, file tail). LINE-NEUTRAL fold, code before the comment.
     serial_println!(
@@ -4024,7 +4024,7 @@ fn filesearch_selftest() {
         }
     };
     let t_build = crate::arch::ms();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let mut index = 0usize;
     for d in 0..DIRS {
         let Ok(dir) = fs.mkdir(root, format!("d{:02}", d)) else { return fail("mkdir") };
@@ -4045,7 +4045,7 @@ fn filesearch_selftest() {
         }
     }
     let build_ms = crate::arch::ms().saturating_sub(t_build);
-    let held_kb = fs.device.map.len() * (BLOCK_SIZE as usize / 1024);
+    let held_kb = fs.device().map.len() * (BLOCK_SIZE as usize / 1024);
     let ask = |fs: &mut UnaFS<Sparse>, q: &str, recent: &[String]| -> (Vec<fsr::Row>, u64) {
         let t0 = crate::hidstall::now_us();
         let rows = match fsr::answer(fs, &fsr::parse(q), recent) {
@@ -4174,7 +4174,7 @@ fn geodebackup_selftest() {
     };
     // Home a: four folders, 40 files with attributes, then the times on every entry (after every create).
     let made = (|| -> Result<(), FileSystemError> {
-        let root = a.superblock.root_inode;
+        let root = a.superblock().root_inode;
         let home = a.mkdir(root, "home".into())?;
         let ha = a.mkdir(home, "a".into())?;
         let docs = a.mkdir(ha, "Documents".into())?;
@@ -4244,7 +4244,7 @@ fn geodebackup_selftest() {
     let measured_ok = measured == stick.len() as u64;
     // Restore into home b of the second volume.
     let target = (|| -> Result<u64, FileSystemError> {
-        let root = b.superblock.root_inode;
+        let root = b.superblock().root_inode;
         let h = b.mkdir(root, "home".into())?;
         b.mkdir(h, "b".into())
     })();
@@ -7238,7 +7238,7 @@ fn keyboot_unlock_leg() {
             Ok(f) => f,
             Err(_) => return serial_println!(":: KEYBOOT2: wrong=none unlock=none bind=none -> FAIL (format refused) ::"),
         };
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let wrote = fs.create_file(root, "w.txt".into()).and_then(|id| fs.write_data(id, 0, WITNESS)).is_ok();
         let Ok((slot, _words)) = crate::keyring::volkey_seal(PW, KdfParams::FLOOR) else {
             return serial_println!(":: KEYBOOT2: wrong=none unlock=none bind=none -> FAIL (seal refused) ::");
@@ -7246,8 +7246,8 @@ fn keyboot_unlock_leg() {
         if !(wrote && fs.set_key_slot(slot).is_ok()) {
             return serial_println!(":: KEYBOOT2: wrong=none unlock=none bind=none -> FAIL (keying refused) ::");
         }
-        let bytes = core::mem::take(&mut fs.device).into_bytes();
-        drop(fs);
+        let bytes = fs.into_device().into_bytes();
+        // UNAFSCONTRACT3 (SR10250): into_device ended the instance
         if !unafs::keyboot_lend_ram(bytes) {
             return serial_println!(":: KEYBOOT2: wrong=none unlock=none bind=none -> SKIP (the root's hold is open or a volume is lent) ::");
         }

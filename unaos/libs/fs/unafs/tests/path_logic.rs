@@ -40,7 +40,7 @@ fn tag(fs: &mut UnaFS<MemDevice>, id: u64, v: &str) {
 #[test]
 fn hits_carry_their_paths() {
     let mut fs = fresh_fs();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.mkdir(root, "a".into()).unwrap();
     let b = fs.mkdir(a, "b".into()).unwrap();
     let c = fs.create_file(b, "c.txt".into()).unwrap();
@@ -61,7 +61,7 @@ fn hits_carry_their_paths() {
 #[test]
 fn rename_and_move_restamp_the_link() {
     let mut fs = fresh_fs();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.mkdir(root, "a".into()).unwrap();
     let z = fs.mkdir(root, "z".into()).unwrap();
     let f = fs.create_file(a, "f".into()).unwrap();
@@ -75,7 +75,7 @@ fn rename_and_move_restamp_the_link() {
     assert_eq!(paths(&mut fs, "tag == \"m\""), vec!["/a/zz/h"]);
     assert!(fs.fsck(false).unwrap().is_clean());
     // Remount: the links are durable.
-    let dev = fs.device.clone();
+    let dev = fs.test_device_mut().clone();
     drop(fs);
     let mut fs = UnaFS::mount(dev).unwrap();
     assert_eq!(paths(&mut fs, "tag == \"m\""), vec!["/a/zz/h"]);
@@ -84,12 +84,12 @@ fn rename_and_move_restamp_the_link() {
 #[test]
 fn power_cut_mid_rename_keeps_the_old_link() {
     let mut fs = fresh_fs();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let f = fs.create_file(root, "old".into()).unwrap();
     tag(&mut fs, f, "p");
     fs.set_autocommit(false);
     fs.rename(root, "old", root, "new").unwrap();
-    let torn = fs.device.clone();
+    let torn = fs.test_device_mut().clone();
     drop(fs);
     let mut fs = UnaFS::mount(torn).unwrap();
     assert_eq!(paths(&mut fs, "tag == \"p\""), vec!["/old"]);
@@ -99,7 +99,7 @@ fn power_cut_mid_rename_keeps_the_old_link() {
 #[test]
 fn batch_long_names_and_deep_chains() {
     let mut fs = fresh_fs();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let d = fs.mkdir(root, "batch".into()).unwrap();
     let files: Vec<BatchFile> = (0..20)
         .map(|i| {
@@ -133,18 +133,18 @@ fn batch_long_names_and_deep_chains() {
 #[test]
 fn fsck_detects_and_repairs_a_forged_parent_link() {
     let mut fs = fresh_fs();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.mkdir(root, "a".into()).unwrap();
     let f = fs.create_file(a, "f".into()).unwrap();
     // Media corruption: rewrite the parent field of f's meta trailer IN
     // PLACE (no CoW — this is the disk lying, not the file system).
     let pb = fs.inode_block(f).unwrap();
     let mut block = vec![0u8; BLOCK_SIZE as usize];
-    fs.device.read_block(pb, &mut block).unwrap();
+    fs.test_device_mut().read_block(pb, &mut block).unwrap();
     let magic = INODE_META_MAGIC.to_le_bytes();
     let off = block.windows(8).position(|w| w == magic).expect("v6 trailer present");
     block[off + 8..off + 16].copy_from_slice(&root.to_le_bytes());
-    fs.device.write_block(pb, &block).unwrap();
+    fs.test_device_mut().write_block(pb, &block).unwrap();
 
     let r = fs.fsck(false).unwrap();
     assert_eq!(r.bad_parent_links, vec![f]);

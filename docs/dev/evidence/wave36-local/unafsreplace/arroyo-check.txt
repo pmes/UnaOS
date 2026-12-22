@@ -1,0 +1,34 @@
+# cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check, whole, at 70567155d (clean tree)
+rc=1 (exit line: rc=1)
+kernel cfg legs rc=0: 98 of 98; legs rc!=0: 0
+  GATE-BRACES: 516 .rs file(s) balance
+✅ kernel cfg coverage OK (98 legs)
+✅ userspace x86_64 OK (15 crates)
+✅ userspace aarch64 OK (11 crates)
+## every red, with its own lines
+
+test flac_in_mp4_and_matroska_is_exact ... FAILED
+test mp3_in_mp4_with_the_lame_edit_equals_the_file_decode ... FAILED
+thread 'flac_in_mp4_and_matroska_is_exact' (2580646) panicked at libs/gneiss_pal/tests/audio_track.rs:65:13:
+sfx.flac: download from https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.flac failed, curl exit Some(22)
+thread 'mp3_in_mp4_with_the_lame_edit_equals_the_file_decode' (2580647) panicked at libs/gneiss_pal/tests/audio_track.rs:65:13:
+sfx.mp3: download from https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.mp3 failed, curl exit Some(22)
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.14s
+
+error: test failed, to rerun pass `-p gneiss_pal --test audio_track`
+  ❌ a root-workspace host test suite FAILED
+GATE-FAMILY FAILED — a platform-split symbol family changed.
+
+@@ -1,4 +1,7 @@
++current	2	current pi_current
+ fault_handler	2	aarch64_fault_handler tegra_fault_handler
+ on_block	2	on_block pi_on_block
++release	2	pi_release release
+ render_service	3	orin_render_service render_service x86_render_service
+ run_bsp	2	run_bsp run_bsp_tegra
++sample	2	sample sample_x86
+GATE-ROOTS FAILED — binary target(s) that no leg of `./arroyo check` names: crates/user-linux-rust
+gate=status rc=1 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 24 failing
+GATES: 25 run 23 green -> FAIL  (logs: target/gates/)
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)

@@ -1,0 +1,11 @@
+--- /home/pmes/src/github.com/pmes/exec/scratch/unafscontract/mut/fs.rs.orig	2026-12-02 04:35:35.794069872 -0700
++++ /home/pmes/src/github.com/pmes/exec/unafsreplace/unaos/libs/fs/unafs/src/fs.rs	2026-12-02 04:36:16.736915811 -0700
+@@ -607,7 +607,7 @@
+         match crate::root::read_active(device) {
+             Ok(Some((rec, _))) if rec == self.new => Landing::Landed,
+             Ok(Some((rec, _))) if rec == self.old => Landing::NotLanded,
+-            _ => Landing::Unknown(*self),
++            _ => Landing::NotLanded, // MUTATION M5
+         }
+     }
+ }

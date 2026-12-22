@@ -38,6 +38,9 @@ shell.rs|<module>|table|1|a compile-time message that names the function
 shell.rs|df_report|Actor::kernel|1|K7: how full a volume is counts every file; only the sum is shown
 shell.rs|df_report|table|1|K7: the mounts, their names and sizes
 shell.rs|dispatch_command|fat-mount|1|K7: `lsusb` prints the stick's volume facts, no file
+shell.rs|fullkeep_selftest|principal|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|fullkeep_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|fullkeep_selftest|unafs|1|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|is_file|fat-mount|1|the exec probe's bind stamp (EXEC_BIND); the file is asked for as the person
 shell.rs|layout_mv_witness|principal|2|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|layout_mv_witness|table|1|a fixture: its own files, or volume names; no person's file is shown
@@ -47,6 +50,9 @@ shell.rs|listed|principal|4|a fixture: its own files, or volume names; no person
 shell.rs|listed|table|5|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|listed|unafs|4|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|read_back|table|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|renameover_selftest|principal|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|renameover_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|renameover_selftest|unafs|2|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|storm_fat_writer|fat-mount|1|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|unafs_verb_snapcat|unafs|1|condition 7: `snapshot_read` asks the live ACL for `a.who()` in the same hold
 shell.rs|unafs_verb_snapdrop|unafs|1|behind `snap_authority`: an administrator or the wire
@@ -173,6 +179,9 @@ video/text.rs|load|table|1|K1: the system's font trees, read before any session
 video/text.rs|read_face|table|1|K1: the system's font trees, read before any session
 video/text.rs|service|table|1|K1: the system's font trees, read before any session
 video/text.rs|volume_face|table|1|K1: the system's font trees, read before any session
+video/textedit.rs|savehistory_selftest|principal|1|a fixture: its own files, or volume names; no person's file is shown
+video/textedit.rs|savehistory_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
+video/textedit.rs|savehistory_selftest|unafs|2|a fixture: its own files, or volume names; no person's file is shown
 video/textedit.rs|selftest|principal|1|a fixture: its own files, or volume names; no person's file is shown
 video/textedit.rs|selftest|table|4|a fixture: its own files, or volume names; no person's file is shown
 video/vplay.rs|nleplan_fixture|read_all|1|a fixture: its own files, or volume names; no person's file is shown

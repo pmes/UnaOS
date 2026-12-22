@@ -75,21 +75,21 @@ fn chunk_bytes(ci: usize, len: usize) -> Vec<u8> {
 #[test]
 fn two_level_volume_formats_mounts_and_roundtrips() {
     let mut fs = fresh_fs(TWO_LEVEL_MB);
-    assert_eq!(fs.superblock.version, unafs::superblock::VERSION);
-    assert!(fs.superblock.block_count > MAX_BLOCK_COUNT_ONE_LEVEL);
-    assert!(fs.superblock.refmap_two_level());
+    assert_eq!(fs.superblock().version, unafs::superblock::VERSION);
+    assert!(fs.superblock().block_count > MAX_BLOCK_COUNT_ONE_LEVEL);
+    assert!(fs.superblock().refmap_two_level());
 
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "song.txt".into()).unwrap();
     fs.write_data(id, 0, b"the crystal grows past two gibibytes").unwrap();
 
     // The committed refmap really is two-level: more leaves than one index
     // block of pointers can carry.
-    let leaves = fs.superblock.block_count.div_ceil(BLOCK_SIZE / 4);
+    let leaves = fs.superblock().block_count.div_ceil(BLOCK_SIZE / 4);
     assert!(leaves > BLOCK_SIZE / 8, "geometry demands a second level");
 
     // Remount from the committed bytes and read back.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     let mut fs2 = UnaFS::mount(device).expect("two-level volume mounts");
     let got = fs2.read_data(id, 0, 36).unwrap();
     assert_eq!(&got, b"the crystal grows past two gibibytes");
@@ -103,7 +103,7 @@ fn two_level_volume_formats_mounts_and_roundtrips() {
 #[test]
 fn fsck_repair_is_a_noop_on_a_healthy_two_level_volume() {
     let mut fs = fresh_fs(TWO_LEVEL_MB);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "keep.bin".into()).unwrap();
     let data = chunk_bytes(1, 64 * BS);
     fs.write_data(id, 0, &data).unwrap();
@@ -127,7 +127,7 @@ fn fsck_repair_is_a_noop_on_a_healthy_two_level_volume() {
 #[test]
 fn snapshot_retains_old_bytes_on_a_two_level_volume() {
     let mut fs = fresh_fs(TWO_LEVEL_MB);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "ledger.bin".into()).unwrap();
     fs.write_data(id, 0, b"generation one").unwrap();
 
@@ -158,12 +158,12 @@ fn v4_and_v3_volumes_mount_and_read_bit_perfect() {
     // A genuine v5 image (flat catalog, no v6 inode trailers): small v5 is
     // byte-identical to v4/v3 apart from the version stamp.
     let mut fs = UnaFS::format_with_version(MemDevice::new(), 16, 5).expect("format v5");
-    assert!(!fs.superblock.refmap_two_level(), "small volume is one level");
-    let root = fs.superblock.root_inode;
+    assert!(!fs.superblock().refmap_two_level(), "small volume is one level");
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "old.txt".into()).unwrap();
     let payload = chunk_bytes(7, 3 * BS + 123);
     fs.write_data(id, 0, &payload).unwrap();
-    let committed = fs.device.clone();
+    let committed = fs.test_device_mut().clone();
     drop(fs);
 
     for old_version in [4u32, 3] {
@@ -171,7 +171,7 @@ fn v4_and_v3_volumes_mount_and_read_bit_perfect() {
         let mut old = UnaFS::mount(old_dev).unwrap_or_else(|e| {
             panic!("v{old_version} volume must mount: {e:?}")
         });
-        assert_eq!(old.superblock.version, old_version);
+        assert_eq!(old.superblock().version, old_version);
         // Bit-perfect read of the pre-existing data.
         let got = old.read_data(id, 0, payload.len() as u64).unwrap();
         assert_eq!(got, payload, "v{old_version} volume reads bit-perfect");
@@ -182,10 +182,10 @@ fn v4_and_v3_volumes_mount_and_read_bit_perfect() {
         // upgrade; an old reader can still mount it afterwards).
         let id2 = old.create_file(root, "new.txt".into()).unwrap();
         old.write_data(id2, 0, b"written by the v5 build").unwrap();
-        let dev = old.device.clone();
+        let dev = old.test_device_mut().clone();
         drop(old);
         let mut again = UnaFS::mount(dev).expect("remounts after new commits");
-        assert_eq!(again.superblock.version, old_version, "version stamp untouched");
+        assert_eq!(again.superblock().version, old_version, "version stamp untouched");
         assert_eq!(again.read_data(id2, 0, 23).unwrap(), b"written by the v5 build");
         assert_eq!(again.read_data(id, 0, payload.len() as u64).unwrap(), payload);
     }
@@ -197,9 +197,9 @@ fn v4_and_v3_volumes_mount_and_read_bit_perfect() {
 // ---------------------------------------------------------------------------
 #[test]
 fn hostile_mid_pointer_refused_at_mount() {
-    let fs = fresh_fs(TWO_LEVEL_MB);
-    let block_count = fs.superblock.block_count;
-    let mut dev = fs.device.clone();
+    let mut fs = fresh_fs(TWO_LEVEL_MB);
+    let block_count = fs.superblock().block_count;
+    let mut dev = fs.test_device_mut().clone();
     drop(fs);
 
     let (rr, _) = unafs::root::read_active(&mut dev).unwrap().unwrap();
@@ -245,8 +245,8 @@ fn data_crosses_the_old_2gib_boundary_and_survives_remount() {
 
     let device = FileDevice::open(&path).expect("create volume file");
     let mut fs = UnaFS::format(device, TWO_LEVEL_MB).expect("format > 2 GiB");
-    assert!(fs.superblock.refmap_two_level());
-    let root = fs.superblock.root_inode;
+    assert!(fs.superblock().refmap_two_level());
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "across.bin".into()).unwrap();
 
     // 2 GiB + 16 MiB of file data — more than the old MAX_BLOCK_COUNT worth

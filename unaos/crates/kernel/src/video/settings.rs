@@ -4944,7 +4944,7 @@ fn hw_report_write(c: &crate::hw::Census) -> Result<(String, usize), String> {
     let path = hw_report_path();
     let body = hw_report_text(c);
     let a = crate::fs::pathauth::Actor::at_glass()?; // QUARRYPRINCIPAL C6 (SR10298): as the person
-    a.put_file_atomic(&path, body.as_bytes()).map_err(|e| String::from(a.why(&path, &e)))?;
+    a.put_store_atomic(&path, body.as_bytes()).map_err(|e| String::from(a.why(&path, &e)))?;
     Ok((path, body.len()))
 }
 

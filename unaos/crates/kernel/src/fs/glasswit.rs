@@ -552,7 +552,7 @@ fn exports(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
     use timeline_core::{Clip, Kind, Timeline};
     const FPS: u32 = 10;
     const N: u32 = 1500;
-    let (edl, out) = ("/home/gaa/GAREEL.EDL", "/home/gaa/GA.MP4");
+    let (edl, out, part) = ("/home/gaa/GAREEL.EDL", "/home/gaa/GA.MP4", "/home/gaa/GA.MP4.new"); // the export streams into `part` (`vfs::StreamOut`)
     let mut video = build::test_pattern_track(1, 320, 240, FPS, N, 10);
     video.spec.fourcc = *b"mp4v"; // a codec no decoder here takes: every picture is the stand-in, drawn and encoded
     video.spec.config_box = None;
@@ -589,7 +589,7 @@ fn exports(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
             let _ = users::glasswit_told(uid_of(&p.a));
             let started = Actor::person().map_err(|w| String::from(w.clause())).and_then(|a| export::start_as(&a, edl, out, export::Opts::default()));
             let t0 = crate::arch::ms();
-            while started.is_ok() && !mt.stat(out).is_ok_and(|s| s.size > 0) && export::glasswit_open() && crate::arch::ms().saturating_sub(t0) < 60_000 {
+            while started.is_ok() && !mt.stat(part).is_ok_and(|s| s.size > 0) && export::glasswit_open() && crate::arch::ms().saturating_sub(t0) < 60_000 {
                 crate::arch::sched::sleep_ms(2);
             }
             if bound.is_some() {
@@ -597,7 +597,7 @@ fn exports(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
                 export::DWELL.store(1_500, core::sync::atomic::Ordering::Relaxed);
                 crate::arch::sched::sleep_ms(300);
             }
-            let live = export::glasswit_open() && mt.stat(out).is_ok();
+            let live = export::glasswit_open() && mt.stat(part).is_ok();
             users::glasswit_stop_ms(bound);
             let _ = users::logout();
             users::glasswit_stop_ms(None);
@@ -605,8 +605,9 @@ fn exports(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
             let told = users::glasswit_told(uid_of(&p.a));
             let (w, h, waited) = export::glasswit_met();
             let quiet = settled();
-            let there = mt.stat(out).is_ok();
+            let there = mt.stat(part).is_ok() || mt.stat(out).is_ok();
             serial_println!("[glassauth] {} start={:?} live={} there={} quiet={} frame={}x{} wait_ms={} native={} told={:?}", leg, started, live, there, quiet, w, h, waited, native, told);
+            let _ = mt.unlink(part, KERNEL_PRINCIPAL);
             let _ = mt.unlink(out, KERNEL_PRINCIPAL);
             if !live || !quiet {
                 break;

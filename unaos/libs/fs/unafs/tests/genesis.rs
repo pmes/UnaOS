@@ -38,7 +38,7 @@ fn test_big_bang() {
     let mut fs = UnaFS::format(device, 10).expect("Format failed");
 
     // 3. The static superblock: identity only.
-    let sb = &fs.superblock;
+    let sb = &fs.superblock();
     assert_eq!(sb.magic, MAGIC);
     assert_eq!(sb.version, VERSION);
     assert_eq!(sb.block_count, block_count);
@@ -80,11 +80,11 @@ fn test_big_bang() {
     assert!(gen_after_create > 1, "create must commit (advance the root)");
 
     // 6. Persistence across a genuine remount.
-    let device_back = fs.device.clone();
+    let device_back = fs.test_device_mut().clone();
     let mut fs2 = UnaFS::mount(device_back).expect("Mount failed");
 
-    assert_eq!(fs2.superblock.magic, MAGIC);
-    assert_eq!(fs2.superblock.root_inode, ROOT_INODE_ID);
+    assert_eq!(fs2.superblock().magic, MAGIC);
+    assert_eq!(fs2.superblock().root_inode, ROOT_INODE_ID);
     assert_eq!(fs2.root_generation(), gen_after_create);
 
     let file_inode = fs2

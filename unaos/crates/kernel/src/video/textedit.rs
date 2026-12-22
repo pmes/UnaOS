@@ -468,13 +468,13 @@ fn write_as_person(path: &str, text: &[u8]) -> Result<(), String> {
     if matches!(a.stat(path), Ok(s) if matches!(s.kind, NodeKind::Dir)) {
         return Err(String::from(pathauth_core::WHY_FOLDER));
     }
-    let pref = match a.get_attr(path, crate::fs::assoc::PREFERRED_KEY) { // FILETYPE (B307): the save re-creates the file; a per-file opener choice survives it
+    let pref = match a.get_attr(path, crate::fs::assoc::PREFERRED_KEY) { // FILETYPE (B307): a save that re-creates the file (FAT, a new name) must not lose a per-file opener choice
         Ok(v) => Some(v),
         Err(crate::fs::vfs::VfsError::Backend("no-attr") | crate::fs::vfs::VfsError::Unsupported | crate::fs::vfs::VfsError::NoSuchPath) => None,
         Err(e) => return Err(String::from(a.why(path, &e))), // BUSYLEFT (SR10242): refused before any write, never a save that drops una:preferred
     };
-    a.put_file_atomic(path, text).map_err(|e| String::from(a.why(path, &e)))?; // VFSPUTSWEEP (B983): `.new`, read back, swapped
-    if let Some(v) = pref { let _ = a.set_attr(path, crate::fs::assoc::PREFERRED_KEY, v); }
+    a.save_file(path, text).map_err(|e| String::from(a.why(path, &e)))?; // UNAFSPERMIT (SR10262, L4): in place on UnaFS, the document's versions kept; else `.new`, read back, swapped
+    if let Some(v) = pref.filter(|v| a.get_attr(path, crate::fs::assoc::PREFERRED_KEY).ok().as_ref() != Some(v)) { let _ = a.set_attr(path, crate::fs::assoc::PREFERRED_KEY, v); }
     let _ = a.stamp_type(path, crate::fs::filetype::saved_text_type(path)); // FILETYPE (B307): a saved document is text/plain (QUARRY2: or the Markdown/JSON its name says)
     Ok(())
 }
@@ -794,4 +794,52 @@ fn close_hook(_id: wm::WinId, surf: usize) {
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub(crate) fn glasswit_read(path: &str) -> Result<Vec<u8>, String> {
     read_file(path)
+}
+
+/// UNAFSPERMIT (SR10262, review L4) — TAIL-APPENDED. `tests savehistory`: a document opened in the editor and saved three times
+/// lists three versions, on the same object. The control does the same three saves by the swap the editor used before
+/// (a new file, the old one unlinked, the rename): it must list none, or the scene shows nothing.
+/// `:: SAVEHISTORY: saves=3 versions=3 same=ok oldest=ok swap_versions=0 -> PASS|FAIL|SKIP ::` (SKIP: the root is not UnaFS).
+#[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
+pub fn savehistory_selftest() {
+    let mt = crate::shell::vfs_mount_table();
+    let p = crate::fs::vfs::KERNEL_PRINCIPAL;
+    if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+        serial_println!(":: SAVEHISTORY: saves=0 versions=- same=- oldest=- swap_versions=- -> SKIP reason=root-not-unafs ::");
+        return;
+    }
+    let (doc, ctl) = ("/SAVEHIST.TXT", "/SAVEHIST2.TXT");
+    let first: &[u8] = b"first\n";
+    let count = |path: &str| crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::versions_on(fs, path).map(|v| v.len())).ok().and_then(|r| r.ok());
+    if !["/SAVEHIST2.NEW", "/SAVEHIST.TXT.new", doc, ctl].iter().all(|n| matches!(mt.stat(n), Err(crate::fs::vfs::VfsError::NoSuchPath))) {
+        serial_println!(":: SAVEHISTORY: saves=0 versions=- same=- oldest=- swap_versions=- -> SKIP reason=name-exists ::");
+        return;
+    }
+    let laid = mt.put_file(doc, first, p).is_ok() && mt.put_file(ctl, first, p).is_ok();
+    let id0 = mt.stat(doc).ok().and_then(|s| s.id);
+    let mut saves = 0;
+    let opened = open(doc);
+    if opened.is_ok() {
+        for c in *b"abc" {
+            apply_direct(Op::Type(c));
+            saves += save(false).is_ok() as u32;
+        }
+        close();
+    }
+    let versions = count(doc);
+    let same = id0.is_some() && mt.stat(doc).ok().and_then(|s| s.id) == id0;
+    let oldest = crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::read_version_on(fs, doc, 2)).is_ok_and(|r| r.is_ok_and(|d| d == first));
+    for c in *b"abc" {
+        let _ = mt.put_file("/SAVEHIST2.NEW", &[c], p).and_then(|_| mt.unlink(ctl, p)).and_then(|_| mt.rename("/SAVEHIST2.NEW", ctl, p));
+    }
+    let swapped = count(ctl);
+    let _ = mt.unlink(doc, p);
+    let _ = mt.unlink(ctl, p);
+    let ok = |b: bool| if b { "ok" } else { "FAIL" };
+    let pass = laid && saves == 3 && versions == Some(3) && same && oldest && swapped == Some(0);
+    serial_println!(
+        ":: SAVEHISTORY: saves={} versions={} same={} oldest={} swap_versions={} -> {} ::{}",
+        saves, versions.map_or(-1, |n| n as i64), ok(same), ok(oldest), swapped.map_or(-1, |n| n as i64), if pass { "PASS" } else { "FAIL" },
+        opened.err().map_or(String::new(), |e| alloc::format!(" open: {}", e))
+    );
 }

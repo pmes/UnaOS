@@ -14,7 +14,7 @@ use super::LinuxProc; // SELFBUILD3: the memory syscalls (and their constants) m
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// `handle` result meaning "would block — nothing consumed, call me again after a yield".
 pub const RETRY: i64 = i64::MIN;
@@ -114,6 +114,7 @@ fn acl_errno(e: crate::fs::vfs::VfsError) -> i64 {
         crate::fs::vfs::VfsError::NoSuchPath => -ENOENT,
         crate::fs::vfs::VfsError::Backend("exists") => -EEXIST,
         crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) => -EAGAIN, // SR10299
+        crate::fs::vfs::VfsError::Backend("nospace") => una_abi::ENOSPC, // UNAFSPERMIT (SR10262): a full volume by name
         _ => -EACCES,
     }
 }
@@ -200,7 +201,12 @@ fn seen_errno(e: crate::fs::vfs::VfsError) -> i64 {
 
 /// The errno of a VFS refusal: busy is `-EAGAIN`, whatever the call; every other one is `other`.
 pub fn errno(e: crate::fs::vfs::VfsError, other: i64) -> i64 {
-    if e == crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) { -EAGAIN } else { other }
+    match e {
+        crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) => -EAGAIN,
+        crate::fs::vfs::VfsError::Backend(crate::fs::vfs::IN_USE) => una_abi::EBUSY, // the file a rename would replace is open somewhere
+        crate::fs::vfs::VfsError::Backend("nospace") => una_abi::ENOSPC, // UNAFSPERMIT (SR10262): a full volume by name
+        _ => other,
+    }
 }
 
 /// The errno of a refused LOOKUP: a backend that failed did not say the name is absent.
@@ -325,8 +331,8 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             }
             if flags & O_TRUNC != 0 && want_write {
                 // PATHAUTH2 (SR10257): truncate IN PLACE as the person (an unlink + create as the kernel dropped the
-                // file's owner and grants rows and made a public kernel-owned file)
-                if let Err(e) = vfs(|mt| mt.truncate(&full, 0, &who)) {
+                // file's owner and grants rows and made a public kernel-owned file). UNLINKRING-SAVE (SR10262): so the file's versions stay; this is the open's one version.
+                if let Err(e) = vfs(|mt| mt.truncate_by_program(&full, 0, &who, &AtomicBool::new(false))) {
                     return acl_errno(e);
                 }
             } // SELFBUILD3: no slurp — read/pread/mmap go to the VFS (and the block cache under it) per call
@@ -334,6 +340,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 Ok(x) => x,
                 Err(e) => return e,
             };
+            pin.saved.store(flags & O_TRUNC != 0, Ordering::Release);
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0, pin }, fl), 0, cloexec)
         }
         Err(e) => {
@@ -888,7 +895,14 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     if let Err(e) = stat_full(&f, &p.principal) {
         return e;
     }
-    match vfs(|mt| mt.rename(&f, &t, &who)) {
+    // UNLINKRING-SAVE (SR10262): over an existing file (an editor's `write temp, rename`), which hands its versions on. FAT has
+    // no such step and refuses as before.
+    let file = |p: &str| matches!(stat_full(p, &who), Ok((false, _)));
+    let over = file(&f) && file(&t);
+    let r = vfs(|mt| if over { mt.rename_over(&f, &t, &who, &who, crate::fs::vfs::Keep::Program) } else { mt.rename(&f, &t, &who) });
+    #[cfg(feature = "unafs")]
+    super::history::note_stack();
+    match r {
         Ok(()) => 0,
         Err(e) => errno(e, -EACCES),
     }

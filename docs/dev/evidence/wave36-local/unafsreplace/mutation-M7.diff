@@ -1,0 +1,11 @@
+--- /home/pmes/src/github.com/pmes/exec/scratch/unafscontract/mut/fs.rs.orig	2026-12-02 04:35:35.794069872 -0700
++++ /home/pmes/src/github.com/pmes/exec/unafsreplace/unaos/libs/fs/unafs/src/fs.rs	2026-12-02 04:42:51.311160802 -0700
+@@ -1166,7 +1166,7 @@
+     /// UNAFSCONTRACT (SR10245): and `MustRemount` on an instance that is not [`Standing::Settled`] — checked first, so a
+     /// Poisoned or Unknown instance never issues another root-slot write (every caller of `commit_flip` is behind it).
+     pub(crate) fn write_gate(&self) -> Result<(), FileSystemError> {
+-        if self.standing != Standing::Settled {
++        if false && self.standing != Standing::Settled { // MUTATION M7
+             return Err(FileSystemError::MustRemount);
+         }
+         match self.rocompat & !crate::root::ROOT_ROCOMPAT_KNOWN {

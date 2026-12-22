@@ -52,11 +52,11 @@ fn ids(fs: &mut UnaFS<MemDevice>, q: &str) -> Vec<u64> {
 fn fresh_volume_is_v6_with_a_catalog_record() {
     let mut fs = fresh_fs(4096);
     // v7 (UNAFSMAP) keeps every v6 structure; only the maps' shape moved.
-    assert_eq!(fs.superblock.version, unafs::superblock::VERSION);
-    assert!(fs.superblock.indexed());
+    assert_eq!(fs.superblock().version, unafs::superblock::VERSION);
+    assert!(fs.superblock().indexed());
     let rec = fs.catalog_record().unwrap().expect("v6 has a record");
     assert_eq!(rec.entries, 0);
-    let cat = fs.read_inode(fs.superblock.catalog_inode).unwrap();
+    let cat = fs.read_inode(fs.superblock().catalog_inode).unwrap();
     assert_eq!(cat.size as usize, CATALOG_RECORD_SIZE);
     assert!(fs.fsck(false).unwrap().is_clean());
 }
@@ -64,7 +64,7 @@ fn fresh_volume_is_v6_with_a_catalog_record() {
 #[test]
 fn set_attribute_is_log_time_not_a_catalog_rewrite() {
     let mut fs = fresh_fs(40_000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let mut ids = Vec::new();
     for i in 0..1500u64 {
         let id = fs.create_inode(Default::default()).unwrap();
@@ -91,7 +91,7 @@ fn set_attribute_is_log_time_not_a_catalog_rewrite() {
     );
     let rec = fs.catalog_record().unwrap().unwrap();
     assert_eq!(rec.entries, 3002);
-    let cat = fs.read_inode(fs.superblock.catalog_inode).unwrap();
+    let cat = fs.read_inode(fs.superblock().catalog_inode).unwrap();
     assert_eq!(cat.size as usize, CATALOG_RECORD_SIZE, "the catalog is one record, not a list");
     assert_eq!(ids_q(&mut fs, "rank == 777"), vec![ids[777]]);
     assert!(fs.fsck(false).unwrap().is_clean());
@@ -104,7 +104,7 @@ fn ids_q(fs: &mut UnaFS<MemDevice>, q: &str) -> Vec<u64> {
 #[test]
 fn overwrite_and_remove_scrub_the_old_keys() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a".into()).unwrap();
     fs.set_attribute(a, "mood".into(), AttributeValue::String("calm".into())).unwrap();
     fs.set_attribute(a, "mood".into(), AttributeValue::String("bright".into())).unwrap();
@@ -130,7 +130,7 @@ fn overwrite_and_remove_scrub_the_old_keys() {
 #[test]
 fn rmdir_scrubs_directory_attributes() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let d = fs.mkdir(root, "d".into()).unwrap();
     fs.set_attribute(d, "owner".into(), AttributeValue::String("una".into())).unwrap();
     fs.rmdir(root, "d").unwrap();
@@ -142,7 +142,7 @@ fn rmdir_scrubs_directory_attributes() {
 #[test]
 fn power_cut_mid_insert_converges_to_old_or_new() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a".into()).unwrap();
     // Spread over many inodes (one inode block holds only so many inline
     // attributes) so the trees grow past one leaf.
@@ -152,15 +152,15 @@ fn power_cut_mid_insert_converges_to_old_or_new() {
         fs.set_attribute(o, format!("k{i}"), AttributeValue::Int(i)).unwrap();
         objs.push(o);
     }
-    let committed = fs.device.clone();
+    let committed = fs.test_device_mut().clone();
 
     // The insert writes fresh tree nodes, a fresh record, a fresh catalog
     // inode — but the root never flips.
     fs.set_autocommit(false);
     fs.set_attribute(a, "late".into(), AttributeValue::Int(9)).unwrap();
-    let torn = fs.device.clone();
+    let torn = fs.test_device_mut().clone();
     fs.commit().unwrap();
-    let flipped = fs.device.clone();
+    let flipped = fs.test_device_mut().clone();
     drop(fs);
 
     // Power cut before the flip: the OLD tree, whole.
@@ -183,7 +183,7 @@ fn power_cut_mid_insert_converges_to_old_or_new() {
 #[test]
 fn snapshot_pins_the_index_as_of() {
     let mut fs = fresh_fs(8192);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let _ = root;
     let mut objs = Vec::new();
     for i in 0..300 {
@@ -214,7 +214,7 @@ fn snapshot_pins_the_index_as_of() {
 #[test]
 fn many_inodes_build_a_multi_level_tree() {
     let mut fs = fresh_fs(60_000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let files: Vec<unafs::BatchFile> = (0..3000)
         .map(|i| {
             let mut attributes = std::collections::BTreeMap::new();
@@ -229,7 +229,7 @@ fn many_inodes_build_a_multi_level_tree() {
     assert_eq!(ids(&mut fs, "parity == \"odd\"").len(), 1500);
     assert!(fs.fsck(false).unwrap().is_clean());
     // Remount: the record and the trees are durable.
-    let dev = fs.device.clone();
+    let dev = fs.test_device_mut().clone();
     drop(fs);
     let mut fs = UnaFS::mount(dev).unwrap();
     assert_eq!(ids(&mut fs, "n == 0"), vec![new_ids[0]]);
@@ -238,9 +238,9 @@ fn many_inodes_build_a_multi_level_tree() {
 #[test]
 fn v5_volume_keeps_the_flat_catalog_and_migrates_to_v6() {
     let mut old = fresh_v5(8192);
-    assert_eq!(old.superblock.version, 5);
+    assert_eq!(old.superblock().version, 5);
     assert!(old.catalog_record().unwrap().is_none(), "v5 has no record");
-    let root = old.superblock.root_inode;
+    let root = old.superblock().root_inode;
     let d = old.mkdir(root, "docs".into()).unwrap();
     let f = old.create_file(d, "memo.txt".into()).unwrap();
     old.write_data(f, 0, b"hello v5").unwrap();
@@ -257,14 +257,14 @@ fn v5_volume_keeps_the_flat_catalog_and_migrates_to_v6() {
     assert_eq!(hits[0].path, "/docs/memo.txt", "v5 paths come from one name walk");
     assert!(old.fsck(false).unwrap().is_clean());
     // Every inode block on v5 is trailer-free: version stamp unchanged.
-    let dev = old.device.clone();
+    let dev = old.test_device_mut().clone();
     let mut again = UnaFS::mount(dev).unwrap();
-    assert_eq!(again.superblock.version, 5);
+    assert_eq!(again.superblock().version, 5);
 
     let mut new = fresh_fs(8192);
     let report = unafs::legacy::migrate_k8_into(&mut again, &mut new).unwrap();
     assert_eq!((report.files, report.directories, report.bytes), (1, 1, 8));
-    assert_eq!(new.superblock.version, unafs::superblock::VERSION);
+    assert_eq!(new.superblock().version, unafs::superblock::VERSION);
     let hits = new.query("kind == \"note\" AND size BETWEEN 1 AND 10").unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, "/docs/memo.txt");

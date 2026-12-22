@@ -858,7 +858,7 @@ trait RootInode {
 
 impl RootInode for FileSystem {
     fn root_inode(&self) -> u64 {
-        self.superblock.root_inode
+        self.superblock().root_inode
     }
 }
 

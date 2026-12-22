@@ -67,7 +67,7 @@ fn sparse_len(n: usize) -> usize {
 /// odd ones).
 fn make_fragmented_file(blocks: u64, n: usize) -> (UnaFS<MemDevice>, u64, u64, Vec<u8>) {
     let mut fs = fresh_fs(blocks);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "big.bin".into()).expect("create");
     let mut expected = vec![0u8; sparse_len(n)];
     for j in 0..n {
@@ -83,7 +83,7 @@ fn make_fragmented_file(blocks: u64, n: usize) -> (UnaFS<MemDevice>, u64, u64, V
 fn raw_inode_block(fs: &mut UnaFS<MemDevice>, id: u64) -> Vec<u8> {
     let pb = fs.inode_block(id).expect("inode allocated");
     let mut block = vec![0u8; BS];
-    fs.device.read_block(pb, &mut block).expect("read inode block");
+    fs.test_device_mut().read_block(pb, &mut block).expect("read inode block");
     block
 }
 
@@ -93,7 +93,7 @@ fn raw_inode_block(fs: &mut UnaFS<MemDevice>, id: u64) -> Vec<u8> {
 #[test]
 fn inline_small_file_inode_is_byte_identical() {
     let mut fs = fresh_fs(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "small.txt".into()).unwrap();
     fs.write_data(id, 0, b"the crystal remembers").unwrap();
 
@@ -180,8 +180,8 @@ fn fsck_repair_is_a_noop_on_a_healthy_spilled_file() {
 // ---------------------------------------------------------------------------
 #[test]
 fn spilled_file_survives_remount() {
-    let (fs, _root, id, expected) = make_fragmented_file(20_000, 240);
-    let device = fs.device.clone(); // an independent copy of the committed volume
+    let (mut fs, _root, id, expected) = make_fragmented_file(20_000, 240);
+    let device = fs.test_device_mut().clone(); // an independent copy of the committed volume
 
     let mut fs2 = UnaFS::mount(device).expect("remount");
     let inode = fs2.read_inode(id).unwrap();
@@ -227,7 +227,7 @@ fn unlink_frees_indirect_blocks() {
 fn measure_extent_ceiling() {
     const N: usize = 4000; // ~24× the inline extent wall
     let mut fs = fresh_fs(2 * N as u64 + 4000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "huge.bin".into()).unwrap();
 
     // One transaction for speed; hole-fragmentation keeps every block a

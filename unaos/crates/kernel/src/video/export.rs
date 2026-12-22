@@ -113,8 +113,9 @@ struct Exp {
     rgba: RgbaEncoder,
     stream: Option<build::MuxStream<VfsOut>>, // NLE6EXPORTMKV (rmbp-ledger B966): the container is the out path's extension
     vtrack: usize,
-    /// The file was created by this export (so a refusal unlinks it; a file that was there before is never touched).
-    begun: bool,
+    /// UNAFSPERMIT (SR10262, L1): `<out>.new`, where the export streams. Swapped over `out` once the file is whole; a refusal
+    /// unlinks it, and a file that was at `out` before stays.
+    file: Option<crate::fs::vfs::StreamOut>,
     size: (u32, u32),
     tb: Timebase,
     total: u64,
@@ -163,7 +164,7 @@ pub fn start_as(a: &Actor, edl: &str, out: &str, opts: Opts) -> Result<u32, Stri
     let jid = {
         // armed under the lock across the start, so the job's first `sink` sees its own jid
         let mut g = ENC.lock();
-        *g = Some(Exp { jid: 0, who: a.again(), out: String::from(out), opts, rgba: RgbaEncoder::new(cfg), stream: None, vtrack: 0, begun: false, size: (0, 0), tb: Timebase { num: 1, den: 25 }, total: 1, frames: 0, next_pct: 10, t0, col: ExpColour::default(), snd: ExpSound::default(), extras: build::Mp4Extras::default() });
+        *g = Some(Exp { jid: 0, who: a.again(), out: String::from(out), opts, rgba: RgbaEncoder::new(cfg), stream: None, vtrack: 0, file: None, size: (0, 0), tb: Timebase { num: 1, den: 25 }, total: 1, frames: 0, next_pct: 10, t0, col: ExpColour::default(), snd: ExpSound::default(), extras: build::Mp4Extras::default() });
         let jid = super::vplay::start_as(a, edl);
         if let Some(e) = g.as_mut() {
             e.jid = jid;
@@ -306,6 +307,10 @@ impl Exp {
         let Some(st) = self.stream.take() else { return Err(("no-frames", String::from("the EDL encoded no frame"))) };
         rep.video_bytes = st.video_bytes();
         let (_, len) = st.finish(&build::Mp4Options::default(), &extras).map_err(|e| ("write-refused", e))?;
+        if let Some(f) = &self.file {
+            self.who.stream_finish(f, crate::fs::vfs::Keep::Never).map_err(|e| ("write-refused", not_saved(&self.who, &self.out, &e)))?; // refused: `abandon` drops the partial
+        }
+        self.file = None;
         rep.bytes = len;
         rep.ms = crate::arch::ms().saturating_sub(self.t0);
         *LAST.lock() = Some((self.jid, rep.clone()));
@@ -317,9 +322,10 @@ impl Exp {
     fn stream_units(&mut self, units: Vec<h264enc_core::rgba::Unit>) -> Result<(), String> {
         for u in units {
             if self.stream.is_none() {
-                self.who.put_file(&self.out, &[]).map_err(|e| not_saved(&self.who, &self.out, &e))?;
-                self.begun = true;
-                let mut st = build::MuxStream::begin(build::Container::of(&self.out).unwrap_or(build::Container::Mp4), VfsOut { who: self.who.again(), path: self.out.clone() })?; // NLE6EXPORTMKV (rmbp-ledger B966): the stream choice at begin
+                let file = self.who.stream_begin(&self.out).map_err(|e| not_saved(&self.who, &self.out, &e))?;
+                let tmp = file.tmp.clone();
+                self.file = Some(file);
+                let mut st = build::MuxStream::begin(build::Container::of(&self.out).unwrap_or(build::Container::Mp4), VfsOut { who: self.who.again(), path: tmp })?; // NLE6EXPORTMKV (rmbp-ledger B966): the stream choice at begin
                 self.vtrack = st.track(build::coded_video_spec(1, *b"avc1", Some(*b"avcC"), self.rgba.avcc(), self.size.0 as u16, self.size.1 as u16, self.tb))?;
                 self.stream = Some(st);
             }
@@ -330,20 +336,20 @@ impl Exp {
         Ok(())
     }
 
-    /// Drop the stream and unlink the partial file (ftyp + mdat with no moov), if this export created one, as the person
+    /// Drop the stream and unlink the partial `<out>.new` (ftyp + mdat with no moov), if this export created one, as the person
     /// who started it. What became of the file is kept for the logout that asked ([`end_for_logout`]).
     fn abandon(&mut self) -> Ended {
         self.stream = None;
-        let (who, out) = (&self.who, &self.out);
-        let mut unlink = || who.unlink(out).is_ok();
-        END.give_up(who, if core::mem::take(&mut self.begun) { Some(&mut unlink) } else { None })
+        let (who, file) = (&self.who, self.file.take());
+        let mut unlink = || file.as_ref().is_some_and(|f| who.stream_abandon(f));
+        END.give_up(who, if file.is_some() { Some(&mut unlink) } else { None })
     }
 }
 
 /// `body` as the whole of `path` (replaced if it exists), as `a`'s principal: the editor's EDL save (NLE6KEYS), which
 /// passes the live job's own handle.
 pub(crate) fn write_file(a: &Actor, path: &str, body: &[u8]) -> Result<u64, String> {
-    a.put_file(path, body).map(|n| n as u64).map_err(|e| says(&pathauth_core::NOT_SAVED, path.rsplit('/').next().unwrap_or(path), a.why(path, &e)))
+    a.save_file(path, body).map(|()| body.len() as u64).map_err(|e| says(&pathauth_core::NOT_SAVED, path.rsplit('/').next().unwrap_or(path), a.why(path, &e)))
 }
 
 fn not_saved(a: &Actor, out: &str, e: &crate::fs::vfs::VfsError) -> String {

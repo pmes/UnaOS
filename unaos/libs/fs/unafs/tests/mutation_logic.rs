@@ -38,7 +38,7 @@ fn fresh_fs(block_count: u64) -> UnaFS<MemDevice> {
 #[test]
 fn unlink_removes_name_and_every_query_path() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     // Doomed file: an inline attribute, a re-set (duplicated catalog entry)
     // attribute, and a spilled (>64-float) vector.
@@ -108,7 +108,7 @@ fn unlink_removes_name_and_every_query_path() {
 #[test]
 fn unlink_free_space_round_trips_and_blocks_reuse() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     // Seed the volume so the directory and catalog data blocks exist before
     // the baseline snapshot (their rewrites during unlink then net to zero).
@@ -184,7 +184,7 @@ fn unlink_free_space_round_trips_and_blocks_reuse() {
 #[test]
 fn rename_same_directory_old_gone_new_found_content_identical() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     let file_id = fs.create_file(root_id, "draft.txt".to_string()).unwrap();
     fs.write_data(file_id, 0, b"the manuscript").unwrap();
@@ -235,7 +235,7 @@ fn rename_same_directory_old_gone_new_found_content_identical() {
 #[test]
 fn rename_cross_directory_moves_the_entry() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     let inbox_id = fs.mkdir(root_id, "inbox".to_string()).unwrap();
     let archive_id = fs.mkdir(root_id, "archive".to_string()).unwrap();
 
@@ -274,7 +274,7 @@ fn rename_cross_directory_moves_the_entry() {
 #[test]
 fn rename_refusals_collision_loop_missing_noop() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     let a_id = fs.mkdir(root_id, "a".to_string()).unwrap();
     let b_id = fs.mkdir(a_id, "b".to_string()).unwrap();
     fs.create_file(root_id, "x.txt".to_string()).unwrap();
@@ -322,7 +322,7 @@ fn rename_refusals_collision_loop_missing_noop() {
 #[test]
 fn rename_power_cut_converges_to_old_or_new_never_hybrid() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     let inbox_id = fs.mkdir(root_id, "inbox".to_string()).unwrap();
     let archive_id = fs.mkdir(root_id, "archive".to_string()).unwrap();
 
@@ -335,7 +335,7 @@ fn rename_power_cut_converges_to_old_or_new_never_hybrid() {
     fs.set_autocommit(false);
     fs.rename(inbox_id, "memo.txt", archive_id, "memo-2026.txt")
         .expect("staged rename failed");
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
 
     let mut old = UnaFS::mount(device).expect("mount after simulated power cut");
@@ -365,7 +365,7 @@ fn rename_power_cut_converges_to_old_or_new_never_hybrid() {
     old.rename(inbox_id, "memo.txt", archive_id, "memo-2026.txt")
         .expect("committed rename failed");
     assert!(old.root_generation() > committed_gen);
-    let device = old.device.clone();
+    let device = old.test_device_mut().clone();
     drop(old);
 
     let mut new = UnaFS::mount(device).expect("remount after committed rename");
@@ -389,7 +389,7 @@ fn rename_power_cut_converges_to_old_or_new_never_hybrid() {
 #[test]
 fn remove_attribute_inline_query_misses_others_intact() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     let file_id = fs.create_file(root_id, "tagged.txt".to_string()).unwrap();
     fs.set_attribute(
@@ -436,7 +436,7 @@ fn remove_attribute_inline_query_misses_others_intact() {
 #[test]
 fn remove_attribute_spilled_frees_extents() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     let file_id = fs.create_file(root_id, "vec.bin".to_string()).unwrap();
     // Seed a small attribute so the catalog data block exists before the
@@ -492,7 +492,7 @@ fn remove_attribute_spilled_frees_extents() {
 #[test]
 fn mutated_volume_remounts_clean() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     // Build a small world...
     let docs_id = fs.mkdir(root_id, "docs".to_string()).unwrap();
@@ -528,7 +528,7 @@ fn mutated_volume_remounts_clean() {
     fs.remove_attribute(keep_id, "embedding").unwrap();
 
     // Remount from the raw device bytes.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
 
     let mut fs2 = UnaFS::mount(device).expect("re-mount failed");
@@ -560,7 +560,7 @@ fn mutated_volume_remounts_clean() {
 #[test]
 fn unlink_refuses_directories_and_missing_names() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     fs.mkdir(root_id, "home".to_string()).unwrap();
 
     assert!(matches!(
@@ -590,7 +590,7 @@ fn unlink_refuses_directories_and_missing_names() {
 #[test]
 fn rmdir_removes_an_empty_directory_and_round_trips_its_blocks() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     // Seed first, so the root's directory block and the catalog exist before
     // the baseline snapshot and their rewrites net to zero across the removal.
@@ -651,7 +651,7 @@ fn rmdir_removes_an_empty_directory_and_round_trips_its_blocks() {
 
     // The survivor is untouched, and the mutated volume re-mounts clean.
     assert_eq!(fs.resolve_path("/keeper.txt").unwrap(), keeper_id);
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).expect("re-mount after rmdir failed");
     let report = fs2.fsck(false).expect("fsck");
@@ -666,7 +666,7 @@ fn rmdir_removes_an_empty_directory_and_round_trips_its_blocks() {
 #[test]
 fn rmdir_refuses_files_missing_names_and_the_volume_root() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     fs.mkdir(root_id, "home".to_string()).unwrap();
     fs.create_file(root_id, "plain.txt".to_string()).unwrap();
 
@@ -712,7 +712,7 @@ fn rmdir_refuses_files_missing_names_and_the_volume_root() {
 #[test]
 fn truncate_data_shrinks_in_place_and_regrows_zeroed() {
     let mut fs = fresh_fs(5000);
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     let id = fs.create_file(root_id, "kat2.tmp".to_string()).unwrap();
     fs.set_attribute(id, "keep".to_string(), AttributeValue::String("me".to_string())).unwrap();
     fs.write_data(id, 0, b"0123456789").unwrap();
@@ -737,7 +737,7 @@ fn truncate_data_shrinks_in_place_and_regrows_zeroed() {
     assert!(fs.free_blocks() > before);
     // The volume re-mounts clean with the inode intact.
     fs.write_data(id, 0, b"after").unwrap();
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut again = UnaFS::mount(device).expect("re-mount");
     assert_eq!(again.read_data(id, 0, 5).unwrap(), b"after");

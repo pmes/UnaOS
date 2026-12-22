@@ -94,6 +94,9 @@ pub struct Pin {
     pub write: bool,
     /// The principal the opener acted as (writes through this pin are asked again as it while the object is named).
     pub who: String,
+    /// UNLINKRING-SAVE (SR10262, review N3): this open has kept its one version (`crate::fs::vfs::Keep::Program`). The pin is what
+    /// the descriptor's duplicates, a forked child and the mappings made through it share.
+    pub saved: core::sync::atomic::AtomicBool,
 }
 
 pub type ObjRef = Arc<Pin>;
@@ -248,7 +251,7 @@ pub fn open_obj(path: &str, read: bool, write: bool, who: &str) -> Result<ObjRef
             });
             match r {
                 Ok((id, _, _)) => {
-                    let pin = Arc::new(Pin { mk, key: ObjKey::Native(id), path: String::from(path), write, who: String::from(who) });
+                    let pin = Arc::new(Pin { mk, key: ObjKey::Native(id), path: String::from(path), write, who: String::from(who), saved: core::sync::atomic::AtomicBool::new(false) });
                     if native_pins(id).1 == State::Gone {
                         return Err(VfsError::NoSuchPath); // R2.14: an id still held Gone by an old holder is not bound anew
                     }
@@ -280,7 +283,7 @@ pub fn open_obj(path: &str, read: bool, write: bool, who: &str) -> Result<ObjRef
         let (source, lba, off, raw) = slot?;
         return fat_bind(vol, source, lba, off, raw, path, write, who);
     }
-    Ok(Arc::new(Pin { mk: MountKey { vol, inst: 0 }, key: ObjKey::Path(String::from(path)), path: String::from(path), write, who: String::from(who) }))
+    Ok(Arc::new(Pin { mk: MountKey { vol, inst: 0 }, key: ObjKey::Path(String::from(path)), path: String::from(path), write, who: String::from(who), saved: core::sync::atomic::AtomicBool::new(false) }))
 }
 
 /// Up to `len` bytes of the pinned object from `off`.
@@ -322,12 +325,12 @@ pub fn write_obj(pin: &Pin, off: u64, data: &[u8]) -> Result<usize, VfsError> {
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
         ObjKey::Native(id) => {
             let st = gone_check(*id)?;
-            crate::fs::vfs::native_obj_write(*id, off, data, &pin.who, st != State::Orphan, crate::fs::vfs::native_volume_abs(&crate::fs::bootdisk::live_table(), &pin.path).ok().as_deref())
+            crate::fs::vfs::native_obj_write(*id, off, data, &pin.who, st != State::Orphan, crate::fs::vfs::native_volume_abs(&crate::fs::bootdisk::live_table(), &pin.path).ok().as_deref(), &pin.saved)
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
         ObjKey::Fat { .. } => fat_write(pin, off, data),
-        ObjKey::Path(p) => crate::fs::bootdisk::live_table().write(p, off, data, &pin.who),
+        ObjKey::Path(p) => crate::fs::bootdisk::live_table().write_by_program(p, off, data, &pin.who, &pin.saved),
     }
 }
 
@@ -340,12 +343,12 @@ pub fn truncate_obj(pin: &Pin, len: u64) -> Result<(), VfsError> {
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
         ObjKey::Native(id) => {
             let st = gone_check(*id)?;
-            crate::fs::vfs::native_obj_truncate(*id, len, &pin.who, st != State::Orphan, crate::fs::vfs::native_volume_abs(&crate::fs::bootdisk::live_table(), &pin.path).ok().as_deref())
+            crate::fs::vfs::native_obj_truncate(*id, len, &pin.who, st != State::Orphan, crate::fs::vfs::native_volume_abs(&crate::fs::bootdisk::live_table(), &pin.path).ok().as_deref(), &pin.saved)
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
         ObjKey::Fat { .. } => fat_truncate(pin, len),
-        ObjKey::Path(p) => crate::fs::bootdisk::live_table().truncate(p, len, &pin.who),
+        ObjKey::Path(p) => crate::fs::bootdisk::live_table().truncate_by_program(p, len, &pin.who, &pin.saved),
     }
 }
 
@@ -399,7 +402,7 @@ fn fat_bind(vol: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize,
             s
         }))
     })?;
-    Ok(Arc::new(Pin { mk, key: ObjKey::Fat { serial, source, lba, off, rec }, path: String::from(path), write, who: String::from(who) }))
+    Ok(Arc::new(Pin { mk, key: ObjKey::Fat { serial, source, lba, off, rec }, path: String::from(path), write, who: String::from(who), saved: core::sync::atomic::AtomicBool::new(false) }))
 }
 
 /// The pinned FAT object now: `(state, first cluster, size, is_dir)`, after the instance and liveness checks.
@@ -602,7 +605,7 @@ fn fat_reap(source: crate::fs::fat::BlockSource, cluster: u32, inst: u32, fp: (u
 
 /// A pin that only remembers a path the caller already authorized (a synthetic directory: a mount point's ancestor).
 pub fn path_pin(path: &str, who: &str) -> ObjRef {
-    Arc::new(Pin { mk: MountKey { vol: 0, inst: 0 }, key: ObjKey::Path(String::from(path)), path: String::from(path), write: false, who: String::from(who) })
+    Arc::new(Pin { mk: MountKey { vol: 0, inst: 0 }, key: ObjKey::Path(String::from(path)), path: String::from(path), write: false, who: String::from(who), saved: core::sync::atomic::AtomicBool::new(false) })
 }
 
 fn ino_hash(parts: &[u64]) -> u64 {

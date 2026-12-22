@@ -38,7 +38,7 @@ fn timestamps_are_stamped_persisted_and_v6_only() {
     // No hook, std build: wall-clock seconds.
     clock::clear_clock_hook();
     let mut fs = UnaFS::format(dev(), 0).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let w = fs.create_file(root, "wall".into()).unwrap();
     assert!(fs.stat(w).unwrap().mtime > 1_600_000_000, "SystemTime under std");
 
@@ -73,7 +73,7 @@ fn timestamps_are_stamped_persisted_and_v6_only() {
     assert_eq!(fs.stat(f).unwrap().ctime, 5000);
 
     // Durable across a remount; a query can range over them via stat.
-    let image = fs.device.clone();
+    let image = fs.test_device_mut().clone();
     drop(fs);
     let mut fs = UnaFS::mount(image).unwrap();
     let s = fs.stat(f).unwrap();
@@ -83,9 +83,9 @@ fn timestamps_are_stamped_persisted_and_v6_only() {
     // A v5 volume has nowhere to keep them: stamped in RAM, never written,
     // read back as 0 — and its inode blocks stay byte-identical to v5.
     let mut old = UnaFS::format_with_version(dev(), 0, 5).unwrap();
-    let r = old.superblock.root_inode;
+    let r = old.superblock().root_inode;
     let o = old.create_file(r, "o".into()).unwrap();
-    let image = old.device.clone();
+    let image = old.test_device_mut().clone();
     drop(old);
     let mut old = UnaFS::mount(image).unwrap();
     let s = old.stat(o).unwrap();

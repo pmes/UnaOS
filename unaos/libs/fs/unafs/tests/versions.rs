@@ -15,8 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! FILEVERSIONS (rmbp-ledger B714) M2: an overwrite keeps the old contents as a version of the inode
-//! (unafs-records.md §R17). Ten writes keep eight versions with their bytes; the volume bound drops the
-//! oldest version anywhere; a remount keeps them; a restore round-trips; unlink releases them; and a
+//! (unafs-records.md §R17). Ten writes keep eight versions with their bytes; the volume bound is reported
+//! and removes nothing (UNAFSPERMIT SR10262: only a person's permit removes a version); a remount keeps them; a restore round-trips; unlink releases them; and a
 //! reader built before the record (the pre-B714 inode-block decode, reproduced below) opens every inode
 //! block of a versioned volume whose stamp is still 7.
 
@@ -34,8 +34,8 @@ fn content(tag: u8, len: usize) -> Vec<u8> {
     (0..len).map(|i| tag.wrapping_mul(31).wrapping_add(i as u8)).collect()
 }
 
-fn remount(fs: UnaFS<MemDevice>) -> UnaFS<MemDevice> {
-    let bytes = fs.device.as_bytes().to_vec();
+fn remount(mut fs: UnaFS<MemDevice>) -> UnaFS<MemDevice> {
+    let bytes = fs.test_device_mut().as_bytes().to_vec();
     drop(fs);
     UnaFS::mount(MemDevice::from_bytes(bytes)).expect("remount")
 }
@@ -43,7 +43,7 @@ fn remount(fs: UnaFS<MemDevice>) -> UnaFS<MemDevice> {
 #[test]
 fn ten_writes_keep_eight_versions_with_their_bytes() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "doc.txt".into()).unwrap();
     for i in 0..10u8 {
         fs.write_data(id, 0, &content(i, 5000)).unwrap();
@@ -71,7 +71,7 @@ fn ten_writes_keep_eight_versions_with_their_bytes() {
 #[test]
 fn appends_keep_none_truncate_keeps_one() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "log.txt".into()).unwrap();
     fs.write_data(id, 0, &content(1, 2 * BLOCK_SIZE as usize)).unwrap();
     fs.write_data(id, 2 * BLOCK_SIZE, &content(2, 100)).unwrap();
@@ -93,7 +93,7 @@ fn appends_keep_none_truncate_keeps_one() {
 #[test]
 fn remount_keeps_versions() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "keep.txt".into()).unwrap();
     for i in 0..3u8 {
         fs.write_data(id, 0, &content(i, 9000)).unwrap();
@@ -110,7 +110,7 @@ fn remount_keeps_versions() {
 #[test]
 fn restore_round_trips() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "draft.txt".into()).unwrap();
     let (a, b, c) = (content(0xA, 6000), content(0xB, 7000), content(0xC, 3000));
     fs.write_data(id, 0, &a).unwrap();
@@ -138,12 +138,13 @@ fn restore_round_trips() {
     assert!(fs.restore_version(id, 99).is_err());
 }
 
+/// UNAFSPERMIT (SR10262, R2-5): the 10 % bound is a reported figure — an overwrite past it removes nothing.
 #[test]
-fn bound_drops_the_oldest_version_anywhere() {
+fn the_bound_is_reported_and_removes_nothing() {
     let mut fs = vol(1024);
     let bound = fs.version_bound_blocks();
     assert_eq!(bound, 102);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a.bin".into()).unwrap();
     let b = fs.create_file(root, "b.bin".into()).unwrap();
     let blk = BLOCK_SIZE as usize;
@@ -153,25 +154,27 @@ fn bound_drops_the_oldest_version_anywhere() {
     fs.write_data(b, 0, &content(4, 40 * blk)).unwrap(); // b1: 40
     fs.write_data(b, 0, &content(5, 40 * blk)).unwrap(); // b2: 40 — 100 kept, under 102
     assert_eq!(fs.version_ledger().unwrap().kept(), 100);
-    assert_eq!(fs.versions(a).unwrap().len(), 1);
-    fs.write_data(b, 0, &content(6, 40 * blk)).unwrap(); // b3: 140 → a1 (the oldest anywhere) then b1 go
-    assert!(fs.versions(a).unwrap().is_empty(), "the oldest version anywhere went first");
+    let dropped0 = fs.commit_stats().versions_dropped;
+    fs.write_data(b, 0, &content(6, 40 * blk)).unwrap(); // b3: 140 kept, past the bound: nothing removed
+    assert_eq!(fs.versions(a).unwrap().len(), 1, "a1 stays");
     let v = fs.versions(b).unwrap();
-    assert_eq!(v.len(), 2);
+    assert_eq!(v.len(), 3);
     assert_eq!(fs.read_version(b, 0, 0, 40 * blk as u64).unwrap(), content(5, 40 * blk));
-    assert_eq!(fs.read_version(b, 1, 0, 40 * blk as u64).unwrap(), content(4, 40 * blk));
+    assert_eq!(fs.read_version(b, 2, 0, 40 * blk as u64).unwrap(), content(3, 40 * blk));
     let kept = fs.version_ledger().unwrap().kept();
-    assert_eq!(kept, 80);
-    assert!(kept <= bound);
+    assert_eq!(kept, 140);
+    assert!(kept > bound, "reported past the bound");
+    assert_eq!(fs.version_census().unwrap().kept, 140);
+    assert_eq!(fs.commit_stats().versions_dropped, dropped0);
     let r = fs.fsck(false).unwrap();
     assert!(r.is_clean(), "{r:?}");
-    assert_eq!(r.version_blocks, 80);
+    assert_eq!(r.version_blocks, 140);
 }
 
 #[test]
 fn unlink_releases_every_version() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     // Seed the directory and the indexes so the doomed file's rewrites net to zero.
     let keeper = fs.create_file(root, "keeper.txt".into()).unwrap();
     fs.write_data(keeper, 0, b"keep").unwrap();
@@ -208,7 +211,7 @@ fn v7_decode(block: &[u8]) -> (Inode, Option<IndirectTrailer>, usize) {
 #[test]
 fn a_v7_reader_opens_the_versioned_volume() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     // An inline file with an inline ring.
     let small = fs.create_file(root, "small.txt".into()).unwrap();
     fs.write_data(small, 0, b"first").unwrap();
@@ -234,7 +237,7 @@ fn a_v7_reader_opens_the_versioned_volume() {
 
     // The stamp did not move.
     let mut b0 = vec![0u8; blk];
-    fs.device.read_block(0, &mut b0).unwrap();
+    fs.test_device_mut().read_block(0, &mut b0).unwrap();
     assert_eq!(&b0[0..5], b"UNAFS");
     assert_eq!(u32::from_le_bytes(b0[5..9].try_into().unwrap()), 7);
 
@@ -248,7 +251,7 @@ fn a_v7_reader_opens_the_versioned_volume() {
             id += 1;
             continue;
         }
-        fs.device.read_block(pb, &mut buf).unwrap();
+        fs.test_device_mut().read_block(pb, &mut buf).unwrap();
         let (old, spill, end) = v7_decode(&buf);
         let new = fs.read_inode(id).unwrap();
         assert_eq!((old.id, old.kind, old.size), (new.id, new.kind, new.size), "inode {id}");
@@ -288,7 +291,7 @@ fn a_v7_reader_opens_the_versioned_volume() {
 #[test]
 fn a_version_index_past_usize_is_not_found_never_a_panic() {
     let mut fs = vol(1024);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "doc.txt".into()).unwrap();
     fs.write_data(id, 0, &content(1, 100)).unwrap();
     fs.write_data(id, 0, &content(2, 100)).unwrap();
@@ -302,7 +305,7 @@ fn a_version_index_past_usize_is_not_found_never_a_panic() {
 #[test]
 fn restore_refuses_a_version_whose_blocks_lost_their_references() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "doc.txt".into()).unwrap();
     let blk = BLOCK_SIZE as usize;
     fs.write_data(id, 0, &content(1, 3 * blk)).unwrap();
@@ -320,27 +323,42 @@ fn restore_refuses_a_version_whose_blocks_lost_their_references() {
     assert_eq!(fs.versions(id).unwrap().len(), 1);
 }
 
+/// UNAFSPERMIT (SR10262): a full volume refuses an overwrite with NoSpace and keeps every version (no permit); the
+/// same overwrite inside a permit listing the oldest version spends exactly it and lands.
 #[test]
-fn a_full_volume_spends_the_oldest_version_before_it_refuses_an_overwrite() {
-    let mut fs = vol(512);
-    let root = fs.superblock.root_inode;
-    let doc = fs.create_file(root, "doc.bin".into()).unwrap();
+fn a_full_volume_refuses_an_overwrite_unless_a_permit_names_the_version() {
+    let build = || {
+        let mut fs = vol(512);
+        let root = fs.superblock().root_inode;
+        let doc = fs.create_file(root, "doc.bin".into()).unwrap();
+        let blk = BLOCK_SIZE as usize;
+        fs.write_data(doc, 0, &content(1, 30 * blk)).unwrap();
+        fs.write_data(doc, 0, &content(2, 30 * blk)).unwrap(); // one version: 30 blocks kept
+        assert_eq!(fs.version_ledger().unwrap().kept(), 30);
+        fs.set_versioning(false);
+        let fill = fs.create_file(root, "fill.bin".into()).unwrap();
+        let mut at = 0u64;
+        while fs.free_blocks() > 12 {
+            fs.write_data(fill, at, &content(9, blk)).unwrap();
+            at += BLOCK_SIZE;
+        }
+        fs.set_versioning(true);
+        assert!(fs.free_blocks() < 20, "the volume is full: {}", fs.free_blocks());
+        (fs, doc)
+    };
     let blk = BLOCK_SIZE as usize;
-    fs.write_data(doc, 0, &content(1, 30 * blk)).unwrap();
-    fs.write_data(doc, 0, &content(2, 30 * blk)).unwrap(); // one version: 30 blocks kept
-    assert_eq!(fs.version_ledger().unwrap().kept(), 30);
-    // Fill the volume to a dozen free blocks with versioning off (so the filler spends no version): too few for
-    // a 20-block overwrite, enough for the drop's own metadata transaction (a volume at 0 free cannot run one).
-    fs.set_versioning(false);
-    let fill = fs.create_file(root, "fill.bin".into()).unwrap();
-    let mut at = 0u64;
-    while fs.free_blocks() > 12 {
-        fs.write_data(fill, at, &content(9, blk)).unwrap();
-        at += BLOCK_SIZE;
-    }
-    fs.set_versioning(true);
-    assert!(fs.free_blocks() < 20, "the volume is full: {}", fs.free_blocks());
-    fs.write_data(doc, 0, &content(3, 20 * blk)).expect("the oldest version gives its room to the overwrite");
+    // No permit: NoSpace, the version kept, the file unchanged.
+    let (mut fs, doc) = build();
+    let v0 = fs.versions(doc).unwrap();
+    assert!(matches!(fs.write_data(doc, 0, &content(3, 20 * blk)), Err(FileSystemError::NoSpace)));
+    assert_eq!(fs.versions(doc).unwrap(), v0);
+    assert_eq!(fs.read_data(doc, 0, 30 * blk as u64).unwrap(), content(2, 30 * blk));
+    // A permit naming the oldest version: exactly it goes, the overwrite lands and keeps its own.
+    let (mut fs, doc) = build();
+    let seq = fs.versions(doc).unwrap()[0].seq;
+    let r = fs.with_room_permit(unafs::RoomPermit::versions([(doc, seq)]), |fs| fs.write_data(doc, 0, &content(3, 20 * blk))).unwrap();
+    r.expect("the permitted version gives its room");
+    assert_eq!(fs.last_permitted(), &[(doc, seq)]);
     let mut want = content(3, 20 * blk);
     want.extend_from_slice(&content(2, 30 * blk)[20 * blk..]);
     assert_eq!(fs.read_data(doc, 0, 30 * blk as u64).unwrap(), want);
@@ -375,27 +393,27 @@ fn reroot(bytes: Vec<u8>, f: impl Fn(u64) -> u64) -> Vec<u8> {
 fn the_first_version_sets_the_rocompat_bit_and_repair_keeps_every_version_block() {
     // A volume that never kept a version says nothing.
     let mut plain = vol(2048);
-    let root = plain.superblock.root_inode;
+    let root = plain.superblock().root_inode;
     let id = plain.create_file(root, "once.txt".into()).unwrap();
     plain.write_data(id, 0, &content(7, 5000)).unwrap();
-    assert_eq!(disk_flags(&mut plain.device) & ROOT_FLAG_VERSIONS, 0);
+    assert_eq!(disk_flags(plain.test_device_mut()) & ROOT_FLAG_VERSIONS, 0);
     assert_eq!(plain.rocompat(), 0);
 
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "doc.txt".into()).unwrap();
     for i in 0..10u8 {
         fs.write_data(id, 0, &content(i, 5000)).unwrap();
     }
     assert_eq!(fs.rocompat(), ROOT_FLAG_VERSIONS);
     assert!(!fs.read_only());
-    assert_ne!(disk_flags(&mut fs.device) & ROOT_FLAG_VERSIONS, 0, "the commit carries the bit");
+    assert_ne!(disk_flags(fs.test_device_mut()) & ROOT_FLAG_VERSIONS, 0, "the commit carries the bit");
 
     // The current reader's repair counts every ring's references: nothing reclaimed, nothing cleared.
     let r = fs.fsck(true).unwrap();
     assert_eq!(r.reclaimed_blocks, 0, "{r:?}");
     assert_eq!(r.versions, RING_MAX as u64);
-    assert_ne!(disk_flags(&mut fs.device) & ROOT_FLAG_VERSIONS, 0, "repair keeps the bit");
+    assert_ne!(disk_flags(fs.test_device_mut()) & ROOT_FLAG_VERSIONS, 0, "repair keeps the bit");
 
     // Every block a version names is still held: fill the free space, then read every version back.
     for f in 0..40u8 {
@@ -414,20 +432,20 @@ fn the_first_version_sets_the_rocompat_bit_and_repair_keeps_every_version_block(
 #[test]
 fn a_volume_versioned_before_the_flag_gets_it_on_repair() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "old.txt".into()).unwrap();
     for i in 0..3u8 {
         fs.write_data(id, 0, &content(i, 6000)).unwrap();
     }
     // FILEVERSIONS (B714) before SR154 kept versions under a root with no ROCOMPAT word.
-    let bytes = reroot(fs.device.as_bytes().to_vec(), |f| f & !ROOT_FLAG_VERSIONS);
+    let bytes = reroot(fs.test_device_mut().as_bytes().to_vec(), |f| f & !ROOT_FLAG_VERSIONS);
     let mut fs = UnaFS::mount(MemDevice::from_bytes(bytes)).unwrap();
     assert_eq!(fs.rocompat(), 0);
     let r = fs.fsck(true).unwrap();
     assert_eq!(r.reclaimed_blocks, 0, "{r:?}");
     assert_eq!(r.versions, 2);
     assert_eq!(fs.rocompat(), ROOT_FLAG_VERSIONS);
-    assert_ne!(disk_flags(&mut fs.device) & ROOT_FLAG_VERSIONS, 0);
+    assert_ne!(disk_flags(fs.test_device_mut()) & ROOT_FLAG_VERSIONS, 0);
     assert_eq!(fs.read_version(id, 1, 0, 6000).unwrap(), content(0, 6000));
 }
 
@@ -435,12 +453,12 @@ fn a_volume_versioned_before_the_flag_gets_it_on_repair() {
 fn an_unknown_rocompat_bit_mounts_read_only_and_refuses_repair_and_writes() {
     const FUTURE: u64 = 1 << 40;
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "kept.txt".into()).unwrap();
     for i in 0..3u8 {
         fs.write_data(id, 0, &content(i, 5000)).unwrap();
     }
-    let bytes = reroot(fs.device.as_bytes().to_vec(), |f| f | FUTURE);
+    let bytes = reroot(fs.test_device_mut().as_bytes().to_vec(), |f| f | FUTURE);
     let mut fs = UnaFS::mount(MemDevice::from_bytes(bytes.clone())).expect("mounts (read-only)");
     assert!(fs.read_only());
     assert_eq!(fs.rocompat(), ROOT_FLAG_VERSIONS | FUTURE);
@@ -462,13 +480,13 @@ fn an_unknown_rocompat_bit_mounts_read_only_and_refuses_repair_and_writes() {
     assert!(ro(fs.fsck(true).map(|_| ())));
     assert!(ro(fs.recover().map(|_| ())));
     assert!(ro(fs.commit()));
-    assert_eq!(fs.device.as_bytes(), &bytes[..], "not one byte written");
+    assert_eq!(fs.test_device_mut().as_bytes(), &bytes[..], "not one byte written");
 
     // A mutation outside the guarded set stages, then its commit is refused: the root never flips.
     assert!(ro(fs.restore_version(id, 1)));
     let root_block = BLOCK_SIZE as usize..2 * BLOCK_SIZE as usize;
-    assert_eq!(fs.device.as_bytes()[..root_block.end], bytes[..root_block.end], "block 0 and the root slots");
-    let mut again = UnaFS::mount(MemDevice::from_bytes(fs.device.as_bytes().to_vec())).unwrap();
+    assert_eq!(fs.test_device_mut().as_bytes()[..root_block.end], bytes[..root_block.end], "block 0 and the root slots");
+    let mut again = UnaFS::mount(MemDevice::from_bytes(fs.test_device_mut().as_bytes().to_vec())).unwrap();
     assert_eq!(again.root_generation(), generation);
     assert_eq!(again.read_data(id, 0, 5000).unwrap(), content(2, 5000));
     assert!(again.read_only());
@@ -486,12 +504,12 @@ fn an_unknown_incompat_bit_refuses_the_mount_with_the_bits() {
     assert_eq!(ROOT_INCOMPAT_MASK | ROOT_ROCOMPAT_MASK | ROOT_FLAG_GROW | ROOT_FLAG_MIGRATE, u64::MAX);
 
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "kept.txt".into()).unwrap();
     for i in 0..3u8 {
         fs.write_data(id, 0, &content(i, 5000)).unwrap();
     }
-    let base = fs.device.as_bytes().to_vec();
+    let base = fs.test_device_mut().as_bytes().to_vec();
 
     // Every INCOMPAT bit this build does not know refuses alone, naming exactly that bit.
     for bit in 2..32u32 {
@@ -518,14 +536,14 @@ fn an_unknown_incompat_bit_refuses_the_mount_with_the_bits() {
 #[test]
 fn a_known_low_bit_mounts() {
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "kept.txt".into()).unwrap();
     for i in 0..3u8 {
         fs.write_data(id, 0, &content(i, 5000)).unwrap();
     }
     // MIGRATE on a v7 root is a protocol bit this build knows (it means nothing past v6): the volume mounts
     // read-write, reads, writes and repairs.
-    let bytes = reroot(fs.device.as_bytes().to_vec(), |f| f | ROOT_FLAG_MIGRATE);
+    let bytes = reroot(fs.test_device_mut().as_bytes().to_vec(), |f| f | ROOT_FLAG_MIGRATE);
     let mut fs = UnaFS::mount(MemDevice::from_bytes(bytes)).expect("a known low bit mounts");
     assert!(!fs.read_only());
     assert_eq!(fs.read_data(id, 0, 5000).unwrap(), content(2, 5000));
@@ -533,32 +551,32 @@ fn a_known_low_bit_mounts() {
     assert!(fs.fsck(true).unwrap().reclaimed_blocks == 0);
     let mut fs = remount(fs);
     assert_eq!(fs.read_data(id, 0, 5000).unwrap(), content(9, 5000));
-    assert_eq!(disk_flags(&mut fs.device) & ROOT_INCOMPAT_MASK, 0, "this build writes no INCOMPAT bit");
+    assert_eq!(disk_flags(fs.test_device_mut()) & ROOT_INCOMPAT_MASK, 0, "this build writes no INCOMPAT bit");
 }
 
 #[test]
 fn the_dry_run_names_a_missing_versions_flag_and_repair_clears_it() {
     // A never-versioned volume has nothing to flag.
     let mut plain = vol(2048);
-    let root = plain.superblock.root_inode;
+    let root = plain.superblock().root_inode;
     let id = plain.create_file(root, "once.txt".into()).unwrap();
     plain.write_data(id, 0, &content(7, 5000)).unwrap();
     assert!(!plain.fsck(false).unwrap().versions_flag_missing);
 
     // Versions kept under a root with no ROCOMPAT word (B714 before SR154).
     let mut fs = vol(2048);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "old.txt".into()).unwrap();
     for i in 0..3u8 {
         fs.write_data(id, 0, &content(i, 6000)).unwrap();
     }
-    let bytes = reroot(fs.device.as_bytes().to_vec(), |f| f & !ROOT_FLAG_VERSIONS);
+    let bytes = reroot(fs.test_device_mut().as_bytes().to_vec(), |f| f & !ROOT_FLAG_VERSIONS);
     let mut fs = UnaFS::mount(MemDevice::from_bytes(bytes.clone())).unwrap();
     let r = fs.fsck(false).unwrap();
     assert!(r.versions_flag_missing, "{r:?}");
     assert!(!r.is_clean(), "the finding makes the dry run unclean");
     assert_eq!(r.versions, 2);
-    assert_eq!(fs.device.as_bytes(), &bytes[..], "the dry run writes nothing");
+    assert_eq!(fs.test_device_mut().as_bytes(), &bytes[..], "the dry run writes nothing");
 
     // Repair reports what it found and sets the bit; the next dry run is clean, on disk too.
     let r = fs.fsck(true).unwrap();
@@ -567,7 +585,7 @@ fn the_dry_run_names_a_missing_versions_flag_and_repair_clears_it() {
     let r = fs.fsck(false).unwrap();
     assert!(!r.versions_flag_missing && r.is_clean(), "{r:?}");
     let mut fs = remount(fs);
-    assert_ne!(disk_flags(&mut fs.device) & ROOT_FLAG_VERSIONS, 0);
+    assert_ne!(disk_flags(fs.test_device_mut()) & ROOT_FLAG_VERSIONS, 0);
     let r = fs.fsck(false).unwrap();
     assert!(!r.versions_flag_missing && r.is_clean(), "{r:?}");
     assert_eq!(fs.read_version(id, 1, 0, 6000).unwrap(), content(0, 6000));

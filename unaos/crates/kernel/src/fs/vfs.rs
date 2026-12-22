@@ -53,6 +53,7 @@
 //! object on that volume inherits it. Revocation granularity for a foreign
 //! volume is therefore the **unmount**, not a per-file grant. See the doc §5.
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -154,6 +155,17 @@ pub struct DirEnt {
     pub kind: NodeKind,
     pub size: u64,
     pub mtime: Option<VfsTime>,
+}
+
+/// UNLINKRING-SAVE (SR10262, review N3): who makes history. A PERSON'S save keeps what it replaces. A PROGRAM's write adds at
+/// most one version per open (or rename), and only to a file that already has versions: a build's outputs never grow a
+/// history, and a program that rewrites a document in 4 KiB pieces cannot push the person's versions out. `Never`: the
+/// system's own stores and generated output. The ring a file already has is carried in every case; its cap is the bound.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Keep {
+    Person,
+    Program,
+    Never,
 }
 
 /// The read-side surface every backend answers. `rel` is always a
@@ -347,6 +359,37 @@ pub trait VfsBackend: Send + Sync {
     /// already uses. Implementors authorize the write FIRST.
     fn rename(&self, _from_rel: &str, _to_rel: &str, _principal: &str) -> Result<(), VfsError> {
         Err(VfsError::Unsupported)
+    }
+
+    /// UNAFSPERMIT (SR10262, L4): make `data` the whole contents of the EXISTING file at `rel`, keeping the object: its id, its
+    /// attributes and its kept versions, the replaced contents becoming the newest one. All or nothing: any error leaves the old
+    /// contents. Default `Unsupported` (FAT keeps none of these).
+    fn replace_contents(&self, _rel: &str, _data: &[u8], _principal: &str) -> Result<(), VfsError> {
+        Err(VfsError::Unsupported)
+    }
+
+    /// UNLINKRING-SAVE (SR10262): [`rename`](VfsBackend::rename) that may land on an existing FILE, which it replaces in one step:
+    /// the moved file inherits the replaced one's kept versions, and its contents as the newest when `keep` says so ([`Keep`]). `who` is the person
+    /// asking: they must be able to READ the replaced file, whose history they would otherwise come by. An error leaves both
+    /// files. Default `Unsupported` (FAT keeps no versions; its callers unlink, then rename).
+    fn rename_over(&self, _from_rel: &str, _to_rel: &str, _principal: &str, _who: &str, _keep: Keep) -> Result<(), VfsError> {
+        Err(VfsError::Unsupported)
+    }
+
+    /// UNLINKRING-SAVE (SR10262, review N3): [`write`](VfsBackend::write) by a PROGRAM ([`Keep::Program`]). `spent` is the open's
+    /// own flag: a version is kept only while it is false, and keeping one sets it. Default: this volume keeps none.
+    fn write_by_program(&self, rel: &str, offset: u64, data: &[u8], principal: &str, _spent: &AtomicBool) -> Result<usize, VfsError> {
+        self.write(rel, offset, data, principal)
+    }
+
+    /// [`truncate`](VfsBackend::truncate), as [`write_by_program`](VfsBackend::write_by_program).
+    fn truncate_by_program(&self, rel: &str, size: u64, principal: &str, _spent: &AtomicBool) -> Result<(), VfsError> {
+        self.truncate(rel, size, principal)
+    }
+
+    /// How many earlier versions of the file at `rel` are kept (0 on a volume that keeps none).
+    fn version_count(&self, _rel: &str) -> usize {
+        0
     }
 
     /// Remove the EMPTY directory at `rel`. A file is [`VfsError::NotADirectory`];
@@ -661,6 +704,25 @@ impl MountTable {
         crate::fs::ns_bump(b.truncate(rel, size, principal)) // NSGEN (SR3) — same fact as `write`, stated by the verb that only ever changes the size; same line-neutral fold.
     }
 
+    /// UNLINKRING-SAVE (SR10262, review N3): a program's write; `spent` belongs to its open ([`VfsBackend::write_by_program`]).
+    pub fn write_by_program(&self, path: &str, offset: u64, data: &[u8], principal: &str, spent: &AtomicBool) -> Result<usize, VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        self.machine_store_wall(b, rel, principal)?;
+        crate::fs::ns_bump(b.write_by_program(rel, offset, data, principal, spent))
+    }
+
+    /// A program's truncate, as [`write_by_program`](Self::write_by_program).
+    pub fn truncate_by_program(&self, path: &str, size: u64, principal: &str, spent: &AtomicBool) -> Result<(), VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        self.machine_store_wall(b, rel, principal)?;
+        crate::fs::ns_bump(b.truncate_by_program(rel, size, principal, spent))
+    }
+
+    /// The earlier versions kept of the file at `path`; an unlink releases them with it.
+    pub fn version_count(&self, path: &str) -> usize {
+        self.resolve(path).map_or(0, |(b, rel)| b.version_count(rel))
+    }
+
     pub fn unlink(&self, path: &str, principal: &str) -> Result<(), VfsError> {
         let (b, rel) = self.resolve(path)?; self.machine_store_wall(b, rel, principal)?; // MACHINESTOREKERNELONLY (rmbp-ledger B1174): the machine store's path wall, before any I/O (file tail). LINE-NEUTRAL append, code first
         crate::fs::ns_bump(b.unlink(rel, principal)) // NSGEN (SR3) — a name that vanished is the case a stale cache reports as PRESENT, which is the worse direction; same line-neutral fold.
@@ -693,6 +755,16 @@ impl MountTable {
     /// (copy-then-delete is a different operation and the operator asks for it by
     /// typing `cp` then `rm`).
     pub fn rename(&self, from: &str, to: &str, principal: &str) -> Result<(), VfsError> {
+        self.rename_by(from, to, principal, |b, f, t| b.rename(f, t, principal))
+    }
+
+    /// UNLINKRING-SAVE (SR10262): [`rename`](Self::rename) onto a name that may hold a file: [`VfsBackend::rename_over`], behind
+    /// the same walls and refusals. `Unsupported` = this volume has no such step, nothing changed.
+    pub fn rename_over(&self, from: &str, to: &str, principal: &str, who: &str, keep: Keep) -> Result<(), VfsError> {
+        self.rename_by(from, to, principal, |b, f, t| b.rename_over(f, t, principal, who, keep))
+    }
+
+    fn rename_by(&self, from: &str, to: &str, principal: &str, op: impl FnOnce(&dyn VfsBackend, &str, &str) -> Result<(), VfsError>) -> Result<(), VfsError> {
         let (bf, relf) = self.resolve(from)?; self.machine_store_wall(bf, relf, principal)?; // MACHINESTOREKERNELONLY (rmbp-ledger B1174): the machine store's path wall, before any I/O (file tail). LINE-NEUTRAL append, code first
         let (bt, relt) = self.resolve(to)?; self.machine_store_wall(bt, relt, principal)?; // MACHINESTOREKERNELONLY (rmbp-ledger B1174): the machine store's path wall, before any I/O (file tail). LINE-NEUTRAL append, code first
         if !same_storage(bf, bt) {
@@ -794,7 +866,7 @@ impl MountTable {
         // invariant that produced this defect, now load-bearing in one more place.
         bf.authorize_write(relf, principal, pathauth_core::Want::Modify)?; bf.authorize_write(relf, principal, pathauth_core::Want::Leave(None))?; // PATHAUTH2 (SR10257): and the LEAVING directory (PATHAUTH3 R2.1: Leave, the entry's own row asked of its parent)
         bt.authorize_write(&receiving_dir(relt), principal, pathauth_core::Want::Enter)?;
-        crate::fs::ns_bump(b.rename(rf, rt, principal)) // NSGEN (SR3) — one bump for a mutation that changes TWO listings (both ends are on one volume by the refusal above, and a consumer only cares that the generation moved); same line-neutral fold.
+        crate::fs::ns_bump(op(b, rf, rt)) // NSGEN (SR3) — one bump for a mutation that changes TWO listings (both ends are on one volume by the refusal above, and a consumer only cares that the generation moved); same line-neutral fold.
     }
 
     /// Do `from` and `to` land on the SAME volume? The question `mv` asks before it decides between
@@ -1895,6 +1967,101 @@ fn native_parent(
 }
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+impl NativeBackend {
+    /// `write` / `write_by_program`: `spent` = the program's open, `None` = everybody else.
+    fn write_kept(&self, rel: &str, offset: u64, data: &[u8], principal: &str, spent: Option<&AtomicBool>) -> Result<usize, VfsError> {
+        let path = native_abs(rel);
+        let mut kept = false;
+        let r = crate::fs::unafs::with_unafs_write(|fs| {
+            kept = false; // a rerun of this closure starts over
+            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
+            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            if matches!(native_kind(ino.kind), NodeKind::Dir) {
+                return Err(VfsError::IsADirectory);
+            }
+            kept_by(fs, id, offset < ino.size, spent, &mut kept, |fs| crate::fs::unafs::diskfull::write_root(fs, self.volume_name(), id, offset, data)) // DISKFULL (B699): a full volume -> `Backend("nospace")` (-ENOSPC); any failure discards the failed write's residue
+                ?; // DISKFULL (B699): LINE-NEUTRAL — the old `.map_err(.. "unafs-write")` is `write_root`'s own spelling now
+            Ok(data.len())
+        })
+        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }); // DISKFULL (B699): the toast, after the hold, at most once a minute
+        landed(r, spent, kept)
+    }
+
+    /// `truncate` / `truncate_by_program`, as [`write_kept`](Self::write_kept).
+    fn truncate_kept(&self, rel: &str, size: u64, principal: &str, spent: Option<&AtomicBool>) -> Result<(), VfsError> {
+        let path = native_abs(rel);
+        let mut kept = false;
+        let r = crate::fs::unafs::with_unafs_write(|fs| {
+            kept = false; // as `write_kept`
+            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
+            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            if matches!(native_kind(ino.kind), NodeKind::Dir) {
+                return Err(VfsError::IsADirectory);
+            }
+            if size == ino.size {
+                return Ok(()); // no-op
+            }
+            if size > ino.size {
+                // Zero-extend from the old EOF.
+                let add = (size - ino.size) as usize;
+                let zeros = alloc::vec![0u8; add];
+                crate::fs::unafs::diskfull::write_root(fs, self.volume_name(), id, ino.size, &zeros) // crawl B 9: the zero-extend is a VFS write too (BP-storage-21): `-ENOSPC` on a full volume, the failed write's residue discarded
+                    ?; // crawl B 9: LINE-NEUTRAL — `write_root` carries the old `unafs-write` spelling for every other failure
+                return Ok(());
+            }
+            // A shrink (including to 0) would DROP the per-object ACL if done by
+            // unlink+recreate — the one thing the native volume must never lose.
+            // SMALLFIX (B380): the shared UnaFS core now carries the in-place
+            // shrink (`truncate_data`: same inode, blocks past the end released,
+            // the tail block CoW'd zeroed) — flight 23's SYSKAT2 check 19 was a
+            // native shrink refused here and EIO'd by the Linux shim's fallback.
+            kept_by(fs, id, true, spent, &mut kept, |fs| fs.truncate_data(id, size)).map_err(truncate_err)?; // UNAFSPERMIT (SR10262) K2: a shrink on a full volume (it needs the CoW tail) is NoSpace -> -ENOSPC, the unwound instance kept. crawl B 10: a failed shrink's in-RAM version references and allocations are discarded inside the hold, as `write_root` does
+            Ok(())
+        })
+        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }); // crawl B 9: the full-disk toast, after the hold, as `write`
+        landed(r, spent, kept)
+    }
+}
+
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+/// UNLINKRING-SAVE (SR10262, review N3): run the crate's write `op` on file `id` under THE HISTORY RULE. A program (`spent` =
+/// its open's flag) keeps a version only when the write replaces contents (`replaces`), the file already has versions, and
+/// this open kept none yet. The mount's own versioning is put back before the hold ends, whatever `op` answered. `kept` says
+/// that THIS run kept one: nothing has landed yet, and the hold's closure may run again, so `spent` is not touched here ([`landed`]).
+fn kept_by<T, E>(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, replaces: bool, spent: Option<&AtomicBool>, kept: &mut bool, op: impl FnOnce(&mut crate::fs::unafs::KernelUnaFS) -> Result<T, E>) -> Result<T, E> {
+    let (Some(spent), was) = (spent, fs.versioning()) else { return op(fs) };
+    let keep = was && replaces && !spent.load(Ordering::Acquire) && fs.versions(id).is_ok_and(|v| !v.is_empty());
+    fs.set_versioning(keep);
+    let r = op(fs);
+    fs.set_versioning(was);
+    *kept = keep && r.is_ok();
+    r
+}
+
+/// A shrink that failed: a full volume by name (the crate unwound the instance), anything else discards the mount.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn truncate_err(e: ::unafs::fs::FileSystemError) -> VfsError {
+    match e {
+        ::unafs::fs::FileSystemError::NoSpace => VfsError::Backend(crate::fs::unafs::diskfull::NOSPACE),
+        _ => {
+            crate::fs::unafs::request_mount_discard();
+            VfsError::Backend("unafs-truncate")
+        }
+    }
+}
+
+/// The write's last answer, after the commit: only a version that landed spends the open's one.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn landed<T>(r: Result<T, VfsError>, spent: Option<&AtomicBool>, kept: bool) -> Result<T, VfsError> {
+    if let (Ok(_), Some(spent), true) = (&r, spent, kept) {
+        spent.store(true, Ordering::Release);
+    }
+    r
+}
+
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 impl VfsBackend for NativeBackend {
     fn volume_name(&self) -> &str {
         &self.volume
@@ -2083,22 +2250,28 @@ impl VfsBackend for NativeBackend {
     }
 
     fn write(&self, rel: &str, offset: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
+        self.write_kept(rel, offset, data, principal, None)
+    }
+
+    fn write_by_program(&self, rel: &str, offset: u64, data: &[u8], principal: &str, spent: &AtomicBool) -> Result<usize, VfsError> {
+        self.write_kept(rel, offset, data, principal, Some(spent))
+    }
+
+    fn truncate_by_program(&self, rel: &str, size: u64, principal: &str, spent: &AtomicBool) -> Result<(), VfsError> {
+        self.truncate_kept(rel, size, principal, Some(spent))
+    }
+
+    fn version_count(&self, rel: &str) -> usize {
         let path = native_abs(rel);
-        crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
-            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
-            if matches!(native_kind(ino.kind), NodeKind::Dir) {
-                return Err(VfsError::IsADirectory);
-            }
-            crate::fs::unafs::diskfull::write_root(fs, self.volume_name(), id, offset, data) // DISKFULL (B699): a full volume -> `Backend("nospace")` (-ENOSPC); any failure discards the failed write's residue
-                ?; // DISKFULL (B699): LINE-NEUTRAL — the old `.map_err(.. "unafs-write")` is `write_root`'s own spelling now
-            Ok(data.len())
-        })
-        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }) // DISKFULL (B699): the toast, after the hold, at most once a minute
+        crate::fs::unafs::with_unafs_read(|fs| fs.resolve_path(&path).and_then(|id| fs.versions(id)).map_or(0, |v| v.len())).unwrap_or(0)
     }
 
     fn truncate(&self, rel: &str, size: u64, principal: &str) -> Result<(), VfsError> {
+        self.truncate_kept(rel, size, principal, None)
+    }
+
+    /// UNAFSPERMIT (SR10262, L4): the crate's `replace_data`, one transaction on the same inode.
+    fn replace_contents(&self, rel: &str, data: &[u8], principal: &str) -> Result<(), VfsError> {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
@@ -2107,27 +2280,9 @@ impl VfsBackend for NativeBackend {
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory);
             }
-            if size == ino.size {
-                return Ok(()); // no-op
-            }
-            if size > ino.size {
-                // Zero-extend from the old EOF.
-                let add = (size - ino.size) as usize;
-                let zeros = alloc::vec![0u8; add];
-                crate::fs::unafs::diskfull::write_root(fs, self.volume_name(), id, ino.size, &zeros) // crawl B 9: the zero-extend is a VFS write too (BP-storage-21): `-ENOSPC` on a full volume, the failed write's residue discarded
-                    ?; // crawl B 9: LINE-NEUTRAL — `write_root` carries the old `unafs-write` spelling for every other failure
-                return Ok(());
-            }
-            // A shrink (including to 0) would DROP the per-object ACL if done by
-            // unlink+recreate — the one thing the native volume must never lose.
-            // SMALLFIX (B380): the shared UnaFS core now carries the in-place
-            // shrink (`truncate_data`: same inode, blocks past the end released,
-            // the tail block CoW'd zeroed) — flight 23's SYSKAT2 check 19 was a
-            // native shrink refused here and EIO'd by the Linux shim's fallback.
-            fs.truncate_data(id, size).map_err(|_| { crate::fs::unafs::request_mount_discard(); VfsError::Backend("unafs-truncate") })?; // crawl B 10: a failed shrink's in-RAM version references and allocations are discarded inside the hold, as `write_root` does
-            Ok(())
+            crate::fs::unafs::diskfull::replace_root(fs, self.volume_name(), id, data)
         })
-        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r }) // crawl B 9: the full-disk toast, after the hold, as `write`
+        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r })
     }
 
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
@@ -2178,6 +2333,71 @@ impl VfsBackend for NativeBackend {
                 .map_err(|_| VfsError::Backend("unafs-rename"))
         })
         .map_err(unafs_err)?
+    }
+
+    /// UNLINKRING-SAVE (SR10262, review N4): the crate's `rename_over`. The name keeps the replaced file's access: when that file
+    /// has an owner (its own row or its folder's), the moved file's `owner` and `grants:` rows become exactly its rows, whoever owned the moved file, in the
+    /// swap's own transaction. Else replacing Alice's document with Bob's would make Bob the owner of her history and let his
+    /// grantees read it. `who` must be able to read the replaced file. A replaced file that NO owner row governs was public, its
+    /// history with it: the moved file then keeps its own rows, so a private file moved over a public name stays private.
+    /// (A name the `system` owns has an owner row and reads for everyone: a private file an administrator moves over it does too.)
+    /// `who` must also be able to WRITE both files, and when the moved file's owner would change, be that owner (or the kernel):
+    /// else Bob, moving Alice's file over his own, would have it for good, a write grant on it being enough.
+    fn rename_over(&self, from_rel: &str, to_rel: &str, principal: &str, who: &str, keep: Keep) -> Result<(), VfsError> {
+        use ::unafs::inode::AttributeValue;
+        crate::fs::unafs::with_unafs_write(|fs| {
+            let (from, to) = (native_abs(from_rel), native_abs(to_rel));
+            let id = fs.resolve_path(&from).map_err(native_miss)?;
+            let asked = if who == principal { &[principal][..] } else { &[principal, who][..] };
+            for &p in asked {
+                native_write_or_say(fs, id, p, pathauth_core::Want::Modify, Some(&from))?;
+            }
+            let (sparent, sleaf) = native_parent(fs, from_rel)?;
+            let (dparent, dleaf) = native_parent(fs, to_rel)?;
+            let mut rows: Vec<(String, Option<AttributeValue>)> = Vec::new();
+            let mut keeps = keep == Keep::Person;
+            let old = match fs.resolve_path(&to).map_err(native_miss) {
+                Ok(o) => (o != id).then_some(o),
+                Err(VfsError::NoSuchPath) => None,
+                Err(e) => return Err(e), // READSIDE (SR10244): unreadable is not absent
+            };
+            if let Some(old) = old {
+                let row = native_own_row(fs, old);
+                for &p in asked {
+                    native_write_or_say(fs, old, p, pathauth_core::Want::Modify, Some(&to))?;
+                    native_write_or_say(fs, dparent, p, pathauth_core::Want::Leave(row.as_deref()), Some(&native_parent_abs(to_rel)))?; // the replaced entry leaves its folder, as in `unlink`
+                }
+                native_read_gate(fs, old, who, Some(&to))?;
+                if crate::fs::openobj::native_pins(old).0 != 0 {
+                    // PATHAUTH3 R2.5 (SR10269): an open object lives until its last close, and this step frees the one it replaces.
+                    serial_println!("[openobj] rename-over refused id={} path={} reason=open", old, to);
+                    return Err(VfsError::Backend(IN_USE));
+                }
+                let (src, dst) = (fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?, fs.read_inode(old).map_err(|_| VfsError::NoSuchPath)?);
+                if matches!(native_kind(dst.kind), NodeKind::Dir) {
+                    return Err(VfsError::IsADirectory);
+                }
+                if keep == Keep::Program {
+                    keeps = fs.versions(old).is_ok_and(|v| !v.is_empty());
+                }
+                // PATHAUTH3 R1b (SR10269): the row that governs, the object's own or its folder's.
+                use crate::fs::unafs::{effective_row, EffRow};
+                let (name_row, moved_row) = (effective_row(fs, &dst, Some(&to)), effective_row(fs, &src, Some(&from)));
+                if matches!(name_row, EffRow::Doubt) || matches!(moved_row, EffRow::Doubt) {
+                    return Err(VfsError::Denied);
+                }
+                if let Some(name_owner) = name_row.owner() {
+                    if moved_row.owner().is_some_and(|o| o != name_owner && o != who) && who != KERNEL_PRINCIPAL {
+                        return Err(VfsError::Denied); // the move would take the file from its owner
+                    }
+                    let access = |k: &str| k == "owner" || k.starts_with("grants:");
+                    rows.extend(src.attributes.keys().chain(src.large_attributes.keys()).filter(|k| access(k) && !dst.attributes.contains_key(*k)).map(|k| (k.clone(), None)));
+                    rows.extend(dst.attributes.iter().filter(|(k, _)| access(k)).map(|(k, v)| (k.clone(), Some(v.clone()))));
+                }
+            }
+            crate::fs::unafs::diskfull::rename_root(fs, self.volume_name(), (sparent, &sleaf), (dparent, &dleaf), &rows, keeps)
+        })
+        .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r })
     }
 
     /// RMDIR (SO18): the native volume can remove a directory. **This method is the whole of the
@@ -4300,29 +4520,73 @@ impl MountTable {
 // existing target with `Backend("exists")`), so the swap is unlink + rename: the window between the two holds only
 // `<path>.new`, which a reader adopts (prefs `read_domain`). The VFS has no fsync: "on the medium" is each backend's own
 // per-op commit (UnaFS one CoW transaction per op). No lock is held across the steps: a caller serializes the writers of one
-// path (prefs holds `SAVE_LOCK`).
+// path (prefs holds `SAVE_LOCK`). UNLINKRING-SAVE (SR10262): UnaFS now renames over a name in one transaction
+// (`rename_over`), so the two-step swap and its window are FAT's alone.
 impl MountTable {
     /// `data` as the whole of `path` by the swap: `<path>.new` written through [`put_file`](Self::put_file) and read back
-    /// byte-equal, then the old file unlinked and the temp renamed over it. A failure before the old file goes unlinks the
-    /// temp and leaves `path` as it was; a rename failure after it leaves the temp (it is then the only copy). A volume with
-    /// no rename (`Unsupported`) gets `data` written to `path` directly and the temp dropped: `Ok(false)`; the swap is `Ok(true)`.
+    /// byte-equal, then swapped over the old file ([`swap_in`](Self::swap_in), whose answers these are). On a volume that keeps
+    /// versions the new file inherits the old one's, its contents added. A store that must not grow a history asks for
+    /// [`put_store_atomic`](Self::put_store_atomic).
     pub fn put_file_atomic(&self, path: &str, data: &[u8], principal: &str) -> Result<bool, VfsError> {
-        let _fl = self.fat_hold(path, principal)?; /* FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first */ let tmp = alloc::format!("{}.new", path);
+        self.put_swapped(path, data, principal, principal, Keep::Person)
+    }
+
+    /// UNLINKRING-SAVE (SR10262): [`put_file_atomic`](Self::put_file_atomic) for a file the SYSTEM keeps for itself: the replaced
+    /// contents are not kept as a version. Its callers, each with its reason: the boot log's counter, witness and diagnosis files
+    /// (bootwit.rs, panicscreen.rs: a new file or number per boot is their history); the settings files (prefs.rs: rewritten at
+    /// every change of a setting); the Bluetooth bonds (bthid.rs: a replaced link key must not stay readable); the hardware
+    /// report (video/settings.rs: remade on request); an opened version's scratch copy (video/quarry/ops.rs: a cache).
+    pub fn put_store_atomic(&self, path: &str, data: &[u8], principal: &str) -> Result<bool, VfsError> {
+        self.put_swapped(path, data, principal, principal, Keep::Never)
+    }
+
+    fn put_swapped(&self, path: &str, data: &[u8], principal: &str, who: &str, keep: Keep) -> Result<bool, VfsError> {
+        let _fl = self.fat_hold(path, principal)?; // FATREPLACE (SR10253): on FAT the composite holds the volume lock across its steps, so busy comes only before the first
+        let tmp = alloc::format!("{}.new", path);
         if let Err(e) = self.put_file(&tmp, data, principal).and_then(|_| self.read_back(&tmp, data)) {
             let _ = self.unlink(&tmp, principal);
             return Err(e);
         }
-        if let Err(e) = self.unlink(path, principal) {
-            if self.stat(path).is_ok() {
-                let _ = self.unlink(&tmp, principal);
+        self.swap_in(&tmp, path, principal, who, keep)
+    }
+
+    /// The swap itself: the finished `tmp` becomes `path`. On UnaFS one step ([`rename_over`](Self::rename_over)): a failure
+    /// drops the temp and leaves `path` as it was, and at no point is `path` absent or without the versions it had. On a volume
+    /// without it (FAT) the old file is unlinked, then the temp renamed over its name: an unlink that failed with the old
+    /// file still there drops the temp and leaves `path`; a rename failure after it leaves the temp (it is then the only copy).
+    /// A volume with no rename gets the temp's bytes copied to `path`, then the temp dropped: `Ok(false)`.
+    pub fn swap_in(&self, tmp: &str, path: &str, principal: &str, who: &str, keep: Keep) -> Result<bool, VfsError> {
+        let _fl = self.fat_hold(path, principal)?; // FATREPLACE (SR10253): a streamed file comes here with no hold of its own
+        match self.rename_over(tmp, path, principal, who, keep) {
+            Ok(()) => return Ok(true),
+            Err(VfsError::Unsupported) => {}
+            Err(e) => {
+                if self.stat(path).is_ok() {
+                    let _ = self.unlink(tmp, principal); // with no file at `path` the temp is the only copy: kept
+                }
                 return Err(e);
             }
         }
-        match self.rename(&tmp, path, principal) {
+        if let Err(e) = self.unlink(path, principal) {
+            if self.stat(path).is_ok() {
+                let _ = self.unlink(tmp, principal);
+                return Err(e);
+            }
+        }
+        match self.rename(tmp, path, principal) {
             Ok(()) => Ok(true),
             Err(VfsError::Unsupported) => {
-                self.put_file(path, data, principal)?;
-                let _ = self.unlink(&tmp, principal);
+                self.put_file(path, &[], principal)?;
+                let size = self.stat(tmp)?.size;
+                let mut off = 0u64;
+                while off < size {
+                    let piece = self.read(tmp, off, (size - off).min(64 * 1024) as usize)?;
+                    if piece.is_empty() {
+                        return Err(VfsError::Backend("short-read"));
+                    }
+                    off += self.write_all_at(path, off, &piece, principal)? as u64;
+                }
+                let _ = self.unlink(tmp, principal);
                 Ok(false)
             }
             Err(e) => Err(e),
@@ -5371,26 +5635,32 @@ pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
 
 /// Write the bound native object `id` as `principal`; the ACL is asked again while the object has a name (`named`).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_write(id: u64, off: u64, data: &[u8], principal: &str, named: bool, abs: Option<&str>) -> Result<usize, VfsError> {
-    crate::fs::unafs::with_unafs_write(|fs| {
+pub fn native_obj_write(id: u64, off: u64, data: &[u8], principal: &str, named: bool, abs: Option<&str>, spent: &AtomicBool) -> Result<usize, VfsError> {
+    let mut kept = false; // the history rule of a program's open (UNLINKRING-SAVE SR10262, [`kept_by`])
+    let r = crate::fs::unafs::with_unafs_write(|fs| {
+        kept = false;
         if named {
             let p = abs.filter(|a| fs.resolve_path(a).ok() == Some(id)); // review C2: the opening path, only while it still names this object
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
         }
-        crate::fs::unafs::diskfull::write_root(fs, "native", id, off, data)?;
+        let size = fs.read_inode(id).map_err(obj_gone)?.size;
+        kept_by(fs, id, off < size, Some(spent), &mut kept, |fs| crate::fs::unafs::diskfull::write_root(fs, "native", id, off, data))?;
         Ok(data.len())
     })
     .map_err(unafs_err)
     .and_then(|r| {
         crate::fs::unafs::diskfull::after_hold();
         r
-    })
+    });
+    landed(r, Some(spent), kept)
 }
 
 /// Truncate (or zero-extend) the bound native object `id` to `size` as `principal`.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool, abs: Option<&str>) -> Result<(), VfsError> {
-    crate::fs::unafs::with_unafs_write(|fs| {
+pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool, abs: Option<&str>, spent: &AtomicBool) -> Result<(), VfsError> {
+    let mut kept = false; // as `native_obj_write`
+    let r = crate::fs::unafs::with_unafs_write(|fs| {
+        kept = false;
         if named {
             let p = abs.filter(|a| fs.resolve_path(a).ok() == Some(id)); // review C2: the opening path, only while it still names this object
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
@@ -5406,16 +5676,14 @@ pub fn native_obj_truncate(id: u64, size: u64, principal: &str, named: bool, abs
             let zeros = alloc::vec![0u8; (size - ino.size) as usize];
             return crate::fs::unafs::diskfull::write_root(fs, "native", id, ino.size, &zeros);
         }
-        fs.truncate_data(id, size).map_err(|_| {
-            crate::fs::unafs::request_mount_discard();
-            VfsError::Backend("unafs-truncate")
-        })
+        kept_by(fs, id, true, Some(spent), &mut kept, |fs| fs.truncate_data(id, size)).map_err(truncate_err)
     })
     .map_err(unafs_err)
     .and_then(|r| {
         crate::fs::unafs::diskfull::after_hold();
         r
-    })
+    });
+    landed(r, Some(spent), kept)
 }
 
 /// The UnaFS path (`/`-rooted on the volume) of the mount-table path `path`.
@@ -5820,4 +6088,57 @@ impl MountTable {
 /// The mount table as it is now.
 fn table_now() -> MountTable {
     crate::shell::vfs_mount_table()
+}
+
+// UNAFSPERMIT (SR10262, review L1) — TAIL-APPENDED. A writer that STREAMS a file (the export, a shot's mask, `cp -f`) cannot
+// hand `put_file_atomic` its bytes. It used to unlink the old file first and stream into its name, so a volume that filled
+// half way left the person with neither file. It streams into `<path>.new` instead and swaps only a finished file in.
+/// A file being streamed beside the one it will replace. `path` is not touched before [`finish`](Self::finish).
+pub struct StreamOut {
+    pub path: String,
+    /// Where the bytes go ([`MountTable::write_all_at`]).
+    pub tmp: String,
+}
+
+impl StreamOut {
+    /// `<path>.new` created empty (a leftover one replaced). A directory at `path` is refused.
+    pub fn begin(mt: &MountTable, path: &str, principal: &str) -> Result<StreamOut, VfsError> {
+        if mt.stat(path).is_ok_and(|s| s.kind == NodeKind::Dir) {
+            return Err(VfsError::IsADirectory);
+        }
+        let tmp = alloc::format!("{}.new", path);
+        mt.put_file(&tmp, &[], principal)?;
+        Ok(StreamOut { path: String::from(path), tmp })
+    }
+
+    /// Every byte is written: swap it in ([`MountTable::swap_in`]). `cp -f` is a person's save; an export or a shot's mask is
+    /// output, made again on request ([`Keep::Never`]).
+    pub fn finish(&self, mt: &MountTable, principal: &str, keep: Keep) -> Result<(), VfsError> {
+        mt.swap_in(&self.tmp, &self.path, principal, principal, keep).map(|_| ())
+    }
+
+    /// The stream failed: the partial goes, the old file is as it was. `true`: no partial is left.
+    pub fn abandon(&self, mt: &MountTable, principal: &str) -> bool {
+        matches!(mt.unlink(&self.tmp, principal), Ok(()) | Err(VfsError::NoSuchPath))
+    }
+}
+
+// UNAFSPERMIT (SR10262, review L4) — TAIL-APPENDED. A person's SAVE keeps the document itself: its object id and every attribute.
+// `put_file_atomic` keeps its history too (UNLINKRING-SAVE), but puts a new object under the name.
+impl MountTable {
+    /// Save `data` as the whole of `path`. An existing file on a volume that keeps versions is replaced in place
+    /// ([`VfsBackend::replace_contents`]): same object, same attributes, its versions kept and the replaced contents added. A new
+    /// file, or a volume without that, goes by [`put_file_atomic`](Self::put_file_atomic). A failure leaves the old file.
+    /// Everything here is asked as `principal`: a person's save passes the person (`fs::pathauth::Actor::save_file`).
+    pub fn save_file(&self, path: &str, data: &[u8], principal: &str) -> Result<(), VfsError> {
+        if self.stat(path).is_ok_and(|s| s.kind == NodeKind::File) {
+            let (b, rel) = self.resolve(path)?;
+            self.machine_store_wall(b, rel, principal)?;
+            match crate::fs::ns_bump(b.replace_contents(rel, data, principal)) {
+                Err(VfsError::Unsupported) => {}
+                r => return r,
+            }
+        }
+        self.put_file_atomic(path, data, principal).map(|_| ())
+    }
 }

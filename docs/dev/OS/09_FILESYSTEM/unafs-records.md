@@ -451,7 +451,8 @@ versions, the sum of `kept` the volume's version cost.
 
 **Rules** (`unafs::fs::versions`, policy on via `UnaFS::set_versioning`; the kernel's bound mount and
 `tools/unafs` set it):
-* A version is made by `write_data` starting below the old size, by `truncate_data` shrinking, and by
+* A version is made by `write_data` starting below the old size, by `truncate_data` shrinking, by
+  `replace_data` with `keep_version` (of the whole replaced contents; whatever the versioning flag says), and by
   `restore_version` (of the current contents; their references MOVE to the version, the live file takes
   new references on the restored blocks — no data block is written). Appends make none. File inodes only.
 * Per file at most 8 (the oldest is dropped, its references released). Per volume: past 10 % of the
@@ -500,7 +501,8 @@ last block could refuse the delete that would empty it. The allocator keeps a RE
 
 * `refmap::reserve_for(block_count)` = 2 % of the volume, at least 64 and at most 4096 blocks, and never
   more than an eighth of a toy volume (under 512 blocks).
-* A DATA block (the bytes of a file, `write_data`: the only caller of `RefMap::allocate_data`) is refused
+* A DATA block (the bytes of a file: `write_data`, and the contents `replace_data` / `replace_fresh` write — the
+  callers of `RefMap::allocate_data`) is refused
   while the current view's free count is at or below the reserve. Every other allocation (inodes,
   directory records, the catalog and its B+trees, spill blocks, the reclaim queue, the snapshot index,
   the maps, a truncate's tail CoW) may spend the reserve to zero.
@@ -512,10 +514,108 @@ last block could refuse the delete that would empty it. The allocator keeps a RE
   own count. `tools/unafs stat` prints `volume blocks= free= reserve=`.
 
 A failed public mutation (`write_data`, `truncate_data`, `create_inode`, `mkdir`, `create_file`,
-`set_attribute`, `remove_attribute`, `set_times`, `unlink`, `rmdir`, `rename`) that changed a count or
+`set_attribute`, `remove_attribute`, `set_times`, `unlink`, `rmdir`, `rename`, `replace_data`, `replace_fresh`)
+that changed a count or
 took an inode id is unwound to the committed root (`txn_unwind`, the reload `create_files_batch`,
 `snapshot_create` and the commit already used), so no later commit persists half of it. A refusal that
 staged nothing (a missing name, a taken name) unwinds nothing. As with `create_files_batch`, with
-auto-commit off the unwind discards everything staged since the last commit. Proofs:
+auto-commit off the unwind discards everything staged since the last commit. UNAFSCONTRACT (LEDGER SR10245): the
+unwind also restores the ROCOMPAT word of the root the instance holds as committed (a version kept by the failed
+transaction no longer leaves its `versions` bit for the next unrelated commit); an unwind whose reload fails leaves the
+instance `Poisoned` (`UnaFS::standing`), and every public mutating entry point on it answers
+`FileSystemError::MustRemount` until a new mount (before SR10245 it answered `NoSpace` and a later unwind that read could
+clear it; SR10245 still left eight entry points answering `NoSpace` and `reclaim_drain` answering Ok, closed by
+UNAFSCONTRACT2, LEDGER SR10246, with `tests/contract_api.rs` deriving the public API from the source). A non-Settled
+instance's fallible reads first install a read view (a flush that answers Ok, then the committed root reloaded from the
+medium) or answer `MustRemount`. Proofs:
 `tests/reserve_logic.rs` (`failed_write_unwinds_to_committed_maps`,
 `full_volume_still_deletes_renames_truncates`).
+
+## The whole-file replace (UNAFSREPLACE, LEDGER SR10243; SAFE-SAVE-PLAN step S2)
+
+No record changes: the two verbs write only through the encoders above (§R6 inode, §R9 directory list, §R11 catalog,
+§R17 versions), so a volume they wrote reads on every build that reads v7 (`tools/unafs` built before them reads
+and fsck's such an image clean: `docs/dev/evidence/wave36-local/unafsreplace/`).
+
+* `UnaFS::replace_data(inode, data, keep_version)`: ONE transaction — the new contents written to fresh DATA blocks,
+  the old ones released in RAM, the inode rewritten (same id, same attributes, same names); never through
+  `write_data`'s chunking entry. `keep_version` keeps the replaced contents as one version (an empty file keeps none).
+* `UnaFS::replace_fresh(parent, name, attributes, data)`: ONE transaction — a new file inode with the attributes in
+  its first write, its contents, the index facts, the ONE directory record naming `name` rewritten to the new id, then
+  the old inode (if any) released exactly as `unlink` releases one (`release_inode`, shared with `unlink`).
+* The commit is the one root-slot write (§R12): a cut before it leaves the old tree, at or after it the new one (a
+  torn slot falls back to the old), under the device contract and S below. A failed write is answered, not assumed: a
+  failed write before the slot write is NotLanded (the old tree); a failed slot write is NotLanded (N2) or Unknown
+  (UNAFSCONTRACT3, LEDGER SR10250). Room: the old contents keep their blocks until the flip, so the
+  whole new contents need free data blocks; a full volume answers `NoSpace` with the committed tree unchanged (with
+  versioning on, after the oldest versions were dropped when they could make the room, each drop its own commit).
+* The answer (UNAFSCONTRACT, LEDGER SR10245) is `unafs::fs::Replaced<T>`, not a `Result` (`T` is `()` for
+  `replace_data`, the new inode id for `replace_fresh`):
+  * `Landed(T)`: autocommit on, the new tree is the committed root on the medium, durably — the root-slot write and the
+    flush after it returned Ok, or after a failed slot write (or a failed flush) a later flush returned Ok and the
+    read-back holds exactly this commit's tree: the active record and every block of the commit's identity (SR10246).
+  * `Staged(T)`: autocommit off — the replace is in the instance's open transaction (the caller's, or a split driver's);
+    nothing of it is on the medium until that transaction's commit lands (that commit call's own answer tells:
+    `commit_answer` / `stage_answer` / `flip_answer`; `last_commit` is removed by SR10246).
+  * `RunAgain`: split op on a full versioned volume — the OLDEST version on the volume was dropped instead and that drop
+    is what is staged; nothing of the replace; the driver lands the drop and runs the replace again. Never an id 0.
+  * `NotLanded { cause, unwound }`: the replace is not on the medium — no root-slot write was issued for it (N1), or
+    after a failed one a flush returned Ok and the slots hold the root before it (N2). `unwound = true`: the instance's open transaction was discarded to the committed
+    root; inside a caller's open transaction that is the caller's whole transaction. `unwound = false`: a refusal that
+    staged nothing.
+  * `Unknown { cause, doubt }`: the replace's root-slot write was issued and failed (or its flush did) and the medium
+    could not be settled; it holds the old tree or the new. The instance is `Unknown` (`UnaFS::standing`) and refuses
+    every change (`MustRemount`); `Doubt::resolve(device)` (or `UnaFS::resolve_doubt(&doubt)`, through the instance's
+    device) flushes, reads the root slots (`root::read_active`) and the commit's identity, and answers `Landed`,
+    `NotLanded`, or `Unknown`. UNAFSCONTRACT3 (SR10250): the identity is the SHA-256 of every written tree block (RAM
+    only); under the device contract, and with nothing writing the volume outside the crate's commits, a resolve
+    (early or late) answers `Unknown` or the truth, and a false `Landed` would need a SHA-256 collision.
+  * Whose doubt (UNAFSCONTRACT3, SR10250): a `Doubt` reaches a caller only inside the answer that carried it
+    (`Replaced::Unknown`, `CommitFate::Unknown`); `UnaFS::doubt()` and `UnaFS::resolve()` are removed, because the
+    instance's pending doubt can belong to a commit that was not the caller's (the v6 -> v7 migration's second commit,
+    a version drop, `snapshot_drop`'s drain). The answer is final; resolve only the doubt the answer carried;
+    `UnaFS::standing` decides only whether the instance may be used again.
+* THE DEVICE CONTRACT (UNAFSCONTRACT3, LEDGER SR10250, replacing SR10246's W, F, E, R; stated on `BlockDevice` and
+  `Doubt`): W a write that returned Ok is what later reads of that block return until it is written again, durable
+  only after a flush that returned Ok; F a flush returns Ok only when every earlier write is settled on the medium
+  (each Ok write on it, each errored write on it in some form or never); R a read returns the medium or the bytes of a
+  not-yet-flushed Ok write, an error never other bytes. Every answer about the medium holds only under it. E is dropped:
+  every answer is decided after a flush that returned Ok, so F carries it, and E forbade a write that errored after
+  reaching the medium with the device up, which the crate answers correctly. Crash consistency also assumes S: each
+  512 B sector a write covers lands whole or not at all.
+  UNAFSCONTRACT4 (LEDGER SR10258): S binds only a POWER CUT (no call returns an error for it); a write that returns an
+  error may leave any bytes. After a failed root-slot write or block-0 rewrite the crate reads the block back and puts
+  the old bytes back; when it cannot show the old or the new bytes the answer carries `FileSystemError::VolumeAtRisk`
+  (the volume may not mount until repaired; `Doubt::at_risk`), never Landed. A doubt is bound to the medium: block 0
+  as a mount reads it, and NotLanded (like Landed) needs the commit's own blocks to read back; else Unknown with
+  `Doubt::why`. A refcount-map read fault belongs to the call that met it (`Storage(Io)`, never `NoSpace`). No on-disk
+  change.
+* The Result ops (corrected by UNAFSCONTRACT3, LEDGER SR10250; SR10246's "any other Err = no commit carrying them
+  landed" was false for `snapshot_drop`), read with `CommitStats::commits` taken before the call:
+  * Single-commit ops (all but the four below): `Ok` = the commit carrying the change landed; `Err` with cause
+    `MustRemount`, or with standing Settled or Poisoned = it did not land; `Err` with standing Unknown and a cause that
+    is not `MustRemount` = that commit is in doubt and no answer carries its doubt ("may or may not"); `commits` moved
+    across an `Err` = only version-drop commits landed. For an answer with a resolvable doubt: autocommit off, then
+    `commit_answer` (valid for the ops that defer their one commit; the list is on `UnaFS::commit_answer`).
+  * `snapshot_drop` (enqueue commit carrying the drop, then drain commit): `Ok` = both landed; `Err` with `commits`
+    moved = the drop is on the medium; `Err`, unmoved, standing Unknown, cause not `MustRemount` = the enqueue commit is
+    in doubt; any other `Err` = the snapshot is still on the medium.
+  * `grow`, `fsck(true)`, `recover`: `Err` with `commits` moved = a commit of theirs landed (a new mount and the op
+    again finish it); `Err`, unmoved, standing Unknown, cause not `MustRemount` = their first commit is in doubt; any
+    other `Err` = none landed.
+  * `reclaim_enqueue` is one commit (measured). On v6 every commit is the migration's two, the first carrying
+    everything. `CommitStats::slot_writes_issued` counts every root-slot write before it is called.
+* `keep_version` on `replace_data`: one version of the replaced contents, subject to the volume bound below — the bound
+  drops the oldest versions ANYWHERE first, so a save can drop other files' oldest versions, and a kept version larger
+  than the bound by itself is dropped at once. On a full volume with versioning on, `nospace_room` drops the oldest
+  versions anywhere (each its own commit under autocommit, landed and kept whatever the replace answers).
+* `replace_fresh`: needs room for one block more than `replace_data` at the threshold (the new inode block); large
+  attributes are metadata and may spend the metadata reserve; the file gets a new creation time and exactly the
+  attributes passed (none of the old inode's rows); the old id is invalidated (`NotFound`). Events (std builds) only
+  on `Landed`: `Unlinked:<name>` on the old id, then `Replaced:<name>` on the new.
+* A refcount-map leaf that cannot be READ inside `nospace_room` is an I/O error, never `NoSpace` (SR10245 D6): a failed
+  read no longer drops a version.
+
+Proof: `unaos/libs/fs/unafs/tests/replace_logic.rs` — for each verb and a spread of sizes (empty, one block, several,
+over the 4 MiB chunk threshold; growing, shrinking, equal), under autocommit and the kernel's split path, every write
+k of the op failed five ways (refused, landed-then-error, cut before, cut after, torn), each remounted and checked.

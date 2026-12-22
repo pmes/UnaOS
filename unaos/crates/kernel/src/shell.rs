@@ -577,16 +577,14 @@ fn fs_touch(console: &mut Console, arg: &str) {
 /// JD6 `write`: create-or-REPLACE the file at `path` with exactly `data`. A directory target is
 /// refused (`-EISDIR`).
 ///
-/// Replace is unlink-then-create, not truncate-to-0: the native backend has no in-place shrink
-/// primitive (a native `truncate` to 0 on a non-empty file is `Unsupported` BY DESIGN, because
-/// shrink-by-recreate would drop the per-object ACL), so unlink+create is the one shape that works
-/// on both volumes. Said here rather than discovered later.
+/// Replace is [`MountTable::save_file`](crate::fs::vfs::MountTable::save_file): in place on UnaFS (the object, its ACL and its
+/// kept versions stay), `.new` + swap on a volume that cannot (FAT). A failure leaves the old file.
 fn fs_write(console: &mut Console, arg: &str, data: &[u8]) {
     let Some((mt, path)) = vfs_write_open(console, "write", arg) else { return };
     if vfs_is_dir(&mt, &path) {
         return console.println(&alloc::format!("write: {}: is a directory (-EISDIR)", path));
     }
-    match mt.put_file(&path, data) { // VFSPUTSWEEP (B983): unlink + create + every byte
+    match mt.save_file(&path, data).map(|_| data.len()) { // UNAFSPERMIT (SR10262, L4): in place on UnaFS, the file's versions kept
         Ok(0) => vfs_say(console, &alloc::format!("wrote 0 bytes to {}", path)),
         Ok(n) => vfs_say(console, &alloc::format!("wrote {} bytes to {} ({} bytes)", n, path, n)),
         Err(e) => vfs_fail(console, "write", &path, e),
@@ -621,14 +619,24 @@ fn fs_append(console: &mut Console, arg: &str, data: &[u8]) {
     }
 }
 
+/// UNLINKRING-SAVE (SR10262): what an unlink took with the file, as `rm` says it.
+fn earlier(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => String::from(" and its 1 earlier version"),
+        n => alloc::format!(" and its {} earlier versions", n),
+    }
+}
+
 /// JD6 `rm`: delete a FILE. A directory is `-EISDIR` (use `rmdir`, or `rm -r`); an absent name is
 /// `-ENOENT` EXCEPT under `force` (JD14 `-f`), which is quiet the way POSIX `rm -f` is. A
 /// wrong-usage `-EISDIR` is still shown under `-f`, exactly as POSIX `rm -f DIR` still complains.
 pub(crate) fn fs_rm(console: &mut Console, arg: &str, force: bool) { // TRASHRM (B692): pub(crate) so `tests trash` drives `rm -P`'s body
     use crate::fs::vfs::VfsError;
     let Some((mt, path)) = vfs_write_open(console, "rm", arg) else { return };
+    let n = mt.version_count(&path);
     match mt.unlink(&path) {
-        Ok(()) => vfs_say(console, &alloc::format!("removed {}", path)),
+        Ok(()) => vfs_say(console, &alloc::format!("removed {}{}", path, earlier(n))),
         Err(VfsError::NoSuchPath) => {
             if !force {
                 console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("rm: {}: not found (-ENOENT)", path));
@@ -750,9 +758,7 @@ fn fs_cp(console: &mut Console, src: &str, dst: &str, force: bool) {
                 return console.println(&alloc::format!(
                     "cp: {}: file exists (-EEXIST); use cp -f to overwrite", dpath));
             }
-            if let Err(e) = mt.unlink(&dpath) {
-                return vfs_fail(console, "cp", &dpath, e);
-            }
+            return cp_over(console, &mt, &spath, &dpath, st.size);
         }
         Err(VfsError::NoSuchPath) => {}
         Err(e) => return vfs_fail(console, "cp", &dpath, e),
@@ -762,8 +768,32 @@ fn fs_cp(console: &mut Console, src: &str, dst: &str, force: bool) {
     }
     match vfs_copy_bytes(&mt, &spath, &dpath, st.size) {
         Ok(n) => vfs_say(console, &alloc::format!("copied {} -> {} ({} bytes)", spath, dpath, n)),
-        Err(msg) => console.println(&alloc::format!("cp: {}", msg)),
+        Err(msg) => {
+            let _ = mt.unlink(&dpath); // UNAFSPERMIT (SR10262, L1): the name did not exist; no half copy stays under it
+            console.println(&alloc::format!("cp: {}", msg));
+        }
     }
+}
+
+/// UNAFSPERMIT (SR10262, L1): `cp -f` over the existing file `dpath`. The copy is made beside it and swapped in only when it is
+/// whole, so a volume that fills half way (or a source that ends early) leaves the old file.
+fn cp_over(console: &mut Console, mt: &Actor, spath: &str, dpath: &str, size: u64) {
+    let out = match mt.stream_begin(dpath) {
+        Ok(o) => o,
+        Err(e) => return vfs_fail(console, "cp", dpath, e),
+    };
+    let short = match vfs_copy_bytes(mt, spath, &out.tmp, size) {
+        Ok(n) if n == size => {
+            return match mt.stream_finish(&out, crate::fs::vfs::Keep::Person) {
+                Ok(()) => vfs_say(console, &alloc::format!("copied {} -> {} ({} bytes)", spath, dpath, n)),
+                Err(e) => vfs_fail(console, "cp", dpath, e),
+            };
+        }
+        Ok(n) => alloc::format!("{}: only {} of {} bytes copied", spath, n, size),
+        Err(msg) => msg,
+    };
+    let _ = mt.stream_abandon(&out);
+    console.println(&alloc::format!("cp: {}; {} is unchanged", short, dpath));
 }
 
 /// VFSROUTE: the write gate asked about an already-resolved path (the multi-path verbs `cp`/`mv`
@@ -911,9 +941,11 @@ fn rm_tree(
         .map_err(|e| alloc::format!("{}: {}", dir, vfs_err(e)))?;
     for r in rows.iter().filter(|r| matches!(r.kind, NodeKind::File)) {
         let child = vfs_join(dir, &r.name);
+        let n = mt.version_count(&child);
         mt.unlink(&child)
             .map_err(|e| alloc::format!("{}: {}", child, vfs_err(e)))?;
         stats.files += 1;
+        stats.versions += n;
     }
     for r in rows.iter().filter(|r| matches!(r.kind, NodeKind::Dir)) {
         let child = vfs_join(dir, &r.name);
@@ -945,18 +977,19 @@ fn fs_rm_recursive(console: &mut Console, arg: &str, force: bool) {
         Err(e) => return vfs_fail(console, "rm", &path, e),
     };
     if matches!(st.kind, NodeKind::File) {
+        let n = mt.version_count(&path);
         return match mt.unlink(&path) {
-            Ok(()) => vfs_say(console, &alloc::format!("removed {}", path)),
+            Ok(()) => vfs_say(console, &alloc::format!("removed {}{}", path, earlier(n))),
             Err(e) => vfs_fail(console, "rm", &path, e),
         };
     }
-    let mut stats = RmStats { dirs: 0, files: 0 };
+    let mut stats = RmStats { dirs: 0, files: 0, versions: 0 };
     match rm_tree(&mt, &path, 1, &mut stats) {
         Ok(()) => match mt.remove_dir(&path) {
             Ok(()) => {
                 stats.dirs += 1;
                 vfs_say(console, &alloc::format!(
-                    "removed {} ({} file(s), {} dir(s))", path, stats.files, stats.dirs));
+                    "removed {} ({} file(s), {} dir(s)){}", path, stats.files, stats.dirs, earlier(stats.versions)));
             }
             Err(e) => {
                 vfs_fail(console, "rm", &path, e);
@@ -1049,6 +1082,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
     // passed, so `dpath` resolves to the SAME medium as `spath` and would answer the same veto —
     // `FatBackend::write_veto` is a pure function of the `BlockSource`, and the source is one of the
     // terms `volume_id` mixes, so equal identity implies equal veto.)
+    let mut over = None; // UNLINKRING-SAVE (SR10262): the answer of the one-step move over a file
     if !dpath.eq_ignore_ascii_case(&spath) {
         match mt.stat(&dpath) {
             Ok(d) => {
@@ -1056,13 +1090,21 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
                     return console.println(&alloc::format!(
                         "mv: {}: file exists (-EEXIST); use mv -f to overwrite", dpath));
                 }
+                // UNLINKRING-SAVE (SR10262): a file over a file is one step on UnaFS, and the moved file inherits the versions.
+                if matches!((src_st.kind, d.kind), (NodeKind::File, NodeKind::File)) {
+                    over = match mt.rename_over(&spath, &dpath, crate::fs::vfs::Keep::Person) {
+                        Err(VfsError::Unsupported) => None,
+                        r => Some(r),
+                    };
+                }
                 // `-f`: remove the existing destination first, then relink into the freed name.
                 // A DIRECTORY destination is tree-replaced (JD15), which is only possible on a
                 // volume whose backend implements `remove_dir` — one that does not says so.
                 let removed = match d.kind {
+                    _ if over.is_some() => Ok(()),
                     NodeKind::File => mt.unlink(&dpath),
                     NodeKind::Dir => {
-                        let mut st = RmStats { dirs: 0, files: 0 };
+                        let mut st = RmStats { dirs: 0, files: 0, versions: 0 };
                         match rm_tree(&mt, &dpath, 1, &mut st) {
                             Ok(()) => mt.remove_dir(&dpath),
                             Err(msg) => {
@@ -1082,7 +1124,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
         }
     }
     let lfn_before = crate::fs::fat::sector_write_count(); // LFNMV2 M1/M2
-    let lfn_r = mt.rename(&spath, &dpath);
+    let lfn_r = over.unwrap_or_else(|| mt.rename(&spath, &dpath));
     if crate::fs::fat::is_long_name(dpath.rsplit('/').next().unwrap_or("")) {
         // LFNMV2 M1: always on, no `witness` gate — the operator's own `mv` prints what reached the device.
         serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", spath, dpath, lfn_r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(lfn_before));
@@ -1826,6 +1868,8 @@ const CP_MAX_DEPTH: u32 = 32;
 /// JD13: a running tally of a `rm -r` for the summary / partial-failure report (the delete twin of
 /// `CpStats`, no byte count — a delete moves no data).
 struct RmStats {
+    /// Earlier versions that went with the files.
+    versions: usize,
     dirs: u32,
     files: u32,
 }
@@ -9229,4 +9273,147 @@ fn fatverb_worker(_: usize) {
 pub(crate) fn glasswit_cat(arg: &str) -> Result<Vec<u8>, String> {
     let (a, path) = vfs_read_target("cat", arg)?;
     a.read(&path, 0, 16).map_err(|e| alloc::format!("cat: {}: {}", path, vfs_err(e)))
+}
+
+// UNAFSPERMIT (SR10262, review L1) — TAIL-APPENDED. `tests fullkeep`: on the UnaFS root filled to a few blocks, `cp -f` over an
+// existing file (the shell verb itself) and a streamed replace that runs out of room ([`crate::fs::vfs::StreamOut`], the file half
+// of the export and the shot mask; no encoder here) leave the old file whole and no `.new` behind. The control runs the ORDER THEY
+// HAD (the old file unlinked first, then streamed) on the same full volume: it must LOSE the old file, or the scene shows nothing.
+// `:: FULLKEEP: free=<blocks> cp=ok stream=ok nospace=ok oldorder=lost -> PASS|FAIL|SKIP ::` (SKIP: a root that is not UnaFS, or one
+// with more room than a fixture should fill).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn fullkeep_selftest() {
+    use crate::fs::vfs::{StreamOut, VfsError};
+    const FILL_MAX: u64 = 8192; // 32 MiB
+    const K: &str = crate::fs::vfs::KERNEL_PRINCIPAL;
+    const BLK: usize = ::unafs::BLOCK_SIZE as usize;
+    let mt = vfs_mount_table();
+    let free = || crate::fs::unafs::with_unafs(|fs| fs.free_blocks()).unwrap_or(u64::MAX);
+    let skip = |why: &str| serial_println!(":: FULLKEEP: free=- cp=- stream=- nospace=- oldorder=- -> SKIP reason={} ::", why);
+    if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+        return skip("root-not-unafs");
+    }
+    if free() > FILL_MAX {
+        return skip("root-too-large-to-fill");
+    }
+    let (src, dst, out, old, fill) = ("/FK-SRC.BIN", "/FK-DST.BIN", "/FK-OUT.BIN", "/FK-OLD.BIN", "/FK-FILL.BIN");
+    let was: &[u8] = b"the file that was there";
+    let mine = [src, dst, out, old, fill, "/FK-DST.BIN.new", "/FK-OUT.BIN.new"];
+    if !mine.iter().all(|p| matches!(mt.stat(p), Err(VfsError::NoSuchPath))) {
+        return skip("name-exists");
+    }
+    let clean = || {
+        for p in mine {
+            let _ = mt.unlink(p, K);
+        }
+    };
+    let body = alloc::vec![0x5au8; 40 * BLK];
+    let mut laid = mt.put_file(src, &body, K).is_ok() && [dst, out, old].iter().all(|p| mt.put_file(p, was, K).is_ok());
+    laid = laid && mt.put_file(fill, &[], K).is_ok();
+    // Appends keep no version, so the filler costs exactly its bytes; 12 blocks stay free, less than the 40 a copy needs.
+    let mut at = 0u64;
+    while laid && free() > 12 {
+        let n = (free() - 12).min(16) as usize;
+        match mt.write_all_at(fill, at, &body[..n * BLK], K) {
+            Ok(w) => at += w as u64,
+            Err(_) => break,
+        }
+    }
+    let left = free();
+    let kept = |p: &str, tmp: &str| mt.read(p, 0, 64).is_ok_and(|d| d == was) && matches!(mt.stat(tmp), Err(VfsError::NoSuchPath));
+    let mut console = Console::new();
+    fs_cp(&mut console, src, dst, true);
+    let cp = kept(dst, "/FK-DST.BIN.new");
+    let mut full = false;
+    let mut stream = false;
+    if let Ok(o) = StreamOut::begin(&mt, out, K) {
+        full = matches!(mt.write_all_at(&o.tmp, 0, &body, K), Err(VfsError::Backend(w)) if w == crate::fs::unafs::diskfull::NOSPACE);
+        o.abandon(&mt, K);
+        stream = kept(out, "/FK-OUT.BIN.new");
+    }
+    // The control: the order before this arc's fix.
+    let refused = mt.put_file(old, &[], K).is_ok() && mt.write_all_at(old, 0, &body, K).is_err();
+    let _ = mt.unlink(old, K);
+    let lost = refused && mt.stat(old).is_err();
+    clean();
+    let ok = |b: bool| if b { "ok" } else { "FAIL" };
+    let pass = laid && left <= 12 && cp && stream && full && lost;
+    serial_println!(
+        ":: FULLKEEP: free={} cp={} stream={} nospace={} oldorder={} -> {} ::",
+        left, ok(cp), ok(stream), ok(full), if lost { "lost" } else { "KEPT" }, if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+// UNLINKRING-SAVE (SR10262) — TAIL-APPENDED. `tests renameover`: a file with three versions is replaced by each swap a person's
+// save can take, and every one adds one: `mv -f` and `cp -f` (the shell verbs themselves), then `put_file_atomic`. A system
+// store (`put_store_atomic`) adds none and loses none. The control is the swap they had, unlink then rename: it must lose them
+// all. `owner`: the replaced file's owner and grants stay on the name exactly, also when the file moved in has an owner and
+// grants of its own (review N4): the person moves their own file over alice's, which they may write. `deny`: somebody who may not
+// read alice's file, and somebody who may only read it, cannot replace it. `take`: bob may write both files, and still cannot
+// move the person's file over alice's name, which would make it hers. After each refusal both files are as they were.
+// `:: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok deny=ok take=ok oldswap=0 -> PASS|FAIL|SKIP ::`
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn renameover_selftest() {
+    use crate::fs::vfs::AttrValue;
+    const K: &str = crate::fs::vfs::KERNEL_PRINCIPAL;
+    let mt = vfs_mount_table();
+    if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+        serial_println!(":: RENAMEOVER: before=- mv=- cp=- atomic=- store=- newest=- owner=- deny=- take=- oldswap=- -> SKIP reason=root-not-unafs ::");
+        return;
+    }
+    let (doc, new) = ("/RO-DOC.TXT", "/RO-NEW.TXT");
+    let mine = [doc, new, "/RO-DOC.TXT.new"];
+    if !mine.iter().all(|p| matches!(mt.stat(p), Err(crate::fs::vfs::VfsError::NoSuchPath))) {
+        serial_println!(":: RENAMEOVER: before=- mv=- cp=- atomic=- store=- newest=- owner=- deny=- take=- oldswap=- -> SKIP reason=name-exists ::");
+        return;
+    }
+    let clean = || {
+        for p in mine {
+            let _ = mt.unlink(p, K);
+        }
+    };
+    let count = || crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::versions_on(fs, doc).map(|v| v.len())).ok().and_then(|r| r.ok()).map_or(-1, |n| n as i64);
+    let newest = |want: &[u8]| crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::read_version_on(fs, doc, 0)).is_ok_and(|r| r.is_ok_and(|d| d == want));
+    let holds = |want: &[u8]| mt.read(doc, 0, 64).is_ok_and(|d| d == want);
+    let me = crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from("erin"));
+    let row = |p: &str, k: &str, v: &str| mt.set_attr(p, k, AttrValue::Str(String::from(v)), K).is_ok();
+    let has = |k: &str, v: &str| matches!(mt.get_attr(doc, k, K), Ok(AttrValue::Str(s)) if s == v);
+    let mine = alloc::format!("grants:{}", me);
+    let owned = || has("owner", "alice") && has(&mine, "rw") && has("grants:bob", "rw") && has("grants:reader", "r") && mt.get_attr(doc, "grants:carol", K).is_err();
+    let mut laid = mt.put_file(doc, b"one\n", K).is_ok() && row(doc, "owner", "alice") && row(doc, &mine, "rw") && row(doc, "grants:bob", "rw") && row(doc, "grants:reader", "r");
+    for b in [&b"two\n"[..], b"three\n", b"four\n"] {
+        laid = laid && mt.save_file(doc, b, K).is_ok();
+    }
+    let before = count();
+    let mut console = Console::new();
+    laid = laid && mt.put_file(new, b"moved\n", K).is_ok();
+    let refused = |who: &str| matches!(mt.rename_over(new, doc, K, who, crate::fs::vfs::Keep::Person), Err(crate::fs::vfs::VfsError::Denied))
+        && count() == before && holds(b"four\n") && owned() && mt.read(new, 0, 64).is_ok_and(|d| d == b"moved\n");
+    let deny = refused("mallory") && refused("reader");
+    laid = laid && row(new, "owner", &me) && row(new, "grants:carol", "r") && row(new, "grants:bob", "rw");
+    let take = refused("bob") && matches!(mt.get_attr(new, "owner", K), Ok(AttrValue::Str(s)) if s == me);
+    fs_mv(&mut console, new, doc, true);
+    let mv = count();
+    let (mut seen, mut own) = (holds(b"moved\n") && newest(b"four\n") && mt.stat(new).is_err(), owned());
+    laid = laid && mt.put_file(new, b"copied\n", K).is_ok();
+    fs_cp(&mut console, new, doc, true);
+    let cp = count();
+    seen = seen && holds(b"copied\n") && newest(b"moved\n");
+    own = own && owned();
+    laid = laid && mt.put_file_atomic(doc, b"swapped\n", K).is_ok();
+    let atomic = count();
+    seen = seen && holds(b"swapped\n") && newest(b"copied\n");
+    laid = laid && mt.put_store_atomic(doc, b"stored\n", K).is_ok();
+    let store = count();
+    seen = seen && holds(b"stored\n") && newest(b"copied\n");
+    own = own && owned();
+    laid = laid && mt.put_file(new, b"old way\n", K).is_ok() && mt.unlink(doc, K).is_ok() && mt.rename(new, doc, K).is_ok();
+    let oldswap = count();
+    clean();
+    let ok = |b: bool| if b { "ok" } else { "FAIL" };
+    let pass = laid && seen && own && deny && take && (before, mv, cp, atomic, store, oldswap) == (3, 4, 5, 6, 6, 0);
+    serial_println!(
+        ":: RENAMEOVER: before={} mv={} cp={} atomic={} store={} newest={} owner={} deny={} take={} oldswap={} -> {} ::{}",
+        before, mv, cp, atomic, store, ok(seen), ok(own), ok(deny), ok(take), oldswap, if pass { "PASS" } else { "FAIL" }, if laid { "" } else { " (a step refused)" }
+    );
 }

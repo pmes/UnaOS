@@ -1175,13 +1175,48 @@ impl Actor {
         self.mt().put_file(path, data, self.hand(path))
     }
 
+    /// The principal of a step that changes two names: the kernel's hand needs a yes for both.
+    fn hand_of(&self, a: &str, b: &str) -> &str {
+        let (x, y) = (self.hand(a), self.hand(b));
+        if x == y { x } else { &self.who }
+    }
+
+    /// Review R5 (SR10298): the swap also makes and removes `<path>.new`.
+    fn swap_hand(&self, path: &str) -> &str {
+        self.hand_of(path, &alloc::format!("{}.new", path))
+    }
+
     pub fn put_file_atomic(&self, path: &str, data: &[u8]) -> Result<bool, VfsError> {
         self.live(path)?;
-        // Review R5 (SR10298): the swap also makes and removes `<path>.new`; the kernel's hand needs a yes for both names.
-        let new = alloc::format!("{}.new", path);
-        let (a, b) = (self.hand(path), self.hand(&new));
-        let hand = if a == b { a } else { &self.who };
-        self.mt().put_file_atomic(path, data, hand)
+        self.mt().put_file_atomic(path, data, self.swap_hand(path))
+    }
+
+    /// UNAFSPERMIT (SR10262): a person's save (`MountTable::save_file`): in place where the volume keeps versions.
+    pub fn save_file(&self, path: &str, data: &[u8]) -> Result<(), VfsError> {
+        self.live(path)?;
+        self.mt().save_file(path, data, self.swap_hand(path))
+    }
+
+    /// UNLINKRING-SAVE (SR10262): a whole file made again on request, no earlier version kept (`MountTable::put_store_atomic`).
+    pub fn put_store_atomic(&self, path: &str, data: &[u8]) -> Result<bool, VfsError> {
+        self.live(path)?;
+        self.mt().put_store_atomic(path, data, self.swap_hand(path))
+    }
+
+    /// A file streamed beside the one it will replace ([`crate::fs::vfs::StreamOut`]); its bytes go to `tmp`.
+    pub fn stream_begin(&self, path: &str) -> Result<crate::fs::vfs::StreamOut, VfsError> {
+        self.live(path)?;
+        crate::fs::vfs::StreamOut::begin(self.mt(), path, self.swap_hand(path))
+    }
+
+    pub fn stream_finish(&self, out: &crate::fs::vfs::StreamOut, keep: crate::fs::vfs::Keep) -> Result<(), VfsError> {
+        self.live(&out.path)?;
+        out.finish(self.mt(), self.swap_hand(&out.path), keep)
+    }
+
+    /// The partial is gone (`false`: it could not be removed, or the session is over).
+    pub fn stream_abandon(&self, out: &crate::fs::vfs::StreamOut) -> bool {
+        self.live(&out.path).is_ok() && out.abandon(self.mt(), self.swap_hand(&out.path))
     }
 
     pub fn truncate(&self, path: &str, size: u64) -> Result<(), VfsError> {
@@ -1201,8 +1236,15 @@ impl Actor {
 
     pub fn rename(&self, from: &str, to: &str) -> Result<(), VfsError> {
         self.live(from)?;
-        let who = if self.hand(from) == self.hand(to) { self.hand(to) } else { &self.who };
-        self.mt().rename(from, to, who).map_err(|e| self.hide(from, e))
+        self.mt().rename(from, to, self.hand_of(from, to)).map_err(|e| self.hide(from, e))
+    }
+
+    /// UNLINKRING-SAVE (SR10262): a file onto a name that may hold one (`MountTable::rename_over`). `Unsupported`: the volume has
+    /// no such step, nothing changed.
+    pub fn rename_over(&self, from: &str, to: &str, keep: crate::fs::vfs::Keep) -> Result<(), VfsError> {
+        self.live(from)?;
+        let who = self.hand_of(from, to);
+        self.mt().rename_over(from, to, who, who, keep).map_err(|e| self.hide(from, e))
     }
 
     pub fn set_attr(&self, path: &str, key: &str, v: crate::fs::vfs::AttrValue) -> Result<(), VfsError> {
@@ -1239,6 +1281,11 @@ impl Actor {
         return crate::fs::unafs::versions_as(self.mt(), path, &self.who).map_err(|e| self.hide(path, e));
         #[allow(unreachable_code)]
         Err(VfsError::Unsupported)
+    }
+
+    /// How many earlier versions go with the file at `path` (0: none, or not this principal's to see).
+    pub fn version_count(&self, path: &str) -> usize {
+        self.versions(path).map_or(0, |v| v.len())
     }
 
     /// The whole contents of the version stamped `seq`.

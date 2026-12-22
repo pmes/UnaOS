@@ -97,7 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let device = FileDevice::open(&img)?;
     let mut fs = FileSystem::format(device, image_mb).map_err(|e| format!("format: {e:?}"))?;
     println!("format:            {:8.1} ms", ms(t.elapsed()));
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     // ---------------------------------------------------------------------
     // (a) object-store shape — many small content-addressed blobs

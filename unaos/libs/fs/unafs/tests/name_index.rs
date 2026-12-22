@@ -30,7 +30,7 @@ fn kat_name_keys_and_match() {
 #[test]
 fn kat_prefix_case_rename_unlink_rmdir() {
     let mut fs = fresh();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     assert!(fs.name_index_ready().unwrap());
     let docs = fs.mkdir(root, "Docs".to_string()).unwrap();
     fs.create_file(docs, "Report-2026.TXT".to_string()).unwrap();
@@ -59,7 +59,7 @@ fn kat_prefix_case_rename_unlink_rmdir() {
 #[test]
 fn kat_batch_create_is_indexed() {
     let mut fs = fresh();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let files = ["alpha.wav", "Beta.flac", "gamma_alpha.ogg"]
         .iter()
         .map(|n| BatchFile { name: n.to_string(), data: vec![1, 2, 3], attributes: Default::default() })
@@ -75,7 +75,7 @@ fn kat_batch_create_is_indexed() {
 #[test]
 fn kat_unmarked_volume_builds_in_chunks_then_answers() {
     let mut fs = fresh();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let d = fs.mkdir(root, "music".to_string()).unwrap();
     for i in 0..40 {
         fs.create_file(d, format!("track_{i:02}.mp3")).unwrap();
@@ -107,7 +107,7 @@ fn kat_unmarked_volume_builds_in_chunks_then_answers() {
 #[test]
 fn kat_fsck_sees_a_broken_index_and_reindex_heals() {
     let mut fs = fresh();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     fs.create_file(root, "one.txt".to_string()).unwrap();
     fs.create_file(root, "two.txt".to_string()).unwrap();
     fs.name_index_drop().unwrap();

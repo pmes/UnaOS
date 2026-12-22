@@ -1,0 +1,64 @@
+# UNAFSCONTRACT2 (SR10246) mutations — each applied by scratch/unafscontract2/mm2.py to the working tree, the five contract binaries run in release (replace_logic, replace_review, replace_review2, contract_api, replace_cache; --no-fail-fast), the files restored from a copy and compared byte-equal (cmp=1)
+
+BASE restored cmp=1 rc=0
+MA restored cmp=1 rc=101
+MA2 restored cmp=1 rc=101
+MB restored cmp=1 rc=101
+MC restored cmp=1 rc=101
+MD restored cmp=1 rc=101
+ME restored cmp=1 rc=101
+MF restored cmp=1 rc=101
+
+== BASE: 0 of 60 tests red
+== MA: 3 of 60 tests red
+   r5_a_failed_flush_on_a_write_back_device_is_never_landed_by_the_cache
+   replace_verbs_write_back_every_write_and_flush
+   result_ops_write_through_and_write_back_every_write_and_flush
+== MA2: 4 of 60 tests red
+   r4_a_write_that_lands_after_its_error_under_the_device_contract
+   r5_a_failed_flush_on_a_write_back_device_is_never_landed_by_the_cache
+   replace_verbs_write_back_every_write_and_flush
+   result_ops_write_through_and_write_back_every_write_and_flush
+== MB: 2 of 60 tests red
+   r2_resolve_late_after_another_same_shape_commit_is_unknown
+   r2b_resolve_late_after_another_save_of_the_same_file_is_unknown
+== MC: 3 of 60 tests red
+   every_read_on_a_non_settled_instance_answers_the_committed_tree
+   r7_reads_on_a_non_settled_instance_show_only_the_committed_tree
+   r7b_an_unwind_on_a_non_settled_instance_drops_the_read_view
+== MD: 2 of 60 tests red
+   every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io
+   r8_every_mutation_on_a_poisoned_instance_answers_mustremount_and_writes_nothing
+== ME: 1 of 60 tests red
+   r9_commits_count_every_landed_commit_and_issued_counts_every_slot_write
+== MF: 2 of 60 tests red
+   r15_a_valid_record_that_is_neither_old_nor_new_is_unknown
+   r3_resolve_after_a_draining_mount_never_answers_a_wrong_side
+
+First panic line per mutation:
+MA: assertion `left == right` failed: data 1blk->3blk Auto wb=true Flush(1, false): Landed but the medium holds the old tree
+MA2: assertion `left == right` failed: data 1blk->3blk Auto wb=true Write(10, ErrAfter): Landed but the medium holds the old tree
+MB: a late resolve must not answer Landed: a.txt holds the OLD bytes
+MC: [
+MD: [
+ME: assertion `left == right` failed
+MF: a third valid record must be Unknown: NotLanded { cause: Storage(Io("misdirected")), unwound: true }
+
+The mutations (mm2.py):
+if which == "MA":   # Landed on a failed flush (commit_flip ignores its flush error)
+    rep(F, "        self.device.flush()?;\n        self.armed = None;", "        let _ = self.device.flush(); // MUTATION MA\n        self.armed = None;")
+elif which == "MA2":  # resolve reads back without its flush
+    rep(F, "        if device.flush().is_err() {\n            return Landing::Unknown(self.clone());", "        if false && device.flush().is_err() { // MUTATION MA2\n            return Landing::Unknown(self.clone());")
+elif which == "MB":   # resolve compares only the root record fields
+    rep(F, "                if self.ident_matches(device) {", "                if true || self.ident_matches(device) { // MUTATION MB")
+elif which == "MC":   # reads allowed on a Poisoned instance (RAM, no read view)
+    rep(F, "        if self.standing == Standing::Settled || self.read_view {\n            return Ok(());", "        if self.standing == Standing::Settled || self.read_view || self.standing == Standing::Poisoned { // MUTATION MC\n            return Ok(());")
+elif which == "MD":   # one entry point left ungated
+    rep("unaos/libs/fs/unafs/src/nameindex.rs", "    pub fn name_index_mark(&mut self) -> Result<(), FileSystemError> {\n        self.write_gate()?;", "    pub fn name_index_mark(&mut self) -> Result<(), FileSystemError> {\n        // MUTATION MD self.write_gate()?;")
+elif which == "ME":   # the issued counter incremented after the slot write returned Ok
+    rep(F, "        self.stats.slot_writes_issued += 1;\n        // 5. The atomic point: ONE 512 B write to the INACTIVE slot.\n        crate::root::write_slot(&mut self.device, slot, &new_root)?;",
+        "        // 5. The atomic point: ONE 512 B write to the INACTIVE slot.\n        crate::root::write_slot(&mut self.device, slot, &new_root)?;\n        self.stats.slot_writes_issued += 1; // MUTATION ME")
+elif which == "MF":   # a valid record that is neither old nor new taken as NotLanded
+    rep(F, "            _ => Landing::Unknown(self.clone()),\n        }\n    }\n\n    /// Every identity block", "            Ok(Some(_)) => Landing::NotLanded, // MUTATION MF\n            _ => Landing::Unknown(self.clone()),\n        }\n    }\n\n    /// Every identity block")
+else:
+    raise SystemExit("unknown " + which)

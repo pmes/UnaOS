@@ -1,0 +1,7 @@
+2340c2340,2343
+<         let chunks = self.allocate_and_write_extents_as(data, true)?;
+---
+>         let (at, part) = self.chunk_span(inode_id, 0, data)?; // MUTATION M2: the replace's write through write_data's chunking entry
+>         let chunks = self.allocate_and_write_extents_as(part, true)?;
+>         self.chunk_done(inode_id, 0, data.len() as u64, at, at + part.len() as u64);
+>         let new_size = at + part.len() as u64;

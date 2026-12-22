@@ -1,0 +1,8 @@
+2448a2449
+>         if old.is_some() { self.unlink_staged(parent_id, name)?; } // MUTATION M3: the old inode released (unlink's own body, its maybe_commit) before the link
+2463,2465c2464
+<         if let Some((inode, old_id)) = old_inode {
+<             self.release_inode(&inode, old_id)?;
+<         }
+---
+>         let _ = old_inode;

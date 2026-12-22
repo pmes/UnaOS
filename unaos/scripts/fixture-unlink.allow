@@ -71,7 +71,6 @@ shell.rs	fs_mv	remove_dir	1	the shell `mv` verb's body, driven by witnesses on t
 shell.rs	fs_mv	unlink	1	the shell `mv` verb's body, driven by witnesses on their own probes
 shell.rs	fs_rm	unlink	1	the shell `rm` verb's body, driven by witnesses on their own probes
 shell.rs	fs_rmdir	remove_dir	1	the shell `rmdir` verb's body, driven by witnesses on their own probes
-shell.rs	fs_write	put_file	1	the shell `write` verb's body; shell.relics SKIPs when RELIC1-3.TXT exist
 video/quarry/ops.rs	op_copy	delete_tree	1	Quarry's copy verb (a failed copy's partial target), reached from QUARRYOPS on its own folder
 video/quarry/ops.rs	op_delete	delete_tree	1	Quarry's Delete verb, reached from fixtures on their own fresh folders
 fs/geodew.rs	backup	unlink	1	GEODEW backup: removes the partial archive this backup itself wrote (product path)
@@ -79,9 +78,7 @@ install/abimage.rs	drop_file	unlink	1	the A/B slot's own file on the ESP; the fi
 install/uninstall.rs	uninstall_as	unlink	2	the uninstaller itself; UNINSTALL SKIPs when an app named uninstfx already exists
 prefs.rs	load_for	unlink	2	prefs' loader (product) removing a stale domain file, also reached from the prefs fixtures
 prefs.rs	run	unlink	1	PREFSLATE (tests-at-boot images only): settings/fixlate, the domain its own late change made; the name cannot be asked first (the leg begins while no settings can be read)
-prefs.rs	write_all	put_file	1	prefs' one store writer (product)
 sonde.rs	record_selftest	put_file	1	SONDEREC (sonderec feature): put_file on the next FREE name it found (never an existing one)
-video/panicscreen.rs	boot_number	put_file	1	panic screen boot counter (product); the `tests` path calls it with claim=false, which never writes
 #
 # --- left, with the reason (see CENSUS.md) ---
 prefs.rs	prefscap_selftest	unlink	1	on every image line (UNAOS_WITNESS=1), run by the `tests` verb only; SKIPs when settings/pcaptest exists, then removes the one it made
@@ -122,7 +119,6 @@ fs/users.rs	delete_root_file	delete_located	1	product code a fixture reaches: th
 fs/rootacl.rs	machine_store_fat_leg	unlink	1	ROOTACL: removes the name it found absent and made
 install/uninstall.rs	remove_tree	unlink	1	the uninstaller itself; UNINSTALL SKIPs when an app named uninstfx already exists
 install/uninstall.rs	remove_tree	remove_dir	1	the uninstaller itself; UNINSTALL SKIPs when an app named uninstfx already exists
-video/shotmask.rs	write_mask	put_file	1	product code a fixture reaches: the mask beside a screenshot the person asked for, at that shot's own name
 video/quarry/columns.rs	drop	unlink	2	QUARRY2: Scratch releases Q2NOTE.MD, made by this run; the leg SKIPs when the name exists
 video/quarry/columns.rs	leg_disk	put_file	1	QUARRY2: Q2NOTE.MD, written only after stat found no such name
 video/quarry/ops.rs	delete_tree	unlink	1	product code a fixture reaches: Quarry's delete; fixtures hand it Fx paths
@@ -225,10 +221,24 @@ fs/glasswit.rs	attr_edit	unlink	1	GLASSAUTH (test images only): files in the hom
 fs/glasswit.rs	clear_dir	remove_dir	1	GLASSAUTH (test images only): called only on /home/gaa and /home/gab, the homes of the run's own accounts
 fs/glasswit.rs	clear_dir	unlink	1	GLASSAUTH (test images only): called only on /home/gaa and /home/gab, the homes of the run's own accounts
 fs/glasswit.rs	exports	put_file	2	GLASSAUTH (test images only): files in the home of the run's own account
-fs/glasswit.rs	exports	unlink	1	GLASSAUTH (test images only): files in the home of the run's own account
+fs/glasswit.rs	exports	unlink	2	GLASSAUTH (test images only): files in the home of the run's own account
 fs/glasswit.rs	fat_desk	put_file	1	GLASSAUTH (test images only): a name already there SKIPs the leg; the file unlinked is the one the leg wrote
 fs/glasswit.rs	fat_desk	unlink	1	GLASSAUTH (test images only): a name already there SKIPs the leg; the file unlinked is the one the leg wrote
 fs/glasswit.rs	people	put_file	2	GLASSAUTH (test images only): files in the homes of the run's own accounts
 fs/glasswit.rs	reviewed	put_file	2	GLASSAUTH (test images only): files in the homes of the run's own accounts
 fs/glasswit.rs	reviewed	unlink	1	GLASSAUTH (test images only): files in the homes of the run's own accounts
 fs/glasswit.rs	selftest	remove_dir	1	GLASSAUTH (test images only): the homes of the two throw-away accounts this run made (gaa, gab), before the accounts are deleted
+#
+# --- exec-unafsreplace (LEDGER SR10262) ---
+shell.rs	fullkeep_selftest	put_file	4	FULLKEEP: SKIPs name-exists when any of its names is there, so these are its own files
+shell.rs	fullkeep_selftest	unlink	2	FULLKEEP: SKIPs name-exists when any of its names is there, so these are its own files
+shell.rs	renameover_selftest	put_file	4	RENAMEOVER: SKIPs name-exists when any of its names is there, so these are its own files
+shell.rs	renameover_selftest	unlink	2	RENAMEOVER: SKIPs name-exists when any of its names is there, so these are its own files
+shell.rs	renameover_selftest	rename	1	RENAMEOVER: SKIPs name-exists when any of its names is there, so these are its own files
+video/textedit.rs	savehistory_selftest	put_file	3	SAVEHISTORY: SKIPs name-exists when any of its names is there, so these are its own files
+video/textedit.rs	savehistory_selftest	unlink	3	SAVEHISTORY: SKIPs name-exists when any of its names is there, so these are its own files
+video/textedit.rs	savehistory_selftest	rename	1	SAVEHISTORY: SKIPs name-exists when any of its names is there, so these are its own files
+arch/x86_64/linuxabi/history.rs	selftest	put_file	6	LINUXHIST: SKIPs name-exists when any of its names is there, so these are its own files
+arch/x86_64/linuxabi/history.rs	selftest	unlink	1	LINUXHIST: SKIPs name-exists when any of its names is there, so these are its own files
+selfdiag.rs	trunc_selftest	put_file	2	SELFDIAGTRUNC: SKIPs name-exists when any of its names is there, so these are its own files
+selfdiag.rs	trunc_selftest	unlink	2	SELFDIAGTRUNC: SKIPs name-exists when any of its names is there, so these are its own files

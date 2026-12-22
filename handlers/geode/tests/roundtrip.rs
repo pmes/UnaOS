@@ -22,7 +22,7 @@ fn volume() -> UnaFS<MemDevice> {
 /// /src: two directories and 20 files, each with an owner, a mode, a `una:*` type, and some with spilled
 /// (large) values; distinct ctime/mtime/atime on every entry.
 fn populate(fs: &mut UnaFS<MemDevice>) -> usize {
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let src = fs.mkdir(root, "src".into()).unwrap();
     let docs = fs.mkdir(src, "docs".into()).unwrap();
     let deep = fs.mkdir(docs, "deep".into()).unwrap();
@@ -104,7 +104,7 @@ fn unafs_to_geode_to_unafs_keeps_every_record() {
     let archive = geode::pack(&mut a, "/src").unwrap();
 
     let mut b = volume();
-    let root = b.superblock.root_inode;
+    let root = b.superblock().root_inode;
     b.mkdir(root, "dst".into()).unwrap();
     let rep = geode::unpack(&mut b, &archive, "/dst").unwrap();
     assert_eq!((rep.files, rep.dirs), (20, 2));
@@ -114,8 +114,7 @@ fn unafs_to_geode_to_unafs_keeps_every_record() {
     assert_eq!(geode::pack(&mut b, "/dst").unwrap(), archive);
 
     // And it survives a remount.
-    let dev = std::mem::replace(&mut b.device, MemDevice::new());
-    drop(b);
+    let dev = b.into_device();
     let mut b = UnaFS::mount(dev).unwrap();
     assert_eq!(assert_records_equal(&mut a, "/src", &mut b, "/dst"), 22);
     assert_eq!(geode::pack(&mut b, "/dst").unwrap(), archive);
@@ -130,7 +129,7 @@ fn unpack_refuses_a_taken_name_before_writing() {
     populate(&mut a);
     let archive = geode::pack(&mut a, "/src").unwrap();
     let mut b = volume();
-    let root = b.superblock.root_inode;
+    let root = b.superblock().root_inode;
     let dst = b.mkdir(root, "dst".into()).unwrap();
     b.mkdir(dst, "docs".into()).unwrap();
     match geode::unpack(&mut b, &archive, "/dst") {

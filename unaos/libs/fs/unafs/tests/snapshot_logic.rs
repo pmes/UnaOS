@@ -47,7 +47,7 @@ const KERNEL: &str = "kernel";
 #[test]
 fn snapshot_retains_old_bytes_while_live_tree_moves_on() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     // A committed baseline: one file with known OLD bytes.
     let f = fs.create_file(root, "doc.txt".into()).unwrap();
@@ -99,7 +99,7 @@ fn snapshot_retains_old_bytes_while_live_tree_moves_on() {
 #[test]
 fn drop_reclaims_only_blocks_no_root_reaches_then_reuses_them() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     // Baseline file, snapshot, then a full overwrite (the snapshot's data
     // blocks are now referenced by the snapshot ALONE — the live tree moved to
@@ -143,7 +143,7 @@ fn drop_reclaims_only_blocks_no_root_reaches_then_reuses_them() {
     let g = fs.create_file(root, "more.bin".into()).unwrap();
     fs.write_data(g, 0, &vec![0xCCu8; 4 * BLOCK_SIZE as usize])
         .unwrap();
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).unwrap();
     assert!(fs2.fsck(false).unwrap().is_clean());
@@ -161,7 +161,7 @@ fn drop_reclaims_only_blocks_no_root_reaches_then_reuses_them() {
 #[test]
 fn snapshot_blocks_are_never_reallocated_while_it_lives() {
     let mut fs = fresh_fs(64); // TIGHT volume: force allocation pressure.
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let f = fs.create_file(root, "keep.txt".into()).unwrap();
     let payload = vec![0x11u8; 4 * BLOCK_SIZE as usize];
@@ -198,7 +198,7 @@ fn snapshot_blocks_are_never_reallocated_while_it_lives() {
 #[test]
 fn two_snapshots_share_blocks_and_drop_of_one_keeps_the_other() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let f = fs.create_file(root, "doc.txt".into()).unwrap();
     let bytes = vec![0x33u8; 2 * BLOCK_SIZE as usize];
@@ -236,7 +236,7 @@ fn two_snapshots_share_blocks_and_drop_of_one_keeps_the_other() {
 #[test]
 fn snapshot_create_survives_a_remount() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let f = fs.create_file(root, "doc.txt".into()).unwrap();
     let old = vec![0x7Eu8; 2 * BLOCK_SIZE as usize];
     fs.write_data(f, 0, &old).unwrap();
@@ -245,7 +245,7 @@ fn snapshot_create_survives_a_remount() {
         .unwrap();
 
     // Remount: the snapshot index and its retained blocks are durable.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).unwrap();
     assert_eq!(fs2.snapshot_index().unwrap().len(), 1);
@@ -257,7 +257,7 @@ fn snapshot_create_survives_a_remount() {
 #[test]
 fn power_cut_mid_drain_resumes_on_the_next_mount() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let f = fs.create_file(root, "doc.txt".into()).unwrap();
     fs.write_data(f, 0, &vec![0xA1u8; 3 * BLOCK_SIZE as usize])
         .unwrap();
@@ -272,7 +272,7 @@ fn power_cut_mid_drain_resumes_on_the_next_mount() {
 
     // Power cut: drop the mount before the drain. The next mount finds the
     // pending queue and drains it eagerly, converging to the freed state.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).unwrap();
     assert!(
@@ -289,7 +289,7 @@ fn power_cut_mid_drain_resumes_on_the_next_mount() {
     );
 
     // Idempotent: a second remount finds nothing to drain.
-    let device2 = fs2.device.clone();
+    let device2 = fs2.test_device_mut().clone();
     drop(fs2);
     let mut fs3 = UnaFS::mount(device2).unwrap();
     assert!(fs3.reclaim_queue().unwrap().is_empty());
@@ -303,7 +303,7 @@ fn power_cut_mid_drain_resumes_on_the_next_mount() {
 #[test]
 fn retention_refuses_cleanly_at_the_cap() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let f = fs.create_file(root, "doc.txt".into()).unwrap();
     fs.write_data(f, 0, b"x").unwrap();
 
@@ -349,7 +349,7 @@ fn drop_of_a_missing_generation_errors() {
 #[test]
 fn owner_or_kernel_drop_authority() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let f = fs.create_file(root, "doc.txt".into()).unwrap();
     fs.write_data(f, 0, b"x").unwrap();
     let snap_gen = fs.snapshot_create("s".into(), "alice".into(), 1).unwrap();
@@ -397,7 +397,7 @@ fn read_via_snapshot(
     // The root directory inode id is stable (ROOT_INODE_ID == 1). Read its
     // inode as the snapshot recorded it, list entries, find `name`, read data —
     // all via the snapshot's imap leaves, never the live map.
-    let block_count = fs.superblock.block_count;
+    let block_count = fs.superblock().block_count;
     let imap = read_snapshot_imap(fs, snap, block_count);
     // Root dir (logical id 1) → its physical block in the snapshot.
     let root_pb = imap[1];
@@ -417,7 +417,7 @@ fn read_snapshot_imap(
     _block_count: u64,
 ) -> Vec<u64> {
     let mut index = vec![0u8; BLOCK_SIZE as usize];
-    fs.device.read_block(snap.imap_block, &mut index).unwrap();
+    fs.test_device_mut().read_block(snap.imap_block, &mut index).unwrap();
     // Leaf slot `i` IS logical id `i` (slot 0 is the reserved id-0 entry), so
     // start empty and push every slot — no prepended sentinel.
     let mut imap = Vec::new();
@@ -429,7 +429,7 @@ fn read_snapshot_imap(
                 .try_into()
                 .unwrap(),
         );
-        fs.device.read_block(ptr, &mut leaf).unwrap();
+        fs.test_device_mut().read_block(ptr, &mut leaf).unwrap();
         for e in 0..entries_per_leaf {
             let v = u64::from_le_bytes(
                 leaf[(e * 8) as usize..(e * 8 + 8) as usize]
@@ -444,7 +444,7 @@ fn read_snapshot_imap(
 
 fn read_inode_at(fs: &mut UnaFS<MemDevice>, pb: u64) -> unafs::Inode {
     let mut block = vec![0u8; BLOCK_SIZE as usize];
-    fs.device.read_block(pb, &mut block).unwrap();
+    fs.test_device_mut().read_block(pb, &mut block).unwrap();
     unafs::Inode::from_bytes(&block).unwrap()
 }
 
@@ -454,7 +454,7 @@ fn read_extents(fs: &mut UnaFS<MemDevice>, inode: &unafs::Inode) -> Vec<u8> {
     for e in &inode.chunks {
         let n = e.length.div_ceil(BLOCK_SIZE);
         for i in 0..n {
-            fs.device.read_block(e.physical_block + i, &mut block).unwrap();
+            fs.test_device_mut().read_block(e.physical_block + i, &mut block).unwrap();
             let take = core::cmp::min(BLOCK_SIZE, e.length - i * BLOCK_SIZE) as usize;
             out.extend_from_slice(&block[..take]);
         }
@@ -472,7 +472,7 @@ fn failed_snapshot_create_unwinds_cleanly_on_a_full_volume() {
     // A tight volume driven near-full with SUCCESSFUL ops only, so the only
     // failing operation under test is the snapshot_create itself.
     let mut fs = fresh_fs(64);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let f = fs.create_file(root, "fill.bin".into()).unwrap();
     let marker = vec![0x5Au8; BLOCK_SIZE as usize];
     fs.write_data(f, 0, &marker).unwrap();
@@ -513,7 +513,7 @@ fn failed_snapshot_create_unwinds_cleanly_on_a_full_volume() {
 
     // A remount (ground truth from disk) agrees exactly on the free count —
     // proof nothing was stranded in RAM or leaked on disk.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).unwrap();
     assert_eq!(fs2.free_blocks(), free_after_fail);
@@ -539,7 +539,7 @@ fn failed_snapshot_create_after_failed_write_residue_never_corrupts_data() {
     // harmless: committed data intact byte-for-byte, fsck clean, further
     // writes safe.
     let mut fs = fresh_fs(600);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     // Committed baseline that must SURVIVE everything below.
     let keep = fs.create_file(root, "keep.txt".into()).unwrap();
@@ -586,7 +586,7 @@ fn failed_snapshot_create_after_failed_write_residue_never_corrupts_data() {
         keep_bytes,
         "committed data must never be overwritten by post-unwind allocations"
     );
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).expect("remount");
     assert!(fs2.fsck(false).unwrap().is_clean(), "remount-fsck must be clean");

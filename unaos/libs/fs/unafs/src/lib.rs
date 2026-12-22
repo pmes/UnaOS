@@ -69,7 +69,10 @@ pub use btree::{
 };
 pub use catalog::{CatalogEntry, deserialize_catalog, serialize_catalog};
 pub use fs::{
-    BatchFile, CommitStats, DirEntry, GrowReport, QueryHit, ReclaimEntry, SNAPSHOT_CAP, SnapshotEntry,
+    BatchFile, CommitError, CommitFate, CommitStats, DirEntry, Doubt, GrowReport, Landing, QueryHit, ReclaimEntry, Replaced, SNAPSHOT_CAP, SnapshotEntry,
+    ROOM_MARGIN_REPLACE_DATA, ROOM_MARGIN_REPLACE_FRESH, ROOM_MARGIN_TRUNCATE, ROOM_MARGIN_WRITE_DATA, // UNAFSPERMIT (SR10262)
+    Standing,
+    DroppedVersions, PermitFrees, RoomPermit, // UNAFSPERMIT (SR10262)
     SnapshotView, Stat, UnaFS, cosine_similarity, grow,
 };
 pub use index::CatalogRecord;

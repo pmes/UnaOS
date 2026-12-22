@@ -200,7 +200,7 @@ fn read_all(p: &str) -> Option<Vec<u8>> {
 }
 
 fn write_all(p: &str, b: &[u8]) -> Result<(), String> {
-    store_mt().put_file(p, b, crate::fs::vfs::KERNEL_PRINCIPAL).map(|_| ()).map_err(|e| alloc::format!("write {}: {:?}", p, e)) // VFSPUTONE (rmbp-ledger B964): prefs' binding (its store, its String error) on the ONE VFS whole-file writer
+    store_mt().put_store_atomic(p, b, crate::fs::vfs::KERNEL_PRINCIPAL).map(|_| ()).map_err(|e| alloc::format!("write {}: {:?}", p, e)) // VFSPUTONE (rmbp-ledger B964): prefs' binding (its store, its String error) on the ONE VFS whole-file writer
 }
 
 /// `<home>/settings` — a plain folder in the home (R98: no link, no dot).
@@ -637,7 +637,7 @@ fn save_domain_of(who: &str, d: &str) -> Result<usize, String> {
     }
     ensure_dirs(&own);
     // `<d>.new` written, read back byte-equal, then renamed over the domain file; a volume with no rename is written direct.
-    if !store_mt().put_file_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|e| alloc::format!("swap {}: {:?}", p, e))? {
+    if !store_mt().put_store_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|e| alloc::format!("swap {}: {:?}", p, e))? {
         serial_println!("[prefs] swap=direct (the volume has no rename)");
     }
     on_disk_add(d);
@@ -2130,7 +2130,7 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
         _ => return,
     }
     let mt = store_mt();
-    let _ = lay_machine_dir(&mt, &dir, "mirror"); let ok = mt.put_file_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).is_ok(); // MACHINESTOREONELAY (rmbp-ledger B1167): the machine folder is laid and stamped ROOTACL `system` by the ONE lay before its swap (file tail; was MACHINESTOREACL B1150's own create + stamp). Named in-place hunk
+    let _ = lay_machine_dir(&mt, &dir, "mirror"); let ok = mt.put_store_atomic(&p, text.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL).is_ok(); // MACHINESTOREONELAY (rmbp-ledger B1167): the machine folder is laid and stamped ROOTACL `system` by the ONE lay before its swap (file tail; was MACHINESTOREACL B1150's own create + stamp). Named in-place hunk
     serial_println!("[prefs] machine settings/{} {}.{}={} wrote={}", d, ns, k, shown, ok as u8);
 }
 

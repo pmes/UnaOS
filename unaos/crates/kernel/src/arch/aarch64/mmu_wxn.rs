@@ -180,9 +180,8 @@ fn image_rx() -> Result<(u64, u64), u8> {
 
 #[cfg(feature = "baremetal")]
 unsafe extern "C" {
-    // `pi-baremetal.ld`: `_start` is the first byte of `.text.boot` at the load address, `__rx_end` the
-    // page-aligned end of `.text` + `.rodata` (everything from `.data` up is writable).
-    static _start: u8;
+    // `pi-baremetal.ld`: `_start` (read through `fs::bootdisk::window_addr`: a second declaration, as data where that one
+    // is a fn, links as `_start.1`) is the first byte of `.text.boot` at the load address, `__rx_end` the page-aligned end of `.text` + `.rodata` (everything from `.data` up is writable).
     static __rx_end: u8;
 }
 
@@ -195,7 +194,7 @@ static DATA_PROBE: AtomicU64 = AtomicU64::new(0x5758_4E36_3400_0001);
 /// RAM, so the bounds are the linker script's — or the `CARVE_NAMES` index of why not.
 #[cfg(feature = "baremetal")]
 fn image_rx() -> Result<(u64, u64), u8> {
-    let lo = (&raw const _start as u64) & !(PAGE - 1);
+    let lo = (crate::fs::bootdisk::window_addr() as u64) & !(PAGE - 1);
     let hi = &raw const __rx_end as u64;
     if hi & (PAGE - 1) != 0 || hi <= lo {
         return Err(3);

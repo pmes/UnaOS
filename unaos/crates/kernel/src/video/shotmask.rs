@@ -407,11 +407,28 @@ fn undo(u: Undo) {
 // ── THE MASK FILE ────────────────────────────────────────────────────────────────────────────────────
 
 /// Encode the mask (white masked, black scored) at the panel's size and write it through the mount table.
-/// Returns the bytes written.
+/// Returns the bytes written. UNAFSPERMIT (SR10262, L1): streamed into `<path>.new` and swapped in when whole; any failure
+/// removes the partial and leaves the mask that was there.
 fn write_mask(path: &str, dir: &str, m: &[MaskRect], pw: usize, ph: usize) -> Result<usize, String> {
     let mt = Actor::for_line().map_err(|w| String::from(w.clause()))?; // QUARRYPRINCIPAL C6 (SR10298): whoever typed the `shot` line
     let _ = mt.create(dir, crate::fs::vfs::NodeKind::Dir);
-    mt.put_file(path, &[]).map_err(|e| format!("The screenshot wasn't saved: {}.", mt.why(path, &e)))?; // VFSPUTREST (rmbp-ledger B969): put_file empty, the pieces by write_all_at
+    let no = |e: &crate::fs::vfs::VfsError| format!("The screenshot wasn't saved: {}.", mt.why(path, e));
+    let file = mt.stream_begin(path).map_err(|e| no(&e))?;
+    match stream_mask(&mt, &file.tmp, m, pw, ph) {
+        Ok(n) => {
+            mt.stream_finish(&file, crate::fs::vfs::Keep::Never).map_err(|e| no(&e))?;
+            let _ = mt.stamp_type(path, crate::fs::filetype::IMAGE_PNG);
+            Ok(n)
+        }
+        Err(e) => {
+            let _ = mt.stream_abandon(&file);
+            Err(e)
+        }
+    }
+}
+
+/// The mask's pixels as PNG pieces into the existing empty file `path`.
+fn stream_mask(mt: &Actor, path: &str, m: &[MaskRect], pw: usize, ph: usize) -> Result<usize, String> {
     let mut enc = PngEncoder::new(pw as u32, ph as u32).map_err(|e| format!("encoder {:?}", e))?;
     let mut row: Vec<u8> = Vec::new();
     if row.try_reserve_exact(pw * 3).is_err() {
@@ -439,7 +456,6 @@ fn write_mask(path: &str, dir: &str, m: &[MaskRect], pw: usize, ph: usize) -> Re
     if !enc.verified() {
         return Err(String::from("mask encode did not verify"));
     }
-    let _ = mt.stamp_type(path, crate::fs::filetype::IMAGE_PNG);
     Ok(at)
 }
 

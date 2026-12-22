@@ -1,0 +1,228 @@
+# UNAFSCONTRACT3 (SR10250) D6: every kernel line changed (git diff -U0 against ab81964f8; each hunk is line-neutral: as many + as - lines)
++++ b/unaos/crates/kernel/src/fs/bootdisk.rs
+@@ -3033 +3033 @@ fn unafsx86_witness(src: BlockSource, native_root: bool) {
+-    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if native_root { if let Some(crate::drivers::block::BlockHandle::Ahci { port }) = crate::fs::unafs::mount_bound_handle() { let (blocks, generation) = crate::fs::unafs::with_unafs_read(|fs| (fs.supe
++    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if native_root { if let Some(crate::drivers::block::BlockHandle::Ahci { port }) = crate::fs::unafs::mount_bound_handle() { let (blocks, generation) = crate::fs::unafs::with_unafs_read(|fs| (fs.supe
+@@ -3035 +3035 @@ fn unafsx86_witness(src: BlockSource, native_root: bool) {
+-        crate::fs::unafs::with_unafs_read(|fs| (fs.superblock.block_count, fs.root_generation())).unwrap_or((0, 0))
++        crate::fs::unafs::with_unafs_read(|fs| (fs.superblock().block_count, fs.root_generation())).unwrap_or((0, 0))
++++ b/unaos/crates/kernel/src/fs/rootdisk.rs
+@@ -343 +343 @@ fn rootdisk2(mt: &MountTable, made: Option<&str>) {
+-    let image_mb = crate::fs::unafs::with_unafs_read(|fs| fs.superblock.block_count).map(|b| (b * 4096) >> 20).unwrap_or(0);
++    let image_mb = crate::fs::unafs::with_unafs_read(|fs| fs.superblock().block_count).map(|b| (b * 4096) >> 20).unwrap_or(0);
++++ b/unaos/crates/kernel/src/fs/unafs.rs
+@@ -1167 +1167 @@ fn native_acl_stage_row(
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1274 +1274 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1295 +1295 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1561 +1561 @@ pub fn k3_mount_selftest() {
+-        if fs.superblock.magic == ::unafs::superblock::MAGIC {
++        if fs.superblock().magic == ::unafs::superblock::MAGIC {
+@@ -1565,2 +1565,2 @@ pub fn k3_mount_selftest() {
+-        if (::unafs::superblock::MIN_SUPPORTED_VERSION..=::unafs::superblock::VERSION).contains(&fs.superblock.version)
+-            && fs.superblock.block_size as u64 == ::unafs::BLOCK_SIZE
++        if (::unafs::superblock::MIN_SUPPORTED_VERSION..=::unafs::superblock::VERSION).contains(&fs.superblock().version)
++            && fs.superblock().block_size as u64 == ::unafs::BLOCK_SIZE
+@@ -1571 +1571 @@ pub fn k3_mount_selftest() {
+-        if fs.superblock.block_count <= span.block_count {
++        if fs.superblock().block_count <= span.block_count {
+@@ -1588 +1588 @@ pub fn k3_mount_selftest() {
+-        if let Ok(entries) = fs.ls(fs.superblock.root_inode) {
++        if let Ok(entries) = fs.ls(fs.superblock().root_inode) {
+@@ -1711 +1711 @@ pub fn k4_write_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1747 +1747 @@ pub fn k4_write_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1774 +1774 @@ pub fn k4_write_selftest() {
+-            .ls(fs.superblock.root_inode)
++            .ls(fs.superblock().root_inode)
+@@ -1848 +1848 @@ pub fn k8a_cow_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1861 +1861 @@ pub fn k8a_cow_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1872 +1872 @@ pub fn k8a_cow_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1892 +1892 @@ pub fn k8a_cow_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1921 +1921 @@ pub fn k8a_cow_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -1931 +1931 @@ pub fn k8a_cow_selftest() {
+-                .ls(fs.superblock.root_inode)
++                .ls(fs.superblock().root_inode)
+@@ -2030 +2030 @@ pub fn k8b_snap_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2036 +2036 @@ pub fn k8b_snap_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2071 +2071 @@ pub fn k8b_snap_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2083 +2083 @@ pub fn k8b_snap_selftest() {
+-            if <_ as ::unafs::BlockDevice>::read_block(&mut fs.device, pb, &mut block).is_err() {
++            if fs.read_block_raw(pb, &mut block).is_err() {
+@@ -2109 +2109 @@ pub fn k8b_snap_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2177 +2177 @@ pub fn k8b_snap_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2186 +2186 @@ pub fn k8b_snap_selftest() {
+-                .ls(fs.superblock.root_inode)
++                .ls(fs.superblock().root_inode)
+@@ -2271 +2271 @@ pub fn k8c_snapread_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2278 +2278 @@ pub fn k8c_snapread_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2389 +2389 @@ pub fn k8c_snapread_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2478 +2478 @@ pub fn f2_mutations_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2514 +2514 @@ pub fn f2_mutations_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2538 +2538 @@ pub fn f2_mutations_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2584 +2584 @@ pub fn f2_mutations_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2609 +2609 @@ pub fn f2_mutations_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -2625 +2625 @@ pub fn f2_mutations_selftest() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -3811 +3811 @@ pub mod diskfull {
+-        ROOT_TOTAL.store(fs.superblock.block_count, Ordering::Relaxed);
++        ROOT_TOTAL.store(fs.superblock().block_count, Ordering::Relaxed);
+@@ -5488 +5488 @@ pub fn unafs_leg() -> &'static str {
+-            let root = fs.superblock.root_inode;
++            let root = fs.superblock().root_inode;
+@@ -5555 +5555 @@ pub fn unafs_leg() -> &'static str {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
++++ b/unaos/crates/kernel/src/fs/unafsgrow.rs
+@@ -36 +36 @@ fn persist(k: &mut crate::fs::unafs::KernelUnaFS, bytes: &[u8]) -> Result<Vec<u8
+-    let root = k.superblock.root_inode;
++    let root = k.superblock().root_inode;
+@@ -63 +63 @@ pub fn selftest() {
+-    let root = fs.superblock.root_inode;
++    let root = fs.superblock().root_inode;
+@@ -65 +65 @@ pub fn selftest() {
+-    fs.device.resize_blocks(to);
++    let mut dev = fs.into_device(); dev.resize_blocks(to); let Ok(mut fs) = UnaFS::mount(dev) else { serial_println!(":: UNAFSGROW: from={} to={} fsck=none -> FAIL (remount of the resized scratch image refused) ::", FROM, to); return; }; // UNAFSCONTRACT3 (SR
+@@ -76,2 +76,2 @@ pub fn selftest() {
+-    let bytes = core::mem::take(&mut fs.device).into_bytes();
+-    drop(fs);
++    let bytes = fs.into_device().into_bytes();
++    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
+@@ -88 +88 @@ pub fn selftest() {
+-        Ok(mut m) => (m.fsck(false).is_ok_and(|rep| rep.is_clean()), witness_ok(&mut m), m.superblock.block_count),
++        Ok(mut m) => (m.fsck(false).is_ok_and(|rep| rep.is_clean()), witness_ok(&mut m), m.superblock().block_count),
++++ b/unaos/crates/kernel/src/install/ahciroot.rs
+@@ -128 +128 @@ pub fn format_fresh(port: u8, first: u64, mib: u64) -> Result<u64, &'static str>
+-    let n = fs.superblock.block_count;
++    let n = fs.superblock().block_count;
++++ b/unaos/crates/kernel/src/install/unafsmirror.rs
+@@ -162 +162 @@ pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64
+-    let from = fs.superblock.block_count;
++    let from = fs.superblock().block_count;
++++ b/unaos/crates/kernel/src/keyring.rs
+@@ -749 +749 @@ pub fn volkey_selftest() {
+-    let root = fs.superblock.root_inode;
++    let root = fs.superblock().root_inode;
+@@ -755,0 +756,2 @@ pub fn volkey_selftest() {
++    let mut dev = fs.into_device(); dev.resize_blocks(TO); // UNAFSCONTRACT3 (SR10250): the device is crate-private: resized between two mounts
++    let Ok(mut fs) = UnaFS::mount(dev) else { return fail("remount of the resized image refused") };
+@@ -757 +758,0 @@ pub fn volkey_selftest() {
+-    fs.device.resize_blocks(TO);
+@@ -759,2 +760 @@ pub fn volkey_selftest() {
+-    let bytes = core::mem::take(&mut fs.device).into_bytes();
+-    drop(fs);
++    let bytes = fs.into_device().into_bytes();
+@@ -783 +783 @@ pub fn volkey_selftest() {
+-            let ok = read_back(&mut m) && m.superblock.block_count == TO;
++            let ok = read_back(&mut m) && m.superblock().block_count == TO;
+@@ -859,2 +859,2 @@ fn keyboot_rekey_leg(bytes: &[u8], pw: &[u8], new: &[u8], words: &str) -> &'stat
+-    let after = core::mem::take(&mut fs.device).into_bytes();
+-    drop(fs);
++    let after = fs.into_device().into_bytes();
++    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
+@@ -886 +886 @@ pub fn keyboot_selftest() {
+-    let root = fs.superblock.root_inode;
++    let root = fs.superblock().root_inode;
+@@ -894,2 +894,2 @@ pub fn keyboot_selftest() {
+-    let bytes = core::mem::take(&mut fs.device).into_bytes();
+-    drop(fs);
++    let bytes = fs.into_device().into_bytes();
++    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
++++ b/unaos/crates/kernel/src/tests.rs
+@@ -843 +843 @@ fn xts_selftest() {
+-    let root = fs.superblock.root_inode;
++    let root = fs.superblock().root_inode;
+@@ -845,2 +845,2 @@ fn xts_selftest() {
+-    let plain = core::mem::take(&mut fs.device).into_bytes();
+-    drop(fs);
++    let plain = fs.into_device().into_bytes();
++    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
+@@ -864,2 +864,2 @@ fn xts_selftest() {
+-        raw2 = m.device.as_bytes().to_vec();
+-        m.device = MemDevice::new();
++        raw2 = m.device().as_bytes().to_vec();
++        drop(m.into_device()); // UNAFSCONTRACT3 (SR10250): the device is crate-private
+@@ -1957 +1957 @@ pub fn diskfull_selftest() {
+-    let root = fs.superblock.root_inode;
++    let root = fs.superblock().root_inode;
+@@ -1980,2 +1980,2 @@ pub fn diskfull_selftest() {
+-    let dev = core::mem::take(&mut fs.device);
+-    drop(fs);
++    let dev = fs.into_device();
++    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
+@@ -1990,2 +1990,2 @@ pub fn diskfull_selftest() {
+-    let dev = core::mem::take(&mut fs.device);
+-    drop(fs);
++    let dev = fs.into_device();
++    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
+@@ -2296 +2296 @@ fn fileversions_selftest() {
+-    let root = fs.superblock.root_inode;
++    let root = fs.superblock().root_inode;
+@@ -2325 +2325 @@ fn fileversions_selftest() {
+-    let raw = fs.device.as_bytes().to_vec();
++    let raw = fs.device().as_bytes().to_vec();
+@@ -3774 +3774 @@ fn filesearch_selftest() {
+-    let root = fs.superblock.root_inode;
++    let root = fs.superblock().root_inode;
+@@ -3795 +3795 @@ fn filesearch_selftest() {
+-    let held_kb = fs.device.map.len() * (BLOCK_SIZE as usize / 1024);
++    let held_kb = fs.device().map.len() * (BLOCK_SIZE as usize / 1024);
+@@ -3924 +3924 @@ fn geodebackup_selftest() {
+-        let root = a.superblock.root_inode;
++        let root = a.superblock().root_inode;
+@@ -3994 +3994 @@ fn geodebackup_selftest() {
+-        let root = b.superblock.root_inode;
++        let root = b.superblock().root_inode;
+@@ -6948 +6948 @@ fn keyboot_unlock_leg() {
+-        let root = fs.superblock.root_inode;
++        let root = fs.superblock().root_inode;
+@@ -6956,2 +6956,2 @@ fn keyboot_unlock_leg() {
+-        let bytes = core::mem::take(&mut fs.device).into_bytes();
+-        drop(fs);
++        let bytes = fs.into_device().into_bytes();
++        // UNAFSCONTRACT3 (SR10250): into_device ended the instance

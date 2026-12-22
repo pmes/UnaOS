@@ -51,7 +51,7 @@ fn main() -> Result<()> {
     let device = FileDevice::open(&disk_path).context("Failed to create FileDevice")?;
     let mut fs = FileSystem::format(device, 0).context("Failed to format filesystem")?;
 
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     let num_inodes = 10_000;
 
     println!(

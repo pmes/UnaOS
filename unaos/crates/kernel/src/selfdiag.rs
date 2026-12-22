@@ -80,7 +80,7 @@ pub fn ensure() {
     use core::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
-        crate::tests::register("selfdiag", selftest);
+        crate::tests::register("selfdiag", selftest); crate::tests::register("selfdiagtrunc", trunc_selftest); // UNAFSPERMIT (SR10262) condition 5: `tests selfdiagtrunc`
     }
 }
 
@@ -254,4 +254,57 @@ pub fn tree_root(mt: &MountTable) -> Option<String> {
         }
     }
     None
+}
+
+// UNAFSPERMIT (SR10262, condition 5) — TAIL-APPENDED. `tests selfdiagtrunc`: a ring-3 PATH_W_TRUNC over an existing
+// file on a selfdiag kernel writes IN PLACE (truncate to 0, then write), as every kernel does (`fs::pathauth::fulfil`):
+// the same object (stat id), its `owner` and `grants:` rows kept, and a `<path>.new` of the caller's untouched.
+// `:: SELFDIAGTRUNC: inplace=ok id=ok rows=ok dotnew=ok -> PASS|FAIL|SKIP ::` (SKIP when the root is not UnaFS: FAT has
+// no object identity and no rows).
+pub fn trunc_selftest() {
+    use crate::fs::vfs::AttrValue;
+    let mt = crate::shell::vfs_mount_table();
+    let dir = "/var/tmp/selfdiag";
+    if !crate::bootwit::root_is_unafs(&mt) {
+        serial_println!(":: SELFDIAGTRUNC: inplace=- id=- rows=- dotnew=- -> SKIP reason=root-not-unafs ::");
+        return;
+    }
+    if let Some(k) = crate::fs::vfs::home_unwritable(&mt, dir) {
+        serial_println!(":: SELFDIAGTRUNC: inplace=- id=- rows=- dotnew=- -> SKIP reason=home-not-writable({}) ::", k);
+        return;
+    }
+    let k = KERNEL_PRINCIPAL;
+    let path = format!("{}/trunc.txt", dir);
+    let dotnew = format!("{}.new", path);
+    if ![&path, &dotnew].iter().all(|p| matches!(mt.stat(p), Err(VfsError::NoSuchPath))) {
+        serial_println!(":: SELFDIAGTRUNC: inplace=- id=- rows=- dotnew=- -> SKIP reason=name-exists ::");
+        return;
+    }
+    let _ = mkdirs(&mt, &path, k);
+    let laid = mt.put_file(&path, b"the old contents, longer than the new", k).is_ok()
+        && mt.set_attr(&path, "owner", AttrValue::Str(String::from("sdtrunc-owner")), k).is_ok() // a kernel-made file has no owner row of its own
+        && mt.set_attr(&path, "grants:sdtrunc", AttrValue::Int(3), k).is_ok()
+        && mt.put_file(&dotnew, b"the caller's own .new", k).is_ok();
+    let id0 = mt.stat(&path).ok().and_then(|s| s.id);
+    let rows = |mt: &MountTable| (mt.get_attr(&path, "owner", k).ok(), mt.get_attr(&path, "grants:sdtrunc", k).ok());
+    let rows0 = rows(&mt);
+    let mut req = Vec::new();
+    req.extend_from_slice(&(path.len() as u16).to_le_bytes());
+    req.extend_from_slice(&una_abi::PATH_W_TRUNC.to_le_bytes());
+    req.extend_from_slice(&0u32.to_le_bytes());
+    req.extend_from_slice(&0u64.to_le_bytes());
+    req.extend_from_slice(path.as_bytes());
+    req.extend_from_slice(b"new");
+    let r = crate::fs::pathauth::fulfil(una_abi::SYS_PATH_WRITE, &req, k, 0);
+    let ok = |b: bool| if b { "ok" } else { "FAIL" };
+    let inplace = matches!(r, Ok((_, 3))) && mt.read(&path, 0, 64).is_ok_and(|d| d == b"new");
+    let id = id0.is_some() && mt.stat(&path).ok().and_then(|s| s.id) == id0;
+    let rows1 = rows(&mt);
+    let rows_kept = rows0.0.is_some() && rows0.1 == Some(AttrValue::Int(3)) && rows1 == rows0;
+    let dn = mt.read(&dotnew, 0, 64).is_ok_and(|d| d == b"the caller's own .new");
+    serial_println!("[selfdiagtrunc] r={:?} id0={:?} rows0={:?} rows1={:?} laid={}", r.map(|(_, n)| n), id0, rows0, rows1, laid);
+    let _ = mt.unlink(&path, k);
+    let _ = mt.unlink(&dotnew, k);
+    let pass = laid && inplace && id && rows_kept && dn;
+    serial_println!(":: SELFDIAGTRUNC: inplace={} id={} rows={} dotnew={} -> {} ::", ok(inplace), ok(id), ok(rows_kept), ok(dn), if pass { "PASS" } else { "FAIL" });
 }

@@ -324,6 +324,8 @@ pub(crate) struct HeldSet<'a> {
     pub(crate) hold: bool,
     pub(crate) nodes: &'a mut u64,
     pub(crate) direct: &'a mut u64,
+    /// UNAFSCONTRACT2 (SR10246): the mount's transaction write record (`UnaFS`'s identity of the open transaction).
+    pub(crate) written: &'a mut crate::fs::Written,
 }
 
 impl<'a, D: BlockDevice> DeviceStore<'a, D> {
@@ -374,12 +376,16 @@ impl<D: BlockDevice> NodeStore for DeviceStore<'_, D> {
     fn write(&mut self, block: u64, buf: &[u8]) -> Result<(), BtreeError> {
         match self.held.as_mut() {
             // UNAFSWRITE2 (B861): the ONE hold `UnaFS::write_fresh` uses — the node travels in the stage.
-            Some(h) if h.hold => match crate::fs::hold_block(&mut *self.device, &mut *h.blocks, block, buf)? {
+            Some(h) if h.hold => match crate::fs::hold_block(&mut *self.device, &mut *h.blocks, &mut *h.written, block, buf)? {
                 crate::fs::Held::New => *h.nodes = h.nodes.saturating_add(1),
                 crate::fs::Held::Spilled => *h.direct = h.direct.saturating_add(1),
                 crate::fs::Held::Replaced => {}
             },
-            _ => self.device.write_block(block, buf)?,
+            Some(h) => {
+                self.device.write_block(block, buf)?;
+                h.written.note(block, buf); // UNAFSCONTRACT2 (SR10246)
+            }
+            None => self.device.write_block(block, buf)?,
         }
         self.written = self.written.saturating_add(1);
         Ok(())

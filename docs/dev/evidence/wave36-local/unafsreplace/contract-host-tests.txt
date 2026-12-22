@@ -1,0 +1,161 @@
+# cargo test -p unafs --no-fail-fast (CARGO_TARGET_DIR=exec/target-unafsreplace), at 5ff1c6ca3 (before) and on the SR10245 tree (after)
+## before
+     Running unittests src/lib.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/77f777236bffdd7a/out/unafs-77f777236bffdd7a)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/adapter.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/ddf19ab5ec79ed2a/out/adapter-ddf19ab5ec79ed2a)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/attrkeys_pin.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/1b2c01c109de4419/out/attrkeys_pin-1b2c01c109de4419)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/batch_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/f414e2bc24ef2369/out/batch_logic-f414e2bc24ef2369)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/boot80_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/634544ab617ff6b5/out/boot80_logic-634544ab617ff6b5)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests/btree_kats.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/cb17f23af9d70d3a/out/btree_kats-cb17f23af9d70d3a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/btree_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/dde23fc682d743cf/out/btree_logic-dde23fc682d743cf)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.45s
+     Running tests/codec_fuzz.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/4f93b6b42c1d05df/out/codec_fuzz-4f93b6b42c1d05df)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/codec_oracle.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/dd7f552cc2e2943a/out/codec_oracle-dd7f552cc2e2943a)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/codec_volume.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/697196c4685d06ec/out/codec_volume-697196c4685d06ec)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/commit_split.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/d0bedc1f0fb3f1dc/out/commit_split-d0bedc1f0fb3f1dc)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+     Running tests/core_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/87224aec967ad713/out/core_logic-87224aec967ad713)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/extent_indirection.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e63ad1cd421df9fc/out/extent_indirection-e63ad1cd421df9fc)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+     Running tests/find_names.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e067fc6f20fc8c49/out/find_names-e067fc6f20fc8c49)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/format_entry.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/4162825409717283/out/format_entry-4162825409717283)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests/genesis.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/856cb08a3fef25ee/out/genesis-856cb08a3fef25ee)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/grow_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/2572979419b018ac/out/grow_logic-2572979419b018ac)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests/hostile_volume.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/fb003b4dfcdb4d4a/out/hostile_volume-fb003b4dfcdb4d4a)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/index_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/18a4a9d14c4037b9/out/index_logic-18a4a9d14c4037b9)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.32s
+     Running tests/kat_vectors.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/a0d3fd552ac34e75/out/kat_vectors-a0d3fd552ac34e75)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/map_bench.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/a579ba55150f14d7/out/map_bench-a579ba55150f14d7)
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.49s
+     Running tests/map_tree.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/eb2016e70ba2369a/out/map_tree-eb2016e70ba2369a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s
+     Running tests/migration_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/7cf9aa36b190201b/out/migration_logic-7cf9aa36b190201b)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/mutation_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/7eca13a124410eab/out/mutation_logic-7eca13a124410eab)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/name_index.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/fc9b1b2ebfa4ea37/out/name_index-fc9b1b2ebfa4ea37)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/path_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/742a9d0bce7c4a74/out/path_logic-742a9d0bce7c4a74)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests/query_kats.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e054afab4cca219c/out/query_kats-e054afab4cca219c)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+     Running tests/recovery_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/3794c7a896d4ac34/out/recovery_logic-3794c7a896d4ac34)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/refmap_two_level.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/d9df0bb7e8f3f4de/out/refmap_two_level-d9df0bb7e8f3f4de)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.26s
+     Running tests/replace_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/987ef14055a908ac/out/replace_logic-987ef14055a908ac)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 114.85s
+     Running tests/reserve_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/34489e45ae7a3ad7/out/reserve_logic-34489e45ae7a3ad7)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/snapshot_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e792f6a98cd4ae06/out/snapshot_logic-e792f6a98cd4ae06)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/snapshot_read.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/1af0f7a84ce53939/out/snapshot_read-1af0f7a84ce53939)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/soul_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/c8e9a08d86aa2148/out/soul_logic-c8e9a08d86aa2148)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/time_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e0045dbcc45c444f/out/time_logic-e0045dbcc45c444f)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/tree_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/dabbf5c414d9d5c9/out/tree_logic-dabbf5c414d9d5c9)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/versions.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/cd22627f93ef89a2/out/versions-cd22627f93ef89a2)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/xts.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/a6659e133a275473/out/xts-a6659e133a275473)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0
+## after
+     Running unittests src/lib.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/77f777236bffdd7a/out/unafs-77f777236bffdd7a)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/adapter.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/ddf19ab5ec79ed2a/out/adapter-ddf19ab5ec79ed2a)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/attrkeys_pin.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/1b2c01c109de4419/out/attrkeys_pin-1b2c01c109de4419)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/batch_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/f414e2bc24ef2369/out/batch_logic-f414e2bc24ef2369)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+     Running tests/boot80_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/634544ab617ff6b5/out/boot80_logic-634544ab617ff6b5)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+     Running tests/btree_kats.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/cb17f23af9d70d3a/out/btree_kats-cb17f23af9d70d3a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/btree_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/dde23fc682d743cf/out/btree_logic-dde23fc682d743cf)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+     Running tests/codec_fuzz.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/4f93b6b42c1d05df/out/codec_fuzz-4f93b6b42c1d05df)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/codec_oracle.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/dd7f552cc2e2943a/out/codec_oracle-dd7f552cc2e2943a)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/codec_volume.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/697196c4685d06ec/out/codec_volume-697196c4685d06ec)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/commit_split.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/d0bedc1f0fb3f1dc/out/commit_split-d0bedc1f0fb3f1dc)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+     Running tests/core_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/87224aec967ad713/out/core_logic-87224aec967ad713)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/extent_indirection.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e63ad1cd421df9fc/out/extent_indirection-e63ad1cd421df9fc)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.76s
+     Running tests/find_names.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e067fc6f20fc8c49/out/find_names-e067fc6f20fc8c49)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/format_entry.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/4162825409717283/out/format_entry-4162825409717283)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+     Running tests/genesis.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/856cb08a3fef25ee/out/genesis-856cb08a3fef25ee)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/grow_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/2572979419b018ac/out/grow_logic-2572979419b018ac)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+     Running tests/hostile_volume.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/fb003b4dfcdb4d4a/out/hostile_volume-fb003b4dfcdb4d4a)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests/index_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/18a4a9d14c4037b9/out/index_logic-18a4a9d14c4037b9)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.72s
+     Running tests/kat_vectors.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/a0d3fd552ac34e75/out/kat_vectors-a0d3fd552ac34e75)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/map_bench.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/a579ba55150f14d7/out/map_bench-a579ba55150f14d7)
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.52s
+     Running tests/map_tree.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/eb2016e70ba2369a/out/map_tree-eb2016e70ba2369a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+     Running tests/migration_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/7cf9aa36b190201b/out/migration_logic-7cf9aa36b190201b)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/mutation_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/7eca13a124410eab/out/mutation_logic-7eca13a124410eab)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/name_index.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/fc9b1b2ebfa4ea37/out/name_index-fc9b1b2ebfa4ea37)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/path_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/742a9d0bce7c4a74/out/path_logic-742a9d0bce7c4a74)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests/query_kats.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e054afab4cca219c/out/query_kats-e054afab4cca219c)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+     Running tests/recovery_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/3794c7a896d4ac34/out/recovery_logic-3794c7a896d4ac34)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/refmap_two_level.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/d9df0bb7e8f3f4de/out/refmap_two_level-d9df0bb7e8f3f4de)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.10s
+     Running tests/replace_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/987ef14055a908ac/out/replace_logic-987ef14055a908ac)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 140.78s
+     Running tests/replace_review.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/0e84020a0e21b63a/out/replace_review-0e84020a0e21b63a)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 162.91s
+     Running tests/reserve_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/34489e45ae7a3ad7/out/reserve_logic-34489e45ae7a3ad7)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/snapshot_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e792f6a98cd4ae06/out/snapshot_logic-e792f6a98cd4ae06)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests/snapshot_read.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/1af0f7a84ce53939/out/snapshot_read-1af0f7a84ce53939)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/soul_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/c8e9a08d86aa2148/out/soul_logic-c8e9a08d86aa2148)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/time_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/e0045dbcc45c444f/out/time_logic-e0045dbcc45c444f)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/tree_logic.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/dabbf5c414d9d5c9/out/tree_logic-dabbf5c414d9d5c9)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/versions.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/cd22627f93ef89a2/out/versions-cd22627f93ef89a2)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/xts.rs (/home/pmes/src/github.com/pmes/exec/target-unafsreplace/debug/build/unafs/a6659e133a275473/out/xts-a6659e133a275473)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+rc=0

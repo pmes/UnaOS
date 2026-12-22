@@ -488,7 +488,7 @@ fn native_walk(top: &str, pass: Pass, put_back: bool, limit: usize) -> Result<(u
         for part in ents.chunks(NATIVE_BATCH) {
             // one transaction: `(id, is folder, size, has no parent)` of each entry, or why the whole folder is refused
             let look = |fs: &mut crate::fs::unafs::KernelUnaFS, strip: bool| -> Result<List<(u64, bool, u64, bool)>, KeptNo> {
-                let old_volume = !fs.superblock.indexed();
+                let old_volume = !fs.superblock().indexed();
                 let mut out = List::new();
                 for e in part {
                     let ino = fs.read_inode(e.inode_id).map_err(|_| KeptNo::Damaged)?;
