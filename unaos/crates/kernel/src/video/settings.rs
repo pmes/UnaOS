@@ -7004,6 +7004,7 @@ pub(crate) mod kept {
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
     pub fn probe(k: &Kept) -> (bool, bool, bool, bool) {
         use crate::video::dialog::Answer;
+        let was = dialog::headless(true);
         let mut r = (true, true, true, true);
         for c in [Choice::Back, Choice::Give(String::from("heldwt")), Choice::New(String::from("heldnw"), None), Choice::Trash] {
             for (a, acts) in [(Answer::Default, false), (Answer::Cancel, false), (Answer::Button(0), true)] {
@@ -7021,6 +7022,7 @@ pub(crate) mod kept {
             }
         }
         DONE.lock().clear();
+        dialog::headless(was);
         r
     }
 }

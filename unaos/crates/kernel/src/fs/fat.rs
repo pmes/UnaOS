@@ -7136,6 +7136,18 @@ impl FatFs {
             && pathauth_core::fat_raw_cluster(b[0..32].try_into().unwrap_or(&[0; 32])) == cluster
     }
 
+    /// Point an entry at `cluster` with `size` (the witness plants a loop and a shared chain, and mends them).
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub fn heldwit_entry(&self, lba: u64, off: usize, cluster: u32, size: u32) -> bool {
+        self.write_dir_entry_fields(lba, off, cluster, size).is_ok()
+    }
+
+    /// The first cluster the folder's `..` entry names (the witness's question).
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub fn dotdot(&self, cluster: u32) -> Option<u32> {
+        self.entry_raw_at(self.cluster_lba(cluster), 32).ok().map(|r| pathauth_core::fat_raw_cluster(&r))
+    }
+
     /// Point the `..` entry of the folder at `cluster` at `parent` (0 = the volume's root). One sector write.
     pub fn set_dotdot(&self, cluster: u32, parent: u32) -> Result<(), FatError> {
         if !self.dir_names_itself(cluster) {
