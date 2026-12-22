@@ -87,7 +87,7 @@ fn names_now(t: &crate::fs::vfs::MountTable) -> alloc::collections::BTreeSet<all
 
 /// Fixtures that make the disk refuse, wedge or be mounted anew, and those that fail when it does meanwhile (SR10443). Two boot
 /// tasks run fixtures side by side: these take turns. DONGLEBOOT's wedged port inside WRITEHEAL's last leg was one red.
-const DISK: [&str; 9] = ["writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap"];
+const DISK: [&str; 11] = ["writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap", "replace", "pathauth"]; // the last two (FATREPLACE, PATHAUTH) write one stick's root (SR10469)
 /// The task whose turn it is (0 = nobody's).
 static DISK_TURN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const DISK_WAIT_MS: u64 = 180_000;

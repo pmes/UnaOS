@@ -1256,8 +1256,9 @@ pub mod fixture {
         crate::fs::fat::mount_source(src).ok().and_then(|fs| count_free(&fs)).map_or(-1, |f| f as i64)
     }
 
-    fn cl(n: usize) -> i64 {
-        n.div_ceil(512) as i64
+    /// `n` bytes in clusters of the volume on `src` (SR10469: 512 bytes was assumed, and a stick with larger ones read lost).
+    fn cl(src: BlockSource, n: usize) -> i64 {
+        crate::fs::fat::mount_source(src).map_or(-1, |fs| n.div_ceil(fs.cluster_size() as usize) as i64)
     }
 
     /// A small table over the same source: the reader a callback uses (`FatBackend::read`, fenced).
@@ -2074,7 +2075,7 @@ pub mod fixture {
         if let Ok(v) = &seen {
             let free1 = free_now(src);
             if free0 >= 0 && free1 >= 0 {
-                let lost = free0 + cl(old.len()) - cl(v.len()) - free1;
+                let lost = free0 + cl(src, old.len()) - cl(src, v.len()) - free1;
                 t.lost += lost;
                 t.lost_max = t.lost_max.max(lost);
             }
@@ -2171,7 +2172,7 @@ pub mod fixture {
                 }
                 let free1 = free_now(src);
                 if free0 >= 0 && free1 >= 0 {
-                    let fin = if seen.is_ok() { cl(new.len()) } else { 0 };
+                    let fin = if seen.is_ok() { cl(src, new.len()) } else { 0 };
                     let lost = free0 - fin - free1;
                     c.lost += lost;
                     c.lost_max = c.lost_max.max(lost);
@@ -2211,7 +2212,7 @@ pub mod fixture {
                     D_MIX.fetch_add(1, Ordering::SeqCst); // the old chain was not held for the descriptor
                 }
                 let free1 = free_now(src);
-                rd_lost = free0 + cl(old.len()) - cl(new.len()) - free1;
+                rd_lost = free0 + cl(src, old.len()) - cl(src, new.len()) - free1;
             }
         }
 
@@ -2423,7 +2424,7 @@ pub mod fixture {
                     let leaked = f0 - free_now(src);
                     lostpub = match (&a.outcome, observe(src)) {
                         _ if LP_DONE.load(Ordering::SeqCst) == 0 => "nocb",
-                        (ReplaceOutcome::Unsure("publish-lost"), Ok(v)) if v == old && leaked == cl(new.len()) => "ok",
+                        (ReplaceOutcome::Unsure("publish-lost"), Ok(v)) if v == old && leaked == cl(src, new.len()) => "ok",
                         (_, Err(e)) => e,
                         (ReplaceOutcome::Replaced, _) => "replaced",
                         _ => "bad",

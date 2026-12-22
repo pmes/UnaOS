@@ -4225,7 +4225,7 @@ fn row_ring(st: &mut State, r: usize) {
 /// (`col_scrolled`, `open`'s rule), so a tab past [`COL_VIS`] shows its pill and its ring as on the glass.
 /// F39A11Y (rmbp-ledger B1101): the reference is the keyboard in the pane on NO stop (`kbd`, `!strip`, `KF_NONE`), so
 /// a stop's paint differs from it by that stop's ring alone (Users' row wash and row ring are in both); and the first
-/// changed pixel is sought only inside the stop's own BOX — the column for stop 0, else the control's hit rect grown by
+/// changed pixel is sought only inside the stop's own BOX — the pill's row for stop 0, else the control's hit rect grown by
 /// `DIMS.focus_ring + 3` logical px — so a pixel that moved between the two paints for another reason (flight 39: the
 /// Resolution caption reading "panel busy" when `panel_info_nonblocking` was refused) cannot stand in for the ring.
 #[cfg(feature = "witness")]
@@ -4288,7 +4288,11 @@ pub fn ring_probe_tabs() -> (usize, usize, usize, Vec<(usize, usize, &'static st
                     let (hx, hy, hw, hh) = (h[0] as usize, h[1] as usize, h[2] as usize, h[3] as usize);
                     (edge(hx.saturating_sub(m), pw), edge(hx + hw + m, pw), edge(hy.saturating_sub(m), ph), edge(hy + hh + m, ph))
                 }
-                _ if k == 0 => (0, edge(COL_W, pw), 0, ph),
+                // A11YRING (SR10470): the pill's own row. A word above it that drew once in the bitmap face (the font lock was busy) stood in for the ring.
+                _ if k == 0 => {
+                    let (m, y) = (draw::DIMS.focus_ring + 3, pill_y(tab, col_scrolled(0, tab, TABS)));
+                    (0, edge(COL_W, pw), edge(y.saturating_sub(m), ph), edge(y + PILL_H() + m, ph))
+                }
                 _ => (0, 0, 0, 0),
             };
             let ch = |i: usize| (a[i] & 0x00FF_FFFF) != (b[i] & 0x00FF_FFFF);
