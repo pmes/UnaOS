@@ -2543,7 +2543,7 @@ fn tegra_early_stop(boot_info: &'static mut BootInfo) -> ! {
             // RAS fault ADDR can be matched from the capture alone. No-op with the knob off.
             unaos_kernel::vugras::boot_witness();
             unaos_kernel::video::fbcon::glass_start(0); // GLASSTASK (SR10335): no task draws what it prints
-            #[cfg(not(feature = "deskcascade"))] unaos_kernel::arch::sched::spawn("jd2-console", jd2_console_pump, 0, 0); #[cfg(feature = "deskcascade")] unaos_kernel::arch::sched::spawn_stack("jd2-console", jd2_console_pump, 0, 0, TEGRA_JD2_STACK_SIZE); #[cfg(feature = "tcuprobe")] unaos_kernel::arch::hsp_tegra::tcuprobe_arm(dtb_addr, dtb_size, mmu.ram_gib_mask); // REALDESK-SHELLWIN (A19) — SIZED stack on the cascade knob: phase 2 then mints the shell's own `wm` row and presents it, and `wm::create_at` / `present_outcome_owned` composite from THIS task's stack (orin-render measured `hw=23232` > 16 KiB on the same chain, render4 `[u7stk] orin-render:pass1`), so the knob-on size is 32 KiB (`TEGRA_JD2_STACK_SIZE`, file tail — the `[u7stk] jd2-console:shell-present` line is its measurement); knob-off the statement is the original `spawn` verbatim. ⚠ LINE-NEUTRAL fold.
+            unaos_kernel::arch::sched::spawn_stack("jd2-console", jd2_console_pump, 0, 0, TEGRA_JD2_STACK_SIZE); #[cfg(feature = "tcuprobe")] unaos_kernel::arch::hsp_tegra::tcuprobe_arm(dtb_addr, dtb_size, mmu.ram_gib_mask); // SR10335: 64 KiB on every knob (this was 16 KiB off the cascade knob, 32 on it). REALDESK-SHELLWIN (A19) — SIZED stack on the cascade knob: phase 2 then mints the shell's own `wm` row and presents it, and `wm::create_at` / `present_outcome_owned` composite from THIS task's stack (orin-render measured `hw=23232` > 16 KiB on the same chain, render4 `[u7stk] orin-render:pass1`), so the knob-on size is 32 KiB (`TEGRA_JD2_STACK_SIZE`, file tail — the `[u7stk] jd2-console:shell-present` line is its measurement); knob-off the statement is the original `spawn` verbatim. ⚠ LINE-NEUTRAL fold.
             serial_println!(":: tegra: JD2 — EL1 console pump task spawned (boot core) ::");
         }
         // XCARVE-2 temporal bracket: after the JB2b xHCI attach + enumeration window (the event-ring/ERST
@@ -9241,8 +9241,11 @@ fn tegra_desk_cascade() -> bool {
 /// `present_outcome_owned` composite from this task, and orin-render measured `hw=23232` on that
 /// chain (render4 `[u7stk] orin-render:pass1`), which does not fit the blanket 16 KiB.
 /// `[u7stk] jd2-console:shell-present` is this number's measurement.
-#[cfg(all(target_arch = "aarch64", feature = "deskcascade"))]
-const TEGRA_JD2_STACK_SIZE: usize = 32 * 1024;
+///
+/// SR10335: 64 KiB, with or without the knob. By direct calls the pump reaches 37,184 B: a click on the login form that unlocks
+/// the volume (argon2), 48 B above the floor in 48 KiB, and the reading is a lower bound.
+#[cfg(all(target_arch = "aarch64", feature = "tegra"))]
+const TEGRA_JD2_STACK_SIZE: usize = 64 * 1024;
 
 /// REALDESK-SHELLWIN — the shell window: its surface store (the `wm` row holds a raw pointer into it,
 /// so it lives for the pump's life — the pump never returns), the single-buffer `Screen` over it, and

@@ -163,7 +163,10 @@ pub const STACK_POISON: u8 = 0xAB;
 /// ran past it both print `high=<size> of <size>`. 15600 is unsaturated and is therefore a real
 /// depth; any FUTURE reading at the size is a floor, and the answer to one is a bigger number plus
 /// the guard's own verdict, never a re-argued guess off a pegged instrument.
-pub const RENDER_PATH_STACK_SIZE: usize = 32 * 1024;
+///
+/// X86STACKPAPER (SR10335): 64 KiB. The numbers above are of ordinary passes; the deepest road by calls is 46,560 B (a line from
+/// the serial door that sets a GIF as the wallpaper).
+pub const RENDER_PATH_STACK_SIZE: usize = 64 * 1024;
 
 /// Preemption quantum, in local-APIC timer ticks. After this many ticks a running task is
 /// preempted and rotated to the back of its run queue. Small so round-robin sharing is visible.
@@ -9286,7 +9289,8 @@ pub fn spawn_joinable_stack(
 // (one size table for both arches). At the tail: no line above moves.
 
 /// PUMPSTACK — the x86 usb-pump's USABLE stack span (the x86 twin of main.rs's aarch64 `PUMP_PATH_STACK_SIZE`).
-pub const PUMP_PATH_STACK_SIZE: usize = 32 * 1024;
+/// X86STACKPAPER (SR10335): 48 KiB; its deepest road by calls is 33,416 B (a notice's click that opens the file browser).
+pub const PUMP_PATH_STACK_SIZE: usize = STORE_STACK_SIZE;
 
 /// PUMPSTACK — `(name, lifetime high-water, usable size)` of the task CURRENT on this core: RENDSTACK's
 /// [`stack_high_water`] reading, one more caller (`tests::run`'s per-fixture `[tests] fixture=` line). Read with
@@ -10640,17 +10644,22 @@ const DEEP_TASKS: &[(&str, usize, usize)] = &[
     ("appquit", STORE_STACK_SIZE, 27_096),
     ("winmem-flush", STORE_STACK_SIZE, 26_328),
     ("fatverb-witness", STORE_STACK_SIZE, 26_232),
-    ("jobs-read", 32 * 1024, 24_872),
+    ("jobs-read", 32 * 1024, 25_000),
     ("jobs-scan", 32 * 1024, 24_752),
     ("geode", 32 * 1024, 24_440),
     ("bootlog-flush", 32 * 1024, 24_296),
     ("unafslock-read", 32 * 1024, 23_952),
     ("selfhost-witness", 32 * 1024, 19_120),
-    ("perfhud", 32 * 1024, 14_960),
-    ("vugres-park", 32 * 1024, 14_928),
-    ("vugres-park2", 32 * 1024, 14_928),
-    ("paygo-take", 32 * 1024, 14_656),
-    ("gatesteal-drive", 32 * 1024, 14_512),
+    ("perfhud", 32 * 1024, 20_432),
+    ("vugres-park", 32 * 1024, 20_528),
+    ("vugres-park2", 32 * 1024, 20_528),
+    ("paygo-take", 32 * 1024, 20_256),
+    ("gatesteal-drive", 32 * 1024, 20_112),
+    ("render-watch", 32 * 1024, 14_376),
+    ("pump-watch", 32 * 1024, 14_056),
+    ("tests-watch", 32 * 1024, 13_400),
+    ("bootwatch", 32 * 1024, 13_272),
+    ("console-watch", 32 * 1024, 12_984),
 ];
 const _: () = {
     let mut i = 0;
