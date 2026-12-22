@@ -1464,7 +1464,8 @@ fn r4_doubt_resolved_through_an_older_copy_of_the_volume() {
     let h = H::new(Core::new(sc.img.clone(), false, false));
     let mut fs = UnaFS::mount(h.clone()).unwrap();
     // the slot write is accepted (Ok, in the cache), the flush after it and the resolve's own flush fail
-    h.0.borrow_mut().arm(Plan { f: BTreeMap::from([(1, FF::Err)]), post: Some(Post::Flush(1)), ..Plan::default() });
+    // (flush 0 is the one a fresh mount owes before its first save, UNWINDPOISON SR10338; flush 1 the barrier)
+    h.0.borrow_mut().arm(Plan { f: BTreeMap::from([(2, FF::Err)]), post: Some(Post::Flush(2)), ..Plan::default() });
     let id = fs.resolve_path("/doc.txt").unwrap();
     let Fin::Unknown(doubt) = fin_of(fs.replace_data(id, &sc.new, false)).unwrap() else { panic!("expected Unknown (slot writes {slots:?})") };
     h.0.borrow_mut().heal();

@@ -186,6 +186,7 @@ fn a_root_whose_flush_is_never_answered_is_in_doubt() {
     d.1.flush_more.set(1000);
     assert!(fs.create_file(root, "once.txt".into()).is_err());
     assert!(fs.writes_closed() && fs.root_write_in_doubt());
+    assert!(!fs.has_staged(), "what a closed volume can never land reads as staged, and no file opens");
     d.1.dead_reads.set(true);
     assert!(fs.standing() == unafs::Standing::Unknown);
     d.1.dead_reads.set(false);

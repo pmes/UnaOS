@@ -2714,6 +2714,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// UNAFSCONTRACT2 (SR10246): on a non-Settled instance after its read view is installed: `false` (nothing staged can
     /// land: every change is refused).
     pub fn has_staged(&self) -> bool {
+        if self.standing != Standing::Settled && self.read_view {
+            return false;
+        }
         self.refmap.staged() || !self.imap_tree.dirty.is_empty() || self.imap.len() as u64 != self.root.next_inode
     }
 

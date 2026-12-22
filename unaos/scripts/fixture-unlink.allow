@@ -31,7 +31,7 @@ fs/unafs.rs	k8c_snapread_selftest	unlink	1	K8c-snapread: K8CSNAP.TXT present SKI
 fs/unafs.rs	unafsx86_selftest	unlink	1	UNAFSX86-T: /home/unafsx86.tst present SKIPs; the run's own file
 fs/unafs.rs	write_leg	unlink	1	UNAFSLOCK write leg: /var/unafslock.tmp present SKIPs; the run's own file
 fs/unafsgrow.rs	persist	unlink	1	UNAFSGROW: an existing /var/tmp/unafsgrow.img sends the leg to RAM; the unlink is of the image this run made
-fs/vfs.rs	rmdir_unafs_witness	remove_dir	6	RMDIR-UNAFS: /RMDIRW present SKIPs; the removals are of the run's own folder, as the legs under test
+fs/vfs.rs	rmdir_unafs_witness	remove_dir	6	RMDIR-UNAFS: /var/tmp/RMDIRW present SKIPs; the removals are of the run's own folder, as the legs under test
 fs/vfs.rs	rmdir_unafs_witness	unlink	2	RMDIR-UNAFS: the run's own INSIDE.TXT (made_file)
 fs/vfs.rs	vfs1_routing_witness	unlink	1	VFS-1 leg 4: a MockBackend read-only table, nothing on a volume
 fs/vfs.rs	vfs2_fat_write_witness	unlink	3	VFS2-fat: works in the boot battery's folder and SKIPs when VFS2TST.TXT is there; the run's own file

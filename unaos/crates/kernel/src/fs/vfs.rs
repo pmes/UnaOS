@@ -3275,7 +3275,7 @@ impl FatBackend {
 /// records as absent on every board whose root is UnaFS.
 ///
 /// Seven legs, each a claim `NativeBackend::remove_dir` makes:
-/// 1. **create** — `mkdir /RMDIRW` through the table, owned by a non-kernel principal (so the U6
+/// 1. **create** — `mkdir /var/tmp/RMDIRW` through the table, owned by a non-kernel principal (so the U6
 ///    `owner` row exists and leg 5 has something to refuse against), and a file planted inside it.
 /// 2. **not-empty** — removing it is refused `Backend("not-empty")`, and the child is still there.
 /// 3. **not-a-dir** — aiming the verb at the FILE is refused `NotADirectory` (that is `rm`'s job).
@@ -3299,8 +3299,9 @@ pub fn rmdir_unafs_witness() {
         return;
     }
 
-    const D: &str = "/RMDIRW";
-    const F: &str = "/RMDIRW/INSIDE.TXT";
+    // In the public scratch folder: only the kernel makes an entry in `/` (PATHAUTH SR10257, `pathauth_core::KERNEL_TREES`).
+    const D: &str = "/var/tmp/RMDIRW";
+    const F: &str = "/var/tmp/RMDIRW/INSIDE.TXT";
     const OWNER: &str = "rmdir-owner";
     const STRANGER: &str = "rmdir-stranger";
 
@@ -3310,7 +3311,7 @@ pub fn rmdir_unafs_witness() {
         t
     };
 
-    // FIXTURESAFE (SR10275): the folder is this run's own, or the witness SKIPs: a /RMDIRW already there (the person's, or
+    // FIXTURESAFE (SR10275): the folder is this run's own, or the witness SKIPs: a RMDIRW already there (the person's, or
     // an interrupted run's) is left as it is. Before, it was emptied and removed first.
     if crate::fs::fixture::taken(&mt, D) {
         serial_println!(":: RMDIR-UNAFS: native directory removal -> SKIP reason={} ::", crate::fs::fixture::taken_why_dir(&mt, D));
@@ -3318,8 +3319,8 @@ pub fn rmdir_unafs_witness() {
     }
 
     // --- leg 1: create, owned.
-    let made_dir = mt.create(D, NodeKind::Dir, OWNER).is_ok();
-    let made_file = mt.create(F, NodeKind::File, OWNER).is_ok();
+    let (dir, file) = (mt.create(D, NodeKind::Dir, OWNER).map(|_| ()), mt.create(F, NodeKind::File, OWNER).map(|_| ()));
+    let (made_dir, made_file) = (dir.is_ok(), file.is_ok());
 
     // --- leg 2: a NON-EMPTY directory is refused, and the refusal changes nothing.
     let notempty = mt.remove_dir(D, OWNER);
@@ -3347,7 +3348,7 @@ pub fn rmdir_unafs_witness() {
     // the card — an in-RAM-only removal cannot survive this.
     crate::fs::unafs::force_remount();
     let gone_remount = mt.stat(D).is_err()
-        && match mt.read_dir("/") {
+        && match mt.read_dir(pathauth_core::PUBLIC_SCRATCH) {
             Ok(rows) => !rows.iter().any(|e| e.name == "RMDIRW"),
             Err(_) => false,
         };
@@ -3379,8 +3380,8 @@ pub fn rmdir_unafs_witness() {
             let _ = mt.remove_dir(D, KERNEL_PRINCIPAL);
         }
         serial_println!(
-            ":: RMDIR-UNAFS: native directory removal -> FAIL (mkdir={} file={} notempty={:?} child={} notdir={} root={} emptied={} denied={:?} survived={} removed={:?} gone={} durable={}) ::",
-            made_dir, made_file, notempty, child_survived, notdir_ok, root_ok,
+            ":: RMDIR-UNAFS: native directory removal -> FAIL (mkdir={:?} file={:?} notempty={:?} child={} notdir={} root={} emptied={} denied={:?} survived={} removed={:?} gone={} durable={}) ::",
+            dir, file, notempty, child_survived, notdir_ok, root_ok,
             emptied, denied, survived_denial, removed, gone_live, gone_remount
         );
     }
