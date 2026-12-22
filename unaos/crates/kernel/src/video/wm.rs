@@ -7039,6 +7039,9 @@ fn verify_window(
     let row1_ask = row1;
     let (rows_done, checked, bad_cache, moved_cache, nonzero, first_cache, firstmv_cache, occ_cache, spr_cache, edge_cache) =
         pass(fb, row1, true);
+    // WCD-RACED — the row still in place after the first walk: nobody had taken its pixels yet, so what that walk
+    // charged is the blit's, whatever happens to the window during the second one.
+    let charged = bad_cache > 0 && moved_cache == 0 && verify_row_now(r) == RowNow::Held;
     // WCD-CHUNK — from here on, `row1` IS the rows the first pass actually walked: the invalidate,
     // the second pass, the `band=` field, the interlock rect and the cursor all describe the chunk,
     // not the ask. A no-op rebind on every build without the chunking (`rows_done == row1` there).
@@ -7156,6 +7159,7 @@ fn verify_window(
     if !ok || pardon {
         let now = verify_row_now(r);
         let cause = match now {
+            _ if charged => None,
             RowNow::Gone => Some("row-gone"),
             RowNow::Changed => Some("row-changed"),
             _ if pardon => Some("table-busy"),
