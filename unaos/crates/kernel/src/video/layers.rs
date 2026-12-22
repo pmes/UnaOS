@@ -47,6 +47,8 @@ static ANY: AtomicBool = AtomicBool::new(false);
 /// The layer that holds the pointer since a press, and the one it is over ([`WIN_NONE`] = none).
 static GRAB: AtomicU32 = AtomicU32::new(WIN_NONE);
 static OVER: AtomicU32 = AtomicU32::new(WIN_NONE);
+/// A press whose layer has closed: no window's id; the release still ends it.
+const GONE: WinId = WinId::MAX;
 /// The last pointer position told, so an unmoved pointer costs nothing.
 static AT: AtomicU64 = AtomicU64::new(u64::MAX);
 /// When a press last went to a layer (`arch::ms`), and to which owner: `POST_ACT`'s presence question.
@@ -102,6 +104,9 @@ pub fn create(owner: u64, run: usize, row: usize, band: u64, x: i32, y: i32) -> 
             }
         }
     }
+    // Ids are used again: a press or a hover that named the layer which had this one is not the new layer's.
+    let _ = GRAB.compare_exchange(id, GONE, AcqRel, Acquire);
+    let _ = OVER.compare_exchange(id, WIN_NONE, AcqRel, Acquire);
     ANY.store(true, Release);
     SINCE.store(0, Release);
     reassert_modal_top(&mut t, WIN_NONE);
