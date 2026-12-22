@@ -28209,6 +28209,7 @@ fn maskedbind_run(demo_cpu: usize) {
     }
     MASKBIND_CPU.store(demo_cpu, Ordering::Relaxed);
     crate::fs::unafs::maskedbind_fixture::<MaskbindProbe>();
+    rowkeep_witness();
 }
 
 // ── SR10299: a file whose owner row is missing is CLOSED, not public. FILE-TAIL append. ──
@@ -28656,4 +28657,124 @@ fn sweep_beside(fs: &crate::fs::fat::FatFs) {
         }
         serial_println!("[bus] sweep file={} for={}: {} ok={}", tmp, to.as_deref().unwrap_or("-"), what, ok as u8);
     }
+}
+
+/// ROWKEEP (SR10299): an owner row looked up from the volume (present, table full, lost), carried by a long rename, kept by a
+/// truncate to 0; and the boot's sweep of `~BW` files (finish, remove, a person's file). Real volumes, scratch files, removed.
+#[cfg(feature = "witness")]
+#[inline(never)]
+fn rowkeep_witness() {
+    use crate::fs::vfs::{FatBackend, VfsBackend, KERNEL_PRINCIPAL};
+    const WANT: u32 = 0x7FF;
+    const A: &str = "ROWKEEP.BIN";
+    const B: &str = "Row keep, a longer name.bin";
+    const C: &str = "ROWKEEP2.BIN";
+    const BIT: &str = "~BW00F3.TMP";
+    let p = PrincipalRecord { kind: PRIN_IMAGE_SHA256, len: PRIN_VALUE_LEN as u8, value: [0xA7; PRIN_VALUE_LEN] };
+    let q = PrincipalRecord { kind: PRIN_IMAGE_SHA256, len: PRIN_VALUE_LEN as u8, value: [0x5B; PRIN_VALUE_LEN] };
+    const ASID: u64 = OWNER_ASID_PERSISTED;
+    let Ok(fs) = crate::fs::fat::mount() else { return };
+    let gone = |n: &str| {
+        if let Ok((d, l, o)) = fs.find_located(n) {
+            let _ = crate::fs::unafs::native_acl_clear(l, o as u32);
+            owned_clear(l, o as u32);
+            let _ = fs.delete_located(l, o, d.first_cluster());
+        }
+    };
+    for n in [A, B, C, BIT, "~BW00F1.TMP", "~BW00F2.TMP"] {
+        gone(n);
+    }
+    // `rowless` as a program of `who` meets it, then the row check itself.
+    let ask = |n: &str, who: &PrincipalRecord| -> i64 {
+        let _ns = ns_lock();
+        let Ok((d, l, o)) = fs.find_located(n) else { return ENOENT };
+        let rc = rowless(&fs, l, o, d.first_cluster(), ASID, who);
+        if rc == 0 && !owned_access_ok(l, o as u32, ASID, 1, CAP_READ, *who) { EACCES } else { rc }
+    };
+    let forget = |n: &str| {
+        if let Ok((_, l, o)) = fs.find_located(n) {
+            owned_clear(l, o as u32);
+        }
+    };
+    let mut bits = 0u32;
+    if bus_lay(&fs, A, A, b"one", ASID, 0, p, None).is_ok() {
+        bits |= 1;
+    }
+    forget(A);
+    if ask(A, &p) == 0 && ask(A, &q) == EACCES {
+        bits |= 1 << 1; // the row is on the volume: its owner is let in, another is not
+    }
+    forget(A);
+    let ns = ns_lock();
+    let mut n = 0u32;
+    while n < 2 * NOWNED as u32 && owned_set_owner(0xF00D_0000, n, ASID, 0, p) {
+        n += 1;
+    }
+    drop(ns);
+    if ask(A, &p) == EAGAIN {
+        bits |= 1 << 2; // every place is held by a row that is not on the volume
+    }
+    owned_stored(0xF00D_0000, 0);
+    if ask(A, &p) == 0 {
+        bits |= 1 << 3; // one of them can be read back, so it makes room
+    }
+    for i in 0..n {
+        owned_clear(0xF00D_0000, i);
+    }
+    let vol = FatBackend::new_source("rowkeep", KERNEL_PRINCIPAL, false, crate::fs::fat::BlockSource::Default);
+    let moved = vol.rename(A, B, KERNEL_PRINCIPAL).is_ok();
+    forget(B);
+    if moved && ask(B, &p) == 0 && ask(B, &q) == EACCES {
+        bits |= 1 << 4;
+    }
+    let cut = vol.truncate(B, 0, KERNEL_PRINCIPAL).is_ok() && vol.write(B, 0, b"two!", KERNEL_PRINCIPAL).is_ok();
+    forget(B);
+    if cut && matches!(fs.find_located(B), Ok((d, _, _)) if d.size == 4) && ask(B, &p) == 0 && ask(B, &q) == EACCES {
+        bits |= 1 << 5;
+    }
+    if let Ok((_, l, o)) = fs.find_located(B) {
+        let _ = crate::fs::unafs::native_acl_clear(l, o as u32);
+        owned_clear(l, o as u32);
+    }
+    if ask(B, &p) == EACCES {
+        bits |= 1 << 6; // the row is lost: closed, and nobody here is an administrator
+    }
+    if bus_lay(&fs, "~BW00F1.TMP", C, b"new", ASID, 0, p, None).is_ok() {
+        forget("~BW00F1.TMP");
+        sweep_beside(&fs);
+        if fs.find_located("~BW00F1.TMP").is_err() && matches!(fs.find_located(C), Ok((d, _, _)) if d.size == 3) && ask(C, &p) == 0 {
+            bits |= 1 << 7; // no old file: finished
+        }
+    }
+    if bus_lay(&fs, "~BW00F2.TMP", C, b"newer", ASID, 0, p, None).is_ok() {
+        let laid = fs.find_located("~BW00F2.TMP").map(|(_, l, o)| (l, o));
+        sweep_beside(&fs);
+        if fs.find_located("~BW00F2.TMP").is_err() && matches!(fs.find_located(C), Ok((d, _, _)) if d.size == 3) && ask(C, &p) == 0 {
+            bits |= 1 << 8; // the old file stands with its row: the new one is removed
+        }
+        if let Ok((l, o)) = laid {
+            owned_clear(l, o as u32);
+        }
+    }
+    if bus_lay(&fs, "~BW00F2.TMP", C, b"newer", ASID, 0, p, None).is_ok() {
+        if let (Ok((_, l, o)), Ok((_, tl, to))) = (fs.find_located(C), fs.find_located("~BW00F2.TMP")) {
+            let _ = crate::fs::unafs::native_acl_clear(l, o as u32);
+            owned_clear(l, o as u32);
+            owned_clear(tl, to as u32);
+        }
+        sweep_beside(&fs);
+        if fs.find_located("~BW00F2.TMP").is_err() && matches!(fs.find_located(C), Ok((d, _, _)) if d.size == 5) && ask(C, &p) == 0 {
+            bits |= 1 << 9; // the old file lost its row to the write: finished over it
+        }
+    }
+    if fs.create_in_root(BIT, 0x20).is_ok() {
+        sweep_beside(&fs);
+        if fs.find_located(BIT).is_ok() {
+            bits |= 1 << 10; // a person's file of that name
+        }
+    }
+    for n in [A, B, C, BIT, "~BW00F1.TMP", "~BW00F2.TMP"] {
+        gone(n);
+    }
+    serial_println!(":: ROWKEEP: bits={:#x} want={:#x} rows={} -> {} ::", bits, WANT, n, if bits == WANT { "PASS" } else { "FAIL" });
 }
