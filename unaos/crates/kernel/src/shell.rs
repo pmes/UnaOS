@@ -5989,7 +5989,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
         },
         #[cfg(feature = "selfhost")]
         "src" => { shell_src(&args, console); }
-        "hw" => { crate::hw::shell_verb(console); } "trash" => { crate::fs::trash::shell_verb(&args, console); } "shortcuts" => { crate::video::shortcuts::shell_verb(console); } #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] "play" => { crate::video::mediakeys::play_verb(&args, &vfs_path(args.first().copied().unwrap_or("")), console); } #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))] "play" => { console.println("play: this build has no desktop to open a file in"); } "tests" => { crate::tests::shell_verb(&args, console); } "census" => { crate::census::shell_verb(&args, console); } "prof" => { crate::prof::shell_verb(&args, console); } #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))] "linux" => { crate::arch::linuxabi::shell_verb(&args, console); } #[cfg(all(feature = "wifi", target_arch = "x86_64"))] "wifi" => { crate::wifi::verb::shell_verb(&args, console); } "tste" | "selftest" => {
+        "hw" => { crate::hw::shell_verb(console); } "trash" => { crate::fs::trash::shell_verb(&args, console); } "shortcuts" => { crate::video::shortcuts::shell_verb(console); } #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] "play" => { crate::video::mediakeys::play_verb(&args, &vfs_path(args.first().copied().unwrap_or("")), console); } #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))] "play" => { play_plain(console, &args, &vfs_path(args.first().copied().unwrap_or(""))); } "tests" => { crate::tests::shell_verb(&args, console); } "census" => { crate::census::shell_verb(&args, console); } "prof" => { crate::prof::shell_verb(&args, console); } #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))] "linux" => { crate::arch::linuxabi::shell_verb(&args, console); } #[cfg(all(feature = "wifi", target_arch = "x86_64"))] "wifi" => { crate::wifi::verb::shell_verb(&args, console); } "tste" | "selftest" => {
             // The in-OS self-test suite (TSTE-1). Prints a three-section PASS/FAIL/SKIP table in the
             // console (like `ps` — it does NOT take the screen) and mirrors every line to serial.
             crate::selftest::run(console, pal);
@@ -9090,4 +9090,36 @@ fn fatverb_worker(_: usize) {
         crate::arch::sched::sleep_ms(1);
     }
     FATVERB_ON_WORKER.store(false, Ordering::Relaxed);
+}
+
+// ── STRIACUT (LEDGER SR10301): `play` on a build with no desktop ─────────────────────────────────────────────────────
+// Where there is a desktop the verb opens the file as a double-click does (`video::mediakeys::play_verb`). Without one the
+// media program is started in the background with the file, as `bg` starts it: its sound is heard, and `play stop` ends it.
+#[cfg(all(feature = "stria", any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"), not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))))]
+fn play_plain(console: &mut Console, args: &[&str], path: &str) {
+    use crate::fs::appres::STRIA_PATH;
+    let Some(&arg) = args.first() else {
+        console.println("usage: play <film or sound> | play stop");
+        return;
+    };
+    // the one before goes first: one file plays at a time
+    let was = BG_JOBS.lock().iter().flatten().find(|j| &j.name[..j.nlen as usize] == STRIA_PATH.as_bytes()).map(|j| j.pid);
+    if let Some(pid) = was {
+        bg_kill_cmd(console, pid);
+    }
+    if arg == "stop" {
+        console.println(if was.is_some() { "play: stopped" } else { "play: nothing is playing" });
+        return;
+    }
+    if vfs_mount_table().stat(path).is_err() {
+        console.println(&alloc::format!("play: {}: no such file", path));
+        return;
+    }
+    if bg_program(console, STRIA_PATH, &[path]) {
+        console.println(&alloc::format!("play: {} is playing", path));
+    }
+}
+#[cfg(all(not(all(feature = "stria", any(all(feature = "aarch64_el0", target_arch = "aarch64"), target_arch = "x86_64"))), not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))))]
+fn play_plain(console: &mut Console, _: &[&str], _: &str) {
+    console.println("play: this build has no media program");
 }
