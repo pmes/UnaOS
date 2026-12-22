@@ -6829,6 +6829,21 @@ fn verify_window(
         }
     };
 
+    // ### WCD-EDGE — the window's own edge is laid over the content
+    // `desktop::edge_paint` (WINEDGE B659) runs after the content upscale and owns the box's outermost column on each
+    // side and its last row, which with `BORDER()` = 0 are content pixels. Such a pixel holding the edge's ink is not the
+    // blit's to answer: counted in `edge=`, charged nowhere. `edge_owns` is `edge_paint`'s own box and spans; an edge pixel
+    // holding anything but the ink or the content is still charged.
+    let on_edge = |x: usize, y: usize, got: u32| -> bool {
+        #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+        return got == desktop::edge_ink() && desktop::edge_owns(r, x, y);
+        #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+        {
+            let _ = (x, y, got);
+            false
+        }
+    };
+
     // WCD-CHUNK — `r1` is the one-past-last row THIS invocation may walk, and `bounded` arms the
     // time stop. The first read-back runs bounded and reports how far it actually got (`rows_done`);
     // the second re-walks EXACTLY those rows unbounded, so the two passes always adjudicate the same
@@ -6848,6 +6863,7 @@ fn verify_window(
         // AR's arrow arrived in the gap between them.
         let sprite_enter = super::cursor::live_box_relaxed();
         let mut sprite_px = 0usize;
+        let mut edge = 0usize;
         let mut checked = 0usize;
         let mut bad = 0usize;
         let mut moved = 0usize;
@@ -6910,7 +6926,9 @@ fn verify_window(
                         if got != 0 {
                             nonzero += 1;
                         }
-                        if got != want {
+                        if got != want && on_edge(dx, dy, got) {
+                            edge += 1;
+                        } else if got != want {
                             // WCD-PRE — attribute before charging. The re-read costs nothing on a clean
                             // blit, which never gets here.
                             if source_px(row, col) != want {
@@ -6946,7 +6964,7 @@ fn verify_window(
                 col += step;
             }
         }
-        (rows_done, checked, bad, moved, nonzero, first, first_moved, occluded, sprite_px)
+        (rows_done, checked, bad, moved, nonzero, first, first_moved, occluded, sprite_px, edge)
     };
 
     // WCD-CHUNK — `chunked` selects the stage-2 CUMULATIVE machinery only (the resume cursor, the
@@ -7013,7 +7031,7 @@ fn verify_window(
     // feeds the banking arm; `true` here is what arms the time stop for stage 1 as well (dead on
     // every build without the chunking, where `pass` ignores its `bounded` argument).
     let row1_ask = row1;
-    let (rows_done, checked, bad_cache, moved_cache, nonzero, first_cache, firstmv_cache, occ_cache, spr_cache) =
+    let (rows_done, checked, bad_cache, moved_cache, nonzero, first_cache, firstmv_cache, occ_cache, spr_cache, edge_cache) =
         pass(fb, row1, true);
     // WCD-CHUNK — from here on, `row1` IS the rows the first pass actually walked: the invalidate,
     // the second pass, the `band=` field, the interlock rect and the cursor all describe the chunk,
@@ -7049,7 +7067,7 @@ fn verify_window(
     }
     let ram_indep = cfg!(target_arch = "aarch64");
 
-    let (_, _, bad_ram, moved_ram, _, first_ram, firstmv_ram, occ_ram, spr_ram) =
+    let (_, _, bad_ram, moved_ram, _, first_ram, firstmv_ram, occ_ram, spr_ram, edge_ram) =
         pass(fb, row1, false);
     // `cksum` is the `[wc-c]` FNV over the SOURCE slot, carried here so a verdict is content-aware: without
     // it a blank surface blitted faithfully onto a blank rect is a PASS indistinguishable from a verified
@@ -7081,6 +7099,7 @@ fn verify_window(
     // reason: AR's arrow was over the rect for exactly ONE of the two read-backs, so a min (or either
     // pass alone) would report zero for a boot whose FAIL the sprite caused.
     let sprite_px = spr_cache.max(spr_ram);
+    let edge = edge_cache.max(edge_ram);
     let ok = bad_cache == 0 && bad_ram == 0;
     let live = ok && moved > 0;
     let first = if bad_cache > 0 { first_cache } else { first_ram };
@@ -7145,9 +7164,9 @@ fn verify_window(
         let retry = aborts <= WCD_ABORT_MAX;
         let fst = if bad_cache > 0 || bad_ram > 0 { first } else { first_moved };
         crate::census_println!(
-            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=({},{}) got={:#08x} want={:#08x} rect={}x{}+{}+{} fills={}->{} fact={}/{} desk={}->{} dact={}/{} aborts={}/{} retry={} -> SKIP (teardown)",
+            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=({},{}) got={:#08x} want={:#08x} rect={}x{}+{}+{} fills={}->{} fact={}/{} desk={}->{} dact={}/{} aborts={}/{} retry={} -> SKIP (teardown)",
             r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
-            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, nonzero,
+            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, edge, nonzero,
             occluded, occ_before.count(), occ_after.count(), cksum(),
             // WCD-TEARDOWN — the mismatching pixel from whichever arm actually fired. `bad` writes
             // `first`, `moved` writes `first_moved`, and printing the wrong one is how the first cut
@@ -7226,8 +7245,8 @@ fn verify_window(
     // battery. See the ledger at `let chunked` in [`verify_window`] for what the interlock buys and
     // why deleting the term would bank partial verdicts with the protection removed.
     #[cfg(all(target_arch = "x86_64", feature = "wcg-paygo"))]
-    let (checked, nonzero, occluded, sprite_px, moved, live, stable, band) = if !chunked {
-        (checked, nonzero, occluded, sprite_px, moved, live, stable, band)
+    let (checked, nonzero, occluded, sprite_px, edge, moved, live, stable, band) = if !chunked {
+        (checked, nonzero, occluded, sprite_px, edge, moved, live, stable, band)
     } else {
         use core::sync::atomic::Ordering::Relaxed;
         let hold_us =
@@ -7241,6 +7260,7 @@ fn verify_window(
         let acc_nonzero = WCD_ACC_NONZERO.get(wi).fetch_add(nonzero as u32, Relaxed) + nonzero as u32;
         let acc_occ = WCD_ACC_OCC.get(wi).fetch_add(occluded as u32, Relaxed) + occluded as u32;
         let acc_spr = WCD_ACC_SPRITE.get(wi).fetch_add(sprite_px as u32, Relaxed) + sprite_px as u32;
+        let acc_edge = WCD_ACC_EDGE.get(wi).fetch_add(edge as u32, Relaxed) + edge as u32;
         let acc_mov = WCD_ACC_MOVED.get(wi).fetch_add(moved as u32, Relaxed) + moved as u32;
         if ok {
             // Clean (or merely moved-under) chunk: the cursor moves. Progress also re-arms the
@@ -7260,6 +7280,7 @@ fn verify_window(
                 acc_nonzero as usize,
                 acc_occ as usize,
                 acc_spr as usize,
+                acc_edge as usize,
                 acc_mov as usize,
                 acc_mov > 0,
                 stable && WCD_ACC_UNSTABLE.get(wi).load(Relaxed) == 0,
@@ -7267,7 +7288,7 @@ fn verify_window(
             )
         } else {
             // FAIL: chunk-local numbers, chunk-local band — the defect's own rows.
-            (checked, nonzero, occluded, sprite_px, moved, live, stable, band)
+            (checked, nonzero, occluded, sprite_px, edge, moved, live, stable, band)
         }
     };
     if live {
@@ -7282,9 +7303,9 @@ fn verify_window(
         // aarch64 has no interlock and its line must stay byte-identical to the pre-interlock wire.~~
         // DESKHALF — ONE emission now, both arches; the twin's slot is below.
         crate::census_println!(
-            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} nonzero={} occluded={} occ={}/{} cksum={:#018x} cksum_pre={:#018x} fills={}->{} fact={}/{} desk={}->{} dact={}/{} -> LIVE (unverifiable)",
+            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} cksum={:#018x} cksum_pre={:#018x} fills={}->{} fact={}/{} desk={}->{} dact={}/{} -> LIVE (unverifiable)",
             r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
-            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, nonzero,
+            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, edge, nonzero,
             occluded, occ_before.count(), occ_after.count(), cksum(), cksum_pre,
             seq.fills, seq_end.fills, seq.fill_active, seq_end.fill_active,
             seq.desk, seq_end.desk, seq.desk_active, seq_end.desk_active
@@ -7311,9 +7332,9 @@ fn verify_window(
         // exposure visible.
         // DESKHALF — ONE emission now, both arches; the twin's slot is below.
         crate::census_println!(
-            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache=0 bad_ram=0 ram_indep={} moved={} sprite_px={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=none fills={}->{} fact={}/{} desk={}->{} dact={}/{} stable={} -> PASS",
+            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache=0 bad_ram=0 ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=none fills={}->{} fact={}/{} desk={}->{} dact={}/{} stable={} -> PASS",
             r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
-            checked, coverage, yn(ram_indep), moved, sprite_px, nonzero,
+            checked, coverage, yn(ram_indep), moved, sprite_px, edge, nonzero,
             occluded, occ_before.count(), occ_after.count(), cksum(),
             seq.fills, seq_end.fills, seq.fill_active, seq_end.fill_active,
             seq.desk, seq_end.desk, seq.desk_active, seq_end.desk_active, yn(stable)
@@ -7339,9 +7360,9 @@ fn verify_window(
         // has deliberately declined to abort on.
         // DESKHALF — ONE emission, and THIS is the arm the port was for; see below.
         crate::census_println!(
-            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=({},{}) got={:#08x} want={:#08x} fills={}->{} fact={}/{} desk={}->{} dact={}/{} -> FAIL",
+            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=({},{}) got={:#08x} want={:#08x} fills={}->{} fact={}/{} desk={}->{} dact={}/{} -> FAIL",
             r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
-            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, nonzero,
+            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, edge, nonzero,
             occluded, occ_before.count(), occ_after.count(), cksum(),
             first.0, first.1, first.2, first.3,
             seq.fills, seq_end.fills, seq.fill_active, seq_end.fill_active,
@@ -7951,6 +7972,7 @@ fn verify_reference(
             WCD_ACC_NONZERO.get(i).store(0, Relaxed);
             WCD_ACC_OCC.get(i).store(0, Relaxed);
             WCD_ACC_SPRITE.get(i).store(0, Relaxed);
+            WCD_ACC_EDGE.get(i).store(0, Relaxed);
             WCD_ACC_MOVED.get(i).store(0, Relaxed);
             WCD_ACC_UNSTABLE.get(i).store(0, Relaxed);
         }
@@ -8683,6 +8705,9 @@ static WCD_ACC_OCC: SegVec<core::sync::atomic::AtomicU32> =
 // why deleting the term would bank partial verdicts with the protection removed.
 #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wcg-paygo"))]
 static WCD_ACC_SPRITE: SegVec<core::sync::atomic::AtomicU32> =
+    SegVec::new(|| core::sync::atomic::AtomicU32::new(0));
+#[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wcg-paygo"))]
+static WCD_ACC_EDGE: SegVec<core::sync::atomic::AtomicU32> =
     SegVec::new(|| core::sync::atomic::AtomicU32::new(0));
 /// WCD-CHUNK (review N3) — `moved` accumulates too, because a moved-under chunk CONTINUES instead
 /// of closing: the closing chunk speaks LIVE iff this is nonzero, so a busy surface still gets its
