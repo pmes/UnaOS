@@ -29432,7 +29432,7 @@ fn maskedbind_run(demo_cpu: usize) {
 /// Files of this boot whose owner row is owed to the volume (a create that could not be taken back, a row cleared before
 /// a delete that then failed). `(0, 0)` = free. A full list costs the owner the file at the next boot, never its privacy:
 /// the mark on the entry keeps it closed.
-static OWED_ROWS: spin::Mutex<[(u64, u32); 16]> = spin::Mutex::new([(0, 0); 16]);
+static OWED_ROWS: crate::sync::Mutex<[(u64, u32); 16]> = crate::sync::Mutex::new([(0, 0); 16]);
 
 fn owe_row(dir_lba: u64, dir_off: u32) {
     let _irq = IrqGuard::mask_save();

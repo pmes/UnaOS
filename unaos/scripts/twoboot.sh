@@ -229,10 +229,10 @@ if ! ( cd "$U" && ./arroyo twoboot --stage ) > "$T/twoboot-stage.out" 2>&1 || [ 
     awk '/^error(\[E[0-9]+\])?:/ || index($0,"❌") { n++; if (n <= 8) print "TWOBOOT:   " $0 }' "$T/twoboot-stage.out"
     echo "TWOBOOT: the stage laid no system disk (target/twoboot-stage.out) -> NO VERDICT rc=2"; rm -f "$stamp"; exit 2
 fi
-sha0="$(sha256sum "$T/x86_64_esp/kernel.elf" 2>/dev/null | cut -c1-16)"
+sha0="$( { sha256sum "$T/x86_64_esp/kernel.elf" 2>/dev/null || shasum -a 256 "$T/x86_64_esp/kernel.elf" 2>/dev/null; } | cut -c1-16)"
 cp --sparse=always "$T/unaos-x86-card.img" "$SYS" || { echo "TWOBOOT: system disk copy failed -> NO VERDICT rc=2"; rm -f "$stamp"; exit 2; }
 export UNAOS_BOOT_DISK="$SYS"
-echo "TWOBOOT: system disk target/twoboot-sys.img ($(du -h --apparent-size "$SYS" | cut -f1) apparent, $(du -h "$SYS" | cut -f1) on disk) kernel.elf=${sha0:-none} — boot disk of boots 1-2"
+echo "TWOBOOT: system disk target/twoboot-sys.img ($(( $(wc -c < "$SYS") / 1048576 )) MiB apparent, $(du -h "$SYS" | cut -f1) on disk) kernel.elf=${sha0:-none} — boot disk of boots 1-2"
 
 # --- boot 1: the fresh volume, the typist on the first-user form -------------------------------------------------------
 typist_start "$T/twoboot-typist.log" "$CAP1" "$FIRSTUSER_PHASE" "[login] recovery words shown|Continue on the recovery words (Return)|ret"

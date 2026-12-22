@@ -90,5 +90,6 @@ dotfile | .holocron | B448 (HOLOCRONROOT: the one secrets root, named in holocro
 dotfile | .Trash | B288
 dotfile | .Trash/.index | B288 → TRASHTIME (B308): FAT fallback only; on UnaFS trash state is attributes on the object
 dotfile | .index | B288 → TRASHTIME (B308): FAT fallback only
+dotfile | .old | HELDHOME (SR10305): the name suffix of a home set aside (`<name>.old`), not a dotfile
 dotfile | .new | swap-temp suffix of the atomic write pattern (USERS.NEW shape; prefs.rs), not a dotfile
 dotfile | .prb | SR472 (SONDERECORD: the extension of `/probe-<n>.prb`, the PRB1 depth recording `tests sonderec` writes to the boot volume root; `<n>` is a sequence number, not `<home>`, so it is not a dotfile and not a preference)
