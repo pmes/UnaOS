@@ -83,6 +83,7 @@ pub fn gate(ev: Event) -> bool {
 pub fn service() {
     if WAKE_OWED.swap(false, Ordering::AcqRel) {
         if let Some(fb) = super::panel_snapshot().filter(|f| f.is_ready()) {
+            #[cfg(feature = "witness")] let _fill = super::wm::panel_fill_guard(&fb); // WCD-RACED (SR10304): a [wc-d] read-back under this fill is a teardown, not a FAIL
             fb.fill_screen(super::wm::DESKTOP_BG);
             fb.flush_all(); // ZOOMFLUSH (B859): the flush names these rows to the lens (`zoom::flushed`); ZOOMFURN's whole owe here retired.
             let (w, h) = (fb.width(), fb.height());
@@ -96,6 +97,7 @@ pub fn service() {
         let now = crate::arch::ms();
         if now.wrapping_sub(LAST_ACTIVITY_MS.load(Ordering::Relaxed)) >= th {
             if let Some(fb) = super::panel_snapshot().filter(|f| f.is_ready()) {
+                #[cfg(feature = "witness")] let _fill = super::wm::panel_fill_guard(&fb); // WCD-RACED (SR10304)
                 fb.fill_screen(0);
                 fb.flush_all(); // ZOOMFLUSH (B859): the flush names these rows to the lens (`zoom::flushed`); ZOOMFURN's whole owe here retired.
                 BLANKED_AT_MS.store(now.max(1), Ordering::Relaxed);

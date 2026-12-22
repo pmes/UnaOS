@@ -3809,6 +3809,11 @@ impl OccSnap {
         }
     }
 
+    /// WCD-RACED — is this the contention pardon of [`occluders_above`] (one box over everything) and not a reading?
+    fn pardoned(&self) -> bool {
+        self.boxes[..self.n].contains(&(0, 0, usize::MAX, usize::MAX))
+    }
+
     /// Does any occluder box cover panel pixel `(x, y)`? A mismatching pixel that a higher window
     /// covers is that window's pixel, not the blit's to answer. Saturating add mirrors [`outer_box`]:
     /// an absurd box clips rather than wrapping into one that would silently stop being hittable.
@@ -6273,7 +6278,7 @@ fn composite_inner() -> CursorTail {
         #[cfg(feature = "witness")]
         let occ_pre = occ_excuse(rw.z, rw.id, &clip);
         #[cfg(feature = "witness")]
-        let wcd_ref = verify_reference(&fb, &rw, bands[i]);
+        let wcd_ref = { let pinned = rw.surf != rows[i].surf; verify_reference(&fb, &mut rw, bands[i], pinned) }; // WCD-FROZEN: may point `rw.surf` at the reference's own copy; `verify_window` puts it back
         // WC-G — bracket the blit. `begin` must be the last thing before `draw_window` and `end` the
         // first thing after it: the `blit`/`after` checksums mean "the surface as the copy found it"
         // and "as the copy left it", and anything inserted between them widens the interval they
@@ -6405,7 +6410,7 @@ fn composite_inner() -> CursorTail {
         // meantime no longer matters: the reference was frozen before the blit.
         #[cfg(feature = "witness")]
         if let Some(vr) = wcd_ref {
-            verify_window(&fb, &rw, vr, &clip, &occ_pre);
+            verify_window(&fb, &mut rw, vr, &clip, &occ_pre);
         }
         // WC-N — pixels on glass for this window id. The only writer of `comp`.
         // WCN-CAUSE — `!seed[i]` is the cause: this row was not dirty at the table snapshot, so the
@@ -6698,7 +6703,7 @@ fn tail_of(disturbed: bool, session: bool, deferred: bool) -> CursorTail {
 #[allow(unused_variables)]
 fn verify_window(
     fb: &super::FrameBuffer,
-    r: &Window,
+    drawn: &mut Window,
     vr: VerifyRef,
     clip: &OccClip,
     occ_before: &OccSnap,
@@ -6724,7 +6729,8 @@ fn verify_window(
     }
     let _wcd_clock = WcdClock(crate::arch::now_cycles());
     let info = fb.info();
-    let VerifyRef { row0, row1, cols, banded, cksum_pre, want, step, running,
+    let r: &Window = &*drawn;
+    let VerifyRef { row0, row1, cols, banded, cksum_pre, want, want_row0, want_cols, live_surf, step, running,
         seq,
         // ARCH-PARITY (rmbp-7) — the arch term is KEPT here: this is the read-back CHUNKING, not the
         // battery. See the ledger at `let chunked` in [`verify_window`] for what the interlock buys and
@@ -6912,7 +6918,7 @@ fn verify_window(
             let col0 = if step == 1 { 0 } else { row % step };
             let mut col = col0;
             while col < cols {
-                let want = want[(row - row0) * cols + col];
+                let want = want[(row - want_row0) * want_cols + col] & 0x00FF_FFFF;
                 for sy in 0..r.scale {
                     let dy = r.y + row * r.scale + sy;
                     for sx in 0..r.scale {
@@ -7069,6 +7075,9 @@ fn verify_window(
 
     let (_, _, bad_ram, moved_ram, _, first_ram, firstmv_ram, occ_ram, spr_ram, edge_ram) =
         pass(fb, row1, false);
+    // WCD-FROZEN — the last read of the copy is behind us; from here `r` is the row with its own surface again.
+    drawn.surf = live_surf;
+    let r: &Window = &*drawn;
     // `cksum` is the `[wc-c]` FNV over the SOURCE slot, carried here so a verdict is content-aware: without
     // it a blank surface blitted faithfully onto a blank rect is a PASS indistinguishable from a verified
     // crystal. `nonzero` is the same question asked of the DESTINATION. `cksum_pre` is the same FNV taken at
@@ -7134,6 +7143,58 @@ fn verify_window(
     );
     // WMPAR — arch-neutral now: `panel_stable` reads the FILL ring only, which every arch has.
     let stable = panel_stable(seq, seq_end, vrect);
+    // ### WCD-RACED (SR10304) — was there still something to judge?
+    // `close`, `move_to` and `minimise` change the row under TABLE FIRST and wait this pass out SECOND
+    // (`DrainBarrier`). In between, the desktop layer reads the table, no longer finds this window there, and rightly
+    // paints the background over its old box while the read-back is still walking it (`desk=57->58`, `got=` the
+    // desktop colour, `moved=0`). So before a mismatch is charged, the row is looked up again, after the last probe:
+    // whoever took the pixels had changed the row before it read the table, so the change is visible here. A desktop
+    // write over a row that is still in place stays a FAIL. The two other passes that judged nothing sound: a source
+    // that moved under a reference that is not the blit's own copy, and an excuse set that was the contention pardon
+    // (one box over the whole panel) when it excused a pixel; that one printed PASS over a planted pixel.
+    let pardon = occluded > 0 && (occ_before.pardoned() || occ_after.pardoned());
+    if !ok || pardon {
+        let now = verify_row_now(r);
+        let cause = match now {
+            RowNow::Gone => Some("row-gone"),
+            RowNow::Changed => Some("row-changed"),
+            _ if pardon => Some("table-busy"),
+            _ if moved > 0 => Some("source"),
+            RowNow::Busy => Some("table-busy"),
+            RowNow::Held => None,
+        };
+        if let Some(cause) = cause {
+            // One re-read per window; a closed window has nothing left to read.
+            let again = now != RowNow::Gone && WCD_RACES.get(wi).fetch_add(1, core::sync::atomic::Ordering::Relaxed) == 0;
+            // No pixel to name when the only mismatches were excused ones.
+            let fst = FirstFmt(if !ok { Some(first) } else if moved > 0 { Some(first_moved) } else { None });
+            crate::census_println!(
+                "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} first={} fills={}->{} fact={}/{} desk={}->{} dact={}/{} cause={} reread={} -> RACED",
+                r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
+                checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, edge, nonzero,
+                occluded, occ_before.count(), occ_after.count(), fst,
+                seq.fills, seq_end.fills, seq.fill_active, seq_end.fill_active,
+                seq.desk, seq_end.desk, seq.desk_active, seq_end.desk_active,
+                cause, yn(again)
+            );
+            if again || now == RowNow::Gone {
+                wcd_release(wi, running);
+            } else {
+                wcd_seal(wi);
+                #[cfg(feature = "wcg-paygo")]
+                {
+                    let (since_ms, clock, _) = super::wcg::paygo_clock();
+                    wcd_paygo_note(r.id, wi, "sealed", "UNPAID", since_ms, clock, None);
+                }
+            }
+            verify_repair(fb, r);
+            if again {
+                // Owe the re-read a pass of its own rather than waiting for the owner's next present.
+                let _ = verify_table(|t| row_mut(t, r.id).map(|q| q.damage_all()));
+            }
+            return;
+        }
+    }
     // WCD-TEARDOWN — THE ABORT TEST, and the `moved > 0` arm is not decoration.
     //
     // The first cut fired on `!ok` alone and had a hole big enough to swallow the very defect it was
@@ -7196,26 +7257,7 @@ fn verify_window(
         }
         // The repair redraw still runs: this window's pixels were overwritten under us, and putting
         // them back is exactly what it is for.
-        let focus = focus_asid();
-        draw_window(
-            fb,
-            r,
-            focus != 0 && focus == r.owner_asid,
-            None,
-            false,
-            false,
-            None,
-            // WC-K3 — the repair redraw is a blit like any other and must not publish a pixel a
-            // higher window owns; no pass snapshot here, so the set is taken live.
-            //
-            // REVIEW (NIT 7) — AND IT CAN LEGITIMATELY NO-OP. If a higher window now buries this one
-            // outright, `draw_window` returns without writing, which is the correct repair: every
-            // pixel WC-D found overwritten belongs to that window, and repainting them would be the
-            // bleed this arc removes. The verdict is already sealed by here (`retry=no` on the
-            // `bad`/`moved` arm, or the `live` label) and nothing re-reads the glass afterwards, so
-            // no instrument mistakes the no-op for a repair that happened.
-            &occ_clip_live(r, fb.info().width, fb.info().height),
-        );
+        verify_repair(fb, r);
         return;
     }
     // WCD-CHUNK — bank this chunk, and decide whether it CLOSES the box.
@@ -7402,39 +7444,79 @@ fn verify_window(
         wcd_complete(r.id, wi);
     }
 
-    // Restore what the `IVAC` may have dropped: redraw the window and re-run its flush. In a correct build
-    // this is a no-op repaint; in a broken one it is what keeps the diagnostic from being destructive.
-    // FOCUS-HL: ONE snapshot, as `composite_inner` takes. Reading the atomic twice in a single expression
-    // could straddle a focus change and evaluate the two halves against different owners.
-    let focus = focus_asid();
-    // CURSOR-3: `None` — this redraw exists to put the window's OWN pixels back after the invalidate,
-    // and it runs on the one pass whose read-back forbade the overlay in the first place.
-    // CURSOR-7: `bracketed = false`, conservatively. This redraw does not know the enclosing pass's
-    // `disturbed`, and the safe direction is to assume nothing owes the sprite a repaint: a live arrow
-    // under these rows then arms the tail repair. The cost of being wrong is one spurious whole-sprite
-    // repaint on the one-shot verify pass per window; the cost of the other guess is an erased arrow.
-    // FBCON-DMG: `None` — the WHOLE box. This is a REPAIR of whatever the invalidate above dropped,
-    // not a present of what a caller declared changed, so it has no band and must not borrow one.
-    draw_window(
-            fb,
-            r,
-            focus != 0 && focus == r.owner_asid,
-            None,
-            false,
-            false,
-            None,
-            // WC-K3 — the repair redraw is a blit like any other and must not publish a pixel a
-            // higher window owns; no pass snapshot here, so the set is taken live.
-            //
-            // REVIEW (NIT 7) — AND IT CAN LEGITIMATELY NO-OP. If a higher window now buries this one
-            // outright, `draw_window` returns without writing, which is the correct repair: every
-            // pixel WC-D found overwritten belongs to that window, and repainting them would be the
-            // bleed this arc removes. The verdict is already sealed by here (`retry=no` on the
-            // `bad`/`moved` arm, or the `live` label) and nothing re-reads the glass afterwards, so
-            // no instrument mistakes the no-op for a repair that happened.
-            &occ_clip_live(r, fb.info().width, fb.info().height),
-        );
+    verify_repair(fb, r);
 }
+
+/// WC-D — restore what the `IVAC` may have dropped: redraw the window and re-run its flush. In a correct build a no-op
+/// repaint; in a broken one it is what keeps the diagnostic from being destructive.
+///
+/// WCD-RACED: only for a row still where it was drawn, on a panel still taking writes. The redraw used to be
+/// unconditional, so a window closed while it was being verified was painted back over the desktop that had already
+/// replaced it, and stood there until the close's own erase.
+///
+/// CURSOR-3: no overlay plan (the read-back forbade it). CURSOR-7: `bracketed = false`, the safe guess: a live arrow
+/// under these rows arms the tail repair. FBCON-DMG: no band, a repair covers the whole box. WC-K3: the occluder set
+/// is taken live; a window buried outright by now is rightly not repainted.
+#[cfg(feature = "witness")]
+fn verify_repair(fb: &super::FrameBuffer, r: &Window) {
+    if matches!(verify_row_now(r), RowNow::Gone | RowNow::Changed) || super::panel_refuse_term().is_some() {
+        return;
+    }
+    // FOCUS-HL: ONE snapshot of the focus, so the two halves of the test cannot straddle a change.
+    let focus = focus_asid();
+    let (pw, ph) = (fb.info().width, fb.info().height);
+    draw_window(fb, r, focus != 0 && focus == r.owner_asid, None, false, false, None, &occ_clip_live(r, pw, ph));
+}
+
+/// WCD-RACED — what the window table says, after the last probe, about the row a verdict was drawn from.
+#[cfg(feature = "witness")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowNow {
+    /// Same window, same box, same z, still above the shell.
+    Held,
+    /// Moved, resized, restacked, hidden or parked.
+    Changed,
+    /// Closed (or its id already belongs to another window).
+    Gone,
+    /// The table was contended for every try.
+    Busy,
+}
+
+/// WCD-RACED — run `f` under TABLE without ever waiting on it (CURSTICK: a witness inside the pass may not block):
+/// a bounded number of masked tries. `None` = contended throughout.
+#[cfg(feature = "witness")]
+fn verify_table<T>(f: impl FnOnce(&mut Table) -> T) -> Option<T> {
+    for _ in 0..4096 {
+        let _irq = crate::arch::IrqMask::new();
+        if let Some(mut t) = TABLE.try_lock() {
+            return Some(f(&mut t));
+        }
+        drop(_irq);
+        core::hint::spin_loop();
+    }
+    None
+}
+
+#[cfg(feature = "witness")]
+fn verify_row_now(r: &Window) -> RowNow {
+    // The probes are loads; keep them ahead of the table read on a weakly ordered CPU.
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    let shell = shell_z();
+    verify_table(|t| match row(t, r.id) {
+        None => RowNow::Gone,
+        Some(q) if q.owner_asid != r.owner_asid => RowNow::Gone,
+        Some(q) => {
+            let place = |w: &Window| (w.x, w.y, w.w, w.h, w.scale, w.z);
+            if place(q) == place(r) && above_shell(q, shell) { RowNow::Held } else { RowNow::Changed }
+        }
+    })
+    .unwrap_or(RowNow::Busy)
+}
+
+/// WCD-RACED — raced read-backs per window id; the first buys a re-read. Cleared with the verdict latches in
+/// `create_inner`, so a new tenant has its own.
+#[cfg(feature = "witness")]
+static WCD_RACES: SegVec<core::sync::atomic::AtomicU32> = SegVec::new(|| core::sync::atomic::AtomicU32::new(0));
 
 /// WC-D — the reference half of the verdict: the SOURCE bytes, the rect they cover, and the surface
 /// checksum at the instant they were read. Built by [`verify_reference`] before the blit and consumed by
@@ -7446,17 +7528,23 @@ struct VerifyRef {
     /// height for a whole-box present and the FBCON-DMG band for a banded one (WCD-BAND).
     row0: usize,
     row1: usize,
-    /// Source columns per row. `want` is indexed `(row - row0) * cols + col`.
+    /// Source columns per row of the verified rect.
     cols: usize,
     /// Whether the present that armed this reference was banded — the `band=` field on the wire.
     banded: bool,
     /// `surface_checksum` at reference time, i.e. pre-blit. Diagnostic; see the note by `cksum` in
     /// [`verify_window`] for why it is no longer a verdict input.
     cksum_pre: u64,
-    /// The snapshot itself, `0x00FF_FFFF`-masked exactly as `draw_window`'s read masks. Read at FULL width
+    /// The snapshot itself, indexed `(row - want_row0) * want_cols + col` and masked `0x00FF_FFFF` at the compare,
+    /// exactly as `draw_window`'s read masks: the whole surface, which the blit then reads too (WCD-FROZEN), or the
+    /// verified rows alone. Read at FULL width
     /// on every pass, sampled or not — WC-D/PAYGO's note explains why the lattice reduces probes and never
     /// the reference.
     want: alloc::vec::Vec<u32>,
+    want_row0: usize,
+    want_cols: usize,
+    /// WCD-FROZEN — the row's `surf` before it was pointed at `want`; `verify_window` restores it.
+    live_surf: usize,
     /// WC-D/PAYGO — the SOURCE-column stride this verdict's read-back walks at, and the one the `coverage=`
     /// marker is derived from. Always 1 (full coverage) on any build without the
     /// `wcg-paygo` knob, which is what makes the lattice arithmetic in [`verify_window`] fold away to the
@@ -7822,8 +7910,9 @@ fn wcdvalve_closed() -> bool {
 #[allow(unused_variables)]
 fn verify_reference(
     fb: &super::FrameBuffer,
-    r: &Window,
+    r: &mut Window,
     band: Option<(usize, usize)>,
+    pinned: bool,
 ) -> Option<VerifyRef> {
     // FOCUS-VIS — `presented`, so the one-shot is not claimed by the create-time composite of a blank
     // surface. `compat` rows have no chrome and no owner to verify against; `id < 32` is the latch width.
@@ -8024,8 +8113,24 @@ fn verify_reference(
     // admitted reference (`wcd_admit`'s CAS makes this core the only holder), not one per pass.
     // Closing it properly means hoisting the snapshot out of the masked span, which is span
     // restructuring — the owed-tail milestone's scope, not this one's.
+    //
+    // ### WCD-FROZEN (SR10304) — the blit reads the reference itself
+    // A row with no pacer copy (all kernel furniture, and a ring-3 row never coalesced) was blitted from its LIVE
+    // surface, after this function had read the same live surface: two reads of bytes the owner may be repainting. An
+    // owner that clears and redraws (A, B, A) left B on the panel with A in both `want` and the source, which
+    // `source_px` cannot tell from a wrong blit, so a correct pass printed FAIL. Now the whole surface is copied once,
+    // `r.surf` points at the copy for the draw and the read-back, and the reference IS what the blit consumed.
+    // `verify_window` puts the live address back. Not taken when the pacer's copy is already pinned (`pinned`), nor
+    // for a stage-2 chunk (a whole-surface copy per 64 rows), nor when the heap will not give the larger buffer:
+    // those keep the row-range reference, and a source that moves under it is `-> RACED`.
+    let live_surf = r.surf;
+    #[cfg(feature = "wcg-paygo")]
+    let whole = running != WCD_ST_FULL_RUN;
+    #[cfg(not(feature = "wcg-paygo"))]
+    let whole = true;
     let mut want: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
-    if want.try_reserve_exact((row1 - row0) * cols).is_err() {
+    let frozen = whole && !pinned && r.stride % 4 == 0 && want.try_reserve_exact(r.surf_len.div_ceil(4)).is_ok();
+    if !frozen && want.try_reserve_exact((row1 - row0) * cols).is_err() {
         if wcd_oom_say(i) { crate::census_println!(
             "[wc-d] verify win={} -> SKIP (no memory for {}x{} source snapshot){}",
             r.id, cols, row1 - row0, WcdHeapNote
@@ -8048,7 +8153,12 @@ fn verify_reference(
     // took three independent reads of a user-mutable surface, so `bad_cache` and `bad_ram` could differ
     // purely because they had read different bytes — no cache story required. One `want`-stream, taken at
     // one instant, on the correct side of the blit.
-    {
+    if frozen {
+        want.resize(r.surf_len.div_ceil(4), 0);
+        // SAFETY: `surf_len` is the mapped length of the source, and `want` holds at least that many bytes.
+        unsafe { core::ptr::copy_nonoverlapping(r.surf as *const u8, want.as_mut_ptr() as *mut u8, r.surf_len) };
+        r.surf = want.as_ptr() as usize;
+    } else {
         let surf = r.surf as *const u8;
         for row in row0..row1 {
             let row_base = row * r.stride;
@@ -8098,7 +8208,8 @@ fn verify_reference(
     // OCC62 M1: `composite_inner` owns the one instance and lends it to [`verify_window`], which is
     // what keeps a 392-byte `OccSnap` off this struct and out of the caller's frame. The instant is
     // unchanged — the loop takes it immediately before calling this function.
-    Some(VerifyRef { row0, row1, cols, banded, cksum_pre, want, step, running,
+    let (want_row0, want_cols) = if frozen { (0, r.stride / 4) } else { (row0, cols) };
+    Some(VerifyRef { row0, row1, cols, banded, cksum_pre, want, want_row0, want_cols, live_surf, step, running,
         seq,
         // ARCH-PARITY (rmbp-7) — the arch term is KEPT here: this is the read-back CHUNKING, not the
         // battery. See the ledger at `let chunked` in [`verify_window`] for what the interlock buys and
@@ -8118,6 +8229,20 @@ impl core::fmt::Display for BandFmt {
         match self.0 {
             None => f.write_str("none"),
             Some((y0, y1)) => write!(f, "{}..{}", y0, y1),
+        }
+    }
+}
+
+/// WCD-RACED — `first=` on the wire: the first mismatching pixel, or `none`.
+#[cfg(feature = "witness")]
+struct FirstFmt(Option<(usize, usize, u32, u32)>);
+
+#[cfg(feature = "witness")]
+impl core::fmt::Display for FirstFmt {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            None => f.write_str("none"),
+            Some((x, y, got, want)) => write!(f, "({},{}) got={:#08x} want={:#08x}", x, y, got, want),
         }
     }
 }
@@ -8316,6 +8441,12 @@ impl Drop for PanelWriteGuard {
     fn drop(&mut self) {
         PANEL_FILL_ACTIVE.fetch_sub(1, core::sync::atomic::Ordering::AcqRel);
     }
+}
+
+/// WCD-RACED — the same bracket for a whole-panel fill made outside this file (`dimidle`'s blank and wake).
+#[cfg(feature = "witness")]
+pub(super) fn panel_fill_guard(fb: &super::FrameBuffer) -> impl Drop {
+    PanelWriteGuard::enter(0, 0, fb.width(), fb.height())
 }
 
 /// WCD-TEARDOWN — one reading of every panel-write detector. ~~WMPAR — the FILL half is arch-neutral; the DESK half is NOT ported and its two fields keep the arch term, because [`DeskWriteGuard::enter`] has exactly ONE call site — `video/screen.rs`'s background blit loop — gated `all(witness, x86_64)` in a file this arc may not edit.~~ STRUCK by DESKHALF, which widened that one call site. The reason stays visible because it was right at the time and its rule still governs pre-DESKHALF captures: readers without a writer print `desk=0->0`, a zero no capture can tell from a measurement (the GR13 defect this file convicts three instruments for), and absent beats zero. The writer exists on both arches now, so the zero became a measurement.
@@ -23654,7 +23785,7 @@ fn create_inner(
         // WC-D — the STATE cell is the one that actually re-arms the window; the two bitmasks above
         // are published flags derived from it. Reset last, so no core can observe a cleared mask
         // against a stale state.
-        WCD_STATE.get(id as usize).store(WCD_ST_FIRST, core::sync::atomic::Ordering::Release); WCD_OOM_SAID.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); // WCDFLOOD (SO30) — ⚠ LINE-NEUTRAL append, before this line's first `//`. The OOM-skip latch travels with the verdict latches for the reason the block's own header gives: a recycled id names a DIFFERENT window, and a new tenant that cannot allocate its snapshot must be able to say so once. The ODOMETER (`C2_WCD_SKIPS`) is deliberately NOT reset — it is a span total drained by `comp2_emit`, not a per-id one, and the same "budget is per boot, verdict is per tenant" split `WCD_ABORTS` is left un-cleared for.
+        WCD_STATE.get(id as usize).store(WCD_ST_FIRST, core::sync::atomic::Ordering::Release); WCD_RACES.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); WCD_OOM_SAID.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); // WCDFLOOD (SO30) — ⚠ LINE-NEUTRAL append, before this line's first `//`. The OOM-skip latch travels with the verdict latches for the reason the block's own header gives: a recycled id names a DIFFERENT window, and a new tenant that cannot allocate its snapshot must be able to say so once. The ODOMETER (`C2_WCD_SKIPS`) is deliberately NOT reset — it is a span total drained by `comp2_emit`, not a per-id one, and the same "budget is per boot, verdict is per tenant" split `WCD_ABORTS` is left un-cleared for.
         // WC-D/PAYGO — `WCD_SAID` travels with them. It is the "this window's census-opening line has
         // been spoken" latch, and leaving it set would let a NEW tenant's first decline fall through
         // to the 2 s cadence gate — silently breaking the guarantee `WCD_SAID`'s own note makes, that
