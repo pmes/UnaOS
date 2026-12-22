@@ -1,0 +1,23 @@
+load-gate: load 5.81 avail 15374 MB at 04:11:40
+test thumbremakecost_per_kind ... REMAKE | file | bytes | shows | cold ms (median of 5, least-most) | bytes read | reads | peak MB |
+REMAKE | film-av1-1080p.mp4 | 1998874 | picture 160x90 | 451.3 (366.7-591.9) | 194788 | 14 | 33.3 |
+REMAKE | film-h264-1080p-faststart.mp4 | 31852638 | picture 160x90 | 113.9 (102.6-122.1) | 458402 | 18 | 17.9 |
+REMAKE | film-h264-1080p-moov-end.mp4 | 31852638 | picture 160x90 | 130.8 (118.6-146.6) | 462086 | 21 | 17.9 |
+REMAKE | film-h264-1080p.mkv | 31854743 | picture 160x90 | 116.0 (107.9-130.8) | 7739517 | 256 | 17.9 |
+REMAKE | film-h264-4k-phone.mp4 | 27721471 | picture 160x90 | 460.1 (428.4-484.5) | 2296936 | 78 | 72.1 |
+REMAKE | film-hevc-4k-phone.mp4 | 7910098 | picture 160x90 | 1573.9 (1499.8-1916.4) | 790290 | 33 | 180.2 |
+REMAKE | film-vp9-1080p.webm | 5756236 | picture 160x90 | 129.8 (127.0-183.3) | 2280580 | 100 | 18.5 |
+REMAKE | jpg-12mp-progressive.jpg | 2319365 | picture 160x120 | 88.6 (78.2-113.5) | 2581509 | 79 | 39.7 |
+REMAKE | jpg-12mp.jpg | 2877855 | picture 160x120 | 78.7 (65.9-107.6) | 3139999 | 96 | 9.4 |
+REMAKE | jpg-48mp.jpg | 10317726 | picture 160x120 | 257.0 (249.2-295.8) | 10579870 | 323 | 36.2 |
+REMAKE | png-6mp-photo.png | 13537204 | picture 160x106 | 475.0 (447.4-582.8) | 13799348 | 422 | 72.3 |
+REMAKE | png-screenshot.png | 2606918 | picture 55x120 | 140.9 (119.2-168.2) | 2869062 | 88 | 27.5 |
+REMAKE | raw-24mp-14bit.arw | 48480962 | Nothing(TooLarge) | 0.4 (0.3-0.6) | 262144 | 8 | 0.3 |
+REMAKE | raw-24mp-craw.arw | 24416962 | picture 160x106 | 771.4 (723.3-1137.0) | 24679106 | 754 | 168.9 |
+REMAKE | sound-10min.wav | 105840078 | strip of 40 | 18.2 (15.1-20.1) | 2686976 | 82 | 0.2 |
+REMAKE | sound-4min.flac | 25652678 | Nothing(OverBudget) | 20.0 (15.9-22.8) | 4194304 | 128 | 0.4 |
+REMAKE | sound-4min.m4a | 5811638 | strip of 40 | 117.6 (90.5-137.3) | 361585 | 521 | 1.4 |
+REMAKE | sound-4min.mp3 | 5761611 | strip of 40 | 71.1 (68.6-102.1) | 1376256 | 42 | 0.3 |
+REMAKE | sound-4min.opus | 2741138 | Nothing(NoPicture) | 0.1 (0.1-0.3) | 65536 | 2 | 0.1 |
+REMAKE | text-300kb.txt | 306893 | 6 lines | 0.1 (0.1-0.2) | 2048 | 1 | 0.0 |
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 26.20s

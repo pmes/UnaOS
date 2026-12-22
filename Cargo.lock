@@ -2951,6 +2951,7 @@ dependencies = [
  "gtk4",
  "log",
  "matrix_core",
+ "raw_core",
  "rustix",
  "serde",
  "tempfile",
