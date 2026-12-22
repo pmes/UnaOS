@@ -304,6 +304,7 @@ fn build_l1() {
         // and the secondaries copy nothing — they point TTBR0 at this finished table. A refusal writes
         // nothing and leaves WXN off (`tests wxaudit` names why).
         super::mmu_wxn::carve(l1);
+        super::stackguard::punch(l1, 0); // STACKGUARDPAGE (SR10306): the page below every kernel stack
     }
 }
 

@@ -280,7 +280,7 @@ pub unsafe fn drop_to_el1(l1_pa: u64) {
 //     it `sgi_target_for_index`, the reschedule poke, `init_secondary_v3`'s redistributor match)
 //     keeps answering the truth after the drop. A hand-written second drop is exactly where this
 //     would have been got wrong.
-//   * `mov x0, sp ; msr sp_el1, x0` — SP_EL1 becomes this AP's own 64 KiB `SECONDARY_STACKS` slot,
+//   * `mov x0, sp ; msr sp_el1, x0` — SP_EL1 becomes this AP's own 64 KiB `AP_STACKS` slot,
 //     because that is the SP the AP is running on. No stack is shared and none is switched.
 //
 // WHAT THE BSP'S SEQUENCE DOES *NOT* PROGRAM, AND WHO DOES IT INSTEAD. `VBAR_EL1` — the caller must

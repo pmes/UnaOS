@@ -2554,7 +2554,9 @@ FORBID \[redzone\] cpu=[0-9]+ LOW-REDZONE TRAVERSED task=
 
 # --- STACKGUARDPAGE (LEDGER SR10306), TAIL-APPENDED: the emergency stacks and the static stack pool (arch/aarch64/kstack.rs).
 REQUIRE :: STACKEMERG: cores=[0-9]+ good=[0-9]+ -> PASS ::
-REQUIRE :: STACKPOOL: placed=4/4 returned=4/4 unguarded_peak=0 -> PASS ::
+REQUIRE :: STACKPOOL: placed=6/6 returned=6/6 unguarded_peak=0 -> PASS ::
+REQUIRE :: STACKGUARD: cores=4 good=4 roots=[0-9]+ want=122 -> PASS ::
+FORBID \[stack\] guards MISSING
 FORBID \[stack\] (OVERFLOW|GUARD HIT|EMERGENCY SPENT|UNGUARDED)
 
 # --- SERIALLINELOSS (LEDGER SR10273), TAIL-APPENDED — `tests serline` (serial_line.rs tail; at boot under tests-at-boot,

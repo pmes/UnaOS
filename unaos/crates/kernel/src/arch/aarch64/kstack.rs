@@ -5,38 +5,33 @@
 //! The emergency stack: one per core, 16 KiB with 4 KiB below it. A synchronous fault taken in the kernel runs on it
 //! (`exceptions::__vec_sync_el`), so a fault caused by a stack that ran out has a stack to be reported on.
 //!
-//! The pool: every task's kernel stack comes from [`KSTACKS`], a static area of 90 slots in four sizes. It is static so
-//! that the page below each stack can be left out of the map before the map is live (the guards; not armed yet), which a
-//! heap slab cannot have. When no slot is left the stack is a heap slab as before: the spawn is not refused, the task is
+//! The pool: every task's kernel stack comes from [`KSTACKS`], a static area of 113 slots in six sizes. It is static so
+//! that the page below each stack can be left out of the map before the map is live (`stackguard.rs`), which a heap slab
+//! cannot have. When no slot is left the stack is a heap slab as before: the spawn is not refused, the task is
 //! named, and `:: STACKS:` counts it (`unguarded_now`, `unguarded_peak`; not 0 = FAIL).
 //!
 //! ```text
 //! [stack] UNGUARDED task=<name> size=<bytes> now=<n> peak=<n>
-//! [stack] pool slots=90 used=<n> peak=<n> unguarded=<n> returned=1 blame=4/4   tests stackpool
+//! [stack] pool slots=113 used=<n> peak=<n> unguarded=<n> returned=1 blame=4/4   tests stackpool
 //! [stack] emerg cpu=<n> on_emerg=1 nested=1 regs=1 resumed=1            tests stackemerg, one line per core
-//! [stack] OVERFLOW task=<name>:<id> stack=<lo>..<hi> size=<n> fault=<far> pc=<elr> depth=<n> via=<sync|irq|serror> cpu=<n> stopped=<n>/<n> -> machine stopped
+//! [stack] OVERFLOW task=<name>:<id> stack=<lo>..<hi> size=<n> fault=<far> pc=<elr> depth=<n> via=<sync|irq|serror> cpu=<n> stopped=<n>/<n> -> machine stopped     a core's own stack: task=<boot|ap|emerg>:<core>
 //! [stack] GUARD HIT slot=<task>:<id> fault=<far> pc=<elr> sp=<sp> via=<..> cpu=<n> stopped=<n>/<n> -> machine stopped     SP was not in that slot
 //! [stack] EMERGENCY SPENT cpu=<n> sp=<sp> stack=<lo>..<hi> pc=<elr> fault=<far> esr=<esr> stopped=<n>/<n> -> machine stopped
 //! ```
 
 use super::percpu::{self, NUM_CPUS};
+use super::stackguard::Guarded;
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 
-const PAGE: usize = 4096;
+pub const PAGE: usize = 4096;
 
 // ── The emergency stacks ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/// 20 KiB a core: 80 KiB on the Pi and virt, 160 KiB on the Orin. The bounds are compared, so the stride need not be a
-/// power of two.
+/// With its guard page 20 KiB a core: 80 KiB on the Pi and virt, 160 KiB on the Orin. The entry compares SP with the
+/// stack's own bounds, so the stride need not be a power of two.
 const EMERG_SIZE: usize = 16 * 1024;
-#[repr(C, align(4096))]
-struct Emergency {
-    /// Below the stack, never used. Mapped until the guards are armed; the entry compares SP with the stack's own bounds.
-    guard: [u8; PAGE],
-    stack: [u8; EMERG_SIZE],
-}
-static mut EMERGENCY: [Emergency; NUM_CPUS] = [const { Emergency { guard: [0; PAGE], stack: [0; EMERG_SIZE] } }; NUM_CPUS];
+static mut EMERGENCY: [Guarded<EMERG_SIZE>; NUM_CPUS] = [const { Guarded::NEW }; NUM_CPUS];
 
 /// `(lowest address, end)` of core `cpu`'s emergency stack.
 pub fn emergency_span(cpu: usize) -> (u64, u64) {
@@ -89,9 +84,10 @@ pub const ABSORBER: usize = 3584;
 pub const HIGH_GUARD: usize = 512;
 const EDGES: usize = ABSORBER + HIGH_GUARD;
 
-/// `(usable bytes, slots)`, smallest first; 64 slots a class at most (one bitmap word each).
-const CLASSES: [(usize, usize); 4] = [(16 << 10, 32), (32 << 10, 48), (64 << 10, 8), (256 << 10, 2)];
-const SLOTS: usize = CLASSES[0].1 + CLASSES[1].1 + CLASSES[2].1 + CLASSES[3].1;
+/// `(usable bytes, slots)`, smallest first; 64 slots a class at most (one bitmap word each). 48 KiB is a program's kernel
+/// stack, 64 a task that runs a window pass, 96 `render`, 256 the players.
+const CLASSES: [(usize, usize); 6] = [(16 << 10, 32), (32 << 10, 16), (48 << 10, 48), (64 << 10, 12), (96 << 10, 3), (256 << 10, 2)];
+pub const SLOTS: usize = before(CLASSES.len()).1;
 const fn stride(c: usize) -> usize {
     PAGE + CLASSES[c].0 + EDGES
 }
@@ -106,7 +102,7 @@ const fn before(c: usize) -> (usize, usize) {
     (b, n)
 }
 const POOL_BYTES: usize = before(CLASSES.len()).0;
-const _: () = assert!(EDGES == PAGE && POOL_BYTES == 3792 << 10 && SLOTS == 90);
+const _: () = assert!(EDGES == PAGE && POOL_BYTES == 5800 << 10 && SLOTS == 113);
 
 /// On the Pi it is a section of its own after `__bss_end` (pi-baremetal.ld): `_start` clears .bss with the caches off, and
 /// a slot is filled when it is handed out.
@@ -134,6 +130,15 @@ static OWNER: [Owner; SLOTS] = [const { Owner { ptr: AtomicUsize::new(0), len: A
 /// The address of slot `i` of class `c`: its guard page.
 fn slot_at(c: usize, i: usize) -> usize {
     (&raw const KSTACKS) as usize + before(c).0 + i * stride(c)
+}
+
+/// The guard page of every slot, taken or free.
+pub fn each_guard(mut f: impl FnMut(u64)) {
+    for c in 0..CLASSES.len() {
+        for i in 0..CLASSES[c].1 {
+            f(slot_at(c, i) as u64);
+        }
+    }
 }
 
 /// `(tasks on a stack with no guard page below it now, the most at once)`.
@@ -254,9 +259,9 @@ fn pool_fixture() {
             back += (TAKEN[class].load(Acquire) >> index & 1 == 0 || o.id.load(Relaxed) != ID) as usize;
         }
     }
-    let (lo, hi) = (0x10_0000, 0x10_4000);
-    let guard = lo - (ABSORBER + PAGE) as u64;
-    let blame = [ran_out(lo, hi, guard + 8), ran_out(lo, hi, hi - 64), !ran_out(lo, hi, guard - 16), !ran_out(lo, lo, lo)].iter().filter(|&&b| b).count();
+    let slot = |hi| Hit { name: "", id: 0, core: false, guard: 0x10_0000 - (ABSORBER + PAGE) as u64, lo: 0x10_0000, hi };
+    let (s, free) = (slot(0x10_4000), slot(0x10_0000));
+    let blame = [ran_out(&s, s.guard + 8), ran_out(&s, s.hi - 64), !ran_out(&s, s.guard - 16), !ran_out(&free, free.lo)].iter().filter(|&&b| b).count();
     let n = CLASSES.len();
     let (_, peak) = unguarded();
     serial_println!("[stack] pool slots={} used={} peak={} unguarded={} returned={} blame={}/4", SLOTS, USED.load(Relaxed), USED_PEAK.load(Relaxed), peak, (back == n) as u32, blame);
@@ -334,8 +339,22 @@ fn stop_others() -> (u32, u32) {
 
 // ── The overrun report ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/// The stack whose guard page holds `addr`: `(task, id, lowest usable byte, end)`.
-fn guard_of(addr: u64) -> Option<(&'static str, u64, u64, u64)> {
+/// A stack: whose it is, its guard page, its lowest usable byte and its end.
+struct Hit {
+    name: &'static str,
+    /// The task's id, or the core whose own stack it is.
+    id: u64,
+    core: bool,
+    guard: u64,
+    lo: u64,
+    hi: u64,
+}
+
+/// The stack whose guard page holds `addr`.
+fn guard_of(addr: u64) -> Option<Hit> {
+    if let Some((name, id, guard, hi)) = super::stackguard::core_guard_of(addr) {
+        return Some(Hit { name, id, core: true, guard, lo: guard + PAGE as u64, hi });
+    }
     let off = (addr as usize).checked_sub((&raw const KSTACKS) as usize).filter(|&o| o < POOL_BYTES)?;
     let c = (0..CLASSES.len()).rfind(|&c| off >= before(c).0)?;
     let rel = off - before(c).0;
@@ -351,14 +370,20 @@ fn guard_of(addr: u64) -> Option<(&'static str, u64, u64, u64)> {
         // SAFETY: pointer and length of one `&'static str`, stored before `usable`, by the only owner of the slot.
         unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(p as *const u8, o.len.load(Relaxed))) }
     };
-    let lo = (slot_at(c, i) + PAGE + ABSORBER) as u64;
-    Some((name, o.id.load(Relaxed), lo, lo + usable as u64))
+    let guard = slot_at(c, i) as u64;
+    let lo = guard + (PAGE + ABSORBER) as u64;
+    Some(Hit { name, id: o.id.load(Relaxed), core: false, guard, lo, hi: lo + usable as u64 })
+}
+
+/// The guard page of the running task's stack, if it is a slot of the pool. Interrupts masked.
+pub fn own_guard() -> Option<u64> {
+    let (lo, _) = super::sched::current_stack_bounds()?;
+    guard_of(lo - (ABSORBER + PAGE) as u64).map(|h| h.guard)
 }
 
 /// `aarch64_fault_handler`'s question about every fault that is not healed: was it a kernel stack that ran out? If so this
 /// does not return: a kernel task cannot be unwound (it may hold any lock), so the machine stops, and says whose stack.
 /// `sp` is the interrupted stack pointer: a stray pointer can hit the guard page of a task that did nothing.
-/// Inert until the guard pages are taken out of the map: a mapped page does not fault.
 pub fn overrun(esr: u64, pc: u64, far: u64, sp: u64) {
     let ec = esr >> 26 & 0x3F;
     // A data abort in the kernel, with a valid FAR (ISS.FnV, bit 10).
@@ -370,22 +395,27 @@ pub fn overrun(esr: u64, pc: u64, far: u64, sp: u64) {
     }
 }
 
-/// Did the stack `lo..hi` run out, with SP at `sp`? Only if SP is in that slot, its guard page and absorber included, and
-/// the slot has a task. A frame larger than both puts SP in the slot below: then no name is certain.
-fn ran_out(lo: u64, hi: u64, sp: u64) -> bool {
-    hi > lo && (lo - (ABSORBER + PAGE) as u64..=hi).contains(&sp)
+/// Did this stack run out, with SP at `sp`? Only if SP is in it, its guard page and absorber included, and it is
+/// someone's. A frame larger than both puts SP in the stack below: then no name is certain.
+fn ran_out(h: &Hit, sp: u64) -> bool {
+    h.hi > h.lo && (h.guard..=h.hi).contains(&sp)
 }
 
-fn stop_for((name, id, lo, hi): (&'static str, u64, u64, u64), pc: u64, far: u64, sp: u64, via: &str) {
+fn stop_for(h: Hit, pc: u64, far: u64, sp: u64, via: &str) {
     crate::serial_ring::enter_panic_mode(); // before the first line: the task may have died holding the serial lock
     let (stopped, of) = stop_others();
-    if !ran_out(lo, hi, sp) {
+    let Hit { name, id, lo, hi, .. } = h;
+    if !ran_out(&h, sp) {
         serial_println!("[stack] GUARD HIT slot={}:{} fault={:#x} pc={:#x} sp={:#x} via={} cpu={} stopped={}/{} -> machine stopped", name, id, far, pc, sp, via, cpu_now(), stopped, of);
         screen(format_args!("The kernel reached into memory it must not use."), format_args!(""));
         return;
     }
     serial_println!("[stack] OVERFLOW task={}:{} stack={:#x}..{:#x} size={} fault={:#x} pc={:#x} depth={} via={} cpu={} stopped={}/{} -> machine stopped", name, id, lo, hi, hi - lo, far, pc, hi.wrapping_sub(far), via, cpu_now(), stopped, of);
-    screen(format_args!("The kernel task \"{}\" ran past the end of its stack.", name), format_args!(""));
+    if h.core {
+        screen(format_args!("The kernel ran past the end of its own stack on core {}.", id), format_args!(""));
+    } else {
+        screen(format_args!("The kernel task \"{}\" ran past the end of its stack.", name), format_args!(""));
+    }
     // Last, and on serial only (`stacks::out`). It takes a lock the task may have died holding; the screen is up by then.
     crate::stacks::breached(name, id, (hi - lo) as usize, 3);
 }
@@ -425,11 +455,6 @@ pub fn probe_hit(imm: u64, sp: u64, frame: *mut u64) -> bool {
             }
         }
         _ => unsafe {
-            // The report of an overrun first, on this task's own slot, named as the test it is.
-            let hit = super::sched::current_stack_bounds().map(|(lo, _)| lo - ABSORBER as u64 - 8).and_then(|far| guard_of(far).map(|h| (h, far)));
-            if let Some((h, far)) = hit {
-                stop_for(h, super::exceptions::syndrome().1, far, sp, "test");
-            }
             // SP to where the next push would leave the stack, and a fault there.
             core::arch::asm!("mov sp, {}", "brk #0x5e02", "b .", in(reg) lo + 512, options(noreturn));
         },
@@ -503,24 +528,30 @@ fn probe_here(_: usize) {
     });
 }
 
-/// `tests stackemerg`: a marked breakpoint on every dispatching core, and one more inside its handler. The outer one must
-/// run on the emergency stack, the nested one below it on the same stack, and the interrupted code must go on unchanged.
-fn emerg_fixture() {
+/// Run `f` on this core and on every other that dispatches, until each has set its word of `done` or 3 s are over. The
+/// cores asked, one bit each.
+pub fn on_every_core(name: &'static str, f: fn(usize), done: &[AtomicU32; NUM_CPUS]) -> u32 {
     let here = cpu_now();
-    for d in &DONE {
+    for d in done {
         d.store(0, Relaxed);
     }
-    probe_here(0);
+    f(0);
     let mut want = 1u32 << here;
     for c in (0..NUM_CPUS).filter(|&c| c != here && super::sched::dispatches(c)) {
         want |= 1 << c;
-        super::sched::spawn("stackemerg", probe_here, 0, c);
+        super::sched::spawn(name, f, 0, c);
     }
     let t0 = crate::arch::ms();
-    let done = |c: usize| DONE[c].load(Acquire) != 0;
-    while (0..NUM_CPUS).any(|c| want >> c & 1 != 0 && !done(c)) && crate::arch::ms().wrapping_sub(t0) < 3000 {
+    while (0..NUM_CPUS).any(|c| want >> c & 1 != 0 && done[c].load(Acquire) == 0) && crate::arch::ms().wrapping_sub(t0) < 3000 {
         super::sched::yield_now();
     }
+    want
+}
+
+/// `tests stackemerg`: a marked breakpoint on every dispatching core, and one more inside its handler. The outer one must
+/// run on the emergency stack, the nested one below it on the same stack, and the interrupted code must go on unchanged.
+fn emerg_fixture() {
+    let want = on_every_core("stackemerg", probe_here, &DONE);
     let mut good = 0;
     for c in (0..NUM_CPUS).filter(|c| want >> c & 1 != 0) {
         let (d, s) = (DONE[c].load(Acquire), SEEN[c].load(Relaxed));
@@ -535,16 +566,32 @@ fn emerg_fixture() {
     serial_println!(":: STACKEMERG: cores={} good={} -> {} ::", of, good, if good == of { "PASS" } else { "FAIL" });
 }
 
-/// `tests stackstop now`: stops the machine. It gives the overrun report for the task that runs it (`via=test`: nothing
-/// was overrun, the guards are not armed), then runs this core's emergency stack out. Only when typed with that word: a
-/// boot battery and a bare `tests` pass none.
+/// `tests stackstop now`: the task `sg-scratch` calls itself until it runs into its guard page, and the machine stops.
+/// `irq`: the same with an interrupt that finds no room. `emergency`: this core's emergency stack is run out. Only when
+/// typed with the word: a boot battery and a bare `tests` pass none.
 fn stop_fixture() {
-    if cfg!(feature = "tests-at-boot") || crate::tests::arg().as_deref() != Some("now") {
-        serial_println!("[stack] stackstop: not run. `tests stackstop now` runs it, and it stops the machine.");
+    let word = crate::tests::arg();
+    let how = match word.as_deref() {
+        Some("now") => 0,
+        Some("irq") => 1,
+        Some("emergency") => 2,
+        _ => 3,
+    };
+    if cfg!(feature = "tests-at-boot") || how == 3 {
+        serial_println!("[stack] stackstop: not run. `tests stackstop now` runs it (or `irq`, `emergency`), and it stops the machine.");
         return;
     }
     serial_println!("[stack] stackstop: the machine stops here");
-    unsafe { core::arch::asm!("brk #0x5e03") };
+    if how == 2 {
+        unsafe { core::arch::asm!("brk #0x5e03") };
+        return;
+    }
+    super::sched::spawn("sg-scratch", super::stackguard::scratch, how, cpu_now());
+    let t0 = crate::arch::ms();
+    while crate::arch::ms().wrapping_sub(t0) < 5000 {
+        super::sched::yield_now();
+    }
+    serial_println!("[stack] stackstop: the machine did not stop");
 }
 
 /// `tests kfault now`: stops the machine with a read of an address nothing maps. Typed only, like `stackstop`.
@@ -567,5 +614,6 @@ pub fn ensure() {
         crate::tests::register("stackpool", pool_fixture);
         crate::tests::register("stackstop", stop_fixture);
         crate::tests::register("kfault", kfault_fixture);
+        super::stackguard::ensure();
     }
 }

@@ -19,7 +19,12 @@ pub extern "sysv64" fn _start(boot_info: &'static mut BootInfo) -> ! {
 #[unsafe(no_mangle)]
 #[cfg(all(target_arch = "aarch64", not(feature = "baremetal")))]
 pub extern "C" fn _start(boot_info: &'static mut BootInfo) -> ! {
-    kernel_main(boot_info)
+    // STACKGUARDPAGE (SR10306): off the firmware's stack, onto one with a guard page. `boot_info` is not on the old one.
+    extern "C" fn enter(boot_info: &'static mut BootInfo) -> ! {
+        kernel_main(boot_info)
+    }
+    let (_, _, _, top) = unaos_kernel::arch::stackguard::core_stack(0);
+    unsafe { core::arch::asm!("mov sp, {top}", "mov x29, xzr", "mov x30, xzr", "b {enter}", top = in(reg) top, enter = sym enter, in("x0") boot_info, options(noreturn)) }
 }
 
 // Bare-metal aarch64 entry (`baremetal` feature): the Raspberry Pi GPU ROM loads our flat
@@ -326,6 +331,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // virt GICR. JM3 brings up the real Orin redistributor.)
     #[cfg(all(target_arch = "aarch64", not(feature = "pi"), not(feature = "tegra")))]
     if unaos_kernel::arch::gic::is_v3() {
+        unaos_kernel::arch::boot_virt::build_el2_root(jc3_ram_gib_mask); // STACKGUARDPAGE (SR10306)
         unaos_kernel::arch::smp_virt::start_secondaries(dtb_addr, dtb_size);
 
         // ORIN-NET-1 (QEMU graceful-skip WITNESS, `UNAOS_PCIEPROBE=1`): run the SAME read-only PCIe
@@ -408,7 +414,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // Now at EL1 with the MMU live and DAIF masked. Re-seed this core's per-CPU block (now TPIDR_EL1)
         // and install the EL1 exception vectors (VBAR_EL1), then run CAPSTONE cooperatively (never returns).
         unaos_kernel::arch::percpu::init(0); #[cfg(feature = "virt_el0")] unaos_kernel::arch::sched::mark_el1_core(); // JV1 — THE EL0-EL1CORE STAMP, and without it the whole arc is inert. `spawn_user` filters placement through `EL1_CORE_MASK`, which a core writes ONLY by measuring its own `CurrentEL` in `mark_el1_core`; `boot_tegra` stamps on the JM6 drop, `boot_virt` never did, and `sched.rs`'s own comment said so ("drops to EL1 through `boot_virt` ... so it stamps nothing"). MEASURED before this line existed: `:: SCHED: EL0 placement REFUSED (spawn) 'el0-hello' req=0 — no core at EL1 is a candidate ::` with `el1cores=0x0` in the rollup, on a boot where the user window installed and the blob loaded — everything else worked and the task was simply never placed. Position is the tegra site verbatim and for the tegra reasons: AFTER `percpu::init` (the stamp needs `cpu_index`, and TPIDR_EL1 is RESET-UNKNOWN on this core until that re-seed) and ABOVE `virt_el0_start_maybe()` (an unstamped mask refuses the pinned spawn). `mark_el1_core` re-measures `CurrentEL` itself and stamps nothing if it is not EL1, so the filter fails CLOSED if this ever moves above the drop. Gated `virt_el0` and NOT unconditional: on a knob-off virt boot the stamp would flip the `[el0core] rollup` witness from `el1cores=0x0` to `0x1` with no EL0 spawn path in the build to justify it — a changed line in a run this arc must leave byte-identical. FOLDED, code-before-comment: `main.rs` panic `Location`s must not shift.
-        unaos_kernel::arch::exceptions::install(); virt_el0_start_maybe(); #[cfg(feature = "virt_tick")] unaos_kernel::arch::timer::virt_tick_start(); // VIRTPREEMPT (orin 17) — the EL1 PERIODIC TICK, folded onto this line for the same `panic::Location` reason as its neighbours, and LAST on it on purpose: `virt_tick_start` ends by unmasking IRQ permanently, so every statement before it (the vector install, the user-window install, the EL0 spawns) is staged with IRQs still masked and the first tick cannot land inside `mmu_tegra_el0::install()`. It must be AFTER `exceptions::install()` (VBAR_EL1 has to point at the real table before an IRQ is taken at EL1) and AFTER `boot_virt::drop_to_el1`, whose `msr cntp_ctl_el0, xzr` this deliberately does NOT remove — the drop still disarms and this re-arms from EL1, exactly the JM6/ORIN-BSPTICK pairing, which the same drop's CNTHCTL_EL2.EL1PCTEN|EL1PCEN makes legal. `boot_virt.rs` is unchanged by this arc. See timer.rs tail §VIRTPREEMPT. JV1 — EL0 ON VIRT, staged HERE and nowhere else. It must be AFTER `exceptions::install()`, which is what puts the real `VBAR_EL1` in place for the `SVC` the EL0 task takes, and AFTER `boot_virt::drop_to_el1`, because `mmu_tegra_el0::install()` hangs its user window off the LIVE `TTBR0_EL1` and that root is not the EL1 one until the drop. It must be BEFORE `run_capstone_boot_core`, which never returns. Pre-staging onto the queue is the SUPPORTED shape, not a workaround: `capstone_queue_pre_staged` exists precisely so the two priority witnesses (which DRAIN the queue) stand down when tasks are already staged, so the EL0 task cannot be eaten before CAPSTONE runs. FOLDED onto this line, and code-before-comment, for the `panic::Location` reason this file's other tail-defined knobs cite — a source line added here shifts every later Location in `main.rs` and moves the knob-off `kernel8.img` hash.
+        unaos_kernel::arch::exceptions::install(); unaos_kernel::arch::stackguard::ensure(); virt_el0_start_maybe(); #[cfg(feature = "virt_tick")] unaos_kernel::arch::timer::virt_tick_start(); // VIRTPREEMPT (orin 17) — the EL1 PERIODIC TICK, folded onto this line for the same `panic::Location` reason as its neighbours, and LAST on it on purpose: `virt_tick_start` ends by unmasking IRQ permanently, so every statement before it (the vector install, the user-window install, the EL0 spawns) is staged with IRQs still masked and the first tick cannot land inside `mmu_tegra_el0::install()`. It must be AFTER `exceptions::install()` (VBAR_EL1 has to point at the real table before an IRQ is taken at EL1) and AFTER `boot_virt::drop_to_el1`, whose `msr cntp_ctl_el0, xzr` this deliberately does NOT remove — the drop still disarms and this re-arms from EL1, exactly the JM6/ORIN-BSPTICK pairing, which the same drop's CNTHCTL_EL2.EL1PCTEN|EL1PCEN makes legal. `boot_virt.rs` is unchanged by this arc. See timer.rs tail §VIRTPREEMPT. JV1 — EL0 ON VIRT, staged HERE and nowhere else. It must be AFTER `exceptions::install()`, which is what puts the real `VBAR_EL1` in place for the `SVC` the EL0 task takes, and AFTER `boot_virt::drop_to_el1`, because `mmu_tegra_el0::install()` hangs its user window off the LIVE `TTBR0_EL1` and that root is not the EL1 one until the drop. It must be BEFORE `run_capstone_boot_core`, which never returns. Pre-staging onto the queue is the SUPPORTED shape, not a workaround: `capstone_queue_pre_staged` exists precisely so the two priority witnesses (which DRAIN the queue) stand down when tasks are already staged, so the EL0 task cannot be eaten before CAPSTONE runs. FOLDED onto this line, and code-before-comment, for the `panic::Location` reason this file's other tail-defined knobs cite — a source line added here shifts every later Location in `main.rs` and moves the knob-off `kernel8.img` hash.
         unaos_kernel::arch::sched::run_capstone_boot_core(0);
     }
 
@@ -2758,7 +2764,7 @@ fn tegra_early_stop(boot_info: &'static mut BootInfo) -> ! {
     // the drop. It must stay ABOVE `tegra_el0_start_maybe()` on the next line: that spawns the pinned
     // `el0-hello` task, and an unstamped mask would refuse it (see sched.rs `EL1_CORE_MASK`).
     unaos_kernel::arch::percpu::init(0); unaos_kernel::arch::sched::mark_el1_core();
-    unaos_kernel::arch::exceptions::install();
+    unaos_kernel::arch::exceptions::install(); unaos_kernel::arch::stackguard::ensure();
     unaos_kernel::arch::timer::el1_oneshot_proof(); #[cfg(feature = "bsptick")] unaos_kernel::arch::timer::el1_bsptick_start(); tegra_el0_start_maybe(); unaos_kernel::arch::sched::publish_role_split(0, 0); #[cfg(feature = "tegradesk")] tegra_desk_arm(); #[cfg(feature = "orinconwin")] unaos_kernel::arch::display_tegra::orin_conwin(); #[cfg(feature = "orintenant")] unaos_kernel::arch::display_tegra::orin_tenant_arm(); #[cfg(feature = "orinladder")] unaos_kernel::arch::display_tegra::orin_ladder_arm(); #[cfg(feature = "orinfurn")] tegra_desk_furn(); #[cfg(feature = "deskcascade")] tegra_desk_cascade(); #[cfg(feature = "orinrender")] tegra_render_arm(); rast_demo_maybe(); #[cfg(feature = "orinwdt")] unaos_kernel::arch::wdt_tegra::boot_ok_disarm(); #[cfg(not(feature = "bsprun"))] unaos_kernel::arch::sched::run_capstone_boot_core(0); #[cfg(feature = "bsprun")] unaos_kernel::arch::sched::run_bsp_tegra(0); // IRQEL-RT EL1 one-shot proof (first: one interrupt taken AT EL1 through the runtime-banked __vec_irq, then self-disarms — see timer.rs tail) + ORIN-BSPTICK periodic EL1 tick (no-op unless UNAOS_BSPTICK=1; arms right where the one-shot self-disarmed and leaves IRQs unmasked across the terminus — timer.rs tail) + ORINDESK RUNG 2 desktop seam (no-op unless UNAOS_TEGRADESK=1; DESKSEAM tail block) + DESKCASCADE, the NORMAL desktop — `desktop_firmware::activate()`'s whole cascade behind ONE knob (no-op unless UNAOS_DESKCASCADE=1; DESKCASCADE tail block — after every partial seam and AHEAD of `tegra_render_arm`, so the pass presents what it built; bracketed by the `[u7stk] boot-core:pre/post-cascade` probes §5.2 asked for) + ORIN-DESKFURN, the menu bar + SHARD menu (no-op unless UNAOS_ORINFURN=1; DESKFURN tail block — LAST of the rungs on purpose, so every earlier rung's probe still reads a panel with no bar on it and its captures stay comparable to boot7f/7g/7h; and still AHEAD of `boot_ok_disarm`, so the boot watchdog covers the composite it drives) + RAST-TEGRA demo (no-op unless UNAOS_RAST=1), all on the same line as the terminus so the wire-ins add ZERO source lines before any panic Location — the tegra knob-off byte-identity constraint (PI-V3D-1 bisect-proven). The terminus itself is knob-selected (ORIN-BSPRUN, Candidate B arc 2): default = the cooperative `run_capstone_boot_core(0)` drive loop, UNAOS_BSPRUN=1 = `run_bsp_tegra(0)` (sched.rs tail — SCHED_ACTIVE + mark_online(0) + the preemptive `run()` loop; requires/implies bsptick, arroyo folds it in). Helpers defined at file tail / sched.rs tail / timer.rs tail. Helpers defined at file tail / timer.rs tail. LINE-NEUTRAL ARM-SPLIT-ORIN (B1149): the Orin's desktop roles (render=c0 input=c0: every desktop task is pinned to the one EL1 core, jd2_console_pump polls the xHCI there) published for `sched::worker_cpu_apart` ahead of every desktop rung and before the terminus dispatches a task, one `[sched] split` line.
 }
 
@@ -8455,11 +8461,8 @@ fn tegra_desk_furn() -> bool {
     // ORIN-STKDEPTH — THE SECOND SP READ, beside the arm line and unconditional with it. Subtracted
     // from the anchor latched on `kernel_main`'s first statement, it is the exact number of bytes of
     // boot-core stack the chain `kernel_main -> tegra_early_stop -> tegra_desk_furn` has CONSUMED at
-    // this instant. ⚠ DEPTH CONSUMED, NOT HEADROOM — the wire says so too, and the ORIN-STKDEPTH block
-    // at this file's tail gives the full reason no headroom number is derivable on the Orin's UEFI
-    // path (firmware stack, never switched; no `__stack_top` on this link; the bounding `MemoryRegion`
-    // slice consumed by `memory::init`). §5.2 asks for BOTH; this clears the half that is takeable and
-    // names the half that is not, which is the opposite of clearing the stop-line by argument.
+    // this instant. §5.2 asks for the headroom too: since STACKGUARDPAGE (SR10306) `_start` runs the boot
+    // core on `stackguard::BOOT_STACK`, whose bounds are known, so `left=` is SP less its lowest byte.
     let stk_here: u64;
     unsafe {
         core::arch::asm!("mov {}, sp", out(reg) stk_here, options(nomem, nostack, preserves_flags));
@@ -8467,8 +8470,8 @@ fn tegra_desk_furn() -> bool {
     let stk_anchor = ORINSTK_ANCHOR_SP.load(Ordering::Relaxed);
     if stk_anchor != 0 && stk_anchor >= stk_here {
         serial_println!(
-            "[stkdepth] depth-consumed={} bytes anchor-sp={:#x} seam-sp={:#x} at=orinfurn-arm chain=kernel_main->tegra_early_stop->tegra_desk_furn -> DEPTH-CONSUMED (this is stack CONSUMED between the two reads and is NOT headroom: the Orin boot stack is UEFI's and is never switched, this link defines no __stack_top, and the MemoryRegion slice that would bound it is consumed by memory::init — so no remaining-headroom number is derivable in-kernel today and none is claimed here)",
-            stk_anchor - stk_here, stk_anchor, stk_here
+            "[stkdepth] depth-consumed={} bytes anchor-sp={:#x} seam-sp={:#x} at=orinfurn-arm chain=kernel_main->tegra_early_stop->tegra_desk_furn -> DEPTH-CONSUMED (between the two reads) left={}",
+            stk_anchor - stk_here, stk_anchor, stk_here, stk_here - (unaos_kernel::arch::stackguard::core_stack(0).2 + 4096)
         );
     } else {
         serial_println!(
@@ -8627,6 +8630,8 @@ fn tegra_desk_furn() -> bool {
 // here and is taken; the stop-line's other half is not, and this block does not pretend otherwise.
 //
 // ⚠ WHY THERE IS NO HEADROOM NUMBER, and why inventing one would be worse than the silence it
+// SUPERSEDED (STACKGUARDPAGE, SR10306): `_start` now switches to a 512 KiB stack of the kernel's own and the line prints
+// `left=`. What follows is why it could not, until then.
 // replaces. Headroom is `depth` measured against the stack's far end, and on the Orin's UEFI path
 // nothing in this kernel knows where that end is:
 //   * the boot stack is the FIRMWARE'S and is never switched. `crates/bootloader` calls the kernel
@@ -9004,13 +9009,14 @@ fn orin_render_service(_: usize) {
 // terminus runs on the BOOT CORE before `run_capstone_boot_core` drives the queue, `SCHED[0].current`
 // is null, and the probe returns before its first print (ORIN-STKDEPTH block above, which took the
 // depth half of the number and stated why the headroom half was unobtainable). And the stack the
-// terminus runs on is the FIRMWARE'S: `crates/bootloader` calls the kernel entry as an ordinary
+// terminus ran on was the FIRMWARE'S (until STACKGUARDPAGE, SR10306: now `stackguard::BOOT_STACK`, 512 KiB with a guard
+// page): `crates/bootloader` calls the kernel entry as an ordinary
 // function on the UEFI stack, the JM6 drop copies SP into `SP_EL1`, and nothing in this link names
 // its base or its size — there is no `__stack_top` in the jetson image and the `MemoryRegion` that
 // described the firmware's allocation is consumed by `memory::init`. So there are NO bounds to hand
 // a bounded probe, and the instruction to "use the boot stack's known constants" has no constant to
 // use on this board (they exist for the Pi's `pi-baremetal.ld` link and for secondary cores' 64 KiB
-// `SEC_STACK`s, neither of which is this stack).
+// stacks, neither of which is this stack).
 //
 // So the bounds are MADE, not found: `tegra_cascade_stk_pre` reads SP in this function's own frame
 // and paints the `CASCADE_STK_WINDOW` bytes BELOW it with `sched::STACK_POISON`; `activate()` then
@@ -9028,11 +9034,11 @@ fn orin_render_service(_: usize) {
 //
 // WHY WRITING BELOW SP IS SOUND HERE, stated so it can be refuted rather than trusted. AAPCS64 has
 // no red zone: nothing the compiler emits lives below SP, so the window holds no live data of this
-// kernel's. The region IS the firmware's stack allocation continuing downward, and the UEFI
+// kernel's. The region is `stackguard::BOOT_STACK` continuing downward. (Before SR10306 it was the firmware's stack, and the UEFI
 // specification (§2.3.6, AArch64 platforms) requires the stack handed to an application to be at
 // least 128 KiB; this kernel has consumed the bootloader's frames plus `kernel_main ->
 // tegra_early_stop -> here` of it, a few KiB (ORIN-STKDEPTH's own estimate). 32 KiB below SP is
-// therefore inside the allocation by a wide margin and is memory the cascade's own frames would write
+// therefore inside the allocation by a wide margin; 512 KiB now) and is memory the cascade's own frames would write
 // anyway — the paint touches nothing the stack would not. After `ExitBootServices` no firmware code
 // runs on this stack, and EL1 IRQs (the "preemption frame on an already-deep pass" §5.2 names) push
 // onto this same continuous stack, so they land in the window and are COUNTED, which is the point.

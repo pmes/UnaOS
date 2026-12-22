@@ -150,8 +150,40 @@ unsafe fn build_l1(mask: u64) {
         // execute-never (`mmu_wxn::carve`). The regime is still dormant, so nothing is live; a refusal
         // writes nothing and leaves WXN off, which `tests wxaudit` reports.
         super::mmu_wxn::carve(l1);
+        super::stackguard::punch(l1, 0); // STACKGUARDPAGE (SR10306): the page below every kernel stack
     }
     unsafe { clean_l1_to_poc() };
+}
+
+/// STACKGUARDPAGE (SR10306): the EL2 root of the cores that stay at EL2. The same map as `L1` with EL2's leaves: AP[1] is
+/// RES1, XN is bit 54, RAM is executable (as on the Orin's EL2 root; the W^X carve is the EL1 root's).
+static mut L1_EL2: PageTable = PageTable([0; 512]);
+static EL2_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Build it, before the first `CPU_ON`. `mask` is `ram_gib_mask`'s; the image's own GiB is added.
+pub fn build_el2_root(mask: u64) {
+    const RES1_AP1: u64 = 1 << 6;
+    let here = build_el2_root as *const () as usize as u64;
+    let mask = mask | 1 << (here >> 30) | 1 << (&raw const L1_EL2 as u64 >> 30);
+    let l1 = &raw mut L1_EL2 as *mut u64;
+    unsafe {
+        l1.add(0).write_volatile(device_block(0) & !DESC_PXN | RES1_AP1);
+        for i in 1..512usize {
+            let ram = i < 64 && mask >> i & 1 != 0;
+            l1.add(i).write_volatile(if ram { ram_block((i as u64) << 30) | RES1_AP1 } else { 0 });
+        }
+        super::cache::clean_range(l1 as usize, 4096);
+        super::stackguard::punch(l1, 1);
+    }
+    EL2_READY.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// `(MAIR, TCR, TTBR0, SCTLR)` of EL2 for a secondary core, or `None`: not built, or HCR_EL2.E2H is set and these are not
+/// the registers' layouts. The firmware's SCTLR less WXN (bit 19), which would make this map's RAM execute-never.
+pub fn el2_regime(hcr: u64, sctlr: u64) -> Option<(u64, u64, u64, u64)> {
+    // T0SZ=25, WB/WB, inner shareable, 4 KiB, PS=36 bits, RES1 bits 23 and 31: `mmu_tegra`'s TCR_EL2.
+    const TCR_EL2_VAL: u64 = 0x8081_3519;
+    (EL2_READY.load(core::sync::atomic::Ordering::Acquire) && hcr >> 34 & 1 == 0).then(|| (MAIR_VAL, TCR_EL2_VAL, &raw const L1_EL2 as u64, sctlr & !(1 << 19)))
 }
 
 /// Clean the whole L1 page to the Point of Coherency (`dc cvac` per 64-byte line, then `dsb sy`). The

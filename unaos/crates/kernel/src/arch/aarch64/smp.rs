@@ -20,6 +20,7 @@
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use super::stackguard::{AP_STACKS, AP_STRIDE};
 use super::{boot, cache, exceptions, gic, percpu, sched, timer};
 
 /// The Pi 4 is a single cluster of 4 Cortex-A72s (MPIDR Aff0 = 0..3).
@@ -36,16 +37,6 @@ const RELEASE_ADDR: [usize; NUM_CORES] = [0xD8, 0xE0, 0xE8, 0xF0];
 /// Set true by each secondary once its MMU + vectors + per-CPU + GIC + IPI are up and IRQs are
 /// unmasked — the BSP waits on this before it sends any SGI (so the ping isn't lost pre-init).
 static CORE_READY: [AtomicBool; NUM_CORES] = [const { AtomicBool::new(false) }; NUM_CORES];
-
-/// One secondary's boot/idle stack (16 KiB… 64 KiB; AArch64 SP must stay 16-aligned, which the
-/// type alignment + power-of-two size guarantee). Lives in BSS (zeroed by core 0's `_start`).
-const SEC_STACK_SIZE: usize = 0x1_0000; // 64 KiB
-#[repr(C, align(16))]
-struct SecStack([u8; SEC_STACK_SIZE]);
-/// One stack per core, indexed by Aff0. Slot 0 is unused (core 0 has the linker `__stack_top`); the
-/// secondaries take slots 1-3. `_secondary_start` computes its own top: base + (core+1)*size.
-static mut SECONDARY_STACKS: [SecStack; NUM_CORES] =
-    [const { SecStack([0; SEC_STACK_SIZE]) }; NUM_CORES];
 
 // The secondary entry stub. Runs with the MMU OFF at EL2 (x0-x3 = 0 per the spin-table protocol).
 // It reads its Aff0 into x0 and sets SP to this core's stack top, then tail-calls the Rust entry.
@@ -67,17 +58,17 @@ core::arch::global_asm!(
         adrp  x1, {stacks}
         add   x1, x1, #:lo12:{stacks}
         mov   x2, #({size} >> 12)
-        lsl   x2, x2, #12            // x2 = SEC_STACK_SIZE
-        madd  x3, x0, x2, x1         // x3 = &SECONDARY_STACKS + core*size
+        lsl   x2, x2, #12            // x2 = AP_STRIDE
+        madd  x3, x0, x2, x1         // x3 = &AP_STACKS + core*size
         add   x3, x3, x2            // + size  => top of this core's stack
         mov   sp, x3
         bl    {entry}               // __secondary_rust(core)  — never returns
     1:  wfe
         b     1b
     "#,
-    stacks = sym SECONDARY_STACKS,
+    stacks = sym AP_STACKS,
     entry = sym __secondary_rust,
-    size = const SEC_STACK_SIZE,
+    size = const AP_STRIDE,
 );
 
 // CORE3-PROBE (UNAOS_CORE3PROBE=1). Identical to the stub above, but with a raw-PL011 dump prologue
@@ -139,17 +130,17 @@ core::arch::global_asm!(
         adrp  x1, {stacks}
         add   x1, x1, #:lo12:{stacks}
         mov   x2, #({size} >> 12)
-        lsl   x2, x2, #12            // x2 = SEC_STACK_SIZE
-        madd  x3, x0, x2, x1         // x3 = &SECONDARY_STACKS + core*size
+        lsl   x2, x2, #12            // x2 = AP_STRIDE
+        madd  x3, x0, x2, x1         // x3 = &AP_STACKS + core*size
         add   x3, x3, x2            // + size  => top of this core's stack
         mov   sp, x3
         bl    {entry}               // __secondary_rust(core)  — never returns
     1:  wfe
         b     1b
     "#,
-    stacks = sym SECONDARY_STACKS,
+    stacks = sym AP_STACKS,
     entry = sym __secondary_rust,
-    size = const SEC_STACK_SIZE,
+    size = const AP_STRIDE,
 );
 
 unsafe extern "C" {
@@ -319,6 +310,7 @@ extern "C" fn __secondary_rust(_advisory: u64) -> ! {
     smp7::stage(core, smp7::STAGE_TIMER);
 
     super::mmu_wxn::say_old_vmid(core); serial_println!(":: AARCH64 SMP: core {} online (EL1, MMU on, GIC+IPI+timer ready) ::", core);
+    super::stackguard::check_here();
     // SMP-7: stamp READY *before* the publish, so a core that is counted online always has a ready
     // timestamp (the BSP reads the evidence only after observing CORE_READY, so it cannot see the
     // stage without the stamp — the reverse order could).
@@ -519,7 +511,7 @@ pub fn start_secondaries() {
     // straight to DRAM, while every access to the same lines after `enable_mmu` is Normal-cacheable —
     // exactly the mismatched-attributes window that produced the CORE3-SMP phantom (arch_arm64.md
     // §CORE3-SMP FIX). The BSP has been running cacheable over all of RAM for the whole boot and can
-    // have (speculatively or otherwise) allocated lines covering `SECONDARY_STACKS` into the
+    // have (speculatively or otherwise) allocated lines covering `AP_STACKS` into the
     // cluster-shared 1 MiB L2; a stale hit there poisons whatever the AP reloads. The CORE3 fix
     // deleted the one *known* load-bearing reload (the core id); disassembly of this build shows no
     // MMU-off spill is reloaded today, so this is hardening rather than a live-bug fix — but the
@@ -528,10 +520,7 @@ pub fn start_secondaries() {
     // for any AP stack can survive into its MMU-off window. `DC CIVAC` is broadcast in the
     // inner-shareable domain, the range is 256 KiB (a few thousand ops, once, at boot), and the BSP
     // never touches these stacks again.
-    unsafe {
-        let stacks = &raw const SECONDARY_STACKS as usize;
-        cache::clean_invalidate_range(stacks, SEC_STACK_SIZE * NUM_CORES);
-    }
+    super::stackguard::clean_ap_stacks();
 
     // Write every AP's release slot, push it to the Point of Coherency (the parked cores read it with
     // their MMU off), then one broadcast SEV. Factored out so the retry path below re-issues the exact

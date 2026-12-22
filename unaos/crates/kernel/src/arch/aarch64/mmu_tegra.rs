@@ -671,6 +671,13 @@ pub fn init(boot_info: &BootInfo) -> MmuInfo {
     // any EL1 root is live and before the cleans below publish the pool tables it hardens. Silent; a
     // refusal writes nothing and leaves WXN off (`tests wxaudit` names why).
     unsafe { super::mmu_wxn::carve(ttbr0_el1 as *mut u64) };
+    // STACKGUARDPAGE (SR10306): the page below every kernel stack, out of both roots.
+    unsafe {
+        super::stackguard::punch(ttbr0_el1 as *mut u64, 0);
+        if el == 2 {
+            super::stackguard::punch(ttbr0 as *mut u64, 1);
+        }
+    }
     unsafe { clean_table_to_poc(ttbr0) };
     // The L2 pool tables are walked by the table descriptors `install_carveout_holes` wrote into L1, so
     // each used slot must reach RAM before the data cache is dropped for the switch — clean like the L1s.
@@ -793,7 +800,7 @@ unsafe fn build_l1(boot_info: &BootInfo, el: u64) -> u64 {
     //    the live EL2 table must not serve as TTBR0_EL1 (AP[1] forces PXN under EL1&0). Built HERE
     //    (init) though the drop runs much later (after JM4 + memory::init): sound because the PC/SP
     //    GiBs re-marked in step 2 cannot move between init and the drop (the image is fixed and the
-    //    boot stack is never switched on this path), and the heap memory::init later carves comes
+    //    boot stack is switched once, in `_start`, before this), and the heap memory::init later carves comes
     //    from Usable regions already in this same mask. A future arc that adds a mapping to the live
     //    EL2 `L1` (a new device window, a remap) MUST mirror it here or post-drop code loses it.
     if el == 2 {
@@ -1048,8 +1055,9 @@ unsafe fn repair_fb_l2(
             continue;
         }
         let cur = unsafe { l2.add(i).read_volatile() };
-        if is_ram_block(cur) {
-            continue; // already Normal-WB RAM — nothing to repair
+        // Already Normal-WB RAM, or split into pages for the image's W^X or a stack guard: a block here would map those again.
+        if is_ram_block(cur) || is_table_desc(cur) {
+            continue;
         }
         unsafe {
             l2.add(i).write_volatile(ram_block(blk_lo, el));
@@ -1057,7 +1065,7 @@ unsafe fn repair_fb_l2(
         }
         if !l2_el1.is_null() {
             let cur1 = unsafe { l2_el1.add(i).read_volatile() };
-            if !is_ram_block(cur1) {
+            if !is_ram_block(cur1) && !is_table_desc(cur1) {
                 unsafe {
                     l2_el1.add(i).write_volatile(ram_block(blk_lo, 1));
                     clean_desc(l2_el1.add(i) as u64);

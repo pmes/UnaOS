@@ -28,7 +28,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 
-/// Fixture tasks that run into their guard page on purpose (x86 `stackguard::scratch_deep`'s callers): not a finding.
+/// Fixture tasks that run into their guard page on purpose (`stackguard::scratch_deep`'s callers on x86, `stackguard::scratch` on aarch64): not a finding.
 const ON_PURPOSE: [&str; 5] = ["sg-scratch", "lockreg-guard", "lockreg-bind", "unafslock-death", "pumpdeath-die"];
 
 /// The headroom every task must keep: what one interrupt can put on the stack of the task it lands on.

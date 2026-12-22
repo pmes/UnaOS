@@ -54,13 +54,13 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 const PAGE: u64 = 0x1000;
-const ADDR: u64 = 0x0000_FFFF_FFFF_F000; // next-level table / output address, bits [47:12]
-const TYPE: u64 = 0b11;
-const BLOCK: u64 = 0b01; // L1/L2 block
-const TABLE: u64 = 0b11; // L1/L2 table, and the L3 PAGE encoding
+pub(super) const ADDR: u64 = 0x0000_FFFF_FFFF_F000; // next-level table / output address, bits [47:12]
+pub(super) const TYPE: u64 = 0b11;
+pub(super) const BLOCK: u64 = 0b01; // L1/L2 block
+pub(super) const TABLE: u64 = 0b11; // L1/L2 table, and the L3 PAGE encoding
 const AP_RO: u64 = 1 << 7; // AP[2]: read-only
 const AP_EL0: u64 = 1 << 6; // AP[1]: EL0 access
-const CONTIG: u64 = 1 << 52;
+pub(super) const CONTIG: u64 = 1 << 52;
 const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
 const T_PXN: u64 = 1 << 59; // PXNTable
@@ -75,7 +75,7 @@ const L2_N: usize = 2;
 const L3_N: usize = 16;
 
 #[repr(C, align(4096))]
-struct Tbl([u64; 512]);
+pub(super) struct Tbl(pub(super) [u64; 512]);
 static mut KIMG_L2: [Tbl; L2_N] = [const { Tbl([0; 512]) }; L2_N];
 static mut KIMG_L3: [Tbl; L3_N] = [const { Tbl([0; 512]) }; L3_N];
 
@@ -419,7 +419,7 @@ unsafe fn walk(table: u64, level: u32, fold: u64, t: &mut Tally) {
 }
 
 /// The leaf mapping `va` under `root` and the table attributes folded down to it, or `None`.
-fn translate(root: u64, va: u64) -> Option<(u64, u64)> {
+pub(super) fn translate(root: u64, va: u64) -> Option<(u64, u64)> {
     let mut table = root;
     let mut fold = 0u64;
     for level in 1..=3u32 {
