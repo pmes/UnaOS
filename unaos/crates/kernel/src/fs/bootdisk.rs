@@ -594,6 +594,7 @@ pub fn survey() -> Survey {
         if *seen == fp && !(v.unread && unread_due()) {
             return v.clone();
         }
+        if *seen != fp { UNREAD_RUN.store(0, core::sync::atomic::Ordering::Relaxed); } // another set of disks: its silent walks are counted from none
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
     if let Some(v) = keyheld_take(&fp) { return v; } let v = walk_and_witness(); if keyboot_locked() { keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
@@ -3148,14 +3149,19 @@ fn keyheld_unafs(src: BlockSource) -> &'static str {
 static UNREAD_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static UNREAD_RUN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
+const UNREAD_CLAIM_MS: u64 = 60_000;
+
 fn unread_walked(unread: bool) {
     use core::sync::atomic::Ordering::Relaxed;
     UNREAD_AT.store(crate::arch::ms() as u64, Relaxed);
     if unread { UNREAD_RUN.fetch_add(1, Relaxed); } else { UNREAD_RUN.store(0, Relaxed); }
 }
 
+/// Is another walk due? The caller that hears yes has taken it: for [`UNREAD_CLAIM_MS`] nobody else walks beside it (the
+/// claim runs out, so a walker that was killed does not stop the retries), and [`unread_walked`] sets the time after.
 fn unread_due() -> bool {
     use core::sync::atomic::Ordering::Relaxed;
     let gap = 500u64 << UNREAD_RUN.load(Relaxed).saturating_sub(1).min(6);
-    (crate::arch::ms() as u64).saturating_sub(UNREAD_AT.load(Relaxed)) >= gap
+    let (at, now) = (UNREAD_AT.load(Relaxed), crate::arch::ms() as u64);
+    now.saturating_sub(at) >= gap && UNREAD_AT.compare_exchange(at, now + UNREAD_CLAIM_MS, Relaxed, Relaxed).is_ok()
 }
