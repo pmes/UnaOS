@@ -26,3 +26,4 @@ lines (USBSTOR, INPUTSTALL, S5DRAIN, VUGPERF), not looked into here.
 | x86-native4.txt | c56c8bcfe | 11.2 | no root: the docs were edited between the card and the lane, so the build stamps differed. `SINKALL direct_writes=0 slider_ms=30 -> FAIL` (fb15e882d) |
 | (no file) | fb15e882d | 16.5 | nothing: the SD image kept the user of the run before, so the login form was another one |
 | x86-native6.txt | fb15e882d | 22.0 | `end -> PASS`, `SINKALL -> PASS`, an export to one file (`/home/una/cut.mp4`, 255458 bytes) |
+| x86-native7.txt | 120067c72 | 12.8 | round 3: `end -> PASS`, `SINKALL -> PASS`; opening /system/test-f, 17 files' facts by the kernel and 11 films' and sounds' by STRIA.ELF one at a time (`[attrfacts] … by=stria`), the counts those of x86-native6; a Quick Look in the middle went first (`[quarry] poster … ms=599`); TEST.OGG `dur_ms=350` in the player (0 before) |
