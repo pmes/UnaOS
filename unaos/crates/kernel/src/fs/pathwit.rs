@@ -473,6 +473,8 @@ pub fn selftest() {
         // pin and the reap both refuse. The instance is a pretend one on the boot medium's source.
         #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
         fat_reap_other_instance(&mut t, &mt);
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        pin_race(&mut t, &mt, true);
         let pp = "/OTHER.BIN";
         let fresh = !exists(&mt, pp);
         if fresh && mt.put_file(pp, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok() && owner_row("OTHER.BIN", true) {
@@ -1351,4 +1353,57 @@ fn fat_reap_other_instance(t: &mut Tally, mt: &MountTable) {
         let _ = fs.free_chain(cl); // this medium's lost clusters now: give them back
     }
     let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+}
+
+/// A write (or a read) through an open FAT file while the file is replaced and its freed clusters go to another file: the
+/// other file keeps its bytes, and the reader never sees them.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+fn pin_race(t: &mut Tally, mt: &MountTable, write: bool) {
+    use crate::fs::fat::replace::wrhook;
+    use crate::fs::openobj::{open_obj, read_obj, write_obj, ObjKey};
+    use core::sync::atomic::{AtomicU32, Ordering};
+    const F: &str = "/PAWITRF.TXT";
+    const V: &str = "/PAWITRV.TXT";
+    static OLD: AtomicU32 = AtomicU32::new(0);
+    static NEW: AtomicU32 = AtomicU32::new(0);
+    fn head(mt: &MountTable, p: &str) -> Option<(crate::fs::fat::BlockSource, u32)> {
+        let (src, _, _, raw) = mt.fat_slot(p)?.ok()?;
+        Some((src, pathauth_core::fat_raw_cluster(&raw)))
+    }
+    fn other() {
+        let mt = crate::fs::bootdisk::live_table();
+        let swapped = mt.put_file(F, b"replaced", KERNEL_PRINCIPAL).is_ok();
+        if let (true, Some(fs)) = (swapped, head(&mt, F).and_then(|(s, _)| crate::fs::fat::mount_source(s).ok())) {
+            fs.set_alloc_hint(OLD.load(Ordering::SeqCst));
+            let _ = mt.put_file(V, b"victim's", KERNEL_PRINCIPAL);
+            NEW.store(head(&mt, V).map_or(0, |(_, c)| c), Ordering::SeqCst);
+        }
+    }
+    let name = if write { "fat-pin-write-race" } else { "fat-pin-read-race" };
+    if exists(mt, F) || exists(mt, V) {
+        serial_println!("[pathauth] probe={} skip (a name is taken)", name);
+        return;
+    }
+    let made = mt.put_file(F, b"original", KERNEL_PRINCIPAL).is_ok();
+    OLD.store(head(mt, F).map_or(0, |(_, c)| c), Ordering::SeqCst);
+    NEW.store(0, Ordering::SeqCst);
+    if let (true, Ok(pin)) = (made && OLD.load(Ordering::SeqCst) >= 2, open_obj(F, true, write, KERNEL_PRINCIPAL)) {
+        if let ObjKey::Fat { .. } = pin.key {
+            wrhook::arm_race(Some(other));
+            let got = if write { write_obj(&pin, 0, b"WRITTEN!").map(|_| Vec::new()) } else { read_obj(&pin, 0, 8) };
+            wrhook::arm_race(None);
+            let whole = |p: &str, want: &[u8]| mt.read(p, 0, 64).is_ok_and(|b| b == want);
+            let (old, new) = (OLD.load(Ordering::SeqCst), NEW.load(Ordering::SeqCst));
+            let (f, v) = (whole(F, b"replaced"), whole(V, b"victim's"));
+            let ok = f && v && (write || !got.as_ref().is_ok_and(|b| b == b"victim's"));
+            if new != old {
+                serial_println!("[pathauth] probe={} skip (the other file took cluster {}, not {})", name, new, old);
+            } else {
+                serial_println!("[pathauth] probe={} answer={:?} file={} other={} -> {}", name, got.as_ref().map(|b| b.len()), f, v, if ok { "refused (the other file is whole)" } else { "SERVED (hole: another file's clusters)" });
+                if ok { t.refused += 1 } else { t.hole(name) }
+            }
+        }
+    }
+    let _ = mt.unlink(F, KERNEL_PRINCIPAL);
+    let _ = mt.unlink(V, KERNEL_PRINCIPAL);
 }

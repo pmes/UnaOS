@@ -461,26 +461,26 @@ fn fat_stat(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {
 }
 
 fn fat_write(pin: &Pin, off: u64, data: &[u8]) -> Result<usize, VfsError> {
+    let off32: u32 = off.try_into().map_err(|_| VfsError::Unsupported)?;
+    fat_put(pin, off32, data, None)
+}
+
+/// Every write through a pinned FAT object. `fat_now` is asked twice: here, for the kind and the authority question, and
+/// again by the backend under the volume lock, whose answer is the one written by.
+fn fat_put(pin: &Pin, off: u32, data: &[u8], zero_to: Option<u32>) -> Result<usize, VfsError> {
     let ObjKey::Fat { serial, lba, off: slot, .. } = pin.key else { return Err(VfsError::Unsupported) };
-    let (state, cluster, size, dir) = fat_now(pin)?;
+    let (state, _, _, dir) = fat_now(pin)?;
     if dir {
         return Err(VfsError::IsADirectory);
     }
-    let named = state != State::Orphan;
-    let off32: u32 = off.try_into().map_err(|_| VfsError::Unsupported)?;
-    if !named && off32 as u64 + data.len() as u64 > size as u64 {
-        serial_println!("[openobj] fat orphan grow refused");
-        return Err(VfsError::Backend("io"));
-    }
-    let mt = crate::fs::bootdisk::live_table();
-    let (n, new_first) = mt.fat_pin_write(&pin.path, (lba, slot), cluster, size, off32, data, &pin.who, named)?;
-    if new_first != cluster {
-        open_table(|t| {
-            if let Some(Entry { fat: Some(f), .. }) = t.get_mut(&(pin.mk, serial)) {
-                f.cluster = new_first;
-            }
-        });
-    }
+    let now = || fat_now(pin).map(|(s, cluster, size, _)| (s != State::Orphan, cluster, size));
+    let w = crate::fs::vfs::FatPinWrite { slot: (lba, slot), now: &now, off, data, zero_to, who: &pin.who, named: state != State::Orphan };
+    let (n, first) = crate::fs::bootdisk::live_table().fat_pin_write(&pin.path, w)?;
+    open_table(|t| {
+        if let Some(Entry { fat: Some(f), state: State::Live, .. }) = t.get_mut(&(pin.mk, serial)) {
+            f.cluster = first;
+        }
+    });
     Ok(n)
 }
 
@@ -493,8 +493,8 @@ fn fat_truncate(pin: &Pin, len: u64) -> Result<(), VfsError> {
         return Ok(());
     }
     if len > size as u64 {
-        let zeros = alloc::vec![0u8; (len - size as u64) as usize];
-        return fat_write(pin, size as u64, &zeros).map(|_| ());
+        let len = len.try_into().map_err(|_| VfsError::Unsupported)?;
+        return fat_put(pin, 0, &[], Some(len)).map(|_| ());
     }
     serial_println!("[openobj] fat shrink refused path={} (no in-place shrink through an open object)", pin.path);
     Err(VfsError::Backend("io"))

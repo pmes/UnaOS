@@ -755,6 +755,22 @@ pub(crate) mod wrhook {
         }
     }
 
+    /// A one-shot callback at `race` (the pin-race legs): between a pin's resolve and its volume lock or its read.
+    static RACE_CB: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn arm_race(cb: Option<fn()>) {
+        RACE_CB.store(cb.map_or(0, |f| f as usize), Ordering::SeqCst);
+    }
+
+    pub fn race() {
+        let cb = RACE_CB.swap(0, Ordering::SeqCst);
+        if cb != 0 {
+            // SAFETY: `cb` was stored from a `fn()` in `arm_race`.
+            let f: fn() = unsafe { core::mem::transmute::<usize, fn()>(cb) };
+            f();
+        }
+    }
+
     /// The lba of the last counted write (for a callback keyed to a sector, not an index).
     pub fn last_lba() -> u64 {
         LAST_LBA.load(Ordering::SeqCst)
@@ -859,6 +875,8 @@ pub(crate) mod wrhook {
     }
     #[inline(always)]
     pub fn pre_publish() {}
+    #[inline(always)]
+    pub fn race() {}
     #[inline(always)]
     pub fn after(_fx: u8) {}
     #[inline(always)]

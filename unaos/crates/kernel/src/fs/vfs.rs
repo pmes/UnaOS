@@ -4815,10 +4815,13 @@ pub type FatSlot = (crate::fs::fat::BlockSource, u64, usize, [u8; 32]);
 #[derive(Clone, Copy)]
 pub struct FatPinWrite<'a> {
     pub slot: (u64, usize),
-    pub cluster: u32,
-    pub size: u32,
+    /// `(named, first cluster, size)` of the pinned object, asked AFTER the volume lock is taken: facts read before it may
+    /// describe a chain a replace or unlink has since freed to another file.
+    pub now: &'a dyn Fn() -> Result<(bool, u32, u32), VfsError>,
     pub off: u32,
     pub data: &'a [u8],
+    /// `Some(len)`: zeros from the size found under the lock up to `len` (`off` and `data` unused).
+    pub zero_to: Option<u32>,
     pub who: &'a str,
     pub named: bool,
 }
@@ -4835,9 +4838,9 @@ impl MountTable {
 
     /// A write through a FAT pin opened at `path` (the mount it was opened on).
     #[allow(clippy::too_many_arguments)]
-    pub fn fat_pin_write(&self, path: &str, slot: (u64, usize), cluster: u32, size: u32, off: u32, data: &[u8], who: &str, named: bool) -> Result<(usize, u32), VfsError> {
+    pub fn fat_pin_write(&self, path: &str, w: FatPinWrite<'_>) -> Result<(usize, u32), VfsError> {
         let (b, rel) = self.resolve(path)?;
-        b.fat_pin_write(rel, FatPinWrite { slot, cluster, size, off, data, who, named })
+        b.fat_pin_write(rel, w)
     }
 }
 
@@ -4854,15 +4857,27 @@ impl FatBackend {
         if w.named {
             self.authorize_write(rel, w.who, pathauth_core::Want::Modify)?;
         }
+        crate::fs::fat::replace::wrhook::race(); // witness: the pin-race legs' other writer runs here
         let _vl = crate::fs::fat::replace::vol_lock("pin-write", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): as every FAT write verb
         let mut fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         fs.ns_pub = true; // R16: as `write` (NAMESPACE only around write_grow's publish, which compares the slot)
-        if !w.named {
-            return fs.write_at(w.cluster, w.size, w.off, w.data).map(|n| (n, w.cluster)).map_err(fat_err);
+        let (named, cluster, size) = (w.now)()?;
+        let zeros;
+        let (off, data) = match w.zero_to {
+            Some(len) if len <= size => return Ok((0, cluster)),
+            Some(len) => { zeros = alloc::vec![0u8; (len - size) as usize]; (size, &zeros[..]) }
+            None => (w.off, w.data),
+        };
+        if !named {
+            if off as u64 + data.len() as u64 > size as u64 {
+                serial_println!("[openobj] fat orphan grow refused");
+                return Err(VfsError::Backend("io"));
+            }
+            return fs.write_at(cluster, size, off, data).map(|n| (n, cluster)).map_err(fat_err);
         }
-        match fs.write_grow(w.cluster, w.size, w.slot.0, w.slot.1, w.off, w.data) {
+        match fs.write_grow(cluster, size, w.slot.0, w.slot.1, off, data) {
             Ok((n, _, first)) => Ok((n, first)),
-            Err(crate::fs::fat::FatError::BadChain) if w.off > w.size => Err(VfsError::Unsupported),
+            Err(crate::fs::fat::FatError::BadChain) if off > size => Err(VfsError::Unsupported),
             Err(e) => Err(fat_err(e)),
         }
     }

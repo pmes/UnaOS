@@ -192,3 +192,6 @@ fs/users.rs	fat_park_home	delete_located	1	product code a fixture reaches: the p
 fs/users.rs	fat_write_in	delete_located	1	product code a fixture reaches: the accounts store's own records in its system folder
 fs/users.rs	store_id_settle	delete_located	1	product code a fixture reaches: the accounts store's id mirror
 unaapp.rs	trash_leg	remove_dir	1	UNAAPP trash: /home/.Trash, only when it was absent at the leg's start (skip-real-trash otherwise); an empty-folder remove
+fs/pathwit.rs	other	put_file	2	PATHAUTH self-test: pin_race, its own two PAWIT names, skipped when either exists; compiled only with witness and tests-at-boot
+fs/pathwit.rs	pin_race	put_file	1	PATHAUTH self-test: pin_race, its own two PAWIT names, skipped when either exists; compiled only with witness and tests-at-boot
+fs/pathwit.rs	pin_race	unlink	2	PATHAUTH self-test: pin_race, its own two PAWIT names, skipped when either exists; compiled only with witness and tests-at-boot
