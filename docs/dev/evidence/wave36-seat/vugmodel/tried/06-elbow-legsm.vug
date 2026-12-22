@@ -1,0 +1,19 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=50.0 y=0
+circle eo sketch=s1 centre=s1p1 r=17.0
+point s1p2 sketch=s1 x=50.0 y=0
+circle ei sketch=s1 centre=s1p2 r=14.0
+revolve elb sketch=s1 outer=eo axis_o=[0 0] axis_d=[0 1.0] angle=1.5707963267948966
+sketch s2 o=[50.0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=0 y=0
+circle ao sketch=s2 centre=s2p1 r=17.0
+point s2p2 sketch=s2 x=0 y=0
+circle ai sketch=s2 centre=s2p2 r=14.0
+extrude leg1 sketch=s2 outer=ao dir=[0 0 1.0] length=30.0 as=join into=elb
+sketch s3 o=[0 0 -50.0] z=[-1.0 0 0] x=[0 1.0 0]
+point s3p1 sketch=s3 x=0 y=0
+circle bo sketch=s3 centre=s3p1 r=17.0
+point s3p2 sketch=s3 x=0 y=0
+circle bi sketch=s3 centre=s3p2 r=14.0
+extrude leg2 sketch=s3 outer=bo dir=[-1.0 0 0] length=30.0 as=join into=elb

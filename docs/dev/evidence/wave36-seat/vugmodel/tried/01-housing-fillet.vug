@@ -1,0 +1,13 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle fl sketch=s1 centre=s1p1 r=50.0
+extrude flange sketch=s1 outer=fl dir=[0 0 1.0] length=10.0
+sketch s2 o=[0 0 10.0] z=[0 0 1.0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=0 y=0
+circle bo sketch=s2 centre=s2p1 r=30.0
+extrude boss sketch=s2 outer=bo dir=[0 0 1.0] length=25.0 as=join into=flange
+hole bore on=flange face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=35 depth=thru cbore=[47 14]
+hole bolt on=flange face=[operand 0 [extrude cap_end 0 0]] at=[40 0] std=M8 fit=medium depth=thru
+pattern bolts of=bolt kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=4
+fillet root on=bolts edges=[[edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude bo]]]] r=3

@@ -1,0 +1,20 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1.0] x=[1.0 0 0]
+point s1p1 sketch=s1 x=9.237604307034 y=0
+point s1p2 sketch=s1 x=4.618802153517 y=8.0
+point s1p3 sketch=s1 x=-4.618802153517 y=8.0
+point s1p4 sketch=s1 x=-9.237604307034 y=0
+point s1p5 sketch=s1 x=-4.618802153517 y=-8.0
+point s1p6 sketch=s1 x=4.618802153517 y=-8.0
+line h0 sketch=s1 a=s1p1 b=s1p2
+line h1 sketch=s1 a=s1p2 b=s1p3
+line h2 sketch=s1 a=s1p3 b=s1p4
+line h3 sketch=s1 a=s1p4 b=s1p5
+line h4 sketch=s1 a=s1p5 b=s1p6
+line h5 sketch=s1 a=s1p6 b=s1p1
+extrude head sketch=s1 outer=h0 dir=[0 0 1.0] length=6.4
+sketch s2 o=[0 0 6.4] z=[0 0 1.0] x=[1.0 0 0]
+point s2p1 sketch=s2 x=0 y=0
+circle sh sketch=s2 centre=s2p1 r=5.0
+extrude shank sketch=s2 outer=sh dir=[0 0 1.0] length=40.0 as=join into=head
+thread th on=shank face=[operand 1 [swept extrude sh]] std=M10
