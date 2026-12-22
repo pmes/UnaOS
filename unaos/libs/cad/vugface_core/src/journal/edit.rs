@@ -93,6 +93,17 @@ impl Journal {
         self.adopt_new(id, at, stmts)
     }
 
+    /// THREAD-CALLOUT (SR1671): the thread tool's commit: a `thread th<n>` on the Body's solid `brep` after the frozen features, as
+    /// [`Journal::record_hole`].
+    pub fn record_thread(&mut self, brep: u32, face: String, thread: doc_core::thread::Callout) -> Result<super::Regen, String> {
+        let on = live_bodies(&self.doc, &self.faults, None).get(brep as usize).map(|b| b.id.clone()).ok_or("the body drawn is not the document's")?;
+        let at = self.closed.min(self.doc.stmts.len());
+        let mut stmts = self.doc.stmts.clone();
+        let id = free(&stmts, |n| format!("th{}", n + 1));
+        stmts.insert(at, Stmt::Thread { id: id.clone(), on, face, thread });
+        self.adopt_new(id, at, stmts)
+    }
+
     /// MODEL-KEYS (SR1649): the grid tool's commit: a `pattern p<n>` of the feature `of` after the frozen features, as
     /// [`Journal::record_hole`].
     pub fn record_grid(&mut self, of: String, kind: doc_core::PatternKind, count: u32) -> Result<super::Regen, String> {
@@ -131,6 +142,8 @@ impl Journal {
         if let Some(f) = doc_core::replay(&cand, cand.tol).failures.iter().find(|f| f.id == id) {
             return Err(match &f.fault {
                 doc_core::Fault::Hole(w) => w.to_string(),
+                doc_core::Fault::Thread(w) => w.clone(), // THREAD-CALLOUT (SR1671)
+                doc_core::Fault::NoEffect(w) => w.to_string(), // EDIT-SIDE-BRANCH (SR1654)
                 doc_core::Fault::Brep(r) if r.sentence().is_some() => r.sentence().unwrap_or_default(), // MODEL-KEYS (SR1649)
                 doc_core::Fault::Brep(brep_core::Refusal::Unsupported(w)) => w.to_string(),
                 doc_core::Fault::Instance { k, fault } => instance_words(*k, fault),
@@ -153,6 +166,7 @@ fn instance_words(k: u32, fault: &doc_core::Fault) -> String {
         doc_core::Fault::EmptyBody => format!("{which} takes away the whole body"),
         doc_core::Fault::Brep(brep_core::Refusal::Contact { .. }) => format!("{which} only just touches another or an edge of the body; change the spacing a little"),
         doc_core::Fault::Brep(brep_core::Refusal::Unsupported(w)) => format!("{which}: {w}"),
+        doc_core::Fault::Brep(r) if r.sentence().is_some() => format!("{which}: {}", r.sentence().unwrap_or_default()),
         f => format!("{which} could not be made ({f:?})"),
     }
 }

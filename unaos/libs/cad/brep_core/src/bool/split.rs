@@ -182,7 +182,7 @@ fn split_cylinder(
                 let zb = (e.curve.point(e.t1) - f.o).dot(f.z);
                 libm::fabs(za.min(zb) - uv.v0) > tol.lin || libm::fabs(za.max(zb) - uv.v1) > tol.lin
             }
-            Curve::CylCyl(_) | Curve::Ellipse { .. } => true,
+            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) => true,
             _ => false,
         }
     };
@@ -368,12 +368,18 @@ pub(super) fn cell_loop(s: Surface, uv: UvBox, cell: UvBox, reversed: bool, cand
     Ok(lp)
 }
 
+/// CORNER-RIB (LEDGER SR1666): how far apart, in Tol.lin, two edges that leave a corner along one tangent must stand at the end of the
+/// shorter of them to be told apart by their bend (their gap there is the bends' difference times l^2 / 2). One: nearer than Tol.lin
+/// all the way along they are one edge to every other test here, and an order read off them would be an order of rounding.
+const PARTED: f64 = 1.0;
+
 /// THE dart arrangement (lifted unchanged out of `split_planar` by CUT-CURVED, LEDGER SR1559, so the cut cylinder road
 /// uses the same one): dart 2i runs piece i forward, 2i + 1 backward; `segs[d]` gives each dart's start direction and
 /// `from[d]` its start vertex; the result is the face cycles, each region on its darts' left.
 fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Vec<Vec<usize>>, Refusal> {
     let nd = segs.len();
-    // Outgoing darts per vertex, sorted counter-clockwise by the tangent angle at their start.
+    // Outgoing darts per vertex, sorted counter-clockwise by the tangent angle at their start; two that leave along one tangent (a flat
+    // running into the round it touches, CORNER-RIB) by how they bend from it, the one bending further left the later.
     let mut outd: Vec<(u32, f64, usize)> = (0..nd).map(|d| (from[d], start_angle(&segs[d]), d)).collect();
     outd.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.partial_cmp(&y.1).unwrap_or(Ordering::Equal)));
     let (mut pos, mut gs, mut gl) = (vec![0usize; nd], vec![0usize; nd], vec![0usize; nd]);
@@ -383,16 +389,41 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
         while j < nd && outd[j].0 == outd[i].0 {
             j += 1;
         }
-        for x in i..j {
-            if x + 1 < j && outd[x + 1].1 - outd[x].1 <= tol.ang {
-                return Err(contact("tangent curves meet", k, id, id));
+        // A tie across the cut at pi: its darts come first.
+        while j - i > 1 && outd[j - 1].1 > outd[i].1 + TAU - PI && outd[i].1 + TAU - outd[j - 1].1 <= tol.ang {
+            outd[j - 1].1 -= TAU;
+            outd[i..j].rotate_right(1);
+        }
+        let mut x = i;
+        while x < j {
+            let mut y = x + 1;
+            while y < j && outd[y].1 - outd[y - 1].1 <= tol.ang {
+                y += 1;
             }
+            if y - x > 1 {
+                let mut run: Vec<(f64, f64, usize)> = Vec::with_capacity(y - x);
+                for o in &outd[x..y] {
+                    let s = &segs[o.2];
+                    let bend = start_bend(s).ok_or(contact("tangent curves meet", k, id, id))?;
+                    run.push((bend, (s.end() - s.start()).mag(), o.2));
+                }
+                run.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(Ordering::Equal));
+                for w in run.windows(2) {
+                    let l = w[0].1.min(w[1].1);
+                    if (w[1].0 - w[0].0) * l * l * 0.5 <= PARTED * tol.lin {
+                        return Err(contact("tangent curves meet", k, id, id));
+                    }
+                }
+                for (o, r) in outd[x..y].iter_mut().zip(run) {
+                    o.2 = r.2;
+                }
+            }
+            x = y;
+        }
+        for x in i..j {
             pos[outd[x].2] = x;
             gs[outd[x].2] = i;
             gl[outd[x].2] = j - i;
-        }
-        if j - i > 1 && outd[i].1 + TAU - outd[j - 1].1 <= tol.ang {
-            return Err(contact("tangent curves meet", k, id, id));
         }
         i = j;
     }
@@ -471,7 +502,7 @@ fn split_cut(
     };
     // Per piece: its u advance (forward), v at its start and end, an arc's midpoint u, the u from its start to there, and a
     // cross section's curve (CUT-CROSS, SR1562).
-    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<Section>)> = Vec::with_capacity(ws.len());
+    let mut info: Vec<(f64, f64, f64, Option<f64>, f64, Option<Bow>)> = Vec::with_capacity(ws.len());
     for &w in &ws {
         let e = &we[w as usize];
         let z = |t: f64| (e.curve.point(t) - f.o).dot(f.z);
@@ -484,8 +515,9 @@ fn split_cut(
             }
             c => {
                 let c = Section::of(c).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
-                let (on, tm) = (c.on(&f), (e.t0 + e.t1) * 0.5);
-                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(c)));
+                let w = c.own(&rd, e.t0, e.t1);
+                let (on, tm) = (w.c.on(&f), (w.ta + w.tb) * 0.5);
+                info.push((on.du(w.ta, w.tb), z(e.t0), z(e.t1), Some(u_of(w.c.point(tm))), on.du(w.ta, tm), Some(w)));
             }
         }
     }
@@ -502,8 +534,8 @@ fn split_cut(
         // The arrangement reads only the direction a dart leaves in: a cross section's is its tangent there.
         heads.push(match bow {
             Some(c) => {
-                let (t, s) = if d % 2 == 0 { (w.t0, 1.0) } else { (w.t1, -1.0) };
-                let (du, dv) = c.on(&f).speed(t);
+                let s = if d % 2 == 0 { 1.0 } else { -1.0 } * (c.tb - c.ta).signum();
+                let (du, dv) = c.c.on(&f).speed(if d % 2 == 0 { c.ta } else { c.tb });
                 Seg2::Line(Vec2::ZERO, Vec2::new(du * r * s, dv * s))
             }
             None => segs[d],
@@ -560,9 +592,8 @@ fn split_cut(
                     .enumerate()
                     .map(|(i, &d)| {
                         let (_, va, vb, _, _, bow) = info[d / 2];
-                        let w = &we[ws[d / 2] as usize];
-                        let ((va, vb), (ta, tb)) = if d % 2 == 0 { ((va, vb), (w.t0, w.t1)) } else { ((vb, va), (w.t1, w.t0)) };
-                        Piece { ua: u(i), va, ub: u(i + 1), vb, bow: bow.map(|c| Bow { c, ta, tb }) }
+                        let (va, vb) = if d % 2 == 0 { (va, vb) } else { (vb, va) };
+                        Piece { ua: u(i), va, ub: u(i + 1), vb, bow: bow.map(|c| if d % 2 == 0 { c } else { Bow { ta: c.tb, tb: c.ta, ..c } }) }
                     })
                     .collect(),
             );
@@ -662,4 +693,32 @@ fn split_cut(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lens between a line and an arc that leave one corner along one tangent (the arc's radius so large, its length so short, that
+    /// the gap at its end is `gap`): two faces when they part by more than Tol.lin, else refused.
+    #[test]
+    fn edges_that_part_by_less_than_the_tolerance_are_not_ordered() {
+        let tol = Tol::DEFAULT;
+        let id = Id(1);
+        for (gap, ok) in [(3e-6, true), (1.01e-6, true), (0.99e-6, false), (1e-7, false)] {
+            let (l, r) = (1.0, 0.5 / gap);
+            let arc = geom_core::Arc2::new(Vec2::new(0.0, r), r, -PI / 2.0, l / r).unwrap();
+            let end = Seg2::Arc(arc).end();
+            let (o, p) = (Vec2::new(0.0, 0.0), Vec2::new(l, 0.0));
+            let back = geom_core::Arc2::new(Vec2::new(0.0, r), r, -PI / 2.0 + l / r, -l / r).unwrap();
+            // Pieces: the flat o -> p, the arc o -> end, the short side p -> end; each dart and its twin.
+            let segs = [Seg2::Line(o, p), Seg2::Line(p, o), Seg2::Arc(arc), Seg2::Arc(back), Seg2::Line(p, end), Seg2::Line(end, p)];
+            let got = arrange(&segs, &[0, 1, 0, 2, 1, 2], 0, id, tol);
+            assert_eq!(got.is_ok(), ok, "a gap of {gap}: {got:?}");
+            if let Ok(cycles) = got {
+                assert_eq!(cycles.len(), 2);
+                assert!(cycles.iter().any(|c| c.contains(&0) && c.contains(&4) && c.contains(&3)), "the flat, the side, back along the arc: {cycles:?}");
+            }
+        }
+    }
 }

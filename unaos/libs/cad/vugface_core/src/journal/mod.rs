@@ -372,11 +372,13 @@ pub struct Journal {
     /// VUGFACEBODIES (SR1340): while a param edit is previewed, the committed body the preview stands in for (restored by
     /// Escape, a click, a refusal; replaced by the commit). The document is never touched by a preview.
     pub preview: Option<Option<Body>>,
+    /// THREAD-CALLOUT (SR1671): the document's threads on its finished bodies, what thread.rs draws ([`Journal::rethread`]).
+    pub threads: Vec<doc_core::thread::ThreadOut>,
 }
 
 impl Default for Journal {
     fn default() -> Journal {
-        Journal { doc: Doc::new(Tol::DEFAULT), closed: 0, open: None, undo: Vec::new(), redo: Vec::new(), panel: false, cursor: 0, edit: None, note: None, saved: None, disk: None, save_as: None, faults: Vec::new(), declined: None, shelf: Vec::new(), pick: None, refused: None, preview: None }
+        Journal { doc: Doc::new(Tol::DEFAULT), closed: 0, open: None, undo: Vec::new(), redo: Vec::new(), panel: false, cursor: 0, edit: None, note: None, saved: None, disk: None, save_as: None, faults: Vec::new(), declined: None, shelf: Vec::new(), pick: None, refused: None, preview: None, threads: Vec::new() }
     }
 }
 
@@ -504,11 +506,18 @@ impl Journal {
         driven_note(self.doc.stmts.iter().find(|s| s.id() == Some(id.as_str()))?)
     }
 
+    /// THREAD-CALLOUT (SR1671): the threads read again after the document changed; a document with none is not replayed for it.
+    fn rethread(&mut self) {
+        let any = self.doc.stmts.iter().any(|s| matches!(s.plain(), Stmt::Thread { .. }));
+        self.threads = if any { doc_core::replay(&self.doc, self.doc.tol).threads } else { Vec::new() };
+    }
+
     fn commit(&mut self, new: Doc) {
         if new == self.doc {
             return;
         }
         let old = core::mem::replace(&mut self.doc, new);
+        self.rethread();
         self.undo.push(old);
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
@@ -538,6 +547,7 @@ impl Journal {
         match regenerate(&target) {
             Ok(mut r) => {
                 let cur = core::mem::replace(&mut self.doc, target);
+                self.rethread();
                 if back {
                     self.redo.push(cur);
                 } else {

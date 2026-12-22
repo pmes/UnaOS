@@ -46,6 +46,7 @@ pub mod hole;
 // MODEL-KEYS (SR1649): a hole or a cut repeated in rows; a sweep's outline kept while its path is drawn.
 pub mod grid;
 pub mod sweep;
+pub mod thread; // THREAD-CALLOUT (SR1671): a metric thread noted on a shaft or a hole, and its lines
 pub mod help;
 pub mod journal;
 pub mod keys; // VUGFACE-KEYNAMES (SR1467): the key names and bits are keyname_core's

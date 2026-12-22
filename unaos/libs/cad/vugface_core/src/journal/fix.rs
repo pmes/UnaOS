@@ -116,7 +116,7 @@ impl Journal {
                 Some(vec![Fix { line, text: format!("remove {rid}"), road: FixRoad::Remove(k) }])
             }
             Fault::BadRef { id: bad, kind } => self.ref_fixes(i, bad, *kind, line), // VUGFACEJOURNALFAULTFIXREF (SR590): the live entities of the slot's kind
-            Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } | Fault::SourceGone { .. } if held_roots(&self.faults).iter().take_while(|r| r.as_str() != id).all(|r| !self.fixable(r)) => self.solid_fixes(i, &f.fault, line), // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the loops / the edge names; VUGFACEJOURNALHOLDMANY (SR609): the first held root's card only; VUGFACEJOURNALHOLDREST (SR611): the first held root WITH a fix (no earlier held root has one)
+            Fault::NoProfile { .. } | Fault::NoSuchEdge { .. } | Fault::AmbiguousEdge { .. } | Fault::SourceGone { .. } | Fault::EditPast { .. } | Fault::NoEffect(_) if held_roots(&self.faults).iter().take_while(|r| r.as_str() != id).all(|r| !self.fixable(r)) => self.solid_fixes(i, &f.fault, line), // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the loops / the edge names; VUGFACEJOURNALHOLDMANY (SR609): the first held root's card only; VUGFACEJOURNALHOLDREST (SR611): the first held root WITH a fix (no earlier held root has one)
             _ => None,
         }
     }

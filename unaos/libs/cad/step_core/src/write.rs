@@ -154,6 +154,14 @@ fn curve(o: &mut Out, c: &Curve, t0: f64, t1: f64, tol: Tol) -> Result<u64, Refu
             let (a, b) = (surface(o, &a)?, surface(o, &b)?);
             Ok(o.add(&format!("INTERSECTION_CURVE({},#{n},(#{a},#{b}),.CURVE_3D.)", string(&crate::cross::label(off)))))
         }
+        // CONE-CYL (SR1665): the same.
+        Curve::ConeCyl(c) => {
+            let (s, off) = crate::cross::taper_spline(c, t0, t1, tol)?;
+            let n = nurbs(o, &s)?;
+            let [a, b] = c.surfaces();
+            let (a, b) = (surface(o, &a)?, surface(o, &b)?);
+            Ok(o.add(&format!("INTERSECTION_CURVE({},#{n},(#{a},#{b}),.CURVE_3D.)", string(&crate::cross::taper_label(off)))))
+        }
         // CUT-CONE (SR1627): conic.rs's.
         Curve::Conic(c) => {
             let (n, off) = match crate::conic::carrier(c, t0, t1, tol) {

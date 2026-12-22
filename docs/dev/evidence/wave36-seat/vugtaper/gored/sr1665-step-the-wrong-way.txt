@@ -1,0 +1,10 @@
+step_core/src/cross.rs
+- Ok(Curve::ConeCyl(Box::new(if along { c } else { c.turned() })))
++ let _ = along; Ok(Curve::ConeCyl(Box::new(c)))
+cargo test -p step_core --test round_trip: exit 101
+test a_countersink_into_a_hole_and_a_hole_across_a_taper ... FAILED
+thread 'a_countersink_into_a_hole_and_a_hole_across_a_taper' (31249) panicked at unaos/libs/cad/step_core/tests/round_trip.rs:76:58:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+error: test failed, to rerun pass `-p step_core --test round_trip`
+Unsupported { entity: "ADVANCED_FACE (seamless periodic face)", instance: 403 }
+restored: sha256 6f9dede2a348199f833aef10fb41606a65ce4e93bfc12a11738523a4c9d07f4d

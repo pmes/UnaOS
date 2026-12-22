@@ -290,6 +290,40 @@ fn a_gone_source_is_held_named_in_words_and_its_fix_removes_the_fillet() {
     assert!(rel(f.volume(), 12000.0) <= PIN);
 }
 
+// ---- EDIT-SIDE-BRANCH (SR1654): an edit typed on the body as it was, and a cut that misses ----
+
+/// A document typed by hand with a second fillet on `plate` after the hole opens with that fillet held, its card offers
+/// the statement to name instead, and Enter builds it: the r 2 corner round, (4 - pi) 10 less.
+#[test]
+fn an_edit_past_its_body_is_held_and_its_card_names_the_statement_to_use() {
+    let mut f = open(&format!("{}fillet late on=plate edges=[[edge [swept extrude s1l1] [swept extrude s1l2]]] r=2\n", through_hole()));
+    assert!(rel(f.volume(), 12000.0 - 250.0 * PI) <= PIN, "the bored plate draws");
+    let faults: Vec<String> = f.v.design.journal.faults.iter().map(|x| format!("{:?} {}", x.fault, x.id)).collect();
+    assert_eq!(faults, ["EditPast: on=plate is the body as it was before hole, so this edit would be left out; write on=hole late"]);
+    f.row("fillet late ");
+    let fix = f.v.design.journal.offered().expect("a fix on the held fillet");
+    assert!(fix.text.starts_with("fillet late on=hole edges=[[edge [swept extrude s1l1] [swept extrude s1l2]]] r=2"), "{}", fix.text);
+    let depth = f.v.design.journal.depth().0;
+    assert!(f.key("Return"));
+    assert!(f.v.design.journal.faults.is_empty(), "{:?}", f.v.design.journal.faults);
+    assert_eq!(f.v.design.journal.depth().0, depth + 1, "one snapshot");
+    assert!(rel(f.volume(), 12000.0 - 250.0 * PI - (4.0 - PI) * 10.0) <= PIN);
+}
+
+/// A row edit that moves a hole's circle off the plate leaves a cut that takes nothing: it is held, said in words, and its
+/// card takes it out.
+#[test]
+fn a_cut_that_misses_is_held_and_its_card_removes_it() {
+    let mut f = open(&through_hole().replace("point s2p sketch=s2 x=20 y=15", "point s2p sketch=s2 x=200 y=15"));
+    assert!(rel(f.volume(), 12000.0) <= PIN);
+    f.row("extrude hole ");
+    let fix = f.v.design.journal.offered().expect("a fix on the held cut");
+    assert_eq!(fix.text, "remove hole: it takes nothing off plate: the shape taken away does not reach into plate");
+    assert!(f.key("Return"));
+    assert!(f.v.design.journal.faults.is_empty(), "{:?}", f.v.design.journal.faults);
+    assert!(rel(f.volume(), 12000.0) <= PIN);
+}
+
 // ---- SAVE: the save writes the upgraded document ----
 
 /// A box with an INDEX-form fillet (today's documents) on its sweep edge `[extrude sweep 0 1]`.

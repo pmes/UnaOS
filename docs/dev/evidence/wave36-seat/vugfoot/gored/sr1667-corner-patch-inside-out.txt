@@ -1,0 +1,13 @@
+brep_core/src/fillet/chain.rs
+- dot(n + (j.wf + wn).normalize()?) < 0.0
++ dot(n + (j.wf + wn).normalize()?) > 0.0
+cargo test -p brep_core --test foot_round: exit 101
+test every_side_of_a_foot_at_once ... FAILED
+test the_foot_moved_and_cut_later ... FAILED
+thread 'every_side_of_a_foot_at_once' (28897) panicked at unaos/libs/cad/brep_core/tests/foot_round.rs:50:5:
+thread 'the_foot_moved_and_cut_later' (28898) panicked at unaos/libs/cad/brep_core/tests/foot_round.rs:50:5:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+error: test failed, to rerun pass `-p brep_core --test foot_round`
+square r 0.5: 25500.856526124742 vs 25502.720171151963
+mirrored: 25470.00940261547 vs 25511.897304663325
+restored: sha256 3d68e1903d25d9e0cefd0d90d747fb2bca369e292d70e684ed759a3e71ea5d66

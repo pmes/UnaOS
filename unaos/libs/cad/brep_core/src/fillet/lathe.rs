@@ -7,16 +7,23 @@
 //! rectangle right round the axis, its seam the meridian arc in the faces' own seam plane. A chamfer takes d1 along the first face and
 //! d2 along the second (the first the one that runs the edge forward, as a straight edge's) and is a cone.
 //!
+//! TAPER-RIM (LEDGER SR1668): one of the two may be a flat square to the axis, the end of a tapered spindle or the plate a leaning boss
+//! stands on: it has no seam, its direction is along the radius, and it goes as far as the nearest other edge of it (or the axis). There
+//! d1 is the flat's, as it is where a flat meets a cylinder (ring.rs, whose road that pair keeps).
+//!
 //! Refused by name: a face not whole round the axis, seams that do not meet at V (`Unsupported`); a radius past either face's length or
 //! that takes the round onto the axis (`RadiusTooLarge`); a chamfer that comes out flat or straight along the axis (`Unsupported`).
 
 use super::*;
 
-/// Whether edge `e` is this road's: a closed circle between two cylinder or cone faces.
+/// Whether edge `e` is this road's: a closed circle between two cylinder or cone faces, or a flat and a cone (SR1668).
 pub(super) fn is_lathe(b: &Brep, uses: &[Vec<(u32, u32)>], e: u32) -> bool {
     let round = |f: u32| matches!(kind_of(b, f), SurfaceKind::Cylinder | SurfaceKind::Cone);
     let (ed, u) = (&b.edges[e as usize], &uses[e as usize]);
-    matches!(ed.curve, Curve::Circle { .. }) && ed.v[0] == ed.v[1] && u.len() == 2 && u[0].0 != u[1].0 && round(u[0].0) && round(u[1].0)
+    matches!(ed.curve, Curve::Circle { .. }) && ed.v[0] == ed.v[1] && u.len() == 2 && u[0].0 != u[1].0 && {
+        let (a, c) = (kind_of(b, u[0].0), kind_of(b, u[1].0));
+        round(u[0].0) && round(u[1].0) || matches!((a, c), (SurfaceKind::Plane, SurfaceKind::Cone) | (SurfaceKind::Cone, SurfaceKind::Plane))
+    }
 }
 
 /// The edge `id` rounded or chamfered (module doc).
@@ -31,10 +38,24 @@ pub(super) fn lathe(b: &Brep, id: Id, kind: Kind, tol: Tol) -> Result<Brep, Refu
     // The two uses, the one that runs the edge forward first.
     let mut us: Vec<(u32, u32)> = (0..b.coedges.len() as u32).filter(|&c| b.coedges[c as usize].edge == e).map(|c| (b.loops[b.coedges[c as usize].loop_ as usize].face, c)).collect();
     us.sort_by_key(|u| b.coedges[u.1 as usize].reversed);
+    us.sort_by_key(|u| kind_of(b, u.0) != SurfaceKind::Plane);
     // Per face: its seam edge at V, the unit direction into it, how far it goes, its outward normal at V.
-    let mut side: Vec<(u32, u32, Vec3, f64, Vec3)> = Vec::new();
-    for &(face, _) in &us {
+    let mut side: Vec<(u32, Option<u32>, Vec3, f64, Vec3)> = Vec::new();
+    for &(face, ce) in &us {
         let f = &b.faces[face as usize];
+        if f.surface.kind() == SurfaceKind::Plane {
+            let n = crate::classify::outward(f, vp)?;
+            if n.cross(az).mag() > tol.ang || b.loops[b.coedges[ce as usize].loop_ as usize].coedges.len() != 1 {
+                return Err(Refusal::Unsupported("fillet of a taper's rim on a flat that is not square to its axis"));
+            }
+            // The face lies left of its loop.
+            let run = if b.coedges[ce as usize].reversed { -az.cross(es) } else { az.cross(es) };
+            let w = es * n.cross(run).dot(es).signum();
+            let others = radial_range(b, face, e, cf.o, tol)?;
+            let far = if w.dot(es) < 0.0 { rr - others.map_or(0.0, |x| x.1) } else { others.map_or(f64::INFINITY, |x| x.0 - rr) };
+            side.push((face, None, w, far, n));
+            continue;
+        }
         let whole = f.uv.is_some_and(|uv| libm::fabs(uv.u1 - uv.u0 - TAU) <= tol.ang) && f.inner.is_empty() && !crate::trim::is_cut(b, face);
         let seam = b.loops[f.outer as usize].coedges.iter().map(|&c| b.coedges[c as usize].edge).find(|&x| {
             let x = &b.edges[x as usize];
@@ -45,7 +66,7 @@ pub(super) fn lathe(b: &Brep, id: Id, kind: Kind, tol: Tol) -> Result<Brep, Refu
         };
         let far = b.edges[seam as usize].v.into_iter().find(|&x| x != v).ok_or(Refusal::BadRef { what: "lathe seam" })?;
         let d = b.vertices[far as usize].p - vp;
-        side.push((face, seam, d.normalize()?, d.mag(), crate::classify::outward(f, vp)?));
+        side.push((face, Some(seam), d.normalize()?, d.mag(), crate::classify::outward(f, vp)?));
     }
     let (w0, w1, n0) = (side[0].2, side[1].2, side[0].4);
     let fold = n0.dot(w1);
@@ -134,7 +155,7 @@ pub(super) fn lathe(b: &Brep, id: Id, kind: Kind, tol: Tol) -> Result<Brep, Refu
                 bx.v1 = z;
             }
         }
-        moves.push((sm, v, x));
+        moves.extend(sm.map(|sm| (sm, v, x)));
     }
     let sense = us.iter().map(|u| b.coedges[u.1 as usize].reversed).collect::<Vec<_>>();
     let up = w.edges[seam as usize].v[0] == x0;

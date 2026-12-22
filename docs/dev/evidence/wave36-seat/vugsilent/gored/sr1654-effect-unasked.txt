@@ -1,0 +1,10 @@
+doc_core/src/replay_body.rs
+- if brep_core::unchanged(was, &res, other) {
++ if false && brep_core::unchanged(was, &res, other) {
+cargo test -p doc_core --test silent: exit 101
+test a_statement_that_changes_nothing_is_refused_with_the_reason ... FAILED
+thread 'a_statement_that_changes_nothing_is_refused_with_the_reason' (19332) panicked at unaos/libs/cad/doc_core/tests/silent.rs:131:9:
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+error: test failed, to rerun pass `-p doc_core --test silent`
+assertion `left == right` failed: sketch b o=[0 0 0] z=[0 0 1] x=[1 0 0]
+restored: sha256 166dec114968ef7ab8909cb0f14a9ee9af428ffbbaa114ddc58e76b6dbcdc3a4

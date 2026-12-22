@@ -571,16 +571,17 @@ fn after_a_commit_the_drawn_bodies_are_the_documents_replay() {
 /// one face pair: so SR1343 pinned it, with the half's own word and its fillet refused. brep_core's VUGMERGEEDGE (SR1348)
 /// re-merges the edge (no vertex at (40, 0, 5): the joined pad is the plain pad), and the seat flipped this test at the
 /// fold: the edge under the cursor is the WHOLE edge, its source word is the face pair with no end rings, and its r 2
-/// fillet is recorded and rounds the edge to the closed form 12000 - (4 - pi) 10 (a quarter-round removed along 10).
+/// fillet is recorded and rounds the edge to the closed form 18000 - (4 - pi) 15 (a quarter-round removed along 15).
+/// EDIT-SIDE-BRANCH (SR1654): the join was 5 long, which adds nothing and is refused now; it is 15, split at the pad's top.
 #[test]
 fn the_edge_of_a_self_joined_pad_is_one_edge_and_its_fillet_rounds_to_the_closed_form() {
     let text = format!(
         "{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s1 x=0 y=0\npoint b sketch=s1 x=40 y=0\npoint c sketch=s1 x=40 y=30\npoint d sketch=s1 x=0 y=30\n\
          line l1 sketch=s1 a=a b=b\nline l2 sketch=s1 a=b b=c\nline l3 sketch=s1 a=c b=d\nline l4 sketch=s1 a=d b=a\n\
-         extrude e1 sketch=s1 outer=l1 dir=[0 0 1] length=10\nextrude e2 sketch=s1 outer=l1 dir=[0 0 1] length=5 as=join into=e1\n"
+         extrude e1 sketch=s1 outer=l1 dir=[0 0 1] length=10\nextrude e2 sketch=s1 outer=l1 dir=[0 0 1] length=15 as=join into=e1\n"
     );
     let mut f = open(&text);
-    assert!(rel(f.volume(), 12000.0) <= PIN);
+    assert!(rel(f.volume(), 18000.0) <= PIN);
     let before = (f.text(), f.v.design.journal.depth());
     let s = f.s([39.9, 0.0, 2.5]);
     f.input(Input::Move { x: s.0, y: s.1 });
@@ -601,7 +602,7 @@ fn the_edge_of_a_self_joined_pad_is_one_edge_and_its_fillet_rounds_to_the_closed
     println!("{:?}", f.v.fillet.as_ref().and_then(|t| t.note.as_ref()).map(|n| n.text.clone()));
     assert_eq!(f.v.design.journal.depth(), ((before.1).0 + 1, 0), "one fillet recorded, one undo step");
     assert!(f.text().contains("edges=[[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]] r=2"), "{}", f.text());
-    let closed = 12000.0 - (4.0 - core::f64::consts::PI) * 10.0;
+    let closed = 18000.0 - (4.0 - core::f64::consts::PI) * 15.0;
     println!("joined-pad fillet rel {:e}", rel(f.volume(), closed));
     assert!(rel(f.volume(), closed) <= PIN);
 }

@@ -1,0 +1,3 @@
+tapped-hole: 960x640
+keys: ... Enter
+

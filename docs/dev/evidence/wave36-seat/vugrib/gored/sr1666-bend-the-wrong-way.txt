@@ -1,0 +1,19 @@
+brep_core/src/bool/split.rs
+- run.sort_by(|p, q| p.0.partial_cmp(&q.0)
++ run.sort_by(|p, q| q.0.partial_cmp(&p.0)
+cargo test -p brep_core --test corner_rib: exit 101
+test a_gusset_into_the_rounded_corner ... FAILED
+test a_low_block_beside_the_round ... FAILED
+test the_other_operations_over_the_same_lines ... FAILED
+test a_round_that_only_grazes_a_flat_is_still_refused ... FAILED
+thread 'a_gusset_into_the_rounded_corner' (24981) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:56:75:
+thread 'a_low_block_beside_the_round' (24982) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:66:104:
+thread 'the_other_operations_over_the_same_lines' (24984) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:78:46:
+thread 'a_round_that_only_grazes_a_flat_is_still_refused' (24983) panicked at unaos/libs/cad/brep_core/tests/corner_rib.rs:99:9:
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p brep_core --test corner_rib`
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(16), b: Id(16) }
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(21), b: Id(21) }
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(16), b: Id(16) }
+Err(Contact { what: "tangent faces", a: Id(24), b: Id(8) })
+restored: sha256 f666a5970706c480a41214860753937f9b5855fef79b6cf47ca0befd31197133

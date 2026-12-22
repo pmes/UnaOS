@@ -94,7 +94,7 @@ fn planar_loop(b: &Brep, face: u32, lp: u32, c: Vec3, m: &mut Moments) -> Result
             Curve::Line { .. } => f64::INFINITY,
             Curve::Circle { .. } | Curve::Ellipse { .. } => FRAC_PI_4,
             Curve::Nurbs(_) => return Err(Refusal::Unsupported("NURBS edge on a planar face")),
-            Curve::CylCyl(_) => return Err(Refusal::Unsupported("a cylinder / cylinder section on a planar face")),
+            Curve::CylCyl(_) | Curve::ConeCyl(_) => return Err(Refusal::Unsupported("a section of two round faces on a planar face")),
             // CUT-CONE (SR1627): its own pieces, below.
             Curve::Conic(_) => f64::INFINITY,
         };

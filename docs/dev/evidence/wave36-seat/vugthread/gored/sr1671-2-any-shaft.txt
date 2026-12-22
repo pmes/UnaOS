@@ -1,0 +1,10 @@
+doc_core/src/thread.rs
+- } else if (wide - d).abs() > tol.lin {
++ } else if (wide - d).abs() > 1e9 {
+cargo test -p doc_core --test thread: exit 101
+test every_way_it_says_no ... FAILED
+thread 'every_way_it_says_no' (14770) panicked at unaos/libs/cad/doc_core/tests/thread.rs:48:5:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p doc_core --test thread`
+assertion `left == right` failed: thread th1 on=bolt face=[operand 1 [swept extrude c2]] std=M10
+restored: sha256 ad00c492e5e5552b76e8233c04be9a19891b66e748fa1574aa641202d14879cf
