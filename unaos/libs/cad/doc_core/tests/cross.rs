@@ -8,6 +8,7 @@
 
 use brep_core::{properties, validate};
 use doc_core::{Doc, read, replay, write};
+const XY: usize = 5;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 const SHAFT: &str = "vug-doc version=1 lin=1e-6 ang=1e-9
@@ -312,11 +313,15 @@ fn bar_text(l: f64, big: f64, d: f64, h: f64, quarter: u32) -> String {
 
 /// The study of `text`, its figures printed.
 fn solved(what: &str, text: &str) -> doc_core::Solved {
+    solved_within(what, text, doc_core::Limits::new(100_000, 1 << 31))
+}
+
+fn solved_within(what: &str, text: &str, limits: doc_core::Limits) -> doc_core::Solved {
     let d = read(text).unwrap_or_else(|e| panic!("{what}: {e}\n{text}"));
     let r = replay(&d, d.tol);
     assert!(r.failures.is_empty(), "{what}: {}", r.failures[0]);
     let t0 = std::time::Instant::now();
-    let s = doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 31), d.tol).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let s = doc_core::solve_study(&r.studies[0], limits, d.tol).unwrap_or_else(|e| panic!("{what}: {e}"));
     let m = s.mesh.mesh();
     println!("{what}: {} DOF, {:.1} s; {}; {}", 3 * m.nodes.len(), t0.elapsed().as_secs_f64(), doc_core::meshed_words(&s.mesh), s.mesh);
     println!("  highest stress {:.4} MPa at ({:.3}, {:.3}, {:.3}), patch gap {:.4}", s.peak.peak, s.peak.at.x, s.peak.at.y, s.peak.at.z, s.peak.patch_gap);
@@ -354,6 +359,73 @@ fn a_cross_drilled_shaft_in_tension() {
     }
     println!("  the two meshes {:.4} and {:.4}: {:.2} % apart, the coarser one's patch gap {:.2} %", kt[0].0, kt[1].0, 100.0 * (kt[0].0 / kt[1].0 - 1.0).abs(), 100.0 * kt[0].1);
     assert!((kt[0].0 / kt[1].0 - 1.0).abs() < kt[0].1, "{kt:?}");
+}
+
+/// CROSS-KT (LEDGER SR1676): the hoop stress round the hole's wall in the slice |z - `z`| < `half`, over the gross section's, as
+/// Kirsch writes it, a + b cos 2 phi with phi from the hole's side: least squares over the slice's nodes. (a + b, a, b, nodes).
+fn round_the_hole(s: &doc_core::Solved, w: f64, gross: f64, z: f64, half: f64) -> (f64, f64, f64, usize) {
+    let m = s.mesh.mesh();
+    let (mut n, mut c, mut cc, mut y, mut cy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for (p, x) in m.nodes.iter().zip(&s.result.nodal_stress) {
+        let (dx, dy) = (p.x - 30.0, p.y);
+        if (dx.hypot(dy) - w).abs() > 1e-6 || (p.z.abs() - z).abs() >= half {
+            continue;
+        }
+        // The direction round the hole at this node, and the stress along it (xx, yy and the engineering-free xy of Voigt's order).
+        let (tx, ty) = (-dy / w, dx / w);
+        let k = (x[0] * tx * tx + x[1] * ty * ty + 2.0 * x[XY] * tx * ty) / gross;
+        let c2 = (dy * dy - dx * dx) / (w * w);
+        (n, c, cc, y, cy) = (n + 1.0, c + c2, cc + c2 * c2, y + k, cy + c2 * k);
+    }
+    let b = (n * cy - c * y) / (n * cc - c * c);
+    let a = (y - b * c) / n;
+    (a + b, a, b, n as usize)
+}
+
+/// CROSS-KT (LEDGER SR1676), release: the factor as the hole gets small, d / D 0.05, 0.1 and 0.2 on D 20, two meshes each. DERIVED, not
+/// recalled: far inside a long hole the stress round it is Kirsch's, 1 + 2 cos 2 phi over the pull whatever Poisson's ratio is
+/// (plane strain, no net force on the wall), so at mid depth the factor goes to 3 as the hole gets small beside the shaft.
+///
+/// MEASURED, 4 then 6 elements a quarter turn (evidence run/sr1676-kt.txt), over the gross section's stress:
+///
+/// | d / D | at mid depth | near the surface, the greatest | that on the net section |
+/// |---|---|---|---|
+/// | 0.2 | 3.230, 3.247 | 3.551, 3.556 | 2.653, 2.656 |
+/// | 0.1 | 3.029, 3.044 | 3.276, 3.277 | 2.859, 2.860 |
+/// | 0.05 | 2.979, 2.995 | 3.153, 3.170 | 2.952, 2.968 |
+#[test]
+#[ignore = "release: six meshes, one at a time, the largest 934,000 degrees of freedom, about six minutes in all"]
+fn the_factor_of_a_small_cross_hole_goes_to_three() {
+    let big = 10.0f64;
+    let gross = 1000.0 / (PI * big * big);
+    let mut mid = Vec::new();
+    for (d, want) in [(4.0, [3.230, 3.247]), (2.0, [3.029, 3.044]), (1.0, [2.979, 2.995])] {
+        for (q, want) in [4, 6].into_iter().zip(want) {
+            let w = d / 2.0;
+            let net = 1000.0 / (PI * big * big - 2.0 * (w * (big * big - w * w).sqrt() + big * big * (w / big).asin()));
+            let what = format!("d / D {}, {q} a quarter turn", d / 20.0);
+            let s = solved_within(&what, &bar_text(60.0, big, d, 4.0, q), doc_core::Limits::new(400_000, 4 << 30));
+            let m = s.mesh.mesh();
+            let top = (0..m.nodes.len()).max_by(|&a, &b| s.result.nodal_stress[a][0].total_cmp(&s.result.nodal_stress[b][0])).unwrap();
+            let p = m.nodes[top];
+            let k = s.result.nodal_stress[top][0] / gross;
+            println!("  KT {what}: greatest {k:.4} gross, {:.4} net, at depth {:.3} of the radius from the axis ({:.3}, {:.3}, {:.3})", k * gross / net, p.z.abs() / big, p.x, p.y, p.z);
+            for z in [0.0, 0.3, 0.5, 0.7, 0.8, 0.9, 0.95] {
+                let (at, a, b, n) = round_the_hole(&s, w, gross, z * big, if z == 0.0 { 1.0 } else { 0.4 });
+                println!("  KT {what}: at {z} of the radius from the axis {at:.4} = {a:.4} + {b:.4} ({n} nodes)");
+                if z == 0.0 {
+                    assert!((at - want).abs() < 2e-3, "{what}: {at} against the one measured {want}");
+                    mid.push([at, a, b]);
+                }
+            }
+            assert!(m.folded().is_none() && k > mid[mid.len() - 1][0], "{what}: the greatest is near the surface, not at mid depth");
+        }
+    }
+    // Toward 3, and its two terms toward 1 and 2; the smallest hole within the difference its two meshes show, 0.016, and a little.
+    for i in 0..2 {
+        assert!(mid[i][0] > mid[i + 2][0] && mid[i + 2][0] > mid[i + 4][0]);
+        assert!((mid[4 + i][0] - 3.0).abs() < 0.025 && (mid[4 + i][1] - 1.0).abs() < 0.005 && (mid[4 + i][2] - 2.0).abs() < 0.025, "{:?}", mid[4 + i]);
+    }
 }
 
 /// Release: the parts CROSS-MESH opened, each studied through its document: SR1520's shaft with a cross hole, with a blind and a

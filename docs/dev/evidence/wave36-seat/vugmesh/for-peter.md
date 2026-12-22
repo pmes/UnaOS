@@ -46,8 +46,10 @@ safety 13.4. It did not yield then and it does not now. The picture is re-made: 
 
 **A shaft with a hole drilled across it can be studied, and so can a keyway with round ends.** Until now you could draw them and
 send them out, and the study said no. Both take a few seconds. For a 20 mm shaft with a 4 mm hole, pulled, the stress beside the
-hole comes out 3.55 times the plain shaft's, and a finer mesh gives the same to a seventh of a percent. We have not checked it
-against the printed charts: nobody here has the book open. Pictures: frames/10-cross-drilled-shaft-studied.png and
+hole comes out 3.55 times the plain shaft's, and a finer mesh gives the same to a seventh of a percent. DERIVED, and checked: for a very
+small hole the stress halfway through the shaft must be 3 times the plain shaft's. We ran smaller and smaller holes and it goes there:
+3.25, 3.04, 3.00. STILL FROM MEMORY: the printed chart (Peterson's) for this hole. Nobody here has the book open, so the 3.55 itself has not
+been set beside it. Just under the surface the stress is a little higher than halfway through, and that is the figure the screen gives. Pictures: frames/10-cross-drilled-shaft-studied.png and
 frames/11-round-ended-keyway-studied.png.
 
 **A hole much wider than 0.4 of the shaft is the limit.** At 0.45 to 0.5 it works at some sizes and not at others. When it does not, the
