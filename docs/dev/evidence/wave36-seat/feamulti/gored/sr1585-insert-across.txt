@@ -1,0 +1,5 @@
+GO-RED sr1585-insert-across: general.rs: `glue.is_some() && region[tc as usize] != region[t as usize]` -> `false`
+test flat_faces_glue_and_each_body_is_filled_exactly ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 58.03s
+thread 'flat_faces_glue_and_each_body_is_filled_exactly' (463) panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:22:70:
+restored, byte-identical

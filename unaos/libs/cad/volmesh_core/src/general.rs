@@ -56,7 +56,8 @@ use crate::{
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
-use brep_core::{Brep, Surface, Where, point_in_solid};
+use crate::bonded::{Glue, parity, where_in};
+use brep_core::{Brep, Surface, Where};
 use core::f64::consts::{PI, TAU};
 use geom_core::{Predicate, Tol, Vec3, insphere, orient3d};
 
@@ -183,7 +184,7 @@ fn quality(p: [Vec3; 4]) -> (f64, f64, f64) {
 
 /// The a-priori element estimate: ESTIMATE_SLACK x the sum over the GRID^3 cells whose centre is not Outside of the
 /// cell volume over a regular tetrahedron of edge h_lo (h_lo the field's Lipschitz lower bound on the cell).
-fn estimate(b: &Brep, f: &Field3, lo: Vec3, hi: Vec3, tol: Tol) -> u64 {
+fn estimate(b: &Brep, glue: Option<&Glue>, f: &Field3, lo: Vec3, hi: Vec3, tol: Tol) -> u64 {
     let d = (hi - lo) / GRID as f64;
     let half = 0.5 * d.mag();
     let reg = 1.0 / (6.0 * libm::sqrt(2.0));
@@ -192,7 +193,7 @@ fn estimate(b: &Brep, f: &Field3, lo: Vec3, hi: Vec3, tol: Tol) -> u64 {
         for j in 0..GRID {
             for k in 0..GRID {
                 let c = lo + Vec3::new(d.x * (i as f64 + 0.5), d.y * (j as f64 + 0.5), d.z * (k as f64 + 0.5));
-                if matches!(point_in_solid(b, c, tol), Ok(Where::Outside)) {
+                if matches!(where_in(b, glue, c, tol), Ok(Where::Outside)) {
                     continue;
                 }
                 let h = (f.at(c) - f.beta * half).max(f.min);
@@ -207,7 +208,7 @@ fn estimate(b: &Brep, f: &Field3, lo: Vec3, hi: Vec3, tol: Tol) -> u64 {
 /// The interior points (module doc step 3), in the octree's depth-first order. Positions are integers in units of
 /// 2^-DEPTH of the root cube's side, converted by ONE formula, so a leaf's centre and a smaller leaf's corner at the same
 /// place are the same point bit for bit (and deduplicated on the integers).
-fn interior(b: &Brep, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usize, octree: Octree, tol: Tol) -> Result<Vec<Vec3>, Refusal> {
+fn interior(b: &Brep, glue: Option<&Glue>, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usize, octree: Octree, tol: Tol) -> Result<Vec<Vec3>, Refusal> {
     const DEPTH: u32 = 40;
     let side = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z);
     let unit = side / (1u64 << DEPTH) as f64;
@@ -248,7 +249,7 @@ fn interior(b: &Brep, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usiz
             if grid.protected(p) {
                 continue;
             }
-            if matches!(point_in_solid(b, p, tol), Ok(Where::Inside)) {
+            if matches!(where_in(b, glue, p, tol), Ok(Where::Inside)) {
                 out.push(p);
             }
         }
@@ -309,7 +310,8 @@ fn area3(a: Vec3, b: Vec3, c: Vec3) -> f64 {
 
 /// What one round produced.
 enum Round {
-    Done(GeneralMesh),
+    /// The mesh and, of glued bodies, each element's body (its place + 1; empty for one body).
+    Done(GeneralMesh, Vec<u32>),
     /// Restart with these sources (point, size), the first where it failed, and which check failed.
     Again(Vec<(Vec3, f64)>, &'static str),
     /// VOLMESH-THIN (LEDGER SR1539): a protection restart: the point sources of the violations at a concave corner (a
@@ -412,13 +414,33 @@ pub fn mesh_general_watched(
     tol: Tol,
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<GeneralMesh, Refusal> {
+    let start = setup(body, params, field, tol)?;
+    Ok(road(body, None, params, start, opts, tol, watch)?.0)
+}
+
+/// What the road starts from ([`setup`]): the size field, the face domains, the box.
+pub(crate) type Start = (Field3, Vec<surface::FaceDom>, Vec3, Vec3);
+
+/// THE ROAD, [`mesh_general_watched`]'s whole after its set-up; `glue` when `body` is the arena of glued bodies
+/// (VOLMESH-BONDED, SR1585: crate::bonded), beside the mesh each element's body then (empty for one body).
+pub(crate) fn road(
+    body: &Brep,
+    glue: Option<&Glue>,
+    params: &MeshParams,
+    (mut f, doms, lo, hi): Start,
+    opts: GeneralOptions,
+    tol: Tol,
+    watch: &mut dyn FnMut(MeshProgress) -> bool,
+) -> Result<(GeneralMesh, Vec<u32>), Refusal> {
     let max_rounds = opts.max_rounds;
-    let (mut f, doms, lo, hi) = setup(body, params, field, tol)?;
-    let est = estimate(body, &f, lo, hi, tol);
+    let est = estimate(body, glue, &f, lo, hi, tol);
     if est > params.max_elements {
         return Err(Refusal::TooLarge { elements: est, budget: params.max_elements });
     }
-    let body_volume = brep_core::properties(body, tol)?.volume;
+    let body_volume = match glue {
+        None => brep_core::properties(body, tol)?.volume,
+        Some(g) => g.volume,
+    };
     let mut log: Vec<(&'static str, u32, f64)> = Vec::new();
     // VOLMESH-FORECAST (SR1542): where the rounds restart, by cell of the far field's size: (rounds, first point, last
     // check, last round). The refusal names the cell the most rounds restarted at.
@@ -449,11 +471,11 @@ pub fn mesh_general_watched(
         if !watch(MeshProgress { round, step: "starting a round" }) {
             return Err(Refusal::Stopped { round });
         }
-        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, (opts, &inverted_at, cell), tol, watch)? {
-            Round::Done(mut m) => {
+        match one_round(body, glue, params, &f, &doms, lo, hi, body_volume, round, (opts, &inverted_at, cell), tol, watch)? {
+            Round::Done(mut m, region) => {
                 m.stats.estimate = est;
                 m.log = log;
-                return Ok(m);
+                return Ok((m, region));
             }
             Round::Walls(src, ws, why) => {
                 let least = src.iter().map(|x| x.1).chain(ws.iter().map(|w| w.h)).fold(f64::INFINITY, f64::min);
@@ -499,7 +521,7 @@ pub fn mesh_general_watched(
 
 /// The road's set-up, shared by [`mesh_general_watched`], the forecast and the estimate: the parameters, the body read
 /// (supported surfaces and curves, face corners, edge dihedrals), the size field and the body's box (its edges sampled).
-fn setup(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<(Field3, Vec<surface::FaceDom>, Vec3, Vec3), Refusal> {
+pub(crate) fn setup(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<Start, Refusal> {
     let h = params.h;
     if !(h.is_finite() && h > 0.0) {
         return Err(Refusal::BadParam("h"));
@@ -688,6 +710,7 @@ fn protection(body: &Brep, s: &SurfMesh, balls: &[Ball], grid: &BallGrid, lo: Ve
 #[allow(clippy::too_many_arguments)]
 fn one_round(
     body: &Brep,
+    glue: Option<&Glue>,
     params: &MeshParams,
     f: &Field3,
     doms: &[surface::FaceDom],
@@ -714,7 +737,7 @@ fn one_round(
     // The tiling check's restarts (step 5).
     let mut again: Vec<(Vec3, f64)> = Vec::new();
     // 3. Interior points; 4. Delaunay.
-    let inner = interior(body, f, &grid, lo, hi, cap, octree, tol)?;
+    let inner = interior(body, glue, f, &grid, lo, hi, cap, octree, tol)?;
     let mut d = Del::new(lo, hi, cap)?;
     for (k, &p) in s.pos.iter().enumerate() {
         if k % 1024 == 0 {
@@ -843,43 +866,15 @@ fn one_round(
         return Ok(Round::Again(again, "tiling"));
     }
     // 6. Parity.
-    let n = d.tv.len();
-    let mut par: Vec<Option<bool>> = vec![None; n];
-    let mut q: VecDeque<u32> = VecDeque::new();
-    for t in d.tets() {
-        if d.tv[t as usize].iter().any(|&v| Del::is_super(v)) {
-            par[t as usize] = Some(false);
-            q.push_back(t);
-        }
-    }
-    while let Some(t) = q.pop_front() {
-        let pt = par[t as usize].unwrap_or(false);
-        let v = d.tv[t as usize];
-        for i in 0..4 {
-            let m = d.tn[t as usize][i];
-            if m == NONE {
-                continue;
-            }
-            let mut key = [v[(i + 1) % 4], v[(i + 2) % 4], v[(i + 3) % 4]];
-            key.sort_unstable();
-            let want = pt ^ surf.contains_key(&key);
-            match par[m as usize] {
-                None => {
-                    par[m as usize] = Some(want);
-                    q.push_back(m);
-                }
-                Some(x) if x != want => return Err(Refusal::Undecidable),
-                _ => {}
-            }
-        }
-    }
-    let mut inside: Vec<bool> = (0..n).map(|t| d.alive[t] && par[t] == Some(true)).collect();
-    for (key, _) in &surf {
-        let ts = faces.get(key).ok_or(Refusal::Undecidable)?;
-        if ts[1] == NONE || inside[ts[0] as usize] == inside[ts[1] as usize] {
-            return Err(Refusal::Undecidable);
-        }
-    }
+    // VOLMESH-BONDED (SR1585): of glued bodies, each element's body in place of in / out.
+    let mut region = match glue {
+        None => Vec::new(),
+        Some(g) => g.regions(&d, &surf, &faces, tol)?,
+    };
+    let mut inside: Vec<bool> = match glue {
+        None => parity(&d, &surf, &faces)?,
+        Some(_) => region.iter().map(|&r| r > 0).collect(),
+    };
     // 7. Quality.
     let pts4 = |d: &Del, t: u32| d.tv[t as usize].map(|v| d.pts[v as usize]);
     let bad = |q: (f64, f64, f64)| q.0 > RADIUS_EDGE || q.1 < QUALITY_DIHEDRAL_DEG;
@@ -900,7 +895,9 @@ fn one_round(
             continue;
         }
         let Ok(tc) = d.locate(c) else { continue };
-        if !inside[tc as usize] {
+        // VOLMESH-BONDED (SR1585): the other side of a shared face is outside to this element too (a point put there cures
+        // nothing here and starts a run of insertions that does not end: three glued layers at h 1).
+        if !inside[tc as usize] || glue.is_some() && region[tc as usize] != region[t as usize] {
             continue;
         }
         // Never a point next to an existing one: a tenth of the bad element's shortest edge from every vertex of the
@@ -913,11 +910,17 @@ fn one_round(
         if d.tv[tc as usize].iter().any(|&v| (d.pts[v as usize] - c).mag() < 0.1 * lmin) {
             continue;
         }
+        let own = region.get(tc as usize).copied();
         match d.insert_constrained(c, &surf)? {
             Insert::New(_) => {
                 inserted += 1;
                 if inside.len() < d.tv.len() {
                     inside.resize(d.tv.len(), false);
+                }
+                // The cavity never crosses a surface face, so every new element is in the body the point was put in.
+                if let Some(r) = own {
+                    region.resize(d.tv.len(), 0);
+                    d.fresh.iter().for_each(|&nt| region[nt as usize] = r);
                 }
                 for &nt in &d.fresh {
                     inside[nt as usize] = true;
@@ -932,7 +935,7 @@ fn one_round(
     // 7b. Sliver relocation (module doc step 7): only interior points move; the topology is kept.
     let smoothed = relocate(&mut d, &ins, 4 + s.pos.len() as u32)?;
     // 7c. Sliver peeling: a chord sliver on a curved face leaves the inside.
-    let (peeled, flaps) = peel(body, &s, &d, &mut inside, &mut surf, 4 + s.pos.len() as u32, cure)?;
+    let (peeled, flaps) = peel(body, glue, &s, &d, &mut region, &mut inside, &mut surf, 4 + s.pos.len() as u32, cure)?;
     let peeled_inverted = flaps.len() as u32;
     let ins: Vec<u32> = d.tets().filter(|&t| inside[t as usize]).collect();
     // Surface edges -> their face (the face mesh the triangle came from).
@@ -1171,7 +1174,8 @@ fn one_round(
         bad_after,
         estimate: 0,
     };
-    Ok(Round::Done(GeneralMesh { mesh, stats, log: Vec::new() }))
+    let region = ins.iter().filter_map(|&t| region.get(t as usize).copied()).collect();
+    Ok(Round::Done(GeneralMesh { mesh, stats, log: Vec::new() }, region))
 }
 
 /// THE SLIVER STEP: optimisation-based relocation of free vertices (Freitag & Ollivier-Gooch, IJNME 40 (1997)
@@ -1266,7 +1270,7 @@ fn relocate(d: &mut Del, ins: &[u32], first_free: u32) -> Result<u32, Refusal> {
 /// (inside the chord band); repeated while one is found. VOLMESH-THIN-FILLET (SR1555): a flap of the same shape over
 /// the dihedral bound is peeled too when its T10, with its mid nodes on the surface, is inverted (the flaps on a concave
 /// fillet untangle cannot reach: it has no interior vertex). Returns (the count, of which taken for the inversion).
-fn peel(body: &Brep, s: &SurfMesh, d: &Del, inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32, cure: bool) -> Result<(u32, Vec<(Vec3, f64)>), Refusal> {
+fn peel(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, region: &mut [u32], inside: &mut [bool], surf: &mut BTreeMap<[u32; 3], u32>, first_free: u32, cure: bool) -> Result<(u32, Vec<(Vec3, f64)>), Refusal> {
     let faces = d.faces();
     let mut count = 0u32;
     // SR1555: each flap peeled for its inversion, as the source the round's restart would have added for it.
@@ -1301,6 +1305,15 @@ fn peel(body: &Brep, s: &SurfMesh, d: &Del, inside: &mut [bool], surf: &mut BTre
             if matches!(body.faces[face as usize].surface, Surface::Plane { .. }) {
                 continue;
             }
+            // VOLMESH-BONDED (SR1585): on a face two bodies share it is not peeled but handed to the body whose space it is
+            // really in (the chord band lies inside the cylinder): one way only, so the loop ends.
+            let to = match glue {
+                Some(g) if g.shared(face) => match g.owner(face, region[t as usize], v.map(|x| d.pts[x as usize])) {
+                    Some(r) => Some(r),
+                    None => continue,
+                },
+                _ => None,
+            };
             // SR1555: over the dihedral bound, only a flap its own surface mid nodes invert.
             if !low {
                 let mut se: BTreeMap<(u32, u32), u32> = BTreeMap::new();
@@ -1332,7 +1345,10 @@ fn peel(body: &Brep, s: &SurfMesh, d: &Del, inside: &mut [bool], surf: &mut BTre
             if !ok {
                 continue;
             }
-            inside[t as usize] = false;
+            match to {
+                Some(r) => region[t as usize] = r,
+                None => inside[t as usize] = false,
+            }
             for o in &on {
                 surf.remove(&keys[o.0]);
             }
@@ -1360,7 +1376,7 @@ use curved::{local_radius, mid_node, relax, t10_score, untangle};
 /// The estimate (for the caller's print and the budget test).
 pub(crate) fn estimate_of(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
     let (f, _, lo, hi) = setup(body, params, field, tol)?;
-    Ok(estimate(body, &f, lo, hi, tol))
+    Ok(estimate(body, None, &f, lo, hi, tol))
 }
 
 /// A face's durable word (brep_core `face_ref`); a face a boolean split shares its source's word with the other piece,
@@ -1378,7 +1394,11 @@ fn face_word(body: &Brep, slot: u32) -> alloc::string::String {
 /// own [`protection`]) put the walls the first round would find in the field, then the a-priori [`estimate`]; the walls are
 /// listed thinnest first, one per pair of faces.
 pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<crate::Forecast, Refusal> {
-    let (mut f, doms, lo, hi) = setup(body, params, field, tol)?;
+    forecast_on(body, None, params, setup(body, params, field, tol)?, tol)
+}
+
+/// [`forecast`] after its set-up, of one body or the arena of glued ones (VOLMESH-BONDED, SR1585).
+pub(crate) fn forecast_on(body: &Brep, glue: Option<&Glue>, params: &MeshParams, (mut f, doms, lo, hi): Start, tol: Tol) -> Result<crate::Forecast, Refusal> {
     let s = surface::mesh_surface(body, &doms, &f, params.max_elements, crate::MAX_RECONCILE, 1, tol)?;
     let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
     let grid = BallGrid::new(balls.clone(), lo, hi);
@@ -1404,7 +1424,7 @@ pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol:
             f.add_wall(body.faces[w.face as usize].surface, w.lo, w.hi, w.h);
         }
     }
-    let elements = estimate(body, &f, lo, hi, tol);
+    let elements = estimate(body, glue, &f, lo, hi, tol);
     let walls: Vec<crate::WallNote> = notes
         .iter()
         .map(|&(gap, pair, at, h)| crate::WallNote {

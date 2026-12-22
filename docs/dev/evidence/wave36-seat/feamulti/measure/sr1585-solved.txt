@@ -1,0 +1,7 @@
+test the_meshers_bars_in_series_are_exact ... 5829 DOF, about 17 MB to solve
+end 0.03333284703522437 against 0.03333284703522464
+test the_meshers_bimetal_strip_bends_as_timoshenko_says ... 10251 DOF, about 30 MB to solve
+curvature 8.04503e-4 against 8.01105e-4: +0.42 %; the energy error estimate 1.63 %
+test the_meshers_compound_cylinder_answers_lame ... 10662 DOF, about 31 MB to solve
+the shaft inside r 7: -32.517 MPa against -32.516, worst 0.044
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.91s

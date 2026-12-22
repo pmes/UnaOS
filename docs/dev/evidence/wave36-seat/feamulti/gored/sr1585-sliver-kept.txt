@@ -1,0 +1,7 @@
+GO-RED sr1585-sliver-kept: bonded.rs: `let c = (p[0] + p[1] + p[2] + p[3]) / 4.0;
+        matches!` -> `let c = p[0];
+        matches!`
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.29s
+test round_faces_glue_and_the_whole_is_filled_exactly ... FAILED
+thread 'round_faces_glue_and_the_whole_is_filled_exactly' (3293) panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:152:5:
+restored, byte-identical
