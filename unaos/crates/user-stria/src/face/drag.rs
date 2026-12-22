@@ -10,7 +10,7 @@ use timeline_core::editor::drag_refusal_note;
 use timeline_core::face::{self, notes, perform, At, Input, Mods, Moved, Pressed, ReleaseArm, Said};
 use timeline_core::view::DragKind;
 
-use super::keys::Next;
+use super::keys::AfterWalk;
 use super::Edit;
 
 impl Edit {
@@ -38,9 +38,9 @@ impl Edit {
         self.f.verb = None;
         let input = Input::Press { x, y, mods: held(mods) };
         match self.walk(input) {
-            Next::Done => return,
-            Next::Line(l) => return self.line(&l),
-            Next::Band => {}
+            AfterWalk::Done => return,
+            AfterWalk::Line(l) => return self.line(&l),
+            AfterWalk::Band => {}
         }
         let layout = self.layout();
         let meter = self.latched(layout, x, y);
@@ -87,9 +87,9 @@ impl Edit {
         let (x, y) = self.place(win, x, y);
         let input = Input::Release { x, y, mods: held(mods) };
         match self.walk(input) {
-            Next::Done => {}
-            Next::Line(l) => self.line(&l),
-            Next::Band => {
+            AfterWalk::Done => {}
+            AfterWalk::Line(l) => self.line(&l),
+            AfterWalk::Band => {
                 let layout = self.layout();
                 let meter = self.latched(layout, x, y);
                 let f = &mut self.f;

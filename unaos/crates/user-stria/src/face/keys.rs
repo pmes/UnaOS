@@ -65,7 +65,7 @@ pub enum Took {
 }
 
 /// What the input walk left for the caller.
-pub(super) enum Next {
+pub(super) enum AfterWalk {
     /// Answered.
     Done,
     /// The band's roads: a key's word, a press, a release.
@@ -75,11 +75,11 @@ pub(super) enum Next {
 }
 
 /// The document's facts a line may ask.
-struct Facts {
+struct ReelNoteFacts {
     path: String,
     canvas: (u32, u32),
 }
-impl NoteFacts for Facts {
+impl NoteFacts for ReelNoteFacts {
     fn doc_path(&self) -> Option<String> {
         Some(self.path.clone())
     }
@@ -104,14 +104,14 @@ impl Edit {
         }
         let esc = b == KEY_ESC && !self.text_up();
         match self.walk(Input::Key(KeyIn::Ring(b))) {
-            Next::Done => {}
-            Next::Line(l) => self.line(&l),
-            Next::Band if esc => {
+            AfterWalk::Done => {}
+            AfterWalk::Line(l) => self.line(&l),
+            AfterWalk::Band if esc => {
                 if !self.cancel() {
                     return Took::Quit;
                 }
             }
-            Next::Band => {
+            AfterWalk::Band => {
                 if let Some(w) = face::word(&Input::Key(KeyIn::Ring(b)), &Keymap::default(), face::KEYS) {
                     self.route(w);
                 }
@@ -124,17 +124,17 @@ impl Edit {
     pub fn home_end(&mut self, end: bool) {
         let name = if end { "End" } else { "Home" };
         match self.walk(Input::Key(KeyIn::Host { name, text: false })) {
-            Next::Band => self.word(if end { "end" } else { "home" }, false),
-            Next::Line(l) => self.line(&l),
-            Next::Done => {}
+            AfterWalk::Band => self.word(if end { "end" } else { "home" }, false),
+            AfterWalk::Line(l) => self.line(&l),
+            AfterWalk::Done => {}
         }
     }
 
     /// THE input walk: timeline_core's one input order (`face::dispatch`), each row answered. This face has one surface: no
     /// source monitor, bin, split preview or picture drags, so their rows answer nothing.
-    pub(super) fn walk(&mut self, input: Input) -> Next {
+    pub(super) fn walk(&mut self, input: Input) -> AfterWalk {
         let ev = Event { input: Some(input), from: Surfaces::default() };
-        let mut next = Next::Done;
+        let mut next = AfterWalk::Done;
         face::dispatch(&ev, |road| match road {
             Road::Leave | Road::StaleGrab | Road::SourceScrub | Road::SourceRuler | Road::SourceDrag | Road::XformSplit | Road::Bin | Road::PreviewMeter | Road::Crop | Road::Xform | Road::PreviewHistory | Road::Takes => None,
             Road::HistoryPick => self.history(&ev, &mut next),
@@ -150,7 +150,7 @@ impl Edit {
                 self.rest(&ev, &mut next)
             }
             Road::Band => {
-                next = Next::Band;
+                next = AfterWalk::Band;
                 Some(true)
             }
         });
@@ -158,7 +158,7 @@ impl Edit {
     }
 
     /// The history note's row: a key or a press clears it and goes on; an entry picked runs its `undo <k>` / `redo <q>`.
-    fn history(&mut self, ev: &Event, next: &mut Next) -> Option<bool> {
+    fn history(&mut self, ev: &Event, next: &mut AfterWalk) -> Option<bool> {
         let l = self.layout();
         let text = self.f.notes.note.clone();
         let mut none = |_: &timeline_core::editor::EditorState| None;
@@ -171,15 +171,15 @@ impl Edit {
         self.f.notes.clear();
         self.f.dirty = true;
         *next = match picked {
-            Picked::Undo(k) => Next::Line(alloc::format!("undo {}", k)),
-            Picked::Redo(q) => Next::Line(alloc::format!("redo {}", q)),
+            Picked::Undo(k) => AfterWalk::Line(alloc::format!("undo {}", k)),
+            Picked::Redo(q) => AfterWalk::Line(alloc::format!("redo {}", q)),
             _ => return None,
         };
         Some(true)
     }
 
     /// The typing roads: the help's, then the entry line's.
-    fn rest(&mut self, ev: &Event, next: &mut Next) -> Option<bool> {
+    fn rest(&mut self, ev: &Event, next: &mut AfterWalk) -> Option<bool> {
         let f = &mut self.f;
         if let Some(act) = face::help_input(ev, &mut f.st, &mut f.help, &f.table) {
             match act {
@@ -190,7 +190,7 @@ impl Edit {
         }
         match face::entry_input(ev, &mut f.entry, &NoVocab, &self.p.st.timeline)? {
             Entered::Taken(r) => f.dirty |= r,
-            Entered::Accept(line) => (*next, f.dirty) = (Next::Line(line), true),
+            Entered::Accept(line) => (*next, f.dirty) = (AfterWalk::Line(line), true),
             Entered::Cancelled => f.dirty = true,
         }
         Some(true)
@@ -227,7 +227,7 @@ impl Edit {
     /// typed line, whose refusal as no word is said.
     pub fn word(&mut self, w: &str, line: bool) {
         let layout = self.layout();
-        let facts = Facts { path: self.p.path.clone(), canvas: (self.f.w, self.f.h) };
+        let facts = ReelNoteFacts { path: self.p.path.clone(), canvas: (self.f.w, self.f.h) };
         let f = &mut self.f;
         f.dirty = true;
         let faced = Faced { ed: &mut self.p.st, st: &mut f.st, help: &mut f.help, table: &f.table, entry: &mut f.entry, notes: &mut f.notes, layout, facts: &facts, vocab: &NoVocab, words: &mut f.words };
@@ -331,7 +331,7 @@ impl Edit {
                 }
             }
             Plat::InfoLine => {
-                let facts = Facts { path: self.p.path.clone(), canvas: (self.f.w, self.f.h) };
+                let facts = ReelNoteFacts { path: self.p.path.clone(), canvas: (self.f.w, self.f.h) };
                 match face::info::info_said(&self.p.st, w, &facts) {
                     Some(Said::Note(n)) => self.f.notes.set(Some(n)),
                     Some(Said::Error(e)) => self.f.notes.error = Some(e),
