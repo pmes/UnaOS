@@ -18,3 +18,9 @@ G17 taps of no strength that bound nothing: RED rc=101 avifspeed_pictures_as_bef
 G18 restoration given one picture for both: RED rc=101 avifspeed_pictures_as_before | 'assertion `left == right` failed: superres\n  left: (3, 13324593628826052466)' | reverted, sha256 0238c70b73d1 unchanged
 G19 a picture cut in its own memory by the wrong width: RED rc=101 avifspeed_a_still_is_the_streams_first_picture | 'still12' | reverted, sha256 0238c70b73d1 unchanged
 G20 what is left of the last block read as this one's: RED rc=101 avifspeed_pictures_as_before, transform::tests::avifspeed_empty_rows_left_out | '0 0 1' | reverted, sha256 4e38f7c2a709 unchanged
+G21 the last of equals shown, not the first: RED rc=101 ico_is_chromiums_picture | 'two-alike: ((11, d), d4e3ebec4300a0f2), Chromium ((11, d), 672a48e1b1189176)' | reverted, sha256 ad352630b2e4 unchanged
+G22 the mask looked at beside its own alpha: RED rc=101 ico_is_chromiums_picture | 'dib32-by-its-alpha: ((11, d), 5f7d4628dd091666), Chromium ((11, d), d97bb7b359813235)' | reverted, sha256 7a52a2570777 unchanged
+G23 the mask read from the wrong end: RED rc=101 ico_is_chromiums_picture | 'dib1: ((11, d), 4b0d048422555302), Chromium ((11, d), 773a3b9d28141822)' | reverted, sha256 7a52a2570777 unchanged
+G24 a size not held to the bytes there are: RED rc=101 ico_every_lie_is_refused_before_memory_is_taken | 'range end index 639016 out of range for slice of length 768' | reverted, sha256 7a52a2570777 unchanged
+G25 a cursor's hot spot taken for a depth: RED rc=101 ico_is_chromiums_picture | 'cursor-two: ((11, d), 672a48e1b1189176), Chromium ((11, d), c4c9ee0de7ef9371)' | reverted, sha256 ad352630b2e4 unchanged
+G26 a cut JPEG not tried again: RED rc=101 images::cut_jpeg_tests::a_jpeg_cut_short_shows_what_came | 'assertion `left == right` failed\n  left: (48, 32)' | reverted, sha256 5d293d33aa91 unchanged

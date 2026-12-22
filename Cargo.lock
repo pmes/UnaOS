@@ -73,6 +73,7 @@ dependencies = [
  "resvg",
  "serde",
  "serde_json",
+ "still_core",
  "taffy",
  "text_host",
  "thiserror 2.0.21",
@@ -1569,6 +1570,7 @@ dependencies = [
  "jpegenc_core",
  "log",
  "pixel_core",
+ "still_core",
  "tempfile",
  "tokio",
  "toml",
@@ -4805,6 +4807,13 @@ version = "0.1.0"
 dependencies = [
  "brep_core",
  "libm",
+]
+
+[[package]]
+name = "still_core"
+version = "0.1.0"
+dependencies = [
+ "pixel_core",
 ]
 
 [[package]]

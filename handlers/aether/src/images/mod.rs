@@ -85,7 +85,7 @@ fn decode_data_uri(rest: &str) -> Option<image::RgbaImage> {
 /// `pixel_core`, the code the kernel's Facet runs too — with the EXIF orientation applied, as a browser
 /// applies it (`image-orientation: from-image`). WebP NEVER falls back (SR40 removed that chicken
 /// wire): a WebP pixel_core refuses (malformed) is a ledgered miss. The `image` crate stays behind
-/// it ONLY for the other formats pixel_core refuses (ICO, TIFF, …, or a file it calls malformed; AVIF is
+/// it ONLY for the other formats pixel_core refuses (TIFF, …, or a file it calls malformed; ICO is still_core's, AETHER-ICO SR1700, and AVIF is
 /// gneiss_pal's `decode_heif`, never the `image` crate), and only with the `image-fallback` feature (without it the `image` crate can still read
 /// PNG — the codec its PNG writer brings along). Build without the `pixel-core` feature to put the
 /// `image` crate back in front for everything (the swap is reversible).
@@ -101,8 +101,22 @@ pub fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
                 crate::ledger::record_dom(&format!("img-webp-refused:{e}"));
                 return None;
             }
+            // AETHER-ICO (SR1700): a JPEG that ends early shows what came of it, as browsers do: once more, with the end
+            // marker it lacks.
+            Err(gneiss_pal::dsp::image::Error::Truncated) if gneiss_pal::dsp::image::sniff(bytes) == Some(gneiss_pal::dsp::image::Format::Jpeg) && !bytes.ends_with(&[0xFF, 0xD9]) => {
+                return decode_raster(&[bytes, &[0xFF, 0xD9]].concat());
+            }
             Err(_) => {}
         }
+    }
+    if still_core::ico::is_ico(bytes) {
+        return match still_core::ico::decode(bytes) {
+            Ok(img) => image::RgbaImage::from_raw(img.width, img.height, img.rgba),
+            Err(e) => {
+                crate::ledger::record_dom(&format!("img-ico-refused:{e}"));
+                None
+            }
+        };
     }
     // AETHERMEDIA (SR107): AVIF through UnaOS's own decoders — never the image crate. HEIFONE-RETIRE (SR318): gneiss_pal's
     // `decode_heif` (demux_core's HEIF reader + av1_core), so grids and `clap` / `irot` now decode in the browser too.
@@ -508,6 +522,31 @@ pub fn resolve(base: &str, src: &str) -> String {
         .and_then(|b| b.join(src))
         .map(|u| u.to_string())
         .unwrap_or_else(|_| src.to_string())
+}
+
+/// AETHER-ICO (SR1700): a JPEG whose end has not come shows the part that has. Five files (tests/data/cutjpeg), cut to six
+/// tenths, to nine and by the end marker alone: how many pixels in a hundred are the whole picture's within 6.
+#[cfg(test)]
+mod cut_jpeg_tests {
+    #[test]
+    fn a_jpeg_cut_short_shows_what_came() {
+        let mut got = Vec::new();
+        for name in ["baseline", "progressive", "cmyk", "photo-o5", "photo-o6"] {
+            let b = std::fs::read(format!("{}/tests/data/cutjpeg/{name}.jpg", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let whole = super::decode_raster(&b).unwrap();
+            let part = |n: usize| {
+                let p = super::decode_raster(&b[..n])?;
+                assert_eq!(p.dimensions(), whole.dimensions());
+                let same = p.as_raw().chunks(4).zip(whole.as_raw().chunks(4)).filter(|(a, b)| a.iter().zip(*b).all(|(x, y)| x.abs_diff(*y) < 6)).count();
+                Some(same * 100 / (whole.as_raw().len() / 4))
+            };
+            got.push((name, [6, 9].map(|t| part(b.len() * t / 10)), part(b.len() - 2)));
+            // Before its first line of picture there is nothing to show, and once more is all that is tried.
+            assert_eq!(part(40), None);
+        }
+        let want = [("baseline", [55, 92]), ("progressive", [50, 80]), ("cmyk", [52, 92]), ("photo-o5", [25, 79]), ("photo-o6", [25, 79])];
+        assert_eq!(got, want.map(|(n, p)| (n, p.map(Some), Some(100))));
+    }
 }
 
 /// HEIFONE-RETIRE (SR318): `<img>` AVIF decodes through gneiss_pal's `decode_heif`, byte-identical to the retired

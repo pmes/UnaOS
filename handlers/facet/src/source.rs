@@ -42,6 +42,8 @@ pub enum Format {
     Heic,
     /// HEIFONE (SR303): an AVIF still (an HEIF still holding AV1 images; not a pixel_core format: [`sniff`] adds it).
     Avif,
+    /// AETHER-ICO (SR1700): an icon or a cursor, by still_core: its largest picture.
+    Ico,
 }
 
 impl Format {
@@ -57,6 +59,7 @@ impl Format {
             Format::Svg => "svg",
             Format::Heic => "heic",
             Format::Avif => "avif",
+            Format::Ico => "ico",
         }
     }
 }
@@ -84,6 +87,7 @@ pub fn sniff(bytes: &[u8]) -> Option<Format> {
         .map(Format::from)
         .or_else(|| is_heic(bytes).then_some(Format::Heic))
         .or_else(|| is_avif(bytes).then_some(Format::Avif))
+        .or_else(|| still_core::ico::is_ico(bytes).then_some(Format::Ico))
 }
 
 /// The name of a well-known image container that [`sniff`] does NOT accept, from its magic bytes —
@@ -110,8 +114,6 @@ pub fn foreign_format(b: &[u8]) -> Option<&'static str> {
     match b {
         [b'I', b'I', 0x2A, 0x00, ..] | [b'M', b'M', 0x00, 0x2A, ..] => Some("tiff"),
         [b'I', b'I', 0x2B, 0x00, ..] | [b'M', b'M', 0x00, 0x2B, ..] => Some("bigtiff"),
-        [0x00, 0x00, 0x01, 0x00, n, _, ..] if *n > 0 => Some("ico"),
-        [0x00, 0x00, 0x02, 0x00, n, _, ..] if *n > 0 => Some("cur"),
         [0xFF, 0x0A, ..] => Some("jpeg xl"),
         [0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' ', ..] => Some("jpeg xl"),
         [0x00, 0x00, 0x00, 0x0C, b'j', b'P', b' ', b' ', ..] | [0xFF, 0x4F, 0xFF, 0x51, ..] => Some("jpeg 2000"),
@@ -179,7 +181,7 @@ impl From<pixel_core::Image> for Decoded {
 pub enum SourceError {
     /// Nothing recognised the leading bytes.
     UnknownFormat,
-    /// A known image container no UnaOS decoder reads yet (named: "tiff", "ico", "avif", ...).
+    /// A known image container no UnaOS decoder reads yet (named: "tiff", "psd", ...).
     Foreign(&'static str),
     /// The format was recognised but this file was not decoded (lossy WebP, a malformed stream, ...).
     Decode { format: &'static str, reason: String },
@@ -232,7 +234,11 @@ impl ImageSource for PixelCoreSource {
 
     fn decode(&self, bytes: &[u8]) -> Result<Decoded, SourceError> {
         let format = self.sniff(bytes).ok_or_else(|| unrecognised(bytes))?.name();
-        let decoded = if format == "heic" || format == "avif" { gneiss_pal::dsp::image::decode_heif(bytes) } else { pixel_core::decode(bytes) };
+        let decoded = match format {
+            "heic" | "avif" => gneiss_pal::dsp::image::decode_heif(bytes),
+            "ico" => still_core::ico::decode(bytes),
+            _ => pixel_core::decode(bytes),
+        };
         decoded.map(icc_to_srgb).map(Decoded::from).map_err(|e| match e {
             pixel_core::Error::UnknownFormat => unrecognised(bytes),
             pixel_core::Error::TooLarge => SourceError::TooLarge { format },
@@ -260,8 +266,6 @@ mod tests {
         let cases: &[(&[u8], Option<&str>)] = &[
             (b"II*\0\x08\0\0\0", Some("tiff")),
             (b"MM\0*\0\0\0\x08", Some("tiff")),
-            (b"\0\0\x01\0\x01\0\x10\x10", Some("ico")),
-            (b"\0\0\x02\0\x01\0\x10\x10", Some("cur")),
             (&avif, Some("avif")),
             (&heis, Some("heif")),
             (&mp4, None),
@@ -383,6 +387,23 @@ mod tests {
             assert_eq!(at(&grid, 64 + x, 48 + y.min(41)), at(&flat, x, y.min(41)));
         }
         assert_ne!(at(&pcm, 0, 0), at(&pcm, 31, 0), "the PCM block is a gradient, not flat");
+    }
+
+    /// AETHER-ICO (SR1700): an icon opens by still_core, and a broken one is refused by its name.
+    #[test]
+    fn icons_open() {
+        let png = crate::png::encode(2, 1, &[255, 0, 0, 255, 0, 0, 255, 0]);
+        for kind in [1u8, 2] {
+            let mut f = vec![0, 0, kind, 0, 1, 0, 2, 1, 0, 0, 1, 0, 32, 0];
+            f.extend((png.len() as u32).to_le_bytes());
+            f.extend(22u32.to_le_bytes());
+            f.extend(&png);
+            assert_eq!(sniff(&f), Some(Format::Ico));
+            let d = PixelCoreSource.decode(&f).unwrap();
+            assert_eq!((d.width, d.height, &d.rgba[..4], d.rgba[7]), (2, 1, &[255, 0, 0, 255][..], 0));
+            f.truncate(40);
+            assert_eq!(PixelCoreSource.decode(&f).unwrap_err(), SourceError::Decode { format: "ico", reason: "truncated".into() });
+        }
     }
 
     /// HEIF-ICC (SR1699): shown in sRGB, its profile still reported.

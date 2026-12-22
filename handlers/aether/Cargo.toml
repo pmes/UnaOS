@@ -57,6 +57,8 @@ font_core = { path = "../../unaos/libs/text/font_core" }
 text_host = { path = "../../libs/text_host" }
 # AETHERFONT: WOFF 1.0 tables inflate through PIXELCORE's zlib (in-tree).
 pixel_core = { path = "../../unaos/libs/media/pixel_core" }
+# AETHER-ICO (SR1700): .ico and .cur, Facet's core too.
+still_core = { path = "../../unaos/libs/media/still_core" }
 # AETHER-CANVAS-JPEG (SR1682): the canvas writes its JPEG with UnaOS's ONE writer, Facet's export's too.
 jpegenc_core = { path = "../../unaos/libs/media/jpegenc_core" }
 # PDFICC (SR358): a tagged <img> (PNG iCCP, JPEG APP2, WebP ICCP) converts to sRGB through icc_core, Facet's ONE ICC engine.

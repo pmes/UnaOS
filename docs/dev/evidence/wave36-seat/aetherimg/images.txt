@@ -1,0 +1,21 @@
+AETHER-ICO (SR1700): icons and cursors by our own reader, still_core, for Aether and Facet.
+
+tests/ico.rs writes 17 files and holds each to Chromium 158's picture of the same bytes (ico-chromium.sh): all 17 the same, by a digest
+over the pixels (the colour of a pixel not opaque left out). Depths of 1, 4, 8, 16, 24 and 32 bits, by mask and by alpha, no mask, a mask cut
+short, top-down, PNG, 256 a side, a cursor, and which one of several is shown: the largest, then the deepest as an icon's directory says it,
+then the first; a cursor has its hot spot where the depth stands.
+Not as Chromium, on purpose:
+  a PNG of another size than the directory says: Chromium shows an empty picture of the directory's size; ours shows the PNG
+  a picture with no mask and another behind it: Chromium reads the next picture's bytes as its mask; ours takes it as opaque
+New against the `image` crate that read them until now: .cur, an icon holding an RGB PNG, one whose PNG disagrees with the directory.
+Every size, count and offset is held to the bytes in hand before memory is taken (ico_every_lie_is_refused_before_memory_is_taken).
+
+A JPEG that ends early. `image` showed the part that came, pixel_core says truncated; Aether now adds the end marker and asks once more.
+Pixels in a hundred that are the whole picture's (within 6), the file cut to so many tenths:
+                                   3/10          6/10          9/10
+                                   image  ours   image  ours   image  ours
+  1008 x 756, baseline             32     37     60     62     94     93
+  the same, progressive            74     55     81     66     97     89
+  61 x 43, CMYK                    23     24     63     63     94     95
+A progressive one shows less than it could: owed in pixel_core (the kernel's wall), JPEG-CUT-PROGRESSIVE. Five small files are pinned in Aether
+(tests/data/cutjpeg).

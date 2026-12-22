@@ -1,0 +1,10 @@
+[package]
+name = "still_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "AETHER-ICO (SR1700): the still-picture formats beside pixel_core that the kernel does not carry — icons and cursors (.ico, .cur) — no_std + alloc, shared by Facet and Aether."
+
+[dependencies]
+# The PNG and BMP decoders an icon's pictures go through, the crate's Image and Error: THE still-image core.
+pixel_core = { path = "../pixel_core" }

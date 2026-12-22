@@ -20,6 +20,8 @@ log = "0.4"
 # zero dependencies (FACETPIXEL, SR43). Linked by path, not via gneiss_pal (whose default `std` feature
 # pulls an HTTP stack); `gneiss_pal::dsp::image` re-exports this very crate.
 pixel_core = { path = "../../unaos/libs/media/pixel_core" }
+# AETHER-ICO (SR1700): .ico and .cur (no_std, its one dep pixel_core), Aether's core too.
+still_core = { path = "../../unaos/libs/media/still_core" }
 # HEVCHEIC (SR220): HEIC stills decode through `gneiss_pal::dsp::image::decode_heic` (demux_core's HEIF reader +
 # hevc_core). GNEISSPAL-NOSTD (SR308): gneiss_pal's `api` + `forge` are gated on `std`, so Facet takes
 # `default-features = false` and links dsp only — no http_core / tokio through gneiss_pal (HEVCHEIC's option A undone).
