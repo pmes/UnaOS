@@ -240,7 +240,7 @@ fn held(d: &str) -> bool {
 const HOLD_ALL: &str = "*";
 
 /// BUSYKERNEL: a settings file that could not be read — said, and its domain's saves held (the user's file is never
-/// overwritten from a tree that did not read it). Said after the one re-read ([`once_more`]).
+/// overwritten from a tree that did not read it). It is asked again, paced ([`reread`]).
 fn unreadable(p: &str, e: &crate::fs::vfs::VfsError) {
     serial_println!("[prefs] {} unreadable ({:?}): its saves are held", p, e);
 }
@@ -342,37 +342,27 @@ fn read_domain(d: &str) -> Result<Option<PrefTree>, Refused> {
     }
 }
 
-/// BLKBUSY (SR10274, condition 5): the load runs once per login, so a READ it was refused (`refused`) is asked ONE more time.
-/// THE ONE-WAIT RULE (fs/vfs.rs): x86 does not sleep here, the block layer's claim has already waited; aarch64 never parks
-/// (PARK-ARM), so it spins 50 ms on `arch::ms` first (its `sleep_ticks` never wakes where the timer is not live).
-fn once_more<T, E>(refused: impl Fn(&E) -> bool, mut ask: impl FnMut() -> Result<T, E>) -> Result<T, E> {
-    let first = ask();
-    if !matches!(&first, Err(e) if refused(e)) {
-        return first;
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        let t0 = crate::arch::ms();
-        while crate::arch::ms().saturating_sub(t0) < 50 {
-            core::hint::spin_loop();
-        }
-    }
-    ask()
-}
-
 /// Read every domain file into the tree (or migrate the old single file, once), then the private-store import.
 fn load() {
+    let _ = load_for(None);
+}
+
+/// [`load`]; `only` = the re-read's session generation (file tail): nothing is taken when the session moved meanwhile
+/// (`false`). A refused READ is asked once here: [`reread`] asks again, paced, and the desktop pass never waits twice.
+fn load_for(only: Option<u32>) -> bool {
+    let mut unread_v: Vec<String> = Vec::new();
     let mut tree = PrefTree::new(); crate::fs::rootacl::stamp_store(&store_mt(), &path()); // MACHINESTOREPLANT (rmbp-ledger B1156): the no-session store's folder is stamped before its first read (a home's path is a no-I/O no-op). LINE-NEUTRAL append, code first
     let (mut held_v, mut disk) = (Vec::new(), Vec::new());
     // ONE hold list: a domain whose file was refused, or HOLD_ALL when the folder or the legacy file could not be read
     // (defaults are never written over files this load could not read, and the migration is skipped).
-    let listed = once_more(|_| true, domains_on_volume).unwrap_or_else(|e| {
+    let listed = domains_on_volume().unwrap_or_else(|e| {
         unreadable(&path(), &e);
+        unread_v.push(String::from(HOLD_ALL));
         held_v.push(String::from(HOLD_ALL));
         Vec::new()
     });
     for d in listed {
-        match once_more(|e| matches!(e, Refused::Read(..)), || read_domain(&d)) {
+        match read_domain(&d) {
             Ok(Some(t)) => {
                 prefs_core::files::merge(&mut tree, &t);
                 disk.push(d);
@@ -381,6 +371,7 @@ fn load() {
             Err(e) => {
                 if let Refused::Read(p, e) = &e {
                     unreadable(p, e);
+                    unread_v.push(d.clone());
                 }
                 held_v.push(d);
             }
@@ -390,7 +381,7 @@ fn load() {
     let mut migrate_legacy = false;
     if disk.is_empty() && held_v.is_empty() {
         let lp = legacy_path();
-        match once_more(|_| true, || read_got(&lp)) {
+        match read_got(&lp) {
             Ok(Some(t)) => match parse_said(&lp, &t) {
                 Ok(tr) => {
                     tree = tr;
@@ -401,8 +392,9 @@ fn load() {
             Ok(None) => {}
             Err(e) => {
                 // Refused is not absent. A save now would make a domain file, and the migration (which needs none) would
-                // never run: hold every save until the next load.
+                // never run: hold every save until it is read.
                 unreadable(&lp, &e);
+                unread_v.push(String::from(HOLD_ALL));
                 held_v.push(String::from(HOLD_ALL));
             }
         }
@@ -410,22 +402,31 @@ fn load() {
     let ok = held_v.is_empty();
     let hold_all = held_v.iter().any(|h| h == HOLD_ALL);
     for d in held_v.iter().filter(|h| *h != HOLD_ALL) {
-        serial_println!("[prefs] settings/{} refused: its saves are held; fix or delete it", d);
+        serial_println!("[prefs] settings/{} {}", d, if unread_v.contains(d) { "not read: its saves are held until it is (asked again, paced)" } else { "refused: its saves are held; fix or delete it" });
     }
     if hold_all {
-        serial_println!("[prefs] the settings could not be read: every save is held until the next load");
+        serial_println!("[prefs] the settings could not be read: every save is held until they are (asked again, paced)");
     }
     // PREFSKERNEL M3 (B345): a value outside its schema range (a hand edit, a file older than the
     // schema) is clamped ONCE, here, by the shared rule — and re-saved, so the file holds the clamp.
     let clamped = prefs_core::schema::clamp_tree(&mut tree);
     LOAD_CLAMPED.store(clamped as u32, Ordering::Relaxed);
     serial_println!("[prefs] load clamped={}", clamped);
-    HELD.store(!ok, Ordering::Release);
-    *HELD_D.lock() = held_v;
-    *ON_DISK.lock() = disk;
-    LOADED_N.store(tree.len() as u32, Ordering::Relaxed);
-    SAVED_N.store(0, Ordering::Relaxed);
-    *TREE.lock() = tree;
+    {
+        // READSIDE10 (SR10256): the kept changes, the hold lists and the tree move together (file tail).
+        let kept = KEPT.lock();
+        if only.is_some_and(|g| g != session_gen()) {
+            return false;
+        }
+        LOADED_N.store(tree.len() as u32, Ordering::Relaxed);
+        kept_over(&kept, &mut tree, None);
+        HELD.store(!ok, Ordering::Release);
+        *HELD_D.lock() = held_v;
+        unread_set(unread_v);
+        *ON_DISK.lock() = disk;
+        SAVED_N.store(0, Ordering::Relaxed);
+        *TREE.lock() = tree;
+    }
     witness(ok);
     if migrate_legacy {
         let saved = save();
@@ -443,13 +444,15 @@ fn load() {
     } else if clamped > 0 && !hold_all {
         let _ = save();
     }
+    kept_flush();
+    true
 }
 
 /// PREFSKERNEL M3: values the last load clamped into their schema range.
 static LOAD_CLAMPED: AtomicU32 = AtomicU32::new(0);
 
 /// Load once per login (and once with no session). Cheap when nothing changed.
-pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { return; } PREFS_SEEN.mark(sk, true); // SESSIONGEN (B462): the session and this load's state are unchanged since the last compare — one load, no lock
+pub fn ensure_loaded() { let (sk, sq) = PREFS_SEEN.check(); if sq.is_some() { return; } PREFS_SEEN.mark(sk, true); // SESSIONGEN (B462): the session and this load's state are unchanged since the last compare — one load, no lock. READSIDE10: done = ASKED; a refused READ is asked again by [`reread`]
     let mut wb = [0u8; WHO_BUF];
     let u = user_name_in(&mut wb).unwrap_or(""); // PERFREVIEW F3 (B443): compared on the stack; a String only when the session changed
     let (fresh, was) = { // PREFSRELOAD (B763): `was` = a tree was loaded for another session (a login or logout moved SESSION_GEN) — that switch is diffed and posted below (LINE-NEUTRAL fold)
@@ -473,6 +476,7 @@ pub fn service() {
     if DECIDE_OWED.load(Ordering::Acquire) {
         let _ = decisions_flush();
     }
+    reread_pass(); // READSIDE10 (SR10256): the paced re-read, the kept changes, the notice (file tail)
     let now = crate::arch::ms();
     if now.saturating_sub(WATCH_MS.load(Ordering::Relaxed)) >= WATCH_EVERY_MS {
         WATCH_MS.store(now, Ordering::Relaxed);
@@ -544,6 +548,10 @@ pub fn save() -> Result<usize, String> {
 /// R98: write ONE domain's file by the swap (`<d>.new`, read back, parse = the domain's tree, rename) —
 /// human-readable, the auto-saved line on top and the schema's description above each key. `Ok(keys)`.
 pub fn save_domain(d: &str) -> Result<usize, String> {
+    if unread(d) {
+        serial_println!("[prefs] save held: settings/{} is not read yet (asked again, paced)", d);
+        return Err(alloc::format!("held: settings/{} is not read yet", d));
+    }
     if held(d) {
         serial_println!("[prefs] save held: settings/{} was refused at load; fix or delete it", d);
         return Err(alloc::format!("held: settings/{} was refused at load", d));
@@ -659,16 +667,33 @@ struct KernelPersist {
     err: Option<String>,
     /// SETTINGSFILES: the domain this write saves (`None` = every domain).
     domain: Option<String>,
+    /// READSIDE10 (SR10256): the key this write is about, and what the tree held for it after the write.
+    key: (String, String),
+    val: Option<PrefValue>,
 }
 
 impl prefs_core::wire::Persist for KernelPersist {
     fn with_tree<R>(&mut self, f: impl FnOnce(&mut PrefTree) -> R) -> R {
-        f(&mut TREE.lock())
+        let mut t = TREE.lock();
+        let r = f(&mut t);
+        self.val = t.get(&self.key.0, &self.key.1).cloned();
+        r
     }
     fn save(&mut self) -> Result<(), ()> {
         // SETTINGSFILES (R98): a key's write rewrites ONLY its domain's file.
         let r = match self.domain.take() {
-            Some(d) => save_domain(&d),
+            // READSIDE10: a domain not read yet keeps the change (it stands, and is saved over the file once that is read).
+            Some(d) if keep(&d, &self.key.0, &self.key.1, self.val.as_ref()) => return Ok(()),
+            Some(d) => match save_domain(&d) {
+                Ok(n) => {
+                    kept_drop(&self.key.0, &self.key.1);
+                    Ok(n)
+                }
+                Err(e) => {
+                    not_saved(&d);
+                    Err(e)
+                }
+            },
             None => save(),
         };
         r.map(|_| ()).map_err(|e| self.err = Some(e))
@@ -707,7 +732,7 @@ pub fn set_applied(ns: &str, k: &str, v: PrefValue) -> Result<prefs_core::schema
     } else {
         v
     };
-    let mut kp = KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)) };
+    let mut kp = KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)), key: (String::from(ns), String::from(k)), val: None };
     let mut r = prefs_core::wire::persisted_set(&mut kp, ns, k, v.clone());
     if let Ok(st) = r.as_mut() {
         st.applied.clamped |= pre_clamp;
@@ -735,7 +760,7 @@ pub fn set(ns: &str, k: &str, v: PrefValue) -> Result<(), String> {
     set_applied(ns, k, v).map(|_| ()).map_err(|e| alloc::format!("{}", e))
 }
 
-/// Set a `system` key; a failure is already said on the serial line, so callers that only persist
+/// Set a `system` key; a failure is already said on the serial line and on screen ([`not_saved`]), so callers that only persist
 /// (the settings window, the dock, the brightness keys) ignore it.
 pub fn set_sys(k: &str, v: PrefValue) {
     let _ = set(NS, k, v);
@@ -963,7 +988,8 @@ pub fn selftest() {
     let p = domain_path("general");
     let fp = domain_path("fixturens");
     let original = read_all(&p);
-    let (held_d0, on_disk0) = (HELD_D.lock().clone(), ON_DISK.lock().clone());
+    let (held_d0, on_disk0, unread0) = (HELD_D.lock().clone(), ON_DISK.lock().clone(), UNREAD.lock().clone());
+    unread_set(Vec::new());
     *BY.lock() = Some("tests prefs");
     let tree0 = TREE.lock().clone();
     let load_clamped0 = LOAD_CLAMPED.load(Ordering::Relaxed);
@@ -1038,6 +1064,7 @@ pub fn selftest() {
     let _ = mt.unlink(&fp, crate::fs::vfs::KERNEL_PRINCIPAL);
     *TREE.lock() = tree0;
     *HELD_D.lock() = held_d0;
+    unread_set(unread0);
     *ON_DISK.lock() = on_disk0;
     *BY.lock() = None;
     HELD.store(held0, Ordering::Release);
@@ -1366,7 +1393,10 @@ fn store_mt() -> crate::fs::vfs::MountTable {
         let mt = crate::shell::vfs_mount_table();
         if matches!(crate::fs::bootdisk::locate(), crate::fs::bootdisk::Verdict::Bound(_)) {
             let p = path();
-            let native = mt.volume_name(&p).map(|n| n == "native").unwrap_or(false);
+            let Ok(vol) = mt.volume_name(&p) else {
+                return mt; // no `/` in this table yet (its bind was refused for now): decided on a later one (MASKEDBIND SR10299's rule)
+            };
+            let native = vol == "native";
             let alone = mt.prefixes().iter().filter(|q| **q != "/").all(|q| !(p == *q || (p.starts_with(*q) && p.as_bytes().get(q.len()) == Some(&b'/'))));
             STORE_KIND.store(if native && alone { 1 } else { 2 }, Ordering::Release);
         }
@@ -1669,14 +1699,15 @@ pub fn revoke(key: &str) -> bool {
         n != q.len()
     };
     let old = TREE.lock().remove(NS, key);
-    if let Some(v) = &old {
+    let kept = keep(&prefs_core::files::domain_of(NS, key), NS, key, None); // READSIDE10: its file is not read yet: the removal is kept
+    if let (Some(v), false) = (&old, kept) {
         if let Err(e) = save_domain(&prefs_core::files::domain_of(NS, key)) {
             let _ = TREE.lock().set(NS, key, v.clone());
             serial_println!("[decision] revoke key={} ok=0 why={} (kept)", key, e);
             return false;
         }
     }
-    let ok = queued || old.is_some();
+    let ok = queued || old.is_some() || kept;
     serial_println!("[decision] revoke key={} ok={} -> the next ask asks", key, ok as u8);
     ok
 }
@@ -1688,7 +1719,7 @@ pub fn revoke(key: &str) -> bool {
 /// store no longer holds (an unpersisted write) reaches its subscribers as a PrefChanged like any other move.
 pub fn reload_from_store() -> usize {
     let t0 = crate::arch::ms();
-    DECIDE_Q.lock().clear();
+    DECIDE_Q.lock().clear(); KEPT.lock().clear(); // READSIDE10: the kept changes are RAM a reboot loses too
     DECIDE_OWED.store(false, Ordering::Release);
     let old = core::mem::replace(&mut *TREE.lock(), PrefTree::new()); // PREFSDELETED (B755): the tree before the reload, diffed after it (LINE-NEUTRAL fold, code first)
     *LOADED_FOR.lock() = None;
@@ -1986,8 +2017,11 @@ pub fn unset(ns: &str, k: &str) -> Result<bool, SetError> {
     ensure_loaded();
     prefs_core::validate_ns(ns).map_err(SetError::Name)?;
     prefs_core::validate_key(k).map_err(SetError::Name)?;
-    let mut kp = KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)) };
+    let mut kp = KernelPersist { err: None, domain: Some(prefs_core::files::domain_of(ns, k)), key: (String::from(ns), String::from(k)), val: None };
     let Some(old) = kp.with_tree(|t| t.remove(ns, k)) else {
+        if keep(&prefs_core::files::domain_of(ns, k), ns, k, None) {
+            return Ok(true); // READSIDE10: its file is not read yet, so whether it holds the key is not known: the unset is kept
+        }
         serial_println!("[prefs] unset {}.{} ok=1 was=unset", ns, k);
         return Ok(false);
     };
@@ -2654,4 +2688,283 @@ fn unset_rule_leg() -> (bool, bool) {
         DECLARED.lock().remove("unsetrule");
     }
     (rule, app)
+}
+
+// ── READSIDE10 (LEDGER SR10256, BP-storage-11) — a refused READ is asked again, and a change made meanwhile is kept ── TAIL-APPENDED
+// A settings file the volume refused to read (busy, or a volume that is not there yet) holds its domain's saves: the file is
+// never written from a tree that did not read it. Before this block the hold lasted until the next login, the refusal of a
+// held save was a serial line only, and the change was applied by its caller and lost. Now:
+//  * [`UNREAD`] names the held domains whose cause is a refused READ (a file that does not PARSE is held as before, until the
+//    person fixes or deletes it). [`service`] asks for them again, first after 1 s, then at doubling gaps up to 8 s.
+//  * A change made meanwhile stands in the tree and is KEPT with its user's name ([`keep`]). Once the file is read, the kept
+//    keys, and only those, go over it and the domain is saved ([`kept_over`], [`kept_flush`]). A kept change is RAM: a
+//    restart before the read loses it, and the notice says so.
+//  * The person is told once per hold; a save that fails for any other reason is told too ([`not_saved`]).
+// Locks: KEPT, then UNREAD / HELD_D / TREE, no I/O under any of them.
+// Wire: `[prefs] kept <ns>.<k> (settings/<d> is not read yet)`, `[prefs] re-read settings/<d> -> <word>`, `[prefs] kept saved settings/<d> keys=<n>`.
+
+struct Kept {
+    user: String,
+    ns: String,
+    k: String,
+    /// `None` = the key was unset.
+    v: Option<PrefValue>,
+}
+
+/// The changes made while their file was not read.
+static KEPT: crate::sync::Mutex<Vec<Kept>> = crate::sync::Mutex::new(Vec::new());
+/// More distinct keys than this are not kept: the save is refused and said.
+const KEPT_MAX: usize = 512;
+/// The held domains (or [`HOLD_ALL`]) whose cause is a refused READ: a subset of `HELD_D`.
+static UNREAD: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+/// Something waits for [`reread`] (an unread file, or a kept change not saved yet): the service pass's one load.
+static REREAD_OWED: AtomicBool = AtomicBool::new(false);
+static REREADING: AtomicBool = AtomicBool::new(false);
+static REREAD_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static REREAD_GAP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(REREAD_MIN_MS);
+const REREAD_MIN_MS: u64 = 1_000;
+const REREAD_MAX_MS: u64 = 8_000;
+/// The kept notice: 0 = not due, 1 = due, 2 = said for this hold.
+static KEPT_SAY: AtomicU32 = AtomicU32::new(0);
+/// The domain a save was refused for, until it is said; at most one notice a minute.
+static NOT_SAVED: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
+static NOT_SAVED_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn unread(d: &str) -> bool {
+    UNREAD.lock().iter().any(|h| h == d || h == HOLD_ALL)
+}
+
+/// The load's (or the re-read's) answer: which domains are still not read.
+fn unread_set(v: Vec<String>) {
+    if v.is_empty() {
+        KEPT_SAY.store(0, Ordering::Release);
+    } else {
+        REREAD_GAP.store(REREAD_MIN_MS, Ordering::Relaxed);
+        REREAD_AT.store(crate::arch::ms() + REREAD_MIN_MS, Ordering::Relaxed);
+        REREAD_OWED.store(true, Ordering::Release);
+    }
+    *UNREAD.lock() = v;
+}
+
+fn kept_user() -> String {
+    LOADED_FOR.lock().clone().unwrap_or_default()
+}
+
+/// Keep a change (`None` = an unset) whose domain is not read yet. `false` = the domain is read: save it as always (the
+/// tree is made to hold the change first, a re-read may have replaced it since the write).
+fn keep(d: &str, ns: &str, k: &str, v: Option<&PrefValue>) -> bool {
+    let user = kept_user();
+    let mut g = KEPT.lock();
+    let wait = unread(d);
+    if wait {
+        let old = g.iter().position(|e| e.user == user && e.ns == ns && e.k == k);
+        if old.is_none() && g.len() >= KEPT_MAX {
+            return false;
+        }
+        let e = Kept { user, ns: String::from(ns), k: String::from(k), v: v.cloned() };
+        match old {
+            Some(i) => g[i] = e,
+            None => g.push(e),
+        }
+        let _ = KEPT_SAY.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed);
+    }
+    {
+        let mut t = TREE.lock();
+        if t.get(ns, k) != v {
+            let _ = match v {
+                Some(v) => t.set(ns, k, v.clone()).is_ok(),
+                None => t.remove(ns, k).is_some(),
+            };
+        }
+    }
+    drop(g);
+    if wait {
+        serial_println!("[prefs] kept {}.{} (settings/{} is not read yet)", ns, k, d);
+    }
+    wait
+}
+
+/// The key was saved by an ordinary write: nothing kept for it is owed.
+fn kept_drop(ns: &str, k: &str) {
+    let user = kept_user();
+    KEPT.lock().retain(|e| !(e.user == user && e.ns == ns && e.k == k));
+}
+
+/// This user's kept changes over `t` (one domain's, or all).
+fn kept_over(kept: &[Kept], t: &mut PrefTree, only: Option<&str>) {
+    let user = kept_user();
+    for e in kept.iter().filter(|e| e.user == user && only.is_none_or(|d| prefs_core::files::domain_of(&e.ns, &e.k) == d)) {
+        let _ = match &e.v {
+            Some(v) => t.set(&e.ns, &e.k, v.clone()).is_ok(),
+            None => t.remove(&e.ns, &e.k).is_some(),
+        };
+    }
+}
+
+/// Save every domain that holds this user's kept changes and is read now. A refused save stays kept and is asked again.
+fn kept_flush() {
+    let user = kept_user();
+    let mut ds: Vec<String> = Vec::new();
+    for e in KEPT.lock().iter().filter(|e| e.user == user) {
+        let d = prefs_core::files::domain_of(&e.ns, &e.k);
+        if !ds.contains(&d) {
+            ds.push(d);
+        }
+    }
+    let mut owed = !UNREAD.lock().is_empty();
+    for d in ds {
+        if unread(&d) {
+            continue;
+        }
+        if held(&d) {
+            not_saved(&d); // the file was read and does not parse: the person's to fix, and it is said
+            continue;
+        }
+        match save_domain(&d) {
+            Ok(_) => {
+                let mut g = KEPT.lock();
+                let n = g.len();
+                g.retain(|e| !(e.user == user && prefs_core::files::domain_of(&e.ns, &e.k) == d));
+                let n = n - g.len();
+                drop(g);
+                serial_println!("[prefs] kept saved settings/{} keys={}", d, n);
+            }
+            Err(e) => {
+                serial_println!("[prefs] kept settings/{} not saved yet: {}", d, e);
+                owed = true;
+            }
+        }
+    }
+    if owed {
+        REREAD_OWED.store(true, Ordering::Release);
+    }
+}
+
+/// A save was refused and the change was not kept: owed to the person on screen.
+fn not_saved(d: &str) {
+    if !FIXTURE_QUIET.load(Ordering::Acquire) {
+        *NOT_SAVED.lock() = Some(String::from(d));
+    }
+}
+
+/// The [`service`] pass's half: the due notice, and the re-read when its time has come, on a worker core (never on the render
+/// task; inline where there is no worker core).
+fn reread_pass() {
+    notices();
+    if !REREAD_OWED.load(Ordering::Acquire) || crate::arch::ms() < REREAD_AT.load(Ordering::Relaxed) || REREADING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(cpu) = crate::arch::smp::worker_cpu(0) {
+        crate::arch::sched::spawn_stack("prefs-reread", reread_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE);
+        return;
+    }
+    reread_task(0);
+}
+
+fn reread_task(_cpu: usize) {
+    REREAD_OWED.store(false, Ordering::Release);
+    reread();
+    if REREAD_OWED.load(Ordering::Acquire) {
+        let gap = REREAD_GAP.load(Ordering::Relaxed);
+        REREAD_AT.store(crate::arch::ms() + gap, Ordering::Relaxed);
+        REREAD_GAP.store((gap * 2).min(REREAD_MAX_MS), Ordering::Relaxed);
+    }
+    REREADING.store(false, Ordering::Release);
+}
+
+/// Ask again for what was refused. The first refusal ends the pass (the next one is paced), so a pass costs one wait.
+fn reread() {
+    let (gen0, t0) = (session_gen(), crate::arch::ms());
+    let owed = UNREAD.lock().clone();
+    let old = TREE.lock().clone();
+    if owed.iter().any(|d| d == HOLD_ALL) {
+        // Nothing of the store was read: ask quietly first, then run the one load over it.
+        let ready = match domains_on_volume() {
+            Ok(v) if v.is_empty() => read_got(&legacy_path()).is_ok(),
+            Ok(_) => true,
+            Err(_) => false,
+        };
+        if !ready {
+            REREAD_OWED.store(true, Ordering::Release);
+            return;
+        }
+        serial_println!("[prefs] re-read {} -> readable", path());
+        if load_for(Some(gen0)) {
+            let _ = reload_post(&old, t0);
+        }
+        return;
+    }
+    let mut moved = false;
+    for d in &owed {
+        let (mut t, word) = match read_domain(d) {
+            Err(Refused::Read(..)) => break,
+            Err(Refused::Parse) => (None, "refused: its saves are held; fix or delete it"),
+            Ok(Some(t)) => (Some(t), "read"),
+            Ok(None) => (None, "absent"),
+        };
+        if let Some(t) = t.as_mut() {
+            let _ = prefs_core::schema::clamp_tree(t);
+        }
+        {
+            let kept = KEPT.lock();
+            if session_gen() != gen0 {
+                return; // another session's store now: its own load asked for it
+            }
+            if let Some(t) = &t {
+                let mut tree = TREE.lock();
+                prefs_core::files::merge(&mut tree, t);
+                kept_over(&kept, &mut tree, Some(d));
+            }
+            let left = {
+                let mut u = UNREAD.lock();
+                u.retain(|x| x != d);
+                u.is_empty()
+            };
+            if left {
+                KEPT_SAY.store(0, Ordering::Release);
+            }
+            if word == "read" || word == "absent" {
+                let mut h = HELD_D.lock();
+                h.retain(|x| x != d);
+                HELD.store(!h.is_empty(), Ordering::Release);
+            }
+        }
+        if t.is_some() {
+            on_disk_add(d);
+        }
+        serial_println!("[prefs] re-read settings/{} -> {}", d, word);
+        moved = true;
+    }
+    if moved {
+        let _ = reload_post(&old, t0);
+    }
+    kept_flush();
+}
+
+/// The two notices, posted from the service pass (queue-only; a full queue is tried again on the next pass).
+fn notices() {
+    if KEPT_SAY.load(Ordering::Acquire) == 1 && notice(b"Settings can't be saved yet", b"Changes are kept until restart. UnaOS keeps trying.") {
+        let _ = KEPT_SAY.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Relaxed);
+    }
+    let Some(d) = NOT_SAVED.try_lock().and_then(|g| g.clone()) else { return };
+    let (now, last) = (crate::arch::ms(), NOT_SAVED_AT.load(Ordering::Relaxed));
+    let line = if held(&d) && !unread(&d) { alloc::format!("settings/{} is damaged: fix it or delete it.", d) } else { String::from("The disk refused it. This change may not last.") };
+    if (last != 0 && now.saturating_sub(last) < 60_000) || notice(b"Setting not saved", line.as_bytes()) {
+        if last == 0 || now.saturating_sub(last) >= 60_000 {
+            NOT_SAVED_AT.store(now.max(1), Ordering::Relaxed);
+        }
+        *NOT_SAVED.lock() = None;
+    }
+}
+
+/// One card (NOTIFY's stack); a build without the desktop has no screen to say it on, the serial lines stand alone there.
+fn notice(title: &[u8], line: &[u8]) -> bool {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    return crate::video::notify::post_full(b"system", title, line, b"", crate::video::notify::ACT_NONE, &[]);
+    #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    {
+        let _ = (title, line);
+        true
+    }
 }
