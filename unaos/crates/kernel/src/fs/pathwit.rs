@@ -970,7 +970,7 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let f = "/var/tmp/pawit-xd/prog";
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
-        if mt.create(d, NodeKind::Dir, OTHER).is_ok() && mt.put_file(f, &[0x7f, b'E', b'L', b'F'], OTHER).is_ok() {
+        if mt.create(d, NodeKind::Dir, OTHER).is_ok() && mt.put_file(f, &THREADED_ELF[..4], OTHER).is_ok() {
             let theirs = crate::arch::linuxabi::exec::bind(f, STRANGER).err().unwrap_or(0);
             let own = crate::arch::linuxabi::exec::bind(f, OTHER).is_ok();
             let absent = crate::arch::linuxabi::exec::bind("/var/tmp/pawit-xd/none", STRANGER).err().unwrap_or(0); // review C3: an absent name answers as the present one
@@ -1253,7 +1253,7 @@ fn session_legs(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
 /// Review dfa26850e C1 (LEDGER SR10269) — a static x86_64 Linux program of 272 bytes, ours, assembled from:
 /// `mmap` a 16 KiB stack; `clone(VM|FS|FILES|SIGHAND|THREAD)` one thread on it; the leader writes "ready\n"; then both
 /// loop on a 100 ms `nanosleep` for ever (a failed call: `exit_group(1)`).
-#[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "login", feature = "witness", feature = "tests-at-boot"))]
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
 const THREADED_ELF: [u8; 272] = [
     0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x02, 0x00, 0x3e, 0x00, 0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,

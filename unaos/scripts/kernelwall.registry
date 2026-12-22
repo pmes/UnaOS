@@ -16,7 +16,7 @@ dep diag_core path:unaos/libs/sys/diag_core APP-DEBT owner=VEIN queue=KWOUT-VEIN
 dep elf_core path:unaos/libs/sys/elf_core KERNEL size=10321 cite=arch/aarch64/xwin.rs:585 features=- -- the ELF reader the ring-3 loader maps programs with
 dep exfat_core path:unaos/libs/fs/exfat_core KERNEL size=24258 cite=fs/exfat.rs:37 features=- -- the exFAT reader the kernel mounts removable volumes with
 dep fatswap_core path:unaos/libs/fs/fatswap_core KERNEL size=60826 seat:SR10300 ledger=SR10300 cite=fs/fat/replace.rs:35 features=- -- the order and answer rule of the FAT chain swap: file-system code, KERNEL by the seat (SR10300)
-dep pathauth_core path:unaos/libs/sys/pathauth_core KERNEL size=38349 seat:SR10311 ledger=SR10311 cite=fs/pathauth.rs:43 features=- -- who may read, write, create and leave at a path: the access decision of the file layer, KERNEL by the seat (SR10311)
+dep pathauth_core path:unaos/libs/sys/pathauth_core KERNEL size=38394 seat:SR10311 ledger=SR10311 cite=fs/pathauth.rs:43 features=- -- who may read, write, create and leave at a path: the access decision of the file layer, KERNEL by the seat (SR10311)
 dep fdt crates.io KERNEL cite=arch/aarch64/pci.rs:45 features=- -- the flattened device tree reader
 dep font8x8 crates.io KERNEL cite=pal.rs:177 features=- -- the 8x8 glyphs of the boot and panic console
 dep font_core path:unaos/libs/text/font_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 size=975995 cite=video/dpi.rs:60 features=- -- the outline font rasteriser and shaping beyond the boot console
@@ -194,7 +194,7 @@ file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesy
 file fs/fat/replace.rs KERNEL size=75885 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=16018 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
 file fs/pathauth.rs KERNEL size=21566 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
-file fs/pathwit.rs KERNEL size=50426 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
+file fs/pathwit.rs KERNEL size=50364 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=4218 mods=0 mentions=0 tokens=0 ledger=SR10312 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=5281 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
@@ -538,6 +538,7 @@ file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R14
 file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=12 tokens=25 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
 raise arch/aarch64/syscall.rs ceiling=499832 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380, exec-pathauth +7286: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown; the descriptor surface and the bus verbs ask the one path-authority core as the caller
 raise arch/x86_64/syscall.rs ceiling=588286 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790, exec-pathauth -2748: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk
+raise shell.rs ceiling=169329 ledger=SR10324 -- the join +127: the mount table registers the resident faces with the path door before the first face is kept
 raise drivers/block.rs ceiling=105166 ledger=SR10280 -- exec-blockbusy +11293: the park scope: an x86 ring-3 path syscall sleeps and retries on a busy storage device
 raise fs/fat.rs ceiling=124438 ledger=SR10281 -- exec-fatreplace +10506, exec-fatmove +7618, exec-blockbusy +911, the wrhook rename +16, the volume-fixture call +46 (SR10296), exec-pathauth +461: the callers and fences of the chain swap, the cross-sector move by reference, and Busy kept as Busy; an open object is told when its FAT entry or chain goes, and a raw directory slot read
 raise fs/removable.rs ceiling=22019 ledger=SR10282 -- exec-fatreplace +422, exec-fatmove +2319, exec-remfat +2288, exec-pathauth +572: a torn move on a stick is resolved at mount, and a removable card is known by its mount record; a removable disk is bound to the session present when it was connected
@@ -562,7 +563,6 @@ raise fs/users.rs ceiling=119468 ledger=SR10320 -- exec-pathauth +19176: a home 
 raise unaapp.rs ceiling=17705 ledger=SR10321 -- exec-pathauth +1448: the witness drives its own Trash, never a real one
 raise video/filesearch.rs ceiling=11506 ledger=SR10322 -- exec-pathauth +234: a search row is shown only when the session may read it
 raise video/fileview.rs ceiling=13849 ledger=SR10323 -- exec-pathauth +354: the panic log is read as the logged-in person
-raise video/text.rs ceiling=43163 ledger=SR10324 -- the join +61: the face cache registers with the path door instead of being named by it
 raise sonde.rs ceiling=22063 ledger=SR10325 -- the join +213: the published depth frame registers with the path door instead of being named by it
 raise fs/holocron.rs ceiling=26793 ledger=SR10327 -- the join +368: the pairing record the path self-test drives, registered by the store (test images only)
 raise crate:trash_core ceiling=16313 ledger=SR10314 -- exec-pathauth +1211: a restore puts an item back only under the restoring person's home

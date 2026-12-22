@@ -645,7 +645,7 @@ pub fn cache_use(entry_gen: u64, now_gen: u64, staged: bool) -> bool {
 /// ACL rows (`owner`, `grants:*`) nor the trash origin the kernel's restore follows: restored objects carry no row of
 /// their own and take the home owner's by inheritance.
 pub fn restore_attr_ok(key: &str) -> bool {
-    !(key == "owner" || key.starts_with("grants:") || key == "una:trash-origin")
+    !(key == "owner" || key.starts_with("grants:") || key == una_abi::attr_keys::TRASH_ORIGIN)
 }
 
 /// PATHAUTH3 R2.1 (SR10269): the named scratch trees (each carries the `scratch` row, stamped every boot).
@@ -1194,8 +1194,8 @@ mod tests2 {
         assert_eq!(nearest_row([Ok(false), Err(()), Ok(true)], WALK_MAX), Eff::Doubt);
         assert_eq!(nearest_row(core::iter::repeat(Ok(false)).take(WALK_MAX + 1), WALK_MAX), Eff::Doubt);
         assert_eq!(nearest_row(core::iter::repeat(Ok(false)).take(WALK_MAX), WALK_MAX), Eff::None);
-        assert!(!restore_attr_ok("owner") && !restore_attr_ok("grants:user:a#1") && !restore_attr_ok("una:trash-origin"));
-        assert!(restore_attr_ok("una:tags") && restore_attr_ok("ownerx"));
+        assert!(!restore_attr_ok("owner") && !restore_attr_ok("grants:user:a#1") && !restore_attr_ok(una_abi::attr_keys::TRASH_ORIGIN));
+        assert!(restore_attr_ok(una_abi::attr_keys::VERSION) && restore_attr_ok("ownerx"));
     }
 
     #[test]

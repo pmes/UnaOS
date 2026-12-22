@@ -7438,6 +7438,7 @@ pub(crate) fn vfs_path(arg: &str) -> String {
 /// mounted (-ENODEV)" — which is a better answer than the pre-VFSROUTE `no FAT filesystem (NoDisk)`
 /// because it does not name a filesystem the operator never asked about.
 pub(crate) fn vfs_mount_table() -> crate::fs::vfs::MountTable {
+    #[cfg(feature = "selfdiag")] crate::fs::pathauth::on_faces(crate::video::text::resident_read, crate::video::text::resident_forget); // PATHWALL (SR10311): the face loader reads through this table, so the pair stands before the first face is kept
     use crate::fs::vfs::MountTable;
     let mut mt = MountTable::new();
     {
