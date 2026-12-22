@@ -455,6 +455,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 Some(z) => w.f("depth", z),
                 None => w.w("depth", "thru"),
             }
+            if let Some(t) = hole.tip {
+                w.f("tip", t); // HOLE-DRILL-POINT (SR1603)
+            }
             match hole.head {
                 Head::Plain => {}
                 Head::Cbore { d, h } => w.arr("cbore", &[d, h]),

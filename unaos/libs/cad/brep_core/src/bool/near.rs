@@ -1,6 +1,7 @@
 //! CHARTER: Vug (CODEX §2, 3D) — shared-core: brep_core boolean, whether a curve stays clear of a face it has no closed form
 //! against (CUT-CROSS, LEDGER SR1562): a cross section's edge against a later body, a circle against a crossing cylinder,
-//! an ellipse nobody asked for.
+//! an ellipse nobody asked for; and whether a whole curved face does (KEYWAY-END-CORNERS, LEDGER SR1601): the round corner of
+//! a cutter deep in the cut, whose sphere or torus has no closed form against the shaft it never comes near.
 //!
 //! THE BOUND. The distance to a surface changes by at most the distance moved, so over an interval of half-width q (in the
 //! parameter) about t the curve keeps |distance(P(t))| - L q from the surface, L a closed-form bound on |dP/dt|. An interval
@@ -50,6 +51,58 @@ pub(super) fn misses(c: &Curve, a: &Bx, b: &Bx, tol: Tol) -> bool {
         }
         todo.push((x, m));
         todo.push((m, y));
+    }
+    todo.is_empty()
+}
+
+/// Pieces of one face tried against one surface.
+const PIECES: usize = 1 << 14;
+
+/// How far, at most, a point of `s` lies from the middle of its (u, v) piece `c`: go along v at the middle's u, then round
+/// the axis at the end's v. With hu, hv the half-widths, the first leg is hv times the speed along v, the second at most hu
+/// times the largest distance from the axis on the piece:
+/// - cylinder: v is a length (speed 1), the distance from the axis r;
+/// - cone: dS/dv = k e(u) + z, speed sqrt(1 + k^2); the distance |r0 + k v|, linear in v, so largest at an end;
+/// - sphere: v the latitude, speed r; the distance r cos v <= r;
+/// - torus: v the angle about the tube, speed `minor`; the distance major + minor cos v <= major + minor.
+/// A plane has no (u, v) box: None.
+fn reach_of(s: &Surface, c: &UvBox) -> Option<f64> {
+    let (hu, hv) = ((c.u1 - c.u0) * 0.5, (c.v1 - c.v0) * 0.5);
+    Some(match *s {
+        Surface::Plane { .. } => return None,
+        Surface::Cylinder { r, .. } => hv + hu * r,
+        Surface::Cone { r0, k, .. } => hv * libm::sqrt(1.0 + k * k) + hu * libm::fabs(r0 + k * c.v0).max(libm::fabs(r0 + k * c.v1)),
+        Surface::Sphere { r, .. } => (hv + hu) * r,
+        Surface::Torus { major, minor, .. } => hv * minor + hu * (major + minor),
+    })
+}
+
+/// SR1601: whether curved face `f` provably stays off the part of surface `s` inside `within`. Its (u, v) box, which bounds
+/// it, is halved across its longer side until each piece's middle is farther from `s`, or from the box, than [`reach_of`] the
+/// piece plus Tol.lin. One-sided: `true` is a proof, `false` only "not shown" (a piece still undecided at a reach of
+/// Tol.lin, or [`PIECES`] middles tried, at most 45 halvings deep from a metre), and the caller then refuses as it did.
+pub(super) fn face_clear(f: &Face, s: &Surface, within: &Bx, tol: Tol) -> bool {
+    let Some(uv) = f.uv else { return false };
+    let mut todo = vec![uv];
+    for _ in 0..PIECES {
+        let Some(c) = todo.pop() else { return true };
+        let Some(reach) = reach_of(&f.surface, &c) else { return false };
+        let (um, vm) = ((c.u0 + c.u1) * 0.5, (c.v0 + c.v1) * 0.5);
+        let p = f.surface.point(um, vm);
+        if s.distance(p) > reach + tol.lin || outside(within, p) > reach + tol.lin {
+            continue;
+        }
+        if reach <= tol.lin {
+            return false;
+        }
+        // The side whose leg of the reach is the longer.
+        let flat = UvBox { v0: vm, v1: vm, ..c };
+        let round = reach_of(&f.surface, &flat).unwrap_or(0.0);
+        if round * 2.0 > reach {
+            todo.extend([UvBox { u1: um, ..c }, UvBox { u0: um, ..c }]);
+        } else {
+            todo.extend([UvBox { v1: vm, ..c }, UvBox { v0: vm, ..c }]);
+        }
     }
     todo.is_empty()
 }

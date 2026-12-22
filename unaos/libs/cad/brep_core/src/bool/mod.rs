@@ -10,6 +10,7 @@
 //!    co-surface cylinder pair refuses `Contact "partial overlap of coincident cylinder faces"`, a cone / sphere /
 //!    torus pair `Contact "coincident cone, sphere or torus faces"`. An ellipse or a section on a cone / sphere /
 //!    torus face refuses `Unsupported` (an ellipse that reaches neither face is skipped, near.rs).
+//!    A pair about to be refused is skipped when one face is shown to stay clear of the other's surface (SR1601, near.rs).
 //! 2. Contacts on edges (SR1337): a vertex of one operand on an edge of the other splits that edge at the vertex; an
 //!    edge of each crossing at interior points of both is ONE new vertex splitting both (a tangent crossing refuses
 //!    `Contact "tangent edges"`).
@@ -106,7 +107,7 @@ mod near;
 mod regularise;
 mod split;
 pub use near::CROSS_NEAR;
-use near::{clear_of, misses};
+use near::{clear_of, face_clear, misses};
 use regularise::regularise;
 use split::face_subs;
 
@@ -463,7 +464,8 @@ fn edge_param(c: &Curve, t0: f64, p: Vec3) -> f64 {
 
 fn param_tol(c: &Curve, tol: Tol) -> f64 {
     match c {
-        Curve::Circle { r, .. } | Curve::CylCyl(CylCyl { r, .. }) => tol.lin / *r,
+        Curve::Circle { r, .. } => tol.lin / *r,
+        Curve::CylCyl(c) => tol.lin / c.r,
         _ => tol.lin,
     }
 }
@@ -684,7 +686,15 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             }
             let (sa, sb) = (&a.faces[fa].surface, &b.faces[fb].surface);
             let (ida, idb) = (a.faces[fa].id, b.faces[fb].id);
-            match intersect(sa, sb, tol)? {
+            // KEYWAY-END-CORNERS (SR1601): asked only where the pair is about to be refused.
+            let apart = || {
+                face_clear(&a.faces[fa], sb, &fbox[1][fb], tol) || face_clear(&b.faces[fb], sa, &fbox[0][fa], tol)
+            };
+            let meet = match intersect(sa, sb, tol) {
+                Err(_) if apart() => continue,
+                x => x?,
+            };
+            match meet {
                 Intersection::Empty => {}
                 Intersection::Coincident => {
                     cosurface(&a.faces[fa], &b.faces[fb], crate::trim::is_cut(a, fa as u32) || crate::trim::is_cut(b, fb as u32), tol)?;
@@ -712,6 +722,9 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                             if (ok(sa) || is_rim(a, fa, &fedges[0], &c, tol)) && (ok(sb) || is_rim(b, fb, &fedges[1], &c, tol)) {
                                 sects.push((fa, fb, c));
                                 continue;
+                            }
+                            if apart() {
+                                break;
                             }
                             return Err(Refusal::Unsupported("section on a cone, sphere or torus face"));
                         }

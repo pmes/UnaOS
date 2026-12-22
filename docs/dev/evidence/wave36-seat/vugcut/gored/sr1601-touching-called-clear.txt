@@ -1,0 +1,14 @@
+mutation in brep_core/src/bool/near.rs:
+-     let Some(uv) = f.uv else { return false };
+    let mut todo = vec![uv];
++     let Some(uv) = f.uv else { return false };
+    if uv.u1 > uv.u0 { return true; }
+    let mut todo = vec![uv];
+
+rc 101
+test a_patch_that_touches_stays_refused ... FAILED
+thread 'a_patch_that_touches_stays_refused' (31888) panicked at unaos/libs/cad/brep_core/tests/cross.rs:484:23:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.08s
+error: test failed, to rerun pass `-p brep_core --test cross`
+
+restored: sha256 6857c91a55cde4271453fd73ed9f43a4dbd3bdd9d5d2f79010bcdfceddc4fe79 before, 6857c91a55cde4271453fd73ed9f43a4dbd3bdd9d5d2f79010bcdfceddc4fe79 after

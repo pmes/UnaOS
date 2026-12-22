@@ -162,7 +162,7 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
                     while um >= uv.u0 + TAU {
                         um -= TAU;
                     }
-                    match e.curve {
+                    match &e.curve {
                         Curve::Circle { f: cf, .. } => {
                             let v = (cf.o - fr.o).dot(fr.z);
                             let adv = arc_advance(cf.z.dot(fr.z), ta, tb);
@@ -170,7 +170,7 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
                         }
                         Curve::CylCyl(c) => {
                             let on = c.on(&fr);
-                            info.push((true, on.du(ta, tb), z(ta), z(tb), um, ang, on.du(ta, tm), Some(Bow { c, ta, tb })));
+                            info.push((true, on.du(ta, tb), z(ta), z(tb), um, ang, on.du(ta, tm), Some(Bow { c: **c, ta, tb })));
                         }
                         _ => {}
                     }

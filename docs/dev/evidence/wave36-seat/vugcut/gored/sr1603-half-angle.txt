@@ -1,0 +1,13 @@
+mutation in doc_core/src/hole.rs:
+- len + sink_depth(0.0, r, t)
++ len + sink_depth(0.0, r, t / 2.0)
+
+rc 101
+test a_drill_s_point_and_the_mesher ... FAILED
+test a_drill_s_point ... FAILED
+thread 'a_drill_s_point_and_the_mesher' (32330) panicked at unaos/libs/cad/doc_core/tests/hole.rs:328:5:
+thread 'a_drill_s_point' (32329) panicked at unaos/libs/cad/doc_core/tests/hole.rs:43:5:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p doc_core --test hole`
+
+restored: sha256 1cd87dfe0612ac685fadb693b4113b0126f9a290b31749250f1810594b3411dd before, 1cd87dfe0612ac685fadb693b4113b0126f9a290b31749250f1810594b3411dd after

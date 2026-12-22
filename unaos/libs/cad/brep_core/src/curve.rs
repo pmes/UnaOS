@@ -4,6 +4,7 @@
 use crate::Refusal;
 use crate::cylcyl::CylCyl;
 use geom_core::{Degenerate, Vec3};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 /// A right-handed orthonormal frame: origin `o`, axes `x`, `y`, `z` (z = x × y).
@@ -56,7 +57,8 @@ pub enum Curve {
     /// A rational B-spline curve.
     Nurbs(NurbsCurve),
     /// CUT-CROSS (SR1562): one branch of two cylinders' section (cylcyl.rs), t the angle about the smaller one's axis.
-    CylCyl(CylCyl),
+    /// Boxed: it holds two frames, and unboxed every edge of every body would be 96 bytes larger.
+    CylCyl(Box<CylCyl>),
 }
 
 impl Curve {

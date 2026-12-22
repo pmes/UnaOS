@@ -1,0 +1,7 @@
+floor edges on the shaft 4: Err(CornerNotBlended { vertex: Id(17), reason: "partial" })
+floor and upright edges 8: Err(CornerNotBlended { vertex: Id(17), reason: "concave" })
+the cutter rounded 8: Ok(())
+then cut: Err(NotClosedForm { a: Cylinder, b: Sphere })
+the round cutter's floor 4: Ok(())
+then cut: Err(NotClosedForm { a: Cylinder, b: Torus })
+a pocket's eight 8: Err(CornerNotBlended { vertex: Id(35), reason: "concave" })

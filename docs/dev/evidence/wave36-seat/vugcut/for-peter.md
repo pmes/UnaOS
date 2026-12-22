@@ -10,7 +10,7 @@ The keyed shaft also leaves as STEP and comes back with the same volume, bit for
 - A flat that stops part way along a shaft cannot be stress-tested yet. It leaves a corner of about 34 degrees, and the mesher takes 36 or more. The program says so in plain words. A cut wider than half the shaft is refused the same way.
 - A slot with walls pointing at the shaft's centre already meshes and studies, about 22 seconds for 27,000 elements. Its highest stress is at the shoulder fillet, not at the slot.
 - A cross hole through the shaft, and a keyway with round ends, are now built (SR1562, below).
-- A real keyway has a small radius at its bottom corners. Along the keyway's length you can add it now (SR1573), and a radius of 1 mm can be stress-tested. At the keyway's two ends it cannot be added yet.
+- A real keyway has a small radius at its bottom corners. Along the keyway's length you can add it now (SR1573), and a radius of 1 mm can be stress-tested. All the way round, see below (SR1601).
 
 **Also new (SR1561).** You can chamfer the whole outline of a rounded pocket, block or boss in one go. Before, you could only round it. The volumes match the formulas. Stress-testing a part chamfered this way has not been tried yet.
 
@@ -28,7 +28,7 @@ If you type a thread size, the program picks the clearance hole from the ISO 273
 **How it is checked.** The material removed matches the textbook formula to 12 digits for every kind of hole. That includes holes that run over an edge or into each other. A plate with all three kinds leaves as STEP and comes back with exactly the same volume.
 A plate with a hole, held at one end and pulled at the other, is the classic stress test. The program gives 3.17 times the average stress at the edge of the hole. The handbook figure is 3.14.
 
-**What it cannot do yet.** A countersink that runs over an edge is refused in plain words. A hole into a round face is now built (below). The bottom of a blind hole is flat; the drill's point is not drawn.
+**What it cannot do yet.** A countersink that runs over an edge is refused in plain words. A hole into a round face is now built (below). The bottom of a blind hole is flat unless you ask for the drill's point (SR1603, below).
 
 **Pictures.** `frames/plate-three-holes.png`, `frames/hole-typed.png`, `frames/hole-refused.png`, `frames/plate-hole-tension.png`.
 
@@ -45,3 +45,19 @@ A counterbore works there too. Several holes can cross inside the shaft, as long
 - A hole as wide as the shaft, or one that breaks out through its side, is refused.
 - A countersink in a round face is refused; use a counterbore.
 - If you cut a keyway into the mouth of a hole that is already there, it is refused. A hole drilled into the floor of a keyway works.
+
+# Rounded corners in keyways and pockets (SR1601), and the drill's point (SR1603)
+
+**What changed.**
+- A keyway can now have its small radius all the way round the bottom, ends included. You round the cutting shape first, then cut.
+- The bottom corners of a pocket can be rounded or chamfered, together with its upright edges.
+- A blind hole can end in the drill's point. Add `tip=118` to the hole. The depth you give is still the depth at full width.
+
+**How it is checked.** Volumes match the formulas, and the parts leave as STEP and come back with exactly the same volume.
+
+**What it cannot do yet.**
+- Rounding the end corners after the keyway is already in the shaft is refused. Round the cutting shape first.
+- Parts with these corners, or with a drill's point, cannot be stress-tested yet. For a hole, leave the point out and it can be.
+- A countersink that runs over an edge is still refused. It needs as much work as the cross hole did, so it is written down and not started.
+
+**Picture.** `frames/shaft-cross-keyway.png`: a shaft with a round-ended keyway, a counterbored cross hole and a pointed hole.

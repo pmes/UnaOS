@@ -281,3 +281,55 @@ fn a_hole_is_patterned_driven_and_diffed() {
     let b = doc(&format!("{PLATE}hole h1 on=plate face={TOP} at=[30 20] std=M6 fit=fine depth=7\n"));
     assert_eq!(diff(&a, &b).text(), "~ hole h1 std: (none) -> M6\n~ hole h1 fit: (none) -> fine\n~ hole h1 depth: thru -> 7\n~ hole h1 d: 6.6 -> (none)\n");
 }
+
+/// HOLE-DRILL-POINT (LEDGER SR1603): `tip=` puts the drill's cone below the full width: pi r^3 / (3 tan(tip / 2)) more. The
+/// cone has its own word, after a pattern too; without `tip=` nothing changes (every test above).
+#[test]
+fn a_drill_s_point() {
+    let h = |rest: &str| format!("hole h1 on=plate face={TOP} at=[30 20] {rest}\n");
+    let r = 3.3f64;
+    let point = |t: f64| PI * r * r * r / (3.0 * (t.to_radians() / 2.0).tan());
+    for t in [60.0, 118.0, 135.0, 170.0] {
+        let deep = if t < 90.0 { 4.0 } else { 7.0 };
+        removes(&format!("point {t}"), &h(&format!("d=6.6 depth={deep} tip={t}")), PI * r * r * deep + point(t));
+    }
+    removes("counterbored and pointed", &h("d=6.6 depth=7 tip=118 cbore=[11 3]"), PI * (r * r * 4.0 + 5.5 * 5.5 * 3.0) + point(118.0));
+    // Two crossing no one: a pattern, and the word lands on the cone there and here.
+    let d = doc(&format!("{PLATE}hole h1 on=plate face={TOP} at=[20 20] d=6.6 depth=7 tip=118\npattern p1 of=h1 kind=linear dir=[0 1 0] spacing=20 count=2\n"));
+    assert_eq!(found(&d, "[operand 1 [swept revolve h1.point]]").as_deref(), Ok("cone at 20.000 20.000"));
+    assert_eq!(found(&d, "[operand 1 [instance 1 [swept revolve h1.point]]]").as_deref(), Ok("cone at 20.000 40.000"));
+    let gone = found(&d, "[operand 1 [swept revolve h1.bottom]]").unwrap_err();
+    assert!(gone.contains("h1.bottom"), "a pointed hole has no flat bottom: {gone}");
+    // The mesh of it is closed.
+    let rep = replay(&d, d.tol);
+    for chord in [0.4, 0.1, 0.02] {
+        let m = brep_core::tessellate(&rep.bodies[0].brep, chord, d.tol).unwrap().mesh;
+        assert_eq!(m.boundary_loops().unwrap().len(), 0, "watertight at {chord}");
+    }
+    for (rest, says) in [
+        ("d=6.6 depth=7 tip=40", "the drill's point is 40 degrees; it must be between 60 and 170 (118 is usual, 135 for hard metal; leave tip= out for a flat bottom)"),
+        ("d=6.6 depth=7 tip=180", "the drill's point is 180 degrees; it must be between 60 and 170 (118 is usual, 135 for hard metal; leave tip= out for a flat bottom)"),
+        ("d=6.6 depth=9 tip=118", "the drill's point comes out through a face of the body or into another hole, which is not built yet; make the hole shallower, drill through (depth=thru), or leave tip= out"),
+    ] {
+        let s = refused(&h(rest));
+        assert!(s.ends_with(says), "{s}");
+    }
+    let e = read(&format!("{PLATE}{}", h("d=6 depth=thru tip=118"))).unwrap_err();
+    assert_eq!(e.what, What::HoleKeys("a drill's point is the end of a blind hole: give depth=<mm>, or leave tip= out"));
+    let Some(Stmt::Hole { hole, .. }) = d.stmts.iter().find(|s| matches!(s, Stmt::Hole { .. })) else { panic!() };
+    assert_eq!(hole_words(hole), "6.6 mm 7 mm deep and a 118 degree point below that");
+}
+
+/// What the mesher says of a drill's point (condition 5: measured, not fixed).
+#[test]
+fn a_drill_s_point_and_the_mesher() {
+    let d = doc(&format!("{PLATE}hole h1 on=plate face={TOP} at=[30 20] d=6.6 depth=7 tip=118\nmaterial m1 of=plate lib=steel-s235\nstudy t1 of=plate h=5\nsupport root study=t1 kind=fixed face=[swept extrude l4]\nload tip study=t1 face=[swept extrude l2] force=[1000 0 0]\n"));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), d.tol) {
+        Err(e) => e.to_string(),
+        Ok(_) => String::from("meshes and solves"),
+    };
+    println!("the mesher: {said}");
+    assert!(said.contains("UnsupportedSurface") && said.contains("is a Cone"), "{said}");
+}

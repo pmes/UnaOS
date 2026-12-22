@@ -146,3 +146,16 @@ fn a_plate_with_three_kinds_of_hole_leaves_as_step_and_comes_back() {
     assert_eq!(kinds(&back), kinds(b));
     assert_eq!(kinds(b).iter().filter(|k| **k == brep_core::SurfaceKind::Cone).count(), 1);
 }
+
+/// HOLE-DRILL-POINT (SR1603): a pointed hole leaves as STEP and comes back, its cone to the apex.
+#[test]
+fn a_pointed_hole_leaves_as_step_and_comes_back() {
+    let f = open(&format!("{}hole h1 on=plate face={TOP} at=[20 30] d=6.6 depth=7 tip=118\n", plate()));
+    let b = &f.v.design.body.as_ref().unwrap().breps[0];
+    let hdr = step_core::Header { name: "point", timestamp: "2026-12-22T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "vugface_core tests", description: "drill point round trip" };
+    let tol = brep_core::Tol::DEFAULT;
+    let back = step_core::read(&step_core::write(core::slice::from_ref(b), &hdr, tol).unwrap(), tol).unwrap().remove(0);
+    brep_core::validate(&back, tol).unwrap();
+    println!("{} -> STEP -> {}", brep_core::volume(b).unwrap(), brep_core::volume(&back).unwrap());
+    assert_eq!(brep_core::volume(&back).unwrap().to_bits(), brep_core::volume(b).unwrap().to_bits(), "to the bit");
+}

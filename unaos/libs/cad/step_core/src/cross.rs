@@ -9,6 +9,7 @@
 //! way it runs; a spline that is not on it within Tol.lin is refused, and so is any other pair of surfaces, by name.
 
 use crate::Refusal;
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -80,7 +81,7 @@ pub(crate) fn exact(spline: &NurbsCurve, s: &[Surface; 2], tol: Tol) -> Result<C
         let Curve::CylCyl(c) = c else { return Err(String::from("INTERSECTION_CURVE of two parallel cylinders")) };
         let off = pts.iter().map(|p| c.dist(*p)).fold(0.0, f64::max);
         if best.map_or(true, |b| off < b.0) {
-            best = Some((off, c));
+            best = Some((off, *c));
         }
     }
     match best {
@@ -88,7 +89,7 @@ pub(crate) fn exact(spline: &NurbsCurve, s: &[Surface; 2], tol: Tol) -> Result<C
             // Against t: the same points in the frame turned over run the other way.
             let along = (pts[1] - pts[0]).dot(c.eval(c.param(pts[0])).1) > 0.0;
             let f = Frame { o: c.f.o, x: c.f.x, y: -c.f.y, z: -c.f.z };
-            Ok(Curve::CylCyl(if along { c } else { CylCyl { f, far: !c.far, ..c } }))
+            Ok(Curve::CylCyl(Box::new(if along { c } else { CylCyl { f, far: !c.far, ..c } })))
         }
         Some((off, _)) => Err(format!("INTERSECTION_CURVE whose curve is {off:.1e} mm off its two cylinders' section")),
         None => Err(String::from("INTERSECTION_CURVE with no section")),

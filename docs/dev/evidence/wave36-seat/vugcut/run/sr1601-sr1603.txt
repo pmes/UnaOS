@@ -1,0 +1,36 @@
+== brep_core tests/cross.rs
+round keyway, root 0.3: removed 186.4673441346713 want 186.46734413459228
+floor at 9.5: the patch's rim at rho 10.6887792: Ok(27109.048369084485)
+floor at 10: the patch's rim at rho 11.1803399: Ok(27116.61916541128)
+round keyway, root 1: removed 178.05713494417068 want 178.0571349440919
+floor at 10.8: the patch's rim at rho 11.9682914: Ok(27128.73243953415)
+floor at 10.8321: the patch's rim at rho 11.9999413: Ok(27129.218484658326)
+floor at 10.8322: the patch's rim at rho 12.0000399: Err(NotClosedForm { a: Cylinder, b: Sphere })
+floor at 10.8325: the patch's rim at rho 12.0003357: Err(NotClosedForm { a: Cylinder, b: Sphere })
+floor at 11: the patch's rim at rho 12.1655251: Err(NotClosedForm { a: Cylinder, b: Cylinder })
+floor at 11.5: the patch's rim at rho 12.6589889: Err(NotClosedForm { a: Cylinder, b: Cylinder })
+a pocket's corners r 1: gains 18.21534447938393 want 18.215344479400734
+a pocket's corners chamfered 1: gains 41.33333333333212 want 41.333333333333336
+a pocket's corners r 3.5: gains 202.63094491044467 want 202.63094491042966
+a pocket's corners chamfered 3.5: gains 424.66666666665697 want 424.66666666666663
+square keyway, every edge 0.3: removed 155.49396940963925 want 155.49396940952224
+square keyway, every edge 1: removed 146.48382433335064 want 146.4838243332553
+== doc_core tests/cross.rs
+round ends, the mesher: study t1 (line 31) did not mesh: UnsupportedCurve: the edge [edge [operand 0 [swept revolve l5]] [operand 1 [swept extrude k4]] [vertex [operand 0 [swept revolve l5]] [operand 0 [swept revolve l5]] [operand 1 [swept extrude k4]]] [vertex [operand 0 [swept revolve l5]] [operand 1 [swept extrude k3]] [operand 1 [swept extrude k4]]]] is neither a line nor a circle; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not 
+square, every edge: removes 153.8628251017617 want 153.86282510176383
+square, every edge, the mesher: study t1 (line 29) did not mesh: UnsupportedSurface: the face [operand 1 [corner fillet [vertex [extrude cap_end 0 0] [swept extrude k1] [swept extrude k2]]]] is a Sphere; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them (a sphere is not taken)
+blind, pointed: removes 67.34017841943205 want 67.34017841941244
+== step_core tests/cross.rs
+square, root 0.5: 26989.497701914013 -> STEP -> 26989.497701914013
+round, root 0.5: 26958.393910694347 -> STEP -> 26958.393910694347
+== vugface_core and doc_core tests/hole.rs
+59737.90412118346 -> STEP -> 59737.90412118346
+point 60: removes 202.03028374284622 want 202.03028374285648 (of the body 1.7100395173959745e-16)
+the mesher: study t1 (line 14) did not mesh: UnsupportedSurface: the face [operand 1 [swept revolve h1.point]] is a Cone; the general mesher takes planes, cylinders, and cone and torus patches clear of the axis (no apex) whose distance from it changes by at most 2x across them (a sphere is not taken)
+point 118: removes 262.0958788165226 want 262.0958788165328 (of the body 1.6958286626807725e-16)
+point 135: removes 255.07176430198888 want 255.07176430199686 (of the body 1.3310833916572544e-16)
+point 170: removes 242.7760809658139 want 242.7760809658204 (of the body 1.0847619099270863e-16)
+counterbored and pointed: removes 444.55958013701456 want 444.559580137028 (of the body 2.2358411418584484e-16)
+line 12, h1: Hole: the drill's point is 40 degrees; it must be between 60 and 170 (118 is usual, 135 for hard metal; leave tip= out for a flat bottom)
+line 12, h1: Hole: the drill's point is 180 degrees; it must be between 60 and 170 (118 is usual, 135 for hard metal; leave tip= out for a flat bottom)
+line 12, h1: Hole: the drill's point comes out through a face of the body or into another hole, which is not built yet; make the hole shallower, drill through (depth=thru), or leave tip= out

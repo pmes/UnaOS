@@ -160,7 +160,7 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
     })
 }
 
-/// VUG-HOLE-FEATURE (SR1560): a hole's own keys: `at=`, `d=` or `std=` with `fit=`, `depth=`, at most one of `cbore=` and
+/// VUG-HOLE-FEATURE (SR1560): a hole's own keys: `at=`, `d=` or `std=` with `fit=`, `depth=`, `tip=`, at most one of `cbore=` and
 /// `csink=`. The numbers are judged at replay (a param may drive them).
 pub(super) fn hole_fields(f: &mut Fields) -> Result<crate::hole::Hole, Refusal> {
     use crate::hole::{FITS, Head, Hole, Size};
@@ -193,5 +193,11 @@ pub(super) fn hole_fields(f: &mut Fields) -> Result<crate::hole::Hole, Refusal> 
         }
         _ => return Err(keys("a hole takes a counterbore or a countersink, not both")),
     };
-    Ok(Hole { at, size, depth, head })
+    // HOLE-DRILL-POINT (SR1603).
+    let tip = match f.opt("tip") {
+        None => None,
+        Some(_) if depth.is_none() => return Err(keys("a drill's point is the end of a blind hole: give depth=<mm>, or leave tip= out")),
+        Some(v) => Some(num(&v, "tip", line)?),
+    };
+    Ok(Hole { at, size, depth, tip, head })
 }

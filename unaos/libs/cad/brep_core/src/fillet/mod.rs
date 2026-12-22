@@ -8,8 +8,8 @@
 //!    is the standard convex box corner: all three of its edges listed (two refuse `CornerNotBlended { vertex,
 //!    reason: "partial" }`: the two cylinders would meet along an ellipse on trimmed cylinders), degree 3 ("degree"),
 //!    its three faces planes with mutually perpendicular normals within Tol.ang ("oblique"), each face's outward
-//!    normal against the listed edge it does not hold ("concave": the seven-octant corner is
-//!    VUG-BREP-3-CORNER-CONCAVE), and for a chamfer d1 == d2 within Tol.lin ("unequal-radii"; the fillet takes one r).
+//!    normal against the listed edge it does not hold, or, in a pocket's corner, each along it (SR1601: the same patch
+//!    about the same centre, facing the void; "concave" names a corner whose three edges are mixed), and for a chamfer d1 == d2 within Tol.lin ("unequal-radii"; the fillet takes one r).
 //!    Such a corner V with edge directions d0, d1, d2 (from V, list order) and setback s (r, or d) trims every edge
 //!    back by s and every face to its trim vertex V + s (d_a + d_b); the fillet's patch is the sphere octant centred
 //!    at c = V + r (d0 + d1 + d2) in the frame z = -d2, x = -d0 (or -d1, so y is minus the other), u and v in

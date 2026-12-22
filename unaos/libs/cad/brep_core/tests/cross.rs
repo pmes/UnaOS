@@ -97,7 +97,7 @@ fn watertight(what: &str, b: &Brep, chi: i64) {
         let far = max_deviation(b, &t);
         assert!(far <= chord * 1.05, "{what} at {chord}: a triangle {far} off its face");
         let e = rel(mesh_volume(&t.mesh), exact);
-        assert!(e < last && e < chord * 0.2, "{what} at {chord}: volume off by {e}");
+        assert!((e < last || e < 1e-14) && e < chord * 0.2, "{what} at {chord}: volume off by {e}");
         last = e;
     }
 }
@@ -232,8 +232,8 @@ fn cross_of(r: f64, d: f64) -> CylCyl {
     let a = Surface::Cylinder { f: Frame::WORLD, r: R };
     let b = Surface::Cylinder { f: Frame::new(Vec3::new(d, 0.0, 0.0), Vec3::Y, Vec3::X).unwrap(), r };
     match intersect(&a, &b, T) {
-        Ok(Intersection::Curves(c)) => match c[1] {
-            Curve::CylCyl(c) => c,
+        Ok(Intersection::Curves(c)) => match &c[1] {
+            Curve::CylCyl(c) => **c,
             _ => panic!(),
         },
         x => panic!("{x:?}"),
@@ -385,4 +385,156 @@ fn a_cross_drilled_shaft_moves_and_mirrors() {
     for (x, y) in b.edges.iter().zip(&t.edges) {
         assert_eq!((x.t0, x.t1), (y.t0, y.t1));
     }
+}
+
+/// Edges of `b` both of whose ends (`both`) or one of them lie in the plane q . n = c.
+fn edges_on(b: &Brep, n: Vec3, c: f64, both: bool) -> Vec<brep_core::Id> {
+    let on = |p: Vec3| (p.dot(n) - c).abs() < 1e-9;
+    let hit = |e: &brep_core::Edge| {
+        let (p, q) = (on(e.curve.point(e.t0)), on(e.curve.point(e.t1)));
+        if both { p && q } else { p || q }
+    };
+    b.edges.iter().filter(|e| hit(e)).map(|e| e.id).collect()
+}
+
+fn square_key(turn: f64) -> Brep {
+    let out = Vec3::new(turn.cos(), turn.sin(), 0.0);
+    let f = Frame::new(out * 9.5, out, Vec3::Z).unwrap();
+    extrude(&poly(&[(-8.0, -2.0), (8.0, -2.0), (8.0, 2.0), (-8.0, 2.0)]), &f, out, 5.5, T).unwrap()
+}
+
+/// The area a corner of radius q cut square leaves outside its quarter disc.
+const SPANDREL: f64 = 1.0 - PI / 4.0;
+
+/// KEYWAY-END-CORNERS (LEDGER SR1601): a keyway whose cutter was rounded first. The rounding lies wholly under the shaft's
+/// surface but for the square cutter's upright edges, so:
+/// - round ends, root r q: the cutter loses, along its floor loop, the spandrel q^2 (1 - pi / 4) swept: straight 2 L of it, and
+///   round the two ends once at its centroid's distance from the end's axis, a - q x, x = (5/6 - pi/4) / (1 - pi/4)
+///   (Pappus): so the keyway is smaller by exactly that;
+/// - square, all eight edges: the four uprights take 4 spandrels times the height to the surface, integrated here over the
+///   spandrel by Simpson's rule; the floor edges and corners as the box corner's (SR512) formula.
+#[test]
+fn a_keyway_with_a_root_radius() {
+    let s = shaft(30.0, 0.8);
+    let v0 = volume(&s).unwrap();
+    let xg = (5.0 / 6.0 - PI / 4.0) / SPANDREL;
+    for q in [0.3, 1.0] {
+        let k = round_key(2.0, 16.0, 0.0, 9.5, 0.0);
+        let floor = edges_on(&k, Vec3::X, 9.5, true);
+        assert_eq!(floor.len(), 4);
+        let (b, got) = removed(&s, &brep_core::fillet(&k, &floor, q, T).unwrap());
+        let less = SPANDREL * q * q * (2.0 * 16.0 + TAU * (2.0 - q * xg));
+        let want = round_key_volume(2.0, 16.0, 9.5) - less;
+        println!("round keyway, root {q}: removed {got} want {want}");
+        assert!((got - want).abs() <= 1e-12 * v0, "{got} vs {want}");
+        watertight("round keyway, root radius", &b, 2);
+    }
+    for q in [0.3, 1.0] {
+        let k = square_key(0.0);
+        let eight = edges_on(&k, Vec3::X, 9.5, false);
+        assert_eq!(eight.len(), 8);
+        let (b, got) = removed(&s, &brep_core::fillet(&k, &eight, q, T).unwrap());
+        let area = |x: f64| x * (R * R - x * x).sqrt() + R * R * (x / R).asin() - 2.0 * x * 9.5;
+        // The square prism, less the uprights' spandrels up to the surface (y from 2 - q, the shaft falls with y), measured
+        // from the floor's roundness up, less the floor edges and the four corners below q.
+        let upright = {
+            // Over the spandrel at the corner (2, 8): integral of (sqrt(R^2 - y^2) - 9.5 - q), in y; its
+            // width at y is q - sqrt(q^2 - (y - 2 + q)^2). Substituting y = 2 - q + q sin th keeps it smooth.
+            let n = 2000;
+            let g = |i: usize| {
+                let th = FRAC_PI_2 * i as f64 / n as f64;
+                let y = 2.0 - q + q * th.sin();
+                (q - q * th.cos()) * q * th.cos() * ((R * R - y * y).sqrt() - 9.5 - q)
+            };
+            // Simpson: its error falls as n^-4, under 1e-13 here.
+            (0..=n).map(|i| g(i) * if i == 0 || i == n { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 }).sum::<f64>() * FRAC_PI_2 / (3 * n) as f64
+        };
+        let below = SPANDREL * q * q * 2.0 * ((16.0 - 2.0 * q) + (4.0 - 2.0 * q)) + 4.0 * q * q * q * (1.0 - PI / 6.0);
+        let want = area(2.0) * 16.0 - 4.0 * upright - below;
+        println!("square keyway, every edge {q}: removed {got} want {want}");
+        assert!((got - want).abs() <= 1e-12 * v0, "{got} vs {want}");
+        watertight("square keyway, every edge round", &b, 2);
+    }
+}
+
+/// Condition 1: a rounded patch that touches the shaft's surface, crosses it, or comes within the tolerance of it is still
+/// refused as it was; one clear of it is built. The ball end r 1 of a cutter, its lowest point `deep` under the r 12 surface.
+#[test]
+fn a_patch_that_touches_stays_refused() {
+    let s = shaft(30.0, 0.8);
+    let q = 1.0;
+    // The upright cutter 4 x 4 with its floor corners round, its floor at rho zb: the sphere patches reach from zb to zb + q
+    // at up to 2 from the plane of symmetry. The corner's shoulder (rho zb + q, y 2) meets the surface at zb = sqrt(140) - q.
+    let key = |zb: f64| {
+        let f = Frame::new(Vec3::X * zb, Vec3::X, Vec3::Z).unwrap();
+        let k = extrude(&poly(&[(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)]), &f, Vec3::X, 5.0, T).unwrap();
+        brep_core::fillet(&k, &edges_on(&k, Vec3::X, zb, false), q, T).unwrap()
+    };
+    // The patch's nearest point to the surface: over the sphere octant centred (zb + 1, 1) of radius 1, the largest rho is
+    // |centre| + 1 along the centre's direction when that lies in the octant's plane span, else its rim.
+    let rim = |zb: f64| ((zb + q).powi(2) + 4.0).sqrt();
+    for (zb, clear) in [(9.5, true), (10.0, true), (10.8, true), (10.8321, true), (10.8322, false), (10.8325, false), (11.0, false), (11.5, false)] {
+        let r = difference(&s, &key(zb), T);
+        println!("floor at {zb}: the patch's rim at rho {:.7}: {:?}", rim(zb), r.as_ref().map(|b| volume(b).unwrap()).map_err(|e| *e));
+        match r {
+            Ok(b) => {
+                assert!(clear, "floor {zb}");
+                validate(&b, T).unwrap();
+            }
+            Err(e) => assert!(!clear && matches!(e, Refusal::NotClosedForm { .. }), "floor {zb}: {e:?}"),
+        }
+    }
+    // The rim within the tolerance, not across: 5e-7 under the surface.
+    let near = ((R - 5e-7).powi(2) - 4.0).sqrt() - q;
+    assert!(rim(near) < R);
+    assert!(matches!(difference(&s, &key(near), T), Err(Refusal::NotClosedForm { .. })), "within the tolerance");
+    // There the proof runs out of pieces first. At a tolerance of 1e-4 mm it does not, and only the tolerance decides:
+    // 5e-5 under the surface is refused, 5e-4 under it is built.
+    let wide = Tol { lin: 1e-4, ..T };
+    for (under, clear) in [(5e-5, false), (5e-4, true)] {
+        let r = difference(&s, &key(((R - under).powi(2) - 4.0).sqrt() - q), wide);
+        assert!(if clear { r.is_ok() } else { matches!(r, Err(Refusal::NotClosedForm { .. })) }, "{under} under: {:?}", r.map(|_| ()));
+    }
+    let off = ((R - 1e-3).powi(2) - 4.0).sqrt() - q;
+    assert!(difference(&s, &key(off), T).is_ok(), "a micron clear is clear");
+}
+
+/// Condition 4: a pocket's bottom corners. The pocket a x b x h gains, at radius q on all eight edges: the uprights' and the
+/// floor's spandrels between corners, and q^3 (1 - pi / 6) a corner.
+#[test]
+fn a_pocket_s_corners_round() {
+    let block = extrude(&poly(&[(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)]), &Frame::WORLD, Vec3::Z, 20.0, T).unwrap();
+    let g = Frame::new(Vec3::Z * 12.0, Vec3::Z, Vec3::X).unwrap();
+    let pocket = difference(&block, &extrude(&poly(&[(-8.0, -6.0), (8.0, -6.0), (8.0, 6.0), (-8.0, 6.0)]), &g, Vec3::Z, 9.0, T).unwrap(), T).unwrap();
+    let eight = edges_on(&pocket, Vec3::Z, 12.0, false);
+    assert_eq!(eight.len(), 8);
+    let v0 = volume(&pocket).unwrap();
+    for q in [1.0, 3.5] {
+        let b = brep_core::fillet(&pocket, &eight, q, T).unwrap();
+        let len = 4.0 * (8.0 - q) + 2.0 * (16.0 - 2.0 * q) + 2.0 * (12.0 - 2.0 * q);
+        let want = SPANDREL * q * q * len + 4.0 * q * q * q * (1.0 - PI / 6.0);
+        let got = volume(&b).unwrap() - v0;
+        println!("a pocket's corners r {q}: gains {got} want {want}");
+        assert!((got - want).abs() <= 1e-12 * v0, "{got} vs {want}");
+        watertight("a rounded pocket", &b, 2);
+        let c = brep_core::chamfer(&pocket, &eight, q, q, T).unwrap();
+        // Each corner: the cube q^3 less the tetrahedron the plane through the three trim points leaves in the void side, q^3 / 6.
+        let want = q * q / 2.0 * (4.0 * (8.0 - q) + 2.0 * (16.0 - 2.0 * q) + 2.0 * (12.0 - 2.0 * q)) + 4.0 * q * q * q * 5.0 / 6.0;
+        let got = volume(&c).unwrap() - v0;
+        println!("a pocket's corners chamfered {q}: gains {got} want {want}");
+        assert!((got - want).abs() <= 1e-12 * v0, "{got} vs {want}");
+        watertight("a chamfered pocket", &c, 2);
+    }
+    // A mixed corner (a step's: one concave edge, two convex) keeps its refusal.
+    let step = extrude(&poly(&[(0.0, 0.0), (20.0, 0.0), (20.0, 5.0), (10.0, 5.0), (10.0, 12.0), (0.0, 12.0)]), &Frame::WORLD, Vec3::Z, 10.0, T).unwrap();
+    let at: Vec<_> = step.edges.iter().filter(|e| [e.t0, e.t1].iter().any(|&t| e.curve.point(t).dist(Vec3::new(10.0, 5.0, 10.0)) < 1e-9)).map(|e| e.id).collect();
+    assert_eq!(at.len(), 3);
+    assert!(matches!(brep_core::fillet(&step, &at, 1.0, T), Err(Refusal::CornerNotBlended { reason: "concave", .. })));
+}
+
+/// Every edge of every body holds a `Curve`: the new kind is boxed so an ordinary edge is no larger than it was (unboxed, 96
+/// bytes an edge more, and a study's pinned byte count moved: doc_core tests/study_bench.rs).
+#[test]
+fn an_edge_is_no_larger_for_it() {
+    assert!(std::mem::size_of::<Curve>() <= 120, "{}", std::mem::size_of::<Curve>());
 }

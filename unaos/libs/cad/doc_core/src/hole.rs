@@ -2,21 +2,22 @@
 // Copyright (C) 2026 The Architect & Una
 //
 //! VUG-HOLE-FEATURE (LEDGER SR1560): a hole as ONE statement, `hole <id> on=<body> face=<flat face's word> at=[x y]
-//! d=<mm> | std=<M size> fit=fine|medium|coarse depth=thru|<mm> [cbore=[D h] | csink=[D deg]]`.
+//! d=<mm> | std=<M size> fit=fine|medium|coarse depth=thru|<mm> [tip=<deg>] [cbore=[D h] | csink=[D deg]]`.
 //!
 //! WHERE. On a face parallel to the sketch that opened the body (either cap of a plate, a step on it), `at` is that sketch's
 //! x and y ([`opening_sketch`]), whichever way the face looks; on any other flat face it is the face's own frame (a side's
 //! starts at its segment's start and runs along it, then along the extrude). The hole runs from the face into the body,
 //! square to it. On the OUTSIDE of a round face (CUT-CROSS, LEDGER SR1562) `at` is [s deg]: s mm along the face's axis from
 //! where its frame starts (a revolve's axis_o, an extrude's sketch) and deg about it; the hole points at the axis, square to
-//! it, and `depth` is from the crown, the round face's own point there. `depth` is from the face to the flat bottom (a drill's point is not modelled); `thru` runs
+//! it, and `depth` is from the crown, the round face's own point there. `depth` is from the face to the flat bottom (a drill's point only with `tip=`: HOLE-DRILL-POINT, SR1603, the full angle of the
+//! cone below the full width, `depth` still to where the full width ends); `thru` runs
 //! past the body's far side.
 //! ONE CUTTER. The hole is one revolve of a stepped profile about its axis, its mouth flush with the face (a round face: [`LIFT`]
 //! above the crown), subtracted by
 //! THE boolean (replay.rs `settle`): bore r; a counterbore D wide and h deep; a countersink D wide at the face, `deg` the
 //! full angle of its cone.
 //! THE WORDS. Each profile segment carries an EntityId of its own ([`seg_id`]: past every statement's index), spelled
-//! `<id>.bore`, `<id>.cbore`, `<id>.cbore-floor`, `<id>.csink`, `<id>.bottom` in the document's one id map (replay.rs
+//! `<id>.bore`, `<id>.cbore`, `<id>.cbore-floor`, `<id>.csink`, `<id>.bottom`, `<id>.point` in the document's one id map (replay.rs
 //! `Ids`): `[operand 1 [swept revolve h1.bore]]` names the bore as any swept face's word does, through later booleans and
 //! a pattern (`[operand 1 [instance 2 [swept revolve h1.bore]]]`). A dotted word is no statement id, so none collides.
 //! THE STANDARD. `std=` takes its diameter from [`crate::standards`] (ISO 273). Those figures are RECALLED, not checked
@@ -75,6 +76,8 @@ pub struct Hole {
     pub size: Size,
     /// None: `depth=thru`.
     pub depth: Option<f64>,
+    /// `tip=`: the drill's point below a blind hole's full width, its full angle in degrees; None: a flat bottom.
+    pub tip: Option<f64>,
     pub head: Head,
 }
 
@@ -89,9 +92,10 @@ pub enum Seg {
     CboreFloor,
     Csink,
     Bottom,
+    Point,
 }
 
-const SEGS: [(Seg, &str); 5] = [(Seg::Bore, "bore"), (Seg::Cbore, "cbore"), (Seg::CboreFloor, "cbore-floor"), (Seg::Csink, "csink"), (Seg::Bottom, "bottom")];
+const SEGS: [(Seg, &str); 6] = [(Seg::Bore, "bore"), (Seg::Cbore, "cbore"), (Seg::CboreFloor, "cbore-floor"), (Seg::Csink, "csink"), (Seg::Bottom, "bottom"), (Seg::Point, "point")];
 
 /// A synthetic EntityId's base: above every statement index, below the gone placeholders (`replay::GONE`).
 const BASE: u32 = 1 << 30;
@@ -119,7 +123,8 @@ pub(crate) fn words(id: &str, at: usize, h: &Hole) -> Vec<(String, u32)> {
         Seg::Bore => true,
         Seg::Cbore | Seg::CboreFloor => matches!(h.head, Head::Cbore { .. }),
         Seg::Csink => matches!(h.head, Head::Csink { .. }),
-        Seg::Bottom => h.depth.is_some(),
+        Seg::Bottom => h.depth.is_some() && h.tip.is_none(),
+        Seg::Point => h.depth.is_some() && h.tip.is_some(),
     };
     SEGS.iter().filter(|(s, _)| has(*s)).map(|(s, w)| (format!("{id}.{w}"), seg_id(at, *s))).collect()
 }
@@ -136,7 +141,7 @@ pub enum HoleFault {
     /// CUT-CROSS (SR1562): a countersink in a round face (a cone across a cylinder: no closed section).
     RoundSink { face: String },
     /// The boolean's refusal, or a result that is no one body.
-    Cut { head: Head, fault: Box<Fault> },
+    Cut { head: Head, pointed: bool, fault: Box<Fault> },
 }
 
 impl core::fmt::Display for HoleFault {
@@ -153,7 +158,7 @@ impl core::fmt::Display for HoleFault {
             HoleFault::RoundSink { face } => {
                 write!(f, "the face [{face}] is round, and a countersink in a round face is not built yet; use a counterbore, or a plain hole")
             }
-            HoleFault::Cut { head, fault } => {
+            HoleFault::Cut { head, pointed, fault } => {
                 let sink = matches!(head, Head::Csink { .. });
                 match &**fault {
                     Fault::EmptyBody => f.write_str("the hole takes away the whole body"),
@@ -161,6 +166,10 @@ impl core::fmt::Display for HoleFault {
                     _ if sink => write!(
                         f,
                         "the countersink runs over the edge of its face or into another hole, which is not built yet; keep it whole on the face, or use a counterbore ({fault:?})"
+                    ),
+                    // SR1603: a cone across a face (a circle or a hyperbola of it) is not built.
+                    Fault::Brep(brep_core::Refusal::Unsupported(_)) if *pointed => f.write_str(
+                        "the drill's point comes out through a face of the body or into another hole, which is not built yet; make the hole shallower, drill through (depth=thru), or leave tip= out",
                     ),
                     Fault::Brep(brep_core::Refusal::Contact { what, .. }) => {
                         write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")
@@ -270,6 +279,9 @@ pub(crate) fn place(body: &Brep, f: u32, face: &str, sketch: Option<Frame>, hole
     Ok(Placed { frame, hole: *hole, stmt, on: fc.src.clone(), face: face.to_string(), lift: 0.0 })
 }
 
+/// The drill points taken (degrees, the full angle): sharper than a spot drill or flatter than any drill is a slip.
+pub const TIP: (f64, f64) = (60.0, 170.0);
+
 /// The countersink's depth: (R - r) / tan(deg / 2).
 fn sink_depth(r: f64, big: f64, deg: f64) -> f64 {
     (big - r) / libm::tan(deg.to_radians() / 2.0)
@@ -309,6 +321,11 @@ fn sizes(h: &Hole, tol: Tol) -> Result<(), String> {
     if let Some(z) = h.depth {
         if !pos(z) {
             return Err(format!("the hole's depth is {} mm; it must be more than nothing (or depth=thru)", mm(z)));
+        }
+    }
+    if let Some(t) = h.tip {
+        if !(TIP.0..=TIP.1).contains(&t) {
+            return Err(format!("the drill's point is {} degrees; it must be between {} and {} (118 is usual, 135 for hard metal; leave tip= out for a flat bottom)", mm(t), TIP.0, TIP.1));
         }
     }
     let deep = |head: &str, k: f64| match h.depth {
@@ -362,7 +379,12 @@ impl Placed {
             Head::Cbore { d, h: k } => p.extend([((d / 2.0, 0.0), mouth), ((d / 2.0, k), s(Seg::Cbore)), ((r, k), s(Seg::CboreFloor))]),
             Head::Csink { d, deg } => p.extend([((d / 2.0, 0.0), mouth), ((r, sink_depth(r, d / 2.0, deg)), s(Seg::Csink))]),
         }
-        p.extend([((r, len), s(Seg::Bore)), ((0.0, len), end), ((0.0, 0.0), mouth)]);
+        p.push(((r, len), s(Seg::Bore)));
+        p.push(match (h.depth, h.tip) {
+            (Some(_), Some(t)) => ((0.0, len + sink_depth(0.0, r, t)), s(Seg::Point)),
+            _ => ((0.0, len), end),
+        });
+        p.push(((0.0, 0.0), mouth));
         // The mouth's own points (depth 0) stand `lift` above the crown; every depth is still from the crown.
         for ((_, y), _) in &mut p {
             if *y == 0.0 {
@@ -392,7 +414,7 @@ impl Placed {
 
     /// The boolean's refusal as the hole's.
     pub(crate) fn cut_fault(&self, fault: Fault) -> Fault {
-        Fault::Hole(HoleFault::Cut { head: self.hole.head, fault: Box::new(fault) })
+        Fault::Hole(HoleFault::Cut { head: self.hole.head, pointed: self.hole.tip.is_some(), fault: Box::new(fault) })
     }
 
     /// Whether the cut body `res` shows the hole's mouth in the face it is on: a face of the hole beside that face.
@@ -423,7 +445,10 @@ pub fn hole_of(s: &Stmt) -> Option<(&str, &str, &str, &Hole)> {
 pub fn hole_words(h: &Hole) -> String {
     let depth = match h.depth {
         None => String::from("through"),
-        Some(z) => format!("{} mm deep", f64_text(z)),
+        Some(z) => match h.tip {
+            None => format!("{} mm deep", f64_text(z)),
+            Some(t) => format!("{} mm deep and a {} degree point below that", f64_text(z), f64_text(t)),
+        },
     };
     let head = match h.head {
         Head::Plain => String::new(),

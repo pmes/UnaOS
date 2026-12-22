@@ -9,7 +9,7 @@
 //! (`M6`: the ISO 273 medium clearance hole, said to be recalled), then optionally a comma and the depth; with none the hole
 //! goes through. Enter commits ONE `hole h<n>` statement through journal/edit.rs `Journal::record_hole`; a refusal is the
 //! sentence doc_core says, the body unchanged and the tool left open; Esc cancels. A counterbore, a countersink or another
-//! series is typed in the document (`cbore=`, `csink=`, `fit=`).
+//! series is typed in the document (`cbore=`, `csink=`, `fit=`), and so is a drill's point (`tip=`).
 
 use crate::raster::{self, Frame as Raster, rgba};
 use crate::model::Model;
@@ -144,7 +144,7 @@ fn commit<X: Face>(view: &mut View<X>) {
             });
             match word {
                 None => Err(String::from("no word names that face alone in this document; pick another face")),
-                Some(w) => view.design.journal.record_hole(f.brep, w, Hole { at: tool.at, size, depth, head: Head::Plain }),
+                Some(w) => view.design.journal.record_hole(f.brep, w, Hole { at: tool.at, size, depth, tip: None, head: Head::Plain }),
             }
         }
     };

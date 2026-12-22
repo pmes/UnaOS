@@ -416,7 +416,7 @@ fn split_cut(
             }
             Curve::CylCyl(c) => {
                 let (on, tm) = (c.on(&f), (e.t0 + e.t1) * 0.5);
-                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(*c)));
+                info.push((on.du(e.t0, e.t1), z(e.t0), z(e.t1), Some(u_of(c.point(tm))), on.du(e.t0, tm), Some(**c)));
             }
             _ => return Err(Refusal::Unsupported("oblique cut on a curved face")),
         }

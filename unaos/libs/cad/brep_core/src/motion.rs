@@ -94,7 +94,7 @@ impl Curve {
             Curve::Circle { f, r } => Curve::Circle { f: moved_frame(f, m), r: *r },
             Curve::Ellipse { f, a, b } => Curve::Ellipse { f: moved_frame(f, m), a: *a, b: *b },
             Curve::Nurbs(n) => Curve::Nurbs(nurbs_map(n, |c| m.apply_point(c))?),
-            Curve::CylCyl(c) => Curve::CylCyl(CylCyl { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..*c }),
+            Curve::CylCyl(c) => Curve::CylCyl(Box::new(CylCyl { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..**c })),
         })
     }
 
@@ -105,7 +105,7 @@ impl Curve {
             Curve::Ellipse { f, a, b } => Curve::Ellipse { f: flip_z(f, r), a: *a, b: *b },
             Curve::Nurbs(n) => Curve::Nurbs(nurbs_map(n, |c| r.point(c))?),
             // CUT-CROSS (SR1562): the reflected frame's z runs back, so the larger root becomes the smaller.
-            Curve::CylCyl(c) => Curve::CylCyl(CylCyl { f: flip_z(&c.f, r), g: flip_z(&c.g, r), far: !c.far, ..*c }),
+            Curve::CylCyl(c) => Curve::CylCyl(Box::new(CylCyl { f: flip_z(&c.f, r), g: flip_z(&c.g, r), far: !c.far, ..**c })),
         })
     }
 

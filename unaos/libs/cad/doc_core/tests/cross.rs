@@ -79,6 +79,8 @@ fn a_hole_in_a_shaft_in_one_statement() {
     let cb = PI * 9.0 * 8.0;
     removes("counterbored", &h("at=[15 0] d=6 depth=thru cbore=[12 4]"), to_floor(12.0, 6.0, 4.0) + cb + cross(12.0, 3.0) / 2.0);
     removes("ISO 273 M4", &h("at=[15 0] std=M4 fit=medium depth=thru"), cross(12.0, 2.25));
+    // A drill's point (SR1603) into a shaft: the cone lies deep, clear of the shaft's surface (SR1601's proof).
+    removes("blind, pointed", &h("at=[15 0] d=4 depth=5 tip=118"), to_floor(12.0, 2.0, 5.0) + PI * 8.0 / (3.0 * 59f64.to_radians().tan()));
     // Four round the shaft: a pattern of the statement.
     let four = "pattern p1 of=h1 kind=circular axis_o=[0 0 0] axis_d=[1 0 0] angle=1.5707963267948966 count=4\n";
     removes("four round it, blind", &format!("{}{four}", h("at=[15 0] d=4 depth=5")), 4.0 * to_floor(12.0, 2.0, 5.0));
@@ -153,4 +155,71 @@ fn sr1520_s_refused_shafts_are_built_and_say_they_are_not_studied() {
     println!("{said}");
     assert!(said.contains("did not mesh: UnsupportedCurve: "));
     assert!(said.ends_with("is neither a line nor a circle; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied"));
+}
+
+/// KEYWAY-END-CORNERS (LEDGER SR1601) in the document: the cutter a body of its own, its edges rounded, then taken from the
+/// shaft. The volumes are brep_core tests/cross.rs's; here the road, and what the mesher says of each (measured).
+#[test]
+fn a_keyway_with_a_root_radius_in_the_document() {
+    let sketch = "sketch s2 o=[0 0 13] z=[0 0 1] x=[1 0 0]
+point ka sketch=s2 x=7 y=-2
+point kb sketch=s2 x=23 y=-2
+point kc sketch=s2 x=23 y=2
+point kd sketch=s2 x=7 y=2
+";
+    let square = "line k1 sketch=s2 a=ka b=kb
+line k2 sketch=s2 a=kb b=kc
+line k3 sketch=s2 a=kc b=kd
+line k4 sketch=s2 a=kd b=ka
+";
+    let round = "point kr sketch=s2 x=23 y=0
+point kl sketch=s2 x=7 y=0
+line k1 sketch=s2 a=ka b=kb
+arc k2 sketch=s2 centre=kr r=2 start=-1.5707963267948966 end=1.5707963267948966
+line k3 sketch=s2 a=kc b=kd
+arc k4 sketch=s2 centre=kl r=2 start=1.5707963267948966 end=4.71238898038469
+";
+    let floor: String = (1..=4).map(|i| format!("[edge [extrude cap_end 0 0] [swept extrude k{i}]]")).collect::<Vec<_>>().join(" ");
+    let up = "[edge [swept extrude k1] [swept extrude k2]] [edge [swept extrude k2] [swept extrude k3]] [edge [swept extrude k3] [swept extrude k4]] [edge [swept extrude k1] [swept extrude k4]]";
+    let q = 0.5f64;
+    let spandrel = q * q * (1.0 - PI / 4.0);
+    let a = 2.0 * 140f64.sqrt() + 144.0 * (2.0f64 / 12.0).asin() - 38.0;
+    // Pappus round the two ends at the spandrel's centroid; the straight sides once each.
+    let centroid = q * (5.0 / 6.0 - PI / 4.0) / (1.0 - PI / 4.0);
+    let round_want = 16.0 * a + to_floor(12.0, 2.0, 2.5) - spandrel * (32.0 + 2.0 * PI * (2.0 - centroid));
+    // The square one: the prism, less the uprights' spandrels from the floor's roundness to the surface (Simpson), less the
+    // floor's edges and corners.
+    let n = 2000;
+    let g = |i: usize| {
+        let th = FRAC_PI_2 * i as f64 / n as f64;
+        let y = 2.0 - q + q * th.sin();
+        (q - q * th.cos()) * q * th.cos() * ((144.0 - y * y).sqrt() - 9.5 - q)
+    };
+    let upright = (0..=n).map(|i| g(i) * if i == 0 || i == n { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 }).sum::<f64>() * FRAC_PI_2 / (3 * n) as f64;
+    let square_want = 16.0 * a - 4.0 * upright - spandrel * 2.0 * (15.0 + 3.0) - 4.0 * q * q * q * (1.0 - PI / 6.0);
+    for (what, lines, edges, want, mesher) in [("round ends", round, floor.clone(), round_want, "this part can be modelled and exported but not yet studied"), ("square, every edge", square, format!("{floor} {up}"), square_want, "is a Sphere; the general mesher takes")] {
+        let text = format!(
+            "{SHAFT}{sketch}{lines}extrude kw sketch=s2 outer=k1 dir=[0 0 -1] length=3.5
+fillet kf on=kw edges=[{edges}] r={q}
+boolean out op=difference a=sh b=kw
+material m1 of=out lib=steel-s235
+study t1 of=out h=4
+support root study=t1 kind=fixed face=[operand 0 [swept revolve l6]]
+load tip study=t1 face=[operand 0 [swept revolve l2]] force=[1000 0 0]
+"
+        );
+        let d = read(&text).unwrap_or_else(|e| panic!("{what}: {e}\n{text}"));
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{what}: {}", r.failures[0]);
+        let b = r.bodies.iter().find(|b| b.id == "out").unwrap();
+        let gone = V0 - properties(&b.brep, d.tol).unwrap().volume;
+        println!("{what}: removes {gone} want {want}");
+        assert!((gone - want).abs() <= 1e-12 * V0, "{what}: {gone} vs {want}");
+        let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(60_000, 1 << 30), d.tol) {
+            Err(e) => e.to_string(),
+            Ok(_) => String::from("meshes and solves"),
+        };
+        println!("{what}, the mesher: {said}");
+        assert!(said.contains(mesher), "{said}");
+    }
 }

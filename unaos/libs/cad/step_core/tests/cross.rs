@@ -5,9 +5,9 @@
 //! spline's deviation, read back as the exact section of the two cylinders; what another program could write there that this
 //! crate does not read, refused by name.
 
-use brep_core::{Brep, Curve, EntityId, Frame, Profile, Tol, Vec2, Vec3, difference, revolve, validate, volume};
+use brep_core::{Arc2, Brep, Curve, EntityId, Frame, Profile, Tol, Vec2, Vec3, difference, extrude, fillet, revolve, validate, volume};
 use brep_core::sketch_core::{Edge, Loop};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use step_core::{Header, Refusal, read, write};
 
 const T: Tol = Tol::DEFAULT;
@@ -120,4 +120,28 @@ fn a_spline_the_other_way_round() {
     validate(&back[0], T).unwrap();
     let (v0, v1) = (volume(&b).unwrap(), volume(&back[0]).unwrap());
     assert!(((v0 - v1) / v0).abs() < 1e-14, "{v0} {v1}");
+}
+
+/// KEYWAY-END-CORNERS (LEDGER SR1601): a keyway whose cutter was rounded, square with all eight edges and round-ended with its
+/// floor loop: spheres or tori under the shaft's surface, out and back to the bit.
+#[test]
+fn a_keyway_with_a_root_radius_goes_through_step_to_the_bit() {
+    let shaft = rod(Vec3::new(0.0, 0.0, -30.0), Vec3::Z, Vec3::new(0.7, 0.7, 0.0), 12.0, 60.0);
+    let f = Frame::new(Vec3::X * 9.5, Vec3::X, Vec3::Z).unwrap();
+    let line = |a: (f64, f64), b: (f64, f64)| Edge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(0) };
+    let arc = |cx: f64, start: f64| Edge::Arc { arc: Arc2 { centre: Vec2::new(cx, 0.0), radius: 2.0, start, sweep: PI }, src: EntityId(1) };
+    let square = vec![line((-8.0, -2.0), (8.0, -2.0)), line((8.0, -2.0), (8.0, 2.0)), line((8.0, 2.0), (-8.0, 2.0)), line((-8.0, 2.0), (-8.0, -2.0))];
+    let round = vec![line((-8.0, -2.0), (8.0, -2.0)), arc(8.0, -FRAC_PI_2), line((8.0, 2.0), (-8.0, 2.0)), arc(-8.0, FRAC_PI_2)];
+    for (what, edges, area, both) in [("square", square, 64.0, false), ("round", round, 64.0 + 4.0 * PI, true)] {
+        let k = extrude(&Profile { outer: Loop { edges, area }, holes: vec![] }, &f, Vec3::X, 5.0, T).unwrap();
+        let low = |p: Vec3| (p.x - 9.5).abs() < 1e-9;
+        let es: Vec<_> = k.edges.iter().filter(|e| { let (a, b) = (low(e.curve.point(e.t0)), low(e.curve.point(e.t1))); if both { a && b } else { a || b } }).map(|e| e.id).collect();
+        let b = difference(&shaft, &fillet(&k, &es, 0.5, T).unwrap(), T).unwrap();
+        let back = read(&file(&b), T).unwrap_or_else(|e| panic!("{what}: {e:?}")).remove(0);
+        validate(&back, T).unwrap();
+        println!("{what}, root 0.5: {:.12} -> STEP -> {:.12}", volume(&b).unwrap(), volume(&back).unwrap());
+        assert_eq!(volume(&b).unwrap().to_bits(), volume(&back).unwrap().to_bits(), "{what}");
+        let kinds = |b: &Brep| b.faces.iter().map(|f| f.surface.kind()).collect::<Vec<_>>();
+        assert_eq!(kinds(&b), kinds(&back));
+    }
 }

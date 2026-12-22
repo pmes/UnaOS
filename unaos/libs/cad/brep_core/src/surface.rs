@@ -17,6 +17,7 @@ use geom_core::{
     Circle2, CircleCircle, Conic, Line, Plane, PlanePlane, Revolution, SsiRefusal, SurfaceMeet, Tol, Vec2, Vec3,
     circle_circle2, coaxial, plane_cone, plane_cylinder, plane_plane, plane_sphere, plane_torus, sphere_sphere,
 };
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -263,7 +264,7 @@ fn cross_cylinders(c1: &Frame, r1: f64, c2: &Frame, r2: f64, tol: Tol) -> Result
     if wall < MIN_WALL_RATIO * big {
         return Err(Refusal::Unsupported(THIN_WALL));
     }
-    Ok(Intersection::Curves(vec![Curve::CylCyl(c), Curve::CylCyl(CylCyl { far: true, ..c })]))
+    Ok(Intersection::Curves(vec![Curve::CylCyl(Box::new(c)), Curve::CylCyl(Box::new(CylCyl { far: true, ..c }))]))
 }
 
 /// A plane face's frame as geom_core's `n . X = d`.

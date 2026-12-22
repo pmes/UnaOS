@@ -47,3 +47,5 @@ wave36-seat/vugnext/sr1524/encl-floor-chain.vug failures 0
   box mass 8d4e43708d4afbb6 tess c299e33accca77af
 wave36-seat/vugthin/measure/shaft-study-q2.vug failures 0
   sh mass a7cfc7cce7db9c89 tess 5c5a700d6035b858
+wave36-seat/vugcut/parts/shaft-cross-keyway.vug failures 0
+  part mass 4855eae1102d01ac tess 0dc314738f122150

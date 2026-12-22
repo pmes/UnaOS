@@ -338,7 +338,7 @@ pub enum Stmt {
     /// feature itself, so a later edit or study stands on it.
     Shell { id: String, on: String, t: f64, open: String },
     // VUG-HOLE-FEATURE (SR1560)
-    /// `hole <id> on=<body> face=<word> at=[x y] d= | std= fit= depth= [cbore= | csink=]` ([`hole`]): a hole square into the
+    /// `hole <id> on=<body> face=<word> at=[x y] d= | std= fit= depth= [tip=] [cbore= | csink=]` ([`hole`]): a hole square into the
     /// flat face `face` of the body `on`, standing in it (a feature: a later edit, a pattern or an Op may name it).
     Hole { id: String, on: String, face: String, hole: hole::Hole },
     // VUGSTUDY (SR1370, plan arc D4): the study is part of the document (the module doc's study table).
