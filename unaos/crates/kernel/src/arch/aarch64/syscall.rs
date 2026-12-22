@@ -17941,7 +17941,7 @@ fn undo_create(fs: &crate::fs::fat::FatFs, name: &str, dir_lba: u64, dir_off: us
     if free && first_cluster != 0 {
         free_orphan_chain(first_cluster);
     }
-    serial_println!("[acl] create file={} rc={}: its owner row was not written -> {}", name, rc, if gone { "undone" } else { "NOT undone" });
+    serial_println!("[acl] create file={} rc={} taken back -> {}", name, rc, if gone { "undone" } else { "NOT undone" });
 }
 
 /// [`native_persist_create`] with the mount's own verdict.
@@ -22861,13 +22861,13 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
 /// AFTER the ns hold drops (the bus_cp create half, sourced from `content` rather than a copied file).
 ///
 /// TRUNCATE (name present): OWNER-ONLY (`owned_unlink_permitted` — a public file is anyone's). It is
-/// implemented as an atomic-by-name DELETE-then-CREATE: the in-lane FAT primitives grow but never
+/// implemented as WRITE-BESIDE-then-SWAP ([`bus_lay`], SR10299): the in-lane FAT primitives grow but never
 /// SHRINK in place, and a delete+recreate BY A GRANTEE would let a content grantee steal ownership —
 /// so, exactly like sys_unlink's owner-only delete authority, a write-truncate of an OWNED file is
 /// owner-only (a write-GRANTEE gets -EACCES; in-place grantee truncate needs a fat.rs shrink
-/// primitive, out of the v1 bus lane — HONEST SCOPE, flagged). The delete half clears the persisted
-/// ACL row DURABLE-FIRST (K1-F2), defers the old chain's free if a concurrent reader holds it open
-/// (never freeing clusters underneath a live open), then the create half re-owns the file to the
+/// primitive, out of the v1 bus lane — HONEST SCOPE, flagged). A refusal at any step before the swap
+/// leaves the old file whole. The swap clears the old persisted ACL row DURABLE-FIRST (K1-F2), defers the old chain's free if a concurrent reader holds it open
+/// (never freeing clusters underneath a live open), and the laid file, taking the name, is owned by the
 /// invoker. A previously-owned file stays owned by its owner; a public file becomes private to the
 /// writer (the sys_open(O_CREAT) private policy, applied uniformly to create and truncate).
 fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &[u8]) -> i64 {
@@ -22883,118 +22883,151 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN, // WEDGE-8: driver loan busy — retryable, nothing mutated
         Err(_) => return EIO,
     };
-    // Existence check (advisory — re-verified under the ns hold below before any mutation).
+    // Existence check (advisory — re-verified under the ns hold of the swap).
     let existing = {
-        let ns = ns_lock();
-        let r = match fs.find_located(name) {
+        let _ns = ns_lock();
+        match fs.find_located(name) {
             Ok((de, l, o)) => Some((de.is_dir, de.first_cluster(), l, o)),
             Err(crate::fs::fat::FatError::NotFound) => None,
+            Err(crate::fs::fat::FatError::Busy) => return EAGAIN,
             Err(_) => return EIO,
+        }
+    };
+    let Some((is_dir, cluster, dir_lba, dir_off)) = existing else {
+        return match bus_lay(&fs, name, name, content, asid, agen, ppid, None) {
+            Ok(_) => 0,
+            Err(e) => e,
         };
-        drop(ns);
-        r
     };
-    // BANDY-2 lens-2 fix: the grant rows to RESTORE onto the recreated file after a truncate. The
-    // direct-syscall twin (open existing + write) mutates in place and PRESERVES grants — the bus
-    // truncate must reach the same state (a content rewrite is not a revoke). None for a fresh
-    // create or a public/anonymous original (nothing to carry).
-    let mut grant_snap: Option<[FileGrant; NFGRANT]> = None;
-    if let Some((is_dir, cluster, dir_lba, dir_off)) = existing {
-        if is_dir {
-            return EISDIR; // v1: files only, exactly as cat/cp
-        }
-        // TRUNCATE is an owner-only authority (see the doc note): a public file is anyone's.
-        if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
-            return EACCES;
-        }
-        let owner_ppid = owned_owner_ppid(dir_lba, dir_off as u32);
-        // Snapshot the FULL grant rows BEFORE the destroy half (lens-2 fix) — restored onto the
-        // recreated file below, then re-persisted. In-RAM read (an inner lock), like owner_ppid.
-        grant_snap = owned_snapshot_grants_full(dir_lba, dir_off as u32);
-        // Clear the PERSISTED ACL row DURABLE-FIRST — BEFORE the 0xE5 (K1-F2); ns-free (atr_clear_row
-        // re-takes ns, so it can never nest under the hold). A named-owner only; a public file skips
-        // this with zero disk I/O. -EIO aborts if the durable clear did not land (nothing stranded).
-        let rc = acl_clear_rc(&fs, &owner_ppid, dir_lba, dir_off);
-        if rc != 0 {
-            return rc;
-        }
-        // The 0xE5 + owner-row drop + deferred-free arm, atomic against concurrent name ops (ns).
-        let ns = ns_lock();
-        match fs.find_located(name) {
-            // The name must still resolve to the SAME slot (no concurrent rename/recycle). A same-slot
-            // hit of the same name is our file (delete-by-name is content-agnostic — fine).
-            Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => {}
-            Ok(_) => return EIO,                                   // slot moved/recycled — refuse (already public)
-            Err(crate::fs::fat::FatError::NotFound) => return EIO, // raced-deleted between clear and hold
-            Err(_) => return EIO,
-        }
-        if fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
-            return EIO;
-        }
-        owned_clear(dir_lba, dir_off as u32);
-        let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cluster);
-        drop(ns);
-        if !deferred && cluster != 0 {
-            free_orphan_chain(cluster);
-        }
-        // fall through to CREATE (the recreate half)
+    if is_dir {
+        return EISDIR; // v1: files only, exactly as cat/cp
     }
-    // CREATE (a fresh file, or the post-truncate recreate) — the bus_cp create half from `content`.
-    let ns = ns_lock();
-    match fs.find_located(name) {
-        Ok(_) => return EEXIST, // raced-created after our delete (a concurrent create won the slot)
-        Err(crate::fs::fat::FatError::NotFound) => {}
-        Err(_) => return EIO,
+    // TRUNCATE is an owner-only authority (see the doc note): a public file is anyone's.
+    if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
+        return EACCES;
     }
-    let (dde, d_lba, d_off) = match fs.create_in_root(name, 0x20) {
+    if !crate::fs::fat::is_short_name(name) {
+        return EINVAL; // the replacement would need a long name; said while the old file still stands
+    }
+    // The full grant rows go onto the replacement (BANDY-2 lens-2 fix): a content rewrite is not a revoke, and the
+    // direct-syscall twin (open existing + write) keeps them.
+    let grants = owned_snapshot_grants_full(dir_lba, dir_off as u32);
+    let old_owner = owned_owner_ppid(dir_lba, dir_off as u32);
+    // SR10299: the new file is laid BESIDE the old one, bytes and owner row, before the old one is touched. Its row already
+    // carries the final name, so nothing has to reach the volume after the old file is gone.
+    static BESIDE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    let mut laid = Err(EEXIST);
+    let mut tmp = alloc::string::String::new();
+    for _ in 0..16 {
+        tmp = alloc::format!("~BW{:04X}.TMP", BESIDE.fetch_add(1, Ordering::Relaxed) & 0xFFFF);
+        laid = bus_lay(&fs, &tmp, name, content, asid, agen, ppid, grants.as_ref());
+        if laid != Err(EEXIST) {
+            break; // EEXIST: another write's, or left by a power cut
+        }
+    }
+    let (n_lba, n_off, n_fc) = match laid {
         Ok(t) => t,
-        Err(crate::fs::fat::FatError::Unsupported) => return EINVAL, // not an 8.3 name
-        Err(crate::fs::fat::FatError::NoSpace) => return ENOSPC,
-        Err(_) => return EIO,
+        Err(e) => return e, // the old file stands
     };
-    let mut new_fc = dde.first_cluster();
+    // The old file's persisted row goes DURABLE-FIRST, before its 0xE5 (K1-F2). Refused: the new file is taken back.
+    let rc = acl_clear_rc(&fs, &old_owner, dir_lba, dir_off);
+    if rc != 0 {
+        bus_unlay(&fs, &tmp, n_lba, n_off, n_fc, ppid, rc);
+        return rc;
+    }
+    // One namespace hold: the old name goes, the new file takes it. In-place 8.3 rename, so its slot (the row's key) stays.
+    let ns = ns_lock();
+    let same = matches!(fs.find_located(name), Ok((d, l, o)) if l == dir_lba && o == dir_off && !d.is_dir);
+    if !same || fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
+        drop(ns);
+        bus_unlay(&fs, &tmp, n_lba, n_off, n_fc, ppid, EIO);
+        return EIO;
+    }
+    owned_clear(dir_lba, dir_off as u32);
+    let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cluster);
+    let renamed = (0..4).any(|_| fs.rename_entry(0, &tmp, name).is_ok());
+    drop(ns);
+    if !deferred && cluster != 0 {
+        free_orphan_chain(cluster);
+    }
+    if !renamed {
+        serial_println!("[bus] write file={}: the old file is gone and the new one could not take its name: it is {}", name, tmp);
+        return EIO;
+    }
+    0
+}
+
+/// Lay a NEW root file `slot` with `content`, private to the invoker (public for an anonymous or ASID-0 one), and store
+/// its owner row under the name `row_name`. `Ok((dir_lba, dir_off, first_cluster))`; on `Err` nothing is left.
+fn bus_lay(
+    fs: &crate::fs::fat::FatFs,
+    slot: &str,
+    row_name: &str,
+    content: &[u8],
+    asid: u64,
+    agen: u64,
+    ppid: PrincipalRecord,
+    grants: Option<&[FileGrant; NFGRANT]>,
+) -> Result<(u64, usize, u32), i64> {
+    let ns = ns_lock();
+    match fs.find_located(slot) {
+        Ok(_) => return Err(EEXIST),
+        Err(crate::fs::fat::FatError::NotFound) => {}
+        Err(crate::fs::fat::FatError::Busy) => return Err(EAGAIN),
+        Err(_) => return Err(EIO),
+    }
+    let (de, lba, off) = match fs.create_in_root(slot, 0x20) {
+        Ok(t) => t,
+        Err(crate::fs::fat::FatError::Unsupported) => return Err(EINVAL), // not an 8.3 name
+        Err(crate::fs::fat::FatError::NoSpace) => return Err(ENOSPC),
+        Err(crate::fs::fat::FatError::Busy) => return Err(EAGAIN),
+        Err(_) => return Err(EIO),
+    };
+    let mut fc = de.first_cluster();
     if !content.is_empty() {
-        match fs.write_grow(dde.first_cluster(), 0, d_lba, d_off, 0, content) {
-            Ok((_, _, fc)) => new_fc = fc,
+        match fs.write_grow(fc, 0, lba, off, 0, content) {
+            Ok((_, _, f)) => fc = f,
             Err(_) => {
-                let _ = fs.mark_dir_deleted(d_lba, d_off); // leak-not-dangle
-                return EIO;
+                let _ = fs.mark_dir_deleted(lba, off); // leak-not-dangle
+                return Err(EIO);
             }
         }
     }
-    if asid != 0 && !owned_set_owner(d_lba, d_off as u32, asid, agen, ppid) {
-        let _ = fs.mark_dir_deleted(d_lba, d_off);
-        return ENOSPC; // fail CLOSED — never a silently-public "private" file
+    if asid != 0 && !owned_set_owner(lba, off as u32, asid, agen, ppid) {
+        let _ = fs.mark_dir_deleted(lba, off);
+        return Err(ENOSPC); // fail CLOSED — never a silently-public "private" file
     }
-    // Lens-2 fix: re-install the truncated file's grant snapshot onto the recreated row (the new
-    // slot's location — create may or may not reuse the old slot). Under the SAME ns hold as the
-    // owner install (OWNED_FILES is an inner lock); only meaningful when this create claimed the
-    // owner row above (asid != 0).
-    let had_grants = grant_snap.as_ref().is_some_and(|g| g.iter().any(|fg| fg.rights != 0));
-    if asid != 0 {
-        if let Some(snap) = grant_snap.as_ref() {
-            owned_restore_grants(d_lba, d_off as u32, snap);
-        }
+    // Under the SAME ns hold as the owner install (OWNED_FILES is an inner lock).
+    let had_grants = grants.is_some_and(|g| g.iter().any(|fg| fg.rights != 0));
+    if let (true, Some(g)) = (asid != 0, grants) {
+        owned_restore_grants(lba, off as u32, g);
     }
     drop(ns);
     if asid != 0 && ppid.kind != PRIN_NONE {
-        let rc = acl_rc(&native_persist_create_r(name, new_fc, d_lba, d_off as u32, ppid));
+        let rc = acl_rc(&native_persist_create_r(row_name, fc, lba, off as u32, ppid));
         if rc != 0 {
-            undo_create(&fs, name, d_lba, d_off, new_fc, rc);
-            return rc;
+            undo_create(fs, slot, lba, off, fc, rc);
+            return Err(rc);
         }
-        // Lens-2 fix: create-persist writes an EMPTY grant set — re-persist the REAL (restored)
-        // grants so the durable row matches the in-RAM state (K5B-fused inside the persist site;
-        // AFTER the ns drop, like every persist).
+        // create-persist writes an EMPTY grant set: the restored grants follow, after the ns drop like every persist.
+        // Grants missing on disk only take access away at the next boot.
         if had_grants {
-            // The bytes and the owner row are written: grants missing on disk only take access away at the next boot.
-            let rc = acl_rc(&native_persist_grants_r(d_lba, d_off as u32));
+            let rc = acl_rc(&native_persist_grants_r(lba, off as u32));
             if rc != 0 {
-                serial_println!("[acl] write file={} rc={}: its grants are kept for this boot only", name, rc);
+                serial_println!("[acl] write file={} rc={}: its grants are kept for this boot only", row_name, rc);
             }
         }
     }
-    0
+    Ok((lba, off, fc))
+}
+
+/// Take a [`bus_lay`] back: its stored row (DURABLE-FIRST), then the file.
+fn bus_unlay(fs: &crate::fs::fat::FatFs, slot: &str, lba: u64, off: usize, fc: u32, ppid: PrincipalRecord, rc: i64) {
+    let row = acl_clear_rc(fs, &ppid, lba, off);
+    if row != 0 {
+        serial_println!("[acl] write file={} rc={}: the row of the file taken back stays; the next boot finds no such file", slot, row);
+    }
+    undo_create(fs, slot, lba, off, fc, rc);
 }
 
 /// bus rm: UNLINK a ROOT file by name under the invoker's grants — the sys_unlink twin. DELETE is an
