@@ -22,8 +22,8 @@ pub const ERROR: &str = "The kernel hit an error it cannot recover from.";
 pub const RESTART: &str = "Turn the power off and on to start again.";
 
 const BG: u32 = super::PANEL_BG;
-const INK: u32 = super::theme::PANIC_INK;
-const DIM: u32 = super::theme::PANIC_INK_SMALL;
+const INK: u32 = palette_core::PANIC_INK;
+const DIM: u32 = palette_core::PANIC_INK_SMALL;
 
 /// The console's panel: base, length, width, height, stride, bytes a pixel, format.
 static PANEL: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
