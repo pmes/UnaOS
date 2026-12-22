@@ -74,8 +74,9 @@ pub const USER_CODE_SEL: u16 = 0x23;
 /// more cores.
 pub const MAX_CPUS: usize = 8;
 
-/// Per-CPU NMI / #DB / #MC IST stack size (leaf, GS-free handlers): 8 KiB usable.
-pub const IST_STACK_SIZE: usize = 4096 * 2;
+/// Per-CPU NMI / #DB / #MC IST stack size: 32 KiB usable (F17, SR10446). A fatal #DB or #MC runs the panic path on it: 8,040 bytes
+/// deep for #MC as read from the image, with the calls through pointers not counted, so the 8 KiB it had held 152 bytes spare.
+pub const IST_STACK_SIZE: usize = 4096 * 8;
 /// STACKGUARD2 (B403): the #DF IST is 32 KiB usable. A task overflow leaves it within ~200 bytes
 /// (`stackguard::on_kernel_fault` moves RSP to the dead task's slab); a FATAL #DF runs the panic path
 /// (panic_screen + fbcon + ftdi + the formatter) on it, which today fits the 32 KiB render task.
@@ -120,7 +121,7 @@ static mut CPUS: [PerCpu; MAX_CPUS] = [const { PerCpu::new() }; MAX_CPUS];
 
 /// Per-CPU IST stacks: `NUM_IST` per CPU (kept out of `PerCpu` so that struct stays small).
 /// Index 0 = double fault, index 1 = NMI (see `DOUBLE_FAULT_IST_INDEX` / `NMI_IST_INDEX`).
-/// 8 KiB × NUM_IST × MAX_CPUS in `.bss`.
+/// `IST_STACK_SIZE` × NUM_IST × MAX_CPUS in `.bss`.
 /// STACKGUARD2: slot 0 (#DF) lives in `DF_STACKS`; `IST_STACKS[cpu][k]` holds slot k (1..=3; [0] unused).
 static mut IST_STACKS: [[IstStack<IST_STACK_SIZE>; NUM_IST]; MAX_CPUS] =
     [const { [const { IstStack { guard: [0; IST_GUARD], stack: [0; IST_STACK_SIZE] } }; NUM_IST] }; MAX_CPUS];

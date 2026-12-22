@@ -241,6 +241,10 @@ extern "C" fn overflow_exit() -> ! {
         // TRAVERSED guard and panic the machine this path exists to keep.
         super::sched::stack_repaint_absorber(cpu);
     }
+    #[cfg(feature = "wc")]
+    if crate::video::panicscreen::under_way() {
+        crate::video::panicscreen::finish_out_of_stack(); // F17 (SR10446): a panic was under way here; its promised restart comes
+    }
     super::sched::exit()
 }
 

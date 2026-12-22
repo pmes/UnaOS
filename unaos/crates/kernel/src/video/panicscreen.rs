@@ -243,7 +243,7 @@ pub fn finish() -> ! {
     if nested {
         serial_println!("[panic] log not written reason=nested (a fault inside the panic path)");
     } else {
-        write_log();
+        on_log_stack(write_log_entry);
     }
     if HOLD {
         serial_println!("[panic] held (UNAOS_PANIC_HOLD) — the machine waits for the power button");
@@ -284,6 +284,47 @@ fn heap_free(hz: u64) -> bool {
         core::hint::spin_loop();
     }
     true
+}
+
+/// F17 (SR10446): the log is written on a stack of its own. The panicking task may have little of its own left, and a hit on
+/// its guard page would end the task, with it the restart. Only the first panic comes here ([`FINISHING`]), so one is enough.
+const LOG_STACK_SIZE: usize = 64 * 1024;
+#[repr(C, align(4096))]
+struct LogStack(core::cell::UnsafeCell<[u8; LOG_STACK_SIZE]>);
+// SAFETY: used by the one core that won FINISHING.
+unsafe impl Sync for LogStack {}
+static LOG_STACK: LogStack = LogStack(core::cell::UnsafeCell::new([0; LOG_STACK_SIZE]));
+
+extern "C" fn write_log_entry() {
+    write_log();
+}
+
+fn on_log_stack(f: extern "C" fn()) {
+    let top = LOG_STACK.0.get() as u64 + LOG_STACK_SIZE as u64;
+    // SAFETY: `top` is 16-aligned and the end of a mapped buffer nobody else uses; r12 is preserved by the call and holds
+    // the old stack pointer, which is put back before anything else runs on the old stack.
+    unsafe {
+        core::arch::asm!(
+            "xchg rsp, r12",
+            "call {f}",
+            "mov rsp, r12",
+            f = in(reg) f,
+            inout("r12") top => _,
+            clobber_abi("C"),
+        );
+    }
+}
+
+/// Is this core inside its fatal path (from the panic's first statement on)?
+pub fn under_way() -> bool {
+    ENTRIES.load(Ordering::Acquire) > 0 && (!sealed() || PANIC_CPU.load(Ordering::Relaxed) == this_cpu())
+}
+
+/// The panicking task ran out of stack inside its own panic (`stackguard::overflow_exit`, on that task's emptied slab): no log,
+/// the countdown and the restart.
+pub fn finish_out_of_stack() -> ! {
+    FINISHING.store(true, Ordering::Release);
+    finish()
 }
 
 fn write_log() {
