@@ -909,27 +909,24 @@ fn do_info() {
 
 // ── keyboard ────────────────────────────────────────────────────────────────────────────────────
 
-/// QUARRYPRINCIPAL C1 (SR10298): who an attribute edit is made as; `None` with accounts and nobody logged in.
+/// `tests glassauth` (test images only): who an attribute edit is made as.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub(crate) fn attr_editor() -> Option<String> {
-    #[cfg(feature = "login")]
-    return crate::fs::pathauth::session_principal();
-    #[cfg(not(feature = "login"))]
-    Some(String::from(P))
+    crate::fs::pathauth::Actor::person().ok().map(|a| String::from(a.who()))
 }
 
 fn commit_edit() {
     let Some(e) = EDIT.lock().take() else { return };
     match e.target {
         Target::Attr(path, key, int) => {
-            // QUARRYPRINCIPAL C1 (SR10298): as the person's full principal. The bare name went to the volume before, and
-            // an account named `kernel` wrote with the kernel's authority. A build with no accounts keeps `P`.
-            let Some(who) = attr_editor() else {
-                say(String::from("The attribute wasn't changed: no one is logged in."));
-                return;
+            // QUARRYPRINCIPAL C1, C3 (SR10298): as the person's full principal. The bare name went to the volume before,
+            // and an account named `kernel` wrote with the kernel's authority.
+            let r = match crate::fs::pathauth::Actor::person() {
+                Ok(a) => super::attrcols::commit(&a, &path, &key, &e.buf, int),
+                Err(w) => Err(String::from(w.clause())),
             };
-            let r = super::attrcols::commit(&path, &key, &e.buf, int, &who);
             if let Err(why) = r {
-                say(alloc::format!("{} not changed ({})", key, why));
+                say(alloc::format!("The attribute wasn't changed: {}.", why));
             }
         }
         Target::Rename(src) => {

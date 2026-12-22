@@ -1032,6 +1032,45 @@ impl Actor {
         Ok(crate::fs::assoc::opener_for_in(&self.mt, path, mime))
     }
 
+    /// What the registry calls a type (no path).
+    pub fn type_name(&self, mime: &str) -> alloc::string::String {
+        crate::fs::assoc::name_of_in(&self.mt, mime)
+    }
+
+    /// APPRES's first sight of a program the principal may read.
+    pub fn sight(&self, path: &str) {
+        if self.is_kernel() || self.stat(path).is_ok() {
+            let _ = crate::fs::appres::sight_in(&self.mt, path);
+        }
+    }
+
+    /// The folder's chosen attribute columns.
+    pub fn view_of(&self, dir: &str) -> Vec<alloc::string::String> {
+        if self.is_kernel() || self.stat(dir).is_ok() { crate::fs::attrfacts::view_of(&self.mt, dir) } else { Vec::new() }
+    }
+
+    /// Remember them: the machine's own bookkeeping, for a folder the principal may write.
+    pub fn save_view(&self, dir: &str, cols: &[alloc::string::String]) -> Result<(), VfsError> {
+        if !self.is_kernel() && !self.may_write(dir) {
+            return Err(VfsError::Denied);
+        }
+        crate::fs::attrfacts::save_view(&self.mt, dir, cols)
+    }
+
+    /// Read a file's facts into its attributes: the machine's own bookkeeping, for a file the principal may write.
+    pub fn refresh_facts(&self, path: &str, force: bool) -> crate::fs::attrfacts::Refresh {
+        if !self.is_kernel() && !self.may_write(path) {
+            return crate::fs::attrfacts::Refresh::NoAttrs;
+        }
+        crate::fs::attrfacts::refresh_in(&self.mt, path, force)
+    }
+
+    /// A person's edit of one attribute, with its change time, in one transaction.
+    pub fn edit_attr(&self, path: &str, key: &str, v: crate::fs::vfs::AttrValue) -> Result<(), VfsError> {
+        self.live(path)?;
+        crate::fs::attrfacts::edit_in(&self.mt, path, key, v, &self.who).map_err(|e| self.hide(path, e))
+    }
+
     // ── words ──
 
     /// Why `e` refused `path`, as a clause a person reads.

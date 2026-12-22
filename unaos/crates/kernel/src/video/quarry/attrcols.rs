@@ -24,7 +24,8 @@
 use super::columns::{Cols, RowMeta};
 use super::*;
 use crate::fs::attrfacts as af;
-use crate::fs::vfs::{AttrValue, MountTable, KERNEL_PRINCIPAL};
+use crate::fs::pathauth::Actor;
+use crate::fs::vfs::AttrValue;
 use alloc::collections::VecDeque;
 use core::cmp::Ordering as CmpOrd;
 use core::sync::atomic::AtomicBool;
@@ -174,10 +175,10 @@ pub fn sort_rows_by(list: &mut Vec<DirEnt>, meta: &mut Vec<RowMeta>, i: usize, d
 }
 
 /// Read the rows' attributes (bounded): the folder's key set, and each row's cells for `keys`.
-pub(super) fn scan(mt: &MountTable, dir: &str, list: &[DirEnt], keys: &[String], meta: &mut [RowMeta]) -> Vec<(String, &'static str)> {
+pub(super) fn scan(mt: &Actor, dir: &str, list: &[DirEnt], keys: &[String], meta: &mut [RowMeta]) -> Vec<(String, &'static str)> {
     let mut avail: Vec<(String, &'static str)> = Vec::new();
     for (n, e) in list.iter().enumerate().take(SCAN_CAP) {
-        let attrs = mt.list_attrs(&join(dir, &e.name), KERNEL_PRINCIPAL).unwrap_or_default();
+        let attrs = mt.list_attrs(&join(dir, &e.name)).unwrap_or_default();
         for (k, v) in attrs.iter() {
             if !af::is_internal(k) && !avail.iter().any(|(a, _)| a == k) {
                 avail.push((k.clone(), v.type_name()));
@@ -195,9 +196,9 @@ pub(super) fn scan(mt: &MountTable, dir: &str, list: &[DirEnt], keys: &[String],
 /// a new folder loads its `una:view` (read before `ATTRS` is taken) and queues its files' facts; every listing starts
 /// its key set afresh (the pass merges each bite's keys, [`merge_avail`]). Nothing on a volume without attributes
 /// (`attrs` = false). Returns the folder's chosen columns, for the cells.
-pub fn begin(mt: &MountTable, cwd: &str, attrs: bool, list: &[DirEnt]) -> Vec<String> {
+pub fn begin(mt: &Actor, cwd: &str, attrs: bool, list: &[DirEnt]) -> Vec<String> {
     let fresh = ATTRS.lock().dir != cwd;
-    let view = if fresh && attrs { Some(af::view_of(mt, cwd)) } else { None };
+    let view = if fresh && attrs { Some(mt.view_of(cwd)) } else { None };
     let mut st = ATTRS.lock();
     if fresh {
         st.dir = String::from(cwd);
@@ -258,10 +259,10 @@ pub fn service() {
     if batch.is_empty() {
         return;
     }
-    let mt = crate::shell::vfs_mount_table();
+    let Ok(mt) = Actor::person() else { return }; // QUARRYPRINCIPAL C3 (SR10298): nobody at the glass
     let mut wrote = 0u32;
     for p in batch.iter() {
-        if let af::Refresh::Wrote(n) = af::refresh_in(&mt, p, false) {
+        if let af::Refresh::Wrote(n) = mt.refresh_facts(p, false) {
             wrote += 1;
             serial_println!("[attrfacts] path={} facts={} (ATTRCOLUMNS)", p, n);
         }
@@ -447,7 +448,7 @@ pub fn toggle(key: &str, add: bool) {
         st.sort = None;
         (st.dir.clone(), st.keys.clone())
     };
-    let r = af::save_view(&crate::shell::vfs_mount_table(), &dir, &keys);
+    let r = Actor::person().map_err(crate::fs::vfs::VfsError::from).and_then(|a| a.save_view(&dir, &keys));
     serial_println!(
         "[attrcols] {} col={} dir={} cols={} view_saved={}",
         if add { "add" } else { "remove" },
@@ -489,14 +490,14 @@ pub(super) fn press_cell(m: &Model, sx: usize, i: usize) -> bool {
     true
 }
 
-/// The edit field's Return: parse, write (ONE transaction with the change time, as `principal`), re-read.
-pub fn commit(path: &str, key: &str, buf: &str, int: bool, principal: &str) -> Result<(), String> {
+/// The edit field's Return: parse, write (ONE transaction with the change time, as `a`), re-read.
+pub fn commit(a: &Actor, path: &str, key: &str, buf: &str, int: bool) -> Result<(), String> {
     let v = if int {
         AttrValue::Int(buf.trim().parse::<i64>().map_err(|_| String::from("not-a-number"))?)
     } else {
         AttrValue::Str(String::from(buf.trim()))
     };
-    let r = af::edit_in(&crate::shell::vfs_mount_table(), path, key, v, principal).map_err(|e| alloc::format!("{:?}", e));
+    let r = a.edit_attr(path, key, v).map_err(|e| String::from(a.why(path, &e)));
     serial_println!("[attrcols] edit path={} key={} ok={} reason={}", path, key, r.is_ok() as u8, r.as_ref().err().map(|s| s.as_str()).unwrap_or("-"));
     relist();
     r
@@ -507,7 +508,7 @@ pub fn commit(path: &str, key: &str, buf: &str, int: bool, principal: &str) -> R
 /// Over `dir` (test-f): the folder offers `media:duration_ms` and `doc:title`; both columns fill from the
 /// attributes, fit the logical bench panel after the standard ones, and the duration sort is ascending.
 /// Returns the columns that rendered values. Leaves the live view untouched.
-pub fn selftest_columns(mt: &MountTable, dir: &str) -> Result<usize, String> {
+pub fn selftest_columns(mt: &Actor, dir: &str) -> Result<usize, String> {
     let list: Vec<DirEnt> = mt.read_dir(dir).map_err(|e| alloc::format!("read_dir {:?}", e))?.into_iter().filter(|e| e.name != "." && e.name != "..").collect();
     let keys = [String::from(af::DURATION), String::from(af::TITLE)];
     let mut meta = super::columns::compute_meta(mt, dir, &list, &[]);

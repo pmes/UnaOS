@@ -60,6 +60,11 @@ pub fn trash_dir() -> String {
     trash_core::trash_dir(&home_base())
 }
 
+/// Is `cwd` the session's Trash folder, by any of its spellings? A question about names (QUARRYPRINCIPAL C3, SR10298).
+pub fn is_trash(cwd: &str) -> bool {
+    trash_core::is_trash_folder(&Mt(crate::shell::vfs_mount_table()), cwd, &home_base())
+}
+
 fn index_path() -> String {
     trash_core::join(&trash_dir(), INDEX)
 }

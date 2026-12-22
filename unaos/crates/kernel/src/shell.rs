@@ -1889,13 +1889,20 @@ fn parse_wallclock(args: &[&str]) -> Option<crate::clock::WallTime> {
 /// volumes report failures in one vocabulary instead of three.
 #[allow(clippy::type_complexity)]
 pub(crate) fn vfs_ls_collect(path: &str) -> Result<(bool, Vec<crate::fs::vfs::DirEnt>), String> {
-    use crate::fs::vfs::{DirEnt, NodeKind};
+    vfs_ls_collect_as(&crate::fs::pathauth::Actor::kernel(), path).map_err(|e| e.1)
+}
+
+/// QUARRYPRINCIPAL C3 (SR10298): [`vfs_ls_collect`] as `a`: a folder it may not read is refused, and a name in it that it
+/// may not read is not listed. The error carries the VFS's own word beside the text (`None`: the volume is not mounted).
+#[allow(clippy::type_complexity)]
+pub(crate) fn vfs_ls_collect_as(a: &crate::fs::pathauth::Actor, path: &str) -> Result<(bool, Vec<crate::fs::vfs::DirEnt>), (Option<crate::fs::vfs::VfsError>, String)> {
+    use crate::fs::vfs::{DirEnt, NodeKind, VfsError};
     let mt = vfs_mount_table(); let orig = path; let ra = crate::fs::rootdisk::unalias(&mt, path); let path: &str = ra.as_deref().unwrap_or(path); // ROOTDISK (B390, R94): `/volumes/UnaOS/…` lists as `/…` (one directory, two paths)
     // VFS-4: a path naming a reserved volume that is not currently bound reports the VOLUME as
     // missing, not a bare -ENOENT off the native root. `ls` shares the guard the mutating `mount`
     // verb has had since VFS-4 rather than re-deriving it.
     if let Some(vol) = unmounted_reserved_volume(&mt.prefixes(), path) {
-        return Err(alloc::format!("volume {} not mounted (-ENODEV)", vol));
+        return Err((None, alloc::format!("volume {} not mounted (-ENODEV)", vol)));
     }
     // HOMESOIL (orin 22): the CHILD NAMES `path` gets purely from the mount table — the first
     // component of every mount prefix that lives strictly below it. `/boot` and `/volumes` when
@@ -1924,15 +1931,17 @@ pub(crate) fn vfs_ls_collect(path: &str) -> Result<(bool, Vec<crate::fs::vfs::Di
         }
     }
 
-    let st = match mt.stat(path) {
+    let st = match a.stat(path) {
         Ok(st) => st,
         // HOMESOIL: `/volumes` is an ANCESTOR of mount points and not a mount itself, so no backend
         // can stat it — and answering `-ENOENT` for a directory whose children are mounted and
         // browsable would be a lie. A path that no backend has but that at least one mount hangs
         // under lists exactly those mounts, and nothing else.
         Err(e) => {
-            if synth.is_empty() {
-                return Err(alloc::format!("{}: {}", path, vfs_err(e)));
+            // QUARRYPRINCIPAL C3: only a name no backend HAS is an ancestor of mounts; a refusal stays a refusal.
+            if synth.is_empty() || !(a.is_kernel() || matches!(e, VfsError::NoSuchPath | VfsError::NoSuchVolume)) {
+                let s = alloc::format!("{}: {}", path, vfs_err(e.clone()));
+                return Err((Some(e), s));
             }
             let mut rows: Vec<DirEnt> = synth
                 .iter()
@@ -1956,9 +1965,10 @@ pub(crate) fn vfs_ls_collect(path: &str) -> Result<(bool, Vec<crate::fs::vfs::Di
             mtime: None,
         }]));
     }
-    let mut rows = mt
-        .read_dir(path)
-        .map_err(|e| alloc::format!("{}: {}", path, vfs_err(e)))?;
+    let mut rows = a.read_dir(path).map_err(|e| {
+        let s = alloc::format!("{}: {}", path, vfs_err(e.clone()));
+        (Some(e), s)
+    })?;
     for name in synth.iter() {
         if !rows.iter().any(|r| &r.name == name) {
             rows.push(DirEnt {

@@ -568,7 +568,16 @@ static PAINTS: AtomicUsize = AtomicUsize::new(0);
 fn collect(path: &str) -> Result<(bool, Vec<DirEnt>), String> {
     columns::io_note(); // QUARRYIO (B660): every directory read Quarry makes passes here — the witness counts where it ran
     // VOLUMES (B366) M2: Peter's layout — the boot partition under Volumes only, and only its EFI tree.
-    crate::shell::vfs_ls_collect(path).map(|(d, rows)| (d, if d { crate::fs::volumes::view(path, rows, crate::fs::volumes::boot_alias_bound()) } else { rows }))
+    // QUARRYPRINCIPAL C3 (SR10298): as the person at the glass. A name in a folder that they may not read is not shown; a
+    // folder they may not read says so.
+    let shown = |why: &str| alloc::format!("You can't see what's in \"{}\": {}.", leaf(path), why);
+    let a = crate::fs::pathauth::Actor::person().map_err(|w| shown(w.clause()))?;
+    crate::shell::vfs_ls_collect_as(&a, path)
+        .map(|(d, rows)| (d, if d { crate::fs::volumes::view(path, rows, crate::fs::volumes::boot_alias_bound()) } else { rows }))
+        .map_err(|(e, s)| match e {
+            Some(e @ crate::fs::vfs::VfsError::Denied) => shown(a.why(path, &e)),
+            _ => s,
+        })
 }
 
 /// Every mount prefix, sorted. NOT the tree's roots — see [`root_prefixes`], which is the fix for
@@ -636,7 +645,8 @@ fn mount_prefixes() -> Vec<String> {
 /// reads the same sum, which is strictly MORE invalidation than it had: a stick published on the
 /// rMBP clears Quarry's listing cache, as it always did on the Pi.
 fn volume_gen() -> u64 {
-    crate::drivers::block::usb_publish_gen().wrapping_add(crate::fs::ns_gen())
+    // QUARRYPRINCIPAL C3 (SR10298): plus the login generation: a listing kept from one person is never shown to the next.
+    crate::drivers::block::usb_publish_gen().wrapping_add(crate::fs::ns_gen()).wrapping_add(crate::fs::pathauth::session_gen() as u64)
 }
 
 // ── The duplicate-root rule (pure) ──────────────────────────────────────────────────────────────
@@ -986,7 +996,7 @@ impl Model {
             self.cache.clear();
             self.cache_gen = now_gen;
         }
-        if let Some(e) = self.cache.iter().find(|e| e.path == path) {
+        if let Some(e) = self.cache.iter().find(|e| e.path == path) { // QUARRYPRINCIPAL C3: one login's rows ([`volume_gen`] counts the login generation)
             self.hits += 1;
             return match &e.err { Some(x) => Err(x.clone()), None => Ok((e.is_dir, e.rows.clone())) }; // RELISTREAD (B853): a negative entry answers its error with no read
         }
