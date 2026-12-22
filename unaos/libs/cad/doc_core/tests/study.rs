@@ -311,12 +311,13 @@ fn a_mesh_refusal_names_the_bodys_entity_by_its_word() {
     );
     let lim = doc_core::Limits::new(50_000_000, 1 << 34);
     let mut shown = String::new();
-    // A 20 x 10 box extruded 25 degrees off the vertical: every face corner 65 degrees or more (at the 60 limit or
-    // over), its cap-to-side edges 65 degrees (under 90).
+    // A 20 x 10 box extruded 35 degrees off the vertical: every face corner 55 degrees or more (over the 36 limit),
+    // its cap-to-side edges 55 degrees (under 60). VOLMESH-SHARP-KEYWAY (SR1570): was 25 degrees (65, under 90), which
+    // the general road now takes.
     let leaning = format!(
         "{HEAD}{}extrude part sketch=s5 outer=s5l1 dir=[{} 0 1] length=10\n{}{study}",
         rect("s5", 0.0, 0.0, 0.0, 20.0, 10.0),
-        (25.0f64).to_radians().tan(),
+        (35.0f64).to_radians().tan(),
         notch(5.0, 8.0, -1.0, 12.0, 3.0, 3.0)
     );
     for text in [prism, leaning] {
@@ -332,8 +333,8 @@ fn a_mesh_refusal_names_the_bodys_entity_by_its_word() {
     assert_eq!(shown, PIN_MESH);
 }
 
-const PIN_MESH: &str = r#"study t1 (line 21) did not mesh: SharpFaceCorner: the face [operand 0 [extrude cap_start 0 0]] has a 26.57 degree corner at the vertex [vertex [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l1]] [operand 0 [swept extrude s5l2]]], under 60
-study t1 (line 23) did not mesh: SharpEdge: the faces at the edge [edge [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l4]]] meet at 65.00 degrees, under 90
+const PIN_MESH: &str = r#"study t1 (line 21) did not mesh: SharpFaceCorner: the face [operand 0 [extrude cap_start 0 0]] has a 26.57 degree corner at the vertex [vertex [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l1]] [operand 0 [swept extrude s5l2]]]; the general mesher takes face corners of at least 36 degrees
+study t1 (line 23) did not mesh: SharpEdge: the faces at the edge [edge [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l4]]] meet at 55.00 degrees; the general mesher takes edges of at least 60 degrees
 "#;
 
 const PIN_READ: &str = r#"line 13, column 16: SecondMaterial: body plate already has its material from m1; a body has one material (edit m1 instead)

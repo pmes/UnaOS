@@ -1,0 +1,6 @@
+wedge 90: valid Ok(()), 6 faces
+wedge 90 h 5 q None grade 1.6: OK 0.2s | 2430 T10, rounds 3, dihedral 10.12..164.30, reconcile 4 | 1:tiling(0.0s) 2:sliver(0.1s) 3:inverted(0.1s) | log tilingx4@2.564 sliverx1@2.565
+  stats: surface nodes 375 interior points 204 quality inserted 19 relocated 0 bad 18 -> 0 peeled 0 untangled 0
+  elements under 6 / 9 / 10 degrees: 0 / 0 / 0
+  10.122 deg at (10.643,16.126,1.875): (10.945,17.143,0.000)[plane0] (12.500,17.500,2.500)[interior] (10.000,15.000,5.000)[interior] (9.126,14.862,0.000)[plane0]
+  10.401 deg at (27.395,2.500,11.386): (29.648,0.000,13.365)[plane2] (24.933,0.000,12.178)[plane2] (25.000,5.000,10.000)[interior] (30.000,5.000,10.000)[interior]

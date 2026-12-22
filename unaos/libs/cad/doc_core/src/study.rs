@@ -513,12 +513,12 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *edge, "edge")
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
-            "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees, under {}",
+            "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees",
             s.id, s.line, word_of(s, *edge, "edge"), volmesh_core::MIN_EDGE_DIHEDRAL_DEG
         ),
         MeshRefusal::SharpFaceCorner { face, vertex, degrees } => alloc::format!(
-            "study {} (line {}) did not mesh: SharpFaceCorner: {} has a {degrees:.2} degree corner at {}, under {}",
-            s.id, s.line, word_of(s, *face, "face"), word_of(s, *vertex, "vertex"), volmesh_core::MIN_CORNER_DEG
+            "study {} (line {}) did not mesh: SharpFaceCorner: {} has a {degrees:.2} degree corner at {}; the general mesher takes face corners of at least {} degrees",
+            s.id, s.line, word_of(s, *face, "face"), word_of(s, *vertex, "vertex"), volmesh_core::MIN_GENERAL_CORNER_DEG
         ),
         MeshRefusal::NotSwept { id, op } => alloc::format!(
             "study {} (line {}) did not mesh: NotSwept: the body holds {}, which the {op:?} did not make",

@@ -1,0 +1,2 @@
+part-way flat 35: valid Ok(()), 8 faces
+part-way flat 35 h 5 q None grade 1.6: REFUSED 0.1s | Undecidable: an exact predicate could not decide a configuration | 1:surface-refused(0.0s)

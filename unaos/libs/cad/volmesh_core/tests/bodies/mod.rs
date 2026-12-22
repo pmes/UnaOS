@@ -271,3 +271,38 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
     let volume_rel = ((st.volume - st.body_volume) / st.body_volume).abs();
     Report { jac_min, flat_area_worst: flat_worst, curved_area_worst: curved_worst, volume_rel, edges_checked: b.edges.len() }
 }
+
+/// VOLMESH-SHARP-KEYWAY (SR1570): a closed polygon profile, counter-clockwise.
+pub fn poly(p: &[(f64, f64)]) -> Profile {
+    let n = p.len();
+    let edges = (0..n)
+        .map(|i| PEdge::Line { from: Vec2::new(p[i].0, p[i].1), to: Vec2::new(p[(i + 1) % n].0, p[(i + 1) % n].1), src: EntityId(i as u32) })
+        .collect();
+    let area = (0..n).map(|i| 0.5 * (p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1)).sum();
+    Profile { outer: PLoop { edges, area }, holes: vec![] }
+}
+
+/// VOLMESH-SHARP-KEYWAY (SR1570): a prism 20 long whose sweep edge at the origin meets at `deg` (its profile
+/// (0, 0), (40, 0), (40, 20), (20 / tan deg, 20)); V = 20 x 20 (80 - 20 / tan deg) / 2.
+pub fn wedge(deg: f64) -> Brep {
+    let d = deg.to_radians();
+    extrude(&poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0 / d.tan(), 20.0)]), 0.0, 20.0)
+}
+
+/// VOLMESH-SHARP-KEYWAY (SR1570): a keyway flat's end wall in planes: the block 40 x 20 x 20 less, for x 20 .. 40, the
+/// prism under the chord from (y 20 - b, z 20) to (y 20, z 10), b = 10 tan deg: the end wall at x 20 a right triangle
+/// whose corner at the side face y 20 is `deg`; V = 16000 - 1000 tan deg.
+pub fn part_flat(deg: f64) -> Brep {
+    let d = deg.to_radians();
+    let (a, b) = (10.0, 10.0 * d.tan());
+    let (cy, cz) = (20.0 - b, 20.0);
+    // The cutter's profile in (y, z), the chord extended 1 past the block both ways, closed outside it.
+    let p = [(cy - d.tan(), 21.0), (cy, cz), (20.0, 20.0 - a), (21.0, 20.0 - a - 1.0 / d.tan()), (21.0, 21.0)];
+    let mut q = p.to_vec();
+    if poly(&q).outer.area < 0.0 {
+        q.reverse();
+    }
+    let yz = Frame { o: Vec3::new(20.0, 0.0, 0.0), x: Vec3::Y, y: Vec3::Z, z: Vec3::X };
+    let cut = brep_core::extrude(&poly(&q), &yz, Vec3::X, 21.0, T).unwrap();
+    brep_core::difference(&boxb(0.0, 0.0, 0.0, 40.0, 20.0, 20.0), &cut, T).unwrap()
+}

@@ -306,7 +306,8 @@ fn spheres_and_sharp_rims_are_refused_by_name() {
         println!("{name}: {e}");
         assert!(e.to_string().contains("cone and torus patches clear of the axis"));
     }
-    let cone = brep_core::primitives::cone(5.0, 3.0, 10.0, T).unwrap();
+    // VOLMESH-SHARP-KEYWAY (SR1570): r 5 to 3 over 10 (rim 78.69) is taken now; over 1 its rim is 26.57, under 60.
+    let cone = brep_core::primitives::cone(5.0, 3.0, 1.0, T).unwrap();
     let r = mesh_general(&cone, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &q(2), T);
     println!("cone frustum: {r:?}");
     assert!(matches!(r, Err(Refusal::SharpEdge { .. })));

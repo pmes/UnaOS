@@ -7,7 +7,7 @@
 //!    refused: every node of it lies on one sphere, so a face triangle is a Delaunay face only if it is Delaunay ON the
 //!    sphere, which no unrolled domain gives), every edge a line or a circle, every
 //!    edge's two faces meeting at an angle between their half-planes of at least `MIN_EDGE_DIHEDRAL_DEG`, every face
-//!    corner at least `MIN_CORNER_DEG`; each refused by name, naming the brep entity.
+//!    corner at least `MIN_GENERAL_CORNER_DEG` (SR1570); each refused by name, naming the brep entity.
 //! 2. The 3D size field `Field3`: the far field, per-face sizes by brep Name, the curvature rule on every cylinder face
 //!    and circle edge, the restart point sources general.rs adds; h(x) = min(h_far, min over sources (h_s + (grade - 1)
 //!    d(x, source))), d to a face max(its surface distance, its box distance) (never coarser than asked).
@@ -26,7 +26,7 @@
 use crate::cdt;
 use crate::profile::{Curve as C2, Loops, Piece, Pieces, Seg};
 use crate::size;
-use crate::{Entity, MAX_ARC_STEP, MAX_PATCH_RHO_RATIO, MAX_RECONCILE, MIN_CORNER_DEG, MIN_EDGE_DIHEDRAL_DEG, Refusal, SizeField, Tri2};
+use crate::{Entity, MAX_ARC_STEP, MAX_PATCH_RHO_RATIO, MAX_RECONCILE, MIN_EDGE_DIHEDRAL_DEG, MIN_GENERAL_CORNER_DEG, Refusal, SizeField, Tri2};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -629,11 +629,11 @@ pub(crate) fn sharpest_corner(fd: &FaceDom) -> Option<(f64, u32, u32)> {
     best
 }
 
-/// The face corner check (MIN_CORNER_DEG), naming the face and the brep vertex.
+/// The face corner check (MIN_GENERAL_CORNER_DEG, SR1570), naming the face and the brep vertex.
 pub(crate) fn check_corners(b: &Brep, doms: &[FaceDom]) -> Result<(), Refusal> {
     for (fi, fd) in doms.iter().enumerate() {
         if let Some((deg, li, si)) = sharpest_corner(fd) {
-            if deg < MIN_CORNER_DEG {
+            if deg < MIN_GENERAL_CORNER_DEG {
                 let lp = b.face_loops(fi as u32).nth(li as usize).unwrap_or(0);
                 let ce = b.loops[lp as usize].coedges[si as usize];
                 let (v, _) = b.coedge_ends(ce);
