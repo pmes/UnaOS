@@ -484,3 +484,7 @@ closed, check again, ask for the authority again, one last write. Its rules and 
 It is reached by the shell's `homes` and by Settings > Users > Kept Folders, for a logged-in administrator only; no
 syscall reaches it. A new account made from a folder is a standard account; the old `settings` folder is kept beside it
 as `settings.old` (`SETTINGS.OLD`), because it holds login items, trusted programs and network permissions.
+
+Every choice leaves a dated line first, in a kernel-only file an administrator reads with `homes log`. A New Account whose
+last write fails takes the account away again, so the same thing can be asked again. A deleted account's native home that
+everyone could read is set aside before the account goes.
