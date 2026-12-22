@@ -400,10 +400,9 @@ fn image_text() -> (u64, u64) {
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 fn image_text() -> (u64, u64) {
     unsafe extern "C" {
-        static _start: u8;
         static __bss_start: u8;
     }
-    (&raw const _start as u64, &raw const __bss_start as u64)
+    (crate::fs::bootdisk::window_addr() as u64, &raw const __bss_start as u64)
 }
 
 /// Ring-0 samples whose walk found no interrupt boundary since the last `prof start`.
