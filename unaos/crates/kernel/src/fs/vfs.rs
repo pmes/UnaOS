@@ -1962,7 +1962,7 @@ fn native_parent(
     }
     let parent_id = fs
         .resolve_path(&parent_path)
-        .map_err(|_| VfsError::NoSuchPath)?;
+        .map_err(native_miss)?;
     Ok((parent_id, leaf))
 }
 
@@ -2105,7 +2105,7 @@ impl VfsBackend for NativeBackend {
                     // arc deleted — the filter moves here rather than disappearing.
                     e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System
                 })
-                .map(|e| { let ino = fs.read_inode(e.inode_id).ok(); DirEnt {
+                .map(|e| { let ino = fs.read_inode(e.inode_id).map_err(|_| serial_println!("[vfs] list {}: the record of {} could not be read; its size shows as 0", path, e.name)).ok(); DirEnt {
                     name: e.name,
                     kind: native_kind(e.kind),
                     // unafs holds size on the inode, not the directory entry, so the listing costs
@@ -2165,11 +2165,11 @@ impl VfsBackend for NativeBackend {
         // PATHAUTH3 (SR10257): one hold, one inode id — the id the ACL was asked about is the id whose bytes are read.
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             if !matches!(crate::fs::unafs::read_authz_at(fs, id, principal, Some(&path)), crate::fs::unafs::ReadAuthz::Permit) {
                 native_say_doubt(fs, id, principal, Some(&path)); return Err(VfsError::Denied);
             }
-            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            let ino = fs.read_inode(id).map_err(native_miss)?;
             let st = Stat { kind: native_kind(ino.kind), size: ino.size, id: Some(id), mtime: if ino.mtime == 0 { None } else { Some(ino.mtime) } };
             if st.kind == NodeKind::Dir || st.size > max_size || off >= st.size || len == 0 {
                 return Ok((st, Vec::new()));
@@ -2200,7 +2200,7 @@ impl VfsBackend for NativeBackend {
         // NATIVE WRITE POSTURE (VFS-2): per-object owner/grants ACL, WRITE right.
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?; if let pathauth_core::Want::Leave(_) = want { let eo = native_own_row(fs, id); let (pid, _) = native_parent(fs, rel)?; return native_write_authz(fs, pid, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel))); } // PATHAUTH3 C6: Leave asks the PARENT with the entry's own row
+            let id = fs.resolve_path(&path).map_err(native_miss)?; if let pathauth_core::Want::Leave(_) = want { let eo = native_own_row(fs, id); let (pid, _) = native_parent(fs, rel)?; return native_write_authz(fs, pid, principal, pathauth_core::Want::Leave(eo.as_deref()), Some(&native_parent_abs(rel))); } // PATHAUTH3 C6: Leave asks the PARENT with the entry's own row
             native_write_authz(fs, id, principal, want, Some(&path))
         })
         .map_err(unafs_err)?
@@ -2274,9 +2274,9 @@ impl VfsBackend for NativeBackend {
     fn replace_contents(&self, rel: &str, data: &[u8], principal: &str) -> Result<(), VfsError> {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
-            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            let ino = fs.read_inode(id).map_err(native_miss)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory);
             }
@@ -2288,9 +2288,9 @@ impl VfsBackend for NativeBackend {
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
-            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            let ino = fs.read_inode(id).map_err(native_miss)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory); // directory removal is a separate verb
             }
@@ -2313,7 +2313,7 @@ impl VfsBackend for NativeBackend {
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
         crate::fs::unafs::with_unafs_write(|fs| {
             let from = native_abs(from_rel);
-            let id = fs.resolve_path(&from).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&from).map_err(native_miss)?;
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&from))?;
             let (sparent, sleaf) = native_parent(fs, from_rel)?;
             let (dparent, dleaf) = native_parent(fs, to_rel)?;
@@ -2424,9 +2424,9 @@ impl VfsBackend for NativeBackend {
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
-            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            let ino = fs.read_inode(id).map_err(native_miss)?;
             if !matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::NotADirectory); // a file is `unlink`'s business
             }
@@ -2446,7 +2446,7 @@ impl VfsBackend for NativeBackend {
         attr_key_guard(key, principal)?; // ATTRSURF: dropping `owner` would make the object public — ACL rows are not attributes to a non-kernel caller
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             fs.remove_attribute(id, key)
                 .map_err(|_| VfsError::Backend("unafs-rmattr"))
@@ -2461,7 +2461,7 @@ impl VfsBackend for NativeBackend {
         value.check()?;
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             fs.set_attribute(id, key.to_string(), value.clone().into_native()) // `with_unafs` takes FnMut
                 .map_err(|_| VfsError::Backend("unafs-setattr"))
@@ -2481,7 +2481,7 @@ impl VfsBackend for NativeBackend {
         }
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(&path))?;
             fs.set_autocommit(false);
             let mut staged = true;
@@ -2518,7 +2518,7 @@ impl VfsBackend for NativeBackend {
         }
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_write(|fs| {
-            let dir = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let dir = fs.resolve_path(&path).map_err(native_miss)?;
             native_write_or_say(fs, dir, principal, pathauth_core::Want::Enter, Some(&path))?;
             let mut batch = Vec::with_capacity(files.len());
             for (name, attrs) in files.iter() {
@@ -5101,6 +5101,10 @@ fn busyread_body() {
     }
     let data: Vec<u8> = (0..3000u32).map(|i| (i.wrapping_mul(7) ^ 0x5A) as u8).collect();
     if let Err(e) = mt.put_file(p, &data, KERNEL_PRINCIPAL) {
+        if matches!(e, VfsError::Unsupported) {
+            serial_println!(":: BUSYREAD: target={} -> SKIP reason=root-takes-no-files ::", p);
+            return;
+        }
         serial_println!(":: BUSYREAD: target={} put={:?} -> FAIL ::", p, e);
         return;
     }
@@ -5462,6 +5466,11 @@ impl FatBackend {
 // file or volume (a long name, UnaFS, a `RemFat` stick, an old chain over the bound): today's path; any other `Kept` = the
 // old file is intact and the refusal is the answer (`Backend("busy")` -> -EAGAIN); `Unsure` = -EIO with one line.
 
+/// LNXZEROPAGE (SR10336): did the DISK not answer (busy, or its own error)? Such an error says nothing about the file.
+pub fn is_disk(e: &VfsError) -> bool {
+    matches!(e, VfsError::Backend("busy" | "io" | "gone" | "unafs-read" | "unafs-mount" | "unafs-damaged"))
+}
+
 /// BLKBUSY: apply the swap answer table to `a` for `path` (`tag` names the caller on the Unsure line). `None` = fall back to
 /// today's path. A `leaked` Replaced / Kept is said (`[blkbusy] swap leaked`, rate-capped) and counted; not a failure.
 pub fn swap_answer(a: &ReplaceAnswer, path: &str, tag: &str) -> Option<Result<(), VfsError>> {
@@ -5590,14 +5599,14 @@ pub fn native_obj_open(abs: &str, principal: &str, read: bool, write: bool, on_b
         if fs.has_staged() {
             return Err(VfsError::Backend("staged"));
         }
-        let id = fs.resolve_path(abs).map_err(|_| VfsError::NoSuchPath)?;
+        let id = fs.resolve_path(abs).map_err(native_miss)?;
         if read && !matches!(crate::fs::unafs::read_authz_at(fs, id, principal, Some(abs)), crate::fs::unafs::ReadAuthz::Permit) {
             native_say_doubt(fs, id, principal, Some(abs)); return Err(VfsError::Denied);
         }
         if write {
             native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, Some(abs))?;
         }
-        let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+        let ino = fs.read_inode(id).map_err(native_miss)?;
         on_bind(id);
         Ok((id, ino.size, matches!(native_kind(ino.kind), NodeKind::Dir)))
     })

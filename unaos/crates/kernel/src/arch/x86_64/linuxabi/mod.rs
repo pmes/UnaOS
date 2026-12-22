@@ -55,6 +55,7 @@ pub mod ldso; // SELFBUILD6 (B360): PT_INTERP programs through the shared loader
 #[cfg(feature = "unafs")]
 pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
+pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
 use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
@@ -371,9 +372,8 @@ impl AddrSpace {
 
     /// LINUXABI2 execve: drop every user mapping but KEEP this PML4 (the task's `user_cr3` must stay valid). The kernel half
     /// is restored from the kernel's PML4, the TLB is flushed (caller is running on this space), THEN the old tables/frames are freed.
-    /// SELFBUILD3: MAP_SHARED pages are written back first; the VMA list is emptied.
+    /// The VMA list is emptied. The caller has written the MAP_SHARED pages back (`vm::AddrSpace::writeback`).
     pub fn reset(&mut self) {
-        self.writeback_all();
         unsafe {
             let k = (memory::kernel_cr3() & ADDR) as *const u64;
             let p = self.pml4 as *mut u64;
@@ -398,9 +398,8 @@ impl AddrSpace {
     }
 
     /// Free every frame and table. Call only when no core can be running on `pml4`.
-    /// SELFBUILD3: MAP_SHARED pages are written back first (process exit).
+    /// The caller of a process's end has written the MAP_SHARED pages back first (`proc::gc`, `run_inner`).
     pub fn free_frames(&mut self) {
-        self.writeback_all();
         self.vm.vmas.clear();
         let m = self.m.get_mut();
         for f in core::mem::take(&mut m.frames) {
@@ -555,6 +554,17 @@ pub fn is_linux_task() -> bool {
     ACTIVE.load(Ordering::Acquire) && crate::arch::sched::current_name() == Some(TASK_NAME)
 }
 
+/// LNXZEROPAGE (SR10336): when did the calling syscall first find the disk busy? `now` if this is the first time; `None`
+/// outside a Linux program. A megabyte written in 256 pieces waits [`crate::fs::diskwait::BOUND_MS`] in all, not per piece.
+pub fn wait_clock(now: u64) -> Option<u64> {
+    if !is_linux_task() {
+        return None;
+    }
+    let t = &proc::cur_info()?.wait_t0;
+    let _ = t.compare_exchange(0, now.max(1), Ordering::AcqRel, Ordering::Acquire);
+    Some(t.load(Ordering::Acquire))
+}
+
 /// Called from `record_ring3_kill` when a Linux task faults.
 pub fn note_fault(vec: u8, err: u64, cr2: u64) {
     if let Some(i) = proc::cur_info() {
@@ -590,7 +600,13 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         let rc = {
             let mut p = fd::lk(&lp);
             thread::sleep_in(&me, &mut p);
-            let r = sys::handle(&mut p, &info, ktop, nr, args);
+            p.asp.vm.disk.set(0);
+            info.wait_t0.store(0, Ordering::Release);
+            let r = match (sys::handle(&mut p, &info, ktop, nr, args), p.asp.vm.disk.get()) {
+                (-14, d) if d != 0 => d, // LNXZEROPAGE (SR10336): the address is good; the disk did not give its page
+                (r, _) => r,
+            };
+            info.wait_t0.store(0, Ordering::Release);
             thread::sleep_out(&me, &mut p);
             r
         };
@@ -789,7 +805,14 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             return Err(alloc::format!("{}: {} ({})", dynfull, if e == -13 { "refused" } else if e == -2 { "no such file or not readable" } else { "read failed" }, match e { -13 => "-EACCES", -2 => "-ENOENT", _ => "-EIO" }));
         }
     };
-    let (full, plan) = if ldso::wants(&pin) {
+    let dynamic = match ldso::wants(&pin) {
+        Ok(d) => d,
+        Err(e) => {
+            asp.free_frames();
+            return Err(alloc::format!("{}: read failed ({})", dynfull, if e == -11 { "-EAGAIN" } else { "-EIO" }));
+        }
+    };
+    let (full, plan) = if dynamic {
         match ldso::load(&mut asp, &pin, &principal) {
             Ok(plan) => (dynfull, plan),
             Err(e) => {
@@ -931,12 +954,18 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let (forks, child_ok) = (proc::FORKS.load(Ordering::Acquire), proc::CHILD_EXIT_OK.load(Ordering::Acquire));
     let nsys = NSYS.load(Ordering::Acquire);
     let enosys = ENOSYS_LIST.lock().clone();
+    let mut lost = vm::Home::default();
     for i in proc::snapshot() {
         if !i.freed.load(Ordering::Acquire) {
             if safe_to_free {
-                let mut lp = i.lp.lock();
-                lp.fds.clear();
-                lp.asp.free_frames();
+                // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
+                if let Some(mut lp) = i.lp.try_lock() {
+                    lp.fds.clear();
+                    lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
+                    lp.asp.free_frames();
+                } else {
+                    serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
+                }
             } // else: leak the space rather than free tables a still-live task may be running on
             fs_tab_clear(i.pml4);
             fpu::release_slot(i.pml4); // LINUXABI3
@@ -944,6 +973,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             ldso::forget(i.pml4); // SELFBUILD6: the session's loader state
         }
     }
+    lost.tell(&root.owner);
     proc::reset_session();
     crate::fs::openobj::reap(); // PATHAUTH3 R2.5 (SR10269): the session's pins are gone; so are its orphans
     x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().clear());
@@ -1222,7 +1252,8 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
 ///
 /// Every pass asks the leader AND every other thread (review dfa26850e C1: each thread has its own kill switch, and a
 /// threaded program's siblings outlive a reaped leader). A process is left while it is live and `thread::proc_reaped`
-/// does not say every task of it is gone. Its `lp` lock is only tried (a syscall may hold it): a miss counts as left.
+/// does not say every task of it is gone. Whose it is is read outside its `lp` lock, which a syscall may hold for as long
+/// as the disk keeps it waiting (LNXZEROPAGE SR10336).
 /// Returns (distinct processes asked, processes left at the bound).
 pub fn end_for(closing: &str) -> (usize, usize) {
     x86_64::instructions::interrupts::without_interrupts(|| {
@@ -1237,14 +1268,10 @@ pub fn end_for(closing: &str) -> (usize, usize) {
         let mut left = 0usize;
         for i in proc::snapshot().iter().filter(|i| i.is_live() && !thread::proc_reaped(i)) {
             if !asked.contains(&i.pid) {
-                match i.lp.try_lock() {
-                    Some(lp) if lp.principal != closing => continue,
-                    Some(_) => asked.push(i.pid),
-                    None => {
-                        left += 1; // whose it is is not known yet: asked again on the next pass
-                        continue;
-                    }
+                if i.owner != closing {
+                    continue;
                 }
+                asked.push(i.pid);
             }
             left += 1;
             i.kill.request();

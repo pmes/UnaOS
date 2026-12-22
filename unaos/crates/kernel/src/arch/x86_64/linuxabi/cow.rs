@@ -85,7 +85,7 @@ impl AddrSpace {
         for (lo, hi) in shared {
             if (hi - lo) / PAGE <= SHARED_PREFAULT {
                 let mut a = lo;
-                while a < hi && self.populate(a, false, false).is_ok() {
+                while a < hi && self.populate_wait(a, false).is_ok() {
                     a += PAGE;
                 }
             }

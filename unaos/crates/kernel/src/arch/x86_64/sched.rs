@@ -6532,7 +6532,7 @@ fn run() -> ! {
                         // that mov-cr3 full-flush retires the slot's user TLB entries) BEFORE freeing
                         // the slot, so no core is left on a dead/reused root. We are IF=0.
                         debug_assert_eq!(park, PARK_NONE, "non-blocked task carried a park action");
-                        let reap = task_kill_armed(&task);
+                        let reap = task_kill_armed(&task) && !crate::drivers::block::park_keeps(task.id); // LNXZEROPAGE (SR10336): not while it waits for the disk with its process's lock held
                         if reap {
                             reap_killed(task);
                         } else {
@@ -6822,7 +6822,7 @@ fn park_blocked(cpu: usize, park: u8, task: Box<Task>) {
             // why this is lossless rather than merely narrow. The lock is dropped before `reap_killed`,
             // which frees a slot and touches the heap.
             let mut sleepers = SLEEPERS[cpu].lock();
-            if task_kill_armed(&task) {
+            if task_kill_armed(&task) && !crate::drivers::block::park_keeps(task.id) { // LNXZEROPAGE (SR10336): that wait ends itself at its next tick
                 drop(sleepers);
                 reap_killed(task);
                 return;

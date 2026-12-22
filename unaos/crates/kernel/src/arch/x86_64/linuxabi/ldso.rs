@@ -52,6 +52,10 @@ type KLoader = Loader<crate::fs::openobj::ObjRef>; // PATHAUTH3 R2.5: every load
 /// The loader of every dynamic address space of the session, by PML4.
 static LOADERS: crate::sync::Mutex<BTreeMap<u64, KLoader>> = crate::sync::Mutex::new(BTreeMap::new());
 
+fn loaders<R>(f: impl FnOnce(&mut BTreeMap<u64, KLoader>) -> R) -> R {
+    crate::arch::without_interrupts(|| f(&mut LOADERS.lock()))
+}
+
 /// `ldso_core::Space` over one process's address space.
 pub struct KSpace<'a> {
     pub asp: &'a mut AddrSpace,
@@ -59,9 +63,32 @@ pub struct KSpace<'a> {
     pub who: String,
     /// PATHAUTH3 R2.4: the main image, bound before the caller tore anything down; `open` of its path answers it.
     pub main: Option<crate::fs::openobj::ObjRef>,
+    /// LNXZEROPAGE (SR10336): the disk refused a file or a page (`-EIO`, `-EAGAIN`): the load fails with that word, and no
+    /// library is taken for absent. 0 = none.
+    pub disk: i64,
 }
 
 impl KSpace<'_> {
+    /// Keep a disk error; an absent or refused file is none.
+    fn note<T>(&mut self, r: Result<T, crate::fs::vfs::VfsError>) -> Option<T> {
+        match r {
+            Ok(x) => Some(x),
+            Err(e) => {
+                if crate::fs::vfs::is_disk(&e) {
+                    self.disk = super::sys::obj_errno(e);
+                }
+                None
+            }
+        }
+    }
+
+    /// The words of a load a file stopped (BUSYLEFT, SR10242), its disk error kept.
+    fn unreadable(&mut self, full: &str, e: crate::fs::vfs::VfsError) -> String {
+        let why = alloc::format!("{}: unreadable ({:?})", full, e);
+        let _ = self.note::<()>(Err(e));
+        why
+    }
+
     fn vma(&mut self, va: u64, len: u64, prot: u32, file: Option<crate::fs::openobj::ObjRef>, foff: u64) -> bool {
         let (r, w, x) = (prot & PROT_R != 0, prot & PROT_W != 0, prot & PROT_X != 0);
         if w && x || len == 0 || va & (PAGE - 1) != 0 || len & (PAGE - 1) != 0 {
@@ -78,7 +105,11 @@ impl KSpace<'_> {
         let mut a = va & !(PAGE - 1);
         while a < va + len {
             if !self.asp.is_mapped(a) {
-                let _ = self.asp.populate(a, false, false);
+                match self.asp.populate_wait(a, false) {
+                    Err(vm::Refuse::Io) => self.disk = -5,
+                    Err(vm::Refuse::Busy) => self.disk = -11,
+                    _ => {}
+                }
             }
             a += PAGE;
         }
@@ -98,14 +129,17 @@ impl Space for KSpace<'_> {
         // (read-authorized) as the process's principal, never stated with none.
         let pin = match &self.main {
             Some(m) if m.path == full => m.clone(),
-            _ => match super::sys::pin(|| crate::fs::openobj::open_obj(&full, true, false, &self.who)) {
+            _ => match crate::fs::diskwait::run(|| crate::fs::openobj::open_obj(&full, true, false, &self.who)) {
                 Ok(x) => x,
                 // Nothing there, or nothing this person may see: the search goes on. A read that failed stops the load.
                 Err(VfsError::NoSuchPath | VfsError::NoSuchVolume | VfsError::NotADirectory | VfsError::Denied) => return Ok(None),
-                Err(e) => return Err(alloc::format!("{}: unreadable ({:?})", full, e)),
+                Err(e) => return Err(self.unreadable(&full, e)),
             },
         };
-        let (dir, size, _) = super::sys::pin(|| crate::fs::openobj::stat_obj(&pin)).map_err(|e| alloc::format!("{}: unreadable ({:?})", full, e))?;
+        let (dir, size, _) = match crate::fs::diskwait::run(|| crate::fs::openobj::stat_obj(&pin)) {
+            Ok(s) => s,
+            Err(e) => return Err(self.unreadable(&full, e)),
+        };
         if dir {
             return Ok(None);
         }
@@ -116,7 +150,8 @@ impl Space for KSpace<'_> {
         let mut done = 0usize;
         while done < buf.len() {
             let want = (buf.len() - done).min(1 << 20);
-            let Ok(b) = super::sys::pin(|| crate::fs::openobj::read_obj(f, off + done as u64, want)) else { return false };
+            let r = crate::fs::diskwait::run(|| crate::fs::openobj::read_obj(f, off + done as u64, want));
+            let Some(b) = self.note(r) else { return false };
             if b.is_empty() || b.len() > want {
                 return false;
             }
@@ -185,10 +220,10 @@ impl Space for KSpace<'_> {
 
 /// Does the image at `full` (a VFS path) ask for an interpreter? Only those take the loader path; a static-PIE (ET_DYN, no
 /// PT_INTERP) is still refused by `elf.rs`, as before.
-pub fn wants(pin: &crate::fs::openobj::Pin) -> bool {
-    let Ok(head) = super::sys::pin(|| crate::fs::openobj::read_obj(pin, 0, PAGE as usize)) else { return false }; // PATHAUTH3 R2.4: the bound image
-    let Ok(eh) = ldso_core::elf::parse(&head, u64::MAX) else { return false };
-    eh.phdrs.iter().any(|p| p.ty == ldso_core::elf::PT_INTERP)
+pub fn wants(pin: &crate::fs::openobj::Pin) -> Result<bool, i64> {
+    let head = crate::fs::diskwait::run(|| crate::fs::openobj::read_obj(pin, 0, PAGE as usize)).map_err(super::sys::obj_errno)?; // PATHAUTH3 R2.4: the bound image
+    let Ok(eh) = ldso_core::elf::parse(&head, u64::MAX) else { return Ok(false) };
+    Ok(eh.phdrs.iter().any(|p| p.ty == ldso_core::elf::PT_INTERP))
 }
 
 /// Load the dynamic program at `full` into `asp` (empty, or just `reset`). Returns the plan `elf::build_stack` takes: the entry
@@ -201,8 +236,12 @@ pub fn load(asp: &mut AddrSpace, main: &crate::fs::openobj::ObjRef, who: &str) -
     let pml4 = asp.pml4;
     let mut l: KLoader = Loader::new(LIB_DIRS.iter().map(|d| Vec::from(d.as_bytes())).collect());
     let st = {
-        let mut sp = KSpace { asp, who: String::from(who), main: Some(main.clone()) };
-        l.load_program(&mut sp, full.as_bytes(), None)?
+        let mut sp = KSpace { asp, who: String::from(who), main: Some(main.clone()), disk: 0 };
+        let r = l.load_program(&mut sp, full.as_bytes(), None);
+        if sp.disk != 0 {
+            return Err(alloc::format!("{}: a file it needs could not be read ({})", full, if sp.disk == -11 { "-EAGAIN" } else { "-EIO" }));
+        }
+        r?
     };
     LOADS.fetch_add(1, Ordering::Relaxed);
     LAST_RELOCS.store(l.stats.relocs, Ordering::Relaxed);
@@ -231,30 +270,36 @@ pub fn load(asp: &mut AddrSpace, main: &crate::fs::openobj::ObjRef, who: &str) -
             if o.tls.is_some() { o.tls_dist as i64 } else { -1 }
         );
     }
-    LOADERS.lock().insert(pml4, l);
+    loaders(|m| m.insert(pml4, l));
     Ok(elf::Plan { entry: st.entry, segs: Vec::new(), phdr_va: st.phdr, phnum: st.phnum, phent: st.phent, pie: false }) // WINDOW2 (B361) added `pie`; ldso already placed and relocated every object, so the static-PIE path does not apply
 }
 
 /// A fork child inherits its parent's loader (same objects at the same addresses, copy-on-write).
 pub fn fork_copy(parent: u64, child: u64) {
-    let mut m = LOADERS.lock();
-    if let Some(l) = m.get(&parent).cloned() {
-        m.insert(child, l);
+    if let Some(l) = loaders(|m| m.get(&parent).cloned()) {
+        loaders(|m| m.insert(child, l));
     }
 }
 
 /// The address space is gone (session end) or re-imaged statically (execve): drop its loader.
 pub fn forget(pml4: u64) {
-    LOADERS.lock().remove(&pml4);
+    loaders(|m| m.remove(&pml4));
 }
 
 /// The trampoline's gates: 7504 dlopen(path, flags), 7505 dlsym(handle, name), 7506 dlclose(handle), 7507 dladdr(addr, info).
 /// The process lock is held (sys::handle), so the gates of one process are serialised.
 pub fn gate(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> i64 {
-    let mut m = LOADERS.lock();
-    let Some(l) = m.get_mut(&info.pml4) else { return -38 };
+    // LNXZEROPAGE (SR10336): the loader is taken OUT for the call: a dlopen reads the disk and may sleep for it, and a
+    // sleeper holding the table would hang every masked taker of its core. The process lock is held, so nobody asks meanwhile.
+    let Some(mut taken) = loaders(|m| m.remove(&info.pml4)) else { return -38 };
+    let r = gate_in(p, &mut taken, nr, a);
+    loaders(|m| m.insert(info.pml4, taken));
+    r
+}
+
+fn gate_in(p: &mut LinuxProc, l: &mut KLoader, nr: u64, a: [u64; 6]) -> i64 {
     let who = p.principal.clone(); // PATHAUTH3 R2.4: dlopen opens as the process's captured principal
-    let mut sp = KSpace { asp: &mut p.asp, who, main: None };
+    let mut sp = KSpace { asp: &mut p.asp, who, main: None, disk: 0 };
     let r = match nr {
         ldso_core::SYS_DLOPEN => {
             DLOPENS.fetch_add(1, Ordering::Relaxed);
@@ -271,6 +316,9 @@ pub fn gate(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> i6
                 h,
                 l.objs.len()
             );
+            if sp.disk != 0 {
+                serial_println!("[ldso] dlopen: the disk did not give a file it needs (errno {})", -sp.disk);
+            }
             h
         }
         ldso_core::SYS_DLSYM => {

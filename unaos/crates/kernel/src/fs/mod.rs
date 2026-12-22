@@ -243,3 +243,4 @@ pub fn task_dead(tid: u64) {
         f(tid);
     }
 }
+pub mod diskwait; // LNXZEROPAGE (SR10336)

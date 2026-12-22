@@ -125,7 +125,7 @@ file arch/x86_64/acpi_power.rs KERNEL size=18462 mods=0 mentions=0 tokens=0 -- A
 file arch/x86_64/apic.rs KERNEL size=7946 mods=0 mentions=0 tokens=0 -- the local APIC driver (interrupts and the tick)
 file arch/x86_64/gdt.rs KERNEL size=3988 mods=0 mentions=0 tokens=0 -- the GDT and TSS (boot path, privilege boundary)
 file arch/x86_64/ioapic.rs KERNEL size=15693 mods=0 mentions=0 tokens=0 -- the IO-APIC driver (interrupts)
-file arch/x86_64/linuxabi/cow.rs KERNEL size=2774 mods=0 mentions=0 tokens=0 -- Linux personality copy-on-write (memory)
+file arch/x86_64/linuxabi/cow.rs KERNEL size=2773 mods=0 mentions=0 tokens=0 -- Linux personality copy-on-write (memory)
 file arch/x86_64/linuxabi/elf.rs KERNEL size=6317 mods=0 mentions=0 tokens=0 -- Linux personality static ELF loader (program loading at the syscall boundary)
 file arch/x86_64/linuxabi/fd.rs KERNEL size=2769 mods=0 mentions=0 tokens=0 -- Linux personality file descriptions and pipes (the syscall boundary)
 file arch/x86_64/linuxabi/fpu.rs KERNEL size=3354 mods=0 mentions=0 tokens=0 -- Linux personality FPU state (scheduling)
@@ -176,7 +176,7 @@ file drivers/gpu/kepler_vblank.rs KERNEL size=75990 mods=0 mentions=0 tokens=0 -
 file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU driver module root
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
-file drivers/mod.rs KERNEL size=1172 mods=25 mentions=0 tokens=0 -- the driver module root
+file drivers/mod.rs KERNEL size=1187 mods=26 mentions=0 tokens=0 ledger=SR10383 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=2 -- the MT7925 Wi-Fi radio driver
 file drivers/nvme.rs KERNEL size=19938 mods=0 mentions=0 tokens=4 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
@@ -412,9 +412,9 @@ file install/ahciroot.rs APP-DEBT ceiling=5406 owner=INSTALLER queue=KWOUT-INSTA
 file install/clone.rs APP-DEBT ceiling=4156 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/fat32.rs APP-DEBT ceiling=6916 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/gpt.rs APP-DEBT ceiling=10287 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
-file install/mod.rs APP-DEBT ceiling=14277 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
+file install/mod.rs APP-DEBT ceiling=14215 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/partition.rs APP-DEBT ceiling=28466 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
-file install/pi.rs APP-DEBT ceiling=7807 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
+file install/pi.rs APP-DEBT ceiling=7653 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/selfguard.rs APP-DEBT ceiling=10527 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/selfinstall.rs APP-DEBT ceiling=39883 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
 file install/unafsmirror.rs APP-DEBT ceiling=4069 owner=INSTALLER queue=KWOUT-INSTALLER ruled:R142 -- the installer engine and its windows
@@ -463,6 +463,9 @@ file execname.rs APP-DEBT ceiling=1934 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R14
 file fs/attrsys.rs APP-DEBT ceiling=8240 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file fs/bootlog.rs APP-DEBT ceiling=4762 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file fs/fat.rs APP-DEBT ceiling=104880 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (shell.rs 1, video/prtscr.rs 1) (split owed: the kernel part stays)
+file drivers/masklock.rs KERNEL size=2904 mods=1 mentions=0 tokens=0 ledger=SR10380 -- the lock the six block registries are held by: interrupts masked for the hold, so a holder is never switched out
+file fs/diskwait.rs KERNEL size=1337 mods=0 mentions=0 tokens=0 ledger=SR10381 -- the one bounded, killable wait for a busy disk under a file read or write
+file arch/x86_64/linuxabi/filewait.rs KERNEL size=3701 mods=1 mentions=0 tokens=0 ledger=SR10382 -- the Linux ABI page fill's file reads, and the fixture that refuses them
 file fs/fixture.rs KERNEL size=7953 mods=0 mentions=0 tokens=0 ledger=SR10357 -- a test fixture's fresh folder and its exists-check (removes only what the run made)
 file fs/nameindex.rs APP-DEBT ceiling=8570 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
 file fs/rootdisk.rs APP-DEBT ceiling=8586 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (shell.rs 4) (split owed: the kernel part stays)
@@ -576,7 +579,7 @@ raise sonde.rs ceiling=22063 ledger=SR10325 -- the join +213: the published dept
 raise fs/holocron.rs ceiling=26958 ledger=SR10327 -- the join +368, exec-fixturesafe +346, exec-readside -181: the pairing record the path self-test drives, registered by the store (test images only); a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise arch/x86_64/linuxabi/selfbuild.rs ceiling=4341 ledger=SR10340 -- exec-fixturesafe +695: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise arch/x86_64/linuxabi/selfbuild2.rs ceiling=4615 ledger=SR10341 -- exec-fixturesafe +215: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
-raise arch/x86_64/linuxabi/selfbuild3.rs ceiling=4927 ledger=SR10342 -- exec-fixturesafe +110: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
+raise arch/x86_64/linuxabi/selfbuild3.rs ceiling=7867 ledger=SR10427 -- exec-fixturesafe +110: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; exec-kernelhangs +2940: the fixture for changed pages of a mapped file, `tests maphome` (SR10336); its legs for a withdrawn right, the number of asks and the notice; its leg for madvise on a file no save can reach
 raise arch/x86_64/linuxabi/selfbuild4.rs ceiling=6815 ledger=SR10343 -- exec-fixturesafe +142: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise arch/x86_64/linuxabi/selfbuild5.rs ceiling=4744 ledger=SR10344 -- exec-fixturesafe +107: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise arch/x86_64/linuxabi/selfbuild6.rs ceiling=5424 ledger=SR10345 -- exec-fixturesafe +124: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
@@ -592,6 +595,7 @@ raise video/quarry/columns.rs ceiling=36184 ledger=SR10354 -- exec-fixturesafe +
 raise video/quarry/dragdrop.rs ceiling=20150 ledger=SR10355 -- exec-fixturesafe +301, exec-quarryprincipal +21: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; the file roads of the desktop act as the person logged in (SR10298)
 raise video/quarry/livedir.rs ceiling=28623 ledger=SR10356 -- exec-fixturesafe +162, exec-quarryprincipal -29: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; the file roads of the desktop act as the person logged in (SR10298)
 raise video/textedit.rs ceiling=20487 ledger=SR10358 -- exec-fixturesafe +448, exec-readside+exec-quarryprincipal +635, exec-unafsreplace +1920: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
+raise arch/x86_64/linuxabi/vm.rs ceiling=20328 ledger=SR10424 -- the tree before it +43, exec-kernelhangs +4729: a page of a file that could not be read or saved is never mapped, dropped or lost in silence (SR10336); madvise keeps changes that did not reach the file
 raise window2.rs ceiling=6452 ledger=SR10359 -- exec-fixturesafe +60: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise fs/unafs.rs ceiling=158823 ledger=SR10363 -- exec-pathreadcost+exec-heldhome+exec-guardpage +27082, exec-readside+exec-quarryprincipal +9385, exec-unafsreplace +1377: a syscall never binds the volume, disk identity, sealed homes; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise help.rs ceiling=19630 ledger=SR10364 -- exec-heldhome+exec-guardpage +439, exec-quarryprincipal +151: help for `homes` and `owner`; the file roads of the desktop act as the person logged in (SR10298)
@@ -714,6 +718,10 @@ mitem bootpace.rs::record kernel -- boot timing stamps
 mitem bootpace.rs::record_once kernel -- boot timing stamps
 mitem bootwit.rs::note kernel -- boot witness notes
 mitem console.rs::Console app owner=DESKTOP -- the console struct holds the shell session, history, line editor and window chrome
+mitem sync.rs::Deref kernel -- the core trait of a lock guard, re-exported beside the lock; the wall reads its core path as the app module of the same name (AHCIREGLOCK SR10337)
+mitem sync.rs::DerefMut kernel -- the core trait of a lock guard, re-exported beside the lock; the wall reads its core path as the app module of the same name (AHCIREGLOCK SR10337)
+mitem drivers/block.rs::BLOCK_DEVICE kernel -- the block layer: the first disk registry, held by the masked-lock fixture (AHCIREGLOCK SR10337)
+mitem drivers/block.rs::PARK_SITE_CLAIM kernel -- the block layer: the one sleeping wait for a busy disk (LNXZEROPAGE SR10336)
 mitem drivers/block.rs::BlockDeviceInfo kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::BlockError kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::BlockHandle kernel -- the block layer: block devices register and move blocks through it
@@ -825,6 +833,17 @@ mitem fs/unafs.rs::lockowner_release kernel -- the unafs filesystem: mount, loca
 mitem fs/unafs.rs::mount_bound_handle kernel -- the unafs filesystem: mount, locate, owner release
 mitem fs/unafs.rs::nvme_read_leg kernel -- the unafs filesystem: mount, locate, owner release
 mitem fs/unafs.rs::splitwrite kernel -- the unafs filesystem: mount, locate, owner release
+mitem arch/x86_64/linuxabi/vm.rs::Home kernel -- what became of the changed pages of a mapped file (LNXZEROPAGE SR10336)
+mitem arch/x86_64/linuxabi/vm.rs::Refuse kernel -- why a page of a file could not be read (LNXZEROPAGE SR10336)
+mitem fs/vfs.rs::is_disk kernel -- is this refusal the disk's (LNXZEROPAGE SR10336)
+mitem drivers/block.rs::park_keep kernel -- the block layer: a wait whose task is not reaped (AHCIREGLOCK SR10337)
+mitem drivers/block.rs::park_keeps kernel -- the block layer: a wait whose task is not reaped (AHCIREGLOCK SR10337)
+mitem drivers/block.rs::park_plain kernel -- the block layer: the plain sleep of a busy wait (LNXZEROPAGE SR10336)
+mitem drivers/block.rs::park_renew kernel -- the block layer: a nested wait shares its owner's clock (LNXZEROPAGE SR10336)
+mitem fs/volumes.rs::SHOWN_R89 kernel -- the name the native volume is shown under, for the storage notices (UNWINDPOISON SR10338)
+mitem arch/x86_64/linuxabi/vm.rs::told_reset kernel -- the end of a run: its lost-file list is emptied (LNXZEROPAGE SR10336)
+mitem fs/unafs.rs::writes_latched kernel -- the native volume: is it read-only until it is mounted anew (UNWINDPOISON SR10338)
+mitem fs/unafs.rs::writeheal kernel -- the native volume: writes open again after a failed write (UNWINDPOISON SR10338)
 mitem fs/unafs.rs::with_unafs kernel -- the unafs filesystem: mount, locate, owner release
 mitem fs/users.rs::stage_resolved app owner=HOLOCRON -- the login session staging
 mitem fs/vfs.rs::DirEnt kernel -- the VFS: backend trait, nodes, errors, EL0 path resolution

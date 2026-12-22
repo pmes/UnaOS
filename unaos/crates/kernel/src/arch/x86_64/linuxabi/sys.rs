@@ -113,8 +113,9 @@ fn acl_errno(e: crate::fs::vfs::VfsError) -> i64 {
     match e {
         crate::fs::vfs::VfsError::NoSuchPath => -ENOENT,
         crate::fs::vfs::VfsError::Backend("exists") => -EEXIST,
-        crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) => -EAGAIN, // SR10299
+        crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) => -EAGAIN, // SR10299: the disk stayed busy past the wait
         crate::fs::vfs::VfsError::Backend("nospace") => una_abi::ENOSPC, // UNAFSPERMIT (SR10262): a full volume by name
+        crate::fs::vfs::VfsError::Backend("io" | "gone" | "unafs-read" | "unafs-mount" | "unafs-damaged") => -EIO, // LNXZEROPAGE (SR10336): the disk's error is not "permission denied"
         _ => -EACCES,
     }
 }
@@ -157,41 +158,16 @@ fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
     mt.prefixes().iter().any(|x| x.starts_with(pre.as_str()))
 }
 
-/// SR10299: how long one file call of a Linux program waits for a busy volume before it answers `-EAGAIN`.
-pub const BUSY_WAIT_MS: u64 = 5000;
-
-/// Is `e` "the volume is busy", with time left since `t0`? Then the other tasks have run (the volume is bound by one of
-/// them) and the caller looks again, with a NEW mount table: a table keeps what it found when it was made.
-pub fn again(e: &crate::fs::vfs::VfsError, t0: u64) -> bool {
-    if *e != crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) || crate::arch::ms().saturating_sub(t0) >= BUSY_WAIT_MS {
-        return false;
-    }
-    crate::arch::sched::yield_now();
-    true
-}
-
-/// One VFS call, repeated while the volume is busy, at most [`BUSY_WAIT_MS`]. THE ONE-WAIT RULE (fs/vfs.rs, SR10256): a busy
-/// DEVICE is waited for by the block layer's park, inside the call; this deadline runs from before the first ask, so it
-/// holds that park too. What it adds is a volume that is not bound yet, which no park covers. Syscall context only (it yields).
+/// One VFS call, repeated while the volume is busy: [`crate::fs::diskwait::run`], the ONE wait (SR10299, LNXZEROPAGE SR10336): it
+/// sleeps, a kill ends it, and all the waits of one system call share its bound. Each ask makes a NEW mount table: a table
+/// keeps what it found when it was made.
 pub fn vfs<T>(mut f: impl FnMut(&crate::fs::vfs::MountTable) -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
-    let t0 = crate::arch::ms();
-    loop {
-        match f(&crate::fs::bootdisk::live_table()) {
-            Err(e) if again(&e, t0) => {}
-            r => return r,
-        }
-    }
+    crate::fs::diskwait::run(|| f(&crate::fs::bootdisk::live_table()))
 }
 
 /// [`vfs`] for a step on an open object (`fs::openobj`), which finds its own volume.
-pub fn pin<T>(mut f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
-    let t0 = crate::arch::ms();
-    loop {
-        match f() {
-            Err(e) if again(&e, t0) => {}
-            r => return r,
-        }
-    }
+pub fn pin<T>(f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
+    crate::fs::diskwait::run(f)
 }
 
 /// A look by path as the program's person: a volume that failed is not a refusal (SR10299).
@@ -244,8 +220,7 @@ fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
                 v.push((e.name, matches!(e.kind, NodeKind::Dir)));
             }
         }
-        Err(crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY)) => return Err(-EAGAIN), // never a short listing
-        Err(_) if path == "/" || mount_ancestor(&mt, path) => {}
+        Err(e) if !crate::fs::vfs::is_disk(&e) && (path == "/" || mount_ancestor(&mt, path)) => {} // LNXZEROPAGE (SR10336): a folder the disk did not give is not an empty one, and never a short listing
         Err(e) => return Err(seen_errno(e)),
     }
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
@@ -260,8 +235,8 @@ fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
     Ok(v)
 }
 
-/// PATHAUTH3 R2.5 (SR10269): the OPEN object's current size, by its pin, never its path; 0 if the object is gone. SR10299: a
-/// volume that did not answer is an errno, never size 0.
+/// PATHAUTH3 R2.5 (SR10269): the OPEN object's current size, by its pin, never its path; 0 if the object is gone. SR10299,
+/// LNXZEROPAGE (SR10336): a volume that did not answer is an errno, never size 0 (an append at 0 overwrites the file's head).
 pub fn obj_size(pin_: &crate::fs::openobj::Pin) -> Result<u64, i64> {
     match pin(|| crate::fs::openobj::stat_obj(pin_)) {
         Ok(s) => Ok(s.1),
@@ -269,6 +244,14 @@ pub fn obj_size(pin_: &crate::fs::openobj::Pin) -> Result<u64, i64> {
             n if n == -ENOENT => Ok(0),
             n => Err(n),
         },
+    }
+}
+
+/// LNXZEROPAGE (SR10336): the errno of a failed read or write of an open object.
+pub(super) fn obj_errno(e: crate::fs::vfs::VfsError) -> i64 {
+    match e {
+        crate::fs::vfs::VfsError::NoSuchPath => -ENOENT,
+        e => errno(e, -EIO),
     }
 }
 
@@ -316,7 +299,11 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 Err(e) => return e,
             };
             // PATHAUTH3 R2.14 (SR10269): the directory object, pinned (a mount point's synthetic ancestor keeps its path).
-            let pin = pin(|| crate::fs::openobj::open_obj(&full, true, false, &who)).unwrap_or_else(|_| crate::fs::openobj::path_pin(&full, &who));
+            let pin = match pin(|| crate::fs::openobj::open_obj(&full, true, false, &who)) {
+                Ok(x) => x,
+                Err(e) if crate::fs::vfs::is_disk(&e) => return acl_errno(e), // LNXZEROPAGE (SR10336)
+                Err(_) => crate::fs::openobj::path_pin(&full, &who),
+            };
             install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0, pin }, fl), 0, cloexec)
         }
         Ok((false, _)) => {
@@ -326,8 +313,8 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if flags & O_DIRECTORY != 0 {
                 return -ENOTDIR;
             }
-            if want_write && crate::fs::bootdisk::live_table().authorize_write(&full, &who, pathauth_core::Want::Modify).is_err() {
-                return -EACCES; // PATHAUTH2 (SR10257): the volume's ACL as the person
+            if want_write && let Err(e) = crate::fs::diskwait::run(|| crate::fs::bootdisk::live_table().authorize_write(&full, &who, pathauth_core::Want::Modify)) {
+                return if crate::fs::vfs::is_busy(&e) { -EAGAIN } else { -EACCES }; // PATHAUTH2 (SR10257): the volume's ACL as the person
             }
             if flags & O_TRUNC != 0 && want_write {
                 // PATHAUTH2 (SR10257): truncate IN PLACE as the person (an unlink + create as the kernel dropped the
@@ -461,7 +448,9 @@ pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>)
             },
         }
     };
-    p.asp.copy_out(buf, &data, false);
+    if !p.asp.copy_out(buf, &data, false) {
+        return -EFAULT; // LNXZEROPAGE (SR10336): bytes that did not arrive are not counted as read
+    }
     data.len() as i64
 }
 
@@ -502,14 +491,12 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
             } else {
                 off.unwrap_or(*pos) as usize
             };
-            let (t0, mut why) = (crate::arch::ms(), -EIO);
             let _ = who; // PATHAUTH3 R2.5: a file write goes as the pin's opener (the principal captured at its open)
-            let mut done = 0usize;
+            let (mut done, mut why) = (0usize, -EIO);
             while done < v.len() {
                 let n = (v.len() - done).min(4096);
-                match crate::fs::openobj::write_obj(pin, (at + done) as u64, &v[done..done + n]) { // PATHAUTH3 R2.5: the open object, as its opener
+                match crate::fs::diskwait::run(|| crate::fs::openobj::write_obj(pin, (at + done) as u64, &v[done..done + n])) { // PATHAUTH3 R2.5: the open object, as its opener
                     Ok(w) if w > 0 => done += w,
-                    Err(e) if again(&e, t0) => {}
                     Err(e) => {
                         why = errno(e, -EIO);
                         break;

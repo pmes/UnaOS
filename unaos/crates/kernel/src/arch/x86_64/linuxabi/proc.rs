@@ -7,7 +7,7 @@
 //! (gc and wait4 snapshot the `Arc`s first). Everything wait4/kill/getppid need lives in [`ProcInfo`]'s atomics, so no
 //! process ever locks another's `lp` except gc freeing a settled zombie.
 
-use super::{elf, sys, AddrSpace, LinuxProc, BRK_BASE, MMAP_BASE, TASK_NAME};
+use super::{elf, sys, AddrSpace, LinuxProc, BRK_BASE, CANON_MAX, MMAP_BASE, TASK_NAME};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -41,6 +41,11 @@ pub struct ProcInfo {
     pub freed: AtomicBool,
     pub kill: Arc<crate::arch::sched::KillSwitch>,
     pub lp: Arc<crate::sync::Mutex<LinuxProc>>,
+    /// LNXZEROPAGE (SR10336): `LinuxProc::principal`, which never changes, readable while a syscall holds `lp` for the disk.
+    pub owner: String,
+    /// LNXZEROPAGE (SR10336): `arch::ms` of the first busy disk answer in the syscall that holds `lp` now, 0 = none: all its
+    /// waits for the disk share one bound (`diskwait::Wait`). Set back at the start and end of each pass (`dispatch`).
+    pub wait_t0: AtomicU64,
 }
 
 impl ProcInfo {
@@ -94,6 +99,7 @@ pub fn reset_session() {
     FORKS.store(0, Ordering::Release);
     CHILD_EXIT_OK.store(0, Ordering::Release);
     with_table(|t| t.clear());
+    super::vm::told_reset(); // LNXZEROPAGE (SR10336)
     super::thread::reset(); // SELFBUILD2
     super::signal::reset();
 }
@@ -111,6 +117,7 @@ pub fn make_info(
     lp_fill: impl FnOnce(AddrSpace) -> LinuxProc,
 ) -> Arc<ProcInfo> {
     let pml4 = asp.pml4;
+    let lp = lp_fill(asp);
     Arc::new(ProcInfo {
         pid,
         pml4,
@@ -122,7 +129,9 @@ pub fn make_info(
         reaped: AtomicBool::new(false),
         freed: AtomicBool::new(false),
         kill,
-        lp: Arc::new(crate::sync::Mutex::new(lp_fill(asp))),
+        owner: lp.principal.clone(),
+        wait_t0: AtomicU64::new(0),
+        lp: Arc::new(crate::sync::Mutex::new(lp)),
     })
 }
 
@@ -130,6 +139,7 @@ pub fn make_info(
 /// address space and descriptors released. Called from every dispatch retry and from the verb loop.
 pub fn gc() {
     let now = crate::arch::ticks();
+    let mut lost: Option<(alloc::string::String, super::vm::Home)> = None; // a run's processes are one person's
     for i in snapshot() {
         if i.is_live() && super::thread::proc_reaped(&i) { // SELFBUILD2: with threads, every task gone
             let sig = i.killsig.load(Ordering::Acquire);
@@ -138,6 +148,13 @@ pub fn gc() {
         if !i.is_live() && !i.freed.load(Ordering::Acquire) && now >= i.exit_tick.load(Ordering::Acquire) + 50 && super::thread::all_gone(i.pid) {
             if let Some(mut lp) = i.lp.try_lock() {
                 lp.fds.clear(); // pipe EOF for the peers
+                // LNXZEROPAGE (SR10336): its changed mapped pages go home first. Asked once a pass (this runs in another
+                // program's syscall, or the verb's loop); a busy disk keeps the zombie's pages for the next pass, up to the
+                // bound every wait for the disk has.
+                match lp.asp.writeback(0, CANON_MAX, None) {
+                    h if h.is_busy() && now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => continue,
+                    h => lost.get_or_insert_with(|| (i.owner.clone(), Default::default())).1.join(h),
+                }
                 lp.asp.free_frames();
                 super::fs_tab_clear(i.pml4);
                 super::fpu::release_slot(i.pml4); // LINUXABI3
@@ -145,6 +162,9 @@ pub fn gc() {
                 i.freed.store(true, Ordering::Release);
             }
         }
+    }
+    if let Some((who, h)) = lost {
+        h.tell(&who);
     }
     with_table(|t| t.retain(|i| !(i.reaped.load(Ordering::Acquire) && i.freed.load(Ordering::Acquire))));
 }
@@ -318,14 +338,19 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
             Err(e) => return e,
         }
     };
-    let dynamic = super::ldso::wants(&pin); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
+    let dynamic = match super::ldso::wants(&pin) { Ok(d) => d, Err(e) => return e }; // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     // SELFBUILD4: read the head only; the image pages in through file VMAs (exec.rs).
     let img = if dynamic { None } else { Some(match super::exec::image(&pin) {
         Ok(v) => v,
         Err(e) if e.contains("-ENOENT") || e.contains("-EISDIR") => return -ENOENT,
         Err(e) if e.contains("-EAGAIN") => return -EAGAIN, // SR10299: busy, and the old image still runs
+        Err(e) if e.contains("-EIO") => return -5, // LNXZEROPAGE (SR10336): the disk's error, not a bad program
         Err(_) => return -ENOEXEC,
     }) };
+    // LNXZEROPAGE (SR10336): the old image's changed mapped pages go home while there is still a program to tell.
+    if !p.asp.may_go(0, CANON_MAX) {
+        return -5;
+    }
     // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----
     p.asp.reset();
     super::ldso::forget(info.pml4); // SELFBUILD6: the old image's loader state
@@ -342,6 +367,10 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
             Ok(plan) => (full, plan),
             Err(e) => {
                 serial_println!("[linuxabi] execve {}: dynamic load failed after reset ({}) — process ends", full, e);
+                let why = if e.contains("(-EIO)") { super::vm::Refuse::Io.sentence() } else if e.contains("(-EAGAIN)") { super::vm::Refuse::Busy.sentence() } else { None };
+                if let Some(t) = why {
+                    super::fd::out_push(t.as_bytes()); // LNXZEROPAGE (SR10336): the program cannot be told any more; the person is
+                }
                 return -ENOEXEC;
             }
         },

@@ -7,7 +7,7 @@
 // Geometry is published here after SCSI bring-up, and read/write are serviced by locking the xHCI
 // controller.
 
-use crate::sync::Mutex;
+use crate::sync::Mutex; use crate::drivers::masklock::MaskedMutex; // AHCIREGLOCK (SR10337): every disk registry is held masked
 use crate::drivers::xhci::{self, CswStatus, XhciClaimError, XhciLoan};
 
 /// MULTIBLK: the largest number of 512-byte blocks ONE `read_blocks`/`write_blocks` call may carry.
@@ -48,6 +48,10 @@ pub enum BlockError {
     /// this family is named for; the FAT layer retries OUTSIDE its masked span and surfaces
     /// `-EAGAIN` on exhaustion.
     Busy,
+    /// UNWINDPOISON (SR10338): the disk stayed busy AFTER this write put a sector on it. Not [`Busy`](Self::Busy) (which
+    /// promises that nothing was written) and not a disk error: whether the write is whole is not known.
+    #[allow(dead_code)] // x86 SATA and NVMe
+    BusyLanded,
     /// AHCIROOT (rmbp-ledger B332): -EPERM — a write to a SATA port with no live kernel-held grant
     /// covering that LBA (`AHCI_LIVE_GRANT`, drivers/block.rs tail). Nothing was written.
     Denied,
@@ -140,7 +144,7 @@ pub trait BlockDevice {
 }
 
 /// The one registered USB block device (populated by xHCI storage bring-up).
-pub static BLOCK_DEVICE: Mutex<Option<BlockDeviceInfo>> = Mutex::new(None);
+pub static BLOCK_DEVICE: MaskedMutex<Option<BlockDeviceInfo>> = MaskedMutex::new(None);
 
 /// Snapshot of the current block device geometry, if any.
 pub fn info() -> Option<BlockDeviceInfo> {
@@ -201,7 +205,7 @@ pub struct UsbDisk {
 }
 
 /// USBREG: the USB block registry. `MAX_USB_DISKS` entries, index-addressed, holes permitted.
-pub static USB_DISKS: Mutex<[Option<UsbDisk>; MAX_USB_DISKS]> = Mutex::new([None; MAX_USB_DISKS]);
+pub static USB_DISKS: MaskedMutex<[Option<UsbDisk>; MAX_USB_DISKS]> = MaskedMutex::new([None; MAX_USB_DISKS]);
 
 /// USBREG: the registry entry at `ix`, if any.
 pub fn usb_disk(ix: usize) -> Option<UsbDisk> {
@@ -1682,7 +1686,7 @@ pub fn write_blocks_usb_ix(ix: usize, lba: u64, buf: &[u8]) -> Result<(), BlockE
 /// alongside [`BLOCK_DEVICE`] and [`USB_DISKS`]: nothing here ever claims the global, so the
 /// boot volume every existing caller reads through `info()` is untouched. `None` until registration.
 #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
-pub static SDHC_BLOCK_DEVICE: Mutex<Option<BlockDeviceInfo>> = Mutex::new(None);
+pub static SDHC_BLOCK_DEVICE: MaskedMutex<Option<BlockDeviceInfo>> = MaskedMutex::new(None);
 
 /// SDHC-4b: snapshot of the internal SD card's geometry, if one registered.
 #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
@@ -1883,7 +1887,7 @@ pub fn write_blocks_sdhc(lba: u64, buf: &[u8]) -> Result<(), BlockError> {
 /// [`BLOCK_DEVICE`] and [`USB_DISKS`]: nothing here ever claims the global, so the boot volume
 /// every existing caller reads through `info()` is untouched. `None` until registration.
 #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
-pub static TEGRA_SD_BLOCK_DEVICE: Mutex<Option<BlockDeviceInfo>> = Mutex::new(None);
+pub static TEGRA_SD_BLOCK_DEVICE: MaskedMutex<Option<BlockDeviceInfo>> = MaskedMutex::new(None);
 
 /// TEGRA-SDBLK: snapshot of the Orin microSD's geometry, if one registered this boot.
 #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
@@ -2712,8 +2716,8 @@ pub const MAX_AHCI_DISKS: usize = crate::drivers::ahci::MAX_AHCI_DISKS;
 
 /// AHCI: the SATA block registry. Index-addressed, stable for the boot.
 #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
-pub static AHCI_DISKS: Mutex<[Option<AhciDisk>; MAX_AHCI_DISKS]> =
-    Mutex::new([None; MAX_AHCI_DISKS]);
+pub static AHCI_DISKS: MaskedMutex<[Option<AhciDisk>; MAX_AHCI_DISKS]> =
+    MaskedMutex::new([None; MAX_AHCI_DISKS]);
 
 /// AHCI: the registry entry at `ix`, if any.
 #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
@@ -2793,7 +2797,7 @@ pub fn read_block_ahci_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, 
     if lba >= dev.num_blocks {
         return Err(BlockError::BadLba);
     }
-    crate::drivers::ahci::read_block_at(ix, lba, buf).map_err(|_| BlockError::Io)?;
+    crate::drivers::ahci::read_block_at(ix, lba, buf).map_err(ahci_err)?;
     Ok(dev.block_size as usize)
 }
 
@@ -3254,8 +3258,7 @@ pub fn write_sectors_granted(grant: &WriteGrant, lba: u64, buf: &[u8]) -> Result
         if abs >= dev.num_blocks {
             return Err(BlockError::BadLba);
         }
-        crate::drivers::ahci::write_block_at(ix, abs, &buf[i * bs..(i + 1) * bs])
-            .map_err(|_| BlockError::Io)?;
+        started_step(i > 0, || crate::drivers::ahci::write_block_at(ix, abs, &buf[i * bs..(i + 1) * bs]).map_err(ahci_err))?;
     }
     Ok(())
 }
@@ -3718,7 +3721,7 @@ pub fn hold_ahci_grant_for_boot(g: WriteGrant) -> bool {
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 pub fn flush_ahci_port(port: u8) -> Result<(), BlockError> {
     let ix = ahci_ix_of_port(port).ok_or(BlockError::NotReady)?;
-    crate::drivers::ahci::flush_at(ix).map_err(|_| BlockError::Io)
+    crate::drivers::ahci::flush_at(ix).map_err(ahci_err)
 }
 
 /// AHCIROOT: THE plain SATA port write. -EPERM unless the live grant names this port and covers
@@ -3750,7 +3753,7 @@ pub fn ahci_port_write(port: u8, lba: u64, buf: &[u8]) -> Result<(), BlockError>
     write_sectors_granted(&g, lba, buf)?;
     let mut rb = [0u8; SECTOR_BYTES];
     for i in 0..n as usize {
-        read_block_ahci_port(port, lba + i as u64, &mut rb)?;
+        started_step(true, || read_block_ahci_port(port, lba + i as u64, &mut rb))?;
         if rb[..] != buf[i * SECTOR_BYTES..(i + 1) * SECTOR_BYTES] {
             serial_println!(":: [ahci] write readback MISMATCH port={} lba={} — the medium does not hold what was written ::", port, lba + i as u64);
             return Err(BlockError::Io);
@@ -3874,7 +3877,7 @@ pub fn boot_medium_not_sdhc() -> bool {
 
 /// NVME: the published namespace's geometry. Never held across I/O.
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-pub static NVME_DISK: Mutex<Option<BlockDeviceInfo>> = Mutex::new(None);
+pub static NVME_DISK: MaskedMutex<Option<BlockDeviceInfo>> = MaskedMutex::new(None);
 
 /// NVME: publish namespace 1. Refuses a zero-block namespace or a block size outside 512..4096.
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
@@ -3903,7 +3906,7 @@ pub fn read_blocks_nvme(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     let dev = nvme_info().ok_or(BlockError::NotReady)?;
     let count = span_blocks(&dev, lba, buf.len())?;
     let bs = dev.block_size as usize;
-    crate::drivers::nvme::read_at(lba, &mut buf[..count * bs]).map_err(|_| BlockError::Io)?;
+    crate::drivers::nvme::read_at(lba, &mut buf[..count * bs]).map_err(nvme_err)?;
     Ok(buf.len())
 }
 
@@ -4078,9 +4081,9 @@ pub fn write_blocks_nvme(lba: u64, buf: &[u8]) -> Result<(), BlockError> {
         }
     }
     let bs = dev.block_size as usize;
-    crate::drivers::nvme::write_at(lba, buf).map_err(|_| BlockError::Io)?;
+    crate::drivers::nvme::write_at(lba, buf).map_err(nvme_err)?;
     let mut rb = alloc::vec![0u8; count * bs];
-    crate::drivers::nvme::read_at(lba, &mut rb).map_err(|_| BlockError::Io)?;
+    started_step(true, || crate::drivers::nvme::read_at(lba, &mut rb).map_err(nvme_err))?; // the write is done: never `Busy` from here
     if let Some(i) = (0..count).find(|&i| rb[i * bs..(i + 1) * bs] != buf[i * bs..(i + 1) * bs]) {
         serial_println!(":: [nvme] write readback MISMATCH lba={} — the medium does not hold what was written ::", lba + i as u64);
         return Err(BlockError::Io);
@@ -4107,7 +4110,7 @@ pub fn nvme_run_census() -> (u32, u32) {
 /// completes it as a no-op, NVMe 1.4).
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
 pub fn flush_nvme() -> Result<(), BlockError> {
-    crate::drivers::nvme::flush().map_err(|_| BlockError::Io)
+    crate::drivers::nvme::flush().map_err(nvme_err)
 }
 
 /// NVMEBOOT: the NVMe root's standing write refusal, as [`handle_write_veto`] reports it (the root-granted
@@ -5562,7 +5565,7 @@ fn park_site_word(site: u8) -> &'static str {
 
 /// BLKBUSY: scope slots (the `LoanPtpMark` shape: task-id keyed, CAS 0 -> tid, tid -> 0).
 #[cfg(target_arch = "x86_64")]
-const PARK_SLOTS: usize = 16;
+const PARK_SLOTS: usize = 64; // LNXZEROPAGE (SR10336): was 16; the threads of one Linux compiler can fault on a busy disk together
 #[cfg(target_arch = "x86_64")]
 static PARK_TID: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::sync::atomic::AtomicU64::new(0) }; PARK_SLOTS];
 /// BLKBUSY: the scope's deadline in `arch::ms` (0 = no refusal yet in this scope).
@@ -5576,6 +5579,9 @@ static PARK_LAST: [core::sync::atomic::AtomicU64; PARK_SLOTS] = [const { core::s
 /// BLKBUSY: `NoPark` depth held by the slot's task.
 #[cfg(target_arch = "x86_64")]
 static PARK_NOPARK: [core::sync::atomic::AtomicU32; PARK_SLOTS] = [const { core::sync::atomic::AtomicU32::new(0) }; PARK_SLOTS];
+/// LNXZEROPAGE (SR10336): the slot's task may hold a lock over its sleep ([`park_keep`]).
+#[cfg(target_arch = "x86_64")]
+static PARK_KEEP: [core::sync::atomic::AtomicBool; PARK_SLOTS] = [const { core::sync::atomic::AtomicBool::new(false) }; PARK_SLOTS];
 
 /// BLKBUSY counters (`busy_census`): scopes that parked, the longest parked span, eligible callers past the bound outside a
 /// forced leg / inside one, kill probes that stopped a parker, slots the reap backstop gave back, 17th callers, leaked swaps,
@@ -5671,6 +5677,7 @@ impl ParkScope {
                     PARK_FIRST[i].store(0, Ordering::Relaxed);
                     PARK_LAST[i].store(0, Ordering::Relaxed);
                     PARK_NOPARK[i].store(0, Ordering::Release);
+                    PARK_KEEP[i].store(false, Ordering::Release);
                     return ParkScope { slot: Some(i) };
                 }
             }
@@ -5725,6 +5732,7 @@ impl Drop for ParkScope {
             PARK_DEADLINE[i].store(0, Ordering::Release);
             PARK_FIRST[i].store(0, Ordering::Relaxed);
             PARK_LAST[i].store(0, Ordering::Relaxed);
+            PARK_KEEP[i].store(false, Ordering::Release);
             PARK_NOPARK[i].store(0, Ordering::Release);
             let _ = PARK_TID[i].compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Relaxed);
         }
@@ -6015,4 +6023,96 @@ pub fn blkbusy_with_loan(f: impl FnOnce()) -> bool {
     f();
     drop(l);
     true
+}
+
+// ===================== UNWINDPOISON (LEDGER SR10338) — a busy SATA disk is said to be busy =====================
+
+/// The port's word in the block layer's: a refused hold is `Busy` (no command was issued), anything else is `Io`.
+#[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+fn ahci_err(e: crate::drivers::ahci::PortErr) -> BlockError {
+    match e {
+        crate::drivers::ahci::PortErr::Busy => BlockError::Busy,
+        crate::drivers::ahci::PortErr::Io => BlockError::Io,
+    }
+}
+
+/// How long a write that already put a sector on the disk waits for the port to finish.
+#[cfg(target_arch = "x86_64")]
+const STARTED_MS: u64 = 1_500;
+
+/// One step of a disk write. `Busy` promises that NOTHING was written, so only the first sector may answer it. Once a
+/// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`], then the answer is `BusyLanded`: a
+/// root record that landed must never be reported as one that did not, or the whole operation would be applied twice.
+#[cfg(target_arch = "x86_64")]
+#[allow(dead_code)]
+fn started_step<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError>) -> Result<R, BlockError> {
+    let t0 = crate::arch::now_cycles();
+    loop {
+        match step() {
+            Err(BlockError::Busy) if started => {
+                if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(STARTED_MS) {
+                    return Err(BlockError::BusyLanded);
+                }
+                core::hint::spin_loop();
+            }
+            r => return r,
+        }
+    }
+}
+
+/// UNWINDPOISON (SR10338): one step AFTER a root record landed (its flush): a busy disk is asked again for [`STARTED_MS`],
+/// then the step failed. Never `Busy`.
+#[cfg(target_arch = "x86_64")]
+#[allow(dead_code)]
+pub fn landed(step: impl FnMut() -> Result<(), BlockError>) -> Result<(), BlockError> {
+    started_step(true, step)
+}
+
+/// UNWINDPOISON (SR10338): the NVMe driver's word in the block layer's, as [`ahci_err`] is SATA's.
+#[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+fn nvme_err(e: crate::drivers::nvme::NvmeErr) -> BlockError {
+    match e {
+        crate::drivers::nvme::NvmeErr::Busy => BlockError::Busy,
+        crate::drivers::nvme::NvmeErr::Io => BlockError::Io,
+    }
+}
+
+/// LNXZEROPAGE (SR10336): the current task's wait goes on past its scope's own bound: the caller has a longer one.
+pub fn park_renew() {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(i) = park_me().and_then(park_slot_of) {
+        PARK_DEADLINE[i].store(0, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// LNXZEROPAGE (SR10336): the current task sleeps for the disk with a lock held (a Linux program's process lock). While its
+/// scope lives the scheduler does not end it where it stands ([`park_keeps`]): its next kill probe stops the wait, the lock
+/// is given back on the way out, and the task ends at its next kill boundary.
+pub fn park_keep() {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(i) = park_me().and_then(park_slot_of) {
+        PARK_KEEP[i].store(true, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Is task `tid` in a [`park_keep`] scope? Asked by the scheduler only of a task whose kill is armed.
+#[cfg(target_arch = "x86_64")]
+pub fn park_keeps(tid: u64) -> bool {
+    park_slot_of(tid).is_some_and(|i| PARK_KEEP[i].load(core::sync::atomic::Ordering::Acquire))
+}
+
+/// LNXZEROPAGE (SR10336): one tick of sleep for a task that found no free scope slot. `false` = it may not sleep here, or it
+/// is being ended.
+pub fn park_plain() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let Some(tid) = park_me() else { return false };
+        if park_slot_of(tid).is_some() || crate::arch::sched::preemptoff::witness().0 || crate::arch::sched::current_kill_armed() {
+            return false;
+        }
+        crate::arch::sched::sleep_ticks(1);
+        true
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
 }

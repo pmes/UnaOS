@@ -275,7 +275,7 @@ impl SectorDevice for SdSectorDevice {
                 "read buffer {} != sector size 512",
                 buf.len()
             )));
-        }
+        } #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, false)?;
         if self.ra.window_sectors() > 1 {
             return self.read_sectors(lba, buf); // BOOT80: through the read-ahead window
         } #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM answers the windowless single-sector read too (LINE-NEUTRAL)
@@ -304,7 +304,8 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        self.own_disk()?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(self.handle, e); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
             Ok(()) => Ok(()),
@@ -325,7 +326,7 @@ impl SectorDevice for SdSectorDevice {
 
     /// BOOT80 (B350): a 4 KiB block in one call. On the SD card: served from the read-ahead window, or
     /// ONE multi-block read (CMD18) of the window that holds it; elsewhere the per-sector loop.
-    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, false)?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
         if self.ra.window_sectors() <= 1 { TX_FILLS.fetch_add(1, Ordering::Relaxed);
             for (i, c) in buf.chunks_mut(512).enumerate() {
                 let at = lba.checked_add(i as u64).ok_or(SectorError::OutOfBounds(lba))?;
@@ -350,7 +351,7 @@ impl SectorDevice for SdSectorDevice {
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        self.own_disk()?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        self.own_disk()?; #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -370,8 +371,24 @@ impl SectorDevice for SdSectorDevice {
     /// otherwise the root flip can reach the medium before the tree it points
     /// at, and commit ordering silently breaks.
     fn flush(&mut self) -> Result<(), SectorError> {
-        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let block::BlockHandle::Ahci { port } = self.handle { return block::flush_ahci_port(port).map_err(|_| SectorError::Io(alloc::string::String::from("ahci: FLUSH CACHE EXT failed"))); } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if self.handle == block::BlockHandle::Nvme { return block::flush_nvme().map_err(|_| SectorError::Io(alloc::string::String::from("nvme: FLUSH failed"))); } // AHCIROOT (B332): a SATA SSD HAS a write cache — this is the real drain the note above demands
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        writeheal::refuse_flush()?;
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let block::BlockHandle::Ahci { port } = self.handle { return block::flush_ahci_port(port).map_err(|e| { note_sector_busy(&e); writeheal::refused(self.handle, &e); SectorError::Io(alloc::string::String::from("ahci: FLUSH CACHE EXT failed")) }); } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if self.handle == block::BlockHandle::Nvme { return block::flush_nvme().map_err(|e| { note_sector_busy(&e); writeheal::refused(self.handle, &e); SectorError::Io(alloc::string::String::from("nvme: FLUSH failed")) }); } // AHCIROOT (B332): a SATA SSD HAS a write cache — this is the real drain the note above demands
         Ok(())
+    }
+
+    /// UNWINDPOISON (SR10338): the flush after a root record that landed. A busy port or controller is asked again within a
+    /// bound (`block::landed`), then it is a failed flush. Never latched as busy: nothing is run again for it.
+    fn flush_landed(&mut self) -> Result<(), SectorError> {
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+        if let block::BlockHandle::Ahci { port } = self.handle {
+            return block::landed(|| block::flush_ahci_port(port)).map_err(|_| SectorError::Io(String::from("ahci: FLUSH CACHE EXT failed")));
+        }
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        if self.handle == block::BlockHandle::Nvme {
+            return block::landed(block::flush_nvme).map_err(|_| SectorError::Io(String::from("nvme: FLUSH failed")));
+        }
+        self.flush()
     }
 }
 
@@ -904,15 +921,19 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
         if guard.as_ref().is_some_and(|b| b.stale) && !mount_refresh(&mut guard) {
             return Attempt::Restart;
         }
-        let fs = &mut guard.as_mut().expect("mount just populated").fs;
+        let m = guard.as_mut().expect("mount just populated"); let guard_handle = m.handle; let fs = &mut m.fs;
         // UNAFSTXN: the durable-progress fence. `commits` counts ROOT FLIPS — the single atomic
         // point of a CoW transaction — so comparing it across the closure answers exactly one
         // question: did anything this closure did reach the medium irrevocably? Read from the same
         // mount instance on both sides, inside one hold, so the comparison is meaningful.
-        let commits_before = fs.commit_stats().commits;
+        writeheal::head(fs, guard_handle); let (gate0, doubt0) = (fs.gate_hits(), fs.root_write_in_doubt()); let commits_before = fs.commit_stats().commits; // UNWINDPOISON (SR10338): a mount one failed write closed asks the disk again before anything runs on it
         let r = f(fs);
         let busy = TXN_BUSY.swap(false, Ordering::Relaxed);
-        let durable = fs.commit_stats().commits != commits_before;
+        let durable = fs.commit_stats().commits != commits_before; let clean = fs.ram_clean(); // UNWINDPOISON (SR10338): a busy READ left nothing in RAM: the mount is kept, only the call runs again
+        // UNWINDPOISON (SR10338): a mount closed to writes is KEPT whatever failed on it: its RAM is the last saved state
+        // (the crate put it back), a remount needs the very disk that does not answer, and reads go on meanwhile. A write
+        // it refused only because the disk is busy runs again, as any call that met a busy disk.
+        let unsure = writeheal::unsure_take() || (!doubt0 && fs.root_write_in_doubt()); let (shut, wait) = writeheal::after(fs, busy, durable, fs.gate_hits() != gate0);
         // K9-PARITY: mid-staging FAILURE discard (SECURITY.md §K1 K9). A staged ACL persist that
         // fails partway (`native_acl_write_on` -> `request_mount_discard`) leaves UNCOMMITTED in-flight
         // transaction state on this shared, cached mount — the root never flipped (K3 durable-first: the
@@ -926,10 +947,10 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
         // power-cut-equivalent LEAK (never a dangle), the same residue class a real power cut mid-persist
         // would leave. This is the in-lane closure of the K9 lens-B deferred residual; it touches neither
         // the K5B fusion, the K4 IRQ-mask keystone, nor any committed durable state.
-        if MOUNT_DISCARD.swap(false, core::sync::atomic::Ordering::Relaxed) {
+        if MOUNT_DISCARD.swap(false, core::sync::atomic::Ordering::Relaxed) && !shut {
             mount_mark_stale(&mut guard);
         }
-        if busy && !durable {
+        if (busy || wait) && !durable && !unsure { // UNWINDPOISON (SR10338): a root record that may have landed is never written by a second run
             // UNAFSTXN — CLEAN ABORT. Nothing this transaction touched can be on the medium in a
             // half-applied form, and that is a property of the FORMAT, not of this code:
             //   * a `Busy` is produced ONLY by a refused claim (`emmc2::claim_for_io`,
@@ -947,7 +968,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
             // next attempt re-derives root, inode map and refcount map from the medium and trusts
             // nothing left in RAM. Done HERE, inside the same uninterrupted hold, for the K9 reason
             // above.
-            mount_mark_stale(&mut guard);
+            if !clean && !shut { mount_mark_stale(&mut guard); }
             return Attempt::Restart;
         }
         if busy {
@@ -992,6 +1013,7 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
                 if n != RELOADS_SAID.load(Ordering::Relaxed) {
                     reload_say(n);
                 }
+                writeheal::tell();
                 return out;
             }
             Attempt::Restart => {}
@@ -3137,23 +3159,37 @@ fn handle_read_multi(handle: block::BlockHandle, lba: u64, buf: &mut [u8]) -> Re
     Ok(())
 }
 
+/// UNWINDPOISON (SR10338): the native volume is read-only until it is mounted anew.
+#[allow(dead_code)] // x86 `linuxabi`
+pub fn writes_latched() -> bool {
+    writeheal::latched()
+}
+
+/// [`map_block_err`] for a write of whole blocks. They are fresh blocks no root reaches yet (or block 0, whose
+/// second writing is the same bytes), so one that stayed busy half-way is a busy disk like any other: the operation runs
+/// again and writes them anew (UNWINDPOISON SR10338). "Busy" does not mean "nothing written" here.
+fn map_write_err(handle: block::BlockHandle, at: u64, e: BlockError) -> SectorError {
+    writeheal::refused(handle, &e);
+    map_block_err(at, if e == BlockError::BusyLanded { BlockError::Busy } else { e })
+}
+
 /// The write twin of [`handle_read_multi`]: `write_blocks_sdhc` (one CMD25 under `sdw`) on the SD card.
 fn handle_write_multi(handle: block::BlockHandle, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
     if buf.len() % 512 != 0 {
         return Err(SectorError::Io(format!("write span {} not whole sectors", buf.len())));
-    } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if handle == block::BlockHandle::Nvme { return block::write_sectors_nvme(lba, buf).map_err(|e| map_block_err(lba, e)); } // NVMEBATCH (zenbook-ledger Z22): a 4 KiB block is ONE granted run on the NVMe (one WRITE, one read-back), never eight 512 B writes (LINE-NEUTRAL fold, before this comment)
+    } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if handle == block::BlockHandle::Nvme { return block::write_sectors_nvme(lba, buf).map_err(|e| map_write_err(handle, lba, e)); } // NVMEBATCH (zenbook-ledger Z22): a 4 KiB block is ONE granted run on the NVMe (one WRITE, one read-back), never eight 512 B writes (LINE-NEUTRAL fold, before this comment)
     #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
     if let block::BlockHandle::Sdhc = handle {
         let per = block::MAX_BLOCKS_PER_OP * 512;
         for (i, c) in buf.chunks(per).enumerate() {
             let at = lba + (i * block::MAX_BLOCKS_PER_OP) as u64;
-            block::write_blocks_sdhc(at, c).map_err(|e| map_block_err(at, e))?;
+            block::write_blocks_sdhc(at, c).map_err(|e| map_write_err(handle, at, e))?;
         }
         return Ok(());
     }
     for (i, c) in buf.chunks(512).enumerate() {
         let at = lba + i as u64;
-        handle_write(handle, at, c).map_err(|e| map_block_err(at, e))?;
+        handle_write(handle, at, c).map_err(|e| map_write_err(handle, at, e))?;
     }
     Ok(())
 }
@@ -3316,9 +3352,9 @@ pub mod splitread {
     }
 
     /// The span `mount_on` located per handle (a property of the medium, not of one mount).
-    static SPANS: Mutex<Vec<(block::BlockHandle, PartitionSpan)>> = Mutex::new(Vec::new());
+    static SPANS: crate::drivers::masklock::MaskedMutex<Vec<(block::BlockHandle, PartitionSpan)>> = crate::drivers::masklock::MaskedMutex::new(Vec::new());
     /// The live bound mount's identity; written only inside the MOUNT hold (the :807 fold).
-    static BOUND: Mutex<Option<Bound>> = Mutex::new(None);
+    static BOUND: crate::drivers::masklock::MaskedMutex<Option<Bound>> = crate::drivers::masklock::MaskedMutex::new(None);
     static EPOCH: AtomicU64 = AtomicU64::new(0); pub(super) fn bound_now() -> Option<(block::BlockHandle, PartitionSpan)> { BOUND.lock().as_ref().map(|b| (b.handle, b.span)) } // UNAFSWRITE (B825): the bound mount's medium, for the split commit's write phase (LINE-NEUTRAL)
 
     /// Split reads this boot, the longest MOUNT hold one of them took (us), the medium fetches made
@@ -3360,11 +3396,14 @@ pub mod splitread {
         Mount(MountError),
     }
 
-    /// BUSYKERNEL (SR10235): a resolve / inode miss — `NotFound` is absence, every other failure is a read error.
-    fn read_miss(e: ::unafs::fs::FileSystemError) -> ReadMiss {
-        match e {
-            ::unafs::fs::FileSystemError::NotFound | ::unafs::fs::FileSystemError::RootMissing | ::unafs::fs::FileSystemError::NotADirectory => ReadMiss::NoSuchPath, // READSIDE (SR10244): `resolve_path`'s miss is `RootMissing`
-            _ => ReadMiss::Failed,
+    impl ReadMiss {
+        /// BUSYKERNEL (SR10235), LNXZEROPAGE (SR10336): a resolve / inode miss. The absent-object answers are absence; every other
+        /// failure (a name or a record the disk did not give, a mount that must be opened again) is a failed read.
+        pub fn of(e: ::unafs::fs::FileSystemError) -> ReadMiss {
+            match e {
+                ::unafs::fs::FileSystemError::NotFound | ::unafs::fs::FileSystemError::RootMissing | ::unafs::fs::FileSystemError::NotADirectory => ReadMiss::NoSuchPath, // READSIDE (SR10244): `resolve_path`'s miss is `RootMissing`
+                _ => ReadMiss::Failed,
+            }
         }
     }
 
@@ -3408,8 +3447,8 @@ pub mod splitread {
         let planned = with_unafs_read(|fs| {
             let h0 = crate::hidstall::now_us(); let pw = super::execread::PlanHold::open(); // F39UNAFSEXECMEASURE (B1138): the two existing counters snapshotted inside the plan hold (LINE-NEUTRAL)
             let r = (|| -> Result<Option<Plan>, ReadMiss> {
-                let id = fs.resolve_path(path).map_err(read_miss)?; // BUSYKERNEL (SR10235): only NotFound is absence
-                let ino = fs.read_inode(id).map_err(read_miss)?;
+                let id = fs.resolve_path(path).map_err(ReadMiss::of)?;
+                let ino = fs.read_inode(id).map_err(ReadMiss::of)?;
                 if ino.kind == ::unafs::FileKind::Directory {
                     return Err(ReadMiss::IsADirectory);
                 }
@@ -3683,19 +3722,21 @@ pub mod splitread {
 // =================================================================================================
 
 /// KEYBOOT: the root candidate [`keyboot_probe`] named (the volume [`keyboot_unwrap`] opens).
-static KB_HANDLE: Mutex<Option<block::BlockHandle>> = Mutex::new(None);
+static KB_HANDLE: crate::drivers::masklock::MaskedMutex<Option<block::BlockHandle>> = crate::drivers::masklock::MaskedMutex::new(None);
 /// KEYBOOT: the probe saw a key slot on the root candidate.
 static KB_KEYED: crate::fs::mountcache::Fact = crate::fs::mountcache::Fact::new(0);
 /// KEYBOOT: the keyed root was opened with its key this boot.
 static KB_UNLOCKED: crate::fs::mountcache::Fact = crate::fs::mountcache::Fact::new(0);
 /// KEYBOOT: the OPEN root's unwrapped data key (wiped on drop) — what a rebind of that root opens it with.
-static KB_KEY: Mutex<Option<::unafs::VolumeKey>> = Mutex::new(None);
+static KB_KEY: crate::drivers::masklock::MaskedMutex<Option<::unafs::VolumeKey>> = crate::drivers::masklock::MaskedMutex::new(None);
 
 /// KEYBOOT: `mount_on`'s open — with the open root's key for THE unlocked root's handle, `UnaFS::mount` otherwise.
 fn keyboot_mount(handle: block::BlockHandle, adapter: BlockAdapter<SdSectorDevice>) -> Result<KernelUnaFS, FileSystemError> {
     if *KB_HANDLE.lock() == Some(handle) {
-        if let Some(k) = KB_KEY.lock().as_ref() {
-            return UnaFS::mount_with_key(adapter, k);
+        // AHCIREGLOCK (SR10337): copied out first: a mount reads and can write the disk, and this lock masks interrupts.
+        let key = KB_KEY.lock().clone();
+        if let Some(k) = key {
+            return UnaFS::mount_with_key(adapter, &k);
         }
     }
     UnaFS::mount(adapter)
@@ -4026,7 +4067,7 @@ pub mod diskfull {
     static LAST_TOAST_MS: AtomicU64 = AtomicU64::new(u64::MAX);
     /// A full event waiting for [`after_hold`]: its `free_kb`, `u64::MAX` = none.
     static PEND_KB: AtomicU64 = AtomicU64::new(u64::MAX);
-    static PEND_VOL: crate::sync::Mutex<([u8; 24], usize)> = crate::sync::Mutex::new(([0; 24], 0));
+    static PEND_VOL: crate::drivers::masklock::MaskedMutex<([u8; 24], usize)> = crate::drivers::masklock::MaskedMutex::new(([0; 24], 0));
     /// The root volume's free/total blocks as the last root write left them (0 total = not yet measured).
     static ROOT_FREE: AtomicU64 = AtomicU64::new(0);
     static ROOT_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -4593,7 +4634,10 @@ pub mod splitwrite {
                 Err(e) => {
                     // The staged RAM goes: a Busy never lands later. The ticket is still ours, so every other attempt
                     // restarts until it is given back, and the next one after that sees this first. No take of MOUNT.
-                    super::STALE_ASK.store(true, Ordering::Release);
+                    // UNWINDPOISON (SR10338): a closed mount has undone it already, and is kept.
+                    if !writeheal::shut() {
+                        super::STALE_ASK.store(true, Ordering::Release);
+                    }
                     return Err(e);
                 }
             };
@@ -4620,7 +4664,7 @@ pub mod splitwrite {
                     LOST.fetch_add(1, Ordering::Relaxed);
                     ("lost", None)
                 }
-                Flip::Err(e) => return Err(MountError::Fs(e)), // the flip failed and unwound: nothing landed
+                Flip::Err(e) => return Err(MountError::Fs(e)), // the root did not land and was unwound, or it landed and the flush after it failed: never run again
             };
             if write_ms >= LINE_MS || name != "ok" {
                 serial_println!("[unafs] commit staged_blocks={} write_ms={} held_us={} flip={}", s.blocks(), write_ms, held, name);
@@ -5806,8 +5850,8 @@ pub mod lockhold {
                     let h0 = crate::hidstall::now_us();
                     let r = (|| -> Result<Option<Vec<u8>>, ReadMiss> {
                         if first {
-                            id = fs.resolve_path(path).map_err(|_| ReadMiss::NoSuchPath)?;
-                            let ino = fs.read_inode(id).map_err(|_| ReadMiss::NoSuchPath)?;
+                            id = fs.resolve_path(path).map_err(ReadMiss::of)?;
+                            let ino = fs.read_inode(id).map_err(ReadMiss::of)?;
                             if ino.kind == ::unafs::FileKind::Directory {
                                 return Err(ReadMiss::IsADirectory);
                             }
@@ -7826,5 +7870,437 @@ fn versions_abs(mt: &crate::fs::vfs::MountTable, path: &str) -> Result<String, c
         Err(MountError::Fs(e)) => Err(RestoreErr::Fs(e)),
         Err(MountError::Busy) => Err(RestoreErr::Vfs(crate::fs::vfs::unafs_err(MountError::Busy))),
         Err(m) => Err(RestoreErr::Fs(FileSystemError::Storage(::unafs::storage::Error::Io(format!("mount: {:?}", m))))),
+    }
+}
+
+// ── UNWINDPOISON (LEDGER SR10338) — TAIL-APPENDED ────────────────────────────────────────────────────────────────────
+// A failed write is undone by reading the last saved state back from the disk. When that read failed too (the disk was
+// busy under the render task, or really failed) the mount refused every later write until the machine was restarted.
+// Now such a mount is CLOSED to writes and reads go on from the last saved state. What happens next is decided here,
+// inside the MOUNT hold, before and after each call:
+//   PAUSED     the disk is asked again after 1 s, 2 s, 4 s … 60 s while it is busy; an error (a disk that is being set up
+//              again answers one too) ends the asking at the ERR_ASKS-th. A write meanwhile is answered as busy.
+//   READ-ONLY  those errors, or FAIL_MAX refused writes in a row: not asked again; only a remount (a restart) opens it.
+// The person is told which, and told when saving works again.
+
+pub mod writeheal {
+    use super::{BlockError, KernelUnaFS, TXN_BUSY};
+    use crate::drivers::block::BlockHandle;
+    use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+
+    const OPEN: u8 = 0;
+    const PAUSED: u8 = 1;
+    const READ_ONLY: u8 = 2;
+    static STATE: AtomicU8 = AtomicU8::new(OPEN);
+    /// PAUSED: when the disk is asked next (`arch::ms`), the step after that, and since when.
+    static NEXT_AT: AtomicU64 = AtomicU64::new(0);
+    static STEP_MS: AtomicU64 = AtomicU64::new(0);
+    static SINCE: AtomicU64 = AtomicU64::new(0);
+    const STEP_MIN_MS: u64 = 1_000;
+    const STEP_MAX_MS: u64 = 60_000;
+    /// How many of those asks may answer an error (not busy) before the volume is read-only.
+    const ERR_ASKS: u8 = 3;
+    static ERRS: AtomicU8 = AtomicU8::new(0);
+    /// A shorter pause is not worth a notice.
+    const SAY_AFTER_MS: u64 = 5_000;
+    /// Calls in a row whose write the disk refused (not busy), at most one counted a [`FAIL_GAP_MS`] (one system call can make
+    /// many saves, and a short error must not use them all up), and the most of them before the volume is read-only.
+    static FAILS: AtomicU64 = AtomicU64::new(0);
+    const FAIL_MAX: u64 = 6;
+    static FAIL_AT: AtomicU64 = AtomicU64::new(0);
+    const FAIL_GAP_MS: u64 = 1_000;
+
+    /// Count a refused write; `true` = it is one too many.
+    fn too_many() -> bool {
+        let now = crate::arch::ms();
+        if now.saturating_sub(FAIL_AT.load(Ordering::Relaxed)) < FAIL_GAP_MS {
+            return false;
+        }
+        FAIL_AT.store(now, Ordering::Relaxed);
+        FAILS.fetch_add(1, Ordering::Relaxed) + 1 >= FAIL_MAX
+    }
+
+    static WRITE_ERR: AtomicBool = AtomicBool::new(false);
+
+    /// What the person has yet to be told / was last told: a state above, `NONE`, or `WORKS`.
+    static OWED: AtomicU8 = AtomicU8::new(NONE);
+    static TOLD: AtomicU8 = AtomicU8::new(NONE);
+    const NONE: u8 = 0;
+    const WORKS: u8 = 3;
+    /// The volume this mount is, as the person sees it in Volumes.
+    const NAME: &str = crate::fs::volumes::SHOWN_R89[0];
+    const RO_TITLE: &[u8] = b"Storage read-only";
+    const PAUSE_TITLE: &[u8] = b"Saving is paused";
+
+    /// The disk the mount is on: an installer's writes to another disk say nothing about this one.
+    static MEDIUM: crate::drivers::masklock::MaskedMutex<Option<BlockHandle>> = crate::drivers::masklock::MaskedMutex::new(None);
+    /// A root record's write was refused after its command began: it may be on the disk.
+    static UNSURE: AtomicBool = AtomicBool::new(false);
+
+    /// A write or a flush on `handle` was refused with `e`. A disk that was busy, before or after a sector landed, has not
+    /// refused anything.
+    pub(super) fn refused(handle: BlockHandle, e: &BlockError) {
+        if !matches!(e, BlockError::Busy | BlockError::BusyLanded | BlockError::BadLba) && *MEDIUM.lock() == Some(handle) {
+            WRITE_ERR.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// A single sector's write (only the root record is one) on `handle` answered `e`.
+    pub(super) fn unsure(handle: BlockHandle, e: &BlockError) {
+        if !matches!(e, BlockError::Busy | BlockError::BadLba | BlockError::Denied) && *MEDIUM.lock() == Some(handle) {
+            UNSURE.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn unsure_take() -> bool {
+        UNSURE.swap(false, Ordering::Relaxed)
+    }
+
+    /// No write is taken before the volume is mounted anew.
+    pub fn latched() -> bool {
+        STATE.load(Ordering::Relaxed) == READ_ONLY
+    }
+
+    /// Is the mount closed to writes (either way)?
+    pub fn shut() -> bool {
+        STATE.load(Ordering::Relaxed) != OPEN
+    }
+
+    fn read_only(why: &str) {
+        if STATE.swap(READ_ONLY, Ordering::Relaxed) != READ_ONLY {
+            OWED.store(READ_ONLY, Ordering::Relaxed);
+            serial_println!("[unafs] writes closed until a remount: {}; reads go on from the last saved state", why);
+        }
+    }
+
+    fn paused(now: u64, busy: bool) {
+        if STATE.swap(PAUSED, Ordering::Relaxed) == PAUSED {
+            return;
+        }
+        SINCE.store(now, Ordering::Relaxed);
+        STEP_MS.store(STEP_MIN_MS, Ordering::Relaxed);
+        NEXT_AT.store(now + STEP_MIN_MS, Ordering::Relaxed);
+        ERRS.store(0, Ordering::Relaxed);
+        serial_println!("[unafs] writes paused: the disk {} when a failed write was undone; reads go on from the last saved state", if busy { "was busy" } else { "answered an error" });
+    }
+
+    fn opened() {
+        if STATE.swap(OPEN, Ordering::Relaxed) == OPEN {
+            return;
+        }
+        FAILS.store(0, Ordering::Relaxed);
+        serial_println!("[unafs] writes open again");
+        // The person who was told of it hears "works again" when a write has LANDED, not when the disk reads again.
+        let told = TOLD.load(Ordering::Relaxed);
+        PROVE.store(told == PAUSED || told == READ_ONLY, Ordering::Relaxed);
+        PROVE_AT.store(0, Ordering::Relaxed);
+        OWED.store(NONE, Ordering::Relaxed);
+    }
+
+    /// Since when an owed flush holds every save although the mount is open (0 = it does not).
+    static HELD_AT: AtomicU64 = AtomicU64::new(0);
+    const HELD_SAY_MS: u64 = 2_000;
+
+    /// A held flush pauses saving as a closed mount does, and is said as that. [`prove`] asks for it meanwhile.
+    fn held(fs: &KernelUnaFS) {
+        if fs.writes_closed() || !fs.flush_held() {
+            HELD_AT.store(0, Ordering::Relaxed);
+            return;
+        }
+        let now = crate::arch::ms();
+        let since = HELD_AT.load(Ordering::Relaxed);
+        if since == 0 {
+            HELD_AT.store(now, Ordering::Relaxed);
+            PROVE_AT.store(now + STEP_MIN_MS, Ordering::Relaxed);
+            PROVE.store(true, Ordering::Relaxed);
+        } else if now.saturating_sub(since) >= HELD_SAY_MS && TOLD.load(Ordering::Relaxed) != PAUSED {
+            OWED.store(PAUSED, Ordering::Relaxed);
+        }
+    }
+
+    /// "Saving works again" is owed once a write landed and the disk said so.
+    static PROVE: AtomicBool = AtomicBool::new(false);
+    static PROVE_AT: AtomicU64 = AtomicU64::new(0);
+
+    fn landed(fs: &KernelUnaFS) {
+        if fs.flush_settled() && PROVE.swap(false, Ordering::Relaxed) {
+            let told = TOLD.load(Ordering::Relaxed);
+            OWED.store(if told == PAUSED || told == READ_ONLY { WORKS } else { NONE }, Ordering::Relaxed); // only to a person who was told
+        }
+    }
+
+    /// The volume is open and the notice still says it is not, or a flush is held: save (an empty commit is a whole save), at most every
+    /// [`STEP_MIN_MS`], so the notice goes without waiting for a person's own save. Never with work of another's staged.
+    fn prove(fs: &mut KernelUnaFS) {
+        let now = crate::arch::ms();
+        if !PROVE.load(Ordering::Relaxed) || !fs.ram_clean() || now < PROVE_AT.load(Ordering::Relaxed) {
+            return;
+        }
+        if fs.commit().is_ok() {
+            landed(fs);
+        }
+        let end = crate::arch::ms();
+        PROVE_AT.store(end + STEP_MIN_MS.max((end - now) * 8), Ordering::Relaxed); // a slow refusal is not asked for by every read
+        TXN_BUSY.store(false, Ordering::Relaxed); // this save's own, not the caller's
+        unsure_take();
+    }
+
+    /// Inside the hold, before the call runs: a paused mount asks the disk again when its time has come.
+    pub(super) fn head(fs: &mut KernelUnaFS, on: BlockHandle) {
+        *MEDIUM.lock() = Some(on);
+        fs.set_saved_reads(true); // while it is closed, reads go on from the last saved state; it is asked again here, at this pace
+        if !fs.writes_closed() {
+            opened(); // a remount
+            return prove(fs);
+        }
+        let now = crate::arch::ms();
+        if STATE.load(Ordering::Relaxed) != PAUSED || now < NEXT_AT.load(Ordering::Relaxed) {
+            return;
+        }
+        match fs.reopen_writes() {
+            Ok(()) => {
+                opened();
+                prove(fs);
+            }
+            Err(e) => {
+                let busy = TXN_BUSY.swap(false, Ordering::Relaxed);
+                if !busy && ERRS.fetch_add(1, Ordering::Relaxed) + 1 >= ERR_ASKS {
+                    return read_only(&alloc::format!("the last saved state could not be read ({:?})", e));
+                }
+                let step = (STEP_MS.load(Ordering::Relaxed) * 2).min(STEP_MAX_MS);
+                STEP_MS.store(step, Ordering::Relaxed);
+                NEXT_AT.store(now + step, Ordering::Relaxed);
+                if now.saturating_sub(SINCE.load(Ordering::Relaxed)) >= SAY_AFTER_MS && TOLD.load(Ordering::Relaxed) != PAUSED {
+                    OWED.store(PAUSED, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    /// Inside the hold, after the call. `(shut, wait)`: the mount is closed to writes and is kept; `wait` = the call was
+    /// refused only because a busy disk keeps the volume paused.
+    pub(super) fn after(fs: &mut KernelUnaFS, busy: bool, durable: bool, refused: bool) -> (bool, bool) {
+        let bad = WRITE_ERR.swap(false, Ordering::Relaxed);
+        if durable {
+            FAILS.store(0, Ordering::Relaxed);
+            landed(fs);
+        } else if bad && !busy && !fs.writes_closed() && too_many() {
+            fs.close_writes();
+            read_only("the disk refused several writes in a row");
+        }
+        held(fs);
+        if !fs.writes_closed() {
+            return (false, false);
+        }
+        if STATE.load(Ordering::Relaxed) == OPEN {
+            paused(crate::arch::ms(), busy);
+        }
+        (true, refused && STATE.load(Ordering::Relaxed) == PAUSED)
+    }
+
+    /// After the hold: the owed notice (kept owed while no screen takes it).
+    pub(super) fn tell() {
+        let owed = OWED.load(Ordering::Relaxed);
+        if owed == NONE || OWED.compare_exchange(owed, NONE, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+            return;
+        }
+        let was = TOLD.swap(owed, Ordering::Relaxed);
+        #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+        if probe::on() {
+            probe::told(owed);
+            return; // the fixture reads it; no dialog over the battery
+        }
+        if owed != PAUSED {
+            crate::fs::pathauth::notice_over(PAUSE_TITLE);
+        }
+        if owed == WORKS {
+            crate::fs::pathauth::notice_over(RO_TITLE);
+        }
+        let (title, text) = words(owed);
+        if !crate::fs::pathauth::notice(title, text.as_bytes()) {
+            TOLD.store(was, Ordering::Relaxed);
+            let _ = OWED.compare_exchange(NONE, owed, Ordering::Relaxed, Ordering::Relaxed);
+        }
+    }
+
+    fn words(owed: u8) -> (&'static [u8], super::String) {
+        match owed {
+            PAUSED => (PAUSE_TITLE, alloc::format!("Nothing can be saved to the disk of {} right now.\nFiles already saved on it can still be opened.\nThis message goes away when saving works again.", NAME)),
+            READ_ONLY => (RO_TITLE, alloc::format!("The disk of {} reported an error. Nothing more can be\nsaved to it until this computer is restarted.\nFiles that can still be read can be copied to another disk.", NAME)),
+            _ => (b"Storage", alloc::format!("Saving works again on {}.", NAME)),
+        }
+    }
+
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub(super) use probe::{refuse, refuse_flush};
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    pub use probe::selftest;
+
+    /// `tests writeheal`: a disk that refuses this task's writes, and every read of the root record.
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    mod probe {
+        use super::super::{locate_on, mount_bound_handle, with_unafs, PartitionSpan, SectorError, String};
+        use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+        /// The refused task (0 = none) and the first of the eight sectors of the root record's block.
+        static WHO: AtomicU64 = AtomicU64::new(0);
+        static ROOT_LBA: AtomicU64 = AtomicU64::new(0);
+        /// Refused as busy, or with the disk's own error.
+        static AS_BUSY: AtomicBool = AtomicBool::new(false);
+        /// Only the writes are refused: the clean-up reads the root record.
+        static READS_OK: AtomicBool = AtomicBool::new(false);
+        /// Every flush asked for before a write answers busy, whoever asks.
+        static FLUSH_BUSY: AtomicBool = AtomicBool::new(false);
+
+        pub fn refuse_flush() -> Result<(), SectorError> {
+            if !FLUSH_BUSY.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            super::super::note_sector_busy(&crate::drivers::block::BlockError::Busy);
+            Err(SectorError::Io(String::from("flush refused by tests writeheal")))
+        }
+        /// One bit per notice the person would have been shown (`super::words`).
+        static TOLD: AtomicU32 = AtomicU32::new(0);
+
+        fn armed() -> bool {
+            let w = WHO.load(Ordering::Acquire);
+            w != 0 && crate::arch::sched::current_id() == Some(w)
+        }
+
+        /// The fixture is running (its closure is everyone's, and nobody is shown a dialog for it).
+        pub fn on() -> bool {
+            ON.load(Ordering::Acquire)
+        }
+        static ON: AtomicBool = AtomicBool::new(false);
+
+        pub fn told(what: u8) {
+            TOLD.fetch_or(1 << what, Ordering::Relaxed);
+        }
+
+        pub fn refuse(lba: u64, n: u64, write: bool) -> Result<(), SectorError> {
+            if WHO.load(Ordering::Acquire) == 0 {
+                return Ok(());
+            }
+            let root = ROOT_LBA.load(Ordering::Relaxed);
+            // The write fails at its very last step, the root record: everything before it has already moved in RAM.
+            if !(lba < root + 8 && root < lba + n && if write { armed() } else { !READS_OK.load(Ordering::Relaxed) }) {
+                return Ok(());
+            }
+            if AS_BUSY.load(Ordering::Relaxed) {
+                super::super::note_sector_busy(&crate::drivers::block::BlockError::Busy);
+            } else {
+                super::WRITE_ERR.fetch_or(write, Ordering::Relaxed);
+            }
+            Err(SectorError::Io(String::from("refused by tests writeheal")))
+        }
+
+        /// A write and its clean-up fail, three times. Busy: the volume is paused, the file reads as last saved, and it takes
+        /// writes again by itself once the disk answers. A disk error that passes: the same. A disk error that stays: the
+        /// same reads, but no write until a remount, and the person is told both ends.
+        /// `:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved later_write=ok | burst=8 open=1 | errors latched=1 remount_write=ok told=ro+works | held write=busy paused=1 later_write=ok works=1 -> PASS ::`
+        pub fn selftest() {
+            const LEAF: &str = "writeheal.tmp";
+            let skip = |why: &str| serial_println!(":: WRITEHEAL: SKIP ({}) ::", why);
+            let Some(me) = crate::arch::sched::current_id() else { return skip("no task") };
+            let Some(span) = locate_bound() else { return skip("no native unafs volume") };
+            let made = with_unafs(|fs| {
+                let var = fs.resolve_path("/var").map_err(|_| "no /var")?;
+                if fs.resolve_path("/var/writeheal.tmp").is_ok() {
+                    return Err("name-exists /var/writeheal.tmp (FIXTURESAFE: left as it is)");
+                }
+                let id = fs.create_file(var, String::from(LEAF)).map_err(|_| "create")?;
+                fs.write_data(id, 0, b"first").map_err(|_| "first write")?;
+                Ok((var, id))
+            });
+            let (var, id) = match made {
+                Ok(Ok(v)) => v,
+                Ok(Err(why)) => return skip(why),
+                Err(_) => return skip("no native unafs volume"),
+            };
+            let write = |d: &[u8]| match with_unafs(|fs| fs.write_data(id, 0, d)) {
+                Ok(Ok(())) => "ok",
+                Err(super::super::MountError::Busy) => "busy",
+                _ => "refused",
+            };
+            let closed = || with_unafs(|fs| fs.writes_closed()).unwrap_or(true);
+            let reads = |want: &[u8]| matches!(with_unafs(|fs| fs.read_data(id, 0, 5)), Ok(Ok(d)) if d == want);
+            let word = |b: bool| if b { "saved" } else { "FAIL" };
+            TOLD.store(0, Ordering::Relaxed);
+            ROOT_LBA.store(span.base_lba + 8, Ordering::Relaxed); // the root record's block is block 1
+            ON.store(true, Ordering::Release);
+
+            AS_BUSY.store(true, Ordering::Relaxed);
+            WHO.store(me, Ordering::Release);
+            let w1 = write(b"lost!");
+            let c1 = closed();
+            let r1 = reads(b"first");
+            WHO.store(0, Ordering::Release);
+            // Ask again until the volume says something else than "busy".
+            let until = |d: &[u8]| {
+                let t0 = crate::arch::ms();
+                loop {
+                    let r = write(d);
+                    if r != "busy" || crate::arch::ms().saturating_sub(t0) >= 15_000 {
+                        return r;
+                    }
+                    crate::arch::sched::sleep_ticks(50);
+                }
+            };
+            let l1 = until(b"later");
+
+            AS_BUSY.store(false, Ordering::Relaxed);
+            WHO.store(me, Ordering::Release);
+            let w2 = write(b"lost!");
+            let c2 = closed();
+            let r2 = reads(b"later");
+            WHO.store(0, Ordering::Release);
+            let l3 = until(b"again");
+
+            // One system call's worth of saves inside a short error: refused, and the volume stays open.
+            READS_OK.store(true, Ordering::Relaxed);
+            WHO.store(me, Ordering::Release);
+            let burst = (0..8).filter(|_| write(b"lost!") == "refused").count();
+            WHO.store(0, Ordering::Release);
+            READS_OK.store(false, Ordering::Relaxed);
+            let open = burst == 8 && !super::shut() && write(b"again") == "ok";
+
+            WHO.store(me, Ordering::Release);
+            let _ = write(b"lost!");
+            let gone = until(b"lost!") == "refused"; // the last ask was answered with an error too
+            WHO.store(0, Ordering::Release);
+            let latched = gone && write(b"lost!") == "refused" && reads(b"again");
+            super::super::force_remount();
+            let l2 = write(b"final");
+            let r3 = reads(b"final");
+            let told = TOLD.load(Ordering::Relaxed);
+
+            // A fresh mount owes a flush. It stays busy: every save waits, and after 2 s the person is told.
+            TOLD.store(0, Ordering::Relaxed);
+            super::super::force_remount();
+            FLUSH_BUSY.store(true, Ordering::Release);
+            let t0 = crate::arch::ms();
+            let mut w4 = "busy";
+            while w4 == "busy" && crate::arch::ms().saturating_sub(t0) < 3_500 {
+                w4 = write(b"held!");
+                crate::arch::sched::sleep_ticks(50);
+            }
+            let paused = TOLD.load(Ordering::Relaxed) == 1 << super::PAUSED && !closed();
+            FLUSH_BUSY.store(false, Ordering::Release);
+            let l4 = until(b"after");
+            let works = TOLD.load(Ordering::Relaxed) & 1 << super::WORKS != 0 && reads(b"after");
+            let _ = with_unafs(|fs| fs.unlink(var, LEAF));
+            ON.store(false, Ordering::Release);
+            let said = told & (1 << super::READ_ONLY | 1 << super::WORKS) == (1 << super::READ_ONLY | 1 << super::WORKS);
+            let ok = w1 == "busy" && c1 && r1 && l1 == "ok" && w2 == "refused" && c2 && r2 && l3 == "ok" && open && latched && l2 == "ok" && r3 && said && w4 == "busy" && paused && l4 == "ok" && works;
+            serial_println!(
+                ":: WRITEHEAL: busy write={} closed={} read={} later_write={} | error write={} closed={} read={} later_write={} | burst={} open={} | errors latched={} remount_write={} told={} | held write={} paused={} later_write={} works={} -> {} ::",
+                w1, c1 as u8, word(r1), l1, w2, c2 as u8, word(r2), l3, burst, open as u8, latched as u8, l2, if said { "ro+works" } else { "FAIL" }, w4, paused as u8, l4, works as u8, if ok { "PASS" } else { "FAIL" }
+            );
+        }
+
+        fn locate_bound() -> Option<PartitionSpan> {
+            with_unafs(|_| ()).ok()?;
+            locate_on(mount_bound_handle()?).ok()
+        }
     }
 }

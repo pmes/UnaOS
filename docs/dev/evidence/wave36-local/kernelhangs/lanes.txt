@@ -1,0 +1,38 @@
+Fixture lines and Linux faults, x86 QEMU, native root, each lane a whole 900 s run (./arroyo test 900, rc=1 in all three: FAIL names below).
+g1, g2 = the fixes. After g2's kernel was built, masklock.rs changed (its fixture's clock is arch::ms, the fixture is witness-only, two imports) and filewait.rs (imports).
+g3red = 4a8fcdeea with three removals: populate ignores the read's error; reopen_writes always refuses; MaskedMutex does not mask while its fixture runs.
+g1 has no WRITEHEAL line: the fixture was not registered at boot in that build.
+
+== g1 rc=1
+[linuxabi] fault va=0x4c96a0 err=0x15 -> disk (SIGBUS: the page could not be read; no page was mapped)
+[linuxabi] fault pid=1 vec=14 err=0x15 rip=0x4c96a0 cr2=0x4c96a0 vma=0x401000-0x5ef000 r-xp rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=1 write nsys=0
+:: LNXZEROPAGE: busy=25 exit=0 said=true | broken=1 ended=1 syscalls=0 at_page=true -> PASS ::
+:: MASKLOCK: holds=8 polls=5778 switched_out=0 if_in_hold=0 -> PASS ::
+
+== g2 rc=1
+[linuxabi] fault va=0x4c96a0 err=0x15 -> disk (SIGBUS: the page could not be read; no page was mapped)
+[linuxabi] fault pid=1 vec=14 err=0x15 rip=0x4c96a0 cr2=0x4c96a0 vma=0x401000-0x5ef000 r-xp rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=1 write nsys=0
+:: LNXZEROPAGE: busy=25 exit=0 said=true | broken=1 ended=1 syscalls=0 at_page=true -> PASS ::
+:: MASKLOCK: holds=8 polls=1187 switched_out=0 if_in_hold=0 -> PASS ::
+UNAFS: [UNAFS] :: txn unwind reload failed: writes closed until the last saved state can be read again
+[unafs] writes closed: the last saved state could not be read (Storage(Io("refused by tests writeheal"))); reads go on, asked again every 1000 ms
+UNAFS: [UNAFS] :: the last saved state was read again: the volume takes writes
+:: WRITEHEAL: write=refused closed=1 read=ok told=1 again=refused later_write=ok closed_after=0 -> PASS ::
+
+== g3red rc=1
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4c96a0 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=1 write nsys=0
+[linuxabi] fault pid=1 vec=14 err=0x5 rip=0x4c96a0 cr2=0x0 vma=none rip_vma=0x401000-0x5ef000 r-xp path=/apps/PROBE.LNX syscall=1 write nsys=0
+:: LNXZEROPAGE: busy=1 exit=FAULT(vec=14 cr2=0x0) said=false | broken=1 ended=0 syscalls=0 at_page=false -> FAIL ::
+:: MASKLOCK: holds=8 polls=5181 switched_out=25 if_in_hold=8 -> FAIL ::
+UNAFS: [UNAFS] :: txn unwind reload failed: writes closed until the last saved state can be read again
+[unafs] writes closed: the last saved state could not be read (Storage(Io("MUTATION"))); reads go on, asked again every 1000 ms
+:: WRITEHEAL: write=refused closed=1 read=ok told=1 again=refused later_write=FAIL closed_after=1 -> FAIL ::
+
+== FAIL names g1
+:: zeolite: DNS,APPMENU2,APPQUIT,BEZEL,BOOTLIST,BRIGHTKEYS,BRIGHTSTEP,CONSOLEPICK,DESKTOPCRAFT,DOCK,DOCKGONE,DOCKPIN,DOCKPINS,DOCKRUN,DONGLEBOOT,FILESEARCH,FIRSTUSER,FIXTURERETAIN,GATESTEAL,HELPVERB,I8042,INPUTSTALL,INSTALL,LINUXABI-KAT2,LINUXABI-KAT3,LINUXABI-KAT4,MENUBATT,NLE,NLEPLAN,PANICSCREEN,POWER-UI,PULSEQUIT,PUMPWEDGE,ROOTDISK,SCROLLVIEW,SELFBUILD1,SELFBUILD2,SELFBUILD3,SELFBUILD4,SETTINGS,SETTINGS-USERS,SETTINGSMAP,SHIMMERIDLE,SHOTMENU,STACKS,STARFIELD,STARTSCENE,TEXTSCALE,TOASTCAP,TSTE,UNINSTALL,UPDATEUI,VEILCOST,VERDICTS,VOLUMES,X86BIND,[nle] fixture drag,[nle] fixture export,[nle] fixture keys,[vugres] selftest pos=true,[wc-d] verify win=1,[wc-d] verify win=2,[wc-d] verify win=3,[wc-d] verify win=4,[wc-d] verify win=5,[wc-d] verify win=6,[wc-d] verify win=7,[wc-d] verify win=8,
+
+== FAIL names g2
+:: zeolite: DNS,APPMENU2,APPQUIT,BEZEL,BOOTLIST,BRIGHTKEYS,BRIGHTSTEP,CONSOLEPICK,DESKTOPCRAFT,DOCK,DOCKGONE,DOCKPIN,DOCKPINS,DOCKRUN,DONGLEBOOT,FATREPLACE,FILESEARCH,FIRSTUSER,FIXTURERETAIN,GATESTEAL,HELPVERB,I8042,INSTALL,INSTALLBARE,LINUXABI-KAT2,LINUXABI-KAT3,LINUXABI-KAT4,LOGINFURN,MENUBATT,NLE,NLEPLAN,NOTELEMETRY,OVERLAYS,PANICSCREEN,POWER-UI,PREEMPTAUDIT,PREFSBUSY,PULSEQUIT,PUMPWEDGE,ROOTDISK,SCROLLVIEW,SELFBUILD1,SELFBUILD2,SELFBUILD3,SELFBUILD4,SETTINGS,SETTINGS-USERS,SETTINGSMAP,SHIMMERIDLE,SHOTMENU,STACKS,STARFIELD,STARTSCENE,TEXTSCALE,TSTE,UNINSTALL,UPDATEUI,VEILCOST,VERDICTS,VOLUMES,X86BIND,[nle] fixture export,[vugres] selftest pos=true,[wc-d] verify win=1,[wc-d] verify win=2,[wc-d] verify win=3,[wc-d] verify win=4,[wc-d] verify win=5,[wc-d] verify win=6,[wc-d] verify win=7,[wc-d] verify win=8,
+
+== FAIL names g3
+:: zeolite: DNS,A11YTREE,APPMENU2,APPQUIT,BEZEL,BLKBUSY-FX,BOOTLIST,BRIGHTKEYS,BRIGHTSTEP,CONSOLEPICK,DESKTOPCRAFT,DOCK,DOCKGONE,DOCKPIN,DOCKPINS,DOCKRUN,DONGLEBOOT,FILESEARCH,FIRSTUSER,FIXTURERETAIN,GATESTEAL,HELPVERB,I8042,INPUTSTALL,INSTALL,LINUXABI-KAT2,LINUXABI-KAT3,LINUXABI-KAT4,LNXZEROPAGE,MASKLOCK,MENUBATT,NLE,NLEPLAN,PANICSCREEN,POWER-UI,PREFSBUSY,PULSEQUIT,PUMPWEDGE,QUARRYHOVER,ROOTDISK,SCROLLVIEW,SELFBUILD1,SELFBUILD2,SELFBUILD3,SELFBUILD4,SETTINGS,SETTINGS-USERS,SETTINGSMAP,SHIMMERIDLE,SHOTMENU,STACKS,STARTSCENE,TEXTSCALE,TOASTCAP,TSTE,UNINSTALL,UPDATEUI,VEILCOST,VERDICTS,VOLUMES,WRITEHEAL,X86BIND,ZOOM,[nle] fixture drag,[nle] fixture export,[nle] fixture keys,[vugres] selftest pos=true,[wc-d] verify win=1,[wc-d] verify win=2,[wc-d] verify win=3,[wc-d] verify win=4,[wc-d] verify win=5,[wc-d] verify win=6,[wc-d] verify win=7,[wc-d] verify win=8,

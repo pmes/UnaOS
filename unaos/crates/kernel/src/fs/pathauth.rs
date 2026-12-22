@@ -433,7 +433,7 @@ static STAMP_NOANSWER: core::sync::atomic::AtomicBool = core::sync::atomic::Atom
 
 /// Note a mount error seen by a stamp step (then the attempt's failure is "no answer", whatever step it was).
 fn stamp_seen(e: &crate::fs::vfs::VfsError) {
-    if *e == crate::fs::vfs::VfsError::Backend("unafs-mount") {
+    if *e == crate::fs::vfs::VfsError::Backend("unafs-mount") || crate::fs::vfs::is_busy(e) {
         STAMP_MOUNT_ERR.store(true, core::sync::atomic::Ordering::Release);
     }
 }
@@ -801,10 +801,23 @@ use core::sync::atomic::AtomicPtr;
 
 type Notice = fn(&[u8], &[u8]) -> bool;
 static NOTICE: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+type Withdraw = fn(&[u8]);
+static WITHDRAW: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
-/// Register the notice poster (idempotent; one atomic store).
-pub fn on_notice(f: Notice) {
+/// Register the notice poster and its withdrawal (idempotent; two stores).
+pub fn on_notice(f: Notice, w: Withdraw) {
+    WITHDRAW.store(w as *mut (), core::sync::atomic::Ordering::Release);
     NOTICE.store(f as *mut (), core::sync::atomic::Ordering::Release);
+}
+
+/// UNWINDPOISON (SR10338): the notice titled `title` is no longer true: take it off the glass.
+pub(crate) fn notice_over(title: &[u8]) {
+    let p = WITHDRAW.load(core::sync::atomic::Ordering::Acquire);
+    if !p.is_null() {
+        // SAFETY: the only store is `on_notice`'s, of a `Withdraw`.
+        let f: Withdraw = unsafe { core::mem::transmute(p) };
+        f(title)
+    }
 }
 
 /// Post `title` / `text`; `true` = the glass took it.

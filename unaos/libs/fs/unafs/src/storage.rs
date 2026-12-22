@@ -178,6 +178,13 @@ pub trait BlockDevice {
     /// Flush any buffered data to the underlying storage.
     fn flush(&mut self) -> Result<(), Error>;
 
+    /// UNWINDPOISON (SR10338): the flush AFTER a root record landed. The commit is already the volume's state, so this
+    /// never answers "busy, nothing happened": a device that can be busy waits here within a bound of its own, and an
+    /// error means only that the bytes may still sit in the disk's cache.
+    fn flush_landed(&mut self) -> Result<(), Error> {
+        self.flush()
+    }
+
     /// Write ONE 512 B sector inside block `id` (`sector` in `0..8`), leaving
     /// the block's other sectors untouched. This is the K8a root-flip
     /// primitive: the commit's atomic point must be a single-sector device

@@ -14,7 +14,7 @@
 
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
-use core::ops::{Deref, DerefMut};
+pub(crate) use core::ops::{Deref, DerefMut};
 use core::panic::Location;
 
 /// The kernel's spin lock. Same API as `spin::Mutex`.

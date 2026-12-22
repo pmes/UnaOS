@@ -1,0 +1,8 @@
+The second sign from the native-root lanes: /apps/PROBE.LNX exit=FAULT(vec=13 cr2=0x0) after 8 system calls, rip=0x5265c0.
+It is the same defect as vec=14, not a second one, by this reading of a build of PROBE.LNX with the same entry point
+(0x4c96a0) and size. The exact binary of that lane was not found, so the match is to a like build.
+- 0x5265c0 is the first byte of a function, `endbr64`, which cannot raise a general protection fault.
+- its caller (0x414a0f) arrives with rax = 8 random bytes from getrandom, less 0x1000001.
+- a page of zeros there decodes as `00 00` = `add %al,(%rax)`: a write through a non-canonical address, vec=13.
+- the other sign, 0x476be0, is also a function's first byte, with rax=0: the same bytes give vec=14 cr2=0.
+In the two lanes with the fix no Linux program ended with a fault other than the fixture's own.

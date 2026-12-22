@@ -30,9 +30,11 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use crate::fs::{diskwait::Wait, vfs::is_busy};
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use super::filewait::Miss;
 use super::{memory, AddrSpace, LinuxProc, ADDR, BRK_BASE, CANON_MAX, MMAP_BASE, MMAP_LIMIT, NX, P, PAGE, PS, STACK_PAGES, STACK_TOP, U, W};
 
 /// Second mmap window: above the stack (`STACK_TOP`) and the signal trampoline page, inside PML4[2] (never inherited).
@@ -46,7 +48,6 @@ pub const HEAP_SHARE: usize = 24576;
 pub const SWN: u64 = 1 << 9;
 const DIRTY: u64 = 1 << 6;
 
-const EIO: i64 = 5;
 const ENOMEM: i64 = 12;
 const EBADF: i64 = 9;
 const EACCES: i64 = 13;
@@ -54,6 +55,8 @@ const EFAULT: i64 = 14;
 const EEXIST: i64 = 17;
 const EINVAL: i64 = 22;
 const ENODEV: i64 = 19;
+const EIO: i64 = 5;
+const EAGAIN: i64 = 11;
 
 // ---- counters (the `tests selfbuild3` kernel line) ----
 pub static PEAK_RESIDENT: AtomicU64 = AtomicU64::new(0);
@@ -94,11 +97,12 @@ pub struct Vm {
     pub vmas: Vec<Vma>,
     /// The resident-limit refusal line is printed once per address space.
     refused: Cell<bool>,
+    /// LNXZEROPAGE (SR10336): the disk's errno (`-EIO`, `-EAGAIN`) of a page a syscall's copy could not back, 0 = none:
+    /// `dispatch` answers it in place of -EFAULT.
+    pub disk: Cell<i64>,
     /// PATHAUTH3 R1a (SR10269): the captured principal of the process owning this space — a MAP_SHARED writeback writes
     /// as it (copied at fork with the list; empty = no principal: the writeback writes nothing).
     pub who: String,
-    /// SR10299: since when (ms, 0 = not) a file page of this space waits for a busy volume ([`fault`] re-executes until the limit).
-    busy_since: Cell<u64>,
 }
 
 impl Vm {
@@ -121,7 +125,7 @@ impl Vm {
         }
     }
 
-    pub fn remove(&mut self, lo: u64, hi: u64) { self.busy_since.set(0); // BUSYACCOUNTS (SR10241): an unmap ends the busy episode, whose page may be the one that goes
+    pub fn remove(&mut self, lo: u64, hi: u64) {
         self.split(lo);
         self.split(hi);
         self.vmas.retain(|v| v.end <= lo || v.start >= hi);
@@ -345,10 +349,35 @@ pub enum Refuse {
     Budget,
     /// SELFBUILD4: a file page wholly past EOF (SIGBUS).
     Bus,
-    /// SR10299: the file's volume is busy: wait and look again, then SIGBUS.
+    /// LNXZEROPAGE (SR10336): the disk is busy: nothing was mapped, ask again.
     Busy,
-    /// SR10299: the file page could not be read (SIGBUS). Zeros are never installed in its place.
+    /// LNXZEROPAGE (SR10336): the disk did not give the page's bytes (SIGBUS): nothing was mapped.
     Io,
+    /// The file became shorter while the page was read (SIGBUS): nothing was mapped.
+    Short,
+    /// The mapped file is not there any more (SIGBUS): nothing was mapped.
+    Gone,
+}
+
+impl Refuse {
+    fn disk(e: crate::fs::vfs::VfsError) -> Refuse {
+        match e {
+            _ if is_busy(&e) => Refuse::Busy,
+            crate::fs::vfs::VfsError::NoSuchPath => Refuse::Gone,
+            _ => Refuse::Io,
+        }
+    }
+
+    /// Why the program had to end, as its own terminal shows it. `None` = not the disk's or a file's doing.
+    pub(super) fn sentence(self) -> Option<&'static str> {
+        Some(match self {
+            Refuse::Io => "This program was stopped: a file it needs could not be read from the disk.\n",
+            Refuse::Busy => "This program was stopped: the disk stayed busy for too long.\n",
+            Refuse::Short => "This program was stopped: a file it was using became shorter.\n",
+            Refuse::Gone => "This program was stopped: a file it was using is no longer there.\n",
+            _ => return None,
+        })
+    }
 }
 
 impl AddrSpace {
@@ -429,30 +458,33 @@ impl AddrSpace {
         }
         let bits = Self::prot_bits(v.r, v.w, v.x);
         let file = v.file.clone().map(|p| (p, v.foff + (va - v.start)));
-        let mut page: Vec<u8> = Vec::new();
+        let mut want = 0usize; // LNXZEROPAGE (SR10336): the page's bytes the file holds; fewer read is an error, not zeros
         if let Some((pin, off)) = &file {
-            // SR10299: the bytes are read first, all of them: a page that could not be read is refused, never zeros.
-            let why = |e| if e == crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY) { Refuse::Busy } else { Refuse::Io };
-            let size = crate::fs::openobj::stat_obj(pin).map_err(why)?.1;
             // SELFBUILD4: a page wholly past EOF is SIGBUS (Linux), not zeroes; the page holding EOF reads zero past it.
+            let size = super::filewait::stat_page(pin).map_err(Refuse::disk)?.1;
             if *off >= size {
                 return Err(Refuse::Bus);
             }
-            let want = (size - off).min(PAGE) as usize;
-            while page.len() < want {
-                let b = crate::fs::openobj::read_obj(pin, off + page.len() as u64, want - page.len()).map_err(why)?;
-                if b.is_empty() {
-                    return Err(Refuse::Io);
-                }
-                page.extend_from_slice(&b);
-            }
-            self.vm.busy_since.set(0);
+            want = (size - *off).min(PAGE) as usize;
         }
         let f = self.take_frame(va)?;
-        if file.is_some() {
+        if let Some((pin, off)) = file {
             // Fill BEFORE the PTE goes live: no other thread of the process can see a half-read page.
-            let n = page.len().min(PAGE as usize);
-            unsafe { core::ptr::copy_nonoverlapping(page.as_ptr(), f as *mut u8, n) };
+            // LNXZEROPAGE (SR10336): all of them, or the page is not mapped.
+            let mut done = 0usize;
+            while done < want {
+                match super::filewait::read_page(&pin, off + done as u64, want - done) {
+                    Ok(b) if !b.is_empty() => {
+                        let n = b.len().min(want - done);
+                        unsafe { core::ptr::copy_nonoverlapping(b.as_ptr(), (f as *mut u8).add(done), n) };
+                        done += n;
+                    }
+                    r => {
+                        free_frame(f);
+                        return Err(r.err().map_or(Refuse::Short, Refuse::disk));
+                    }
+                }
+            }
             FAULTS_FILE.fetch_add(1, Ordering::Relaxed);
         } else {
             FAULTS_ANON.fetch_add(1, Ordering::Relaxed);
@@ -466,11 +498,26 @@ impl AddrSpace {
         if self.vm.vmas.is_empty() {
             return None;
         }
-        let t0 = crate::arch::ms();
+        match self.populate_wait(va, write) {
+            Ok(x) => Some(x),
+            Err(r) => {
+                match r {
+                    Refuse::Io | Refuse::Short | Refuse::Gone => self.vm.disk.set(-EIO),
+                    Refuse::Busy => self.vm.disk.set(-EAGAIN),
+                    _ => {}
+                }
+                None
+            }
+        }
+    }
+
+    /// LNXZEROPAGE (SR10336): [`Self::populate`] for a kernel-side caller (a syscall, the loader): a busy disk is waited for.
+    pub(super) fn populate_wait(&self, va: u64, write: bool) -> Result<(u64, u64), Refuse> {
+        let mut w = Wait::new();
         loop {
             match self.populate(va, write, false) {
-                Err(Refuse::Busy) if crate::arch::ms().saturating_sub(t0) < super::sys::BUSY_WAIT_MS => crate::arch::sched::yield_now(),
-                r => return r.ok(),
+                Err(Refuse::Busy) if w.again() => {}
+                r => return r,
             }
         }
     }
@@ -543,110 +590,251 @@ impl AddrSpace {
         unsafe { *slot = (e & ADDR) | (e & DIRTY) | b };
     }
 
-    /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files. `clear` = clear the dirty bits (msync).
-    /// SR10299: a busy volume is waited for ([`super::sys::again`]); a page that could not be written stays DIRTY, is said in
-    /// a line, and makes the answer an errno (`-EAGAIN` busy, `-EIO`). `Ok(pages written)`.
-    pub fn writeback(&self, lo: u64, hi: u64, clear: bool) -> Result<u64, i64> {
-        use crate::fs::vfs::{VfsError};
-        let mut n = 0u64;
-        if self.vm.who.is_empty() {
-            return Ok(0); // PATHAUTH3 R1a (SR10269): no captured principal, nothing is written
+    /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files; a page that reached its file is clean again, one that
+    /// did not keeps its dirty bit, its frame and its bytes (LNXZEROPAGE SR10336: the caller must not drop it). `wait` = how
+    /// a busy disk is waited for, one bound for the whole range; `None` = no wait. A busy answer that stands ends the asking: the
+    /// pages after it are counted, not asked (each ask can take a second and more).
+    pub fn writeback(&self, lo: u64, hi: u64, mut wait: Option<&mut Wait>) -> Home {
+        let who = self.vm.who.clone(); // PATHAUTH3 R1a (SR10269): as the CAPTURED principal, never the live session
+        if who.is_empty() {
+            return Home::default();
         }
-        let mut bad = 0i64;
         let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > lo && v.start < hi).cloned().collect();
-        if shared.is_empty() {
-            return Ok(0);
-        }
-        let t0 = crate::arch::ms();
+        let mut n = 0u64;
+        let mut home = Home::default();
         for v in shared {
             let Some(pin) = v.file.as_ref() else { continue };
-            // PATHAUTH3 R2.5 (SR10269): the mapped OBJECT, written as the principal that opened it (captured at the
-            // process's start): a logout, a new session or a new file under the name never redirects the bytes.
-            let dirty: Vec<(u64, u64)> = self.leaf_range(lo.max(v.start), hi.min(v.end)).into_iter().filter(|(_, e)| e & DIRTY != 0).collect();
+            let mut dirty = self.leaf_range(lo.max(v.start), hi.min(v.end));
+            dirty.retain(|(_, e)| e & DIRTY != 0);
             if dirty.is_empty() {
                 continue;
             }
-            let size = loop {
-                match crate::fs::openobj::stat_obj(pin) {
-                    Ok(s) => break Ok(s.1),
-                    Err(e) if super::sys::again(&e, t0) => {}
-                    Err(e) => break Err(e),
-                }
-            };
-            let (mut lost, mut first) = (0u64, 0u64);
-            let size = match size {
+            if home.busy {
+                home.miss(Miss::Busy, dirty.len(), &pin.path);
+                continue;
+            }
+            // PATHAUTH3 R2.5 (SR10269): the mapped OBJECT, written as the principal that opened it (captured at the
+            // process's start): a logout, a new session or a new file under the name never redirects the bytes.
+            let size = match super::filewait::home_stat(pin, wait.as_deref_mut()) {
                 Ok(s) => s,
-                Err(e) if !matches!(e, VfsError::Backend(_)) => continue, // the file is gone: its pages have no home
                 Err(e) => {
-                    bad = super::sys::errno(e, -EIO);
-                    serial_println!("[linuxabi] write-back: {} pages of {} not written ({}), kept dirty", dirty.len(), pin.path, bad);
+                    home.miss(Miss::of(pin, &e), dirty.len(), &pin.path);
                     continue;
                 }
             };
+            // The dirty bits go FIRST, then the stale translations, then the bytes are read: a store another thread makes
+            // while this write waits for the disk sets its bit again and is written next time (all threads of a process
+            // run on the session's core, so this core's flush reaches them). A page that did not get home gets its bit back.
+            for (va, _) in &dirty {
+                unsafe { *self.leaf_slot(*va) &= !DIRTY };
+            }
+            flush();
+            let mut stop = None; // what the pages after this one are told without an ask
             for (va, e) in dirty {
                 let off = v.foff + (va - v.start);
-                if off < size {
-                    let len = (size - off).min(PAGE) as usize;
-                    let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
-                    let mut done = 0usize;
-                    while done < len {
-                        match crate::fs::openobj::write_obj(pin, off + done as u64, &bytes[done..]) {
-                            Ok(w) if w > 0 => done += w,
-                            Err(e) if super::sys::again(&e, t0) => {}
-                            Err(e) => {
-                                bad = super::sys::errno(e, -EIO);
-                                break;
-                            }
-                            _ => {
-                                bad = -EIO;
-                                break;
-                            }
-                        }
+                if off >= size {
+                    continue;
+                }
+                let len = (size - off).min(PAGE) as usize;
+                let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
+                let r = match stop {
+                    Some(why) => Err(why),
+                    None => super::filewait::home_write(pin, off, bytes, wait.as_deref_mut()),
+                };
+                if let Err(why) = r {
+                    if why != Miss::Disk {
+                        stop = Some(why);
                     }
-                    if done < len {
-                        if lost == 0 {
-                            first = off;
-                        }
-                        lost += 1;
-                        continue; // its dirty bit stays
-                    }
+                    home.miss(why, 1, &pin.path);
+                    unsafe { *self.leaf_slot(va) |= DIRTY };
+                } else {
                     n += 1;
                 }
-                if clear {
-                    let slot = self.leaf_slot(va);
-                    unsafe { *slot &= !DIRTY };
-                }
-            }
-            if lost != 0 {
-                serial_println!("[linuxabi] write-back: {} pages of {} from offset {} not written ({}), kept dirty", lost, pin.path, first, bad);
             }
         }
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
-        if bad != 0 { Err(bad) } else { Ok(n) }
+        if !home.is_all() && (wait.is_some() || !home.busy) {
+            serial_println!("[linuxabi] mapped files not saved: kept={} busy={} gone={} files={:?}", home.kept, home.busy, home.gone, home.files);
+        }
+        home
     }
 
-    /// Exit / execve / free: every MAP_SHARED page goes home. The space ends here: what could not be written is lost, and said.
-    pub(super) fn writeback_all(&self) {
-        if self.vm.vmas.iter().any(|v| v.shared && v.file.is_some()) {
-            if let Err(e) = self.writeback(0, CANON_MAX, false) {
-                serial_println!("[linuxabi] write-back at the end of a program failed ({}): the pages named above are LOST", e);
+    /// Before the pages of `[lo, hi)` go: write them back, waiting for a busy disk. `false` = they must stay, for they are
+    /// the only copy and another try may land. Changes no try can save go with the pages, and the person is told.
+    #[must_use]
+    pub fn may_go(&self, lo: u64, hi: u64) -> bool {
+        let home = self.writeback(lo, hi, Some(&mut Wait::new()));
+        if home.kept != 0 {
+            return false;
+        }
+        home.tell(&self.vm.who);
+        true
+    }
+}
+
+/// LNXZEROPAGE (SR10336): did the changed pages of the mapped files get home?
+#[derive(Default)]
+pub struct Home {
+    /// Pages that did not, and may on another try; `busy` = the disk was busy and the asking stopped there.
+    kept: u64,
+    busy: bool,
+    /// Pages that never can (`Miss::Gone`).
+    gone: u64,
+    /// The files of both, each once.
+    files: Vec<String>,
+}
+
+impl Home {
+    fn miss(&mut self, why: Miss, pages: usize, path: &str) {
+        self.busy |= why == Miss::Busy;
+        if why == Miss::Gone { self.gone += pages as u64 } else { self.kept += pages as u64 }
+        if !self.files.iter().any(|f| f == path) {
+            self.files.push(String::from(path));
+        }
+    }
+
+    pub fn is_all(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    /// `other`'s losses are said with these: one notice for the programs that end together.
+    pub fn join(&mut self, other: Home) {
+        self.kept += other.kept;
+        self.gone += other.gone;
+        self.busy |= other.busy;
+        for f in other.files {
+            if !self.files.contains(&f) {
+                self.files.push(f);
             }
         }
     }
+
+    /// The changes go now, unsaved. `who`, the person whose program it was, is told while their session is the one at the
+    /// screen (nobody else is; Log Out takes the notice away). The notice names what THIS run of a program has lost.
+    /// `true` = the notice was posted.
+    pub fn tell(&self, who: &str) -> bool {
+        if self.files.is_empty() {
+            return false;
+        }
+        let here = || crate::fs::pathauth::session_principal().is_some_and(|p| p == who);
+        let mut shown = false;
+        if here() {
+            let text = {
+                let mut t = TOLD.lock();
+                for f in &self.files {
+                    if !t.contains(f) {
+                        t.push(f.clone());
+                    }
+                }
+                lost_text(&t)
+            };
+            shown = crate::fs::pathauth::notice(LOST_TITLE, text.as_bytes());
+            if !here() {
+                crate::fs::pathauth::notice_over(LOST_TITLE); // the session closed meanwhile
+            }
+        }
+        serial_println!("[linuxabi] changes lost: pages={} files={:?} shown={}", self.kept + self.gone, self.files, shown);
+        shown
+    }
+
+    #[cfg(feature = "witness")]
+    pub fn of_files(files: &[&str]) -> Home {
+        let mut h = Home::default();
+        for f in files {
+            let mut one = Home::default();
+            one.miss(Miss::Gone, 1, f);
+            h.join(one);
+        }
+        h
+    }
+
+    #[cfg(feature = "witness")]
+    pub fn text(&self) -> String {
+        lost_text(&self.files)
+    }
+}
+
+const LOST_TITLE: &[u8] = b"File not saved";
+/// The files this run's notices named.
+static TOLD: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+
+/// A run is over: the next one's notice names its own files only.
+pub fn told_reset() {
+    TOLD.lock().clear();
+}
+
+fn lost_text(files: &[String]) -> String {
+    let mut p: String = files.first().map_or("", |f| f).chars().filter(|c| (' '..='~').contains(c)).collect();
+    if p.len() > 60 {
+        p = alloc::format!("...{}", &p[p.len() - 57..]);
+    }
+    if files.len() > 1 {
+        return alloc::format!("The last changes programs made to {} files could\nnot be saved and are lost. The first file is:\n{}", files.len(), p);
+    }
+    alloc::format!("The last changes a program made to this file\ncould not be saved and are lost:\n{}", p)
 }
 
 // ---------------------------------------------------------------------------------------------
 // The #PF hook (interrupt context, IF=0, GS already swapped to the kernel's)
 // ---------------------------------------------------------------------------------------------
 
-/// A ring-3 page fault of a Linux task: `true` = resolved (or retry: another thread of the process holds its lock),
-/// return to ring 3 and re-execute; `false` = a real fault, kill as before.
+/// LNXZEROPAGE (SR10336): what one ask about a fault answered.
+enum Ask {
+    Answer(bool),
+    /// The disk is busy: nothing was mapped and no lock is held.
+    Busy,
+    /// Another thread of the process holds its lock; `true` = it is waiting for the disk.
+    Held(bool),
+}
+
+/// A ring-3 page fault of a Linux task (see [`ask`]). A busy disk is waited for HERE, with the process's lock given back
+/// (a task may sleep in its own fault as in its own syscall: its kernel stack, no lock held), bounded and killable; past
+/// the bound the program ends (SIGBUS). A page the disk did not give is never mapped.
 pub fn fault(cr2: u64, err: u64) -> bool {
-    if !super::is_linux_task() {
-        return false;
+    let mut w = Wait::alone(); // the process's syscall clock belongs to the thread that holds its lock
+    loop {
+        match ask(cr2, err) {
+            Ask::Answer(a) => return a,
+            Ask::Held(disk) => {
+                // Nothing is held here. Taking the same fault again at once would spin a core for as long as the disk is busy.
+                if disk { crate::arch::sched::sleep_ticks(1) } else { crate::arch::sched::yield_now() }
+                return true;
+            }
+            Ask::Busy if w.again() => {}
+            Ask::Busy => break,
+        }
     }
-    let Some(info) = super::proc::cur_info() else { return false };
-    let Some(p) = info.lp.try_lock() else { return true };
+    drop(w);
+    crate::arch::sched::kill_check_current(); // a program being ended goes here, with nothing held
+    if let Some(info) = super::proc::cur_info() {
+        disk_gone(info.pid, cr2, err, Refuse::Busy);
+    }
+    false
+}
+
+/// LNXZEROPAGE (SR10336): the program ends by SIGBUS because the file did not give its page: said on the wire and to the person.
+fn disk_gone(pid: u32, cr2: u64, err: u64, why: Refuse) {
+    FAULT_SIG.store(((pid as u64) << 8) | 7, Ordering::Release);
+    super::filewait::ENDED.fetch_add(1, Ordering::Relaxed);
+    serial_println!("[linuxabi] fault va={:#x} err={:#x} -> disk (SIGBUS: {:?}; no page was mapped)", cr2, err, why);
+    if let Some(t) = why.sentence() {
+        super::fd::out_push(t.as_bytes());
+    }
+}
+
+/// One ask about a ring-3 page fault: `Answer(true)` = resolved (or retry: another thread of the process holds its lock),
+/// return to ring 3 and re-execute; `Answer(false)` = a real fault, kill as before.
+fn ask(cr2: u64, err: u64) -> Ask {
+    if !super::is_linux_task() {
+        return Ask::Answer(false);
+    }
+    let Some(info) = super::proc::cur_info() else { return Ask::Answer(false) };
+    let Some(p) = info.lp.try_lock() else { return Ask::Held(info.wait_t0.load(Ordering::Acquire) != 0) };
+    let _np = crate::drivers::block::NoPark::hold(); // the wait is in `fault`, after the lock is given back
     let va = cr2 & !(PAGE - 1);
     let (write, fetch) = (err & 2 != 0, err & 16 != 0);
     let mut low = false;
@@ -654,17 +842,17 @@ pub fn fault(cr2: u64, err: u64) -> bool {
         // Protection fault on a present page: legal only if the PTE already allows it (a stale TLB entry).
         if let Some((_, e)) = p.asp.user_page(va) {
             if write && e & super::cow::COW != 0 && e & super::cow::CW != 0 {
-                return p.asp.cow_break(va).is_some(); // SELFBUILD4: copy-on-write
+                return Ask::Answer(p.asp.cow_break(va).is_some()); // SELFBUILD4: copy-on-write
             }
             if (!write || e & W != 0) && (!fetch || e & NX == 0) {
                 flush();
-                return true;
+                return Ask::Answer(true);
             }
-            return false;
+            return Ask::Answer(false);
         }
         // SELFBUILD4: present but not USER = the kernel's identity map under a lazy ELF page (PML4[0]): back it below.
         if p.asp.vm.find(va).is_none() {
-            return false;
+            return Ask::Answer(false);
         }
         low = true;
     }
@@ -673,31 +861,19 @@ pub fn fault(cr2: u64, err: u64) -> bool {
             if low {
                 flush(); // the supervisor translation (and the split huge entry) may be cached
             }
-            true
+            Ask::Answer(true)
         }
+        Err(Refuse::Busy) => Ask::Busy,
         Err(r) => {
-            if r == Refuse::Busy {
-                // SR10299: re-execute; ring 3 runs with interrupts on, so the tick lets the task that binds the volume in.
-                let (now, since) = (crate::arch::ms().max(1), p.asp.vm.busy_since.get());
-                if since == 0 {
-                    p.asp.vm.busy_since.set(now);
-                }
-                if since == 0 || now.saturating_sub(since) < super::sys::BUSY_WAIT_MS {
-                    return true;
-                }
-            }
-            if matches!(r, Refuse::Bus | Refuse::Busy | Refuse::Io) {
+            if r.sentence().is_some() {
+                disk_gone(info.pid, cr2, err, r);
+            } else if r == Refuse::Bus {
                 FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
-                let what = match r {
-                    Refuse::Bus => "file page past EOF",
-                    Refuse::Busy => "the file's volume stayed busy",
-                    _ => "the file page could not be read",
-                };
-                serial_println!("[linuxabi] fault va={:#x} err={:#x} -> {:?} (SIGBUS: {})", cr2, err, r, what);
+                serial_println!("[linuxabi] fault va={:#x} err={:#x} -> Bus (SIGBUS: file page past EOF)", cr2, err);
             } else if r != Refuse::Budget {
                 serial_println!("[linuxabi] fault va={:#x} err={:#x} -> {:?} (SIGSEGV)", cr2, err, r);
             }
-            false
+            Ask::Answer(false)
         }
     }
 }
@@ -774,9 +950,8 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         if flags & 0x10 == 0 && p.asp.vm.overlaps(addr, end) {
             return -EEXIST;
         }
-        let rc = unmap_range(p, addr, end);
-        if rc != 0 {
-            return rc;
+        if !unmap_range(p, addr, end) {
+            return -EIO;
         }
         addr
     } else {
@@ -790,24 +965,26 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     if flags & 0x8000 != 0 {
         // MAP_POPULATE: back it now (best effort, within the budget).
         let mut a = base;
-        while a < base + len && p.asp.populate(a, false, false).is_ok() {
+        while a < base + len && p.asp.populate_wait(a, false).is_ok() {
             a += PAGE;
         }
     }
     base as i64
 }
 
-/// Write back, unmap and forget `[lo, hi)`. 0, or the errno of a write-back that failed: then nothing was unmapped.
-pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> i64 {
-    if let Err(e) = p.asp.writeback(lo, hi, false) {
-        return e;
+/// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
+/// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again).
+#[must_use]
+pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> bool {
+    if !p.asp.may_go(lo, hi) {
+        return false;
     }
     for (va, _) in p.asp.leaf_range(lo, hi) {
         p.asp.drop_page(va);
     }
     p.asp.vm.remove(lo, hi);
     flush();
-    0
+    true
 }
 
 /// `munmap(addr, len)` (11).
@@ -817,7 +994,7 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
     }
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
-    unmap_range(p, addr, end.min(CANON_MAX))
+    if unmap_range(p, addr, end.min(CANON_MAX)) { 0 } else { -EIO }
 }
 
 /// Is every page of `[lo, hi)` either inside a VMA or resident (the ELF image, the eager stack)?
@@ -857,8 +1034,9 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
     if advice == 4 || advice == 8 {
-        if let Err(e) = p.asp.writeback(addr, end, true) {
-            return e; // the pages stay: dropping them would lose what the program wrote
+        // LNXZEROPAGE (SR10336): the program goes on and would read the old bytes: the pages stay, whatever the refusal.
+        if !p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() {
+            return -EIO;
         }
         let vmas: Vec<(u64, u64)> = p.asp.vm.vmas.iter().filter(|v| v.end > addr && v.start < end).map(|v| (v.start.max(addr), v.end.min(end))).collect();
         for (a, b) in vmas {
@@ -881,9 +1059,7 @@ pub fn msync(p: &mut LinuxProc, addr: u64, len: u64, _flags: u64) -> i64 {
     if !p.asp.vm.holes(addr, end).is_empty() {
         return -ENOMEM;
     }
-    let r = p.asp.writeback(addr, end, true);
-    flush();
-    r.map_or_else(|e| e, |_| 0)
+    if p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() { 0 } else { -EIO } // LNXZEROPAGE (SR10336): EIO, as Linux: the bytes are not on the disk
 }
 
 /// `mincore(addr, len, vec)` (27): one byte per page, bit 0 = resident.
@@ -952,4 +1128,3 @@ pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
     let total = limit_pages() as u64 * PAGE;
     (total, total.saturating_sub(resident as u64 * PAGE))
 }
-

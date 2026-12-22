@@ -84,6 +84,17 @@ const CLASSES: &[(&str, Class)] = &[
     ("BandyMember::publish", Trait),
     ("reload", Lifecycle), // MASKEDBIND (SR10299): a new mount in place
     ("reload_after", Lifecycle),
+    ("reopen_writes", Lifecycle), // UNWINDPOISON (SR10338): the reload, when the mount is closed
+    ("close_writes", Lifecycle),
+    ("set_auto_reopen", Config),
+    ("set_saved_reads", Config),
+    ("writes_closed", Accessor),
+    ("gate_hits", Accessor),
+    ("flush_settled", Accessor),
+    ("flush_held", Accessor),
+    ("mount_instance", Accessor),
+    ("root_write_in_doubt", Accessor),
+    ("ram_clean", Accessor),
     ("free::grow", Lifecycle),
     ("free::migrate_into", Lifecycle),
     ("free::migrate_k8_into", Lifecycle),
@@ -176,7 +187,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 42), (Read, 29), (Accessor, 21), (Config, 6), (Lifecycle, 11), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 42), (Read, 29), (Accessor, 28), (Config, 8), (Lifecycle, 13), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.

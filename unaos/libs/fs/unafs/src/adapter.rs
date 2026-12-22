@@ -92,6 +92,11 @@ pub trait SectorDevice {
         Ok(())
     }
 
+    /// UNWINDPOISON (SR10338): the sector twin of [`BlockDevice::flush_landed`].
+    fn flush_landed(&mut self) -> Result<(), SectorError> {
+        self.flush()
+    }
+
     /// BOOT80 (rmbp B350): read `buf.len() / 512` CONSECUTIVE sectors starting at `lba` in one call.
     /// The default is the per-sector loop (byte-identical to the pre-BOOT80 adapter); a device whose
     /// medium has a multi-block command (the SD card's CMD18) overrides it, so a 4 KiB block costs one
@@ -136,6 +141,9 @@ impl<S: SectorDevice + ?Sized> SectorDevice for &mut S {
     }
     fn flush(&mut self) -> Result<(), SectorError> {
         (**self).flush()
+    }
+    fn flush_landed(&mut self) -> Result<(), SectorError> {
+        (**self).flush_landed()
     }
     fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
         (**self).read_sectors(lba, buf)
@@ -280,6 +288,10 @@ impl<S: SectorDevice> BlockDevice for BlockAdapter<S> {
 
     fn flush(&mut self) -> Result<(), StorageError> {
         self.dev.flush().map_err(map_sector_err)
+    }
+
+    fn flush_landed(&mut self) -> Result<(), StorageError> {
+        self.dev.flush_landed().map_err(map_sector_err)
     }
 
     /// K8a root-flip primitive: ONE real 512 B sector write to the medium —

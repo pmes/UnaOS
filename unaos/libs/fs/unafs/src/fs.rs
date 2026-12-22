@@ -531,6 +531,21 @@ pub struct UnaFS<D: BlockDevice> {
     /// UNAFSWRITE (B825): this mount's identity ([`NEXT_INSTANCE`]) — a staged commit flips only on the
     /// instance that staged it.
     instance: u64,
+    /// UNWINDPOISON (SR10338): the committed entry of every inode the open transaction moved or cleared: what `imap` goes
+    /// back to when the saved state cannot be read, so a closed volume never shows a save that did not land.
+    imap_undo: BTreeMap<u64, u64>,
+    /// UNWINDPOISON (SR10338): does a write on a closed mount ask the disk itself ([`set_auto_reopen`](Self::set_auto_reopen))?
+    auto_reopen: bool,
+    /// UNWINDPOISON (SR10338): reads of a closed mount come from RAM ([`set_saved_reads`](Self::set_saved_reads)).
+    saved_reads: bool,
+    /// UNWINDPOISON (SR10338): writes refused because the mount is closed.
+    gate_hits: u64,
+    /// UNWINDPOISON (SR10338): a root record was written and no flush has been answered since: the medium may still hold
+    /// the tree before it, whose blocks this map already counts as free. Nothing is written over them until one is
+    /// ([`settle_flush`](Self::settle_flush)). A fresh mount owes it too: it cannot know what the last one left in the cache.
+    flush_owed: bool,
+    /// The owed flush was asked for before a write and refused: no write goes on until it is answered.
+    flush_held: bool,
     /// UNAFSWRITE (B825): failed-transaction reloads so far — a staged commit whose RAM was reloaded is lost.
     unwinds: u64,
     /// UNAFSWRITE2 (rmbp-ledger B844): [`hold_fresh`](Self::hold_fresh) is on — `write_fresh` keeps its blocks in RAM.
@@ -1411,6 +1426,12 @@ impl<D: BlockDevice> UnaFS<D> {
             fresh_held: Vec::new(),
             fresh_nodes: 0,
             again: None,
+            imap_undo: BTreeMap::new(),
+            auto_reopen: false,
+            saved_reads: false,
+            gate_hits: 0,
+            flush_owed: true,
+            flush_held: false,
             chunk: None,
             standing: Standing::Settled, // UNAFSCONTRACT (SR10245)
             doubt: None,
@@ -1570,6 +1591,12 @@ impl<D: BlockDevice> UnaFS<D> {
             fresh_held: Vec::new(),
             fresh_nodes: 0,
             again: None,
+            imap_undo: BTreeMap::new(),
+            auto_reopen: false,
+            saved_reads: false,
+            gate_hits: 0,
+            flush_owed: true,
+            flush_held: false,
             chunk: None,
             standing: Standing::Settled, // UNAFSCONTRACT (SR10245)
             doubt: None,
@@ -1586,7 +1613,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // the drain is one commit; a power cut mid-drain resumes here).
         // VERSIONSCOMPAT (SR154): a root with ROCOMPAT bits this build does not know mounts READ-ONLY —
         // nothing is drained (the drain is a commit); the queue waits for a reader that knows them.
-        if fs.write_gate().is_ok() {
+        if fs.standing_gate().is_ok() {
             fs.reclaim_drain()?;
         }
 
@@ -1821,7 +1848,23 @@ impl<D: BlockDevice> UnaFS<D> {
     /// VERSIONSCOMPAT (SR154): the ONE write check — `ReadOnly(<the unknown bits>)` on a read-only mount.
     /// UNAFSCONTRACT (SR10245): and `MustRemount` on an instance that is not [`Standing::Settled`] — checked first, so a
     /// Poisoned or Unknown instance never issues another root-slot write (every caller of `commit_flip` is behind it).
-    pub(crate) fn write_gate(&self) -> Result<(), FileSystemError> {
+    ///
+    /// UNWINDPOISON (SR10338): the gate of every public change, before its first I/O: a refusal of a closed mount is counted, a
+    /// mount whose owner asked for it ([`set_auto_reopen`](Self::set_auto_reopen)) asks the disk again, and the flush the last
+    /// root record owes is settled before anything is written over the tree before it.
+    pub(crate) fn write_gate(&mut self) -> Result<(), FileSystemError> {
+        if self.auto_reopen && self.txn_depth == 0 {
+            self.reopen_writes()?;
+        }
+        if self.writes_closed() {
+            self.gate_hits += 1;
+        }
+        self.standing_gate()?;
+        self.settle_flush()
+    }
+
+    /// [`write_gate`](Self::write_gate) without I/O: may this instance write a root slot?
+    fn standing_gate(&self) -> Result<(), FileSystemError> {
         if self.standing != Standing::Settled {
             return Err(FileSystemError::MustRemount);
         }
@@ -1918,6 +1961,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.root = loaded.root;
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
+        self.imap_undo.clear();
         self.imap_tree = loaded.imap_tree;
         self.refmap = loaded.refmap;
         self.refmap.set_budget(self.map_budget);
@@ -2009,6 +2053,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
     pub(crate) fn imap_clear(&mut self, id: u64) {
         if let Some(e) = self.imap.get_mut(id as usize) {
+            self.imap_undo.entry(id).or_insert(*e);
             *e = 0;
             self.imap_touch(id);
         }
@@ -2051,12 +2096,13 @@ impl<D: BlockDevice> UnaFS<D> {
     /// the doc(hidden) grow_interrupted_before_superblock and migrate_interrupted_before_superblock).
     pub fn commit_answer(&mut self) -> Result<(), CommitError> {
         if self.standing != Standing::Settled {
+            self.gate_hits += 1;
             return Err(CommitError { cause: FileSystemError::MustRemount, fate: CommitFate::Refused });
         }
         self.call_landed = false;
         self.landed_written.clear(); // UNAFSCONTRACT4 (SR10258): R1 is per call
         // VERSIONSCOMPAT (SR154): a read-only mount never flips the root; what was staged is discarded.
-        let r = match self.write_gate() {
+        let r = match self.standing_gate() {
             Err(e) => {
                 self.txn_unwind();
                 Err(e)
@@ -2215,6 +2261,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.standing = Standing::Unknown;
         self.doubt = Some(d);
         self.refmap.poison();
+        self.view_saved(false);
     }
 
     /// UNAFSCONTRACT4 (SR10258): a block-0 rewrite that is not a commit (grow, the key slots) left the medium at risk: the
@@ -2266,7 +2313,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// XTS (B689): a `cipher = 1` slot is refused here (`Unsupported`) — this volume's blocks are plaintext and
     /// keying writes block 0 only; a ciphered volume is made by [`encipher`].
     pub fn set_key_slot(&mut self, slot: crate::keyslot::KeySlot) -> Result<(), FileSystemError> {
-        self.write_gate()?; // VERSIONSCOMPAT (SR154)
+        self.write_gate()?; // VERSIONSCOMPAT (SR154); a closed volume takes no key change either (SR10338)
         if self.key_slot.is_some() {
             return Err(FileSystemError::KeySlot(crate::keyslot::KeySlotError::AlreadyKeyed));
         }
@@ -2288,7 +2335,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// byte-identical, then flushed; a failed write leaves the previous slot in RAM (under S, [`Doubt`], the disk holds the
     /// old or the new slot). Not a commit (UNAFSCONTRACT3, SR10250).
     pub fn replace_key_slot(&mut self, slot: crate::keyslot::KeySlot) -> Result<(), FileSystemError> {
-        self.write_gate()?; // VERSIONSCOMPAT (SR154)
+        self.write_gate()?; // VERSIONSCOMPAT (SR154); a closed volume takes no key change either (SR10338)
         let sb = self.superblock.clone();
         let prev = self.key_slot.replace(slot);
         let wrote = self.block0(&sb).map(|b| self.rewrite_block0_op(b));
@@ -2358,6 +2405,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // 0. A leaf the transaction could not read means the in-RAM counts
         //    are incomplete: refuse before writing anything.
         self.refmap.take_fault()?;
+        self.settle_flush()?; // UNWINDPOISON (SR10338): the old tree's blocks are not reused before
 
         // 0b. UNAFSWRITE2 (B844): the op's held write_fresh blocks join the commit — written now (a whole commit,
         //     before its barrier) or copied into the capture (a stage). Kept until the commit LANDS, so a stage whose
@@ -2488,6 +2536,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.armed = Some(Armed { old: self.root, new: new_root, write_failed: false });
         // UNAFSCONTRACT2 (SR10246): counted BEFORE the write is called, whatever it answers.
         self.stats.slot_writes_issued += 1;
+        self.flush_owed = true; // UNWINDPOISON (SR10338): from here, also when the write fails: the disk may have taken it
         // 5. The atomic point: ONE 512 B write to the INACTIVE slot.
         if let Err(e) = crate::root::write_slot(&mut self.device, slot, &new_root) {
             // UNAFSCONTRACT4 (SR10258): the write itself failed — on a read-modify-write device it may have left other
@@ -2498,8 +2547,9 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(e.into());
         }
         // Same contract as the pre-flip barrier above (clause F). UNAFSCONTRACT2 (SR10246): a slot write whose flush
-        // failed is never Landed here.
-        self.device.flush()?;
+        // failed is never Landed here. UNWINDPOISON (SR10338): a device that can be busy waits here within its own bound.
+        self.device.flush_landed()?;
+        self.flush_owed = false;
         self.armed = None;
         self.call_landed = true;
         // UNAFSCONTRACT2 (SR10246): the transaction is on the medium. UNAFSCONTRACT4 (SR10258): its identity moves aside for
@@ -2510,6 +2560,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // 6. The new tree is the committed tree.
         self.fresh_held.clear(); // UNAFSWRITE2 (B844): the held blocks are on the medium and now reachable
         self.fresh_nodes = 0; // UNAFSWRITE2 (B861)
+        self.imap_undo.clear();
         self.root = new_root;
         self.active_slot = slot;
         self.imap_tree.finish_commit();
@@ -2537,6 +2588,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// A stage itself writes no root slot: its other failures are `NotLanded`.
     pub fn stage_answer(&mut self) -> Result<Option<StagedCommit>, CommitError> {
         if self.standing != Standing::Settled {
+            self.gate_hits += 1;
             return Err(CommitError { cause: FileSystemError::MustRemount, fate: CommitFate::Refused });
         }
         self.call_landed = false;
@@ -2552,7 +2604,7 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     fn stage_inner(&mut self) -> Result<Option<StagedCommit>, FileSystemError> {
-        if let Err(e) = self.write_gate() {
+        if let Err(e) = self.standing_gate() {
             self.txn_unwind();
             return Err(e);
         }
@@ -2602,6 +2654,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// a HELDCAP chunk, that chunk (a prefix of the write).
     pub fn flip_answer(&mut self, s: &StagedCommit) -> Result<FlipOutcome, CommitError> {
         if self.standing != Standing::Settled {
+            self.gate_hits += 1;
             return Err(CommitError { cause: FileSystemError::MustRemount, fate: CommitFate::Refused });
         }
         self.call_landed = false;
@@ -2617,7 +2670,7 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     fn flip_inner(&mut self, s: &StagedCommit) -> Result<FlipOutcome, FileSystemError> {
-        self.write_gate()?; // UNAFSCONTRACT (SR10245): a read-only instance writes no root slot
+        self.standing_gate()?; // UNAFSCONTRACT (SR10245): a read-only instance writes no root slot
         if s.instance != self.instance || s.unwinds != self.unwinds {
             return Ok(FlipOutcome::Lost);
         }
@@ -2971,6 +3024,7 @@ impl<D: BlockDevice> UnaFS<D> {
             self.decref_extents(&old_index);
             self.free_block(old);
         }
+        self.imap_undo.entry(idx as u64).or_insert(old);
         self.imap[idx] = nb;
         self.imap_touch(idx as u64);
         Ok(())
@@ -4316,7 +4370,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// name collision, a full volume, an oversized inode) the whole batch is
     /// unwound via [`Self::txn_unwind`], which reloads ground truth from the
     /// committed root on disk — no partial file, name, or catalog entry
-    /// survives, and the allocator is poison-closed if even the reload fails
+    /// survives, and the mount is closed to writes if even the reload fails
     /// (the K8b thaw-unwind precedent). NOTE: with autocommit OFF this unwinds
     /// the caller's ENTIRE outer transaction — everything staged since the last
     /// commit is discarded, not just this batch. There is no partial-commit-
@@ -5619,9 +5673,11 @@ impl<D: BlockDevice> UnaFS<D> {
             }
             if self.standing != Standing::Settled {
                 self.refmap.poison(); // the second wall: nothing allocatable, even on a path past the gate
+                self.view_saved(landed);
             }
         } else {
             self.read_view = false; // UNAFSCONTRACT2 (SR10246): RAM may have moved since the view; the next read rebuilds it
+            self.view_saved(false); // UNWINDPOISON (SR10338): for an owner that reads the saved state from RAM
         }
         self.rocompat = self.root.rocompat(); // UNAFSCONTRACT D4 (SR10245): the word at transaction start
         self.drop_txn();
@@ -5636,6 +5692,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.root = loaded.root;
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
+        self.imap_undo.clear();
         self.imap_tree = loaded.imap_tree;
         self.refmap = loaded.refmap.carrying(&self.refmap);
         self.refmap.set_budget(self.map_budget);
@@ -5708,7 +5765,113 @@ impl<D: BlockDevice> UnaFS<D> {
         self.fresh_hold = false;
         self.again = None;
         self.chunk = None;
+        self.flush_owed = true; // UNWINDPOISON (SR10338): as a fresh mount: the medium's cache may hold the last root
+        self.flush_held = false;
         Ok(())
+    }
+
+    /// UNWINDPOISON (SR10338): is this mount closed to writes (its standing is not [`Standing::Settled`])? Reads go on; the
+    /// owner opens it again with [`reopen_writes`](Self::reopen_writes) when the disk answers.
+    pub fn writes_closed(&self) -> bool {
+        self.standing != Standing::Settled
+    }
+
+    /// UNWINDPOISON (SR10338): a mount closed to writes asks the disk for its last saved state again: [`reload`](Self::reload),
+    /// the one road out of a non-Settled standing without a remount. `Ok` = the volume takes writes (at once when it was
+    /// never closed); `Err` = the disk's own answer, still closed, reads as before.
+    pub fn reopen_writes(&mut self) -> Result<(), FileSystemError> {
+        if !self.writes_closed() {
+            return Ok(());
+        }
+        self.reload()?;
+        crate::warnlog::warn("[UNAFS] :: the last saved state was read again: the volume takes writes");
+        Ok(())
+    }
+
+    /// UNWINDPOISON (SR10338): on = a write on a closed mount asks the disk itself, first. Off (a fresh mount): only
+    /// [`reopen_writes`](Self::reopen_writes) does, so the owner asks at its own pace and `MustRemount` stands until then.
+    pub fn set_auto_reopen(&mut self, on: bool) {
+        self.auto_reopen = on;
+    }
+
+    /// UNWINDPOISON (SR10338): on = while the mount is closed, reads answer the last saved state this instance KNOWS, from
+    /// RAM, and do not ask the disk which root it holds: for an owner whose disk is busy and whose reads must go on. The
+    /// root of a commit in doubt may still turn out to have landed; the next [`reopen_writes`](Self::reopen_writes) shows it.
+    /// Off (a fresh mount): the read view of the medium, or `MustRemount` ([`standing`](Self::standing)).
+    pub fn set_saved_reads(&mut self, on: bool) {
+        self.saved_reads = on;
+    }
+
+    /// UNWINDPOISON (SR10338): how many writes this mount refused because it is closed.
+    pub fn gate_hits(&self) -> u64 {
+        self.gate_hits
+    }
+
+    /// UNWINDPOISON (SR10338): the disk said that the last commit is out of its cache.
+    pub fn flush_settled(&self) -> bool {
+        !self.flush_owed
+    }
+
+    /// UNWINDPOISON (SR10338): an owed flush the disk refused holds every write.
+    pub fn flush_held(&self) -> bool {
+        self.flush_held
+    }
+
+    /// UNWINDPOISON (SR10338): this mount's identity (a remount has another).
+    pub fn mount_instance(&self) -> u64 {
+        self.instance
+    }
+
+    /// UNWINDPOISON (SR10338): a root record this mount wrote with an `Ok` is in doubt (the flush after it was refused): it may
+    /// be on the medium, so an owner that runs refused calls again must not run that one.
+    pub fn root_write_in_doubt(&self) -> bool {
+        self.standing == Standing::Unknown && self.doubt.as_ref().is_some_and(|d| !d.write_failed)
+    }
+
+    /// UNWINDPOISON (SR10338): close the mount to writes (a disk that reads and fails every write). What was staged is
+    /// undone first.
+    pub fn close_writes(&mut self) {
+        if self.standing == Standing::Settled && (self.has_staged() || self.in_flight) {
+            self.txn_unwind();
+        }
+        if self.standing == Standing::Settled {
+            self.standing = Standing::Poisoned;
+            self.refmap.poison();
+            self.view_saved(false);
+        }
+    }
+
+    /// A mount that just closed, for an owner that asked for [`set_saved_reads`](Self::set_saved_reads): the failed transaction
+    /// leaves RAM (its blocks are never reused before a commit), and what is left is the read view. `landed` = the RAM
+    /// holds the tree of a commit that landed: nothing is undone.
+    fn view_saved(&mut self, landed: bool) {
+        if !self.saved_reads {
+            return;
+        }
+        self.imap.truncate(self.root.next_inode as usize);
+        for (id, old) in core::mem::take(&mut self.imap_undo) {
+            if let (false, Some(e)) = (landed, self.imap.get_mut(id as usize)) {
+                *e = old;
+            }
+        }
+        self.read_view = true;
+    }
+
+    /// The flush the last root record still owes, before anything is written ([`flush_owed`](Self::flush_owed)).
+    fn settle_flush(&mut self) -> Result<(), FileSystemError> {
+        if self.flush_owed {
+            self.flush_held = true;
+            self.device.flush()?;
+            self.flush_owed = false;
+            self.flush_held = false;
+        }
+        Ok(())
+    }
+
+    /// UNWINDPOISON (SR10338): this mount's RAM is exactly the committed tree (nothing staged, held, in flight, closed or
+    /// unreadable). A caller whose read met a busy disk keeps such a mount and asks again; any other it must discard.
+    pub fn ram_clean(&self) -> bool {
+        self.standing == Standing::Settled && !self.has_staged() && !self.in_flight && self.fresh_held.is_empty() && !self.refmap.faulted()
     }
 
     /// Drop a retained snapshot by its `generation` stamp (design V2): remove
@@ -5818,7 +5981,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// the decrefs are discarded and the queue stays intact on disk and in
     /// RAM for a retry or the next mount.
     pub fn reclaim_drain(&mut self) -> Result<(), FileSystemError> {
-        self.write_gate()?; // UNAFSCONTRACT2 (SR10246): refused before any I/O on a non-Settled instance
+        self.standing_gate()?; // UNAFSCONTRACT2 (SR10246): refused before any I/O on a non-Settled instance
         let r = self.reclaim_drain_inner();
         if r.is_err() {
             self.txn_unwind();
@@ -5831,6 +5994,7 @@ impl<D: BlockDevice> UnaFS<D> {
         if queue.is_empty() {
             return Ok(());
         }
+        self.settle_flush()?; // UNWINDPOISON (SR10338): the drain writes
         crate::warnlog::warn("[UNAFS] :: pending reclaim queue found — draining (eager v1)");
         for entry in &queue {
             for &b in &entry.blocks {

@@ -1,0 +1,30 @@
+Every hold of a MaskedMutex (interrupts masked for its length) and what its body does.
+Takes found by a script over the declared names, 88697e0c9; each body was read. Paths under unaos/crates/kernel/src/.
+"allocates" = the heap's own lock, itself taken with interrupts masked, so its holder is never switched out.
+No body reads or writes a disk, prints, or waits. One did: keyboot_mount held KB_KEY across a volume mount (d82a18901).
+
+drivers/block.rs
+  BLOCK_DEVICE       147 780 809 988 2988 3014 copy or store; 945 3824 compare and clear
+  USB_DISKS          211 636 copy; 222 count; 828 933 scan of a small array (the print follows the drop)
+  SDHC_BLOCK_DEVICE  1689 1722 copy or store
+  TEGRA_SD_BLOCK_DEVICE  1890 1926 copy or store
+  AHCI_DISKS         2723 2774 copy or store; 2741 2891 count or scan of a small array
+  NVME_DISK          3886 3893 copy or store
+hw.rs                USB_DISKS 318 scan
+drivers/xhci/mod.rs  BLOCK_DEVICE 18992, USB_DISKS 18998: try only, read
+drivers/masklock.rs  BLOCK_DEVICE, the fixture: 25 ms on purpose, eight times
+fs/bootdisk.rs
+  CACHE              588 clones a Survey (allocates); 602 stores a clone (allocates; frees the old one); 3077 try only, read
+  PENDING            593 compares and clones (allocates); 601 605 store (allocates; frees the old one)
+  ROOT_PASS_HELD     2884 scan and push (allocates; the print follows the drop); 2899 builds a String (allocates)
+  LAST_FP            2945 compares and stores a String (frees the old one)
+  KEYHELD            3100 clears (frees); 3111 compares and clones (allocates); 3120 stores a clone (allocates)
+  KEYHELD_UNAFS      3101 3122 3137 3145 copy or store
+fs/unafs.rs
+  SPANS              3073 find or push (allocates); 3083 find
+  BOUND              3056 3085 3150 3161 copy, store or compare
+  KB_HANDLE          3429 3465 3569 3962 copy, store or compare
+  KB_KEY             3431 clones the key; 3653 3668 3963 swap or store
+  PEND_VOL           3823 3859 copy of a small byte array
+arch/x86_64/linuxabi/ldso.rs (not a MaskedMutex; masked at its one door, `loaders`, :55)
+  LOADERS            259 265 266 272 280 282 insert, clone or remove (allocates or frees)

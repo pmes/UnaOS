@@ -410,15 +410,15 @@ fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
     let ObjKey::Fat { serial, source, lba, off, rec } = pin.key else { return Err(VfsError::Unsupported) };
     if pin.mk.inst != 0 && crate::fs::volbind::instance_of(crate::fs::volbind::Key::Src(source)) != Some(pin.mk.inst) {
         serial_println!("[openobj] io refused reason=instance-gone path={}", pin.path);
-        return Err(VfsError::Backend("io"));
+        return Err(VfsError::Backend("gone"));
     }
     let ent = open_table(|t| t.get(&(pin.mk, serial)).map(|e| (e.state, e.fat)));
     let Some((state, Some(f))) = ent else { return Err(VfsError::NoSuchPath) };
     // B1 (SR10269): the medium in the slot now is the one the pin was taken on (an instance-0 mount — the boot FAT, the
     // store — has no instance to compare, so the fingerprint is the only check there; asked in every state).
-    if crate::fs::fat::mount_source(source).map_err(fat_io)?.volume_fingerprint() != f.fp {
+    if !same_medium(source, f.fp)? {
         serial_println!("[openobj] io refused reason=medium-changed path={}", pin.path);
-        return Err(VfsError::Backend("io"));
+        return Err(VfsError::Backend("gone"));
     }
     match state {
         State::Gone => Err(VfsError::NoSuchPath),
@@ -571,6 +571,12 @@ pub fn fat_end_unlink(source: crate::fs::fat::BlockSource, lba: u64, off: usize,
     })
 }
 
+/// Is the medium mounted at `source` now the one whose fingerprint is `fp`? A medium that could not be asked is an error
+/// (LNXZEROPAGE SR10336: a busy stick is not another stick).
+fn same_medium(source: crate::fs::fat::BlockSource, fp: (u32, u32)) -> Result<bool, VfsError> {
+    crate::fs::fat::mount_source(source).map(|fs| fs.volume_fingerprint() == fp).map_err(fat_io)
+}
+
 /// Free a FAT orphan's chain (its last pin went) — only on the medium it was pinned on: the same instance (a removable
 /// slot) and the same volume fingerprint. Anything else drops the record; the chain is lost on the medium that left
 /// (benign: lost clusters, never another file's).
@@ -589,10 +595,12 @@ fn fat_reap(source: crate::fs::fat::BlockSource, cluster: u32, inst: u32, fp: (u
     let Some(_vl) = crate::fs::fat::replace::vol_try_lock(source) else { return again() };
     match crate::fs::fat::mount_source(source) {
         Ok(fs) if fs.volume_fingerprint() != fp => serial_println!("[openobj] fat orphan dropped reason=medium-changed"),
-        Ok(fs) => match fs.free_chain(cluster) {
-            Ok(c) => serial_println!("[openobj] fat orphan freed clusters={}", c.len()),
+        // Asked again only while nothing was freed: past the walk part of the chain may be free already, and another file's by
+        // the next try (LNXZEROPAGE SR10336). What a busy disk leaves of it then is lost clusters, never a shared one.
+        Ok(fs) => match fs.chain_clusters(cluster).map(|_| fs.free_chain(cluster)) {
             Err(crate::fs::fat::FatError::Busy) => again(),
-            Err(e) => serial_println!("[openobj] fat orphan dropped reason=chain err={:?}", e),
+            Ok(Ok(c)) => serial_println!("[openobj] fat orphan freed clusters={}", c.len()),
+            Ok(Err(e)) | Err(e) => serial_println!("[openobj] fat orphan dropped reason=chain err={:?}", e),
         },
         Err(crate::fs::fat::FatError::Busy) => again(),
         Err(_) => serial_println!("[openobj] fat orphan dropped reason=volume-gone"),

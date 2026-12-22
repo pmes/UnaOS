@@ -83,7 +83,7 @@ pub fn image(pin: &crate::fs::openobj::ObjRef) -> Result<Image, String> {
     }
     let mut want = st.size.min(HEAD);
     let mut head = super::sys::pin(|| crate::fs::openobj::read_obj(pin, 0, want as usize)).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
-    if (head.len() as u64) < want.min(64) {
+    if (head.len() as u64) != want {
         return Err(alloc::format!("{}: short read (-EIO)", full));
     }
     // A program-header table past the first page: read up to its end (bounded).
@@ -94,6 +94,9 @@ pub fn image(pin: &crate::fs::openobj::ObjRef) -> Result<Image, String> {
         if end > head.len() as u64 && end <= st.size.min(HEAD_MAX) {
             want = end;
             head = super::sys::pin(|| crate::fs::openobj::read_obj(pin, 0, want as usize)).map_err(|_| alloc::format!("{}: read failed (-EIO)", full))?;
+            if head.len() as u64 != want {
+                return Err(alloc::format!("{}: short read (-EIO)", full)); // LNXZEROPAGE (SR10336)
+            }
         }
     }
     let read = head.len() as u64;
