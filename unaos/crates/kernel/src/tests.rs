@@ -95,7 +95,7 @@ fn call(name: &'static str, f: fn()) {
                 continue;
             }
             if crate::fs::fixture::taken(&t, &p) {
-                serial_println!(":: {}: -> SKIP reason=name-exists name={} {} ::", word, p, crate::fs::fixture::LEFTOVER);
+                serial_println!(":: {}: -> SKIP reason={} ::", word, crate::fs::fixture::taken_why(&t, &p));
                 return;
             }
             free.push(p);
@@ -2174,7 +2174,7 @@ fn undomove_selftest() {
     // FIXTURESAFE (SR10275): the folder is this run's own (made below by op_mkdir, an exclusive create) or the fixture
     // SKIPs and leaves it as it is; before, an existing <home>/UndoMoveTest tree was deleted whole first.
     if crate::fs::fixture::taken(&t, &base) {
-        serial_println!(":: UNDOMOVE: -> SKIP reason=folder-exists path={} {} ::", base, crate::fs::fixture::LEFTOVER);
+        serial_println!(":: UNDOMOVE: -> SKIP reason={} ::", crate::fs::fixture::taken_why_dir(&t, &base));
         return;
     }
     // The person's Trash as it was: an item already there (one trashed from an earlier folder of this name included) is
@@ -2478,7 +2478,7 @@ fn kelfstage_selftest() {
     use crate::install::abslot;
     // FIXTURESAFE (SR10275): a staged image (the person's pending update) SKIPs; `unstage` below would drop it.
     if let Some(n) = abimage::slot_taken() {
-        serial_println!(":: KELFSTAGE: -> SKIP reason=name-exists name={} (an image is staged; the fixture leaves it) ::", n);
+        serial_println!(":: KELFSTAGE: -> SKIP reason={} (an image is staged; the fixture leaves it) ::", n);
         return;
     }
     let before = abimage::kelf_record();
@@ -3202,7 +3202,7 @@ fn fileversions_face() -> (bool, alloc::string::String) {
         // FIXTURESAFE (SR10275): a VersionsFace.txt already in the home (the person's, with its versions) SKIPs the face
         // and is left as it is; before, it was deleted first. The one removed at the end is the one this run made.
         if crate::fs::fixture::taken(&t, &path) {
-            return (menu, format!("menu={} listed=skip restored_via_face=skip refused=skip reason=name-exists", okf(menu)));
+            return (menu, format!("menu={} listed=skip restored_via_face=skip refused=skip reason={}", okf(menu), crate::fs::fixture::taken_word(&t, &path)));
         }
         let body = |k: u8| -> alloc::vec::Vec<u8> { (0..3000u32).map(|i| k.wrapping_mul(37).wrapping_add(i as u8)).collect() };
         let made = t.create(&path, NodeKind::File, P).is_ok() && t.write(&path, 0, &body(0), P).is_ok();
@@ -4794,7 +4794,7 @@ fn undokeys_selftest() {
     let base = format!("{}/UndoKeysTest", home);
     // FIXTURESAFE (SR10275): as UNDOMOVE — the folder is this run's own or the fixture SKIPs (it was deleted whole first).
     if crate::fs::fixture::taken(&t, &base) {
-        serial_println!(":: UNDOKEYS: -> SKIP reason=folder-exists path={} {} ::", base, crate::fs::fixture::LEFTOVER);
+        serial_println!(":: UNDOKEYS: -> SKIP reason={} ::", crate::fs::fixture::taken_why_dir(&t, &base));
         return;
     }
     let saved = undo::fixture_take();

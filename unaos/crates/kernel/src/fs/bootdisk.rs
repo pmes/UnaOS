@@ -2319,7 +2319,7 @@ fn sdwrite_fixture(mt: &crate::fs::vfs::MountTable, src: BlockSource) {
     // FIXTURESAFE (SR10275): the card's root is what this tests, so the name is fixed; a SDWRITE.TXT already there is the
     // person's (or a stopped run's) and is left as it is. The create is exclusive and every unlink below follows it.
     if crate::fs::fixture::taken(&mt, PATH) {
-        serial_println!(":: SDWRITE: root={} -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", src.name(), PATH);
+        serial_println!(":: SDWRITE: root={} -> SKIP reason={} ::", src.name(), crate::fs::fixture::taken_why(&mt, PATH));
         return;
     }
     if mt.create(PATH, NodeKind::File, KERNEL_PRINCIPAL).is_err() {

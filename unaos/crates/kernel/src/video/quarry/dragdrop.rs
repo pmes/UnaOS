@@ -402,7 +402,7 @@ pub fn selftest() {
     // FIXTURESAFE (SR10275): the folder is this run's own (op_mkdir, an exclusive create) or the fixture SKIPs and leaves
     // it as it is; before, an existing <home>/DragDropTest tree was deleted whole first.
     if crate::fs::fixture::taken(&mt, &base) {
-        serial_println!(":: DRAGDROP: fixture={} -> SKIP reason=folder-exists (yours, or left by a stopped run: remove it to run this test) ::", base);
+        serial_println!(":: DRAGDROP: fixture={} -> SKIP reason={} ::", base, crate::fs::fixture::taken_why_dir(&mt, &base));
         return;
     }
     let made = super::ops::op_mkdir(&base).is_ok() && super::ops::op_mkdir(&a).is_ok() && super::ops::op_mkdir(&b).is_ok();
@@ -614,7 +614,7 @@ pub fn selftest2() {
     let base = alloc::format!("{}/DragDrop2Test", crate::fs::trash::home_base());
     // FIXTURESAFE (SR10275): as DRAGDROP — this run's own folder or SKIP (it was deleted whole first).
     if crate::fs::fixture::taken(&crate::shell::vfs_mount_table(), &base) {
-        serial_println!(":: DRAGDROP2: fixture={} -> SKIP reason=folder-exists (yours, or left by a stopped run: remove it to run this test) ::", base);
+        serial_println!(":: DRAGDROP2: fixture={} -> SKIP reason={} ::", base, crate::fs::fixture::taken_why_dir(&crate::shell::vfs_mount_table(), &base));
         return;
     }
     let a = alloc::format!("{}/A", base);

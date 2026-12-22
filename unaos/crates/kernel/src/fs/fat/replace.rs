@@ -1873,7 +1873,7 @@ pub mod fixture {
         // this run made. Its folders are removed at the end. (The fault legs themselves are this file's purpose and
         // stay `witness`-only: they cut and fail writes on the volume they test.)
         if let Some(n) = OWN_ROOT_NAMES.iter().find(|n| crate::fs::fixture::taken(&mt, &alloc::format!("/{}", n))) {
-            serial_println!(":: FATREPLACE: -> SKIP reason=name-exists name=/{} (yours, or left by a stopped run: remove it to run this test) ::", n);
+            serial_println!(":: FATREPLACE: -> SKIP reason={} ::", crate::fs::fixture::taken_why(&mt, &alloc::format!("/{}", n)));
             return;
         }
         *SRC_TAG.lock() = Some(src);

@@ -2753,7 +2753,7 @@ pub fn unafsx86_selftest() {
     }
     let _ = mt.stat(DIR).or_else(|_| mt.create(DIR, NodeKind::Dir, KERNEL_PRINCIPAL));
     if crate::fs::fixture::taken(&mt, PATH) {
-        serial_println!(":: UNAFSX86-T: root={} -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", root, PATH);
+        serial_println!(":: UNAFSX86-T: root={} -> SKIP reason={} ::", root, crate::fs::fixture::taken_why(&mt, PATH));
         return;
     }
     let create = mt.create(PATH, NodeKind::File, KERNEL_PRINCIPAL).is_ok();

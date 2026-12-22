@@ -4419,7 +4419,7 @@ pub fn fileopen_selftest() {
     // FIXTURESAFE (SR10275): the two names are this run's (exclusive creates, fs::fixture::Fx::names_in) or the fixture
     // SKIPs; a /FILEOPEN.TXT or <home>/FILEOPEN.TXT already there is left as it is (both were unlinked first).
     if let Some(p) = [&root, &home].into_iter().find(|p| crate::fs::fixture::taken(&mt, p)) {
-        serial_println!(":: FILEOPEN: root=none home=none windows=0 staged=00 -> SKIP reason=name-exists name={} {} ::", p, crate::fs::fixture::LEFTOVER);
+        serial_println!(":: FILEOPEN: root=none home=none windows=0 staged=00 -> SKIP reason={} ::", crate::fs::fixture::taken_why(&mt, p));
         return;
     }
     let mut fx = crate::fs::fixture::Fx::names_in("/", KERNEL_PRINCIPAL);

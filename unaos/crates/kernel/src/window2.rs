@@ -165,7 +165,7 @@ fn fixed20m() -> String {
         // FIXTURESAFE (SR10275): the image name is this run's or the leg skips; one already in the home is left as it is
         // (it was unlinked first). The unlink below is of the file this run made.
         if crate::fs::fixture::taken(&mt, &full) {
-            return String::from("skip(name-exists)");
+            return alloc::format!("skip({})", crate::fs::fixture::taken_word(&mt, &full));
         }
         if mt.create(&full, crate::fs::vfs::NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL).is_err()
             || mt.write(&full, 0, &img, crate::fs::vfs::KERNEL_PRINCIPAL).map(|n| n != img.len()).unwrap_or(true)

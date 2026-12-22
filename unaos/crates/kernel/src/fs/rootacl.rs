@@ -128,7 +128,7 @@ pub fn selftest() {
     // either is already there the fixture SKIPs and touches nothing. F is an exclusive create (fs::fixture::Fx::names_in);
     // G is removed at the end only if the anon create (which must be refused) made it.
     if let Some(n) = [F, G].iter().find(|n| crate::fs::fixture::taken(&mt, n)) {
-        serial_println!(":: ROOTACL: owner={} trees={} anon_write=- admin_write=- -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", owner, trees, n);
+        serial_println!(":: ROOTACL: owner={} trees={} anon_write=- admin_write=- -> SKIP reason={} ::", owner, trees, crate::fs::fixture::taken_why(&mt, n));
         return;
     }
     let mut fx = crate::fs::fixture::Fx::names_in("/system/types", KERNEL_PRINCIPAL);
@@ -227,7 +227,7 @@ fn machine_store_leg(mt: &MountTable) -> bool {
         if made_dir {
             let _ = mt.remove_dir(&dir, KERNEL_PRINCIPAL);
         }
-        serial_println!(":: MACHINESTORE: owner={} write=- create=- read=- plant=- boot=- fat-create=- fat-rename=- -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", if owned { SYSTEM_OWNER } else { "none" }, n);
+        serial_println!(":: MACHINESTORE: owner={} write=- create=- read=- plant=- boot=- fat-create=- fat-rename=- -> SKIP reason={} ::", if owned { SYSTEM_OWNER } else { "none" }, crate::fs::fixture::taken_why(&mt, n));
         return false;
     }
     let _ = general;

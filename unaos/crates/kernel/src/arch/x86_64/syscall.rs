@@ -24184,7 +24184,11 @@ fn dirns_witness() {
     // FIXTURESAFE (SR10275): a card that holds /DIRNSD (the person's, or a prior boot's) SKIPs the witness and keeps it;
     // before, its DEEP.TXT and NEW.TXT were deleted and the folders removed first. The closing scrub is of this run's tree.
     // A mount or a check that failed is not "absent": it SKIPs too.
-    if crate::fs::battery::mount().map(|fs| crate::fs::fixture::taken_fat(&fs, 0, "DIRNSD")).unwrap_or(true) {
+    let bfs = match crate::fs::battery::mount() {
+        Ok(fs) => fs,
+        Err(e) => return serial_println!(":: DIRNS: -> SKIP reason=no-such-volume name={} err={:?} ::", DIR1, e),
+    };
+    if crate::fs::fixture::taken_fat(&bfs, 0, "DIRNSD") {
         serial_println!(":: DIRNS: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", DIR1);
         return;
     }

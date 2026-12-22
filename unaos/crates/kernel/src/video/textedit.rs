@@ -623,9 +623,12 @@ pub fn selftest() {
     let mut last_err = String::from("no candidate");
     // FIXTURESAFE (SR10275): a candidate whose TEXTEDIT.TMP already exists (the person's) is passed over, never opened,
     // saved over or unlinked; the one unlinked below is the file this run's save made.
+    let all = cands.clone();
     cands.retain(|p| !crate::fs::fixture::taken(&crate::shell::vfs_mount_table(), p));
     if cands.is_empty() {
-        serial_println!(":: TEXTEDIT: -> SKIP reason=name-exists name=TEXTEDIT.TMP, in every folder this test may use {} ::", crate::fs::fixture::LEFTOVER);
+        let mt = crate::shell::vfs_mount_table();
+        let why = all.iter().map(|p| crate::fs::fixture::taken_word(&mt, p)).reduce(|a, b| if a == "no-such-volume" { b } else { a }).unwrap_or("-");
+        serial_println!(":: TEXTEDIT: -> SKIP reason={} name=TEXTEDIT.TMP, in every folder this test may use {} ::", why, if why == "name-exists" { crate::fs::fixture::LEFTOVER } else { "" });
         return;
     }
     for path in cands.iter() {

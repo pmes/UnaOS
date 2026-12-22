@@ -3403,7 +3403,7 @@ fn shell_relics_native_witness() {
     // FIXTURESAFE (SR10275): the legs write, move over and remove these names, so one already there (the person's)
     // SKIPs the witness and is left as it is.
     if let Some(n) = [A, B, C].iter().find(|p| crate::fs::fixture::taken(&vfs_mount_table(), p)) {
-        serial_println!(":: TSTE: shell.relics.write -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", n);
+        serial_println!(":: TSTE: shell.relics.write -> SKIP reason={} ::", crate::fs::fixture::taken_why(&vfs_mount_table(), n));
         return;
     }
 
@@ -3509,7 +3509,7 @@ fn shell_relics_native_witness() {
             // FIXTURESAFE (SR10275): a probe already on either side (the person's, or a red earlier run's) SKIPs the
             // leg and is left as it is; before, both were unlinked first. Each scrub below is of what the leg wrote.
             Some(far_prefix) if crate::fs::fixture::taken(&mt, &vfs_join("/", XV)) || crate::fs::fixture::taken(&mt, &vfs_join(&far_prefix, XV)) => serial_println!(
-                ":: TSTE: shell.relics.mv.xvol -> SKIP reason=name-exists name={} (/ or {}) (yours, or left by a stopped run: remove it to run this test) ::", XV, far_prefix),
+                ":: TSTE: shell.relics.mv.xvol -> SKIP reason={} (/ or {}) ::", [vfs_join("/", XV), vfs_join(&far_prefix, XV)].iter().find(|p| crate::fs::fixture::taken(&mt, p)).map_or(String::new(), |p| crate::fs::fixture::taken_why(&mt, p)), far_prefix),
             Some(far_prefix) => {
                 let native = vfs_join("/", XV);
                 let far = vfs_join(&far_prefix, XV);
@@ -4323,7 +4323,7 @@ pub fn layout_mv_witness() {
     for dir in [BOOT, APPS] {
         for leaf in [N1, N2, N3] {
             if crate::fs::fixture::taken(&mt, &vfs_join(dir, leaf)) {
-                return serial_println!(":: TSTE: layout.mv -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", vfs_join(dir, leaf));
+                return serial_println!(":: TSTE: layout.mv -> SKIP reason={} ::", crate::fs::fixture::taken_why(&mt, &vfs_join(dir, leaf)));
             }
         }
     }
@@ -4584,7 +4584,7 @@ pub fn vfs_aclsym_witness() {
     // medium it would MOVE one. Refuse rather than mutate what this leg did not stage.
     if crate::fs::fixture::taken(&mt, &from) || crate::fs::fixture::taken(&mt, &to_deny) {
         return serial_println!(
-            ":: aclsym: {} or {} already exists on this volume — vfs.aclsym skipped ::", N1, N2);
+            ":: aclsym: {} or {} already exists on this volume, or could not be checked ({}) — vfs.aclsym skipped ::", N1, N2, crate::fs::fixture::taken_word(&mt, [&from, &to_deny].into_iter().find(|p| crate::fs::fixture::taken(&mt, p)).unwrap_or(&from)));
     }
 
     // THE REFUSAL: `alice` owns the SOURCE, so the source's posture says yes and only the
@@ -4643,7 +4643,7 @@ fn vfsroute_native_witness() {
     const F: &str = "/VFSR1.TXT";
     // FIXTURESAFE (SR10275): leg 4 `rm`s the name, so a /VFSR1.TXT already there (the person's) SKIPs and is left as it is.
     if listed("VFSR1.TXT") || crate::fs::fixture::taken(&vfs_mount_table(), F) {
-        serial_println!(":: TSTE: vfsroute.touch -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", F);
+        serial_println!(":: TSTE: vfsroute.touch -> SKIP reason={} ::", crate::fs::fixture::taken_why(&vfs_mount_table(), F));
         return;
     }
 

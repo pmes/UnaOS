@@ -544,7 +544,7 @@ fn copy_probe(mt: &MountTable) -> (&'static str, String) {
     // FIXTURESAFE (SR10275): the location (/apps's ACL) is what this tests, so its two names are made there by
     // exclusive creates (fs::fixture::Fx::names_in) and removed only if made; a taken name SKIPs the leg untouched.
     if let Some(n) = [F, G].iter().find(|n| crate::fs::fixture::taken(&mt, n)) {
-        return ("skip", alloc::format!("{} reason=name-exists name={}", p, n));
+        return ("skip", alloc::format!("{} reason={} name={}", p, crate::fs::fixture::taken_word(&mt, n), n));
     }
     let mut fx = crate::fs::fixture::Fx::names_in("/apps", KERNEL_PRINCIPAL);
     let created = mt.create(F, NodeKind::File, &p).is_ok() && fx.own(F, false);

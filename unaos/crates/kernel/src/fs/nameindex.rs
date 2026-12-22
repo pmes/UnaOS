@@ -122,9 +122,9 @@ pub fn selftest() {
     // FIXTURESAFE (SR10275): the KAT's two names in `/var` are made by this run (an exclusive create); when either is
     // already there the KAT is skipped and nothing is touched (before, both were unlinked first).
     let vt = crate::shell::vfs_mount_table();
-    let taken = ["/var/NameIndexKat.txt", "/var/nikat-moved.txt"].iter().any(|p| crate::fs::fixture::taken(&vt, p));
-    if taken {
-        serial_println!(":: NAMEINDEX: names={} prefix_ms={} src=index -> SKIP reason=name-exists (/var/NameIndexKat.txt or /var/nikat-moved.txt) (yours, or left by a stopped run: remove it to run this test) ::", names, prefix_ms);
+    let taken = ["/var/NameIndexKat.txt", "/var/nikat-moved.txt"].iter().find(|p| crate::fs::fixture::taken(&vt, p));
+    if let Some(p) = taken {
+        serial_println!(":: NAMEINDEX: names={} prefix_ms={} src=index -> SKIP reason={} ::", names, prefix_ms, crate::fs::fixture::taken_why(&vt, p));
         return;
     }
     let kat = crate::fs::unafs::with_unafs(|fs| -> Result<&'static str, &'static str> {

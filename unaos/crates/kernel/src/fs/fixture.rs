@@ -51,6 +51,31 @@ pub fn taken(t: &MountTable, path: &str) -> bool {
     }
 }
 
+/// Why [`taken`] answered true, in one word: the name is there, no volume is mounted there, or the check failed.
+pub fn taken_word(t: &MountTable, path: &str) -> &'static str {
+    match t.stat(path) {
+        Err(VfsError::NoSuchVolume) => "no-such-volume",
+        Ok(_) | Err(VfsError::NoSuchPath) => "name-exists", // `NoSuchPath`: gone again since `taken` was asked
+        Err(_) => "check-failed",
+    }
+}
+
+/// The reason of the SKIP after [`taken`]: `<word> name=<path>`, with [`LEFTOVER`] only when the name is there.
+pub fn taken_why(t: &MountTable, path: &str) -> String {
+    match taken_word(t, path) {
+        "name-exists" => alloc::format!("name-exists name={} {}", path, LEFTOVER),
+        w => alloc::format!("{} name={}", w, path),
+    }
+}
+
+/// [`taken_why`] for a fixture's folder: `folder-exists path=<path>`.
+pub fn taken_why_dir(t: &MountTable, path: &str) -> String {
+    match taken_word(t, path) {
+        "name-exists" => alloc::format!("folder-exists path={} {}", path, LEFTOVER),
+        w => alloc::format!("{} path={}", w, path),
+    }
+}
+
 /// [`taken`] for a fixture that works below the mount table, on a mounted `FatFs`: `name` in the directory whose first
 /// cluster is `dir` (0 = the root). Needed all the more there: `FatFs::create_dir` and `create_in_dir` do NOT refuse an
 /// existing name, they add a second entry of the same name; the caller's check is the only guard.

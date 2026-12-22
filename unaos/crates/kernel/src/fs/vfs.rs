@@ -2485,7 +2485,7 @@ pub fn vfs2_fat_write_witness() {
     let path = "/VFS2TST.TXT";
     let payload: &[u8] = b"VFS-2 FAT write-path witness bytes\n";
     if crate::fs::fixture::taken(&mt, path) {
-        serial_println!(":: VFS2-fat: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", path);
+        serial_println!(":: VFS2-fat: -> SKIP reason={} ::", crate::fs::fixture::taken_why(&mt, path));
         return;
     }
 
@@ -2547,7 +2547,7 @@ pub fn vfs2_native_write_witness() {
     let path = "/vfs2ntv.txt";
     let payload: &[u8] = b"VFS-2 native write-path witness bytes\n";
     if crate::fs::fixture::taken(&mt, path) {
-        serial_println!(":: VFS2-native: -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test) ::", path);
+        serial_println!(":: VFS2-native: -> SKIP reason={} ::", crate::fs::fixture::taken_why(&mt, path));
         return;
     }
 
@@ -2921,7 +2921,7 @@ pub fn rmdir_unafs_witness() {
     // FIXTURESAFE (SR10275): the folder is this run's own, or the witness SKIPs: a /RMDIRW already there (the person's, or
     // an interrupted run's) is left as it is. Before, it was emptied and removed first.
     if crate::fs::fixture::taken(&mt, D) {
-        serial_println!(":: RMDIR-UNAFS: native directory removal -> SKIP reason=folder-exists path={} (yours, or left by a stopped run: remove it to run this test) ::", D);
+        serial_println!(":: RMDIR-UNAFS: native directory removal -> SKIP reason={} ::", crate::fs::fixture::taken_why_dir(&mt, D));
         return;
     }
 

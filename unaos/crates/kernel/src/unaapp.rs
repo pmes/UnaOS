@@ -257,7 +257,7 @@ fn trash_leg(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'st
         }
     }
     if crate::fs::fixture::taken(&mt, &trashed) {
-        serial_println!("[unaapp] trash -> SKIP reason=name-exists name={} (yours, or left by a stopped run: remove it to run this test)", trashed);
+        serial_println!("[unaapp] trash -> SKIP reason={}", crate::fs::fixture::taken_why(&mt, &trashed));
         return ("skip", "n/a");
     }
     let mut fx = match crate::fs::fixture::Fx::open(mt, &home, TRASH_FIX_DIR) {
