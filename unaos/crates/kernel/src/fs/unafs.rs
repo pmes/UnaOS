@@ -127,7 +127,7 @@ pub struct SdSectorDevice {
     sectors: u64,
     /// BOOT80 (B350): the read-ahead window (one multi-block command's worth of sectors) — armed on
     /// the SD card's handle only, where a command costs what a sector does; window 0 elsewhere.
-    ra: RaSet, // VFSTXCOST (B522): sixteen such windows, LRU, write-through — see `RaSet` at this file's tail
+    disk: Option<crate::fs::mountcache::DiskId>, /* SR10302: the USB disk it was opened on; it writes to no other */ ra: RaSet, // VFSTXCOST (B522): sixteen such windows, LRU, write-through — see `RaSet` at this file's tail
 }
 
 /// SDSEAM: the live geometry row for `handle`.
@@ -230,7 +230,7 @@ impl SdSectorDevice {
     /// clobbered by another device's enumeration, so its own row is already the right answer and it
     /// takes no override.
     pub fn open_on(handle: block::BlockHandle) -> Result<Self, MountError> {
-        let dev = handle_info(handle).ok_or(MountError::NoStorage)?; #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if handle == block::BlockHandle::Nvme && dev.block_size != 512 { return nvme_lba_open(&dev); } // NVME4KN (zenbook-ledger Z31): a non-512 namespace as the 512 B sector view (body at the file tail; LINE-NEUTRAL fold)
+        let disk = crate::fs::mountcache::disk_of(handle); let dev = handle_info(handle).ok_or(MountError::NoStorage)?; #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if handle == block::BlockHandle::Nvme && dev.block_size != 512 { return nvme_lba_open(&dev); } // NVME4KN (zenbook-ledger Z31): a non-512 namespace as the 512 B sector view (body at the file tail; LINE-NEUTRAL fold)
         if dev.block_size != 512 {
             return Err(MountError::BadSectorSize(dev.block_size));
         }
@@ -258,14 +258,14 @@ impl SdSectorDevice {
             #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
             block::BlockHandle::SdMmc => dev.num_blocks, #[cfg(all(target_arch = "x86_64", feature = "ahci"))] block::BlockHandle::Ahci { .. } => dev.num_blocks, #[cfg(all(target_arch = "x86_64", feature = "nvme"))] block::BlockHandle::Nvme => dev.num_blocks, // UNAFSX86: a dedicated per-port row
         };
-        Ok(Self { handle, sectors, ra: RaSet::new(ra_window(handle)) })
+        Ok(Self { handle, sectors, disk, ra: RaSet::new(ra_window(handle)) })
     }
 
     /// The handle this device reads, writes and was sized from. Exposed so a caller that built a
     /// device can label its witnesses with the disk it actually names, rather than re-deciding.
     pub fn handle(&self) -> block::BlockHandle {
         self.handle
-    }
+    } fn own_disk(&self) -> Result<(), SectorError> { if self.disk.is_some_and(|d| !d.here()) { return Err(SectorError::Io(String::from("the disk was replaced"))); } Ok(()) } // SR10302 (LINE-NEUTRAL)
 }
 
 impl SectorDevice for SdSectorDevice {
@@ -304,7 +304,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
             Ok(()) => Ok(()),
@@ -350,7 +350,7 @@ impl SectorDevice for SdSectorDevice {
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        self.own_disk()?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -686,7 +686,7 @@ fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86
             | MountError::BadSectorSize(_)
             | MountError::Part(_)
             | MountError::NoVolume
-    ) {
+    ) || crate::fs::mountcache::native_root_refused() { // SR10302: no other card's volume is taken for a refused root's
         return Err(global_err);
     }
     for handle in bind_probe_candidates() {
@@ -5122,7 +5122,7 @@ pub fn nvme_read_leg(lba: u64, out: &mut [u8]) -> bool {
 fn nvme_lba_open(dev: &block::BlockDeviceInfo) -> Result<SdSectorDevice, MountError> {
     let k = block::nvme_sector_shift().ok_or(MountError::BadSectorSize(dev.block_size))?;
     let sectors = dev.num_blocks.checked_shl(k).ok_or(MountError::BadSectorSize(dev.block_size))?;
-    Ok(SdSectorDevice { handle: block::BlockHandle::Nvme, sectors, ra: RaSet::new(ra_window(block::BlockHandle::Nvme)) })
+    Ok(SdSectorDevice { handle: block::BlockHandle::Nvme, sectors, disk: None, ra: RaSet::new(ra_window(block::BlockHandle::Nvme)) })
 }
 
 /// NVME4KN: every UnaFS volume on a k > 0 namespace, in GPT entry order, as 512 B view spans.
@@ -6434,4 +6434,14 @@ pub fn disk_generation(handle: block::BlockHandle) -> Result<Option<u64>, MountE
     };
     let mut dev = BlockAdapter::for_partition(SdSectorDevice::open_on(handle)?, &span);
     ::unafs::root::read_active(&mut dev).map(|r| r.map(|(root, _)| root.generation)).map_err(|_| MountError::Busy)
+}
+
+/// The live mount's handle and the USB disk it was opened on (`fs::mountcache`), `Some(None)` when there is none; `None`
+/// when the mount is contended and could not be looked at.
+pub fn live_disk() -> Option<Option<(block::BlockHandle, Option<crate::fs::mountcache::DiskId>)>> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
+        return None;
+    }
+    Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.device.sector_device().disk))))
 }

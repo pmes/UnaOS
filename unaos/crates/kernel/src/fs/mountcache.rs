@@ -186,6 +186,8 @@ fn table_with(mid: impl FnOnce()) -> Table {
         }
     }
     BUILDS.fetch_add(1, Ordering::Relaxed);
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    drop_replaced();
     let mut mt = MountTable::new();
     crate::fs::bootdisk::bind(&mut mt);
     let root = match crate::fs::bootdisk::locate() {
@@ -286,6 +288,17 @@ struct Swap {
 }
 
 static SWAP: Mutex<Option<Swap>> = Mutex::new(None);
+/// The disk the root was found on. This and [`SWAP`] are taken masked: a bind reads them inside its masked mount hold.
+static ROOT: Mutex<Option<DiskId>> = Mutex::new(None);
+
+fn swap() -> Option<Swap> {
+    crate::arch::without_interrupts(|| *SWAP.lock())
+}
+
+fn set_swap(s: Swap) {
+    crate::arch::without_interrupts(|| *SWAP.lock() = Some(s));
+}
+
 /// A read that fails looks like a no, so a no is read again for this long.
 const SWAP_SETTLE_MS: u64 = 2000;
 
@@ -328,12 +341,14 @@ pub fn refused_told() {
 /// Is the disk the root was found on still there? Another disk in its place is the root only when it is the same medium,
 /// enumerated again: size, cluster count, serial, this kernel in the same file and, for a native root, the commit the
 /// running mount had reached. Else no root is bound on it and every path under it answers an error. The mount that was
-/// live over the old disk is dropped before the new one is read, so its metadata never reaches another medium. An empty
-/// place keeps the root's mounts, whose reads answer for themselves.
+/// live over the old disk is dropped here, at the first ask after the swap; until then its device refuses every write,
+/// because the disk is not the one it was opened on. An empty place keeps the root's mounts, whose reads answer for
+/// themselves.
 pub fn root_here(f: &Found) -> bool {
     let Some(was) = f.disk else { return true };
+    crate::arch::without_interrupts(|| *ROOT.lock() = Some(was));
     let Some(now) = usb_id(was.ix) else { return true };
-    let seen = *SWAP.lock();
+    let seen = swap();
     if now == was && seen.is_none() {
         return true;
     }
@@ -360,7 +375,7 @@ pub fn root_here(f: &Found) -> bool {
             if s.commit.is_none() {
                 s.commit = Some(commit);
             }
-            *SWAP.lock() = Some(s); // from here no bind takes this disk (`root_refused`)
+            set_swap(s); // from here no bind takes this disk (`root_refused`)
             crate::fs::unafs::force_remount();
             if crate::fs::unafs::mount_bound_handle() == Some(handle) {
                 changed(); // contended: the next ask drops it
@@ -372,7 +387,7 @@ pub fn root_here(f: &Found) -> bool {
         Some(false) if ms.saturating_sub(s.since) < SWAP_SETTLE_MS => None,
         v => v,
     };
-    *SWAP.lock() = Some(s);
+    set_swap(s);
     match s.same {
         None => changed(), // not held: the next ask reads again
         Some(same) => {
@@ -386,17 +401,60 @@ pub fn root_here(f: &Found) -> bool {
     s.same == Some(true)
 }
 
-/// A disk stands where the root's was and is not taken for it: `unafs::mount_on` binds no volume on it. (USB only.)
-pub fn root_refused(handle: crate::drivers::block::BlockHandle) -> bool {
+/// Another disk stands where the root's was, and is not taken for it (or nobody has judged it yet).
+fn root_replaced() -> bool {
+    let own = match swap() {
+        Some(Swap { now, same: Some(true), .. }) => Some(now),
+        _ => crate::arch::without_interrupts(|| *ROOT.lock()),
+    };
+    own.is_some_and(replaced)
+}
+
+/// [`root_replaced`], and the UnaFS volume was on that disk: the bind probes no other card, whose volume would be written
+/// under the root's paths. A volume that rides another card than the root's disk is bound as before.
+pub fn native_root_refused() -> bool {
+    root_replaced() && swap().is_some_and(|s| s.commit.is_some())
+}
+
+/// Another disk stands in this one's registry entry. An empty entry is no replacement.
+fn replaced(d: DiskId) -> bool {
+    usb_id(d.ix).is_some_and(|now| now != d)
+}
+
+/// The USB disk behind a block handle now; `None` when it is no USB disk.
+pub fn disk_of(handle: crate::drivers::block::BlockHandle) -> Option<DiskId> {
     use crate::drivers::block::BlockHandle;
-    let Some(s) = *SWAP.lock() else { return false };
     let source = match handle {
         BlockHandle::Global => BlockSource::Default,
         BlockHandle::Usb => BlockSource::Usb,
         #[allow(unreachable_patterns)]
-        _ => return false,
+        _ => return None,
     };
-    s.same != Some(true) && fat::source_unit(source).map(|n| n as usize) == Some(s.now.ix) && s.now.here()
+    usb_id(fat::source_unit(source)? as usize)
+}
+
+/// `unafs::mount_on` binds no volume on a disk that stands in the root's place and is not taken for it. (USB only.)
+pub fn root_refused(handle: crate::drivers::block::BlockHandle) -> bool {
+    let root = crate::arch::without_interrupts(|| *ROOT.lock());
+    root_replaced() && root.is_some_and(|r| disk_of(handle).is_some_and(|d| d.ix == r.ix))
+}
+
+/// A live UnaFS mount whose disk was replaced is dropped, so the next use reads the disk that is there. The root's own is
+/// left to [`root_here`], which needs the commit it had reached.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn drop_replaced() {
+    let Some(live) = crate::fs::unafs::live_disk() else {
+        changed(); // contended: asked again
+        return;
+    };
+    let Some((handle, _)) = live.filter(|(_, d)| d.is_some_and(replaced)) else { return };
+    if let crate::fs::bootdisk::Verdict::Bound(f) = crate::fs::bootdisk::locate() {
+        if fat::handle_of(f.source) == handle {
+            return;
+        }
+    }
+    crate::fs::unafs::force_remount();
+    changed();
 }
 
 /// Does the live UnaFS mount ride another disk than `src` (an SSD's volume under a boot stick)?
