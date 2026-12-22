@@ -197,3 +197,36 @@ pub mod launch {
         }
     }
 }
+
+// JOINHOOK (SR10295) — a tenant's teardown, as the kernel tells it. The arch teardown and the render passes call these two; an app
+// surface that keeps per-tenant state registers its pair when it first takes some (`video::dialog::post`), so the
+// kernel names no app. `record(owner, dying generation)` runs inside teardown: it takes no lock and allocates nothing.
+// `drain()` runs in task context on the render pass. One listener; with none registered both calls do nothing.
+static GONE_RECORD: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+static GONE_DRAIN: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Register the pair (idempotent; atomics only).
+pub fn on_tenant_gone(record: fn(u64, u64), drain: fn()) {
+    GONE_DRAIN.store(drain as *mut (), core::sync::atomic::Ordering::Release);
+    GONE_RECORD.store(record as *mut (), core::sync::atomic::Ordering::Release);
+}
+
+/// Teardown: the tenant the wm key `owner` named is gone; `tg` is the generation that died.
+pub fn tenant_gone(owner: u64, tg: u64) {
+    let p = GONE_RECORD.load(core::sync::atomic::Ordering::Acquire);
+    if !p.is_null() {
+        // SAFETY: the only store is `on_tenant_gone`'s, of a `fn(u64, u64)`.
+        let f: fn(u64, u64) = unsafe { core::mem::transmute(p) };
+        f(owner, tg);
+    }
+}
+
+/// The render pass: let the listener act on what teardown recorded.
+pub fn tenant_gone_drain() {
+    let p = GONE_DRAIN.load(core::sync::atomic::Ordering::Acquire);
+    if !p.is_null() {
+        // SAFETY: the only store is `on_tenant_gone`'s, of a `fn()`.
+        let f: fn() = unsafe { core::mem::transmute(p) };
+        f();
+    }
+}

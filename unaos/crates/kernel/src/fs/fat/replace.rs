@@ -2442,14 +2442,6 @@ pub mod fixture {
             "n/a"
         };
 
-        // The real caller: the trash index writer, first write (create) then a second (the replace).
-        let tp = "/FRPLTR.IDX";
-        let _ = mt.unlink(tp, K);
-        let w1 = crate::fs::trash::write_whole(&mt, tp, b"one\n");
-        let w2 = crate::fs::trash::write_whole(&mt, tp, b"two two\n");
-        let back = mt.read(tp, 0, 1 << 20).unwrap_or_default();
-        let caller_ok = w1 == Ok("replace") && w2 == Ok("replace") && back == b"two two\n";
-        let _ = mt.unlink(tp, K);
         let _ = mt.unlink(PATH, K);
 
         let (rmix, dmix, rev, stale) = (R_MIX.load(Ordering::SeqCst), D_MIX.load(Ordering::SeqCst), REVERTS.load(Ordering::SeqCst), STALE_OK.load(Ordering::SeqCst));
@@ -2465,7 +2457,6 @@ pub mod fixture {
             && rd_lost == 0
             && t.replaced > 0
             && t.kept > 0
-            && caller_ok
             && create_clean_ok
             && c.mixed == 0
             && c.replaced > 0
@@ -2491,9 +2482,9 @@ pub mod fixture {
             && mw_sameafter == "dst"
             && r2 == ["one,nofree", "ok", "ok", "left", "same", "left", "one"]; // MOVEWIN R2: resolve, rorder, rskip, rcross, fields, rowmismatch, rdir. MOVEWIN: today's cross-sector state, asserted plainly until its design lands (QUEUE MOVEWIN)
         serial_println!(
-            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} movewin={},{},{},{},{},{} resolve={} rorder={} rskip={} rcross={} fields={} rowmismatch={} rdir={} barrier={} order={} src={} caller=trash:{} -> {} ::",
+            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} dirrace={} lostpub={} stalewriters={},{},{} claimfault={} alias={} movewin={},{},{},{},{},{} resolve={} rorder={} rskip={} rcross={} fields={} rowmismatch={} rdir={} barrier={} order={} src={} -> {} ::",
             n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, dirrace, lostpub, stale_a, stale_b, stale_c, claimf, alias, mw_same, mw_stub, mw_cross, mw_samefail, mw_retirefail, mw_sameafter, r2[0], r2[1], r2[2], r2[3], r2[4], r2[5], r2[6], barrier, order, src.name(),
-            if caller_ok { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
+            if pass { "PASS" } else { "FAIL" }
         );
         if let Some(b) = t.first_bad.or(c.first_bad) {
             serial_println!("[fatreplace] first bad case: {}", b);
@@ -2756,8 +2747,8 @@ pub(crate) mod rtrace {
 //      -> reaped, then `vol_lock` at once, then no park slot names it
 //   X2 as X1 with the witness hook "skip the kill probe once": the scheduler reaps the parker where it sleeps, holding the
 //      slot, so only the reap backstop (`reap_killed`'s two calls) gives it back
-// Every arch, leg A: the caller holds the loan; a masked `FatBackend::read` -> -EAGAIN (never -EIO), and prefs' strict
-// read -> Err (held, never "absent"). Then `block::busy_census()`. RAII restores the forced bound and the wrhook state.
+// Every arch, leg A: the caller holds the loan; a masked `FatBackend::read` -> -EAGAIN (never -EIO);
+// the prefs half is `tests prefsbusy` (prefs.rs). Then `block::busy_census()`. RAII restores the forced bound and the wrhook state.
 #[cfg(feature = "witness")]
 pub mod blkbusy_fixture {
     use crate::fs::fat::BlockSource;
@@ -2969,12 +2960,12 @@ pub mod blkbusy_fixture {
         let old = old_bytes();
         let mut fail = false;
 
-        // Leg A (every arch): the caller holds the loan; a masked read and prefs' strict read are refused busy.
+        // Leg A (every arch): the caller holds the loan; a masked read is refused busy (prefs' strict read: `tests prefsbusy`, prefs.rs).
         let a = if !reset_old(&mt) {
             fail = true;
             alloc::string::String::from("reset")
         } else {
-            let (mut e, mut strict) = (0i64, "unrun");
+            let mut e = 0i64;
             // The run funnels (`read_sectors` / `write_sectors`) on the file's first two data sectors: unheld they read; held,
             // the run is refused at its FIRST chunk and must answer Busy (the fold `read_sector` alone never exercises).
             let run_at = crate::fs::fat::mount_source(src).ok().and_then(|fs| fs.locate_in_dir(0, "BLKBUSY.TXT").ok().map(|(de, _, _)| fs.cluster_lba(de.first_cluster())));
@@ -2998,16 +2989,11 @@ pub mod blkbusy_fixture {
                         Ok(_) => 0,
                         Err(err) => crate::fs::attrsys::errno_of(&err),
                     };
-                    strict = match crate::prefs::read_all_strict(&crate::prefs::domain_path("general")) {
-                        Err(()) => "err",
-                        Ok(None) => "absent",
-                        Ok(Some(_)) => "read",
-                    };
                 });
             });
-            let ok = taken && e == una_abi::EAGAIN && strict == "err" && run_r == "busy" && run_w == "busy" && file_now().as_deref() == Some(&old[..]);
+            let ok = taken && e == una_abi::EAGAIN && run_r == "busy" && run_w == "busy" && file_now().as_deref() == Some(&old[..]);
             fail |= !ok;
-            alloc::format!("{}(errno={} prefs={} run_read={} run_write={} loan={})", if ok { "ok" } else { "FAIL" }, e, strict, run_r, run_w, taken)
+            alloc::format!("{}(errno={} run_read={} run_write={} loan={})", if ok { "ok" } else { "FAIL" }, e, run_r, run_w, taken)
         };
 
         #[cfg(target_arch = "x86_64")]

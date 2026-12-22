@@ -14995,7 +14995,7 @@ pub fn clear_handle_row(slot: usize) {
     // `sys_thread_spawn` — a killed threaded program leaks no rows permanently.
     user_input_revoke_slot(slot);
     #[cfg(feature = "wc")]
-    crate::video::dialog::owner_gone(crate::video::wm::owner_of_launch(slot as u64), dying_gen); // VUGF2 B3: the DYING tenant's generation, the value the bump above returned. VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
+    crate::procslot::tenant_gone(crate::video::wm::owner_of_launch(slot as u64), dying_gen); // VUGF2 B3: the DYING tenant's generation, the value the bump above returned. VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
     #[cfg(not(feature = "wc"))]
     let _ = dying_gen; // no dialog in this build
     // VUGPAUSE-2/x86: and the park flag — THE ONLY PLACE IT MAY BE CLEARED other than by the parker

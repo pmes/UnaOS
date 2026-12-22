@@ -190,7 +190,7 @@ file drivers/xhci/ring.rs KERNEL size=6677 mods=0 mentions=0 tokens=0 -- xHCI tr
 file drivers/xhci/trb.rs KERNEL size=327 mods=0 mentions=0 tokens=0 -- xHCI transfer request blocks (driver)
 file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the serial boot log capture ring (boot path)
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
-file fs/fat/replace.rs KERNEL size=75931 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
+file fs/fat/replace.rs KERNEL size=75399 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
 file fs/mod.rs KERNEL size=1303 mods=30 mentions=0 tokens=0 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
@@ -288,7 +288,7 @@ file drivers/xhci/mod.rs APP-DEBT ceiling=382425 owner=DESKTOP queue=KWOUT-DESKT
 file drivers/xhci/usbnet.rs APP-DEBT ceiling=81002 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=1 tokens=3 -- mixed by the mention rule: names app code (video/desktopbuild.rs 1) (split owed: the kernel part stays)
 file flightring.rs APP-DEBT ceiling=4788 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=2 tokens=2 -- mixed by the mention rule: names app code (video/keymap.rs 1, loginfurn.rs 1) (split owed: the kernel part stays)
 file fs/bootstep.rs APP-DEBT ceiling=12444 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=9 tokens=9 -- mixed by the mention rule: names app code (splash.rs 5, fs/assoc.rs 4) (split owed: the kernel part stays)
-file fs/removable.rs APP-DEBT ceiling=16185 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/notify.rs 3) (split owed: the kernel part stays)
+file fs/removable.rs APP-DEBT ceiling=16185 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=5 tokens=5 -- mixed by the mention rule: names app code (video/notify.rs 5) (split owed: the kernel part stays)
 file hidstall.rs APP-DEBT ceiling=44117 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/lag.rs 3) (split owed: the kernel part stays)
 file input/gestures.rs APP-DEBT ceiling=4966 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the trackpad gesture recogniser: how the desktop behaves
 file loginfurn.rs APP-DEBT ceiling=5211 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the bare login
@@ -530,15 +530,15 @@ file net_sntp.rs APP-DEBT ceiling=1493 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R14
 file net_sntp_client.rs APP-DEBT ceiling=6357 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 -- the SNTP time client: a service; the kernel clock only takes the time
 file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (net_sntp_client.rs 2) (split owed: the kernel part stays)
 file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=12 tokens=25 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
-raise arch/aarch64/syscall.rs ceiling=492550 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown
-raise arch/x86_64/syscall.rs ceiling=591038 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk
+raise arch/aarch64/syscall.rs ceiling=492546 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown
+raise arch/x86_64/syscall.rs ceiling=591034 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk
 raise drivers/block.rs ceiling=105166 ledger=SR10280 -- exec-blockbusy +11293: the park scope: an x86 ring-3 path syscall sleeps and retries on a busy storage device
 raise fs/fat.rs ceiling=123931 ledger=SR10281 -- exec-fatreplace +10506, exec-fatmove +7618, exec-blockbusy +911, the wrhook rename +16: the callers and fences of the chain swap, the cross-sector move by reference, and Busy kept as Busy
-raise fs/removable.rs ceiling=21214 ledger=SR10282 -- exec-fatreplace +422, exec-fatmove +2319, exec-remfat +2288: a torn move on a stick is resolved at mount, and a removable card is known by its mount record
-raise fs/trash.rs ceiling=16185 ledger=SR10283 -- exec-fatreplace +596, exec-remfat +4490: the Trash index is saved by the whole-file replace, and a removable card is refused with a reason
+raise fs/removable.rs ceiling=21447 ledger=SR10282 -- exec-fatreplace +422, exec-fatmove +2319, exec-remfat +2288: a torn move on a stick is resolved at mount, and a removable card is known by its mount record
+raise fs/trash.rs ceiling=17270 ledger=SR10283 -- exec-fatreplace +596, exec-remfat +4490: the Trash index is saved by the whole-file replace, and a removable card is refused with a reason
 raise fs/vfs.rs ceiling=79281 ledger=SR10284 -- exec-fatreplace +9890, exec-fatmove +779, exec-blockbusy +863: the mount table replace verb and its three answers, and the busy answer table
-raise prefs.rs ceiling=67909 ledger=SR10285 -- exec-blockbusy +1425: defaults are never saved over a settings file the load could not read
-raise video/dialog.rs ceiling=37276 ledger=SR10286 -- exec-vugf2 +2743: a dialog is bound to the generation of the tenant that posted it and leaves with it
+raise prefs.rs ceiling=68753 ledger=SR10285 -- exec-blockbusy +1425: defaults are never saved over a settings file the load could not read
+raise video/dialog.rs ceiling=37333 ledger=SR10286 -- exec-vugf2 +2743: a dialog is bound to the generation of the tenant that posted it and leaves with it
 raise video/dnd.rs ceiling=13971 ledger=SR10287 -- exec-remfat +152: a card item dropped on the Trash is kept and the person is told once per drop
 raise video/dock.rs ceiling=111060 ledger=SR10288 -- exec-stor1mv +4, exec-remfat +327: the Trash tile refuses a card item and says so
 raise video/facet.rs ceiling=42932 ledger=SR10289 -- exec-remfat +163: the viewer says that a card has no Trash and keeps the image open
@@ -547,6 +547,8 @@ raise video/prtscr.rs ceiling=40294 ledger=SR10291 -- exec-fatreplace +24: one m
 raise video/quarry/live.rs ceiling=93594 ledger=SR10292 -- exec-remfat +108: a held key never confirms a delete
 raise video/quarry/ops.rs ceiling=53987 ledger=SR10293 -- exec-remfat +15872: Delete Immediately on a removable card, with two presses and its checks
 raise video/toast.rs ceiling=3347 ledger=SR10294 -- exec-vugf2 +88: a toast answer carries the generation of the tenant that posted it
+repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10297 -- exec-fatmove: a stick whose check failed is not mounted, and the person is told
+repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10298 -- exec-fatmove: a stick mounted after its resolve is announced as on the direct road
 
 # ── items of MIXED files named by KERNEL files: kernel (any file may name it) or app (only the seeded namers) ──
 mitem arch/aarch64/display_tegra.rs::beam_position kernel -- Orin scan-out: beam position and EL0 fault note
@@ -839,6 +841,7 @@ mitem fs/fat.rs::read_sectors kernel -- the FAT driver: the sector run funnels
 mitem fs/fat.rs::write_sectors kernel -- the FAT driver: the sector run funnels
 mitem fs/vfs.rs::is_busy kernel -- the mount table: the answer table of a whole-file write (BLKBUSY SR10274)
 mitem fs/vfs.rs::swap_answer kernel -- the mount table: the answer table of a whole-file write (BLKBUSY SR10274)
+mitem procslot.rs::tenant_gone kernel -- the process slot: tells one listener that a tenant was torn down (JOINHOOK SR10295)
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060

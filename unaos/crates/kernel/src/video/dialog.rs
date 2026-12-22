@@ -190,6 +190,7 @@ fn surf() -> &'static mut [u32] {
 
 /// Queue a dialog (QUEUE ONLY: `try_lock`, no heap, no `wm`). One pending behind the one on the glass; more are dropped, counted.
 pub fn post(mut d: Dlg) -> bool {
+    crate::procslot::on_tenant_gone(owner_gone, gone_service); // JOINHOOK (SR10295): the teardown listener, registered before the first dialog can exist
     d.tenant_gen = gen_of(d.owner); // VUGF2 B3: every user-owned dialog reaches the queue here (bus_fulfil, refused_by, notice, the apptrust net ask), so the stamp is taken once, at post
     let Some(mut g) = ST.try_lock() else {
         DROPPED.fetch_add(1, Ordering::Relaxed);

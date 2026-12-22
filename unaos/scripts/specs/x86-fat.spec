@@ -354,6 +354,12 @@ OPTIONAL \[vfs\] data mount /volumes/data = fat boot volume source=
 REQUIRE :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* contended=blocked nametie=true fence=true .* xclaim=ok .* xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst resolve=one,nofree rorder=ok rskip=ok rcross=left fields=same rowmismatch=left rdir=one barrier=issue-order-only .* -> PASS ::
 FORBID FATREPLACE:.*-> FAIL
 FORBID FATREPLACE:.*-> SKIP
+# JOINHOOK (SR10296): two legs left `tests replace` / `tests blkbusy` for their owners' files: the Trash index writer over the
+# chain swap (`tests trashwrite`, fs/trash.rs) and prefs' strict read against a busy device (`tests prefsbusy`, prefs.rs).
+REQUIRE :: TRASHWRITE: first=Ok\("replace"\) second=Ok\("replace"\) back=true -> PASS ::
+FORBID :: TRASHWRITE: .* -> (FAIL|SKIP)
+REQUIRE :: PREFSBUSY: strict=err loan=true -> PASS ::
+FORBID :: PREFSBUSY: .* -> (FAIL|SKIP)
 # R14 (D1): the x86 directory lock is real and the tripwire counts inside it at depth 0, so a roster overlap
 # report on this lane is a second directory or FAT writer outside the lock.
 FORBID :: FATRACE:

@@ -2640,3 +2640,41 @@ fn unset_rule_leg() -> (bool, bool) {
     }
     (rule, app)
 }
+
+// ── JOINHOOK (SR10296) — the prefs fixtures register from here ──
+
+/// `tests prefs`, `tests prefscap`.
+#[cfg(feature = "witness")]
+pub fn register_tests() {
+    crate::tests::register("prefs", selftest);
+    crate::tests::register("prefscap", prefscap_selftest);
+}
+
+/// The fixtures that need the root volume: `tests prefsbusy` here, and the Trash's own.
+pub fn register_volume_tests() {
+    #[cfg(feature = "witness")]
+    crate::tests::register_root("prefsbusy", prefsbusy_selftest);
+    crate::fs::trash::register_tests();
+}
+
+/// `tests prefsbusy` (moved out of `tests blkbusy` leg A, BLKBUSY SR10274): while the caller holds the block loan with
+/// interrupts masked, a strict read of a domain file is refused, never taken for an absent file.
+#[cfg(feature = "witness")]
+pub fn prefsbusy_selftest() {
+    if crate::fs::fat::mount_source(crate::fs::fat::BlockSource::Default).is_err() {
+        serial_println!(":: PREFSBUSY: no FAT volume on the global block device -> SKIP ::");
+        return;
+    }
+    let mut strict = "unrun";
+    let p = domain_path("general");
+    let taken = crate::drivers::block::blkbusy_with_loan(|| {
+        crate::arch::without_interrupts(|| {
+            strict = match read_all_strict(&p) {
+                Err(()) => "err",
+                Ok(None) => "absent",
+                Ok(Some(_)) => "read",
+            };
+        });
+    });
+    serial_println!(":: PREFSBUSY: strict={} loan={} -> {} ::", strict, taken, if taken && strict == "err" { "PASS" } else { "FAIL" });
+}

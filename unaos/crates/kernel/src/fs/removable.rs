@@ -186,11 +186,13 @@ pub fn service() {
     }
     #[cfg(target_arch = "x86_64")]
     resolve_overdue(); // MOVEWIN R2 (REVIEW-R1 condition 5): a dirty stick whose resolve task never started is released
+    #[cfg(feature = "tests-at-boot")]
+    remtrash_at_mount(); // before the generation check: a registration later than the mount is still served
     let g = crate::drivers::block::usb_publish_gen();
     if SEEN_GEN.swap(g, Ordering::AcqRel) == g {
         return;
     }
-    reconcile(); #[cfg(feature = "tests-at-boot")] remtrash_at_mount(); // REMFAT (SR10272): the QEMU lane's card mounts long after the boot's fixtures ran, so `tests remtrash` runs here, once, at the first mount
+    reconcile(); // REMFAT (SR10272): the QEMU lane's card mounts long after the boot's fixtures ran, so `tests remtrash` runs here, once, at the first mount
 }
 
 fn reconcile() {
@@ -838,14 +840,27 @@ pub fn is_card_root(path: &str) -> bool {
 /// `tests trash` only ever SKIPped. A boot with no card never runs it here. C7: the fixture waits (two presses half a
 /// second apart, several times), so it runs on its own task on a worker core, never on the main loop that calls
 /// [`service`]; a build with no worker core runs it inline and says so.
+///
+/// JOINHOOK (SR10296): the fixture is the Trash's and registers itself ([`on_first_mount`], `fs::trash::register_tests`); until it
+/// has, the run stays owed and the next [`service`] pass asks again.
+#[cfg(feature = "tests-at-boot")]
+static FIRST_MOUNT: crate::sync::Mutex<Option<fn()>> = crate::sync::Mutex::new(None);
+#[cfg(feature = "tests-at-boot")]
+pub fn on_first_mount(f: fn()) {
+    *FIRST_MOUNT.lock() = Some(f);
+}
+
 #[cfg(feature = "tests-at-boot")]
 fn remtrash_at_mount() {
     static RAN: AtomicBool = AtomicBool::new(false);
-    if MOUNTED.lock().is_empty() || RAN.swap(true, Ordering::AcqRel) {
+    if RAN.load(Ordering::Acquire) || FIRST_MOUNT.lock().is_none() || MOUNTED.lock().is_empty() || RAN.swap(true, Ordering::AcqRel) {
         return;
     }
     fn run(_: usize) {
-        crate::tests::register("remtrash", crate::fs::trash::remtrash_selftest);
+        let f = *FIRST_MOUNT.lock();
+        if let Some(f) = f {
+            f();
+        }
     }
     #[cfg(not(target_arch = "x86_64"))]
     run(0); // aarch64 never mounts a removable card (F8); kept so the build is one shape

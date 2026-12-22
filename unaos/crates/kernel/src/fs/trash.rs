@@ -674,3 +674,38 @@ pub fn remtrash_selftest() {
         leaf_name, clobber, trash_w, if norm { "refused" } else { "accepted" }, if notcard { "passthrough" } else { "refused" }, q, home, if pass { "PASS" } else { "FAIL" }
     );
 }
+
+// ── JOINHOOK (SR10296) — the Trash's fixtures register from here, so tests.rs, fs/removable.rs and fs/fat/replace.rs name no Trash ──
+
+/// Register the Trash's volume fixtures (called by `prefs::register_volume_tests`, every build that lists `tests`).
+pub fn register_tests() {
+    #[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+    {
+        let _ = crate::tests::defer("remtrash", remtrash_selftest); // REMFAT (SR10272): from the shell on test builds only (review C1); at boot it is the first removable mount's
+        #[cfg(feature = "tests-at-boot")]
+        crate::fs::removable::on_first_mount(|| crate::tests::register("remtrash", remtrash_selftest));
+        crate::tests::register_root("trashwrite", trashwrite_selftest);
+    }
+}
+
+/// `tests trashwrite` (moved out of `tests replace`, FATREPLACE SR10253): the index writer on the FAT volume of the
+/// global block device, first write (create) then a second, both by the kernel's whole-file replace.
+#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+pub fn trashwrite_selftest() {
+    use crate::fs::fat::BlockSource;
+    let src = BlockSource::Default;
+    if crate::fs::fat::mount_source(src).is_err() {
+        serial_println!(":: TRASHWRITE: no FAT volume on the global block device -> SKIP ::");
+        return;
+    }
+    let mut t = MountTable::new();
+    t.mount("/", alloc::boxed::Box::new(crate::fs::vfs::FatBackend::new_source("trsw", P, true, src)));
+    let path = "/FRPLTR.IDX";
+    let _ = t.unlink(path, P);
+    let first = write_whole(&t, path, b"one\n");
+    let second = write_whole(&t, path, b"two two\n");
+    let back = t.read(path, 0, 1 << 20).unwrap_or_default() == b"two two\n";
+    let _ = t.unlink(path, P);
+    let ok = first == Ok("replace") && second == Ok("replace") && back;
+    serial_println!(":: TRASHWRITE: first={:?} second={:?} back={} -> {} ::", first, second, back, if ok { "PASS" } else { "FAIL" });
+}
