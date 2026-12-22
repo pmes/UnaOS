@@ -52,7 +52,7 @@ struct BlockCache {
 pub struct FileAt {
     path: Vec<u8>,
     at_open: sys::Stat,
-    /// The first fault: 0 none, [`CHANGED`], or the errno.
+    /// The first fault: 0 none, [`CHANGED`], [`sys::SHORT`], or the errno.
     fault: AtomicI64,
     busy: AtomicBool,
     kept: UnsafeCell<BlockCache>,
@@ -78,10 +78,18 @@ impl FileAt {
         if self.fault.compare_exchange(0, code, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
             let mut l = Line::new(b":: STRIA: read fault path=");
             l.put(&self.path).put(b" offset=").dec(offset as i64);
-            if code == CHANGED { l.put(b" code=changed ::") } else { l.put(b" code=").dec(code).put(b" ::") };
+            match code {
+                CHANGED => l.put(b" code=changed ::"),
+                sys::SHORT => l.put(b" code=no-bytes ::"),
+                _ => l.put(b" code=").dec(code).put(b" ::"),
+            };
             l.wire();
         }
-        ReadFault::Gone(if code == CHANGED { String::from("the file changed since it was opened") } else { alloc::format!("code {} at byte {}", code, offset) })
+        ReadFault::Gone(match code {
+            CHANGED => String::from("the file changed since it was opened"),
+            sys::SHORT => alloc::format!("the disk gave no bytes at {}", offset),
+            _ => alloc::format!("code {} at byte {}", code, offset),
+        })
     }
 }
 
@@ -139,11 +147,8 @@ impl FileAt {
         let mut n = 0;
         while n < b.len() {
             let at = base + n as u64;
-            match sys::read_chunk(&self.path, at, &mut b[n..]) {
-                k if k > 0 => n += k as usize,
-                0 => return Err(self.gone(at, una_abi::EIO)), // no bytes inside the length: never a shorter file
-                e => return Err(self.gone(at, e)),
-            }
+            // no bytes inside the length is a fault of its own (`SHORT`), never a shorter file
+            n += sys::read_inside(&self.path, at, &mut b[n..]).map_err(|e| self.gone(at, e))?;
         }
         Ok(())
     }

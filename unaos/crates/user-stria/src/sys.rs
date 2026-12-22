@@ -170,6 +170,27 @@ pub fn read_chunk(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     while_busy(|| path_read(path, offset, out))
 }
 
+/// What a read inside a file's length answers when the disk gives no bytes there (no errno: `-EIO` is the disk's own refusal).
+pub const SHORT: i64 = 2;
+
+/// [`read_chunk`] at an offset inside the file: no bytes is asked again for [`SHORT_MS`], and then is `Err(SHORT)`.
+pub fn read_inside(path: &[u8], offset: u64, out: &mut [u8]) -> Result<usize, i64> {
+    let t0 = now_ms();
+    for _ in 0..10 {
+        match read_chunk(path, offset, out) {
+            0 if !out.is_empty() => {}
+            r if r < 0 => return Err(r),
+            r => return Ok(r as usize),
+        }
+        if now_ms().saturating_sub(t0) >= SHORT_MS {
+            break;
+        }
+        sleep_ms(BUSY_PAUSE_MS);
+    }
+    Err(SHORT)
+}
+const SHORT_MS: u64 = 2_000;
+
 /// Read a whole file of at most `max` bytes (an EDL, a font, a manifest; a media file is read through reader.rs). `Err(code)`: the first refusal (-E2BIG when it is over `max`).
 pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     // `exact`: the size is the file's, from stat; else (no SYS_STAT) `size` is only a bound and EOF ends the file
@@ -187,22 +208,14 @@ pub fn read_file(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     let mut n = 0usize;
     while n < size {
         let step = PATH_IO_MAX.min(size - n);
-        let r = read_chunk(path, n as u64, &mut v[n..n + step]);
-        if r < 0 {
-            if n == 0 && r == ENOSYS {
-                return read_open(path, max, if exact { Some(size) } else { None });
-            }
-            // review B2: a refusal mid-file is the refusal, never a shorter file
-            return Err(r);
+        let r = if exact { read_inside(path, n as u64, &mut v[n..n + step]) } else { let r = read_chunk(path, n as u64, &mut v[n..n + step]); if r < 0 { Err(r) } else { Ok(r as usize) } };
+        match r {
+            Err(ENOSYS) if n == 0 => return read_open(path, max, if exact { Some(size) } else { None }),
+            // review B2: a refusal mid-file is the refusal, and with stat's size too few bytes is SHORT: never a shorter file
+            Err(e) => return Err(e),
+            Ok(0) => break, // EOF, where stat named no size
+            Ok(r) => n += r, // a short chunk is asked on from where it stopped, not taken as the end
         }
-        if r == 0 {
-            break; // EOF
-        }
-        n += r as usize; // a short chunk is asked on from where it stopped, not taken as the end
-    }
-    if exact && n < size {
-        // review B2: stat said `size`; fewer bytes is a refusal the person reads, never a shorter film
-        return Err(una_abi::EIO);
     }
     v.truncate(n);
     Ok(v)
@@ -256,12 +269,21 @@ pub fn set_attr(path: &[u8], key: &[u8], wire: &[u8]) -> i64 {
 
 /// `path` made (or emptied) and given `data`, whole.
 pub fn write_file(path: &[u8], data: &[u8]) -> Result<(), i64> {
+    put(path, 0, true, data)
+}
+
+/// `data` written at the end `at` of `path`.
+pub fn append(path: &[u8], at: u64, data: &[u8]) -> Result<(), i64> {
+    put(path, at, false, data)
+}
+
+fn put(path: &[u8], at: u64, new: bool, data: &[u8]) -> Result<(), i64> {
     let mut req = Vec::new();
     if req.try_reserve_exact(PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX).is_err() {
         return Err(una_abi::ENOMEM);
     }
     req.resize(PATH_IO_HDR_LEN + PATH_IO_PATH_MAX + PATH_IO_MAX, 0u8);
-    match vein_ring3::files::append(vein_ring3::files::Files::Path, path, 0, true, data, &mut req) {
+    match vein_ring3::files::append(vein_ring3::files::Files::Path, path, at, new, data, &mut req) {
         n if n < 0 => Err(n),
         n if n as usize != data.len() => Err(una_abi::EIO),
         _ => Ok(()),
@@ -298,7 +320,7 @@ fn read_open(path: &[u8], max: usize, exact: Option<usize>) -> Result<Vec<u8>, i
     sys(SYS_CLOSE, h as u64, 0, 0, 0);
     res?;
     if exact.is_some_and(|n| v.len() < n) {
-        return Err(una_abi::EIO);
+        return Err(SHORT);
     }
     Ok(v)
 }
