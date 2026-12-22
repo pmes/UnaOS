@@ -652,7 +652,10 @@ pub fn selftest() {
     let base = fail.is_none() && status.is_some() && win_ok && panes == PANES && cmds == want_cmds && kind == 1 && verb == "help" && rows > help_rows;
     let run_ok = !child || run == "ok";
     let save_ok = laid.is_err() || (saved && bytes_ok && spans > 0);
-    let ide_ok = laid.is_err() || (ide == "ok" && bytes2_ok && rename_ok && id_word == "same" && trash_word == "ok");
+    let ide_ok = laid.is_err() || (ide == "ok" && bytes2_ok && rename_ok && id_word == "same" && matches!(trash_word, "ok" | "skip"));
+    // FIXTURESAFE (SR10275): the trash leg SKIPs on a taken name (its line says which); then the whole fixture is a SKIP,
+    // never a PASS, unless something else failed.
+    let trash_skipped = laid.is_ok() && trash_word == "skip";
     let ok = base && save_ok && ide_ok && run_ok;
     if let Some(r) = fail {
         why(r);
@@ -666,7 +669,7 @@ pub fn selftest() {
         serial_println!(":: UNAAPP: reason=run-mismatch (run={}: want `{}` from the Run verb's pipe) ::", run, W_RUN.trim_end());
     }
     let saved_word = if laid.is_err() { "skip" } else if saved { "1" } else { "0" };
-    verdict_ide(window, panes, rows, saved_word, spans, ide, run, if ok { "PASS" } else { "FAIL" });
+    verdict_ide(window, panes, rows, saved_word, spans, ide, run, if !ok { "FAIL" } else if trash_skipped { "SKIP reason=trash-leg-not-run" } else { "PASS" });
 }
 
 /// CHARTER: RING3UNDO (rmbp-ledger B771) — `tests undokeys`'s ring-3 leg: UNA.ELF spawned bare, one edit typed,

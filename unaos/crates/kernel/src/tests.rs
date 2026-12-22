@@ -4678,8 +4678,9 @@ fn trashtoast_selftest() {
     let empty = trashtoast_empty_leg(&home, &before); // TRASHBATCHDOCK (B762): the dock's Empty Trash, at the END (file tail)
     undo::fixture_put(saved);
     serial_println!("[trashtoast] made={} entries={} gone={} pressed={} single={} leftovers={} base={} dnd_toasts={} dnd_entries={} dnd_gone={} dnd_undone={} dnd_single={}", made, entries, gone, pressed, single, leftovers, base, d_toasts, d_entries, d_gone, d_undone, d_single);
-    let pass = made && items == 3 && toasts == 1 && entries == 1 && gone && pressed == "quarry-undone" && undone == 3 && single && leftovers == 0 && dnd && empty;
-    serial_println!(":: TRASHTOAST: items={} toasts={} undone={} empty={} -> {} :: dnd={}", items, toasts, undone, if empty { "ok" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }, if dnd { "ok" } else { "FAIL" });
+    let pass = made && items == 3 && toasts == 1 && entries == 1 && gone && pressed == "quarry-undone" && undone == 3 && single && leftovers == 0 && dnd && empty != Some(false);
+    let word = if !pass { "FAIL" } else if empty.is_none() { "SKIP reason=empty-leg-not-run" } else { "PASS" };
+    serial_println!(":: TRASHTOAST: items={} toasts={} undone={} empty={} -> {} :: dnd={}", items, toasts, undone, match empty { Some(true) => "ok", Some(false) => "FAIL", None => "skip" }, word, if dnd { "ok" } else { "FAIL" });
 }
 // ══════════════ UNDOKEYS (rmbp-ledger B743) — `tests undokeys` — TAIL-APPENDED ══════════════
 
@@ -5415,19 +5416,19 @@ fn usbsuspend_selftest() {
 /// exactly one `Trash emptied` toast was posted. Runs on `trashtoast_selftest`'s set-aside journal; the scratch folder
 /// is removed. `[trashtoast] empty before=3 items=3 bytes=<n> ms=<n> after=0 journal=1->0 toasts=1`.
 #[cfg(all(feature = "quarry", feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-fn trashtoast_empty_leg(home: &str, before: &[alloc::string::String]) -> bool {
+fn trashtoast_empty_leg(home: &str, before: &[alloc::string::String]) -> Option<bool> {
     use alloc::{string::String, vec::Vec};
     use crate::video::quarry::live::ops;
     use crate::video::quarry::undo;
     // FIXTURESAFE (SR10275): the Dock's Empty Trash after-part (journal, toast, counters) over a delete of ONLY the
     // fixture's own three items, by the names the Trash gave them (`fs::trash::purge_counted`); the person's Trash is
-    // never emptied. "before" and "after" count the fixture's own items. Its own fresh folder; a taken name fails the leg.
+    // never emptied. "before" and "after" count the fixture's own items. Its own fresh folder; a taken name SKIPs the leg (`None`).
     let t = crate::shell::vfs_mount_table();
     let mut fx = match crate::fs::fixture::Fx::open(&t, home, "TTEMPTY") {
         Ok(f) => f,
         Err(why) => {
-            serial_println!("[trashtoast] empty leg not run: {}", why);
-            return false;
+            serial_println!("[trashtoast] empty leg not run -> SKIP reason={}", why);
+            return None;
         }
     };
     let base = String::from(fx.dir());
@@ -5449,7 +5450,7 @@ fn trashtoast_empty_leg(home: &str, before: &[alloc::string::String]) -> bool {
     let _ = fx.close(&t);
     let (n, bytes, ms) = r.as_ref().map(|&(n, b, ms, _)| (n, b, ms)).unwrap_or((0, 0, 0));
     serial_println!("[trashtoast] empty before={} items={} bytes={} ms={} after={} journal={}->{} toasts={}", before_n, n, bytes, ms, after, j0, j1, toasts);
-    made && trashed == 3 && before_n == 3 && r.is_ok() && n == 3 && after == 0 && j0 == 1 && j1 == 0 && toasts == 1 && t.stat(&base).is_err()
+    Some(made && trashed == 3 && before_n == 3 && r.is_ok() && n == 3 && after == 0 && j0 == 1 && j1 == 0 && toasts == 1 && t.stat(&base).is_err())
 }
 
 // SINKALL (rmbp-ledger B767; BP-audio-14/15/16) — TAIL-APPENDED. `tests sinkall`: the Player, the video's sound and the

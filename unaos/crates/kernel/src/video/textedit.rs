@@ -624,6 +624,10 @@ pub fn selftest() {
     // FIXTURESAFE (SR10275): a candidate whose TEXTEDIT.TMP already exists (the person's) is passed over, never opened,
     // saved over or unlinked; the one unlinked below is the file this run's save made.
     cands.retain(|p| !crate::fs::fixture::taken(&crate::shell::vfs_mount_table(), p));
+    if cands.is_empty() {
+        serial_println!(":: TEXTEDIT: -> SKIP reason=name-exists name=TEXTEDIT.TMP, in every folder this test may use {} ::", crate::fs::fixture::LEFTOVER);
+        return;
+    }
     for path in cands.iter() {
         if let Err(e) = open(path) {
             last_err = alloc::format!("open {}: {}", path, e);

@@ -687,12 +687,22 @@ pub fn selftest() {
     // The sniff never overwrites a set type: a text file typed by hand as Markdown keeps it through a forced refresh.
     let sticky = if attrs {
         // FIXTURESAFE (SR10275): the probe is an exclusive create in a fresh folder FTFX on `/system`; a taken name
-        // makes this leg `probe-refused` and nothing is touched.
-        let mut fx = crate::fs::fixture::Fx::open(&mt, "/system", "FTFX").ok();
+        // makes this leg `name-exists` (the verdict SKIPs) and nothing is touched.
+        let opened = crate::fs::fixture::Fx::open(&mt, "/system", "FTFX");
+        let taken = match &opened {
+            Err(why) if !why.starts_with("folder-not-made") => {
+                serial_println!("[filetypes] sticky leg not run -> SKIP reason={}", why);
+                true
+            }
+            _ => false,
+        };
+        let mut fx = opened.ok();
         let probe_s = fx.as_ref().map(|f| f.at("FTPROBE.TXT")).unwrap_or_default();
         let probe = probe_s.as_str();
         let made = fx.as_mut().is_some_and(|f| f.file_at(&mt, probe, b"plain words\n"));
-        let r = if !made {
+        let r = if taken {
+            "name-exists"
+        } else if !made {
             "probe-refused"
         } else if crate::fs::attrfacts::edit_in(&mt, probe, ft::TYPE_KEY, AttrValue::Str(String::from(ft::TEXT_MARKDOWN)), k).is_err() {
             "edit-refused"
@@ -712,7 +722,7 @@ pub fn selftest() {
     };
     let openwith = registrants_in(&mt, ft::TEXT_PLAIN).len();
     let resolved = why.clone().unwrap_or_else(|| String::from("ok"));
-    let pass = why.is_none() && matches!(amend, "ok" | "skip") && matches!(sticky, "ok" | "skip") && openwith >= 2 && cost_ok; let word = if pass { "PASS" } else if !attrs && why.is_none() && openwith >= 2 { "SKIP reason=no-attr-root" } else { "FAIL" }; // QEMUCLASS1 (B570): a root that takes no attributes builds no registry (`build_stamped` :934 notes `failed` on enotsup), so the cost legs have no subject; the resolution legs still decide (ASSOCSTAMP's word)
+    let pass = why.is_none() && matches!(amend, "ok" | "skip") && matches!(sticky, "ok" | "skip" | "name-exists") && openwith >= 2 && cost_ok; let word = if pass && sticky == "name-exists" { "SKIP reason=name-exists" } else if pass { "PASS" } else if !attrs && why.is_none() && openwith >= 2 { "SKIP reason=no-attr-root" } else { "FAIL" }; // QEMUCLASS1 (B570): a root that takes no attributes builds no registry (`build_stamped` :934 notes `failed` on enotsup), so the cost legs have no subject; the resolution legs still decide (ASSOCSTAMP's word)
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     let bar_ms = crate::video::desktopbuild::last_bar_ms();
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]

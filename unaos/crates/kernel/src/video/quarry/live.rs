@@ -4416,8 +4416,12 @@ pub fn fileopen_selftest() {
     let _ = mt.create(home_dir.trim_end_matches('/'), NodeKind::Dir, KERNEL_PRINCIPAL);
     let body = b"fileopen fixture\nsecond line\n";
     let mut staged = [false; 2];
-    // FIXTURESAFE (SR10275): the two names are this run's (exclusive creates, fs::fixture::Fx::names_in) or that leg
-    // is not staged; a /FILEOPEN.TXT or <home>/FILEOPEN.TXT already there is left as it is (both were unlinked first).
+    // FIXTURESAFE (SR10275): the two names are this run's (exclusive creates, fs::fixture::Fx::names_in) or the fixture
+    // SKIPs; a /FILEOPEN.TXT or <home>/FILEOPEN.TXT already there is left as it is (both were unlinked first).
+    if let Some(p) = [&root, &home].into_iter().find(|p| crate::fs::fixture::taken(&mt, p)) {
+        serial_println!(":: FILEOPEN: root=none home=none windows=0 staged=00 -> SKIP reason=name-exists name={} {} ::", p, crate::fs::fixture::LEFTOVER);
+        return;
+    }
     let mut fx = crate::fs::fixture::Fx::names_in("/", KERNEL_PRINCIPAL);
     for (i, p) in [&root, &home].iter().enumerate() {
         staged[i] = fx.file_at(&mt, p, body);
