@@ -165,7 +165,12 @@ impl Reels {
                         alloc::format!("over-room reel={} need_kib={} room_kib={}", s.reel, need / 1024, room / 1024),
                         alloc::format!("The edit's reels need {} KiB before playing; the room is {} KiB.", need / 1024, room / 1024),
                     );
-                    let unread = |e: i64| err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e));
+                    let unread = |e: i64| if e == una_abi::E2BIG {
+                        // the film's words for the same cap (main.rs `Session::open`)
+                        err(alloc::format!("over-file-cap reel={} cap_kib={}", s.reel, crate::FILE_CAP / 1024), alloc::format!("{}: Over the {} MiB file cap.", path, crate::FILE_CAP >> 20))
+                    } else {
+                        err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e))
+                    };
                     let found = Found::new(&path).map_err(unread)?;
                     let cost = found.cost();
                     let need = files.saturating_add(cost);
