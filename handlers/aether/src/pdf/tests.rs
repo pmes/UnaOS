@@ -1243,9 +1243,7 @@ fn pagesave_dir(tag: &str) -> std::path::PathBuf {
 
 /// PAGESAVECOMPLETE (SR398): a real 1x1 red PNG.
 fn pagesave_png() -> Vec<u8> {
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-    png.into_inner()
+    crate::images::raster::png(1, 1, |_, _| [255, 0, 0, 255])
 }
 
 /// PAGESAVECOMPLETE (SR398): `body` stored as `url`'s cached response for the page `top` (as SR392's KAT stores it).
@@ -1303,7 +1301,7 @@ async fn pagesave_mhtml_open() {
     let page = crate::net::fetch_page(&url).await.expect("the archive opens");
     assert_eq!(page.base_url, TOP, "the document's URL is the root's Content-Location");
     let img = page.images.iter().find(|(u, _)| u == IMG).map(|(_, i)| i.clone()).expect("the image, decoded from its part");
-    assert_eq!((img.width(), img.height(), img.get_pixel(0, 0).0), (1, 1, [255, 0, 0, 255]));
+    assert_eq!((img.width(), img.height(), img.get_pixel(0, 0)), (1, 1, [255, 0, 0, 255]));
     let mut e = AetherEngine::new();
     e.set_device_size(400, 300);
     e.load_page(page, true);
@@ -1707,7 +1705,7 @@ async fn open_verb_any_sibling_img() {
     let page = crate::net::fetch_page(&url).await.expect("the local page opens");
     let pic = format!("file://{}", dir.join("pic.png").display());
     let img = page.images.iter().find(|(u, _)| *u == pic).map(|(_, i)| i.clone()).expect("the sibling image, decoded");
-    assert_eq!((img.width(), img.height(), img.get_pixel(0, 0).0), (1, 1, [255, 0, 0, 255]));
+    assert_eq!((img.width(), img.height(), img.get_pixel(0, 0)), (1, 1, [255, 0, 0, 255]));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

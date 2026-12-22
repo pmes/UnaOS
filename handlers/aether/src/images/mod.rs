@@ -3,6 +3,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+pub mod raster;
+pub use raster::Raster;
+
 // Decoded images for the current page, keyed by ABSOLUTE url.
 // Thread-local like js::DOM_STATE — the engine, layout, and renderer all
 // run on one thread; callers populate it via `set_page` before load.
@@ -15,11 +18,11 @@ thread_local! {
 
 struct PageImages {
     base_url: String,
-    images: HashMap<String, Rc<image::RgbaImage>>,
+    images: HashMap<String, Rc<Raster>>,
 }
 
 /// Installs the current page's decoded images (see net::fetch_page).
-pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
+pub fn set_page(base_url: &str, images: Vec<(String, Raster)>) {
     forget_failed(); forget_env_upgrades(); STORE.with(|s| {
         let mut s = s.borrow_mut();
         s.base_url = base_url.to_string();
@@ -29,7 +32,7 @@ pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
 
 /// Resolves an `src` attribute against the page base and returns the
 /// decoded image. Misses are ledgered (img-missing) — honest gaps.
-pub fn get(src: &str) -> Option<Rc<image::RgbaImage>> {
+pub fn get(src: &str) -> Option<Rc<Raster>> {
     // data: URIs decode synchronously (and cache) on first use.
     if let Some(rest) = src.strip_prefix("data:") {
         return STORE.with(|s| {
@@ -57,7 +60,7 @@ pub fn get(src: &str) -> Option<Rc<image::RgbaImage>> {
 
 /// Decodes the payload of a data: URI (base64 raster, or SVG in base64 or
 /// percent-encoded/plain form).
-fn decode_data_uri(rest: &str) -> Option<image::RgbaImage> {
+fn decode_data_uri(rest: &str) -> Option<Raster> {
     use base64::Engine as _;
     let (meta, payload) = rest.split_once(',')?;
     let bytes = if meta.contains("base64") {
@@ -77,41 +80,37 @@ fn decode_data_uri(rest: &str) -> Option<image::RgbaImage> {
     decoded
 }
 
-/// Decodes raster image bytes to straight RGBA.
+/// Decodes raster image bytes to straight RGBA, by UnaOS's own decoders alone (AETHER-IMAGE-OUT SR1701).
 ///
-/// PIXELCORE (SR25): PNG (an APNG: its first composited frame), JPEG, GIF (first frame), BMP, QOI and
-/// WebP — lossless, lossy (VP8 + ALPH) through VP8CORE (SR40), and animated (its first composited frame,
-/// ANIMWEBP SR44) — go through UnaOS's own decoders — `gneiss_pal::dsp::image`, i.e.
-/// `pixel_core`, the code the kernel's Facet runs too — with the EXIF orientation applied, as a browser
-/// applies it (`image-orientation: from-image`). WebP NEVER falls back (SR40 removed that chicken
-/// wire): a WebP pixel_core refuses (malformed) is a ledgered miss. The `image` crate stays behind
-/// it ONLY for the other formats pixel_core refuses (TIFF, …, or a file it calls malformed; ICO is still_core's, AETHER-ICO SR1700, and AVIF is
-/// gneiss_pal's `decode_heif`, never the `image` crate), and only with the `image-fallback` feature (without it the `image` crate can still read
-/// PNG — the codec its PNG writer brings along). Build without the `pixel-core` feature to put the
-/// `image` crate back in front for everything (the swap is reversible).
-pub fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
-    #[cfg(feature = "pixel-core")]
-    {
-        match gneiss_pal::dsp::image::decode(bytes) {
-            Ok(mut img) => {
-                img.apply_orientation(); icc_to_srgb(&mut img);
-                return image::RgbaImage::from_raw(img.width, img.height, img.rgba);
-            }
-            Err(e) if gneiss_pal::dsp::image::sniff(bytes) == Some(gneiss_pal::dsp::image::Format::WebP) => {
+/// PNG (an APNG: its first composited frame), JPEG, GIF (first frame), BMP, QOI and WebP — lossless, lossy (VP8 + ALPH)
+/// through VP8CORE (SR40), and animated (its first composited frame, ANIMWEBP SR44) — by `pixel_core`, the code the
+/// kernel's Facet runs too, with the EXIF orientation applied, as a browser applies it (`image-orientation: from-image`),
+/// and the embedded profile (PDFICC SR358); icons and cursors by `still_core` (SR1700); AVIF by gneiss_pal's `decode_heif`.
+/// A camera RAW shows as pixel_core shows one. What they refuse is a miss; a TIFF without a picture inside is one, and
+/// Chromium shows none at all.
+pub fn decode_raster(bytes: &[u8]) -> Option<Raster> {
+    use gneiss_pal::dsp::image::{Error, Format, decode, sniff};
+    match decode(bytes) {
+        Ok(mut img) => {
+            img.apply_orientation();
+            icc_to_srgb(&mut img);
+            return Raster::from_raw(img.width, img.height, img.rgba);
+        }
+        Err(e) => match sniff(bytes) {
+            // AETHER-ICO (SR1700): a JPEG that ends early shows what came of it, as browsers do: once more, with the end
+            // marker it lacks.
+            Some(Format::Jpeg) if e == Error::Truncated && !bytes.ends_with(&[0xFF, 0xD9]) => return decode_raster(&[bytes, &[0xFF, 0xD9]].concat()),
+            Some(Format::WebP) => {
                 crate::ledger::record_dom(&format!("img-webp-refused:{e}"));
                 return None;
             }
-            // AETHER-ICO (SR1700): a JPEG that ends early shows what came of it, as browsers do: once more, with the end
-            // marker it lacks.
-            Err(gneiss_pal::dsp::image::Error::Truncated) if gneiss_pal::dsp::image::sniff(bytes) == Some(gneiss_pal::dsp::image::Format::Jpeg) && !bytes.ends_with(&[0xFF, 0xD9]) => {
-                return decode_raster(&[bytes, &[0xFF, 0xD9]].concat());
-            }
-            Err(_) => {}
-        }
+            Some(_) => return None,
+            None => {}
+        },
     }
     if still_core::ico::is_ico(bytes) {
         return match still_core::ico::decode(bytes) {
-            Ok(img) => image::RgbaImage::from_raw(img.width, img.height, img.rgba),
+            Ok(img) => Raster::from_raw(img.width, img.height, img.rgba),
             Err(e) => {
                 crate::ledger::record_dom(&format!("img-ico-refused:{e}"));
                 None
@@ -124,7 +123,7 @@ pub fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
         return match gneiss_pal::dsp::image::decode_heif(bytes) {
             Ok(mut img) => {
                 icc_to_srgb(&mut img); // HEIF-ICC (SR1699)
-                image::RgbaImage::from_raw(img.width, img.height, img.rgba)
+                Raster::from_raw(img.width, img.height, img.rgba)
             }
             Err(e) => {
                 crate::ledger::record_dom(&format!("img-avif-refused:{e:?}"));
@@ -132,7 +131,7 @@ pub fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
             }
         };
     }
-    image::load_from_memory(bytes).ok().map(|i| i.to_rgba8())
+    None
 }
 
 /// An ISOBMFF file whose `ftyp` major or compatible brands name AVIF (`avif`, `avis`).
@@ -170,13 +169,13 @@ fn percent_decode(s: &str) -> String {
 ///
 /// Behind the `svg` feature (resvg); without it every SVG is a miss, ledgered by the caller.
 #[cfg(not(feature = "svg"))]
-pub fn decode_svg(_bytes: &[u8]) -> Option<image::RgbaImage> {
+pub fn decode_svg(_bytes: &[u8]) -> Option<Raster> {
     None
 }
 
 /// Rasterizes SVG bytes (see the `svg`-less twin above).
 #[cfg(feature = "svg")]
-pub fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
+pub fn decode_svg(bytes: &[u8]) -> Option<Raster> {
     let tree = resvg::usvg::Tree::from_data(bytes, &svg_options(bytes)).ok()?; // AETHERSVGINLINEPAINT (SR1287): with the host fonts when the svg has <text>
     let size = tree.size();
     // Cap the raster so a viewBox-huge svg cannot allocate wildly; the
@@ -200,7 +199,7 @@ pub fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
             px[2] = (px[2] as u32 * 255 / a).min(255) as u8;
         }
     }
-    image::RgbaImage::from_raw(w, h, data)
+    Raster::from_raw(w, h, data)
 }
 
 /// The token callers pass for "the engine's selection viewport": `img_source_density` reads it as the cascade's
@@ -407,14 +406,13 @@ pub fn effective_img_src(attrs: &crate::dom::Attributes) -> Option<String> {
 }
 
 /// Image MIME types `decode_raster` / `decode_svg` take, for a `<picture>`'s `<source type>`:
-/// pixel_core's formats (PNG, JPEG, GIF, BMP, QOI, WebP), the `image` crate fallback's
-/// (ICO, TIFF), SVG when the `svg` feature rasterises it, and AVIF through gneiss_pal's `decode_heif`.
+/// pixel_core's formats (PNG, JPEG, GIF, BMP, QOI, WebP), still_core's ICO, SVG when the `svg` feature rasterises it, and AVIF through gneiss_pal's `decode_heif`.
 pub fn can_decode_type(mime: &str) -> bool {
     let base = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     match base.as_str() {
         "image/png" | "image/apng" | "image/jpeg" | "image/jpg" | "image/pjpeg" | "image/gif" | "image/bmp" | "image/x-bmp"
         | "image/webp" | "image/qoi" => true,
-        "image/x-icon" | "image/vnd.microsoft.icon" | "image/tiff" => cfg!(feature = "image-fallback"),
+        "image/x-icon" | "image/vnd.microsoft.icon" => true, // still_core (SR1700); a TIFF is not shown, as in Chromium
         "image/svg+xml" => cfg!(feature = "svg"),
         "image/avif" => true,
         _ => false,
@@ -446,7 +444,7 @@ pub fn lazy_should_load(box_y: f32, box_h: f32, scroll_y: f32, viewport_h: f32) 
 
 /// Lazy images asked for (absolute urls) and the ones decoded off-thread, waiting for the engine.
 static LAZY_ASKED: std::sync::Mutex<Option<std::collections::HashSet<(std::thread::ThreadId, String)>>> = std::sync::Mutex::new(None); // AETHERIMGCOMPLETEPENDING (SR1220): keyed by the asking engine thread
-static LAZY_DONE: std::sync::Mutex<Vec<(std::thread::ThreadId, String, Option<image::RgbaImage>)>> = std::sync::Mutex::new(Vec::new()); // AETHERIMGCOMPLETEPENDING (SR1220): tagged with the asking thread; AETHERIMGLOADEVENT (SR1217): None = refused, failed or undecodable
+static LAZY_DONE: std::sync::Mutex<Vec<(std::thread::ThreadId, String, Option<Raster>)>> = std::sync::Mutex::new(Vec::new()); // AETHERIMGCOMPLETEPENDING (SR1220): tagged with the asking thread; AETHERIMGLOADEVENT (SR1217): None = refused, failed or undecodable
 
 /// True when `abs` is decoded in the current page's store.
 pub fn has(abs: &str) -> bool {
@@ -494,7 +492,7 @@ pub fn request_lazy(abs: &str) {
 /// Install the lazy images decoded since the last call into this page's store; returns how many
 /// (the engine relayouts when any arrived).
 pub fn take_lazy_loaded() -> usize {
-    let done: Vec<(String, Option<image::RgbaImage>)> = take_own_lazy_done(); // AETHERIMGCOMPLETEPENDING (SR1220): this engine thread's settles only
+    let done: Vec<(String, Option<Raster>)> = take_own_lazy_done(); // AETHERIMGCOMPLETEPENDING (SR1220): this engine thread's settles only
     let n = done.len();
     if n > 0 { let mut settled = Vec::new(); if let Some(a) = LAZY_ASKED.lock().unwrap().as_mut() { for (k, _) in &done { a.remove(&(std::thread::current().id(), k.clone())); } } // AETHERIMGCOMPLETEPENDING (SR1220): ASKED is the in-flight set, a settled url may be asked again; AETHERIMGLOADEVENT (SR1217): each settled url, for its imgs' load / error
         STORE.with(|s| {
@@ -586,7 +584,6 @@ mod avif_kat_tests {
 /// PDFICC (SR358): a tagged raster converts to sRGB as browsers convert it (no CSS `color-profile`: owed) — the decoded
 /// first frame through icc_core's ONE entry; an sRGB profile changes nothing, and a refused one is ledgered and the
 /// pixels kept as decoded.
-#[cfg(feature = "pixel-core")]
 fn icc_to_srgb(img: &mut gneiss_pal::dsp::image::Image) {
     if let Some(p) = img.icc.take() {
         if let Err(e) = icc_core::apply_icc_to_srgb(&p, &mut img.rgba) {
@@ -605,7 +602,7 @@ pub fn pending(abs: &str) -> bool {
 
 /// AETHERIMGCOMPLETEPENDING (SR1220): AETHER-IMG-ROAD-THREAD: the settled entries this engine thread asked for (the store
 /// and the page are per thread), the rest left queued for their own thread's next [`take_lazy_loaded`].
-fn take_own_lazy_done() -> Vec<(String, Option<image::RgbaImage>)> {
+fn take_own_lazy_done() -> Vec<(String, Option<Raster>)> {
     let me = std::thread::current().id();
     let mut q = LAZY_DONE.lock().unwrap();
     let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *q).into_iter().partition(|e| e.0 == me);
@@ -860,7 +857,7 @@ const SVG_INLINE_MAX: usize = 256;
 /// [`decode_svg`] at that size, cached in the page store under `aether-svg-inline:<hash>:<w>x<h>` (cleared per document by
 /// [`set_page`], bounded by [`SVG_INLINE_MAX`]). A markup resvg refuses (or the `svg` feature off) stores a 1x1 transparent
 /// image, so it is not retried per frame.
-pub fn svg_inline_raster(markup: &str, w: u32, h: u32) -> Rc<image::RgbaImage> {
+pub fn svg_inline_raster(markup: &str, w: u32, h: u32) -> Rc<Raster> {
     use std::hash::{Hash, Hasher};
     let mut hs = std::collections::hash_map::DefaultHasher::new();
     markup.hash(&mut hs);
@@ -869,7 +866,7 @@ pub fn svg_inline_raster(markup: &str, w: u32, h: u32) -> Rc<image::RgbaImage> {
         return img;
     }
     count_svg_inline_raster();
-    let img = Rc::new(decode_svg(markup.as_bytes()).unwrap_or_else(|| image::RgbaImage::new(1, 1)));
+    let img = Rc::new(decode_svg(markup.as_bytes()).unwrap_or_else(|| Raster::new(1, 1)));
     STORE.with(|s| {
         let mut s = s.borrow_mut();
         if s.images.keys().filter(|k| k.starts_with(SVG_INLINE_KEY)).count() >= SVG_INLINE_MAX {

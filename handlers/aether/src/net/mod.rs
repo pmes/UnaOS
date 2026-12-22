@@ -417,7 +417,7 @@ pub struct Page {
     pub sheets: Vec<String>,
     /// AETHERPARSERLINKLIVE (SR1241): each CSP-admitted parser `<link rel=stylesheet>` in document order: (fetched url, arrived); `sheets` holds the arrived texts in the same order.
     pub sheet_urls: Vec<(String, bool)>,
-    pub images: Vec<(String, image::RgbaImage)>,
+    pub images: Vec<(String, crate::images::Raster)>,
     /// Script sources in DOCUMENT ORDER: inline bodies and fetched external
     /// `src` texts interleaved as they appear (execution order matters).
     pub scripts: Vec<String>,

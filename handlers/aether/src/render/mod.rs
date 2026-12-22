@@ -2671,7 +2671,7 @@ fn frame_walk(
                         Some(Some((img, g))) => {
                             let (lx, ly) = (x as f32 - ox, y as f32 - oy);
                             match g.sample(lx, ly, img.width(), img.height()) {
-                                Some((u, v)) => img.get_pixel(u, v).0[3],
+                                Some((u, v)) => img.get_pixel(u, v)[3],
                                 None => 0,
                             }
                         }
@@ -2771,7 +2771,7 @@ fn frame_walk(
                                 else {
                                     continue;
                                 };
-                                let [r, gr, b, a] = img.get_pixel(u, v).0;
+                                let [r, gr, b, a] = img.get_pixel(u, v);
                                 let a = (a as u32 * mask_alpha(x, y, box_sx, box_sy) as u32 / 255) as u8;
                                 if a > 0 {
                                     blend_px(surface, width, x, y, (r, gr, b), a);
@@ -2837,8 +2837,7 @@ fn frame_walk(
                                 // Nearest-neighbor sample into the layout box.
                                 let u = ((x as f32 - box_sx) / bw * img.width() as f32).max(0.0) as u32;
                                 let v = ((y as f32 - box_sy) / bh * img.height() as f32).max(0.0) as u32;
-                                let px = img.get_pixel(u.min(img.width() - 1), v.min(img.height() - 1));
-                                let [r, g, b, a] = px.0;
+                                let [r, g, b, a] = img.get_pixel(u.min(img.width() - 1), v.min(img.height() - 1));
                                 if a > 0 {
                                     blend_px(surface, width, x, y, (r, g, b), a);
                                 }
@@ -5560,7 +5559,7 @@ pub(crate) fn paint_index_docs() -> Vec<usize> {
 /// box and clipped to it. False for `fill` / unset: the caller keeps today's stretched border-box blit.
 #[allow(clippy::too_many_arguments)]
 fn paint_img_object_fit(
-    fit: Option<u8>, position: Option<&str>, img: &image::RgbaImage, layout_box: &taffy::Layout, box_sx: f32, box_sy: f32,
+    fit: Option<u8>, position: Option<&str>, img: &crate::images::Raster, layout_box: &taffy::Layout, box_sx: f32, box_sy: f32,
     surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
 ) -> bool {
     let Some(fit) = fit.filter(|&f| f != 0) else { return false };
@@ -5579,7 +5578,7 @@ fn paint_img_object_fit(
                 continue;
             }
             let Some((u, v)) = g.sample(x as f32 - cx, y as f32 - cy, iw, ih) else { continue };
-            let [r, gr, b, a] = img.get_pixel(u, v).0;
+            let [r, gr, b, a] = img.get_pixel(u, v);
             if a > 0 {
                 blend_px(surface, width, x, y, (r, gr, b), a);
             }
@@ -5683,7 +5682,7 @@ thread_local! {
 /// AETHERCSSIMAGELATEFETCH (SR1257): the painter's lookup for a computed `background-image` layer or `mask-image`: the store
 /// (`images::get`), and on a miss the url is asked ONCE of the one lazy image road (`images::request_lazy`: CSP, the
 /// per-(thread, url) in-flight set, the off-thread fetch); its settle relayouts in tick and the next paint shows it.
-pub(crate) fn css_image(url: &str) -> Option<std::rc::Rc<image::RgbaImage>> {
+pub(crate) fn css_image(url: &str) -> Option<std::rc::Rc<crate::images::Raster>> {
     let img = crate::images::get(url);
     if img.is_none() && !CSS_IMAGE_ASK_OFF.with(|o| o.get()) {
         let abs = crate::images::resolve(&crate::images::page_base(), url);
@@ -5739,7 +5738,7 @@ fn list_image_marker(
         if x < 0.0 || y < 0.0 || x >= width as f32 || y >= height as f32 {
             continue;
         }
-        let (x, y, [r, g, b, a]) = (x as u32, y as u32, px.0);
+        let (x, y, [r, g, b, a]) = (x as u32, y as u32, px);
         if a > 0 && in_damage(x, y, damage_rects) && in_clip(x, y, clip) {
             blend_px(surface, width, x, y, (r, g, b), a);
         }
@@ -5753,7 +5752,7 @@ fn list_image_marker(
 /// engine's `device_pixel_ratio`) among those whose `type()` is absent or decodable (`images::can_decode_type`), and only
 /// that url goes to `css_image` (store, then the one lazy ask). The painter divides the natural size by the resolution
 /// (css-images-4 §2.4: a 200px `2x` tile is 100 CSS px).
-pub(crate) fn css_image_res(url: &str) -> Option<(std::rc::Rc<image::RgbaImage>, f32)> {
+pub(crate) fn css_image_res(url: &str) -> Option<(std::rc::Rc<crate::images::Raster>, f32)> {
     let Some(opts) = layout_core::paint::image_set_options(url) else {
         return css_image(url).map(|i| (i, 1.0));
     };
@@ -5781,7 +5780,7 @@ const SVG_OWN: [&str; 13] = [
 thread_local! {
     /// SR1287: (svg node, DOM version, CSSOM edits, page, colour, font, box size) -> the raster, so an unchanged icon's repaint
     /// is one lookup (no serialization); cleared at 512 entries.
-    static SVG_MEMO: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<image::RgbaImage>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static SVG_MEMO: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<crate::images::Raster>>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 #[cfg(test)]
 thread_local! { static SVG_SERIALIZED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }

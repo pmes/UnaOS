@@ -140,7 +140,7 @@ pub struct Element {
     pub duration_ns: u64,
     /// pts of the frame on glass.
     pub pts_ns: i64,
-    pub frame: Option<Rc<image::RgbaImage>>,
+    pub frame: Option<Rc<crate::images::Raster>>,
     /// False when Stria is painting its labelled test-pattern stand-in (no decoder for the codec).
     pub real_video: bool,
     /// The latest audio meter: peak |sample| left / right over the last 50 ms window.
@@ -967,7 +967,7 @@ pub fn on_message(msg: &SMessage) -> Effect {
     // Decode a frame once, share it between elements on the same stream.
     let frame = match msg {
         SMessage::MediaFrame { width, height, rgba, .. } if *width > 0 && *height > 0 => {
-            image::RgbaImage::from_raw(*width, *height, rgba.clone()).map(Rc::new)
+            crate::images::Raster::from_raw(*width, *height, rgba.clone()).map(Rc::new)
         }
         _ => None,
     };
@@ -1486,7 +1486,7 @@ pub struct Paint {
     pub kind: Kind,
     /// The picture: the poster image while the show-poster flag is set and a poster decodes,
     /// else the frame on glass.
-    pub picture: Option<Rc<image::RgbaImage>>,
+    pub picture: Option<Rc<crate::images::Raster>>,
     pub error: Option<String>,
     pub controls: bool,
     pub playing: bool,

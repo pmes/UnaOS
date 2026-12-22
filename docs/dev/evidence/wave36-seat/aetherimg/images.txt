@@ -19,3 +19,25 @@ Pixels in a hundred that are the whole picture's (within 6), the file cut to so 
   61 x 43, CMYK                    23     24     63     63     94     95
 A progressive one shows less than it could: owed in pixel_core (the kernel's wall), JPEG-CUT-PROGRESSIVE. Five small files are pinned in Aether
 (tests/data/cutjpeg).
+
+AETHER-IMAGE-OUT (SR1701): the `image` crate has left Aether, with the two features that chose it (`pixel-core`, `image-fallback`).
+Nothing outside handlers/aether named them: grep over every .rs, Cargo.toml, script and arroyo finds them in Aether's own files alone, and
+its two dependents (vessels/aether-shell, tools/aethervideo-check) take its default features.
+Crates in Aether's build (cargo tree -e normal, names and versions): 205 before, 150 now, still_core among them. 48 packages leave Cargo.lock
+altogether (rav1e, ravif, exr, tiff ...) and none comes in or changes version. unaos/crates/user-aether/Cargo.lock does not move.
+What did its work: a decoded picture is images::Raster, a plain struct; the headless screenshot and the tests write PNG by pixel_core and JPEG by
+jpegenc_core. A test page's 800 x 600 screenshot is 20630 bytes, 9979 as ImageMagick writes the same pixels.
+
+Not shown in a page any more, and what Chromium 158 did with one made here:
+  .tif, .tiff (37 files)      none shown
+  .ppm, .pgm                  none shown
+  .hdr                        not shown
+  .dds                        not shown (`image` did not read this one either)
+  .tga                        not shown (`image` could not tell what it was, in a page or here)
+  .exr, farbfeld              could not be made here (ImageMagick wrote a PNG under the name), so not measured
+As before: a camera RAW, or a TIFF with a JPEG preview inside, shows by pixel_core. `<source type="image/tiff">` is no longer picked.
+
+Over 797 whole image files on this machine `image` read two that pixel_core does not, both .ico (SR1700).
+
+Staying behind: `image` as a dev-dependency of facet, pixel_core and jpegenc_core, the independent second reader their tests compare with.
+Owed: EYES-IMAGE-OUT (tools/eyes opens PNG with it; tools/aethervideo-check holds, cuts and writes with it; about 60 lines on pixel_core).
