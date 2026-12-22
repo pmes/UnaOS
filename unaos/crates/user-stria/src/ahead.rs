@@ -80,7 +80,7 @@ pub struct Counts {
     pub draw_ms: u64,
 }
 
-enum Step {
+enum Turn {
     Shown(u64),
     Passed,
     End,
@@ -112,9 +112,9 @@ impl Pics {
     }
 
     /// One packet decoded, a picture wanted at the clock `media` converted into `out`.
-    fn step(&mut self, media: u64, out: &mut Dst) -> Step {
+    fn step(&mut self, media: u64, out: &mut Dst) -> Turn {
         if self.n.eos {
-            return Step::End;
+            return Turn::End;
         }
         self.jump(media);
         let t0 = now_ms();
@@ -162,7 +162,7 @@ impl Pics {
                 self.n.decoded += 1;
                 self.n.seen_ms = self.n.seen_ms.max(t);
                 self.last = Some(t);
-                Step::Shown(t)
+                Turn::Shown(t)
             }
             Ok(Out::Dropped(t)) => {
                 self.n.decoded += 1;
@@ -170,9 +170,9 @@ impl Pics {
                     self.n.seen_ms = self.n.seen_ms.max(t);
                     self.n.dropped += 1;
                 }
-                Step::Passed
+                Turn::Passed
             }
-            Ok(Out::None) => Step::Passed,
+            Ok(Out::None) => Turn::Passed,
             Err(e) => {
                 self.n.errs += 1;
                 if pts_ms >= skip {
@@ -182,7 +182,7 @@ impl Pics {
                 if self.n.errs <= 3 {
                     Line::new(b":: STRIA: decode error pts_ms=").dec(pts_ms as i64).put(b" ").put(ui::fit(&e, 80).as_bytes()).put(b" ::").wire();
                 }
-                Step::Passed
+                Turn::Passed
             }
         }
     }
@@ -255,11 +255,11 @@ impl Shared {
             self.q.with(|q| {
                 q.n = p.n;
                 match r {
-                    Step::Shown(t) => q.ready.push_back(Shot { t, px }),
+                    Turn::Shown(t) => q.ready.push_back(Shot { t, px }),
                     _ => q.free.push(px),
                 }
             });
-            if matches!(r, Step::End) { 10 } else { 0 }
+            if matches!(r, Turn::End) { 10 } else { 0 }
         })
     }
 }
@@ -376,10 +376,10 @@ impl Pictures {
         let mut out = out;
         let (r, n) = self.s.pics.with(|p| (p.step(media, &mut out), p.n));
         self.s.q.with(|q| q.n = n);
-        if let Step::Shown(t) = r {
+        if let Turn::Shown(t) = r {
             self.here = Some(t);
         }
-        !matches!(r, Step::End)
+        !matches!(r, Turn::End)
     }
 
     /// The newest picture due at `media` (`still`: the next one, whatever its time), put into `out`; and how many older ones
