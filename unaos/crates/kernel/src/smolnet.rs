@@ -770,7 +770,7 @@ pub fn stack_open(owner: usize) -> Option<usize> {
     let mut g = STACK.lock();
     if !ensure_stack(&mut g) {
         return None;
-    }
+    } sweep_dead(g.as_mut()?); // READSIDE13 (SR10256): file tail
     let stack = g.as_mut().unwrap();
     let sid = stack.reg.iter().position(|s| s.is_none())?;
     // SAFETY: `sid` is a free `reg` slot, so buffer set `sid` is not borrowed by any live
@@ -808,18 +808,18 @@ pub fn stack_open(owner: usize) -> Option<usize> {
         udp::PacketBuffer::new(tx_meta, tx_data),
     );
     let handle = stack.sockets.add(socket);
-    stack.reg[sid] = Some((handle, owner, SockKind::Udp));
+    stack.reg[sid] = Some((handle, owner, SockKind::Udp)); kernel_owner_note(sid, owner);
     Some(sid)
 }
 
 /// Bind socket `sid` to a local UDP `port`. `Ok(())` or `Err(())` (already bound / port 0
 /// / unknown sid). Idempotent-unfriendly by smoltcp design (rebinding an open socket errors).
-pub fn stack_bind(sid: usize, port: u16) -> Result<(), ()> {
-    let mut g = STACK.lock();
+pub fn stack_bind(s: impl Into<Sock>, port: u16) -> Result<(), ()> {
+    let s = s.into(); let mut g = STACK.lock();
     let stack = g.as_mut().ok_or(())?;
-    let (handle, _, kind) = *stack.reg.get(sid).and_then(|s| s.as_ref()).ok_or(())?;
-    if kind != SockKind::Udp {
-        return Err(()); // a TCP handle routed to sys_bind — reject before the typed accessor panics
+    let (handle, kind) = here(stack, s).ok_or(())?;
+    if kind != SockKind::Udp || (0..NSOCK).any(|i| i != s.sid && LOOKUP[i].load(Ordering::Acquire) != 0 && udp_port(stack, i) == Some(port)) {
+        return Err(()); // a TCP handle routed to sys_bind — reject before the typed accessor panics; or a live lookup's port (READSIDE13)
     }
     stack.sockets.get_mut::<udp::Socket>(handle).bind(port).map_err(|_| ())
 }
@@ -827,18 +827,19 @@ pub fn stack_bind(sid: usize, port: u16) -> Result<(), ()> {
 /// Queue `payload` to `ip:port` on socket `sid` and pump a short bounded loop to kick ARP
 /// + egress. `Ok(len)` once queued (best-effort egress), or `Err(())` (socket can't send /
 /// buffer full / unbound / unknown sid) → the syscall maps that to `-EAGAIN`.
-pub fn stack_sendto(sid: usize, ip: [u8; 4], port: u16, payload: &[u8]) -> Result<usize, ()> {
+pub fn stack_sendto(s: impl Into<Sock>, ip: [u8; 4], port: u16, payload: &[u8]) -> Result<usize, ()> {
+    let s = s.into(); #[cfg(feature = "usbdebug")] let sid = s.sid;
     #[cfg(feature = "usbdebug")]
     serial_println!("[net] poll enter op=sendto sid={} len={} masked={}", sid, payload.len(), !x86_64::instructions::interrupts::are_enabled() as u8);
-    let r = stack_sendto_inner(sid, ip, port, payload);
+    let r = stack_sendto_inner(s, ip, port, payload);
     #[cfg(feature = "usbdebug")]
     serial_println!("[net] poll exit op=sendto sid={} ok={}", sid, r.is_ok() as u8);
     r
 }
-fn stack_sendto_inner(sid: usize, ip: [u8; 4], port: u16, payload: &[u8]) -> Result<usize, ()> {
+fn stack_sendto_inner(s: Sock, ip: [u8; 4], port: u16, payload: &[u8]) -> Result<usize, ()> {
     let mut g = STACK.lock();
-    let stack = g.as_mut().ok_or(())?;
-    let (handle, _, kind) = *stack.reg.get(sid).and_then(|s| s.as_ref()).ok_or(())?;
+    let stack = g.as_mut().ok_or(())?; let sid = s.sid;
+    let (handle, kind) = here(stack, s).ok_or(())?;
     if kind != SockKind::Udp {
         return Err(()); // a TCP handle routed to sys_sendto — reject before the typed accessor panics
     }
@@ -862,10 +863,11 @@ fn stack_sendto_inner(sid: usize, ip: [u8; 4], port: u16, payload: &[u8]) -> Res
 /// inbound delivery in this ONE IF-masked call), then returns the first datagram
 /// `(src_ip, src_port, len)` copied into `out` (truncated to `out.len()`), or `None` if
 /// none arrived within the budget → the syscall maps that to `-EAGAIN`. NEVER blocks.
-pub fn stack_recvfrom(sid: usize, out: &mut [u8]) -> Option<([u8; 4], u16, usize)> {
+pub fn stack_recvfrom(s: impl Into<Sock>, out: &mut [u8]) -> Option<([u8; 4], u16, usize)> {
+    let s = s.into(); #[cfg(feature = "usbdebug")] let sid = s.sid;
     #[cfg(feature = "usbdebug")]
     serial_println!("[net] poll enter op=recvfrom sid={} masked={}", sid, !x86_64::instructions::interrupts::are_enabled() as u8);
-    let r = stack_recvfrom_bounded(sid, out);
+    let r = stack_recvfrom_bounded(s, out);
     #[cfg(feature = "usbdebug")]
     serial_println!("[net] poll exit op=recvfrom sid={} got={}", sid, r.is_some() as u8);
     r
@@ -876,11 +878,11 @@ pub fn stack_recvfrom(sid: usize, out: &mut [u8]) -> Option<([u8; 4], u16, usize
 /// costs the caller at most `hw_wait_budget()` (2 s) and then answers `None` (-> -EAGAIN / ENOENT).
 /// The BSP main loop's `net_tick` can take `STACK` between two chunks. Before, one IF-masked syscall
 /// held it for all `RECV_PUMP` polls.
-fn stack_recvfrom_bounded(sid: usize, out: &mut [u8]) -> Option<([u8; 4], u16, usize)> {
+fn stack_recvfrom_bounded(s: Sock, out: &mut [u8]) -> Option<([u8; 4], u16, usize)> {
     // NETCLOCK M2/M4: `pump_until` — gated polls, `STACK` released between every two, the wall the bound.
     pump_until(RECV_MS, |stack| {
-        // Re-validated every pass: the lock was released, so the slot may have been closed.
-        let Some(&Some((handle, _, kind))) = stack.reg.get(sid) else { return Some(None) };
+        // Re-validated every pass: the lock was released, so the slot may have been closed, or be another socket now.
+        let Some((handle, kind)) = here(stack, s) else { return Some(None) };
         if kind != SockKind::Udp {
             return Some(None); // a TCP handle routed to sys_recvfrom — reject before the typed accessor panics
         }
@@ -913,10 +915,13 @@ pub fn stack_lock_free() -> bool {
 /// buffers for reuse) and free its `reg` slot. No-op on an unknown/free sid.
 pub fn stack_close(sid: usize) {
     let mut g = STACK.lock();
-    let Some(stack) = g.as_mut() else { return };
+    if let Some(stack) = g.as_mut() { close_in(stack, sid); }
+}
+fn close_in(stack: &mut SmolStack, sid: usize) {
     if let Some(Some((handle, _, kind))) = stack.reg.get(sid).copied() {
         stack.sockets.remove(handle);
         stack.reg[sid] = None;
+        if sid < NSOCK { KERNEL_TID[sid].store(0, Ordering::Release); LOOKUP[sid].store(0, Ordering::Release); } // READSIDE13
         // SOCK-7: release the socket's TCP stream-buffer set back to the free-list (decoupled from sid).
         if let SockKind::Tcp(buf) = kind {
             free_tcp_buf(stack, buf);
@@ -1129,13 +1134,13 @@ pub fn stack_open_tcp(owner: usize) -> Option<usize> {
     let mut g = STACK.lock();
     if !ensure_stack(&mut g) {
         return None;
-    }
+    } sweep_dead(g.as_mut()?); // READSIDE13 (SR10256): file tail
     let stack = g.as_mut().unwrap();
     let sid = stack.reg.iter().position(|s| s.is_none())?;
     let buf = alloc_tcp_buf(stack)?;
     let socket = build_tcp_socket(buf);
     let handle = stack.sockets.add(socket);
-    stack.reg[sid] = Some((handle, owner, SockKind::Tcp(buf)));
+    stack.reg[sid] = Some((handle, owner, SockKind::Tcp(buf))); kernel_owner_note(sid, owner);
     Some(sid)
 }
 
@@ -1154,7 +1159,7 @@ fn tcp_handle(stack: &SmolStack, sid: usize) -> Option<SocketHandle> {
 /// `Some(outcome)` stops early. Re-validates the reg slot each chunk — if the socket vanished
 /// (concurrent teardown), returns `on_gone`.
 fn tcp_pump_chunked<T>(
-    sid: usize,
+    s: Sock,
     budget_ms: i64,
     on_gone: T,
     mut check: impl FnMut(&mut tcp::Socket) -> Option<T>,
@@ -1162,7 +1167,7 @@ fn tcp_pump_chunked<T>(
     // NETCLOCK M4: one gated poll per `STACK` hold (was a 4000-poll chunk), the wall the bound.
     let mut gone = Some(on_gone);
     pump_until(budget_ms, |stack| {
-        let Some(handle) = tcp_handle(stack, sid) else { return gone.take() };
+        let Some(handle) = tcp_here(stack, s) else { return gone.take() };
         check(stack.sockets.get_mut::<tcp::Socket>(handle))
     })
 }
@@ -1170,12 +1175,13 @@ fn tcp_pump_chunked<T>(
 /// Active-open TCP socket `sid` to `ip:port`. NON-BLOCKING (ring-3 poll model): issues the SYN if the
 /// socket is Closed (idempotent — a re-call while SYN-SENT just pumps), then pumps a bounded loop
 /// (lock-released chunks) chasing the handshake. Returns `Established` / `InProgress` / `Refused`.
-pub fn stack_connect(sid: usize, ip: [u8; 4], port: u16) -> ConnectOutcome {
+pub fn stack_connect(s: impl Into<Sock>, ip: [u8; 4], port: u16) -> ConnectOutcome {
+    let s = s.into(); let sid = s.sid;
     // (1) Issue the SYN under the lock, but ONLY from state Closed (so a poll re-call is a no-op open).
     {
         let mut g = STACK.lock();
         let Some(stack) = g.as_mut() else { return ConnectOutcome::Refused };
-        let Some(handle) = tcp_handle(stack, sid) else { return ConnectOutcome::Refused };
+        let Some(handle) = tcp_here(stack, s) else { return ConnectOutcome::Refused };
         let local = next_ephemeral(); let own = idle_own(stack, sid); // IDLENET (B672): a ring-3 socket's connect is Ring3's; a kernel socket's is its task's starter (LINE-NEUTRAL append)
         let SmolStack { iface, sockets, .. } = stack;
         let sock = sockets.get_mut::<tcp::Socket>(handle);
@@ -1190,7 +1196,7 @@ pub fn stack_connect(sid: usize, ip: [u8; 4], port: u16) -> ConnectOutcome {
         }
     }
     // (2) Pump chunked (lock released between chunks) chasing ESTABLISHED.
-    let out = tcp_pump_chunked(sid, CONNECT_MS, ConnectOutcome::Refused, |sock| {
+    let out = tcp_pump_chunked(s, CONNECT_MS, ConnectOutcome::Refused, |sock| {
         if sock.state() == tcp::State::Established {
             Some(ConnectOutcome::Established)
         } else if !sock.is_active() {
@@ -1207,11 +1213,12 @@ pub fn stack_connect(sid: usize, ip: [u8; 4], port: u16) -> ConnectOutcome {
 /// then a short bounded egress pump. `Ok(n)` = bytes queued (`n < data.len()` if the ring filled);
 /// `Err(true)` = would-block (tx ring full right now — ring 3 retries, `-EAGAIN`); `Err(false)` = not
 /// connected / wrong-kind / gone (ring 3 `-ENOTCONN`).
-pub fn stack_send(sid: usize, data: &[u8]) -> Result<usize, bool> {
+pub fn stack_send(s: impl Into<Sock>, data: &[u8]) -> Result<usize, bool> {
+    let s = s.into(); let sid = s.sid;
     let queued = {
         let mut g = STACK.lock();
         let stack = g.as_mut().ok_or(false)?;
-        let handle = tcp_handle(stack, sid).ok_or(false)?;
+        let handle = tcp_here(stack, s).ok_or(false)?;
         let sock = stack.sockets.get_mut::<tcp::Socket>(handle);
         if !sock.may_send() {
             return Err(false); // not ESTABLISHED (still connecting, or the tx half is closed)
@@ -1224,14 +1231,15 @@ pub fn stack_send(sid: usize, data: &[u8]) -> Result<usize, bool> {
     };
     // Kick egress (lock released between chunks); the socket vanishing mid-pump is harmless here.
     kick(); // NETCLOCK: data queued — one poll egresses it
-    let _ = tcp_pump_chunked(sid, SEND_MS, (), |_sock| None);
+    let _ = tcp_pump_chunked(s, SEND_MS, (), |_sock| None);
     Ok(queued)
 }
 
 /// Non-blocking stream-recv on TCP socket `sid`: pump a bounded loop (lock-released chunks) driving the
 /// connection, then return the first stream bytes copied into `out`, `WouldBlock` if none arrived
 /// within the budget, or `Eof` once the peer's FIN is delivered and the rx ring is drained.
-pub fn stack_recv(sid: usize, out: &mut [u8]) -> RecvOutcome {
+pub fn stack_recv(s: impl Into<Sock>, out: &mut [u8]) -> RecvOutcome {
+    let s = s.into();
     // A closure that tries a dequeue; `Some(outcome)` stops the pump.
     let try_recv = |sock: &mut tcp::Socket, out: &mut [u8]| -> Option<RecvOutcome> {
         match sock.recv_slice(out) {
@@ -1250,7 +1258,7 @@ pub fn stack_recv(sid: usize, out: &mut [u8]) -> RecvOutcome {
     {
         let mut g = STACK.lock();
         if let Some(stack) = g.as_mut() {
-            if let Some(handle) = tcp_handle(stack, sid) {
+            if let Some(handle) = tcp_here(stack, s) {
                 if let Some(o) = try_recv(stack.sockets.get_mut::<tcp::Socket>(handle), out) {
                     return o;
                 }
@@ -1262,7 +1270,7 @@ pub fn stack_recv(sid: usize, out: &mut [u8]) -> RecvOutcome {
         }
     }
     // Then pump chunked (lock released between chunks) until data / EOF / budget.
-    tcp_pump_chunked(sid, RECV_MS, RecvOutcome::Eof, |sock| try_recv(sock, out))
+    tcp_pump_chunked(s, RECV_MS, RecvOutcome::Eof, |sock| try_recv(sock, out))
         .unwrap_or(RecvOutcome::WouldBlock)
 }
 
@@ -1298,13 +1306,14 @@ pub fn stack_recv(sid: usize, out: &mut [u8]) -> RecvOutcome {
 /// SOCK-6: arm TCP socket `sid` as a passive LISTENER on local `port`. `Ok(())`, or `Err(())` (unknown
 /// sid / wrong-kind / port 0 / smoltcp refuses — the socket is already open). No pump: listening is
 /// passive descriptor state (the accept pump drives the inbound handshake), so this is IF-masked-safe.
-pub fn stack_listen(sid: usize, port: u16) -> Result<(), ()> {
+pub fn stack_listen(s: impl Into<Sock>, port: u16) -> Result<(), ()> {
+    let s = s.into(); let sid = s.sid;
     if port == 0 {
         return Err(());
     }
     let mut g = STACK.lock();
     let stack = g.as_mut().ok_or(())?;
-    let handle = tcp_handle(stack, sid).ok_or(())?;
+    let handle = tcp_here(stack, s).ok_or(())?;
     stack.sockets.get_mut::<tcp::Socket>(handle).listen(port).map_err(|_| ())?;
     // SOCK-7: remember the port so `stack_accept`'s re-arm re-listens on it after peeling a connection.
     if sid < NSOCK {
@@ -1321,12 +1330,13 @@ pub fn stack_listen(sid: usize, port: u16) -> Result<(), ()> {
 /// ring 3 re-drives `sys_accept`). `NotListening` if the socket is not armed for listen / vanished /
 /// wrong-kind. NEVER blocks. The listener socket-id + generation are unchanged, so the caller's listener
 /// handle survives across unbounded accepts.
-pub fn stack_accept(sid: usize) -> AcceptOutcome {
+pub fn stack_accept(s: impl Into<Sock>) -> AcceptOutcome {
+    let s = s.into(); let sid = s.sid;
     // NETCLOCK M2: ONE gated poll (the SOCK-6 witness calls this every `service_net` pass and ring 3
     // re-drives `sys_accept`; it was 40,000 polls = 40 smoltcp-seconds per pass, the boot-20 DISCOVER storm).
     let budget = if e1000::nic_present() { ACCEPT_E1000_MS } else { ACCEPT_MS };
     pump_until(budget, |stack| {
-        let Some(handle) = tcp_handle(stack, sid) else { return Some(AcceptOutcome::NotListening) };
+        let Some(handle) = tcp_here(stack, s) else { return Some(AcceptOutcome::NotListening) };
         match stack.sockets.get_mut::<tcp::Socket>(handle).state() {
             // Still waiting for a SYN, or mid-handshake (SYN received, ACK pending) — keep pumping.
             tcp::State::Listen | tcp::State::SynReceived => None,
@@ -1954,32 +1964,40 @@ pub fn sntp_x86_gate() {
 
 /// The host the SNTP client resolves for its time source (RFC-standard NTP pool name).
 const SNTP_POOL_HOST: &str = "pool.ntp.org";
-/// SOCK-8 resolver ephemeral source port — distinct from the SOCK-2 witness (49200) and the SNTP client
-/// (49250) so a co-resident witness never collides on a bound port.
-const DNS_SPORT: u16 = 49260;
-/// A fixed transaction id for the resolver's queries. `parse_a` requires the reply to echo it (a mismatch
-/// is a stale/spoofed datagram). ASCII "SD" (Sock-Dns).
+/// The transaction id of the gate's canned datagrams (a lookup's own is drawn per lookup, [`lookup_open`]). ASCII "SD".
+#[cfg(feature = "witness")]
 const DNS_TXID: u16 = 0x5344;
 
-/// SOCK-8: resolve `host` to a single IPv4 A record via one bounded, non-blocking UDP query to the
-/// DHCP-provided DNS server (`dns_server()`, gateway fallback). Opens a kernel-owned UDP socket in the
-/// persistent set (`usize::MAX` owner — never a ring-3 slot, so no task teardown frees it), binds the
-/// ephemeral client port, sends the A-record query to `server:53`, pumps for the reply, and parses it with
-/// the shared, hostile-input-hardened `crate::net_dns::parse_a`. Returns the four address octets on a
-/// resolved A record, or `None` on no NIC / query-build failure / no reply / a malformed / no-answer /
-/// server-error reply. The socket is always closed before returning.
+/// SOCK-8: resolve `host` to a single IPv4 A record via one bounded UDP query to the DHCP-provided DNS server
+/// (`dns_server()`, gateway fallback). READSIDE13 (SR10256): each lookup has its own port and transaction id
+/// ([`lookup_open`]) and takes only the server's answer to its own question; anything else on the port is dropped and the
+/// wait goes on. Returns the four address octets, or `None` on no NIC / no free socket / query-build failure / no reply /
+/// a malformed / no-answer / server-error reply. The kernel-owned socket is closed here, or by [`release_dead`] when the
+/// task is reaped inside the wait (`SYS_RESOLVE` waits in [`pump_until`], where a ring-3 caller sleeps).
 pub fn resolve(host: &str) -> Option<[u8; 4]> {
     let server = dns_server();
     let mut qbuf = [0u8; 300];
-    let qlen = crate::net_dns::build_query(&mut qbuf, DNS_TXID, host)?;
-    let sid = stack_open(usize::MAX)?;
-    let _ = stack_bind(sid, DNS_SPORT);
-    let _ = stack_sendto(sid, server, crate::net_dns::DNS_PORT, &qbuf[..qlen]);
+    let qlen = crate::net_dns::build_query(&mut qbuf, 0, host)?;
+    let (s, txid) = lookup_open()?;
+    qbuf[..2].copy_from_slice(&txid.to_be_bytes());
+    let _ = stack_sendto(s, server, crate::net_dns::DNS_PORT, &qbuf[..qlen]);
+    let from = IpEndpoint::new(IpAddress::v4(server[0], server[1], server[2], server[3]), crate::net_dns::DNS_PORT);
     let mut buf = [0u8; 512];
-    let got = stack_recvfrom(sid, &mut buf);
-    stack_close(sid);
-    let (_src, _port, n) = got?;
-    match crate::net_dns::parse_a(&buf[..n], DNS_TXID) {
+    let got = pump_until(RECV_MS, |stack| {
+        let Some((handle, SockKind::Udp)) = here(stack, s) else { return Some(None) };
+        let sock = stack.sockets.get_mut::<udp::Socket>(handle);
+        while let Ok((data, meta)) = sock.recv() {
+            if meta.endpoint == from && crate::net_dns::answers(data, &qbuf[..qlen]) {
+                let n = data.len().min(buf.len());
+                buf[..n].copy_from_slice(&data[..n]);
+                return Some(Some(n));
+            }
+        }
+        None
+    })
+    .flatten();
+    stack_close(s.sid);
+    match crate::net_dns::parse_a(&buf[..got?], txid) {
         crate::net_dns::Dns::Resolved(ip) => Some(ip),
         _ => None, // malformed / no A record / server error — the caller falls back
     }
@@ -2543,4 +2561,120 @@ pub fn dhcp_reset() -> bool {
     }
     kick();
     true
+}
+
+// ══════════ READSIDE13 (SR10256) — whose socket a slot is, across a wait and across a death ══════════
+//
+// Since ZEOLITEHOG a ring-3 caller sleeps between the polls of [`pump_until`], so a slot can change hands inside a wait and
+// a caller can be reaped there (`reap_killed` runs no drop). Three rules:
+//  * every socket call names its socket by slot, owner and generation ([`Sock`]) and asks for all three on every pass;
+//  * a KERNEL-owned socket (owner `usize::MAX`: a lookup, SNTP, a shell verb's fetch) records the task that opened it; when
+//    that task is reaped the slot is marked, and the next open closes it (the reap itself takes no lock);
+//  * a lookup's port and transaction id are its own while it lives, and no other socket may bind that port.
+
+/// One socket: its slot, and the owner and generation it had when the caller named it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Sock {
+    sid: usize,
+    owner: usize,
+    generation: u32,
+}
+
+impl Sock {
+    /// The socket a handle of row `owner` names (`sock_valid`'s three facts).
+    pub fn of(owner: usize, sid: usize, generation: u32) -> Sock {
+        Sock { sid, owner, generation }
+    }
+    /// Its slot.
+    pub fn slot(self) -> usize {
+        self.sid
+    }
+}
+
+/// A caller that opened slot `sid` itself: whatever socket is there now.
+impl From<usize> for Sock {
+    fn from(sid: usize) -> Sock {
+        let g = STACK.lock();
+        match g.as_ref().and_then(|st| st.reg.get(sid)).and_then(|r| r.as_ref()) {
+            Some((_, owner, _)) => Sock { sid, owner: *owner, generation: SOCK_GEN[sid].load(Ordering::Acquire) },
+            None => Sock { sid: NSOCK, owner: 0, generation: 0 }, // names nothing
+        }
+    }
+}
+
+/// `s`, if its slot still holds that very socket.
+fn here(stack: &SmolStack, s: Sock) -> Option<(SocketHandle, SockKind)> {
+    match stack.reg.get(s.sid).and_then(|r| r.as_ref()) {
+        Some((h, owner, kind)) if *owner == s.owner && SOCK_GEN[s.sid].load(Ordering::Acquire) == s.generation => Some((*h, *kind)),
+        _ => None,
+    }
+}
+
+fn tcp_here(stack: &SmolStack, s: Sock) -> Option<SocketHandle> {
+    here(stack, s).and_then(|_| tcp_handle(stack, s.sid))
+}
+
+/// The local port UDP slot `sid` is bound to.
+fn udp_port(stack: &SmolStack, sid: usize) -> Option<u16> {
+    match stack.reg[sid] {
+        Some((h, _, SockKind::Udp)) => Some(stack.sockets.get::<udp::Socket>(h).endpoint().port).filter(|p| *p != 0),
+        _ => None,
+    }
+}
+
+/// The task that opened each kernel-owned socket (0 = none, or no task), or [`DEAD`]: it was reaped.
+static KERNEL_TID: [core::sync::atomic::AtomicU64; NSOCK] = [const { core::sync::atomic::AtomicU64::new(0) }; NSOCK];
+const DEAD: u64 = u64::MAX;
+/// A live lookup's transaction id with bit 16 set (0 = the slot is no lookup).
+static LOOKUP: [AtomicU32; NSOCK] = [const { AtomicU32::new(0) }; NSOCK];
+
+/// Called under `STACK` as the slot is filled.
+fn kernel_owner_note(sid: usize, owner: usize) {
+    let tid = if owner == usize::MAX { crate::arch::sched::current_id().unwrap_or(0) } else { 0 };
+    KERNEL_TID[sid].store(tid, Ordering::Release);
+}
+
+/// The reap backstop (x86 `reap_killed`, IF=0, scheduler stack): mark the kernel-owned sockets of dead task `tid`. Atomics
+/// only: `STACK` may be held by a task this core preempted. Ids are monotonic, so no live socket matches.
+pub fn release_dead(tid: u64) {
+    if tid != 0 && tid != DEAD {
+        for t in KERNEL_TID.iter() {
+            let _ = t.compare_exchange(tid, DEAD, Ordering::AcqRel, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Close what [`release_dead`] marked, before a slot is looked for.
+fn sweep_dead(stack: &mut SmolStack) {
+    for sid in 0..NSOCK {
+        if KERNEL_TID[sid].load(Ordering::Acquire) == DEAD {
+            close_in(stack, sid);
+        }
+    }
+}
+
+/// The lowest port a lookup takes: above the fixed ones (SOCK-2's 49200, SNTP's 49250).
+const LOOKUP_PORT0: u32 = 50_000;
+
+/// A kernel-owned UDP socket for one lookup, bound to a port no other socket holds, and a transaction id no live lookup
+/// has. Both start from the kernel's random pool.
+fn lookup_open() -> Option<(Sock, u16)> {
+    let sid = stack_open(usize::MAX)?;
+    let s = Sock::from(sid);
+    let mut r = [0u8; 4];
+    crate::rand::drbg_fill(&mut r);
+    let (p0, t0) = (u16::from_le_bytes([r[0], r[1]]) as u32, u16::from_le_bytes([r[2], r[3]]));
+    let mut g = STACK.lock();
+    let stack = g.as_mut()?;
+    let (handle, _) = here(stack, s)?;
+    let span = 65_536 - LOOKUP_PORT0;
+    // At most NSOCK - 1 others exist, so NSOCK tries find a free one of each.
+    let port = (0..NSOCK as u32).map(|k| (LOOKUP_PORT0 + (p0 + k) % span) as u16).find(|p| (0..NSOCK).all(|i| i == sid || udp_port(stack, i) != Some(*p)))?;
+    let txid = (0..NSOCK as u16).map(|k| t0.wrapping_add(k)).find(|t| LOOKUP.iter().all(|l| l.load(Ordering::Acquire) != 0x1_0000 | *t as u32))?;
+    if stack.sockets.get_mut::<udp::Socket>(handle).bind(port).is_err() {
+        close_in(stack, sid);
+        return None;
+    }
+    LOOKUP[sid].store(0x1_0000 | txid as u32, Ordering::Release);
+    Some((s, txid))
 }

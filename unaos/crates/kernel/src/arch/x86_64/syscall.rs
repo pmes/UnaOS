@@ -9264,13 +9264,13 @@ fn sock_id_pack(sid: usize) -> u64 {
 /// `(gen, sid)` is validated against the LIVE registry (`smolnet::sock_valid`: present, owner-matched,
 /// generation-matched) — so a stale handle to a freed+reused slot is rejected, no rebind (the U11x fence).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-fn socket_id_of(row: usize, handle: u64, req: u32) -> Result<usize, i64> {
+fn socket_id_of(row: usize, handle: u64, req: u32) -> Result<crate::smolnet::Sock, i64> {
     match handle_resolve(row, handle, req) {
         Ok(HandleTarget::Socket(raw)) => {
             let sid = ((raw & 0xFFFF_FFFF) as usize).checked_sub(1).ok_or(EACCES)?; // undo the +1 bias
             let generation = (raw >> 32) as u32;
             if crate::smolnet::sock_valid(row, sid, generation) {
-                Ok(sid)
+                Ok(crate::smolnet::Sock::of(row, sid, generation)) // READSIDE13 (SR10256): the call asks for all three again on every pass of its wait
             } else {
                 Err(EACCES) // stale (freed+reused), foreign, or free registry slot
             }
@@ -20340,7 +20340,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
     note(
         &mut ok,
         step,
-        socket_id_of(A, 2, CAP_WRITE) == Ok(sid),
+        socket_id_of(A, 2, CAP_WRITE).map(|s| s.slot()) == Ok(sid),
         "a_resolves",
     ); // A owns + resolves its socket
 
@@ -20354,7 +20354,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
     note(
         &mut ok,
         step,
-        hb >= 0 && socket_id_of(B, hb as u64, CAP_WRITE) == Ok(sid),
+        hb >= 0 && socket_id_of(B, hb as u64, CAP_WRITE).map(|s| s.slot()) == Ok(sid),
         "b_resolves_moved",
     );
     // 4. A's original handle is DEAD: its owner is now B, so the cross-row handle is -EACCES.
@@ -20398,7 +20398,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
     note(
         &mut ok,
         step,
-        hb >= 0 && socket_id_of(B, hb as u64, CAP_WRITE) == Ok(sid),
+        hb >= 0 && socket_id_of(B, hb as u64, CAP_WRITE).map(|s| s.slot()) == Ok(sid),
         "b_undisturbed",
     ); // B undisturbed — still the owner
     if hc >= 0 {
@@ -20455,7 +20455,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
     note(
         &mut ok,
         step,
-        socket_id_of(A, 5, CAP_WRITE) == Ok(sid2),
+        socket_id_of(A, 5, CAP_WRITE).map(|s| s.slot()) == Ok(sid2),
         "new_tenant_live",
     );
     // THE FENCE: same slot, same owner, same rights — the ONLY term that differs from the control is the
