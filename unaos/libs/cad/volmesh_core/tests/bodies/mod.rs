@@ -313,3 +313,8 @@ pub fn lip_wall(l: f64) -> Brep {
     let wall = brep_core::union(&boxb(0.0, 0.0, 0.0, l, 10.0, 2.0), &boxb(0.0, 0.0, 2.0, l, 2.0, 10.0), T).unwrap();
     brep_core::union(&wall, &boxb(0.0, 1.0, 10.0, l, 2.0, 13.0), T).unwrap()
 }
+
+/// The bar 10 x 10 x 30 minus a through hole r 2 (tests/general.rs's untangling body): V = 3000 - 120 pi.
+pub fn bar_hole() -> Brep {
+    brep_core::difference(&boxb(0.0, 0.0, 0.0, 10.0, 10.0, 30.0), &cyl(5.0, 5.0, 2.0, -5.0, 35.0), T).unwrap()
+}

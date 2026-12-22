@@ -4,7 +4,11 @@
 //! SR1554 (floor and wall g thick, its inner corner r 1, 20 mm long, g 3) restarted on inversion 7 rounds running: with
 //! the cure it meshes within 4, without it is refused within 4. A body whose rounds never meet such a flap is untouched:
 //! the SR1522 stepped shaft, whose one inverted round one restart settles, peels none for inversion and moves no node
-//! (relax acts only where an inversion already restarted a round), so its mesh and its peak are SR1522's.
+//! (relax acts only where an inversion already restarted a round), so this cure leaves its mesh and its peak SR1522's (at
+//! quarter 2 VOLMESH-PLATE-Q2, SR1567, later lifted some of its untangled nodes: same elements, same rounds).
+
+mod bodies;
+mod common;
 
 use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -99,7 +103,8 @@ fn revolved_shaft() -> brep_core::Brep {
 
 /// The SR1522 stepped shaft at h 4, quarter 2, the study's grade 1.6: today's road restarts on inversion 13 times (14
 /// rounds, 23,003 T10). The cure is all or nothing per round: it completes none of those rounds, so each restarts with
-/// exactly today's sources and the mesh is today's, node for node (doc_core tests/thin_fillet.rs holds the same at
+/// exactly the sources it has without the cure and the mesh is the one without it, node for node (against SR1522's own
+/// mesh: the same elements and rounds, some untangled nodes lifted by VOLMESH-PLATE-Q2, SR1567) (doc_core tests/thin_fillet.rs holds the same at
 /// SR1522's own study fields, h 3 quarter 2 and 4).
 #[test]
 #[ignore = "release: two meshes of the shaft, 28 rounds between them (about 140 s unoptimised)"]
@@ -174,4 +179,28 @@ fn the_l_80_mm_long_meshes() {
         "L 80: {} T10, {} rounds, {:.1} s, peeled for inversion {}, relaxed {} (at most {:.5} mm, {:.3} %), volume rel {:.2e}",
         st.elements, st.rounds, t.elapsed().as_secs_f64(), st.peeled_inverted, st.relaxed, st.relax_max, 100.0 * st.relax_share, (st.volume - st.body_volume).abs() / st.body_volume
     );
+}
+
+/// VOLMESH-PLATE-Q2 (LEDGER SR1567): tests/lift.rs's property on the heavy meshes, against the figures before the lift
+/// (de3e3961e). Not cured, owed VOLMESH-UNTANGLE-FLOOR: the shaft at h 4 quarter 2, the L 80 and the enclosure still hold
+/// an element at the road's 5-degree floor (no place in the band, or a place the Jacobian floor refuses).
+#[test]
+#[ignore = "release: the shaft three times, the L 80 and the enclosure, each meshed twice"]
+fn the_lift_keeps_every_heavy_mesh() {
+    let q4 = SizeField { per_quarter_turn: Some(4), ..q2() };
+    let cases = [
+        ("shaft h 4 q 2", revolved_shaft(), 4.0, q2(), (23_003, 14, 5.002324), 0xcc65d6c6e4d94a2a_u64),
+        ("shaft h 3 q 2", revolved_shaft(), 3.0, q2(), (19_059, 5, 5.000450), 0x44dd644230c338c9),
+        ("shaft h 3 q 4", revolved_shaft(), 3.0, q4, (53_489, 2, 10.023748), 0xce0fcd9bea9786d8),
+        ("L 80", l_fillet(2.0, 1.0, 80.0), 4.0, q2(), (29_528, 10, 5.004258), 0x55787c8df1e798e6),
+        ("filleted enclosure", cup(), 4.0, q2(), (132_610, 11, 5.000182), 0x7e59369166a045fb),
+    ];
+    for (name, b, h, f, (t10, rounds, least), pin) in cases {
+        let g = mesh(&b, h, &f, volmesh_core::MAX_ROUNDS, true).unwrap_or_else(|e| panic!("{name}: {e}"));
+        println!("{name}: {} T10, {} rounds, least dihedral {least:.4} -> {:.4}, digest {:016x}", g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, bodies::digest(&g.mesh));
+        assert_eq!((g.stats.elements, g.stats.rounds), (t10, rounds), "{name}: the counts before the lift");
+        assert!(g.stats.min_dihedral_deg >= least - 1e-6, "{name}: {} under {least}", g.stats.min_dihedral_deg);
+        assert_eq!(bodies::digest(&g.mesh), pin, "{name}: the lifted mesh, pinned");
+        assert_eq!(pin, bodies::digest(&mesh(&b, h, &f, volmesh_core::MAX_ROUNDS, true).unwrap().mesh), "{name}: the same mesh twice");
+    }
 }

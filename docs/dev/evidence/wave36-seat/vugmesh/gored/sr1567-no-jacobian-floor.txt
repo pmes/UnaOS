@@ -1,0 +1,19 @@
+go-red sr1567-no-jacobian-floor: volmesh_core/src/general_curved.rs
+- const LIFT_MIN_JACOBIAN: f64 = 0.1;
++ const LIFT_MIN_JACOBIAN: f64 = 1e-12;
+rc=101
+plate minus r 5, q 2: 2894 T10, least dihedral 9.08; energy 347.476777 N mm (+1.9e-5), peak 337.8750 MPa (+2.7e-5), patch gap 9.036 %
+round pocket r 5, q 2: 4097 T10, least dihedral 9.03; energy 312.728211 N mm (+1.2e-6), peak 303.4253 MPa (+1.0e-6), patch gap 9.630 %
+bar minus r 2, q 4: 50923 T10, least dihedral 9.03; energy 28.711064 N mm (-6.6e-9), peak 268.7197 MPa (+2.5e-8), patch gap 11.117 %
+L 80, q 2: 29528 T10, least dihedral 5.01; energy 6.533092 N mm (+8.2e-7), peak 68.5013 MPa (+4.5e-1), patch gap 40.444 %
+thread 'a_lifted_mesh_gives_the_answer_it_gave' (14710) panicked at unaos/libs/cad/fea_core/tests/lifted.rs:78:9:
+L 80, q 2: the answer moved past the mesh's own gap: 0.0000008202610484175921 0.44907626046778737 against 0.4044445435674655
+failures:
+
+failures:
+    a_lifted_mesh_gives_the_answer_it_gave
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 62.84s
+
+
+restored byte-identical: True sha256 b7f92311b96f03ba98a0b8689ba582dfd40618c5e6ae684a47bad0df45f6bcdc

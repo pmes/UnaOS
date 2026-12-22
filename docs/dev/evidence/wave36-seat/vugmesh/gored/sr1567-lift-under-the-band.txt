@@ -1,0 +1,39 @@
+go-red sr1567-lift-under-the-band: volmesh_core/src/general_curved.rs
+- let best = search(d, ts, v, x0, crate::BAND_DIHEDRAL_DEG)?;
+        d.pts[v as usize] = best.1;
+        if !(best.0 >= was.min(LIFT_MIN_JACOBIAN) && admissible(d, ts, crate::BAND_DIHEDRAL_DEG)?) {
++ let best = search(d, ts, v, x0, 1.0)?;
+        d.pts[v as usize] = best.1;
+        if !(best.0 >= was.min(LIFT_MIN_JACOBIAN)) {
+rc=101
+thread 'the_lift_changes_no_count_and_lowers_no_angle' (13422) panicked at unaos/libs/cad/volmesh_core/tests/lift.rs:39:9:
+failures:
+
+---- the_lift_changes_no_count_and_lowers_no_angle stdout ----
+bar: 2697 T10, 1 rounds, least dihedral 10.188 -> 10.188
+plate q4: 10101 T10, 2 rounds, least dihedral 10.167 -> 10.167
+L bracket: 6362 T10, 2 rounds, least dihedral 10.010 -> 10.010
+boss q4: 10037 T10, 1 rounds, least dihedral 10.094 -> 10.094
+fillet q4: 5645 T10, 1 rounds, least dihedral 10.048 -> 10.048
+round pocket q4: 10623 T10, 2 rounds, least dihedral 10.008 -> 10.008
+square pocket: 1705 T10, 1 rounds, least dihedral 10.916 -> 10.916
+thin plate: 1379 T10, 2 rounds, least dihedral 10.232 -> 10.232
+plate q8: 33648 T10, 3 rounds, least dihedral 10.028 -> 10.028
+boss q2: 3295 T10, 1 rounds, least dihedral 10.178 -> 10.178
+fillet q2: 2372 T10, 1 rounds, least dihedral 10.018 -> 10.018
+plate q2: 21653 T10, 6 rounds, least dihedral 5.074 -> 10.019
+
+thread 'the_lift_changes_no_count_and_lowers_no_angle' (13422) panicked at unaos/libs/cad/volmesh_core/tests/lift.rs:39:9:
+assertion `left == right` failed: plate q2: the counts before the lift
+  left: (21653, 6)
+ right: (2894, 1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_lift_changes_no_count_and_lowers_no_angle
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.85s
+
+
+restored byte-identical: True sha256 b7f92311b96f03ba98a0b8689ba582dfd40618c5e6ae684a47bad0df45f6bcdc

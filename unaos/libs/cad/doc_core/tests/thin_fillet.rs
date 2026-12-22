@@ -5,7 +5,8 @@
 //! shaft (vug-view tests/sr1522_frames.rs: a 60 mm shaft r 8 / r 12, its shoulder filleted r 1, its end chamfered 1 x 1,
 //! fixed at one end, 500 N at the other), each meshed by volmesh_core at the study's own grade with the cure on and off:
 //! 1. at SR1522's study fields (h 3, quarter 2 and quarter 4, where its peaks 70.72 and 72.90 MPa were measured) the cure
-//!    takes no action: the two meshes are the same, node for node, so the peaks are SR1522's;
+//!    takes no action: the two meshes are the same, node for node (quarter 4: SR1522's mesh; quarter 2: SR1522's
+//!    elements and rounds, some untangled nodes lifted by VOLMESH-PLATE-Q2, SR1567, its peak 70.723 -> 70.724);
 //! 2. at h 4 quarter 2, where its rounds invert again and again and the cure moves mid nodes, both are solved and the peak
 //!    difference stated.
 //! Release only (`cargo test --release -p doc_core --test thin_fillet -- --ignored`).
