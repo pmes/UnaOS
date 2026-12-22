@@ -40,7 +40,11 @@ pub fn codec_token(c: &Codec) -> &str {
 /// The facts of a whole container file (`None` when it is neither ISO-BMFF nor EBML, or will not parse).
 pub fn facts_of(bytes: &[u8]) -> Option<MediaFacts> {
     crate::probe(bytes)?;
-    let d = Demuxer::open(bytes.to_vec()).ok()?;
+    facts_in(&Demuxer::open(bytes.to_vec()).ok()?)
+}
+
+/// STRIACUT (LEDGER SR10301): [`facts_of`] for a file already open (a long film, opened over a source).
+pub fn facts_in(d: &Demuxer) -> Option<MediaFacts> {
     let t = d.video_track().or_else(|| d.audio_track()).or_else(|| d.tracks().first())?;
     Some(MediaFacts {
         duration_ms: d.duration_ns() / 1_000_000,

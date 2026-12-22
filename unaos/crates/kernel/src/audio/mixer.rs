@@ -82,7 +82,7 @@ pub struct Source {
     /// SINKALL: held out of the mix (the Player's pause): no frame taken, no underrun counted.
     paused: bool,
     underruns: u32,
-    owner: Option<Owner>, rs: Option<Sinc>, #[cfg(feature = "videoplayer")] ramps: VecDeque<Ramp>, // NLE6MIXAUDIO (rmbp-ledger B953): the gain ramps (file tail). NLE4BKERNEL (rmbp-ledger B896): a non-48 kHz source's ONE converter, built before MIX by `ingest_sinc` (file tail)
+    owner: Option<Owner>, rs: Option<Sinc>, // NLE4BKERNEL (rmbp-ledger B896): a non-48 kHz source's ONE converter, built before MIX by `ingest_sinc` (file tail)
 }
 
 /// SINKALL: a source's account: source frames written and played (capped), its underruns, and drained = ended with
@@ -120,7 +120,7 @@ pub struct Mix {
     pub emitted: u64,
     pub periods: u64,
     pub underruns: u32,
-    next_id: u32, #[cfg(feature = "videoplayer")] tap: Option<Vec<u64>>, // NLE6MIXAUDIO (rmbp-ledger B953): the `tests nle` witness, each period's mean square (file tail)
+    next_id: u32,
 }
 
 /// The saturating add: `acc + s * gain`, clamped to i16 at every add.
@@ -137,7 +137,7 @@ pub fn master_out(acc: i32, master: u16, mute: bool) -> i16 {
 
 impl Mix {
     pub const fn new() -> Mix {
-        Mix { srcs: Vec::new(), emitted: 0, periods: 0, underruns: 0, next_id: 0, #[cfg(feature = "videoplayer")] tap: None }
+        Mix { srcs: Vec::new(), emitted: 0, periods: 0, underruns: 0, next_id: 0 }
     }
 
     /// A new source of `rate` / `ch` / `bits` at `gain`: its id, or (errno, refusal word).
@@ -157,7 +157,7 @@ impl Mix {
         let id = self.next_id;
         self.srcs.push(Source {
             id, name, gain, ring: VecDeque::new(), rate, ch, bits, in_n: 0, out_n: 0, taken: 0, last_e: self.emitted,
-            primed: false, ended: false, paused: false, underruns: 0, owner, rs: None, #[cfg(feature = "videoplayer")] ramps: VecDeque::new(),
+            primed: false, ended: false, paused: false, underruns: 0, owner, rs: None,
         });
         Ok(id)
     }
@@ -208,7 +208,7 @@ impl Mix {
     }
 
     pub fn set_gain(&mut self, id: u32, gain: u16) -> bool {
-        self.at(id).map(|s| { s.gain = gain; ramps_clear(s) }).is_some() // NLE6MIXAUDIO (B953): a 0-frame ramp — the hold gain from the play head on, every queued ramp dropped (file tail)
+        self.at(id).map(|s| s.gain = gain).is_some()
     }
 
     /// SINKALL: hold source `id` out of the mix (`on`) or put it back.
@@ -246,10 +246,10 @@ impl Mix {
                 s.underruns += 1;
                 self.underruns += 1;
             }
-            for (j, a) in acc.iter_mut().take(have).enumerate() {
-                let [l, r] = s.ring.pop_front().unwrap_or([0, 0]); let g = { let i = s.taken + j as u64; gain_at(s, i) }; // NLE6MIXAUDIO (rmbp-ledger B953): the per-frame gain, ONE fn (file tail)
-                a[0] = mix_add(a[0], l, g);
-                a[1] = mix_add(a[1], r, g);
+            for a in acc.iter_mut().take(have) {
+                let [l, r] = s.ring.pop_front().unwrap_or([0, 0]);
+                a[0] = mix_add(a[0], l, s.gain);
+                a[1] = mix_add(a[1], r, s.gain);
             }
             if have > 0 {
                 s.taken += have as u64;
@@ -261,7 +261,7 @@ impl Mix {
             out[2 * i + 1] = master_out(a[1], master, mute);
         }
         self.emitted = e;
-        self.periods += 1; tap_push(self, out); // NLE6MIXAUDIO (rmbp-ledger B953): the witness tap (file tail)
+        self.periods += 1;
     }
 }
 
@@ -515,6 +515,7 @@ pub fn pump() {
             let p = m.emitted.saturating_sub(q);
             SINK_PLAYED.store(p, Ordering::Release);
             reap(&mut *m, p);
+            r3_publish(&m);
             // SINKALL: nothing more will come once every source has ENDED and holds nothing (not only when none is
             // open): HDA gets its end of stream then, so a clip shorter than the ring's prime still runs and drains.
             let quiet = m.srcs.iter().all(|s| s.ended && s.ring.is_empty());
@@ -707,6 +708,7 @@ pub fn r3_open(row: usize, tgen: u64, alive: fn(usize, u64) -> bool, pid: u64, r
         let r = m.open("ring3", rate as u32, ch as u8, bits as u8, UNITY, Some(Owner { row, tgen, alive, pid })); m.keep_sinc(&r, rs);
         if r.is_ok() {
             status(&m, wanted());
+            r3_publish(&m);
         }
         r
     };
@@ -727,6 +729,7 @@ pub fn r3_write(handle: u64, row: usize, tgen: u64, data: &[u8]) -> i64 {
                 let id = m.srcs[i].id;
                 if data.is_empty() {
                     m.end(id);
+                    r3_publish(&m);
                     0
                 } else if m.srcs[i].ended {
                     una_abi::EIO
@@ -764,6 +767,7 @@ pub fn r3_close(handle: u64, row: usize, tgen: u64) -> i64 {
         let Some(i) = mine(&m, handle, row, tgen) else { return una_abi::EBADF };
         let s = m.srcs.remove(i);
         closed(&s, "close", SINK_PLAYED.load(Ordering::Acquire), &m);
+        r3_publish(&m);
     }
     pump();
     0
@@ -1080,126 +1084,26 @@ fn bt_drain(o: &mut Out) {
     }
 }
 
-// ── NLE6MIXAUDIO (rmbp-ledger B953): THE GAIN RAMP, the alignment and the witness tap ─────────────────────────────────
-// A source's gain per mixed frame is ONE fn, [`gain_at`]: the queued ramps (each anchored at the source's PRODUCED
-// 48 kHz frame index when it was set, so it applies to exactly the frames written after it however deep the ring is),
-// interpolated by audio_core's ONE curve (`audio_core::ramp::at`, Stria's render's too); before any ramp, the hold gain.
-// `set_gain` is the 0-frame ramp: the hold gain from the play head on, the queue dropped. The Player's EDL mode
-// (`video::vplay`, the audio crossfade) is the caller; under `not(videoplayer)` the gain is the hold gain, today's mix.
-// [`align`] pads a new source with silence to another's unmixed depth in ONE MIX hold, so its first written frame mixes
-// in the same period as the other's next one. Wire: none of its own (the callers' `[nle] audio …` lines).
+// ── STRIACUT (LEDGER SR10301): which ring-3 programs are sounding ────────────────────────────────────────────────────
+// A slot row's bit is set while it holds a stream it has not ended. Kept here, under MIX, wherever that can change; read
+// by `video::mediakeys` with atomics alone (a headset's button is answered under the BT lock). The kernel mixer's gain
+// ramps, source alignment and witness tap went with the kernel's EDL mode: timeline_core's `render` mixes in ring 3
+// through audio_core's `ramp::at`, and a kernel source's gain is its hold gain.
+static R3_LIVE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-/// One gain ramp of a source: from `from` at its produced frame `at` to `to` at `at + n` (Q8; `n == 0` = a step).
-#[cfg(feature = "videoplayer")]
-pub struct Ramp {
-    at: u64,
-    from: u16,
-    to: u16,
-    n: u32,
-}
-
-/// Ramps queued per source (a run each; the 200 ms ring holds at most five 40 ms runs).
-#[cfg(feature = "videoplayer")]
-pub const RAMP_MAX: usize = 8;
-
-/// The gain of source frame `idx` (its index among the frames taken from the ring): the ramp it falls in, else the
-/// last ramp's end, else (no ramp yet) the hold gain. Ramps behind `idx` are dropped.
-#[cfg(feature = "videoplayer")]
-fn gain_at(s: &mut Source, idx: u64) -> u16 {
-    while s.ramps.len() >= 2 && s.ramps[1].at <= idx {
-        s.ramps.pop_front();
-    }
-    match s.ramps.front() {
-        Some(r) if idx >= r.at => {
-            let k = idx - r.at;
-            if r.n == 0 || k >= r.n as u64 { r.to } else { audio_core::ramp::at(r.from as i64, r.to as i64, k as i64, r.n as i64) as u16 }
+fn r3_publish(m: &Mix) {
+    let mut now = [0u64; 4];
+    for o in m.srcs.iter().filter(|s| !s.ended).filter_map(|s| s.owner.as_ref()) {
+        if let Some(w) = now.get_mut(o.row / 64) {
+            *w |= 1 << (o.row % 64);
         }
-        _ => s.gain,
+    }
+    for (a, v) in R3_LIVE.iter().zip(now) {
+        a.store(v, Ordering::Release);
     }
 }
 
-#[cfg(not(feature = "videoplayer"))]
-#[inline(always)]
-fn gain_at(s: &mut Source, _idx: u64) -> u16 {
-    s.gain
+/// Does slot `row` hold a stream it has not ended? Atomics only.
+pub fn r3_live(row: usize) -> bool {
+    R3_LIVE.get(row / 64).is_some_and(|w| w.load(Ordering::Acquire) >> (row % 64) & 1 != 0)
 }
-
-#[cfg(feature = "videoplayer")]
-fn ramps_clear(s: &mut Source) {
-    s.ramps.clear();
-}
-
-#[cfg(not(feature = "videoplayer"))]
-#[inline(always)]
-fn ramps_clear(_: &mut Source) {}
-
-/// Witness periods kept (10 s).
-#[cfg(feature = "videoplayer")]
-const TAP_MAX: usize = 1024;
-
-#[cfg(feature = "videoplayer")]
-fn tap_push(m: &mut Mix, out: &[i16]) {
-    if let Some(t) = m.tap.as_mut().filter(|t| t.len() < TAP_MAX && !out.is_empty()) {
-        let sq: u64 = out.iter().map(|&v| (v as i64 * v as i64) as u64).sum();
-        t.push(sq / out.len() as u64);
-    }
-}
-
-#[cfg(not(feature = "videoplayer"))]
-#[inline(always)]
-fn tap_push(_: &mut Mix, _: &[i16]) {}
-
-#[cfg(feature = "videoplayer")]
-impl Mix {
-    /// Queue a ramp on source `id` from `from` to `to` (Q8) over its next `frames` produced 48 kHz frames.
-    pub fn set_gain_ramp(&mut self, id: u32, from: u16, to: u16, frames: u32) -> bool {
-        let Some(s) = self.at(id) else { return false };
-        if s.ramps.len() >= RAMP_MAX {
-            return false;
-        }
-        let at = s.out_n;
-        s.ramps.push_back(Ramp { at, from, to, n: frames });
-        true
-    }
-
-    /// Pad source `id` with silent 48 kHz frames until its unmixed depth equals source `to`'s; primes it.
-    pub fn align(&mut self, id: u32, to: u32) -> bool {
-        let Some(want) = self.srcs.iter().find(|s| s.id == to).map(|s| s.out_n.saturating_sub(s.taken)) else { return false };
-        let Some(s) = self.at(id) else { return false };
-        let have = s.out_n.saturating_sub(s.taken);
-        for _ in have..want {
-            s.ring.push_back([0, 0]);
-        }
-        s.out_n += want.saturating_sub(have);
-        s.primed = true;
-        true
-    }
-}
-
-/// Queue a gain ramp on kernel source `id` (see [`Mix::set_gain_ramp`]); false when it is closed or its queue is full.
-#[cfg(feature = "videoplayer")]
-pub fn set_gain_ramp(id: u32, from: u16, to: u16, frames: u32) -> bool {
-    MIX.lock().set_gain_ramp(id, from, to, frames)
-}
-
-/// Align kernel source `id` to source `to` (see [`Mix::align`]).
-#[cfg(feature = "videoplayer")]
-pub fn align(id: u32, to: u32) -> bool {
-    MIX.lock().align(id, to)
-}
-
-/// The witness tap: each mixed period's mean square (interleaved L/R) since the last call; `on` re-arms it.
-#[cfg(feature = "videoplayer")]
-pub fn tap(on: bool) -> Vec<u64> {
-    let mut m = MIX.lock();
-    let was = m.tap.take().unwrap_or_default();
-    if on {
-        m.tap = Some(Vec::new());
-    }
-    was
-}
-
-/// NLE6EXPORT (rmbp-ledger B959): source `id`'s account in an OFFLINE [`Mix`] (the export's capture, `video::export::bus`): no sink,
-/// so every mixed frame counts as played (the sink position is the emitted-frame index).
-#[cfg(feature = "videoplayer")]
-impl Mix { pub fn account_of(&self, id: u32) -> Option<Played> { self.srcs.iter().find(|s| s.id == id).map(|s| s.account(self.emitted)) } }

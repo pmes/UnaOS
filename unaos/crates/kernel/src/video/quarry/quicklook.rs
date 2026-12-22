@@ -15,8 +15,7 @@
 //! | `facet` | `video::facet::decode_file` — Facet's decoder (PNG, and its foreign formats) scaled into the panel |
 //! | `fileview` `textedit` | `video::fileview::quicklook_body` — the viewer's read, sanitise and painter |
 //! | `markdown` `json` | the same, with the viewer's renderer (`richtext`) |
-//! | `play` | the player's own codec sniff (`audio_core::sniff`): a card naming the format; Return plays it |
-//! | `player` | a video's first frame and facts from the Player's cores (`video::vplay::poster`, its own job) |
+//! | film or sound (any opener) | a card: the icon and the file's facts (`fs::attrfacts::media_lines`); Return plays it |
 //! | anything else | a card: the icon (APPRES for a program), the name, the type, the size |
 //!
 //! THE PANEL is DIALOG's family's chromeless overlay row (`wm::overlay_open`, the toast's and the shortcuts
@@ -222,7 +221,8 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize) -> (&'
     let (bx, by) = (pad, strip + pad);
     let (bw, bh) = (w.saturating_sub(2 * pad), h.saturating_sub(strip + 2 * pad));
     let opener = if dir { String::from("none") } else { crate::fs::assoc::opener_for(path, &mime).0 };
-    let eff = super::openers::effective(&opener, path);
+    // a cut list opens in Stria and is read here as the text it is
+    let eff = if mime == crate::fs::filetype::TEXT_EDL { String::from("fileview") } else { super::openers::effective(&opener, path) };
     let mut why: Option<String> = None;
     let via: &'static str = match eff.as_str() {
         #[cfg(feature = "facet")]
@@ -254,29 +254,17 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize) -> (&'
                 }
             }
         }
-        "play" => {
-            let head = mt.read(path, 0, 64).unwrap_or_default();
-            let fmt = audio_core::sniff(&head).name();
-            card(px, w, h, strip, path, false, &[alloc::format!("Audio: {}", fmt), size_text(size), String::from("Return plays it")]);
-            "play"
+        // STRIACUT (SR10301): film and sound play in Stria's program; the panel is the icon and the file's facts.
+        _ if mime.starts_with("video/") || mime.starts_with("audio/") => {
+            let mtime = st.as_ref().and_then(|s| s.mtime).unwrap_or(0) as i64;
+            let mut facts = crate::fs::attrfacts::media_lines(&mt, path, &mime, size, mtime);
+            facts.push(size_text(size));
+            if eff != "none" {
+                facts.push(String::from("Return plays it"));
+            }
+            card(px, w, h, strip, path, false, &facts);
+            "facts"
         }
-        // VIDEOPLAYER (B434): the Player's own cores — the first frame and the container's facts, decoded on the
-        // `vposter` job (never this pass); the panel re-renders when it lands (`service`).
-        #[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
-        "player" => match crate::video::vplay::poster(path, px, w, bx, by, bw, bh) {
-            Some((f, err, drawn)) => {
-                if !drawn {
-                    let mut facts: Vec<String> = f.as_ref().map(|f| crate::video::vplay::fact_lines(f).to_vec()).unwrap_or_default();
-                    facts.push(match err { Some(e) => alloc::format!("Player: {}", e), None => String::from("Return plays it") });
-                    card(px, w, h, strip, path, false, &facts);
-                }
-                "player"
-            }
-            None => {
-                card(px, w, h, strip, path, false, &[String::from("Video: reading the first frame..."), size_text(size)]);
-                "player"
-            }
-        },
         _ => "card",
     };
     if via == "card" {
@@ -369,10 +357,6 @@ pub(super) fn service() {
         close("quarry-closed");
         return;
     }
-    #[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
-    if is_open() && crate::video::vplay::poster_fresh() {
-        rerender(); // VIDEOPLAYER (B434): a video's poster landed
-    }
     let r = REQ.try_lock().and_then(|mut g| g.take());
     // The panel FOLLOWS the selection however it moved (an arrow, a press, a wheel, a search keystroke).
     let r = match r {
@@ -408,7 +392,7 @@ pub(super) fn preview_set(dir: &str, names: &[&str]) -> (usize, usize, Vec<Strin
         let p = alloc::format!("{}/{}", dir, n);
         let mime = crate::fs::filetype::type_of(&p).0;
         let eff = super::openers::effective(&crate::fs::assoc::opener_for(&p, &mime).0, &p);
-        let has_route = matches!(eff.as_str(), "facet" | "fileview" | "textedit" | "markdown" | "json" | "play");
+        let has_route = matches!(eff.as_str(), "facet" | "fileview" | "textedit" | "markdown" | "json") || mime.starts_with("video/") || mime.starts_with("audio/");
         if has_route {
             routed += 1;
         }
@@ -420,18 +404,6 @@ pub(super) fn preview_set(dir: &str, names: &[&str]) -> (usize, usize, Vec<Strin
         }
     }
     (viewer, routed, owed)
-}
-
-/// VIDEOPLAYER (B434): draw the panel's current file again (a video's poster job finished).
-#[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
-fn rerender() {
-    let mut g = PANEL.lock();
-    let Some(p) = g.as_mut() else { return };
-    let (w, h, path) = (p.w, p.h, p.path.clone());
-    render_into(&path, &mut p.surf, w, h);
-    let win = p.win;
-    drop(g);
-    let _ = wm::present(win);
 }
 
 // ── WMCLOSEHOOK (rmbp-ledger B1038, BP-video-18 kept) — FILE-TAIL. A Log Out's `wm::close_all_furniture` (or the furniture

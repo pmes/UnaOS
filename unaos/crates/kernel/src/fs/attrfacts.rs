@@ -142,6 +142,68 @@ pub fn facts_for(mime: &str, name: &str, head: &[u8], len: u64, tail: &[u8]) -> 
     out
 }
 
+/// STRIACUT (LEDGER SR10301): a VFS file as demux_core's positional source, so a film's facts cost its headers.
+struct VfsAt {
+    path: String,
+    len: u64,
+}
+
+impl demux_core::ReadAt for VfsAt {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, demux_core::ReadFault> {
+        let want = (buf.len() as u64).min(self.len.saturating_sub(offset)) as usize;
+        if want == 0 {
+            return Ok(0);
+        }
+        let d = crate::shell::vfs_mount_table().read(&self.path, offset, want).map_err(|_| demux_core::ReadFault::Gone(String::from("vfs read")))?;
+        let n = d.len().min(want);
+        buf[..n].copy_from_slice(&d[..n]);
+        Ok(n)
+    }
+}
+
+/// STRIACUT (SR10301): what Quick Look says of a film or a sound: the codec (and a picture's size), then the length. The
+/// attributes when they are of this mtime, else the cores' facts from the file. Empty when nothing is known of it.
+pub fn media_lines(mt: &MountTable, path: &str, mime: &str, size: u64, mtime: i64) -> Vec<String> {
+    let facts: Vec<(String, AttrValue)> = if matches!(mt.get_attr(path, FACTS_MTIME, KERNEL_PRINCIPAL), Ok(AttrValue::Int(m)) if m == mtime) {
+        mt.list_attrs(path, KERNEL_PRINCIPAL).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let facts = if facts.iter().any(|(k, _)| k == CODEC) { facts } else { media_facts(mt, path, mime, size) };
+    let int = |k: &str| facts.iter().find(|(f, _)| f == k).and_then(|(_, v)| if let AttrValue::Int(i) = v { Some(*i) } else { None });
+    let mut out = Vec::new();
+    if let Some((_, AttrValue::Str(c))) = facts.iter().find(|(k, _)| k == CODEC) {
+        let c = c.to_ascii_uppercase();
+        out.push(match (int(WIDTH), int(HEIGHT)) {
+            (Some(w), Some(h)) if w > 0 => alloc::format!("Video: {}  {}x{}", c, w, h),
+            _ => alloc::format!("Audio: {}", c),
+        });
+    }
+    if let Some(ms) = int(DURATION).filter(|&ms| ms > 0) {
+        out.push(alloc::format!("Length: {}", fmt_duration(ms)));
+    }
+    out
+}
+
+fn media_facts(mt: &MountTable, path: &str, mime: &str, size: u64) -> Vec<(String, AttrValue)> {
+    if mime == ft::AUDIO_MP4 || mime.starts_with("video/") {
+        let opts = demux_core::OpenOptions { cueless_lazy: true, ..Default::default() };
+        let src = alloc::sync::Arc::new(VfsAt { path: String::from(path), len: size });
+        let Some(f) = demux_core::Demuxer::open_indexed_at(src, opts).ok().and_then(|d| demux_core::facts::facts_in(&d)) else { return Vec::new() };
+        let mut out = alloc::vec![(String::from(CODEC), AttrValue::Str(f.codec)), (String::from(DURATION), AttrValue::Int(f.duration_ms as i64))];
+        if f.video {
+            out.push((String::from(WIDTH), AttrValue::Int(f.width as i64)));
+            out.push((String::from(HEIGHT), AttrValue::Int(f.height as i64)));
+        }
+        return out;
+    }
+    let Some((head, tail)) = read_for_facts(mt, path, size) else { return Vec::new() };
+    facts_for(mime, path, &head, size, &tail).into_iter().map(|(k, v)| (String::from(k), v)).collect()
+}
+
 /// What [`refresh_in`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refresh {

@@ -31507,6 +31507,8 @@ fn sys_audio_open(rate: u64, ch: u64, bits: u64) -> i64 {
         match crate::audio::mixer::r3_open(row, pipe_gen(row), pipe_alive, pid, rate, ch, bits) {
             Ok(h) => {
                 serial_println!("[audio] open pid={} rate={} ch={} bits={} -> ok handle={}", pid, rate, ch, bits, h);
+                #[cfg(feature = "wc")]
+                crate::video::mediakeys::note_stream(row as u64 + 1); // STRIACUT (SR10301): the media keys' play state
                 h as i64
             }
             Err((e, why)) => {

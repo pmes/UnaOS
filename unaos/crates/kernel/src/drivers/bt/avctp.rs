@@ -30,9 +30,9 @@
 //!   SetAbsoluteVolume(0) through the same one-in-flight path ([`Watch::step`]'s wire value) and the level again on
 //!   unmute; the level is the master's own (kept across the mute). A headset CHANGED while muted moves that kept level
 //!   and sends nothing ([`Watch::heard`]); `ct_volume` stays true while muted.
-//! * THE EFFECTS ([`apply`]): play/pause/next/prev go to the Player's media-key door (`video::player::media_key`, the
+//! * THE EFFECTS ([`apply`]): play/pause/next/prev go to the media-key door (`video::mediakeys::media_key`, the
 //!   F7/F8/F9 router; atomics only, so safe under `BT`) — PLAY flips only a stream that is not playing, PAUSE and STOP
-//!   only one that is (`hda::play::busy`/`paused`, read); the volume goes to the one master model through
+//!   only one that is (`mediakeys::sounding`: the media program's ring-3 stream); the volume goes to the one master model through
 //!   `audio::bt_master` (0..=127 onto the 0..=16 level).
 //!
 //! Locks: `BT`, then [`VOL_NOTE`] alone or [`WATCH`] alone (never both, never with `avdtp`'s `A2` or `ACP_DUE`); `audio::bt_master` reaches
@@ -271,11 +271,11 @@ pub fn abs_of(level: u8) -> u8 {
     (((level.min(16) as u32) * 127 + 8) / 16) as u8
 }
 
-/// The Player has a stream that is running and not paused (`hda::play`'s atomics).
+/// The media program's ring-3 stream is sounding (STRIACUT SR10301; atomics).
 fn playing() -> bool {
-    #[cfg(feature = "hda-tone")]
-    return crate::drivers::hda::play::busy() && !crate::drivers::hda::play::paused();
-    #[cfg(not(feature = "hda-tone"))]
+    #[cfg(feature = "wc")]
+    return crate::video::mediakeys::sounding();
+    #[cfg(not(feature = "wc"))]
     false
 }
 
@@ -306,14 +306,14 @@ fn set_master(abs: u8) -> u8 {
     }
 }
 
-/// The Player's media key (0 prev, 1 play/pause, 2 next): the latch its pass reads (an image with no Player: nothing).
+/// The media key (0 prev, 1 play/pause, 2 next): the latch the desktop's pass reads (an image with no desktop: nothing).
 fn media(k: u8) {
     #[cfg(feature = "wc")]
-    crate::video::player::media_key(k);
+    crate::video::mediakeys::media_key(k);
     let _ = k;
 }
 
-/// Carry out `act`: the Player's media key or the master. The wire's tail, and the new absolute volume when it moved.
+/// Carry out `act`: the media key or the master. The wire's tail, and the new absolute volume when it moved.
 fn apply(act: Act) -> (alloc::string::String, Option<u8>) {
     use alloc::string::ToString;
     match act {
@@ -393,12 +393,12 @@ pub fn legs() -> Result<(), &'static str> {
     if target(&[0x14, 0x11, 0x0E, 0x00], false, 0).is_some() || (0..=16).any(|l| level_of(abs_of(l)) != l) || level_of(0x40) != 8 {
         return Err("fragment-or-map");
     }
-    // The effects, for real: the Player's play/pause key (the latch its pass reads), and the master at 50 %.
+    // The effects, for real: the play/pause key (the latch the desktop's pass reads), and the master at 50 %.
     #[cfg(feature = "wc")]
     {
-        let _ = crate::video::player::media_take();
+        let _ = crate::video::mediakeys::media_take();
         apply(Act::PlayPause);
-        if crate::video::player::media_take() != 2 {
+        if crate::video::mediakeys::media_take() != 2 {
             return Err("transport");
         }
     }

@@ -8,17 +8,15 @@
 //!
 //! * **stamp_rule** (item 1) — `assoc::uncovered_types` keeps a type only a ring-3 program declares and drops a
 //!   compiled-in one; the invalidation stamp can never match `stamp_now` (`invalidated=` this boot's writes);
-//! * **player_flag** (item 2) — the posted `player open` flag agrees with the Player's state;
 //! * **spawn_arms** (item 3) — the four windowed x86 fixture spawns arming a name (static: WINX-2, WINX-3,
 //!   SECLOGIN session-end, LOGIN13 root session; `sys_spawn` and SPAWNSTORM open no window);
 //! * **refusal_owner** (item 4) — the caller's owner as `dialog::caller_owner` reads it (the shell: 0) and the
 //!   owner of the last refusal alert;
 //! * **pwr_window_ms** (item 5) — the `:: PWR:` window;
 //! * **boot80_types** (item 6) — BOOT80's type leg reads the stamp (static);
-//! * **probe** (item 7) — whether a `play-probe` is still unanswered (`hung` names DECJOBHANG; the guard spawns no second).
 //!
-//! `:: SMALLFIX5: stamp_rule=<ok|FAIL> player_flag=<ok|FAIL|busy|-> spawn_arms=4 refusal_owner=<caller>/<last>
-//! pwr_window_ms=<n|-> boot80_types=stamp probe=<idle|hung|-> -> PASS|FAIL :: invalidated=<n> left=f6-early-return(witness-counted) ::`
+//! `:: SMALLFIX5: stamp_rule=<ok|FAIL> spawn_arms=4 refusal_owner=<caller>/<last>
+//! pwr_window_ms=<n|-> boot80_types=stamp -> PASS|FAIL :: invalidated=<n> left=f6-early-return(witness-counted) ::`
 
 use alloc::string::String;
 
@@ -36,21 +34,6 @@ fn stamp_rule() -> bool {
     let built = String::from(crate::fs::assoc::TYPE_FACTS[0].0);
     let u = crate::fs::assoc::uncovered_types(&[probe.clone(), built]);
     u.len() == 1 && u[0] == probe && crate::fs::assoc::stamp_now() != crate::fs::assoc::STAMP_INVALID
-}
-
-fn player_flag() -> &'static str {
-    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    {
-        match crate::video::player::open_flag_agrees() {
-            Some(true) => "ok",
-            Some(false) => "FAIL",
-            None => "busy",
-        }
-    }
-    #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-    {
-        "-"
-    }
 }
 
 fn refusal_owner() -> (u64, u64) {
@@ -75,26 +58,14 @@ fn pwr_window() -> String {
     }
 }
 
-fn probe() -> &'static str {
-    #[cfg(all(target_arch = "x86_64", feature = "hda", feature = "hda-tone"))]
-    {
-        if crate::drivers::hda::play::table_probe_running() { "hung" } else { "idle" }
-    }
-    #[cfg(not(all(target_arch = "x86_64", feature = "hda", feature = "hda-tone")))]
-    {
-        "-"
-    }
-}
-
 /// `tests smallfix5` — what this arc changed, read back; one line.
 pub fn selftest() {
     let st = stamp_rule();
-    let pf = player_flag();
     let (caller, last) = refusal_owner();
-    let pass = st && pf != "FAIL" && caller == 0;
+    let pass = st && caller == 0;
     serial_println!(
-        ":: SMALLFIX5: stamp_rule={} player_flag={} spawn_arms=4 refusal_owner={}/{} pwr_window_ms={} boot80_types=stamp probe={} -> {} :: invalidated={} left=f6-early-return(witness-counted) ::",
-        if st { "ok" } else { "FAIL" }, pf, caller, last, pwr_window(), probe(), if pass { "PASS" } else { "FAIL" },
+        ":: SMALLFIX5: stamp_rule={} spawn_arms=4 refusal_owner={}/{} pwr_window_ms={} boot80_types=stamp -> {} :: invalidated={} left=f6-early-return(witness-counted) ::",
+        if st { "ok" } else { "FAIL" }, caller, last, pwr_window(), if pass { "PASS" } else { "FAIL" },
         crate::fs::assoc::invalidations()
     );
 }

@@ -435,7 +435,7 @@ const ISO_MOOV_CAP: u64 = 4 << 20;
 /// `:: OPENERS: test_f=<present> typed=<n> unhandled=<n> -> PASS :: opened=<n> cores=<ok>/<n> owed=<list> ::`
 ///
 /// `unhandled` = a file with no type (`application/octet-stream`), or whose opener is not compiled into this
-/// build. A type the database itself gives `none` (video: no player in this tree) is OWED, named on the line,
+/// build. A type the database itself gives `none` is OWED, named on the line,
 /// and does not count as unhandled — it is typed, and the gap is the tree's, said by name. R80: a test, run
 /// only when asked.
 pub fn openers_witness(dir: &str, names: &[&str]) {
@@ -464,10 +464,10 @@ pub fn openers_witness(dir: &str, names: &[&str]) {
         let head = mt.read(&path, 0, core::cmp::min(st.size, SNIFF_LEN as u64) as usize).unwrap_or_default();
         let core: Option<(&str, bool)> = match handler.as_str() {
             "facet" => Some(("pixel_core", pixel_core::sniff(&head).is_some() || pixel_core::raw::is_raw(&head))),
-            "play" => Some(("audio_core", audio_core::sniff(&head) != audio_core::Format::Unknown)),
-            "player" if !m.starts_with("video/") => Some(match audio_core::route(&head) { Some(audio_core::Route::Demux) => ("demux_core", true), Some(_) => ("audio_core", true), None => ("audio_core", false) }), // SOUNDOPENERS (B500): a sound in the Player is audio_core's (its own reader, or demux_core for MP4/Matroska) — never the picture demuxer's alone
-            "player" => Some(("demux_core", demux_core::probe(&head).is_some())), // VIDEOPLAYER (B434): the Player's container core
             "textedit" | "fileview" | "markdown" | "json" => Some(("text", looks_text(&head))),
+            // STRIACUT (SR10301): film and sound open in a program; the shared cores it links must know the bytes.
+            _ if m.starts_with("video/") => Some(("demux_core", demux_core::probe(&head).is_some())),
+            _ if m.starts_with("audio/") => Some(("audio_core", audio_core::route(&head).is_some())),
             _ => None,
         };
         if handler != "none" {

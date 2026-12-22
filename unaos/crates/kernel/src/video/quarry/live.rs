@@ -1605,8 +1605,8 @@ fn launch(path: &str, _file: Option<&str>) -> String {
 fn run_act(act: Act) {
     let line = match act {
         Act::None => return,
-        // FILETYPE (B307): every opener — launch, viewer, editor, player, image viewer, a program —
-        // goes through the ONE dispatch. Latching (facet, fileview, textedit, play) is kept there,
+        // FILETYPE (B307): every opener — launch, viewer, editor, image viewer, a program —
+        // goes through the ONE dispatch. Latching (facet, fileview, textedit) is kept there,
         // for the click-router stack-depth reason each of those modules states.
         Act::Open { opener, path, mime } => openers::open(&opener, &path, &mime),
         Act::NoOpener { path, mime, why } => {
@@ -2149,7 +2149,7 @@ pub fn close() {
 pub fn key_route(ev: crate::pal::Event) -> bool {
     // FILEVIEW — the text viewer's arrows / wheel / paging, asked first; it consumes only while ITS
     // window holds focus, so a closed viewer changes nothing below.
-    if crate::video::dnd::key(ev) || crate::video::wm::scroll_wheel_ev(ev) || crate::video::fileview::key_route(ev) || crate::video::player::key_route(ev) || crate::video::textedit::key_route(ev) || crate::video::settings::key_route(ev) || crate::video::activity::key_route(ev) || crate::flightring::console_route(ev) || { #[cfg(feature = "uvc")] { crate::drivers::xhci::uvc::key_route(ev) } #[cfg(not(feature = "uvc"))] { false } } {
+    if crate::video::dnd::key(ev) || crate::video::wm::scroll_wheel_ev(ev) || crate::video::fileview::key_route(ev) || crate::video::textedit::key_route(ev) || crate::video::settings::key_route(ev) || crate::video::activity::key_route(ev) || crate::flightring::console_route(ev) || { #[cfg(feature = "uvc")] { crate::drivers::xhci::uvc::key_route(ev) } #[cfg(not(feature = "uvc"))] { false } } {
         return true;
     }
     #[cfg(feature = "facet")]
@@ -2378,7 +2378,7 @@ pub fn press_route(x: i32, y: i32) -> bool {
         return true;
     }
     // FILEVIEW — the text viewer's close box / raise, chained here for FACET's reason.
-    if crate::video::fileview::press_route(x, y) || crate::video::player::press_route(x, y) || crate::video::settings::press_route(x, y) {
+    if crate::video::fileview::press_route(x, y) || crate::video::settings::press_route(x, y) {
         return true;
     }
     // TEXTEDIT — the editor's close box / caret placement / raise.
@@ -3141,7 +3141,7 @@ pub fn service() {
         #[cfg(feature = "facet")]
         crate::video::facet::service();
         crate::video::fileview::service();
-        crate::video::player::service(); #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))] crate::video::vplay::register(); // STRIAUNITEDK (SR10259): `tests nleplan`, held to the root pass (vplay.rs tail)
+        crate::video::mediakeys::service(); // STRIACUT (SR10301): a latched media key, to the program that plays
     }
     {
         let _s = lr::stamp(lr::W_Q_SETTINGS);

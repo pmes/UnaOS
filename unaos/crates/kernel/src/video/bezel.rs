@@ -125,7 +125,7 @@ pub fn service() {
     let k = ARMED.swap(K_NONE, Ordering::AcqRel);
     let now = crate::arch::ms();
     if k == K_PLAY || k == K_PAUSE {
-        show(k, 0, "player", now);
+        show(k, 0, "media", now);
         return;
     }
     if k != K_NONE {
@@ -370,7 +370,7 @@ pub fn fixture() {
     );
 }
 
-/// PLAYER (B419): F8 toggled the open player; show what it landed on. Atomics only.
+/// STRIACUT (SR10301): F8 reached the media program (`mediakeys::service`); show what the press lands on. Atomics only.
 pub fn arm_transport(playing: bool) {
     arm(if playing { K_PLAY } else { K_PAUSE });
 }

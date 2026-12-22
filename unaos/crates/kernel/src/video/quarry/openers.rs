@@ -13,11 +13,9 @@
 //! | `fileview` | `video::fileview::request_open` (read-only text viewer) |
 //! | `textedit` | `video::textedit::request_open` when the user may edit the file, else the viewer |
 //! | `markdown` `json` | `video::fileview::request_open_styled` — the viewer with that renderer (QUARRY2) |
-//! | `play` | `drivers::hda::play::request_open` (x86 `UNAOS_HDA` + `UNAOS_HDATONE`) |
-//! | `player` | `video::player::request_open` — a video in the Player's picture window (x86 `UNAOS_VIDEO`, VIDEOPLAYER B434) |
 //! | `launch` | Quarry's `launch` — `arch::syscall::spawn_user_image_bg`, the seam `bg` takes |
 //! | `linux` | refused from the desktop: the Linux ABI runs a foreground session; the line names `linux <path>` |
-//! | `/a/PROGRAM.BIN` | launch that program, then hand it the file (below) — reached only for a REGISTRANT of the file's type (OPENERTRUST B447: `assoc::opener_for_in` refuses any other path a file's `una:preferred` names) |
+//! | `/a/PROGRAM.BIN` | launch that program, then hand it the file (below); film and sound open `/apps/STRIA.ELF` this way (STRIACUT SR10301) — reached only for a REGISTRANT of the file's type (OPENERTRUST B447: `assoc::opener_for_in` refuses any other path a file's `una:preferred` names) |
 //!
 //! On x86 the file path is delivered as one `BUS_VERB_NOTICE` frame in the spawned program's mailbox
 //! (`arch::syscall::bus_notice_to`, the same queue its `SYS_MRECV` drains), and the wire says so. aarch64 has no
@@ -33,8 +31,6 @@ pub fn available(id: &str) -> bool {
         "launch" | "fileview" | "textedit" => true,
         "markdown" | "json" => true, // QUARRY2 (B336): the text viewer, rendered (`fileview::request_open_styled`)
         "facet" => cfg!(feature = "facet"),
-        "play" => cfg!(all(target_arch = "x86_64", feature = "hda-tone")),
-        "player" => cfg!(all(target_arch = "x86_64", feature = "videoplayer")), // VIDEOPLAYER (B434): video in the Player (UNAOS_VIDEO)
         "linux" => cfg!(all(target_arch = "x86_64", feature = "linuxabi")),
         p if p.starts_with('/') => true,
         _ => false,
@@ -100,30 +96,6 @@ pub fn open(id: &str, path: &str, mime: &str) -> String {
             crate::video::fileview::request_open_styled(path, id);
             serial_println!("[quarry] open TEXT path={} type={} -> fileview render={} (latched for the render pass)", path, mime, id);
             alloc::format!("opening {}", leaf)
-        }
-        "play" => {
-            #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
-            {
-                crate::video::player::request_open(path); // PLAYER (B419): the window owns the play (was the headless `hda::play::request_open`)
-                serial_println!("[quarry] open PLAY path={} type={} -> player (latched for the render pass)", path, mime);
-            }
-            #[cfg(not(all(target_arch = "x86_64", feature = "hda-tone")))]
-            serial_println!("[quarry] open PLAY path={} -> no audio in this build (UNAOS_HDA+UNAOS_HDATONE arm it)", path);
-            alloc::format!("playing {}", leaf)
-        }
-        // VIDEOPLAYER (B434): video opens in the Player's picture window — latched like `play` (the job's I/O runs off the router).
-        "player" => {
-            #[cfg(all(target_arch = "x86_64", feature = "videoplayer"))]
-            {
-                crate::video::player::request_open(path);
-                serial_println!("[quarry] open VIDEO path={} type={} -> player (latched for the render pass)", path, mime);
-                alloc::format!("playing {}", leaf)
-            }
-            #[cfg(not(all(target_arch = "x86_64", feature = "videoplayer")))]
-            {
-                serial_println!("[quarry] open VIDEO path={} -> no video player in this build (UNAOS_VIDEO arms it)", path);
-                String::from("no video player in this build")
-            }
         }
         // FACET — LATCHED, not opened (click-router depth; see `facet::request_open`).
         "facet" => {
