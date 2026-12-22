@@ -5337,7 +5337,7 @@ fn own_card() -> Option<crate::fs::fat::BlockSource> {
         return Some(crate::fs::fat::BlockSource::Sdhc);
     }
     #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
-    if crate::drivers::block::tegra_sd_info().is_some() {
+    if crate::fs::fat::source_device(crate::fs::fat::BlockSource::SdMmc).is_some() {
         return Some(crate::fs::fat::BlockSource::SdMmc);
     }
     None
