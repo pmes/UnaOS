@@ -525,6 +525,7 @@ fn curve_dist(c: &Curve, p: Vec3) -> f64 {
         Curve::CylCyl(c) => c.dist(p),
         Curve::Conic(c) => c.dist(p),
         Curve::ConeCyl(c) => c.dist(p),
+        Curve::Torus(c) => c.dist(p),
         Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.dist(p),
         Curve::Nurbs(_) => f64::INFINITY,
     }
@@ -540,6 +541,7 @@ fn curve_param(c: &Curve, p: Vec3) -> f64 {
         Curve::CylCyl(c) => c.param(p),
         Curve::Conic(c) => c.param(p),
         Curve::ConeCyl(c) => c.param(p),
+        Curve::Torus(c) => c.param(p),
         Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.param(p),
         Curve::Nurbs(_) => 0.0,
     }
@@ -859,6 +861,10 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                             }
                             if apart() {
                                 break;
+                            }
+                            // CUT-TORUS (SR1720): the edge is known; the face it cuts is not built yet.
+                            if let Curve::Torus(_) = c {
+                                return Err(Refusal::NotClosedForm { a: sa.kind(), b: sb.kind() });
                             }
                             // CSINK-TIP (SR1625): a whole ring of a cone face (a countersink deeper than its plate).
                             let ring = |f: &Face, o: &Surface| ok(o) && whole_ring(f, &c, tol);

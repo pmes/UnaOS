@@ -127,6 +127,9 @@ fn nurbs(o: &mut Out, n: &NurbsCurve) -> Result<u64, Refusal> {
     )))
 }
 
+/// CUT-TORUS (SR1720): the sentence for a part with a cut across a rounding.
+const TORUS_EDGE: &str = "a cut across a rounded edge has an edge that cannot be written to STEP yet; send the shop an STL, or leave that rounding out";
+
 fn curve(o: &mut Out, c: &Curve, t0: f64, t1: f64, tol: Tol) -> Result<u64, Refusal> {
     match c {
         Curve::Line { o: p, dir } => {
@@ -162,6 +165,8 @@ fn curve(o: &mut Out, c: &Curve, t0: f64, t1: f64, tol: Tol) -> Result<u64, Refu
             let (a, b) = (surface(o, &a)?, surface(o, &b)?);
             Ok(o.add(&format!("INTERSECTION_CURVE({},#{n},(#{a},#{b}),.CURVE_3D.)", string(&crate::cross::taper_label(off)))))
         }
+        // CUT-TORUS (SR1720)
+        Curve::Torus(_) => Err(Refusal::Unwritable { what: TORUS_EDGE }),
         // CUT-CONE (SR1627): conic.rs's.
         Curve::Conic(c) => {
             let (n, off) = match crate::conic::carrier(c, t0, t1, tol) {

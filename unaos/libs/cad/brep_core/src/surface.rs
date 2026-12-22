@@ -13,6 +13,7 @@
 use crate::Refusal;
 use crate::conecyl;
 use crate::conic::ConeFlat;
+use crate::torcut::{self, Cutter};
 use crate::curve::{Curve, Frame};
 use crate::cylcyl::{CylCyl, MIN_WALL_RATIO, THIN_WALL};
 use geom_core::{
@@ -189,9 +190,10 @@ fn rank(k: SurfaceKind) -> u8 {
 /// (radius r0 + k v >= 0, where `distance` is exact), geom_core's cone is the double cone: a closed curve on the other
 /// nappe is dropped here (a plane past the apex is `Empty`; of a hyperbola the far branch), lines through the apex
 /// are kept whole. CUT-CONE (SR1627): every other flat's section of a cone, ellipse, parabola or hyperbola, is one curve kind
-/// (`Curve::Conic`, conic.rs), its parameter the angle about the cone's axis. A tangent contact, or a contact on the common axis beside circles, refuses
-/// `Undecided { a, b, why }`. Every other pair or configuration (a cylinder breaking out through another's side, equal radii crossing, non-coaxial pairs, a plane oblique to a
-/// torus) is `NotClosedForm` by name (VUG-BREP-SSI owed, marching).
+/// (`Curve::Conic`, conic.rs), its parameter the angle about the cone's axis. CUT-TORUS (SR1720): so is every other flat's, and a parallel
+/// round cut's, section of a torus (`Curve::Torus`, torcut.rs). A tangent contact, or a contact on the common axis beside circles, refuses
+/// `Undecided { a, b, why }`. Every other pair or configuration (a cylinder breaking out through another's side, equal radii crossing, a cylinder across a torus, other non-coaxial
+/// pairs) is `NotClosedForm` by name (VUG-BREP-SSI owed, marching).
 pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Refusal> {
     let (a, b) = if rank(a.kind()) <= rank(b.kind()) { (a, b) } else { (b, a) };
     let (ka, kb) = (a.kind(), b.kind());
@@ -227,6 +229,11 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
             lift(m, p, a, b)
         }
         (Surface::Plane { f: p }, Surface::Torus { f: t, major, minor }) => {
+            // CUT-TORUS (SR1720): any flat not square to the axis.
+            if p.z.cross(t.z).mag() > tol.ang {
+                let cs = torcut::sections(t, *major, *minor, Cutter::Flat(*p), tol)?;
+                return Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) });
+            }
             let tor = geom_core::Torus::new(t.o, t.z, *major, *minor)?;
             lift(plane_torus(&plane_of(p), &tor, tol).map_err(refuse)?, p, a, b)
         }
@@ -253,6 +260,11 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
         // CONE-CYL (SR1665): a cylinder and a cone that share no axis.
         (Surface::Cylinder { f: c, r }, Surface::Cone { f, r0, k }) if !one_axis(c, f, tol) => Ok(Intersection::Curves(conecyl::sections(c, *r, f, *r0, *k, tol)?)),
         (Surface::Cone { f, r0, k }, Surface::Cone { f: g, r0: s0, k: l }) if !one_axis(f, g, tol) => side_by_side(f, *r0, *k, g, *s0, *l, tol),
+        // CUT-TORUS (SR1720): a cylinder beside a torus's axis and parallel to it.
+        (Surface::Cylinder { f: c, r }, Surface::Torus { f: t, major, minor }) if c.z.cross(t.z).mag() <= tol.ang && !one_axis(c, t, tol) => {
+            let cs = torcut::sections(t, *major, *minor, Cutter::Round(*c, *r), tol)?;
+            Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
+        }
         // Every remaining pair has no plane: cylinder, cone, sphere, torus, two at a time, about one axis.
         _ => lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b),
     }

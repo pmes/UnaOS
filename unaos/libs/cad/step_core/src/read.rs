@@ -811,6 +811,7 @@ impl<'a> Rd<'a> {
             Curve::CylCyl(c) => c.range(pa, pz, closed, self.tol),
             Curve::Conic(c) => c.range(pa, pz, closed, self.tol),
             Curve::ConeCyl(c) => c.range(pa, pz, closed, self.tol),
+            Curve::Torus(c) => c.range(pa, pz, closed, self.tol),
             Curve::Nurbs(n) => {
                 let (lo, hi) = n.range();
                 if closed { (lo, hi) } else { (self.project(n, pa, false), self.project(n, pz, true)) }

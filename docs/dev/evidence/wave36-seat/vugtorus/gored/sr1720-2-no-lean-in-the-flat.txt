@@ -1,0 +1,12 @@
+unaos/libs/cad/brep_core/src/torcut.rs
+- Form::new(mj * h - d, mn * h, nz * mn)
++ Form::new(mj * h - d, mn * h, 0.0 * nz)
+
+red: it_moves_with_its_part, every_point_is_on_both_surfaces, a_face_reads_the_curve_as_it_is
+panicked at unaos/libs/cad/brep_core/tests/torcut.rs:302:17:
+assertion failed: on.iter().all(|s| s.distance(q) <= 1e-11 * (1.0 + q.mag()))
+panicked at unaos/libs/cad/brep_core/tests/torcut.rs:85:21:
+8.716654939735999e-2: TorusCut { g: Frame { o: Vec3 { x: 1.13970879152295, y: -4.132037716052901, z: -2.574359761890638 }, x: Vec3 { x: -0.8775841863178607, y: 0.46221212042023385, z: 0.12730259880084813 }, y: Vec3 { x: 0.46423099294046366,
+panicked at unaos/libs/cad/brep_core/tests/torcut.rs:146:21:
+assertion `left == right` failed: u -1.2788516291593557: TorusCut { g: Frame { o: Vec3 { x: 2.4210966250587895, y: -4.367955464973699, z: 0.2434259397339089 }, x: Vec3 { x: -0.23162263636702735, y: 0.2849298506420475, z: -0.930142964568075
+reverted

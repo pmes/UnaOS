@@ -97,6 +97,7 @@ fn planar_loop(b: &Brep, face: u32, lp: u32, c: Vec3, m: &mut Moments) -> Result
             Curve::CylCyl(_) | Curve::ConeCyl(_) => return Err(Refusal::Unsupported("a section of two round faces on a planar face")),
             // CUT-CONE (SR1627): its own pieces, below.
             Curve::Conic(_) => f64::INFINITY,
+            Curve::Torus(_) => f64::INFINITY, // CUT-TORUS (SR1720): the same
         };
         let mut piece = |p0: f64, p1: f64| {
             for (t, w) in nodes16(p0, p1) {
@@ -110,6 +111,10 @@ fn planar_loop(b: &Brep, face: u32, lp: u32, c: Vec3, m: &mut Moments) -> Result
             }
         };
         if let Curve::Conic(q) = &e.curve {
+            q.pieces(ta, tb).into_iter().for_each(|(p0, p1)| piece(p0, p1));
+            continue;
+        }
+        if let Curve::Torus(q) = &e.curve {
             q.pieces(ta, tb).into_iter().for_each(|(p0, p1)| piece(p0, p1));
             continue;
         }

@@ -39,13 +39,19 @@ fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
         Curve::CylCyl(c) => Some(c.speed()),
         Curve::Conic(c) => Some(c.speed(t0, t1)),
         Curve::ConeCyl(c) => Some(c.speed()),
+        Curve::Torus(c) => Some(c.speed(t0, t1)),
         Curve::Nurbs(_) => None,
     }
 }
 
-/// A conic's bound falls with the interval (its speed grows without end along the curve); every other curve's is one figure.
+/// A conic's bound falls with the interval (its speed grows without end along the curve), and a torus's (torcut.rs); every other curve's is
+/// one figure.
 fn tighter(c: &Curve, t0: f64, t1: f64, l: f64) -> f64 {
-    if let Curve::Conic(c) = c { c.speed(t0, t1) } else { l }
+    match c {
+        Curve::Conic(c) => c.speed(t0, t1),
+        Curve::Torus(c) => c.speed(t0, t1),
+        _ => l,
+    }
 }
 
 fn outside(bx: &Bx, p: Vec3) -> f64 {
