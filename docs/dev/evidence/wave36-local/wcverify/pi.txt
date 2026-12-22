@@ -37,3 +37,98 @@ no verdict, closed: 14 still open without: []
     1.55 [wc-d] verify win=2 surf=8x8 band=none scale=14x at (12,34) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=50->50 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
     1.56 [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=57->57 fact=0/0 desk=0->0 dact=0/0 stable=yes -> PASS
 [wedge1] dwell drains=33 spun=0 spin_max=0 note=65536 in_spin=0 tripwire=silent bound=1073741824 abandoned=0 mvbound=33554432 mvgiveup=0 mvskip=0 ywait=0 ydrain=0 scskip=0 rescued=0 grace=2097152 latched=false span=1448ms -> QUIET
+
+# 2cf53e3ca, ./arroyo kernel8-test 300 (QEMU raspi4b, card attached), whole wall 300.3 s, rc=1
+505: [panel-owner] panel-ownership-handover from=owner-fbcon-panel to=owner-gui-screen site=fbcon::detach
+506: [fbcon] panel-yield lines=0 gaveup=0 (console lines kept off the panel while a window was on it)
+1181: [surf] heap-hold check kept=1 whole=1 after=0 -> PASS
+1209: [wc-a] create win=1 asid=0x1 surf=288x288 stride=1152 scale=1x at (12,46) z=2
+1243: [wc-d] verify win=1 surf=288x288 band=none scale=1x at (12,46) panel=640x480 checked=82944 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=82944 occluded=0 occ=0/0 cksum=0x5d5eea128d5f8d71 first=none fills=2->2 fact=0/0 desk=29->29 dact=0/0 stable=yes -> PASS
+1296: [chrome-truth] defers=33 budget=32 exhausted=true (contested passes skipped before this verdict)
+1310: [chrome-truth] verdict wins=1 hits=2/5 title_grad=3 ceramic_pp=9 knurl_pp=10 paper_pp=8 paper_on=no panel=640x480 -> FAIL
+1440: [wc-d] verify win=1 surf=128x128 band=none scale=1x at (12,46) panel=640x480 checked=16384 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=16384 occluded=0 occ=0/0 cksum=0xfabe809492cf2325 first=none fills=4->4 fact=0/0 desk=38->38 dact=0/0 stable=yes -> PASS
+1453: [wc-d] verify win=2 surf=64x64 band=none scale=3x at (152,46) panel=640x480 checked=36864 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=36864 occluded=0 occ=0/0 cksum=0x591f6cbe80502325 first=none fills=5->5 fact=0/0 desk=38->38 dact=0/0 stable=yes -> PASS
+1484: [wc-d] verify win=3 surf=320x200 band=none scale=1x at (216,46) panel=640x480 checked=64000 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=64000 occluded=0 occ=0/0 cksum=0x978ab28d977d8325 first=none fills=9->9 fact=0/0 desk=38->39 dact=0/0 stable=yes -> PASS
+1513: [wc-d] verify win=1 surf=8x8 band=none scale=14x at (213,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=12544 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=17->17 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1515: [wc-d] verify win=2 surf=8x8 band=none scale=14x at (213,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=17->17 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1562: [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=27->27 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1564: [wc-d] verify win=2 surf=8x8 band=none scale=14x at (320,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=27->27 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1572: [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=30->30 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1580: [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=34->34 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1587: [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=37->37 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1597: [wc-d] verify win=1 surf=8x8 band=none scale=14x at (12,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=40->40 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1598: [wc-d] verify win=2 surf=8x8 band=none scale=14x at (136,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=40->40 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1619: [wc-d] verify win=1 surf=160x8 band=none scale=2x at (12,46) panel=640x480 checked=5120 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=5120 occluded=0 occ=2/2 cksum=0x022db71c54b1b325 first=none fills=46->46 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1621: [wc-d] verify win=2 surf=8x8 band=none scale=14x at (344,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=1/1 cksum=0x5dc2fff8468c6125 first=none fills=46->46 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1623: [wc-d] verify win=3 surf=8x8 band=none scale=14x at (468,46) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=none fills=46->46 fact=0/0 desk=39->39 dact=0/0 stable=yes -> PASS
+1644: [wc-d] verify win=2 surf=8x8 band=none scale=14x at (12,34) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=52->52 fact=0/0 desk=40->40 dact=1/0 stable=yes -> PASS
+1658: [wc-d] verify win=1 surf=8x8 band=none scale=14x at (160,154) panel=640x480 checked=12544 bad_cache=0 bad_ram=0 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=12544 occluded=0 occ=0/0 cksum=0x5dc2fff8468c6125 first=none fills=59->59 fact=0/0 desk=40->40 dact=0/0 stable=yes -> PASS
+5012: [vfs] tx what=list path=/memroom-g2 resolve_ms=9 list_ms=970 blocks=324 hits=0 gen=343
+  ❌ FORBID hit @ line 513: :: VERDICTS: before_deferred=24 moved=22 reworded=19 announced=0 tags=FRAMES,USBUNPUB,LBA32,EMMC2LBA,M6b,RTC,BOT-PARK,ERET-SCRUB,ERET-SCRUB,M6d,M6d,M6d -> FAIL ::
+  ❌ FORBID hit @ line 513: :: VERDICTS: before_deferred=24 moved=22 reworded=19 announced=0 tags=FRAMES,USBUNPUB,LBA32,EMMC2LBA,M6b,RTC,BOT-PARK,ERET-SCRUB,ERET-SCRUB,M6d,M6d,M6d -> FAIL ::
+  ❌ FORBID hit @ line 1296: [chrome-truth] defers=33 budget=32 exhausted=true (contested passes skipped before this verdict)
+  ❌ REQUIRE    K3-revoke:.*durable-first PASS
+  ❌ REQUIRE    K9-parity:.*discarded residue PASS
+  ❌ REQUIRE    K3-mount:.*byte-verified PASS
+  ❌ REQUIRE    K4-write:.*clean-tree PASS
+  ❌ REQUIRE    K8a-cow:.*PASS
+  ❌ REQUIRE    K8b-snap:.*PASS
+  ❌ REQUIRE    K8c-snapread:.*PASS
+  ❌ REQUIRE    K4-ready:.*prefix\) PASS
+  ❌ REQUIRE    IMG-SIG:.*residual closed\) PASS
+  ❌ REQUIRE    FATDIRS:.*delete_located\) PASS
+  ❌ REQUIRE    FATMOVE:.*keep-chain\) PASS
+  ❌ REQUIRE    K6-migrate:.*legacy PROGRAM_NAME stays\) PASS
+  ❌ REQUIRE    BANDY-CODEC:.*decode fail-closed.*PASS
+  ❌ REQUIRE    BANDY-CODEC2:.*decode fail-closed.*PASS
+  ❌ REQUIRE    BANDY-STAMP:.*gen-fenced PASS
+  ❌ REQUIRE    BANDY-RT:.*self-cleaned PASS
+  ❌ REQUIRE    BANDY-EQ:.*both legs at EL0 through the production paths PASS
+  ❌ REQUIRE    BANDY-WR:.*mv->cat\(new\) byte-exact.*PASS
+  ❌ REQUIRE    BANDY-EQ2:.*byte-same -EACCES.*PASS
+  ❌ REQUIRE    BANDY-ACL:.*foreign owner row intact.*PASS
+  ❌ REQUIRE    BANDY-GRANT:.*grant re-persisted durable.*PASS
+  ❌ REQUIRE    BGRUN-ST: spawn->exit->reap PASS
+  ❌ REQUIRE    BGRUN-ST: process table capacity = [1-9][0-9]* rows \(bg programs alive at once; EL0 slots=heap, R90\)
+  ❌ REQUIRE    BGRUN-ST: slot reclaim PASS
+  ❌ REQUIRE    BGRUN-ST: kill mid-run PASS \(pid=[0-9]+, killed — row reaped
+  ❌ REQUIRE    BGRUN-ST: persist\+kill PASS \(pid=[0-9]+,
+  ❌ REQUIRE    KILLBOUND: 5/5 rounds .*PASS
+  ❌ REQUIRE    \[chrome-truth\] verdict wins=[0-9]+ hits=[0-9]+/[0-9]+ .*-> PASS
+  ❌ REQUIRE    \[chrome-truth\] defers=[0-9]+ budget=[0-9]+ exhausted=false
+  ❌ REQUIRE    \[spinhunt\] SYS_EXIT asid=.* 2 sibling thread\(s\) left unjoined; orphan-reap armed
+  ❌ REQUIRE    \[spinhunt\] load orphan-window\(leader gone\)
+  ❌ REQUIRE    \[spinhunt\] load settled
+  ❌ REQUIRE    SPINHUNT: leader exited status=0 with 2 un-joined yield-polling workers .* drained to 0 live tasks PASS
+  ❌ REQUIRE    BGSPREAD: 3 bg launches over [0-9]+ online cores -> cores [0-9]+,[0-9]+,[0-9]+ el0min [0-9]+/[0-9]+,[0-9]+/[0-9]+,[0-9]+/[0-9]+ inmin=3 \(want == 3\) PASS
+  ❌ REQUIRE    :: TERMRING: transport ring slots=64 len=240 .* :: PASS ::
+  ❌ REQUIRE    :: STOR2-MV: .* :: PASS \[w=0x3f/0x3f\] ::
+  ❌ REQUIRE    :: LFNMV: sys_rename_long=-EINVAL shell_mv_long=ok alias_leak=false readback=ok \(aarch64: .* -> PASS ::
+  ❌ FORBID*    -> FAIL
+  ❌ FORBID*    FAIL ::
+  ❌ FORBID     \[chrome-truth\] defers=.*exhausted=true
+  ❌ MBENCH FAIL — 94/131 required witnesses, 16 forbidden hit(s), 8538 lines scanned, pending 1/1 matched, 31 unreachable FORBID(s) [full wall 300.3s]
+
+# the trace: order of the FAIL and the console's detach, in every saved capture with got=0xc0c0c0 (line numbers)
+== serialloss/logs/serial-pi.log
+192: :: M6g: no SD card on either base — no block device registered ::
+489: [wc-d] verify win=2 surf=64x64 band=none scale=3x at (152,46) panel=640x480 checked=36864 bad_cache=15425 bad_ram=15425 ram_indep=yes moved=0 sprite_px=0 nonzero=25068 occluded=0 occ=0/0 cksum=0x591f6cbe80502325 first=(241,152) got=0xc0c0c0 want=0x5a5a5a fills=3->3 fact=0/0 desk=0->0 dact=0/0 -> FAIL
+607: [wc-d] verify win=3 surf=8x8 band=none scale=14x at (468,46) panel=640x480 checked=12544 bad_cache=4550 bad_ram=4550 ram_indep=yes moved=0 sprite_px=0 nonzero=9007 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=(468,112) got=0xc0c0c0 want=0x20ff20 fills=41->41 fact=0/0 desk=0->0 dact=0/0 -> FAIL
+846: [panel-owner] panel-ownership-handover from=owner-fbcon-panel to=owner-gui-screen site=fbcon::detach
+854: :: SERWIT-2 tap fbcon: submitted=849 absorbed=815 staged=0 dropped=24 suppressed=10 torn=0 inflight=0 in_progress=0 ::
+== platform/m/serial-pi-p3.log
+192: :: M6g: no SD card on either base — no block device registered ::
+484: [wc-d] verify win=2 surf=64x64 band=none scale=3x at (152,46) panel=640x480 checked=36864 bad_cache=7745 bad_ram=7745 ram_indep=yes moved=0 sprite_px=0 nonzero=31546 occluded=0 occ=0/0 cksum=0x591f6cbe80502325 first=(241,192) got=0xc0c0c0 want=0x5a5a5a fills=3->3 fact=0/0 desk=0->0 dact=0/0 -> FAIL
+801: [panel-owner] panel-ownership-handover from=owner-fbcon-panel to=owner-gui-screen site=fbcon::detach
+806: :: SERWIT-2 tap fbcon: submitted=800 absorbed=794 staged=0 dropped=0 suppressed=6 torn=0 inflight=0 in_progress=0 ::
+== platform/pi-manual-gored.serial.log
+181: :: M6g: no SD card on either base — no block device registered ::
+482: [wc-d] verify win=2 surf=64x64 band=none scale=3x at (152,46) panel=640x480 checked=36864 bad_cache=12353 bad_ram=12353 ram_indep=yes moved=0 sprite_px=0 nonzero=28141 occluded=0 occ=0/0 cksum=0x591f6cbe80502325 first=(241,168) got=0xc0c0c0 want=0x5a5a5a fills=3->3 fact=0/0 desk=0->0 dact=0/0 -> FAIL
+600: [wc-d] verify win=3 surf=8x8 band=none scale=14x at (468,46) panel=640x480 checked=12544 bad_cache=2758 bad_ram=2758 ram_indep=yes moved=0 sprite_px=0 nonzero=10540 occluded=0 occ=0/0 cksum=0xed6f08a43c377d25 first=(468,128) got=0xc0c0c0 want=0x20ff20 fills=41->41 fact=0/0 desk=0->0 dact=0/0 -> FAIL
+838: [panel-owner] panel-ownership-handover from=owner-fbcon-panel to=owner-gui-screen site=fbcon::detach
+843: :: SERWIT-2 tap fbcon: submitted=837 absorbed=831 staged=0 dropped=0 suppressed=6 torn=0 inflight=0 in_progress=0 ::
+== wcverify/serial-pi.log
+190: :: M6g: no SD card on either base — no block device registered ::
+487: [wc-d] verify win=2 surf=64x64 band=none scale=3x at (152,46) panel=640x480 checked=36864 bad_cache=361 bad_ram=361 ram_indep=yes moved=0 sprite_px=0 edge=0 nonzero=36864 occluded=0 occ=0/0 cksum=0x591f6cbe80502325 first=(153,234) got=0xc0c0c0 want=0x5a5a5a fills=3->3 fact=0/0 desk=0->0 dact=0/0 -> FAIL
+802: [panel-owner] panel-ownership-handover from=owner-fbcon-panel to=owner-gui-screen site=fbcon::detach
+813: :: SERWIT-2 tap fbcon: submitted=808 absorbed=795 staged=0 dropped=0 suppressed=13 torn=0 inflight=0 in_progress=0 ::

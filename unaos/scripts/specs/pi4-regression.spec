@@ -593,7 +593,7 @@ FORBID \[wc-d\] verify .*cause=(source|table-busy|row-changed) reread=no -> RACE
 REQUIRE \[surf\] heap-hold check kept=1 whole=1 after=0 -> PASS
 # PANELYIELD (LEDGER SR10304): the console draws nothing straight on the panel while a window is open. `gaveup` counts the
 # first windows whose create stopped waiting for a line already being drawn.
-#   [fbcon] panel-yield lines=291 gaveup=0 (console lines kept off the panel while a window was on it)
+#   [fbcon] panel-yield lines=0 gaveup=0 (console lines kept off the panel while a window was on it)
 FORBID \[fbcon\] panel-yield lines=\d+ gaveup=[1-9]
 
 # --- 4a-band. CHROMEBAND (2026-08-25): chrome row fills are clipped to the band, like content.
