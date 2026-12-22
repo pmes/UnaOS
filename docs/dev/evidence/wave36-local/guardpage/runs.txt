@@ -110,7 +110,7 @@ Pi, ./arroyo kernel8-test 300: full wall, rc=1, 132 of 136 required, 18 forbidde
 :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 unguarded_now=0 unguarded_peak=0 min_headroom=12400 min_task=unafs-rebind of=16384 task=unafs-rebind -> PASS ::
 Missing: K3-mount, chrome-truth (2 rows), ROWKEEP. K3-mount and chrome-truth were red before the arming too (4083d7ea7 above). ROWKEEP is new here:
 :: ROWKEEP: bits=0x179f want=0x1fff rows=64 -> FAIL ::     bits 5, 6 and 11: the file moved to a directory and back, and what follows on it
-Not looked into: the bits came with exec-maskedbind's last commits (a6788ad19), and no lane of that branch at those commits was read.
+The fixture's own mistake, by exec-maskedbind's f2dbfe394 (it moved the file back under a long name), merged after this run; not run again here.
 
 virt, UNAOS_GICV3=1 UNAOS_VIRT_TICK=1 ./arroyo test-arm 120, rc=0, at the merge of exec-maskedbind d1d814372 with one temporary line,
 not committed: 25 s after the drop, a task on core 1 (EL2) waits for an interrupt with no room left on its stack.
