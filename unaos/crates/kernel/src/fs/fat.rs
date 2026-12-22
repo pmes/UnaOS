@@ -4481,6 +4481,20 @@ impl FatFs {
             return None;
         }
 
+        // FIXTURESAFE (SR10275): the record goes over the start of the file and nothing puts the old bytes back, so the
+        // permit is armed only for a file this system made. A read that failed is never taken for one.
+        let mut held = alloc::vec::Vec::new();
+        let read = self.read_at(first, de.size, 0, &mut held, permit::RESERVE_BYTES as usize);
+        if read.is_err() || !permit::is_ours(de.size, &held) {
+            serial_println!(
+                ":: SDHC4C: /{} on the SD card is not a log this system made ({}) — nothing is written to it ::",
+                NAME,
+                if read.is_err() { "it could not be read" } else { "no record of ours at its start, and not an unused reservation" }
+            );
+            permit::disarm(NAME, "the file is not one this system made");
+            return None;
+        }
+
         // --- walk the chain the file ALREADY has. `collect_chain` only READS the FAT. ---
         // The extent covers exactly the clusters `RESERVE_BYTES` needs, NOT the whole file: it is
         // the tightest closed set, and it agrees with the `size` the writer below passes to
@@ -4608,6 +4622,7 @@ impl FatFs {
         // 512` on the file is readable without tooling. `cy=` is the raw cycle counter — the only
         // clock this pass can be sure of — so two boots produce different bytes and a stale-file
         // read cannot be mistaken for a fresh write.
+        // It starts with `sdhc4c::RECORD_HEAD`: the next boot knows the file as ours by it.
         let body = alloc::format!(
             ":: SDHC4C-REC: unaos first-persistent-write cy={} cluster={} lba=[{}..{}) vol=0x{:08x} ::\n",
             crate::arch::now_cycles(),
