@@ -33,6 +33,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("w", "shell: hollow the body to a wall, opening the face under the cursor (a click re-picks): type the wall, Enter; Esc cancels"), // SHELL (SR1553)
     ("b", "hole: bore into the flat or round face under the cursor, at the nearest half millimetre, on a round face the nearest 5 degrees (a click re-picks): type the diameter or a thread (6.6 or M6), then a comma and the depth (none: through), Enter; Esc cancels"), // VUG-HOLE-FEATURE (SR1560)
     ("g", "grid: repeat the hole, pocket or boss under the cursor (a click re-picks): type how many and the spacing (4,20), for rows two more (4,20,3,15), Enter; Esc cancels"), // MODEL-KEYS (SR1649)
+    ("m", "thread: note a metric thread on the round shaft or hole under the cursor (a click re-picks): Enter takes the size offered, or type one (M8), a fine pitch behind an x (M8x1), a length behind a comma from the end you clicked (M8,20); nothing is cut; Esc cancels"), // THREAD-CALLOUT (SR1671)
     // VUGFACEPHOTO (SR506): a photo on graph paper opens as its measured sketch over the dimmed photo.
     ("i", "ask Vein for design intent on the photo's sketch (over the bus; the corner shows the request, then the proposals or the refusal)"), // VUGFACEINTENTSEND (SR514)
     ("Tab", "focus the next proposal; on the panel's fix card, the next choice"),

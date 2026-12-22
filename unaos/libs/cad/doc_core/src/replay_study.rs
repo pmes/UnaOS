@@ -61,6 +61,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     budget: *budget,
                     quarter: *quarter,
                     kind: crate::StudyKind::fea(*kind, *modes),
+                    threads: r.threads.iter().filter(|t| t.on == *of).map(|t| t.text.clone()).collect(),
                     supports: Vec::new(),
                     loads: Vec::new(),
                     entities: ids.names.clone(),
@@ -99,6 +100,28 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
         }
     }
     r.studies = outs.into_iter().filter(|(_, ok)| *ok).map(|(o, _)| o).collect();
+}
+
+/// THREAD-CALLOUT (SR1671): each `thread` on the FINAL body it names: the body live (else `Upstream`), its face word resolved by the study's
+/// road, [`crate::thread::place`]'s sentence when it does not go on that face, and no two on one stretch.
+pub(super) fn threads(r: &mut Replay, doc: &Doc, tol: Tol, ids: &Ids) {
+    for (i, s) in doc.stmts.iter().enumerate() {
+        let Stmt::Thread { id, on, face, thread } = s.plain() else { continue };
+        let put = |r: &Replay| -> Result<crate::thread::ThreadOut, Fault> {
+            let body = r.bodies.iter().find(|b| b.id == *on).ok_or_else(|| Fault::Upstream(on.clone()))?;
+            let rf = study_face(&body.brep, face, i, ids, tol)?;
+            let f = body.brep.resolve_face(&rf).map_err(|_| Fault::BadFaceWord { name: unbracket(face), what: "no one face" })?;
+            let t = crate::thread::place(id, on, &body.brep, f, thread, tol).map_err(Fault::Thread)?;
+            match r.threads.iter().find(|x| crate::thread::overlap(x, &t, tol)) {
+                Some(x) => Err(Fault::Thread(alloc::format!("{} is on that stretch of the face already ({}); change that one, or delete it", x.text, x.id))),
+                None => Ok(t),
+            }
+        };
+        match put(r) {
+            Ok(t) => r.threads.push(t),
+            Err(f) => fail(r, doc.line(i), id, f),
+        }
+    }
 }
 
 /// The body `of`'s opening statement as a [`StudySweep`], when it is a bare extrude / revolve that replays.
@@ -224,6 +247,7 @@ impl core::fmt::Display for Failure {
             }
             Fault::BadFaceWord { name, what } => write!(f, "BadFaceWord: the face word [{name}] does not read: {what}"),
             Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
+            Fault::Thread(w) => write!(f, "Thread: {w}"), // THREAD-CALLOUT (SR1671)
             Fault::Material(e) => write!(f, "Material: {e}"),
             Fault::Upstream(u) => write!(f, "Upstream: waits on {u}, which did not replay"),
             other => write!(f, "{:?}", other),

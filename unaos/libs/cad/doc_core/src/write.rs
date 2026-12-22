@@ -478,6 +478,23 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 Head::Csink { d, deg } => w.arr("csink", &[d, deg]),
             }
         }
+        // THREAD-CALLOUT (SR1671)
+        Stmt::Thread { id, on, face, thread } => {
+            w.head("thread", id);
+            w.w("on", on);
+            w.w("face", face);
+            w.w("std", thread.std);
+            if let Some(p) = thread.pitch {
+                w.f("pitch", p);
+            }
+            if let Some((l, at)) = &thread.length {
+                w.f("length", *l);
+                w.arr("at", at);
+            }
+            if let Some(c) = &thread.class {
+                w.w("class", c);
+            }
+        }
         Stmt::Mirror { id, of, plane_o, plane_n, join } => {
             w.head("mirror", id);
             w.w("of", of);

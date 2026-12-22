@@ -220,6 +220,7 @@ fn fault_name(f: &Fault) -> String {
         Fault::AmbiguousFace { name: n, .. } => format!("ambiguous-face({})", n),
         Fault::BadFaceWord { name: n, what } => format!("bad-face-word({}: {})", n, what),
         Fault::Hole(w) => format!("hole({w})"), // VUG-HOLE-FEATURE (SR1560)
+        Fault::Thread(w) => format!("thread({w})"), // THREAD-CALLOUT (SR1671)
     }
 }
 

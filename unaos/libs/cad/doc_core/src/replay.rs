@@ -114,6 +114,8 @@ pub enum Fault {
     BadFaceWord { name: String, what: &'static str },
     /// VUG-HOLE-FEATURE (SR1560): a hole that was not made, as a sentence.
     Hole(crate::hole::HoleFault),
+    /// THREAD-CALLOUT (SR1671): a thread that does not go on the face it names, as a sentence.
+    Thread(String),
 }
 
 /// VUGSTUDYLIFT (SR1387): one face an ambiguous face word names, as a fix card offers it: its word (outer brackets
@@ -162,6 +164,8 @@ pub struct Replay {
     /// order (like `program`: a study missing a support is not the design's test; each failing statement is in
     /// `failures` at its own line). What `solve_study` takes.
     pub studies: Vec<StudyOut>,
+    /// THREAD-CALLOUT (SR1671): every thread that goes on its face, in document order: what a face draws.
+    pub threads: Vec<crate::thread::ThreadOut>,
 }
 
 /// VUGSTUDY (SR1370): a support or load statement of a study: its id, its line and its face word as written (None for
@@ -202,6 +206,8 @@ pub struct StudyOut {
     pub quarter: Option<u32>,
     /// FEA-KINDS (SR1494): what the study computes (`kind=` / `modes=`; Static when absent).
     pub kind: fea_core::Kind,
+    /// THREAD-CALLOUT (SR1671): the threads the body carries, each as a drawing writes it: none is modelled ([`crate::thread::study_words`]).
+    pub threads: Vec<String>,
     /// Each support and load in document order with the statement it came from; every face named by its durable word.
     pub supports: Vec<(StudyItem, fea_core::Support)>,
     pub loads: Vec<(StudyItem, fea_core::Load)>,
@@ -534,6 +540,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
         }
     }
     r.bodies = bodies.into_iter().filter_map(|b| b.brep.ok().map(|brep| BodyOut { id: b.id, at: b.at, brep })).collect();
+    threads(&mut r, doc, bt, &ids); // THREAD-CALLOUT (SR1671): on the final bodies too, before the studies that speak of them
     studies(&mut r, doc, &by_id, &work, bt, &ids); // VUGSTUDY (SR1370): the studies on the final bodies
 
     // 4. The Make: the one machine, then each Op in order with the tool the previous Op left in the spindle.
@@ -1114,6 +1121,7 @@ impl core::fmt::Debug for Fault {
             Fault::Missed => f.write_str("Missed"),
             Fault::FullTurn { max } => write!(f, "FullTurn(max {})", max),
             Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
+            Fault::Thread(w) => write!(f, "Thread: {w}"), // THREAD-CALLOUT (SR1671)
             Fault::Material(e) => write!(f, "Material({:?})", e), // VUGSTUDY (SR1370)
             Fault::NoSuchFace { name, .. } => write!(f, "NoSuchFace({:?})", name),
             Fault::AmbiguousFace { name, .. } => write!(f, "AmbiguousFace({:?})", name),
@@ -1176,7 +1184,7 @@ fn swept(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
 // VUGSHELL (SR1551): the study half lives in replay_study.rs (a pure move under the file cap).
 #[path = "replay_study.rs"]
 mod study;
-use study::{studies, study_face};
+use study::{studies, study_face, threads};
 
 // EDIT-SIDE-BRANCH (SR1654): the body table and the steps that change a body live in replay_body.rs (moved under the file cap).
 #[path = "replay_body.rs"]

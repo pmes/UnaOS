@@ -125,3 +125,21 @@ fn frames_the_parts_in_full() {
         println!("{}", shot(&f, &cone.join("frames"), part, &format!("vugcone/parts/{part}.vug")));
     }
 }
+
+/// SR1671: a hex bolt with its thread noted, and a plate with a tapped hole, the tool open on it.
+#[test]
+#[ignore = "writes the committed frames"]
+fn frames_the_threads() {
+    let dir = evidence().join("../vugthread");
+    let text = std::fs::read_to_string(dir.join("parts/04-hex-bolt.vug")).expect("the part");
+    println!("{}", shot(&host(open_at(&text, (960, 640))), &dir.join("frames"), "04-hex-bolt", "vugthread/parts/04-hex-bolt.vug"));
+    let plate = std::fs::read_to_string(evidence().join("parts/plate-three-holes.vug")).expect("the part");
+    let plate: String = plate.lines().filter(|l| !l.starts_with("hole ")).map(|l| format!("{l}\n")).collect::<String>() + "hole h1 on=plate face=[extrude cap_end 0 0] at=[30 30] d=17.5 depth=thru\n";
+    let mut f = host(open_at(&plate, (960, 640)));
+    let (x, y) = f.pixel_of("[operand 1 [swept revolve h1.bore]]");
+    f.hover(x, y);
+    f.key("m");
+    shot(&f, &dir.join("frames"), "tool-open", "m on the hole's wall");
+    f.key("Return");
+    shot(&f, &dir.join("frames"), "tapped-hole", "... Enter");
+}

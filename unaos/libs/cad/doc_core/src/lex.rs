@@ -331,7 +331,7 @@ enum Kind {
     Scan,
     /// VUGDOCPARAM (SR1334)
     Param,
-    /// VUGSTUDY (SR1370): a `material`, a `study`, and a support or load (named by nothing).
+    /// VUGSTUDY (SR1370): a `material`, a `study`, and a support, a load or a thread (named by nothing).
     Material,
     Study,
     Analysis,
@@ -823,6 +823,16 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             }
             Stmt::Hole { id, on, face, hole }
         }
+        // THREAD-CALLOUT (SR1671): thread.rs's grammar.
+        "thread" => {
+            let id = need_id(tid, line, vcol)?;
+            let ov = f.req("on")?;
+            let on = st.body(&ov, "on", line)?;
+            let face = face_word(&f.req("face")?, "face", line, st)?;
+            let thread = thread_fields(&mut f)?;
+            f.done()?;
+            Stmt::Thread { id: st.declare(id, line, Kind::Analysis, None)?, on, face, thread }
+        }
         // VUGPATTERN (SR1351): the module doc's table.
         "pattern" => {
             let id = need_id(tid, line, vcol)?;
@@ -1222,7 +1232,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 35] = [
+const VERBS: [&str; 36] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
@@ -1230,6 +1240,7 @@ const VERBS: [&str; 35] = [
     "shell", // SHELL (SR1552)
     "hole", // VUG-HOLE-FEATURE (SR1560)
     "sweep", // SWEEP-PATH (SR1629)
+    "thread", // THREAD-CALLOUT (SR1671)
 ];
 
 /// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,
@@ -1309,7 +1320,7 @@ fn axes(v: &V, line: u32) -> Result<[bool; 3], Refusal> {
 // VUGCUT (SR1560): the constraint / Op statements and the machine library live in lex_ops.rs and lex_lib.rs (pure moves).
 #[path = "lex_ops.rs"]
 mod ops;
-use ops::{CONS_VERBS, constraint, hole_fields, op_stmt};
+use ops::{CONS_VERBS, constraint, hole_fields, op_stmt, thread_fields};
 #[path = "lex_lib.rs"]
 mod library;
 pub use library::HeldLib;

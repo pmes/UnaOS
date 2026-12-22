@@ -1,0 +1,34 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=9.237604307034 y=0
+point s1p2 sketch=s1 x=4.618802153517 y=8
+point s1p3 sketch=s1 x=-4.618802153517 y=8
+point s1p4 sketch=s1 x=-9.237604307034 y=0
+point s1p5 sketch=s1 x=-4.618802153517 y=-8
+point s1p6 sketch=s1 x=4.618802153517 y=-8
+line h0 sketch=s1 a=s1p1 b=s1p2
+line h1 sketch=s1 a=s1p2 b=s1p3
+line h2 sketch=s1 a=s1p3 b=s1p4
+line h3 sketch=s1 a=s1p4 b=s1p5
+line h4 sketch=s1 a=s1p5 b=s1p6
+line h5 sketch=s1 a=s1p6 b=s1p1
+extrude head sketch=s1 outer=h0 dir=[0 0 1] length=6.4
+sketch s2 o=[0 0 6.4] z=[0 0 1] x=[1 0 0]
+point s2p1 sketch=s2 x=0 y=0
+circle sh sketch=s2 centre=s2p1 r=5
+extrude shank sketch=s2 outer=sh dir=[0 0 1] length=40 as=join into=head
+sketch s3 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s3p1 sketch=s3 x=0 y=0
+point s3p2 sketch=s3 x=7.6 y=0
+point s3p3 sketch=s3 x=12 y=2.540341184434
+point s3p4 sketch=s3 x=12 y=50
+point s3p5 sketch=s3 x=0 y=50
+line q0 sketch=s3 a=s3p1 b=s3p2
+line q1 sketch=s3 a=s3p2 b=s3p3
+line q2 sketch=s3 a=s3p3 b=s3p4
+line q3 sketch=s3 a=s3p4 b=s3p5
+line q4 sketch=s3 a=s3p5 b=s3p1
+revolve crown sketch=s3 outer=q0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586 as=common into=head
+chamfer tip on=crown edges=[[edge [operand 1 [extrude cap_end 0 0]] [operand 1 [swept extrude sh]]]] d1=1 d2=1
+fillet neck on=tip edges=[[edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude sh]]]] r=0.4
+thread th1 on=head face=[operand 1 [swept extrude sh]] std=M10 length=26 at=[0 0 46.4] class=6g
