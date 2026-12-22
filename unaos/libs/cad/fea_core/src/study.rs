@@ -365,7 +365,7 @@ impl<'a> Study<'a> {
     }
 
     /// Each body's material and build orientation (one body: the study's own).
-    fn materials(&self) -> Vec<(&'a Material, Option<Mat3>)> {
+    pub(crate) fn materials(&self) -> Vec<(&'a Material, Option<Mat3>)> {
         match self.parts {
             None => vec![(self.material, self.build)],
             Some(p) => p.bodies.iter().map(|b| (b.material, b.build)).collect(),
@@ -373,7 +373,7 @@ impl<'a> Study<'a> {
     }
 
     /// The body element `e` is in (0 on one body).
-    fn body_of(&self, e: usize) -> usize {
+    pub(crate) fn body_of(&self, e: usize) -> usize {
         self.parts.map_or(0, |p| p.of[e] as usize)
     }
 

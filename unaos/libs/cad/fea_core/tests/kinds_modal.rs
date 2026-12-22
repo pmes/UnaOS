@@ -92,7 +92,8 @@ fn the_cantilever_in_published_units_against_beam_theory() {
     let m = bar(200.0, 10.0, 5.0);
     let r = modal(&cantilever(&m, &mat), 4);
     assert_eq!(r.free_count, 0);
-    assert!((r.density.value - RHO_S235).abs() <= 1e-12 * RHO_S235, "density {} t/mm³", r.density.value);
+    let rho = r.masses[0].density.value;
+    assert!((rho - RHO_S235).abs() <= 1e-12 * RHO_S235, "density {rho} t/mm³");
     let (f1, f2) = (eb(1.875104069, 200.0, 10.0), eb(4.694091133, 200.0, 10.0));
     for j in 0..2 {
         let e = (r.modes[j].hz - f1) / f1;

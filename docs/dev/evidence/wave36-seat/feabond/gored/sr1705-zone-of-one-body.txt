@@ -1,0 +1,25 @@
+RED
+unaos/libs/cad/fea_core/src/kinds/buckling.rs
+- let r = LOCAL_ZONE * thickness_of(s.mesh);
++ let r = LOCAL_ZONE * s.parts.map_or(thickness_of(s.mesh), |p| thickness_of(p.bodies[0].mesh));
+cargo test -p fea_core --test kinds_bonded_buckling
+
+test a_thin_plate_on_a_block_has_the_zone_of_the_part_they_make ... FAILED
+test what_a_buckling_of_glued_bodies_refuses ... ok
+test a_layered_column_buckles_at_eulers_load_of_its_transformed_section has been running for over 60 seconds
+test one_material_glued_is_one_body_and_one_body_is_the_plain_road has been running for over 60 seconds
+test the_yield_is_said_with_its_body_and_never_past_what_is_known has been running for over 60 seconds
+test one_material_glued_is_one_body_and_one_body_is_the_plain_road ... FAILED
+test a_layered_column_buckles_at_eulers_load_of_its_transformed_section ... ok
+test the_yield_is_said_with_its_body_and_never_past_what_is_known ... ok
+thread 'a_thin_plate_on_a_block_has_the_zone_of_the_part_they_make' (26293) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded_buckling.rs:149:9:
+assertion failed: x.share > 0.01 && y.share > 0.01 && rel(x.share, y.share) < 1e-6
+thread 'one_material_glued_is_one_body_and_one_body_is_the_plain_road' (26294) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded_buckling.rs:149:9:
+assertion failed: x.share > 0.01 && y.share > 0.01 && rel(x.share, y.share) < 1e-6
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 80.18s
+
+assertion failed: x.share > 0.01 && y.share > 0.01 && rel(x.share, y.share) < 1e-6
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- one_material_glued_is_one_body_and_one_body_is_the_plain_road stdout ----
+restored byte for byte

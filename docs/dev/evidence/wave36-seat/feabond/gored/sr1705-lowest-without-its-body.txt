@@ -1,0 +1,20 @@
+RED
+unaos/libs/cad/fea_core/src/bonded.rs
+- (low.map(|x| x.1), low.map(|x| x.0));
++ (low.map(|x| x.1), low.map(|_| 0));
+cargo test -p fea_core --test kinds_bonded_buckling
+
+test the_yield_is_said_with_its_body_and_never_past_what_is_known ... FAILED
+test what_a_buckling_of_glued_bodies_refuses ... ok
+test a_thin_plate_on_a_block_has_the_zone_of_the_part_they_make ... ok
+test a_layered_column_buckles_at_eulers_load_of_its_transformed_section ... ok
+test one_material_glued_is_one_body_and_one_body_is_the_plain_road ... ok
+thread 'the_yield_is_said_with_its_body_and_never_past_what_is_known' (598) panicked at unaos/libs/cad/fea_core/tests/kinds_bonded_buckling.rs:102:9:
+assertion `left == right` failed
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.72s
+
+assertion `left == right` failed
+  left: (Some(0), Some(22.98330810069324))
+ right: (Some(1), Some(22.98330810069324))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+restored byte for byte
