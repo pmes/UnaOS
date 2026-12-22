@@ -372,7 +372,7 @@ fn results(
         let g = |n: usize| s.bodies[i].nodes[n] as usize;
         let di = &d.body(i).value;
         let u: Vec<f64> = (0..v.nodes.len()).flat_map(|n| [sv.u[3 * g(n)], sv.u[3 * g(n) + 1], sv.u[3 * g(n) + 2]]).collect();
-        let r = result::field(&v, &u, di, &th[i], gauss, result::FOLDED, s.tol)?;
+        let r = result::field(&v, &u, di, &th[i], gauss, s.tol)?;
         let suspect = result::suspect_of(&v, &|n| fr.singular_suspect(g(n)));
         // ½ u_eᵀ K_e u_e: the body's own share of the strain energy.
         let mut energy = 0.0f64;

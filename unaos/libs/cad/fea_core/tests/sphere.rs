@@ -162,5 +162,9 @@ fn a_pressed_ball_end_puts_its_shaft_at_minus_p() {
     let szz = mid.iter().map(|&i| r.nodal_stress[i][2]).sum::<f64>() / mid.len() as f64;
     println!("pressed pin: {} DOF; mean sigma_zz over {} mid-shaft nodes {szz:.3} MPa against {:.1}", 3 * m.nodes.len(), mid.len(), -P);
     assert!((szz / -P - 1.0).abs() < PIN_SHAFT, "{szz}");
+    // SR1657: the highest stress is one the elements hold. Old: 692.5 MPa, read on the shaft at a mid node where an element's
+    // map all but vanishes (det J 0.0112 of its mean).
+    println!("highest: {:.3} MPa at a node, {:.3} at a Gauss point", r.worst.von_mises, r.peak_gauss.1);
+    assert!(r.worst.von_mises < 1.25 * r.peak_gauss.1, "{}", r.worst.von_mises);
 }
 const PIN_SHAFT: f64 = 0.02;

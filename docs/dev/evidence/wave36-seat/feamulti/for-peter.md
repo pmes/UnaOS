@@ -68,7 +68,13 @@ A tight fit is taken to grip: nothing slides while it is pressed. The screen say
 could slide beside its own.
 
 One older fault came to light. On a glued or pressed round face, one bad spot in the mesh could show a stress nearly nine times too high.
-The sleeve's shaft first read 676 MPa; it is 79. That is put right for parts studied together.
+The sleeve's shaft first read 676 MPa; it is 79. That was put right for parts studied together first.
+
+**One part alone had it too, and it is now put right.** I checked 250 studies of one part. In five of them the highest stress
+was one bad spot: a pin with a ball end read 692 MPa where it carries 115, and a round boss on a plate read 249 where it
+carries 97. A safety figure taken from those would have been far too low. The error could also hide: for one part it made the
+rough mesh and the fine mesh look closer than they were (3.5 % apart, truly 9.3 %). The shafts, the keyed shaft and the
+enclosures shown in earlier pictures had their highest stress right, and those figures stand.
 
 **What it does not do yet**
 - Friction. The screen says how hard a fit presses, not whether it will hold a twist or a push.
