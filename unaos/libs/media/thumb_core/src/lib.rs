@@ -76,7 +76,7 @@ pub struct Caps {
     pub windows: u32,
     /// One window's length in milliseconds.
     pub window_ms: u32,
-    /// JPEG-DCT-SCALE (SR1490): a JPEG is decoded at 1/2, 1/4 or 1/8 (pixel_core `decode_scaled`), so its caps are its
+    /// JPEG-DCT-SCALE (SR1490): a JPEG is decoded at 1/2, 1/4 or 1/8 (pixel_core `decode_draft`), so its caps are its
     /// own: the file at most, the coefficients the decoder may hold (a progressive file keeps them all), and the
     /// SCALED output's pixels at most (the pixel cap judged on what is made, not on the file's size).
     pub jpeg_file: u64,

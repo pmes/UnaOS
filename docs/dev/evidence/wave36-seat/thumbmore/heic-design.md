@@ -28,7 +28,7 @@ One tile is 32 to 39 ms. A grid of 48 such photos: about 0.2 s by their small pi
 ## What to build
 
 1. **type_core: rows for `.heic`, `.heif` and `.avif`.** Without them the file has no kind and nothing asks for a picture. The kernel reads this table too, so this is three rows in a file the wall measures.
-2. **demux_core: the boxes from a source.** `parse_heif_at(&dyn ReadAt)` reads `ftyp` and `meta` (a few KB at the front) and `data_at` one item's bytes, over the reader the MP4 road has. The slice version becomes its call. For the photo above: about 5 KB of boxes and 7 KB of picture, not 705.
+2. **demux_core: the boxes from a source.** `parse_heif_at(&dyn ReadAt)` reads `ftyp` and `meta` (a few KB at the front) and `data_at` one item's bytes, over the reader the MP4 road has. The slice version becomes its call. For the photo above that would be the boxes (a few KB) and 7 KB of picture, not 705 KB.
 3. **thumb_core: a third road in picture.rs**, beside the JPEG's and the RAW's:
    - the item that refers to the primary by `thmb`, if it covers the box and has the photo's shape within 2 %: the test SR1609 uses for a JPEG's own small picture, turned by the PRIMARY's `irot`;
    - else the primary, tile by tile: each is decoded, averaged down by a whole factor and put in its place, so one tile (1 MB) and the small canvas are held, never the 48 MB one. `clap` and `irot` are applied to the small canvas.

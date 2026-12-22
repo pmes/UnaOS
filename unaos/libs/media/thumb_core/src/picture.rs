@@ -6,9 +6,9 @@
 //! its body is read (a 60000 x 60000 PNG header costs its head). Then the file whole, through the counted door, pixel_core's
 //! first-frame decode (an animation's first picture: the Quarry rule, `decode_first_frame`), and [`crate::scale`].
 //! The cancel flag is read between every stage; a decode that has started runs to its end, bounded by the pixel cap.
-//! A JPEG (JPEG-DCT-SCALE SR1490) takes its own road: pixel_core's `decode_scaled` at the box's fitted size, so a
+//! A JPEG (JPEG-DCT-SCALE SR1490) takes its own road: pixel_core's `decode_draft` at the box's fitted size, so a
 //! photo far over the pixel cap still gets its picture; its caps are [`Caps::jpeg_file`], [`Caps::coef_bytes`] and
-//! [`Caps::jpeg_out_pixels`] (a progressive file keeps every coefficient: one over the cap is words only).
+//! [`Caps::jpeg_out_pixels`] (a progressive file that needs its AC coefficients keeps every one: over the cap it is words only).
 //! A camera RAW (THUMB-RAW-PREVIEW SR1610) shows the preview the camera wrote into it: its head and that preview's bytes
 //! are read, never the raw. It is developed (as before, within the picture caps) only when it has no preview, or one
 //! that does not decode, is smaller than the box asks, or has another shape than the picture.
@@ -100,7 +100,8 @@ fn picture(src: &Arc<Counted>, len: u64, caps: &Caps, host: &mut dyn Host) -> Re
     }
     host.hold(jpeg_hold(len, f.width, f.height, caps));
     let bytes = rest(src, 0, head, len)?;
-    let img = pixel_core::jpeg::decode_scaled(&bytes, cover(f.width, f.height, caps), limits(caps)).map_err(why)?.image;
+    // THUMB-DC-ONLY (SR1646): averaged down again below, so the draft will do.
+    let img = pixel_core::jpeg::decode_draft(&bytes, cover(f.width, f.height, caps), limits(caps)).map_err(why)?.image;
     drop(bytes);
     if src.cancelled() {
         return Err(Why::Cancelled);
