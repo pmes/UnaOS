@@ -19,6 +19,8 @@ preference decision (LAWS §Handler manifest)"). Nothing below decides a prefere
 - **A folder of files** (SETTINGSFILES B407, R98): `<home>/settings/<domain>` — `display`, `login`, `desktop`,
   `sound`, `trackpad`, `general`, and one per program; `prefs_core::files::domain_of` is the rule. A write rewrites
   only its domain's file; a file the user deletes resets that domain at the next service read (prefs.rs header).
+  The service pass runs from the desktop's pass, or from the store's own (`prefs::tick`) when none has run for 3 s: an image
+  without Quarry reads and saves its settings too.
 - **One clamp, one fulfiller** (PREFSKERNEL B345). `prefs::set` validates through `prefs_core::schema::check`
   (clamped values answered `clamped=true`); `prefs::bus_fulfil` (prefs.rs:848) is a thin call into
   `prefs_core::wire::fulfil` — one body for the kernel, the host and the reference tree. A load clamps out-of-range

@@ -1,0 +1,54 @@
+READSIDE12 (LEDGER SR10256, round 12) - PREFSLATE-RUN and BLKBUSYFX-LATELEG
+
+LATE12: UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_QEMU_FULL=1 ./arroyo test 300, once, at c1bf3bf91 (dirty=0).
+completion=complete complete_line=3614 wall=301.4 rc=1 log_sha256=dc405b7f4773acf6c12def7edc65e9ac24bdc1bb197a5c0b3b568afcacf79360
+
+The prefs lines (serial line numbers; the root binds at 3001, after the desktop):
+777: [prefs] /settings unreadable (NoSuchVolume): its saves are held
+778: [prefs] the settings could not be read: every save is held until they are (asked again, paced)
+781: [prefs] kept fixlate.late (settings/fixlate is not read yet)
+782: [prefs] set fixlate.late=1 ok=1
+3001: [vfs] root mount / = fat boot volume source=global rw=yes ::
+3680: [task] terminate id=80 name=zeolite-resolver cause=exit freed_kb=0 windows=0
+3681: [prefs] re-read /settings -> readable
+3702: [prefs] kept saved settings/general keys=6
+3706: [prefs] saved settings/fixlate keys=1 by=the program fixlate
+3708: [prefs] kept saved settings/fixlate keys=1
+3719: [prefs] kept saved settings/display keys=2
+3741: [prefs] save of settings/fixlate held: another person's session is open
+3742: [prefs] kept fixlate.late (not the open session's settings: saved at its person's next load)
+3749: [prefs] saved settings/fixlate keys=1 by=the program fixlate
+3751: [prefs] kept saved settings/fixlate keys=1
+3755: [prefs] refused path=/settings/fixlate line=2 why=not a string, integer, float or bool (dates are outside the subset)
+3756: [prefs] re-read settings/fixlate -> refused: its saves are held; fix or delete it
+3757: [prefs] kept settings/fixlate dropped keys=1: the file is damaged
+3760: [prefs] damaged settings/fixlate changed: asked again
+3761: [prefs] re-read settings/fixlate -> read
+3763: [prefs] settings/fixlate absent -> defaults (deleted by the user) keys=1
+3765: :: PREFSLATE: late=1 saved=1 cross=refused,kept,saved damage=held,dropped,lifted cleaned=1 -> PASS ::
+
+"[prefs] service from=own-pass" is not in this capture: Quarry's pass kept the stamp fresh. The own pass has not run.
+The re-read waited behind zeolite-resolver (3680, its exit, is the line before 3681): it is a task on worker_cpu(0), the CPU
+that demo held.
+
+tests blkbusy, with a cell per leg:
+3134: [blkbusy-fx] cpus asked=4 dispatching=[1, 3, 4] (the others ran nothing for 3 s)
+3136: [blkbusy] park first who=91 waited_ms=302
+3146: [blkbusy] refuse who=95 site=claim waited_ms=50 why=bound suppressed=0
+3184: :: BLKBUSY-FX: A=ok(errno=-11 prefs=busy run_read=busy run_write=busy loan=true) R=ok(res=40960 waited_ms=302 scope=true) W=ok(res=4096 waited_ms=303 swaps=1) K=ok(res=-11 old_kept=true) P=ok(res=-11 publish_at=3 old_kept=true) X1=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=true old_kept=true) X2=ok(parked=true reaped=true vol_lock=true(0ms) slot_named=false unwound=false old_kept=true) -> PASS ::
+3185: :: BLKBUSY: waits=6 max_ms=303 refused=0 forced=2 killed=1 released=2 declined=0 leaked=0 -> PASS ::
+
+The trace of LATE11's R=FAIL and W=FAIL (r11 capture, b94a65884):
+  c2, every [schedx86] load line from 2101 to 2948: c2=100%*(zeolite-resolver), sw=15984 in all of them (no context switch),
+  q rising 0 -> 3. 2953: [task] terminate id=53 name=zeolite-resolver cause=exit. 2983: [blkbusy] refuse who=65 (leg K).
+  2984: [blkbusy] park first who=65: the boot's first scope that parked and closed is K's, so R's contender never parked.
+  zeolite-resolver is spawned by spawn_user_in_space (syscall.rs zeolite_launcher): ring 3 with interrupts masked, so the timer
+  cannot take the CPU from it. busy_park sleeps by sleep_ticks(1) and asks again: no wake from the holder exists to be missed.
+  In LATE12 the same demo held c2 again (sw=16780 from 3068 to 3674) and the fixture's CPU ask names it (3134).
+
+Spec replay: MBENCH FAIL, 19/31 required, 86 forbidden hits. FAIL here and not in LATE11 (which had no Quarry): BOOTLIST, DHCPRENEW,
+DOCKPINS, NOTIFY, OPENERS, TRASHTOAST, UNDOKEYS, UNDOMOVE. Each is FAIL in at least one other capture on this machine (quarryprincipal,
+platform, aetherfaces, or this branch's rounds 5 and 7); their causes were not traced.
+
+Type-checks, rc=0: x86 plain, x86 metal, the PREFSLATE set, aarch64 with and without witness, the Pi set
+(baremetal,skip_xhci,witness,desktop_firmware,login) and tegra,witness,login. The Pi set was rc=101 before 3d1b1b077.
