@@ -1,6 +1,6 @@
 # FIXTURESAFE (SR10275): census of test fixtures that destroy files
 
-88 rows: fixtures that delete, overwrite or reset something by a fixed name. 80 are fixed and 8 are left, each with its reason.
+93 rows: fixtures that delete, overwrite or reset something by a fixed name. 85 are fixed and 8 are left, each with its reason.
 
 ## How it was read
 
@@ -20,10 +20,10 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 | TRASH | fs/trash.rs:371 | emptied the Trash three times; unlinked TRASHFX.TXT | home | own folder TRASHFX holds a Trash of its own |
 | TRASHRM | fs/trash.rs:312 | emptied the Trash; unlinked QRMFX.TXT, MRMFX.TXT, NOWFX.TXT | home | own folder RMFX; planted-file leg |
 | UNAFSTIME | fs/unafstime.rs:113 | unlinked TIMEFX.TXT | home | own folder TIMEFX |
-| TRASHTOAST | tests.rs:4679 | deleted the TrashToastTest tree | home | own folder |
-| TRASHTOAST empty leg | tests.rs:5492 | emptied the Trash | home | own folder TTEMPTY; purges only its own three items |
+| TRASHTOAST | tests.rs:4698 | deleted the TrashToastTest tree | home | own folder |
+| TRASHTOAST empty leg | tests.rs:5511 | emptied the Trash | home | own folder TTEMPTY; purges only its own three items |
 | QUARRYOPS | video/quarry/ops.rs:1030 | deleted the QOPSTMP tree; sent a delete of the home, expecting a refusal | home | own folder; the home refusal is asked of the guard |
-| UNPLUG | tests.rs:1902 | unlinked UNPLUG.TMP; wrote into it; left NEW.TMP | card under test | own folder UNPLUGFX |
+| UNPLUG | tests.rs:1921 | unlinked UNPLUG.TMP; wrote into it; left NEW.TMP | card under test | own folder UNPLUGFX |
 | FATREPLACE and movewin | fs/fat/replace.rs:1861 | put_file, unlink and bent entries at 9 root names; unlinked DST.TXT and SRC.TXT in folders it had not made | boot FAT (`/` or `/boot`) | SKIP when any name exists. Its fault legs cut writes on the volume under test, and every image line carries it: it writes only its own names |
 | SELFBUILD1 | arch/x86_64/linuxabi/selfbuild.rs:88 | unlinked and wrote hello.lnx, hellop.lnx | home | own folder SELFBLD1 |
 | SELFBUILD2 | arch/x86_64/linuxabi/selfbuild2.rs:112 | wrote over kat2.tmp | home | own folder SELFBLD2 |
@@ -50,10 +50,10 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 | UNAFSX86-T | fs/unafs.rs:2742 | wrote over and unlinked unafsx86.tst | `/home` | SKIP name-exists |
 | UNAFSLOCK write leg | fs/unafs.rs:4365 | wrote into and unlinked unafslock.tmp | `/var` | SKIP name-exists |
 | VFS2-fat | fs/vfs.rs:2449 | unlinked VFS2TST.TXT | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP name-exists |
-| VFS2-native | fs/vfs.rs:2534 | unlinked vfs2ntv.txt | native root | SKIP name-exists |
-| RMDIR-UNAFS | fs/vfs.rs:2899 | emptied and removed RMDIRW | native root | SKIP folder-exists |
+| VFS2-native | fs/vfs.rs:2538 | unlinked vfs2ntv.txt | native root | SKIP name-exists |
+| RMDIR-UNAFS | fs/vfs.rs:2903 | emptied and removed RMDIRW | native root | SKIP folder-exists |
 | TSTE layout.mv | shell.rs:4268 | unlinked LAYMV1/2/3.TMP | `/boot`, `/apps` | SKIP name-exists |
-| LFNMV | shell.rs:8586 | unlinked every LONGNA* file and three more names | `/boot` | in /BOOTTEST; SKIP name-exists; LONGNA* names stay |
+| LFNMV | shell.rs:8593 | unlinked every LONGNA* file and three more names | `/boot` | in /BOOTTEST; SKIP name-exists; LONGNA* names stay |
 | TSTE vfsroute.touch | shell.rs:4628 | removed VFSR1.TXT | `/` | SKIP name-exists |
 | TSTE vfsroute.refuse | shell.rs:3674 | sent a remove_dir to VFSROUTE.DIR | `/` | SKIP, naming what the check answered |
 | TSTE shell.relics | shell.rs:3374 | wrote over, moved over and removed RELIC1-3.TXT; unlinked XVOL.TXT | `/` and one more volume | SKIP name-exists |
@@ -66,50 +66,55 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 | PANICSCREEN | video/panicscreen.rs:552 | wrote over and unlinked panic.probe | `/var/log` | exclusive create |
 | QUARRYLIVE | video/quarry/livedir.rs:345 | deleted the QLIVETMP tree | home | own folder |
 | FILEOPEN | video/quarry/live.rs:4410 | unlinked FILEOPEN.TXT | `/` and home | exclusive creates |
-| FILEVERSIONS face | tests.rs:3199 | wrote over and deleted VersionsFace.txt and its versions | home | a taken name answers skip |
+| FILEVERSIONS face | tests.rs:3218 | wrote over and deleted VersionsFace.txt and its versions | home | a taken name answers skip |
 | TEXTEDIT | video/textedit.rs:607 | saved over and unlinked TEXTEDIT.TMP | first writable volume | a taken name is passed over |
 | WINDOW2 fixed20m | window2.rs:152 | wrote over and unlinked window2-fixed20m.lnx | home | a taken name answers skip |
 | HWTAB2 report probe | video/settings.rs:5022 | saved over a hardware report | home | a taken name answers skip |
-| DIRNS (aarch64) | arch/aarch64/syscall.rs:24971 | unlinked DIRNS.TXT and the DIRNSD tree | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP name-exists |
+| DIRNS (aarch64) | arch/aarch64/syscall.rs:25010 | unlinked DIRNS.TXT and the DIRNSD tree | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP name-exists |
 | DIRNS (x86) | arch/x86_64/syscall.rs:24162 | unlinked the DIRNSD tree | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP name-exists |
 | UNAFSGROW leg 2 | fs/unafsgrow.rs:35 | unlinked unafsgrow.img, wrote it, left it | `/var/tmp` | a taken name runs the leg in RAM |
 | UNINSTALL | install/uninstall.rs:298 | uninstalled an app named uninstfx | `/apps` | SKIP name-exists |
-| UNDOMOVE | tests.rs:2177 | deleted the UndoMoveTest tree | home | SKIP folder-exists |
-| UNDOKEYS | tests.rs:4777 | deleted the UndoKeysTest tree | home | SKIP folder-exists |
+| UNDOMOVE | tests.rs:2196 | deleted the UndoMoveTest tree | home | SKIP folder-exists |
+| UNDOKEYS | tests.rs:4796 | deleted the UndoKeysTest tree | home | SKIP folder-exists |
 | QUARRYIO | video/quarry/columns.rs:748 | deleted the QIOTMP tree | home | SKIP folder-exists |
 | QUARRY2 disk leg | video/quarry/columns.rs:1187 | wrote over and unlinked Q2NOTE.MD | home | a taken name skips the leg |
 | DRAGDROP | video/quarry/dragdrop.rs:398 | deleted the DragDropTest tree | home | SKIP folder-exists |
 | DRAGDROP2 | video/quarry/dragdrop.rs:613 | deleted the DragDrop2Test tree | home | SKIP folder-exists |
-| FATGROW | fs/fat.rs:4943 | emptied and removed FGROWDIR | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP folder-exists |
-| FAT-LFN, FAT-LFN-DEL, FAT-LFN-MV | fs/fat.rs:6043 | emptied and removed LFNTEST | boot FAT (`/` or `/boot`) | own folder with a marker: the LFNTEST it leaves is taken back by the next boot; any other LFNTEST SKIPs |
+| FATGROW | fs/fat.rs:4958 | emptied and removed FGROWDIR | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP folder-exists |
+| FAT-LFN, FAT-LFN-DEL, FAT-LFN-MV | fs/fat.rs:6058 | emptied and removed LFNTEST | boot FAT (`/` or `/boot`) | own folder with a marker: the LFNTEST it leaves is taken back by the next boot; any other LFNTEST SKIPs |
 | ABIMAGE | install/abimage.rs:497 | dropped a pending staged kernel (STAGE, NEW, SIDECAR, SHUTDOWN) | ESP | SKIP name-exists |
-| KELFSTAGE | tests.rs:2489 | dropped a pending staged kernel | ESP | SKIP name-exists |
+| KELFSTAGE | tests.rs:2508 | dropped a pending staged kernel | ESP | SKIP name-exists |
 | HCRON round-trip | fs/holocron.rs:1555 | wrote over and unlinked HCRNTEST.DAT | boot FAT (`/` or `/boot`) `/HCRON` | SKIP name-exists |
-| STORM fat writer (`storm n fat`) | shell.rs:6841 | wrote over and deleted STORMW.TMP | USB stick | SKIP name-exists |
-| SETTINGSMAP font leg | tests.rs:6394 | left an unset preference stored | preferences | an unset key goes back to unset |
+| STORM fat writer (`storm n fat`) | shell.rs:6842 | wrote over and deleted STORMW.TMP | USB stick | SKIP name-exists |
+| SETTINGSMAP font leg | tests.rs:6413 | left an unset preference stored | preferences | an unset key goes back to unset |
 | PREFSCLIENT | prefs_client.rs:453 | left an unset idle minutes stored | preferences | an unset key goes back to unset |
 | PREFCHANGED | prefchanged_fx.rs:56 | left an unset idle minutes stored | preferences | an unset key goes back to unset |
 | Ring-3 boot battery (aarch64) | arch/aarch64/syscall.rs:16356 | deleted or wrote over about 40 fixed .BIN and .TXT names and FDSUB, FDR0, FMSUB, FMDIR in the root at every boot; grew GROW.BIN | boot FAT (`/` or `/boot`) | own folder /BOOTTEST with a marker (`fs/battery.rs`): its names are looked up there. A folder without the marker SKIPs every leg |
-| K2-metal (aarch64, `k2_leave`) | arch/aarch64/syscall.rs:20269 | creates and deletes K2PRIV.BIN | boot FAT (`/` or `/boot`) | the one leg that must act in the root (it tests the boot rebuild of root names across a power cut): runs only with `tests-at-boot`, else SKIP acts-at-fat-root; a K2PRIV.BIN its program does not own SKIPs |
+| K2-metal (aarch64, `k2_leave`) | arch/aarch64/syscall.rs:20308 | creates and deletes K2PRIV.BIN | boot FAT (`/` or `/boot`) | the one leg that must act in the root (it tests the boot rebuild of root names across a power cut): runs only with `tests-at-boot`, else SKIP acts-at-fat-root; a K2PRIV.BIN its program does not own SKIPs |
 | PLAYER | video/player.rs:835 | wrote over and unlinked PLAYERFX.WAV | home or `/` | player.rs is a guarded file and is unchanged; `tests::call` SKIPs when the name exists, and removes it after a run |
 | NLE and its size leg | video/player.rs:2026 | wrote over 26 fixed .MP4, .MKV and .EDL names and left them | home or `/` | as PLAYER: `tests::call` holds the 26 names; the gate compares the table with player.rs |
-| UNDOMOVE Trash leg | tests.rs:2177 | deleted any Trash item with a matching name | home | acts only on Trash names that were not there before |
+| UNDOMOVE Trash leg | tests.rs:2196 | deleted any Trash item with a matching name | home | acts only on Trash names that were not there before |
 | Ring-3 file chain (x86, `tests ladder`) | arch/x86_64/syscall.rs:30661 | deletes FRESH, DELME, DEFER, GROW, STOR1-3, WRFOR and S9G.BIN | boot FAT (`/` or `/boot`) | own folder /BOOTTEST with a marker, as the aarch64 battery |
 | SETTINGSFILES | prefs.rs:1022 | removed settings/sftest | preferences | SKIP name-exists |
 | PREFSCAP | prefs.rs:1175 | removed settings/pcaptest | preferences | SKIP name-exists |
+| install engine fixture | install/partition.rs:1017 | partitions and formats a scratch disk at boot | a second disk | takes a `census::TestLane`, which only a `tests-at-boot` build can make (SR10303) |
+| SD reader self-test (x86) | drivers/sdhc.rs:3148 | wrote and restored a blank scratch sector of the seated card at every boot | SD card, raw | writes only in a `tests-at-boot` build; else the read-only DRYRUN line (SR10303) |
+| Typed `tests cardladder` (aarch64) | arch/aarch64/syscall.rs:16370 | the boot battery, typed on a running machine | boot FAT | only the legs whose files are in /BOOTTEST; none that writes the UnaFS volume, drops snapshots or sets the clock; SKIPs while rows 6-8 belong to programs |
+| SDHC4C boot record (x86, every image) | fs/fat.rs:4415 | wrote 512 bytes over the start of any /UNALOG.BIN of 64 KiB or more in one run, at every boot, no restore | SD card FAT | written only when the file starts with our own record, or is an unused 64 KiB reservation (one fill byte, 0x00 or 0xAA); else one serial line and no write |
+| `storm <n> fat`, raw leg (Pi, typed) | shell.rs:6842 | rewrote the second-last sector of a stick whose FAT does not mount, up to 300 times, and restored it from RAM | USB stick, raw | only when that sector is all zero; else a plain line and no write |
 
 ## Left
 
 | Fixture | file:line | What it destroys | Volume | Why it is left |
 |---|---|---|---|---|
+| USB bring-up write test | drivers/xhci/mod.rs:13398 | rewrites one sector near the end of a stick with no table and no FAT in sector 0, then restores it from RAM | USB stick, raw | on every image, at stick bring-up; xhci/mod.rs is a guarded file. The change is written out for its owner. HAZARD: QUEUE USBWBLANK |
 | PREFS-FIXTURE | prefs.rs:910 | writes over the `general` preferences file, then restores the saved bytes | preferences | on every image line, run only by the `tests` verb; restores from RAM, so a cut between loses the person's file. HAZARD: QUEUE PREFSFIXTURESTORE |
 | PREFS-UNSET | prefs.rs:1985 | writes over or removes preference domain files, then restores the saved bytes | preferences | as PREFS-FIXTURE. HAZARD |
 | PREFS-UNSET-BUS | prefs.rs:2187 | as above | preferences | as PREFS-FIXTURE. HAZARD |
 | PREFS-UNSET machine and road legs | prefs.rs:2413 | as above, session and machine files | preferences | as PREFS-FIXTURE. HAZARD |
-| AUTOLOCK preference legs | tests.rs:5012 | deletes the lock preferences domain, then restores its bytes; two sibling legs store an unset key | preferences | runs only in a session holding the fixture credential; restores from RAM like PREFS-FIXTURE, so a cut between loses the person's lock settings. HAZARD: QUEUE PREFSFIXTURESTORE |
-| home-acl, epoch, ident | arch/aarch64/syscall.rs:24850 | opens a fixed name with create, then deletes it | boot FAT (`/` or `/boot`) | safe-by-reason: compiled only under `loginst`, the QEMU login image, which no person's card gets |
+| AUTOLOCK preference legs | tests.rs:5031 | deletes the lock preferences domain, then restores its bytes; two sibling legs store an unset key | preferences | runs only in a session holding the fixture credential; restores from RAM like PREFS-FIXTURE, so a cut between loses the person's lock settings. HAZARD: QUEUE PREFSFIXTURESTORE |
+| home-acl, epoch, ident | arch/aarch64/syscall.rs:24889 | opens a fixed name with create, then deletes it | boot FAT (`/` or `/boot`) | safe-by-reason: compiled only under `loginst`, the QEMU login image, which no person's card gets |
 | login chain (12 fixtures) | fs/users.rs:1332 | creates, changes and removes accounts in the users store | users store | safe-by-reason: compiled only under `loginst`, the QEMU login image, which no person's card gets |
-| install engine fixture | install/partition.rs:1224 | partitions and formats a scratch disk | a second disk | needs the `installdemo` knob. On x86 it also needs `tests-at-boot`; on aarch64 it does not. HAZARD: QUEUE INSTALLDEMOARM |
 
 ## Read and harmless
 
