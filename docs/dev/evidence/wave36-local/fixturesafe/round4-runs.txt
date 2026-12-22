@@ -1,0 +1,145 @@
+FIXTURESAFE (SR10275), round 4: runs at kernel commit 23c3c7f02, 2026-12-21, QEMU only.
+
+== 1. Pi, battery_row put back on the TTBR0 register (the red run); an unmarked /BOOTTEST with a zero-length OWNER.TAG planted ==
+
+:: BATTERY: folder=/BOOTTEST reclaimed=yes files=3/3 -> open ::
+:: BATTERY-DOTDOT: folder=/BOOTTEST dotdot=Some(0) want=Some(0) -> PASS ::
+:: BATTERY-SCOPE: kernel-task ttbr0-asid=1 row=1 battery=yes -> FAIL ::
+[chrome-truth] defer wins=1 hits=2/5 budget=32 (chrome read back contested — the console glyph route is not installed until `[wc-x] console-window` and fbcon still paints the PANEL from every core; retrying every composite, and the budget's exhaustion LATCHES the FAIL)
+[chrome-truth] verdict wins=1 hits=2/5 title_grad=3 ceramic_pp=9 knurl_pp=10 paper_pp=8 paper_on=no panel=640x480 -> FAIL
+:: BATTERY: folder=/BOOTTEST removed=yes ::
+
+files on the FAT, before against after:
+  gone:    e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./BOOTTEST/OWNER.TAG
+
+== 2. Pi at the commit, a leftover /BOOTTEST with the marker, FRESH.BIN and SUB/DEEP.TXT planted ==
+
+:: BATTERY: folder=/BOOTTEST reclaimed=yes files=3/3 -> open ::
+:: BATTERY-DOTDOT: folder=/BOOTTEST dotdot=Some(0) want=Some(0) -> PASS ::
+:: BATTERY-SCOPE: kernel-task ttbr0-asid=1 row=0 battery=no -> PASS ::
+[chrome-truth] defer wins=1 hits=2/5 budget=32 (chrome read back contested — the console glyph route is not installed until `[wc-x] console-window` and fbcon still paints the PANEL from every core; retrying every composite, and the budget's exhaustion LATCHES the FAIL)
+[chrome-truth] verdict wins=1 hits=2/5 title_grad=3 ceramic_pp=9 knurl_pp=10 paper_pp=8 paper_on=no panel=640x480 -> FAIL
+:: BATTERY: folder=/BOOTTEST removed=yes ::
+
+files on the FAT, before against after:
+  gone:    96582e846d140fc267fcc0b9d3b9c5f118b9778a358ca99bddd1fe631e381faf  ./BOOTTEST/OWNER.TAG
+  gone:    99e85d8da4e7cb2d97cce87a6ae0485af021a0f417ab21ffe95f7fb34bf38f5e  ./BOOTTEST/FRESH.BIN
+  gone:    d021b9049fd63afa8cd7e39b152659e5c841817a01e689512fc5b9c4f330a780  ./BOOTTEST/SUB/DEEP.TXT
+
+== 3. Pi at the commit, a person's /BOOTTEST (MYNOTES.TXT, SUB/MORE.TXT, no marker) planted ==
+
+:: BATTERY: -> SKIP reason=folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test) ::
+:: U9: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: U10: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: U10-create: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: U10-delete: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: U11: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: U11-defer: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: U11-reuse: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: U11-reap: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: U6-grants: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: BATTERY-SCOPE: -> SKIP reason=no-battery-program-ran ::
+:: K1-atr: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: K1-persist: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: K1-corrupt: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: K2-liveenf: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+[chrome-truth] defer wins=1 hits=2/5 budget=32 (chrome read back contested — the console glyph route is not installed until `[wc-x] console-window` and fbcon still paints the PANEL from every core; retrying every composite, and the budget's exhaustion LATCHES 
+[chrome-truth] verdict wins=1 hits=2/5 title_grad=3 ceramic_pp=9 knurl_pp=10 paper_pp=8 paper_on=no panel=640x480 -> FAIL
+:: K3-revoke: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: K5-lockspan: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: K9-parity: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: FATDIRS: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: FATMOVE: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: CLOCK3-fat: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: K6-migrate: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: VFS2-fat: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: BANDY-STAMP: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: BANDY-GRANT: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: BANDY-RT: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: DIRNS: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: STOR2-MV: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+:: LFNMV: -> SKIP reason=no-battery-folder (folder-exists path=/BOOTTEST (no OWNER.TAG of this test in it) (yours, or left by a stopped run: remove it to run this test)) ::
+
+files on the FAT, before against after:
+  none
+sha256 of the two planted files after the boot:
+4f31ab56e984c94cf3758e72e58864770ea0c8deeaf97bed77347fc953e7cc66  ./BOOTTEST/MYNOTES.TXT
+2396099c6c084fa4b9beac9f0d52cf3be9cf8d47040ef127883d532b5790cd74  ./BOOTTEST/SUB/MORE.TXT
+
+== 4. x86 default lane (`UNAOS_QEMU_FULL=1 ./arroyo test 300`), then a second boot of the same stick image with the same QEMU line ==
+
+boot 1:
+:: FAT-LFN: created=Screenshot 2026-09-22 at 17.31.02.png slots=3 alias=SCREEN~1.PNG readback=ok alias_readback=ok checksum=ok torn_k=2 orphans_ignored=ok -> PASS ::
+:: FAT-LFN-DEL: deleted=Deleted - this run crosses a sector boundary on purpose.txt alias=DELETE~1.TXT slots=5 sectors=2 clusters=2 pred=scan tombstoned=6/6 readback=gone alias_gone=ok orphans=0 -> PASS ::
+:: FAT-LFN-MV: renamed=Rename me - long to longer.txt => Renamed - a longer long name that needs more slots.txt slots=3=>5 moved=yes readback=ok old_gone=yes chain=kept old_tombstoned=4/4 | in_place=In place A.txt => In place Bb.txt kept_slot=yes | to_83=In pl
+  ❌ MBENCH FAIL — 18/31 required witnesses, 9 forbidden hit(s), 2752 lines scanned [mode unknown: no run sidecar]
+boot 2:
+:: FAT-LFN: created=Screenshot 2026-09-22 at 17.31.02.png slots=3 alias=SCREEN~1.PNG readback=ok alias_readback=ok checksum=ok torn_k=2 orphans_ignored=ok -> PASS ::
+:: FAT-LFN-DEL: deleted=Deleted - this run crosses a sector boundary on purpose.txt alias=DELETE~1.TXT slots=5 sectors=2 clusters=2 pred=scan tombstoned=6/6 readback=gone alias_gone=ok orphans=0 -> PASS ::
+:: FAT-LFN-MV: renamed=Rename me - long to longer.txt => Renamed - a longer long name that needs more slots.txt slots=3=>5 moved=yes readback=ok old_gone=yes chain=kept old_tombstoned=4/4 | in_place=In place A.txt => In place Bb.txt kept_slot=yes | to_83=In pl
+  ❌ MBENCH FAIL — 18/31 required witnesses, 10 forbidden hit(s), 2756 lines scanned [mode unknown: no run sidecar]
+The spec scored 18 of 31 before this branch too (r2 reference). /LFNTEST was on the stick between the boots, with its marker.
+fsck.vfat -n on the partition after each boot: no error. File rungs of `tests ladder` did not run here: :: U9x: storage bound expired (5000 ms) — no block device, file-lifecycle battery skipped cleanly (device-less control path) ::
+
+== 5. x86 login lane (the RUN-BY line of x86-login.spec), once ==
+
+  ❌ REQUIRE    :: DIRNS: abs=ok nested=ok ocreat=ok escape=refused collapse=ok acl=n/a\(SO35\) .* -> PASS ::
+  ❌ MBENCH FAIL — 40/66 required witnesses, 144 forbidden hit(s), 4999 lines scanned [mode unknown: no run sidecar]
+No `:: DIRNS:`, U9x or battery line: the lane does not build `irqstorage`, and the ladder had no disk. So run 6 was added.
+
+== 6. x86, `UNAOS_WITNESS=1 UNAOS_IRQSTORAGE=1 ./arroyo esp-x86`, the default lane's QEMU line, `tests ladder` typed ==
+
+Five files with the battery's names and a text of their own were put in the stick's root: FRESH, DELME, DEFER, GROW, STOR1 .BIN.
+
+:: BATTERY: folder=/BOOTTEST reclaimed=no files=5/5 -> open ::
+:: BATTERY-DOTDOT: folder=/BOOTTEST dotdot=Some(0) want=Some(0) -> PASS ::
+:: S3: synchronous write-through — SYS_WRITE persisted to FAT in-syscall (disk held the write pre-drain: true, no deferred flush: true), close-discards-dirty residual retired -> PASS ::
+:: U9x: real File writes — open-RW+seek+write+readback OK, RO-write/wrong-kind/revoked-cap all -EACCES, staged write FLUSHED to FAT (on-disk sector changed + size unchanged) -> PASS ::
+:: S4: grow/create/delete SYNCHRONOUS in-syscall via the storage service task — U10 op-queue drained NOTHING (deferred-replay causal-fidelity gap closed) -> PASS ::
+:: U10: file growth — open-RW+grow-write+readback OK, original cluster intact, RO-write -EACCES, staged grow FLUSHED to FAT (on-disk size grew + appended data present + FAT copies consistent) -> PASS ::
+:: U10c: file create — O_CREAT|RW+write+readback+idempotent-reopen OK, CREATED on FAT (on-disk entry present + content + exactly one dir entry, no duplicate) -> PASS ::
+:: U10d: file delete — create+write+unlink OK, sibling read -EACCES, re-open -ENOENT, DELETED on FAT (dir gone + chain freed in all FAT copies + cluster re-allocatable) -> PASS ::
+:: U11x: open-file lifecycle — open+read/close/double-close(-EBADF)/use-after-close(-EACCES)/reopen+read OK, gen-tagged file-id rejects a stale sibling to a reused slot -> PASS ::
+:: CFU FAIL — wrap=-14 below=-14 above=-14 inwin_ok=false rd0=false wr0=true (want -14,-14,-14,true,true,true) ::
+:: CFU2-WGATE: kernel->user write validated against LIVE leaf W — RO+X page (U3 ELF shape, the VUG/PULSE bypass) REFUSED -EFAULT, RW page ACCEPTED, RW->RO straddle REFUSED while its in-page head is accepted, RO page still readable -> PASS ::
+:: S5: cross-process read serves LIVE shared backing — a created-file sibling holds NO private snapshot (empty wstage) yet its read SOURCE returns a peer's POST-OPEN overwrite (P2); torn-copy (residual 3) closed by construction, open-vs-unlink (residual 4) re-checked; read/write serialize through th
+:: DIRNS: abs=ok nested=ok ocreat=ok escape=refused collapse=ok acl=n/a(SO35) (setup=true size=20 root_alias=false esc=0->1 cleaned=true) -> PASS ::
+:: U11m2: cross-process unlink-defers-free — open-across-rows + read-after-unlink OK, delete op HELD past unlink, released at last CLOSE and at TEARDOWN, re-create -EBUSY while pending, DELETED on FAT (gone + chain freed all copies + re-allocatable + name re-creatable) -> PASS ::
+:: U6gx: UnaFS owner/grants — non-owner open -EACCES, owner grant admits R|W (content crossed), non-owner grant -EACCES, grantee unlink -EACCES (delete owner-only), revoke re-denies, owner unlink defers while grantee holds + re-create -EBUSY, ownership dies at last close -> PASS ::
+:: STOR1-NAME: created-name entries (stor1-name) — create+write, CLOSE the only descriptor, and the name is STILL THERE: re-open OK, bytes byte-exact, O_CREAT idempotent (not a fresh mint), and SYS_UNLINK still takes it away (-ENOENT after) :: PASS [w=0x3f/0x3f] ::
+:: STOR1-MV: rename (stor1-mv) — a created file MOVES: rename OK, old name -ENOENT, new name byte-exact; -EEXIST on a live target leaves the source untouched; an OPEN source is renamed and its vacated name is then -ENOENT (STOR-2); owner-only (a foreign row renaming an owned file is -EACCES, its own
+:: STOR2-MV: rename-while-open (stor2-mv) — SYS_RENAME of an OPEN file returns 0, the old name is -ENOENT while the descriptor lives, writes through the old handle land in the renamed file, the vacated name re-creates as a different file, the renamed file reads back A||B after close; a release in fl
+:: LFNMV: SKIPPED — no /boot mount on this boot (x86_64) ::
+:: BUSX86-WR: the BANDY-2 write side on x86 (stor1-wr) — write->cat byte-exact and the DIRECT syscall sees the same file; mv->cat(new) byte-exact + cat(old) -ENOENT; rm->cat -ENOENT; write/rm/mv of a FOREIGN-owned file all -EACCES and the denials left it there, still foreign, with no stolen name; an
+:: BUSX86-EQ: ring-3 midden (busx86-midden) — denied via the bus == denied via the DIRECT syscall, byte-same errno; permitted via one == permitted via the other: legs=9 same=9 diff=0 [ls-own:ok/ok ls-other:ok/ok ls-none:-ENOENT/-ENOENT cat-own:ok/ok cat-other:-EACCES/-EACCES cat-none:-ENOENT/-ENOENT
+:: BANDY-CODEC: native v1 wire frozen (request+reply goldens, typed ls/cat/cp payloads, error-reply = errno-no-body), decode fail-closed (body ceiling 4096 B) PASS [w=0x3f] ::
+:: BANDY-CODEC2: write-side wire frozen (write/rm/mv request goldens, typed write [name_len][name][content] payload, empty + at-ceiling content, decode fail-closed) PASS [w=0x3f] ::
+:: BANDY-ATTR: attribute verbs on the wire (set/get/list/query/stat request goldens 11..=15, typed bodies, fail-closed) -> PASS [w=0x3f] ::
+:: BUSX86-STAMP: SYS_MSEND/SYS_MRECV on x86 — kernel-written principal (caller-supplied REJECTED -EINVAL), replies stamped RESERVED-KERNEL kind=4, errno-in-status-no-body, mailbox bounded per-row depth=16 fail-closed, gen-fenced, identity=(row,SLOT_GEN) :: PASS [w=0x3f/0x3f] ::
+:: BATTERY: folder=/BOOTTEST removed=yes ::
+:: LADDER: chain_done=true ::
+:: TESTS: ran=1 pass=16 fail=1 failed=[ladder] skipped=[] ::
+:: SNTP: link=e1000 synced=1 offset_ms=7000 -> PASS ::
+
+files on the stick, before against after:
+  gone:    48ba4d8862b9a6c303f395eda751265e081b057cb3c4564bb9bf6205bc77366f  ./UNAOS.LOG
+  changed or new: 3f645c2f426b0c667bc152b3f22637d5cd643cd73b18aa3e3594a78ff0645f4b  ./UNAOS.LOG
+
+== 7. The UnaFS-root lane (test-zenbook): base 7b3ecf991 against this branch at b8d9cd7d8 (round 2) ==
+
+base:
+[03:50:17Z] :: PLAYWAV: path=/home/una/TEST.WAV reason=stalled written=9600 played=0 sink=hda -> FAIL ::
+[03:51:13Z] :: CFU FAIL — wrap=-14 below=-14 above=-14 inwin_ok=false rd0=false wr0=true (want -14,-14,-14,true,true,true) ::
+[03:52:18Z] :: NLE: frames=0 seeks=0 runup=0 agree=0/0 counter=frame-ord mix=0 kat=0/2 colour=0/1 env=skip(no-sink) xfades=0 swaps=0 standin=0 export=FAIL keys=ok drag=FAIL -> FAIL ::
+[03:52:29Z] :: NLE: frames=0 seeks=0 runup=0 agree=0/0 counter=frame-ord mix=0 kat=0/2 colour=0/1 env=skip(no-sink) xfades=0 swaps=0 standin=0 export=FAIL keys=ok drag=ok -> FAIL ::
+[03:52:51Z] :: QUARRYIO: paints=9 io_in_paint=0 io_in_service=15 holds_max=2 cols_in_io=2 pending=0 -> FAIL :: dir=/home/una/QIOTMP passes=2 pending_at_open=5 typed=5 io_other=6 relist_rows=201 relist_held_us=35203 off_lock=ok paint_defer=ok stale=dropped nav_rows=201 nav_held_us=27144 nav_off_lock=ok nav_deferred=ok nav_paint_d
+[03:53:37Z] :: WINDOW2: bytes=67108864 image_limit=67108864 alloc48m=ok fixed20m=fail(load: load range is not free RAM on this machine (would overlay the kernel or its heap)) lld_pie=skip(lld-not-staged) kdf_ring3=ok -> FAIL ::
+[03:53:41Z] :: PLAYER: open=ok transport=ok seek=bad method=table volume=split close_stops=0 coded=ogg:table,opus:table,adts:table -> FAIL ::
+branch:
+[01:11:28Z] :: PLAYWAV: path=/home/una/PLAYFX/TEST.WAV reason=stalled written=9600 played=0 sink=hda -> FAIL ::
+[01:12:22Z] :: CFU FAIL — wrap=-14 below=-14 above=-14 inwin_ok=false rd0=false wr0=true (want -14,-14,-14,true,true,true) ::
+[01:13:25Z] :: NLE: frames=0 seeks=0 runup=0 agree=0/0 counter=frame-ord mix=0 kat=0/2 colour=0/1 env=skip(no-sink) xfades=0 swaps=0 standin=0 export=FAIL keys=ok drag=ok -> FAIL ::
+[01:13:35Z] :: NLE: frames=0 seeks=0 runup=0 agree=0/0 counter=frame-ord mix=0 kat=0/2 colour=0/1 env=skip(no-sink) xfades=0 swaps=0 standin=0 export=FAIL keys=ok drag=ok -> FAIL ::
+[01:13:55Z] :: QUARRYIO: paints=9 io_in_paint=0 io_in_service=7 holds_max=1 cols_in_io=0 pending=0 -> FAIL :: dir=/home/una/QIOTMP passes=2 pending_at_open=5 typed=0 io_other=4 relist_rows=201 relist_held_us=10789 off_lock=ok paint_defer=ok stale=dropped nav_rows=201 nav_held_us=10665 nav_off_lock=ok nav_deferred=ok nav_paint_de
+[01:14:39Z] :: WINDOW2: bytes=67108864 image_limit=67108864 alloc48m=ok fixed20m=fail(load: load range is not free RAM on this machine (would overlay the kernel or its heap)) lld_pie=skip(lld-not-staged) kdf_ring3=ok -> FAIL ::
+[01:14:43Z] :: PLAYER: open=ok transport=ok seek=bad method=table volume=split close_stops=1 coded=ogg:table,opus:table,adts:table -> FAIL ::
