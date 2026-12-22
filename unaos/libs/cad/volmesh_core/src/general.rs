@@ -207,6 +207,12 @@ fn estimate(b: &Brep, f: &Field3, lo: Vec3, hi: Vec3, tol: Tol) -> u64 {
 /// The interior points (module doc step 3), in the octree's depth-first order. Positions are integers in units of
 /// 2^-DEPTH of the root cube's side, converted by ONE formula, so a leaf's centre and a smaller leaf's corner at the same
 /// place are the same point bit for bit (and deduplicated on the integers).
+///
+/// VOLMESH-OCTREE-BOX (LEDGER SR1577): the root is the CUBE of the body's longest side, most of it empty for a long part. A
+/// cell whose low corner is past the solid's own box (`surface::solid_hi`) on an axis is dropped whole. EXACT: every point
+/// that cell or any cell under it can offer has integer coordinates at or over the low corner's, `at` is monotone in them
+/// (one product by a positive unit, one sum), so each lies past the box, outside the solid, and `point_in_solid` would have
+/// refused it; the points kept, and their order, are the same bits. The low side needs no test: no cell starts under it.
 fn interior(b: &Brep, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usize, octree: Octree, tol: Tol) -> Result<Vec<Vec3>, Refusal> {
     const DEPTH: u32 = 40;
     let side = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z);
@@ -214,7 +220,12 @@ fn interior(b: &Brep, f: &Field3, grid: &BallGrid, lo: Vec3, hi: Vec3, cap: usiz
     let at = |k: [u64; 3]| lo + Vec3::new(k[0] as f64 * unit, k[1] as f64 * unit, k[2] as f64 * unit);
     let mut leaves: Vec<([u64; 3], u64)> = Vec::new();
     let mut stack: Vec<([u64; 3], u64)> = vec![([0, 0, 0], 1u64 << DEPTH)];
+    let top = surface::solid_hi(b, tol);
     while let Some((o, s)) = stack.pop() {
+        let low = at(o);
+        if low.x > top.x || low.y > top.y || low.z > top.z {
+            continue;
+        }
         let c = at([o[0] + s / 2, o[1] + s / 2, o[2] + s / 2]);
         let len = s as f64 * unit;
         let h = match octree {

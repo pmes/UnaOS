@@ -1,0 +1,2 @@
+ENCL cure false: 69461 T10, 9 rounds, peeled 4 for inversion 0, relaxed 0, untangled 14; peak 50.260 MPa at (77.699, 3.691, 22.803), gap 77.10 %
+ENCL cure true: 69897 T10, 8 rounds, peeled 5 for inversion 1, relaxed 0, untangled 19; peak 20.569 MPa at (76.467, 2.383, 28.633), gap 5.18 %

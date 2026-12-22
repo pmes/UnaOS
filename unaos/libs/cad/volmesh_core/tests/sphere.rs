@@ -109,6 +109,7 @@ fn ball_ends_domes_and_bands_mesh_on_their_true_spheres() {
         ("thick sphere's octant", octant(), 3.0, 4, false),
         ("thick sphere's octant, h 4", octant(), 4.0, 4, false),
     ];
+    let mut got = Vec::new();
     println!("| body | T10 | rounds | least dihedral | volume rel | curved area rel | worst node off its sphere |");
     for (name, (b, exact), h, q, convex) in cases {
         let v = brep_core::properties(&b, T).unwrap().volume;
@@ -119,13 +120,32 @@ fn ball_ends_domes_and_bands_mesh_on_their_true_spheres() {
         let (n, off) = sphere_nodes_off(&b, &g);
         let vr = ((g.stats.volume - exact) / exact).abs();
         println!("| {name} | {} | {} | {:.2} | {vr:.1e} | {:.1e} | {off:.1e} |", g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, r.curved_area_worst);
+        got.push(digest(&g.mesh));
         assert!(n > 0 && off < 1e-12, "{name}: {off:e}");
         assert!(vr < PIN_VOLUME && r.curved_area_worst < PIN_AREA, "{name}: {vr:e} {:e}", r.curved_area_worst);
         assert!(g.stats.rounds <= 2, "{name}: {} rounds", g.stats.rounds);
         assert!(g.stats.min_dihedral_deg >= if convex { BAND_DIHEDRAL_DEG } else { volmesh_core::MIN_GENERAL_DIHEDRAL_DEG }, "{name}: {}", g.stats.min_dihedral_deg);
         assert!(convex || g.stats.min_dihedral_deg >= BAND_DIHEDRAL_DEG || g.stats.untangled > 0, "{name}: only an untangled vertex is under the band");
     }
+    println!("digests {got:#018x?}");
+    assert_eq!(got.as_slice(), DIGESTS.as_slice());
 }
+
+/// Each mesh above at 720616c48 (VOLMESH-OCTREE-BOX, SR1577, must not move them).
+const DIGESTS: [u64; 12] = [
+    0x6d83eeccd808b413,
+    0x6997521195b203c3,
+    0xfb9c37f5bd17a3e4,
+    0xf7af1abebdf7555f,
+    0x4dfa2c87be86eb75,
+    0x06879bb79af28dc7,
+    0xd0d2fe99549d9bc3,
+    0x14b57c11d154d3d9,
+    0x63991802e2dc96d1,
+    0x2ee7c0e3681f3cb8,
+    0x00d537e36ba526d0,
+    0x971a490899effc1c,
+];
 
 /// The T10 surface's own error (measured: evidence sr1566.md), 2 pieces per quarter turn the coarsest here.
 const PIN_VOLUME: f64 = 1e-3;

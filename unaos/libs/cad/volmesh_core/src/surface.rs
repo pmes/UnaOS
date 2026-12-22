@@ -387,6 +387,34 @@ fn face_box(b: &Brep, fi: usize) -> (Vec3, Vec3) {
     out.unwrap_or((Vec3::ZERO, Vec3::ZERO))
 }
 
+/// VOLMESH-OCTREE-BOX (LEDGER SR1577): the high corner of a box that HOLDS the solid (general.rs's own box samples the
+/// edges, and a full circle or a torus's bulge can pass it): each vertex, each circle edge as its whole circle, each torus
+/// as the whole torus, each sphere patch by `sphere_box`; a plane, cylinder or cone patch lies in the box of its edges.
+/// Padded by `tol`.
+pub(crate) fn solid_hi(b: &Brep, tol: Tol) -> Vec3 {
+    let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut take = |p: Vec3| hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    for v in &b.vertices {
+        take(v.p);
+    }
+    let cube = |o: Vec3, r: f64| o + Vec3::new(r, r, r);
+    for e in &b.edges {
+        if let Curve::Circle { f, r } = e.curve {
+            let w = |n: f64| r * libm::sqrt((1.0 - n * n).max(0.0));
+            take(f.o + Vec3::new(w(f.z.x), w(f.z.y), w(f.z.z)));
+        }
+    }
+    for face in &b.faces {
+        match (face.surface, face.uv) {
+            (Surface::Torus { f, major, minor, .. }, _) => take(cube(f.o, major + minor)),
+            (s @ Surface::Sphere { .. }, Some(uv)) => take(sphere_box(&s, &uv).1),
+            (Surface::Sphere { f, r }, None) => take(cube(f.o, r)),
+            _ => {}
+        }
+    }
+    cube(hi, tol.lin)
+}
+
 /// The body read (module doc step 1).
 pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
     match b.solids.len() {

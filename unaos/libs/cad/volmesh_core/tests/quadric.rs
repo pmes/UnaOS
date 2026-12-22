@@ -207,6 +207,7 @@ fn curved(bodies: Vec<(&str, brep_core::Brep, f64, SizeField, f64)>, rounds: u32
         let t = std::time::Instant::now();
         let g = mesh_general(&b, &MeshParams { h, max_elements: 2_000_000 }, &f, T).unwrap_or_else(|e| panic!("{name}: {e}"));
         let ms = t.elapsed().as_secs_f64() * 1e3;
+        println!("DIGEST {name}: 0x{:016x}", digest(&g.mesh));
         let r = verify(name, &b, &g);
         let (off, n) = off_surface(&g, &b);
         println!(
